@@ -1,0 +1,293 @@
+#root {
+  display: grid;
+  grid-template-columns: 16rem 1fr 16rem;
+  grid-template-rows: auto 1fr auto;
+  grid-template-areas:
+    "header header header"
+    "doc-nav main side-chat"
+    "footer footer footer"
+}
+
+#root > header {
+  grid-area: header;
+  display: flex;
+  flex-flow: row;
+  align-items: center;
+  justify-content: center;
+
+  background-color: var(--header-bg-color);
+  color: var(--header-font-color);
+
+  border-bottom: 1px solid hsl(from var(--header-bg-color) h s calc(l * var(--shadow-mul)));
+
+  &> * {
+    display: block;
+    flex-grow: 0;
+
+    padding: 0.125rem;
+    padding-inline: 0.25rem;
+  }
+
+  &> section:has(.balloon) {
+    display: block;
+    position: relative;
+    font-size: 20px;
+    padding: 0.5rem;
+
+    & .notify-count {
+      position: absolute;
+      top: 0px;
+      right: 0px;
+
+      font-size: 14px;
+      padding-inline: 0.3rem;
+
+      background-color: var(--notify-bg-color);
+      color: var(--notify-font-color);
+      border: 1px solid var(--notify-border-color);
+      border-radius: 50%;
+
+    }
+  }
+
+  &> #search {
+    flex-grow: 1;
+
+    &> form {
+      display: flex;
+      flex-flow: row;
+
+      &> #search-input {
+        flex-grow: 1;
+      }
+      &> :first-child {
+        border-top-left-radius: 0.25rem;
+        border-bottom-left-radius: 0.25rem;
+      }
+      &> :last-child {
+        border-top-right-radius: 0.25rem;
+        border-bottom-right-radius: 0.25rem;
+      }
+
+      &> :is(button, input[type="submit"]) {
+        border: 1px solid hsl(from var(--button-bg-color) h s calc(l * var(--shadow-mul)));
+      }
+      &> :is(input:is([type="text"], [type="password"]), textarea) {
+        border: 1px solid hsl(from var(--input-area-bg-color) h s calc(l * var(--shadow-mul)));
+      }
+    }
+  }
+
+  &> #title {
+    font-size: 1.5rem;
+    font-weight: bold;
+  }
+}
+
+#root > #doc-nav {
+  grid-area: doc-nav;
+
+  border-right: 1px solid hsl(from var(--main-bg-color) h s calc(l * var(--shadow-mul)));
+
+  & #doc-nav-disp-cond {
+    &> * {
+      width: 100%;
+    }
+    &> input[type="text"] {
+      border: 1px solid hsl(from var(--input-area-bg-color) h s calc(l * var(--shadow-mul)));
+    }
+  }
+}
+
+#root > main {
+  grid-area: main;
+}
+
+#root > #side-chat {
+  grid-area: side-chat;
+
+  border-left: 1px solid hsl(from var(--main-bg-color) h s calc(l * var(--shadow-mul)));
+}
+
+#root > footer {
+  grid-area: footer;
+  display: flex;
+  flex-flow: row;
+  align-items: center;
+  justify-content: center;
+
+  border-top: 1px solid hsl(from var(--main-bg-color) h s calc(l * var(--shadow-mul)));
+}
+
+input:is([type="text"], [type="password"]), textarea {
+  background-color: var(--input-area-bg-color);
+  color: var(--input-area-font-color);
+  font-size: 16px;
+  line-height: 1.5;
+  padding: 0.25rem;
+}
+
+button,
+.toggle-button:has(input[type="checkbox"]),
+.toggle-select-buttons > input[type="radio"] + label
+{
+  background-color: var(--button-bg-color);
+  color: var(--button-font-color);
+  font-size: 16px;
+  line-height: 1.5;
+  padding: 0.25rem;
+
+  &:hover {
+    background-color: hsl(from var(--button-bg-color) h s calc(l * var(--highlight-mul)));
+  }
+  &:is(:active, :checked) {
+    background-color: hsl(from var(--button-bg-color) h s calc(l * var(--shadow-mul)));
+  }
+
+  &> input {
+    display: none;
+  }
+}
+.toggle-select-buttons > input[type="radio"] {
+  display: none;
+  &:checked + label {
+    background-color: hsl(from var(--button-bg-color) h s calc(l * var(--shadow-mul)));
+  }
+}
+
+.collapse-item {
+  &> section.collapse-content {
+    display: none;
+  }
+  &:has(> input[type="checkbox"].collapse-button:checked) > section.collapse-content {
+    display: block;
+    padding: 0.125rem;
+    padding-inline: 0;
+    border-top: 1px solid;
+    border-bottom: 1px solid;
+  }
+  &> input[type="checkbox"].collapse-button {
+    position: absolute;
+    appearance: none;
+
+    &+ label {
+      display: block;
+
+      font-weight: bold;
+      padding-inline: 0.125rem;
+      user-select: none;
+
+      background-color: var(--collapse-button-bg-color);
+      color: var(--collapse-button-font-color);
+    }
+
+    &:hover + label {
+      background-color: hsl(from var(--collapse-button-bg-color) h s calc(l * var(--highlight-mul)));
+    }
+    &:is(:active, :checked) + label {
+      background-color: hsl(from var(--collapse-button-bg-color) h s calc(l * var(--shadow-mul)));
+    }
+  }
+}
+
+.tree-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 1px;
+  & tr {
+    padding: 1px;
+  }
+  .doc-head {
+    position: relative;
+    min-width: 0.5rem;
+    border-start-start-radius: 0.25rem;
+    border-end-start-radius: 0.25rem;
+    transition: min-width 0.2s;
+
+    &:hover {
+      min-width: 0.6rem;
+      filter: brightness(1.5) saturate(1.5);
+    }
+
+    &.bookshelf {
+      background-color: var(--doc-color-bookshelf);
+    }
+    &.tag {
+      background-color: var(--doc-color-tag);
+    }
+    &.book {
+      background-color: var(--doc-color-book);
+    }
+    &.page {
+      background-color: var(--doc-color-page);
+    }
+  }
+
+  .doc-banner {
+    width: 100%;
+
+    border: 2px solid;
+    border-radius: 0.25rem;
+
+    vertical-align: middle;
+
+    &> .doc-title {
+      font-weight: bold;
+    }
+    &> .doc-count {
+      margin-inline: 0.25rem;
+    }
+
+    &.bookshelf {
+      border-color: var(--doc-color-bookshelf);
+      background-color: var(--doc-color-bookshelf-bg);
+      color: var(--doc-color-bookshelf-font);
+    }
+    &.tag {
+      border-color: var(--doc-color-tag);
+      background-color: var(--doc-color-tag-bg);
+      color: var(--doc-color-tag-font);
+    }
+    &.book {
+      border-color: var(--doc-color-book);
+      background-color: var(--doc-color-book-bg);
+      color: var(--doc-color-book-font);
+    }
+    &.page {
+      border-color: var(--doc-color-page);
+      background-color: var(--doc-color-page-bg);
+      color: var(--doc-color-page-font);
+    }
+  }
+
+  .doc-id {
+    font-size: 0.875rem;
+  }
+  .doc-count > span, span.doc-count {
+    border: 1px solid;
+    border-radius: 0.33cqw;
+    padding-inline: 0.25rem;
+    font-size: 0.75rem;
+
+    &.bookshelf {
+      border-color: var(--doc-color-bookshelf);
+      background-color: var(--doc-color-bookshelf-bg);
+      color: var(--doc-color-bookshelf-font);
+    }
+    &.tag {
+      border-color: var(--doc-color-tag);
+      background-color: var(--doc-color-tag-bg);
+      color: var(--doc-color-tag-font);
+    }
+    &.book {
+      border-color: var(--doc-color-book-font);
+      background-color: var(--doc-color-book-bg);
+      color: var(--doc-color-book-font);
+    }
+    &.page {
+      border-color: var(--doc-color-page);
+      background-color: var(--doc-color-page-bg);
+      color: var(--doc-color-page-font);
+    }
+  }
+}

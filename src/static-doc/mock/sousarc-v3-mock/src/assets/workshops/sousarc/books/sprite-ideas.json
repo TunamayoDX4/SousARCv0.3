@@ -1,0 +1,19 @@
+{
+  "book_title": "スプライト設定",
+  "book_id": "sprites-ideas",
+  "book_uuid": "##UUIDv7##",
+  "child_pages": [
+    {
+      "page_title": "",
+      "page_id": "",
+      "page_uuid": "##UUIDv7##",
+      "child_pages": []
+    }
+  ],
+  "book-tags": [
+    {
+      "tag_title": "スプライトの設定",
+      "tag_id": "sprites-setting"
+    }
+  ]
+}
