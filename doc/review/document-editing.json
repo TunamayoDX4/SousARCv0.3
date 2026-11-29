@@ -1,0 +1,359 @@
+{
+  "schemaVersion": 1,
+  "feature": {
+    "id": "document-editing",
+    "title": "文書・編集・保存",
+    "summary": "子PageのSSDFの表示・編集・保存を扱う。外部変更を受けたPageでは、GUIの未保存入力、全閲覧者が読む作業版B、所有者が差分を採用した原本Aの3つを区別する。"
+  },
+  "checkedAt": "2026-11-23T15:57:05Z",
+  "sources": [
+    {
+      "id": "document-editing-source-terms",
+      "kind": "sousarc",
+      "title": "機能・用語整理",
+      "itemId": "7c5ee39c-69ca-4159-bb89-e1609d6d2cd7",
+      "heading": "アプリケーションインターフェース（API）、SousARC標準文書形式（SSDF）、文書データの保存フォーマット、SARCBook・SARCPage・SARCTag",
+      "status": "idea",
+      "checkedAt": "2026-11-23T15:00:15Z"
+    },
+    {
+      "id": "document-editing-source-document-spec",
+      "kind": "sousarc",
+      "title": "v3文書データ仕様",
+      "itemId": "540855a4-ff5f-4f38-8e96-3e48a01058d5",
+      "heading": "Book、Page",
+      "status": "idea",
+      "checkedAt": "2026-11-23T15:00:15Z"
+    },
+    {
+      "id": "document-editing-source-libraries",
+      "kind": "sousarc",
+      "title": "開発言語・ライブラリ・FW",
+      "itemId": "5dcc5288-0763-4349-b4e1-621fc596c492",
+      "heading": "フロントエンドのProseMirror、CodeMirror6、rmp-serde、zstd",
+      "status": "idea",
+      "checkedAt": "2026-11-23T15:00:15Z"
+    },
+    {
+      "id": "document-editing-source-servers",
+      "kind": "sousarc",
+      "title": "重要な変更点",
+      "itemId": "12d16aee-dd13-457e-ad36-75b2b2ab9c7f",
+      "heading": "サーバの責務・機能分離",
+      "status": "idea",
+      "checkedAt": "2026-11-23T15:00:15Z"
+    },
+    {
+      "id": "document-editing-source-mock-model",
+      "kind": "code",
+      "title": "モック用本文JSONの世代とルート見出しの検証",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/documents/document.ts:105",
+      "checkedAt": "2026-11-23T15:00:15Z"
+    },
+    {
+      "id": "document-editing-source-mock-load",
+      "kind": "code",
+      "title": "選択した本文の取得と古い応答の破棄",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/documents/useDocumentSource.ts:18",
+      "checkedAt": "2026-11-23T15:00:15Z"
+    },
+    {
+      "id": "document-editing-source-mock-editor",
+      "kind": "code",
+      "title": "仮編集への原本の読み込みと、変更・破棄・保存ボタン",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/editor/DocumentEditor.tsx:22、src/static-doc/mock/sousarc-v3-mock/src/app/editor/DocumentEditor.tsx:110",
+      "checkedAt": "2026-11-23T15:00:15Z"
+    },
+    {
+      "id": "document-editing-source-mock-workspace",
+      "kind": "code",
+      "title": "訪問した文書の編集画面を文書キーで保持する処理",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/editor/EditorWorkspace.tsx:20",
+      "checkedAt": "2026-11-23T15:00:15Z"
+    },
+    {
+      "id": "document-editing-source-mock-draft-tests",
+      "kind": "code",
+      "title": "仮入力のリセットとブラウザー再読み込み後の状態を確認するテスト",
+      "location": "src/static-doc/mock/sousarc-v3-mock/tests/browser/editor.spec.ts:81",
+      "checkedAt": "2026-11-23T15:00:15Z"
+    },
+    {
+      "id": "document-editing-source-mock-refresh-tests",
+      "kind": "code",
+      "title": "再取得後も下書きを保ち、リセットで取得した原本に戻るテスト",
+      "location": "src/static-doc/mock/sousarc-v3-mock/tests/browser/editor.spec.ts:134",
+      "checkedAt": "2026-11-23T15:00:15Z"
+    },
+    {
+      "id": "document-editing-source-prosemirror-schema",
+      "kind": "official",
+      "title": "ProseMirror Guide: 文書構造と属性",
+      "url": "https://prosemirror.net/docs/guide",
+      "heading": "Documents > Structure / Schemas > Attributes",
+      "checkedAt": "2026-11-13T12:30:23Z"
+    },
+    {
+      "id": "document-editing-source-prosemirror-history",
+      "kind": "official",
+      "title": "ProseMirror Reference Manual: history・closeHistory",
+      "url": "https://prosemirror.net/docs/ref",
+      "heading": "prosemirror-history",
+      "checkedAt": "2026-11-13T12:30:23Z"
+    },
+    {
+      "id": "document-editing-source-guide-page",
+      "kind": "guide",
+      "title": "フロントエンド本体への実装指針",
+      "heading": "Pageの外部書き込みと原本保護",
+      "checkedAt": "2026-11-23T15:57:05Z"
+    },
+    {
+      "id": "document-editing-source-guide-merge",
+      "kind": "guide",
+      "title": "フロントエンド本体への実装指針",
+      "heading": "差分を採用する・取り消す",
+      "checkedAt": "2026-11-23T15:57:05Z"
+    },
+    {
+      "id": "document-editing-source-guide-formats",
+      "kind": "guide",
+      "title": "フロントエンド本体への実装指針",
+      "heading": "拡張Markdown・構造化JSON・MessagePackの入力",
+      "checkedAt": "2026-11-23T15:57:05Z"
+    }
+  ],
+  "findings": [
+    {
+      "id": "document-editing-ssdf-contract",
+      "kind": "clarification",
+      "title": "子Pageを開くための最小のSSDFを例示する",
+      "summary": "SSDFは機械が読める名前付きの木で、PageはBookまたはPageを親に持つ。現行資料では、子Pageの取得結果をどの構造まで読めれば本文を表示できるかが定まっていない。モックは独自の本文JSONの形式世代とルート見出しを検証する。",
+      "impact": "同じ子Pageを選んでも、取得側と表示側が想定する木や、未知の要素を含む場合の表示が食い違う。",
+      "sourceIds": [
+        "document-editing-source-terms",
+        "document-editing-source-document-spec",
+        "document-editing-source-mock-model",
+        "document-editing-source-mock-load"
+      ],
+      "toDocument": [
+        "『v3文書データ仕様』の「Page」に、Book・親Page・子Pageを1件ずつ置く読込例を加える。取得結果の文書ID・文書の版・形式の世代を示し、閲覧可能な子Pageの見出し「祭り」と段落「星を飾る。」が木からどう表示されるかを並べる。",
+        "試作では見出し・段落を必須の表示対象とし、本文未登録、未知の要素を含む木、構造が壊れた木の表示例を添える。部分表示の際は原文を保持する。"
+      ],
+      "aiResearch": [
+        {
+          "question": "最小のSSDFで子Pageの見出しと段落を表示でき、未知の要素があっても元の内容を保持できるか。",
+          "method": "子Pageに正常な木、未知の要素を含む木、親子関係の壊れた木を用意し、検証結果と表示内容を比べる。",
+          "deliverable": "文書ID、入力の木、表示した要素、拒否・部分表示の理由、保持した原文を対応させた受入例。",
+          "humanDecision": "最初に読める要素と、未知の要素があっても部分表示を許す条件を選ぶ。"
+        }
+      ],
+      "decisionNeeded": "初版で保証するSSDFの範囲と、どこまで検証できれば本文を表示するか。"
+    },
+    {
+      "id": "document-editing-prosemirror-adapter",
+      "kind": "clarification",
+      "title": "見出しを分割・移動した後のSSDFと編集画面を対応付ける",
+      "summary": "WYSIWYG編集にはProseMirrorを使い、CodeMirror 6にはコードブロック等のハイライトという用途例がある。SSDFの見出し・親子関係・装飾をエディターのノードやマークにどう写し、移動後も同じ要素を指すかは未決である。",
+      "impact": "同じ見出しが続く文書では、位置や文字列だけで編集対象を追うと、移動や複製で別の段落の参照先が変わる。",
+      "sourceIds": [
+        "document-editing-source-terms",
+        "document-editing-source-libraries",
+        "document-editing-source-prosemirror-schema"
+      ],
+      "toDocument": [
+        "『v3文書データ仕様』に、見出し・段落・強調をSSDFからエディターへ渡し、編集後の木を戻す例を加える。見出しレベルを変えたときに、配下の段落をどの親へ置くかも示す。",
+        "試作では見出しと段落に文書内IDを付ける。移動は同じID、分割は前半が元のIDを継承して後半は新規、複製は新規とする。選択の移動やハイライトの前後では木が一致することを確かめる。"
+      ],
+      "aiResearch": [
+        {
+          "question": "同名の見出しや同じ文章が続く場合も、参照と編集内容を正しい要素に戻せるか。",
+          "method": "同名の見出しを2件用意し、片方の配下で段落の分割・移動・複製を行う。日本語入力の変換確定と、分割後に取り消した結果も比較する。",
+          "deliverable": "操作ごとのSSDFとエディター文書の前後例、親子関係・ID・本文の期待値。",
+          "humanDecision": "IDを持つ要素と、分割・結合・移動でIDを引き継ぐ規則を決める。"
+        }
+      ],
+      "decisionNeeded": "SSDFとエディターで保持する構造・属性と、編集後も同じ要素として扱う条件は何か。"
+    },
+    {
+      "id": "document-editing-markdown-loss",
+      "kind": "clarification",
+      "title": "拡張Markdownの往復で保つ内容を決める",
+      "summary": "『機能・用語整理』はSSDFと独自拡張Markdownの相互変換を掲げる。対応する拡張構文、表記の正規化、変換できない情報の扱いは示されていない。全文をMarkdownで編集する機能も別途判断が要る。",
+      "impact": "見た目が同じでも、往復で段落の親子関係や参照が失われると、次の編集で元の文書を再現できない。",
+      "sourceIds": [
+        "document-editing-source-terms",
+        "document-editing-source-libraries",
+        "document-editing-source-guide-formats"
+      ],
+      "toDocument": [
+        "「SousARC標準文書形式」に、見出し、コードブロック、独自構文の候補を両方向に変換した例を載せる。元の綴り、木の構造、参照のうち一致を保証する項目を例ごとに示す。",
+        "試作では復元できない情報がある箇所を変換前に示す。元のデータを残し、中止するか、変換できた内容を別のコピーとして取り出すかを選べるようにする。",
+        "外部からの本文置換で未知ノードや属性が欠落する場合は保存前に箇所と理由を返し、Aと現在のBを保持する。タイトルだけの更新では未対応ノードを含む本文も維持する。"
+      ],
+      "aiResearch": [
+        {
+          "question": "同じ文書を往復させたとき、どの違いを表記の変更として許せるか。",
+          "method": "見出し・段落・コードブロック・未知の独自構文を含む短い例を、SSDFとMarkdownの両方から往復させる。表示、木、元の文字列を照合する。",
+          "deliverable": "構文別の入出力、許容する差分、失われる情報の警告例、中止後に取り出せる原文。",
+          "humanDecision": "対応構文、正規化の範囲、全文ソース編集を提供する時期を決める。"
+        }
+      ],
+      "decisionNeeded": "既存内容を保持できる拡張Markdownの範囲と、構造化入力での再試行を案内する条件を決める。"
+    },
+    {
+      "id": "document-editing-sarcdoc-transfer",
+      "kind": "clarification",
+      "title": "文書ファイルに同梱する内容と取込時の衝突を定める",
+      "summary": "用語集にはSSDFをファイルとして入出力する方針と、.sarcbook・.sarcpage・.sarctagの3拡張子がある。MessagePackをZstdで圧縮するのは保存形式の方向性で、各ファイルに子Page・タグ・リソースをどこまで含めるかは未記載である。",
+      "impact": "書き出したBookを別の場所で開いて初めて子Pageや参照先が不足していると分かる。再取込時には同じIDを持つ既存文書への影響も生じる。",
+      "sourceIds": [
+        "document-editing-source-terms",
+        "document-editing-source-document-spec",
+        "document-editing-source-libraries"
+      ],
+      "toDocument": [
+        "SARCBook・SARCPage・SARCTagの各節に、保存済みのどの版を出力し、本文・配下文書・タグ・リソースを同梱するか、参照だけを記すかを示す。最初は保存済みのPageを1件書き出して新しい場所へ戻す例を作る。",
+        "取込前に形式世代、参照先、IDの衝突を調べる。試作では未対応の世代・欠落・衝突を反映前に知らせて中止し、取込先の既存文書を保つ。"
+      ],
+      "aiResearch": [
+        {
+          "question": "同じファイルを空の場所と既存文書のある場所に取り込むと何が起きるか。",
+          "method": "子Pageとタグ参照を持つ例を用意し、新規取込、同じファイルの再取込、参照先が欠けた場合、読めない形式世代を比較する。",
+          "deliverable": "3拡張子の収録範囲案、成功時の本文・ID・参照の照合表、中止時の取込先の期待値。",
+          "humanDecision": "同梱範囲、下書きの出力可否、ID衝突時に複製や復元を許すかを決める。"
+        }
+      ],
+      "decisionNeeded": "入出力で復元を保証する範囲と、既存文書のある場所へ取り込む条件は何か。"
+    },
+    {
+      "id": "document-editing-save-lifecycle",
+      "kind": "missing",
+      "title": "どの内容を保存し、いつ「保存済み」と表示するか",
+      "summary": "外部から変更できるのはPageのタイトルと本文。既存Pageの初回外部変更でBを作り、それ以降のGUI保存もBに入る。権威サーバーで保存されたBが読者に見える。モックの保存ボタンは無効で、保存中に追記した分の表示は本体で検証する。",
+      "impact": "保存を押した後に入力した分まで保存済みと表示すると、利用者が画面を閉じたときにその入力が失われる。",
+      "sourceIds": [
+        "document-editing-source-servers",
+        "document-editing-source-mock-editor",
+        "document-editing-source-guide-page"
+      ],
+      "toDocument": [
+        "タイトル・本文をBへ保存する例では、対象のPage ID、基準版、要求ID、送信時点の入力を控える。Pageの作成時には親の所属と公開範囲も確認する。",
+        "権威側がその要求で確定した文書版を返したら、確定した内容と現在の入力を比較する。一致なら保存済み、追加入力があれば未保存、拒否なら理由を示し、下書きを保持する。"
+      ],
+      "aiResearch": [
+        {
+          "question": "保存中の追加入力と拒否を、タイトルと本文の両方で正しく示せるか。",
+          "method": "段落「朝に出航」を送ってから「西の港へ」と追記する。応答を成功・検証エラーに切り替え、権威側のB、読者に見える本文、手元に残る追加入力を照合する。",
+          "deliverable": "保存単位、送信内容、権威側の確定版、画面に残る未保存分の対応表。",
+          "humanDecision": "GUIで保存を開始するきっかけと、追加入力がある時の保存状態の表示を選ぶ。"
+        }
+      ],
+      "decisionNeeded": "GUIで手動・自動保存をどこまで提供し、保存済みのBと手元の追加入力をどう見せるか。"
+    },
+    {
+      "id": "document-editing-concurrent-update",
+      "kind": "missing",
+      "title": "同時更新、保存応答の喪失、古いキャッシュから回復する",
+      "summary": "通常保存には基準版と要求IDを使う。所有者が差分を採用・取り消しするときは比較に使ったA・Bを照合し、片方が変わっていれば入力を保って差分を再表示する。応答喪失時の再照会と、再表示後の操作を例示する。",
+      "impact": "通信断だけでは保存の成否が分からない。別タブが続けて更新すると、最新の本文を読み直すだけでは自分の保存が一度適用されたか判定できない。",
+      "sourceIds": [
+        "document-editing-source-servers",
+        "document-editing-source-mock-refresh-tests",
+        "document-editing-source-guide-merge"
+      ],
+      "toDocument": [
+        "基準版が一致するときだけBに保存する。応答喪失時は同じ要求IDで確定結果を照会・再送し、競合時は入力を保持して現在の版と比較する。成功後に古いキャッシュが返った場合は確定済みの版を保つ。",
+        "保存結果を確認中は下書きを保持する。通信側から確定・競合・結果不明のいずれが返ったときに、基準版、編集中の本文、利用者が選べる操作がどう変わるかを例示する。"
+      ],
+      "aiResearch": [
+        {
+          "question": "2タブが同じ版を別々に編集したとき、入力を失わずに現在版と比較して再開できるか。",
+          "method": "片方のタブが保存した後、もう一方へ競合、結果不明、古い読み取り結果を順に与える。両タブに表示される版、残った下書き、利用者が選べる復帰操作を記録する。",
+          "deliverable": "基準版、現在版、手元の下書きと、差分確認・編集再開後の表示を対応させた画面遷移例。",
+          "humanDecision": "競合時に比較・再編集・破棄のどの操作を用意し、どの操作まで下書きを保持するかを決める。"
+        }
+      ],
+      "decisionNeeded": "競合と結果不明をどう見分け、どの版と下書きを残した状態で編集を再開するか。"
+    },
+    {
+      "id": "document-editing-draft-lifetime",
+      "kind": "missing",
+      "title": "端末を閉じた後にどの下書きを復元できるか",
+      "summary": "モックは文書キーごとに訪問済みの編集画面を保持する。文書やタブを切り替えても仮入力は残り、ブラウザーを再読み込みすると消える。現行の文書仕様では本体の下書きの保存先・保持期限・復元条件が未定である。",
+      "impact": "前回入力した下書きがいつ消えるか、再起動後にどの文書とどの利用者へ戻すかが決まらない。",
+      "sourceIds": [
+        "document-editing-source-document-spec",
+        "document-editing-source-mock-workspace",
+        "document-editing-source-mock-draft-tests"
+      ],
+      "toDocument": [
+        "「Page」に下書きの保持条件を加える。試作では編集中の端末に利用者・WorkShop・文書ID・基準版を添えて記録し、同じ利用者が再起動後に文書を開くと、閲覧・編集権限を確認して復元候補を示す。",
+        "文書切替、タブ終了、再読み込み、ログアウト、異常終了について、最後に記録できた入力、保持期限、破棄のタイミングを記す。原典が更新されていれば現在版と下書きを並べて選べるようにする。"
+      ],
+      "aiResearch": [
+        {
+          "question": "文書切替、再読み込み、強制終了の後に、それぞれどこまで入力を戻せるか。",
+          "method": "2文書に異なる下書きを作り、切替・再読み込み・強制終了を順に試す。再起動前に原典を更新した場合と別ユーザーで開いた場合も加える。",
+          "deliverable": "離脱の種類、復元する利用者と文書、最後に記録した入力、復元を提示する条件の一覧。",
+          "humanDecision": "下書きの保存先と期限、ログアウト時の処理、復元を保証する終了条件を決める。"
+        }
+      ],
+      "decisionNeeded": "Web・Nativeでいつまでどの端末から下書きを復元できると約束するか。"
+    },
+    {
+      "id": "document-editing-undo-boundary",
+      "kind": "missing",
+      "title": "一操作の取り消し、下書きの破棄、保存版の復元を定義する",
+      "summary": "モックでは「元に戻す」が仮入力をリセットする。本体の差分画面でBの一段落をAに戻すと、その結果が新たな保存済みBとして読者にも見える。エディター内の一操作の取り消しと、保存版を変える操作には別の表示が要る。",
+      "impact": "一文字戻すつもりで下書き全体を失ったり、別文書の操作まで巻き戻したりする可能性がある。",
+      "sourceIds": [
+        "document-editing-source-libraries",
+        "document-editing-source-prosemirror-history",
+        "document-editing-source-mock-editor",
+        "document-editing-source-mock-refresh-tests",
+        "document-editing-source-guide-merge"
+      ],
+      "toDocument": [
+        "試作では「取り消し／やり直し」を開いている文書の一操作に、「下書きを破棄」をその文書の未保存変更全体に割り当てる。破棄前には対象文書を示す。",
+        "保存後に本文の編集を取り消したときは新たな未保存変更として示す。過去の保存版の復元を提供する場合は、戻す版の選択と新たな保存の手順を用意する。"
+      ],
+      "aiResearch": [
+        {
+          "question": "保存や文書切替をまたいでも、どの操作を取り消すかを予測できるか。",
+          "method": "本文を2回編集した後、1回取り消す、やり直す、保存する、別文書に移る、元の文書の下書きを破棄する各時点の表示を記録する。",
+          "deliverable": "操作名ごとの対象文書、前後の本文・タイトル、未保存表示、保存版への影響を示す受入例。",
+          "humanDecision": "本文とタイトルの履歴を共有するか、保存・切替・再起動をまたいで履歴を保持するかを決める。"
+        }
+      ],
+      "decisionNeeded": "取り消しを一操作にまとめる範囲と、下書きの破棄・保存版の復元をどう提示するか。"
+    },
+    {
+      "id": "document-editing-protected-merge",
+      "kind": "clarification",
+      "title": "原本Aと作業版Bの差分を採用する・取り消す",
+      "summary": "所有者はタイトル・見出し・段落ごとにBの差分をAに採用できる。差分を取り消すとその箇所だけBがAの内容に戻る。どちらも残りの差分と手編集を保持する。Bは全件反映後も通常の保存先になる。",
+      "impact": "外部連携が直した段落と作者が直した段落が同じBにある。比較中に版が変わったり、段落が別の見出しへ移ったりした場合にも、選んだ変更だけを扱う必要がある。",
+      "sourceIds": [
+        "document-editing-source-guide-merge",
+        "document-editing-source-guide-page",
+        "document-editing-source-document-spec",
+        "document-editing-source-mock-model",
+        "document-editing-source-mock-editor"
+      ],
+      "toDocument": [
+        "Aの「朝に出航・北へ進む」をAPIと人が順にBの「夕方に出航・南へ進む」にする。最初の段落だけAに採用するとAは「夕方・北」、読者のBは「夕方・南」。2段落目を取り消すとBは「夕方・北」になる。",
+        "APIで作ったBには初めはAがない。初回反映では選んだ段落に必要な見出しも示し、有効な木を作る案を検証する。原本への反映と差分の取り消しは所有者のGUIで実行する。"
+      ],
+      "aiResearch": [
+        {
+          "question": "見出しの移動や段落の分割後も、選んだ差分と依存する要素を説明できるか。",
+          "method": "同名の見出し2つと段落IDを用意し、移動・分割・初回反映を試す。比較画面を開いたまま別端末でBを変更し、入力を保って新しい差分を再表示できるか確認する。",
+          "deliverable": "対象ID、採用が必要な親、操作前後のA・B、読者に見える段落の対応表。",
+          "humanDecision": "関連する差分を一緒に採用する必要がある場合の選択表示を決める。"
+        }
+      ],
+      "decisionNeeded": "初回のAや移動先の見出しを作るとき、選んだ段落と一緒に反映する構造をどう表示するか。"
+    }
+  ]
+}

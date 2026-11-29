@@ -1,0 +1,86 @@
+/* Markup-only trigger contract; disabled controls keep their native semantics. */
+.tooltip-trigger {
+  display: inline-flex;
+  align-self: stretch;
+  min-width: 0;
+}
+
+.tooltip-trigger > :disabled {
+  pointer-events: none;
+}
+
+/* Portal surface. Override --tooltip-* at :root to theme every tooltip. */
+.app-tooltip {
+  position: fixed;
+  z-index: var(--tooltip-z-index, 1000);
+  width: max-content;
+  max-width: min(var(--tooltip-max-width, 20rem), calc(100vw - 16px));
+  border: 1px solid var(--tooltip-border, rgb(255 255 255 / 0.14));
+  border-radius: var(--tooltip-radius, 6px);
+  background: var(--tooltip-bg, #1f2937);
+  color: var(--tooltip-fg, #f9fafb);
+  box-shadow: var(--tooltip-shadow, 0 6px 18px rgb(0 0 0 / 0.18));
+  font-size: var(--tooltip-font-size, 0.75rem);
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(3px);
+  pointer-events: none;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.app-tooltip[data-open="true"] {
+  visibility: visible;
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.app-tooltip-content {
+  max-height: calc(100dvh - 32px);
+  padding: var(--tooltip-padding, 0.4rem 0.65rem);
+  overflow: auto;
+  border-radius: inherit;
+}
+
+/* The controller keeps the arrow aimed at the anchor after edge correction. */
+.app-tooltip::after {
+  content: '';
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: var(--tooltip-bg, #1f2937);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.app-tooltip[data-side="bottom"]::after {
+  top: -4px;
+  left: calc(var(--tooltip-arrow-x) - 4px);
+}
+
+.app-tooltip[data-side="top"]::after {
+  bottom: -4px;
+  left: calc(var(--tooltip-arrow-x) - 4px);
+}
+
+.app-tooltip[data-side="right"]::after {
+  left: -4px;
+  top: calc(var(--tooltip-arrow-y) - 4px);
+}
+
+.app-tooltip[data-side="left"]::after {
+  right: -4px;
+  top: calc(var(--tooltip-arrow-y) - 4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-tooltip {
+    transform: none;
+    transition: none;
+  }
+}

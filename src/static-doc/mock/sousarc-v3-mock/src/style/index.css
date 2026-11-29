@@ -2,13 +2,12 @@
   --basic-font: system-ui, 'Segoe UI', Roboto, sans-serif;
 
   --main-bg-color: #e7e7e7;
+  --main-border-color: hsl(from var(--main-bg-color) h s calc(l * 0.75));
   --main-font-color: #171717;
   --main-em0-font-color: #a71717;
   --main-em1-font-color: #17a717;
-  --main-em2-font-color: #1717a7;
   --header-bg-color: #3fb73f;
   --header-font-color: #ffffff;
-  --header-em-font-color: #ffffbf;
 
   --input-area-bg-color: #ffffdf;
   --input-area-font-color: #000000;
@@ -18,12 +17,12 @@
   --collapse-button-bg-color: #8787a7;
   --collapse-button-font-color: #ffffff;
 
-  --doc-color-bookshelf: #7f0000;
-  --doc-color-bookshelf-bg: hsl(from var(--doc-color-bookshelf) h calc(s * 0.5) calc(l * 2.0));
-  --doc-color-bookshelf-font: #efffff;
-  --doc-color-tag: #005f00;
+  --doc-color-tag: #004700;
   --doc-color-tag-bg: hsl(from var(--doc-color-tag) h calc(s * 0.5) calc(l * 2.0));
   --doc-color-tag-font: #ffefff;
+  --doc-color-tag-global-font: #dfffdf;
+  --doc-color-tag-workshop-local-tag: #ffdfdf;
+  --doc-color-tag-book-local-tag: #dfdfff;
   --doc-color-book: #00007f;
   --doc-color-book-bg: hsl(from var(--doc-color-book) h calc(s * 0.5) calc(l * 2.0));
   --doc-color-book-font: #ffffef;
@@ -38,7 +37,7 @@
   --highlight-mul: 1.05;
   --shadow-mul: 0.9;
 
-  font: var(--basic-font);
+  font-family: var(--basic-font);
   font-size: 18px;
   line-height: 1.45;
 }
@@ -47,25 +46,21 @@
   margin: 0;
   padding: 0;
   border: none;
-  border-collapse: collapse;
-  border-spacing: 0;
   box-sizing: border-box;
 }
 
-html {
+:where(button, input, textarea) {
+  font: inherit;
+}
+
+html,
+body,
+#root {
   width: 100%;
   height: 100%;
+}
 
-  &> body {
-    width: 100%;
-    height: 100%;
-
-    background-color: var(--main-bg-color);
-    color: var(--main-font-color);
-
-    &> #root {
-      width: 100%;
-      height: 100%;
-    }
-  }
+body {
+  background-color: var(--main-bg-color);
+  color: var(--main-font-color);
 }

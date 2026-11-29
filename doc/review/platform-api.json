@@ -1,0 +1,380 @@
+{
+  "schemaVersion": 1,
+  "feature": {
+    "id": "platform-api",
+    "title": "通信・認証・Native/Webの責務とAPI",
+    "summary": "子Pageの閲覧を最初に試作し、次にPageの作成・変更・削除マークを外部HTTPとMCPから同じ権威サーバーに接続する。書き込みの許可、再送結果、本文の入力形式とキャッシュの整合を検証する。"
+  },
+  "checkedAt": "2026-11-23T15:57:48Z",
+  "sources": [
+    {
+      "id": "platform-api-source-api-glossary",
+      "kind": "sousarc",
+      "title": "機能・用語整理",
+      "itemId": "7c5ee39c-69ca-4159-bb89-e1609d6d2cd7",
+      "heading": "アプリケーションインターフェース(API)",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:50Z"
+    },
+    {
+      "id": "platform-api-source-document-page",
+      "kind": "sousarc",
+      "title": "v3文書データ仕様",
+      "itemId": "540855a4-ff5f-4f38-8e96-3e48a01058d5",
+      "heading": "Page",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:50Z"
+    },
+    {
+      "id": "platform-api-source-auth-policy",
+      "kind": "sousarc",
+      "title": "機能・用語整理",
+      "itemId": "7c5ee39c-69ca-4159-bb89-e1609d6d2cd7",
+      "heading": "認証方式",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:50Z"
+    },
+    {
+      "id": "platform-api-source-server-responsibilities",
+      "kind": "sousarc",
+      "title": "重要な変更点",
+      "itemId": "12d16aee-dd13-457e-ad36-75b2b2ab9c7f",
+      "heading": "サーバの責務・機能分離",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:50Z"
+    },
+    {
+      "id": "platform-api-source-frontend-policy",
+      "kind": "sousarc",
+      "title": "実装方針",
+      "itemId": "41267206-b308-47bd-876b-ba486a5523cb",
+      "heading": "デザイン・スタイル・テーマ",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:50Z"
+    },
+    {
+      "id": "platform-api-source-native-ipc",
+      "kind": "sousarc",
+      "title": "開発言語・ライブラリ・FW",
+      "itemId": "5dcc5288-0763-4349-b4e1-621fc596c492",
+      "heading": "Tauri",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:50Z"
+    },
+    {
+      "id": "platform-api-source-wasm-responsibilities",
+      "kind": "sousarc",
+      "title": "開発言語・ライブラリ・FW",
+      "itemId": "5dcc5288-0763-4349-b4e1-621fc596c492",
+      "heading": "フレームワーク(UI(WASM/Rust))",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:50Z"
+    },
+    {
+      "id": "platform-api-source-text-transfer",
+      "kind": "sousarc",
+      "title": "重要な変更点",
+      "itemId": "12d16aee-dd13-457e-ad36-75b2b2ab9c7f",
+      "heading": "コンフィグのフォーマット",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:50Z"
+    },
+    {
+      "id": "platform-api-source-storage-format",
+      "kind": "sousarc",
+      "title": "機能・用語整理",
+      "itemId": "7c5ee39c-69ca-4159-bb89-e1609d6d2cd7",
+      "heading": "SousARC標準文書形式(SSDF / SousARC Standard Document Format)",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:50Z"
+    },
+    {
+      "id": "platform-api-source-mock-target",
+      "kind": "code",
+      "title": "選択した子PageのIDと本文パス",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/documents/targets.ts:14",
+      "checkedAt": "2026-11-23T15:04:43Z"
+    },
+    {
+      "id": "platform-api-source-mock-loader",
+      "kind": "code",
+      "title": "静的JSONの取得と本文の検証をつなぐ処理",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/documents/document.ts:117",
+      "checkedAt": "2026-11-23T15:04:43Z"
+    },
+    {
+      "id": "platform-api-source-mock-parse",
+      "kind": "code",
+      "title": "表示用の文書形式と見出しの検証",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/documents/document.ts:105",
+      "checkedAt": "2026-11-23T15:04:43Z"
+    },
+    {
+      "id": "platform-api-source-mock-request-state",
+      "kind": "code",
+      "title": "選択切り替え時の取得中断と遅れた応答の破棄",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/documents/useDocumentSource.ts:18",
+      "checkedAt": "2026-11-23T15:04:43Z"
+    },
+    {
+      "id": "platform-api-source-mock-edit",
+      "kind": "code",
+      "title": "仮編集画面の保存ボタン",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/editor/DocumentEditor.tsx:112",
+      "checkedAt": "2026-11-23T15:04:43Z"
+    },
+    {
+      "id": "platform-api-source-guide-page",
+      "kind": "guide",
+      "title": "フロントエンド本体への実装指針",
+      "heading": "Pageの外部書き込みと原本保護",
+      "checkedAt": "2026-11-23T15:57:48Z"
+    },
+    {
+      "id": "platform-api-source-guide-formats",
+      "kind": "guide",
+      "title": "フロントエンド本体への実装指針",
+      "heading": "拡張Markdown・構造化JSON・MessagePackの入力",
+      "checkedAt": "2026-11-23T15:57:48Z"
+    },
+    {
+      "id": "platform-api-source-v02-wire",
+      "kind": "code",
+      "title": "v0.2で外部HTTPに公開する読み取り操作と符号化形式",
+      "location": "sousarc_v0.2/crates/sousarc-wire/src/external.rs:14",
+      "checkedAt": "2026-11-23T15:57:48Z"
+    },
+    {
+      "id": "platform-api-source-v02-permissions",
+      "kind": "code",
+      "title": "v0.2の読み取り権限の既定値",
+      "location": "sousarc_v0.2/crates/sousarc-identity/src/api_permissions.rs:201",
+      "checkedAt": "2026-11-23T15:57:48Z"
+    },
+    {
+      "id": "platform-api-source-v02-oauth",
+      "kind": "code",
+      "title": "v0.2のOAuth読み取りスコープ",
+      "location": "sousarc_v0.2/crates/sousarc-identity/src/auth/oauth.rs:13",
+      "checkedAt": "2026-11-23T15:57:48Z"
+    },
+    {
+      "id": "platform-api-source-v02-mcp",
+      "kind": "code",
+      "title": "v0.2のMCPツール呼び出しに必要な権限",
+      "location": "sousarc_v0.2/crates/sousarc-mcp/src/permissions.rs:17",
+      "checkedAt": "2026-11-23T15:57:48Z"
+    },
+    {
+      "id": "platform-api-source-mcp-tools",
+      "kind": "official",
+      "title": "Model Context Protocol 2025-11-25",
+      "heading": "Server Features / Tools / Security Considerations",
+      "url": "https://modelcontextprotocol.io/specification/2025-11-25/server/tools#security-considerations",
+      "checkedAt": "2026-11-23T15:57:48Z"
+    }
+  ],
+  "findings": [
+    {
+      "id": "platform-api-layer-and-exposure",
+      "kind": "clarification",
+      "title": "子Pageの本文取得をAPIの2軸に当てはめる",
+      "summary": "用語集では、生の値と加工結果を低レベル・高レベルで分け、呼び出せる通信境界を内部・外部で分ける。PageはBookまたはPageを親に持つ。Webから子Pageの原文を取得する操作には、文書ID、閲覧条件、応答例が要る。",
+      "impact": "ツリーからの選択とIDを指定した直接取得で、同じ人に同じ本文を返す条件を確認できる。",
+      "sourceIds": [
+        "platform-api-source-api-glossary",
+        "platform-api-source-document-page",
+        "platform-api-source-mock-target"
+      ],
+      "toDocument": [
+        "「アプリケーションインターフェース(API)」への追記案。Webから子Pageの構造化本文を取得する操作を「外部・低レベル」に置く。選択したPageのIDと利用者の閲覧権限を確認し、許可時はそのIDと本文を返す。"
+      ],
+      "aiResearch": [
+        {
+          "question": "子Pageの原文・検索による抜粋・権威側の原文参照は、それぞれどのAPI分類と閲覧条件に当たるか。",
+          "method": "同じ非公開Pageについて、Webからの原文取得、検索結果の生成、サーバー内部の原文参照を分類する。各操作で呼び出し元、加工の有無、閲覧権限がある場合とない場合の応答を比べる。",
+          "deliverable": "3操作の低／高レベルと内部／外部の対応、返せるID・本文・抜粋、拒否結果を並べた契約表。",
+          "humanDecision": "拒否時にPageの存在を利用者へ知らせるかを決める。"
+        }
+      ],
+      "decisionNeeded": "子Pageの読み取り試作で、権限を持たない利用者に存在や再認証の案内をどこまで返すか。"
+    },
+    {
+      "id": "platform-api-session-lifecycle",
+      "kind": "missing",
+      "title": "ログインの期限切れと二要素認証の復旧後に本文を開く条件を決める",
+      "summary": "用語集ではパスワードは12文字以上。二要素認証を使えるようにして推奨し、端末・OSの選択肢と復旧手段を確保する方針がある。パスキー・ハードウェアトークンはPINを要求し、TOTPはパスワードと併用する。二要素を解除する使い捨ての32文字の復帰キーは例として挙がる。",
+      "impact": "本人確認の手段が決まっても、閲覧中にログインの期限が切れた端末や、復旧後に残る他端末の扱いは決まらない。",
+      "sourceIds": [
+        "platform-api-source-auth-policy"
+      ],
+      "toDocument": [
+        "「認証方式」への追記案。ログインの期限が切れた場合は非公開Pageの取得を止め、再認証後に閲覧権限を確かめ直す。復帰キーを使った端末には二要素認証の再設定手順を示す。"
+      ],
+      "aiResearch": [
+        {
+          "question": "端末Aで二要素を復旧した後、端末Aと以前からログイン中の端末Bは同じPageをいつ取得できるか。",
+          "method": "通常ログイン、期限切れ、復帰キー消費後の2端末について、再認証の要否と本文取得の可否を書き分ける。",
+          "deliverable": "失効・再認証・復旧と、同じ復帰キーを再使用した場合の期待結果を示す遷移表。",
+          "humanDecision": "ログインの有効期限と、復旧時に失効させる端末の範囲を決める。"
+        }
+      ],
+      "decisionNeeded": "復旧後にどの時点で非公開Pageの閲覧を再開できるかを、二要素の再設定手順と合わせて決める。"
+    },
+    {
+      "id": "platform-api-service-boundaries",
+      "kind": "missing",
+      "title": "閲覧権限を取り消した後のキャッシュ応答を決める",
+      "summary": "権威サーバーはデータ管理、コンテンツ提供サーバーはUI・加工・キャッシュを担当する。Bの保存と削除マークは公開Pageにも及ぶ。権限を取り消した場合と合わせて、検索やプレビューに古い本文が残らないことを検証する。",
+      "impact": "本文がすでにキャッシュにあっても、閲覧権限を失った利用者への返却を止められる必要がある。",
+      "sourceIds": [
+        "platform-api-source-server-responsibilities",
+        "platform-api-source-api-glossary",
+        "platform-api-source-guide-page"
+      ],
+      "toDocument": [
+        "「サーバの責務・機能分離」への追記案。試作ではコンテンツ提供サーバーが、非公開Pageを返す前に権威サーバーへ閲覧可否を照会する。照会できない間は本文の返却を保留し、再取得できる状態を返す。",
+        "一覧・検索・リンクのプレビュー・直接取得では、閲覧権限、マーク、最新の保存版を照合する。削除済みPageはキャッシュからも隠す。"
+      ],
+      "aiResearch": [
+        {
+          "question": "キャッシュが残る状態で権限を取り消した場合と、権威サーバーへ接続できない場合に何を返すか。",
+          "method": "文書を一度取得してキャッシュし、同じ利用者の権限取り消し・権威サーバー停止の各条件で再取得結果を比較する。",
+          "deliverable": "通常・権限取り消し後・権威サーバー停止中の応答と、本文の有無を示す3例。",
+          "humanDecision": "権限の取り消しやマーク後に古い本文を返さずに済む、キャッシュ照合・無効化の方式を選ぶ。"
+        }
+      ],
+      "decisionNeeded": "初回は非公開Pageを取得のたびに照合し、照会不能時には再試行を案内する方針を採るか。"
+    },
+    {
+      "id": "platform-api-web-native-routing",
+      "kind": "clarification",
+      "title": "WebとNativeで子Pageを開く経路をそろえる",
+      "summary": "実装方針は画面設計の土台をモックに置く。Tauriの節ではWebへ実装を転用し、IPCの用途をNative固有機能に限る方針がある。モックの本文取得は静的JSONを読むため、本体の共通APIへの接続箇所は実装時に決める。",
+      "impact": "同じ子Pageを開く権限判定や取得エラーの意味を、WebとNativeの双方で検証できる。",
+      "sourceIds": [
+        "platform-api-source-frontend-policy",
+        "platform-api-source-native-ipc",
+        "platform-api-source-mock-loader"
+      ],
+      "toDocument": [
+        "「Tauri」への追記案。子Pageを開く操作はWeb・Nativeから同じ文書取得APIを呼ぶ。OSから渡された文書ファイルを開く機能を追加する場合は、その受け取りだけをNative側で扱う。"
+      ],
+      "aiResearch": [
+        {
+          "question": "子Pageの呼び出しにNative専用の機能が混ざっていないか。",
+          "method": "同じ利用者・Pageで閲覧成功と権限不足の2例を用意し、WebとNativeの呼出先、権限判定、画面表示を並べる。",
+          "deliverable": "本文取得にIPCを要求せず、権限不足時の表示も一致することを確かめる比較表。",
+          "humanDecision": "OSからのファイル受け取りなど、初回のNative版で提供する固有操作を選ぶ。"
+        }
+      ],
+      "decisionNeeded": "最初にWebの読み取りを通し、同じ取得契約をNative版の受入条件とするか。"
+    },
+    {
+      "id": "platform-api-transfer-envelope",
+      "kind": "clarification",
+      "title": "テキスト転送・文書交換・ファイル保存の形式を割り当てる",
+      "summary": "通常のHTTP APIは拡張Markdownを包むJSONと、同じSSDFを構造化JSONまたはMessagePackで渡す経路を調査する。MCPではMarkdownか構造化SSDFをJSON引数に載せる。Zstd圧縮は原典のファイル保存案に位置づける。",
+      "impact": "読み手がどの入力を展開してからMessagePackを読み取るか、未対応の形式をどこで判定するかが決まる。",
+      "sourceIds": [
+        "platform-api-source-text-transfer",
+        "platform-api-source-wasm-responsibilities",
+        "platform-api-source-storage-format",
+        "platform-api-source-guide-formats",
+        "platform-api-source-v02-wire"
+      ],
+      "toDocument": [
+        "「フレームワーク(UI(WASM/Rust))」の試作例では一覧にJSON、子Page本文にMessagePackを使う。「文書データの保存フォーマット」には同じPageをMessagePackに変換し、Zstdで圧縮した .sarcpage ファイルの例を載せる。各例に形式と対応版の判定箇所を添える。",
+        "見出し「港」と段落「朝に出航。」の試料は、JSON 136バイト、名前付きマップのMessagePack 101バイトで同じ木に復号できた。ID付き地図ノードと属性を加えた例でも一致した。SSDFによる検証とMarkdown変換の可否は別に評価する。"
+      ],
+      "aiResearch": [
+        {
+          "question": "同じ本文をHTTPの3形式とMCPから渡したとき、どのID・属性を保持できるか。",
+          "method": "同じ木と地図ノードを両方の符号化で往復する。Markdownで既存の特殊ノードが失われる本文置換、タイトルだけの変更、未知の版、長文・深い木の上限、圧縮した保存ファイルを比較する。",
+          "deliverable": "入力例、復元した木、基準版からの差分、拒否箇所、転送・ファイル展開に必要なサイズの一覧。",
+          "humanDecision": "保証するSSDFの版と、転送・展開に受け入れるサイズや深さを決める。"
+        }
+      ],
+      "decisionNeeded": "対応する版と、読み手に形式と版を伝える位置を初回実装前に決める。"
+    },
+    {
+      "id": "platform-api-ts-wasm-contract",
+      "kind": "clarification",
+      "title": "WASMから画面へ返す本文とエラーを決める",
+      "summary": "原典はRust/WASM側で構造化文書を交換する方針を示す。モックではloadDocumentがJSONを取得し、parseDocumentが表示用の木を検査する。SSDFの検証結果として画面へ渡す値は未定。",
+      "impact": "表示できる本文と形式エラーを区別できれば、壊れた入力が空のPageに見えることを防げる。",
+      "sourceIds": [
+        "platform-api-source-wasm-responsibilities",
+        "platform-api-source-storage-format",
+        "platform-api-source-mock-loader",
+        "platform-api-source-mock-parse",
+        "platform-api-source-mock-request-state"
+      ],
+      "toDocument": [
+        "「フレームワーク(UI(WASM/Rust))」への追記案。WASMで受信したSSDFを検証し、最初は見出し・段落を画面へ渡す。失敗時はPageのIDと失敗箇所を返し、画面は選択中のPageに対応する結果を表示する。"
+      ],
+      "aiResearch": [
+        {
+          "question": "文書の検証に失敗した場合と、Pageの連続選択で前の応答が遅れた場合に、どの画面状態が必要か。",
+          "method": "正常な見出し・段落、未対応要素、AからBへ移った後に届くAの応答で、画面が受け取る値を照合する。",
+          "deliverable": "入力、WASMの結果、表示するPageまたはエラーを並べた3例。",
+          "humanDecision": "試作で表示する要素と、未対応要素を含む文書を閲覧できる範囲を決める。"
+        }
+      ],
+      "decisionNeeded": "初回は未対応要素の位置を示して原データを保持し、選択を変えた後に届く結果を表示対象から外すか。"
+    },
+    {
+      "id": "platform-api-error-cancel-retry",
+      "kind": "missing",
+      "title": "保存の応答が届かないときに、自分の変更の成否を確かめる",
+      "summary": "作成を含む書き込みには要求IDを付け、対象の更新と結果を権威側で一緒に確定する。同じ連携先が同一内容を再送すると元の結果を返す。競合時に比較する版と、結果を照会できる期間を検証する。",
+      "impact": "最新の本文には他端末の更新も入り得るため、再取得しただけでは自分の要求が反映されたか分からない。",
+      "sourceIds": [
+        "platform-api-source-server-responsibilities",
+        "platform-api-source-mock-request-state",
+        "platform-api-source-mock-edit",
+        "platform-api-source-guide-page"
+      ],
+      "toDocument": [
+        "作成応答が届かなければ同じ要求IDで照会・再送し、割り当て済みのPage IDと版を返す。同じIDで内容を変えた要求は拒否する。既存Pageに対する別の要求では基準版を照合し、古い入力を競合として扱う。"
+      ],
+      "aiResearch": [
+        {
+          "question": "保存直後に接続が切れ、続けて他端末が保存しても、元の要求の結果を特定できるか。",
+          "method": "応答喪失、同じ操作IDの再送、古い基準版からの別操作を順に当て、権威側の記録とクライアントに返す結果を比較する。",
+          "deliverable": "操作IDごとの照会結果、再送前後の確定版、古い基準版からの別操作に返す競合応答を並べた時系列例。",
+          "humanDecision": "操作の結果を照会できる期間と、競合時に利用者へ示す版を決める。"
+        }
+      ],
+      "decisionNeeded": "処理結果を照会できる期間と、期限経過後に二重作成を避けて利用者が確認する方法を決める。"
+    },
+    {
+      "id": "platform-api-page-write",
+      "kind": "clarification",
+      "title": "Pageの外部書き込みをHTTPとMCPで同じ権限にそろえる",
+      "summary": "初版で外部連携に開くのはPageの作成・タイトルと本文の変更・削除マーク。所有者が連携先ごとに対象Bookと操作を許可する。新規Pageは親の公開範囲を継承し、Bのみで始まる。既存Pageへの初回外部変更はAを保持してBを作る。",
+      "impact": "書き込みを許したBook以外には作用できないこと、古い読み取り資格情報が自動昇格しないことを、HTTPとMCPのどちらからも確認する必要がある。",
+      "sourceIds": [
+        "platform-api-source-guide-page",
+        "platform-api-source-v02-wire",
+        "platform-api-source-v02-permissions",
+        "platform-api-source-v02-oauth",
+        "platform-api-source-v02-mcp",
+        "platform-api-source-mcp-tools"
+      ],
+      "toDocument": [
+        "権威サーバーが毎回、実行者・Book・操作・親の所属と、更新時の基準版を照合する。MCPの一覧に出す操作と直接呼び出しの認可を一致させる。",
+        "削除は子孫を含むマークと非表示に限る。原本への反映、差分の取り消し、復元、現在のWorkShopのマーク済みをすべて完全削除する操作は所有者のGUIで行う。"
+      ],
+      "aiResearch": [
+        {
+          "question": "既存の読み取り資格情報、操作を限定した連携、許可を取り消した連携で同じ結果になるか。",
+          "method": "作品Aに作成・変更だけを許可し、HTTPとMCPの両方で作品Aの作成、作品Aの削除マーク、作品Bへの書き込みを試す。再送、許可取り消し直後、マーク中の親への子作成も含める。",
+          "deliverable": "操作別の許可・拒否と結果の照会例、MCPの一覧、権限外の要求後にA・B・マークが保たれる例。",
+          "humanDecision": "権限不足や基準版の競合を外部連携に伝えるエラーの表現を選ぶ。"
+        }
+      ],
+      "decisionNeeded": "権限外の対象IDや古い版を指定した場合に、どの情報を返せばページの公開範囲を守りながら再試行できるか。"
+    }
+  ]
+}

@@ -1,0 +1,191 @@
+/* Navigation layout and status. */
+#doc-nav {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+#doc-nav-body {
+  min-height: 0;
+  overflow: auto;
+}
+
+#doc-nav-disp-cond > * {
+  width: 100%;
+}
+
+#doc-nav-actions {
+  display: flex;
+  align-items: center;
+  padding: 0.125rem 0.25rem;
+}
+
+#doc-nav-reload {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.25rem;
+  color: var(--main-em1-font-color);
+}
+
+.doc-nav-message {
+  margin: 0.125rem 0.25rem;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.doc-nav-message:empty {
+  display: none;
+}
+
+.doc-nav-message.error {
+  color: var(--main-em0-font-color);
+}
+
+/* Tree palette: the row kind supplies colors to each cell or badge. */
+.tree-table .book {
+  --tree-color: var(--doc-color-book);
+  --tree-bg: var(--doc-color-book-bg);
+  --tree-text: var(--doc-color-book-font);
+}
+
+.tree-table .page {
+  --tree-color: var(--doc-color-page);
+  --tree-bg: var(--doc-color-page-bg);
+  --tree-text: var(--doc-color-page-font);
+}
+
+.tree-table .tag {
+  --tree-color: var(--doc-color-tag);
+  --tree-bg: var(--doc-color-tag-bg);
+  --tree-text: var(--doc-color-tag-font);
+}
+
+.tree-table .tag[data-tag-scope="global"] {
+  --tree-text: var(--doc-color-tag-global-font);
+}
+
+.tree-table .tag[data-tag-scope="workshop-local"] {
+  --tree-text: var(--doc-color-tag-workshop-local-tag);
+}
+
+.tree-table .tag[data-tag-scope="book-local"] {
+  --tree-text: var(--doc-color-tag-book-local-tag);
+}
+
+/* Hierarchy geometry and independent disclosure controls. */
+.tree-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 1px;
+}
+
+.tree-table .doc-head {
+  position: relative;
+  min-width: 0.5rem;
+  border-start-start-radius: 0.25rem;
+  border-end-start-radius: 0.25rem;
+  background: var(--tree-color);
+  color: var(--tree-text);
+  transition: min-width 0.2s;
+}
+
+.tree-table .doc-head:hover {
+  min-width: 0.6rem;
+  filter: brightness(1.5) saturate(1.5);
+}
+
+.tree-table .doc-toggle {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.tree-table .doc-toggle::before {
+  content: '';
+  position: absolute;
+  top: 0.6rem;
+  left: 50%;
+  width: 0.2rem;
+  height: 0.2rem;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.tree-table .doc-toggle[aria-expanded="false"]::before {
+  transform: translateX(-50%) rotate(-45deg);
+}
+
+/* Document opening, selection, and metadata. */
+.tree-table .doc-banner {
+  width: 100%;
+  border: 2px solid var(--tree-color);
+  border-radius: 0.25rem;
+  background: var(--tree-bg);
+  color: var(--tree-text);
+  vertical-align: middle;
+}
+
+.tree-table .doc-open {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  width: 100%;
+  padding: 0.15rem 0.25rem;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.tree-table .doc-open:hover {
+  background: rgb(255 255 255 / 0.15);
+}
+
+.tree-table .doc-open[aria-current="page"] {
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+
+.tree-table :is(.doc-open, .doc-toggle):focus-visible {
+  outline-color: currentColor;
+}
+
+.tree-table .doc-title {
+  font-weight: bold;
+}
+
+.tree-table .doc-banner.tag > .doc-title {
+  display: block;
+  padding: 0.15rem 0.25rem;
+}
+
+.tree-table .doc-count {
+  flex-shrink: 0;
+  padding-inline: 0.25rem;
+  border: 1px solid currentColor;
+  border-radius: 0.2rem;
+  background: var(--tree-bg);
+  color: var(--tree-text);
+  font-size: 0.75rem;
+}
+
+.tree-table .doc-id {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.tree-table .doc-knob {
+  vertical-align: middle;
+}

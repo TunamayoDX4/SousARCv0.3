@@ -1,0 +1,220 @@
+{
+  "schema_version": 1,
+  "doc-root": {
+    "type": "section",
+    "heading": {
+      "level": 1,
+      "title": "スプライトの生態"
+    },
+    "children": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "スプライトは森と水辺の境目を好みます。湿り気のある土や木々の変化を感じ取り、季節に合わせて生活の場所を移します。"
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "heading": {
+          "level": 2,
+          "title": "住まいと食べ物"
+        },
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "text",
+                "text": "古木の洞に落ち葉を敷き、近くの泉へ通える場所を住まいにします。木の実や花蜜を集めますが、翌年の芽吹きに必要な分は残しておきます。"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "ordered": false,
+            "children": [
+              {
+                "type": "list_item",
+                "children": [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "大きな群れよりも、互いに声が届く範囲の共同体で暮らす。"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "list_item",
+                "children": [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "雨の日は葉の裏を渡り、風の強い日は根元の道を使う。"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "list_item",
+                "children": [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "食べ物を見つけた場所を仲間と共有する。"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "heading": {
+          "level": 2,
+          "title": "一日の流れ"
+        },
+        "children": [
+          {
+            "type": "table",
+            "caption": "活動時間と過ごし方",
+            "children": [
+              {
+                "type": "table_row",
+                "children": [
+                  {
+                    "type": "table_cell",
+                    "header": true,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "時間帯"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "table_cell",
+                    "header": true,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "主な活動"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "table_row",
+                "children": [
+                  {
+                    "type": "table_cell",
+                    "header": false,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "明け方"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "table_cell",
+                    "header": false,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "水をくみ、住まいの周りを見回る。"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "table_row",
+                "children": [
+                  {
+                    "type": "table_cell",
+                    "header": false,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "昼"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "table_cell",
+                    "header": false,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "木陰で休み、道具を直す。"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "table_row",
+                "children": [
+                  {
+                    "type": "table_cell",
+                    "header": false,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "夕暮れ"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "table_cell",
+                    "header": false,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "食べ物を集め、共同体で分け合う。"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "heading": {
+              "level": 3,
+              "title": "冬の過ごし方"
+            },
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "寒さが厳しくなると活動を減らし、蓄えた木の実を少しずつ使います。近隣の共同体と住まいを共有することもあります。"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

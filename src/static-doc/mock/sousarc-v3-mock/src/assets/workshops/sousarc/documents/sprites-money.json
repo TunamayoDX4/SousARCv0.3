@@ -1,0 +1,216 @@
+{
+  "schema_version": 1,
+  "doc-root": {
+    "type": "section",
+    "heading": {
+      "level": 1,
+      "title": "スプライトの通貨"
+    },
+    "children": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "スプライトの小さな取引では、物々交換と共同体ごとの交換札を併用します。札そのものより、誰がどの仕事を引き受けたかという記録が大切にされます。"
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "heading": {
+          "level": 2,
+          "title": "交換札の仕組み"
+        },
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "text",
+                "text": "交換札には磨いた種を使い、仕事の種類を示す印を刻みます。同じ数の札でも、遠くの共同体で同じ価値になるとは限りません。"
+              }
+            ]
+          },
+          {
+            "type": "table",
+            "caption": "交換の例",
+            "children": [
+              {
+                "type": "table_row",
+                "children": [
+                  {
+                    "type": "table_cell",
+                    "header": true,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "受け取るもの"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "table_cell",
+                    "header": true,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "渡すもの・引き受けること"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "table_row",
+                "children": [
+                  {
+                    "type": "table_cell",
+                    "header": false,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "新しい水くみの器"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "table_cell",
+                    "header": false,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "古い器の材料と修理の手伝い。"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "table_row",
+                "children": [
+                  {
+                    "type": "table_cell",
+                    "header": false,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "冬の木の実"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "table_cell",
+                    "header": false,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "春になってからの種まきの手伝い。"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "table_row",
+                "children": [
+                  {
+                    "type": "table_cell",
+                    "header": false,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "旅の道案内"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "table_cell",
+                    "header": false,
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "別の土地で聞いた話や道の情報。"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "heading": {
+          "level": 2,
+          "title": "取引で大切にすること"
+        },
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "数をそろえるだけではなく、互いが何を必要としているかを確かめる。"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "ordered": false,
+            "children": [
+              {
+                "type": "list_item",
+                "children": [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "約束は、その場にいる仲間にも聞いてもらう。"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "list_item",
+                "children": [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "季節や天候が変わったときは、約束の内容を相談し直す。"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "list_item",
+                "children": [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "贈り物と取引を混同しない。"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

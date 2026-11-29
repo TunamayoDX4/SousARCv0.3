@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "doc-root": {
+    "type": "section",
+    "heading": {
+      "level": 1,
+      "title": "スプライトの子育て"
+    },
+    "children": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "幼いスプライトは、親だけでなく共同体全体に見守られて育ちます。大人たちはその日の仕事に合わせて、交代で子どもたちに付き添います。"
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "heading": {
+          "level": 2,
+          "title": "見守りの約束"
+        },
+        "children": [
+          {
+            "type": "list",
+            "ordered": true,
+            "children": [
+              {
+                "type": "list_item",
+                "children": [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "朝の集まりで、その日の見守り役を決める。"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "list_item",
+                "children": [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "出掛ける先と帰る時刻を、住まいに残る仲間へ伝える。"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "list_item",
+                "children": [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "夕暮れには皆で戻り、見つけたものを語り合う。"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "heading": {
+          "level": 2,
+          "title": "はじめての外出"
+        },
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "text",
+                "text": "最初の遠出は、住まいから見える小さな泉までです。大人は先回りして答えを教えず、子どもが見つけた音や匂いを一緒に確かめます。"
+              }
+            ]
+          },
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "strong",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "危険を遠ざけること"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "text",
+                    "text": "と、世界に触れる機会を残すこと。その両方を大切にする。"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

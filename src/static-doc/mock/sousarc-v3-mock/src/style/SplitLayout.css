@@ -1,0 +1,86 @@
+/* A split owns its axis and sizing; each pane owns the scrolling of its content. */
+.split-layout {
+  --split-divider-gap: 0.125rem;
+  --split-divider-size: calc(var(--split-divider-gap) + 2px);
+
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.split-layout[data-direction="rows"] {
+  flex-direction: column;
+}
+
+.split-pane {
+  display: flex;
+  flex-shrink: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.split-pane[hidden] {
+  display: none;
+}
+
+/* Share very small viewports instead of letting the minimums overflow the frame. */
+.split-layout[data-direction="columns"] > .split-pane {
+  min-width: min(var(--split-pane-min-size),
+    calc((100% - var(--split-divider-size) * var(--split-divider-count)) / var(--split-pane-count)));
+}
+
+.split-layout[data-direction="rows"] > .split-pane {
+  min-height: min(var(--split-pane-min-size),
+    calc((100% - var(--split-divider-size) * var(--split-divider-count)) / var(--split-pane-count)));
+}
+
+.pane-separator {
+  flex: 0 0 var(--split-divider-size);
+  align-self: stretch;
+  border: 0 solid var(--main-border-color);
+  background: var(--main-bg-color);
+  touch-action: none;
+  user-select: none;
+}
+
+.split-layout[data-direction="columns"] > .pane-separator {
+  border-inline-width: 1px;
+  cursor: col-resize;
+}
+
+.split-layout[data-direction="rows"] > .pane-separator {
+  border-block-width: 1px;
+  cursor: row-resize;
+}
+
+.pane-separator:hover,
+.pane-separator:focus-visible {
+  border-color: var(--doc-color-book);
+  background: var(--button-bg-color);
+}
+
+.pane-separator:focus-visible {
+  outline: 1px solid var(--doc-color-book);
+  outline-offset: -1px;
+}
+
+.split-layout[data-resizing] > .pane-separator {
+  border-color: var(--doc-color-book);
+}
+
+body:has(.split-layout[data-resizing]) * {
+  user-select: none !important;
+}
+
+body:has(.split-layout[data-resizing="columns"]),
+body:has(.split-layout[data-resizing="columns"]) * {
+  cursor: col-resize !important;
+}
+
+body:has(.split-layout[data-resizing="rows"]),
+body:has(.split-layout[data-resizing="rows"]) * {
+  cursor: row-resize !important;
+}

@@ -1,0 +1,185 @@
+/* Shared reading/editing theme; UI controls use their own component styles. */
+.document-theme {
+  --doc-surface: #fbfcf9;
+  --doc-accent: var(--header-bg-color);
+  --doc-text: var(--main-font-color);
+  --doc-border: var(--main-border-color);
+  --doc-block-gap: 0.85rem;
+  --doc-section-gap: 1.8rem;
+  --doc-measure: 76ch;
+}
+
+.doc-viewer {
+  min-height: 100%;
+  padding: clamp(1rem, 3vw, 2rem);
+  background: var(--doc-surface);
+  color: var(--doc-text);
+}
+
+.doc-viewer-status {
+  max-width: var(--doc-measure);
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+.doc-viewer-status > * + * {
+  margin-top: 1rem;
+}
+
+.doc-viewer-status [role="alert"] {
+  color: var(--main-em0-font-color);
+}
+
+/* Reading rhythm. These rules never style application chrome. */
+.doc-content {
+  max-width: var(--doc-measure);
+  margin-inline: auto;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.doc-content :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote) {
+  margin: 0;
+}
+
+.doc-content .doc-section > * + * {
+  margin-top: var(--doc-block-gap);
+}
+
+.doc-content .doc-section > .doc-section {
+  margin-top: var(--doc-section-gap);
+}
+
+/* Heading levels follow the v2 viewer's accent and hierarchy. */
+.doc-content .doc-heading {
+  padding-inline-start: 0.65rem;
+  border-inline-start: 3px solid var(--doc-accent);
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.doc-content .doc-heading--level-1 {
+  padding-bottom: 0.45rem;
+  border-bottom: 3px solid var(--doc-accent);
+  font-size: 1.8rem;
+}
+
+.doc-content .doc-heading--level-2 {
+  padding-block: 0.3rem;
+  border-top: 1px solid var(--doc-border);
+  border-inline-start-width: 5px;
+  font-size: 1.4rem;
+}
+
+.doc-content .doc-heading--level-3 {
+  border-inline-start-width: 7px;
+  font-size: 1.15rem;
+}
+
+.doc-content :is(.doc-heading--level-4, .doc-heading--level-5, .doc-heading--level-6) {
+  font-size: 1rem;
+}
+
+/* Paragraphs and inline marks. */
+.doc-content p {
+  text-indent: 1em;
+}
+
+.doc-content strong {
+  font-weight: 750;
+}
+
+.doc-content em {
+  text-emphasis: dot;
+  font-style: normal;
+}
+
+.doc-content code {
+  padding: 0.1em 0.3em;
+  border: 1px solid var(--doc-border);
+  border-radius: 0.2rem;
+  background: hsl(from var(--doc-accent) h s l / 0.08);
+  font-family: ui-monospace, monospace;
+  font-size: 0.9em;
+  box-decoration-break: clone;
+}
+
+/* Ordered and unordered lists, including nested content. */
+.doc-content :is(ul, ol) {
+  padding-inline-start: 1.6rem;
+  list-style-position: outside;
+}
+
+.doc-content ul {
+  list-style-type: disc;
+}
+
+.doc-content ol {
+  list-style-type: decimal;
+}
+
+.doc-content li + li,
+.doc-content li > * + * {
+  margin-top: 0.4rem;
+}
+
+.doc-content li p {
+  text-indent: 0;
+}
+
+/* Quotes. */
+.doc-content blockquote {
+  padding: 0.7rem 1rem;
+  border-inline-start: 0.25rem solid var(--doc-accent);
+  background: hsl(from var(--doc-accent) h s l / 0.08);
+}
+
+.doc-content blockquote p {
+  text-indent: 0;
+}
+
+.doc-content blockquote > * + * {
+  margin-top: var(--doc-block-gap);
+}
+
+/* Tables scroll locally instead of widening the application grid. */
+.doc-content .doc-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.doc-content .doc-table-scroll:focus-visible {
+  outline: 2px solid var(--doc-accent);
+  outline-offset: -2px;
+}
+
+.doc-content table {
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  overflow-wrap: normal;
+}
+
+.doc-content caption {
+  padding-bottom: 0.4rem;
+  text-align: start;
+  font-weight: 600;
+}
+
+.doc-content :is(th, td) {
+  min-width: 7rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--doc-border);
+  text-align: start;
+  vertical-align: top;
+}
+
+.doc-content th {
+  background: hsl(from var(--doc-accent) h s l / 0.12);
+  font-weight: 700;
+}
+
+.doc-content tbody tr:nth-child(even) td {
+  background: hsl(from var(--doc-accent) h s l / 0.04);
+}

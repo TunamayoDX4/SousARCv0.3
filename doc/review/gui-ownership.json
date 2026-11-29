@@ -1,0 +1,486 @@
+{
+  "schemaVersion": 1,
+  "feature": {
+    "id": "gui-ownership",
+    "title": "GUI・所有構造・用語",
+    "summary": "原典の所有構造を基に、合意済みのPageの表示・削除保護と、Tag・Book・Storyへ広げる際に必要な権限と復元条件を整理する。"
+  },
+  "checkedAt": "2026-11-23T15:56:25Z",
+  "sources": [
+    {
+      "id": "gui-ownership-source-glossary-user",
+      "kind": "sousarc",
+      "title": "機能・用語整理",
+      "itemId": "7c5ee39c-69ca-4159-bb89-e1609d6d2cd7",
+      "heading": "ユーザ(User)",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:18Z"
+    },
+    {
+      "id": "gui-ownership-source-glossary-workshop",
+      "kind": "sousarc",
+      "title": "機能・用語整理",
+      "itemId": "7c5ee39c-69ca-4159-bb89-e1609d6d2cd7",
+      "heading": "ワークショップ(WorkShop)",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:18Z"
+    },
+    {
+      "id": "gui-ownership-source-glossary-bookshelf",
+      "kind": "sousarc",
+      "title": "機能・用語整理",
+      "itemId": "7c5ee39c-69ca-4159-bb89-e1609d6d2cd7",
+      "heading": "本棚(BookShelf)",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:18Z"
+    },
+    {
+      "id": "gui-ownership-source-document-book",
+      "kind": "sousarc",
+      "title": "v3文書データ仕様",
+      "itemId": "540855a4-ff5f-4f38-8e96-3e48a01058d5",
+      "heading": "Book",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:18Z"
+    },
+    {
+      "id": "gui-ownership-source-document-page",
+      "kind": "sousarc",
+      "title": "v3文書データ仕様",
+      "itemId": "540855a4-ff5f-4f38-8e96-3e48a01058d5",
+      "heading": "Page",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:18Z"
+    },
+    {
+      "id": "gui-ownership-source-glossary-tag",
+      "kind": "sousarc",
+      "title": "機能・用語整理",
+      "itemId": "7c5ee39c-69ca-4159-bb89-e1609d6d2cd7",
+      "heading": "タグ(Tag)",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:18Z"
+    },
+    {
+      "id": "gui-ownership-source-document-tag",
+      "kind": "sousarc",
+      "title": "v3文書データ仕様",
+      "itemId": "540855a4-ff5f-4f38-8e96-3e48a01058d5",
+      "heading": "Tag",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:18Z"
+    },
+    {
+      "id": "gui-ownership-source-glossary-external-api",
+      "kind": "sousarc",
+      "title": "機能・用語整理",
+      "itemId": "7c5ee39c-69ca-4159-bb89-e1609d6d2cd7",
+      "heading": "外部API(External API)",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:18Z"
+    },
+    {
+      "id": "gui-ownership-source-server-roles",
+      "kind": "sousarc",
+      "title": "重要な変更点",
+      "itemId": "12d16aee-dd13-457e-ad36-75b2b2ab9c7f",
+      "heading": "サーバの責務・機能分離",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:18Z"
+    },
+    {
+      "id": "gui-ownership-source-glossary-search",
+      "kind": "sousarc",
+      "title": "機能・用語整理",
+      "itemId": "7c5ee39c-69ca-4159-bb89-e1609d6d2cd7",
+      "heading": "検索(Search)",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:18Z"
+    },
+    {
+      "id": "gui-ownership-source-v02-reference",
+      "kind": "sousarc",
+      "title": "実装方針",
+      "itemId": "41267206-b308-47bd-876b-ba486a5523cb",
+      "heading": "SousARC v0.2のコードの扱い",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:18Z"
+    },
+    {
+      "id": "gui-ownership-source-style-policy",
+      "kind": "sousarc",
+      "title": "実装方針",
+      "itemId": "41267206-b308-47bd-876b-ba486a5523cb",
+      "heading": "デザイン・スタイル・テーマ",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:18Z"
+    },
+    {
+      "id": "gui-ownership-source-native-client",
+      "kind": "sousarc",
+      "title": "開発言語・ライブラリ・FW",
+      "itemId": "5dcc5288-0763-4349-b4e1-621fc596c492",
+      "heading": "Tauri",
+      "status": "idea",
+      "checkedAt": "2026-11-23T14:59:18Z"
+    },
+    {
+      "id": "gui-ownership-source-mock-loader",
+      "kind": "code",
+      "title": "モックが1つのWorkShopのBook一覧を読み込む箇所",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/documents/loadWorkshop.ts:60",
+      "checkedAt": "2026-11-23T15:02:26Z"
+    },
+    {
+      "id": "gui-ownership-source-mock-tree",
+      "kind": "code",
+      "title": "モックで子Pageを順にたどってツリーの行を作る処理",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/doc-nav/tree.ts:35",
+      "checkedAt": "2026-11-23T15:02:26Z"
+    },
+    {
+      "id": "gui-ownership-source-mock-tree-view",
+      "kind": "code",
+      "title": "モックがBook配下のTag名を表示する行",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/doc-nav/DocTree.tsx:48",
+      "checkedAt": "2026-11-23T15:02:26Z"
+    },
+    {
+      "id": "gui-ownership-source-mock-search",
+      "kind": "code",
+      "title": "モックのヘッダにある検索欄と検索設定",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/PageHeader.tsx:8",
+      "checkedAt": "2026-11-23T15:02:26Z"
+    },
+    {
+      "id": "gui-ownership-source-mock-navigation",
+      "kind": "code",
+      "title": "モックの一覧にある表示条件と対象項目",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/DocNav.tsx:44",
+      "checkedAt": "2026-11-23T15:02:26Z"
+    },
+    {
+      "id": "gui-ownership-source-mock-app",
+      "kind": "code",
+      "title": "モックが再読込後にタブごとの選択を復元する処理",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/App.tsx:26",
+      "checkedAt": "2026-11-23T15:02:26Z"
+    },
+    {
+      "id": "gui-ownership-source-mock-tabs",
+      "kind": "code",
+      "title": "モックの閲覧・編集タブと追加ボタン",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/PageMain.tsx:61",
+      "checkedAt": "2026-11-23T15:02:26Z"
+    },
+    {
+      "id": "gui-ownership-source-mock-viewer",
+      "kind": "code",
+      "title": "モックの本文取得中・取得失敗の表示と再試行",
+      "location": "src/static-doc/mock/sousarc-v3-mock/src/app/documents/DocumentViewer.tsx:8",
+      "checkedAt": "2026-11-23T15:02:26Z"
+    },
+    {
+      "id": "gui-ownership-source-official-tabs",
+      "kind": "official",
+      "title": "W3C WAI-ARIA APG「Tabs Pattern」",
+      "url": "https://www.w3.org/WAI/ARIA/apg/patterns/tabs/",
+      "heading": "Keyboard Interaction",
+      "checkedAt": "2026-11-23T15:02:26Z"
+    },
+    {
+      "id": "gui-ownership-source-guide-page",
+      "kind": "guide",
+      "title": "フロントエンド本体への実装指針",
+      "heading": "Pageの外部書き込みと原本保護",
+      "checkedAt": "2026-11-23T15:56:25Z"
+    },
+    {
+      "id": "gui-ownership-source-guide-delete",
+      "kind": "guide",
+      "title": "フロントエンド本体への実装指針",
+      "heading": "削除マークを復元する・完全削除する",
+      "checkedAt": "2026-11-23T15:56:25Z"
+    },
+    {
+      "id": "gui-ownership-source-guide-scope",
+      "kind": "guide",
+      "title": "フロントエンド本体への実装指針",
+      "heading": "他の文書種別への適用調査",
+      "checkedAt": "2026-11-23T15:56:25Z"
+    },
+    {
+      "id": "gui-ownership-source-v02-local-tag",
+      "kind": "code",
+      "title": "v0.2のローカルTagの範囲・説明文と公開設定",
+      "location": "sousarc_v0.2/crates/sousarc-domain/src/tag.rs:80",
+      "checkedAt": "2026-11-23T15:56:25Z"
+    },
+    {
+      "id": "gui-ownership-source-v02-tag-assignment",
+      "kind": "code",
+      "title": "v0.2のTag削除でBook・Pageの付与を解除する処理",
+      "location": "sousarc_v0.2/crates/sousarc-domain/src/workspace/deletion.rs:565",
+      "checkedAt": "2026-11-23T15:56:25Z"
+    },
+    {
+      "id": "gui-ownership-source-v02-tag-reference",
+      "kind": "code",
+      "title": "v0.2の文書内リンクと構造化されたTag参照の収集",
+      "location": "sousarc_v0.2/crates/sousarc-tag-service/src/reference.rs:37",
+      "checkedAt": "2026-11-23T15:56:25Z"
+    },
+    {
+      "id": "gui-ownership-source-v02-page-delete",
+      "kind": "code",
+      "title": "v0.2が親Pageと子孫を取り除く処理",
+      "location": "sousarc_v0.2/crates/sousarc-domain/src/workspace/deletion.rs:214",
+      "checkedAt": "2026-11-23T15:56:25Z"
+    },
+    {
+      "id": "gui-ownership-source-v02-book-delete",
+      "kind": "code",
+      "title": "v0.2でBookとともに削除する所有物",
+      "location": "sousarc_v0.2/crates/sousarc-domain/src/workspace/deletion.rs:84",
+      "checkedAt": "2026-11-23T15:56:25Z"
+    },
+    {
+      "id": "gui-ownership-source-v02-story-delete",
+      "kind": "code",
+      "title": "v0.2でStoryが所有する章・プロット・完成原稿",
+      "location": "sousarc_v0.2/crates/sousarc-domain/src/workspace/deletion.rs:345",
+      "checkedAt": "2026-11-23T15:56:25Z"
+    },
+    {
+      "id": "gui-ownership-source-v02-story-references",
+      "kind": "code",
+      "title": "他Bookの資料Pageを参照するプロット・完成原稿のv0.2テスト",
+      "location": "sousarc_v0.2/crates/sousarc-domain/src/workspace/tests/deletion.rs:178",
+      "checkedAt": "2026-11-23T15:56:25Z"
+    },
+    {
+      "id": "gui-ownership-source-v02-dictionary",
+      "kind": "code",
+      "title": "v0.2の辞書項目の所有者・読み・品詞・概要",
+      "location": "sousarc_v0.2/crates/sousarc-domain/src/dictionary.rs:17",
+      "checkedAt": "2026-11-23T15:56:25Z"
+    }
+  ],
+  "findings": [
+    {
+      "id": "gui-ownership-owner-boundaries",
+      "kind": "clarification",
+      "title": "WorkShopを切り替えたときのBook一覧と作成先",
+      "summary": "用語集ではUserがWorkShopを所有し、旧BookShelfの役割をUserとWorkShopに分ける。モックは1つのWorkShopのBook一覧を読み込む。複数のWorkShopを使う場合の所属先の選び方は未記載。",
+      "impact": "同名のBookが別々のWorkShopにあると、名前だけでは開いた先や新規作成先を見分けられない。",
+      "sourceIds": [
+        "gui-ownership-source-glossary-user",
+        "gui-ownership-source-glossary-workshop",
+        "gui-ownership-source-glossary-bookshelf",
+        "gui-ownership-source-mock-loader"
+      ],
+      "toDocument": [
+        "Bookの作成画面には現在のWorkShop名を表示し、作成を確定する前に所属先を確認できる案を記す。",
+        "WorkShopを切り替えた直後の一覧、選択中のBook、一覧が空のときの表示を定める。"
+      ],
+      "aiResearch": [
+        {
+          "question": "同名のBookがあっても、利用者は現在地と作成先を確かめられるか。",
+          "method": "2つのWorkShopに同名のBookを置き、一方からもう一方に切り替えてBookを作成する例を用意する。",
+          "deliverable": "切替前後のWorkShop名、表示するBook、新しいBookの所属先を示す画面例。",
+          "humanDecision": "作成時に別のWorkShopを指定できるかを選ぶ。"
+        }
+      ],
+      "decisionNeeded": "1つのBookが属せるWorkShopの数と、切替時の既定の選択先を決める。"
+    },
+    {
+      "id": "gui-ownership-page-hierarchy",
+      "kind": "clarification",
+      "title": "親Pageの削除マーク・復元と、移動後の階層",
+      "summary": "Pageの削除はGUI・外部連携とも、親と子孫の一括マークに決まった。A・Bと親子関係を保持し、通常の閲覧経路から隠す。所有者はWorkShopの削除済み一覧で復元・完全削除できる。Bookをまたぐ移動は別の判断が要る。",
+      "impact": "マーク時にv0.2の実削除を呼ぶと子孫を復元できない。確認中に対象が入れ替わると、同じ件数でも別のPageを消すおそれがある。",
+      "sourceIds": [
+        "gui-ownership-source-document-book",
+        "gui-ownership-source-document-page",
+        "gui-ownership-source-mock-tree",
+        "gui-ownership-source-guide-delete",
+        "gui-ownership-source-v02-page-delete"
+      ],
+      "toDocument": [
+        "同じBook内の移動では、子孫をまとめて移し、自分や子孫を移動先に選べない案を試す。",
+        "復元後のID・親・順序と個別マークを照合する。完全削除時は現在のWorkShopの対象IDと状態を再検証し、変化があれば一覧を更新して再確認する。"
+      ],
+      "aiResearch": [
+        {
+          "question": "移動と削除マークの後、子Pageの親と閲覧状態を復元できるか。",
+          "method": "親・子・孫を用意し、子を先にマークしてから親をマーク・復元する。別の例では完全削除の確認中に対象を1件復元し別の1件をマークする。移動の例では子をBook直下へ移す。",
+          "deliverable": "通常ツリーと削除済み一覧の前後、確認時と確定時の対象ID、移動後の親と順序。",
+          "humanDecision": "Bookをまたぐ移動の範囲と、マーク中の親を持つ子を復元する際の表示を選ぶ。"
+        }
+      ],
+      "decisionNeeded": "Bookをまたぐ移動の可否と、復元時に親もマーク中の場合の案内を決める。"
+    },
+    {
+      "id": "gui-ownership-tag-application",
+      "kind": "missing",
+      "title": "Tag自体の編集と、文書への付与・解除を誰に許すか",
+      "summary": "Book Local TagはBook単位の許可で名前と説明文を保護しやすい。WorkShop Local Tagの改名は複数Bookに、Global Tagの変更は他ユーザーにも及ぶ。利用者登録のGlobal Tagは本文を持たず、登録数にはユーザーごとの上限がある。",
+      "impact": "Pageの変更許可はタイトル・本文が対象。既存TagをそのPageに付けること、共有Tagを改名すること、Tagの説明文を読むことはそれぞれ影響範囲が違う。",
+      "sourceIds": [
+        "gui-ownership-source-glossary-tag",
+        "gui-ownership-source-document-tag",
+        "gui-ownership-source-mock-tree-view",
+        "gui-ownership-source-guide-scope",
+        "gui-ownership-source-v02-local-tag",
+        "gui-ownership-source-v02-tag-assignment",
+        "gui-ownership-source-v02-tag-reference"
+      ],
+      "toDocument": [
+        "外部へ開く操作ごとにTagの所属、付与先のBook、必要な権限を並べる。同名TagはIDと所属で区別する。",
+        "削除マーク中はTag名・逆引きを隠し、付与先の文書、付与ID、本文中の参照を保持する案を試す。WorkShop単位の完全削除は所有する対象に限る。",
+        "Pageを別Bookへ移す際は、元のBook Local Tagの解除を先に求める案と、対象を示して移動と同時に解除する案を比較する。"
+      ],
+      "aiResearch": [
+        {
+          "question": "共有Tagをマーク・復元した場合、どの文書に同じTagが再表示されるか。",
+          "method": "同名のBook Local TagとWorkShop Local Tagを作り、共有Tagを2冊に付ける。マーク・復元後の選択欄、検索、逆引き、説明文、付与IDを照合する。利用者登録のGlobal Tagが上限に達した例では、マーク中の登録枠も比較する。",
+          "deliverable": "登録経路・操作別の権限表、2冊の付与状態と検索結果、上限到達時の比較例。",
+          "humanDecision": "付与・解除と共有Tag管理の委任範囲、利用者登録・管理者登録のGlobal Tagに認める外部操作を選ぶ。"
+        }
+      ],
+      "decisionNeeded": "外部連携にTagの付け外しを許すか。WorkShop共有Tagを誰が管理するか。Global Tagの登録・改名・削除をどの登録経路で許すか。"
+    },
+    {
+      "id": "gui-ownership-public-viewing",
+      "kind": "missing",
+      "title": "所有者以外に一覧・検索結果・本文をどこまで見せるか",
+      "summary": "新規Pageは親の公開範囲を継承する。各Pageを読める人には最新の保存済みB、BがまだなければAを表示する。削除マークは通常の一覧・検索・プレビュー・直接取得に共通で適用する。未ログイン時の一般的な閲覧権限は別途定める。",
+      "impact": "本文の閲覧を制限しても、検索結果や一覧に文書名や抜粋が出れば、その内容の一部が伝わる。",
+      "sourceIds": [
+        "gui-ownership-source-glossary-user",
+        "gui-ownership-source-glossary-external-api",
+        "gui-ownership-source-server-roles",
+        "gui-ownership-source-guide-page"
+      ],
+      "toDocument": [
+        "通常の閲覧経路すべてで権限・削除マーク・表示する版を照合する。所有者・他のユーザー・未ログインの各場合に、読める公開範囲と、取得できる名称・抜粋・本文を例示する。"
+      ],
+      "aiResearch": [
+        {
+          "question": "同じ文書を別の入口から開いても、閲覧者に許した範囲を保てるか。",
+          "method": "各閲覧者について、同じPageを一覧、検索結果、直接表示から開く例を作る。親だけを見られる場合と、閲覧権限を変更した直後も含める。",
+          "deliverable": "閲覧者と入口ごとに見せる名称・抜粋・本文・操作ボタンと、権限変更後に画面から外す項目の一覧。",
+          "humanDecision": "未ログインでの閲覧を提供するか、閲覧できない文書の存在を示すかを選ぶ。"
+        }
+      ],
+      "decisionNeeded": "所有者以外への公開範囲と、その範囲に従って各画面が取得・表示できる情報を決める。"
+    },
+    {
+      "id": "gui-ownership-search-scope",
+      "kind": "clarification",
+      "title": "検索範囲の選び方と結果から開く位置",
+      "summary": "用語集ではグローバル検索はWorkShop横断、ローカル検索はWorkShop内を対象とし、Book・Pageの内容からページやセクションを探す。モックのヘッダ検索はデザイン表示で、一覧にはID・タイトルの表示条件欄がある。",
+      "impact": "本文だけにある語を入力したとき、一覧の絞り込みと文書検索では期待する結果が異なる。",
+      "sourceIds": [
+        "gui-ownership-source-glossary-search",
+        "gui-ownership-source-mock-search",
+        "gui-ownership-source-mock-navigation"
+      ],
+      "toDocument": [
+        "ヘッダには検索範囲を表示し、一覧の表示条件とTagによる絞り込みは現在の一覧に適用する案を記す。",
+        "検索結果にはWorkShop名、Book名、該当するPageまたはセクションを示し、選んだ位置を開く案を記す。"
+      ],
+      "aiResearch": [
+        {
+          "question": "同じ語を各入口に入れたとき、期待件数と移動先を説明できるか。",
+          "method": "2つのWorkShopに、本文だけに同じ語を含むPageを1件ずつ用意する。両方を閲覧できる利用者で、一覧のタイトル絞り込み、ローカル検索、グローバル検索を比べる。",
+          "deliverable": "この例で期待する件数（0件・1件・2件）と、結果を選んで開くPageまたはセクション。",
+          "humanDecision": "既定の検索範囲と、セクションまで直接開くかを選ぶ。"
+        }
+      ],
+      "decisionNeeded": "検索範囲を選ぶ入口、一覧条件の適用先、結果を開く位置を決める。"
+    },
+    {
+      "id": "gui-ownership-navigation-display",
+      "kind": "missing",
+      "title": "文書を開くタブと再読込後の戻り先",
+      "summary": "モックは閲覧・編集の2タブで個別に文書を選び、再読込で選択中の文書が消えると先頭の文書を選び直す。本文取得の失敗には再試行ボタンがある。原典は製品版でのタブの単位や復帰先を指定していない。",
+      "impact": "別の入口から文書を開いたときや取得をやり直したときに、どの本文と下書きが画面に残るかを予測できない。",
+      "sourceIds": [
+        "gui-ownership-source-style-policy",
+        "gui-ownership-source-mock-app",
+        "gui-ownership-source-mock-tabs",
+        "gui-ownership-source-mock-viewer",
+        "gui-ownership-source-official-tabs"
+      ],
+      "toDocument": [
+        "通常の選択は現在のタブに開く案を基に、検索結果や直接リンクの開き先、選択先が消えたときの戻り先を示す。",
+        "読込中・本文未登録・取得失敗の表示を定める。タブを閉じる操作を提供する場合は、残る下書きと次にフォーカスする要素も記す。"
+      ],
+      "aiResearch": [
+        {
+          "question": "閲覧中の文書と編集中の下書きが異なるとき、操作後の現在地を追えるか。",
+          "method": "閲覧中のAと編集中のBを用意し、検索結果から開く、Aを一覧から除いて再読込する、本文取得を再試行する場合を比較する。タブ操作はW3Cのキー操作例と照合する。",
+          "deliverable": "各操作後の選択行、タブ、本文、下書き、キーボードフォーカスの遷移表。",
+          "humanDecision": "初期版でタブの追加・終了や直接リンクを提供するかを選ぶ。"
+        }
+      ],
+      "decisionNeeded": "タブと文書の対応、選択を保持する条件、再試行・選択先消失後の戻り先を決める。"
+    },
+    {
+      "id": "gui-ownership-gui-acceptance",
+      "kind": "clarification",
+      "title": "モックとv0.2を参照してWeb・Nativeの合格条件を決める",
+      "summary": "実装方針ではモックがデザインの基礎となり、配色と機能はv0.2の実装を参照する。技術資料はNative版でもWeb UIへ転用できる実装を基本とする。比較する版・画面と、両環境で確認する操作は未指定。",
+      "impact": "参照した画面やテーマが異なると、配色の差と操作の不具合を同じ基準で判定できない。",
+      "sourceIds": [
+        "gui-ownership-source-v02-reference",
+        "gui-ownership-source-style-policy",
+        "gui-ownership-source-native-client",
+        "gui-ownership-source-mock-tree-view",
+        "gui-ownership-source-mock-viewer"
+      ],
+      "toDocument": [
+        "画面ごとにモックの版、配色・機能を参照したv0.2の版とテーマ、採用する点を記録する。",
+        "WebとNativeで同じPageを選び、本文の取得に失敗した後に再試行する手順を共通の受入例にする。"
+      ],
+      "aiResearch": [
+        {
+          "question": "同じ操作を両環境で試して、仕様案に沿って合否を判断できるか。",
+          "method": "ナビでのPage選択と本文の再試行を例に、比較用の画面、入力、期待する本文・通知を1行ずつ記す。",
+          "deliverable": "参照版・テーマ、共通の期待結果、Native固有の例外を記録できる受入表。",
+          "humanDecision": "比較に使う版とテーマ、Native固有の操作を認める条件を選ぶ。"
+        }
+      ],
+      "decisionNeeded": "初期版で合格が必要な画面と、Web・Nativeの双方で保証する操作を決める。"
+    },
+    {
+      "id": "gui-ownership-related-writes",
+      "kind": "clarification",
+      "title": "Book・Story・辞書で保護する本文と所有物を特定する",
+      "summary": "Bookの新規作成には作成先WorkShopでの許可が必要になる。v0.3原典はBookにPage・Story・Book Local Tagが属すると定める。v0.2のStoryは章・プロット・完成原稿を所有し、資料PageはIDで参照する。辞書項目のv0.3採用は未確認。",
+      "impact": "所有する子と資料として参照するPageを混同すると、別作品から読めるはずの資料まで隠れてしまう。",
+      "sourceIds": [
+        "gui-ownership-source-guide-scope",
+        "gui-ownership-source-document-book",
+        "gui-ownership-source-v02-book-delete",
+        "gui-ownership-source-v02-story-delete",
+        "gui-ownership-source-v02-story-references",
+        "gui-ownership-source-v02-dictionary"
+      ],
+      "toDocument": [
+        "Bookはタイトルと説明文、Story系は本文をA/B比較する試作を置く。章順・所属と本文差分を別々に評価する。",
+        "Bookを復元しても元から個別にマークされていた子は隠したままにする例を示す。辞書の見出し語・読み・品詞・概要はv3で採用する場合に評価する。"
+      ],
+      "aiResearch": [
+        {
+          "question": "外部からStoryのマークを求めたとき、資料Pageの閲覧と子の復元を両立できるか。",
+          "method": "作品Aのプロットが作品Bの資料Pageを参照する例で、Storyの前後の一覧・検索・直接取得を比較する。別の例でBook全体をマークし、共有Tagと独立した子のマークを確認する。",
+          "deliverable": "所有物・参照先ごとの操作可否、マーク中と復元後の表示、Book作成に必要な権限。",
+          "humanDecision": "Book・Storyのどの操作を外部へ開くか、辞書項目をv0.3の対象にするかを決める。"
+        }
+      ],
+      "decisionNeeded": "Book・Storyで本文編集に続いて作成・階層単位の削除を提供するか。辞書はv0.3で採用するか。"
+    }
+  ]
+}

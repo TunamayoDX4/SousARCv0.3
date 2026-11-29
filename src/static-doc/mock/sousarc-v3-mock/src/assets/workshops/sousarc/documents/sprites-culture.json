@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "doc-root": {
+    "type": "section",
+    "heading": {
+      "level": 1,
+      "title": "スプライトの文化"
+    },
+    "children": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "スプライトの文化は、季節の変化を仲間と確かめる営みから生まれました。大きな建物や記念碑よりも、歌や道具に記憶を残します。"
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "heading": {
+          "level": 2,
+          "title": "季節の集い"
+        },
+        "children": [
+          {
+            "type": "list",
+            "ordered": false,
+            "children": [
+              {
+                "type": "list_item",
+                "children": [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "芽吹きの集い：新しい葉を見つけた場所を報告し合う。"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "list_item",
+                "children": [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "雨音の夜：住まいに集まり、古い旅の話を聞く。"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "list_item",
+                "children": [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "実りの交換会：収穫物と手仕事の道具を持ち寄る。"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "heading": {
+          "level": 2,
+          "title": "贈り物と約束"
+        },
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "text",
+                "text": "贈り物には、受け取った相手が使い道を考えられる余地を残します。磨いた種や短い紐など、用途の決まっていない品が好まれます。"
+              }
+            ]
+          },
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "結び目は約束を覚えるためのもの。ほどくときは、相手ともう一度話す。"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "section",
+            "heading": {
+              "level": 3,
+              "title": "共同体ごとの違い"
+            },
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "川辺では水音に合わせた歌が、山の共同体では風を知らせる笛が伝わります。文化の違いは優劣ではなく、暮らす場所の違いとして扱います。"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

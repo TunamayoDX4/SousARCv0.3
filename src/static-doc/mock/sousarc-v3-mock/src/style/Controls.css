@@ -1,0 +1,120 @@
+/* Shared form controls. Document navigation buttons opt into their own styles. */
+input:is([type="text"], [type="password"]),
+textarea {
+  min-width: 0;
+  padding: 0.25rem;
+  border: 1px solid var(--main-border-color);
+  background: var(--input-area-bg-color);
+  color: var(--input-area-font-color);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.ui-button {
+  padding: 0.25rem;
+  border: 1px solid var(--main-border-color);
+  background: var(--button-bg-color);
+  color: var(--button-font-color);
+  font-size: 16px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.ui-button:hover {
+  background: hsl(from var(--button-bg-color) h s calc(l * var(--highlight-mul)));
+}
+
+.ui-button:active {
+  background: hsl(from var(--button-bg-color) h s calc(l * var(--shadow-mul)));
+}
+
+.ui-button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+:where(button, input, textarea, .tab-item label):focus-visible {
+  outline: 2px solid var(--doc-color-book);
+  outline-offset: -2px;
+}
+
+/* Shared tab appearance for radio tabs and ARIA tabs. */
+.tab-selector {
+  display: flex;
+  flex-shrink: 0;
+  width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  border-bottom: 1px solid var(--main-border-color);
+}
+
+.tab-item {
+  position: relative;
+  flex-shrink: 0;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--main-border-color);
+  border-bottom: 0;
+  border-radius: 0.25rem 0.25rem 0 0;
+  background: hsl(from var(--main-bg-color) h s calc(l * var(--shadow-mul)));
+  color: inherit;
+  font: inherit;
+}
+
+.tab-item > input[type="radio"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.tab-item:has(input:checked),
+.tab-item[aria-selected="true"],
+button.tab-item:hover:not(:disabled) {
+  background: hsl(from var(--main-bg-color) h s calc(l * var(--highlight-mul)));
+}
+
+.tab-item:has(input:focus-visible) {
+  outline: 2px solid var(--doc-color-book);
+  outline-offset: -2px;
+}
+
+/* Small UI disclosures, separate from document content. */
+.collapse-content {
+  display: none;
+}
+
+.collapse-item:has(> .collapse-button:checked) > .collapse-content {
+  display: block;
+  padding-block: 0.125rem;
+  border-block: 1px solid var(--main-border-color);
+}
+
+.collapse-button {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.collapse-button + label {
+  display: block;
+  padding-inline: 0.125rem;
+  background: var(--collapse-button-bg-color);
+  color: var(--collapse-button-font-color);
+  font-weight: bold;
+  cursor: pointer;
+  user-select: none;
+}
+
+.collapse-button:hover + label {
+  filter: brightness(var(--highlight-mul));
+}
+
+.collapse-button:checked + label {
+  filter: brightness(var(--shadow-mul));
+}
+
+.collapse-button:focus-visible + label {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}

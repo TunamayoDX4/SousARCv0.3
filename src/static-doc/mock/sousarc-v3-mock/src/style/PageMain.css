@@ -1,0 +1,67 @@
+.tab-view-block {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tab-content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* Both tab strips share the same single-line dimensions and selected colors. */
+.main-tab-bar {
+  display: flex;
+  flex-shrink: 0;
+  min-width: 0;
+  border-bottom: 1px solid var(--main-border-color);
+}
+
+.main-tab-selector {
+  flex: 0 1 auto;
+  min-width: 0;
+  width: auto;
+  border-bottom: 0;
+}
+
+.main-tab {
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.main-tab-mode {
+  margin-inline-start: 0.3rem;
+  color: var(--doc-color-book);
+  font-size: 0.75rem;
+}
+
+.main-tab-add {
+  align-self: stretch;
+  opacity: 0.5;
+  cursor: default;
+}
+
+.main-panels {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.editor-panel {
+  display: flex;
+  overflow: hidden;
+}
+
+.tab-content[hidden] {
+  display: none;
+}
+
+.document-placeholder {
+  padding: 1.5rem;
+}

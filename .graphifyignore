@@ -1,0 +1,31 @@
+# Generated graph products must not become graph inputs.
+graphify-out/
+
+# Dependencies, caches, and build products at any depth.
+node_modules/
+dist/
+dist-ssr/
+build/
+target/
+coverage/
+.vite/
+.cache/
+__pycache__/
+*.tsbuildinfo
+*.map
+
+# Dependency lockfiles are generated; retain source manifests and configs.
+package-lock.json
+npm-shrinkwrap.json
+pnpm-lock.yaml
+yarn.lock
+bun.lock
+bun.lockb
+Cargo.lock
+uv.lock
+poetry.lock
+
+# The initial graph indexes code. Exclude Markdown's AST fallback as well.
+*.md
+*.mdx
+*.qmd
