@@ -72,3 +72,19 @@ Run ID `run_aaebb14ffabd`。閲覧タブの実装を `fc8b4c2` にまとめ、�
 | ブラウザ操作試験 | task_a288fd387230 / ctx_8b1a3dc2377b | v3-pane-qa | 63e5f54 → e5b435e |
 
 親が閲覧・保存・所有者切替への接続を担当した。結合試験で見つかった本文のスクロールバー幅を最小寸法に反映し、調整した分割比率と各タブの読み位置を再読み込み後にも照合した。[検証結果](verification.md)
+
+## ビューアからの作成とWYSIWYG編集
+
+Run ID `run_6c8e967c7c4f`。新しいビューアヘッダを `f152614` にまとめ、編集の共有型・保存契約を確定した `1b7b088ed88b5354ef9e727714b5155f29ab104e` から7つのOrca子Worktreeを作成した。モデルと推論強度はプロジェクトの既定値を使った。外部Codex端末が表示した実効値は `gpt-6.2-astra`・`xhigh`。端末に残った指示の下書きを確認して元のDispatchを停止し、同じ指示書と子Worktreeで作業を引き継いだ。
+
+| 担当 | Task / Dispatch | 子Worktree | 引き継ぎ先と成果 |
+| --- | --- | --- | --- |
+| 権威サーバー・作業版と索引 | task_07a0cf4dc5d3 / ctx_b2af41e58180 | v3-writer-store | セッション内の担当。5ca5256 → d7b0934 |
+| コミット後の通知と再配送 | task_4534e5dd23e3 / ctx_ce5c8c29ecbb | v3-writer-hooks | 外部Codexの非対話実行。5e46217・633d480 → cd9dcd8・dc80062 |
+| SSDFと編集用WASM | task_a514bffba4a7 / ctx_ea84c0af87c9 | v3-writer-ssdf | セッション内の担当。6460110・96f2284・b820c8a → 870cffc・a9c7bcb・9a052ef |
+| ProseMirror・文書構造と書式 | task_1ff81d0b57dd / ctx_d4499eaad9d4 | v3-writer-prose | 外部Codexの非対話実行。014ef64 → ed40323 |
+| CodeMirror・閲覧時の彩色 | task_c8379bf4e53d / ctx_ceb6a0e7fc8a | v3-writer-code | 親が子Worktreeで実装。0f90527 → 5aac0f0 |
+| ビューアのフック・タブ・再取得 | task_46658d44fdea / ctx_da7b47847419 | v3-writer-reader | 外部Codexの非対話実行。b1b008b → 1f22bb7 |
+| 実ブラウザの受入試験 | task_0e7e17c94915 / ctx_d07d5a3f6906 | v3-writer-qa | 外部Codexの非対話実行。6d603e2 → b53e6e3 |
+
+親の作業ツリーで、端末下書きと認証終了時の消去、明示保存、競合時の版の選択、編集画面の組み込みを並行して実装した。統合時に、7本文の実WASM・ProseMirror往復、作業版を保存する両DBのHTTPS入口、通知の処理中にプロセスが終了した後の再配送を照合した。[編集の契約](editor.md)・[検証結果](verification.md)
