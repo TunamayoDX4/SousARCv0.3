@@ -117,8 +117,8 @@ pub(crate) fn verify_mldsa(
   message: &str,
   signature: &[u8],
 ) -> bool {
-  // RFC 9881 SPKI for id-ml-dsa-87 (no parameters), with a 2592-byte public key.
-  // AWS-LC also accepts raw keys. Check the exact DER framing before using it.
+  // RFC 9881 の id-ml-dsa-87 はパラメーターなしの SPKI に 2,592 バイトの公開鍵を格納する。
+  // AWS-LC は生鍵も受け付けるため、先に DER の形式を照合する。
   const PREFIX: &[u8] = &[
     0x30, 0x82, 0x0a, 0x32, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86,
     0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13, 0x03, 0x82, 0x0a,

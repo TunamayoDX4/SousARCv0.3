@@ -98,7 +98,7 @@ fn credential_indexes(
   let (id, key_hash) = match credential {
     Credential::Webauthn(passkey) => (
       encode(passkey.cred_id()),
-      // Hash the public key material independently of the selected signature algorithm.
+      // 署名アルゴリズムの選択に依存しない形で公開鍵自体をハッシュする。
       hash(serde_json::to_vec(&passkey.get_public_key().key)?),
     ),
     Credential::MlDsa { id, .. } => (id.clone(), id.clone()),
@@ -604,7 +604,7 @@ impl Auth {
             Err(Error::AlreadyRegistered)
           } else {
             for index in indexes {
-              // Keep old key indexes after replacement to prevent re-enrolling a retired key.
+              // 失効した鍵が再登録されないよう、置換後も旧鍵の索引を保持する。
               insert(&mut batch, index, &flow.id)?;
             }
             let codes = if challenge.purpose == Purpose::Add {
@@ -628,7 +628,7 @@ impl Auth {
         }
         Err(error) => Err(*error),
       };
-      // A failed proof consumes only the challenge. Keep the flow so the user can retry.
+      // 証明に失敗した試行を消費し、同じ手続きで新しいチャレンジを取得できるようにする。
       if outcome.is_err() {
         batch = Batch::default();
         challenge.remove(&mut batch);
@@ -767,7 +767,7 @@ impl Auth {
           Err(
             WebauthnError::CredentialAlteredAlgFromRequest,
           ) => {
-            // The library uses this error for a match in excludeCredentials as well.
+            // excludeCredentials と一致した場合もライブラリは同じエラーを返す。
             if self
               .0
               .store
@@ -852,8 +852,8 @@ fn valid_webauthn_id(
     && id == encode(raw_id)
 }
 
-// The library checks the signed data. Its wire types also accept legacy binary
-// representations, so check the Level 3 browser JSON before deserializing.
+// 署名対象の確認はライブラリに委ねる。従来のバイナリ表現も受理する型なので、
+// デシリアライズの前にブラウザから受けた JSON が Level 3 の形式か確かめる。
 fn validate_webauthn_json(
   credential: &Value,
   registration: bool,

@@ -499,7 +499,7 @@ impl Auth {
   }
 
   async fn dummy_email_hint(&self, id: &str) -> Result<String> {
-    // Give unknown IDs consistent hints across process restarts and replicas.
+    // 未登録 ID のヒントは、再起動後や別の権威プロセスでも同じ値を返す。
     const KEY: &str = "auth/settings/recovery-hint-key";
     for _ in 0..CAS_RETRIES {
       let secret =
