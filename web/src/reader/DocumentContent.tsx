@@ -39,13 +39,13 @@ function renderRow(row: TableRow<boolean>, index: number, columnHeaders = false)
   )
 }
 
-function renderBlocks(nodes: BlockNode<boolean>[], tabId: number): ReactNode {
+function renderBlocks(nodes: BlockNode<boolean>[], tabId: number | string): ReactNode {
   return nodes.map((node, index) => (
     <Fragment key={'anchor' in node ? node.anchor : index}>{renderBlock(node, tabId)}</Fragment>
   ))
 }
 
-function renderBlock(node: BlockNode<boolean>, tabId: number): ReactNode {
+function renderBlock(node: BlockNode<boolean>, tabId: number | string): ReactNode {
   switch (node.type) {
     case 'section': {
       const Heading = `h${node.heading.level}` as const
@@ -81,7 +81,7 @@ function renderBlock(node: BlockNode<boolean>, tabId: number): ReactNode {
 }
 
 export function DocumentContent({ body, tabId, onDocumentLink }: {
-  body: DocumentBody<boolean>; tabId: number; onDocumentLink?: OpenDocument
+  body: DocumentBody<boolean>; tabId: number | string; onDocumentLink?: OpenDocument
 }) {
   return <DocumentNavigation.Provider value={onDocumentLink}>
     <div className="reader-content">{renderBlock(body['doc-root'], tabId)}</div>

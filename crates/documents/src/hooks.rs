@@ -63,6 +63,8 @@ impl DocumentHooks {
         event_id = %event.event_id, request_id = %event.request_id,
         owner = %event.owner, workshop = %event.workshop,
         document = %event.document, parent = ?event.parent,
+        revision = event.revision, kind = ?event.kind,
+        event_type = ?event.event_type,
         "document committed"
       );
       Ok(())

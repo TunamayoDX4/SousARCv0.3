@@ -1,15 +1,13 @@
 import { Schema, type DOMOutputSpec, type Mark, type MarkSpec, type NodeSpec } from 'prosemirror-model'
 import { encodeBase64Url } from '../auth/encoding.ts'
+import { documentLink } from '../reader/documentLink.ts'
 
 export function newKey(): string {
   return encodeBase64Url(crypto.getRandomValues(new Uint8Array(8)))
 }
 
 export function linkIssue(href: string): string | null {
-  if (/^sarcdoc:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:#[A-Za-z0-9_-]{10}[AEIMQUYcgkosw048])?$/.test(href)) return null
-  if (/^https?:\/\//i.test(href) && !/[\s\\\p{Cc}]/u.test(href)) {
-    try { if (new URL(href).hostname) return null } catch { /* Show the target in the editor. */ }
-  }
+  if (documentLink(href)) return null
   return 'リンク先には HTTP(S) URL または sarcdoc:文書UUID（必要に応じて #アンカー）を入力してください。'
 }
 

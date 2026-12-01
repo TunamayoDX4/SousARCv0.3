@@ -145,7 +145,7 @@ export function DocumentEditor({ owner, target, onSaved, onExit }: EditorProps) 
         <button type="button" onClick={() => { session.useLatest(); setShowLatest(false) }}>サーバーの最新版を使用</button>
         {showLatest && <section className="editor-compare" aria-label="サーバーの最新版">
           <strong>{conflict.entry.title}</strong>
-          {conflict.body ? <DocumentContent body={conflict.body} tabId={-1} /> : <p>本文はありません。</p>}
+          {conflict.body ? <DocumentContent body={conflict.body} tabId={'compare-' + target.sessionId} /> : <p>本文はありません。</p>}
         </section>}
       </>}
     </div>}

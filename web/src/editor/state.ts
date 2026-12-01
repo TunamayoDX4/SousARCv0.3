@@ -5,6 +5,7 @@ import { liftListItem, sinkListItem, splitListItemKeepMarks } from 'prosemirror-
 import { EditorState } from 'prosemirror-state'
 import type { EditableBody } from '../reader/types.ts'
 import { bodyToDoc } from './adapter.ts'
+import { codeBlockArrowKeys } from './codeBlock.ts'
 import { inlineCommand, nextCell, paragraphCommand } from './commands.ts'
 import { identityPlugin } from './identity.ts'
 import { schema } from './schema.ts'
@@ -14,6 +15,7 @@ export function createEditorState(body: EditableBody) {
   return EditorState.create({ doc: bodyToDoc(body), plugins: [
     identityPlugin, history(),
     keymap({
+      ...codeBlockArrowKeys,
       'Mod-z': undo, 'Shift-Mod-z': redo, 'Mod-y': redo,
       'Mod-b': inlineCommand('strong'), 'Mod-i': inlineCommand('emphasis'), 'Mod-`': inlineCommand('code'),
       Tab: chainCommands(nextCell(1), sinkListItem(item)), 'Shift-Tab': chainCommands(nextCell(-1), liftListItem(item)),
