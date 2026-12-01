@@ -29,7 +29,7 @@ use sousarc_ssdf::{
   Document, decode_named, pack_with_limit, unpack,
 };
 use sousarc_store::{Batch, SharedStore};
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -471,9 +471,6 @@ async fn reorder(
     msgpack_body(request, state.request_limit.min(4096))
       .await?;
   let input: ReorderEntries = decode_named(&bytes)
-    .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
-  // MessagePackのenumは番号や単一要素のmapでも読める。公開DTOの値はすべて文字列に限定する。
-  rmp_serde::from_slice::<BTreeMap<&str, &str>>(&bytes)
     .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
   let source =
     parse_key(&input.source_key).ok_or(ApiError::NOT_FOUND)?;

@@ -159,8 +159,19 @@ pub enum Placement {
 pub struct ReorderEntries {
   pub source_key: String,
   pub anchor_key: String,
+  #[serde(deserialize_with = "placement_name")]
   pub placement: Placement,
   pub base_revision: String,
+}
+
+// MessagePack の列挙型は番号でも表現できる。API は JSON と共通の文字列名を受け取る。
+fn placement_name<'de, D: serde::Deserializer<'de>>(
+  input: D,
+) -> Result<Placement, D::Error> {
+  use serde::de::IntoDeserializer;
+  Placement::deserialize(
+    String::deserialize(input)?.into_deserializer(),
+  )
 }
 
 #[derive(
