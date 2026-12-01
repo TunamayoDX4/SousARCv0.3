@@ -20,4 +20,7 @@ unicode-normalization = "0.1"
 uuid.workspace = true
 
 [dev-dependencies]
+sousarc-fjall = { path = "../fjall" }
+sousarc-postgres = { path = "../postgres" }
+tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

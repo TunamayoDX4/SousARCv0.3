@@ -13,6 +13,18 @@ use std::{
   sync::Arc,
 };
 
+/// 文書本体の展開後上限。既存設定で値を省略した場合に使う。
+pub fn default_document_limit() -> usize {
+  128 * 1024 * 1024
+}
+
+/// 転送には本文以外に要求ID、タイトル、親や基準版が含まれる。
+pub fn document_request_limit(
+  max_document_bytes: usize,
+) -> usize {
+  max_document_bytes.saturating_add(128 * 1024)
+}
+
 pub fn settings<T: DeserializeOwned>(file: &Path) -> Result<T> {
   let input = fs::read_to_string(file).with_context(|| {
     format!("設定ファイルを開けません: {}", file.display())

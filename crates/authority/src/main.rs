@@ -12,7 +12,10 @@ use clap::{Parser, Subcommand};
 use serde::Deserialize;
 use sousarc_auth::{Auth, AuthConfig};
 use sousarc_store::SharedStore;
-use sousarc_transport::{relative, server_tls, settings};
+use sousarc_transport::{
+  default_document_limit, document_request_limit, relative,
+  server_tls, settings,
+};
 use std::{
   env,
   net::SocketAddr,
@@ -62,11 +65,8 @@ struct Authority {
   cert: PathBuf,
   key: PathBuf,
   client_ca: PathBuf,
-  #[serde(default = "default_limit")]
+  #[serde(default = "default_document_limit")]
   max_document_bytes: usize,
-}
-fn default_limit() -> usize {
-  128 * 1024 * 1024
 }
 #[derive(Deserialize)]
 #[serde(tag = "driver", rename_all = "lowercase")]
@@ -105,6 +105,11 @@ async fn authorize(
   next: Next,
 ) -> Result<Response, StatusCode> {
   let user = auth.current_user(request.headers()).await?;
+  if request.method() == axum::http::Method::POST
+    && !auth.is_same_origin_write(request.headers())
+  {
+    return Err(StatusCode::FORBIDDEN);
+  }
   request.extensions_mut().insert(user);
   Ok(next.run(request).await)
 }
@@ -127,11 +132,21 @@ async fn main() -> Result<()> {
         Some(&relative(&args.config, &cfg.client_ca)),
       )?;
       let auth = Auth::new(store.clone(), config.auth)?;
-      let docs = sousarc_documents::router(store, max_bytes)
-        .route_layer(middleware::from_fn_with_state(
-          auth.clone(),
-          authorize,
-        ));
+      let hooks =
+        sousarc_documents::hooks::DocumentHooks::standard();
+      let _dispatcher = hooks.spawn(store.clone());
+      let docs =
+        sousarc_documents::router(store.clone(), max_bytes)
+          .merge(sousarc_documents::editor_router(
+            store,
+            max_bytes,
+            document_request_limit(max_bytes),
+            hooks,
+          ))
+          .route_layer(middleware::from_fn_with_state(
+            auth.clone(),
+            authorize,
+          ));
       let app = Router::new()
         .nest("/api/v1/auth", auth.router())
         .nest("/api/v1", docs)

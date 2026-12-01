@@ -1,0 +1,450 @@
+//! 作業版・保存要求の結果・検索索引・配信イベントを同じ比較付きバッチで確定する。
+use crate::{
+  api::{ApiError, ApiResult, Owner, msgpack, no_store},
+  catalog::{
+    Catalog, EntryRow, Namespace, WorkingEntry, WorkingVersion,
+    advance, claim, decode, encode, parse_key,
+  },
+  hooks::{DocumentEvent, DocumentHooks, EventType},
+  index,
+};
+use anyhow::{Context, Result};
+use axum::{
+  Router,
+  body::to_bytes,
+  extract::{Path, Request, State},
+  http::{StatusCode, header},
+  middleware,
+  routing::{get, post},
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
+use sousarc_model::{
+  CreatePage, EditSnapshot, Entry, Kind, SaveReceipt, Scope,
+  UpdateDocument,
+};
+use sousarc_ssdf::{
+  Document, decode_named, pack_with_limit, unpack,
+};
+use sousarc_store::{Batch, SharedStore};
+use std::sync::Arc;
+use uuid::Uuid;
+
+#[derive(Clone)]
+struct Editor {
+  store: SharedStore,
+  max_bytes: usize,
+  request_limit: usize,
+  hooks: DocumentHooks,
+}
+
+/// 権威側はこのルートにセッション認証と同一Originの書き込み検証を適用する。
+pub fn editor_router(
+  store: SharedStore,
+  max_bytes: usize,
+  request_limit: usize,
+  hooks: DocumentHooks,
+) -> Router {
+  Router::new()
+    .route("/pages", post(create))
+    .route("/documents/{key}/edit", get(snapshot).post(update))
+    .layer(middleware::map_response(no_store))
+    .with_state(Editor {
+      store,
+      max_bytes,
+      request_limit,
+      hooks,
+    })
+}
+
+async fn snapshot(
+  Owner { key: owner, .. }: Owner,
+  State(state): State<Editor>,
+  Path(key): Path<String>,
+) -> ApiResult {
+  let key = parse_key(&key).ok_or(ApiError::NOT_FOUND)?;
+  let namespace = Namespace::Owner(owner);
+  loop {
+    let before = state.store.get(&namespace.revision()).await?;
+    let catalog = Catalog::load(&state.store, owner).await?;
+    let row = editable(&catalog, key)?;
+    let stored = state
+      .store
+      .get(&catalog.body_key(namespace, key))
+      .await?;
+    if state.store.get(&namespace.revision()).await? != before {
+      continue;
+    }
+    let entry = row.entry.clone();
+    let revision = catalog.version(key).revision.to_string();
+    let limit = state.max_bytes;
+    return tokio::task::spawn_blocking(move || {
+      let body = stored
+        .as_deref()
+        .map(|value| unpack(value, limit))
+        .transpose()?;
+      msgpack(&EditSnapshot {
+        entry,
+        body,
+        revision,
+      })
+    })
+    .await
+    .context("join editor snapshot task")?;
+  }
+}
+
+fn editable(
+  catalog: &Catalog,
+  key: Uuid,
+) -> Result<&EntryRow, ApiError> {
+  let row = catalog.entry(key).ok_or(ApiError::NOT_FOUND)?;
+  if row.entry.scope == Some(Scope::Global) {
+    return Err(ApiError(StatusCode::FORBIDDEN));
+  }
+  Ok(row)
+}
+
+async fn create(
+  Owner { key: owner, .. }: Owner,
+  State(state): State<Editor>,
+  request: Request,
+) -> ApiResult {
+  let change = prepare::<CreatePage<Document>>(
+    request,
+    &state,
+    Operation::Create,
+  )
+  .await?;
+  msgpack(&state.save(owner, change).await?)
+}
+
+async fn update(
+  Owner { key: owner, .. }: Owner,
+  State(state): State<Editor>,
+  Path(key): Path<String>,
+  request: Request,
+) -> ApiResult {
+  let key = parse_key(&key).ok_or(ApiError::NOT_FOUND)?;
+  let change = prepare::<UpdateDocument<Document>>(
+    request,
+    &state,
+    move |value| Operation::Update(key, value),
+  )
+  .await?;
+  msgpack(&state.save(owner, change).await?)
+}
+
+async fn prepare<T: DeserializeOwned + Send + 'static>(
+  request: Request,
+  state: &Editor,
+  operation: impl FnOnce(T) -> Operation + Send + 'static,
+) -> Result<Change, ApiError> {
+  let mut media =
+    request.headers().get_all(header::CONTENT_TYPE).iter();
+  if !media.next().is_some_and(|value| {
+    value
+      .as_bytes()
+      .eq_ignore_ascii_case(b"application/msgpack")
+  }) || media.next().is_some()
+  {
+    return Err(ApiError(StatusCode::UNSUPPORTED_MEDIA_TYPE));
+  }
+  let bytes =
+    to_bytes(request.into_body(), state.request_limit)
+      .await
+      .map_err(|_| ApiError(StatusCode::PAYLOAD_TOO_LARGE))?;
+  let limit = state.max_bytes;
+  tokio::task::spawn_blocking(move || {
+    let value = decode_named::<T>(&bytes)
+      .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
+    operation(value).prepare(limit)
+  })
+  .await
+  .context("join document write decoder")?
+}
+
+#[derive(Serialize)]
+enum Operation {
+  Create(CreatePage<Document>),
+  Update(Uuid, UpdateDocument<Document>),
+}
+
+enum Action {
+  Create { id: Option<String> },
+  Update { base: u64 },
+}
+
+struct Change {
+  target: Uuid,
+  action: Action,
+  request_id: String,
+  fingerprint: [u8; 32],
+  title: Option<String>,
+  body: Option<(Arc<Document>, Vec<u8>)>,
+}
+
+impl Operation {
+  fn prepare(self, limit: usize) -> Result<Change, ApiError> {
+    // 名前付きDTOに戻してからハッシュし、フィールド順や整数の表記の違いを取り除く。
+    let mut hash = Sha256::new();
+    rmp_serde::encode::write_named(&mut hash, &self)
+      .context("hash document mutation")?;
+    let (target, action, request_id, title, body) = match self {
+      Self::Create(input) => {
+        let parent = parse_key(&input.parent_key)
+          .ok_or(ApiError::NOT_FOUND)?;
+        if input.id.as_deref().is_some_and(|id| {
+          !(4..=32).contains(&id.len())
+            || !id.bytes().all(|c| {
+              c.is_ascii_alphanumeric()
+                || matches!(c, b'-' | b'_')
+            })
+        }) {
+          return Err(ApiError(StatusCode::BAD_REQUEST));
+        }
+        (
+          parent,
+          Action::Create { id: input.id },
+          input.request_id,
+          Some(input.title),
+          Some(input.body),
+        )
+      }
+      Self::Update(key, input) => {
+        let base = input
+          .base_revision
+          .parse::<u64>()
+          .ok()
+          .filter(|n| n.to_string() == input.base_revision)
+          .ok_or(ApiError(StatusCode::BAD_REQUEST))?;
+        if input.title.is_none() && input.body.is_none() {
+          return Err(ApiError(StatusCode::BAD_REQUEST));
+        }
+        (
+          key,
+          Action::Update { base },
+          input.request_id,
+          input.title,
+          input.body,
+        )
+      }
+    };
+    if request_id.trim().is_empty()
+      || title.as_deref().is_some_and(|t| t.trim().is_empty())
+    {
+      return Err(ApiError(StatusCode::BAD_REQUEST));
+    }
+    let body = body
+      .map(|document| -> Result<_, ApiError> {
+        if sousarc_ssdf::encode(&document)?.len() > limit {
+          return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
+        }
+        let packed = pack_with_limit(&document, limit)?;
+        Ok((Arc::new(document), packed))
+      })
+      .transpose()?;
+    Ok(Change {
+      target,
+      action,
+      request_id,
+      fingerprint: hash.finalize().into(),
+      title,
+      body,
+    })
+  }
+}
+
+impl Change {
+  fn working_entry(
+    &self,
+    catalog: &Catalog,
+    target: &EntryRow,
+    workshop: &str,
+    owner: Uuid,
+    batch: &mut Batch,
+  ) -> Result<(Uuid, WorkingEntry, EventType), ApiError> {
+    let (key, row, mut version, event_type) = match &self.action
+    {
+      Action::Create { id } => {
+        if id.as_deref().is_some_and(|id| {
+          catalog.has_book_id(self.target, workshop, id)
+        }) {
+          return Err(ApiError(StatusCode::CONFLICT));
+        }
+        let key = Uuid::now_v7();
+        batch.checks.push((claim(key), None));
+        batch
+          .writes
+          .push((claim(key), Some(owner.as_bytes().to_vec())));
+        let row = EntryRow {
+          entry: Entry {
+            key: key.to_string(),
+            kind: Kind::Page,
+            id: id.clone(),
+            title: self
+              .title
+              .clone()
+              .context("create Page requires a title")?,
+            parent: Some(target.entry.key.clone()),
+            workshop: Some(workshop.to_owned()),
+            scope: None,
+          },
+          order: catalog.next_order(workshop)?,
+          summary: None,
+        };
+        (
+          key,
+          row,
+          WorkingVersion::default(),
+          EventType::PageCreated,
+        )
+      }
+      Action::Update { base } => {
+        let version = catalog.version(self.target);
+        if version.revision != *base {
+          return Err(ApiError(StatusCode::CONFLICT));
+        }
+        let mut row = target.clone();
+        if let Some(title) = &self.title {
+          row.entry.title.clone_from(title);
+        }
+        (self.target, row, version, EventType::DocumentUpdated)
+      }
+    };
+    version.revision = version
+      .revision
+      .checked_add(1)
+      .context("document version exhausted")?;
+    version.has_working_body |= self.body.is_some();
+    Ok((key, WorkingEntry { row, version }, event_type))
+  }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Completed {
+  fingerprint: [u8; 32],
+  receipt: SaveReceipt,
+}
+
+impl Editor {
+  async fn save(
+    &self,
+    owner: Uuid,
+    change: Change,
+  ) -> Result<SaveReceipt, ApiError> {
+    let namespace = Namespace::Owner(owner);
+    // 利用者指定の文字や長さに依存しないキーで、所有者ごとに要求結果を記録する。
+    let request_key = namespace.receipt(&format!(
+      "{:x}",
+      Sha256::digest(change.request_id.as_bytes())
+    ));
+    loop {
+      let before =
+        self.store.get(&namespace.revision()).await?;
+      let catalog = Catalog::load(&self.store, owner).await?;
+      let target = editable(&catalog, change.target)?;
+      if matches!(change.action, Action::Create { .. })
+        && !matches!(target.entry.kind, Kind::Book | Kind::Page)
+      {
+        return Err(ApiError(StatusCode::FORBIDDEN));
+      }
+      if let Some(bytes) = self.store.get(&request_key).await? {
+        let completed: Completed = decode(&bytes)?;
+        return if completed.fingerprint == change.fingerprint {
+          Ok(completed.receipt)
+        } else {
+          Err(ApiError(StatusCode::CONFLICT))
+        };
+      }
+
+      let workshop = target
+        .entry
+        .workshop
+        .as_deref()
+        .context("editable document has no workshop")?;
+      let mut batch = Batch {
+        checks: vec![
+          (namespace.revision(), before),
+          (request_key.clone(), None),
+        ],
+        ..Batch::default()
+      };
+      let (key, working, event_type) = change.working_entry(
+        &catalog, target, workshop, owner, &mut batch,
+      )?;
+      let previous_row =
+        matches!(change.action, Action::Update { .. })
+          .then(|| target.clone());
+      // タイトルのみの更新は本文を読み直さず、タイトルとIDの索引だけを比較する。
+      let previous_bytes =
+        if previous_row.is_some() && change.body.is_some() {
+          self
+            .store
+            .get(&catalog.body_key(namespace, key))
+            .await?
+        } else {
+          None
+        };
+      let limit = self.max_bytes;
+      let next_row = working.row.clone();
+      let next_body =
+        change.body.as_ref().map(|(doc, _)| Arc::clone(doc));
+      let index_writes =
+        tokio::task::spawn_blocking(move || {
+          let previous_body = previous_bytes
+            .as_deref()
+            .map(|bytes| unpack(bytes, limit))
+            .transpose()?;
+          index::replacement(
+            namespace,
+            key,
+            previous_row.as_ref(),
+            previous_body.as_ref(),
+            &next_row,
+            next_body.as_deref(),
+          )
+        })
+        .await
+        .context("join document reindex task")??;
+      batch.writes.extend(index_writes);
+      if let Some((_, packed)) = &change.body {
+        batch.writes.push((
+          namespace.working_body(key),
+          Some(packed.clone()),
+        ));
+      }
+      let receipt = SaveReceipt {
+        entry: working.row.entry.clone(),
+        revision: working.version.revision.to_string(),
+      };
+      let event = DocumentEvent {
+        event_id: Uuid::now_v7().to_string(),
+        request_id: change.request_id.clone(),
+        owner: owner.to_string(),
+        workshop: workshop.to_owned(),
+        document: key.to_string(),
+        parent: working.row.entry.parent.clone(),
+        kind: working.row.entry.kind,
+        revision: working.version.revision,
+        event_type,
+      };
+      batch.writes.push((
+        namespace.working_entry(key),
+        Some(encode(&working)?),
+      ));
+      let completed = Completed {
+        fingerprint: change.fingerprint,
+        receipt,
+      };
+      batch
+        .writes
+        .push((request_key.clone(), Some(encode(&completed)?)));
+      advance(&mut batch, namespace);
+      self.hooks.enqueue(&mut batch, &event)?;
+      if self.store.commit(batch).await? {
+        return Ok(completed.receipt);
+      }
+    }
+  }
+}

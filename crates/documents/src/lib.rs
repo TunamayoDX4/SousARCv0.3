@@ -5,10 +5,12 @@ mod api;
 mod catalog;
 pub mod hooks;
 mod index;
+mod mutations;
 mod seed;
 
 pub use api::router;
 pub use index::reindex;
+pub use mutations::editor_router;
 pub use seed::{seed_sprites, seed_sprites_with_fresh_keys};
 
 #[cfg(test)]

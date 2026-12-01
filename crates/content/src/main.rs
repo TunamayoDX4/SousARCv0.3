@@ -12,7 +12,8 @@ use axum_server::tls_rustls::RustlsConfig;
 use clap::Parser;
 use serde::{Deserialize, Serialize};
 use sousarc_transport::{
-  client_tls, relative, server_tls, settings,
+  client_tls, default_document_limit, document_request_limit,
+  relative, server_tls, settings,
 };
 use std::{
   net::SocketAddr, path::PathBuf, sync::Arc, time::Duration,
@@ -30,6 +31,22 @@ struct Args {
 #[derive(Deserialize)]
 struct FileConfig {
   content: Config,
+  #[serde(default)]
+  authority: DocumentLimits,
+}
+
+#[derive(Deserialize)]
+struct DocumentLimits {
+  #[serde(default = "default_document_limit")]
+  max_document_bytes: usize,
+}
+
+impl Default for DocumentLimits {
+  fn default() -> Self {
+    Self {
+      max_document_bytes: default_document_limit(),
+    }
+  }
 }
 #[derive(Deserialize)]
 struct Config {
@@ -46,6 +63,7 @@ struct Config {
 struct Upstream {
   origin: String,
   client: reqwest::Client,
+  document_limit: usize,
 }
 
 #[derive(Serialize)]
@@ -70,6 +88,10 @@ async fn proxy(
     .path_and_query()
     .map(|p| p.as_str())
     .unwrap_or("/");
+  let write = parts.method == axum::http::Method::POST
+    && is_editor_path(parts.uri.path());
+  let limit =
+    if write { up.document_limit } else { 128 * 1024 };
   let mut outgoing = up
     .client
     .request(parts.method, format!("{}{path}", up.origin));
@@ -84,7 +106,7 @@ async fn proxy(
       outgoing = outgoing.header(name, value);
     }
   }
-  let bytes = match to_bytes(body, 128 * 1024).await {
+  let bytes = match to_bytes(body, limit).await {
     Ok(b) => b,
     Err(_) => {
       return api_error(
@@ -108,10 +130,21 @@ async fn proxy(
     .expect("検証済みHTTPヘッダー")
 }
 
+fn is_editor_path(path: &str) -> bool {
+  path == "/api/v1/pages"
+    || path
+      .strip_prefix("/api/v1/documents/")
+      .and_then(|tail| tail.strip_suffix("/edit"))
+      .is_some_and(|key| !key.is_empty() && !key.contains('/'))
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
   let file = Args::parse().config;
-  let cfg = settings::<FileConfig>(&file)?.content;
+  let config = settings::<FileConfig>(&file)?;
+  let document_limit =
+    document_request_limit(config.authority.max_document_bytes);
+  let cfg = config.content;
   let path = |p: &PathBuf| relative(&file, p);
   let origin = reqwest::Url::parse(&cfg.authority_url)?;
   ensure!(
@@ -153,6 +186,7 @@ async fn main() -> Result<()> {
     .with_state(Upstream {
       origin: origin.origin().ascii_serialization(),
       client,
+      document_limit,
     })
     .layer(SetResponseHeaderLayer::overriding(
       header::CACHE_CONTROL,
@@ -181,4 +215,77 @@ async fn main() -> Result<()> {
   .await
   .context("HTTPS配信に失敗しました")?;
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[tokio::test]
+  async fn proxy_applies_the_larger_limit_only_to_document_writes()
+   {
+    let listener =
+      tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let target = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+      let app = Router::new()
+        .fallback(|| async { StatusCode::NO_CONTENT });
+      axum::serve(listener, app).await.unwrap();
+    });
+    let state = State(Upstream {
+      origin: format!("http://{target}"),
+      client: reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap(),
+      document_limit: document_request_limit(100),
+    });
+    let large = 128 * 1024 + 1;
+    for (path, method, size, expected) in [
+      ("/api/v1/pages", "POST", large, StatusCode::NO_CONTENT),
+      (
+        "/api/v1/documents/key/edit",
+        "POST",
+        large,
+        StatusCode::NO_CONTENT,
+      ),
+      (
+        "/api/v1/pages",
+        "POST",
+        state.document_limit + 1,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/pages",
+        "GET",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/auth/login/start",
+        "POST",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/documents/key/extra/edit",
+        "POST",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+    ] {
+      let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .body(Body::from(vec![0; size]))
+        .unwrap();
+      assert_eq!(
+        proxy(state.clone(), request).await.status(),
+        expected
+      );
+    }
+    server.abort();
+  }
 }

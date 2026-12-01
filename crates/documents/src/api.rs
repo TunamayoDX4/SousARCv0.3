@@ -37,7 +37,9 @@ pub fn router(store: SharedStore, max_bytes: usize) -> Router {
     .with_state(DocumentState { store, max_bytes })
 }
 
-async fn no_store(mut response: Response) -> Response {
+pub(crate) async fn no_store(
+  mut response: Response,
+) -> Response {
   response.headers_mut().insert(
     header::CACHE_CONTROL,
     HeaderValue::from_static("no-store"),
@@ -45,8 +47,8 @@ async fn no_store(mut response: Response) -> Response {
   response
 }
 
-struct Owner {
-  key: Uuid,
+pub(crate) struct Owner {
+  pub(crate) key: Uuid,
   id: String,
 }
 
@@ -69,11 +71,12 @@ impl<S: Send + Sync> FromRequestParts<S> for Owner {
   }
 }
 
-struct ApiError(StatusCode);
-type ApiResult = Result<Response, ApiError>;
+pub(crate) struct ApiError(pub(crate) StatusCode);
+pub(crate) type ApiResult = Result<Response, ApiError>;
 
 impl ApiError {
-  const NOT_FOUND: Self = Self(StatusCode::NOT_FOUND);
+  pub(crate) const NOT_FOUND: Self =
+    Self(StatusCode::NOT_FOUND);
 }
 
 impl From<anyhow::Error> for ApiError {
@@ -94,7 +97,7 @@ fn msgpack_bytes(bytes: Vec<u8>) -> Response {
     .into_response()
 }
 
-fn msgpack(value: &impl Serialize) -> ApiResult {
+pub(crate) fn msgpack(value: &impl Serialize) -> ApiResult {
   Ok(msgpack_bytes(encode(value)?))
 }
 
@@ -145,8 +148,10 @@ async fn document(
   let catalog = Catalog::load(&state.store, owner).await?;
   let row = catalog.entry(key).ok_or(ApiError::NOT_FOUND)?;
   let namespace = row.namespace(owner);
-  let Some(body) =
-    state.store.get(&namespace.body(key)).await?
+  let Some(body) = state
+    .store
+    .get(&catalog.body_key(namespace, key))
+    .await?
   else {
     return Ok(StatusCode::NO_CONTENT.into_response());
   };
@@ -247,20 +252,25 @@ async fn search(
     .as_deref()
     .map(|key| parse_key(key).ok_or(ApiError::NOT_FOUND))
     .transpose()?;
-  let catalog = Catalog::load(&state.store, owner).await?;
-  if workshop
-    .is_some_and(|key| !catalog.workshops.contains_key(&key))
-  {
-    return Err(ApiError::NOT_FOUND);
-  }
-  msgpack(
-    &index::search(
+  let revision = Namespace::Owner(owner).revision();
+  loop {
+    let before = state.store.get(&revision).await?;
+    let catalog = Catalog::load(&state.store, owner).await?;
+    if workshop
+      .is_some_and(|key| !catalog.workshops.contains_key(&key))
+    {
+      return Err(ApiError::NOT_FOUND);
+    }
+    let hits = index::search(
       &state.store,
       owner,
       &catalog,
       workshop,
       &query.q,
     )
-    .await?,
-  )
+    .await?;
+    if state.store.get(&revision).await? == before {
+      return msgpack(&hits);
+    }
+  }
 }

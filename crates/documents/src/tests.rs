@@ -898,3 +898,6 @@ async fn seed_checks_the_expanded_limit_before_writing_any_records()
   assert!(seed_sprites(&store, &owner, 1).await.is_err());
   assert_eq!(store.scan("documents/").await.unwrap(), seeded);
 }
+
+#[path = "tests_editor.rs"]
+mod editor;

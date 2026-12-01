@@ -46,6 +46,18 @@ impl Namespace {
     format!("{}{key}", self.prefix("body"))
   }
 
+  pub(crate) fn working_entry(self, key: Uuid) -> String {
+    format!("{}working/{key}", self.prefix("catalog"))
+  }
+
+  pub(crate) fn working_body(self, key: Uuid) -> String {
+    format!("{}{key}", self.prefix("working-body"))
+  }
+
+  pub(crate) fn receipt(self, request: &str) -> String {
+    format!("{}{request}", self.prefix("receipt"))
+  }
+
   pub(crate) fn index(self) -> String {
     self.prefix("index")
   }
@@ -99,12 +111,25 @@ pub(crate) fn advance(batch: &mut Batch, namespace: Namespace) {
   ));
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct EntryRow {
   pub(crate) entry: Entry,
   pub(crate) order: usize,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) summary: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct WorkingEntry {
+  pub(crate) row: EntryRow,
+  pub(crate) version: WorkingVersion,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+pub(crate) struct WorkingVersion {
+  pub(crate) revision: u64,
+  // タイトルだけ更新した場合は、以前から有効な本文を引き続き使う。
+  pub(crate) has_working_body: bool,
 }
 
 impl EntryRow {
@@ -173,6 +198,7 @@ pub(crate) struct Catalog {
   pub(crate) workshops: BTreeMap<Uuid, Workshop>,
   entries: BTreeMap<Uuid, EntryRow>,
   global: BTreeMap<Uuid, EntryRow>,
+  working: BTreeMap<Uuid, WorkingVersion>,
 }
 
 impl Catalog {
@@ -191,6 +217,7 @@ impl Catalog {
 
     let mut workshops = BTreeMap::new();
     let mut entries = BTreeMap::new();
+    let mut changes = BTreeMap::new();
     for (key, data) in &local_rows {
       let relative = &key[local.len()..];
       if let Some(key) = relative.strip_prefix("workshop/") {
@@ -202,12 +229,85 @@ impl Catalog {
         let (key, row) =
           read_row(key, data, |row: &EntryRow| &row.entry.key)?;
         entries.insert(key, row);
+      } else if let Some(key) =
+        relative.strip_prefix("working/")
+      {
+        let (key, working) =
+          read_row(key, data, |working: &WorkingEntry| {
+            &working.row.entry.key
+          })?;
+        changes.insert(key, working);
       }
+    }
+    let mut working = BTreeMap::new();
+    for (key, change) in changes {
+      working.insert(key, change.version);
+      entries.insert(key, change.row);
     }
     Ok(Self {
       workshops,
       entries,
       global,
+      working,
+    })
+  }
+
+  pub(crate) fn version(&self, key: Uuid) -> WorkingVersion {
+    self.working.get(&key).copied().unwrap_or_default()
+  }
+
+  pub(crate) fn body_key(
+    &self,
+    namespace: Namespace,
+    key: Uuid,
+  ) -> String {
+    if self.version(key).has_working_body {
+      namespace.working_body(key)
+    } else {
+      namespace.body(key)
+    }
+  }
+
+  pub(crate) fn next_order(
+    &self,
+    workshop: &str,
+  ) -> Result<usize> {
+    match self
+      .entries
+      .values()
+      .filter(|row| {
+        row.entry.workshop.as_deref() == Some(workshop)
+      })
+      .map(|row| row.order)
+      .max()
+    {
+      Some(order) => {
+        order.checked_add(1).context("document order exhausted")
+      }
+      None => Ok(0),
+    }
+  }
+
+  pub(crate) fn has_book_id(
+    &self,
+    parent: Uuid,
+    workshop: &str,
+    id: &str,
+  ) -> bool {
+    let book = self.book_of(parent, workshop);
+    self.entries.iter().any(|(&key, row)| {
+      let entry = &row.entry;
+      entry.id.as_deref() == Some(id)
+        && entry.workshop.as_deref() == Some(workshop)
+        && match (entry.kind, entry.scope) {
+          (Kind::Book | Kind::Page, None) => {
+            self.book_of(key, workshop) == book
+          }
+          (Kind::Tag, Some(Scope::Book)) => {
+            entry.parent.as_deref().and_then(parse_key) == book
+          }
+          _ => false,
+        }
     })
   }
 

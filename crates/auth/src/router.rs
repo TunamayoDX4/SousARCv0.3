@@ -151,11 +151,7 @@ impl<T: DeserializeOwned> FromRequest<Auth> for Post<T> {
     auth: &Auth,
   ) -> Result<Self> {
     let headers = request.headers();
-    let origin = only_header(headers, header::ORIGIN);
-    let csrf = only_header(headers, "x-sousarc-csrf");
-    if origin != Some(auth.0.origin.as_str())
-      || csrf != Some("1")
-    {
+    if !auth.is_same_origin_write(headers) {
       return Err(Error::Forbidden);
     }
     let media = only_header(headers, header::CONTENT_TYPE)
@@ -180,6 +176,18 @@ impl<T: DeserializeOwned> FromRequest<Auth> for Post<T> {
     let body = serde_json::from_slice(&bytes)
       .map_err(|_| Error::InvalidRequest)?;
     Ok(Self(cookies, body))
+  }
+}
+
+impl Auth {
+  /// ブラウザーの状態変更に必要なOriginとCSRFの両ヘッダーを各1件照合する。
+  pub fn is_same_origin_write(
+    &self,
+    headers: &HeaderMap,
+  ) -> bool {
+    only_header(headers, header::ORIGIN)
+      == Some(self.0.origin.as_str())
+      && only_header(headers, "x-sousarc-csrf") == Some("1")
   }
 }
 

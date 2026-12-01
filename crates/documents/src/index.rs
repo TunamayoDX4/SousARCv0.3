@@ -126,6 +126,33 @@ pub(crate) fn records(
     .collect()
 }
 
+// 再生成した文書1件分の索引だけを差し替える。元の行は既存の生成規則で特定する。
+pub(crate) fn replacement(
+  namespace: Namespace,
+  key: Uuid,
+  previous: Option<&EntryRow>,
+  previous_body: Option<&Document>,
+  next: &EntryRow,
+  next_body: Option<&Document>,
+) -> Result<Vec<(String, Option<Vec<u8>>)>> {
+  let mut old: BTreeMap<_, _> = match previous {
+    Some(row) => records(namespace, key, row, previous_body)?
+      .into_iter()
+      .collect(),
+    None => BTreeMap::new(),
+  };
+  let mut writes = Vec::new();
+  for (index_key, bytes) in
+    records(namespace, key, next, next_body)?
+  {
+    if old.remove(&index_key).as_deref() != Some(&bytes) {
+      writes.push((index_key, Some(bytes)));
+    }
+  }
+  writes.extend(old.into_keys().map(|key| (key, None)));
+  Ok(writes)
+}
+
 pub(crate) async fn search(
   store: &SharedStore,
   owner: Uuid,
@@ -221,7 +248,8 @@ pub async fn reindex(
     let mut global_records = BTreeMap::new();
     for (key, row) in catalog.visible() {
       let namespace = row.namespace(owner);
-      let body = store.get(&namespace.body(key)).await?;
+      let body =
+        store.get(&catalog.body_key(namespace, key)).await?;
       let body = body
         .as_deref()
         .map(|bytes| unpack(bytes, max_bytes))
