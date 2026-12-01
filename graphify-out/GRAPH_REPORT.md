@@ -1,17 +1,17 @@
 # Graph Report - SousARC-v0.3-Implement  (2026-12-01)
 
 ## Corpus Check
-- 201 files · ~109,929 words
+- 201 files · ~110,474 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 27 file(s) not represented in the graph (top: .css 20, (none) 4, .toml 3)
 
 ## Summary
-- 2230 nodes · 5489 edges · 104 communities (95 shown, 5 thin omitted)
+- 2232 nodes · 5498 edges · 104 communities (94 shown, 6 thin omitted)
 - Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 329 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `a1cfadcc`
+- Built from commit: `0fc17db1`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -30,7 +30,7 @@
 - bindTooltipEvents
 - ReviewPage.tsx
 - AuthenticatorForms.tsx
-- document.rs
+- Document
 - records
 - Entry
 - auth/src/tests.rs
@@ -69,14 +69,14 @@
 - rename
 - reader/types.ts
 - Projection
-- reader.test.ts
+- ReadingPane.tsx
 - tabs.ts
 - editor-model.test.ts
 - e2e/editor.spec.ts
 - commands.ts
 - TabDragSurface
 - mutations.rs
-- codeBlock.ts
+- reader/DocumentContent.tsx
 - src/App.tsx
 - draftStore.ts
 - ui.spec.ts
@@ -84,7 +84,7 @@
 - documents/src/tests.rs
 - Uuid
 - adapter.ts
-- seed.rs
+- SplitLayout
 - model/src/lib.rs
 - dependencies
 - delivery.rs
@@ -94,21 +94,21 @@
 - Memory
 - DocumentHooks
 - PausedWrite
-- Self
+- src/editor/DocumentEditor.tsx
 - hooks/tests/contract.rs
-- RichTextEditor.tsx
+- editor/schema.ts
 - private-library.spec.ts
 - post
 - process.rs
 - devDependencies
 - content/src/main.rs
-- Document
+- codeBlockView
 - authority/src/main.rs
-- Error
-- wasm.rs
+- DraftStore
+- editor-api.test.ts
 - .stage_credential
-- useResource.ts
-- reader/DocumentContent.tsx
+- reader.test.ts
+- scripts
 - postgres_store_contract
 - authorize
 - move_page
@@ -144,7 +144,7 @@
 ## Import Cycles
 - None detected.
 
-## Communities (104 total, 5 thin omitted)
+## Communities (104 total, 6 thin omitted)
 
 ### Community 0 - "doc-nav.test.ts"
 Cohesion: 0.15
@@ -187,8 +187,8 @@ Cohesion: 0.17
 Nodes (25): encode(), Serialize, add_entry(), add_workshop(), Self, concurrent_create_and_other_group_reorder_retry_but_same_group_conflicts(), deeply_nested_pages_project_once_in_preorder(), groups_order_tree_search_and_tag_documents_after_reopen() (+17 more)
 
 ### Community 11 - "bindTooltipEvents"
-Cohesion: 0.05
-Nodes (53): mockNotifications, NotificationItem, NotificationWidget(), scheduleUpdate(), PopoverLayout, PageHeader(), flexible, ResizeGesture (+45 more)
+Cohesion: 0.08
+Nodes (36): mockNotifications, NotificationItem, NotificationWidget(), scheduleUpdate(), PopoverLayout, PageHeader(), bindTooltipEvents(), cancelTimers() (+28 more)
 
 ### Community 12 - "ReviewPage.tsx"
 Cohesion: 0.05
@@ -198,17 +198,17 @@ Nodes (57): previousAnchors, reviews, FindingDetail(), SourceEvidence(), sourceK
 Cohesion: 0.09
 Nodes (26): AuthenticationPurpose, CreationPurpose, KeyChallenge, Method, AuthenticateForm(), submit(), Authenticator, AuthenticatorFormProps (+18 more)
 
-### Community 14 - "document.rs"
-Cohesion: 0.18
-Nodes (22): Block, Cell, Heading, Inline, inline_text(), KeyWalk, KeyWalk<'a>, LinkTarget (+14 more)
+### Community 14 - "Document"
+Cohesion: 0.07
+Nodes (49): Block, Error, From, IntoResponse, Block, Body, Cell, deserialize_caption() (+41 more)
 
 ### Community 15 - "records"
 Cohesion: 0.22
 Nodes (20): encoded_head(), INDEXED_BYTES, IndexRow, normalized(), prefix(), records(), reindex(), replacement() (+12 more)
 
 ### Community 16 - "Entry"
-Cohesion: 0.10
-Nodes (33): Navigation(), renderBranch(), toggle(), scopeLabels, hasOrderGroup(), parentPath(), Placement, ReorderRow (+25 more)
+Cohesion: 0.14
+Nodes (26): hasOrderGroup(), parentPath(), Placement, ReorderRow, reorderRows(), rowPlacement(), Rows, tagBoundaryMove() (+18 more)
 
 ### Community 17 - "auth/src/tests.rs"
 Cohesion: 0.10
@@ -252,31 +252,31 @@ Nodes (31): Address, AsyncSmtpTransport, AuthConfig, AuthConfigInput, email_hint
 
 ### Community 27 - "web/package.json"
 Cohesion: 0.09
-Nodes (22): @codemirror/lang-markdown, @codemirror/view, prosemirror-keymap, prosemirror-schema-list, prosemirror-transform, @playwright/test, react, react-dom (+14 more)
+Nodes (30): @codemirror/commands, @codemirror/lang-markdown, @codemirror/state, @codemirror/view, prosemirror-commands, prosemirror-history, prosemirror-keymap, prosemirror-schema-list (+22 more)
 
 ### Community 28 - "Reader.tsx"
 Cohesion: 0.13
-Nodes (40): releaseClosedEditorTabs(), clearReadAddress(), readAddress(), resizeLayout(), Reader(), browse(), metadata(), onSaved() (+32 more)
+Nodes (42): releaseClosedEditorTabs(), clearReadAddress(), readAddress(), Reader(), browse(), metadata(), onSaved(), openEntry() (+34 more)
 
 ### Community 29 - ".verify_assertion"
 Cohesion: 0.17
 Nodes (19): AsRef, Challenge, valid_webauthn_id(), validate_webauthn_json(), argon2(), decode(), encode(), hash() (+11 more)
 
 ### Community 30 - "session.ts"
-Cohesion: 0.06
-Nodes (44): DocumentEditor(), notify(), save(), EditorProps, histories, createEditorApi(), request(), Decode (+36 more)
+Cohesion: 0.13
+Nodes (16): Decode, EditorApi, EditorWrite, Encode, CachedSession, CreatedPage, Dependencies, EditorState (+8 more)
 
 ### Community 31 - "challenges.rs"
 Cohesion: 0.15
 Nodes (16): AuthenticationResult, CreateProof, GetProof, mldsa_challenge(), mldsa_ids(), passkeys(), Item, Iterator (+8 more)
 
 ### Community 32 - "ssdf/tests/contract.rs"
-Cohesion: 0.14
-Nodes (28): depth_body(), import(), maximum_v1_depth_can_be_wrapped_without_extending_the_document_limit(), MOCK, mock_body(), mock_documents(), MONEY, rejects_bad_ssdf_keys_and_messagepack() (+20 more)
+Cohesion: 0.07
+Nodes (57): BTreeSet, asset(), BookFixture, PageFixture, Entry, Option, Record, Self (+49 more)
 
 ### Community 33 - "layout.ts"
 Cohesion: 0.14
-Nodes (27): canDrop(), DropTarget, Layout, maxNodeId(), Metrics, minimumSize(), moveLayout(), Pane (+19 more)
+Nodes (28): canDrop(), DropTarget, Layout, maxNodeId(), Metrics, minimumSize(), moveLayout(), Pane (+20 more)
 
 ### Community 34 - "documents/types.ts"
 Cohesion: 0.22
@@ -319,8 +319,8 @@ Cohesion: 0.39
 Nodes (4): main(), Loopback-only SMTP sink for local development; stores messages as .eml files., SMTPHandler, SMTPServer
 
 ### Community 44 - "EditorSession"
-Cohesion: 0.13
-Nodes (12): belongsTo(), changed(), EditorSession, equal(), fromSnapshot(), loadError(), newBody(), targetKey() (+4 more)
+Cohesion: 0.18
+Nodes (7): belongsTo(), changed(), EditorSession, equal(), fromSnapshot(), loadError(), targetKey()
 
 ### Community 45 - "dev-certs.sh"
 Cohesion: 0.83
@@ -335,32 +335,32 @@ Cohesion: 0.44
 Nodes (8): creates_private_directories_and_rejects_broad_permissions(), opens_exclusively(), oversized_key_aborts_batch(), rejects_unknown_or_missing_format(), reopens_committed_records(), satisfies_shared_contract(), tempdir(), writer_wait_checks_expiry()
 
 ### Community 53 - "reader/types.ts"
-Cohesion: 0.10
-Nodes (26): Decoder, Kind, moveTreeEntry(), PageIdConflict, updateReadAddress(), onReorder(), OpenEntry, PaneProps (+18 more)
+Cohesion: 0.08
+Nodes (37): createEditorApi(), request(), api, createReaderApi(), Decoder, Kind, moveTreeEntry(), PageIdConflict (+29 more)
 
 ### Community 54 - "Projection"
 Cohesion: 0.18
 Nodes (16): Group, OrderRecord, Position, Projection, BTreeMap, Entry, HashSet, Kind (+8 more)
 
-### Community 55 - "reader.test.ts"
-Cohesion: 0.19
-Nodes (13): documentUrl(), Address(), DocumentViewHeader(), kindLabel(), tagKinds, Tabs, DocumentHeader, ChangeTabs (+5 more)
+### Community 55 - "ReadingPane.tsx"
+Cohesion: 0.13
+Nodes (16): documentUrl(), updateReadAddress(), Address(), DocumentViewHeader(), kindLabel(), tagKinds, OpenEntry, PaneProps (+8 more)
 
 ### Community 56 - "tabs.ts"
-Cohesion: 0.37
-Nodes (12): DocumentRef, identifier(), initialTabs(), newTab(), nullableString(), offset(), record(), restoreTabs() (+4 more)
+Cohesion: 0.13
+Nodes (24): ClosedTabListener, listeners, onEditorTabClosed(), DocumentRef, identifier(), initialTabs(), newTab(), nullableString() (+16 more)
 
 ### Community 57 - "editor-model.test.ts"
-Cohesion: 0.10
-Nodes (32): prosemirror-state, freshSlice(), copy(), fresh(), identityPlugin, Occurrence, occurrences(), repair() (+24 more)
+Cohesion: 0.21
+Nodes (15): freshSlice(), copy(), fresh(), separateInlineCopies(), newKey(), allKeys(), Block, body() (+7 more)
 
 ### Community 58 - "e2e/editor.spec.ts"
 Cohesion: 0.11
 Nodes (41): article(), book, createPath, edit(), editPath(), entry(), form(), Harness (+33 more)
 
 ### Community 59 - "commands.ts"
-Cohesion: 0.15
-Nodes (29): prosemirror-history, prosemirror-view, makeTable(), tableParts(), ancestor(), blankRow(), headingCommand(), inlineCommand() (+21 more)
+Cohesion: 0.18
+Nodes (26): tableParts(), ancestor(), blankRow(), headingCommand(), inlineCommand(), insertBlock(), insertCode, insertionPoint() (+18 more)
 
 ### Community 60 - "TabDragSurface"
 Cohesion: 0.19
@@ -370,13 +370,13 @@ Nodes (14): Edge, Drag, Drop, dropAt(), edgeAt(), TabDragSurface(), cancel(), cl
 Cohesion: 0.15
 Nodes (29): ApiError, Bytes, Action, Change, Completed, create(), editable(), Editor (+21 more)
 
-### Community 62 - "codeBlock.ts"
-Cohesion: 0.13
-Nodes (17): @codemirror/commands, @codemirror/language, @codemirror/language-data, @codemirror/state, @lezer/highlight, prosemirror-commands, CodeBlock(), codeBlockArrowKeys (+9 more)
+### Community 62 - "reader/DocumentContent.tsx"
+Cohesion: 0.12
+Nodes (23): @codemirror/language, @codemirror/language-data, @lezer/highlight, CodeBlock(), codeChange(), renderCode(), codeLanguage(), CodeToken (+15 more)
 
 ### Community 64 - "draftStore.ts"
-Cohesion: 0.14
-Nodes (18): database(), deleteOwner(), DraftCandidate, DraftRecord, DraftStore, expired(), forgetOwnerDrafts(), invalidateLocal() (+10 more)
+Cohesion: 0.25
+Nodes (15): database(), deleteOwner(), DraftCandidate, DraftRecord, expired(), forgetOwnerDrafts(), invalidateLocal(), localGenerations (+7 more)
 
 ### Community 65 - "ui.spec.ts"
 Cohesion: 0.12
@@ -395,12 +395,12 @@ Cohesion: 0.12
 Nodes (23): Catalog, claim(), decode(), entry_segment(), EntryRow, read_row(), read_rows(), BTreeMap (+15 more)
 
 ### Community 69 - "adapter.ts"
-Cohesion: 0.15
-Nodes (18): prosemirror-model, blockNode(), bodyToDoc(), inlineNodes(), readBlock(), readInline(), readRow(), readSection() (+10 more)
+Cohesion: 0.13
+Nodes (26): blockNode(), bodyToDoc(), docToBody(), inlineNodes(), makeTable(), readBlock(), readInline(), readRow() (+18 more)
 
-### Community 70 - "seed.rs"
-Cohesion: 0.26
-Nodes (13): BTreeSet, asset(), BookFixture, PageFixture, Entry, Option, Record, Self (+5 more)
+### Community 70 - "SplitLayout"
+Cohesion: 0.15
+Nodes (17): flexible, ResizeGesture, SplitLayout(), measurePair(), minimum(), moveResize(), paneSize(), resize() (+9 more)
 
 ### Community 71 - "model/src/lib.rs"
 Cohesion: 0.15
@@ -438,17 +438,17 @@ Nodes (13): DocumentEvent, DocumentHooks, EventType, queued_prefix(), BTreeMap, 
 Cohesion: 0.20
 Nodes (9): PausedWrite, Arc, Box, Notify, Option, Record, Send, Sync (+1 more)
 
-### Community 80 - "Self"
-Cohesion: 0.18
-Nodes (6): Block, Body, HeadingLevel, From, Self, u8
+### Community 80 - "src/editor/DocumentEditor.tsx"
+Cohesion: 0.22
+Nodes (12): DocumentEditor(), notify(), save(), DocumentInformation(), EditorProps, histories, EditorTab(), forgetEditorSession() (+4 more)
 
 ### Community 81 - "hooks/tests/contract.rs"
 Cohesion: 0.32
 Nodes (11): competing_consumers(), document_batch(), event(), restart(), F, Fn, SharedStore, UnboundedSender (+3 more)
 
-### Community 82 - "RichTextEditor.tsx"
-Cohesion: 0.33
-Nodes (10): docToBody(), Props, RichTextEditor(), sessions, createEditorState(), EditableBody, check(), assign() (+2 more)
+### Community 82 - "editor/schema.ts"
+Cohesion: 0.18
+Nodes (11): prosemirror-model, anchored, cell, heading, key, keyed, linkIssue(), list (+3 more)
 
 ### Community 83 - "private-library.spec.ts"
 Cohesion: 0.36
@@ -470,33 +470,29 @@ Nodes (7): devDependencies, @playwright/test, @types/node, @types/react, @types/
 Cohesion: 0.19
 Nodes (14): api_error(), ApiError, Args, Config, is_editor_path(), proxy(), proxy_applies_the_larger_limit_only_to_document_writes(), PathBuf (+6 more)
 
-### Community 90 - "Document"
-Cohesion: 0.17
-Nodes (18): Document, Deserialize, decode_named(), encode(), T, Vec, from_mock(), pack() (+10 more)
-
 ### Community 91 - "authority/src/main.rs"
 Cohesion: 0.26
 Nodes (10): Args, Authority, Command, Config, database_env(), Path, PathBuf, SharedStore (+2 more)
 
-### Community 92 - "Error"
+### Community 92 - "DraftStore"
 Cohesion: 0.25
-Nodes (9): Error, From, IntoResponse, deserialize_caption(), deserialize_object(), D, T, D (+1 more)
+Nodes (3): DraftStore, module, Window
 
-### Community 93 - "wasm.rs"
-Cohesion: 0.31
-Nodes (10): decode(), decode_value(), encode_request(), encode_write(), Deserialize, Serialize, Vec, to_js() (+2 more)
+### Community 93 - "editor-api.test.ts"
+Cohesion: 0.25
+Nodes (5): EditorInputError, entry, receipt, snapshot, wire
 
 ### Community 94 - ".stage_credential"
 Cohesion: 0.29
 Nodes (8): Auth, creation_purpose(), Flow, Option, Response, ensure_flow_live(), account_key(), challenge_key()
 
-### Community 95 - "useResource.ts"
-Cohesion: 0.18
-Nodes (13): DocumentInformation(), api, ReaderPayload, applySavedEntry(), failure(), get, Result, TreeResult (+5 more)
+### Community 95 - "reader.test.ts"
+Cohesion: 0.19
+Nodes (11): Navigation(), renderBranch(), toggle(), scopeLabels, applySavedEntry(), countEntries(), countBranch(), EntryCount (+3 more)
 
-### Community 96 - "reader/DocumentContent.tsx"
-Cohesion: 0.23
-Nodes (12): DocumentContent(), DocumentNavigation, InlineLink(), OpenDocument, renderBlock(), renderBlocks(), renderInline(), renderRow() (+4 more)
+### Community 96 - "scripts"
+Cohesion: 0.40
+Nodes (5): scripts, build, build:wasm, test, test:e2e
 
 ### Community 97 - "postgres_store_contract"
 Cohesion: 0.25
@@ -529,12 +525,12 @@ Nodes (4): narrowScreen, subscribeToWidth(), useNarrowScreen(), Workspace()
 ## Knowledge Gaps
 - **329 isolated node(s):** `PRE_TTL`, `SESSION_TTL`, `CHALLENGE_TTL`, `EMAIL_TTL`, `RATE_WINDOW` (+324 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 625 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **5 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **6 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `String` connect `String` to `verify_persisted_move`, `add_entry`, `document.rs`, `records`, `auth/src/tests.rs`, `Cookies`, `parse_key`, `records.rs`, `AuthConfig`, `.verify_assertion`, `challenges.rs`, `ssdf/tests/contract.rs`, `router.rs`, `postgres/src/lib.rs`, `Projection`, `mutations.rs`, `documents/src/tests.rs`, `Uuid`, `seed.rs`, `model/src/lib.rs`, `delivery.rs`, `Batch`, `Memory`, `DocumentHooks`, `Self`, `content/src/main.rs`, `Document`, `authority/src/main.rs`, `.stage_credential`, `move_page`, `main`, `CommitGate`?**
+- **Why does `String` connect `String` to `verify_persisted_move`, `add_entry`, `Document`, `records`, `auth/src/tests.rs`, `Cookies`, `parse_key`, `records.rs`, `AuthConfig`, `.verify_assertion`, `challenges.rs`, `ssdf/tests/contract.rs`, `router.rs`, `postgres/src/lib.rs`, `Projection`, `mutations.rs`, `documents/src/tests.rs`, `Uuid`, `model/src/lib.rs`, `delivery.rs`, `Batch`, `Memory`, `DocumentHooks`, `content/src/main.rs`, `authority/src/main.rs`, `.stage_credential`, `move_page`, `main`, `CommitGate`?**
   _High betweenness centrality (0.519) - this node is a cross-community bridge._
 - **Why does `Harness` connect `auth/src/tests.rs` to `String`, `.drop`, `TabDragSurface`?**
   _High betweenness centrality (0.424) - this node is a cross-community bridge._

@@ -48,6 +48,8 @@ Workshop は key, id, title。Entry は key, kind（book/page/tag）, id（任�
 
 Pageは同じWorkShop内でBookをまたいで移動できる。移動先のPage行は上端・下端それぞれ25%を前後への挿入、中央50%を子への移動に使う。BookとLocal Tagは同じ親・同じ種類の行の上半分か下半分に落として並べ替える。ノブにフォーカスして Alt＋↑／↓ を押すと、同じ階層で一つずつ移動できる。Global Tagのノブは無効。Local Tagは引き続き所有元のBookまたはWorkShopの末尾に並ぶ。
 
+PageをBook Local Tagの行に落とすと、そのBook直下の最後のPageになる。BookをWorkShop Local Tagの行に落とすと、WorkShop内の最後のBookになる。Book Local Tagを同じBookかその配下のPageに落とすと、Book Local Tagの先頭に移る。WorkShop Local Tagを同じWorkShop内のBookかPageに落とすと、WorkShop Local Tagの先頭に移る。境目が画面内にある間は、最初のLocal Tagの上に挿入位置を表示する。
+
 Pageの親の変更と末尾への移動には `POST /api/v1/workshops/{key}/tree/move-page` を使う。名前付きMessagePackに `source_key`、`source_parent_key`、`destination_parent_key`、`source_revision`、`destination_revision` を含める。前後への挿入では `placement` に `before` または `after`、`anchor_key` に基準PageのUUIDを指定する。末尾への移動は `placement: "last"` と `anchor_key: null`。成功時は200を返す。別のBookに移ったPageでは元のBook Local Tagの付与を一時停止し、応答の `suspended_tags` に対象PageとTagのUUIDを返す。元のBookに戻すと再び有効になる。
 
 移動先のBook内でIDが重複する場合は、子孫を含む移動全体を取り消し、409の `conflicts` に重複したIDを返す。画面で移動に失敗したときはJavaScriptコンソールで原因を確認できる。IDの重複とBook Local Tagの一時停止は、ブラウザの `sousarc-tree-move-notice` イベントでも通知する。

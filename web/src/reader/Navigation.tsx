@@ -121,7 +121,13 @@ export function Navigation({ tree, showTags, current, onOpen, onReorder }: {
   return <>
     <div className="reader-reorder-message" role="status">{reorder.status}</div>
     {roots?.length ? <>
-      <span id={instructions} hidden>ドラッグで移動します。Pageを別のPageの上端・下端に置くとその前・後へ、中央に置くと子Pageの末尾へ移動します。Bookに置くと直下のPageの末尾へ移動します。Altキーと上下の矢印キーで兄弟の順番を変更できます。</span>
+      <span id={instructions} hidden>
+        Pageを別のPageの上端・下端に置くとその前・後へ、中央に置くと子Pageの末尾へ移動します。
+        BookやBook Local Tagに置くと、そのBook直下のPageの末尾に移動します。
+        BookをWorkShop Local Tagに置くと、Bookの末尾に移動します。
+        Local Tagを所属先のBookやPageに置くと、Local Tagの先頭に移動します。
+        Altキーと上下の矢印キーで兄弟の順番を変更できます。
+      </span>
       <ul className="reader-tree" aria-label={`${tree.workshop.title}の文書ツリー`} tabIndex={-1} {...reorder.listProps}>
         {renderBranch(roots)}
       </ul>

@@ -43,8 +43,9 @@ export function reorderRows(tree: Tree) {
 type Rows = ReadonlyMap<string, ReorderRow>
 type Placement = MovePage['placement']
 
-export function rowPlacement(source: Entry, target: Entry, fraction: number): Placement | null {
+export function rowPlacement(source: Entry, target: Entry, fraction: number): Placement | 'tag-boundary' | null {
   if (!(fraction >= 0 && fraction < 1)) return null
+  if ((source.kind === 'tag') !== (target.kind === 'tag')) return 'tag-boundary'
   if (source.kind === 'page') {
     if (target.kind === 'book') return 'last'
     if (target.kind === 'page') {
@@ -94,4 +95,34 @@ export function treeMove(rows: Rows, picked: ReorderRow, targetKey: string, plac
     source_revision: revision,
     destination_revision: placement === 'last' ? target.childPageRevision : target.revision,
   }
+}
+
+export function tagBoundaryMove(rows: Rows, picked: ReorderRow, target: ReorderRow) {
+  const tag = picked.entry.kind === 'tag' ? rows.get(picked.entry.key) : target
+  if (!tag || tag.entry.kind !== 'tag') return null
+  const firstTag = tag.siblings[0]
+  let input: TreeMove | null
+
+  switch (picked.entry.kind) {
+    case 'page': {
+      const book = rows.get(tag.entry.parent ?? '')?.entry
+      if (tag.entry.scope !== 'book' || book?.kind !== 'book') return null
+      if (picked.entry.parent === book.key && picked.index === picked.siblings.length - 1) return null
+      input = treeMove(rows, picked, book.key, 'last')
+      break
+    }
+    case 'book': {
+      if (tag.entry.scope !== 'workshop') return null
+      // Tag行は表示上のドロップ先。保存にはBookの兄弟グループ内の基準行を使う。
+      input = treeMove(rows, picked, picked.siblings.at(-1)!.key, 'after')
+      break
+    }
+    case 'tag': {
+      const book = parentPath(rows, target.entry.key)?.at(-1)
+      if (!book || (tag.entry.scope === 'book' && tag.entry.parent !== book)) return null
+      input = treeMove(rows, picked, firstTag.key, 'before')
+      break
+    }
+  }
+  return input && { input, firstTag }
 }

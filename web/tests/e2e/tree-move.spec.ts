@@ -22,7 +22,7 @@ const treePost = (url: string) => url.endsWith(movePath) || url.endsWith(reorder
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1440, height: 1200 } })
 
-async function drop(page: Page, from: string, onto: string, placement: MovePage['placement'], valid = true) {
+async function drop(page: Page, from: string, onto: string, placement: MovePage['placement'], valid = true, beforeTag?: string) {
   const handle = grip(page, from)
   const target = row(page, onto)
   await expect(handle).toBeEnabled()
@@ -36,17 +36,18 @@ async function drop(page: Page, from: string, onto: string, placement: MovePage[
   try {
     await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + y, { steps: 8 })
     const hint = tree(page).locator('[data-reorder-placement]')
-    if (valid) await expect(hint).toHaveAttribute('data-reorder-placement', placement)
+    if (beforeTag) await expect(row(page, beforeTag).locator('..')).toHaveAttribute('data-reorder-placement', 'before')
+    else if (valid) await expect(hint).toHaveAttribute('data-reorder-placement', placement)
     else await expect(hint).toHaveCount(0)
   } finally {
     await page.mouse.up()
   }
 }
 
-async function dropResponse(page: Page, from: string, onto: string, placement: MovePage['placement']) {
+async function dropResponse(page: Page, from: string, onto: string, placement: MovePage['placement'], beforeTag?: string) {
   const [response] = await Promise.all([
     page.waitForResponse(r => r.request().method() === 'POST' && treePost(r.url()), { timeout: 10_000 }),
-    drop(page, from, onto, placement),
+    drop(page, from, onto, placement, true, beforeTag),
   ])
   return response
 }
@@ -170,6 +171,37 @@ test('別Bookの末尾に枝を移し、子孫のアドレス・付与タグ・�
   await page.getByRole('region', { name: '関連文書' }).getByRole('button', { name: new RegExp(money.title) }).click()
   await expect(address).toHaveText(oldPath)
   await expect(tags.getByRole('button', { name: bookTag + ' Book Local Tag' })).toBeVisible()
+})
+
+test('Page・BookとLocal Tagを重ねると両者の境目に移動し、順番を保存する', async ({ page, library }) => {
+  await seedTags(page, library, 'tree-order')
+  const roots = tree(page).locator(':scope > li > .reader-entry strong')
+  const bookChildren = children(page, book.title)
+  const workshopTag = '共有タグ'
+  const indexTag = '索引タグ'
+
+  const moved = await dropResponse(page, childcare, bookTag, 'last', baseBookTag)
+  expect(moved.url()).toContain(movePath)
+  expect(moved.status()).toBe(200)
+  await expect(bookChildren).toHaveText([life.title, culture, childcare, baseBookTag, bookTag])
+
+  const tagMoved = await dropResponse(page, bookTag, money.title, 'last', baseBookTag)
+  expect(tagMoved.url()).toContain(reorderPath)
+  expect(tagMoved.status()).toBe(204)
+  await expect(bookChildren).toHaveText([life.title, culture, childcare, bookTag, baseBookTag])
+
+  const bookMoved = await dropResponse(page, book.title, indexTag, 'last', workshopTag)
+  expect(bookMoved.url()).toContain(reorderPath)
+  expect(bookMoved.status()).toBe(204)
+  await expect(roots).toHaveText([reference, book.title, workshopTag, indexTag, '公開タグ'])
+
+  const indexMoved = await dropResponse(page, indexTag, reference, 'last', workshopTag)
+  expect(indexMoved.url()).toContain(reorderPath)
+  expect(indexMoved.status()).toBe(204)
+  await expect(roots).toHaveText([reference, book.title, indexTag, workshopTag, '公開タグ'])
+  await page.reload()
+  await expect(roots).toHaveText([reference, book.title, indexTag, workshopTag, '公開タグ'])
+  await expect(bookChildren).toHaveText([life.title, culture, childcare, bookTag, baseBookTag])
 })
 
 test('移動先Bookで子孫のIDが競合すると枝をそのまま保ち、競合IDをイベントで知らせる', async ({ page, library }) => {

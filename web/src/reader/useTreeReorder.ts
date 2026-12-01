@@ -1,5 +1,5 @@
 import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { parentPath, reorderRows, rowPlacement, treeMove, type ReorderRow } from './reorderRows.ts'
+import { parentPath, reorderRows, rowPlacement, tagBoundaryMove, treeMove, type ReorderRow } from './reorderRows.ts'
 import type { Entry, Tree, TreeMove } from './types.ts'
 
 type Drag = {
@@ -11,6 +11,11 @@ type Drag = {
   started: boolean
   scrollFrame?: number
   marked?: HTMLElement
+}
+
+function moveDestination(target: Entry, input: TreeMove) {
+  const position = { before: '前', after: '後', last: '子Pageの末尾' }[input.placement]
+  return `「${target.title}」の${position}`
 }
 
 export function useTreeReorder(tree: Tree, showTags: boolean, current: string | null,
@@ -44,7 +49,7 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
     const drop = moved ? dropAt(document.elementFromPoint(event.clientX, event.clientY), event.clientY, gesture) : null
     if (drop) {
       stopDrag()
-      void submit(gesture.row, drop.target, drop.input)
+      void submit(gesture.row, drop.input, drop.destination)
     } else cancel()
   })
 
@@ -93,7 +98,7 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
     }
   })
 
-  async function submit(row: ReorderRow, target: Entry, input: TreeMove) {
+  async function submit(row: ReorderRow, input: TreeMove, destination: string) {
     if (request.current) return
     const attempt = { visible: true }
     request.current = attempt
@@ -104,8 +109,7 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
       await onReorder(input)
       if (attempt.visible) {
         revealParent = 'destination_parent_key' in input ? input.destination_parent_key : row.entry.parent
-        const position = { before: '前', after: '後', last: '子Pageの末尾' }[input.placement]
-        setStatus(`「${row.entry.title}」を「${target.title}」の${position}に移動しました。`)
+        setStatus(`「${row.entry.title}」を${destination}に移動しました。`)
       }
     } catch {
       if (attempt.visible) setStatus('')
@@ -125,8 +129,21 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
     const rect = branch.querySelector(':scope > .reader-entry')!.getBoundingClientRect()
     const placement = rowPlacement(gesture.row.entry, target.entry, (y - rect.top) / rect.height)
     if (!placement) return null
+    if (placement === 'tag-boundary') {
+      const move = tagBoundaryMove(rows, gesture.row, target)
+      if (!move) return null
+      const firstTagRow = list.current.querySelector<HTMLElement>(`li[data-entry-key="${CSS.escape(move.firstTag.key)}"]`)
+      const tagTop = firstTagRow?.getBoundingClientRect().top
+      const pane = list.current.closest('.reader-nav-body')?.getBoundingClientRect()
+      const boundary = tagTop !== undefined && pane && tagTop >= pane.top && tagTop < pane.bottom ? firstTagRow : null
+      const kind = gesture.row.entry.kind
+      return {
+        input: move.input, branch: boundary ?? branch, marker: boundary ? 'before' : 'last',
+        destination: kind === 'tag' ? 'Local Tagの先頭' : kind === 'page' ? 'Book直下のPageの末尾' : 'WorkShopのBookの末尾',
+      }
+    }
     const input = treeMove(rows, gesture.row, target.entry.key, placement)
-    return input && { branch, target: target.entry, input }
+    return input && { branch, input, marker: placement, destination: moveDestination(target.entry, input) }
   }
 
   function preview(gesture: Drag) {
@@ -136,7 +153,7 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
     const drop = dropAt(hit, gesture.y, gesture)
     if (gesture.marked && gesture.marked !== drop?.branch) delete gesture.marked.dataset.reorderPlacement
     gesture.marked = drop?.branch
-    if (drop) drop.branch.dataset.reorderPlacement = drop.input.placement
+    if (drop) drop.branch.dataset.reorderPlacement = drop.marker
 
     // ナビの端に保持すると、指を止めたまま画面外の兄弟まで移動できる。
     const pane = list.current?.closest<HTMLElement>('.reader-nav-body')
@@ -192,7 +209,7 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
         const anchor = row.siblings[row.index + (up ? -1 : 1)]
         if (anchor) {
           const input = treeMove(rows, row, anchor.key, up ? 'before' : 'after')
-          if (input) void submit(row, anchor, input)
+          if (input) void submit(row, input, moveDestination(anchor, input))
         } else setStatus(`「${row.entry.title}」はすでに${up ? '先頭' : '末尾'}です。`)
       },
     }

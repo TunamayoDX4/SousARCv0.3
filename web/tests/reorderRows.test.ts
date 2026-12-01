@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parentPath, reorderRows, rowPlacement, treeMove } from '../src/reader/reorderRows.ts'
+import { parentPath, reorderRows, rowPlacement, tagBoundaryMove, treeMove } from '../src/reader/reorderRows.ts'
 import type { Entry, Tree } from '../src/reader/types.ts'
 
 const workshop = { key: 'workshop', id: 'ws', title: '資料' }
@@ -64,6 +64,35 @@ test('同じ親のPageの前後は従来の並べ替えで、すでに同じ位�
   })
   assert.equal(treeMove(rows, rows.get('B2')!, 'B1', 'before'), null)
   assert.equal(treeMove(rows, rows.get('B1')!, 'B2', 'after'), null)
+})
+
+test('文書とLocal Tagの間のドロップは行全体で受け付け、最初のLocal Tagの上に境界を示す', () => {
+  const drop = (source: string, target: string) => tagBoundaryMove(rows, rows.get(source)!, rows.get(target)!)
+  for (const [source, target] of [['B21', 'BT2'], ['B', 'WS2'], ['BT2', 'B21'], ['WS2', 'A11']]) {
+    for (const fraction of [0, 0.5, 0.999]) {
+      assert.equal(rowPlacement(rows.get(source)!.entry, rows.get(target)!.entry, fraction), 'tag-boundary')
+    }
+  }
+  for (const source of ['B21', 'A11']) {
+    const move = drop(source, 'BT2')!
+    assert.equal(move.firstTag.key, 'BT')
+    assert.deepEqual(move.input, {
+      source_key: source, source_parent_key: source === 'B21' ? 'B2' : 'A1',
+      destination_parent_key: 'B', anchor_key: null, placement: 'last',
+      source_revision: source === 'B21' ? '0' : '版-β', destination_revision: '版-α',
+    })
+  }
+  assert.deepEqual(drop('B', 'WS2')?.input, {
+    source_key: 'B', anchor_key: 'A', placement: 'after', base_revision: '002',
+  })
+  for (const [source, target, first] of [['BT2', 'B', 'BT'], ['BT2', 'B21', 'BT'], ['WS2', 'A11', 'WS1']]) {
+    const move = drop(source, target)!
+    assert.equal(move.firstTag.key, first)
+    assert.deepEqual(move.input, { source_key: source, anchor_key: first, placement: 'before', base_revision: '0' })
+  }
+  for (const [source, target] of [['B21', 'WS2'], ['B', 'BT2'], ['BT2', 'A11'], ['B1', 'BT2'], ['A', 'WS2'], ['BT', 'B21']]) {
+    assert.equal(drop(source, target), null)
+  }
 })
 
 test('ドラッグ開始後に移動元の親・順番・版が変わったら、更新後の行を移動しない', () => {
