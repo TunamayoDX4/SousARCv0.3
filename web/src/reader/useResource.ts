@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { decode } from '../wasm'
 import { createReaderApi, ReaderHttpError, readerRoutes, type ReaderPayload } from './api.ts'
 import { applySavedEntry } from './tree.ts'
 import type { Entry, Tree } from './types.ts'
 
-const get = createReaderApi(decode)
+const get = createReaderApi(async (kind, bytes) => (await import('../wasm.ts')).decode(kind, bytes))
 
 type Result<T> = { phase: 'ready'; value: T } | { phase: 'error' | 'missing' }
 

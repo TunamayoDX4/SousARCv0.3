@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
-import { codeLanguage, codeTokens, loadCodeLanguage, type CodeToken } from './codeLanguage'
+import type { CodeToken } from './codeLanguage'
 import './codeBlock.css'
 
 function renderCode(source: string, tokens: CodeToken[]): ReactNode {
@@ -12,17 +12,21 @@ function renderCode(source: string, tokens: CodeToken[]): ReactNode {
 }
 
 export function CodeBlock({ language, text }: { language: string; text: string }) {
-  const [highlighted, setHighlighted] = useState<{ language: string; text: string; tokens: CodeToken[] }>()
+  const [highlighted, setHighlighted] = useState<{ language: string; label: string; text: string; tokens: CodeToken[] }>()
   useEffect(() => {
     let current = true
-    void loadCodeLanguage(language).then(support => {
-      if (current && support) setHighlighted({ language, text, tokens: codeTokens(support, text) })
+    void import('./codeLanguage').then(async ({ codeLanguage, codeTokens, loadCodeLanguage }) => {
+      if (!current) return
+      const support = await loadCodeLanguage(language)
+      if (current && support) setHighlighted({
+        language, label: codeLanguage(language)?.name ?? language, text, tokens: codeTokens(support, text),
+      })
     }).catch(() => { /* 本文は言語定義の取得前からプレーンテキストで読める。 */ })
     return () => { current = false }
   }, [language, text])
   const tokens = highlighted?.language === language && highlighted.text === text ? highlighted.tokens : null
   return <div className="sousarc-code" data-language={language}>
-    <div className="code-language">{codeLanguage(language)?.name ?? language}</div>
+    <div className="code-language">{highlighted?.language === language ? highlighted.label : language}</div>
     <pre><code>{tokens ? renderCode(text, tokens) : text}</code></pre>
   </div>
 }

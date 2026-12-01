@@ -1,6 +1,6 @@
 import { defaultKeymap } from '@codemirror/commands'
 import { syntaxHighlighting } from '@codemirror/language'
-import { Compartment, EditorSelection, EditorState as CodeState } from '@codemirror/state'
+import { Compartment, EditorSelection, EditorState as CodeState, Prec } from '@codemirror/state'
 import { EditorView as CodeView, keymap, type ViewUpdate } from '@codemirror/view'
 import { exitCode } from 'prosemirror-commands'
 import { redo, undo } from 'prosemirror-history'
@@ -56,12 +56,28 @@ class CodeBlockView implements NodeView {
         this.syntax.of([]), syntaxHighlighting(codeHighlighter),
         CodeState.lineSeparator.of('\n'), CodeView.lineWrapping,
         CodeView.contentAttributes.of({ 'aria-label': 'コードブロックの本文', spellcheck: 'false' }),
+        Prec.highest(CodeView.domEventHandlers({
+          keydown: event => {
+            if (event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)) return false
+            const key = event.key.toLowerCase()
+            if (key !== 'z' && key !== 'y') return false
+            // Keyboard layouts may emit the same letter for Ctrl+Z and Ctrl+Shift+Z.
+            event.preventDefault()
+            run(key === 'y' || event.shiftKey ? redo : undo)
+            return true
+          },
+          beforeinput: event => {
+            if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return false
+            event.preventDefault()
+            run(event.inputType === 'historyUndo' ? undo : redo)
+            return true
+          },
+        })),
         keymap.of([
           { key: 'ArrowLeft', run: () => this.escape(-1, false) }, { key: 'ArrowRight', run: () => this.escape(1, false) },
           { key: 'ArrowUp', run: () => this.escape(-1, true) }, { key: 'ArrowDown', run: () => this.escape(1, true) },
           { key: 'Mod-Enter', run: () => { if (!run(exitCode)) return false; this.outer.focus(); return true } },
-          { key: 'Mod-z', run: () => run(undo) }, { key: 'Mod-Shift-z', run: () => run(redo) },
-          { key: 'Mod-y', run: () => run(redo) }, ...defaultKeymap,
+          ...defaultKeymap,
         ]),
         CodeView.updateListener.of(update => this.forward(update)),
       ] }),

@@ -43,7 +43,7 @@ function DocumentInformation({ entry, creating, id, idLocked, onId }: {
   </details>
 }
 
-interface EditorProps {
+export interface EditorProps {
   owner: string
   target: EditorTarget
   onSaved: (receipt: SaveReceipt) => void
@@ -128,6 +128,7 @@ export function DocumentEditor({ owner, target, onSaved, onExit }: EditorProps) 
       {state.phase === 'error' && <button type="button" onClick={() => void session.open()}>再試行</button>}
       {conflict && <>
         <p>サーバーに新しい版があります（作業版 {conflict.revision}）。</p>
+        <p>両方で本文を変更した場合、「自分の変更を最新版に適用」で編集中の本文全体を採用します。</p>
         <button type="button" aria-expanded={showLatest} onClick={() => setShowLatest(!showLatest)}>最新版を確認</button>
         <button type="button" onClick={() => { session.rebaseConflict(); setShowLatest(false) }}>自分の変更を最新版に適用</button>
         <button type="button" onClick={() => { session.useLatest(); setShowLatest(false) }}>サーバーの最新版を使用</button>

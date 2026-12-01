@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { DocumentEditor } from '../editor/DocumentEditor'
+import { EditorTab } from '../editor/EditorTab'
 import { readerRoutes } from './api.ts'
 import { clearReadAddress, readAddress } from './documentAddress.ts'
 import { Navigation } from './Navigation'
@@ -224,7 +224,7 @@ export default function Reader({ owner, displayName, accountControls }: {
         return <div key={target.sessionId} hidden={!selected} className="reader-panel reader-editor-panel"
           role="tabpanel" id={selected ? panelId : undefined} aria-labelledby={`reader-tab-${id}`} tabIndex={-1}>
           <div className="reader-main" data-tab={id} tabIndex={0}>
-            <DocumentEditor owner={owner} target={target} onSaved={receipt => onSaved(id, target.sessionId, receipt)}
+            <EditorTab owner={owner} target={target} onSaved={receipt => onSaved(id, target.sessionId, receipt)}
               onExit={() => change(previous => exitEditor(previous, id, target.sessionId))} />
           </div>
         </div>
