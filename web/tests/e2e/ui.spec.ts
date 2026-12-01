@@ -213,9 +213,9 @@ test('画面で ML-DSA-87 を登録し、鍵ファイルでログインして文
       const article = await expectDocument(main, money)
       const section = article.getByRole('heading', { level: 2, name: money.section, exact: true })
       await expect(section).toBeInViewport()
-      expect(await section.evaluate(heading => heading.parentElement?.id)).toBe('_FbFaMe64-c')
+      expect(await section.evaluate(heading => heading.parentElement?.dataset.anchor)).toBe('_FbFaMe64-c')
       await expect.poll(() => section.evaluate(heading => {
-        const pane = heading.closest('main')!
+        const pane = heading.closest('.reader-main')!
         return Math.abs(heading.getBoundingClientRect().top - pane.getBoundingClientRect().top)
       })).toBeLessThan(32)
     }
@@ -290,11 +290,12 @@ test('閲覧タブの空画面、読み位置、検索と再読み込みを同�
     const tabs = page.getByRole('tablist', { name: '閲覧タブ' }).getByRole('tab')
     const add = button(page, '新しいタブを開く')
     const empty = page.getByText('左のナビゲーションから文書を選んでください。', { exact: true })
-    const scrollTop = () => main.evaluate(pane => pane.scrollTop)
+    const scroller = main.locator('.reader-main')
+    const scrollTop = () => scroller.evaluate(pane => pane.scrollTop)
 
     await entryButton(tree, money).click()
     await expectDocument(main, money)
-    await main.evaluate(pane => { pane.scrollTop = 90 })
+    await scroller.evaluate(pane => { pane.scrollTop = 90 })
     await expect.poll(scrollTop).toBe(90)
     await add.click()
     await expect(tabs.nth(1)).toHaveAccessibleName('新しいタブ')
@@ -325,7 +326,7 @@ test('閲覧タブの空画面、読み位置、検索と再読み込みを同�
     await tabs.first().press('ArrowRight')
     await expect(tabs.nth(1)).toBeFocused()
     await expect.poll(scrollTop).toBe(hitTop)
-    await main.evaluate(pane => { pane.scrollTop = 160 })
+    await scroller.evaluate(pane => { pane.scrollTop = 160 })
     await page.reload()
     await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
     await expect.poll(scrollTop).toBe(160)
@@ -450,6 +451,227 @@ test('本文とナビの幅、開閉、認証器追加の表示をデスクト�
     await entryButton(tree, life).click()
     await expect(nav).toBeHidden()
     await expectDocument(main, life)
+  } finally {
+    await harness.close()
+  }
+})
+
+type Point = { x: number; y: number }
+type PaneEdge = 'left' | 'right' | 'top' | 'bottom' | 'center'
+
+function readerTab(page: Page, id: number) {
+  return page.locator(`#reader-tab-${id}`)
+}
+
+function paneForTab(page: Page, id: number) {
+  return page.locator('[data-reader-pane]').filter({ has: readerTab(page, id) })
+}
+
+async function box(locator: Locator) {
+  const rect = await locator.boundingBox()
+  if (!rect) throw new Error('操作対象の領域が表示されていません')
+  return rect
+}
+
+async function pointAt(locator: Locator, edge: PaneEdge = 'center'): Promise<Point> {
+  const rect = await box(locator)
+  return {
+    x: rect.x + (edge === 'left' ? 2 : edge === 'right' ? rect.width - 2 : rect.width / 2),
+    y: rect.y + (edge === 'top' ? 2 : edge === 'bottom' ? rect.height - 2 : rect.height / 2),
+  }
+}
+
+async function beginDrag(page: Page, from: Locator, to: Point) {
+  const start = await pointAt(from)
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  await page.mouse.move(to.x, to.y, { steps: 8 })
+}
+
+async function drag(page: Page, from: Locator, to: Point) {
+  await beginDrag(page, from, to)
+  await page.mouse.up()
+}
+
+async function dropOnPane(page: Page, source: number, destination: number, edge: PaneEdge) {
+  const scroller = paneForTab(page, destination).locator('.reader-main')
+  await drag(page, readerTab(page, source), await pointAt(scroller, edge))
+}
+
+async function tabOrder(pane: Locator) {
+  return pane.getByRole('tab').evaluateAll(tabs => tabs.map(tab => Number(tab.id.replace('reader-tab-', ''))))
+}
+
+test('前後挿入、他ペインとの合流、マウスとタッチのドラッグ中断', async ({ page }, info) => {
+  const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0])
+  try {
+    await registerOwner(page, harness, 'value')
+    const main = page.getByRole('main')
+    const group = paneForTab(page, 1)
+    await expect(readerTab(page, 1)).toBeVisible()
+    await dropOnPane(page, 1, 1, 'right')
+    await expect(main.getByRole('tabpanel')).toHaveCount(1)
+    await button(group, '新しいタブを開く').click()
+    await button(group, '新しいタブを開く').click()
+    await drag(page, readerTab(page, 3), await pointAt(readerTab(page, 1), 'left'))
+    await expect.poll(() => tabOrder(group)).toEqual([3, 1, 2])
+    await drag(page, readerTab(page, 3), await pointAt(readerTab(page, 2), 'right'))
+    await expect.poll(() => tabOrder(group)).toEqual([1, 2, 3])
+    await readerTab(page, 3).press('Alt+ArrowLeft')
+    await expect.poll(() => tabOrder(group)).toEqual([1, 3, 2])
+
+    const right = await pointAt(group.locator('.reader-main'), 'right')
+    await beginDrag(page, readerTab(page, 3), right)
+    await expect(main.locator('[data-reader-drop="right"]')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(main.locator('[data-reader-drop]')).toHaveCount(0)
+    await expect(main.getByRole('tabpanel')).toHaveCount(1)
+
+    const touch = await page.context().newCDPSession(page)
+    try {
+      await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+      const start = await pointAt(readerTab(page, 3))
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] })
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [right] })
+      await expect(main.locator('[data-reader-drop="right"]')).toBeVisible()
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+      await expect(main.locator('[data-reader-drop]')).toHaveCount(0)
+      await expect(main.getByRole('tabpanel')).toHaveCount(1)
+      await expect.poll(() => tabOrder(group)).toEqual([1, 3, 2])
+    } finally {
+      await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+      await touch.detach()
+    }
+    await dropOnPane(page, 3, 1, 'right')
+    await expect(main.getByRole('tabpanel')).toHaveCount(2)
+    await dropOnPane(page, 3, 1, 'center')
+    await expect(main.getByRole('tabpanel')).toHaveCount(1)
+    await expect.poll(() => tabOrder(group)).toEqual([1, 2, 3])
+    await expect(readerTab(page, 3)).toBeFocused()
+  } finally {
+    await harness.close()
+  }
+})
+
+test('四辺で5つのペインを作り、各境界の寸法と均等化を実際の表示で確認する', async ({ page }, info) => {
+  const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0])
+  try {
+    await page.setViewportSize({ width: 1920, height: 1200 })
+    await registerOwner(page, harness, 'value')
+    await seedOwnerLibrary(page, harness)
+    const left = paneForTab(page, 1)
+    const right = paneForTab(page, 2)
+    const top = paneForTab(page, 3)
+    const main = page.getByRole('main')
+    const columns = main.locator('[role="separator"][aria-orientation="vertical"]')
+    const rows = main.locator('[role="separator"][aria-orientation="horizontal"]')
+    await expectDocument(left, book)
+    await button(left, '新しいタブを開く').click()
+    await dropOnPane(page, 2, 1, 'right')
+    await expect(columns).toHaveCount(1)
+    expect((await box(right)).x).toBeGreaterThan((await box(left)).x)
+    const center = await pointAt(columns)
+    await drag(page, columns, { x: 1, y: center.y })
+    const available = await left.locator('.reader-main').evaluate(el => {
+      const style = getComputedStyle(el)
+      const width = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      const measure = document.createElement('span')
+      measure.style.cssText = 'display:block;width:12ic'
+      el.append(measure)
+      const minimum = measure.getBoundingClientRect().width
+      measure.remove()
+      return { width, minimum }
+    })
+    expect(available.width).toBeGreaterThanOrEqual(available.minimum - 1)
+    expect(available.width).toBeLessThan(available.minimum + 32)
+    // The active left pane cannot be split again on its width at this size.
+    await button(left, '新しいタブを開く').click()
+    await beginDrag(page, readerTab(page, 3), await pointAt(left.locator('.reader-main'), 'left'))
+    await expect(main.locator('[data-drop-denied]')).toBeVisible()
+    await page.mouse.up()
+    await expect(main.getByRole('tabpanel')).toHaveCount(2)
+
+    await columns.dblclick()
+    await expect.poll(async () => Math.abs((await box(left)).width - (await box(right)).width)).toBeLessThan(2)
+    const leftBox = await box(left)
+    await dropOnPane(page, 3, 2, 'top')
+    await expect(rows).toHaveCount(1)
+    expect((await box(top)).y).toBeLessThan((await box(right)).y)
+    const row = await pointAt(rows)
+    await drag(page, rows, { x: row.x, y: 1 })
+    const availableHeight = await top.locator('.reader-main').evaluate(el => {
+      const style = getComputedStyle(el)
+      return el.clientHeight - parseFloat(style.paddingBlockStart) - parseFloat(style.paddingBlockEnd)
+    })
+    const minHeight = await left.locator('.reader-content').evaluate(el => 3 * parseFloat(getComputedStyle(el).lineHeight))
+    expect(availableHeight).toBeGreaterThanOrEqual(minHeight - 1)
+    expect(availableHeight).toBeLessThan(minHeight + 32)
+    await rows.dblclick()
+    await expect.poll(async () => Math.abs((await box(top)).height - (await box(right)).height)).toBeLessThan(2)
+    expect(await box(left)).toEqual(leftBox)
+    await button(top, '新しいタブを開く').click()
+    await dropOnPane(page, 4, 1, 'bottom')
+    const bottom = paneForTab(page, 4)
+    expect((await box(bottom)).y).toBeGreaterThan((await box(left)).y)
+    await button(bottom, '新しいタブを開く').click()
+    await dropOnPane(page, 5, 3, 'left')
+    await expect(main.getByRole('tabpanel')).toHaveCount(5)
+    expect((await box(paneForTab(page, 5))).x).toBeLessThan((await box(top)).x)
+    await expect(rows).toHaveCount(2)
+    await expect(columns).toHaveCount(2)
+    const original = await box(bottom)
+    await page.setViewportSize({ width: 390, height: 844 })
+    const switcher = page.getByRole('combobox', { name: '表示ペイン' })
+    await expect(switcher).toBeVisible()
+    await expect(switcher.locator('option')).toHaveCount(5)
+    await expect(main.getByRole('tabpanel')).toHaveCount(1)
+    await switcher.selectOption({ index: 0 })
+    await expect(left).toBeVisible()
+    await page.setViewportSize({ width: 1920, height: 1200 })
+    await expect(main.getByRole('tabpanel')).toHaveCount(5)
+    await expect.poll(() => box(bottom)).toEqual(original)
+  } finally {
+    await harness.close()
+  }
+})
+
+test('同一文書を二つの読み位置で復元し、前面ペインだけで検索ヒットへ移る', async ({ page }, info) => {
+  const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0])
+  try {
+    await page.setViewportSize({ width: 1440, height: 560 })
+    await registerOwner(page, harness, 'value')
+    const tree = await seedOwnerLibrary(page, harness)
+    const first = paneForTab(page, 1)
+    const second = paneForTab(page, 2)
+    await entryButton(tree, money).click()
+    await expectDocument(first, money)
+    await button(first, '新しいタブを開く').click()
+    await entryButton(tree, money).click()
+    await expectDocument(second, money)
+    await dropOnPane(page, 2, 1, 'right')
+    await expect(page.getByRole('tabpanel')).toHaveCount(2)
+    await expectDocument(first, money)
+    await expectDocument(second, money)
+    const left = first.locator('.reader-main')
+    const right = second.locator('.reader-main')
+    await left.evaluate(el => { el.scrollTop = 72 })
+    await right.evaluate(el => { el.scrollTop = 156 })
+    await page.reload()
+    await expect.poll(() => left.evaluate(el => el.scrollTop)).toBe(72)
+    await expect.poll(() => right.evaluate(el => el.scrollTop)).toBe(156)
+    await readerTab(page, 2).click()
+    const search = page.getByRole('search')
+    await search.getByRole('searchbox').fill('受け取る')
+    await button(search, 'Search').click()
+    const result = second.getByRole('region', { name: '検索結果' })
+    await result.getByRole('button', { name: /^スプライトの通貨/ }).first().click()
+    await expectDocument(second, money)
+    await expect(second.getByRole('heading', { level: 2, name: money.section })).toBeInViewport()
+    const anchor = '[data-anchor="_FbFaMe64-c"]'
+    expect(await first.locator(anchor).getAttribute('id')).not.toBe(await second.locator(anchor).getAttribute('id'))
+    expect(await left.evaluate(el => el.scrollTop)).toBe(72)
+    await expect.poll(() => right.evaluate(el => el.scrollTop)).toBeGreaterThan(156)
   } finally {
     await harness.close()
   }
