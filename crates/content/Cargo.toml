@@ -1,0 +1,15 @@
+[package]
+name = "sousarc-content"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+tokio.workspace = true
+serde.workspace = true
+clap = {version="4", features=["derive"]}
+axum-server = {version="0.9", features=["tls-rustls-no-provider"]}
+reqwest = {version="0.12", default-features=false, features=["rustls-tls-manual-roots", "stream"]}
+tower-http = {version="0.6",features=["fs","set-header"]}
+sousarc-transport = {path="../transport"}
