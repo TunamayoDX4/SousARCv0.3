@@ -123,7 +123,7 @@ async function registerOwner(page: Page, harness: Harness, confirmation: 'link' 
   await button(form, '認証器を登録').click()
 
   const recovery = page.getByRole('region', { name: '復旧コード', exact: true })
-  await expect(recovery.getByRole('heading', { name: '復旧コード', exact: true })).toBeVisible()
+  await expect(recovery.getByRole('heading', { name: '復旧コード', exact: true })).toBeVisible({ timeout: 60_000 })
   const recoverySummary = await recovery.locator('code').evaluateAll(elements => {
     const values = elements.map(element => element.textContent ?? '')
     return { count: values.length, unique: new Set(values).size, valid: values.every(value => /^[A-Za-z0-9_-]{32}$/.test(value)) }

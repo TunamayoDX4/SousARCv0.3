@@ -2340,6 +2340,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "sousarc-authority"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "axum-server",
+ "clap",
+ "serde",
+ "sousarc-auth",
+ "sousarc-documents",
+ "sousarc-fjall",
+ "sousarc-postgres",
+ "sousarc-store",
+ "sousarc-transport",
+ "tokio",
+ "tower-http",
+]
+
+[[package]]
 name = "sousarc-content"
 version = "0.3.0"
 dependencies = [
@@ -2352,6 +2371,26 @@ dependencies = [
  "sousarc-transport",
  "tokio",
  "tower-http",
+]
+
+[[package]]
+name = "sousarc-documents"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "sousarc-model",
+ "sousarc-ssdf",
+ "sousarc-store",
+ "tokio",
+ "tower",
+ "tracing",
+ "unicode-normalization",
+ "uuid",
 ]
 
 [[package]]

@@ -20,3 +20,7 @@ sousarc-model = { path = "crates/model" }
 
 [profile.dev]
 debug = 1
+
+# 開発ビルドでも登録時の8件の復旧コードを本来の計算コストでハッシュする。
+[profile.dev.package.argon2]
+opt-level = 3
