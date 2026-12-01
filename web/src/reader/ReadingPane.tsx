@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { readerRoutes } from './api.ts'
 import { DocumentContent } from './DocumentContent'
 import { ResourceStatus } from './ResourceStatus'
@@ -8,14 +8,30 @@ import { useResource } from './useResource'
 
 type OpenEntry = (entry: Entry, anchor?: string | null) => void
 
-export function capturePosition(state: Tabs, pane: HTMLElement | null): Tabs {
-  if (!pane?.clientHeight || pane.dataset.positionReady !== 'true' || pane.dataset.tab !== String(state.active)) return state
-  const tab = state.tabs.find(item => item.id === state.active)!
-  const field = tab.showingSearch ? 'searchTop' : 'position'
-  if (pane.dataset.scrollField !== field) return state
-  if (!tab.showingSearch && typeof tab.selection === 'object' && tab.selection?.key !== pane.dataset.entryKey) return state
-  const top = Math.max(0, pane.scrollTop)
-  return tab[field] === top ? state : updateTab(state, tab.id, { [field]: top })
+type ViewPosition = { id: number; entry?: string; search?: string; top: number }
+
+export function readPositions(reader: HTMLElement | null): ViewPosition[] {
+  const positions: ViewPosition[] = []
+  for (const pane of reader?.querySelectorAll<HTMLElement>('.reader-main[data-position-ready="true"]') ?? []) {
+    // 狭幅で隠した要素はscrollTopが0を返すため、直前の表示位置を使う。
+    const top = pane.clientHeight ? pane.scrollTop : Number(pane.dataset.readTop)
+    if (Number.isFinite(top)) positions.push({
+      id: Number(pane.dataset.tab), entry: pane.dataset.entryKey, search: pane.dataset.search, top: Math.max(0, top),
+    })
+  }
+  return positions
+}
+
+export function withPositions(state: Tabs, positions: ViewPosition[]): Tabs {
+  for (const { id, entry, search, top } of positions) {
+    const tab = state.tabs.find(item => item.id === id)
+    if (!tab || tab.showingSearch !== (search !== undefined)) continue
+    if (tab.showingSearch ? JSON.stringify(tab.search) !== search
+      : !tab.selection || (tab.selection !== 'first' && tab.selection.key !== entry)) continue
+    const field = tab.showingSearch ? 'searchTop' : 'position'
+    if (tab[field] !== top) state = updateTab(state, id, { [field]: top })
+  }
+  return state
 }
 
 function LinkList({ entries, onOpen }: { entries: Entry[]; onOpen: OpenEntry }) {
@@ -49,7 +65,7 @@ function HitList({ hits, search, workshops, onOpen }: {
 }
 
 type PaneProps = {
-  paneRef: RefObject<HTMLElement | null>
+  panelId: string
   tab: ReaderTab
   entry: Entry | null
   workshops: Workshop[]
@@ -63,12 +79,16 @@ type PaneProps = {
   onMissing: (source: ReaderTab) => void
 }
 
-export function ReadingPane({ paneRef, tab, entry, workshops, visible, navOpen, openNav,
+export function ReadingPane({ panelId, tab, entry, workshops, visible, navOpen, openNav,
   metadataPhase, retryMetadata, onOpen, onReturn, onMissing }: PaneProps) {
+  const paneRef = useRef<HTMLDivElement>(null)
+  const [opened, setOpened] = useState(visible)
+  if (visible && !opened) setOpened(true)
+  const load = visible || opened
   const search = tab.showingSearch ? tab.search : null
-  const document = useResource('document', entry && !search ? readerRoutes.document(entry.key) : null)
-  const related = useResource('entries', entry?.kind === 'tag' && !search ? readerRoutes.entries(entry.key) : null)
-  const hits = useResource('hits', search ? readerRoutes.hits(search.query, search.workshop) : null)
+  const document = useResource('document', load && entry && !search ? readerRoutes.document(entry.key) : null)
+  const related = useResource('entries', load && entry?.kind === 'tag' && !search ? readerRoutes.entries(entry.key) : null)
+  const hits = useResource('hits', load && search ? readerRoutes.hits(search.query, search.workshop) : null)
   const ready = search ? hits.result.phase === 'ready'
     : document.result.phase === 'ready' && related.result.phase !== 'loading'
   const position = useRef(search ? tab.searchTop : tab.position)
@@ -79,6 +99,7 @@ export function ReadingPane({ paneRef, tab, entry, workshops, visible, navOpen, 
     if (typeof position.current === 'number') pane.scrollTop = position.current
     else pane.querySelector(`[data-anchor="${CSS.escape(position.current)}"]`)?.scrollIntoView({ block: 'start', inline: 'nearest' })
     positioned.current = true
+    pane.dataset.readTop = String(pane.scrollTop)
     pane.dataset.positionReady = 'true'
   }, [ready, visible, paneRef])
 
@@ -88,9 +109,12 @@ export function ReadingPane({ paneRef, tab, entry, workshops, visible, navOpen, 
   }, [missing, onMissing, tab])
 
   return (
-    <main className="reader-main" ref={paneRef} data-tab={tab.id} data-entry-key={entry?.key}
-      data-scroll-field={search ? 'searchTop' : 'position'}>
-      <div id="reader-panel" role="tabpanel" aria-labelledby={`reader-tab-${tab.id}`} tabIndex={0}>
+    <div className="reader-main" ref={paneRef} data-tab={tab.id} data-entry-key={entry?.key}
+      data-search={search ? JSON.stringify(search) : undefined} onScroll={event => {
+        const pane = event.currentTarget
+        if (pane.clientHeight && positioned.current) pane.dataset.readTop = String(pane.scrollTop)
+      }}>
+      <div id={panelId} role="tabpanel" aria-labelledby={`reader-tab-${tab.id}`} tabIndex={0}>
         {tab.search && !search && <div className="reader-return">
           <button type="button" onClick={onReturn}>検索結果へ戻る</button>
         </div>}
@@ -106,7 +130,7 @@ export function ReadingPane({ paneRef, tab, entry, workshops, visible, navOpen, 
           <>
             <article aria-label={entry.title} aria-busy={document.result.phase === 'loading'}>
               {document.result.phase === 'ready' && document.result.value
-                ? <DocumentContent body={document.result.value} />
+                ? <DocumentContent body={document.result.value} tabId={tab.id} />
                 : <div className="reader-results">
                   <h1>{entry.title}</h1>
                   <ResourceStatus name="本文" phase={document.result.phase} retry={document.retry} />
@@ -129,6 +153,6 @@ export function ReadingPane({ paneRef, tab, entry, workshops, visible, navOpen, 
           </div>
         )}
       </div>
-    </main>
+    </div>
   )
 }

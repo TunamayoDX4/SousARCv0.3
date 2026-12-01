@@ -22,35 +22,35 @@ function renderRow(row: TableRow, index: number, columnHeaders = false) {
   )
 }
 
-function renderBlocks(nodes: BlockNode[]): ReactNode {
+function renderBlocks(nodes: BlockNode[], tabId: number): ReactNode {
   return nodes.map((node, index) => (
-    <Fragment key={'anchor' in node ? node.anchor : index}>{renderBlock(node)}</Fragment>
+    <Fragment key={'anchor' in node ? node.anchor : index}>{renderBlock(node, tabId)}</Fragment>
   ))
 }
 
-function renderBlock(node: BlockNode): ReactNode {
+function renderBlock(node: BlockNode, tabId: number): ReactNode {
   switch (node.type) {
     case 'section': {
       const Heading = `h${node.heading.level}` as const
       return (
-        <section className="reader-section" id={node.anchor} data-anchor={node.anchor}>
+        <section className="reader-section" id={`reader-anchor-${tabId}-${node.anchor}`} data-anchor={node.anchor}>
           <Heading className="reader-heading">{node.heading.title}</Heading>
-          {renderBlocks(node.children)}
+          {renderBlocks(node.children, tabId)}
         </section>
       )
     }
     case 'paragraph': return <p>{renderInline(node.children)}</p>
-    case 'quote': return <blockquote>{renderBlocks(node.children)}</blockquote>
+    case 'quote': return <blockquote>{renderBlocks(node.children, tabId)}</blockquote>
     case 'list': {
       const List = node.ordered ? 'ol' : 'ul'
-      return <List>{node.children.map((item, index) => <li key={index}>{renderBlocks(item.children)}</li>)}</List>
+      return <List>{node.children.map((item, index) => <li key={index}>{renderBlocks(item.children, tabId)}</li>)}</List>
     }
     case 'table': {
       const first = node.children[0]
       const hasHeader = first?.children.length > 0 && first.children.every(cell => cell.header)
       return (
         <div className="reader-table" role="region" aria-label={node.caption ?? '表'}
-          id={node.anchor} data-anchor={node.anchor} tabIndex={0}>
+          id={`reader-anchor-${tabId}-${node.anchor}`} data-anchor={node.anchor} tabIndex={0}>
           <table>
             {node.caption && <caption>{node.caption}</caption>}
             {hasHeader && <thead>{renderRow(first, 0, true)}</thead>}
@@ -62,6 +62,6 @@ function renderBlock(node: BlockNode): ReactNode {
   }
 }
 
-export function DocumentContent({ body }: { body: DocumentBody }) {
-  return <div className="reader-content">{renderBlock(body['doc-root'])}</div>
+export function DocumentContent({ body, tabId }: { body: DocumentBody; tabId: number }) {
+  return <div className="reader-content">{renderBlock(body['doc-root'], tabId)}</div>
 }

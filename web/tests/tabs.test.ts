@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addTab, closeTab, forgetTabs, initialTabs, reconcileTab, reference, restoreTabs, saveTabs, selectedEntry, updateTab } from '../src/reader/tabs.ts'
+import { addTab, closeTab, forgetTabs, initialTabs, reconcileTab, reference, restoreTabs, saveTabs, selectTab, selectedEntry, updateTab } from '../src/reader/tabs.ts'
+import { moveLayout, panes, resizeLayout } from '../src/reader/layout.ts'
 import type { Entry } from '../src/reader/types.ts'
 
 const shop = { key: 'work', id: 'library', title: 'Library' }
@@ -11,7 +12,7 @@ test('only initial discovery opens the first entry; explicit empty tabs survive 
   const first = reconcileTab(initialTabs().tabs[0], [shop], tree)
   assert.deepEqual(first.selection, { key: book.key })
   assert.deepEqual(selectedEntry(first, tree), book)
-  const second = addTab({ active: first.id, tabs: [first] }, shop.key).tabs[1]
+  const second = addTab({ ...initialTabs(), tabs: [first] }, shop.key).tabs[1]
   assert.equal(reconcileTab(second, [shop], tree), second)
   assert.equal(selectedEntry(second, tree), null)
   assert.equal(reconcileTab(first, [shop]), first)
@@ -20,7 +21,7 @@ test('only initial discovery opens the first entry; explicit empty tabs survive 
 
 test('closing tabs selects the right neighbor, then the left, leaving one empty tab at the end', () => {
   let state = addTab(addTab(initialTabs(), shop.key), shop.key)
-  state = closeTab({ ...state, active: 2 }, 2)
+  state = closeTab(selectTab(state, 2), 2)
   assert.equal(state.active, 3)
   assert.equal(closeTab(state, 1).active, 3)
   state = closeTab(state, 3)
@@ -28,6 +29,17 @@ test('closing tabs selects the right neighbor, then the left, leaving one empty 
   state = closeTab(state, 1)
   assert.equal(state.tabs.length, 1)
   assert.equal(state.tabs[0].selection, null)
+})
+
+test('closing the last tab of a pane foregrounds a surviving selected tab', () => {
+  const state = addTab(addTab(initialTabs(), shop.key), shop.key)
+  const layout = moveLayout(state.layout, state.active, { kind: 'split', pane: 1, edge: 'right' })
+  const split = { ...state, layout }
+  const first = selectTab(split, 1)
+  assert.deepEqual(panes(first.layout).map(pane => pane.active), [1, 3])
+  const closed = closeTab(selectTab(first, 3), 3)
+  assert.equal(closed.active, 1)
+  assert.deepEqual(panes(closed.layout).map(pane => pane.tabs), [[1, 2]])
 })
 
 test('a Global Tag selected from search can be reopened without a personal WorkShop', () => {
@@ -65,6 +77,24 @@ test('tab snapshots belong to the confirmed owner and a late pagehide cannot und
     forgetTabs()
     saveTabs('other', state)
     assert.equal(storage.size, 0)
+    storage.set('sousarc.reader.tabs.v1', JSON.stringify({ owner: 'owner', tabs: state.tabs, active: state.active }))
+    assert.deepEqual(restoreTabs('owner'), state)
+    saveTabs('owner', state)
+    assert.equal(storage.has('sousarc.reader.tabs.v1'), false)
+    const layout = moveLayout(state.layout, 2, { kind: 'split', pane: 1, edge: 'left' })
+    const split = { ...state, layout: resizeLayout(layout, layout.id, 0.4) }
+    saveTabs('owner', split)
+    assert.deepEqual(restoreTabs('owner'), split)
+    const invalidLayouts = [
+      { kind: 'pane', id: 1, tabs: [1, 1, 2], active: 2 },
+      { kind: 'pane', id: 1, tabs: [2], active: 2 },
+      { ...split.layout, ratio: 1 },
+      { ...split.layout, second: panes(layout)[0] },
+    ]
+    for (const invalid of invalidLayouts) {
+      storage.set('sousarc.reader.tabs.v2', JSON.stringify({ owner: 'owner', ...state, layout: invalid }))
+      assert.deepEqual(restoreTabs('owner'), initialTabs())
+    }
     const fresh = restoreTabs('owner')
     saveTabs('owner', fresh)
     const key = [...storage.keys()][0]

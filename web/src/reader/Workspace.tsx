@@ -78,7 +78,7 @@ export function Workspace({ nav, children, open, narrow }: {
           }
           event.preventDefault()
         }} />}
-      <div id="reader-documents" className="reader-documents" hidden={narrow && open}>{children}</div>
+      <main id="reader-documents" className="reader-documents" hidden={narrow && open}>{children}</main>
     </div>
   )
 }

@@ -157,7 +157,8 @@ test('タブ復帰で同じ利用者の表示を保ち、利用者の変更や�
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await expect(heading(page, 'ログイン')).toBeVisible()
     await expect(nav).toHaveCount(0)
-    expect(await page.evaluate(() => sessionStorage.getItem('sousarc.reader.tabs.v1'))).toBeNull()
+    expect(await page.evaluate(() => ['sousarc.reader.tabs.v1', 'sousarc.reader.tabs.v2']
+      .map(key => sessionStorage.getItem(key)))).toEqual([null, null])
   } finally {
     seeded.resolve()
     await other.close()

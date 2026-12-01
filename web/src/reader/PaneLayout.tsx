@@ -10,7 +10,6 @@ interface Props {
   label: (tab: number) => string
   select: (tab: number) => void
   resize: (split: number, ratio: number) => void
-  move: (tab: number, target: DropTarget) => void
   renderPane: (pane: Pane, visible: boolean) => ReactNode
   surface: (children: ReactNode, allowed: (tab: number, target: DropTarget) => boolean) => ReactNode
 }
@@ -93,7 +92,7 @@ export function PaneLayout({ root, active, narrow, label, select, resize, render
       if (!size.width || !size.height || !body) return
       const padding = getComputedStyle(body)
       const text = measure.getBoundingClientRect()
-      const gutter = measure.offsetWidth - measure.clientWidth
+      const gutter = body.offsetWidth - body.clientWidth
       const width = text.width + parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight) + gutter
       const barHeight = Math.max(0, ...bars.map(bar => bar.getBoundingClientRect().height))
       const height = text.height + parseFloat(padding.paddingTop) + parseFloat(padding.paddingBottom) + barHeight

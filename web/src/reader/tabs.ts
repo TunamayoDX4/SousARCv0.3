@@ -1,3 +1,4 @@
+import { paneFor, panes, removeFromLayout, replaceNode, type Layout, type Pane } from './layout.ts'
 import type { Entry, Tree, Workshop } from './types.ts'
 
 export type Search = { query: string; workshop: string | null }
@@ -13,31 +14,49 @@ export type ReaderTab = {
   showingSearch: boolean
   tags: boolean
 }
-export type Tabs = { active: number; tabs: ReaderTab[] }
+export type Tabs = { active: number; tabs: ReaderTab[]; layout: Layout }
 
 export function newTab(id: number, workshop: string | null): ReaderTab {
   return { id, workshop, selection: null, position: 0, search: null, searchTop: 0, showingSearch: false, tags: false }
 }
 
 export function initialTabs(): Tabs {
-  return { active: 1, tabs: [{ ...newTab(1, null), selection: 'first' }] }
+  return { active: 1, tabs: [{ ...newTab(1, null), selection: 'first' }],
+    layout: { kind: 'pane', id: 1, tabs: [1], active: 1 } }
 }
 
-export function addTab(state: Tabs, workshop: string | null): Tabs {
+export function selectTab(state: Tabs, id: number): Tabs {
+  if (state.active === id) return state
+  const pane = paneFor(state.layout, id)
+  if (!pane) return state
+  const layout = pane.active === id ? state.layout : replaceNode(state.layout, pane.id, { ...pane, active: id })
+  return { ...state, layout, active: id }
+}
+
+export function addTab(state: Tabs, workshop: string | null, sourceTab = state.active): Tabs {
+  const pane = paneFor(state.layout, sourceTab)
+  if (!pane) return state
   const id = state.tabs.reduce((last, tab) => Math.max(last, tab.id), 0) + 1
-  return { active: id, tabs: [...state.tabs, newTab(id, workshop)] }
+  const layout = replaceNode(state.layout, pane.id, { ...pane, tabs: [...pane.tabs, id], active: id })
+  return { active: id, tabs: [...state.tabs, newTab(id, workshop)], layout }
 }
 
 export function closeTab(state: Tabs, id: number): Tabs {
-  const index = state.tabs.findIndex(tab => tab.id === id)
-  if (index < 0) return state
+  const source = paneFor(state.layout, id)
+  if (!source) return state
   const tabs = state.tabs.filter(tab => tab.id !== id)
   if (!tabs.length) {
-    const empty = newTab(id + 1, state.tabs[index].workshop)
-    return { active: empty.id, tabs: [empty] }
+    const empty = newTab(id + 1, state.tabs[0].workshop)
+    return { active: empty.id, tabs: [empty], layout: { ...source, active: empty.id, tabs: [empty.id] } }
   }
-  const active = state.active === id ? tabs[Math.min(index, tabs.length - 1)].id : state.active
-  return { active, tabs }
+  const layout = removeFromLayout(state.layout, id)!
+  let active = state.active
+  if (active === id) {
+    const remaining = panes(layout)
+    const sourceIndex = panes(state.layout).findIndex(pane => pane.id === source.id)
+    active = (remaining.find(pane => pane.id === source.id) ?? remaining[Math.min(sourceIndex, remaining.length - 1)]).active
+  }
+  return { active, tabs, layout }
 }
 
 export function updateTab(state: Tabs, id: number, patch: Partial<ReaderTab>): Tabs {
@@ -75,7 +94,8 @@ export function reconcileTab(tab: ReaderTab, workshops: Workshop[], tree?: Tree)
   return next
 }
 
-const storageKey = 'sousarc.reader.tabs.v1'
+const legacyKey = 'sousarc.reader.tabs.v1'
+const storageKey = 'sousarc.reader.tabs.v2'
 let writingOwner: string | null = null
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -105,6 +125,22 @@ function validTab(value: unknown): value is ReaderTab {
     && offset(value.searchTop)
 }
 
+// 各タブの所属は1か所だけで、前面のタブは所属するペインでも選択されている。
+function validLayout(value: unknown, ids: Set<number>, foreground: number): value is Layout {
+  const seen = new Set<number>()
+  let activeFound = false
+  function visit(node: unknown): boolean {
+    if (!record(node) || !identifier(node.id) || seen.has(node.id)) return false
+    seen.add(node.id)
+    if (node.kind === 'split') return (node.axis === 'columns' || node.axis === 'rows')
+      && typeof node.ratio === 'number' && node.ratio > 0 && node.ratio < 1 && visit(node.first) && visit(node.second)
+    if (node.kind !== 'pane' || !Array.isArray(node.tabs) || !node.tabs.includes(node.active)) return false
+    if (node.active === foreground) activeFound = true
+    return node.tabs.every(id => ids.delete(id))
+  }
+  return visit(value) && activeFound && ids.size === 0
+}
+
 export function restoreTabs(owner: string): Tabs {
   writingOwner = owner
   try {
@@ -113,12 +149,15 @@ export function restoreTabs(owner: string): Tabs {
       (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'navigate') {
       return initialTabs()
     }
-    const saved: unknown = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null')
+    const current = sessionStorage.getItem(storageKey)
+    const saved: unknown = JSON.parse(current ?? sessionStorage.getItem(legacyKey) ?? 'null')
     if (record(saved) && saved.owner === owner && identifier(saved.active)
       && Array.isArray(saved.tabs) && saved.tabs.every(validTab)
       && new Set(saved.tabs.map(tab => tab.id)).size === saved.tabs.length
       && saved.tabs.some(tab => tab.id === saved.active)) {
-      return { active: saved.active, tabs: saved.tabs }
+      const ids = saved.tabs.map(tab => tab.id)
+      const layout = current === null ? { kind: 'pane', id: 1, tabs: ids, active: saved.active } satisfies Pane : saved.layout
+      if (validLayout(layout, new Set(ids), saved.active)) return { active: saved.active, tabs: saved.tabs, layout }
     }
   } catch { /* 保存領域を使用できない場合や壊れた記録は、初回表示として扱う。 */ }
   return initialTabs()
@@ -127,10 +166,16 @@ export function restoreTabs(owner: string): Tabs {
 export function saveTabs(owner: string, state: Tabs) {
   // ログアウト後に届く pagehide で、破棄した記録を書き戻さない。
   if (owner !== writingOwner) return
-  try { sessionStorage.setItem(storageKey, JSON.stringify({ owner, ...state })) } catch { /* メモリー内で閲覧を続ける。 */ }
+  try {
+    sessionStorage.setItem(storageKey, JSON.stringify({ owner, ...state }))
+    sessionStorage.removeItem(legacyKey)
+  } catch { /* メモリー内で閲覧を続ける。 */ }
 }
 
 export function forgetTabs() {
   writingOwner = null
-  try { sessionStorage.removeItem(storageKey) } catch { /* 保存領域が無効な場合。 */ }
+  try {
+    sessionStorage.removeItem(storageKey)
+    sessionStorage.removeItem(legacyKey)
+  } catch { /* 保存領域が無効な場合。 */ }
 }

@@ -1,10 +1,13 @@
 import { useCallback, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { readerRoutes } from './api.ts'
 import { Navigation } from './Navigation'
-import { capturePosition, ReadingPane } from './ReadingPane'
+import { readPositions, withPositions, ReadingPane } from './ReadingPane'
 import { ResourceStatus } from './ResourceStatus'
+import { PaneLayout } from './PaneLayout'
+import { TabDragSurface } from './TabDragSurface'
+import { moveLayout, resizeLayout, type DropTarget, type Pane } from './layout.ts'
 import { TabBar } from './TabBar'
-import { addTab, closeTab, reconcileTab, reference, restoreTabs, saveTabs, selectedEntry, updateTab,
+import { addTab, closeTab, reconcileTab, reference, selectTab, restoreTabs, saveTabs, selectedEntry, updateTab,
   type ReaderTab, type Search, type Tabs } from './tabs.ts'
 import type { Entry, Workshop } from './types.ts'
 import { useResource, useWorkshopTrees } from './useResource'
@@ -42,12 +45,13 @@ export default function Reader({ owner, displayName, accountControls }: {
   owner: string; displayName: string; accountControls: ReactNode
 }) {
   const [state, setState] = useState(() => restoreTabs(owner))
-  const [visit, setVisit] = useState(0)
+  const [visits, setVisits] = useState<Record<number, number>>({})
   const [desktopNav, setDesktopNav] = useState(true)
   const [mobileNav, setMobileNav] = useState(false)
   const narrow = useNarrowScreen()
   const navOpen = narrow ? mobileNav : desktopNav
-  const pane = useRef<HTMLElement>(null)
+  const reader = useRef<HTMLDivElement>(null)
+  const focusAfterClose = useRef(false)
   const list = useResource('workshops', readerRoutes.workshops)
   const workshops = list.result.phase === 'ready' ? list.result.value : []
   const byKey = new Map(workshops.map(item => [item.key, item]))
@@ -72,21 +76,29 @@ export default function Reader({ owner, displayName, accountControls }: {
 
   const current = state.tabs.find(tab => tab.id === state.active)!
   const { workshop, tree, entry, phase } = metadata(current)
-  const tabItems = state.tabs.map(tab => {
-    if (tab.showingSearch && tab.search) return { id: tab.id, label: `検索「${tab.search.query}」` }
+  const tabLabel = (tab: ReaderTab) => {
+    if (tab.showingSearch && tab.search) return `検索「${tab.search.query}」`
     const { entry: target, phase } = metadata(tab)
     let label = '新しいタブ'
     if (tab.selection && phase === 'loading') label = '読み込み中…'
     if (tab.selection && phase === 'error') label = '文書一覧'
-    return { id: tab.id, label: target?.title ?? label }
-  })
+    return target?.title ?? label
+  }
+  const labels = new Map(state.tabs.map(tab => [tab.id, tabLabel(tab)]))
 
   const change = useCallback((transition: (previous: Tabs) => Tabs) => {
-    setState(previous => transition(capturePosition(previous, pane.current)))
+    const positions = readPositions(reader.current)
+    setState(previous => transition(withPositions(previous, positions)))
   }, [])
   useLayoutEffect(() => {
+    if (focusAfterClose.current) {
+      focusAfterClose.current = false
+      document.getElementById(`reader-tab-${state.active}`)?.focus({ preventScroll: true })
+    }
+  }, [state.active, state.layout])
+  useLayoutEffect(() => {
     saveTabs(owner, state)
-    const savePosition = () => saveTabs(owner, capturePosition(state, pane.current))
+    const savePosition = () => saveTabs(owner, withPositions(state, readPositions(reader.current)))
     const onVisibility = () => { if (document.visibilityState === 'hidden') savePosition() }
     window.addEventListener('pagehide', savePosition)
     document.addEventListener('visibilitychange', onVisibility)
@@ -96,8 +108,8 @@ export default function Reader({ owner, displayName, accountControls }: {
     }
   }, [owner, state])
 
-  function patchCurrent(patch: Partial<ReaderTab>) {
-    change(previous => updateTab(previous, previous.active, patch))
+  function patchTab(id: number, patch: Partial<ReaderTab>) {
+    change(previous => updateTab(selectTab(previous, id), id, patch))
   }
   const missing = useCallback((source: ReaderTab) => {
     setState(previous => {
@@ -108,10 +120,10 @@ export default function Reader({ owner, displayName, accountControls }: {
     })
   }, [])
 
-  function showDocumentArea() {
+  function showDocumentArea(id: number) {
     if (narrow && mobileNav) {
       setMobileNav(false)
-      requestAnimationFrame(() => pane.current?.querySelector<HTMLElement>('[role="tabpanel"]')?.focus({ preventScroll: true }))
+      requestAnimationFrame(() => reader.current?.querySelector<HTMLElement>(`[data-tab="${id}"] [role="tabpanel"]`)?.focus({ preventScroll: true }))
     }
   }
   function toggleNav(open: boolean) {
@@ -120,24 +132,59 @@ export default function Reader({ owner, displayName, accountControls }: {
     else setDesktopNav(open)
     if (open) requestAnimationFrame(() => document.querySelector<HTMLElement>('#reader-navigation button')?.focus({ preventScroll: true }))
   }
-  function openEntry(target: Entry, anchor: string | null = null) {
-    patchCurrent({ selection: reference(target), workshop: target.workshop ?? workshop?.key ?? null,
-      position: anchor ?? 0, showingSearch: false, tags: target.kind === 'tag' && current.tags })
-    setVisit(previous => previous + 1)
-    showDocumentArea()
+  function visit(id: number) {
+    setVisits(previous => ({ ...previous, [id]: (previous[id] ?? 0) + 1 }))
+    showDocumentArea(id)
+  }
+  function openEntry(tab: ReaderTab, target: Entry, anchor: string | null = null) {
+    patchTab(tab.id, { selection: reference(target), workshop: target.workshop ?? workshopFor(tab)?.key ?? null,
+      position: anchor ?? 0, showingSearch: false, tags: target.kind === 'tag' && tab.tags })
+    visit(tab.id)
   }
   function submitSearch(search: Search) {
-    patchCurrent({ search, searchTop: 0, showingSearch: true })
-    setVisit(previous => previous + 1)
-    showDocumentArea()
+    patchTab(current.id, { search, searchTop: 0, showingSearch: true })
+    visit(current.id)
   }
-  const viewKey = current.showingSearch ? 'search' : entry?.key ?? 'empty'
+  function select(id: number) {
+    change(previous => selectTab(previous, id))
+  }
+  function move(id: number, target: DropTarget) {
+    change(previous => {
+      const layout = moveLayout(previous.layout, id, target)
+      return layout === previous.layout ? previous : { ...previous, layout, active: id }
+    })
+  }
+  function renderPane(pane: Pane, visible: boolean) {
+    const tab = state.tabs.find(item => item.id === pane.active)!
+    const info = metadata(tab)
+    const panelId = `reader-panel-${pane.id}`
+    const items = pane.tabs.map(id => ({ id, label: labels.get(id)! }))
+    const viewKey = tab.showingSearch ? 'search' : info.entry?.key ?? 'empty'
+    return <>
+      <TabBar tabs={items} active={tab.id} paneId={pane.id} panelId={panelId} select={select} move={move}
+        add={() => change(previous => addTab(previous, info.workshop?.key ?? null, tab.id))}
+        close={id => {
+          focusAfterClose.current = true
+          change(previous => closeTab(selectTab(previous, pane.active), id))
+          setVisits(previous => {
+            const next = { ...previous }
+            delete next[id]
+            return next
+          })
+        }} />
+      <ReadingPane key={`${tab.id}:${viewKey}:${visits[tab.id] ?? 0}`} panelId={panelId} tab={tab} entry={info.entry}
+        workshops={workshops} visible={visible && (!narrow || !navOpen)} navOpen={navOpen}
+        openNav={() => { select(tab.id); toggleNav(true) }} onOpen={(target, anchor) => openEntry(tab, target, anchor)}
+        onReturn={() => patchTab(tab.id, { showingSearch: true })} onMissing={missing} metadataPhase={info.phase}
+        retryMetadata={list.result.phase === 'ready' && info.workshop ? () => trees.retry(info.workshop!.key) : list.retry} />
+    </>
+  }
   return (
-    <div className="reader">
+    <div className="reader" ref={reader}>
       <header className="reader-header">
         <strong className="reader-brand">SousARC</strong>
         <SearchForm key={current.id} search={current.search} workshop={workshop} submit={submitSearch}
-          reset={() => patchCurrent({ search: null, searchTop: 0, showingSearch: false })} />
+          reset={() => patchTab(current.id, { search: null, searchTop: 0, showingSearch: false })} />
         <div className="reader-account">
           <span className="reader-user" title={displayName}>{displayName}</span>
           {accountControls}
@@ -145,15 +192,15 @@ export default function Reader({ owner, displayName, accountControls }: {
       </header>
       <Workspace open={navOpen} narrow={narrow} nav={<>
         <div className="reader-nav-tabs" role="group" aria-label="ナビゲーションの表示">
-          <button type="button" aria-pressed={!current.tags} onClick={() => patchCurrent({ tags: false })}>WorkShop</button>
-          <button type="button" aria-pressed={current.tags} onClick={() => patchCurrent({ tags: true })}>Tags</button>
+          <button type="button" aria-pressed={!current.tags} onClick={() => patchTab(current.id, { tags: false })}>WorkShop</button>
+          <button type="button" aria-pressed={current.tags} onClick={() => patchTab(current.id, { tags: true })}>Tags</button>
         </div>
         <div className="reader-nav-body">
           <ResourceStatus name="WorkShop一覧" phase={list.result.phase} retry={list.retry} />
           {list.result.phase === 'ready' && !workshop && <p className="reader-status">WorkShopはありません。</p>}
           {workshop && <label className="reader-workshop-select">
             WorkShop
-            <select value={workshop.key} onChange={event => patchCurrent({
+            <select value={workshop.key} onChange={event => patchTab(current.id, {
               workshop: event.target.value, selection: current.selection === null ? null : 'first',
               position: 0, search: null, searchTop: 0, showingSearch: false,
             })}>
@@ -162,17 +209,13 @@ export default function Reader({ owner, displayName, accountControls }: {
           </label>}
           {workshop && <ResourceStatus name="文書ツリー" phase={phase} retry={() => trees.retry(workshop.key)} />}
           {tree && <Navigation key={tree.workshop.key} tree={tree} showTags={current.tags}
-            current={current.showingSearch ? null : entry?.key ?? null} onOpen={openEntry} />}
+            current={current.showingSearch ? null : entry?.key ?? null} onOpen={target => openEntry(current, target)} />}
         </div>
       </>}>
-        <TabBar tabs={tabItems} active={current.id} select={id => change(previous => ({ ...previous, active: id }))}
-          add={() => change(previous => addTab(previous, workshop?.key ?? null))}
-          close={id => change(previous => closeTab(previous, id))} />
-        <ReadingPane key={`${current.id}:${viewKey}:${visit}`} paneRef={pane} tab={current} entry={entry}
-          workshops={workshops} visible={!narrow || !navOpen} navOpen={navOpen} openNav={() => toggleNav(true)}
-          onOpen={openEntry} onReturn={() => patchCurrent({ showingSearch: true })} onMissing={missing}
-          metadataPhase={phase}
-          retryMetadata={list.result.phase === 'ready' && workshop ? () => trees.retry(workshop.key) : list.retry} />
+        <PaneLayout root={state.layout} active={current.id} narrow={narrow} label={id => labels.get(id)!}
+          select={select} renderPane={renderPane}
+          resize={(id, ratio) => change(previous => ({ ...previous, layout: resizeLayout(previous.layout, id, ratio) }))}
+          surface={(children, allowed) => <TabDragSurface allowed={allowed} move={move}>{children}</TabDragSurface>} />
       </Workspace>
       <footer className="reader-footer">
         <button type="button" aria-controls="reader-navigation" aria-expanded={navOpen}
