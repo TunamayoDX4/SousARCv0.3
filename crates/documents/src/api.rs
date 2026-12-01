@@ -1,0 +1,223 @@
+use crate::{
+  catalog::{
+    Catalog, Namespace, encode, owner_key, parse_key, workshops,
+  },
+  index,
+};
+use anyhow::{Context, ensure};
+use axum::{
+  Router,
+  extract::{FromRequestParts, Path, Query, State},
+  http::{HeaderValue, StatusCode, header, request::Parts},
+  middleware,
+  response::{IntoResponse, Response},
+  routing::get,
+};
+use serde::{Deserialize, Serialize};
+use sousarc_model::{Kind, Scope, Tree, User};
+use sousarc_store::SharedStore;
+use uuid::Uuid;
+
+#[derive(Clone)]
+struct DocumentState {
+  store: SharedStore,
+  max_bytes: usize,
+}
+
+/// 権威サーバーが `/api/v1` に配置し、認証した利用者を渡す文書ルート。
+pub fn router(store: SharedStore, max_bytes: usize) -> Router {
+  Router::new()
+    .route("/workshops", get(list_workshops))
+    .route("/workshops/{key}/tree", get(workshop_tree))
+    .route("/documents/{key}", get(document))
+    .route("/tags/{key}/documents", get(tag_documents))
+    .route("/search", get(search))
+    .layer(middleware::map_response(no_store))
+    .with_state(DocumentState { store, max_bytes })
+}
+
+async fn no_store(mut response: Response) -> Response {
+  response.headers_mut().insert(
+    header::CACHE_CONTROL,
+    HeaderValue::from_static("no-store"),
+  );
+  response
+}
+
+struct Owner(Uuid);
+
+impl<S: Send + Sync> FromRequestParts<S> for Owner {
+  type Rejection = StatusCode;
+
+  async fn from_request_parts(
+    parts: &mut Parts,
+    _: &S,
+  ) -> Result<Self, Self::Rejection> {
+    parts
+      .extensions
+      .get::<User>()
+      .and_then(|user| owner_key(user).ok())
+      .map(Self)
+      .ok_or(StatusCode::UNAUTHORIZED)
+  }
+}
+
+struct ApiError(StatusCode);
+type ApiResult = Result<Response, ApiError>;
+
+impl ApiError {
+  const NOT_FOUND: Self = Self(StatusCode::NOT_FOUND);
+}
+
+impl From<anyhow::Error> for ApiError {
+  fn from(error: anyhow::Error) -> Self {
+    tracing::error!(%error, "document API request failed");
+    Self(StatusCode::INTERNAL_SERVER_ERROR)
+  }
+}
+
+impl IntoResponse for ApiError {
+  fn into_response(self) -> Response {
+    self.0.into_response()
+  }
+}
+
+fn msgpack_bytes(bytes: Vec<u8>) -> Response {
+  ([(header::CONTENT_TYPE, "application/msgpack")], bytes)
+    .into_response()
+}
+
+fn msgpack(value: &impl Serialize) -> ApiResult {
+  Ok(msgpack_bytes(encode(value)?))
+}
+
+async fn list_workshops(
+  Owner(owner): Owner,
+  State(state): State<DocumentState>,
+) -> ApiResult {
+  let workshops: Vec<_> = workshops(&state.store, owner)
+    .await?
+    .into_values()
+    .collect();
+  msgpack(&workshops)
+}
+
+async fn workshop_tree(
+  Owner(owner): Owner,
+  State(state): State<DocumentState>,
+  Path(key): Path<String>,
+) -> ApiResult {
+  let key = parse_key(&key).ok_or(ApiError::NOT_FOUND)?;
+  let catalog = Catalog::load(&state.store, owner).await?;
+  let workshop =
+    catalog.workshops.get(&key).ok_or(ApiError::NOT_FOUND)?;
+  let mut rows: Vec<_> = catalog
+    .visible()
+    .map(|(_, row)| row)
+    .filter(|row| {
+      row.entry.workshop.as_ref() == Some(&workshop.key)
+        || row.entry.scope == Some(Scope::Global)
+    })
+    .collect();
+  rows.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+  msgpack(&Tree {
+    workshop: workshop.clone(),
+    entries: rows
+      .into_iter()
+      .map(|row| row.entry.clone())
+      .collect(),
+  })
+}
+
+async fn document(
+  Owner(owner): Owner,
+  State(state): State<DocumentState>,
+  Path(key): Path<String>,
+) -> ApiResult {
+  let key = parse_key(&key).ok_or(ApiError::NOT_FOUND)?;
+  let catalog = Catalog::load(&state.store, owner).await?;
+  let row = catalog.entry(key).ok_or(ApiError::NOT_FOUND)?;
+  let namespace = row.namespace(owner);
+  let Some(body) =
+    state.store.get(&namespace.body(key)).await?
+  else {
+    return Ok(StatusCode::NO_CONTENT.into_response());
+  };
+  let bytes = tokio::task::spawn_blocking(move || {
+    let document =
+      sousarc_ssdf::unpack(&body, state.max_bytes)?;
+    let bytes = sousarc_ssdf::encode(&document)?;
+    ensure!(
+      bytes.len() <= state.max_bytes,
+      "SSDF transfer byte limit exceeded"
+    );
+    Ok::<_, anyhow::Error>(bytes)
+  })
+  .await
+  .context("join SSDF decode task")??;
+  Ok(msgpack_bytes(bytes))
+}
+
+async fn tag_documents(
+  Owner(owner): Owner,
+  State(state): State<DocumentState>,
+  Path(key): Path<String>,
+) -> ApiResult {
+  let key = parse_key(&key).ok_or(ApiError::NOT_FOUND)?;
+  let catalog = Catalog::load(&state.store, owner).await?;
+  let tag = &catalog
+    .entry(key)
+    .filter(|row| row.entry.kind == Kind::Tag)
+    .ok_or(ApiError::NOT_FOUND)?
+    .entry;
+
+  let prefix = Namespace::Owner(owner).assignments(key);
+  let mut rows = Vec::new();
+  for (assignment, _) in state.store.scan(&prefix).await? {
+    let target =
+      assignment.strip_prefix(&prefix).and_then(parse_key);
+    if let Some(row) = target.and_then(|key| catalog.entry(key))
+      && catalog.can_assign(tag, &row.entry)
+    {
+      rows.push(row);
+    }
+  }
+  rows.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+  let entries: Vec<_> =
+    rows.into_iter().map(|row| &row.entry).collect();
+  msgpack(&entries)
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+  q: String,
+  workshop: Option<String>,
+}
+
+async fn search(
+  Owner(owner): Owner,
+  State(state): State<DocumentState>,
+  Query(query): Query<SearchQuery>,
+) -> ApiResult {
+  let workshop = query
+    .workshop
+    .as_deref()
+    .map(|key| parse_key(key).ok_or(ApiError::NOT_FOUND))
+    .transpose()?;
+  let catalog = Catalog::load(&state.store, owner).await?;
+  if workshop
+    .is_some_and(|key| !catalog.workshops.contains_key(&key))
+  {
+    return Err(ApiError::NOT_FOUND);
+  }
+  msgpack(
+    &index::search(
+      &state.store,
+      owner,
+      &catalog,
+      workshop,
+      &query.q,
+    )
+    .await?,
+  )
+}
