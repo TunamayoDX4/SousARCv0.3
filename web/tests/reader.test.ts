@@ -164,11 +164,13 @@ test('header permissions independently bind each editor action to the tab and pa
 test('a save receipt inserts a new child and replaces that entry on later saves', () => {
   const book = entry('book', 'book', null)
   const child = entry('child', 'page', 'book')
-  const tree = { workshop: { key: 'workshop', id: 'work', title: 'Workshop' }, entries: [book] }
+  const first = entry('first', 'page', book.key)
+  const tag = entry('local-tag', 'tag', book.key, 'book')
+  const tree = { workshop: { key: 'workshop', id: 'work', title: 'Workshop' }, entries: [book, first, tag] }
   const created = applySavedEntry(tree, child)
-  assert.deepEqual(groupEntries(created.entries).get(book.key), [child])
+  assert.deepEqual(groupEntries(created.entries).get(book.key), [first, child, tag])
   const renamed = { ...child, title: 'renamed' }
-  assert.deepEqual(applySavedEntry(created, renamed).entries, [book, renamed])
+  assert.deepEqual(groupEntries(applySavedEntry(created, renamed).entries).get(book.key), [first, renamed, tag])
   assert.equal(applySavedEntry(created, { ...renamed, workshop: 'elsewhere' }), created)
 })
 
