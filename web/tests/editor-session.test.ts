@@ -1,0 +1,336 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { EditorSession } from '../src/editor/session.ts'
+import { EditorInputError, type EditorApi, type EditorWrite } from '../src/editor/editorApi.ts'
+import type { DraftCandidate, DraftStore } from '../src/editor/draftStore.ts'
+import type { EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../src/reader/types.ts'
+import { ReaderHttpError } from '../src/reader/api.ts'
+
+const parent: Entry = { key: 'book', id: 'books', title: '親', kind: 'book', parent: null, workshop: 'ws', scope: null }
+const page: Entry = { ...parent, key: 'page', id: null, parent: parent.key, kind: 'page', title: '原稿' }
+const create: EditorTarget = { mode: 'create', sessionId: 'edit-create', entry: parent }
+const update: EditorTarget = { mode: 'update', sessionId: 'edit-update', entry: page }
+function body(title: string): EditableBody {
+  return { schema_version: 1, 'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title }, children: [] } }
+}
+
+function memory() {
+  const rows = new Map<string, { target: string; value: unknown; updatedAt: number }>()
+  let sequence = 0
+  function handle(tab: string): DraftStore {
+    return {
+      async read<T>(sessionId: string) {
+        return structuredClone(rows.get(tab + '/' + sessionId)?.value as T ?? null)
+      },
+      async write(sessionId, target, value) {
+        rows.set(tab + '/' + sessionId, { target, value: structuredClone(value), updatedAt: ++sequence })
+      },
+      async remove(sessionId) { rows.delete(tab + '/' + sessionId) },
+      async candidates<T>(target: string): Promise<DraftCandidate<T>[]> {
+        return Array.from(rows.entries()).filter(([, row]) => row.target === target).map(([key, row]) => ({
+          candidateId: key, sessionId: key.split('/')[1], updatedAt: row.updatedAt, local: key.startsWith(tab + '/'),
+          value: structuredClone(row.value as T),
+        }))
+      },
+    }
+  }
+  return { rows, handle }
+}
+
+function fixture() {
+  const storage = memory()
+  const writes: EditorWrite[] = []
+  const loads: string[] = []
+  const server = { latest: { entry: page, revision: '0', body: null } as EditSnapshot }
+  const api: EditorApi = {
+    async parent(key) { assert.equal(key, parent.key); return parent },
+    async load(key) { loads.push(key); assert.equal(key, server.latest.entry.key); return server.latest },
+    async write(command) {
+      writes.push(command)
+      const last = server.latest
+      const entry = { ...page, title: command.payload.title ?? last.entry.title, id: command.mode === 'create' ? command.payload.id : last.entry.id }
+      server.latest = { entry, revision: String(Number(last.revision) + 1), body: command.payload.body ?? last.body }
+      return { entry, revision: server.latest.revision }
+    },
+  }
+  function session(target = update, tab = 'tab') {
+    return new EditorSession('owner', target, { api, openStore: async () => storage.handle(tab) })
+  }
+  return { server, storage, api, session, writes, loads }
+}
+
+test('does not register a body on a title-only change and compares the draft on undo', async () => {
+  const { session, writes } = fixture()
+  const editor = session()
+  const seen: string[] = []
+  const unsubscribe = editor.subscribe(() => seen.push(editor.getSnapshot().phase))
+  await Promise.all([editor.open(), editor.open()])
+  assert.equal(editor.getSnapshot(), editor.getSnapshot())
+  assert.equal(editor.getSnapshot().draft?.body, null)
+  editor.changeTitle('一時変更')
+  editor.changeTitle(page.title)
+  assert.equal(editor.getSnapshot().dirty, false)
+  assert.equal(await editor.save(), null)
+  editor.changeTitle('訂正版')
+  const receipt = await editor.save()
+  assert.equal(receipt?.revision, '1')
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].mode, 'update')
+  assert.equal(Object.hasOwn(writes[0].payload, 'body'), false)
+  editor.addBody()
+  const created = editor.getSnapshot().draft!.body!
+  assert.equal(created['doc-root'].heading.title, '本文')
+  assert.match(created['doc-root'].anchor, /^[A-Za-z0-9_-]{11}$/)
+  assert.equal(editor.getSnapshot().draft?.title, '訂正版')
+  await editor.discard()
+  assert.equal(editor.getSnapshot().draft!.body, null)
+  assert.equal(editor.getSnapshot().generation, 1)
+  unsubscribe()
+  assert.ok(seen.includes('ready'))
+})
+
+test('journals the creation before POST and retains edits typed while saving after promotion', async () => {
+  const { session, storage, api, writes } = fixture()
+  const entered = Promise.withResolvers<void>()
+  const advance = Promise.withResolvers<void>()
+  const submit = api.write
+  api.write = async (command, signal) => {
+    const record = await storage.handle('tab').read<{ pending: { command: EditorWrite } }>(create.sessionId)
+    assert.deepEqual(record?.pending.command, command)
+    entered.resolve()
+    await advance.promise
+    return submit(command, signal)
+  }
+  const editor = session(create)
+  await editor.open()
+  editor.changeTitle('初稿')
+  editor.changeId('page-id')
+  const saving = editor.save()
+  await entered.promise
+  assert.equal(await editor.save(), null)
+  editor.changeId('late-id')
+  editor.changeTitle('追記')
+  editor.changeBody(body('本文は別'))
+  advance.resolve()
+  const made = await saving
+  assert.equal(made?.entry.title, '初稿')
+  assert.equal(made?.entry.id, 'page-id')
+  assert.equal(editor.getSnapshot().draft?.mode, 'update')
+  assert.equal(editor.getSnapshot().draft?.entry.key, page.key)
+  assert.equal(editor.getSnapshot().draft?.title, '追記')
+  assert.equal(editor.getSnapshot().dirty, true)
+  assert.equal(editor.getSnapshot().generation, 0)
+  api.write = submit
+  await editor.save()
+  assert.equal(writes[1].mode, 'update')
+  assert.deepEqual(writes[1].payload.body, body('本文は別'))
+  assert.equal(editor.getSnapshot().dirty, false)
+  const restoredTab = session(create)
+  await restoredTab.open()
+  assert.equal(restoredTab.getSnapshot().recoveredReceipt?.entry.key, page.key)
+  assert.equal(restoredTab.getSnapshot().draft?.mode, 'update')
+  assert.equal(writes.length, 2)
+})
+
+test('reopening after a lost receipt explicitly retries the original request despite a newer revision', async () => {
+  const { session, api, server } = fixture()
+  const attempts: EditorWrite[] = []
+  let committed: SaveReceipt | null = null
+  api.write = async command => {
+    attempts.push(structuredClone(command))
+    if (!committed) {
+      committed = { entry: { ...page, title: '送信分' }, revision: '1' }
+      server.latest = { ...committed, body: null }
+      throw new TypeError('network')
+    }
+    return committed
+  }
+  const first = session()
+  await first.open()
+  first.changeTitle('送信分')
+  assert.equal(await first.save(), null)
+  first.changeTitle('次の下書き')
+  await waitFor(() => first.getSnapshot().local === 'saved')
+  server.latest = { entry: { ...page, title: 'さらに公開済み' }, revision: '2', body: body('外部編集') }
+  const resumed = session()
+  await resumed.open()
+  assert.equal(attempts.length, 1)
+  assert.equal(resumed.getSnapshot().pending, true)
+  assert.equal(resumed.getSnapshot().conflict, null)
+  assert.equal(resumed.getSnapshot().draft?.title, '次の下書き')
+  assert.equal((await resumed.save())?.revision, '1')
+  assert.deepEqual(attempts[0], attempts[1])
+  assert.equal(resumed.getSnapshot().conflict?.revision, '2')
+  resumed.rebaseConflict()
+  assert.equal(resumed.getSnapshot().draft?.title, '次の下書き')
+  assert.deepEqual(resumed.getSnapshot().draft?.body, body('外部編集'))
+  assert.equal(resumed.getSnapshot().revision, '2')
+})
+
+test('retries an uncertain create once with the same ID and keeps the parent tab recoverable', async () => {
+  const { session, api, server } = fixture()
+  const attempts: EditorWrite[] = []
+  const receipt = { entry: { ...page, title: 'ひとつの子' }, revision: '1' }
+  api.write = async command => {
+    attempts.push(structuredClone(command))
+    if (attempts.length === 1) {
+      server.latest = { ...receipt, body: command.payload.body! }
+      throw new TypeError('lost')
+    }
+    return receipt
+  }
+  const first = session(create)
+  await first.open()
+  first.changeTitle('ひとつの子')
+  await first.save()
+  const reloaded = session(create)
+  await reloaded.open()
+  assert.equal(reloaded.getSnapshot().pending, true)
+  assert.equal(attempts.length, 1)
+  server.latest = { entry: { ...receipt.entry, title: '他端末で追記' }, revision: '2', body: body('現行') }
+  const confirmed = await reloaded.save()
+  assert.deepEqual(confirmed, receipt)
+  assert.deepEqual(attempts[0], attempts[1])
+  assert.equal(reloaded.getSnapshot().draft?.mode, 'update')
+  assert.equal(reloaded.getSnapshot().revision, '2')
+  assert.equal(reloaded.getSnapshot().draft?.title, '他端末で追記')
+})
+
+test('retains the unresolved request after undoing all edits and keeps the undo after confirmation', async () => {
+  const { session, api } = fixture()
+  const actual = api.write
+  let receipt: SaveReceipt
+  api.write = async (command, signal) => {
+    receipt = await actual(command, signal)
+    throw new TypeError('lost')
+  }
+  const editor = session()
+  await editor.open()
+  editor.changeTitle('送信済み')
+  await editor.save()
+  editor.changeTitle(page.title)
+  assert.equal(editor.getSnapshot().dirty, false)
+  assert.equal(editor.getSnapshot().pending, true)
+  api.write = async () => receipt
+  assert.equal((await editor.save())?.entry.title, '送信済み')
+  assert.equal(editor.getSnapshot().draft?.title, page.title)
+  assert.equal(editor.getSnapshot().dirty, true)
+  assert.equal(editor.getSnapshot().pending, false)
+})
+
+test('on conflict rebase carries only modified fields and accepting latest clears local changes', async () => {
+  const { session, api, server, writes } = fixture()
+  const submit = api.write
+  api.write = async () => { throw new ReaderHttpError(409) }
+  const editor = session()
+  await editor.open()
+  editor.changeTitle('手入力')
+  server.latest = { entry: page, revision: '1', body: body('別の人の本文') }
+  assert.equal(await editor.save(), null)
+  assert.equal(editor.getSnapshot().conflict?.revision, '1')
+  assert.equal(editor.getSnapshot().draft?.body, null)
+  editor.rebaseConflict()
+  assert.deepEqual(editor.getSnapshot().draft?.body, server.latest.body)
+  assert.equal(editor.getSnapshot().draft?.title, '手入力')
+  api.write = submit
+  await editor.save()
+  assert.equal(writes[0].mode === 'update' && writes[0].payload.base_revision, '1')
+  assert.equal(Object.hasOwn(writes[0].payload, 'body'), false)
+  editor.changeBody(body('ローカル'))
+  api.write = async () => { throw new ReaderHttpError(409) }
+  server.latest = { entry: { ...page, title: '新しい名前' }, revision: '3', body: body('確定') }
+  await editor.save()
+  editor.useLatest()
+  assert.equal(editor.getSnapshot().dirty, false)
+  assert.equal(editor.getSnapshot().draft?.title, '新しい名前')
+  assert.equal(editor.getSnapshot().conflict, null)
+  assert.deepEqual(editor.getSnapshot().draft?.body, body('確定'))
+})
+
+test('retries the read after an interrupted conflict lookup without losing edits or submitting another write', async () => {
+  const { session, api, server } = fixture()
+  const editor = session()
+  await editor.open()
+  const load = api.load
+  let writes = 0
+  api.write = async () => { writes++; throw new ReaderHttpError(409) }
+  api.load = async () => { throw new TypeError('offline') }
+  editor.changeTitle('手元の下書き')
+  await editor.save()
+  assert.equal(editor.getSnapshot().phase, 'error')
+  editor.changeTitle('追加の編集')
+  server.latest = { entry: page, body: body('他端末の本文'), revision: '1' }
+  api.load = load
+  await editor.open()
+  assert.equal(writes, 1)
+  assert.equal(editor.getSnapshot().phase, 'ready')
+  assert.equal(editor.getSnapshot().draft?.title, '追加の編集')
+  assert.equal(editor.getSnapshot().conflict?.revision, '1')
+})
+
+test('requires an explicit choice for sibling drafts, including duplicated tabs with the same session ID', async () => {
+  const { session, storage, api } = fixture()
+  for (const tab of ['old-tab', 'duplicate-tab']) {
+    const other = session(update, tab)
+    await other.open()
+    other.changeTitle(tab)
+    await waitFor(() => other.getSnapshot().local === 'saved')
+  }
+  const here = session(update, 'here')
+  await here.open()
+  assert.equal(here.getSnapshot().draft?.title, page.title)
+  assert.equal(here.getSnapshot().candidates.length, 2)
+  const id = 'duplicate-tab/' + update.sessionId
+  assert.ok(here.getSnapshot().candidates.some(candidate => candidate.candidateId === id))
+  await here.restoreCandidate(id)
+  assert.equal(here.getSnapshot().draft?.title, 'duplicate-tab')
+  assert.equal(storage.rows.size, 3)
+  await here.discard()
+  assert.equal(storage.rows.size, 2)
+  api.load = async () => { throw new ReaderHttpError(403) }
+  const forbidden = session(update, 'duplicate-tab')
+  await forbidden.open()
+  assert.equal(forbidden.getSnapshot().phase, 'error')
+  assert.equal(forbidden.getSnapshot().draft, null)
+})
+
+test('allows manual saves without local storage and permits correction after failed validation', async () => {
+  const { api } = fixture()
+  const save = api.write
+  const editor = new EditorSession('owner', update, { api, openStore: async () => { throw new Error('unavailable') } })
+  await editor.open()
+  editor.changeTitle('編集')
+  api.write = async () => { throw new EditorInputError('見出しが空です。') }
+  await editor.save()
+  assert.equal(editor.getSnapshot().pending, false)
+  assert.equal(editor.getSnapshot().dirty, true)
+  assert.match(editor.getSnapshot().problem, /見出し/)
+  api.write = save
+  editor.changeTitle('訂正')
+  assert.equal((await editor.save())?.entry.title, '訂正')
+  assert.equal(editor.getSnapshot().local, 'unavailable')
+})
+
+test('discarding the owner cancels stale in-flight requests and releases private draft contents', async () => {
+  const { session, api } = fixture()
+  const started = Promise.withResolvers<void>()
+  const reply = Promise.withResolvers<SaveReceipt>()
+  let request: AbortSignal | undefined
+  api.write = async (_command, signal) => { request = signal; started.resolve(); return reply.promise }
+  const editor = session()
+  await editor.open()
+  editor.changeTitle('非公開')
+  const saving = editor.save()
+  await started.promise
+  editor.dispose()
+  assert.equal(request?.aborted, true)
+  reply.resolve({ entry: page, revision: '1' })
+  assert.equal(await saving, null)
+  assert.equal(editor.getSnapshot().draft, null)
+  assert.equal(editor.getSnapshot().phase, 'error')
+})
+
+async function waitFor(check: () => boolean) {
+  for (let i = 0; i < 20 && !check(); i++) await new Promise(resolve => setImmediate(resolve))
+  assert.ok(check())
+}

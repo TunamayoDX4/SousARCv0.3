@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createEditorApi, EditorInputError } from '../src/editor/editorApi.ts'
+import type { Entry } from '../src/reader/types.ts'
+
+const entry: Entry = { key: 'k/a', kind: 'page', id: null, title: '原稿', parent: 'p/a', workshop: 'w', scope: null }
+const snapshot = { entry, body: null, revision: '3' }
+const receipt = { entry, revision: '4' }
+const wire = new Uint8Array([129, 160, 192])
+const response = () => new Response(wire, { headers: { 'Content-Type': 'application/msgpack; charset=binary' } })
+const signal = new AbortController().signal
+
+test('loads the keyed snapshot and writes a CSRF-protected MessagePack update', async () => {
+  const requests: { path: string; options: RequestInit | undefined }[] = []
+  const formats: string[] = []
+  const payload = { request_id: 'request', base_revision: '3', title: '次稿' }
+  const api = createEditorApi(async (kind, bytes) => {
+    formats.push(kind)
+    assert.deepEqual(bytes, wire)
+    return kind === 'editSnapshot' ? snapshot : receipt
+  }, async (mode, value) => {
+    assert.equal(mode, 'update')
+    assert.equal(value, payload)
+    return wire
+  }, async (path, options) => {
+    requests.push({ path: String(path), options })
+    return response()
+  })
+  assert.deepEqual(await api.load(entry.key, signal), snapshot)
+  assert.deepEqual(await api.write({ mode: 'update', key: entry.key, payload }, signal), receipt)
+  assert.deepEqual(formats, ['editSnapshot', 'saveReceipt'])
+  assert.deepEqual(requests.map(({ path }) => path), Array(2).fill('/api/v1/documents/k%2Fa/edit'))
+  const [read, write] = requests.map(row => row.options!)
+  for (const options of [read, write]) {
+    assert.equal(options.credentials, 'same-origin')
+    assert.equal(options.cache, 'no-store')
+    assert.equal(options.signal, signal)
+    assert.equal(new Headers(options.headers).get('Accept'), 'application/msgpack')
+  }
+  assert.equal(read.method, 'GET')
+  assert.equal(read.body, undefined)
+  assert.equal(write.method, 'POST')
+  assert.deepEqual(write.body, wire)
+  assert.equal(new Headers(write.headers).get('Content-Type'), 'application/msgpack')
+  assert.equal(new Headers(write.headers).get('X-SousARC-CSRF'), '1')
+})
+
+test('loads create permission from the reader header and rejects a receipt for a different parent', async () => {
+  let allowed = false
+  const parent = { ...entry, key: 'p/a', kind: 'book' }
+  const paths: string[] = []
+  const api = createEditorApi(async kind => kind === 'documentHeader'
+    ? { entry: parent, can_create_child_page: allowed }
+    : { entry: { ...entry, parent: 'other' }, revision: '1' },
+  async () => wire, async path => { paths.push(String(path)); return response() })
+  await assert.rejects(api.parent(parent.key, signal), { status: 403 })
+  allowed = true
+  assert.deepEqual(await api.parent(parent.key, signal), parent)
+  await assert.rejects(api.write({ mode: 'create', payload: {
+    parent_key: parent.key, request_id: 'r', id: null, title: '原稿',
+    body: { schema_version: 1, 'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title: '本文' }, children: [] } },
+  } }, signal), /receipt/)
+  assert.deepEqual(paths, ['/api/v1/document-header?key=p%2Fa', '/api/v1/document-header?key=p%2Fa', '/api/v1/pages'])
+})
+
+test('separates failed local validation, rejected writes and interrupted responses', async () => {
+  const command = { mode: 'update', key: entry.key, payload: { request_id: 'a', base_revision: '3', title: 'b' } } as const
+  const invalid = createEditorApi(async () => receipt, async () => { throw new Error('empty heading') },
+    async () => assert.fail('invalid input must not send an HTTP request'))
+  await assert.rejects(invalid.write(command, signal), EditorInputError)
+  const rejected = createEditorApi(async () => receipt, async () => wire, async () => new Response(null, { status: 409 }))
+  await assert.rejects(rejected.write(command, signal), { status: 409 })
+  const nonbinary = createEditorApi(async () => assert.fail(), async () => wire, async () => new Response('unexpected'))
+  await assert.rejects(nonbinary.load(entry.key, signal), /MessagePack/)
+  const controller = new AbortController()
+  const started = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<unknown>()
+  const delayed = createEditorApi(async () => { started.resolve(); return finish.promise }, async () => wire, async () => response())
+  const reading = delayed.load(entry.key, controller.signal)
+  await started.promise
+  controller.abort()
+  finish.resolve(snapshot)
+  await assert.rejects(reading, { name: 'AbortError' })
+})

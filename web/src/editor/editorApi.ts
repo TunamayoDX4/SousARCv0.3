@@ -1,0 +1,80 @@
+import { createReaderApi, readerRoutes, ReaderHttpError } from '../reader/api.ts'
+import type { EditableBody, EditSnapshot, SaveReceipt } from '../reader/types.ts'
+
+export type EditorWrite =
+  | { mode: 'create'; payload: { parent_key: string; request_id: string; id: string | null; title: string; body: EditableBody } }
+  | { mode: 'update'; key: string; payload: { request_id: string; base_revision: string; title?: string; body?: EditableBody } }
+
+type Decode = (kind: string, bytes: Uint8Array) => Promise<unknown>
+type Encode = (kind: 'create' | 'update', value: unknown) => Promise<Uint8Array>
+
+/** WASM validation happens before sending the request. */
+export class EditorInputError extends Error {}
+
+function editPath(key: string) {
+  return '/api/v1/documents/' + encodeURIComponent(key) + '/edit'
+}
+
+export function createEditorApi(decode: Decode, encode: Encode, fetcher = fetch) {
+  const read = createReaderApi(decode, fetcher)
+
+  async function request(path: string, kind: 'editSnapshot' | 'saveReceipt', signal: AbortSignal, bytes?: Uint8Array) {
+    signal.throwIfAborted()
+    const headers = new Headers({ Accept: 'application/msgpack' })
+    if (bytes) {
+      headers.set('Content-Type', 'application/msgpack')
+      headers.set('X-SousARC-CSRF', '1')
+    }
+    const response = await fetcher(path, {
+      method: bytes ? 'POST' : 'GET',
+      headers,
+      body: bytes && new Uint8Array(bytes),
+      signal,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    })
+    signal.throwIfAborted()
+    if (response.status === 401 && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('sousarc-session-expired'))
+    }
+    if (!response.ok) throw new ReaderHttpError(response.status)
+    if (response.headers.get('Content-Type')?.split(';', 1)[0].trim() !== 'application/msgpack') {
+      throw new Error('Expected MessagePack')
+    }
+    const buffer = new Uint8Array(await response.arrayBuffer())
+    signal.throwIfAborted()
+    const dto = await decode(kind, buffer)
+    signal.throwIfAborted()
+    return dto
+  }
+
+  return {
+    async parent(key: string, signal: AbortSignal) {
+      const header = await read('documentHeader', readerRoutes.documentHeader(key), signal)
+      if (header.entry.key !== key || !header.can_create_child_page) throw new ReaderHttpError(403)
+      return header.entry
+    },
+    async load(key: string, signal: AbortSignal) {
+      const snapshot = await request(editPath(key), 'editSnapshot', signal) as EditSnapshot
+      if (snapshot.entry.key !== key) throw new Error('Unexpected document')
+      return snapshot
+    },
+    async write(command: EditorWrite, signal: AbortSignal) {
+      signal.throwIfAborted()
+      let bytes: Uint8Array
+      try {
+        bytes = await encode(command.mode, command.payload)
+      } catch (error) {
+        throw new EditorInputError(error instanceof Error ? error.message : String(error))
+      }
+      const path = command.mode === 'create' ? '/api/v1/pages' : editPath(command.key)
+      const receipt = await request(path, 'saveReceipt', signal, bytes) as SaveReceipt
+      if (command.mode === 'create'
+        ? receipt.entry.kind !== 'page' || receipt.entry.parent !== command.payload.parent_key
+        : receipt.entry.key !== command.key) throw new Error('Unexpected save receipt')
+      return receipt
+    },
+  }
+}
+
+export type EditorApi = ReturnType<typeof createEditorApi>
