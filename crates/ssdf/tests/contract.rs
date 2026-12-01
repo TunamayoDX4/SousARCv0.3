@@ -3,13 +3,16 @@
 use base64::{
   Engine, engine::general_purpose::URL_SAFE_NO_PAD,
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 use sousarc_model::{
-  DocumentCrumb, DocumentHeader, Entry, Hit, Kind, Tree,
+  CreatePage, DocumentCrumb, DocumentHeader, EditSnapshot,
+  Entry, Hit, Kind, SaveReceipt, Tree, UpdateDocument,
   Workshop,
 };
 use sousarc_ssdf::{
-  Document, encode, from_mock, pack, search_fields, unpack,
+  Document, decode_named, encode, from_mock, pack,
+  pack_with_limit, search_fields, unpack,
 };
 use std::{collections::HashSet, fs, path::Path};
 
@@ -18,6 +21,8 @@ const MOCK: &str = concat!(
   "/../../src/static-doc/mock/sousarc-v3-mock/src/assets/workshops/sousarc/"
 );
 const MONEY: &str = "01a1cdde-1b0b-7fde-8102-7cfcf0df912f";
+const WORKSHOP_KEY: &str =
+  "018eeff1-39c3-7001-aaf2-03cd27945b02";
 const ROOT_ANCHOR: &str = "dWZKQ9V4jCc";
 const SECTION_ANCHOR: &str = "_FbFaMe64-c";
 const TABLE_ANCHOR: &str = "7v3sb6c6rds";
@@ -26,18 +31,38 @@ fn mock(path: &str) -> Vec<u8> {
   fs::read(Path::new(MOCK).join(path)).unwrap()
 }
 
-fn mock_documents() -> Vec<(String, String)> {
+fn mock_documents() -> Vec<(Entry, String)> {
   fn append(
     node: &Value,
-    key_field: &str,
-    docs: &mut Vec<(String, String)>,
+    parent: Option<&str>,
+    docs: &mut Vec<(Entry, String)>,
   ) {
+    let (prefix, kind) = if parent.is_some() {
+      ("page", Kind::Page)
+    } else {
+      ("book", Kind::Book)
+    };
+    let key = node[format!("{prefix}_uuid")].as_str().unwrap();
+    let entry = Entry {
+      key: key.into(),
+      kind,
+      parent: parent.map(str::to_owned),
+      id: node[format!("{prefix}_id")]
+        .as_str()
+        .map(str::to_owned),
+      title: node[format!("{prefix}_title")]
+        .as_str()
+        .unwrap()
+        .into(),
+      workshop: Some(WORKSHOP_KEY.into()),
+      scope: None,
+    };
     docs.push((
-      node[key_field].as_str().unwrap().into(),
+      entry,
       node["body_path"].as_str().unwrap().into(),
     ));
     for child in node["child_pages"].as_array().unwrap() {
-      append(child, "page_uuid", docs);
+      append(child, Some(key), docs);
     }
   }
 
@@ -45,7 +70,7 @@ fn mock_documents() -> Vec<(String, String)> {
     serde_json::from_slice(&mock("books/sprite-ideas.json"))
       .unwrap();
   let mut docs = Vec::new();
-  append(&book, "book_uuid", &mut docs);
+  append(&book, None, &mut docs);
   docs
 }
 
@@ -71,11 +96,11 @@ fn all_seven_documents_match_their_mock_and_keep_every_key() {
   let docs = mock_documents();
   assert_eq!(docs.len(), 7);
   let mut keys = HashSet::new();
-  for (uuid, path) in docs {
+  for (entry, path) in docs {
     let source = mock(&path);
-    let document = from_mock(&uuid, &source).unwrap();
+    let document = from_mock(&entry.key, &source).unwrap();
     let again =
-      from_mock(&uuid.to_uppercase(), &source).unwrap();
+      from_mock(&entry.key.to_uppercase(), &source).unwrap();
     let raw = encode(&document).unwrap();
     assert_eq!(encode(&again).unwrap(), raw, "{path}");
     let stored = pack(&document).unwrap();
@@ -208,7 +233,7 @@ fn rejects_invalid_mock_nodes() {
     .is_err()
   );
   for (pointer, invalid) in [
-    ("/schema_version", json!(2)),
+    ("/schema_version", json!(3)),
     ("/doc-root/type", json!("paragraph")),
     ("/doc-root/heading", json!([1, "見出し"])),
     ("/doc-root/heading/level", json!(2)),
@@ -318,16 +343,202 @@ fn rejects_excessive_nesting_before_decoding_the_tree() {
   assert!(import(&body).is_err());
 }
 
+fn v2_body() -> Value {
+  let mut document = mock_body(vec![
+    json!({"type":"paragraph","children":[{"type":"link","href":format!("sarcdoc:{MONEY}#{TABLE_ANCHOR}"),
+      "children":[{"type":"strong","children":[{"type":"text","text":"交換札"}]},{"type":"code","text":"の表"}]}]}),
+    json!({"type":"code_block","language":"markdown","text":"# 見出し\n\n本文 **装飾**\n"}),
+  ]);
+  document["schema_version"] = json!(2);
+  document
+}
+
+#[test]
+fn v2_preserves_keys_version_code_and_link_search_text() {
+  let document = import(&v2_body()).unwrap();
+  let raw = encode(&document).unwrap();
+  assert_eq!(decode_named::<Document>(&raw).unwrap(), document);
+  assert_eq!(
+    unpack(
+      &pack_with_limit(&document, raw.len()).unwrap(),
+      raw.len()
+    )
+    .unwrap(),
+    document
+  );
+  assert!(pack_with_limit(&document, raw.len() - 1).is_err());
+  assert_eq!(
+    search_fields(&document),
+    [
+      ("heading".into(), ROOT_ANCHOR.into(), "見出し".into()),
+      ("body".into(), ROOT_ANCHOR.into(), "交換札の表".into()),
+      ("body".into(), ROOT_ANCHOR.into(), "# 見出し".into()),
+      (
+        "body".into(),
+        ROOT_ANCHOR.into(),
+        "本文 **装飾**".into()
+      ),
+    ]
+  );
+  let mut value = serde_json::to_value(document).unwrap();
+  let mut without_keys = value.clone();
+  node_keys(&mut without_keys["doc-root"], &mut HashSet::new());
+  assert_eq!(without_keys, v2_body());
+  value["doc-root"]["children"] = json!([]);
+  let emptied = decode_named::<Document>(
+    &rmp_serde::to_vec_named(&value).unwrap(),
+  )
+  .unwrap();
+  assert_eq!(
+    serde_json::to_value(emptied).unwrap()["schema_version"],
+    2
+  );
+}
+
+#[test]
+fn version_keys_and_link_targets_are_checked_before_writing() {
+  let baseline =
+    serde_json::to_value(import(&v2_body()).unwrap()).unwrap();
+  for index in [0, 1] {
+    let mut invalid = baseline.clone();
+    invalid["schema_version"] = json!(1);
+    invalid["doc-root"]["children"]
+      .as_array_mut()
+      .unwrap()
+      .remove(index);
+    assert!(
+      decode_named::<Document>(
+        &rmp_serde::to_vec_named(&invalid).unwrap()
+      )
+      .is_err()
+    );
+  }
+  let link = "/doc-root/children/0/children/0";
+  for target in [
+    "javascript:alert(1)",
+    "data:text/plain,example",
+    "https:",
+    "http://",
+    "relative/uri",
+    "//example.test",
+    "https://invalid host",
+    "http://host/whitespace here",
+    "http://host/\\path",
+    "sarcdoc:invalid",
+    "sarcdoc:01A1CDDE-1B0B-7FDE-8102-7CFCF0DF912F",
+    "sarcdoc:01a1cdde1b0b7fde81027cfcf0df912f",
+    "sarcdoc:01a1cdde-1b0b-7fde-8102-7cfcf0df912f#",
+    "sarcdoc:01a1cdde-1b0b-7fde-8102-7cfcf0df912f#AAAAAAAAAAB",
+  ] {
+    let mut bad = baseline.clone();
+    bad.pointer_mut(link).unwrap()["href"] = json!(target);
+    assert!(
+      decode_named::<Document>(
+        &rmp_serde::to_vec_named(&bad).unwrap()
+      )
+      .is_err(),
+      "{target}"
+    );
+  }
+  for target in [
+    "https://例え.テスト/道#a",
+    "HtTp://localhost:80/test",
+    &format!("sarcdoc:{MONEY}"),
+  ] {
+    let mut good = baseline.clone();
+    good.pointer_mut(link).unwrap()["href"] = json!(target);
+    assert!(
+      decode_named::<Document>(
+        &rmp_serde::to_vec_named(&good).unwrap()
+      )
+      .is_ok(),
+      "{target}"
+    );
+  }
+  let mut nested = v2_body();
+  nested.pointer_mut(link).unwrap()["children"][0]["children"] = json!([{"type":"link","href":"https://example.test","children":[]}]);
+  assert!(import(&nested).is_err());
+  let mut bad_key = baseline;
+  bad_key["doc-root"]["children"][1]["key"] =
+    json!(ROOT_ANCHOR);
+  assert!(
+    decode_named::<Document>(
+      &rmp_serde::to_vec_named(&bad_key).unwrap()
+    )
+    .is_err()
+  );
+}
+
+fn write_fixture(
+  dir: &Path,
+  name: &str,
+  value: &impl Serialize,
+) {
+  fs::write(
+    dir.join(format!("{name}.msgpack")),
+    rmp_serde::to_vec_named(value).unwrap(),
+  )
+  .unwrap();
+  fs::write(
+    dir.join(format!("{name}.json")),
+    serde_json::to_vec(value).unwrap(),
+  )
+  .unwrap();
+}
+
+#[test]
+fn write_requests_require_named_maps_and_exactly_one_value() {
+  let request = UpdateDocument {
+    request_id: MONEY.into(),
+    base_revision: "0".into(),
+    title: None,
+    body: Some(import(&v2_body()).unwrap()),
+  };
+  let wire = rmp_serde::to_vec_named(&request).unwrap();
+  assert_eq!(
+    decode_named::<UpdateDocument<Document>>(&wire).unwrap(),
+    request
+  );
+  let mut extra = wire.clone();
+  extra.push(0xc0);
+  assert!(
+    decode_named::<UpdateDocument<Document>>(&extra).is_err()
+  );
+  assert!(
+    decode_named::<UpdateDocument<Document>>(
+      &wire[..wire.len() - 1]
+    )
+    .is_err()
+  );
+  assert!(
+    decode_named::<UpdateDocument<Document>>(
+      &rmp_serde::to_vec(&request).unwrap()
+    )
+    .is_err()
+  );
+  let mut bad = serde_json::to_value(&request).unwrap();
+  bad["unknown"] = json!(1);
+  assert!(
+    decode_named::<UpdateDocument<Document>>(
+      &rmp_serde::to_vec_named(&bad).unwrap()
+    )
+    .is_err()
+  );
+}
+
 #[test]
 fn write_wasm_fixtures() {
   let Some(dir) = std::env::var_os("SSDF_WASM_FIXTURES") else {
     return;
   };
   let dir = Path::new(&dir);
-  fs::create_dir_all(dir).unwrap();
-  for (uuid, path) in mock_documents() {
+  let edit = dir.join("edit");
+  let writes = dir.join("writes");
+  fs::create_dir_all(&edit).unwrap();
+  fs::create_dir_all(&writes).unwrap();
+  for (entry, path) in mock_documents() {
     let source = mock(&path);
-    let document = from_mock(&uuid, &source).unwrap();
+    let document = from_mock(&entry.key, &source).unwrap();
     let name =
       Path::new(&path).file_stem().unwrap().to_str().unwrap();
     fs::write(
@@ -337,10 +548,27 @@ fn write_wasm_fixtures() {
     .unwrap();
     fs::write(dir.join(format!("{name}.json")), source)
       .unwrap();
+    let snapshot = EditSnapshot {
+      entry,
+      revision: "0".into(),
+      body: Some(document.clone()),
+    };
+    write_fixture(&edit, name, &snapshot);
+    let update = UpdateDocument {
+      request_id: MONEY.into(),
+      base_revision: "0".into(),
+      title: None,
+      body: Some(document),
+    };
+    fs::write(
+      edit.join(format!("{name}.update")),
+      rmp_serde::to_vec_named(&update).unwrap(),
+    )
+    .unwrap();
   }
 
   let workshop = Workshop {
-    key: MONEY.into(),
+    key: WORKSHOP_KEY.into(),
     id: "sousarc".into(),
     title: "SousARC".into(),
   };
@@ -374,22 +602,67 @@ fn write_wasm_fixtures() {
     tags: vec![],
     summary: Some("交換札の仕組み".into()),
   };
+  let v2 = import(&v2_body()).unwrap();
+  let snapshot = EditSnapshot {
+    entry: entry.clone(),
+    body: Some(v2.clone()),
+    revision: "1".into(),
+  };
+  write_fixture(&writes, "snapshot", &snapshot);
+  write_fixture(
+    &writes,
+    "empty-snapshot",
+    &EditSnapshot::<Document> {
+      body: None,
+      ..snapshot
+    },
+  );
+  write_fixture(&writes, "body", &v2);
+  write_fixture(
+    &writes,
+    "create",
+    &CreatePage {
+      parent_key: WORKSHOP_KEY.into(),
+      request_id: MONEY.into(),
+      id: None,
+      title: "Markdownの例".into(),
+      body: v2.clone(),
+    },
+  );
+  write_fixture(
+    &writes,
+    "update",
+    &UpdateDocument {
+      request_id: MONEY.into(),
+      base_revision: "1".into(),
+      title: None,
+      body: Some(v2),
+    },
+  );
+  write_fixture(
+    &writes,
+    "title",
+    &UpdateDocument::<Document> {
+      request_id: MONEY.into(),
+      base_revision: "1".into(),
+      title: Some("新しい名前".into()),
+      body: None,
+    },
+  );
   for (kind, expected) in [
     ("workshops", json!([workshop])),
     ("tree", json!(tree)),
     ("entries", json!([entry])),
     ("hits", json!([hit])),
     ("documentHeader", json!(header)),
+    (
+      "saveReceipt",
+      json!(SaveReceipt {
+        entry: entry.clone(),
+        revision: "2".into()
+      }),
+    ),
   ] {
-    fs::write(
-      dir.join(format!("{kind}.msgpack")),
-      rmp_serde::to_vec_named(&expected).unwrap(),
-    )
-    .unwrap();
-    fs::write(
-      dir.join(format!("{kind}.json")),
-      serde_json::to_vec(&expected).unwrap(),
-    )
-    .unwrap();
+    write_fixture(dir, kind, &expected);
   }
 }

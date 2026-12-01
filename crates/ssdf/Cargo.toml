@@ -12,14 +12,17 @@ base64 = "0.22"
 rmp = "0.8"
 rmp-serde.workspace = true
 serde.workspace = true
+url = "2"
+uuid = { version = "1", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 serde_json.workspace = true
 sha2 = "0.10"
-uuid.workspace = true
 zstd = "0.13"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+serde_json.workspace = true
 serde-wasm-bindgen = "0.6"
 sousarc-model.workspace = true
 wasm-bindgen = "=0.2.129"

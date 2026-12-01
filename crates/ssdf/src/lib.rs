@@ -12,7 +12,7 @@ pub use document::{Document, search_fields};
 #[cfg(not(target_arch = "wasm32"))]
 pub use storage::{from_mock, pack, pack_with_limit, unpack};
 #[cfg(target_arch = "wasm32")]
-pub use wasm::decode;
+pub use wasm::{decode, encode_write};
 
 use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;

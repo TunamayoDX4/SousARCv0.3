@@ -3,12 +3,12 @@ const { readdirSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 
 const scratch = process.argv[2]
-const { decode } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
+const { decode, encode_write } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
 const fixtures = join(scratch, 'fixtures')
 const wire = (name) => readFileSync(join(fixtures, `${name}.msgpack`))
 const expected = (name) => JSON.parse(readFileSync(join(fixtures, `${name}.json`), 'utf8'))
 
-const metadata = ['workshops', 'tree', 'entries', 'hits', 'documentHeader']
+const metadata = ['workshops', 'tree', 'entries', 'hits', 'documentHeader', 'saveReceipt']
 for (const kind of metadata) {
   assert.deepStrictEqual(decode(kind, wire(kind)), expected(kind))
 }
@@ -41,6 +41,11 @@ for (const file of readdirSync(fixtures)) {
   const document = decode('document', wire(name))
   takeAnchors(document['doc-root'], anchors)
   assert.deepStrictEqual(document, expected(name))
+  const editing = decode('editSnapshot', wire(`edit/${name}`))
+  assert.deepStrictEqual(editing, expected(`edit/${name}`))
+  assert.deepStrictEqual(Buffer.from(encode_write('update', {
+    request_id: '01a1cdde-1b0b-7fde-8102-7cfcf0df912f', base_revision: editing.revision, body: editing.body,
+  })), readFileSync(join(fixtures, 'edit', name + '.update')))
   documents++
 }
 assert.equal(documents, 7)
@@ -49,4 +54,36 @@ const money = decode('document', wire('sprites-money'))
 const section = money['doc-root'].children[1]
 assert.equal(section.anchor, decode('hits', wire('hits'))[0].anchor)
 assert.equal(section.children[1].anchor, '7v3sb6c6rds')
-console.log('WASM decoded all seven documents and all five shared metadata response types')
+
+for (const name of ['snapshot', 'empty-snapshot']) {
+  assert.deepStrictEqual(decode('editSnapshot', wire('writes/' + name)), expected('writes/' + name))
+}
+const rendered = decode('document', wire('writes/body'))
+const [paragraph, block] = rendered['doc-root'].children
+assert.equal(rendered.schema_version, 2)
+assert.equal(block.text, '# 見出し\n\n本文 **装飾**\n')
+assert.equal(block.language, 'markdown')
+assert.equal(block.key, undefined)
+assert.equal(paragraph.children[0].key, undefined)
+assert.match(paragraph.children[0].href, /^sarcdoc:/)
+for (const [kind, fixture] of [['create','create'], ['update','update'], ['update','title']]) {
+  assert.deepStrictEqual(Buffer.from(encode_write(kind, expected('writes/' + fixture))), wire('writes/' + fixture))
+}
+const update = expected('writes/update')
+assert.throws(() => encode_write('bad', update), /unknown SSDF write kind/)
+assert.throws(() => encode_write('update', { ...update, unexpected: true }), /unknown field/)
+assert.throws(() => encode_write('update', [update.request_id, '1', null, update.body]))
+assert.throws(() => encode_write('update', { ...update, body: { ...update.body, schema_version: 1 } }), /v2/)
+const bad = structuredClone(update)
+bad.body['doc-root'].children[1].key = bad.body['doc-root'].anchor
+assert.throws(() => encode_write('update', bad), /duplicate/)
+const missing = structuredClone(update)
+delete missing.body['doc-root'].children[0].children[0].key
+assert.throws(() => encode_write('update', missing), /missing SSDF node key/)
+const badLink = structuredClone(update)
+badLink.body['doc-root'].children[0].children[0].href = 'data:text/plain,example'
+assert.throws(() => encode_write('update', badLink))
+const cycle = { ...update }
+cycle.body = cycle
+assert.throws(() => encode_write('update', cycle))
+console.log('WASM verified seven keyed v1 edit round trips, v2 rendering, validated writes and shared metadata')

@@ -1,11 +1,9 @@
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use base64::{
   Engine, engine::general_purpose::URL_SAFE_NO_PAD,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
-
-const VERSION: u8 = 1;
 
 /// 各ノードに永続キーを付けた検証済みの文書。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -110,6 +108,51 @@ impl TryFrom<String> for NonBlank {
 #[derive(
   Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
 )]
+#[serde(try_from = "String")]
+struct LinkTarget(String);
+
+impl TryFrom<String> for LinkTarget {
+  type Error = anyhow::Error;
+
+  fn try_from(target: String) -> Result<Self> {
+    if let Some(address) = target.strip_prefix("sarcdoc:") {
+      let id = match address.split_once('#') {
+        Some((id, anchor)) => {
+          NodeKey::try_from(anchor.to_owned())?;
+          id
+        }
+        None => address,
+      };
+      let key = uuid::Uuid::parse_str(id)
+        .context("invalid sarcdoc UUID")?;
+      ensure!(
+        key.hyphenated().to_string() == id,
+        "expected canonical sarcdoc UUID"
+      );
+    } else {
+      let (scheme, _) = target
+        .split_once("://")
+        .context("expected a link URL")?;
+      ensure!(
+        (scheme.eq_ignore_ascii_case("http")
+          || scheme.eq_ignore_ascii_case("https"))
+          && !target.chars().any(|c| c.is_whitespace()
+            || c.is_control()
+            || matches!(c, '\\' | '\u{feff}')),
+        "expected an HTTP(S) link"
+      );
+      ensure!(
+        url::Url::parse(&target)?.has_host(),
+        "expected a link host"
+      );
+    }
+    Ok(Self(target))
+  }
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(
   tag = "type",
   rename_all = "snake_case",
@@ -127,6 +170,13 @@ enum Block {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
     children: Vec<Inline>,
+  },
+  #[serde(rename = "code_block")]
+  Code {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    language: String,
+    text: String,
   },
   Quote {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -179,6 +229,12 @@ enum Inline {
   Emphasis {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
+    children: Vec<Inline>,
+  },
+  Link {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    href: LinkTarget,
     children: Vec<Inline>,
   },
 }
@@ -240,7 +296,7 @@ fn deserialize_caption<'de, D: Deserializer<'de>>(
 }
 
 // derive した構造体は位置指定の配列も受理するため、SSDF では JSON・MessagePack ともに名前付きマップを検査する。
-fn deserialize_object<'de, D, T>(
+pub(crate) fn deserialize_object<'de, D, T>(
   deserializer: D,
 ) -> Result<T, D::Error>
 where
@@ -286,7 +342,7 @@ impl<'de> Deserialize<'de> for Document {
 impl Document {
   fn validate(mut body: Body) -> Result<Self> {
     ensure!(
-      body.schema_version == VERSION,
+      matches!(body.schema_version, 1 | 2),
       "unsupported SSDF version {}",
       body.schema_version
     );
@@ -297,6 +353,7 @@ impl Document {
 
     let mut keys = HashSet::new();
     body.root.walk_keys(&mut KeyWalk::new(
+      body.schema_version,
       &mut |key, _, position| {
         let Some(key) = *key else {
           bail!("missing SSDF node key at {position:?}");
@@ -328,6 +385,7 @@ impl Document {
     seed.update(b"sousarc-ssdf-node-key-v1\0");
     seed.update(uuid);
     body.root.walk_keys(&mut KeyWalk::new(
+      body.schema_version,
       &mut |key, _, position| {
         let mut hash = seed.clone();
         for index in position {
@@ -346,6 +404,7 @@ impl Document {
   #[cfg(target_arch = "wasm32")]
   pub(crate) fn into_render(mut self) -> Result<Body> {
     self.0.root.walk_keys(&mut KeyWalk::new(
+      self.0.schema_version,
       &mut |key, anchored, _| {
         if !anchored {
           *key = None;
@@ -361,13 +420,20 @@ type KeyOperation<'a> = dyn FnMut(&mut Option<NodeKey>, bool, &[u64]) -> Result<
   + 'a;
 
 struct KeyWalk<'a> {
+  version: u8,
+  inside_link: bool,
   position: Vec<u64>,
   operation: &'a mut KeyOperation<'a>,
 }
 
 impl<'a> KeyWalk<'a> {
-  fn new(operation: &'a mut KeyOperation<'a>) -> Self {
+  fn new(
+    version: u8,
+    operation: &'a mut KeyOperation<'a>,
+  ) -> Self {
     Self {
+      version,
+      inside_link: false,
       position: Vec::new(),
       operation,
     }
@@ -412,6 +478,13 @@ impl WalkKeys for Block {
       Self::Paragraph { key, children } => {
         walk.visit(key, false, children)
       }
+      Self::Code { key, .. } => {
+        ensure!(
+          walk.version == 2,
+          "code_block requires SSDF v2"
+        );
+        walk.visit(key, false, &mut [] as &mut [Self])
+      }
       Self::List { key, children, .. } => {
         walk.visit(key, false, children)
       }
@@ -431,6 +504,14 @@ impl WalkKeys for Inline {
       Self::Strong { key, children }
       | Self::Emphasis { key, children } => {
         walk.visit(key, false, children)
+      }
+      Self::Link { key, children, .. } => {
+        ensure!(walk.version == 2, "link requires SSDF v2");
+        ensure!(!walk.inside_link, "nested SSDF link");
+        walk.inside_link = true;
+        let result = walk.visit(key, false, children);
+        walk.inside_link = false;
+        result
       }
     }
   }
@@ -502,6 +583,11 @@ impl Block {
       Self::Paragraph { children, .. } => {
         push_body(fields, section, inline_text(children))
       }
+      Self::Code { text, .. } => {
+        for line in text.lines() {
+          push_body(fields, section, line.to_owned());
+        }
+      }
       Self::Quote { children, .. } => {
         for block in children {
           block.search(section, fields);
@@ -542,7 +628,8 @@ fn inline_text(nodes: &[Inline]) -> String {
         Inline::Text { text, .. }
         | Inline::Code { text, .. } => output.push_str(text),
         Inline::Strong { children, .. }
-        | Inline::Emphasis { children, .. } => {
+        | Inline::Emphasis { children, .. }
+        | Inline::Link { children, .. } => {
           append(children, output)
         }
       }
