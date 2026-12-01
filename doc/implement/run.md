@@ -27,6 +27,8 @@ target/debug/sousarc-authority serve --config examples/local.toml
 target/debug/sousarc-content --config examples/local.toml
 ```
 
+Web版を更新したときは、RustとWebの両方をビルドしてから、起動中の権威サーバーとコンテンツ提供サーバーを再起動する。画面だけを更新すると、新しい操作で古い権威サーバーが404を返すことがある。
+
 ブラウザで `https://localhost:8443/` を開き、「新規登録」に利用者 ID と表示名を入力する。パスキーまたはML-DSA鍵を登録する。ML-DSAでは暗号化した鍵ファイルを保存して選び直し、ログイン時にファイル用パスフレーズと認証用PINを入力する。登録時に表示される復旧コード8個を安全な場所に保管する。メールなしで登録した利用者は、認証器を紛失しても、未使用のコード1個で新しい認証器を登録できる。
 
 ### メール配送も試す場合
