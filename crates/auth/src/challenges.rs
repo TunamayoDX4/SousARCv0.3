@@ -188,7 +188,7 @@ impl Auth {
       account.check(&mut batch);
       pre.stage(&mut batch, &cookies)?;
       insert(&mut batch, challenge_key(&id), &challenge)?;
-      if self.commit(batch).await? {
+      if self.commit_before(batch, challenge.expires).await? {
         let mut response = Json(options).into_response();
         pre.write_cookie(&mut response);
         return Ok(response);
@@ -225,7 +225,7 @@ impl Auth {
       active.check(&mut batch);
       account.check(&mut batch);
       insert(&mut batch, challenge_key(&id), &challenge)?;
-      if self.commit(batch).await? {
+      if self.commit_before(batch, challenge.expires).await? {
         return Ok(Json(options).into_response());
       }
     }
@@ -335,8 +335,9 @@ impl Auth {
       }
       flow.replace(&mut batch, &next)?;
       insert(&mut batch, challenge_key(&id), &challenge)?;
-      ensure_flow_live(&active, flow.expires)?;
-      if self.commit(batch).await? {
+      let expires =
+        ensure_flow_live(&active, challenge.expires)?;
+      if self.commit_before(batch, expires).await? {
         return Ok(Json(options).into_response());
       }
     }
@@ -400,7 +401,11 @@ impl Auth {
         Some(result) => result,
         None => {
           let result = match self
-            .reserve_limit(Limit::Assertion, &challenge.id)
+            .reserve_limit(
+              Limit::Assertion,
+              &challenge.id,
+              challenge.expires.min(active.expires()),
+            )
             .await
           {
             Ok(()) => {
@@ -462,8 +467,9 @@ impl Auth {
           Err(error)
         }
       };
-      ensure_flow_live(&active, challenge.expires)?;
-      if self.commit(batch).await? {
+      let expires =
+        ensure_flow_live(&active, challenge.expires)?;
+      if self.commit_before(batch, expires).await? {
         return response;
       }
     }
@@ -638,11 +644,11 @@ impl Auth {
           account.check(&mut batch);
         }
       }
-      ensure_flow_live(
+      let expires = ensure_flow_live(
         &active,
         challenge.expires.min(flow.expires),
       )?;
-      if self.commit(batch).await? {
+      if self.commit_before(batch, expires).await? {
         return outcome;
       }
     }

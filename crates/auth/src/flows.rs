@@ -181,33 +181,34 @@ fn new_email_token(
 fn verify_email_token(
   expected: Option<&EmailToken>,
   value: &str,
-) -> Result<()> {
-  if expected.is_some_and(|token| {
-    token.expires > now() && matches_hash(&token.hash, value)
-  }) {
-    Ok(())
-  } else {
-    Err(Error::InvalidProof)
-  }
+) -> Result<u64> {
+  expected
+    .filter(|token| {
+      token.expires > now() && matches_hash(&token.hash, value)
+    })
+    .map(|token| token.expires)
+    .ok_or(Error::InvalidProof)
 }
 
 pub(crate) fn ensure_flow_live(
   active: &Active,
   expires: u64,
-) -> Result<()> {
-  if now() >= expires.min(active.expires()) {
+) -> Result<u64> {
+  let expires = expires.min(active.expires());
+  if now() >= expires {
     Err(Error::InvalidFlow)
   } else {
-    Ok(())
+    Ok(expires)
   }
 }
 
 impl Auth {
-  pub(crate) async fn commit(
+  pub(crate) async fn commit_before(
     &self,
     batch: Batch,
+    expires: u64,
   ) -> Result<bool> {
-    Ok(self.0.store.commit(batch).await?)
+    Ok(self.0.store.commit_before(batch, Some(expires)).await?)
   }
 
   pub(crate) async fn active(
@@ -315,7 +316,7 @@ impl Auth {
     batch: &mut Batch,
     limit: Limit,
     subject: &str,
-  ) -> Result<()> {
+  ) -> Result<u64> {
     let key = limit.key(subject);
     let stored =
       load::<Rate>(&self.0.store, key.clone()).await?;
@@ -340,18 +341,23 @@ impl Auth {
     } else {
       insert(batch, key, &rate)?;
     }
-    Ok(())
+    Ok(rate.expires)
   }
 
   pub(crate) async fn reserve_limit(
     &self,
     limit: Limit,
     subject: &str,
+    expires: u64,
   ) -> Result<()> {
     for _ in 0..CAS_RETRIES {
       let mut batch = Batch::default();
-      self.stage_limit(&mut batch, limit, subject).await?;
-      if self.commit(batch).await? {
+      if now() >= expires {
+        return Err(Error::InvalidFlow);
+      }
+      let window =
+        self.stage_limit(&mut batch, limit, subject).await?;
+      if self.commit_before(batch, expires.min(window)).await? {
         return Ok(());
       }
     }
@@ -377,6 +383,8 @@ impl Auth {
     let flow_id = token::<32>()?;
     let email_token = token::<32>()?;
     let pre = IssuedPre::new()?;
+    let proof = new_email_token(&email_token, pre.expires);
+    let expires = proof.expires;
     let flow = Flow {
       binding: pre.binding.clone(),
       id: user.id.clone(),
@@ -386,11 +394,13 @@ impl Auth {
       state: FlowState::Register {
         user,
         email: email.clone(),
-        token: Some(new_email_token(&email_token, pre.expires)),
+        token: Some(proof),
       },
     };
 
-    self.reserve_limit(Limit::SendEmail, &email).await?;
+    self
+      .reserve_limit(Limit::SendEmail, &email, expires)
+      .await?;
     self
       .0
       .mailer
@@ -399,7 +409,7 @@ impl Auth {
     let mut batch = Batch::default();
     pre.stage(&mut batch, &cookies)?;
     insert(&mut batch, flow_key(&flow_id), &flow)?;
-    if self.commit(batch).await? {
+    if self.commit_before(batch, expires).await? {
       let mut response = (
         StatusCode::ACCEPTED,
         Json(json!({ "flow_id": flow_id })),
@@ -434,17 +444,26 @@ impl Auth {
         token.as_ref().ok_or(Error::InvalidFlow)?;
       if !reserved {
         self
-          .reserve_limit(Limit::VerifyEmail, &flow.id)
+          .reserve_limit(
+            Limit::VerifyEmail,
+            &flow.id,
+            flow.expires.min(active.expires()),
+          )
           .await?;
         reserved = true;
       }
-      verify_email_token(Some(expected), &body.email_token)?;
+      let expires =
+        verify_email_token(Some(expected), &body.email_token)?;
       *token = None;
       let mut batch = Batch::default();
       active.check(&mut batch);
       flow.replace(&mut batch, &next)?;
-      ensure_flow_live(&active, flow.expires)?;
-      if self.commit(batch).await? {
+      let flow_expires =
+        ensure_flow_live(&active, flow.expires)?;
+      if self
+        .commit_before(batch, expires.min(flow_expires))
+        .await?
+      {
         return Ok(empty(StatusCode::OK));
       }
     }
@@ -486,7 +505,7 @@ impl Auth {
         Some(account) => email_hint(&account.email),
         None => self.dummy_email_hint(&body.id).await?,
       };
-      if self.commit(batch).await? {
+      if self.commit_before(batch, pre.expires).await? {
         let mut response = Json(
           json!({ "flow_id": flow_id, "email_hint": hint }),
         )
@@ -511,7 +530,7 @@ impl Auth {
             let secret = crate::crypto::random::<32>()?;
             let mut batch = Batch::default();
             insert(&mut batch, KEY.to_owned(), &secret)?;
-            if !self.commit(batch).await? {
+            if !self.0.store.commit(batch).await? {
               continue;
             }
             secret
@@ -560,7 +579,11 @@ impl Auth {
       };
       if !reserved {
         self
-          .reserve_limit(Limit::VerifyEmail, &flow.id)
+          .reserve_limit(
+            Limit::VerifyEmail,
+            &flow.id,
+            flow.expires.min(active.expires()),
+          )
           .await?;
         reserved = true;
       }
@@ -570,14 +593,11 @@ impl Auth {
         return Ok(empty(StatusCode::ACCEPTED));
       };
       let mut next = flow.value.clone();
-      next.state = FlowState::Recovery {
-        token: Some(new_email_token(
-          &email_token,
-          flow.expires,
-        )),
-      };
+      let proof = new_email_token(&email_token, flow.expires);
+      let proof_expires = proof.expires;
+      next.state = FlowState::Recovery { token: Some(proof) };
       let mut batch = Batch::default();
-      self
+      let window = self
         .stage_limit(
           &mut batch,
           Limit::SendEmail,
@@ -587,8 +607,14 @@ impl Auth {
       active.check(&mut batch);
       account.check(&mut batch);
       flow.replace(&mut batch, &next)?;
-      ensure_flow_live(&active, flow.expires)?;
-      if self.commit(batch).await? {
+      let expires = ensure_flow_live(&active, flow.expires)?;
+      if self
+        .commit_before(
+          batch,
+          expires.min(proof_expires).min(window),
+        )
+        .await?
+      {
         self
           .0
           .mailer
@@ -621,13 +647,20 @@ impl Auth {
     if !matches!(flow.state, FlowState::Recovery { .. }) {
       return Err(Error::InvalidFlow);
     }
-    self.reserve_limit(Limit::VerifyEmail, &flow.id).await?;
+    self
+      .reserve_limit(
+        Limit::VerifyEmail,
+        &flow.id,
+        flow.expires.min(active.expires()),
+      )
+      .await?;
     let mut verified = None;
     for _ in 0..CAS_RETRIES {
       let FlowState::Recovery { token } = &flow.state else {
         return Err(Error::InvalidFlow);
       };
-      verify_email_token(token.as_ref(), &body.email_token)?;
+      let proof_expires =
+        verify_email_token(token.as_ref(), &body.email_token)?;
       let generation =
         flow.generation.ok_or(Error::InvalidProof)?;
       let account =
@@ -658,9 +691,14 @@ impl Auth {
       active.check(&mut batch);
       account.replace(&mut batch, &updated)?;
       flow.replace(&mut batch, &next)?;
-      ensure_flow_live(&active, flow.expires)?;
-      verify_email_token(token.as_ref(), &body.email_token)?;
-      if self.commit(batch).await? {
+      let expires = ensure_flow_live(&active, flow.expires)?;
+      if self
+        .commit_before(
+          batch,
+          expires.min(proof_expires).min(next.expires),
+        )
+        .await?
+      {
         return Ok(empty(StatusCode::OK));
       }
       (flow, active) =
@@ -680,7 +718,9 @@ impl Auth {
     if let Some(session) = cookies.session {
       batch.writes.push((session_key(&session), None));
     }
-    if !batch.writes.is_empty() && !self.commit(batch).await? {
+    if !batch.writes.is_empty()
+      && !self.0.store.commit(batch).await?
+    {
       return Err(Error::Unavailable);
     }
     let mut response = empty(StatusCode::OK);

@@ -14,7 +14,7 @@ use axum::{
   http::{Request, header},
 };
 use serde_json::{Value, json};
-use sousarc_store::{Batch, Record, Store};
+use sousarc_store::{Batch, Record, Store, deadline_expired};
 use std::{
   collections::{BTreeMap, HashSet},
   time::Duration,
@@ -38,18 +38,21 @@ const ORIGIN: &str = "https://localhost:8443";
 const PIN: &str = "00001234";
 
 #[derive(Default)]
-struct MemoryStore(Mutex<BTreeMap<String, Vec<u8>>>);
+struct MemoryStore {
+  rows: Mutex<BTreeMap<String, Vec<u8>>>,
+  writer: Mutex<()>,
+}
 
 #[async_trait]
 impl Store for MemoryStore {
   async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-    Ok(self.0.lock().await.get(key).cloned())
+    Ok(self.rows.lock().await.get(key).cloned())
   }
 
   async fn scan(&self, prefix: &str) -> Result<Vec<Record>> {
     Ok(
       self
-        .0
+        .rows
         .lock()
         .await
         .iter()
@@ -59,11 +62,19 @@ impl Store for MemoryStore {
     )
   }
 
-  async fn commit(&self, batch: Batch) -> Result<bool> {
-    let mut store = self.0.lock().await;
+  async fn commit_before(
+    &self,
+    batch: Batch,
+    expires_at: Option<u64>,
+  ) -> Result<bool> {
+    let _writer = self.writer.lock().await;
+    let mut store = self.rows.lock().await;
     if !batch.checks.iter().all(|(key, expected)| {
       store.get(key) == expected.as_ref()
     }) {
+      return Ok(false);
+    }
+    if deadline_expired(expires_at) {
       return Ok(false);
     }
     for (key, value) in batch.writes {
@@ -318,7 +329,7 @@ impl Harness {
   }
 
   async fn expire_rate(&self, key: &str) {
-    let mut store = self.store.0.lock().await;
+    let mut store = self.store.rows.lock().await;
     store.insert(
       key.to_owned(),
       serde_json::to_vec(&Rate {
@@ -749,6 +760,62 @@ async fn passkey_registration_login_addition_and_recovery_replacement()
 }
 
 #[tokio::test]
+async fn pre_expiring_in_writer_queue_cannot_issue_challenge() {
+  use std::time::{SystemTime, UNIX_EPOCH};
+
+  let mut harness = Harness::start().await;
+  let mut client = harness.browser();
+  let flow = harness
+    .register(&mut client, "expiry", "expiry@example.test")
+    .await;
+  let key =
+    records::pre_key(&hash(client.pre.as_ref().unwrap()));
+  let expires = now() + 2;
+  harness.store.rows.lock().await.insert(
+    key,
+    serde_json::to_vec(&records::Pre { expires }).unwrap(),
+  );
+  let writer = harness.store.writer.lock().await;
+  let old_flow = harness
+    .store
+    .get(&records::flow_key(&flow))
+    .await
+    .unwrap();
+  let request = client.post(
+    "/credentials/start",
+    json!({ "flow_id": flow, "method": "ml-dsa-87" }),
+  );
+  tokio::pin!(request);
+  // 最初にリクエストをポーリングし、読み取りと期限検査を通して writer 待ちにする。
+  let remaining = (UNIX_EPOCH + Duration::from_secs(expires))
+    .duration_since(SystemTime::now())
+    .unwrap();
+  tokio::select! {
+    biased;
+    response = &mut request => panic!("completed with writer held: {}", response.status),
+    () = tokio::time::sleep(remaining) => {}
+  }
+  drop(writer);
+  request.await.error(409, "invalid_flow");
+  assert_eq!(
+    harness
+      .store
+      .get(&records::flow_key(&flow))
+      .await
+      .unwrap(),
+    old_flow
+  );
+  assert!(
+    harness
+      .store
+      .scan("auth/challenge/")
+      .await
+      .unwrap()
+      .is_empty()
+  );
+}
+
+#[tokio::test]
 async fn csrf_media_limits_and_expiry_are_applied_before_verification()
  {
   let harness = Harness::start().await;
@@ -867,7 +934,7 @@ async fn csrf_media_limits_and_expiry_are_applied_before_verification()
   challenge.expires = now() - 1;
   harness
     .store
-    .0
+    .rows
     .lock()
     .await
     .insert(path, serde_json::to_vec(&challenge).unwrap());

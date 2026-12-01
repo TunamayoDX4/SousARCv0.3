@@ -16,7 +16,9 @@ use sousarc_model::{
   Entry, Hit, Kind, Scope, Tree, User, Workshop,
 };
 use sousarc_ssdf::{Document, from_mock, pack};
-use sousarc_store::{Batch, Record, SharedStore, Store};
+use sousarc_store::{
+  Batch, Record, SharedStore, Store, deadline_expired,
+};
 use std::{
   collections::BTreeMap,
   fmt::Write,
@@ -55,7 +57,11 @@ impl Store for Memory {
     )
   }
 
-  async fn commit(&self, batch: Batch) -> Result<bool> {
+  async fn commit_before(
+    &self,
+    batch: Batch,
+    expires_at: Option<u64>,
+  ) -> Result<bool> {
     tokio::task::yield_now().await;
     let mut rows = self.0.lock().unwrap();
     if batch
@@ -63,6 +69,9 @@ impl Store for Memory {
       .iter()
       .any(|(key, value)| rows.get(key) != value.as_ref())
     {
+      return Ok(false);
+    }
+    if deadline_expired(expires_at) {
       return Ok(false);
     }
     for (key, value) in batch.writes {

@@ -1,11 +1,76 @@
 use super::*;
-use sousarc_store::verify_contract;
+use sousarc_store::{verify_contract, verify_queued_expiry};
+#[cfg(not(unix))]
 use tempfile::tempdir;
+
+#[cfg(unix)]
+fn tempdir() -> std::io::Result<tempfile::TempDir> {
+  use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+  tempfile::Builder::new()
+    .permissions(Permissions::from_mode(0o700))
+    .tempdir()
+}
+
+#[cfg(unix)]
+#[test]
+fn creates_private_directories_and_rejects_broad_permissions()
+-> Result<()> {
+  use std::{fs, os::unix::fs::PermissionsExt};
+
+  let dir = tempdir()?;
+  let path = dir.path().join("nested/db");
+  drop(open(&path)?);
+  assert_eq!(
+    fs::metadata(&path)?.permissions().mode() & 0o777,
+    0o700
+  );
+
+  for mode in [0o750, 0o701] {
+    fs::set_permissions(
+      &path,
+      fs::Permissions::from_mode(mode),
+    )?;
+    let error = open(&path)
+      .err()
+      .context("accepted broad permissions")?;
+    assert!(error.to_string().contains("chmod 700"));
+    assert!(error.to_string().contains(path.to_str().unwrap()));
+    assert_eq!(
+      fs::metadata(&path)?.permissions().mode() & 0o777,
+      mode
+    );
+  }
+  fs::set_permissions(
+    &path,
+    fs::Permissions::from_mode(0o700),
+  )?;
+  open(&path)?;
+  Ok(())
+}
 
 #[tokio::test]
 async fn satisfies_shared_contract() -> Result<()> {
   let dir = tempdir()?;
   verify_contract(open(dir.path())?).await
+}
+
+#[tokio::test]
+async fn writer_wait_checks_expiry() -> Result<()> {
+  let dir = tempdir()?;
+  let db =
+    SingleWriterTxDatabase::builder(dir.path()).open()?;
+  let keyspace =
+    db.keyspace(KEYSPACE, KeyspaceCreateOptions::default)?;
+  let store = Arc::new(FjallStore {
+    db: db.clone(),
+    keyspace,
+  });
+  let writer = db.write_tx();
+  verify_queued_expiry(store, async move {
+    drop(writer);
+    Ok(())
+  })
+  .await
 }
 
 #[tokio::test]

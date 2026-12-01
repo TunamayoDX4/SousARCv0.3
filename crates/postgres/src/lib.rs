@@ -1,7 +1,9 @@
 //! PostgreSQL で権威 DB の保存契約を実装する。
 use anyhow::{Context, Result, bail, ensure};
 use async_trait::async_trait;
-use sousarc_store::{Batch, Record, SharedStore, Store};
+use sousarc_store::{
+  Batch, Record, SharedStore, Store, deadline_expired,
+};
 use sqlx::{PgPool, Postgres, Transaction};
 use std::{borrow::Cow, sync::Arc};
 
@@ -136,8 +138,16 @@ impl Store for PgStore {
       .collect()
   }
 
-  async fn commit(&self, batch: Batch) -> Result<bool> {
+  async fn commit_before(
+    &self,
+    batch: Batch,
+    expires_at: Option<u64>,
+  ) -> Result<bool> {
     let mut tx = write_transaction(&self.pool).await?;
+    if deadline_expired(expires_at) {
+      tx.rollback().await?;
+      return Ok(false);
+    }
     for (key, expected) in batch.checks {
       let current: Option<Vec<u8>> = sqlx::query_scalar(GET)
         .bind(encode_key(&key).as_ref())
@@ -171,6 +181,10 @@ impl Store for PgStore {
           .await?;
         }
       }
+    }
+    if deadline_expired(expires_at) {
+      tx.rollback().await?;
+      return Ok(false);
     }
     tx.commit().await?;
     Ok(true)

@@ -1,7 +1,10 @@
 //! 権威 DB の共通契約。成功時には全書込を永続化し、比較不一致では変更しない。
 use anyhow::Result;
 use async_trait::async_trait;
-use std::sync::Arc;
+use std::{
+  sync::Arc,
+  time::{SystemTime, UNIX_EPOCH},
+};
 
 pub type SharedStore = Arc<dyn Store>;
 pub type Record = (String, Vec<u8>);
@@ -12,12 +15,32 @@ pub struct Batch {
   pub writes: Vec<(String, Option<Vec<u8>>)>,
 }
 
+/// Unix 秒で表した排他的な期限。期限なしのバッチでは時刻を読まない。
+pub fn deadline_expired(expires_at: Option<u64>) -> bool {
+  expires_at.is_some_and(|expires| {
+    SystemTime::now()
+      .duration_since(UNIX_EPOCH)
+      .unwrap_or_default()
+      .as_secs()
+      >= expires
+  })
+}
+
 #[async_trait]
 pub trait Store: Send + Sync {
   async fn get(&self, key: &str) -> Result<Option<Vec<u8>>>;
   /// UTF-8 のバイト順で、一貫した時点の prefix 一覧を返す。
   async fn scan(&self, prefix: &str) -> Result<Vec<Record>>;
-  async fn commit(&self, batch: Batch) -> Result<bool>;
+  async fn commit(&self, batch: Batch) -> Result<bool> {
+    self.commit_before(batch, None).await
+  }
+  /// writer を取得し、確定直前に Unix 秒の期限を確認する。
+  /// 期限到達・比較不一致のいずれも全書込を破棄して false を返す。
+  async fn commit_before(
+    &self,
+    batch: Batch,
+    expires_at: Option<u64>,
+  ) -> Result<bool>;
 }
 
 #[cfg(feature = "contract-tests")]
@@ -48,7 +71,42 @@ pub async fn verify_contract(store: SharedStore) -> Result<()> {
   assert!(!store.commit(remove.clone()).await?);
   assert_eq!(store.get(&b).await?, Some(vec![2]));
   remove.checks[0].1 = Some(vec![1]);
-  assert!(store.commit(remove).await?);
+  assert!(!store.commit_before(remove.clone(), Some(0)).await?);
+  assert_eq!(store.get(&a).await?, Some(vec![1]));
+  assert_eq!(store.get(&b).await?, Some(vec![2]));
+  assert!(store.commit_before(remove, Some(u64::MAX)).await?);
   assert!(store.scan(&prefix).await?.is_empty());
+  Ok(())
+}
+
+/// 呼び出し側で取得した書込ロックを期限後に解放し、待機中のバッチが破棄されることを確認する。
+#[cfg(feature = "contract-tests")]
+pub async fn verify_queued_expiry(
+  store: SharedStore,
+  release_writer: impl Future<Output = Result<()>>,
+) -> Result<()> {
+  use std::time::Duration;
+
+  let key = format!("test/{}/queued", uuid::Uuid::now_v7());
+  let expires =
+    SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() + 2;
+  let request = store.commit_before(
+    Batch {
+      writes: vec![(key.clone(), Some(vec![1]))],
+      ..Batch::default()
+    },
+    Some(expires),
+  );
+  tokio::pin!(request);
+  let remaining = (UNIX_EPOCH + Duration::from_secs(expires))
+    .duration_since(SystemTime::now())?;
+  tokio::select! {
+    biased;
+    result = &mut request => panic!("batch completed with writer held: {result:?}"),
+    () = tokio::time::sleep(remaining) => {}
+  }
+  release_writer.await?;
+  assert!(!request.await?);
+  assert_eq!(store.get(&key).await?, None);
   Ok(())
 }

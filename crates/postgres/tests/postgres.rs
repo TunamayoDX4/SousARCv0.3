@@ -2,6 +2,7 @@ use anyhow::{Context, Result, ensure};
 use sousarc_postgres::open;
 use sousarc_store::{
   Batch, Record, SharedStore, verify_contract,
+  verify_queued_expiry,
 };
 use sqlx::PgPool;
 
@@ -24,6 +25,16 @@ async fn postgres_store_contract() -> Result<()> {
   let (first, second) =
     tokio::try_join!(open(&url), open(&url))?;
   verify_contract(first.clone()).await?;
+  // writer が直列化ロックを取った後でも、テーブルのロック待ちで期限に達し得る。
+  let mut blocker = pool.begin().await?;
+  sqlx::query("LOCK TABLE sousarc_store_records IN SHARE MODE")
+    .execute(&mut *blocker)
+    .await?;
+  verify_queued_expiry(first.clone(), async move {
+    blocker.rollback().await?;
+    Ok(())
+  })
+  .await?;
   verify_prefixes(&first).await?;
   verify_concurrent_commits(&first, &second).await?;
 

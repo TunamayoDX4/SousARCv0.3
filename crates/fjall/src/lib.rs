@@ -6,7 +6,9 @@ use fjall::{
   KeyspaceCreateOptions, PersistMode, Readable,
   SingleWriterTxDatabase, SingleWriterTxKeyspace,
 };
-use sousarc_store::{Batch, Record, SharedStore, Store};
+use sousarc_store::{
+  Batch, Record, SharedStore, Store, deadline_expired,
+};
 use tokio::task::spawn_blocking;
 
 const KEYSPACE: &str = "sousarc";
@@ -24,6 +26,8 @@ struct FjallStore {
 /// 同期処理のため、非同期の実行中は必要に応じて blocking pool で呼ぶ。
 /// キーの上限は UTF-8 で 65,534 バイト。
 pub fn open(path: &Path) -> Result<SharedStore> {
+  #[cfg(unix)]
+  prepare_directory(path)?;
   let db = SingleWriterTxDatabase::builder(path)
     .open()
     .with_context(|| {
@@ -42,6 +46,29 @@ pub fn open(path: &Path) -> Result<SharedStore> {
   })?;
 
   Ok(Arc::new(FjallStore { db, keyspace }))
+}
+
+#[cfg(unix)]
+fn prepare_directory(path: &Path) -> Result<()> {
+  use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+  };
+
+  fs::DirBuilder::new()
+    .mode(0o700)
+    .recursive(true)
+    .create(path)
+    .with_context(|| {
+      format!("create Fjall directory at {}", path.display())
+    })?;
+  let mode = fs::metadata(path)?.permissions().mode() & 0o777;
+  ensure!(
+    mode & 0o077 == 0,
+    "Fjall directory {} has mode {mode:04o}; restrict access with chmod 700 on this directory",
+    path.display()
+  );
+  Ok(())
 }
 
 fn validate_format(
@@ -114,13 +141,20 @@ impl Store for FjallStore {
     .context("join Fjall scan task")?
   }
 
-  async fn commit(&self, batch: Batch) -> Result<bool> {
+  async fn commit_before(
+    &self,
+    batch: Batch,
+    expires_at: Option<u64>,
+  ) -> Result<bool> {
     let store = self.clone();
     spawn_blocking(move || {
       let mut tx = store
         .db
         .write_tx()
         .durability(Some(PersistMode::SyncAll));
+      if deadline_expired(expires_at) {
+        return Ok(false);
+      }
       for (key, expected) in batch.checks {
         let actual = match encode_key(&key) {
           Some(key) => tx.get(&store.keyspace, key)?,
@@ -143,6 +177,9 @@ impl Store for FjallStore {
           }
           None => tx.remove(&store.keyspace, key),
         }
+      }
+      if deadline_expired(expires_at) {
+        return Ok(false);
       }
       tx.commit().context("commit Fjall batch")?;
       Ok(true)
