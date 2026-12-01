@@ -1,6 +1,17 @@
 # 認証 HTTP API 契約
 
-初回登録はメールの到達確認と認証器1個の登録で成立する。通常ログインと認証器追加時の再認証には、登録済みパスキーによる利用者検証（UV）、または登録済み ML-DSA-87 鍵による署名と独立した PIN の両方を使う。復旧には登録メールと未使用の復旧コード1個が必要で、新しい認証器を登録した時点で既存の認証器をすべて失効させる。[事前調査](research.md)・[原典「認証とMFA」](sousarc:page:f9afaa08-4b78-403d-bc19-50cdf8f2ee77)
+初回登録は認証器1個の登録で成立する。メール配送が有効な設置先は先に登録メールの到達を確認する。通常ログインと認証器追加時の再認証には、登録済みパスキーによる利用者検証（UV）、または登録済み ML-DSA-87 鍵による署名と独立した PIN の両方を使う。復旧には未使用の復旧コード1個を使い、メール確認済み利用者には登録メールの確認も必要となる。新しい認証器を登録した時点で既存の認証器をすべて失効させる。[事前調査](research.md)・[原典「認証とMFA」](sousarc:page:f9afaa08-4b78-403d-bc19-50cdf8f2ee77)
+
+## 配送設定と復旧条件
+
+権威サーバーの `[auth] email_delivery_enabled` は既定で `false`。無効時はSMTPの設定・接続・資格情報の読み込みが不要。有効時は既存のSMTP設定を検査する。登録開始時の設定でそのフローのメール確認要否を固定する。保存済みアカウントの email は確認済み文字列、メールなし登録は null。既存の文字列は引き続き確認済みとして読む。
+
+| 登録時の条件 | 配送停止中の新規復旧 | 配送有効時の新規復旧 |
+| --- | --- | --- |
+| メールなし | コードのみ | コードのみ |
+| メール確認済み | 配送再開後にメールとコードを確認 | メールとコードを確認 |
+
+ブラウザは公開設定を取得して入力項目を切り替える。登録情報に含まれるメールの有無と現在の設定が合わなければ400とし、確認を希望した登録を暗黙にメールなしへ変更しない。復旧開始時に利用者が選ぶ方式は `code` または `email_and_code`。省略時は配送オフなら前者、オンなら後者。開始応答の次の手順は選んだ方式で決まり、IDの存在や登録時の条件を明かさない。メール方式では従来どおり、対象に確認済みアドレスがなければダミーのヒントを返す。権威側が保存済みの条件を照合して初めてコードを消費する。配送オフ時のメール方式の新規開始・送信は503 unavailable。配送済みの値は既存の期限とブラウザの束縛に従って確認できる。
 
 ## 通信と Cookie
 
@@ -19,7 +30,8 @@
 
 | メソッド・パス | リクエスト | 成功応答 | 成立条件と効果 |
 | --- | --- | --- | --- |
-| POST `/register/start` | `{id:string,display_name:string,email:string}` | 202 `{flow_id:T}` | User.key を発行して仮登録し、宛先に確認値を送る。ID の確保は登録完了時。 |
+| GET `/options` | 本文なし | 200 `{email_delivery_enabled:boolean}` | 認証前に取得できる公開設定。 |
+| POST `/register/start` | `{id:string,display_name:string,email?:string}` | 202 `{flow_id:T,next_step:"verify_email" または "register_credential"}` | 配送オンならメールを送信。オフなら同じpreのまま認証器の登録へ進む。 |
 | POST `/register/email` | `{flow_id:T,email_token:T}` | 200 `{}` | 同じ pre で確認値を1回消費し、初回の鍵登録を許可。 |
 | POST `/login/start` | `{id:string,method:M}` | 200 `GetChallenge` | 登録済み認証器での証明を要求。 |
 | POST `/login/finish` | `{challenge_id:T,proof:GetProof}` | 200 `{user:User}` | 証明を検証し、通常セッションを発行。 |
@@ -27,9 +39,9 @@
 | POST `/logout` | `{}` | 200 `{}` | 提示されたセッションと pre をサーバーで失効させ、両 Cookie を消す。再送も200。 |
 | POST `/reauth/start` | `{method:M}` | 200 `GetChallenge` | 通常セッションの本人に登録済みの認証器で改めて証明を要求。 |
 | POST `/reauth/finish` | `{challenge_id:T,proof:GetProof}` | 200 `{flow_id:T}` | 同じセッションで認証器を1個追加する権限を発行（5分）。 |
-| POST `/recovery/start` | `{id:string}` | 200 `{flow_id:T,email_hint:string}` | 登録メールの先頭最大3文字と最終ドメインラベルだけ表示（例 `tef******@******.com`）。未知 ID にも同形のダミーヒントを返す。 |
+| POST `/recovery/start` | `{id:string,method?:"email_and_code" または "code"}` | 200 `{flow_id:T,next_step:"recovery_email" または "recovery_code",email_hint?:string}` | ヒントはメール方式のみ。 |
 | POST `/recovery/email` | `{flow_id:T,email:string}` | 202 `{}` | 登録先と一致すると、その登録先へ確認値を送る。不一致も同じ応答。 |
-| POST `/recovery/verify` | `{flow_id:T,email_token:T,recovery_code:Code}` | 200 `{}` | 両方が正しければ同時に消費。同じ flow_id・pre に鍵置換1回の権限を付与（5分）。 |
+| POST `/recovery/verify` | `{flow_id:T,email_token?:T,recovery_code:Code}` | 200 `{}` | メール方式は両方の値、コード方式はメールなしのアカウントと未使用コードを確認し、同じpreに5分の鍵置換権限を付与。 |
 | POST `/credentials/start` | `{flow_id:T,method:M}` | 200 `CreateChallenge` | メール確認済み登録・再認証済み追加・確認済み復旧に共通。用途と対象利用者は保存済みフローから決める。 |
 | POST `/credentials/finish` | `{challenge_id:T,proof:CreateProof}` | 初回 201 `{user:User,recovery_codes:Code[]}`、追加 200 `{user:User}`、置換 200 `{user:User,recovery_codes:Code[]}` | 初回と置換時は新しい8個の異なる復旧コードをこの応答だけで開示。追加は既存鍵を維持。置換は新しい鍵だけを有効にし、全旧セッションを失効させ、新セッションを発行。 |
 
