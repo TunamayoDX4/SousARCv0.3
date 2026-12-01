@@ -92,6 +92,8 @@ test('登録・閲覧・隔離・復旧が同じ配信経路で成立する',asy
     await h.seed('sprite-owner')
     await h.restart()
     expect((await api(page,'auth/me')).data.key).toBe(owner.user.key)
+    const rejectedLogout=await page.evaluate(async()=> (await fetch('/api/v1/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).status)
+    expect(rejectedLogout).toBe(403)
     expect((await api(outsider,'workshops')).status).toBe(401)
     const money='01a1cdde-1b0b-7fde-8102-7cfcf0df912f'
     expect((await api(outsider,'documents/'+money)).status).toBe(401)
@@ -107,7 +109,8 @@ test('登録・閲覧・隔離・復旧が同じ配信経路で成立する',asy
     const login=await authenticate(page,'sprite-owner','ml-dsa-87')
     expect(login.result.status).toBe(200)
     expect((await api(page,'auth/login/finish',login.body)).status).not.toBe(200)
-    expect((await api(page,'auth/logout',{})).status).toBe(200)
+    const previousSession=await page.context().cookies()
+    await page.context().clearCookies()
     const recovery=await api(page,'auth/recovery/start',{id:'sprite-owner'})
     const flow=recovery.data.flow_id
     expect((await api(page,'auth/recovery/email',{flow_id:flow,email:'sprite-owner@example.test'})).status).toBe(202)
@@ -120,5 +123,9 @@ test('登録・閲覧・隔離・復旧が同じ配信経路で成立する',asy
     expect(replacement.data.recovery_codes).toHaveLength(8)
     expect(replacement.data.recovery_codes).not.toEqual(owner.recovery_codes)
     expect((await api(page,'documents/'+money)).status).toBe(200)
+    await other.clearCookies()
+    await other.addCookies(previousSession)
+    expect((await api(outsider,'auth/me')).status).toBe(401)
+    expect((await api(outsider,'documents/'+money)).status).toBe(401)
   }finally{await other.close();await h.close()}
 })
