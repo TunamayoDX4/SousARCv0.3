@@ -56,13 +56,13 @@ SousARC/auth/v1
 <nonce>
 ```
 
-WebCrypto の `sign("ML-DSA-87", privateKey, bytes)`（pure ML-DSA、空の context）で署名する。サーバーは SPKI のアルゴリズムが ML-DSA-87 で、署名が4,627バイトであることを検査して検証する。鍵登録では提示された鍵で所有を証明し、その鍵専用の PIN を設定する。認証では対象者の有効な credential_id を引き、その鍵の署名と PIN の両方を同じ試行で検証する。PIN は ASCII 数字8〜12桁の文字列で先頭ゼロも保存時の入力に含む。PIN と各復旧コードは別々の乱数 salt 16バイト、Argon2id v19（64 MiB、反復3、並列度4、出力32バイト）の PHC 文字列で保存する。[WebCrypto の ML-DSA](https://wicg.github.io/webcrypto-modern-algos/#ml-dsa)・[FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)・[RFC 9106](https://www.rfc-editor.org/rfc/rfc9106.html)
+WebCrypto の `sign("ML-DSA-87", privateKey, bytes)`（pure ML-DSA、空の context）で署名する。サーバーは SPKI のアルゴリズムが ML-DSA-87 で、署名が4,627バイトであることを検査して検証する。鍵登録では提示された鍵で所有を証明し、その鍵専用の PIN を設定する。認証では対象者の有効な credential_id を引き、その鍵の署名と PIN の両方を同じ試行で検証する。PIN は ASCII 数字8〜12桁の文字列で先頭ゼロも保存時の入力に含む。ブラウザは保存した暗号化ファイルを選び直して内容を照合してから、鍵登録の完了要求を送る。PIN と各復旧コードは別々の乱数 salt 16バイト、Argon2id v19（64 MiB、反復3、並列度4、出力32バイト）の PHC 文字列で保存する。[WebCrypto の ML-DSA](https://wicg.github.io/webcrypto-modern-algos/#ml-dsa)・[FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)・[RFC 9106](https://www.rfc-editor.org/rfc/rfc9106.html)
 
 **端末鍵ファイル**　ブラウザは初回・追加・置換の finish 前に、秘密鍵を暗号化して利用者の端末へ保存する。ファイルは UTF-8 JSON `{version:1,origin:string,credential_id:B,salt:B,iv:B,ciphertext:B}`。PIN と別のファイル用パスフレーズの UTF-8（正規化なし）と乱数 salt 16バイトから、PBKDF2-HMAC-SHA-256・600,000回で AES-256 鍵を導出する。乱数 IV 12バイト、AAD は `UTF8(origin + LF + credential_id)`。AES-GCM で PKCS#8 DER を暗号化し、ciphertext に暗号文と末尾16バイトのタグを格納する。再読込時は版・自分の Origin を確認して復号し、秘密鍵を抽出不可で import する。平文の秘密鍵・ファイル用パスフレーズは端末のメモリー内だけで扱う。ML-DSA 非対応のブラウザはその方式を無効にし、パスキーを選択できる。
 
 ## 失敗・同時実行
 
-エラー本文は常に `{"error":"コード"}`。400 `invalid_request` は型・書式、415 `unsupported_media_type` は POST の媒体型、403 `forbidden` は Origin・CSRF・開始元 Cookie の不一致、401 `unauthenticated` は通常セッションの欠落・失効、401 `invalid_proof` は認証器・PIN・メール・復旧コードの検証失敗。存在しないログイン ID・未登録方式も `invalid_proof`。409 `invalid_flow` は未発行・期限切れ・消費済みのフローや challenge、手順や用途の違い、409 `already_registered` は利用者 ID または鍵の重複。DB・SMTP 障害は503 `unavailable`。応答を失ったら `/me` で状態を確認できる。初回コードの再表示 API はない。
+エラー本文は常に `{"error":"コード"}`。400 `invalid_request` は型・書式、415 `unsupported_media_type` は POST の媒体型、403 `forbidden` は Origin・CSRF・開始元 Cookie の不一致、401 `unauthenticated` は通常セッションの欠落・失効、401 `invalid_proof` は認証器・PIN・メール・復旧コードの検証失敗。存在しないログイン ID・未登録方式も `invalid_proof`。409 `invalid_flow` は未発行・期限切れ・消費済みのフローや challenge、手順や用途の違い、409 `already_registered` は利用者 ID または鍵の重複。DB・SMTP 障害は503 `unavailable`。配信側で権威に接続できない場合は502 `unavailable`、中継する本文が128 KiBを超えた場合は413 `invalid_request` を返す。セッションを発行する応答を失った場合は `/me` で状態を確認できる。登録メール・復旧コードの確認直後に応答を失った場合、ブラウザは同じ pre と flow_id による `/credentials/start` で鍵登録へ進める状態かを照合する。初回コードの再表示 API はない。
 
 メール送信は宛先ごとに10分3回まで。ログイン・再認証の証明試行は両経路合計で利用者 ID ごとに10分5回、メール・復旧の照合も ID ごとに10分5回まで。新しい pre や challenge でも枠を引き継ぐ。最初の試行からの固定窓とし、高コストの検証前に原子的に枠を確保する。超過は429 `rate_limited` と `Retry-After`（窓の残り秒数）。
 

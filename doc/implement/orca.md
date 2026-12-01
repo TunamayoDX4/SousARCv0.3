@@ -7,3 +7,43 @@ Run ID `run_5df772feee60`
 | research-store | task_df12fa018a4b | ctx_e7432e74ab89 | v3-research-store | 9fae7a332f3c02c0c6df01a2fb04be6aa6bc0b7d | gpt-6.2-sol high | gpt-6.2-sol high | succeeded |
 | research-auth | task_86c5863de30d | ctx_5a63eced0972 | v3-research-auth | 9fae7a332f3c02c0c6df01a2fb04be6aa6bc0b7d | gpt-6.2-astra high | gpt-6.2-astra high | succeeded |
 | research-fixture | task_4d1325f74bb7 | ctx_e0f409405d3b | v3-research-fixture | 9fae7a332f3c02c0c6df01a2fb04be6aa6bc0b7d | gpt-6.1-terra high | gpt-6.1-terra high | succeeded |
+| design-auth | task_5e0b0caa4a17 | ctx_78506b936d91 | v3-design-auth | 428999e2ceda1ef867a71f28f5d6f4d44a33991f | gpt-6.2-astra xhigh | gpt-6.2-astra xhigh | succeeded |
+| ssdf | task_16faacb2f29f | ctx_6e57464247c7 | v3-ssdf | daf6fe2eac6a420e3e83d60b3400e525f4778f69 | gpt-6.2-sol high | gpt-6.2-sol high | succeeded |
+| tls-fixtures | task_0312558cd414 | ctx_31821fde2ff8 | v3-tls-fixtures | daf6fe2eac6a420e3e83d60b3400e525f4778f69 | gpt-6.1-terra high | gpt-6.1-terra high | succeeded |
+| db-fjall | task_905bffa8f0ef | ctx_a0b67d4ca236 | v3-db-fjall | daf6fe2eac6a420e3e83d60b3400e525f4778f69 | gpt-6.2-sol high | gpt-6.2-sol high | succeeded |
+| db-postgres | task_e8143956050c | ctx_f7355e21aade | v3-db-postgres | daf6fe2eac6a420e3e83d60b3400e525f4778f69 | gpt-6.2-sol high | gpt-6.2-sol high | succeeded |
+| auth-backend | task_c09b1d2f6fa3 | ctx_4d1fce1c11b3 | v3-auth-backend | 0c206b978bf0c32e178bb14d399d02b812fe9a1d | gpt-6.2-sol xhigh | gpt-6.2-sol xhigh | succeeded |
+| auth-browser | task_e4dd5021163b | ctx_5a22fbef1d65 | v3-auth-browser | 0c206b978bf0c32e178bb14d399d02b812fe9a1d | gpt-6.2-sol high | gpt-6.2-sol high | succeeded |
+| reader-ui | task_34f238b61ae7 | ctx_08441dba09ca | v3-reader-ui | 684ca3131aac927c1e83e80c8dab6610afc8d728 | gpt-6.2-sol high | gpt-6.2-sol high | succeeded |
+| documents | task_8ee3ea3ace8d | ctx_25501e6bc749 | v3-documents | b38c9d9535afb9f6888a8e6c6c178d82ba67307e | gpt-6.2-sol high | gpt-6.2-sol high | succeeded |
+| browser-qa | task_7e9c81d4319d | ctx_6a48fec367da | v3-browser-qa | b38c9d9535afb9f6888a8e6c6c178d82ba67307e | gpt-6.2-sol high | gpt-6.2-sol high | succeeded |
+| account-design | task_36e8a1ba4ea6 | ctx_06092c4b2f62 | v3-account-design | 11e4aaefd4dc93e71c9876a5231ab120cfdc8c3e | gpt-6.2-astra high | gpt-6.2-astra high | succeeded |
+| integration-review | task_6d3a47426d06 | ctx_f4ecf273f131 | v3-integration-review | 1379cb5880e9c02834fb0d423a8b3fe1b33b44ba | gpt-6.2-astra xhigh | gpt-6.2-astra xhigh | succeeded |
+| deadline-store | task_78a4dbcc42aa | ctx_ea85e84209de | v3-deadline-store | 8fdd290f52df76523e77732d2186ddbb32f525dc | gpt-6.2-astra high | gpt-6.2-astra high | succeeded |
+| key-confirmation | task_a0f3c9eae562 | ctx_dbf35912a14a | v3-key-confirmation | 8fdd290f52df76523e77732d2186ddbb32f525dc | gpt-6.2-sol high | gpt-6.2-sol high | succeeded |
+| recovery-resume | task_8f6109597f20 | ctx_851a978ba403 | v3-recovery-resume | 8fdd290f52df76523e77732d2186ddbb32f525dc | gpt-6.2-sol high | gpt-6.2-sol high | succeeded |
+| auth-backend メール修正 | task_f82c54e63ca1 | ctx_837e7da838e1 | v3-auth-backend | 15a65a0c685e199ade7782bc1e890f37fed82798 | 元の認証Workerを継続 | gpt-6.2-sol | succeeded |
+
+## 統合の記録
+
+事前調査3件の報告を照合して調査結果を確定し、設計文書をコミットした後に実装を開始した。基点・調査対象と判断は[事前調査](research.md)、統合後の再現方法と受入結果は[検証結果](verification.md)に記載した。
+
+| 担当 | 子Worktreeの成果 | 統合ブランチへの採用 |
+| --- | --- | --- |
+| research-store・research-auth・research-fixture | 調査報告 | 428999e |
+| design-auth | 36fb813 | cb9e917 |
+| ssdf | 716174d | 1840dda |
+| tls-fixtures | 1db62d2 | 4897913 |
+| db-fjall | b852872 | f237037 |
+| db-postgres | d6389da | 5510b6c |
+| auth-backend | 15a65a0 | cc7278b |
+| auth-browser | b64ca57 | 24a3e11 |
+| reader-ui | a16293d | cfc148b |
+| documents | b0ff376 | 52f7301 |
+| browser-qa | ee4f083 | c2b9a28 |
+| account-design | 6260c88 | da86ff1 |
+| auth-backend メール修正 | 8129cd1 | 3effa23 |
+| integration-review | 設計・実装のレビュー7件 | d305f5d |
+| deadline-store | 9b6cb54 | d934c26 |
+| key-confirmation | 8dd6ae9 | 9e614a5 |
+| recovery-resume | 66c0926 | fa019e4 |

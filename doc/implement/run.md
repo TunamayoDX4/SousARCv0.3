@@ -4,6 +4,8 @@
 
 ## ビルドとローカル設定
 
+Cargo の中間生成物は `/work/rust/targets/sousarc/` 配下でWorktreeごとに分ける。この場所を使わない環境では、ビルド前に `export CARGO_BUILD_BUILD_DIR="$PWD/target/intermediates"` を設定する。[Cargoのビルド設定](https://doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir)
+
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo build --locked --workspace
@@ -14,7 +16,7 @@ scripts/dev-certs.sh examples/certs
 
 最後のコマンドは開発用証明書を初回に作る。以後は同じ証明書を使う。ブラウザの開発用プロファイルで `examples/certs/public-ca.pem` を信頼する。内部接続の証明書は両サーバーが設定から読む。
 
-[開発用TOML](../../examples/local.toml) の既定はfjall。データは設定から見て `data/` に置かれる。PostgreSQLに接続する場合はこのファイルを同じディレクトリにコピーし、storage.driverを `postgresql` に変えて、専用DBの接続URLを環境変数 `SOUSARC_DATABASE_URL` に設定する。各コマンドの `--config` にコピーしたファイルを指定する。新しい保存先を開くとテーブルまたはキースペースが初期化される。
+[開発用TOML](../../examples/local.toml) の既定はfjall。データは設定から見て `data/` に置かれる。Unixでは新規DBディレクトリを所有者専用で作成する。既存DBを開くときに権限エラーが出たら、保存先が利用者専用であることを確認して、そのディレクトリの権限を0700にする。PostgreSQLに接続する場合はこのファイルを同じディレクトリにコピーし、storage.driverを `postgresql` に変えて、専用DBの接続URLを環境変数 `SOUSARC_DATABASE_URL` に設定する。各コマンドの `--config` にコピーしたファイルを指定する。新しい保存先を開くとテーブルまたはキースペースが初期化される。
 
 ## 起動と登録
 
@@ -26,7 +28,7 @@ target/debug/sousarc-authority serve --config examples/local.toml
 target/debug/sousarc-content --config examples/local.toml
 ```
 
-ブラウザで `https://localhost:8443/` を開いて「新規登録」を選び、利用者 ID・表示名・メールアドレスを入力する。開発用SMTPの場合は指定した受信箱の最新の `.eml` をメール閲覧ソフトで開く。手続きを開始したブラウザで確認リンクを開くか、登録画面にメールの確認値を入力する。続いてパスキーかML-DSA鍵を登録する。ML-DSAの場合は端末用の暗号化鍵ファイルを保存し、ログイン時にはファイル用パスフレーズと認証用PINを使う。初回に表示される復旧コード8個は利用者が保管する。
+ブラウザで `https://localhost:8443/` を開いて「新規登録」を選び、利用者 ID・表示名・メールアドレスを入力する。開発用SMTPの場合は指定した受信箱の最新の `.eml` をメール閲覧ソフトで開く。手続きを開始したブラウザで確認リンクを開くか、登録画面にメールの確認値を入力する。続いてパスキーかML-DSA鍵を登録する。ML-DSAの場合は端末用の暗号化鍵ファイルを保存し、そのファイルを選び直して登録を確定する。ログイン時にはファイル用パスフレーズと認証用PINを使う。初回に表示される復旧コード8個は利用者が保管する。
 
 ## 所有者にサンプルを投入する
 
