@@ -364,6 +364,8 @@ fn write_wasm_fixtures() {
     snippet: "受け取るもの".into(),
   };
   let header = DocumentHeader {
+    can_create_child_page: true,
+    can_update_document: true,
     entry: entry.clone(),
     breadcrumbs: vec![DocumentCrumb {
       segment: format!("@{}", entry.key),

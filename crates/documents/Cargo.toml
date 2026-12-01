@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
+sha2 = "0.10"
 axum.workspace = true
 rmp-serde.workspace = true
 serde.workspace = true
@@ -18,5 +20,4 @@ unicode-normalization = "0.1"
 uuid.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
 tower = { version = "0.5", features = ["util"] }

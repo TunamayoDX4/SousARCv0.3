@@ -68,6 +68,52 @@ pub struct DocumentHeader {
   pub breadcrumbs: Vec<DocumentCrumb>,
   pub tags: Vec<Entry>,
   pub summary: Option<String>,
+  #[serde(default)]
+  pub can_create_child_page: bool,
+  #[serde(default)]
+  pub can_update_document: bool,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+pub struct EditSnapshot<D> {
+  pub entry: Entry,
+  pub body: Option<D>,
+  pub revision: String,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub struct CreatePage<D> {
+  pub parent_key: String,
+  pub request_id: String,
+  pub id: Option<String>,
+  pub title: String,
+  pub body: D,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateDocument<D> {
+  pub request_id: String,
+  pub base_revision: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub title: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub body: Option<D>,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+pub struct SaveReceipt {
+  pub entry: Entry,
+  pub revision: String,
 }
 
 #[derive(

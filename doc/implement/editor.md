@@ -1,0 +1,33 @@
+# ビューアからの文書作成・編集
+
+所有者はBook・Pageのヘッダから子Pageを作り、Book・Page・WorkShop Local Tag・Book Local Tagのヘッダからタイトルと本文を編集する。子Pageは親を残し同じペインの新規タブ、更新は現在のタブに開く。「保存」で作業版Bを確定し、閲覧、ヘッダ、検索に反映する。新規PageはBから始まり、既存の原本Aは初回更新後も保存する。
+
+## 共通契約
+
+転送は名前付きMessagePack。権威サーバーは認証済み所有者・親・所属を確かめ、書き込みでは既存のOriginとCSRF検査を適用する。文書サイズには設定済みの展開上限を使う。
+
+| 操作 | 入力 | 成功応答 |
+| --- | --- | --- |
+| GET /api/v1/documents/{key}/edit | 編集対象のUUID | EditSnapshot。entry、全キー付きのbody（未登録ならnull）、revision |
+| POST /api/v1/pages | CreatePage。parent_key、request_id、任意のid、title、body | SaveReceipt。確定したentryとrevision |
+| POST /api/v1/documents/{key}/edit | UpdateDocument。request_id、base_revision、変更したtitleまたはbody | SaveReceipt |
+
+版は文書ごとの連番を10進文字列で返す。既存の原本は「0」、最初の作業版は「1」。同一所有者・要求ID・内容の再送には同じ結果を返す。競合はHTTP 409。元の本文を持たない文書のタイトルのみの変更では本文を未登録のまま保つ。読み取りヘッダに can_create_child_page と can_update_document を加える。未対応の古い応答からは書き込み権限を得ない。
+
+SSDF v1を読み書きし、新しいブロックは {type: "code_block", key, language, text}、本文リンクは {type: "link", key, href, children} とする。これらを含む本文はv2。文字列キーは全ノードで8バイトのBase64URLを使い、セクション・表のフィールド名はanchor。リンク先はHTTP(S)または sarcdoc:<文書UUID>[#<節・表のアンカー>]。既存の表示用WASMと編集用のすべてのキーを保持する変換を用意する。JSのWASM境界は decode("editSnapshot" または "saveReceipt", bytes) と encode_write("create" または "update", value)。サーバーは sousarc_ssdf::decode_named::<T>(bytes) で厳密な名前付き入力を検査する。
+
+## 画面の接続
+
+Reader側のuseCreateChildPage、useUpdateDocumentが発火元のタブとEntryを受け取り、編集用タブにはEditorTarget {mode, sessionId, entry}を保持する。createの場合のentryは親。DocumentEditorはowner、target、onSaved(receipt)、onExit()を受ける。書き込みは明示保存操作のみ。作成後は同じsessionIdのまま既存文書編集に切り替える。確定したEntryを先にツリーへ反映し、ヘッダ・本文・検索・関連一覧を再取得する。内部リンクはDocumentContentのonDocumentLink(key, anchor)を通して、既存の権限付きヘッダで解決する。
+
+本文コンポーネントRichTextEditorはsessionId、initialBody、onChange(body)を受け、文書ごとのProseMirror状態を持つ。forgetEditorSession(sessionId)で解放する。本文の見かけとCSSは閲覧と共用。CodeMirrorのコードブロックは単一のProseMirror履歴に参加し、language属性の初期値はmarkdown。Markの文字区間とキー付きSSDFの入れ子を往復させ、分割時は前半が元のキーを継承する。編集可能な一時状態も端末下書きに保持し、確定時に検証する。下書きはIndexedDBに利用者・セッション別に保存し、ログアウト時に消去する。
+
+## サーバー内の通知
+
+権威サーバーの文書処理にDocumentHooksを渡す。文書・版・索引・要求結果と同一のBatchに登録済み購読者向けの配信待ちイベントを追加する。フィールドはevent_id、request_id、owner、workshop、document、parent、kind、revision、event_type（PageCreatedまたはDocumentUpdated）。文書版順で配信し、最後の完了記録より前に停止した処理を再起動後に再配送する。購読者は安定したIDを使い、event_idで副作用を冪等にする。
+
+## 受入条件
+
+既存7本文のキーを含む無編集往復、タイトルと本文H1の独立、書式・リンク・Markdownコードの保存、日本語IME、1024×640と狭幅での操作を検証する。両DBで親・子Pageからの新規作成、4種の更新、別所有者・Global Tagへの書き込み拒否、再送・競合、検索・再索引、停止後の通知再配送、下書き復元・ログアウトを確認する。
+
+構想資料はSousARCの「開発言語・ライブラリ・FW」。UI配置は[モックの編集画面](../../src/static-doc/mock/sousarc-v3-mock/src/app/editor/DocumentEditor.tsx)、原本の扱いは[Pageの書き込み仕様](../frontend-implementation.md#page-write)、コード編集の連携は[ProseMirrorの公式例](https://prosemirror.net/examples/codemirror/)に基づく。

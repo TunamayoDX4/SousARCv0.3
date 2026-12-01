@@ -193,6 +193,11 @@ async fn document_header(
       .assigned_tags(&state.store, owner.key, key, &row.entry)
       .await?,
     summary: row.summary.clone(),
+    can_create_child_page: matches!(
+      row.entry.kind,
+      Kind::Book | Kind::Page
+    ),
+    can_update_document: row.entry.scope != Some(Scope::Global),
   })
 }
 

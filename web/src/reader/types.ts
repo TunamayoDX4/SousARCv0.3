@@ -18,6 +18,8 @@ export interface DocumentHeader {
   entry: Entry
   breadcrumbs: { segment: string; entry: Entry | null }[]
   tags: Entry[]
+  can_create_child_page: boolean
+  can_update_document: boolean
   summary: string | null
 }
 
@@ -33,30 +35,39 @@ export interface Hit {
   snippet: string
 }
 
-type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
+export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
+type Key<K extends boolean> = K extends true ? { key: string } : { key?: string }
 
-export type InlineNode =
+export type InlineNode<K extends boolean = false> = Key<K> & (
   | { type: 'text' | 'code'; text: string }
-  | { type: 'strong' | 'emphasis'; children: InlineNode[] }
+  | { type: 'strong' | 'emphasis'; children: InlineNode<K>[] }
+  | { type: 'link'; href: string; children: InlineNode<K>[] }
+)
 
-type SectionNode = {
+export type SectionNode<K extends boolean = false> = {
   type: 'section'
   anchor: string
   heading: { level: HeadingLevel; title: string }
-  children: BlockNode[]
+  children: BlockNode<K>[]
 }
 
-type TableCell = { type: 'table_cell'; header: boolean; children: InlineNode[] }
-export type TableRow = { type: 'table_row'; children: TableCell[] }
+export type TableCell<K extends boolean = false> = Key<K> & { type: 'table_cell'; header: boolean; children: InlineNode<K>[] }
+export type TableRow<K extends boolean = false> = Key<K> & { type: 'table_row'; children: TableCell<K>[] }
 
-export type BlockNode =
-  | SectionNode
-  | { type: 'paragraph'; children: InlineNode[] }
-  | { type: 'quote'; children: BlockNode[] }
-  | { type: 'list'; ordered: boolean; children: { type: 'list_item'; children: BlockNode[] }[] }
-  | { type: 'table'; anchor: string; caption?: string; children: TableRow[] }
+export type BlockNode<K extends boolean = false> =
+  | SectionNode<K>
+  | (Key<K> & { type: 'paragraph'; children: InlineNode<K>[] })
+  | (Key<K> & { type: 'quote'; children: BlockNode<K>[] })
+  | (Key<K> & { type: 'list'; ordered: boolean; children: (Key<K> & { type: 'list_item'; children: BlockNode<K>[] })[] })
+  | { type: 'table'; anchor: string; caption?: string; children: TableRow<K>[] }
+  | (Key<K> & { type: 'code_block'; language: string; text: string })
 
-export interface DocumentBody {
-  schema_version: 1
-  'doc-root': SectionNode
+export interface DocumentBody<K extends boolean = false> {
+  schema_version: 1 | 2
+  'doc-root': SectionNode<K>
 }
+
+export type EditableBody = DocumentBody<true>
+export interface EditSnapshot { entry: Entry; revision: string; body: EditableBody | null }
+export interface SaveReceipt { entry: Entry; revision: string }
+export type EditorTarget = { mode: 'create' | 'update'; sessionId: string; entry: Entry }
