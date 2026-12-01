@@ -1,4 +1,4 @@
-//! The two tag scopes absent from seed-sprites. Used only in the E2E harness's private store.
+//! E2E専用のストアにサンプルで不足するTagと並べ替え用の兄弟を追加する。
 use anyhow::{Result, anyhow, ensure};
 use serde_json::json;
 use sousarc_store::Batch;
@@ -7,8 +7,14 @@ use uuid::Uuid;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+  let mut args: Vec<_> = env::args().skip(1).collect();
+  let tree_order =
+    args.last().is_some_and(|arg| arg == "--tree-order");
+  if tree_order {
+    args.pop();
+  }
   let [backend, owner, workshop, book]: [String; 4] =
-    env::args().skip(1).collect::<Vec<_>>().try_into()
+    args.try_into()
       .map_err(|_| anyhow!("expected backend and seeded owner, workshop and book keys"))?;
   let (owner, workshop, book) = (
     Uuid::parse_str(&owner)?,
@@ -34,21 +40,31 @@ async fn main() -> Result<()> {
       .ok_or_else(|| anyhow!("missing seeded {kind}"))?;
     batch.checks.push((path, Some(bytes)));
   }
-  for (scope, title, id) in [
-    ("workshop", "共有タグ", "workshop-tag"),
-    ("global", "公開タグ", "shared"),
-  ] {
+  let mut entries = vec![
+    ("tag", Some("workshop"), "共有タグ", "workshop-tag"),
+    ("tag", Some("global"), "公開タグ", "shared"),
+  ];
+  if tree_order {
+    entries.extend([
+      ("book", None, "資料集", "reference"),
+      ("tag", Some("book"), "資料タグ", "reference-tag"),
+      ("tag", Some("workshop"), "索引タグ", "index-tag"),
+    ]);
+  }
+  for (index, (kind, scope, title, id)) in
+    entries.into_iter().enumerate()
+  {
     let key = Uuid::now_v7();
-    let local = scope == "workshop";
+    let local = scope != Some("global");
     let ns = if local {
       owner.to_string()
     } else {
       "global".into()
     };
     let row = json!({
-      "order": 10, "entry": {
-        "key": key.to_string(), "id": id, "title": title, "kind": "tag",
-        "scope": scope, "parent": null, "workshop": local.then(|| workshop.to_string()),
+      "order": 10 + index, "entry": {
+        "key": key.to_string(), "id": id, "title": title, "kind": kind,
+        "scope": scope, "parent": (scope == Some("book")).then_some(book), "workshop": local.then(|| workshop.to_string()),
       }
     });
     let entry = format!("documents/catalog/{ns}/entry/{key}");
@@ -67,14 +83,28 @@ async fn main() -> Result<()> {
         }),
       ),
       (
-        format!("documents/assignment/{owner}/{key}/{book}"),
-        Some(vec![]),
-      ),
-      (
         format!("documents/revision/{ns}"),
         Some(Uuid::now_v7().as_bytes().to_vec()),
       ),
     ]);
+    if kind == "tag" {
+      batch.writes.push((
+        format!("documents/assignment/{owner}/{key}/{book}"),
+        Some(vec![]),
+      ));
+    }
+    if tree_order && id == "workshop-tag" {
+      // seed-spritesの「生態」と「文化」を同じタグの付与先にする。
+      for page in [
+        "01a1cdde-1b0b-7b0c-a925-b85f03a58d77",
+        "01a1cdde-1b0b-7178-8bcc-2d8234bf97f2",
+      ] {
+        batch.writes.push((
+          format!("documents/assignment/{owner}/{key}/{page}"),
+          Some(vec![]),
+        ));
+      }
+    }
   }
   ensure!(
     store.commit(batch).await?,

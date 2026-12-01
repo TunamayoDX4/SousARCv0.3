@@ -202,6 +202,92 @@ test('Book と Page の子を発火元のペインに開き、親・階層・検
   await expect(article(right, parent.title)).toBeVisible()
 })
 
+test('六点ノブで枝・Book・Local Tagを並べ替え、開いた一覧と再起動後の順序に反映する', async ({ page, library }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const me = await page.request.get(library.url + '/api/v1/auth/me')
+  const { entry: root } = await read(page, '/api/v1/document-header?key=' + book.key, 'documentHeader')
+  await library.seedEditorTags((await me.json()).key, root.workshop!, root.key, 'tree-order')
+  await library.reindex(owner)
+  await page.reload()
+  const nav = tree(page)
+  const grip = (name: string) => nav.getByRole('button', { name: name + 'の並べ替え', exact: true })
+  const culture = 'スプライトの文化'
+  const bookTag = 'スプライトの設定'
+  const rootTitles = nav.locator(':scope > li > .reader-entry strong')
+  const bookTitles = entry(nav, book.title).locator('..').locator(':scope > ul > li > .reader-entry strong')
+  const move = async (action: () => Promise<void>) => {
+    const [response] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/tree/reorder')), action()])
+    expect(response.status()).toBe(204)
+  }
+  await expect(rootTitles).toHaveText([book.title, '資料集', '共有タグ', '索引タグ', '公開タグ'])
+  await expect(grip('公開タグ')).toHaveCount(0)
+  await expect(grip('スプライトの子育て')).toHaveCount(0)
+  await move(() => grip('資料集').press('Alt+ArrowUp'))
+  await expect(rootTitles.first()).toHaveText('資料集')
+  await move(() => grip('索引タグ').press('Alt+ArrowUp'))
+  await expect(rootTitles).toHaveText(['資料集', book.title, '索引タグ', '共有タグ', '公開タグ'])
+  await move(() => grip('資料タグ').press('Alt+ArrowUp'))
+  await expect(bookTitles).toHaveText([life.title, culture, '資料タグ', bookTag])
+
+  const hits = await search(page, 'sprites-')
+  const matches = hits.locator('.reader-link strong').filter({ hasText: /^(スプライトの生態|スプライトの文化)$/ })
+  await expect(matches).toHaveText([life.title, culture])
+  await button(nav, life.title + 'を折りたたむ').click()
+  const from = (await grip(culture).boundingBox())!
+  const to = (await entry(nav, life.title).boundingBox())!
+  await move(async () => {
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(to.x + to.width / 2, to.y + 2, { steps: 10 })
+    await page.mouse.up()
+  })
+  await expect(bookTitles).toHaveText([culture, life.title, '資料タグ', bookTag])
+  await expect(matches).toHaveText([culture, life.title])
+  await expect(button(nav, life.title + 'を展開する')).toBeVisible()
+
+  await entry(nav, '共有タグ').click()
+  const related = page.getByRole('region', { name: '関連文書' }).locator('.reader-link strong')
+  await expect(related).toHaveText([book.title, culture, life.title])
+  await move(() => grip(culture).press('Alt+ArrowDown'))
+  await expect(related).toHaveText([book.title, life.title, culture])
+  await button(page, 'Tags').click()
+  const tags = page.getByRole('list', { name: 'タグ一覧' })
+  await expect(tags.locator('.reader-entry strong')).toHaveText(['資料タグ', bookTag, '索引タグ', '共有タグ', '公開タグ'])
+  await expect(tags.getByRole('button', { name: /の並べ替え$/ })).toHaveCount(0)
+  await library.restart()
+  await page.reload()
+  await button(page, 'WorkShop').click()
+  await expect(rootTitles).toHaveText(['資料集', book.title, '索引タグ', '共有タグ', '公開タグ'])
+  await expect(bookTitles).toHaveText([life.title, culture, '資料タグ', bookTag])
+  await expect(related).toHaveText([book.title, life.title, culture])
+})
+
+test('別画面との並べ替え競合で最新順を読み直し、編集中の入力を保つ', async ({ page, library }) => {
+  const other = await page.context().newPage()
+  try {
+    await other.goto(library.url)
+    const culture = 'スプライトの文化'
+    const grip = (window: Page) => tree(window).getByRole('button', { name: culture + 'の並べ替え', exact: true })
+    await expect(grip(other)).toBeVisible()
+    await edit(page)
+    await titleField(page).fill('書きかけのタイトル')
+    for (const [window, status] of [[other, 204], [page, 409]] as const) {
+      const [response] = await Promise.all([
+        window.waitForResponse(r => r.url().endsWith('/tree/reorder')),
+        grip(window).press('Alt+ArrowUp'),
+      ])
+      expect(response.status()).toBe(status)
+      const children = entry(tree(window), book.title).locator('..').locator(':scope > ul > li > .reader-entry strong')
+      await expect(children.first()).toHaveText(culture)
+    }
+    await expect(page.getByRole('alert')).toBeVisible()
+    await expect(titleField(page)).toHaveValue('書きかけのタイトル')
+    expect((await snapshot(page, book.key)).revision).toBe('0')
+  } finally {
+    await other.close()
+  }
+})
+
 test('7件の原本文書を既存のタブで編集し、タイトルだけ変更しても全ノードのキーと本文を保持する', async ({ page, library }) => {
   const { entry: root } = await read(page, '/api/v1/document-header?key=' + book.key, 'documentHeader')
   const catalog = await read(page, '/api/v1/workshops/' + root.workshop + '/tree', 'tree')

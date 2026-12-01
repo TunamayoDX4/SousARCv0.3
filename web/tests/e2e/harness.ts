@@ -265,11 +265,13 @@ mail_from="sousarc@localhost.test"
         }
       }
     }
-    async function seedEditorTags(ownerKey: string, workshopKey: string, bookKey: string) {
+    async function seedEditorTags(ownerKey: string, workshopKey: string, bookKey: string, mode?: 'tree-order') {
       // 依存の中間生成物はワークスペースで共有し、実行するバイナリはこの試験だけが配置する。
       const fixture = editorTagBinary(join(dir, 'cargo'))
       await restart(async () => {
-        execFileSync(fixture, [backend, ownerKey, workshopKey, bookKey], {
+        const args = [backend, ownerKey, workshopKey, bookKey]
+        if (mode) args.push('--tree-order')
+        execFileSync(fixture, args, {
           cwd: dir, env, stdio: ['ignore', 'ignore', 'inherit'],
         })
       })
