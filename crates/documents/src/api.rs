@@ -14,8 +14,12 @@ use axum::{
   routing::get,
 };
 use serde::{Deserialize, Serialize};
-use sousarc_model::{DocumentHeader, Kind, Scope, Tree, User};
+use sousarc_model::{
+  DocumentHeader, Entry, GroupVersion, Kind, Scope, User,
+  Workshop,
+};
 use sousarc_store::SharedStore;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -112,30 +116,44 @@ async fn list_workshops(
   msgpack(&workshops)
 }
 
+#[derive(Deserialize)]
+struct TreeQuery {
+  #[serde(default)]
+  order_versions: bool,
+}
+
+// 旧WASMは未知の配列フィールドを拒むため、要求したクライアントだけに版を返す。
+#[derive(Serialize)]
+struct TreeResponse<'a> {
+  workshop: &'a Workshop,
+  entries: Vec<&'a Entry>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  order_versions: Option<Vec<GroupVersion>>,
+}
+
 async fn workshop_tree(
   Owner { key: owner, .. }: Owner,
   State(state): State<DocumentState>,
   Path(key): Path<String>,
+  Query(query): Query<TreeQuery>,
 ) -> ApiResult {
   let key = parse_key(&key).ok_or(ApiError::NOT_FOUND)?;
   let catalog = Catalog::load(&state.store, owner).await?;
   let workshop =
     catalog.workshops.get(&key).ok_or(ApiError::NOT_FOUND)?;
-  let mut rows: Vec<_> = catalog
-    .visible()
-    .map(|(_, row)| row)
-    .filter(|row| {
-      row.entry.workshop.as_ref() == Some(&workshop.key)
-        || row.entry.scope == Some(Scope::Global)
-    })
-    .collect();
-  rows.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
-  msgpack(&Tree {
-    workshop: workshop.clone(),
-    entries: rows
-      .into_iter()
-      .map(|row| row.entry.clone())
+  msgpack(&TreeResponse {
+    workshop,
+    entries: catalog
+      .visible()
+      .filter(|(_, row)| {
+        row.entry.workshop.as_ref() == Some(&workshop.key)
+          || row.entry.scope == Some(Scope::Global)
+      })
+      .map(|(_, row)| &row.entry)
       .collect(),
+    order_versions: query
+      .order_versions
+      .then(|| catalog.projection.versions(key)),
   })
 }
 
@@ -220,19 +238,23 @@ async fn tag_documents(
     .entry;
 
   let prefix = Namespace::Owner(owner).assignments(key);
-  let mut rows = Vec::new();
-  for (assignment, _) in state.store.scan(&prefix).await? {
-    let target =
-      assignment.strip_prefix(&prefix).and_then(parse_key);
-    if let Some(row) = target.and_then(|key| catalog.entry(key))
-      && catalog.can_assign(tag, &row.entry)
-    {
-      rows.push(row);
-    }
-  }
-  rows.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
-  let entries: Vec<_> =
-    rows.into_iter().map(|row| &row.entry).collect();
+  let targets: HashSet<_> = state
+    .store
+    .scan(&prefix)
+    .await?
+    .into_iter()
+    .filter_map(|(assignment, _)| {
+      assignment.strip_prefix(&prefix).and_then(parse_key)
+    })
+    .collect();
+  let entries: Vec<_> = catalog
+    .visible()
+    .filter(|(key, row)| {
+      targets.contains(key)
+        && catalog.can_assign(tag, &row.entry)
+    })
+    .map(|(_, row)| &row.entry)
+    .collect();
   msgpack(&entries)
 }
 

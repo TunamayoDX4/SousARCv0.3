@@ -175,7 +175,8 @@ pub(crate) async fn search(
     .map(|key| (Namespace::Owner(owner), Some(key)))
     .chain(std::iter::once((Namespace::Global, None)));
 
-  let mut matches = BTreeMap::<_, (&EntryRow, IndexRow)>::new();
+  let mut matches =
+    BTreeMap::<_, (usize, &EntryRow, IndexRow)>::new();
   for (namespace, scope) in scopes {
     let prefix = prefix(namespace, scope);
     for (_, bytes) in
@@ -185,7 +186,8 @@ pub(crate) async fn search(
       if !row.text.starts_with(&query) {
         continue;
       }
-      let Some(entry) = catalog.entry(row.entry) else {
+      let Some((rank, entry)) = catalog.ranked_entry(row.entry)
+      else {
         continue;
       };
       if entry.namespace(owner) != namespace
@@ -196,25 +198,22 @@ pub(crate) async fn search(
       }
       // 節内で最初に出現する一致を採用する。見出しは本文より先に現れる。
       let key = (row.entry, row.anchor.clone());
-      if matches.get(&key).is_none_or(|(_, current)| {
+      if matches.get(&key).is_none_or(|(_, _, current)| {
         row.ordinal < current.ordinal
       }) {
-        matches.insert(key, (entry, row));
+        matches.insert(key, (rank, entry, row));
       }
     }
   }
 
   let mut best: Vec<_> = matches.into_values().collect();
-  best.sort_by(|(left, a), (right, b)| {
-    left
-      .sort_key()
-      .cmp(&right.sort_key())
-      .then(a.ordinal.cmp(&b.ordinal))
+  best.sort_unstable_by_key(|(rank, _, row)| {
+    (*rank, row.ordinal)
   });
   Ok(
     best
       .into_iter()
-      .map(|(entry, row)| Hit {
+      .map(|(_, entry, row)| Hit {
         entry: entry.entry.clone(),
         field: row.field,
         anchor: row.anchor,

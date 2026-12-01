@@ -2,8 +2,9 @@
 use crate::{
   api::{ApiError, ApiResult, Owner, msgpack, no_store},
   catalog::{
-    Catalog, EntryRow, Namespace, WorkingEntry, WorkingVersion,
-    advance, claim, decode, encode, parse_key,
+    Catalog, EntryRow, Group, Namespace, OrderRecord,
+    WorkingEntry, WorkingVersion, advance, claim, decode,
+    encode, parse_key,
   },
   hooks::{DocumentEvent, DocumentHooks, EventType},
   index,
@@ -11,23 +12,24 @@ use crate::{
 use anyhow::{Context, Result};
 use axum::{
   Router,
-  body::to_bytes,
+  body::{Bytes, to_bytes},
   extract::{Path, Request, State},
   http::{StatusCode, header},
   middleware,
+  response::IntoResponse,
   routing::{get, post},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use sousarc_model::{
-  CreatePage, EditSnapshot, Entry, Kind, SaveReceipt, Scope,
-  UpdateDocument,
+  CreatePage, EditSnapshot, Entry, Kind, ReorderEntries,
+  SaveReceipt, Scope, UpdateDocument,
 };
 use sousarc_ssdf::{
   Document, decode_named, pack_with_limit, unpack,
 };
 use sousarc_store::{Batch, SharedStore};
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -47,6 +49,7 @@ pub fn editor_router(
 ) -> Router {
   Router::new()
     .route("/pages", post(create))
+    .route("/workshops/{key}/tree/reorder", post(reorder))
     .route("/documents/{key}/edit", get(snapshot).post(update))
     .layer(middleware::map_response(no_store))
     .with_state(Editor {
@@ -140,20 +143,8 @@ async fn prepare<T: DeserializeOwned + Send + 'static>(
   state: &Editor,
   operation: impl FnOnce(T) -> Operation + Send + 'static,
 ) -> Result<Change, ApiError> {
-  let mut media =
-    request.headers().get_all(header::CONTENT_TYPE).iter();
-  if !media.next().is_some_and(|value| {
-    value
-      .as_bytes()
-      .eq_ignore_ascii_case(b"application/msgpack")
-  }) || media.next().is_some()
-  {
-    return Err(ApiError(StatusCode::UNSUPPORTED_MEDIA_TYPE));
-  }
   let bytes =
-    to_bytes(request.into_body(), state.request_limit)
-      .await
-      .map_err(|_| ApiError(StatusCode::PAYLOAD_TOO_LARGE))?;
+    msgpack_body(request, state.request_limit).await?;
   let limit = state.max_bytes;
   tokio::task::spawn_blocking(move || {
     let value = decode_named::<T>(&bytes)
@@ -445,6 +436,94 @@ impl Editor {
       if self.store.commit(batch).await? {
         return Ok(completed.receipt);
       }
+    }
+  }
+}
+
+async fn msgpack_body(
+  request: Request,
+  limit: usize,
+) -> Result<Bytes, ApiError> {
+  let mut media =
+    request.headers().get_all(header::CONTENT_TYPE).iter();
+  if !media.next().is_some_and(|value| {
+    value
+      .as_bytes()
+      .eq_ignore_ascii_case(b"application/msgpack")
+  }) || media.next().is_some()
+  {
+    return Err(ApiError(StatusCode::UNSUPPORTED_MEDIA_TYPE));
+  }
+  to_bytes(request.into_body(), limit)
+    .await
+    .map_err(|_| ApiError(StatusCode::PAYLOAD_TOO_LARGE))
+}
+
+async fn reorder(
+  Owner { key: owner, .. }: Owner,
+  State(state): State<Editor>,
+  Path(key): Path<String>,
+  request: Request,
+) -> ApiResult {
+  let workshop = parse_key(&key).ok_or(ApiError::NOT_FOUND)?;
+  // 並べ替えの要求に本文は含まれない。
+  let bytes =
+    msgpack_body(request, state.request_limit.min(4096))
+      .await?;
+  let input: ReorderEntries = decode_named(&bytes)
+    .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
+  // MessagePackのenumは番号や単一要素のmapでも読める。公開DTOの値はすべて文字列に限定する。
+  rmp_serde::from_slice::<BTreeMap<&str, &str>>(&bytes)
+    .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
+  let source =
+    parse_key(&input.source_key).ok_or(ApiError::NOT_FOUND)?;
+  let anchor =
+    parse_key(&input.anchor_key).ok_or(ApiError::NOT_FOUND)?;
+  let namespace = Namespace::Owner(owner);
+  loop {
+    // 作成や別グループの並べ替えと競合したら、最新の兄弟を読み直して版を再確認する。
+    let before = state.store.get(&namespace.revision()).await?;
+    let catalog = Catalog::load(&state.store, owner).await?;
+    if !catalog.workshops.contains_key(&workshop) {
+      return Err(ApiError::NOT_FOUND);
+    }
+    let group_of = |key| -> Result<Group, ApiError> {
+      let row = editable(&catalog, key)?;
+      Group::of(&row.entry)
+        .filter(|group| group.workshop == workshop)
+        .ok_or(ApiError::NOT_FOUND)
+    };
+    let group = group_of(source)?;
+    if group != group_of(anchor)? {
+      return Err(ApiError(StatusCode::BAD_REQUEST));
+    }
+    let siblings = catalog
+      .projection
+      .siblings(group)
+      .context("visible group missing")?;
+    if input.base_revision != siblings.revision() {
+      return Err(ApiError(StatusCode::CONFLICT));
+    }
+    let Some(keys) =
+      siblings.moved(source, anchor, input.placement)?
+    else {
+      return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    let record = OrderRecord {
+      group,
+      keys,
+      revision: Uuid::now_v7().to_string(),
+    };
+    let mut batch = Batch {
+      checks: vec![(namespace.revision(), before)],
+      writes: vec![(
+        namespace.order(group),
+        Some(encode(&record)?),
+      )],
+    };
+    advance(&mut batch, namespace);
+    if state.store.commit(batch).await? {
+      return Ok(StatusCode::NO_CONTENT.into_response());
     }
   }
 }

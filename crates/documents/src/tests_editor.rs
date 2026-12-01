@@ -8,7 +8,10 @@ use sousarc_model::{
   CreatePage, EditSnapshot, SaveReceipt, UpdateDocument,
 };
 
-fn writer_app(store: &SharedStore, max_bytes: usize) -> Router {
+pub(super) fn writer_app(
+  store: &SharedStore,
+  max_bytes: usize,
+) -> Router {
   Router::new().nest(
     "/api/v1",
     router(store.clone(), max_bytes).merge(editor_router(
@@ -20,7 +23,7 @@ fn writer_app(store: &SharedStore, max_bytes: usize) -> Router {
   )
 }
 
-async fn post(
+pub(super) async fn post(
   app: &Router,
   path: &str,
   user: Option<&User>,
@@ -38,7 +41,7 @@ async fn post(
   res
 }
 
-fn sample_body(text: &str) -> Document {
+pub(super) fn sample_body(text: &str) -> Document {
   from_mock(MONEY, &serde_json::to_vec(&json!({
     "schema_version":1,"doc-root":{"type":"section","heading":{"level":1,"title":"文書内の題"},
       "children":[{"type":"paragraph","children":[{"type":"text","text":text}]}]}

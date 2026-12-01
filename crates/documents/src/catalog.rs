@@ -1,4 +1,7 @@
+mod order;
 use anyhow::{Context, Result, ensure};
+use order::Projection;
+pub(crate) use order::{Group, OrderRecord};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sousarc_model::{
   DocumentCrumb, Entry, Kind, Scope, User, Workshop,
@@ -44,6 +47,10 @@ impl Namespace {
 
   pub(crate) fn body(self, key: Uuid) -> String {
     format!("{}{key}", self.prefix("body"))
+  }
+
+  pub(crate) fn order(self, group: Group) -> String {
+    format!("{}order/{}", self.prefix("catalog"), group.path())
   }
 
   pub(crate) fn working_entry(self, key: Uuid) -> String {
@@ -199,6 +206,7 @@ pub(crate) struct Catalog {
   entries: BTreeMap<Uuid, EntryRow>,
   global: BTreeMap<Uuid, EntryRow>,
   working: BTreeMap<Uuid, WorkingVersion>,
+  pub(crate) projection: Projection,
 }
 
 impl Catalog {
@@ -218,6 +226,7 @@ impl Catalog {
     let mut workshops = BTreeMap::new();
     let mut entries = BTreeMap::new();
     let mut changes = BTreeMap::new();
+    let mut orders = BTreeMap::new();
     for (key, data) in &local_rows {
       let relative = &key[local.len()..];
       if let Some(key) = relative.strip_prefix("workshop/") {
@@ -237,6 +246,14 @@ impl Catalog {
             &working.row.entry.key
           })?;
         changes.insert(key, working);
+      } else if let Some(path) = relative.strip_prefix("order/")
+      {
+        let record: OrderRecord = decode(data)?;
+        ensure!(
+          path == record.group.path(),
+          "order group mismatch"
+        );
+        orders.insert(record.group, record);
       }
     }
     let mut working = BTreeMap::new();
@@ -244,7 +261,10 @@ impl Catalog {
       working.insert(key, change.version);
       entries.insert(key, change.row);
     }
+    let projection =
+      Projection::build(&workshops, &entries, &global, orders);
     Ok(Self {
+      projection,
       workshops,
       entries,
       global,
@@ -294,14 +314,14 @@ impl Catalog {
     workshop: &str,
     id: &str,
   ) -> bool {
-    let book = self.book_of(parent, workshop);
+    let book = self.projection.book(parent);
     self.entries.iter().any(|(&key, row)| {
       let entry = &row.entry;
       entry.id.as_deref() == Some(id)
         && entry.workshop.as_deref() == Some(workshop)
         && match (entry.kind, entry.scope) {
           (Kind::Book | Kind::Page, None) => {
-            self.book_of(key, workshop) == book
+            self.projection.book(key) == book
           }
           (Kind::Tag, Some(Scope::Book)) => {
             entry.parent.as_deref().and_then(parse_key) == book
@@ -312,39 +332,31 @@ impl Catalog {
   }
 
   pub(crate) fn entry(&self, key: Uuid) -> Option<&EntryRow> {
-    match self.entries.get(&key) {
-      Some(row) => {
-        self.visible_local(key, &row.entry).then_some(row)
-      }
-      None => self.global.get(&key).filter(|row| {
-        let entry = &row.entry;
-        entry.kind == Kind::Tag
-          && entry.scope == Some(Scope::Global)
-          && entry.workshop.is_none()
-          && entry.parent.is_none()
-      }),
-    }
+    self.ranked_entry(key).map(|(_, row)| row)
+  }
+
+  pub(crate) fn ranked_entry(
+    &self,
+    key: Uuid,
+  ) -> Option<(usize, &EntryRow)> {
+    Some((self.projection.rank(key)?, self.row(key)))
+  }
+
+  fn row(&self, key: Uuid) -> &EntryRow {
+    self
+      .entries
+      .get(&key)
+      .unwrap_or_else(|| &self.global[&key])
   }
 
   pub(crate) fn visible(
     &self,
   ) -> impl Iterator<Item = (Uuid, &EntryRow)> {
-    self.rows().filter_map(|(key, _)| {
-      self.entry(key).map(|row| (key, row))
-    })
-  }
-
-  fn rows(&self) -> impl Iterator<Item = (Uuid, &EntryRow)> {
     self
-      .entries
+      .projection
+      .ordered
       .iter()
-      .chain(
-        self
-          .global
-          .iter()
-          .filter(|(key, _)| !self.entries.contains_key(key)),
-      )
-      .map(|(&key, row)| (key, row))
+      .map(|&key| (key, self.row(key)))
   }
 
   // 呼び出し元で可視性を確認済みの文書から、同じ階層の親をたどる。
@@ -411,12 +423,11 @@ impl Catalog {
     if tail.is_empty() {
       return None;
     }
-    let mut matches = self.rows().filter(|(key, row)| {
+    let mut matches = self.visible().filter(|(_, row)| {
       let entry = &row.entry;
       (entry.scope == Some(Scope::Global))
         == (root == "@global")
         && entry_segment(entry) == tail
-        && self.entry(*key).is_some()
         && self
           .breadcrumbs(user_id, entry)
           .iter()
@@ -441,11 +452,8 @@ impl Catalog {
     let namespace = Namespace::Owner(owner);
     let mut tags = Vec::new();
     for (tag_key, row) in self
-      .rows()
+      .visible()
       .filter(|(_, row)| row.entry.kind == Kind::Tag)
-      .filter_map(|(key, _)| {
-        self.entry(key).map(|row| (key, row))
-      })
     {
       if self.can_assign(&row.entry, target)
         && store
@@ -458,55 +466,6 @@ impl Catalog {
     }
     tags.sort_by_key(|row| row.sort_key());
     Ok(tags.into_iter().map(|row| row.entry.clone()).collect())
-  }
-
-  fn visible_local(&self, key: Uuid, entry: &Entry) -> bool {
-    let Some(workshop) = entry.workshop.as_deref() else {
-      return false;
-    };
-    if !parse_key(workshop)
-      .is_some_and(|key| self.workshops.contains_key(&key))
-    {
-      return false;
-    }
-    match (entry.kind, entry.scope) {
-      (Kind::Book | Kind::Page, None) => {
-        self.book_of(key, workshop).is_some()
-      }
-      (Kind::Tag, Some(Scope::Workshop)) => {
-        entry.parent.is_none()
-      }
-      (Kind::Tag, Some(Scope::Book)) => {
-        entry.parent.as_deref().and_then(parse_key).is_some_and(
-          |parent| {
-            self.book_of(parent, workshop) == Some(parent)
-          },
-        )
-      }
-      _ => false,
-    }
-  }
-
-  fn book_of(
-    &self,
-    mut key: Uuid,
-    workshop: &str,
-  ) -> Option<Uuid> {
-    // 親をたどる範囲は同じ WorkShop 内とし、Book で終わることを確認する。
-    for _ in 0..self.entries.len() {
-      let entry = &self.entries.get(&key)?.entry;
-      if entry.workshop.as_deref() != Some(workshop)
-        || entry.scope.is_some()
-      {
-        return None;
-      }
-      match (entry.kind, entry.parent.as_deref()) {
-        (Kind::Book, None) => return Some(key),
-        (Kind::Page, Some(parent)) => key = parse_key(parent)?,
-        _ => return None,
-      }
-    }
-    None
   }
 
   pub(crate) fn can_assign(
@@ -528,7 +487,7 @@ impl Catalog {
       Some(Scope::Book) => {
         tag.workshop.as_deref() == Some(workshop)
           && parse_key(&target.key)
-            .and_then(|key| self.book_of(key, workshop))
+            .and_then(|key| self.projection.book(key))
             .is_some_and(|book| {
               tag.parent.as_deref().and_then(parse_key)
                 == Some(book)
