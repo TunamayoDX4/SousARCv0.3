@@ -47,3 +47,16 @@ Run ID `run_5df772feee60`
 | deadline-store | 9b6cb54 | d934c26 |
 | key-confirmation | 8dd6ae9 | 9e614a5 |
 | recovery-resume | 66c0926 | fa019e4 |
+
+## メール配送の既定値と復旧条件
+
+Run ID `run_934e39811d37`。登録時のメール確認要否を復旧時にも適用する[認証契約](auth.md)を確定し、`bba61676006a87f5247aa4f6a78e3b192614ae6e` を基点に3つの子Worktreeへ分担した。
+
+| 担当 | Task ID | Dispatch ID | 子Worktree | 指定・実効モデル | 成果 → 統合コミット |
+| --- | --- | --- | --- | --- | --- |
+| 認証・永続化互換 | task_7276043ed622 | ctx_af470b5112ea | v3-mail-auth | gpt-6.2-sol xhigh | ad2eadd → 519e568 |
+| 登録・復旧画面 | task_b8ff2f5c677e | ctx_237a9cbd03d4 | v3-mail-ui | gpt-6.2-sol high | 5e2b5d8 → 73dfbe2 |
+| 両DBのブラウザ結合試験 | task_b855ca792931 | ctx_fb0329918a85 | v3-mail-e2e | gpt-6.2-sol high | 0e62dd0 → 255bba1 |
+| 無効時のSMTP設定読み飛ばし | task_819e76086364 | ctx_484c794f5593 | v3-mail-auth（ad2eaddから継続） | 同じ認証Workerを継続 | 4cd6c84 → 6d7eef5 |
+
+親はサンプルTOMLと起動手順を更新し、統合版でSMTPなしの登録・復旧、両DBでの設定切替、旧版の保存データからの更新を検証した。[検証結果](verification.md)

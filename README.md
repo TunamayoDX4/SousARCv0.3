@@ -1,6 +1,6 @@
 # SousARC v0.3
 
-SousARC v0.3 は非公開の創作資料をWorkShop・Book・Page・Tagで管理するWebアプリです。Axumの権威サーバーとコンテンツ提供サーバーを起動し、React/WASMの画面から利用します。
+SousARC v0.3 は非公開の創作資料をWorkShop・Book・Page・Tagで管理するWebアプリです。Axumの権威サーバーとコンテンツ提供サーバーを起動し、React/WASMの画面から利用します。既定の設定ではSMTPサービスを用意せずに登録・ログイン・復旧を試せます。
 
 [ビルド・起動・登録・サンプル投入](doc/implement/run.md)には、「スプライト設定」をブラウザで読むまでの手順があります。[実装方針](doc/implement/README.md)と[認証API](doc/implement/auth.md)にデータ形式・DB切替・認証の契約をまとめています。
 

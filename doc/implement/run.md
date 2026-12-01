@@ -70,6 +70,6 @@ npm --prefix web test
 npm --prefix web run test:e2e
 ```
 
-ブラウザ試験の前に上記のRustバイナリとWebアセットをビルドし、`SOUSARC_TEST_DATABASE_URL` にスキーマ作成権限のある試験用PostgreSQLデータベースを指定する。試験は独立した一時ディレクトリとポートを確保し、配送を試すケースでSMTP受信箱を使う。保存先には、PostgreSQLでは試験専用スキーマ、fjallでは一時DBを使う。片方だけの実行は `npm --prefix web run test:e2e -- --project=fjall` または `--project=postgresql`。
+ブラウザ試験の前に上記のRustバイナリとWebアセットをビルドし、`SOUSARC_TEST_DATABASE_URL` にスキーマ作成権限のある試験用PostgreSQLデータベースを指定する。試験は独立した一時ディレクトリとポートを確保し、配送を試すケースでSMTP受信箱を使う。PostgreSQLでは試験専用スキーマに、fjallでは一時DBに保存する。片方だけの実行は `npm --prefix web run test:e2e -- --project=fjall` または `--project=postgresql`。
 
 Rust の PostgreSQL 保存契約試験は新規の空スキーマまたは空の試験DBの URL を `SOUSARC_TEST_POSTGRES_URL` に設定し、`cargo test --locked -p sousarc-postgres -- --ignored` で実行する。この試験は格納形式の版や制約を変更する。共通SSDFのWASM往復は `crates/ssdf/tests/wasm.sh` で検証できる。
