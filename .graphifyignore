@@ -2,6 +2,8 @@
 graphify-out/
 
 # Dependencies, caches, and build products at any depth.
+web/src/generated/
+examples/certs/
 node_modules/
 dist/
 dist-ssr/

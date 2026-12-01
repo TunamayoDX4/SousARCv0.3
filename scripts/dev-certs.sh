@@ -7,8 +7,13 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 dir=$1
-mkdir -p -- "$dir"
-chmod 700 -- "$dir"
+# 既存ディレクトリの権限を変えず、利用者専用の場所に鍵を作る。
+if [ ! -e "$dir" ]; then
+    mkdir -p -- "$dir"
+elif [ ! -d "$dir" ] || [ -L "$dir" ] || [ ! -O "$dir" ] || [ -n "$(find "$dir" -maxdepth 0 -perm /077 -print)" ]; then
+    echo "Choose a new directory or an owner-only directory for the certificate files." >&2
+    exit 1
+fi
 for name in public-ca.pem web.pem web.key authority-ca.pem authority.pem authority.key client-ca.pem client.pem client.key; do
     if [ -e "$dir/$name" ] || [ -L "$dir/$name" ]; then
         echo "Refusing to overwrite $dir/$name" >&2
