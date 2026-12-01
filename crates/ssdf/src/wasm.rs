@@ -1,6 +1,9 @@
 use crate::{Document, document::deserialize_object, msgpack};
 use anyhow::{Context, Result, bail};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{
+  Deserialize, Deserializer, Serialize, de::DeserializeOwned,
+};
+use serde_json::value::RawValue;
 use sousarc_model::{
   CreatePage, DocumentHeader, EditSnapshot, Entry, Hit,
   SaveReceipt, Tree, UpdateDocument, Workshop,
@@ -47,14 +50,30 @@ pub fn encode_write(
   value: JsValue,
 ) -> Result<Vec<u8>, JsValue> {
   let result = match kind {
-    "create" => encode_request::<CreatePage<Document>>(value),
+    "create" => encode_request::<CreatePage<WriteBody>>(value),
     "update" => {
-      encode_request::<UpdateDocument<Document>>(value)
+      encode_request::<UpdateDocument<WriteBody>>(value)
     }
     _ => Err(anyhow::anyhow!("unknown SSDF write kind")),
   };
   result
     .map_err(|error| JsValue::from_str(&format!("{error:#}")))
+}
+
+// 入力の本文を独立した JSON 文書として読み、外側の DTO で SSDF の深さを1段消費しない。
+#[derive(Serialize)]
+#[serde(transparent)]
+struct WriteBody(Document);
+
+impl<'de> Deserialize<'de> for WriteBody {
+  fn deserialize<D: Deserializer<'de>>(
+    input: D,
+  ) -> Result<Self, D::Error> {
+    let body = <&RawValue>::deserialize(input)?;
+    serde_json::from_str(body.get())
+      .map(Self)
+      .map_err(serde::de::Error::custom)
+  }
 }
 
 fn encode_request<T: DeserializeOwned + Serialize>(

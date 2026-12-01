@@ -526,6 +526,96 @@ fn write_requests_require_named_maps_and_exactly_one_value() {
   );
 }
 
+fn depth_body(quotes: u64, section: bool) -> Value {
+  let key =
+    |number: u64| URL_SAFE_NO_PAD.encode(number.to_be_bytes());
+  let mut leaf = if section {
+    json!({"type":"section","anchor":key(0),"heading":{"level":2,"title":"末端"},"children":[]})
+  } else {
+    json!({"type":"paragraph","key":key(0),"children":[]})
+  };
+  for id in 1..=quotes {
+    leaf =
+      json!({"type":"quote","key":key(id),"children":[leaf]});
+  }
+  let mut body = mock_body(vec![leaf]);
+  body["doc-root"]["anchor"] = json!(key(quotes + 1));
+  body
+}
+
+fn write_envelopes<D: Clone>(
+  body: D,
+) -> (EditSnapshot<D>, CreatePage<D>, UpdateDocument<D>) {
+  let (entry, _) = mock_documents().remove(1);
+  (
+    EditSnapshot {
+      entry: entry.clone(),
+      body: Some(body.clone()),
+      revision: "0".into(),
+    },
+    CreatePage {
+      parent_key: entry.key,
+      request_id: MONEY.into(),
+      id: None,
+      title: "深い本文".into(),
+      body: body.clone(),
+    },
+    UpdateDocument {
+      request_id: MONEY.into(),
+      base_revision: "0".into(),
+      title: None,
+      body: Some(body),
+    },
+  )
+}
+
+#[test]
+fn maximum_v1_depth_can_be_wrapped_without_extending_the_document_limit()
+ {
+  // 最深値までの段数は外側のマップを含めてそれぞれ128・129。
+  for (valid, source) in [
+    (true, depth_body(61, true)),
+    (false, depth_body(62, false)),
+  ] {
+    let raw = rmp_serde::to_vec_named(&source).unwrap();
+    assert_eq!(decode_named::<Document>(&raw).is_ok(), valid);
+    let (snapshot, create, update) = write_envelopes(source);
+    assert_eq!(
+      decode_named::<EditSnapshot<Document>>(
+        &rmp_serde::to_vec_named(&snapshot).unwrap()
+      )
+      .is_ok(),
+      valid
+    );
+    assert_eq!(
+      decode_named::<CreatePage<Document>>(
+        &rmp_serde::to_vec_named(&create).unwrap()
+      )
+      .is_ok(),
+      valid
+    );
+    assert_eq!(
+      decode_named::<UpdateDocument<Document>>(
+        &rmp_serde::to_vec_named(&update).unwrap()
+      )
+      .is_ok(),
+      valid
+    );
+  }
+  let source = depth_body(61, true);
+  for other in [
+    json!({"body": {}, "metadata": source}),
+    json!({"other": {"body": source}}),
+  ] {
+    assert!(
+      decode_named::<Value>(
+        &rmp_serde::to_vec_named(&other).unwrap()
+      )
+      .is_err()
+    );
+  }
+}
+
 #[test]
 fn write_wasm_fixtures() {
   let Some(dir) = std::env::var_os("SSDF_WASM_FIXTURES") else {
@@ -536,6 +626,16 @@ fn write_wasm_fixtures() {
   let writes = dir.join("writes");
   fs::create_dir_all(&edit).unwrap();
   fs::create_dir_all(&writes).unwrap();
+  let boundary: Document = decode_named(
+    &rmp_serde::to_vec_named(&depth_body(61, true)).unwrap(),
+  )
+  .unwrap();
+  let (snapshot, create, update) = write_envelopes(boundary);
+  write_fixture(&writes, "boundary-snapshot", &snapshot);
+  write_fixture(&writes, "boundary-create", &create);
+  write_fixture(&writes, "boundary-update", &update);
+  let (too_deep, _, _) = write_envelopes(depth_body(62, false));
+  write_fixture(&writes, "too-deep", &too_deep);
   for (entry, path) in mock_documents() {
     let source = mock(&path);
     let document = from_mock(&entry.key, &source).unwrap();

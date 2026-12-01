@@ -36,12 +36,14 @@ fn read_named<T: DeserializeOwned>(
 ) -> Result<T> {
   // Serde がタグ付きノードをバッファに積む前に受信データを検査し、型への変換でフィールド名と値の型を確認する。
   let mut tail = bytes;
-  check_value(&mut tail, 0, array_fields)?;
+  let wrapped_body =
+    check_value(&mut tail, 0, array_fields, MAX_DEPTH)?;
   ensure!(tail.is_empty(), "trailing MessagePack data");
 
   let mut deserializer =
     rmp_serde::Deserializer::from_read_ref(bytes);
-  deserializer.set_max_depth(MAX_DEPTH);
+  deserializer
+    .set_max_depth(MAX_DEPTH + usize::from(wrapped_body));
   T::deserialize(&mut deserializer)
     .context("decode named MessagePack")
 }
@@ -72,13 +74,12 @@ fn check_value(
   bytes: &mut &[u8],
   depth: usize,
   array_fields: &[&str],
-) -> Result<()> {
+  limit: usize,
+) -> Result<bool> {
   use Marker::*;
 
-  ensure!(
-    depth < MAX_DEPTH,
-    "MessagePack nesting limit exceeded"
-  );
+  ensure!(depth < limit, "MessagePack nesting limit exceeded");
+  let mut wrapped_body = false;
   match marker(bytes)? {
     FixMap(_) | Map16 | Map32 => {
       let len = decode::read_map_len(bytes)?;
@@ -96,7 +97,17 @@ fn check_value(
             "unexpected array in {field}"
           );
         }
-        check_value(bytes, depth + 1, array_fields)?;
+        // 編集要求・スナップショットは既存の SSDF を body に1段包む。
+        // 本文以外のフィールドや本文内の同名キーには余裕を与えない。
+        let body =
+          depth == 0 && field == "body" && is_map(value);
+        wrapped_body |= body;
+        check_value(
+          bytes,
+          depth + 1,
+          array_fields,
+          limit + usize::from(body),
+        )?;
       }
     }
     FixArray(_) | Array16 | Array32 => {
@@ -106,7 +117,7 @@ fn check_value(
           is_map(marker(bytes)?),
           "expected a MessagePack map in array"
         );
-        check_value(bytes, depth + 1, array_fields)?;
+        check_value(bytes, depth + 1, array_fields, limit)?;
       }
     }
     FixStr(_) | Str8 | Str16 | Str32 => {
@@ -121,7 +132,7 @@ fn check_value(
     U64 | I64 => skip(bytes, 9)?,
     _ => bail!("unsupported MessagePack value"),
   }
-  Ok(())
+  Ok(wrapped_body)
 }
 
 fn read_string<'a>(bytes: &mut &'a [u8]) -> Result<&'a str> {

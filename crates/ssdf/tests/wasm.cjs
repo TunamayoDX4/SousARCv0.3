@@ -55,7 +55,7 @@ const section = money['doc-root'].children[1]
 assert.equal(section.anchor, decode('hits', wire('hits'))[0].anchor)
 assert.equal(section.children[1].anchor, '7v3sb6c6rds')
 
-for (const name of ['snapshot', 'empty-snapshot']) {
+for (const name of ['snapshot', 'empty-snapshot', 'boundary-snapshot']) {
   assert.deepStrictEqual(decode('editSnapshot', wire('writes/' + name)), expected('writes/' + name))
 }
 const rendered = decode('document', wire('writes/body'))
@@ -66,10 +66,17 @@ assert.equal(block.language, 'markdown')
 assert.equal(block.key, undefined)
 assert.equal(paragraph.children[0].key, undefined)
 assert.match(paragraph.children[0].href, /^sarcdoc:/)
-for (const [kind, fixture] of [['create','create'], ['update','update'], ['update','title']]) {
+for (const [kind, fixture] of [['create','create'], ['update','update'], ['update','title'],
+  ['create','boundary-create'], ['update','boundary-update']]) {
   assert.deepStrictEqual(Buffer.from(encode_write(kind, expected('writes/' + fixture))), wire('writes/' + fixture))
 }
 const update = expected('writes/update')
+assert.throws(() => decode('editSnapshot', wire('writes/too-deep')), /nesting limit/)
+for (const kind of ['create', 'update']) {
+  const source = expected('writes/boundary-' + kind)
+  source.body = expected('writes/too-deep').body
+  assert.throws(() => encode_write(kind, source))
+}
 assert.throws(() => encode_write('bad', update), /unknown SSDF write kind/)
 assert.throws(() => encode_write('update', { ...update, unexpected: true }), /unknown field/)
 assert.throws(() => encode_write('update', [update.request_id, '1', null, update.body]))
