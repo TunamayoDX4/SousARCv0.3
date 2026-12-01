@@ -3,6 +3,7 @@ import { ReaderHttpError } from '../reader/api.ts'
 import type { EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
 import { openDraftStore, type DraftStore } from './draftStore.ts'
 import { createEditorApi, EditorInputError, type EditorApi, type EditorWrite } from './editorApi.ts'
+import { onEditorTabClosed } from './tabLifetime.ts'
 
 export interface EditorDraft {
   mode: EditorTarget['mode']
@@ -129,6 +130,7 @@ export class EditorSession {
   private pendingSave: PendingSave | null = null
   private latest: EditSnapshot | null = null
   private disk: Promise<void> = Promise.resolve()
+  private readonly operations = new Set<Promise<unknown>>()
   private sequence = 0
 
   constructor(owner: string, target: EditorTarget, services: Dependencies) {
@@ -143,6 +145,22 @@ export class EditorSession {
     return () => { this.listeners.delete(listener) }
   }
   getSnapshot = () => this.state
+
+  private track<T>(work: Promise<T>): Promise<T> {
+    this.operations.add(work)
+    const finished = () => { this.operations.delete(work) }
+    void work.then(finished, finished)
+    return work
+  }
+
+  /** 読み込みや POST の応答から追加された端末への書き込みも待つ。 */
+  async whenQuiet() {
+    for (;;) {
+      const disk = this.disk
+      await Promise.allSettled([disk, ...this.operations])
+      if (disk === this.disk && !this.operations.size) return
+    }
+  }
 
   private publish(fields: Partial<EditorState>) {
     if (this.abort.signal.aborted) return
@@ -166,9 +184,9 @@ export class EditorSession {
     if (!this.opening) {
       const draft = this.state.draft
       const load = draft ? this.refreshConflict(draft.entry.key) : this.initialize()
-      this.opening = load.catch(error => {
+      this.opening = this.track(load.catch(error => {
         this.publish({ phase: 'error', problem: loadError(error) })
-      }).finally(() => { this.opening = null })
+      }).finally(() => { this.opening = null }))
     }
     return this.opening
   }
@@ -251,7 +269,9 @@ export class EditorSession {
     }
   }
 
-  restoreCandidate = async (id: string) => {
+  restoreCandidate = (id: string) => this.track(this.restore(id))
+
+  private async restore(id: string) {
     const draft = this.state.draft
     if (!draft || this.state.saving || this.pendingSave) return
     try {
@@ -331,7 +351,9 @@ export class EditorSession {
     return { submitted: draft, command: { mode: 'update', key: draft.entry.key, payload } }
   }
 
-  save = async (): Promise<SaveReceipt | null> => {
+  save = () => this.track(this.submit())
+
+  private async submit(): Promise<SaveReceipt | null> {
     const { draft, dirty, saving, conflict } = this.state
     if (!draft || saving || conflict || (!dirty && !this.pendingSave) || this.abort.signal.aborted) return null
     if (this.state.phase !== 'ready') {
@@ -472,7 +494,11 @@ const api = createEditorApi(
   async (kind, bytes) => (await import('../wasm.ts')).decode(kind, bytes),
   async (kind, value) => (await import('../wasm.ts')).encodeWrite(kind, value),
 )
-const sessions = new Map<string, Map<string, EditorSession>>()
+interface CachedSession {
+  editor: EditorSession
+  closing?: symbol
+}
+const sessions = new Map<string, Map<string, CachedSession>>()
 
 export function getEditorSession(owner: string, target: EditorTarget): EditorSession {
   let owned = sessions.get(owner)
@@ -480,19 +506,34 @@ export function getEditorSession(owner: string, target: EditorTarget): EditorSes
     owned = new Map()
     sessions.set(owner, owned)
   }
-  let session = owned.get(target.sessionId)
-  if (!session) {
-    session = new EditorSession(owner, target, { api, openStore: openDraftStore })
-    owned.set(target.sessionId, session)
+  let cached = owned.get(target.sessionId)
+  if (!cached) {
+    cached = { editor: new EditorSession(owner, target, { api, openStore: openDraftStore }) }
+    owned.set(target.sessionId, cached)
   }
-  return session
+  cached.closing = undefined
+  return cached.editor
 }
+
+export async function releaseEditorSession(owner: string, sessionId: string) {
+  const owned = sessions.get(owner)
+  const cached = owned?.get(sessionId)
+  if (!owned || !cached) return
+  const closing = cached.closing = Symbol()
+  await cached.editor.whenQuiet()
+  if (cached.closing !== closing || sessions.get(owner) !== owned || owned.get(sessionId) !== cached) return
+  owned.delete(sessionId)
+  if (!owned.size) sessions.delete(owner)
+  cached.editor.dispose()
+}
+
+onEditorTabClosed((owner, sessionId) => { void releaseEditorSession(owner, sessionId) })
 
 if (typeof window !== 'undefined') {
   window.addEventListener('sousarc-drafts-cleared', event => {
     const owner = (event as CustomEvent<string>).detail
     const owned = sessions.get(owner)
     sessions.delete(owner)
-    for (const session of owned?.values() ?? []) session.dispose()
+    for (const cached of owned?.values() ?? []) cached.editor.dispose()
   })
 }

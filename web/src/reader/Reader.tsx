@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { EditorTab } from '../editor/EditorTab'
+import { releaseClosedEditorTabs } from '../editor/tabLifetime.ts'
 import { readerRoutes } from './api.ts'
 import { clearReadAddress, readAddress } from './documentAddress.ts'
 import { Navigation } from './Navigation'
@@ -63,6 +64,7 @@ export default function Reader({ owner, displayName, accountControls }: {
   const narrow = useNarrowScreen()
   const navOpen = narrow ? mobileNav : desktopNav
   const reader = useRef<HTMLDivElement>(null)
+  const editorSessions = useRef(new Set<string>())
   const focusAfterClose = useRef(false)
   const list = useResource('workshops', readerRoutes.workshops)
   const address = useResource('documentHeader', incomingAddress ? readerRoutes.resolveAddress(incomingAddress) : null)
@@ -134,6 +136,9 @@ export default function Reader({ owner, displayName, accountControls }: {
       document.getElementById(`reader-tab-${state.active}`)?.focus({ preventScroll: true })
     }
   }, [state.active, state.layout])
+  useEffect(() => {
+    editorSessions.current = releaseClosedEditorTabs(owner, editorSessions.current, state.tabs)
+  }, [owner, state.tabs])
   useLayoutEffect(() => {
     saveTabs(owner, state)
     const savePosition = () => saveTabs(owner, withPositions(state, readPositions(reader.current)))

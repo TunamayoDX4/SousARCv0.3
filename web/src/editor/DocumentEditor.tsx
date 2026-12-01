@@ -1,13 +1,23 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { readerRoutes } from '../reader/api'
 import { DocumentContent } from '../reader/DocumentContent'
 import type { EditorTarget, Entry, SaveReceipt } from '../reader/types'
 import { useResource } from '../reader/useResource'
 import { forgetEditorSession, RichTextEditor } from './RichTextEditor'
 import { getEditorSession } from './session'
+import { onEditorTabClosed } from './tabLifetime.ts'
 import './editor.css'
 
 const histories = new Map<string, Map<string, string>>()
+
+onEditorTabClosed((owner, sessionId) => {
+  const owned = histories.get(owner)
+  const historyId = owned?.get(sessionId)
+  if (!owned || !historyId) return
+  forgetEditorSession(historyId)
+  owned.delete(sessionId)
+  if (!owned.size) histories.delete(owner)
+})
 
 if (typeof window !== 'undefined') {
   window.addEventListener('sousarc-drafts-cleared', event => {
@@ -62,13 +72,14 @@ export function DocumentEditor({ owner, target, onSaved, onExit }: EditorProps) 
   useEffect(() => { saveCallback.current = onSaved }, [onSaved])
 
   useEffect(() => { void session.open() }, [session])
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!session.getSnapshot().draft) return
     const sessions = histories.get(owner) ?? new Map<string, string>()
     const old = sessions.get(target.sessionId)
     if (old && old !== historyId) forgetEditorSession(old)
     sessions.set(target.sessionId, historyId)
     histories.set(owner, sessions)
-  }, [historyId, owner, target.sessionId])
+  }, [historyId, owner, session, state.phase, target.sessionId])
 
   function notify(receipt: SaveReceipt) {
     const identity = receipt.entry.key + '/' + receipt.revision

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { EditorSession } from '../src/editor/session.ts'
+import { EditorSession, getEditorSession, releaseEditorSession } from '../src/editor/session.ts'
+import { onEditorTabClosed, releaseClosedEditorTabs } from '../src/editor/tabLifetime.ts'
 import { EditorInputError, type EditorApi, type EditorWrite } from '../src/editor/editorApi.ts'
 import type { DraftCandidate, DraftStore } from '../src/editor/draftStore.ts'
 import type { EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../src/reader/types.ts'
 import { ReaderHttpError } from '../src/reader/api.ts'
+import { beginEditing, closeTab, exitEditor, initialTabs, savedEditor, selectTab } from '../src/reader/tabs.ts'
 
 const parent: Entry = { key: 'book', id: 'books', title: '親', kind: 'book', parent: null, workshop: 'ws', scope: null }
 const page: Entry = { ...parent, key: 'page', id: null, parent: parent.key, kind: 'page', title: '原稿' }
@@ -328,6 +330,141 @@ test('discarding the owner cancels stale in-flight requests and releases private
   assert.equal(await saving, null)
   assert.equal(editor.getSnapshot().draft, null)
   assert.equal(editor.getSnapshot().phase, 'error')
+})
+
+test('releases only editors removed from the tab list, including returning to the reader', () => {
+  const closed: string[][] = []
+  const stop = onEditorTabClosed((owner, id) => { closed.push([owner, id]) })
+  try {
+    const created = beginEditing(initialTabs(), 1, create)
+    const child = created.active
+    let before = releaseClosedEditorTabs('owner', new Set(), created.tabs)
+    before = releaseClosedEditorTabs('owner', before, selectTab(created, 1).tabs)
+    before = releaseClosedEditorTabs('owner', before, [...created.tabs].reverse())
+    const promoted = savedEditor(created, child, create.sessionId, page)
+    before = releaseClosedEditorTabs('owner', before, promoted.tabs)
+    assert.deepEqual(closed, [])
+    before = releaseClosedEditorTabs('owner', before, exitEditor(promoted, child, create.sessionId).tabs)
+    assert.deepEqual(closed, [['owner', create.sessionId]])
+    const editing = beginEditing(initialTabs(), 1, update)
+    before = releaseClosedEditorTabs('owner', before, editing.tabs)
+    releaseClosedEditorTabs('owner', before, closeTab(editing, 1).tabs)
+    assert.deepEqual(closed, [['owner', create.sessionId], ['owner', update.sessionId]])
+  } finally {
+    stop()
+  }
+})
+
+test('a release cannot dispose a reattached session or another owner with the same tab ID', async () => {
+  const first = getEditorSession('one', update)
+  const other = getEditorSession('two', update)
+  const releasing = releaseEditorSession('one', update.sessionId)
+  assert.equal(getEditorSession('one', update), first)
+  await releasing
+  assert.equal(first.getSnapshot().phase, 'loading')
+  await releaseEditorSession('one', update.sessionId)
+  assert.equal(first.getSnapshot().phase, 'error')
+  assert.notEqual(getEditorSession('one', update), first)
+  assert.equal(getEditorSession('two', update), other)
+  await Promise.all(['one', 'two'].map(owner => releaseEditorSession(owner, update.sessionId)))
+})
+
+test('closing during a save waits for its receipt and the later local draft to reach storage', async () => {
+  const { api, storage } = fixture()
+  const submit = api.write
+  const posted = Promise.withResolvers<void>()
+  const reply = Promise.withResolvers<void>()
+  const writing = Promise.withResolvers<void>()
+  const commit = Promise.withResolvers<void>()
+  let responded = false
+  api.write = async (command, signal) => {
+    posted.resolve()
+    await reply.promise
+    responded = true
+    return submit(command, signal)
+  }
+  const store = storage.handle('tab')
+  const write = store.write
+  store.write = async (sessionId, targetKey, value) => {
+    if (responded) {
+      writing.resolve()
+      await commit.promise
+    }
+    await write(sessionId, targetKey, value)
+  }
+  const editor = new EditorSession('owner', create, { api, openStore: async () => store })
+  await editor.open()
+  editor.changeTitle('送信分')
+  const saving = editor.save()
+  await posted.promise
+  editor.changeTitle('次の下書き')
+  const closing = editor.whenQuiet().then(() => editor.dispose())
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(editor.getSnapshot().saving, true)
+  const pending = await store.read<{ pending: { command: EditorWrite } }>(create.sessionId)
+  assert.equal(pending?.pending.command.payload.title, '送信分')
+  reply.resolve()
+  await writing.promise
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(editor.getSnapshot().saving, true)
+  commit.resolve()
+  assert.equal((await saving)?.entry.title, '送信分')
+  await closing
+  assert.equal(editor.getSnapshot().draft, null)
+  const stored = await store.read<{ draft: { title: string; mode: string }; revision: string; pending: unknown }>(create.sessionId)
+  assert.equal(stored?.draft.mode, 'update')
+  assert.equal(stored?.draft.title, '次の下書き')
+  assert.equal(stored?.revision, '1')
+  assert.equal(stored?.pending, null)
+})
+
+test('closing during draft recovery waits for its permission check and keeps the recovered draft', async () => {
+  const { api, session, storage } = fixture()
+  const source = session(update, 'source')
+  await source.open()
+  source.changeTitle('別のタブの下書き')
+  await source.whenQuiet()
+  const current = session()
+  await current.open()
+  const started = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const load = api.load
+  api.load = async (key, signal) => {
+    started.resolve()
+    await resume.promise
+    return load(key, signal)
+  }
+  const recovery = current.restoreCandidate(current.getSnapshot().candidates[0].candidateId)
+  await started.promise
+  const closing = current.whenQuiet().then(() => current.dispose())
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(current.getSnapshot().phase, 'ready')
+  resume.resolve()
+  await Promise.all([closing, recovery])
+  assert.equal(current.getSnapshot().draft, null)
+  const stored = await storage.handle('tab').read<{ draft: { title: string } }>(update.sessionId)
+  assert.equal(stored?.draft.title, '別のタブの下書き')
+})
+
+test('closing waits for the initial read while logout aborts it without restoring private contents', async () => {
+  const { api, session } = fixture()
+  const started = Promise.withResolvers<AbortSignal>()
+  const reply = Promise.withResolvers<EditSnapshot>()
+  api.load = (_key, signal) => { started.resolve(signal); return reply.promise }
+  const editor = session()
+  const states: string[] = []
+  editor.subscribe(() => states.push(editor.getSnapshot().phase))
+  const opening = editor.open()
+  const signal = await started.promise
+  const closing = editor.whenQuiet().then(() => editor.dispose())
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(signal.aborted, false)
+  editor.dispose()
+  assert.equal(signal.aborted, true)
+  reply.resolve({ entry: page, revision: '1', body: body('保護された本文') })
+  await Promise.all([closing, opening])
+  assert.equal(states.includes('ready'), false)
+  assert.equal(editor.getSnapshot().draft, null)
 })
 
 async function waitFor(check: () => boolean) {
