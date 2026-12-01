@@ -196,6 +196,7 @@ pub struct MovePage {
   pub source_key: String,
   pub source_parent_key: String,
   pub destination_parent_key: String,
+  #[serde(deserialize_with = "Option::deserialize")]
   pub anchor_key: Option<String>,
   #[serde(deserialize_with = "placement_name")]
   pub placement: PagePlacement,

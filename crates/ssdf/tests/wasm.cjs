@@ -73,6 +73,9 @@ for (const [kind, fixture] of [['movePage','movePage'], ['reorder','reorder'], [
   ['create','boundary-create'], ['update','boundary-update']]) {
   assert.deepStrictEqual(Buffer.from(encode_write(kind, expected('writes/' + fixture))), wire('writes/' + fixture))
 }
+const incompleteMove = expected('writes/movePage')
+delete incompleteMove.anchor_key
+assert.throws(() => encode_write('movePage', incompleteMove), /missing field/)
 const update = expected('writes/update')
 assert.throws(() => decode('editSnapshot', wire('writes/too-deep')), /nesting limit/)
 for (const kind of ['create', 'update']) {
