@@ -63,7 +63,7 @@ async fn initialize(pool: &PgPool) -> Result<()> {
       .await?;
     }
     None => {
-      // Creating the table also rejects existing data without a version marker.
+      // 無条件のテーブル作成で、形式の版が欠落した既存テーブルも検出する。
       sqlx::query(
         "CREATE TABLE sousarc_store_records (
            key text COLLATE pg_catalog.\"C\" PRIMARY KEY,
@@ -87,7 +87,7 @@ async fn initialize(pool: &PgPool) -> Result<()> {
 async fn write_transaction(
   pool: &PgPool,
 ) -> Result<Transaction<'static, Postgres>> {
-  // Read Committed gives the first check a fresh snapshot after the lock wait.
+  // Read Committed ではロック取得後の最初の検査が最新の確定済みデータを読む。
   let mut tx = pool
     .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
     .await?;
@@ -177,8 +177,7 @@ impl Store for PgStore {
   }
 }
 
-// PostgreSQL text excludes NUL. An order-preserving escape for the two
-// smallest scalars keeps all Rust strings distinct and preserves prefixes.
+// PostgreSQL の text は NUL を格納できない。先頭の2符号位置をエスケープし、文字列の一意性・順序・接頭辞を保つ。
 fn encode_key(key: &str) -> Cow<'_, str> {
   if !key.contains(['\0', '\x01']) {
     return Cow::Borrowed(key);
@@ -214,8 +213,7 @@ fn decode_key(key: String) -> Result<String> {
   Ok(decoded)
 }
 
-// Increment the last scalar that can be incremented, dropping any maximal
-// trailing scalars. UTF-8 and scalar ordering agree for valid strings.
+// 末尾の最大値を除き、繰り上げられる最後の符号位置を1つ進める。UTF-8 のバイト順は符号位置の順序と一致する。
 fn prefix_end(prefix: &str) -> Option<String> {
   for (index, c) in prefix.char_indices().rev() {
     let next = if c == '\u{d7ff}' {

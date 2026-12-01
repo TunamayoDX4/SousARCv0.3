@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 const VERSION: u8 = 1;
 
-/// A validated document with one stable key for each node.
+/// 各ノードに永続キーを付けた検証済みの文書。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct Document(Body);
@@ -239,8 +239,7 @@ fn deserialize_caption<'de, D: Deserializer<'de>>(
   NonBlank::deserialize(deserializer).map(Some)
 }
 
-// Derived structs also accept positional sequences. The SSDF object
-// fields require named maps in both JSON and MessagePack.
+// derive した構造体は位置指定の配列も受理するため、SSDF では JSON・MessagePack ともに名前付きマップを検査する。
 fn deserialize_object<'de, D, T>(
   deserializer: D,
 ) -> Result<T, D::Error>
@@ -324,8 +323,7 @@ impl Document {
     let mut body: Body = deserialize_object(&mut deserializer)?;
     deserializer.end()?;
 
-    // Import keys depend only on the document UUID and the zero-based
-    // child indices from its root. Stored documents retain those keys.
+    // 取り込み時に文書 UUID とルートからの子番号列でキーを決め、保存後も同じキーを使う。
     let mut seed = Sha256::new();
     seed.update(b"sousarc-ssdf-node-key-v1\0");
     seed.update(uuid);
@@ -470,7 +468,7 @@ impl WalkKeys for Cell {
 
 type SearchField = (String, String, String);
 
-/// Return heading and body search fields with their owning section anchor.
+/// 見出しと本文を、そのセクションのアンカーと組にして検索に渡す。
 pub fn search_fields(document: &Document) -> Vec<SearchField> {
   let mut fields = Vec::new();
   document.0.root.search("", &mut fields);

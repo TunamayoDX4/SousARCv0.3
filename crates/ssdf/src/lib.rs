@@ -1,4 +1,4 @@
-//! SSDF version 1 documents and their storage and transfer codecs.
+//! SSDF バージョン 1 の文書型と保存・転送形式の変換。
 #![forbid(unsafe_code)]
 
 mod document;
@@ -16,7 +16,7 @@ pub use wasm::decode;
 
 use anyhow::{Context, Result};
 
-/// Serialize a validated SSDF document as uncompressed named MessagePack.
+/// 検証済み文書を非圧縮の名前付き MessagePack に変換する。
 pub fn encode(document: &Document) -> Result<Vec<u8>> {
   rmp_serde::to_vec_named(document).context("encode SSDF")
 }

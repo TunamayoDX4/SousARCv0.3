@@ -23,8 +23,7 @@ pub(crate) fn array<T: DeserializeOwned>(
 }
 
 fn read_named<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
-  // Inspect the borrowed wire data before Serde buffers tagged nodes.
-  // The typed decode also checks the field names and scalar types.
+  // Serde がタグ付きノードをバッファに積む前に受信データを検査し、型への変換でフィールド名と値の型を確認する。
   let mut tail = bytes;
   check_value(&mut tail, 0)?;
   ensure!(tail.is_empty(), "trailing MessagePack data");

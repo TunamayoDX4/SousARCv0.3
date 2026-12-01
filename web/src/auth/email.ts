@@ -33,7 +33,7 @@ export function readEmailFlow(): EmailFlow | null {
         if (typeof flow.hint === 'string') return { step: flow.step, id: flow.id, hint: flow.hint }
     }
   } catch {
-    // The current tab can still continue in memory if browser storage is blocked.
+    // ブラウザが保存を拒否しても、このタブのメモリで手続きを続けられる。
   }
   return null
 }
@@ -43,6 +43,6 @@ export function storeEmailFlow(flow: EmailFlow | null) {
     if (flow === null) localStorage.removeItem(storageKey)
     else localStorage.setItem(storageKey, JSON.stringify(flow))
   } catch {
-    // An open tab has its own copy of the flow, usable with manual email confirmation.
+    // タブに残った手続き情報を使えば、メール確認値を手入力できる。
   }
 }

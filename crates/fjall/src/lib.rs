@@ -20,9 +20,9 @@ struct FjallStore {
   keyspace: SingleWriterTxKeyspace,
 }
 
-/// Opens or creates the store and holds Fjall's exclusive lock.
-/// Async callers can run this synchronous startup work on the blocking pool.
-/// Records support keys up to 65,534 UTF-8 bytes.
+/// ストアを開くか新規作成し、fjall の排他ロックを保持する。
+/// 同期処理のため、非同期の実行中は必要に応じて blocking pool で呼ぶ。
+/// キーの上限は UTF-8 で 65,534 バイト。
 pub fn open(path: &Path) -> Result<SharedStore> {
   let db = SingleWriterTxDatabase::builder(path)
     .open()
@@ -68,8 +68,7 @@ fn validate_format(
 }
 
 fn encode_key(key: &str) -> Option<Vec<u8>> {
-  // Preserve UTF-8 ordering, keep even the empty key nonempty in Fjall,
-  // and confine scans to user records.
+  // 共通の接頭辞で空キーも格納でき、UTF-8 順を保ったまま利用者のレコードだけを走査できる。
   let max_key_len = usize::from(u16::MAX) - RECORD_PREFIX.len();
   (key.len() <= max_key_len)
     .then(|| [RECORD_PREFIX, key.as_bytes()].concat())
