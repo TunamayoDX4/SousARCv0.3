@@ -202,7 +202,9 @@ async fn sprites_preserve_order_and_open_the_book_from_its_tag()
 {
   let store: SharedStore = Arc::new(Memory::default());
   let owner = user("owner");
-  seed_sprites(&store, &owner).await.unwrap();
+  seed_sprites(&store, &owner, 128 * 1024 * 1024)
+    .await
+    .unwrap();
   let app = app(&store, MAX_BYTES);
   let owned = workshops(&app, &owner).await;
   assert_eq!(owned.len(), 1);
@@ -301,7 +303,9 @@ async fn authentication_is_required_and_private_targets_are_indistinguishable()
   let store: SharedStore = Arc::new(Memory::default());
   let owner = user("owner");
   let other = user("other");
-  seed_sprites(&store, &owner).await.unwrap();
+  seed_sprites(&store, &owner, 128 * 1024 * 1024)
+    .await
+    .unwrap();
   let routes = app(&store, MAX_BYTES);
   let workshop = &workshops(&routes, &owner).await[0].key;
   let tree_path = format!("/workshops/{workshop}/tree");
@@ -648,8 +652,8 @@ async fn concurrent_seed_is_idempotent_and_rejects_other_owners_without_partial_
   let other = user("other");
 
   let (left, right, rebuilt) = tokio::join!(
-    seed_sprites(&store, &owner),
-    seed_sprites(&store, &owner),
+    seed_sprites(&store, &owner, 128 * 1024 * 1024),
+    seed_sprites(&store, &owner, 128 * 1024 * 1024),
     reindex(&store, &owner, MAX_BYTES),
   );
   left.unwrap();
@@ -658,9 +662,15 @@ async fn concurrent_seed_is_idempotent_and_rejects_other_owners_without_partial_
 
   let before = store.scan("documents/").await.unwrap();
   assert!(reindex(&store, &owner, 32).await.is_err());
-  seed_sprites(&store, &owner).await.unwrap();
+  seed_sprites(&store, &owner, 128 * 1024 * 1024)
+    .await
+    .unwrap();
   reindex(&store, &owner, MAX_BYTES).await.unwrap();
-  assert!(seed_sprites(&store, &other).await.is_err());
+  assert!(
+    seed_sprites(&store, &other, 128 * 1024 * 1024)
+      .await
+      .is_err()
+  );
   assert_eq!(store.scan("documents/").await.unwrap(), before);
   assert_eq!(
     store
@@ -676,4 +686,19 @@ async fn concurrent_seed_is_idempotent_and_rejects_other_owners_without_partial_
     search(&app, &owner, "sprites-", None).await.len(),
     8
   );
+}
+
+#[tokio::test]
+async fn seed_checks_the_expanded_limit_before_writing_any_records()
+ {
+  let store: SharedStore = Arc::new(Memory::default());
+  let owner = user("owner");
+  assert!(seed_sprites(&store, &owner, 1).await.is_err());
+  assert!(store.scan("documents/").await.unwrap().is_empty());
+  seed_sprites(&store, &owner, 128 * 1024 * 1024)
+    .await
+    .unwrap();
+  let seeded = store.scan("documents/").await.unwrap();
+  assert!(seed_sprites(&store, &owner, 1).await.is_err());
+  assert_eq!(store.scan("documents/").await.unwrap(), seeded);
 }

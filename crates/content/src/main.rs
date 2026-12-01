@@ -10,7 +10,7 @@ use axum::{
 };
 use axum_server::tls_rustls::RustlsConfig;
 use clap::Parser;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sousarc_transport::{
   client_tls, relative, server_tls, settings,
 };
@@ -48,6 +48,18 @@ struct Upstream {
   client: reqwest::Client,
 }
 
+#[derive(Serialize)]
+struct ApiError {
+  error: &'static str,
+}
+
+fn api_error(
+  status: StatusCode,
+  error: &'static str,
+) -> Response {
+  (status, axum::Json(ApiError { error })).into_response()
+}
+
 async fn proxy(
   State(up): State<Upstream>,
   req: Request,
@@ -75,15 +87,17 @@ async fn proxy(
   let bytes = match to_bytes(body, 128 * 1024).await {
     Ok(b) => b,
     Err(_) => {
-      return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+      return api_error(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "invalid_request",
+      );
     }
   };
   let Ok(response) = outgoing.body(bytes).send().await else {
-    return StatusCode::BAD_GATEWAY.into_response();
+    return api_error(StatusCode::BAD_GATEWAY, "unavailable");
   };
-  let mut builder = Response::builder()
-    .status(response.status())
-    .header(header::CACHE_CONTROL, "no-store");
+  let mut builder =
+    Response::builder().status(response.status());
   for name in ["content-type", "set-cookie", "retry-after"] {
     for value in response.headers().get_all(name) {
       builder = builder.header(name, value);
@@ -140,6 +154,10 @@ async fn main() -> Result<()> {
       origin: origin.origin().ascii_serialization(),
       client,
     })
+    .layer(SetResponseHeaderLayer::overriding(
+      header::CACHE_CONTROL,
+      HeaderValue::from_static("no-store"),
+    ))
     .route_service("/", ServeFile::new(dir.join("index.html")))
     .nest_service("/assets", ServeDir::new(dir.join("assets")))
     .layer(SetResponseHeaderLayer::overriding(

@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use sousarc_model::{Entry, Kind, Scope, User, Workshop};
-use sousarc_ssdf::{from_mock, pack};
+use sousarc_ssdf::{from_mock, pack_with_limit};
 use sousarc_store::{Batch, Record, SharedStore};
 use std::collections::BTreeSet;
 use uuid::Uuid;
@@ -87,6 +87,7 @@ struct TagFixture {
 }
 
 struct Sample {
+  max_bytes: usize,
   namespace: Namespace,
   workshop: Uuid,
   claims: BTreeSet<Uuid>,
@@ -95,12 +96,13 @@ struct Sample {
 }
 
 impl Sample {
-  fn load(owner: Uuid) -> Result<Self> {
+  fn load(owner: Uuid, max_bytes: usize) -> Result<Self> {
     let fixture: WorkshopFixture =
       serde_json::from_slice(fixture!("workshop-info.json"))?;
     let namespace = Namespace::Owner(owner);
     let workshop = Uuid::now_v7();
     let mut sample = Self {
+      max_bytes,
       namespace,
       workshop,
       claims: BTreeSet::from([workshop]),
@@ -210,7 +212,14 @@ impl Sample {
       .rows
       .push((self.namespace.entry(key), encode(&row)?));
     if let Some(body) = &body {
-      self.rows.push((self.namespace.body(key), pack(body)?));
+      let packed = pack_with_limit(body, self.max_bytes)
+        .with_context(|| {
+          format!(
+            "文書 {} の投入に失敗しました",
+            row.entry.title
+          )
+        })?;
+      self.rows.push((self.namespace.body(key), packed));
     }
     self.rows.extend(index::records(
       self.namespace,
@@ -226,15 +235,16 @@ impl Sample {
 pub async fn seed_sprites(
   store: &SharedStore,
   user: &User,
+  max_bytes: usize,
 ) -> Result<()> {
   let owner = owner_key(user)?;
   let namespace = Namespace::Owner(owner);
   let marker = namespace.seed_marker();
+  let sample = Sample::load(owner, max_bytes)
+    .context("prepare sprite sample")?;
   if store.get(&marker).await?.is_some() {
     return Ok(());
   }
-  let sample =
-    Sample::load(owner).context("prepare sprite sample")?;
   let revision = namespace.revision();
   let owner_bytes = owner.as_bytes();
   let claims: Vec<_> =

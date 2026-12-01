@@ -36,7 +36,7 @@ async function api(page: Page, path: string, body?: object) {
           : contentType.includes('json')
             ? await response.json()
             : Array.from(new Uint8Array(await response.arrayBuffer()))
-      return { status: response.status, data }
+      return { status: response.status, cache: response.headers.get('cache-control'), data }
     },
     { path, body },
   )
@@ -203,6 +203,9 @@ test('登録・閲覧・隔離・復旧が同じ配信経路で成立する', as
   try {
     await page.goto(h.url)
     await outsider.goto(h.url)
+    expect(await api(page, 'auth/login/start', { id: 'x'.repeat(128 * 1024) })).toEqual({
+      status: 413, cache: 'no-store', data: { error: 'invalid_request' },
+    })
     const removeOriginalKey = await virtualKey(page)
     const owner = await register(page, h.maildir, 'sprite-owner', 'webauthn')
     await h.seed('sprite-owner')
@@ -212,7 +215,11 @@ test('登録・閲覧・隔離・復旧が同じ配信経路で成立する', as
     expect(before.status).toBe(200)
     expect(before.data).not.toEqual([144])
     await h.reindex('sprite-owner')
-    await h.restart()
+    await h.restart(async () => {
+      expect(await api(page, 'auth/me')).toEqual({
+        status: 502, cache: 'no-store', data: { error: 'unavailable' },
+      })
+    })
     expect(await api(page, prefix)).toEqual(before)
     expect((await api(page, 'auth/me')).data.key).toBe(owner.user.key)
     const rejectedLogout = await page.evaluate(

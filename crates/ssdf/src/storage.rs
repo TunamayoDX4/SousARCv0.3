@@ -13,8 +13,22 @@ pub fn from_mock(key: &str, json: &[u8]) -> Result<Document> {
 
 /// 名前付き MessagePack を Zstd で圧縮して保存用に変換する。
 pub fn pack(document: &Document) -> Result<Vec<u8>> {
-  zstd::bulk::compress(&encode(document)?, 3)
-    .context("compress SSDF")
+  pack_with_limit(document, usize::MAX)
+}
+
+/// 保存する文書が、読み取り側の展開上限に収まることを圧縮前に確かめる。
+pub fn pack_with_limit(
+  document: &Document,
+  max_bytes: usize,
+) -> Result<Vec<u8>> {
+  let bytes = encode(document)?;
+  ensure!(
+    bytes.len() <= max_bytes,
+    "SSDF のサイズ {} バイトが上限 {} バイトを超えています",
+    bytes.len(),
+    max_bytes
+  );
+  zstd::bulk::compress(&bytes, 3).context("compress SSDF")
 }
 
 /// 展開後のバイト数が上限以下であることを確認して文書を復号する。

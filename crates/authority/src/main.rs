@@ -109,28 +109,26 @@ async fn authorize(
 async fn main() -> Result<()> {
   let args = Args::parse();
   let config: Config = settings(&args.config)?;
+  let max_bytes = config.authority.max_document_bytes;
+  ensure!(
+    max_bytes > 0,
+    "文書の展開上限には正の値を指定してください"
+  );
   let store = config.storage.open(&args.config).await?;
   match args.command {
     Command::Serve => {
       let cfg = config.authority;
-      ensure!(
-        cfg.max_document_bytes > 0,
-        "文書の展開上限には正の値を指定してください"
-      );
       let tls = server_tls(
         &relative(&args.config, &cfg.cert),
         &relative(&args.config, &cfg.key),
         Some(&relative(&args.config, &cfg.client_ca)),
       )?;
       let auth = Auth::new(store.clone(), config.auth)?;
-      let docs = sousarc_documents::router(
-        store,
-        cfg.max_document_bytes,
-      )
-      .route_layer(middleware::from_fn_with_state(
-        auth.clone(),
-        authorize,
-      ));
+      let docs = sousarc_documents::router(store, max_bytes)
+        .route_layer(middleware::from_fn_with_state(
+          auth.clone(),
+          authorize,
+        ));
       let app = Router::new()
         .nest("/api/v1/auth", auth.router())
         .nest("/api/v1", docs)
@@ -150,7 +148,8 @@ async fn main() -> Result<()> {
       let user = sousarc_auth::lookup_user(&store, &owner)
         .await?
         .context("登録済みユーザーを指定してください")?;
-      sousarc_documents::seed_sprites(&store, &user).await?;
+      sousarc_documents::seed_sprites(&store, &user, max_bytes)
+        .await?;
       println!(
         "所有者 {} のスプライト文書を確認しました",
         user.id
@@ -160,12 +159,8 @@ async fn main() -> Result<()> {
       let user = sousarc_auth::lookup_user(&store, &owner)
         .await?
         .context("登録済みユーザーを指定してください")?;
-      sousarc_documents::reindex(
-        &store,
-        &user,
-        config.authority.max_document_bytes,
-      )
-      .await?;
+      sousarc_documents::reindex(&store, &user, max_bytes)
+        .await?;
       println!("所有者 {} の検索索引を更新しました", user.id);
     }
   }

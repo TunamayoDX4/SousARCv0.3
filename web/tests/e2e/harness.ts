@@ -191,10 +191,14 @@ mail_from="sousarc@localhost.test"
     ]
     if ((await Promise.allSettled(invalidConnections)).some(r => r.status === 'fulfilled'))
       throw Error('TLSバージョン・CA・クライアント証明書の検証に失敗しました')
-    async function restart() {
+    async function restart(whileOffline?: () => Promise<void>) {
       await stop(auth)
-      auth = startAuthority()
-      await ready()
+      try {
+        await whileOffline?.()
+      } finally {
+        auth = startAuthority()
+        await ready()
+      }
     }
     async function updateDocuments(command: 'seed-sprites' | 'reindex', user: string) {
       if (backend === 'fjall') await stop(auth)
