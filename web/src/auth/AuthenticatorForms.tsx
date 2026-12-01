@@ -178,7 +178,7 @@ function KeyDownload({ prepared, busy, submitLabel, finish, reset }: {
 
   return (
     <>
-      <p>鍵ファイルを保存してから、下の欄で選んでください。</p>
+      <p>鍵ファイルを保存してから、下の欄で選んでください。ログインには、この鍵ファイル、ファイル用パスフレーズ、PIN が必要です。</p>
       {url && (
         <p><a href={url} download={`sousarc-key-${prepared.file.credential_id}.json`}>鍵ファイルを保存</a></p>
       )}
@@ -233,6 +233,7 @@ export function CreateAuthenticatorForm({ capabilities, busy, run, submitLabel, 
         <legend>{submitLabel}</legend>
         {children}
         <Methods capabilities={capabilities} method={method} setMethod={setSelection} />
+        {method === 'webauthn' && <p>登録したパスキーを使い、次回から端末のロック解除などで本人確認を行います。</p>}
         {method === 'ml-dsa-87' && <KeySecrets create />}
         <p><button disabled={!available}>{method === 'webauthn' ? submitLabel : '鍵ファイルを作成'}</button></p>
       </fieldset>

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { AuthError, currentUser, post } from '../src/auth/api.ts'
+import { AuthError, ConnectionError, authOptions, currentUser, post } from '../src/auth/api.ts'
 import { takeEmailLink } from '../src/auth/email.ts'
 import { decodeBase64Url, encodeBase64Url } from '../src/auth/encoding.ts'
+import { confirmedCredentialStep, readAuthFlow, startRecovery, startRegistration, storeAuthFlow, verifyRecovery } from '../src/auth/flow.ts'
 import { generateKeyFile, importKeyFile, signChallenge } from '../src/auth/keyFile.ts'
 import { creationOptions, credentialJSON, requestOptions } from '../src/auth/passkey.ts'
 import type { KeyChallenge } from '../src/auth/api.ts'
@@ -17,10 +18,10 @@ test('auth requests use the same origin and POST the CSRF header and JSON', asyn
     calls.push({ url, options })
     return url.endsWith('/me')
       ? Response.json({ error: 'unauthenticated' }, { status: 401 })
-      : Response.json({ flow_id: flowId }, { status: 202 })
+      : Response.json({ flow_id: flowId, next_step: 'verify_email' }, { status: 202 })
   })
   const body = { id: 'mio', display_name: '澪', email: 'mio@example.test' }
-  assert.deepEqual(await post('/register/start', body), { flow_id: flowId })
+  assert.deepEqual(await post('/register/start', body), { flow_id: flowId, next_step: 'verify_email' })
   assert.equal(await currentUser(), null)
   assert.deepEqual(calls[0], {
     url: '/api/v1/auth/register/start',
@@ -35,6 +36,133 @@ test('auth requests use the same origin and POST the CSRF header and JSON', asyn
   assert.equal(calls[1].url, '/api/v1/auth/me')
   assert.equal(calls[1].options.credentials, 'same-origin')
   assert.equal(calls[1].options.method, undefined)
+})
+
+test('public auth options require an explicit boolean and use a same-origin GET', async t => {
+  const signal = new AbortController().signal
+  let payload: unknown = { email_delivery_enabled: false }
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    assert.equal(url, '/api/v1/auth/options')
+    assert.deepEqual(options, { signal, credentials: 'same-origin', cache: 'no-store' })
+    return Response.json(payload)
+  })
+  assert.deepEqual(await authOptions(signal), { email_delivery_enabled: false })
+  payload = { email_delivery_enabled: true }
+  assert.deepEqual(await authOptions(signal), { email_delivery_enabled: true })
+  for (payload of [{}, { email_delivery_enabled: 'false' }, null]) {
+    await assert.rejects(authOptions(signal), ConnectionError)
+  }
+})
+
+test('failed auth options requests leave the delivery mode unknown', async t => {
+  let unavailable = true
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (unavailable) return Response.json({ error: 'unavailable' }, { status: 503 })
+    throw new TypeError('offline')
+  })
+  await assert.rejects(authOptions(), (error: unknown) => error instanceof AuthError && error.code === 'unavailable')
+  unavailable = false
+  await assert.rejects(authOptions(), ConnectionError)
+})
+
+test('registration omits email when delivery is disabled and follows the server step', async t => {
+  const bodies: unknown[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    assert.equal(url, '/api/v1/auth/register/start')
+    const body = JSON.parse(String(options.body))
+    bodies.push(body)
+    const nextStep = body.email ? 'verify_email' : 'register_credential'
+    return Response.json({ flow_id: flowId, next_step: nextStep }, { status: 202 })
+  })
+  assert.deepEqual(await startRegistration('mio', '澪'), { step: 'register-credential', id: flowId })
+  assert.deepEqual(await startRegistration('mio', '澪', 'mio@example.test'), { step: 'register-email', id: flowId })
+  assert.deepEqual(bodies, [
+    { id: 'mio', display_name: '澪' },
+    { id: 'mio', display_name: '澪', email: 'mio@example.test' },
+  ])
+})
+
+test('recovery explicitly requests the chosen method and uses the returned step', async t => {
+  const bodies: unknown[] = []
+  const hint = 'm***@example.test'
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    assert.equal(url, '/api/v1/auth/recovery/start')
+    const body = JSON.parse(String(options.body))
+    bodies.push(body)
+    return Response.json(body.method === 'code'
+      ? { flow_id: flowId, next_step: 'recovery_code' }
+      : { flow_id: flowId, next_step: 'recovery_email', email_hint: hint })
+  })
+  assert.deepEqual(await startRecovery('mio', 'email_and_code'), { step: 'recovery-email', id: flowId, hint })
+  assert.deepEqual(await startRecovery('mio', 'code'), { step: 'recovery-code', id: flowId })
+  assert.deepEqual(bodies, [{ id: 'mio', method: 'email_and_code' }, { id: 'mio', method: 'code' }])
+})
+
+test('a pending code recovery survives reload and existing saved email flows remain readable', t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const entries = new Map<string, string>()
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => entries.get(key) ?? null,
+      setItem: (key: string, value: string) => entries.set(key, value),
+      removeItem: (key: string) => entries.delete(key),
+    },
+  })
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  })
+  const savedEmailFlow = { step: 'recovery-verify', id: flowId, hint: 'm***@example.test' }
+  entries.set('sousarc.auth.flow', JSON.stringify(savedEmailFlow))
+  assert.deepEqual(readAuthFlow(), savedEmailFlow)
+
+  const savedCodeFlow = { step: 'recovery-code', id: flowId } as const
+  storeAuthFlow(savedCodeFlow)
+  assert.deepEqual(readAuthFlow(), savedCodeFlow)
+  assert.equal(entries.get('sousarc.auth.flow'), JSON.stringify(savedCodeFlow))
+  storeAuthFlow(null)
+  assert.equal(readAuthFlow(), null)
+})
+
+test('only email recovery sends an email token when verifying a code', async t => {
+  const bodies: unknown[] = []
+  const code = 'c'.repeat(32)
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    assert.equal(url, '/api/v1/auth/recovery/verify')
+    bodies.push(JSON.parse(String(options.body)))
+    return Response.json({})
+  })
+  await verifyRecovery({ step: 'recovery-code', id: flowId }, code, token)
+  await verifyRecovery({ step: 'recovery-verify', id: flowId, hint: 'm***@example.test' }, code, token)
+  assert.deepEqual(bodies, [
+    { flow_id: flowId, recovery_code: code },
+    { flow_id: flowId, recovery_code: code, email_token: token },
+  ])
+})
+
+test('code recovery resumes only when the server confirms replacement is authorized', async t => {
+  const paths: string[] = []
+  const flow = { step: 'recovery-code', id: flowId } as const
+  let purpose: string | undefined
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    paths.push(url)
+    if (url.endsWith('/recovery/verify')) throw new TypeError('response lost')
+    assert.deepEqual(JSON.parse(String(options.body)), { flow_id: flowId, method: 'ml-dsa-87' })
+    if (!purpose) return Response.json({ error: 'invalid_flow' }, { status: 409 })
+    return Response.json({ challenge_id: flowId, nonce: token, method: 'ml-dsa-87', purpose })
+  })
+
+  assert.equal(await confirmedCredentialStep(flow), null)
+  purpose = 'register'
+  await assert.rejects(verifyRecovery(flow, 'c'.repeat(32), ''), ConnectionError)
+  purpose = 'replace'
+  await verifyRecovery(flow, 'c'.repeat(32), '')
+  assert.deepEqual(await confirmedCredentialStep(flow), { step: 'replace-credential', id: flowId })
+  assert.deepEqual(paths.map(path => path.slice('/api/v1/auth'.length)), [
+    '/credentials/start', '/recovery/verify', '/credentials/start', '/recovery/verify',
+    '/credentials/start', '/credentials/start',
+  ])
 })
 
 test('a rejected proof is distinct from an absent session', async t => {

@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  AuthError, AuthInputError, ConnectionError, currentUser, post,
-  type AuthenticationPurpose, type CreateChallenge, type CreateProof, type CreationPurpose, type GetChallenge, type GetProof, type User,
+  AuthError, AuthInputError, ConnectionError, authOptions, currentUser, post,
+  type AuthenticationPurpose, type CreateChallenge, type CreateProof, type CreationPurpose, type GetChallenge, type GetProof,
+  type RecoveryMethod, type User,
 } from './api.ts'
 import {
   AuthenticateForm, CreateAuthenticatorForm, UserIdInput, formFields, type Authenticator, type NewAuthenticator,
 } from './AuthenticatorForms.tsx'
-import { readEmailFlow, storeEmailFlow, takeEmailLink, type EmailFlow, type EmailLink } from './email.ts'
+import { takeEmailLink, type EmailLink } from './email.ts'
+import {
+  confirmedCredentialStep, confirmVerification, nextCredentialStep, readAuthFlow, startRecovery, startRegistration,
+  storeAuthFlow, verifyRecovery, type AuthFlow,
+} from './flow.ts'
 import { signChallenge, supportsKeyFiles } from './keyFile.ts'
 import { createPasskey, getPasskey, supportsPasskeys } from './passkey.ts'
 import './account.css'
@@ -17,6 +22,7 @@ type Screen = 'login' | 'register' | 'recovery'
 type Addition = 'reauth' | { id: string } | null
 const emailTokenPattern = '[A-Za-z0-9_\\-]{43}'
 const recoveryCodePattern = '[A-Za-z0-9_\\-]{32}'
+const recoveryDeliveryNotice = 'メール配送は停止中です。登録時にメールを確認した方は、配送の再開後に登録先のメールと復旧コードで復旧してください。'
 
 const apiMessages: Record<string, string> = {
   invalid_request: '入力内容を確認してください。',
@@ -46,43 +52,6 @@ async function confirmSession<Result>(request: Promise<Result>, recover: (user: 
         const result = recover(user)
         if (result !== undefined) return result
       }
-    }
-    throw error
-  }
-}
-
-function nextCredentialStep(flow: EmailFlow) {
-  switch (flow.step) {
-    case 'register-email': return 'register-credential'
-    case 'recovery-email':
-    case 'recovery-verify': return 'replace-credential'
-  }
-}
-
-async function confirmedCredentialStep(flow: EmailFlow, signal?: AbortSignal): Promise<EmailFlow | null> {
-  const step = nextCredentialStep(flow)
-  if (!step) return null
-  try {
-    // Cookie と flow に結び付いた権限を、署名やセッション発行の前に確認する。
-    const challenge = await post('/credentials/start', { flow_id: flow.id, method: 'ml-dsa-87' }, { signal })
-    const purpose = step === 'register-credential' ? 'register' : 'replace'
-    if (challenge.method === 'ml-dsa-87' && challenge.purpose === purpose) return { step, id: flow.id }
-    return null
-  } catch (error) {
-    if (error instanceof AuthError && (error.code === 'invalid_flow' || error.code === 'forbidden')) return null
-    throw error
-  }
-}
-
-async function confirmEmailVerification(request: Promise<object>, flow: EmailFlow) {
-  try {
-    await request
-  } catch (error) {
-    // 応答が失われた場合や、直前の試行で確認値を消費済みの場合は同じ手続きを照会する。
-    if (error instanceof ConnectionError || (error instanceof AuthError &&
-      (error.code === 'invalid_flow' || error.code === 'unavailable'))) {
-      const confirmed = await confirmedCredentialStep(flow).catch(() => null)
-      if (confirmed) return
     }
     throw error
   }
@@ -131,6 +100,7 @@ function RecoveryCodes({ codes, dismiss }: { codes: string[]; dismiss: () => voi
     <section aria-label="復旧コード">
       <h2>復旧コード</h2>
       <p>復旧コードは今回だけ表示されます。すべて安全な場所に保存してください。復旧にはこのうち未使用の1個が必要です。</p>
+      <p>メールなしで登録した場合は復旧コードだけで復旧できます。登録時にメールを確認した場合は、復旧時にも登録先のメールの確認が必要です。</p>
       <ul>{codes.map(code => <li key={code}><code>{code}</code></li>)}</ul>
       <button type="button" onClick={dismiss}>復旧コードを保存しました</button>
     </section>
@@ -140,9 +110,12 @@ function RecoveryCodes({ codes, dismiss }: { codes: string[]; dismiss: () => voi
 export default function Account({ children }: { children: (user: User, controls: React.ReactNode) => React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [checked, setChecked] = useState(false)
+  const [emailDeliveryEnabled, setEmailDeliveryEnabled] = useState<boolean>()
+  const [optionsError, setOptionsError] = useState('')
   const [screen, setScreen] = useState<Screen>('login')
-  const [flow, setFlow] = useState(readEmailFlow)
+  const [flow, setFlow] = useState(readAuthFlow)
   const [link, setLink] = useState<EmailLink | 'invalid' | null>(null)
+  const [recoveryMethod, setRecoveryMethod] = useState<RecoveryMethod>('email_and_code')
   const [recoveryToken, setRecoveryToken] = useState('')
   const [codes, setCodes] = useState<string[]>()
   const [addition, setAddition] = useState<Addition>(null)
@@ -155,9 +128,21 @@ export default function Account({ children }: { children: (user: User, controls:
   const sessionChannel = useRef<BroadcastChannel | null>(null)
   const capabilities = { passkey, keyFile }
 
-  const rememberFlow = useCallback((next: EmailFlow | null) => {
-    storeEmailFlow(next)
+  const rememberFlow = useCallback((next: AuthFlow | null) => {
+    storeAuthFlow(next)
     setFlow(next)
+  }, [])
+
+  const loadOptions = useCallback(async (signal?: AbortSignal) => {
+    setOptionsError('')
+    try {
+      const options = await authOptions(signal)
+      if (!signal?.aborted) setEmailDeliveryEnabled(options.email_delivery_enabled)
+    } catch (error) {
+      if (signal?.aborted) return
+      setEmailDeliveryEnabled(undefined)
+      setOptionsError(errorMessage(error))
+    }
   }, [])
 
   const resolveSession = useCallback(async (signal?: AbortSignal) => {
@@ -166,12 +151,12 @@ export default function Account({ children }: { children: (user: User, controls:
     if (activeUser) {
       rememberFlow(null)
     } else {
-      const saved = readEmailFlow()
+      const saved = readAuthFlow()
       if (saved) {
         try {
           const confirmed = await confirmedCredentialStep(saved, signal)
           if (signal?.aborted) return
-          const latest = readEmailFlow()
+          const latest = readAuthFlow()
           if (confirmed && latest?.id === saved.id) rememberFlow(confirmed)
           else setFlow(latest)
         } catch (error) {
@@ -193,6 +178,12 @@ export default function Account({ children }: { children: (user: User, controls:
     window.addEventListener('hashchange', captureLink)
     return () => window.removeEventListener('hashchange', captureLink)
   }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void loadOptions(controller.signal)
+    return () => controller.abort()
+  }, [loadOptions])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -267,13 +258,14 @@ export default function Account({ children }: { children: (user: User, controls:
     return () => { active = false }
   }, [])
 
-  const run = useCallback((operation: () => Promise<void>) => {
+  const run = useCallback((operation: () => Promise<void>, refreshOptionsOn?: 'invalid_request' | 'unavailable') => {
     if (operationRunning.current) return
     operationRunning.current = true
     setBusy(true)
     setError('')
     setNotice('')
-    void operation().catch(error => {
+    void operation().catch(async error => {
+      if (error instanceof AuthError && error.code === refreshOptionsOn) await loadOptions()
       if (error instanceof AuthError && error.code === 'unauthenticated') {
         setUser(null)
         setAddition(null)
@@ -285,10 +277,10 @@ export default function Account({ children }: { children: (user: User, controls:
       operationRunning.current = false
       setBusy(false)
     })
-  }, [])
+  }, [loadOptions])
 
   const verifyRegistration = useCallback(async (id: string, token: string) => {
-    await confirmEmailVerification(
+    await confirmVerification(
       post('/register/email', { flow_id: id, email_token: token }),
       { step: 'register-email', id },
     )
@@ -299,7 +291,7 @@ export default function Account({ children }: { children: (user: User, controls:
     if (!link || !checked || busy || operationRunning.current) return
     setLink(null)
     if (user) return
-    const saved = readEmailFlow() ?? flow
+    const saved = readAuthFlow() ?? flow
     if (link === 'invalid' || !saved || saved.id !== link.flowId) {
       setError('このメールリンクで手続きを続けられません。手続きを開始したブラウザを開いてください。')
       return
@@ -320,15 +312,16 @@ export default function Account({ children }: { children: (user: User, controls:
   function navigate(next: Screen) {
     rememberFlow(null)
     setRecoveryToken('')
+    setRecoveryMethod('email_and_code')
     setScreen(next)
     setError('')
     setNotice('')
   }
 
-  async function resumeVerification(saved: EmailFlow) {
+  async function resumeVerification(saved: AuthFlow) {
     const confirmed = await confirmedCredentialStep(saved)
     if (!confirmed) {
-      throw new AuthInputError('再開できる手続きを確認できませんでした。メールの確認手順を続けるか、手続きをやり直してください。')
+      throw new AuthInputError('再開できる手続きを確認できませんでした。画面の確認手順を続けるか、手続きをやり直してください。')
     }
     setRecoveryToken('')
     rememberFlow(confirmed)
@@ -446,6 +439,13 @@ export default function Account({ children }: { children: (user: User, controls:
     )
   }
 
+  const optionsFeedback = optionsError ? (
+    <>
+      <p role="alert">メール配送の設定を確認できませんでした。{error === optionsError ? '' : optionsError}</p>
+      <button type="button" disabled={busy} onClick={() => run(() => loadOptions())}>設定を再取得</button>
+    </>
+  ) : <p role="status">メール配送の設定を確認しています。</p>
+
   let form: ReactNode
   let heading: string
   if (flow?.step === 'register-email') {
@@ -466,13 +466,13 @@ export default function Account({ children }: { children: (user: User, controls:
     )
   } else if (flow?.step === 'recovery-email') {
     heading = '復旧メールを送信'
-    form = (
+    form = emailDeliveryEnabled === true ? (
       <form onSubmit={event => {
         const data = formFields(event)
         run(async () => {
           await post('/recovery/email', { flow_id: flow.id, email: String(data.get('email')) })
           rememberFlow({ ...flow, step: 'recovery-verify' })
-        })
+        }, 'unavailable')
       }}>
         <fieldset disabled={busy}>
           <legend>登録メールアドレスの確認</legend>
@@ -481,37 +481,58 @@ export default function Account({ children }: { children: (user: User, controls:
           <button>復旧メールを送信</button>
         </fieldset>
       </form>
+    ) : (
+      <>
+        {emailDeliveryEnabled === false ? <p>{recoveryDeliveryNotice}</p> : optionsFeedback}
+        <button type="button" disabled={busy} onClick={() => {
+          rememberFlow({ ...flow, step: 'recovery-verify' })
+        }}>受信済みの確認値を入力</button>
+      </>
     )
-  } else if (flow?.step === 'recovery-verify') {
+  } else if (flow?.step === 'recovery-verify' || flow?.step === 'recovery-code') {
     heading = '復旧を確認'
+    const usesEmail = flow.step === 'recovery-verify'
     form = (
       <>
-        <p>入力したアドレスが登録先と一致すれば、確認メールが届きます。このブラウザでリンクを開くか、確認値を入力してください。</p>
+        {usesEmail && emailDeliveryEnabled !== false && (
+          <p>入力したアドレスが登録先と一致すれば、確認メールが届きます。このブラウザでリンクを開くか、確認値を入力してください。</p>
+        )}
+        {!usesEmail && (
+          <p>メールなしで登録した方は、保存した未使用の復旧コードを1個入力してください。</p>
+        )}
+        {emailDeliveryEnabled === false && (
+          <p>{usesEmail
+            ? 'メール配送は停止中です。受信済みのリンクまたは確認値は有効期限内に使えます。'
+            : recoveryDeliveryNotice}</p>
+        )}
         <form onSubmit={event => {
           const data = formFields(event)
           run(async () => {
-            await confirmEmailVerification(post('/recovery/verify', {
-              flow_id: flow.id, email_token: recoveryToken, recovery_code: String(data.get('recovery_code')),
-            }), flow)
+            await verifyRecovery(flow, String(data.get('recovery_code')), recoveryToken)
             setRecoveryToken('')
             rememberFlow({ step: 'replace-credential', id: flow.id })
           })
         }}>
           <fieldset disabled={busy}>
-            <legend>メール確認値と復旧コードの入力</legend>
-            <p><label>メール確認値 <input name="email_token" type="password" autoComplete="off"
-              required pattern={emailTokenPattern} value={recoveryToken}
-              onChange={event => setRecoveryToken(event.currentTarget.value)} /></label></p>
+            <legend>{usesEmail ? 'メール確認値と復旧コードの入力' : '復旧コードの入力'}</legend>
+            {usesEmail && (
+              <p><label>メール確認値 <input name="email_token" type="password" autoComplete="off"
+                required pattern={emailTokenPattern} value={recoveryToken}
+                onChange={event => setRecoveryToken(event.currentTarget.value)} /></label></p>
+            )}
             <p><label>復旧コード <input name="recovery_code" type="password" autoComplete="off"
               required pattern={recoveryCodePattern} /></label></p>
             <button>復旧を確認</button>
           </fieldset>
         </form>
-        <button type="button" disabled={busy} onClick={() => {
-          setRecoveryToken('')
-          setError('')
-          rememberFlow({ ...flow, step: 'recovery-email' })
-        }}>復旧メールを送り直す</button>
+        {usesEmail && emailDeliveryEnabled === true && (
+          <button type="button" disabled={busy} onClick={() => {
+            setRecoveryToken('')
+            setError('')
+            rememberFlow({ ...flow, step: 'recovery-email' })
+          }}>復旧メールを送り直す</button>
+        )}
+        {usesEmail && emailDeliveryEnabled === undefined && optionsFeedback}
       </>
     )
   } else if (flow) {
@@ -526,7 +547,7 @@ export default function Account({ children }: { children: (user: User, controls:
     )
   } else if (screen === 'register') {
     heading = '新規登録'
-    form = (
+    form = emailDeliveryEnabled === undefined ? optionsFeedback : (
       <form onSubmit={event => {
         const data = formFields(event)
         run(async () => {
@@ -534,34 +555,49 @@ export default function Account({ children }: { children: (user: User, controls:
           if (!displayName || [...displayName].length > 80 || /\p{Cc}/u.test(displayName)) {
             throw new AuthInputError('表示名は制御文字を含まない80文字以内で入力してください。')
           }
-          const result = await post('/register/start', {
-            id: String(data.get('id')), display_name: displayName, email: String(data.get('email')),
-          })
-          rememberFlow({ step: 'register-email', id: result.flow_id })
-        })
+          const email = emailDeliveryEnabled ? String(data.get('email')) : undefined
+          rememberFlow(await startRegistration(String(data.get('id')), displayName, email))
+        }, 'invalid_request')
       }}>
         <fieldset disabled={busy}>
           <legend>登録情報</legend>
           <UserIdInput />
           <p><label>表示名 <input name="display_name" autoComplete="nickname" required /></label></p>
-          <EmailAddressInput />
-          <button>確認メールを送信</button>
+          {emailDeliveryEnabled ? <EmailAddressInput /> : (
+            <p>メールなしで登録します。復旧には、認証器の登録後に表示される復旧コードが必要です。</p>
+          )}
+          <button>{emailDeliveryEnabled ? '確認メールを送信' : '認証器の登録へ'}</button>
         </fieldset>
       </form>
     )
   } else if (screen === 'recovery') {
     heading = 'アカウントの復旧'
-    form = (
+    form = emailDeliveryEnabled === undefined ? optionsFeedback : (
       <form onSubmit={event => {
         const data = formFields(event)
         run(async () => {
-          const result = await post('/recovery/start', { id: String(data.get('id')) })
-          rememberFlow({ step: 'recovery-email', id: result.flow_id, hint: result.email_hint })
-        })
+          const method = emailDeliveryEnabled ? recoveryMethod : 'code'
+          rememberFlow(await startRecovery(String(data.get('id')), method))
+        }, 'unavailable')
       }}>
         <fieldset disabled={busy}>
           <legend>復旧する利用者 ID</legend>
           <UserIdInput />
+          {emailDeliveryEnabled ? (
+            <fieldset className="account-methods">
+              <legend>復旧方式</legend>
+              <label>
+                <input type="radio" name="recovery_method" checked={recoveryMethod === 'email_and_code'}
+                  onChange={() => setRecoveryMethod('email_and_code')} />
+                メールと復旧コード
+              </label>
+              <label>
+                <input type="radio" name="recovery_method" checked={recoveryMethod === 'code'}
+                  onChange={() => setRecoveryMethod('code')} />
+                メールなしで登録した方
+              </label>
+            </fieldset>
+          ) : <p>{recoveryDeliveryNotice}</p>}
           <button>復旧を開始</button>
         </fieldset>
       </form>

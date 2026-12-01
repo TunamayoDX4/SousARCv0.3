@@ -2,6 +2,7 @@ export type User = { key: string; id: string; display_name: string }
 export type Method = 'webauthn' | 'ml-dsa-87'
 export type CreationPurpose = 'register' | 'add' | 'replace'
 export type AuthenticationPurpose = 'login' | 'reauth'
+export type RecoveryMethod = 'email_and_code' | 'code'
 
 type PasskeyChallenge<Options> = { challenge_id: string; method: 'webauthn'; publicKey: Options }
 export type KeyChallenge = {
@@ -21,16 +22,22 @@ export type GetProof = PasskeyProof | (SignatureProof & { credential_id: string 
 type Flow = { flow_id: string }
 type SignedIn = { user: User }
 type Actions = {
-  '/register/start': [{ id: string; display_name: string; email: string }, Flow]
+  '/register/start': [
+    { id: string; display_name: string; email?: string },
+    Flow & { next_step: 'verify_email' | 'register_credential' },
+  ]
   '/register/email': [Flow & { email_token: string }, object]
   '/login/start': [{ id: string; method: Method }, GetChallenge]
   '/login/finish': [{ challenge_id: string; proof: GetProof }, SignedIn]
   '/logout': [Record<string, never>, object]
   '/reauth/start': [{ method: Method }, GetChallenge]
   '/reauth/finish': [{ challenge_id: string; proof: GetProof }, Flow]
-  '/recovery/start': [{ id: string }, Flow & { email_hint: string }]
+  '/recovery/start': [
+    { id: string; method?: RecoveryMethod },
+    Flow & ({ next_step: 'recovery_email'; email_hint: string } | { next_step: 'recovery_code' }),
+  ]
   '/recovery/email': [Flow & { email: string }, object]
-  '/recovery/verify': [Flow & { email_token: string; recovery_code: string }, object]
+  '/recovery/verify': [Flow & { email_token?: string; recovery_code: string }, object]
   '/credentials/start': [Flow & { method: Method }, CreateChallenge]
   '/credentials/finish': [{ challenge_id: string; proof: CreateProof }, SignedIn & { recovery_codes?: string[] }]
 }
@@ -73,6 +80,12 @@ export function post<Path extends keyof Actions>(path: Path, body: Actions[Path]
     body: JSON.stringify(body),
     ...options,
   })
+}
+
+export async function authOptions(signal?: AbortSignal): Promise<{ email_delivery_enabled: boolean }> {
+  const options = await request<{ email_delivery_enabled: boolean } | null>('/options', { signal })
+  if (typeof options?.email_delivery_enabled !== 'boolean') throw new ConnectionError()
+  return options
 }
 
 export async function currentUser(signal?: AbortSignal): Promise<User | null> {
