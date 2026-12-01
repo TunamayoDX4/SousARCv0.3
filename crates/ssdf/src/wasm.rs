@@ -6,7 +6,7 @@ use serde::{
 use serde_json::value::RawValue;
 use sousarc_model::{
   CreatePage, DocumentHeader, EditSnapshot, Entry, Hit,
-  SaveReceipt, Tree, UpdateDocument, Workshop,
+  ReorderEntries, SaveReceipt, Tree, UpdateDocument, Workshop,
 };
 use wasm_bindgen::prelude::*;
 
@@ -50,6 +50,7 @@ pub fn encode_write(
   value: JsValue,
 ) -> Result<Vec<u8>, JsValue> {
   let result = match kind {
+    "reorder" => encode_request::<ReorderEntries>(value),
     "create" => encode_request::<CreatePage<WriteBody>>(value),
     "update" => {
       encode_request::<UpdateDocument<WriteBody>>(value)

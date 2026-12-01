@@ -26,6 +26,14 @@ export interface DocumentHeader {
 export interface Tree {
   workshop: Workshop
   entries: Entry[]
+  order_versions?: { parent: string | null; kind: Entry['kind']; revision: string }[]
+}
+
+export interface ReorderEntries {
+  source_key: string
+  anchor_key: string
+  placement: 'before' | 'after'
+  base_revision: string
 }
 
 export interface Hit {

@@ -17,7 +17,16 @@ export function groupEntries(entries: Entry[]) {
     if (siblings) siblings.push(entry)
     else childrenByParent.set(parent, [entry])
   }
+  // 保存直後に追加されたPageも、権威からツリーが戻るまで正しい位置に表示する。
+  for (const siblings of childrenByParent.values()) {
+    siblings.sort((a, b) => kindOrder(a) - kindOrder(b))
+  }
   return childrenByParent
+}
+
+function kindOrder(entry: Entry) {
+  if (entry.kind !== 'tag') return 0
+  return entry.scope === 'global' ? 2 : 1
 }
 
 export interface EntryCount {

@@ -684,6 +684,7 @@ fn write_wasm_fixtures() {
   let tree = Tree {
     workshop: workshop.clone(),
     entries: vec![entry.clone()],
+    order_versions: vec![],
   };
   let hit = Hit {
     entry: entry.clone(),

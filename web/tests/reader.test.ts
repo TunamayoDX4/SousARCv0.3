@@ -180,8 +180,8 @@ test('groups nested pages and tags in document order, including entries without 
   const globalTag = entry('global', 'tag', null, 'global')
   const visiblePage = entry('visible', 'page', 'unlisted')
 
-  const groups = groupEntries([book, page, child, nextPage, bookTag, globalTag, visiblePage])
-  assert.deepEqual(groups.get(null), [book, globalTag, visiblePage])
+  const groups = groupEntries([book, page, bookTag, child, nextPage, globalTag, visiblePage])
+  assert.deepEqual(groups.get(null), [book, visiblePage, globalTag])
   assert.deepEqual(groups.get(book.key), [page, nextPage, bookTag])
   assert.deepEqual(groups.get(page.key), [child])
 })

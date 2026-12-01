@@ -20,7 +20,15 @@ pub struct Workshop {
 }
 
 #[derive(
-  Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize,
+  Clone,
+  Copy,
+  Debug,
+  PartialEq,
+  Eq,
+  PartialOrd,
+  Ord,
+  Serialize,
+  Deserialize,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -122,6 +130,37 @@ pub struct SaveReceipt {
 pub struct Tree {
   pub workshop: Workshop,
   pub entries: Vec<Entry>,
+  #[serde(default)]
+  pub order_versions: Vec<GroupVersion>,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+pub struct GroupVersion {
+  pub parent: Option<String>,
+  pub kind: Kind,
+  pub revision: String,
+}
+
+#[derive(
+  Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Placement {
+  Before,
+  After,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub struct ReorderEntries {
+  pub source_key: String,
+  pub anchor_key: String,
+  pub placement: Placement,
+  pub base_revision: String,
 }
 
 #[derive(
