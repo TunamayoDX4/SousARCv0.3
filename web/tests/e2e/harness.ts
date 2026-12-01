@@ -1,7 +1,6 @@
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import {
-  copyFile,
   mkdtemp,
   mkdir,
   writeFile,
@@ -20,6 +19,27 @@ import { setTimeout as delay } from 'node:timers/promises'
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
 const bin = process.env.SOUSARC_BIN_DIR ?? resolve(repo, 'target/debug')
 type Backend = 'fjall' | 'postgresql'
+
+let tagFixture: string | undefined
+function editorTagBinary(): string {
+  if (tagFixture) return tagFixture
+  const name = 'editor-e2e-tags'
+  const output = execFileSync('cargo', [
+    'build', '--locked', '-p', 'sousarc-documents', '--example', name, '--message-format=json-render-diagnostics',
+  ], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 16 * 1024 * 1024 })
+  // Cargo が生成した実行ファイルは権威・配信サーバーの SOUSARC_BIN_DIR と別に置ける。
+  for (const line of output.trimEnd().split('\n')) {
+    const message = JSON.parse(line)
+    const executable: unknown = message.executable
+    if (message.reason === 'compiler-artifact' && message.target.name === name
+        && message.target.kind.includes('example') && typeof executable === 'string') {
+      tagFixture = executable
+      return executable
+    }
+  }
+  throw new Error('テスト用タグの実行ファイルを特定できませんでした。')
+}
+
 async function availablePort() {
   const s = createServer()
   s.listen(0, '127.0.0.1')
@@ -248,15 +268,9 @@ mail_from="sousarc@localhost.test"
       }
     }
     async function seedEditorTags(ownerKey: string, workshopKey: string, bookKey: string) {
-      const manifest = join(repo, 'web/tests/e2e/fixtures/editor-tags/Cargo.toml')
-      const target = join(repo, 'target/editor-e2e-fixtures')
-      const lock = join(dir, 'Cargo.lock')
-      await copyFile(join(repo, 'Cargo.lock'), lock)
-      execFileSync('cargo', ['build', '--manifest-path', manifest, '--target-dir', target], {
-        cwd: repo, env: { ...env, CARGO_RESOLVER_LOCKFILE_PATH: lock }, stdio: ['ignore', 'ignore', 'inherit'],
-      })
+      const fixture = editorTagBinary()
       await restart(async () => {
-        execFileSync(join(target, 'debug/editor-e2e-tags'), [backend, ownerKey, workshopKey, bookKey], {
+        execFileSync(fixture, [backend, ownerKey, workshopKey, bookKey], {
           cwd: dir, env, stdio: ['ignore', 'ignore', 'inherit'],
         })
       })

@@ -24,3 +24,7 @@ sousarc-fjall = { path = "../fjall" }
 sousarc-postgres = { path = "../postgres" }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
+
+[[example]]
+name = "editor-e2e-tags"
+path = "../../web/tests/e2e/fixtures/editor-tags/main.rs"
