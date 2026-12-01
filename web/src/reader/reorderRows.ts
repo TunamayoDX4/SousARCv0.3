@@ -1,10 +1,19 @@
-import type { Entry, Tree } from './types.ts'
+import type { Entry, MovePage, Tree, TreeMove } from './types.ts'
 
 export interface ReorderRow {
   entry: Entry
   siblings: Entry[]
   index: number
   revision: string
+  childPageRevision: string
+}
+
+function hasOrderGroup(entry: Entry) {
+  switch (entry.kind) {
+    case 'book': return entry.scope === null && entry.parent === null
+    case 'page': return entry.scope === null && entry.parent !== null
+    case 'tag': return entry.parent === null ? entry.scope === 'workshop' : entry.scope === 'book'
+  }
 }
 
 export function reorderRows(tree: Tree) {
@@ -13,8 +22,7 @@ export function reorderRows(tree: Tree) {
     [groupKey(group.parent, group.kind), group.revision]))
   const groups = new Map<string, Entry[]>()
   for (const entry of tree.entries) {
-    if (entry.workshop !== tree.workshop.key) continue
-    if (entry.kind === 'tag' && entry.scope !== 'workshop' && entry.scope !== 'book') continue
+    if (entry.workshop !== tree.workshop.key || !hasOrderGroup(entry)) continue
     // 表示上はルートに補われた行も、保存時の親が異なれば別の兄弟として扱う。
     const key = groupKey(entry.parent, entry.kind)
     const siblings = groups.get(key)
@@ -23,9 +31,63 @@ export function reorderRows(tree: Tree) {
   }
   const rows = new Map<string, ReorderRow>()
   for (const [key, siblings] of groups) {
-    if (siblings.length < 2) continue
     const revision = revisions.get(key) ?? '0'
-    siblings.forEach((entry, index) => rows.set(entry.key, { entry, siblings, index, revision }))
+    siblings.forEach((entry, index) => rows.set(entry.key, {
+      entry, siblings, index, revision,
+      childPageRevision: revisions.get(groupKey(entry.key, 'page')) ?? '0',
+    }))
   }
   return rows
+}
+
+type Rows = ReadonlyMap<string, ReorderRow>
+type Placement = MovePage['placement']
+
+export function rowPlacement(source: Entry, target: Entry, fraction: number): Placement | null {
+  if (!(fraction >= 0 && fraction < 1)) return null
+  if (source.kind === 'page') {
+    if (target.kind === 'book') return 'last'
+    if (target.kind === 'page') {
+      if (fraction < 0.25) return 'before'
+      return fraction < 0.75 ? 'last' : 'after'
+    }
+  }
+  return fraction < 0.5 ? 'before' : 'after'
+}
+
+// Bookまでの経路を取得する。壊れた親参照を移動先として使わない。
+export function parentPath(rows: Rows, key: string | null): string[] | null {
+  const path = new Set<string>()
+  while (key !== null && !path.has(key)) {
+    const entry = rows.get(key)?.entry
+    if (!entry || entry.kind === 'tag') return null
+    path.add(key)
+    if (entry.kind === 'book') return [...path]
+    key = entry.parent
+  }
+  return null
+}
+
+export function treeMove(rows: Rows, sourceKey: string, targetKey: string, placement: Placement): TreeMove | null {
+  const source = rows.get(sourceKey)
+  const target = rows.get(targetKey)
+  if (!source || !target || sourceKey === targetKey) return null
+
+  if (placement !== 'last' && source.siblings === target.siblings) {
+    if (target.index === source.index + (placement === 'before' ? 1 : -1)) return null
+    return { source_key: sourceKey, anchor_key: targetKey, placement, base_revision: source.revision }
+  }
+
+  if (source.entry.kind !== 'page' || source.entry.parent === null || target.entry.kind === 'tag') return null
+  if (placement !== 'last' && target.entry.kind !== 'page') return null
+  const parent = placement === 'last' ? targetKey : target.entry.parent
+  if (parent === null || !parentPath(rows, source.entry.parent)) return null
+  const path = parentPath(rows, parent)
+  if (!path || path.includes(sourceKey)) return null
+  return {
+    source_key: sourceKey, source_parent_key: source.entry.parent, destination_parent_key: parent,
+    anchor_key: placement === 'last' ? null : targetKey, placement,
+    source_revision: source.revision,
+    destination_revision: placement === 'last' ? target.childPageRevision : target.revision,
+  }
 }

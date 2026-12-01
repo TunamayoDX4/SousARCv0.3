@@ -1,7 +1,7 @@
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { countEntries, groupEntries, type EntryCount } from './tree.ts'
 import { useTreeReorder } from './useTreeReorder.ts'
-import type { Entry, ReorderEntries, Tree } from './types.ts'
+import type { Entry, Tree, TreeMove } from './types.ts'
 
 const scopeLabels = { global: 'Global', workshop: 'WorkShop Local', book: 'Book Local' } as const
 
@@ -43,15 +43,25 @@ export function Navigation({ tree, showTags, current, onOpen, onReorder }: {
   showTags: boolean
   current: string | null
   onOpen: (entry: Entry) => void
-  onReorder: (input: ReorderEntries) => Promise<void>
+  onReorder: (input: TreeMove) => Promise<void>
 }) {
   const { groups, counts } = useMemo(() => {
     const groups = groupEntries(tree.entries)
     return { groups, counts: countEntries(groups) }
   }, [tree.entries])
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
-  const reorder = useTreeReorder(tree, showTags, current, onReorder)
+  const reorder = useTreeReorder(tree, showTags, current, onReorder, expand)
   const instructions = useId()
+
+  function expand(path: string[]) {
+    if (!path.some(key => collapsed.has(key))) return false
+    setCollapsed(previous => {
+      const next = new Set(previous)
+      for (const key of path) next.delete(key)
+      return next
+    })
+    return true
+  }
 
   function toggle(key: string) {
     reorder.cancel()
@@ -75,15 +85,16 @@ export function Navigation({ tree, showTags, current, onOpen, onReorder }: {
             onClick={() => toggle(entry.key)}>{expanded ? '▾' : '▸'}</button>
             : <span className="reader-branch-mark" aria-hidden="true" />}
           <EntryButton entry={entry} count={counts.get(entry.key)} current={current} onOpen={onOpen} />
-          {row && <button type="button" className="reader-reorder" aria-label={`${entry.title}の並べ替え`}
-            aria-describedby={instructions} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-            title="ドラッグまたは Alt + ↑ / ↓ で並べ替え" {...reorder.handleProps(row)}>
+          <button type="button" className="reader-reorder" aria-label={`${entry.title}の並べ替え`}
+            disabled={!row} aria-describedby={row ? instructions : undefined}
+            aria-keyshortcuts={row ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+            title={row ? 'ドラッグまたは Alt + ↑ / ↓ で並べ替え' : undefined} {...(row && reorder.handleProps(row))}>
             <svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true">
               <circle cx="3" cy="3" r="1.5" /><circle cx="9" cy="3" r="1.5" />
               <circle cx="3" cy="8" r="1.5" /><circle cx="9" cy="8" r="1.5" />
               <circle cx="3" cy="13" r="1.5" /><circle cx="9" cy="13" r="1.5" />
             </svg>
-          </button>}
+          </button>
           {expanded && children && <ul>{renderBranch(children)}</ul>}
         </li>
       )
@@ -108,10 +119,9 @@ export function Navigation({ tree, showTags, current, onOpen, onReorder }: {
 
   const roots = groups.get(null)
   return <>
-    <div className="reader-reorder-message" role="status">{reorder.notice.status}</div>
-    {reorder.notice.alert && <div className="reader-reorder-message" role="alert">{reorder.notice.alert}</div>}
+    <div className="reader-reorder-message" role="status">{reorder.status}</div>
     {roots?.length ? <>
-      <span id={instructions} hidden>ドラッグするか、Altキーを押しながら上下の矢印キーで移動します。</span>
+      <span id={instructions} hidden>ドラッグで移動します。Pageを別のPageの上端・下端に置くとその前・後へ、中央に置くと子Pageの末尾へ移動します。Bookに置くと直下のPageの末尾へ移動します。Altキーと上下の矢印キーで兄弟の順番を変更できます。</span>
       <ul className="reader-tree" aria-label={`${tree.workshop.title}の文書ツリー`} tabIndex={-1} {...reorder.listProps}>
         {renderBranch(roots)}
       </ul>
