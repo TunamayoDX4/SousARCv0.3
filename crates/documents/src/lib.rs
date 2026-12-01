@@ -3,6 +3,7 @@
 
 mod api;
 mod catalog;
+pub mod hooks;
 mod index;
 mod seed;
 
