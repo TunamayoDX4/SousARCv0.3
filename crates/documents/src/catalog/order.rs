@@ -1,10 +1,11 @@
-use super::{EntryRow, parse_key};
+use super::{EntryRow, Namespace, encode, parse_key};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sousarc_model::{
   Entry, GroupVersion, Kind, Placement, Scope, Workshop,
 };
-use std::collections::{BTreeMap, HashMap};
+use sousarc_store::Batch;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
 #[derive(
@@ -24,6 +25,14 @@ pub(crate) struct Group {
 }
 
 impl Group {
+  pub(crate) fn pages(workshop: Uuid, parent: Uuid) -> Self {
+    Self {
+      workshop,
+      parent: Some(parent),
+      kind: Kind::Page,
+    }
+  }
+
   pub(crate) fn of(entry: &Entry) -> Option<Self> {
     let workshop = parse_key(entry.workshop.as_deref()?)?;
     let parent = match (
@@ -66,6 +75,25 @@ pub(crate) struct OrderRecord {
   pub(crate) keys: Vec<Uuid>,
 }
 
+impl OrderRecord {
+  pub(crate) fn replace(
+    batch: &mut Batch,
+    namespace: Namespace,
+    group: Group,
+    keys: Vec<Uuid>,
+  ) -> Result<()> {
+    let order = Self {
+      group,
+      keys,
+      revision: Uuid::now_v7().to_string(),
+    };
+    batch
+      .writes
+      .push((namespace.order(group), Some(encode(&order)?)));
+    Ok(())
+  }
+}
+
 #[derive(Default)]
 pub(crate) struct Siblings {
   keys: Vec<Uuid>,
@@ -77,29 +105,36 @@ impl Siblings {
     self.revision.as_deref().unwrap_or("0")
   }
 
-  pub(crate) fn moved(
+  pub(crate) fn without(&self, source: Uuid) -> Vec<Uuid> {
+    self
+      .keys
+      .iter()
+      .copied()
+      .filter(|&key| key != source)
+      .collect()
+  }
+
+  pub(crate) fn placed(
     &self,
     source: Uuid,
-    anchor: Uuid,
-    placement: Placement,
+    anchor: Option<(Uuid, Placement)>,
   ) -> Result<Option<Vec<Uuid>>> {
-    let position = |key| {
-      self
-        .keys
-        .iter()
-        .position(|&id| id == key)
-        .context("visible sibling missing")
-    };
-    let from = position(source)?;
-    let at = position(anchor)?
-      + usize::from(placement == Placement::After);
-    if at == from || at == from + 1 {
+    if anchor.is_some_and(|(key, _)| key == source) {
       return Ok(None);
     }
-    let mut keys = self.keys.clone();
-    keys.remove(from);
-    keys.insert(if from < at { at - 1 } else { at }, source);
-    Ok(Some(keys))
+    let mut keys = self.without(source);
+    let at = match anchor {
+      Some((anchor, placement)) => {
+        keys
+          .iter()
+          .position(|&key| key == anchor)
+          .context("visible anchor missing")?
+          + usize::from(placement == Placement::After)
+      }
+      None => keys.len(),
+    };
+    keys.insert(at, source);
+    Ok((keys != self.keys).then_some(keys))
   }
 }
 
@@ -190,6 +225,27 @@ impl Projection {
     view.groups.retain(|_, siblings| {
       view.positions.contains_key(&siblings.keys[0])
     });
+    // 最後のPageが抜けた親も、次に受け取る移動の基準版を公開する。
+    for (group, record) in orders {
+      if group.kind == Kind::Page
+        && let Some(parent) = group.parent
+        && view.book(parent).is_some()
+        && entries[&parent]
+          .entry
+          .workshop
+          .as_deref()
+          .and_then(parse_key)
+          == Some(group.workshop)
+      {
+        view.groups.insert(
+          group,
+          Siblings {
+            keys: Vec::new(),
+            revision: Some(record.revision),
+          },
+        );
+      }
+    }
 
     let mut shared: Vec<_> = global
       .iter()
@@ -220,8 +276,26 @@ impl Projection {
     self.positions.get(&key).map(|position| position.rank)
   }
 
-  pub(super) fn book(&self, key: Uuid) -> Option<Uuid> {
+  pub(crate) fn book(&self, key: Uuid) -> Option<Uuid> {
     self.positions.get(&key)?.book
+  }
+
+  pub(crate) fn page_subtree(
+    &self,
+    workshop: Uuid,
+    root: Uuid,
+  ) -> HashSet<Uuid> {
+    let mut subtree = HashSet::new();
+    let mut pending = vec![root];
+    while let Some(key) = pending.pop() {
+      subtree.insert(key);
+      if let Some(children) =
+        self.siblings(Group::pages(workshop, key))
+      {
+        pending.extend(&children.keys);
+      }
+    }
+    subtree
   }
 
   pub(crate) fn siblings(

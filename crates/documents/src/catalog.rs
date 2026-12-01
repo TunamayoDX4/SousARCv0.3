@@ -1,7 +1,7 @@
 mod order;
 use anyhow::{Context, Result, ensure};
 use order::Projection;
-pub(crate) use order::{Group, OrderRecord};
+pub(crate) use order::{Group, OrderRecord, Siblings};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sousarc_model::{
   DocumentCrumb, Entry, Kind, Scope, User, Workshop,
@@ -51,6 +51,10 @@ impl Namespace {
 
   pub(crate) fn order(self, group: Group) -> String {
     format!("{}order/{}", self.prefix("catalog"), group.path())
+  }
+
+  pub(crate) fn page_parent(self, key: Uuid) -> String {
+    format!("{}parent/{key}", self.prefix("catalog"))
   }
 
   pub(crate) fn working_entry(self, key: Uuid) -> String {
@@ -227,6 +231,7 @@ impl Catalog {
     let mut entries = BTreeMap::new();
     let mut changes = BTreeMap::new();
     let mut orders = BTreeMap::new();
+    let mut parents = Vec::new();
     for (key, data) in &local_rows {
       let relative = &key[local.len()..];
       if let Some(key) = relative.strip_prefix("workshop/") {
@@ -254,12 +259,24 @@ impl Catalog {
           "order group mismatch"
         );
         orders.insert(record.group, record);
+      } else if let Some(key) = relative.strip_prefix("parent/")
+      {
+        parents
+          .push((Uuid::parse_str(key)?, decode::<Uuid>(data)?));
       }
     }
     let mut working = BTreeMap::new();
     for (key, change) in changes {
       working.insert(key, change.version);
       entries.insert(key, change.row);
+    }
+    // 親の移動は本文・タイトルの版と独立しており、旧作業版よりも優先する。
+    for (key, parent) in parents {
+      if let Some(row) = entries.get_mut(&key)
+        && row.entry.kind == Kind::Page
+      {
+        row.entry.parent = Some(parent.to_string());
+      }
     }
     let projection =
       Projection::build(&workshops, &entries, &global, orders);
@@ -311,23 +328,26 @@ impl Catalog {
   pub(crate) fn has_book_id(
     &self,
     parent: Uuid,
-    workshop: &str,
     id: &str,
   ) -> bool {
-    let book = self.projection.book(parent);
-    self.entries.iter().any(|(&key, row)| {
-      let entry = &row.entry;
-      entry.id.as_deref() == Some(id)
-        && entry.workshop.as_deref() == Some(workshop)
-        && match (entry.kind, entry.scope) {
-          (Kind::Book | Kind::Page, None) => {
-            self.projection.book(key) == book
-          }
-          (Kind::Tag, Some(Scope::Book)) => {
-            entry.parent.as_deref().and_then(parse_key) == book
-          }
-          _ => false,
+    self.projection.book(parent).is_some_and(|book| {
+      self.book_ids(book).any(|existing| existing == id)
+    })
+  }
+
+  pub(crate) fn book_ids(
+    &self,
+    book: Uuid,
+  ) -> impl Iterator<Item = &str> {
+    self.visible().filter_map(move |(key, row)| {
+      let id = row.entry.id.as_deref()?;
+      let namespace = match row.entry.scope {
+        Some(Scope::Book) => {
+          row.entry.parent.as_deref().and_then(parse_key)
         }
+        _ => self.projection.book(key),
+      };
+      (namespace == Some(book)).then_some(id)
     })
   }
 

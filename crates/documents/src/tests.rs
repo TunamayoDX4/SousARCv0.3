@@ -904,3 +904,6 @@ mod editor;
 
 #[path = "tests_order.rs"]
 mod order;
+
+#[path = "tests_move.rs"]
+mod page_moves;

@@ -61,7 +61,7 @@ fn change(
   }
 }
 
-async fn header(
+pub(super) async fn header(
   app: &Router,
   owner: &User,
   key: &str,

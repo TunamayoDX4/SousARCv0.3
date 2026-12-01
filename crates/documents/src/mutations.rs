@@ -1,4 +1,6 @@
 //! 作業版・保存要求の結果・検索索引・配信イベントを同じ比較付きバッチで確定する。
+mod page_move;
+
 use crate::{
   api::{ApiError, ApiResult, Owner, msgpack, no_store},
   catalog::{
@@ -50,6 +52,10 @@ pub fn editor_router(
   Router::new()
     .route("/pages", post(create))
     .route("/workshops/{key}/tree/reorder", post(reorder))
+    .route(
+      "/workshops/{key}/tree/move-page",
+      post(page_move::move_page),
+    )
     .route("/documents/{key}/edit", get(snapshot).post(update))
     .layer(middleware::map_response(no_store))
     .with_state(Editor {
@@ -259,7 +265,7 @@ impl Change {
     {
       Action::Create { id } => {
         if id.as_deref().is_some_and(|id| {
-          catalog.has_book_id(self.target, workshop, id)
+          catalog.has_book_id(self.target, id)
         }) {
           return Err(ApiError(StatusCode::CONFLICT));
         }
@@ -501,23 +507,16 @@ async fn reorder(
     if input.base_revision != siblings.revision() {
       return Err(ApiError(StatusCode::CONFLICT));
     }
-    let Some(keys) =
-      siblings.moved(source, anchor, input.placement)?
+    let Some(keys) = siblings
+      .placed(source, Some((anchor, input.placement)))?
     else {
       return Ok(StatusCode::NO_CONTENT.into_response());
     };
-    let record = OrderRecord {
-      group,
-      keys,
-      revision: Uuid::now_v7().to_string(),
-    };
     let mut batch = Batch {
       checks: vec![(namespace.revision(), before)],
-      writes: vec![(
-        namespace.order(group),
-        Some(encode(&record)?),
-      )],
+      ..Batch::default()
     };
+    OrderRecord::replace(&mut batch, namespace, group, keys)?;
     advance(&mut batch, namespace);
     if state.store.commit(batch).await? {
       return Ok(StatusCode::NO_CONTENT.into_response());

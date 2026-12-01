@@ -5,7 +5,7 @@ use sousarc_model::{
   CreatePage, Placement, ReorderEntries, SaveReceipt,
 };
 
-fn member(
+pub(super) fn member(
   kind: Kind,
   workshop: Option<&str>,
   parent: Option<&Entry>,
@@ -39,7 +39,7 @@ fn move_entry(
   }
 }
 
-async fn tree(
+pub(super) async fn tree(
   routes: &Router,
   owner: &User,
   workshop: &str,
@@ -65,7 +65,7 @@ fn revision<'a>(tree: &'a Tree, entry: &Entry) -> &'a str {
     .map_or("0", |g| g.revision.as_str())
 }
 
-fn ids(entries: &[Entry]) -> Vec<&str> {
+pub(super) fn ids(entries: &[Entry]) -> Vec<&str> {
   entries.iter().map(|e| e.key.as_str()).collect()
 }
 
