@@ -1,12 +1,66 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addTab, closeTab, forgetTabs, initialTabs, openAddressTab, reconcileTab, reference, restoreTabs, saveTabs, selectTab, selectedEntry, updateTab } from '../src/reader/tabs.ts'
+import { addTab, beginEditing, closeTab, exitEditor, forgetTabs, initialTabs, openAddressTab, openEntryTab,
+  reconcileTab, reference, restoreTabs, savedEditor, saveTabs, selectTab, selectedEntry, updateTab } from '../src/reader/tabs.ts'
 import { moveLayout, panes, resizeLayout } from '../src/reader/layout.ts'
 import type { Entry } from '../src/reader/types.ts'
 
 const shop = { key: 'work', id: 'library', title: 'Library' }
 const book: Entry = { key: 'book', kind: 'book', title: 'Book', id: null, parent: null, workshop: shop.key, scope: null }
 const tree = { workshop: shop, entries: [book] }
+const parentTab = updateTab(initialTabs(), 1, { selection: reference(book), workshop: shop.key, position: 200 })
+const creating = { mode: 'create', sessionId: 'create-session', entry: book } as const
+const child: Entry = { ...book, kind: 'page', key: 'child', parent: book.key, title: 'Child' }
+
+test('closing or cancelling creation returns to the originating parent even with intervening tabs', () => {
+  const state = beginEditing(addTab(parentTab, shop.key), 1, creating)
+  assert.equal(state.active, 3)
+  assert.equal(state.tabs[2].parentTab, 1)
+  for (const closed of [closeTab(state, 3), exitEditor(state, 3, creating.sessionId)]) {
+    assert.equal(closed.active, 1)
+    assert.equal(closed.tabs.length, 2)
+    assert.equal(closed.tabs[0].position, 200)
+  }
+  const orphan = exitEditor(closeTab(state, 1), 3, creating.sessionId)
+  assert.equal(orphan.active, 3)
+  assert.equal(orphan.tabs.at(-1)?.editor, undefined)
+  assert.deepEqual(orphan.tabs.at(-1)?.selection, reference(book))
+})
+
+test('a late save promotes only its original session and preserves the foreground view', () => {
+  const draft = beginEditing(parentTab, 1, creating)
+  const target = openEntryTab(draft, 2, book, shop.key, 'section')
+  assert.equal(target.active, 3)
+  assert.equal(target.tabs[1].editor, creating)
+  const promoted = savedEditor(target, 2, creating.sessionId, child)
+  assert.equal(promoted.active, 3)
+  assert.deepEqual(promoted.tabs[1].editor, { mode: 'update', sessionId: creating.sessionId, entry: child })
+  assert.equal(promoted.tabs[0].position, 200)
+  assert.equal(promoted.tabs[2].position, 'section')
+  assert.deepEqual(promoted.tabs[1].selection, reference(child))
+  const viewed = exitEditor(promoted, 2, creating.sessionId)
+  assert.deepEqual(viewed.tabs[1].selection, reference(child))
+  assert.equal(viewed.tabs[1].editor, undefined)
+
+  const reused = beginEditing(closeTab(draft, 2), 1, { ...creating, sessionId: 'other-session' })
+  assert.equal(reused.active, 2)
+  assert.strictEqual(savedEditor(reused, 2, creating.sessionId, child), reused)
+  assert.strictEqual(exitEditor(reused, 2, creating.sessionId), reused)
+})
+
+test('opening an edited document from navigation, a copied address, or a second edit action selects its editor', () => {
+  const ordinary = openEntryTab(addTab(parentTab, shop.key), 2, book, shop.key, null)
+  const split = { ...ordinary, layout: moveLayout(ordinary.layout, 2, { kind: 'split', pane: 1, edge: 'right' }) }
+  const editing = beginEditing(split, 1, { mode: 'update', entry: book, sessionId: 'first' })
+  const other = selectTab(editing, 2)
+  for (const next of [openEntryTab(other, 2, book, shop.key, null), openAddressTab(other, book),
+    beginEditing(other, 2, { mode: 'update', entry: book, sessionId: 'second' })]) {
+    assert.equal(next.active, 1)
+    assert.equal(next.tabs.length, 2)
+    assert.deepEqual(next.tabs, editing.tabs)
+    assert.equal(next.tabs[0].position, 200)
+  }
+})
 
 test('only initial discovery opens the first entry; explicit empty tabs survive a fresh tree', () => {
   const first = reconcileTab(initialTabs().tabs[0], [shop], tree)
@@ -94,6 +148,20 @@ test('tab snapshots belong to the confirmed owner and a late pagehide cannot und
     saveTabs('owner', state)
     assert.deepEqual(restoreTabs('owner'), state)
     assert.deepEqual(restoreTabs('other'), initialTabs())
+    const editing = beginEditing(parentTab, 1, creating)
+    restoreTabs('owner')
+    saveTabs('owner', editing)
+    assert.deepEqual(restoreTabs('owner'), editing)
+    assert.deepEqual(restoreTabs('other'), initialTabs())
+    restoreTabs('owner')
+    const promoted = savedEditor(editing, 2, creating.sessionId, child)
+    saveTabs('owner', promoted)
+    assert.deepEqual(restoreTabs('owner').tabs[1].editor, promoted.tabs[1].editor)
+    for (const editor of [{ ...creating, sessionId: '' }, { ...creating, entry: child }, { mode: 'invalid' }]) {
+      const tabs = [editing.tabs[0], { ...editing.tabs[1], editor }]
+      storage.set('sousarc.reader.tabs.v2', JSON.stringify({ owner: 'owner', ...editing, tabs }))
+      assert.deepEqual(restoreTabs('owner'), initialTabs())
+    }
     forgetTabs()
     saveTabs('other', state)
     assert.equal(storage.size, 0)
@@ -127,5 +195,29 @@ test('tab snapshots belong to the confirmed owner and a late pagehide cannot und
     forgetTabs()
     if (descriptor) Object.defineProperty(globalThis, 'sessionStorage', descriptor)
     else Reflect.deleteProperty(globalThis, 'sessionStorage')
+  }
+})
+
+test('a newly opened browser tab isolates its editor sessions from the opener, while reload restores its own', t => {
+  const source = beginEditing(parentTab, 1, creating)
+  const snapshot = JSON.stringify({ owner: 'owner', ...source })
+  const stored = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  const browser = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+    getItem: () => snapshot, removeItem: () => {},
+  } })
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { opener: {} } })
+  let navigation = 'navigate'
+  t.mock.method(performance, 'getEntriesByType', () => [{ type: navigation }])
+  try {
+    assert.deepEqual(restoreTabs('owner'), initialTabs())
+    navigation = 'reload'
+    assert.deepEqual(restoreTabs('owner'), source)
+  } finally {
+    forgetTabs()
+    if (stored) Object.defineProperty(globalThis, 'sessionStorage', stored)
+    else Reflect.deleteProperty(globalThis, 'sessionStorage')
+    if (browser) Object.defineProperty(globalThis, 'window', browser)
+    else Reflect.deleteProperty(globalThis, 'window')
   }
 })

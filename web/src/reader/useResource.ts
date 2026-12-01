@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { decode } from '../wasm'
 import { createReaderApi, ReaderHttpError, readerRoutes, type ReaderPayload } from './api.ts'
-import type { Tree } from './types.ts'
+import { applySavedEntry } from './tree.ts'
+import type { Entry, Tree } from './types.ts'
 
 const get = createReaderApi(decode)
 
@@ -11,9 +12,9 @@ function failure(error: unknown): { phase: 'missing' | 'error' } {
   return { phase: error instanceof ReaderHttpError && error.status === 404 ? 'missing' : 'error' }
 }
 
-export function useResource<K extends keyof ReaderPayload>(kind: K, path: string | null) {
+export function useResource<K extends keyof ReaderPayload>(kind: K, path: string | null, refresh = 0) {
   const [attempt, setAttempt] = useState(0)
-  const request = useMemo(() => ({ kind, path, attempt }), [kind, path, attempt])
+  const request = useMemo(() => ({ kind, path, attempt, refresh }), [kind, path, attempt, refresh])
   const [settled, setSettled] = useState<{
     request: typeof request
     result: Result<ReaderPayload[K]>
@@ -34,8 +35,11 @@ export function useResource<K extends keyof ReaderPayload>(kind: K, path: string
     return () => controller.abort()
   }, [request])
 
+  // 保存後の再取得中も同じ文書を表示してスクロール位置を保つ。
+  const refreshing = settled?.result.phase === 'ready' && settled.request.kind === kind
+    && settled.request.path === path && settled.request.refresh !== refresh
   const result: Result<ReaderPayload[K]> | { phase: 'idle' | 'loading' } =
-    settled?.request === request ? settled.result : { phase: path === null ? 'idle' : 'loading' }
+    settled?.request === request || refreshing ? settled.result : { phase: path === null ? 'idle' : 'loading' }
   return {
     result,
     retry: () => setAttempt(previous => previous + 1),
@@ -48,14 +52,16 @@ export function useWorkshopTrees(keys: string[]) {
   const requests = useRef(new Map<string, AbortController>())
   const signature = [...new Set(keys)].sort().join(',')
 
-  const load = useCallback((key: string) => {
+  const load = useCallback((key: string, saved?: Entry) => {
     requests.current.get(key)?.abort()
     const controller = new AbortController()
     requests.current.set(key, controller)
     setResults(previous => {
       if (!previous.has(key)) return previous
       const next = new Map(previous)
-      next.delete(key)
+      const result = previous.get(key)
+      if (saved && result?.phase === 'ready') next.set(key, { phase: 'ready', value: applySavedEntry(result.value, saved) })
+      else next.delete(key)
       return next
     })
     function settle(result: Result<Tree>) {
@@ -86,5 +92,8 @@ export function useWorkshopTrees(keys: string[]) {
       pending.clear()
     }
   }, [])
-  return { results, retry: load }
+  function refreshAfterSave(entry: Entry) {
+    if (entry.workshop && requests.current.has(entry.workshop)) load(entry.workshop, entry)
+  }
+  return { results, retry: load, refreshAfterSave }
 }

@@ -193,6 +193,8 @@
 .reader-entry:focus-visible, .reader-disclosure:focus-visible { outline-offset: 0; }
 .reader-main { flex: 1; min-width: 0; min-height: 0; padding: clamp(1rem, 3vw, 2rem); background: var(--surface); }
 .reader-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.reader-panel[hidden] { display: none; }
+.reader-editor-panel > .reader-main { display: flex; flex-direction: column; padding: 0; }
 .reader-empty { display: grid; justify-items: start; gap: 0.6rem; max-width: var(--measure); margin-inline: auto; color: #454545; }
 .reader-empty p { margin: 0; }
 .reader-result-context, .reader-link small { color: #505550; font-size: 0.85rem; }

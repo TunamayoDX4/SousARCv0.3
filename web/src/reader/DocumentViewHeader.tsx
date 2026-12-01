@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react'
 import { documentUrl } from './documentAddress.ts'
 import type { DocumentHeader, Entry } from './types.ts'
+import { headerActions } from './useEditorActions'
 
 const tagKinds = { global: 'Global Tag', workshop: 'WorkShop Local Tag', book: 'Book Local Tag' }
 
@@ -48,14 +49,17 @@ function Address({ breadcrumbs, onOpen }: {
   </>
 }
 
-export function DocumentViewHeader({ entry, info, failed, retry, onOpen }: {
+export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreateChild, onUpdate }: {
   entry: Entry
   info: DocumentHeader | null
   failed: boolean
   retry: () => void
   onOpen: (entry: Entry) => void
+  onCreateChild: (entry: Entry) => void
+  onUpdate: (entry: Entry) => void
 }) {
   const isDocument = entry.kind !== 'tag'
+  const actions = headerActions(info, onCreateChild, onUpdate)
   const summary = info?.summary?.trim()
 
   return (
@@ -65,8 +69,8 @@ export function DocumentViewHeader({ entry, info, failed, retry, onOpen }: {
         <strong>{info?.entry.title ?? entry.title}</strong>
         <span className="reader-document-kind">{kindLabel(entry)}</span>
         {(isDocument || entry.scope !== 'global') && <div className="reader-document-actions">
-          {isDocument && <button type="button" disabled>子ページ作成</button>}
-          <button type="button" disabled>編集</button>
+          {isDocument && <button type="button" disabled={!actions.createChild} onClick={actions.createChild}>子ページ作成</button>}
+          <button type="button" disabled={!actions.update} onClick={actions.update}>編集</button>
         </div>}
       </div>
       {!!info?.tags.length && <ul className="reader-document-tags" aria-label="付与タグ">

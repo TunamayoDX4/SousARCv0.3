@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { createReaderApi, readerRoutes } from '../src/reader/api.ts'
 import { documentUrl, readAddress } from '../src/reader/documentAddress.ts'
-import { countEntries, groupEntries } from '../src/reader/tree.ts'
-import type { Entry } from '../src/reader/types.ts'
+import { moveLayout, paneFor } from '../src/reader/layout.ts'
+import { addTab, initialTabs, reference, updateTab, type Tabs } from '../src/reader/tabs.ts'
+import { applySavedEntry, countEntries, groupEntries } from '../src/reader/tree.ts'
+import type { DocumentHeader, Entry } from '../src/reader/types.ts'
+import { headerActions, useCreateChildPage, useUpdateDocument } from '../src/reader/useEditorActions.ts'
 
 test('builds routes for workshop, document, tag, and both search scopes', () => {
   assert.equal(readerRoutes.workshops, '/workshops')
@@ -111,6 +116,60 @@ test('drops a decoder result after cancellation during decoding', async () => {
 function entry(key: string, kind: Entry['kind'], parent: string | null, scope: Entry['scope'] = null): Entry {
   return { key, kind, id: null, title: key, parent, workshop: scope === 'global' ? null : 'workshop', scope }
 }
+
+test('header permissions independently bind each editor action to the tab and pane that rendered it', () => {
+  const parent = entry('parent', 'page', 'book')
+  const header: DocumentHeader = { entry: parent, tags: [], breadcrumbs: [], summary: null,
+    can_create_child_page: true, can_update_document: true }
+  let state = updateTab(addTab(initialTabs(), 'workshop'), 1, { selection: reference(parent), workshop: 'workshop' })
+  state = { ...state, layout: moveLayout(state.layout, 2, { kind: 'split', pane: 1, edge: 'right' }) }
+  const source = state.tabs[0]
+  const change = (transition: (s: Tabs) => Tabs) => { state = transition(state) }
+  function buttons(info: DocumentHeader | null) {
+    let actions!: ReturnType<typeof headerActions>
+    function Header() {
+      const create = useCreateChildPage(change)
+      const update = useUpdateDocument(change)
+      actions = headerActions(info, target => create(source, target), target => update(source, target))
+      return null
+    }
+    renderToStaticMarkup(createElement(Header))
+    return actions
+  }
+  for (const info of [null, { entry: parent } as DocumentHeader,
+    { ...header, can_create_child_page: false, can_update_document: false }]) {
+    assert.deepEqual(buttons(info), { createChild: undefined, update: undefined })
+  }
+  const create = buttons({ ...header, can_update_document: false })
+  assert.equal(create.update, undefined)
+  create.createChild!()
+  assert.deepEqual(paneFor(state.layout, source.id)?.tabs, [1, 3])
+  assert.equal(state.active, 3)
+  const child = state.tabs[2].editor!
+  assert.equal(child.entry, parent)
+  assert.equal(child.mode, 'create')
+
+  const update = buttons({ ...header, can_create_child_page: false })
+  assert.equal(update.createChild, undefined)
+  update.update!()
+  assert.equal(state.active, source.id)
+  assert.equal(state.tabs.length, 3)
+  assert.equal(state.tabs[0].editor?.mode, 'update')
+  assert.equal(state.tabs[0].editor?.entry, parent)
+  assert.notEqual(child.sessionId, state.tabs[0].editor?.sessionId)
+  assert.equal(paneFor(state.layout, 2)?.active, 2)
+})
+
+test('a save receipt inserts a new child and replaces that entry on later saves', () => {
+  const book = entry('book', 'book', null)
+  const child = entry('child', 'page', 'book')
+  const tree = { workshop: { key: 'workshop', id: 'work', title: 'Workshop' }, entries: [book] }
+  const created = applySavedEntry(tree, child)
+  assert.deepEqual(groupEntries(created.entries).get(book.key), [child])
+  const renamed = { ...child, title: 'renamed' }
+  assert.deepEqual(applySavedEntry(created, renamed).entries, [book, renamed])
+  assert.equal(applySavedEntry(created, { ...renamed, workshop: 'elsewhere' }), created)
+})
 
 test('groups nested pages and tags in document order, including entries without a visible parent', () => {
   const book = entry('book', 'book', null)

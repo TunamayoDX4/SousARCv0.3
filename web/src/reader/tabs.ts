@@ -1,5 +1,5 @@
 import { paneFor, panes, removeFromLayout, replaceNode, type Layout, type Pane } from './layout.ts'
-import type { Entry, Tree, Workshop } from './types.ts'
+import type { EditorTarget, Entry, Tree, Workshop } from './types.ts'
 
 export type Search = { query: string; workshop: string | null }
 type DocumentRef = { key: string; globalTag?: string }
@@ -13,6 +13,8 @@ export type ReaderTab = {
   searchTop: number
   showingSearch: boolean
   tags: boolean
+  editor?: EditorTarget
+  parentTab?: number
 }
 export type Tabs = { active: number; tabs: ReaderTab[]; layout: Layout }
 
@@ -44,6 +46,15 @@ export function addTab(state: Tabs, workshop: string | null, sourceTab = state.a
 export function closeTab(state: Tabs, id: number): Tabs {
   const source = paneFor(state.layout, id)
   if (!source) return state
+  const closing = state.tabs.find(tab => tab.id === id)!
+  let parent: ReaderTab | undefined
+  if (closing.editor?.mode === 'create' && state.active === id) {
+    const key = closing.editor.entry.key
+    parent = state.tabs.find(tab => tab.id === closing.parentTab && !tab.showingSearch
+      && typeof tab.selection === 'object' && tab.selection?.key === key)
+    // 元のタブが他の文書に移動したか閉じられた場合は、このタブで親を開く。
+    if (!parent) return updateTab(state, id, { editor: undefined, parentTab: undefined })
+  }
   const tabs = state.tabs.filter(tab => tab.id !== id)
   if (!tabs.length) {
     const empty = newTab(id + 1, state.tabs[0].workshop)
@@ -56,7 +67,8 @@ export function closeTab(state: Tabs, id: number): Tabs {
     const sourceIndex = panes(state.layout).findIndex(pane => pane.id === source.id)
     active = (remaining.find(pane => pane.id === source.id) ?? remaining[Math.min(sourceIndex, remaining.length - 1)]).active
   }
-  return { active, tabs, layout }
+  const next = { active, tabs, layout }
+  return parent ? selectTab(next, parent.id) : next
 }
 
 export function updateTab(state: Tabs, id: number, patch: Partial<ReaderTab>): Tabs {
@@ -68,10 +80,59 @@ export function reference(entry: Entry): DocumentRef {
   return entry.scope === 'global' ? { key: entry.key, globalTag: entry.title } : { key: entry.key }
 }
 
+function editingDocument(state: Tabs, key: string) {
+  return state.tabs.find(tab => tab.editor?.mode === 'update' && tab.editor.entry.key === key)
+}
+
+export function beginEditing(state: Tabs, sourceId: number, editor: EditorTarget): Tabs {
+  const source = state.tabs.find(tab => tab.id === sourceId)
+  if (!source || source.editor || source.showingSearch || !source.selection
+    || (source.selection !== 'first' && source.selection.key !== editor.entry.key)) return state
+  if (editor.mode === 'update') {
+    const existing = editingDocument(state, editor.entry.key)
+    if (existing) return selectTab(state, existing.id)
+  }
+  const workshop = editor.entry.workshop ?? source.workshop
+  const next = editor.mode === 'create' ? addTab(state, workshop, sourceId) : selectTab(state, sourceId)
+  return updateTab(next, next.active, { editor, selection: reference(editor.entry), workshop,
+    parentTab: editor.mode === 'create' ? sourceId : undefined })
+}
+
+export function savedEditor(state: Tabs, id: number, sessionId: string, entry: Entry): Tabs {
+  const tab = state.tabs.find(item => item.id === id)
+  if (!tab?.editor || tab.editor.sessionId !== sessionId) return state
+  return updateTab(state, id, { editor: { mode: 'update', sessionId, entry }, parentTab: undefined,
+    selection: reference(entry), workshop: entry.workshop, position: tab.editor.mode === 'create' ? 0 : tab.position })
+}
+
+export function exitEditor(state: Tabs, id: number, sessionId: string): Tabs {
+  const editor = state.tabs.find(tab => tab.id === id)?.editor
+  if (editor?.sessionId !== sessionId) return state
+  return editor.mode === 'create' ? closeTab(state, id) : updateTab(state, id, { editor: undefined })
+}
+
+// 編集中のタブには下書きと進行中の保存を残し、別の文書や検索は閲覧タブで開く。
+export function readingTab(state: Tabs, sourceId: number, workshop: string | null): Tabs {
+  const source = state.tabs.find(tab => tab.id === sourceId)
+  return source?.editor ? addTab(state, workshop, sourceId) : selectTab(state, sourceId)
+}
+
+export function openEntryTab(state: Tabs, sourceId: number, entry: Entry, workshop: string | null, anchor: string | null): Tabs {
+  const source = state.tabs.find(tab => tab.id === sourceId)
+  if (!source) return state
+  const editor = editingDocument(state, entry.key)
+  if (editor) return selectTab(state, editor.id)
+  const next = readingTab(state, sourceId, workshop)
+  return updateTab(next, next.active, { selection: reference(entry), workshop: entry.workshop ?? workshop,
+    position: anchor ?? 0, showingSearch: false, tags: entry.kind === 'tag' && source.tags })
+}
+
 export function openAddressTab(state: Tabs, entry: Entry): Tabs {
-  const opened = state.tabs.find(tab => tab.id === state.active && typeof tab.selection === 'object'
+  const editor = editingDocument(state, entry.key)
+  if (editor) return selectTab(state, editor.id)
+  const opened = state.tabs.find(tab => !tab.editor && tab.id === state.active && typeof tab.selection === 'object'
     && tab.selection?.key === entry.key)
-    ?? state.tabs.find(tab => typeof tab.selection === 'object' && tab.selection?.key === entry.key)
+    ?? state.tabs.find(tab => !tab.editor && typeof tab.selection === 'object' && tab.selection?.key === entry.key)
   if (opened) {
     return updateTab(selectTab(state, opened.id), opened.id, {
       selection: reference(entry), workshop: entry.workshop ?? opened.workshop, showingSearch: false,
@@ -114,7 +175,7 @@ export function reconcileTab(tab: ReaderTab, workshops: Workshop[], tree?: Tree)
     return entry ? { ...next, selection: reference(entry) } : next
   }
   if (tab.selection && (tree || !workshop) && !selectedEntry(tab, tree)) {
-    return { ...next, selection: null, position: 0 }
+    return { ...next, selection: null, position: 0, editor: undefined, parentTab: undefined }
   }
   return next
 }
@@ -139,6 +200,17 @@ function nullableString(value: unknown): value is string | null {
   return value === null || typeof value === 'string'
 }
 
+function validEditor(value: unknown, tab: Record<string, unknown>) {
+  if (!record(value) || typeof value.sessionId !== 'string' || !value.sessionId || !record(value.entry)) return false
+  const entry = value.entry
+  if (!record(tab.selection) || tab.selection.key !== entry.key || typeof entry.key !== 'string'
+    || typeof entry.title !== 'string' || typeof entry.workshop !== 'string' || tab.workshop !== entry.workshop
+    || !nullableString(entry.id) || !nullableString(entry.parent) || tab.showingSearch) return false
+  const document = (entry.kind === 'book' || entry.kind === 'page') && entry.scope === null
+  if (value.mode === 'create') return document && identifier(tab.parentTab) && tab.parentTab !== tab.id
+  return value.mode === 'update' && (document || (entry.kind === 'tag' && (entry.scope === 'book' || entry.scope === 'workshop')))
+}
+
 function validTab(value: unknown): value is ReaderTab {
   if (!record(value) || !identifier(value.id) || !nullableString(value.workshop)) return false
   const { selection, search } = value
@@ -147,7 +219,7 @@ function validTab(value: unknown): value is ReaderTab {
     && (search === null || (record(search) && typeof search.query === 'string' && nullableString(search.workshop)))
     && typeof value.showingSearch === 'boolean' && (!value.showingSearch || search !== null)
     && typeof value.tags === 'boolean' && (offset(value.position) || typeof value.position === 'string')
-    && offset(value.searchTop)
+    && offset(value.searchTop) && (value.editor === undefined || validEditor(value.editor, value))
 }
 
 // 各タブの所属は1か所だけで、前面のタブは所属するペインでも選択されている。
@@ -181,6 +253,8 @@ export function restoreTabs(owner: string): Tabs {
       && new Set(saved.tabs.map(tab => tab.id)).size === saved.tabs.length
       && saved.tabs.some(tab => tab.id === saved.active)) {
       const ids = saved.tabs.map(tab => tab.id)
+      const sessions = saved.tabs.flatMap(tab => tab.editor ? [tab.editor.sessionId] : [])
+      if (new Set(sessions).size !== sessions.length) return initialTabs()
       const layout = current === null ? { kind: 'pane', id: 1, tabs: ids, active: saved.active } satisfies Pane : saved.layout
       if (validLayout(layout, new Set(ids), saved.active)) return { active: saved.active, tabs: saved.tabs, layout }
     }

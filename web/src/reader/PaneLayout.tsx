@@ -88,7 +88,7 @@ export function PaneLayout({ root, active, narrow, label, select, resize, render
     const bars = Array.from(area.querySelectorAll<HTMLElement>('.reader-tab-bar'))
     function readGeometry() {
       const size = area.getBoundingClientRect()
-      const body = area.querySelector<HTMLElement>('[data-reader-pane]:not([hidden]) .reader-main')
+      const body = area.querySelector<HTMLElement>('[data-reader-pane]:not([hidden]) .reader-panel:not([hidden]) > .reader-main')
       if (!size.width || !size.height || !body) return
       const padding = getComputedStyle(body)
       const text = measure.getBoundingClientRect()

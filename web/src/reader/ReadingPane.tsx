@@ -70,27 +70,38 @@ type PaneProps = {
   tab: ReaderTab
   entry: Entry | null
   workshops: Workshop[]
+  refresh: number
   visible: boolean
   navOpen: boolean
   openNav: () => void
   metadataPhase: 'idle' | 'loading' | 'ready' | 'error' | 'missing'
   retryMetadata: () => void
   onOpen: OpenEntry
+  onCreateChild: (tab: ReaderTab, entry: Entry) => void
+  onUpdate: (tab: ReaderTab, entry: Entry) => void
   onReturn: () => void
   onMissing: (source: ReaderTab) => void
 }
 
-export function ReadingPane({ panelId, tab, entry, workshops, visible, navOpen, openNav,
-  metadataPhase, retryMetadata, onOpen, onReturn, onMissing }: PaneProps) {
+export function ReadingPane({ panelId, tab, entry, workshops, refresh, visible, navOpen, openNav,
+  metadataPhase, retryMetadata, onOpen, onCreateChild, onUpdate, onReturn, onMissing }: PaneProps) {
   const paneRef = useRef<HTMLDivElement>(null)
   const [opened, setOpened] = useState(visible)
   if (visible && !opened) setOpened(true)
   const load = visible || opened
   const search = tab.showingSearch ? tab.search : null
-  const header = useResource('documentHeader', load && entry && !search ? readerRoutes.documentHeader(entry.key) : null)
-  const document = useResource('document', load && entry && !search ? readerRoutes.document(entry.key) : null)
-  const related = useResource('entries', load && entry?.kind === 'tag' && !search ? readerRoutes.entries(entry.key) : null)
-  const hits = useResource('hits', load && search ? readerRoutes.hits(search.query, search.workshop) : null)
+  const header = useResource('documentHeader', load && entry && !search ? readerRoutes.documentHeader(entry.key) : null, refresh)
+  const document = useResource('document', load && entry && !search ? readerRoutes.document(entry.key) : null, refresh)
+  const related = useResource('entries', load && entry?.kind === 'tag' && !search ? readerRoutes.entries(entry.key) : null, refresh)
+  const hits = useResource('hits', load && search ? readerRoutes.hits(search.query, search.workshop) : null, refresh)
+  const [link, setLink] = useState<{ key: string; anchor: string | null } | null>(null)
+  const destination = useResource('documentHeader', link ? readerRoutes.documentHeader(link.key) : null)
+  useEffect(() => {
+    if (link && destination.result.phase === 'ready') {
+      onOpen(destination.result.value.entry, link.anchor)
+      setLink(null)
+    }
+  }, [link, destination.result, onOpen])
   const ready = search ? hits.result.phase === 'ready'
     : document.result.phase === 'ready' && related.result.phase !== 'loading' && header.result.phase !== 'loading'
   const position = useRef(search ? tab.searchTop : tab.position)
@@ -114,7 +125,8 @@ export function ReadingPane({ panelId, tab, entry, workshops, visible, navOpen, 
     <div id={panelId} className="reader-panel" role="tabpanel" aria-labelledby={`reader-tab-${tab.id}`} tabIndex={-1}>
       {entry && !search && <DocumentViewHeader entry={entry}
         info={header.result.phase === 'ready' ? header.result.value : null}
-        failed={header.result.phase === 'error' || header.result.phase === 'missing'} retry={header.retry} onOpen={onOpen} />}
+        failed={header.result.phase === 'error' || header.result.phase === 'missing'} retry={header.retry} onOpen={onOpen}
+        onCreateChild={target => onCreateChild(tab, target)} onUpdate={target => onUpdate(tab, target)} />}
       <div className="reader-main" ref={paneRef} tabIndex={0} data-tab={tab.id} data-entry-key={entry?.key}
         data-search={search ? JSON.stringify(search) : undefined} onScroll={event => {
           const pane = event.currentTarget
@@ -133,9 +145,11 @@ export function ReadingPane({ panelId, tab, entry, workshops, visible, navOpen, 
           </section>
         ) : entry ? (
           <>
+            {link && <ResourceStatus name="リンク先の文書" phase={destination.result.phase} retry={destination.retry} />}
             <article aria-label={entry.title} aria-busy={document.result.phase === 'loading'}>
               {document.result.phase === 'ready' && document.result.value
-                ? <DocumentContent body={document.result.value} tabId={tab.id} />
+                ? <DocumentContent body={document.result.value} tabId={tab.id}
+                    onDocumentLink={(key, anchor) => setLink({ key, anchor })} />
                 : <div className="reader-results">
                   <ResourceStatus name="本文" phase={document.result.phase} retry={document.retry} />
                   {document.result.phase === 'ready' && <p>本文はありません。</p>}
