@@ -146,11 +146,11 @@ mail_from="sousarc@localhost.test"
     const content = run(join(bin, 'sousarc-content'), ['--config', file])
     const webCa = await readFile(join(certs, 'public-ca.pem'))
     const ca = await readFile(join(certs, 'authority-ca.pem'))
-    async function status(target: string, trusted: Buffer) {
+    async function status(target: string, trusted: Buffer, options: https.RequestOptions = {}) {
       return new Promise<number>((ok, fail) => {
         const req = https.get(
           target,
-          { ca: trusted, family: 4, timeout: 1000 },
+          { ca: trusted, family: 4, timeout: 1000, ...options },
           (res) => {
             res.resume()
             ok(res.statusCode ?? 0)
@@ -172,11 +172,25 @@ mail_from="sousarc@localhost.test"
       throw Error('起動確認に失敗 ' + messages)
     }
     await ready()
-    const directStatus = await status(authority + '/api/v1/auth/me', ca).catch(
-      () => 0,
-    )
-    if (directStatus !== 0)
-      throw Error('クライアント証明書なしで権威に接続できました')
+    const authUrl = authority + '/api/v1/auth/me'
+    const identity = {
+      cert: await readFile(join(certs, 'client.pem')),
+      key: await readFile(join(certs, 'client.key')),
+    }
+    if ((await status(authUrl, ca, identity)) !== 401)
+      throw Error('正規のクライアント証明書で権威に接続できません')
+    const wrongIdentity = {
+      cert: await readFile(join(certs, 'web.pem')),
+      key: await readFile(join(certs, 'web.key')),
+    }
+    const invalidConnections = [
+      status(authUrl, ca),
+      status(authUrl, webCa, identity),
+      status(authUrl, ca, wrongIdentity),
+      status(authUrl, ca, { ...identity, maxVersion: 'TLSv1.2' }),
+    ]
+    if ((await Promise.allSettled(invalidConnections)).some(r => r.status === 'fulfilled'))
+      throw Error('TLSバージョン・CA・クライアント証明書の検証に失敗しました')
     async function restart() {
       await stop(auth)
       auth = startAuthority()
