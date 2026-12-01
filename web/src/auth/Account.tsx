@@ -9,6 +9,7 @@ import {
 import { readEmailFlow, storeEmailFlow, takeEmailLink, type EmailFlow, type EmailLink } from './email.ts'
 import { signChallenge, supportsKeyFiles } from './keyFile.ts'
 import { createPasskey, getPasskey, supportsPasskeys } from './passkey.ts'
+import './account.css'
 
 export type { User } from './api.ts'
 
@@ -75,6 +76,17 @@ async function makeCreationProof(challenge: CreateChallenge, authenticator: NewA
 
 function EmailAddressInput() {
   return <p><label>メールアドレス <input name="email" type="email" autoComplete="email" maxLength={254} required /></label></p>
+}
+
+function AccountPage({ children }: { children: ReactNode }) {
+  return (
+    <div className="account-page">
+      <header className="account-header"><strong>SousARC</strong></header>
+      <main>
+        <section className="account-panel" aria-label="アカウント">{children}</section>
+      </main>
+    </div>
+  )
 }
 
 function RecoveryCodes({ codes, dismiss }: { codes: string[]; dismiss: () => void }) {
@@ -262,11 +274,11 @@ export default function Account({ children }: { children: (user: User, controls:
 
   if (!checked) {
     return (
-      <section aria-label="アカウント">
+      <AccountPage>
         {feedback}
         {!error && !busy && <p role="status">ログイン状態を確認しています。</p>}
         {error && <button type="button" disabled={busy} onClick={() => run(() => resolveSession())}>再接続</button>}
-      </section>
+      </AccountPage>
     )
   }
 
@@ -435,18 +447,20 @@ export default function Account({ children }: { children: (user: User, controls:
   }
 
   return (
-    <section aria-label="アカウント">
+    <AccountPage>
       <h1>{heading}</h1>
       {feedback}
       {form}
-      {flow || screen !== 'login'
-        ? <button type="button" disabled={busy} onClick={() => navigate('login')}>ログインに戻る</button>
-        : (
-          <>
-            <button type="button" disabled={busy} onClick={() => navigate('register')}>新規登録</button>{' '}
-            <button type="button" disabled={busy} onClick={() => navigate('recovery')}>アカウントを復旧</button>
-          </>
-        )}
-    </section>
+      <div className="account-actions">
+        {flow || screen !== 'login'
+          ? <button type="button" disabled={busy} onClick={() => navigate('login')}>ログインに戻る</button>
+          : (
+            <>
+              <button type="button" disabled={busy} onClick={() => navigate('register')}>新規登録</button>
+              <button type="button" disabled={busy} onClick={() => navigate('recovery')}>アカウントを復旧</button>
+            </>
+          )}
+      </div>
+    </AccountPage>
   )
 }

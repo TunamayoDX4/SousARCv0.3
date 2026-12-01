@@ -37,7 +37,7 @@ function Methods({ capabilities, method, setMethod }: {
   setMethod: (method: Method) => void
 }) {
   return (
-    <fieldset>
+    <fieldset className="account-methods">
       <legend>認証方式</legend>
       <label>
         <input type="radio" name="method" checked={method === 'webauthn'}
@@ -102,7 +102,7 @@ export function AuthenticateForm({ capabilities, busy, run, submitLabel, login, 
   return (
     <form onSubmit={submit}>
       <fieldset disabled={busy}>
-        <legend>{submitLabel}</legend>
+        <legend className={login ? 'account-login-legend' : undefined}>{submitLabel}</legend>
         {login && <UserIdInput />}
         <Methods capabilities={capabilities} method={method} setMethod={setSelection} />
         {method === 'ml-dsa-87' && (
@@ -138,7 +138,7 @@ function KeyDownload({ prepared, busy, submitLabel, finish, reset }: {
         <p><a href={url} download={`sousarc-key-${prepared.file.credential_id}.json`}
           onClick={() => setDownloaded(true)}>鍵ファイルを保存</a></p>
       )}
-      <button type="button" disabled={busy || !downloaded} onClick={finish}>{submitLabel}</button>{' '}
+      <button className="account-primary" type="button" disabled={busy || !downloaded} onClick={finish}>{submitLabel}</button>{' '}
       <button type="button" disabled={busy} onClick={reset}>認証方式の選択に戻る</button>
     </>
   )
