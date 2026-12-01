@@ -20,12 +20,11 @@ const repo = fileURLToPath(new URL('../../../', import.meta.url))
 const bin = process.env.SOUSARC_BIN_DIR ?? resolve(repo, 'target/debug')
 type Backend = 'fjall' | 'postgresql'
 
-let tagFixture: string | undefined
-function editorTagBinary(): string {
-  if (tagFixture) return tagFixture
+function editorTagBinary(outputDir: string): string {
   const name = 'editor-e2e-tags'
   const output = execFileSync('cargo', [
-    'build', '--locked', '-p', 'sousarc-documents', '--example', name, '--message-format=json-render-diagnostics',
+    'build', '--locked', '-p', 'sousarc-documents', '--example', name,
+    '--target-dir', outputDir, '--message-format=json-render-diagnostics',
   ], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 16 * 1024 * 1024 })
   // Cargo が生成した実行ファイルは権威・配信サーバーの SOUSARC_BIN_DIR と別に置ける。
   for (const line of output.trimEnd().split('\n')) {
@@ -33,7 +32,6 @@ function editorTagBinary(): string {
     const executable: unknown = message.executable
     if (message.reason === 'compiler-artifact' && message.target.name === name
         && message.target.kind.includes('example') && typeof executable === 'string') {
-      tagFixture = executable
       return executable
     }
   }
@@ -268,7 +266,8 @@ mail_from="sousarc@localhost.test"
       }
     }
     async function seedEditorTags(ownerKey: string, workshopKey: string, bookKey: string) {
-      const fixture = editorTagBinary()
+      // 依存の中間生成物はワークスペースで共有し、実行するバイナリはこの試験だけが配置する。
+      const fixture = editorTagBinary(join(dir, 'cargo'))
       await restart(async () => {
         execFileSync(fixture, [backend, ownerKey, workshopKey, bookKey], {
           cwd: dir, env, stdio: ['ignore', 'ignore', 'inherit'],
