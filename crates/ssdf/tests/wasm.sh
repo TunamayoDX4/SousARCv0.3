@@ -12,3 +12,4 @@ cargo build -p sousarc-ssdf --target wasm32-unknown-unknown \
 wasm-bindgen --target nodejs --out-dir "$scratch/bindings" \
   "$scratch/target/wasm32-unknown-unknown/debug/sousarc_ssdf.wasm"
 node crates/ssdf/tests/wasm.cjs "$scratch"
+node web/tests/editor-wire.ts "$scratch"
