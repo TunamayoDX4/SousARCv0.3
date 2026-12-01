@@ -206,7 +206,13 @@ test('登録・閲覧・隔離・復旧が同じ配信経路で成立する', as
     const owner = await register(page, h.maildir, 'sprite-owner', 'webauthn')
     await h.seed('sprite-owner')
     await h.seed('sprite-owner')
+    const prefix = 'search?q=' + encodeURIComponent('受け取る')
+    const before = await api(page, prefix)
+    expect(before.status).toBe(200)
+    expect(before.data).not.toEqual([144])
+    await h.reindex('sprite-owner')
     await h.restart()
+    expect(await api(page, prefix)).toEqual(before)
     expect((await api(page, 'auth/me')).data.key).toBe(owner.user.key)
     const rejectedLogout = await page.evaluate(
       async () =>

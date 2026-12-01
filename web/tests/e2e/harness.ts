@@ -196,23 +196,26 @@ mail_from="sousarc@localhost.test"
       auth = startAuthority()
       await ready()
     }
-    async function seed(user: string) {
-      await stop(auth)
+    async function updateDocuments(command: 'seed-sprites' | 'reindex', user: string) {
+      if (backend === 'fjall') await stop(auth)
       try {
         execFileSync(
           join(bin, 'sousarc-authority'),
-          ['seed-sprites', '--owner', user, '--config', file],
+          [command, '--owner', user, '--config', file],
           { env, stdio: 'pipe' },
         )
       } finally {
-        auth = startAuthority()
-        await ready()
+        if (backend === 'fjall') {
+          auth = startAuthority()
+          await ready()
+        }
       }
     }
     return {
       url,
       maildir,
-      seed,
+      seed: (user: string) => updateDocuments('seed-sprites', user),
+      reindex: (user: string) => updateDocuments('reindex', user),
       restart,
       close,
       mailFiles: () => readdir(maildir),
