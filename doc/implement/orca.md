@@ -60,3 +60,15 @@ Run ID `run_934e39811d37`。登録時のメール確認要否を復旧時にも�
 | 無効時のSMTP設定読み飛ばし | task_819e76086364 | ctx_484c794f5593 | v3-mail-auth（ad2eaddから継続） | 同じ認証Workerを継続 | 4cd6c84 → 6d7eef5 |
 
 親はサンプルTOMLと起動手順を更新し、統合版でSMTPなしの登録・復旧、両DBでの設定切替、旧版の保存データからの更新を検証した。[検証結果](verification.md)
+
+## 閲覧タブの移動とペイン分割
+
+Run ID `run_aaebb14ffabd`。閲覧タブの実装を `fc8b4c2` にまとめ、配置と寸法計算を確定した `d414f43b500590dba3f89a961b7a73b20fe2ee9d` からOrcaで3つの子Worktreeを作成した。モデルと推論強度には各端末の既定値を使った。外部Codexは3端末とも指示が下書きに残った。元のDispatchを停止し、同じ指示書と子Worktreeを使ってセッション内の3担当が実装と試験を引き継いだ。
+
+| 担当 | Orca Task / Dispatch | 子Worktree | 成果 → 統合コミット |
+| --- | --- | --- | --- |
+| ドラッグとタブバー | task_11751cc955f2 / ctx_9e4f78d39159 | v3-pane-drag | 58f02d0 → 8049de8 |
+| 分割表示と境界 | task_c7fe9356e93c / ctx_1094c045a2cc | v3-pane-split | ef55c9a → c7d038c |
+| ブラウザ操作試験 | task_a288fd387230 / ctx_8b1a3dc2377b | v3-pane-qa | 63e5f54 → e5b435e |
+
+親が閲覧・保存・所有者切替への接続を担当した。結合試験で見つかった本文のスクロールバー幅を最小寸法に反映し、調整した分割比率と各タブの読み位置を再読み込み後にも照合した。[検証結果](verification.md)
