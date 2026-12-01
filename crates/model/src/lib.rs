@@ -165,13 +165,71 @@ pub struct ReorderEntries {
 }
 
 // MessagePack の列挙型は番号でも表現できる。API は JSON と共通の文字列名を受け取る。
-fn placement_name<'de, D: serde::Deserializer<'de>>(
+fn placement_name<
+  'de,
+  D: serde::Deserializer<'de>,
+  T: Deserialize<'de>,
+>(
   input: D,
-) -> Result<Placement, D::Error> {
+) -> Result<T, D::Error> {
   use serde::de::IntoDeserializer;
-  Placement::deserialize(
+  T::deserialize(
     String::deserialize(input)?.into_deserializer(),
   )
+}
+
+#[derive(
+  Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum PagePlacement {
+  Before,
+  After,
+  Last,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub struct MovePage {
+  pub source_key: String,
+  pub source_parent_key: String,
+  pub destination_parent_key: String,
+  pub anchor_key: Option<String>,
+  #[serde(deserialize_with = "placement_name")]
+  pub placement: PagePlacement,
+  pub source_revision: String,
+  pub destination_revision: String,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+pub struct SuspendedTag {
+  pub page_key: String,
+  pub tag_key: String,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+pub struct MovePageReceipt {
+  pub suspended_tags: Vec<SuspendedTag>,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+pub struct ConflictingPageId {
+  pub id: String,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+pub struct MovePageConflict {
+  pub conflicts: Vec<ConflictingPageId>,
 }
 
 #[derive(

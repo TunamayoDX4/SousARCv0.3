@@ -36,6 +36,31 @@ export interface ReorderEntries {
   base_revision: string
 }
 
+export interface MovePage {
+  source_key: string
+  source_parent_key: string
+  destination_parent_key: string
+  anchor_key: string | null
+  placement: 'before' | 'after' | 'last'
+  source_revision: string
+  destination_revision: string
+}
+
+export interface SuspendedTag {
+  page_key: string
+  tag_key: string
+}
+
+export interface MovePageReceipt {
+  suspended_tags: SuspendedTag[]
+}
+
+export interface MovePageConflict {
+  conflicts: { id: string }[]
+}
+
+export type TreeMove = ReorderEntries | MovePage
+
 export interface Hit {
   entry: Entry
   field: 'title' | 'id' | 'heading' | 'body'

@@ -14,7 +14,7 @@ export async function decode(kind: string, bytes: Uint8Array) {
   return decodeMessage(kind, bytes)
 }
 
-export async function encodeWrite(kind: 'create' | 'update' | 'reorder', value: unknown): Promise<Uint8Array> {
+export async function encodeWrite(kind: 'create' | 'update' | 'reorder' | 'movePage', value: unknown): Promise<Uint8Array> {
   await load()
   return encode_write(kind, value)
 }

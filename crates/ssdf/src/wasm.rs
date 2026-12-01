@@ -6,7 +6,8 @@ use serde::{
 use serde_json::value::RawValue;
 use sousarc_model::{
   CreatePage, DocumentHeader, EditSnapshot, Entry, Hit,
-  ReorderEntries, SaveReceipt, Tree, UpdateDocument, Workshop,
+  MovePage, MovePageConflict, MovePageReceipt, ReorderEntries,
+  SaveReceipt, Tree, UpdateDocument, Workshop,
 };
 use wasm_bindgen::prelude::*;
 
@@ -26,6 +27,17 @@ fn decode_value(kind: &str, bytes: &[u8]) -> Result<JsValue> {
       bytes,
       &["entries", "order_versions"],
     )?),
+    "movePageReceipt" => to_js(&msgpack::object_with_arrays::<
+      MovePageReceipt,
+    >(
+      bytes, &["suspended_tags"]
+    )?),
+    "movePageConflict" => {
+      to_js(&msgpack::object_with_arrays::<MovePageConflict>(
+        bytes,
+        &["conflicts"],
+      )?)
+    }
     "entries" => to_js(&msgpack::array::<Entry>(bytes)?),
     "hits" => to_js(&msgpack::array::<Hit>(bytes)?),
     "documentHeader" => {
@@ -53,6 +65,7 @@ pub fn encode_write(
   value: JsValue,
 ) -> Result<Vec<u8>, JsValue> {
   let result = match kind {
+    "movePage" => encode_request::<MovePage>(value),
     "reorder" => encode_request::<ReorderEntries>(value),
     "create" => encode_request::<CreatePage<WriteBody>>(value),
     "update" => {
