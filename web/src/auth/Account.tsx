@@ -115,6 +115,7 @@ export default function Account({ children }: { children: (user: User, controls:
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const operationRunning = useRef(false)
+  const sessionChannel = useRef<BroadcastChannel | null>(null)
   const capabilities = { passkey, keyFile }
 
   const rememberFlow = useCallback((next: EmailFlow | null) => {
@@ -147,6 +148,23 @@ export default function Account({ children }: { children: (user: User, controls:
     })
     return () => controller.abort()
   }, [resolveSession])
+
+  useEffect(() => {
+    // 同じブラウザのタブは Cookie を共有する。利用者が変わったら古い本文と進行中の処理も破棄する。
+    const reload = () => window.location.reload()
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) reload() }
+    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sousarc-session') : null
+    sessionChannel.current = channel
+    channel?.addEventListener('message', reload)
+    window.addEventListener('pageshow', restored)
+    window.addEventListener('sousarc-session-expired', reload)
+    return () => {
+      channel?.close()
+      sessionChannel.current = null
+      window.removeEventListener('pageshow', restored)
+      window.removeEventListener('sousarc-session-expired', reload)
+    }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -217,6 +235,7 @@ export default function Account({ children }: { children: (user: User, controls:
     setUser(activeUser)
     setAddition(null)
     setScreen('login')
+    sessionChannel.current?.postMessage('changed')
   }
 
   async function login(authenticator: Authenticator, id: string) {
@@ -262,6 +281,7 @@ export default function Account({ children }: { children: (user: User, controls:
     setCodes(undefined)
     setAddition(null)
     navigate('login')
+    sessionChannel.current?.postMessage('changed')
   }
 
   const feedback = (

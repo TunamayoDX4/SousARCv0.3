@@ -32,6 +32,9 @@ export function createReaderApi(decode: Decoder, fetcher = fetch) {
       signal,
     })
     signal.throwIfAborted()
+    if (response.status === 401 && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('sousarc-session-expired'))
+    }
     if (kind === 'document' && response.status === 204) return null as ReaderPayload[K]
     if (response.status !== 200) {
       throw new Error(`HTTP ${response.status}`)

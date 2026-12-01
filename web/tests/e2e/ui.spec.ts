@@ -89,7 +89,7 @@ async function enterKeySecrets(form: Locator, passphrase: string, pin: string) {
   await fillSecret(form, 'PIN（数字8〜12桁）', pin)
 }
 
-async function registerOwner(page: Page, harness: Harness, confirmation: 'link' | 'value') {
+async function confirmRegistrationEmail(page: Page, harness: Harness, confirmation: 'link' | 'value') {
   await page.goto(harness.url)
   const form = account(page)
   await button(form, '新規登録').click()
@@ -109,7 +109,11 @@ async function registerOwner(page: Page, harness: Harness, confirmation: 'link' 
   }
   await expect(form.getByRole('heading', { name: '認証器の登録', exact: true })).toBeVisible()
   expect(await page.evaluate(() => location.hash === '')).toBe(true)
+  return form
+}
 
+async function registerOwner(page: Page, harness: Harness, confirmation: 'link' | 'value') {
+  const form = await confirmRegistrationEmail(page, harness, confirmation)
   const passphrase = randomUUID()
   const pin = String(randomInt(10_000_000, 100_000_000))
   await form.getByRole('radio', { name: keyMethod, exact: true }).check()
@@ -133,6 +137,30 @@ async function registerOwner(page: Page, harness: Harness, confirmation: 'link' 
   await expect(recovery).toHaveCount(0)
   return { keyPath, passphrase, pin }
 }
+
+test('画面でパスキーを登録し、同じ認証器で再ログインする', async ({ page }, info) => {
+  const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0])
+  try {
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('WebAuthn.enable')
+    await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
+      protocol: 'ctap2', transport: 'usb', hasResidentKey: true, hasUserVerification: true,
+      isUserVerified: true, automaticPresenceSimulation: true,
+    } })
+    const form = await confirmRegistrationEmail(page, harness, 'value')
+    await form.getByRole('radio', { name: 'パスキー', exact: true }).check()
+    await button(form, '認証器を登録').click()
+    const recovery = page.getByRole('region', { name: '復旧コード', exact: true })
+    await expect(recovery).toBeVisible({ timeout: 60_000 })
+    await button(recovery, '復旧コードを保存しました').click()
+    await button(page, 'ログアウト').click()
+    await form.getByLabel('利用者 ID').fill(owner)
+    await button(form, 'ログイン').click()
+    await expect(navigation(page)).toBeVisible()
+  } finally {
+    await harness.close()
+  }
+})
 
 async function seedOwnerLibrary(page: Page, harness: Harness) {
   await harness.seed(owner)
@@ -159,7 +187,13 @@ test('画面で ML-DSA-87 を登録し、鍵ファイルでログインして文
   try {
     const { keyPath, passphrase, pin } = await registerOwner(page, harness, 'link')
     const controls = page.getByRole('region', { name: 'アカウント操作', exact: true })
+    const otherTab = await page.context().newPage()
+    await otherTab.goto(harness.url)
+    await expect(navigation(otherTab)).toBeVisible()
     await button(controls, 'ログアウト').click()
+    await expect(account(otherTab).getByRole('heading', { name: 'ログイン', exact: true })).toBeVisible()
+    await expect(navigation(otherTab)).toHaveCount(0)
+    await otherTab.close()
     const login = account(page)
     await expect(login.getByRole('heading', { name: 'ログイン', exact: true })).toBeVisible()
     await expect(navigation(page)).toHaveCount(0)
