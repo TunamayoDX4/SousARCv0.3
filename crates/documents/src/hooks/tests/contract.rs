@@ -17,7 +17,10 @@ use tokio::{
 };
 use uuid::Uuid;
 
-fn event(document: &str, revision: u64) -> DocumentEvent {
+pub(super) fn event(
+  document: &str,
+  revision: u64,
+) -> DocumentEvent {
   DocumentEvent {
     event_id: Uuid::now_v7().to_string(),
     request_id: Uuid::now_v7().to_string(),
@@ -35,7 +38,7 @@ fn event(document: &str, revision: u64) -> DocumentEvent {
   }
 }
 
-fn document_batch(
+pub(super) fn document_batch(
   hooks: &DocumentHooks,
   event: &DocumentEvent,
 ) -> Result<Batch> {
@@ -55,7 +58,7 @@ fn document_batch(
   Ok(batch)
 }
 
-async fn wait_empty(
+pub(super) async fn wait_empty(
   store: &SharedStore,
   prefix: &str,
 ) -> Result<()> {
