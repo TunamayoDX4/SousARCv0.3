@@ -238,6 +238,7 @@ test('文書ヘッダから親とタグを開き、コピーしたアドレス�
     await expect(header.getByText('小さな精霊、スプライトの暮らしと文化の設定です。')).toBeVisible()
     await expect(button(header, '子ページ作成')).toBeEnabled()
     await expect(button(header, '編集')).toBeEnabled()
+    await expect(scroller).toHaveAttribute('data-position-ready', 'true')
     const headerTop = (await header.boundingBox())!.y
     await scroller.press('PageDown')
     await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
