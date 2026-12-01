@@ -14,6 +14,7 @@ test('builds routes for workshop, document, tag, and both search scopes', () => 
   assert.equal(readerRoutes.workshops, '/workshops')
   assert.equal(readerRoutes.tree('workshop/a'), '/workshops/workshop%2Fa/tree?order_versions=true')
   assert.equal(readerRoutes.reorder('workshop/a'), '/workshops/workshop%2Fa/tree/reorder')
+  assert.equal(readerRoutes.movePage('workshop/a'), '/workshops/workshop%2Fa/tree/move-page')
   assert.equal(readerRoutes.document('page/a'), '/documents/page%2Fa')
   assert.equal(readerRoutes.entries('tag/a'), '/tags/tag%2Fa/documents')
 
@@ -171,6 +172,8 @@ test('a save receipt inserts a new child and replaces that entry on later saves'
   assert.deepEqual(groupEntries(created.entries).get(book.key), [first, child, tag])
   const renamed = { ...child, title: 'renamed' }
   assert.deepEqual(groupEntries(applySavedEntry(created, renamed).entries).get(book.key), [first, renamed, tag])
+  const moved = { ...created, entries: created.entries.map(item => item.key === child.key ? { ...item, parent: first.key } : item) }
+  assert.deepEqual(groupEntries(applySavedEntry(moved, renamed).entries).get(first.key), [{ ...renamed, parent: first.key }])
   assert.equal(applySavedEntry(created, { ...renamed, workshop: 'elsewhere' }), created)
 })
 

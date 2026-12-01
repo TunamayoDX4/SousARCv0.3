@@ -11,6 +11,13 @@ export function documentUrl(path: string, origin: string): string {
   return url.href
 }
 
+export function updateReadAddress(path: string) {
+  const url = new URL(location.href)
+  if (!url.searchParams.has(readParameter) || url.searchParams.get(readParameter) === path) return
+  url.searchParams.set(readParameter, path)
+  history.replaceState(history.state, '', url)
+}
+
 export function clearReadAddress() {
   const url = new URL(location.href)
   url.searchParams.delete(readParameter)

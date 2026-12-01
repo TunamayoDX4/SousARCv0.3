@@ -11,9 +11,9 @@ function failure(error: unknown): { phase: 'missing' | 'error' } {
   return { phase: error instanceof ReaderHttpError && error.status === 404 ? 'missing' : 'error' }
 }
 
-export function useResource<K extends keyof ReaderPayload>(kind: K, path: string | null, refresh = 0) {
+export function useResource<K extends keyof ReaderPayload>(kind: K, path: string | null, refresh = 0, orderRefresh = 0) {
   const [attempt, setAttempt] = useState(0)
-  const request = useMemo(() => ({ kind, path, attempt, refresh }), [kind, path, attempt, refresh])
+  const request = useMemo(() => ({ kind, path, attempt, refresh, orderRefresh }), [kind, path, attempt, refresh, orderRefresh])
   const [settled, setSettled] = useState<{
     request: typeof request
     result: Result<ReaderPayload[K]>
@@ -28,7 +28,15 @@ export function useResource<K extends keyof ReaderPayload>(kind: K, path: string
         if (!signal.aborted) setSettled({ request, result: { phase: 'ready', value } })
       },
       error => {
-        if (!signal.aborted) setSettled({ request, result: failure(error) })
+        if (signal.aborted) return
+        setSettled(previous => {
+          if (previous?.result.phase === 'ready' && previous.request.path === request.path
+            && previous.request.kind === request.kind && previous.request.attempt === request.attempt
+            && previous.request.refresh === request.refresh && previous.request.orderRefresh !== request.orderRefresh) {
+            return { request, result: previous.result }
+          }
+          return { request, result: failure(error) }
+        })
       },
     )
     return () => controller.abort()
@@ -36,7 +44,7 @@ export function useResource<K extends keyof ReaderPayload>(kind: K, path: string
 
   // 保存後の再取得中も同じ文書を表示してスクロール位置を保つ。
   const refreshing = settled?.result.phase === 'ready' && settled.request.kind === kind
-    && settled.request.path === path && settled.request.refresh !== refresh
+    && settled.request.path === path && (settled.request.refresh !== refresh || settled.request.orderRefresh !== orderRefresh)
   const result: Result<ReaderPayload[K]> | { phase: 'idle' | 'loading' } =
     settled?.request === request || refreshing ? settled.result : { phase: path === null ? 'idle' : 'loading' }
   return {
@@ -53,13 +61,13 @@ export function useWorkshopTrees(keys: string[]) {
   const requests = useRef(new Map<string, AbortController>())
   const signature = [...new Set(keys)].sort().join(',')
 
-  const load = useCallback(async (key: string, saved?: Entry) => {
+  const load = useCallback(async (key: string, saved?: Entry, afterMove = false) => {
     requests.current.get(key)?.abort()
     const controller = new AbortController()
     requests.current.set(key, controller)
     setResults(previous => {
       const result = previous.get(key)
-      if (!result) return previous
+      if (!result || afterMove) return previous
       if (result.phase === 'ready') {
         if (!saved && !result.refreshFailed) return previous
         const value = saved ? applySavedEntry(result.value, saved) : result.value
@@ -72,9 +80,9 @@ export function useWorkshopTrees(keys: string[]) {
     try {
       const tree = await get('tree', readerRoutes.tree(key), controller.signal)
       if (!controller.signal.aborted) setResults(previous => new Map(previous).set(key, { phase: 'ready', value: tree }))
-      return true
     } catch (error) {
-      if (controller.signal.aborted) return true
+      if (controller.signal.aborted) return
+      if (afterMove) throw error
       const failed = failure(error)
       setResults(previous => {
         const cached = previous.get(key)
@@ -82,7 +90,6 @@ export function useWorkshopTrees(keys: string[]) {
           ? { ...cached, refreshFailed: true } : failed
         return new Map(previous).set(key, result)
       })
-      return false
     }
   }, [])
 
@@ -110,7 +117,7 @@ export function useWorkshopTrees(keys: string[]) {
     if (entry.workshop && requests.current.has(entry.workshop)) load(entry.workshop, entry)
   }
   async function refreshOrder(key: string) {
-    if (requests.current.has(key) && !await load(key)) throw new Error('文書ツリーを再取得できませんでした。')
+    if (requests.current.has(key)) await load(key, undefined, true)
   }
   return { results, retry: load, refreshAfterSave, refreshOrder }
 }

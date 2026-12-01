@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { readerRoutes } from './api.ts'
+import { updateReadAddress } from './documentAddress.ts'
 import { DocumentContent } from './DocumentContent'
 import { DocumentViewHeader } from './DocumentViewHeader'
 import { ResourceStatus } from './ResourceStatus'
@@ -71,7 +72,8 @@ type PaneProps = {
   entry: Entry | null
   workshops: Workshop[]
   refresh: number
-  listRefresh: number
+  orderRefresh: number
+  syncAddress: boolean
   visible: boolean
   navOpen: boolean
   openNav: () => void
@@ -84,17 +86,22 @@ type PaneProps = {
   onMissing: (source: ReaderTab) => void
 }
 
-export function ReadingPane({ panelId, tab, entry, workshops, refresh, listRefresh, visible, navOpen, openNav,
+export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefresh, syncAddress, visible, navOpen, openNav,
   metadataPhase, retryMetadata, onOpen, onCreateChild, onUpdate, onReturn, onMissing }: PaneProps) {
   const paneRef = useRef<HTMLDivElement>(null)
   const [opened, setOpened] = useState(visible)
   if (visible && !opened) setOpened(true)
   const load = visible || opened
   const search = tab.showingSearch ? tab.search : null
-  const header = useResource('documentHeader', load && entry && !search ? readerRoutes.documentHeader(entry.key) : null, refresh)
+  const header = useResource('documentHeader', load && entry && !search ? readerRoutes.documentHeader(entry.key) : null, refresh, orderRefresh)
   const document = useResource('document', load && entry && !search ? readerRoutes.document(entry.key) : null, refresh)
-  const related = useResource('entries', load && entry?.kind === 'tag' && !search ? readerRoutes.entries(entry.key) : null, listRefresh)
-  const hits = useResource('hits', load && search ? readerRoutes.hits(search.query, search.workshop) : null, listRefresh)
+  const related = useResource('entries', load && entry?.kind === 'tag' && !search ? readerRoutes.entries(entry.key) : null, refresh, orderRefresh)
+  const hits = useResource('hits', load && search ? readerRoutes.hits(search.query, search.workshop) : null, refresh, orderRefresh)
+  useEffect(() => {
+    if (syncAddress && header.result.phase === 'ready') {
+      updateReadAddress(header.result.value.breadcrumbs.map(crumb => crumb.segment).join('/'))
+    }
+  }, [syncAddress, header.result])
   const [link, setLink] = useState<{ key: string; anchor: string | null } | null>(null)
   const destination = useResource('documentHeader', link ? readerRoutes.documentHeader(link.key) : null)
   useEffect(() => {

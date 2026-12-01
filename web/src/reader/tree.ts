@@ -3,7 +3,7 @@ import type { Entry, Tree } from './types.ts'
 export function applySavedEntry(tree: Tree, entry: Entry): Tree {
   if (tree.workshop.key !== entry.workshop) return tree
   const entries = tree.entries.some(item => item.key === entry.key)
-    ? tree.entries.map(item => item.key === entry.key ? entry : item)
+    ? tree.entries.map(item => item.key === entry.key ? { ...entry, parent: item.parent } : item)
     : [...tree.entries, entry]
   return { ...tree, entries }
 }

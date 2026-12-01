@@ -1,4 +1,4 @@
-import type { DocumentBody, DocumentHeader, Entry, Hit, ReorderEntries, Tree, Workshop } from './types.ts'
+import type { DocumentBody, DocumentHeader, Entry, Hit, MovePageConflict, MovePageReceipt, Tree, TreeMove, Workshop } from './types.ts'
 
 export type ReaderPayload = {
   workshops: Workshop[]
@@ -24,6 +24,7 @@ export const readerRoutes = {
   workshops: '/workshops',
   tree: (key: string) => `/workshops/${encodeURIComponent(key)}/tree?order_versions=true`,
   reorder: (key: string) => `/workshops/${encodeURIComponent(key)}/tree/reorder`,
+  movePage: (key: string) => `/workshops/${encodeURIComponent(key)}/tree/move-page`,
   document: (key: string) => `/documents/${encodeURIComponent(key)}`,
   documentHeader: (key: string) => `/document-header?key=${encodeURIComponent(key)}`,
   resolveAddress: (path: string) => `/document-header?path=${encodeURIComponent(path)}`,
@@ -61,16 +62,36 @@ export function createReaderApi(decode: Decoder, fetcher = fetch) {
   }
 }
 
-export async function reorderEntries(workshop: string, input: ReorderEntries) {
-  const { encodeWrite } = await import('../wasm.ts')
-  const body = new Uint8Array(await encodeWrite('reorder', input))
-  const response = await fetch('/api/v1' + readerRoutes.reorder(workshop), {
+export class PageIdConflict extends ReaderHttpError {
+  readonly conflicts: MovePageConflict['conflicts']
+  constructor(detail: MovePageConflict) {
+    super(409)
+    this.conflicts = detail.conflicts
+  }
+}
+
+export async function moveTreeEntry(workshop: string, input: TreeMove): Promise<MovePageReceipt | null> {
+  const { encodeWrite, decode } = await import('../wasm.ts')
+  const movingPage = 'destination_parent_key' in input
+  const body = new Uint8Array(await encodeWrite(movingPage ? 'movePage' : 'reorder', input))
+  const route = movingPage ? readerRoutes.movePage(workshop) : readerRoutes.reorder(workshop)
+  const response = await fetch('/api/v1' + route, {
     method: 'POST',
     credentials: 'same-origin',
     cache: 'no-store',
-    headers: { 'Content-Type': 'application/msgpack', 'X-SousARC-CSRF': '1' },
+    headers: { Accept: 'application/msgpack', 'Content-Type': 'application/msgpack', 'X-SousARC-CSRF': '1' },
     body,
   })
   if (response.status === 401) window.dispatchEvent(new Event('sousarc-session-expired'))
-  if (response.status !== 204) throw new ReaderHttpError(response.status)
+  if (!movingPage && response.status === 204) return null
+  if (movingPage && response.headers.get('content-type')?.split(';', 1)[0].trim() === 'application/msgpack') {
+    if (response.status === 200) {
+      return await decode('movePageReceipt', new Uint8Array(await response.arrayBuffer())) as MovePageReceipt
+    }
+    if (response.status === 409) {
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if (bytes.length) throw new PageIdConflict(await decode('movePageConflict', bytes) as MovePageConflict)
+    }
+  }
+  throw new ReaderHttpError(response.status)
 }

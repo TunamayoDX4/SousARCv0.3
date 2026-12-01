@@ -134,6 +134,27 @@ test('journals the creation before POST and retains edits typed while saving aft
   assert.equal(writes.length, 2)
 })
 
+test('restores a created Page by UUID after it moves, including later local edits', async () => {
+  const { session, server } = fixture()
+  const editor = session(create)
+  await editor.open()
+  editor.changeTitle('初稿')
+  await editor.save()
+  server.latest = { ...server.latest, entry: { ...server.latest.entry, parent: 'another-book' } }
+
+  const reopened = session(create)
+  await reopened.open()
+  assert.equal(reopened.getSnapshot().recoveredReceipt?.entry.parent, 'another-book')
+  reopened.changeTitle('追記')
+  await reopened.whenQuiet()
+  server.latest = { ...server.latest, entry: { ...server.latest.entry, parent: 'another-page' } }
+  const withDraft = session(create)
+  await withDraft.open()
+  assert.equal(withDraft.getSnapshot().draft?.entry.parent, 'another-page')
+  assert.equal(withDraft.getSnapshot().draft?.title, '追記')
+  assert.equal(withDraft.getSnapshot().dirty, true)
+})
+
 test('reopening after a lost receipt explicitly retries the original request despite a newer revision', async () => {
   const { session, api, server } = fixture()
   const attempts: EditorWrite[] = []

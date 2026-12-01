@@ -66,7 +66,10 @@ assert.equal(block.language, 'markdown')
 assert.equal(block.key, undefined)
 assert.equal(paragraph.children[0].key, undefined)
 assert.match(paragraph.children[0].href, /^sarcdoc:/)
-for (const [kind, fixture] of [['reorder','reorder'], ['create','create'], ['update','update'], ['update','title'],
+for (const kind of ['movePageReceipt', 'movePageConflict']) {
+  assert.deepStrictEqual(decode(kind, wire('writes/' + kind)), expected('writes/' + kind))
+}
+for (const [kind, fixture] of [['movePage','movePage'], ['reorder','reorder'], ['create','create'], ['update','update'], ['update','title'],
   ['create','boundary-create'], ['update','boundary-update']]) {
   assert.deepStrictEqual(Buffer.from(encode_write(kind, expected('writes/' + fixture))), wire('writes/' + fixture))
 }

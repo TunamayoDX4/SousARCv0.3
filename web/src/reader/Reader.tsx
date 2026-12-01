@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { EditorTab } from '../editor/EditorTab'
 import { releaseClosedEditorTabs } from '../editor/tabLifetime.ts'
-import { readerRoutes, reorderEntries } from './api.ts'
+import { readerRoutes } from './api.ts'
 import { clearReadAddress, readAddress } from './documentAddress.ts'
+import { applyTreeMove } from './treeMove.ts'
 import { Navigation } from './Navigation'
 import { readPositions, withPositions, ReadingPane } from './ReadingPane'
 import { ResourceStatus } from './ResourceStatus'
@@ -13,7 +14,7 @@ import { TabBar } from './TabBar'
 import { addTab, closeTab, exitEditor, openAddressTab, openEntryTab, readingTab, reconcileTab, savedEditor,
   selectTab, restoreTabs, saveTabs, selectedEntry, updateTab,
   type ReaderTab, type Search, type Tabs } from './tabs.ts'
-import type { Entry, ReorderEntries, SaveReceipt, Workshop } from './types.ts'
+import type { Entry, TreeMove, SaveReceipt, Workshop } from './types.ts'
 import { useCreateChildPage, useUpdateDocument } from './useEditorActions'
 import { useResource, useWorkshopTrees } from './useResource'
 import { useNarrowScreen, Workspace } from './Workspace'
@@ -112,14 +113,11 @@ export default function Reader({ owner, displayName, accountControls }: {
   const createChildPage = useCreateChildPage(change)
   const updateDocument = useUpdateDocument(change)
 
-  async function onReorder(key: string, input: ReorderEntries) {
-    try {
-      await reorderEntries(key, input)
-    } finally {
-      // 応答を受け取れなかった場合も、サーバーで確定している可能性がある。
-      setOrderRefresh(value => value + 1)
+  function onReorder(key: string, input: TreeMove) {
+    return applyTreeMove(key, input, async () => {
       await trees.refreshOrder(key)
-    }
+      setOrderRefresh(value => value + 1)
+    })
   }
 
   function onSaved(id: number, sessionId: string, receipt: SaveReceipt) {
@@ -247,7 +245,9 @@ export default function Reader({ owner, displayName, accountControls }: {
       })}
       {!tab.editor && <ReadingPane key={`${tab.id}:${viewKey}:${visits[tab.id] ?? 0}`} panelId={panelId} tab={tab} entry={info.entry}
         workshops={workshops} visible={visible && (!narrow || !navOpen)} navOpen={navOpen}
-        refresh={refresh} listRefresh={refresh + orderRefresh} onCreateChild={createChildPage} onUpdate={updateDocument}
+        refresh={refresh} orderRefresh={orderRefresh}
+        syncAddress={tab.id === current.id && addressTarget !== null && addressTarget === info.entry?.key}
+        onCreateChild={createChildPage} onUpdate={updateDocument}
         openNav={() => { select(tab.id); toggleNav(true) }} onOpen={(target, anchor) => openEntry(tab, target, anchor)}
         onReturn={() => patchTab(tab.id, { showingSearch: true })} onMissing={missing} metadataPhase={info.phase}
         retryMetadata={list.result.phase === 'ready' && info.workshop ? () => trees.retry(info.workshop!.key) : list.retry} />}

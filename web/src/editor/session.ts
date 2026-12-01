@@ -106,7 +106,8 @@ function belongsTo(record: StoredRecord | null, target: EditorTarget | EditorDra
   if (record?.version !== 1 || !('draft' in record) || !record.base?.entry || !record.draft?.entry) return false
   if (record.draft.mode === target.mode) return record.draft.entry.key === target.entry.key
   return target.mode === 'create' && record.draft.mode === 'update'
-    && record.origin === targetKey(target) && record.draft.entry.parent === target.entry.key
+    && record.origin === targetKey(target) && record.draft.entry.kind === 'page'
+    && record.draft.entry.workshop === target.entry.workshop && record.base.entry.key === record.draft.entry.key
 }
 
 function loadError(error: unknown) {
@@ -213,7 +214,8 @@ export class EditorSession {
     if (target.mode === 'update' || created) {
       const snapshot = await this.services.api.load(created ?? target.entry.key, signal)
       signal.throwIfAborted()
-      if (created && snapshot.entry.parent !== this.target.entry.key) throw new Error('Unexpected parent')
+      if (created && (snapshot.entry.key !== created || snapshot.entry.kind !== 'page'
+        || snapshot.entry.workshop !== this.target.entry.workshop)) throw new Error('Unexpected created Page')
       this.latest = snapshot
       draft = fromSnapshot(snapshot)
     } else {
@@ -233,7 +235,10 @@ export class EditorSession {
   /** 文書の版だけでは送信済みの要求を特定できないため、保留中の要求は自身の応答で確定する。 */
   private adopt(record: StoredSession) {
     this.origin = record.origin
-    this.base = record.base
+    // 移動は本文の編集版を進めない。復元した下書きにも現在の親を使う。
+    const entry = this.latest?.entry
+    const draft = entry?.key === record.draft.entry.key ? { ...record.draft, entry } : record.draft
+    this.base = entry?.key === record.base.entry.key ? { ...record.base, entry } : record.base
     this.pendingSave = record.pending
     const dirty = changed(record.draft, record.base)
     const newer = this.latest && this.latest.revision !== record.revision ? this.latest : null
@@ -243,7 +248,7 @@ export class EditorSession {
     }
     const conflict = record.pending ? null : newer
     this.publish({
-      draft: record.draft, revision: record.revision, dirty, pending: !!record.pending, conflict,
+      draft, revision: record.revision, dirty, pending: !!record.pending, conflict,
       local: 'saved', problem: record.pending ? pendingMessage : conflict ? conflictMessage : '',
       generation: this.state.generation + 1,
     })

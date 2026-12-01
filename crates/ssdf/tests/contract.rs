@@ -6,9 +6,11 @@ use base64::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use sousarc_model::{
-  CreatePage, DocumentCrumb, DocumentHeader, EditSnapshot,
-  Entry, GroupVersion, Hit, Kind, Placement, ReorderEntries,
-  SaveReceipt, Tree, UpdateDocument, Workshop,
+  ConflictingPageId, CreatePage, DocumentCrumb, DocumentHeader,
+  EditSnapshot, Entry, GroupVersion, Hit, Kind, MovePage,
+  MovePageConflict, MovePageReceipt, PagePlacement, Placement,
+  ReorderEntries, SaveReceipt, SuspendedTag, Tree,
+  UpdateDocument, Workshop,
 };
 use sousarc_ssdf::{
   Document, decode_named, encode, from_mock, pack,
@@ -698,6 +700,38 @@ fn write_wasm_fixtures() {
       anchor_key: WORKSHOP_KEY.into(),
       placement: Placement::Before,
       base_revision: "1".into(),
+    },
+  );
+  write_fixture(
+    &writes,
+    "movePage",
+    &MovePage {
+      source_key: MONEY.into(),
+      source_parent_key: WORKSHOP_KEY.into(),
+      destination_parent_key: WORKSHOP_KEY.into(),
+      anchor_key: None,
+      placement: PagePlacement::Last,
+      source_revision: "0".into(),
+      destination_revision: "0".into(),
+    },
+  );
+  write_fixture(
+    &writes,
+    "movePageReceipt",
+    &MovePageReceipt {
+      suspended_tags: vec![SuspendedTag {
+        page_key: MONEY.into(),
+        tag_key: WORKSHOP_KEY.into(),
+      }],
+    },
+  );
+  write_fixture(
+    &writes,
+    "movePageConflict",
+    &MovePageConflict {
+      conflicts: vec![ConflictingPageId {
+        id: "sprites-money".into(),
+      }],
     },
   );
   let hit = Hit {
