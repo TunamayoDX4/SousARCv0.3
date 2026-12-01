@@ -93,12 +93,18 @@ async fn main() -> Result<()> {
         Some(vec![]),
       ));
     }
-    if tree_order && id == "workshop-tag" {
-      // seed-spritesの「生態」と「文化」を同じタグの付与先にする。
-      for page in [
-        "01a1cdde-1b0b-7b0c-a925-b85f03a58d77",
-        "01a1cdde-1b0b-7178-8bcc-2d8234bf97f2",
-      ] {
+    if tree_order {
+      // 文化の枝を移すと、根と子のBook Local Tagだけが範囲外になる。
+      let life = "01a1cdde-1b0b-7b0c-a925-b85f03a58d77";
+      let culture = "01a1cdde-1b0b-7178-8bcc-2d8234bf97f2";
+      let money = "01a1cdde-1b0b-7fde-8102-7cfcf0df912f";
+      let pages: &[&str] = match id {
+        "workshop-tag" => &[life, culture],
+        "reference-tag" => &[culture, money],
+        "shared" => &[money],
+        _ => &[],
+      };
+      for page in pages {
         batch.writes.push((
           format!("documents/assignment/{owner}/{key}/{page}"),
           Some(vec![]),

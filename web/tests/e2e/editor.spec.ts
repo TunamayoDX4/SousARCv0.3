@@ -1,76 +1,14 @@
-import { test as base, expect, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import type { DocumentHeader, EditSnapshot, SaveReceipt, Tree } from '../../src/reader/types.ts'
-import { account, button, enablePasskey, saveRecoveryCodes } from './auth-helpers.ts'
-import { startHarness } from './harness.ts'
+import type { SaveReceipt } from '../../src/reader/types.ts'
+import { account, button } from './auth-helpers.ts'
+import {
+  article, book, createPath, edit, editPath, entry, form, header, life, money,
+  owner, postDocument, read, register, seedTags, snapshot, test, titleField, tree, watchMoveFeedback, wire,
+} from './editor-library.ts'
 
-const owner = 'sprite-owner'
-const book = { key: '01a1cdde-1b0b-7a36-8d65-29143df2e2f1', title: 'スプライト設定', id: 'sprites-ideas' }
-const life = { key: '01a1cdde-1b0b-7b0c-a925-b85f03a58d77', title: 'スプライトの生態', id: 'sprites-life' }
-const money = { key: '01a1cdde-1b0b-7fde-8102-7cfcf0df912f', title: 'スプライトの通貨', anchor: '_FbFaMe64-c' }
-const editPath = (key: string) => '/api/v1/documents/' + key + '/edit'
-const createPath = '/api/v1/pages'
-const header = (container: Page | Locator) => container.getByRole('group', { name: '文書情報', exact: true })
-const form = (container: Page | Locator) => container.getByRole('form', { name: /^(子ページ作成|文書の編集)$/ })
-const titleField = (container: Page | Locator) => form(container).getByRole('textbox', { name: '文書タイトル' })
-const tree = (page: Page) => page.getByRole('list', { name: 'SousARCの文書ツリー' })
-const entry = (list: Locator, title: string) => list.getByRole('button').filter({ has: list.page().getByText(title, { exact: true }) })
-const bodyEditor = (container: Page | Locator) => form(container).getByRole('textbox', { name: '本文', exact: true })
-const article = (container: Page | Locator, name: string) => container.getByRole('article', { name, exact: true })
-
-async function register(page: Page, url: string, id: string) {
-  await page.goto(url)
-  await enablePasskey(page)
-  const auth = account(page)
-  await button(auth, '新規登録').click()
-  await auth.getByLabel('利用者 ID').fill(id)
-  await auth.getByLabel('表示名').fill(id)
-  await button(auth, '認証器の登録へ').click()
-  await auth.getByRole('radio', { name: 'パスキー', exact: true }).check()
-  await button(auth, '認証器を登録').click()
-  await saveRecoveryCodes(page)
-  await expect(button(page, 'ログアウト')).toBeVisible()
-}
-
-type Harness = Awaited<ReturnType<typeof startHarness>>
-const test = base.extend<{ library: Harness }>({
-  library: async ({ page }, use, info) => {
-    const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0], { emailDelivery: false })
-    try {
-      await register(page, harness.url, owner)
-      await harness.seed(owner)
-      await page.reload()
-      await expect(article(page, book.title).getByRole('heading', { level: 1 })).toHaveText('スプライトの設定')
-      await use(harness)
-    } finally {
-      await harness.close()
-    }
-  },
-})
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
-
-// Decode the actual server bytes with the generated bindings from the same web build as the reader.
-async function loadWire() {
-  const moduleUrl = new URL('../../src/generated/sousarc_ssdf.js', import.meta.url)
-  const bindings = await import(moduleUrl.href) as {
-    initSync(options: { module: Uint8Array }): unknown
-    decode(kind: string, bytes: Uint8Array): unknown
-    encode_write(kind: string, value: unknown): Uint8Array
-  }
-  bindings.initSync({ module: await readFile(new URL('sousarc_ssdf_bg.wasm', moduleUrl)) })
-  return bindings
-}
-let bindings: ReturnType<typeof loadWire> | undefined
-const wire = () => bindings ??= loadWire()
-type ReadModels = { editSnapshot: EditSnapshot; documentHeader: DocumentHeader; tree: Tree }
-async function read<K extends keyof ReadModels>(page: Page, path: string, kind: K): Promise<ReadModels[K]> {
-  const response = await page.request.get(new URL(path, page.url()).href)
-  expect(response.status()).toBe(200)
-  expect(response.headers()['content-type']).toContain('application/msgpack')
-  return (await wire()).decode(kind, await response.body()) as ReadModels[K]
-}
-const snapshot = (page: Page, key: string) => read(page, editPath(key), 'editSnapshot')
+const bodyEditor = (container: Page | Locator) => form(container).getByRole('textbox', { name: '本文', exact: true })
 
 type KeyedNode = { key?: string; anchor?: string; children?: KeyedNode[] }
 function expectNodeKeys(node: KeyedNode, seen: Set<string>) {
@@ -90,11 +28,6 @@ async function save(page: Page, path: string, container: Page | Locator = page):
   const receipt = (await wire()).decode('saveReceipt', await response.body()) as SaveReceipt
   await expect(form(container).locator('footer').getByRole('status')).toContainText('作業版 ' + receipt.revision)
   return receipt
-}
-
-async function edit(container: Page | Locator) {
-  await button(header(container), '編集').click()
-  await expect(titleField(container)).toBeEditable()
 }
 
 async function create(container: Page | Locator) {
@@ -204,11 +137,7 @@ test('Book と Page の子を発火元のペインに開き、親・階層・検
 
 test('六点ノブで枝・Book・Local Tagを並べ替え、開いた一覧と再起動後の順序に反映する', async ({ page, library }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
-  const me = await page.request.get(library.url + '/api/v1/auth/me')
-  const { entry: root } = await read(page, '/api/v1/document-header?key=' + book.key, 'documentHeader')
-  await library.seedEditorTags((await me.json()).key, root.workshop!, root.key, 'tree-order')
-  await library.reindex(owner)
-  await page.reload()
+  await seedTags(page, library, 'tree-order')
   const nav = tree(page)
   const grip = (name: string) => nav.getByRole('button', { name: name + 'の並べ替え', exact: true })
   const culture = 'スプライトの文化'
@@ -220,8 +149,8 @@ test('六点ノブで枝・Book・Local Tagを並べ替え、開いた一覧と�
     expect(response.status()).toBe(204)
   }
   await expect(rootTitles).toHaveText([book.title, '資料集', '共有タグ', '索引タグ', '公開タグ'])
-  await expect(grip('公開タグ')).toHaveCount(0)
-  await expect(grip('スプライトの子育て')).toHaveCount(0)
+  await expect(grip('公開タグ')).toBeDisabled()
+  await expect(grip('スプライトの子育て')).toBeVisible()
   await move(() => grip('資料集').press('Alt+ArrowUp'))
   await expect(rootTitles.first()).toHaveText('資料集')
   await move(() => grip('索引タグ').press('Alt+ArrowUp'))
@@ -268,6 +197,8 @@ test('別画面との並べ替え競合で最新順を読み直し、編集中�
     await other.goto(library.url)
     const culture = 'スプライトの文化'
     const grip = (window: Page) => tree(window).getByRole('button', { name: culture + 'の並べ替え', exact: true })
+    let posts = 0
+    other.on('request', r => { if (r.method() === 'POST' && /\/tree\/(reorder|move-page)$/.test(r.url())) posts++ })
     await other.setViewportSize({ width: 390, height: 340 })
     await button(other.getByRole('contentinfo'), 'ナビゲーションを開く').click()
     // 指を動かせないままでも、ナビの端に保持すると下の行までたどれる。
@@ -277,12 +208,19 @@ test('別画面との並べ替え競合で最新順を読み直し、編集中�
     const start = await scroller.evaluate(node => node.scrollTop)
     const handle = (await lifeGrip.boundingBox())!
     const area = (await scroller.boundingBox())!
-    await other.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
-    await other.mouse.down()
-    await other.mouse.move(area.x + area.width / 2, area.y + area.height - 5, { steps: 4 })
-    await expect.poll(() => scroller.evaluate(node => node.scrollTop)).toBeGreaterThan(start)
-    await other.keyboard.press('Escape')
-    await other.mouse.up()
+    const touch = await other.context().newCDPSession(other)
+    try {
+      await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart',
+        touchPoints: [{ x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 }] })
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove',
+        touchPoints: [{ x: area.x + area.width / 2, y: area.y + area.height - 5 }] })
+      await expect.poll(() => scroller.evaluate(node => node.scrollTop)).toBeGreaterThan(start)
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+    } finally {
+      await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+      await touch.detach()
+    }
     await other.setViewportSize({ width: 390, height: 844 })
     await expect(grip(other)).toBeInViewport()
     const disclosure = button(tree(other), culture + 'を折りたたむ')
@@ -290,8 +228,6 @@ test('別画面との並べ替え競合で最新順を読み直し、編集中�
     await expect(tree(other).getByText(money.title, { exact: true })).toHaveCount(0)
     const from = (await grip(other).boundingBox())!
     const to = (await entry(tree(other), life.title).boundingBox())!
-    let posts = 0
-    other.on('request', r => { if (r.url().endsWith('/tree/reorder')) posts++ })
     for (const cancellation of ['escape', 'outside']) {
       await other.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
       await other.mouse.down()
@@ -302,17 +238,21 @@ test('別画面との並べ替え競合で最新順を読み直し、編集中�
     }
     await edit(page)
     await titleField(page).fill('書きかけのタイトル')
+    const { diagnostics, dialogs } = watchMoveFeedback(page)
     for (const [window, status] of [[other, 204], [page, 409]] as const) {
       const [response] = await Promise.all([
         window.waitForResponse(r => r.url().endsWith('/tree/reorder')),
         grip(window).press('Alt+ArrowUp'),
       ])
       expect(response.status()).toBe(status)
+      if (status === 409) expect(await response.body()).toHaveLength(0)
       const children = entry(tree(window), book.title).locator('..').locator(':scope > ul > li > .reader-entry strong')
       await expect(children.first()).toHaveText(culture)
     }
     expect(posts).toBe(1)
-    await expect(page.getByRole('alert')).toBeVisible()
+    await expect.poll(() => diagnostics.length).toBeGreaterThan(0)
+    expect(dialogs).toEqual([])
+    await expect(page.getByRole('alert')).toHaveCount(0)
     await expect(titleField(page)).toHaveValue('書きかけのタイトル')
     expect((await snapshot(page, book.key)).revision).toBe('0')
   } finally {
@@ -393,18 +333,8 @@ test('別ペインで開いた検索結果とタグの関連一覧に改名を�
   expect(new URL(page.url()).origin).toBe(library.url)
 })
 
-async function addTags(page: Page, library: Harness) {
-  const me = await page.request.get(library.url + '/api/v1/auth/me')
-  expect(me.ok()).toBe(true)
-  const { entry: root } = await read(page, '/api/v1/document-header?key=' + book.key, 'documentHeader')
-  await library.seedEditorTags((await me.json()).key, root.workshop!, root.key)
-  await library.reindex(owner)
-  await page.reload()
-  await expect(header(page).getByRole('list', { name: '付与タグ' }).getByRole('button')).toHaveCount(3)
-}
-
 test('両スコープの Local Tag のタイトルと本文を保存し、付与タグと関連 Book をたどる', async ({ page, library }) => {
-  await addTags(page, library)
+  await seedTags(page, library)
   for (const [name, scope] of [['スプライトの設定', 'Book Local Tag'], ['共有タグ', 'WorkShop Local Tag']]) {
     await header(page).getByRole('list', { name: '付与タグ' }).getByRole('button', { name: name + ' ' + scope }).click()
     await expect(header(page).getByText(scope, { exact: true })).toBeVisible()
@@ -430,17 +360,8 @@ test('両スコープの Local Tag のタイトルと本文を保存し、付与
   await expect(article(page, '共有タグ改訂')).toBeVisible()
 })
 
-async function postDocument(page: Page, path: string, kind: 'create' | 'update', value: object) {
-  const body = Array.from((await wire()).encode_write(kind, value))
-  return page.evaluate(async ({ path, body }) => (await fetch(path, {
-    method: 'POST', credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/msgpack', 'X-SousARC-CSRF': '1' },
-    body: new Uint8Array(body),
-  })).status, { path, body })
-}
-
 test('Global Tag と別所有者の文書を権威サーバーで保護する', async ({ page, browser, library }) => {
-  await addTags(page, library)
+  await seedTags(page, library)
   const before = await snapshot(page, book.key)
   await header(page).getByRole('button', { name: '公開タグ Global Tag' }).click()
   await expect(header(page).getByText('Global Tag', { exact: true })).toBeVisible()

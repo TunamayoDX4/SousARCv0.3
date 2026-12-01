@@ -1,0 +1,109 @@
+import { test as base, expect, type Locator, type Page } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+import type { DocumentHeader, EditSnapshot, Tree } from '../../src/reader/types.ts'
+import { account, button, enablePasskey, saveRecoveryCodes } from './auth-helpers.ts'
+import { startHarness } from './harness.ts'
+
+export const owner = 'sprite-owner'
+export const book = { key: '01a1cdde-1b0b-7a36-8d65-29143df2e2f1', title: 'スプライト設定', id: 'sprites-ideas' }
+export const life = { key: '01a1cdde-1b0b-7b0c-a925-b85f03a58d77', title: 'スプライトの生態', id: 'sprites-life' }
+export const money = { key: '01a1cdde-1b0b-7fde-8102-7cfcf0df912f', title: 'スプライトの通貨', anchor: '_FbFaMe64-c' }
+export const editPath = (key: string) => '/api/v1/documents/' + key + '/edit'
+export const createPath = '/api/v1/pages'
+export const header = (container: Page | Locator) => container.getByRole('group', { name: '文書情報', exact: true })
+export const form = (container: Page | Locator) => container.getByRole('form', { name: /^(子ページ作成|文書の編集)$/ })
+export const titleField = (container: Page | Locator) => form(container).getByRole('textbox', { name: '文書タイトル' })
+export const tree = (page: Page) => page.getByRole('list', { name: 'SousARCの文書ツリー' })
+export const entry = (list: Locator, title: string) => list.getByRole('button').filter({ has: list.page().getByText(title, { exact: true }) })
+export const article = (container: Page | Locator, name: string) => container.getByRole('article', { name, exact: true })
+
+export async function register(page: Page, url: string, id: string) {
+  await page.goto(url)
+  await enablePasskey(page)
+  const auth = account(page)
+  await button(auth, '新規登録').click()
+  await auth.getByLabel('利用者 ID').fill(id)
+  await auth.getByLabel('表示名').fill(id)
+  await button(auth, '認証器の登録へ').click()
+  await auth.getByRole('radio', { name: 'パスキー', exact: true }).check()
+  await button(auth, '認証器を登録').click()
+  await saveRecoveryCodes(page)
+  await expect(button(page, 'ログアウト')).toBeVisible()
+}
+
+type Harness = Awaited<ReturnType<typeof startHarness>>
+export const test = base.extend<{ library: Harness }>({
+  library: async ({ page }, use, info) => {
+    const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0], { emailDelivery: false })
+    try {
+      await register(page, harness.url, owner)
+      await harness.seed(owner)
+      await page.reload()
+      await expect(article(page, book.title).getByRole('heading', { level: 1 })).toHaveText('スプライトの設定')
+      await use(harness)
+    } finally {
+      await harness.close()
+    }
+  },
+})
+
+// Decode the actual server bytes with the generated bindings from the same web build as the reader.
+async function loadWire() {
+  const moduleUrl = new URL('../../src/generated/sousarc_ssdf.js', import.meta.url)
+  const bindings = await import(moduleUrl.href) as {
+    initSync(options: { module: Uint8Array }): unknown
+    decode(kind: string, bytes: Uint8Array): unknown
+    encode_write(kind: string, value: unknown): Uint8Array
+  }
+  bindings.initSync({ module: await readFile(new URL('sousarc_ssdf_bg.wasm', moduleUrl)) })
+  return bindings
+}
+let bindings: ReturnType<typeof loadWire> | undefined
+export const wire = () => bindings ??= loadWire()
+type ReadModels = { editSnapshot: EditSnapshot; documentHeader: DocumentHeader; tree: Tree }
+export async function read<K extends keyof ReadModels>(page: Page, path: string, kind: K): Promise<ReadModels[K]> {
+  const response = await page.request.get(new URL(path, page.url()).href)
+  expect(response.status()).toBe(200)
+  expect(response.headers()['content-type']).toContain('application/msgpack')
+  return (await wire()).decode(kind, await response.body()) as ReadModels[K]
+}
+export const snapshot = (page: Page, key: string) => read(page, editPath(key), 'editSnapshot')
+
+export async function edit(container: Page | Locator) {
+  await button(header(container), '編集').click()
+  await expect(titleField(container)).toBeEditable()
+}
+
+export async function postDocument(page: Page, path: string, kind: 'create' | 'update', value: object) {
+  const body = Array.from((await wire()).encode_write(kind, value))
+  return page.evaluate(async ({ path, body }) => (await fetch(path, {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/msgpack', 'X-SousARC-CSRF': '1' },
+    body: new Uint8Array(body),
+  })).status, { path, body })
+}
+
+export async function seedTags(page: Page, library: Harness, mode?: 'tree-order') {
+  const me = await page.request.get(library.url + '/api/v1/auth/me')
+  expect(me.ok()).toBe(true)
+  const { entry: root } = await read(page, '/api/v1/document-header?key=' + book.key, 'documentHeader')
+  await library.seedEditorTags((await me.json()).key, root.workshop!, root.key, mode)
+  await library.reindex(owner)
+  await page.reload()
+  if (!mode) await expect(header(page).getByRole('list', { name: '付与タグ' }).getByRole('button')).toHaveCount(3)
+  return read(page, '/api/v1/workshops/' + root.workshop + '/tree', 'tree')
+}
+
+export function watchMoveFeedback(page: Page) {
+  const diagnostics: string[] = []
+  const dialogs: string[] = []
+  page.on('console', message => {
+    // Chromium's own "Failed to load resource" has no console API arguments.
+    if (message.args().length) diagnostics.push(message.text())
+  })
+  page.on('dialog', async dialog => {
+    dialogs.push(dialog.message())
+    await dialog.dismiss()
+  })
+  return { diagnostics, dialogs }
+}
