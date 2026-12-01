@@ -71,6 +71,7 @@ type PaneProps = {
   entry: Entry | null
   workshops: Workshop[]
   refresh: number
+  listRefresh: number
   visible: boolean
   navOpen: boolean
   openNav: () => void
@@ -83,7 +84,7 @@ type PaneProps = {
   onMissing: (source: ReaderTab) => void
 }
 
-export function ReadingPane({ panelId, tab, entry, workshops, refresh, visible, navOpen, openNav,
+export function ReadingPane({ panelId, tab, entry, workshops, refresh, listRefresh, visible, navOpen, openNav,
   metadataPhase, retryMetadata, onOpen, onCreateChild, onUpdate, onReturn, onMissing }: PaneProps) {
   const paneRef = useRef<HTMLDivElement>(null)
   const [opened, setOpened] = useState(visible)
@@ -92,8 +93,8 @@ export function ReadingPane({ panelId, tab, entry, workshops, refresh, visible, 
   const search = tab.showingSearch ? tab.search : null
   const header = useResource('documentHeader', load && entry && !search ? readerRoutes.documentHeader(entry.key) : null, refresh)
   const document = useResource('document', load && entry && !search ? readerRoutes.document(entry.key) : null, refresh)
-  const related = useResource('entries', load && entry?.kind === 'tag' && !search ? readerRoutes.entries(entry.key) : null, refresh)
-  const hits = useResource('hits', load && search ? readerRoutes.hits(search.query, search.workshop) : null, refresh)
+  const related = useResource('entries', load && entry?.kind === 'tag' && !search ? readerRoutes.entries(entry.key) : null, listRefresh)
+  const hits = useResource('hits', load && search ? readerRoutes.hits(search.query, search.workshop) : null, listRefresh)
   const [link, setLink] = useState<{ key: string; anchor: string | null } | null>(null)
   const destination = useResource('documentHeader', link ? readerRoutes.documentHeader(link.key) : null)
   useEffect(() => {

@@ -12,7 +12,8 @@ import { headerActions, useCreateChildPage, useUpdateDocument } from '../src/rea
 
 test('builds routes for workshop, document, tag, and both search scopes', () => {
   assert.equal(readerRoutes.workshops, '/workshops')
-  assert.equal(readerRoutes.tree('workshop/a'), '/workshops/workshop%2Fa/tree')
+  assert.equal(readerRoutes.tree('workshop/a'), '/workshops/workshop%2Fa/tree?order_versions=true')
+  assert.equal(readerRoutes.reorder('workshop/a'), '/workshops/workshop%2Fa/tree/reorder')
   assert.equal(readerRoutes.document('page/a'), '/documents/page%2Fa')
   assert.equal(readerRoutes.entries('tag/a'), '/tags/tag%2Fa/documents')
 

@@ -45,30 +45,45 @@ export function useResource<K extends keyof ReaderPayload>(kind: K, path: string
   }
 }
 
+type TreeResult = { phase: 'ready'; value: Tree; refreshFailed?: boolean } | { phase: 'error' | 'missing' }
+
 // 表示に使うWorkShopごとにツリーを1件取得し、ナビと復元したタブ名で共用する。
 export function useWorkshopTrees(keys: string[]) {
-  const [results, setResults] = useState<ReadonlyMap<string, Result<Tree>>>(() => new Map())
+  const [results, setResults] = useState<ReadonlyMap<string, TreeResult>>(() => new Map())
   const requests = useRef(new Map<string, AbortController>())
   const signature = [...new Set(keys)].sort().join(',')
 
-  const load = useCallback((key: string, saved?: Entry) => {
+  const load = useCallback(async (key: string, saved?: Entry) => {
     requests.current.get(key)?.abort()
     const controller = new AbortController()
     requests.current.set(key, controller)
     setResults(previous => {
-      if (!previous.has(key)) return previous
-      const next = new Map(previous)
       const result = previous.get(key)
-      if (saved && result?.phase === 'ready') next.set(key, { phase: 'ready', value: applySavedEntry(result.value, saved) })
-      else next.delete(key)
+      if (!result) return previous
+      if (result.phase === 'ready') {
+        if (!saved && !result.refreshFailed) return previous
+        const value = saved ? applySavedEntry(result.value, saved) : result.value
+        return new Map(previous).set(key, { phase: 'ready', value })
+      }
+      const next = new Map(previous)
+      next.delete(key)
       return next
     })
-    function settle(result: Result<Tree>) {
-      if (!controller.signal.aborted) setResults(previous => new Map(previous).set(key, result))
+    try {
+      const tree = await get('tree', readerRoutes.tree(key), controller.signal)
+      if (!controller.signal.aborted) setResults(previous => new Map(previous).set(key, { phase: 'ready', value: tree }))
+      return true
+    } catch (error) {
+      if (controller.signal.aborted) return true
+      const failed = failure(error)
+      setResults(previous => {
+        const cached = previous.get(key)
+        const result = failed.phase === 'error' && cached?.phase === 'ready'
+          ? { ...cached, refreshFailed: true } : failed
+        return new Map(previous).set(key, result)
+      })
+      return false
     }
-    void get('tree', readerRoutes.tree(key), controller.signal).then(
-      value => settle({ phase: 'ready', value }), error => settle(failure(error)),
-    )
   }, [])
 
   useEffect(() => {
@@ -94,5 +109,8 @@ export function useWorkshopTrees(keys: string[]) {
   function refreshAfterSave(entry: Entry) {
     if (entry.workshop && requests.current.has(entry.workshop)) load(entry.workshop, entry)
   }
-  return { results, retry: load, refreshAfterSave }
+  async function refreshOrder(key: string) {
+    if (requests.current.has(key) && !await load(key)) throw new Error('文書ツリーを再取得できませんでした。')
+  }
+  return { results, retry: load, refreshAfterSave, refreshOrder }
 }

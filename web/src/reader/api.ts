@@ -1,4 +1,4 @@
-import type { DocumentBody, DocumentHeader, Entry, Hit, Tree, Workshop } from './types.ts'
+import type { DocumentBody, DocumentHeader, Entry, Hit, ReorderEntries, Tree, Workshop } from './types.ts'
 
 export type ReaderPayload = {
   workshops: Workshop[]
@@ -22,7 +22,8 @@ export class ReaderHttpError extends Error {
 
 export const readerRoutes = {
   workshops: '/workshops',
-  tree: (key: string) => `/workshops/${encodeURIComponent(key)}/tree`,
+  tree: (key: string) => `/workshops/${encodeURIComponent(key)}/tree?order_versions=true`,
+  reorder: (key: string) => `/workshops/${encodeURIComponent(key)}/tree/reorder`,
   document: (key: string) => `/documents/${encodeURIComponent(key)}`,
   documentHeader: (key: string) => `/document-header?key=${encodeURIComponent(key)}`,
   resolveAddress: (path: string) => `/document-header?path=${encodeURIComponent(path)}`,
@@ -58,4 +59,18 @@ export function createReaderApi(decode: Decoder, fetcher = fetch) {
     signal.throwIfAborted()
     return dto as ReaderPayload[K]
   }
+}
+
+export async function reorderEntries(workshop: string, input: ReorderEntries) {
+  const { encodeWrite } = await import('../wasm.ts')
+  const body = new Uint8Array(await encodeWrite('reorder', input))
+  const response = await fetch('/api/v1' + readerRoutes.reorder(workshop), {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/msgpack', 'X-SousARC-CSRF': '1' },
+    body,
+  })
+  if (response.status === 401) window.dispatchEvent(new Event('sousarc-session-expired'))
+  if (response.status !== 204) throw new ReaderHttpError(response.status)
 }

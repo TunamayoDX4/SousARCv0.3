@@ -7,8 +7,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sousarc_model::{
   CreatePage, DocumentCrumb, DocumentHeader, EditSnapshot,
-  Entry, Hit, Kind, SaveReceipt, Tree, UpdateDocument,
-  Workshop,
+  Entry, GroupVersion, Hit, Kind, Placement, ReorderEntries,
+  SaveReceipt, Tree, UpdateDocument, Workshop,
 };
 use sousarc_ssdf::{
   Document, decode_named, encode, from_mock, pack,
@@ -684,8 +684,22 @@ fn write_wasm_fixtures() {
   let tree = Tree {
     workshop: workshop.clone(),
     entries: vec![entry.clone()],
-    order_versions: vec![],
+    order_versions: vec![GroupVersion {
+      parent: None,
+      kind: Kind::Book,
+      revision: "1".into(),
+    }],
   };
+  write_fixture(
+    &writes,
+    "reorder",
+    &ReorderEntries {
+      source_key: MONEY.into(),
+      anchor_key: WORKSHOP_KEY.into(),
+      placement: Placement::Before,
+      base_revision: "1".into(),
+    },
+  );
   let hit = Hit {
     entry: entry.clone(),
     field: "body".into(),

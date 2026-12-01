@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { EditorTab } from '../editor/EditorTab'
 import { releaseClosedEditorTabs } from '../editor/tabLifetime.ts'
-import { readerRoutes } from './api.ts'
+import { readerRoutes, reorderEntries } from './api.ts'
 import { clearReadAddress, readAddress } from './documentAddress.ts'
 import { Navigation } from './Navigation'
 import { readPositions, withPositions, ReadingPane } from './ReadingPane'
@@ -13,7 +13,7 @@ import { TabBar } from './TabBar'
 import { addTab, closeTab, exitEditor, openAddressTab, openEntryTab, readingTab, reconcileTab, savedEditor,
   selectTab, restoreTabs, saveTabs, selectedEntry, updateTab,
   type ReaderTab, type Search, type Tabs } from './tabs.ts'
-import type { Entry, SaveReceipt, Workshop } from './types.ts'
+import type { Entry, ReorderEntries, SaveReceipt, Workshop } from './types.ts'
 import { useCreateChildPage, useUpdateDocument } from './useEditorActions'
 import { useResource, useWorkshopTrees } from './useResource'
 import { useNarrowScreen, Workspace } from './Workspace'
@@ -59,6 +59,7 @@ export default function Reader({ owner, displayName, accountControls }: {
   })
   const [visits, setVisits] = useState<Record<number, number>>({})
   const [refresh, setRefresh] = useState(0)
+  const [orderRefresh, setOrderRefresh] = useState(0)
   const [desktopNav, setDesktopNav] = useState(true)
   const [mobileNav, setMobileNav] = useState(false)
   const narrow = useNarrowScreen()
@@ -79,7 +80,7 @@ export default function Reader({ owner, displayName, accountControls }: {
     const result = workshop && trees.results.get(workshop.key)
     const tree = result?.phase === 'ready' ? result.value : undefined
     const phase = list.result.phase === 'ready' && workshop ? result?.phase ?? 'loading' : list.result.phase
-    return { workshop, tree, phase, entry: phase === 'ready' ? selectedEntry(tab, tree) : null }
+    return { workshop, tree, phase, refreshFailed: result?.phase === 'ready' && result.refreshFailed, entry: phase === 'ready' ? selectedEntry(tab, tree) : null }
   }
   if (list.result.phase === 'ready') {
     const tabs = state.tabs.map(tab => {
@@ -92,7 +93,7 @@ export default function Reader({ owner, displayName, accountControls }: {
 
   const byId = new Map(state.tabs.map(tab => [tab.id, tab]))
   const current = byId.get(state.active)!
-  const { workshop, tree, entry, phase } = metadata(current)
+  const { workshop, tree, entry, phase, refreshFailed } = metadata(current)
   const tabLabel = (tab: ReaderTab) => {
     if (tab.editor?.mode === 'create') return '子ページ作成'
     if (tab.showingSearch && tab.search) return `検索「${tab.search.query}」`
@@ -110,6 +111,16 @@ export default function Reader({ owner, displayName, accountControls }: {
   }, [])
   const createChildPage = useCreateChildPage(change)
   const updateDocument = useUpdateDocument(change)
+
+  async function onReorder(key: string, input: ReorderEntries) {
+    try {
+      await reorderEntries(key, input)
+    } finally {
+      // 応答を受け取れなかった場合も、サーバーで確定している可能性がある。
+      setOrderRefresh(value => value + 1)
+      await trees.refreshOrder(key)
+    }
+  }
 
   function onSaved(id: number, sessionId: string, receipt: SaveReceipt) {
     trees.refreshAfterSave(receipt.entry)
@@ -236,7 +247,7 @@ export default function Reader({ owner, displayName, accountControls }: {
       })}
       {!tab.editor && <ReadingPane key={`${tab.id}:${viewKey}:${visits[tab.id] ?? 0}`} panelId={panelId} tab={tab} entry={info.entry}
         workshops={workshops} visible={visible && (!narrow || !navOpen)} navOpen={navOpen}
-        refresh={refresh} onCreateChild={createChildPage} onUpdate={updateDocument}
+        refresh={refresh} listRefresh={refresh + orderRefresh} onCreateChild={createChildPage} onUpdate={updateDocument}
         openNav={() => { select(tab.id); toggleNav(true) }} onOpen={(target, anchor) => openEntry(tab, target, anchor)}
         onReturn={() => patchTab(tab.id, { showingSearch: true })} onMissing={missing} metadataPhase={info.phase}
         retryMetadata={list.result.phase === 'ready' && info.workshop ? () => trees.retry(info.workshop!.key) : list.retry} />}
@@ -283,8 +294,9 @@ export default function Reader({ owner, displayName, accountControls }: {
               {workshops.map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
             </select>
           </label>}
-          {workshop && <ResourceStatus name="文書ツリー" phase={phase} retry={() => trees.retry(workshop.key)} />}
+          {workshop && <ResourceStatus name="文書ツリー" phase={refreshFailed ? 'error' : phase} retry={() => trees.retry(workshop.key)} />}
           {tree && <Navigation key={tree.workshop.key} tree={tree} showTags={current.tags}
+            onReorder={input => onReorder(tree.workshop.key, input)}
             current={current.showingSearch ? null : entry?.key ?? null} onOpen={target => openEntry(current, target)} />}
         </div>
       </>}>
