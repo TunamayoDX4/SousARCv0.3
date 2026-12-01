@@ -51,6 +51,43 @@ async function confirmSession<Result>(request: Promise<Result>, recover: (user: 
   }
 }
 
+function nextCredentialStep(flow: EmailFlow) {
+  switch (flow.step) {
+    case 'register-email': return 'register-credential'
+    case 'recovery-email':
+    case 'recovery-verify': return 'replace-credential'
+  }
+}
+
+async function confirmedCredentialStep(flow: EmailFlow, signal?: AbortSignal): Promise<EmailFlow | null> {
+  const step = nextCredentialStep(flow)
+  if (!step) return null
+  try {
+    // Cookie と flow に結び付いた権限を、署名やセッション発行の前に確認する。
+    const challenge = await post('/credentials/start', { flow_id: flow.id, method: 'ml-dsa-87' }, { signal })
+    const purpose = step === 'register-credential' ? 'register' : 'replace'
+    if (challenge.method === 'ml-dsa-87' && challenge.purpose === purpose) return { step, id: flow.id }
+    return null
+  } catch (error) {
+    if (error instanceof AuthError && (error.code === 'invalid_flow' || error.code === 'forbidden')) return null
+    throw error
+  }
+}
+
+async function confirmEmailVerification(request: Promise<object>, flow: EmailFlow) {
+  try {
+    await request
+  } catch (error) {
+    // 応答が失われた場合や、直前の試行で確認値を消費済みの場合は同じ手続きを照会する。
+    if (error instanceof ConnectionError || (error instanceof AuthError &&
+      (error.code === 'invalid_flow' || error.code === 'unavailable'))) {
+      const confirmed = await confirmedCredentialStep(flow).catch(() => null)
+      if (confirmed) return
+    }
+    throw error
+  }
+}
+
 async function makeProof(challenge: GetChallenge, authenticator: Authenticator, purpose: AuthenticationPurpose): Promise<GetProof> {
   if (challenge.method === 'webauthn' && authenticator.method === 'webauthn') {
     return { method: 'webauthn', credential: await getPasskey(challenge.publicKey) }
@@ -126,7 +163,23 @@ export default function Account({ children }: { children: (user: User, controls:
   const resolveSession = useCallback(async (signal?: AbortSignal) => {
     const activeUser = await currentUser(signal)
     if (signal?.aborted) return
-    if (activeUser) rememberFlow(null)
+    if (activeUser) {
+      rememberFlow(null)
+    } else {
+      const saved = readEmailFlow()
+      if (saved) {
+        try {
+          const confirmed = await confirmedCredentialStep(saved, signal)
+          if (signal?.aborted) return
+          const latest = readEmailFlow()
+          if (confirmed && latest?.id === saved.id) rememberFlow(confirmed)
+          else setFlow(latest)
+        } catch (error) {
+          if (signal?.aborted) return
+          setError(errorMessage(error))
+        }
+      }
+    }
     setUser(activeUser)
     setChecked(true)
   }, [rememberFlow])
@@ -149,22 +202,62 @@ export default function Account({ children }: { children: (user: User, controls:
     return () => controller.abort()
   }, [resolveSession])
 
+  const reloadSession = useCallback(() => {
+    setChecked(false)
+    setUser(null)
+    setCodes(undefined)
+    setAddition(null)
+    setRecoveryToken('')
+    window.location.reload()
+  }, [])
+
   useEffect(() => {
     // 同じブラウザのタブは Cookie を共有する。利用者が変わったら古い本文と進行中の処理も破棄する。
-    const reload = () => window.location.reload()
-    const restored = (event: PageTransitionEvent) => { if (event.persisted) reload() }
     const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sousarc-session') : null
     sessionChannel.current = channel
-    channel?.addEventListener('message', reload)
-    window.addEventListener('pageshow', restored)
-    window.addEventListener('sousarc-session-expired', reload)
+    channel?.addEventListener('message', reloadSession)
+    window.addEventListener('sousarc-session-expired', reloadSession)
     return () => {
       channel?.close()
       sessionChannel.current = null
-      window.removeEventListener('pageshow', restored)
-      window.removeEventListener('sousarc-session-expired', reload)
+      window.removeEventListener('sousarc-session-expired', reloadSession)
     }
-  }, [])
+  }, [reloadSession])
+
+  const userKey = user?.key
+  useEffect(() => {
+    let pending: AbortController | null = null
+    function recheck() {
+      if (!userKey) return
+      pending?.abort()
+      const controller = new AbortController()
+      pending = controller
+      void currentUser(controller.signal).then(active => {
+        if (!controller.signal.aborted && active?.key !== userKey) reloadSession()
+      }).catch(() => {
+        // 通信失敗時は、次のフォーカスや表示復帰時に再確認する。
+      }).finally(() => {
+        if (pending === controller) pending = null
+      })
+    }
+    function visible() {
+      if (document.visibilityState === 'visible') recheck()
+    }
+    function restored(event: PageTransitionEvent) {
+      if (!event.persisted) return
+      if (userKey) recheck()
+      else reloadSession()
+    }
+    window.addEventListener('focus', recheck)
+    document.addEventListener('visibilitychange', visible)
+    window.addEventListener('pageshow', restored)
+    return () => {
+      pending?.abort()
+      window.removeEventListener('focus', recheck)
+      document.removeEventListener('visibilitychange', visible)
+      window.removeEventListener('pageshow', restored)
+    }
+  }, [reloadSession, userKey])
 
   useEffect(() => {
     let active = true
@@ -195,7 +288,10 @@ export default function Account({ children }: { children: (user: User, controls:
   }, [])
 
   const verifyRegistration = useCallback(async (id: string, token: string) => {
-    await post('/register/email', { flow_id: id, email_token: token })
+    await confirmEmailVerification(
+      post('/register/email', { flow_id: id, email_token: token }),
+      { step: 'register-email', id },
+    )
     rememberFlow({ step: 'register-credential', id })
   }, [rememberFlow])
 
@@ -227,6 +323,15 @@ export default function Account({ children }: { children: (user: User, controls:
     setScreen(next)
     setError('')
     setNotice('')
+  }
+
+  async function resumeVerification(saved: EmailFlow) {
+    const confirmed = await confirmedCredentialStep(saved)
+    if (!confirmed) {
+      throw new AuthInputError('再開できる手続きを確認できませんでした。メールの確認手順を続けるか、手続きをやり直してください。')
+    }
+    setRecoveryToken('')
+    rememberFlow(confirmed)
   }
 
   function signedIn(activeUser: User) {
@@ -385,9 +490,9 @@ export default function Account({ children }: { children: (user: User, controls:
         <form onSubmit={event => {
           const data = formFields(event)
           run(async () => {
-            await post('/recovery/verify', {
+            await confirmEmailVerification(post('/recovery/verify', {
               flow_id: flow.id, email_token: recoveryToken, recovery_code: String(data.get('recovery_code')),
-            })
+            }), flow)
             setRecoveryToken('')
             rememberFlow({ step: 'replace-credential', id: flow.id })
           })
@@ -472,6 +577,11 @@ export default function Account({ children }: { children: (user: User, controls:
       {feedback}
       {form}
       <div className="account-actions">
+        {flow && nextCredentialStep(flow) && (
+          <button type="button" disabled={busy} onClick={() => run(() => resumeVerification(flow))}>
+            確認済みの手続きを続ける
+          </button>
+        )}
         {flow || screen !== 'login'
           ? <button type="button" disabled={busy} onClick={() => navigate('login')}>ログインに戻る</button>
           : (

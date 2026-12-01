@@ -66,11 +66,12 @@ async function request<Result>(path: string, options: RequestInit = {}): Promise
   return payload
 }
 
-export function post<Path extends keyof Actions>(path: Path, body: Actions[Path][0]) {
+export function post<Path extends keyof Actions>(path: Path, body: Actions[Path][0], options?: Pick<RequestInit, 'signal'>) {
   return request<Actions[Path][1]>(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-SousARC-CSRF': '1' },
     body: JSON.stringify(body),
+    ...options,
   })
 }
 
