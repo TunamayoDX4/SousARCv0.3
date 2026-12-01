@@ -9,6 +9,7 @@ Web版では、ログインした利用者が自分のWorkShopで文書を閲覧
 | アカウント | パスキーまたはML-DSA-87の暗号化鍵ファイルとPINで登録・ログインし、認証器の追加・復旧による交換ができる。 |
 | メール | TOMLの `[auth] email_delivery_enabled` は既定で `false`。メールなしで登録した利用者は未使用の復旧コード1個で復旧する。メール確認済みの利用者は、配送停止中もログインでき、新たに復旧を始めるには配送再開後にメールとコードの両方を使う。[認証と復旧](auth.md) |
 | 文書 | 所有者のWorkShopに「スプライト設定」1冊と6ページを投入できる。ブラウザではページ階層をたどり、Tagから関連するBookを開ける。 |
+| 文書ツリー | 同じ親の同じ種類の項目が2件以上あると、行の右端に六点ノブが現れる。移動先の行の上半分か下半分にドラッグすると、その前か後ろに移る。ノブにフォーカスして Alt＋↑／↓ でも一段ずつ移動できる。Local Tag は所有元の末尾に並ぶ。 |
 | 編集 | Book・Pageから子Pageを作成し、Book・Page・2種のLocal Tagのタイトルと本文を更新できる。本文は閲覧画面と同じ書式で編集し、コードブロックの言語を選べる。 |
 | 閲覧タブ | 「＋」で空のタブを開き、それぞれのタブで文書や検索結果を読み比べられる。タブ名をドラッグして順番を変え、本文の四辺に落とすと左右・上下に分割できる。再読み込みすると配置と読み位置を復元する。左ナビは開閉でき、デスクトップでは幅も調整できる。[操作手順](run.md#文書をタブで読み比べる) |
 | 検索 | タイトル・ID・見出し・本文・表セルを前方一致で検索できる。たとえば「受け取る」を検索すると「スプライトの通貨」の該当節を開ける。 |
@@ -41,7 +42,9 @@ Rust workspace 内で `sousarc-store` が `SharedStore = Arc<dyn Store>` を提�
 | /api/v1/tags/{key}/documents | このTagが付いた閲覧可能な Entry の配列 |
 | /api/v1/search?q=語&workshop=UUID | Hit の配列。workshop省略時は閲覧可能なWorkShopを横断 |
 
-Workshop は key, id, title。Entry は key, kind（book/page/tag）, id（任意）, title, parent（Book/親Page、Book Local TagならBookのkey）, workshop（Global Tag以外の所属key）, scope（Tagのみ global/workshop/book）。任意項目はnullを許す。Tree は workshop と entries。Hit は entry, field（title/id/heading/body）, anchor（任意）, snippet。画面はTag選択で関連文書に移動し、本文一致から該当セクションへスクロールする。
+Workshop は key, id, title。Entry は key, kind（book/page/tag）, id（任意）, title, parent（Book/親Page、Book Local TagならBookのkey）, workshop（Global Tag以外の所属key）, scope（Tagのみ global/workshop/book）。任意項目はnullを許す。Tree は workshop と entries。ツリー取得時に `?order_versions=true` を指定すると、手動順のあるグループの親・種類・版を `order_versions` 配列に含める。Hit は entry, field（title/id/heading/body）, anchor（任意）, snippet。画面はTag選択で関連文書に移動し、本文一致から該当セクションへスクロールする。
+
+兄弟の並べ替えには `POST /api/v1/workshops/{key}/tree/reorder` を使う。移動元の `source_key`、基準行の `anchor_key`、挿入位置の `placement`（`before` または `after`）、そのグループを表示した時の `base_revision`（初回は文字列 `"0"`）を名前付きMessagePackで送る。成功は204。版が古ければ409を返し、画面は最新の順序を読み直す。表示順は権威DBのカタログに保存し、文書内の編集版と独立して扱う。検索結果とTagの関連文書にも同じツリー順を適用する。
 
 SSDFは schema_version と doc-root を持つ。v1の文書を引き続き扱い、コードブロックや本文リンクを含む文書はv2で保存する。セクションと表に anchor を付ける。ノードに割り当てた64bitキーはBase64URL文字列で渡し、ブラウザの数値変換を避ける。本文保存は名前付きMessagePackをZstd圧縮し、転送は展開したMessagePack。設定の展開後上限は既定128MiBで、投入・取得・保存・再索引で共用する。WASMが共有型で受信値をデコードし、型付きノードをReactが描画する。画面切替・ログアウト後は古い応答を破棄する。[作成・更新API](editor.md#共通契約)
 
