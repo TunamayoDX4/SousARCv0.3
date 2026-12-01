@@ -181,7 +181,7 @@ async function authenticate(
 async function virtualKey(page: Page) {
   const session = await page.context().newCDPSession(page)
   await session.send('WebAuthn.enable')
-  await session.send('WebAuthn.addVirtualAuthenticator', {
+  const { authenticatorId } = await session.send('WebAuthn.addVirtualAuthenticator', {
     options: {
       protocol: 'ctap2',
       transport: 'usb',
@@ -191,6 +191,7 @@ async function virtualKey(page: Page) {
       automaticPresenceSimulation: true,
     },
   })
+  return () => session.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId })
 }
 test('登録・閲覧・隔離・復旧が同じ配信経路で成立する', async ({
   browser,
@@ -202,7 +203,7 @@ test('登録・閲覧・隔離・復旧が同じ配信経路で成立する', as
   try {
     await page.goto(h.url)
     await outsider.goto(h.url)
-    await virtualKey(page)
+    const removeOriginalKey = await virtualKey(page)
     const owner = await register(page, h.maildir, 'sprite-owner', 'webauthn')
     await h.seed('sprite-owner')
     await h.seed('sprite-owner')
@@ -274,6 +275,8 @@ test('登録・閲覧・隔離・復旧が同じ配信経路で成立する', as
     ])
     expect(statuses.filter((x) => x.status === 200)).toHaveLength(1)
     expect((await api(page, 'documents/' + money)).status).toBe(401)
+    await removeOriginalKey()
+    await virtualKey(page)
     const replacement = await enroll(page, flow, 'webauthn')
     expect(replacement.status).toBe(200)
     expect(replacement.data.recovery_codes).toHaveLength(8)

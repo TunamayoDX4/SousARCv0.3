@@ -45,7 +45,7 @@ function EntryView({ selection: { entry, anchor }, onOpen }: { selection: Select
 
   return (
     <>
-      <article aria-label={entry.title}>
+      <article aria-label={entry.title} aria-busy={result.phase === 'loading'}>
         {body ? <DocumentContent body={body} anchor={anchor} /> : (
           <div className="reader-results">
             <h1>{entry.title}</h1>
@@ -69,7 +69,7 @@ function SearchResults({ search, workshops, onOpen }: {
   const scope = search.workshop === null ? '全WorkShop' : workshopNames.get(search.workshop)
 
   return (
-    <section className="reader-results" aria-label="検索結果">
+    <section className="reader-results" aria-label="検索結果" aria-busy={result.phase === 'loading'}>
       <h1>検索結果</h1>
       <p className="reader-result-context">{scope} ・ 「{search.query}」</p>
       <ResourceStatus name="検索結果" phase={result.phase} retry={retry} />
