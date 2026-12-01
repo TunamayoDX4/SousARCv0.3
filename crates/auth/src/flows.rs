@@ -1,0 +1,691 @@
+use crate::{
+  Auth, User,
+  config::{email_hint, normalize_email},
+  crypto::{
+    hash, is_token, matches_hash, token, verify_recovery,
+  },
+  records::*,
+  router::{
+    Cookies, EmailConfirmation, Error, PRE_COOKIE,
+    RecoveryEmail, RecoveryStart, RecoveryVerify,
+    RegisterStart, Result, SESSION_COOKIE, empty, set_cookie,
+    valid_id, valid_name,
+  },
+};
+use axum::{
+  Json,
+  http::StatusCode,
+  response::{IntoResponse, Response},
+};
+use serde_json::json;
+use sousarc_store::Batch;
+use uuid::Uuid;
+
+pub(crate) enum Active {
+  Pre(Stored<Pre>),
+  Session(Stored<Session>),
+}
+
+impl Active {
+  pub fn expires(&self) -> u64 {
+    match self {
+      Self::Pre(pre) => pre.expires,
+      Self::Session(session) => session.expires,
+    }
+  }
+
+  pub fn check(&self, batch: &mut Batch) {
+    match self {
+      Self::Pre(pre) => pre.check(batch),
+      Self::Session(session) => session.check(batch),
+    }
+  }
+
+  pub fn consume_pre(&self, batch: &mut Batch) -> Result<()> {
+    match self {
+      Self::Pre(pre) => {
+        pre.remove(batch);
+        Ok(())
+      }
+      Self::Session(_) => Err(Error::Unavailable),
+    }
+  }
+
+  pub fn matches_account(
+    &self,
+    id: &str,
+    generation: Option<u64>,
+  ) -> bool {
+    match self {
+      Self::Pre(_) => true,
+      Self::Session(session) => {
+        session.id == id
+          && Some(session.generation) == generation
+      }
+    }
+  }
+}
+
+pub(crate) struct IssuedSession {
+  token: String,
+  expires: u64,
+}
+
+impl IssuedSession {
+  pub fn write_cookies(self, response: &mut Response) {
+    set_cookie(response, PRE_COOKIE, "", 0);
+    set_cookie(
+      response,
+      SESSION_COOKIE,
+      &self.token,
+      self.expires,
+    );
+  }
+}
+
+pub(crate) fn issue_session(
+  batch: &mut Batch,
+  account: &Account,
+) -> Result<IssuedSession> {
+  let token = token::<32>()?;
+  let expires = now() + SESSION_TTL;
+  let session = Session {
+    id: account.user.id.clone(),
+    generation: account.generation,
+    expires,
+  };
+  insert(batch, session_key(&hash(&token)), &session)?;
+  Ok(IssuedSession { token, expires })
+}
+
+pub(crate) struct IssuedPre {
+  pub binding: Binding,
+  token: String,
+  pub expires: u64,
+}
+
+impl IssuedPre {
+  pub fn new() -> Result<Self> {
+    let token = token::<32>()?;
+    Ok(Self {
+      binding: Binding::Pre(hash(&token)),
+      token,
+      expires: now() + PRE_TTL,
+    })
+  }
+
+  pub fn stage(
+    &self,
+    batch: &mut Batch,
+    cookies: &Cookies,
+  ) -> Result<()> {
+    let Binding::Pre(hash) = &self.binding else {
+      return Err(Error::Unavailable);
+    };
+    insert(
+      batch,
+      pre_key(hash),
+      &Pre {
+        expires: self.expires,
+      },
+    )?;
+    if let Some(previous) = &cookies.pre {
+      batch.writes.push((pre_key(previous), None));
+    }
+    Ok(())
+  }
+
+  pub fn write_cookie(self, response: &mut Response) {
+    set_cookie(response, PRE_COOKIE, &self.token, self.expires);
+  }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Limit {
+  SendEmail,
+  VerifyEmail,
+  Assertion,
+}
+
+impl Limit {
+  fn key(self, subject: &str) -> String {
+    match self {
+      Self::SendEmail => {
+        format!("auth/rate/send/{}", hash(subject))
+      }
+      Self::VerifyEmail => format!("auth/rate/email/{subject}"),
+      Self::Assertion => {
+        format!("auth/rate/assertion/{subject}")
+      }
+    }
+  }
+
+  fn max(self) -> u8 {
+    match self {
+      Self::SendEmail => 3,
+      Self::VerifyEmail | Self::Assertion => 5,
+    }
+  }
+}
+
+fn new_email_token(
+  value: &str,
+  flow_expires: u64,
+) -> EmailToken {
+  EmailToken {
+    hash: hash(value),
+    expires: flow_expires.min(now() + EMAIL_TTL),
+  }
+}
+
+fn verify_email_token(
+  expected: Option<&EmailToken>,
+  value: &str,
+) -> Result<()> {
+  if expected.is_some_and(|token| {
+    token.expires > now() && matches_hash(&token.hash, value)
+  }) {
+    Ok(())
+  } else {
+    Err(Error::InvalidProof)
+  }
+}
+
+pub(crate) fn ensure_flow_live(
+  active: &Active,
+  expires: u64,
+) -> Result<()> {
+  if now() >= expires.min(active.expires()) {
+    Err(Error::InvalidFlow)
+  } else {
+    Ok(())
+  }
+}
+
+impl Auth {
+  pub(crate) async fn commit(
+    &self,
+    batch: Batch,
+  ) -> Result<bool> {
+    Ok(self.0.store.commit(batch).await?)
+  }
+
+  pub(crate) async fn active(
+    &self,
+    cookies: &Cookies,
+    binding: &Binding,
+  ) -> Result<Active> {
+    match binding {
+      Binding::Pre(hash) => {
+        if cookies.pre.as_ref() != Some(hash) {
+          return Err(Error::Forbidden);
+        }
+        let pre = load::<Pre>(&self.0.store, pre_key(hash))
+          .await?
+          .filter(|pre| pre.expires > now())
+          .ok_or(Error::InvalidFlow)?;
+        Ok(Active::Pre(pre))
+      }
+      Binding::Session(hash) => {
+        if cookies.session.as_ref() != Some(hash) {
+          return Err(Error::Forbidden);
+        }
+        let session =
+          load::<Session>(&self.0.store, session_key(hash))
+            .await?
+            .filter(|session| session.expires > now())
+            .ok_or(Error::Unauthenticated)?;
+        Ok(Active::Session(session))
+      }
+    }
+  }
+
+  pub(crate) async fn account(
+    &self,
+    id: &str,
+  ) -> Result<Option<Stored<Account>>> {
+    Ok(load(&self.0.store, account_key(id)).await?)
+  }
+
+  pub(crate) async fn account_at(
+    &self,
+    id: &str,
+    generation: u64,
+  ) -> Result<Stored<Account>> {
+    self
+      .account(id)
+      .await?
+      .filter(|account| account.generation == generation)
+      .ok_or(Error::InvalidFlow)
+  }
+
+  pub(crate) async fn session_account(
+    &self,
+    cookies: &Cookies,
+  ) -> Result<(Binding, Active, Stored<Account>)> {
+    let hash =
+      cookies.session.as_ref().ok_or(Error::Unauthenticated)?;
+    let binding = Binding::Session(hash.clone());
+    let active = self.active(cookies, &binding).await?;
+    let Active::Session(session) = &active else {
+      return Err(Error::Unavailable);
+    };
+    let account = self
+      .account(&session.id)
+      .await?
+      .filter(|account| {
+        account.generation == session.generation
+      })
+      .ok_or(Error::Unauthenticated)?;
+    if session.expires <= now() {
+      return Err(Error::Unauthenticated);
+    }
+    Ok((binding, active, account))
+  }
+
+  pub(crate) async fn require_signed_out(
+    &self,
+    cookies: &Cookies,
+  ) -> Result<()> {
+    match self.session_account(cookies).await {
+      Ok(_) => Err(Error::InvalidFlow),
+      Err(Error::Unauthenticated) => Ok(()),
+      Err(error) => Err(error),
+    }
+  }
+
+  pub(crate) async fn read_flow(
+    &self,
+    id: &str,
+    cookies: &Cookies,
+  ) -> Result<(Stored<Flow>, Active)> {
+    let flow = load::<Flow>(&self.0.store, flow_key(id))
+      .await?
+      .ok_or(Error::InvalidFlow)?;
+    let active = self.active(cookies, &flow.binding).await?;
+    ensure_flow_live(&active, flow.expires)?;
+    if !active.matches_account(&flow.id, flow.generation) {
+      return Err(Error::InvalidFlow);
+    }
+    Ok((flow, active))
+  }
+
+  async fn stage_limit(
+    &self,
+    batch: &mut Batch,
+    limit: Limit,
+    subject: &str,
+  ) -> Result<()> {
+    let key = limit.key(subject);
+    let stored =
+      load::<Rate>(&self.0.store, key.clone()).await?;
+    let current = now();
+    let mut rate = Rate {
+      expires: current + RATE_WINDOW,
+      count: 1,
+    };
+    if let Some(stored) = stored {
+      if stored.expires > current {
+        if stored.count >= limit.max() {
+          return Err(Error::RateLimited(
+            stored.expires - current,
+          ));
+        }
+        rate = Rate {
+          expires: stored.expires,
+          count: stored.count + 1,
+        };
+      }
+      stored.replace(batch, &rate)?;
+    } else {
+      insert(batch, key, &rate)?;
+    }
+    Ok(())
+  }
+
+  pub(crate) async fn reserve_limit(
+    &self,
+    limit: Limit,
+    subject: &str,
+  ) -> Result<()> {
+    for _ in 0..CAS_RETRIES {
+      let mut batch = Batch::default();
+      self.stage_limit(&mut batch, limit, subject).await?;
+      if self.commit(batch).await? {
+        return Ok(());
+      }
+    }
+    Err(Error::Unavailable)
+  }
+
+  pub(crate) async fn register_start(
+    &self,
+    cookies: Cookies,
+    body: RegisterStart,
+  ) -> Result<Response> {
+    if !valid_id(&body.id) || !valid_name(&body.display_name) {
+      return Err(Error::InvalidRequest);
+    }
+    let email = normalize_email(&body.email)
+      .ok_or(Error::InvalidRequest)?;
+    self.require_signed_out(&cookies).await?;
+    let user = User {
+      key: Uuid::now_v7().to_string(),
+      id: body.id,
+      display_name: body.display_name,
+    };
+    let flow_id = token::<32>()?;
+    let email_token = token::<32>()?;
+    let pre = IssuedPre::new()?;
+    let flow = Flow {
+      binding: pre.binding.clone(),
+      id: user.id.clone(),
+      generation: None,
+      expires: pre.expires,
+      challenge: None,
+      state: FlowState::Register {
+        user,
+        email: email.clone(),
+        token: Some(new_email_token(&email_token, pre.expires)),
+      },
+    };
+
+    self.reserve_limit(Limit::SendEmail, &email).await?;
+    self
+      .0
+      .mailer
+      .send(&email, &self.0.origin, &flow_id, &email_token)
+      .await?;
+    let mut batch = Batch::default();
+    pre.stage(&mut batch, &cookies)?;
+    insert(&mut batch, flow_key(&flow_id), &flow)?;
+    if self.commit(batch).await? {
+      let mut response = (
+        StatusCode::ACCEPTED,
+        Json(json!({ "flow_id": flow_id })),
+      )
+        .into_response();
+      pre.write_cookie(&mut response);
+      return Ok(response);
+    }
+    Err(Error::Unavailable)
+  }
+
+  pub(crate) async fn register_email(
+    &self,
+    cookies: Cookies,
+    body: EmailConfirmation,
+  ) -> Result<Response> {
+    if !is_token::<32>(&body.flow_id)
+      || !is_token::<32>(&body.email_token)
+    {
+      return Err(Error::InvalidRequest);
+    }
+    let mut reserved = false;
+    for _ in 0..CAS_RETRIES {
+      let (flow, active) =
+        self.read_flow(&body.flow_id, &cookies).await?;
+      let mut next = flow.value.clone();
+      let FlowState::Register { token, .. } = &mut next.state
+      else {
+        return Err(Error::InvalidFlow);
+      };
+      let expected =
+        token.as_ref().ok_or(Error::InvalidFlow)?;
+      if !reserved {
+        self
+          .reserve_limit(Limit::VerifyEmail, &flow.id)
+          .await?;
+        reserved = true;
+      }
+      verify_email_token(Some(expected), &body.email_token)?;
+      *token = None;
+      let mut batch = Batch::default();
+      active.check(&mut batch);
+      flow.replace(&mut batch, &next)?;
+      ensure_flow_live(&active, flow.expires)?;
+      if self.commit(batch).await? {
+        return Ok(empty(StatusCode::OK));
+      }
+    }
+    Err(Error::Unavailable)
+  }
+
+  pub(crate) async fn recovery_start(
+    &self,
+    cookies: Cookies,
+    body: RecoveryStart,
+  ) -> Result<Response> {
+    if !valid_id(&body.id) {
+      return Err(Error::InvalidRequest);
+    }
+    self.require_signed_out(&cookies).await?;
+    let pre = IssuedPre::new()?;
+    let flow_id = token::<32>()?;
+    for _ in 0..CAS_RETRIES {
+      let account = self.account(&body.id).await?;
+      let flow = Flow {
+        binding: pre.binding.clone(),
+        id: body.id.clone(),
+        generation: account
+          .as_ref()
+          .map(|account| account.generation),
+        expires: pre.expires,
+        challenge: None,
+        state: FlowState::Recovery { token: None },
+      };
+      let mut batch = Batch::default();
+      pre.stage(&mut batch, &cookies)?;
+      insert(&mut batch, flow_key(&flow_id), &flow)?;
+      if let Some(account) = &account {
+        account.check(&mut batch);
+      } else {
+        batch.checks.push((account_key(&body.id), None));
+      }
+      let hint = match &account {
+        Some(account) => email_hint(&account.email),
+        None => self.dummy_email_hint(&body.id).await?,
+      };
+      if self.commit(batch).await? {
+        let mut response = Json(
+          json!({ "flow_id": flow_id, "email_hint": hint }),
+        )
+        .into_response();
+        pre.write_cookie(&mut response);
+        return Ok(response);
+      }
+    }
+    Err(Error::Unavailable)
+  }
+
+  async fn dummy_email_hint(&self, id: &str) -> Result<String> {
+    // Give unknown IDs consistent hints across process restarts and replicas.
+    const KEY: &str = "auth/settings/recovery-hint-key";
+    for _ in 0..CAS_RETRIES {
+      let secret =
+        match load::<[u8; 32]>(&self.0.store, KEY.to_owned())
+          .await?
+        {
+          Some(secret) => secret.value,
+          None => {
+            let secret = crate::crypto::random::<32>()?;
+            let mut batch = Batch::default();
+            insert(&mut batch, KEY.to_owned(), &secret)?;
+            if !self.commit(batch).await? {
+              continue;
+            }
+            secret
+          }
+        };
+      let key = aws_lc_rs::hmac::Key::new(
+        aws_lc_rs::hmac::HMAC_SHA256,
+        &secret,
+      );
+      let digest = aws_lc_rs::hmac::sign(&key, id.as_bytes());
+      let prefix: String = digest.as_ref()[..3]
+        .iter()
+        .map(|byte| char::from(b'a' + byte % 26))
+        .collect();
+      let suffixes = ["com", "net", "org", "jp"];
+      let suffix = suffixes
+        [usize::from(digest.as_ref()[3]) % suffixes.len()];
+      return Ok(format!("{prefix}******@******.{suffix}"));
+    }
+    Err(Error::Unavailable)
+  }
+
+  pub(crate) async fn recovery_email(
+    &self,
+    cookies: Cookies,
+    body: RecoveryEmail,
+  ) -> Result<Response> {
+    if !is_token::<32>(&body.flow_id) {
+      return Err(Error::InvalidRequest);
+    }
+    let email = normalize_email(&body.email)
+      .ok_or(Error::InvalidRequest)?;
+    let mut reserved = false;
+    let email_token = token::<32>()?;
+    for _ in 0..CAS_RETRIES {
+      let (flow, active) =
+        self.read_flow(&body.flow_id, &cookies).await?;
+      if !matches!(flow.state, FlowState::Recovery { .. }) {
+        return Err(Error::InvalidFlow);
+      }
+      let account = match flow.generation {
+        Some(generation) => {
+          Some(self.account_at(&flow.id, generation).await?)
+        }
+        None => None,
+      };
+      if !reserved {
+        self
+          .reserve_limit(Limit::VerifyEmail, &flow.id)
+          .await?;
+        reserved = true;
+      }
+      let Some(account) =
+        account.filter(|account| account.email == email)
+      else {
+        return Ok(empty(StatusCode::ACCEPTED));
+      };
+      let mut next = flow.value.clone();
+      next.state = FlowState::Recovery {
+        token: Some(new_email_token(
+          &email_token,
+          flow.expires,
+        )),
+      };
+      let mut batch = Batch::default();
+      self
+        .stage_limit(
+          &mut batch,
+          Limit::SendEmail,
+          &account.email,
+        )
+        .await?;
+      active.check(&mut batch);
+      account.check(&mut batch);
+      flow.replace(&mut batch, &next)?;
+      ensure_flow_live(&active, flow.expires)?;
+      if self.commit(batch).await? {
+        self
+          .0
+          .mailer
+          .send(
+            &account.email,
+            &self.0.origin,
+            &body.flow_id,
+            &email_token,
+          )
+          .await?;
+        return Ok(empty(StatusCode::ACCEPTED));
+      }
+    }
+    Err(Error::Unavailable)
+  }
+
+  pub(crate) async fn recovery_verify(
+    &self,
+    cookies: Cookies,
+    body: RecoveryVerify,
+  ) -> Result<Response> {
+    if !is_token::<32>(&body.flow_id)
+      || !is_token::<32>(&body.email_token)
+      || !is_token::<24>(&body.recovery_code)
+    {
+      return Err(Error::InvalidRequest);
+    }
+    let (mut flow, mut active) =
+      self.read_flow(&body.flow_id, &cookies).await?;
+    if !matches!(flow.state, FlowState::Recovery { .. }) {
+      return Err(Error::InvalidFlow);
+    }
+    self.reserve_limit(Limit::VerifyEmail, &flow.id).await?;
+    let mut verified = None;
+    for _ in 0..CAS_RETRIES {
+      let FlowState::Recovery { token } = &flow.state else {
+        return Err(Error::InvalidFlow);
+      };
+      verify_email_token(token.as_ref(), &body.email_token)?;
+      let generation =
+        flow.generation.ok_or(Error::InvalidProof)?;
+      let account =
+        self.account_at(&flow.id, generation).await?;
+      let (index, phc) = match &verified {
+        Some(verified) => verified,
+        None => {
+          let hashes = account.recovery.clone();
+          let code = body.recovery_code.clone();
+          let index = self
+            .secret_work(move || verify_recovery(hashes, &code))
+            .await?
+            .ok_or(Error::InvalidProof)?;
+          verified
+            .insert((index, account.recovery[index].clone()))
+        }
+      };
+      if account.recovery.get(*index) != Some(phc) {
+        return Err(Error::InvalidProof);
+      }
+      let mut updated = account.value.clone();
+      updated.recovery[*index] = None;
+      let mut next = flow.value.clone();
+      next.expires =
+        (now() + CHALLENGE_TTL).min(active.expires());
+      next.state = FlowState::Replace;
+      let mut batch = Batch::default();
+      active.check(&mut batch);
+      account.replace(&mut batch, &updated)?;
+      flow.replace(&mut batch, &next)?;
+      ensure_flow_live(&active, flow.expires)?;
+      verify_email_token(token.as_ref(), &body.email_token)?;
+      if self.commit(batch).await? {
+        return Ok(empty(StatusCode::OK));
+      }
+      (flow, active) =
+        self.read_flow(&body.flow_id, &cookies).await?;
+    }
+    Err(Error::Unavailable)
+  }
+
+  pub(crate) async fn logout(
+    &self,
+    cookies: Cookies,
+  ) -> Result<Response> {
+    let mut batch = Batch::default();
+    if let Some(pre) = cookies.pre {
+      batch.writes.push((pre_key(&pre), None));
+    }
+    if let Some(session) = cookies.session {
+      batch.writes.push((session_key(&session), None));
+    }
+    if !batch.writes.is_empty() && !self.commit(batch).await? {
+      return Err(Error::Unavailable);
+    }
+    let mut response = empty(StatusCode::OK);
+    set_cookie(&mut response, PRE_COOKIE, "", 0);
+    set_cookie(&mut response, SESSION_COOKIE, "", 0);
+    Ok(response)
+  }
+}

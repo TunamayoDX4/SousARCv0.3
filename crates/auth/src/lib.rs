@@ -1,0 +1,109 @@
+mod challenges;
+mod config;
+mod crypto;
+mod flows;
+mod records;
+mod router;
+
+pub use config::AuthConfig;
+pub use sousarc_model::User;
+
+use anyhow::Result;
+use axum::{
+  Router,
+  http::{HeaderMap, StatusCode},
+};
+use config::Mailer;
+use records::{
+  Account, Session, account_key, load, session_key,
+};
+use sousarc_store::SharedStore;
+use std::sync::Arc;
+use tokio::sync::Semaphore;
+use webauthn_rs::Webauthn;
+
+#[derive(Clone)]
+pub struct Auth(Arc<Inner>);
+
+struct Inner {
+  store: SharedStore,
+  origin: String,
+  webauthn: Webauthn,
+  mailer: Mailer,
+  secret_work: Arc<Semaphore>,
+}
+
+impl Auth {
+  pub fn new(
+    store: SharedStore,
+    config: AuthConfig,
+  ) -> Result<Self> {
+    let (origin, webauthn, mailer) = config.build()?;
+    Ok(Self(Arc::new(Inner {
+      store,
+      origin,
+      webauthn,
+      mailer,
+      secret_work: Arc::new(Semaphore::new(2)),
+    })))
+  }
+
+  pub fn router(&self) -> Router {
+    router::build(self.clone())
+  }
+
+  pub async fn current_user(
+    &self,
+    headers: &HeaderMap,
+  ) -> Result<User, StatusCode> {
+    let hash =
+      router::cookie_hash(headers, router::SESSION_COOKIE)
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let session =
+      load::<Session>(&self.0.store, session_key(&hash))
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let account =
+      load::<Account>(&self.0.store, account_key(&session.id))
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    if session.expires <= records::now()
+      || session.generation != account.generation
+    {
+      return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(account.value.user)
+  }
+
+  async fn secret_work<T: Send + 'static>(
+    &self,
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+  ) -> Result<T> {
+    let permit =
+      self.0.secret_work.clone().acquire_owned().await?;
+    tokio::task::spawn_blocking(move || {
+      let _permit = permit;
+      work()
+    })
+    .await?
+  }
+}
+
+pub async fn lookup_user(
+  store: &SharedStore,
+  id: &str,
+) -> Result<Option<User>> {
+  if !router::valid_id(id) {
+    return Ok(None);
+  }
+  Ok(
+    load::<Account>(store, account_key(id))
+      .await?
+      .map(|account| account.value.user),
+  )
+}
+
+#[cfg(test)]
+mod tests;

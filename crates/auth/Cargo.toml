@@ -1,0 +1,27 @@
+[package]
+name = "sousarc-auth"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+argon2 = "0.5"
+aws-lc-rs = "1.18"
+axum.workspace = true
+base64 = "0.22"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
+mime = "0.3"
+serde.workspace = true
+serde_json.workspace = true
+sousarc-store.workspace = true
+sousarc-model.workspace = true
+subtle = "2"
+tokio.workspace = true
+url = "2"
+uuid.workspace = true
+webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation", "danger-credential-internals"] }
+
+[dev-dependencies]
+async-trait.workspace = true
+tower = { version = "0.5", features = ["util"] }
+webauthn-authenticator-rs = { version = "0.5", features = ["softpasskey"] }
