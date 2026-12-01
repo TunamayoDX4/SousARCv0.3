@@ -1,58 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { startHarness } from './harness.ts'
+import { account, button, enablePasskey, fillSecret, heading, mailToken, recoveryCodes } from './auth-helpers.ts'
 
 type Harness = Awaited<ReturnType<typeof startHarness>>
 const owner = 'sprite-owner'
-const account = (page: Page) => page.getByRole('region', { name: 'アカウント', exact: true })
-const heading = (page: Page, name: string) => page.getByRole('heading', { name, exact: true })
-const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
-const recoveryCodes = (page: Page) => page.getByRole('region', { name: '復旧コード', exact: true })
 const credentialsStart = '**/api/v1/auth/credentials/start'
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
-
-async function enablePasskey(page: Page) {
-  const session = await page.context().newCDPSession(page)
-  await session.send('WebAuthn.enable')
-  const { authenticatorId } = await session.send('WebAuthn.addVirtualAuthenticator', { options: {
-    protocol: 'ctap2', transport: 'usb', hasResidentKey: true, hasUserVerification: true,
-    isUserVerified: true, automaticPresenceSimulation: true,
-  } })
-  return () => session.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId })
-}
-
-async function mailToken(harness: Harness, previous: string[] = []) {
-  const newMail = async () => (await harness.mailFiles()).find(
-    name => name.endsWith('.eml') && !previous.includes(name),
-  )
-  await expect.poll(async () => Boolean(await newMail())).toBe(true)
-  const mail = await readFile(join(harness.maildir, (await newMail())!))
-  const body = execFileSync('python3', ['-c', `
-import email
-import email.policy
-import sys
-
-message = email.message_from_binary_file(sys.stdin.buffer, policy=email.policy.default)
-print(message.get_body(preferencelist=('plain',)).get_content(), end='')
-`], { input: mail, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] })
-  const token = /^確認値\r?\n([A-Za-z0-9_-]{43})\s*$/m.exec(body)?.[1]
-  if (!token) throw new Error('メール確認値を読み取れませんでした')
-  return token
-}
-
-async function fillSecret(page: Page, label: string, value: string) {
-  const field = account(page).getByLabel(label, { exact: true })
-  await expect(field).toBeEditable()
-  // Do not include the value in action logs on failure.
-  await field.evaluate((input: HTMLInputElement, secret) => {
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-    set?.call(input, secret)
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  }, value)
-}
 
 async function startRegistration(page: Page, harness: Harness, id: string) {
   await page.goto(harness.url)
@@ -69,7 +23,7 @@ async function startRegistration(page: Page, harness: Harness, id: string) {
 async function register(page: Page, harness: Harness, id: string) {
   const previous = await harness.mailFiles()
   const removePasskey = await startRegistration(page, harness, id)
-  await fillSecret(page, 'メール確認値', await mailToken(harness, previous))
+  await fillSecret(account(page), 'メール確認値', await mailToken(harness, previous))
   await button(page, 'メールを確認').click()
   await button(page, '認証器を登録').click()
   await expect(recoveryCodes(page)).toBeVisible()
@@ -81,7 +35,7 @@ test('登録メールの応答を失っても、サーバーが確認済みの�
   try {
     await startRegistration(page, harness, owner)
     const token = await mailToken(harness)
-    await fillSecret(page, 'メール確認値', token)
+    await fillSecret(account(page), 'メール確認値', token)
 
     const verify = '**/api/v1/auth/register/email'
     await page.route(verify, route => route.abort(), { times: 1 })
@@ -121,8 +75,8 @@ test('復旧確認後に通信が途絶えても、再読込してコードを�
     await button(page, '復旧を開始').click()
     await account(page).getByLabel('メールアドレス').fill(`${owner}@example.test`)
     await button(page, '復旧メールを送信').click()
-    await fillSecret(page, 'メール確認値', await mailToken(harness, previous))
-    await fillSecret(page, '復旧コード', code)
+    await fillSecret(account(page), 'メール確認値', await mailToken(harness, previous))
+    await fillSecret(account(page), '復旧コード', code)
 
     const committed = Promise.withResolvers<number>()
     await page.route('**/api/v1/auth/recovery/verify', async route => {

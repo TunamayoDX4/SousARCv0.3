@@ -1,13 +1,12 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { randomInt, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { startHarness } from './harness.ts'
+import { account, button, downloadKeyFile, enablePasskey, enterKeySecrets, fillSecret, keyMethod, saveRecoveryCodes } from './auth-helpers.ts'
 
 type Harness = Awaited<ReturnType<typeof startHarness>>
 const owner = 'sprite-owner'
-const keyMethod = '鍵ファイルと PIN（ML-DSA-87）'
 const treeName = 'SousARCの文書ツリー'
 const book = { title: 'スプライト設定', id: 'sprites-ideas', heading: 'スプライトの設定', section: '概要' }
 const life = {
@@ -33,16 +32,8 @@ const documents = [
 // The account views and requests contain live, one-time test credentials.
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 
-function button(container: Page | Locator, name: string) {
-  return container.getByRole('button', { name, exact: true })
-}
-
 function entryButton(container: Locator, { title, id }: { title: string; id: string }) {
   return container.getByRole('button', { name: title }).filter({ hasText: id })
-}
-
-function account(page: Page) {
-  return page.getByRole('region', { name: 'アカウント', exact: true })
 }
 
 function navigation(page: Page) {
@@ -73,22 +64,6 @@ if part:
   return { fragment: new URL(match[1]).hash, token: match[3] }
 }
 
-async function fillSecret(form: Locator, label: string, value: string) {
-  const field = form.getByLabel(label, { exact: true })
-  await expect(field).toBeEditable()
-  // Locator.fill includes its value in action logs on failure.
-  await field.evaluate((input: HTMLInputElement, secret) => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-    setter?.call(input, secret)
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  }, value)
-}
-
-async function enterKeySecrets(form: Locator, passphrase: string, pin: string) {
-  await fillSecret(form, 'ファイル用パスフレーズ', passphrase)
-  await fillSecret(form, 'PIN（数字8〜12桁）', pin)
-}
-
 async function confirmRegistrationEmail(page: Page, harness: Harness, confirmation: 'link' | 'value') {
   await page.goto(harness.url)
   const form = account(page)
@@ -114,19 +89,9 @@ async function confirmRegistrationEmail(page: Page, harness: Harness, confirmati
 
 async function registerOwner(page: Page, harness: Harness, confirmation: 'link' | 'value') {
   const form = await confirmRegistrationEmail(page, harness, confirmation)
-  const passphrase = randomUUID()
-  const pin = String(randomInt(10_000_000, 100_000_000))
-  await form.getByRole('radio', { name: keyMethod, exact: true }).check()
-  await enterKeySecrets(form, passphrase, pin)
-  await button(form, '鍵ファイルを作成').click()
-  const saveKey = form.getByRole('link', { name: '鍵ファイルを保存', exact: true })
+  const { keyPath, passphrase, pin } = await downloadKeyFile(page, '認証器を登録')
   const savedKey = form.getByLabel('保存した鍵ファイル', { exact: true })
   const finish = button(form, '認証器を登録')
-  await expect(saveKey).toBeVisible()
-  await expect(finish).toBeDisabled()
-  const [download] = await Promise.all([page.waitForEvent('download'), saveKey.click()])
-  const keyPath = await download.path()
-  await expect(finish).toBeDisabled()
 
   const envelope = JSON.parse(await readFile(keyPath, 'utf8'))
   const firstCharacter = envelope.ciphertext[0] === 'A' ? 'B' : 'A'
@@ -148,27 +113,14 @@ async function registerOwner(page: Page, harness: Harness, confirmation: 'link' 
   await expect(finish).toBeEnabled()
   await finish.click()
 
-  const recovery = page.getByRole('region', { name: '復旧コード', exact: true })
-  await expect(recovery.getByRole('heading', { name: '復旧コード', exact: true })).toBeVisible({ timeout: 60_000 })
-  const recoverySummary = await recovery.locator('code').evaluateAll(elements => {
-    const values = elements.map(element => element.textContent ?? '')
-    return { count: values.length, unique: new Set(values).size, valid: values.every(value => /^[A-Za-z0-9_-]{32}$/.test(value)) }
-  })
-  expect(recoverySummary).toEqual({ count: 8, unique: 8, valid: true })
-  await button(recovery, '復旧コードを保存しました').click()
-  await expect(recovery).toHaveCount(0)
+  await saveRecoveryCodes(page)
   return { keyPath, passphrase, pin }
 }
 
 test('画面でパスキーを登録し、同じ認証器で再ログインする', async ({ page }, info) => {
   const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0])
   try {
-    const cdp = await page.context().newCDPSession(page)
-    await cdp.send('WebAuthn.enable')
-    await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
-      protocol: 'ctap2', transport: 'usb', hasResidentKey: true, hasUserVerification: true,
-      isUserVerified: true, automaticPresenceSimulation: true,
-    } })
+    await enablePasskey(page)
     const form = await confirmRegistrationEmail(page, harness, 'value')
     await form.getByRole('radio', { name: 'パスキー', exact: true }).check()
     await button(form, '認証器を登録').click()

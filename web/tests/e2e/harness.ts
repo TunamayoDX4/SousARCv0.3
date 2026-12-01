@@ -8,7 +8,7 @@ import {
   readdir,
   rm,
 } from 'node:fs/promises'
-import { createServer } from 'node:net'
+import { createConnection, createServer } from 'node:net'
 import https from 'node:https'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -29,7 +29,7 @@ async function availablePort() {
   await new Promise<void>((r) => s.close(() => r()))
   return address.port
 }
-export async function startHarness(backend: Backend) {
+export async function startHarness(backend: Backend, { emailDelivery = true } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'sousarc-e2e-'))
   const file = join(dir, 'config.toml')
   const maildir = join(dir, 'mail')
@@ -102,8 +102,8 @@ export async function startHarness(backend: Backend) {
       stdio: 'pipe',
     })
     const ports = new Set<number>()
-    while (ports.size < 3) ports.add(await availablePort())
-    const [authorityPort, webPort, smtpPort] = [...ports]
+    while (ports.size < 2) ports.add(await availablePort())
+    const [authorityPort, webPort] = [...ports]
     const url = 'https://localhost:' + webPort
     const authority = 'https://localhost:' + authorityPort
     const body = `[authority]
@@ -127,19 +127,50 @@ url_env="SOUSARC_QA_URL"
 [auth]
 public_origin="${url}"
 rp_id="localhost"
+`
+    let smtp: ChildProcess | undefined
+    async function configureEmail(enabled: boolean) {
+      if (smtp) {
+        await stop(smtp)
+        smtp = undefined
+      }
+      if (!enabled) {
+        await writeFile(file, body)
+        return
+      }
+
+      let smtpPort = await availablePort()
+      while (ports.has(smtpPort)) smtpPort = await availablePort()
+      await writeFile(file, body + `email_delivery_enabled=true
 smtp_host="127.0.0.1"
 smtp_port=${smtpPort}
 smtp_tls=false
 mail_from="sousarc@localhost.test"
-`
-    await writeFile(file, body)
-    run('python3', [
-      join(repo, 'scripts/test-smtp.py'),
-      '--port',
-      String(smtpPort),
-      '--out',
-      maildir,
-    ])
+`)
+      smtp = run('python3', [
+        join(repo, 'scripts/test-smtp.py'),
+        '--port', String(smtpPort),
+        '--out', maildir,
+      ])
+      for (let i = 0; i < 80 && smtp.exitCode === null; i++) {
+        const listening = await new Promise<boolean>((resolve) => {
+          const socket = createConnection({ host: '127.0.0.1', port: smtpPort })
+          socket.once('data', () => {
+            socket.end()
+            resolve(true)
+          })
+          socket.once('error', () => resolve(false))
+          socket.setTimeout(250, () => {
+            socket.destroy()
+            resolve(false)
+          })
+        })
+        if (listening) return
+        await delay(25)
+      }
+      throw Error('SMTP の起動確認に失敗 ' + messages)
+    }
+    await configureEmail(emailDelivery)
     const startAuthority = () =>
       run(join(bin, 'sousarc-authority'), ['serve', '--config', file])
     let auth = startAuthority()
@@ -221,6 +252,7 @@ mail_from="sousarc@localhost.test"
       seed: (user: string) => updateDocuments('seed-sprites', user),
       reindex: (user: string) => updateDocuments('reindex', user),
       restart,
+      setEmailDelivery: (enabled: boolean) => restart(() => configureEmail(enabled)),
       close,
       mailFiles: () => readdir(maildir),
     }
