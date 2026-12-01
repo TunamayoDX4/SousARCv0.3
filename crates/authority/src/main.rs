@@ -40,6 +40,9 @@ enum Command {
   SeedSprites {
     #[arg(long)]
     owner: String,
+    /// Book と Page の UUID を新規発行する。
+    #[arg(long)]
+    fresh_keys: bool,
   },
   /// 所有者の文書から前方一致索引を再生成する。
   Reindex {
@@ -144,12 +147,14 @@ async fn main() -> Result<()> {
       .serve(app.into_make_service())
       .await?;
     }
-    Command::SeedSprites { owner } => {
+    Command::SeedSprites { owner, fresh_keys } => {
       let user = sousarc_auth::lookup_user(&store, &owner)
         .await?
         .context("登録済みユーザーを指定してください")?;
-      sousarc_documents::seed_sprites(&store, &user, max_bytes)
-        .await?;
+      sousarc_documents::seed_sprites_with_fresh_keys(
+        &store, &user, max_bytes, fresh_keys,
+      )
+      .await?;
       println!(
         "所有者 {} のスプライト文書を確認しました",
         user.id

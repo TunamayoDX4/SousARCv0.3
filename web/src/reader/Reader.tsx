@@ -1,5 +1,6 @@
-import { useCallback, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { readerRoutes } from './api.ts'
+import { clearReadAddress, readAddress } from './documentAddress.ts'
 import { Navigation } from './Navigation'
 import { readPositions, withPositions, ReadingPane } from './ReadingPane'
 import { ResourceStatus } from './ResourceStatus'
@@ -7,7 +8,7 @@ import { PaneLayout } from './PaneLayout'
 import { TabDragSurface } from './TabDragSurface'
 import { moveLayout, resizeLayout, type DropTarget, type Pane } from './layout.ts'
 import { TabBar } from './TabBar'
-import { addTab, closeTab, reconcileTab, reference, selectTab, restoreTabs, saveTabs, selectedEntry, updateTab,
+import { addTab, closeTab, openAddressTab, reconcileTab, reference, selectTab, restoreTabs, saveTabs, selectedEntry, updateTab,
   type ReaderTab, type Search, type Tabs } from './tabs.ts'
 import type { Entry, Workshop } from './types.ts'
 import { useResource, useWorkshopTrees } from './useResource'
@@ -44,7 +45,14 @@ function SearchForm({ search, workshop, submit, reset }: {
 export default function Reader({ owner, displayName, accountControls }: {
   owner: string; displayName: string; accountControls: ReactNode
 }) {
-  const [state, setState] = useState(() => restoreTabs(owner))
+  const [incomingAddress, setIncomingAddress] = useState(() => readAddress(location.search))
+  const [addressTarget, setAddressTarget] = useState<string | null>(null)
+  const [state, setState] = useState(() => {
+    const restored = restoreTabs(owner)
+    const active = restored.tabs.find(tab => tab.id === restored.active)
+    return incomingAddress !== null && active?.selection === 'first'
+      ? updateTab(restored, active.id, { selection: null }) : restored
+  })
   const [visits, setVisits] = useState<Record<number, number>>({})
   const [desktopNav, setDesktopNav] = useState(true)
   const [mobileNav, setMobileNav] = useState(false)
@@ -53,6 +61,8 @@ export default function Reader({ owner, displayName, accountControls }: {
   const reader = useRef<HTMLDivElement>(null)
   const focusAfterClose = useRef(false)
   const list = useResource('workshops', readerRoutes.workshops)
+  const address = useResource('documentHeader', incomingAddress ? readerRoutes.resolveAddress(incomingAddress) : null)
+  const addressPhase = incomingAddress === '' ? 'missing' : address.result.phase
   const workshops = list.result.phase === 'ready' ? list.result.value : []
   const byKey = new Map(workshops.map(item => [item.key, item]))
   const workshopFor = (tab: ReaderTab) => (tab.workshop ? byKey.get(tab.workshop) : undefined) ?? workshops[0]
@@ -90,6 +100,20 @@ export default function Reader({ owner, displayName, accountControls }: {
     const positions = readPositions(reader.current)
     setState(previous => transition(withPositions(previous, positions)))
   }, [])
+  useEffect(() => {
+    if (incomingAddress === null || address.result.phase !== 'ready') return
+    const target = address.result.value.entry
+    change(previous => openAddressTab(previous, target))
+    setAddressTarget(target.key)
+    setIncomingAddress(null)
+    setMobileNav(false)
+  }, [address.result, change, incomingAddress])
+  useEffect(() => {
+    if (addressTarget === null) return
+    if (!current.showingSearch && typeof current.selection === 'object' && current.selection?.key === addressTarget) return
+    clearReadAddress()
+    setAddressTarget(null)
+  }, [addressTarget, current.selection, current.showingSearch])
   useLayoutEffect(() => {
     if (focusAfterClose.current) {
       focusAfterClose.current = false
@@ -123,7 +147,7 @@ export default function Reader({ owner, displayName, accountControls }: {
   function showDocumentArea(id: number) {
     if (narrow && mobileNav) {
       setMobileNav(false)
-      requestAnimationFrame(() => reader.current?.querySelector<HTMLElement>(`[data-tab="${id}"] [role="tabpanel"]`)?.focus({ preventScroll: true }))
+      requestAnimationFrame(() => reader.current?.querySelector<HTMLElement>(`.reader-main[data-tab="${id}"]`)?.focus({ preventScroll: true }))
     }
   }
   function toggleNav(open: boolean) {
@@ -190,6 +214,19 @@ export default function Reader({ owner, displayName, accountControls }: {
           {accountControls}
         </div>
       </header>
+      {incomingAddress !== null && (addressPhase === 'loading' || addressPhase === 'error' || addressPhase === 'missing') &&
+        <div className="reader-address-status">
+          {addressPhase === 'loading' && <span role="status">アドレスの文書を読み込み中…</span>}
+          {addressPhase === 'missing' && <span role="alert">アドレスの文書を開けませんでした。</span>}
+          {addressPhase === 'error' && <>
+            <span role="alert">文書のアドレスを確認できませんでした。</span>
+            <button type="button" onClick={address.retry}>再試行</button>
+          </>}
+          <button type="button" onClick={() => {
+            clearReadAddress()
+            setIncomingAddress(null)
+          }}>閉じる</button>
+        </div>}
       <Workspace open={navOpen} narrow={narrow} nav={<>
         <div className="reader-nav-tabs" role="group" aria-label="ナビゲーションの表示">
           <button type="button" aria-pressed={!current.tags} onClick={() => patchTab(current.id, { tags: false })}>WorkShop</button>

@@ -13,7 +13,7 @@ use axum::{
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use sousarc_model::{
-  Entry, Hit, Kind, Scope, Tree, User, Workshop,
+  DocumentHeader, Entry, Hit, Kind, Scope, Tree, User, Workshop,
 };
 use sousarc_ssdf::{Document, from_mock, pack};
 use sousarc_store::{
@@ -187,7 +187,16 @@ fn add_entry(
   order: usize,
 ) {
   let key = namespace.entry(parse_key(&entry.key).unwrap());
-  put(batch, key, encode(&EntryRow { entry, order }).unwrap());
+  put(
+    batch,
+    key,
+    encode(&EntryRow {
+      entry,
+      order,
+      summary: None,
+    })
+    .unwrap(),
+  );
 }
 
 fn entry(
@@ -284,6 +293,36 @@ async fn sprites_preserve_order_and_open_the_book_from_its_tag()
   )
   .await;
   assert_eq!(related, std::slice::from_ref(book));
+  let header: DocumentHeader = msgpack(
+    get(
+      &app,
+      &format!("/document-header?key={BOOK}"),
+      Some(&owner),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(&header.entry, book);
+  assert_eq!(header.tags, std::slice::from_ref(tag));
+  assert_eq!(
+    header.summary.as_deref(),
+    Some("小さな精霊、スプライトの暮らしと文化の設定です。")
+  );
+  let nested: DocumentHeader = msgpack(get(
+    &app,
+    "/document-header?path=owner/sousarc/sprites-ideas/sprites-life/sprites-childcare",
+    Some(&owner),
+  ).await).await;
+  assert_eq!(nested.entry, tree.entries[2]);
+  assert_eq!(
+    nested
+      .breadcrumbs
+      .iter()
+      .filter_map(|crumb| crumb.entry.as_ref())
+      .collect::<Vec<_>>(),
+    vec![book, &tree.entries[1]]
+  );
+  assert!(nested.tags.is_empty());
 
   for (query, field) in
     [("交換札", "heading"), ("受け取る", "body")]
@@ -323,12 +362,17 @@ async fn authentication_is_required_and_private_targets_are_indistinguishable()
   let tag = &tree.entries[7].key;
   let bogus = Uuid::now_v7();
   let document_path = format!("/documents/{BOOK}");
+  let header_key = format!("/document-header?key={BOOK}");
+  let header_path =
+    "/document-header?path=owner/sousarc/sprites-ideas";
   let tag_path = format!("/tags/{tag}/documents");
   let scoped = format!("/search?q=&workshop={workshop}");
   for path in [
     "/workshops",
     &tree_path,
     &document_path,
+    &header_key,
+    header_path,
     &tag_path,
     &scoped,
   ] {
@@ -340,10 +384,13 @@ async fn authentication_is_required_and_private_targets_are_indistinguishable()
   for path in [
     tree_path,
     document_path,
+    header_key,
+    header_path.into(),
     tag_path,
     scoped,
     format!("/workshops/{bogus}/tree"),
     format!("/documents/{bogus}"),
+    format!("/document-header?key={bogus}"),
     format!("/tags/{bogus}/documents"),
     format!("/search?q=&workshop={bogus}"),
   ] {
@@ -353,6 +400,15 @@ async fn authentication_is_required_and_private_targets_are_indistinguishable()
     );
   }
   assert!(workshops(&routes, &other).await.is_empty());
+  for path in [
+    "/document-header",
+    "/document-header?key=both&path=both",
+  ] {
+    assert_eq!(
+      get(&routes, path, Some(&owner)).await.status(),
+      StatusCode::BAD_REQUEST
+    );
+  }
   assert!(
     search(&routes, &other, "交換札", None).await.is_empty()
   );
@@ -420,6 +476,7 @@ async fn tag_membership_and_assignment_follow_their_own_scopes()
 
   let mut global_tag = entry(Kind::Tag, "公開タグ", None);
   global_tag.scope = Some(Scope::Global);
+  global_tag.id = Some("shared".into());
   add_entry(
     &mut batch,
     Namespace::Global,
@@ -448,10 +505,12 @@ async fn tag_membership_and_assignment_follow_their_own_scopes()
   let mut workshop_tag =
     entry(Kind::Tag, "共有タグ", Some(&workshop));
   workshop_tag.scope = Some(Scope::Workshop);
+  workshop_tag.id = Some("workshop-tag".into());
   add_entry(&mut batch, local, workshop_tag.clone(), 6);
   let mut book_tag =
     entry(Kind::Tag, "本のタグ", Some(&workshop));
   book_tag.scope = Some(Scope::Book);
+  book_tag.id = Some("book-tag".into());
   book_tag.parent = Some(first_book.key.clone());
   add_entry(&mut batch, local, book_tag.clone(), 2);
 
@@ -478,6 +537,64 @@ async fn tag_membership_and_assignment_follow_their_own_scopes()
   reindex(&store, &owner, MAX_BYTES).await.unwrap();
   reindex(&store, &other, MAX_BYTES).await.unwrap();
   let app = app(&store, MAX_BYTES);
+
+  let header: DocumentHeader = msgpack(
+    get(
+      &app,
+      &format!(
+        "/document-header?path=owner/First/@{}/@{}",
+        first_book.key, page.key
+      ),
+      Some(&owner),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(header.entry, page);
+  assert_eq!(
+    header.tags,
+    [
+      book_tag.clone(),
+      workshop_tag.clone(),
+      global_tag.clone()
+    ]
+  );
+  assert_eq!(header.summary, None);
+  let header: DocumentHeader = msgpack(
+    get(
+      &app,
+      &format!("/document-header?key={}", second_book.key),
+      Some(&owner),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(header.tags, std::slice::from_ref(&global_tag));
+  for (path, expected, requester) in [
+    ("@global/shared".to_owned(), &global_tag, &other),
+    (
+      "owner/First/workshop-tag".to_owned(),
+      &workshop_tag,
+      &owner,
+    ),
+    (
+      format!("owner/First/@{}/book-tag", first_book.key),
+      &book_tag,
+      &owner,
+    ),
+  ] {
+    let header: DocumentHeader = msgpack(
+      get(
+        &app,
+        &format!("/document-header?path={path}"),
+        Some(requester),
+      )
+      .await,
+    )
+    .await;
+    assert_eq!(&header.entry, expected);
+    assert!(header.tags.is_empty());
+  }
 
   for (tag, expected) in [
     (
@@ -694,6 +811,76 @@ async fn concurrent_seed_is_idempotent_and_rejects_other_owners_without_partial_
   assert_eq!(
     search(&app, &owner, "sprites-", None).await.len(),
     8
+  );
+}
+
+#[tokio::test]
+async fn fresh_keys_allow_independent_samples_for_multiple_owners()
+ {
+  let store: SharedStore = Arc::new(Memory::default());
+  let owner = user("owner");
+  let other = user("other");
+  seed_sprites(&store, &owner, MAX_BYTES).await.unwrap();
+  super::seed_sprites_with_fresh_keys(
+    &store, &other, MAX_BYTES, true,
+  )
+  .await
+  .unwrap();
+  let before = store.scan("documents/").await.unwrap();
+  super::seed_sprites_with_fresh_keys(
+    &store, &other, MAX_BYTES, true,
+  )
+  .await
+  .unwrap();
+  assert_eq!(store.scan("documents/").await.unwrap(), before);
+
+  let routes = app(&store, MAX_BYTES);
+  let other_workshop = &workshops(&routes, &other).await[0].key;
+  let tree: Tree = msgpack(
+    get(
+      &routes,
+      &format!("/workshops/{other_workshop}/tree"),
+      Some(&other),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(tree.entries.len(), 8);
+  assert_ne!(tree.entries[0].key, BOOK);
+  assert_eq!(
+    tree.entries[6].parent.as_deref(),
+    Some(tree.entries[3].key.as_str())
+  );
+  assert_eq!(
+    tree.entries[7].parent.as_deref(),
+    Some(tree.entries[0].key.as_str())
+  );
+  for row in &tree.entries[..7] {
+    let _: Document = msgpack(
+      get(
+        &routes,
+        &format!("/documents/{}", row.key),
+        Some(&other),
+      )
+      .await,
+    )
+    .await;
+  }
+  let hits =
+    search(&routes, &other, "受け取る", Some(other_workshop))
+      .await;
+  assert_eq!(hits.len(), 1);
+  assert_eq!(hits[0].entry.key, tree.entries[6].key);
+  assert!(hits[0].anchor.is_some());
+  assert_eq!(
+    get(
+      &routes,
+      &format!("/documents/{}", tree.entries[0].key),
+      Some(&owner)
+    )
+    .await
+    .status(),
+    StatusCode::NOT_FOUND
   );
 }
 

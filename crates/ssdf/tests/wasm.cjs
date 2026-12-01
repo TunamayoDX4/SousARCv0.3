@@ -8,7 +8,7 @@ const fixtures = join(scratch, 'fixtures')
 const wire = (name) => readFileSync(join(fixtures, `${name}.msgpack`))
 const expected = (name) => JSON.parse(readFileSync(join(fixtures, `${name}.json`), 'utf8'))
 
-const metadata = ['workshops', 'tree', 'entries', 'hits']
+const metadata = ['workshops', 'tree', 'entries', 'hits', 'documentHeader']
 for (const kind of metadata) {
   assert.deepStrictEqual(decode(kind, wire(kind)), expected(kind))
 }
@@ -49,4 +49,4 @@ const money = decode('document', wire('sprites-money'))
 const section = money['doc-root'].children[1]
 assert.equal(section.anchor, decode('hits', wire('hits'))[0].anchor)
 assert.equal(section.children[1].anchor, '7v3sb6c6rds')
-console.log('WASM decoded all seven documents and all four shared metadata response types')
+console.log('WASM decoded all seven documents and all five shared metadata response types')

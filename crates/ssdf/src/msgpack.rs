@@ -3,12 +3,20 @@ use rmp::{Marker, decode};
 use serde::de::DeserializeOwned;
 
 const MAX_DEPTH: usize = 128;
+const ARRAY_FIELDS: &[&str] = &["children", "entries"];
 
 pub(crate) fn object<T: DeserializeOwned>(
   bytes: &[u8],
 ) -> Result<T> {
+  object_with_arrays(bytes, ARRAY_FIELDS)
+}
+
+pub(crate) fn object_with_arrays<T: DeserializeOwned>(
+  bytes: &[u8],
+  array_fields: &[&str],
+) -> Result<T> {
   ensure!(is_map(marker(bytes)?), "expected a MessagePack map");
-  read_named(bytes)
+  read_named(bytes, array_fields)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -19,13 +27,16 @@ pub(crate) fn array<T: DeserializeOwned>(
     is_array(marker(bytes)?),
     "expected a MessagePack array"
   );
-  read_named(bytes)
+  read_named(bytes, ARRAY_FIELDS)
 }
 
-fn read_named<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+fn read_named<T: DeserializeOwned>(
+  bytes: &[u8],
+  array_fields: &[&str],
+) -> Result<T> {
   // Serde がタグ付きノードをバッファに積む前に受信データを検査し、型への変換でフィールド名と値の型を確認する。
   let mut tail = bytes;
-  check_value(&mut tail, 0)?;
+  check_value(&mut tail, 0, array_fields)?;
   ensure!(tail.is_empty(), "trailing MessagePack data");
 
   let mut deserializer =
@@ -57,7 +68,11 @@ fn is_map(marker: Marker) -> bool {
   )
 }
 
-fn check_value(bytes: &mut &[u8], depth: usize) -> Result<()> {
+fn check_value(
+  bytes: &mut &[u8],
+  depth: usize,
+  array_fields: &[&str],
+) -> Result<()> {
   use Marker::*;
 
   ensure!(
@@ -70,7 +85,7 @@ fn check_value(bytes: &mut &[u8], depth: usize) -> Result<()> {
       for _ in 0..len {
         let field = read_string(bytes)?;
         let value = marker(bytes)?;
-        if matches!(field, "children" | "entries") {
+        if array_fields.contains(&field) {
           ensure!(
             is_array(value),
             "expected an array in {field}"
@@ -81,7 +96,7 @@ fn check_value(bytes: &mut &[u8], depth: usize) -> Result<()> {
             "unexpected array in {field}"
           );
         }
-        check_value(bytes, depth + 1)?;
+        check_value(bytes, depth + 1, array_fields)?;
       }
     }
     FixArray(_) | Array16 | Array32 => {
@@ -91,7 +106,7 @@ fn check_value(bytes: &mut &[u8], depth: usize) -> Result<()> {
           is_map(marker(bytes)?),
           "expected a MessagePack map in array"
         );
-        check_value(bytes, depth + 1)?;
+        check_value(bytes, depth + 1, array_fields)?;
       }
     }
     FixStr(_) | Str8 | Str16 | Str32 => {

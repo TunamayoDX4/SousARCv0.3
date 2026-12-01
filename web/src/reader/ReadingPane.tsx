@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { readerRoutes } from './api.ts'
 import { DocumentContent } from './DocumentContent'
+import { DocumentViewHeader } from './DocumentViewHeader'
 import { ResourceStatus } from './ResourceStatus'
 import { updateTab, type ReaderTab, type Search, type Tabs } from './tabs.ts'
 import type { Entry, Hit, Workshop } from './types.ts'
@@ -86,11 +87,12 @@ export function ReadingPane({ panelId, tab, entry, workshops, visible, navOpen, 
   if (visible && !opened) setOpened(true)
   const load = visible || opened
   const search = tab.showingSearch ? tab.search : null
+  const header = useResource('documentHeader', load && entry && !search ? readerRoutes.documentHeader(entry.key) : null)
   const document = useResource('document', load && entry && !search ? readerRoutes.document(entry.key) : null)
   const related = useResource('entries', load && entry?.kind === 'tag' && !search ? readerRoutes.entries(entry.key) : null)
   const hits = useResource('hits', load && search ? readerRoutes.hits(search.query, search.workshop) : null)
   const ready = search ? hits.result.phase === 'ready'
-    : document.result.phase === 'ready' && related.result.phase !== 'loading'
+    : document.result.phase === 'ready' && related.result.phase !== 'loading' && header.result.phase !== 'loading'
   const position = useRef(search ? tab.searchTop : tab.position)
   const positioned = useRef(false)
   useLayoutEffect(() => {
@@ -109,12 +111,15 @@ export function ReadingPane({ panelId, tab, entry, workshops, visible, navOpen, 
   }, [missing, onMissing, tab])
 
   return (
-    <div className="reader-main" ref={paneRef} data-tab={tab.id} data-entry-key={entry?.key}
-      data-search={search ? JSON.stringify(search) : undefined} onScroll={event => {
-        const pane = event.currentTarget
-        if (pane.clientHeight && positioned.current) pane.dataset.readTop = String(pane.scrollTop)
-      }}>
-      <div id={panelId} role="tabpanel" aria-labelledby={`reader-tab-${tab.id}`} tabIndex={0}>
+    <div id={panelId} className="reader-panel" role="tabpanel" aria-labelledby={`reader-tab-${tab.id}`} tabIndex={-1}>
+      {entry && !search && <DocumentViewHeader entry={entry}
+        info={header.result.phase === 'ready' ? header.result.value : null}
+        failed={header.result.phase === 'error' || header.result.phase === 'missing'} retry={header.retry} onOpen={onOpen} />}
+      <div className="reader-main" ref={paneRef} tabIndex={0} data-tab={tab.id} data-entry-key={entry?.key}
+        data-search={search ? JSON.stringify(search) : undefined} onScroll={event => {
+          const pane = event.currentTarget
+          if (pane.clientHeight && positioned.current) pane.dataset.readTop = String(pane.scrollTop)
+        }}>
         {tab.search && !search && <div className="reader-return">
           <button type="button" onClick={onReturn}>検索結果へ戻る</button>
         </div>}
@@ -132,7 +137,6 @@ export function ReadingPane({ panelId, tab, entry, workshops, visible, navOpen, 
               {document.result.phase === 'ready' && document.result.value
                 ? <DocumentContent body={document.result.value} tabId={tab.id} />
                 : <div className="reader-results">
-                  <h1>{entry.title}</h1>
                   <ResourceStatus name="本文" phase={document.result.phase} retry={document.retry} />
                   {document.result.phase === 'ready' && <p>本文はありません。</p>}
                 </div>}

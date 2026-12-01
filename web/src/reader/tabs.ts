@@ -68,6 +68,31 @@ export function reference(entry: Entry): DocumentRef {
   return entry.scope === 'global' ? { key: entry.key, globalTag: entry.title } : { key: entry.key }
 }
 
+export function openAddressTab(state: Tabs, entry: Entry): Tabs {
+  const opened = state.tabs.find(tab => tab.id === state.active && typeof tab.selection === 'object'
+    && tab.selection?.key === entry.key)
+    ?? state.tabs.find(tab => typeof tab.selection === 'object' && tab.selection?.key === entry.key)
+  if (opened) {
+    return updateTab(selectTab(state, opened.id), opened.id, {
+      selection: reference(entry), workshop: entry.workshop ?? opened.workshop, showingSearch: false,
+    })
+  }
+
+  const empty = state.tabs.filter(tab => tab.selection === null && !tab.showingSearch)
+  const available = empty.find(tab => tab.id === state.active) ?? empty[0]
+  const next = available ? selectTab(state, available.id) : addTab(state, entry.workshop)
+  const tab = next.tabs.find(tab => tab.id === next.active)!
+  return updateTab(next, tab.id, {
+    selection: reference(entry),
+    workshop: entry.workshop ?? tab.workshop,
+    position: 0,
+    search: null,
+    searchTop: 0,
+    showingSearch: false,
+    tags: entry.kind === 'tag',
+  })
+}
+
 export function selectedEntry(tab: ReaderTab, tree?: Tree): Entry | null {
   const ref = tab.selection
   if (!ref) return null

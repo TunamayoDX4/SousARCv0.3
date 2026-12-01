@@ -1,9 +1,10 @@
-import type { DocumentBody, Entry, Hit, Tree, Workshop } from './types.ts'
+import type { DocumentBody, DocumentHeader, Entry, Hit, Tree, Workshop } from './types.ts'
 
 export type ReaderPayload = {
   workshops: Workshop[]
   tree: Tree
   document: DocumentBody | null
+  documentHeader: DocumentHeader
   entries: Entry[]
   hits: Hit[]
 }
@@ -23,6 +24,8 @@ export const readerRoutes = {
   workshops: '/workshops',
   tree: (key: string) => `/workshops/${encodeURIComponent(key)}/tree`,
   document: (key: string) => `/documents/${encodeURIComponent(key)}`,
+  documentHeader: (key: string) => `/document-header?key=${encodeURIComponent(key)}`,
+  resolveAddress: (path: string) => `/document-header?path=${encodeURIComponent(path)}`,
   entries: (key: string) => `/tags/${encodeURIComponent(key)}/documents`,
   hits(query: string, workshop: string | null) {
     const params = new URLSearchParams({ q: query })

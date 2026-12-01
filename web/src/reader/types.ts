@@ -14,6 +14,13 @@ export interface Entry {
   scope: 'global' | 'workshop' | 'book' | null
 }
 
+export interface DocumentHeader {
+  entry: Entry
+  breadcrumbs: { segment: string; entry: Entry | null }[]
+  tags: Entry[]
+  summary: string | null
+}
+
 export interface Tree {
   workshop: Workshop
   entries: Entry[]

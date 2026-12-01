@@ -4,7 +4,10 @@ use base64::{
   Engine, engine::general_purpose::URL_SAFE_NO_PAD,
 };
 use serde_json::{Value, json};
-use sousarc_model::{Entry, Hit, Kind, Tree, Workshop};
+use sousarc_model::{
+  DocumentCrumb, DocumentHeader, Entry, Hit, Kind, Tree,
+  Workshop,
+};
 use sousarc_ssdf::{
   Document, encode, from_mock, pack, search_fields, unpack,
 };
@@ -360,11 +363,21 @@ fn write_wasm_fixtures() {
     anchor: Some(SECTION_ANCHOR.into()),
     snippet: "受け取るもの".into(),
   };
+  let header = DocumentHeader {
+    entry: entry.clone(),
+    breadcrumbs: vec![DocumentCrumb {
+      segment: format!("@{}", entry.key),
+      entry: None,
+    }],
+    tags: vec![],
+    summary: Some("交換札の仕組み".into()),
+  };
   for (kind, expected) in [
     ("workshops", json!([workshop])),
     ("tree", json!(tree)),
     ("entries", json!([entry])),
     ("hits", json!([hit])),
+    ("documentHeader", json!(header)),
   ] {
     fs::write(
       dir.join(format!("{kind}.msgpack")),

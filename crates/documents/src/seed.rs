@@ -65,6 +65,7 @@ struct BookFixture {
   book_title: String,
   book_id: Option<String>,
   book_uuid: Uuid,
+  summary: Option<String>,
   body_path: Option<String>,
   child_pages: Vec<PageFixture>,
   #[serde(rename = "book-tags")]
@@ -76,6 +77,7 @@ struct PageFixture {
   page_title: String,
   page_id: Option<String>,
   page_uuid: Uuid,
+  summary: Option<String>,
   body_path: Option<String>,
   child_pages: Vec<PageFixture>,
 }
@@ -84,10 +86,12 @@ struct PageFixture {
 struct TagFixture {
   tag_title: String,
   tag_id: Option<String>,
+  summary: Option<String>,
 }
 
 struct Sample {
   max_bytes: usize,
+  fresh_keys: bool,
   namespace: Namespace,
   workshop: Uuid,
   claims: BTreeSet<Uuid>,
@@ -96,13 +100,18 @@ struct Sample {
 }
 
 impl Sample {
-  fn load(owner: Uuid, max_bytes: usize) -> Result<Self> {
+  fn load(
+    owner: Uuid,
+    max_bytes: usize,
+    fresh_keys: bool,
+  ) -> Result<Self> {
     let fixture: WorkshopFixture =
       serde_json::from_slice(fixture!("workshop-info.json"))?;
     let namespace = Namespace::Owner(owner);
     let workshop = Uuid::now_v7();
     let mut sample = Self {
       max_bytes,
+      fresh_keys,
       namespace,
       workshop,
       claims: BTreeSet::from([workshop]),
@@ -125,7 +134,11 @@ impl Sample {
   }
 
   fn book(&mut self, book: BookFixture) -> Result<()> {
-    let key = book.book_uuid;
+    let key = if self.fresh_keys {
+      Uuid::now_v7()
+    } else {
+      book.book_uuid
+    };
     self.entry(
       key,
       Entry {
@@ -137,6 +150,7 @@ impl Sample {
         workshop: Some(self.workshop.to_string()),
         scope: None,
       },
+      book.summary,
       book.body_path.as_deref(),
     )?;
     for page in book.child_pages {
@@ -155,10 +169,11 @@ impl Sample {
           workshop: Some(self.workshop.to_string()),
           scope: Some(Scope::Book),
         },
+        definition.summary,
         None,
       )?;
       self.rows.push((
-        format!("{}{key}", self.namespace.assignments(tag)),
+        self.namespace.assignment(tag, key),
         Vec::new(),
       ));
     }
@@ -170,7 +185,11 @@ impl Sample {
     parent: Uuid,
     page: PageFixture,
   ) -> Result<()> {
-    let key = page.page_uuid;
+    let key = if self.fresh_keys {
+      Uuid::now_v7()
+    } else {
+      page.page_uuid
+    };
     self.entry(
       key,
       Entry {
@@ -182,6 +201,7 @@ impl Sample {
         workshop: Some(self.workshop.to_string()),
         scope: None,
       },
+      page.summary,
       page.body_path.as_deref(),
     )?;
     for child in page.child_pages {
@@ -194,6 +214,7 @@ impl Sample {
     &mut self,
     key: Uuid,
     entry: Entry,
+    summary: Option<String>,
     path: Option<&str>,
   ) -> Result<()> {
     ensure!(
@@ -203,6 +224,7 @@ impl Sample {
     let row = EntryRow {
       entry,
       order: self.next_order,
+      summary,
     };
     self.next_order += 1;
     let body = path
@@ -237,10 +259,21 @@ pub async fn seed_sprites(
   user: &User,
   max_bytes: usize,
 ) -> Result<()> {
+  seed_sprites_with_fresh_keys(store, user, max_bytes, false)
+    .await
+}
+
+/// 必要に応じて文書 UUID を新規発行し、他の所有者と共存させる。
+pub async fn seed_sprites_with_fresh_keys(
+  store: &SharedStore,
+  user: &User,
+  max_bytes: usize,
+  fresh_keys: bool,
+) -> Result<()> {
   let owner = owner_key(user)?;
   let namespace = Namespace::Owner(owner);
   let marker = namespace.seed_marker();
-  let sample = Sample::load(owner, max_bytes)
+  let sample = Sample::load(owner, max_bytes, fresh_keys)
     .context("prepare sprite sample")?;
   if store.get(&marker).await?.is_some() {
     return Ok(());

@@ -1,7 +1,9 @@
 use crate::{Document, msgpack};
 use anyhow::{Result, bail};
 use serde::Serialize;
-use sousarc_model::{Entry, Hit, Tree, Workshop};
+use sousarc_model::{
+  DocumentHeader, Entry, Hit, Tree, Workshop,
+};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -19,6 +21,12 @@ fn decode_value(kind: &str, bytes: &[u8]) -> Result<JsValue> {
     "tree" => to_js(&msgpack::object::<Tree>(bytes)?),
     "entries" => to_js(&msgpack::array::<Entry>(bytes)?),
     "hits" => to_js(&msgpack::array::<Hit>(bytes)?),
+    "documentHeader" => {
+      to_js(&msgpack::object_with_arrays::<DocumentHeader>(
+        bytes,
+        &["breadcrumbs", "tags"],
+      )?)
+    }
     "document" => {
       to_js(&msgpack::object::<Document>(bytes)?.into_render()?)
     }

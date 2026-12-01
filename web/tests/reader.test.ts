@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createReaderApi, readerRoutes } from '../src/reader/api.ts'
+import { documentUrl, readAddress } from '../src/reader/documentAddress.ts'
 import { countEntries, groupEntries } from '../src/reader/tree.ts'
 import type { Entry } from '../src/reader/types.ts'
 
@@ -19,6 +20,21 @@ test('builds routes for workshop, document, tag, and both search scopes', () => 
   const across = new URL(readerRoutes.hits(query, null), 'https://example.test')
   assert.equal(across.searchParams.get('q'), query)
   assert.equal(across.searchParams.has('workshop'), false)
+})
+
+test('copies the complete hierarchy in a same-origin URL and forwards it for resolution', () => {
+  const path = 'owner/sousarc/book/@01a1cdde-1b0b-785f-8e2f-24c05700a1e5'
+  const url = new URL(documentUrl(path, 'https://example.test:1443'))
+  assert.equal(url.origin, 'https://example.test:1443')
+  assert.equal(url.pathname, '/')
+  assert.equal(readAddress(url.search), path)
+  const resolution = new URL(readerRoutes.resolveAddress(path), url.origin)
+  assert.equal(resolution.pathname, '/document-header')
+  assert.equal(resolution.searchParams.get('path'), path)
+  assert.equal(readerRoutes.documentHeader('uuid'), '/document-header?key=uuid')
+  assert.equal(readAddress('?other=value'), null)
+  assert.equal(readAddress('?read='), '')
+  assert.equal(readAddress('?read=first&read=second'), '')
 })
 
 function msgpack() {

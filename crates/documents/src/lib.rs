@@ -8,7 +8,7 @@ mod seed;
 
 pub use api::router;
 pub use index::reindex;
-pub use seed::seed_sprites;
+pub use seed::{seed_sprites, seed_sprites_with_fresh_keys};
 
 #[cfg(test)]
 mod tests;

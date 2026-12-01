@@ -14,7 +14,7 @@ use axum::{
   routing::get,
 };
 use serde::{Deserialize, Serialize};
-use sousarc_model::{Kind, Scope, Tree, User};
+use sousarc_model::{DocumentHeader, Kind, Scope, Tree, User};
 use sousarc_store::SharedStore;
 use uuid::Uuid;
 
@@ -30,6 +30,7 @@ pub fn router(store: SharedStore, max_bytes: usize) -> Router {
     .route("/workshops", get(list_workshops))
     .route("/workshops/{key}/tree", get(workshop_tree))
     .route("/documents/{key}", get(document))
+    .route("/document-header", get(document_header))
     .route("/tags/{key}/documents", get(tag_documents))
     .route("/search", get(search))
     .layer(middleware::map_response(no_store))
@@ -44,7 +45,10 @@ async fn no_store(mut response: Response) -> Response {
   response
 }
 
-struct Owner(Uuid);
+struct Owner {
+  key: Uuid,
+  id: String,
+}
 
 impl<S: Send + Sync> FromRequestParts<S> for Owner {
   type Rejection = StatusCode;
@@ -53,12 +57,15 @@ impl<S: Send + Sync> FromRequestParts<S> for Owner {
     parts: &mut Parts,
     _: &S,
   ) -> Result<Self, Self::Rejection> {
-    parts
+    let user = parts
       .extensions
       .get::<User>()
-      .and_then(|user| owner_key(user).ok())
-      .map(Self)
-      .ok_or(StatusCode::UNAUTHORIZED)
+      .ok_or(StatusCode::UNAUTHORIZED)?;
+    Ok(Self {
+      key: owner_key(user)
+        .map_err(|_| StatusCode::UNAUTHORIZED)?,
+      id: user.id.clone(),
+    })
   }
 }
 
@@ -92,7 +99,7 @@ fn msgpack(value: &impl Serialize) -> ApiResult {
 }
 
 async fn list_workshops(
-  Owner(owner): Owner,
+  Owner { key: owner, .. }: Owner,
   State(state): State<DocumentState>,
 ) -> ApiResult {
   let workshops: Vec<_> = workshops(&state.store, owner)
@@ -103,7 +110,7 @@ async fn list_workshops(
 }
 
 async fn workshop_tree(
-  Owner(owner): Owner,
+  Owner { key: owner, .. }: Owner,
   State(state): State<DocumentState>,
   Path(key): Path<String>,
 ) -> ApiResult {
@@ -130,7 +137,7 @@ async fn workshop_tree(
 }
 
 async fn document(
-  Owner(owner): Owner,
+  Owner { key: owner, .. }: Owner,
   State(state): State<DocumentState>,
   Path(key): Path<String>,
 ) -> ApiResult {
@@ -158,8 +165,39 @@ async fn document(
   Ok(msgpack_bytes(bytes))
 }
 
+#[derive(Deserialize)]
+struct HeaderQuery {
+  key: Option<String>,
+  path: Option<String>,
+}
+
+async fn document_header(
+  owner: Owner,
+  State(state): State<DocumentState>,
+  Query(query): Query<HeaderQuery>,
+) -> ApiResult {
+  let catalog = Catalog::load(&state.store, owner.key).await?;
+  let (key, row) =
+    match (query.key.as_deref(), query.path.as_deref()) {
+      (Some(key), None) => parse_key(key).and_then(|key| {
+        catalog.entry(key).map(|row| (key, row))
+      }),
+      (None, Some(path)) => catalog.at_address(&owner.id, path),
+      _ => return Err(ApiError(StatusCode::BAD_REQUEST)),
+    }
+    .ok_or(ApiError::NOT_FOUND)?;
+  msgpack(&DocumentHeader {
+    entry: row.entry.clone(),
+    breadcrumbs: catalog.breadcrumbs(&owner.id, &row.entry),
+    tags: catalog
+      .assigned_tags(&state.store, owner.key, key, &row.entry)
+      .await?,
+    summary: row.summary.clone(),
+  })
+}
+
 async fn tag_documents(
-  Owner(owner): Owner,
+  Owner { key: owner, .. }: Owner,
   State(state): State<DocumentState>,
   Path(key): Path<String>,
 ) -> ApiResult {
@@ -195,7 +233,7 @@ struct SearchQuery {
 }
 
 async fn search(
-  Owner(owner): Owner,
+  Owner { key: owner, .. }: Owner,
   State(state): State<DocumentState>,
   Query(query): Query<SearchQuery>,
 ) -> ApiResult {

@@ -55,6 +55,24 @@ pub struct Entry {
 #[derive(
   Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
 )]
+pub struct DocumentCrumb {
+  pub segment: String,
+  pub entry: Option<Entry>,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+pub struct DocumentHeader {
+  pub entry: Entry,
+  pub breadcrumbs: Vec<DocumentCrumb>,
+  pub tags: Vec<Entry>,
+  pub summary: Option<String>,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
 pub struct Tree {
   pub workshop: Workshop,
   pub entries: Vec<Entry>,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addTab, closeTab, forgetTabs, initialTabs, reconcileTab, reference, restoreTabs, saveTabs, selectTab, selectedEntry, updateTab } from '../src/reader/tabs.ts'
+import { addTab, closeTab, forgetTabs, initialTabs, openAddressTab, reconcileTab, reference, restoreTabs, saveTabs, selectTab, selectedEntry, updateTab } from '../src/reader/tabs.ts'
 import { moveLayout, panes, resizeLayout } from '../src/reader/layout.ts'
 import type { Entry } from '../src/reader/types.ts'
 
@@ -29,6 +29,26 @@ test('closing tabs selects the right neighbor, then the left, leaving one empty 
   state = closeTab(state, 1)
   assert.equal(state.tabs.length, 1)
   assert.equal(state.tabs[0].selection, null)
+})
+
+test('opening an address reuses the document or an empty tab and preserves reading positions', () => {
+  const first = updateTab(initialTabs(), 1, { workshop: shop.key, selection: reference(book), position: 120 })
+  const page: Entry = { ...book, kind: 'page', key: 'page', parent: book.key }
+  const second = openAddressTab(addTab(first, shop.key), page)
+  assert.equal(second.tabs.length, 2)
+  assert.equal(second.active, 2)
+  assert.deepEqual(second.tabs[1].selection, reference(page))
+  assert.equal(second.tabs[1].position, 0)
+
+  const reopened = openAddressTab(second, book)
+  assert.equal(reopened.tabs.length, 2)
+  assert.equal(reopened.active, 1)
+  assert.equal(reopened.tabs[0].position, 120)
+
+  const third = openAddressTab(reopened, { ...page, key: 'another-page' })
+  assert.equal(third.tabs.length, 3)
+  assert.equal(third.active, 3)
+  assert.equal(third.tabs[0].position, 120)
 })
 
 test('closing the last tab of a pane foregrounds a surviving selected tab', () => {

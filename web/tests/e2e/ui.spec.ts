@@ -224,6 +224,85 @@ test('画面で ML-DSA-87 を登録し、鍵ファイルでログインして文
   }
 })
 
+test('文書ヘッダから親とタグを開き、コピーしたアドレスをログイン後に開ける', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1000, height: 560 })
+  const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0])
+  try {
+    const { keyPath, passphrase, pin } = await registerOwner(page, harness, 'value')
+    const tree = await seedOwnerLibrary(page, harness)
+    const header = page.getByRole('group', { name: '文書情報', exact: true })
+    const address = header.getByRole('navigation', { name: '文書の階層 ID', exact: true })
+    const scroller = page.locator('.reader-main')
+    await expect(address).toHaveText(`${owner}/sousarc/${book.id}`)
+    await expect(header.getByText('Book', { exact: true })).toBeVisible()
+    await expect(header.getByText('小さな精霊、スプライトの暮らしと文化の設定です。')).toBeVisible()
+    await expect(button(header, '子ページ作成')).toBeDisabled()
+    await expect(button(header, '編集')).toBeDisabled()
+    const headerTop = (await header.boundingBox())!.y
+    await scroller.press('PageDown')
+    await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+    expect((await header.boundingBox())!.y).toBe(headerTop)
+
+    await header.getByRole('list', { name: '付与タグ' }).getByRole('button', { name: /スプライトの設定/ }).click()
+    await expect(header.getByText('Book Local Tag', { exact: true })).toBeVisible()
+    await expect(page.getByText('本文はありません。', { exact: true })).toBeVisible()
+    await expect(button(header, '編集')).toBeDisabled()
+    await expect(button(header, '子ページ作成')).toHaveCount(0)
+    await button(address, book.id).click()
+    await expect(address).toHaveText(`${owner}/sousarc/${book.id}`)
+
+    const child = documents[2]
+    await entryButton(tree, child).click()
+    const path = `${owner}/sousarc/${book.id}/${life.id}/${child.id}`
+    await expect(address).toHaveText(path)
+    await expect(header.getByRole('list', { name: '付与タグ' })).toHaveCount(0)
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: harness.url })
+    await button(header, 'アドレスをコピー').click()
+    await expect(header.getByRole('status')).toHaveText('コピーしました')
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    const link = new URL(copied)
+    expect(link.origin).toBe(harness.url)
+    expect(link.searchParams.get('read')).toBe(path)
+
+    await button(page, 'ログアウト').click()
+    await page.goto(copied)
+    const login = account(page)
+    await login.getByLabel('利用者 ID').fill(owner)
+    await login.getByRole('radio', { name: keyMethod, exact: true }).check()
+    await login.getByLabel('鍵ファイル', { exact: true }).setInputFiles(keyPath)
+    await enterKeySecrets(login, passphrase, pin)
+    await button(login, 'ログイン').click()
+    await expectDocument(page.getByRole('main'), child)
+    await expect(page).toHaveURL(copied)
+
+    await page.setViewportSize({ width: 390, height: 560 })
+    await page.route(url => url.pathname === '/api/v1/document-header' && url.searchParams.get('path') === path,
+      route => route.fulfill({ status: 503 }), { times: 1 })
+    await page.reload()
+    await expect(page.getByRole('alert')).toHaveText('文書のアドレスを確認できませんでした。')
+    await button(page, '再試行').click()
+    await expect(address).toHaveText(path)
+    await expect(page.getByRole('tab')).toHaveCount(1)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, 'writeText', {
+        value: () => Promise.reject(new Error('clipboard unavailable')),
+      })
+    })
+    await button(header, 'アドレスをコピー').click()
+    const manualCopy = header.getByRole('textbox', { name: 'コピー用の文書 URL' })
+    await expect(manualCopy).toHaveValue(copied)
+    await expect(manualCopy).toBeFocused()
+    expect(await manualCopy.evaluate((element: HTMLInputElement) =>
+      element.selectionStart === 0 && element.selectionEnd === element.value.length)).toBe(true)
+    await button(address, life.id).click()
+    await expectDocument(page.getByRole('main'), life)
+    await expect(page).toHaveURL(`${harness.url}/`)
+  } finally {
+    await harness.close()
+  }
+})
+
 test('閲覧画面は遅れて届いた本文を表示せず、壊れた SSDF の再試行で復帰する', async ({ page }, info) => {
   const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0])
   const releaseStale = Promise.withResolvers<void>()
