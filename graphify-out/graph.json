@@ -2402,7 +2402,7 @@
       "file_type": "code",
       "norm_label": "createauthenticatorform()",
       "source_file": "web/src/auth/AuthenticatorForms.tsx",
-      "source_location": "L147"
+      "source_location": "L195"
     },
     {
       "id": "web_src_auth_authenticatorforms_createauthenticatorform_submit",
@@ -2414,7 +2414,7 @@
       "file_type": "code",
       "norm_label": "submit()",
       "source_file": "web/src/auth/AuthenticatorForms.tsx",
-      "source_location": "L156"
+      "source_location": "L204"
     },
     {
       "id": "web_src_auth_authenticatorforms_formfields",
@@ -2438,7 +2438,19 @@
       "file_type": "code",
       "norm_label": "keydownload()",
       "source_file": "web/src/auth/AuthenticatorForms.tsx",
-      "source_location": "L120"
+      "source_location": "L128"
+    },
+    {
+      "id": "web_src_auth_authenticatorforms_keydownload_verifyfile",
+      "label": "verifyFile()",
+      "_callable": true,
+      "_origin": "ast",
+      "community": 13,
+      "community_name": "Account.tsx",
+      "file_type": "code",
+      "norm_label": "verifyfile()",
+      "source_file": "web/src/auth/AuthenticatorForms.tsx",
+      "source_location": "L156"
     },
     {
       "id": "web_src_auth_authenticatorforms_keysecrets",
@@ -3302,7 +3314,7 @@
       "file_type": "code",
       "norm_label": "expectdocument()",
       "source_file": "web/tests/e2e/ui.spec.ts",
-      "source_location": "L175"
+      "source_location": "L197"
     },
     {
       "id": "web_tests_e2e_ui_spec_fillsecret",
@@ -3362,7 +3374,7 @@
       "file_type": "code",
       "norm_label": "seedownerlibrary()",
       "source_file": "web/tests/e2e/ui.spec.ts",
-      "source_location": "L165"
+      "source_location": "L187"
     },
     {
       "id": "src_static_doc_mock_sousarc_v3_mock_src_app_documents_documentcontent_documentcontent",
@@ -5101,6 +5113,17 @@
       "norm_label": "idpattern",
       "source_file": "web/src/auth/AuthenticatorForms.tsx",
       "source_location": "L23"
+    },
+    {
+      "id": "web_src_auth_authenticatorforms_keyverificationmessages",
+      "label": "keyVerificationMessages",
+      "_origin": "ast",
+      "community": 13,
+      "community_name": "Account.tsx",
+      "file_type": "code",
+      "norm_label": "keyverificationmessages",
+      "source_file": "web/src/auth/AuthenticatorForms.tsx",
+      "source_location": "L120"
     },
     {
       "id": "web_src_auth_email",
@@ -20727,7 +20750,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/src/auth/AuthenticatorForms.tsx",
-      "source_location": "L167",
+      "source_location": "L215",
       "weight": 1.0
     },
     {
@@ -20739,7 +20762,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/src/auth/AuthenticatorForms.tsx",
-      "source_location": "L157",
+      "source_location": "L205",
       "weight": 1.0
     },
     {
@@ -20751,7 +20774,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/src/auth/AuthenticatorForms.tsx",
-      "source_location": "L166",
+      "source_location": "L214",
       "weight": 1.0
     },
     {
@@ -20763,7 +20786,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/src/auth/AuthenticatorForms.tsx",
-      "source_location": "L167",
+      "source_location": "L215",
       "weight": 1.0
     },
     {
@@ -21531,7 +21554,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/tests/e2e/ui.spec.ts",
-      "source_location": "L168",
+      "source_location": "L190",
       "weight": 1.0
     },
     {
@@ -42412,13 +42435,24 @@
     },
     {
       "source": "web_src_auth_authenticatorforms",
-      "target": "web_src_auth_authenticatorforms_keydownload",
+      "target": "web_src_auth_authenticatorforms_keyverificationmessages",
       "relation": "contains",
       "_origin": "ast",
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "web/src/auth/AuthenticatorForms.tsx",
       "source_location": "L120",
+      "weight": 1.0
+    },
+    {
+      "source": "web_src_auth_authenticatorforms",
+      "target": "web_src_auth_authenticatorforms_keydownload",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "web/src/auth/AuthenticatorForms.tsx",
+      "source_location": "L128",
       "weight": 1.0
     },
     {
@@ -42440,7 +42474,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "web/src/auth/AuthenticatorForms.tsx",
-      "source_location": "L147",
+      "source_location": "L195",
       "weight": 1.0
     },
     {
@@ -42567,6 +42601,17 @@
     {
       "source": "web_src_auth_authenticatorforms_createauthenticatorform",
       "target": "web_src_auth_authenticatorforms_createauthenticatorform_submit",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "web/src/auth/AuthenticatorForms.tsx",
+      "source_location": "L204",
+      "weight": 1.0
+    },
+    {
+      "source": "web_src_auth_authenticatorforms_keydownload",
+      "target": "web_src_auth_authenticatorforms_keydownload_verifyfile",
       "relation": "contains",
       "_origin": "ast",
       "confidence": "EXTRACTED",
@@ -43556,17 +43601,6 @@
     },
     {
       "source": "web_tests_e2e_ui_spec",
-      "target": "web_tests_e2e_ui_spec_seedownerlibrary",
-      "relation": "contains",
-      "_origin": "ast",
-      "confidence": "EXTRACTED",
-      "confidence_score": 1.0,
-      "source_file": "web/tests/e2e/ui.spec.ts",
-      "source_location": "L165",
-      "weight": 1.0
-    },
-    {
-      "source": "web_tests_e2e_ui_spec",
       "target": "web_tests_e2e_ui_spec_culture",
       "relation": "contains",
       "_origin": "ast",
@@ -43578,13 +43612,24 @@
     },
     {
       "source": "web_tests_e2e_ui_spec",
+      "target": "web_tests_e2e_ui_spec_seedownerlibrary",
+      "relation": "contains",
+      "_origin": "ast",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "web/tests/e2e/ui.spec.ts",
+      "source_location": "L187",
+      "weight": 1.0
+    },
+    {
+      "source": "web_tests_e2e_ui_spec",
       "target": "web_tests_e2e_ui_spec_expectdocument",
       "relation": "contains",
       "_origin": "ast",
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "web/tests/e2e/ui.spec.ts",
-      "source_location": "L175",
+      "source_location": "L197",
       "weight": 1.0
     },
     {
@@ -47507,5 +47552,5 @@
     }
   ],
   "hyperedges": [],
-  "built_at_commit": "4468b36e915bd313370daa1a4e730a7aa435b32c"
+  "built_at_commit": "8fdd290f52df76523e77732d2186ddbb32f525dc"
 }

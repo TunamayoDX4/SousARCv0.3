@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { AuthInputError, type Method } from './api.ts'
 import { generateKeyFile, importKeyFile, pinPattern } from './keyFile.ts'
 
@@ -117,6 +117,14 @@ export function AuthenticateForm({ capabilities, busy, run, submitLabel, login, 
   )
 }
 
+const keyVerificationMessages = {
+  unconfirmed: '',
+  checking: '鍵ファイルを確認しています。',
+  confirmed: '保存した鍵ファイルを確認しました。',
+  mismatch: '作成した鍵ファイルと一致しません。保存したファイルを選んでください。',
+  unreadable: '鍵ファイルを読み取れませんでした。もう一度選んでください。',
+}
+
 function KeyDownload({ prepared, busy, submitLabel, finish, reset }: {
   prepared: Awaited<ReturnType<typeof generateKeyFile>>
   busy: boolean
@@ -124,21 +132,61 @@ function KeyDownload({ prepared, busy, submitLabel, finish, reset }: {
   finish: () => void
   reset: () => void
 }) {
+  const blob = useMemo(() => new Blob([JSON.stringify(prepared.file)], { type: 'application/json' }), [prepared.file])
+  const fileInput = useRef<HTMLInputElement>(null)
   const [url, setUrl] = useState('')
-  const [downloaded, setDownloaded] = useState(false)
+  const [verification, setVerification] = useState<keyof typeof keyVerificationMessages>('unconfirmed')
+  const clearSelection = useCallback(() => {
+    if (fileInput.current) fileInput.current.value = ''
+    setVerification('unconfirmed')
+  }, [])
+
   useEffect(() => {
-    const objectUrl = URL.createObjectURL(new Blob([JSON.stringify(prepared.file)], { type: 'application/json' }))
+    const objectUrl = URL.createObjectURL(blob)
     setUrl(objectUrl)
     return () => URL.revokeObjectURL(objectUrl)
-  }, [prepared])
+  }, [blob])
+
+  useEffect(() => {
+    const input = fileInput.current
+    input?.addEventListener('cancel', clearSelection)
+    return () => input?.removeEventListener('cancel', clearSelection)
+  }, [clearSelection])
+
+  async function verifyFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0]
+    if (!file) {
+      setVerification('unconfirmed')
+      return
+    }
+    if (file.size !== blob.size) {
+      setVerification('mismatch')
+      return
+    }
+
+    setVerification('checking')
+    try {
+      const [saved, expected] = await Promise.all([file.arrayBuffer(), blob.arrayBuffer()])
+      const expectedBytes = new Uint8Array(expected)
+      const matches = saved.byteLength === expected.byteLength
+        && new Uint8Array(saved).every((byte, index) => byte === expectedBytes[index])
+      if (fileInput.current?.files?.[0] === file) setVerification(matches ? 'confirmed' : 'mismatch')
+    } catch {
+      if (fileInput.current?.files?.[0] === file) setVerification('unreadable')
+    }
+  }
+
   return (
     <>
-      <p>鍵ファイルを端末に保存してから登録を完了してください。</p>
+      <p>鍵ファイルを保存してから、下の欄で選んでください。</p>
       {url && (
-        <p><a href={url} download={`sousarc-key-${prepared.file.credential_id}.json`}
-          onClick={() => setDownloaded(true)}>鍵ファイルを保存</a></p>
+        <p><a href={url} download={`sousarc-key-${prepared.file.credential_id}.json`}>鍵ファイルを保存</a></p>
       )}
-      <button className="account-primary" type="button" disabled={busy || !downloaded} onClick={finish}>{submitLabel}</button>{' '}
+      <p><label>保存した鍵ファイル <input ref={fileInput} type="file" accept=".json,application/json" disabled={busy}
+        onClick={clearSelection} onChange={verifyFile} /></label></p>
+      <div role="status">{keyVerificationMessages[verification]}</div>
+      <button className="account-primary" type="button" disabled={busy || verification !== 'confirmed'}
+        onClick={finish}>{submitLabel}</button>{' '}
       <button type="button" disabled={busy} onClick={reset}>認証方式の選択に戻る</button>
     </>
   )

@@ -1,17 +1,17 @@
-# Graph Report - SousARC-v0.3-Implement  (2026-12-01)
+# Graph Report - v3-key-confirmation  (2026-12-01)
 
 ## Corpus Check
-- 142 files · ~55,890 words
+- 142 files · ~56,112 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 20 file(s) not represented in the graph (top: .css 13, (none) 4, .toml 3)
 
 ## Summary
-- 1294 nodes · 2804 edges · 57 communities (51 shown, 4 thin omitted)
+- 1296 nodes · 2806 edges · 57 communities (51 shown, 4 thin omitted)
 - Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 156 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `4468b36e`
+- Built from commit: `8fdd290f`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -151,7 +151,7 @@ Nodes (41): previousAnchors, reviews, FindingDetail(), SourceEvidence(), sourceK
 
 ### Community 13 - "Account.tsx"
 Cohesion: 0.05
-Nodes (77): Account(), captureLink(), enroll(), login(), logout(), navigate(), reauthenticate(), signedIn() (+69 more)
+Nodes (79): Account(), captureLink(), enroll(), login(), logout(), navigate(), reauthenticate(), signedIn() (+71 more)
 
 ### Community 14 - "contract.rs"
 Cohesion: 0.14
@@ -306,21 +306,21 @@ Cohesion: 0.50
 Nodes (3): HeadingLevel, From, u8
 
 ## Knowledge Gaps
-- **219 isolated node(s):** `PRE_TTL`, `SESSION_TTL`, `CHALLENGE_TTL`, `EMAIL_TTL`, `RATE_WINDOW` (+214 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 402 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **220 isolated node(s):** `PRE_TTL`, `SESSION_TTL`, `CHALLENGE_TTL`, `EMAIL_TTL`, `RATE_WINDOW` (+215 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 403 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **4 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `String` connect `String` to `contract.rs`, `Uuid`, `csrf_media_limits_and_expiry_are_applied_before_verification`, `authority/src/main.rs`, `get`, `Cookies`, `api.rs`, `records.rs`, `auth/src/lib.rs`, `Batch`, `.verify_assertion`, `postgres/src/lib.rs`, `challenges.rs`, `seed.rs`, `.stage_credential`, `model/src/lib.rs`, `records`, `document.rs`, `documents/src/tests.rs`, `Namespace`, `Document`, `HeadingLevel`?**
-  _High betweenness centrality (0.210) - this node is a cross-community bridge._
+  _High betweenness centrality (0.209) - this node is a cross-community bridge._
 - **Why does `Batch` connect `Batch` to `.stage_credential`, `records`, `csrf_media_limits_and_expiry_are_applied_before_verification`, `documents/src/tests.rs`, `Namespace`, `Cookies`, `get`, `Store`, `String`, `postgres/src/lib.rs`, `challenges.rs`?**
   _High betweenness centrality (0.028) - this node is a cross-community bridge._
 - **Why does `Harness` connect `csrf_media_limits_and_expiry_are_applied_before_verification` to `String`, `Store`?**
   _High betweenness centrality (0.026) - this node is a cross-community bridge._
 - **What connects `PRE_TTL`, `SESSION_TTL`, `CHALLENGE_TTL` to the rest of the system?**
-  _219 weakly-connected nodes found - possible documentation gaps or missing edges._
+  _220 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `compilerOptions` be split into smaller, more focused modules?**
   _Cohesion score 0.09523809523809523 - nodes in this community are weakly interconnected._
 - **Should `sousarc-v3-mock/package.json` be split into smaller, more focused modules?**

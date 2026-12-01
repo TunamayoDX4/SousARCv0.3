@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { randomInt, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { startHarness } from './harness.ts'
 
 type Harness = Awaited<ReturnType<typeof startHarness>>
@@ -120,11 +120,33 @@ async function registerOwner(page: Page, harness: Harness, confirmation: 'link' 
   await enterKeySecrets(form, passphrase, pin)
   await button(form, '鍵ファイルを作成').click()
   const saveKey = form.getByRole('link', { name: '鍵ファイルを保存', exact: true })
+  const savedKey = form.getByLabel('保存した鍵ファイル', { exact: true })
+  const finish = button(form, '認証器を登録')
   await expect(saveKey).toBeVisible()
-  await expect(button(form, '認証器を登録')).toBeDisabled()
+  await expect(finish).toBeDisabled()
   const [download] = await Promise.all([page.waitForEvent('download'), saveKey.click()])
   const keyPath = await download.path()
-  await button(form, '認証器を登録').click()
+  await expect(finish).toBeDisabled()
+
+  const envelope = JSON.parse(await readFile(keyPath, 'utf8'))
+  const firstCharacter = envelope.ciphertext[0] === 'A' ? 'B' : 'A'
+  envelope.ciphertext = firstCharacter + envelope.ciphertext.slice(1)
+  await savedKey.setInputFiles({
+    name: basename(keyPath), mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(envelope)),
+  })
+  await expect(form.getByText('作成した鍵ファイルと一致しません。保存したファイルを選んでください。')).toBeVisible()
+  await expect(finish).toBeDisabled()
+
+  await savedKey.setInputFiles(keyPath)
+  await expect(finish).toBeEnabled()
+  await Promise.all([page.waitForEvent('filechooser'), savedKey.click()])
+  // Playwright intercepts the picker, so simulate the browser's cancellation event.
+  await savedKey.dispatchEvent('cancel', { bubbles: true })
+  await expect(finish).toBeDisabled()
+
+  await savedKey.setInputFiles(keyPath)
+  await expect(finish).toBeEnabled()
+  await finish.click()
 
   const recovery = page.getByRole('region', { name: '復旧コード', exact: true })
   await expect(recovery.getByRole('heading', { name: '復旧コード', exact: true })).toBeVisible({ timeout: 60_000 })
