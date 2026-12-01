@@ -1,6 +1,7 @@
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import {
+  copyFile,
   mkdtemp,
   mkdir,
   writeFile,
@@ -246,10 +247,25 @@ mail_from="sousarc@localhost.test"
         }
       }
     }
+    async function seedEditorTags(ownerKey: string, workshopKey: string, bookKey: string) {
+      const manifest = join(repo, 'web/tests/e2e/fixtures/editor-tags/Cargo.toml')
+      const target = join(repo, 'target/editor-e2e-fixtures')
+      const lock = join(dir, 'Cargo.lock')
+      await copyFile(join(repo, 'Cargo.lock'), lock)
+      execFileSync('cargo', ['build', '--manifest-path', manifest, '--target-dir', target], {
+        cwd: repo, env: { ...env, CARGO_RESOLVER_LOCKFILE_PATH: lock }, stdio: ['ignore', 'ignore', 'inherit'],
+      })
+      await restart(async () => {
+        execFileSync(join(target, 'debug/editor-e2e-tags'), [backend, ownerKey, workshopKey, bookKey], {
+          cwd: dir, env, stdio: ['ignore', 'ignore', 'inherit'],
+        })
+      })
+    }
     return {
       url,
       maildir,
       seed: (user: string) => updateDocuments('seed-sprites', user),
+      seedEditorTags,
       reindex: (user: string) => updateDocuments('reindex', user),
       restart,
       setEmailDelivery: (enabled: boolean) => restart(() => configureEmail(enabled)),

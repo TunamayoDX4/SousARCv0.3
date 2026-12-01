@@ -1,0 +1,21 @@
+[package]
+name = "editor-e2e-tags"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "editor-e2e-tags"
+path = "main.rs"
+
+[dependencies]
+anyhow = "1"
+rmp-serde = "1"
+serde_json = "1"
+sousarc-fjall = { path = "../../../../../crates/fjall" }
+sousarc-postgres = { path = "../../../../../crates/postgres" }
+sousarc-store = { path = "../../../../../crates/store" }
+tokio = { version = "1", features = ["rt", "macros"] }
+uuid = { version = "1", features = ["v7"] }
