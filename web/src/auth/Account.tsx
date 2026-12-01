@@ -15,6 +15,7 @@ import {
 import { signChallenge, supportsKeyFiles } from './keyFile.ts'
 import { createPasskey, getPasskey, supportsPasskeys } from './passkey.ts'
 import { forgetTabs } from '../reader/tabs.ts'
+import { forgetOwnerDrafts, setAuthenticatedDraftOwner } from '../editor/draftStore.ts'
 import './account.css'
 
 export type { User } from './api.ts'
@@ -127,6 +128,8 @@ export default function Account({ children }: { children: (user: User, controls:
   const [notice, setNotice] = useState('')
   const operationRunning = useRef(false)
   const sessionChannel = useRef<BroadcastChannel | null>(null)
+  const draftOwner = useRef<string | null>(null)
+  const reloading = useRef(false)
   const addButton = useRef<HTMLButtonElement>(null)
   const capabilities = { passkey, keyFile }
 
@@ -147,8 +150,31 @@ export default function Account({ children }: { children: (user: User, controls:
     }
   }, [])
 
+  const checkDraftOwner = useCallback(async (owner: string | null, freshLogin = false) => {
+    draftOwner.current = owner
+    try {
+      await setAuthenticatedDraftOwner(owner, freshLogin)
+    } catch {
+      setError('端末に保存した下書きを確認できませんでした。ブラウザの保存領域を確認してください。')
+    }
+  }, [])
+
+  const clearDrafts = useCallback(async () => {
+    const previous = draftOwner.current
+    draftOwner.current = null
+    if (previous) {
+      try {
+        await forgetOwnerDrafts(previous)
+      } catch {
+        setError('端末に保存した下書きを消去できませんでした。ブラウザの保存領域を確認してください。')
+      }
+    }
+  }, [])
+
   const resolveSession = useCallback(async (signal?: AbortSignal) => {
     const activeUser = await currentUser(signal)
+    if (signal?.aborted) return
+    await checkDraftOwner(activeUser?.key ?? null)
     if (signal?.aborted) return
     if (activeUser) {
       rememberFlow(null)
@@ -170,7 +196,7 @@ export default function Account({ children }: { children: (user: User, controls:
     }
     setUser(activeUser)
     setChecked(true)
-  }, [rememberFlow])
+  }, [rememberFlow, checkDraftOwner])
 
   useLayoutEffect(() => {
     function captureLink() {
@@ -196,26 +222,31 @@ export default function Account({ children }: { children: (user: User, controls:
     return () => controller.abort()
   }, [resolveSession])
 
-  const reloadSession = useCallback(() => {
+  const reloadSession = useCallback((expired: boolean) => {
+    if (reloading.current) return
+    reloading.current = true
     forgetTabs()
     setChecked(false)
     setUser(null)
     setCodes(undefined)
     setAddition(null)
     setRecoveryToken('')
-    window.location.reload()
-  }, [])
+    if (expired) void clearDrafts().then(() => window.location.reload())
+    else window.location.reload()
+  }, [clearDrafts])
 
   useEffect(() => {
     // 同じブラウザのタブは Cookie を共有する。利用者が変わったら古い本文と進行中の処理も破棄する。
     const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sousarc-session') : null
     sessionChannel.current = channel
-    channel?.addEventListener('message', reloadSession)
-    window.addEventListener('sousarc-session-expired', reloadSession)
+    const changed = () => reloadSession(false)
+    const expired = () => reloadSession(true)
+    channel?.addEventListener('message', changed)
+    window.addEventListener('sousarc-session-expired', expired)
     return () => {
       channel?.close()
       sessionChannel.current = null
-      window.removeEventListener('sousarc-session-expired', reloadSession)
+      window.removeEventListener('sousarc-session-expired', expired)
     }
   }, [reloadSession])
 
@@ -228,7 +259,7 @@ export default function Account({ children }: { children: (user: User, controls:
       const controller = new AbortController()
       pending = controller
       void currentUser(controller.signal).then(active => {
-        if (!controller.signal.aborted && active?.key !== userKey) reloadSession()
+        if (!controller.signal.aborted && active?.key !== userKey) reloadSession(true)
       }).catch(() => {
         // 通信失敗時は、次のフォーカスや表示復帰時に再確認する。
       }).finally(() => {
@@ -241,7 +272,7 @@ export default function Account({ children }: { children: (user: User, controls:
     function restored(event: PageTransitionEvent) {
       if (!event.persisted) return
       if (userKey) recheck()
-      else reloadSession()
+      else reloadSession(false)
     }
     window.addEventListener('focus', recheck)
     document.addEventListener('visibilitychange', visible)
@@ -270,18 +301,21 @@ export default function Account({ children }: { children: (user: User, controls:
     setNotice('')
     void operation().catch(async error => {
       if (error instanceof AuthError && error.code === refreshOptionsOn) await loadOptions()
+      setError(errorMessage(error))
       if (error instanceof AuthError && error.code === 'unauthenticated') {
+        const purged = clearDrafts()
+        forgetTabs()
         setUser(null)
         setAddition(null)
         setCodes(undefined)
         setScreen('login')
+        await purged
       }
-      setError(errorMessage(error))
     }).finally(() => {
       operationRunning.current = false
       setBusy(false)
     })
-  }, [loadOptions])
+  }, [loadOptions, clearDrafts])
 
   const verifyRegistration = useCallback(async (id: string, token: string) => {
     await confirmVerification(
@@ -331,10 +365,11 @@ export default function Account({ children }: { children: (user: User, controls:
     rememberFlow(confirmed)
   }
 
-  function signedIn(activeUser: User) {
+  async function signedIn(activeUser: User) {
     forgetTabs()
     rememberFlow(null)
     setRecoveryToken('')
+    await checkDraftOwner(activeUser.key, true)
     setUser(activeUser)
     setAddition(null)
     setScreen('login')
@@ -348,7 +383,7 @@ export default function Account({ children }: { children: (user: User, controls:
       post('/login/finish', { challenge_id: challenge.challenge_id, proof }),
       activeUser => activeUser?.id === id ? { user: activeUser } : undefined,
     )
-    signedIn(result.user)
+    await signedIn(result.user)
   }
 
   async function reauthenticate(authenticator: Authenticator) {
@@ -372,7 +407,7 @@ export default function Account({ children }: { children: (user: User, controls:
     const result = await confirmSession<Awaited<typeof finish>>(
       finish, activeUser => activeUser ? { user: activeUser } : undefined,
     )
-    signedIn(result.user)
+    await signedIn(result.user)
     setCodes(result.recovery_codes)
     if (!result.recovery_codes) {
       setNotice('ログイン状態を確認しました。完了の応答が失われたため、復旧コードを表示できません。')
@@ -382,10 +417,12 @@ export default function Account({ children }: { children: (user: User, controls:
   async function logout() {
     await confirmSession(post('/logout', {}), activeUser => activeUser === null ? {} : undefined)
     forgetTabs()
+    const purged = clearDrafts()
     setUser(null)
     setCodes(undefined)
     setAddition(null)
     navigate('login')
+    await purged
     sessionChannel.current?.postMessage('changed')
   }
 
