@@ -1,0 +1,233 @@
+//! PostgreSQL で権威 DB の保存契約を実装する。
+use anyhow::{Context, Result, bail, ensure};
+use async_trait::async_trait;
+use sousarc_store::{Batch, Record, SharedStore, Store};
+use sqlx::{PgPool, Postgres, Transaction};
+use std::{borrow::Cow, sync::Arc};
+
+const FORMAT_VERSION: i32 = 1;
+const STORE_LOCK: i64 = i64::from_be_bytes(*b"sousarc\0");
+const GET: &str =
+  "SELECT value FROM sousarc_store_records WHERE key = $1";
+
+struct PgStore {
+  pool: PgPool,
+}
+
+/// UTF-8 の専用 DB を開き、保存テーブルの初期化と形式の版の確認を行う。
+pub async fn open(url: &str) -> Result<SharedStore> {
+  let pool = PgPool::connect(url)
+    .await
+    .context("connect to PostgreSQL store")?;
+  initialize(&pool)
+    .await
+    .context("initialize PostgreSQL store")?;
+  Ok(Arc::new(PgStore { pool }))
+}
+
+async fn initialize(pool: &PgPool) -> Result<()> {
+  let mut tx = write_transaction(pool).await?;
+  let encoding: String =
+    sqlx::query_scalar("SHOW server_encoding")
+      .fetch_one(&mut *tx)
+      .await?;
+  ensure!(
+    encoding == "UTF8",
+    "PostgreSQL store requires a UTF8 database (found {encoding})"
+  );
+
+  sqlx::query(
+    "CREATE TABLE IF NOT EXISTS sousarc_store_format (
+       singleton boolean PRIMARY KEY CHECK (singleton),
+       version integer NOT NULL
+     )",
+  )
+  .execute(&mut *tx)
+  .await?;
+  let version: Option<i32> = sqlx::query_scalar(
+    "SELECT version FROM sousarc_store_format WHERE singleton",
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
+
+  match version {
+    Some(version) => {
+      ensure!(
+        version == FORMAT_VERSION,
+        "unsupported PostgreSQL store format version {version} (expected {FORMAT_VERSION})"
+      );
+      sqlx::query(
+        "SELECT key, value FROM sousarc_store_records LIMIT 0",
+      )
+      .execute(&mut *tx)
+      .await?;
+    }
+    None => {
+      // Creating the table also rejects existing data without a version marker.
+      sqlx::query(
+        "CREATE TABLE sousarc_store_records (
+           key text COLLATE pg_catalog.\"C\" PRIMARY KEY,
+           value bytea NOT NULL
+         )",
+      )
+      .execute(&mut *tx)
+      .await?;
+      sqlx::query(
+        "INSERT INTO sousarc_store_format (singleton, version) VALUES (true, $1)",
+      )
+      .bind(FORMAT_VERSION)
+      .execute(&mut *tx)
+      .await?;
+    }
+  }
+  tx.commit().await?;
+  Ok(())
+}
+
+async fn write_transaction(
+  pool: &PgPool,
+) -> Result<Transaction<'static, Postgres>> {
+  // Read Committed gives the first check a fresh snapshot after the lock wait.
+  let mut tx = pool
+    .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+    .await?;
+  sqlx::query("SELECT pg_advisory_xact_lock($1)")
+    .bind(STORE_LOCK)
+    .execute(&mut *tx)
+    .await?;
+  Ok(tx)
+}
+
+#[async_trait]
+impl Store for PgStore {
+  async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+    Ok(
+      sqlx::query_scalar(GET)
+        .bind(encode_key(key).as_ref())
+        .fetch_optional(&self.pool)
+        .await?,
+    )
+  }
+
+  async fn scan(&self, prefix: &str) -> Result<Vec<Record>> {
+    let prefix = encode_key(prefix);
+    let rows: Vec<Record> =
+      if let Some(end) = prefix_end(&prefix) {
+        sqlx::query_as(
+          "SELECT key, value FROM sousarc_store_records
+           WHERE key >= $1 AND key < $2 ORDER BY key",
+        )
+        .bind(prefix.as_ref())
+        .bind(end)
+        .fetch_all(&self.pool)
+        .await?
+      } else {
+        sqlx::query_as(
+          "SELECT key, value FROM sousarc_store_records
+           WHERE key >= $1 ORDER BY key",
+        )
+        .bind(prefix.as_ref())
+        .fetch_all(&self.pool)
+        .await?
+      };
+    rows
+      .into_iter()
+      .map(|(key, value)| Ok((decode_key(key)?, value)))
+      .collect()
+  }
+
+  async fn commit(&self, batch: Batch) -> Result<bool> {
+    let mut tx = write_transaction(&self.pool).await?;
+    for (key, expected) in batch.checks {
+      let current: Option<Vec<u8>> = sqlx::query_scalar(GET)
+        .bind(encode_key(&key).as_ref())
+        .fetch_optional(&mut *tx)
+        .await?;
+      if current != expected {
+        tx.rollback().await?;
+        return Ok(false);
+      }
+    }
+
+    for (key, value) in batch.writes {
+      let key = encode_key(&key);
+      match value {
+        Some(value) => {
+          sqlx::query(
+            "INSERT INTO sousarc_store_records (key, value) VALUES ($1, $2)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+          )
+          .bind(key.as_ref())
+          .bind(value)
+          .execute(&mut *tx)
+          .await?;
+        }
+        None => {
+          sqlx::query(
+            "DELETE FROM sousarc_store_records WHERE key = $1",
+          )
+          .bind(key.as_ref())
+          .execute(&mut *tx)
+          .await?;
+        }
+      }
+    }
+    tx.commit().await?;
+    Ok(true)
+  }
+}
+
+// PostgreSQL text excludes NUL. An order-preserving escape for the two
+// smallest scalars keeps all Rust strings distinct and preserves prefixes.
+fn encode_key(key: &str) -> Cow<'_, str> {
+  if !key.contains(['\0', '\x01']) {
+    return Cow::Borrowed(key);
+  }
+  let mut encoded = String::with_capacity(key.len());
+  for c in key.chars() {
+    match c {
+      '\0' => encoded.push_str("\x01\x01"),
+      '\x01' => encoded.push_str("\x01\x02"),
+      _ => encoded.push(c),
+    }
+  }
+  Cow::Owned(encoded)
+}
+
+fn decode_key(key: String) -> Result<String> {
+  if !key.contains('\x01') {
+    return Ok(key);
+  }
+  let mut decoded = String::with_capacity(key.len());
+  let mut chars = key.chars();
+  while let Some(c) = chars.next() {
+    if c == '\x01' {
+      match chars.next() {
+        Some('\x01') => decoded.push('\0'),
+        Some('\x02') => decoded.push('\x01'),
+        _ => bail!("invalid key encoding in PostgreSQL store"),
+      }
+    } else {
+      decoded.push(c);
+    }
+  }
+  Ok(decoded)
+}
+
+// Increment the last scalar that can be incremented, dropping any maximal
+// trailing scalars. UTF-8 and scalar ordering agree for valid strings.
+fn prefix_end(prefix: &str) -> Option<String> {
+  for (index, c) in prefix.char_indices().rev() {
+    let next = if c == '\u{d7ff}' {
+      Some('\u{e000}')
+    } else {
+      char::from_u32(u32::from(c) + 1)
+    };
+    if let Some(next) = next {
+      let mut end = prefix[..index].to_owned();
+      end.push(next);
+      return Some(end);
+    }
+  }
+  None
+}
