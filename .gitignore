@@ -2,3 +2,13 @@
 /graphify-out/*
 !/graphify-out/graph.json
 !/graphify-out/GRAPH_REPORT.md
+
+/target/
+/web/node_modules/
+/web/dist/
+/web/src/generated/
+/web/test-results/
+/web/playwright-report/
+/web/*.tsbuildinfo
+/examples/certs/
+/examples/data/
