@@ -1,5 +1,21 @@
-import { Fragment, type ReactNode } from 'react'
+import { createContext, Fragment, useContext, type ReactNode } from 'react'
+import { CodeBlock } from '../editor/CodeBlock'
+import { documentLink } from './documentLink'
 import type { BlockNode, DocumentBody, InlineNode, TableRow } from './types.ts'
+
+type OpenDocument = (key: string, anchor: string | null) => void
+const DocumentNavigation = createContext<OpenDocument | undefined>(undefined)
+
+function InlineLink({ href, children }: { href: string; children: ReactNode }) {
+  const navigate = useContext(DocumentNavigation)
+  const link = documentLink(href)
+  if (link?.kind === 'external') return <a href={link.href} target="_blank" rel="noopener noreferrer">{children}</a>
+  if (link?.kind === 'document' && navigate) return <a href={href} onClick={event => {
+    event.preventDefault()
+    navigate(link.key, link.anchor)
+  }}>{children}</a>
+  return <>{children}</>
+}
 
 function renderInline(nodes: InlineNode[]): ReactNode {
   return nodes.map((node, index) => {
@@ -8,6 +24,7 @@ function renderInline(nodes: InlineNode[]): ReactNode {
       case 'code': return <code key={index}>{node.text}</code>
       case 'strong': return <strong key={index}>{renderInline(node.children)}</strong>
       case 'emphasis': return <em key={index}>{renderInline(node.children)}</em>
+      case 'link': return <InlineLink key={index} href={node.href}>{renderInline(node.children)}</InlineLink>
     }
   })
 }
@@ -40,6 +57,7 @@ function renderBlock(node: BlockNode, tabId: number): ReactNode {
       )
     }
     case 'paragraph': return <p>{renderInline(node.children)}</p>
+    case 'code_block': return <CodeBlock language={node.language} text={node.text} />
     case 'quote': return <blockquote>{renderBlocks(node.children, tabId)}</blockquote>
     case 'list': {
       const List = node.ordered ? 'ol' : 'ul'
@@ -62,6 +80,10 @@ function renderBlock(node: BlockNode, tabId: number): ReactNode {
   }
 }
 
-export function DocumentContent({ body, tabId }: { body: DocumentBody; tabId: number }) {
-  return <div className="reader-content">{renderBlock(body['doc-root'], tabId)}</div>
+export function DocumentContent({ body, tabId, onDocumentLink }: {
+  body: DocumentBody; tabId: number; onDocumentLink?: OpenDocument
+}) {
+  return <DocumentNavigation.Provider value={onDocumentLink}>
+    <div className="reader-content">{renderBlock(body['doc-root'], tabId)}</div>
+  </DocumentNavigation.Provider>
 }
