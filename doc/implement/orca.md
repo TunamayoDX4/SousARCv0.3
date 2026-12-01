@@ -100,3 +100,16 @@ Run ID `run_314d14c6230c`。兄弟順の共有型を確定した `9603d450173a22
 | ナビ端の自動スクロール | task_a0edd4f88ced / ctx_2c9502e0ea24 | v3-sibling-order-nav | 8f13cf3 → dd2e98d |
 
 親は旧クライアント向けの応答形式、並べ替え後の一覧の再取得、作成直後の表示、両DBのブラウザ試験を統合した。[通信契約](README.md#文書apiと表示)・[検証結果](verification.md#文書ツリーの並べ替え)
+
+## Pageの階層移動
+
+Run ID `run_88c7bde88b09`。移動元と移動先の親・版、挿入位置、ID競合と一時停止するタグの応答を `c90eee72053239bc6f1aed7b42ad4e87fc39a06a` で定めた。各Workerは既定設定で起動し、端末で `gpt-6.2-astra`・`xhigh` を確認した。
+
+| 担当 | Task / Dispatch | 子Worktree | 成果 → 統合 |
+| --- | --- | --- | --- |
+| 親と兄弟順の保存、競合・再起動試験 | task_fb3ec66b9892 / ctx_24b69097b095 | v3-page-move-store | fb8cd5a → c649e47 |
+| ドロップ位置の判定・フォーカス・展開 | task_cc01a532d7c3 / ctx_52ab2870a09d | v3-page-move-ui | cb2cfed → a190f8a |
+| ドラッグ開始後のツリー更新 | task_b0f9b120d659 / ctx_8ddfb3d8be2d | v3-page-move-ui | 66d39dd → 7cdd2f0 |
+| 両DBのブラウザ試験 | task_79fa3846ad96 / ctx_79f517e5b127 | v3-page-move-e2e | 3e4d5af → 60a34c9 |
+
+親は `324c319` で末尾への移動に `anchor_key: null` の明示を求める契約を確定し、保存担当に引き継いだ。閲覧中の子孫のアドレス、下書きの復元、およびコンソールへの診断出力は親で統合した。[操作とAPI](README.md#文書apiと表示)・[検証結果](verification.md#文書ツリーの並べ替え)
