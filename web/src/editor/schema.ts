@@ -1,0 +1,116 @@
+import { Schema, type DOMOutputSpec, type Mark, type MarkSpec, type NodeSpec } from 'prosemirror-model'
+import { encodeBase64Url } from '../auth/encoding.ts'
+
+export function newKey(): string {
+  return encodeBase64Url(crypto.getRandomValues(new Uint8Array(8)))
+}
+
+export function linkIssue(href: string): string | null {
+  if (/^sarcdoc:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:#[A-Za-z0-9_-]{10}[AEIMQUYcgkosw048])?$/.test(href)) return null
+  if (/^https?:\/\//i.test(href) && !/[\s\\\p{Cc}]/u.test(href)) {
+    try { if (new URL(href).hostname) return null } catch { /* Show the target in the editor. */ }
+  }
+  return 'リンク先には HTTP(S) URL または sarcdoc:文書UUID（必要に応じて #アンカー）を入力してください。'
+}
+
+const key = { default: null }
+const keyed = { key }
+const anchored = { anchor: key }
+const section: NodeSpec = {
+  attrs: anchored, defining: true, content: 'heading block*', group: 'block',
+  parseDOM: [{ tag: 'section' }],
+  toDOM: node => ['section', { class: 'reader-section', 'data-anchor': node.attrs.anchor }, 0],
+}
+const heading: NodeSpec = {
+  attrs: { level: { default: 2 } }, content: 'text*', marks: '', defining: true,
+  parseDOM: [1, 2, 3, 4, 5, 6].map(level => ({ tag: 'h' + level, attrs: { level } })),
+  toDOM: node => ['h' + node.attrs.level, { class: 'reader-heading' }, 0],
+}
+const list: NodeSpec = { attrs: keyed, group: 'block', content: 'list_item*' }
+const rowGroup: NodeSpec = { content: 'table_row*' }
+const cell: NodeSpec = { attrs: keyed, content: 'inline*', isolating: true }
+
+function wrapper(tag: 'strong' | 'em' | 'a'): MarkSpec {
+  const isLink = tag === 'a'
+  const selector = tag === 'strong' ? 'strong,b' : tag === 'em' ? 'em,i' : 'a'
+  return {
+    attrs: { key, depth: { default: null }, ...(isLink ? { href: { default: '' } } : {}) },
+    excludes: '', inclusive: !isLink,
+    parseDOM: [{ tag: selector, getAttrs: dom => {
+      const depth = dom.getAttribute('data-ssdf-depth')
+      let nesting = 0
+      for (let parent = dom.parentElement; parent; parent = parent.parentElement) {
+        if (parent.matches('strong,b,em,i,a')) nesting++
+      }
+      return {
+        key: dom.getAttribute('data-ssdf-key') ?? newKey(),
+        depth: depth === null ? nesting : Number(depth),
+        ...(isLink ? { href: dom.getAttribute('data-ssdf-href') ?? dom.getAttribute('href') ?? '' } : {}),
+      }
+    } }],
+    toDOM: mark => {
+      const attrs = { 'data-ssdf-depth': mark.attrs.depth, 'data-ssdf-key': mark.attrs.key }
+      if (!isLink) return [tag, attrs, 0]
+      const href: string = mark.attrs.href
+      return ['a', { ...attrs, href: linkIssue(href) ? null : href, title: href, 'data-ssdf-href': href }, 0]
+    },
+  }
+}
+
+export const schema = new Schema({
+  nodes: {
+    doc: { content: 'root_section', attrs: { version: { default: 1 } } },
+    paragraph: {
+      group: 'block', attrs: keyed, content: 'inline*',
+      parseDOM: [{ tag: 'p' }], toDOM: () => ['p', 0],
+    },
+    root_section: { ...section, group: undefined, content: 'root_heading block*', isolating: true,
+      parseDOM: [{ tag: 'section', context: 'doc/' }] },
+    root_heading: { ...heading, attrs: {}, parseDOM: [{ tag: 'h1', context: 'root_section/' }],
+      toDOM: () => ['h1', { class: 'reader-heading' }, 0] },
+    section, heading,
+    quote: { group: 'block', attrs: keyed, content: 'block*', defining: true,
+      parseDOM: [{ tag: 'blockquote' }], toDOM: () => ['blockquote', 0] },
+    bullet_list: { ...list, parseDOM: [{ tag: 'ul' }], toDOM: () => ['ul', 0] },
+    ordered_list: { ...list, parseDOM: [{ tag: 'ol' }], toDOM: () => ['ol', 0] },
+    list_item: { attrs: keyed, content: 'block*', defining: true,
+      parseDOM: [{ tag: 'li' }], toDOM: () => ['li', 0] },
+    table: { attrs: anchored, group: 'block', content: 'caption? table_head? table_body', isolating: true,
+      parseDOM: [{ tag: 'table' }], toDOM: node => [
+        'div', { class: 'reader-table', 'data-anchor': node.attrs.anchor, role: 'region',
+          'aria-label': node.firstChild?.type.name === 'caption' ? node.firstChild.textContent || '表' : '表' },
+        ['table', 0],
+      ] },
+    caption: { content: 'text*', marks: '', parseDOM: [{ tag: 'caption' }], toDOM: () => ['caption', 0] },
+    table_head: { ...rowGroup, parseDOM: [{ tag: 'thead' }], toDOM: () => ['thead', 0] },
+    table_body: { ...rowGroup, parseDOM: [{ tag: 'tbody' }], toDOM: () => ['tbody', 0] },
+    table_row: { attrs: keyed, content: '(table_cell | table_header)*', parseDOM: [{ tag: 'tr' }], toDOM: () => ['tr', 0] },
+    table_cell: { ...cell, parseDOM: [{ tag: 'td' }], toDOM: () => ['td', 0] },
+    table_header: { ...cell, attrs: { key, scope: { default: 'row' } },
+      parseDOM: [{ tag: 'th', getAttrs: dom => ({ scope: dom.closest('thead') ? 'col' : 'row' }) }],
+      toDOM: node => ['th', { scope: node.attrs.scope }, 0] },
+    code_block: { attrs: { key, language: { default: 'markdown' } }, group: 'block', content: 'text*',
+      marks: '', code: true, defining: true,
+      parseDOM: [{ tag: 'pre', preserveWhitespace: 'full', getAttrs: dom => ({ language: dom.dataset.language ?? 'markdown' }) }],
+      toDOM: node => ['pre', { 'data-language': node.attrs.language }, ['code', 0]] },
+    text: { group: 'inline' },
+    // PM has no empty text node. A marked atom carries an empty leaf or the path to a childless wrapper.
+    empty_inline: { inline: true, group: 'inline', atom: true,
+      attrs: { leaf: { default: true } },
+      parseDOM: [{ tag: 'span[data-ssdf-empty]', getAttrs: dom => ({ leaf: dom.dataset.ssdfEmpty === 'leaf' }) }],
+      toDOM: node => ['span', { 'data-ssdf-empty': node.attrs.leaf ? 'leaf' : 'wrapper', 'aria-hidden': 'true' }] },
+  },
+  marks: {
+    strong: wrapper('strong'), emphasis: wrapper('em'), link: wrapper('a'),
+    code: { code: true, parseDOM: [{ tag: 'code' }], toDOM: () => ['code', 0] },
+    // Adjacent PM text merges only when its complete mark set matches.
+    text_key: { attrs: keyed,
+      parseDOM: [{ tag: 'span[data-ssdf-text]', getAttrs: dom => ({ key: dom.dataset.ssdfText }) }],
+      toDOM: (mark): DOMOutputSpec => ['span', { 'data-ssdf-text': mark.attrs.key }, 0] },
+  },
+})
+
+export function wrappers(marks: readonly Mark[]) {
+  return marks.filter(mark => 'depth' in mark.attrs)
+    .sort((a, b) => (a.attrs.depth ?? Infinity) - (b.attrs.depth ?? Infinity))
+}
