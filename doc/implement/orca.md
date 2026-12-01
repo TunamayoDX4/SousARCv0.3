@@ -88,3 +88,15 @@ Run ID `run_6c8e967c7c4f`。新しいビューアヘッダを `f152614` にま�
 | 実ブラウザの受入試験 | task_0e7e17c94915 / ctx_d07d5a3f6906 | v3-writer-qa | 外部Codexの非対話実行。6d603e2 → b53e6e3 |
 
 親の作業ツリーで、端末下書きと認証終了時の消去、明示保存、競合時の版の選択、編集画面の組み込みを並行して実装した。統合時に、7本文の実WASM・ProseMirror往復、作業版を保存する両DBのHTTPS入口、通知の処理中にプロセスが終了した後の再配送を照合した。[編集の契約](editor.md)・[検証結果](verification.md)
+
+## 文書ツリーの並べ替え
+
+Run ID `run_314d14c6230c`。兄弟順の共有型を確定した `9603d450173a22b3ed40697140c109367f65ff89` を基点に、権威側とナビの操作を分担した。モデルと推論強度は既定値を使用し、各端末で `gpt-6.2-astra`・`xhigh` を確認した。
+
+| 担当 | Task / Dispatch | 子Worktree | 成果 → 統合 |
+| --- | --- | --- | --- |
+| カタログ・読み取り順・変更API | task_8acac2f0b02f / ctx_0b7635b3989f | v3-sibling-order-store | 5f7b219 → 38b182d |
+| ノブ・ドラッグ・キー操作 | task_f477fd78323a / ctx_6d4541fff32f | v3-sibling-order-nav | a9b2016 → e921d36 |
+| ナビ端の自動スクロール | task_a0edd4f88ced / ctx_2c9502e0ea24 | v3-sibling-order-nav | 8f13cf3 → dd2e98d |
+
+親は旧クライアント向けの応答形式、並べ替え後の一覧の再取得、作成直後の表示、両DBのブラウザ試験を統合した。[通信契約](README.md#文書apiと表示)・[検証結果](verification.md#文書ツリーの並べ替え)
