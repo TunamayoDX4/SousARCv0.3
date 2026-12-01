@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sousarc_store::{Batch, Record, SharedStore};
 use tokio::{
   task::{AbortHandle, JoinSet},
-  time::sleep,
+  time::{Instant, sleep, sleep_until, timeout_at},
 };
 use uuid::Uuid;
 
@@ -18,6 +18,9 @@ use crate::catalog::{decode, encode};
 const POLL: Duration = Duration::from_millis(250);
 const LEASE_SECONDS: u64 = 15;
 const RENEW: Duration = Duration::from_secs(LEASE_SECONDS / 3);
+// Drop the effect ahead of takeover if renewal cannot reach the store.
+const EFFECT_WINDOW: Duration =
+  Duration::from_secs(LEASE_SECONDS - 1);
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Pending {
@@ -38,6 +41,13 @@ impl Pending {
       claim: None,
     }
   }
+
+  fn renew(&mut self) {
+    self.claim = Some(Uuid::now_v7().to_string());
+    // Store::commit_before checks an exclusive deadline in whole seconds.
+    self.ready_at_ms =
+      (now_ms().div_ceil(1000) + LEASE_SECONDS) * 1000;
+  }
 }
 
 fn now_ms() -> u64 {
@@ -45,11 +55,6 @@ fn now_ms() -> u64 {
     .duration_since(UNIX_EPOCH)
     .unwrap_or_default()
     .as_millis() as u64
-}
-
-fn lease_deadline_ms() -> u64 {
-  // Store::commit_before checks an exclusive deadline in whole seconds.
-  (now_ms().div_ceil(1000) + LEASE_SECONDS) * 1000
 }
 
 fn lane(key: &str) -> &str {
@@ -63,6 +68,7 @@ pub(super) async fn run(
 ) {
   let mut jobs = JoinSet::new();
   let mut active = HashMap::<String, AbortHandle>::new();
+  let mut last_scan = HashMap::new();
   loop {
     while let Some(result) = jobs.try_join_next() {
       if result.is_err() {
@@ -72,6 +78,7 @@ pub(super) async fn run(
     active.retain(|_, job| !job.is_finished());
     match store.scan(&prefix).await {
       Ok(rows) => {
+        let mut claims = HashMap::new();
         // A consistent, ordered snapshot. Writers CAS the document's
         // revision, so no earlier revision can appear after this scan.
         for group in
@@ -89,7 +96,20 @@ pub(super) async fn run(
               continue;
             }
           };
-          if head.ready_at_ms > now_ms() {
+          if let Some(token) = head.claim {
+            // Measure an unchanged heartbeat on our own monotonic clock.
+            // A peer with a faster wall clock cannot steal a live claim.
+            let heartbeat = (token, head.ready_at_ms);
+            let since = last_scan
+              .remove(&heartbeat)
+              .unwrap_or_else(Instant::now);
+            claims.insert(heartbeat, since);
+            if since.elapsed()
+              < Duration::from_secs(LEASE_SECONDS)
+            {
+              continue;
+            }
+          } else if head.ready_at_ms > now_ms() {
             continue;
           }
           let job = jobs.spawn(drain(
@@ -99,6 +119,7 @@ pub(super) async fn run(
           ));
           active.insert(document.to_owned(), job);
         }
+        last_scan = claims;
       }
       Err(_) => {
         tracing::warn!("could not scan pending document hooks")
@@ -151,11 +172,13 @@ async fn deliver(
   previous: Vec<u8>,
 ) -> Result<bool> {
   let mut row: Pending = decode(&previous)?;
-  if row.ready_at_ms > now_ms() {
+  if row.claim.is_none() && row.ready_at_ms > now_ms() {
     return Ok(false);
   }
-  row.claim = Some(Uuid::now_v7().to_string());
-  row.ready_at_ms = lease_deadline_ms();
+  // A delayed claim reply cannot extend the callback's lifetime beyond
+  // a peer's observation window.
+  let mut stop_by = Instant::now() + EFFECT_WINDOW;
+  row.renew();
   let mut claimed = encode(&row)?;
   if !replace(
     store,
@@ -171,23 +194,30 @@ async fn deliver(
 
   // Construct and poll the callback only with a live claim. On a delayed
   // renewal, stop polling it until the store confirms ownership again.
-  let effect = async { handler(row.event.clone()).await };
+  let event = row.event.clone();
+  let effect = async move { handler(event).await };
   tokio::pin!(effect);
   let outcome = loop {
-    let remaining = row.ready_at_ms.saturating_sub(now_ms());
-    if remaining == 0 {
+    if Instant::now() >= stop_by {
       return Ok(false);
     }
     tokio::select! {
       biased;
-      () = sleep(RENEW.min(Duration::from_millis(remaining))) => {
+      () = sleep_until(stop_by) => return Ok(false),
+      () = sleep(RENEW) => {
+        let next_stop = Instant::now() + EFFECT_WINDOW;
         let old_deadline = row.ready_at_ms;
-        row.ready_at_ms = lease_deadline_ms();
+        row.renew();
         let renewed = encode(&row)?;
-        if !replace(store, key, claimed, Some(renewed.clone()), old_deadline).await? {
+        let renewal = replace(store, key, claimed, Some(renewed.clone()), old_deadline);
+        let Ok(result) = timeout_at(stop_by, renewal).await else {
+          return Ok(false);
+        };
+        if !result? {
           return Ok(false);
         }
         claimed = renewed;
+        stop_by = next_stop;
       }
       result = &mut effect => break result,
     }

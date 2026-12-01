@@ -18,6 +18,8 @@ use tokio::task::JoinHandle;
 use crate::catalog::encode;
 
 mod delivery;
+#[cfg(test)]
+mod tests;
 
 #[derive(
   Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize,
@@ -101,6 +103,9 @@ impl DocumentHooks {
     batch: &mut Batch,
     event: &DocumentEvent,
   ) -> Result<()> {
+    if self.subscribers.is_empty() {
+      return Ok(());
+    }
     let row = encode(&delivery::Pending::new(event.clone()))?;
     for id in self.subscribers.keys() {
       // Length-framing identifies each component even if it contains '/'.
