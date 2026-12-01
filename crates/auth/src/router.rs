@@ -12,7 +12,9 @@ use axum::{
   response::{IntoResponse, Response},
   routing::{get, post},
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{
+  Deserialize, Deserializer, Serialize, de::DeserializeOwned,
+};
 use serde_json::Value;
 
 pub(crate) const PRE_COOKIE: &str = "__Host-sousarc-pre";
@@ -190,6 +192,16 @@ fn only_header(
   values.next().is_none().then_some(value)
 }
 
+fn deserialize_present<'de, D, T>(
+  deserializer: D,
+) -> std::result::Result<Option<T>, D::Error>
+where
+  D: Deserializer<'de>,
+  T: Deserialize<'de>,
+{
+  T::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Empty {}
@@ -199,7 +211,8 @@ pub(crate) struct Empty {}
 pub(crate) struct RegisterStart {
   pub id: String,
   pub display_name: String,
-  pub email: String,
+  #[serde(default, deserialize_with = "deserialize_present")]
+  pub email: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -233,6 +246,15 @@ pub(crate) struct Finish {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RecoveryStart {
   pub id: String,
+  #[serde(default, deserialize_with = "deserialize_present")]
+  pub method: Option<RecoveryMethod>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RecoveryMethod {
+  EmailAndCode,
+  Code,
 }
 
 #[derive(Deserialize)]
@@ -246,7 +268,8 @@ pub(crate) struct RecoveryEmail {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RecoveryVerify {
   pub flow_id: String,
-  pub email_token: String,
+  #[serde(default, deserialize_with = "deserialize_present")]
+  pub email_token: Option<String>,
   pub recovery_code: String,
 }
 
@@ -270,6 +293,9 @@ pub(crate) struct SignedIn {
 
 pub(crate) fn build(auth: Auth) -> Router {
   Router::new()
+        .route("/options", get(|State(auth): State<Auth>| async move {
+            Json(serde_json::json!({ "email_delivery_enabled": auth.0.mailer.is_some() }))
+        }))
         .route("/register/start", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.register_start(c, b).await }))
         .route("/register/email", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.register_email(c, b).await }))
         .route("/login/start", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.login_start(c, b).await }))

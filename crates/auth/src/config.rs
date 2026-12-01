@@ -13,10 +13,12 @@ use webauthn_rs::{Webauthn, WebauthnBuilder};
 pub struct AuthConfig {
   pub public_origin: String,
   pub rp_id: String,
-  pub smtp_host: String,
-  pub smtp_port: u16,
-  pub smtp_tls: bool,
-  pub mail_from: String,
+  #[serde(default)]
+  pub email_delivery_enabled: bool,
+  pub smtp_host: Option<String>,
+  pub smtp_port: Option<u16>,
+  pub smtp_tls: Option<bool>,
+  pub mail_from: Option<String>,
   pub smtp_username_env: Option<String>,
   pub smtp_password_env: Option<String>,
 }
@@ -24,7 +26,7 @@ pub struct AuthConfig {
 impl AuthConfig {
   pub(crate) fn build(
     self,
-  ) -> Result<(String, Webauthn, Mailer)> {
+  ) -> Result<(String, Webauthn, Option<Mailer>)> {
     let origin = Url::parse(&self.public_origin)
       .context("auth.public_origin")?;
     ensure!(
@@ -48,12 +50,30 @@ impl AuthConfig {
       .rp_name("SousARC")
       .build()?;
 
-    let host = self.smtp_host;
-    ensure!(self.smtp_port != 0, "invalid auth.smtp_port");
+    let mailer = self
+      .email_delivery_enabled
+      .then(|| self.build_mailer())
+      .transpose()?;
+    Ok((self.public_origin, webauthn, mailer))
+  }
+
+  fn build_mailer(&self) -> Result<Mailer> {
+    let host = self
+      .smtp_host
+      .as_deref()
+      .context("missing auth.smtp_host")?;
+    let port =
+      self.smtp_port.context("missing auth.smtp_port")?;
+    let tls = self.smtp_tls.context("missing auth.smtp_tls")?;
+    let from = self
+      .mail_from
+      .as_deref()
+      .context("missing auth.mail_from")?;
+    ensure!(port != 0, "invalid auth.smtp_port");
     let host_ip = host.parse::<IpAddr>().ok();
     if host_ip.is_none() {
       ensure!(
-        matches!(url::Host::parse(&host), Ok(url::Host::Domain(domain)) if !domain.is_empty())
+        matches!(url::Host::parse(host), Ok(url::Host::Domain(domain)) if !domain.is_empty())
           && host
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric()
@@ -61,12 +81,12 @@ impl AuthConfig {
         "invalid auth.smtp_host"
       );
     }
-    let mut smtp = if self.smtp_tls {
-      if self.smtp_port == 465 {
-        AsyncSmtpTransport::<Tokio1Executor>::relay(&host)?
+    let mut smtp = if tls {
+      if port == 465 {
+        AsyncSmtpTransport::<Tokio1Executor>::relay(host)?
       } else {
         AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(
-          &host,
+          host,
         )?
       }
     } else {
@@ -81,7 +101,7 @@ impl AuthConfig {
         loopback.to_string(),
       )
     };
-    match (self.smtp_username_env, self.smtp_password_env) {
+    match (&self.smtp_username_env, &self.smtp_password_env) {
       (None, None) => {}
       (Some(username_env), Some(password_env)) => {
         let username = std::env::var(username_env)
@@ -99,18 +119,14 @@ impl AuthConfig {
         "both SMTP credential environment variables must be configured"
       ),
     }
-    let from = normalize_email(&self.mail_from)
+    let from = normalize_email(from)
       .context("invalid auth.mail_from")?
       .parse()?;
     let transport = smtp
-      .port(self.smtp_port)
+      .port(port)
       .timeout(Some(Duration::from_secs(10)))
       .build();
-    Ok((
-      self.public_origin,
-      webauthn,
-      Mailer { transport, from },
-    ))
+    Ok(Mailer { transport, from })
   }
 }
 

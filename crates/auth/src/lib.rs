@@ -29,7 +29,7 @@ struct Inner {
   store: SharedStore,
   origin: String,
   webauthn: Webauthn,
-  mailer: Mailer,
+  mailer: Option<Mailer>,
   secret_work: Arc<Semaphore>,
 }
 

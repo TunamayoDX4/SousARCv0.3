@@ -7,9 +7,9 @@ use crate::{
   records::*,
   router::{
     Cookies, EmailConfirmation, Error, PRE_COOKIE,
-    RecoveryEmail, RecoveryStart, RecoveryVerify,
-    RegisterStart, Result, SESSION_COOKIE, empty, set_cookie,
-    valid_id, valid_name,
+    RecoveryEmail, RecoveryMethod, RecoveryStart,
+    RecoveryVerify, RegisterStart, Result, SESSION_COOKIE,
+    empty, set_cookie, valid_id, valid_name,
   },
 };
 use axum::{
@@ -372,8 +372,15 @@ impl Auth {
     if !valid_id(&body.id) || !valid_name(&body.display_name) {
       return Err(Error::InvalidRequest);
     }
-    let email = normalize_email(&body.email)
-      .ok_or(Error::InvalidRequest)?;
+    let delivery = match (&self.0.mailer, body.email.as_deref())
+    {
+      (Some(mailer), Some(email)) => Some((
+        mailer,
+        normalize_email(email).ok_or(Error::InvalidRequest)?,
+      )),
+      (None, None) => None,
+      _ => return Err(Error::InvalidRequest),
+    };
     self.require_signed_out(&cookies).await?;
     let user = User {
       key: Uuid::now_v7().to_string(),
@@ -381,10 +388,28 @@ impl Auth {
       display_name: body.display_name,
     };
     let flow_id = token::<32>()?;
-    let email_token = token::<32>()?;
     let pre = IssuedPre::new()?;
-    let proof = new_email_token(&email_token, pre.expires);
-    let expires = proof.expires;
+    let (email, proof, next_step) =
+      if let Some((mailer, email)) = delivery {
+        let email_token = token::<32>()?;
+        let proof = new_email_token(&email_token, pre.expires);
+        self
+          .reserve_limit(
+            Limit::SendEmail,
+            &email,
+            proof.expires,
+          )
+          .await?;
+        mailer
+          .send(&email, &self.0.origin, &flow_id, &email_token)
+          .await?;
+        (Some(email), Some(proof), "verify_email")
+      } else {
+        (None, None, "register_credential")
+      };
+    let expires = proof
+      .as_ref()
+      .map_or(pre.expires, |proof| proof.expires);
     let flow = Flow {
       binding: pre.binding.clone(),
       id: user.id.clone(),
@@ -393,26 +418,20 @@ impl Auth {
       challenge: None,
       state: FlowState::Register {
         user,
-        email: email.clone(),
-        token: Some(proof),
+        email,
+        token: proof,
       },
     };
 
-    self
-      .reserve_limit(Limit::SendEmail, &email, expires)
-      .await?;
-    self
-      .0
-      .mailer
-      .send(&email, &self.0.origin, &flow_id, &email_token)
-      .await?;
     let mut batch = Batch::default();
     pre.stage(&mut batch, &cookies)?;
     insert(&mut batch, flow_key(&flow_id), &flow)?;
     if self.commit_before(batch, expires).await? {
       let mut response = (
         StatusCode::ACCEPTED,
-        Json(json!({ "flow_id": flow_id })),
+        Json(
+          json!({ "flow_id": flow_id, "next_step": next_step }),
+        ),
       )
         .into_response();
       pre.write_cookie(&mut response);
@@ -479,6 +498,24 @@ impl Auth {
       return Err(Error::InvalidRequest);
     }
     self.require_signed_out(&cookies).await?;
+    let email_delivery_enabled = self.0.mailer.is_some();
+    let method =
+      body.method.unwrap_or(if email_delivery_enabled {
+        RecoveryMethod::EmailAndCode
+      } else {
+        RecoveryMethod::Code
+      });
+    let state = match method {
+      RecoveryMethod::EmailAndCode
+        if email_delivery_enabled =>
+      {
+        FlowState::RecoveryEmail { token: None }
+      }
+      RecoveryMethod::EmailAndCode => {
+        return Err(Error::Unavailable);
+      }
+      RecoveryMethod::Code => FlowState::RecoveryCode,
+    };
     let pre = IssuedPre::new()?;
     let flow_id = token::<32>()?;
     for _ in 0..CAS_RETRIES {
@@ -491,7 +528,7 @@ impl Auth {
           .map(|account| account.generation),
         expires: pre.expires,
         challenge: None,
-        state: FlowState::Recovery { token: None },
+        state: state.clone(),
       };
       let mut batch = Batch::default();
       pre.stage(&mut batch, &cookies)?;
@@ -501,15 +538,28 @@ impl Auth {
       } else {
         batch.checks.push((account_key(&body.id), None));
       }
-      let hint = match &account {
-        Some(account) => email_hint(&account.email),
-        None => self.dummy_email_hint(&body.id).await?,
+      let response = match method {
+        RecoveryMethod::EmailAndCode => {
+          let hint = match account
+            .as_ref()
+            .and_then(|account| account.email.as_deref())
+          {
+            Some(email) => email_hint(email),
+            None => self.dummy_email_hint(&body.id).await?,
+          };
+          json!({
+            "flow_id": flow_id,
+            "next_step": "recovery_email",
+            "email_hint": hint,
+          })
+        }
+        RecoveryMethod::Code => json!({
+          "flow_id": flow_id,
+          "next_step": "recovery_code",
+        }),
       };
       if self.commit_before(batch, pre.expires).await? {
-        let mut response = Json(
-          json!({ "flow_id": flow_id, "email_hint": hint }),
-        )
-        .into_response();
+        let mut response = Json(response).into_response();
         pre.write_cookie(&mut response);
         return Ok(response);
       }
@@ -568,9 +618,12 @@ impl Auth {
     for _ in 0..CAS_RETRIES {
       let (flow, active) =
         self.read_flow(&body.flow_id, &cookies).await?;
-      if !matches!(flow.state, FlowState::Recovery { .. }) {
+      if !matches!(flow.state, FlowState::RecoveryEmail { .. })
+      {
         return Err(Error::InvalidFlow);
       }
+      let mailer =
+        self.0.mailer.as_ref().ok_or(Error::Unavailable)?;
       let account = match flow.generation {
         Some(generation) => {
           Some(self.account_at(&flow.id, generation).await?)
@@ -587,22 +640,19 @@ impl Auth {
           .await?;
         reserved = true;
       }
-      let Some(account) =
-        account.filter(|account| account.email == email)
-      else {
+      let Some(account) = account.filter(|account| {
+        account.email.as_deref() == Some(email.as_str())
+      }) else {
         return Ok(empty(StatusCode::ACCEPTED));
       };
       let mut next = flow.value.clone();
       let proof = new_email_token(&email_token, flow.expires);
       let proof_expires = proof.expires;
-      next.state = FlowState::Recovery { token: Some(proof) };
+      next.state =
+        FlowState::RecoveryEmail { token: Some(proof) };
       let mut batch = Batch::default();
       let window = self
-        .stage_limit(
-          &mut batch,
-          Limit::SendEmail,
-          &account.email,
-        )
+        .stage_limit(&mut batch, Limit::SendEmail, &email)
         .await?;
       active.check(&mut batch);
       account.check(&mut batch);
@@ -615,11 +665,9 @@ impl Auth {
         )
         .await?
       {
-        self
-          .0
-          .mailer
+        mailer
           .send(
-            &account.email,
+            &email,
             &self.0.origin,
             &body.flow_id,
             &email_token,
@@ -637,34 +685,53 @@ impl Auth {
     body: RecoveryVerify,
   ) -> Result<Response> {
     if !is_token::<32>(&body.flow_id)
-      || !is_token::<32>(&body.email_token)
+      || body
+        .email_token
+        .as_deref()
+        .is_some_and(|token| !is_token::<32>(token))
       || !is_token::<24>(&body.recovery_code)
     {
       return Err(Error::InvalidRequest);
     }
-    let (mut flow, mut active) =
-      self.read_flow(&body.flow_id, &cookies).await?;
-    if !matches!(flow.state, FlowState::Recovery { .. }) {
-      return Err(Error::InvalidFlow);
-    }
-    self
-      .reserve_limit(
-        Limit::VerifyEmail,
-        &flow.id,
-        flow.expires.min(active.expires()),
-      )
-      .await?;
+    let mut reserved = false;
     let mut verified = None;
     for _ in 0..CAS_RETRIES {
-      let FlowState::Recovery { token } = &flow.state else {
-        return Err(Error::InvalidFlow);
+      let (flow, active) =
+        self.read_flow(&body.flow_id, &cookies).await?;
+      let email_proof = match &flow.state {
+        FlowState::RecoveryEmail { token } => Some((
+          token.as_ref(),
+          body
+            .email_token
+            .as_deref()
+            .ok_or(Error::InvalidRequest)?,
+        )),
+        FlowState::RecoveryCode => None,
+        _ => return Err(Error::InvalidFlow),
       };
-      let proof_expires =
-        verify_email_token(token.as_ref(), &body.email_token)?;
+      if !reserved {
+        self
+          .reserve_limit(
+            Limit::VerifyEmail,
+            &flow.id,
+            flow.expires.min(active.expires()),
+          )
+          .await?;
+        reserved = true;
+      }
+      let proof_expires = match email_proof {
+        Some((expected, value)) => {
+          verify_email_token(expected, value)?
+        }
+        None => flow.expires,
+      };
       let generation =
         flow.generation.ok_or(Error::InvalidProof)?;
       let account =
         self.account_at(&flow.id, generation).await?;
+      if account.email.is_some() != email_proof.is_some() {
+        return Err(Error::InvalidProof);
+      }
       let (index, phc) = match &verified {
         Some(verified) => verified,
         None => {
@@ -701,8 +768,6 @@ impl Auth {
       {
         return Ok(empty(StatusCode::OK));
       }
-      (flow, active) =
-        self.read_flow(&body.flow_id, &cookies).await?;
     }
     Err(Error::Unavailable)
   }

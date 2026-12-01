@@ -241,6 +241,16 @@ impl Harness {
     }
   }
 
+  fn browser_without_delivery(&self) -> Client {
+    let auth =
+      Auth::new(self.store.clone(), config_without_smtp())
+        .unwrap();
+    Client {
+      app: auth.router(),
+      ..self.browser()
+    }
+  }
+
   async fn email_token(
     &mut self,
     expected_address: &str,
@@ -291,6 +301,7 @@ impl Harness {
       )
       .await;
     response.expect(202);
+    assert_eq!(response.field("next_step"), "verify_email");
     client.accept_cookies(&response);
     let flow = response.field("flow_id").to_owned();
     let address =
@@ -351,13 +362,22 @@ fn config(port: u16) -> AuthConfig {
   AuthConfig {
     public_origin: ORIGIN.to_owned(),
     rp_id: "localhost".to_owned(),
-    smtp_host: "127.0.0.1".to_owned(),
-    smtp_port: port,
-    smtp_tls: false,
-    mail_from: "sousarc@localhost.test".to_owned(),
+    email_delivery_enabled: true,
+    smtp_host: Some("127.0.0.1".to_owned()),
+    smtp_port: Some(port),
+    smtp_tls: Some(false),
+    mail_from: Some("sousarc@localhost.test".to_owned()),
     smtp_username_env: None,
     smtp_password_env: None,
   }
+}
+
+fn config_without_smtp() -> AuthConfig {
+  serde_json::from_value(json!({
+    "public_origin": ORIGIN,
+    "rp_id": "localhost",
+  }))
+  .unwrap()
 }
 
 async fn smtp_connection(
@@ -405,6 +425,123 @@ async fn smtp_connection(
     };
     stream.write_all(reply.as_bytes()).await.unwrap();
   }
+}
+
+#[tokio::test]
+async fn delivery_defaults_off_and_only_enabled_delivery_requires_smtp()
+ {
+  let store = Arc::new(MemoryStore::default());
+  let settings = json!({
+    "public_origin": ORIGIN,
+    "rp_id": "localhost",
+    "smtp_host": "127.0.0.1",
+    "smtp_port": 1025,
+    "smtp_tls": false,
+    "mail_from": "sousarc@localhost.test",
+  });
+  let mut explicit_off = settings.clone();
+  explicit_off["email_delivery_enabled"] = json!(false);
+  explicit_off["smtp_username_env"] =
+    json!("SOUSARC_AUTH_TEST_USERNAME");
+  let mut unused_invalid = explicit_off.clone();
+  unused_invalid["smtp_port"] = json!(0);
+  unused_invalid["smtp_host"] = json!("smtp.example.test");
+  unused_invalid["mail_from"] = json!("bad-address");
+  let mut enabled = settings.clone();
+  enabled["email_delivery_enabled"] = json!(true);
+  for (config, expected) in [
+    (config_without_smtp(), false),
+    (serde_json::from_value(settings).unwrap(), false),
+    (serde_json::from_value(explicit_off).unwrap(), false),
+    (serde_json::from_value(unused_invalid).unwrap(), false),
+    (serde_json::from_value(enabled.clone()).unwrap(), true),
+  ] {
+    let client = Client {
+      app: Auth::new(store.clone(), config).unwrap().router(),
+      pre: None,
+      session: None,
+    };
+    let result = client.call("/options", None).await;
+    result.expect(200);
+    assert_eq!(
+      result.json,
+      json!({ "email_delivery_enabled": expected })
+    );
+    assert!(!result.headers.contains_key(header::SET_COOKIE));
+  }
+
+  for (field, invalid, expected_error) in [
+    ("smtp_host", Value::Null, "missing auth.smtp_host"),
+    ("smtp_port", Value::Null, "missing auth.smtp_port"),
+    ("smtp_tls", Value::Null, "missing auth.smtp_tls"),
+    ("mail_from", Value::Null, "missing auth.mail_from"),
+    ("smtp_port", json!(0), "invalid auth.smtp_port"),
+    (
+      "smtp_host",
+      json!("smtp.example.test"),
+      "plaintext SMTP requires loopback",
+    ),
+    (
+      "mail_from",
+      json!("bad-address"),
+      "invalid auth.mail_from",
+    ),
+    (
+      "smtp_username_env",
+      json!("SOUSARC_AUTH_TEST_USERNAME"),
+      "both SMTP credential environment variables",
+    ),
+  ] {
+    let mut settings = enabled.clone();
+    if invalid.is_null() {
+      settings.as_object_mut().unwrap().remove(field);
+    } else {
+      settings[field] = invalid;
+    }
+    let config = serde_json::from_value(settings).unwrap();
+    let Err(error) = Auth::new(store.clone(), config) else {
+      panic!("invalid enabled SMTP setting: {field}");
+    };
+    assert!(
+      error.to_string().contains(expected_error),
+      "{error}"
+    );
+  }
+}
+
+#[tokio::test]
+async fn enabled_smtp_failure_leaves_registration_unstarted() {
+  let listener =
+    TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let port = listener.local_addr().unwrap().port();
+  let smtp = tokio::spawn(async move {
+    let (mut socket, _) = listener.accept().await.unwrap();
+    socket
+      .write_all(b"421 delivery unavailable\r\n")
+      .await
+      .unwrap();
+  });
+  let store = Arc::new(MemoryStore::default());
+  let client = Client {
+    app: Auth::new(store.clone(), config(port))
+      .unwrap()
+      .router(),
+    pre: None,
+    session: None,
+  };
+  client
+    .post(
+      "/register/start",
+      json!({
+        "id": "smtp-failure", "display_name": "SMTP Failure",
+        "email": "person@example.test",
+      }),
+    )
+    .await
+    .error(503, "unavailable");
+  smtp.await.unwrap();
+  assert!(store.scan("auth/flow/").await.unwrap().is_empty());
+  assert!(store.scan("auth/pre/").await.unwrap().is_empty());
 }
 
 struct MlKey {
@@ -655,6 +792,7 @@ async fn passkey_registration_login_addition_and_recovery_replacement()
     .post("/recovery/start", json!({ "id": "mio" }))
     .await;
   start.expect(200);
+  assert_eq!(start.field("next_step"), "recovery_email");
   assert_eq!(
     start.field("email_hint"),
     "Mio******@******.test"
@@ -757,6 +895,349 @@ async fn passkey_registration_login_addition_and_recovery_replacement()
     assert!(!data.contains(&last));
     assert!(!data.contains(code));
   }
+}
+
+#[tokio::test]
+async fn code_only_registration_and_recovery_keep_their_policy_across_delivery_changes()
+ {
+  let harness = Harness::start().await;
+  let mut client = harness.browser_without_delivery();
+  let request =
+    json!({ "id": "no-mail", "display_name": "No mail" });
+  harness
+    .browser()
+    .post("/register/start", request.clone())
+    .await
+    .error(400, "invalid_request");
+  for email in [json!("person@example.test"), Value::Null] {
+    let mut request = request.clone();
+    request["email"] = email;
+    client
+      .post("/register/start", request)
+      .await
+      .error(400, "invalid_request");
+  }
+  let registration =
+    client.post("/register/start", request).await;
+  registration.expect(202);
+  assert_eq!(
+    registration.field("next_step"),
+    "register_credential"
+  );
+  client.accept_cookies(&registration);
+  client.app = harness.auth.router();
+  let credentials = json!({
+    "flow_id": registration.field("flow_id"),
+    "method": "webauthn",
+  });
+  harness
+    .browser()
+    .post("/credentials/start", credentials.clone())
+    .await
+    .error(403, "forbidden");
+  let start =
+    client.post("/credentials/start", credentials).await;
+  let mut passkey =
+    WebauthnAuthenticator::new(SoftPasskey::new(true));
+  let registered = client
+    .post(
+      "/credentials/finish",
+      registration_proof(&mut passkey, &start),
+    )
+    .await;
+  registered.expect(201);
+  client.accept_cookies(&registered);
+  assert_eq!(
+    client.call("/me", None).await.json,
+    registered.json["user"]
+  );
+  let account_key = account_key("no-mail");
+  let account_before =
+    harness.store.get(&account_key).await.unwrap().unwrap();
+  let account: Value =
+    serde_json::from_slice(&account_before).unwrap();
+  assert_eq!(account.get("email"), Some(&Value::Null));
+  let code =
+    registered.json["recovery_codes"][0].as_str().unwrap();
+
+  let enabled = harness.browser();
+  for id in ["no-mail", "unknown"] {
+    let mail = enabled
+      .post("/recovery/start", json!({ "id": id }))
+      .await;
+    mail.expect(200);
+    assert_eq!(mail.field("next_step"), "recovery_email");
+    assert!(
+      mail.field("email_hint").contains("******@******.")
+    );
+    let mut browser = enabled.clone();
+    browser.accept_cookies(&mail);
+    browser.post("/recovery/email", json!({
+      "flow_id": mail.field("flow_id"), "email": "person@example.test",
+    })).await.expect(202);
+  }
+  assert!(harness.inbox.is_empty());
+  let code_start = json!({ "id": "no-mail", "method": "code" });
+  let mut first = harness.browser_without_delivery();
+  let mut second = enabled;
+  let first_flow = first
+    .post("/recovery/start", json!({ "id": "no-mail" }))
+    .await;
+  let second_flow =
+    second.post("/recovery/start", code_start).await;
+  for (browser, flow) in
+    [(&mut first, &first_flow), (&mut second, &second_flow)]
+  {
+    flow.expect(200);
+    assert_eq!(flow.field("next_step"), "recovery_code");
+    assert!(flow.json.get("email_hint").is_none());
+    browser.accept_cookies(flow);
+  }
+  first.app = harness.auth.router();
+  let first_proof = json!({ "flow_id": first_flow.field("flow_id"), "recovery_code": code });
+  let second_proof = json!({ "flow_id": second_flow.field("flow_id"), "recovery_code": code });
+  second
+    .post("/recovery/verify", first_proof.clone())
+    .await
+    .error(403, "forbidden");
+  let first_key =
+    records::flow_key(first_flow.field("flow_id"));
+  let live_flow =
+    harness.store.get(&first_key).await.unwrap().unwrap();
+  let mut expired: records::Flow =
+    serde_json::from_slice(&live_flow).unwrap();
+  expired.expires = now() - 1;
+  harness.store.rows.lock().await.insert(
+    first_key.clone(),
+    serde_json::to_vec(&expired).unwrap(),
+  );
+  first
+    .post("/recovery/verify", first_proof.clone())
+    .await
+    .error(409, "invalid_flow");
+  assert_eq!(
+    harness.store.get(&account_key).await.unwrap(),
+    Some(account_before)
+  );
+  harness
+    .store
+    .rows
+    .lock()
+    .await
+    .insert(first_key, live_flow);
+
+  let (a, b) = tokio::join!(
+    first.post("/recovery/verify", first_proof),
+    second.post("/recovery/verify", second_proof),
+  );
+  let (ok, failed, mut winner, flow, loser, other_flow) =
+    if a.status == 200 {
+      (a, b, first, first_flow, second, second_flow)
+    } else {
+      (b, a, second, second_flow, first, first_flow)
+    };
+  ok.expect(200);
+  failed.error(401, "invalid_proof");
+  winner
+    .call("/me", None)
+    .await
+    .error(401, "unauthenticated");
+  let start = winner
+    .post(
+      "/credentials/start",
+      json!({
+        "flow_id": flow.field("flow_id"), "method": "webauthn",
+      }),
+    )
+    .await;
+  start.expect(200);
+  loser.post("/credentials/start", json!({
+    "flow_id": other_flow.field("flow_id"), "method": "webauthn",
+  })).await.error(409, "invalid_flow");
+  let updated: Value = serde_json::from_slice(
+    &harness.store.get(&account_key).await.unwrap().unwrap(),
+  )
+  .unwrap();
+  let mut expected = account;
+  expected["recovery"][0] = Value::Null;
+  assert_eq!(updated, expected);
+
+  let mut replacement =
+    WebauthnAuthenticator::new(SoftPasskey::new(true));
+  let replaced = winner
+    .post(
+      "/credentials/finish",
+      registration_proof(&mut replacement, &start),
+    )
+    .await;
+  replaced.expect(200);
+  assert_eq!(replaced.json["user"], registered.json["user"]);
+  let new_codes =
+    replaced.json["recovery_codes"].as_array().unwrap();
+  assert_eq!(new_codes.len(), 8);
+  assert!(!new_codes.contains(&json!(code)));
+  winner.accept_cookies(&replaced);
+  assert_eq!(
+    winner.call("/me", None).await.json,
+    replaced.json["user"]
+  );
+  client
+    .call("/me", None)
+    .await
+    .error(401, "unauthenticated");
+}
+
+#[tokio::test]
+async fn disabling_delivery_preserves_legacy_email_registration_and_recovery()
+ {
+  let mut harness = Harness::start().await;
+  let mut client = harness.browser();
+  let address = "legacy@example.test";
+  let started = client.post("/register/start", json!({
+    "id": "legacy", "display_name": "Legacy", "email": address,
+  })).await;
+  started.expect(202);
+  assert_eq!(started.field("next_step"), "verify_email");
+  client.accept_cookies(&started);
+  let flow_id = started.field("flow_id");
+  let registration_token =
+    harness.email_token(address, flow_id).await;
+  let disabled = harness.browser_without_delivery();
+  client.app = disabled.app.clone();
+  let credentials =
+    json!({ "flow_id": flow_id, "method": "webauthn" });
+  client
+    .post("/credentials/start", credentials.clone())
+    .await
+    .error(409, "invalid_flow");
+  let proof = json!({ "flow_id": flow_id, "email_token": registration_token });
+  disabled
+    .post("/register/email", proof.clone())
+    .await
+    .error(403, "forbidden");
+  client.post("/register/email", proof).await.expect(200);
+  let start =
+    client.post("/credentials/start", credentials).await;
+  let mut passkey =
+    WebauthnAuthenticator::new(SoftPasskey::new(true));
+  let registered = client
+    .post(
+      "/credentials/finish",
+      registration_proof(&mut passkey, &start),
+    )
+    .await;
+  registered.expect(201);
+  let code =
+    registered.json["recovery_codes"][0].as_str().unwrap();
+  let account_key = account_key("legacy");
+  let original =
+    harness.store.get(&account_key).await.unwrap().unwrap();
+  let account: Value =
+    serde_json::from_slice(&original).unwrap();
+  assert_eq!(account.get("email"), Some(&json!(address)));
+
+  let mut legacy = harness.browser();
+  let started = legacy
+    .post(
+      "/recovery/start",
+      json!({ "id": "legacy", "method": "email_and_code" }),
+    )
+    .await;
+  started.expect(200);
+  assert_eq!(started.field("next_step"), "recovery_email");
+  assert_eq!(
+    started.field("email_hint"),
+    "leg******@******.test"
+  );
+  legacy.accept_cookies(&started);
+  let flow_id = started.field("flow_id");
+  let delivery =
+    json!({ "flow_id": flow_id, "email": address });
+  legacy
+    .post("/recovery/email", delivery.clone())
+    .await
+    .expect(202);
+  let email_token = harness.email_token(address, flow_id).await;
+  let flow_key = records::flow_key(flow_id);
+  let live_flow =
+    harness.store.get(&flow_key).await.unwrap().unwrap();
+  let mut expired: Value =
+    serde_json::from_slice(&live_flow).unwrap();
+  assert_eq!(
+    expired["state"],
+    json!({ "Recovery": { "token": {
+      "hash": hash(&email_token),
+      "expires": expired["state"]["Recovery"]["token"]["expires"],
+    } } }),
+  );
+  legacy.app = disabled.app.clone();
+  legacy
+    .post("/recovery/email", delivery)
+    .await
+    .error(503, "unavailable");
+  disabled
+    .post(
+      "/recovery/start",
+      json!({
+        "id": "legacy", "method": "email_and_code",
+      }),
+    )
+    .await
+    .error(503, "unavailable");
+  let mut other = disabled;
+  let started = other
+    .post("/recovery/start", json!({ "id": "legacy" }))
+    .await;
+  started.expect(200);
+  assert_eq!(started.field("next_step"), "recovery_code");
+  assert!(started.json.get("email_hint").is_none());
+  other.accept_cookies(&started);
+  other.post("/recovery/verify", json!({
+    "flow_id": started.field("flow_id"), "recovery_code": code,
+  })).await.error(401, "invalid_proof");
+
+  let proof = json!({ "flow_id": flow_id, "email_token": email_token, "recovery_code": code });
+  other
+    .post("/recovery/verify", proof.clone())
+    .await
+    .error(403, "forbidden");
+  legacy
+    .post(
+      "/recovery/verify",
+      json!({
+        "flow_id": flow_id, "recovery_code": code,
+      }),
+    )
+    .await
+    .error(400, "invalid_request");
+  expired["state"]["Recovery"]["token"]["expires"] =
+    json!(now() - 1);
+  harness.store.rows.lock().await.insert(
+    flow_key.clone(),
+    serde_json::to_vec(&expired).unwrap(),
+  );
+  legacy
+    .post("/recovery/verify", proof.clone())
+    .await
+    .error(401, "invalid_proof");
+  assert_eq!(
+    harness.store.get(&account_key).await.unwrap(),
+    Some(original)
+  );
+  harness
+    .store
+    .rows
+    .lock()
+    .await
+    .insert(flow_key, live_flow);
+  legacy.post("/recovery/verify", proof).await.expect(200);
+  let updated: Value = serde_json::from_slice(
+    &harness.store.get(&account_key).await.unwrap().unwrap(),
+  )
+  .unwrap();
+  let mut expected = account;
+  expected["recovery"][0] = Value::Null;
+  assert_eq!(updated, expected);
 }
 
 #[tokio::test]
@@ -897,7 +1378,7 @@ async fn csrf_media_limits_and_expiry_are_applied_before_verification()
     account_key(&user.id),
     &Account {
       user: user.clone(),
-      email: "limit@example.test".into(),
+      email: Some("limit@example.test".into()),
       generation: 1,
       credentials: vec![records::Credential::MlDsa {
         id: key.id.clone(),
@@ -1056,11 +1537,11 @@ async fn registration_rejects_uv_absence_and_email_send_budget_survives_new_flow
   assert!(harness.inbox.try_recv().is_err());
 
   let mut remote = config(587);
-  remote.smtp_host = "smtp.example.test".into();
+  remote.smtp_host = Some("smtp.example.test".into());
   assert!(
     Auth::new(harness.store.clone(), remote.clone()).is_err()
   );
-  remote.smtp_tls = true;
+  remote.smtp_tls = Some(true);
   assert!(Auth::new(harness.store.clone(), remote).is_ok());
 }
 

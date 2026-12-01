@@ -49,7 +49,9 @@ pub(crate) fn public_key_index(hash: &str) -> String {
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Account {
   pub user: User,
-  pub email: String,
+  // A missing field is invalid. An explicit null marks an account without email.
+  #[serde(deserialize_with = "Deserialize::deserialize")]
+  pub email: Option<String>,
   pub generation: u64,
   pub credentials: Vec<Credential>,
   pub recovery: Vec<Option<String>>,
@@ -111,13 +113,18 @@ pub(crate) struct Flow {
 pub(crate) enum FlowState {
   Register {
     user: User,
-    email: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    email: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     token: Option<EmailToken>,
   },
   Add,
-  Recovery {
+  // Existing Recovery records always require both proofs.
+  #[serde(rename = "Recovery")]
+  RecoveryEmail {
     token: Option<EmailToken>,
   },
+  RecoveryCode,
   Replace,
 }
 
