@@ -1,6 +1,13 @@
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises'
+import {
+  mkdtemp,
+  mkdir,
+  writeFile,
+  readFile,
+  readdir,
+  rm,
+} from 'node:fs/promises'
 import { createServer } from 'node:net'
 import https from 'node:https'
 import { tmpdir } from 'node:os'
@@ -10,68 +17,96 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
-const bin = process.env.SOUSARC_BIN_DIR ?? resolve(repo,'target/debug')
+const bin = process.env.SOUSARC_BIN_DIR ?? resolve(repo, 'target/debug')
 type Backend = 'fjall' | 'postgresql'
 async function availablePort() {
   const s = createServer()
   s.listen(0, '127.0.0.1')
-  await once(s,'listening')
+  await once(s, 'listening')
   const address = s.address()
-  if (!address || typeof address === 'string') throw Error('port allocation failed')
-  await new Promise<void>(r=>s.close(()=>r()))
+  if (!address || typeof address === 'string')
+    throw Error('port allocation failed')
+  await new Promise<void>((r) => s.close(() => r()))
   return address.port
 }
 export async function startHarness(backend: Backend) {
-  const dir = await mkdtemp(join(tmpdir(),'sousarc-e2e-'))
-  const file = join(dir,'config.toml')
-  const maildir = join(dir,'mail')
-  const certs = join(dir,'certs')
-  const schema = 'qa_'+randomUUID().replaceAll('-','')
-  const env = {...process.env}
+  const dir = await mkdtemp(join(tmpdir(), 'sousarc-e2e-'))
+  const file = join(dir, 'config.toml')
+  const maildir = join(dir, 'mail')
+  const certs = join(dir, 'certs')
+  const schema = 'qa_' + randomUUID().replaceAll('-', '')
+  const env = { ...process.env }
   const children = new Set<ChildProcess>()
   let messages = ''
   let pgEnv: NodeJS.ProcessEnv | undefined
   function sql(statement: string) {
-    execFileSync('psql',['-X','-w','-v','ON_ERROR_STOP=1','-q'],{env:pgEnv,input:statement,stdio:['pipe','ignore','pipe']})
+    execFileSync('psql', ['-X', '-w', '-v', 'ON_ERROR_STOP=1', '-q'], {
+      env: pgEnv,
+      input: statement,
+      stdio: ['pipe', 'ignore', 'pipe'],
+    })
   }
   function run(command: string, args: string[]) {
-    const p = spawn(command,args,{env,stdio:['ignore','ignore','pipe']})
-    p.stderr?.on('data', chunk=>{messages=(messages+chunk).slice(-3000)})
+    const p = spawn(command, args, { env, stdio: ['ignore', 'ignore', 'pipe'] })
+    p.stderr?.on('data', (chunk) => {
+      messages = (messages + chunk).slice(-3000)
+    })
     children.add(p)
-    p.once('error', error=>{messages+=' '+error.message})
-    p.once('exit',()=>children.delete(p))
+    p.once('error', (error) => {
+      messages += ' ' + error.message
+    })
+    p.once('exit', () => children.delete(p))
     return p
   }
-  async function stop(p:ChildProcess) {
-    if(p.exitCode !== null || p.signalCode !== null || !p.pid) return
-    const exited=once(p,'exit')
+  async function stop(p: ChildProcess) {
+    if (p.exitCode !== null || p.signalCode !== null || !p.pid) return
+    const exited = once(p, 'exit')
     p.kill('SIGTERM')
-    const timer=setTimeout(()=>p.kill('SIGKILL'),3000)
-    try { await exited } finally { clearTimeout(timer) }
+    const timer = setTimeout(() => p.kill('SIGKILL'), 3000)
+    try {
+      await exited
+    } finally {
+      clearTimeout(timer)
+    }
   }
   async function close() {
     await Promise.all([...children].map(stop))
-    if(pgEnv) sql('DROP SCHEMA "'+schema+'" CASCADE;')
-    await rm(dir,{recursive:true,force:true})
+    if (pgEnv) sql('DROP SCHEMA "' + schema + '" CASCADE;')
+    await rm(dir, { recursive: true, force: true })
   }
   try {
-    if(backend==='postgresql') {
-      if(!env.SOUSARC_TEST_DATABASE_URL) throw Error('SOUSARC_TEST_DATABASE_URL にテストDBのURLを指定してください')
-      const u=new URL(env.SOUSARC_TEST_DATABASE_URL)
-      const dbEnv={...env,PGHOST:u.hostname,PGPORT:u.port||'5432',PGUSER:decodeURIComponent(u.username),PGPASSWORD:decodeURIComponent(u.password),PGDATABASE:decodeURIComponent(u.pathname.slice(1))}
-      execFileSync('psql',['-X','-w','-v','ON_ERROR_STOP=1','-q'],{env:dbEnv,input:'CREATE SCHEMA "'+schema+'";'})
-      pgEnv=dbEnv
-      u.searchParams.set('options','-c search_path='+schema)
-      env.SOUSARC_QA_URL=u.toString()
+    if (backend === 'postgresql') {
+      if (!env.SOUSARC_TEST_DATABASE_URL)
+        throw Error(
+          'SOUSARC_TEST_DATABASE_URL にテストDBのURLを指定してください',
+        )
+      const u = new URL(env.SOUSARC_TEST_DATABASE_URL)
+      const dbEnv = {
+        ...env,
+        PGHOST: u.hostname,
+        PGPORT: u.port || '5432',
+        PGUSER: decodeURIComponent(u.username),
+        PGPASSWORD: decodeURIComponent(u.password),
+        PGDATABASE: decodeURIComponent(u.pathname.slice(1)),
+      }
+      execFileSync('psql', ['-X', '-w', '-v', 'ON_ERROR_STOP=1', '-q'], {
+        env: dbEnv,
+        input: 'CREATE SCHEMA "' + schema + '";',
+      })
+      pgEnv = dbEnv
+      u.searchParams.set('options', '-c search_path=' + schema)
+      env.SOUSARC_QA_URL = u.toString()
     }
     await mkdir(maildir)
-    execFileSync('bash',[join(repo,'scripts/dev-certs.sh'),certs],{stdio:'pipe'})
-    const ports=new Set<number>()
-    while(ports.size<3) ports.add(await availablePort())
-    const [authorityPort,webPort,smtpPort]=[...ports]
-    const url='https://localhost:'+webPort
-    const authority='https://localhost:'+authorityPort
-    const body=`[authority]
+    execFileSync('bash', [join(repo, 'scripts/dev-certs.sh'), certs], {
+      stdio: 'pipe',
+    })
+    const ports = new Set<number>()
+    while (ports.size < 3) ports.add(await availablePort())
+    const [authorityPort, webPort, smtpPort] = [...ports]
+    const url = 'https://localhost:' + webPort
+    const authority = 'https://localhost:' + authorityPort
+    const body = `[authority]
 listen="127.0.0.1:${authorityPort}"
 cert="certs/authority.pem"
 key="certs/authority.key"
@@ -84,7 +119,7 @@ authority_url="${authority}"
 authority_ca="certs/authority-ca.pem"
 client_cert="certs/client.pem"
 client_key="certs/client.key"
-ui_dir=${JSON.stringify(join(repo,'web/dist'))}
+ui_dir=${JSON.stringify(join(repo, 'web/dist'))}
 [storage]
 driver="${backend}"
 path="data"
@@ -97,37 +132,79 @@ smtp_port=${smtpPort}
 smtp_tls=false
 mail_from="sousarc@localhost.test"
 `
-    await writeFile(file,body)
-    run('python3',[join(repo,'scripts/test-smtp.py'),'--port',String(smtpPort),'--out',maildir])
-    const startAuthority=()=>run(join(bin,'sousarc-authority'),['serve','--config',file])
-    let auth=startAuthority()
-    const content=run(join(bin,'sousarc-content'),['--config',file])
-    const webCa=await readFile(join(certs,'public-ca.pem'))
-    const ca=await readFile(join(certs,'authority-ca.pem'))
-    async function status(target:string,trusted:Buffer) {
-      return new Promise<number>((ok,fail)=>{
-        const req=https.get(target,{ca:trusted,family:4,timeout:1000},res=>{res.resume();ok(res.statusCode??0)})
-        req.on('error',fail)
-        req.on('timeout',()=>req.destroy(Error('timeout')))
+    await writeFile(file, body)
+    run('python3', [
+      join(repo, 'scripts/test-smtp.py'),
+      '--port',
+      String(smtpPort),
+      '--out',
+      maildir,
+    ])
+    const startAuthority = () =>
+      run(join(bin, 'sousarc-authority'), ['serve', '--config', file])
+    let auth = startAuthority()
+    const content = run(join(bin, 'sousarc-content'), ['--config', file])
+    const webCa = await readFile(join(certs, 'public-ca.pem'))
+    const ca = await readFile(join(certs, 'authority-ca.pem'))
+    async function status(target: string, trusted: Buffer) {
+      return new Promise<number>((ok, fail) => {
+        const req = https.get(
+          target,
+          { ca: trusted, family: 4, timeout: 1000 },
+          (res) => {
+            res.resume()
+            ok(res.statusCode ?? 0)
+          },
+        )
+        req.on('error', fail)
+        req.on('timeout', () => req.destroy(Error('timeout')))
       })
     }
     async function ready() {
-      for(let i=0;i<160;i++){
-        if(auth.exitCode!==null || content.exitCode!==null) break
-        if(await status(url+'/api/v1/auth/me',webCa).catch(()=>0)===401) return
+      for (let i = 0; i < 160; i++) {
+        if (auth.exitCode !== null || content.exitCode !== null) break
+        if (
+          (await status(url + '/api/v1/auth/me', webCa).catch(() => 0)) === 401
+        )
+          return
         await delay(125)
       }
-      throw Error('起動確認に失敗 '+messages)
+      throw Error('起動確認に失敗 ' + messages)
     }
     await ready()
-    const directStatus=await status(authority+'/api/v1/auth/me',ca).catch(()=>0)
-    if(directStatus!==0) throw Error('クライアント証明書なしで権威に接続できました')
-    async function restart() { await stop(auth); auth=startAuthority(); await ready() }
-    async function seed(user:string) {
+    const directStatus = await status(authority + '/api/v1/auth/me', ca).catch(
+      () => 0,
+    )
+    if (directStatus !== 0)
+      throw Error('クライアント証明書なしで権威に接続できました')
+    async function restart() {
       await stop(auth)
-      try { execFileSync(join(bin,'sousarc-authority'),['seed-sprites','--owner',user,'--config',file],{env,stdio:'pipe'}) }
-      finally { auth=startAuthority(); await ready() }
+      auth = startAuthority()
+      await ready()
     }
-    return {url,maildir,seed,restart,close,mailFiles:()=>readdir(maildir)}
-  } catch(error) { await close(); throw error }
+    async function seed(user: string) {
+      await stop(auth)
+      try {
+        execFileSync(
+          join(bin, 'sousarc-authority'),
+          ['seed-sprites', '--owner', user, '--config', file],
+          { env, stdio: 'pipe' },
+        )
+      } finally {
+        auth = startAuthority()
+        await ready()
+      }
+    }
+    return {
+      url,
+      maildir,
+      seed,
+      restart,
+      close,
+      mailFiles: () => readdir(maildir),
+    }
+  } catch (error) {
+    await close()
+    throw error
+  }
 }

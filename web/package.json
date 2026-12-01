@@ -1,14 +1,24 @@
 {
-  "name":"sousarc-web",
-  "private":true,
-  "version":"0.3.0",
-  "type":"module",
-  "scripts":{
-    "build:wasm":"wasm-pack build ../crates/ssdf --release --target web --out-dir ../../web/src/generated",
-    "build":"npm run build:wasm && tsc --noEmit && vite build",
-    "test":"node --test tests/*.test.ts",
-    "test:e2e":"playwright test"
+  "name": "sousarc-web",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "scripts": {
+    "build:wasm": "wasm-pack build ../crates/ssdf --release --target web --out-dir ../../web/src/generated",
+    "build": "npm run build:wasm && tsc --noEmit && vite build",
+    "test": "node --test tests/*.test.ts",
+    "test:e2e": "playwright test"
   },
-  "dependencies":{"react":"^19.3.1","react-dom":"^19.3.1"},
-  "devDependencies":{"@playwright/test":"^1.65.0","@types/react":"^19.3.0","@types/react-dom":"^19.3.0","@types/node":"^24.19.2","typescript":"~7.0.2","vite":"^8.3.5"}
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/node": "^24.19.2",
+    "typescript": "~7.0.2",
+    "vite": "^8.3.5"
+  }
 }
