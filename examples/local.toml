@@ -1,0 +1,30 @@
+# Paths are relative to this file. Generate certs with scripts/dev-certs.sh examples/certs.
+[authority]
+listen = "127.0.0.1:9443"
+cert = "certs/authority.pem"
+key = "certs/authority.key"
+client_ca = "certs/client-ca.pem"
+max_document_bytes = 134217728
+
+[content]
+listen = "127.0.0.1:8443"
+cert = "certs/web.pem"
+key = "certs/web.key"
+authority_url = "https://localhost:9443"
+authority_ca = "certs/authority-ca.pem"
+client_cert = "certs/client.pem"
+client_key = "certs/client.key"
+ui_dir = "../web/dist"
+
+[storage]
+driver = "fjall"
+path = "data"
+url_env = "SOUSARC_DATABASE_URL"
+
+[auth]
+public_origin = "https://localhost:8443"
+rp_id = "localhost"
+smtp_host = "127.0.0.1"
+smtp_port = 1025
+smtp_tls = false
+mail_from = "sousarc@localhost.test"
