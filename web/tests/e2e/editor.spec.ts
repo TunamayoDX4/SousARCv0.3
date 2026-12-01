@@ -268,7 +268,24 @@ test('別画面との並べ替え競合で最新順を読み直し、編集中�
     await other.goto(library.url)
     const culture = 'スプライトの文化'
     const grip = (window: Page) => tree(window).getByRole('button', { name: culture + 'の並べ替え', exact: true })
-    await expect(grip(other)).toBeVisible()
+    await other.setViewportSize({ width: 390, height: 844 })
+    await button(other.getByRole('contentinfo'), 'ナビゲーションを開く').click()
+    await expect(grip(other)).toBeInViewport()
+    const disclosure = button(tree(other), culture + 'を折りたたむ')
+    await disclosure.click()
+    await expect(tree(other).getByText(money.title, { exact: true })).toHaveCount(0)
+    const from = (await grip(other).boundingBox())!
+    const to = (await entry(tree(other), life.title).boundingBox())!
+    let posts = 0
+    other.on('request', r => { if (r.url().endsWith('/tree/reorder')) posts++ })
+    for (const cancellation of ['escape', 'outside']) {
+      await other.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+      await other.mouse.down()
+      await other.mouse.move(to.x + to.width / 2, to.y + 2, { steps: 6 })
+      if (cancellation === 'escape') await other.keyboard.press('Escape')
+      else await other.mouse.move(2, 2, { steps: 4 })
+      await other.mouse.up()
+    }
     await edit(page)
     await titleField(page).fill('書きかけのタイトル')
     for (const [window, status] of [[other, 204], [page, 409]] as const) {
@@ -280,6 +297,7 @@ test('別画面との並べ替え競合で最新順を読み直し、編集中�
       const children = entry(tree(window), book.title).locator('..').locator(':scope > ul > li > .reader-entry strong')
       await expect(children.first()).toHaveText(culture)
     }
+    expect(posts).toBe(1)
     await expect(page.getByRole('alert')).toBeVisible()
     await expect(titleField(page)).toHaveValue('書きかけのタイトル')
     expect((await snapshot(page, book.key)).revision).toBe('0')
