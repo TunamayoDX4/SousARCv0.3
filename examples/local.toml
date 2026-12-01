@@ -24,7 +24,4 @@ url_env = "SOUSARC_DATABASE_URL"
 [auth]
 public_origin = "https://localhost:8443"
 rp_id = "localhost"
-smtp_host = "127.0.0.1"
-smtp_port = 1025
-smtp_tls = false
-mail_from = "sousarc@localhost.test"
+email_delivery_enabled = false

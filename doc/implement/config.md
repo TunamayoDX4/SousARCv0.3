@@ -1,13 +1,14 @@
 # プロセスと設定の接続
 
-`sousarc-authority serve --config FILE` は保存先とSMTP・認証設定を検証して内部の相互TLSリスナーを開く。`sousarc-content --config FILE` はブラウザ向けHTTPSと静的UIを提供する。両者は同じ形式のTOMLのうち担当する接続情報を使う。ファイルパスは設定ファイルのあるディレクトリを基準に解決する。
+`sousarc-authority serve --config FILE` は保存先・認証設定と、配送有効時のSMTP設定を検証して内部の相互TLSリスナーを開く。`sousarc-content --config FILE` はブラウザ向けHTTPSと静的UIを提供する。両者は同じ形式のTOMLのうち担当する接続情報を使う。ファイルパスは設定ファイルのあるディレクトリを基準に解決する。
 
 | 節 | フィールド（開発例） |
 | --- | --- |
 | authority | listen = "127.0.0.1:9443", cert = "certs/authority.pem", key = "certs/authority.key", client_ca = "certs/client-ca.pem", max_document_bytes = 134217728 |
 | content | listen = "127.0.0.1:8443", cert = "certs/web.pem", key = "certs/web.key", authority_url = "https://localhost:9443", authority_ca = "certs/authority-ca.pem", client_cert = "certs/client.pem", client_key = "certs/client.key", ui_dir = "../web/dist" |
 | storage | driver = "fjall", path = "data", url_env = "SOUSARC_DATABASE_URL" |
-| auth | public_origin = "https://localhost:8443", rp_id = "localhost", smtp_host = "127.0.0.1", smtp_port = 1025, smtp_tls = false, mail_from = "sousarc@localhost.test"。任意の smtp_username_env と smtp_password_env は SMTP 認証情報の環境変数名 |
+| auth | public_origin = "https://localhost:8443", rp_id = "localhost", email_delivery_enabled = false（省略時も無効） |
+| auth のSMTP設定 | 配送有効時は smtp_host、smtp_port、smtp_tls、mail_from を指定する。SMTP認証を使うときは smtp_username_env と smtp_password_env を組で指定する。 |
 
 平文SMTPを使用するローカル試験はループバックを宛先とする。遠隔SMTPはサーバー証明書を検証するTLSを使う。サーバー間では権威専用CAと配信クライアント専用CAを用い、ブラウザ用CAとは別に検証する。
 

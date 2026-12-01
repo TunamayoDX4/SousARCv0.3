@@ -20,15 +20,36 @@ scripts/dev-certs.sh examples/certs
 
 ## 起動と登録
 
-次の3コマンドをそれぞれ別のターミナルで起動する。1つ目は開発専用のSMTP受信箱で、メールは指定ディレクトリに.emlとして届く。別ホストのメールサーバーを使う場合は auth 節の smtp_host、smtp_port、smtp_tls、mail_from と認証情報の参照先を設定する。
+既定ではメール配送は無効。次の2プロセスを別々のターミナルで起動する。
 
 ```sh
-python3 scripts/test-smtp.py --port 1025 --out "${XDG_RUNTIME_DIR:-/tmp}/sousarc-mail-$USER"
 target/debug/sousarc-authority serve --config examples/local.toml
 target/debug/sousarc-content --config examples/local.toml
 ```
 
-ブラウザで `https://localhost:8443/` を開いて「新規登録」を選び、利用者 ID・表示名・メールアドレスを入力する。開発用SMTPの場合は指定した受信箱の最新の `.eml` をメール閲覧ソフトで開く。手続きを開始したブラウザで確認リンクを開くか、登録画面にメールの確認値を入力する。続いてパスキーかML-DSA鍵を登録する。ML-DSAの場合は端末用の暗号化鍵ファイルを保存し、そのファイルを選び直して登録を確定する。ログイン時にはファイル用パスフレーズと認証用PINを使う。初回に表示される復旧コード8個は利用者が保管する。
+ブラウザで `https://localhost:8443/` を開き、「新規登録」に利用者 ID と表示名を入力する。パスキーまたはML-DSA鍵を登録する。ML-DSAでは暗号化した鍵ファイルを保存して選び直し、ログイン時にファイル用パスフレーズと認証用PINを入力する。登録時に表示される復旧コード8個を安全な場所に保管する。メールなしで登録した利用者は、認証器を紛失しても、未使用のコード1個で新しい認証器を登録できる。
+
+### メール配送も試す場合
+
+TOMLの既存の `[auth]` 節で `email_delivery_enabled` を `true` に変更し、次のSMTP設定を加える。下記は同じマシンで試す例。
+
+```toml
+email_delivery_enabled = true
+smtp_host = "127.0.0.1"
+smtp_port = 1025
+smtp_tls = false
+mail_from = "sousarc@localhost.test"
+```
+
+開発用受信箱を起動し、権威サーバーを再起動する。
+
+```sh
+python3 scripts/test-smtp.py --port 1025 --out "${XDG_RUNTIME_DIR:-/tmp}/sousarc-mail-$USER"
+```
+
+登録画面でメールアドレスも入力し、受信箱に届いた `.eml` をメール閲覧ソフトで開く。手続きを開始したブラウザで確認リンクを開くか、メールの確認値を入力してから認証器を登録する。外部SMTPサービスを使う場合は `smtp_tls = true` とし、サービスのホスト・ポート・送信元を指定する。認証が必要なら `smtp_username_env` と `smtp_password_env` に資格情報の環境変数名を指定する。
+
+**既存環境を更新するとき**は、配送を継続する設置先で `email_delivery_enabled = true` を明示する。設定を省略すると、以前にSMTPの接続先を書いてあっても配送は停止する。メール確認済みの利用者は引き続きログインでき、新しく復旧手続きを始めるには配送の再開が必要になる。メールなしで登録した利用者は、配送を有効にした後も「メールなしで登録した方」からコードで復旧できる。
 
 ## 所有者にサンプルを投入する
 
@@ -49,6 +70,6 @@ npm --prefix web test
 npm --prefix web run test:e2e
 ```
 
-ブラウザ試験の前に上記のRustバイナリとWebアセットをビルドし、`SOUSARC_TEST_DATABASE_URL` にスキーマ作成権限のある試験用PostgreSQLデータベースを指定する。試験は独立した一時ディレクトリ・ポート・SMTP受信箱を使い、PostgreSQLでは試験専用スキーマ、fjallでは一時DBを使う。片方だけの実行は `npm --prefix web run test:e2e -- --project=fjall` または `--project=postgresql`。
+ブラウザ試験の前に上記のRustバイナリとWebアセットをビルドし、`SOUSARC_TEST_DATABASE_URL` にスキーマ作成権限のある試験用PostgreSQLデータベースを指定する。試験は独立した一時ディレクトリとポートを確保し、配送を試すケースでSMTP受信箱を使う。保存先には、PostgreSQLでは試験専用スキーマ、fjallでは一時DBを使う。片方だけの実行は `npm --prefix web run test:e2e -- --project=fjall` または `--project=postgresql`。
 
 Rust の PostgreSQL 保存契約試験は新規の空スキーマまたは空の試験DBの URL を `SOUSARC_TEST_POSTGRES_URL` に設定し、`cargo test --locked -p sousarc-postgres -- --ignored` で実行する。この試験は格納形式の版や制約を変更する。共通SSDFのWASM往復は `crates/ssdf/tests/wasm.sh` で検証できる。
