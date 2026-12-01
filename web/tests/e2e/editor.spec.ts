@@ -268,8 +268,22 @@ test('別画面との並べ替え競合で最新順を読み直し、編集中�
     await other.goto(library.url)
     const culture = 'スプライトの文化'
     const grip = (window: Page) => tree(window).getByRole('button', { name: culture + 'の並べ替え', exact: true })
-    await other.setViewportSize({ width: 390, height: 844 })
+    await other.setViewportSize({ width: 390, height: 340 })
     await button(other.getByRole('contentinfo'), 'ナビゲーションを開く').click()
+    // 指を動かせないままでも、ナビの端に保持すると下の行までたどれる。
+    const scroller = other.locator('.reader-nav-body')
+    const lifeGrip = tree(other).getByRole('button', { name: life.title + 'の並べ替え', exact: true })
+    await lifeGrip.scrollIntoViewIfNeeded()
+    const start = await scroller.evaluate(node => node.scrollTop)
+    const handle = (await lifeGrip.boundingBox())!
+    const area = (await scroller.boundingBox())!
+    await other.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+    await other.mouse.down()
+    await other.mouse.move(area.x + area.width / 2, area.y + area.height - 5, { steps: 4 })
+    await expect.poll(() => scroller.evaluate(node => node.scrollTop)).toBeGreaterThan(start)
+    await other.keyboard.press('Escape')
+    await other.mouse.up()
+    await other.setViewportSize({ width: 390, height: 844 })
     await expect(grip(other)).toBeInViewport()
     const disclosure = button(tree(other), culture + 'を折りたたむ')
     await disclosure.click()
