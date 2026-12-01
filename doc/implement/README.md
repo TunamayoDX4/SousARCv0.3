@@ -2,17 +2,18 @@
 
 ## 実装状況（2026年12月1日）
 
-Web版では、利用者が認証器を登録してログインし、自分のWorkShopに投入された文書を閲覧・検索できる。[起動とサンプル投入](run.md)
+Web版では、ログインした利用者が自分のWorkShopで文書を閲覧・検索し、ビューアのヘッダから子Pageの作成や既存文書の編集に進める。[起動とサンプル投入](run.md)・[編集と保存の仕様](editor.md)
 
 | 機能 | 使える操作 |
 | --- | --- |
 | アカウント | パスキーまたはML-DSA-87の暗号化鍵ファイルとPINで登録・ログインし、認証器の追加・復旧による交換ができる。 |
 | メール | TOMLの `[auth] email_delivery_enabled` は既定で `false`。メールなしで登録した利用者は未使用の復旧コード1個で復旧する。メール確認済みの利用者は、配送停止中もログインでき、新たに復旧を始めるには配送再開後にメールとコードの両方を使う。[認証と復旧](auth.md) |
 | 文書 | 所有者のWorkShopに「スプライト設定」1冊と6ページを投入できる。ブラウザではページ階層をたどり、Tagから関連するBookを開ける。 |
+| 編集 | Book・Pageから子Pageを作成し、Book・Page・2種のLocal Tagのタイトルと本文を更新できる。本文は閲覧画面と同じ書式で編集し、コードブロックの言語を選べる。 |
 | 閲覧タブ | 「＋」で空のタブを開き、それぞれのタブで文書や検索結果を読み比べられる。タブ名をドラッグして順番を変え、本文の四辺に落とすと左右・上下に分割できる。再読み込みすると配置と読み位置を復元する。左ナビは開閉でき、デスクトップでは幅も調整できる。[操作手順](run.md#文書をタブで読み比べる) |
 | 検索 | タイトル・ID・見出し・本文・表セルを前方一致で検索できる。たとえば「受け取る」を検索すると「スプライトの通貨」の該当節を開ける。 |
 
-保存先はPostgreSQLとfjallに対応する。両DBで閲覧タブを含むブラウザ試験を各14件実施し、すべて通過した。メール配送設定の導入時には旧版からの更新試験も各1件通過した。パスキーの試験にはChromiumの仮想認証器、メールにはローカルSMTPを使用した。実機のセキュリティキー・生体認証器と外部SMTPへの配送は未検証。ページは管理CLIで投入する。ページの新規作成UIとTauri移植は今回の対象外で、検索は前方一致まで実装した。[検証結果](verification.md)
+保存先はPostgreSQLとfjallに対応する。ブラウザ試験では同じ公開HTTPS入口からそれぞれのDBを使う。パスキーの試験にはChromiumの仮想認証器、メールにはローカルSMTPを使用する。[検証結果](verification.md)
 
 ## Web版の構成
 
@@ -35,12 +36,14 @@ Rust workspace 内で `sousarc-store` が `SharedStore = Arc<dyn Store>` を提�
 | /api/v1/workshops | Workshop の配列。自分の一覧 |
 | /api/v1/workshops/{key}/tree | Tree。Book、親子Page、可視のTagを文書順に返す |
 | /api/v1/documents/{key} | Book、Page、本文を持つTagのSSDF。本文のない対象は204 |
+| /api/v1/document-header?key=UUID または ?path=階層ID | 文書情報、パンくず、タグ、概要、現在の利用者が実行できる作成・更新操作 |
+| /api/v1/documents/{key}/edit | 編集可能な文書のメタデータ、全キーを保持した本文、現在の版 |
 | /api/v1/tags/{key}/documents | このTagが付いた閲覧可能な Entry の配列 |
 | /api/v1/search?q=語&workshop=UUID | Hit の配列。workshop省略時は閲覧可能なWorkShopを横断 |
 
 Workshop は key, id, title。Entry は key, kind（book/page/tag）, id（任意）, title, parent（Book/親Page、Book Local TagならBookのkey）, workshop（Global Tag以外の所属key）, scope（Tagのみ global/workshop/book）。任意項目はnullを許す。Tree は workshop と entries。Hit は entry, field（title/id/heading/body）, anchor（任意）, snippet。画面はTag選択で関連文書に移動し、本文一致から該当セクションへスクロールする。
 
-SSDFは schema_version 1 と doc-root を持ち、現行モックの表示要素を扱う。セクションと表に anchor を付ける。ノードに割り当てた64bitキーはBase64URL文字列で渡し、ブラウザの数値変換を避ける。本文保存は名前付きMessagePackをZstd圧縮し、転送は展開したMessagePack。設定の展開後上限は既定128MiBで、投入・取得・再索引で共用する。WASMが共有型で受信値をデコードし、型付きノードをReactが描画する。画面切替・ログアウト後は古い応答を破棄する。
+SSDFは schema_version と doc-root を持つ。v1の文書を引き続き扱い、コードブロックや本文リンクを含む文書はv2で保存する。セクションと表に anchor を付ける。ノードに割り当てた64bitキーはBase64URL文字列で渡し、ブラウザの数値変換を避ける。本文保存は名前付きMessagePackをZstd圧縮し、転送は展開したMessagePack。設定の展開後上限は既定128MiBで、投入・取得・保存・再索引で共用する。WASMが共有型で受信値をデコードし、型付きノードをReactが描画する。画面切替・ログアウト後は古い応答を破棄する。[作成・更新API](editor.md#共通契約)
 
 管理CLI `sousarc-authority seed-sprites --owner USER --config FILE` は登録済み利用者を解決してサンプル一式を原子的に投入する。fjall の投入時は権威を停止してからCLIを開く。元のBook・Pageキーと順序を保存し、同一所有者の再実行では二重生成しない。他の所有者とのキー衝突では一式を変更せずにエラーを返す。モックのタグはBook配下のタグ定義として保存する。タグの所属と付与先を個別に記録し、サンプルではBook自身にこのタグを1件付与する。Tagsから関連するBookに移動できる。
 
