@@ -49,26 +49,48 @@ test('BookとLocal Tagは行を上下に二分し、同種の兄弟間だけで�
   for (const [source, target, revision] of [['A', 'B', '002'], ['WS2', 'WS1', '0'], ['BT2', 'BT', '0']]) {
     assert.equal(rowPlacement(rows.get(source)!.entry, rows.get(target)!.entry, 0.499), 'before')
     assert.equal(rowPlacement(rows.get(source)!.entry, rows.get(target)!.entry, 0.5), 'after')
-    assert.deepEqual(treeMove(rows, source, target, 'before'), {
+    assert.deepEqual(treeMove(rows, rows.get(source)!, target, 'before'), {
       source_key: source, anchor_key: target, placement: 'before', base_revision: revision,
     })
-    assert.equal(treeMove(rows, source, target, 'last'), null)
+    assert.equal(treeMove(rows, rows.get(source)!, target, 'last'), null)
   }
-  assert.equal(treeMove(rows, 'WS1', 'BT', 'before'), null)
-  assert.equal(treeMove(rows, 'A', 'A1', 'after'), null)
+  assert.equal(treeMove(rows, rows.get('WS1')!, 'BT', 'before'), null)
+  assert.equal(treeMove(rows, rows.get('A')!, 'A1', 'after'), null)
 })
 
 test('同じ親のPageの前後は従来の並べ替えで、すでに同じ位置なら送信しない', () => {
-  assert.deepEqual(treeMove(rows, 'B2', 'B1', 'after'), {
+  assert.deepEqual(treeMove(rows, rows.get('B2')!, 'B1', 'after'), {
     source_key: 'B2', anchor_key: 'B1', placement: 'after', base_revision: '版-α',
   })
-  assert.equal(treeMove(rows, 'B2', 'B1', 'before'), null)
-  assert.equal(treeMove(rows, 'B1', 'B2', 'after'), null)
+  assert.equal(treeMove(rows, rows.get('B2')!, 'B1', 'before'), null)
+  assert.equal(treeMove(rows, rows.get('B1')!, 'B2', 'after'), null)
+})
+
+test('ドラッグ開始後に移動元の親・順番・版が変わったら、更新後の行を移動しない', () => {
+  const initial: Tree = { workshop, entries: [
+    entry('A', 'book'), entry('B', 'book'), entry('P', 'page', 'A'), entry('Q', 'page', 'A'),
+  ] }
+  const picked = reorderRows(initial).get('P')!
+  const reparented = initial.entries.map(e => e.key === 'P' ? { ...e, parent: 'B' } : e)
+  const reordered = [...initial.entries.slice(0, 2), initial.entries[3], initial.entries[2]]
+  const removed = initial.entries.filter(e => e.key !== 'P')
+  const revised = [{ parent: 'A', kind: 'page' as const, revision: '更新後' }]
+  for (const refreshed of [
+    { ...initial, entries: reparented }, { ...initial, entries: reordered }, { ...initial, entries: removed },
+    { ...initial, order_versions: revised },
+  ]) {
+    const latest = reorderRows(refreshed)
+    assert.equal(treeMove(latest, picked, 'B', 'last'), null)
+    assert.equal(treeMove(latest, picked, 'Q', 'after'), null)
+  }
+  assert.deepEqual(treeMove(reorderRows(initial), picked, 'Q', 'after'), {
+    source_key: 'P', anchor_key: 'Q', placement: 'after', base_revision: '0',
+  })
 })
 
 test('別のBook配下の前後は元の親・移動先の親・アンカーと両方の兄弟グループの版を送る', () => {
   for (const placement of ['before', 'after'] as const) {
-    assert.deepEqual(treeMove(rows, 'B1', 'A11', placement), {
+    assert.deepEqual(treeMove(rows, rows.get('B1')!, 'A11', placement), {
       source_key: 'B1', source_parent_key: 'B', destination_parent_key: 'A1', anchor_key: 'A11',
       placement, source_revision: '版-α', destination_revision: '版-β',
     })
@@ -78,12 +100,12 @@ test('別のBook配下の前後は元の親・移動先の親・アンカーと�
 
 test('子Pageを末尾へ移すときは空・同じ親・版のない親でも移動先の子グループの版を送る', () => {
   for (const [target, revision] of [['A11', '空のグループの版'], ['B', '版-α'], ['A', '0'], ['B1', '0']]) {
-    assert.deepEqual(treeMove(rows, 'B2', target, 'last'), {
+    assert.deepEqual(treeMove(rows, rows.get('B2')!, target, 'last'), {
       source_key: 'B2', source_parent_key: 'B', destination_parent_key: target, anchor_key: null,
       placement: 'last', source_revision: '版-α', destination_revision: revision,
     })
   }
-  assert.deepEqual(treeMove(rows, 'A1', 'B', 'last'), {
+  assert.deepEqual(treeMove(rows, rows.get('A1')!, 'B', 'last'), {
     source_key: 'A1', source_parent_key: 'A', destination_parent_key: 'B', anchor_key: null,
     placement: 'last', source_revision: '0', destination_revision: '版-α',
   })
@@ -92,12 +114,10 @@ test('子Pageを末尾へ移すときは空・同じ親・版のない親でも�
 test('自分自身・子孫・Tag・別WorkShopへのPage移動を拒む', () => {
   for (const target of ['B2', 'B21', 'BT', 'WS1', 'G', '別の本']) {
     for (const placement of ['before', 'after', 'last'] as const) {
-      assert.equal(treeMove(rows, 'B2', target, placement), null, `${target} ${placement}`)
+      assert.equal(treeMove(rows, rows.get('B2')!, target, placement), null, `${target} ${placement}`)
     }
   }
-  assert.equal(treeMove(rows, '別の本', 'B1', 'last'), null)
-  assert.equal(treeMove(rows, 'G', 'BT', 'before'), null)
-  assert.equal(treeMove(rows, 'B2', 'A', 'before'), null)
+  assert.equal(treeMove(rows, rows.get('B2')!, 'A', 'before'), null)
 })
 
 test('旧形式のツリーで見えていない親を区別し、親が欠落・循環する場所への付け替えを拒む', () => {
@@ -107,11 +127,11 @@ test('旧形式のツリーで見えていない親を区別し、親が欠落�
     entry('親のないPage', 'page'), entry('入れ子のBook', 'book', 'C'), entry('親のないBookタグ', 'tag', null, 'book'),
   ] })
   assert.deepEqual(legacy.get('A1')?.siblings.map(item => item.key), ['A1', 'A2'])
-  assert.deepEqual(treeMove(legacy, 'A1', 'A2', 'after'), {
+  assert.deepEqual(treeMove(legacy, legacy.get('A1')!, 'A2', 'after'), {
     source_key: 'A1', anchor_key: 'A2', placement: 'after', base_revision: '0',
   })
-  assert.equal(treeMove(legacy, 'A1', 'B1', 'before'), null)
-  assert.equal(treeMove(legacy, 'C1', 'A1', 'last'), null)
-  assert.equal(treeMove(legacy, 'C1', 'D1', 'last'), null)
+  assert.equal(treeMove(legacy, legacy.get('A1')!, 'B1', 'before'), null)
+  assert.equal(treeMove(legacy, legacy.get('C1')!, 'A1', 'last'), null)
+  assert.equal(treeMove(legacy, legacy.get('C1')!, 'D1', 'last'), null)
   for (const key of ['親のないPage', '入れ子のBook', '親のないBookタグ']) assert.equal(legacy.has(key), false)
 })

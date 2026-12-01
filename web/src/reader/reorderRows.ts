@@ -68,26 +68,30 @@ export function parentPath(rows: Rows, key: string | null): string[] | null {
   return null
 }
 
-export function treeMove(rows: Rows, sourceKey: string, targetKey: string, placement: Placement): TreeMove | null {
+export function treeMove(rows: Rows, picked: ReorderRow, targetKey: string, placement: Placement): TreeMove | null {
+  const { entry, revision } = picked
+  const sourceKey = entry.key
   const source = rows.get(sourceKey)
   const target = rows.get(targetKey)
   if (!source || !target || sourceKey === targetKey) return null
+  if (source.entry.workshop !== entry.workshop || source.entry.kind !== entry.kind
+    || source.entry.parent !== entry.parent || source.revision !== revision || source.index !== picked.index) return null
 
   if (placement !== 'last' && source.siblings === target.siblings) {
     if (target.index === source.index + (placement === 'before' ? 1 : -1)) return null
-    return { source_key: sourceKey, anchor_key: targetKey, placement, base_revision: source.revision }
+    return { source_key: sourceKey, anchor_key: targetKey, placement, base_revision: revision }
   }
 
-  if (source.entry.kind !== 'page' || source.entry.parent === null || target.entry.kind === 'tag') return null
+  if (entry.kind !== 'page' || entry.parent === null || target.entry.kind === 'tag') return null
   if (placement !== 'last' && target.entry.kind !== 'page') return null
   const parent = placement === 'last' ? targetKey : target.entry.parent
-  if (parent === null || !parentPath(rows, source.entry.parent)) return null
+  if (parent === null || !parentPath(rows, entry.parent)) return null
   const path = parentPath(rows, parent)
   if (!path || path.includes(sourceKey)) return null
   return {
-    source_key: sourceKey, source_parent_key: source.entry.parent, destination_parent_key: parent,
+    source_key: sourceKey, source_parent_key: entry.parent, destination_parent_key: parent,
     anchor_key: placement === 'last' ? null : targetKey, placement,
-    source_revision: source.revision,
+    source_revision: revision,
     destination_revision: placement === 'last' ? target.childPageRevision : target.revision,
   }
 }

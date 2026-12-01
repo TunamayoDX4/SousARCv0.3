@@ -125,7 +125,7 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
     const rect = branch.querySelector(':scope > .reader-entry')!.getBoundingClientRect()
     const placement = rowPlacement(gesture.row.entry, target.entry, (y - rect.top) / rect.height)
     if (!placement) return null
-    const input = treeMove(rows, gesture.row.entry.key, target.entry.key, placement)
+    const input = treeMove(rows, gesture.row, target.entry.key, placement)
     return input && { branch, target: target.entry, input }
   }
 
@@ -191,7 +191,7 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
         const up = event.key === 'ArrowUp'
         const anchor = row.siblings[row.index + (up ? -1 : 1)]
         if (anchor) {
-          const input = treeMove(rows, row.entry.key, anchor.key, up ? 'before' : 'after')
+          const input = treeMove(rows, row, anchor.key, up ? 'before' : 'after')
           if (input) void submit(row, anchor, input)
         } else setStatus(`「${row.entry.title}」はすでに${up ? '先頭' : '末尾'}です。`)
       },
