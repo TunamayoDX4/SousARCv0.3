@@ -358,18 +358,20 @@ impl Drop for Harness {
   }
 }
 
+fn smtp_settings(port: u16) -> Value {
+  json!({
+    "public_origin": ORIGIN,
+    "rp_id": "localhost",
+    "email_delivery_enabled": true,
+    "smtp_host": "127.0.0.1",
+    "smtp_port": port,
+    "smtp_tls": false,
+    "mail_from": "sousarc@localhost.test",
+  })
+}
+
 fn config(port: u16) -> AuthConfig {
-  AuthConfig {
-    public_origin: ORIGIN.to_owned(),
-    rp_id: "localhost".to_owned(),
-    email_delivery_enabled: true,
-    smtp_host: Some("127.0.0.1".to_owned()),
-    smtp_port: Some(port),
-    smtp_tls: Some(false),
-    mail_from: Some("sousarc@localhost.test".to_owned()),
-    smtp_username_env: None,
-    smtp_password_env: None,
-  }
+  serde_json::from_value(smtp_settings(port)).unwrap()
 }
 
 fn config_without_smtp() -> AuthConfig {
@@ -431,14 +433,14 @@ async fn smtp_connection(
 async fn delivery_defaults_off_and_only_enabled_delivery_requires_smtp()
  {
   let store = Arc::new(MemoryStore::default());
-  let settings = json!({
-    "public_origin": ORIGIN,
-    "rp_id": "localhost",
-    "smtp_host": "127.0.0.1",
-    "smtp_port": 1025,
-    "smtp_tls": false,
-    "mail_from": "sousarc@localhost.test",
-  });
+  let enabled = smtp_settings(1025);
+  let mut settings = enabled.clone();
+  settings
+    .as_object_mut()
+    .unwrap()
+    .remove("email_delivery_enabled");
+  let mut wrong_type = settings.clone();
+  wrong_type["smtp_port"] = json!("未設定");
   let mut explicit_off = settings.clone();
   explicit_off["email_delivery_enabled"] = json!(false);
   explicit_off["smtp_username_env"] =
@@ -447,11 +449,13 @@ async fn delivery_defaults_off_and_only_enabled_delivery_requires_smtp()
   unused_invalid["smtp_port"] = json!(0);
   unused_invalid["smtp_host"] = json!("smtp.example.test");
   unused_invalid["mail_from"] = json!("bad-address");
-  let mut enabled = settings.clone();
-  enabled["email_delivery_enabled"] = json!(true);
   for (config, expected) in [
     (config_without_smtp(), false),
     (serde_json::from_value(settings).unwrap(), false),
+    (
+      serde_json::from_value(wrong_type.clone()).unwrap(),
+      false,
+    ),
     (serde_json::from_value(explicit_off).unwrap(), false),
     (serde_json::from_value(unused_invalid).unwrap(), false),
     (serde_json::from_value(enabled.clone()).unwrap(), true),
@@ -470,11 +474,32 @@ async fn delivery_defaults_off_and_only_enabled_delivery_requires_smtp()
     assert!(!result.headers.contains_key(header::SET_COOKIE));
   }
 
+  wrong_type["email_delivery_enabled"] = json!(false);
+  let config =
+    serde_json::from_value(wrong_type.clone()).unwrap();
+  assert!(Auth::new(store.clone(), config).is_ok());
+  wrong_type["email_delivery_enabled"] = json!(true);
+  assert!(
+    serde_json::from_value::<AuthConfig>(wrong_type).is_err()
+  );
+  for invalid in [json!("false"), json!(0), Value::Null] {
+    let mut settings = enabled.clone();
+    settings["email_delivery_enabled"] = invalid;
+    assert!(
+      serde_json::from_value::<AuthConfig>(settings).is_err()
+    );
+  }
+  for field in
+    ["smtp_host", "smtp_port", "smtp_tls", "mail_from"]
+  {
+    let mut settings = enabled.clone();
+    settings.as_object_mut().unwrap().remove(field);
+    assert!(
+      serde_json::from_value::<AuthConfig>(settings).is_err(),
+      "missing {field}"
+    );
+  }
   for (field, invalid, expected_error) in [
-    ("smtp_host", Value::Null, "missing auth.smtp_host"),
-    ("smtp_port", Value::Null, "missing auth.smtp_port"),
-    ("smtp_tls", Value::Null, "missing auth.smtp_tls"),
-    ("mail_from", Value::Null, "missing auth.mail_from"),
     ("smtp_port", json!(0), "invalid auth.smtp_port"),
     (
       "smtp_host",
@@ -493,11 +518,7 @@ async fn delivery_defaults_off_and_only_enabled_delivery_requires_smtp()
     ),
   ] {
     let mut settings = enabled.clone();
-    if invalid.is_null() {
-      settings.as_object_mut().unwrap().remove(field);
-    } else {
-      settings[field] = invalid;
-    }
+    settings[field] = invalid;
     let config = serde_json::from_value(settings).unwrap();
     let Err(error) = Auth::new(store.clone(), config) else {
       panic!("invalid enabled SMTP setting: {field}");
@@ -1536,12 +1557,13 @@ async fn registration_rejects_uv_absence_and_email_send_budget_survives_new_flow
   fourth.error(429, "rate_limited");
   assert!(harness.inbox.try_recv().is_err());
 
-  let mut remote = config(587);
-  remote.smtp_host = Some("smtp.example.test".into());
-  assert!(
-    Auth::new(harness.store.clone(), remote.clone()).is_err()
-  );
-  remote.smtp_tls = Some(true);
+  let mut remote = smtp_settings(587);
+  remote["smtp_host"] = json!("smtp.example.test");
+  let plaintext =
+    serde_json::from_value(remote.clone()).unwrap();
+  assert!(Auth::new(harness.store.clone(), plaintext).is_err());
+  remote["smtp_tls"] = json!(true);
+  let remote = serde_json::from_value(remote).unwrap();
   assert!(Auth::new(harness.store.clone(), remote).is_ok());
 }
 

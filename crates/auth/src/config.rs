@@ -5,22 +5,58 @@ use lettre::{
   transport::smtp::authentication::Credentials,
 };
 use serde::Deserialize;
+use serde_json::{Map, Value};
 use std::{net::IpAddr, time::Duration};
 use url::Url;
 use webauthn_rs::{Webauthn, WebauthnBuilder};
 
 #[derive(Clone, Deserialize)]
+#[serde(try_from = "AuthConfigInput")]
 pub struct AuthConfig {
   pub public_origin: String,
   pub rp_id: String,
+  smtp: Option<SmtpConfig>,
+}
+
+#[derive(Deserialize)]
+struct AuthConfigInput {
+  public_origin: String,
+  rp_id: String,
   #[serde(default)]
-  pub email_delivery_enabled: bool,
-  pub smtp_host: Option<String>,
-  pub smtp_port: Option<u16>,
-  pub smtp_tls: Option<bool>,
-  pub mail_from: Option<String>,
-  pub smtp_username_env: Option<String>,
-  pub smtp_password_env: Option<String>,
+  email_delivery_enabled: bool,
+  // 配送が有効なときだけ SMTP 項目の型を検査する。
+  #[serde(flatten)]
+  smtp: Map<String, Value>,
+}
+
+#[derive(Clone, Deserialize)]
+struct SmtpConfig {
+  smtp_host: String,
+  smtp_port: u16,
+  smtp_tls: bool,
+  mail_from: String,
+  smtp_username_env: Option<String>,
+  smtp_password_env: Option<String>,
+}
+
+impl TryFrom<AuthConfigInput> for AuthConfig {
+  type Error = serde_json::Error;
+
+  fn try_from(
+    input: AuthConfigInput,
+  ) -> Result<Self, Self::Error> {
+    let smtp = input
+      .email_delivery_enabled
+      .then(|| {
+        serde_json::from_value(Value::Object(input.smtp))
+      })
+      .transpose()?;
+    Ok(Self {
+      public_origin: input.public_origin,
+      rp_id: input.rp_id,
+      smtp,
+    })
+  }
 }
 
 impl AuthConfig {
@@ -50,25 +86,16 @@ impl AuthConfig {
       .rp_name("SousARC")
       .build()?;
 
-    let mailer = self
-      .email_delivery_enabled
-      .then(|| self.build_mailer())
-      .transpose()?;
+    let mailer =
+      self.smtp.map(SmtpConfig::build).transpose()?;
     Ok((self.public_origin, webauthn, mailer))
   }
+}
 
-  fn build_mailer(&self) -> Result<Mailer> {
-    let host = self
-      .smtp_host
-      .as_deref()
-      .context("missing auth.smtp_host")?;
-    let port =
-      self.smtp_port.context("missing auth.smtp_port")?;
-    let tls = self.smtp_tls.context("missing auth.smtp_tls")?;
-    let from = self
-      .mail_from
-      .as_deref()
-      .context("missing auth.mail_from")?;
+impl SmtpConfig {
+  fn build(self) -> Result<Mailer> {
+    let host = self.smtp_host.as_str();
+    let port = self.smtp_port;
     ensure!(port != 0, "invalid auth.smtp_port");
     let host_ip = host.parse::<IpAddr>().ok();
     if host_ip.is_none() {
@@ -81,7 +108,7 @@ impl AuthConfig {
         "invalid auth.smtp_host"
       );
     }
-    let mut smtp = if tls {
+    let mut smtp = if self.smtp_tls {
       if port == 465 {
         AsyncSmtpTransport::<Tokio1Executor>::relay(host)?
       } else {
@@ -101,7 +128,7 @@ impl AuthConfig {
         loopback.to_string(),
       )
     };
-    match (&self.smtp_username_env, &self.smtp_password_env) {
+    match (self.smtp_username_env, self.smtp_password_env) {
       (None, None) => {}
       (Some(username_env), Some(password_env)) => {
         let username = std::env::var(username_env)
@@ -119,7 +146,7 @@ impl AuthConfig {
         "both SMTP credential environment variables must be configured"
       ),
     }
-    let from = normalize_email(from)
+    let from = normalize_email(&self.mail_from)
       .context("invalid auth.mail_from")?
       .parse()?;
     let transport = smtp
