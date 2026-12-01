@@ -1,7 +1,8 @@
 use anyhow::{Context, Result, bail, ensure};
 use lettre::{
   Address, AsyncSmtpTransport, AsyncTransport, Message,
-  Tokio1Executor, transport::smtp::authentication::Credentials,
+  Tokio1Executor, message::header::ContentType,
+  transport::smtp::authentication::Credentials,
 };
 use serde::Deserialize;
 use std::{net::IpAddr, time::Duration};
@@ -147,6 +148,7 @@ impl Mailer {
             .from(self.from.clone().into())
             .to(to.parse::<Address>()?.into())
             .subject("SousARC メール確認")
+            .header(ContentType::TEXT_PLAIN)
             .body(format!("SousARC メール確認\r\n{link}\r\n\r\n確認値\r\n{token}\r\n"))?;
     tokio::time::timeout(
       Duration::from_secs(15),

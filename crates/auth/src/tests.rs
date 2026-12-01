@@ -243,6 +243,12 @@ impl Harness {
     .unwrap()
     .unwrap();
     assert_eq!(address, expected_address);
+    let (headers, _) = message.split_once("\r\n\r\n").unwrap();
+    assert!(headers.lines().any(|line| {
+      line.eq_ignore_ascii_case(
+        "Content-Type: text/plain; charset=utf-8",
+      )
+    }));
     let decoded =
       message.replace("=\r\n", "").replace("=3D", "=");
     let prefix = format!(
