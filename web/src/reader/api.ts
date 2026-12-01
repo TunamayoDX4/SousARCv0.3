@@ -11,6 +11,14 @@ export type ReaderPayload = {
 type Kind = keyof ReaderPayload
 type Decoder = (kind: string, bytes: Uint8Array) => Promise<unknown>
 
+export class ReaderHttpError extends Error {
+  readonly status: number
+  constructor(status: number) {
+    super(`HTTP ${status}`)
+    this.status = status
+  }
+}
+
 export const readerRoutes = {
   workshops: '/workshops',
   tree: (key: string) => `/workshops/${encodeURIComponent(key)}/tree`,
@@ -37,7 +45,7 @@ export function createReaderApi(decode: Decoder, fetcher = fetch) {
     }
     if (kind === 'document' && response.status === 204) return null as ReaderPayload[K]
     if (response.status !== 200) {
-      throw new Error(`HTTP ${response.status}`)
+      throw new ReaderHttpError(response.status)
     }
     const contentType = response.headers.get('content-type')?.split(';', 1)[0].trim()
     if (contentType !== 'application/msgpack') throw new Error('Expected MessagePack')

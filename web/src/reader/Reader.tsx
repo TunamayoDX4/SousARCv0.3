@@ -1,208 +1,184 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { readerRoutes } from './api.ts'
-import { DocumentContent } from './DocumentContent'
 import { Navigation } from './Navigation'
+import { capturePosition, ReadingPane } from './ReadingPane'
 import { ResourceStatus } from './ResourceStatus'
+import { TabBar } from './TabBar'
+import { addTab, closeTab, reconcileTab, reference, restoreTabs, saveTabs, selectedEntry, updateTab,
+  type ReaderTab, type Search, type Tabs } from './tabs.ts'
 import type { Entry, Workshop } from './types.ts'
-import { useResource } from './useResource'
+import { useResource, useWorkshopTrees } from './useResource'
+import { useNarrowScreen, Workspace } from './Workspace'
 import './reader.css'
 
-type Selection = { entry: Entry; anchor: string | null }
-type Search = { query: string; workshop: string | null; revision: number }
-type OpenEntry = (entry: Entry, anchor?: string | null) => void
-
-function LinkList({ entries, onOpen }: { entries: Entry[]; onOpen: OpenEntry }) {
-  return (
-    <ul className="reader-links">
-      {entries.map(entry => (
-        <li key={entry.key}>
-          <button type="button" className="reader-link" onClick={() => onOpen(entry)}>
-            <strong>{entry.title}</strong>
-            {entry.id && <small>{entry.id}</small>}
-          </button>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-function TagDocuments({ entry, onOpen }: { entry: Entry; onOpen: OpenEntry }) {
-  const { result, retry } = useResource('entries', readerRoutes.entries(entry.key))
-  return (
-    <section className="reader-results" aria-label="関連文書">
-      <h2>関連文書</h2>
-      <ResourceStatus name="関連文書" phase={result.phase} retry={retry} />
-      {result.phase === 'ready' && (result.value.length > 0
-        ? <LinkList entries={result.value} onOpen={onOpen} />
-        : <p>関連文書はありません。</p>)}
-    </section>
-  )
-}
-
-function EntryView({ selection: { entry, anchor }, onOpen }: { selection: Selection; onOpen: OpenEntry }) {
-  const { result, retry } = useResource('document', readerRoutes.document(entry.key))
-  const body = result.phase === 'ready' ? result.value : null
-
-  return (
-    <>
-      <article aria-label={entry.title} aria-busy={result.phase === 'loading'}>
-        {body ? <DocumentContent body={body} anchor={anchor} /> : (
-          <div className="reader-results">
-            <h1>{entry.title}</h1>
-            <ResourceStatus name="本文" phase={result.phase} retry={retry} />
-            {result.phase === 'ready' && <p>本文はありません。</p>}
-          </div>
-        )}
-      </article>
-      {entry.kind === 'tag' && <TagDocuments entry={entry} onOpen={onOpen} />}
-    </>
-  )
-}
-
-function SearchResults({ search, workshops, onOpen }: {
-  search: Search
-  workshops: Workshop[]
-  onOpen: OpenEntry
+function SearchForm({ search, workshop, submit, reset }: {
+  search: Search | null; workshop?: Workshop; submit: (search: Search) => void; reset: () => void
 }) {
-  const { result, retry } = useResource('hits', readerRoutes.hits(search.query, search.workshop))
-  const workshopNames = new Map(workshops.map(workshop => [workshop.key, workshop.title]))
-  const scope = search.workshop === null ? '全WorkShop' : workshopNames.get(search.workshop)
-
-  return (
-    <section className="reader-results" aria-label="検索結果" aria-busy={result.phase === 'loading'}>
-      <h1>検索結果</h1>
-      <p className="reader-result-context">{scope} ・ 「{search.query}」</p>
-      <ResourceStatus name="検索結果" phase={result.phase} retry={retry} />
-      {result.phase === 'ready' && (result.value.length ? (
-        <ul className="reader-links">
-          {result.value.map(({ entry, field, anchor, snippet }, index) => (
-            <li key={`${entry.key}:${field}:${anchor ?? ''}:${index}`}>
-              <button type="button" className="reader-link" onClick={() => onOpen(entry, anchor)}>
-                <strong>{entry.title}</strong>
-                {entry.workshop && search.workshop === null && (
-                  <small>{workshopNames.get(entry.workshop)}</small>
-                )}
-                {snippet !== entry.title && <span>{snippet}</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : <p role="status">一致する文書はありません。</p>)}
-    </section>
-  )
-}
-
-export default function Reader({ displayName, accountControls }: {
-  displayName: string
-  accountControls: ReactNode
-}) {
-  const [workshopKey, setWorkshopKey] = useState<string | null>(null)
-  const [showTags, setShowTags] = useState(false)
-  const [selection, setSelection] = useState<Selection | null>(null)
-  const [query, setQuery] = useState('')
-  const [allWorkshops, setAllWorkshops] = useState(false)
-  const [search, setSearch] = useState<Search | null>(null)
-  const [showSearch, setShowSearch] = useState(false)
-
-  const workshopList = useResource('workshops', readerRoutes.workshops)
-  const workshops = workshopList.result.phase === 'ready' ? workshopList.result.value : []
-  const workshop = workshops.find(item => item.key === workshopKey) ?? workshops[0]
-  const treeRequest = useResource('tree', workshop ? readerRoutes.tree(workshop.key) : null)
-  const tree = treeRequest.result.phase === 'ready' ? treeRequest.result.value : null
-  const firstEntry = tree?.entries.find(entry => entry.kind !== 'tag')
-  const selected = selection ?? (firstEntry ? { entry: firstEntry, anchor: null } : null)
-  const activeSearch = showSearch ? search : null
-
-  function openEntry(entry: Entry, anchor: string | null = null) {
-    if (entry.workshop !== null) setWorkshopKey(entry.workshop)
-    setSelection({ entry, anchor })
-    if (entry.kind !== 'tag') setShowTags(false)
-    setShowSearch(false)
-  }
-
-  function switchWorkshop(key: string) {
-    setWorkshopKey(key)
-    setSelection(null)
-    setSearch(null)
-    setShowSearch(false)
-  }
-
-  function submitSearch(event: FormEvent) {
+  const [query, setQuery] = useState(search?.query ?? '')
+  const [all, setAll] = useState(search?.workshop === null)
+  function onSubmit(event: FormEvent) {
     event.preventDefault()
     const term = query.trim()
-    if (!term || (!workshop && !allWorkshops)) return
-    setSearch(previous => ({
-      query: term,
-      workshop: allWorkshops ? null : workshop.key,
-      revision: (previous?.revision ?? 0) + 1,
-    }))
-    setShowSearch(true)
+    if (term && (all || workshop)) submit({ query: term, workshop: all ? null : workshop!.key })
+  }
+  return (
+    <form className="reader-search" role="search" onSubmit={onSubmit} onReset={event => {
+      event.preventDefault()
+      setQuery('')
+      reset()
+    }}>
+      <input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label="検索語" placeholder="Search..." />
+      <select aria-label="検索範囲" value={all ? 'all' : 'current'} onChange={event => setAll(event.target.value === 'all')}>
+        <option value="current">現在のWorkShop</option>
+        <option value="all">全WorkShop</option>
+      </select>
+      <button type="submit" disabled={!query.trim() || (!workshop && !all)}>Search</button>
+      <button type="reset">Reset</button>
+    </form>
+  )
+}
+
+export default function Reader({ owner, displayName, accountControls }: {
+  owner: string; displayName: string; accountControls: ReactNode
+}) {
+  const [state, setState] = useState(() => restoreTabs(owner))
+  const [visit, setVisit] = useState(0)
+  const [desktopNav, setDesktopNav] = useState(true)
+  const [mobileNav, setMobileNav] = useState(false)
+  const narrow = useNarrowScreen()
+  const navOpen = narrow ? mobileNav : desktopNav
+  const pane = useRef<HTMLElement>(null)
+  const list = useResource('workshops', readerRoutes.workshops)
+  const workshops = list.result.phase === 'ready' ? list.result.value : []
+  const byKey = new Map(workshops.map(item => [item.key, item]))
+  const workshopFor = (tab: ReaderTab) => (tab.workshop ? byKey.get(tab.workshop) : undefined) ?? workshops[0]
+  const treeKeys = state.tabs.map(tab => workshopFor(tab)?.key).filter((key): key is string => !!key)
+  const trees = useWorkshopTrees(treeKeys)
+  function metadata(tab: ReaderTab) {
+    const workshop = workshopFor(tab)
+    const result = workshop && trees.results.get(workshop.key)
+    const tree = result?.phase === 'ready' ? result.value : undefined
+    const phase = list.result.phase === 'ready' && workshop ? result?.phase ?? 'loading' : list.result.phase
+    return { workshop, tree, phase, entry: phase === 'ready' ? selectedEntry(tab, tree) : null }
+  }
+  if (list.result.phase === 'ready') {
+    const tabs = state.tabs.map(tab => {
+      const { tree, phase } = metadata(tab)
+      const next = reconcileTab(tab, workshops, tree)
+      return next.selection && phase === 'missing' ? { ...next, selection: null, position: 0 } : next
+    })
+    if (tabs.some((tab, index) => tab !== state.tabs[index])) setState({ ...state, tabs })
   }
 
-  function resetSearch(event: FormEvent) {
-    event.preventDefault()
-    setQuery('')
-    setSearch(null)
-    setShowSearch(false)
-  }
+  const current = state.tabs.find(tab => tab.id === state.active)!
+  const { workshop, tree, entry, phase } = metadata(current)
+  const tabItems = state.tabs.map(tab => {
+    if (tab.showingSearch && tab.search) return { id: tab.id, label: `検索「${tab.search.query}」` }
+    const { entry: target, phase } = metadata(tab)
+    let label = '新しいタブ'
+    if (tab.selection && phase === 'loading') label = '読み込み中…'
+    if (tab.selection && phase === 'error') label = '文書一覧'
+    return { id: tab.id, label: target?.title ?? label }
+  })
 
+  const change = useCallback((transition: (previous: Tabs) => Tabs) => {
+    setState(previous => transition(capturePosition(previous, pane.current)))
+  }, [])
+  useLayoutEffect(() => {
+    saveTabs(owner, state)
+    const savePosition = () => saveTabs(owner, capturePosition(state, pane.current))
+    const onVisibility = () => { if (document.visibilityState === 'hidden') savePosition() }
+    window.addEventListener('pagehide', savePosition)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('pagehide', savePosition)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [owner, state])
+
+  function patchCurrent(patch: Partial<ReaderTab>) {
+    change(previous => updateTab(previous, previous.active, patch))
+  }
+  const missing = useCallback((source: ReaderTab) => {
+    setState(previous => {
+      const tab = previous.tabs.find(item => item.id === source.id)
+      if (!tab || tab.showingSearch !== source.showingSearch || tab.selection !== source.selection || tab.search !== source.search) return previous
+      return updateTab(previous, tab.id, tab.showingSearch
+        ? { search: null, searchTop: 0, showingSearch: false } : { selection: null, position: 0 })
+    })
+  }, [])
+
+  function showDocumentArea() {
+    if (narrow && mobileNav) {
+      setMobileNav(false)
+      requestAnimationFrame(() => pane.current?.querySelector<HTMLElement>('[role="tabpanel"]')?.focus({ preventScroll: true }))
+    }
+  }
+  function toggleNav(open: boolean) {
+    change(previous => previous)
+    if (narrow) setMobileNav(open)
+    else setDesktopNav(open)
+    if (open) requestAnimationFrame(() => document.querySelector<HTMLElement>('#reader-navigation button')?.focus({ preventScroll: true }))
+  }
+  function openEntry(target: Entry, anchor: string | null = null) {
+    patchCurrent({ selection: reference(target), workshop: target.workshop ?? workshop?.key ?? null,
+      position: anchor ?? 0, showingSearch: false, tags: target.kind === 'tag' && current.tags })
+    setVisit(previous => previous + 1)
+    showDocumentArea()
+  }
+  function submitSearch(search: Search) {
+    patchCurrent({ search, searchTop: 0, showingSearch: true })
+    setVisit(previous => previous + 1)
+    showDocumentArea()
+  }
+  const viewKey = current.showingSearch ? 'search' : entry?.key ?? 'empty'
   return (
     <div className="reader">
       <header className="reader-header">
         <strong className="reader-brand">SousARC</strong>
-        <form className="reader-search" role="search" onSubmit={submitSearch} onReset={resetSearch}>
-          <input type="search" value={query} onChange={event => setQuery(event.target.value)}
-            aria-label="検索語" placeholder="Search..." />
-          <select aria-label="検索範囲" value={allWorkshops ? 'all' : 'current'}
-            onChange={event => setAllWorkshops(event.target.value === 'all')}>
-            <option value="current">現在のWorkShop</option>
-            <option value="all">全WorkShop</option>
-          </select>
-          <button type="submit" disabled={!query.trim() || (!workshop && !allWorkshops)}>Search</button>
-          <button type="reset">Reset</button>
-        </form>
+        <SearchForm key={current.id} search={current.search} workshop={workshop} submit={submitSearch}
+          reset={() => patchCurrent({ search: null, searchTop: 0, showingSearch: false })} />
         <div className="reader-account">
-          <span>{displayName}</span>
+          <span className="reader-user" title={displayName}>{displayName}</span>
           {accountControls}
         </div>
       </header>
-      <div className="reader-workspace">
-        <nav className="reader-nav" aria-label="文書ナビゲーション">
-          <div className="reader-nav-tabs" role="group" aria-label="ナビゲーションの表示">
-            <button type="button" aria-pressed={!showTags} onClick={() => setShowTags(false)}>WorkShop</button>
-            <button type="button" aria-pressed={showTags} onClick={() => setShowTags(true)}>Tags</button>
-          </div>
-          <div className="reader-nav-body">
-            <ResourceStatus name="WorkShop一覧" phase={workshopList.result.phase} retry={workshopList.retry} />
-            {workshopList.result.phase === 'ready' && !workshop && (
-              <p className="reader-status">WorkShopはありません。</p>
-            )}
-            {workshop && (
-              <label className="reader-workshop-select">
-                WorkShop
-                <select value={workshop.key} onChange={event => switchWorkshop(event.target.value)}>
-                  {workshops.map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
-                </select>
-              </label>
-            )}
-            <ResourceStatus name="文書ツリー" phase={treeRequest.result.phase} retry={treeRequest.retry} />
-            {tree && (
-              <Navigation key={tree.workshop.key} tree={tree} showTags={showTags}
-                current={activeSearch ? null : selected?.entry.key ?? null} onOpen={openEntry} />
-            )}
-          </div>
-        </nav>
-        <main className="reader-main" key={activeSearch ? `search:${activeSearch.revision}` : selected?.entry.key}>
-          {search && !activeSearch && (
-            <div className="reader-return">
-              <button type="button" onClick={() => setShowSearch(true)}>検索結果へ戻る</button>
-            </div>
-          )}
-          {activeSearch ? <SearchResults search={activeSearch} workshops={workshops} onOpen={openEntry} />
-            : selected ? <EntryView selection={selected} onOpen={openEntry} />
-            : <p className="reader-status">閲覧する文書を選択してください。</p>}
-        </main>
-      </div>
+      <Workspace open={navOpen} narrow={narrow} nav={<>
+        <div className="reader-nav-tabs" role="group" aria-label="ナビゲーションの表示">
+          <button type="button" aria-pressed={!current.tags} onClick={() => patchCurrent({ tags: false })}>WorkShop</button>
+          <button type="button" aria-pressed={current.tags} onClick={() => patchCurrent({ tags: true })}>Tags</button>
+        </div>
+        <div className="reader-nav-body">
+          <ResourceStatus name="WorkShop一覧" phase={list.result.phase} retry={list.retry} />
+          {list.result.phase === 'ready' && !workshop && <p className="reader-status">WorkShopはありません。</p>}
+          {workshop && <label className="reader-workshop-select">
+            WorkShop
+            <select value={workshop.key} onChange={event => patchCurrent({
+              workshop: event.target.value, selection: current.selection === null ? null : 'first',
+              position: 0, search: null, searchTop: 0, showingSearch: false,
+            })}>
+              {workshops.map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
+            </select>
+          </label>}
+          {workshop && <ResourceStatus name="文書ツリー" phase={phase} retry={() => trees.retry(workshop.key)} />}
+          {tree && <Navigation key={tree.workshop.key} tree={tree} showTags={current.tags}
+            current={current.showingSearch ? null : entry?.key ?? null} onOpen={openEntry} />}
+        </div>
+      </>}>
+        <TabBar tabs={tabItems} active={current.id} select={id => change(previous => ({ ...previous, active: id }))}
+          add={() => change(previous => addTab(previous, workshop?.key ?? null))}
+          close={id => change(previous => closeTab(previous, id))} />
+        <ReadingPane key={`${current.id}:${viewKey}:${visit}`} paneRef={pane} tab={current} entry={entry}
+          workshops={workshops} visible={!narrow || !navOpen} navOpen={navOpen} openNav={() => toggleNav(true)}
+          onOpen={openEntry} onReturn={() => patchCurrent({ showingSearch: true })} onMissing={missing}
+          metadataPhase={phase}
+          retryMetadata={list.result.phase === 'ready' && workshop ? () => trees.retry(workshop.key) : list.retry} />
+      </Workspace>
+      <footer className="reader-footer">
+        <button type="button" aria-controls="reader-navigation" aria-expanded={navOpen}
+          aria-label={`ナビゲーションを${navOpen ? '閉じる' : '開く'}`} title={`ナビゲーションを${navOpen ? '閉じる' : '開く'}`}
+          onClick={() => toggleNav(!navOpen)}><span aria-hidden="true">🧭</span></button>
+      </footer>
     </div>
   )
 }

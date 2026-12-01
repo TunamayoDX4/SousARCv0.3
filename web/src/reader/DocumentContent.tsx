@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import type { BlockNode, DocumentBody, InlineNode, TableRow } from './types.ts'
 
 function renderInline(nodes: InlineNode[]): ReactNode {
@@ -62,14 +62,6 @@ function renderBlock(node: BlockNode): ReactNode {
   }
 }
 
-export function DocumentContent({ body, anchor }: { body: DocumentBody; anchor: string | null }) {
-  const content = useRef<HTMLDivElement>(null)
-
-  useLayoutEffect(() => {
-    if (anchor === null) return
-    const target = content.current?.querySelector(`[data-anchor="${CSS.escape(anchor)}"]`)
-    target?.scrollIntoView({ block: 'start', inline: 'nearest' })
-  }, [body, anchor])
-
-  return <div className="reader-content" ref={content}>{renderBlock(body['doc-root'])}</div>
+export function DocumentContent({ body }: { body: DocumentBody }) {
+  return <div className="reader-content">{renderBlock(body['doc-root'])}</div>
 }

@@ -122,6 +122,10 @@ test('タブ復帰で同じ利用者の表示を保ち、利用者の変更や�
     await nav.getByRole('button', { name: 'スプライトの生態 sprites-life', exact: true }).click()
     const body = heading(page, '住まいと食べ物')
     await expect(body).toBeVisible()
+    const tabs = page.getByRole('tablist', { name: '閲覧タブ' }).getByRole('tab')
+    await button(page, '新しいタブを開く').click()
+    await tabs.first().click()
+    await expect(body).toBeVisible()
 
     const me = harness.url + '/api/v1/auth/me'
     const checked = page.waitForResponse(me)
@@ -130,6 +134,7 @@ test('タブ復帰で同じ利用者の表示を保ち、利用者の変更や�
     expect(response.status()).toBe(200)
     await response.finished()
     await expect(body).toBeVisible()
+    await expect(tabs).toHaveCount(2)
     await expect(recoveryCodes(page)).toBeVisible()
 
     const otherPage = await other.newPage()
@@ -141,6 +146,8 @@ test('タブ復帰で同じ利用者の表示を保ち、利用者の変更や�
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     await expect(page.getByText('other-account', { exact: true })).toBeVisible()
     await expect(body).toHaveCount(0)
+    await expect(tabs).toHaveCount(1)
+    await expect(tabs.first()).toHaveAccessibleName('新しいタブ')
     await expect(recoveryCodes(page)).toHaveCount(0)
 
     const logout = await page.request.post(harness.url + '/api/v1/auth/logout', {
@@ -150,6 +157,7 @@ test('タブ復帰で同じ利用者の表示を保ち、利用者の変更や�
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await expect(heading(page, 'ログイン')).toBeVisible()
     await expect(nav).toHaveCount(0)
+    expect(await page.evaluate(() => sessionStorage.getItem('sousarc.reader.tabs.v1'))).toBeNull()
   } finally {
     seeded.resolve()
     await other.close()

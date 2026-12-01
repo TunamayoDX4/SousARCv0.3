@@ -1,10 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { decode } from '../wasm'
-import { createReaderApi, type ReaderPayload } from './api.ts'
+import { createReaderApi, ReaderHttpError, readerRoutes, type ReaderPayload } from './api.ts'
+import type { Tree } from './types.ts'
 
 const get = createReaderApi(decode)
 
-type Result<T> = { phase: 'ready'; value: T } | { phase: 'error' }
+type Result<T> = { phase: 'ready'; value: T } | { phase: 'error' | 'missing' }
+
+function failure(error: unknown): { phase: 'missing' | 'error' } {
+  return { phase: error instanceof ReaderHttpError && error.status === 404 ? 'missing' : 'error' }
+}
 
 export function useResource<K extends keyof ReaderPayload>(kind: K, path: string | null) {
   const [attempt, setAttempt] = useState(0)
@@ -22,8 +27,8 @@ export function useResource<K extends keyof ReaderPayload>(kind: K, path: string
       value => {
         if (!signal.aborted) setSettled({ request, result: { phase: 'ready', value } })
       },
-      () => {
-        if (!signal.aborted) setSettled({ request, result: { phase: 'error' } })
+      error => {
+        if (!signal.aborted) setSettled({ request, result: failure(error) })
       },
     )
     return () => controller.abort()
@@ -35,4 +40,51 @@ export function useResource<K extends keyof ReaderPayload>(kind: K, path: string
     result,
     retry: () => setAttempt(previous => previous + 1),
   }
+}
+
+// 表示に使うWorkShopごとにツリーを1件取得し、ナビと復元したタブ名で共用する。
+export function useWorkshopTrees(keys: string[]) {
+  const [results, setResults] = useState<ReadonlyMap<string, Result<Tree>>>(() => new Map())
+  const requests = useRef(new Map<string, AbortController>())
+  const signature = [...new Set(keys)].sort().join(',')
+
+  const load = useCallback((key: string) => {
+    requests.current.get(key)?.abort()
+    const controller = new AbortController()
+    requests.current.set(key, controller)
+    setResults(previous => {
+      if (!previous.has(key)) return previous
+      const next = new Map(previous)
+      next.delete(key)
+      return next
+    })
+    function settle(result: Result<Tree>) {
+      if (!controller.signal.aborted) setResults(previous => new Map(previous).set(key, result))
+    }
+    void get('tree', readerRoutes.tree(key), controller.signal).then(
+      value => settle({ phase: 'ready', value }), error => settle(failure(error)),
+    )
+  }, [])
+
+  useEffect(() => {
+    const needed = new Set(signature ? signature.split(',') : [])
+    for (const [key, controller] of requests.current) {
+      if (!needed.has(key)) {
+        controller.abort()
+        requests.current.delete(key)
+      }
+    }
+    setResults(previous => [...previous.keys()].some(key => !needed.has(key))
+      ? new Map([...previous].filter(([key]) => needed.has(key))) : previous)
+    for (const key of needed) if (!requests.current.has(key)) load(key)
+  }, [signature, load])
+
+  useEffect(() => {
+    const pending = requests.current
+    return () => {
+      for (const controller of pending.values()) controller.abort()
+      pending.clear()
+    }
+  }, [])
+  return { results, retry: load }
 }

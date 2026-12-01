@@ -14,6 +14,7 @@ import {
 } from './flow.ts'
 import { signChallenge, supportsKeyFiles } from './keyFile.ts'
 import { createPasskey, getPasskey, supportsPasskeys } from './passkey.ts'
+import { forgetTabs } from '../reader/tabs.ts'
 import './account.css'
 
 export type { User } from './api.ts'
@@ -97,7 +98,7 @@ function AccountPage({ children }: { children: ReactNode }) {
 
 function RecoveryCodes({ codes, dismiss }: { codes: string[]; dismiss: () => void }) {
   return (
-    <section aria-label="復旧コード">
+    <section className="account-recovery-codes" aria-label="復旧コード">
       <h2>復旧コード</h2>
       <p>復旧コードは今回だけ表示されます。すべて安全な場所に保存してください。復旧にはこのうち未使用の1個が必要です。</p>
       <p>メールなしで登録した場合は復旧コードだけで復旧できます。登録時にメールを確認した場合は、復旧時にも登録先のメールの確認が必要です。</p>
@@ -126,6 +127,7 @@ export default function Account({ children }: { children: (user: User, controls:
   const [notice, setNotice] = useState('')
   const operationRunning = useRef(false)
   const sessionChannel = useRef<BroadcastChannel | null>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
   const capabilities = { passkey, keyFile }
 
   const rememberFlow = useCallback((next: AuthFlow | null) => {
@@ -151,6 +153,7 @@ export default function Account({ children }: { children: (user: User, controls:
     if (activeUser) {
       rememberFlow(null)
     } else {
+      forgetTabs()
       const saved = readAuthFlow()
       if (saved) {
         try {
@@ -194,6 +197,7 @@ export default function Account({ children }: { children: (user: User, controls:
   }, [resolveSession])
 
   const reloadSession = useCallback(() => {
+    forgetTabs()
     setChecked(false)
     setUser(null)
     setCodes(undefined)
@@ -328,6 +332,7 @@ export default function Account({ children }: { children: (user: User, controls:
   }
 
   function signedIn(activeUser: User) {
+    forgetTabs()
     rememberFlow(null)
     setRecoveryToken('')
     setUser(activeUser)
@@ -360,6 +365,7 @@ export default function Account({ children }: { children: (user: User, controls:
     if (purpose === 'add') {
       await finish
       setAddition(null)
+      requestAnimationFrame(() => addButton.current?.focus())
       setNotice('認証器を追加しました。')
       return
     }
@@ -375,6 +381,7 @@ export default function Account({ children }: { children: (user: User, controls:
 
   async function logout() {
     await confirmSession(post('/logout', {}), activeUser => activeUser === null ? {} : undefined)
+    forgetTabs()
     setUser(null)
     setCodes(undefined)
     setAddition(null)
@@ -401,41 +408,41 @@ export default function Account({ children }: { children: (user: User, controls:
   }
 
   if (user) {
+    const closeAddition = () => {
+      setError('')
+      setAddition(null)
+      addButton.current?.focus()
+    }
     const controls = (
-      <section aria-label="アカウント操作">
-        <button type="button" disabled={busy} onClick={() => run(logout)}>ログアウト</button>{' '}
-        {addition === null && (
-          <button type="button" disabled={busy} onClick={() => {
+      <section className="reader-account-actions" aria-label="アカウント操作">
+        <button type="button" disabled={busy} onClick={() => run(logout)}>ログアウト</button>
+        <button type="button" ref={addButton} disabled={busy} aria-expanded={addition !== null}
+          aria-controls={addition ? 'auth-enrollment' : undefined} onClick={() => {
+            if (addition) { closeAddition(); return }
             setError('')
             setNotice('')
             setAddition('reauth')
           }}>認証器を追加</button>
-        )}
-        {addition === 'reauth' && (
-          <>
+        {addition && <section className="account-panel reader-enrollment" id="auth-enrollment" aria-label="認証器の追加"
+          onKeyDown={event => { if (event.key === 'Escape' && !busy) closeAddition() }}>
+          {addition === 'reauth' ? <>
             <p>登録済みの認証器で本人確認を行ってください。</p>
             <AuthenticateForm capabilities={capabilities} busy={busy} run={run} login={false}
               submitLabel="再認証" authenticate={reauthenticate} />
-          </>
-        )}
-        {addition && addition !== 'reauth' && (
-          <CreateAuthenticatorForm key={addition.id} capabilities={capabilities} busy={busy} run={run}
-            submitLabel="新しい認証器を追加" create={authenticator => enroll(addition.id, 'add', authenticator)} />
-        )}
-        {addition && (
-          <button type="button" disabled={busy} onClick={() => {
-            setError('')
-            setAddition(null)
-          }}>認証器の追加を中止</button>
-        )}
+          </> : <CreateAuthenticatorForm key={addition.id} capabilities={capabilities} busy={busy} run={run}
+            submitLabel="新しい認証器を追加" create={authenticator => enroll(addition.id, 'add', authenticator)} />}
+          <button type="button" disabled={busy} onClick={closeAddition}>認証器の追加を中止</button>
+        </section>}
       </section>
     )
     return (
-      <>
-        {feedback}
-        {codes && <RecoveryCodes codes={codes} dismiss={() => setCodes(undefined)} />}
+      <div className="signed-in">
+        <div className="account-messages">
+          {feedback}
+          {codes && <RecoveryCodes codes={codes} dismiss={() => setCodes(undefined)} />}
+        </div>
         {children(user, controls)}
-      </>
+      </div>
     )
   }
 

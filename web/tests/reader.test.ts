@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createReaderApi, readerRoutes } from '../src/reader/api.ts'
-import { groupEntries } from '../src/reader/tree.ts'
+import { countEntries, groupEntries } from '../src/reader/tree.ts'
 import type { Entry } from '../src/reader/types.ts'
 
 test('builds routes for workshop, document, tag, and both search scopes', () => {
@@ -92,19 +92,53 @@ test('drops a decoder result after cancellation during decoding', async () => {
   assert.deepEqual(fresh, [])
 })
 
+function entry(key: string, kind: Entry['kind'], parent: string | null, scope: Entry['scope'] = null): Entry {
+  return { key, kind, id: null, title: key, parent, workshop: scope === 'global' ? null : 'workshop', scope }
+}
+
 test('groups nested pages and tags in document order, including entries without a visible parent', () => {
-  const entry = (key: string, kind: Entry['kind'], parent: string | null, scope: Entry['scope'] = null): Entry =>
-    ({ key, kind, id: null, title: key, parent, workshop: 'workshop', scope })
   const book = entry('book', 'book', null)
   const page = entry('page', 'page', book.key)
   const child = entry('child', 'page', page.key)
   const nextPage = entry('next', 'page', book.key)
   const bookTag = entry('book-tag', 'tag', book.key, 'book')
-  const globalTag = { ...entry('global', 'tag', null, 'global'), workshop: null }
+  const globalTag = entry('global', 'tag', null, 'global')
   const visiblePage = entry('visible', 'page', 'unlisted')
 
   const groups = groupEntries([book, page, child, nextPage, bookTag, globalTag, visiblePage])
   assert.deepEqual(groups.get(null), [book, globalTag, visiblePage])
   assert.deepEqual(groups.get(book.key), [page, nextPage, bookTag])
   assert.deepEqual(groups.get(page.key), [child])
+})
+
+test('counts the bookshelf sample and recalculates when a page branch is removed', () => {
+  const book = entry('sprites-ideas', 'book', null)
+  const life = entry('sprites-life', 'page', book.key)
+  const childcare = entry('sprites-childcare', 'page', life.key)
+  const culture = entry('sprites-culture', 'page', book.key)
+  const bookTag = entry('sprites-setting', 'tag', book.key, 'book')
+  const workshopTag = entry('workshop-tag', 'tag', null, 'workshop')
+  const globalTag = entry('global-tag', 'tag', null, 'global')
+  const remaining = [book, life, childcare, bookTag, workshopTag, globalTag]
+  const cultureChildren = ['education', 'technology', 'money'].map(id => entry(`sprites-${id}`, 'page', culture.key))
+
+  const counts = countEntries(groupEntries([...remaining, culture, ...cultureChildren]))
+  assert.deepEqual(counts.get(book.key), { directPages: 2, documents: 7, documentsWithTags: 8 })
+  assert.deepEqual(counts.get(life.key), { directPages: 1, documents: 2 })
+  assert.deepEqual(counts.get(culture.key), { directPages: 3, documents: 4 })
+  assert.deepEqual(counts.get(childcare.key), { directPages: 0, documents: 1 })
+  for (const tag of [bookTag, workshopTag, globalTag]) assert.equal(counts.has(tag.key), false)
+
+  const updated = countEntries(groupEntries(remaining))
+  assert.deepEqual(updated.get(book.key), { directPages: 1, documents: 3, documentsWithTags: 4 })
+  assert.equal(updated.has(culture.key), false)
+})
+
+test('counts each empty or tag-only book independently', () => {
+  const empty = entry('empty', 'book', null)
+  const tagsOnly = entry('tags-only', 'book', null)
+  const tag = entry('tag', 'tag', tagsOnly.key, 'book')
+  const counts = countEntries(groupEntries([empty, tagsOnly, tag]))
+  assert.deepEqual(counts.get(empty.key), { directPages: 0, documents: 1, documentsWithTags: 1 })
+  assert.deepEqual(counts.get(tagsOnly.key), { directPages: 0, documents: 1, documentsWithTags: 2 })
 })

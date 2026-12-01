@@ -1,0 +1,21 @@
+:root {
+  --frame: #e7e7e7;
+  --border: #adadad;
+  --ink: #171717;
+  --surface: #fbfcf9;
+  --control: #dfdfdf;
+  --input: #ffffdf;
+  --accent: #3fb73f;
+  --header: #389e38;
+  --green: #256a30;
+  --focus: #20207e;
+  font-family: system-ui, "Segoe UI", sans-serif;
+}
+
+body { margin: 0; }
+html:has(.reader) { font-size: 112.5%; }
+
+:where(.reader, .account-page, .signed-in) :is(button, input, select, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}

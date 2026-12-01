@@ -1,19 +1,38 @@
-import { useMemo, useState, type ReactNode } from 'react'
-import { groupEntries } from './tree.ts'
+import { useId, useMemo, useState, type ReactNode } from 'react'
+import { countEntries, groupEntries, type EntryCount } from './tree.ts'
 import type { Entry, Tree } from './types.ts'
 
 const scopeLabels = { global: 'Global', workshop: 'WorkShop Local', book: 'Book Local' } as const
 
-function EntryButton({ entry, current, onOpen }: {
+function EntryButton({ entry, count, current, onOpen }: {
   entry: Entry
+  count?: EntryCount
   current: string | null
   onOpen: (entry: Entry) => void
 }) {
+  const countId = useId()
+  let countLabel = ''
+  let countDescription = ''
+  if (count) {
+    const kind = entry.kind === 'book' ? 'Book' : 'Page'
+    countLabel = `${count.directPages}/${count.documents}`
+    countDescription = `直下のPageは${count.directPages}件、${kind}自身と配下のPageを合わせて${count.documents}件`
+    if (count.documentsWithTags !== undefined) {
+      countLabel += `(${count.documentsWithTags})`
+      countDescription += `、Book Local Tagも含めて${count.documentsWithTags}件`
+    }
+  }
+
   return (
-    <button type="button" className={`reader-entry reader-entry--${entry.kind}`}
+    <button type="button" className="reader-entry"
+      aria-describedby={count ? countId : undefined}
       aria-current={current === entry.key ? 'page' : undefined} onClick={() => onOpen(entry)}>
-      <strong>{entry.title}</strong>
+      <span className="reader-entry-banner">
+        <strong>{entry.title}</strong>
+        {count && <span className="reader-entry-count" aria-hidden="true" title={countDescription}>{countLabel}</span>}
+      </span>
       {entry.id && <small>{entry.id}</small>}
+      {count && <span id={countId} hidden>{countDescription}</span>}
     </button>
   )
 }
@@ -24,7 +43,10 @@ export function Navigation({ tree, showTags, current, onOpen }: {
   current: string | null
   onOpen: (entry: Entry) => void
 }) {
-  const groups = useMemo(() => groupEntries(tree.entries), [tree.entries])
+  const { groups, counts } = useMemo(() => {
+    const groups = groupEntries(tree.entries)
+    return { groups, counts: countEntries(groups) }
+  }, [tree.entries])
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
 
   function toggle(key: string) {
@@ -41,15 +63,12 @@ export function Navigation({ tree, showTags, current, onOpen }: {
       const children = groups.get(entry.key)
       const expanded = !collapsed.has(entry.key)
       return (
-        <li key={entry.key}>
-          <div className="reader-tree-row">
-            {children && (
-              <button type="button" className="reader-disclosure" aria-expanded={expanded}
-                aria-label={`${entry.title}を${expanded ? '折りたたむ' : '展開する'}`}
-                onClick={() => toggle(entry.key)}>{expanded ? '▾' : '▸'}</button>
-            )}
-            <EntryButton entry={entry} current={current} onOpen={onOpen} />
-          </div>
+        <li key={entry.key} className="reader-branch" data-kind={entry.kind}>
+          {children ? <button type="button" className="reader-disclosure" aria-expanded={expanded}
+            aria-label={`${entry.title}を${expanded ? '折りたたむ' : '展開する'}`}
+            onClick={() => toggle(entry.key)}>{expanded ? '▾' : '▸'}</button>
+            : <span className="reader-branch-mark" aria-hidden="true" />}
+          <EntryButton entry={entry} count={counts.get(entry.key)} current={current} onOpen={onOpen} />
           {expanded && children && <ul>{renderBranch(children)}</ul>}
         </li>
       )
@@ -62,7 +81,8 @@ export function Navigation({ tree, showTags, current, onOpen }: {
     return (
       <ul className="reader-tree" aria-label="タグ一覧">
         {tags.map(entry => (
-          <li key={entry.key}>
+          <li key={entry.key} className="reader-branch" data-kind="tag">
+            <span className="reader-branch-mark" aria-hidden="true" />
             <EntryButton entry={entry} current={current} onOpen={onOpen} />
             {entry.scope && <span className="reader-tag-scope">{scopeLabels[entry.scope]}</span>}
           </li>

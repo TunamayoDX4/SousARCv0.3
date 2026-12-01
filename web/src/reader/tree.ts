@@ -11,3 +11,36 @@ export function groupEntries(entries: Entry[]) {
   }
   return childrenByParent
 }
+
+export interface EntryCount {
+  directPages: number
+  documents: number
+  documentsWithTags?: number
+}
+
+export function countEntries(childrenByParent: ReadonlyMap<string | null, readonly Entry[]>) {
+  const counts = new Map<string, EntryCount>()
+
+  function countBranch(entry: Entry): number {
+    let directPages = 0
+    let documents = 1
+    let bookTags = 0
+    for (const child of childrenByParent.get(entry.key) ?? []) {
+      if (child.kind === 'page') {
+        directPages++
+        documents += countBranch(child)
+      } else if (child.kind === 'tag' && child.scope === 'book') {
+        bookTags++
+      }
+    }
+    const count: EntryCount = { directPages, documents }
+    if (entry.kind === 'book') count.documentsWithTags = documents + bookTags
+    counts.set(entry.key, count)
+    return documents
+  }
+
+  for (const root of childrenByParent.get(null) ?? []) {
+    if (root.kind !== 'tag') countBranch(root)
+  }
+  return counts
+}
