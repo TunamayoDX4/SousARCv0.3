@@ -1,0 +1,556 @@
+use anyhow::{Result, bail, ensure};
+use base64::{
+  Engine, engine::general_purpose::URL_SAFE_NO_PAD,
+};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashSet;
+
+const VERSION: u8 = 1;
+
+/// A validated document with one stable key for each node.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Document(Body);
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Body {
+  schema_version: u8,
+  #[serde(rename = "doc-root")]
+  root: Block,
+}
+
+#[derive(
+  Clone,
+  Copy,
+  Debug,
+  PartialEq,
+  Eq,
+  Hash,
+  Serialize,
+  Deserialize,
+)]
+#[serde(try_from = "String", into = "String")]
+struct NodeKey([u8; 8]);
+
+impl TryFrom<String> for NodeKey {
+  type Error = anyhow::Error;
+
+  fn try_from(text: String) -> Result<Self> {
+    ensure!(
+      text.len() == 11,
+      "expected a 64-bit Base64URL node key"
+    );
+    let mut bytes = [0; 8];
+    let len = URL_SAFE_NO_PAD.decode_slice(text, &mut bytes)?;
+    ensure!(
+      len == bytes.len(),
+      "expected a 64-bit Base64URL node key"
+    );
+    Ok(Self(bytes))
+  }
+}
+
+impl From<NodeKey> for String {
+  fn from(key: NodeKey) -> Self {
+    URL_SAFE_NO_PAD.encode(key.0)
+  }
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+struct Heading {
+  level: HeadingLevel,
+  title: NonBlank,
+}
+
+#[derive(
+  Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(try_from = "u8", into = "u8")]
+struct HeadingLevel(u8);
+
+impl TryFrom<u8> for HeadingLevel {
+  type Error = anyhow::Error;
+
+  fn try_from(level: u8) -> Result<Self> {
+    ensure!(
+      (1..=6).contains(&level),
+      "heading level must be 1–6"
+    );
+    Ok(Self(level))
+  }
+}
+
+impl From<HeadingLevel> for u8 {
+  fn from(level: HeadingLevel) -> Self {
+    level.0
+  }
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(try_from = "String")]
+struct NonBlank(String);
+
+impl TryFrom<String> for NonBlank {
+  type Error = anyhow::Error;
+
+  fn try_from(text: String) -> Result<Self> {
+    ensure!(!text.trim().is_empty(), "expected nonblank text");
+    Ok(Self(text))
+  }
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(
+  tag = "type",
+  rename_all = "snake_case",
+  deny_unknown_fields
+)]
+enum Block {
+  Section {
+    #[serde(default)]
+    anchor: Option<NodeKey>,
+    #[serde(deserialize_with = "deserialize_object")]
+    heading: Heading,
+    children: Vec<Block>,
+  },
+  Paragraph {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    children: Vec<Inline>,
+  },
+  Quote {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    children: Vec<Block>,
+  },
+  List {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    ordered: bool,
+    children: Vec<ListItem>,
+  },
+  Table {
+    #[serde(default)]
+    anchor: Option<NodeKey>,
+    #[serde(
+      default,
+      deserialize_with = "deserialize_caption",
+      skip_serializing_if = "Option::is_none"
+    )]
+    caption: Option<NonBlank>,
+    children: Vec<Row>,
+  },
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(
+  tag = "type",
+  rename_all = "snake_case",
+  deny_unknown_fields
+)]
+enum Inline {
+  Text {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    text: String,
+  },
+  Code {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    text: String,
+  },
+  Strong {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    children: Vec<Inline>,
+  },
+  Emphasis {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    children: Vec<Inline>,
+  },
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(
+  tag = "type",
+  rename_all = "snake_case",
+  deny_unknown_fields
+)]
+enum ListItem {
+  ListItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    children: Vec<Block>,
+  },
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(
+  tag = "type",
+  rename_all = "snake_case",
+  deny_unknown_fields
+)]
+enum Row {
+  TableRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    children: Vec<Cell>,
+  },
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(
+  tag = "type",
+  rename_all = "snake_case",
+  deny_unknown_fields
+)]
+enum Cell {
+  TableCell {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    #[serde(default)]
+    header: bool,
+    children: Vec<Inline>,
+  },
+}
+
+fn deserialize_caption<'de, D: Deserializer<'de>>(
+  deserializer: D,
+) -> Result<Option<NonBlank>, D::Error> {
+  NonBlank::deserialize(deserializer).map(Some)
+}
+
+// Derived structs also accept positional sequences. The SSDF object
+// fields require named maps in both JSON and MessagePack.
+fn deserialize_object<'de, D, T>(
+  deserializer: D,
+) -> Result<T, D::Error>
+where
+  D: Deserializer<'de>,
+  T: Deserialize<'de>,
+{
+  use serde::de::{
+    MapAccess, Visitor, value::MapAccessDeserializer,
+  };
+
+  struct Object<T>(std::marker::PhantomData<T>);
+
+  impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
+    type Value = T;
+
+    fn expecting(
+      &self,
+      f: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+      f.write_str("an object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(
+      self,
+      map: A,
+    ) -> Result<T, A::Error> {
+      T::deserialize(MapAccessDeserializer::new(map))
+    }
+  }
+
+  deserializer.deserialize_map(Object(std::marker::PhantomData))
+}
+
+impl<'de> Deserialize<'de> for Document {
+  fn deserialize<D: Deserializer<'de>>(
+    deserializer: D,
+  ) -> Result<Self, D::Error> {
+    let body = deserialize_object(deserializer)?;
+    Self::validate(body).map_err(serde::de::Error::custom)
+  }
+}
+
+impl Document {
+  fn validate(mut body: Body) -> Result<Self> {
+    ensure!(
+      body.schema_version == VERSION,
+      "unsupported SSDF version {}",
+      body.schema_version
+    );
+    ensure!(
+      matches!(&body.root, Block::Section { heading, .. } if heading.level.0 == 1),
+      "SSDF doc-root must be a level-1 section"
+    );
+
+    let mut keys = HashSet::new();
+    body.root.walk_keys(&mut KeyWalk::new(
+      &mut |key, _, position| {
+        let Some(key) = *key else {
+          bail!("missing SSDF node key at {position:?}");
+        };
+        ensure!(
+          keys.insert(key),
+          "duplicate SSDF node key at {position:?}"
+        );
+        Ok(())
+      },
+    ))?;
+    Ok(Self(body))
+  }
+
+  #[cfg(not(target_arch = "wasm32"))]
+  pub(crate) fn from_mock_json(
+    uuid: [u8; 16],
+    json: &[u8],
+  ) -> Result<Self> {
+    use sha2::{Digest, Sha256};
+
+    let mut deserializer =
+      serde_json::Deserializer::from_slice(json);
+    let mut body: Body = deserialize_object(&mut deserializer)?;
+    deserializer.end()?;
+
+    // Import keys depend only on the document UUID and the zero-based
+    // child indices from its root. Stored documents retain those keys.
+    let mut seed = Sha256::new();
+    seed.update(b"sousarc-ssdf-node-key-v1\0");
+    seed.update(uuid);
+    body.root.walk_keys(&mut KeyWalk::new(
+      &mut |key, _, position| {
+        let mut hash = seed.clone();
+        for index in position {
+          hash.update(index.to_be_bytes());
+        }
+        let mut bytes = [0; 8];
+        bytes.copy_from_slice(&hash.finalize()[..8]);
+        *key = Some(NodeKey(bytes));
+        Ok(())
+      },
+    ))?;
+
+    Self::validate(body)
+  }
+
+  #[cfg(target_arch = "wasm32")]
+  pub(crate) fn into_render(mut self) -> Result<Body> {
+    self.0.root.walk_keys(&mut KeyWalk::new(
+      &mut |key, anchored, _| {
+        if !anchored {
+          *key = None;
+        }
+        Ok(())
+      },
+    ))?;
+    Ok(self.0)
+  }
+}
+
+type KeyOperation<'a> = dyn FnMut(&mut Option<NodeKey>, bool, &[u64]) -> Result<()>
+  + 'a;
+
+struct KeyWalk<'a> {
+  position: Vec<u64>,
+  operation: &'a mut KeyOperation<'a>,
+}
+
+impl<'a> KeyWalk<'a> {
+  fn new(operation: &'a mut KeyOperation<'a>) -> Self {
+    Self {
+      position: Vec::new(),
+      operation,
+    }
+  }
+
+  fn visit(
+    &mut self,
+    key: &mut Option<NodeKey>,
+    anchored: bool,
+    children: &mut [impl WalkKeys],
+  ) -> Result<()> {
+    (self.operation)(key, anchored, &self.position)?;
+    for (index, child) in children.iter_mut().enumerate() {
+      self.position.push(index as u64);
+      child.walk_keys(self)?;
+      self.position.pop();
+    }
+    Ok(())
+  }
+}
+
+trait WalkKeys {
+  fn walk_keys(&mut self, walk: &mut KeyWalk<'_>)
+  -> Result<()>;
+}
+
+impl WalkKeys for Block {
+  fn walk_keys(
+    &mut self,
+    walk: &mut KeyWalk<'_>,
+  ) -> Result<()> {
+    match self {
+      Self::Section {
+        anchor, children, ..
+      } => walk.visit(anchor, true, children),
+      Self::Table {
+        anchor, children, ..
+      } => walk.visit(anchor, true, children),
+      Self::Quote { key, children } => {
+        walk.visit(key, false, children)
+      }
+      Self::Paragraph { key, children } => {
+        walk.visit(key, false, children)
+      }
+      Self::List { key, children, .. } => {
+        walk.visit(key, false, children)
+      }
+    }
+  }
+}
+
+impl WalkKeys for Inline {
+  fn walk_keys(
+    &mut self,
+    walk: &mut KeyWalk<'_>,
+  ) -> Result<()> {
+    match self {
+      Self::Text { key, .. } | Self::Code { key, .. } => {
+        walk.visit(key, false, &mut [] as &mut [Self])
+      }
+      Self::Strong { key, children }
+      | Self::Emphasis { key, children } => {
+        walk.visit(key, false, children)
+      }
+    }
+  }
+}
+
+impl WalkKeys for ListItem {
+  fn walk_keys(
+    &mut self,
+    walk: &mut KeyWalk<'_>,
+  ) -> Result<()> {
+    let Self::ListItem { key, children } = self;
+    walk.visit(key, false, children)
+  }
+}
+
+impl WalkKeys for Row {
+  fn walk_keys(
+    &mut self,
+    walk: &mut KeyWalk<'_>,
+  ) -> Result<()> {
+    let Self::TableRow { key, children } = self;
+    walk.visit(key, false, children)
+  }
+}
+
+impl WalkKeys for Cell {
+  fn walk_keys(
+    &mut self,
+    walk: &mut KeyWalk<'_>,
+  ) -> Result<()> {
+    let Self::TableCell { key, children, .. } = self;
+    walk.visit(key, false, children)
+  }
+}
+
+type SearchField = (String, String, String);
+
+/// Return heading and body search fields with their owning section anchor.
+pub fn search_fields(document: &Document) -> Vec<SearchField> {
+  let mut fields = Vec::new();
+  document.0.root.search("", &mut fields);
+  fields
+}
+
+impl Block {
+  fn search(
+    &self,
+    section: &str,
+    fields: &mut Vec<SearchField>,
+  ) {
+    match self {
+      Self::Section {
+        anchor,
+        heading,
+        children,
+      } => {
+        let section = String::from(
+          anchor.expect("validated section has a key"),
+        );
+        fields.push((
+          "heading".into(),
+          section.clone(),
+          heading.title.0.clone(),
+        ));
+        for block in children {
+          block.search(&section, fields);
+        }
+      }
+      Self::Paragraph { children, .. } => {
+        push_body(fields, section, inline_text(children))
+      }
+      Self::Quote { children, .. } => {
+        for block in children {
+          block.search(section, fields);
+        }
+      }
+      Self::List { children, .. } => {
+        for ListItem::ListItem { children, .. } in children {
+          for block in children {
+            block.search(section, fields);
+          }
+        }
+      }
+      Self::Table { children, .. } => {
+        for Row::TableRow { children, .. } in children {
+          for Cell::TableCell { children, .. } in children {
+            push_body(fields, section, inline_text(children));
+          }
+        }
+      }
+    }
+  }
+}
+
+fn push_body(
+  fields: &mut Vec<SearchField>,
+  section: &str,
+  text: String,
+) {
+  if !text.trim().is_empty() {
+    fields.push(("body".into(), section.into(), text));
+  }
+}
+
+fn inline_text(nodes: &[Inline]) -> String {
+  fn append(nodes: &[Inline], output: &mut String) {
+    for node in nodes {
+      match node {
+        Inline::Text { text, .. }
+        | Inline::Code { text, .. } => output.push_str(text),
+        Inline::Strong { children, .. }
+        | Inline::Emphasis { children, .. } => {
+          append(children, output)
+        }
+      }
+    }
+  }
+  let mut text = String::new();
+  append(nodes, &mut text);
+  text
+}

@@ -1,0 +1,29 @@
+[package]
+name = "sousarc-ssdf"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+rmp = "0.8"
+rmp-serde.workspace = true
+serde.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+serde_json.workspace = true
+sha2 = "0.10"
+uuid.workspace = true
+zstd = "0.13"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+serde-wasm-bindgen = "0.6"
+sousarc-model.workspace = true
+wasm-bindgen = "=0.2.129"
+
+[dev-dependencies]
+serde_json.workspace = true
+sousarc-model.workspace = true
