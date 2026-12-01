@@ -1,0 +1,38 @@
+# SousARC v0.3 のWeb実装
+
+ブラウザ → コンテンツ提供サーバー → 権威サーバー → 権威DBの順にアクセスする。コンテンツ提供側は React/WASM の静的ファイルを配信し、同じオリジンの `/api/v1/` を固定の権威宛先へ中継する。サーバー間は専用CAを用いたrustlsのTLS 1.3相互認証とする。ブラウザ側にもHTTPSを提供する。権威側だけがDBを開き、セッションCookieから利用者を取得する。クライアントが送るユーザーIDや転送ヘッダーに閲覧権限を与えない。API応答は no-store とし、未認証は401、他人の対象と存在しない対象はいずれも404とする。
+
+実装根拠は[事前調査](research.md)、登録から復旧までの通信は[認証仕様](auth.md)。原典のTauri利用を見越し、型と文書変換はDOM・HTTP・DBから独立させる。
+
+## 保存契約
+
+Rust workspace 内で `sousarc-store` が `SharedStore = Arc<dyn Store>` を提供する。Store の非同期操作は `get(&str) -> Option<Vec<u8>>`、`scan(&str) -> Vec<(String, Vec<u8>)>`（文字列prefix、UTF-8バイト順）、`commit(Batch) -> bool`。全操作が anyhow::Result を返す。Batch は checks と writes をそれぞれ `Vec<(String, Option<Vec<u8>>)>` で持つ。checks の None は不存在を表し、writes の None は削除。全条件を単一トランザクションで確認してから全変更を永続化し、条件不一致なら false を返す。SQLx はバイナリ照合順序の主キーとトランザクション内の書き込み直列化、fjall は単一writerトランザクションで同じ挙動にする。検索は索引キーの範囲走査で行う。
+
+設定 `[storage]` の driver は `postgresql` または `fjall`。各DBは独立した領域であり、起動時に選択する。postgresql は url_env（既定 SOUSARC_DATABASE_URL）、fjall は path を使う。専用DBにアプリ用テーブルを初期化し、データ形式の版を検査する。fjall は権威プロセスが排他オープンする。
+
+## 文書APIと表示
+
+認可済みの次のGETは application/msgpack の文字列キーmap、またはその配列を返す。JSON表現の全UUIDは文字列。Rustの型は sousarc-model に置く。
+
+| API | 応答 |
+| --- | --- |
+| /api/v1/workshops | Workshop の配列。自分の一覧 |
+| /api/v1/workshops/{key}/tree | Tree。Book、親子Page、可視のTagを文書順に返す |
+| /api/v1/documents/{key} | Book、Page、本文を持つTagのSSDF。本文のない対象は204 |
+| /api/v1/tags/{key}/documents | このTagが付いた閲覧可能な Entry の配列 |
+| /api/v1/search?q=語&workshop=UUID | Hit の配列。workshop省略時は閲覧可能なWorkShopを横断 |
+
+Workshop は key, id, title。Entry は key, kind（book/page/tag）, id（任意）, title, parent（Book/親Page、Book Local TagならBookのkey）, workshop（Global Tag以外の所属key）, scope（Tagのみ global/workshop/book）。任意項目はnullを許す。Tree は workshop と entries。Hit は entry, field（title/id/heading/body）, anchor（任意）, snippet。画面はTag選択で関連文書に移動し、本文一致から該当セクションへスクロールする。
+
+SSDFは schema_version 1 と doc-root を持ち、現行モックの表示要素を扱う。セクションと表に anchor を付ける。ノードに割り当てた64bitキーはBase64URL文字列で渡し、ブラウザの数値変換を避ける。本文保存は名前付きMessagePackをZstd圧縮し、転送は展開したMessagePack。設定の展開後上限は既定128MiB。WASMが共有型で受信値をデコードし、型付きノードをReactが描画する。画面切替・ログアウト後は古い応答を破棄する。
+
+管理CLI `sousarc-authority seed-sprites --owner USER --config FILE` は登録済み利用者を解決してサンプル一式を原子的に投入する。fjall の投入時は権威を停止してからCLIを開く。元のBook・Pageキーと順序を保存し、同一所有者の再実行では二重生成しない。他の所有者とのキー衝突では一式を変更せずにエラーを返す。モックのタグはBook配下のタグ定義として保存する。付与先と定義の所属を独立に扱う。
+
+索引は所有者・WorkShop・正規化文字列をキーに、文書と該当セクションを指す。NFKC・小文字化・前後空白除去を両DBで共通化する。インライン装飾の切れ目を連結し、名前・文字列ID・見出し・段落・リスト項目・表セルごとに前方一致を判定する。同じ文書・セクションの重複をまとめ、安定順で返す。原文と索引を同じ投入で確定させ、既存SSDFからの索引再構築を用意する。
+
+## 実装と受入順
+
+1. 親が workspace、保存契約、共有DTOを固定する。
+2. PostgreSQL、fjall、SSDF/WASMを専用Worktreeで実装し、契約試験と7本文の往復で照合する。
+3. 認証、文書取得・検索、Reactを接続し、両DBで同じ公開HTTPS入口から検証する。
+4. Passkey・ML-DSAの登録と再ログイン、認証器追加、メール復旧、無権限アクセス、再起動後の閲覧、索引の一致を試す。「交換札」と「受け取る」は「スプライトの通貨」の同じ節を指す。誤PIN・期限切れ・同時消費・証明書不一致・古い画面応答も検証する。親が統合した版でGraphifyを再生成する。
