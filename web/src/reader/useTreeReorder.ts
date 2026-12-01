@@ -11,6 +11,7 @@ type Drag = {
   x: number
   y: number
   started: boolean
+  scrollFrame?: number
   marked?: HTMLElement
 }
 
@@ -30,6 +31,7 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
     const gesture = drag.current
     if (!gesture) return null
     drag.current = null
+    if (gesture.scrollFrame !== undefined) cancelAnimationFrame(gesture.scrollFrame)
     if (gesture.marked) delete gesture.marked.dataset.reorderPlacement
     if (gesture.handle.hasPointerCapture(gesture.pointerId)) gesture.handle.releasePointerCapture(gesture.pointerId)
     return gesture
@@ -103,8 +105,7 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
     }
   }
 
-  function dropAt(event: PointerEvent, gesture: Drag) {
-    const hit = document.elementFromPoint(event.clientX, event.clientY)
+  function dropAt(hit: Element | null, y: number, gesture: Drag) {
     const branch = hit?.closest<HTMLElement>('li.reader-branch')
     if (!branch || !list.current?.contains(branch)) return null
     const anchor = rows.get(branch.dataset.entryKey ?? '')
@@ -113,27 +114,57 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
       || source.entry.parent !== gesture.row.entry.parent || source.entry.kind !== gesture.row.entry.kind) return null
     // 展開中の親の開閉ボタンは配下まで伸びる。挿入先の判定には見出し行の高さだけを使う。
     const rect = branch.querySelector(':scope > .reader-entry')!.getBoundingClientRect()
-    if (event.clientY < rect.top || event.clientY >= rect.bottom) return null
-    const placement: Placement = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+    if (y < rect.top || y >= rect.bottom) return null
+    const placement: Placement = y < rect.top + rect.height / 2 ? 'before' : 'after'
     if (anchor.index === source.index + (placement === 'before' ? 1 : -1)) return null
     return { branch, anchor: anchor.entry, placement }
   }
+
+  function preview(gesture: Drag) {
+    if (gesture.scrollFrame !== undefined) cancelAnimationFrame(gesture.scrollFrame)
+    gesture.scrollFrame = undefined
+    const hit = document.elementFromPoint(gesture.x, gesture.y)
+    const drop = dropAt(hit, gesture.y, gesture)
+    if (gesture.marked && gesture.marked !== drop?.branch) delete gesture.marked.dataset.reorderPlacement
+    gesture.marked = drop?.branch
+    if (drop) drop.branch.dataset.reorderPlacement = drop.placement
+
+    // ナビの端に保持すると、指を止めたまま画面外の兄弟まで移動できる。
+    const pane = list.current?.closest<HTMLElement>('.reader-nav-body')
+    if (!pane || !pane.contains(hit) || pane.scrollHeight <= pane.clientHeight) return
+    const rect = pane.getBoundingClientRect()
+    const band = Math.min(48, rect.height / 4)
+    const fromTop = gesture.y - rect.top
+    const fromBottom = rect.bottom - gesture.y
+    const nearest = Math.min(fromTop, fromBottom)
+    if (nearest < 0 || nearest >= band) return
+    const step = Math.ceil(12 * (1 - nearest / band)) * (fromTop < fromBottom ? -1 : 1)
+    gesture.scrollFrame = requestAnimationFrame(() => {
+      const previous = pane.scrollTop
+      pane.scrollTop += step
+      gesture.scrollFrame = undefined
+      if (pane.scrollTop !== previous) preview(gesture)
+    })
+  }
+
+  useLayoutEffect(() => {
+    if (drag.current?.started) preview(drag.current)
+  }, [rows])
 
   function move(event: PointerEvent) {
     const gesture = drag.current
     if (gesture?.pointerId !== event.pointerId) return
     if (!gesture.started && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < 6) return
     gesture.started = true
-    const drop = dropAt(event, gesture)
-    if (gesture.marked && gesture.marked !== drop?.branch) delete gesture.marked.dataset.reorderPlacement
-    gesture.marked = drop?.branch
-    if (drop) drop.branch.dataset.reorderPlacement = drop.placement
+    gesture.x = event.clientX
+    gesture.y = event.clientY
+    preview(gesture)
   }
 
   function up(event: PointerEvent) {
     const gesture = drag.current
     if (gesture?.pointerId !== event.pointerId) return
-    const drop = gesture.started ? dropAt(event, gesture) : null
+    const drop = gesture.started ? dropAt(document.elementFromPoint(event.clientX, event.clientY), event.clientY, gesture) : null
     if (drop) {
       stopDrag()
       void submit(gesture.row, drop.anchor, drop.placement)
