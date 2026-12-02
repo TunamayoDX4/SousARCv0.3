@@ -67,7 +67,9 @@ export function ReaderMenus({ menu, close, canSplit, navigate, applied }: {
       if (!controller.signal.aborted && result.revision && result.count > 0) setPaste({ menu, clip, target, revision: result.revision })
     }, err => {
       if (controller.signal.aborted) return
-      if (!(err instanceof ReaderHttpError) || ![400, 403, 404, 409, 422].includes(err.status)) {
+      if (clip.mode === 'cut' && err instanceof ReaderHttpError && err.status === 409) {
+        setNotice('移動先に同じIDの文書があります。元のIDを維持できないため貼り付けられません。')
+      } else if (!(err instanceof ReaderHttpError) || ![400, 403, 404, 409, 422].includes(err.status)) {
         setProblem('貼付け先を確認できませんでした。')
       }
     })

@@ -233,12 +233,17 @@ test('moving a book to another workshop retains a descendant editor and its unsa
   await expect(selector).toHaveValue(second.key)
 })
 
-test('an empty workshop list supports creating the first workshop and opening its first book', async ({ page }) => {
+test('creation selects each new workshop and opens the created book and local tag', async ({ page }) => {
   const catalog: { workshops: Workshop[]; entries: Entry[] } = { workshops: [], entries: [] }
   await mount(page, async cmd => {
     if (cmd.action === 'create_workshop') {
-      catalog.workshops.push(workshop)
-      return { ...result, workshop }
+      const created = { key: cmd.id, id: cmd.id, title: cmd.title }
+      catalog.workshops.push(created)
+      return { ...result, workshop: created }
+    }
+    if (cmd.action === 'create_tag') {
+      catalog.entries.push(tag)
+      return { ...result, entry: tag }
     }
     if (cmd.action === 'create_book') {
       catalog.entries.push(book)
@@ -263,4 +268,30 @@ test('an empty workshop list supports creating the first workshop and opening it
   await dialog.getByLabel('タイトル').fill(book.title)
   await dialog.getByRole('button', { name: '作成' }).click()
   await expect(page.getByRole('article', { name: book.title })).toBeVisible()
+  await row(page, 'book').press('ContextMenu')
+  await item(page, '新規文書の作成').click()
+  await item(page, '新規Tagの作成').click()
+  await dialog.getByLabel('タイトル').fill(tag.title)
+  await dialog.getByRole('button', { name: '作成' }).click()
+  await expect(page.getByRole('group', { name: '文書情報', exact: true })).toContainText('Book Local Tag')
+  await background.press('ContextMenu')
+  await item(page, '新規文書の作成').click()
+  await item(page, '新規WorkShopの作成').click()
+  await dialog.getByLabel('タイトル').fill('Second workshop')
+  await dialog.getByLabel('ID').fill('second')
+  await dialog.getByRole('button', { name: '作成' }).click()
+  await expect(page.getByRole('combobox', { name: 'WorkShop', exact: true })).toHaveValue('second')
+})
+
+test('an ID collision explains why a cut cannot be pasted while other incompatible targets stay silent', async ({ page }) => {
+  await mount(page, async cmd => cmd.action === 'check_paste' && cmd.target.target_key === 'book' ? 409 : 400)
+  await row(page, 'page').press('ContextMenu')
+  await item(page, 'Pageの切取り').click()
+  await row(page, 'book').press('ContextMenu')
+  await expect(page.getByRole('status').filter({ hasText: '移動先に同じID' })).toBeVisible()
+  await expect(item(page, 'Pageの貼付け')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await row(page, 'local').press('ContextMenu')
+  await expect(page.getByRole('status').filter({ hasText: '移動先に同じID' })).toHaveCount(0)
+  await expect(item(page, 'Pageの貼付け')).toHaveCount(0)
 })
