@@ -684,52 +684,6 @@ async fn same_book_placements_keep_ids_and_change_only_the_affected_orders()
   assert_eq!(version(&moved, &b.left), version(&last, &b.left));
 }
 
-// 比較前のスナップショットを確実に古くし、再読込後の判定と確定結果を検証する。
-struct CommitGate {
-  store: Memory,
-  write_key: String,
-  armed: std::sync::atomic::AtomicBool,
-  reached: tokio::sync::Notify,
-  resume: tokio::sync::Notify,
-}
-
-impl CommitGate {
-  fn new(write_key: String) -> Arc<Self> {
-    Arc::new(Self {
-      store: Memory::default(),
-      write_key,
-      armed: true.into(),
-      reached: Default::default(),
-      resume: Default::default(),
-    })
-  }
-}
-
-#[async_trait]
-impl Store for CommitGate {
-  async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-    self.store.get(key).await
-  }
-  async fn scan(&self, prefix: &str) -> Result<Vec<Record>> {
-    self.store.scan(prefix).await
-  }
-  async fn commit_before(
-    &self,
-    batch: Batch,
-    expires_at: Option<u64>,
-  ) -> Result<bool> {
-    if batch.writes.iter().any(|(k, _)| k == &self.write_key)
-      && self
-        .armed
-        .swap(false, std::sync::atomic::Ordering::SeqCst)
-    {
-      self.reached.notify_one();
-      self.resume.notified().await;
-    }
-    self.store.commit_before(batch, expires_at).await
-  }
-}
-
 #[tokio::test]
 async fn a_save_started_before_move_retries_with_effective_parent_and_preserves_a_concurrent_child()
  {

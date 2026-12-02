@@ -94,9 +94,9 @@ impl OrderRecord {
   }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Siblings {
-  keys: Vec<Uuid>,
+  pub(crate) keys: Vec<Uuid>,
   revision: Option<String>,
 }
 
@@ -138,12 +138,13 @@ impl Siblings {
   }
 }
 
+#[derive(Clone)]
 struct Position {
   rank: usize,
   book: Option<Uuid>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Projection {
   groups: BTreeMap<Group, Siblings>,
   pub(super) ordered: Vec<Uuid>,
@@ -272,30 +273,53 @@ impl Projection {
     view
   }
 
+  pub(super) fn hide_marked(
+    &mut self,
+    entries: &BTreeMap<Uuid, EntryRow>,
+    marks: &HashSet<Uuid>,
+  ) {
+    // ordered traverses parents before children. Inherit a parent's mark
+    // without modifying descendant records or their individual marks.
+    let mut hidden = marks.clone();
+    self.ordered.retain(|key| {
+      if entries
+        .get(key)
+        .and_then(|row| row.entry.parent.as_deref())
+        .and_then(parse_key)
+        .is_some_and(|p| hidden.contains(&p))
+      {
+        hidden.insert(*key);
+      }
+      !hidden.contains(key)
+    });
+    self.positions.retain(|key, _| !hidden.contains(key));
+    self.groups.retain(|group, siblings| {
+      siblings.keys.retain(|key| !hidden.contains(key));
+      !group.parent.is_some_and(|p| hidden.contains(&p))
+    });
+  }
+
+  pub(super) fn children(
+    &self,
+    workshop: Uuid,
+    parent: Uuid,
+    kind: Kind,
+  ) -> &[Uuid] {
+    self
+      .siblings(Group {
+        workshop,
+        parent: Some(parent),
+        kind,
+      })
+      .map_or(&[], |siblings| siblings.keys.as_slice())
+  }
+
   pub(crate) fn rank(&self, key: Uuid) -> Option<usize> {
     self.positions.get(&key).map(|position| position.rank)
   }
 
   pub(crate) fn book(&self, key: Uuid) -> Option<Uuid> {
     self.positions.get(&key)?.book
-  }
-
-  pub(crate) fn page_subtree(
-    &self,
-    workshop: Uuid,
-    root: Uuid,
-  ) -> HashSet<Uuid> {
-    let mut subtree = HashSet::new();
-    let mut pending = vec![root];
-    while let Some(key) = pending.pop() {
-      subtree.insert(key);
-      if let Some(children) =
-        self.siblings(Group::pages(workshop, key))
-      {
-        pending.extend(&children.keys);
-      }
-    }
-    subtree
   }
 
   pub(crate) fn siblings(

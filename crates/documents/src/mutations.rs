@@ -1,4 +1,5 @@
 //! 作業版・保存要求の結果・検索索引・配信イベントを同じ比較付きバッチで確定する。
+mod library;
 mod page_move;
 
 use crate::{
@@ -50,6 +51,7 @@ pub fn editor_router(
   hooks: DocumentHooks,
 ) -> Router {
   Router::new()
+    .route("/library/command", post(library::command))
     .route("/pages", post(create))
     .route("/workshops/{key}/tree/reorder", post(reorder))
     .route(
@@ -181,6 +183,13 @@ struct Change {
   body: Option<(Arc<Document>, Vec<u8>)>,
 }
 
+fn valid_id(id: &str) -> bool {
+  (4..=32).contains(&id.len())
+    && id.bytes().all(|c| {
+      c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')
+    })
+}
+
 impl Operation {
   fn prepare(self, limit: usize) -> Result<Change, ApiError> {
     // 名前付きDTOに戻してからハッシュし、フィールド順や整数の表記の違いを取り除く。
@@ -191,13 +200,7 @@ impl Operation {
       Self::Create(input) => {
         let parent = parse_key(&input.parent_key)
           .ok_or(ApiError::NOT_FOUND)?;
-        if input.id.as_deref().is_some_and(|id| {
-          !(4..=32).contains(&id.len())
-            || !id.bytes().all(|c| {
-              c.is_ascii_alphanumeric()
-                || matches!(c, b'-' | b'_')
-            })
-        }) {
+        if input.id.as_deref().is_some_and(|id| !valid_id(id)) {
           return Err(ApiError(StatusCode::BAD_REQUEST));
         }
         (
@@ -347,8 +350,18 @@ impl Editor {
         return Err(ApiError(StatusCode::FORBIDDEN));
       }
       if let Some(bytes) = self.store.get(&request_key).await? {
+        if self.store.get(&namespace.revision()).await?
+          != before
+        {
+          continue;
+        }
         let completed: Completed = decode(&bytes)?;
         return if completed.fingerprint == change.fingerprint {
+          editable(
+            &catalog,
+            parse_key(&completed.receipt.entry.key)
+              .ok_or(ApiError::NOT_FOUND)?,
+          )?;
           Ok(completed.receipt)
         } else {
           Err(ApiError(StatusCode::CONFLICT))
@@ -501,7 +514,7 @@ async fn reorder(
       return Err(ApiError(StatusCode::BAD_REQUEST));
     }
     let siblings = catalog
-      .projection
+      .retained()
       .siblings(group)
       .context("visible group missing")?;
     if input.base_revision != siblings.revision() {

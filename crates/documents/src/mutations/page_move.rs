@@ -82,7 +82,7 @@ pub(super) async fn move_page(
     {
       return Err(ApiError(StatusCode::CONFLICT));
     }
-    let view = &catalog.projection;
+    let view = catalog.retained();
     let original = view
       .siblings(original_group)
       .context("visible source group missing")?;
@@ -99,7 +99,8 @@ pub(super) async fn move_page(
     }) {
       return Err(ApiError(StatusCode::BAD_REQUEST));
     }
-    let subtree = view.page_subtree(workshop, source);
+    let subtree: HashSet<_> =
+      catalog.subtree(source, true).into_iter().collect();
     if subtree.contains(&to)
       || anchor.is_some_and(|(key, _)| key == source)
     {
@@ -178,7 +179,7 @@ fn conflicting_ids(
   let mut conflicts = BTreeSet::new();
   for &key in subtree {
     if let Some(id) = catalog
-      .entry(key)
+      .retained_entry(key)
       .and_then(|row| row.entry.id.as_deref())
       && !ids.insert(id)
     {
@@ -211,6 +212,7 @@ async fn suspended_tags(
       if let Some(page) =
         key.strip_prefix(&prefix).and_then(parse_key)
         && subtree.contains(&page)
+        && catalog.entry(page).is_some()
       {
         suspended.push(SuspendedTag {
           page_key: page.to_string(),

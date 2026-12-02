@@ -7,7 +7,7 @@ use sousarc_model::{
   DocumentCrumb, Entry, Kind, Scope, User, Workshop,
 };
 use sousarc_store::{Batch, SharedStore};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,6 +55,10 @@ impl Namespace {
 
   pub(crate) fn page_parent(self, key: Uuid) -> String {
     format!("{}parent/{key}", self.prefix("catalog"))
+  }
+
+  pub(crate) fn deletion(self, key: Uuid) -> String {
+    format!("{}deleted/{key}", self.prefix("catalog"))
   }
 
   pub(crate) fn working_entry(self, key: Uuid) -> String {
@@ -115,11 +119,16 @@ pub(crate) fn decode<T: DeserializeOwned>(
   rmp_serde::from_slice(bytes).context("decode document record")
 }
 
-pub(crate) fn advance(batch: &mut Batch, namespace: Namespace) {
+pub(crate) fn advance(
+  batch: &mut Batch,
+  namespace: Namespace,
+) -> Uuid {
+  let revision = Uuid::now_v7();
   batch.writes.push((
     namespace.revision(),
-    Some(Uuid::now_v7().as_bytes().to_vec()),
+    Some(revision.as_bytes().to_vec()),
   ));
+  revision
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -211,6 +220,8 @@ pub(crate) struct Catalog {
   global: BTreeMap<Uuid, EntryRow>,
   working: BTreeMap<Uuid, WorkingVersion>,
   pub(crate) projection: Projection,
+  retained: Option<Projection>,
+  pub(crate) marks: HashSet<Uuid>,
 }
 
 impl Catalog {
@@ -232,6 +243,7 @@ impl Catalog {
     let mut changes = BTreeMap::new();
     let mut orders = BTreeMap::new();
     let mut parents = Vec::new();
+    let mut marks = HashSet::new();
     for (key, data) in &local_rows {
       let relative = &key[local.len()..];
       if let Some(key) = relative.strip_prefix("workshop/") {
@@ -251,6 +263,10 @@ impl Catalog {
             &working.row.entry.key
           })?;
         changes.insert(key, working);
+      } else if let Some(key) =
+        relative.strip_prefix("deleted/")
+      {
+        marks.insert(Uuid::parse_str(key)?);
       } else if let Some(path) = relative.strip_prefix("order/")
       {
         let record: OrderRecord = decode(data)?;
@@ -278,9 +294,16 @@ impl Catalog {
         row.entry.parent = Some(parent.to_string());
       }
     }
-    let projection =
+    let mut projection =
       Projection::build(&workshops, &entries, &global, orders);
+    let retained =
+      (!marks.is_empty()).then(|| projection.clone());
+    if retained.is_some() {
+      projection.hide_marked(&entries, &marks);
+    }
     Ok(Self {
+      retained,
+      marks,
       projection,
       workshops,
       entries,
@@ -339,16 +362,95 @@ impl Catalog {
     &self,
     book: Uuid,
   ) -> impl Iterator<Item = &str> {
-    self.visible().filter_map(move |(key, row)| {
-      let id = row.entry.id.as_deref()?;
-      let namespace = match row.entry.scope {
-        Some(Scope::Book) => {
-          row.entry.parent.as_deref().and_then(parse_key)
-        }
-        _ => self.projection.book(key),
-      };
-      (namespace == Some(book)).then_some(id)
+    self.retained_rows().filter_map(move |(key, row)| {
+      (self.containing_book(key, &row.entry) == Some(book))
+        .then_some(row.entry.id.as_deref())
+        .flatten()
     })
+  }
+
+  pub(crate) fn containing_book(
+    &self,
+    key: Uuid,
+    entry: &Entry,
+  ) -> Option<Uuid> {
+    if entry.scope == Some(Scope::Book) {
+      entry.parent.as_deref().and_then(parse_key)
+    } else {
+      self.retained().book(key)
+    }
+  }
+
+  pub(crate) fn retained_rows(
+    &self,
+  ) -> impl Iterator<Item = (Uuid, &EntryRow)> {
+    self
+      .retained()
+      .ordered
+      .iter()
+      .map(|&key| (key, self.row(key)))
+  }
+
+  // Only structurally reachable records belong to the retained tree.
+  // Maintenance, collision checks and restoration also need inactive rows.
+  pub(crate) fn retained(&self) -> &Projection {
+    self.retained.as_ref().unwrap_or(&self.projection)
+  }
+
+  pub(crate) fn retained_entry(
+    &self,
+    key: Uuid,
+  ) -> Option<&EntryRow> {
+    self.retained().rank(key)?;
+    Some(self.row(key))
+  }
+
+  pub(crate) fn workshop_ids(
+    &self,
+    workshop: &str,
+  ) -> impl Iterator<Item = &str> {
+    self.retained().ordered.iter().filter_map(move |&key| {
+      let row = &self.row(key).entry;
+      (row.parent.is_none()
+        && row.workshop.as_deref() == Some(workshop))
+      .then_some(row.id.as_deref())
+      .flatten()
+    })
+  }
+
+  pub(crate) fn subtree(
+    &self,
+    root: Uuid,
+    include_marked: bool,
+  ) -> Vec<Uuid> {
+    let view = self.retained();
+    let mut ordered = Vec::new();
+    let mut pending = vec![root];
+    while let Some(key) = pending.pop() {
+      if key != root
+        && !include_marked
+        && self.marks.contains(&key)
+      {
+        continue;
+      }
+      ordered.push(key);
+      let entry = &self.row(key).entry;
+      if let Some(ws) =
+        entry.workshop.as_deref().and_then(parse_key)
+      {
+        if entry.kind == Kind::Book {
+          pending.extend(
+            view.children(ws, key, Kind::Tag).iter().rev(),
+          );
+        }
+        if matches!(entry.kind, Kind::Book | Kind::Page) {
+          pending.extend(
+            view.children(ws, key, Kind::Page).iter().rev(),
+          );
+        }
+      }
+    }
+    ordered
   }
 
   pub(crate) fn entry(&self, key: Uuid) -> Option<&EntryRow> {
@@ -493,6 +595,19 @@ impl Catalog {
     tag: &Entry,
     target: &Entry,
   ) -> bool {
+    Self::can_assign_in_book(
+      tag,
+      target,
+      parse_key(&target.key)
+        .and_then(|key| self.projection.book(key)),
+    )
+  }
+
+  pub(crate) fn can_assign_in_book(
+    tag: &Entry,
+    target: &Entry,
+    book: Option<Uuid>,
+  ) -> bool {
     let Some(workshop) = target.workshop.as_deref() else {
       return false;
     };
@@ -506,12 +621,10 @@ impl Catalog {
       }
       Some(Scope::Book) => {
         tag.workshop.as_deref() == Some(workshop)
-          && parse_key(&target.key)
-            .and_then(|key| self.projection.book(key))
-            .is_some_and(|book| {
-              tag.parent.as_deref().and_then(parse_key)
-                == Some(book)
-            })
+          && book.is_some_and(|book| {
+            tag.parent.as_deref().and_then(parse_key)
+              == Some(book)
+          })
       }
       None => false,
     }
