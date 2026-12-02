@@ -6,7 +6,7 @@ import { documentMenu, type MenuTarget } from './documentMenu.ts'
 import { LibraryDialog, libraryProblem, type LibraryWrite, type LibraryDialogRequest } from './LibraryDialog'
 import { libraryCommand, type LibraryResult, type TransferTarget } from './libraryApi.ts'
 import { readerRoutes, ReaderHttpError } from './api.ts'
-import { readResource } from './useResource'
+import { readResource, useResource } from './useResource'
 import type { Destination, DocumentAction } from './menuTabs.ts'
 import type { Entry } from './types.ts'
 
@@ -40,6 +40,10 @@ export function ReaderMenus({ menu, close, canSplit, navigate, applied }: {
   navigate: (target: MenuTarget, action: DocumentAction, destination: Destination) => void
   applied: (command: LibraryWrite, receipt: LibraryResult, signal: AbortSignal, sourceId?: number) => Promise<void>
 }) {
+  const entry = menu?.target.entry
+  const knownHeader = menu?.target.header
+  const { result } = useResource('documentHeader', entry && !knownHeader ? readerRoutes.documentHeader(entry.key) : null)
+  const info = knownHeader ?? (result.phase === 'ready' ? result.value : null)
   const [clip, setClip] = useState<Clipboard | null>(null)
   const [paste, setPaste] = useState<{ menu: MenuInvocation; clip: Clipboard; target: TransferTarget; revision: string }>()
   const [dialog, setDialog] = useState<LibraryDialogRequest | null>(null)
@@ -75,7 +79,7 @@ export function ReaderMenus({ menu, close, canSplit, navigate, applied }: {
     const controller = new AbortController()
     copying.current = controller
     try {
-      const header = await readResource('documentHeader', readerRoutes.documentHeader(entry.key), controller.signal)
+      const header = info ?? await readResource('documentHeader', readerRoutes.documentHeader(entry.key), controller.signal)
       const url = documentUrl(header.breadcrumbs.map(crumb => crumb.segment).join('/'), location.origin)
       try {
         await navigator.clipboard.writeText(url)
@@ -91,6 +95,7 @@ export function ReaderMenus({ menu, close, canSplit, navigate, applied }: {
   function items({ target }: MenuInvocation) {
     const entry = target.entry
     return documentMenu(target, {
+      permissions: info,
       navigate: (action, destination) => navigate(target, action, destination),
       split: edge => canSplit(target.sourceId, edge),
       create: type => setDialog({ kind: 'create', type, target }),

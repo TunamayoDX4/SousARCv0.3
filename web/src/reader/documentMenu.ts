@@ -1,9 +1,10 @@
 import type { MenuItem } from './contextMenuTypes.ts'
 import type { Destination, DocumentAction } from './menuTabs.ts'
-import type { Entry, Tree, Workshop } from './types.ts'
+import type { DocumentHeader, Entry, Tree, Workshop } from './types.ts'
 
 export interface MenuTarget {
   area: 'tree' | 'document'
+  header?: DocumentHeader
   sourceId: number
   workshop: Workshop | null
   entry: Entry | null
@@ -11,6 +12,7 @@ export interface MenuTarget {
 }
 export type CreateKind = 'WorkShop' | 'Book' | 'Tag'
 export interface MenuActions {
+  permissions: Pick<DocumentHeader, 'can_create_child_page' | 'can_update_document'> | null
   navigate: (action: DocumentAction, destination: Destination) => void
   split: (edge: 'bottom' | 'right') => boolean
   create: (kind: CreateKind) => void
@@ -35,7 +37,8 @@ const kinds = { book: 'Book', page: 'Page', tag: 'Tag' } as const
 
 export function documentMenu(target: MenuTarget, a: MenuActions): MenuItem[] {
   const { area, entry, workshop } = target
-  const editable = !!entry && entry.scope !== 'global'
+  const owned = !!entry && entry.scope !== 'global'
+  const editable = owned && a.permissions?.can_update_document === true
   const items: MenuItem[] = []
   function destinations(label: string, command: DocumentAction, suffix: string) {
     const prefix = area === 'tree' ? '文書を' : ''
@@ -61,16 +64,16 @@ export function documentMenu(target: MenuTarget, a: MenuActions): MenuItem[] {
     if (workshop) create.push(action('新規Bookの作成', () => a.create('Book')))
   }
   if (workshop) create.push(action('新規Tagの作成', () => a.create('Tag')))
-  if (entry && entry.kind !== 'tag') create.push(action('新規Pageの作成', () => a.navigate('createPage', 'tab')))
+  if (entry && entry.kind !== 'tag' && a.permissions?.can_create_child_page) create.push(action('新規Pageの作成', () => a.navigate('createPage', 'tab')))
   if (create.length) items.push(submenu('新規文書の作成', create))
 
   const commands: MenuItem[] = []
   if (entry) {
     commands.push(action('リンクのコピー', a.link), action(kinds[entry.kind] + 'のコピー', () => a.clip('copy')))
-    if (editable) commands.push(action(kinds[entry.kind] + 'の切取り', () => a.clip('cut')))
+    if (owned) commands.push(action(kinds[entry.kind] + 'の切取り', () => a.clip('cut')))
   }
   if (a.paste) commands.push(action(kinds[a.paste.kind] + 'の貼付け', a.paste.run))
-  if (editable) commands.push(action(kinds[entry!.kind] + 'の削除', a.remove))
+  if (owned) commands.push(action(kinds[entry.kind] + 'の削除', a.remove))
   if (!entry && workshop) commands.push(action('削除済み文書', a.trash))
   if (commands.length) items.push({ kind: 'separator' }, ...commands)
   return items

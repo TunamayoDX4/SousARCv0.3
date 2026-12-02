@@ -85,7 +85,8 @@ test('creation determines local scope from the clicked row, including tags and n
 test('tree and reading menus order their actions and restrict global tags and empty backgrounds', () => {
   const target: MenuTarget = { area: 'tree', workshop, entry: page, book, sourceId: 1 }
   const noop = () => {}
-  const actions: MenuActions = { navigate: noop, split: () => false, create: noop, link: noop, clip: noop, remove: noop, trash: noop }
+  const actions: MenuActions = { permissions: { can_create_child_page: true, can_update_document: true },
+    navigate: noop, split: () => false, create: noop, link: noop, clip: noop, remove: noop, trash: noop }
   const labels = (target: MenuTarget, a = actions) => documentMenu(target, a).map(i => i.kind === 'separator' ? '---' : i.label)
   assert.deepEqual(labels(target), ['文書を開く', '新しいタブで文書を開く', '文書を編集', '新しいタブで文書を編集',
     '新規文書の作成', '---', 'リンクのコピー', 'Pageのコピー', 'Pageの切取り', 'Pageの削除'])
@@ -94,6 +95,8 @@ test('tree and reading menus order their actions and restrict global tags and em
   ])
   assert.deepEqual(labels({ ...target, area: 'document' }), ['新しいタブに複製', '編集', '新しいタブで編集', 'リンクのコピー'])
   assert.deepEqual(labels({ ...target, area: 'document', entry: global }), ['新しいタブに複製', 'リンクのコピー'])
+  assert.deepEqual(labels({ ...target, area: 'document' }, { ...actions, permissions: null }),
+    ['新しいタブに複製', 'リンクのコピー'])
   const background = documentMenu({ ...target, entry: null, workshop: null }, actions)
   assert.equal(background.length, 1)
   assert.equal(background[0].kind, 'submenu')

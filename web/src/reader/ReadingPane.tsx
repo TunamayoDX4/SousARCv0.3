@@ -7,7 +7,7 @@ import { menuHandlers } from './ReaderMenus'
 import type { MenuAnchor } from './contextMenuTypes.ts'
 import { ResourceStatus } from './ResourceStatus'
 import { updateTab, type ReaderTab, type Search, type Tabs } from './tabs.ts'
-import type { Entry, Hit, Workshop } from './types.ts'
+import type { DocumentHeader, Entry, Hit, Workshop } from './types.ts'
 import { useResource } from './useResource'
 
 type OpenEntry = (entry: Entry, anchor?: string | null) => void
@@ -82,7 +82,7 @@ type PaneProps = {
   metadataPhase: 'idle' | 'loading' | 'ready' | 'error' | 'missing'
   retryMetadata: () => void
   onOpen: OpenEntry
-  onDocumentMenu: (anchor: MenuAnchor, entry: Entry) => void
+  onDocumentMenu: (anchor: MenuAnchor, entry: Entry, header?: DocumentHeader) => void
   onCreateChild: (tab: ReaderTab, entry: Entry) => void
   onUpdate: (tab: ReaderTab, entry: Entry) => void
   onReturn: () => void
@@ -134,7 +134,8 @@ export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefr
 
   return (
     <div id={panelId} className="reader-panel" role="tabpanel" aria-labelledby={`reader-tab-${tab.id}`} tabIndex={-1}
-      {...(entry && !search && menuHandlers(anchor => onDocumentMenu(anchor, entry)))}>
+      {...(entry && !search && menuHandlers(anchor => onDocumentMenu(anchor, entry,
+        header.result.phase === 'ready' ? header.result.value : undefined)))}>
       {entry && !search && <DocumentViewHeader entry={entry}
         info={header.result.phase === 'ready' ? header.result.value : null}
         failed={header.result.phase === 'error' || header.result.phase === 'missing'} retry={header.retry} onOpen={onOpen}

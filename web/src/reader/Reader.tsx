@@ -297,7 +297,7 @@ export default function Reader({ owner, displayName, accountControls }: {
         workshops={workshops} visible={visible && (!narrow || !navOpen)} navOpen={navOpen}
         refresh={refresh} orderRefresh={orderRefresh}
         syncAddress={tab.id === current.id && addressTarget !== null && addressTarget === info.entry?.key}
-        onDocumentMenu={(anchor, entry) => setMenu({ anchor, target: { area: 'document', entry, sourceId: tab.id,
+        onDocumentMenu={(anchor, entry, header) => setMenu({ anchor, target: { area: 'document', entry, header, sourceId: tab.id,
           workshop: info.workshop ?? null, book: null } })}
         onCreateChild={createChildPage} onUpdate={updateDocument}
         openNav={() => { select(tab.id); toggleNav(true) }} onOpen={(target, anchor) => openEntry(tab, target, anchor)}
