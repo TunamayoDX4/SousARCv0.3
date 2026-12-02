@@ -61,8 +61,26 @@
 .reader-document-tags li { min-width: 0; }
 .reader-document-tags button { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .reader-document-tags small { color: #454545; }
-.reader-document-summary { margin: 0; font-size: 0.85rem; }
-.reader-document-summary > span { color: #454545; font-weight: 600; }
+.reader-document-summary { margin: 0; font-size: 0.85rem; white-space: pre-wrap; }
+.reader-document-summary > span, .reader-document-overview-label { color: #454545; font-weight: 600; }
+.reader-document-overview { font-size: 0.85rem; min-width: 0; }
+.reader-document-overview-label { display: block; }
+.document-overview-fallback { margin: 0; white-space: pre-wrap; }
+.document-overview-content { display: flow-root; line-height: 1.5; overflow-wrap: anywhere; }
+.document-overview-content :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, table) { margin-block: 0.3em; }
+.document-overview-content > :first-child { margin-block-start: 0; }
+.document-overview-content > :last-child { margin-block-end: 0; }
+.document-overview-content :where(h1, h2, h3, h4, h5, h6) { font-size: 1em; line-height: 1.35; font-weight: 650; }
+.document-overview-content h1 { font-size: 1.14em; }
+.document-overview-content h2 { font-size: 1.07em; }
+.document-overview-content :where(ul, ol) { padding-inline-start: 1.4em; }
+.document-overview-content blockquote { margin-inline: 0; padding-inline-start: 0.6em; border-inline-start: 2px solid var(--border); }
+.document-overview-content pre { overflow: auto; background: var(--frame); padding: 0.35em; }
+.document-overview-content table { border-collapse: collapse; }
+.document-overview-content :is(th, td) { padding: 0.12em 0.35em; border: 1px solid var(--border); }
+.document-overview-content a[href] { color: #235899; }
+.reader-document-link-status { padding-inline: 0.5rem; font-size: 0.85rem; }
+.reader-document-link-status p { margin-block: 0.2rem; }
 .reader-address-status { padding: 0.2rem 0.5rem; border-bottom: 1px solid var(--border); }
 
 .reader-content, .reader-results, .reader-return, .reader-main .reader-status {

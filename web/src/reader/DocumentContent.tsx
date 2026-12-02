@@ -1,10 +1,9 @@
 import { createContext, Fragment, useContext, type ReactNode } from 'react'
 import { CodeBlock } from '../editor/CodeBlock'
-import { documentLink } from './documentLink'
+import { documentLink, type OpenDocumentLink } from './documentLink'
 import type { BlockNode, DocumentBody, InlineNode, TableRow } from './types.ts'
 
-type OpenDocument = (key: string, anchor: string | null) => void
-const DocumentNavigation = createContext<OpenDocument | undefined>(undefined)
+const DocumentNavigation = createContext<OpenDocumentLink | undefined>(undefined)
 
 function InlineLink({ href, children }: { href: string; children: ReactNode }) {
   const navigate = useContext(DocumentNavigation)
@@ -13,7 +12,7 @@ function InlineLink({ href, children }: { href: string; children: ReactNode }) {
   if (link?.kind === 'document' && navigate) return <a href={href} onClick={event => {
     event.preventDefault()
     navigate(link.key, link.anchor)
-  }}>{children}</a>
+  }} onAuxClick={event => event.preventDefault()}>{children}</a>
   return <>{children}</>
 }
 
@@ -81,7 +80,7 @@ function renderBlock(node: BlockNode<boolean>, tabId: number | string): ReactNod
 }
 
 export function DocumentContent({ body, tabId, onDocumentLink }: {
-  body: DocumentBody<boolean>; tabId: number | string; onDocumentLink?: OpenDocument
+  body: DocumentBody<boolean>; tabId: number | string; onDocumentLink?: OpenDocumentLink
 }) {
   return <DocumentNavigation.Provider value={onDocumentLink}>
     <div className="reader-content">{renderBlock(body['doc-root'], tabId)}</div>

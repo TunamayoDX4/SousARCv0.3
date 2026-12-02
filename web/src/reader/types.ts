@@ -14,7 +14,12 @@ export interface Entry {
   scope: 'global' | 'workshop' | 'book' | null
 }
 
-export interface DocumentHeader {
+export interface DocumentDescriptions {
+  short_summary?: string | null
+  overview_markdown?: string | null
+}
+
+export interface DocumentHeader extends DocumentDescriptions {
   entry: Entry
   breadcrumbs: { segment: string; entry: Entry | null }[]
   tags: Entry[]
@@ -63,7 +68,7 @@ export type TreeMove = ReorderEntries | MovePage
 
 export interface Hit {
   entry: Entry
-  field: 'title' | 'id' | 'heading' | 'body'
+  field: 'title' | 'id' | 'summary' | 'overview' | 'heading' | 'body'
   anchor: string | null
   snippet: string
 }
@@ -101,6 +106,6 @@ export interface DocumentBody<K extends boolean = false> {
 }
 
 export type EditableBody = DocumentBody<true>
-export interface EditSnapshot { entry: Entry; revision: string; body: EditableBody | null }
+export interface EditSnapshot extends DocumentDescriptions { entry: Entry; revision: string; body: EditableBody | null }
 export interface SaveReceipt { entry: Entry; revision: string }
 export type EditorTarget = { mode: 'create' | 'update'; sessionId: string; entry: Entry }

@@ -8,6 +8,7 @@ import type { MenuAnchor } from './contextMenuTypes.ts'
 import { ResourceStatus } from './ResourceStatus'
 import { updateTab, type ReaderTab, type Search, type Tabs } from './tabs.ts'
 import type { DocumentHeader, Entry, Hit, Workshop } from './types.ts'
+import { useDocumentLinkNavigation } from './useDocumentLinkNavigation.ts'
 import { useResource } from './useResource'
 
 type OpenEntry = (entry: Entry, anchor?: string | null) => void
@@ -105,14 +106,7 @@ export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefr
       updateReadAddress(header.result.value.breadcrumbs.map(crumb => crumb.segment).join('/'))
     }
   }, [syncAddress, header.result])
-  const [link, setLink] = useState<{ key: string; anchor: string | null } | null>(null)
-  const destination = useResource('documentHeader', link ? readerRoutes.documentHeader(link.key) : null)
-  useEffect(() => {
-    if (link && destination.result.phase === 'ready') {
-      onOpen(destination.result.value.entry, link.anchor)
-      setLink(null)
-    }
-  }, [link, destination.result, onOpen])
+  const link = useDocumentLinkNavigation(onOpen)
   const ready = search ? hits.result.phase === 'ready'
     : document.result.phase === 'ready' && related.result.phase !== 'loading' && header.result.phase !== 'loading'
   const position = useRef(search ? tab.searchTop : tab.position)
@@ -139,7 +133,10 @@ export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefr
       {entry && !search && <DocumentViewHeader entry={entry}
         info={header.result.phase === 'ready' ? header.result.value : null}
         failed={header.result.phase === 'error' || header.result.phase === 'missing'} retry={header.retry} onOpen={onOpen}
-        onCreateChild={target => onCreateChild(tab, target)} onUpdate={target => onUpdate(tab, target)} />}
+        onCreateChild={target => onCreateChild(tab, target)} onUpdate={target => onUpdate(tab, target)} onDocumentLink={link.follow} />}
+      {link.phase !== 'idle' && <div className="reader-document-link-status">
+        <ResourceStatus name="リンク先の文書" phase={link.phase} retry={link.retry} />
+      </div>}
       <div className="reader-main" ref={paneRef} tabIndex={0} data-tab={tab.id} data-entry-key={entry?.key}
         data-search={search ? JSON.stringify(search) : undefined} onScroll={event => {
           const pane = event.currentTarget
@@ -158,11 +155,9 @@ export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefr
           </section>
         ) : entry ? (
           <>
-            {link && <ResourceStatus name="リンク先の文書" phase={destination.result.phase} retry={destination.retry} />}
             <article aria-label={entry.title} aria-busy={document.result.phase === 'loading'}>
               {document.result.phase === 'ready' && document.result.value
-                ? <DocumentContent body={document.result.value} tabId={tab.id}
-                    onDocumentLink={(key, anchor) => setLink({ key, anchor })} />
+                ? <DocumentContent body={document.result.value} tabId={tab.id} onDocumentLink={link.follow} />
                 : <div className="reader-results">
                   <ResourceStatus name="本文" phase={document.result.phase} retry={document.retry} />
                   {document.result.phase === 'ready' && <p>本文はありません。</p>}

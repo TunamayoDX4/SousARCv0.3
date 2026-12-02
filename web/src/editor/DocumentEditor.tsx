@@ -1,8 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { emptyDescriptions } from '../descriptions.ts'
 import { readerRoutes } from '../reader/api'
 import { DocumentContent } from '../reader/DocumentContent'
+import { DocumentOverview } from '../reader/Overview.tsx'
+import { ResourceStatus } from '../reader/ResourceStatus.tsx'
 import type { EditorTarget, Entry, SaveReceipt } from '../reader/types'
+import { useDocumentLinkNavigation, type OpenLinkedEntry } from '../reader/useDocumentLinkNavigation.ts'
 import { useResource } from '../reader/useResource'
+import { DescriptionFields, useDescriptionFields } from './DescriptionFields.tsx'
 import { forgetEditorSession, RichTextEditor } from './RichTextEditor'
 import { getEditorSession } from './session'
 import { onEditorTabClosed } from './tabLifetime.ts'
@@ -44,10 +49,7 @@ function DocumentInformation({ entry, creating, id, idLocked, onId }: {
         <div><span>文書ID</span><output>{id || '未設定'}</output></div>
         <div><span>階層</span><output>{path ?? '—'}</output></div>
       </>}
-      {!creating && header && <>
-        <div><span>タグ</span><output>{header.tags.map(tag => tag.title).join('、') || 'なし'}</output></div>
-        <div><span>概要</span><output>{header.summary || 'なし'}</output></div>
-      </>}
+      {!creating && header && <div><span>タグ</span><output>{header.tags.map(tag => tag.title).join('、') || 'なし'}</output></div>}
       {info.result.phase === 'error' && <button type="button" onClick={info.retry}>文書情報を再読み込み</button>}
     </div>
   </details>
@@ -58,12 +60,16 @@ export interface EditorProps {
   target: EditorTarget
   onSaved: (receipt: SaveReceipt) => void
   onExit: () => void
+  onOpenLink?: OpenLinkedEntry
 }
 
-export function DocumentEditor({ owner, target, onSaved, onExit }: EditorProps) {
+export function DocumentEditor({ owner, target, onSaved, onExit, onOpenLink }: EditorProps) {
   const session = useMemo(() => getEditorSession(owner, target), [owner, target])
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
   const { draft, conflict } = state
+  const descriptions = useDescriptionFields(draft ?? emptyDescriptions)
+  const link = useDocumentLinkNavigation(onOpenLink)
+  const composing = useRef(false)
   const historyId = JSON.stringify([owner, target.sessionId, state.generation])
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [showLatest, setShowLatest] = useState(false)
@@ -92,10 +98,12 @@ export function DocumentEditor({ owner, target, onSaved, onExit }: EditorProps) 
   }, [state.recoveredReceipt, target.mode])
 
   const creating = (draft?.mode ?? target.mode) === 'create'
+  const descriptionsValid = (!session.descriptionChanged('short_summary') || descriptions.summaryValid)
+    && (!session.descriptionChanged('overview_markdown') || descriptions.overviewValid)
   const canSave = !!draft && !state.saving && !conflict &&
-    (state.pending || ((creating || state.dirty) && !!draft.title.trim()))
+    (state.pending || ((creating || state.dirty) && !!draft.title.trim() && descriptionsValid))
   async function save() {
-    if (!canSave) return
+    if (!canSave || composing.current) return
     const receipt = await session.save()
     if (receipt) notify(receipt)
   }
@@ -110,9 +118,11 @@ export function DocumentEditor({ owner, target, onSaved, onExit }: EditorProps) 
       state.dirty && state.local === 'writing' ? '端末に下書きを保存中…' : ''
 
   return <section className="document-editor" role="form" aria-label={creating ? '子ページ作成' : '文書の編集'}
+    onCompositionStartCapture={() => { composing.current = true }}
+    onCompositionEndCapture={() => { composing.current = false }}
     onKeyDown={event => {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's' &&
-          !event.nativeEvent.isComposing) {
+          !composing.current && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
         event.preventDefault()
         void save()
       }
@@ -124,8 +134,18 @@ export function DocumentEditor({ owner, target, onSaved, onExit }: EditorProps) 
           onChange={event => session.changeTitle(event.target.value)} />
       </label>
     </header>
-    {draft && <DocumentInformation key={draft.entry.key + '/' + state.revision} entry={draft.entry}
-      creating={creating} id={draft.id} idLocked={state.saving || state.pending} onId={value => session.changeId(value)} />}
+    {draft && <>
+      <DocumentInformation key={draft.entry.key} entry={draft.entry}
+        creating={creating} id={draft.id} idLocked={state.saving || state.pending} onId={session.changeId} />
+      <details className="editor-descriptions" open={!draft.body || undefined}>
+        <summary>一言要約と概要</summary>
+        <DescriptionFields key={historyId} value={draft} analysis={descriptions}
+          onSummary={session.changeShortSummary} onOverview={session.changeOverview} onDocumentLink={link.follow} />
+      </details>
+    </>}
+    {link.phase !== 'idle' && <div className="editor-message">
+      <ResourceStatus name="リンク先の文書" phase={link.phase} retry={link.retry} />
+    </div>}
     {state.candidates.length > 0 && <details className="editor-other-drafts">
       <summary>この端末の別の下書き（{state.candidates.length}）</summary>
       <ul>{state.candidates.map(candidate => <li key={candidate.candidateId}>
@@ -139,13 +159,19 @@ export function DocumentEditor({ owner, target, onSaved, onExit }: EditorProps) 
       {state.phase === 'error' && <button type="button" onClick={() => void session.open()}>再試行</button>}
       {conflict && <>
         <p>サーバーに新しい版があります（作業版 {conflict.revision}）。</p>
-        <p>両方で本文を変更した場合、「自分の変更を最新版に適用」で編集中の本文全体を採用します。</p>
+        <p>「自分の変更を最新版に適用」を選ぶと、変更した項目には下書きの値を使います。本文を変更した場合は、下書きの本文全体を使います。</p>
         <button type="button" aria-expanded={showLatest} onClick={() => setShowLatest(!showLatest)}>最新版を確認</button>
         <button type="button" onClick={() => { session.rebaseConflict(); setShowLatest(false) }}>自分の変更を最新版に適用</button>
         <button type="button" onClick={() => { session.useLatest(); setShowLatest(false) }}>サーバーの最新版を使用</button>
         {showLatest && <section className="editor-compare" aria-label="サーバーの最新版">
           <strong>{conflict.entry.title}</strong>
-          {conflict.body ? <DocumentContent body={conflict.body} tabId={'compare-' + target.sessionId} /> : <p>本文はありません。</p>}
+          <dl className="editor-compare-descriptions">
+            <dt>一言要約</dt><dd>{conflict.short_summary || 'なし'}</dd>
+            <dt>概要</dt><dd>{conflict.overview_markdown
+              ? <DocumentOverview markdown={conflict.overview_markdown} onDocumentLink={link.follow} /> : 'なし'}</dd>
+          </dl>
+          {conflict.body ? <DocumentContent body={conflict.body} tabId={'compare-' + target.sessionId}
+            onDocumentLink={link.follow} /> : <p>本文はありません。</p>}
         </section>}
       </>}
     </div>}

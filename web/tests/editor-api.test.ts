@@ -4,7 +4,7 @@ import { createEditorApi, EditorInputError } from '../src/editor/editorApi.ts'
 import type { Entry } from '../src/reader/types.ts'
 
 const entry: Entry = { key: 'k/a', kind: 'page', id: null, title: '原稿', parent: 'p/a', workshop: 'w', scope: null }
-const snapshot = { entry, body: null, revision: '3' }
+const snapshot = { entry, body: null, revision: '3', short_summary: '交換札', overview_markdown: '## 仕組み' }
 const receipt = { entry, revision: '4' }
 const wire = new Uint8Array([129, 160, 192])
 const response = () => new Response(wire, { headers: { 'Content-Type': 'application/msgpack; charset=binary' } })
@@ -13,7 +13,7 @@ const signal = new AbortController().signal
 test('loads the keyed snapshot and writes a CSRF-protected MessagePack update', async () => {
   const requests: { path: string; options: RequestInit | undefined }[] = []
   const formats: string[] = []
-  const payload = { request_id: 'request', base_revision: '3', title: '次稿' }
+  const payload = { request_id: 'request', base_revision: '3', short_summary: '', overview_markdown: '# 次稿' }
   const api = createEditorApi(async (kind, bytes) => {
     formats.push(kind)
     assert.deepEqual(bytes, wire)

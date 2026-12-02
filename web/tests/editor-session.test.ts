@@ -51,7 +51,11 @@ function fixture() {
       writes.push(command)
       const last = server.latest
       const entry = { ...page, title: command.payload.title ?? last.entry.title, id: command.mode === 'create' ? command.payload.id : last.entry.id }
-      server.latest = { entry, revision: String(Number(last.revision) + 1), body: command.payload.body ?? last.body }
+      server.latest = {
+        entry, revision: String(Number(last.revision) + 1), body: command.payload.body ?? last.body,
+        short_summary: command.payload.short_summary === undefined ? last.short_summary : command.payload.short_summary || null,
+        overview_markdown: command.payload.overview_markdown === undefined ? last.overview_markdown : command.payload.overview_markdown || null,
+      }
       return { entry, revision: server.latest.revision }
     },
   }
@@ -89,6 +93,173 @@ test('does not register a body on a title-only change and compares the draft on 
   assert.equal(editor.getSnapshot().generation, 1)
   unsubscribe()
   assert.ok(seen.includes('ready'))
+})
+
+test('hydrates descriptions and clears only edited metadata on a document without a body', async () => {
+  const { session, server, writes } = fixture()
+  server.latest = { ...server.latest, short_summary: '最初の要約', overview_markdown: '# 概要  \n\n本文なし' }
+  const editor = session()
+  await editor.open()
+  assert.equal(editor.getSnapshot().draft?.short_summary, '最初の要約')
+  assert.equal(editor.getSnapshot().draft?.overview_markdown, '# 概要  \n\n本文なし')
+  editor.changeOverview('一時変更')
+  editor.changeOverview(server.latest.overview_markdown!)
+  assert.equal(editor.getSnapshot().dirty, false)
+  editor.changeShortSummary('')
+  assert.equal((await editor.save())?.revision, '1')
+  assert.deepEqual(writes[0], { mode: 'update', key: page.key, payload: {
+    request_id: writes[0].payload.request_id, base_revision: '0', short_summary: '',
+  } })
+  assert.equal(editor.getSnapshot().draft?.body, null)
+  assert.equal(editor.getSnapshot().draft?.short_summary, '')
+  assert.equal(editor.getSnapshot().draft?.overview_markdown, '# 概要  \n\n本文なし')
+  assert.equal(editor.getSnapshot().dirty, false)
+})
+
+test('creates a Page with both descriptions and retains newer metadata typed before its receipt', async () => {
+  const { session, api, writes } = fixture()
+  const submit = api.write
+  const posted = Promise.withResolvers<void>()
+  const respond = Promise.withResolvers<void>()
+  api.write = async (command, signal) => {
+    posted.resolve()
+    await respond.promise
+    return submit(command, signal)
+  }
+  const editor = session(create)
+  await editor.open()
+  editor.changeTitle('新規')
+  editor.changeShortSummary('初稿')
+  editor.changeOverview('## 星図\n\n空白  のある原文')
+  const saving = editor.save()
+  await posted.promise
+  editor.changeShortSummary('追記')
+  respond.resolve()
+  assert.equal((await saving)?.revision, '1')
+  assert.equal(writes[0].mode, 'create')
+  assert.equal(writes[0].payload.short_summary, '初稿')
+  assert.equal(writes[0].payload.overview_markdown, '## 星図\n\n空白  のある原文')
+  assert.equal(editor.getSnapshot().draft?.short_summary, '追記')
+  assert.equal(editor.getSnapshot().dirty, true)
+  await editor.save()
+  assert.deepEqual(writes[1], { mode: 'update', key: page.key, payload: {
+    request_id: writes[1].payload.request_id, base_revision: '1', short_summary: '追記',
+  } })
+})
+
+test('migrates v1 drafts and rebases each metadata field against the latest version', async () => {
+  const { session, storage, server, writes } = fixture()
+  const base = { mode: 'update', entry: page, title: page.title, id: '', body: null }
+  const store = storage.handle('tab')
+  await store.write(update.sessionId, 'update:' + page.key, {
+    version: 1, origin: 'update:' + page.key, base, revision: '0', draft: { ...base, title: '下書き' }, pending: null,
+  })
+  server.latest = { ...server.latest, revision: '1', short_summary: 'サーバー側', overview_markdown: '最新の概要' }
+  const editor = session()
+  await editor.open()
+  assert.equal(editor.getSnapshot().draft?.short_summary, 'サーバー側')
+  assert.equal(editor.getSnapshot().draft?.overview_markdown, '最新の概要')
+  assert.equal(editor.getSnapshot().conflict?.revision, '1')
+  assert.equal((await store.read<{ version: number }>(update.sessionId))?.version, 2)
+  editor.changeShortSummary('ローカル側')
+  editor.rebaseConflict()
+  assert.equal(editor.getSnapshot().draft?.short_summary, 'ローカル側')
+  assert.equal(editor.getSnapshot().draft?.overview_markdown, '最新の概要')
+  await editor.save()
+  assert.deepEqual(writes[0], { mode: 'update', key: page.key, payload: {
+    request_id: writes[0].payload.request_id, base_revision: '1', title: '下書き', short_summary: 'ローカル側',
+  } })
+})
+
+test('migrates uncertain v1 updates without adding metadata or replaying unknown fields', async () => {
+  const { session, storage, api, server } = fixture()
+  const base = { mode: 'update', entry: page, title: page.title, id: '', body: null }
+  const submitted = { ...base, title: '送信したタイトル' }
+  const oldPayload = { request_id: 'previous', base_revision: '0', title: submitted.title }
+  const store = storage.handle('tab')
+  await store.write(update.sessionId, 'update:' + page.key, {
+    version: 1, origin: 'update:' + page.key, base, revision: '0', draft: { ...submitted, title: '送信後の下書き' },
+    pending: { submitted, command: { mode: 'update', key: page.key, payload: {
+      ...oldPayload, summary: '旧要求の未定義フィールド', miscellaneous: true,
+    } } },
+  })
+  server.latest = { ...server.latest, revision: '2', short_summary: '別端末の要約', overview_markdown: '# 別端末の概要' }
+  api.write = async command => {
+    assert.deepEqual(command, { mode: 'update', key: page.key, payload: oldPayload })
+    return { entry: { ...page, title: submitted.title }, revision: '1' }
+  }
+  const first = session()
+  await first.open()
+  assert.equal(first.getSnapshot().pending, true)
+  assert.equal(first.getSnapshot().conflict, null)
+  assert.equal(first.getSnapshot().draft?.short_summary, '別端末の要約')
+  await first.whenQuiet()
+  const restored = session()
+  await restored.open()
+  restored.changeOverview('')
+  assert.equal((await restored.save())?.revision, '1')
+  assert.equal(restored.getSnapshot().conflict?.revision, '2')
+  restored.rebaseConflict()
+  assert.equal(restored.getSnapshot().draft?.title, '送信後の下書き')
+  assert.equal(restored.getSnapshot().draft?.short_summary, '別端末の要約')
+  assert.equal(restored.getSnapshot().draft?.overview_markdown, '')
+})
+
+test('replays uncertain v1 Page creation and loads the newly created descriptions on recovery', async () => {
+  const { session, storage, server, api } = fixture()
+  const base = { mode: 'create', entry: parent, title: '', id: '', body: body('本文') }
+  const submitted = { ...base, title: '作成した Page' }
+  const original = { parent_key: parent.key, request_id: 'previous', id: null, title: submitted.title, body: submitted.body }
+  await storage.handle('tab').write(create.sessionId, 'create:' + parent.key, {
+    version: 1, origin: 'create:' + parent.key, base, revision: null, draft: submitted,
+    pending: { submitted, command: { mode: 'create', payload: { ...original, summary: '未定義フィールド' } } },
+  })
+  const receipt = { entry: { ...page, title: submitted.title }, revision: '1' }
+  server.latest = { ...receipt, revision: '2', body: submitted.body, short_summary: '他端末の要約', overview_markdown: '# 追記' }
+  api.write = async command => {
+    assert.deepEqual(command, { mode: 'create', payload: original })
+    return receipt
+  }
+  const editor = session(create)
+  await editor.open()
+  assert.equal(editor.getSnapshot().draft?.short_summary, '')
+  assert.deepEqual(await editor.save(), receipt)
+  assert.equal(editor.getSnapshot().draft?.entry.key, page.key)
+  assert.equal(editor.getSnapshot().draft?.short_summary, '他端末の要約')
+  assert.equal(editor.getSnapshot().draft?.overview_markdown, '# 追記')
+  assert.equal(editor.getSnapshot().revision, '2')
+})
+
+test('replays a v2 metadata clear and keeps local metadata changed after the lost reply', async () => {
+  const { session, api, server } = fixture()
+  server.latest = { ...server.latest, short_summary: '要約', overview_markdown: '削除する概要' }
+  const submit = api.write
+  let committed: SaveReceipt
+  let firstCommand: EditorWrite
+  api.write = async (command, signal) => {
+    firstCommand = structuredClone(command)
+    committed = await submit(command, signal)
+    throw new TypeError('lost')
+  }
+  const first = session()
+  await first.open()
+  first.changeOverview('')
+  assert.equal(await first.save(), null)
+  first.changeShortSummary('次の要約')
+  await first.whenQuiet()
+  api.write = async command => {
+    assert.deepEqual(command, firstCommand)
+    assert.equal(command.payload.overview_markdown, '')
+    assert.equal(Object.hasOwn(command.payload, 'short_summary'), false)
+    return committed
+  }
+  const reloaded = session()
+  await reloaded.open()
+  assert.equal(reloaded.getSnapshot().pending, true)
+  assert.equal((await reloaded.save())?.revision, '1')
+  assert.equal(reloaded.getSnapshot().draft?.overview_markdown, '')
+  assert.equal(reloaded.getSnapshot().draft?.short_summary, '次の要約')
+  assert.equal(reloaded.getSnapshot().dirty, true)
 })
 
 test('journals the creation before POST and retains edits typed while saving after promotion', async () => {

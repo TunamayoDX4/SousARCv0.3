@@ -280,6 +280,30 @@
 .reader-library-dialog li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .reader-library-dialog ul { padding: 0; }
 .reader-library-dialog [role="alert"] { color: #941818; }
+.description-fields, .description-field { display: grid; min-width: 0; }
+.description-fields { gap: 0.65rem; }
+.description-field { gap: 0.2rem; }
+.description-field :is(input, textarea) {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0.2rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 0.15rem;
+  background: var(--input);
+  color: var(--ink);
+}
+.description-field textarea { resize: vertical; font: 0.88em/1.5 ui-monospace, monospace; }
+.description-field [aria-invalid="true"] { border-color: #941818; }
+.description-meter { display: flex; align-items: center; gap: 0.45rem; font-size: 0.78em; }
+.description-meter meter { width: min(40%, 9rem); color: var(--green); }
+.description-meter[data-usage="near"] { color: #794800; }
+.description-meter[data-usage="over"], .description-issue { color: #941818; }
+.description-meter:is([data-usage="near"], [data-usage="over"]) meter { color: inherit; }
+.description-meter[data-usage] meter::-webkit-meter-optimum-value { background: currentColor; }
+.description-meter[data-usage] meter::-moz-meter-bar { background: currentColor; }
+.description-issue { margin: 0; }
+.description-preview > summary { cursor: pointer; }
+.description-preview .document-overview-content { margin-block: 0.2rem; padding: 0.3rem 0.45rem; border: 1px solid var(--border); }
 .reader-nav-body { flex: 1; }
 .reader-library-notice { padding: 0.2rem 0.5rem; font-size: 0.85rem; background: var(--surface); }
 .reader-library-notice[role="alert"] { color: #941818; }

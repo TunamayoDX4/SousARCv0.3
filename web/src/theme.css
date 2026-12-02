@@ -15,7 +15,7 @@
 body { margin: 0; }
 html:has(.reader) { font-size: 112.5%; }
 
-:where(.reader, .account-page, .signed-in) :is(button, input, select, a, [tabindex]):focus-visible {
+:where(.reader, .account-page, .signed-in) :is(button, input, textarea, select, a, [tabindex]):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }

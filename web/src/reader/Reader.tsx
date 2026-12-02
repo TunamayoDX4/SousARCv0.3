@@ -280,14 +280,16 @@ export default function Reader({ owner, displayName, accountControls }: {
           })
         }} />
       {pane.tabs.map(id => {
-        const target = byId.get(id)?.editor
-        if (!target) return null
+        const source = byId.get(id)
+        const target = source?.editor
+        if (!source || !target) return null
         const selected = id === tab.id
         return <div key={target.sessionId} hidden={!selected} className="reader-panel reader-editor-panel"
           role="tabpanel" id={selected ? panelId : undefined} aria-labelledby={`reader-tab-${id}`} tabIndex={-1}>
           <div className="reader-main" data-tab={id} tabIndex={0}>
             <LibraryRefresh.Provider value={refresh}>
               <EditorTab owner={owner} target={target} onSaved={receipt => onSaved(id, target.sessionId, receipt)}
+                onOpenLink={(entry, anchor) => openEntry(source, entry, anchor)}
                 onExit={() => change(previous => exitEditor(previous, id, target.sessionId))} />
             </LibraryRefresh.Provider>
           </div>
@@ -364,7 +366,8 @@ export default function Reader({ owner, displayName, accountControls }: {
           resize={(id, ratio) => change(previous => ({ ...previous, layout: resizeLayout(previous.layout, id, ratio) }))}
           surface={(children, allowed) => <TabDragSurface allowed={allowed} move={move}>{children}</TabDragSurface>} />
       </Workspace>
-      <ReaderMenus menu={menu} close={() => setMenu(null)} canSplit={canSplit} navigate={menuNavigate} applied={libraryApplied} />
+      <ReaderMenus menu={menu} close={() => setMenu(null)} canSplit={canSplit} navigate={menuNavigate} applied={libraryApplied}
+        openLink={(id, linked, anchor) => openEntry(byId.get(id) ?? current, linked, anchor)} />
       <footer className="reader-footer">
         <button type="button" aria-controls="reader-navigation" aria-expanded={navOpen}
           aria-label={`ナビゲーションを${navOpen ? '閉じる' : '開く'}`} title={`ナビゲーションを${navOpen ? '閉じる' : '開く'}`}

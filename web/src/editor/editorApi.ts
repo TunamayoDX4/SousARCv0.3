@@ -1,9 +1,14 @@
 import { createReaderApi, readerRoutes, ReaderHttpError } from '../reader/api.ts'
+import type { DescriptionInput } from '../descriptions.ts'
 import type { EditableBody, EditSnapshot, SaveReceipt } from '../reader/types.ts'
 
 export type EditorWrite =
-  | { mode: 'create'; payload: { parent_key: string; request_id: string; id: string | null; title: string; body: EditableBody } }
-  | { mode: 'update'; key: string; payload: { request_id: string; base_revision: string; title?: string; body?: EditableBody } }
+  | { mode: 'create'; payload: Partial<DescriptionInput> & {
+    parent_key: string; request_id: string; id: string | null; title: string; body: EditableBody
+  } }
+  | { mode: 'update'; key: string; payload: Partial<DescriptionInput> & {
+    request_id: string; base_revision: string; title?: string; body?: EditableBody
+  } }
 
 type Decode = (kind: string, bytes: Uint8Array) => Promise<unknown>
 type Encode = (kind: 'create' | 'update', value: unknown) => Promise<Uint8Array>

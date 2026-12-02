@@ -1,4 +1,5 @@
 import { ReaderHttpError } from './api.ts'
+import type { DescriptionInput } from '../descriptions.ts'
 import type { Entry, Workshop } from './types.ts'
 
 export type TransferTarget = {
@@ -10,8 +11,8 @@ export type TransferTarget = {
 
 export type LibraryCommand =
   | { action: 'create_workshop'; request_id: string; title: string; id: string }
-  | { action: 'create_book'; request_id: string; workshop_key: string; title: string; id: string | null }
-  | { action: 'create_tag'; request_id: string; workshop_key: string; book_key: string | null; title: string; id: string | null }
+  | ({ action: 'create_book'; request_id: string; workshop_key: string; title: string; id: string | null } & Partial<DescriptionInput>)
+  | ({ action: 'create_tag'; request_id: string; workshop_key: string; book_key: string | null; title: string; id: string | null } & Partial<DescriptionInput>)
   | { action: 'check_paste'; target: TransferTarget }
   | { action: 'paste'; request_id: string; target: TransferTarget; revision: string }
   | { action: 'check_delete'; key: string }

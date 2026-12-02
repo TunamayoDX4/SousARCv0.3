@@ -1,7 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { creationDescriptions, emptyDescriptions, type DescriptionInput } from '../descriptions.ts'
+import { DescriptionFields, useDescriptionFields } from '../editor/DescriptionFields.tsx'
 import { ReaderHttpError } from './api.ts'
 import { libraryCommand, type LibraryCommand, type LibraryResult } from './libraryApi.ts'
 import type { CreateKind, MenuTarget } from './documentMenu.ts'
+import { ResourceStatus } from './ResourceStatus.tsx'
+import { useDocumentLinkNavigation, type OpenLinkedEntry } from './useDocumentLinkNavigation.ts'
 
 export type LibraryWrite = Extract<LibraryCommand, { request_id: string }>
 export type LibraryDialogRequest =
@@ -38,20 +42,26 @@ function Modal({ title, close, busy, children }: { title: string; close: () => v
   </dialog>
 }
 
-function createCommand(request: Extract<LibraryDialogRequest, { kind: 'create' }>, title: string, id: string): LibraryWrite {
+function createCommand(request: Extract<LibraryDialogRequest, { kind: 'create' }>, title: string, id: string,
+  description: DescriptionInput): LibraryWrite {
   const request_id = crypto.randomUUID()
   if (request.type === 'WorkShop') return { action: 'create_workshop', title, id, request_id }
-  const common = { title, id: id || null, request_id, workshop_key: request.target.workshop!.key }
+  const common = { title, id: id || null, request_id, workshop_key: request.target.workshop!.key,
+    ...creationDescriptions(description) }
   return request.type === 'Book' ? { action: 'create_book', ...common } :
     { action: 'create_tag', book_key: request.target.book?.key ?? null, ...common }
 }
 export type Applied = (command: LibraryWrite, result: LibraryResult, signal: AbortSignal) => Promise<void>
 
-export function LibraryDialog({ request, close, applied }: {
-  request: LibraryDialogRequest; close: () => void; applied: Applied
+export function LibraryDialog({ request, close, applied, onOpenLink }: {
+  request: LibraryDialogRequest; close: () => void; applied: Applied; onOpenLink?: OpenLinkedEntry
 }) {
   const [title, setTitle] = useState('')
   const [id, setId] = useState('')
+  const [description, setDescription] = useState<DescriptionInput>(emptyDescriptions)
+  const analysis = useDescriptionFields(description)
+  const link = useDocumentLinkNavigation(onOpenLink)
+  const composing = useRef(false)
   const [review, setReview] = useState<LibraryResult>()
   const [readError, setReadError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -135,18 +145,28 @@ export function LibraryDialog({ request, close, applied }: {
   const heading = request.kind === 'create' ? '新規' + request.type + 'の作成' :
     request.kind === 'delete' ? '削除の確認' : request.kind === 'trash' ? '削除済み文書' :
     request.kind === 'paste' ? '貼付け' : 'リンクのコピー'
+  const workshop = request.kind === 'create' && request.type === 'WorkShop'
+  const canCreate = !busy && !retry && !!title.trim() && (!workshop || !!id.trim())
+    && (workshop || (analysis.summaryValid && analysis.overviewValid))
   return <Modal title={heading} close={close} busy={busy}>
-    {request.kind === 'create' && <form onSubmit={event => {
-      event.preventDefault()
-      if (!title.trim() || (request.type === 'WorkShop' && !id.trim()) || pending.current) return
-      void write(createCommand(request, title.trim(), id.trim()))
-    }}>
+    {request.kind === 'create' && <form onCompositionStartCapture={() => { composing.current = true }}
+      onCompositionEndCapture={() => { composing.current = false }} onSubmit={event => {
+        event.preventDefault()
+        if (!canCreate || composing.current || pending.current) return
+        void write(createCommand(request, title.trim(), id.trim(), description))
+      }}>
       {request.target.workshop && request.type !== 'WorkShop' && <p>作成先　{request.target.workshop.title}
         {request.type === 'Tag' && request.target.book && ' / ' + request.target.book.title}</p>}
       <label>タイトル<input autoFocus required value={title} disabled={busy || retry} onChange={e => setTitle(e.target.value)} /></label>
       <label>ID{request.type !== 'WorkShop' && '（任意）'}<input required={request.type === 'WorkShop'} value={id}
         disabled={busy || retry} onChange={e => setId(e.target.value)} /></label>
-      <button disabled={busy || retry || !title.trim() || (request.type === 'WorkShop' && !id.trim())}>作成</button>
+      {!workshop && <>
+        <DescriptionFields value={description} analysis={analysis} disabled={busy || retry} onDocumentLink={link.follow}
+          onSummary={short_summary => setDescription(value => ({ ...value, short_summary }))}
+          onOverview={overview_markdown => setDescription(value => ({ ...value, overview_markdown }))} />
+        <ResourceStatus name="リンク先の文書" phase={link.phase} retry={link.retry} />
+      </>}
+      <button disabled={!canCreate}>作成</button>
     </form>}
     {(request.kind === 'delete' || request.kind === 'trash') && !review && !readError && <p role="status">読み込み中…</p>}
     {request.kind === 'delete' && review && <>

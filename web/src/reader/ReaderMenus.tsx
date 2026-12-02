@@ -33,11 +33,12 @@ export function menuHandlers(invoke: (anchor: MenuAnchor, element: Element) => v
   }
 }
 
-export function ReaderMenus({ menu, close, canSplit, navigate, applied }: {
+export function ReaderMenus({ menu, close, canSplit, navigate, openLink, applied }: {
   menu: MenuInvocation | null
   close: () => void
   canSplit: (id: number, edge: 'bottom' | 'right') => boolean
   navigate: (target: MenuTarget, action: DocumentAction, destination: Destination) => void
+  openLink?: (sourceId: number, entry: Entry, anchor: string | null) => void
   applied: (command: LibraryWrite, receipt: LibraryResult, signal: AbortSignal, sourceId?: number) => Promise<void>
 }) {
   const entry = menu?.target.entry
@@ -119,13 +120,16 @@ export function ReaderMenus({ menu, close, canSplit, navigate, applied }: {
     {menu && <ContextMenu anchor={menu.anchor} items={items(menu)} onClose={close} />}
     {notice && <div className="reader-library-notice" role="status">{notice}</div>}
     {problem && <div className="reader-library-notice" role="alert">{problem}</div>}
-    {dialog && <LibraryDialog request={dialog} close={() => setDialog(null)} applied={async (command, result, signal) => {
-      await applied(command, result, signal, dialog.kind === 'create' ? dialog.target.sourceId : undefined)
-      if (signal.aborted) return
-      if (command.action === 'paste' && command.target.mode === 'cut') setClip(null)
-      const message = { create_workshop: 'WorkShopを作成しました。', create_book: 'Bookを作成しました。',
-        create_tag: 'Tagを作成しました。', delete: '文書を削除しました。', restore: '文書を復元しました。', paste: '文書を貼り付けました。' }
-      setNotice(message[command.action])
-    }} />}
+    {dialog && <LibraryDialog request={dialog} close={() => setDialog(null)}
+      onOpenLink={dialog.kind === 'create' && openLink
+        ? (linked, anchor) => openLink(dialog.target.sourceId, linked, anchor) : undefined}
+      applied={async (command, result, signal) => {
+        await applied(command, result, signal, dialog.kind === 'create' ? dialog.target.sourceId : undefined)
+        if (signal.aborted) return
+        if (command.action === 'paste' && command.target.mode === 'cut') setClip(null)
+        const message = { create_workshop: 'WorkShopを作成しました。', create_book: 'Bookを作成しました。',
+          create_tag: 'Tagを作成しました。', delete: '文書を削除しました。', restore: '文書を復元しました。', paste: '文書を貼り付けました。' }
+        setNotice(message[command.action])
+      }} />}
   </>
 }

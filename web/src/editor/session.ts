@@ -1,11 +1,12 @@
 import { encodeBase64Url } from '../auth/encoding.ts'
+import { creationDescriptions, emptyDescriptions, type DescriptionInput } from '../descriptions.ts'
 import { ReaderHttpError } from '../reader/api.ts'
 import type { EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
 import { openDraftStore, type DraftStore } from './draftStore.ts'
 import { createEditorApi, EditorInputError, type EditorApi, type EditorWrite } from './editorApi.ts'
 import { onEditorTabClosed } from './tabLifetime.ts'
 
-export interface EditorDraft {
+export interface EditorDraft extends DescriptionInput {
   mode: EditorTarget['mode']
   entry: Entry
   title: string
@@ -33,13 +34,15 @@ interface PendingSave {
   submitted: EditorDraft
 }
 
+type StoredDraft = Omit<EditorDraft, keyof DescriptionInput> & Partial<DescriptionInput>
+
 interface StoredSession {
-  version: 1
+  version: 1 | 2
   origin: string
-  base: EditorDraft
+  base: StoredDraft
   revision: string | null
-  draft: EditorDraft
-  pending: PendingSave | null
+  draft: StoredDraft
+  pending: { command: EditorWrite; submitted: StoredDraft } | null
 }
 
 /** タブの作成先がまだ親を指す場合にだけ、確定済みの子のキーを残す。 */
@@ -77,10 +80,13 @@ function newBody(): EditableBody {
 }
 
 function fromSnapshot(snapshot: EditSnapshot): EditorDraft {
-  return { mode: 'update', entry: snapshot.entry, title: snapshot.entry.title, id: snapshot.entry.id ?? '', body: snapshot.body }
+  return {
+    mode: 'update', entry: snapshot.entry, title: snapshot.entry.title, id: snapshot.entry.id ?? '', body: snapshot.body,
+    short_summary: snapshot.short_summary ?? '', overview_markdown: snapshot.overview_markdown ?? '',
+  }
 }
 
-function targetKey(value: EditorDraft | EditorTarget) {
+function targetKey(value: Pick<EditorTarget, 'mode' | 'entry'>) {
   return value.mode + ':' + value.entry.key
 }
 
@@ -98,12 +104,34 @@ function equal(left: unknown, right: unknown): boolean {
     && Object.entries(left).every(([key, value]) => Object.hasOwn(other, key) && equal(value, other[key]))
 }
 
-function changed(draft: EditorDraft, base: EditorDraft) {
+function changed(draft: StoredDraft, base: StoredDraft, includeDescriptions = true) {
   return draft.title !== base.title || draft.id !== base.id || !equal(draft.body, base.body)
+    || (includeDescriptions && ((draft.short_summary ?? '') !== (base.short_summary ?? '')
+      || (draft.overview_markdown ?? '') !== (base.overview_markdown ?? '')))
+}
+
+// 旧版で送っていないフィールドは付け足さず、再送の要求IDと内容を保つ。
+function replayCommand(command: EditorWrite, version: StoredSession['version']): EditorWrite {
+  const { request_id, title, body, short_summary, overview_markdown } = command.payload
+  const description: Partial<DescriptionInput> = {}
+  if (version === 2) {
+    if (short_summary !== undefined) description.short_summary = short_summary
+    if (overview_markdown !== undefined) description.overview_markdown = overview_markdown
+  }
+  if (command.mode === 'create') {
+    const { parent_key, id, title, body } = command.payload
+    return { mode: 'create', payload: { parent_key, request_id, id, title, body, ...description } }
+  }
+  const payload: Extract<EditorWrite, { mode: 'update' }>['payload'] = {
+    request_id, base_revision: command.payload.base_revision, ...description,
+  }
+  if (title !== undefined) payload.title = title
+  if (body !== undefined) payload.body = body
+  return { mode: 'update', key: command.key, payload }
 }
 
 function belongsTo(record: StoredRecord | null, target: EditorTarget | EditorDraft): record is StoredSession {
-  if (record?.version !== 1 || !('draft' in record) || !record.base?.entry || !record.draft?.entry) return false
+  if (!record || ![1, 2].includes(record.version) || !('draft' in record) || !record.base?.entry || !record.draft?.entry) return false
   if (record.draft.mode === target.mode) return record.draft.entry.key === target.entry.key
   return target.mode === 'create' && record.draft.mode === 'update'
     && record.origin === targetKey(target) && record.draft.entry.kind === 'page'
@@ -220,12 +248,15 @@ export class EditorSession {
       draft = fromSnapshot(snapshot)
     } else {
       const parent = await this.services.api.parent(target.entry.key, signal)
-      draft = { mode: 'create', entry: parent, title: '', id: '', body: newBody() }
+      draft = { mode: 'create', entry: parent, title: '', id: '', body: newBody(), ...emptyDescriptions }
     }
     signal.throwIfAborted()
     this.base = draft
     this.publish({ draft, phase: 'ready', revision: this.latest?.revision ?? null })
-    if (record) this.adopt(record)
+    if (record) {
+      this.adopt(record)
+      if (record.version === 1) await this.persist()
+    }
     if (this.target.mode === 'create' && this.latest) {
       this.publish({ recoveredReceipt: { entry: this.latest.entry, revision: this.latest.revision } })
     }
@@ -236,11 +267,22 @@ export class EditorSession {
   private adopt(record: StoredSession) {
     this.origin = record.origin
     // 移動は本文の編集版を進めない。復元した下書きにも現在の親を使う。
-    const entry = this.latest?.entry
-    const draft = entry?.key === record.draft.entry.key ? { ...record.draft, entry } : record.draft
-    this.base = entry?.key === record.base.entry.key ? { ...record.base, entry } : record.base
-    this.pendingSave = record.pending
-    const dirty = changed(record.draft, record.base)
+    const latest = this.latest
+    function restoreDraft(stored: StoredDraft): EditorDraft {
+      const current = latest?.entry.key === stored.entry.key ? latest : null
+      // V1 には編集前の概要がないため、同じ文書の現在値を両方に引き継ぐ。
+      const descriptions = record.version === 1 ? current : stored
+      return {
+        mode: stored.mode, entry: current?.entry ?? stored.entry, title: stored.title, id: stored.id, body: stored.body,
+        short_summary: descriptions?.short_summary ?? '', overview_markdown: descriptions?.overview_markdown ?? '',
+      }
+    }
+    const draft = restoreDraft(record.draft)
+    this.base = restoreDraft(record.base)
+    this.pendingSave = record.pending && {
+      command: replayCommand(record.pending.command, record.version), submitted: restoreDraft(record.pending.submitted),
+    }
+    const dirty = changed(draft, this.base)
     const newer = this.latest && this.latest.revision !== record.revision ? this.latest : null
     if (!record.pending && newer && !dirty) {
       this.replaceWith(newer)
@@ -258,7 +300,7 @@ export class EditorSession {
     if (!this.store) return []
     const rows = await this.store.candidates<StoredSession>(targetKey(draft))
     return rows.filter(row => !(row.local && row.sessionId === this.target.sessionId)
-      && belongsTo(row.value, draft) && (row.value.pending || changed(row.value.draft, row.value.base)))
+      && belongsTo(row.value, draft) && (row.value.pending || changed(row.value.draft, row.value.base, row.value.version === 2)))
   }
 
   private async listCandidates() {
@@ -299,7 +341,7 @@ export class EditorSession {
     }
   }
 
-  private update(fields: Partial<Pick<EditorDraft, 'title' | 'body' | 'id'>>) {
+  private update(fields: Partial<Pick<EditorDraft, 'title' | 'body' | 'id'> & DescriptionInput>) {
     if (!this.state.draft || !this.base || this.abort.signal.aborted) return
     const draft = { ...this.state.draft, ...fields }
     if (!changed(draft, this.state.draft)) return
@@ -309,6 +351,11 @@ export class EditorSession {
   }
 
   changeTitle = (title: string) => this.update({ title })
+  changeShortSummary = (short_summary: string) => this.update({ short_summary })
+  changeOverview = (overview_markdown: string) => this.update({ overview_markdown })
+  descriptionChanged(field: keyof DescriptionInput) {
+    return this.state.draft?.[field] !== this.base?.[field]
+  }
   changeBody = (body: EditableBody) => this.update({ body })
   changeId = (id: string) => {
     if (this.state.draft?.mode === 'create' && !this.pendingSave) this.update({ id })
@@ -322,7 +369,7 @@ export class EditorSession {
     const { draft, dirty, revision } = this.state
     const store = this.store
     if (!draft || !this.base || !store || this.abort.signal.aborted) return Promise.resolve()
-    const record: StoredSession = { version: 1, draft, origin: this.origin, base: this.base, revision, pending: this.pendingSave }
+    const record: StoredSession = { version: 2, draft, origin: this.origin, base: this.base, revision, pending: this.pendingSave }
     const promoted = this.target.mode === 'create' && draft.mode === 'update'
     const sequence = ++this.sequence
     this.publish({ local: 'writing' })
@@ -348,11 +395,14 @@ export class EditorSession {
       if (!draft.body) throw new EditorInputError('本文を追加してください。')
       return { submitted: draft, command: { mode: 'create', payload: {
         parent_key: draft.entry.key, request_id, id: draft.id.trim() || null, title: draft.title, body: draft.body,
+        ...creationDescriptions(draft),
       } } }
     }
     const payload: Extract<EditorWrite, { mode: 'update' }>['payload'] = { request_id, base_revision: this.state.revision! }
     if (draft.title !== this.base!.title) payload.title = draft.title
     if (draft.body && !equal(draft.body, this.base!.body)) payload.body = draft.body
+    if (draft.short_summary !== this.base!.short_summary) payload.short_summary = draft.short_summary
+    if (draft.overview_markdown !== this.base!.overview_markdown) payload.overview_markdown = draft.overview_markdown
     return { submitted: draft, command: { mode: 'update', key: draft.entry.key, payload } }
   }
 
@@ -403,12 +453,16 @@ export class EditorSession {
   private accept(receipt: SaveReceipt, { submitted }: PendingSave) {
     const current = this.state.draft!
     const known = this.latest?.entry.key === receipt.entry.key ? this.latest : null
-    const saved: EditSnapshot = known?.revision === receipt.revision ? known : { ...receipt, body: submitted.body }
+    const saved: EditSnapshot = known?.revision === receipt.revision ? known : {
+      ...receipt, body: submitted.body, short_summary: submitted.short_summary, overview_markdown: submitted.overview_markdown,
+    }
     this.base = fromSnapshot(saved)
     const draft = {
       ...this.base,
       title: current.title === submitted.title ? this.base.title : current.title,
       body: equal(current.body, submitted.body) ? this.base.body : current.body,
+      short_summary: current.short_summary === submitted.short_summary ? this.base.short_summary : current.short_summary,
+      overview_markdown: current.overview_markdown === submitted.overview_markdown ? this.base.overview_markdown : current.overview_markdown,
     }
     const dirty = changed(draft, this.base)
     this.pendingSave = null
@@ -472,6 +526,8 @@ export class EditorSession {
       ...latest,
       title: draft.title === this.base.title ? latest.title : draft.title,
       body: equal(draft.body, this.base.body) ? latest.body : draft.body,
+      short_summary: draft.short_summary === this.base.short_summary ? latest.short_summary : draft.short_summary,
+      overview_markdown: draft.overview_markdown === this.base.overview_markdown ? latest.overview_markdown : draft.overview_markdown,
     }
     this.base = latest
     this.publish({
