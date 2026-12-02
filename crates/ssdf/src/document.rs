@@ -3,7 +3,8 @@ use base64::{
   Engine, engine::general_purpose::URL_SAFE_NO_PAD,
 };
 use serde::{Deserialize, Deserializer, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use uuid::Uuid;
 
 /// 各ノードに永続キーを付けた検証済みの文書。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -401,6 +402,22 @@ impl Document {
     Self::validate(body)
   }
 
+  /// Redirect references within a copied subtree, preserving document-local anchors.
+  pub fn remap_links(
+    &mut self,
+    copies: &BTreeMap<Uuid, Uuid>,
+  ) -> Result<()> {
+    if self.0.schema_version == 1 || copies.is_empty() {
+      return Ok(());
+    }
+    let mut keep_keys =
+      |_: &mut Option<NodeKey>, _: bool, _: &[u64]| Ok(());
+    let mut walk =
+      KeyWalk::new(self.0.schema_version, &mut keep_keys);
+    walk.copies = Some(copies);
+    self.0.root.walk_keys(&mut walk)
+  }
+
   #[cfg(target_arch = "wasm32")]
   pub(crate) fn into_render(mut self) -> Result<Body> {
     self.0.root.walk_keys(&mut KeyWalk::new(
@@ -422,6 +439,7 @@ type KeyOperation<'a> = dyn FnMut(&mut Option<NodeKey>, bool, &[u64]) -> Result<
 struct KeyWalk<'a> {
   version: u8,
   inside_link: bool,
+  copies: Option<&'a BTreeMap<Uuid, Uuid>>,
   position: Vec<u64>,
   operation: &'a mut KeyOperation<'a>,
 }
@@ -434,6 +452,7 @@ impl<'a> KeyWalk<'a> {
     Self {
       version,
       inside_link: false,
+      copies: None,
       position: Vec::new(),
       operation,
     }
@@ -505,7 +524,25 @@ impl WalkKeys for Inline {
       | Self::Emphasis { key, children } => {
         walk.visit(key, false, children)
       }
-      Self::Link { key, children, .. } => {
+      Self::Link {
+        key,
+        href,
+        children,
+      } => {
+        if let Some(copies) = walk.copies
+          && let Some(path) = href.0.strip_prefix("sarcdoc:")
+        {
+          let (id, anchor) =
+            path.split_once('#').unwrap_or((path, ""));
+          if let Some(copy) = copies.get(&Uuid::parse_str(id)?)
+          {
+            href.0 = if anchor.is_empty() {
+              format!("sarcdoc:{copy}")
+            } else {
+              format!("sarcdoc:{copy}#{anchor}")
+            };
+          }
+        }
         ensure!(walk.version == 2, "link requires SSDF v2");
         ensure!(!walk.inside_link, "nested SSDF link");
         walk.inside_link = true;
