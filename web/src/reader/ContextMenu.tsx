@@ -283,7 +283,7 @@ export function ContextMenu({ anchor, items, onClose }: ContextMenuProps) {
         const group = item.kind === 'submenu'
         const expanded = group && !item.disabled && open[depth] === row.key
         return <Fragment key={row.key}>
-          {row.separated && <li role="separator" />}
+          {row.separated && <li role="none"><hr /></li>}
           <li role="none">
             <button type="button" role="menuitem" tabIndex={-1} disabled={item.disabled}
               aria-haspopup={group ? 'menu' : undefined} aria-expanded={group ? expanded : undefined}

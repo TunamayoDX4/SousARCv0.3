@@ -45,7 +45,7 @@
   outline-offset: -2px;
 }
 .reader-context-menu > li > button:disabled { color: #656565; cursor: default; }
-.reader-context-menu > li[role="separator"] { margin: 0.2rem; border-block-start: 1px solid var(--border); }
+.reader-context-menu > li > hr { margin: 0.2rem; border: 0; border-block-start: 1px solid var(--border); }
 .reader-menu-arrow {
   flex: none;
   border-block: 0.26em solid transparent;

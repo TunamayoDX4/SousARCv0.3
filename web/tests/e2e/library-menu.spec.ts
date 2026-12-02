@@ -38,7 +38,13 @@ async function command(page: Page, value: LibraryCommand): Promise<LibraryResult
 
 test('右クリックした行を垂直分割で開き、非アクティブな文書ヘッダから水平分割に複製する', async ({ page, library }) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: library.url })
-  await openAt(page, branch(page, money.title))
+  const moneyRow = branch(page, money.title)
+  await moneyRow.press('Shift+F10')
+  await expect(menuItem(page, '文書を開く')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(moneyRow).toBeFocused()
+  await expect(article(page, book.title)).toBeVisible()
+  await openAt(page, moneyRow)
   await choose(page, 'リンクのコピー')
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
     library.url + '/?read=' + encodeURIComponent('sprite-owner/sousarc/sprites-ideas/sprites-culture/sprites-money'))
