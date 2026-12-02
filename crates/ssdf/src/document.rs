@@ -116,39 +116,57 @@ impl TryFrom<String> for LinkTarget {
   type Error = anyhow::Error;
 
   fn try_from(target: String) -> Result<Self> {
-    if let Some(address) = target.strip_prefix("sarcdoc:") {
-      let id = match address.split_once('#') {
-        Some((id, anchor)) => {
-          NodeKey::try_from(anchor.to_owned())?;
-          id
-        }
-        None => address,
-      };
-      let key = uuid::Uuid::parse_str(id)
-        .context("invalid sarcdoc UUID")?;
-      ensure!(
-        key.hyphenated().to_string() == id,
-        "expected canonical sarcdoc UUID"
-      );
-    } else {
-      let (scheme, _) = target
-        .split_once("://")
-        .context("expected a link URL")?;
-      ensure!(
-        (scheme.eq_ignore_ascii_case("http")
-          || scheme.eq_ignore_ascii_case("https"))
-          && !target.chars().any(|c| c.is_whitespace()
-            || c.is_control()
-            || matches!(c, '\\' | '\u{feff}')),
-        "expected an HTTP(S) link"
-      );
-      ensure!(
-        url::Url::parse(&target)?.has_host(),
-        "expected a link host"
-      );
-    }
+    validate_link(&target)?;
     Ok(Self(target))
   }
+}
+
+pub(crate) fn validate_link(target: &str) -> Result<()> {
+  if let Some(address) = target.strip_prefix("sarcdoc:") {
+    internal_address(address)?;
+  } else {
+    let (scheme, _) = target
+      .split_once("://")
+      .context("expected a link URL")?;
+    ensure!(
+      (scheme.eq_ignore_ascii_case("http")
+        || scheme.eq_ignore_ascii_case("https"))
+        && !target.chars().any(|c| c.is_whitespace()
+          || c.is_control()
+          || matches!(c, '\\' | '\u{feff}')),
+      "expected an HTTP(S) link"
+    );
+    ensure!(
+      url::Url::parse(target)?.has_host(),
+      "expected a link host"
+    );
+  }
+  Ok(())
+}
+
+fn internal_address(address: &str) -> Result<(Uuid, &str)> {
+  let (id, suffix) = address
+    .split_at(address.find('#').unwrap_or(address.len()));
+  if let Some(anchor) = suffix.strip_prefix('#') {
+    NodeKey::try_from(anchor.to_owned())?;
+  }
+  let key =
+    Uuid::parse_str(id).context("invalid sarcdoc UUID")?;
+  ensure!(
+    key.hyphenated().to_string() == id,
+    "expected canonical sarcdoc UUID"
+  );
+  Ok((key, suffix))
+}
+
+pub(crate) fn remapped_link(
+  target: &str,
+  copies: &BTreeMap<Uuid, Uuid>,
+) -> Option<String> {
+  let (key, suffix) =
+    internal_address(target.strip_prefix("sarcdoc:")?).ok()?;
+  let copy = copies.get(&key)?;
+  (*copy != key).then(|| format!("sarcdoc:{copy}{suffix}"))
 }
 
 #[derive(
@@ -530,18 +548,9 @@ impl WalkKeys for Inline {
         children,
       } => {
         if let Some(copies) = walk.copies
-          && let Some(path) = href.0.strip_prefix("sarcdoc:")
+          && let Some(target) = remapped_link(&href.0, copies)
         {
-          let (id, anchor) =
-            path.split_once('#').unwrap_or((path, ""));
-          if let Some(copy) = copies.get(&Uuid::parse_str(id)?)
-          {
-            href.0 = if anchor.is_empty() {
-              format!("sarcdoc:{copy}")
-            } else {
-              format!("sarcdoc:{copy}#{anchor}")
-            };
-          }
+          href.0 = target;
         }
         ensure!(walk.version == 2, "link requires SSDF v2");
         ensure!(!walk.inside_link, "nested SSDF link");

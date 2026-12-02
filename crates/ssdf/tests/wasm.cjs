@@ -3,10 +3,19 @@ const { readdirSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 
 const scratch = process.argv[2]
-const { decode, encode_write } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
+const { analyze_overview, decode, encode_write, summary_units } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
 const fixtures = join(scratch, 'fixtures')
 const wire = (name) => readFileSync(join(fixtures, `${name}.msgpack`))
 const expected = (name) => JSON.parse(readFileSync(join(fixtures, `${name}.json`), 'utf8'))
+
+assert.equal(summary_units('ｶﾞ👨‍👩‍👧‍👦e\u0301\r\n'), 5)
+assert.deepStrictEqual(analyze_overview('# ああああ\n\n![森の地図](map.png)\n\n[精霊][ref]\n\n[ref]: https://example.org'), {
+  html: '<h1>ああああ</h1>\n<p>森の地図</p>\n<p><a href="https://example.org">精霊</a></p>\n',
+  text: 'ああああ\n森の地図\n精霊',
+  blocks: ['ああああ', '森の地図', '精霊'],
+  units: 20,
+})
+assert.deepStrictEqual(analyze_overview(''), { html: '', text: '', blocks: [], units: 0 })
 
 const metadata = ['workshops', 'tree', 'entries', 'hits', 'documentHeader', 'saveReceipt']
 for (const kind of metadata) {

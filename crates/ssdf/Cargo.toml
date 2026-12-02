@@ -9,9 +9,11 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 anyhow.workspace = true
 base64 = "0.22"
+comrak = { version = "~1.2", default-features = false }
 rmp = "0.8"
 rmp-serde.workspace = true
 serde.workspace = true
+unicode-width = { version = "=0.2.2", default-features = false }
 url = "2"
 uuid = { version = "1", default-features = false }
 

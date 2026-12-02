@@ -12,6 +12,19 @@ use sousarc_model::{
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
+pub fn summary_units(source: &str) -> usize {
+  crate::summary_units(source)
+}
+
+#[wasm_bindgen]
+pub fn analyze_overview(
+  source: &str,
+) -> Result<JsValue, JsValue> {
+  to_js(&crate::analyze_overview(source))
+    .map_err(|error| JsValue::from_str(&error.to_string()))
+}
+
+#[wasm_bindgen]
 pub fn decode(
   kind: &str,
   bytes: &[u8],
