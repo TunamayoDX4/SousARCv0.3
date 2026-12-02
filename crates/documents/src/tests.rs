@@ -239,7 +239,8 @@ fn add_entry(
     encode(&EntryRow {
       entry,
       order,
-      summary: None,
+      short_summary: None,
+      overview_markdown: None,
     })
     .unwrap(),
   );

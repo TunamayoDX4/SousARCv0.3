@@ -173,6 +173,8 @@ async fn verify_persisted_move<
   let app = writer_app(&store, MAX_BYTES);
   let edit_path = format!("/documents/{}/edit", b.root.key);
   let update = UpdateDocument {
+    short_summary: None,
+    overview_markdown: None,
     request_id: "draft".into(),
     base_revision: "0".into(),
     title: Some("Working title".into()),
@@ -294,6 +296,8 @@ async fn verify_persisted_move<
   assert_eq!(hits[0].entry, snapshot.entry);
   assert!(hits[0].anchor.is_some());
   let rename = UpdateDocument::<Document> {
+    short_summary: None,
+    overview_markdown: None,
     request_id: "after-move".into(),
     base_revision: saved.revision,
     title: Some("Another title".into()),
@@ -696,12 +700,16 @@ async fn a_save_started_before_move_retries_with_effective_parent_and_preserves_
   let app = writer_app(&store, MAX_BYTES);
   let owner = Some(&b.owner);
   let update = UpdateDocument {
+    short_summary: None,
+    overview_markdown: None,
     request_id: "save".into(),
     base_revision: "0".into(),
     title: Some("saved title".into()),
     body: Some(sample_body("saved body")),
   };
   let child = CreatePage {
+    short_summary: None,
+    overview_markdown: None,
     parent_key: b.root.key.clone(),
     request_id: "create".into(),
     id: Some("memo".into()),
@@ -759,6 +767,8 @@ async fn a_move_rechecks_descendant_ids_added_by_a_concurrent_create()
   let req = b.request();
   let endpoint = b.endpoint();
   let create = CreatePage {
+    short_summary: None,
+    overview_markdown: None,
     parent_key: b.child.key.clone(),
     request_id: "create".into(),
     id: b.anchor.id.clone(),

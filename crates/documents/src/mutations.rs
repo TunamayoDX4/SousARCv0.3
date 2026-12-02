@@ -86,7 +86,7 @@ async fn snapshot(
     if state.store.get(&namespace.revision()).await? != before {
       continue;
     }
-    let entry = row.entry.clone();
+    let row = row.clone();
     let revision = catalog.version(key).revision.to_string();
     let limit = state.max_bytes;
     return tokio::task::spawn_blocking(move || {
@@ -95,7 +95,9 @@ async fn snapshot(
         .map(|value| unpack(value, limit))
         .transpose()?;
       msgpack(&EditSnapshot {
-        entry,
+        entry: row.entry,
+        short_summary: row.short_summary,
+        overview_markdown: row.overview_markdown,
         body,
         revision,
       })
@@ -180,6 +182,8 @@ struct Change {
   request_id: String,
   fingerprint: [u8; 32],
   title: Option<String>,
+  short_summary: Option<String>,
+  overview_markdown: Option<String>,
   body: Option<(Arc<Document>, Vec<u8>)>,
 }
 
@@ -196,7 +200,15 @@ impl Operation {
     let mut hash = Sha256::new();
     rmp_serde::encode::write_named(&mut hash, &self)
       .context("hash document mutation")?;
-    let (target, action, request_id, title, body) = match self {
+    let (
+      target,
+      action,
+      request_id,
+      title,
+      short_summary,
+      overview_markdown,
+      body,
+    ) = match self {
       Self::Create(input) => {
         let parent = parse_key(&input.parent_key)
           .ok_or(ApiError::NOT_FOUND)?;
@@ -208,6 +220,8 @@ impl Operation {
           Action::Create { id: input.id },
           input.request_id,
           Some(input.title),
+          input.short_summary,
+          input.overview_markdown,
           Some(input.body),
         )
       }
@@ -218,7 +232,11 @@ impl Operation {
           .ok()
           .filter(|n| n.to_string() == input.base_revision)
           .ok_or(ApiError(StatusCode::BAD_REQUEST))?;
-        if input.title.is_none() && input.body.is_none() {
+        if input.title.is_none()
+          && input.body.is_none()
+          && input.short_summary.is_none()
+          && input.overview_markdown.is_none()
+        {
           return Err(ApiError(StatusCode::BAD_REQUEST));
         }
         (
@@ -226,6 +244,8 @@ impl Operation {
           Action::Update { base },
           input.request_id,
           input.title,
+          input.short_summary,
+          input.overview_markdown,
           input.body,
         )
       }
@@ -250,6 +270,8 @@ impl Operation {
       request_id,
       fingerprint: hash.finalize().into(),
       title,
+      short_summary,
+      overview_markdown,
       body,
     })
   }
@@ -264,7 +286,8 @@ impl Change {
     owner: Uuid,
     batch: &mut Batch,
   ) -> Result<(Uuid, WorkingEntry, EventType), ApiError> {
-    let (key, row, mut version, event_type) = match &self.action
+    let (key, mut row, mut version, event_type) = match &self
+      .action
     {
       Action::Create { id } => {
         if id.as_deref().is_some_and(|id| {
@@ -291,7 +314,8 @@ impl Change {
             scope: None,
           },
           order: catalog.next_order(workshop)?,
-          summary: None,
+          short_summary: None,
+          overview_markdown: None,
         };
         (
           key,
@@ -312,12 +336,48 @@ impl Change {
         (self.target, row, version, EventType::DocumentUpdated)
       }
     };
+    row.update_descriptions(
+      self.short_summary.as_deref(),
+      self.overview_markdown.as_deref(),
+    )?;
     version.revision = version
       .revision
       .checked_add(1)
       .context("document version exhausted")?;
     version.has_working_body |= self.body.is_some();
     Ok((key, WorkingEntry { row, version }, event_type))
+  }
+}
+
+impl EntryRow {
+  fn update_descriptions(
+    &mut self,
+    short_summary: Option<&str>,
+    overview_markdown: Option<&str>,
+  ) -> Result<(), ApiError> {
+    if let Some(text) = short_summary
+      && self.short_summary.as_deref() != Some(text)
+    {
+      if text.contains([
+        '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}',
+        '\u{2029}',
+      ]) || sousarc_ssdf::summary_units(text) > 80
+      {
+        return Err(ApiError(StatusCode::BAD_REQUEST));
+      }
+      self.short_summary =
+        (!text.is_empty()).then(|| text.to_owned());
+    }
+    if let Some(source) = overview_markdown
+      && self.overview_markdown.as_deref() != Some(source)
+    {
+      if sousarc_ssdf::analyze_overview(source).units > 600 {
+        return Err(ApiError(StatusCode::BAD_REQUEST));
+      }
+      self.overview_markdown =
+        (!source.is_empty()).then(|| source.to_owned());
+    }
+    Ok(())
   }
 }
 
@@ -386,16 +446,15 @@ impl Editor {
       let previous_row =
         matches!(change.action, Action::Update { .. })
           .then(|| target.clone());
-      // タイトルのみの更新は本文を読み直さず、タイトルとIDの索引だけを比較する。
-      let previous_bytes =
-        if previous_row.is_some() && change.body.is_some() {
-          self
-            .store
-            .get(&catalog.body_key(namespace, key))
-            .await?
-        } else {
-          None
-        };
+      // Metadata changes can change the snippet of every body hit.
+      let previous_bytes = if previous_row.is_some() {
+        self
+          .store
+          .get(&catalog.body_key(namespace, key))
+          .await?
+      } else {
+        None
+      };
       let limit = self.max_bytes;
       let next_row = working.row.clone();
       let next_body =
@@ -412,7 +471,7 @@ impl Editor {
             previous_row.as_ref(),
             previous_body.as_ref(),
             &next_row,
-            next_body.as_deref(),
+            next_body.as_deref().or(previous_body.as_ref()),
           )
         })
         .await

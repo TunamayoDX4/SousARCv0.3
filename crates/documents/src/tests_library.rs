@@ -184,6 +184,8 @@ async fn create_checks_namespaces_receipts_and_clicked_targets()
       "/pages",
       Some(&owner),
       &CreatePage {
+        short_summary: None,
+        overview_markdown: None,
         id: Some("page-name".into()),
         title: "Page".into(),
         parent_key: book.key.clone(),
@@ -303,6 +305,8 @@ async fn separate_deletion_marks_hide_every_legacy_route_and_survive_reopen()
   let money = &initial.entries[6];
   let parent = &initial.entries[3];
   let request = CreatePage {
+    short_summary: None,
+    overview_markdown: None,
     parent_key: parent.key.clone(),
     id: Some("memo".into()),
     title: "memo".into(),
@@ -523,7 +527,13 @@ async fn verify_transfers<F: Future<Output = SharedStore>>(
       {"type":"link","href":format!("sarcdoc:{}",peer.key),"children":[{"type":"text","text":"outside"}]}
     ]}
   ]}})).unwrap()).unwrap();
-  let saved:SaveReceipt = msgpack(post(&app,&edit_path,Some(&owner),&json!({"base_revision":"0","request_id":"saved","title":"Edited Book","body":linked})).await).await;
+  let overview = |key: &str| {
+    format!(
+      "[internal](sarcdoc:{key}#{anchor}) [outside](sarcdoc:{})",
+      peer.key
+    )
+  };
+  let saved:SaveReceipt = msgpack(post(&app,&edit_path,Some(&owner),&json!({"base_revision":"0","request_id":"saved","title":"Edited Book","short_summary":"saved summary","overview_markdown":overview(&money.key),"body":linked})).await).await;
   let _:sousarc_model::MovePageReceipt = msgpack(post(&app,&format!("/workshops/{first}/tree/move-page"),Some(&owner),&json!({
     "source_key":money.key,"source_parent_key":culture.key,"destination_parent_key":book.key,"placement":"before","anchor_key":life.key,"source_revision":"0","destination_revision":"0"
   })).await).await;
@@ -580,6 +590,14 @@ async fn verify_transfers<F: Future<Output = SharedStore>>(
   )
   .await;
   let mut expected = serde_json::to_value(&linked).unwrap();
+  assert_eq!(
+    copy_snapshot.short_summary.as_deref(),
+    Some("saved summary")
+  );
+  assert_eq!(
+    copy_snapshot.overview_markdown,
+    Some(overview(&copy_money.key))
+  );
   expected["doc-root"]["children"][0]["children"][0]["href"] =
     json!(format!("sarcdoc:{}#{anchor}", copy_money.key));
   assert_eq!(
@@ -624,6 +642,10 @@ async fn verify_transfers<F: Future<Output = SharedStore>>(
       .await;
   assert_eq!(moved.count, 8);
   assert_eq!(moved.entry.unwrap().key, book.key);
+  assert_eq!(
+    header(&app, &owner, &book.key).await.overview_markdown,
+    Some(overview(&money.key))
+  );
   let moved_tree = tree(&app, &owner, &second).await;
   assert!(moved_tree.entries.iter().any(|e| e.key == tag.key
     && e.parent.as_ref() == Some(&book.key)));
@@ -750,6 +772,8 @@ async fn confirmed_delete_racing_a_legacy_create_cannot_hide_the_new_subtree()
   let app = writer_app(&store, MAX_BYTES);
   let input = deletion(&app, &owner, BOOK).await;
   let request = CreatePage {
+    short_summary: None,
+    overview_markdown: None,
     parent_key: BOOK.into(),
     request_id: "page-create".into(),
     id: None,
@@ -984,4 +1008,99 @@ async fn malformed_commands_and_a_failed_subtree_copy_leave_no_partial_records()
   put(&mut repaired, path, original);
   assert!(store.commit(repaired).await.unwrap());
   assert_eq!(run(&app, &owner, input).await.count, 8);
+}
+
+#[tokio::test]
+async fn create_book_and_local_tags_validate_and_store_descriptions()
+ {
+  let store: SharedStore = Arc::new(Memory::default());
+  let app = writer_app(&store, MAX_BYTES);
+  let owner = user("creator");
+  let ws = run(&app, &owner, create_ws("workshop"))
+    .await
+    .workshop
+    .unwrap()
+    .key;
+  let parent = run(&app, &owner, create_book(&ws, None))
+    .await
+    .entry
+    .unwrap();
+  for mut input in [
+    create_book(&ws, None),
+    create_tag(&ws, None, None),
+    create_tag(&ws, Some(&parent), None),
+  ] {
+    input["short_summary"] = json!("一".repeat(41));
+    assert_eq!(
+      status(&app, &owner, &input).await,
+      StatusCode::BAD_REQUEST
+    );
+    input["short_summary"] = json!("森の精霊");
+    input["overview_markdown"] =
+      json!(format!("# {}", "あ".repeat(301)));
+    assert_eq!(
+      status(&app, &owner, &input).await,
+      StatusCode::BAD_REQUEST
+    );
+    input["overview_markdown"] = json!("# 森の暮らし");
+    let entry =
+      run(&app, &owner, input.clone()).await.entry.unwrap();
+    let found = header(&app, &owner, &entry.key).await;
+    assert_eq!(
+      found.short_summary.as_deref(),
+      Some("森の精霊")
+    );
+    assert_eq!(
+      found.overview_markdown.as_deref(),
+      Some("# 森の暮らし")
+    );
+    assert_eq!(found.summary.as_deref(), Some("森の暮らし"));
+    input["overview_markdown"] = json!("変更");
+    assert_eq!(
+      status(&app, &owner, &input).await,
+      StatusCode::CONFLICT
+    );
+  }
+}
+
+#[test]
+fn library_receipt_inputs_keep_the_pre_description_wire_encoding()
+ {
+  #[derive(serde::Serialize)]
+  #[serde(tag = "action", rename_all = "snake_case")]
+  enum OldCreate<'a> {
+    CreateBook {
+      request_id: &'a str,
+      workshop_key: &'a str,
+      title: &'a str,
+      id: Option<&'a str>,
+    },
+    CreateTag {
+      request_id: &'a str,
+      workshop_key: &'a str,
+      book_key: Option<&'a str>,
+      title: &'a str,
+      id: Option<&'a str>,
+    },
+  }
+  for command in [
+    OldCreate::CreateBook {
+      request_id: "book",
+      workshop_key: "workshop",
+      title: "Book",
+      id: None,
+    },
+    OldCreate::CreateTag {
+      request_id: "tag",
+      workshop_key: "workshop",
+      book_key: Some("book"),
+      title: "Tag",
+      id: Some("local"),
+    },
+  ] {
+    let bytes = encode(&command).unwrap();
+    let decoded: sousarc_model::LibraryCommand =
+      sousarc_ssdf::decode_named(&bytes).unwrap();
+    assert_eq!(encode(&decoded).unwrap(), bytes);
+  }
 }

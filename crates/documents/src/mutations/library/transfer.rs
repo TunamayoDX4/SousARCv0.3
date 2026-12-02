@@ -147,6 +147,10 @@ impl Library<'_> {
         .retained_entry(old)
         .context("transfer source missing")?
         .clone();
+      if !cut && let Some(source) = &mut row.overview_markdown {
+        *source =
+          sousarc_ssdf::remap_overview_links(source, &keys);
+      }
       let e = &mut row.entry;
       e.key = keys[&old].to_string();
       e.workshop = Some(workshop.clone());

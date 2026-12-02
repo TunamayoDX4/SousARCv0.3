@@ -54,6 +54,8 @@ fn change(
   body: Option<Document>,
 ) -> UpdateDocument<Document> {
   UpdateDocument {
+    short_summary: None,
+    overview_markdown: None,
     request_id: Uuid::now_v7().to_string(),
     base_revision: base.into(),
     title: title.map(str::to_owned),
@@ -199,6 +201,8 @@ async fn assert_writer_contract(store: SharedStore) {
   );
 
   let create = CreatePage {
+    short_summary: None,
+    overview_markdown: None,
     parent_key: page.key.clone(),
     request_id: Uuid::now_v7().to_string(),
     id: Some("memo-1".into()),
@@ -438,6 +442,8 @@ async fn write_size_and_messagepack_validation_precede_commit()
       "/pages",
       Some(&owner),
       &CreatePage {
+        short_summary: None,
+        overview_markdown: None,
         parent_key: BOOK.to_owned(),
         request_id: "size-test".into(),
         id: None,
@@ -472,4 +478,254 @@ async fn write_size_and_messagepack_validation_precede_commit()
       expected
     );
   }
+}
+
+#[tokio::test]
+async fn page_description_requests_validate_retry_preserve_and_clear()
+ {
+  let store: SharedStore = Arc::new(Memory::default());
+  let owner = user("writer");
+  seed_sprites(&store, &owner, MAX_BYTES).await.unwrap();
+  let app = writer_app(&store, MAX_BYTES);
+  let mut create = CreatePage {
+    parent_key: BOOK.into(),
+    request_id: "descriptions".into(),
+    id: None,
+    title: "Page".into(),
+    short_summary: Some("あ".repeat(41)),
+    overview_markdown: Some(format!("# {}", "あ".repeat(300))),
+    body: sample_body("Page body"),
+  };
+  assert_eq!(
+    post(&app, "/pages", Some(&owner), &create)
+      .await
+      .status(),
+    StatusCode::BAD_REQUEST
+  );
+  create.short_summary = Some("あ".repeat(40));
+  let child: SaveReceipt =
+    msgpack(post(&app, "/pages", Some(&owner), &create).await)
+      .await;
+  let path = format!("/documents/{}/edit", child.entry.key);
+  let saved: EditSnapshot<Document> =
+    msgpack(get(&app, &path, Some(&owner)).await).await;
+  assert_eq!(saved.short_summary, create.short_summary);
+  assert_eq!(saved.overview_markdown, create.overview_markdown);
+  create.short_summary = None;
+  assert_eq!(
+    post(&app, "/pages", Some(&owner), &create)
+      .await
+      .status(),
+    StatusCode::CONFLICT
+  );
+
+  let mut update = change("1", None, None);
+  for invalid in
+    ["二\n行".into(), "二\r行".into(), "a".repeat(81)]
+  {
+    update.short_summary = Some(invalid);
+    assert_eq!(
+      post(&app, &path, Some(&owner), &update).await.status(),
+      StatusCode::BAD_REQUEST
+    );
+  }
+  update.short_summary = Some("**plain**".into());
+  update.overview_markdown =
+    Some(format!("# {}a", "あ".repeat(300)));
+  assert_eq!(
+    post(&app, &path, Some(&owner), &update).await.status(),
+    StatusCode::BAD_REQUEST
+  );
+  update.overview_markdown = None;
+  let receipt: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &update).await)
+      .await;
+  assert_eq!(receipt.revision, "2");
+  assert_eq!(
+    msgpack::<SaveReceipt>(
+      post(&app, &path, Some(&owner), &update).await
+    )
+    .await,
+    receipt
+  );
+  let info = header(&app, &owner, &child.entry.key).await;
+  assert_eq!(info.short_summary, update.short_summary);
+  assert_eq!(info.overview_markdown, saved.overview_markdown);
+  assert_eq!(info.summary, Some("あ".repeat(300)));
+  update.overview_markdown = Some(String::new());
+  assert_eq!(
+    post(&app, &path, Some(&owner), &update).await.status(),
+    StatusCode::CONFLICT
+  );
+
+  let clear = UpdateDocument {
+    overview_markdown: Some(String::new()),
+    ..change("2", None, None)
+  };
+  let _: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &clear).await)
+      .await;
+  let info = header(&app, &owner, &child.entry.key).await;
+  assert_eq!(info.short_summary, update.short_summary);
+  assert_eq!(info.overview_markdown, None);
+  assert_eq!(info.summary, None);
+  let clear = UpdateDocument {
+    short_summary: Some(String::new()),
+    ..change("3", None, None)
+  };
+  let _: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &clear).await)
+      .await;
+  let snapshot: EditSnapshot<Document> =
+    msgpack(get(&app, &path, Some(&owner)).await).await;
+  assert_eq!(snapshot.short_summary, None);
+  assert_eq!(snapshot.body, saved.body);
+}
+
+#[tokio::test]
+async fn legacy_original_and_working_summaries_stay_plain_and_editable()
+ {
+  let store: SharedStore = Arc::new(Memory::default());
+  let owner = user("owner");
+  let ns = namespace(&owner);
+  let app = writer_app(&store, MAX_BYTES);
+  let mut batch = Batch::default();
+  let ws = add_workshop(&mut batch, &owner, "WorkShop");
+  let book = entry(Kind::Book, "book", Some(&ws));
+  let key = parse_key(&book.key).unwrap();
+  let original_text = "[link](https://example.org) **bold**";
+  let original = encode(&json!({"entry": book, "order": 0, "summary": original_text})).unwrap();
+  put(&mut batch, ns.entry(key), original.clone());
+  assert!(store.commit(batch).await.unwrap());
+
+  let path = format!("/documents/{key}/edit");
+  let original_header = header(&app, &owner, &book.key).await;
+  assert_eq!(
+    original_header.summary.as_deref(),
+    Some(original_text)
+  );
+  assert_eq!(original_header.short_summary, None);
+  let original_edit: EditSnapshot<Document> =
+    msgpack(get(&app, &path, Some(&owner)).await).await;
+  assert_eq!(
+    original_edit.overview_markdown,
+    Some(sousarc_ssdf::legacy_overview(original_text))
+  );
+  assert_eq!(original_edit.revision, "0");
+
+  let legacy = format!("# *{}*", "森".repeat(350));
+  let mut batch = Batch::default();
+  put(
+    &mut batch,
+    ns.working_entry(key),
+    encode(&json!({
+      "row": {"entry":book,"order":0,"summary":legacy},
+      "version":{"revision":3,"has_working_body":false}
+    }))
+    .unwrap(),
+  );
+  assert!(store.commit(batch).await.unwrap());
+  assert_eq!(
+    header(&app, &owner, &book.key).await.summary,
+    Some(legacy.clone())
+  );
+  let mut update = change("3", Some("Renamed"), None);
+  update.overview_markdown =
+    Some(sousarc_ssdf::legacy_overview(&legacy));
+  update.short_summary = Some("short".into());
+  let receipt: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &update).await)
+      .await;
+  assert_eq!(receipt.revision, "4");
+  let working_bytes = store
+    .get(&ns.working_entry(key))
+    .await
+    .unwrap()
+    .unwrap();
+  let working: serde_json::Value =
+    rmp_serde::from_slice(&working_bytes).unwrap();
+  assert!(working["row"].get("summary").is_none());
+  assert_eq!(
+    working["row"]["overview_markdown"],
+    json!(update.overview_markdown)
+  );
+  assert_eq!(
+    store.get(&ns.entry(key)).await.unwrap(),
+    Some(original)
+  );
+  let clear = UpdateDocument {
+    overview_markdown: Some(String::new()),
+    ..change("4", None, None)
+  };
+  let _: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &clear).await)
+      .await;
+  let info = header(&app, &owner, &book.key).await;
+  assert_eq!(info.summary, None);
+  assert_eq!(info.short_summary.as_deref(), Some("short"));
+}
+
+#[tokio::test]
+async fn update_replays_a_receipt_written_before_descriptions()
+{
+  use sha2::{Digest, Sha256};
+  #[derive(Serialize)]
+  struct OldUpdate<'a> {
+    request_id: &'a str,
+    base_revision: &'a str,
+    title: &'a str,
+  }
+  #[derive(Serialize)]
+  enum OldOperation<'a> {
+    Update(Uuid, OldUpdate<'a>),
+  }
+  let store: SharedStore = Arc::new(Memory::default());
+  let owner = user("writer");
+  let ns = namespace(&owner);
+  let app = writer_app(&store, MAX_BYTES);
+  let mut batch = Batch::default();
+  let ws = add_workshop(&mut batch, &owner, "WorkShop");
+  let book = entry(Kind::Book, "Current title", Some(&ws));
+  let key = parse_key(&book.key).unwrap();
+  add_entry(&mut batch, ns, book.clone(), 0);
+  let old_request = || OldUpdate {
+    request_id: "pre-upgrade-edit",
+    base_revision: "5",
+    title: "Old title",
+  };
+  let fingerprint: [u8; 32] = Sha256::digest(
+    encode(&OldOperation::Update(key, old_request())).unwrap(),
+  )
+  .into();
+  let receipt = SaveReceipt {
+    entry: Entry {
+      title: old_request().title.into(),
+      ..book
+    },
+    revision: "6".into(),
+  };
+  let receipt_key = ns.receipt(&format!(
+    "{:x}",
+    Sha256::digest(old_request().request_id.as_bytes())
+  ));
+  put(
+    &mut batch,
+    receipt_key,
+    encode(
+      &json!({"receipt":receipt,"fingerprint":fingerprint}),
+    )
+    .unwrap(),
+  );
+  assert!(store.commit(batch).await.unwrap());
+
+  let path = format!("/documents/{key}/edit");
+  let replay: SaveReceipt = msgpack(
+    post(&app, &path, Some(&owner), &old_request()).await,
+  )
+  .await;
+  assert_eq!(replay, receipt);
+  let snapshot: EditSnapshot<Document> =
+    msgpack(get(&app, &path, Some(&owner)).await).await;
+  assert_eq!(snapshot.revision, "0");
+  assert_eq!(snapshot.entry.title, "Current title");
 }

@@ -1,6 +1,7 @@
 use crate::{
   catalog::{
-    EntryRow, Namespace, advance, claim, encode, owner_key,
+    Namespace, StoredDescriptions, advance, claim, encode,
+    owner_key,
   },
   index,
 };
@@ -65,7 +66,8 @@ struct BookFixture {
   book_title: String,
   book_id: Option<String>,
   book_uuid: Uuid,
-  summary: Option<String>,
+  #[serde(flatten)]
+  descriptions: StoredDescriptions,
   body_path: Option<String>,
   child_pages: Vec<PageFixture>,
   #[serde(rename = "book-tags")]
@@ -77,7 +79,8 @@ struct PageFixture {
   page_title: String,
   page_id: Option<String>,
   page_uuid: Uuid,
-  summary: Option<String>,
+  #[serde(flatten)]
+  descriptions: StoredDescriptions,
   body_path: Option<String>,
   child_pages: Vec<PageFixture>,
 }
@@ -86,7 +89,8 @@ struct PageFixture {
 struct TagFixture {
   tag_title: String,
   tag_id: Option<String>,
-  summary: Option<String>,
+  #[serde(flatten)]
+  descriptions: StoredDescriptions,
 }
 
 struct Sample {
@@ -150,7 +154,7 @@ impl Sample {
         workshop: Some(self.workshop.to_string()),
         scope: None,
       },
-      book.summary,
+      book.descriptions,
       book.body_path.as_deref(),
     )?;
     for page in book.child_pages {
@@ -169,7 +173,7 @@ impl Sample {
           workshop: Some(self.workshop.to_string()),
           scope: Some(Scope::Book),
         },
-        definition.summary,
+        definition.descriptions,
         None,
       )?;
       self.rows.push((
@@ -201,7 +205,7 @@ impl Sample {
         workshop: Some(self.workshop.to_string()),
         scope: None,
       },
-      page.summary,
+      page.descriptions,
       page.body_path.as_deref(),
     )?;
     for child in page.child_pages {
@@ -214,18 +218,14 @@ impl Sample {
     &mut self,
     key: Uuid,
     entry: Entry,
-    summary: Option<String>,
+    descriptions: StoredDescriptions,
     path: Option<&str>,
   ) -> Result<()> {
     ensure!(
       self.claims.insert(key),
       "duplicate sprite fixture UUID {key}"
     );
-    let row = EntryRow {
-      entry,
-      order: self.next_order,
-      summary,
-    };
+    let row = descriptions.into_row(entry, self.next_order);
     self.next_order += 1;
     let body = path
       .map(|path| from_mock(&row.entry.key, asset(path)?))

@@ -215,7 +215,11 @@ async fn document_header(
     tags: catalog
       .assigned_tags(&state.store, owner.key, key, &row.entry)
       .await?,
-    summary: row.summary.clone(),
+    summary: row.overview_markdown.as_deref().map(|source| {
+      sousarc_ssdf::analyze_overview(source).text
+    }),
+    short_summary: row.short_summary.clone(),
+    overview_markdown: row.overview_markdown.clone(),
     can_create_child_page: matches!(
       row.entry.kind,
       Kind::Book | Kind::Page

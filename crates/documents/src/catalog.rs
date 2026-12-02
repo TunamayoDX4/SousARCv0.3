@@ -132,11 +132,59 @@ pub(crate) fn advance(
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(from = "StoredEntryRow")]
 pub(crate) struct EntryRow {
   pub(crate) entry: Entry,
   pub(crate) order: usize,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub(crate) summary: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) short_summary: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(crate) overview_markdown: Option<String>,
+}
+
+// Both baseline rows and seed fixtures may still carry a plain-text summary.
+#[derive(Deserialize)]
+struct StoredEntryRow {
+  entry: Entry,
+  order: usize,
+  #[serde(flatten)]
+  descriptions: StoredDescriptions,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct StoredDescriptions {
+  summary: Option<String>,
+  short_summary: Option<String>,
+  overview_markdown: Option<String>,
+}
+
+impl From<StoredEntryRow> for EntryRow {
+  fn from(stored: StoredEntryRow) -> Self {
+    stored.descriptions.into_row(stored.entry, stored.order)
+  }
+}
+
+impl StoredDescriptions {
+  pub(crate) fn into_row(
+    self,
+    entry: Entry,
+    order: usize,
+  ) -> EntryRow {
+    let overview = self.overview_markdown.or_else(|| {
+      self
+        .summary
+        .as_deref()
+        .map(sousarc_ssdf::legacy_overview)
+    });
+    EntryRow {
+      entry,
+      order,
+      short_summary: self
+        .short_summary
+        .filter(|s| !s.is_empty()),
+      overview_markdown: overview.filter(|s| !s.is_empty()),
+    }
+  }
 }
 
 #[derive(Serialize, Deserialize)]

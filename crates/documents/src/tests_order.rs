@@ -291,7 +291,8 @@ async fn working_rows_hide_stale_members_and_new_siblings_append_in_legacy_order
     row: EntryRow {
       entry: b.clone(),
       order: 0,
-      summary: None,
+      short_summary: None,
+      overview_markdown: None,
     },
     version: WorkingVersion::default(),
   };
@@ -402,6 +403,8 @@ async fn concurrent_create_and_other_group_reorder_retry_but_same_group_conflict
   let books = move_entry(&book, Placement::After, &other, "0");
   let pages = move_entry(&b, Placement::Before, &a, "0");
   let create = CreatePage {
+    short_summary: None,
+    overview_markdown: None,
     parent_key: book.key.clone(),
     request_id: "同時作成".into(),
     id: None,

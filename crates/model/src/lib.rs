@@ -86,6 +86,10 @@ pub struct DocumentHeader {
   pub can_create_child_page: bool,
   #[serde(default)]
   pub can_update_document: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub short_summary: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub overview_markdown: Option<String>,
 }
 
 #[derive(
@@ -95,6 +99,10 @@ pub struct EditSnapshot<D> {
   pub entry: Entry,
   pub body: Option<D>,
   pub revision: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub short_summary: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub overview_markdown: Option<String>,
 }
 
 #[derive(
@@ -107,6 +115,10 @@ pub struct CreatePage<D> {
   pub id: Option<String>,
   pub title: String,
   pub body: D,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub short_summary: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub overview_markdown: Option<String>,
 }
 
 #[derive(
@@ -120,6 +132,10 @@ pub struct UpdateDocument<D> {
   pub title: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub body: Option<D>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub short_summary: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub overview_markdown: Option<String>,
 }
 
 #[derive(

@@ -39,6 +39,10 @@ pub enum LibraryCommand {
     workshop_key: String,
     title: String,
     id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    short_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    overview_markdown: Option<String>,
   },
   CreateTag {
     request_id: String,
@@ -47,6 +51,10 @@ pub enum LibraryCommand {
     book_key: Option<String>,
     title: String,
     id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    short_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    overview_markdown: Option<String>,
   },
   CheckPaste {
     target: TransferTarget,

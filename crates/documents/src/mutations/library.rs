@@ -173,6 +173,13 @@ struct Library<'a> {
   ns: Namespace,
 }
 
+struct NewDocument<'a> {
+  title: &'a str,
+  id: Option<&'a str>,
+  short_summary: Option<&'a str>,
+  overview_markdown: Option<&'a str>,
+}
+
 impl Library<'_> {
   fn workshop(&self, key: &str) -> Result<&Workshop, ApiError> {
     self
@@ -241,28 +248,40 @@ impl Library<'_> {
         workshop_key,
         title,
         id,
+        short_summary,
+        overview_markdown,
         ..
       } => self.create_entry(
         batch,
         Kind::Book,
         workshop_key,
         None,
-        title,
-        id.as_deref(),
+        NewDocument {
+          title,
+          id: id.as_deref(),
+          short_summary: short_summary.as_deref(),
+          overview_markdown: overview_markdown.as_deref(),
+        },
       ),
       CreateTag {
         workshop_key,
         book_key,
         title,
         id,
+        short_summary,
+        overview_markdown,
         ..
       } => self.create_entry(
         batch,
         Kind::Tag,
         workshop_key,
         book_key.as_deref(),
-        title,
-        id.as_deref(),
+        NewDocument {
+          title,
+          id: id.as_deref(),
+          short_summary: short_summary.as_deref(),
+          overview_markdown: overview_markdown.as_deref(),
+        },
       ),
       CheckPaste { target } | Paste { target, .. } => {
         let plan = self.plan_transfer(target)?;
@@ -374,9 +393,14 @@ impl Library<'_> {
     kind: Kind,
     workshop: &str,
     book: Option<&str>,
-    title: &str,
-    id: Option<&str>,
+    document: NewDocument<'_>,
   ) -> Result<LibraryResult, ApiError> {
+    let NewDocument {
+      title,
+      id,
+      short_summary,
+      overview_markdown,
+    } = document;
     validate_name(title, id)?;
     let workshop = &self.workshop(workshop)?.key;
     let parent = book.map(uuid).transpose()?;
@@ -409,7 +433,7 @@ impl Library<'_> {
       }
     };
     let key = Uuid::now_v7();
-    let row = EntryRow {
+    let mut row = EntryRow {
       entry: Entry {
         kind,
         key: key.to_string(),
@@ -420,8 +444,11 @@ impl Library<'_> {
         scope,
       },
       order: self.catalog.next_order(workshop)?,
-      summary: None,
+      short_summary: None,
+      overview_markdown: None,
     };
+    row
+      .update_descriptions(short_summary, overview_markdown)?;
     self.claim(batch, key);
     batch.writes.extend(
       index::records(self.ns, key, &row, None)?
