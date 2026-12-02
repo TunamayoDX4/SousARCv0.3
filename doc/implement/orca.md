@@ -113,3 +113,15 @@ Run ID `run_88c7bde88b09`。移動元と移動先の親・版、挿入位置、I
 | 両DBのブラウザ試験 | task_79fa3846ad96 / ctx_79f517e5b127 | v3-page-move-e2e | 3e4d5af → 60a34c9 |
 
 親は `324c319` で末尾への移動に `anchor_key: null` の明示を求める契約を確定し、保存担当に引き継いだ。閲覧中の子孫のアドレス、下書きの復元、およびコンソールへの診断出力は親で統合した。[操作とAPI](README.md#文書apiと表示)・[検証結果](verification.md#文書ツリーの並べ替え)
+
+## 文書ツリーと文書ビューのコンテキストメニュー
+
+Run ID `run_fd046dce577a`。親がメニュー項目と名前付きMessagePackの契約を `82af0bbc340c97a2a669c7d833fa09324f4c70ac` で確定し、同じ基点から3つの子Worktreeに分担した。各Workerは既定設定で起動し、端末では GPT-6.2-Astra xhigh を確認した。
+
+| 担当 | Task / Dispatch | 子Worktree | 成果 → 統合 |
+| --- | --- | --- | --- |
+| 子DOM・画面端の配置・キーボード操作 | task_bdeabe8b24a5 / ctx_d8bad0e8c7ec | v3-context-menu | 22a7bea → 659d76e |
+| Reader・タブ・作成と復元のダイアログ | task_581d189dfe8f / ctx_edf3043ad05b | v3-context-reader | 14154fb → 3e0403c、6e12df2 → f95bb6b |
+| 権威DBの文書操作・削除マーク・再送 | task_e682d6af322b / ctx_875c4fadfdaf | v3-context-store | d1e70db → af2e91d |
+
+親は本文リンクの付け替え、文書ヘッダの操作権限、HTMLの区切り線を統合した。保存処理とReaderの受け渡しは両DBに対するHTTPS試験で検証する。[操作とAPI](README.md#文書ツリーのコンテキストメニュー)・[統合試験](../../web/tests/e2e/library-menu.spec.ts)
