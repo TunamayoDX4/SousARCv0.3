@@ -14,9 +14,11 @@ pub enum TransferMode {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransferTarget {
+  #[serde(deserialize_with = "super::enum_name")]
   pub mode: TransferMode,
   pub source_key: String,
   pub workshop_key: String,
+  #[serde(deserialize_with = "Option::deserialize")]
   pub target_key: Option<String>,
 }
 
@@ -41,6 +43,7 @@ pub enum LibraryCommand {
   CreateTag {
     request_id: String,
     workshop_key: String,
+    #[serde(deserialize_with = "Option::deserialize")]
     book_key: Option<String>,
     title: String,
     id: Option<String>,

@@ -356,6 +356,35 @@ fn v2_body() -> Value {
 }
 
 #[test]
+fn copy_redirects_only_internal_document_keys_and_preserves_anchors()
+ {
+  let mut source = v2_body();
+  let other_id = "ef6fd6b1-e8c8-41ac-9214-55399af28315";
+  let children = source["doc-root"]["children"][0]["children"]
+    .as_array_mut()
+    .unwrap();
+  for href in [
+    format!("sarcdoc:{MONEY}"),
+    format!("sarcdoc:{other_id}"),
+    format!("https://example.com/{MONEY}"),
+  ] {
+    children.push(json!({"type":"link","href":href,"children":[{"type":"text","text":MONEY}]}));
+  }
+  let mut doc = import(&source).unwrap();
+  let mut expected = serde_json::to_value(&doc).unwrap();
+  let copy = uuid::Uuid::from_u128(7);
+  doc
+    .remap_links(&[(MONEY.parse().unwrap(), copy)].into())
+    .unwrap();
+  let links =
+    &mut expected["doc-root"]["children"][0]["children"];
+  links[0]["href"] =
+    json!(format!("sarcdoc:{copy}#{TABLE_ANCHOR}"));
+  links[1]["href"] = json!(format!("sarcdoc:{copy}"));
+  assert_eq!(serde_json::to_value(&doc).unwrap(), expected);
+}
+
+#[test]
 fn v2_preserves_keys_version_code_and_link_search_text() {
   let document = import(&v2_body()).unwrap();
   let raw = encode(&document).unwrap();

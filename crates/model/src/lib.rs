@@ -165,13 +165,13 @@ pub enum Placement {
 pub struct ReorderEntries {
   pub source_key: String,
   pub anchor_key: String,
-  #[serde(deserialize_with = "placement_name")]
+  #[serde(deserialize_with = "enum_name")]
   pub placement: Placement,
   pub base_revision: String,
 }
 
 // MessagePack の列挙型は番号でも表現できる。API は JSON と共通の文字列名を受け取る。
-fn placement_name<
+fn enum_name<
   'de,
   D: serde::Deserializer<'de>,
   T: Deserialize<'de>,
@@ -204,7 +204,7 @@ pub struct MovePage {
   pub destination_parent_key: String,
   #[serde(deserialize_with = "Option::deserialize")]
   pub anchor_key: Option<String>,
-  #[serde(deserialize_with = "placement_name")]
+  #[serde(deserialize_with = "enum_name")]
   pub placement: PagePlacement,
   pub source_revision: String,
   pub destination_revision: String,
