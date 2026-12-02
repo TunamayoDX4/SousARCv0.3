@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createReaderApi, ReaderHttpError, readerRoutes, type ReaderPayload } from './api.ts'
 import { applySavedEntry } from './tree.ts'
 import type { Entry, Tree } from './types.ts'
 
-const get = createReaderApi(async (kind, bytes) => (await import('../wasm.ts')).decode(kind, bytes))
+export const readResource = createReaderApi(async (kind, bytes) => (await import('../wasm.ts')).decode(kind, bytes))
 
 type Result<T> = { phase: 'ready'; value: T } | { phase: 'error' | 'missing' }
 
@@ -11,7 +11,12 @@ function failure(error: unknown): { phase: 'missing' | 'error' } {
   return { phase: error instanceof ReaderHttpError && error.status === 404 ? 'missing' : 'error' }
 }
 
-export function useResource<K extends keyof ReaderPayload>(kind: K, path: string | null, refresh = 0, orderRefresh = 0) {
+// The editor reads its header independently of ReadingPane.
+export const LibraryRefresh = createContext(0)
+
+export function useResource<K extends keyof ReaderPayload>(kind: K, path: string | null, version?: number, orderRefresh = 0) {
+  const libraryRefresh = useContext(LibraryRefresh)
+  const refresh = version ?? libraryRefresh
   const [attempt, setAttempt] = useState(0)
   const request = useMemo(() => ({ kind, path, attempt, refresh, orderRefresh }), [kind, path, attempt, refresh, orderRefresh])
   const [settled, setSettled] = useState<{
@@ -23,7 +28,7 @@ export function useResource<K extends keyof ReaderPayload>(kind: K, path: string
     if (request.path === null) return
     const controller = new AbortController()
     const { signal } = controller
-    void get(request.kind, request.path, signal).then(
+    void readResource(request.kind, request.path, signal).then(
       value => {
         if (!signal.aborted) setSettled({ request, result: { phase: 'ready', value } })
       },
@@ -49,6 +54,7 @@ export function useResource<K extends keyof ReaderPayload>(kind: K, path: string
     settled?.request === request || refreshing ? settled.result : { phase: path === null ? 'idle' : 'loading' }
   return {
     result,
+    replace: (value: ReaderPayload[K]) => setSettled({ request, result: { phase: 'ready', value } }),
     retry: () => setAttempt(previous => previous + 1),
   }
 }
@@ -78,7 +84,7 @@ export function useWorkshopTrees(keys: string[]) {
       return next
     })
     try {
-      const tree = await get('tree', readerRoutes.tree(key), controller.signal)
+      const tree = await readResource('tree', readerRoutes.tree(key), controller.signal)
       if (!controller.signal.aborted) setResults(previous => new Map(previous).set(key, { phase: 'ready', value: tree }))
     } catch (error) {
       if (controller.signal.aborted) return
@@ -119,5 +125,13 @@ export function useWorkshopTrees(keys: string[]) {
   async function refreshOrder(key: string) {
     if (requests.current.has(key)) await load(key, undefined, true)
   }
-  return { results, retry: load, refreshAfterSave, refreshOrder }
+  function refreshLibrary(destination?: Tree, created?: Entry | null) {
+    for (const [key, current] of requests.current) {
+      if (destination?.workshop.key === key) {
+        current.abort()
+        setResults(previous => new Map(previous).set(key, { phase: 'ready', value: destination }))
+      } else void load(key, created?.workshop === key ? created : undefined)
+    }
+  }
+  return { results, retry: load, refreshAfterSave, refreshOrder, refreshLibrary }
 }

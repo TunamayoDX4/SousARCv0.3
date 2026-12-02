@@ -7,16 +7,21 @@ import { applyTreeMove } from './treeMove.ts'
 import { Navigation } from './Navigation'
 import { readPositions, withPositions, ReadingPane } from './ReadingPane'
 import { ResourceStatus } from './ResourceStatus'
-import { PaneLayout } from './PaneLayout'
+import { menuHandlers, ReaderMenus, type MenuInvocation } from './ReaderMenus'
+import { owningBook, type MenuTarget } from './documentMenu.ts'
+import { followMovedDocuments, navigateFromMenu, type Destination, type DocumentAction } from './menuTabs.ts'
+import type { LibraryWrite } from './LibraryDialog'
+import type { LibraryResult } from './libraryApi.ts'
+import { PaneLayout, type PaneGeometry } from './PaneLayout'
 import { TabDragSurface } from './TabDragSurface'
-import { moveLayout, resizeLayout, type DropTarget, type Pane } from './layout.ts'
+import { canSplitPane, moveLayout, paneFor, resizeLayout, type DropTarget, type Pane } from './layout.ts'
 import { TabBar } from './TabBar'
 import { addTab, closeTab, exitEditor, openAddressTab, openEntryTab, readingTab, reconcileTab, savedEditor,
   selectTab, restoreTabs, saveTabs, selectedEntry, updateTab,
   type ReaderTab, type Search, type Tabs } from './tabs.ts'
 import type { Entry, TreeMove, SaveReceipt, Workshop } from './types.ts'
 import { useCreateChildPage, useUpdateDocument } from './useEditorActions'
-import { useResource, useWorkshopTrees } from './useResource'
+import { LibraryRefresh, readResource, useResource, useWorkshopTrees } from './useResource'
 import { useNarrowScreen, Workspace } from './Workspace'
 import './reader.css'
 
@@ -58,6 +63,8 @@ export default function Reader({ owner, displayName, accountControls }: {
     return incomingAddress !== null && active?.selection === 'first'
       ? updateTab(restored, active.id, { selection: null }) : restored
   })
+  const [menu, setMenu] = useState<MenuInvocation | null>(null)
+  const [geometry, setGeometry] = useState<PaneGeometry>()
   const [visits, setVisits] = useState<Record<number, number>>({})
   const [refresh, setRefresh] = useState(0)
   const [orderRefresh, setOrderRefresh] = useState(0)
@@ -68,7 +75,7 @@ export default function Reader({ owner, displayName, accountControls }: {
   const reader = useRef<HTMLDivElement>(null)
   const editorSessions = useRef(new Set<string>())
   const focusAfterClose = useRef(false)
-  const list = useResource('workshops', readerRoutes.workshops)
+  const list = useResource('workshops', readerRoutes.workshops, refresh)
   const address = useResource('documentHeader', incomingAddress ? readerRoutes.resolveAddress(incomingAddress) : null)
   const addressPhase = incomingAddress === '' ? 'missing' : address.result.phase
   const workshops = list.result.phase === 'ready' ? list.result.value : []
@@ -213,6 +220,47 @@ export default function Reader({ owner, displayName, accountControls }: {
       return layout === previous.layout ? previous : { ...previous, layout, active: id }
     })
   }
+  function canSplit(id: number, edge: 'bottom' | 'right') {
+    const pane = paneFor(state.layout, id)
+    return !!geometry && !narrow && !!pane && canSplitPane(state.layout, pane.id, edge, geometry.size, geometry.metrics)
+  }
+  function menuNavigate(target: MenuTarget, action: DocumentAction, destination: Destination) {
+    if (!target.entry || ((destination === 'bottom' || destination === 'right') && !canSplit(target.sourceId, destination))) return
+    const source = byId.get(target.sourceId)
+    if (!source) return
+    const entry = target.entry
+    const sessionId = crypto.randomUUID()
+    change(previous => navigateFromMenu(previous, source.id, entry, target.workshop?.key ?? null, action, destination, sessionId))
+    if (action === 'open' && destination === 'replace' && !source.editor && typeof source.selection === 'object'
+      && source.selection?.key === entry.key) visit(source.id)
+    else showDocumentArea()
+  }
+
+  async function libraryApplied(command: LibraryWrite, receipt: LibraryResult, signal: AbortSignal, sourceId?: number) {
+    // Install the new tree and retarget drafts before a refresh can remove the entries from their old tree.
+    const destination = command.action === 'paste' && command.target.mode === 'cut'
+      ? await readResource('tree', readerRoutes.tree(command.target.workshop_key), signal) : undefined
+    signal.throwIfAborted()
+    trees.refreshLibrary(destination, command.action === 'create_book' || command.action === 'create_tag' ? receipt.entry : null)
+    if (destination) change(previous => followMovedDocuments(previous, destination))
+    if (sourceId !== undefined) {
+      if (receipt.entry) {
+        const entry = receipt.entry
+        change(previous => navigateFromMenu(previous, sourceId, entry, entry.workshop, 'open', 'replace', ''))
+        showDocumentArea()
+      } else if (receipt.workshop) {
+        const created = receipt.workshop
+        if (!byKey.has(created.key)) list.replace([...workshops, created])
+        change(previous => {
+          const next = readingTab(previous, sourceId, created.key)
+          return updateTab(next, next.active, { workshop: created.key, selection: null, position: 0,
+            search: null, showingSearch: false, searchTop: 0 })
+        })
+      }
+    }
+    setRefresh(value => value + 1)
+  }
+
   function renderPane(pane: Pane, visible: boolean) {
     const tab = byId.get(pane.active)!
     const info = metadata(tab)
@@ -238,8 +286,10 @@ export default function Reader({ owner, displayName, accountControls }: {
         return <div key={target.sessionId} hidden={!selected} className="reader-panel reader-editor-panel"
           role="tabpanel" id={selected ? panelId : undefined} aria-labelledby={`reader-tab-${id}`} tabIndex={-1}>
           <div className="reader-main" data-tab={id} tabIndex={0}>
-            <EditorTab owner={owner} target={target} onSaved={receipt => onSaved(id, target.sessionId, receipt)}
-              onExit={() => change(previous => exitEditor(previous, id, target.sessionId))} />
+            <LibraryRefresh.Provider value={refresh}>
+              <EditorTab owner={owner} target={target} onSaved={receipt => onSaved(id, target.sessionId, receipt)}
+                onExit={() => change(previous => exitEditor(previous, id, target.sessionId))} />
+            </LibraryRefresh.Provider>
           </div>
         </div>
       })}
@@ -247,6 +297,8 @@ export default function Reader({ owner, displayName, accountControls }: {
         workshops={workshops} visible={visible && (!narrow || !navOpen)} navOpen={navOpen}
         refresh={refresh} orderRefresh={orderRefresh}
         syncAddress={tab.id === current.id && addressTarget !== null && addressTarget === info.entry?.key}
+        onDocumentMenu={(anchor, entry) => setMenu({ anchor, target: { area: 'document', entry, sourceId: tab.id,
+          workshop: info.workshop ?? null, book: null } })}
         onCreateChild={createChildPage} onUpdate={updateDocument}
         openNav={() => { select(tab.id); toggleNav(true) }} onOpen={(target, anchor) => openEntry(tab, target, anchor)}
         onReturn={() => patchTab(tab.id, { showingSearch: true })} onMissing={missing} metadataPhase={info.phase}
@@ -282,7 +334,14 @@ export default function Reader({ owner, displayName, accountControls }: {
           <button type="button" aria-pressed={!current.tags} onClick={() => patchTab(current.id, { tags: false })}>WorkShop</button>
           <button type="button" aria-pressed={current.tags} onClick={() => patchTab(current.id, { tags: true })}>Tags</button>
         </div>
-        <div className="reader-nav-body">
+        <div className="reader-nav-body" tabIndex={0} aria-label="文書ツリーの操作"
+          {...menuHandlers((anchor, element) => {
+            const key = element.closest<HTMLElement>('[data-entry-key]')?.dataset.entryKey
+            const target = key ? tree?.entries.find(item => item.key === key) : null
+            if (key && !target) return
+            setMenu({ anchor, target: { area: 'tree', entry: target ?? null, sourceId: current.id,
+              workshop: workshop ?? null, book: owningBook(target ?? null, tree) } })
+          })}>
           <ResourceStatus name="WorkShop一覧" phase={list.result.phase} retry={list.retry} />
           {list.result.phase === 'ready' && !workshop && <p className="reader-status">WorkShopはありません。</p>}
           {workshop && <label className="reader-workshop-select">
@@ -300,11 +359,12 @@ export default function Reader({ owner, displayName, accountControls }: {
             current={current.showingSearch ? null : entry?.key ?? null} onOpen={target => openEntry(current, target)} />}
         </div>
       </>}>
-        <PaneLayout root={state.layout} active={current.id} narrow={narrow} label={id => labels.get(id)!}
+        <PaneLayout geometry={geometry} setGeometry={setGeometry} root={state.layout} active={current.id} narrow={narrow} label={id => labels.get(id)!}
           select={select} renderPane={renderPane}
           resize={(id, ratio) => change(previous => ({ ...previous, layout: resizeLayout(previous.layout, id, ratio) }))}
           surface={(children, allowed) => <TabDragSurface allowed={allowed} move={move}>{children}</TabDragSurface>} />
       </Workspace>
+      <ReaderMenus menu={menu} close={() => setMenu(null)} canSplit={canSplit} navigate={menuNavigate} applied={libraryApplied} />
       <footer className="reader-footer">
         <button type="button" aria-controls="reader-navigation" aria-expanded={navOpen}
           aria-label={`ナビゲーションを${navOpen ? '閉じる' : '開く'}`} title={`ナビゲーションを${navOpen ? '閉じる' : '開く'}`}

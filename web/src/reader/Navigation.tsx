@@ -107,7 +107,7 @@ export function Navigation({ tree, showTags, current, onOpen, onReorder }: {
     return (
       <ul className="reader-tree" aria-label="タグ一覧">
         {tags.map(entry => (
-          <li key={entry.key} className="reader-branch" data-kind="tag">
+          <li key={entry.key} className="reader-branch" data-kind="tag" data-entry-key={entry.key}>
             <span className="reader-branch-mark" aria-hidden="true" />
             <EntryButton entry={entry} current={current} onOpen={onOpen} />
             {entry.scope && <span className="reader-tag-scope">{scopeLabels[entry.scope]}</span>}

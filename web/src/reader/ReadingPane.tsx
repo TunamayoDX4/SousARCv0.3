@@ -3,6 +3,8 @@ import { readerRoutes } from './api.ts'
 import { updateReadAddress } from './documentAddress.ts'
 import { DocumentContent } from './DocumentContent'
 import { DocumentViewHeader } from './DocumentViewHeader'
+import { menuHandlers } from './ReaderMenus'
+import type { MenuAnchor } from './contextMenuTypes.ts'
 import { ResourceStatus } from './ResourceStatus'
 import { updateTab, type ReaderTab, type Search, type Tabs } from './tabs.ts'
 import type { Entry, Hit, Workshop } from './types.ts'
@@ -80,6 +82,7 @@ type PaneProps = {
   metadataPhase: 'idle' | 'loading' | 'ready' | 'error' | 'missing'
   retryMetadata: () => void
   onOpen: OpenEntry
+  onDocumentMenu: (anchor: MenuAnchor, entry: Entry) => void
   onCreateChild: (tab: ReaderTab, entry: Entry) => void
   onUpdate: (tab: ReaderTab, entry: Entry) => void
   onReturn: () => void
@@ -87,7 +90,7 @@ type PaneProps = {
 }
 
 export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefresh, syncAddress, visible, navOpen, openNav,
-  metadataPhase, retryMetadata, onOpen, onCreateChild, onUpdate, onReturn, onMissing }: PaneProps) {
+  metadataPhase, retryMetadata, onOpen, onDocumentMenu, onCreateChild, onUpdate, onReturn, onMissing }: PaneProps) {
   const paneRef = useRef<HTMLDivElement>(null)
   const [opened, setOpened] = useState(visible)
   if (visible && !opened) setOpened(true)
@@ -130,7 +133,8 @@ export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefr
   }, [missing, onMissing, tab])
 
   return (
-    <div id={panelId} className="reader-panel" role="tabpanel" aria-labelledby={`reader-tab-${tab.id}`} tabIndex={-1}>
+    <div id={panelId} className="reader-panel" role="tabpanel" aria-labelledby={`reader-tab-${tab.id}`} tabIndex={-1}
+      {...(entry && !search && menuHandlers(anchor => onDocumentMenu(anchor, entry)))}>
       {entry && !search && <DocumentViewHeader entry={entry}
         info={header.result.phase === 'ready' ? header.result.value : null}
         failed={header.result.phase === 'error' || header.result.phase === 'missing'} retry={header.retry} onOpen={onOpen}

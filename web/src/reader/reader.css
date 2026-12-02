@@ -262,3 +262,24 @@
   .reader-footer { height: 2.45rem; }
   .reader-footer button { min-width: 2.6rem; }
 }
+
+.reader-library-dialog {
+  max-width: min(28rem, 92vw);
+  max-height: 85dvh;
+  overflow: auto;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+}
+.reader-library-dialog::backdrop { background: #19192566; }
+.reader-library-dialog h2 { margin: 0 0 0.75rem; font-size: 1.2rem; }
+.reader-library-dialog form, .reader-library-dialog label { display: grid; gap: 0.35rem; }
+.reader-library-dialog form { gap: 0.6rem; margin-bottom: 0.5rem; }
+.reader-library-dialog input { min-width: 0; padding: 0.25rem; }
+.reader-library-dialog li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.reader-library-dialog ul { padding: 0; }
+.reader-library-dialog [role="alert"] { color: #941818; }
+.reader-nav-body { flex: 1; }
+.reader-library-notice { padding: 0.2rem 0.5rem; font-size: 0.85rem; background: var(--surface); }
+.reader-library-notice[role="alert"] { color: #941818; }

@@ -1,9 +1,13 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode } from 'react'
 import { canDrop, minimumSize, panes, splitBounds, type DropTarget, type Layout, type Metrics,
   type Pane, type Size, type Split } from './layout.ts'
 import './pane-layout.css'
 
+export type PaneGeometry = { size: Size; metrics: Metrics }
+
 interface Props {
+  geometry: PaneGeometry | undefined
+  setGeometry: Dispatch<SetStateAction<PaneGeometry | undefined>>
   root: Layout
   active: number
   narrow: boolean
@@ -74,10 +78,9 @@ function PaneDivider({ divider, resize }: { divider: Divider; resize: Props['res
     }} />
 }
 
-export function PaneLayout({ root, active, narrow, label, select, resize, renderPane, surface }: Props) {
+export function PaneLayout({ root, active, narrow, label, select, resize, renderPane, surface, geometry, setGeometry }: Props) {
   const frame = useRef<HTMLDivElement>(null)
   const textMeasure = useRef<HTMLSpanElement>(null)
-  const [geometry, setGeometry] = useState<{ size: Size; metrics: Metrics }>()
   const all = panes(root)
   const foreground = all.find(pane => pane.active === active)!
   const paneIds = all.map(pane => pane.id).join(',')
@@ -107,7 +110,7 @@ export function PaneLayout({ root, active, narrow, label, select, resize, render
     for (const element of [area, measure, ...bars]) observer.observe(element)
     readGeometry()
     return () => observer.disconnect()
-  }, [paneIds])
+  }, [paneIds, setGeometry])
 
   const leaves = new Map<number, Rect>()
   const dividers: Divider[] = []
@@ -138,7 +141,9 @@ export function PaneLayout({ root, active, narrow, label, select, resize, render
           data-reader-pane={pane.id} data-foreground={selected} hidden={!visible}
           style={compact ? { inset: 0 } : leaves.get(pane.id) as CSSProperties}
           onPointerDownCapture={event => { if (event.isPrimary && event.button === 0) activate(event.target) }}
-          onFocusCapture={event => activate(event.target)}>
+          onFocusCapture={event => {
+            if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest('[role="menu"], dialog'))) activate(event.target)
+          }}>
           {renderPane(pane, visible)}
         </div>
       })}

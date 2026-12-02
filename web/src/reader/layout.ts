@@ -56,11 +56,14 @@ export function moveLayout(root: Layout, tab: number, target: DropTarget): Layou
     tabs.splice(index + (target.after === undefined ? 0 : 1), 0, tab)
     return replaceNode(rest, dest.id, { ...dest, tabs, active: tab })
   }
-  const id = maxNodeId(root) + 1
+  return splitPane(rest, dest, tab, target.edge, maxNodeId(root) + 1)
+}
+
+export function splitPane(root: Layout, dest: Pane, tab: number, edge: Edge, id = maxNodeId(root) + 1): Layout {
   const next: Pane = { kind: 'pane', id, tabs: [tab], active: tab }
-  const leading = target.edge === 'left' || target.edge === 'top'
-  return replaceNode(rest, dest.id, { kind: 'split', id: id + 1,
-    axis: target.edge === 'left' || target.edge === 'right' ? 'columns' : 'rows', ratio: 0.5,
+  const leading = edge === 'left' || edge === 'top'
+  return replaceNode(root, dest.id, { kind: 'split', id: id + 1,
+    axis: edge === 'left' || edge === 'right' ? 'columns' : 'rows', ratio: 0.5,
     first: leading ? next : dest, second: leading ? dest : next })
 }
 
@@ -95,11 +98,15 @@ export function canDrop(root: Layout, tab: number, target: DropTarget, size: Siz
   if (target.kind === 'group') return moveLayout(root, tab, target) !== root
   const rest = removeFromLayout(root, tab)
   if (!rest) return false
-  const minimum = minimumSize(rest, metrics)
+  return canSplitPane(rest, target.pane, target.edge, size, metrics)
+}
+
+export function canSplitPane(root: Layout, pane: number, edge: Edge, size: Size, metrics: Metrics): boolean {
+  const minimum = minimumSize(root, metrics)
   if (size.width < minimum.width || size.height < minimum.height) return false
-  const available = sizeOfPane(rest, target.pane, size, metrics)
+  const available = sizeOfPane(root, pane, size, metrics)
   if (!available) return false
-  const axis = target.edge === 'left' || target.edge === 'right' ? 'width' : 'height'
+  const axis = edge === 'left' || edge === 'right' ? 'width' : 'height'
   return available[axis] >= 2 * metrics.leaf[axis] + metrics.gap
 }
 
