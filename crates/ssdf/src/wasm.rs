@@ -22,6 +22,9 @@ pub fn decode(
 
 fn decode_value(kind: &str, bytes: &[u8]) -> Result<JsValue> {
   match kind {
+    "libraryResult" => to_js(&msgpack::object_with_arrays::<
+      sousarc_model::LibraryResult,
+    >(bytes, &["deleted"])?),
     "workshops" => to_js(&msgpack::array::<Workshop>(bytes)?),
     "tree" => to_js(&msgpack::object_with_arrays::<Tree>(
       bytes,
@@ -65,6 +68,9 @@ pub fn encode_write(
   value: JsValue,
 ) -> Result<Vec<u8>, JsValue> {
   let result = match kind {
+    "library" => {
+      encode_request::<sousarc_model::LibraryCommand>(value)
+    }
     "movePage" => encode_request::<MovePage>(value),
     "reorder" => encode_request::<ReorderEntries>(value),
     "create" => encode_request::<CreatePage<WriteBody>>(value),

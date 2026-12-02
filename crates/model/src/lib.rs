@@ -1,4 +1,10 @@
 //! API で共有する文書メタデータ。共有キーの外部表現は UUID の文字列。
+mod library;
+pub use library::{
+  DeletedItem, LibraryCommand, LibraryResult, TransferMode,
+  TransferTarget,
+};
+
 use serde::{Deserialize, Serialize};
 
 #[derive(
