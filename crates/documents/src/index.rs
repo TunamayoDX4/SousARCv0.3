@@ -5,7 +5,9 @@ use crate::catalog::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sousarc_model::{Hit, User};
-use sousarc_ssdf::{Document, search_fields, unpack};
+use sousarc_ssdf::{
+  Document, analyze_overview, search_fields, unpack,
+};
 use sousarc_store::{Batch, Record, SharedStore};
 use std::{collections::BTreeMap, fmt::Write};
 use unicode_normalization::UnicodeNormalization;
@@ -64,21 +66,46 @@ impl IndexRow {
     if normalized.is_empty() {
       return None;
     }
-    let mut chars = text.trim().chars();
-    let mut snippet: String =
-      chars.by_ref().take(SNIPPET_CHARS).collect();
-    if chars.next().is_some() {
-      snippet.push('…');
-    }
     Some(Self {
       entry,
       ordinal,
       field,
       anchor,
       text: normalized,
-      snippet,
+      snippet: excerpt(text),
     })
   }
+
+  fn position(&self) -> (u8, usize) {
+    let group = match self.field.as_str() {
+      "title" | "id" => 0,
+      "summary" => 1,
+      "overview" => 2,
+      _ => 3,
+    };
+    (group, self.ordinal)
+  }
+
+  fn record(&self, prefix: &str) -> Result<Record> {
+    let head = encoded_head(&self.text);
+    Ok((
+      format!(
+        "{prefix}{head}/{}/{}/{:020}",
+        self.entry, self.field, self.ordinal
+      ),
+      encode(self)?,
+    ))
+  }
+}
+
+fn excerpt(text: &str) -> String {
+  let mut chars = text.trim().chars();
+  let mut snippet: String =
+    chars.by_ref().take(SNIPPET_CHARS).collect();
+  if chars.next().is_some() {
+    snippet.push('…');
+  }
+  snippet
 }
 
 pub(crate) fn records(
@@ -94,36 +121,57 @@ pub(crate) fn records(
     "search index namespace and workshop mismatch"
   );
   let prefix = prefix(namespace, workshop);
-  let title = std::iter::once((
-    "title".into(),
-    None,
-    row.entry.title.clone(),
-  ));
-  let id = row
-    .entry
-    .id
-    .iter()
-    .map(|id| ("id".into(), None, id.clone()));
-  let body = body
-    .into_iter()
-    .flat_map(search_fields)
-    .map(|(field, anchor, text)| (field, Some(anchor), text));
-  title
-    .chain(id)
-    .chain(body)
-    .enumerate()
-    .filter_map(|(ordinal, (field, anchor, text))| {
-      IndexRow::new(key, ordinal, field, anchor, &text)
-    })
-    .map(|row| {
-      let head = encoded_head(&row.text);
-      let ordinal = row.ordinal;
-      Ok((
-        format!("{prefix}{head}/{key}/{ordinal:020}"),
-        encode(&row)?,
-      ))
-    })
-    .collect()
+  let mut records = Vec::new();
+  let mut add =
+    |ordinal, field: &str, anchor, text: &str| -> Result<()> {
+      if let Some(index) =
+        IndexRow::new(key, ordinal, field.into(), anchor, text)
+      {
+        records.push(index.record(&prefix)?);
+      }
+      Ok(())
+    };
+  add(0, "title", None, &row.entry.title)?;
+  if let Some(id) = &row.entry.id {
+    add(1, "id", None, id)?;
+  }
+  if let Some(summary) = &row.short_summary {
+    add(0, "summary", None, summary)?;
+  }
+  let overview =
+    row.overview_markdown.as_deref().map(analyze_overview);
+  if let Some(overview) = &overview {
+    for (ordinal, block) in overview.blocks.iter().enumerate() {
+      add(ordinal, "overview", None, block)?;
+    }
+  }
+  let mut lead = None;
+  if let Some(body) = body {
+    for (ordinal, (field, anchor, text)) in
+      search_fields(body).into_iter().enumerate()
+    {
+      add(ordinal, &field, Some(anchor), &text)?;
+      if lead.is_none() && field == "body" {
+        lead = Some(excerpt(&text));
+      }
+    }
+  }
+
+  // Non-hex keys never match a query prefix. Keep the body lead independent
+  // so editing metadata does not require loading or reindexing the body.
+  if let Some(lead) = lead {
+    records
+      .push((format!("{prefix}!lead/{key}"), encode(&lead)?));
+  }
+  if let Some(overview) = overview
+    && !overview.text.trim().is_empty()
+  {
+    records.push((
+      format!("{prefix}!overview/{key}"),
+      encode(&excerpt(&overview.text))?,
+    ));
+  }
+  Ok(records)
 }
 
 // 再生成した文書1件分の索引だけを差し替える。元の行は既存の生成規則で特定する。
@@ -199,7 +247,7 @@ pub(crate) async fn search(
       // 節内で最初に出現する一致を採用する。見出しは本文より先に現れる。
       let key = (row.entry, row.anchor.clone());
       if matches.get(&key).is_none_or(|(_, _, current)| {
-        row.ordinal < current.ordinal
+        row.position() < current.position()
       }) {
         matches.insert(key, (rank, entry, row));
       }
@@ -208,19 +256,55 @@ pub(crate) async fn search(
 
   let mut best: Vec<_> = matches.into_values().collect();
   best.sort_unstable_by_key(|(rank, _, row)| {
-    (*rank, row.ordinal)
+    (*rank, row.position())
   });
-  Ok(
-    best
-      .into_iter()
-      .map(|(_, entry, row)| Hit {
-        entry: entry.entry.clone(),
-        field: row.field,
-        anchor: row.anchor,
-        snippet: row.snippet,
-      })
-      .collect(),
-  )
+  let mut hits = Vec::with_capacity(best.len());
+  let mut current = None;
+  let mut description = None;
+  for (_, entry, row) in best {
+    let scope =
+      entry.entry.workshop.as_deref().and_then(parse_key);
+    let prefix = prefix(entry.namespace(owner), scope);
+    if current != Some(row.entry) {
+      current = Some(row.entry);
+      description = match &entry.short_summary {
+        Some(summary) => Some(summary.clone()),
+        None if entry.overview_markdown.is_some() => {
+          read_excerpt(store, &prefix, "overview", row.entry)
+            .await?
+        }
+        None => None,
+      };
+    }
+    let snippet = match &description {
+      Some(value) => value.clone(),
+      None if row.anchor.is_some() => row.snippet,
+      None => read_excerpt(store, &prefix, "lead", row.entry)
+        .await?
+        .unwrap_or_default(),
+    };
+    hits.push(Hit {
+      entry: entry.entry.clone(),
+      field: row.field,
+      anchor: row.anchor,
+      snippet,
+    });
+  }
+  Ok(hits)
+}
+
+async fn read_excerpt(
+  store: &SharedStore,
+  prefix: &str,
+  field: &str,
+  entry: Uuid,
+) -> Result<Option<String>> {
+  store
+    .get(&format!("{prefix}!{field}/{entry}"))
+    .await?
+    .as_deref()
+    .map(decode)
+    .transpose()
 }
 
 /// 所有者の文書と共有 Global Tag の索引を一括で更新する。
@@ -230,11 +314,43 @@ pub async fn reindex(
   user: &User,
   max_bytes: usize,
 ) -> Result<()> {
-  let owner = owner_key(user)?;
+  rebuild(store, owner_key(user)?, max_bytes, true).await
+}
+
+pub(crate) async fn ensure_current(
+  store: &SharedStore,
+  owner: Uuid,
+  max_bytes: usize,
+) -> Result<()> {
+  rebuild(store, owner, max_bytes, false).await
+}
+
+async fn rebuild(
+  store: &SharedStore,
+  owner: Uuid,
+  max_bytes: usize,
+  force: bool,
+) -> Result<()> {
   let local = Namespace::Owner(owner);
   let global = Namespace::Global;
 
+  let local_format =
+    format!("{}/index-format", local.revision());
+  let global_format =
+    format!("{}/index-format", global.revision());
+  const FORMAT: &[u8] = b"2";
   loop {
+    let (local_stamp, global_stamp) = tokio::try_join!(
+      store.get(&local_format),
+      store.get(&global_format)
+    )?;
+    let rebuild_local =
+      force || local_stamp.as_deref() != Some(FORMAT);
+    let rebuild_global =
+      force || global_stamp.as_deref() != Some(FORMAT);
+    if !rebuild_local && !rebuild_global {
+      return Ok(());
+    }
     // 走査の前に版を読み、確定までに投入や再索引が行われた場合は再試行する。
     let local_revision = local.revision();
     let global_revision = global.revision();
@@ -247,6 +363,11 @@ pub async fn reindex(
     let mut global_records = BTreeMap::new();
     for (key, row) in catalog.visible() {
       let namespace = row.namespace(owner);
+      if (namespace == local && !rebuild_local)
+        || (namespace == global && !rebuild_global)
+      {
+        continue;
+      }
       let body =
         store.get(&catalog.body_key(namespace, key)).await?;
       let body = body
@@ -269,8 +390,32 @@ pub async fn reindex(
       ],
       ..Batch::default()
     };
-    update(store, &mut batch, local, local_records).await?;
-    update(store, &mut batch, global, global_records).await?;
+    for (required, namespace, records, stamp_key, stamp) in [
+      (
+        rebuild_local,
+        local,
+        local_records,
+        &local_format,
+        local_stamp,
+      ),
+      (
+        rebuild_global,
+        global,
+        global_records,
+        &global_format,
+        global_stamp,
+      ),
+    ] {
+      if required {
+        update(store, &mut batch, namespace, records).await?;
+        if stamp.as_deref() != Some(FORMAT) {
+          batch.checks.push((stamp_key.clone(), stamp));
+          batch
+            .writes
+            .push((stamp_key.clone(), Some(FORMAT.to_vec())));
+        }
+      }
+    }
     if batch.writes.is_empty() || store.commit(batch).await? {
       return Ok(());
     }

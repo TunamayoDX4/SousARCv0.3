@@ -520,6 +520,8 @@ fn write_fixture(
 #[test]
 fn write_requests_require_named_maps_and_exactly_one_value() {
   let request = UpdateDocument {
+    short_summary: None,
+    overview_markdown: None,
     request_id: MONEY.into(),
     base_revision: "0".into(),
     title: None,
@@ -580,11 +582,15 @@ fn write_envelopes<D: Clone>(
   let (entry, _) = mock_documents().remove(1);
   (
     EditSnapshot {
+      short_summary: None,
+      overview_markdown: None,
       entry: entry.clone(),
       body: Some(body.clone()),
       revision: "0".into(),
     },
     CreatePage {
+      short_summary: None,
+      overview_markdown: None,
       parent_key: entry.key,
       request_id: MONEY.into(),
       id: None,
@@ -592,6 +598,8 @@ fn write_envelopes<D: Clone>(
       body: body.clone(),
     },
     UpdateDocument {
+      short_summary: None,
+      overview_markdown: None,
       request_id: MONEY.into(),
       base_revision: "0".into(),
       title: None,
@@ -680,12 +688,16 @@ fn write_wasm_fixtures() {
     fs::write(dir.join(format!("{name}.json")), source)
       .unwrap();
     let snapshot = EditSnapshot {
+      short_summary: None,
+      overview_markdown: None,
       entry,
       revision: "0".into(),
       body: Some(document.clone()),
     };
     write_fixture(&edit, name, &snapshot);
     let update = UpdateDocument {
+      short_summary: None,
+      overview_markdown: None,
       request_id: MONEY.into(),
       base_revision: "0".into(),
       title: None,
@@ -770,6 +782,8 @@ fn write_wasm_fixtures() {
     snippet: "受け取るもの".into(),
   };
   let header = DocumentHeader {
+    short_summary: None,
+    overview_markdown: None,
     can_create_child_page: true,
     can_update_document: true,
     entry: entry.clone(),
@@ -782,6 +796,8 @@ fn write_wasm_fixtures() {
   };
   let v2 = import(&v2_body()).unwrap();
   let snapshot = EditSnapshot {
+    short_summary: None,
+    overview_markdown: None,
     entry: entry.clone(),
     body: Some(v2.clone()),
     revision: "1".into(),
@@ -800,6 +816,8 @@ fn write_wasm_fixtures() {
     &writes,
     "create",
     &CreatePage {
+      short_summary: None,
+      overview_markdown: None,
       parent_key: WORKSHOP_KEY.into(),
       request_id: MONEY.into(),
       id: None,
@@ -811,6 +829,8 @@ fn write_wasm_fixtures() {
     &writes,
     "update",
     &UpdateDocument {
+      short_summary: None,
+      overview_markdown: None,
       request_id: MONEY.into(),
       base_revision: "1".into(),
       title: None,
@@ -821,6 +841,8 @@ fn write_wasm_fixtures() {
     &writes,
     "title",
     &UpdateDocument::<Document> {
+      short_summary: None,
+      overview_markdown: None,
       request_id: MONEY.into(),
       base_revision: "1".into(),
       title: Some("新しい名前".into()),
