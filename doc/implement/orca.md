@@ -125,3 +125,15 @@ Run ID `run_fd046dce577a`。親がメニュー項目と名前付きMessagePack�
 | 権威DBの文書操作・削除マーク・再送 | task_e682d6af322b / ctx_875c4fadfdaf | v3-context-store | d1e70db → af2e91d |
 
 親は本文リンクの付け替え、文書ヘッダの操作権限、HTMLの区切り線を統合した。保存処理とReaderの受け渡しは両DBに対するHTTPS試験で検証する。[操作とAPI](README.md#文書ツリーのコンテキストメニュー)・[統合試験](../../web/tests/e2e/library-menu.spec.ts)
+
+## 要約・概要
+
+Run `run_34ec9a6332ca` の共通基点は `63893976413f77fac9a09cc9cf0ae2fb5b4a735f`。[要約・概要の契約](document-descriptions.md)で幅・API・検索表示を固定した。モデルと推論強度は各Workerの起動結果で指定値と実効値の一致を確認した。
+
+| 担当 | Task / Dispatch | 子Worktree | モデル | 成果 → 統合 |
+| --- | --- | --- | --- | --- |
+| 共通解析・WASM | task_1c8495c690ec / ctx_762738adb8df | desc-markdown | gpt-6.2-astra high | bfd4254 → 0774d67 |
+| 保存・移行・複製 | task_36de17e591a8 / ctx_5f6133bdc395 | desc-persistence | gpt-6.2-astra high | 0a32b7f → 1dead95 |
+| 編集・閲覧・下書き | task_2461a761697d / ctx_beed23a662a1 | desc-web | gpt-6.2-sol high | f6e3c51 → f017698 |
+
+親側で検索索引・既存DBの再構築と両DBのブラウザ試験を統合した。表示配置と解析エラーの仕上げは統合ツリーで行った。

@@ -288,7 +288,12 @@ async fn search(
       return Err(ApiError::NOT_FOUND);
     }
     if !query.q.trim().is_empty() {
-      index::ensure_current(&state.store, owner, state.max_bytes).await?;
+      index::ensure_current(
+        &state.store,
+        owner,
+        state.max_bytes,
+      )
+      .await?;
     }
     let hits = index::search(
       &state.store,

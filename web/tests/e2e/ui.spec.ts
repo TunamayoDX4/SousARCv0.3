@@ -203,12 +203,12 @@ test('画面で ML-DSA-87 を登録し、鍵ファイルでログインして文
     await expectDocument(main, book)
 
     const search = page.getByRole('search')
-    for (const [query, snippet] of [['交換札', '交換札の仕組み'], ['受け取る', '受け取るもの']]) {
+    for (const query of ['交換札', '受け取る']) {
       await search.getByRole('searchbox', { name: '検索語', exact: true }).fill(query)
       await button(search, 'Search').click()
       const results = main.getByRole('region', { name: '検索結果', exact: true })
       await expect(results).toHaveAttribute('aria-busy', 'false')
-      await results.getByRole('button', { name: /^スプライトの通貨/ }).filter({ hasText: snippet }).click()
+      await results.getByRole('button', { name: /^スプライトの通貨/ }).filter({ hasText: 'スプライトが取引に使う交換札の仕組みです。' }).click()
 
       const article = await expectDocument(main, money)
       const section = article.getByRole('heading', { level: 2, name: money.section, exact: true })
@@ -235,7 +235,7 @@ test('文書ヘッダから親とタグを開き、コピーしたアドレス�
     const scroller = page.locator('.reader-main')
     await expect(address).toHaveText(`${owner}/sousarc/${book.id}`)
     await expect(header.getByText('Book', { exact: true })).toBeVisible()
-    await expect(header.getByText('小さな精霊、スプライトの暮らしと文化の設定です。')).toBeVisible()
+    await expect(scroller.getByText('小さな精霊、スプライトの暮らしと文化の設定です。')).toBeVisible()
     await expect(button(header, '子ページ作成')).toBeEnabled()
     await expect(button(header, '編集')).toBeEnabled()
     await expect(scroller).toHaveAttribute('data-position-ready', 'true')
@@ -411,14 +411,14 @@ test('閲覧タブの空画面、読み位置、検索と再読み込みを同�
     await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
     await expect.poll(scrollTop).toBe(160)
     await button(main, '検索結果へ戻る').click()
-    await expect(results.getByText(/受け取るもの/).first()).toBeVisible()
+    await expect(results.getByText(/スプライトが取引に使う交換札の仕組みです。/).first()).toBeVisible()
     const requested = page.waitForResponse(response => {
       const url = new URL(response.url())
       return url.pathname === '/api/v1/search' && url.searchParams.get('q') === '受け取る' && !url.searchParams.has('workshop')
     })
     await page.reload()
     expect((await requested).status()).toBe(200)
-    await expect(results.getByText(/受け取るもの/).first()).toBeVisible()
+    await expect(results.getByText(/スプライトが取引に使う交換札の仕組みです。/).first()).toBeVisible()
 
     await add.click()
     await tabs.nth(2).press('ArrowLeft')

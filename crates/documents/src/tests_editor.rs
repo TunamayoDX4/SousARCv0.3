@@ -729,3 +729,83 @@ async fn update_replays_a_receipt_written_before_descriptions()
   assert_eq!(snapshot.revision, "0");
   assert_eq!(snapshot.entry.title, "Current title");
 }
+
+#[tokio::test]
+async fn legacy_overviews_are_indexed_and_only_one_representative_is_returned()
+ {
+  let store: SharedStore = Arc::new(Memory::default());
+  let owner = user("owner");
+  let ns = namespace(&owner);
+  let mut batch = Batch::default();
+  let ws = add_workshop(&mut batch, &owner, "works");
+  let book = entry(Kind::Book, "森の資料", Some(&ws));
+  let key = parse_key(&book.key).unwrap();
+  put(
+    &mut batch,
+    ns.entry(key),
+    encode(&json!({
+      "entry": book, "order": 0, "summary": "旧概要 *文字通り*"
+    }))
+    .unwrap(),
+  );
+  put(
+    &mut batch,
+    ns.body(key),
+    pack(&sample_body("本文の先頭")).unwrap(),
+  );
+  assert!(store.commit(batch).await.unwrap());
+  let app = writer_app(&store, MAX_BYTES);
+  let legacy = search(&app, &owner, "旧概", None).await;
+  assert_eq!(legacy.len(), 1);
+  assert_eq!(legacy[0].field, "overview");
+  assert_eq!(legacy[0].snippet, "旧概要 *文字通り*");
+  let body = search(&app, &owner, "本文", None).await.remove(0);
+  assert!(body.anchor.is_some());
+  let path = format!("/documents/{key}/edit");
+  for (base, summary, overview, expected) in [
+    (
+      "0",
+      Some("森の精霊が暮らす"),
+      Some("# 地図\n\n[谷](https://example.org)の記録"),
+      "森の精霊が暮らす",
+    ),
+    ("1", Some(""), None, "地図\n谷の記録"),
+    ("2", None, Some(""), "本文の先頭"),
+  ] {
+    let mut update = change(base, None, None);
+    update.short_summary = summary.map(str::to_owned);
+    update.overview_markdown = overview.map(str::to_owned);
+    let _: SaveReceipt =
+      msgpack(post(&app, &path, Some(&owner), &update).await)
+        .await;
+    for query in ["本文", "森の資料"] {
+      let found = search(&app, &owner, query, Some(&ws)).await;
+      assert_eq!(found.len(), 1);
+      assert_eq!(found[0].snippet, expected);
+      if query == "本文" {
+        assert_eq!(found[0].anchor, body.anchor);
+        assert_eq!(found[0].field, "body");
+      }
+    }
+    assert!(
+      search(&app, &owner, "旧概", None).await.is_empty()
+    );
+    assert_eq!(
+      search(&app, &owner, "谷の", None).await.len(),
+      usize::from(base != "2")
+    );
+    assert_eq!(
+      search(&app, &owner, "森の精", None).await.len(),
+      usize::from(base == "0")
+    );
+    assert!(
+      search(&app, &owner, "精霊", None).await.is_empty()
+    );
+    assert!(
+      search(&app, &owner, "https", None).await.is_empty()
+    );
+  }
+  let before = store.scan(&ns.index()).await.unwrap();
+  reindex(&store, &owner, MAX_BYTES).await.unwrap();
+  assert_eq!(store.scan(&ns.index()).await.unwrap(), before);
+}

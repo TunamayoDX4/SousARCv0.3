@@ -199,8 +199,16 @@ test('空の文書ツリーから最初のWorkShop・Book・Book Local Tag・子
     await choose(page, '新規文書の作成', '新規' + kind + 'の作成')
     await dialog.getByLabel('タイトル').fill(title)
     if (id) await dialog.getByLabel(/^ID/).fill(id)
+    if (kind !== 'WorkShop') {
+      await dialog.getByRole('textbox', { name: /一言要約/ }).fill(title + 'の紹介')
+      await dialog.getByRole('textbox', { name: /概要/ }).fill('**' + title + '** の詳細')
+    }
     await dialog.getByRole('button', { name: '作成', exact: true }).click()
     await expect(dialog).toHaveCount(0)
+    if (kind !== 'WorkShop') {
+      await expect(header(page)).toContainText(title + 'の紹介')
+      await expect(page.getByRole('region', { name: '概要', exact: true }).locator('strong')).toHaveText(title)
+    }
   }
   try {
     await register(page, harness.url, 'empty-menu-owner')

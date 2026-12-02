@@ -1,6 +1,6 @@
 # ビューアからの文書作成・編集
 
-所有者はBook・Pageのヘッダから子Pageを作り、Book・Page・WorkShop Local Tag・Book Local Tagのヘッダからタイトルと本文を編集する。子Pageは親を残し同じペインの新規タブ、更新は現在のタブに開く。「保存」で作業版Bを確定し、閲覧、ヘッダ、検索に反映する。新規PageはBから始まり、既存の原本Aは初回更新後も保存する。
+所有者はBook・Pageのヘッダから子Pageを作り、Book・Page・WorkShop Local Tag・Book Local Tagのヘッダからタイトル・一言要約・概要・本文を編集する。子Pageは親を残し同じペインの新規タブ、更新は現在のタブに開く。「保存」で作業版Bを確定し、閲覧、ヘッダ、検索に反映する。新規PageはBから始まり、既存の原本Aは初回更新後も保存する。
 
 ## 調査と実装の順序
 
@@ -14,9 +14,11 @@
 
 | 操作 | 入力 | 成功応答 |
 | --- | --- | --- |
-| GET /api/v1/documents/{key}/edit | 編集対象のUUID | EditSnapshot。entry、全キー付きのbody（未登録ならnull）、revision |
-| POST /api/v1/pages | CreatePage。parent_key、request_id、任意のid、title、body | SaveReceipt。確定したentryとrevision |
-| POST /api/v1/documents/{key}/edit | UpdateDocument。request_id、base_revision、変更したtitleまたはbody | SaveReceipt |
+| GET /api/v1/documents/{key}/edit | 編集対象のUUID | EditSnapshot。entry、全キー付きのbody（未登録ならnull）、revision、要約と概要 |
+| POST /api/v1/pages | CreatePage。parent_key、request_id、任意のid、title、body、任意のshort_summary・overview_markdown | SaveReceipt。確定したentryとrevision |
+| POST /api/v1/documents/{key}/edit | UpdateDocument。request_id、base_revision、変更したtitle・body・short_summary・overview_markdown | SaveReceipt |
+
+[要約・概要の契約](document-descriptions.md)に、半角換算の計測、概要内のリンク、旧概要の引き継ぎ、検索結果の表示順をまとめた。
 
 版は文書ごとの連番を10進文字列で返す。既存の原本は「0」、最初の作業版は「1」。同一所有者・要求ID・内容の再送には同じ結果を返す。競合はHTTP 409。元の本文を持たない文書のタイトルのみの変更では本文を未登録のまま保つ。読み取りヘッダに can_create_child_page と can_update_document を加える。未対応の古い応答からは書き込み権限を得ない。
 

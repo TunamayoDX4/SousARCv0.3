@@ -446,15 +446,16 @@ impl Editor {
       let previous_row =
         matches!(change.action, Action::Update { .. })
           .then(|| target.clone());
-      // Metadata changes can change the snippet of every body hit.
-      let previous_bytes = if previous_row.is_some() {
-        self
-          .store
-          .get(&catalog.body_key(namespace, key))
-          .await?
-      } else {
-        None
-      };
+      // The description and body have independent index keys.
+      let previous_bytes =
+        if previous_row.is_some() && change.body.is_some() {
+          self
+            .store
+            .get(&catalog.body_key(namespace, key))
+            .await?
+        } else {
+          None
+        };
       let limit = self.max_bytes;
       let next_row = working.row.clone();
       let next_body =
@@ -471,7 +472,7 @@ impl Editor {
             previous_row.as_ref(),
             previous_body.as_ref(),
             &next_row,
-            next_body.as_deref().or(previous_body.as_ref()),
+            next_body.as_deref(),
           )
         })
         .await
