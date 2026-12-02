@@ -1,7 +1,5 @@
 import { Fragment, useState } from 'react'
 import { documentUrl } from './documentAddress.ts'
-import type { OpenDocumentLink } from './documentLink.ts'
-import { DocumentOverview } from './Overview.tsx'
 import type { DocumentHeader, Entry } from './types.ts'
 import { headerActions } from './useEditorActions'
 
@@ -51,7 +49,7 @@ function Address({ breadcrumbs, onOpen }: {
   </>
 }
 
-export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreateChild, onUpdate, onDocumentLink }: {
+export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreateChild, onUpdate }: {
   entry: Entry
   info: DocumentHeader | null
   failed: boolean
@@ -59,12 +57,9 @@ export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreat
   onOpen: (entry: Entry) => void
   onCreateChild: (entry: Entry) => void
   onUpdate: (entry: Entry) => void
-  onDocumentLink?: OpenDocumentLink
 }) {
   const isDocument = entry.kind !== 'tag'
   const actions = headerActions(info, onCreateChild, onUpdate)
-  const overview = info?.overview_markdown ?? ''
-  const overviewText = info?.summary ?? ''
 
   return (
     <header className="reader-document-header" role="group" aria-label="文書情報">
@@ -85,10 +80,6 @@ export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreat
           </button>
         </li>)}
       </ul>}
-      {(overview || overviewText) && <section className="reader-document-overview" aria-label="概要">
-        <span className="reader-document-overview-label" aria-hidden="true">概要</span>
-        <DocumentOverview markdown={overview} fallback={overviewText} onDocumentLink={onDocumentLink} />
-      </section>}
       {failed && <div className="reader-document-header-error">
         <span role="alert">文書情報を読み込めませんでした。</span>
         <button type="button" onClick={retry}>再試行</button>

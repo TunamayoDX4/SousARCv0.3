@@ -9,7 +9,7 @@
   color: var(--ink);
 }
 
-.editor-header, .editor-information, .editor-descriptions, .editor-actions, .editor-message, .editor-other-drafts {
+.editor-header, .editor-information, .editor-actions, .editor-message, .editor-other-drafts {
   flex: none;
   padding: 0.35rem clamp(0.45rem, 2vw, 1rem);
   border-bottom: 1px solid var(--border);
@@ -39,7 +39,7 @@
 }
 .editor-title-field > input { flex: 1; font-size: 1.1rem; font-weight: 650; }
 
-.editor-information, .editor-descriptions, .editor-other-drafts {
+.editor-information, .editor-other-drafts {
   max-height: 22%;
   overflow: auto;
   background: var(--frame);
@@ -47,8 +47,8 @@
   overflow-wrap: anywhere;
 }
 
-.editor-descriptions { max-height: 49%; }
-.editor-descriptions .description-fields { margin-block: 0.4rem 0.15rem; }
+.editor-information { max-height: 49%; }
+.editor-information .description-fields { margin-block: 0.6rem 0.15rem; }
 .document-editor > details > summary { cursor: pointer; font-weight: 600; }
 .editor-information-fields {
   display: grid;

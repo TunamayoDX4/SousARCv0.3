@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { emptyDescriptions } from '../descriptions.ts'
 import { readerRoutes } from '../reader/api'
 import { DocumentContent } from '../reader/DocumentContent'
-import { DocumentOverview } from '../reader/Overview.tsx'
+import { DocumentOverview, useOverview } from '../reader/Overview.tsx'
 import { ResourceStatus } from '../reader/ResourceStatus.tsx'
 import type { EditorTarget, Entry, SaveReceipt } from '../reader/types'
 import { useDocumentLinkNavigation, type OpenLinkedEntry } from '../reader/useDocumentLinkNavigation.ts'
@@ -32,8 +32,8 @@ if (typeof window !== 'undefined') {
   })
 }
 
-function DocumentInformation({ entry, creating, id, idLocked, onId }: {
-  entry: Entry; creating: boolean; id: string; idLocked: boolean; onId: (id: string) => void
+function DocumentInformation({ entry, creating, id, idLocked, onId, children }: {
+  entry: Entry; creating: boolean; id: string; idLocked: boolean; onId: (id: string) => void; children: ReactNode
 }) {
   const info = useResource('documentHeader', readerRoutes.documentHeader(entry.key))
   const header = info.result.phase === 'ready' ? info.result.value : null
@@ -52,6 +52,7 @@ function DocumentInformation({ entry, creating, id, idLocked, onId }: {
       {!creating && header && <div><span>タグ</span><output>{header.tags.map(tag => tag.title).join('、') || 'なし'}</output></div>}
       {info.result.phase === 'error' && <button type="button" onClick={info.retry}>文書情報を再読み込み</button>}
     </div>
+    {children}
   </details>
 }
 
@@ -73,6 +74,7 @@ export function DocumentEditor({ owner, target, onSaved, onExit, onOpenLink }: E
   const historyId = JSON.stringify([owner, target.sessionId, state.generation])
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [showLatest, setShowLatest] = useState(false)
+  const latestOverview = useOverview(showLatest ? conflict?.overview_markdown ?? '' : '')
   const notified = useRef('')
   const saveCallback = useRef(onSaved)
   useEffect(() => { saveCallback.current = onSaved }, [onSaved])
@@ -134,15 +136,11 @@ export function DocumentEditor({ owner, target, onSaved, onExit, onOpenLink }: E
           onChange={event => session.changeTitle(event.target.value)} />
       </label>
     </header>
-    {draft && <>
-      <DocumentInformation key={draft.entry.key} entry={draft.entry}
-        creating={creating} id={draft.id} idLocked={state.saving || state.pending} onId={session.changeId} />
-      <details className="editor-descriptions" open={!draft.body || undefined}>
-        <summary>一言要約と概要</summary>
-        <DescriptionFields key={historyId} value={draft} analysis={descriptions}
-          onSummary={session.changeShortSummary} onOverview={session.changeOverview} onDocumentLink={link.follow} />
-      </details>
-    </>}
+    {draft && <DocumentInformation key={draft.entry.key} entry={draft.entry}
+      creating={creating} id={draft.id} idLocked={state.saving || state.pending} onId={session.changeId}>
+      <DescriptionFields key={historyId} value={draft} analysis={descriptions}
+        onSummary={session.changeShortSummary} onOverview={session.changeOverview} onDocumentLink={link.follow} />
+    </DocumentInformation>}
     {link.phase !== 'idle' && <div className="editor-message">
       <ResourceStatus name="リンク先の文書" phase={link.phase} retry={link.retry} />
     </div>}
@@ -168,7 +166,7 @@ export function DocumentEditor({ owner, target, onSaved, onExit, onOpenLink }: E
           <dl className="editor-compare-descriptions">
             <dt>一言要約</dt><dd>{conflict.short_summary || 'なし'}</dd>
             <dt>概要</dt><dd>{conflict.overview_markdown
-              ? <DocumentOverview markdown={conflict.overview_markdown} onDocumentLink={link.follow} /> : 'なし'}</dd>
+              ? <DocumentOverview overview={latestOverview} onDocumentLink={link.follow} /> : 'なし'}</dd>
           </dl>
           {conflict.body ? <DocumentContent body={conflict.body} tabId={'compare-' + target.sessionId}
             onDocumentLink={link.follow} /> : <p>本文はありません。</p>}

@@ -88,10 +88,17 @@ async fn proxy(
     .path_and_query()
     .map(|p| p.as_str())
     .unwrap_or("/");
-  let write = parts.method == axum::http::Method::POST
-    && is_editor_path(parts.uri.path());
-  let limit =
-    if write { up.document_limit } else { 128 * 1024 };
+  let limit = match (&parts.method, parts.uri.path()) {
+    (&axum::http::Method::POST, "/api/v1/library/command") => {
+      document_request_limit(0)
+    }
+    (&axum::http::Method::POST, path)
+      if is_editor_path(path) =>
+    {
+      up.document_limit
+    }
+    _ => 128 * 1024,
+  };
   let mut outgoing = up
     .client
     .request(parts.method, format!("{}{path}", up.origin));
@@ -245,6 +252,18 @@ mod tests {
     let large = 128 * 1024 + 1;
     for (path, method, size, expected) in [
       ("/api/v1/pages", "POST", large, StatusCode::NO_CONTENT),
+      (
+        "/api/v1/library/command",
+        "POST",
+        large,
+        StatusCode::NO_CONTENT,
+      ),
+      (
+        "/api/v1/library/command",
+        "POST",
+        document_request_limit(0) + 1,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
       (
         "/api/v1/documents/key/edit",
         "POST",

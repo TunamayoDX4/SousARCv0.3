@@ -371,7 +371,9 @@ impl EntryRow {
     if let Some(source) = overview_markdown
       && self.overview_markdown.as_deref() != Some(source)
     {
-      if sousarc_ssdf::analyze_overview(source).units > 600 {
+      let overview = sousarc_ssdf::try_analyze_overview(source)
+        .map_err(|_| ApiError(StatusCode::PAYLOAD_TOO_LARGE))?;
+      if overview.units > 600 {
         return Err(ApiError(StatusCode::BAD_REQUEST));
       }
       self.overview_markdown =

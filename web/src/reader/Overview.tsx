@@ -1,23 +1,26 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { OverviewAnalysis } from '../wasm.ts'
 import { documentLink, type OpenDocumentLink } from './documentLink.ts'
+import { ResourceStatus } from './ResourceStatus.tsx'
 
 type Measurement<T> = { phase: 'ready'; value: T } | { phase: 'loading' | 'error' }
 
-export function useMeasurement<T>(source: string, measure: (value: string) => Promise<T>, empty: T): Measurement<T> {
-  const [result, setResult] = useState<{ source: string; measurement: Measurement<T> }>()
+export function useMeasurement<T>(source: string, measure: (value: string) => Promise<T>, empty: T) {
+  const [attempt, setAttempt] = useState(0)
+  const [result, setResult] = useState<{ source: string; attempt: number; measurement: Measurement<T> }>()
   useEffect(() => {
     if (!source) return
     let active = true
     void measure(source).then(value => {
-      if (active) setResult({ source, measurement: { phase: 'ready', value } })
+      if (active) setResult({ source, attempt, measurement: { phase: 'ready', value } })
     }, () => {
-      if (active) setResult({ source, measurement: { phase: 'error' } })
+      if (active) setResult({ source, attempt, measurement: { phase: 'error' } })
     })
     return () => { active = false }
-  }, [source, measure])
-  return !source ? { phase: 'ready', value: empty }
-    : result?.source === source ? result.measurement : { phase: 'loading' }
+  }, [source, measure, attempt])
+  const measurement: Measurement<T> = !source ? { phase: 'ready', value: empty }
+    : result?.source === source && result.attempt === attempt ? result.measurement : { phase: 'loading' }
+  return { ...measurement, retry: () => setAttempt(value => value + 1) }
 }
 
 const emptyOverview: OverviewAnalysis = { html: '', text: '', blocks: [], units: 0 }
@@ -33,6 +36,8 @@ export function useOverview(source: string) {
 export function OverviewMarkup({ html, onDocumentLink }: { html: string; onDocumentLink?: OpenDocumentLink }) {
   const ref = useRef<HTMLDivElement>(null)
   const canOpenDocument = !!onDocumentLink
+  // 親の再描画でリンク属性の設定やフォーカスが失われないようにする。
+  const markup = useMemo(() => ({ __html: html }), [html])
   useLayoutEffect(() => {
     for (const element of ref.current!.querySelectorAll<HTMLAnchorElement>('a[href], a[data-document-href]')) {
       const href = element.dataset.documentHref ?? element.getAttribute('href')!
@@ -50,7 +55,7 @@ export function OverviewMarkup({ html, onDocumentLink }: { html: string; onDocum
   }, [html, canOpenDocument])
 
   // WASM が入力 HTML をエスケープし、表示用の要素とリンクだけを生成する。
-  return <div className="document-overview-content" ref={ref} dangerouslySetInnerHTML={{ __html: html }}
+  return <div className="document-overview-content" ref={ref} dangerouslySetInnerHTML={markup}
     onClick={event => {
       if (!(event.target instanceof Element)) return
       const href = event.target.closest<HTMLAnchorElement>('a[data-document-href]')?.dataset.documentHref
@@ -64,14 +69,14 @@ export function OverviewMarkup({ html, onDocumentLink }: { html: string; onDocum
     }} />
 }
 
-export function DocumentOverview({ markdown, fallback, onDocumentLink }: {
-  markdown: string; fallback?: string; onDocumentLink?: OpenDocumentLink
+export function DocumentOverview({ overview, fallback, onDocumentLink }: {
+  overview: ReturnType<typeof useOverview>; fallback?: string; onDocumentLink?: OpenDocumentLink
 }) {
-  const overview = useOverview(markdown)
   if (overview.phase === 'ready' && overview.value.html) {
     return <OverviewMarkup html={overview.value.html} onDocumentLink={onDocumentLink} />
   }
-  if (fallback) return <p className="document-overview-fallback">{fallback}</p>
-  if (overview.phase === 'error') return <p role="alert">概要を表示できませんでした。</p>
-  return null
+  return <>
+    <ResourceStatus name="概要" phase={overview.phase} retry={overview.retry} />
+    {fallback && overview.phase !== 'loading' && <p className="document-overview-fallback">{fallback}</p>}
+  </>
 }

@@ -294,7 +294,7 @@
 }
 .description-field textarea { resize: vertical; font: 0.88em/1.5 ui-monospace, monospace; }
 .description-field [aria-invalid="true"] { border-color: #941818; }
-.description-meter { display: flex; align-items: center; gap: 0.45rem; font-size: 0.78em; }
+.description-meter { display: flex; flex-wrap: wrap; align-items: center; gap: 0.15rem 0.45rem; font-size: 0.78em; }
 .description-meter meter { width: min(40%, 9rem); color: var(--green); }
 .description-meter[data-usage="near"] { color: #794800; }
 .description-meter[data-usage="over"], .description-issue { color: #941818; }

@@ -207,7 +207,7 @@ test('空の文書ツリーから最初のWorkShop・Book・Book Local Tag・子
     await expect(dialog).toHaveCount(0)
     if (kind !== 'WorkShop') {
       await expect(header(page)).toContainText(title + 'の紹介')
-      await expect(page.getByRole('region', { name: '概要', exact: true }).locator('strong')).toHaveText(title)
+      await expect(page.getByRole('region', { name: '概要', exact: true }).locator('p strong')).toHaveText(title)
     }
   }
   try {

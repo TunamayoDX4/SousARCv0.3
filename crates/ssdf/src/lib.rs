@@ -12,7 +12,7 @@ mod wasm;
 pub use document::{Document, search_fields};
 pub use overview::{
   Overview, analyze_overview, legacy_overview,
-  remap_overview_links, summary_units,
+  remap_overview_links, summary_units, try_analyze_overview,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use storage::{from_mock, pack, pack_with_limit, unpack};

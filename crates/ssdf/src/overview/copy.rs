@@ -14,7 +14,7 @@ pub fn remap_overview_links(
   }
   let arena = Arena::new();
   let options = options();
-  let Some(root) = parse(&arena, source, &options) else {
+  let Ok(root) = parse(&arena, source, &options) else {
     return source.into();
   };
   let changes: Vec<_> = root
@@ -64,7 +64,7 @@ fn patch_destinations<'a>(
   }
   marked.push_str(&source[end..]);
   let arena = Arena::new();
-  let root = parse(&arena, &marked, options)?;
+  let root = parse(&arena, &marked, options).ok()?;
   let mut links = root
     .descendants()
     .filter(|node| matches!(node.data().value, V::Link(_)));

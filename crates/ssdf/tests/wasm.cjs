@@ -16,6 +16,8 @@ assert.deepStrictEqual(analyze_overview('# ああああ\n\n![森の地図](map.p
   units: 20,
 })
 assert.deepStrictEqual(analyze_overview(''), { html: '', text: '', blocks: [], units: 0 })
+assert.equal(analyze_overview('[森](https://example.org/' + 'a'.repeat(300_000) + ')').units, 2)
+assert.throws(() => analyze_overview(' '.repeat(1024 * 1024 + 1)), { name: 'Error', message: /1 MiB/ })
 
 const metadata = ['workshops', 'tree', 'entries', 'hits', 'documentHeader', 'saveReceipt']
 for (const kind of metadata) {

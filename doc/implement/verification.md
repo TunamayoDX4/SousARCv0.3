@@ -79,3 +79,9 @@ fjall と PostgreSQL の両方で、変更前の権威サーバー（`14700e7`�
 `f95bb6b` のWebビルドで、fjall・PostgreSQLの両構成を含むPlaywright全116件が通過した。新規WorkShopを作成した直後の切り替え、非アクティブなペインからの複製、編集中の子Pageを含むWorkShop間移動、ID衝突時のコピー、Global TagからLocal Tagへの複製、削除・復元後の本文と付与の保持を確認した。独立したメニュー試験では、親項目の子DOM、画面端での反転、スクロール中の位置合わせ、キーボード操作とフォーカス復帰を確認した。[文書操作の実ブラウザ試験](../../web/tests/e2e/library-menu.spec.ts)・[共通メニューの試験](../../web/tests/e2e/context-menu.spec.ts)
 
 Web単体試験88件、Rust workspaceの通常試験66件、個別に有効化したPostgreSQL契約試験5件、SSDFのWASM往復試験、厳格なClippyを通過した。[保存・再送・同時操作の試験](../../crates/documents/src/tests_library.rs)
+
+## 文書の要約・概要
+
+2026年12月2日、fjall・PostgreSQLの両構成でPlaywright全118件が通過した。390px幅の編集画面で、日本語IMEの入力、要約80・概要600の境界値、上限を1超えたときの保存制御を確認した。閲覧画面では概要の見出しと段落の文字サイズが一致し、画像の代替テキストが表示され、文書内リンクから対象Pageへ移動できた。本文で一致した検索結果は、要約、概要、本文抜粋の順に切り替わり、同じ節を開いた。[編集・検索のブラウザ試験](../../web/tests/e2e/editor.spec.ts)・[作成ダイアログの試験](../../web/tests/e2e/library-menu.spec.ts)
+
+Rust workspaceの通常試験80件、Web単体試験97件、実WASMの往復試験、型検査を含む本番ビルド、書式検査とClippyが通過した。旧概要の記号を保つ移行、旧索引の自動更新、保存再送、原文がちょうど1 MiBのリンクの表示幅も検証した。[文書API・旧データの試験](../../crates/documents/src/tests_editor.rs)・[GFMと表示幅の試験](../../crates/ssdf/tests/overview.rs)

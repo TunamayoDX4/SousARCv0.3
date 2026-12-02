@@ -20,8 +20,11 @@ pub fn summary_units(source: &str) -> usize {
 pub fn analyze_overview(
   source: &str,
 ) -> Result<JsValue, JsValue> {
-  to_js(&crate::analyze_overview(source))
-    .map_err(|error| JsValue::from_str(&error.to_string()))
+  crate::try_analyze_overview(source)
+    .and_then(|overview| to_js(&overview))
+    .map_err(|error| {
+      js_sys::Error::new(&error.to_string()).into()
+    })
 }
 
 #[wasm_bindgen]

@@ -1,6 +1,7 @@
 //! 一言要約とGFM概要の表示、計測、検索用テキストを共有する。
 
 use crate::document::validate_link;
+use anyhow::{Context, Result, ensure};
 use comrak::{
   Arena, Node, Options,
   html::{self, ChildRendering},
@@ -51,34 +52,35 @@ fn options() -> Options<'static> {
   options
 }
 
-// ブラウザーとサーバーで同じ打ち切り条件を使う。comrak は256ステップごとに確認する。
+// Markdown原文は1 MiBまで。構文木は原文の長さに比例しないため、
+// comrakの行・インライン・ノード処理にも独立した上限を設ける。
+// リンク先のバイト数は表示幅にも構文木のノード数にも加算しない。
+const MAX_SOURCE_BYTES: usize = 1024 * 1024;
+const MAX_PARSE_CHECKS: usize = 1024; // comrak は256ステップごとに確認する。
+
 fn parse<'a>(
   arena: &'a Arena<'a>,
   source: &str,
   options: &Options,
-) -> Option<Node<'a>> {
-  if source.len() > 1024 * 1024 {
-    return None;
-  }
+) -> Result<Node<'a>> {
+  ensure!(
+    source.len() <= MAX_SOURCE_BYTES,
+    "概要のMarkdown原文が1 MiBを超えています。"
+  );
   let checks = Cell::new(0);
   try_parse_document(arena, source, options, &|| {
     checks.set(checks.get() + 1);
-    checks.get() > 1024
+    checks.get() > MAX_PARSE_CHECKS
   })
-  .ok()
+  .context("概要のMarkdownの解析が処理量の上限に達しました。")
 }
 
 /// 安全なHTMLと、同じ構文木から得た表示文字・表示ブロック・使用量。
-/// 資源上限を超えた原文は投影せず、600の保存上限を超える値を返す。
-pub fn analyze_overview(source: &str) -> Overview {
+/// 解析が完了したときだけ表示幅を返す。編集・保存の検証はこの関数を使う。
+pub fn try_analyze_overview(source: &str) -> Result<Overview> {
   let arena = Arena::new();
   let options = options();
-  let Some(root) = parse(&arena, source, &options) else {
-    return Overview {
-      units: 601,
-      ..Default::default()
-    };
-  };
+  let root = parse(&arena, source, &options)?;
   let mut html = String::new();
   let displayed = html::format_document_with_formatter(
     root,
@@ -90,12 +92,34 @@ pub fn analyze_overview(source: &str) -> Overview {
   )
   .expect("writing to a String");
   let text = displayed.blocks.join("\n");
-  Overview {
+  Ok(Overview {
     units: summary_units(&text),
     text,
     blocks: displayed.blocks,
     html,
-  }
+  })
+}
+
+/// 保存済みデータは、現在の解析上限を超えていても全文を閲覧・索引化できる。
+pub fn analyze_overview(source: &str) -> Overview {
+  try_analyze_overview(source).unwrap_or_else(|_| {
+    let text = legacy_literal(source)
+      .unwrap_or_else(|| source.to_owned());
+    let mut html = String::from("<pre>");
+    html::escape(&mut html, &text)
+      .expect("writing to a String");
+    html.push_str("</pre>");
+    Overview {
+      units: summary_units(&text),
+      blocks: text
+        .split(['\r', '\n', '\u{2028}', '\u{2029}'])
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect(),
+      text,
+      html,
+    }
+  })
 }
 
 #[derive(Default)]
@@ -214,4 +238,36 @@ pub fn legacy_overview(text: &str) -> String {
     line_start = matches!(c, '\r' | '\n');
   }
   result
+}
+
+// legacy_overview の出力だけを元の平文に戻す。通常のMarkdownが混在すれば
+// 原文全体をそのまま表示し、その一部だけをアンエスケープしない。
+fn legacy_literal(source: &str) -> Option<String> {
+  let mut text = String::with_capacity(source.len());
+  for line in source.split_inclusive(['\r', '\n']) {
+    let rest = if let Some(rest) = line.strip_prefix("&#32;") {
+      text.push(' ');
+      rest
+    } else if let Some(rest) = line.strip_prefix("&#9;") {
+      text.push('\t');
+      rest
+    } else if line.starts_with([' ', '\t']) {
+      return None;
+    } else {
+      line
+    };
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+      if c == '\\' {
+        text.push(
+          chars.next().filter(char::is_ascii_punctuation)?,
+        );
+      } else if c.is_ascii_punctuation() {
+        return None;
+      } else {
+        text.push(c);
+      }
+    }
+  }
+  Some(text)
 }

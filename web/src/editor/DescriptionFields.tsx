@@ -10,6 +10,8 @@ async function measureSummary(value: string) {
   return (await import('../wasm.ts')).summaryUnits(value)
 }
 
+const percent = new Intl.NumberFormat('ja-JP', { style: 'percent', maximumFractionDigits: 1 })
+
 export function useDescriptionFields(value: DescriptionInput) {
   const summary = useMeasurement(value.short_summary, measureSummary, 0)
   const overview = useOverview(value.overview_markdown)
@@ -26,12 +28,14 @@ export function useDescriptionFields(value: DescriptionInput) {
 }
 
 function UnitMeter({ units, limit, label, id }: { units: number | undefined; limit: number; label: string; id: string }) {
-  return <div className="description-meter" id={id} data-usage={units === undefined ? undefined : meterState(units, limit)}>
-    {units === undefined ? '—' : <>
-      <meter aria-label={`${label}の使用量`} aria-valuetext={`${units} / ${limit}（半角換算）`}
-        min={0} max={limit} value={Math.min(units, limit)} />
-      <span>{units} / {limit}</span>
-    </>}
+  if (units === undefined) return <div className="description-meter" id={id}>— / {limit}（半角換算）</div>
+  const remaining = limit - units
+  const usage = `${units} / ${limit}（半角換算、${percent.format(units / limit)}）`
+  const balance = remaining >= 0 ? `残り ${remaining}` : `${-remaining} 超過`
+  return <div className="description-meter" id={id} data-usage={meterState(units, limit)}>
+    <meter aria-label={`${label}の使用量`} aria-valuetext={`${usage}、${balance}`}
+      min={0} max={limit} value={Math.min(units, limit)} />
+    <span>{usage} {balance}</span>
   </div>
 }
 

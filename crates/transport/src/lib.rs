@@ -18,11 +18,11 @@ pub fn default_document_limit() -> usize {
   128 * 1024 * 1024
 }
 
-/// 転送には本文以外に要求ID、タイトル、親や基準版が含まれる。
+/// 本文、最大1 MiBの概要Markdown、タイトルや要求IDなどのための余裕。
 pub fn document_request_limit(
   max_document_bytes: usize,
 ) -> usize {
-  max_document_bytes.saturating_add(128 * 1024)
+  max_document_bytes.saturating_add(1024 * 1024 + 128 * 1024)
 }
 
 pub fn settings<T: DeserializeOwned>(file: &Path) -> Result<T> {

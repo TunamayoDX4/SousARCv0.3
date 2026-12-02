@@ -3,6 +3,7 @@ import { readerRoutes } from './api.ts'
 import { updateReadAddress } from './documentAddress.ts'
 import { DocumentContent } from './DocumentContent'
 import { DocumentViewHeader } from './DocumentViewHeader'
+import { DocumentOverview, useOverview } from './Overview.tsx'
 import { menuHandlers } from './ReaderMenus'
 import type { MenuAnchor } from './contextMenuTypes.ts'
 import { ResourceStatus } from './ResourceStatus'
@@ -101,6 +102,9 @@ export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefr
   const document = useResource('document', load && entry && !search ? readerRoutes.document(entry.key) : null, refresh)
   const related = useResource('entries', load && entry?.kind === 'tag' && !search ? readerRoutes.entries(entry.key) : null, refresh, orderRefresh)
   const hits = useResource('hits', load && search ? readerRoutes.hits(search.query, search.workshop) : null, refresh, orderRefresh)
+  const info = header.result.phase === 'ready' ? header.result.value : null
+  const overview = useOverview(info?.overview_markdown ?? '')
+  const showOverview = overview.phase === 'ready' ? overview.value.html || info?.summary : true
   useEffect(() => {
     if (syncAddress && header.result.phase === 'ready') {
       updateReadAddress(header.result.value.breadcrumbs.map(crumb => crumb.segment).join('/'))
@@ -109,6 +113,7 @@ export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefr
   const link = useDocumentLinkNavigation(onOpen)
   const ready = search ? hits.result.phase === 'ready'
     : document.result.phase === 'ready' && related.result.phase !== 'loading' && header.result.phase !== 'loading'
+      && overview.phase !== 'loading'
   const position = useRef(search ? tab.searchTop : tab.position)
   const positioned = useRef(false)
   useLayoutEffect(() => {
@@ -128,12 +133,11 @@ export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefr
 
   return (
     <div id={panelId} className="reader-panel" role="tabpanel" aria-labelledby={`reader-tab-${tab.id}`} tabIndex={-1}
-      {...(entry && !search && menuHandlers(anchor => onDocumentMenu(anchor, entry,
-        header.result.phase === 'ready' ? header.result.value : undefined)))}>
+      {...(entry && !search && menuHandlers(anchor => onDocumentMenu(anchor, entry, info ?? undefined)))}>
       {entry && !search && <DocumentViewHeader entry={entry}
-        info={header.result.phase === 'ready' ? header.result.value : null}
+        info={info}
         failed={header.result.phase === 'error' || header.result.phase === 'missing'} retry={header.retry} onOpen={onOpen}
-        onCreateChild={target => onCreateChild(tab, target)} onUpdate={target => onUpdate(tab, target)} onDocumentLink={link.follow} />}
+        onCreateChild={target => onCreateChild(tab, target)} onUpdate={target => onUpdate(tab, target)} />}
       {link.phase !== 'idle' && <div className="reader-document-link-status">
         <ResourceStatus name="リンク先の文書" phase={link.phase} retry={link.retry} />
       </div>}
@@ -155,6 +159,10 @@ export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefr
           </section>
         ) : entry ? (
           <>
+            {showOverview && <section className="reader-document-overview" aria-label="概要">
+              <strong className="reader-document-overview-label" aria-hidden="true">概要</strong>
+              <DocumentOverview overview={overview} fallback={info?.summary ?? undefined} onDocumentLink={link.follow} />
+            </section>}
             <article aria-label={entry.title} aria-busy={document.result.phase === 'loading'}>
               {document.result.phase === 'ready' && document.result.value
                 ? <DocumentContent body={document.result.value} tabId={tab.id} onDocumentLink={link.follow} />

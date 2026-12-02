@@ -1,6 +1,6 @@
 use sousarc_ssdf::{
   analyze_overview, legacy_overview, remap_overview_links,
-  summary_units,
+  summary_units, try_analyze_overview,
 };
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -181,14 +181,53 @@ fn copy_edits_only_resolved_link_destinations_and_retains_markup()
 }
 
 #[test]
-fn excessive_invisible_source_is_not_admitted_as_an_empty_overview()
+fn long_destinations_count_only_the_label_up_to_the_source_byte_limit()
  {
-  for md in
-    [" ".repeat(1024 * 1024 + 1), "*a* ".repeat(125_000)]
-  {
-    let o = analyze_overview(&md);
-    assert!(
-      o.units > 600 && o.html.is_empty() && o.blocks.is_empty()
-    );
-  }
+  let mut source = String::from("[森](https://example.org/");
+  source.push_str(&"a".repeat(1024 * 1024 - source.len() - 1));
+  source.push(')');
+  let o = try_analyze_overview(&source).unwrap();
+  assert_eq!(o.text, "森");
+  assert_eq!(o.units, 2);
+  source.push(' ');
+  assert!(
+    try_analyze_overview(&source)
+      .unwrap_err()
+      .to_string()
+      .contains("1 MiB")
+  );
+}
+
+#[test]
+fn incomplete_parses_return_an_error_instead_of_a_width() {
+  let dense = "*a* ".repeat(125_000);
+  assert!(
+    try_analyze_overview(&dense)
+      .unwrap_err()
+      .to_string()
+      .contains("処理量")
+  );
+  let o = analyze_overview(&dense);
+  assert_eq!(o.text, dense);
+  assert_eq!(o.blocks, [dense.as_str()]);
+  assert_eq!(o.units, summary_units(&dense));
+}
+
+#[test]
+fn stored_oversized_legacy_overview_is_readable_and_searchable_in_full()
+ {
+  let line = "　**".repeat(210_000);
+  let literal =
+    format!(" #あ\n\t<b>&#32;</b>\r\n{line}\n最後\\");
+  let source = legacy_overview(&literal);
+  assert!(source.len() > 1024 * 1024);
+  let read = analyze_overview(&source);
+  assert_eq!(read.text, literal);
+  assert_eq!(
+    read.blocks,
+    [" #あ", "\t<b>&#32;</b>", &line, "最後\\"]
+  );
+  assert_eq!(read.units, summary_units(&literal));
+  assert!(read.html.contains("&lt;b&gt;&amp;#32;&lt;/b&gt;"));
+  assert!(!read.html.contains("<b>"));
 }
