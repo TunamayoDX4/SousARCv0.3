@@ -66,7 +66,7 @@ const section = money['doc-root'].children[1]
 assert.equal(section.anchor, decode('hits', wire('hits'))[0].anchor)
 assert.equal(section.children[1].anchor, '7v3sb6c6rds')
 
-for (const name of ['snapshot', 'empty-snapshot', 'boundary-snapshot']) {
+for (const name of ['snapshot', 'empty-snapshot', 'boundary-snapshot', 'tagged-snapshot', 'empty-tags-snapshot']) {
   assert.deepStrictEqual(decode('editSnapshot', wire('writes/' + name)), expected('writes/' + name))
 }
 const rendered = decode('document', wire('writes/body'))
@@ -81,13 +81,22 @@ for (const kind of ['movePageReceipt', 'movePageConflict']) {
   assert.deepStrictEqual(decode(kind, wire('writes/' + kind)), expected('writes/' + kind))
 }
 for (const [kind, fixture] of [['movePage','movePage'], ['reorder','reorder'], ['create','create'], ['update','update'], ['update','title'],
-  ['create','boundary-create'], ['update','boundary-update']]) {
+  ['create','boundary-create'], ['update','boundary-update'], ['update','tag-update']]) {
   assert.deepStrictEqual(Buffer.from(encode_write(kind, expected('writes/' + fixture))), wire('writes/' + fixture))
 }
 const incompleteMove = expected('writes/movePage')
 delete incompleteMove.anchor_key
 assert.throws(() => encode_write('movePage', incompleteMove), /missing field/)
 const update = expected('writes/update')
+assert.deepStrictEqual(Buffer.from(encode_write('update', { ...update, tag_changes: {} })), wire('writes/update'))
+// Real JS Record<string, boolean> inputs go through JSON and retain false values;
+// Rust's ordered map also makes record property order irrelevant to the wire hash.
+const tagUpdate = expected('writes/tag-update')
+const record = Object.fromEntries(Object.entries(tagUpdate.tag_changes).reverse())
+assert.deepStrictEqual(Buffer.from(encode_write('update', { ...tagUpdate, tag_changes: record })), wire('writes/tag-update'))
+for (const invalid of [null, [], [true], { tag: 1 }, { tag: 'true' }, { tag: null }]) {
+  assert.throws(() => encode_write('update', { ...tagUpdate, tag_changes: invalid }))
+}
 assert.throws(() => decode('editSnapshot', wire('writes/too-deep')), /nesting limit/)
 for (const kind of ['create', 'update']) {
   const source = expected('writes/boundary-' + kind)

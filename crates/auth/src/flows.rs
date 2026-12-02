@@ -7,9 +7,10 @@ use crate::{
   records::*,
   router::{
     Cookies, EmailConfirmation, Error, PRE_COOKIE,
-    RecoveryEmail, RecoveryMethod, RecoveryStart,
-    RecoveryVerify, RegisterStart, Result, SESSION_COOKIE,
-    empty, set_cookie, valid_id, valid_name,
+    ProfileUpdate, RecoveryEmail, RecoveryMethod,
+    RecoveryStart, RecoveryVerify, RegisterStart, Result,
+    SESSION_COOKIE, SignedIn, empty, set_cookie, valid_id,
+    valid_name,
   },
 };
 use axum::{
@@ -275,7 +276,8 @@ impl Auth {
       .account(&session.id)
       .await?
       .filter(|account| {
-        account.generation == session.generation
+        account.user.id == session.id
+          && account.generation == session.generation
       })
       .ok_or(Error::Unauthenticated)?;
     if session.expires <= now() {
@@ -767,6 +769,32 @@ impl Auth {
         .await?
       {
         return Ok(empty(StatusCode::OK));
+      }
+    }
+    Err(Error::Unavailable)
+  }
+
+  pub(crate) async fn update_profile(
+    &self,
+    cookies: Cookies,
+    body: ProfileUpdate,
+  ) -> Result<Json<SignedIn>> {
+    for _ in 0..CAS_RETRIES {
+      let (_, active, account) =
+        self.session_account(&cookies).await?;
+      if !valid_name(&body.display_name) {
+        return Err(Error::InvalidRequest);
+      }
+      let mut updated = account.value.clone();
+      updated.user.display_name.clone_from(&body.display_name);
+      let mut batch = Batch::default();
+      active.check(&mut batch);
+      account.replace(&mut batch, &updated)?;
+      if self.commit_before(batch, active.expires()).await? {
+        return Ok(Json(SignedIn {
+          user: updated.user,
+          recovery_codes: None,
+        }));
       }
     }
     Err(Error::Unavailable)

@@ -12,6 +12,7 @@ export interface EditorDraft extends DescriptionInput {
   title: string
   id: string
   body: EditableBody | null
+  tags?: Entry[]
 }
 
 export interface EditorState {
@@ -68,7 +69,7 @@ function initialState(): EditorState {
   }
 }
 
-function newBody(): EditableBody {
+export function newBody(): EditableBody {
   const key = () => encodeBase64Url(crypto.getRandomValues(new Uint8Array(8)))
   return {
     schema_version: 1,
@@ -83,11 +84,19 @@ function fromSnapshot(snapshot: EditSnapshot): EditorDraft {
   return {
     mode: 'update', entry: snapshot.entry, title: snapshot.entry.title, id: snapshot.entry.id ?? '', body: snapshot.body,
     short_summary: snapshot.short_summary ?? '', overview_markdown: snapshot.overview_markdown ?? '',
+    tags: normalizedTags(snapshot.tags),
   }
 }
 
 function targetKey(value: Pick<EditorTarget, 'mode' | 'entry'>) {
   return value.mode + ':' + value.entry.key
+}
+
+export function createPageCommand(parent_key: string, title: string, id: string, body: EditableBody,
+  description: DescriptionInput): Extract<EditorWrite, { mode: 'create' }> {
+  return { mode: 'create', payload: {
+    parent_key, request_id: crypto.randomUUID(), id: id.trim() || null, title, body, ...creationDescriptions(description),
+  } }
 }
 
 // MessagePack と JS でプロパティの順番が異なっても、同じ木への Undo は保存済みとして扱う。
@@ -106,8 +115,31 @@ function equal(left: unknown, right: unknown): boolean {
 
 function changed(draft: StoredDraft, base: StoredDraft, includeDescriptions = true) {
   return draft.title !== base.title || draft.id !== base.id || !equal(draft.body, base.body)
+    || Object.keys(tagChanges(draft.tags, base.tags)).length > 0
     || (includeDescriptions && ((draft.short_summary ?? '') !== (base.short_summary ?? '')
       || (draft.overview_markdown ?? '') !== (base.overview_markdown ?? '')))
+}
+
+function normalizedTags(tags: Entry[] = []): Entry[] {
+  return [...new Map(tags.map(tag => [tag.key, tag])).values()]
+}
+
+/** Membership is keyed by UUID; ordering and refreshed tag metadata are not edits. */
+function tagChanges(tags: Entry[] = [], base: Entry[] = []): Record<string, boolean> {
+  const assigned = new Set(tags.map(tag => tag.key))
+  const previous = new Set(base.map(tag => tag.key))
+  return Object.fromEntries([...new Set([...previous, ...assigned])]
+    .filter(key => assigned.has(key) !== previous.has(key)).map(key => [key, assigned.has(key)]))
+}
+
+function mergeTags(tags: Entry[] | undefined, base: Entry[] | undefined, latest: Entry[] = []): Entry[] {
+  const merged = new Map(latest.map(tag => [tag.key, tag]))
+  const local = new Map(tags?.map(tag => [tag.key, tag]))
+  for (const [key, assigned] of Object.entries(tagChanges(tags, base))) {
+    if (assigned) merged.set(key, merged.get(key) ?? local.get(key)!)
+    else merged.delete(key)
+  }
+  return [...merged.values()]
 }
 
 // 旧版で送っていないフィールドは付け足さず、再送の要求IDと内容を保つ。
@@ -127,15 +159,24 @@ function replayCommand(command: EditorWrite, version: StoredSession['version']):
   }
   if (title !== undefined) payload.title = title
   if (body !== undefined) payload.body = body
+  if (version === 2 && command.payload.tag_changes && Object.keys(command.payload.tag_changes).length) {
+    payload.tag_changes = { ...command.payload.tag_changes }
+  }
   return { mode: 'update', key: command.key, payload }
 }
 
-function belongsTo(record: StoredRecord | null, target: EditorTarget | EditorDraft): record is StoredSession {
+function belongsTo(record: StoredRecord | null, target: Pick<EditorTarget, 'mode' | 'entry'>): record is StoredSession {
   if (!record || ![1, 2].includes(record.version) || !('draft' in record) || !record.base?.entry || !record.draft?.entry) return false
   if (record.draft.mode === target.mode) return record.draft.entry.key === target.entry.key
   return target.mode === 'create' && record.draft.mode === 'update'
     && record.origin === targetKey(target) && record.draft.entry.kind === 'page'
     && record.draft.entry.workshop === target.entry.workshop && record.base.entry.key === record.draft.entry.key
+}
+
+async function draftCandidates(store: DraftStore, target: Pick<EditorTarget, 'mode' | 'entry'>) {
+  const rows = await store.candidates<StoredSession>(targetKey(target))
+  return rows.filter(({ value }) => belongsTo(value, target)
+    && (value.pending || changed(value.draft, value.base, value.version === 2)))
 }
 
 function loadError(error: unknown) {
@@ -158,7 +199,7 @@ export class EditorSession {
   private origin: string
   private pendingSave: PendingSave | null = null
   private latest: EditSnapshot | null = null
-  private disk: Promise<void> = Promise.resolve()
+  private disk = Promise.resolve(false)
   private readonly operations = new Set<Promise<unknown>>()
   private sequence = 0
 
@@ -236,7 +277,7 @@ export class EditorSession {
     // 新規作成が確定した直後にタブが終了していれば、親を示すタブから子の編集を再開する。
     const target = record?.draft ?? this.target
     const signal = this.abort.signal
-    let draft: EditorDraft
+    let parent: Entry | undefined
     const created = stored?.version === 1 && 'childKey' in stored && this.target.mode === 'create'
       && stored.origin === targetKey(this.target) ? stored.childKey : null
     if (target.mode === 'update' || created) {
@@ -245,17 +286,19 @@ export class EditorSession {
       if (created && (snapshot.entry.key !== created || snapshot.entry.kind !== 'page'
         || snapshot.entry.workshop !== this.target.entry.workshop)) throw new Error('Unexpected created Page')
       this.latest = snapshot
-      draft = fromSnapshot(snapshot)
     } else {
-      const parent = await this.services.api.parent(target.entry.key, signal)
-      draft = { mode: 'create', entry: parent, title: '', id: '', body: newBody(), ...emptyDescriptions }
+      parent = await this.services.api.parent(target.entry.key, signal)
     }
     signal.throwIfAborted()
-    this.base = draft
-    this.publish({ draft, phase: 'ready', revision: this.latest?.revision ?? null })
     if (record) {
-      this.adopt(record)
+      this.adopt(record, parent)
       if (record.version === 1) await this.persist()
+    } else {
+      const draft: EditorDraft = parent
+        ? { mode: 'create', entry: parent, title: '', id: '', body: newBody(), tags: [], ...emptyDescriptions }
+        : fromSnapshot(this.latest!)
+      this.base = draft
+      this.publish({ draft, phase: 'ready', revision: this.latest?.revision ?? null })
     }
     if (this.target.mode === 'create' && this.latest) {
       this.publish({ recoveredReceipt: { entry: this.latest.entry, revision: this.latest.revision } })
@@ -264,7 +307,7 @@ export class EditorSession {
   }
 
   /** 文書の版だけでは送信済みの要求を特定できないため、保留中の要求は自身の応答で確定する。 */
-  private adopt(record: StoredSession) {
+  private adopt(record: StoredSession, parent?: Entry) {
     this.origin = record.origin
     // 移動は本文の編集版を進めない。復元した下書きにも現在の親を使う。
     const latest = this.latest
@@ -272,9 +315,12 @@ export class EditorSession {
       const current = latest?.entry.key === stored.entry.key ? latest : null
       // V1 には編集前の概要がないため、同じ文書の現在値を両方に引き継ぐ。
       const descriptions = record.version === 1 ? current : stored
+      const entry = current?.entry ?? (parent?.key === stored.entry.key ? parent : stored.entry)
       return {
-        mode: stored.mode, entry: current?.entry ?? stored.entry, title: stored.title, id: stored.id, body: stored.body,
+        mode: stored.mode, entry, title: stored.title, id: stored.id, body: stored.body,
         short_summary: descriptions?.short_summary ?? '', overview_markdown: descriptions?.overview_markdown ?? '',
+        // Older drafts did not observe membership, so do not turn current tags into removals.
+        tags: normalizedTags(stored.tags ?? (stored.mode === 'update' ? current?.tags : undefined)),
       }
     }
     const draft = restoreDraft(record.draft)
@@ -290,7 +336,7 @@ export class EditorSession {
     }
     const conflict = record.pending ? null : newer
     this.publish({
-      draft, revision: record.revision, dirty, pending: !!record.pending, conflict,
+      draft, phase: 'ready', revision: record.revision, dirty, pending: !!record.pending, conflict,
       local: 'saved', problem: record.pending ? pendingMessage : conflict ? conflictMessage : '',
       generation: this.state.generation + 1,
     })
@@ -298,9 +344,8 @@ export class EditorSession {
 
   private async readCandidates(draft: EditorDraft) {
     if (!this.store) return []
-    const rows = await this.store.candidates<StoredSession>(targetKey(draft))
-    return rows.filter(row => !(row.local && row.sessionId === this.target.sessionId)
-      && belongsTo(row.value, draft) && (row.value.pending || changed(row.value.draft, row.value.base, row.value.version === 2)))
+    const rows = await draftCandidates(this.store, draft)
+    return rows.filter(row => !(row.local && row.sessionId === this.target.sessionId))
   }
 
   private async listCandidates() {
@@ -329,19 +374,20 @@ export class EditorSession {
         return
       }
       let snapshot: EditSnapshot | null = null
+      let parent: Entry | undefined
       if (draft.mode === 'update') snapshot = await this.services.api.load(draft.entry.key, this.abort.signal)
-      else await this.services.api.parent(draft.entry.key, this.abort.signal)
+      else parent = await this.services.api.parent(draft.entry.key, this.abort.signal)
       this.abort.signal.throwIfAborted()
       if (this.state.draft !== draft || this.state.saving || this.pendingSave) return
       this.latest = snapshot
-      this.adopt(row.value)
+      this.adopt(row.value, parent)
       await this.persist()
     } catch (error) {
       this.publish({ problem: loadError(error) })
     }
   }
 
-  private update(fields: Partial<Pick<EditorDraft, 'title' | 'body' | 'id'> & DescriptionInput>) {
+  private update(fields: Partial<Pick<EditorDraft, 'title' | 'body' | 'id' | 'tags'> & DescriptionInput>) {
     if (!this.state.draft || !this.base || this.abort.signal.aborted) return
     const draft = { ...this.state.draft, ...fields }
     if (!changed(draft, this.state.draft)) return
@@ -357,6 +403,14 @@ export class EditorSession {
     return this.state.draft?.[field] !== this.base?.[field]
   }
   changeBody = (body: EditableBody) => this.update({ body })
+  changeTag = (tag: Entry, assigned: boolean) => {
+    const draft = this.state.draft
+    if (!draft || draft.mode !== 'update' || draft.entry.kind === 'tag' || tag.kind !== 'tag') return
+    const tags = new Map(draft.tags?.map(current => [current.key, current]))
+    if (assigned) tags.set(tag.key, tag)
+    else tags.delete(tag.key)
+    this.update({ tags: [...tags.values()] })
+  }
   changeId = (id: string) => {
     if (this.state.draft?.mode === 'create' && !this.pendingSave) this.update({ id })
   }
@@ -365,24 +419,26 @@ export class EditorSession {
   }
 
   // 入力の連続書き込みはまとめる。POSTする要求だけは、後続の入力に追い越される前に記録する。
-  private persist(required = false): Promise<void> {
+  private persist(required = false): Promise<boolean> {
     const { draft, dirty, revision } = this.state
     const store = this.store
-    if (!draft || !this.base || !store || this.abort.signal.aborted) return Promise.resolve()
+    if (!draft || !this.base || !store || this.abort.signal.aborted) return Promise.resolve(false)
     const record: StoredSession = { version: 2, draft, origin: this.origin, base: this.base, revision, pending: this.pendingSave }
     const promoted = this.target.mode === 'create' && draft.mode === 'update'
     const sequence = ++this.sequence
     this.publish({ local: 'writing' })
     this.disk = this.disk.then(async () => {
-      if (this.abort.signal.aborted || (!required && sequence !== this.sequence)) return
+      if (this.abort.signal.aborted || (!required && sequence !== this.sequence)) return false
       try {
         if (dirty || record.pending) await store.write(this.target.sessionId, targetKey(draft), record)
         else if (promoted) await store.write<CreatedPage>(this.target.sessionId, targetKey(draft),
           { version: 1, origin: this.origin, childKey: draft.entry.key })
         else await store.remove(this.target.sessionId)
         if (sequence === this.sequence) this.publish({ local: dirty || record.pending ? 'saved' : 'idle' })
+        return true
       } catch {
         this.publish({ local: 'unavailable' })
+        return false
       }
     })
     return this.disk
@@ -390,19 +446,19 @@ export class EditorSession {
 
   private prepare(draft: EditorDraft): PendingSave {
     if (!draft.title.trim()) throw new EditorInputError('タイトルを入力してください。')
-    const request_id = crypto.randomUUID()
     if (draft.mode === 'create') {
       if (!draft.body) throw new EditorInputError('本文を追加してください。')
-      return { submitted: draft, command: { mode: 'create', payload: {
-        parent_key: draft.entry.key, request_id, id: draft.id.trim() || null, title: draft.title, body: draft.body,
-        ...creationDescriptions(draft),
-      } } }
+      return { submitted: draft, command: createPageCommand(draft.entry.key, draft.title, draft.id, draft.body, draft) }
     }
-    const payload: Extract<EditorWrite, { mode: 'update' }>['payload'] = { request_id, base_revision: this.state.revision! }
+    const payload: Extract<EditorWrite, { mode: 'update' }>['payload'] = {
+      request_id: crypto.randomUUID(), base_revision: this.state.revision!,
+    }
     if (draft.title !== this.base!.title) payload.title = draft.title
     if (draft.body && !equal(draft.body, this.base!.body)) payload.body = draft.body
     if (draft.short_summary !== this.base!.short_summary) payload.short_summary = draft.short_summary
     if (draft.overview_markdown !== this.base!.overview_markdown) payload.overview_markdown = draft.overview_markdown
+    const changes = tagChanges(draft.tags, this.base!.tags)
+    if (Object.keys(changes).length) payload.tag_changes = changes
     return { submitted: draft, command: { mode: 'update', key: draft.entry.key, payload } }
   }
 
@@ -421,8 +477,12 @@ export class EditorSession {
       this.pendingSave ??= this.prepare(draft)
       const pending = this.pendingSave
       this.publish({ pending: true })
-      await this.persist(true)
+      const recorded = await this.persist(true)
       this.abort.signal.throwIfAborted()
+      if (!recorded && pending.command.mode === 'create') {
+        this.publish({ problem: '作成要求をこの端末に保存できません。再試行してください。' })
+        return null
+      }
       const receipt = await this.services.api.write(pending.command, this.abort.signal)
       this.abort.signal.throwIfAborted()
       if (retry) {
@@ -453,8 +513,9 @@ export class EditorSession {
   private accept(receipt: SaveReceipt, { submitted }: PendingSave) {
     const current = this.state.draft!
     const known = this.latest?.entry.key === receipt.entry.key ? this.latest : null
-    const saved: EditSnapshot = known?.revision === receipt.revision ? known : {
+    const saved: EditSnapshot = known?.revision === receipt.revision ? { ...known, tags: known.tags ?? submitted.tags } : {
       ...receipt, body: submitted.body, short_summary: submitted.short_summary, overview_markdown: submitted.overview_markdown,
+      tags: submitted.tags,
     }
     this.base = fromSnapshot(saved)
     const draft = {
@@ -463,6 +524,7 @@ export class EditorSession {
       body: equal(current.body, submitted.body) ? this.base.body : current.body,
       short_summary: current.short_summary === submitted.short_summary ? this.base.short_summary : current.short_summary,
       overview_markdown: current.overview_markdown === submitted.overview_markdown ? this.base.overview_markdown : current.overview_markdown,
+      tags: mergeTags(current.tags, submitted.tags, this.base.tags),
     }
     const dirty = changed(draft, this.base)
     this.pendingSave = null
@@ -513,7 +575,7 @@ export class EditorSession {
     this.base = fromSnapshot(snapshot)
     this.pendingSave = null
     this.publish({
-      draft: this.base, revision: snapshot.revision, dirty: false, pending: false,
+      draft: this.base, phase: 'ready', revision: snapshot.revision, dirty: false, pending: false,
       conflict: null, problem: '', generation: this.state.generation + 1,
     })
   }
@@ -528,6 +590,7 @@ export class EditorSession {
       body: equal(draft.body, this.base.body) ? latest.body : draft.body,
       short_summary: draft.short_summary === this.base.short_summary ? latest.short_summary : draft.short_summary,
       overview_markdown: draft.overview_markdown === this.base.overview_markdown ? latest.overview_markdown : draft.overview_markdown,
+      tags: mergeTags(draft.tags, this.base.tags, latest.tags),
     }
     this.base = latest
     this.publish({
@@ -551,7 +614,7 @@ export class EditorSession {
   }
 }
 
-const api = createEditorApi(
+export const editorApi = createEditorApi(
   async (kind, bytes) => (await import('../wasm.ts')).decode(kind, bytes),
   async (kind, value) => (await import('../wasm.ts')).encodeWrite(kind, value),
 )
@@ -569,11 +632,30 @@ export function getEditorSession(owner: string, target: EditorTarget): EditorSes
   }
   let cached = owned.get(target.sessionId)
   if (!cached) {
-    cached = { editor: new EditorSession(owner, target, { api, openStore: openDraftStore }) }
+    cached = { editor: new EditorSession(owner, target, { api: editorApi, openStore: openDraftStore }) }
     owned.set(target.sessionId, cached)
   }
   cached.closing = undefined
   return cached.editor
+}
+
+export async function listCreateDrafts(store: DraftStore, parent: Entry) {
+  const rows = await draftCandidates(store, { mode: 'create', entry: parent })
+  return rows.map(({ candidateId, updatedAt }) => ({ candidateId, updatedAt }))
+}
+
+export async function reopenCreateDraft(store: DraftStore, parent: Entry, id: string,
+  signal: AbortSignal, api: Pick<EditorApi, 'parent'> = editorApi): Promise<EditorTarget> {
+  const entry = await api.parent(parent.key, signal)
+  const rows = await draftCandidates(store, { mode: 'create', entry })
+  const row = rows.find(candidate => candidate.candidateId === id)
+  signal.throwIfAborted()
+  if (!row) throw new EditorInputError('選んだ下書きが見つかりません。')
+  const sessionId = row.local ? row.sessionId : crypto.randomUUID()
+  // Reuse a closed local session so its pending request and subsequent changes stay together.
+  if (!row.local) await store.write(sessionId, targetKey({ mode: 'create', entry }), row.value)
+  signal.throwIfAborted()
+  return { mode: 'create', entry, sessionId }
 }
 
 export async function releaseEditorSession(owner: string, sessionId: string) {

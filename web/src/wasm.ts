@@ -38,12 +38,17 @@ export async function encodeWrite(kind: 'create' | 'update' | 'reorder' | 'moveP
   return encode_write(kind, value)
 }
 
-export async function summaryUnits(value: string): Promise<number> {
-  await load()
-  return summary_units(value)
-}
-
 export async function analyzeOverview(value: string): Promise<OverviewAnalysis> {
   await load()
   return analyze_overview(value)
+}
+
+export type DescriptionKind = 'summary' | 'overview'
+export type DescriptionMeasurement = Pick<OverviewAnalysis, 'html' | 'units'>
+
+export async function measureDescription(kind: DescriptionKind, source: string): Promise<DescriptionMeasurement> {
+  await load()
+  if (kind === 'summary') return { units: summary_units(source), html: '' }
+  const { html, units }: OverviewAnalysis = analyze_overview(source)
+  return { html, units }
 }

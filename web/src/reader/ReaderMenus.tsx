@@ -33,12 +33,13 @@ export function menuHandlers(invoke: (anchor: MenuAnchor, element: Element) => v
   }
 }
 
-export function ReaderMenus({ menu, close, canSplit, navigate, openLink, applied }: {
+export function ReaderMenus({ menu, close, canSplit, navigate, openLink, applied, createPage }: {
   menu: MenuInvocation | null
   close: () => void
   canSplit: (id: number, edge: 'bottom' | 'right') => boolean
   navigate: (target: MenuTarget, action: DocumentAction, destination: Destination) => void
   openLink?: (sourceId: number, entry: Entry, anchor: string | null) => void
+  createPage: (sourceId: number, parent: Entry, trigger: HTMLElement) => void
   applied: (command: LibraryWrite, receipt: LibraryResult, signal: AbortSignal, sourceId?: number) => Promise<void>
 }) {
   const entry = menu?.target.entry
@@ -95,13 +96,19 @@ export function ReaderMenus({ menu, close, canSplit, navigate, openLink, applied
     }
   }
 
-  function items({ target }: MenuInvocation) {
+  function items({ target, anchor }: MenuInvocation) {
     const entry = target.entry
     return documentMenu(target, {
       permissions: info,
       navigate: (action, destination) => navigate(target, action, destination),
       split: edge => canSplit(target.sourceId, edge),
-      create: type => setDialog({ kind: 'create', type, target }),
+      create: type => {
+        if (type === 'Page') {
+          if (entry && info?.entry.key === entry.key && info.can_create_child_page) {
+            createPage(target.sourceId, info.entry, anchor.trigger)
+          }
+        } else setDialog({ kind: 'create', type, target })
+      },
       link: () => { if (entry) void copyLink(entry) },
       clip: mode => {
         if (!entry) return

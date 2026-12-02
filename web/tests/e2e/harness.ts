@@ -18,6 +18,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
 const bin = process.env.SOUSARC_BIN_DIR ?? resolve(repo, 'target/debug')
+const suffix = process.platform === 'win32' ? '.exe' : ''
+const authorityBin = join(bin, 'sousarc-authority' + suffix)
+const contentBin = join(bin, 'sousarc-content' + suffix)
 type Backend = 'fjall' | 'postgresql'
 
 function editorTagBinary(outputDir: string): string {
@@ -117,7 +120,8 @@ export async function startHarness(backend: Backend, { emailDelivery = true } = 
       env.SOUSARC_QA_URL = u.toString()
     }
     await mkdir(maildir)
-    execFileSync('bash', [join(repo, 'scripts/dev-certs.sh'), certs], {
+    execFileSync('cargo', ['xtask', 'dev-certs', certs], {
+      cwd: repo,
       stdio: 'pipe',
     })
     const ports = new Set<number>()
@@ -191,9 +195,9 @@ mail_from="sousarc@localhost.test"
     }
     await configureEmail(emailDelivery)
     const startAuthority = () =>
-      run(join(bin, 'sousarc-authority'), ['serve', '--config', file])
+      run(authorityBin, ['serve', '--config', file])
     let auth = startAuthority()
-    const content = run(join(bin, 'sousarc-content'), ['--config', file])
+    const content = run(contentBin, ['--config', file])
     const webCa = await readFile(join(certs, 'public-ca.pem'))
     const ca = await readFile(join(certs, 'authority-ca.pem'))
     async function status(target: string, trusted: Buffer, options: https.RequestOptions = {}) {
@@ -254,7 +258,7 @@ mail_from="sousarc@localhost.test"
       if (backend === 'fjall') await stop(auth)
       try {
         execFileSync(
-          join(bin, 'sousarc-authority'),
+          authorityBin,
           [command, '--owner', user, '--config', file],
           { env, stdio: 'pipe' },
         )

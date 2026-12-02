@@ -106,6 +106,6 @@ export interface DocumentBody<K extends boolean = false> {
 }
 
 export type EditableBody = DocumentBody<true>
-export interface EditSnapshot extends DocumentDescriptions { entry: Entry; revision: string; body: EditableBody | null }
+export interface EditSnapshot extends DocumentDescriptions { entry: Entry; revision: string; body: EditableBody | null; tags?: Entry[] }
 export interface SaveReceipt { entry: Entry; revision: string }
 export type EditorTarget = { mode: 'create' | 'update'; sessionId: string; entry: Entry }

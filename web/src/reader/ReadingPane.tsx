@@ -85,7 +85,7 @@ type PaneProps = {
   retryMetadata: () => void
   onOpen: OpenEntry
   onDocumentMenu: (anchor: MenuAnchor, entry: Entry, header?: DocumentHeader) => void
-  onCreateChild: (tab: ReaderTab, entry: Entry) => void
+  onCreateChild: (tab: ReaderTab, entry: Entry, trigger: HTMLButtonElement) => void
   onUpdate: (tab: ReaderTab, entry: Entry) => void
   onReturn: () => void
   onMissing: (source: ReaderTab) => void
@@ -137,7 +137,7 @@ export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefr
       {entry && !search && <DocumentViewHeader entry={entry}
         info={info}
         failed={header.result.phase === 'error' || header.result.phase === 'missing'} retry={header.retry} onOpen={onOpen}
-        onCreateChild={target => onCreateChild(tab, target)} onUpdate={target => onUpdate(tab, target)} />}
+        onCreateChild={(target, trigger) => onCreateChild(tab, target, trigger)} onUpdate={target => onUpdate(tab, target)} />}
       {link.phase !== 'idle' && <div className="reader-document-link-status">
         <ResourceStatus name="リンク先の文書" phase={link.phase} retry={link.retry} />
       </div>}

@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
   AuthError, AuthInputError, ConnectionError, authOptions, currentUser, post,
   type AuthenticationPurpose, type CreateChallenge, type CreateProof, type CreationPurpose, type GetChallenge, type GetProof,
   type RecoveryMethod, type User,
 } from './api.ts'
 import {
-  AuthenticateForm, CreateAuthenticatorForm, UserIdInput, formFields, type Authenticator, type NewAuthenticator,
+  AuthenticateForm, CreateAuthenticatorForm, UserIdInput, formFields, validateDisplayName,
+  type Authenticator, type NewAuthenticator,
 } from './AuthenticatorForms.tsx'
+import { UserOptions, type OptionsCategory, type OptionsSelection } from './UserOptions.tsx'
 import { takeEmailLink, type EmailLink } from './email.ts'
 import {
   confirmedCredentialStep, confirmVerification, nextCredentialStep, readAuthFlow, startRecovery, startRegistration,
@@ -14,6 +16,7 @@ import {
 } from './flow.ts'
 import { signChallenge, supportsKeyFiles } from './keyFile.ts'
 import { createPasskey, getPasskey, supportsPasskeys } from './passkey.ts'
+import { ContextMenu } from '../reader/ContextMenu'
 import { forgetTabs } from '../reader/tabs.ts'
 import { forgetOwnerDrafts, setAuthenticatedDraftOwner } from '../editor/draftStore.ts'
 import './account.css'
@@ -21,7 +24,6 @@ import './account.css'
 export type { User } from './api.ts'
 
 type Screen = 'login' | 'register' | 'recovery'
-type Addition = 'reauth' | { id: string } | null
 const emailTokenPattern = '[A-Za-z0-9_\\-]{43}'
 const recoveryCodePattern = '[A-Za-z0-9_\\-]{32}'
 const recoveryDeliveryNotice = 'メール配送は停止中です。登録時にメールを確認した方は、配送の再開後に登録先のメールと復旧コードで復旧してください。'
@@ -109,6 +111,29 @@ function RecoveryCodes({ codes, dismiss }: { codes: string[]; dismiss: () => voi
   )
 }
 
+function UserMenu({ name, busy, trigger, openOptions, logout }: {
+  name: string
+  busy: boolean
+  trigger: RefObject<HTMLButtonElement | null>
+  openOptions: (category: OptionsCategory) => void
+  logout: () => void
+}) {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
+  return <>
+    <button type="button" ref={trigger} className="reader-user" title={name} disabled={busy}
+      aria-haspopup="menu" aria-expanded={anchor !== null}
+      onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
+      <span>{name}</span>
+    </button>
+    {anchor && <ContextMenu anchor={{ placement: 'bottom-end', trigger: anchor }} label="ユーザメニュー"
+      onClose={() => setAnchor(null)} items={[
+        { kind: 'action', label: 'オプション', disabled: busy, run: () => openOptions('profile') },
+        { kind: 'action', label: '認証方法の追加', disabled: busy, run: () => openOptions('authenticator') },
+        { kind: 'action', label: 'ログアウト', danger: true, disabled: busy, run: logout },
+      ]} />}
+  </>
+}
+
 export default function Account({ children }: { children: (user: User, controls: React.ReactNode) => React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [checked, setChecked] = useState(false)
@@ -120,17 +145,18 @@ export default function Account({ children }: { children: (user: User, controls:
   const [recoveryMethod, setRecoveryMethod] = useState<RecoveryMethod>('email_and_code')
   const [recoveryToken, setRecoveryToken] = useState('')
   const [codes, setCodes] = useState<string[]>()
-  const [addition, setAddition] = useState<Addition>(null)
+  const [options, setOptions] = useState<OptionsSelection | null>(null)
   const [passkey] = useState(supportsPasskeys)
   const [keyFile, setKeyFile] = useState<boolean | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<'account' | 'options' | null>(null)
+  const busy = pending !== null
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const operationRunning = useRef(false)
   const sessionChannel = useRef<BroadcastChannel | null>(null)
   const draftOwner = useRef<string | null>(null)
   const reloading = useRef(false)
-  const addButton = useRef<HTMLButtonElement>(null)
+  const userButton = useRef<HTMLButtonElement>(null)
   const capabilities = { passkey, keyFile }
 
   const rememberFlow = useCallback((next: AuthFlow | null) => {
@@ -229,7 +255,7 @@ export default function Account({ children }: { children: (user: User, controls:
     setChecked(false)
     setUser(null)
     setCodes(undefined)
-    setAddition(null)
+    setOptions(null)
     setRecoveryToken('')
     if (expired) void clearDrafts().then(() => window.location.reload())
     else window.location.reload()
@@ -293,27 +319,35 @@ export default function Account({ children }: { children: (user: User, controls:
     return () => { active = false }
   }, [])
 
-  const run = useCallback((operation: () => Promise<void>, refreshOptionsOn?: 'invalid_request' | 'unavailable') => {
+  const run = useCallback((operation: () => Promise<void>, refreshOptionsOn?: 'invalid_request' | 'unavailable',
+    reportOptionsError?: (message: string) => void) => {
     if (operationRunning.current) return
     operationRunning.current = true
-    setBusy(true)
-    setError('')
-    setNotice('')
+    setPending(reportOptionsError ? 'options' : 'account')
+    if (!reportOptionsError) {
+      setError('')
+      setNotice('')
+    }
     void operation().catch(async error => {
+      if (reloading.current) return
       if (error instanceof AuthError && error.code === refreshOptionsOn) await loadOptions()
-      setError(errorMessage(error))
+      const message = errorMessage(error)
+      if (reportOptionsError) reportOptionsError(message)
+      else setError(message)
       if (error instanceof AuthError && error.code === 'unauthenticated') {
+        setError(message)
+        setNotice('')
         const purged = clearDrafts()
         forgetTabs()
         setUser(null)
-        setAddition(null)
+        setOptions(null)
         setCodes(undefined)
         setScreen('login')
         await purged
       }
     }).finally(() => {
       operationRunning.current = false
-      setBusy(false)
+      setPending(null)
     })
   }, [loadOptions, clearDrafts])
 
@@ -371,7 +405,7 @@ export default function Account({ children }: { children: (user: User, controls:
     setRecoveryToken('')
     await checkDraftOwner(activeUser.key, true)
     setUser(activeUser)
-    setAddition(null)
+    setOptions(null)
     setScreen('login')
     sessionChannel.current?.postMessage('changed')
   }
@@ -386,24 +420,31 @@ export default function Account({ children }: { children: (user: User, controls:
     await signedIn(result.user)
   }
 
-  async function reauthenticate(authenticator: Authenticator) {
-    const challenge = await post('/reauth/start', { method: authenticator.method })
+  async function reauthenticate(authenticator: Authenticator, signal?: AbortSignal) {
+    const challenge = await post('/reauth/start', { method: authenticator.method }, { signal })
+    signal?.throwIfAborted()
     const proof = await makeProof(challenge, authenticator, 'reauth')
-    const result = await post('/reauth/finish', { challenge_id: challenge.challenge_id, proof })
-    setAddition({ id: result.flow_id })
+    signal?.throwIfAborted()
+    const result = await post('/reauth/finish', { challenge_id: challenge.challenge_id, proof }, { signal })
+    return result.flow_id
   }
 
-  async function enroll(id: string, purpose: CreationPurpose, authenticator: NewAuthenticator) {
-    const challenge = await post('/credentials/start', { flow_id: id, method: authenticator.method })
+  async function prepareAuthenticator(id: string, purpose: CreationPurpose, authenticator: NewAuthenticator, signal?: AbortSignal) {
+    const challenge = await post('/credentials/start', { flow_id: id, method: authenticator.method }, { signal })
+    signal?.throwIfAborted()
     const proof = await makeCreationProof(challenge, authenticator, purpose)
-    const finish = post('/credentials/finish', { challenge_id: challenge.challenge_id, proof })
-    if (purpose === 'add') {
-      await finish
-      setAddition(null)
-      requestAnimationFrame(() => addButton.current?.focus())
-      setNotice('認証器を追加しました。')
-      return
-    }
+    signal?.throwIfAborted()
+    return { challenge_id: challenge.challenge_id, proof }
+  }
+
+  async function addAuthenticator(id: string, authenticator: NewAuthenticator, signal?: AbortSignal) {
+    const fields = await prepareAuthenticator(id, 'add', authenticator, signal)
+    await post('/credentials/finish', fields, { signal })
+  }
+
+  async function enroll(id: string, purpose: 'register' | 'replace', authenticator: NewAuthenticator) {
+    const fields = await prepareAuthenticator(id, purpose, authenticator)
+    const finish = post('/credentials/finish', fields)
     const result = await confirmSession<Awaited<typeof finish>>(
       finish, activeUser => activeUser ? { user: activeUser } : undefined,
     )
@@ -420,7 +461,7 @@ export default function Account({ children }: { children: (user: User, controls:
     const purged = clearDrafts()
     setUser(null)
     setCodes(undefined)
-    setAddition(null)
+    setOptions(null)
     navigate('login')
     await purged
     sessionChannel.current?.postMessage('changed')
@@ -428,7 +469,7 @@ export default function Account({ children }: { children: (user: User, controls:
 
   const feedback = (
     <>
-      {busy && <p role="status">処理中です。</p>}
+      {pending === 'account' && <p role="status">処理中です。</p>}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
     </>
@@ -445,31 +486,12 @@ export default function Account({ children }: { children: (user: User, controls:
   }
 
   if (user) {
-    const closeAddition = () => {
-      setError('')
-      setAddition(null)
-      addButton.current?.focus()
+    const openOptions = (category: OptionsCategory) => {
+      if (!operationRunning.current) setOptions({ category })
     }
     const controls = (
-      <section className="reader-account-actions" aria-label="アカウント操作">
-        <button type="button" disabled={busy} onClick={() => run(logout)}>ログアウト</button>
-        <button type="button" ref={addButton} disabled={busy} aria-expanded={addition !== null}
-          aria-controls={addition ? 'auth-enrollment' : undefined} onClick={() => {
-            if (addition) { closeAddition(); return }
-            setError('')
-            setNotice('')
-            setAddition('reauth')
-          }}>認証器を追加</button>
-        {addition && <section className="account-panel reader-enrollment" id="auth-enrollment" aria-label="認証器の追加"
-          onKeyDown={event => { if (event.key === 'Escape' && !busy) closeAddition() }}>
-          {addition === 'reauth' ? <>
-            <p>登録済みの認証器で本人確認を行ってください。</p>
-            <AuthenticateForm capabilities={capabilities} busy={busy} run={run} login={false}
-              submitLabel="再認証" authenticate={reauthenticate} />
-          </> : <CreateAuthenticatorForm key={addition.id} capabilities={capabilities} busy={busy} run={run}
-            submitLabel="新しい認証器を追加" create={authenticator => enroll(addition.id, 'add', authenticator)} />}
-          <button type="button" disabled={busy} onClick={closeAddition}>認証器の追加を中止</button>
-        </section>}
+      <section className="reader-account" aria-label="アカウント操作">
+        <UserMenu name={user.display_name} busy={busy} trigger={userButton} openOptions={openOptions} logout={() => run(logout)} />
       </section>
     )
     return (
@@ -479,6 +501,12 @@ export default function Account({ children }: { children: (user: User, controls:
           {codes && <RecoveryCodes codes={codes} dismiss={() => setCodes(undefined)} />}
         </div>
         {children(user, controls)}
+        {options && <UserOptions key={'options-' + user.key} user={user} selection={options} selectCategory={openOptions}
+          capabilities={capabilities} busy={busy} saving={pending === 'options'}
+          runOperation={(operation, reportError) => run(operation, undefined, reportError)}
+          onClose={() => setOptions(null)} returnFocusRef={userButton}
+          onProfileSaved={saved => setUser(current => current?.key === saved.key ? saved : current)}
+          reauthenticate={reauthenticate} addAuthenticator={addAuthenticator} />}
       </div>
     )
   }
@@ -596,9 +624,7 @@ export default function Account({ children }: { children: (user: User, controls:
         const data = formFields(event)
         run(async () => {
           const displayName = String(data.get('display_name'))
-          if (!displayName || [...displayName].length > 80 || /\p{Cc}/u.test(displayName)) {
-            throw new AuthInputError('表示名は制御文字を含まない80文字以内で入力してください。')
-          }
+          validateDisplayName(displayName)
           const email = emailDeliveryEnabled ? String(data.get('email')) : undefined
           rememberFlow(await startRegistration(String(data.get('id')), displayName, email))
         }, 'invalid_request')

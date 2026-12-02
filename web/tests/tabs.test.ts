@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { addTab, beginEditing, closeTab, exitEditor, forgetTabs, initialTabs, openAddressTab, openEntryTab,
-  reconcileTab, reference, restoreTabs, savedEditor, saveTabs, selectTab, selectedEntry, updateTab } from '../src/reader/tabs.ts'
+  openPageEditorTab, reconcileTab, reference, restoreTabs, savedEditor, saveTabs, selectTab, selectedEntry, updateTab } from '../src/reader/tabs.ts'
 import { moveLayout, panes, resizeLayout } from '../src/reader/layout.ts'
 import type { Entry } from '../src/reader/types.ts'
 
@@ -11,6 +11,23 @@ const tree = { workshop: shop, entries: [book] }
 const parentTab = updateTab(initialTabs(), 1, { selection: reference(book), workshop: shop.key, position: 200 })
 const creating = { mode: 'create', sessionId: 'create-session', entry: book } as const
 const child: Entry = { ...book, kind: 'page', key: 'child', parent: book.key, title: 'Child' }
+
+test('a created page opens exactly one update tab in the source pane and survives missing tree metadata', () => {
+  const other = addTab(parentTab, shop.key)
+  const split = { ...other, layout: moveLayout(other.layout, 2, { kind: 'split', pane: 1, edge: 'right' }) }
+  const editor = { mode: 'update', sessionId: 'created-request', entry: child } as const
+  const next = openPageEditorTab(split, 1, editor)
+  assert.equal(next.active, 3)
+  assert.deepEqual(panes(next.layout).map(pane => pane.tabs), [[1, 3], [2]])
+  assert.equal(next.tabs[0], parentTab.tabs[0])
+  const opened = next.tabs.at(-1)!
+  assert.deepEqual(opened.selection, reference(child))
+  assert.equal(opened.editor, editor)
+  assert.equal(opened.parentTab, undefined)
+  assert.equal(openPageEditorTab(next, 1, editor), next)
+  assert.equal(reconcileTab(opened, [shop], tree), opened)
+  assert.equal(reconcileTab(opened, []), opened)
+})
 
 test('closing or cancelling creation returns to the originating parent even with intervening tabs', () => {
   const state = beginEditing(addTab(parentTab, shop.key), 1, creating)

@@ -7,7 +7,7 @@ export type EditorWrite =
     parent_key: string; request_id: string; id: string | null; title: string; body: EditableBody
   } }
   | { mode: 'update'; key: string; payload: Partial<DescriptionInput> & {
-    request_id: string; base_revision: string; title?: string; body?: EditableBody
+    request_id: string; base_revision: string; title?: string; body?: EditableBody; tag_changes?: Record<string, boolean>
   } }
 
 type Decode = (kind: string, bytes: Uint8Array) => Promise<unknown>
@@ -60,7 +60,7 @@ export function createEditorApi(decode: Decode, encode: Encode, fetcher = fetch)
       return header.entry
     },
     async load(key: string, signal: AbortSignal) {
-      const snapshot = await request(editPath(key), 'editSnapshot', signal) as EditSnapshot
+      const snapshot = await request(editPath(key) + '?include_tags=true', 'editSnapshot', signal) as EditSnapshot
       if (snapshot.entry.key !== key) throw new Error('Unexpected document')
       return snapshot
     },

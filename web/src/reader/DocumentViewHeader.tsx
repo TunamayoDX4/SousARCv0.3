@@ -55,7 +55,7 @@ export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreat
   failed: boolean
   retry: () => void
   onOpen: (entry: Entry) => void
-  onCreateChild: (entry: Entry) => void
+  onCreateChild: (entry: Entry, trigger: HTMLButtonElement) => void
   onUpdate: (entry: Entry) => void
 }) {
   const isDocument = entry.kind !== 'tag'
@@ -68,7 +68,8 @@ export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreat
         <strong>{info?.entry.title ?? entry.title}</strong>
         <span className="reader-document-kind">{kindLabel(entry)}</span>
         {(isDocument || entry.scope !== 'global') && <div className="reader-document-actions">
-          {isDocument && <button type="button" disabled={!actions.createChild} onClick={actions.createChild}>子ページ作成</button>}
+          {isDocument && <button type="button" data-create-child disabled={!actions.createChild}
+            onClick={event => actions.createChild?.(event.currentTarget)}>子ページ作成</button>}
           <button type="button" disabled={!actions.update} onClick={actions.update}>編集</button>
         </div>}
       </div>

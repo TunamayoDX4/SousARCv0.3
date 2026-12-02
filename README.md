@@ -4,6 +4,8 @@ SousARC v0.3 は非公開の創作資料をWorkShop・Book・Page・Tagで管理
 
 [ビルド・起動・登録・サンプル投入](doc/implement/run.md)には、「スプライト設定」をブラウザで読むまでの手順があります。[実装方針](doc/implement/README.md)と[認証API](doc/implement/auth.md)にデータ形式・DB切替・認証の契約をまとめています。
 
+稼働中のWeb版の更新やプレビューの起動・停止には、[ビルド・配備・停止・再起動の手順](doc/implement/deploy.md)を参照してください。
+
 既存の[GUIモック](src/static-doc/mock/sousarc-v3-mock/)の操作と調査画面は[フロントエンド資料](doc/README.md)から確認できます。
 
 ## Graphifyを準備する

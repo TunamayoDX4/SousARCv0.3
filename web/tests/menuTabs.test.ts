@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { documentMenu, owningBook, type MenuActions, type MenuTarget } from '../src/reader/documentMenu.ts'
 import { canSplitPane, panes } from '../src/reader/layout.ts'
 import { followMovedDocuments, navigateFromMenu } from '../src/reader/menuTabs.ts'
-import { beginEditing, initialTabs, selectTab, updateTab } from '../src/reader/tabs.ts'
+import { beginEditing, initialTabs, openPageEditorTab, selectTab, updateTab } from '../src/reader/tabs.ts'
 import type { Entry } from '../src/reader/types.ts'
 
 const workshop = { key: 'w', id: 'w', title: 'Workshop' }
@@ -58,7 +58,7 @@ test('every edit destination reuses an existing session, while an explicit readi
 
 test('cross-workshop cut retargets an open descendant and a new child draft without replacing their sessions', () => {
   const editor = navigateFromMenu(reading, 1, page, 'w', 'edit', 'right', 'editing')
-  const creating = navigateFromMenu(editor, 1, page, 'w', 'createPage', 'tab', 'creating')
+  const creating = openPageEditorTab(editor, 1, { mode: 'create', entry: page, sessionId: 'creating' })
   assert.deepEqual(creating.tabs[0].selection, { key: 'b' })
   const moved = { ...page, parent: 'other-book', workshop: 'other' }
   const next = followMovedDocuments(creating, { workshop: { ...workshop, key: 'other' }, entries: [moved] })
@@ -85,11 +85,18 @@ test('creation determines local scope from the clicked row, including tags and n
 test('tree and reading menus order their actions and restrict global tags and empty backgrounds', () => {
   const target: MenuTarget = { area: 'tree', workshop, entry: page, book, sourceId: 1 }
   const noop = () => {}
+  const created: string[] = []
   const actions: MenuActions = { permissions: { can_create_child_page: true, can_update_document: true },
-    navigate: noop, split: () => false, create: noop, link: noop, clip: noop, remove: noop, trash: noop }
+    navigate: noop, split: () => false, create: kind => created.push(kind), link: noop, clip: noop, remove: noop, trash: noop }
   const labels = (target: MenuTarget, a = actions) => documentMenu(target, a).map(i => i.kind === 'separator' ? '---' : i.label)
   assert.deepEqual(labels(target), ['文書を開く', '新しいタブで文書を開く', '文書を編集', '新しいタブで文書を編集',
     '新規文書の作成', '---', 'リンクのコピー', 'Pageのコピー', 'Pageの切取り', 'Pageの削除'])
+  const creation = documentMenu(target, actions).find(item => item.kind === 'submenu' && item.label === '新規文書の作成')
+  assert.equal(creation?.kind, 'submenu')
+  const createPage = creation.items.find(item => item.kind === 'action' && item.label === '新規Pageの作成')
+  assert.equal(createPage?.kind, 'action')
+  createPage.run()
+  assert.deepEqual(created, ['Page'])
   assert.deepEqual(labels({ ...target, entry: global }, { ...actions, paste: { kind: 'tag', run: noop } }), [
     '文書を開く', '新しいタブで文書を開く', '新規文書の作成', '---', 'リンクのコピー', 'Tagのコピー', 'Tagの貼付け',
   ])

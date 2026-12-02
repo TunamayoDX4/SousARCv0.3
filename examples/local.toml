@@ -1,4 +1,4 @@
-# Paths are relative to this file. Generate certs with scripts/dev-certs.sh examples/certs.
+# Paths are relative to this file. Generate certs with cargo xtask dev-certs examples/certs.
 [authority]
 listen = "127.0.0.1:9443"
 cert = "certs/authority.pem"

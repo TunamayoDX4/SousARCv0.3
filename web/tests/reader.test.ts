@@ -8,7 +8,7 @@ import { moveLayout, paneFor } from '../src/reader/layout.ts'
 import { addTab, initialTabs, reference, updateTab, type Tabs } from '../src/reader/tabs.ts'
 import { applySavedEntry, countEntries, groupEntries } from '../src/reader/tree.ts'
 import type { DocumentHeader, Entry } from '../src/reader/types.ts'
-import { headerActions, useCreateChildPage, useUpdateDocument } from '../src/reader/useEditorActions.ts'
+import { headerActions, useUpdateDocument } from '../src/reader/useEditorActions.ts'
 
 test('builds routes for workshop, document, tag, and both search scopes', () => {
   assert.equal(readerRoutes.workshops, '/workshops')
@@ -126,13 +126,15 @@ test('header permissions independently bind each editor action to the tab and pa
   let state = updateTab(addTab(initialTabs(), 'workshop'), 1, { selection: reference(parent), workshop: 'workshop' })
   state = { ...state, layout: moveLayout(state.layout, 2, { kind: 'split', pane: 1, edge: 'right' }) }
   const source = state.tabs[0]
+  const trigger = {} as HTMLButtonElement
+  let requested: { source: number; parent: Entry; trigger: HTMLButtonElement } | undefined
   const change = (transition: (s: Tabs) => Tabs) => { state = transition(state) }
   function buttons(info: DocumentHeader | null) {
     let actions!: ReturnType<typeof headerActions>
     function Header() {
-      const create = useCreateChildPage(change)
       const update = useUpdateDocument(change)
-      actions = headerActions(info, target => create(source, target), target => update(source, target))
+      actions = headerActions(info, (parent, trigger) => { requested = { source: source.id, parent, trigger } },
+        target => update(source, target))
       return null
     }
     renderToStaticMarkup(createElement(Header))
@@ -144,21 +146,18 @@ test('header permissions independently bind each editor action to the tab and pa
   }
   const create = buttons({ ...header, can_update_document: false })
   assert.equal(create.update, undefined)
-  create.createChild!()
-  assert.deepEqual(paneFor(state.layout, source.id)?.tabs, [1, 3])
-  assert.equal(state.active, 3)
-  const child = state.tabs[2].editor!
-  assert.equal(child.entry, parent)
-  assert.equal(child.mode, 'create')
+  create.createChild!(trigger)
+  assert.deepEqual(requested, { source: source.id, parent, trigger })
+  assert.deepEqual(paneFor(state.layout, source.id)?.tabs, [1])
+  assert.equal(state.active, 2)
 
   const update = buttons({ ...header, can_create_child_page: false })
   assert.equal(update.createChild, undefined)
   update.update!()
   assert.equal(state.active, source.id)
-  assert.equal(state.tabs.length, 3)
+  assert.equal(state.tabs.length, 2)
   assert.equal(state.tabs[0].editor?.mode, 'update')
   assert.equal(state.tabs[0].editor?.entry, parent)
-  assert.notEqual(child.sessionId, state.tabs[0].editor?.sessionId)
   assert.equal(paneFor(state.layout, 2)?.active, 2)
 })
 

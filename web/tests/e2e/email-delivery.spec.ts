@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Response } from '@playwright/test'
 import {
-  account, button, downloadKeyFile, enablePasskey, enterKeySecrets, fillSecret,
+  account, button, chooseAccountAction, downloadKeyFile, enablePasskey, enterKeySecrets, fillSecret,
   heading, keyMethod, mailToken, saveRecoveryCodes,
 } from './auth-helpers.ts'
 import { startHarness } from './harness.ts'
@@ -45,7 +45,7 @@ async function signedInUser(page: Page, id: string): Promise<User> {
 }
 
 async function logout(page: Page) {
-  await button(page, 'ログアウト').click()
+  await chooseAccountAction(page, 'ログアウト')
   await expect(heading(page, 'ログイン')).toBeVisible()
   expect((await page.request.get(authUrl(page, 'me'))).status()).toBe(401)
 }
@@ -83,9 +83,10 @@ async function enrollPasskey(page: Page, label: string) {
 }
 
 async function enrollKeyFile(page: Page, label: string) {
-  const key = await downloadKeyFile(page, label)
-  await account(page).getByLabel('保存した鍵ファイル', { exact: true }).setInputFiles(key.keyPath)
-  await button(account(page), label).click()
+  const form = account(page)
+  const key = await downloadKeyFile(form, label)
+  await form.getByLabel('保存した鍵ファイル', { exact: true }).setInputFiles(key.keyPath)
+  await button(form, label).click()
   return key
 }
 

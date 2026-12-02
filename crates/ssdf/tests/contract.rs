@@ -9,7 +9,7 @@ use sousarc_model::{
   ConflictingPageId, CreatePage, DocumentCrumb, DocumentHeader,
   EditSnapshot, Entry, GroupVersion, Hit, Kind, MovePage,
   MovePageConflict, MovePageReceipt, PagePlacement, Placement,
-  ReorderEntries, SaveReceipt, SuspendedTag, Tree,
+  ReorderEntries, SaveReceipt, Scope, SuspendedTag, Tree,
   UpdateDocument, Workshop,
 };
 use sousarc_ssdf::{
@@ -520,6 +520,7 @@ fn write_fixture(
 #[test]
 fn write_requests_require_named_maps_and_exactly_one_value() {
   let request = UpdateDocument {
+    tag_changes: Default::default(),
     short_summary: None,
     overview_markdown: None,
     request_id: MONEY.into(),
@@ -559,6 +560,81 @@ fn write_requests_require_named_maps_and_exactly_one_value() {
   );
 }
 
+#[test]
+fn editor_tags_use_boolean_records_and_optional_named_arrays() {
+  let (mut snapshot, _, mut update) =
+    write_envelopes(import(&v2_body()).unwrap());
+  let legacy = rmp_serde::to_vec_named(&update).unwrap();
+  let old_json = serde_json::to_value(&update).unwrap();
+  assert!(old_json.get("tag_changes").is_none());
+  let old: UpdateDocument<Document> =
+    serde_json::from_value(old_json.clone()).unwrap();
+  assert!(old.tag_changes.is_empty());
+  let mut empty = old_json;
+  empty["tag_changes"] = json!({});
+  let empty: UpdateDocument<Document> =
+    serde_json::from_value(empty).unwrap();
+  assert_eq!(rmp_serde::to_vec_named(&empty).unwrap(), legacy);
+
+  update.tag_changes =
+    [(MONEY.into(), true), (WORKSHOP_KEY.into(), false)].into();
+  let json = serde_json::to_value(&update).unwrap();
+  assert_eq!(
+    json["tag_changes"],
+    json!({MONEY: true, WORKSHOP_KEY: false})
+  );
+  assert_eq!(
+    decode_named::<UpdateDocument<Document>>(
+      &rmp_serde::to_vec_named(&update).unwrap()
+    )
+    .unwrap(),
+    update
+  );
+  for invalid in [
+    json!(null),
+    json!([]),
+    json!([{}]),
+    json!({MONEY: 1}),
+    json!({MONEY: "false"}),
+    json!({MONEY: null}),
+  ] {
+    let mut value = json.clone();
+    value["tag_changes"] = invalid;
+    assert!(
+      serde_json::from_value::<UpdateDocument<Document>>(
+        value.clone()
+      )
+      .is_err()
+    );
+    assert!(
+      decode_named::<UpdateDocument<Document>>(
+        &rmp_serde::to_vec_named(&value).unwrap()
+      )
+      .is_err()
+    );
+  }
+  let old_snapshot = serde_json::to_value(&snapshot).unwrap();
+  assert!(old_snapshot.get("tags").is_none());
+  assert_eq!(
+    serde_json::from_value::<EditSnapshot<Document>>(
+      old_snapshot
+    )
+    .unwrap()
+    .tags,
+    None
+  );
+  for tags in [vec![], vec![snapshot.entry.clone()]] {
+    snapshot.tags = Some(tags);
+    assert_eq!(
+      decode_named::<EditSnapshot<Document>>(
+        &rmp_serde::to_vec_named(&snapshot).unwrap()
+      )
+      .unwrap(),
+      snapshot
+    );
+  }
+}
+
 fn depth_body(quotes: u64, section: bool) -> Value {
   let key =
     |number: u64| URL_SAFE_NO_PAD.encode(number.to_be_bytes());
@@ -582,6 +658,7 @@ fn write_envelopes<D: Clone>(
   let (entry, _) = mock_documents().remove(1);
   (
     EditSnapshot {
+      tags: None,
       short_summary: None,
       overview_markdown: None,
       entry: entry.clone(),
@@ -598,6 +675,7 @@ fn write_envelopes<D: Clone>(
       body: body.clone(),
     },
     UpdateDocument {
+      tag_changes: Default::default(),
       short_summary: None,
       overview_markdown: None,
       request_id: MONEY.into(),
@@ -688,6 +766,7 @@ fn write_wasm_fixtures() {
     fs::write(dir.join(format!("{name}.json")), source)
       .unwrap();
     let snapshot = EditSnapshot {
+      tags: None,
       short_summary: None,
       overview_markdown: None,
       entry,
@@ -696,6 +775,7 @@ fn write_wasm_fixtures() {
     };
     write_fixture(&edit, name, &snapshot);
     let update = UpdateDocument {
+      tag_changes: Default::default(),
       short_summary: None,
       overview_markdown: None,
       request_id: MONEY.into(),
@@ -796,6 +876,7 @@ fn write_wasm_fixtures() {
   };
   let v2 = import(&v2_body()).unwrap();
   let snapshot = EditSnapshot {
+    tags: None,
     short_summary: None,
     overview_markdown: None,
     entry: entry.clone(),
@@ -803,6 +884,43 @@ fn write_wasm_fixtures() {
     revision: "1".into(),
   };
   write_fixture(&writes, "snapshot", &snapshot);
+  let mut tag = entry.clone();
+  tag.key = MONEY.into();
+  tag.kind = Kind::Tag;
+  tag.scope = Some(Scope::Workshop);
+  write_fixture(
+    &writes,
+    "tagged-snapshot",
+    &EditSnapshot {
+      tags: Some(vec![tag]),
+      ..snapshot.clone()
+    },
+  );
+  write_fixture(
+    &writes,
+    "empty-tags-snapshot",
+    &EditSnapshot {
+      tags: Some(vec![]),
+      ..snapshot.clone()
+    },
+  );
+  write_fixture(
+    &writes,
+    "tag-update",
+    &UpdateDocument::<Document> {
+      request_id: MONEY.into(),
+      base_revision: "1".into(),
+      title: None,
+      body: None,
+      short_summary: None,
+      overview_markdown: None,
+      tag_changes: [
+        (MONEY.into(), true),
+        (WORKSHOP_KEY.into(), false),
+      ]
+      .into(),
+    },
+  );
   write_fixture(
     &writes,
     "empty-snapshot",
@@ -829,6 +947,7 @@ fn write_wasm_fixtures() {
     &writes,
     "update",
     &UpdateDocument {
+      tag_changes: Default::default(),
       short_summary: None,
       overview_markdown: None,
       request_id: MONEY.into(),
@@ -841,6 +960,7 @@ fn write_wasm_fixtures() {
     &writes,
     "title",
     &UpdateDocument::<Document> {
+      tag_changes: Default::default(),
       short_summary: None,
       overview_markdown: None,
       request_id: MONEY.into(),

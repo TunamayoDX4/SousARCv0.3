@@ -1,0 +1,104 @@
+.account-options-window {
+  --window-widget-width: 42rem;
+}
+
+.account-options {
+  container-type: inline-size;
+  color: var(--ink);
+  font: 1rem / 1.45 system-ui, sans-serif;
+}
+
+.account-options, .account-options * {
+  box-sizing: border-box;
+}
+
+.account-options-layout {
+  display: grid;
+  gap: 1rem;
+}
+
+.account-options nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: start;
+  gap: 0.35rem;
+}
+
+.account-options nav button {
+  min-height: 2.5rem;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+.account-options nav button:is([aria-pressed="true"], :hover:enabled) {
+  border-color: var(--green);
+  background: #e2f1df;
+}
+
+.account-options nav button[aria-pressed="true"] {
+  font-weight: 650;
+}
+
+.account-options nav button:enabled {
+  cursor: pointer;
+}
+
+.account-options nav button:disabled {
+  color: #596257;
+}
+
+.account-options nav button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.account-options .account-options-content {
+  gap: 0.75rem;
+  max-width: none;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.account-options-content h3 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.account-options-content section > * + * {
+  margin-block-start: 0.75rem;
+}
+
+.account-options-status:empty {
+  position: absolute;
+}
+
+@container (min-width: 31rem) {
+  .account-options-layout {
+    grid-template-columns: 10rem minmax(0, 1fr);
+  }
+
+  .account-options nav {
+    flex-direction: column;
+    padding-inline-end: 0.75rem;
+    border-inline-end: 1px solid var(--border);
+  }
+
+  .account-options nav button {
+    text-align: start;
+  }
+}
+
+@media (max-width: 40rem), (max-height: 34rem) {
+  .window-widget.account-options-window {
+    max-height: calc(var(--window-widget-available-height, 100dvh) * 0.72);
+  }
+}

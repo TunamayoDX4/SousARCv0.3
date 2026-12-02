@@ -10,7 +10,8 @@ export interface MenuTarget {
   entry: Entry | null
   book: Entry | null
 }
-export type CreateKind = 'WorkShop' | 'Book' | 'Tag'
+export type LibraryCreateKind = 'WorkShop' | 'Book' | 'Tag'
+export type CreateKind = LibraryCreateKind | 'Page'
 export interface MenuActions {
   permissions: Pick<DocumentHeader, 'can_create_child_page' | 'can_update_document'> | null
   navigate: (action: DocumentAction, destination: Destination) => void
@@ -64,7 +65,9 @@ export function documentMenu(target: MenuTarget, a: MenuActions): MenuItem[] {
     if (workshop) create.push(action('新規Bookの作成', () => a.create('Book')))
   }
   if (workshop) create.push(action('新規Tagの作成', () => a.create('Tag')))
-  if (entry && entry.kind !== 'tag' && a.permissions?.can_create_child_page) create.push(action('新規Pageの作成', () => a.navigate('createPage', 'tab')))
+  if (entry && entry.kind !== 'tag' && a.permissions?.can_create_child_page === true) {
+    create.push(action('新規Pageの作成', () => a.create('Page')))
+  }
   if (create.length) items.push(submenu('新規文書の作成', create))
 
   const commands: MenuItem[] = []

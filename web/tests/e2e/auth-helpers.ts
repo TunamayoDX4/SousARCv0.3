@@ -12,6 +12,15 @@ export const heading = (page: Page, name: string) => page.getByRole('heading', {
 export const button = (container: Page | Locator, name: string) => container.getByRole('button', { name, exact: true })
 export const recoveryCodes = (page: Page) => page.getByRole('region', { name: '復旧コード', exact: true })
 
+export const userMenuButton = (page: Page) => page.getByRole('region', { name: 'アカウント操作', exact: true })
+  .locator('button[aria-haspopup="menu"]')
+export const userOptions = (page: Page) => page.getByRole('dialog', { name: 'ユーザオプション', exact: true })
+
+export async function chooseAccountAction(page: Page, name: string) {
+  await userMenuButton(page).click()
+  await page.getByRole('menu', { name: 'ユーザメニュー', exact: true }).getByRole('menuitem', { name, exact: true }).click()
+}
+
 export async function enablePasskey(page: Page) {
   const session = await page.context().newCDPSession(page)
   await session.send('WebAuthn.enable')
@@ -57,8 +66,7 @@ export async function enterKeySecrets(form: Locator, passphrase: string, pin: st
   await fillSecret(form, 'PIN（数字8〜12桁）', pin)
 }
 
-export async function downloadKeyFile(page: Page, submitLabel: string) {
-  const form = account(page)
+export async function downloadKeyFile(form: Locator, submitLabel: string) {
   const passphrase = randomUUID()
   const pin = String(randomInt(10_000_000, 100_000_000))
   await form.getByRole('radio', { name: keyMethod, exact: true }).check()
@@ -68,7 +76,7 @@ export async function downloadKeyFile(page: Page, submitLabel: string) {
   const finish = button(form, submitLabel)
   await expect(saveKey).toBeVisible()
   await expect(finish).toBeDisabled()
-  const [download] = await Promise.all([page.waitForEvent('download'), saveKey.click()])
+  const [download] = await Promise.all([form.page().waitForEvent('download'), saveKey.click()])
   const keyPath = await download.path()
   await expect(finish).toBeDisabled()
   return { keyPath, passphrase, pin }

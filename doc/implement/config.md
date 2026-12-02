@@ -1,6 +1,41 @@
 # プロセスと設定の接続
 
-`sousarc-authority serve --config FILE` は保存先・認証設定と、配送有効時のSMTP設定を検証して内部の相互TLSリスナーを開く。`sousarc-content --config FILE` はブラウザ向けHTTPSと静的UIを提供する。両者は同じ形式のTOMLのうち担当する接続情報を使う。ファイルパスは設定ファイルのあるディレクトリを基準に解決する。
+`sousarc-authority serve --config FILE` は保存先・認証設定と、配送有効時のSMTP設定を検証して内部の相互TLSリスナーを開く。`sousarc-content --config FILE` はブラウザ向けHTTPSと静的UIを提供する。設定ファイルはプロセスごとに指定できる。ファイルパスは各設定ファイルのあるディレクトリを基準に解決する。
+
+## 開発用の設定ファイルを生成する
+
+保存先と証明書を選んで `authority.toml` と `content.toml` を作るには、リポジトリルートで次を実行する。引数なしの `cargo xtask` からは「管理」→「設定ファイルを作成」を選ぶ。
+
+```sh
+cargo xtask gen-config target/local-config --interactive
+```
+
+端末では矢印キーで項目を選び、Enterで次へ進む。Escで前の項目に戻ると、入力済みの値を編集できる。Ctrl+Uで入力欄を消去し、Ctrl+Cでウィザードを終了する。最後に「保存内容を確認」でEnterを押すとファイルが作成される。保存に失敗してエラー画面が開いたら、Enterで再試行するか、Escで確認画面に戻って保存先や証明書の指定を編集する。
+
+- **Fjall** を選んだらデータディレクトリを入力する。Enterで `data/` を使う。
+- **PostgreSQL** を選んだら、接続URLを格納する環境変数の名前を入力する。既定は `SOUSARC_DATABASE_URL`。権威サーバーを起動する前に、UTF-8 の専用データベースとテーブルを作成できる接続ユーザーを用意し、その環境変数に接続URL（例 `postgresql://sousarc@localhost/sousarc`）を設定する。
+- **既存の PEM ファイル**を選んだら、権威のサーバー証明書・秘密鍵とクライアント認証用CAを指定する。コンテンツ側にはブラウザー向けのサーバー証明書・秘密鍵、権威を検証するCA、権威に提示するクライアント証明書・秘密鍵を指定する。入力するのはファイルのパスで、Enterで表示された既定値を使える。
+- **開発証明書を新規生成**すると、出力先の `certs/` に localhost 用の証明書・秘密鍵が揃う。ブラウザーの開発用プロファイルで `certs/public-ca.pem` を信頼する。
+
+対話を省略してFjallと開発用証明書で起動する場合は、次を実行する。
+
+```sh
+cargo xtask gen-config target/local-config
+cargo xtask dev-certs target/local-config/certs
+```
+
+`authority.toml` と `content.toml` が出力される。どちらかのファイルが出力先にある場合は生成を中止する。既定ではfjallのデータを設定ディレクトリの `data/` に置き、Webは生成時のworktreeの `web/dist` を参照する。
+
+ビルドと証明書生成が済んだら、次の2コマンドを順に別の端末で実行する。Windowsでは実行ファイル名に `.exe` を付ける。
+
+```sh
+./target/debug/sousarc-authority serve --config target/local-config/authority.toml
+./target/debug/sousarc-content --config target/local-config/content.toml
+```
+
+配備先で使う場合は `content.ui_dir` を配備したWeb成果物のパスに合わせる。文書サイズ上限を変更する場合は、両ファイルの `authority.max_document_bytes` に同じ値を設定する。
+
+## 設定項目
 
 | 節 | フィールド（開発例） |
 | --- | --- |

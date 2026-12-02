@@ -6,6 +6,7 @@ pub use library::{
 };
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(
   Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
@@ -103,6 +104,8 @@ pub struct EditSnapshot<D> {
   pub short_summary: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub overview_markdown: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tags: Option<Vec<Entry>>,
 }
 
 #[derive(
@@ -136,6 +139,8 @@ pub struct UpdateDocument<D> {
   pub short_summary: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub overview_markdown: Option<String>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub tag_changes: BTreeMap<String, bool>,
 }
 
 #[derive(

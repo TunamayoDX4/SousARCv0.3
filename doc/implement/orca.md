@@ -137,3 +137,43 @@ Run `run_34ec9a6332ca` の共通基点は `63893976413f77fac9a09cc9cf0ae2fb5b4a7
 | 編集・閲覧・下書き | task_2461a761697d / ctx_beed23a662a1 | desc-web | gpt-6.2-sol high | f6e3c51 → f017698 |
 
 親側で検索索引・既存DBの再構築と両DBのブラウザ試験を統合した。表示配置と解析エラーの仕上げは統合ツリーで行った。
+
+## Window型Widgetとユーザオプション・Page作成
+
+Run `run_57b9717506d7`。既存の未コミット変更を隔離した基点は `e0addcfe2ebadbcfcf206b98d24650d8016361c7`。既存のデプロイ出力は基点に含めていない。機能の設計は[WindowWidget の設計契約](window-widget.md)を参照。
+
+初回はOrcaが端末に貼り付けた指示の送信を確認できず、対象Dispatchを停止した。同じTask・子Worktreeで非対話Codexに引き継ぎ、後続TaskもOrcaで管理した。
+
+| 子Worktree | Task / 初回Dispatch | 基点 | 指定・実効モデル | 受入コミットまたは成果 |
+| --- | --- | --- | --- | --- |
+| widget-contract | task_64dcac6f17e2 / ctx_8fa6513c0f3c | `e0addcfe2ebadbcfcf206b98d24650d8016361c7` | GPT-6.2-Astra high | `6d202ebad5b603181ab864533629d7b34363ed0a` |
+| widget-frame | task_789b78197b9c / ctx_bc8e60d357f0 | `e0addcfe2ebadbcfcf206b98d24650d8016361c7` | GPT-6.2-Sol high | `bb93be653f8fbdc925284fc3c477eb1d005877a8` |
+| widget-profile-api | task_c9bb3e72ea15 / ctx_62dde7864f1c | `e0addcfe2ebadbcfcf206b98d24650d8016361c7` | GPT-6.2-Sol high | `42f777eeb4ca9b8a4022734c484755fe5f279f32` |
+| widget-qa-inventory | task_027e29578cd7 / ctx_7807696a0844 | `e0addcfe2ebadbcfcf206b98d24650d8016361c7` | GPT-6.1-Terra medium | 既存試験と旧下書きの回帰条件を照合 |
+| widget-page-tests | task_34360351e891 / ctx_53300cca641e | `e0addcfe2ebadbcfcf206b98d24650d8016361c7` | GPT-6.2-Sol high | `52ae29511b8cac96023e074dd63babd7cd18f114` |
+| widget-manuals | task_1a81897f2f5f / 非対話 | `e0addcfe2ebadbcfcf206b98d24650d8016361c7` | GPT-6.2-Sol medium | `70a337a0d65ace6cbfe88c77eb5694ff08570d0a` |
+| widget-options-tests | task_f2e423237336 / 非対話 | `e0addcfe2ebadbcfcf206b98d24650d8016361c7` | GPT-6.2-Sol high | `416068d4926d8179e85f088a223021e463f7ae25` |
+| widget-account-ui | task_28c7215ad8fe / 非対話 | `cf9fc497dca3f39fd44a2613248762094cd6213d` | GPT-6.2-Sol high | `a5196ff0e541f87cbb387912a47a91de8cb05684` |
+| widget-page-ui | task_a54f9f07dd1b / 非対話 | `cf9fc497dca3f39fd44a2613248762094cd6213d` | GPT-6.2-Sol high | `38c0cc104adc4a4c696cfdc2a111bfc313e78a71` |
+| widget-design-review | task_d749901daf8f / 非対話 | `8b4492eb9ae4aa025de59bc4f5e34a0e98a99955` | GPT-6.2-Astra high | `715b680f43999a6db01698ae8abdfdf9db4a5a28` |
+| widget-results | task_296e0aa62ef2 / 非対話 | `5c4848525385d92e8d1014929274b3d7c42b405d` | GPT-6.1-Terra medium | 下記の両DBの結果を照合 |
+
+統合した実装の検証SHAは `5c4848525385d92e8d1014929274b3d7c42b405d`。共通枠とPage作成の端末では非対話Workerの検証後にセッションが終了したため、親が子Worktreeの差分と試験出力を確認してコミットした。Astraの画面レビューを受け、390×480で背景を操作できる設定窓の高さと、タッチで押せる作成ボタンの寸法を調整した。
+
+- Web単体試験101件、Rustワークスペース試験82件、独立したPostgreSQLデータベースでの追加契約試験5件が成功した。
+- ChromiumのリポジトリE2EはFjallとPostgreSQLで各72件が成功した。HTTPSプロフィールAPIと画面寸法の一時プローブを各DBで2件実行し、合計148件が成功した。初回に両DBで見つかった認証方式選択後の閉じる操作も再実行で通過した。
+- 本番Webビルド（WASM・TypeScript・Vite）とRustビルドが成功した。Graphifyは2,665ノード、6,918エッジに更新された。ルートのワークスペース宣言 `Cargo.toml` は更新前と同様にノードが0件で、実装シンボルは抽出された。
+
+## エディタのタグ登録
+
+Run `run_6705ef0d08d6`。調査の基点は `245ad79f7ca94053b78fa3621909562a13f0694a`。既存のWindowWidgetとPage作成画面を含む作業コピーから、実装用の基点 `cf44568d90df80e151cb63ab6fe49e20900a9338` を作成した。参照したv0.2の版は `e83d23b56a26c438b2436c1d40a625e4568b19c7`。
+
+| 担当 | 子Worktree | Task / Dispatch | 指定・実効モデル | 成果 |
+| --- | --- | --- | --- | --- |
+| v0.2の操作調査 | tag-v2-survey | task_0bc1e9fb4744 / ctx_51a62cd286b8 | gpt-6.1-terra medium | v0.2のチップ、展開、選択操作を照合 |
+| 保存・配置の設計 | tag-editor-design | task_6162a48a4c65 / ctx_8cab65b437d0 | gpt-6.2-astra high | タグ定義の作成と文書への付与の保存時点を決定 |
+| 保存処理・WASM | editor-tags-backend | task_2969edc01518 / ctx_8b78d6a43321 | gpt-6.1-sol high | `113ff56d` |
+| 編集下書き | editor-tags-session | task_5eec9b77480f / ctx_24d195523116 | gpt-6.1-sol high | `c875ed28` |
+| タグウィジェット | editor-tags-widgets | task_510b3fe56879 / ctx_76c444722178 | gpt-6.1-sol high | `5b87a908` |
+
+親で表示幅の測定と編集タブへの接続を仕上げた。追加のUI調整用Dispatch `ctx_eabeaa732ad0` は開始を確認できず停止した。統合検証版は `ad5704f20b0332b52b13f45c0116139bcc3205a1`。FjallとPostgreSQLで、編集、階層移動、文書メニューを含むブラウザー試験が各36件通過した。[タグの操作仕様](editor.md#bookpageのタグ)

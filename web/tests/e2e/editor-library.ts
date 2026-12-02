@@ -1,7 +1,7 @@
 import { test as base, expect, type Locator, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
-import type { DocumentHeader, EditSnapshot, Tree } from '../../src/reader/types.ts'
-import { account, button, enablePasskey, saveRecoveryCodes } from './auth-helpers.ts'
+import type { DocumentHeader, EditSnapshot, SaveReceipt, Tree } from '../../src/reader/types.ts'
+import { account, button, userMenuButton, enablePasskey, saveRecoveryCodes } from './auth-helpers.ts'
 import { startHarness } from './harness.ts'
 
 export const owner = 'sprite-owner'
@@ -11,8 +11,13 @@ export const money = { key: '01a1cdde-1b0b-7fde-8102-7cfcf0df912f', title: 'ス�
 export const editPath = (key: string) => '/api/v1/documents/' + key + '/edit'
 export const createPath = '/api/v1/pages'
 export const header = (container: Page | Locator) => container.getByRole('group', { name: '文書情報', exact: true })
-export const form = (container: Page | Locator) => container.getByRole('form', { name: /^(子ページ作成|文書の編集)$/ })
-export const titleField = (container: Page | Locator) => form(container).getByRole('textbox', { name: '文書タイトル' })
+export const form = (container: Page | Locator) => container.getByRole('form', { name: '文書の編集', exact: true })
+export const titleField = (container: Page | Locator) => form(container).getByRole('textbox', { name: '文書タイトル', exact: true })
+export const pageDialog = (page: Page) => page.getByRole('dialog', { name: '新規Pageの作成', exact: true })
+export const pageTitle = (dialog: Locator) => dialog.getByRole('textbox', { name: 'タイトル', exact: true })
+export const pageId = (dialog: Locator) => dialog.getByRole('textbox', { name: 'ID（任意）', exact: true })
+export const pageSummary = (dialog: Locator) => dialog.getByRole('textbox', { name: /^一言要約(?:（任意）)?$/ })
+export const pageOverview = (dialog: Locator) => dialog.getByRole('textbox', { name: /^概要(?:（任意、Markdown）)?$/ })
 export const tree = (page: Page) => page.getByRole('list', { name: 'SousARCの文書ツリー' })
 export const entry = (list: Locator, title: string) => list.getByRole('button').filter({ has: list.page().getByText(title, { exact: true }) })
 export const article = (container: Page | Locator, name: string) => container.getByRole('article', { name, exact: true })
@@ -28,7 +33,7 @@ export async function register(page: Page, url: string, id: string) {
   await auth.getByRole('radio', { name: 'パスキー', exact: true }).check()
   await button(auth, '認証器を登録').click()
   await saveRecoveryCodes(page)
-  await expect(button(page, 'ログアウト')).toBeVisible()
+  await expect(userMenuButton(page)).toHaveAccessibleName(id)
 }
 
 type Harness = Awaited<ReturnType<typeof startHarness>>
@@ -72,6 +77,29 @@ export const snapshot = (page: Page, key: string) => read(page, editPath(key), '
 export async function edit(container: Page | Locator) {
   await button(header(container), '編集').click()
   await expect(titleField(container)).toBeEditable()
+}
+
+export async function openChildPageDialog(page: Page, source: Page | Locator = page) {
+  await button(header(source), '子ページ作成').click()
+  const dialog = pageDialog(page)
+  await expect(dialog).toBeVisible()
+  await expect(pageTitle(dialog)).toBeEditable()
+  return dialog
+}
+
+export async function confirmPage(page: Page, title: string, pane: Page | Locator = page): Promise<SaveReceipt> {
+  const dialog = pageDialog(page)
+  const [response] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === createPath && r.request().method() === 'POST'),
+    button(dialog, '作成').click(),
+  ])
+  expect(response.ok(), '作成 HTTP ' + response.status()).toBe(true)
+  expect(response.headers()['content-type']).toContain('application/msgpack')
+  const receipt = (await wire()).decode('saveReceipt', await response.body()) as SaveReceipt
+  await expect(dialog).toBeHidden()
+  await expect(titleField(pane)).toHaveValue(title)
+  await expect(titleField(pane)).toBeEditable()
+  return receipt
 }
 
 export async function postDocument(page: Page, path: string, kind: 'create' | 'update', value: object) {

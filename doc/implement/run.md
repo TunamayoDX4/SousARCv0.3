@@ -1,18 +1,20 @@
 # Web版を起動して「スプライト設定」を読む
 
-リポジトリルートから操作する。RustとCargo、wasm32-unknown-unknownターゲット、wasm-pack、Node.js 24、npm、OpenSSLの開発ファイル・CLI、C/C++ツールチェーンとCMakeが必要。ブラウザはPasskeyに対応するものを使う。鍵ファイルを使う認証にはML-DSA-87対応のWebCryptoも必要になる。
+リポジトリルートから操作する。RustとCargo、wasm32-unknown-unknownターゲット、wasm-pack、Node.js 24、npm、OpenSSLの開発ファイルと `req -addext` に対応するCLI、C/C++ツールチェーンとCMakeが必要。ブラウザはPasskeyに対応するものを使う。鍵ファイルを使う認証にはML-DSA-87対応のWebCryptoも必要になる。
+
+稼働中の環境を更新する場合は、[ビルド・配備・停止・再起動](deploy.md)の手順を使う。
 
 ## ビルドとローカル設定
 
-Cargo の中間生成物は `/work/rust/targets/sousarc/` 配下でWorktreeごとに分ける。この場所を使わない環境では、ビルド前に `export CARGO_BUILD_BUILD_DIR="$PWD/target/intermediates"` を設定する。[Cargoのビルド設定](https://doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir)
+サーバー2本とWebクライアントをビルドし、初回起動用の証明書を生成する。
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo build --locked --workspace
-npm --prefix web ci
-npm --prefix web run build
-scripts/dev-certs.sh examples/certs
+cargo xtask build
+cargo xtask dev-certs examples/certs
 ```
+
+Cargoの既定の出力先はworktreeの `target/`。Orcaで中間生成物を従来の場所に置く場合は、実行前に `export CARGO_BUILD_BUILD_DIR='/work/rust/targets/sousarc/{workspace-path-hash}'` を設定する。Windowsで証明書を生成する場合は、ハードリンクとアクセス制御リストに対応するNTFS上に出力先を用意する。[Cargoのビルド設定](https://doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir)
 
 最後のコマンドは開発用証明書を初回に作る。以後は同じ証明書を使う。ブラウザの開発用プロファイルで `examples/certs/public-ca.pem` を信頼する。内部接続の証明書は両サーバーが設定から読む。
 
@@ -20,14 +22,12 @@ scripts/dev-certs.sh examples/certs
 
 ## 起動と登録
 
-既定ではメール配送は無効。次の2プロセスを別々のターミナルで起動する。
+既定ではメール配送は無効。次の2プロセスを別々のターミナルで起動する。Windowsでは各実行ファイル名に `.exe` を付ける。
 
 ```sh
-target/debug/sousarc-authority serve --config examples/local.toml
-target/debug/sousarc-content --config examples/local.toml
+./target/debug/sousarc-authority serve --config examples/local.toml
+./target/debug/sousarc-content --config examples/local.toml
 ```
-
-Web版を更新したときは、RustとWebの両方をビルドしてから、起動中の権威サーバーとコンテンツ提供サーバーを再起動する。画面だけを更新すると、新しい操作で古い権威サーバーが404を返すことがある。
 
 ブラウザで `https://localhost:8443/` を開き、「新規登録」に利用者 ID と表示名を入力する。パスキーまたはML-DSA鍵を登録する。ML-DSAでは暗号化した鍵ファイルを保存して選び直し、ログイン時にファイル用パスフレーズと認証用PINを入力する。登録時に表示される復旧コード8個を安全な場所に保管する。メールなしで登録した利用者は、認証器を紛失しても、未使用のコード1個で新しい認証器を登録できる。
 
@@ -53,12 +53,19 @@ python3 scripts/test-smtp.py --port 1025 --out "${XDG_RUNTIME_DIR:-/tmp}/sousarc
 
 **既存環境を更新するとき**は、配送を継続する設置先で `email_delivery_enabled = true` を明示する。設定を省略すると、以前にSMTPの接続先を書いてあっても配送は停止する。メール確認済みの利用者は引き続きログインでき、新しく復旧手続きを始めるには配送の再開が必要になる。メールなしで登録した利用者は、配送を有効にした後も「メールなしで登録した方」からコードで復旧できる。
 
+## 表示名を変更する・認証方法を追加する
+
+ログイン後に利用者メニューの「オプション」を選ぶと、「ユーザオプション」の「プロフィール」が開く。ウィンドウを開いたまま文書を閲覧・編集できる。
+
+- 表示名を変更するには、「プロフィール」で「表示名」を入力して「保存」を押す。保存すると利用者メニューにも新しい表示名が反映される。
+- 認証方法を追加するには、「認証器」を開く。利用者メニューの「認証方法の追加」を選ぶと、この画面を直接開ける。登録済みの認証器で本人確認を済ませてから、新しいパスキーまたはML-DSA鍵を登録する。追加後は新旧どちらの認証器でもログインできる。[認証と復旧](auth.md)
+
 ## 所有者にサンプルを投入する
 
 `mio` を実際に登録したIDに置き換える。fjallの使用中は権威プロセスをCtrl+Cで停止し、投入後に同じ設定で再起動する。PostgreSQLではサーバーを起動したまま投入できる。入力にはこのリポジトリのモックを使う。
 
 ```sh
-target/debug/sousarc-authority seed-sprites --owner mio --config examples/local.toml
+./target/debug/sousarc-authority seed-sprites --owner mio --config examples/local.toml
 ```
 
 画面を再読込し、WorkShop「SousARC」から「スプライト設定」を開く。「スプライトの文化」の下に教育・技術・通貨がある。検索語「受け取る」からは、通貨のページにある表のセクションへ移動できる。同じ所有者への再投入は二重登録を防ぐ。索引だけを作り直すときは同じ条件で `reindex --owner mio` を実行する。
@@ -90,15 +97,23 @@ target/debug/sousarc-authority seed-sprites --owner mio --config examples/local.
 
 ## 子ページを作成・編集する
 
-BookやPageを開いてヘッダの「子ページ作成」を選ぶと、親を残したまま、同じペインの新しいタブで書き始められる。既存のBook・Page・WorkShop Local Tag・Book Local Tagは、ヘッダの「編集」で現在のタブに開く。
+BookやPageの下に子ページを作ると、作成したページがすぐにツリーに追加され、同じペインの新しいタブで編集できる。
 
-1. 「タイトル」に、ナビや検索結果に表示する名前を入力する。本文先頭の見出しは本文内で編集する。新規作成時に自分で文書IDを指定する場合は「文書情報」を開く。
-2. 本文に入力する。文字を選んで「太字」「傍点」などを押すと、その場で閲覧時の書式を確認できる。「コードブロック」を挿入するとMarkdownが選ばれ、ブロック上部で言語を切り替えられる。本文のない文書には「本文を追加」で書き始められる。
-3. 「保存」を押して作業版を確定する。「閲覧に戻る」で、同じタブに保存後の文書が開く。
+1. 親のBookまたはPageを開き、ヘッダの「子ページ作成」を選ぶ。ツリーから始める場合は、親の行のコンテキストメニューで「新規文書の作成」→「新規Pageの作成」を選ぶ。どちらも「新規Pageの作成」ダイアログが開く。
+2. 「タイトル」を入力し、必要に応じて「ID（任意）」「一言要約」「概要」を入力する。作成を取りやめる場合は、「作成」を押す前にダイアログを閉じる。ページの保存や編集タブの追加は行われない。
+3. 「作成」を押すと、入力した情報と初期状態の本文が親の下に保存される。文書IDを入力した場合はこの時点で確定する。親を開いたタブを残したまま、新しいタブに作成済みページの編集画面が開く。指定したIDは「文書情報」で確認できる。
 
-「端末に下書き保存済み」と表示された入力は、そのブラウザで編集タブを再読み込みすると復元される。タブを閉じた後は、同じ文書をもう一度編集するか、同じ親から子ページ作成を開き、「この端末の別の下書き」から日時を選ぶ。ログアウトすると、その利用者の端末下書きを消去する。
+作成後は、ほかの保存済み文書と同じように本文やタイトルを編集し、「保存」で変更を反映する。表示タイトルと本文先頭の見出しは別々に編集できる。「閲覧に戻る」を選ぶと、そのタブで保存済みの文書を読める。既存のBook・Page・WorkShop Local Tag・Book Local Tagは、ヘッダの「編集」で現在のタブに開く。
 
-保存中に通信が切れた場合は「保存を再試行」を押す。サーバーで作成済みのページは同じ1件として開く。別のタブが先に保存していた場合は「最新版を確認」でタイトルと本文を読み、「自分の変更を最新版に適用」してから保存するか、「サーバーの最新版を使用」を選ぶ。自分と相手がどちらも本文を編集した場合、「自分の変更を最新版に適用」では自分の本文全体を採用する。
+文字を選んで「太字」「傍点」などを押すと、その場で閲覧時の書式を確認できる。「コードブロック」を挿入するとMarkdownが選ばれ、ブロック上部で言語を切り替えられる。本文のない文書には「本文を追加」で書き始められる。
+
+### 端末下書きや保存結果を確認する
+
+「端末に下書き保存済み」と表示された編集内容は、同じブラウザで編集タブを再読み込みすると復元できる。編集タブを閉じた場合は、同じ文書の編集を開き、「この端末の別の下書き」から日時を選ぶ。
+
+以前の作成画面に残した下書きは、作成用のタブを閉じた後も、同じ親の作成ダイアログで下書きの日時を選んで再開できる。初回保存の結果が不明な下書きは「保存を再試行」で確認する。すでに作成済みなら同じページが開く。ログアウトすると、その利用者の端末下書きを消去する。
+
+編集中の「保存」で通信が切れた場合も「保存を再試行」で結果を確認できる。別のタブが先に保存していた場合は「最新版を確認」でタイトルと本文を読み、「自分の変更を最新版に適用」してから保存するか、「サーバーの最新版を使用」を選ぶ。自分と相手がどちらも本文を編集した場合、「自分の変更を最新版に適用」では自分の本文全体を採用する。
 
 ## 試験
 
@@ -111,7 +126,7 @@ npm --prefix web run test:e2e
 
 ブラウザ試験の前に上記のRustバイナリとWebアセットをビルドし、`SOUSARC_TEST_DATABASE_URL` にスキーマ作成権限のある試験用PostgreSQLデータベースを指定する。試験は独立した一時ディレクトリとポートを確保し、配送を試すケースでSMTP受信箱を使う。PostgreSQLでは試験専用スキーマに、fjallでは一時DBに保存する。片方だけの実行は `npm --prefix web run test:e2e -- --project=fjall` または `--project=postgresql`。
 
-Rust の PostgreSQL 保存契約試験は新規の空スキーマまたは空の試験DBの URL を `SOUSARC_TEST_POSTGRES_URL` に設定し、`cargo test --locked -p sousarc-postgres -- --ignored` で実行する。この試験は格納形式の版や制約を変更する。共通SSDFのWASM往復は `crates/ssdf/tests/wasm.sh` で検証できる。
+Rust の PostgreSQL 保存契約試験は新規の空スキーマまたは空の試験DBの URL を `SOUSARC_TEST_POSTGRES_URL` に設定し、`cargo test --locked -p sousarc-postgres -- --ignored` で実行する。この試験は格納形式の版や制約を変更する。共通SSDFのWASM往復は `cargo xtask test-wasm` で検証できる。実行前にWebの依存パッケージをインストールし、SSDFと同じバージョンの `wasm-bindgen` CLIを用意する。
 
 PostgreSQLで文書編集と通知を個別に試すには、以下の各コマンドに別々の空の試験スキーマを用意し、そのURLを `SOUSARC_TEST_POSTGRES_URL` に設定する。通知の試験は子プロセスを終了させ、同じDBに残ったイベントを別プロセスが再配送するまで待つ。
 

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { startHarness } from './harness.ts'
-import { account, button, enablePasskey, fillSecret, heading, mailToken, recoveryCodes } from './auth-helpers.ts'
+import { account, button, chooseAccountAction, enablePasskey, fillSecret, heading, mailToken, recoveryCodes } from './auth-helpers.ts'
 
 type Harness = Awaited<ReturnType<typeof startHarness>>
 const owner = 'sprite-owner'
@@ -68,7 +68,7 @@ test('復旧確認後に通信が途絶えても、再読込してコードを�
     const code = await recoveryCodes(page).locator('code').first().textContent()
     if (!code) throw new Error('復旧コードを読み取れませんでした')
     await harness.seed(owner)
-    await button(page, 'ログアウト').click()
+    await chooseAccountAction(page, 'ログアウト')
     const previous = await harness.mailFiles()
     await button(page, 'アカウントを復旧').click()
     await account(page).getByLabel('利用者 ID').fill(owner)

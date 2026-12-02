@@ -1,0 +1,94 @@
+.editor-tag-field { min-width: 0; flex: none; padding: 0.35rem clamp(0.45rem, 2vw, 1rem); font-size: 0.8rem; }
+.editor-tag-field__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, 2rem);
+  align-items: start;
+  gap: 0.3rem;
+}
+.editor-tag-field__group { position: relative; display: flex; align-items: flex-start; gap: 0.3rem; min-width: 0; }
+.editor-tag-field__viewport {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  padding: 0.25rem;
+  background: var(--input);
+}
+.editor-tag-list, .editor-tag-measure {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.editor-tag-list { min-height: 1.5rem; overflow-x: auto; scrollbar-width: thin; }
+.editor-tag-list--expanded { flex-wrap: wrap; max-height: min(12rem, 28dvh); overflow-y: auto; }
+.editor-tag-measure > .editor-tag-chip, .editor-tag-list:not(.editor-tag-list--expanded) > .editor-tag-chip { max-width: none; }
+.editor-tag-measure {
+  position: absolute;
+  inset: 0.25rem auto auto 0.25rem;
+  width: max-content;
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
+}
+.editor-tag-chip {
+  --editor-tag-color: var(--font-color-tag, #207f20);
+  display: inline-flex;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 0.28rem;
+  max-width: 100%;
+  padding: 0.1rem 0.22rem 0.1rem 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--editor-tag-color) 46%, transparent);
+  border-radius: 999px;
+  color: var(--editor-tag-color);
+  background: color-mix(in srgb, var(--editor-tag-color) 9%, var(--surface));
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.editor-tag-chip[data-scope="global"] { --editor-tag-color: var(--font-color-bookshelf, #af2020); }
+.editor-tag-chip[data-scope="workshop"] { --editor-tag-color: var(--font-color-book, #2020af); }
+.editor-tag-chip[data-scope="book"] { --editor-tag-color: var(--font-color-tag, #207f20); }
+.editor-tag-chip__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-tag-list--expanded .editor-tag-chip__label { white-space: normal; overflow-wrap: anywhere; }
+.editor-tag-chip__scope { flex: none; font-size: 0.68em; font-weight: 600; opacity: 0.82; white-space: nowrap; }
+.editor-tag-chip__scope::before { content: '·'; padding-inline-end: 0.28rem; }
+.editor-tag-chip .editor-tag-chip__remove {
+  display: inline-grid;
+  flex: none;
+  box-sizing: border-box;
+  place-items: center;
+  width: 1.2rem;
+  height: 1.2rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+.editor-tag-chip__remove:enabled:hover { background: color-mix(in srgb, var(--editor-tag-color) 16%, transparent); }
+.editor-tag-field__placeholder { color: #555; font-size: 0.72rem; }
+.editor-tag-field__action { flex: none; box-sizing: border-box; width: 2rem; min-height: 2rem; padding: 0.15rem; font: inherit; }
+.editor-tag-field :is(button, input):focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.editor-tag-field button:disabled { opacity: 0.5; }
+.editor-tag-picker { --window-widget-width: 36rem; }
+.editor-tag-picker__list { margin-block: 0.6rem; padding: 0; list-style: none; }
+.editor-tag-picker__option { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; padding-block: 0.35rem; border-bottom: 1px solid var(--border); }
+.editor-tag-picker__option input { flex: none; width: 1.1rem; height: 1.1rem; }
+.editor-tag-picker__option .editor-tag-chip { max-width: calc(100% - 2rem); padding-inline-end: 0.45rem; }
+.editor-tag-picker__option .editor-tag-chip__label { white-space: normal; overflow-wrap: anywhere; }
+.editor-tag-picker__identity { color: #555; overflow-wrap: anywhere; font-size: 0.72rem; }
+.editor-tag-picker__assigned { margin-inline-start: auto; font-size: 0.72rem; color: var(--green); }
+.editor-tag-creation__scope { margin-block-end: 0.75rem; }
+.editor-tag-creation__scope select { min-width: 0; width: 100%; padding: 0.25rem; font: inherit; }

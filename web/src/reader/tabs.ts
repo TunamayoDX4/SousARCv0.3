@@ -105,6 +105,17 @@ export function savedEditor(state: Tabs, id: number, sessionId: string, entry: E
     selection: reference(entry), workshop: entry.workshop, position: tab.editor.mode === 'create' ? 0 : tab.position })
 }
 
+export function openPageEditorTab(state: Tabs, sourceId: number, editor: EditorTarget): Tabs {
+  const existing = state.tabs.find(tab => tab.editor?.sessionId === editor.sessionId
+    || (editor.mode === 'update' && tab.editor?.mode === 'update' && tab.editor.entry.key === editor.entry.key))
+  if (existing) return selectTab(state, existing.id)
+  const next = addTab(state, editor.entry.workshop, sourceId)
+  if (next === state) return state
+  return updateTab(next, next.active, {
+    selection: reference(editor.entry), editor, parentTab: editor.mode === 'create' ? sourceId : undefined,
+  })
+}
+
 export function exitEditor(state: Tabs, id: number, sessionId: string): Tabs {
   const editor = state.tabs.find(tab => tab.id === id)?.editor
   if (editor?.sessionId !== sessionId) return state
@@ -166,7 +177,8 @@ export function selectedEntry(tab: ReaderTab, tree?: Tree): Entry | null {
 export function reconcileTab(tab: ReaderTab, workshops: Workshop[], tree?: Tree): ReaderTab {
   const workshop = workshops.find(item => item.key === tab.workshop) ?? workshops[0]
   let next = tab
-  if (tab.workshop !== (workshop?.key ?? null)) next = { ...next, workshop: workshop?.key ?? null }
+  // Editor sessions load and validate their own document, even when the tree cannot display it.
+  if (!tab.editor && tab.workshop !== (workshop?.key ?? null)) next = { ...next, workshop: workshop?.key ?? null }
   if (tab.search?.workshop && !workshops.some(item => item.key === tab.search?.workshop)) {
     next = { ...next, search: null, searchTop: 0, showingSearch: false }
   }
@@ -174,7 +186,7 @@ export function reconcileTab(tab: ReaderTab, workshops: Workshop[], tree?: Tree)
     const entry = selectedEntry(tab, tree)
     return entry ? { ...next, selection: reference(entry) } : next
   }
-  if (tab.selection && (tree || !workshop) && !selectedEntry(tab, tree)) {
+  if (!tab.editor && tab.selection && (tree || !workshop) && !selectedEntry(tab, tree)) {
     return { ...next, selection: null, position: 0, editor: undefined, parentTab: undefined }
   }
   return next
@@ -264,11 +276,12 @@ export function restoreTabs(owner: string): Tabs {
 
 export function saveTabs(owner: string, state: Tabs) {
   // ログアウト後に届く pagehide で、破棄した記録を書き戻さない。
-  if (owner !== writingOwner) return
+  if (owner !== writingOwner) return false
   try {
     sessionStorage.setItem(storageKey, JSON.stringify({ owner, ...state }))
     sessionStorage.removeItem(legacyKey)
-  } catch { /* メモリー内で閲覧を続ける。 */ }
+    return true
+  } catch { return false }
 }
 
 export function forgetTabs() {

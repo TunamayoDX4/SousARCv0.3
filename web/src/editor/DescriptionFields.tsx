@@ -4,38 +4,42 @@ import {
   type DescriptionInput,
 } from '../descriptions.ts'
 import type { OpenDocumentLink } from '../reader/documentLink.ts'
-import { OverviewMarkup, useMeasurement, useOverview } from '../reader/Overview.tsx'
-
-async function measureSummary(value: string) {
-  return (await import('../wasm.ts')).summaryUnits(value)
-}
+import { OverviewMarkup, useMeasurement } from '../reader/Overview.tsx'
+import { measureOverview, measureSummary } from './measureDescriptions.ts'
 
 const percent = new Intl.NumberFormat('ja-JP', { style: 'percent', maximumFractionDigits: 1 })
+const emptyOverview = { html: '', units: 0 }
 
-export function useDescriptionFields(value: DescriptionInput) {
-  const summary = useMeasurement(value.short_summary, measureSummary, 0)
-  const overview = useOverview(value.overview_markdown)
-  const summaryUnits = summary.phase === 'ready' ? summary.value : undefined
-  const overviewUnits = overview.phase === 'ready' ? overview.value.units : undefined
+export function useDescriptionFields(value: DescriptionInput, scope?: string) {
+  const summary = useMeasurement(value.short_summary, measureSummary, 0, scope)
+  const overview = useMeasurement(value.overview_markdown, measureOverview, emptyOverview, scope)
+  const shownSummary = summary.phase === 'ready' ? summary.value : summary.phase === 'loading' ? summary.previous : undefined
+  const shownOverview = overview.phase === 'ready' ? overview.value : overview.phase === 'loading' ? overview.previous : undefined
   const summaryIssue = summary.phase === 'error' ? '一言要約の長さを計測できませんでした。'
-    : summaryProblem(value.short_summary, summaryUnits ?? 0)
-  const overviewIssue = overview.phase === 'error' ? '概要を解析できませんでした。' : overviewProblem(overviewUnits ?? 0)
+    : summaryProblem(value.short_summary, summary.phase === 'ready' ? summary.value : 0)
+  const overviewIssue = overview.phase === 'error' ? '概要を解析できませんでした。'
+    : overview.phase === 'ready' ? overviewProblem(overview.value.units) : ''
   return {
-    summaryUnits, summaryIssue, summaryValid: summaryUnits !== undefined && !summaryIssue,
-    overviewUnits, overviewIssue, overviewValid: overviewUnits !== undefined && !overviewIssue,
-    preview: overview.phase === 'ready' ? overview.value.html : '',
+    summaryUnits: shownSummary, summaryIssue, summaryValid: summary.phase === 'ready' && !summaryIssue,
+    summaryPending: summary.phase === 'loading',
+    overviewUnits: shownOverview?.units, overviewIssue, overviewValid: overview.phase === 'ready' && !overviewIssue,
+    overviewPending: overview.phase === 'loading',
+    preview: shownOverview?.html ?? '',
   }
 }
 
-function UnitMeter({ units, limit, label, id }: { units: number | undefined; limit: number; label: string; id: string }) {
-  if (units === undefined) return <div className="description-meter" id={id}>— / {limit}（半角換算）</div>
-  const remaining = limit - units
-  const usage = `${units} / ${limit}（半角換算、${percent.format(units / limit)}）`
+function UnitMeter({ units, limit, label, id, pending }: {
+  units: number | undefined; limit: number; label: string; id: string; pending: boolean
+}) {
+  const count = units ?? 0
+  const remaining = limit - count
+  const usage = `${count} / ${limit}（半角換算、${percent.format(count / limit)}）`
   const balance = remaining >= 0 ? `残り ${remaining}` : `${-remaining} 超過`
-  return <div className="description-meter" id={id} data-usage={meterState(units, limit)}>
+  return <div className="description-meter" id={id} aria-busy={pending}
+    data-usage={units === undefined ? undefined : meterState(units, limit)}>
     <meter aria-label={`${label}の使用量`} aria-valuetext={`${usage}、${balance}`}
-      min={0} max={limit} value={Math.min(units, limit)} />
-    <span>{usage} {balance}</span>
+      aria-hidden={units === undefined} min={0} max={limit} value={Math.min(count, limit)} />
+    <span>{units === undefined ? `— / ${limit}（半角換算）` : `${usage} ${balance}`}</span>
   </div>
 }
 
@@ -69,7 +73,8 @@ export function DescriptionFields({ value, analysis, onSummary, onOverview, onDo
             setMultilinePaste(true)
           }
         }} />
-      <UnitMeter id={`${id}-summary-units`} label="一言要約" units={analysis.summaryUnits} limit={summaryLimit} />
+      <UnitMeter id={`${id}-summary-units`} label="一言要約" units={analysis.summaryUnits} limit={summaryLimit}
+        pending={analysis.summaryPending} />
       {summaryIssue && <p className="description-issue" id={`${id}-summary-issue`} role="alert">{summaryIssue}</p>}
     </div>
     <div className="description-field">
@@ -78,7 +83,8 @@ export function DescriptionFields({ value, analysis, onSummary, onOverview, onDo
         aria-invalid={!!analysis.overviewIssue}
         aria-describedby={`${id}-overview-units${analysis.overviewIssue ? ` ${id}-overview-issue` : ''}`}
         onChange={event => onOverview(event.target.value)} />
-      <UnitMeter id={`${id}-overview-units`} label="概要" units={analysis.overviewUnits} limit={overviewLimit} />
+      <UnitMeter id={`${id}-overview-units`} label="概要" units={analysis.overviewUnits} limit={overviewLimit}
+        pending={analysis.overviewPending} />
       {analysis.overviewIssue && <p className="description-issue" id={`${id}-overview-issue`} role="alert">{analysis.overviewIssue}</p>}
       {value.overview_markdown && <details className="description-preview">
         <summary>概要のプレビュー</summary>

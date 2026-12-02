@@ -3,7 +3,7 @@ import { addTab, beginEditing, newTab, readingTab, reference, selectTab, updateT
 import type { Entry, Tree } from './types.ts'
 
 export type Destination = 'replace' | 'tab' | 'bottom' | 'right'
-export type DocumentAction = 'open' | 'duplicate' | 'edit' | 'createPage'
+export type DocumentAction = 'open' | 'duplicate' | 'edit'
 
 export function navigateFromMenu(state: Tabs, sourceId: number, entry: Entry, workshop: string | null,
   action: DocumentAction, destination: Destination, sessionId: string): Tabs {
@@ -17,12 +17,11 @@ export function navigateFromMenu(state: Tabs, sourceId: number, entry: Entry, wo
     const existing = state.tabs.find(tab => tab.editor?.mode === 'update' && tab.editor.entry.key === entry.key)
     if (existing) return selectTab(state, existing.id)
   }
-  if (action === 'createPage' && entry.kind === 'tag') return state
   let next: Tabs
   if (destination === 'bottom' || destination === 'right') {
     const id = Math.max(...state.tabs.map(tab => tab.id)) + 1
     next = { active: id, tabs: [...state.tabs, newTab(id, shop)], layout: splitPane(state.layout, pane, id, destination) }
-  } else if (destination === 'tab' || action === 'createPage') {
+  } else if (destination === 'tab') {
     next = addTab(state, shop, sourceId)
   } else {
     next = readingTab(state, sourceId, shop)
@@ -33,9 +32,6 @@ export function navigateFromMenu(state: Tabs, sourceId: number, entry: Entry, wo
   const position = sameDocument && (action === 'duplicate' || action === 'edit') ? source.position : 0
   next = updateTab(next, next.active, {
     selection: reference(entry), workshop: shop, tags: source.tags && entry.kind === 'tag', showingSearch: false, position,
-  })
-  if (action === 'createPage') return updateTab(next, next.active, {
-    editor: { mode: 'create', sessionId, entry }, parentTab: sourceId,
   })
   return action === 'edit' ? beginEditing(next, next.active, { mode: 'update', sessionId, entry }) : next
 }

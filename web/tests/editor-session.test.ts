@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { EditorSession, getEditorSession, releaseEditorSession } from '../src/editor/session.ts'
+import { EditorSession, getEditorSession, listCreateDrafts, releaseEditorSession, reopenCreateDraft } from '../src/editor/session.ts'
+import { PageCreationStorageError, preparePageCreation, readPageCreation, submitPageCreation } from '../src/editor/pageCreation.ts'
 import { onEditorTabClosed, releaseClosedEditorTabs } from '../src/editor/tabLifetime.ts'
 import { EditorInputError, type EditorApi, type EditorWrite } from '../src/editor/editorApi.ts'
 import type { DraftCandidate, DraftStore } from '../src/editor/draftStore.ts'
@@ -55,6 +56,14 @@ function fixture() {
         entry, revision: String(Number(last.revision) + 1), body: command.payload.body ?? last.body,
         short_summary: command.payload.short_summary === undefined ? last.short_summary : command.payload.short_summary || null,
         overview_markdown: command.payload.overview_markdown === undefined ? last.overview_markdown : command.payload.overview_markdown || null,
+        tags: command.mode === 'update' ? (() => {
+          const tags = new Map(last.tags?.map(tag => [tag.key, tag]))
+          for (const [key, assigned] of Object.entries(command.payload.tag_changes ?? {})) {
+            if (assigned) tags.set(key, allTags.find(tag => tag.key === key)!)
+            else tags.delete(key)
+          }
+          return [...tags.values()]
+        })() : [],
       }
       return { entry, revision: server.latest.revision }
     },
@@ -64,6 +73,342 @@ function fixture() {
   }
   return { server, storage, api, session, writes, loads }
 }
+
+const allTags: Entry[] = [1, 2, 3, 4].map(number => ({
+  key: `00000000-0000-4000-8000-00000000000${number}`, kind: 'tag', title: `タグ${number}`,
+  id: null, parent: null, workshop: null, scope: 'global',
+}))
+const [tagA, tagB, tagC, tagD] = allTags
+
+test('tag membership is keyed by UUID, saves only its diff and supports undo and discard', async () => {
+  const { session, server, writes } = fixture()
+  // An existing edge remains intact even if its tag no longer belongs in the picker.
+  const dormant = { ...tagD, workshop: 'previous-workshop', scope: 'workshop' as const }
+  server.latest.tags = [tagA, dormant]
+  const editor = session()
+  await editor.open()
+  editor.changeTag({ ...tagA, title: '名前変更' }, true)
+  editor.changeTag({ ...dormant }, false)
+  editor.changeTag(dormant, true)
+  assert.equal(editor.getSnapshot().dirty, false)
+  assert.equal(await editor.save(), null)
+  editor.changeTag(tagA, false)
+  editor.changeTag(tagB, true)
+  assert.equal(editor.getSnapshot().dirty, true)
+  await editor.save()
+  assert.deepEqual(writes[0], { mode: 'update', key: page.key, payload: {
+    request_id: writes[0].payload.request_id, base_revision: '0', tag_changes: { [tagA.key]: false, [tagB.key]: true },
+  } })
+  assert.deepEqual(editor.getSnapshot().draft?.tags, [dormant, tagB])
+  assert.equal(editor.getSnapshot().dirty, false)
+  editor.changeTag(tagC, true)
+  await editor.discard()
+  assert.deepEqual(editor.getSnapshot().draft?.tags, [dormant, tagB])
+  editor.changeTitle('本文側の編集')
+  await editor.save()
+  assert.equal(Object.hasOwn(writes[1].payload, 'tag_changes'), false)
+})
+
+test('tag conflict rebasing merges each UUID and preserves document and remote edits', async () => {
+  const { session, api, server, writes } = fixture()
+  server.latest.tags = [tagA, tagD]
+  const editor = session()
+  await editor.open()
+  editor.changeTag(tagA, false)
+  editor.changeTag(tagB, true)
+  editor.changeShortSummary('手元の要約')
+  const submit = api.write
+  api.write = async () => { throw new ReaderHttpError(409) }
+  server.latest = { ...server.latest, revision: '1', tags: [tagA, tagC],
+    entry: { ...page, title: '外部タイトル' }, body: body('外部本文'), overview_markdown: '外部概要' }
+  await editor.save()
+  editor.rebaseConflict()
+  assert.deepEqual(editor.getSnapshot().draft?.tags, [tagC, tagB])
+  assert.equal(editor.getSnapshot().draft?.title, '外部タイトル')
+  assert.deepEqual(editor.getSnapshot().draft?.body, body('外部本文'))
+  assert.equal(editor.getSnapshot().draft?.short_summary, '手元の要約')
+  assert.equal(editor.getSnapshot().draft?.overview_markdown, '外部概要')
+  api.write = submit
+  await editor.save()
+  assert.deepEqual(writes[0], { mode: 'update', key: page.key, payload: {
+    request_id: writes[0].payload.request_id, base_revision: '1', short_summary: '手元の要約',
+    tag_changes: { [tagA.key]: false, [tagB.key]: true },
+  } })
+})
+
+test('accepting latest or discarding a conflict uses its membership', async () => {
+  for (const discard of [false, true]) {
+    const { session, api, server } = fixture()
+    server.latest.tags = [tagA]
+    const editor = session()
+    await editor.open()
+    editor.changeTag(tagB, true)
+    api.write = async () => { throw new ReaderHttpError(409) }
+    server.latest = { ...server.latest, revision: '1', tags: [tagC] }
+    await editor.save()
+    if (discard) await editor.discard()
+    else editor.useLatest()
+    assert.deepEqual(editor.getSnapshot().draft?.tags, [tagC])
+    assert.equal(editor.getSnapshot().dirty, false)
+  }
+})
+
+test('receipt acceptance retains tag changes made while the request is in flight', async () => {
+  const { session, api, server, writes } = fixture()
+  server.latest.tags = [tagA]
+  const submit = api.write
+  const posted = Promise.withResolvers<void>()
+  const respond = Promise.withResolvers<void>()
+  api.write = async (command, signal) => { posted.resolve(); await respond.promise; return submit(command, signal) }
+  const editor = session()
+  await editor.open()
+  editor.changeTag(tagA, false)
+  editor.changeTag(tagB, true)
+  const saving = editor.save()
+  await posted.promise
+  editor.changeTag(tagA, true)
+  editor.changeTag(tagB, false)
+  editor.changeTag(tagC, true)
+  editor.changeTitle('送信後のタイトル')
+  respond.resolve()
+  await saving
+  assert.deepEqual(editor.getSnapshot().draft?.tags, [tagA, tagC])
+  assert.equal(editor.getSnapshot().dirty, true)
+  await editor.save()
+  assert.equal(writes[1].mode, 'update')
+  assert.deepEqual(writes[1].mode === 'update' && writes[1].payload.tag_changes,
+    { [tagB.key]: false, [tagA.key]: true, [tagC.key]: true })
+  assert.equal(editor.getSnapshot().dirty, false)
+})
+
+test('uncertain membership requests replay exactly after reload and merge newer tags on rebase', async () => {
+  const { session, api, server } = fixture()
+  server.latest.tags = [tagA]
+  const attempts: EditorWrite[] = []
+  const receipt = { entry: page, revision: '1' }
+  api.write = async command => {
+    attempts.push(structuredClone(command))
+    if (attempts.length === 1) throw new TypeError('response lost')
+    return receipt
+  }
+  const editor = session()
+  await editor.open()
+  editor.changeTag(tagA, false)
+  editor.changeTag(tagB, true)
+  await editor.save()
+  editor.changeTag(tagA, true)
+  editor.changeTag(tagB, false)
+  await editor.whenQuiet()
+  server.latest = { ...server.latest, revision: '2', tags: [tagB, tagC], overview_markdown: '外部概要' }
+  const resumed = session()
+  await resumed.open()
+  assert.equal(resumed.getSnapshot().dirty, false)
+  assert.equal(resumed.getSnapshot().pending, true)
+  assert.deepEqual(await resumed.save(), receipt)
+  assert.deepEqual(attempts[1], attempts[0])
+  assert.equal(resumed.getSnapshot().conflict?.revision, '2')
+  resumed.rebaseConflict()
+  assert.deepEqual(resumed.getSnapshot().draft?.tags, [tagC, tagA])
+  assert.equal(resumed.getSnapshot().draft?.overview_markdown, '外部概要')
+  assert.equal(resumed.getSnapshot().dirty, true)
+})
+
+test('tag-only drafts survive reload and appear among other-tab recovery candidates', async () => {
+  const { session } = fixture()
+  const editor = session(update, 'closed')
+  await editor.open()
+  editor.changeTag(tagA, true)
+  await editor.whenQuiet()
+  const reloaded = session(update, 'closed')
+  await reloaded.open()
+  assert.deepEqual(reloaded.getSnapshot().draft?.tags, [tagA])
+  const other = session(update, 'other')
+  await other.open()
+  assert.equal(other.getSnapshot().candidates.length, 1)
+  await other.restoreCandidate(other.getSnapshot().candidates[0].candidateId)
+  assert.deepEqual(other.getSnapshot().draft?.tags, [tagA])
+  assert.equal(other.getSnapshot().dirty, true)
+})
+
+test('old v1 and v2 drafts normalize absent tags without inventing removals or retry fields', async () => {
+  for (const version of [1, 2]) {
+    const { session, server, storage, api } = fixture()
+    const base = { mode: 'update', entry: page, title: page.title, id: '', body: null, short_summary: '', overview_markdown: '' }
+    const submitted = { ...base, title: '保存済み' }
+    const command = { mode: 'update', key: page.key, payload: { request_id: 'legacy', base_revision: '0', title: submitted.title } }
+    await storage.handle('tab').write(update.sessionId, 'update:' + page.key, {
+      version, origin: 'update:' + page.key, base, draft: submitted, revision: '0', pending: { command, submitted },
+    })
+    server.latest = { ...server.latest, revision: '1', entry: { ...page, title: submitted.title }, tags: [tagA] }
+    api.write = async actual => { assert.deepEqual(actual, command); return { entry: server.latest.entry, revision: '1' } }
+    const editor = session()
+    await editor.open()
+    assert.deepEqual(editor.getSnapshot().draft?.tags, [tagA])
+    await editor.save()
+    assert.deepEqual(editor.getSnapshot().draft?.tags, [tagA])
+    assert.equal(editor.getSnapshot().dirty, false)
+  }
+})
+
+test('old non-pending drafts inherit latest membership while preserving their other edits', async () => {
+  const { session, server, storage, writes } = fixture()
+  const base = { mode: 'update', entry: page, title: page.title, id: '', body: null }
+  await storage.handle('tab').write(update.sessionId, 'update:' + page.key, {
+    version: 2, origin: 'update:' + page.key, base, draft: { ...base, title: '復元タイトル' }, revision: '0', pending: null,
+  })
+  server.latest = { ...server.latest, revision: '1', tags: [tagA] }
+  const editor = session()
+  await editor.open()
+  editor.rebaseConflict()
+  await editor.save()
+  assert.deepEqual(editor.getSnapshot().draft?.tags, [tagA])
+  assert.equal(Object.hasOwn(writes[0].payload, 'tag_changes'), false)
+})
+
+test('a legacy snapshot omitting tags cannot erase a confirmed pending membership change', async () => {
+  const { session, api, server } = fixture()
+  const actual = api.write
+  let receipt: SaveReceipt
+  api.write = async (command, signal) => {
+    receipt = await actual(command, signal)
+    delete server.latest.tags
+    throw new TypeError('lost response')
+  }
+  const editor = session()
+  await editor.open()
+  editor.changeTag(tagA, true)
+  await editor.save()
+  api.write = async () => receipt
+  await editor.save()
+  assert.deepEqual(editor.getSnapshot().draft?.tags, [tagA])
+  assert.equal(editor.getSnapshot().dirty, false)
+})
+
+test('only saved Books and Pages can change tags, including newly promoted and recovered Pages', async () => {
+  const { session, server, writes } = fixture()
+  const editor = session(create)
+  await editor.open()
+  editor.changeTag(tagA, true)
+  assert.deepEqual(editor.getSnapshot().draft?.tags, [])
+  assert.equal(editor.getSnapshot().dirty, false)
+  editor.changeTitle('新規 Page')
+  await editor.save()
+  assert.equal(Object.hasOwn(writes[0].payload, 'tag_changes'), false)
+  editor.changeTag(tagA, true)
+  await editor.save()
+  const recovered = session(create)
+  await recovered.open()
+  assert.deepEqual(recovered.getSnapshot().draft?.tags, [tagA])
+  recovered.changeTag(tagB, true)
+  await recovered.save()
+  assert.deepEqual(server.latest.tags, [tagA, tagB])
+  for (const entry of [parent, tagA]) {
+    server.latest = { entry, revision: '0', body: null }
+    const other = session({ ...update, entry, sessionId: entry.key })
+    await other.open()
+    other.changeTag(tagC, true)
+    assert.equal(other.getSnapshot().dirty, entry.kind === 'book')
+    if (entry.kind === 'book') {
+      other.changeTag(page, true)
+      assert.deepEqual(other.getSnapshot().draft?.tags, [tagC])
+    }
+  }
+})
+
+test('modal creation records the entire request before POST and replays it after a lost response', async () => {
+  const { storage } = fixture()
+  const store = storage.handle('tab')
+  const signal = new AbortController().signal
+  const request = preparePageCreation(parent.key, { title: '新規', id: '  ', short_summary: '要約', overview_markdown: '# 概要\n' })
+  const payload = request.command.payload
+  assert.match(payload.request_id, /^[0-9a-f-]{36}$/)
+  assert.equal(payload.id, null)
+  assert.equal(payload.short_summary, '要約')
+  assert.equal(payload.overview_markdown, '# 概要\n')
+  assert.equal(payload.body.schema_version, 1)
+  const root = payload.body['doc-root']
+  assert.deepEqual(root.heading, { level: 1, title: '本文' })
+  assert.match(root.anchor, /^[A-Za-z0-9_-]{11}$/)
+  assert.equal(root.children.length, 1)
+  const paragraph = root.children[0]
+  assert.equal(paragraph.type, 'paragraph')
+  if (paragraph.type !== 'paragraph') assert.fail()
+  assert.match(paragraph.key, /^[A-Za-z0-9_-]{11}$/)
+  assert.deepEqual(paragraph.children, [])
+  const receipt = { entry: page, revision: '1' }
+  const accepted = new Map<string, SaveReceipt>()
+  let writes = 0
+  const api = { async write(command: EditorWrite) {
+    const recorded = await readPageCreation(store, parent.key)
+    assert.deepEqual(recorded?.command, request.command)
+    assert.deepEqual(command, request.command)
+    writes++
+    const previous = accepted.get(command.payload.request_id)
+    if (previous) return previous
+    accepted.set(command.payload.request_id, receipt)
+    throw new TypeError('response lost')
+  } }
+  await assert.rejects(submitPageCreation(store, request, signal, api), /response lost/)
+  assert.equal(await readPageCreation(storage.handle('different-tab'), parent.key), null)
+  assert.equal(await readPageCreation(store, page.key), null)
+  const reloaded = (await readPageCreation(storage.handle('tab'), parent.key))!
+  assert.deepEqual(await submitPageCreation(store, reloaded, signal, api), receipt)
+  const confirmed = (await readPageCreation(store, parent.key))!
+  assert.deepEqual(await submitPageCreation(store, confirmed, signal, api), receipt)
+  assert.equal(writes, 2)
+  assert.equal(accepted.size, 1)
+})
+
+test('page construction does not send a request when the local record cannot be written', async () => {
+  const { api, storage, writes } = fixture()
+  const store = storage.handle('tab')
+  store.write = async () => { throw new Error('storage unavailable') }
+  const request = preparePageCreation(parent.key, { title: '新規', id: '', short_summary: '', overview_markdown: '' })
+  assert.equal(Object.hasOwn(request.command.payload, 'short_summary'), false)
+  assert.equal(Object.hasOwn(request.command.payload, 'overview_markdown'), false)
+  await assert.rejects(submitPageCreation(store, request, new AbortController().signal, api), PageCreationStorageError)
+  const editor = new EditorSession('owner', create, { api, openStore: async () => store })
+  await editor.open()
+  editor.changeTitle('以前の下書き')
+  assert.equal(await editor.save(), null)
+  assert.equal(editor.getSnapshot().pending, true)
+  assert.equal(writes.length, 0)
+})
+
+test('the creation dialog can reopen a closed browser tab draft after checking permission', async () => {
+  const { api, session, storage } = fixture()
+  const original = session(create, 'closed')
+  await original.open()
+  original.changeTitle('旧タイトル')
+  original.changeShortSummary('以前の要約')
+  original.changeOverview('## 概要')
+  original.changeBody(body('以前の本文'))
+  const expected = original.getSnapshot().draft
+  await original.whenQuiet()
+  original.dispose()
+
+  const store = storage.handle('here')
+  const [candidate] = await listCreateDrafts(store, parent)
+  assert.ok(candidate.updatedAt > 0)
+  const signal = new AbortController().signal
+  const checkParent = api.parent
+  api.parent = async () => { throw new ReaderHttpError(403) }
+  await assert.rejects(reopenCreateDraft(store, parent, candidate.candidateId, signal, api), { status: 403 })
+  assert.equal(storage.rows.size, 1)
+  api.parent = checkParent
+  const reopened = await reopenCreateDraft(store, parent, candidate.candidateId, signal, api)
+  assert.notEqual(reopened.sessionId, create.sessionId)
+  const restored = session(reopened, 'here')
+  const readyDrafts: unknown[] = []
+  restored.subscribe(() => {
+    const current = restored.getSnapshot()
+    if (current.phase === 'ready') readyDrafts.push(current.draft)
+  })
+  await restored.open()
+  assert.deepEqual(readyDrafts[0], expected)
+  assert.deepEqual(restored.getSnapshot().draft, expected)
+  assert.deepEqual(await listCreateDrafts(store, page), [])
+})
 
 test('does not register a body on a title-only change and compares the draft on undo', async () => {
   const { session, writes } = fixture()
@@ -215,7 +560,7 @@ test('replays uncertain v1 Page creation and loads the newly created description
     pending: { submitted, command: { mode: 'create', payload: { ...original, summary: '未定義フィールド' } } },
   })
   const receipt = { entry: { ...page, title: submitted.title }, revision: '1' }
-  server.latest = { ...receipt, revision: '2', body: submitted.body, short_summary: '他端末の要約', overview_markdown: '# 追記' }
+  server.latest = { ...receipt, revision: '2', body: submitted.body, short_summary: '他端末の要約', overview_markdown: '# 追記', tags: [tagA] }
   api.write = async command => {
     assert.deepEqual(command, { mode: 'create', payload: original })
     return receipt
@@ -227,6 +572,7 @@ test('replays uncertain v1 Page creation and loads the newly created description
   assert.equal(editor.getSnapshot().draft?.entry.key, page.key)
   assert.equal(editor.getSnapshot().draft?.short_summary, '他端末の要約')
   assert.equal(editor.getSnapshot().draft?.overview_markdown, '# 追記')
+  assert.deepEqual(editor.getSnapshot().draft?.tags, [tagA])
   assert.equal(editor.getSnapshot().revision, '2')
 })
 

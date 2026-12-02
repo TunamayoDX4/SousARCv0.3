@@ -29,6 +29,7 @@ type Actions = {
   '/register/email': [Flow & { email_token: string }, object]
   '/login/start': [{ id: string; method: Method }, GetChallenge]
   '/login/finish': [{ challenge_id: string; proof: GetProof }, SignedIn]
+  '/profile': [{ display_name: string }, SignedIn]
   '/logout': [Record<string, never>, object]
   '/reauth/start': [{ method: Method }, GetChallenge]
   '/reauth/finish': [{ challenge_id: string; proof: GetProof }, Flow]

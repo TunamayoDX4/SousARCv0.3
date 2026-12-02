@@ -4,10 +4,11 @@ import { readerRoutes } from '../reader/api'
 import { DocumentContent } from '../reader/DocumentContent'
 import { DocumentOverview, useOverview } from '../reader/Overview.tsx'
 import { ResourceStatus } from '../reader/ResourceStatus.tsx'
-import type { EditorTarget, Entry, SaveReceipt } from '../reader/types'
+import type { EditorTarget, Entry, SaveReceipt, Tree } from '../reader/types'
 import { useDocumentLinkNavigation, type OpenLinkedEntry } from '../reader/useDocumentLinkNavigation.ts'
 import { useResource } from '../reader/useResource'
 import { DescriptionFields, useDescriptionFields } from './DescriptionFields.tsx'
+import { EditorTagField } from './EditorTagField'
 import { forgetEditorSession, RichTextEditor } from './RichTextEditor'
 import { getEditorSession } from './session'
 import { onEditorTabClosed } from './tabLifetime.ts'
@@ -49,7 +50,6 @@ function DocumentInformation({ entry, creating, id, idLocked, onId, children }: 
         <div><span>文書ID</span><output>{id || '未設定'}</output></div>
         <div><span>階層</span><output>{path ?? '—'}</output></div>
       </>}
-      {!creating && header && <div><span>タグ</span><output>{header.tags.map(tag => tag.title).join('、') || 'なし'}</output></div>}
       {info.result.phase === 'error' && <button type="button" onClick={info.retry}>文書情報を再読み込み</button>}
     </div>
     {children}
@@ -59,19 +59,21 @@ function DocumentInformation({ entry, creating, id, idLocked, onId, children }: 
 export interface EditorProps {
   owner: string
   target: EditorTarget
+  tree?: Tree
+  onTagCreated: (tag: Entry) => void
   onSaved: (receipt: SaveReceipt) => void
   onExit: () => void
   onOpenLink?: OpenLinkedEntry
 }
 
-export function DocumentEditor({ owner, target, onSaved, onExit, onOpenLink }: EditorProps) {
+export function DocumentEditor({ owner, target, tree, onTagCreated, onSaved, onExit, onOpenLink }: EditorProps) {
   const session = useMemo(() => getEditorSession(owner, target), [owner, target])
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
   const { draft, conflict } = state
-  const descriptions = useDescriptionFields(draft ?? emptyDescriptions)
+  const historyId = JSON.stringify([owner, target.sessionId, state.generation])
+  const descriptions = useDescriptionFields(draft ?? emptyDescriptions, draft ? historyId : undefined)
   const link = useDocumentLinkNavigation(onOpenLink)
   const composing = useRef(false)
-  const historyId = JSON.stringify([owner, target.sessionId, state.generation])
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [showLatest, setShowLatest] = useState(false)
   const latestOverview = useOverview(showLatest ? conflict?.overview_markdown ?? '' : '')
@@ -136,6 +138,12 @@ export function DocumentEditor({ owner, target, onSaved, onExit, onOpenLink }: E
           onChange={event => session.changeTitle(event.target.value)} />
       </label>
     </header>
+    {draft && draft.entry.kind !== 'tag' && <EditorTagField key={draft.entry.key} entry={draft.entry}
+      tags={draft.tags ?? []} tree={tree} disabled={creating || !!conflict || state.phase !== 'ready'}
+      onChange={session.changeTag} onCreated={tag => {
+        session.changeTag(tag, true)
+        onTagCreated(tag)
+      }} onOpenLink={onOpenLink} />}
     {draft && <DocumentInformation key={draft.entry.key} entry={draft.entry}
       creating={creating} id={draft.id} idLocked={state.saving || state.pending} onId={session.changeId}>
       <DescriptionFields key={historyId} value={draft} analysis={descriptions}
@@ -164,6 +172,9 @@ export function DocumentEditor({ owner, target, onSaved, onExit, onOpenLink }: E
         {showLatest && <section className="editor-compare" aria-label="サーバーの最新版">
           <strong>{conflict.entry.title}</strong>
           <dl className="editor-compare-descriptions">
+            {conflict.tags && conflict.entry.kind !== 'tag' && <>
+              <dt>タグ</dt><dd>{conflict.tags.map(tag => tag.title).join('、') || 'なし'}</dd>
+            </>}
             <dt>一言要約</dt><dd>{conflict.short_summary || 'なし'}</dd>
             <dt>概要</dt><dd>{conflict.overview_markdown
               ? <DocumentOverview overview={latestOverview} onDocumentLink={link.follow} /> : 'なし'}</dd>

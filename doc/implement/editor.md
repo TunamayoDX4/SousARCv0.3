@@ -1,6 +1,6 @@
 # ビューアからの文書作成・編集
 
-所有者はBook・Pageのヘッダから子Pageを作り、Book・Page・WorkShop Local Tag・Book Local Tagのヘッダからタイトル・一言要約・概要・本文を編集する。子Pageは親を残し同じペインの新規タブ、更新は現在のタブに開く。「保存」で作業版Bを確定し、閲覧、ヘッダ、検索に反映する。新規PageはBから始まり、既存の原本Aは初回更新後も保存する。
+所有者はBook・Pageのヘッダまたはツリーのコンテキストメニューから子Pageを作成する。作成ダイアログで確定すると親の下にPageを保存し、同じペインの新規タブでそのPageの編集を始められる。既存のBook・Page・WorkShop Local Tag・Book Local Tagはヘッダの「編集」で現在のタブに開き、タイトル・一言要約・概要・本文を更新できる。「保存」で作業版Bの変更を確定し、閲覧、ヘッダ、検索に反映する。新規PageはBから始まり、既存の原本Aは初回更新後も保存する。[操作手順](run.md#子ページを作成編集する)
 
 ## 調査と実装の順序
 
@@ -14,9 +14,9 @@
 
 | 操作 | 入力 | 成功応答 |
 | --- | --- | --- |
-| GET /api/v1/documents/{key}/edit | 編集対象のUUID | EditSnapshot。entry、全キー付きのbody（未登録ならnull）、revision、要約と概要 |
+| GET /api/v1/documents/{key}/edit | 編集対象のUUID | EditSnapshot。entry、全キー付きのbody（未登録ならnull）、revision、要約と概要。クエリに `include_tags=true` を付けると、同じ時点の付与タグも返す |
 | POST /api/v1/pages | CreatePage。parent_key、request_id、任意のid、title、body、任意のshort_summary・overview_markdown | SaveReceipt。確定したentryとrevision |
-| POST /api/v1/documents/{key}/edit | UpdateDocument。request_id、base_revision、変更したtitle・body・short_summary・overview_markdown | SaveReceipt |
+| POST /api/v1/documents/{key}/edit | UpdateDocument。request_id、base_revision、変更したtitle・body・short_summary・overview_markdown、任意の `tag_changes`（タグUUIDから付与・解除を表す真偽値への対応） | SaveReceipt |
 
 [要約・概要の契約](document-descriptions.md)に、半角換算の計測、概要内のリンク、旧概要の引き継ぎ、検索結果の表示順をまとめた。
 
@@ -26,11 +26,19 @@ SSDF v1を読み書きし、新しいブロックは {type: "code_block", key, l
 
 ## 画面の接続
 
-Reader側のuseCreateChildPage、useUpdateDocumentが発火元のタブとEntryを受け取り、編集用タブにはEditorTarget {mode, sessionId, entry}を保持する。createの場合のentryは親。DocumentEditorはowner、target、onSaved(receipt)、onExit()を受ける。書き込みは明示保存操作のみ。作成後は同じsessionIdのまま既存文書編集に切り替える。確定したEntryを先にツリーへ反映し、ヘッダ・本文・検索・関連一覧を再取得する。内部リンクはDocumentContentのonDocumentLink(key, anchor)を通して、既存の権限付きヘッダで解決する。
+ヘッダとツリーの作成操作は同じモーダルを開く。利用者が「作成」を押した時点のタイトル・任意のID・一言要約・概要を、初期状態のSSDF本文とともに `POST /api/v1/pages` へ送る。送信前にダイアログを閉じた場合は書き込みもタブ追加も行わない。成功時は `SaveReceipt` の `entry` をツリーに反映し、その子Pageを対象に同じペインの新しいタブで更新エディタを開く。指定した文書IDは作成時に確定し、更新エディタの「文書情報」で参照できる。IDを省略した場合、応答の `entry.id` は `null` となる。その後の編集は `POST /api/v1/documents/{key}/edit` で保存する。
+
+編集用タブには `EditorTarget` の `mode`、`sessionId`、`entry` を保持する。通常の新規作成では確定した子の `entry` を持つ更新用タブを開く。以前の作成下書きは `create` を持つ編集セッションで再開できる。保存後はヘッダ・本文・検索・関連一覧を再取得する。内部リンクは `DocumentContent` の `onDocumentLink(key, anchor)` を通して、既存の権限付きヘッダで解決する。
 
 本文コンポーネントRichTextEditorはsessionId、initialBody、onChange(body)を受け、文書ごとのProseMirror状態を持つ。forgetEditorSession(sessionId)で解放する。本文の見かけとCSSは閲覧と共用。CodeMirrorのコードブロックは単一のProseMirror履歴に参加し、language属性の初期値はmarkdown。Markの文字区間とキー付きSSDFの入れ子を往復させ、分割時は前半が元のキーを継承する。編集可能な一時状態も端末下書きに保持し、確定時に検証する。下書きはIndexedDBに利用者・セッション別に保存し、ログアウト時に消去する。
 
-保存の応答が途切れた場合は、要求ID・基準版・送信内容を下書きに保管する。「保存を再試行」は同じ要求を送り、後から入力した箇所は次の保存に残す。別のタブで先に更新されていた場合はサーバーの最新版を表示できる。自分が変更した項目をその版に適用して再度保存するか、サーバーの版を採用するかを利用者が選ぶ。本文のない文書は「本文を追加」で初めて本文を持つ。
+保存結果を確認できない場合は、要求IDと送信内容を保存し、同じ要求を再送する。更新時の送信内容には基準版も含まれる。以前の作成下書きは閉じたタブの候補も含めて親ごとに再開できる。送信済みの作成要求が残っている場合は、その要求を再送して結果を確かめ、作成済みの子Pageがあればその更新へ進む。編集中に保存要求を送った後で入力した箇所は次の保存に残す。別のタブで先に更新されていた場合はサーバーの最新版を表示できる。自分が変更した項目をその版に適用して再度保存するか、サーバーの版を採用するかを利用者が選ぶ。本文のない文書は「本文を追加」で初めて本文を持つ。
+
+## Book・Pageのタグ
+
+編集画面では、タイトルと「文書情報」の間に付与タグを常時表示する。タグが1行に収まらないときは「▼」で一覧を展開できる。「🔍」には、その文書に付与できるGlobal Tag、同じWorkShopのLocal Tag、所属BookのLocal Tagを表示する。同名のタグはスコープとIDで区別できる。
+
+「＋」でBook LocalまたはWorkShop Localを選んで作成すると、タグを登録し、編集中の文書の下書きにも追加する。タグそのものは作成時に保存する。文書への付与と解除は、本文と一緒に「保存」で確定する。チップの「×」はその文書への付与を解除する。
 
 ## サーバー内の通知
 
@@ -38,6 +46,6 @@ Reader側のuseCreateChildPage、useUpdateDocumentが発火元のタブとEntry�
 
 ## 受入条件
 
-既存7本文のキーを含む無編集往復、タイトルと本文H1の独立、書式・リンク・Markdownコードの保存、日本語IME、1024×640と狭幅での操作を検証する。両DBで親・子Pageからの新規作成、4種の更新、別所有者・Global Tagへの書き込み拒否、再送・競合、検索・再索引、停止後の通知再配送、下書き復元・ログアウトを確認する。
+既存7本文のキーを含む無編集往復、タイトルと本文H1の独立、書式・リンク・Markdownコードの保存、日本語IME、1024×640と狭幅での操作を検証する。両DBでヘッダとツリーからの新規作成、送信前の取消、作成直後のツリー反映と新規タブでの更新、4種の更新、別所有者・Global Tagへの書き込み拒否、再送・競合、検索・再索引、停止後の通知再配送、旧作成下書きを含む下書き復元・ログアウトを確認する。
 
 構想資料はSousARCの「開発言語・ライブラリ・FW」。UI配置は[モックの編集画面](../../src/static-doc/mock/sousarc-v3-mock/src/app/editor/DocumentEditor.tsx)、原本の扱いは[Pageの書き込み仕様](../frontend-implementation.md#page-write)、コード編集の連携は[ProseMirrorの公式例](https://prosemirror.net/examples/codemirror/)に基づく。

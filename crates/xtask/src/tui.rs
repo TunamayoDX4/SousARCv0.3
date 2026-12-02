@@ -1,0 +1,353 @@
+use anyhow::{Context, Result};
+use ratatui::{
+  Frame, Terminal,
+  backend::CrosstermBackend,
+  crossterm::{
+    Command,
+    cursor::Show,
+    event::{
+      self, DisableBracketedPaste, EnableBracketedPaste, Event,
+      KeyCode, KeyEvent, KeyModifiers,
+    },
+    execute,
+    terminal::{
+      EnterAlternateScreen, LeaveAlternateScreen,
+      disable_raw_mode, enable_raw_mode,
+    },
+  },
+  layout::{Constraint, Layout, Rect},
+  style::{Color, Style, Stylize},
+  text::Line,
+  widgets::{Block, List, ListState, Paragraph, Wrap},
+};
+use std::io::{self, IsTerminal, Write};
+use tui_input::{Input, InputRequest};
+
+pub(crate) fn available() -> bool {
+  io::stdin().is_terminal()
+    && io::stdout().is_terminal()
+    && !std::env::var_os("TERM")
+      .is_some_and(|term| term == "dumb")
+}
+
+pub(crate) trait View {
+  type Output;
+  fn draw(&self, frame: &mut Frame<'_>);
+  fn event(&mut self, event: Event) -> Option<Self::Output>;
+}
+
+pub(crate) fn run_job<V: View>(
+  view: &mut V,
+  mut perform: impl FnMut(&V, &V::Output) -> Result<()>,
+) -> Result<()> {
+  'form: loop {
+    let action = run(view)?;
+    // Keep subprocess output in the ordinary terminal and retain the form
+    // across attempts. Returning to the form lets the user change arguments.
+    loop {
+      let error = match perform(view, &action) {
+        Ok(()) => return Ok(()),
+        Err(error) if error.is::<crate::RollbackFailed>() => {
+          return Err(error);
+        }
+        Err(error) => error,
+      };
+      let mut failure = Failure {
+        details: format!("{error:#}"),
+        scroll: 0,
+      };
+      loop {
+        let choice = run(&mut failure).with_context(|| {
+          format!("Display operation failure: {error:#}")
+        })?;
+        match choice {
+          Recovery::Retry => break,
+          Recovery::Back => continue 'form,
+          Recovery::Cancel => return Ok(()),
+          Recovery::Logs => failure
+            .show_logs()
+            .context("Show the operation log")?,
+        }
+      }
+    }
+  }
+}
+
+fn run<V: View>(view: &mut V) -> Result<V::Output> {
+  let mut restore = RestoreTerminal(true);
+  let result = (|| -> io::Result<_> {
+    enable_raw_mode()?;
+    execute!(io::stdout(), EnterAlternateScreen)?;
+    bracketed_paste(EnableBracketedPaste)?;
+    let mut terminal =
+      Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    loop {
+      terminal.draw(|frame| view.draw(frame))?;
+      match event::read() {
+        Ok(event) => {
+          if let Some(output) = view.event(event) {
+            return Ok(output);
+          }
+        }
+        Err(error)
+          if error.kind() == io::ErrorKind::Interrupted => {}
+        Err(error) => return Err(error),
+      }
+    }
+  })();
+  restore.restore().context("Restore the terminal")?;
+  result.context("Run the interactive terminal")
+}
+
+fn bracketed_paste(command: impl Command) -> io::Result<()> {
+  match execute!(io::stdout(), command) {
+    Err(error)
+      if error.kind() == io::ErrorKind::Unsupported =>
+    {
+      Ok(())
+    }
+    result => result,
+  }
+}
+
+struct RestoreTerminal(bool);
+
+impl RestoreTerminal {
+  fn restore(&mut self) -> io::Result<()> {
+    let paste = bracketed_paste(DisableBracketedPaste);
+    let raw_mode = disable_raw_mode();
+    let screen =
+      execute!(io::stdout(), LeaveAlternateScreen, Show);
+    let result = raw_mode.and(screen).and(paste);
+    self.0 = result.is_err();
+    result
+  }
+}
+
+impl Drop for RestoreTerminal {
+  fn drop(&mut self) {
+    if self.0 {
+      let _ = self.restore();
+    }
+  }
+}
+
+enum Recovery {
+  Retry,
+  Back,
+  Cancel,
+  Logs,
+}
+
+struct Failure {
+  details: String,
+  scroll: u16,
+}
+
+impl Failure {
+  fn show_logs(&self) -> io::Result<()> {
+    {
+      let mut output = io::stdout().lock();
+      writeln!(output, "\n{}", self.details)?;
+      writeln!(output, "Enter でエラー画面に戻ります。")?;
+      output.flush()?;
+    }
+    if io::stdin().read_line(&mut String::new())? == 0 {
+      return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(())
+  }
+}
+
+impl View for Failure {
+  type Output = Recovery;
+
+  fn draw(&self, frame: &mut Frame<'_>) {
+    let (body, footer) = draw_page(
+      frame,
+      "SousARC  /  xtask",
+      "操作を完了できませんでした",
+      "",
+      None,
+    );
+    frame.render_widget(
+      Paragraph::new(self.details.as_str())
+        .light_red()
+        .wrap(Wrap { trim: false })
+        .scroll((self.scroll, 0)),
+      body,
+    );
+    draw_controls(
+      frame,
+      footer,
+      "Enter 再試行   Esc 戻る   L ログ表示   ↑ ↓ スクロール",
+    );
+  }
+
+  fn event(&mut self, event: Event) -> Option<Recovery> {
+    let Event::Key(key) = event else { return None };
+    if key.kind == event::KeyEventKind::Release {
+      return None;
+    }
+    match key.code {
+      KeyCode::Up => {
+        self.scroll = self.scroll.saturating_sub(1)
+      }
+      KeyCode::Down => {
+        self.scroll = self.scroll.saturating_add(1)
+      }
+      KeyCode::Home => self.scroll = 0,
+      _ if key.kind == event::KeyEventKind::Repeat => {}
+      KeyCode::Enter => return Some(Recovery::Retry),
+      KeyCode::Esc => return Some(Recovery::Back),
+      KeyCode::Char('l' | 'L') if !control(key) => {
+        return Some(Recovery::Logs);
+      }
+      KeyCode::Char('c' | 'C') if control(key) => {
+        return Some(Recovery::Cancel);
+      }
+      _ => {}
+    }
+    None
+  }
+}
+
+pub(crate) fn control(key: KeyEvent) -> bool {
+  // Some Windows keyboards report AltGr as Ctrl+Alt.
+  key.modifiers.contains(KeyModifiers::CONTROL)
+    && !key.modifiers.contains(KeyModifiers::ALT)
+}
+
+pub(crate) fn edit(input: &mut Input, key: KeyEvent) -> bool {
+  let control = control(key);
+  let request = match key.code {
+    KeyCode::Char('u' | 'U') if control => {
+      InputRequest::DeleteLine
+    }
+    KeyCode::Char(ch) if !control && !ch.is_control() => {
+      InputRequest::InsertChar(ch)
+    }
+    KeyCode::Left => InputRequest::GoToPrevChar,
+    KeyCode::Right => InputRequest::GoToNextChar,
+    KeyCode::Home => InputRequest::GoToStart,
+    KeyCode::End => InputRequest::GoToEnd,
+    KeyCode::Backspace => InputRequest::DeletePrevChar,
+    KeyCode::Delete => InputRequest::DeleteNextChar,
+    _ => return false,
+  };
+  input.handle(request);
+  true
+}
+
+pub(crate) fn paste(input: &mut Input, text: &str) -> bool {
+  let text = text.trim_end_matches(['\r', '\n']);
+  if text.chars().any(char::is_control)
+    || text.trim_start().starts_with("-----BEGIN ")
+  {
+    return false;
+  }
+  for ch in text.chars() {
+    input.handle(InputRequest::InsertChar(ch));
+  }
+  true
+}
+
+pub(crate) fn draw_page(
+  frame: &mut Frame<'_>,
+  heading: &str,
+  title: &str,
+  hint: &str,
+  error: Option<&str>,
+) -> (Rect, Rect) {
+  use Constraint::{Length, Min};
+  let [header, prompt, body, message, footer] =
+    Layout::vertical([
+      Length(1),
+      Length(if hint.is_empty() { 2 } else { 3 }),
+      Min(3),
+      Length(if error.is_some() { 2 } else { 0 }),
+      Length(2),
+    ])
+    .areas(frame.area());
+  frame
+    .render_widget(Line::from(heading).bold().cyan(), header);
+  frame.render_widget(
+    Paragraph::new(vec![
+      Line::from(title).bold(),
+      Line::from(hint),
+    ])
+    .wrap(Wrap { trim: false }),
+    prompt,
+  );
+  if let Some(error) = error {
+    frame.render_widget(
+      Paragraph::new(error)
+        .light_red()
+        .wrap(Wrap { trim: false }),
+      message,
+    );
+  }
+  (body, footer)
+}
+
+pub(crate) fn draw_controls(
+  frame: &mut Frame<'_>,
+  footer: Rect,
+  controls: &str,
+) {
+  frame.render_widget(
+    Paragraph::new(format!("{controls}   Ctrl+C 中止"))
+      .gray()
+      .wrap(Wrap { trim: false }),
+    footer,
+  );
+}
+
+pub(crate) fn draw_choices(
+  frame: &mut Frame<'_>,
+  area: Rect,
+  options: &[&str],
+  selected: usize,
+) {
+  let list = List::new(options.iter().copied())
+    .highlight_symbol("› ")
+    .highlight_style(
+      Style::new().fg(Color::Black).bg(Color::Cyan).bold(),
+    );
+  frame.render_stateful_widget(
+    list,
+    area,
+    &mut ListState::default().with_selected(Some(selected)),
+  );
+}
+
+pub(crate) fn draw_input(
+  frame: &mut Frame<'_>,
+  area: Rect,
+  input: &Input,
+) {
+  let [field, _] = Layout::vertical([
+    Constraint::Length(3),
+    Constraint::Min(0),
+  ])
+  .areas(area);
+  let block = Block::bordered()
+    .border_style(Style::new().fg(Color::Cyan));
+  let inside = block.inner(field);
+  let width = usize::from(inside.width.saturating_sub(1));
+  let scroll = input.visual_scroll(width);
+  let scroll_columns =
+    u16::try_from(scroll).unwrap_or(u16::MAX);
+  let cursor =
+    input.visual_cursor().saturating_sub(scroll).min(width)
+      as u16;
+  frame.render_widget(
+    Paragraph::new(input.value())
+      .block(block)
+      .scroll((0, scroll_columns)),
+    field,
+  );
+  if inside.width > 0 && inside.height > 0 {
+    frame.set_cursor_position((inside.x + cursor, inside.y));
+  }
+}

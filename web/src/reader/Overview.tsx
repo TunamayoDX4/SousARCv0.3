@@ -3,23 +3,29 @@ import type { OverviewAnalysis } from '../wasm.ts'
 import { documentLink, type OpenDocumentLink } from './documentLink.ts'
 import { ResourceStatus } from './ResourceStatus.tsx'
 
-type Measurement<T> = { phase: 'ready'; value: T } | { phase: 'loading' | 'error' }
+type Measured<T> = { phase: 'ready'; value: T } | { phase: 'error' }
+type Measurement<T> = Measured<T> | { phase: 'loading'; previous?: T }
 
-export function useMeasurement<T>(source: string, measure: (value: string) => Promise<T>, empty: T) {
+export function useMeasurement<T>(source: string, measure: (value: string) => Promise<T>, empty: T, scope?: string) {
   const [attempt, setAttempt] = useState(0)
-  const [result, setResult] = useState<{ source: string; attempt: number; measurement: Measurement<T> }>()
+  const [result, setResult] = useState<{ source: string; attempt: number; scope?: string; measurement: Measured<T> }>()
   useEffect(() => {
-    if (!source) return
+    if (!source) {
+      setResult({ source, attempt, scope, measurement: { phase: 'ready', value: empty } })
+      return
+    }
     let active = true
     void measure(source).then(value => {
-      if (active) setResult({ source, attempt, measurement: { phase: 'ready', value } })
+      if (active) setResult({ source, attempt, scope, measurement: { phase: 'ready', value } })
     }, () => {
-      if (active) setResult({ source, attempt, measurement: { phase: 'error' } })
+      if (active) setResult({ source, attempt, scope, measurement: { phase: 'error' } })
     })
     return () => { active = false }
-  }, [source, measure, attempt])
+  }, [source, measure, empty, attempt, scope])
+  const current = result?.scope === scope ? result : undefined
   const measurement: Measurement<T> = !source ? { phase: 'ready', value: empty }
-    : result?.source === source && result.attempt === attempt ? result.measurement : { phase: 'loading' }
+    : current?.source === source && current.attempt === attempt ? current.measurement
+      : { phase: 'loading', previous: current?.measurement.phase === 'ready' ? current.measurement.value : undefined }
   return { ...measurement, retry: () => setAttempt(value => value + 1) }
 }
 

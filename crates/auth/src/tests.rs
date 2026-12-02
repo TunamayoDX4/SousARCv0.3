@@ -1506,6 +1506,195 @@ async fn csrf_media_limits_and_expiry_are_applied_before_verification()
 }
 
 #[tokio::test]
+async fn profile_rename_preserves_credentials_recovery_and_sessions()
+ {
+  let mut harness = Harness::start().await;
+  let mut client = harness.browser();
+  let id = "profile";
+  let flow = harness
+    .register(&mut client, id, "profile@example.test")
+    .await;
+  let start = client
+    .post(
+      "/credentials/start",
+      json!({ "flow_id": flow, "method": "webauthn" }),
+    )
+    .await;
+  let mut passkey =
+    WebauthnAuthenticator::new(SoftPasskey::new(true));
+  let registered = client
+    .post(
+      "/credentials/finish",
+      registration_proof(&mut passkey, &start),
+    )
+    .await;
+  registered.expect(201);
+  client.accept_cookies(&registered);
+
+  let start = client
+    .post("/reauth/start", json!({ "method": "webauthn" }))
+    .await;
+  let reauth = client
+    .post(
+      "/reauth/finish",
+      assertion_proof(&mut passkey, &start),
+    )
+    .await;
+  reauth.expect(200);
+  let start = client
+    .post(
+      "/credentials/start",
+      json!({ "flow_id": reauth.field("flow_id"), "method": "webauthn" }),
+    )
+    .await;
+  let mut added_passkey =
+    WebauthnAuthenticator::new(SoftPasskey::new(true));
+  let add = client.post(
+    "/credentials/finish",
+    registration_proof(&mut added_passkey, &start),
+  );
+  let display_name = "春".repeat(80);
+  let rename = client
+    .post("/profile", json!({ "display_name": display_name }));
+  let before = harness.auth.account(id).await.unwrap().unwrap();
+  let writer = harness.store.writer.lock().await;
+  tokio::pin!(add, rename);
+  // Queue both writes from the same account snapshot, with addition first.
+  tokio::select! {
+    biased;
+    _ = &mut add => panic!("credential addition completed with writer held"),
+    _ = &mut rename => panic!("rename completed with writer held"),
+    () = std::future::ready(()) => {}
+  }
+  drop(writer);
+  let (added, renamed) = tokio::join!(add, rename);
+  added.expect(200);
+  assert_eq!(added.json, json!({ "user": before.user }));
+  renamed.expect(200);
+  let mut user = before.user.clone();
+  user.display_name = display_name;
+  assert_eq!(renamed.json, json!({ "user": user }));
+  assert!(!renamed.headers.contains_key(header::SET_COOKIE));
+  assert_eq!(client.call("/me", None).await.json, json!(user));
+  let after = harness.auth.account(id).await.unwrap().unwrap();
+  assert_eq!(after.generation, before.generation);
+  assert_eq!(after.email, before.email);
+  assert_eq!(after.recovery, before.recovery);
+  assert_eq!(after.credentials.len(), 2);
+
+  client.post("/logout", json!({})).await.expect(200);
+  let mut logged_in = harness.browser();
+  let start = logged_in
+    .post(
+      "/login/start",
+      json!({ "id": id, "method": "webauthn" }),
+    )
+    .await;
+  logged_in.accept_cookies(&start);
+  let login = logged_in
+    .post(
+      "/login/finish",
+      assertion_proof(&mut added_passkey, &start),
+    )
+    .await;
+  login.expect(200);
+  assert_eq!(login.json, renamed.json);
+  logged_in.accept_cookies(&login);
+  assert_eq!(
+    logged_in.call("/me", None).await.json,
+    json!(user)
+  );
+}
+
+#[tokio::test]
+async fn profile_rejects_invalid_requests_and_a_concurrent_logout()
+ {
+  let harness = Harness::start().await;
+  let mut client = harness.browser();
+  let valid = json!({ "display_name": "Changed" });
+  client
+    .post("/profile", valid.clone())
+    .await
+    .error(401, "unauthenticated");
+  let account = Account {
+    user: User {
+      id: "profile".into(),
+      display_name: "Original".into(),
+      key: Uuid::now_v7().to_string(),
+    },
+    email: None,
+    generation: 1,
+    credentials: vec![],
+    recovery: vec![],
+  };
+  let account_key = account_key(&account.user.id);
+  let session = crate::crypto::token::<32>().unwrap();
+  let mut batch = Batch::default();
+  records::insert(&mut batch, account_key.clone(), &account)
+    .unwrap();
+  records::insert(
+    &mut batch,
+    session_key(&hash(&session)),
+    &Session {
+      id: account.user.id,
+      generation: account.generation,
+      expires: now() + 60,
+    },
+  )
+  .unwrap();
+  assert!(harness.store.commit(batch).await.unwrap());
+  client.session = Some(session.clone());
+  let before = harness.store.get(&account_key).await.unwrap();
+
+  for body in [
+    json!({ "display_name": "" }),
+    json!({ "display_name": "春".repeat(81) }),
+    json!({ "display_name": "line\nbreak" }),
+    json!({ "id": "other", "display_name": "Changed" }),
+  ] {
+    client
+      .post("/profile", body)
+      .await
+      .error(400, "invalid_request");
+  }
+  for (origin, csrf) in
+    [(ORIGIN, "0"), ("https://localhost:8444", "1")]
+  {
+    let request = Request::post("/profile")
+      .header(header::ORIGIN, origin)
+      .header("x-sousarc-csrf", csrf)
+      .header(header::CONTENT_TYPE, "application/json")
+      .header(
+        header::COOKIE,
+        format!("{SESSION_COOKIE}={session}"),
+      )
+      .body(Body::from(valid.to_string()))
+      .unwrap();
+    client.send(request).await.error(403, "forbidden");
+  }
+
+  let writer = harness.store.writer.lock().await;
+  let logout = client.post("/logout", json!({}));
+  let rename = client.post("/profile", valid);
+  tokio::pin!(logout, rename);
+  // Logout must commit after the profile reads the session but before it writes.
+  tokio::select! {
+    biased;
+    _ = &mut logout => panic!("logout completed with writer held"),
+    _ = &mut rename => panic!("rename completed with writer held"),
+    () = std::future::ready(()) => {}
+  }
+  drop(writer);
+  let (logged_out, renamed) = tokio::join!(logout, rename);
+  logged_out.expect(200);
+  renamed.error(401, "unauthenticated");
+  assert_eq!(
+    harness.store.get(&account_key).await.unwrap(),
+    before
+  );
+}
+
+#[tokio::test]
 async fn registration_rejects_uv_absence_and_email_send_budget_survives_new_flows()
  {
   let mut harness = Harness::start().await;

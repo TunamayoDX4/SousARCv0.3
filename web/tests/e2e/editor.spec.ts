@@ -1,10 +1,11 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import type { SaveReceipt } from '../../src/reader/types.ts'
-import { account, button } from './auth-helpers.ts'
+import { account, button, chooseAccountAction } from './auth-helpers.ts'
 import {
-  article, book, createPath, edit, editPath, entry, form, header, life, money,
-  owner, postDocument, read, register, seedTags, snapshot, test, titleField, tree, watchMoveFeedback, wire,
+  article, book, confirmPage, createPath, edit, editPath, entry, form, header, life, money,
+  openChildPageDialog, owner, pageDialog, pageId, pageOverview, pageSummary, pageTitle,
+  postDocument, read, register, seedTags, snapshot, test, titleField, tree, watchMoveFeedback, wire,
 } from './editor-library.ts'
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
@@ -30,10 +31,10 @@ async function save(page: Page, path: string, container: Page | Locator = page):
   return receipt
 }
 
-async function create(container: Page | Locator) {
-  await button(header(container), '子ページ作成').click()
-  await expect(form(container)).toHaveAccessibleName('子ページ作成')
-  await expect(titleField(container)).toBeEditable()
+async function create(page: Page, title: string) {
+  const dialog = await openChildPageDialog(page)
+  await pageTitle(dialog).fill(title)
+  return confirmPage(page, title)
 }
 
 async function view(container: Page | Locator, title: string) {
@@ -96,9 +97,30 @@ test('Book と Page の子を発火元のペインに開き、親・階層・検
   for (const [index, id] of ['field-notes', 'night-notes'].entries()) {
     const title = ['採集記録', '夜間観察'][index]
     const root = title + 'の本文見出し'
-    const tabs = right.getByRole('tab')
+    const summary = title + 'の要約'
+    const overview = '**' + title + '** の概要'
+    const tabs = right.getByRole('tab', { includeHidden: true })
     const parentTabId = await right.getByRole('tab', { selected: true }).getAttribute('id')
-    await create(right)
+    const dialog = await openChildPageDialog(page, right)
+    await expect(tabs).toHaveCount(index + 1)
+    await expect(right.getByRole('tab', { selected: true, includeHidden: true })).toHaveAttribute('id', parentTabId!)
+    await expect(button(dialog, '作成')).toBeDisabled()
+    await pageTitle(dialog).fill(title)
+    await pageId(dialog).fill(id)
+    await pageSummary(dialog).fill(summary)
+    await pageOverview(dialog).fill(overview)
+    const created = await confirmPage(page, title, right)
+    expect(created).toMatchObject({ revision: '1', entry: { kind: 'page', parent: parent.key, id, title } })
+    const initial = await snapshot(page, created.entry.key)
+    expect(initial).toMatchObject({ revision: '1', short_summary: summary, overview_markdown: overview })
+    expect(initial.body).not.toBeNull()
+    const initialBody = initial.body!
+    expect([1, 2]).toContain(initialBody.schema_version)
+    expect(initialBody['doc-root']).toMatchObject({
+      type: 'section', heading: { level: 1, title: '本文' },
+      children: [{ type: 'paragraph', children: [] }],
+    })
+    expectNodeKeys(initialBody['doc-root'], new Set())
     await expect(tabs).toHaveCount(index + 2)
     const childTabId = await right.getByRole('tab', { selected: true }).getAttribute('id')
     expect(parentTabId).toBeTruthy()
@@ -107,23 +129,23 @@ test('Book と Page の子を発火元のペインに開き、親・階層・検
     await right.locator('#' + parentTabId).click()
     await expect(article(right, parent.title)).toBeVisible()
     await right.locator('#' + childTabId).click()
-    await titleField(right).fill(title)
-    await form(right).locator('summary').filter({ hasText: /^文書情報$/ }).click()
-    await form(right).getByLabel('文書ID', { exact: true }).fill(id)
+    await expect(titleField(right)).toHaveValue(title)
     await replaceText(bodyEditor(right).locator('h1'), root)
-    const saved = await save(page, createPath, right)
-    expect(saved).toMatchObject({ revision: '1', entry: { kind: 'page', parent: parent.key, id, title } })
+    const saved = await save(page, editPath(created.entry.key), right)
+    expect(saved).toEqual({ revision: '2', entry: created.entry })
     await expect(right.getByRole('tab', { selected: true })).toHaveAttribute('id', childTabId!)
     await view(right, title)
     parentPath += '/' + id
     await expect(header(right).getByRole('navigation')).toHaveText(parentPath)
+    await expect(header(right)).toContainText(summary)
+    await expect(right.getByRole('region', { name: '概要', exact: true }).locator('strong').filter({ hasText: title })).toHaveText(title)
     await expect(article(right, title).getByRole('heading', { level: 1 })).toHaveText(root)
     const parentBranch = entry(tree(page), parent.title).locator('..')
     // The parent and child must be immediate tree levels, including the grandchild on the second save.
     await expect(parentBranch.locator(':scope > ul > li > .reader-entry').filter({ hasText: id })).toHaveCount(1)
     await expect(article(left, life.title)).toBeVisible()
     await expect(left.getByRole('tab')).toHaveCount(1)
-    parent = { key: saved.entry.key, title, id }
+    parent = { key: created.entry.key, title, id }
   }
   const query = '夜間観察の本文見出し'
   const results = await search(page, query)
@@ -416,28 +438,74 @@ async function restoreCandidate(page: Page) {
   await button(form(page), 'この下書きを開く').click()
 }
 
-test('再読み込み・作成キャンセル・タブを閉じた後の下書き復元と、ログアウト後の消去', async ({ page, library }) => {
+test('390pxで作成を取り消すとタブも新規Pageも増えず、再度開いてから作成できる', async ({ page, library }) => {
+  await page.setViewportSize({ width: 390, height: 640 })
+  const posts: string[] = []
+  page.on('request', req => {
+    if (req.method() === 'POST' && new URL(req.url()).pathname === createPath) posts.push(req.url())
+  })
+  const parentTab = page.getByRole('tab', { selected: true })
+  const parentTabId = await parentTab.getAttribute('id')
+  const dialog = await openChildPageDialog(page)
+  const cancelled = '作成せずに閉じるページ'
+  await pageTitle(dialog).fill(cancelled)
+  await pageId(dialog).fill('cancelled-notes')
+  await pageSummary(dialog).fill('取り消す要約')
+  await pageOverview(dialog).fill('取り消す概要')
+  const submit = button(dialog, '作成')
+  await expect(submit).toBeEnabled()
+  await submit.scrollIntoViewIfNeeded()
+  await expect(submit).toBeInViewport()
+  expect(await dialog.evaluate(node => node.getBoundingClientRect().width)).toBeLessThanOrEqual(390)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('tab')).toHaveCount(1)
+  await expect(parentTab).toHaveAttribute('id', parentTabId!)
+  await expect(article(page, book.title)).toBeVisible()
+  expect(posts).toEqual([])
+  await expect.poll(() => draftCount(page)).toBe(0)
+
+  await openChildPageDialog(page)
+  for (const field of [pageTitle(dialog), pageId(dialog), pageSummary(dialog), pageOverview(dialog)]) {
+    await expect(field).toHaveValue('')
+  }
+  const title = '狭幅から作る観察ノート'
+  await pageTitle(dialog).fill(title)
+  const created = await confirmPage(page, title)
+  expect(created.entry).toMatchObject({ parent: book.key, id: null, title })
+  await expect(page.getByRole('tab')).toHaveCount(2)
+  expect(posts).toEqual([library.url + createPath])
+  const catalog = await read(page, '/api/v1/workshops/' + created.entry.workshop + '/tree', 'tree')
+  expect(catalog.entries.filter(row => row.title === cancelled || row.id === 'cancelled-notes')).toEqual([])
+})
+
+test('再読み込み・閲覧に戻った後・タブを閉じた後に編集の下書きを復元し、ログアウト後に消去する', async ({ page, library }) => {
   const posts: string[] = []
   page.on('request', req => {
     const path = new URL(req.url()).pathname
     if (req.method() === 'POST' && (path === createPath || path.endsWith('/edit'))) posts.push(path)
   })
-  await create(page)
-  const title = '未作成の観察ノート'
+  await entry(tree(page), money.title).click()
+  const before = await snapshot(page, money.key)
+  await edit(page)
+  const title = '未保存の観察ノート'
+  const body = '未確定の観察本文'
+  const paragraph = bodyEditor(page).locator('p').first()
   await titleField(page).fill(title)
-  await replaceText(bodyEditor(page).locator('p'), '未確定の観察本文')
+  await replaceText(paragraph, body)
   await stored(page)
   await page.reload()
   await expect(titleField(page)).toHaveValue(title)
-  await expect(bodyEditor(page).locator('p')).toHaveText('未確定の観察本文')
-  await button(form(page), 'キャンセル').click()
-  await expect(article(page, book.title)).toBeVisible()
+  await expect(paragraph).toHaveText(body)
+  await view(page, money.title)
   await expect(entry(tree(page), title)).toHaveCount(0)
-  await create(page)
+  await edit(page)
+  await expect(titleField(page)).toHaveValue(money.title)
   await restoreCandidate(page)
   await expect(titleField(page)).toHaveValue(title)
-  await expect(bodyEditor(page).locator('p')).toHaveText('未確定の観察本文')
-  await button(form(page), 'キャンセル').click()
+  await expect(paragraph).toHaveText(body)
+  await view(page, money.title)
 
   await entry(tree(page), life.title).click()
   await edit(page)
@@ -465,7 +533,7 @@ test('再読み込み・作成キャンセル・タブを閉じた後の下書�
   const second = await page.context().newPage()
   await second.goto(library.url)
   expect(await draftCount(second)).toBeGreaterThan(0)
-  await button(second, 'ログアウト').click()
+  await chooseAccountAction(second, 'ログアウト')
   await expect(account(page).getByRole('heading', { name: 'ログイン' })).toBeVisible()
   await expect.poll(() => draftCount(page)).toBe(0)
   await account(page).getByLabel('利用者 ID').fill(owner)
@@ -476,10 +544,18 @@ test('再読み込み・作成キャンセル・タブを閉じた後の下書�
   await expect(titleField(page)).toHaveValue(life.title)
   await expect(form(page)).not.toContainText('この端末の別の下書き')
   await view(page, life.title)
-  await entry(tree(page), book.title).click()
-  await create(page)
-  await expect(titleField(page)).toHaveValue('')
+  await entry(tree(page), money.title).click()
+  await edit(page)
+  await expect(titleField(page)).toHaveValue(money.title)
+  await expect(paragraph).not.toHaveText(body)
   await expect(form(page)).not.toContainText('この端末の別の下書き')
+  await view(page, money.title)
+  await entry(tree(page), book.title).click()
+  const dialog = await openChildPageDialog(page)
+  await expect(pageTitle(dialog)).toHaveValue('')
+  await expect(dialog).not.toContainText('この端末の別の下書き')
+  await page.keyboard.press('Escape')
+  expect(await snapshot(page, money.key)).toEqual(before)
   expect(posts).toEqual([])
 })
 
@@ -512,37 +588,91 @@ test('同一利用者の別ブラウザタブで競合した変更を確認し�
   await expect(article(page, title).getByRole('heading', { level: 1 })).toHaveText(localH1)
 })
 
-test('作成応答の喪失後に同じ要求を再送し、応答待ちの追記を次版に保存する', async ({ page, library }) => {
-  await create(page)
+test('作成の二重送信を防ぎ、応答喪失後と再読み込み後に同じバイト列を再送する', async ({ page, library }) => {
+  const dialog = await openChildPageDialog(page)
   const title = '再送する子ページ'
-  await titleField(page).fill(title)
-  const first = Promise.withResolvers<{ bytes: Buffer; receipt: SaveReceipt }>()
+  const summary = '応答を失う前の要約'
+  const overview = '# 応答を失う前の概要'
+  await pageTitle(dialog).fill(title)
+  await pageId(dialog).fill('retry-notes')
+  await pageSummary(dialog).fill(summary)
+  await pageOverview(dialog).fill(overview)
+
+  let posts = 0
+  const attempts = Array.from({ length: 3 }, () => Promise.withResolvers<{ bytes: Buffer; receipt: SaveReceipt }>())
+  const deliverFirst = Promise.withResolvers<void>()
   await page.route(library.url + createPath, async route => {
+    const attempt = posts++
     try {
-      const committed = await route.fetch()
-      expect(committed.ok()).toBe(true)
-      const receipt = (await wire()).decode('saveReceipt', await committed.body()) as SaveReceipt
-      first.resolve({ bytes: route.request().postDataBuffer()!, receipt })
-      await route.abort('connectionreset')
-    } catch (error) {
-      first.reject(error)
-      throw error
-    }
-  }, { times: 1 })
-  await button(form(page), '保存').click()
-  const { bytes, receipt } = await first.promise
-  expect(receipt).toMatchObject({ revision: '1', entry: { title, parent: book.key } })
-  await expect(button(form(page), '保存を再試行')).toBeEnabled()
-  await page.reload()
-  await expect(titleField(page)).toHaveValue(title)
-  const committed = Promise.withResolvers<void>()
-  const deliver = Promise.withResolvers<void>()
-  await page.route(library.url + createPath, async route => {
-    try {
-      expect(route.request().postDataBuffer()).toEqual(bytes)
       const response = await route.fetch()
       expect(response.ok()).toBe(true)
-      expect((await wire()).decode('saveReceipt', await response.body())).toEqual(receipt)
+      const receipt = (await wire()).decode('saveReceipt', await response.body()) as SaveReceipt
+      attempts[attempt]?.resolve({ bytes: route.request().postDataBuffer()!, receipt })
+      if (attempt === 0) await deliverFirst.promise
+      if (attempt < 2) await route.abort('connectionreset')
+      else await route.fulfill({ response })
+    } catch (error) {
+      attempts[attempt]?.reject(error)
+      throw error
+    }
+  })
+
+  const submit = button(dialog, '作成')
+  const retry = dialog.getByRole('button', { name: /再試行/ })
+  const tabs = page.getByRole('tab', { includeHidden: true })
+  try {
+    await submit.dblclick()
+    await attempts[0].promise
+    await expect(tabs).toHaveCount(1)
+    expect(posts).toBe(1)
+  } finally {
+    deliverFirst.resolve()
+  }
+  const first = await attempts[0].promise
+  expect(first.bytes.length).toBeGreaterThan(0)
+  expect(first.receipt).toMatchObject({ revision: '1', entry: { title, parent: book.key, id: 'retry-notes' } })
+  await expect(retry).toBeEnabled()
+  await expect(tabs).toHaveCount(1)
+  await retry.click()
+  expect(await attempts[1].promise).toEqual(first)
+  await expect(retry).toBeEnabled()
+
+  await page.reload()
+  const open = button(header(page), '子ページ作成')
+  await expect(dialog.or(open).or(titleField(page)).first()).toBeVisible()
+  if (posts === 2 && !(await dialog.isVisible()) && !(await titleField(page).isVisible())) await open.click()
+  if (posts === 2 && await dialog.isVisible()) {
+    await expect(retry.or(titleField(page)).first()).toBeVisible()
+    if (await retry.isVisible()) await retry.click()
+  }
+  await expect.poll(() => posts).toBe(3)
+  expect(await attempts[2].promise).toEqual(first)
+  await expect(dialog).toBeHidden()
+  await expect(titleField(page)).toHaveValue(title)
+  await expect(tabs).toHaveCount(2)
+  await expect(entry(tree(page), title)).toHaveCount(1)
+  expect(posts).toBe(3)
+  const { receipt } = first
+  const saved = await snapshot(page, receipt.entry.key)
+  expect(saved).toMatchObject({ revision: '1', short_summary: summary, overview_markdown: overview })
+  const catalog = await read(page, '/api/v1/workshops/' + receipt.entry.workshop + '/tree', 'tree')
+  expect(catalog.entries.filter(e => e.parent === book.key && (e.title === title || e.id === 'retry-notes')))
+    .toEqual([receipt.entry])
+})
+
+test('編集の保存応答を待つ間のタイトルと本文の追記は、次の版に保存する', async ({ page, library }) => {
+  const title = '追記する子ページ'
+  const created = await create(page, title)
+  const path = editPath(created.entry.key)
+  const paragraph = bodyEditor(page).locator('p')
+  const submitted = '先に送った本文'
+  await replaceText(paragraph, submitted)
+  const committed = Promise.withResolvers<void>()
+  const deliver = Promise.withResolvers<void>()
+  await page.route(library.url + path, async route => {
+    try {
+      const response = await route.fetch()
+      expect(response.ok()).toBe(true)
       committed.resolve()
       await deliver.promise
       await route.fulfill({ response })
@@ -551,40 +681,44 @@ test('作成応答の喪失後に同じ要求を再送し、応答待ちの追�
       throw error
     }
   }, { times: 1 })
-  await button(form(page), '保存を再試行').click()
   const later = '応答待ちに書いた本文'
+  const laterTitle = '追記後の書名'
+  const firstSave = page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === 'POST')
   try {
+    await button(form(page), '保存').click()
     await committed.promise
-    await replaceText(bodyEditor(page).locator('p'), later)
-    await titleField(page).fill('追記後の書名')
+    await replaceText(paragraph, later)
+    await titleField(page).fill(laterTitle)
+    const before = await snapshot(page, created.entry.key)
+    expect(before.revision).toBe('2')
+    expect(before.entry.title).toBe(title)
+    expect(JSON.stringify(before.body)).toContain(submitted)
+    expect(JSON.stringify(before.body)).not.toContain(later)
   } finally {
     deliver.resolve()
   }
-  await expect(form(page)).toHaveAccessibleName('文書の編集')
-  await expect(titleField(page)).toHaveValue('追記後の書名')
-  await expect(bodyEditor(page).locator('p')).toHaveText(later)
-  const before = await snapshot(page, receipt.entry.key)
-  expect(before.revision).toBe('1')
-  expect(before.entry.title).toBe(title)
-  expect(JSON.stringify(before.body)).not.toContain(later)
+  const response = await firstSave
+  expect((await wire()).decode('saveReceipt', await response.body())).toEqual({ revision: '2', entry: created.entry })
+  await expect(titleField(page)).toHaveValue(laterTitle)
+  await expect(paragraph).toHaveText(later)
+  await expect(form(page).locator('footer').getByRole('status')).toContainText('サーバーに未保存')
   await expect(entry(tree(page), title)).toHaveCount(1)
-  expect((await save(page, editPath(receipt.entry.key))).revision).toBe('2')
-  await view(page, '追記後の書名')
-  await expect(article(page, '追記後の書名')).toContainText(later)
+  expect((await save(page, path)).revision).toBe('3')
+  await view(page, laterTitle)
+  await expect(article(page, laterTitle)).toContainText(later)
   await expect(entry(tree(page), title)).toHaveCount(0)
-  const catalog = await read(page, '/api/v1/workshops/' + receipt.entry.workshop + '/tree', 'tree')
-  expect(catalog.entries.filter(e => e.parent === book.key && (e.title === title || e.title === '追記後の書名')))
-    .toEqual([{ ...receipt.entry, title: '追記後の書名' }])
+  const catalog = await read(page, '/api/v1/workshops/' + created.entry.workshop + '/tree', 'tree')
+  expect(catalog.entries.filter(e => e.parent === book.key && (e.title === title || e.title === laterTitle)))
+    .toEqual([{ ...created.entry, title: laterTitle }])
 })
 
 test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し、保存した本文を閲覧する', async ({ page, library }) => {
   await page.setViewportSize({ width: 1024, height: 640 })
-  await create(page)
+  const title = 'フィールド手帳'
+  const created = await create(page, title)
   const editor = form(page)
   const body = bodyEditor(page)
   const toolbar = editor.getByRole('toolbar', { name: '本文の書式' })
-  const title = 'フィールド手帳'
-  await titleField(page).fill(title)
   await expect(titleField(page)).toBeInViewport()
   await expect(toolbar).toBeInViewport()
   await expect(button(editor, '保存')).toBeInViewport()
@@ -641,7 +775,8 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
   const cell = rows.last().getByRole('cell').last()
   await replaceText(cell, '秋')
-  const receipt = await save(page, createPath)
+  const receipt = await save(page, editPath(created.entry.key))
+  expect(receipt.revision).toBe('2')
   await view(page, title)
   const reader = article(page, title)
   await expect(reader.locator('strong')).toHaveText('生態観察')
@@ -681,9 +816,8 @@ async function markdownHasColor(code: Locator) {
 
 test('Markdown の色と空白を閲覧まで保持し、コード境界を越えて同じ履歴を操作する', async ({ page, library }) => {
   await page.setViewportSize({ width: 1024, height: 640 })
-  await create(page)
   const title = 'Markdown 観察記録'
-  await titleField(page).fill(title)
+  const created = await create(page, title)
   const body = bodyEditor(page)
   const toolbar = form(page).getByRole('toolbar', { name: '本文の書式' })
   const paragraphs = body.locator('section > p')
@@ -722,7 +856,8 @@ test('Markdown の色と空白を閲覧まで保持し、コード境界を越�
   await page.keyboard.insertText('次の')
   await expect(paragraphs.last()).toHaveText('次の後の段落')
 
-  const saved = await save(page, createPath)
+  const saved = await save(page, editPath(created.entry.key))
+  expect(saved.revision).toBe('2')
   await view(page, title)
   await page.reload()
   const reader = article(page, title)
@@ -804,4 +939,129 @@ test('要約・概要のゲージと検索の代表文が保存した内容に�
   await view(page, money.title)
   await expect(entry(await search(page, '受け取る'), money.title)).toContainText('受け取るもの')
   expect(new URL(page.url()).origin).toBe(library.url)
+})
+
+test('要約・概要の計測中は表示を保ち、最新の応答だけを反映する', async ({ page, library }) => {
+  expect(new URL(page.url()).origin).toBe(library.url)
+  type MeasurementControl = { hold: boolean; replies: (() => void)[] }
+  type TestWindow = Window & { measurementControl: MeasurementControl }
+  await page.evaluate(() => {
+    const control: MeasurementControl = { hold: false, replies: [] }
+    Object.assign(window, { measurementControl: control })
+    window.Worker = class extends Worker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options)
+        this.addEventListener('message', event => {
+          if (!control.hold) return
+          event.stopImmediatePropagation()
+          control.replies.push(() => this.onmessage?.(event))
+        })
+      }
+    }
+  })
+  const replyCount = () => page.evaluate(() => (window as TestWindow).measurementControl.replies.length)
+  const release = (index: number) => page.evaluate(i => (window as TestWindow).measurementControl.replies[i](), index)
+
+  await entry(tree(page), money.title).click()
+  await edit(page)
+  const info = form(page).locator('details.editor-information')
+  await info.locator('summary').first().click()
+  const summary = info.getByRole('textbox', { name: /一言要約/ })
+  const overview = info.getByRole('textbox', { name: /概要/ })
+  const summaryMeter = info.getByRole('meter', { name: /一言要約/ })
+  const overviewMeter = info.getByRole('meter', { name: /概要/ })
+  const saveButton = button(form(page), '保存')
+  await summary.fill('森')
+  await overview.fill('# 旧見出し')
+  await expect(summaryMeter).toHaveAttribute('value', '2')
+  await expect(overviewMeter).toHaveAttribute('value', '8')
+  await info.getByText('概要のプレビュー', { exact: true }).click()
+  const preview = info.locator('.description-preview')
+  await expect(preview.getByRole('heading', { name: '旧見出し' })).toBeVisible()
+  const originalMeter = await summaryMeter.elementHandle()
+
+  await page.evaluate(() => { (window as TestWindow).measurementControl.hold = true })
+  await summary.fill('古い応答')
+  await expect.poll(replyCount).toBe(1)
+  await summary.fill('最新の要約')
+  await expect.poll(replyCount).toBe(2)
+  await overview.fill('# 新')
+  await expect.poll(replyCount).toBe(3)
+
+  await expect(summaryMeter).toBeVisible()
+  await expect(summaryMeter).toHaveAttribute('value', '2')
+  await expect(overviewMeter).toHaveAttribute('value', '8')
+  await expect(preview.getByRole('heading', { name: '旧見出し' })).toBeVisible()
+  await expect(saveButton).toBeDisabled()
+
+  await release(1)
+  await expect(summaryMeter).toHaveAttribute('value', '10')
+  await release(0)
+  await release(2)
+  await expect(overviewMeter).toHaveAttribute('value', '2')
+  await expect(preview.getByRole('heading', { name: '新' })).toBeVisible()
+  await expect(summaryMeter).toHaveAttribute('value', '10')
+  expect(await originalMeter?.evaluate(meter => meter.isConnected && meter.getAttribute('value') === '10')).toBe(true)
+  await expect(saveButton).toBeEnabled()
+
+  await summary.fill('あ'.repeat(41))
+  await expect.poll(replyCount).toBe(4)
+  await summary.fill('')
+  await expect(summaryMeter).toHaveAttribute('value', '0')
+  await release(3)
+  await expect(summaryMeter).toHaveAttribute('value', '0')
+  await expect(saveButton).toBeEnabled()
+})
+
+test('Pageのタグを選択・作成し、幅に合わせて展開して保存する', async ({ page, library }) => {
+  await page.setViewportSize({ width: 1500, height: 900 })
+  await seedTags(page, library)
+  await entry(tree(page), life.title).click()
+  await edit(page)
+  const field = form(page).getByRole('region', { name: 'タグ', exact: true })
+  const list = field.getByRole('list', { name: '割り当てるタグ' })
+  await expect(form(page).locator('.editor-information')).not.toHaveAttribute('open')
+  await expect(list).toContainText('タグなし')
+  await expect(field.getByRole('button', { name: 'すべてのタグを表示' })).toBeHidden()
+
+  await button(field, 'タグを選択').click()
+  const picker = page.getByRole('dialog', { name: 'タグを選択' })
+  await expect(picker.getByRole('checkbox')).toHaveCount(3)
+  await picker.getByRole('checkbox', { name: /公開タグ/ }).check()
+  await button(picker, '完了').click()
+  const names = ['取材中の場面で使う設定資料', '全作品で共通する登場人物の分類']
+  for (const [index, scope] of ['book', 'workshop'].entries()) {
+    await button(field, '新規タグを作成').click()
+    const dialog = page.getByRole('dialog', { name: '新規タグの作成' })
+    await dialog.getByRole('combobox', { name: 'タグの有効範囲' }).selectOption(scope)
+    await dialog.getByRole('textbox', { name: 'タイトル', exact: true }).fill(names[index])
+    await button(dialog, '作成').click()
+    await expect(dialog).toBeHidden()
+    await expect(list.getByText(names[index], { exact: true })).toBeVisible()
+  }
+  // Creation updates the catalog immediately. Only Save publishes the Page's draft membership.
+  const headerPath = '/api/v1/document-header?key=' + life.key
+  expect((await read(page, headerPath, 'documentHeader')).tags).toHaveLength(0)
+  const expand = field.getByRole('button', { name: 'すべてのタグを表示' })
+  await expect(expand).toBeHidden()
+  await page.setViewportSize({ width: 390, height: 800 })
+  await expand.click()
+  for (const name of ['公開タグ', ...names]) await expect(list.getByText(name, { exact: true })).toBeVisible()
+  await expect(field.getByRole('button', { name: 'タグを折りたたむ' })).toHaveAttribute('aria-expanded', 'true')
+  await page.setViewportSize({ width: 1500, height: 900 })
+  await expect(field.getByRole('button', { name: /タグを折りたたむ|すべてのタグを表示/ })).toBeHidden()
+  await save(page, editPath(life.key))
+  const saved = (await read(page, headerPath, 'documentHeader')).tags
+  expect(saved.map(tag => [tag.title, tag.scope])).toEqual(expect.arrayContaining([
+    ['公開タグ', 'global'], [names[0], 'book'], [names[1], 'workshop'],
+  ]))
+  await page.reload()
+  await expect(list.getByText(names[0], { exact: true })).toBeVisible()
+  await button(field, '公開タグの割り当てを解除').click()
+  await save(page, editPath(life.key))
+  await view(page, life.title)
+  const assigned = header(page).getByRole('list', { name: '付与タグ' })
+  await expect(assigned.getByRole('button')).toHaveCount(2)
+  await assigned.getByRole('button', { name: names[0] + ' Book Local Tag' }).click()
+  await expect(entry(page.getByRole('region', { name: '関連文書' }), life.title)).toBeVisible()
 })

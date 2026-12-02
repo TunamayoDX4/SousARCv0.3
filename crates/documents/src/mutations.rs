@@ -16,7 +16,7 @@ use anyhow::{Context, Result};
 use axum::{
   Router,
   body::{Bytes, to_bytes},
-  extract::{Path, Request, State},
+  extract::{Path, Query, Request, State},
   http::{StatusCode, header},
   middleware,
   response::IntoResponse,
@@ -32,7 +32,7 @@ use sousarc_ssdf::{
   Document, decode_named, pack_with_limit, unpack,
 };
 use sousarc_store::{Batch, SharedStore};
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -68,22 +68,49 @@ pub fn editor_router(
     })
 }
 
+#[derive(Default, Deserialize)]
+struct SnapshotQuery {
+  #[serde(default)]
+  include_tags: bool,
+}
+
 async fn snapshot(
   Owner { key: owner, .. }: Owner,
   State(state): State<Editor>,
   Path(key): Path<String>,
+  Query(query): Query<SnapshotQuery>,
 ) -> ApiResult {
   let key = parse_key(&key).ok_or(ApiError::NOT_FOUND)?;
   let namespace = Namespace::Owner(owner);
   loop {
     let before = state.store.get(&namespace.revision()).await?;
+    let global = if query.include_tags {
+      state.store.get(&Namespace::Global.revision()).await?
+    } else {
+      None
+    };
     let catalog = Catalog::load(&state.store, owner).await?;
     let row = editable(&catalog, key)?;
     let stored = state
       .store
       .get(&catalog.body_key(namespace, key))
       .await?;
+    let tags = if query.include_tags {
+      Some(
+        catalog
+          .assigned_tags(&state.store, owner, key, &row.entry)
+          .await?,
+      )
+    } else {
+      None
+    };
     if state.store.get(&namespace.revision()).await? != before {
+      continue;
+    }
+    if query.include_tags
+      && state.store.get(&Namespace::Global.revision()).await?
+        != global
+    {
       continue;
     }
     let row = row.clone();
@@ -100,6 +127,7 @@ async fn snapshot(
         overview_markdown: row.overview_markdown,
         body,
         revision,
+        tags,
       })
     })
     .await
@@ -185,6 +213,7 @@ struct Change {
   short_summary: Option<String>,
   overview_markdown: Option<String>,
   body: Option<(Arc<Document>, Vec<u8>)>,
+  tag_changes: BTreeMap<Uuid, bool>,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -208,6 +237,7 @@ impl Operation {
       short_summary,
       overview_markdown,
       body,
+      tag_changes,
     ) = match self {
       Self::Create(input) => {
         let parent = parse_key(&input.parent_key)
@@ -223,6 +253,7 @@ impl Operation {
           input.short_summary,
           input.overview_markdown,
           Some(input.body),
+          BTreeMap::new(),
         )
       }
       Self::Update(key, input) => {
@@ -236,8 +267,19 @@ impl Operation {
           && input.body.is_none()
           && input.short_summary.is_none()
           && input.overview_markdown.is_none()
+          && input.tag_changes.is_empty()
         {
           return Err(ApiError(StatusCode::BAD_REQUEST));
+        }
+        let mut tag_changes = BTreeMap::new();
+        for (text, assigned) in input.tag_changes {
+          let key = parse_key(&text)
+            .ok_or(ApiError(StatusCode::BAD_REQUEST))?;
+          // Reject aliases of the same UUID rather than applying conflicting
+          // desired states in map iteration order.
+          if tag_changes.insert(key, assigned).is_some() {
+            return Err(ApiError(StatusCode::BAD_REQUEST));
+          }
         }
         (
           key,
@@ -247,6 +289,7 @@ impl Operation {
           input.short_summary,
           input.overview_markdown,
           input.body,
+          tag_changes,
         )
       }
     };
@@ -273,11 +316,42 @@ impl Operation {
       short_summary,
       overview_markdown,
       body,
+      tag_changes,
     })
   }
 }
 
 impl Change {
+  fn assign_tags(
+    &self,
+    catalog: &Catalog,
+    target: &Entry,
+    namespace: Namespace,
+    batch: &mut Batch,
+  ) -> Result<(), ApiError> {
+    if !self.tag_changes.is_empty()
+      && !matches!(target.kind, Kind::Book | Kind::Page)
+    {
+      return Err(ApiError(StatusCode::FORBIDDEN));
+    }
+    for (&key, &assigned) in &self.tag_changes {
+      let tag =
+        catalog.entry(key).ok_or(ApiError::NOT_FOUND)?;
+      if tag.entry.kind != Kind::Tag
+        || !catalog.can_assign(&tag.entry, target)
+      {
+        return Err(ApiError(StatusCode::BAD_REQUEST));
+      }
+      // Only explicit, currently applicable changes touch assignment edges.
+      // Inactive definitions and out-of-scope memberships remain dormant.
+      batch.writes.push((
+        namespace.assignment(key, self.target),
+        assigned.then(Vec::new),
+      ));
+    }
+    Ok(())
+  }
+
   fn working_entry(
     &self,
     catalog: &Catalog,
@@ -404,6 +478,11 @@ impl Editor {
     loop {
       let before =
         self.store.get(&namespace.revision()).await?;
+      let global = if !change.tag_changes.is_empty() {
+        self.store.get(&Namespace::Global.revision()).await?
+      } else {
+        None
+      };
       let catalog = Catalog::load(&self.store, owner).await?;
       let target = editable(&catalog, change.target)?;
       if matches!(change.action, Action::Create { .. })
@@ -445,6 +524,17 @@ impl Editor {
       let (key, working, event_type) = change.working_entry(
         &catalog, target, workshop, owner, &mut batch,
       )?;
+      if !change.tag_changes.is_empty() {
+        batch
+          .checks
+          .push((Namespace::Global.revision(), global));
+        change.assign_tags(
+          &catalog,
+          &target.entry,
+          namespace,
+          &mut batch,
+        )?;
+      }
       let previous_row =
         matches!(change.action, Action::Update { .. })
           .then(|| target.clone());

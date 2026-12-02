@@ -4,7 +4,8 @@ import { createEditorApi, EditorInputError } from '../src/editor/editorApi.ts'
 import type { Entry } from '../src/reader/types.ts'
 
 const entry: Entry = { key: 'k/a', kind: 'page', id: null, title: '原稿', parent: 'p/a', workshop: 'w', scope: null }
-const snapshot = { entry, body: null, revision: '3', short_summary: '交換札', overview_markdown: '## 仕組み' }
+const tag: Entry = { ...entry, key: '00000000-0000-4000-8000-000000000001', kind: 'tag', scope: 'global' }
+const snapshot = { entry, body: null, revision: '3', short_summary: '交換札', overview_markdown: '## 仕組み', tags: [tag] }
 const receipt = { entry, revision: '4' }
 const wire = new Uint8Array([129, 160, 192])
 const response = () => new Response(wire, { headers: { 'Content-Type': 'application/msgpack; charset=binary' } })
@@ -13,7 +14,7 @@ const signal = new AbortController().signal
 test('loads the keyed snapshot and writes a CSRF-protected MessagePack update', async () => {
   const requests: { path: string; options: RequestInit | undefined }[] = []
   const formats: string[] = []
-  const payload = { request_id: 'request', base_revision: '3', short_summary: '', overview_markdown: '# 次稿' }
+  const payload = { request_id: 'request', base_revision: '3', short_summary: '', overview_markdown: '# 次稿', tag_changes: { [tag.key]: false } }
   const api = createEditorApi(async (kind, bytes) => {
     formats.push(kind)
     assert.deepEqual(bytes, wire)
@@ -29,7 +30,7 @@ test('loads the keyed snapshot and writes a CSRF-protected MessagePack update', 
   assert.deepEqual(await api.load(entry.key, signal), snapshot)
   assert.deepEqual(await api.write({ mode: 'update', key: entry.key, payload }, signal), receipt)
   assert.deepEqual(formats, ['editSnapshot', 'saveReceipt'])
-  assert.deepEqual(requests.map(({ path }) => path), Array(2).fill('/api/v1/documents/k%2Fa/edit'))
+  assert.deepEqual(requests.map(({ path }) => path), ['/api/v1/documents/k%2Fa/edit?include_tags=true', '/api/v1/documents/k%2Fa/edit'])
   const [read, write] = requests.map(row => row.options!)
   for (const options of [read, write]) {
     assert.equal(options.credentials, 'same-origin')

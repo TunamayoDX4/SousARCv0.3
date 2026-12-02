@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { startHarness } from './harness.ts'
-import { account, button, downloadKeyFile, enablePasskey, enterKeySecrets, fillSecret, keyMethod, saveRecoveryCodes } from './auth-helpers.ts'
+import { account, button, chooseAccountAction, userMenuButton, userOptions, downloadKeyFile, enablePasskey, enterKeySecrets, fillSecret, keyMethod, saveRecoveryCodes } from './auth-helpers.ts'
 
 type Harness = Awaited<ReturnType<typeof startHarness>>
 const owner = 'sprite-owner'
@@ -89,7 +89,7 @@ async function confirmRegistrationEmail(page: Page, harness: Harness, confirmati
 
 async function registerOwner(page: Page, harness: Harness, confirmation: 'link' | 'value') {
   const form = await confirmRegistrationEmail(page, harness, confirmation)
-  const { keyPath, passphrase, pin } = await downloadKeyFile(page, '認証器を登録')
+  const { keyPath, passphrase, pin } = await downloadKeyFile(form, '認証器を登録')
   const savedKey = form.getByLabel('保存した鍵ファイル', { exact: true })
   const finish = button(form, '認証器を登録')
 
@@ -127,7 +127,7 @@ test('画面でパスキーを登録し、同じ認証器で再ログインす�
     const recovery = page.getByRole('region', { name: '復旧コード', exact: true })
     await expect(recovery).toBeVisible({ timeout: 60_000 })
     await button(recovery, '復旧コードを保存しました').click()
-    await button(page, 'ログアウト').click()
+    await chooseAccountAction(page, 'ログアウト')
     await form.getByLabel('利用者 ID').fill(owner)
     await button(form, 'ログイン').click()
     await expect(navigation(page)).toBeVisible()
@@ -160,11 +160,10 @@ test('画面で ML-DSA-87 を登録し、鍵ファイルでログインして文
   const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0])
   try {
     const { keyPath, passphrase, pin } = await registerOwner(page, harness, 'link')
-    const controls = page.getByRole('region', { name: 'アカウント操作', exact: true })
     const otherTab = await page.context().newPage()
     await otherTab.goto(harness.url)
     await expect(navigation(otherTab)).toBeVisible()
-    await button(controls, 'ログアウト').click()
+    await chooseAccountAction(page, 'ログアウト')
     await expect(account(otherTab).getByRole('heading', { name: 'ログイン', exact: true })).toBeVisible()
     await expect(navigation(otherTab)).toHaveCount(0)
     await otherTab.close()
@@ -180,7 +179,7 @@ test('画面で ML-DSA-87 を登録し、鍵ファイルでログインして文
     })
     await enterKeySecrets(login, passphrase, pin)
     await button(login, 'ログイン').click()
-    await expect(controls).toBeVisible()
+    await expect(userMenuButton(page)).toBeVisible()
 
     const tree = await seedOwnerLibrary(page, harness)
     const main = page.getByRole('main')
@@ -265,7 +264,7 @@ test('文書ヘッダから親とタグを開き、コピーしたアドレス�
     expect(link.origin).toBe(harness.url)
     expect(link.searchParams.get('read')).toBe(path)
 
-    await button(page, 'ログアウト').click()
+    await chooseAccountAction(page, 'ログアウト')
     await page.goto(copied)
     const login = account(page)
     await login.getByLabel('利用者 ID').fill(owner)
@@ -467,6 +466,17 @@ test('本文とナビの幅、開閉、認証器追加の表示をデスクト�
     await expect(tree.locator('[data-kind="tag"] .reader-entry-count')).toHaveCount(0)
     await expect.poll(width).toBe(288)
     await page.screenshot({ path: info.outputPath('reader-1440.png') })
+    const trigger = userMenuButton(page)
+    const menu = page.getByRole('menu', { name: 'ユーザメニュー' })
+    await expect(trigger).toHaveAccessibleName('スプライト設定の所有者')
+    await expect(menu).toBeHidden()
+    await trigger.press('Enter')
+    const menuBox = (await menu.boundingBox())!
+    const triggerBox = (await trigger.boundingBox())!
+    expect(menuBox.y).toBeCloseTo(triggerBox.y + triggerBox.height, 0)
+    expect(Math.abs(menuBox.x + menuBox.width - triggerBox.x - triggerBox.width)).toBeLessThan(3)
+    await page.getByRole('searchbox').click()
+    await expect(menu).toBeHidden()
     await slider.press('ArrowRight')
     await expect.poll(width).toBe(296)
     const box = (await slider.boundingBox())!
@@ -518,12 +528,27 @@ test('本文とナビの幅、開閉、認証器追加の表示をデスクト�
     await button(page.getByRole('search'), 'Reset').click()
     await expectDocument(main, book)
     const bodyTop = await top()
-    await button(page, '認証器を追加').click()
-    const panel = page.getByRole('region', { name: '認証器の追加', exact: true })
+    await trigger.click()
+    await trigger.click()
+    await expect(menu).toBeHidden()
+    await trigger.press('Space')
+    await expect(menu.getByRole('menuitem')).toHaveText(['オプション', '認証方法の追加', 'ログアウト'])
+    await expect(menu.getByRole('menuitem', { name: 'オプション', exact: true })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(menu.getByRole('menuitem', { name: '認証方法の追加' })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(menu.getByRole('menuitem', { name: 'ログアウト' })).toBeFocused()
+    await expect(menu).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+    await chooseAccountAction(page, '認証方法の追加')
+    const panel = userOptions(page)
+    await expect(panel).toBeVisible()
     await panel.getByLabel(keyMethod, { exact: true }).check()
     await expect(panel.getByLabel('鍵ファイル', { exact: true })).toBeVisible()
     expect(await top()).toBe(bodyTop)
-    await button(panel, '認証器の追加を中止').click()
+    await button(panel, '閉じる').click()
+    await expect(trigger).toBeFocused()
     await button(page, '新しいタブを開く').click()
     await button(main, 'ナビゲーションを開く').click()
     await expect(main).toBeHidden()

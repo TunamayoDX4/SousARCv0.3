@@ -5,8 +5,8 @@ import { join, resolve } from 'node:path'
 import { bodyToDoc, docToBody } from '../src/editor/adapter.ts'
 import type { EditSnapshot } from '../src/reader/types.ts'
 
-// crates/ssdf/tests/wasm.sh で Rust の本文・期待する保存要求・Node 用 WASM を生成する。
-assert.ok(process.argv[2], 'wasm.sh が生成した作業ディレクトリを指定してください')
+// cargo xtask test-wasm で Rust の本文・期待する保存要求・Node 用 WASM を生成する。
+assert.ok(process.argv[2], 'cargo xtask test-wasm が生成した作業ディレクトリを指定してください')
 const scratch = resolve(process.argv[2])
 const fixtures = join(scratch, 'fixtures')
 const edit = join(fixtures, 'edit')

@@ -225,6 +225,12 @@ pub(crate) struct RegisterStart {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct ProfileUpdate {
+  pub display_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct EmailConfirmation {
   pub flow_id: String,
   pub email_token: String,
@@ -315,6 +321,7 @@ pub(crate) fn build(auth: Auth) -> Router {
                 Err(_) => Error::Unavailable.into_response(),
             }
         }))
+        .route("/profile", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.update_profile(c, b).await }))
         .route("/logout", post(|State(auth): State<Auth>, Post(c, _): Post<Empty>| async move { auth.logout(c).await }))
         .route("/reauth/start", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.reauth_start(c, b).await }))
         .route("/reauth/finish", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.assertion_finish(c, b, crate::records::Purpose::Reauth).await }))

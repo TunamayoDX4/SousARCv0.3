@@ -1,0 +1,113 @@
+.window-widget {
+  position: fixed;
+  inset: 0 auto auto 0;
+  box-sizing: border-box;
+  width: var(--window-widget-width, 30rem);
+  max-width: var(--window-widget-available-width, calc(100vw - 16px));
+  max-height: var(--window-widget-available-height, calc(100dvh - 16px));
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  background: var(--surface);
+  box-shadow: 0 0.75rem 2rem color-mix(in srgb, var(--ink) 25%, transparent);
+  color: var(--ink);
+}
+
+.window-widget[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.window-widget::backdrop {
+  background: color-mix(in srgb, var(--ink) 42%, transparent);
+}
+
+.window-widget > .window-widget__header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.35rem;
+  background: var(--header);
+  color: white;
+}
+
+.window-widget .window-widget__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  margin: 0;
+  padding-inline: 0.2rem;
+  font-size: 1.05rem;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.window-widget :is(.window-widget__move, .window-widget__close) {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid currentColor;
+  border-radius: 0.2rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+}
+
+.window-widget .window-widget__close {
+  font-size: 1.4rem;
+  cursor: pointer;
+}
+
+.window-widget .window-widget__close:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.window-widget .window-widget__move {
+  order: -1;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.window-widget .window-widget__move::before {
+  width: 0.5rem;
+  height: 0.75rem;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.5px) 0 0 / 0.25rem 0.25rem;
+  content: '';
+}
+
+.window-widget .window-widget__move:active { cursor: grabbing; }
+
+.window-widget :is(.window-widget__move, .window-widget__close):enabled:hover {
+  background: color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.window-widget :is(button, input, textarea, select, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.window-widget > .window-widget__header :focus-visible { outline-color: currentColor; }
+
+.window-widget > .window-widget__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0.75rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.window-widget__header > .window-widget__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}

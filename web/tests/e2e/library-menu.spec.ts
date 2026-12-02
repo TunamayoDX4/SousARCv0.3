@@ -1,8 +1,12 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import type { LibraryCommand, LibraryResult } from '../../src/reader/libraryApi.ts'
+import { button } from './auth-helpers.ts'
 import { startHarness } from './harness.ts'
-import { article, book, entry, header, life, money, read, register, seedTags, snapshot, test, titleField, tree, wire } from './editor-library.ts'
+import {
+  article, book, confirmPage, createPath, entry, form, header, life, money, pageDialog, pageId, pageOverview,
+  pageSummary, pageTitle, read, register, seedTags, snapshot, test, titleField, tree, wire,
+} from './editor-library.ts'
 
 test.use({ viewport: { width: 1720, height: 1100 } })
 
@@ -225,14 +229,61 @@ test('空の文書ツリーから最初のWorkShop・Book・Book Local Tag・子
     await openAt(page, notebook)
     await create('Tag', '共同研究', 'research')
     await expect(header(page)).toContainText('Book Local Tag')
-    await openAt(page, notebook)
-    await choose(page, '新規文書の作成', '新規Pageの作成')
-    await titleField(page).fill('最初のページ')
-    await page.getByRole('button', { name: '保存', exact: true }).click()
-    await expect(entry(nav, '最初のページ')).toBeVisible()
+
+    const writes: string[] = []
+    page.on('request', req => {
+      if (req.method() === 'POST') writes.push(new URL(req.url()).pathname)
+    })
+    const tabs = page.getByRole('tab', { includeHidden: true })
+    const tabCount = await tabs.count()
+    const selected = page.getByRole('tab', { selected: true, includeHidden: true })
+    const source = await selected.getAttribute('id')
+    const createChild = async () => {
+      await openAt(page, notebook)
+      await choose(page, '新規文書の作成', '新規Pageの作成')
+      const modal = pageDialog(page)
+      await expect(modal).toBeVisible()
+      await expect(tabs).toHaveCount(tabCount)
+      await expect(selected).toHaveAttribute('id', source!)
+      return modal
+    }
+    const discarded = '取り消したページ'
+    const modal = await createChild()
+    await pageTitle(modal).fill(discarded)
+    await expect(button(modal, '作成')).toBeEnabled()
+    await page.keyboard.press('Escape')
+    await expect(modal).toBeHidden()
+    await expect(tabs).toHaveCount(tabCount)
+    await expect(selected).toHaveAttribute('id', source!)
+    await expect(header(page)).toContainText('共同研究')
+    await expect(entry(nav, discarded)).toHaveCount(0)
+    expect(writes).toEqual([])
+
+    await createChild()
+    await expect(pageTitle(modal)).toHaveValue('')
+    const title = '最初のページ'
+    const summary = '最初のページの紹介'
+    const overview = '**最初のページ** の詳細'
+    await pageTitle(modal).fill(title)
+    await pageId(modal).fill('first-page')
+    await pageSummary(modal).fill(summary)
+    await pageOverview(modal).fill(overview)
+    const created = await confirmPage(page, title)
+    expect(created).toMatchObject({ revision: '1', entry: { kind: 'page', id: 'first-page', title } })
+    await expect(tabs).toHaveCount(tabCount + 1)
+    await expect(selected).not.toHaveAttribute('id', source!)
+    const catalog = await read(page, '/api/v1/workshops/' + created.entry.workshop + '/tree', 'tree')
+    const parent = catalog.entries.find(row => row.id === 'test-book')!
+    expect(created.entry.parent).toBe(parent.key)
+    expect(catalog.entries.some(row => row.title === discarded)).toBe(false)
+    expect(writes).toEqual([createPath])
+    await button(form(page), '閲覧に戻る').click()
+    await expect(header(page)).toContainText(summary)
+    await expect(page.getByRole('region', { name: '概要', exact: true }).locator('p strong')).toHaveText(title)
+    await expect(entry(nav, title)).toBeVisible()
     await page.reload()
     await expect(entry(nav, '共同研究')).toBeVisible()
-    await expect(entry(nav, '最初のページ')).toBeVisible()
+    await expect(entry(nav, title)).toBeVisible()
     await backgroundMenu(page)
     await create('WorkShop', '別冊の工房', 'annex')
     const select = page.getByRole('combobox', { name: 'WorkShop', exact: true })

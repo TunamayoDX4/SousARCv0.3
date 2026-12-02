@@ -26,6 +26,12 @@ export function UserIdInput() {
   return <p><label>利用者 ID <input name="id" autoComplete="username" required pattern={idPattern} /></label></p>
 }
 
+export function validateDisplayName(name: string) {
+  if (!name || [...name].length > 80 || /\p{Cc}/u.test(name)) {
+    throw new AuthInputError('表示名は制御文字を含まない80文字以内で入力してください。')
+  }
+}
+
 export function formFields(event: FormEvent<HTMLFormElement>) {
   event.preventDefault()
   return new FormData(event.currentTarget)

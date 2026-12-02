@@ -74,7 +74,7 @@ function positionPanels(panels: Panel[], anchor: MenuAnchor) {
   panels[0].style.setProperty('--menu-height', height + 'px')
   for (const [depth, panel] of panels.entries()) {
     const rect = panel.getBoundingClientRect()
-    let { x, y } = anchor
+    let x: number, y: number
     if (depth) {
       const parent = panels[depth - 1].getBoundingClientRect()
       const row = ownerOf(panel).getBoundingClientRect()
@@ -85,6 +85,13 @@ function positionPanels(panels: Panel[], anchor: MenuAnchor) {
       panel.dataset.side = right ? 'right' : 'left'
       x = right ? parent.right : parent.left - rect.width
       y = row.top
+    } else if ('placement' in anchor) {
+      const trigger = anchor.trigger.getBoundingClientRect()
+      x = trigger.right - rect.width
+      y = trigger.bottom
+    } else {
+      x = anchor.x
+      y = anchor.y
     }
     panel.style.left = clamp(x, left, left + width - rect.width) + 'px'
     panel.style.top = clamp(y, top, top + height - rect.height) + 'px'
@@ -113,7 +120,7 @@ function towardChild(from: Point | null, to: Point, child: Panel) {
   return distance >= 1 && y >= rect.top - 8 && y <= rect.bottom + 8
 }
 
-export function ContextMenu({ anchor, items, onClose }: ContextMenuProps) {
+export function ContextMenu({ anchor, items, label = 'コンテキストメニュー', onClose }: ContextMenuProps) {
   const id = useId()
   const root = useRef<Panel>(null)
   const [invoker] = useState(() => document.activeElement instanceof HTMLElement ? document.activeElement : null)
@@ -187,10 +194,14 @@ export function ContextMenu({ anchor, items, onClose }: ContextMenuProps) {
     }
 
     const outside = (event: Event) => {
-      if (event.target instanceof Node && !menu.contains(event.target)) dismiss(false)
+      if (!(event.target instanceof Node) || menu.contains(event.target)) return
+      // A menu button handles its own toggle on click, after pointerdown and focusin.
+      if ('placement' in anchor && anchor.trigger.contains(event.target)) return
+      dismiss(false)
     }
     const observer = new ResizeObserver(position)
     panels.forEach(panel => observer.observe(panel))
+    if ('placement' in anchor) observer.observe(anchor.trigger)
     const listeners = new AbortController()
     const options = { signal: listeners.signal, capture: true }
     document.addEventListener('pointerdown', outside, options)
@@ -286,6 +297,7 @@ export function ContextMenu({ anchor, items, onClose }: ContextMenuProps) {
           {row.separated && <li role="none"><hr /></li>}
           <li role="none">
             <button type="button" role="menuitem" tabIndex={-1} disabled={item.disabled}
+              data-danger={item.kind === 'action' && item.danger || undefined}
               aria-haspopup={group ? 'menu' : undefined} aria-expanded={group ? expanded : undefined}
               aria-controls={expanded ? id + '-' + (depth + 1) : undefined}
               onPointerEnter={event => hover(event, row, branch)} onPointerLeave={cancelHover}
@@ -310,5 +322,5 @@ export function ContextMenu({ anchor, items, onClose }: ContextMenuProps) {
     </ul>
   }
 
-  return rows.length ? createPortal(panelView(rows, [], 'コンテキストメニュー'), document.body) : null
+  return rows.length ? createPortal(panelView(rows, [], label), document.body) : null
 }

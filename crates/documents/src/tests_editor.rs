@@ -54,6 +54,7 @@ fn change(
   body: Option<Document>,
 ) -> UpdateDocument<Document> {
   UpdateDocument {
+    tag_changes: Default::default(),
     short_summary: None,
     overview_markdown: None,
     request_id: Uuid::now_v7().to_string(),
