@@ -143,6 +143,12 @@ test('WorkShopを切り替えてPageを切取り・貼付けし、削除済み�
   })).entry!
   const workshopSelector = page.getByRole('combobox', { name: 'WorkShop', exact: true })
   await page.reload()
+  await openAt(page, branch(page, 'スプライトの子育て'))
+  await choose(page, '文書を編集')
+  await titleField(page).fill('移動中の下書き')
+  const editId = await page.getByRole('tab', { selected: true }).getAttribute('id')
+  await page.getByRole('button', { name: '新しいタブを開く', exact: true }).click()
+  const readId = await page.getByRole('tab', { selected: true }).getAttribute('id')
   await openAt(page, branch(page, life.title))
   await choose(page, 'Pageの切取り')
   await workshopSelector.selectOption(shop.key)
@@ -154,6 +160,12 @@ test('WorkShopを切り替えてPageを切取り・貼付けし、削除済み�
   await expect(entry(destinationTree, 'スプライトの子育て')).toBeVisible()
   expect((await snapshot(page, life.key)).entry).toMatchObject({ parent: destination.key, workshop: shop.key, id: life.id })
 
+  await page.locator('#' + editId).click()
+  await expect(titleField(page)).toHaveValue('移動中の下書き')
+  await expect(workshopSelector).toHaveValue(shop.key)
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(entry(destinationTree, '移動中の下書き')).toBeVisible()
+  await page.locator('#' + readId).click()
   await openAt(page, moved)
   await expect(menuItem(page, 'Pageの貼付け')).toHaveCount(0)
   await choose(page, 'Pageの削除')
@@ -161,7 +173,7 @@ test('WorkShopを切り替えてPageを切取り・貼付けし、削除済み�
   await expect(dialog).toContainText(life.title)
   await dialog.getByRole('button', { name: '削除', exact: true }).click()
   await expect(moved).toHaveCount(0)
-  await expect(entry(destinationTree, 'スプライトの子育て')).toHaveCount(0)
+  await expect(entry(destinationTree, '移動中の下書き')).toHaveCount(0)
   await backgroundMenu(page)
   await choose(page, '削除済み文書')
   await expect(dialog).toContainText(life.title)
@@ -210,4 +222,39 @@ test('空の文書ツリーから最初のWorkShop・Book・Book Local Tag・子
   } finally {
     await harness.close()
   }
+})
+
+test('Global TagをBook Local Tagとして複製し、同じBook内のPage複製では表示IDを付け直す', async ({ page, library }) => {
+  const original = await seedTags(page, library)
+  const global = original.entries.find(row => row.scope === 'global')!
+  const nav = page.getByRole('navigation', { name: '文書ナビゲーション' })
+  await nav.getByRole('button', { name: 'Tags', exact: true }).click()
+  const tagList = nav.getByRole('list', { name: 'タグ一覧' })
+  await openAt(page, entry(tagList, global.title))
+  await expect(menuItem(page, 'Tagの切取り')).toHaveCount(0)
+  await expect(menuItem(page, 'Tagの削除')).toHaveCount(0)
+  await expect(menuItem(page, '文書を編集')).toHaveCount(0)
+  await choose(page, 'Tagのコピー')
+  await nav.getByRole('button', { name: 'WorkShop', exact: true }).click()
+  await openAt(page, branch(page, book.title))
+  await choose(page, 'Tagの貼付け')
+
+  const path = '/api/v1/workshops/' + original.workshop.key + '/tree'
+  await expect.poll(async () => (await read(page, path, 'tree')).entries
+    .filter(row => row.kind === 'tag' && row.title === global.title).map(row => row.scope).sort())
+    .toEqual(['book', 'global'])
+  await openAt(page, branch(page, life.title))
+  await choose(page, 'Pageのコピー')
+  await backgroundMenu(page)
+  await expect(menuItem(page, 'Pageの貼付け')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await openAt(page, branch(page, book.title))
+  await choose(page, 'Pageの貼付け')
+  await expect(branch(page, life.title)).toHaveCount(2)
+  const catalog = await read(page, path, 'tree')
+  const copies = catalog.entries.filter(e => e.title === life.title)
+  expect(copies[0].key).not.toBe(copies[1].key)
+  expect(copies.map(e => e.id)).toEqual([life.id, life.id + '-2'])
+  const duplicateChild = catalog.entries.find(e => e.parent === copies[1].key)!
+  expect(duplicateChild.title).toBe('スプライトの子育て')
 })
