@@ -225,6 +225,11 @@ test('空の文書ツリーから最初のWorkShop・Book・Book Local Tag・子
     await page.reload()
     await expect(entry(nav, '共同研究')).toBeVisible()
     await expect(entry(nav, '最初のページ')).toBeVisible()
+    await backgroundMenu(page)
+    await create('WorkShop', '別冊の工房', 'annex')
+    const select = page.getByRole('combobox', { name: 'WorkShop', exact: true })
+    await expect(select.locator('option:checked')).toHaveText('別冊の工房')
+    await expect(page.getByText('文書はありません。')).toBeVisible()
   } finally {
     await harness.close()
   }
