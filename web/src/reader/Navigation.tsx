@@ -1,15 +1,18 @@
-import { useId, useMemo, useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { countEntries, groupEntries, type EntryCount } from './tree.ts'
+import { emptySelection, retainSelection, selectedBranches, selectRow, treeOrder } from './treeSelection.ts'
+import { useEntryActivation } from './useEntryActivation.ts'
 import { useTreeReorder } from './useTreeReorder.ts'
 import type { Entry, Tree, TreeMove } from './types.ts'
 
 const scopeLabels = { global: 'Global', workshop: 'WorkShop Local', book: 'Book Local' } as const
 
-function EntryButton({ entry, count, current, onOpen }: {
+function EntryButton({ entry, count, current, pressed, activation }: {
   entry: Entry
   count?: EntryCount
   current: string | null
-  onOpen: (entry: Entry) => void
+  pressed: boolean
+  activation: ComponentProps<'button'>
 }) {
   const countId = useId()
   let countLabel = ''
@@ -25,9 +28,10 @@ function EntryButton({ entry, count, current, onOpen }: {
   }
 
   return (
-    <button type="button" className="reader-entry"
+    <button type="button" className="reader-entry" {...activation}
       aria-describedby={count ? countId : undefined}
-      aria-current={current === entry.key ? 'page' : undefined} onClick={() => onOpen(entry)}>
+      aria-pressed={pressed} aria-current={current === entry.key ? 'page' : undefined}
+      aria-keyshortcuts="Enter Space Shift+Space Control+Space Meta+Space">
       <span className="reader-entry-banner">
         <strong>{entry.title}</strong>
         {count && <span className="reader-entry-count" aria-hidden="true" title={countDescription}>{countLabel}</span>}
@@ -38,20 +42,45 @@ function EntryButton({ entry, count, current, onOpen }: {
   )
 }
 
-export function Navigation({ tree, showTags, current, onOpen, onReorder }: {
+export function Navigation({ tree, showTags, current, tab, open, onOpen, onReorder }: {
   tree: Tree
   showTags: boolean
   current: string | null
+  tab: number
+  open: boolean
   onOpen: (entry: Entry) => void
   onReorder: (input: TreeMove) => Promise<void>
 }) {
-  const { groups, counts } = useMemo(() => {
+  const { groups, counts, order, tags } = useMemo(() => {
     const groups = groupEntries(tree.entries)
-    return { groups, counts: countEntries(groups) }
+    return { groups, counts: countEntries(groups), order: treeOrder(groups), tags: tree.entries.filter(entry => entry.kind === 'tag') }
   }, [tree.entries])
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
-  const reorder = useTreeReorder(tree, showTags, current, onReorder, expand)
+  const [selection, setSelection] = useState({ tree: emptySelection, tags: emptySelection })
+  const branches = useMemo(() => selectedBranches(order, selection.tree), [order, selection.tree])
+  const visible = useMemo(() => (showTags ? tags : treeOrder(groups, collapsed)).map(entry => entry.key),
+    [showTags, tags, groups, collapsed])
+  const view = showTags ? 'tags' : 'tree'
+  const activation = useEntryActivation(tree, showTags, open, tab, current, (key, modifiers) => {
+    setSelection(previous => ({ ...previous, [view]: selectRow(previous[view], visible, key, modifiers) }))
+  }, onOpen)
+  const reorder = useTreeReorder(tree, showTags, current, tab, open, branches, onReorder, expand)
   const instructions = useId()
+  const selectionHelp = useId()
+
+  useLayoutEffect(() => {
+    const documentKeys = new Set(tree.entries.map(entry => entry.key))
+    const tagKeys = new Set(tags.map(entry => entry.key))
+    setSelection(previous => {
+      const kept = { tree: retainSelection(previous.tree, documentKeys), tags: retainSelection(previous.tags, tagKeys) }
+      return kept.tree === previous.tree && kept.tags === previous.tags ? previous : kept
+    })
+  }, [tree.entries, tags])
+
+  const selectionInstructions = <span id={selectionHelp} hidden>
+    クリック、タップ、またはSpaceで選択します。Ctrl（MacではCommand）を押しながら選択を切り替え、
+    Shiftを押しながら表示中の行を範囲選択できます。同じ行をダブルクリックするか、ダブルタップするか、Enterを押すと開きます。
+  </span>
 
   function expand(path: string[]) {
     if (!path.some(key => collapsed.has(key))) return false
@@ -64,6 +93,7 @@ export function Navigation({ tree, showTags, current, onOpen, onReorder }: {
   }
 
   function toggle(key: string) {
+    activation.reset()
     reorder.cancel()
     setCollapsed(previous => {
       const next = new Set(previous)
@@ -84,7 +114,8 @@ export function Navigation({ tree, showTags, current, onOpen, onReorder }: {
             aria-label={`${entry.title}を${expanded ? '折りたたむ' : '展開する'}`}
             onClick={() => toggle(entry.key)}>{expanded ? '▾' : '▸'}</button>
             : <span className="reader-branch-mark" aria-hidden="true" />}
-          <EntryButton entry={entry} count={counts.get(entry.key)} current={current} onOpen={onOpen} />
+          <EntryButton entry={entry} count={counts.get(entry.key)} current={current}
+            pressed={branches.effective.has(entry.key)} activation={activation.entryProps(entry)} />
           <button type="button" className="reader-reorder" aria-label={`${entry.title}の並べ替え`}
             disabled={!row} aria-describedby={row ? instructions : undefined}
             aria-keyshortcuts={row ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
@@ -102,25 +133,27 @@ export function Navigation({ tree, showTags, current, onOpen, onReorder }: {
   }
 
   if (showTags) {
-    const tags = tree.entries.filter(entry => entry.kind === 'tag')
     if (!tags.length) return <p className="reader-status">タグはありません。</p>
-    return (
-      <ul className="reader-tree" aria-label="タグ一覧">
+    return <>
+      {selectionInstructions}
+      <ul className="reader-tree" aria-label="タグ一覧" aria-describedby={selectionHelp}>
         {tags.map(entry => (
           <li key={entry.key} className="reader-branch" data-kind="tag" data-entry-key={entry.key}>
             <span className="reader-branch-mark" aria-hidden="true" />
-            <EntryButton entry={entry} current={current} onOpen={onOpen} />
+            <EntryButton entry={entry} current={current}
+              pressed={selection.tags.explicit.has(entry.key)} activation={activation.entryProps(entry)} />
             {entry.scope && <span className="reader-tag-scope">{scopeLabels[entry.scope]}</span>}
           </li>
         ))}
       </ul>
-    )
+    </>
   }
 
   const roots = groups.get(null)
   return <>
     <div className="reader-reorder-message" role="status">{reorder.status}</div>
     {roots?.length ? <>
+      {selectionInstructions}
       <span id={instructions} hidden>
         Pageを別のPageの上端・下端に置くとその前・後へ、中央に置くと子Pageの末尾へ移動します。
         BookやBook Local Tagに置くと、そのBook直下のPageの末尾に移動します。
@@ -128,7 +161,8 @@ export function Navigation({ tree, showTags, current, onOpen, onReorder }: {
         Local Tagを所属先のBookやPageに置くと、Local Tagの先頭に移動します。
         Altキーと上下の矢印キーで兄弟の順番を変更できます。
       </span>
-      <ul className="reader-tree" aria-label={`${tree.workshop.title}の文書ツリー`} tabIndex={-1} {...reorder.listProps}>
+      <ul className="reader-tree" aria-label={`${tree.workshop.title}の文書ツリー`} aria-describedby={selectionHelp}
+        tabIndex={-1} {...reorder.listProps}>
         {renderBranch(roots)}
       </ul>
     </> : <p className="reader-status">文書はありません。</p>}

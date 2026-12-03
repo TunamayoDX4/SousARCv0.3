@@ -18,7 +18,7 @@ function notify(detail: MoveNotice) {
 }
 
 export async function applyTreeMove(workshop: string, input: TreeMove, refresh: () => Promise<void>) {
-  const context = { workshop, source_key: input.source_key }
+  const context = { workshop, source_key: 'entries' in input ? input.entries[0].source_key : input.source_key }
   try {
     const receipt = await moveTreeEntry(workshop, input)
     if (receipt?.suspended_tags.length) {

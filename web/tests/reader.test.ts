@@ -15,6 +15,7 @@ test('builds routes for workshop, document, tag, and both search scopes', () => 
   assert.equal(readerRoutes.tree('workshop/a'), '/workshops/workshop%2Fa/tree?order_versions=true')
   assert.equal(readerRoutes.reorder('workshop/a'), '/workshops/workshop%2Fa/tree/reorder')
   assert.equal(readerRoutes.movePage('workshop/a'), '/workshops/workshop%2Fa/tree/move-page')
+  assert.equal(readerRoutes.moveEntries('workshop/a'), '/workshops/workshop%2Fa/tree/move-entries')
   assert.equal(readerRoutes.document('page/a'), '/documents/page%2Fa')
   assert.equal(readerRoutes.entries('tag/a'), '/tags/tag%2Fa/documents')
 

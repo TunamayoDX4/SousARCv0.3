@@ -1,9 +1,11 @@
 import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { parentPath, reorderRows, rowPlacement, tagBoundaryMove, treeMove, type ReorderRow } from './reorderRows.ts'
-import type { Entry, Tree, TreeMove } from './types.ts'
+import { dropTreeMove, keyboardTreeMove, moveRoots, parentPath, reorderRows, type ReorderRow } from './reorderRows.ts'
+import type { Tree, TreeMove } from './types.ts'
 
 type Drag = {
   row: ReorderRow
+  roots: ReorderRow[]
+  rows: ReturnType<typeof reorderRows>
   handle: HTMLButtonElement
   pointerId: number
   x: number
@@ -13,18 +15,14 @@ type Drag = {
   marked?: HTMLElement
 }
 
-function moveDestination(target: Entry, input: TreeMove) {
-  const position = { before: '前', after: '後', last: '子Pageの末尾' }[input.placement]
-  return `「${target.title}」の${position}`
-}
-
-export function useTreeReorder(tree: Tree, showTags: boolean, current: string | null,
+export function useTreeReorder(tree: Tree, showTags: boolean, current: string | null, tab: number, open: boolean,
+  selection: { effective: ReadonlySet<string>; roots: readonly string[] },
   onReorder: (input: TreeMove) => Promise<void>, expand: (path: string[]) => boolean) {
   const rows = useMemo(() => reorderRows(tree), [tree])
   const list = useRef<HTMLUListElement>(null)
   const drag = useRef<Drag | null>(null)
   const request = useRef<{ visible: boolean } | null>(null)
-  const restoreFocus = useRef<{ key: string; revealParent: string | null } | null>(null)
+  const restoreFocus = useRef<{ key: string; reveal: boolean; focus: boolean } | null>(null)
   const [pending, setPending] = useState(false)
   const [status, setStatus] = useState('')
 
@@ -49,13 +47,13 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
     const drop = moved ? dropAt(document.elementFromPoint(event.clientX, event.clientY), event.clientY, gesture) : null
     if (drop) {
       stopDrag()
-      void submit(gesture.row, drop.input, drop.destination)
+      void submit(gesture.row, gesture.handle, drop.input, drop.destination)
     } else cancel()
   })
 
   useLayoutEffect(() => {
     setStatus('')
-    if (showTags) return
+    if (showTags || !open) return
     function escape(event: globalThis.KeyboardEvent) {
       if (event.key === 'Escape' && drag.current) {
         event.preventDefault()
@@ -78,17 +76,17 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
       if (request.current) request.current.visible = false
       restoreFocus.current = null
     }
-  }, [tree.workshop.key, showTags, current])
+  }, [tree.workshop.key, showTags, current, tab, open])
 
   useLayoutEffect(() => {
     const restore = restoreFocus.current
     if (pending || !restore) return
     // 再取得後の祖先を展開し、次のDOM更新を待ってから移動したノブに戻す。
-    const path = parentPath(rows, restore.revealParent)
+    const path = restore.reveal ? parentPath(rows, rows.get(restore.key)?.entry.parent ?? null) : null
     if (path && expand(path)) return
     restoreFocus.current = null
     const root = list.current
-    if (!root || root.closest('[hidden]')) return
+    if (!restore.focus || !root || root.closest('[hidden]')) return
     const branch = root.querySelector<HTMLElement>(`li[data-entry-key="${CSS.escape(restore.key)}"]`)
     const handle = branch?.querySelector<HTMLButtonElement>(':scope > .reader-reorder')
     // 更新で行が差し替わった場合に復帰する。待機中に利用者が移したフォーカスは保つ。
@@ -98,23 +96,31 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
     }
   })
 
-  async function submit(row: ReorderRow, input: TreeMove, destination: string) {
+  async function submit(row: ReorderRow, handle: HTMLButtonElement, input: TreeMove, destination: string) {
     if (request.current) return
     const attempt = { visible: true }
     request.current = attempt
     setPending(true)
-    setStatus(`「${row.entry.title}」を移動しています…`)
-    let revealParent: string | null = null
+    const source = 'entries' in input ? `${input.entries.length}件`
+      : `「${rows.get(input.source_key)?.entry.title ?? row.entry.title}」`
+    setStatus(`${source}を移動しています…`)
+    let reveal = false
+    let focus = true
+    function focusMoved(event: FocusEvent) {
+      if (event.target !== handle) focus = false
+    }
+    document.addEventListener('focusin', focusMoved)
     try {
       await onReorder(input)
       if (attempt.visible) {
-        revealParent = 'destination_parent_key' in input ? input.destination_parent_key : row.entry.parent
-        setStatus(`「${row.entry.title}」を${destination}に移動しました。`)
+        reveal = true
+        setStatus(`${source}を${destination}に移動しました。`)
       }
     } catch {
       if (attempt.visible) setStatus('')
     } finally {
-      if (attempt.visible) restoreFocus.current = { key: row.entry.key, revealParent }
+      document.removeEventListener('focusin', focusMoved)
+      if (attempt.visible) restoreFocus.current = { key: row.entry.key, reveal, focus }
       request.current = null
       setPending(false)
     }
@@ -123,27 +129,20 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
   function dropAt(hit: Element | null, y: number, gesture: Drag) {
     const branch = hit?.closest<HTMLElement>('li.reader-branch')
     if (!branch || !list.current?.contains(branch)) return null
-    const target = rows.get(branch.dataset.entryKey ?? '')
+    const target = gesture.rows.get(branch.dataset.entryKey ?? '')
     if (!target) return null
     // 展開中の親の開閉ボタンは配下まで伸びる。挿入先の判定には見出し行の高さだけを使う。
     const rect = branch.querySelector(':scope > .reader-entry')!.getBoundingClientRect()
-    const placement = rowPlacement(gesture.row.entry, target.entry, (y - rect.top) / rect.height)
-    if (!placement) return null
-    if (placement === 'tag-boundary') {
-      const move = tagBoundaryMove(rows, gesture.row, target)
-      if (!move) return null
+    const move = dropTreeMove(gesture.rows, gesture.roots, target, (y - rect.top) / rect.height)
+    if (!move) return null
+    if (move.firstTag) {
       const firstTagRow = list.current.querySelector<HTMLElement>(`li[data-entry-key="${CSS.escape(move.firstTag.key)}"]`)
       const tagTop = firstTagRow?.getBoundingClientRect().top
       const pane = list.current.closest('.reader-nav-body')?.getBoundingClientRect()
       const boundary = tagTop !== undefined && pane && tagTop >= pane.top && tagTop < pane.bottom ? firstTagRow : null
-      const kind = gesture.row.entry.kind
-      return {
-        input: move.input, branch: boundary ?? branch, marker: boundary ? 'before' : 'last',
-        destination: kind === 'tag' ? 'Local Tagの先頭' : kind === 'page' ? 'Book直下のPageの末尾' : 'WorkShopのBookの末尾',
-      }
+      if (boundary) return { ...move, branch: boundary, marker: 'before' }
     }
-    const input = treeMove(rows, gesture.row, target.entry.key, placement)
-    return input && { branch, input, marker: placement, destination: moveDestination(target.entry, input) }
+    return { ...move, branch }
   }
 
   function preview(gesture: Drag) {
@@ -176,7 +175,7 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
   useLayoutEffect(() => {
     // 更新前に選んだ親・アンカー・版を、更新後に同じ座標にある行に読み替えない。
     cancel()
-  }, [rows])
+  }, [rows, selection])
 
   function move(event: PointerEvent) {
     const gesture = drag.current
@@ -189,6 +188,10 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
   }
 
   function handleProps(row: ReorderRow) {
+    function pick() {
+      return moveRoots(rows, selection, row.entry.key)
+    }
+
     return {
       'aria-disabled': pending || undefined,
       onPointerDown(event: PointerEvent<HTMLButtonElement>) {
@@ -196,8 +199,13 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
         event.preventDefault()
         const handle = event.currentTarget
         handle.focus({ preventScroll: true })
+        const roots = pick()
+        if (!roots) {
+          setStatus('選択した項目はまとめて移動できません。')
+          return
+        }
         handle.setPointerCapture(event.pointerId)
-        drag.current = { row, handle, pointerId: event.pointerId, x: event.clientX, y: event.clientY, started: false }
+        drag.current = { row, roots, rows, handle, pointerId: event.pointerId, x: event.clientX, y: event.clientY, started: false }
       },
       onBlur: cancel,
       onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
@@ -205,12 +213,10 @@ export function useTreeReorder(tree: Tree, showTags: boolean, current: string | 
           || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
         event.preventDefault()
         if (request.current || drag.current || event.repeat) return
-        const up = event.key === 'ArrowUp'
-        const anchor = row.siblings[row.index + (up ? -1 : 1)]
-        if (anchor) {
-          const input = treeMove(rows, row, anchor.key, up ? 'before' : 'after')
-          if (input) void submit(row, input, moveDestination(anchor, input))
-        } else setStatus(`「${row.entry.title}」はすでに${up ? '先頭' : '末尾'}です。`)
+        const roots = pick()
+        const move = roots && keyboardTreeMove(rows, roots, event.key === 'ArrowUp')
+        if (move) void submit(row, event.currentTarget, move.input, move.destination)
+        else setStatus('この方向には移動できません。')
       },
     }
   }

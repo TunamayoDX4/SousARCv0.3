@@ -54,6 +54,7 @@ export default function Reader({ owner, accountControls }: {
   const navOpen = narrow ? mobileNav : desktopNav
   const reader = useRef<HTMLDivElement>(null)
   const editorSessions = useRef(new Set<string>())
+  const movingWorkshops = useRef(new Set<string>())
   const focusAfterClose = useRef(false)
   const focusAfterPage = useRef<PageRequest | 'editor' | null>(null)
   const pageHandoffs = useRef(new Map<string, { key: string; forget: () => Promise<void> }>())
@@ -143,11 +144,18 @@ export default function Reader({ owner, accountControls }: {
     })
   }
 
-  function onReorder(key: string, input: TreeMove) {
-    return applyTreeMove(key, input, async () => {
-      await trees.refreshOrder(key)
-      setOrderRefresh(value => value + 1)
-    })
+  async function onReorder(key: string, input: TreeMove) {
+    // WorkShopを切り替えてナビが再マウントされても、同じツリーへの書き込みは重ねない。
+    if (movingWorkshops.current.has(key)) throw new Error('文書ツリーの移動を処理中です。')
+    movingWorkshops.current.add(key)
+    try {
+      await applyTreeMove(key, input, async () => {
+        await trees.refreshOrder(key)
+        setOrderRefresh(value => value + 1)
+      })
+    } finally {
+      movingWorkshops.current.delete(key)
+    }
   }
 
   function onSaved(id: number, sessionId: string, receipt: SaveReceipt) {
@@ -416,7 +424,7 @@ export default function Reader({ owner, accountControls }: {
             </select>
           </label>}
           {workshop && <ResourceStatus name="文書ツリー" phase={refreshFailed ? 'error' : phase} retry={() => trees.retry(workshop.key)} />}
-          {tree && <Navigation key={tree.workshop.key} tree={tree} showTags={current.tags}
+          {tree && <Navigation key={tree.workshop.key} tree={tree} showTags={current.tags} tab={current.id} open={navOpen}
             onReorder={input => onReorder(tree.workshop.key, input)}
             current={current.showingSearch ? null : entry?.key ?? null} onOpen={target => openEntry(current, target)} />}
         </div>

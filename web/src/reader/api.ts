@@ -25,6 +25,7 @@ export const readerRoutes = {
   tree: (key: string) => `/workshops/${encodeURIComponent(key)}/tree?order_versions=true`,
   reorder: (key: string) => `/workshops/${encodeURIComponent(key)}/tree/reorder`,
   movePage: (key: string) => `/workshops/${encodeURIComponent(key)}/tree/move-page`,
+  moveEntries: (key: string) => `/workshops/${encodeURIComponent(key)}/tree/move-entries`,
   document: (key: string) => `/documents/${encodeURIComponent(key)}`,
   documentHeader: (key: string) => `/document-header?key=${encodeURIComponent(key)}`,
   resolveAddress: (path: string) => `/document-header?path=${encodeURIComponent(path)}`,
@@ -72,9 +73,9 @@ export class PageIdConflict extends ReaderHttpError {
 
 export async function moveTreeEntry(workshop: string, input: TreeMove): Promise<MovePageReceipt | null> {
   const { encodeWrite, decode } = await import('../wasm.ts')
-  const movingPage = 'destination_parent_key' in input
-  const body = new Uint8Array(await encodeWrite(movingPage ? 'movePage' : 'reorder', input))
-  const route = movingPage ? readerRoutes.movePage(workshop) : readerRoutes.reorder(workshop)
+  const kind = 'entries' in input ? 'moveEntries' : 'destination_parent_key' in input ? 'movePage' : 'reorder'
+  const body = new Uint8Array(await encodeWrite(kind, input))
+  const route = readerRoutes[kind](workshop)
   const response = await fetch('/api/v1' + route, {
     method: 'POST',
     credentials: 'same-origin',
@@ -83,8 +84,8 @@ export async function moveTreeEntry(workshop: string, input: TreeMove): Promise<
     body,
   })
   if (response.status === 401) window.dispatchEvent(new Event('sousarc-session-expired'))
-  if (!movingPage && response.status === 204) return null
-  if (movingPage && response.headers.get('content-type')?.split(';', 1)[0].trim() === 'application/msgpack') {
+  if (kind === 'reorder' && response.status === 204) return null
+  if (kind !== 'reorder' && response.headers.get('content-type')?.split(';', 1)[0].trim() === 'application/msgpack') {
     if (response.status === 200) {
       return await decode('movePageReceipt', new Uint8Array(await response.arrayBuffer())) as MovePageReceipt
     }

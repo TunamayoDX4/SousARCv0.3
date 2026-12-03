@@ -51,6 +51,20 @@ export interface MovePage {
   destination_revision: string
 }
 
+export interface MoveEntrySource {
+  source_key: string
+  source_parent_key: string | null
+  source_revision: string
+}
+
+export interface MoveEntries {
+  entries: MoveEntrySource[]
+  destination_parent_key: string | null
+  destination_revision: string
+  placement: MovePage['placement']
+  anchor_key: string | null
+}
+
 export interface SuspendedTag {
   page_key: string
   tag_key: string
@@ -64,7 +78,7 @@ export interface MovePageConflict {
   conflicts: { id: string }[]
 }
 
-export type TreeMove = ReorderEntries | MovePage
+export type TreeMove = ReorderEntries | MovePage | MoveEntries
 
 export interface Hit {
   entry: Entry

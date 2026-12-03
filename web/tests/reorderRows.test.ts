@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parentPath, reorderRows, rowPlacement, tagBoundaryMove, treeMove } from '../src/reader/reorderRows.ts'
+import { dropTreeMove, keyboardTreeMove, moveRoots, parentPath, reorderRows, rowPlacement, tagBoundaryMove, treeMove } from '../src/reader/reorderRows.ts'
+import { groupEntries } from '../src/reader/tree.ts'
+import { emptySelection, retainSelection, selectedBranches, selectRow, treeOrder } from '../src/reader/treeSelection.ts'
 import type { Entry, Tree } from '../src/reader/types.ts'
 
 const workshop = { key: 'workshop', id: 'ws', title: '資料' }
@@ -163,4 +165,161 @@ test('旧形式のツリーで見えていない親を区別し、親が欠落�
   assert.equal(treeMove(legacy, legacy.get('C1')!, 'A1', 'last'), null)
   assert.equal(treeMove(legacy, legacy.get('C1')!, 'D1', 'last'), null)
   for (const key of ['親のないPage', '入れ子のBook', '親のないBookタグ']) assert.equal(legacy.has(key), false)
+})
+
+const plain = { ctrlKey: false, metaKey: false, shiftKey: false }
+const ctrl = { ...plain, ctrlKey: true }
+const shift = { ...plain, shiftKey: true }
+const ordered = { workshop, entries: [
+  entry('Book', 'book'), ...['A', 'B', 'C', 'D', 'E'].map(key => entry(key, 'page', 'Book')),
+] }
+
+test('ShiftとCtrl/Metaは別の基点の規則を使い、移動根は選択順によらず表示順になる', () => {
+  const order = treeOrder(groupEntries(ordered.entries))
+  const visible = order.map(row => row.key)
+  const moveRows = reorderRows(ordered)
+  const B = selectRow(emptySelection, visible, 'B', plain)
+  const backwards = selectRow(B, visible, 'A', { ...ctrl, shiftKey: true })
+  assert.deepEqual([...backwards.explicit], ['A', 'B'])
+  assert.equal(backwards.anchor, 'B')
+  const forwards = selectRow(backwards, visible, 'C', shift)
+  assert.deepEqual([...forwards.explicit], ['B', 'C'])
+  const reverseCtrl = selectRow(selectRow(emptySelection, visible, 'C', plain), visible, 'A', ctrl)
+  assert.deepEqual([...reverseCtrl.explicit], ['C', 'A'])
+  const toggled = selectRow(reverseCtrl, visible, 'C', { ...plain, metaKey: true })
+  assert.deepEqual([...toggled.explicit], ['A'])
+  assert.equal(toggled.anchor, 'C')
+  assert.deepEqual([...selectRow(toggled, visible, 'E', shift).explicit], ['C', 'D', 'E'])
+
+  const initial = ['A', 'B', 'C', 'D', 'E']
+  for (const [selection, expected] of [
+    [forwards, ['A', 'D', 'B', 'C', 'E']],
+    [reverseCtrl, ['B', 'D', 'A', 'C', 'E']],
+  ] as const) {
+    const branches = selectedBranches(order, selection)
+    const roots = moveRoots(moveRows, branches, 'C')!
+    const input = dropTreeMove(moveRows, roots, moveRows.get('E')!, 0.1)?.input
+    assert.ok(input && 'entries' in input)
+    assert.equal(input.anchor_key, 'E')
+    assert.equal(input.placement, 'before')
+    const inserted = input.entries.map(source => source.source_key)
+    const remaining = initial.filter(key => !inserted.includes(key))
+    remaining.splice(remaining.indexOf(input.anchor_key!), 0, ...inserted)
+    assert.deepEqual(remaining, expected)
+  }
+})
+
+test('可視範囲は折りたたみを飛ばし、隠れた明示選択と消えた基点を区別する', () => {
+  const groups = groupEntries(tree.entries)
+  const full = treeOrder(groups)
+  const visible = treeOrder(groups, new Set(['B2'])).map(row => row.key)
+  const selected = selectRow(emptySelection, full.map(row => row.key), 'B21', plain)
+  const reset = selectRow(selected, visible, 'B1', shift)
+  assert.deepEqual([...reset.explicit], ['B1'])
+  assert.equal(reset.anchor, 'B1')
+  const range = selectRow(selectRow(emptySelection, visible, 'B2', plain), visible, 'B1', shift)
+  assert.deepEqual([...range.explicit], ['B2', 'B1'])
+  assert.ok(selectedBranches(full, range).effective.has('B21'))
+  assert.equal(retainSelection(selected, new Set(full.map(row => row.key))), selected)
+  assert.deepEqual(retainSelection(selected, new Set(visible)), emptySelection)
+})
+
+test('祖先を外すと明示選択した子だけが残り、暗黙のPageノブではBookの位置規則を使う', () => {
+  const order = treeOrder(groupEntries(tree.entries))
+  const visible = order.map(row => row.key)
+  const book = selectRow(emptySelection, visible, 'B', plain)
+  const child = selectRow(book, visible, 'B2', ctrl)
+  const branches = selectedBranches(order, child)
+  assert.deepEqual([...branches.effective], ['B', 'B2', 'B21', 'B1', 'BT', 'BT2'])
+  assert.deepEqual(branches.roots, ['B'])
+  const fromImplicitChild = moveRoots(rows, branches, 'B21')!
+  assert.deepEqual(dropTreeMove(rows, fromImplicitChild, rows.get('A')!, 0.6)?.input, {
+    source_key: 'B', anchor_key: 'A', placement: 'after', base_revision: '002',
+  })
+  assert.equal(dropTreeMove(rows, fromImplicitChild, rows.get('BT')!, 0.6), null)
+  assert.deepEqual(moveRoots(rows, branches, 'A1')?.map(row => row.entry.key), ['A1'])
+  const removed = selectRow(child, visible, 'B', ctrl)
+  const remaining = selectedBranches(order, removed)
+  assert.deepEqual([...remaining.effective], ['B2', 'B21'])
+  assert.deepEqual(remaining.roots, ['B2'])
+})
+
+test('別親のPageを直接の親・版とともに送り、移動先と共有する兄弟版も含める', () => {
+  const order = treeOrder(groupEntries(tree.entries))
+  const selection = { explicit: new Set(['A11', 'B21', 'B1']), anchor: 'B1' }
+  const roots = moveRoots(rows, selectedBranches(order, selection), 'A11')!
+  const entries = [
+    { source_key: 'B21', source_parent_key: 'B2', source_revision: '0' },
+    { source_key: 'B1', source_parent_key: 'B', source_revision: '版-α' },
+    { source_key: 'A11', source_parent_key: 'A1', source_revision: '版-β' },
+  ]
+  assert.deepEqual(dropTreeMove(rows, roots, rows.get('B2')!, 0.1)?.input, {
+    entries, destination_parent_key: 'B', destination_revision: '版-α', anchor_key: 'B2', placement: 'before',
+  })
+  assert.deepEqual(dropTreeMove(rows, roots, rows.get('A')!, 0.5)?.input, {
+    entries, destination_parent_key: 'A', destination_revision: '0', anchor_key: null, placement: 'last',
+  })
+  const intoEmpty = moveRoots(rows, selectedBranches(order, { ...selection, explicit: new Set(['B21', 'B1']) }), 'B1')!
+  assert.deepEqual(dropTreeMove(rows, intoEmpty, rows.get('A11')!, 0.5)?.input, {
+    entries: entries.slice(0, 2), destination_parent_key: 'A11', destination_revision: '空のグループの版',
+    anchor_key: null, placement: 'last',
+  })
+})
+
+test('混在・異なる所有元・到達不能・選択枝自身とその子孫へのドロップを全件拒否する', () => {
+  const broken = { ...tree, entries: [...tree.entries, entry('orphan', 'page', 'missing')] }
+  const moveRows = reorderRows(broken)
+  const order = treeOrder(groupEntries(broken.entries))
+  const pick = (...keys: string[]) => moveRoots(moveRows, selectedBranches(order, {
+    explicit: new Set(keys), anchor: keys[0],
+  }), keys[0])
+  for (const keys of [['B2', 'A'], ['BT', 'WS1'], ['WS1', 'G'], ['B1', 'orphan'], ['B2', '別の本']]) {
+    assert.equal(pick(...keys), null)
+  }
+  const roots = pick('B2', 'A11')!
+  for (const key of ['B2', 'B21', 'A11', 'orphan', 'WS1']) {
+    for (const fraction of [0.1, 0.5, 0.9]) assert.equal(dropTreeMove(moveRows, roots, moveRows.get(key)!, fraction), null)
+  }
+  assert.equal(dropTreeMove(moveRows, pick('B2', 'B1')!, moveRows.get('B')!, 0.5), null)
+})
+
+test('Alt＋矢印は全根を両端の外側へまとめて動かし、端や別親では送信しない', () => {
+  const order = treeOrder(groupEntries(ordered.entries))
+  const moveRows = reorderRows(ordered)
+  const pick = (...keys: string[]) => moveRoots(moveRows, selectedBranches(order, {
+    explicit: new Set(keys), anchor: keys[0],
+  }), keys[0])!
+  const roots = pick('D', 'B')
+  for (const [up, anchor_key, placement] of [[true, 'A', 'before'], [false, 'E', 'after']] as const) {
+    assert.deepEqual(keyboardTreeMove(moveRows, roots, up)?.input, {
+      entries: ['B', 'D'].map(source_key => ({ source_key, source_parent_key: 'Book', source_revision: '0' })),
+      destination_parent_key: 'Book', destination_revision: '0', anchor_key, placement,
+    })
+  }
+  assert.equal(keyboardTreeMove(moveRows, pick('A', 'C'), true), null)
+  assert.equal(keyboardTreeMove(moveRows, pick('B', 'E'), false), null)
+  assert.equal(keyboardTreeMove(rows, [rows.get('B1')!, rows.get('A11')!], false), null)
+})
+
+test('Tag境界では表示用の先頭Tagを保ち、移動根を除いた兄弟をアンカーにする', () => {
+  const extended = { ...tree, entries: [...tree.entries, entry('BT3', 'tag', 'B', 'book'), entry('C', 'book')] }
+  const moveRows = reorderRows(extended)
+  const order = treeOrder(groupEntries(extended.entries))
+  const pick = (...keys: string[]) => moveRoots(moveRows, selectedBranches(order, {
+    explicit: new Set(keys), anchor: keys[0],
+  }), keys[0])!
+  const tagMove = dropTreeMove(moveRows, pick('BT', 'BT3'), moveRows.get('B21')!, 0.5)!
+  assert.equal(tagMove.firstTag?.key, 'BT')
+  assert.deepEqual(tagMove.input, {
+    entries: ['BT', 'BT3'].map(source_key => ({ source_key, source_parent_key: 'B', source_revision: '0' })),
+    destination_parent_key: 'B', destination_revision: '0', anchor_key: 'BT2', placement: 'before',
+  })
+  const bookMove = dropTreeMove(moveRows, pick('C', 'B'), moveRows.get('WS2')!, 0.5)!
+  assert.equal(bookMove.firstTag?.key, 'WS1')
+  assert.deepEqual(bookMove.input, {
+    entries: ['B', 'C'].map(source_key => ({ source_key, source_parent_key: null, source_revision: '002' })),
+    destination_parent_key: null, destination_revision: '002', anchor_key: 'A', placement: 'after',
+  })
+  assert.equal(dropTreeMove(moveRows, pick('BT', 'BT2', 'BT3'), moveRows.get('B')!, 0.5), null)
+  assert.equal(dropTreeMove(moveRows, pick('B', 'A', 'C'), moveRows.get('WS2')!, 0.5), null)
 })

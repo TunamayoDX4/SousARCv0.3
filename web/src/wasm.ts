@@ -22,7 +22,7 @@ export async function decode(kind: string, bytes: Uint8Array) {
   return decodeWasm(kind, bytes)
 }
 
-export async function encodeWrite(kind: 'create' | 'update' | 'reorder' | 'movePage' | 'library', value: unknown): Promise<Uint8Array> {
+export async function encodeWrite(kind: 'create' | 'update' | 'reorder' | 'movePage' | 'moveEntries' | 'library', value: unknown): Promise<Uint8Array> {
   await load()
   if (value && typeof value === 'object') {
     if ('short_summary' in value && typeof value.short_summary === 'string' && value.short_summary) {
