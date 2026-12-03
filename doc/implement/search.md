@@ -13,3 +13,9 @@ GET /api/v1/search/capabilities は同名のworkshop/bookクエリを取り、{m
 sousarc-search (crates/search) は HTTP・DB から独立する。公開型 SearchRequest、SearchDocument、Fragment、SearchResponse と、run(&SearchRequest, &[SearchDocument], Option<&dyn Analyzer>) -> Result<SearchResponse,String> を提供する。SearchDocument のフィールドは entry: sousarc_model::Entry、fragments: Vec<Fragment>、snippet: String（要約→概要、どちらもなければ空）。Fragment は field: String、anchor: Option<String>、text: String。文書配列順がツリー順。フィールド名は title、id、summary、overview、heading、body。前処理は原文位置と分割前の断片を保持する。Analyzer は fn analyze(&self, text: &str) -> Result<Vec<Token>,String>。Token は surface: String、base_form: Option<String>、reading: Option<String>、part_of_speech: Option<String>、start: usize、end: usize。辞書識別子はデプロイ側が保持する。検索方式は exact、prefix、partial、regex、distance、bm25、vector。vectorの提供方式は能力照会と説明に明記する。
 
 GET互換用は共有の前方一致・節選択ルールを既存の範囲索引に適用する。MCPには認証セッションに結び付けたBook限定の委任を用い、利用者入力から所有者を決めない。コンテンツキャッシュは毎回権威へ認可・版の照合を行う。
+
+## 文書間の距離
+
+要求の任意項目 context は {active_documents: [UUID], anchor_page: UUID}。各ペインに表示中の閲覧・編集文書をアクティブ文書とし、検索開始時に固定する。詳細検索は任意の起点を選択できる。編集のタグ検索は編集元を anchor_page とする。
+
+認可済み・同一検索範囲の文書で、親子、同一WorkShop配下のルート同士（WorkShopを1ノードとする）、付与済みタグ、本文・概要の内部リンクを双方向の辺とする。外部リンクや範囲外文書を経由しない。入力元が不可視・欠落なら寄与はゼロ。アンカー距離 a と最寄りのアクティブ文書からの距離 d について、得点 = 一致点 × (1 + max(0.20/(1+a), 0.10/(1+d)))。未到達の項はゼロとする。同じ文書が複数ペインや両種の起点にあっても重複加点しない。関連度順の上位件数を選ぶ前に計算する。explain時の proximity に anchor_distance、active_distance、bonus（実際の加算点）を返す。起点指定だけでヒットを作らない。Bookのスナップショットは SearchDocument.links に認可済みのリンク・付与タグの対象キーだけを含める。
