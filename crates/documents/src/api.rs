@@ -179,13 +179,10 @@ async fn document(
 ) -> ApiResult {
   let key = parse_key(&key).ok_or(ApiError::NOT_FOUND)?;
   let catalog = Catalog::load(&state.store, owner).await?;
-  let row = catalog.entry(key).ok_or(ApiError::NOT_FOUND)?;
-  let namespace = row.namespace(owner);
-  let Some(body) = state
-    .store
-    .get(&catalog.body_key(namespace, key))
-    .await?
-  else {
+  let body_key = catalog
+    .visible_body_key(owner, key)
+    .ok_or(ApiError::NOT_FOUND)?;
+  let Some(body) = state.store.get(&body_key).await? else {
     return Ok(StatusCode::NO_CONTENT.into_response());
   };
   let bytes = tokio::task::spawn_blocking(move || {

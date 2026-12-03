@@ -1,12 +1,16 @@
 use super::Selection;
 use crate::{
   api::DocumentState,
-  catalog::{Catalog, EntryRow, parse_key},
+  catalog::{Catalog, EntryRow, Namespace, parse_key},
 };
 use anyhow::{Context, Result};
-use sousarc_model::Scope;
+use sousarc_model::{Kind, Scope};
 use sousarc_search::{Fragment, SearchDocument};
-use std::io::{self, Write};
+use std::{
+  collections::{BTreeSet, HashMap, HashSet},
+  io::{self, Write},
+  sync::Arc,
+};
 use uuid::Uuid;
 
 // Bound both source processing and the searchable corpus. A compressed
@@ -43,12 +47,34 @@ pub(super) async fn collect(
   catalog: &Catalog,
   selection: Selection,
   mut transfer: usize,
+  include_relations: bool,
 ) -> Result<(Vec<SearchDocument>, bool)> {
+  let mut selected: Vec<_> = rows(catalog, selection)
+    .take(MAX_DOCUMENTS + 1)
+    .collect();
+  let mut incomplete = selected.len() > MAX_DOCUMENTS;
+  selected.truncate(MAX_DOCUMENTS);
+  let eligible: Arc<HashSet<_>> =
+    Arc::new(selected.iter().map(|(key, _)| *key).collect());
+  let mut tags = HashMap::new();
+  if include_relations
+    && selected
+      .iter()
+      .any(|(_, row)| row.entry.kind == Kind::Tag)
+    && selected
+      .iter()
+      .any(|(_, row)| row.entry.kind != Kind::Tag)
+  {
+    let (assignments, truncated) =
+      assigned_tags(state, owner, catalog, &eligible).await?;
+    tags = assignments;
+    incomplete |= truncated;
+  }
   let mut documents = Vec::new();
   let mut source = search_bytes(state);
   let mut fragments = MAX_FRAGMENTS;
-  for (key, row) in rows(catalog, selection) {
-    if documents.len() == MAX_DOCUMENTS || fragments == 0 {
+  for (key, row) in selected {
+    if fragments == 0 {
       return Ok((documents, true));
     }
     for text in [
@@ -65,7 +91,9 @@ pub(super) async fn collect(
       };
       source = left;
     }
-    let body_key = catalog.body_key(row.namespace(owner), key);
+    let body_key = catalog
+      .visible_body_key(owner, key)
+      .context("search row missing from the visible catalog")?;
     let body = state.store.get(&body_key).await?;
     if let Some(body) = &body {
       let Some(left) = source.checked_sub(body.len()) else {
@@ -73,19 +101,32 @@ pub(super) async fn collect(
       };
       source = left;
     }
-    let row = row.clone();
+    let mut row = row.clone();
+    row.entry.parent = row
+      .entry
+      .parent
+      .as_deref()
+      .and_then(parse_key)
+      .filter(|key| eligible.contains(key))
+      .map(|key| key.to_string());
+    let targets =
+      include_relations.then(|| Arc::clone(&eligible));
     let limit = source.min(MAX_BODY_BYTES);
     let projected = tokio::task::spawn_blocking(move || {
-      project(row, body, limit)
+      project(row, body, limit, targets.as_deref())
     })
     .await
     .context("join search projection task")?
     .with_context(|| {
       format!("project search document {key}")
     })?;
-    let Some((document, decoded_bytes)) = projected else {
+    let Some((mut document, decoded_bytes)) = projected else {
       return Ok((documents, true));
     };
+    if let Some(keys) = tags.remove(&key) {
+      document.tags =
+        keys.into_iter().map(|key| key.to_string()).collect();
+    }
     let Some(left) = source.checked_sub(decoded_bytes) else {
       return Ok((documents, true));
     };
@@ -107,15 +148,63 @@ pub(super) async fn collect(
     transfer = left;
     documents.push(document);
   }
-  Ok((documents, false))
+  Ok((documents, incomplete))
+}
+
+type AssignedTags = HashMap<Uuid, BTreeSet<Uuid>>;
+
+async fn assigned_tags(
+  state: &DocumentState,
+  owner: Uuid,
+  catalog: &Catalog,
+  eligible: &HashSet<Uuid>,
+) -> Result<(AssignedTags, bool)> {
+  // Even assignments of Global tags live under the current owner's namespace.
+  let prefix = Namespace::Owner(owner).assignment_prefix();
+  let mut tags = AssignedTags::new();
+  let mut remaining = search_bytes(state);
+  for (key, value) in state.store.scan(&prefix).await? {
+    let Some(left) = remaining
+      .checked_sub(key.len().saturating_add(value.len()))
+    else {
+      return Ok((tags, true));
+    };
+    remaining = left;
+    let Some((tag, target)) = key
+      .strip_prefix(&prefix)
+      .and_then(|key| key.split_once('/'))
+      .and_then(|(tag, target)| {
+        Some((parse_key(tag)?, parse_key(target)?))
+      })
+    else {
+      continue;
+    };
+    if eligible.contains(&tag)
+      && eligible.contains(&target)
+      && let (Some(tag_row), Some(target_row)) =
+        (catalog.entry(tag), catalog.entry(target))
+      && tag_row.entry.kind == Kind::Tag
+      && catalog.can_assign(&tag_row.entry, &target_row.entry)
+    {
+      tags.entry(target).or_default().insert(tag);
+    }
+  }
+  Ok((tags, false))
 }
 
 fn project(
   row: EntryRow,
   body: Option<Vec<u8>>,
   limit: usize,
+  eligible: Option<&HashSet<Uuid>>,
 ) -> Result<Option<(SearchDocument, usize)>> {
   let mut fragments = Vec::new();
+  let mut links = BTreeSet::new();
+  let mut visit_link = |key| {
+    if eligible.is_some_and(|keys| keys.contains(&key)) {
+      links.insert(key);
+    }
+  };
   let mut add = |field: &str, text: &str| {
     fragments.push(Fragment {
       field: field.into(),
@@ -130,10 +219,17 @@ fn project(
   if let Some(summary) = &row.short_summary {
     add("summary", summary);
   }
-  let overview = row
-    .overview_markdown
-    .as_deref()
-    .map(sousarc_ssdf::analyze_overview);
+  let overview =
+    row.overview_markdown.as_deref().map(|source| {
+      if eligible.is_some() {
+        sousarc_ssdf::analyze_overview_with_links(
+          source,
+          &mut visit_link,
+        )
+      } else {
+        sousarc_ssdf::analyze_overview(source)
+      }
+    });
   if let Some(overview) = &overview {
     for block in &overview.blocks {
       add("overview", block);
@@ -153,6 +249,9 @@ fn project(
     };
     // Charge decoded SSDF as well as extracted text, including non-searchable markup.
     decoded_bytes = sousarc_ssdf::encode(&document)?.len();
+    if eligible.is_some() {
+      sousarc_ssdf::visit_internal_links(&document, visit_link);
+    }
     fragments.extend(
       sousarc_ssdf::search_fields(&document).into_iter().map(
         |(field, anchor, text)| Fragment {
@@ -171,6 +270,11 @@ fn project(
         .short_summary
         .or_else(|| overview.map(|value| value.text))
         .unwrap_or_default(),
+      links: links
+        .into_iter()
+        .map(|key| key.to_string())
+        .collect(),
+      tags: Vec::new(),
     },
     decoded_bytes,
   )))

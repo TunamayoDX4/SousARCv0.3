@@ -121,27 +121,29 @@ impl TryFrom<String> for LinkTarget {
   }
 }
 
-pub(crate) fn validate_link(target: &str) -> Result<()> {
+pub(crate) fn validate_link(
+  target: &str,
+) -> Result<Option<Uuid>> {
   if let Some(address) = target.strip_prefix("sarcdoc:") {
-    internal_address(address)?;
-  } else {
-    let (scheme, _) = target
-      .split_once("://")
-      .context("expected a link URL")?;
-    ensure!(
-      (scheme.eq_ignore_ascii_case("http")
-        || scheme.eq_ignore_ascii_case("https"))
-        && !target.chars().any(|c| c.is_whitespace()
-          || c.is_control()
-          || matches!(c, '\\' | '\u{feff}')),
-      "expected an HTTP(S) link"
-    );
-    ensure!(
-      url::Url::parse(target)?.has_host(),
-      "expected a link host"
-    );
+    let (key, _) = internal_address(address)?;
+    return Ok(Some(key));
   }
-  Ok(())
+  let (scheme, _) = target
+    .split_once("://")
+    .context("expected a link URL")?;
+  ensure!(
+    (scheme.eq_ignore_ascii_case("http")
+      || scheme.eq_ignore_ascii_case("https"))
+      && !target.chars().any(|c| c.is_whitespace()
+        || c.is_control()
+        || matches!(c, '\\' | '\u{feff}')),
+    "expected an HTTP(S) link"
+  );
+  ensure!(
+    url::Url::parse(target)?.has_host(),
+    "expected a link host"
+  );
+  Ok(None)
 }
 
 fn internal_address(address: &str) -> Result<(Uuid, &str)> {
@@ -157,6 +159,12 @@ fn internal_address(address: &str) -> Result<(Uuid, &str)> {
     "expected canonical sarcdoc UUID"
   );
   Ok((key, suffix))
+}
+
+fn internal_link(target: &str) -> Option<Uuid> {
+  let (key, _) =
+    internal_address(target.strip_prefix("sarcdoc:")?).ok()?;
+  Some(key)
 }
 
 pub(crate) fn remapped_link(
@@ -594,6 +602,67 @@ impl WalkKeys for Cell {
 }
 
 type SearchField = (String, String, String);
+
+/// Visit the document UUID in each internal link, including links to an anchor.
+pub fn visit_internal_links(
+  document: &Document,
+  mut visit: impl FnMut(Uuid),
+) {
+  if document.0.schema_version == 2 {
+    document.0.root.visit_links(&mut visit);
+  }
+}
+
+impl Block {
+  fn visit_links(&self, visit: &mut impl FnMut(Uuid)) {
+    match self {
+      Self::Section { children, .. }
+      | Self::Quote { children, .. } => {
+        for block in children {
+          block.visit_links(visit);
+        }
+      }
+      Self::List { children, .. } => {
+        for ListItem::ListItem { children, .. } in children {
+          for block in children {
+            block.visit_links(visit);
+          }
+        }
+      }
+      Self::Table { children, .. } => {
+        for Row::TableRow { children, .. } in children {
+          for Cell::TableCell { children, .. } in children {
+            visit_inline_links(children, visit);
+          }
+        }
+      }
+      Self::Paragraph { children, .. } => {
+        visit_inline_links(children, visit);
+      }
+      Self::Code { .. } => {}
+    }
+  }
+}
+
+fn visit_inline_links(
+  nodes: &[Inline],
+  visit: &mut impl FnMut(Uuid),
+) {
+  for node in nodes {
+    match node {
+      Inline::Link { href, .. } => {
+        if let Some(key) = internal_link(&href.0) {
+          visit(key);
+        }
+      }
+      Inline::Strong { children, .. }
+      | Inline::Emphasis { children, .. } => {
+        visit_inline_links(children, visit);
+      }
+      Inline::Text { .. } | Inline::Code { .. } => {}
+    }
+  }
+}
 
 /// 見出しと本文を、そのセクションのアンカーと組にして検索に渡す。
 pub fn search_fields(document: &Document) -> Vec<SearchField> {

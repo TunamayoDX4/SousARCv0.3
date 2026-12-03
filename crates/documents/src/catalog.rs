@@ -77,8 +77,12 @@ impl Namespace {
     self.prefix("index")
   }
 
+  pub(crate) fn assignment_prefix(self) -> String {
+    self.prefix("assignment")
+  }
+
   pub(crate) fn assignments(self, tag: Uuid) -> String {
-    format!("{}{tag}/", self.prefix("assignment"))
+    format!("{}{tag}/", self.assignment_prefix())
   }
 
   pub(crate) fn assignment(
@@ -374,6 +378,15 @@ impl Catalog {
     } else {
       namespace.body(key)
     }
+  }
+
+  pub(crate) fn visible_body_key(
+    &self,
+    owner: Uuid,
+    key: Uuid,
+  ) -> Option<String> {
+    let row = self.entry(key)?;
+    Some(self.body_key(row.namespace(owner), key))
   }
 
   pub(crate) fn next_order(

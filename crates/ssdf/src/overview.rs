@@ -11,6 +11,7 @@ use comrak::{
 use serde::Serialize;
 use std::{cell::Cell, fmt};
 use unicode_width::UnicodeWidthStr;
+use uuid::Uuid;
 
 mod copy;
 pub use copy::remap_overview_links;
@@ -78,6 +79,13 @@ fn parse<'a>(
 /// 安全なHTMLと、同じ構文木から得た表示文字・表示ブロック・使用量。
 /// 解析が完了したときだけ表示幅を返す。編集・保存の検証はこの関数を使う。
 pub fn try_analyze_overview(source: &str) -> Result<Overview> {
+  try_analyze(source, None)
+}
+
+fn try_analyze(
+  source: &str,
+  visit_link: Option<&mut dyn FnMut(Uuid)>,
+) -> Result<Overview> {
   let arena = Arena::new();
   let options = options();
   let root = parse(&arena, source, &options)?;
@@ -88,7 +96,10 @@ pub fn try_analyze_overview(source: &str) -> Result<Overview> {
     &mut html,
     &Default::default(),
     render,
-    DisplayText::default(),
+    DisplayText {
+      visit_link,
+      ..DisplayText::default()
+    },
   )
   .expect("writing to a String");
   let text = displayed.blocks.join("\n");
@@ -102,34 +113,46 @@ pub fn try_analyze_overview(source: &str) -> Result<Overview> {
 
 /// 保存済みデータは、現在の解析上限を超えていても全文を閲覧・索引化できる。
 pub fn analyze_overview(source: &str) -> Overview {
-  try_analyze_overview(source).unwrap_or_else(|_| {
-    let text = legacy_literal(source)
-      .unwrap_or_else(|| source.to_owned());
-    let mut html = String::from("<pre>");
-    html::escape(&mut html, &text)
-      .expect("writing to a String");
-    html.push_str("</pre>");
-    Overview {
-      units: summary_units(&text),
-      blocks: text
-        .split(['\r', '\n', '\u{2028}', '\u{2029}'])
-        .filter(|line| !line.is_empty())
-        .map(str::to_owned)
-        .collect(),
-      text,
-      html,
-    }
-  })
+  try_analyze_overview(source)
+    .unwrap_or_else(|_| literal_overview(source))
+}
+
+/// Analyze the displayed overview and visit its internal link targets in the same pass.
+pub fn analyze_overview_with_links(
+  source: &str,
+  mut visit: impl FnMut(Uuid),
+) -> Overview {
+  try_analyze(source, Some(&mut visit))
+    .unwrap_or_else(|_| literal_overview(source))
+}
+
+fn literal_overview(source: &str) -> Overview {
+  let text =
+    legacy_literal(source).unwrap_or_else(|| source.to_owned());
+  let mut html = String::from("<pre>");
+  html::escape(&mut html, &text).expect("writing to a String");
+  html.push_str("</pre>");
+  Overview {
+    units: summary_units(&text),
+    blocks: text
+      .split(['\r', '\n', '\u{2028}', '\u{2029}'])
+      .filter(|line| !line.is_empty())
+      .map(str::to_owned)
+      .collect(),
+    text,
+    html,
+  }
 }
 
 #[derive(Default)]
-struct DisplayText {
+struct DisplayText<'a> {
   blocks: Vec<String>,
   block: String,
   pending_space: bool,
+  visit_link: Option<&'a mut dyn FnMut(Uuid)>,
 }
 
-impl DisplayText {
+impl DisplayText<'_> {
   fn push(&mut self, value: &str, literal: bool) {
     for c in value.chars() {
       match c {
@@ -163,14 +186,22 @@ impl DisplayText {
 }
 
 fn render<'a>(
-  ctx: &mut html::Context<DisplayText>,
+  ctx: &mut html::Context<DisplayText<'_>>,
   node: Node<'a>,
   entering: bool,
 ) -> Result<ChildRendering, fmt::Error> {
   let data = node.data();
   match &data.value {
-    V::Link(link) if validate_link(&link.url).is_err() => {
-      return Ok(ChildRendering::HTML);
+    V::Link(link) => {
+      let Ok(internal_key) = validate_link(&link.url) else {
+        return Ok(ChildRendering::HTML);
+      };
+      if entering
+        && let Some(visit) = ctx.user.visit_link.as_mut()
+        && let Some(key) = internal_key
+      {
+        visit(key);
+      }
     }
     V::Image(_) => {
       if entering {

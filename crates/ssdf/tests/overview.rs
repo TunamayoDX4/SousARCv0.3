@@ -1,12 +1,40 @@
 use sousarc_ssdf::{
-  analyze_overview, legacy_overview, remap_overview_links,
-  summary_units, try_analyze_overview,
+  analyze_overview, analyze_overview_with_links,
+  legacy_overview, remap_overview_links, summary_units,
+  try_analyze_overview,
 };
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
 const OLD: &str = "01a1cdde-1b0b-7fde-8102-7cfcf0df912f";
 const NEW: &str = "01a1cdde-1b0b-7fde-8102-7cfcf0df9130";
+
+#[test]
+fn only_rendered_internal_links_are_visited() {
+  let source = format!(
+    "[inline](sarcdoc:{OLD}#AAAAAAAAAAA) [label][ref] <sarcdoc:{OLD}>\n\n\
+     [ref]: sarcdoc:{NEW}\n[unused]: sarcdoc:{NEW}\n\n\
+     `[code](sarcdoc:{NEW})` sarcdoc:{NEW}\n\n\
+     ![image](sarcdoc:{NEW}) ![[alt](sarcdoc:{NEW})](image.png)\n\n\
+     <a href=\"sarcdoc:{NEW}\">raw</a> [bad](sarcdoc:{NEW}#AAAAAAAAAAB)"
+  );
+  let mut targets = Vec::new();
+  let overview = analyze_overview_with_links(&source, |key| {
+    targets.push(key)
+  });
+  assert_eq!(overview, analyze_overview(&source));
+  assert_eq!(
+    targets,
+    [OLD, NEW, OLD].map(|key| key.parse::<Uuid>().unwrap())
+  );
+  let over_budget =
+    format!("{source}{}", " ".repeat(1024 * 1024));
+  let fallback =
+    analyze_overview_with_links(&over_budget, |_| {
+      panic!("literal link")
+    });
+  assert_eq!(fallback.text, over_budget);
+}
 
 #[test]
 fn v2_display_width_and_budget_boundaries() {

@@ -9,10 +9,13 @@ mod storage;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
-pub use document::{Document, search_fields};
+pub use document::{
+  Document, search_fields, visit_internal_links,
+};
 pub use overview::{
-  Overview, analyze_overview, legacy_overview,
-  remap_overview_links, summary_units, try_analyze_overview,
+  Overview, analyze_overview, analyze_overview_with_links,
+  legacy_overview, remap_overview_links, summary_units,
+  try_analyze_overview,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use storage::{from_mock, pack, pack_with_limit, unpack};

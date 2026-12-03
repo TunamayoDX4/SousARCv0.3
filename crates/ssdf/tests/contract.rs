@@ -14,7 +14,7 @@ use sousarc_model::{
 };
 use sousarc_ssdf::{
   Document, decode_named, encode, from_mock, pack,
-  pack_with_limit, search_fields, unpack,
+  pack_with_limit, search_fields, unpack, visit_internal_links,
 };
 use std::{collections::HashSet, fs, path::Path};
 
@@ -423,6 +423,52 @@ fn v2_preserves_keys_version_code_and_link_search_text() {
   assert_eq!(
     serde_json::to_value(emptied).unwrap()["schema_version"],
     2
+  );
+}
+
+#[test]
+fn internal_links_visit_typed_nodes_at_every_depth() {
+  let mut body = v2_body();
+  let children =
+    body["doc-root"]["children"].as_array_mut().unwrap();
+  let link = children[0]["children"][0].clone();
+  let internal = format!("sarcdoc:{MONEY}");
+  let nested_link = json!({
+    "type": "emphasis",
+    "children": [{"type": "strong", "children": [link]}],
+  });
+  children.push(json!({
+    "type": "quote",
+    "children": [{
+      "type": "list", "ordered": false,
+      "children": [{"type": "list_item", "children": [{
+        "type": "paragraph", "children": [nested_link],
+      }]}],
+    }],
+  }));
+  children.push(json!({
+    "type": "table", "children": [{"type": "table_row", "children": [{
+      "type": "table_cell", "children": [
+        {"type": "link", "href": format!("sarcdoc:{WORKSHOP_KEY}"), "children": []},
+        {"type": "link", "href": format!("https://example.test/{internal}"), "children": []},
+        {"type": "text", "text": internal},
+        {"type": "code", "text": internal},
+      ],
+    }]}],
+  }));
+  children.push(json!({"type": "code_block", "language": "markdown", "text": internal}));
+  let mut targets = Vec::new();
+  visit_internal_links(&import(&body).unwrap(), |key| {
+    targets.push(key)
+  });
+  assert_eq!(
+    targets,
+    [MONEY, MONEY, WORKSHOP_KEY]
+      .map(|key| key.parse::<uuid::Uuid>().unwrap())
+  );
+  visit_internal_links(
+    &import(&mock_body(Vec::new())).unwrap(),
+    |_| panic!("v1 link"),
   );
 }
 

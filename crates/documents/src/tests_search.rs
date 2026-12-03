@@ -452,6 +452,178 @@ async fn verify_search_endpoints(store: SharedStore) {
 }
 
 #[tokio::test]
+async fn search_relations_use_only_visible_documents_in_scope()
+{
+  let directory = tempfile::tempdir().unwrap();
+  let store = sousarc_fjall::open(directory.path()).unwrap();
+  let f = SearchFixture::write(&store).await;
+  let owner = &f.owner;
+  let ns = namespace(owner);
+  let foreign_owner = user("foreign");
+  let foreign_ns = namespace(&foreign_owner);
+  let mut batch = Batch::default();
+  let foreign_ws =
+    add_workshop(&mut batch, &foreign_owner, "private");
+  let foreign_book =
+    member(Kind::Book, Some(&foreign_ws), None, "private");
+  add_entry(&mut batch, foreign_ns, foreign_book.clone(), 0);
+
+  let ws = Some(f.workshop.as_str());
+  let result = member(Kind::Page, ws, Some(&f.book), "result");
+  let hidden = member(Kind::Page, ws, Some(&f.book), "hidden");
+  let orphan =
+    member(Kind::Page, ws, Some(&foreign_book), "orphan");
+  for entry in [&result, &hidden, &orphan] {
+    add_entry(&mut batch, ns, entry.clone(), 1);
+  }
+  let key = |entry: &Entry| parse_key(&entry.key).unwrap();
+  put(&mut batch, ns.deletion(key(&hidden)), vec![]);
+  put(
+    &mut batch,
+    ns.body(key(&result)),
+    pack(&sample_body("到達結果")).unwrap(),
+  );
+
+  let targets =
+    [&f.book, &f.book, &f.destination, &foreign_book, &hidden];
+  let links: Vec<_> = targets.into_iter().map(|target| {
+    json!({"type": "link", "href": format!("sarcdoc:{}#{SECTION}", target.key), "children": [{"type": "text", "text": "参照"}]})
+  }).collect();
+  let body = json!({
+    "schema_version": 2,
+    "doc-root": {"type": "section", "heading": {"level": 1, "title": "見出し"},
+      "children": [{"type": "paragraph", "children": links}]},
+  });
+  let body =
+    from_mock(&f.page.key, &serde_json::to_vec(&body).unwrap())
+      .unwrap();
+  put(
+    &mut batch,
+    ns.working_body(key(&f.page)),
+    pack(&body).unwrap(),
+  );
+
+  for (entry, markdown) in [
+    (
+      &f.page,
+      format!(
+        "[Book外](sarcdoc:{}) [他の所有者](sarcdoc:{})",
+        f.destination.key, foreign_book.key
+      ),
+    ),
+    (
+      &f.scoped_tag,
+      format!(
+        "[リンク][ref]\n\n[ref]: sarcdoc:{}#{SECTION}",
+        result.key
+      ),
+    ),
+  ] {
+    put(
+      &mut batch,
+      ns.working_entry(key(entry)),
+      encode(&WorkingEntry {
+        row: EntryRow {
+          entry: entry.clone(),
+          order: 0,
+          short_summary: None,
+          overview_markdown: Some(markdown),
+        },
+        version: WorkingVersion {
+          revision: 2,
+          has_working_body: entry.kind == Kind::Page,
+        },
+      })
+      .unwrap(),
+    );
+  }
+  for tag in [&f.scoped_tag, &f.global_tag] {
+    put(
+      &mut batch,
+      ns.assignment(key(tag), key(&f.page)),
+      vec![],
+    );
+  }
+  let tag = key(&f.scoped_tag);
+  put(
+    &mut batch,
+    foreign_ns.assignment(tag, key(&result)),
+    vec![],
+  );
+  put(
+    &mut batch,
+    ns.assignment(key(&f.page), key(&result)),
+    vec![],
+  );
+  put(&mut batch, ns.assignment(tag, tag), vec![]);
+  advance(&mut batch, ns);
+  assert!(store.commit(batch).await.unwrap());
+
+  let app = writer_app(&store, MAX_BYTES);
+  let snapshot: Snapshot = json_response(
+    get(&app, &f.snapshot_path(), Some(owner)).await,
+  )
+  .await;
+  assert_eq!(snapshot.documents.len(), 4);
+  let document = |entry: &Entry| {
+    snapshot
+      .documents
+      .iter()
+      .find(|doc| doc.entry.key == entry.key)
+      .unwrap()
+  };
+  let source = document(&f.page);
+  assert_eq!(source.links.as_slice(), [f.book.key.as_str()]);
+  assert_eq!(
+    source.tags.as_slice(),
+    [f.scoped_tag.key.as_str()]
+  );
+  assert!(document(&result).tags.is_empty());
+  assert!(document(&f.scoped_tag).tags.is_empty());
+  assert_eq!(
+    document(&f.scoped_tag).links.as_slice(),
+    [result.key.as_str()]
+  );
+  for doc in &snapshot.documents {
+    if let Some(parent) = &doc.entry.parent {
+      assert!(
+        snapshot
+          .documents
+          .iter()
+          .any(|doc| &doc.entry.key == parent)
+      );
+    }
+  }
+
+  let request = json!({
+    "book": f.book.key, "query": "到達結果", "kinds": ["page"], "fields": ["body"], "explain": true,
+    "context": {
+      "anchor_page": f.page.key,
+      "active_documents": [],
+      "weights": {"parent": 0, "child": 0, "tag": 10, "link": 10},
+    },
+  });
+  let response: Value = json_response(
+    post_search(&app, Some(owner), request.clone()).await,
+  )
+  .await;
+  let local = sousarc_search::run(
+    &serde_json::from_value(request).unwrap(),
+    &snapshot.documents,
+    None,
+  )
+  .unwrap();
+  assert_eq!(response, serde_json::to_value(local).unwrap());
+  let hits = response["hits"].as_array().unwrap();
+  assert_eq!(hits.len(), 1);
+  assert_eq!(hits[0]["entry"]["key"], result.key);
+  let proximity = &hits[0]["proximity"];
+  assert_eq!(proximity["anchor_distance"], 2);
+  let strength = proximity["anchor_strength"].as_f64().unwrap();
+  assert!((strength - 0.64).abs() < 1e-9);
+}
+
+#[tokio::test]
 async fn search_budget_returns_complete_documents_before_the_cutoff()
  {
   let store: SharedStore = Arc::new(Memory::default());

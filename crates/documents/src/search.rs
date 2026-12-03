@@ -231,6 +231,10 @@ async fn search(
             &catalog,
             selection,
             search_bytes(state),
+            request.context.as_ref().is_some_and(|context| {
+              context.anchor_page.is_some()
+                || !context.active_documents.is_empty()
+            }),
           )
           .await?
         };
@@ -348,7 +352,7 @@ fn book_revision(
 ) -> Result<String> {
   let mut hash = Sha256::new();
   // Bump when projection or analysis changes so previous snapshots cannot be reused.
-  hash.update(b"sousarc-search-snapshot-v1");
+  hash.update(b"sousarc-search-snapshot-v2");
   hash.update(serde_json::to_vec(&(
     owner,
     selection.book,
@@ -409,7 +413,7 @@ async fn book_view(
       .checked_sub(envelope)
       .ok_or(ApiError(StatusCode::PAYLOAD_TOO_LARGE))?;
     let (documents, incomplete) =
-      collect(state, owner, &catalog, selection, budget)
+      collect(state, owner, &catalog, selection, budget, true)
         .await?;
     if incomplete {
       return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
