@@ -303,7 +303,7 @@ fn tools() -> Value {
         "fields": {"type": "array", "items": {"type": "string"}},
         "kinds": {"type": "array", "items": {"enum": ["book", "page", "tag"]}},
         "sort": {"enum": [null, "relevance", "tree"]},
-        "limit": {"type": ["integer", "null"], "minimum": 0},
+        "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 200},
         "explain": {"type": "boolean"},
         "context": {
           "type": "object",
