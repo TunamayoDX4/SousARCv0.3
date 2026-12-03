@@ -443,18 +443,18 @@ fn styled_text_preserves_keys_search_and_copy_targets() {
     search_fields(&document),
     search_fields(&import(&v2_body()).unwrap())
   );
-  let mut expected = serde_json::to_value(&document).unwrap();
+  let original = MONEY.parse().unwrap();
   let copy = uuid::Uuid::from_u128(7);
   document
-    .remap_links(&[(MONEY.parse().unwrap(), copy)].into())
+    .remap_links(&[(original, copy)].into())
     .unwrap();
   let mut targets = Vec::new();
   visit_internal_links(&document, |key| targets.push(key));
   assert_eq!(targets, [copy]);
-  expected["doc-root"]["children"][0]["children"][0]["children"]
-    [0]["children"][0]["children"][0]["href"] =
-    json!(format!("sarcdoc:{copy}#{TABLE_ANCHOR}"));
-  assert_eq!(serde_json::to_value(document).unwrap(), expected);
+  document
+    .remap_links(&[(copy, original)].into())
+    .unwrap();
+  assert_eq!(encode(&document).unwrap(), raw);
 
   for style in ["italic", "small", "strike"] {
     let mut old = mock_body(vec![json!({
