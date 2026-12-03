@@ -234,6 +234,83 @@ pub struct MovePage {
 #[derive(
   Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
 )]
+#[serde(deny_unknown_fields)]
+pub struct MoveEntrySource {
+  pub source_key: String,
+  #[serde(deserialize_with = "Option::deserialize")]
+  pub source_parent_key: Option<String>,
+  pub source_revision: String,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub struct MoveEntries {
+  #[serde(deserialize_with = "move_entry_sources")]
+  pub entries: Vec<MoveEntrySource>,
+  #[serde(deserialize_with = "Option::deserialize")]
+  pub destination_parent_key: Option<String>,
+  pub destination_revision: String,
+  #[serde(deserialize_with = "enum_name")]
+  pub placement: PagePlacement,
+  #[serde(deserialize_with = "Option::deserialize")]
+  pub anchor_key: Option<String>,
+}
+
+fn move_entry_sources<'de, D: serde::Deserializer<'de>>(
+  input: D,
+) -> Result<Vec<MoveEntrySource>, D::Error> {
+  // WASM also accepts this DTO from JSON, where struct arrays must be rejected.
+  #[derive(Deserialize)]
+  #[serde(transparent)]
+  struct NamedSource(
+    #[serde(deserialize_with = "named_move_entry_source")]
+    MoveEntrySource,
+  );
+
+  Ok(
+    Vec::<NamedSource>::deserialize(input)?
+      .into_iter()
+      .map(|source| source.0)
+      .collect(),
+  )
+}
+
+fn named_move_entry_source<'de, D: serde::Deserializer<'de>>(
+  input: D,
+) -> Result<MoveEntrySource, D::Error> {
+  use serde::de::{
+    MapAccess, Visitor, value::MapAccessDeserializer,
+  };
+
+  struct SourceVisitor;
+  impl<'de> Visitor<'de> for SourceVisitor {
+    type Value = MoveEntrySource;
+
+    fn expecting(
+      &self,
+      f: &mut std::fmt::Formatter,
+    ) -> std::fmt::Result {
+      f.write_str("a named move entry source")
+    }
+
+    fn visit_map<M: MapAccess<'de>>(
+      self,
+      map: M,
+    ) -> Result<Self::Value, M::Error> {
+      MoveEntrySource::deserialize(MapAccessDeserializer::new(
+        map,
+      ))
+    }
+  }
+
+  input.deserialize_map(SourceVisitor)
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
 pub struct SuspendedTag {
   pub page_key: String,
   pub tag_key: String,

@@ -53,6 +53,10 @@ PageをBook Local Tagの行に落とすと、そのBook直下の最後のPageに
 
 Pageの親の変更と末尾への移動には `POST /api/v1/workshops/{key}/tree/move-page` を使う。名前付きMessagePackに `source_key`、`source_parent_key`、`destination_parent_key`、`source_revision`、`destination_revision` を含める。前後への挿入では `placement` に `before` または `after`、`anchor_key` に基準PageのUUIDを指定する。末尾への移動は `placement: "last"` と `anchor_key: null`。成功時は200を返す。別のBookに移ったPageでは元のBook Local Tagの付与を一時停止し、応答の `suspended_tags` に対象PageとTagのUUIDを返す。元のBookに戻すと再び有効になる。
 
+同じWorkShop内で複数の枝を移動する場合は `POST /api/v1/workshops/{key}/tree/move-entries` を使う。名前付きMessagePackの `entries` に重複や祖先・子孫の重なりを除いた移動根を2件以上指定する。各要素は `source_key`、`source_parent_key`、`source_revision` を持つ。移動先は `destination_parent_key`、`destination_revision`、`placement`、`anchor_key` で指定する。BookとWorkShop Local Tagの親、およびPageを末尾に移す場合のアンカーは `null` を明記する。Pageは別の親やBookから集められる。BookとLocal Tagは同じ種類かつ同じ所有元の兄弟内で並べ替える。各グループの版には `?order_versions=true` 付きの取得結果を使い、未記録のグループは `"0"` を指定する。
+
+権威側は全ての根をツリー順に並べ、親参照と兄弟順を一度に保存する。一括移動は同じ順序になる場合も200で `MovePageReceipt` を返す。親や兄弟グループの版が古ければ本文なしの409、ID衝突があれば `MovePageConflict` を伴う409を返す。一括移動で衝突したIDは重複を除いて昇順に並べる。要求・応答の詳細は[一括移動の共有契約](tree-selection.md#共有-wire-契約)を参照。
+
 移動先のBook内でIDが重複する場合は、子孫を含む移動全体を取り消し、409の `conflicts` に重複したIDを返す。画面で移動に失敗したときはJavaScriptコンソールで原因を確認できる。IDの重複とBook Local Tagの一時停止は、ブラウザの `sousarc-tree-move-notice` イベントでも通知する。
 
 SSDFは schema_version と doc-root を持つ。v1の文書を引き続き扱い、コードブロックや本文リンクを含む文書はv2で保存する。セクションと表に anchor を付ける。ノードに割り当てた64bitキーはBase64URL文字列で渡し、ブラウザの数値変換を避ける。本文保存は名前付きMessagePackをZstd圧縮し、転送は展開したMessagePack。設定の展開後上限は既定128MiBで、投入・取得・保存・再索引で共用する。WASMが共有型で受信値をデコードし、型付きノードをReactが描画する。画面切替・ログアウト後は古い応答を破棄する。[作成・更新API](editor.md#共通契約)

@@ -6,8 +6,8 @@ use serde::{
 use serde_json::value::RawValue;
 use sousarc_model::{
   CreatePage, DocumentHeader, EditSnapshot, Entry, Hit,
-  MovePage, MovePageConflict, MovePageReceipt, ReorderEntries,
-  SaveReceipt, Tree, UpdateDocument, Workshop,
+  MoveEntries, MovePage, MovePageConflict, MovePageReceipt,
+  ReorderEntries, SaveReceipt, Tree, UpdateDocument, Workshop,
 };
 use sousarc_search::{
   Analyzer, SearchDocument, SearchRequest, Token,
@@ -151,6 +151,7 @@ pub fn encode_write(
     "library" => {
       encode_request::<sousarc_model::LibraryCommand>(value)
     }
+    "moveEntries" => encode_request::<MoveEntries>(value),
     "movePage" => encode_request::<MovePage>(value),
     "reorder" => encode_request::<ReorderEntries>(value),
     "create" => encode_request::<CreatePage<WriteBody>>(value),

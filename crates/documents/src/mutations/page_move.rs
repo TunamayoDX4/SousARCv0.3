@@ -116,8 +116,11 @@ pub(super) async fn move_page(
       suspended_tags: Vec::new(),
     };
     if old_book != new_book {
-      let conflicts =
-        conflicting_ids(&catalog, &subtree, new_book);
+      let conflicts = conflicting_ids(
+        &catalog,
+        subtree.iter().copied(),
+        new_book,
+      );
       if !conflicts.is_empty() {
         return Ok(
           (
@@ -131,8 +134,7 @@ pub(super) async fn move_page(
         &state.store,
         namespace,
         &catalog,
-        &subtree,
-        old_book,
+        |book| (book == old_book).then_some(&subtree),
       )
       .await?;
     }
@@ -169,15 +171,15 @@ pub(super) async fn move_page(
   }
 }
 
-fn conflicting_ids(
+pub(super) fn conflicting_ids(
   catalog: &Catalog,
-  subtree: &HashSet<Uuid>,
+  pages: impl IntoIterator<Item = Uuid>,
   destination_book: Uuid,
 ) -> Vec<ConflictingPageId> {
   let mut ids: HashSet<_> =
     catalog.book_ids(destination_book).collect();
   let mut conflicts = BTreeSet::new();
-  for &key in subtree {
+  for key in pages {
     if let Some(id) = catalog
       .retained_entry(key)
       .and_then(|row| row.entry.id.as_deref())
@@ -192,21 +194,26 @@ fn conflicting_ids(
     .collect()
 }
 
-async fn suspended_tags(
+pub(super) async fn suspended_tags<'a>(
   store: &SharedStore,
   namespace: Namespace,
   catalog: &Catalog,
-  subtree: &HashSet<Uuid>,
-  old_book: Uuid,
+  departing: impl Fn(Uuid) -> Option<&'a HashSet<Uuid>>,
 ) -> anyhow::Result<Vec<SuspendedTag>> {
   let mut suspended = Vec::new();
   for (tag, row) in catalog.visible() {
-    if row.entry.scope != Some(Scope::Book)
-      || row.entry.parent.as_deref().and_then(parse_key)
-        != Some(old_book)
-    {
+    if row.entry.scope != Some(Scope::Book) {
       continue;
     }
+    let Some(subtree) = row
+      .entry
+      .parent
+      .as_deref()
+      .and_then(parse_key)
+      .and_then(&departing)
+    else {
+      continue;
+    };
     let prefix = namespace.assignments(tag);
     for (key, _) in store.scan(&prefix).await? {
       if let Some(page) =

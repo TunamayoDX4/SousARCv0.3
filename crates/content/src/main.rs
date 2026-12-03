@@ -234,7 +234,9 @@ fn is_editor_path(path: &str) -> bool {
       path
         .strip_prefix(prefix)
         .and_then(|tail| tail.strip_suffix(suffix))
-        .is_some_and(|key| !key.is_empty() && !key.contains('/'))
+        .is_some_and(|key| {
+          !key.is_empty() && !key.contains('/')
+        })
     })
 }
 
@@ -391,6 +393,12 @@ mod tests {
         "/api/v1/workshops/key/tree/move-entries",
         "POST",
         state.document_limit + 1,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/workshops/key/tree/move-page",
+        "POST",
+        large,
         StatusCode::PAYLOAD_TOO_LARGE,
       ),
       (

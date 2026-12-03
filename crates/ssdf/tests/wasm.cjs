@@ -80,13 +80,35 @@ assert.match(paragraph.children[0].href, /^sarcdoc:/)
 for (const kind of ['movePageReceipt', 'movePageConflict']) {
   assert.deepStrictEqual(decode(kind, wire('writes/' + kind)), expected('writes/' + kind))
 }
-for (const [kind, fixture] of [['movePage','movePage'], ['reorder','reorder'], ['create','create'], ['update','update'], ['update','title'],
+assert.deepStrictEqual(decode('movePageReceipt', wire('writes/moveEntriesReceipt')), { suspended_tags: [] })
+for (const [kind, fixture] of [['moveEntries','moveEntries'], ['moveEntries','moveEntriesLast'], ['movePage','movePage'], ['reorder','reorder'], ['create','create'], ['update','update'], ['update','title'],
   ['create','boundary-create'], ['update','boundary-update'], ['update','tag-update']]) {
   assert.deepStrictEqual(Buffer.from(encode_write(kind, expected('writes/' + fixture))), wire('writes/' + fixture))
 }
 const incompleteMove = expected('writes/movePage')
 delete incompleteMove.anchor_key
 assert.throws(() => encode_write('movePage', incompleteMove), /missing field/)
+const batchMove = expected('writes/moveEntries')
+for (const key of Object.keys(batchMove)) {
+  const incomplete = { ...batchMove }
+  delete incomplete[key]
+  assert.throws(() => encode_write('moveEntries', incomplete), /missing field/)
+}
+const [firstSource, secondSource] = batchMove.entries
+for (const key of Object.keys(firstSource)) {
+  const incomplete = { ...firstSource }
+  delete incomplete[key]
+  assert.throws(() => encode_write('moveEntries', { ...batchMove, entries: [incomplete, secondSource] }), /missing field/)
+}
+for (const invalid of [
+  Object.values(batchMove),
+  { ...batchMove, placement: 0 },
+  { ...batchMove, unexpected: true },
+  { ...batchMove, entries: [Object.values(firstSource), secondSource] },
+  { ...batchMove, entries: [{ ...firstSource, unexpected: true }, secondSource] },
+]) {
+  assert.throws(() => encode_write('moveEntries', invalid))
+}
 const update = expected('writes/update')
 assert.deepStrictEqual(Buffer.from(encode_write('update', { ...update, tag_changes: {} })), wire('writes/update'))
 // Real JS Record<string, boolean> inputs go through JSON and retain false values;

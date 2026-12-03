@@ -7,10 +7,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sousarc_model::{
   ConflictingPageId, CreatePage, DocumentCrumb, DocumentHeader,
-  EditSnapshot, Entry, GroupVersion, Hit, Kind, MovePage,
-  MovePageConflict, MovePageReceipt, PagePlacement, Placement,
-  ReorderEntries, SaveReceipt, Scope, SuspendedTag, Tree,
-  UpdateDocument, Workshop,
+  EditSnapshot, Entry, GroupVersion, Hit, Kind, MoveEntries,
+  MoveEntrySource, MovePage, MovePageConflict, MovePageReceipt,
+  PagePlacement, Placement, ReorderEntries, SaveReceipt, Scope,
+  SuspendedTag, Tree, UpdateDocument, Workshop,
 };
 use sousarc_ssdf::{
   Document, decode_named, encode, from_mock, pack,
@@ -779,6 +779,116 @@ fn maximum_v1_depth_can_be_wrapped_without_extending_the_document_limit()
   }
 }
 
+fn move_entries_request() -> MoveEntries {
+  MoveEntries {
+    entries: [MONEY, WORKSHOP_KEY]
+      .map(|source_key| MoveEntrySource {
+        source_key: source_key.into(),
+        source_parent_key: None,
+        source_revision: "group".into(),
+      })
+      .into(),
+    destination_parent_key: None,
+    destination_revision: "group".into(),
+    placement: PagePlacement::Before,
+    anchor_key: Some(
+      "01a1cdde-1b0b-7a36-8d65-29143df2e2f1".into(),
+    ),
+  }
+}
+
+#[test]
+fn move_entries_requires_named_fields_at_both_levels() {
+  let request = move_entries_request();
+  let wire = rmp_serde::to_vec_named(&request).unwrap();
+  let fields = json!({
+    "entries": [
+      {"source_key": MONEY, "source_parent_key": null, "source_revision": "group"},
+      {"source_key": WORKSHOP_KEY, "source_parent_key": null, "source_revision": "group"}
+    ],
+    "destination_parent_key": null,
+    "destination_revision": "group",
+    "placement": "before",
+    "anchor_key": "01a1cdde-1b0b-7a36-8d65-29143df2e2f1"
+  });
+  assert_eq!(decode_named::<Value>(&wire).unwrap(), fields);
+  assert_eq!(
+    decode_named::<MoveEntries>(&wire).unwrap(),
+    request
+  );
+  let reject = |value: Value| {
+    let bytes = rmp_serde::to_vec_named(&value).unwrap();
+    assert!(
+      decode_named::<MoveEntries>(&bytes).is_err(),
+      "{value}"
+    );
+  };
+  for field in fields.as_object().unwrap().keys() {
+    let mut missing = fields.clone();
+    missing.as_object_mut().unwrap().remove(field);
+    reject(missing);
+  }
+  for field in fields["entries"][0].as_object().unwrap().keys()
+  {
+    let mut missing = fields.clone();
+    missing["entries"][0]
+      .as_object_mut()
+      .unwrap()
+      .remove(field);
+    reject(missing);
+  }
+  let mut invalid = fields.clone();
+  invalid["extra"] = json!(true);
+  reject(invalid);
+  let mut invalid = fields.clone();
+  invalid["entries"][0]["extra"] = json!(true);
+  reject(invalid);
+  let mut invalid = fields.clone();
+  invalid["entries"][0] = json!([MONEY, null, "group"]);
+  reject(invalid);
+  let mut invalid = fields;
+  invalid["placement"] = json!(0);
+  reject(invalid);
+  assert!(
+    decode_named::<MoveEntries>(
+      &rmp_serde::to_vec(&request).unwrap()
+    )
+    .is_err()
+  );
+  assert!(
+    decode_named::<MoveEntries>(
+      &[wire.clone(), vec![0xc0]].concat()
+    )
+    .is_err()
+  );
+
+  let mut duplicate = wire.clone();
+  duplicate[0] += 1;
+  duplicate.extend(
+    rmp_serde::to_vec_named("destination_revision").unwrap(),
+  );
+  duplicate.extend(rmp_serde::to_vec_named("group").unwrap());
+  assert!(decode_named::<MoveEntries>(&duplicate).is_err());
+  let source =
+    rmp_serde::to_vec_named(&request.entries[0]).unwrap();
+  let offset = wire
+    .windows(source.len())
+    .position(|part| part == source)
+    .unwrap();
+  let mut duplicate = wire;
+  duplicate[offset] += 1;
+  let extra = [
+    rmp_serde::to_vec_named("source_revision").unwrap(),
+    rmp_serde::to_vec_named("group").unwrap(),
+  ]
+  .concat();
+  duplicate.splice(
+    offset + source.len()..offset + source.len(),
+    extra,
+  );
+  assert!(decode_named::<MoveEntries>(&duplicate).is_err());
+}
+
 #[test]
 fn write_wasm_fixtures() {
   let Some(dir) = std::env::var_os("SSDF_WASM_FIXTURES") else {
@@ -890,6 +1000,33 @@ fn write_wasm_fixtures() {
         page_key: MONEY.into(),
         tag_key: WORKSHOP_KEY.into(),
       }],
+    },
+  );
+  let batch = move_entries_request();
+  write_fixture(&writes, "moveEntries", &batch);
+  write_fixture(
+    &writes,
+    "moveEntriesLast",
+    &MoveEntries {
+      entries: batch
+        .entries
+        .into_iter()
+        .map(|mut entry| {
+          entry.source_parent_key = batch.anchor_key.clone();
+          entry
+        })
+        .collect(),
+      destination_parent_key: Some(WORKSHOP_KEY.into()),
+      placement: PagePlacement::Last,
+      anchor_key: None,
+      ..batch
+    },
+  );
+  write_fixture(
+    &writes,
+    "moveEntriesReceipt",
+    &MovePageReceipt {
+      suspended_tags: vec![],
     },
   );
   write_fixture(

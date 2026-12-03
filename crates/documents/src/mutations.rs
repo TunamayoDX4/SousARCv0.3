@@ -1,4 +1,5 @@
 //! 作業版・保存要求の結果・検索索引・配信イベントを同じ比較付きバッチで確定する。
+mod entry_move;
 mod library;
 mod page_move;
 
@@ -54,6 +55,10 @@ pub fn editor_router(
     .route("/library/command", post(library::command))
     .route("/pages", post(create))
     .route("/workshops/{key}/tree/reorder", post(reorder))
+    .route(
+      "/workshops/{key}/tree/move-entries",
+      post(entry_move::move_entries),
+    )
     .route(
       "/workshops/{key}/tree/move-page",
       post(page_move::move_page),

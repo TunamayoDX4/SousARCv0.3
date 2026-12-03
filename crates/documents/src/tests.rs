@@ -958,6 +958,9 @@ mod order;
 #[path = "tests_move.rs"]
 mod page_moves;
 
+#[path = "tests_move_entries.rs"]
+mod entry_moves;
+
 #[path = "tests_library.rs"]
 mod library;
 
