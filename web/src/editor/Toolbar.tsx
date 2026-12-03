@@ -10,6 +10,15 @@ import { invalidToolbarLinks, ToolbarLinkOverlay, type LinkOverlayRequest } from
 const headings = [1, 2, 3, 4, 5, 6].map(level => ({ level, command: headingCommand(level) }))
 type ToolbarControl = HTMLButtonElement | HTMLSelectElement
 
+function revealControl(control: ToolbarControl) {
+  const strip = control.closest('.richtext-strip')
+  if (!strip) return
+  const { left, right } = control.getBoundingClientRect()
+  const viewport = strip.getBoundingClientRect()
+  if (left < viewport.left) strip.scrollLeft -= viewport.left - left
+  else if (right > viewport.right) strip.scrollLeft += right - viewport.right
+}
+
 function navigateControls(event: KeyboardEvent, controls: ToolbarControl[]) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
     event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
@@ -26,13 +35,7 @@ function navigateControls(event: KeyboardEvent, controls: ToolbarControl[]) {
   event.preventDefault()
   event.stopPropagation()
   next.focus({ preventScroll: true })
-  const strip = next.closest('.richtext-strip')
-  if (strip) {
-    const { left, right } = next.getBoundingClientRect()
-    const viewport = strip.getBoundingClientRect()
-    if (left < viewport.left) strip.scrollLeft -= viewport.left - left
-    else if (right > viewport.right) strip.scrollLeft += right - viewport.right
-  }
+  revealControl(next)
   return next
 }
 
@@ -42,6 +45,7 @@ export function Toolbar({ state, view }: { state: EditorState; view: EditorView 
   const [commandIndex, setCommandIndex] = useState(-1)
   const [overlay, setOverlay] = useState<LinkOverlayRequest | null>(null)
   const lastOrdinary = useRef<ToolbarTab>(basicTab)
+  const selectedButton = useRef<HTMLButtonElement>(null)
   const commandStrip = useRef<HTMLDivElement>(null)
   const issues = useMemo(() => invalidToolbarLinks(state.doc), [state.doc])
 
@@ -56,6 +60,7 @@ export function Toolbar({ state, view }: { state: EditorState; view: EditorView 
     }
   }, [activeId, selectedId])
   useLayoutEffect(() => {
+    if (selectedButton.current) revealControl(selectedButton.current)
     if (commandStrip.current) commandStrip.current.scrollLeft = 0
   }, [activeId])
 
@@ -120,6 +125,7 @@ export function Toolbar({ state, view }: { state: EditorState; view: EditorView 
             }
           }}>
           {toolbarTabs.map(tab => <button type="button" key={tab.id} role="tab" id={`${id}-tab-${tab.id}`}
+            ref={tab.id === activeId ? selectedButton : undefined}
             aria-controls={`${id}-panel-${tab.id}`} aria-selected={tab.id === activeId}
             tabIndex={tab.id === activeId ? 0 : -1} disabled={!enabled(tab)}
             onMouseDown={event => {

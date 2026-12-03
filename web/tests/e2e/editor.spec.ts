@@ -901,6 +901,21 @@ test('表の選択とタブの横スクロールで本文の位置を保つ', as
     await page.setViewportSize({ width, height: 640 })
     await checkRibbonLayout(form(page))
   }
+  await page.setViewportSize({ width: 210, height: 850 })
+  const editor = form(page)
+  const basic = ribbonTab(editor, '基本')
+  await basic.click()
+  await bodyEditor(page).locator('table :is(td,th)').first().click()
+  await ribbonTab(editor, 'テーブル編集').click()
+  const tabStrip = editor.locator('.richtext-strip').first()
+  expect(await tabStrip.evaluate(strip => strip.scrollLeft)).toBeGreaterThan(0)
+  await bodyEditor(page).locator('p').first().click()
+  await expect(basic).toHaveAttribute('aria-selected', 'true')
+  await expect(bodyEditor(page)).toBeFocused()
+  const visible = (await tabStrip.boundingBox())!
+  const buttonBox = (await basic.boundingBox())!
+  expect(buttonBox.x).toBeGreaterThanOrEqual(visible.x - 1)
+  expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(visible.x + visible.width + 1)
   await view(page, book.title)
   const { right } = await splitLifeAndBook(page)
   await edit(right)
