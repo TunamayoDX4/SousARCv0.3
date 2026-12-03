@@ -45,7 +45,7 @@ SSDF v3では、インライン書式 `italic`（斜体）、`small`（ベース
 { "id": "favorites", "label": "お気に入り", "commands": ["bold", "insert-table"] }
 ```
 
-変更後はリポジトリの `web/` で `npm run build` を実行し、フロントエンドを再ビルドする。
+変更後はリポジトリの `web/` で `npm run build` を実行する。ビルドは最初にタブ定義を検査し、タブIDの重複や未登録のコマンドIDを報告する。
 
 ## 画面の接続
 
