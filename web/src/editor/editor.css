@@ -81,9 +81,12 @@
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  padding: clamp(1rem, 3vw, 2rem);
+  padding-inline: clamp(1rem, 3vw, 2rem);
 }
-.document-editor .richtext-body { min-height: 100%; padding: 0; }
+.document-editor .richtext-body {
+  min-height: 100%;
+  padding: clamp(1rem, 3vw, 2rem) 0;
+}
 .document-editor .richtext-body a[href] { color: #235899; }
 
 .editor-actions {
