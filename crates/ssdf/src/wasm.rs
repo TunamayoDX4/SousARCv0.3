@@ -9,7 +9,71 @@ use sousarc_model::{
   MovePage, MovePageConflict, MovePageReceipt, ReorderEntries,
   SaveReceipt, Tree, UpdateDocument, Workshop,
 };
+use sousarc_search::{
+  Analyzer, SearchDocument, SearchRequest, Token,
+};
 use wasm_bindgen::prelude::*;
+
+#[derive(Deserialize)]
+#[wasm_bindgen]
+pub struct BookSearchSnapshot {
+  revision: String,
+  documents: Vec<SearchDocument>,
+}
+
+#[wasm_bindgen]
+impl BookSearchSnapshot {
+  #[wasm_bindgen(constructor)]
+  pub fn new(
+    json: &[u8],
+  ) -> Result<BookSearchSnapshot, JsValue> {
+    serde_json::from_slice(json).map_err(search_error)
+  }
+
+  #[wasm_bindgen(getter)]
+  pub fn revision(&self) -> String {
+    self.revision.clone()
+  }
+
+  #[wasm_bindgen(getter)]
+  pub fn document_count(&self) -> usize {
+    self.documents.len()
+  }
+
+  pub fn search(
+    &self,
+    request_json: &str,
+    analyze: Option<js_sys::Function>,
+  ) -> Result<JsValue, JsValue> {
+    let request: SearchRequest =
+      serde_json::from_str(request_json)
+        .map_err(search_error)?;
+    let analyzer = analyze.map(JsAnalyzer);
+    let analyzer =
+      analyzer.as_ref().map(|value| value as &dyn Analyzer);
+    let response =
+      sousarc_search::run(&request, &self.documents, analyzer)
+        .map_err(search_error)?;
+    to_js(&response).map_err(search_error)
+  }
+}
+
+struct JsAnalyzer(js_sys::Function);
+
+impl Analyzer for JsAnalyzer {
+  fn analyze(&self, text: &str) -> Result<Vec<Token>, String> {
+    let tokens = self
+      .0
+      .call1(&JsValue::UNDEFINED, &JsValue::from_str(text))
+      .map_err(|_| "Lindera tokenization failed".to_string())?;
+    serde_wasm_bindgen::from_value(tokens)
+      .map_err(|error| error.to_string())
+  }
+}
+
+fn search_error(error: impl std::fmt::Display) -> JsValue {
+  js_sys::Error::new(&error.to_string()).into()
+}
 
 #[wasm_bindgen]
 pub fn summary_units(source: &str) -> usize {
