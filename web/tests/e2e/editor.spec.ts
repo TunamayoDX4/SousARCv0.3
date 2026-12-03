@@ -180,6 +180,10 @@ test('六点ノブで枝・Book・Local Tagを並べ替え、開いた一覧と�
   await move(() => grip('資料タグ').press('Alt+ArrowUp'))
   await expect(bookTitles).toHaveText([life.title, culture, '資料タグ', bookTag])
 
+  await page.getByRole('button', { name: /^詳細検索/ }).click()
+  const settings = page.getByRole('dialog', { name: '詳細検索' })
+  await settings.getByLabel('並び順').selectOption('tree')
+  await button(settings, '設定を閉じる').click()
   const hits = await search(page, 'sprites-')
   const matches = hits.locator('.reader-link strong').filter({ hasText: /^(スプライトの生態|スプライトの文化)$/ })
   await expect(matches).toHaveText([life.title, culture])

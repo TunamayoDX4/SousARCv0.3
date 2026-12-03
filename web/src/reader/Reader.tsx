@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { EditorTab } from '../editor/EditorTab'
 import { releaseClosedEditorTabs } from '../editor/tabLifetime.ts'
 import { readerRoutes } from './api.ts'
@@ -24,36 +24,12 @@ import type { EditorTarget, Entry, TreeMove, SaveReceipt, Workshop } from './typ
 import { useUpdateDocument } from './useEditorActions'
 import { LibraryRefresh, readResource, useResource, useWorkshopTrees } from './useResource'
 import { useNarrowScreen, Workspace } from './Workspace'
+import { SearchForm } from './SearchForm'
+import { PaneSearch } from './PaneSearch'
+import { initialDraft } from './searchSettings.ts'
 import './reader.css'
 
 type PageRequest = { sourceId: number; parent: Entry; trigger: HTMLElement; fromHeader: boolean }
-
-function SearchForm({ search, workshop, submit, reset }: {
-  search: Search | null; workshop?: Workshop; submit: (search: Search) => void; reset: () => void
-}) {
-  const [query, setQuery] = useState(search?.query ?? '')
-  const [all, setAll] = useState(search?.workshop === null)
-  function onSubmit(event: FormEvent) {
-    event.preventDefault()
-    const term = query.trim()
-    if (term && (all || workshop)) submit({ query: term, workshop: all ? null : workshop!.key })
-  }
-  return (
-    <form className="reader-search" role="search" onSubmit={onSubmit} onReset={event => {
-      event.preventDefault()
-      setQuery('')
-      reset()
-    }}>
-      <input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label="検索語" placeholder="Search..." />
-      <select aria-label="検索範囲" value={all ? 'all' : 'current'} onChange={event => setAll(event.target.value === 'all')}>
-        <option value="current">現在のWorkShop</option>
-        <option value="all">全WorkShop</option>
-      </select>
-      <button type="submit" disabled={!query.trim() || (!workshop && !all)}>Search</button>
-      <button type="reset">Reset</button>
-    </form>
-  )
-}
 
 export default function Reader({ owner, accountControls }: {
   owner: string; accountControls: ReactNode
@@ -107,7 +83,12 @@ export default function Reader({ owner, accountControls }: {
 
   const byId = new Map(state.tabs.map(tab => [tab.id, tab]))
   const current = byId.get(state.active)!
-  const { workshop, tree, entry, phase, refreshFailed } = metadata(current)
+  const currentInfo = metadata(current)
+  const { workshop, tree, entry, phase, refreshFailed } = currentInfo
+  const draft = current.searchDraft ?? initialDraft(current.search, !!workshop || list.result.phase !== 'ready')
+  const bookFor = (tab: ReaderTab, info: ReturnType<typeof metadata>) =>
+    owningBook(info.entry ?? tab.editor?.entry ?? null, info.tree)
+    ?? (tab.showingSearch ? info.tree?.entries.find(row => row.key === tab.search?.book) : null) ?? null
   const tabLabel = (tab: ReaderTab) => {
     if (tab.editor?.mode === 'create') return '子ページ作成'
     if (tab.editor) return metadata(tab).entry?.title ?? tab.editor.entry.title
@@ -269,7 +250,21 @@ export default function Reader({ owner, accountControls }: {
     })
   }
   function submitSearch(search: Search) {
-    browse({ search, searchTop: 0, showingSearch: true })
+    const active = new Set<string>()
+    for (const main of reader.current?.querySelectorAll<HTMLElement>('.reader-main[data-tab]') ?? []) {
+      if (!main.clientHeight) continue
+      const tab = byId.get(Number(main.dataset.tab))
+      if (!tab || tab.showingSearch || tab.editor?.mode === 'create') continue
+      const key = tab.editor?.entry.key ?? metadata(tab).entry?.key
+      if (key) active.add(key)
+    }
+    const prior = current.showingSearch ? current.search : null
+    const repeat = prior?.query === search.query && prior.workshop === search.workshop && prior.book === search.book
+      && prior.context?.anchor_page === search.context?.anchor_page
+      && JSON.stringify(prior.context?.weights) === JSON.stringify(search.context?.weights)
+      && JSON.stringify(prior.settings) === JSON.stringify(search.settings)
+    const context = { ...search.context, active_documents: (repeat && prior.context?.active_documents) || [...active] }
+    browse({ search: { ...search, context }, searchDraft: draft, searchTop: 0, showingSearch: true })
     visit(current.id)
   }
   function select(id: number) {
@@ -325,6 +320,10 @@ export default function Reader({ owner, accountControls }: {
   function renderPane(pane: Pane, visible: boolean) {
     const tab = byId.get(pane.active)!
     const info = metadata(tab)
+    const book = bookFor(tab, info)
+    const submitted = tab.showingSearch ? tab.search : null
+    const draftScope = tab.searchDraft?.scope ?? initialDraft(tab.search, !!info.workshop).scope
+    const clientScope = JSON.stringify([owner, submitted ? submitted.workshop : info.workshop?.key, submitted ? submitted.book : book?.key])
     const panelId = `reader-panel-${pane.id}`
     const items = pane.tabs.map(id => ({ id, label: labels.get(id)! }))
     const viewKey = tab.showingSearch ? 'search' : info.entry?.key ?? 'empty'
@@ -360,24 +359,28 @@ export default function Reader({ owner, accountControls }: {
           </div>
         </div>
       })}
-      {!tab.editor && <ReadingPane key={`${tab.id}:${viewKey}:${visits[tab.id] ?? 0}`} panelId={panelId} tab={tab} entry={info.entry}
-        workshops={workshops} visible={visible && (!narrow || !navOpen)} navOpen={navOpen}
-        refresh={refresh} orderRefresh={orderRefresh}
-        syncAddress={tab.id === current.id && addressTarget !== null && addressTarget === info.entry?.key}
-        onDocumentMenu={(anchor, entry, header) => setMenu({ anchor, target: { area: 'document', entry, header, sourceId: tab.id,
-          workshop: info.workshop ?? null, book: null } })}
-        onCreateChild={(source, parent, trigger) => requestPage(source.id, parent, trigger, true)} onUpdate={updateDocument}
-        openNav={() => { select(tab.id); toggleNav(true) }} onOpen={(target, anchor) => openEntry(tab, target, anchor)}
-        onReturn={() => patchTab(tab.id, { showingSearch: true })} onMissing={missing} metadataPhase={info.phase}
-        retryMetadata={list.result.phase === 'ready' && info.workshop ? () => trees.retry(info.workshop!.key) : list.retry} />}
+      {!tab.editor && <PaneSearch key={clientScope} draftScope={draftScope}>
+        <ReadingPane key={`${tab.id}:${viewKey}:${visits[tab.id] ?? 0}`} panelId={panelId} tab={tab} entry={info.entry}
+          bookTitle={info.tree?.entries.find(row => row.key === tab.search?.book)?.title}
+          workshops={workshops} visible={visible && (!narrow || !navOpen)} navOpen={navOpen}
+          refresh={refresh} orderRefresh={orderRefresh}
+          syncAddress={tab.id === current.id && addressTarget !== null && addressTarget === info.entry?.key}
+          onDocumentMenu={(anchor, entry, header) => setMenu({ anchor, target: { area: 'document', entry, header, sourceId: tab.id,
+            workshop: info.workshop ?? null, book: null } })}
+          onCreateChild={(source, parent, trigger) => requestPage(source.id, parent, trigger, true)} onUpdate={updateDocument}
+          openNav={() => { select(tab.id); toggleNav(true) }} onOpen={(target, anchor) => openEntry(tab, target, anchor)}
+          onReturn={() => patchTab(tab.id, { showingSearch: true })} onMissing={missing} metadataPhase={info.phase}
+          retryMetadata={list.result.phase === 'ready' && info.workshop ? () => trees.retry(info.workshop!.key) : list.retry} />
+      </PaneSearch>}
     </>
   }
   return (
     <div className="reader" ref={reader}>
       <header className="reader-header">
         <strong className="reader-brand">SousARC</strong>
-        <SearchForm key={current.id} search={current.search} workshop={workshop} submit={submitSearch}
-          reset={() => patchTab(current.id, { search: null, searchTop: 0, showingSearch: false })} />
+        <SearchForm key={current.id} draft={draft} workshop={workshop} workshops={workshops} tree={tree} book={bookFor(current, currentInfo)}
+          ready={list.result.phase === 'ready'} change={searchDraft => patchTab(current.id, { searchDraft })} submit={submitSearch}
+          reset={() => patchTab(current.id, { searchDraft: { ...draft, query: '' }, search: null, searchTop: 0, showingSearch: false })} />
         {accountControls}
       </header>
       {incomingAddress !== null && (addressPhase === 'loading' || addressPhase === 'error' || addressPhase === 'missing') &&

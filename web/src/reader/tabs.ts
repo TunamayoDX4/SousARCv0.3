@@ -1,7 +1,8 @@
 import { paneFor, panes, removeFromLayout, replaceNode, type Layout, type Pane } from './layout.ts'
 import type { EditorTarget, Entry, Tree, Workshop } from './types.ts'
+import { validDraft, validSearch, type Search, type SearchDraft } from './searchSettings.ts'
 
-export type Search = { query: string; workshop: string | null }
+export type { Search } from './searchSettings.ts'
 type DocumentRef = { key: string; globalTag?: string }
 export type ReaderTab = {
   id: number
@@ -10,6 +11,7 @@ export type ReaderTab = {
   // 検索から開いた直後は節のアンカー、表示後はスクロール量を記録する。
   position: number | string
   search: Search | null
+  searchDraft?: SearchDraft
   searchTop: number
   showingSearch: boolean
   tags: boolean
@@ -228,7 +230,8 @@ function validTab(value: unknown): value is ReaderTab {
   const { selection, search } = value
   return (selection === null || selection === 'first' || (record(selection) && typeof selection.key === 'string'
       && (selection.globalTag === undefined || typeof selection.globalTag === 'string')))
-    && (search === null || (record(search) && typeof search.query === 'string' && nullableString(search.workshop)))
+    && (search === null || validSearch(search))
+    && (value.searchDraft === undefined || validDraft(value.searchDraft))
     && typeof value.showingSearch === 'boolean' && (!value.showingSearch || search !== null)
     && typeof value.tags === 'boolean' && (offset(value.position) || typeof value.position === 'string')
     && offset(value.searchTop) && (value.editor === undefined || validEditor(value.editor, value))

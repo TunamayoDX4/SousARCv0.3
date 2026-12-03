@@ -7,9 +7,11 @@ import { DocumentOverview, useOverview } from './Overview.tsx'
 import { menuHandlers } from './ReaderMenus'
 import type { MenuAnchor } from './contextMenuTypes.ts'
 import { ResourceStatus } from './ResourceStatus'
-import { updateTab, type ReaderTab, type Search, type Tabs } from './tabs.ts'
-import type { DocumentHeader, Entry, Hit, Workshop } from './types.ts'
+import { updateTab, type ReaderTab, type Tabs } from './tabs.ts'
+import type { DocumentHeader, Entry, Workshop } from './types.ts'
 import { useDocumentLinkNavigation } from './useDocumentLinkNavigation.ts'
+import { useSearchResults } from './PaneSearch'
+import { SearchHits } from './SearchHits'
 import { useResource } from './useResource'
 
 type OpenEntry = (entry: Entry, anchor?: string | null) => void
@@ -51,29 +53,11 @@ function LinkList({ entries, onOpen }: { entries: Entry[]; onOpen: OpenEntry }) 
   ))}</ul>
 }
 
-function HitList({ hits, search, workshops, onOpen }: {
-  hits: Hit[]; search: Search; workshops: Workshop[]; onOpen: OpenEntry
-}) {
-  const names = new Map(workshops.map(workshop => [workshop.key, workshop.title]))
-  return hits.length ? (
-    <ul className="reader-links">
-      {hits.map(({ entry, field, anchor, snippet }, index) => (
-        <li key={`${entry.key}:${field}:${anchor ?? ''}:${index}`}>
-          <button type="button" className="reader-link" onClick={() => onOpen(entry, anchor)}>
-            <strong>{entry.title}</strong>
-            {entry.workshop && search.workshop === null && <small>{names.get(entry.workshop)}</small>}
-            {snippet !== entry.title && <span>{snippet}</span>}
-          </button>
-        </li>
-      ))}
-    </ul>
-  ) : <p role="status">一致する文書はありません。</p>
-}
-
 type PaneProps = {
   panelId: string
   tab: ReaderTab
   entry: Entry | null
+  bookTitle?: string
   workshops: Workshop[]
   refresh: number
   orderRefresh: number
@@ -91,7 +75,7 @@ type PaneProps = {
   onMissing: (source: ReaderTab) => void
 }
 
-export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefresh, syncAddress, visible, navOpen, openNav,
+export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh, orderRefresh, syncAddress, visible, navOpen, openNav,
   metadataPhase, retryMetadata, onOpen, onDocumentMenu, onCreateChild, onUpdate, onReturn, onMissing }: PaneProps) {
   const paneRef = useRef<HTMLDivElement>(null)
   const [opened, setOpened] = useState(visible)
@@ -101,7 +85,7 @@ export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefr
   const header = useResource('documentHeader', load && entry && !search ? readerRoutes.documentHeader(entry.key) : null, refresh, orderRefresh)
   const document = useResource('document', load && entry && !search ? readerRoutes.document(entry.key) : null, refresh)
   const related = useResource('entries', load && entry?.kind === 'tag' && !search ? readerRoutes.entries(entry.key) : null, refresh, orderRefresh)
-  const hits = useResource('hits', load && search ? readerRoutes.hits(search.query, search.workshop) : null, refresh, orderRefresh)
+  const hits = useSearchResults(load ? search : null, refresh, orderRefresh)
   const info = header.result.phase === 'ready' ? header.result.value : null
   const overview = useOverview(info?.overview_markdown ?? '')
   const showOverview = overview.phase === 'ready' ? overview.value.html || info?.summary : true
@@ -150,12 +134,14 @@ export function ReadingPane({ panelId, tab, entry, workshops, refresh, orderRefr
           <button type="button" onClick={onReturn}>検索結果へ戻る</button>
         </div>}
         {search ? (
-          <section className="reader-results" aria-label="検索結果" aria-busy={hits.result.phase === 'loading'}>
+          <section className="reader-results" aria-label="検索結果" aria-busy={hits.pending}>
             <h1>検索結果</h1>
-            <p className="reader-result-context">{search.workshop === null ? '全WorkShop' :
+            <p className="reader-result-context">{search.book ? bookTitle ?? 'Book' : search.workshop === null ? '全WorkShop' :
               workshops.find(item => item.key === search.workshop)?.title} ・ 「{search.query}」</p>
             <ResourceStatus name="検索結果" phase={hits.result.phase} retry={hits.retry} />
-            {hits.result.phase === 'ready' && <HitList hits={hits.result.value} search={search} workshops={workshops} onOpen={onOpen} />}
+            {hits.result.phase === 'error' && hits.result.message && <p role="alert">{hits.result.message}</p>}
+            {hits.result.phase === 'ready' && <SearchHits {...hits.result.value} across={search.workshop === null && !search.book}
+              workshops={workshops} onOpen={onOpen} />}
           </section>
         ) : entry ? (
           <>

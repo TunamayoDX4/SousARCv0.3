@@ -34,7 +34,14 @@ async function mount(page: Page, command?: (c: LibraryCommand) => Promise<Librar
     const url = new URL(route.request().url())
     const path = url.pathname.slice('/api/v1'.length)
     let data: unknown
-    if (path === '/library/command') {
+    if (path === '/search/capabilities') {
+      const scoped = url.searchParams.has('book') || url.searchParams.has('workshop')
+      return route.fulfill({ json: {
+        methods: scoped ? ['exact', 'prefix', 'partial', 'regex', 'vector'] : ['exact', 'prefix', 'partial'],
+        preprocess: scoped ? ['whitespace', 'lines'] : ['whitespace'], dictionary: null,
+        vector_model: scoped ? 'character-ngram' : undefined,
+      } })
+    } else if (path === '/library/command') {
       const c: LibraryCommand = JSON.parse(route.request().postData()!)
       data = await command?.(c) ?? result
       if (typeof data === 'number') return route.fulfill({ status: data })
@@ -294,4 +301,133 @@ test('an ID collision explains why a cut cannot be pasted while other incompatib
   await row(page, 'local').press('ContextMenu')
   await expect(page.getByRole('status').filter({ hasText: '移動先に同じID' })).toHaveCount(0)
   await expect(item(page, 'Pageの貼付け')).toHaveCount(0)
+})
+
+test('advanced search submits the visible pane context and restores the precise search across tab changes and reload', async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 900 })
+  await mount(page)
+  await row(page, 'page').press('ContextMenu')
+  await item(page, '新しいタブで文書を開く').click()
+  await item(page, '文書を新しい垂直分割ペインで開く').click()
+  const requests: import('../../src/reader/searchTypes.ts').SearchInput[] = []
+  await page.route('**/api/v1/search', async route => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().headers()['x-sousarc-csrf']).toBe('1')
+    expect(route.request().headers()['content-type']).toBe('application/json')
+    requests.push(route.request().postDataJSON())
+    await route.fulfill({ json: { hits: [{
+      entry: child, field: 'body', anchor: 'head', snippet: '交換札の本文', score: 1.25,
+      proximity: { active_distance: 0, anchor_distance: 0, active_strength: 1, anchor_strength: 1, bonus: 0.2 },
+      evidence: [{ method: 'regex', term: '交換札', field: 'body', fragment: 0, anchor: 'head', start: 0, end: 9,
+        raw: 1, normalized: 1, contribution: 2 }],
+    }], incomplete: true } })
+  })
+  const trigger = page.getByRole('button', { name: /^詳細検索/ })
+  await trigger.click()
+  const settings = page.getByRole('dialog', { name: '詳細検索' })
+  await expect(settings).not.toHaveAttribute('aria-modal', 'true')
+  await settings.getByLabel('検索語', { exact: true }).fill('交換札 AND NOT 廃止')
+  await settings.getByRole('checkbox', { name: /条件式/ }).check()
+  await settings.getByLabel('正規表現', { exact: true }).check()
+  await settings.getByLabel('正規表現の重み').fill('2')
+  await settings.getByLabel('一致の根拠を表示').check()
+  await settings.getByLabel('前処理').selectOption('lines')
+  await settings.getByLabel('並び順').selectOption('tree')
+  await settings.getByLabel('アンカーページ').selectOption(child.key)
+  await settings.getByText('関係の重み', { exact: true }).click()
+  await settings.getByRole('spinbutton', { name: '内部リンク' }).fill('7')
+  await settings.getByRole('button', { name: '検索する' }).click()
+  const results = foreground(page).getByRole('region', { name: '検索結果' })
+  await expect(results.getByRole('status')).toContainText('一部の結果')
+  await results.getByText('一致の根拠（1）').click()
+  await expect(results).toContainText('0–9 バイト')
+  await expect(results).toContainText('距離による加点 0.2')
+  expect(requests).toHaveLength(1)
+  const submitted = requests[0]
+  expect(submitted).toMatchObject({ workshop: 'work', preprocess: 'lines', sort: 'tree', explain: true,
+    methods: { regex: 2 }, context: { anchor_page: child.key, weights: { link: 7 } },
+    condition: { and: [{ term: '交換札' }, { not: { term: '廃止' } }] } })
+  expect(submitted.context!.active_documents?.sort()).toEqual([book.key, child.key].sort())
+  expect(submitted.query).toBeUndefined()
+  await expect(page.locator('[data-foreground=false]').getByRole('article', { name: book.title })).toBeVisible()
+  await page.reload()
+  await expect(results.getByRole('button', { name: /^Page B/ })).toBeVisible()
+  expect(requests.at(-1)).toEqual(submitted)
+  await trigger.click()
+  await expect(settings.getByLabel('アンカーページ')).toHaveValue(child.key)
+  await settings.getByText('関係の重み', { exact: true }).click()
+  await expect(settings.getByLabel('内部リンク')).toHaveValue('7')
+  await settings.getByLabel('アンカーページ').selectOption('')
+  await settings.getByRole('radio', { name: '全WorkShop' }).check()
+  await expect(settings.getByLabel('正規表現', { exact: true })).toBeDisabled()
+  await expect(settings.getByLabel('前処理')).toHaveValue('whitespace')
+  await settings.getByLabel('検索語', { exact: true }).press('Escape')
+  await expect(trigger).toBeFocused()
+  await foreground(page).getByRole('button', { name: '新しいタブを開く', exact: true }).click()
+  await expect(page.getByRole('searchbox')).toHaveValue('')
+  await foreground(page).getByRole('tab', { name: /検索「/ }).click()
+  await expect(page.getByRole('searchbox')).toHaveValue('交換札 AND NOT 廃止')
+  await trigger.click()
+  await expect(settings.getByRole('radio', { name: '全WorkShop' })).toBeChecked()
+  await expect(settings.getByLabel('アンカーページ')).toHaveValue('')
+})
+
+test('a restored legacy search reads MessagePack by GET until the next submission', async ({ page }) => {
+  await mount(page)
+  const urls: string[] = []
+  await page.route('**/api/v1/search?*', route => {
+    expect(route.request().method()).toBe('GET')
+    expect(route.request().headers().accept).toBe('application/msgpack')
+    urls.push(route.request().url())
+    return route.fulfill({ contentType: 'application/msgpack', body: JSON.stringify([{
+      entry: child, anchor: 'head', field: 'body', snippet: 'legacy hit',
+    }]) })
+  })
+  await page.addInitScript(() => {
+    const key = 'sousarc.reader.tabs.v2'
+    const state = JSON.parse(sessionStorage.getItem(key)!)
+    state.tabs[0].search = { query: 'restored', workshop: 'work' }
+    state.tabs[0].showingSearch = true
+    sessionStorage.setItem(key, JSON.stringify(state))
+  })
+  await page.reload()
+  await expect(page.getByRole('region', { name: '検索結果' })).toContainText('legacy hit')
+  expect(new URL(urls.at(-1)!).searchParams.get('q')).toBe('restored')
+  await page.route('**/api/v1/search', route => {
+    expect(route.request().method()).toBe('POST')
+    return route.fulfill({ json: { hits: [], incomplete: false } })
+  })
+  await page.getByRole('search').getByRole('button', { name: 'Search', exact: true }).click()
+  await expect(page.getByRole('region', { name: '検索結果' })).toContainText('一致する文書はありません')
+})
+
+test('on a narrow screen the Book scope stays inside the floating window and a failed search can retry', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 680 })
+  await mount(page)
+  let calls = 0
+  await page.route('**/api/v1/search/books/*/revision', route => route.fulfill({ status: 503 }))
+  await page.route('**/api/v1/search', route => {
+    const request = route.request().postDataJSON()
+    expect(request.book).toBe(book.key)
+    expect(request.workshop).toBe(workshop.key)
+    expect(request.context.active_documents).toEqual([book.key])
+    return ++calls === 1 ? route.fulfill({ status: 503 }) : route.fulfill({ json: { hits: [], incomplete: false } })
+  })
+  await page.getByRole('button', { name: /^詳細検索/ }).click()
+  const dialog = page.getByRole('dialog', { name: '詳細検索' })
+  await dialog.getByRole('radio', { name: /現在のBook/ }).check()
+  await dialog.getByRole('searchbox').fill('森')
+  await expect(dialog.getByLabel('正規表現', { exact: true })).toBeEnabled()
+  await expect(dialog.getByLabel('アンカーページ').locator('option')).toHaveCount(2)
+  const body = dialog.locator('.window-widget__body')
+  expect(await body.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  const rect = await dialog.boundingBox()
+  expect(rect!.x).toBeGreaterThanOrEqual(0)
+  expect(rect!.x + rect!.width).toBeLessThanOrEqual(390)
+  await dialog.getByRole('button', { name: '検索する' }).click()
+  const results = page.getByRole('region', { name: '検索結果' })
+  await expect(results.getByRole('alert')).toBeVisible()
+  await results.getByRole('button', { name: '再試行' }).click()
+  await expect(results.getByRole('status')).toHaveText('一致する文書はありません。')
+  expect(calls).toBe(2)
 })

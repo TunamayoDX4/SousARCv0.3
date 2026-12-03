@@ -202,7 +202,14 @@ test('画面で ML-DSA-87 を登録し、鍵ファイルでログインして文
     await expectDocument(main, book)
 
     const search = page.getByRole('search')
-    for (const query of ['交換札', '受け取る']) {
+    for (const [query, field] of [['交換札', '見出し'], ['受け取る', '本文']]) {
+      await search.getByRole('button', { name: /^詳細検索/ }).click()
+      const settings = page.getByRole('dialog', { name: '詳細検索' })
+      const fields = settings.getByRole('group', { name: '検索フィールド' })
+      for (const name of ['タイトル', 'ID', '要約', '概要', '見出し', '本文']) {
+        await fields.getByRole('checkbox', { name, exact: true }).setChecked(name === field)
+      }
+      await settings.getByRole('button', { name: '設定を閉じる' }).click()
       await search.getByRole('searchbox', { name: '検索語', exact: true }).fill(query)
       await button(search, 'Search').click()
       const results = main.getByRole('region', { name: '検索結果', exact: true })
@@ -389,7 +396,10 @@ test('閲覧タブの空画面、読み位置、検索と再読み込みを同�
     await expect(independent.getByRole('tab')).toHaveAccessibleName(book.title)
     await independent.close()
     const search = page.getByRole('search')
-    await search.getByLabel('検索範囲').selectOption('all')
+    await search.getByRole('button', { name: /^詳細検索/ }).click()
+    const settings = page.getByRole('dialog', { name: '詳細検索' })
+    await settings.getByRole('radio', { name: '全WorkShop' }).check()
+    await settings.getByRole('button', { name: '設定を閉じる' }).click()
     await search.getByRole('searchbox').fill('受け取る')
     await button(search, 'Search').click()
     const results = main.getByRole('region', { name: '検索結果', exact: true })
@@ -413,7 +423,10 @@ test('閲覧タブの空画面、読み位置、検索と再読み込みを同�
     await expect(results.getByText(/スプライトが取引に使う交換札の仕組みです。/).first()).toBeVisible()
     const requested = page.waitForResponse(response => {
       const url = new URL(response.url())
-      return url.pathname === '/api/v1/search' && url.searchParams.get('q') === '受け取る' && !url.searchParams.has('workshop')
+      const request = response.request()
+      if (url.pathname !== '/api/v1/search' || request.method() !== 'POST') return false
+      const body = request.postDataJSON()
+      return body.query === '受け取る' && body.workshop == null && body.book == null
     })
     await page.reload()
     expect((await requested).status()).toBe(200)

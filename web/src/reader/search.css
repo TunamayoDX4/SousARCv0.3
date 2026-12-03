@@ -1,0 +1,44 @@
+.reader-search { position: relative; }
+.reader-search .search-feedback {
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  inset-inline: 0;
+  padding: .25rem .5rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+}
+.reader-search-window { --window-widget-width: 36rem; }
+.advanced-search { display: grid; gap: .8rem; }
+.advanced-search fieldset { margin: 0; min-inline-size: 0; padding: .4rem .65rem .65rem; border: 1px solid var(--border); }
+.advanced-search legend { font-weight: 600; }
+.advanced-search label { display: flex; align-items: center; gap: .4rem; min-height: 2rem; }
+.advanced-search :is(input, button, select) { box-sizing: border-box; font: inherit; }
+.advanced-search :is(input[type=checkbox], input[type=radio]) { flex: none; margin: 0; }
+.advanced-search label:has(input:disabled) { color: #656565; }
+.advanced-search .search-expression, .advanced-search .search-order label { display: grid; gap: .2rem; }
+.search-expression input, .search-order select { width: 100%; min-width: 0; padding: .3rem; }
+.search-scopes, .search-methods { display: grid; gap: .2rem .8rem; }
+.search-scopes small { color: #505550; overflow-wrap: anywhere; }
+.search-choices, .search-order, .search-actions { display: flex; flex-wrap: wrap; gap: .2rem 1rem; }
+.search-order label { flex: 1 1 9rem; }
+.search-methods { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+.search-methods > div { display: flex; align-items: center; justify-content: space-between; }
+.search-methods input[type=number] { width: 4rem; padding: .25rem; }
+.search-help { margin: 0; color: #505550; font-size: .9rem; overflow-wrap: anywhere; }
+.search-actions { justify-content: flex-end; }
+.search-actions button { min-height: 2.25rem; padding: .25rem .8rem; }
+.search-evidence { font-size: .9rem; padding: .35rem .8rem; overflow-wrap: anywhere; }
+.search-evidence summary { cursor: pointer; }
+.search-evidence ul { padding-inline-start: 1.25rem; }
+@media (pointer: coarse), (max-width: 40rem) {
+  .advanced-search label, .search-actions button { min-height: 2.5rem; }
+}
+.search-anchor label { flex-wrap: wrap; margin-block: .15rem; }
+.search-anchor select { flex: 1 1 12rem; min-width: 0; max-width: 100%; padding: .3rem; }
+.search-distance { display: block; padding: .3rem .8rem; color: #505550; }
+.search-relations summary { cursor: pointer; }
+.search-relations > div { display: flex; flex-wrap: wrap; gap: .2rem .8rem; }
+.search-relations input { width: 3.6rem; padding: .25rem; }
+.reader-search button[aria-haspopup=dialog] small { color: #505550; }
