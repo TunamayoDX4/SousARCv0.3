@@ -138,22 +138,36 @@ async fn main() -> Result<()> {
       let hooks =
         sousarc_documents::hooks::DocumentHooks::standard();
       let _dispatcher = hooks.spawn(store.clone());
-      let dictionary = cfg.search_dictionary.as_deref()
-        .map(|dir| sousarc_lindera::DictionaryAnalyzer::load(&relative(&args.config, dir)))
-        .transpose().context("load configured search dictionary")?.map(Arc::new);
-      let read = sousarc_documents::router_with_dictionary(store.clone(), max_bytes, dictionary.clone());
-      let mcp = mcp::router(auth.clone(), read.clone());
-      let docs = read.merge(search_dictionary::router(dictionary))
-          .merge(sousarc_documents::editor_router(
-            store,
-            max_bytes,
-            document_request_limit(max_bytes),
-            hooks,
+      let dictionary = cfg
+        .search_dictionary
+        .as_deref()
+        .map(|dir| {
+          sousarc_lindera::DictionaryAnalyzer::load(&relative(
+            &args.config,
+            dir,
           ))
-          .route_layer(middleware::from_fn_with_state(
-            auth.clone(),
-            authorize,
-          ));
+        })
+        .transpose()
+        .context("load configured search dictionary")?
+        .map(Arc::new);
+      let read = sousarc_documents::router_with_dictionary(
+        store.clone(),
+        max_bytes,
+        dictionary.clone(),
+      );
+      let mcp = mcp::router(auth.clone(), read.clone());
+      let docs = read
+        .merge(search_dictionary::router(dictionary))
+        .merge(sousarc_documents::editor_router(
+          store,
+          max_bytes,
+          document_request_limit(max_bytes),
+          hooks,
+        ))
+        .route_layer(middleware::from_fn_with_state(
+          auth.clone(),
+          authorize,
+        ));
       let app = Router::new()
         .nest("/api/v1/auth", auth.router())
         .nest("/api/v1", docs.merge(mcp))
