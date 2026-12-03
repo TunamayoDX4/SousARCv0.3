@@ -5,6 +5,8 @@ cert = "certs/authority.pem"
 key = "certs/authority.key"
 client_ca = "certs/client-ca.pem"
 max_document_bytes = 134217728
+# Lindera 7.3.0 の検証用 ZIP を展開したディレクトリ。metadata.json をここに置く。
+# search_dictionary = "dictionaries/lindera-ipadic"
 
 [content]
 listen = "127.0.0.1:8443"

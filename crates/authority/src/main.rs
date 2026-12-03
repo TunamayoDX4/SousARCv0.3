@@ -1,4 +1,6 @@
 //! ユーザーと文書を管理する権威プロセスと、同じ保存契約を使う管理CLI。
+mod mcp;
+mod search_dictionary;
 use anyhow::{Context, Result, ensure};
 use axum::{
   Router,
@@ -67,6 +69,7 @@ struct Authority {
   client_ca: PathBuf,
   #[serde(default = "default_document_limit")]
   max_document_bytes: usize,
+  search_dictionary: Option<PathBuf>,
 }
 #[derive(Deserialize)]
 #[serde(tag = "driver", rename_all = "lowercase")]
@@ -135,8 +138,12 @@ async fn main() -> Result<()> {
       let hooks =
         sousarc_documents::hooks::DocumentHooks::standard();
       let _dispatcher = hooks.spawn(store.clone());
-      let docs =
-        sousarc_documents::router(store.clone(), max_bytes)
+      let dictionary = cfg.search_dictionary.as_deref()
+        .map(|dir| sousarc_lindera::DictionaryAnalyzer::load(&relative(&args.config, dir)))
+        .transpose().context("load configured search dictionary")?.map(Arc::new);
+      let read = sousarc_documents::router_with_dictionary(store.clone(), max_bytes, dictionary.clone());
+      let mcp = mcp::router(auth.clone(), read.clone());
+      let docs = read.merge(search_dictionary::router(dictionary))
           .merge(sousarc_documents::editor_router(
             store,
             max_bytes,
@@ -149,7 +156,7 @@ async fn main() -> Result<()> {
           ));
       let app = Router::new()
         .nest("/api/v1/auth", auth.router())
-        .nest("/api/v1", docs)
+        .nest("/api/v1", docs.merge(mcp))
         .layer(SetResponseHeaderLayer::overriding(
           header::CACHE_CONTROL,
           HeaderValue::from_static("no-store"),

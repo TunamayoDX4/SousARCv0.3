@@ -134,6 +134,7 @@ listen="127.0.0.1:${authorityPort}"
 cert="certs/authority.pem"
 key="certs/authority.key"
 client_ca="certs/client-ca.pem"
+${env.SOUSARC_TEST_SEARCH_DICTIONARY ? 'search_dictionary=' + JSON.stringify(env.SOUSARC_TEST_SEARCH_DICTIONARY) : ''}
 [content]
 listen="127.0.0.1:${webPort}"
 cert="certs/web.pem"
