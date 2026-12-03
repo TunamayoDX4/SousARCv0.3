@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sousarc_model::Kind;
 use sousarc_search::{
-  Analyzer, SearchRequest, VECTOR_MODEL, validate_request,
+  Analyzer, SearchProfile, SearchRequest, VECTOR_MODEL,
+  validate_request,
 };
 use std::future::Future;
 use uuid::Uuid;
@@ -288,8 +289,8 @@ fn dictionary_identity(
 
 #[derive(Serialize)]
 struct Capabilities<'a> {
-  methods: &'static [&'static str],
-  preprocess: Vec<&'static str>,
+  #[serde(flatten)]
+  profile: SearchProfile,
   dictionary: Option<DictionaryIdentity<'a>>,
   #[serde(skip_serializing_if = "Option::is_none")]
   vector_model: Option<&'static str>,
@@ -306,24 +307,22 @@ async fn capabilities(
   )?;
   stable(&state, owner, |state, catalog, _| async move {
     selection.authorize(&catalog)?;
-    let mut capabilities = Capabilities {
-      methods: &["exact", "prefix", "partial"],
-      preprocess: vec!["whitespace"],
-      dictionary: None,
-      vector_model: None,
+    let profile = SearchProfile::for_scope(
+      selection.cross_scope(),
+      state.dictionary.is_some(),
+    );
+    let capabilities = Capabilities {
+      profile,
+      dictionary: if profile.preprocess.contains(&"lindera") {
+        dictionary_identity(state)
+      } else {
+        None
+      },
+      vector_model: profile
+        .methods
+        .contains(&"vector")
+        .then_some(VECTOR_MODEL),
     };
-    if !selection.cross_scope() {
-      capabilities.methods = &[
-        "exact", "prefix", "partial", "regex", "distance",
-        "bm25", "vector",
-      ];
-      capabilities.preprocess.extend(["identity", "lines"]);
-      capabilities.dictionary = dictionary_identity(state);
-      if capabilities.dictionary.is_some() {
-        capabilities.preprocess.push("lindera");
-      }
-      capabilities.vector_model = Some(VECTOR_MODEL);
-    }
     Ok(Json(capabilities).into_response())
   })
   .await

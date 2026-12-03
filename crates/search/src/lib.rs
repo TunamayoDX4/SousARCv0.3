@@ -90,10 +90,12 @@ pub struct Evidence {
 mod engine;
 mod matching;
 mod plan;
+mod profile;
 mod text;
 
 pub use engine::run;
 pub use plan::validate_request;
+pub use profile::SearchProfile;
 pub use text::normalize;
 
 /// Sparse term-frequency vectors of normalized Unicode scalar unigrams and

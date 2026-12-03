@@ -183,28 +183,9 @@ pub fn validate_request(
     uuid::Uuid::parse_str(key)
       .map_err(|_| "invalid scope UUID")?;
   }
-  let mode =
-    request.preprocess.as_deref().unwrap_or("whitespace");
-  if !matches!(
-    mode,
-    "identity" | "whitespace" | "lines" | "lindera"
-  ) {
-    return Err("unknown search preprocessing".into());
-  }
-  if mode == "lindera" && !has_dictionary {
-    return Err("missing dictionary".into());
-  }
+  crate::SearchProfile::for_scope(cross_scope, has_dictionary)
+    .check(request)?;
   let methods = methods(request)?;
-  if cross_scope
-    && (mode != "whitespace"
-      || request.methods.iter().flat_map(|m| m.keys()).any(
-        |k| {
-          !matches!(k.as_str(), "exact" | "prefix" | "partial")
-        },
-      ))
-  {
-    return Err("unsupported cross-scope search".into());
-  }
   if !matches!(
     request.sort.as_deref(),
     None | Some("tree" | "relevance")
