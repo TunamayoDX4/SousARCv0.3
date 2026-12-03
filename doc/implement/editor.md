@@ -39,6 +39,14 @@ SSDF v3では、インライン書式 `italic`（斜体）、`small`（ベース
 | `functions` | `[]`（空配列） |
 | `table` | `row-add`, `row-remove`, `col-add`, `col-remove`, `cell-header`, `row-header`, `col-header`, `caption`, `caption-remove` |
 
+例えば、よく使うコマンドをまとめるには、配列に次のタブを追加する。コマンドIDは既存のタブと重複してもよい。
+
+```json
+{ "id": "favorites", "label": "お気に入り", "commands": ["bold", "insert-table"] }
+```
+
+変更後はリポジトリの `web/` で `npm run build` を実行し、フロントエンドを再ビルドする。
+
 ## 画面の接続
 
 ヘッダとツリーの作成操作は同じモーダルを開く。利用者が「作成」を押した時点のタイトル・任意のID・一言要約・概要を、初期状態のSSDF本文とともに `POST /api/v1/pages` へ送る。送信前にダイアログを閉じた場合は書き込みもタブ追加も行わない。成功時は `SaveReceipt` の `entry` をツリーに反映し、その子Pageを対象に同じペインの新しいタブで更新エディタを開く。指定した文書IDは作成時に確定し、更新エディタの「文書情報」で参照できる。IDを省略した場合、応答の `entry.id` は `null` となる。その後の編集は `POST /api/v1/documents/{key}/edit` で保存する。

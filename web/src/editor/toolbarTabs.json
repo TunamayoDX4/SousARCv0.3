@@ -1,0 +1,23 @@
+[
+  {
+    "id": "basic",
+    "label": "基本",
+    "commands": ["heading", "paragraph", "italic", "bold", "small", "strike", "emphasis", "bullet-list", "ordered-list", "quote", "external-link", "internal-link", "inline-code", "undo", "redo"]
+  },
+  {
+    "id": "insert",
+    "label": "挿入",
+    "commands": ["insert-table", "code-block"]
+  },
+  {
+    "id": "functions",
+    "label": "関数",
+    "commands": []
+  },
+  {
+    "id": "table",
+    "label": "テーブル編集",
+    "when": "table",
+    "commands": ["row-add", "row-remove", "col-add", "col-remove", "cell-header", "row-header", "col-header", "caption", "caption-remove"]
+  }
+]
