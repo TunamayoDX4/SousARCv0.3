@@ -1,6 +1,6 @@
 use crate::{
-  Analyzer, Evidence, SearchDocument, SearchHit, SearchRequest,
-  SearchResponse,
+  Analyzer, Evidence, Proximity, SearchDocument, SearchHit,
+  SearchRequest, SearchResponse,
   matching::{Field, Lexicon, Sample, Term},
   plan::{self, Expr, Method, Query},
   validate_request,
@@ -167,6 +167,7 @@ impl Expr {
 struct Ranked<'a> {
   doc: &'a SearchDocument,
   score: f64,
+  proximity: Option<Proximity>,
   winners: Vec<Winner>,
   field: usize,
   start: usize,
@@ -233,6 +234,7 @@ impl<'a> Prepared<'a> {
     Some(Ranked {
       doc: self.doc,
       score,
+      proximity: None,
       winners,
       field: best.0,
       start: best.2,
@@ -298,6 +300,7 @@ impl Ranked<'_> {
       snippet,
       score: self.score,
       evidence,
+      proximity: self.proximity,
     }
   }
 }
@@ -347,6 +350,19 @@ pub fn run(
       d.rank(&terms, &expression, positive, &methods, &stats)
     })
     .collect();
+  if !ranked.is_empty()
+    && (request.context.is_some() || request.explain)
+  {
+    let proximity = crate::proximity::rank_context(
+      request.context.as_ref(),
+      documents,
+    );
+    for hit in &mut ranked {
+      let relation = proximity(&hit.doc.entry.key, hit.score);
+      hit.score += relation.bonus;
+      hit.proximity = request.explain.then_some(relation);
+    }
+  }
   if request.sort.as_deref() != Some("tree") {
     ranked.sort_by(|a, b| b.score.total_cmp(&a.score));
   }

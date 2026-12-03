@@ -1,4 +1,6 @@
 //! Storage-independent search request and evidence shared by HTTP and WebAssembly.
+mod proximity;
+
 use serde::{Deserialize, Serialize};
 use sousarc_model::{Entry, Kind};
 use std::collections::BTreeMap;
@@ -17,6 +19,36 @@ pub struct SearchRequest {
   pub sort: Option<String>,
   pub limit: Option<usize>,
   pub explain: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub context: Option<SearchContext>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchContext {
+  pub active_documents: Vec<String>,
+  pub anchor_page: Option<String>,
+  pub weights: RelationWeights,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RelationWeights {
+  pub parent: u8,
+  pub child: u8,
+  pub tag: u8,
+  pub link: u8,
+}
+
+impl Default for RelationWeights {
+  fn default() -> Self {
+    Self {
+      parent: 10,
+      child: 5,
+      tag: 3,
+      link: 1,
+    }
+  }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -33,6 +65,10 @@ pub struct SearchDocument {
   pub entry: Entry,
   pub fragments: Vec<Fragment>,
   pub snippet: String,
+  #[serde(default)]
+  pub links: Vec<String>,
+  #[serde(default)]
+  pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -71,6 +107,19 @@ pub struct SearchHit {
   pub score: f64,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub evidence: Vec<Evidence>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub proximity: Option<Proximity>,
+}
+
+#[derive(
+  Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize,
+)]
+pub struct Proximity {
+  pub anchor_distance: Option<usize>,
+  pub active_distance: Option<usize>,
+  pub anchor_strength: f64,
+  pub active_strength: f64,
+  pub bonus: f64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

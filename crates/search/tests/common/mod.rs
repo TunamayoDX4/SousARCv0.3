@@ -24,6 +24,8 @@ pub fn doc(
       })
       .collect(),
     snippet: String::new(),
+    tags: Vec::new(),
+    links: Vec::new(),
   }
 }
 

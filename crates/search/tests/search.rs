@@ -364,3 +364,249 @@ fn an_expensive_scan_preserves_only_whole_documents() {
   assert!(response.incomplete);
   assert_eq!(response.hits[0].entry.key, "0");
 }
+
+mod proximity {
+  use super::*;
+  use serde_json::{Value, from_value, json, to_value};
+  use sousarc_search::{
+    Proximity, RelationWeights, SearchContext,
+  };
+
+  fn key(n: u128) -> String {
+    uuid::Uuid::from_u128(n).to_string()
+  }
+
+  fn context(anchor: u128, active: &[u128]) -> SearchContext {
+    SearchContext {
+      anchor_page: Some(key(anchor)),
+      active_documents: active
+        .iter()
+        .copied()
+        .map(key)
+        .collect(),
+      ..Default::default()
+    }
+  }
+
+  fn check(actual: f64, expected: f64) {
+    assert!(
+      (actual - expected).abs() < 1e-13,
+      "actual={actual}, expected={expected}"
+    );
+  }
+
+  #[test]
+  fn scores_all_matches_before_limit_using_filtered_intermediates()
+   {
+    let mut docs = [
+      doc(&key(1), &[("title", None, "cat")]), // earlier weak link
+      doc(&key(2), &[("title", None, "cat")]), // stronger two parents
+      doc(&key(3), &[("body", None, "cat")]),
+      doc(&key(4), &[("body", None, "anchor")]),
+    ];
+    docs[2].entry.parent = Some(key(2));
+    docs[2].entry.kind = Kind::Tag;
+    docs[3].entry.parent = Some(key(3));
+    docs[3].links = vec![key(1), key(2), key(1)];
+    let mut r = request("cat", "exact");
+    r.limit = Some(1);
+    r.kinds = vec![Kind::Page];
+    r.fields = vec!["title".into()];
+    let base = run(&r, &docs, None).unwrap().hits.remove(0);
+    assert_eq!(base.entry.key, key(1));
+    r.context = Some(context(4, &[4, 4]));
+    let h = run(&r, &docs, None).unwrap().hits.remove(0);
+    assert_eq!(h.entry.key, key(2));
+    let p = h.proximity.unwrap();
+    assert_eq!(p.anchor_distance, Some(2));
+    assert_eq!(p.active_distance, Some(2));
+    check(p.anchor_strength, 0.64);
+    check(p.active_strength, 0.64);
+    check(p.bonus, base.score * 0.20 * 0.64);
+    check(h.score, base.score + p.bonus);
+
+    r.sort = Some("tree".into());
+    let h = run(&r, &docs, None).unwrap().hits.remove(0);
+    assert_eq!(h.entry.key, key(1));
+    check(h.proximity.unwrap().anchor_strength, 0.08);
+    r.explain = false;
+    let plain = run(&r, &docs, None).unwrap().hits.remove(0);
+    assert_eq!(h.score, plain.score);
+    assert!(
+      to_value(plain).unwrap().get("proximity").is_none()
+    );
+
+    r.query = "absent".into();
+    assert!(run(&r, &docs, None).unwrap().hits.is_empty());
+  }
+
+  #[test]
+  fn directional_weights_and_undirected_relations_use_the_best_source_once()
+   {
+    let mut docs: Vec<_> = (1..=5)
+      .map(|n| doc(&key(n), &[("title", None, "q")]))
+      .collect();
+    docs[1].entry.parent = Some(key(1));
+    docs[1].tags = vec![key(3), key(3)];
+    docs[2].entry.kind = Kind::Tag;
+    docs[3].links = vec![key(3), key(3), key(4)];
+    let mut r = request("q", "exact");
+    r.sort = Some("tree".into());
+    r.context = Some(context(1, &[4, 2, 4]));
+    let hits = run(&r, &docs, None).unwrap().hits;
+    let evidence: Vec<_> =
+      hits.iter().map(|h| h.proximity.unwrap()).collect();
+    check(evidence[1].anchor_strength, 0.4);
+    check(evidence[2].anchor_strength, 0.4 * 0.24);
+    check(evidence[3].anchor_strength, 0.4 * 0.24 * 0.08);
+    assert_eq!(evidence[0].anchor_distance, Some(0));
+    check(evidence[0].active_strength, 0.8);
+    check(evidence[2].active_strength, 0.24);
+    assert_eq!(evidence[1].active_distance, Some(0));
+    check(
+      evidence[1].bonus,
+      hits[1].evidence[0].contribution * 0.10,
+    );
+    assert_eq!(evidence[4], Proximity::default());
+
+    let mut active_only = context(1, &[2, 2, 4]);
+    active_only.anchor_page = None;
+    r.context = Some(active_only);
+    let hits = run(&r, &docs, None).unwrap().hits;
+    let p = hits[0].proximity.unwrap();
+    assert_eq!(p.anchor_distance, None);
+    assert_eq!(p.active_distance, Some(1));
+    check(p.active_strength, 0.8);
+    check(p.bonus, hits[0].evidence[0].contribution * 0.08);
+
+    // The reverse tag edge is enabled. The next upward edge is disabled.
+    let mut c = context(3, &[]);
+    c.weights = RelationWeights {
+      parent: 0,
+      child: 10,
+      tag: 7,
+      link: 9,
+    };
+    r.context = Some(c);
+    let hits = run(&r, &docs, None).unwrap().hits;
+    assert_eq!(
+      hits[0].proximity.unwrap().anchor_distance,
+      None
+    );
+    check(hits[1].proximity.unwrap().anchor_strength, 0.56);
+    check(hits[3].proximity.unwrap().anchor_strength, 0.72);
+    let mut c = context(1, &[]);
+    c.weights = RelationWeights {
+      parent: 0,
+      child: 0,
+      tag: 0,
+      link: 0,
+    };
+    r.context = Some(c);
+    let hits = run(&r, &docs, None).unwrap().hits;
+    assert_eq!(
+      hits[0].proximity.unwrap().anchor_distance,
+      Some(0)
+    );
+    assert!(
+      hits[1..]
+        .iter()
+        .all(|h| h.proximity == Some(Proximity::default()))
+    );
+  }
+
+  #[test]
+  fn only_documents_in_the_projection_can_be_sources_or_intermediates()
+   {
+    let mut docs = [
+      doc(&key(1), &[("title", None, "q")]),
+      doc(&key(2), &[("title", None, "q")]),
+    ];
+    for d in &mut docs {
+      d.entry.parent = Some(key(97));
+      d.entry.workshop = Some(key(96));
+      d.tags = vec![key(98)];
+      d.links = vec![key(99)];
+    }
+    let mut r = request("q", "exact");
+    r.context = Some(context(1, &[96, 97, 98, 99]));
+    let hits = run(&r, &docs, None).unwrap().hits;
+    assert_eq!(
+      hits[0].proximity.unwrap().active_distance,
+      None
+    );
+    assert_eq!(
+      hits[1].proximity.unwrap(),
+      Proximity::default()
+    );
+    r.context = Some(context(99, &[97, 98]));
+    let invisible = run(&r, &docs, None).unwrap().hits;
+    r.context = None;
+    let baseline = run(&r, &docs, None).unwrap().hits;
+    assert_eq!(
+      to_value(invisible).unwrap(),
+      to_value(baseline).unwrap()
+    );
+  }
+
+  #[test]
+  fn wire_defaults_preserve_old_snapshots_and_bound_user_inputs()
+   {
+    let mut snapshot = to_value(doc(&key(1), &[])).unwrap();
+    let object = snapshot.as_object_mut().unwrap();
+    object.remove("links");
+    object.remove("tags");
+    let restored: sousarc_search::SearchDocument =
+      from_value(snapshot).unwrap();
+    assert!(
+      restored.links.is_empty() && restored.tags.is_empty()
+    );
+    let legacy_hit: sousarc_search::SearchHit = from_value(json!({
+      "entry": restored.entry, "field": "title", "anchor": null,
+      "snippet": "", "score": 1
+    })).unwrap();
+    assert!(legacy_hit.proximity.is_none());
+    assert_eq!(
+      to_value(Proximity::default()).unwrap(),
+      json!({
+        "anchor_distance": null, "active_distance": null,
+        "anchor_strength": 0.0, "active_strength": 0.0, "bonus": 0.0
+      })
+    );
+    let no_context: SearchRequest =
+      from_value(json!({})).unwrap();
+    assert!(no_context.context.is_none());
+    let request = |context: Value| {
+      from_value::<SearchRequest>(json!({"context":context}))
+    };
+    let p = request(json!({"weights":{"link":0}}))
+      .unwrap()
+      .context
+      .unwrap()
+      .weights;
+    assert_eq!(
+      [p.parent, p.child, p.tag, p.link],
+      [10, 5, 3, 0]
+    );
+    for invalid in [
+      json!({"unknown":true}),
+      json!({"weights":{"other":2}}),
+      json!({"weights":{"link":2.5}}),
+      json!({"weights":{"tag":-1}}),
+      json!({"weights":{"parent":256}}),
+      json!({"active_documents":null}),
+    ] {
+      assert!(request(invalid).is_err());
+    }
+    for invalid in [
+      json!({"anchor_page":"bogus"}),
+      json!({"active_documents":[""]}),
+      json!({"weights":{"child":11}}),
+      json!({"weights":{"link":255}}),
+    ] {
+      let r = request(invalid).unwrap();
+      assert!(validate_request(&r, true, false).is_err());
+      assert!(run(&r, &[], None).is_err());
+    }
+  }
+}

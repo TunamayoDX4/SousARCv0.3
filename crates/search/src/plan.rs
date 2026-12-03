@@ -176,6 +176,7 @@ pub fn validate_request(
   cross_scope: bool,
   has_dictionary: bool,
 ) -> Result<(), String> {
+  crate::proximity::validate_context(request.context.as_ref())?;
   for key in [request.book.as_ref(), request.workshop.as_ref()]
     .into_iter()
     .flatten()
