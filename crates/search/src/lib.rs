@@ -87,10 +87,15 @@ pub struct Evidence {
   pub contribution: f64,
 }
 
-pub fn run(
-  _request: &SearchRequest,
-  _documents: &[SearchDocument],
-  _analyzer: Option<&dyn Analyzer>,
-) -> Result<SearchResponse, String> {
-  Err("search engine unavailable".into())
-}
+mod engine;
+mod matching;
+mod plan;
+mod text;
+
+pub use engine::run;
+pub use plan::validate_request;
+pub use text::normalize;
+
+/// Sparse term-frequency vectors of normalized Unicode scalar unigrams and
+/// adjacent bigrams, compared by cosine against the whole fragment.
+pub const VECTOR_MODEL: &str = "character-ngram-tf-cosine-v1";
