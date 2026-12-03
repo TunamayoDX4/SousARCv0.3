@@ -3,12 +3,16 @@ use axum::{
   Router,
   body::Body,
   extract::{Path, State},
-  http::{StatusCode, header},
+  http::{Method, StatusCode, header},
   response::Response,
   routing::get,
 };
-use sousarc_lindera::{DICTIONARY_FILES, DictionaryAnalyzer};
+use sousarc_lindera::{
+  DictionaryAnalyzer, is_dictionary_asset,
+};
 use std::sync::Arc;
+use tokio::fs::{File, symlink_metadata};
+use tokio_util::io::ReaderStream;
 
 pub(crate) fn router(
   dictionary: Option<Arc<DictionaryAnalyzer>>,
@@ -24,23 +28,37 @@ pub(crate) fn router(
 async fn asset(
   State(dictionary): State<Option<Arc<DictionaryAnalyzer>>>,
   Path((fingerprint, file)): Path<(String, String)>,
+  method: Method,
 ) -> Result<Response, StatusCode> {
   let dictionary = dictionary
     .filter(|d| {
       d.name == "ipadic" && d.fingerprint == fingerprint
     })
     .ok_or(StatusCode::NOT_FOUND)?;
-  if file != "NOTICE.txt" && !DICTIONARY_FILES.contains(&file.as_str()) {
+  if !is_dictionary_asset(&file) {
     return Err(StatusCode::NOT_FOUND);
   }
   // The admin installs dictionary generations in immutable directories.
-  let bytes = tokio::fs::read(dictionary.dir().join(file))
+  let path = dictionary.dir().join(file);
+  let metadata = symlink_metadata(&path)
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+  if !metadata.is_file() {
+    return Err(StatusCode::SERVICE_UNAVAILABLE);
+  }
+  let file = File::open(path)
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+  let body = if method == Method::HEAD {
+    Body::empty()
+  } else {
+    Body::from_stream(ReaderStream::new(file))
+  };
   Ok(
     Response::builder()
       .header(header::CONTENT_TYPE, "application/octet-stream")
-      .body(Body::from(bytes))
+      .header(header::CONTENT_LENGTH, metadata.len())
+      .body(body)
       .unwrap(),
   )
 }

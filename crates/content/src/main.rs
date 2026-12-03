@@ -1,17 +1,19 @@
 //! ブラウザ向けHTTPSと、固定の権威サーバーへのAPI中継。
 mod search_cache;
+mod search_dictionary;
 use anyhow::{Context, Result, ensure};
 use axum::{
   Router,
   body::{Body, to_bytes},
   extract::{Request, State},
-  http::{HeaderName, HeaderValue, StatusCode, header},
+  http::{HeaderName, HeaderValue, Method, StatusCode, header},
   response::{IntoResponse, Response},
   routing::get,
 };
 use axum_server::tls_rustls::RustlsConfig;
 use clap::Parser;
 use search_cache::{Key, MAX_SNAPSHOT, SnapshotCache, Version};
+use search_dictionary::DictionaryMirror;
 use serde::{Deserialize, Serialize};
 use sousarc_transport::{
   client_tls, default_document_limit, document_request_limit,
@@ -60,6 +62,7 @@ struct Config {
   client_cert: PathBuf,
   client_key: PathBuf,
   ui_dir: PathBuf,
+  search_dictionary: Option<PathBuf>,
 }
 #[derive(Clone)]
 struct Upstream {
@@ -67,6 +70,7 @@ struct Upstream {
   client: reqwest::Client,
   document_limit: usize,
   snapshots: SnapshotCache,
+  dictionary: Option<DictionaryMirror>,
 }
 
 #[derive(Serialize)]
@@ -79,6 +83,25 @@ fn api_error(
   error: &'static str,
 ) -> Response {
   (status, axum::Json(ApiError { error })).into_response()
+}
+
+fn upstream_response(
+  response: &reqwest::Response,
+) -> axum::http::response::Builder {
+  let mut builder =
+    Response::builder().status(response.status());
+  for name in [
+    "content-type",
+    "set-cookie",
+    "retry-after",
+    "www-authenticate",
+    "allow",
+  ] {
+    for value in response.headers().get_all(name) {
+      builder = builder.header(name, value);
+    }
+  }
+  builder
 }
 
 async fn proxy(
@@ -138,6 +161,23 @@ async fn proxy(
     }
     up.snapshots.remove(key);
   }
+  let bytes = match to_bytes(body, limit).await {
+    Ok(b) => b,
+    Err(_) => {
+      return api_error(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "invalid_request",
+      );
+    }
+  };
+  if parts.method == Method::GET
+    && let Some(dictionary) = &up.dictionary
+    && let Some(response) = dictionary
+      .response(&up, &parts.uri, &parts.headers)
+      .await
+  {
+    return response;
+  }
   let mut outgoing = up
     .client
     .request(parts.method, format!("{}{path}", up.origin));
@@ -160,31 +200,10 @@ async fn proxy(
       outgoing = outgoing.header("mcp-protocol-version", value);
     }
   }
-  let bytes = match to_bytes(body, limit).await {
-    Ok(b) => b,
-    Err(_) => {
-      return api_error(
-        StatusCode::PAYLOAD_TOO_LARGE,
-        "invalid_request",
-      );
-    }
-  };
   let Ok(response) = outgoing.body(bytes).send().await else {
     return api_error(StatusCode::BAD_GATEWAY, "unavailable");
   };
-  let mut builder =
-    Response::builder().status(response.status());
-  for name in [
-    "content-type",
-    "set-cookie",
-    "retry-after",
-    "www-authenticate",
-    "allow",
-  ] {
-    for value in response.headers().get_all(name) {
-      builder = builder.header(name, value);
-    }
-  }
+  let builder = upstream_response(&response);
   if let Some(key) = cache_key
     && response.status() == StatusCode::OK
     && response
@@ -250,6 +269,20 @@ async fn main() -> Result<()> {
   );
   let tls =
     server_tls(&path(&cfg.cert), &path(&cfg.key), None)?;
+  let dictionary =
+    cfg.search_dictionary.as_deref().and_then(|dir| {
+      let dir = relative(&file, dir);
+      match DictionaryMirror::load(&dir) {
+        Ok(dictionary) => Some(dictionary),
+        Err(error) => {
+          eprintln!(
+            "辞書ミラーを開けません: {}: {error:#}",
+            dir.display()
+          );
+          None
+        }
+      }
+    });
   let security_policy = concat!(
     "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; ",
     "style-src 'self' 'unsafe-inline'; object-src 'none'; ",
@@ -262,6 +295,7 @@ async fn main() -> Result<()> {
       client,
       document_limit,
       snapshots: SnapshotCache::default(),
+      dictionary,
     })
     .layer(SetResponseHeaderLayer::overriding(
       header::CACHE_CONTROL,
@@ -317,6 +351,7 @@ mod tests {
         .unwrap(),
       document_limit: document_request_limit(100),
       snapshots: SnapshotCache::default(),
+      dictionary: None,
     });
     let large = 128 * 1024 + 1;
     for (path, method, size, expected) in [

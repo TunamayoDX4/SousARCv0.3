@@ -30,6 +30,22 @@ pub const DICTIONARY_FILES: [&str; 9] = [
   "unk.bin",
 ];
 
+/// Whether `name` is a public dictionary asset, including the license notice.
+pub fn is_dictionary_asset(name: &str) -> bool {
+  name == "NOTICE.txt" || DICTIONARY_FILES.contains(&name)
+}
+
+/// Computes the fingerprint of an immutable IPADIC directory without loading a tokenizer.
+pub fn ipadic_fingerprint(dir: &Path) -> Result<String> {
+  let metadata = read_metadata(dir)?;
+  ensure!(
+    metadata.name == "ipadic",
+    "expected IPADIC, found {:?}",
+    metadata.name
+  );
+  fingerprint(dir)
+}
+
 pub struct DictionaryAnalyzer {
   pub name: String,
   pub fingerprint: String,
@@ -52,18 +68,7 @@ impl DictionaryAnalyzer {
       dir.display()
     );
 
-    let metadata_path = dir.join("metadata.json");
-    let mut bytes = Vec::new();
-    open_component(&metadata_path)?
-      .0
-      .read_to_end(&mut bytes)
-      .with_context(|| {
-        format!("read {}", metadata_path.display())
-      })?;
-    let metadata =
-      Metadata::load(&bytes).with_context(|| {
-        format!("parse {}", metadata_path.display())
-      })?;
+    let metadata = read_metadata(&dir)?;
     ensure!(
       matches!(
         metadata.name.as_str(),
@@ -146,6 +151,17 @@ fn detail(value: Option<&str>) -> Option<String> {
   value
     .filter(|value| !matches!(*value, "" | "*" | "UNK"))
     .map(str::to_owned)
+}
+
+fn read_metadata(dir: &Path) -> Result<Metadata> {
+  let path = dir.join("metadata.json");
+  let mut bytes = Vec::new();
+  open_component(&path)?
+    .0
+    .read_to_end(&mut bytes)
+    .with_context(|| format!("read {}", path.display()))?;
+  Metadata::load(&bytes)
+    .with_context(|| format!("parse {}", path.display()))
 }
 
 fn open_component(path: &Path) -> Result<(File, u64)> {

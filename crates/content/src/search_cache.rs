@@ -210,6 +210,7 @@ mod tests {
         .unwrap(),
       document_limit: 2048,
       snapshots: SnapshotCache::default(),
+      dictionary: None,
     };
     let (ok, first) = read(&up, "session=owner").await;
     assert_eq!(ok, StatusCode::OK);

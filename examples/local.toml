@@ -17,6 +17,8 @@ authority_ca = "certs/authority-ca.pem"
 client_cert = "certs/client.pem"
 client_key = "certs/client.key"
 ui_dir = "../web/dist"
+# 権威と同じ IPADIC を配信サーバーに置く場合に指定する。
+# search_dictionary = "dictionaries/lindera-ipadic"
 
 [storage]
 driver = "fjall"
