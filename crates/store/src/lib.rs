@@ -31,6 +31,16 @@ pub trait Store: Send + Sync {
   async fn get(&self, key: &str) -> Result<Option<Vec<u8>>>;
   /// UTF-8 のバイト順で、一貫した時点の prefix 一覧を返す。
   async fn scan(&self, prefix: &str) -> Result<Vec<Record>>;
+  /// Read at most `limit` rows in the same order as `scan`.
+  async fn scan_limited(
+    &self,
+    prefix: &str,
+    limit: usize,
+  ) -> Result<Vec<Record>> {
+    let mut rows = self.scan(prefix).await?;
+    rows.truncate(limit);
+    Ok(rows)
+  }
   async fn commit(&self, batch: Batch) -> Result<bool> {
     self.commit_before(batch, None).await
   }
@@ -63,6 +73,11 @@ pub async fn verify_contract(store: SharedStore) -> Result<()> {
   assert_eq!(
     store.scan(&prefix).await?,
     vec![(a.clone(), vec![1]), (b.clone(), vec![2])]
+  );
+  assert!(store.scan_limited(&prefix, 0).await?.is_empty());
+  assert_eq!(
+    store.scan_limited(&prefix, 1).await?,
+    vec![(a.clone(), vec![1])]
   );
   let mut remove = Batch {
     checks: vec![(a.clone(), Some(vec![3]))],

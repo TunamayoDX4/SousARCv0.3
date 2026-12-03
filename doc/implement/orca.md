@@ -177,3 +177,22 @@ Run `run_6705ef0d08d6`。調査の基点は `245ad79f7ca94053b78fa3621909562a13f
 | タグウィジェット | editor-tags-widgets | task_510b3fe56879 / ctx_76c444722178 | gpt-6.1-sol high | `5b87a908` |
 
 親で表示幅の測定と編集タブへの接続を仕上げた。追加のUI調整用Dispatch `ctx_eabeaa732ad0` は開始を確認できず停止した。統合検証版は `ad5704f20b0332b52b13f45c0116139bcc3205a1`。FjallとPostgreSQLで、編集、階層移動、文書メニューを含むブラウザー試験が各36件通過した。[タグの操作仕様](editor.md#bookpageのタグ)
+
+## 汎用検索・関係グラフ（2026年12月3日）
+
+Run `run_f534e205c843`。親が検索要求・認可境界を決め、関係ごとの重みと最強経路の仕様を確定した。各子Worktreeで担当範囲を実装し、親は権威・コンテンツ・ブラウザ間の接続と検証を担当した。指定と実効モデルは下表のとおりで、推論強度は全件 high。[検索API](search.md)・[辞書と順位の比較](lindera.md)
+
+| 子Worktree | Task / Dispatch | 基点 | モデル | 成果 |
+| --- | --- | --- | --- | --- |
+| search-engine | `task_6c6c0de2ce86` / `ctx_db584724bc3c` | `301c365` | gpt-6.2-astra | `23eb151` |
+| search-read | `task_9a2429c700b6` / `ctx_0ba53eed8e4f` | `301c365` | gpt-6.2-sol | `6303e9c` |
+| search-dictionary | `task_273fefd49124` / `ctx_eed7a883ad84` | `301c365` | gpt-6.2-sol | `b9eca54` |
+| search-browser | `task_3c5366670d3d` / `ctx_07b175812bda` | `301c365` | gpt-6.2-sol | `70c08cd` |
+| search-widget | `task_acab85ea51de` / `ctx_a0ef6570efad` | `301c365` | gpt-6.2-astra | `c62be87` |
+| search-mcp | `task_e26916a02cc3` / `ctx_1fd202f362e0` | `301c365` | gpt-6.2-sol | `32f7e7f` |
+| search-fixtures | `task_06ee92de2a54` / `ctx_3cc96598b2f2` | `301c365` | gpt-6.1-terra | `2be03e3` |
+| search-relations | `task_8a2577764ab5` / `ctx_6a30d9cbc039` | `d7cae5b` | gpt-6.2-astra | `35137e2` |
+| search-projection | `task_012e962a8048` / `ctx_b03ee3f5fc1d` | `960b97a` | gpt-6.2-sol | `0c89694` |
+| search-editor-search | `task_2d4a5a5a2138` / `ctx_9175a4c231f2` | `d7cae5b` | gpt-6.2-sol | `e876fc5` |
+| search-mirror | `task_da62b5b6fa64` / `ctx_4f20e7c2df98` | `9d79994` | gpt-6.2-sol | `6c06159` |
+| search-fixtures（実辞書の追試） | `task_2120037222e3` / `ctx_21822a40ae53` | `2be03e3` | gpt-6.1-terra | `2cdad04` |

@@ -163,7 +163,15 @@ async fn assigned_tags(
   let prefix = Namespace::Owner(owner).assignment_prefix();
   let mut tags = AssignedTags::new();
   let mut remaining = search_bytes(state);
-  for (key, value) in state.store.scan(&prefix).await? {
+  // Each assignment key has two hyphenated UUIDs separated by a slash.
+  // Fetch one extra row to distinguish a full result from an exhausted budget.
+  let limit = remaining / (prefix.len() + 36 + 1 + 36);
+  let rows =
+    state.store.scan_limited(&prefix, limit + 1).await?;
+  for (i, (key, value)) in rows.into_iter().enumerate() {
+    if i == limit {
+      return Ok((tags, true));
+    }
     let Some(left) = remaining
       .checked_sub(key.len().saturating_add(value.len()))
     else {

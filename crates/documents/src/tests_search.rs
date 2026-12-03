@@ -455,7 +455,9 @@ async fn verify_search_endpoints(store: SharedStore) {
 async fn search_relations_use_only_visible_documents_in_scope()
 {
   let directory = tempfile::tempdir().unwrap();
-  let store = sousarc_fjall::open(directory.path()).unwrap();
+  let store =
+    sousarc_fjall::open(&directory.path().join("documents"))
+      .unwrap();
   let f = SearchFixture::write(&store).await;
   let owner = &f.owner;
   let ns = namespace(owner);

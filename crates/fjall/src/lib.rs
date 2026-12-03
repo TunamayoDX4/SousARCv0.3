@@ -118,6 +118,14 @@ impl Store for FjallStore {
   }
 
   async fn scan(&self, prefix: &str) -> Result<Vec<Record>> {
+    self.scan_limited(prefix, usize::MAX).await
+  }
+
+  async fn scan_limited(
+    &self,
+    prefix: &str,
+    limit: usize,
+  ) -> Result<Vec<Record>> {
     let Some(prefix) = encode_key(prefix) else {
       return Ok(Vec::new());
     };
@@ -126,6 +134,7 @@ impl Store for FjallStore {
       let snapshot = store.db.read_tx();
       snapshot
         .prefix(&store.keyspace, prefix)
+        .take(limit)
         .map(|entry| {
           let (key, value) = entry
             .into_inner()
