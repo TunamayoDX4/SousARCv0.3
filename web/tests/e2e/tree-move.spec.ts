@@ -144,6 +144,52 @@ test('複数選択をノブのAltキー操作でまとめて並べ替える', as
   await expect(grip(page, 'C')).toBeFocused()
 })
 
+test('別々の親から別Bookへ集め、戻すときにIDが衝突するとどの枝も移動しない', async ({ page, library }) => {
+  const catalog = await seedTags(page, library, 'tree-order')
+  const cultureKey = catalog.entries.find(candidate => candidate.title === culture)!.key
+  const tagKey = catalog.entries.find(candidate => candidate.title === bookTag)!.key
+  const original = await snapshot(page, money.key)
+  const notices = await captureNotices(page)
+
+  async function selectBranches() {
+    await row(page, culture).click()
+    await row(page, childcare).click({ modifiers: ['ControlOrMeta'] })
+  }
+  await selectBranches()
+  const moved = await dropResponse(page, culture, reference, 'last')
+  expect(moved.url()).toContain(groupMovePath)
+  expect(moved.status()).toBe(200)
+  const suspended = [{ page_key: cultureKey, tag_key: tagKey }, { page_key: money.key, tag_key: tagKey }]
+  expect((await wire()).decode('movePageReceipt', await moved.body())).toEqual({
+    suspended_tags: expect.arrayContaining(suspended),
+  })
+  await expect.poll(() => notices.jsonValue()).toMatchObject([
+    { type: 'tags-suspended', suspended_tags: expect.arrayContaining(suspended) },
+  ])
+  await expect(children(page, reference)).toHaveText([childcare, culture])
+  await expect(children(page, culture)).toHaveText([education, technology, money.title])
+  await expect(children(page, life.title)).toHaveCount(0)
+
+  expect(await postDocument(page, createPath, 'create', {
+    request_id: randomUUID(), parent_key: book.key, id: original.entry.id,
+    title: '移動先の同じID', body: original.body,
+  })).toBe(200)
+  // 競合判定が古い順序の版で先に止まらないよう、作成を反映させる。
+  await page.reload()
+  const conflictNotices = await captureNotices(page)
+  await selectBranches()
+  const refused = await dropResponse(page, culture, book.title, 'last')
+  expect(refused.url()).toContain(groupMovePath)
+  expect(refused.status()).toBe(409)
+  const conflicts = [{ id: original.entry.id }]
+  expect((await wire()).decode('movePageConflict', await refused.body())).toEqual({ conflicts })
+  await expect.poll(() => conflictNotices.jsonValue()).toMatchObject([{ type: 'id-conflict', conflicts }])
+  await page.reload()
+  await expect(children(page, reference)).toHaveText([childcare, culture])
+  await expect(children(page, culture)).toHaveText([education, technology, money.title])
+  await expect(children(page, life.title)).toHaveCount(0)
+})
+
 test('文書ツリーとタグ一覧で選択と閲覧を分け、編集中の下書きを保つ', async ({ page, library }) => {
   await edit(page)
   await titleField(page).fill('未保存の設定メモ')
