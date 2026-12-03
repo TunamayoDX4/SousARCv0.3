@@ -36,6 +36,8 @@ function TagLabel({ tag }: { tag: Entry }) {
     {tag.scope && <span className="editor-tag-chip__scope">{scopeLabels[tag.scope]}</span>}</>
 }
 
+const tagSearchLimit = 200
+
 type TagSearchRequest = { query: string; workshop: string; entryKey: string }
 type TagSearchResult = { hits: { entry: { key: string }; score: number }[]; incomplete: boolean }
 
@@ -44,7 +46,7 @@ async function searchTags({ query, workshop, entryKey }: TagSearchRequest, signa
     method: 'POST', credentials: 'same-origin', cache: 'no-store',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-SousARC-CSRF': '1' },
     body: JSON.stringify({
-      query, workshop, kinds: ['tag'], fields: ['title', 'id'], sort: 'relevance', limit: 200,
+      query, workshop, kinds: ['tag'], fields: ['title', 'id'], sort: 'relevance', limit: tagSearchLimit,
       context: { anchor_page: entryKey, active_documents: [entryKey] },
     }),
     signal,
@@ -117,6 +119,9 @@ function TagPicker({ workshop, entryKey, options, assignedKeys, disabled, onChan
   else if (current?.result) {
     status = visible.length ? `使用できるタグが${visible.length}件見つかりました。` : '一致する使用可能なタグはありません。'
     if (current.result.incomplete) status += '検索の上限に達したため、結果は一部です。'
+    else if (current.result.hits.length === tagSearchLimit) {
+      status = `一致したタグの上位${tagSearchLimit}件のうち、使用できるタグは${visible.length}件です。検索語を絞って探せます。`
+    }
   } else if (!query && !options.length) status = '使用できるタグはありません。'
 
   return <div onKeyDown={event => {
