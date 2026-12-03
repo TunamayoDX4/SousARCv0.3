@@ -35,6 +35,7 @@ pub fn router(store: SharedStore, max_bytes: usize) -> Router {
   router_with_dictionary(store, max_bytes, None)
 }
 
+/// Configures the dictionary used for scoped search and snapshot revisions.
 pub fn router_with_dictionary(
   store: SharedStore,
   max_bytes: usize,

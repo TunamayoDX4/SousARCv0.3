@@ -16,7 +16,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sousarc_model::{Kind, Scope};
+use sousarc_model::Kind;
 use sousarc_search::{
   Analyzer, SearchRequest, VECTOR_MODEL, validate_request,
 };
@@ -100,7 +100,7 @@ impl Selection {
   }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Versions {
   owner: Option<Vec<u8>>,
   global: Option<Vec<u8>>,
@@ -123,18 +123,22 @@ impl Versions {
 
 // Mutations change the namespace stamp in the same batch as catalog and body writes.
 // Bracketing all reads (and response preparation) avoids returning a mixed revision.
-async fn stable(
-  state: &DocumentState,
+async fn stable<'a, F>(
+  state: &'a DocumentState,
   owner: Uuid,
-  read: impl AsyncFn(Catalog, &Versions) -> ApiResult,
-) -> ApiResult {
+  read: impl Fn(&'a DocumentState, Catalog, Versions) -> F,
+) -> ApiResult
+where
+  F: Future<Output = ApiResult> + Send,
+{
   for _ in 0..MAX_ATTEMPTS {
     let before = Versions::load(state, owner).await?;
-    let response =
-      match Catalog::load(&state.store, owner).await {
-        Ok(catalog) => read(catalog, &before).await,
-        Err(error) => Err(error.into()),
-      };
+    let response = match Catalog::load(&state.store, owner)
+      .await
+    {
+      Ok(catalog) => read(state, catalog, before.clone()).await,
+      Err(error) => Err(error.into()),
+    };
     if before == Versions::load(state, owner).await? {
       return response;
     }
@@ -161,25 +165,28 @@ async fn compat(
       .transpose()?,
     book: None,
   };
-  stable(&state, owner, async |catalog, _| {
-    selection.authorize(&catalog)?;
-    if !query.q.trim().is_empty() {
-      index::ensure_current(
+  stable(&state, owner, |state, catalog, _| {
+    let query = &query.q;
+    async move {
+      selection.authorize(&catalog)?;
+      if !query.trim().is_empty() {
+        index::ensure_current(
+          &state.store,
+          owner,
+          state.max_bytes,
+        )
+        .await?;
+      }
+      let hits = index::search(
         &state.store,
         owner,
-        state.max_bytes,
+        &catalog,
+        selection.workshop,
+        query,
       )
       .await?;
+      msgpack(&hits)
     }
-    let hits = index::search(
-      &state.store,
-      owner,
-      &catalog,
-      selection.workshop,
-      &query.q,
-    )
-    .await?;
-    msgpack(&hits)
   })
   .await
 }
@@ -207,38 +214,41 @@ async fn search(
   ) {
     return Ok(json_error(StatusCode::BAD_REQUEST, error));
   }
-  stable(&state, owner, async |catalog, _| {
-    selection.authorize(&catalog)?;
-    let (documents, incomplete) = if request.condition.is_none()
-      && request.query.trim().is_empty()
-    {
-      (Vec::new(), false)
-    } else {
-      collect(
-        &state,
-        owner,
-        &catalog,
-        selection,
-        search_bytes(&state),
-      )
-      .await?
-    };
+  stable(&state, owner, |state, catalog, _| {
     let request = request.clone();
-    let dictionary = state.dictionary.clone();
-    tokio::task::spawn_blocking(move || {
-      let analyzer = dictionary
-        .as_deref()
-        .map(|value| value as &dyn Analyzer);
-      let mut response =
-        sousarc_search::run(&request, &documents, analyzer)
-          .map_err(|error| {
+    async move {
+      selection.authorize(&catalog)?;
+      let (documents, incomplete) =
+        if request.condition.is_none()
+          && request.query.trim().is_empty()
+        {
+          (Vec::new(), false)
+        } else {
+          collect(
+            state,
+            owner,
+            &catalog,
+            selection,
+            search_bytes(state),
+          )
+          .await?
+        };
+      let dictionary = state.dictionary.clone();
+      tokio::task::spawn_blocking(move || {
+        let analyzer = dictionary
+          .as_deref()
+          .map(|value| value as &dyn Analyzer);
+        let mut response =
+          sousarc_search::run(&request, &documents, analyzer)
+            .map_err(|error| {
             anyhow::anyhow!("run validated search: {error}")
           })?;
-      response.incomplete |= incomplete;
-      Ok::<_, ApiError>(Json(response).into_response())
-    })
-    .await
-    .context("join search task")?
+        response.incomplete |= incomplete;
+        Ok::<_, ApiError>(Json(response).into_response())
+      })
+      .await
+      .context("join search task")?
+    }
   })
   .await
 }
@@ -294,7 +304,7 @@ async fn capabilities(
     query.workshop.as_deref(),
     query.book.as_deref(),
   )?;
-  stable(&state, owner, async |catalog, _| {
+  stable(&state, owner, |state, catalog, _| async move {
     selection.authorize(&catalog)?;
     let mut capabilities = Capabilities {
       methods: &["exact", "prefix", "partial"],
@@ -308,7 +318,7 @@ async fn capabilities(
         "bm25", "vector",
       ];
       capabilities.preprocess.extend(["identity", "lines"]);
-      capabilities.dictionary = dictionary_identity(&state);
+      capabilities.dictionary = dictionary_identity(state);
       if capabilities.dictionary.is_some() {
         capabilities.preprocess.push("lindera");
       }
@@ -360,42 +370,7 @@ async fn snapshot(
   State(state): State<DocumentState>,
   Path(book): Path<String>,
 ) -> ApiResult {
-  book_view(
-    &state,
-    owner,
-    &book,
-    async |catalog, selection, revision| {
-      let mut snapshot = Snapshot {
-        revision,
-        documents: Vec::new(),
-      };
-      let envelope = serde_json::to_vec(&snapshot)
-        .context("encode search snapshot")?
-        .len();
-      let budget =
-        search_bytes(&state)
-          .checked_sub(envelope)
-          .ok_or(ApiError(StatusCode::PAYLOAD_TOO_LARGE))?;
-      let (documents, incomplete) =
-        collect(&state, owner, &catalog, selection, budget)
-          .await?;
-      if incomplete {
-        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
-      }
-      snapshot.documents = documents;
-      let bytes = tokio::task::spawn_blocking(move || {
-        serde_json::to_vec(&snapshot)
-      })
-      .await
-      .context("join search snapshot encode task")?
-      .context("encode search snapshot")?;
-      Ok(
-        ([(header::CONTENT_TYPE, "application/json")], bytes)
-          .into_response(),
-      )
-    },
-  )
-  .await
+  book_view(&state, owner, &book, true).await
 }
 
 async fn revision(
@@ -403,28 +378,54 @@ async fn revision(
   State(state): State<DocumentState>,
   Path(book): Path<String>,
 ) -> ApiResult {
-  book_view(&state, owner, &book, async |_, _, revision| {
-    Ok(Json(Revision { revision }).into_response())
-  })
-  .await
+  book_view(&state, owner, &book, false).await
 }
 
 async fn book_view(
   state: &DocumentState,
   owner: Uuid,
   book: &str,
-  read: impl AsyncFn(Catalog, Selection, String) -> ApiResult,
+  include_documents: bool,
 ) -> ApiResult {
   let selection = Selection {
     workshop: None,
     book: Some(parse_key(book).ok_or(ApiError::NOT_FOUND)?),
   };
-  stable(state, owner, async |catalog, versions| {
+  stable(state, owner, |state, catalog, versions| async move {
     selection.authorize(&catalog)?;
     let revision = book_revision(
-      state, owner, &catalog, selection, versions,
+      state, owner, &catalog, selection, &versions,
     )?;
-    read(catalog, selection, revision).await
+    if !include_documents {
+      return Ok(Json(Revision { revision }).into_response());
+    }
+    let mut snapshot = Snapshot {
+      revision,
+      documents: Vec::new(),
+    };
+    let envelope = serde_json::to_vec(&snapshot)
+      .context("encode search snapshot")?
+      .len();
+    let budget = search_bytes(state)
+      .checked_sub(envelope)
+      .ok_or(ApiError(StatusCode::PAYLOAD_TOO_LARGE))?;
+    let (documents, incomplete) =
+      collect(state, owner, &catalog, selection, budget)
+        .await?;
+    if incomplete {
+      return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
+    }
+    snapshot.documents = documents;
+    let bytes = tokio::task::spawn_blocking(move || {
+      serde_json::to_vec(&snapshot)
+    })
+    .await
+    .context("join search snapshot encode task")?
+    .context("encode search snapshot")?;
+    Ok(
+      ([(header::CONTENT_TYPE, "application/json")], bytes)
+        .into_response(),
+    )
   })
   .await
 }

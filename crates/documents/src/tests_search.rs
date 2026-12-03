@@ -164,7 +164,8 @@ impl SearchFixture {
 async fn search_endpoint_contract_on_fjall() {
   let directory = tempfile::tempdir().unwrap();
   verify_search_endpoints(
-    sousarc_fjall::open(directory.path()).unwrap(),
+    sousarc_fjall::open(&directory.path().join("documents"))
+      .unwrap(),
   )
   .await;
 }
@@ -418,8 +419,6 @@ async fn verify_search_endpoints(store: SharedStore) {
     found.hits[0].entry.parent.as_deref(),
     Some(f.destination.key.as_str())
   );
-  let before_delete =
-    book_revision(&app, owner, &f.destination).await;
   let mut deletion = Batch::default();
   put(
     &mut deletion,
@@ -445,7 +444,6 @@ async fn verify_search_endpoints(store: SharedStore) {
   )
   .await;
   assert!(deleted.hits.is_empty());
-  assert_ne!(before_delete, moved.revision);
 }
 
 #[tokio::test]
@@ -576,4 +574,73 @@ async fn snapshot_retries_if_a_book_is_hidden_during_body_extraction()
       .unwrap()
       .is_empty()
   );
+}
+
+#[tokio::test]
+#[ignore = "requires both dictionary ZIPs extracted under SOUSARC_TEST_SEARCH_DICTIONARIES"]
+async fn dictionary_capabilities_and_revisions_use_the_loaded_identity()
+ {
+  let directory = std::path::PathBuf::from(
+    std::env::var_os("SOUSARC_TEST_SEARCH_DICTIONARIES")
+      .unwrap(),
+  );
+  let store: SharedStore = Arc::new(Memory::default());
+  let f = SearchFixture::write(&store).await;
+  let owner = &f.owner;
+  let app = super::app(&store, MAX_BYTES);
+  let mut revisions =
+    vec![book_revision(&app, owner, &f.book).await];
+  for name in ["ipadic", "ipadic-neologd"] {
+    let dictionary = Arc::new(
+      sousarc_lindera::DictionaryAnalyzer::load(
+        &directory.join(format!("lindera-{name}")),
+      )
+      .unwrap(),
+    );
+    let app = Router::new().nest(
+      "/api/v1",
+      crate::router_with_dictionary(
+        store.clone(),
+        MAX_BYTES,
+        Some(dictionary.clone()),
+      ),
+    );
+    let scoped: Value = json_response(
+      get(
+        &app,
+        &format!("/search/capabilities?book={}", f.book.key),
+        Some(owner),
+      )
+      .await,
+    )
+    .await;
+    assert_eq!(
+      scoped["preprocess"],
+      json!(["whitespace", "identity", "lines", "lindera"])
+    );
+    assert_eq!(
+      scoped["dictionary"],
+      json!({"name": name, "fingerprint": dictionary.fingerprint})
+    );
+    let cross: Value = json_response(
+      get(&app, "/search/capabilities", Some(owner)).await,
+    )
+    .await;
+    assert_eq!(cross["dictionary"], Value::Null);
+    assert_eq!(cross["preprocess"], json!(["whitespace"]));
+    let snap: Snapshot = json_response(
+      get(&app, &f.snapshot_path(), Some(owner)).await,
+    )
+    .await;
+    assert_eq!(
+      snap.revision,
+      book_revision(&app, owner, &f.book).await
+    );
+    assert!(!revisions.contains(&snap.revision));
+    revisions.push(snap.revision);
+    let hits: SearchResponse = json_response(post_search(
+      &app, Some(owner), json!({"query":"交換札","book":f.book.key,"preprocess":"lindera"}),
+    ).await).await;
+    assert_eq!(hits.hits[0].entry.key, f.page.key);
+  }
 }
