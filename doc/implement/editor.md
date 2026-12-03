@@ -22,7 +22,22 @@
 
 版は文書ごとの連番を10進文字列で返す。既存の原本は「0」、最初の作業版は「1」。同一所有者・要求ID・内容の再送には同じ結果を返す。競合はHTTP 409。元の本文を持たない文書のタイトルのみの変更では本文を未登録のまま保つ。読み取りヘッダに can_create_child_page と can_update_document を加える。未対応の古い応答からは書き込み権限を得ない。
 
-SSDF v1を読み書きし、新しいブロックは {type: "code_block", key, language, text}、本文リンクは {type: "link", key, href, children} とする。これらを含む本文はv2。文字列キーは全ノードで8バイトのBase64URLを使い、セクション・表のフィールド名はanchor。リンク先はHTTP(S)または sarcdoc:<文書UUID>[#<節・表のアンカー>]。既存の表示用WASMと編集用のすべてのキーを保持する変換を用意する。JSのWASM境界は decode("editSnapshot" または "saveReceipt", bytes) と encode_write("create" または "update", value)。サーバーは sousarc_ssdf::decode_named::<T>(bytes) で厳密な名前付き入力を検査する。
+SSDF v2以降では、コードブロックは {type: "code_block", key, language, text}、本文リンクは {type: "link", key, href, children} とする。文字列キーは全ノードで8バイトのBase64URLを使い、セクション・表のフィールド名はanchor。リンク先はHTTP(S)または sarcdoc:<文書UUID>[#<節・表のアンカー>]。既存の表示用WASMと編集用のすべてのキーを保持する変換を用意する。JSのWASM境界は decode("editSnapshot" または "saveReceipt", bytes) と encode_write("create" または "update", value)。サーバーは sousarc_ssdf::decode_named::<T>(bytes) で厳密な名前付き入力を検査する。
+
+SSDF v3では、インライン書式 `italic`（斜体）、`small`（ベースラインを保った小さい文字）、`strike`（取り消し線）を追加する。いずれも `{type, key, children}` の形で子のインライン要素を包む。既存のv1・v2本文は移行せずに読み書きし、この3書式のいずれかを含む本文を保存するときは `schema_version` を3にする。`emphasis` は引き続き傍点を表し、`Mod-i` は斜体を切り替える。
+
+## 本文編集のリボン
+
+リボンは上段をタブ、下段を選択中のタブのコマンドとする固定2段で、コマンドが空でも下段の高さを保つ。通常タブは「基本」「挿入」「機能」で、初期選択は「基本」とする。本文の選択が表内に入ると「表」タブが現れ、利用者が選ぶまで現在のタブを保つ。表外に出ると「表」タブを隠し、最後に選んだ通常タブに戻る。
+
+`web/src/editor/toolbarTabs.json` は表示順に並べたタブの配列とする。各タブの `id` は固定ID、`label` は表示名、`commands` は固定コマンドIDを表示順に並べた配列とする。任意の `when` が取る値は `"table"` のみで、「表」タブに指定する。省略したタブは常に表示する。
+
+| タブID | 初期配置のコマンドID |
+| --- | --- |
+| `basic` | `heading`, `paragraph`, `italic`, `bold`, `small`, `strike`, `emphasis`, `bullet-list`, `ordered-list`, `quote`, `external-link`, `internal-link`, `inline-code`, `undo`, `redo` |
+| `insert` | `insert-table`, `code-block` |
+| `functions` | `[]`（空配列） |
+| `table` | `row-add`, `row-remove`, `col-add`, `col-remove`, `cell-header`, `row-header`, `col-header`, `caption`, `caption-remove` |
 
 ## 画面の接続
 
