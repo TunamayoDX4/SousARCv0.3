@@ -1,4 +1,5 @@
 //! ブラウザ向けHTTPSと、固定の権威サーバーへのAPI中継。
+mod search_cache;
 use anyhow::{Context, Result, ensure};
 use axum::{
   Router,
@@ -10,6 +11,7 @@ use axum::{
 };
 use axum_server::tls_rustls::RustlsConfig;
 use clap::Parser;
+use search_cache::{Key, MAX_SNAPSHOT, SnapshotCache, Version};
 use serde::{Deserialize, Serialize};
 use sousarc_transport::{
   client_tls, default_document_limit, document_request_limit,
@@ -64,6 +66,7 @@ struct Upstream {
   origin: String,
   client: reqwest::Client,
   document_limit: usize,
+  snapshots: SnapshotCache,
 }
 
 #[derive(Serialize)]
@@ -99,6 +102,42 @@ async fn proxy(
     }
     _ => 128 * 1024,
   };
+  let cache_key = (parts.method == axum::http::Method::GET)
+    .then(|| Key::for_snapshot(path, &parts.headers))
+    .flatten();
+  if let Some(key) = &cache_key
+    && let Some(cached) = up.snapshots.lookup(key)
+  {
+    let uri = format!(
+      "{}/api/v1/search/books/{}/revision",
+      up.origin, key.book
+    );
+    let mut check = up.client.get(uri);
+    for cookie in parts.headers.get_all(header::COOKIE) {
+      check = check.header(header::COOKIE, cookie);
+    }
+    let Ok(reply) = check.send().await else {
+      return api_error(StatusCode::BAD_GATEWAY, "unavailable");
+    };
+    if !reply.status().is_success() {
+      up.snapshots.remove(key);
+      return Response::builder()
+        .status(reply.status())
+        .body(Body::empty())
+        .unwrap();
+    }
+    if let Ok(bytes) = reply.bytes().await
+      && let Ok(current) =
+        serde_json::from_slice::<Version>(&bytes)
+      && current.revision == cached.revision
+    {
+      return Response::builder()
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(cached.bytes))
+        .unwrap();
+    }
+    up.snapshots.remove(key);
+  }
   let mut outgoing = up
     .client
     .request(parts.method, format!("{}{path}", up.origin));
@@ -111,6 +150,14 @@ async fn proxy(
   ] {
     for value in parts.headers.get_all(name) {
       outgoing = outgoing.header(name, value);
+    }
+  }
+  if parts.uri.path() == "/api/v1/mcp" {
+    for value in parts.headers.get_all(header::AUTHORIZATION) {
+      outgoing = outgoing.header(header::AUTHORIZATION, value);
+    }
+    for value in parts.headers.get_all("mcp-protocol-version") {
+      outgoing = outgoing.header("mcp-protocol-version", value);
     }
   }
   let bytes = match to_bytes(body, limit).await {
@@ -127,10 +174,30 @@ async fn proxy(
   };
   let mut builder =
     Response::builder().status(response.status());
-  for name in ["content-type", "set-cookie", "retry-after"] {
+  for name in [
+    "content-type",
+    "set-cookie",
+    "retry-after",
+    "www-authenticate",
+    "allow",
+  ] {
     for value in response.headers().get_all(name) {
       builder = builder.header(name, value);
     }
+  }
+  if let Some(key) = cache_key
+    && response.status() == StatusCode::OK
+    && response
+      .content_length()
+      .is_some_and(|size| size <= MAX_SNAPSHOT)
+  {
+    let Ok(bytes) = response.bytes().await else {
+      return api_error(StatusCode::BAD_GATEWAY, "unavailable");
+    };
+    up.snapshots.insert(key, bytes.clone());
+    return builder
+      .body(Body::from(bytes))
+      .expect("valid snapshot headers");
   }
   builder
     .body(Body::from_stream(response.bytes_stream()))
@@ -194,6 +261,7 @@ async fn main() -> Result<()> {
       origin: origin.origin().ascii_serialization(),
       client,
       document_limit,
+      snapshots: SnapshotCache::default(),
     })
     .layer(SetResponseHeaderLayer::overriding(
       header::CACHE_CONTROL,
@@ -248,6 +316,7 @@ mod tests {
         .build()
         .unwrap(),
       document_limit: document_request_limit(100),
+      snapshots: SnapshotCache::default(),
     });
     let large = 128 * 1024 + 1;
     for (path, method, size, expected) in [
