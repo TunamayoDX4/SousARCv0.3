@@ -104,8 +104,9 @@ impl Lexicon {
       .iter()
       .map(|&df| {
         let df = df as f64;
-        ((self.fragments as f64 - df + 0.5) / (df + 0.5))
-          .ln_1p()
+        libm::log1p(
+          (self.fragments as f64 - df + 0.5) / (df + 0.5),
+        )
       })
       .collect();
     // A common per-leaf upper bound preserves rare terms' greater weight

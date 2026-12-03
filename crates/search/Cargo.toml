@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 serde.workspace = true
 sousarc-model.workspace = true
+libm = "0.2"
 regex = "1"
 unicode-normalization = "0.1"
 uuid = "1"

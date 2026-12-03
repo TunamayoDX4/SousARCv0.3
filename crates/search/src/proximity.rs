@@ -69,10 +69,10 @@ impl Path {
     let powers =
       std::array::from_fn(|i| self.powers[i] + edge[i]);
     let [a, b, c, d] = powers.map(|p| p as f64);
-    let cost = -(a * 2_f64.ln()
-      + b * 3_f64.ln()
-      + c * 5_f64.ln()
-      + d * 7_f64.ln());
+    let cost = -(a * std::f64::consts::LN_2
+      + b * libm::log(3.0)
+      + c * libm::log(5.0)
+      + d * libm::log(7.0));
     Self {
       powers,
       distance: self.distance + 1,
@@ -135,7 +135,7 @@ fn strongest_paths(
   }
   best
     .into_iter()
-    .map(|p| p.map(|p| (p.distance, (-p.cost).exp())))
+    .map(|p| p.map(|p| (p.distance, libm::exp(-p.cost))))
     .collect()
 }
 

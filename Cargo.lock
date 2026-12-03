@@ -3358,6 +3358,7 @@ dependencies = [
 name = "sousarc-search"
 version = "0.3.0"
 dependencies = [
+ "libm",
  "regex",
  "serde",
  "serde_json",
