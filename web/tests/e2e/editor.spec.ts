@@ -760,8 +760,18 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
     const paragraph = body.locator('p').filter({ hasText: label })
     await selectContents(paragraph)
     await button(toolbar, kind).click()
-    const dialog = editor.getByLabel('リンクの編集', { exact: true })
-    await dialog.getByLabel(kind + '先').fill(href)
+    const dialog = page.getByRole('dialog', { name: 'リンクの編集', exact: true })
+    const target = dialog.getByLabel(kind + '先')
+    if (kind === '外部リンク') {
+      await target.fill('未設定')
+      await target.press('Enter')
+      await expect(dialog.getByRole('alert')).toBeVisible()
+      await target.press('Escape')
+      await expect(dialog).toBeHidden()
+      await expect(body).toBeFocused()
+      await button(toolbar, kind).click()
+    }
+    await target.fill(href)
     await button(dialog, 'リンクを適用').click()
     await expect(paragraph.getByRole('link')).toHaveAttribute('href', href)
   }
