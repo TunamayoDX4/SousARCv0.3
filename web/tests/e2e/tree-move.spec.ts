@@ -210,7 +210,7 @@ test('文書ツリーとタグ一覧で選択と閲覧を分け、編集中の�
   const nav = page.getByRole('navigation', { name: '文書ナビゲーション' })
   await nav.getByRole('button', { name: 'Tags', exact: true }).click()
   const tag = entry(nav.getByRole('list', { name: 'タグ一覧' }), baseBookTag)
-  await expect(tag).toHaveAccessibleDescription(/Spaceで選択します。.*Enterで開きます。/)
+  await expect(tag).toHaveAccessibleDescription(/Spaceで選択します。.*Enterを押すと開きます。/)
   await tag.press('Space')
   await expect(tag).toHaveAttribute('aria-pressed', 'true')
   await expect(active).toHaveAttribute('id', editTab!)
