@@ -71,10 +71,7 @@
 .editor-empty { flex: 1; min-height: 0; margin: 0; padding: 1rem; overflow: auto; }
 .document-editor .richtext-editor { flex: 1; min-height: 0; gap: 0; }
 .document-editor .richtext-tools {
-  flex: none;
-  max-height: 37%;
-  padding: 0.35rem clamp(0.45rem, 2vw, 1rem);
-  overflow: auto;
+  --richtext-inline-padding: clamp(0.45rem, 2vw, 1rem);
   border-top: 0;
   background: #f2f4f0;
 }
