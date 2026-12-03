@@ -258,6 +258,21 @@ enum Inline {
     key: Option<NodeKey>,
     children: Vec<Inline>,
   },
+  Italic {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    children: Vec<Inline>,
+  },
+  Small {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    children: Vec<Inline>,
+  },
+  Strike {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    children: Vec<Inline>,
+  },
   Link {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
@@ -369,7 +384,7 @@ impl<'de> Deserialize<'de> for Document {
 impl Document {
   fn validate(mut body: Body) -> Result<Self> {
     ensure!(
-      matches!(body.schema_version, 1 | 2),
+      matches!(body.schema_version, 1..=3),
       "unsupported SSDF version {}",
       body.schema_version
     );
@@ -525,8 +540,8 @@ impl WalkKeys for Block {
       }
       Self::Code { key, .. } => {
         ensure!(
-          walk.version == 2,
-          "code_block requires SSDF v2"
+          walk.version >= 2,
+          "code_block requires SSDF v2 or later"
         );
         walk.visit(key, false, &mut [] as &mut [Self])
       }
@@ -550,6 +565,15 @@ impl WalkKeys for Inline {
       | Self::Emphasis { key, children } => {
         walk.visit(key, false, children)
       }
+      Self::Italic { key, children }
+      | Self::Small { key, children }
+      | Self::Strike { key, children } => {
+        ensure!(
+          walk.version >= 3,
+          "text style requires SSDF v3"
+        );
+        walk.visit(key, false, children)
+      }
       Self::Link {
         key,
         href,
@@ -560,7 +584,10 @@ impl WalkKeys for Inline {
         {
           href.0 = target;
         }
-        ensure!(walk.version == 2, "link requires SSDF v2");
+        ensure!(
+          walk.version >= 2,
+          "link requires SSDF v2 or later"
+        );
         ensure!(!walk.inside_link, "nested SSDF link");
         walk.inside_link = true;
         let result = walk.visit(key, false, children);
@@ -608,7 +635,7 @@ pub fn visit_internal_links(
   document: &Document,
   mut visit: impl FnMut(Uuid),
 ) {
-  if document.0.schema_version == 2 {
+  if document.0.schema_version >= 2 {
     document.0.root.visit_links(&mut visit);
   }
 }
@@ -656,7 +683,10 @@ fn visit_inline_links(
         }
       }
       Inline::Strong { children, .. }
-      | Inline::Emphasis { children, .. } => {
+      | Inline::Emphasis { children, .. }
+      | Inline::Italic { children, .. }
+      | Inline::Small { children, .. }
+      | Inline::Strike { children, .. } => {
         visit_inline_links(children, visit);
       }
       Inline::Text { .. } | Inline::Code { .. } => {}
@@ -744,6 +774,9 @@ fn inline_text(nodes: &[Inline]) -> String {
         | Inline::Code { text, .. } => output.push_str(text),
         Inline::Strong { children, .. }
         | Inline::Emphasis { children, .. }
+        | Inline::Italic { children, .. }
+        | Inline::Small { children, .. }
+        | Inline::Strike { children, .. }
         | Inline::Link { children, .. } => {
           append(children, output)
         }

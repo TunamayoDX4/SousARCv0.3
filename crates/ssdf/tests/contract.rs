@@ -235,7 +235,7 @@ fn rejects_invalid_mock_nodes() {
     .is_err()
   );
   for (pointer, invalid) in [
-    ("/schema_version", json!(3)),
+    ("/schema_version", json!(4)),
     ("/doc-root/type", json!("paragraph")),
     ("/doc-root/heading", json!([1, "見出し"])),
     ("/doc-root/heading/level", json!(2)),
@@ -424,6 +424,47 @@ fn v2_preserves_keys_version_code_and_link_search_text() {
     serde_json::to_value(emptied).unwrap()["schema_version"],
     2
   );
+}
+
+#[test]
+fn styled_text_preserves_keys_search_and_copy_targets() {
+  let mut body = v2_body();
+  body["schema_version"] = json!(3);
+  let inline = &mut body["doc-root"]["children"][0]["children"];
+  for style in ["strike", "small", "italic"] {
+    *inline =
+      json!([{"type": style, "children": inline.take()}]);
+  }
+
+  let mut document = import(&body).unwrap();
+  let raw = encode(&document).unwrap();
+  assert_eq!(decode_named::<Document>(&raw).unwrap(), document);
+  assert_eq!(
+    search_fields(&document),
+    search_fields(&import(&v2_body()).unwrap())
+  );
+  let mut expected = serde_json::to_value(&document).unwrap();
+  let copy = uuid::Uuid::from_u128(7);
+  document
+    .remap_links(&[(MONEY.parse().unwrap(), copy)].into())
+    .unwrap();
+  let mut targets = Vec::new();
+  visit_internal_links(&document, |key| targets.push(key));
+  assert_eq!(targets, [copy]);
+  expected["doc-root"]["children"][0]["children"][0]["children"]
+    [0]["children"][0]["children"][0]["href"] =
+    json!(format!("sarcdoc:{copy}#{TABLE_ANCHOR}"));
+  assert_eq!(serde_json::to_value(document).unwrap(), expected);
+
+  for style in ["italic", "small", "strike"] {
+    let mut old = mock_body(vec![json!({
+      "type": "paragraph", "children": [{"type":style,"children":[]}]
+    })]);
+    for version in [1, 2] {
+      old["schema_version"] = json!(version);
+      assert!(import(&old).is_err(), "{style} in v{version}");
+    }
+  }
 }
 
 #[test]
