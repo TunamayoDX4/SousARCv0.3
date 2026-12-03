@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import subprocess
 import uuid
 import zipfile
 
@@ -71,8 +72,22 @@ for item in inventory['dictionaries']:
         assert sum(not i.is_dir() for i in infos) == item['files']
         meta = json.loads(z.read(next(i for i in infos if i.filename.endswith('/metadata.json'))))
         assert (meta['name'], meta['lindera_version'], meta['format_version'], meta['encoding']) == (item['name'], item['version'], item['format_version'], item['encoding'])
-    baseline = item['baseline_sample_outputs']
-    data = baseline['input'].encode('utf-8')
-    for token in baseline['tokens']:
-        assert data[token['start']:token['end']].decode('utf-8') == token['surface']
+    for baseline in item['baseline_sample_outputs']:
+        data = baseline['input'].encode('utf-8')
+        cursor = 0
+        for token in baseline['tokens']:
+            assert token['start'] == cursor and token['end'] > cursor
+            assert data[token['start']:token['end']].decode('utf-8') == token['surface']
+            cursor = token['end']
+        assert cursor == len(data)
+        if len(sys.argv) > 3:
+            cli, dictionary_root = sys.argv[2:4]
+            dictionary = Path(dictionary_root) / ('lindera-' + item['name'])
+            result = subprocess.run([cli, 'tokenize', '--dict', str(dictionary), '--output', 'json'],
+                                    input=baseline['input'], text=True, capture_output=True, check=True)
+            actual = json.loads(result.stdout)
+            measured = [{k: t[v] for k, v in [('surface', 'surface'), ('base_form', 'base_form'),
+                         ('reading', 'reading'), ('part_of_speech', 'part_of_speech'),
+                         ('start', 'byte_start'), ('end', 'byte_end')]} for t in actual]
+            assert measured == baseline['tokens'], (item['name'], baseline['input'])
 print(f'Validated {len(queries)} queries, {len(docs)} sample documents, and {len(inventory["dictionaries"])} ZIPs')
