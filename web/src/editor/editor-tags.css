@@ -83,6 +83,19 @@
 .editor-tag-field :is(button, input):focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .editor-tag-field button:disabled { opacity: 0.5; }
 .editor-tag-picker { --window-widget-width: 36rem; }
+.editor-tag-picker__search { display: flex; align-items: stretch; gap: 0.35rem; margin-block: 0.25rem 0.6rem; }
+.editor-tag-picker__search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--input);
+  color: var(--ink);
+  font: inherit;
+}
+.editor-tag-picker__status { margin: 0; }
+.editor-tag-picker__status:not(:empty) { margin-block: 0.6rem; }
 .editor-tag-picker__list { margin-block: 0.6rem; padding: 0; list-style: none; }
 .editor-tag-picker__option { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; padding-block: 0.35rem; border-bottom: 1px solid var(--border); }
 .editor-tag-picker__option input { flex: none; width: 1.1rem; height: 1.1rem; }

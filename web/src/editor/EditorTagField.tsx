@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { WindowWidget } from '../widgets/WindowWidget.tsx'
 import { owningBook } from '../reader/documentMenu.ts'
 import type { Entry, Tree } from '../reader/types.ts'
@@ -34,6 +34,131 @@ function editorTagOptions(tree: Tree | undefined, entry: Entry): { book?: Entry;
 function TagLabel({ tag }: { tag: Entry }) {
   return <><span className="editor-tag-chip__label">{tag.title}</span>
     {tag.scope && <span className="editor-tag-chip__scope">{scopeLabels[tag.scope]}</span>}</>
+}
+
+type TagSearchRequest = { query: string; workshop: string; entryKey: string }
+type TagSearchResult = { hits: { entry: { key: string }; score: number }[]; incomplete: boolean }
+
+async function searchTags({ query, workshop, entryKey }: TagSearchRequest, signal: AbortSignal): Promise<TagSearchResult> {
+  const response = await fetch('/api/v1/search', {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-SousARC-CSRF': '1' },
+    body: JSON.stringify({
+      query, workshop, kinds: ['tag'], fields: ['title', 'id'], sort: 'relevance', limit: 200,
+      context: { anchor_page: entryKey, active_documents: [entryKey] },
+    }),
+    signal,
+  })
+  signal.throwIfAborted()
+  if (response.status === 401) window.dispatchEvent(new Event('sousarc-session-expired'))
+  if (!response.ok || response.headers.get('Content-Type')?.split(';', 1)[0].trim() !== 'application/json') {
+    throw new Error('Tag search request failed')
+  }
+  const result: TagSearchResult = await response.json()
+  if (typeof result?.incomplete !== 'boolean' || !Array.isArray(result.hits) ||
+      !result.hits.every(hit => typeof hit?.entry?.key === 'string' && Number.isFinite(hit.score))) {
+    throw new Error('Invalid tag search response')
+  }
+  return result
+}
+
+function TagPicker({ workshop, entryKey, options, assignedKeys, disabled, onChange, close }: {
+  workshop?: string
+  entryKey: string
+  options: Entry[]
+  assignedKeys: ReadonlySet<string>
+  disabled: boolean
+  onChange: EditorTagFieldProps['onChange']
+  close: () => void
+}) {
+  const inputId = useId()
+  const input = useRef<HTMLInputElement>(null)
+  const [text, setText] = useState('')
+  const [composing, setComposing] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [settled, setSettled] = useState<{ request: TagSearchRequest; result: TagSearchResult | null }>()
+  const query = text.trim()
+  const request = useMemo(() => workshop && query && !composing ? { query, workshop, entryKey } : null,
+    [workshop, query, entryKey, composing, attempt])
+  const current = settled?.request === request ? settled : undefined
+
+  useEffect(() => {
+    if (!request) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const debounce = window.setTimeout(async () => {
+      try {
+        const result = await searchTags(request, signal)
+        if (!signal.aborted) setSettled({ request, result })
+      } catch {
+        if (!signal.aborted) setSettled({ request, result: null })
+      }
+    }, 200)
+    return () => {
+      window.clearTimeout(debounce)
+      controller.abort()
+    }
+  }, [request])
+
+  let visible = !workshop || query ? [] : options
+  if (current?.result) {
+    const scores = new Map<string, number>()
+    for (const { entry, score } of current.result.hits) {
+      scores.set(entry.key, Math.max(score, scores.get(entry.key) ?? -Infinity))
+    }
+    visible = options.flatMap(tag => {
+      const score = scores.get(tag.key)
+      return score === undefined ? [] : [{ tag, score }]
+    }).sort((a, b) => b.score - a.score).map(({ tag }) => tag)
+  }
+  let status = ''
+  if (!workshop) status = '元のWorkShopのタグ一覧を読み込み中です。'
+  else if (request && !current) status = 'タグを検索中…'
+  else if (current?.result) {
+    status = visible.length ? `使用できるタグが${visible.length}件見つかりました。` : '一致する使用可能なタグはありません。'
+    if (current.result.incomplete) status += '検索の上限に達したため、結果は一部です。'
+  } else if (!query && !options.length) status = '使用できるタグはありません。'
+
+  return <div onKeyDown={event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+  }}>
+    <p>割り当て・解除は文書の「保存」で反映されます。</p>
+    {workshop && <>
+      <label htmlFor={inputId}>タグ名・IDで検索</label>
+      <div className="editor-tag-picker__search">
+        <input id={inputId} ref={input} type="search" value={text} autoFocus
+          onChange={event => setText(event.target.value)} onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={() => setComposing(false)} />
+        <button type="button" disabled={!text} onClick={() => {
+          setText('')
+          input.current?.focus()
+        }}>検索語をクリア</button>
+      </div>
+    </>}
+    <p role="status" className="editor-tag-picker__status">{status}</p>
+    {current?.result === null && <div>
+      <p role="alert">タグを検索できませんでした。</p>
+      <button type="button" onClick={() => {
+        setAttempt(value => value + 1)
+        input.current?.focus()
+      }}>再試行</button>
+    </div>}
+    {visible.length > 0 && <ul className="editor-tag-picker__list" aria-label="使用できるタグ">
+      {visible.map(tag => <li key={tag.key}>
+        <label className="editor-tag-picker__option">
+          <input type="checkbox" checked={assignedKeys.has(tag.key)} disabled={disabled}
+            onChange={event => onChange(tag, event.target.checked)} />
+          <span className="editor-tag-chip" data-scope={tag.scope}><TagLabel tag={tag} /></span>
+          <span className="editor-tag-picker__identity">{tag.id || tag.key}</span>
+          {assignedKeys.has(tag.key) && <span className="editor-tag-picker__assigned">割り当て済み</span>}
+        </label>
+      </li>)}
+    </ul>}
+    <button type="button" onClick={close}>完了</button>
+  </div>
 }
 
 export function EditorTagField({ tags, tree, entry, disabled, onChange, onCreated, onOpenLink }: EditorTagFieldProps) {
@@ -107,28 +232,8 @@ export function EditorTagField({ tags, tree, entry, disabled, onChange, onCreate
       close={() => setDialog(null)} onCreated={onCreated} onOpenLink={onOpenLink} returnFocusRef={createButton} />}
     {dialog === 'pick' && <WindowWidget title="タグを選択" mode="modal" className="editor-tag-picker"
       onClose={() => setDialog(null)} returnFocusRef={pickerButton}>
-      <div onKeyDown={event => {
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-          event.preventDefault(); event.stopPropagation()
-        }
-      }}>
-        <p>割り当て・解除は文書の「保存」で反映されます。</p>
-        {!sourceReady ? <p role="status">元のWorkShopのタグ一覧を読み込み中です。</p> : <>
-          <ul className="editor-tag-picker__list" aria-label="使用できるタグ">
-            {options.tags.map(tag => <li key={tag.key}>
-              <label className="editor-tag-picker__option">
-                <input type="checkbox" checked={assignedKeys.has(tag.key)} disabled={disabled}
-                  onChange={event => onChange(tag, event.target.checked)} />
-                <span className="editor-tag-chip" data-scope={tag.scope}><TagLabel tag={tag} /></span>
-                <span className="editor-tag-picker__identity">{tag.id || tag.key}</span>
-                {assignedKeys.has(tag.key) && <span className="editor-tag-picker__assigned">割り当て済み</span>}
-              </label>
-            </li>)}
-          </ul>
-          {!options.tags.length && <p role="status">使用できるタグはありません。</p>}
-        </>}
-        <button type="button" onClick={() => setDialog(null)}>完了</button>
-      </div>
+      <TagPicker workshop={sourceReady ? tree.workshop.key : undefined} entryKey={entry.key} options={options.tags}
+        assignedKeys={assignedKeys} disabled={disabled} onChange={onChange} close={() => setDialog(null)} />
     </WindowWidget>}
   </section>
 }
