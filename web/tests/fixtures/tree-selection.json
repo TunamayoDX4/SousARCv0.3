@@ -1,0 +1,400 @@
+{
+  "description": "画面上の Page 一括移動の受入シナリオ。各ケースは独立して実行する。",
+  "conventions": {
+    "scope": "各ケースの全 Page は同一 WorkShop のテスト側で用意した Book 内に置く。",
+    "page": "page はケース内で一意な表示名兼参照名。実際のキー、ID、Book はテスト側で用意する。",
+    "tree": "配列は表示順、children は直接の子の表示順。初期ツリーの全枝を展開して操作する。",
+    "selectionActions": "配列順に行をクリックする。none は修飾キーなし、Ctrl は macOS では Meta。explicitSelection は明示選択された Page を操作順で示す。",
+    "drop": "選択済み dragPage のノブを targetPage の指定位置へドロップする。"
+  },
+  "scenarios": [
+    {
+      "id": "shift-contiguous",
+      "description": "B を選択し Shift で C まで選択して E の前へ移動",
+      "initialTree": [
+        {
+          "page": "A",
+          "children": []
+        },
+        {
+          "page": "B",
+          "children": []
+        },
+        {
+          "page": "C",
+          "children": []
+        },
+        {
+          "page": "D",
+          "children": []
+        },
+        {
+          "page": "E",
+          "children": []
+        }
+      ],
+      "selectionActions": [
+        {
+          "page": "B",
+          "modifier": "none"
+        },
+        {
+          "page": "C",
+          "modifier": "Shift"
+        }
+      ],
+      "explicitSelection": [
+        "B",
+        "C"
+      ],
+      "drop": {
+        "dragPage": "B",
+        "targetPage": "E",
+        "position": "before"
+      },
+      "expectedTree": [
+        {
+          "page": "A",
+          "children": []
+        },
+        {
+          "page": "D",
+          "children": []
+        },
+        {
+          "page": "B",
+          "children": []
+        },
+        {
+          "page": "C",
+          "children": []
+        },
+        {
+          "page": "E",
+          "children": []
+        }
+      ]
+    },
+    {
+      "id": "control-reverse-order",
+      "description": "C から Ctrl で A を追加し、ツリー順で E の前へ移動",
+      "initialTree": [
+        {
+          "page": "A",
+          "children": []
+        },
+        {
+          "page": "B",
+          "children": []
+        },
+        {
+          "page": "C",
+          "children": []
+        },
+        {
+          "page": "D",
+          "children": []
+        },
+        {
+          "page": "E",
+          "children": []
+        }
+      ],
+      "selectionActions": [
+        {
+          "page": "C",
+          "modifier": "none"
+        },
+        {
+          "page": "A",
+          "modifier": "Ctrl"
+        }
+      ],
+      "explicitSelection": [
+        "C",
+        "A"
+      ],
+      "drop": {
+        "dragPage": "C",
+        "targetPage": "E",
+        "position": "before"
+      },
+      "expectedTree": [
+        {
+          "page": "B",
+          "children": []
+        },
+        {
+          "page": "D",
+          "children": []
+        },
+        {
+          "page": "A",
+          "children": []
+        },
+        {
+          "page": "C",
+          "children": []
+        },
+        {
+          "page": "E",
+          "children": []
+        }
+      ]
+    },
+    {
+      "id": "ancestor-and-child",
+      "description": "A と B を明示選択し、未選択の C を含む枝を一度だけ移動",
+      "initialTree": [
+        {
+          "page": "Source",
+          "children": [
+            {
+              "page": "A",
+              "children": [
+                {
+                  "page": "B",
+                  "children": []
+                },
+                {
+                  "page": "C",
+                  "children": []
+                }
+              ]
+            },
+            {
+              "page": "Source remaining",
+              "children": []
+            }
+          ]
+        },
+        {
+          "page": "Destination",
+          "children": [
+            {
+              "page": "Destination anchor",
+              "children": []
+            }
+          ]
+        }
+      ],
+      "selectionActions": [
+        {
+          "page": "A",
+          "modifier": "none"
+        },
+        {
+          "page": "B",
+          "modifier": "Ctrl"
+        }
+      ],
+      "explicitSelection": [
+        "A",
+        "B"
+      ],
+      "drop": {
+        "dragPage": "A",
+        "targetPage": "Destination anchor",
+        "position": "before"
+      },
+      "expectedTree": [
+        {
+          "page": "Source",
+          "children": [
+            {
+              "page": "Source remaining",
+              "children": []
+            }
+          ]
+        },
+        {
+          "page": "Destination",
+          "children": [
+            {
+              "page": "A",
+              "children": [
+                {
+                  "page": "B",
+                  "children": []
+                },
+                {
+                  "page": "C",
+                  "children": []
+                }
+              ]
+            },
+            {
+              "page": "Destination anchor",
+              "children": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "different-parents",
+      "description": "異なる親の Page の枝を一つの挿入位置へツリー順で集める",
+      "initialTree": [
+        {
+          "page": "Parent 1",
+          "children": [
+            {
+              "page": "Before 1",
+              "children": []
+            },
+            {
+              "page": "Root 1",
+              "children": [
+                {
+                  "page": "Child 1a",
+                  "children": []
+                },
+                {
+                  "page": "Child 1b",
+                  "children": []
+                }
+              ]
+            },
+            {
+              "page": "After 1",
+              "children": []
+            }
+          ]
+        },
+        {
+          "page": "Parent 2",
+          "children": [
+            {
+              "page": "Before 2",
+              "children": []
+            },
+            {
+              "page": "Root 2",
+              "children": [
+                {
+                  "page": "Child 2a",
+                  "children": []
+                },
+                {
+                  "page": "Child 2b",
+                  "children": []
+                }
+              ]
+            },
+            {
+              "page": "After 2",
+              "children": []
+            }
+          ]
+        },
+        {
+          "page": "Destination",
+          "children": [
+            {
+              "page": "Destination before",
+              "children": []
+            },
+            {
+              "page": "Destination anchor",
+              "children": []
+            },
+            {
+              "page": "Destination after",
+              "children": []
+            }
+          ]
+        }
+      ],
+      "selectionActions": [
+        {
+          "page": "Root 2",
+          "modifier": "none"
+        },
+        {
+          "page": "Root 1",
+          "modifier": "Ctrl"
+        }
+      ],
+      "explicitSelection": [
+        "Root 2",
+        "Root 1"
+      ],
+      "drop": {
+        "dragPage": "Root 2",
+        "targetPage": "Destination anchor",
+        "position": "before"
+      },
+      "expectedTree": [
+        {
+          "page": "Parent 1",
+          "children": [
+            {
+              "page": "Before 1",
+              "children": []
+            },
+            {
+              "page": "After 1",
+              "children": []
+            }
+          ]
+        },
+        {
+          "page": "Parent 2",
+          "children": [
+            {
+              "page": "Before 2",
+              "children": []
+            },
+            {
+              "page": "After 2",
+              "children": []
+            }
+          ]
+        },
+        {
+          "page": "Destination",
+          "children": [
+            {
+              "page": "Destination before",
+              "children": []
+            },
+            {
+              "page": "Root 1",
+              "children": [
+                {
+                  "page": "Child 1a",
+                  "children": []
+                },
+                {
+                  "page": "Child 1b",
+                  "children": []
+                }
+              ]
+            },
+            {
+              "page": "Root 2",
+              "children": [
+                {
+                  "page": "Child 2a",
+                  "children": []
+                },
+                {
+                  "page": "Child 2b",
+                  "children": []
+                }
+              ]
+            },
+            {
+              "page": "Destination anchor",
+              "children": []
+            },
+            {
+              "page": "Destination after",
+              "children": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
