@@ -7,11 +7,12 @@ import type { Entry, Tree, TreeMove } from './types.ts'
 
 const scopeLabels = { global: 'Global', workshop: 'WorkShop Local', book: 'Book Local' } as const
 
-function EntryButton({ entry, count, current, pressed, activation }: {
+function EntryButton({ entry, count, current, pressed, selectionHelp, activation }: {
   entry: Entry
   count?: EntryCount
   current: string | null
   pressed: boolean
+  selectionHelp: string
   activation: ComponentProps<'button'>
 }) {
   const countId = useId()
@@ -29,7 +30,7 @@ function EntryButton({ entry, count, current, pressed, activation }: {
 
   return (
     <button type="button" className="reader-entry" {...activation}
-      aria-describedby={count ? countId : undefined}
+      aria-describedby={count ? `${countId} ${selectionHelp}` : selectionHelp}
       aria-pressed={pressed} aria-current={current === entry.key ? 'page' : undefined}
       aria-keyshortcuts="Enter Space Shift+Space Control+Space Meta+Space">
       <span className="reader-entry-banner">
@@ -115,7 +116,8 @@ export function Navigation({ tree, showTags, current, tab, open, onOpen, onReord
             onClick={() => toggle(entry.key)}>{expanded ? '▾' : '▸'}</button>
             : <span className="reader-branch-mark" aria-hidden="true" />}
           <EntryButton entry={entry} count={counts.get(entry.key)} current={current}
-            pressed={branches.effective.has(entry.key)} activation={activation.entryProps(entry)} />
+            pressed={branches.effective.has(entry.key)} selectionHelp={selectionHelp}
+            activation={activation.entryProps(entry)} />
           <button type="button" className="reader-reorder" aria-label={`${entry.title}の並べ替え`}
             disabled={!row} aria-describedby={row ? instructions : undefined}
             aria-keyshortcuts={row ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
@@ -136,12 +138,13 @@ export function Navigation({ tree, showTags, current, tab, open, onOpen, onReord
     if (!tags.length) return <p className="reader-status">タグはありません。</p>
     return <>
       {selectionInstructions}
-      <ul className="reader-tree" aria-label="タグ一覧" aria-describedby={selectionHelp}>
+      <ul className="reader-tree" aria-label="タグ一覧">
         {tags.map(entry => (
           <li key={entry.key} className="reader-branch" data-kind="tag" data-entry-key={entry.key}>
             <span className="reader-branch-mark" aria-hidden="true" />
             <EntryButton entry={entry} current={current}
-              pressed={selection.tags.explicit.has(entry.key)} activation={activation.entryProps(entry)} />
+              pressed={selection.tags.explicit.has(entry.key)} selectionHelp={selectionHelp}
+              activation={activation.entryProps(entry)} />
             {entry.scope && <span className="reader-tag-scope">{scopeLabels[entry.scope]}</span>}
           </li>
         ))}
@@ -161,7 +164,7 @@ export function Navigation({ tree, showTags, current, tab, open, onOpen, onReord
         Local Tagを所属先のBookやPageに置くと、Local Tagの先頭に移動します。
         Altキーと上下の矢印キーで兄弟の順番を変更できます。
       </span>
-      <ul className="reader-tree" aria-label={`${tree.workshop.title}の文書ツリー`} aria-describedby={selectionHelp}
+      <ul className="reader-tree" aria-label={`${tree.workshop.title}の文書ツリー`}
         tabIndex={-1} {...reorder.listProps}>
         {renderBranch(roots)}
       </ul>

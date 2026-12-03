@@ -473,7 +473,7 @@ test('本文とナビの幅、開閉、認証器追加の表示をデスクト�
     await expect(bookCount).toHaveText('2/7(8)')
     await expect(bookCount).toHaveAttribute('title', description)
     await expect(bookEntry).toHaveAccessibleName(`${book.title} ${book.id}`)
-    await expect(bookEntry).toHaveAccessibleDescription(description)
+    await expect(bookEntry).toHaveAccessibleDescription(new RegExp(`^${description} .*Spaceで選択.*Enterで開きます。$`))
     await expect(cultureCount).toHaveText('3/4')
     await expect(entryButton(tree, money).locator('.reader-entry-count')).toHaveText('0/1')
     await expect(tree.locator('[data-kind="tag"] .reader-entry-count')).toHaveCount(0)
