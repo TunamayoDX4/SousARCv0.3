@@ -17,7 +17,7 @@ python3 tests/search-fixtures/validate.py "$ZIP_DIR" "$LINDERA_CLI" "$DICTIONARY
 cargo test -p sousarc-ssdf --test contract currency_heading_and_table_cell_point_to_the_same_section
 ```
 
-The validator checks JSON, sample UUIDs, labeled source fragments and section anchors, the negative control, ZIP hashes/sizes/metadata and measured UTF-8 byte offsets; with CLI and dictionary directories supplied, it also reruns and compares every stored token. It does not run search or validate ranking. At the base commit, `sousarc-search::run` returns `search engine unavailable`, and the new POST endpoint is not yet integrated. Once public endpoints and an authenticated sample Book are available, compare legacy GET, the integrated default configuration, and Lindera + BM25 using the same visible snapshot and these query labels. Record method parameters, dictionary fingerprint, result limits, `incomplete`, document/section identities and rank; avoid claiming parity where the old endpoint's prefix and section semantics differ. No benchmark results are asserted here.
+The validator checks JSON, sample UUIDs, labeled source fragments and section anchors, the negative control, ZIP hashes/sizes/metadata and measured UTF-8 byte offsets; with CLI and dictionary directories supplied, it also reruns and compares every stored token. It does not run search or validate ranking. The native relevance test compares the legacy prefix semantics, default search and both dictionaries on these labels. See the [measured ranks and reproduction commands](../../doc/implement/lindera.md).
 
 To reproduce a single sample without adding a newline to the input:
 

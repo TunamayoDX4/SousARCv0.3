@@ -258,12 +258,7 @@ export default function Reader({ owner, accountControls }: {
       const key = tab.editor?.entry.key ?? metadata(tab).entry?.key
       if (key) active.add(key)
     }
-    const prior = current.showingSearch ? current.search : null
-    const repeat = prior?.query === search.query && prior.workshop === search.workshop && prior.book === search.book
-      && prior.context?.anchor_page === search.context?.anchor_page
-      && JSON.stringify(prior.context?.weights) === JSON.stringify(search.context?.weights)
-      && JSON.stringify(prior.settings) === JSON.stringify(search.settings)
-    const context = { ...search.context, active_documents: (repeat && prior.context?.active_documents) || [...active] }
+    const context = { ...search.context, active_documents: [...active] }
     browse({ search: { ...search, context }, searchDraft: draft, searchTop: 0, showingSearch: true })
     visit(current.id)
   }
@@ -323,7 +318,7 @@ export default function Reader({ owner, accountControls }: {
     const book = bookFor(tab, info)
     const submitted = tab.showingSearch ? tab.search : null
     const draftScope = tab.searchDraft?.scope ?? initialDraft(tab.search, !!info.workshop).scope
-    const clientScope = JSON.stringify([owner, submitted ? submitted.workshop : info.workshop?.key, submitted ? submitted.book : book?.key])
+    const clientScope = JSON.stringify([owner, tab.id, submitted ? submitted.workshop : info.workshop?.key, submitted ? submitted.book : book?.key])
     const panelId = `reader-panel-${pane.id}`
     const items = pane.tabs.map(id => ({ id, label: labels.get(id)! }))
     const viewKey = tab.showingSearch ? 'search' : info.entry?.key ?? 'empty'

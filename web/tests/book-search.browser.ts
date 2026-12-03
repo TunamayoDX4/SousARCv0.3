@@ -31,7 +31,8 @@ const documents = [
 ]
 const methods: [string, number][] = [['bm25', 1.5], ['exact', 3]]
 const requests: SearchInput[] = [
-  { book, workshop, condition: { and: [{ term: '交換札' }, { not: { term: '廃止' } }] }, fields: ['body'], methods: Object.fromEntries(methods), explain: true },
+  { book, workshop, condition: { and: [{ term: '交換札' }, { not: { term: '廃止' } }] }, fields: ['body'], methods: Object.fromEntries(methods), explain: true,
+    context: {anchor_page: book, active_documents: [book], weights: {child: 7}} },
   { book, query: '走る', preprocess: 'lindera', methods: { exact: 2 }, explain: true },
 ]
 const dictDir = process.env.SOUSARC_TEST_IPADIC

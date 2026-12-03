@@ -2,17 +2,58 @@
 
 ヘッダの検索窓とMCPは同じ認可済み文書集合を検索する。Book内では、全件取得済みで同じ可視版を確認できる場合に同じ検索コアをWorkerで使う。
 
-## 通信と結果
+## 検索する
 
-新規APIの要求・応答にはJSONを使う。POST /api/v1/search の要求は query（文字列、複数語はAND）、workshop と book（省略またはnullのUUID）、preprocess（whitespace、identity、lines、lindera）、methods（方式名をキー、重みを値とするオブジェクト）、fields・kinds（文字列配列）、sort（relevance または tree）、limit、explain を受け付ける。methods省略時は exact、prefix、partial。条件式は任意の condition で term、and、or、not のうち1つをキーにする。例は {"and":[{"term":"交換札"},{"not":{"term":"廃止"}}]}。未指定のqueryは空文字とし、conditionと空でないqueryを同時指定したら拒否する。スコアとフィールド内のUTF-8範囲は文書の閲覧版に対応させる。応答は {hits, incomplete}。各ヒットは既存Hitの entry、field、anchor、snippet に score と任意の evidence を加えたもの。workshopもbookも省略した横断検索は空白分割と文字列3方式のみ。旧GETは従来のMessagePack Hit配列、正規化前方一致、節とツリー順を維持する。
+ヘッダから語を入力すると、閲覧できる文書のタイトル、ID、要約、概要、見出し、本文を検索する。結果を開くと、一致した文書や節へ移動する。「詳細検索」では範囲、方式、方式ごとの重み、フィールド、文書種別、並び順、アンカーページを選べる。検索条件はタブごとに保持する。文書の編集画面では、その文書を起点に付与できるタグを検索できる。
 
-GET /api/v1/search/capabilities は同名のworkshop/bookクエリを取り、{methods: string[], preprocess: string[], dictionary: null | {name, fingerprint}} を返す。Book単位の GET /api/v1/search/books/{book}/snapshot は {revision,documents} を返す。GET /api/v1/search/books/{book}/revision は {revision} を返す。revisionは利用者、可視集合、所有者・Globalの版、解析設定に依存する不透明な値。期限切れの閲覧セッションや対象外のBookでは内容を返さない。検索予算で走査が打ち切られた場合は incomplete で明示する。全Bookの転送が予算を超える場合は413。
+## HTTP API
 
-## コアの境界
+| メソッドとパス | 用途 |
+| --- | --- |
+| `GET /api/v1/search?q=語&workshop=UUID` | v0.3既存クライアント用。正規化した前方一致で節とツリー順を保持し、従来のMessagePack Hit配列を返す。 |
+| `POST /api/v1/search` | JSONで条件を受けて文書ごとに最高の一致箇所を返す。ブラウザはログイン時のCookie、同一オリジン、`X-SousARC-CSRF: 1` を使う。 |
+| `GET /api/v1/search/capabilities` | 任意の `workshop`・`book` に対して許可された方式・前処理、辞書名・指紋、利用可能な場合はベクトルモデル名を返す。 |
+| `GET /api/v1/search/books/{book}/snapshot` | Bookの閲覧可能な検索データを `{revision, documents}` で返す。全件を転送できる予算を超えると413を返す。 |
+| `GET /api/v1/search/books/{book}/revision` | 同じ閲覧範囲の現在の版を返す。権限・文書更新・解析設定の照合に使う。 |
+| `POST /api/v1/search/delegations`、`POST /api/v1/mcp` | ブラウザセッションからBook限定の検索権限を委任する。ツール引数の検索条件は通常のPOSTと共通。Bookは委任時に決まる。[MCP接続例](search-mcp.md) |
 
-sousarc-search (crates/search) は HTTP・DB から独立する。公開型 SearchRequest、SearchDocument、Fragment、SearchResponse と、run(&SearchRequest, &[SearchDocument], Option<&dyn Analyzer>) -> Result<SearchResponse,String> を提供する。SearchDocument のフィールドは entry: sousarc_model::Entry、fragments: Vec<Fragment>、snippet: String（要約→概要、どちらもなければ空）。Fragment は field: String、anchor: Option<String>、text: String。文書配列順がツリー順。フィールド名は title、id、summary、overview、heading、body。前処理は原文位置と分割前の断片を保持する。Analyzer は fn analyze(&self, text: &str) -> Result<Vec<Token>,String>。Token は surface: String、base_form: Option<String>、reading: Option<String>、part_of_speech: Option<String>、start: usize、end: usize。辞書識別子はデプロイ側が保持する。検索方式は exact、prefix、partial、regex、distance、bm25、vector。vectorの提供方式は能力照会と説明に明記する。
+たとえば、編集中の文書から「交換札」に関連するタグを探す要求は次のようになる。UUIDを手元のWorkShop・文書に置き換えて送る。
 
-GET互換用は共有の前方一致・節選択ルールを既存の範囲索引に適用する。MCPには認証セッションに結び付けたBook限定の委任を用い、利用者入力から所有者を決めない。コンテンツキャッシュは毎回権威へ認可・版の照合を行う。
+```json
+{
+  "workshop": "01911111-1111-7111-8111-111111111111",
+  "query": "交換札",
+  "fields": ["title", "id"],
+  "kinds": ["tag"],
+  "context": {
+    "anchor_page": "01922222-2222-7222-8222-222222222222",
+    "weights": {"parent": 10, "child": 5, "tag": 3, "link": 1}
+  },
+  "limit": 10,
+  "explain": true
+}
+```
+
+`query` の空白区切りはAND。`condition` を使うと、たとえば `{"and":[{"term":"交換札"},{"not":{"term":"廃止"}}]}` と書ける。空でない `query` と `condition` の同時指定はエラーになる。`sort` は関連度順の `relevance`（既定）か `tree`。応答の `hits` は文書・フィールド・節アンカー・抜粋・得点を含む。`explain` を指定すると方式別の生値、正規化点、寄与、原文のUTF-8バイト範囲や近接加点を確認できる。`incomplete: true` は走査予算内で処理できた結果を示す。
+
+## 読み出しと検索処理
+
+権威側は閲覧APIと同じセッション、所有者・Globalの文書カタログ、本文キー、SSDF変換を使う。検索開始前と終了時に版を照合し、途中で移動・削除・権限変更があれば読み直す。WorkShopまたはBookを指定したら所属と可視性を照合する。他の利用者の非公開文書は検索対象にならない。
+
+共有Rustコア `sousarc-search` に、認可済みでツリー順の文書配列と任意の解析器を渡す。v0.2の `sousarc-search/src/search/rank/engine.rs` の検索入口と、文書側の `document/search/projection.rs` の構造化データ抽出を参考に、権威・WASMが同じコアを呼ぶ。[検索コアの方式・上限](../../crates/search/README.md)
+
+1. **前処理**では構造化文書をフィールドと節に分け、分割なし・改行・空白・Linderaから選択する。正規化後の文字と元のバイト位置を対応させる。
+2. **検出**では完全一致、前方一致、部分一致、正規表現、編集距離、BM25、文字n-gramベクトルのコサイン類似度から一致根拠を得る。
+3. **スコアリング**では方式別の生値を正規化し、フィールドと方式の重みを適用する。
+4. **後処理**では条件式を文書単位で判定し、方式の寄与と関係グラフのボーナスを合成する。並び替えた後で結果件数を制限する。
+
+コネクタが検索範囲から `SearchProfile` を選び、能力照会と要求検証で同じ許可リストを使う。Book・WorkShopを省略した横断検索は空白分割と文字列3方式に限定する。さらに狭い許可リストを持つコネクタは、検索前に独自のプロファイルで入力を検証できる。
+
+## Book内検索と辞書
+
+コンテンツサーバーはBookスナップショットをセッション別に最大120秒保持する。ヒット時にも権威へ資格情報を送り、閲覧権限と版を確認する。ブラウザは完全なBookを取得できると、Worker内のWASMで検索し、結果を表示する前に権威へ版を再照合する。このためローカル計算時も接続が必要になる。スナップショットが大きい場合やローカル実行が使えない場合は、同じ条件で権威のPOSTを使う。
+
+Lindera 7.3.0の辞書は配備ごとに1つ選ぶ。IPADICは形態素解析を選んだBook検索に限りブラウザへ読み込む。IPADIC-NEologdは権威で実行する。ベクトル方式は文字の1-gramと2-gramの出現頻度を使う。[辞書の設定と実測比較](lindera.md)
 
 ## 文書間の距離
 
