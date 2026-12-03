@@ -17,7 +17,7 @@ export function createEditorState(body: EditableBody) {
     keymap({
       ...codeBlockArrowKeys,
       'Mod-z': undo, 'Shift-Mod-z': redo, 'Mod-y': redo,
-      'Mod-b': inlineCommand('strong'), 'Mod-i': inlineCommand('emphasis'), 'Mod-`': inlineCommand('code'),
+      'Mod-b': inlineCommand('strong'), 'Mod-i': inlineCommand('italic'), 'Mod-`': inlineCommand('code'),
       Tab: chainCommands(nextCell(1), sinkListItem(item)), 'Shift-Tab': chainCommands(nextCell(-1), liftListItem(item)),
       Enter: chainCommands(newlineInCode, splitListItemKeepMarks(item), createParagraphNear, liftEmptyBlock, splitBlockKeepMarks),
       'Mod-Enter': chainCommands(exitCode, paragraphCommand),

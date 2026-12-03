@@ -23,6 +23,9 @@ function renderInline(nodes: InlineNode<boolean>[]): ReactNode {
       case 'code': return <code key={index}>{node.text}</code>
       case 'strong': return <strong key={index}>{renderInline(node.children)}</strong>
       case 'emphasis': return <em key={index}>{renderInline(node.children)}</em>
+      case 'italic': return <i key={index}>{renderInline(node.children)}</i>
+      case 'small': return <small key={index}>{renderInline(node.children)}</small>
+      case 'strike': return <s key={index}>{renderInline(node.children)}</s>
       case 'link': return <InlineLink key={index} href={node.href}>{renderInline(node.children)}</InlineLink>
     }
   })

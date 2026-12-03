@@ -8,6 +8,7 @@ import { makeTable, tableParts } from './adapter.ts'
 
 const n = schema.nodes
 const m = schema.marks
+type InlineMark = 'strong' | 'emphasis' | 'italic' | 'small' | 'strike' | 'code'
 
 function ancestor($pos: ResolvedPos, ...types: string[]) {
   for (let depth = $pos.depth; depth > 0; depth--) {
@@ -16,12 +17,12 @@ function ancestor($pos: ResolvedPos, ...types: string[]) {
   }
 }
 
-export function markActive(state: EditorState, name: 'strong' | 'emphasis' | 'code' | 'link') {
+export function markActive(state: EditorState, name: InlineMark | 'link') {
   const { empty, $from, from, to } = state.selection
   return empty ? !!m[name].isInSet(state.storedMarks ?? $from.marks()) : state.doc.rangeHasMark(from, to, m[name])
 }
 
-export function inlineCommand(name: 'strong' | 'emphasis' | 'code') {
+export function inlineCommand(name: InlineMark) {
   return toggleMark(m[name])
 }
 

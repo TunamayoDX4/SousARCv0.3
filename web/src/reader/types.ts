@@ -92,7 +92,7 @@ type Key<K extends boolean> = K extends true ? { key: string } : { key?: string 
 
 export type InlineNode<K extends boolean = false> = Key<K> & (
   | { type: 'text' | 'code'; text: string }
-  | { type: 'strong' | 'emphasis'; children: InlineNode<K>[] }
+  | { type: 'strong' | 'emphasis' | 'italic' | 'small' | 'strike'; children: InlineNode<K>[] }
   | { type: 'link'; href: string; children: InlineNode<K>[] }
 )
 
@@ -115,7 +115,7 @@ export type BlockNode<K extends boolean = false> =
   | (Key<K> & { type: 'code_block'; language: string; text: string })
 
 export interface DocumentBody<K extends boolean = false> {
-  schema_version: 1 | 2
+  schema_version: 1 | 2 | 3
   'doc-root': SectionNode<K>
 }
 

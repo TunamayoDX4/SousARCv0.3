@@ -28,17 +28,19 @@ const list: NodeSpec = { attrs: keyed, group: 'block', content: 'list_item*' }
 const rowGroup: NodeSpec = { content: 'table_row*' }
 const cell: NodeSpec = { attrs: keyed, content: 'inline*', isolating: true }
 
-function wrapper(tag: 'strong' | 'em' | 'a'): MarkSpec {
+const wrapperSelectors = { strong: 'strong,b', em: 'em', i: 'i', small: 'small', s: 's,strike,del', a: 'a' }
+const wrapperSelector = Object.values(wrapperSelectors).join(',')
+
+function wrapper(tag: keyof typeof wrapperSelectors): MarkSpec {
   const isLink = tag === 'a'
-  const selector = tag === 'strong' ? 'strong,b' : tag === 'em' ? 'em,i' : 'a'
   return {
     attrs: { key, depth: { default: null }, ...(isLink ? { href: { default: '' } } : {}) },
     excludes: '', inclusive: !isLink,
-    parseDOM: [{ tag: selector, getAttrs: dom => {
+    parseDOM: [{ tag: wrapperSelectors[tag], getAttrs: (dom: HTMLElement) => {
       const depth = dom.getAttribute('data-ssdf-depth')
       let nesting = 0
       for (let parent = dom.parentElement; parent; parent = parent.parentElement) {
-        if (parent.matches('strong,b,em,i,a')) nesting++
+        if (parent.matches(wrapperSelector)) nesting++
       }
       return {
         key: dom.getAttribute('data-ssdf-key') ?? newKey(),
@@ -100,6 +102,7 @@ export const schema = new Schema({
   },
   marks: {
     strong: wrapper('strong'), emphasis: wrapper('em'), link: wrapper('a'),
+    italic: wrapper('i'), small: wrapper('small'), strike: wrapper('s'),
     code: { code: true, parseDOM: [{ tag: 'code' }], toDOM: () => ['code', 0] },
     // Adjacent PM text merges only when its complete mark set matches.
     text_key: { attrs: keyed,

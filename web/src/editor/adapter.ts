@@ -67,6 +67,7 @@ export function bodyToDoc(body: EditableBody) {
 }
 
 type Wrapper = Extract<InlineNode<true>, { children: unknown }>
+type Style = Exclude<Wrapper['type'], 'link'>
 
 function readInline(parent: PMNode): InlineNode<true>[] {
   const result: InlineNode<true>[] = []
@@ -82,7 +83,7 @@ function readInline(parent: PMNode): InlineNode<true>[] {
     for (const mark of path.slice(shared)) {
       const key: string = mark.attrs.key
       const wrapper: Wrapper = mark.type === m.link ? { type: 'link', key, href: mark.attrs.href, children: [] }
-        : { type: mark.type === m.strong ? 'strong' : 'emphasis', key, children: [] }
+        : { type: mark.type.name as Style, key, children: [] }
       children.push(wrapper)
       open.push(wrapper)
       children = wrapper.children
@@ -126,10 +127,12 @@ function readBlock(node: PMNode): BlockNode<true> {
 }
 
 export function docToBody(doc: PMNode): EditableBody {
-  let version: 1 | 2 = doc.attrs.version
-  if (version === 1) doc.descendants(node => {
-    if (node.type === n.code_block || m.link.isInSet(node.marks)) version = 2
-    return version === 1
+  let version: EditableBody['schema_version'] = doc.attrs.version
+  if (version < 3) doc.descendants(node => {
+    if (version === 3) return false
+    const { marks } = node
+    if (m.italic.isInSet(marks) || m.small.isInSet(marks) || m.strike.isInSet(marks)) version = 3
+    else if (version === 1 && (node.type === n.code_block || m.link.isInSet(marks))) version = 2
   })
   return { schema_version: version, 'doc-root': readSection(doc.child(0)) }
 }

@@ -7,8 +7,9 @@ import { Fragment, Slice } from 'prosemirror-model'
 import { splitBlockKeepMarks } from 'prosemirror-commands'
 import { splitListItemKeepMarks } from 'prosemirror-schema-list'
 import { TextSelection, type Command, type Transaction } from 'prosemirror-state'
+import type { EditorView } from 'prosemirror-view'
 import { bodyToDoc, docToBody } from '../src/editor/adapter.ts'
-import { headingCommand, inlineCommand, insertCode, insertTable, linkCommand, listCommand, nextCell,
+import { headingCommand, inlineCommand, insertCode, insertTable, linkCommand, listCommand, markActive, nextCell,
   paragraphCommand, quoteCommand, tableCommand } from '../src/editor/commands.ts'
 import { freshSlice } from '../src/editor/identity.ts'
 import { linkIssue, newKey, schema } from '../src/editor/schema.ts'
@@ -18,8 +19,10 @@ import type { BlockNode, EditableBody, InlineNode } from '../src/reader/types.ts
 type Inline = InlineNode<true>
 type Block = BlockNode<true>
 const text = (value: string): Inline => ({ type: 'text', key: newKey(), text: value })
-const strong = (...children: Inline[]): Inline => ({ type: 'strong', key: newKey(), children })
-const emphasis = (...children: Inline[]): Inline => ({ type: 'emphasis', key: newKey(), children })
+const styled = (type: 'strong' | 'emphasis' | 'italic' | 'small' | 'strike') =>
+  (...children: Inline[]): Inline => ({ type, key: newKey(), children })
+const strong = styled('strong'), emphasis = styled('emphasis')
+const italic = styled('italic'), small = styled('small'), strike = styled('strike')
 const para = (...children: Inline[]): Block => ({ type: 'paragraph', key: newKey(), children })
 const body = (...children: Block[]): EditableBody => ({ schema_version: 1,
   'doc-root': { type: 'section', anchor: newKey(), heading: { level: 1, title: '本文の見出し' }, children } })
@@ -99,6 +102,65 @@ test('no-op retains leaf boundaries, empty wrappers, duplicate mark types, nesti
   assert.deepEqual(docToBody(bodyToDoc({ ...body(), schema_version: 2 })).schema_version, 2)
 })
 
+test('v3 keeps nested wrapper identities, and an earlier v2 block does not hide later v3 styles', () => {
+  const code: Block = { type: 'code_block', key: newKey(), language: 'markdown', text: '先' }
+  const nested = para(italic(emphasis(small(strike(italic(text('甲'), text('乙'))), strike(), text('')))))
+  const quote: Block = { type: 'quote', key: newKey(), children: [nested] }
+  const original = { ...body(code, quote), schema_version: 3 as const }
+  for (const schema_version of [1, 2, 3] as const) {
+    const doc = bodyToDoc({ ...original, schema_version })
+    doc.check()
+    assert.deepEqual(docToBody(schema.nodeFromJSON(doc.toJSON())), original)
+  }
+  const plainV3 = { ...body(para(text('本文'))), schema_version: 3 as const }
+  assert.deepEqual(editing(plainV3).body, plainV3)
+})
+
+test('Mod-i, small and strike combine with emphasis and undo restores the keyed v1 body', () => {
+  const original = body(para(emphasis(text('本文'))))
+  const e = editing(original)
+  const start = e.pos('paragraph') + 1
+  e.select(start, start + 2)
+  const mac = /Mac|iP(hone|[oa]d)/.test(navigator.platform)
+  const shortcut = { key: 'i', metaKey: mac, ctrlKey: !mac } as KeyboardEvent
+  assert.ok(e.state.plugins.some(plugin => plugin.props.handleKeyDown?.(e as unknown as EditorView, shortcut)))
+  const italicized = e.body
+  assert.ok(markActive(e.state, 'italic'))
+  assert.ok(markActive(e.state, 'emphasis'))
+  e.dispatch(closeHistory(e.state.tr))
+  e.run(inlineCommand('small'))
+  const reduced = e.body
+  e.dispatch(closeHistory(e.state.tr))
+  e.run(inlineCommand('strike'))
+  const combined = e.body
+  for (const style of ['emphasis', 'italic', 'small', 'strike'] as const) assert.ok(markActive(e.state, style))
+  assert.equal(combined.schema_version, 3)
+  const [paragraph] = combined['doc-root'].children
+  const [source] = original['doc-root'].children
+  assert.ok(paragraph.type === 'paragraph' && source.type === 'paragraph')
+  const [emphasisMark] = paragraph.children
+  const [originalEmphasis] = source.children
+  assert.ok(emphasisMark.type === 'emphasis' && originalEmphasis.type === 'emphasis')
+  assert.equal(emphasisMark.key, originalEmphasis.key)
+  const [italicMark] = emphasisMark.children
+  assert.ok(italicMark.type === 'italic')
+  const [smallMark] = italicMark.children
+  assert.ok(smallMark.type === 'small')
+  const [strikeMark] = smallMark.children
+  assert.ok(strikeMark.type === 'strike')
+  assert.deepEqual(strikeMark.children, originalEmphasis.children)
+  unique(combined)
+  e.dispatch(closeHistory(e.state.tr))
+  e.run(inlineCommand('italic'))
+  assert.ok(!markActive(e.state, 'italic'))
+  for (const style of ['emphasis', 'small', 'strike'] as const) assert.ok(markActive(e.state, style))
+  e.run(undo); assert.deepEqual(e.body, combined)
+  e.run(undo); assert.deepEqual(e.body, reduced)
+  e.run(undo); assert.deepEqual(e.body, italicized)
+  e.run(undo); assert.deepEqual(e.body, original)
+  e.run(redo); assert.deepEqual(e.body, italicized)
+})
+
 test('typing in a nested run inherits its marks and keys, including after a cursor toolbar toggle', () => {
   const original = body(para(emphasis(strong(text('前後'))), text('外')))
   const e = editing(original)
@@ -174,8 +236,8 @@ test('moving a subtree keeps every key; duplicating it before its source claims 
   assert.deepEqual(e.body, original)
 })
 
-test('pasting a keyed slice allocates keys even in another document and when pasted next to its source', () => {
-  const original = body(para(strong(emphasis(text('原')), text('文'))))
+test('pasting a keyed slice preserves nested v3 styles and allocates keys in both documents', () => {
+  const original = { ...body(para(strong(italic(emphasis(small(strike(text('原')))), text('文'))))), schema_version: 3 as const }
   const e = editing(original)
   const pos = e.pos('paragraph'), node = e.doc.nodeAt(pos)!
   const slice = new Slice(Fragment.from(node), 0, 0)
@@ -186,6 +248,10 @@ test('pasting a keyed slice allocates keys even in another document and when pas
   elsewhere.select(elsewhere.pos('paragraph') + 1)
   elsewhere.dispatch(elsewhere.state.tr.replaceSelection(freshSlice(new Slice(node.content, 0, 0))))
   assert.ok(allKeys(elsewhere.body).every(key => !allKeys(original).includes(key)))
+  assert.equal(elsewhere.body.schema_version, 3)
+  const structure = (value: EditableBody) => JSON.stringify(value['doc-root'].children,
+    (field, child) => field === 'key' ? undefined : child)
+  assert.equal(structure(elsewhere.body), structure(original))
   const inlinePos = e.pos('paragraph') + 1
   e.dispatch(e.state.tr.insert(inlinePos, freshSlice(new Slice(node.content, 0, 0)).content))
   unique(e.body)
