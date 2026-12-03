@@ -298,7 +298,7 @@ fn tools() -> Value {
       "properties": {
         "query": {"type": "string"},
         "condition": {"anyOf": [{"$ref": "#/$defs/condition"}, {"type": "null"}]},
-        "preprocess": {"enum": [null, "whitespace", "identity", "lines", "lindera"]},
+        "preprocess": {"enum": [null, "whitespace", "identity", "raw", "lines", "lindera"]},
         "methods": {"type": ["object", "null"], "additionalProperties": {"type": "number"}},
         "fields": {"type": "array", "items": {"type": "string"}},
         "kinds": {"type": "array", "items": {"enum": ["book", "page", "tag"]}},

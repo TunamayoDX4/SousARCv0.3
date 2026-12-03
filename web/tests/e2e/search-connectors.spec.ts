@@ -38,6 +38,12 @@ test('Book検索のAPI・MCP委任・閲覧版が同じ結果を返す', async (
   expect((await (await request.get(snapshotPath)).json()).revision).toBe(snapshot.revision)
   const caps = await (await request.get(api + '/search/capabilities?book=' + book.key)).json()
   expect(caps.methods).toContain('regex')
+  expect(caps.preprocess).toContain('raw')
+  const byId = (preprocess: string) => request.post(api + '/search', { headers: browserHeaders, data: {
+    query: 'SPRITES-MONEY', book: book.key, methods: {exact: 1}, fields: ['id'], preprocess,
+  }})
+  expect((await (await byId('raw')).json()).hits).toHaveLength(0)
+  expect((await (await byId('identity')).json()).hits[0].entry.key).toBe(money.key)
   const globalCaps = await (await request.get(api + '/search/capabilities')).json()
   expect(globalCaps.methods).not.toContain('regex')
   const refused = await request.post(api + '/search', { headers: browserHeaders, data: { query: '交換', methods: {regex:1} } })

@@ -610,3 +610,27 @@ mod proximity {
     }
   }
 }
+
+#[test]
+fn raw_preserves_case_width_whitespace_and_source_offsets() {
+  let source = "  Ａb猫 ";
+  let docs = [doc("one", &[("body", None, source)])];
+  for (method, term, expected) in [
+    ("exact", source, Some(source)),
+    ("exact", "Ａb猫", None),
+    ("partial", "Ａb", Some("Ａb")),
+    ("partial", "ab", None),
+    ("regex", "ＡB", None),
+    ("regex", "(?i)ＡB", Some("Ａb")),
+  ] {
+    let mut r = request("", method);
+    r.preprocess = Some("raw".into());
+    r.condition = Some(Term(term.into()));
+    let result = run(&r, &docs, None).unwrap();
+    let matched = result.hits.first().map(|hit| {
+      let reason = &hit.evidence[0];
+      &source[reason.start..reason.end]
+    });
+    assert_eq!(matched, expected, "{method} {term:?}");
+  }
+}

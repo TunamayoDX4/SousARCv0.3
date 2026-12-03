@@ -11,7 +11,7 @@ export const fieldNames = {
 } satisfies Record<Hit['field'], string>
 export const kindNames = { book: 'Book', page: 'Page', tag: 'Tag' } satisfies Record<Entry['kind'], string>
 export const preprocessNames: Record<string, string> = {
-  whitespace: '空白で分割', lines: '行で分割', identity: '分割しない', lindera: '形態素解析（Lindera）',
+  whitespace: '空白で分割', lines: '行で分割', identity: '正規化のみ', raw: '原文のまま', lindera: '形態素解析（Lindera）',
 }
 
 export const relationDefaults = { parent: 10, child: 5, tag: 3, link: 1 }

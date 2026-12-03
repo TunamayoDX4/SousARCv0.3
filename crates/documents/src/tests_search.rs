@@ -250,7 +250,7 @@ async fn verify_search_endpoints(store: SharedStore) {
   );
   assert_eq!(
     scoped["preprocess"],
-    json!(["whitespace", "identity", "lines"])
+    json!(["whitespace", "identity", "raw", "lines"])
   );
   assert_eq!(scoped["dictionary"], Value::Null);
   assert_eq!(scoped["vector_model"], VECTOR_MODEL);
@@ -795,7 +795,13 @@ async fn dictionary_capabilities_and_revisions_use_the_loaded_identity()
     .await;
     assert_eq!(
       scoped["preprocess"],
-      json!(["whitespace", "identity", "lines", "lindera"])
+      json!([
+        "whitespace",
+        "identity",
+        "raw",
+        "lines",
+        "lindera"
+      ])
     );
     assert_eq!(
       scoped["dictionary"],

@@ -32,6 +32,18 @@ pub(crate) struct Mapped {
 }
 
 impl Mapped {
+  pub fn for_mode(text: &str, mode: &str) -> Self {
+    if mode == "raw" {
+      Self {
+        value: text.to_owned(),
+        offset: 0,
+        origins: Vec::new(),
+      }
+    } else {
+      Self::new(text, 0)
+    }
+  }
+
   pub fn new(text: &str, offset: usize) -> Self {
     if text.is_ascii() {
       return Self {
@@ -151,6 +163,17 @@ pub(crate) fn words(
   mode: &str,
   analyzer: Option<&dyn Analyzer>,
 ) -> Result<Vec<Word>, String> {
+  if mode == "raw" {
+    return Ok(if text.is_empty() {
+      Vec::new()
+    } else {
+      vec![Word {
+        surface: Mapped::for_mode(text, mode),
+        aliases: Vec::new(),
+        source: 0..text.len(),
+      }]
+    });
+  }
   if mode == "lindera" {
     let tokens =
       analyzer.ok_or("missing dictionary")?.analyze(text)?;

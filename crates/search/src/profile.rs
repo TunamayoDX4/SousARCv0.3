@@ -29,9 +29,9 @@ impl SearchProfile {
         "bm25", "vector",
       ],
       preprocess: if has_dictionary {
-        &["whitespace", "identity", "lines", "lindera"]
+        &["whitespace", "identity", "raw", "lines", "lindera"]
       } else {
-        &["whitespace", "identity", "lines"]
+        &["whitespace", "identity", "raw", "lines"]
       },
     }
   }

@@ -66,9 +66,12 @@ pub(crate) fn methods(
   Ok(result)
 }
 
-pub(crate) fn regex(pattern: &str) -> Result<Regex, String> {
+pub(crate) fn regex(
+  pattern: &str,
+  raw: bool,
+) -> Result<Regex, String> {
   RegexBuilder::new(pattern)
-    .case_insensitive(true)
+    .case_insensitive(!raw)
     .size_limit(256 * 1024)
     .dfa_size_limit(128 * 1024)
     .nest_limit(32)
@@ -89,6 +92,7 @@ pub(crate) struct Query<'a> {
   pub leaves: Vec<&'a str>,
   nodes: usize,
   bytes: usize,
+  raw: bool,
 }
 
 impl<'a> Query<'a> {
@@ -97,8 +101,10 @@ impl<'a> Query<'a> {
     if text.len() > 256 || self.bytes > MAX_QUERY_BYTES {
       return Err("search term too long".into());
     }
-    let text = text.trim();
-    if normalize(text).is_empty() {
+    let text = if self.raw { text } else { text.trim() };
+    if text.is_empty()
+      || (!self.raw && normalize(text).is_empty())
+    {
       return Err("empty search condition".into());
     }
     if let Some(i) = self.leaves.iter().position(|&s| s == text)
@@ -146,7 +152,10 @@ impl<'a> Query<'a> {
   pub fn parse(
     request: &'a SearchRequest,
   ) -> Result<(Self, Expr), String> {
-    let mut query = Self::default();
+    let mut query = Self {
+      raw: request.preprocess.as_deref() == Some("raw"),
+      ..Self::default()
+    };
     if request.query.len() > MAX_QUERY_BYTES {
       return Err("query too long".into());
     }
@@ -208,7 +217,10 @@ pub fn validate_request(
   let (query, _) = Query::parse(request)?;
   if methods.iter().any(|(m, _)| *m == Method::Regex) {
     for term in query.leaves {
-      regex(term)?;
+      regex(
+        term,
+        request.preprocess.as_deref() == Some("raw"),
+      )?;
     }
   }
   Ok(())

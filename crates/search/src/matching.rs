@@ -135,7 +135,11 @@ impl<'a> Term<'a> {
   ) -> Result<Self, String> {
     let has =
       |m| methods.iter().any(|&(method, _)| method == m);
-    let value = normalize(label);
+    let value = if mode == "raw" {
+      label.to_owned()
+    } else {
+      normalize(label)
+    };
     let mut literals = vec![value.clone()];
     let mut lexical = Vec::new();
     if has(Method::Bm25) || mode == "lindera" {
@@ -158,7 +162,7 @@ impl<'a> Term<'a> {
       label,
       chars: value.chars().collect(),
       regex: has(Method::Regex)
-        .then(|| plan::regex(label))
+        .then(|| plan::regex(label, mode == "raw"))
         .transpose()?,
       vector: has(Method::Vector).then(|| Vector::new(&value)),
       literals,
@@ -205,7 +209,7 @@ impl Field {
     vector: bool,
     lexicon: &Lexicon,
   ) -> Result<Self, String> {
-    let original = Mapped::new(text, 0);
+    let original = Mapped::for_mode(text, mode);
     let words = words(text, mode, analyzer)?;
     let mut freq = BTreeMap::new();
     if !lexicon.df.is_empty() {
