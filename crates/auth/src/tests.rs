@@ -1841,3 +1841,116 @@ async fn concurrent_registration_reserves_the_key_and_keeps_the_user_id_unique()
     1
   );
 }
+
+#[tokio::test]
+async fn search_delegation_revalidates_session_and_account_generation()
+ {
+  let store = Arc::new(MemoryStore::default());
+  let auth =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let user = User {
+    id: "reader".into(),
+    key: Uuid::now_v7().to_string(),
+    display_name: "Reader".into(),
+  };
+  let mut account = Account {
+    user: user.clone(),
+    email: None,
+    generation: 1,
+    credentials: Vec::new(),
+    recovery: Vec::new(),
+  };
+  let cookie = encode([0; 32]);
+  let key = session_key(&hash(&cookie));
+  let mut session = Session {
+    id: user.id.clone(),
+    generation: account.generation,
+    expires: now() + 60,
+  };
+  let mut batch = Batch::default();
+  records::insert(&mut batch, account_key(&user.id), &account)
+    .unwrap();
+  records::insert(&mut batch, key.clone(), &session).unwrap();
+  assert!(store.commit(batch).await.unwrap());
+
+  let mut browser = HeaderMap::new();
+  browser.insert(
+    header::COOKIE,
+    format!("{SESSION_COOKIE}={cookie}").parse().unwrap(),
+  );
+  browser.insert(header::ORIGIN, ORIGIN.parse().unwrap());
+  browser.insert("x-sousarc-csrf", "1".parse().unwrap());
+  let authenticated =
+    auth.delegation_session(&browser).await.unwrap();
+  assert_eq!(authenticated.user(), &user);
+  let book = Uuid::now_v7();
+  let grant = auth
+    .issue_search_delegation(authenticated, book)
+    .unwrap();
+  assert_eq!(grant.expires_at, session.expires);
+  assert!(!grant.token.contains(&cookie));
+  assert!(!grant.token.contains(&hash(&cookie)));
+
+  let mut mcp = HeaderMap::new();
+  mcp.insert(
+    header::AUTHORIZATION,
+    format!("Bearer {}", grant.token).parse().unwrap(),
+  );
+  assert_eq!(
+    auth.delegated_search_user(&mcp).await.unwrap(),
+    (user.clone(), book)
+  );
+  assert_eq!(
+    auth.delegated_search_user(&browser).await.unwrap_err(),
+    StatusCode::UNAUTHORIZED
+  );
+  assert_eq!(
+    auth.current_user(&mcp).await.unwrap_err(),
+    StatusCode::UNAUTHORIZED
+  );
+
+  account.generation += 1;
+  let write = |key, bytes| Batch {
+    writes: vec![(key, Some(bytes))],
+    ..Batch::default()
+  };
+  assert!(
+    store
+      .commit(write(
+        account_key(&user.id),
+        serde_json::to_vec(&account).unwrap()
+      ))
+      .await
+      .unwrap()
+  );
+  assert_eq!(
+    auth.delegated_search_user(&mcp).await.unwrap_err(),
+    StatusCode::UNAUTHORIZED
+  );
+
+  account.generation -= 1;
+  session.expires = now().saturating_sub(1);
+  assert!(
+    store
+      .commit(Batch {
+        writes: vec![
+          (
+            account_key(&user.id),
+            Some(serde_json::to_vec(&account).unwrap())
+          ),
+          (key, Some(serde_json::to_vec(&session).unwrap())),
+        ],
+        ..Batch::default()
+      })
+      .await
+      .unwrap()
+  );
+  assert_eq!(
+    auth.delegated_search_user(&mcp).await.unwrap_err(),
+    StatusCode::UNAUTHORIZED
+  );
+  assert_eq!(
+    auth.delegation_session(&browser).await.err(),
+    Some(StatusCode::UNAUTHORIZED)
+  );
+}

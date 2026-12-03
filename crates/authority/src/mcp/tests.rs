@@ -1,0 +1,523 @@
+use super::*;
+use axum::{Extension, extract::Path, routing::get};
+use sousarc_auth::AuthConfig;
+use sousarc_store::{Batch, SharedStore};
+use std::{
+  path::PathBuf,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
+  time::{SystemTime, UNIX_EPOCH},
+};
+
+const ORIGIN: &str = "https://localhost:8443";
+const COOKIE: &str = "__Host-sousarc-session";
+const ALICE_TOKEN: &str =
+  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const ALICE_HASH: &str =
+  "DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo";
+const BOB_TOKEN: &str =
+  "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+const BOB_HASH: &str =
+  "VtX6czP210fbQsI5QH5dpMMvTHnzXQkrE0_TWkAtnFw";
+const BOOK: Uuid =
+  uuid::uuid!("01a1cdde-1b0b-7a36-8d65-29143df2e2f1");
+const OTHER_BOOK: Uuid =
+  uuid::uuid!("32de82c9-e51c-4a4b-82fa-7dd3481118ad");
+
+struct TestDir(PathBuf);
+
+impl Drop for TestDir {
+  fn drop(&mut self) {
+    let _ = std::fs::remove_dir_all(&self.0);
+  }
+}
+
+struct Fixture {
+  store: SharedStore,
+  alice: User,
+  auth: Auth,
+  _dir: TestDir,
+}
+
+impl Fixture {
+  async fn new() -> Self {
+    let dir = TestDir(
+      std::env::temp_dir()
+        .join(format!("sousarc-mcp-{}", Uuid::now_v7())),
+    );
+    let store = sousarc_fjall::open(&dir.0).unwrap();
+    let config: AuthConfig = serde_json::from_value(json!({
+      "public_origin": ORIGIN, "rp_id": "localhost"
+    }))
+    .unwrap();
+    let auth = Auth::new(store.clone(), config).unwrap();
+    let alice = User {
+      id: "alice".into(),
+      key: Uuid::now_v7().to_string(),
+      display_name: "Alice".into(),
+    };
+    let bob = User {
+      id: "bob".into(),
+      key: Uuid::now_v7().to_string(),
+      display_name: "Bob".into(),
+    };
+    let expiry = SystemTime::now()
+      .duration_since(UNIX_EPOCH)
+      .unwrap()
+      .as_secs()
+      + 3_600;
+    let mut batch = Batch::default();
+    for (user, hash) in [(&alice, ALICE_HASH), (&bob, BOB_HASH)]
+    {
+      batch.writes.extend([
+        (format!("auth/account/{}", user.id), Some(json!({
+          "user": user, "email": null, "generation": 0, "credentials": [], "recovery": []
+        }).to_string().into_bytes())),
+        (format!("auth/session/{hash}"), Some(json!({
+          "id": user.id, "generation": 0, "expires": expiry
+        }).to_string().into_bytes())),
+      ]);
+    }
+    assert!(store.commit(batch).await.unwrap());
+    Self {
+      store,
+      alice,
+      auth,
+      _dir: dir,
+    }
+  }
+
+  fn app(&self, read: Router) -> Router {
+    Router::new()
+      .nest("/api/v1/auth", self.auth.router())
+      .nest("/api/v1", router(self.auth.clone(), read))
+  }
+}
+
+fn stub(visible: Arc<AtomicBool>) -> Router {
+  Router::new()
+    .route(
+      "/search/books/{book}/revision",
+      get(
+        move |Extension(user): Extension<User>,
+              Path(book): Path<Uuid>| {
+          let visible = visible.clone();
+          async move {
+            if user.id == "alice"
+              && (book == BOOK || book == OTHER_BOOK)
+              && visible.load(Ordering::Relaxed)
+            {
+              (
+                StatusCode::OK,
+                Json(json!({"revision": "visible"})),
+              )
+            } else {
+              (StatusCode::NOT_FOUND, Json(json!({})))
+            }
+          }
+        },
+      ),
+    )
+    .route(
+      "/search",
+      post(async |Extension(user): Extension<User>, Json(input): Json<Value>| {
+        Json(json!({"hits": [{"user": user.id, "input": input}], "incomplete": false}))
+      }),
+    )
+}
+
+fn post_json(path: &str) -> axum::http::request::Builder {
+  Request::post(path)
+    .header(header::CONTENT_TYPE, "application/json")
+}
+
+fn browser(
+  request: axum::http::request::Builder,
+  cookie: &str,
+) -> axum::http::request::Builder {
+  request
+    .header(header::ORIGIN, ORIGIN)
+    .header("x-sousarc-csrf", "1")
+    .header(header::COOKIE, format!("{COOKIE}={cookie}"))
+}
+
+fn mcp_post(token: &str) -> axum::http::request::Builder {
+  post_json("/api/v1/mcp")
+    .header(
+      header::ACCEPT,
+      "application/json, text/event-stream",
+    )
+    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+}
+
+async fn send(
+  app: &Router,
+  request: axum::http::request::Builder,
+  body: impl Into<Body>,
+) -> Response {
+  app
+    .clone()
+    .oneshot(request.body(body.into()).unwrap())
+    .await
+    .unwrap()
+}
+
+async fn body(response: Response) -> Value {
+  let bytes =
+    to_bytes(response.into_body(), MAX_SEARCH_RESPONSE_BYTES)
+      .await
+      .unwrap();
+  serde_json::from_slice(&bytes).unwrap()
+}
+
+async fn issue_grant(app: &Router) -> String {
+  let result = send(
+    app,
+    browser(
+      post_json("/api/v1/search/delegations"),
+      ALICE_TOKEN,
+    ),
+    json!({"book": BOOK}).to_string(),
+  )
+  .await;
+  assert_eq!(result.status(), StatusCode::CREATED);
+  assert_eq!(
+    result.headers()[header::CACHE_CONTROL],
+    "no-store"
+  );
+  let grant = body(result).await;
+  assert!(grant["expires_at"].is_u64());
+  grant["token"].as_str().unwrap().into()
+}
+
+fn search_call(arguments: Value) -> String {
+  json!({
+    "jsonrpc": "2.0", "id": 9, "method": "tools/call",
+    "params": {"name": "search", "arguments": arguments}
+  })
+  .to_string()
+}
+
+#[tokio::test]
+async fn delegation_requires_browser_session_and_rechecks_book_and_logout()
+ {
+  let fixture = Fixture::new().await;
+  let visible = Arc::new(AtomicBool::new(true));
+  let app = fixture.app(stub(visible.clone()));
+  let issue_path = "/api/v1/search/delegations";
+  let scope = json!({"book": BOOK}).to_string();
+  let ping =
+    json!({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+      .to_string();
+
+  let no_csrf = post_json(issue_path)
+    .header(header::ORIGIN, ORIGIN)
+    .header(header::COOKIE, format!("{COOKIE}={ALICE_TOKEN}"));
+  assert_eq!(
+    send(&app, no_csrf, scope.clone()).await.status(),
+    StatusCode::FORBIDDEN
+  );
+
+  let cross_origin = post_json(issue_path)
+    .header(header::ORIGIN, "https://other.example")
+    .header("x-sousarc-csrf", "1")
+    .header(header::COOKIE, format!("{COOKIE}={ALICE_TOKEN}"));
+  assert_eq!(
+    send(&app, cross_origin, scope.clone()).await.status(),
+    StatusCode::FORBIDDEN
+  );
+
+  let inaccessible = send(
+    &app,
+    browser(post_json(issue_path), BOB_TOKEN),
+    scope.clone(),
+  )
+  .await;
+  assert_eq!(inaccessible.status(), StatusCode::NOT_FOUND);
+
+  let token = issue_grant(&app).await;
+  let no_cookie = post_json(issue_path)
+    .header(header::ORIGIN, ORIGIN)
+    .header("x-sousarc-csrf", "1")
+    .header(header::AUTHORIZATION, format!("Bearer {token}"));
+  assert_eq!(
+    send(&app, no_cookie, scope).await.status(),
+    StatusCode::UNAUTHORIZED
+  );
+  let use_cookie = send(
+    &app,
+    browser(post_json("/api/v1/mcp"), ALICE_TOKEN),
+    ping.clone(),
+  )
+  .await;
+  assert_eq!(use_cookie.status(), StatusCode::UNAUTHORIZED);
+  assert_eq!(
+    use_cookie.headers()[header::WWW_AUTHENTICATE],
+    "Bearer realm=\"sousarc-mcp\""
+  );
+
+  assert_eq!(
+    send(&app, mcp_post(ALICE_TOKEN), ping.clone())
+      .await
+      .status(),
+    StatusCode::UNAUTHORIZED
+  );
+  assert_eq!(
+    send(
+      &app,
+      mcp_post(&token).header(
+        header::AUTHORIZATION,
+        format!("Bearer {token}")
+      ),
+      ping.clone()
+    )
+    .await
+    .status(),
+    StatusCode::UNAUTHORIZED
+  );
+  assert_eq!(
+    send(
+      &app,
+      mcp_post(&token)
+        .header(header::ORIGIN, "https://other.example"),
+      ping.clone()
+    )
+    .await
+    .status(),
+    StatusCode::FORBIDDEN
+  );
+
+  let with_bob_cookie = mcp_post(&token)
+    .header(header::COOKIE, format!("{COOKIE}={BOB_TOKEN}"));
+  assert_eq!(
+    send(&app, with_bob_cookie, ping.clone()).await.status(),
+    StatusCode::OK
+  );
+  visible.store(false, Ordering::Relaxed);
+  assert_eq!(
+    send(&app, mcp_post(&token), ping.clone())
+      .await
+      .status(),
+    StatusCode::NOT_FOUND
+  );
+  visible.store(true, Ordering::Relaxed);
+  assert_eq!(
+    send(
+      &app,
+      browser(post_json("/api/v1/auth/logout"), ALICE_TOKEN),
+      "{}"
+    )
+    .await
+    .status(),
+    StatusCode::OK
+  );
+  assert_eq!(
+    send(&app, mcp_post(&token), ping).await.status(),
+    StatusCode::UNAUTHORIZED
+  );
+}
+
+#[tokio::test]
+async fn rpc_lifecycle_shapes_and_scope_errors() {
+  let fixture = Fixture::new().await;
+  let app = fixture.app(stub(Arc::new(AtomicBool::new(true))));
+  let token = issue_grant(&app).await;
+  let initialize = json!({
+    "jsonrpc": "2.0", "id": "init", "method": "initialize",
+    "params": {"protocolVersion": "unsupported", "capabilities": {},
+      "clientInfo": {"name": "test", "version": "1.0"}}
+  });
+  let reply = body(
+    send(&app, mcp_post(&token), initialize.to_string()).await,
+  )
+  .await;
+  assert_eq!(reply["id"], "init");
+  assert_eq!(
+    reply["result"]["protocolVersion"],
+    SUPPORTED_VERSIONS[0]
+  );
+  assert_eq!(
+    reply["result"]["capabilities"],
+    json!({"tools": {}})
+  );
+  let reply = send(
+    &app,
+    mcp_post(&token),
+    r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+  )
+  .await;
+  assert_eq!(reply.status(), StatusCode::ACCEPTED);
+  assert!(
+    to_bytes(reply.into_body(), 0).await.unwrap().is_empty()
+  );
+  let reply = body(
+    send(
+      &app,
+      mcp_post(&token),
+      r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+    )
+    .await,
+  )
+  .await;
+  let tool = &reply["result"]["tools"][0];
+  assert_eq!(tool["name"], "search");
+  assert!(
+    tool["inputSchema"]["properties"].get("book").is_none()
+  );
+  assert!(
+    tool["inputSchema"]["properties"]
+      .get("workshop")
+      .is_none()
+  );
+  assert_eq!(
+    tool["inputSchema"]["properties"]["context"]["type"],
+    "object"
+  );
+
+  for (input, code) in [
+    ("{", -32700),
+    (r#"["2.0","ping",1]"#, -32600),
+    (r#"[{"jsonrpc":"2.0","method":"ping","id":1}]"#, -32600),
+    (r#"{"jsonrpc":"1.0","id":3,"method":"ping"}"#, -32600),
+    (r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#, -32600),
+    (r#"{"jsonrpc":"2.0","id":2.5,"method":"ping"}"#, -32600),
+    (
+      r#"{"jsonrpc":"2.0","id":3,"id":4,"method":"ping"}"#,
+      -32600,
+    ),
+    (
+      r#"{"jsonrpc":"2.0","id":3,"method":"ping","params":[]}"#,
+      -32600,
+    ),
+    (r#"{"jsonrpc":"2.0","id":3,"method":"unknown"}"#, -32601),
+    (
+      r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"unknown"}}"#,
+      -32602,
+    ),
+    (
+      r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":[]}}"#,
+      -32602,
+    ),
+  ] {
+    let reply =
+      body(send(&app, mcp_post(&token), input).await).await;
+    assert_eq!(reply["error"]["code"], code, "{input}");
+  }
+
+  let unsupported_header =
+    mcp_post(&token).header(VERSION_HEADER, "unsupported");
+  assert_eq!(
+    send(
+      &app,
+      unsupported_header,
+      r#"{"jsonrpc":"2.0","id":4,"method":"ping"}"#
+    )
+    .await
+    .status(),
+    StatusCode::BAD_REQUEST
+  );
+
+  let second_book = send(
+    &app,
+    browser(
+      post_json("/api/v1/search/delegations"),
+      ALICE_TOKEN,
+    ),
+    json!({"book": OTHER_BOOK}).to_string(),
+  )
+  .await;
+  assert_eq!(second_book.status(), StatusCode::CREATED);
+  for args in [
+    json!({"book": OTHER_BOOK, "query": "sprite"}),
+    json!({"book": BOOK, "query": "sprite"}),
+    json!({"book": null, "query": "sprite"}),
+    json!({"workshop": null, "query": "sprite"}),
+    json!({"workshop": Uuid::now_v7(), "query": "sprite"}),
+  ] {
+    let reply = body(
+      send(&app, mcp_post(&token), search_call(args)).await,
+    )
+    .await;
+    assert_eq!(reply["result"]["isError"], true);
+    assert!(reply["result"].get("structuredContent").is_none());
+  }
+
+  let context = json!({
+    "active_documents": [OTHER_BOOK], "anchor_page": null, "weights": {"parent": 9, "link": 0}
+  });
+  let reply = body(
+    send(
+      &app,
+      mcp_post(&token),
+      search_call(
+        json!({"query": "sprite", "context": context}),
+      ),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(
+    reply["result"]["structuredContent"]["hits"][0],
+    json!({
+      "user": "alice", "input": {"book": BOOK, "query": "sprite", "context": context}
+    })
+  );
+}
+
+#[tokio::test]
+async fn mcp_matches_document_search_for_the_delegated_book() {
+  let fixture = Fixture::new().await;
+  let max_bytes = 128 * 1024 * 1024;
+  sousarc_documents::seed_sprites(
+    &fixture.store,
+    &fixture.alice,
+    max_bytes,
+  )
+  .await
+  .unwrap();
+  let read =
+    sousarc_documents::router(fixture.store.clone(), max_bytes);
+  let app = fixture.app(read.clone());
+  let token = issue_grant(&app).await;
+
+  let arguments = json!({
+    "condition": {"and":[{"term":"スプライト"},{"not":{"term":"教育"}}]},
+    "fields": ["title"], "methods": {"partial": 1}, "kinds": ["page"],
+    "sort": "tree", "limit": 5, "explain": true
+  });
+  let mut scoped = arguments.clone();
+  scoped["book"] = json!(BOOK);
+  let direct = send(
+    &read,
+    post_json("/search").extension(fixture.alice.clone()),
+    scoped.to_string(),
+  )
+  .await;
+  assert_eq!(direct.status(), StatusCode::OK);
+  let direct = body(direct).await;
+  let hits = direct["hits"].as_array().unwrap();
+  assert!(!hits.is_empty());
+  assert!(hits[0]["evidence"].is_array());
+
+  let response =
+    send(&app, mcp_post(&token), search_call(arguments)).await;
+  assert_eq!(response.status(), StatusCode::OK);
+  let response = body(response).await;
+  let result = &response["result"];
+  assert_eq!(result["structuredContent"], direct);
+  let fallback: Value = serde_json::from_str(
+    result["content"][0]["text"].as_str().unwrap(),
+  )
+  .unwrap();
+  assert_eq!(fallback, direct);
+
+  let inaccessible = send(
+    &app,
+    browser(post_json("/api/v1/search/delegations"), BOB_TOKEN),
+    json!({"book": BOOK}).to_string(),
+  )
+  .await;
+  assert_eq!(inaccessible.status(), StatusCode::NOT_FOUND);
+}

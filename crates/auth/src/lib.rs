@@ -1,11 +1,13 @@
 mod challenges;
 mod config;
 mod crypto;
+mod delegations;
 mod flows;
 mod records;
 mod router;
 
 pub use config::AuthConfig;
+pub use delegations::{DelegationSession, IssuedDelegation};
 pub use sousarc_model::User;
 
 use anyhow::Result;
@@ -31,6 +33,7 @@ struct Inner {
   webauthn: Webauthn,
   mailer: Option<Mailer>,
   secret_work: Arc<Semaphore>,
+  delegations: delegations::Grants,
 }
 
 impl Auth {
@@ -45,6 +48,7 @@ impl Auth {
       webauthn,
       mailer,
       secret_work: Arc::new(Semaphore::new(2)),
+      delegations: delegations::Grants::default(),
     })))
   }
 
@@ -59,10 +63,18 @@ impl Auth {
     let hash =
       router::cookie_hash(headers, router::SESSION_COOKIE)
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    self.live_session(&hash).await.map(|(user, _)| user)
+  }
+
+  async fn live_session(
+    &self,
+    hash: &str,
+  ) -> Result<(User, u64), StatusCode> {
     let session =
-      load::<Session>(&self.0.store, session_key(&hash))
+      load::<Session>(&self.0.store, session_key(hash))
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .filter(|session| session.expires > records::now())
         .ok_or(StatusCode::UNAUTHORIZED)?;
     let account =
       load::<Account>(&self.0.store, account_key(&session.id))
@@ -71,10 +83,11 @@ impl Auth {
         .ok_or(StatusCode::UNAUTHORIZED)?;
     if session.expires <= records::now()
       || session.generation != account.generation
+      || session.id != account.user.id
     {
       return Err(StatusCode::UNAUTHORIZED);
     }
-    Ok(account.value.user)
+    Ok((account.value.user, session.expires))
   }
 
   async fn secret_work<T: Send + 'static>(

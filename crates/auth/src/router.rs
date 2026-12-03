@@ -191,7 +191,7 @@ impl Auth {
   }
 }
 
-fn only_header(
+pub(crate) fn only_header(
   headers: &HeaderMap,
   name: impl header::AsHeaderName,
 ) -> Option<&str> {
