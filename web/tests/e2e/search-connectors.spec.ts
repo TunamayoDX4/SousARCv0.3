@@ -68,3 +68,43 @@ test('Book検索のAPI・MCP委任・閲覧版が同じ結果を返す', async (
     await external.dispose()
   }
 })
+
+test('Bookの詳細検索は配備中の辞書と関係の重みを使い、権威と同じ順位を表示する', async ({ page, library }) => {
+  const { entry } = await read(page, '/api/v1/document-header?key=' + book.key, 'documentHeader')
+  const endpoint = library.url + '/api/v1/search'
+  const capabilities = await (await page.request.get(endpoint + '/capabilities?book=' + book.key)).json()
+  const dictionary = capabilities.dictionary?.name
+  const searchPosts: string[] = []
+  page.context().on('request', request => {
+    if (request.method() === 'POST' && request.url() === endpoint) searchPosts.push(request.url())
+  })
+  await page.getByRole('button', { name: /^詳細検索/ }).click()
+  const dialog = page.getByRole('dialog', { name: '詳細検索' })
+  await dialog.getByRole('radio', { name: '現在のBook' }).check()
+  const query = dictionary ? '修理する' : '交換札'
+  await dialog.getByLabel('検索語', { exact: true }).fill(query)
+  if (dictionary) {
+    await dialog.getByLabel('前処理').selectOption('lindera')
+    await dialog.getByLabel('BM25', { exact: true }).check()
+  }
+  await dialog.getByLabel('アンカーページ').selectOption(money.key)
+  await dialog.getByLabel('一致の根拠を表示').check()
+  await dialog.getByRole('button', { name: '検索する', exact: true }).click()
+  const results = page.getByRole('region', { name: '検索結果' })
+  const titles = results.locator('.reader-link strong')
+  await expect(titles.first()).toBeVisible({ timeout: 60_000 })
+  expect(searchPosts.length).toBe(dictionary === 'ipadic-neologd' ? 1 : 0)
+  const response = await page.request.post(endpoint, {
+    headers: { Origin: library.url, 'X-SousARC-CSRF': '1' },
+    data: {
+      query, book: book.key, workshop: entry.workshop, explain: true,
+      preprocess: dictionary ? 'lindera' : 'whitespace',
+      methods: { exact: 1, prefix: 0.5, partial: 0.25, ...(dictionary ? {bm25: 1} : {}) },
+      context: { anchor_page: money.key, active_documents: [book.key] },
+    },
+  })
+  expect(response.ok()).toBe(true)
+  const { hits } = await response.json()
+  expect(await titles.allTextContents()).toEqual(hits.map((hit: {entry: {title: string}}) => hit.entry.title))
+  await expect(results.locator('.search-distance').first()).toContainText('距離による加点')
+})
