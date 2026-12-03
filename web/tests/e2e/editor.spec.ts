@@ -859,11 +859,14 @@ async function checkRibbonLayout(editor: Locator) {
     const after = await measure()
     for (const [i, value] of after.entries()) expect(Math.abs(value - before[i])).toBeLessThanOrEqual(1)
   }
+  const enabled = editor.getByRole('tablist').getByRole('tab', { disabled: false })
   await ribbonTab(editor, '基本').press('End')
-  await expect(ribbonTab(editor, '関数')).toBeFocused()
-  await ribbonTab(editor, '関数').press('Home')
-  await expect(ribbonTab(editor, '基本')).toBeFocused()
-  await ribbonTab(editor, '基本').press('ArrowRight')
+  await expect(enabled.last()).toBeFocused()
+  await enabled.last().press('Home')
+  await expect(enabled.first()).toBeFocused()
+  await enabled.first().press('ArrowRight')
+  await expect(enabled.nth(1)).toBeFocused()
+  await ribbonTab(editor, '挿入').click()
   await expect(ribbonTab(editor, '挿入')).toHaveAttribute('aria-selected', 'true')
   await stable()
   const cellBox = (await cell.boundingBox())!
