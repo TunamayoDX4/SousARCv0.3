@@ -144,6 +144,7 @@ authority_ca="certs/authority-ca.pem"
 client_cert="certs/client.pem"
 client_key="certs/client.key"
 ui_dir=${JSON.stringify(join(repo, 'web/dist'))}
+${env.SOUSARC_TEST_CONTENT_DICTIONARY ? 'search_dictionary=' + JSON.stringify(env.SOUSARC_TEST_CONTENT_DICTIONARY) : ''}
 [storage]
 driver="${backend}"
 path="data"
