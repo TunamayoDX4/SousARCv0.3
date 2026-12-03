@@ -165,7 +165,7 @@ export function selectedTable(state: EditorState) {
   const { $from } = state.selection
   const table = state.selection instanceof NodeSelection && state.selection.node.type === n.table
     ? { node: state.selection.node, pos: $from.pos } : ancestor($from, 'table')
-  if (!table) return null
+  if (!table || state.selection.to > table.pos + table.node.nodeSize) return null
   const { caption, rows } = tableParts(table.node)
   const rowNode = ancestor($from, 'table_row')
   const row = rowNode ? rows.indexOf(rowNode.node) : 0

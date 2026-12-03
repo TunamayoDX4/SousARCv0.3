@@ -324,6 +324,18 @@ test('body H1 edits, section heading conversion, list splitting/lifting and quot
   assert.equal(e.body['doc-root'].children.at(-1)?.type, 'paragraph')
 })
 
+test('a selection spanning a cell and the following paragraph disables table commands', () => {
+  const e = editing(body(para(), para(text('表の外'))))
+  e.select(e.pos('paragraph') + 1)
+  e.run(insertTable)
+  const cell = e.pos('table_cell') + 1
+  const paragraph = e.pos('paragraph') + 1
+  e.select(cell, paragraph)
+  assert.equal(tableCommand('row-remove')(e.state), false)
+  e.select(paragraph, cell)
+  assert.equal(tableCommand('row-add')(e.state), false)
+})
+
 test('table editing keeps caption, row and cell keys, and recomputes header groups and scope', () => {
   const e = editing(body(para()))
   e.select(e.pos('paragraph') + 1)
