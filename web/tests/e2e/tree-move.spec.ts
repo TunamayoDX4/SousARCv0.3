@@ -1,8 +1,9 @@
 import { expect, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
-import type { MovePage, MovePageReceipt } from '../../src/reader/types.ts'
+import type { MovePage, MovePageReceipt, SaveReceipt } from '../../src/reader/types.ts'
+import selectionFixture from '../fixtures/tree-selection.json' with { type: 'json' }
 import {
-  book, createPath, edit, entry, header, life, money, owner, postDocument,
+  article, book, createPath, edit, entry, header, life, money, owner, postDocument,
   read, seedTags, snapshot, test, titleField, tree, watchMoveFeedback, wire,
 } from './editor-library.ts'
 
@@ -18,7 +19,8 @@ const row = (page: Page, title: string) => entry(tree(page), title)
 const children = (page: Page, title: string) => row(page, title).locator('..').locator(':scope > ul > li > .reader-entry strong')
 const movePath = '/tree/move-page'
 const reorderPath = '/tree/reorder'
-const treePost = (url: string) => url.endsWith(movePath) || url.endsWith(reorderPath)
+const groupMovePath = '/tree/move-entries'
+const treePost = (url: string) => [movePath, reorderPath, groupMovePath].some(path => url.endsWith(path))
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1440, height: 1200 } })
 
@@ -67,6 +69,133 @@ function captureNotices(page: Page) {
     return details
   })
 }
+
+type FixturePage = { page: string; children: FixturePage[] }
+const fixtureRoot = '一括移動の試験用Page'
+
+async function seedSelectionTree(page: Page, pages: FixturePage[]) {
+  const body = (await snapshot(page, money.key)).body!
+  const path = new URL(createPath, page.url())
+  const bindings = await wire()
+  async function create(parent_key: string, title: string) {
+    const value = { parent_key, title, body, request_id: randomUUID(), id: null }
+    const response = await page.request.post(path.href, {
+      data: Buffer.from(bindings.encode_write('create', value)),
+      headers: { Origin: path.origin, 'Content-Type': 'application/msgpack', 'X-SousARC-CSRF': '1' },
+    })
+    expect(response.status(), title).toBe(200)
+    return (bindings.decode('saveReceipt', await response.body()) as SaveReceipt).entry.key
+  }
+  async function seedChildren(parent: string, nodes: FixturePage[]) {
+    for (const node of nodes) {
+      const key = await create(parent, node.page)
+      await seedChildren(key, node.children)
+    }
+  }
+  await seedChildren(await create(book.key, fixtureRoot), pages)
+  await page.reload()
+  await expect(row(page, fixtureRoot)).toBeVisible()
+}
+
+async function expectTree(page: Page, parent: string, nodes: FixturePage[]) {
+  await expect(children(page, parent)).toHaveText(nodes.map(node => node.page))
+  for (const node of nodes) await expectTree(page, node.page, node.children)
+}
+
+for (const scenario of selectionFixture.scenarios) {
+  test(`一括移動 ${scenario.description}`, async ({ page, library }) => {
+    await page.setViewportSize({ width: 1440, height: 1500 })
+    await seedSelectionTree(page, scenario.initialTree)
+    await expectTree(page, fixtureRoot, scenario.initialTree)
+    for (const step of scenario.selectionActions) {
+      const modifiers = step.modifier === 'Ctrl' ? ['ControlOrMeta'] as const
+        : step.modifier === 'Shift' ? ['Shift'] as const : []
+      await row(page, step.page).click({ modifiers: [...modifiers] })
+    }
+    for (const title of scenario.explicitSelection) await expect(row(page, title)).toHaveAttribute('aria-pressed', 'true')
+    const ancestorCase = scenario.id === 'ancestor-and-child'
+    if (ancestorCase) {
+      await expect(row(page, 'C')).toHaveAttribute('aria-pressed', 'true')
+      await tree(page).getByRole('button', { name: 'Aを折りたたむ', exact: true }).click()
+      await expect(row(page, 'C')).toHaveCount(0)
+    }
+    const response = await dropResponse(page, scenario.drop.dragPage, scenario.drop.targetPage, 'before')
+    expect(response.status()).toBe(200)
+    expect(response.url()).toContain(ancestorCase ? movePath : groupMovePath)
+    if (ancestorCase) await tree(page).getByRole('button', { name: 'Aを展開する', exact: true }).click()
+    await expectTree(page, fixtureRoot, scenario.expectedTree)
+    await page.reload()
+    await expectTree(page, fixtureRoot, scenario.expectedTree)
+    await expect(article(page, book.title)).toBeVisible()
+  })
+}
+
+test('複数選択をノブのAltキー操作でまとめて並べ替える', async ({ page, library }) => {
+  const scenario = selectionFixture.scenarios[0]
+  await seedSelectionTree(page, scenario.initialTree)
+  await row(page, 'B').click()
+  await row(page, 'C').click({ modifiers: ['Shift'] })
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith(groupMovePath)),
+    grip(page, 'C').press('Alt+ArrowDown'),
+  ])
+  expect(response.status()).toBe(200)
+  await expectTree(page, fixtureRoot, scenario.expectedTree)
+  await expect(grip(page, 'C')).toBeFocused()
+})
+
+test('文書ツリーとタグ一覧で選択と閲覧を分け、編集中の下書きを保つ', async ({ page, library }) => {
+  await edit(page)
+  await titleField(page).fill('未保存の設定メモ')
+  const active = page.getByRole('tab', { selected: true })
+  const editTab = await active.getAttribute('id')
+  const url = page.url()
+
+  await row(page, culture).click()
+  await expect(row(page, culture)).toHaveAttribute('aria-pressed', 'true')
+  await expect(row(page, money.title)).toHaveAttribute('aria-pressed', 'true')
+  await row(page, technology).press('Control+Space')
+  await row(page, culture).click({ modifiers: ['ControlOrMeta'] })
+  await expect(row(page, culture)).not.toHaveAttribute('aria-pressed', 'true')
+  await expect(row(page, education)).not.toHaveAttribute('aria-pressed', 'true')
+  await expect(row(page, technology)).toHaveAttribute('aria-pressed', 'true')
+  await expect(row(page, book.title)).toHaveAttribute('aria-current', 'page')
+
+  const nav = page.getByRole('navigation', { name: '文書ナビゲーション' })
+  await nav.getByRole('button', { name: 'Tags', exact: true }).click()
+  const tag = entry(nav.getByRole('list', { name: 'タグ一覧' }), baseBookTag)
+  await tag.press('Space')
+  await expect(tag).toHaveAttribute('aria-pressed', 'true')
+  await expect(active).toHaveAttribute('id', editTab!)
+  await expect(page).toHaveURL(url)
+  await expect(titleField(page)).toHaveValue('未保存の設定メモ')
+  await tag.press('Enter')
+  await expect(tag).toHaveAttribute('aria-current', 'page')
+  await expect(active).not.toHaveAttribute('id', editTab!)
+  await expect(page.getByRole('region', { name: '関連文書' })).toBeVisible()
+
+  await nav.getByRole('button', { name: 'WorkShop', exact: true }).click()
+  await expect(row(page, technology)).toHaveAttribute('aria-pressed', 'true')
+  await row(page, life.title).dblclick()
+  await expect(row(page, life.title)).toHaveAttribute('aria-current', 'page')
+  await page.locator('#' + editTab).click()
+  await expect(titleField(page)).toHaveValue('未保存の設定メモ')
+})
+
+test.describe('タッチ入力', () => {
+  test.use({ hasTouch: true })
+  test('行を1回タップすると選択し、2回目でナビから本文を開く', async ({ page, library }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole('contentinfo').getByRole('button', { name: 'ナビゲーションを開く' }).tap()
+    const target = row(page, life.title)
+    await target.tap()
+    await expect(target).toHaveAttribute('aria-pressed', 'true')
+    await expect(row(page, book.title)).toHaveAttribute('aria-current', 'page')
+    await target.tap()
+    await expect(tree(page)).toBeHidden()
+    await expect(article(page, life.title)).toBeVisible()
+  })
+})
 
 test('子孫や自身へのドロップを拒否し、子への追加と行端への移動でも選択中の子孫の下書きを保つ', async ({ page, library }) => {
   await expect(grip(page, book.title)).toBeVisible()
