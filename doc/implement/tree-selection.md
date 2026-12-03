@@ -77,7 +77,7 @@ interface MoveEntries {
 
 - `entries` は一意な移動根だけ。各要素は操作開始時の直接の親とその種類の兄弟グループの版を持つ。同じ親の複数根も同じ版を明記する。Book／WorkShop Local Tag の親は nil。移動先グループは URL の WorkShop、`destination_parent_key`、根の実際の種類で一意に決まる。スコープ・種類・順位・Book ID・閉じた子のキーは要求に不要。
 - 前後では `anchor_key` に移動先の直接の同種兄弟を指定する。`last` は Page のみで、アンカーは nil、移動先親は Book または Page。Book／Local Tag の境界は上表の前後に変換する。版は `GET …/tree?order_versions=true` の `(parent,kind)` で引く。空の Page グループもレコードがあればその版を使い、該当項目なしだけ `"0"`。同一グループの移動元・移動先は同じ版を使う。
-- 本文は名前付き MessagePack map。配列名を既存の `entries` にすることで `decode_named` がその各要素を map として検査できる。両 DTO とも未知・欠落・重複フィールド、位置配列、数値 enum、余分な末尾データを拒む。必須 nullable は既存 `MovePage.anchor_key` と同じ明示デシリアライズ、placement は `enum_name`。新ルートの本文上限は既存の設定値 `state.request_limit`（単件固有の 4096 バイト制限を流用しない）。上限超過を単件の列に分割しない。
+- 本文は名前付き MessagePack map。配列名を既存の `entries` にすることで `decode_named` がその各要素を map として検査できる。両 DTO とも未知・欠落・重複フィールド、位置配列、数値 enum、余分な末尾データを拒む。必須 nullable は既存 `MovePage.anchor_key` と同じ明示デシリアライズ、placement は `enum_name`。新ルートの本文上限は、配信・権威ともに既存の文書編集と同じ上限を適用する。上限を超える要求は413を返す。
 - TS の `TreeMove` に `MoveEntries` を加え、`readerRoutes.moveEntries` と WASM 書込種別 `moveEntries` → `encode_request::<MoveEntries>` を足す。`moveTreeEntry` は最初に `'entries' in input` を判定する。残りの単件判定には既存の `destination_parent_key` を使う。WASM の入出力バイトとサーバーの同じモデルを突き合わせる。
 
 | 複数ルートの応答 | 意味と reader の扱い |

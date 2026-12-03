@@ -225,10 +225,17 @@ async fn proxy(
 
 fn is_editor_path(path: &str) -> bool {
   path == "/api/v1/pages"
-    || path
-      .strip_prefix("/api/v1/documents/")
-      .and_then(|tail| tail.strip_suffix("/edit"))
-      .is_some_and(|key| !key.is_empty() && !key.contains('/'))
+    || [
+      ("/api/v1/documents/", "/edit"),
+      ("/api/v1/workshops/", "/tree/move-entries"),
+    ]
+    .into_iter()
+    .any(|(prefix, suffix)| {
+      path
+        .strip_prefix(prefix)
+        .and_then(|tail| tail.strip_suffix(suffix))
+        .is_some_and(|key| !key.is_empty() && !key.contains('/'))
+    })
 }
 
 #[tokio::main]
@@ -375,6 +382,18 @@ mod tests {
         StatusCode::NO_CONTENT,
       ),
       (
+        "/api/v1/workshops/key/tree/move-entries",
+        "POST",
+        large,
+        StatusCode::NO_CONTENT,
+      ),
+      (
+        "/api/v1/workshops/key/tree/move-entries",
+        "POST",
+        state.document_limit + 1,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
         "/api/v1/pages",
         "POST",
         state.document_limit + 1,
@@ -394,6 +413,12 @@ mod tests {
       ),
       (
         "/api/v1/documents/key/extra/edit",
+        "POST",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/workshops/key/tree/reorder",
         "POST",
         large,
         StatusCode::PAYLOAD_TOO_LARGE,
