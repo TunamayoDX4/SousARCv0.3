@@ -98,7 +98,12 @@ impl SearchFixture {
       Some(&book),
       "Book限定タグ",
     );
-    let global_tag = member(Kind::Tag, None, None, "公開札");
+    let global_tag = member(
+      Kind::Tag,
+      None,
+      None,
+      &format!("公開札{}", owner.key),
+    );
     for row in [&book, &destination, &page, &scoped_tag] {
       add_entry(&mut batch, ns, row.clone(), 0);
     }
@@ -355,7 +360,7 @@ async fn verify_search_endpoints(store: SharedStore) {
     post_search(
       &app,
       Some(owner),
-      json!({"query": "公開札", "workshop": f.workshop}),
+      json!({"query": f.global_tag.title, "workshop": f.workshop}),
     )
     .await,
   )
@@ -365,7 +370,7 @@ async fn verify_search_endpoints(store: SharedStore) {
     post_search(
       &app,
       Some(owner),
-      json!({"query": "公開札", "book": f.book.key}),
+      json!({"query": f.global_tag.title, "book": f.book.key}),
     )
     .await,
   )
