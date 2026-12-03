@@ -72,7 +72,7 @@ test('子孫や自身へのドロップを拒否し、子への追加と行端�
   await expect(grip(page, book.title)).toBeVisible()
   await expect(grip(page, baseBookTag)).toBeVisible()
   await expect(grip(page, childcare)).toBeEnabled()
-  await row(page, money.title).click()
+  await row(page, money.title).dblclick()
   await edit(page)
   const draft = '移動中の通貨メモ'
   await titleField(page).fill(draft)
@@ -163,7 +163,7 @@ test('別Bookの末尾に枝を移し、子孫のアドレス・付与タグ・�
   await expect(tags.getByRole('button', { name: '共有タグ WorkShop Local Tag' })).toBeVisible()
   await expect(tags.getByRole('button')).toHaveCount(1)
 
-  await row(page, bookTag).click()
+  await row(page, bookTag).dblclick()
   const related = page.getByRole('region', { name: '関連文書' }).locator('.reader-link strong')
   await expect(related).toHaveText([book.title])
   expect(await movePage(page, culture, book.title, 'last')).toEqual({ suspended_tags: [] })
@@ -216,7 +216,7 @@ test('移動先Bookで子孫のIDが競合すると枝をそのまま保ち、�
   // Reload so both parent revisions are current and the 409 can only be the duplicate ID.
   await page.reload()
   await expect(children(page, reference)).toHaveText([duplicate])
-  await row(page, money.title).click()
+  await row(page, money.title).dblclick()
   const notices = await captureNotices(page)
   const { dialogs } = watchMoveFeedback(page)
   const conflict = await dropResponse(page, culture, reference, 'last')
@@ -236,7 +236,7 @@ test('移動先Bookで子孫のIDが競合すると枝をそのまま保ち、�
 })
 
 test('空の409・404・通信失敗と移動後の再取得失敗をコンソールに記録し、下書きを保つ', async ({ page, library }) => {
-  await row(page, money.title).click()
+  await row(page, money.title).dblclick()
   await edit(page)
   const draft = '未保存の通貨原稿'
   await titleField(page).fill(draft)

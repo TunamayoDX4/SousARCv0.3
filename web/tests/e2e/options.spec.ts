@@ -40,7 +40,7 @@ test('オプションを開いたまま閲覧と編集ができ、表示名の�
   await expect(options.getByText('プロフィール', { exact: true }).first()).toBeVisible()
   await expect(name).toHaveValue(owner)
 
-  await entry(tree(page), life.title).click()
+  await entry(tree(page), life.title).dblclick()
   await expect(article(page, life.title).getByRole('heading', { level: 1 })).toBeInViewport()
   await expect(options).toBeVisible()
   await edit(page)

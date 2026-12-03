@@ -185,7 +185,7 @@ test('画面で ML-DSA-87 を登録し、鍵ファイルでログインして文
     const main = page.getByRole('main')
     for (const document of documents) {
       const open = entryButton(tree, document)
-      await open.click()
+      await open.dblclick()
       await expect(open).toHaveAttribute('aria-current', 'page')
       await expectDocument(main, document)
     }
@@ -194,7 +194,7 @@ test('画面で ML-DSA-87 を登録し、鍵ファイルでログインして文
     await button(nav, 'Tags').click()
     const tags = nav.getByRole('list', { name: 'タグ一覧', exact: true })
     const tag = entryButton(tags, { title: 'スプライトの設定', id: 'sprites-setting' })
-    await tag.click()
+    await tag.dblclick()
     await expect(tag).toHaveAttribute('aria-current', 'page')
     const related = main.getByRole('region', { name: '関連文書', exact: true })
     await entryButton(related, book).click()
@@ -259,7 +259,7 @@ test('文書ヘッダから親とタグを開き、コピーしたアドレス�
     await expect(address).toHaveText(`${owner}/sousarc/${book.id}`)
 
     const child = documents[2]
-    await entryButton(tree, child).click()
+    await entryButton(tree, child).dblclick()
     const path = `${owner}/sousarc/${book.id}/${life.id}/${child.id}`
     await expect(address).toHaveText(path)
     await expect(header.getByRole('list', { name: '付与タグ' })).toHaveCount(0)
@@ -336,10 +336,10 @@ test('閲覧画面は遅れて届いた本文を表示せず、壊れた SSDF �
     }, { times: 1 })
 
     const previousRequest = page.waitForRequest(lifeUrl)
-    await entryButton(tree, life).click()
+    await entryButton(tree, life).dblclick()
     await expect(main.getByRole('status')).toHaveText('本文を読み込み中…')
     expect(await staleReady.promise).toBe(200)
-    await entryButton(tree, culture).click()
+    await entryButton(tree, culture).dblclick()
     await expectDocument(main, culture)
     releaseStale.resolve()
     await staleFinished.promise
@@ -352,7 +352,7 @@ test('閲覧画面は遅れて届いた本文を表示せず、壊れた SSDF �
     await page.route(lifeUrl, route => route.fulfill({
       status: 200, contentType: 'application/msgpack', body: Buffer.from([0x80]),
     }), { times: 1 })
-    await entryButton(tree, life).click()
+    await entryButton(tree, life).dblclick()
     const failed = main.getByRole('article', { name: life.title, exact: true })
     await expect(failed.getByRole('alert')).toHaveText('本文を読み込めませんでした。')
     await expect(failed.getByRole('heading', { level: 2 })).toHaveCount(0)
@@ -379,7 +379,7 @@ test('閲覧タブの空画面、読み位置、検索と再読み込みを同�
     const scroller = main.locator('.reader-main')
     const scrollTop = () => scroller.evaluate(pane => pane.scrollTop)
 
-    await entryButton(tree, money).click()
+    await entryButton(tree, money).dblclick()
     await expectDocument(main, money)
     await scroller.evaluate(pane => { pane.scrollTop = 90 })
     await expect.poll(scrollTop).toBe(90)
@@ -566,7 +566,7 @@ test('本文とナビの幅、開閉、認証器追加の表示をデスクト�
     await button(main, 'ナビゲーションを開く').click()
     await expect(main).toBeHidden()
     await expect(bookCount).toBeVisible()
-    await entryButton(tree, life).click()
+    await entryButton(tree, life).dblclick()
     await expect(nav).toBeHidden()
     await expectDocument(main, life)
   } finally {
@@ -770,10 +770,10 @@ test('同一文書を二つの読み位置で復元し、前面ペインだけ�
     const tree = await seedOwnerLibrary(page, harness)
     const first = paneForTab(page, 1)
     const second = paneForTab(page, 2)
-    await entryButton(tree, money).click()
+    await entryButton(tree, money).dblclick()
     await expectDocument(first, money)
     await button(first, '新しいタブを開く').click()
-    await entryButton(tree, money).click()
+    await entryButton(tree, money).dblclick()
     await expectDocument(second, money)
     await dropOnPane(page, 2, 1, 'right')
     await expect(page.getByRole('tabpanel')).toHaveCount(2)

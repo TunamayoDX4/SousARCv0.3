@@ -175,7 +175,7 @@ test('delete and restore use the inspected count and revision and require a fres
     .toEqual([['book', 'v1'], ['book', 'v3'], ['book', 'trash']])
 })
 
-test('explicit reading leaves a live draft editable by left-click and editor inputs keep their native menus', async ({ page }) => {
+test('opening a document in the tree restores its live draft and editor inputs keep their native menus', async ({ page }) => {
   await mount(page)
   await row(page, 'page').press('ContextMenu')
   await item(page, '文書を編集').click()
@@ -187,7 +187,7 @@ test('explicit reading leaves a live draft editable by left-click and editor inp
   await item(page, '文書を開く').click()
   await expect(page.getByRole('article', { name: 'Page B' })).toBeVisible()
   await expect(page.getByRole('tab')).toHaveCount(2)
-  await row(page, 'page').click()
+  await row(page, 'page').dblclick()
   await expect(title).toHaveValue('Local draft')
   await row(page, 'page').press('ContextMenu')
   await item(page, '新しいタブで文書を編集').click()
@@ -232,7 +232,7 @@ test('moving a book to another workshop retains a descendant editor and its unsa
   await page.locator('.reader-nav-body').press('ContextMenu')
   await item(page, 'Bookの貼付け').click()
   await expect(row(page, 'page')).toBeVisible()
-  await row(page, 'page').click()
+  await row(page, 'page').dblclick()
   await expect(title).toHaveValue('Cross-workshop draft')
   await expect(selector).toHaveValue(second.key)
   await page.reload()

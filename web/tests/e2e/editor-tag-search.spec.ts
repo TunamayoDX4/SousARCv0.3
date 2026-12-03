@@ -43,7 +43,7 @@ async function openPicker(page: Page) {
     await route.fulfill({ contentType: 'application/msgpack', body: JSON.stringify(data) })
   })
   await page.goto(server.resolvedUrls!.local[0] + 'fixture.html')
-  await page.locator(`li[data-entry-key="${edited.key}"] > .reader-entry`).click()
+  await page.locator(`li[data-entry-key="${edited.key}"] > .reader-entry`).dblclick()
   await page.getByRole('button', { name: '編集', exact: true }).click()
   await page.getByRole('button', { name: 'タグを選択', exact: true }).click()
   return page.getByRole('dialog', { name: 'タグを選択' })

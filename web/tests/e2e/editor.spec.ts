@@ -71,9 +71,9 @@ async function search(page: Page, query: string) {
 
 async function splitLifeAndBook(page: Page) {
   await page.setViewportSize({ width: 1600, height: 900 })
-  await entry(tree(page), life.title).click()
+  await entry(tree(page), life.title).dblclick()
   await button(page, '新しいタブを開く').click()
-  await entry(tree(page), book.title).click()
+  await entry(tree(page), book.title).dblclick()
   const source = page.locator('#reader-tab-2')
   const target = page.locator('.reader-main:visible')
   const from = (await source.boundingBox())!
@@ -200,7 +200,7 @@ test('六点ノブで枝・Book・Local Tagを並べ替え、開いた一覧と�
   await expect(matches).toHaveText([culture, life.title])
   await expect(button(nav, life.title + 'を展開する')).toBeVisible()
 
-  await entry(nav, '共有タグ').click()
+  await entry(nav, '共有タグ').dblclick()
   const related = page.getByRole('region', { name: '関連文書' }).locator('.reader-link strong')
   await expect(related).toHaveText([book.title, culture, life.title])
   await move(() => grip(culture).press('Alt+ArrowDown'))
@@ -293,7 +293,7 @@ test('7件の原本文書を既存のタブで編集し、タイトルだけ変�
   expect(originals).toHaveLength(7)
   for (const original of originals) {
     await test.step(original.title, async () => {
-      await entry(tree(page), original.title).click()
+      await entry(tree(page), original.title).dblclick()
       const before = await snapshot(page, original.key)
       expect(before.revision).toBe('0')
       expectNodeKeys(before.body!['doc-root'], new Set())
@@ -344,7 +344,7 @@ test('別ペインで開いた検索結果とタグの関連一覧に改名を�
   await expect(entry(results, book.title)).toHaveCount(0)
   await view(right, updated)
   await left.getByRole('tabpanel').focus()
-  await entry(tree(page), 'スプライトの設定').click()
+  await entry(tree(page), 'スプライトの設定').dblclick()
   const related = left.getByRole('region', { name: '関連文書' })
   await expect(entry(related, updated)).toBeVisible()
   await edit(right)
@@ -490,7 +490,7 @@ test('再読み込み・閲覧に戻った後・タブを閉じた後に編集�
     const path = new URL(req.url()).pathname
     if (req.method() === 'POST' && (path === createPath || path.endsWith('/edit'))) posts.push(path)
   })
-  await entry(tree(page), money.title).click()
+  await entry(tree(page), money.title).dblclick()
   const before = await snapshot(page, money.key)
   await edit(page)
   const title = '未保存の観察ノート'
@@ -511,13 +511,13 @@ test('再読み込み・閲覧に戻った後・タブを閉じた後に編集�
   await expect(paragraph).toHaveText(body)
   await view(page, money.title)
 
-  await entry(tree(page), life.title).click()
+  await entry(tree(page), life.title).dblclick()
   await edit(page)
   await titleField(page).fill('閉じたタブの草稿')
   await stored(page)
   await page.getByRole('tab', { selected: true }).press('Delete')
   await expect(form(page)).toHaveCount(0)
-  await entry(tree(page), life.title).click()
+  await entry(tree(page), life.title).dblclick()
   await edit(page)
   await restoreCandidate(page)
   await expect(titleField(page)).toHaveValue('閉じたタブの草稿')
@@ -530,7 +530,7 @@ test('再読み込み・閲覧に戻った後・タブを閉じた後に編集�
   await titleField(closing).fill('閉じたブラウザタブの書名')
   await stored(closing)
   await closing.close()
-  await entry(tree(page), book.title).click()
+  await entry(tree(page), book.title).dblclick()
   await edit(page)
   await restoreCandidate(page)
   await expect(titleField(page)).toHaveValue('閉じたブラウザタブの書名')
@@ -543,18 +543,18 @@ test('再読み込み・閲覧に戻った後・タブを閉じた後に編集�
   await account(page).getByLabel('利用者 ID').fill(owner)
   await button(account(page), 'ログイン').click()
   await expect(tree(page)).toBeVisible()
-  await entry(tree(page), life.title).click()
+  await entry(tree(page), life.title).dblclick()
   await edit(page)
   await expect(titleField(page)).toHaveValue(life.title)
   await expect(form(page)).not.toContainText('この端末の別の下書き')
   await view(page, life.title)
-  await entry(tree(page), money.title).click()
+  await entry(tree(page), money.title).dblclick()
   await edit(page)
   await expect(titleField(page)).toHaveValue(money.title)
   await expect(paragraph).not.toHaveText(body)
   await expect(form(page)).not.toContainText('この端末の別の下書き')
   await view(page, money.title)
-  await entry(tree(page), book.title).click()
+  await entry(tree(page), book.title).dblclick()
   const dialog = await openChildPageDialog(page)
   await expect(pageTitle(dialog)).toHaveValue('')
   await expect(dialog).not.toContainText('この端末の別の下書き')
@@ -878,7 +878,7 @@ test('Markdown の色と空白を閲覧まで保持し、コード境界を越�
 })
 
 test('要約・概要のゲージと検索の代表文が保存した内容に追従する', async ({ page, library }) => {
-  await entry(tree(page), money.title).click()
+  await entry(tree(page), money.title).dblclick()
   await edit(page)
   await page.setViewportSize({ width: 390, height: 760 })
   const info = form(page).locator('details.editor-information')
@@ -966,7 +966,7 @@ test('要約・概要の計測中は表示を保ち、最新の応答だけを�
   const replyCount = () => page.evaluate(() => (window as TestWindow).measurementControl.replies.length)
   const release = (index: number) => page.evaluate(i => (window as TestWindow).measurementControl.replies[i](), index)
 
-  await entry(tree(page), money.title).click()
+  await entry(tree(page), money.title).dblclick()
   await edit(page)
   const info = form(page).locator('details.editor-information')
   await info.locator('summary').first().click()
@@ -1020,7 +1020,7 @@ test('要約・概要の計測中は表示を保ち、最新の応答だけを�
 test('Pageのタグを選択・作成し、幅に合わせて展開して保存する', async ({ page, library }) => {
   await page.setViewportSize({ width: 1500, height: 900 })
   await seedTags(page, library)
-  await entry(tree(page), life.title).click()
+  await entry(tree(page), life.title).dblclick()
   await edit(page)
   const field = form(page).getByRole('region', { name: 'タグ', exact: true })
   const list = field.getByRole('list', { name: '割り当てるタグ' })

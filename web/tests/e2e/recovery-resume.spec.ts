@@ -119,7 +119,7 @@ test('タブ復帰で同じ利用者の表示を保ち、利用者の変更や�
     await harness.seed(owner)
     seeded.resolve()
     const nav = page.getByRole('navigation', { name: '文書ナビゲーション' })
-    await nav.getByRole('button', { name: 'スプライトの生態 sprites-life', exact: true }).click()
+    await nav.getByRole('button', { name: 'スプライトの生態 sprites-life', exact: true }).dblclick()
     const body = heading(page, '住まいと食べ物')
     await expect(body).toBeVisible()
     const tabs = page.getByRole('tablist', { name: '閲覧タブ' }).getByRole('tab')
