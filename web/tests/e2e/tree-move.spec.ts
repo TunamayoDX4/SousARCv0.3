@@ -4,7 +4,7 @@ import type { MovePage, MovePageReceipt, SaveReceipt } from '../../src/reader/ty
 import selectionFixture from '../fixtures/tree-selection.json' with { type: 'json' }
 import {
   article, book, createPath, edit, entry, header, life, money, owner, postDocument,
-  read, seedTags, snapshot, test, titleField, tree, watchMoveFeedback, wire,
+  read, seedTags, snapshot, readerTabList, test, titleField, tree, watchMoveFeedback, wire,
 } from './editor-library.ts'
 
 const culture = 'スプライトの文化'
@@ -193,7 +193,7 @@ test('別々の親から別Bookへ集め、戻すときにIDが衝突すると�
 test('文書ツリーとタグ一覧で選択と閲覧を分け、編集中の下書きを保つ', async ({ page, library }) => {
   await edit(page)
   await titleField(page).fill('未保存の設定メモ')
-  const active = page.getByRole('tab', { selected: true })
+  const active = readerTabList(page).getByRole('tab', { selected: true })
   const editTab = await active.getAttribute('id')
   const url = page.url()
 
@@ -252,7 +252,7 @@ test('子孫や自身へのドロップを拒否し、子への追加と行端�
   await edit(page)
   const draft = '移動中の通貨メモ'
   await titleField(page).fill(draft)
-  const selected = page.getByRole('tab', { selected: true })
+  const selected = readerTabList(page).getByRole('tab', { selected: true })
   const tabId = await selected.getAttribute('id')
   expect(tabId).toBeTruthy()
 

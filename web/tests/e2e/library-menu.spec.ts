@@ -5,7 +5,7 @@ import { button } from './auth-helpers.ts'
 import { startHarness } from './harness.ts'
 import {
   article, book, confirmPage, createPath, entry, form, header, life, money, pageDialog, pageId, pageOverview,
-  pageSummary, pageTitle, read, register, seedTags, snapshot, test, titleField, tree, wire,
+  pageSummary, pageTitle, read, register, seedTags, snapshot, readerTabList, test, titleField, tree, wire,
 } from './editor-library.ts'
 
 test.use({ viewport: { width: 1720, height: 1100 } })
@@ -156,9 +156,9 @@ test('WorkShopを切り替えてPageを切取り・貼付けし、削除済み�
   await openAt(page, branch(page, 'スプライトの子育て'))
   await choose(page, '文書を編集')
   await titleField(page).fill('移動中の下書き')
-  const editId = await page.getByRole('tab', { selected: true }).getAttribute('id')
+  const editId = await readerTabList(page).getByRole('tab', { selected: true }).getAttribute('id')
   await page.getByRole('button', { name: '新しいタブを開く', exact: true }).click()
-  const readId = await page.getByRole('tab', { selected: true }).getAttribute('id')
+  const readId = await readerTabList(page).getByRole('tab', { selected: true }).getAttribute('id')
   await openAt(page, branch(page, life.title))
   await choose(page, 'Pageの切取り')
   await workshopSelector.selectOption(shop.key)
@@ -234,9 +234,9 @@ test('空の文書ツリーから最初のWorkShop・Book・Book Local Tag・子
     page.on('request', req => {
       if (req.method() === 'POST') writes.push(new URL(req.url()).pathname)
     })
-    const tabs = page.getByRole('tab', { includeHidden: true })
+    const tabs = readerTabList(page).getByRole('tab', { includeHidden: true })
     const tabCount = await tabs.count()
-    const selected = page.getByRole('tab', { selected: true, includeHidden: true })
+    const selected = readerTabList(page).getByRole('tab', { selected: true, includeHidden: true })
     const source = await selected.getAttribute('id')
     const createChild = async () => {
       await openAt(page, notebook)

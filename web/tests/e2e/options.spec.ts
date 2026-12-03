@@ -3,7 +3,7 @@ import {
   account, button, chooseAccountAction, downloadKeyFile, enterKeySecrets, heading, keyMethod,
   userMenuButton, userOptions,
 } from './auth-helpers.ts'
-import { article, edit, entry, life, owner, test, titleField, tree } from './editor-library.ts'
+import { article, edit, entry, life, owner, readerTabList, test, titleField, tree } from './editor-library.ts'
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1600, height: 960 } })
 
@@ -53,7 +53,7 @@ test('オプションを開いたまま閲覧と編集ができ、表示名の�
   await expect(documentTitle).toBeFocused()
   await expect(documentTitle).toHaveValue(draft)
   await expect(options).toBeVisible()
-  const activeTab = page.getByRole('tab', { selected: true })
+  const activeTab = readerTabList(page).getByRole('tab', { selected: true })
   const tabId = await activeTab.getAttribute('id')
   expect(tabId).toBeTruthy()
 

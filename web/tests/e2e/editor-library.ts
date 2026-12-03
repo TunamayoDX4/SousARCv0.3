@@ -12,6 +12,7 @@ export const editPath = (key: string) => '/api/v1/documents/' + key + '/edit'
 export const createPath = '/api/v1/pages'
 export const header = (container: Page | Locator) => container.getByRole('group', { name: '文書情報', exact: true })
 export const form = (container: Page | Locator) => container.getByRole('form', { name: '文書の編集', exact: true })
+export const readerTabList = (container: Page | Locator) => container.locator('[role="tablist"][aria-label="閲覧タブ"]')
 export const titleField = (container: Page | Locator) => form(container).getByRole('textbox', { name: '文書タイトル', exact: true })
 export const pageDialog = (page: Page) => page.getByRole('dialog', { name: '新規Pageの作成', exact: true })
 export const pageTitle = (dialog: Locator) => dialog.getByRole('textbox', { name: 'タイトル', exact: true })

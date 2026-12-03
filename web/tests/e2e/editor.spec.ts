@@ -5,11 +5,12 @@ import { account, button, chooseAccountAction } from './auth-helpers.ts'
 import {
   article, book, confirmPage, createPath, edit, editPath, entry, form, header, life, money,
   openChildPageDialog, owner, pageDialog, pageId, pageOverview, pageSummary, pageTitle,
-  postDocument, read, register, seedTags, snapshot, test, titleField, tree, watchMoveFeedback, wire,
+  postDocument, read, register, seedTags, snapshot, readerTabList, test, titleField, tree, watchMoveFeedback, wire,
 } from './editor-library.ts'
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 const bodyEditor = (container: Page | Locator) => form(container).getByRole('textbox', { name: '本文', exact: true })
+const ribbonTab = (editor: Locator, name: string) => editor.getByRole('tab', { name, exact: true })
 
 type KeyedNode = { key?: string; anchor?: string; children?: KeyedNode[] }
 function expectNodeKeys(node: KeyedNode, seen: Set<string>) {
@@ -99,11 +100,11 @@ test('Book と Page の子を発火元のペインに開き、親・階層・検
     const root = title + 'の本文見出し'
     const summary = title + 'の要約'
     const overview = '**' + title + '** の概要'
-    const tabs = right.getByRole('tab', { includeHidden: true })
-    const parentTabId = await right.getByRole('tab', { selected: true }).getAttribute('id')
+    const tabs = readerTabList(right).getByRole('tab', { includeHidden: true })
+    const parentTabId = await readerTabList(right).getByRole('tab', { selected: true }).getAttribute('id')
     const dialog = await openChildPageDialog(page, right)
     await expect(tabs).toHaveCount(index + 1)
-    await expect(right.getByRole('tab', { selected: true, includeHidden: true })).toHaveAttribute('id', parentTabId!)
+    await expect(readerTabList(right).getByRole('tab', { selected: true, includeHidden: true })).toHaveAttribute('id', parentTabId!)
     await expect(button(dialog, '作成')).toBeDisabled()
     await pageTitle(dialog).fill(title)
     await pageId(dialog).fill(id)
@@ -122,7 +123,7 @@ test('Book と Page の子を発火元のペインに開き、親・階層・検
     })
     expectNodeKeys(initialBody['doc-root'], new Set())
     await expect(tabs).toHaveCount(index + 2)
-    const childTabId = await right.getByRole('tab', { selected: true }).getAttribute('id')
+    const childTabId = await readerTabList(right).getByRole('tab', { selected: true }).getAttribute('id')
     expect(parentTabId).toBeTruthy()
     expect(childTabId).toBeTruthy()
     expect(childTabId).not.toBe(parentTabId)
@@ -133,7 +134,7 @@ test('Book と Page の子を発火元のペインに開き、親・階層・検
     await replaceText(bodyEditor(right).locator('h1'), root)
     const saved = await save(page, editPath(created.entry.key), right)
     expect(saved).toEqual({ revision: '2', entry: created.entry })
-    await expect(right.getByRole('tab', { selected: true })).toHaveAttribute('id', childTabId!)
+    await expect(readerTabList(right).getByRole('tab', { selected: true })).toHaveAttribute('id', childTabId!)
     await view(right, title)
     parentPath += '/' + id
     await expect(header(right).getByRole('navigation')).toHaveText(parentPath)
@@ -144,7 +145,7 @@ test('Book と Page の子を発火元のペインに開き、親・階層・検
     // The parent and child must be immediate tree levels, including the grandchild on the second save.
     await expect(parentBranch.locator(':scope > ul > li > .reader-entry').filter({ hasText: id })).toHaveCount(1)
     await expect(article(left, life.title)).toBeVisible()
-    await expect(left.getByRole('tab')).toHaveCount(1)
+    await expect(readerTabList(left).getByRole('tab')).toHaveCount(1)
     parent = { key: created.entry.key, title, id }
   }
   const query = '夜間観察の本文見出し'
@@ -311,7 +312,7 @@ test('7件の原本文書を既存のタブで編集し、タイトルだけ変�
       await titleField(page).fill(title)
       expect((await save(page, editPath(original.key))).revision).toBe('1')
       await view(page, title)
-      await expect(page.getByRole('tab')).toHaveCount(1)
+      await expect(readerTabList(page).getByRole('tab')).toHaveCount(1)
       await expect(entry(tree(page), title)).toHaveAttribute('aria-current', 'page')
       await expect(article(page, title).getByRole('heading', { level: 1 })).toHaveText(heading)
       expect((await snapshot(page, original.key)).body).toEqual(before.body)
@@ -448,7 +449,7 @@ test('390pxで作成を取り消すとタブも新規Pageも増えず、再度�
   page.on('request', req => {
     if (req.method() === 'POST' && new URL(req.url()).pathname === createPath) posts.push(req.url())
   })
-  const parentTab = page.getByRole('tab', { selected: true })
+  const parentTab = readerTabList(page).getByRole('tab', { selected: true })
   const parentTabId = await parentTab.getAttribute('id')
   const dialog = await openChildPageDialog(page)
   const cancelled = '作成せずに閉じるページ'
@@ -464,7 +465,7 @@ test('390pxで作成を取り消すとタブも新規Pageも増えず、再度�
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
-  await expect(page.getByRole('tab')).toHaveCount(1)
+  await expect(readerTabList(page).getByRole('tab')).toHaveCount(1)
   await expect(parentTab).toHaveAttribute('id', parentTabId!)
   await expect(article(page, book.title)).toBeVisible()
   expect(posts).toEqual([])
@@ -478,7 +479,7 @@ test('390pxで作成を取り消すとタブも新規Pageも増えず、再度�
   await pageTitle(dialog).fill(title)
   const created = await confirmPage(page, title)
   expect(created.entry).toMatchObject({ parent: book.key, id: null, title })
-  await expect(page.getByRole('tab')).toHaveCount(2)
+  await expect(readerTabList(page).getByRole('tab')).toHaveCount(2)
   expect(posts).toEqual([library.url + createPath])
   const catalog = await read(page, '/api/v1/workshops/' + created.entry.workshop + '/tree', 'tree')
   expect(catalog.entries.filter(row => row.title === cancelled || row.id === 'cancelled-notes')).toEqual([])
@@ -515,7 +516,7 @@ test('再読み込み・閲覧に戻った後・タブを閉じた後に編集�
   await edit(page)
   await titleField(page).fill('閉じたタブの草稿')
   await stored(page)
-  await page.getByRole('tab', { selected: true }).press('Delete')
+  await readerTabList(page).getByRole('tab', { selected: true }).press('Delete')
   await expect(form(page)).toHaveCount(0)
   await entry(tree(page), life.title).dblclick()
   await edit(page)
@@ -623,7 +624,7 @@ test('作成の二重送信を防ぎ、応答喪失後と再読み込み後に�
 
   const submit = button(dialog, '作成')
   const retry = dialog.getByRole('button', { name: /再試行/ })
-  const tabs = page.getByRole('tab', { includeHidden: true })
+  const tabs = readerTabList(page).getByRole('tab', { includeHidden: true })
   try {
     await submit.dblclick()
     await attempts[0].promise
@@ -722,7 +723,7 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
   const created = await create(page, title)
   const editor = form(page)
   const body = bodyEditor(page)
-  const toolbar = editor.getByRole('toolbar', { name: '本文の書式' })
+  const toolbar = editor.getByRole('toolbar')
   await expect(titleField(page)).toBeInViewport()
   await expect(toolbar).toBeInViewport()
   await expect(button(editor, '保存')).toBeInViewport()
@@ -743,6 +744,13 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
   await expect(first.locator('strong')).toHaveText('生態観察')
   await button(toolbar, '傍点').click()
   await expect(first.locator('em')).toHaveText('生態観察')
+  await ribbonTab(editor, '関数').click()
+  await expect(editor.getByText('登録された関数はありません', { exact: true })).toBeVisible()
+  await ribbonTab(editor, '基本').click()
+  await button(toolbar, '斜体').click()
+  await button(toolbar, '小字').click()
+  await button(toolbar, '打ち消し線').click()
+  for (const tag of ['i', 'small', 's']) await expect(first.locator(tag)).toHaveText('生態観察')
 
   const external = 'https://example.test/field-notes'
   const internal = 'sarcdoc:' + money.key + '#' + money.anchor
@@ -752,16 +760,21 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
     const paragraph = body.locator('p').filter({ hasText: label })
     await selectContents(paragraph)
     await button(toolbar, kind).click()
-    const dialog = editor.getByRole('group', { name: 'リンクの編集' })
+    const dialog = editor.getByLabel('リンクの編集', { exact: true })
     await dialog.getByLabel(kind + '先').fill(href)
     await button(dialog, 'リンクを適用').click()
     await expect(paragraph.getByRole('link')).toHaveAttribute('href', href)
   }
+  await expect(ribbonTab(editor, 'テーブル編集')).toBeDisabled()
+  await ribbonTab(editor, '挿入').click()
   await button(toolbar, '表を挿入').click()
+  await expect(ribbonTab(editor, '挿入')).toHaveAttribute('aria-selected', 'true')
   const table = body.getByRole('table')
   const rows = table.getByRole('row')
-  const controls = editor.getByRole('group', { name: '表の編集' })
   await rows.first().getByRole('cell').first().click()
+  await ribbonTab(editor, 'テーブル編集').click()
+  const controls = toolbar
+  await expect(button(controls, '表題を削除')).toBeDisabled()
   const initialRows = await rows.count()
   const initialColumns = await rows.first().getByRole('cell').count()
   await button(controls, '行を追加').click()
@@ -785,13 +798,17 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
   const reader = article(page, title)
   await expect(reader.locator('strong')).toHaveText('生態観察')
   await expect(reader.locator('em')).toHaveText('生態観察')
+  for (const tag of ['i', 'small', 's']) await expect(reader.locator(tag)).toHaveText('生態観察')
   const savedTable = reader.getByRole('table', { name: '観察表' })
   await expect(savedTable.getByRole('row')).toHaveCount(initialRows + 1)
   await expect(savedTable.getByRole('columnheader')).toHaveCount(initialColumns + 1)
   await expect(savedTable.getByRole('columnheader', { name: '季節' })).toBeVisible()
   await expect(savedTable.getByRole('cell', { name: '秋' })).toBeVisible()
   await expect(reader.getByRole('link', { name: '観察資料' })).toHaveAttribute('href', external)
-  expect((await snapshot(page, receipt.entry.key)).body?.schema_version).toBe(2)
+  expect((await snapshot(page, receipt.entry.key)).body?.schema_version).toBe(3)
+  await edit(page)
+  await expect(bodyEditor(page).locator('p small').first()).toHaveText('生態観察')
+  await view(page, title)
   const [destination] = await Promise.all([
     page.waitForResponse(r => {
       const url = new URL(r.url())
@@ -802,6 +819,79 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
   expect(destination.ok()).toBe(true)
   await expect(article(page, money.title).locator('[data-anchor="' + money.anchor + '"] > h2')).toBeInViewport()
   expect(new URL(page.url()).origin).toBe(library.url)
+})
+
+// Place the last line of prose and the first table cell in the same viewport before measuring.
+async function checkRibbonLayout(editor: Locator) {
+  const page = editor.page()
+  const stage = editor.locator('.richtext-stage')
+  const tools = editor.locator('.richtext-tools')
+  const prose = stage.locator('p:has(+ .reader-table)').first()
+  const cell = stage.getByRole('table').first().locator('th, td').first()
+  await ribbonTab(editor, '基本').click()
+  await prose.evaluate(paragraph => {
+    const stage = paragraph.closest('.richtext-stage')!
+    const bottom = paragraph.getBoundingClientRect().bottom
+    stage.scrollTop += bottom - stage.getBoundingClientRect().top - stage.clientHeight / 4
+  })
+  const box = (await prose.boundingBox())!
+  const clickProse = () => page.mouse.click(box.x + 8, box.y + box.height - 6)
+  await clickProse()
+  const tableTab = ribbonTab(editor, 'テーブル編集')
+  await expect(tableTab).toBeDisabled()
+  const measure = () => tools.evaluate(bar => {
+    const stage = bar.parentElement!.querySelector('.richtext-stage')!
+    return [bar.getBoundingClientRect().height, stage.getBoundingClientRect().top, stage.scrollTop]
+  })
+  const before = await measure()
+  expect(before[2]).toBeGreaterThan(0)
+  const stable = async () => {
+    const after = await measure()
+    for (const [i, value] of after.entries()) expect(Math.abs(value - before[i])).toBeLessThanOrEqual(1)
+  }
+  await ribbonTab(editor, '基本').press('End')
+  await expect(ribbonTab(editor, '関数')).toBeFocused()
+  await ribbonTab(editor, '関数').press('Home')
+  await expect(ribbonTab(editor, '基本')).toBeFocused()
+  await ribbonTab(editor, '基本').press('ArrowRight')
+  await expect(ribbonTab(editor, '挿入')).toHaveAttribute('aria-selected', 'true')
+  await stable()
+  const cellBox = (await cell.boundingBox())!
+  const stageBox = (await stage.boundingBox())!
+  expect(cellBox.y + 7).toBeLessThan(stageBox.y + stageBox.height)
+  await page.mouse.click(cellBox.x + 12, cellBox.y + 7)
+  await expect(tableTab).toBeEnabled()
+  await expect(ribbonTab(editor, '挿入')).toHaveAttribute('aria-selected', 'true')
+  await stable()
+  await tableTab.click()
+  await stable()
+  const last = button(editor.getByRole('toolbar'), '表題を削除')
+  await last.scrollIntoViewIfNeeded()
+  await expect(last).toBeInViewport()
+  if (page.viewportSize()!.width === 390) {
+    const first = (await button(editor.getByRole('toolbar'), '行を追加').boundingBox())!
+    const bar = (await tools.boundingBox())!
+    expect(first.x + first.width).toBeLessThanOrEqual(bar.x)
+  }
+  await stable()
+  await clickProse()
+  await expect(tableTab).toBeDisabled()
+  await expect(ribbonTab(editor, '挿入')).toHaveAttribute('aria-selected', 'true')
+  await stable()
+  const overflows = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+  expect(overflows).toBe(false)
+}
+
+test('表の選択とタブの横スクロールで本文の位置を保つ', async ({ page, library }) => {
+  await edit(page)
+  for (const width of [1024, 390]) {
+    await page.setViewportSize({ width, height: 640 })
+    await checkRibbonLayout(form(page))
+  }
+  await view(page, book.title)
+  const { right } = await splitLifeAndBook(page)
+  await edit(right)
+  await checkRibbonLayout(form(right))
 })
 
 async function markdownHasColor(code: Locator) {
@@ -823,12 +913,13 @@ test('Markdown の色と空白を閲覧まで保持し、コード境界を越�
   const title = 'Markdown 観察記録'
   const created = await create(page, title)
   const body = bodyEditor(page)
-  const toolbar = form(page).getByRole('toolbar', { name: '本文の書式' })
+  const toolbar = form(page).getByRole('toolbar')
   const paragraphs = body.locator('section > p')
   await replaceText(paragraphs.first(), '前の段落')
   await button(toolbar, '段落').click()
   await page.keyboard.insertText('後の段落')
   await paragraphs.first().click()
+  await ribbonTab(form(page), '挿入').click()
   await button(toolbar, 'コードブロック').click()
   await expect(body.getByLabel('コードブロックの言語')).toHaveValue('markdown')
   const code = body.getByRole('textbox', { name: 'コードブロックの本文' })
