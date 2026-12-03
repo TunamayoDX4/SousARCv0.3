@@ -198,3 +198,22 @@ Run `run_f534e205c843`。親が検索要求・認可境界を決め、関係ご�
 | search-fixtures（実辞書の追試） | `task_2120037222e3` / `ctx_21822a40ae53` | `2be03e3` | gpt-6.1-terra | `2cdad04` |
 
 統合後に親2段と直接リンクの比較、範囲外の中間文書、MCP委任の失効、両DBの公開入口、2辞書でのBook検索を照合した。WASMとネイティブで経路係数に丸め差が出たため、対数・指数の実装を揃えて完全一致を再確認した。タグ付与の一括読出しにはDB側にも件数上限を適用した。Graphify 0.9.61でコードグラフを再生成し、検索経路の関数とソース位置を照合した。ルートのCargo.tomlは既存の抽出器で0ノードとなるため、依存解決はCargoのロック付きビルドでも確認した。
+
+## 左ナビの選択と文書ツリーの一括移動（2026年12月3日）
+
+Run `run_6a7e4dd020c0`。設計と受入データの基点は `ddb9ceec5676396c7fe2571e87da621f1c75e140`、並行実装の基点は共有契約を含む `417e7df09173cfbf4be528f45728b2f5ecddcd9f`。統合レビューとログ照合は `8ef8201844413b9e58056c66c6c486933d0ec4a5` を参照した。[選択と一括移動の契約](tree-selection.md)
+
+| 担当 | 子Worktree | Task / 初回Dispatch | 指定・実効モデル | 成果 → 統合 |
+| --- | --- | --- | --- | --- |
+| 設計と共有契約 | v3-tree-selection-design | `task_5ce018a1ea12` / `ctx_52038035e08f` | GPT-6.2-Astra high | `cbb9772` → `417e7df` |
+| JSON受入データ | v3-tree-selection-fixtures | `task_07af09bc3dd7` / `ctx_a429d4b3b5da` | GPT-6.1-Terra medium | `e25384a` → `56aa3ba` |
+| 画面と操作 | v3-tree-selection-web | `task_c2737cc0a371` / 非対話 | GPT-6.2-Sol high | `527afbc` → `9204499` |
+| 移動API・保存・WASM | v3-tree-selection-store | `task_748bfd96928d` / 非対話 | GPT-6.2-Sol high | `83c6437` → `1fb6aa3` |
+| 統合レビュー | v3-tree-selection-review | `task_e4fbc97010d7` / 非対話 | GPT-6.2-Astra high | 行への操作説明の関連付けを指摘し、親が `2df3309` で反映 |
+| 試験ログの照合 | v3-tree-selection-results | `task_78765bce8081` / 非対話 | GPT-6.1-Terra medium | JSONの4例と両DBの成否、Web・Rust・WASMのログを照合 |
+
+最初の2件はOrca端末の入力欄に指示が残ったため、停止を確認してから同じ子Worktreeとモデルを `codex exec` で起動した。画面・保存担当も構造化チャットのDispatch割り当てを受け付けなかったため、Orcaが作成した子Worktreeで非対話実行した。各実行のモデルと推論強度は記録で照合した。画面担当は検証後にプロセスが終了し、親が差分を確認して子Worktreeにコミットを作成した。Taskの受け入れは6件ともOrcaに記録した。
+
+- Chromiumのブラウザ試験はFjallとPostgreSQLで各88件が通過した。回帰試験は実行が終了した時点で成功ログのあった139件を照合し、残りのPostgreSQL試験11件を再実行した。操作説明の反映後は、`d724f96320660565214e571c9d75cae9dbb4e448` で関連するブラウザ試験28件が通過した。タッチ操作はChromiumのタッチエミュレーションで確認した。
+- Web単体試験124件、Rustワークスペース試験148件、WASM往復および本番ビルドが成功した。Rustの既定除外11件のうち、この機能のPostgreSQL保存試験は保存担当の一時DBで個別に実行し、再オープン後の状態まで確認した。
+- Graphify 0.9.61で3,707ノードと9,604エッジを生成し、選択・ドロップ位置・保存のソース位置を照合した。ルートの `Cargo.toml` は従来どおり抽出器がノードを生成しなかった。
