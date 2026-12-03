@@ -960,3 +960,6 @@ mod page_moves;
 
 #[path = "tests_library.rs"]
 mod library;
+
+#[path = "tests_search.rs"]
+mod search_api;

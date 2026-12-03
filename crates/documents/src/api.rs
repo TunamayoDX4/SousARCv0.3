@@ -2,7 +2,7 @@ use crate::{
   catalog::{
     Catalog, Namespace, encode, owner_key, parse_key, workshops,
   },
-  index,
+  search,
 };
 use anyhow::{Context, ensure};
 use axum::{
@@ -14,31 +14,45 @@ use axum::{
   routing::get,
 };
 use serde::{Deserialize, Serialize};
+use sousarc_lindera::DictionaryAnalyzer;
 use sousarc_model::{
   DocumentHeader, Entry, GroupVersion, Kind, Scope, User,
   Workshop,
 };
 use sousarc_store::SharedStore;
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 use uuid::Uuid;
 
 #[derive(Clone)]
-struct DocumentState {
-  store: SharedStore,
-  max_bytes: usize,
+pub(crate) struct DocumentState {
+  pub(crate) store: SharedStore,
+  pub(crate) max_bytes: usize,
+  pub(crate) dictionary: Option<Arc<DictionaryAnalyzer>>,
 }
 
 /// 権威サーバーが `/api/v1` に配置し、認証した利用者を渡す文書ルート。
 pub fn router(store: SharedStore, max_bytes: usize) -> Router {
+  router_with_dictionary(store, max_bytes, None)
+}
+
+pub fn router_with_dictionary(
+  store: SharedStore,
+  max_bytes: usize,
+  dictionary: Option<Arc<DictionaryAnalyzer>>,
+) -> Router {
   Router::new()
     .route("/workshops", get(list_workshops))
     .route("/workshops/{key}/tree", get(workshop_tree))
     .route("/documents/{key}", get(document))
     .route("/document-header", get(document_header))
     .route("/tags/{key}/documents", get(tag_documents))
-    .route("/search", get(search))
+    .merge(search::routes())
     .layer(middleware::map_response(no_store))
-    .with_state(DocumentState { store, max_bytes })
+    .with_state(DocumentState {
+      store,
+      max_bytes,
+      dictionary,
+    })
 }
 
 pub(crate) async fn no_store(
@@ -260,51 +274,4 @@ async fn tag_documents(
     .map(|(_, row)| &row.entry)
     .collect();
   msgpack(&entries)
-}
-
-#[derive(Deserialize)]
-struct SearchQuery {
-  q: String,
-  workshop: Option<String>,
-}
-
-async fn search(
-  Owner { key: owner, .. }: Owner,
-  State(state): State<DocumentState>,
-  Query(query): Query<SearchQuery>,
-) -> ApiResult {
-  let workshop = query
-    .workshop
-    .as_deref()
-    .map(|key| parse_key(key).ok_or(ApiError::NOT_FOUND))
-    .transpose()?;
-  let revision = Namespace::Owner(owner).revision();
-  loop {
-    let before = state.store.get(&revision).await?;
-    let catalog = Catalog::load(&state.store, owner).await?;
-    if workshop
-      .is_some_and(|key| !catalog.workshops.contains_key(&key))
-    {
-      return Err(ApiError::NOT_FOUND);
-    }
-    if !query.q.trim().is_empty() {
-      index::ensure_current(
-        &state.store,
-        owner,
-        state.max_bytes,
-      )
-      .await?;
-    }
-    let hits = index::search(
-      &state.store,
-      owner,
-      &catalog,
-      workshop,
-      &query.q,
-    )
-    .await?;
-    if state.store.get(&revision).await? == before {
-      return msgpack(&hits);
-    }
-  }
 }

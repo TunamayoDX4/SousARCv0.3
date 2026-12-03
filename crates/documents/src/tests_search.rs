@@ -1,0 +1,579 @@
+use super::{
+  editor::{post, sample_body, writer_app},
+  order::member,
+  *,
+};
+use crate::catalog::{WorkingEntry, WorkingVersion, advance};
+use serde_json::Value;
+use sousarc_model::{MovePage, MovePageReceipt, PagePlacement};
+use sousarc_search::{
+  SearchDocument, SearchRequest, SearchResponse, VECTOR_MODEL,
+};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+async fn post_search(
+  app: &Router,
+  owner: Option<&User>,
+  payload: Value,
+) -> Response {
+  let mut req = Request::post("/api/v1/search")
+    .header(header::CONTENT_TYPE, "application/json")
+    .body(Body::from(payload.to_string()))
+    .unwrap();
+  if let Some(owner) = owner {
+    req.extensions_mut().insert(owner.clone());
+  }
+  let response = app.clone().oneshot(req).await.unwrap();
+  assert_eq!(
+    response.headers()[header::CACHE_CONTROL],
+    "no-store"
+  );
+  response
+}
+
+async fn json_response<T: DeserializeOwned>(
+  response: Response,
+) -> T {
+  assert_eq!(response.status(), StatusCode::OK);
+  assert_eq!(
+    response.headers()[header::CONTENT_TYPE],
+    "application/json"
+  );
+  let bytes =
+    to_bytes(response.into_body(), MAX_BYTES).await.unwrap();
+  serde_json::from_slice(&bytes).unwrap()
+}
+
+#[derive(serde::Deserialize)]
+struct Snapshot {
+  revision: String,
+  documents: Vec<SearchDocument>,
+}
+
+async fn book_revision(
+  app: &Router,
+  owner: &User,
+  book: &Entry,
+) -> String {
+  let result: Value = json_response(
+    get(
+      app,
+      &format!("/search/books/{}/revision", book.key),
+      Some(owner),
+    )
+    .await,
+  )
+  .await;
+  result["revision"].as_str().unwrap().to_owned()
+}
+
+struct SearchFixture {
+  owner: User,
+  workshop: String,
+  other_workshop: String,
+  book: Entry,
+  destination: Entry,
+  page: Entry,
+  scoped_tag: Entry,
+  global_tag: Entry,
+}
+
+impl SearchFixture {
+  async fn write(store: &SharedStore) -> Self {
+    let mut batch = Batch::default();
+    let owner = user("search-owner");
+    let ns = namespace(&owner);
+    let workshop = add_workshop(&mut batch, &owner, "scope");
+    let other_workshop =
+      add_workshop(&mut batch, &owner, "other");
+    let book =
+      member(Kind::Book, Some(&workshop), None, "検索Book");
+    let destination =
+      member(Kind::Book, Some(&workshop), None, "移動先");
+    let page =
+      member(Kind::Page, Some(&workshop), Some(&book), "旧題");
+    let scoped_tag = member(
+      Kind::Tag,
+      Some(&workshop),
+      Some(&book),
+      "Book限定タグ",
+    );
+    let global_tag = member(Kind::Tag, None, None, "公開札");
+    for row in [&book, &destination, &page, &scoped_tag] {
+      add_entry(&mut batch, ns, row.clone(), 0);
+    }
+    add_entry(
+      &mut batch,
+      Namespace::Global,
+      global_tag.clone(),
+      0,
+    );
+    let key = parse_key(&page.key).unwrap();
+    put(
+      &mut batch,
+      ns.body(key),
+      pack(&sample_body("旧本文")).unwrap(),
+    );
+    let mut working = page.clone();
+    working.title = "新題".into();
+    put(
+      &mut batch,
+      ns.working_entry(key),
+      encode(&WorkingEntry {
+        row: EntryRow {
+          entry: working,
+          order: 0,
+          short_summary: None,
+          overview_markdown: Some(
+            "**要点** [参照](https://example.test/)".into(),
+          ),
+        },
+        version: WorkingVersion {
+          revision: 1,
+          has_working_body: true,
+        },
+      })
+      .unwrap(),
+    );
+    put(
+      &mut batch,
+      ns.working_body(key),
+      pack(&sample_body("交換札の本文")).unwrap(),
+    );
+    advance(&mut batch, ns);
+    advance(&mut batch, Namespace::Global);
+    assert!(store.commit(batch).await.unwrap());
+    Self {
+      owner,
+      workshop,
+      other_workshop,
+      book,
+      destination,
+      page,
+      scoped_tag,
+      global_tag,
+    }
+  }
+
+  fn snapshot_path(&self) -> String {
+    format!("/search/books/{}/snapshot", self.book.key)
+  }
+}
+
+#[tokio::test]
+async fn search_endpoint_contract_on_fjall() {
+  let directory = tempfile::tempdir().unwrap();
+  verify_search_endpoints(
+    sousarc_fjall::open(directory.path()).unwrap(),
+  )
+  .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a dedicated SOUSARC_TEST_POSTGRES_URL schema"]
+async fn search_endpoint_contract_on_postgres() {
+  let url = std::env::var("SOUSARC_TEST_POSTGRES_URL").unwrap();
+  verify_search_endpoints(
+    sousarc_postgres::open(&url).await.unwrap(),
+  )
+  .await;
+}
+
+async fn verify_search_endpoints(store: SharedStore) {
+  let f = SearchFixture::write(&store).await;
+  let app = writer_app(&store, MAX_BYTES);
+  let owner = &f.owner;
+  let other = user("other");
+  let book_capabilities = format!(
+    "/search/capabilities?book={}&workshop={}",
+    f.book.key, f.workshop
+  );
+  for path in [
+    &f.snapshot_path(),
+    &book_capabilities,
+    &format!("/search/books/{}/revision", f.book.key),
+  ] {
+    assert_eq!(
+      get(&app, path, None).await.status(),
+      StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+      get(&app, path, Some(&other)).await.status(),
+      StatusCode::NOT_FOUND
+    );
+  }
+  assert_eq!(
+    post_search(&app, None, json!({"query": "交換札"}))
+      .await
+      .status(),
+    StatusCode::UNAUTHORIZED
+  );
+  assert_eq!(
+    post_search(
+      &app,
+      Some(&other),
+      json!({"query": "交換札", "book": f.book.key})
+    )
+    .await
+    .status(),
+    StatusCode::NOT_FOUND
+  );
+
+  let cross: Value = json_response(
+    get(&app, "/search/capabilities", Some(owner)).await,
+  )
+  .await;
+  assert_eq!(
+    cross,
+    json!({
+      "methods": ["exact", "prefix", "partial"],
+      "preprocess": ["whitespace"],
+      "dictionary": null,
+    })
+  );
+  let scoped: Value = json_response(
+    get(&app, &book_capabilities, Some(owner)).await,
+  )
+  .await;
+  assert_eq!(
+    scoped["methods"],
+    json!([
+      "exact", "prefix", "partial", "regex", "distance",
+      "bm25", "vector"
+    ])
+  );
+  assert_eq!(
+    scoped["preprocess"],
+    json!(["whitespace", "identity", "lines"])
+  );
+  assert_eq!(scoped["dictionary"], Value::Null);
+  assert_eq!(scoped["vector_model"], VECTOR_MODEL);
+
+  for invalid in [
+    json!({"query": "交換札", "workshop": null, "book": null, "methods": {"regex": 1.0}}),
+    json!({"query": "交換札", "preprocess": "identity"}),
+    json!({"query": "交換札", "book": f.book.key, "preprocess": "lindera"}),
+    json!({"query": "交換札", "condition": {"term": "要点"}}),
+  ] {
+    assert_eq!(
+      post_search(&app, Some(owner), invalid).await.status(),
+      StatusCode::BAD_REQUEST
+    );
+  }
+  assert_eq!(
+    post_search(&app, Some(owner), json!({"query":"交換札","book":f.book.key,"workshop": f.other_workshop})).await.status(),
+    StatusCode::NOT_FOUND,
+  );
+  assert_eq!(
+    get(
+      &app,
+      &format!(
+        "/search/capabilities?book={}&workshop={}",
+        f.book.key, f.other_workshop
+      ),
+      Some(owner)
+    )
+    .await
+    .status(),
+    StatusCode::NOT_FOUND
+  );
+
+  let snap: Snapshot = json_response(
+    get(&app, &f.snapshot_path(), Some(owner)).await,
+  )
+  .await;
+  assert_eq!(
+    snap.revision,
+    book_revision(&app, owner, &f.book).await
+  );
+  assert_eq!(
+    snap
+      .documents
+      .iter()
+      .map(|doc| doc.entry.key.as_str())
+      .collect::<Vec<_>>(),
+    [&f.book.key, &f.page.key, &f.scoped_tag.key],
+  );
+  let saved = &snap.documents[1];
+  let header = editor::header(&app, owner, &f.page.key).await;
+  assert_eq!(saved.entry, header.entry);
+  assert_eq!(saved.snippet, header.summary.unwrap());
+  assert_eq!(saved.snippet, "要点 参照");
+  let body: Document = msgpack(
+    get(
+      &app,
+      &format!("/documents/{}", f.page.key),
+      Some(owner),
+    )
+    .await,
+  )
+  .await;
+  for (field, anchor, text) in
+    sousarc_ssdf::search_fields(&body)
+  {
+    assert!(saved.fragments.iter().any(
+      |fragment| fragment.field == field
+        && fragment.anchor.as_ref() == Some(&anchor)
+        && fragment.text == text
+    ));
+  }
+
+  let request = json!({
+    "condition": {"and": [{"term":"交換札"}, {"not":{"term":"旧本文"}}]},
+    "workshop": f.workshop,
+    "book": f.book.key,
+    "explain": true,
+  });
+  let result: Value = json_response(
+    post_search(&app, Some(owner), request.clone()).await,
+  )
+  .await;
+  let local = sousarc_search::run(
+    &serde_json::from_value::<SearchRequest>(request).unwrap(),
+    &snap.documents,
+    None,
+  )
+  .unwrap();
+  assert_eq!(result, serde_json::to_value(local).unwrap());
+  assert_eq!(result["hits"][0]["entry"]["key"], f.page.key);
+  assert_eq!(result["hits"][0]["field"], "body");
+  let evidence = &result["hits"][0]["evidence"][0];
+  let fragment = &saved.fragments
+    [evidence["fragment"].as_u64().unwrap() as usize];
+  let start = evidence["start"].as_u64().unwrap() as usize;
+  let end = evidence["end"].as_u64().unwrap() as usize;
+  assert_eq!(&fragment.text[start..end], "交換札");
+
+  let outside: SearchResponse = json_response(
+    post_search(&app, Some(&other), json!({"query": "交換札"}))
+      .await,
+  )
+  .await;
+  assert!(outside.hits.is_empty());
+  let shared: SearchResponse = json_response(
+    post_search(
+      &app,
+      Some(owner),
+      json!({"query": "公開札", "workshop": f.workshop}),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(shared.hits[0].entry, f.global_tag);
+  let restricted: SearchResponse = json_response(
+    post_search(
+      &app,
+      Some(owner),
+      json!({"query": "公開札", "book": f.book.key}),
+    )
+    .await,
+  )
+  .await;
+  assert!(restricted.hits.is_empty());
+
+  let mut global_change = Batch::default();
+  advance(&mut global_change, Namespace::Global);
+  assert!(store.commit(global_change).await.unwrap());
+  let new_revision = book_revision(&app, owner, &f.book).await;
+  assert_ne!(new_revision, snap.revision);
+  let _: MovePageReceipt = msgpack(
+    post(
+      &app,
+      &format!("/workshops/{}/tree/move-page", f.workshop),
+      Some(owner),
+      &MovePage {
+        source_key: f.page.key.clone(),
+        source_parent_key: f.book.key.clone(),
+        destination_parent_key: f.destination.key.clone(),
+        placement: PagePlacement::Last,
+        anchor_key: None,
+        source_revision: "0".into(),
+        destination_revision: "0".into(),
+      },
+    )
+    .await,
+  )
+  .await;
+  let moved: Snapshot = json_response(
+    get(&app, &f.snapshot_path(), Some(owner)).await,
+  )
+  .await;
+  assert_ne!(moved.revision, new_revision);
+  assert!(
+    !moved
+      .documents
+      .iter()
+      .any(|doc| doc.entry.key == f.page.key)
+  );
+  let found: SearchResponse = json_response(
+    post_search(
+      &app,
+      Some(owner),
+      json!({"query": "交換札", "book": f.destination.key}),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(
+    found.hits[0].entry.parent.as_deref(),
+    Some(f.destination.key.as_str())
+  );
+  let before_delete =
+    book_revision(&app, owner, &f.destination).await;
+  let mut deletion = Batch::default();
+  put(
+    &mut deletion,
+    namespace(owner)
+      .deletion(parse_key(&f.destination.key).unwrap()),
+    vec![],
+  );
+  advance(&mut deletion, namespace(owner));
+  assert!(store.commit(deletion).await.unwrap());
+  assert_eq!(
+    get(
+      &app,
+      &format!("/search/books/{}/revision", f.destination.key),
+      Some(owner)
+    )
+    .await
+    .status(),
+    StatusCode::NOT_FOUND
+  );
+  let deleted: SearchResponse = json_response(
+    post_search(&app, Some(owner), json!({"query": "交換札"}))
+      .await,
+  )
+  .await;
+  assert!(deleted.hits.is_empty());
+  assert_ne!(before_delete, moved.revision);
+}
+
+#[tokio::test]
+async fn search_budget_returns_complete_documents_before_the_cutoff()
+ {
+  let store: SharedStore = Arc::new(Memory::default());
+  let f = SearchFixture::write(&store).await;
+  let owner = &f.owner;
+  let ns = namespace(owner);
+  let last = member(
+    Kind::Page,
+    Some(&f.workshop),
+    Some(&f.book),
+    "budget",
+  );
+  let mut batch = Batch::default();
+  add_entry(&mut batch, ns, last.clone(), usize::MAX);
+  put(
+    &mut batch,
+    ns.body(parse_key(&last.key).unwrap()),
+    pack(&sample_body(&"交換札".repeat(1_000))).unwrap(),
+  );
+  advance(&mut batch, ns);
+  assert!(store.commit(batch).await.unwrap());
+
+  let app = super::app(&store, 2_048);
+  let response: SearchResponse = json_response(
+    post_search(
+      &app,
+      Some(owner),
+      json!({"query": "交換札", "book": f.book.key}),
+    )
+    .await,
+  )
+  .await;
+  assert!(response.incomplete);
+  assert_eq!(response.hits.len(), 1);
+  assert_eq!(response.hits[0].entry.key, f.page.key);
+  let response =
+    get(&app, &f.snapshot_path(), Some(owner)).await;
+  assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+  assert!(
+    to_bytes(response.into_body(), 0)
+      .await
+      .unwrap()
+      .is_empty()
+  );
+  assert!(
+    !book_revision(&app, owner, &f.book).await.is_empty()
+  );
+}
+
+struct BodyGate {
+  store: Memory,
+  key: Mutex<Option<String>>,
+  reached: tokio::sync::Notify,
+  resume: tokio::sync::Notify,
+  armed: AtomicBool,
+}
+
+#[async_trait]
+impl Store for BodyGate {
+  async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+    let value = self.store.get(key).await?;
+    if self.key.lock().unwrap().as_deref() == Some(key)
+      && self.armed.swap(false, Ordering::SeqCst)
+    {
+      self.reached.notify_one();
+      self.resume.notified().await;
+    }
+    Ok(value)
+  }
+
+  async fn scan(&self, prefix: &str) -> Result<Vec<Record>> {
+    self.store.scan(prefix).await
+  }
+
+  async fn commit_before(
+    &self,
+    batch: Batch,
+    deadline: Option<u64>,
+  ) -> Result<bool> {
+    self.store.commit_before(batch, deadline).await
+  }
+}
+
+#[tokio::test]
+async fn snapshot_retries_if_a_book_is_hidden_during_body_extraction()
+ {
+  let gate = Arc::new(BodyGate {
+    store: Memory::default(),
+    key: Default::default(),
+    reached: Default::default(),
+    resume: Default::default(),
+    armed: true.into(),
+  });
+  let store: SharedStore = gate.clone();
+  let f = SearchFixture::write(&store).await;
+  let ns = namespace(&f.owner);
+  *gate.key.lock().unwrap() =
+    Some(ns.working_body(parse_key(&f.page.key).unwrap()));
+  let app = super::app(&store, MAX_BYTES);
+  let path = f.snapshot_path();
+  let owner = f.owner.clone();
+  let snapshot = tokio::spawn(async move {
+    get(&app, &path, Some(&owner)).await
+  });
+  tokio::time::timeout(
+    std::time::Duration::from_secs(5),
+    gate.reached.notified(),
+  )
+  .await
+  .unwrap();
+  let mut deletion = Batch::default();
+  put(
+    &mut deletion,
+    ns.deletion(parse_key(&f.book.key).unwrap()),
+    vec![],
+  );
+  advance(&mut deletion, ns);
+  assert!(store.commit(deletion).await.unwrap());
+  gate.resume.notify_one();
+  let response = snapshot.await.unwrap();
+  assert_eq!(response.status(), StatusCode::NOT_FOUND);
+  assert!(
+    to_bytes(response.into_body(), 0)
+      .await
+      .unwrap()
+      .is_empty()
+  );
+}

@@ -5,24 +5,18 @@ use crate::catalog::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sousarc_model::{Hit, User};
+use sousarc_search::normalize;
 use sousarc_ssdf::{
   Document, analyze_overview, search_fields, unpack,
 };
 use sousarc_store::{Batch, Record, SharedStore};
 use std::{collections::BTreeMap, fmt::Write};
-use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 // UTF-8 の途中で切っても前方一致が成り立つよう、バイト列の先頭を16進表記にする。
 // 入力と区切りを区別でき、キー全体は700バイト未満になる。
 const INDEXED_BYTES: usize = 256;
 const SNIPPET_CHARS: usize = 160;
-
-fn normalized(text: &str) -> String {
-  let normalized: String =
-    text.nfkc().flat_map(char::to_lowercase).collect();
-  normalized.trim().to_owned()
-}
 
 fn encoded_head(text: &str) -> String {
   let mut head =
@@ -62,7 +56,7 @@ impl IndexRow {
     anchor: Option<String>,
     text: &str,
   ) -> Option<Self> {
-    let normalized = normalized(text);
+    let normalized = normalize(text);
     if normalized.is_empty() {
       return None;
     }
@@ -208,7 +202,7 @@ pub(crate) async fn search(
   workshop: Option<Uuid>,
   query: &str,
 ) -> Result<Vec<Hit>> {
-  let query = normalized(query);
+  let query = normalize(query);
   if query.is_empty() {
     return Ok(Vec::new());
   }
