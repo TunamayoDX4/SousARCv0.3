@@ -13,7 +13,8 @@ export async function fetchSearch(path: string, { signal, body, accept = jsonTyp
   const response = await fetch(path, {
     method: body === undefined ? 'GET' : 'POST',
     credentials: 'same-origin',
-    mode: 'same-origin',
+    // With no-referrer, Firefox sends Origin: null for a POST in same-origin mode.
+    mode: body === undefined ? 'same-origin' : 'cors',
     redirect: 'error',
     cache: 'no-store',
     headers,

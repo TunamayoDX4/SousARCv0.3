@@ -1,7 +1,7 @@
 # Graph Report - SousARC-v0.3-Implement  (2026-12-03)
 
 ## Corpus Check
-- 300 files · ~180,687 words
+- 300 files · ~180,706 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 32 file(s) not represented in the graph (top: .css 25, (none) 4, .toml 3)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `e7d0d548`
+- Built from commit: `79a76498`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -95,7 +95,7 @@
 - DocumentEvent
 - hooks/tests/contract.rs
 - rename
-- Error
+- Document
 - seed.rs
 - Projection
 - writer_app
@@ -105,7 +105,7 @@
 - session.ts
 - Batch
 - Field
-- contextMenuAnchor
+- document.rs
 - verify_transfers
 - .apply
 - catalog.rs
@@ -128,13 +128,13 @@
 - PausedWrite
 - xtask.sh script
 - SearchDocument
-- Document
-- TabDragSurface
+- ReadingPane.tsx
+- Error
 - DictionaryAnalyzer
 - plan.rs
 - relevance.rs
 - xtask/src/config.rs
-- document.rs
+- TabDragSurface
 - search_cache.rs
 - xtask/src/main.rs
 - process.rs
@@ -145,18 +145,18 @@
 - editor-tag-search.spec.ts
 - Upstream
 - DocumentHooks
-- ReadingPane.tsx
+- contextMenuAnchor
 - msgpack_bytes
 - Workspace.tsx
 - Recorded
 - search_fields
 - validate.py
 - scripts
-- Config
+- restoreTabs
 - Fixture
 - routes
+- Config
 - LibraryResult
-- restoreTabs
 - Stored<T>
 
 ## God Nodes (most connected - your core abstractions)
@@ -480,9 +480,9 @@ Nodes (7): DocumentEvent, EventType, queued_prefix(), JoinHandle, Kind, Option, 
 Cohesion: 0.32
 Nodes (11): competing_consumers(), document_batch(), event(), restart(), F, Fn, SharedStore, UnboundedSender (+3 more)
 
-### Community 81 - "Error"
-Cohesion: 0.21
-Nodes (11): Error, From, IntoResponse, deserialize_caption(), deserialize_object(), D, T, D (+3 more)
+### Community 81 - "Document"
+Cohesion: 0.29
+Nodes (5): Block, Body, Document, Deserialize, Self
 
 ### Community 82 - "seed.rs"
 Cohesion: 0.24
@@ -520,9 +520,9 @@ Nodes (18): insert(), Serialize, Ids, Library<'_>, ApiError, BTreeMap, Entry, En
 Cohesion: 0.14
 Nodes (18): Analyzer, Candidate, distance(), Field, Lexicon, BTreeMap, Item, Iterator (+10 more)
 
-### Community 92 - "contextMenuAnchor"
-Cohesion: 0.27
-Nodes (9): contextMenuAnchor(), MenuAnchor, MenuItem, menuHandlers(), open(), nativeControl(), Fixture(), open() (+1 more)
+### Community 92 - "document.rs"
+Cohesion: 0.25
+Nodes (13): Heading, internal_address(), internal_link(), LinkTarget, NonBlank, remapped_link(), FnMut, TryFrom (+5 more)
 
 ### Community 93 - "verify_transfers"
 Cohesion: 0.21
@@ -608,13 +608,13 @@ Nodes (9): PausedWrite, Arc, Box, Notify, Option, Record, Send, Sync (+1 more)
 Cohesion: 0.18
 Nodes (19): AssignedTags, assigned_tags(), collect(), json_space_left(), MAX_BODY_BYTES, MAX_BYTES, MAX_DOCUMENTS, MAX_FRAGMENTS (+11 more)
 
-### Community 118 - "Document"
-Cohesion: 0.29
-Nodes (5): Block, Body, Document, Deserialize, Self
+### Community 118 - "ReadingPane.tsx"
+Cohesion: 0.06
+Nodes (49): DocumentInformation(), ReaderPayload, readerRoutes, clearReadAddress(), documentUrl(), updateReadAddress(), action(), documentMenu() (+41 more)
 
-### Community 119 - "TabDragSurface"
-Cohesion: 0.26
-Nodes (11): dropAt(), edgeAt(), TabDragSurface(), cancel(), clear(), clearMark(), interrupted(), keydown() (+3 more)
+### Community 119 - "Error"
+Cohesion: 0.21
+Nodes (11): Error, From, IntoResponse, deserialize_caption(), deserialize_object(), D, T, D (+3 more)
 
 ### Community 120 - "DictionaryAnalyzer"
 Cohesion: 0.13
@@ -632,9 +632,9 @@ Nodes (18): ASSETS, compare_mode(), compare_rank_and_latency(), ITERATIONS, lega
 Cohesion: 0.18
 Nodes (17): Certificates, Database, DEFAULT_DB_ENV, DEFAULT_DIR, generate(), generates_separate_configs_with_matching_limits(), leaves_existing_config_and_does_not_generate_a_partial_pair(), LOCAL_EXAMPLE (+9 more)
 
-### Community 124 - "document.rs"
-Cohesion: 0.25
-Nodes (13): Heading, internal_address(), internal_link(), LinkTarget, NonBlank, remapped_link(), FnMut, TryFrom (+5 more)
+### Community 124 - "TabDragSurface"
+Cohesion: 0.26
+Nodes (11): dropAt(), edgeAt(), TabDragSurface(), cancel(), clear(), clearMark(), interrupted(), keydown() (+3 more)
 
 ### Community 125 - "search_cache.rs"
 Cohesion: 0.20
@@ -676,9 +676,9 @@ Nodes (8): Client, Upstream, DictionaryMirror, HeaderMap, Option, PathBuf, is_di
 Cohesion: 0.25
 Nodes (6): DocumentHooks, BTreeMap, F, Handler, Into, Self
 
-### Community 135 - "ReadingPane.tsx"
-Cohesion: 0.06
-Nodes (49): DocumentInformation(), ReaderPayload, readerRoutes, clearReadAddress(), documentUrl(), updateReadAddress(), action(), documentMenu() (+41 more)
+### Community 135 - "contextMenuAnchor"
+Cohesion: 0.27
+Nodes (9): contextMenuAnchor(), MenuAnchor, MenuItem, menuHandlers(), open(), nativeControl(), Fixture(), open() (+1 more)
 
 ### Community 136 - "msgpack_bytes"
 Cohesion: 0.29
@@ -704,21 +704,21 @@ Nodes (5): fragments(), descend(), key(), Validate labels against the checked-in
 Cohesion: 0.33
 Nodes (6): scripts, build, build:wasm, test, test:book-search-browser, test:e2e
 
-### Community 142 - "Config"
-Cohesion: 0.40
-Nodes (5): Args, Config, Option, PathBuf, SocketAddr
+### Community 142 - "restoreTabs"
+Cohesion: 0.44
+Nodes (9): identifier(), nullableString(), offset(), record(), restoreTabs(), validEditor(), validLayout(), visit() (+1 more)
 
 ### Community 143 - "Fixture"
 Cohesion: 0.40
 Nodes (4): Fixture, main(), Box, Vec
 
+### Community 148 - "Config"
+Cohesion: 0.40
+Nodes (5): Args, Config, Option, PathBuf, SocketAddr
+
 ### Community 149 - "LibraryResult"
 Cohesion: 0.33
 Nodes (9): DeletedItem, LibraryCommand, LibraryResult, Entry, Option, Vec, Workshop, TransferMode (+1 more)
-
-### Community 151 - "restoreTabs"
-Cohesion: 0.44
-Nodes (9): identifier(), nullableString(), offset(), record(), restoreTabs(), validEditor(), validLayout(), visit() (+1 more)
 
 ### Community 154 - "Stored<T>"
 Cohesion: 0.43
@@ -732,7 +732,7 @@ Nodes (3): T, Stored<T>, Deref
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `String` connect `String` to `lindera/src/lib.rs`, `Mapped`, `Upstream`, `DocumentHooks`, `add_entry`, `Recorded`, `search_fields`, `Preview`, `Config`, `index.rs`, `Block`, `choose_task`, `Wizard`, `Cookies`, `LibraryResult`, `DocumentState`, `put`, `.verify_assertion`, `records.rs`, `ssdf/tests/contract.rs`, `router.rs`, `postgres/src/lib.rs`, `src/overview.rs`, `.stage_credential`, `.new`, `mcp.rs`, `mcp/tests.rs`, `parse_key`, `model/src/lib.rs`, `user`, `Catalog`, `delivery.rs`, `src/search.rs`, `auth/src/tests.rs`, `DocumentEvent`, `seed.rs`, `Projection`, `wasm.rs`, `SearchRequest`, `Batch`, `Field`, `.apply`, `catalog.rs`, `Menu`, `engine.rs`, `Memory`, `tests/search.rs`, `proximity.rs`, `content/src/search_dictionary.rs`, `delegations.rs`, `SearchDocument`, `Document`, `DictionaryAnalyzer`, `plan.rs`, `relevance.rs`, `xtask/src/config.rs`, `document.rs`, `search_cache.rs`?**
+- **Why does `String` connect `String` to `lindera/src/lib.rs`, `Mapped`, `Upstream`, `DocumentHooks`, `add_entry`, `Recorded`, `search_fields`, `Preview`, `Block`, `index.rs`, `choose_task`, `Wizard`, `Config`, `Cookies`, `LibraryResult`, `DocumentState`, `put`, `.verify_assertion`, `records.rs`, `ssdf/tests/contract.rs`, `router.rs`, `postgres/src/lib.rs`, `src/overview.rs`, `.stage_credential`, `.new`, `mcp.rs`, `mcp/tests.rs`, `parse_key`, `model/src/lib.rs`, `user`, `Catalog`, `delivery.rs`, `src/search.rs`, `auth/src/tests.rs`, `DocumentEvent`, `Document`, `seed.rs`, `Projection`, `wasm.rs`, `SearchRequest`, `Batch`, `Field`, `document.rs`, `.apply`, `catalog.rs`, `Menu`, `engine.rs`, `Memory`, `tests/search.rs`, `proximity.rs`, `content/src/search_dictionary.rs`, `delegations.rs`, `SearchDocument`, `DictionaryAnalyzer`, `plan.rs`, `relevance.rs`, `xtask/src/config.rs`, `search_cache.rs`?**
   _High betweenness centrality (0.606) - this node is a cross-community bridge._
 - **Why does `Drop` connect `mcp/tests.rs` to `Wizard`, `Reader.tsx`, `auth/src/tests.rs`?**
   _High betweenness centrality (0.434) - this node is a cross-community bridge._

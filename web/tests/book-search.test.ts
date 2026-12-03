@@ -15,7 +15,7 @@ test('uses the same credentialed JSON POST for each scope when Worker is unavail
     assert.equal(options.method, 'POST')
     assert.equal(options.credentials, 'same-origin')
     assert.equal(options.cache, 'no-store')
-    assert.equal(options.mode, 'same-origin')
+    assert.equal(options.mode, 'cors')
     assert.equal(options.redirect, 'error')
     const headers = new Headers(options.headers)
     assert.equal(headers.get('X-SousARC-CSRF'), '1')
