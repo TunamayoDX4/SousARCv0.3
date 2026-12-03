@@ -83,6 +83,7 @@ export function moveRoots(rows: Rows, selection: { effective: ReadonlySet<string
   const keys = selection.effective.has(pickedKey) ? selection.roots : [pickedKey]
   const first = rows.get(keys[0])
   if (!first) return null
+  if (keys.length === 1) return [first]
   const roots: ReorderRow[] = []
   for (const key of keys) {
     const row = rows.get(key)
@@ -118,6 +119,10 @@ export function treeMove(rows: Rows, picked: ReorderRow | readonly ReorderRow[],
   if (last ? entry.kind !== 'page' || target.entry.kind === 'tag' : target.entry.kind !== entry.kind) return null
   const parent = last ? targetKey : target.entry.parent
   const sameParent = roots.every(row => row.entry.parent === parent)
+  if (roots.length === 1 && sameParent && !last) {
+    if (target.index === first.index + (placement === 'before' ? 1 : -1)) return null
+    return { source_key: entry.key, anchor_key: targetKey, placement, base_revision: revision }
+  }
   if ((last || !sameParent) && (
     entry.kind !== 'page' || !parentPath(rows, parent) || roots.some(row => !parentPath(rows, row.entry.parent))
   )) return null
@@ -130,10 +135,6 @@ export function treeMove(rows: Rows, picked: ReorderRow | readonly ReorderRow[],
   if (sameParent) {
     const inserted = [...remaining.slice(0, insertion), ...roots.map(row => row.entry), ...remaining.slice(insertion)]
     if (inserted.every((sibling, index) => sibling.key === siblings[index]?.key)) return null
-  }
-
-  if (roots.length === 1 && sameParent && !last) {
-    return { source_key: entry.key, anchor_key: targetKey, placement, base_revision: revision }
   }
 
   const destination = {
@@ -186,7 +187,7 @@ export function tagBoundaryMove(rows: Rows, picked: ReorderRow | readonly Reorde
 }
 
 export function dropTreeMove(rows: Rows, roots: readonly ReorderRow[], target: ReorderRow, fraction: number) {
-  if (!roots.length || !reachable(rows, target.entry)) return null
+  if (!roots.length || (roots.length > 1 && !reachable(rows, target.entry))) return null
   const placement = rowPlacement(roots[0].entry, target.entry, fraction)
   if (!placement) return null
   if (placement === 'tag-boundary') {

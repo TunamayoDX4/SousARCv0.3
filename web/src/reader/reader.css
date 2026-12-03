@@ -153,6 +153,7 @@
   --line: #a7a7a7;
   --banner: #eaeaea;
   --label: #171717;
+  --selection-indicator: #005e83;
   position: relative;
   display: grid;
   grid-template-columns: 0.9rem minmax(0, 1fr);
@@ -161,6 +162,7 @@
 }
 .reader-branch[data-kind="book"] { --line: #00007f; --banner: #4141b8; --label: #ffffef; }
 .reader-branch[data-kind="tag"] { --line: #004700; --banner: #246923; --label: #ffefff; }
+.reader-branch:is([data-kind="book"], [data-kind="tag"]) { --selection-indicator: #57c7f4; }
 .reader-branch > :is(ul, .reader-entry, .reader-tag-scope) { grid-column: 2; min-width: 0; }
 .reader-branch:has(> .reader-reorder) > ul { grid-column: 2 / span 2; }
 .reader-reorder {
@@ -239,7 +241,9 @@
   white-space: nowrap;
 }
 .reader-entry[aria-current="page"] .reader-entry-banner { box-shadow: inset 0 0 0 2px var(--label); }
-.reader-entry[aria-pressed="true"] .reader-entry-banner { background-image: linear-gradient(90deg, #57c7f4 0.35rem, transparent 0.35rem); }
+.reader-entry[aria-pressed="true"] .reader-entry-banner {
+  background-image: linear-gradient(90deg, var(--selection-indicator) 0.35rem, transparent 0.35rem);
+}
 @media (forced-colors: active) {
   .reader-entry[aria-current="page"] strong { text-decoration: underline; }
   .reader-entry[aria-pressed="true"] .reader-entry-banner { border-inline-start: 0.4rem solid Highlight; padding-inline-start: 0.35rem; }

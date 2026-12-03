@@ -158,7 +158,8 @@ test('旧形式のツリーで見えていない親を区別し、親が欠落�
     entry('親のないPage', 'page'), entry('入れ子のBook', 'book', 'C'), entry('親のないBookタグ', 'tag', null, 'book'),
   ] })
   assert.deepEqual(legacy.get('A1')?.siblings.map(item => item.key), ['A1', 'A2'])
-  assert.deepEqual(treeMove(legacy, legacy.get('A1')!, 'A2', 'after'), {
+  const picked = moveRoots(legacy, { effective: new Set(), roots: [] }, 'A1')!
+  assert.deepEqual(dropTreeMove(legacy, picked, legacy.get('A2')!, 0.95)?.input, {
     source_key: 'A1', anchor_key: 'A2', placement: 'after', base_revision: '0',
   })
   assert.equal(treeMove(legacy, legacy.get('A1')!, 'B1', 'before'), null)

@@ -43,7 +43,7 @@ Rust workspace 内で `sousarc-store` が `SharedStore = Arc<dyn Store>` を提�
 | /api/v1/tags/{key}/documents | このTagが付いた閲覧可能な Entry の配列 |
 | /api/v1/search?q=語&workshop=UUID | Hit の配列。workshop省略時は閲覧可能なWorkShopを横断 |
 
-Workshop は key, id, title。Entry は key, kind（book/page/tag）, id（任意）, title, parent（Book/親Page、Book Local TagならBookのkey）, workshop（Global Tag以外の所属key）, scope（Tagのみ global/workshop/book）。任意項目はnullを許す。Tree は workshop と entries。ツリー取得時に `?order_versions=true` を指定すると、手動順のあるグループの親・種類・版を `order_versions` 配列に含める。Hit は entry, field（title/id/heading/body）, anchor（任意）, snippet。画面はTag選択で関連文書に移動し、本文一致から該当セクションへスクロールする。
+Workshop は key, id, title。Entry は key, kind（book/page/tag）, id（任意）, title, parent（Book/親Page、Book Local TagならBookのkey）, workshop（Global Tag以外の所属key）, scope（Tagのみ global/workshop/book）。任意項目はnullを許す。Tree は workshop と entries。ツリー取得時に `?order_versions=true` を指定すると、手動順のあるグループの親・種類・版を `order_versions` 配列に含める。Hit は entry, field（title/id/heading/body）, anchor（任意）, snippet。画面でTagを開くと関連文書に移動し、本文一致から該当セクションへスクロールする。
 
 兄弟の並べ替えには `POST /api/v1/workshops/{key}/tree/reorder` を使う。移動元の `source_key`、基準行の `anchor_key`、挿入位置の `placement`（`before` または `after`）、そのグループを表示した時の `base_revision`（初回は文字列 `"0"`）を名前付きMessagePackで送る。成功は204。版が古ければ409を返し、画面は最新の順序を読み直す。表示順は権威DBのカタログに保存し、文書内の編集版と独立して扱う。検索結果とTagの関連文書にも同じツリー順を適用する。
 
