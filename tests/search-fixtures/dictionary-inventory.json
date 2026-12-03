@@ -1,0 +1,53 @@
+{
+  "source_path": "/work/orca/workspaces/sousarc-v0.3/SousARC-v0.3-Implement/develop-assets/dictionary/lindera",
+  "dictionaries": [
+    {
+      "name": "ipadic",
+      "version": "7.3.0",
+      "format_version": 3,
+      "encoding": "UTF-8",
+      "archive": "lindera-ipadic-7.3.0.zip",
+      "sha256": "fdf5e04c40be2d49d98610d875ac575fac21ffc67463a8bf808ec717d72d6451",
+      "archive_bytes": 10519912,
+      "uncompressed_bytes": 47528959,
+      "files": 10,
+      "baseline_sample_outputs": {
+        "kind": "identity-reference-not-morphological",
+        "input": "交換札の仕組み",
+        "tokens": [
+          {
+            "surface": "交換札の仕組み",
+            "start": 0,
+            "end": 21
+          }
+        ],
+        "note": "Contract identity reference only; dictionary-specific morphological output has not been measured."
+      },
+      "baseline_status": "Not measured: compatible Lindera 7.3 analyzer unavailable in this worktree; do not infer tokenization from archive metadata."
+    },
+    {
+      "name": "ipadic-neologd",
+      "version": "7.3.0",
+      "format_version": 3,
+      "encoding": "UTF-8",
+      "archive": "lindera-ipadic-neologd-7.3.0.zip",
+      "sha256": "6fa2e24601c24688160b11d743e59a4803af2c7eb22ea2aec4448d1e3aa35927",
+      "archive_bytes": 141644798,
+      "uncompressed_bytes": 737246447,
+      "files": 10,
+      "baseline_sample_outputs": {
+        "kind": "identity-reference-not-morphological",
+        "input": "交換札の仕組み",
+        "tokens": [
+          {
+            "surface": "交換札の仕組み",
+            "start": 0,
+            "end": 21
+          }
+        ],
+        "note": "Contract identity reference only; dictionary-specific morphological output has not been measured."
+      },
+      "baseline_status": "Not measured: compatible Lindera 7.3 analyzer unavailable in this worktree; do not infer tokenization from archive metadata."
+    }
+  ]
+}
