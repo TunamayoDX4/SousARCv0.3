@@ -217,3 +217,17 @@ Run `run_6a7e4dd020c0`。設計と受入データの基点は `ddb9ceec5676396c7
 - Chromiumのブラウザ試験はFjallとPostgreSQLで各88件が通過した。回帰試験は実行が終了した時点で成功ログのあった139件を照合し、残りのPostgreSQL試験11件を再実行した。操作説明の反映後は、`d724f96320660565214e571c9d75cae9dbb4e448` で関連するブラウザ試験28件が通過した。タッチ操作はChromiumのタッチエミュレーションで確認した。
 - Web単体試験124件、Rustワークスペース試験148件、WASM往復および本番ビルドが成功した。Rustの既定除外11件のうち、この機能のPostgreSQL保存試験は保存担当の一時DBで個別に実行し、再オープン後の状態まで確認した。
 - Graphify 0.9.61で3,707ノードと9,604エッジを生成し、選択・ドロップ位置・保存のソース位置を照合した。ルートの `Cargo.toml` は従来どおり抽出器がノードを生成しなかった。
+
+## 本文編集ツールバーとSSDF v3（2026年12月3日）
+
+Run `run_32242af1e15c`。設計の基点は `181df3241b8de2e9b78e51d57cf44ecb27e4d027`、並行実装の基点は4タブの有効条件を確定した `8dfd951ab713f2f1b11332c70ac12880633bcd99`。親がRustの保存形式と両DBの結合試験を担当した。[タブ定義と保存形式](editor.md#本文編集のリボン)
+
+| 担当・子Worktree | Task / Dispatch | 指定・実効モデル | 成果 |
+| --- | --- | --- | --- |
+| 共有契約・toolbar-contract | `task_bdd153a4ae41` / `ctx_ab5a64fcc905`、訂正 `task_33f9139edcc6` / `ctx_c96c135fc97d` | GPT-6.2-Astra max（訂正は同じWorker） | `ea7e240`、`8dfd951` |
+| ツールバー・toolbar-ui | `task_d36aa53f3a52` / `ctx_2141ffa5d6aa` | GPT-6.2-Sol high | `8053109` → `a392870` |
+| 本文書式・toolbar-marks | `task_cd5e6ee0b887` / `ctx_c2790eba3606` | GPT-6.2-Sol high | `e1817c2` → `7419fb4` |
+| JSONと追加例・toolbar-config | `task_dd0b24b56b7b` / `ctx_fe27de17001f` | GPT-6.1-Terra high | `c774963` → `93db016` |
+| 統合レビュー・toolbar-audit | `task_fb48863323c6` / `ctx_d2287b2d5fc6` | GPT-6.2-Sol xhigh | `a392870b969697be5d6e878345d511f599016cbb` を検証 |
+
+レビューで再現した追加タブのEndキー試験を `3712112` で修正し、表から出た際に戻り先タブが画面外に残るケースを `f7ff88b` で修正した。結合試験で文書情報を展開すると本文がフッターのボタンに重なることを確認し、`ca36b34` で上下余白をスクロール領域の内側に移した。
