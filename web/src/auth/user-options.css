@@ -277,7 +277,7 @@
 
 @container (min-width: 31rem) {
   .account-options-layout {
-    grid-template-columns: 13rem minmax(0, 1fr);
+    grid-template-columns: clamp(12rem, 37cqi, 15rem) minmax(0, 1fr);
   }
 
   .account-options .settings-navigation {
