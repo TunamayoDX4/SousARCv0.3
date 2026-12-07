@@ -116,6 +116,14 @@ impl Service for Mcp {
   fn name(&self) -> &'static str {
     "sousarc-search"
   }
+  fn public_origin<'a>(
+    &'a self,
+    _: &'a Self::Grant,
+  ) -> Option<&'a str> {
+    // The mTLS proxy preserves the public request authority on this route.
+    Some(self.auth.public_origin())
+  }
+
   fn accepts_origin(&self, headers: &HeaderMap) -> bool {
     self.auth.accepts_mcp_origin(headers)
   }

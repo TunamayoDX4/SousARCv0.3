@@ -158,6 +158,7 @@ fn browser(
 
 fn mcp_post(token: &str) -> axum::http::request::Builder {
   post_json("/api/v1/mcp")
+    .header(header::HOST, "localhost:8443")
     .header(
       header::ACCEPT,
       "application/json, text/event-stream",
@@ -378,6 +379,7 @@ async fn rpc_lifecycle_shapes_and_scope_errors() {
     .await,
   )
   .await;
+  assert_eq!(reply["result"], search_tools());
   let tool = &reply["result"]["tools"][0];
   assert_eq!(tool["name"], "search");
   assert!(
@@ -794,4 +796,67 @@ async fn verify_delegation_management(fixture: Fixture) {
     send(&other_app, mcp_post(&live_b), ping).await.status(),
     200
   );
+}
+
+#[tokio::test]
+async fn legacy_bearer_is_rechecked_after_the_last_body_frame()
+{
+  use tokio::io::AsyncWriteExt;
+  use tokio_util::io::ReaderStream;
+
+  let fixture = Fixture::new().await;
+  let app = fixture.app(stub(Arc::new(AtomicBool::new(true))));
+  let token = issue_grant(&app).await;
+  let (mut writer, reader) = tokio::io::duplex(4);
+  let request = mcp_post(&token)
+    .body(Body::from_stream(ReaderStream::new(reader)))
+    .unwrap();
+  let pending = tokio::spawn(app.clone().oneshot(request));
+  // The write exceeds the pipe capacity, so the request is already reading.
+  writer
+    .write_all(br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)
+    .await
+    .unwrap();
+  let revoked = send(
+    &app,
+    browser(post_json("/api/v1/auth/logout"), ALICE_TOKEN),
+    "{}",
+  )
+  .await;
+  assert_eq!(revoked.status(), StatusCode::OK);
+  writer.shutdown().await.unwrap();
+  let response = pending.await.unwrap().unwrap();
+  assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+  assert!(
+    response
+      .headers()
+      .contains_key(header::WWW_AUTHENTICATE)
+  );
+}
+
+#[tokio::test]
+async fn streamed_request_limit_includes_every_frame() {
+  use tokio_util::io::ReaderStream;
+
+  let fixture = Fixture::new().await;
+  let app = fixture.app(stub(Arc::new(AtomicBool::new(true))));
+  let token = issue_grant(&app).await;
+  for (size, status) in [
+    (MAX_REQUEST_BYTES, StatusCode::OK),
+    (MAX_REQUEST_BYTES + 1, StatusCode::PAYLOAD_TOO_LARGE),
+  ] {
+    let mut payload =
+      br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#.to_vec();
+    payload.resize(size, b' ');
+    let stream = ReaderStream::with_capacity(
+      std::io::Cursor::new(payload),
+      2048,
+    );
+    assert_eq!(
+      send(&app, mcp_post(&token), Body::from_stream(stream))
+        .await
+        .status(),
+      status
+    );
+  }
 }
