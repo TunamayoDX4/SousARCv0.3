@@ -36,9 +36,22 @@ test('external API request paths keep user input in a path segment or query para
   })
   assert.equal(externalApiRequest('handle', fields).path, '/api/v1/external/handles/doc')
   const locator = new URL(externalApiRequest('locatorSsdf', {
-    ...fields, locator: { mode: 'url', value: 'https://sousarc.test/?read=a%2Fb&key=foo', bookKey: 'ignored' },
+    url: 'https://sousarc.test/?read=a%2Fb&key=foo', book_key: 'ignored',
   }).path, 'https://sousarc.test')
   assert.deepEqual(Object.fromEntries(locator.searchParams), { url: 'https://sousarc.test/?read=a%2Fb&key=foo' })
+  const byKey = new URL(externalApiRequest('locatorSsdf', {
+    locatorMode: 'key', key: ' book ', kind: 'page', book_key: ' b ', url: 'ignored',
+  }).path, 'https://sousarc.test')
+  assert.deepEqual(Object.fromEntries(byKey.searchParams), { key: 'book', kind: 'page', book_key: 'b' })
+})
+
+test('HTTP verifier previews the same request it sends and allows incomplete drafts in the preview', () => {
+  assert.deepEqual(externalApiRequest('section', { handle: 'doc', heading: ' A&B ' }, true),
+    externalApiRequest('section', { handle: 'doc', heading: ' A&B ' }))
+  assert.equal(externalApiRequest('export', {}, true).path,
+    '/api/v1/external/documents/{h}/export?format=markdown&part=document')
+  assert.throws(() => externalApiRequest('export', {}), /文書ハンドル/)
+  assert.throws(() => externalApiRequest('section', { handle: 'doc', heading: ' ' }), /見出し/)
 })
 
 test('HTTP verifier sends optional hop selectors and lets the server enforce its limit', () => {
@@ -65,7 +78,7 @@ test('HTTP verifier preserves both legacy and multihop hierarchy payloads', asyn
     const request = externalApiRequest('relations', { ...fields, hops })
     const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(payload))
     try {
-      const response = await verifyExternalApi(request, 'test-token', '', new AbortController().signal)
+      const response = await verifyExternalApi(request, 'test-token', undefined, new AbortController().signal)
       assert.equal(response.status, 200)
       assert.deepEqual(JSON.parse(response.body), payload)
       assert.deepEqual(response.data, payload)
