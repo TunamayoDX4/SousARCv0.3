@@ -114,6 +114,35 @@ fn upstream_response(
   builder
 }
 
+// The private upstream uses its own TLS name. Carry the original public
+// authority as Host only on the legacy MCP route for the SDK host check.
+fn mcp_host(
+  uri: &axum::http::Uri,
+  headers: &axum::http::HeaderMap,
+) -> Option<header::HeaderValue> {
+  let mut hosts = headers.get_all(header::HOST).iter();
+  let host = match hosts.next() {
+    Some(raw) => Some(raw.to_str().ok()?),
+    None => None,
+  };
+  if hosts.next().is_some() {
+    return None;
+  }
+  let authority = uri.authority().map(|a| a.as_str());
+  if let (Some(h), Some(a)) = (host, authority)
+    && !a.eq_ignore_ascii_case(h)
+  {
+    return None;
+  }
+  let value = host.or(authority)?;
+  let parsed =
+    value.parse::<axum::http::uri::Authority>().ok()?;
+  if parsed.host().is_empty() || value.contains('@') {
+    return None;
+  }
+  header::HeaderValue::from_str(value).ok()
+}
+
 async fn proxy(
   State(up): State<Upstream>,
   req: Request,
@@ -226,6 +255,16 @@ async fn proxy(
     }
   }
   if parts.uri.path() == "/api/v1/mcp" {
+    let Some(host) = mcp_host(&parts.uri, &parts.headers)
+    else {
+      return api_error(
+        StatusCode::BAD_REQUEST,
+        "invalid_host",
+      );
+    };
+    outgoing = outgoing
+      .version(reqwest::Version::HTTP_11)
+      .header(header::HOST, host);
     for value in parts.headers.get_all("mcp-protocol-version") {
       outgoing = outgoing.header("mcp-protocol-version", value);
     }
