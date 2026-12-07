@@ -295,3 +295,17 @@ Run `run_5bc330e95b3f` では、HTTP検証画面を含む版 `e3be4a3` を基点
 FjallとPostgreSQLの専用インスタンスで、範囲指定・循環と近道・不可視の中継先・祖先と子孫のページ送り・設定上限2と12を検証した。初回の通し試験では、先頭が `-` の有効なハンドルを検証CLIがオプションとして扱う不具合を検出した。引数処理と回帰試験を `e498038` で追加し、外部APIとHTTP検証画面の全32件が再実行で通過した。
 
 Rustのワークスペース試験258件、追加のPostgreSQL契約試験7件と辞書試験2件、Web単体試験157件が通過した。Rustの整形とClippy、Webの本番ビルドも確認した。[REST・MCPの指定例](external-api.md#距離を指定する) · [設定上限の変更](config.md#周辺関係の探索距離を変更する)
+
+## ユーザオプションのツリーと連携管理
+
+Run `run_4a8337078455`。既存の作業ツリーを記録した `3c2ceb7` に、連携管理APIと検証方式の契約を追加した。3つの外部Codex Workerは共通の基点 `73236498a16eccd1aa9532c1ef0ec5af747bffa5` から別々の子worktreeで実装した。指定と実効のモデル・推論強度は各担当で一致し、3件とも完了した。
+
+| 担当・子worktree | Task / Dispatch | モデル・強度 | 成果 → 統合 |
+| --- | --- | --- | --- |
+| アカウントの連携レコードと失効・settings-tree-data | task_f800e6042098 / ctx_04107a43a96b | gpt-6.2-astra high | f35f6b9・db6744d → 6f298ab・29f88cb |
+| 設定ツリーとPATの権限・settings-tree-screen | task_52daf399f154 / ctx_3badb6db0f56 | gpt-6.2-astra high | a3f973d・f5a845c → 1ce11dc・48fe86e |
+| HTTP・MCP検証・settings-tree-verifier | task_1f0e2a4c76de / ctx_4ad3d7f69715 | gpt-6.2-sol high | 22994f1 → 0ad8133 |
+
+親がTOML設定と配信、MCPのツール一覧のページ送り、PostgreSQLでのOAuth失効試験、両DBのHTTPS受入試験を統合した。実装版は `3c92f5b`。390px幅の画面でも設定ウィンドウを操作でき、ダイアログ本体の表示幅・スクロール幅はともに372pxだった。[操作と保存仕様](account-options.md)
+
+Rustのワークスペース試験264件、専用スキーマでの追加PostgreSQL試験9件、Web単体試験163件が通過した。FjallとPostgreSQLを使ったブラウザー試験は246件が通過し、公開OAuthクライアントのメタデータURLを必要とする2件は未設定のためスキップした。実際のHTTP・MCPリクエスト、新旧PATの切り替え、確認後に連携が増えた場合の全件失効を両DBで確認した。Graphifyは5,679ノード・15,199エッジに更新した。ワークスペースルートの `Cargo.toml` は定義ノードが0件で、追加したRust・TypeScript・試験ファイルのノードを確認した。
