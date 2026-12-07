@@ -845,4 +845,24 @@ async fn mcp_grants_are_read_only_and_audience_bound() {
   let grant = f.auth.oauth_access(&h, MCP).await.unwrap();
   assert!(grant.read && !grant.write);
   assert!(f.auth.oauth_access(&h, REST).await.is_err());
+  let page = management_tests::manage(
+    &f,
+    Request::get("/integrations"),
+    Some(&f.cookie),
+  )
+  .await
+  .1;
+  assert_eq!(page["total"], 1);
+  assert_eq!(
+    page["items"][0]["resource"],
+    format!("{ORIGIN}{MCP}")
+  );
+  assert_eq!(page["items"][0]["write"], false);
+  let revoked = management_tests::revoke_integrations(
+    &f,
+    json!({"all":true,"revision":page["revision"]}),
+  )
+  .await;
+  assert_eq!(revoked, (StatusCode::OK, json!({"revoked":1})));
+  assert!(f.auth.oauth_access(&h, MCP).await.is_err());
 }

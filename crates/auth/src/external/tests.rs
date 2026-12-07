@@ -633,3 +633,288 @@ async fn external_session_requires_csrf_and_is_revoked_on_logout()
   );
   assert!(!guard_passes(&auth, &access).await);
 }
+
+#[tokio::test]
+async fn integration_selection_and_all_revoke_span_pages_and_preserve_document_guards()
+ {
+  let store: SharedStore = Arc::new(MemoryStore::default());
+  let auth =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let (owner, reader) = login(&auth, "reader").await;
+  let (_, stranger) = login(&auth, "stranger").await;
+  sousarc_documents::seed_sprites(&store, &owner, 8 << 20)
+    .await
+    .unwrap();
+
+  let mut issued = Vec::new();
+  for i in 0..27 {
+    let reply = reader
+      .post(MANAGEMENT, create(&format!("client {i}")))
+      .await;
+    reply.expect(201);
+    issued.push(reply);
+  }
+  let list = "/integrations";
+  let revoke = "/integrations/revoke";
+  let first = reader.call(list, None).await;
+  assert_eq!(first.json["total"], 27);
+  assert_eq!(first.json["items"].as_array().unwrap().len(), 25);
+  let next =
+    format!("{list}?cursor={}", first.field("next_cursor"));
+  let last = reader.call(&next, None).await;
+  assert_eq!(last.json["revision"], first.json["revision"]);
+  assert_eq!(last.json["items"].as_array().unwrap().len(), 2);
+  assert!(last.json["next_cursor"].is_null());
+  let head = &first.json["items"][0];
+  let tail = &last.json["items"][1];
+  for row in [head, tail] {
+    let path =
+      format!("{list}/pat/{}", row["id"].as_str().unwrap());
+    assert_eq!(&reader.call(&path, None).await.json, row);
+    stranger.call(&path, None).await.error(404, "not_found");
+  }
+  let refs = json!({"items": [
+    {"kind":"pat","id":head["id"]}, {"kind":"pat","id":tail["id"]}
+  ]});
+  let invalid = json!({"items": [
+    {"kind":"pat","id":head["id"]}, {"kind":"oauth","id":tail["id"]}
+  ]});
+  reader
+    .post(revoke, invalid)
+    .await
+    .error(404, "not_found");
+  stranger
+    .post(revoke, refs.clone())
+    .await
+    .error(404, "not_found");
+  for (origin, csrf) in
+    [(ORIGIN, "0"), ("https://other.example", "1")]
+  {
+    let request = Request::post(revoke)
+      .header(header::CONTENT_TYPE, "application/json")
+      .header(
+        header::COOKIE,
+        format!(
+          "{SESSION_COOKIE}={}",
+          reader.session.as_ref().unwrap()
+        ),
+      )
+      .header(header::ORIGIN, origin)
+      .header("x-sousarc-csrf", csrf)
+      .body(Body::from(refs.to_string()))
+      .unwrap();
+    reader.send(request).await.error(403, "forbidden");
+  }
+  let guard = auth
+    .personal_access(&bearer(issued[0].field("token")), REST)
+    .await
+    .unwrap();
+  assert_eq!(
+    reader.post(revoke, refs).await.json,
+    json!({"revoked":2})
+  );
+  assert!(!guard_passes(&auth, &guard).await);
+  reader
+    .call(&next, None)
+    .await
+    .error(409, "stale_cursor");
+  reader
+    .post(
+      revoke,
+      json!({"all":true,"revision":first.field("revision")}),
+    )
+    .await
+    .error(409, "stale_cursor");
+  let remaining = reader.call(list, None).await;
+  assert_eq!(remaining.json["total"], 25);
+  for name in ["additional", "one more"] {
+    reader.post(MANAGEMENT, create(name)).await.expect(201);
+  }
+  reader.post(revoke, json!({"all":true,"revision":remaining.field("revision")})).await.error(409, "stale_cursor");
+  let fresh = reader.call(list, None).await;
+  assert_eq!(fresh.json["total"], 27);
+  assert_eq!(
+    reader
+      .post(
+        revoke,
+        json!({"all":true,"revision":fresh.field("revision")})
+      )
+      .await
+      .json,
+    json!({"revoked":27})
+  );
+  assert_eq!(reader.call(list, None).await.json["total"], 0);
+  assert_eq!(
+    reader.call(MANAGEMENT, None).await.json["tokens"],
+    json!([])
+  );
+  for credential in issued {
+    assert!(
+      auth
+        .personal_access(
+          &bearer(credential.field("token")),
+          MCP
+        )
+        .await
+        .is_err()
+    );
+  }
+}
+
+#[tokio::test]
+async fn integration_pat_migration_and_reissue_preserve_live_and_expired_originals()
+ {
+  let store: SharedStore = Arc::new(MemoryStore::default());
+  let auth =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let (owner, reader) = login(&auth, "reader").await;
+  let (_, stranger) = login(&auth, "stranger").await;
+  sousarc_documents::seed_sprites(&store, &owner, 8 << 20)
+    .await
+    .unwrap();
+
+  let mut batch = Batch::default();
+  let expired = persisted_token(
+    &mut batch,
+    "auth/personal/grants/reader/",
+    1,
+    &owner.key,
+    1,
+  );
+  assert!(store.commit(batch).await.unwrap());
+  let old = reader.post(MANAGEMENT, create("original")).await;
+  let live_owner_key = crate::integrations::record_key(
+    &owner.key,
+    1,
+    crate::integrations::Kind::Pat,
+    old.field("id"),
+  );
+  assert!(
+    store
+      .commit(Batch {
+        writes: vec![(live_owner_key, None)],
+        ..Default::default()
+      })
+      .await
+      .unwrap()
+  );
+  let (a, b) = tokio::join!(
+    reader.call("/integrations", None),
+    reader.call("/integrations", None)
+  );
+  assert_eq!(a.json, b.json);
+  assert_eq!(a.json["total"], 1);
+  let detail = format!("/integrations/pat/{expired}");
+  assert_eq!(
+    reader.call(&detail, None).await.json["expires_at"],
+    2
+  );
+  stranger
+    .call(&detail, None)
+    .await
+    .error(404, "not_found");
+  for previous in [&expired, old.field("id")] {
+    let mut input = create("replacement");
+    input["replaces_id"] = json!(previous);
+    let replacement = reader.post(MANAGEMENT, input).await;
+    replacement.expect(201);
+    let id = replacement.field("id");
+    let detail = reader
+      .call(&format!("/integrations/pat/{id}"), None)
+      .await;
+    assert_eq!(detail.json["replaces_id"], previous);
+    let list = reader.call(MANAGEMENT, None).await;
+    assert_eq!(list.json["tokens"][0]["replaces_id"], previous);
+  }
+  assert!(
+    auth
+      .personal_access(&bearer(old.field("token")), REST)
+      .await
+      .is_ok()
+  );
+  let mut missing = create("invalid replacement");
+  missing["replaces_id"] = json!(Uuid::now_v7());
+  reader
+    .post(MANAGEMENT, missing)
+    .await
+    .error(404, "not_found");
+  assert_eq!(
+    reader.call("/integrations", None).await.json["total"],
+    3
+  );
+  assert_eq!(
+    store
+      .scan("auth/integrations/owner/")
+      .await
+      .unwrap()
+      .len(),
+    4
+  );
+}
+
+#[tokio::test]
+async fn integration_all_rolls_back_when_one_member_expires_waiting_for_the_writer()
+ {
+  use std::time::{SystemTime, UNIX_EPOCH};
+
+  let store = Arc::new(MemoryStore::default());
+  let auth =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let (user, client) = login(&auth, "reader").await;
+  sousarc_documents::seed_sprites(
+    &auth.0.store,
+    &user,
+    8 << 20,
+  )
+  .await
+  .unwrap();
+  let live =
+    client.post(MANAGEMENT, create("still live")).await;
+  live.expect(201);
+  let mut batch = Batch::default();
+  let prefix = "auth/personal/grants/reader/";
+  let deadline = now() + 2;
+  let id = persisted_token(&mut batch, prefix, 1, &user.key, 1);
+  let raw = batch.writes[0].1.as_ref().unwrap();
+  let mut legacy: Value = serde_json::from_slice(raw).unwrap();
+  legacy["info"]["expires_at"] = json!(deadline);
+  batch.writes[0].1 =
+    Some(serde_json::to_vec(&legacy).unwrap());
+  assert!(store.commit(batch).await.unwrap());
+
+  let page = client.call("/integrations", None).await;
+  assert_eq!(page.json["total"], 2);
+  let writer = store.writer.lock().await;
+  let revoke = client.post(
+    "/integrations/revoke",
+    json!({"all":true,"revision":page.field("revision")}),
+  );
+  tokio::pin!(revoke);
+  let wait = (UNIX_EPOCH + Duration::from_secs(deadline))
+    .duration_since(SystemTime::now())
+    .unwrap();
+  tokio::select! {
+    biased;
+    _ = &mut revoke => panic!("revocation completed while the writer was held"),
+    () = tokio::time::sleep(wait) => {}
+  }
+  drop(writer);
+  revoke.await.error(409, "stale_cursor");
+  assert!(
+    auth
+      .personal_access(&bearer(live.field("token")), REST)
+      .await
+      .is_ok()
+  );
+  assert!(
+    store
+      .get(&format!("{prefix}{id}"))
+      .await
+      .unwrap()
+      .is_some()
+  );
+  assert_eq!(
+    client.call("/integrations", None).await.json["total"],
+    1
+  );
+}

@@ -6,7 +6,7 @@ use grants::{
 
 const LIST: &str = "/oauth-grants";
 
-async fn manage(
+pub(super) async fn manage(
   f: &BrowserTest,
   req: Builder,
   cookie: Option<&str>,
@@ -334,4 +334,145 @@ async fn existing_unindexed_grants_get_their_effective_expiry_and_are_pruned()
     204
   );
   assert!(store.scan(OWNER_PREFIX).await.unwrap().is_empty());
+}
+
+pub(super) async fn revoke_integrations(
+  f: &BrowserTest,
+  request: Value,
+) -> (StatusCode, Value) {
+  let response = f
+    .auth
+    .router()
+    .oneshot(
+      Request::post("/integrations/revoke")
+        .header(header::ORIGIN, ORIGIN)
+        .header("x-sousarc-csrf", "1")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(
+          header::COOKIE,
+          format!("{SESSION_COOKIE}={}", f.cookie),
+        )
+        .body(Body::from(request.to_string()))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+  let status = response.status();
+  let raw = to_bytes(response.into_body(), 4096).await.unwrap();
+  (status, serde_json::from_slice(&raw).unwrap())
+}
+
+#[tokio::test]
+async fn migrated_integration_revocation_wins_over_refresh_and_redeemed_code()
+ {
+  let f = BrowserTest::new().await;
+  let code = f.authorize().await;
+  let pair = f.exchange(&exchange(&code)).await.1;
+  let access = bearer(pair["access_token"].as_str().unwrap());
+  let store = &f.auth.0.store;
+  let mut batch = Batch::default();
+  // Simulate a deployment which had already finished the earlier OAuth
+  // owner-index migration, with no combined integration records yet.
+  for (key, _) in
+    store.scan("auth/integrations/").await.unwrap()
+  {
+    batch.writes.push((key, None));
+  }
+  for (key, raw) in store.scan(GRANT_PREFIX).await.unwrap() {
+    let mut old: Value = serde_json::from_slice(&raw).unwrap();
+    old.as_object_mut().unwrap().remove("client_name");
+    batch
+      .writes
+      .push((key, Some(serde_json::to_vec(&old).unwrap())));
+  }
+  batch.writes.push((
+    "auth/oauth/migrations/owner-index-v1".into(),
+    Some(vec![]),
+  ));
+  assert!(store.commit(batch).await.unwrap());
+
+  let (one, two) = tokio::join!(
+    manage(&f, Request::get("/integrations"), Some(&f.cookie)),
+    manage(
+      &f,
+      Request::get("/integrations"),
+      Some(&f.second_cookie)
+    )
+  );
+  assert_eq!(one, two);
+  assert_eq!(one.1["total"], 1);
+  let row = &one.1["items"][0];
+  assert_eq!(row["kind"], "oauth");
+  assert_eq!(row["client_id"], CLIENT);
+  assert_eq!(row["name"], CLIENT);
+  assert_eq!(row["resource"], RESOURCE);
+  let path = format!(
+    "/integrations/oauth/{}",
+    row["id"].as_str().unwrap()
+  );
+  assert_eq!(
+    manage(&f, Request::get(&path), Some(&f.cookie)).await.1,
+    *row
+  );
+  let guard = f.auth.oauth_access(&access, REST).await.unwrap();
+  let rotate = refresh(pair["refresh_token"].as_str().unwrap());
+  let (removed, rotated) = tokio::join!(
+    revoke_integrations(
+      &f,
+      json!({"items":[{"kind":"oauth","id":row["id"]}]})
+    ),
+    f.exchange(&rotate)
+  );
+  assert_eq!(removed, (StatusCode::OK, json!({"revoked":1})));
+  assert!(f.auth.oauth_access(&access, REST).await.is_err());
+  if rotated.0 == StatusCode::OK {
+    assert!(
+      f.auth
+        .oauth_access(
+          &bearer(rotated.1["access_token"].as_str().unwrap()),
+          REST
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+      f.exchange(&refresh(
+        rotated.1["refresh_token"].as_str().unwrap()
+      ))
+      .await
+      .1["error"],
+      "invalid_grant"
+    );
+  } else {
+    assert_eq!(rotated.1["error"], "invalid_grant");
+  }
+  assert_eq!(
+    f.exchange(&rotate).await.1["error"],
+    "invalid_grant"
+  );
+  assert_eq!(
+    f.exchange(&exchange(&code)).await.1["error"],
+    "invalid_grant"
+  );
+  assert!(
+    !store
+      .commit(Batch {
+        checks: guard.checks,
+        writes: vec![]
+      })
+      .await
+      .unwrap()
+  );
+  assert_eq!(
+    manage(&f, Request::get(&path), Some(&f.cookie)).await.0,
+    404
+  );
+  assert!(
+    store
+      .scan("auth/integrations/owner/")
+      .await
+      .unwrap()
+      .is_empty()
+  );
+  assert_eq!(list(&f, &f.cookie).await, json!([]));
 }

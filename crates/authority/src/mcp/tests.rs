@@ -38,7 +38,7 @@ struct Fixture {
   store: SharedStore,
   alice: User,
   auth: Auth,
-  _dir: TestDir,
+  _dir: Option<TestDir>,
 }
 
 impl Fixture {
@@ -48,11 +48,24 @@ impl Fixture {
         .join(format!("sousarc-mcp-{}", Uuid::now_v7())),
     );
     let store = sousarc_fjall::open(&dir.0).unwrap();
+    Self::with_store(store, Some(dir)).await
+  }
+
+  async fn with_store(
+    store: SharedStore,
+    dir: Option<TestDir>,
+  ) -> Self {
     let config: AuthConfig = serde_json::from_value(json!({
       "public_origin": ORIGIN, "rp_id": "localhost"
     }))
     .unwrap();
-    let auth = Auth::new(store.clone(), config).unwrap();
+    let auth = Auth::for_authority(
+      store.clone(),
+      config,
+      "host/listener-A",
+    )
+    .await
+    .unwrap();
     let alice = User {
       id: "alice".into(),
       key: Uuid::now_v7().to_string(),
@@ -173,12 +186,16 @@ async fn body(response: Response) -> Value {
 }
 
 async fn issue_grant(app: &Router) -> String {
+  issue_grant_with_cookie(app, ALICE_TOKEN).await
+}
+
+async fn issue_grant_with_cookie(
+  app: &Router,
+  session: &str,
+) -> String {
   let result = send(
     app,
-    browser(
-      post_json("/api/v1/search/delegations"),
-      ALICE_TOKEN,
-    ),
+    browser(post_json("/api/v1/search/delegations"), session),
     json!({"book": BOOK}).to_string(),
   )
   .await;
@@ -524,4 +541,257 @@ async fn mcp_matches_document_search_for_the_delegated_book() {
   )
   .await;
   assert_eq!(inaccessible.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn integration_revocation_session_loss_and_restart_end_search_delegations()
+ {
+  verify_delegation_management(Fixture::new().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database in SOUSARC_TEST_POSTGRES_URL"]
+async fn postgres_delegation_management_across_issuers() {
+  let url = std::env::var("SOUSARC_TEST_POSTGRES_URL").unwrap();
+  let store = sousarc_postgres::open(&url).await.unwrap();
+  assert!(store.scan("auth/").await.unwrap().is_empty());
+  verify_delegation_management(
+    Fixture::with_store(store, None).await,
+  )
+  .await;
+}
+
+async fn verify_delegation_management(fixture: Fixture) {
+  let read = stub(Arc::new(AtomicBool::new(true)));
+  let app = fixture.app(read.clone());
+  let list = "/api/v1/auth/integrations";
+  let revoke = "/api/v1/auth/integrations/revoke";
+  let token = issue_grant(&app).await;
+  let request = || browser(Request::get(list), ALICE_TOKEN);
+  let page = body(send(&app, request(), "").await).await;
+  assert_eq!(page["total"], 1);
+  let row = &page["items"][0];
+  assert_eq!(row["kind"], "mcp_delegation");
+  assert_eq!(row["read"], true);
+  assert_eq!(row["write"], false);
+  assert_eq!(row["target"], json!({"kind":"book","key":BOOK}));
+  let id =
+    Uuid::parse_str(row["id"].as_str().unwrap()).unwrap();
+  assert_eq!(id.get_version_num(), 7);
+  let serialized = page.to_string();
+  for private in [
+    &token,
+    ALICE_HASH,
+    ALICE_TOKEN,
+    "digest",
+    "session_hash",
+    "process",
+  ] {
+    assert!(!serialized.contains(private));
+  }
+  let detail = format!("{list}/mcp_delegation/{id}");
+  assert_eq!(
+    body(
+      send(
+        &app,
+        browser(Request::get(&detail), ALICE_TOKEN),
+        ""
+      )
+      .await
+    )
+    .await,
+    *row
+  );
+
+  let peer_app = |identity: &'static str| {
+    let store = fixture.store.clone();
+    let read = read.clone();
+    async move {
+      let config = serde_json::from_value(
+        json!({"public_origin":ORIGIN, "rp_id":"localhost"}),
+      )
+      .unwrap();
+      let auth = Auth::for_authority(store, config, identity)
+        .await
+        .unwrap();
+      Router::new()
+        .nest("/api/v1/auth", auth.router())
+        .nest("/api/v1", router(auth, read))
+    }
+  };
+  let other_app = peer_app("host/listener-B").await;
+  assert_eq!(
+    body(send(&other_app, request(), "").await).await,
+    page
+  );
+  assert_eq!(
+    body(
+      send(
+        &other_app,
+        browser(Request::get(&detail), ALICE_TOKEN),
+        ""
+      )
+      .await
+    )
+    .await,
+    *row
+  );
+  let call = search_call(json!({"query":"test"}));
+  assert_eq!(
+    send(&other_app, mcp_post(&token), call.clone())
+      .await
+      .status(),
+    401
+  );
+  assert_eq!(
+    body(
+      send(
+        &other_app,
+        browser(post_json(revoke), ALICE_TOKEN),
+        json!({"items":[{"kind":"mcp_delegation","id":id}]})
+          .to_string()
+      )
+      .await
+    )
+    .await,
+    json!({"revoked":1})
+  );
+  assert_eq!(
+    send(&app, mcp_post(&token), call.clone())
+      .await
+      .status(),
+    401
+  );
+  assert_eq!(
+    body(send(&app, request(), "").await).await["total"],
+    0
+  );
+
+  // Both listeners can issue grants. The confirmation on B covers A as well.
+  let issued_a = issue_grant(&app).await;
+  let issued_b = issue_grant(&other_app).await;
+  let shared =
+    body(send(&other_app, request(), "").await).await;
+  assert_eq!(shared["total"], 2);
+  let all = json!({"all":true,"revision":shared["revision"]});
+  assert_eq!(
+    body(
+      send(
+        &other_app,
+        browser(post_json(revoke), ALICE_TOKEN),
+        all.to_string()
+      )
+      .await
+    )
+    .await,
+    json!({"revoked":2})
+  );
+  assert_eq!(
+    send(&app, mcp_post(&issued_a), call.clone())
+      .await
+      .status(),
+    401
+  );
+  assert_eq!(
+    send(&other_app, mcp_post(&issued_b), call.clone())
+      .await
+      .status(),
+    401
+  );
+  // A second session of the owner can see a grant disappear on logout.
+  let other_session = format!("auth/session/{BOB_HASH}");
+  let raw = fixture
+    .store
+    .get(&format!("auth/session/{ALICE_HASH}"))
+    .await
+    .unwrap();
+  assert!(
+    fixture
+      .store
+      .commit(Batch {
+        writes: vec![(other_session, raw)],
+        ..Default::default()
+      })
+      .await
+      .unwrap()
+  );
+  let second = issue_grant(&app).await;
+  let page = body(
+    send(&app, browser(Request::get(list), BOB_TOKEN), "")
+      .await,
+  )
+  .await;
+  assert_eq!(page["total"], 1);
+  let logout =
+    browser(post_json("/api/v1/auth/logout"), ALICE_TOKEN);
+  assert!(send(&app, logout, "{}").await.status().is_success());
+  assert_eq!(
+    body(
+      send(&app, browser(Request::get(list), BOB_TOKEN), "")
+        .await
+    )
+    .await["total"],
+    0
+  );
+  assert_eq!(
+    send(
+      &app,
+      browser(post_json(revoke), BOB_TOKEN),
+      json!({"all":true,"revision":page["revision"]})
+        .to_string()
+    )
+    .await
+    .status(),
+    409
+  );
+  assert_eq!(
+    send(&app, mcp_post(&second), call).await.status(),
+    401
+  );
+  // Replace A using the same listener identity. B retains its own grant.
+  let live_a = issue_grant_with_cookie(&app, BOB_TOKEN).await;
+  let live_b =
+    issue_grant_with_cookie(&other_app, BOB_TOKEN).await;
+  let list_survivors =
+    || browser(Request::get(list), BOB_TOKEN);
+  let before =
+    body(send(&other_app, list_survivors(), "").await).await;
+  assert_eq!(before["total"], 2);
+  let restarted = peer_app("host/listener-A").await;
+  let after =
+    body(send(&restarted, list_survivors(), "").await).await;
+  assert_eq!(after["total"], 1);
+  assert_eq!(
+    body(send(&other_app, list_survivors(), "").await).await,
+    after
+  );
+  assert_eq!(
+    send(
+      &other_app,
+      browser(post_json(revoke), BOB_TOKEN),
+      json!({"all":true,"revision":before["revision"]})
+        .to_string()
+    )
+    .await
+    .status(),
+    409
+  );
+  let ping =
+    json!({"jsonrpc":"2.0","id":1,"method":"ping"}).to_string();
+  assert_eq!(
+    send(&restarted, mcp_post(&live_a), ping.clone())
+      .await
+      .status(),
+    401
+  );
+  assert_eq!(
+    send(&app, mcp_post(&live_a), ping.clone())
+      .await
+      .status(),
+    401
+  );
+  assert_eq!(
+    send(&other_app, mcp_post(&live_b), ping).await.status(),
+    200
+  );
 }
