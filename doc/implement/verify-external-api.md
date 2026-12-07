@@ -49,8 +49,10 @@ npm --prefix web ci
 npm --prefix web exec -- playwright install chromium firefox webkit
 npm --prefix web run build
 cargo build --locked -p sousarc-authority -p sousarc-content -p xtask
-npm --prefix web run test:e2e -- external-api.spec.ts external-api-options.spec.ts \
-  options.spec.ts oauth-cimd.spec.ts search-connectors.spec.ts reader-actions.spec.ts
+npm --prefix web run test:e2e -- browsing.spec.ts external-api.spec.ts external-api-options.spec.ts \
+  account-integrations.spec.ts options.spec.ts oauth-cimd.spec.ts search-connectors.spec.ts reader-actions.spec.ts
 ```
+
+`browsing.spec.ts` は、見出しUUIDによる節の取得、索引のページ送り、複数セッションの現在地と履歴、無操作期限とトークンの失効を両DBで確認します。
 
 この組み合わせでは、公開HTTPSからの検索・取得・編集、親子・タグ・双方向のローカルリンク、配信サーバー再起動後のハンドル再利用、MCPと検証CLI、オプション画面でのトークン管理を確認できます。公開CIMDを指定した場合は、実際のメタデータ取得から、ブラウザーでの同意、コード交換、トークン更新、利用者による接続解除までを通して確認します。

@@ -248,7 +248,10 @@ async fn create(
       .commit_before(batch, Some(session.expires_at))
       .await?
     {
-      return Ok(Json(empty_view(&session)).into_response());
+      return Ok(
+        (StatusCode::CREATED, Json(empty_view(&session)))
+          .into_response(),
+      );
     }
     credential(&state, &access).await?;
   }

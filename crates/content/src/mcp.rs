@@ -9,7 +9,7 @@ use crate::{Upstream, external, proxy};
 use axum::{
   extract::{Request, State},
   http::{HeaderMap, header},
-  response::Response,
+  response::{IntoResponse, Response},
 };
 use serde_json::{Map, Value};
 use sousarc_mcp::{RpcError, Service, ToolCall, tool_error};
@@ -64,7 +64,9 @@ impl Service for Upstream {
     &self,
     headers: &HeaderMap,
   ) -> Result<Self::Grant, Response> {
-    external::authenticate_mcp(self, headers).await
+    external::authenticate_mcp(self, headers)
+      .await
+      .map_err(IntoResponse::into_response)
   }
 
   async fn call(
@@ -87,9 +89,21 @@ impl Service for Upstream {
       ));
     }
     let output = presentation::Output::prepare(&mut tool)?;
-    let response =
+    let mut response =
       external::invoke_mcp(&grant, &tool.name, tool.arguments)
         .await?;
-    output.render(&tool.name, response).await
+    let pending = response
+      .extensions_mut()
+      .remove::<external::PendingSessionRead>();
+    let result = output.render(&tool.name, response).await?;
+    if result["isError"] != true
+      && let Some(read) = pending
+      && let Err(error) = grant.finish_read(read).await
+    {
+      return Ok(
+        presentation::domain_error(error.into_response()).await,
+      );
+    }
+    Ok(result)
   }
 }

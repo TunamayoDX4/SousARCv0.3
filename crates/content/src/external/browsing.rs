@@ -17,7 +17,7 @@ use base64::{
   Engine, engine::general_purpose::URL_SAFE_NO_PAD,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::json;
 use sousarc_model::external::browsing::{
   BrowseScope, BrowseSession, CursorAction, MoveCursor,
   StartSession,
@@ -94,8 +94,7 @@ fn query_component(raw: &str) -> Result<String> {
   }
   let value = String::from_utf8(decoded)
     .map_err(|_| Failure::invalid())?;
-  if value.is_empty()
-    || value.trim() != value
+  if value.trim().is_empty()
     || value.chars().any(char::is_control)
   {
     return Err(Failure::invalid());
@@ -369,14 +368,28 @@ fn no_position() -> Failure {
   Failure::new(StatusCode::CONFLICT, "no_current_document")
 }
 
-async fn finish_read(
+#[derive(Clone)]
+pub(crate) struct PendingSessionRead {
+  pub(super) code: String,
+  pub(super) revision: u64,
+}
+
+pub(super) async fn finish_read(
   call: &Call,
   code: &str,
   revision: u64,
-  reply: Response,
+  mut reply: Response,
 ) -> Result<Response> {
   if reply.status().is_success() {
-    finish(call, code, revision).await?;
+    if call.channel == "mcp" {
+      // MCP still has to render its selected representation within the wire budget.
+      reply.extensions_mut().insert(PendingSessionRead {
+        code: code.to_owned(),
+        revision,
+      });
+    } else {
+      finish(call, code, revision).await?;
+    }
   }
   Ok(reply)
 }
@@ -458,27 +471,7 @@ async fn session_search(
   .await
 }
 
-pub(super) async fn scoped_search(
-  call: &Call,
-  code: &str,
-  body: Value,
-  scope: BrowseScope,
-) -> Result<Response> {
-  if !body.is_object() {
-    return Err(Failure::invalid());
-  }
-  let body = encode(&body)?;
-  if body.len() > SMALL {
-    return Err(Failure::new(
-      StatusCode::PAYLOAD_TOO_LARGE,
-      "invalid_request",
-    ));
-  }
-  let _: SearchRequest = object(&body)?;
-  search_position(call, code, body, scope).await
-}
-
-async fn search_position(
+pub(super) async fn search_position(
   call: &Call,
   code: &str,
   body: Bytes,

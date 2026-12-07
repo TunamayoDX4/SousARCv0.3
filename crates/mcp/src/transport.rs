@@ -142,10 +142,9 @@ pub async fn respond<S: Service>(
       Ok(config) => config,
       Err(status) => return status.into_response(),
     };
-  if let Err(response) =
-    envelope::validate_version(&parts.headers)
+  if let Err(error) = envelope::validate_version(&parts.headers)
   {
-    return response;
+    return error.into_response();
   }
   if !parts
     .headers
@@ -177,7 +176,7 @@ pub async fn respond<S: Service>(
 
   let (bytes, id) = match envelope::validate(bytes) {
     Ok(valid) => valid,
-    Err(response) => return response,
+    Err(error) => return error.into_response(),
   };
   let (dispatch, mut requests) = mpsc::channel(1);
   let handler = Handler {

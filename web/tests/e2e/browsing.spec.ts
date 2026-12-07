@@ -82,7 +82,7 @@ test('索引の順序・見出しUUIDとリンクをRESTとMCPの両方で読め
   expect(ssdf.children.length).toBeGreaterThan(0)
   const explicit = await pat.tool<Section>('get_section', { handle, heading_id: section.heading_id, format: 'json' })
   expect(isDeepStrictEqual(explicit.structuredContent, ssdf), 'same SSDF section over both protocols').toBe(true)
-  const s = json<Session>(await pat.rest('POST', '/sessions', {}), [200, 201])
+  const s = json<Session>(await pat.rest('POST', '/sessions', {}), [201])
   const pathS = sessionPath(s.session_code)
   const current = json<Session>(await pat.rest('PATCH', pathS + '/cursor', {
     action: 'open', url: section.href, base_revision: 0,
@@ -94,6 +94,12 @@ test('索引の順序・見出しUUIDとリンクをRESTとMCPの両方で読め
   const markdown = await pat.tool('get_section', { ...args, heading_id: section.heading_id })
   expect(hasText(markdown.content, '古木の洞')).toBe(true)
   expect(hasText(markdown.content, winter.title)).toBe(false)
+  const mixed = await pat.tool<{ key: string; handle: string; heading_id: string; revision: string }>(
+    'get_section', { ...args, format: 'json_markdown' },
+  )
+  expect(mixed.structuredContent).toMatchObject({ key: life.key, handle, heading_id: section.heading_id })
+  expect(mixed.structuredContent.revision).toBeTruthy()
+  expect(hasText(mixed.content, '古木の洞')).toBe(true)
   const currentIndex = json<Index>(await pat.rest('GET', pathS + '/current/index'))
   expect(isDeepStrictEqual(currentIndex, index), 'same index for the session and document handle').toBe(true)
   const exported = await pat.rest('GET', pathS + '/current/export')
@@ -153,7 +159,7 @@ test('50見出しずつ索引を読み、改版後は古いカーソルを拒否
 
 test('同じPATの二つの現在地を独立に保ち、直属のPage・検索範囲・履歴を共有する', async ({ browse, library }) => {
   const pat = await browse.issue('navigation', true)
-  const first = json<Session>(await pat.rest('POST', '/sessions', {}), [200, 201])
+  const first = json<Session>(await pat.rest('POST', '/sessions', {}), [201])
   const second = (await pat.tool<Session>('manage_session', { action: 'create' })).structuredContent
   for (const s of [first, second]) {
     expect(s.session_code).toMatch(/^navigation:[A-Za-z0-9_-]+$/)
@@ -234,7 +240,7 @@ test('同名の別PAT・無効な権限・失効済みPATからのセッショ�
   const pat = await browse.issue('same.pat-01_~', true)
   const second = await browse.issue('same.pat-01_~', true)
   const disabled = await browse.issue('no-session', false)
-  const s = json<Session>(await pat.rest('POST', '/sessions', {}), [200, 201])
+  const s = json<Session>(await pat.rest('POST', '/sessions', {}), [201])
   const path = sessionPath(s.session_code)
   expect(json<{ sessions: Session[] }>(await second.rest('GET', '/sessions')).sessions).toHaveLength(0)
   expect((await second.rest('GET', path)).status).toBe(404)
@@ -251,7 +257,7 @@ test('同名の別PAT・無効な権限・失効済みPATからのセッショ�
   expect((await pat.revoke()).status).toBe(204)
   expect((await pat.rest('GET', path)).status).toBe(401)
   expect((await pat.rpc('manage_session', statusArgs)).status).toBe(401)
-  const own = json<Session>(await second.rest('POST', '/sessions', {}), [200, 201])
+  const own = json<Session>(await second.rest('POST', '/sessions', {}), [201])
   expect(own.session_code).not.toBe(s.session_code)
 })
 
@@ -262,7 +268,7 @@ test('無操作期限の上限と秒単位の失効を適用し、一覧取得�
     expect((await pat.rest('POST', '/sessions', { idle_seconds })).status).toBe(400)
   }
   const before = seconds()
-  const long = json<Session>(await pat.rest('POST', '/sessions', { idle_seconds: max }), [200, 201])
+  const long = json<Session>(await pat.rest('POST', '/sessions', { idle_seconds: max }), [201])
   expect(long.idle_seconds).toBe(max)
   expect(long.expires_at).toBeGreaterThanOrEqual(before + max)
   expect(long.expires_at).toBeLessThanOrEqual(Math.min(seconds() + max, pat.expiresAt))

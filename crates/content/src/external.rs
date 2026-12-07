@@ -1,6 +1,7 @@
 //! Public handles are owner-local leases. Only the mTLS authority decides which documents a grant can use.
 mod authority;
 mod browsing;
+pub(crate) use browsing::PendingSessionRead;
 mod operations;
 mod outline;
 pub(crate) use operations::{
@@ -312,6 +313,15 @@ async fn export(
     .map_err(|_| Failure::invalid())?;
   read(&call, &id, Projection::Export(q)).await
 }
+/// Resolved identifiers for a mixed Markdown and structured MCP response.
+#[derive(Clone)]
+pub(crate) struct ReadReference {
+  pub key: Uuid,
+  pub handle: String,
+  pub revision: String,
+  pub heading_id: Option<Uuid>,
+}
+
 async fn read(
   call: &Call,
   id: &str,
@@ -320,11 +330,24 @@ async fn read(
   call.require(call.principal.read)?;
   let handle = call.lookup(id).await?;
   let snapshot = call.snapshot(handle.key).await?;
-  let reply =
+  let reference =
+    (call.channel == "mcp").then(|| ReadReference {
+      key: handle.key,
+      handle: handle.id.clone(),
+      revision: snapshot.version.revision.clone(),
+      heading_id: match &projection {
+        Projection::Section(q) => q.heading_id,
+        _ => None,
+      },
+    });
+  let mut reply =
     project(snapshot, projection, call.up.document_limit)
       .await?;
   if reply.status().is_success() {
     call.touch(&handle).await?;
+    if let Some(reference) = reference {
+      reply.extensions_mut().insert(reference);
+    }
   }
   Ok(reply)
 }

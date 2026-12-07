@@ -90,12 +90,30 @@ impl Output {
   }
 
   pub(super) async fn render(
-    self,
+    mut self,
     name: &str,
     response: Response,
   ) -> Result<Value, RpcError> {
     if !response.status().is_success() {
       return Ok(domain_error(response).await);
+    }
+    if self.format == Format::JsonMarkdown
+      && prose(name)
+      && let Some(target) = response
+        .extensions()
+        .get::<crate::external::ReadReference>(
+      )
+    {
+      self.identifiers.insert("key".into(), json!(target.key));
+      self
+        .identifiers
+        .insert("handle".into(), json!(target.handle));
+      self
+        .identifiers
+        .insert("revision".into(), json!(target.revision));
+      if let Some(id) = target.heading_id {
+        self.identifiers.insert("heading_id".into(), json!(id));
+      }
     }
     let closed = name == "manage_session"
       && self.identifiers.get("action")
@@ -191,7 +209,7 @@ fn oversized() -> Value {
   )
 }
 
-async fn domain_error(response: Response) -> Value {
+pub(super) async fn domain_error(response: Response) -> Value {
   let status = response.status().as_u16();
   let body = to_bytes(response.into_body(), 4096)
     .await

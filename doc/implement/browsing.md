@@ -45,6 +45,12 @@
 
 `GET /documents/{handle}/index` または `get_index` で、SSDF本文の見出しを文書順に取得します。JSONは `{items,total,next_cursor?}`。1ページ50見出しです。各項目は `heading_id,parent_id,level,depth,title,node_handle,href` を持ちます。levels に H1〜H6 の数値範囲（例 2、1..=3、2..4、..=3、3..）を指定できます。省略時は全レベルです。ページ送りでは同じ文書・版・範囲の cursor を渡します。改版後は409を受けて先頭から取得します。get_sectionでは heading と occurrence の代わりに heading_id を指定できます。
 
-MCPの本文・節・ノードは既定でMarkdown、検索・索引・一覧・現在地はMarkdownと構造化JSONを返します。format には markdown、text、json、json_markdown を指定できます。文書・ノードのHTML出力も利用できます。RESTの索引は既定がJSONで、format=markdown または text も指定できます。RESTの文書 export は既定がMarkdownです。
+MCPの本文・節・ノードは既定でMarkdown、検索・索引・一覧・現在地はMarkdownと構造化JSONを返します。format には markdown、text、json、json_markdown を指定できます。本文・節・ノードの `json_markdown` では、Markdown本文に加えて、解決した文書のUUID、ハンドル、版を `structuredContent` から取得できます。HTML出力も利用できます。RESTの索引は既定がJSONで、format=markdown または text も指定できます。RESTの文書 export は既定がMarkdownです。
 
 RESTの索引をMarkdownまたは平文で読む場合は、応答ヘッダー `X-SousARC-Total` で対象件数、`X-SousARC-Next-Cursor` で次ページを確認できます。
+
+## 索引とMCPサーバーの実装
+
+SousARC v0.2（`e83d23b5`）では、`crates/sousarc-mcp/src/lib.rs` の `document_index_tool` が `document_get(part="index")` の結果を組み立て、見出しリンクを文書順に50件ずつ返します。v0.3でも見出し単位でページを区切ります。見出しのUUIDは文書UUIDとSSDFに保存した8バイトのアンカーから生成します。同じ文書で見出しの題名や順番が変わっても、アンカーが維持されれば同じUUIDでその節を開けます。[SSDFの索引と出力](../../crates/ssdf/src/external.rs)
+
+公開MCPはRust SDK `rmcp 3.12.1` のStreamable HTTPを使い、各POSTでBearerを照合します。対応するプロトコル版は `2025-11-25` と `2025-06-18` です。MCP接続を張り直しても、保存された現在地は同じPATと `session_code` で読み出せます。RESTとMCPの読み取りは、同じ文書・権限・版の取得処理を通ります。[共通の取得処理](../../crates/content/src/external/operations.rs) · [MCPの通信処理](../../crates/mcp/src/transport.rs) · [MCPの通信仕様](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [ツール応答の仕様](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)

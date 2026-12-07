@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 
 pub(super) fn validate_version(
   headers: &HeaderMap,
-) -> Result<(), Response> {
+) -> Result<(), Rejection> {
   let mut versions = headers.get_all(VERSION_HEADER).iter();
   if let Some(version) = versions.next()
     && (versions.next().is_some()
@@ -65,7 +65,7 @@ fn wide_id(id: &Value) -> bool {
 
 pub(super) fn validate(
   bytes: Bytes,
-) -> Result<(Bytes, Option<Value>), Response> {
+) -> Result<(Bytes, Option<Value>), Rejection> {
   let invalid = || {
     rpc_error(
       StatusCode::BAD_REQUEST,
@@ -109,7 +109,7 @@ pub(super) fn validate(
     {
       return Ok((bytes, None));
     }
-    return Err(StatusCode::BAD_REQUEST.into_response());
+    return Err(Rejection(StatusCode::BAD_REQUEST, None));
   }
   if !valid_meta {
     return Err(rpc_error(
@@ -166,13 +166,29 @@ pub(super) fn validate(
   Ok((bytes, message.id))
 }
 
+pub(super) struct Rejection(StatusCode, Option<Value>);
+
+impl IntoResponse for Rejection {
+  fn into_response(self) -> Response {
+    match self.1 {
+      Some(error) => (self.0, Json(error)).into_response(),
+      None => self.0.into_response(),
+    }
+  }
+}
+
 fn rpc_error(
   status: StatusCode,
   id: Option<Value>,
   code: i32,
   message: &str,
-) -> Response {
-  (status, Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))).into_response()
+) -> Rejection {
+  Rejection(
+    status,
+    Some(
+      json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}),
+    ),
+  )
 }
 
 pub(super) async fn bounded_response(
@@ -193,7 +209,8 @@ pub(super) async fn bounded_response(
       id,
       -32603,
       "Tool response exceeded the size limit",
-    );
+    )
+    .into_response();
   };
   // rmcp 3.x stores numeric IDs in i64. Restore a wide unsigned ID on
   // replies to the legacy requests adapted during validation.

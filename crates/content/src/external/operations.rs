@@ -91,7 +91,7 @@ struct Target {
 enum Operation {
   Locate(Locator),
   Search {
-    body: Value,
+    body: axum::body::Bytes,
     session: Option<String>,
     scope: BrowseScope,
   },
@@ -175,9 +175,11 @@ impl Operation {
         {
           return Err(RpcError::INVALID_PARAMS);
         }
-        let body = Value::Object(args);
-        let _: sousarc_search::SearchRequest =
-          typed(body.clone())?;
+        let request: sousarc_search::SearchRequest =
+          typed(Value::Object(args))?;
+        let body = serde_json::to_vec(&request)
+          .map_err(|_| RpcError::INVALID_PARAMS)?
+          .into();
         return Ok(Self::Search {
           body,
           session,
@@ -266,13 +268,14 @@ impl Operation {
         session: Some(code),
         scope,
       } => {
-        browsing::scoped_search(call, &code, body, scope).await
+        browsing::search_position(call, &code, body, scope)
+          .await
       }
       Self::Search {
         body,
         session: None,
         ..
-      } => search::query(call, encode(&body)?, "/search").await,
+      } => search::query(call, body, "/search").await,
       Self::Manage { action, code, idle } => {
         browsing::manage(call, &action, code.as_deref(), idle)
           .await
@@ -296,11 +299,13 @@ impl Operation {
             current.handle.ok_or_else(Failure::upstream)?
           };
           let reply = read_operation(call, &handle, op).await?;
-          if reply.status().is_success() {
-            browsing::finish(call, &code, session.revision)
-              .await?;
-          }
-          Ok(reply)
+          browsing::finish_read(
+            call,
+            &code,
+            session.revision,
+            reply,
+          )
+          .await
         } else {
           read_operation(
             call,
@@ -317,6 +322,14 @@ impl Operation {
 pub(crate) struct McpGrant(Call);
 
 impl McpGrant {
+  pub(crate) async fn finish_read(
+    &self,
+    pending: super::PendingSessionRead,
+  ) -> Result<()> {
+    browsing::finish(&self.0, &pending.code, pending.revision)
+      .await
+  }
+
   pub(crate) fn sessions(&self) -> bool {
     self.0.principal.sessions
   }
@@ -330,13 +343,9 @@ impl McpGrant {
 pub(crate) async fn authenticate_mcp(
   up: &Upstream,
   headers: &HeaderMap,
-) -> std::result::Result<McpGrant, Response> {
-  let call = Call::start(up, "mcp", headers)
-    .await
-    .map_err(IntoResponse::into_response)?;
-  call
-    .require(call.principal.read)
-    .map_err(IntoResponse::into_response)?;
+) -> Result<McpGrant> {
+  let call = Call::start(up, "mcp", headers).await?;
+  call.require(call.principal.read)?;
   Ok(McpGrant(call))
 }
 

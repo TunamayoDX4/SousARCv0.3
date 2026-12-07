@@ -82,7 +82,12 @@ async fn ok(
 ) -> Value {
   let (code, value) =
     call(app, grant, method, path, body).await;
-  assert_eq!(code, StatusCode::OK, "{method} {path} {value}");
+  let expected = if method == "POST" && path == "/sessions" {
+    StatusCode::CREATED
+  } else {
+    StatusCode::OK
+  };
+  assert_eq!(code, expected, "{method} {path} {value}");
   value
 }
 

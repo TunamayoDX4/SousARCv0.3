@@ -1,5 +1,6 @@
 use super::*;
 use axum::{Json, body::Body, extract::State};
+use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
 
@@ -61,7 +62,6 @@ fn request_parsing_preserves_fields_and_rejects_ambiguous_inputs()
     "a=%",
     "a=%2G",
     "a=%ff",
-    "a=+x",
     "a=x%00",
     "=x",
   ] {
@@ -73,7 +73,7 @@ fn request_parsing_preserves_fields_and_rejects_ambiguous_inputs()
   }
   assert!(
     validate_query(
-      &"/?heading=Read+this&cursor=a%26b".parse().unwrap()
+      &"/?heading=+Read+this+&cursor=a%26b".parse().unwrap()
     )
     .is_ok()
   );
@@ -102,6 +102,9 @@ async fn authority(
   let path = uri
     .path()
     .strip_prefix("/internal/external/rest/")
+    .or_else(|| {
+      uri.path().strip_prefix("/internal/external/mcp/")
+    })
     .unwrap();
   let body =
     to_bytes(req.into_body(), SMALL * 2).await.unwrap();
@@ -111,7 +114,7 @@ async fn authority(
     serde_json::from_slice(&body).unwrap()
   };
   if path == "principal" {
-    return Json(json!({"grant_id":"grant","user_key":OWNER,"read":true,"write":false,"sessions": pat != "Bearer disabled"})).into_response();
+    return Json(json!({"grant_id":"grant","user_key":OWNER,"public_origin":"https://test.local","read":true,"write":false,"sessions": pat != "Bearer disabled"})).into_response();
   }
   let mut state = state.lock().unwrap();
   state.calls.push((
@@ -188,7 +191,12 @@ async fn authority(
       )
         .into_response();
     }
-    return Json(json!({"hits":[],"node_hits":[{"document_key":KEY,"node_handle":"AAAAAAAAAAE","snippet":"Intro","field":"body","score":0.5}],"incomplete":false})).into_response();
+    let snippet = if body["query"] == "large" {
+      "x".repeat(LIMIT / 2 + 1)
+    } else {
+      "Intro".to_owned()
+    };
+    return Json(json!({"hits":[],"node_hits":[{"document_key":KEY,"node_handle":"AAAAAAAAAAE","snippet":snippet,"field":"body","score":0.5}],"incomplete":false})).into_response();
   }
   StatusCode::NOT_FOUND.into_response()
 }
@@ -236,7 +244,9 @@ impl Fixture {
     });
     Self {
       state,
-      app: super::super::routes().with_state(up),
+      app: super::super::routes()
+        .route("/mcp", axum::routing::post(crate::mcp::rpc))
+        .with_state(up),
       server,
     }
   }
@@ -252,6 +262,7 @@ impl Fixture {
       .method(method)
       .header(header::AUTHORIZATION, format!("Bearer {token}"))
       .header(header::CONTENT_TYPE, JSON)
+      .header(header::HOST, "test.local")
       .body(if body.is_null() {
         Body::empty()
       } else {
@@ -483,4 +494,32 @@ async fn aliases_read_the_focused_document_and_reject_malformed_selectors_before
     StatusCode::BAD_REQUEST
   );
   assert_eq!(f.touches(), touches);
+}
+
+#[tokio::test]
+async fn mcp_renews_the_session_after_its_selected_format_fits()
+{
+  let f = Fixture::start().await;
+  let query = |term: &str| {
+    json!({
+      "jsonrpc": "2.0", "id": 1, "method":"tools/call",
+      "params": {"name":"search","arguments":{
+        "session_code":CODE, "scope":"global", "format":"json", "query":term
+      }}
+    })
+  };
+  let (status, large) = f
+    .send(Method::POST, "/mcp", query("large"), "enabled")
+    .await;
+  assert_eq!(status, StatusCode::OK);
+  assert_eq!(large["result"]["isError"], true);
+  assert_eq!(f.touches(), 0);
+  let (_, small) = f
+    .send(Method::POST, "/mcp", query("found"), "enabled")
+    .await;
+  assert_eq!(
+    small["result"]["structuredContent"]["node_hits"][0]["document_key"],
+    KEY
+  );
+  assert_eq!(f.touches(), 1);
 }

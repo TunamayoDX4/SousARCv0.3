@@ -16,7 +16,7 @@ use uuid::Uuid;
 #[derive(Clone, Copy)]
 pub(super) struct Channel(pub &'static str);
 
-pub(super) struct Failure {
+pub(crate) struct Failure {
   status: StatusCode,
   code: String,
   challenge: Option<HeaderValue>,
