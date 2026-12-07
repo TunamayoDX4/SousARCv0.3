@@ -44,4 +44,4 @@ Accept: application/json
 | `PATCH` | 文書の指定項目の更新、ノード集合への挿入・置換。一括編集で版が競合した場合は `409`、確定済みの同一要求の再送には保存済みの結果を返す。 |
 | `DELETE` | 所有する個人用トークンを失効させる、またはOAuth接続を解除する。 |
 
-Cloudflareを使う配備では、公開ホストから対応メソッドを確認し、検証CLIで実際に本文付き検索を送ります。オプション画面の「HTTP 検証」からも試せます。[Cloudflare経由の確認手順](verify-external-api.md#cloudflare経由で検索を確認する)
+Cloudflareを使う配備では、公開ホストから対応メソッドを確認し、検証CLIで実際に本文付き検索を送ります。「API設定」の「API検証」でHTTPを選んでも試せます。[Cloudflare経由の確認手順](verify-external-api.md#cloudflare経由で検索を確認する)

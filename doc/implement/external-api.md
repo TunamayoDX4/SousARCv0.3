@@ -4,7 +4,7 @@
 
 ## 検索結果から本文を読む
 
-1. 利用者メニューの「オプション」から「外部API」を開き、対象のWorkshopまたはBookと「読み取り」を選んでトークンを発行します。「検証に使う」を押すと、そのトークンで同じ画面から要求を送れます。
+1. 利用者メニューの「オプション」→「API設定」→「発行済APIトークン一覧」で「新規発行」を開き、対象のWorkshopまたはBookと「読み取り」を選んでトークンを発行します。「検証に使う」を押すと、そのトークンで同じ画面から要求を送れます。
 2. HTTPクライアントから使う場合は、各要求に `Authorization: Bearer <token>` を付けます。JSONを送る要求には `Content-Type: application/json` を付けます。
 3. `QUERY /api/v1/external/search` に次のJSONを送ります。サンプルBookでは、通貨を説明するPageの表セルが `node_hits` に含まれます。
 
@@ -16,7 +16,7 @@
 
 ## HTTP操作
 
-ブラウザーの「オプション → 外部API → HTTP 検証」では、下表の全操作を選んで送信できます。「周辺関係の取得」では関係の種類を選び、必要に応じて「ホップ数（任意）」に `3` や `2..=3` を入力します。次のページを読むときは、取得条件を保ったまま応答の `next_cursor` を「カーソル（任意）」に貼り付けます。「ハンドル詳細の取得」では、参照先の文書とハンドルの有効期限を確認できます。
+ブラウザーの「オプション」→「API設定」→「API検証」で検証方式を「HTTP」にすると、下表の全操作を選んで送信できます。「周辺関係の取得」では関係の種類を選び、必要に応じて「ホップ数（任意）」に `3` や `2..=3` を入力します。次のページを読むときは、取得条件を保ったまま応答の `next_cursor` を「カーソル（任意）」に貼り付けます。「ハンドル詳細の取得」では、参照先の文書とハンドルの有効期限を確認できます。
 
 次のパスはすべて `/api/v1/external` からの相対パスです。`h` は文書ハンドル、`n` は文書内のノードキーです。UUIDは小文字でハイフンを含むUUIDv7を指定します。文書のURLには、設定した公開オリジンの `/?read=…` または `sarcdoc:<uuid>` が使えます。
 
@@ -45,7 +45,9 @@
 
 管理はブラウザセッションで `GET/POST /api/v1/auth/api-tokens`、失効は `DELETE /api/v1/auth/api-tokens/{id}`。発行要求は {name,target:{kind:"book"/"workshop",key},read,write}。発行応答は {id,token,expires_at}、一覧は {tokens:[{id,name,target,read,write,expires_at,…}]}。秘密値を表示するのは発行時だけで、既定期限は30日。変更系の管理要求には同一OriginとX-SousARC-CSRF: 1を付ける。
 
-発行済みトークンとOAuth接続の一覧は1ページ最大25件です。続きがある場合、応答の `next_cursor` を次のGETの `cursor` に指定します。トークンの発行などで `409 stale_cursor` が返ったら先頭から読み直してください。利用者は「オプション」→「外部API」→「OAuth クライアントの接続」で個別に接続を解除できます。管理APIは `GET /api/v1/auth/oauth-grants` と `DELETE /api/v1/auth/oauth-grants/{id}` です。解除後はその接続のアクセストークンと更新トークンが失効します。
+発行済みトークンとOAuth接続の一覧は1ページ最大25件です。続きがある場合、応答の `next_cursor` を次のGETの `cursor` に指定します。トークンの発行などで `409 stale_cursor` が返ったら先頭から読み直してください。
+
+利用者は「オプション」→「認証設定」→「各種トークン・連携一覧」で接続を選び、解除できます。OAuth接続を個別に管理するAPIは `GET /api/v1/auth/oauth-grants` と `DELETE /api/v1/auth/oauth-grants/{id}` です。解除後はその接続のアクセストークンと更新トークンが失効します。[複数の接続をまとめて失効する](account-options.md)
 
 OAuth は公開オリジンの /oauth/authorize、/oauth/token、/oauth/revoke とRFC 8414・9728のメタデータを使う。scope は documents:read と documents:write、resource は /api/v1/external または /api/v1/mcp の完全な公開URL。利用者が同意時にBookまたはWorkshopを選ぶ。CIMDの公開HTTPS、PKCE S256、単回利用コード、更新トークンのローテーションを利用する。旧sarc_mcp_委任は検索専用。
 
