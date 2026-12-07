@@ -30,7 +30,6 @@ export function ExternalApiVerifier({ bearer, setBearer, disabled, protocols = d
         {protocols.map(value => <option key={value} value={value}>{protocolLabels[value]}</option>)}
       </select>
     </div>
-    <h4>{protocolLabels[protocol]} 検証</h4>
     <label className="external-api-field">Bearer トークン <input type="password" autoComplete="off" spellCheck={false}
       value={bearer} disabled={disabled} onChange={event => setBearer(event.currentTarget.value)} /></label>
     {protocol === 'http'

@@ -152,3 +152,10 @@ PostgreSQLで文書編集と通知を個別に試すには、以下の各コマ�
 cargo test --locked -p sousarc-documents tests::editor::writer_contract_on_postgres -- --ignored --exact
 cargo test --locked -p sousarc-documents hooks::tests::backends::postgres -- --ignored --exact
 ```
+
+連携管理では、OAuthの更新と失効が同時に起きる場合と、DBを共有する複数の権威サーバーから短期MCP委任を管理する場合も検証できる。各コマンドに別々の空の試験スキーマを指定する。
+
+```sh
+cargo test --locked -p sousarc-auth postgres_migrated_oauth_family_revocation -- --ignored
+cargo test --locked -p sousarc-authority postgres_delegation_management_across_issuers -- --ignored
+```

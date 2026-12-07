@@ -162,6 +162,7 @@
 .external-api-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.35rem;
 }
 
@@ -169,8 +170,6 @@
   padding-block-start: 0.75rem;
   border-block-start: 1px solid var(--border);
 }
-
-.external-api-verifier h4 { margin: 0; }
 
 .external-api-export {
   display: flex;
@@ -216,26 +215,47 @@
 }
 
 .settings-navigation li > ul {
-  margin-inline-start: 0.65rem;
-  padding-inline-start: 0.35rem;
+  margin-inline-start: 0.75rem;
+  padding-inline-start: 0.25rem;
   border-inline-start: 1px solid var(--border);
 }
 
 .settings-nav-row {
   display: flex;
-  gap: 0.15rem;
-  margin-block: 0.2rem;
+  align-items: stretch;
+  gap: 0.1rem;
+  margin-block: 0.1rem;
 }
 
-.settings-nav-row > button {
+.account-options .settings-nav-row > button {
   flex: 1;
+  min-height: 2.25rem;
+  padding: 0.3rem 0.4rem;
+  border-color: transparent;
+  background: transparent;
+  line-height: 1.35;
   text-align: start;
 }
 
-.settings-nav-row > .settings-nav-toggle {
-  flex: 0 0 1.65rem;
+.account-options .settings-nav-row > .settings-nav-toggle {
+  flex: 0 0 1.5rem;
   padding-inline: 0;
+  color: var(--green);
   text-align: center;
+}
+
+.settings-navigation > ul > li > .settings-nav-row { font-weight: 650; }
+.settings-navigation li > ul { font-size: 0.94rem; }
+
+.account-options .settings-nav-row > button:enabled:hover { background: #edf4e9; }
+.account-options .settings-nav-row > button[aria-pressed="true"] {
+  border-color: var(--green);
+  background: #e2f1df;
+}
+
+.token-permissions {
+  padding-inline-start: 0.75rem;
+  border-inline-start: 2px solid var(--border);
 }
 
 .account-options-content :is(h4, h5) {

@@ -162,7 +162,7 @@ export function ApiTokenOptions({ id, busy, run, protocols, patId, openPat, clea
             onClick={() => { if (nextCursor) setCursors(previous => [...previous, nextCursor]) }}>次のページ</button>
         </div>
       </nav>}
-      <section aria-labelledby={headingId(id, 'permissions')}>
+      <section className="token-permissions" aria-labelledby={headingId(id, 'permissions')}>
         <SettingsHeading id={id} target="permissions" level={5} />
         {patId ? <GrantDetails key={patId} kind="pat" grantId={patId} workshops={workshops} openPat={openPat} busy={busy}>{token =>
           <div className="external-api-actions">
