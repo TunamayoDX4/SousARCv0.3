@@ -71,6 +71,10 @@ pub(super) struct Principal {
   pub grant_id: String,
   pub read: bool,
   pub write: bool,
+  #[serde(default)]
+  pub sessions: bool,
+  #[serde(default)]
+  pub public_origin: String,
 }
 
 pub(super) struct Call {

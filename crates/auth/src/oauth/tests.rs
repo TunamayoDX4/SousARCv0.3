@@ -448,6 +448,7 @@ async fn code_pkce_client_resource_once_and_revocation_guards()
   let h = bearer(fresh["access_token"].as_str().unwrap());
   let access = f.auth.oauth_access(&h, REST).await.unwrap();
   assert!(access.read && access.write);
+  assert_eq!(access.session_name, None);
   assert_eq!(
     access.target.as_ref().unwrap().kind,
     TargetKind::Book

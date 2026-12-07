@@ -6,7 +6,7 @@ use crate::{
   Auth,
   crypto::{hash, token},
   records::{CAS_RETRIES, insert, load, now},
-  router::{Error, Post, Result, valid_name},
+  router::{Error, Post, Result},
 };
 use axum::{
   Json, Router,
@@ -54,6 +54,8 @@ struct CreateToken {
   target: GrantTarget,
   read: bool,
   write: bool,
+  #[serde(default)]
+  sessions: bool,
 }
 
 #[derive(Deserialize)]
@@ -99,8 +101,17 @@ fn audit(action: &str, grant: &Grant, status: StatusCode) {
     "{}",
     json!({"event":"personal_api_token","time":now(),"action":action,
       "user":grant.user_key,"grant_id":grant.info.id,"target":grant.info.target,
-      "read":grant.info.read,"write":grant.info.write,"status":status.as_u16()})
+      "read":grant.info.read,"write":grant.info.write,"sessions":grant.info.sessions,
+      "status":status.as_u16()})
   );
+}
+
+fn valid_token_name(name: &str) -> bool {
+  (1..=80).contains(&name.len())
+    && name.bytes().all(|byte| {
+      byte.is_ascii_alphanumeric()
+        || matches!(byte, b'-' | b'.' | b'_' | b'~')
+    })
 }
 
 async fn issue(
@@ -109,8 +120,10 @@ async fn issue(
 ) -> Result<Response> {
   let (_, session, account) =
     auth.session_account(&cookies).await?;
-  let name = input.name.trim();
-  if !valid_name(name) || !(input.read || input.write) {
+  if !valid_token_name(&input.name)
+    || !(input.read || input.write)
+    || (input.sessions && !input.read)
+  {
     return Err(Error::InvalidRequest);
   }
   if !sousarc_documents::grant_target_visible(
@@ -151,10 +164,11 @@ async fn issue(
   let grant = Grant {
     info: TokenInfo {
       id,
-      name: name.into(),
+      name: input.name,
       target: input.target,
       read: input.read,
       write: input.write,
+      sessions: input.sessions,
       replaces_id,
       created_at,
       expires_at,

@@ -48,6 +48,8 @@ pub(crate) struct Integration {
   pub target: GrantTarget,
   pub read: bool,
   pub write: bool,
+  #[serde(default)]
+  pub sessions: bool,
   pub expires_at: u64,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub client_id: Option<String>,

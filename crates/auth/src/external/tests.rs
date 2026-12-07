@@ -108,7 +108,7 @@ async fn personal_token_is_private_and_revocable() {
   sousarc_documents::seed_sprites(&store, &user, 8 << 20)
     .await
     .unwrap();
-  let issued = reader.post(MANAGEMENT, create("client")).await;
+  let issued = reader.post(MANAGEMENT, create("c")).await;
   issued.expect(201);
   let token = issued.field("token");
   let id = issued.field("id");
@@ -122,9 +122,9 @@ async fn personal_token_is_private_and_revocable() {
   assert_eq!(
     listed.json,
     json!({"tokens": [{
-      "id": id, "name": "client",
+      "id": id, "name": "c",
       "target": {"kind": "book", "key": BOOK},
-      "read": true, "write": false,
+      "read": true, "write": false, "sessions": false,
       "created_at": created, "expires_at": expires
     }]})
   );
@@ -146,6 +146,7 @@ async fn personal_token_is_private_and_revocable() {
     })
   );
   assert!(access.read && !access.write);
+  assert_eq!(access.session_name, None);
   assert_eq!(access.public_origin, ORIGIN);
   assert_eq!(access.expires_at, expires);
   assert!(guard_passes(&auth, &access).await);
@@ -353,7 +354,7 @@ async fn personal_token_cursor_survives_revoke_and_restarts_after_issuance()
     .unwrap();
   let other_workshop =
     workshops[0].0.rsplit('/').next().unwrap();
-  let mut input = create("unrelated issuance");
+  let mut input = create("unrelated-issuance");
   input["target"] =
     json!({"kind":"workshop", "key":other_workshop});
   stranger.post(MANAGEMENT, input).await.expect(201);
@@ -363,7 +364,7 @@ async fn personal_token_cursor_survives_revoke_and_restarts_after_issuance()
   assert!(second.json.get("next_cursor").is_none());
 
   let issued =
-    reader.post(MANAGEMENT, create("new issuance")).await;
+    reader.post(MANAGEMENT, create("new-issuance")).await;
   issued.expect(201);
   reader
     .call(&next, None)
@@ -431,6 +432,7 @@ async fn personal_tokens_require_session_scope_and_live_account()
     })
   );
   assert!(!access.read && access.write);
+  assert_eq!(access.session_name, None);
   assert_eq!(
     auth
       .personal_access(&headers, "/api/v1/auth")
@@ -485,6 +487,70 @@ async fn personal_tokens_require_session_scope_and_live_account()
     .call(MANAGEMENT, None)
     .await
     .error(401, "unauthenticated");
+}
+
+#[tokio::test]
+async fn browsing_pat_requires_read_and_an_unreserved_name() {
+  let store: SharedStore = Arc::new(MemoryStore::default());
+  let auth =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let (user, client) = login(&auth, "reader").await;
+  sousarc_documents::seed_sprites(&store, &user, 8 << 20)
+    .await
+    .unwrap();
+
+  for name in [
+    "",
+    " client",
+    "client ",
+    "two words",
+    "閲覧",
+    "a:b",
+    "a/b",
+    "a%b",
+    &"a".repeat(81),
+  ] {
+    client
+      .post(MANAGEMENT, create(name))
+      .await
+      .error(400, "invalid_request");
+  }
+
+  let mut input = create("writer");
+  input["read"] = json!(false);
+  input["write"] = json!(true);
+  input["sessions"] = json!(true);
+  client
+    .post(MANAGEMENT, input)
+    .await
+    .error(400, "invalid_request");
+
+  let name = "Az09-._~".repeat(10);
+  let mut input = create(&name);
+  input["sessions"] = json!(true);
+  let reply = client.post(MANAGEMENT, input).await;
+  reply.expect(201);
+  let id = reply.field("id");
+  let headers = bearer(reply.field("token"));
+  for resource in [REST, MCP] {
+    let access =
+      auth.personal_access(&headers, resource).await.unwrap();
+    assert_eq!(access.grant_id, id);
+    assert_eq!(
+      access.session_name.as_deref(),
+      Some(name.as_str())
+    );
+    assert!(guard_passes(&auth, &access).await);
+  }
+  let list = client.call(MANAGEMENT, None).await;
+  assert_eq!(list.json["tokens"][0]["name"], name);
+  assert_eq!(list.json["tokens"][0]["sessions"], true);
+  let details = client
+    .call(&format!("/integrations/pat/{id}"), None)
+    .await;
+  assert_eq!(details.json["sessions"], true);
+  let integrations = client.call("/integrations", None).await;
+  assert_eq!(integrations.json["items"][0], details.json);
 }
 
 #[tokio::test]
@@ -549,6 +615,29 @@ async fn personal_token_outlives_browser_and_database_restart_until_expiry()
     let issued =
       client.post(MANAGEMENT, create("persistent")).await;
     issued.expect(201);
+    let id = issued.field("id");
+    let grant_key =
+      format!("auth/personal/grants/{}/{id}", user.id);
+    let raw = store.get(&grant_key).await.unwrap().unwrap();
+    let mut legacy: Value =
+      serde_json::from_slice(&raw).unwrap();
+    legacy["info"]["name"] = json!("旧トークン");
+    legacy["info"]
+      .as_object_mut()
+      .unwrap()
+      .remove("sessions");
+    assert!(
+      store
+        .commit(Batch {
+          checks: vec![(grant_key.clone(), Some(raw))],
+          writes: vec![(
+            grant_key,
+            Some(serde_json::to_vec(&legacy).unwrap())
+          )],
+        })
+        .await
+        .unwrap()
+    );
     client.post("/logout", json!({})).await.expect(200);
     bearer(issued.field("token"))
   };
@@ -557,6 +646,7 @@ async fn personal_token_outlives_browser_and_database_restart_until_expiry()
     Auth::new(store.clone(), config_without_smtp()).unwrap();
   let access =
     auth.personal_access(&headers, REST).await.unwrap();
+  assert_eq!(access.session_name, None);
   assert!(guard_passes(&auth, &access).await);
 
   // Advance the persisted deadline to the present.
@@ -597,6 +687,7 @@ async fn external_session_requires_csrf_and_is_revoked_on_logout()
   assert_eq!(access.user, user);
   assert_eq!(access.target, None);
   assert!(access.read && !access.write);
+  assert_eq!(access.session_name, None);
   assert!(guard_passes(&auth, &access).await);
   for header in ["origin", "x-sousarc-csrf"] {
     let mut invalid = headers.clone();
@@ -649,7 +740,7 @@ async fn integration_selection_and_all_revoke_span_pages_and_preserve_document_g
   let mut issued = Vec::new();
   for i in 0..27 {
     let reply = reader
-      .post(MANAGEMENT, create(&format!("client {i}")))
+      .post(MANAGEMENT, create(&format!("client-{i}")))
       .await;
     reply.expect(201);
     issued.push(reply);
@@ -727,7 +818,7 @@ async fn integration_selection_and_all_revoke_span_pages_and_preserve_document_g
     .error(409, "stale_cursor");
   let remaining = reader.call(list, None).await;
   assert_eq!(remaining.json["total"], 25);
-  for name in ["additional", "one more"] {
+  for name in ["additional", "one-more"] {
     reader.post(MANAGEMENT, create(name)).await.expect(201);
   }
   reader.post(revoke, json!({"all":true,"revision":remaining.field("revision")})).await.error(409, "stale_cursor");
@@ -782,7 +873,10 @@ async fn integration_pat_migration_and_reissue_preserve_live_and_expired_origina
     1,
   );
   assert!(store.commit(batch).await.unwrap());
-  let old = reader.post(MANAGEMENT, create("original")).await;
+  let mut original = create("original");
+  original["sessions"] = json!(true);
+  let old = reader.post(MANAGEMENT, original).await;
+  old.expect(201);
   let live_owner_key = crate::integrations::record_key(
     &owner.key,
     1,
@@ -804,18 +898,29 @@ async fn integration_pat_migration_and_reissue_preserve_live_and_expired_origina
   );
   assert_eq!(a.json, b.json);
   assert_eq!(a.json["total"], 1);
+  assert_eq!(a.json["items"][0]["sessions"], true);
   let detail = format!("/integrations/pat/{expired}");
-  assert_eq!(
-    reader.call(&detail, None).await.json["expires_at"],
-    2
-  );
+  let expired_detail = reader.call(&detail, None).await;
+  assert_eq!(expired_detail.json["expires_at"], 2);
+  assert_eq!(expired_detail.json["sessions"], false);
   stranger
     .call(&detail, None)
     .await
     .error(404, "not_found");
-  for previous in [&expired, old.field("id")] {
+  let mut invalid_name = create(" original ");
+  invalid_name["replaces_id"] = json!(old.field("id"));
+  reader
+    .post(MANAGEMENT, invalid_name)
+    .await
+    .error(400, "invalid_request");
+  for (previous, sessions) in
+    [(expired.as_str(), true), (old.field("id"), false)]
+  {
     let mut input = create("replacement");
     input["replaces_id"] = json!(previous);
+    if sessions {
+      input["sessions"] = json!(true);
+    }
     let replacement = reader.post(MANAGEMENT, input).await;
     replacement.expect(201);
     let id = replacement.field("id");
@@ -823,16 +928,31 @@ async fn integration_pat_migration_and_reissue_preserve_live_and_expired_origina
       .call(&format!("/integrations/pat/{id}"), None)
       .await;
     assert_eq!(detail.json["replaces_id"], previous);
+    assert_eq!(detail.json["sessions"], sessions);
     let list = reader.call(MANAGEMENT, None).await;
     assert_eq!(list.json["tokens"][0]["replaces_id"], previous);
-  }
-  assert!(
-    auth
-      .personal_access(&bearer(old.field("token")), REST)
+    assert_eq!(list.json["tokens"][0]["sessions"], sessions);
+    let access = auth
+      .personal_access(
+        &bearer(replacement.field("token")),
+        REST,
+      )
       .await
-      .is_ok()
+      .unwrap();
+    assert_eq!(access.grant_id, id);
+    assert_eq!(
+      access.session_name.as_deref(),
+      sessions.then_some("replacement")
+    );
+  }
+  let old_headers = bearer(old.field("token"));
+  let old_access =
+    auth.personal_access(&old_headers, REST).await.unwrap();
+  assert_eq!(
+    old_access.session_name.as_deref(),
+    Some("original")
   );
-  let mut missing = create("invalid replacement");
+  let mut missing = create("invalid-replacement");
   missing["replaces_id"] = json!(Uuid::now_v7());
   reader
     .post(MANAGEMENT, missing)
@@ -850,6 +970,18 @@ async fn integration_pat_migration_and_reissue_preserve_live_and_expired_origina
       .len(),
     4
   );
+  reader
+    .post("/integrations/revoke", json!({ "items": [{"kind":"pat", "id":old.field("id")}] }))
+    .await
+    .expect(200);
+  assert_eq!(
+    auth
+      .personal_access(&old_headers, REST)
+      .await
+      .unwrap_err(),
+    StatusCode::UNAUTHORIZED
+  );
+  assert!(!guard_passes(&auth, &old_access).await);
 }
 
 #[tokio::test]
@@ -869,7 +1001,7 @@ async fn integration_all_rolls_back_when_one_member_expires_waiting_for_the_writ
   .await
   .unwrap();
   let live =
-    client.post(MANAGEMENT, create("still live")).await;
+    client.post(MANAGEMENT, create("still-live")).await;
   live.expect(201);
   let mut batch = Batch::default();
   let prefix = "auth/personal/grants/reader/";

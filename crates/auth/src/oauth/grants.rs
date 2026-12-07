@@ -105,6 +105,7 @@ pub(super) fn index_grant(
       target: grant.target.clone(),
       read: grant.scopes.read,
       write: grant.scopes.write,
+      sessions: false,
       expires_at,
       client_id: Some(grant.client_id.clone()),
       resource: Some(grant.resource.clone()),

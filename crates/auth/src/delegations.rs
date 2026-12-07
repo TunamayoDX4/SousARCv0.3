@@ -328,6 +328,7 @@ impl Auth {
           },
           read: true,
           write: false,
+          sessions: false,
           expires_at,
           client_id: None,
           resource: None,

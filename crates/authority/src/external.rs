@@ -74,9 +74,14 @@ async fn principal(
   {
     return Err(StatusCode::NOT_FOUND);
   }
-  Ok(Json(
-    json!({"user_key":access.user.key,"grant_id":access.grant_id,"read":access.read,"write":access.write}),
-  ))
+  Ok(Json(json!({
+    "user_key": access.user.key,
+    "grant_id": access.grant_id,
+    "read": access.read,
+    "write": access.write,
+    "sessions": access.session_name.is_some(),
+    "public_origin": access.public_origin,
+  })))
 }
 
 fn challenge(
