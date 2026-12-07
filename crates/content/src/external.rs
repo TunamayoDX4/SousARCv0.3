@@ -415,12 +415,9 @@ fn represent(
       ) {
         (Some(id), None, None) => {
           let key = document_key(&snapshot.version.key)?;
-          let entry = ssdf::heading_index(key, body)
+          ssdf::section_by_id(key, body, id)
             .map_err(Failure::internal)?
-            .into_iter()
-            .find(|e| e.heading_id == id)
-            .ok_or_else(Failure::missing)?;
-          subtree(snapshot, &entry.node_handle)?
+            .ok_or_else(Failure::missing)?
         }
         (None, Some(heading), occurrence) => ssdf::section(
           body,

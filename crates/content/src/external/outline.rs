@@ -74,18 +74,14 @@ pub(super) fn represent(
       offset
     }
   };
-  let mut entries = match snapshot.body.as_ref() {
-    Some(body) => ssdf::heading_index(key, body)
-      .map_err(Failure::internal)?,
-    None => Vec::new(),
-  };
-  entries.retain(|entry| range.contains(&entry.level));
-  let total = entries.len();
+  let (items, total) = snapshot.body.as_ref().map_or_else(
+    || (Vec::new(), 0),
+    |body| ssdf::heading_page(key, body, range, offset, PAGE),
+  );
   if offset != 0 && offset >= total {
     return Err(Failure::invalid());
   }
-  let end = offset.saturating_add(PAGE).min(total);
-  let items = &entries[offset..end];
+  let end = offset + items.len();
   let next =
     (end < total).then(|| format!("{prefix}{stamp}.{end}"));
   let (mime, bytes) =
@@ -98,9 +94,9 @@ pub(super) fn represent(
         (JSON, encode(&value)?)
       }
       "markdown" => {
-        (super::MARKDOWN, ssdf::index_markdown(items).into())
+        (super::MARKDOWN, ssdf::index_markdown(&items).into())
       }
-      "text" => (super::TEXT, ssdf::index_text(items).into()),
+      "text" => (super::TEXT, ssdf::index_text(&items).into()),
       _ => return Err(Failure::invalid()),
     };
   let mut reply =

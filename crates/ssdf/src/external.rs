@@ -38,7 +38,33 @@ pub fn heading_index(
   document_key: Uuid,
   body: &Document,
 ) -> Result<Vec<HeadingEntry>> {
-  external::heading_index(document_key, body)
+  Ok(heading_page(document_key, body, 1..=6, 0, usize::MAX).0)
+}
+
+/// Count matching headings and materialize only the requested window.
+pub fn heading_page(
+  document_key: Uuid,
+  body: &Document,
+  levels: std::ops::RangeInclusive<u8>,
+  offset: usize,
+  limit: usize,
+) -> (Vec<HeadingEntry>, usize) {
+  external::heading_page(
+    document_key,
+    body,
+    levels,
+    offset,
+    limit,
+  )
+}
+
+/// Read the keyed subtree for a document-local heading UUID.
+pub fn section_by_id(
+  document_key: Uuid,
+  body: &Document,
+  id: Uuid,
+) -> Result<Option<Value>> {
+  external::section_by_id(document_key, body, id)
 }
 
 /// Render the supplied headings as a nested Markdown list of links.
@@ -154,7 +180,14 @@ pub fn heading_id(
     .decode(anchor)?
     .try_into()
     .map_err(|_| anyhow::anyhow!("invalid heading anchor"))?;
-  Ok(Uuid::new_v5(&document_key, &raw))
+  Ok(heading_uuid(document_key, &raw))
+}
+
+pub(crate) fn heading_uuid(
+  document_key: Uuid,
+  anchor: &[u8; 8],
+) -> Uuid {
+  Uuid::new_v5(&document_key, anchor)
 }
 
 #[derive(

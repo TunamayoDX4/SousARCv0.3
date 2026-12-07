@@ -2,8 +2,8 @@ use serde_json::{Value, json};
 use sousarc_ssdf::{
   Document,
   external::{
-    heading_id, heading_index, index_markdown, index_text,
-    node, render,
+    heading_id, heading_index, heading_page, index_markdown,
+    index_text, node, render, section_by_id,
   },
 };
 use uuid::Uuid;
@@ -51,6 +51,23 @@ fn heading_index_follows_stored_hierarchy_and_keeps_document_local_identity()
       item.title
     );
   }
+
+  let (page, total) =
+    heading_page(DOCUMENT_KEY, &body, 2..=5, 1, 1);
+  assert_eq!(total, 3);
+  assert_eq!(page.len(), 1);
+  assert_eq!(page[0].heading_id, items[2].heading_id);
+  assert_eq!(page[0].parent_id, Some(items[1].heading_id));
+  assert_eq!(
+    section_by_id(DOCUMENT_KEY, &body, page[0].heading_id)
+      .unwrap(),
+    node(&body, &items[2].node_handle).unwrap()
+  );
+  assert!(
+    section_by_id(Uuid::nil(), &body, items[2].heading_id)
+      .unwrap()
+      .is_none()
+  );
 
   let mut edited: Value = serde_json::from_str(BODY).unwrap();
   edited["doc-root"]["heading"]["title"] = json!("新しい表題");

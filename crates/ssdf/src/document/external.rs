@@ -1,11 +1,12 @@
 use super::{
   Block, Cell, Document, Inline, ListItem, NodeKey, Row,
 };
-use crate::external::{HeadingEntry, heading_id};
+use crate::external::{HeadingEntry, heading_uuid};
 use anyhow::{Result, bail};
 use comrak::{Arena, html, nodes::NodeValue as V};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::ops::RangeInclusive;
 use uuid::Uuid;
 
 mod render;
@@ -243,44 +244,47 @@ impl<'a> Node<'a> {
 
   fn collect_headings(
     self,
-    document_key: Uuid,
     parent_id: Option<Uuid>,
     depth: usize,
-    output: &mut Vec<HeadingEntry>,
-  ) -> Result<()> {
+    page: &mut HeadingPage,
+  ) {
     let (parent_id, depth) = match self {
       Self::Block(Block::Section {
         anchor, heading, ..
       }) => {
-        let node_handle = String::from(
-          anchor.expect("validated section has a key"),
-        );
+        let anchor =
+          anchor.expect("validated section has a key");
         let heading_id =
-          heading_id(document_key, &node_handle)?;
-        output.push(HeadingEntry {
-          heading_id,
-          parent_id,
-          level: heading.level.0,
-          depth,
-          title: heading.title.clone(),
-          href: format!("sarcdoc:{document_key}#{node_handle}"),
-          node_handle,
-        });
+          heading_uuid(page.document_key, &anchor.0);
+        if page.levels.contains(&heading.level.0) {
+          if page.total >= page.offset
+            && page.items.len() < page.limit
+          {
+            let node_handle = String::from(anchor);
+            page.items.push(HeadingEntry {
+              heading_id,
+              parent_id,
+              level: heading.level.0,
+              depth,
+              title: heading.title.clone(),
+              href: format!(
+                "sarcdoc:{}#{node_handle}",
+                page.document_key
+              ),
+              node_handle,
+            });
+          }
+          page.total += 1;
+        }
         (Some(heading_id), depth + 1)
       }
       Self::Block(Block::Quote { .. } | Block::List { .. })
       | Self::Item(_) => (parent_id, depth),
-      _ => return Ok(()),
+      _ => return,
     };
     for child in self.children() {
-      child.collect_headings(
-        document_key,
-        parent_id,
-        depth,
-        output,
-      )?;
+      child.collect_headings(parent_id, depth, page);
     }
-    Ok(())
   }
 
   fn to_value(self) -> serde_json::Result<Value> {
@@ -294,18 +298,45 @@ impl<'a> Node<'a> {
   }
 }
 
-pub(crate) fn heading_index(
+struct HeadingPage {
+  document_key: Uuid,
+  levels: RangeInclusive<u8>,
+  offset: usize,
+  limit: usize,
+  items: Vec<HeadingEntry>,
+  total: usize,
+}
+
+pub(crate) fn heading_page(
   document_key: Uuid,
   body: &Document,
-) -> Result<Vec<HeadingEntry>> {
-  let mut output = Vec::new();
-  Node::Block(&body.0.root).collect_headings(
+  levels: RangeInclusive<u8>,
+  offset: usize,
+  limit: usize,
+) -> (Vec<HeadingEntry>, usize) {
+  let mut page = HeadingPage {
     document_key,
-    None,
-    1,
-    &mut output,
-  )?;
-  Ok(output)
+    levels,
+    offset,
+    limit,
+    items: Vec::new(),
+    total: 0,
+  };
+  Node::Block(&body.0.root)
+    .collect_headings(None, 1, &mut page);
+  (page.items, page.total)
+}
+
+pub(crate) fn section_by_id(
+  document_key: Uuid,
+  body: &Document,
+  id: Uuid,
+) -> Result<Option<Value>> {
+  let section = Node::Block(&body.0.root).find(&mut |node| {
+    matches!(node, Node::Block(Block::Section { anchor: Some(anchor), .. })
+      if heading_uuid(document_key, &anchor.0) == id)
+  });
+  Ok(section.map(Node::to_value).transpose()?)
 }
 
 pub(crate) fn nodes(
