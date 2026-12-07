@@ -1,6 +1,6 @@
 # 文書の外部API
 
-公開HTTPSの文書APIは `/api/v1/external`、MCPは `/api/v1/mcp` です。権威サーバーが操作ごとに利用者と対象のBook・Workshopを確認し、コンテンツサーバーが利用者別の文書ハンドルを保存します。[OpenAPI仕様](external-api.openapi.json) · [旧クライアントの移行手順](external-api-methods-draft.md)
+公開HTTPSの文書APIは `/api/v1/external`、MCPは `/api/v1/mcp` です。権威サーバーが操作ごとに利用者と対象のBook・Workshopを確認し、コンテンツサーバーが利用者別の文書ハンドルを保存します。[OpenAPI仕様](external-api.openapi.json) · [旧クライアントの移行手順](external-api-methods-draft.md) · [文書索引と閲覧セッション](browsing.md)
 
 ## 検索結果から本文を読む
 
@@ -29,7 +29,7 @@
 | GET /documents/{h}/metadata | DocumentHeaderにrevisionを追加したJSON |
 | GET /documents/{h}/nodes、GET /documents/{h}/nodes/{n} | JSONで一覧、またはキーを保持したSSDF部分木。heading指定は同名の節すべてを文書順に返す。一覧の外形は {nodes:[…]} |
 | GET /documents/{h}/section | `heading` の完全一致で節全体をSSDFのJSONとして取得する。同名の節は文書順に数え、`occurrence=2` で2番目の節を取得する。既定は1。 |
-| GET /documents/{h}/export | format=markdown/html/json、part=document（既定）/metadata/node。part=nodeではnodeにキーを指定 |
+| GET /documents/{h}/export | format=markdown/html/json/text、part=document（既定）/metadata/node。part=nodeではnodeにキーを指定 |
 | OPTIONS /search | 認証不要。204。Allow: QUERY, OPTIONS と Accept-Query: application/json を返す。 |
 | QUERY /search | 既存SearchRequest。hits[].document_handle、node_hits[].{document_key,document_handle,node_handle,field,snippet,score}、incomplete |
 | POST /pages | {parent_handle,request_id,id,title,body,…}。既存CreatePageと同じデータ、戻りはSaveReceiptとdocument_handle |
@@ -77,7 +77,9 @@ MCPリソースで利用できるスコープは `documents:read` です。REST�
 
 ### MCPツール
 
-個人トークンまたはMCPリソース向けのOAuthトークンで `POST /api/v1/mcp` を呼びます。`tools/list` から `search`、`resolve_document`、`get_document`、`list_nodes`、`get_node`、`get_section`、`list_document_relations`、`get_handle` の入力スキーマを取得できます。たとえば `search` のノード一致を `get_node` に渡す引数は `{"handle":"<document_handle>","node":"<node_handle>"}` です。JSONは `structuredContent` でも返します。編集にはHTTPの書き込み操作を使ってください。
+個人トークンまたはMCPリソース向けのOAuthトークンで `POST /api/v1/mcp` を呼びます。`tools/list` から `search`、`resolve_document`、`get_document`、`list_nodes`、`get_node`、`get_section`、`list_document_relations`、`get_handle`、`get_index` の入力スキーマを取得できます。たとえば `search` のノード一致を `get_node` に渡す引数は `{"handle":"<document_handle>","node":"<node_handle>"}` です。JSONは `structuredContent` でも返します。編集にはHTTPの書き込み操作を使ってください。
+
+セッションを有効にした読み取り可能な個人トークンでは、さらに `manage_session` と `move_cursor` が使えます。本文・節・ノードは既定でMarkdownです。従来のキー付きJSONを使うクライアントは `format: "json"` を指定してください。検索・一覧はMarkdownサマリを `content`、機械処理用の結果を `structuredContent` に返します。[索引・セッションの操作手順](browsing.md)
 
 ## サーバー間の契約
 
