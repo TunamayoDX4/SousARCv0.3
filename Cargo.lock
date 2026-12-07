@@ -3622,6 +3622,7 @@ name = "sousarc-model"
 version = "0.3.0"
 dependencies = [
  "serde",
+ "uuid",
 ]
 
 [[package]]
