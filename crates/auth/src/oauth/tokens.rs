@@ -61,17 +61,34 @@ pub(super) async fn prune(auth: &Auth) -> Result<()> {
     {
       return Err(Error::Service);
     }
-    // New family markers also name the owner index entry.
-    if !marker.is_empty() {
-      let owner_key = std::str::from_utf8(&marker)
-        .map_err(|_| Error::Service)?;
-      if !owner_key.starts_with(grants::OWNER_PREFIX) {
-        return Err(Error::Service);
+    batch.checks.push((index.clone(), Some(marker.clone())));
+    if let Some(id) = key.strip_prefix(grants::GRANT_PREFIX)
+      && let Some(grant) =
+        load::<Grant>(&auth.0.store, key.to_owned()).await?
+    {
+      if grant.expires_at() <= now() {
+        remove_grant(&mut batch, id, &grant);
+        // Removal includes both the effective deadline and legacy marker.
+        if index == expiry_key(key, grant.expires_at())
+          || index == expiry_key(key, grant.expires)
+        {
+          continue;
+        }
+      } else {
+        grant.check(&mut batch);
       }
-      batch.writes.push((owner_key.to_owned(), None));
+    } else {
+      // An orphaned legacy marker may still carry its old owner index key.
+      if !marker.is_empty() {
+        let owner_key = std::str::from_utf8(&marker)
+          .map_err(|_| Error::Service)?;
+        if !owner_key.starts_with(grants::OWNER_PREFIX) {
+          return Err(Error::Service);
+        }
+        batch.writes.push((owner_key.to_owned(), None));
+      }
+      batch.writes.push((key.to_owned(), None));
     }
-    batch.writes.push((key.to_owned(), None));
-    batch.checks.push((index.clone(), Some(marker)));
     batch.writes.push((index, None));
   }
   if !batch.writes.is_empty() {
@@ -234,6 +251,7 @@ async fn exchange_code(
     user_key: auth.user_key.clone(),
     generation: auth.generation,
     client_id: auth.client_id.clone(),
+    client_name: Some(client.client_name.clone()),
     redirect: auth.redirect.clone(),
     resource: auth.resource.clone(),
     scopes: auth.scopes,

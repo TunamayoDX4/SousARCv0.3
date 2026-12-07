@@ -4,6 +4,7 @@ mod crypto;
 mod delegations;
 mod external;
 mod flows;
+mod integrations;
 mod oauth;
 mod records;
 mod router;
@@ -36,13 +37,26 @@ struct Inner {
   mailer: Option<Mailer>,
   verifier_protocols: Vec<config::VerifierProtocol>,
   secret_work: Arc<Semaphore>,
-  delegations: delegations::Grants,
+  delegation_issuer: delegations::Issuer,
+  issue_delegation: tokio::sync::Mutex<()>,
 }
 
 impl Auth {
   pub fn new(
     store: SharedStore,
     config: AuthConfig,
+  ) -> Result<Self> {
+    Self::with_issuer(
+      store,
+      config,
+      delegations::Issuer::new(None),
+    )
+  }
+
+  fn with_issuer(
+    store: SharedStore,
+    config: AuthConfig,
+    delegation_issuer: delegations::Issuer,
   ) -> Result<Self> {
     let verifier_protocols = config.verifier_protocols.clone();
     let (origin, webauthn, mailer) = config.build()?;
@@ -53,7 +67,8 @@ impl Auth {
       mailer,
       verifier_protocols,
       secret_work: Arc::new(Semaphore::new(2)),
-      delegations: delegations::Grants::default(),
+      delegation_issuer,
+      issue_delegation: Default::default(),
     })))
   }
 

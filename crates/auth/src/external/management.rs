@@ -27,6 +27,7 @@ const SCAN_BUDGET: usize = 100;
 
 pub(crate) fn router(auth: Auth) -> Router {
   Router::new()
+    .merge(crate::integrations::router())
     .route("/api-tokens", get(list).post(issue))
     .route("/api-tokens/{id}", delete(revoke))
     .method_not_allowed_fallback(|| async {
@@ -48,6 +49,7 @@ pub(crate) fn router(auth: Auth) -> Router {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateToken {
+  replaces_id: Option<String>,
   name: String,
   target: GrantTarget,
   read: bool,
@@ -70,13 +72,13 @@ fn list_revision_key(user_key: &str) -> String {
   format!("auth/personal/list-revision/{user_key}")
 }
 
-fn is_token_id(id: &str) -> bool {
+pub(crate) fn is_token_id(id: &str) -> bool {
   Uuid::parse_str(id).is_ok_and(|parsed| {
     parsed.get_version_num() == 7 && parsed.to_string() == id
   })
 }
 
-fn stale_cursor() -> Response {
+pub(crate) fn stale_cursor() -> Response {
   (
     StatusCode::CONFLICT,
     Json(json!({"error":"stale_cursor"})),
@@ -84,7 +86,7 @@ fn stale_cursor() -> Response {
     .into_response()
 }
 
-fn not_found() -> Response {
+pub(crate) fn not_found() -> Response {
   (
     StatusCode::NOT_FOUND,
     Json(json!({"error":"not_found"})),
@@ -121,6 +123,23 @@ async fn issue(
     return Ok(not_found());
   }
 
+  let mut batch = Batch::default();
+  let replaces_id = if let Some(id) = input.replaces_id {
+    let Some(id) = Uuid::parse_str(&id).ok().filter(|v| {
+      v.to_string() == id && v.get_version_num() == 7
+    }) else {
+      return Err(Error::InvalidRequest);
+    };
+    let Some(old) =
+      super::owned_grant(&auth, &account, id).await?
+    else {
+      return Ok(not_found());
+    };
+    old.check(&mut batch);
+    Some(id)
+  } else {
+    None
+  };
   let bearer = format!("{PREFIX}{}", token::<32>()?);
   let id = Uuid::now_v7();
   let created_at = now();
@@ -136,6 +155,7 @@ async fn issue(
       target: input.target,
       read: input.read,
       write: input.write,
+      replaces_id,
       created_at,
       expires_at,
     },
@@ -143,7 +163,7 @@ async fn issue(
     generation: account.generation,
     digest: hash(&bearer),
   };
-  let mut batch = Batch::default();
+  grant.index(&mut batch)?;
   session.check(&mut batch);
   account.check(&mut batch);
   insert(&mut batch, grant_key(&lookup.user_id, id), &grant)?;
@@ -278,8 +298,7 @@ async fn revoke(
     let mut batch = Batch::default();
     session.check(&mut batch);
     account.check(&mut batch);
-    grant.remove(&mut batch);
-    batch.writes.push((lookup_key(&grant.digest), None));
+    super::remove_grant(&mut batch, &grant);
     if auth.commit_before(batch, session.expires()).await? {
       audit("revoke", &grant, StatusCode::NO_CONTENT);
       return Ok(StatusCode::NO_CONTENT.into_response());

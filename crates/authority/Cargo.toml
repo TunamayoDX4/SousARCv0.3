@@ -25,3 +25,4 @@ sousarc-lindera = { path = "../lindera" }
 serde_json.workspace = true
 tower = { version = "0.5", features = ["util"] }
 uuid.workspace = true
+whoami = { version = "1.6", default-features = false }

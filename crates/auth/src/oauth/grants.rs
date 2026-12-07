@@ -1,4 +1,7 @@
 use super::{Scopes, Stored};
+use crate::integrations::{
+  Integration, Kind, OwnerRecord, remove_record,
+};
 use serde::{Deserialize, Serialize};
 use sousarc_model::external::GrantTarget;
 use sousarc_store::Batch;
@@ -13,6 +16,8 @@ pub(super) struct Grant {
   pub(super) user_key: String,
   pub(super) generation: u64,
   pub(super) client_id: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub(super) client_name: Option<String>,
   pub(super) redirect: String,
   pub(super) resource: String,
   pub(super) target: GrantTarget,
@@ -88,6 +93,26 @@ pub(super) fn index_grant(
     write: grant.scopes.write,
     expires_at,
   };
+  OwnerRecord {
+    item: Integration {
+      kind: Kind::Oauth,
+      id: id.into(),
+      name: grant
+        .client_name
+        .as_ref()
+        .unwrap_or(&grant.client_id)
+        .clone(),
+      target: grant.target.clone(),
+      read: grant.scopes.read,
+      write: grant.scopes.write,
+      expires_at,
+      client_id: Some(grant.client_id.clone()),
+      resource: Some(grant.resource.clone()),
+      replaces_id: None,
+    },
+    delegation: None,
+  }
+  .write(batch, &grant.user_key, grant.generation)?;
   batch
     .writes
     .push((owner.clone(), Some(serde_json::to_vec(&info)?)));
@@ -111,6 +136,13 @@ pub(super) fn remove_grant(
 ) {
   let key = grant_key(id);
   grant.remove(batch);
+  remove_record(
+    batch,
+    &grant.user_key,
+    grant.generation,
+    Kind::Oauth,
+    id,
+  );
   batch.writes.push((grant.owner_key(id), None));
   batch
     .writes

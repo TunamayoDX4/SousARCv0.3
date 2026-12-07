@@ -24,7 +24,7 @@ pub(crate) fn router() -> Router<Auth> {
 }
 
 const INDEX_READY: &str =
-  "auth/oauth/migrations/owner-index-v1";
+  "auth/oauth/migrations/owner-index-v2";
 const PAGE_SIZE: usize = 25;
 
 #[derive(serde::Deserialize)]
@@ -38,7 +38,9 @@ fn valid_id(id: &str) -> bool {
   })
 }
 
-async fn ensure_owner_index(auth: &Auth) -> Result<()> {
+pub(crate) async fn ensure_owner_index(
+  auth: &Auth,
+) -> Result<()> {
   let store = &auth.0.store;
   if store.get(INDEX_READY).await?.is_some() {
     return Ok(());
@@ -168,4 +170,24 @@ async fn revoke(
     }
   }
   Err(Error::Unavailable)
+}
+
+pub(crate) async fn stage_revoke(
+  auth: &Auth,
+  account: &crate::records::Account,
+  id: &str,
+  batch: &mut Batch,
+) -> anyhow::Result<bool> {
+  let Some(grant) = load::<Grant>(&auth.0.store, grant_key(id))
+    .await?
+    .filter(|g| {
+      g.account_id == account.user.id
+        && g.user_key == account.user.key
+        && g.generation == account.generation
+    })
+  else {
+    return Ok(false);
+  };
+  remove_grant(batch, id, &grant);
+  Ok(true)
 }

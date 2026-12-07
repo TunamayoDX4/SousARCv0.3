@@ -36,7 +36,7 @@ impl Default for Clients {
 #[derive(Deserialize)]
 pub(super) struct Client {
   client_id: String,
-  client_name: String,
+  pub(super) client_name: String,
   redirect_uris: Vec<String>,
   #[serde(default, deserialize_with = "present")]
   token_endpoint_auth_method: Option<String>,

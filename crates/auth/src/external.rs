@@ -15,7 +15,13 @@ use sousarc_model::external::{ExternalAccess, GrantTarget};
 use sousarc_store::Batch;
 use uuid::Uuid;
 
-pub(super) use management::router;
+use crate::integrations::{
+  Integration, Kind, OwnerRecord, remove_record,
+};
+use crate::records::Stored;
+pub(super) use management::{
+  is_token_id, not_found, router, stale_cursor,
+};
 
 const PREFIX: &str = "sarc_pat_";
 const TTL: u64 = 30 * 24 * 60 * 60;
@@ -27,6 +33,8 @@ struct TokenInfo {
   target: GrantTarget,
   read: bool,
   write: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  replaces_id: Option<Uuid>,
   created_at: u64,
   expires_at: u64,
 }
@@ -56,6 +64,118 @@ fn grant_key(user_id: &str, id: Uuid) -> String {
 
 fn lookup_key(digest: &str) -> String {
   format!("auth/personal/bearer/{digest}")
+}
+
+impl Grant {
+  fn index(&self, batch: &mut Batch) -> anyhow::Result<()> {
+    let info = &self.info;
+    OwnerRecord {
+      item: Integration {
+        kind: Kind::Pat,
+        id: info.id.to_string(),
+        name: info.name.clone(),
+        target: info.target.clone(),
+        read: info.read,
+        write: info.write,
+        expires_at: info.expires_at,
+        replaces_id: info.replaces_id,
+        client_id: None,
+        resource: None,
+      },
+      delegation: None,
+    }
+    .write(batch, &self.user_key, self.generation)
+  }
+}
+
+pub(super) async fn migrate_owner(
+  auth: &Auth,
+  account: &Account,
+) -> anyhow::Result<()> {
+  let store = &auth.0.store;
+  let ready = format!(
+    "auth/integrations/pat-migration/{}/{}",
+    account.user.key, account.generation
+  );
+  if store.get(&ready).await?.is_some() {
+    return Ok(());
+  }
+  for (key, raw) in
+    store.scan(&owner_prefix(&account.user.id)).await?
+  {
+    let grant: Grant = serde_json::from_slice(&raw)?;
+    if grant.user_key == account.user.key
+      && grant.generation == account.generation
+    {
+      let owner_key = crate::integrations::record_key(
+        &grant.user_key,
+        grant.generation,
+        Kind::Pat,
+        &grant.info.id.to_string(),
+      );
+      if store.get(&owner_key).await?.is_some() {
+        continue;
+      }
+      let mut batch = Batch::default();
+      batch.checks.push((owner_key, None));
+      batch.checks.push((key, Some(raw)));
+      grant.index(&mut batch)?;
+      store.commit(batch).await?;
+    }
+  }
+  store
+    .commit(Batch {
+      writes: vec![(ready, Some(vec![]))],
+      ..Default::default()
+    })
+    .await?;
+  Ok(())
+}
+
+async fn owned_grant(
+  auth: &Auth,
+  account: &Account,
+  id: Uuid,
+) -> anyhow::Result<Option<Stored<Grant>>> {
+  Ok(
+    load::<Grant>(
+      &auth.0.store,
+      grant_key(&account.user.id, id),
+    )
+    .await?
+    .filter(|g| {
+      g.info.id == id
+        && g.user_key == account.user.key
+        && g.generation == account.generation
+    }),
+  )
+}
+
+fn remove_grant(batch: &mut Batch, grant: &Stored<Grant>) {
+  grant.remove(batch);
+  batch.writes.push((lookup_key(&grant.digest), None));
+  remove_record(
+    batch,
+    &grant.user_key,
+    grant.generation,
+    Kind::Pat,
+    &grant.info.id.to_string(),
+  );
+}
+
+pub(super) async fn stage_revoke(
+  auth: &Auth,
+  account: &Account,
+  id: &str,
+  batch: &mut Batch,
+) -> anyhow::Result<bool> {
+  let Some(grant) =
+    owned_grant(auth, account, Uuid::parse_str(id)?).await?
+  else {
+    return Ok(false);
+  };
+  remove_grant(batch, &grant);
+  Ok(true)
 }
 
 pub(crate) fn cookies(headers: &HeaderMap) -> Cookies {

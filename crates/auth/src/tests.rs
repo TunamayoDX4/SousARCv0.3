@@ -1919,6 +1919,7 @@ async fn search_delegation_revalidates_session_and_account_generation()
   let book = Uuid::now_v7();
   let grant = auth
     .issue_search_delegation(authenticated, book)
+    .await
     .unwrap();
   assert_eq!(grant.expires_at, session.expires);
   assert!(!grant.token.contains(&cookie));

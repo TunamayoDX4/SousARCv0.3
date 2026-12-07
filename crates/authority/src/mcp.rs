@@ -63,8 +63,10 @@ async fn issue(
     return Err(StatusCode::UNPROCESSABLE_ENTITY);
   }
   mcp.check_book(session.user(), input.book).await?;
-  let grant =
-    mcp.auth.issue_search_delegation(session, input.book)?;
+  let grant = mcp
+    .auth
+    .issue_search_delegation(session, input.book)
+    .await?;
   Ok((StatusCode::CREATED, Json(grant)).into_response())
 }
 

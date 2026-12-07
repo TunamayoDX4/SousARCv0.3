@@ -141,7 +141,22 @@ async fn main() -> Result<()> {
         &relative(&args.config, &cfg.key),
         Some(&relative(&args.config, &cfg.client_ca)),
       )?;
-      let auth = Auth::new(store.clone(), config.auth)?;
+      let listener = tokio::net::TcpListener::bind(cfg.listen)
+        .await?
+        .into_std()?;
+      let address = listener.local_addr()?;
+      let hostname = whoami::fallible::hostname()?;
+      let issuer = format!("{hostname}/{address}");
+      let server = axum_server::from_tcp_rustls(
+        listener,
+        RustlsConfig::from_config(Arc::new(tls)),
+      )?;
+      let auth = Auth::for_authority(
+        store.clone(),
+        config.auth,
+        &issuer,
+      )
+      .await?;
       let hooks =
         sousarc_documents::hooks::DocumentHooks::standard();
       let _dispatcher = hooks.spawn(store.clone());
@@ -200,13 +215,8 @@ async fn main() -> Result<()> {
           header::CACHE_CONTROL,
           HeaderValue::from_static("no-store"),
         ));
-      eprintln!("SousARC 権威 https://{}", cfg.listen);
-      axum_server::bind_rustls(
-        cfg.listen,
-        RustlsConfig::from_config(Arc::new(tls)),
-      )
-      .serve(app.into_make_service())
-      .await?;
+      eprintln!("SousARC 権威 https://{address}");
+      server.serve(app.into_make_service()).await?;
     }
     Command::SeedSprites { owner, fresh_keys } => {
       let user = sousarc_auth::lookup_user(&store, &owner)
