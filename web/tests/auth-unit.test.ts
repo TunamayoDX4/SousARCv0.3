@@ -46,10 +46,12 @@ test('public auth options require an explicit boolean and use a same-origin GET'
     assert.deepEqual(options, { signal, credentials: 'same-origin', cache: 'no-store' })
     return Response.json(payload)
   })
-  assert.deepEqual(await authOptions(signal), { email_delivery_enabled: false })
-  payload = { email_delivery_enabled: true }
-  assert.deepEqual(await authOptions(signal), { email_delivery_enabled: true })
-  for (payload of [{}, { email_delivery_enabled: 'false' }, null]) {
+  assert.deepEqual(await authOptions(signal), { email_delivery_enabled: false, api_verifier_protocols: ['http'] })
+  for (const protocols of [[], ['mcp'], ['http'], ['mcp', 'http']]) {
+    payload = { email_delivery_enabled: true, api_verifier_protocols: protocols }
+    assert.deepEqual(await authOptions(signal), payload)
+  }
+  for (payload of [{}, { email_delivery_enabled: 'false' }, { email_delivery_enabled: false, api_verifier_protocols: ['unknown'] }, null]) {
     await assert.rejects(authOptions(signal), ConnectionError)
   }
 })

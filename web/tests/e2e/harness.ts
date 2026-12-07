@@ -22,6 +22,11 @@ const suffix = process.platform === 'win32' ? '.exe' : ''
 const authorityBin = join(bin, 'sousarc-authority' + suffix)
 const contentBin = join(bin, 'sousarc-content' + suffix)
 type Backend = 'fjall' | 'postgresql'
+type HarnessOptions = {
+  emailDelivery?: boolean
+  maxRelationHops?: number
+  verifierProtocols?: readonly ('http' | 'mcp')[]
+}
 
 function editorTagBinary(outputDir: string): string {
   const name = 'editor-e2e-tags'
@@ -53,7 +58,7 @@ async function availablePort() {
 }
 export async function startHarness(
   backend: Backend,
-  { emailDelivery = true, maxRelationHops }: { emailDelivery?: boolean; maxRelationHops?: number } = {},
+  { emailDelivery = true, maxRelationHops, verifierProtocols }: HarnessOptions = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'sousarc-e2e-'))
   const file = join(dir, 'config.toml')
@@ -156,6 +161,7 @@ url_env="SOUSARC_QA_URL"
 [auth]
 public_origin="${url}"
 rp_id="localhost"
+${verifierProtocols === undefined ? '' : 'api_verifier.enabled=' + JSON.stringify(verifierProtocols)}
 `
     let smtp: ChildProcess | undefined
     async function configureEmail(enabled: boolean) {

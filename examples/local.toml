@@ -32,3 +32,7 @@ url_env = "SOUSARC_DATABASE_URL"
 public_origin = "https://localhost:8443"
 rp_id = "localhost"
 email_delivery_enabled = false
+
+# ユーザオプションで使用できる検証方式。表示順に指定する。
+[auth.api_verifier]
+enabled = ["http", "mcp"]

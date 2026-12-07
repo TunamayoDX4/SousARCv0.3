@@ -4,7 +4,7 @@ use lettre::{
   Tokio1Executor, message::header::ContentType,
   transport::smtp::authentication::Credentials,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{net::IpAddr, time::Duration};
 use url::Url;
@@ -15,7 +15,34 @@ use webauthn_rs::{Webauthn, WebauthnBuilder};
 pub struct AuthConfig {
   pub public_origin: String,
   pub rp_id: String,
+  pub(crate) verifier_protocols: Vec<VerifierProtocol>,
   smtp: Option<SmtpConfig>,
+}
+
+#[derive(
+  Clone, Copy, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum VerifierProtocol {
+  Http,
+  Mcp,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ApiVerifierConfig {
+  enabled: Vec<VerifierProtocol>,
+}
+
+impl Default for ApiVerifierConfig {
+  fn default() -> Self {
+    Self {
+      enabled: vec![
+        VerifierProtocol::Http,
+        VerifierProtocol::Mcp,
+      ],
+    }
+  }
 }
 
 #[derive(Deserialize)]
@@ -24,6 +51,8 @@ struct AuthConfigInput {
   rp_id: String,
   #[serde(default)]
   email_delivery_enabled: bool,
+  #[serde(default)]
+  api_verifier: ApiVerifierConfig,
   // 配送が有効なときだけ SMTP 項目の型を検査する。
   #[serde(flatten)]
   smtp: Map<String, Value>,
@@ -51,9 +80,16 @@ impl TryFrom<AuthConfigInput> for AuthConfig {
         serde_json::from_value(Value::Object(input.smtp))
       })
       .transpose()?;
+    let mut verifier_protocols = Vec::new();
+    for protocol in input.api_verifier.enabled {
+      if !verifier_protocols.contains(&protocol) {
+        verifier_protocols.push(protocol);
+      }
+    }
     Ok(Self {
       public_origin: input.public_origin,
       rp_id: input.rp_id,
+      verifier_protocols,
       smtp,
     })
   }

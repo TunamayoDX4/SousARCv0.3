@@ -297,6 +297,10 @@ mod tests {
       Some(false)
     );
     assert_eq!(
+      authority["auth"]["api_verifier"]["enabled"],
+      Value::Array(vec!["http".into(), "mcp".into()])
+    );
+    assert_eq!(
       authority["authority"]["cert"].as_str(),
       Some("certs/authority.pem")
     );

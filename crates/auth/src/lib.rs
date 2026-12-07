@@ -34,6 +34,7 @@ struct Inner {
   origin: String,
   webauthn: Webauthn,
   mailer: Option<Mailer>,
+  verifier_protocols: Vec<config::VerifierProtocol>,
   secret_work: Arc<Semaphore>,
   delegations: delegations::Grants,
 }
@@ -43,12 +44,14 @@ impl Auth {
     store: SharedStore,
     config: AuthConfig,
   ) -> Result<Self> {
+    let verifier_protocols = config.verifier_protocols.clone();
     let (origin, webauthn, mailer) = config.build()?;
     Ok(Self(Arc::new(Inner {
       store,
       origin,
       webauthn,
       mailer,
+      verifier_protocols,
       secret_work: Arc::new(Semaphore::new(2)),
       delegations: delegations::Grants::default(),
     })))

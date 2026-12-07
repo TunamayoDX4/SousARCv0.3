@@ -432,6 +432,37 @@ async fn smtp_connection(
 }
 
 #[tokio::test]
+async fn verifier_protocols_follow_configured_order() {
+  for (enabled, expected) in [
+    (json!([]), json!([])),
+    (json!(["http"]), json!(["http"])),
+    (json!(["mcp"]), json!(["mcp"])),
+    (json!(["mcp", "http", "mcp"]), json!(["mcp", "http"])),
+  ] {
+    let mut settings = smtp_settings(1025);
+    settings["api_verifier"] = json!({ "enabled": enabled });
+    let auth = Auth::new(
+      Arc::new(MemoryStore::default()),
+      serde_json::from_value(settings).unwrap(),
+    )
+    .unwrap();
+    let client = Client {
+      app: auth.router(),
+      pre: None,
+      session: None,
+    };
+    let result = client.call("/options", None).await;
+    result.expect(200);
+    assert_eq!(result.json["api_verifier_protocols"], expected);
+  }
+  let mut settings = smtp_settings(1025);
+  settings["api_verifier"] = json!({ "enabled": ["smtp"] });
+  assert!(
+    serde_json::from_value::<AuthConfig>(settings).is_err()
+  );
+}
+
+#[tokio::test]
 async fn delivery_defaults_off_and_only_enabled_delivery_requires_smtp()
  {
   let store = Arc::new(MemoryStore::default());
@@ -471,7 +502,7 @@ async fn delivery_defaults_off_and_only_enabled_delivery_requires_smtp()
     result.expect(200);
     assert_eq!(
       result.json,
-      json!({ "email_delivery_enabled": expected })
+      json!({ "email_delivery_enabled": expected, "api_verifier_protocols": ["http", "mcp"] })
     );
     assert!(!result.headers.contains_key(header::SET_COOKIE));
   }

@@ -309,7 +309,10 @@ pub(crate) fn build(auth: Auth) -> Router {
   Router::new()
         .merge(crate::oauth::management::router())
         .route("/options", get(|State(auth): State<Auth>| async move {
-            Json(serde_json::json!({ "email_delivery_enabled": auth.0.mailer.is_some() }))
+            Json(serde_json::json!({
+              "email_delivery_enabled": auth.0.mailer.is_some(),
+              "api_verifier_protocols": auth.0.verifier_protocols,
+            }))
         }))
         .route("/register/start", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.register_start(c, b).await }))
         .route("/register/email", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.register_email(c, b).await }))

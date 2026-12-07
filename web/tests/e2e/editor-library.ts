@@ -1,6 +1,7 @@
 import { test as base, expect, type Locator, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import type { DocumentHeader, EditSnapshot, SaveReceipt, Tree } from '../../src/reader/types.ts'
+import type { VerifierProtocol } from '../../src/auth/api.ts'
 import { account, button, userMenuButton, enablePasskey, saveRecoveryCodes } from './auth-helpers.ts'
 import { startHarness } from './harness.ts'
 
@@ -40,10 +41,11 @@ export async function register(page: Page, url: string, id: string) {
 }
 
 type Harness = Awaited<ReturnType<typeof startHarness>>
-export const test = base.extend<{ library: Harness; maxRelationHops: number | undefined }>({
+export const test = base.extend<{ library: Harness; maxRelationHops: number | undefined; verifierProtocols: VerifierProtocol[] | undefined }>({
   maxRelationHops: [undefined, { option: true }],
-  library: async ({ page, maxRelationHops }, use, info) => {
-    const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0], { emailDelivery: false, maxRelationHops })
+  verifierProtocols: [undefined, { option: true }],
+  library: async ({ page, maxRelationHops, verifierProtocols }, use, info) => {
+    const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0], { emailDelivery: false, maxRelationHops, verifierProtocols })
     try {
       await register(page, harness.url, owner)
       await harness.seed(owner)
