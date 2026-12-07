@@ -222,7 +222,7 @@ fn every_listed_node_resolves_to_its_typed_keyed_subtree_and_exports()
     assert_eq!(row["node_handle"], key(source));
     let subtree = node(document, key(source)).unwrap().unwrap();
     assert_eq!(&subtree, source);
-    for format in ["json", "html", "markdown"] {
+    for format in ["json", "html", "markdown", "text"] {
       let result =
         render(&Value::Null, Some(&subtree), "node", format)
           .unwrap();

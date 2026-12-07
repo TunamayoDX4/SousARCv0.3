@@ -1,0 +1,110 @@
+{
+  "schema_version": 4,
+  "doc-root": {
+    "type": "section",
+    "anchor": "AAAAAAAAAAA",
+    "heading": {"level": 1, "title": "森 [地図] *星* &copy; <b> \\ 🌙"},
+    "children": [
+      {
+        "type": "paragraph",
+        "key": "AAAAAAAAAAE",
+        "children": [
+          {"type": "text", "key": "AAAAAAAAAAI", "text": "見る → "},
+          {
+            "type": "link",
+            "key": "AAAAAAAAAAM",
+            "href": "https://example.org/hidden",
+            "children": [
+              {
+                "type": "strong",
+                "key": "AAAAAAAAAAQ",
+                "children": [{"type": "text", "key": "AAAAAAAAAAU", "text": "北の"}]
+              },
+              {"type": "code", "key": "AAAAAAAAAAY", "text": "森"}
+            ]
+          }
+        ]
+      },
+      {
+        "type": "quote",
+        "key": "AAAAAAAAAAc",
+        "children": [
+          {
+            "type": "section",
+            "anchor": "AAAAAAAAAAg",
+            "heading": {"level": 5, "title": "同名"},
+            "children": [
+              {
+                "type": "list",
+                "key": "AAAAAAAAAAk",
+                "ordered": true,
+                "children": [
+                  {
+                    "type": "list_item",
+                    "key": "AAAAAAAAAAo",
+                    "children": [
+                      {
+                        "type": "section",
+                        "anchor": "AAAAAAAAAAs",
+                        "heading": {"level": 2, "title": "同名"},
+                        "children": [
+                          {
+                            "type": "code_block",
+                            "key": "AAAAAAAAAAw",
+                            "language": "rust",
+                            "text": "  first\r\n\r\n\tlast\n"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "list_item",
+                    "key": "AAAAAAAAAA0",
+                    "children": [
+                      {
+                        "type": "paragraph",
+                        "key": "AAAAAAAAAA4",
+                        "children": [{"type": "text", "key": "AAAAAAAAAA8", "text": "次の項目"}]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "anchor": "AAAAAAAAABA",
+        "caption": "表の名前",
+        "header_position": "first_row",
+        "children": [
+          {
+            "type": "table_row",
+            "key": "AAAAAAAAABE",
+            "children": [
+              {"type": "table_cell", "key": "AAAAAAAAABI", "children": [{"type": "text", "key": "AAAAAAAAABM", "text": "列A"}]},
+              {"type": "table_cell", "key": "AAAAAAAAABQ", "children": [{"type": "text", "key": "AAAAAAAAABU", "text": "列B"}]}
+            ]
+          },
+          {
+            "type": "table_row",
+            "key": "AAAAAAAAABY",
+            "children": [
+              {"type": "table_cell", "key": "AAAAAAAAABc", "children": []},
+              {"type": "table_cell", "key": "AAAAAAAAABg", "children": [{"type": "text", "key": "AAAAAAAAABk", "text": "一行\r\n二行\t続き"}]}
+            ]
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "anchor": "AAAAAAAAABo",
+        "heading": {"level": 3, "title": "末尾\r\n[付記]"},
+        "children": []
+      }
+    ]
+  }
+}

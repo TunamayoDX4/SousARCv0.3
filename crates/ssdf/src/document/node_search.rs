@@ -105,7 +105,7 @@ impl Block {
   }
 }
 
-fn inline_text(nodes: &[Inline]) -> String {
+pub(super) fn inline_text(nodes: &[Inline]) -> String {
   fn append(nodes: &[Inline], output: &mut String) {
     for node in nodes {
       match node {

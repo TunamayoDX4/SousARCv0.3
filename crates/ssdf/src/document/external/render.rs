@@ -1,12 +1,11 @@
 use super::super::{
-  Block, Cell, Document, Inline, ListItem, Row, validate_link,
+  Block, Document, Inline, ListItem, Row, validate_link,
 };
 use super::{
-  code_language, code_requires_html, markdown_code_html,
-  preserve_markdown_link,
+  Subtree, code_language, code_requires_html,
+  markdown_code_html, preserve_markdown_link,
 };
-use crate::overview::{analyze_overview, export_overview};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use comrak::{
   Arena, Node, Options, format_commonmark, format_html, html,
   nodes::{
@@ -19,6 +18,8 @@ use serde_json::Value;
 
 mod metadata;
 mod table;
+mod text;
+pub(crate) use text::render_text;
 
 pub(crate) fn render(
   metadata: &Value,
@@ -47,7 +48,7 @@ pub(crate) fn render(
       renderer.block(root, &document.0.root);
     }
   } else if let Some(body) = body {
-    renderer.subtree(root, body)?;
+    renderer.subtree(root, Subtree::parse(body)?)?;
   }
 
   let mut options = Options::default();
@@ -110,27 +111,15 @@ impl<'a> Renderer<'a> {
   fn subtree(
     &self,
     root: Node<'a>,
-    body: &Value,
+    node: Subtree,
   ) -> Result<()> {
-    match body.get("type").and_then(Value::as_str) {
-      Some(
-        "section" | "paragraph" | "code_block" | "quote"
-        | "list" | "table",
-      ) => {
-        self.block(root, &Block::deserialize(body)?);
+    match node {
+      Subtree::Block(block) => self.block(root, &block),
+      Subtree::Item(item) => self.list(root, false, &[item]),
+      Subtree::Row(row) => {
+        self.table(root, None, None, None, &[row])?
       }
-      Some("list_item") => {
-        self.list(root, false, &[ListItem::deserialize(body)?]);
-      }
-      Some("table_row") => self.table(
-        root,
-        None,
-        None,
-        None,
-        &[Row::deserialize(body)?],
-      )?,
-      Some("table_cell") => {
-        let cell = Cell::deserialize(body)?;
+      Subtree::Cell(cell) => {
         self.table(
           root,
           None,
@@ -142,14 +131,10 @@ impl<'a> Renderer<'a> {
           }],
         )?;
       }
-      Some(
-        "text" | "code" | "strong" | "emphasis" | "italic"
-        | "small" | "strike" | "link",
-      ) => {
+      Subtree::Inline(inline) => {
         let paragraph = self.append(root, V::Paragraph);
-        self.inlines(paragraph, &[Inline::deserialize(body)?]);
+        self.inlines(paragraph, &[inline]);
       }
-      _ => bail!("unknown SSDF subtree type"),
     }
     Ok(())
   }

@@ -4,6 +4,8 @@ use crate::{Document, document::external};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::Value;
+use std::fmt::Write;
+use uuid::Uuid;
 
 /// List nodes in preorder, including the root. A heading filter includes each
 /// exactly matching section and all of its descendants, in document order.
@@ -29,6 +31,73 @@ pub fn section(
   occurrence: std::num::NonZeroUsize,
 ) -> Result<Option<Value>> {
   external::section(body, heading, occurrence)
+}
+
+/// List headings in document order. Depth counts sections, starting at the root.
+pub fn heading_index(
+  document_key: Uuid,
+  body: &Document,
+) -> Result<Vec<HeadingEntry>> {
+  external::heading_index(document_key, body)
+}
+
+/// Render the supplied headings as a nested Markdown list of links.
+pub fn index_markdown(items: &[HeadingEntry]) -> String {
+  render_index(items, |output, item| {
+    output.push_str("- [");
+    for c in external::single_line_text(&item.title).chars() {
+      if c.is_ascii_punctuation() {
+        output.push('\\');
+      }
+      output.push(c);
+    }
+    output.push_str("](");
+    for c in item.href.chars() {
+      if c.is_ascii_whitespace() || c.is_ascii_control() {
+        write!(output, "%{:02X}", u32::from(c))
+          .expect("writing to a String");
+        continue;
+      }
+      if matches!(c, '\\' | '(' | ')' | '<' | '>' | '&') {
+        output.push('\\');
+      }
+      output.push(c);
+    }
+    output.push(')');
+  })
+}
+
+/// Render the supplied headings as an indented list of plain-text titles.
+pub fn index_text(items: &[HeadingEntry]) -> String {
+  render_index(items, |output, item| {
+    output.push_str(&external::single_line_text(&item.title));
+  })
+}
+
+fn render_index(
+  items: &[HeadingEntry],
+  mut line: impl FnMut(&mut String, &HeadingEntry),
+) -> String {
+  let mut output = String::new();
+  let mut ancestors = Vec::new();
+  for item in items {
+    // A filtered or paginated index can start partway into the hierarchy.
+    // Nest only under a parent whose list item is still open on this page.
+    let nesting = item
+      .parent_id
+      .and_then(|parent| {
+        ancestors.iter().rposition(|id| *id == parent)
+      })
+      .map_or(0, |index| index + 1);
+    ancestors.truncate(nesting);
+    for _ in 0..nesting {
+      output.push_str("  ");
+    }
+    line(&mut output, item);
+    output.push('\n');
+    ancestors.push(item.heading_id);
+  }
+  output
 }
 
 /// Export a full document, metadata alone, or a keyed subtree.
@@ -66,15 +135,18 @@ pub fn render(
       body,
       format == "markdown",
     ),
+    "text" => {
+      external::render_text(metadata, include_metadata, body)
+    }
     _ => bail!("unsupported export format"),
   }
 }
 
 /// Portable heading identity, derived from the stored eight-byte SSDF anchor.
 pub fn heading_id(
-  document_key: uuid::Uuid,
+  document_key: Uuid,
   anchor: &str,
-) -> Result<uuid::Uuid> {
+) -> Result<Uuid> {
   use base64::{
     Engine, engine::general_purpose::URL_SAFE_NO_PAD,
   };
@@ -82,15 +154,15 @@ pub fn heading_id(
     .decode(anchor)?
     .try_into()
     .map_err(|_| anyhow::anyhow!("invalid heading anchor"))?;
-  Ok(uuid::Uuid::new_v5(&document_key, &raw))
+  Ok(Uuid::new_v5(&document_key, &raw))
 }
 
 #[derive(
   Debug, Clone, serde::Deserialize, serde::Serialize,
 )]
 pub struct HeadingEntry {
-  pub heading_id: uuid::Uuid,
-  pub parent_id: Option<uuid::Uuid>,
+  pub heading_id: Uuid,
+  pub parent_id: Option<Uuid>,
   pub level: u8,
   pub depth: usize,
   pub title: String,

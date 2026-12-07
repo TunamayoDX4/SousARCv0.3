@@ -1,12 +1,15 @@
 use super::{
   Block, Cell, Document, Inline, ListItem, NodeKey, Row,
 };
-use anyhow::Result;
+use crate::external::{HeadingEntry, heading_id};
+use anyhow::{Result, bail};
 use comrak::{Arena, html, nodes::NodeValue as V};
+use serde::Deserialize;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 mod render;
-pub(crate) use render::render;
+pub(crate) use render::{render, render_text};
 
 pub(crate) fn preserve_markdown_link<'a>(
   arena: &'a Arena<'a>,
@@ -37,6 +40,12 @@ fn single_line_html(html: &str) -> String {
   html.replace('\r', "&#13;").replace('\n', "&#10;")
 }
 
+pub(crate) fn single_line_text(text: &str) -> String {
+  text
+    .replace("\r\n", "\n")
+    .replace(['\r', '\n', '\t', '\u{2028}', '\u{2029}'], " ")
+}
+
 // A fence language must fit on its info line without changing Markdown syntax.
 pub(crate) fn code_language(language: &str) -> &str {
   if language.bytes().all(|byte| {
@@ -55,6 +64,47 @@ enum Node<'a> {
   Item(&'a ListItem),
   Row(&'a Row),
   Cell(&'a Cell),
+}
+
+enum Subtree {
+  Block(Block),
+  Inline(Inline),
+  Item(ListItem),
+  Row(Row),
+  Cell(Cell),
+}
+
+impl Subtree {
+  fn parse(body: &Value) -> Result<Self> {
+    Ok(match body.get("type").and_then(Value::as_str) {
+      Some(
+        "section" | "paragraph" | "code_block" | "quote"
+        | "list" | "table",
+      ) => Self::Block(Block::deserialize(body)?),
+      Some("list_item") => {
+        Self::Item(ListItem::deserialize(body)?)
+      }
+      Some("table_row") => Self::Row(Row::deserialize(body)?),
+      Some("table_cell") => {
+        Self::Cell(Cell::deserialize(body)?)
+      }
+      Some(
+        "text" | "code" | "strong" | "emphasis" | "italic"
+        | "small" | "strike" | "link",
+      ) => Self::Inline(Inline::deserialize(body)?),
+      _ => bail!("unknown SSDF subtree type"),
+    })
+  }
+
+  fn as_node(&self) -> Node<'_> {
+    match self {
+      Self::Block(block) => Node::Block(block),
+      Self::Inline(inline) => Node::Inline(inline),
+      Self::Item(item) => Node::Item(item),
+      Self::Row(row) => Node::Row(row),
+      Self::Cell(cell) => Node::Cell(cell),
+    }
+  }
 }
 
 impl<'a> Node<'a> {
@@ -191,6 +241,48 @@ impl<'a> Node<'a> {
     }
   }
 
+  fn collect_headings(
+    self,
+    document_key: Uuid,
+    parent_id: Option<Uuid>,
+    depth: usize,
+    output: &mut Vec<HeadingEntry>,
+  ) -> Result<()> {
+    let (parent_id, depth) = match self {
+      Self::Block(Block::Section {
+        anchor, heading, ..
+      }) => {
+        let node_handle = String::from(
+          anchor.expect("validated section has a key"),
+        );
+        let heading_id =
+          heading_id(document_key, &node_handle)?;
+        output.push(HeadingEntry {
+          heading_id,
+          parent_id,
+          level: heading.level.0,
+          depth,
+          title: heading.title.clone(),
+          href: format!("sarcdoc:{document_key}#{node_handle}"),
+          node_handle,
+        });
+        (Some(heading_id), depth + 1)
+      }
+      Self::Block(Block::Quote { .. } | Block::List { .. })
+      | Self::Item(_) => (parent_id, depth),
+      _ => return Ok(()),
+    };
+    for child in self.children() {
+      child.collect_headings(
+        document_key,
+        parent_id,
+        depth,
+        output,
+      )?;
+    }
+    Ok(())
+  }
+
   fn to_value(self) -> serde_json::Result<Value> {
     match self {
       Self::Block(node) => serde_json::to_value(node),
@@ -200,6 +292,20 @@ impl<'a> Node<'a> {
       Self::Cell(node) => serde_json::to_value(node),
     }
   }
+}
+
+pub(crate) fn heading_index(
+  document_key: Uuid,
+  body: &Document,
+) -> Result<Vec<HeadingEntry>> {
+  let mut output = Vec::new();
+  Node::Block(&body.0.root).collect_headings(
+    document_key,
+    None,
+    1,
+    &mut output,
+  )?;
+  Ok(output)
 }
 
 pub(crate) fn nodes(
