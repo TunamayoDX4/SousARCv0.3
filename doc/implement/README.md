@@ -80,4 +80,4 @@ SSDFは schema_version と doc-root を持つ。v1の文書を読み書きでき
 3. 認証、文書取得・検索、Reactを接続し、両DBで同じ公開HTTPS入口から検証する。
 4. Passkey・ML-DSAの登録と再ログイン、認証器追加、メール復旧、無権限アクセス、再起動後の閲覧、索引の一致を試す。「交換札」と「受け取る」は「スプライトの通貨」の同じ節を指す。誤PIN・期限切れ・同時消費・証明書不一致・古い画面応答も検証する。親が統合した版でGraphifyを再生成する。
 
-外部クライアント用の文書取得・検索・書き込みと認可は[外部APIの契約](external-api.md)と[OpenAPI定義](external-api.openapi.json)を参照。
+MCPでBookを開き、見出しや子Pageをたどるには[文書索引と閲覧セッション](browsing.md)を参照。外部クライアント用の文書取得・検索・書き込みと認可は[外部APIの契約](external-api.md)と[OpenAPI定義](external-api.openapi.json)を参照。

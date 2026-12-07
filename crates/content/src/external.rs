@@ -3,11 +3,11 @@ mod authority;
 mod browsing;
 mod operations;
 mod outline;
-use operations::{
-  DocumentRead, document_query, focus_section, read_operation,
-};
 pub(crate) use operations::{
   McpGrant, authenticate_mcp, invoke_mcp,
+};
+use operations::{
+  document_query, focus_section, read_operation,
 };
 mod handles;
 pub(super) mod navigation;

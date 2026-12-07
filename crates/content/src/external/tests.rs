@@ -106,7 +106,7 @@ async fn authority(
   };
   let grant = grant.to_owned();
   if resource == "principal" {
-    return Json(json!({"user_key":owner,"grant_id":if grant == "other" { "grant1" } else { grant.as_str() },"read":grant!="writer","write":grant!="grant2"})).into_response();
+    return Json(json!({"user_key":owner,"public_origin":"https://test.local","grant_id":if grant == "other" { "grant1" } else { grant.as_str() },"read":grant!="writer","write":grant!="grant2"})).into_response();
   }
   let version = a.generation.load(SeqCst).to_string();
   let v =
@@ -364,6 +364,7 @@ impl Fixture {
       .header("authorization", format!("Bearer {grant}"))
       .header("content-type", JSON)
       .header("origin", "https://test.local")
+      .header("host", "test.local")
       .header("cookie", "s=owner")
       .header("x-sousarc-csrf", "1")
       .header("x-client-secret", "must-stay-local")
@@ -700,6 +701,11 @@ async fn ssdf_nodes_exports_and_bodyless_document_use_one_snapshot()
     success(f.get("grant1", &format!("{base}/nodes")).await)
       .await["nodes"],
     json!([])
+  );
+  assert_eq!(
+    success(f.get("grant1", &format!("{base}/index")).await)
+      .await,
+    json!({"items": [], "total": 0})
   );
   assert_eq!(
     f.get("grant1", &format!("{base}/nodes/{ROOT}"))

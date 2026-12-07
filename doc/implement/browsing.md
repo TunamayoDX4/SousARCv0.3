@@ -2,6 +2,24 @@
 
 読み取りを許可した個人用APIトークン（PAT）の発行時に `sessions: true` を指定すると、同じPATから複数の閲覧セッションを開始できます。RESTとMCPが現在地を共有します。新規・再発行のPAT名には半角英数字と `-._~` を1〜80文字使えます。既存PATのセッション権限は無効です。
 
+## MCPでBookから子Pageへ移動する
+
+「オプション」→「API設定」→「発行済APIトークン一覧」で対象のBookを選び、「読み取り」と「閲覧セッション」にチェックを入れて発行します。「検証に使う」からMCPのツール一覧を取得すると、次の操作を試せます。以下の山括弧の値は、実際の応答またはBookのUUIDに置き換えてください。
+
+| 順 | ツール | 引数 |
+| --- | --- | --- |
+| 1 | `manage_session` | `{"action":"create"}` |
+| 2 | `move_cursor` | `{"session_code":"<code>","action":"open","key":"<BookのUUID>","base_revision":0}` |
+| 3 | `get_handle` | `{"session_code":"<code>"}` |
+| 4 | `get_index` | `{"session_code":"<code>","levels":"1..=3"}` |
+| 5 | `list_document_relations` | `{"session_code":"<code>","relation":"children"}` |
+| 6 | `move_cursor` | `{"session_code":"<code>","action":"first_child","base_revision":1}` |
+| 7 | `move_cursor` | `{"session_code":"<code>","action":"parent","base_revision":2}` |
+
+手順1の `structuredContent.session_code` を手順2以降で使います。手順3で現在のBookのタイトルとハンドルを確認できます。手順5では同じ応答の `content` にMarkdownの一覧、`structuredContent.items` にツリー順の子Pageが入ります。手順6で先頭の子Pageに移り、手順7でBookに戻ります。並行して操作するクライアントは、直前の移動結果の `revision` を次の `base_revision` に指定します。競合したら `manage_session` の `action:"status"` で現在地と版を取得できます。
+
+現在地から検索するには、`search` に `{"session_code":"<code>","query":"調べたい語"}` を渡します。別の場所を開くには `scope:"global"` で検索し、選んだ結果の `document_handle` を `move_cursor` の `action:"open"` と `handle` に渡します。調査を並行して進めるときは、同じトークンでもう一度セッションを作成できます。1トークンで同時に32件まで利用でき、各セッションは戻る履歴と進む履歴をそれぞれ最大64件保持します。使い終えたセッションは `manage_session` の `action:"close"` とコードで終了できます。
+
 ## 位置を保存して読む
 
 公開RESTの基点は `/api/v1/external` です。MCPでは `POST /api/v1/mcp` に対して対応するツールを呼びます。セッションに触れるときは発行元のBearerも指定します。
