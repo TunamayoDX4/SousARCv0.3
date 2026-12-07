@@ -634,3 +634,109 @@ fn raw_preserves_case_width_whitespace_and_source_offsets() {
     assert_eq!(matched, expected, "{method} {term:?}");
   }
 }
+
+#[test]
+fn node_ranking_uses_successful_branches_and_dedupes_matching_fragments()
+ {
+  let documents = [doc(
+    "first",
+    &[
+      ("title", None, "red"),
+      ("body", Some("section"), "red"),
+      ("body", Some("section"), "blue"),
+      ("body", Some("section"), "red"),
+      ("body", Some("section"), "red"),
+      ("body", Some("section"), "blue"),
+      ("body", Some("section"), "ignored"),
+    ],
+  )];
+  let keys = [vec![
+    None,
+    Some("paragraph".into()),
+    Some("code".into()),
+    Some("code".into()),
+    Some("code".into()),
+    Some("last".into()),
+    Some("failed-branch".into()),
+  ]];
+  let t = |s: &str| Term(s.into());
+  let mut r = request("", "exact");
+  r.condition = Some(Or(vec![
+    And(vec![t("red"), t("blue"), t("red")]),
+    And(vec![t("ignored"), t("missing")]),
+  ]));
+
+  let legacy = run(&r, &documents, None).unwrap();
+  let extended =
+    sousarc_search::run_with_nodes(&r, &documents, None, &keys)
+      .unwrap();
+  assert_eq!(
+    serde_json::to_value(extended.response).unwrap(),
+    serde_json::to_value(legacy).unwrap(),
+  );
+  let hits = &extended.node_hits;
+  assert_eq!(
+    hits
+      .iter()
+      .map(|hit| hit.node_handle.as_str())
+      .collect::<Vec<_>>(),
+    ["code", "paragraph", "last"],
+  );
+  // Four positive leaves in the expression, only two in a successful branch.
+  assert_eq!(hits[0].score, 0.125);
+  assert_eq!(hits[1].score, 0.0625);
+  assert_eq!(hits[2].score, 0.0625);
+  assert_eq!(hits[0].snippet, "blue");
+
+  r.limit = Some(1);
+  r.sort = Some("tree".into());
+  let tree =
+    sousarc_search::run_with_nodes(&r, &documents, None, &keys)
+      .unwrap();
+  assert_eq!(tree.node_hits.len(), 1);
+  assert_eq!(tree.node_hits[0].node_handle, "paragraph");
+
+  r.condition = Some(Not(Box::new(t("missing"))));
+  let negative =
+    sousarc_search::run_with_nodes(&r, &documents, None, &keys)
+      .unwrap();
+  assert_eq!(negative.response.hits.len(), 1);
+  assert!(negative.node_hits.is_empty());
+}
+
+#[test]
+fn node_limit_applies_independently_and_ties_keep_document_then_fragment_order()
+ {
+  let documents = [
+    doc("first", &[("title", None, "hit")]),
+    doc(
+      "second",
+      &[
+        ("body", Some("legacy"), "hit"),
+        ("body", Some("legacy"), "hit"),
+      ],
+    ),
+    doc("third", &[("body", Some("legacy"), "hit")]),
+  ];
+  let keys = [
+    vec![None],
+    vec![Some("b".into()), Some("a".into())],
+    vec![Some("z".into())],
+  ];
+  let mut r = request("hit", "exact");
+  r.limit = Some(2);
+  let hits =
+    sousarc_search::run_with_nodes(&r, &documents, None, &keys)
+      .unwrap();
+  assert_eq!(hits.response.hits[0].entry.key, "first");
+  assert_eq!(hits.node_hits.len(), 2);
+  assert_eq!(hits.node_hits[0].document_key, "second");
+  assert_eq!(hits.node_hits[0].node_handle, "b");
+  assert_eq!(hits.node_hits[1].node_handle, "a");
+  r.limit = Some(1);
+  let hits =
+    sousarc_search::run_with_nodes(&r, &documents, None, &keys)
+      .unwrap();
+  assert_eq!(hits.response.hits[0].entry.key, "first");
+  assert_eq!(hits.node_hits[0].document_key, "second");
+}

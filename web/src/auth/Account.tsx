@@ -10,6 +10,7 @@ import {
 } from './AuthenticatorForms.tsx'
 import { UserOptions, type OptionsCategory, type OptionsSelection } from './UserOptions.tsx'
 import { takeEmailLink, type EmailLink } from './email.ts'
+import { oauthReturn } from './oauthReturn.ts'
 import {
   confirmedCredentialStep, confirmVerification, nextCredentialStep, readAuthFlow, startRecovery, startRegistration,
   storeAuthFlow, verifyRecovery, type AuthFlow,
@@ -247,6 +248,12 @@ export default function Account({ children }: { children: (user: User, controls:
     })
     return () => controller.abort()
   }, [resolveSession])
+
+  useEffect(() => {
+    if (!checked || !user || busy || codes) return
+    const destination = oauthReturn(location.search)
+    if (destination) location.replace(destination)
+  }, [checked, user, busy, codes])
 
   const reloadSession = useCallback((expired: boolean) => {
     if (reloading.current) return

@@ -4,7 +4,7 @@ import type { LibraryCommand, LibraryResult } from '../../src/reader/libraryApi.
 import { button } from './auth-helpers.ts'
 import { startHarness } from './harness.ts'
 import {
-  article, book, confirmPage, createPath, entry, form, header, life, money, pageDialog, pageId, pageOverview,
+  article, book, confirmPage, createPath, documentTab, entry, form, header, life, money, pageDialog, pageId, pageOverview,
   pageSummary, pageTitle, read, register, seedTags, snapshot, readerTabList, test, titleField, tree, wire,
 } from './editor-library.ts'
 
@@ -82,6 +82,7 @@ test('右クリックした行を垂直分割で開き、非アクティブな�
 
   await openAt(page, article(right, money.title))
   await choose(page, '新しいタブで編集', '現在のペインで編集')
+  await documentTab(page.locator('[data-foreground="true"]')).click()
   await titleField(page).fill('保存前のタイトル')
   const active = readerTabList(page.locator('[data-foreground="true"]')).getByRole('tab', { selected: true })
   const editingTab = await active.getAttribute('id')
@@ -156,6 +157,7 @@ test('WorkShopを切り替えてPageを切取り・貼付けし、削除済み�
   await page.reload()
   await openAt(page, branch(page, 'スプライトの子育て'))
   await choose(page, '文書を編集')
+  await documentTab(page).click()
   await titleField(page).fill('移動中の下書き')
   const editId = await readerTabList(page).getByRole('tab', { selected: true }).getAttribute('id')
   await page.getByRole('button', { name: '新しいタブを開く', exact: true }).click()

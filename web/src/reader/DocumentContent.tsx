@@ -1,7 +1,8 @@
 import { createContext, Fragment, useContext, type ReactNode } from 'react'
 import { CodeBlock } from '../editor/CodeBlock'
 import { documentLink, type OpenDocumentLink } from './documentLink'
-import type { BlockNode, DocumentBody, InlineNode, TableRow } from './types.ts'
+import { headerAt, isTableHeader, layoutTable } from './tableGrid.ts'
+import type { BlockNode, DocumentBody, InlineNode } from './types.ts'
 
 const DocumentNavigation = createContext<OpenDocumentLink | undefined>(undefined)
 
@@ -31,14 +32,33 @@ function renderInline(nodes: InlineNode<boolean>[]): ReactNode {
   })
 }
 
-function renderRow(row: TableRow<boolean>, index: number, columnHeaders = false) {
-  return (
-    <tr key={index}>
-      {row.children.map((cell, column) => cell.header ? (
-        <th key={column} scope={columnHeaders ? 'col' : 'row'}>{renderInline(cell.children)}</th>
-      ) : <td key={column}>{renderInline(cell.children)}</td>)}
+function renderTable(node: Extract<BlockNode<boolean>, { type: 'table' }>, tabId: string | number) {
+  const layout = layoutTable(node.children.map(row => row.children), cell => cell)
+  const id = `reader-anchor-${tabId}-${node.anchor}`
+  const headerId = (row: number, col: number) => `${id}-header-${row}-${col}`
+  const rows = layout.byRow.map((owners, row) => (
+    <tr key={row}>
+      {owners.map(({ cell, col, rowspan, colspan }) => {
+        const spans = { rowSpan: rowspan, colSpan: colspan }
+        if (isTableHeader(node.header_position, row, col)) {
+          return <th key={col} id={headerId(row, col)} {...spans} scope={node.header_position === 'first_row' ? 'col' : 'row'}>
+            {renderInline(cell.children)}
+          </th>
+        }
+        const header = headerAt(layout, node.header_position, row, col)
+        return <td key={col} {...spans} headers={header && headerId(header.row, header.col)}>{renderInline(cell.children)}</td>
+      })}
     </tr>
-  )
+  ))
+  const hasHead = node.header_position === 'first_row' && rows.length > 0
+  return <div className="reader-table" role="region" aria-label={node.caption ?? '表'}
+    id={id} data-anchor={node.anchor} tabIndex={0}>
+    <table data-header-position={node.header_position}>
+      {node.caption && <caption>{node.caption}</caption>}
+      {hasHead && <thead>{rows[0]}</thead>}
+      <tbody>{hasHead ? rows.slice(1) : rows}</tbody>
+    </table>
+  </div>
 }
 
 function renderBlocks(nodes: BlockNode<boolean>[], tabId: number | string): ReactNode {
@@ -65,20 +85,7 @@ function renderBlock(node: BlockNode<boolean>, tabId: number | string): ReactNod
       const List = node.ordered ? 'ol' : 'ul'
       return <List>{node.children.map((item, index) => <li key={index}>{renderBlocks(item.children, tabId)}</li>)}</List>
     }
-    case 'table': {
-      const first = node.children[0]
-      const hasHeader = first?.children.length > 0 && first.children.every(cell => cell.header)
-      return (
-        <div className="reader-table" role="region" aria-label={node.caption ?? '表'}
-          id={`reader-anchor-${tabId}-${node.anchor}`} data-anchor={node.anchor} tabIndex={0}>
-          <table>
-            {node.caption && <caption>{node.caption}</caption>}
-            {hasHeader && <thead>{renderRow(first, 0, true)}</thead>}
-            <tbody>{node.children.slice(hasHeader ? 1 : 0).map((row, index) => renderRow(row, index))}</tbody>
-          </table>
-        </div>
-      )
-    }
+    case 'table': return renderTable(node, tabId)
   }
 }
 

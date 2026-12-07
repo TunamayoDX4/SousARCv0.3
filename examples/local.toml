@@ -5,6 +5,7 @@ cert = "certs/authority.pem"
 key = "certs/authority.key"
 client_ca = "certs/client-ca.pem"
 max_document_bytes = 134217728
+max_relation_hops = 8
 # Lindera 7.3.0 の検証用 ZIP を展開したディレクトリ。metadata.json をここに置く。
 # search_dictionary = "dictionaries/lindera-ipadic"
 
@@ -17,6 +18,8 @@ authority_ca = "certs/authority-ca.pem"
 client_cert = "certs/client.pem"
 client_key = "certs/client.key"
 ui_dir = "../web/dist"
+# この配信プロセス専用の永続ハンドル領域。権威のDBとは別の場所を指定する。
+handle_store = "content-data/handles"
 # 権威と同じ IPADIC を配信サーバーに置く場合に指定する。
 # search_dictionary = "dictionaries/lindera-ipadic"
 

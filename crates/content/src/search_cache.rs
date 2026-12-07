@@ -209,8 +209,11 @@ mod tests {
         .build()
         .unwrap(),
       document_limit: 2048,
+      max_relation_hops:
+        sousarc_model::external::default_max_relation_hops(),
       snapshots: SnapshotCache::default(),
       dictionary: None,
+      handles: crate::external::HandleStore::temporary(),
     };
     let (ok, first) = read(&up, "session=owner").await;
     assert_eq!(ok, StatusCode::OK);

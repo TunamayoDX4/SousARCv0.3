@@ -54,6 +54,7 @@ fn change(
   body: Option<Document>,
 ) -> UpdateDocument<Document> {
   UpdateDocument {
+    links: None,
     tag_changes: Default::default(),
     short_summary: None,
     overview_markdown: None,
@@ -419,6 +420,88 @@ async fn writer_contract_on_postgres() {
     sousarc_postgres::open(&url).await.unwrap(),
   )
   .await;
+}
+
+struct CatalogScanGate {
+  store: Memory,
+  book_record: String,
+  armed: std::sync::atomic::AtomicBool,
+  reached: tokio::sync::Notify,
+  resume: tokio::sync::Notify,
+}
+
+#[async_trait]
+impl Store for CatalogScanGate {
+  async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+    self.store.get(key).await
+  }
+
+  async fn scan(&self, prefix: &str) -> Result<Vec<Record>> {
+    let rows = self.store.scan(prefix).await?;
+    if rows.iter().any(|(key, _)| key == &self.book_record)
+      && self
+        .armed
+        .swap(false, std::sync::atomic::Ordering::SeqCst)
+    {
+      self.reached.notify_one();
+      self.resume.notified().await;
+    }
+    Ok(rows)
+  }
+
+  async fn commit_before(
+    &self,
+    batch: Batch,
+    deadline: Option<u64>,
+  ) -> Result<bool> {
+    self.store.commit_before(batch, deadline).await
+  }
+}
+
+#[tokio::test]
+async fn page_create_replay_reloads_catalog_after_concurrent_commit()
+ {
+  let owner = user("writer");
+  let gate = Arc::new(CatalogScanGate {
+    store: Memory::default(),
+    book_record: namespace(&owner)
+      .entry(parse_key(BOOK).unwrap()),
+    armed: true.into(),
+    reached: Default::default(),
+    resume: Default::default(),
+  });
+  let store: SharedStore = gate.clone();
+  seed_sprites(&store, &owner, MAX_BYTES).await.unwrap();
+  let app = writer_app(&store, MAX_BYTES);
+  let input = CreatePage {
+    parent_key: BOOK.into(),
+    request_id: "concurrent-create".into(),
+    id: None,
+    title: "新しい子ページ".into(),
+    body: sample_body("本文"),
+    short_summary: None,
+    overview_markdown: None,
+  };
+  let replay = tokio::spawn({
+    let app = app.clone();
+    let owner = owner.clone();
+    let input = input.clone();
+    async move { post(&app, "/pages", Some(&owner), &input).await }
+  });
+  tokio::time::timeout(
+    std::time::Duration::from_secs(5),
+    gate.reached.notified(),
+  )
+  .await
+  .unwrap();
+  let first: SaveReceipt =
+    msgpack(post(&app, "/pages", Some(&owner), &input).await)
+      .await;
+  gate.resume.notify_one();
+  assert_eq!(
+    msgpack::<SaveReceipt>(replay.await.unwrap()).await,
+    first
+  );
 }
 
 #[tokio::test]
@@ -809,4 +892,110 @@ async fn legacy_overviews_are_indexed_and_only_one_representative_is_returned()
   let before = store.scan(&ns.index()).await.unwrap();
   reindex(&store, &owner, MAX_BYTES).await.unwrap();
   assert_eq!(store.scan(&ns.index()).await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn legacy_table_receipt_replays_and_only_a_body_write_stores_v4()
+ {
+  use sha2::{Digest, Sha256};
+  let store: SharedStore = Arc::new(Memory::default());
+  let owner = user("writer");
+  let ns = namespace(&owner);
+  let key = parse_key(MONEY).unwrap();
+  let mut batch = Batch::default();
+  let ws = add_workshop(&mut batch, &owner, "Workshop");
+  let mut book = entry(Kind::Book, "Tables", Some(&ws));
+  book.key = MONEY.into();
+  add_entry(&mut batch, ns, book.clone(), 0);
+
+  let old: serde_json::Value =
+    serde_json::from_str(include_str!(
+      "../../ssdf/tests/fixtures/legacy-table-update.json"
+    ))
+    .unwrap();
+  let stored = include_bytes!(
+    "../../ssdf/tests/fixtures/legacy-table-body.zst"
+  );
+  put(&mut batch, ns.body(key), stored.to_vec());
+  let receipt = SaveReceipt {
+    entry: book,
+    revision: "6".into(),
+  };
+  // Captured with the pre-v4 Operation::Update(MONEY, old) and named DTO.
+  let digest = "2ebbd3a52aaefe50bb76ba83159ac38c3d971938a7301706463b73ad00604506";
+  let fingerprint: [u8; 32] = std::array::from_fn(|i| {
+    u8::from_str_radix(&digest[2 * i..2 * i + 2], 16).unwrap()
+  });
+  put(
+    &mut batch,
+    ns.receipt(&format!(
+      "{:x}",
+      Sha256::digest(
+        old["request_id"].as_str().unwrap().as_bytes()
+      )
+    )),
+    encode(
+      &json!({"receipt":receipt,"fingerprint":fingerprint}),
+    )
+    .unwrap(),
+  );
+  assert!(store.commit(batch).await.unwrap());
+  let path = format!("/documents/{key}/edit");
+  let app = writer_app(&store, MAX_BYTES);
+  let replay: SaveReceipt = msgpack(
+    post(&writer_app(&store, 1), &path, Some(&owner), &old)
+      .await,
+  )
+  .await;
+  assert_eq!(replay, receipt);
+  let mut other = old.clone();
+  other["body"]["doc-root"]["heading"]["title"] =
+    json!("different payload");
+  assert_eq!(
+    post(&app, &path, Some(&owner), &other).await.status(),
+    StatusCode::CONFLICT
+  );
+
+  let canonical =
+    serde_json::from_value::<Document>(old["body"].clone())
+      .unwrap();
+  let expected = serde_json::to_value(&canonical).unwrap();
+  assert_eq!(expected["schema_version"], 4);
+  let read: serde_json::Value = msgpack(
+    get(&app, &format!("/documents/{key}"), Some(&owner)).await,
+  )
+  .await;
+  assert_eq!(read, expected);
+  let snapshot: EditSnapshot<serde_json::Value> =
+    msgpack(get(&app, &path, Some(&owner)).await).await;
+  assert_eq!(snapshot.revision, "0");
+  assert_eq!(snapshot.body.as_ref(), Some(&expected));
+  let _: SaveReceipt = msgpack(
+    post(
+      &app,
+      &path,
+      Some(&owner),
+      &change("0", Some("Renamed"), None),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(
+    store.get(&ns.working_body(key)).await.unwrap(),
+    None
+  );
+  let mut next = old;
+  next["request_id"] = json!("next-table-save");
+  next["base_revision"] = json!("1");
+  let saved: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &next).await).await;
+  assert_eq!(saved.revision, "2");
+  assert_eq!(
+    store.get(&ns.working_body(key)).await.unwrap(),
+    Some(pack(&canonical).unwrap())
+  );
+  assert_eq!(
+    store.get(&ns.body(key)).await.unwrap(),
+    Some(stored.to_vec())
+  );
 }

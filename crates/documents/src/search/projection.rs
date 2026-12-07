@@ -29,6 +29,11 @@ pub(super) fn rows(
   selection: Selection,
 ) -> impl Iterator<Item = (Uuid, &EntryRow)> {
   catalog.visible().filter(move |(key, row)| {
+    if selection.grant.is_some_and(|grant| {
+      !grant.permits(catalog, *key, &row.entry)
+    }) {
+      return false;
+    }
     if let Some(book) = selection.book {
       return catalog.containing_book(*key, &row.entry)
         == Some(book);
@@ -41,6 +46,20 @@ pub(super) fn rows(
   })
 }
 
+#[derive(Default)]
+pub(super) struct Projection {
+  pub documents: Vec<SearchDocument>,
+  pub node_keys: Vec<Vec<Option<String>>>,
+  pub incomplete: bool,
+}
+
+impl Projection {
+  fn truncated(mut self) -> Self {
+    self.incomplete = true;
+    self
+  }
+}
+
 pub(super) async fn collect(
   state: &DocumentState,
   owner: Uuid,
@@ -48,7 +67,8 @@ pub(super) async fn collect(
   selection: Selection,
   mut transfer: usize,
   include_relations: bool,
-) -> Result<(Vec<SearchDocument>, bool)> {
+  include_nodes: bool,
+) -> Result<Projection> {
   let mut selected: Vec<_> = rows(catalog, selection)
     .take(MAX_DOCUMENTS + 1)
     .collect();
@@ -70,12 +90,15 @@ pub(super) async fn collect(
     tags = assignments;
     incomplete |= truncated;
   }
-  let mut documents = Vec::new();
+  let mut projection = Projection {
+    incomplete,
+    ..Projection::default()
+  };
   let mut source = search_bytes(state);
   let mut fragments = MAX_FRAGMENTS;
   for (key, row) in selected {
     if fragments == 0 {
-      return Ok((documents, true));
+      return Ok(projection.truncated());
     }
     for text in [
       Some(row.entry.title.as_str()),
@@ -87,7 +110,7 @@ pub(super) async fn collect(
     .flatten()
     {
       let Some(left) = source.checked_sub(text.len()) else {
-        return Ok((documents, true));
+        return Ok(projection.truncated());
       };
       source = left;
     }
@@ -97,7 +120,7 @@ pub(super) async fn collect(
     let body = state.store.get(&body_key).await?;
     if let Some(body) = &body {
       let Some(left) = source.checked_sub(body.len()) else {
-        return Ok((documents, true));
+        return Ok(projection.truncated());
       };
       source = left;
     }
@@ -113,42 +136,56 @@ pub(super) async fn collect(
       include_relations.then(|| Arc::clone(&eligible));
     let limit = source.min(MAX_BODY_BYTES);
     let projected = tokio::task::spawn_blocking(move || {
-      project(row, body, limit, targets.as_deref())
+      project(
+        row,
+        body,
+        limit,
+        targets.as_deref(),
+        include_nodes,
+      )
     })
     .await
     .context("join search projection task")?
     .with_context(|| {
       format!("project search document {key}")
     })?;
-    let Some((mut document, decoded_bytes)) = projected else {
-      return Ok((documents, true));
+    let Some((mut document, keys, decoded_bytes)) = projected
+    else {
+      return Ok(projection.truncated());
     };
     if let Some(keys) = tags.remove(&key) {
       document.tags =
         keys.into_iter().map(|key| key.to_string()).collect();
     }
     let Some(left) = source.checked_sub(decoded_bytes) else {
-      return Ok((documents, true));
+      return Ok(projection.truncated());
     };
     source = left;
     let Some(left) =
       fragments.checked_sub(document.fragments.len())
     else {
-      return Ok((documents, true));
+      return Ok(projection.truncated());
     };
     fragments = left;
-    let comma = usize::from(!documents.is_empty());
+    let comma = usize::from(!projection.documents.is_empty());
     let Some(available) = transfer.checked_sub(comma) else {
-      return Ok((documents, true));
+      return Ok(projection.truncated());
     };
     let Some(left) = json_space_left(&document, available)?
     else {
-      return Ok((documents, true));
+      return Ok(projection.truncated());
     };
     transfer = left;
-    documents.push(document);
+    if include_nodes {
+      let Some(left) = json_space_left(&keys, transfer)? else {
+        return Ok(projection.truncated());
+      };
+      transfer = left;
+      projection.node_keys.push(keys);
+    }
+    projection.documents.push(document);
   }
-  Ok((documents, incomplete))
+  Ok(projection)
 }
 
 type AssignedTags = HashMap<Uuid, BTreeSet<Uuid>>;
@@ -200,12 +237,15 @@ async fn assigned_tags(
   Ok((tags, false))
 }
 
+type Projected = (SearchDocument, Vec<Option<String>>, usize);
+
 fn project(
   row: EntryRow,
   body: Option<Vec<u8>>,
   limit: usize,
   eligible: Option<&HashSet<Uuid>>,
-) -> Result<Option<(SearchDocument, usize)>> {
+  include_nodes: bool,
+) -> Result<Option<Projected>> {
   let mut fragments = Vec::new();
   let mut links = BTreeSet::new();
   let mut visit_link = |key| {
@@ -243,6 +283,11 @@ fn project(
       add("overview", block);
     }
   }
+  let mut keys = if include_nodes {
+    vec![None; fragments.len()]
+  } else {
+    Vec::new()
+  };
   let mut decoded_bytes = 0;
   if let Some(body) = body {
     let document = match sousarc_ssdf::unpack(&body, limit) {
@@ -260,15 +305,29 @@ fn project(
     if eligible.is_some() {
       sousarc_ssdf::visit_internal_links(&document, visit_link);
     }
-    fragments.extend(
-      sousarc_ssdf::search_fields(&document).into_iter().map(
-        |(field, anchor, text)| Fragment {
-          field,
-          anchor: Some(anchor),
-          text,
+    if include_nodes {
+      sousarc_ssdf::search_node_fields(
+        &document,
+        |field, section, key, text| {
+          fragments.push(Fragment {
+            field: field.into(),
+            anchor: Some(section.into()),
+            text,
+          });
+          keys.push(Some(key));
         },
-      ),
-    );
+      );
+    } else {
+      fragments.extend(
+        sousarc_ssdf::search_fields(&document).into_iter().map(
+          |(field, anchor, text)| Fragment {
+            field,
+            anchor: Some(anchor),
+            text,
+          },
+        ),
+      );
+    }
   }
   Ok(Some((
     SearchDocument {
@@ -284,13 +343,14 @@ fn project(
         .collect(),
       tags: Vec::new(),
     },
+    keys,
     decoded_bytes,
   )))
 }
 
 // Count actual JSON bytes without keeping a second copy of the projected corpus.
 fn json_space_left(
-  document: &SearchDocument,
+  document: &impl serde::Serialize,
   available: usize,
 ) -> Result<Option<usize>> {
   struct Space {

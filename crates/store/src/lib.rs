@@ -41,6 +41,29 @@ pub trait Store: Send + Sync {
     rows.truncate(limit);
     Ok(rows)
   }
+  /// Read at most `limit` rows in reverse order within `prefix`. If provided,
+  /// `before` is a key suffix relative to `prefix` and the bound is exclusive.
+  async fn scan_before(
+    &self,
+    prefix: &str,
+    before: Option<&str>,
+    limit: usize,
+  ) -> Result<Vec<Record>> {
+    let before =
+      before.map(|suffix| format!("{prefix}{suffix}"));
+    Ok(
+      self
+        .scan(prefix)
+        .await?
+        .into_iter()
+        .rev()
+        .filter(|(key, _)| {
+          before.as_ref().is_none_or(|end| key < end)
+        })
+        .take(limit)
+        .collect(),
+    )
+  }
   async fn commit(&self, batch: Batch) -> Result<bool> {
     self.commit_before(batch, None).await
   }
@@ -78,6 +101,23 @@ pub async fn verify_contract(store: SharedStore) -> Result<()> {
   assert_eq!(
     store.scan_limited(&prefix, 1).await?,
     vec![(a.clone(), vec![1])]
+  );
+  assert_eq!(
+    store.scan_before(&prefix, None, 1).await?,
+    vec![(b.clone(), vec![2])]
+  );
+  assert_eq!(
+    store.scan_before(&prefix, Some("B%"), 2).await?,
+    vec![(a.clone(), vec![1])]
+  );
+  assert!(
+    store
+      .scan_before(&prefix, Some("A_青"), 1)
+      .await?
+      .is_empty()
+  );
+  assert!(
+    store.scan_before(&prefix, None, 0).await?.is_empty()
   );
   let mut remove = Batch {
     checks: vec![(a.clone(), Some(vec![3]))],

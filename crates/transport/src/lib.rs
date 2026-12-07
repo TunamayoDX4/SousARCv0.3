@@ -1,4 +1,6 @@
 //! TOML の読み込みと、公開リスナー・サーバー間接続の証明書設定。
+pub mod query;
+
 use anyhow::{Context, Result, ensure};
 use rustls::{
   ClientConfig, RootCertStore, ServerConfig,

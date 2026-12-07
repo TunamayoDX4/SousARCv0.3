@@ -93,7 +93,7 @@ test('production module Worker matches native search and discards invalid local 
   let revisionError = 0
   let dictionaryError = 0
   let dictionaryName = 'ipadic'
-  const posts: SearchInput[] = []
+  const serverQueries: SearchInput[] = []
   const requestsSeen: { path: string; csrf?: string | string[]; cookie?: string }[] = []
   const server = createServer(async (request, response) => {
     const path = new URL(request.url ?? '/', 'http://localhost').pathname
@@ -102,10 +102,10 @@ test('production module Worker matches native search and discards invalid local 
     response.setHeader('X-Content-Type-Options', 'nosniff')
     const reject = (status: number) => response.writeHead(status).end()
     const json = (data: unknown) => response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data))
-    if (path === '/api/v1/search' && request.method === 'POST') {
+    if (path === '/api/v1/search' && request.method === 'QUERY') {
       let body = ''
       for await (const chunk of request) body += chunk
-      posts.push(JSON.parse(body))
+      serverQueries.push(JSON.parse(body))
       return json({ hits: [], incomplete: true })
     }
     if (path === '/api/v1/search/capabilities') {
@@ -168,7 +168,7 @@ test('production module Worker matches native search and discards invalid local 
   assert.deepEqual(await search(requests[0], methods), plain)
   assert.deepEqual(await search(requests[0]), plain)
   assert.equal(snapshots(), 1)
-  assert.equal(posts.length, 0)
+  assert.equal(serverQueries.length, 0)
   assert.equal(dictionaryDownloads(), 0)
   assert.equal(requestsSeen.some(({ path }) => path.includes('lindera') || path.includes('bookSearchDictionary')), false)
 
@@ -181,7 +181,7 @@ test('production module Worker matches native search and discards invalid local 
 
   changeAfterSearch = true
   assert.deepEqual(await search(requests[0], methods), fallback)
-  assert.deepEqual(posts.at(-1), requests[0])
+  assert.deepEqual(serverQueries.at(-1), requests[0])
   const afterStale = snapshots()
   assert.deepEqual(await search(requests[0]), plain)
   assert.equal(snapshots(), afterStale + 1)
@@ -191,37 +191,37 @@ test('production module Worker matches native search and discards invalid local 
   assert.equal(snapshots(), afterStale + 2)
   snapshotError = 413
   assert.deepEqual(await search(requests[0]), fallback)
-  assert.deepEqual(posts.at(-1), requests[0])
+  assert.deepEqual(serverQueries.at(-1), requests[0])
   snapshotError = 0
   snapshotTooLarge = true
   assert.deepEqual(await search(requests[0]), fallback)
-  assert.deepEqual(posts.at(-1), requests[0])
+  assert.deepEqual(serverQueries.at(-1), requests[0])
   snapshotTooLarge = false
 
   const beforeUnsupported = dictionaryDownloads()
   dictionaryName = 'ipadic-neologd'
   assert.deepEqual(await search(requests[1]), fallback)
-  assert.deepEqual(posts.at(-1), requests[1])
+  assert.deepEqual(serverQueries.at(-1), requests[1])
   assert.equal(dictionaryDownloads(), beforeUnsupported)
 
   dictionaryName = 'ipadic'
   dictionaryError = 404
   assert.deepEqual(await search(requests[1]), fallback)
-  assert.deepEqual(posts.at(-1), requests[1])
+  assert.deepEqual(serverQueries.at(-1), requests[1])
 
   dictionaryError = 401
-  const beforeUnauthorized = posts.length
+  const beforeUnauthorized = serverQueries.length
   await page.evaluate(() => {
     window.addEventListener('sousarc-session-expired', () => Object.assign(window, { searchExpired: true }), { once: true })
   })
   assert.deepEqual(await search(requests[1]), { name: 'Error', status: 401 })
   assert.equal(await page.evaluate(() => 'searchExpired' in window), true)
   assert.deepEqual(await search(requests[1]), { name: 'AbortError', status: undefined })
-  assert.equal(posts.length, beforeUnauthorized)
+  assert.equal(serverQueries.length, beforeUnauthorized)
   await page.evaluate(() => (window as any).resetBookSearch())
   revisionError = 404
   assert.deepEqual(await search(requests[0]), { name: 'Error', status: 404 })
-  assert.equal(posts.length, beforeUnauthorized)
+  assert.equal(serverQueries.length, beforeUnauthorized)
 
   for (const { path, csrf, cookie } of requestsSeen.filter(request => request.path.startsWith('/api/'))) {
     assert.equal(csrf, '1', path)

@@ -1,0 +1,1693 @@
+{
+  "openapi": "3.2.0",
+  "info": {
+    "title": "SousARC 外部文書API",
+    "version": "0.3.0"
+  },
+  "servers": [
+    {
+      "url": "/api/v1/external"
+    }
+  ],
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "paths": {
+    "/handles": {
+      "post": {
+        "operationId": "resolveDocument",
+        "summary": "文書ハンドルを取得",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Locator"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Handle"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          }
+        }
+      }
+    },
+    "/ssdf": {
+      "get": {
+        "operationId": "readByLocator",
+        "summary": "SSDFをMessagePackで取得",
+        "parameters": [
+          {
+            "name": "url",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "正規のUUIDv7"
+            }
+          },
+          {
+            "name": "workshop_key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "正規のUUIDv7"
+            }
+          },
+          {
+            "name": "book_key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "正規のUUIDv7"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "book",
+                "page",
+                "tag"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/msgpack": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          },
+          "204": {
+            "description": "閲覧可能な文書に本文が未設定"
+          }
+        }
+      }
+    },
+    "/documents/{h}/ssdf": {
+      "get": {
+        "operationId": "readByHandle",
+        "summary": "SSDFをMessagePackで取得",
+        "parameters": [
+          {
+            "name": "h",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/msgpack": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          },
+          "204": {
+            "description": "閲覧可能な文書に本文が未設定"
+          }
+        }
+      }
+    },
+    "/documents/{h}/metadata": {
+      "get": {
+        "operationId": "getMetadata",
+        "summary": "文書ヘッダーと編集版を取得",
+        "parameters": [
+          {
+            "name": "h",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Metadata"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          }
+        }
+      }
+    },
+    "/documents/{h}/nodes": {
+      "get": {
+        "operationId": "listNodes",
+        "summary": "ノード一覧または見出しに一致する節を取得",
+        "parameters": [
+          {
+            "name": "h",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            }
+          },
+          {
+            "name": "heading",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "nodes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "nodes"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "editNodes",
+        "summary": "ノード操作を原子的に保存",
+        "parameters": [
+          {
+            "name": "h",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string"
+                  },
+                  "base_revision": {
+                    "type": "string"
+                  },
+                  "operations": {
+                    "type": "array",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "op": {
+                              "const": "insert"
+                            },
+                            "target": {
+                              "type": "string"
+                            },
+                            "position": {
+                              "type": "string",
+                              "enum": [
+                                "before",
+                                "after",
+                                "first_child",
+                                "last_child"
+                              ]
+                            },
+                            "node": {
+                              "$ref": "#/components/schemas/Node"
+                            }
+                          },
+                          "required": [
+                            "op",
+                            "target",
+                            "position",
+                            "node"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "op": {
+                              "const": "replace"
+                            },
+                            "target": {
+                              "type": "string"
+                            },
+                            "node": {
+                              "$ref": "#/components/schemas/Node"
+                            }
+                          },
+                          "required": [
+                            "op",
+                            "target",
+                            "node"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "minItems": 1,
+                    "maxItems": 256
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "base_revision",
+                  "operations"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revision": {
+                      "type": "string"
+                    },
+                    "node_keys": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{11}$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "revision",
+                    "node_keys"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          }
+        }
+      }
+    },
+    "/documents/{h}/nodes/{n}": {
+      "get": {
+        "operationId": "getNode",
+        "summary": "SSDF部分木を取得",
+        "parameters": [
+          {
+            "name": "h",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            }
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Node"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          }
+        }
+      }
+    },
+    "/documents/{h}/export": {
+      "get": {
+        "operationId": "exportDocument",
+        "summary": "全文・ノード・メタデータを変換",
+        "parameters": [
+          {
+            "name": "h",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "markdown",
+                "html",
+                "json"
+              ],
+              "default": "markdown"
+            }
+          },
+          {
+            "name": "part",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "document",
+                "node",
+                "metadata"
+              ],
+              "default": "document"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          }
+        }
+      }
+    },
+    "/search": {
+      "query": {
+        "operationId": "searchDocuments",
+        "summary": "文書と一致ノードを検索",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          }
+        }
+      },
+      "options": {
+        "operationId": "getSearchOptions",
+        "summary": "検索の対応メソッドとリクエスト形式を取得",
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "対応メソッドと検索条件の形式をヘッダーで返す。",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string",
+                  "const": "QUERY, OPTIONS"
+                }
+              },
+              "Accept-Query": {
+                "schema": {
+                  "type": "string",
+                  "const": "application/json"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pages": {
+      "post": {
+        "operationId": "createPage",
+        "summary": "子Pageを作成",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "$ref": "#/components/schemas/SSDF"
+                  },
+                  "short_summary": {
+                    "type": "string"
+                  },
+                  "overview_markdown": {
+                    "type": "string"
+                  },
+                  "parent_handle": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{11}$"
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "parent_handle",
+                  "title",
+                  "body"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SaveReceipt"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "document_handle": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{11}$"
+                        }
+                      },
+                      "required": [
+                        "document_handle"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          }
+        }
+      }
+    },
+    "/documents/{h}": {
+      "patch": {
+        "operationId": "updateDocument",
+        "summary": "文書を基準版から更新",
+        "parameters": [
+          {
+            "name": "h",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "$ref": "#/components/schemas/SSDF"
+                  },
+                  "short_summary": {
+                    "type": "string"
+                  },
+                  "overview_markdown": {
+                    "type": "string"
+                  },
+                  "base_revision": {
+                    "type": "string"
+                  },
+                  "tag_changes": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "boolean"
+                    }
+                  },
+                  "links": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/DocumentLink"
+                    },
+                    "description": "明示リンクを置換。空配列で解除、省略で保持。body.metadata.links との同時指定は不可。"
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "base_revision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          }
+        }
+      }
+    },
+    "/documents/{h}/node-reservations": {
+      "post": {
+        "operationId": "reserveNodes",
+        "summary": "挿入用の仮IDを予約",
+        "parameters": [
+          {
+            "name": "h",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string"
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "count"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "temp_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "expires_at": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Unix秒"
+                    }
+                  },
+                  "required": [
+                    "temp_ids",
+                    "expires_at"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          }
+        }
+      }
+    },
+    "/documents/{h}/section": {
+      "get": {
+        "operationId": "getSection",
+        "summary": "見出し名と出現順で節全体を取得",
+        "parameters": [
+          {
+            "name": "h",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "heading",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "occurrence",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Node"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          }
+        }
+      }
+    },
+    "/handles/{h}": {
+      "get": {
+        "operationId": "getHandle",
+        "summary": "ハンドルの利用期限と参照先を取得",
+        "parameters": [
+          {
+            "name": "h",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            }
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "description",
+                  "snippet"
+                ]
+              },
+              "uniqueItems": true
+            },
+            "required": false,
+            "style": "form",
+            "explode": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandleDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          }
+        }
+      }
+    },
+    "/documents/{h}/relations": {
+      "get": {
+        "operationId": "listDocumentRelations",
+        "summary": "文書の周辺関係を取得",
+        "description": "最大距離が1の場合は従来の応答形式と既存のv1カーソルを使用する。最大距離が2以上の場合は同じ関係を繰り返したどり、可視範囲での最短距離が指定範囲に入る文書を、起点を除いて各1件返す。hierarchy は上向きの祖先と下向きの子孫を取得する。shared_tags は可視文書から可視Tagを経由して可視文書に至るまでが1ホップ。siblings、tags、tag_members は1ホップで探索を終える。",
+        "parameters": [
+          {
+            "name": "h",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            }
+          },
+          {
+            "name": "relation",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hierarchy",
+                "siblings",
+                "tags",
+                "tag_members",
+                "shared_tags",
+                "outgoing_links",
+                "incoming_links"
+              ]
+            },
+            "required": true
+          },
+          {
+            "name": "hops",
+            "in": "query",
+            "description": "正の10進整数 N で1からNホップまで、M..=N でMからNホップまでを指定する。両端を含む。省略、1、1..=1 は等価。最大距離は配備先の authority.max_relation_hops 以下。上限の既定値は8。",
+            "schema": {
+              "type": "string",
+              "pattern": "^0*[1-9][0-9]*(\\.\\.=0*[1-9][0-9]*)?$",
+              "default": "1"
+            },
+            "examples": {
+              "upTo": {
+                "value": "3"
+              },
+              "range": {
+                "value": "2..=3"
+              }
+            },
+            "required": false
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "description",
+                  "snippet"
+                ]
+              },
+              "uniqueItems": true
+            },
+            "required": false,
+            "style": "form",
+            "explode": false
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1ページの件数。最大距離が1の場合は items に適用する。複数ホップの hierarchy では ancestors と items の合計に適用する。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            },
+            "required": false
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "直前の応答の next_cursor。起点、関係、include、limit、正規化後の最小・最大距離を保って指定する。複数ホップでは距離の昇順、同じ距離では祖先が先で、子孫とほかの関係の文書は文書ツリー順。",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelatedDocuments"
+                },
+                "examples": {
+                  "oneHopHierarchy": {
+                    "value": {
+                      "parent": {
+                        "handle": "abcdefghijk",
+                        "kind": "page",
+                        "title": "親ページ"
+                      },
+                      "items": [
+                        {
+                          "handle": "bcdefghijkl",
+                          "kind": "page",
+                          "title": "子ページ"
+                        }
+                      ]
+                    }
+                  },
+                  "multiHopHierarchy": {
+                    "value": {
+                      "ancestors": [
+                        {
+                          "handle": "abcdefghijk",
+                          "kind": "page",
+                          "title": "親ページ",
+                          "hop": 1
+                        }
+                      ],
+                      "items": [
+                        {
+                          "handle": "bcdefghijkl",
+                          "kind": "page",
+                          "title": "子ページ",
+                          "hop": 1
+                        },
+                        {
+                          "handle": "cdefghijklm",
+                          "kind": "page",
+                          "title": "孫ページ",
+                          "hop": 2
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          },
+          "400": {
+            "description": "invalid_request。hops が不正か、カーソルが要求条件に合わない。"
+          },
+          "409": {
+            "description": "stale_cursor。先頭から取得し直す。"
+          },
+          "413": {
+            "description": "traversal_too_large。複数ホップの探索1回で関係の候補とタグ照会の合計が16,384件を超えた。途中までの結果も返らない。"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "個人トークンまたはこのAPI向けOAuthアクセストークン"
+      }
+    },
+    "schemas": {
+      "Locator": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "format": "uuid",
+            "description": "正規のUUIDv7"
+          },
+          "workshop_key": {
+            "type": "string",
+            "format": "uuid",
+            "description": "正規のUUIDv7"
+          },
+          "book_key": {
+            "type": "string",
+            "format": "uuid",
+            "description": "正規のUUIDv7"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "book",
+              "page",
+              "tag"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "url"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "key"
+                  ]
+                },
+                {
+                  "required": [
+                    "workshop_key"
+                  ]
+                },
+                {
+                  "required": [
+                    "book_key"
+                  ]
+                },
+                {
+                  "required": [
+                    "kind"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [
+              "key"
+            ]
+          }
+        ]
+      },
+      "Handle": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{11}$"
+          },
+          "key": {
+            "type": "string",
+            "format": "uuid",
+            "description": "正規のUUIDv7"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix秒"
+          }
+        },
+        "required": [
+          "handle",
+          "key",
+          "revision",
+          "expires_at"
+        ]
+      },
+      "SSDF": {
+        "type": "object",
+        "description": "SSDFのschema_versionとdoc-rootを持つ名前付き文書",
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "doc-root": {
+            "$ref": "#/components/schemas/Node"
+          },
+          "metadata": {
+            "type": "object",
+            "properties": {
+              "links": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DocumentLink"
+                }
+              }
+            },
+            "description": "SSDF v5 の明示リンク"
+          }
+        },
+        "required": [
+          "schema_version",
+          "doc-root"
+        ],
+        "if": {
+          "required": [
+            "metadata"
+          ]
+        },
+        "then": {
+          "properties": {
+            "schema_version": {
+              "const": 5
+            }
+          }
+        }
+      },
+      "Node": {
+        "type": "object",
+        "description": "SSDFのtypeと永続keyまたはanchorを保持するノード",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "anchor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "SearchRequest": {
+        "type": "object",
+        "description": "汎用検索のSearchRequest。queryまたはconditionと任意の検索条件を指定。",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "condition": {
+            "type": "object"
+          },
+          "book": {
+            "type": "string",
+            "format": "uuid",
+            "description": "正規のUUIDv7"
+          },
+          "workshop": {
+            "type": "string",
+            "format": "uuid",
+            "description": "正規のUUIDv7"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "preprocess": {
+            "type": "string"
+          },
+          "methods": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "book",
+                "page",
+                "tag"
+              ]
+            }
+          },
+          "sort": {
+            "type": "string"
+          },
+          "explain": {
+            "type": "boolean"
+          },
+          "context": {
+            "type": "object"
+          }
+        }
+      },
+      "SearchResponse": {
+        "type": "object",
+        "properties": {
+          "hits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "document_handle": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{11}$"
+                }
+              }
+            }
+          },
+          "node_hits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "document_key": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "正規のUUIDv7"
+                },
+                "document_handle": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{11}$"
+                },
+                "node_handle": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{11}$"
+                },
+                "field": {
+                  "type": "string"
+                },
+                "snippet": {
+                  "type": "string"
+                },
+                "score": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "document_key",
+                "document_handle",
+                "node_handle",
+                "field",
+                "snippet",
+                "score"
+              ]
+            }
+          },
+          "incomplete": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hits",
+          "node_hits",
+          "incomplete"
+        ]
+      },
+      "Entry": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "format": "uuid",
+            "description": "正規のUUIDv7"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "book",
+              "page",
+              "tag"
+            ]
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workshop": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "enum": [
+              "global",
+              "workshop",
+              "book",
+              null
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "title"
+        ]
+      },
+      "Metadata": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/Entry"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "breadcrumbs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Entry"
+            }
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "short_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "overview_markdown": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "can_create_child_page": {
+            "type": "boolean"
+          },
+          "can_update_document": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entry",
+          "revision",
+          "breadcrumbs",
+          "tags"
+        ]
+      },
+      "SaveReceipt": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/Entry"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry",
+          "revision"
+        ]
+      },
+      "Description": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "const": "markdown"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "text"
+        ]
+      },
+      "Snippet": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "body_lead"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "text"
+        ]
+      },
+      "HandleSummary": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{11}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "book",
+              "page",
+              "tag"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "description": {
+            "$ref": "#/components/schemas/Description"
+          },
+          "snippet": {
+            "$ref": "#/components/schemas/Snippet"
+          }
+        },
+        "required": [
+          "handle",
+          "kind",
+          "title"
+        ]
+      },
+      "MultiHopHandleSummary": {
+        "$ref": "#/components/schemas/HandleSummary",
+        "properties": {
+          "hop": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "起点からの最短距離。"
+          }
+        },
+        "required": [
+          "hop"
+        ]
+      },
+      "HandleDetails": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{11}$"
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix秒"
+          },
+          "document": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "format": "uuid",
+                "description": "正規のUUIDv7"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "book",
+                  "page",
+                  "tag"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "description": {
+                "$ref": "#/components/schemas/Description"
+              },
+              "snippet": {
+                "$ref": "#/components/schemas/Snippet"
+              }
+            },
+            "required": [
+              "key",
+              "revision",
+              "kind",
+              "title"
+            ]
+          }
+        },
+        "required": [
+          "handle",
+          "expires_at",
+          "document"
+        ]
+      },
+      "RelatedDocuments": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/OneHopRelatedDocuments"
+          },
+          {
+            "$ref": "#/components/schemas/MultiHopRelatedDocuments"
+          }
+        ]
+      },
+      "OneHopRelatedDocuments": {
+        "description": "最大距離が1の場合の応答。",
+        "type": "object",
+        "properties": {
+          "ancestors": false,
+          "parent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HandleSummary",
+                "not": {
+                  "required": [
+                    "hop"
+                  ]
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "hierarchy の各ページで返す可視の直属の親。可視の親がなければ null。"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HandleSummary",
+              "not": {
+                "required": [
+                  "hop"
+                ]
+              }
+            }
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "MultiHopRelatedDocuments": {
+        "description": "最大距離が2以上の場合の応答。",
+        "type": "object",
+        "properties": {
+          "parent": false,
+          "ancestors": {
+            "type": "array",
+            "description": "hierarchy で返す、このページに含まれる祖先。該当する祖先がなければ空配列。",
+            "items": {
+              "$ref": "#/components/schemas/MultiHopHandleSummary"
+            }
+          },
+          "items": {
+            "type": "array",
+            "description": "hierarchy ではこのページに含まれる子孫。ほかの関係では、このページに含まれる関連文書。",
+            "items": {
+              "$ref": "#/components/schemas/MultiHopHandleSummary"
+            }
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "DocumentLink": {
+        "type": "object",
+        "properties": {
+          "href": {
+            "type": "string",
+            "description": "sarcdoc: 文書URI、または絶対HTTPSの閲覧URL"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "href"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

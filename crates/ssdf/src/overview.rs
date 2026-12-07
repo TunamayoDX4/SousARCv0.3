@@ -84,7 +84,7 @@ pub fn try_analyze_overview(source: &str) -> Result<Overview> {
 
 fn try_analyze(
   source: &str,
-  visit_link: Option<&mut dyn FnMut(Uuid)>,
+  visit_link: Option<&mut dyn FnMut(&str)>,
 ) -> Result<Overview> {
   let arena = Arena::new();
   let options = options();
@@ -122,8 +122,23 @@ pub fn analyze_overview_with_links(
   source: &str,
   mut visit: impl FnMut(Uuid),
 ) -> Overview {
-  try_analyze(source, Some(&mut visit))
-    .unwrap_or_else(|_| literal_overview(source))
+  try_analyze(
+    source,
+    Some(&mut |href| {
+      if let Some(key) = crate::document::internal_link(href) {
+        visit(key);
+      }
+    }),
+  )
+  .unwrap_or_else(|_| literal_overview(source))
+}
+
+/// Visit the destinations of valid links in the rendered Markdown overview.
+pub fn visit_overview_link_hrefs(
+  source: &str,
+  mut visit: impl FnMut(&str),
+) {
+  let _ = try_analyze(source, Some(&mut visit));
 }
 
 fn literal_overview(source: &str) -> Overview {
@@ -144,12 +159,91 @@ fn literal_overview(source: &str) -> Overview {
   }
 }
 
+/// Append an overview to an exported Markdown document using the same link
+/// and image policy as the HTML renderer.
+pub(crate) fn export_overview<'a>(
+  arena: &'a Arena<'a>,
+  output: Node<'a>,
+  source: &str,
+) {
+  use crate::document::external::{
+    code_language, code_requires_html, markdown_code_html,
+    preserve_markdown_link,
+  };
+  use comrak::nodes::NodeCodeBlock;
+
+  let Ok(root) = parse(arena, source, &options()) else {
+    output.append(
+      arena.alloc(
+        V::CodeBlock(Box::new(NodeCodeBlock::fenced(
+          "",
+          literal_overview(source).text,
+        )))
+        .into(),
+      ),
+    );
+    return;
+  };
+
+  for node in root.descendants().collect::<Vec<_>>() {
+    let mut data = node.data_mut();
+    match &mut data.value {
+      V::Link(link) if validate_link(&link.url).is_err() => {
+        while let Some(child) = node.first_child() {
+          node.insert_before(child);
+        }
+        node.detach();
+      }
+      V::Link(link) => {
+        link.title = link.title.replace(['\r', '\n'], " ");
+        drop(data);
+        preserve_markdown_link(arena, node);
+      }
+      V::Image(_) => {
+        // Reading descendant data includes the image node itself.
+        drop(data);
+        let alt = image_alt(node);
+        while let Some(child) = node.first_child() {
+          child.detach();
+        }
+        node.data_mut().value = V::Text(alt.into());
+      }
+      V::HtmlInline(raw) => {
+        data.value = V::Text(std::mem::take(raw).into());
+      }
+      V::HtmlBlock(raw) => {
+        data.value =
+          V::CodeBlock(Box::new(NodeCodeBlock::fenced(
+            "",
+            std::mem::take(&mut raw.literal),
+          )));
+      }
+      V::CodeBlock(code) => {
+        let language = code
+          .info
+          .split_ascii_whitespace()
+          .next()
+          .unwrap_or("");
+        code.info = code_language(language).into();
+      }
+      V::Code(code) if code_requires_html(&code.literal) => {
+        data.value = V::Raw(markdown_code_html(&code.literal));
+      }
+      _ => {}
+    }
+  }
+
+  while let Some(node) = root.first_child() {
+    output.append(node);
+  }
+}
+
 #[derive(Default)]
 struct DisplayText<'a> {
   blocks: Vec<String>,
   block: String,
   pending_space: bool,
-  visit_link: Option<&'a mut dyn FnMut(Uuid)>,
+  visit_link: Option<&'a mut dyn FnMut(&str)>,
 }
 
 impl DisplayText<'_> {
@@ -193,29 +287,18 @@ fn render<'a>(
   let data = node.data();
   match &data.value {
     V::Link(link) => {
-      let Ok(internal_key) = validate_link(&link.url) else {
+      if validate_link(&link.url).is_err() {
         return Ok(ChildRendering::HTML);
-      };
+      }
       if entering
         && let Some(visit) = ctx.user.visit_link.as_mut()
-        && let Some(key) = internal_key
       {
-        visit(key);
+        visit(&link.url);
       }
     }
     V::Image(_) => {
       if entering {
-        // GFMのaltは、入れ子の装飾やリンクを取り除いたラベル。
-        let mut alt = String::new();
-        for child in node.descendants() {
-          match &child.data().value {
-            V::Text(s) => alt.push_str(s),
-            V::Code(code) => alt.push_str(&code.literal),
-            V::HtmlInline(s) => alt.push_str(s),
-            V::SoftBreak | V::LineBreak => alt.push(' '),
-            _ => {}
-          }
-        }
+        let alt = image_alt(node);
         ctx.escape(&alt)?;
         ctx.user.push(&alt, false);
       }
@@ -251,6 +334,21 @@ fn render<'a>(
     _ => {}
   }
   html::format_node_default(ctx, node, entering)
+}
+
+fn image_alt(node: Node<'_>) -> String {
+  // GFMのaltは、入れ子の装飾やリンクを取り除いたラベル。
+  let mut alt = String::new();
+  for child in node.descendants() {
+    match &child.data().value {
+      V::Text(s) => alt.push_str(s),
+      V::HtmlInline(s) => alt.push_str(s),
+      V::Code(code) => alt.push_str(&code.literal),
+      V::SoftBreak | V::LineBreak => alt.push(' '),
+      _ => {}
+    }
+  }
+  alt
 }
 
 /// 旧形式の平文を、記号やインデントがGFM構文にならない形で引き継ぐ。

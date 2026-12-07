@@ -268,6 +268,11 @@ impl<'a> Menu<'a> {
       Task::GenConfig { .. } => {
         unreachable!("configuration has its own review")
       }
+      Task::VerifyExternalApi(_) => {
+        unreachable!(
+          "external API verification is command-line only"
+        )
+      }
     }
   }
 

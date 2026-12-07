@@ -1,0 +1,404 @@
+//! Public handles are owner-local leases. Only the mTLS authority decides which documents a grant can use.
+mod authority;
+mod handles;
+pub(super) mod navigation;
+mod search;
+mod snapshot;
+#[cfg(test)]
+mod tests;
+mod writes;
+
+use crate::{Upstream, proxy};
+use authority::{
+  Call, Channel, Failure, Param, Result, decode, encode, input,
+  response,
+};
+use axum::{
+  Extension, Router,
+  extract::{MatchedPath, Query, Request, State},
+  http::{Method, StatusCode, Uri},
+  middleware::{self, Next},
+  response::{IntoResponse, Response},
+  routing::{get, patch, post},
+};
+pub(crate) use handles::HandleStore;
+use handles::{Handle, now};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use snapshot::{Snapshot, document_key};
+use sousarc_model::external::{DocumentVersion, Locator};
+use sousarc_ssdf::external as ssdf;
+use std::sync::{Arc, OnceLock};
+use uuid::Uuid;
+
+const SMALL: usize = 128 * 1024;
+const JSON: &str = "application/json";
+
+pub(super) fn query_path(
+  path: String,
+  query: &[(&str, &str)],
+) -> String {
+  let encoded =
+    url::form_urlencoded::Serializer::new(String::new())
+      .extend_pairs(query.iter().copied())
+      .finish();
+  if encoded.is_empty() {
+    path
+  } else {
+    format!("{path}?{encoded}")
+  }
+}
+
+pub(super) fn routes() -> Router<Upstream> {
+  routes_for("rest")
+}
+
+pub(super) fn routes_for(
+  channel: &'static str,
+) -> Router<Upstream> {
+  assert!(matches!(channel, "rest" | "mcp"));
+  Router::new()
+    .route("/handles", post(create_handle))
+    .route("/handles/{h}", get(navigation::summary))
+    .route("/ssdf", get(locator_ssdf))
+    .route("/documents/{h}/ssdf", get(handle_ssdf))
+    .route("/documents/{h}/metadata", get(metadata))
+    .route(
+      "/documents/{h}/relations",
+      get(navigation::relations),
+    )
+    .route(
+      "/documents/{h}/nodes",
+      get(nodes).patch(writes::edit),
+    )
+    .route("/documents/{h}/section", get(section))
+    .route("/documents/{h}/nodes/{n}", get(node))
+    .route("/documents/{h}/export", get(export))
+    .route(
+      "/search",
+      sousarc_transport::query::json_query(
+        search::external_search,
+      ),
+    )
+    .route("/pages", post(writes::create))
+    .route("/documents/{h}", patch(writes::update))
+    .route(
+      "/documents/{h}/node-reservations",
+      post(writes::reserve),
+    )
+    .fallback(|| async { Failure::missing() })
+    .method_not_allowed_fallback(|| async {
+      Failure::new(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "method_not_allowed",
+      )
+    })
+    .layer(middleware::from_fn(audit_result))
+    .layer(Extension(Channel(channel)))
+}
+
+type AuditIdentity = Arc<OnceLock<(Uuid, String)>>;
+
+async fn audit_result(
+  mut req: Request,
+  next: Next,
+) -> Response {
+  let route = req
+    .extensions()
+    .get::<MatchedPath>()
+    .map(|p| p.as_str().to_owned());
+  let channel = req.extensions().get::<Channel>().map(|c| c.0);
+  let method = req.method().clone();
+  let identity = AuditIdentity::default();
+  req.extensions_mut().insert(identity.clone());
+  let response = next.run(req).await;
+  let (user, grant) = identity
+    .get()
+    .map(|(u, g)| (Some(u), Some(g)))
+    .unwrap_or_default();
+  eprintln!(
+    "{}",
+    json!({"event":"external_document_response","time":now(),
+    "channel":channel,"route":route,"method":method.as_str(),"user":user,
+    "grant_id":grant,"status":response.status().as_u16()})
+  );
+  response
+}
+
+#[derive(Deserialize, Default)]
+struct BrowserQuery {
+  #[serde(default)]
+  include_handles: bool,
+}
+
+pub(super) async fn browser_search(
+  State(up): State<Upstream>,
+  req: Request,
+) -> Response {
+  match Query::<BrowserQuery>::try_from_uri(req.uri()) {
+    Ok(q) if q.include_handles => {
+      let call = match Call::start(
+        &up,
+        "session",
+        req.headers(),
+      )
+      .await
+      {
+        Ok(call) => call,
+        Err(e) => return e.into_response(),
+      };
+      search::external_search(call, req).await.into_response()
+    }
+    _ => proxy(State(up), req).await,
+  }
+}
+
+async fn resolve(
+  call: &Call,
+  locator: &Locator,
+) -> Result<DocumentVersion> {
+  call.require(call.principal.read || call.principal.write)?;
+  let body = encode(locator)?;
+  if body.len() > SMALL {
+    return Err(Failure::new(
+      StatusCode::PAYLOAD_TOO_LARGE,
+      "invalid_request",
+    ));
+  }
+  let (_, bytes) = call
+    .request(Method::QUERY, "/resolve", Some(body), SMALL)
+    .await?;
+  let version: DocumentVersion = decode(&bytes)?;
+  document_key(&version.key)?;
+  Ok(version)
+}
+
+async fn create_handle(
+  call: Call,
+  req: Request,
+) -> Result<Response> {
+  let locator: Locator =
+    serde_json::from_slice(&input(req, SMALL).await?)
+      .map_err(|_| Failure::invalid())?;
+  let version = resolve(&call, &locator).await?;
+  let handle = call.issue(document_key(&version.key)?).await?;
+  Ok(
+    axum::Json(json!({
+      "handle": handle.id,
+      "key": version.key,
+      "revision": version.revision,
+      "expires_at": handle.expires_at,
+    }))
+    .into_response(),
+  )
+}
+
+async fn locator_ssdf(
+  call: Call,
+  uri: Uri,
+) -> Result<Response> {
+  call.require(call.principal.read)?;
+  let Query(locator) = Query::<Locator>::try_from_uri(&uri)
+    .map_err(|_| Failure::invalid())?;
+  let version = resolve(&call, &locator).await?;
+  let snapshot =
+    call.snapshot(document_key(&version.key)?).await?;
+  project(snapshot, Projection::Ssdf, call.up.document_limit)
+    .await
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NodesQuery {
+  heading: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SectionQuery {
+  heading: String,
+  occurrence: Option<std::num::NonZeroUsize>,
+}
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportQuery {
+  format: Option<String>,
+  part: Option<String>,
+  node: Option<String>,
+}
+
+enum Projection {
+  Ssdf,
+  Metadata,
+  Nodes(NodesQuery),
+  Section(SectionQuery),
+  Node(String),
+  Export(ExportQuery),
+}
+
+async fn handle_ssdf(
+  call: Call,
+  Param(id): Param<String>,
+) -> Result<Response> {
+  read(call, &id, Projection::Ssdf).await
+}
+async fn metadata(
+  call: Call,
+  Param(id): Param<String>,
+) -> Result<Response> {
+  read(call, &id, Projection::Metadata).await
+}
+async fn nodes(
+  call: Call,
+  Param(id): Param<String>,
+  uri: Uri,
+) -> Result<Response> {
+  let Query(q) = Query::try_from_uri(&uri)
+    .map_err(|_| Failure::invalid())?;
+  read(call, &id, Projection::Nodes(q)).await
+}
+async fn node(
+  call: Call,
+  Param((id, key)): Param<(String, String)>,
+) -> Result<Response> {
+  read(call, &id, Projection::Node(key)).await
+}
+async fn section(
+  call: Call,
+  Param(id): Param<String>,
+  uri: Uri,
+) -> Result<Response> {
+  let Query(q) = Query::try_from_uri(&uri)
+    .map_err(|_| Failure::invalid())?;
+  read(call, &id, Projection::Section(q)).await
+}
+async fn export(
+  call: Call,
+  Param(id): Param<String>,
+  uri: Uri,
+) -> Result<Response> {
+  let Query(q) = Query::try_from_uri(&uri)
+    .map_err(|_| Failure::invalid())?;
+  read(call, &id, Projection::Export(q)).await
+}
+async fn read(
+  call: Call,
+  id: &str,
+  projection: Projection,
+) -> Result<Response> {
+  call.require(call.principal.read)?;
+  let handle = call.lookup(id).await?;
+  let snapshot = call.snapshot(handle.key).await?;
+  let reply =
+    project(snapshot, projection, call.up.document_limit)
+      .await?;
+  if reply.status().is_success() {
+    call.touch(&handle).await?;
+  }
+  Ok(reply)
+}
+
+// Large SSDF encodes and standalone exports are CPU-bound.
+async fn project(
+  snapshot: Arc<Snapshot>,
+  projection: Projection,
+  document_limit: usize,
+) -> Result<Response> {
+  let limit = match projection {
+    Projection::Ssdf => document_limit,
+    _ => snapshot::transfer_limit(document_limit),
+  };
+  tokio::task::spawn_blocking(move || {
+    represent(&snapshot, projection, limit)
+  })
+  .await
+  .map_err(|_| Failure::upstream())?
+}
+
+fn header(snapshot: &Snapshot) -> Result<Value> {
+  let mut metadata = serde_json::to_value(&snapshot.metadata)
+    .map_err(|_| Failure::upstream())?;
+  metadata["revision"] = json!(snapshot.version.revision);
+  Ok(metadata)
+}
+
+fn subtree(snapshot: &Snapshot, key: &str) -> Result<Value> {
+  let body =
+    snapshot.body.as_ref().ok_or_else(Failure::missing)?;
+  ssdf::node(body, key)
+    .map_err(Failure::internal)?
+    .ok_or_else(Failure::missing)
+}
+
+fn represent(
+  snapshot: &Snapshot,
+  projection: Projection,
+  limit: usize,
+) -> Result<Response> {
+  let (mime, bytes) = match projection {
+    Projection::Ssdf => {
+      let Some(body) = &snapshot.body else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+      };
+      (
+        "application/msgpack",
+        sousarc_ssdf::encode(body)
+          .map_err(Failure::internal)?
+          .into(),
+      )
+    }
+    Projection::Metadata => (JSON, encode(&header(snapshot)?)?),
+    Projection::Section(q) => {
+      let body =
+        snapshot.body.as_ref().ok_or_else(Failure::missing)?;
+      let section = ssdf::section(
+        body,
+        &q.heading,
+        q.occurrence.unwrap_or(std::num::NonZeroUsize::MIN),
+      )
+      .map_err(Failure::internal)?
+      .ok_or_else(Failure::missing)?;
+      (JSON, encode(&section)?)
+    }
+    Projection::Node(key) => {
+      (JSON, encode(&subtree(snapshot, &key)?)?)
+    }
+    Projection::Nodes(q) => {
+      let nodes = match &snapshot.body {
+        Some(body) => ssdf::nodes(body, q.heading.as_deref())
+          .map_err(Failure::internal)?,
+        None => Vec::new(),
+      };
+      (JSON, encode(&json!({"nodes":nodes}))?)
+    }
+    Projection::Export(q) => {
+      let format = q.format.as_deref().unwrap_or("markdown");
+      let mime = match format {
+        "markdown" => "text/markdown; charset=utf-8",
+        "html" => "text/html; charset=utf-8",
+        "json" => JSON,
+        _ => return Err(Failure::invalid()),
+      };
+      let part = q.part.as_deref().unwrap_or("document");
+      let body = match (part, q.node.as_deref()) {
+        ("metadata", None) => None,
+        ("document", None) => snapshot
+          .body
+          .as_ref()
+          .map(serde_json::to_value)
+          .transpose()
+          .map_err(|_| Failure::upstream())?,
+        ("node", Some(key)) => Some(subtree(snapshot, key)?),
+        _ => return Err(Failure::invalid()),
+      };
+      let text = ssdf::render(
+        &header(snapshot)?,
+        body.as_ref(),
+        part,
+        format,
+      )
+      .map_err(Failure::internal)?;
+      (mime, text.into())
+    }
+  };
+  Ok(response(StatusCode::OK, mime, bytes, limit))
+}

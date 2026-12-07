@@ -3,6 +3,12 @@ export type Method = 'webauthn' | 'ml-dsa-87'
 export type CreationPurpose = 'register' | 'add' | 'replace'
 export type AuthenticationPurpose = 'login' | 'reauth'
 export type RecoveryMethod = 'email_and_code' | 'code'
+export type ApiTokenTarget = { kind: 'book' | 'workshop'; key: string }
+type ApiTokenInput = { name: string; target: ApiTokenTarget; read: boolean; write: boolean }
+export type ApiToken = ApiTokenInput & { id: string; expires_at: number }
+export type OAuthGrant = Omit<ApiToken, 'name'> & { client_id: string; resource: string }
+export type ApiTokenPage = { tokens: ApiToken[]; next_cursor?: string }
+export type IssuedApiToken = Pick<ApiToken, 'id' | 'expires_at'> & { token: string }
 
 type PasskeyChallenge<Options> = { challenge_id: string; method: 'webauthn'; publicKey: Options }
 export type KeyChallenge = {
@@ -41,6 +47,7 @@ type Actions = {
   '/recovery/verify': [Flow & { email_token?: string; recovery_code: string }, object]
   '/credentials/start': [Flow & { method: Method }, CreateChallenge]
   '/credentials/finish': [{ challenge_id: string; proof: CreateProof }, SignedIn & { recovery_codes?: string[] }]
+  '/api-tokens': [ApiTokenInput, IssuedApiToken]
 }
 
 export class AuthError extends Error {
@@ -55,7 +62,7 @@ export class AuthError extends Error {
 export class ConnectionError extends Error {}
 export class AuthInputError extends Error {}
 
-async function request<Result>(path: string, options: RequestInit = {}): Promise<Result> {
+async function authResponse(path: string, options: RequestInit): Promise<Response> {
   let response: Response
   try {
     response = await fetch('/api/v1/auth' + path, {
@@ -66,12 +73,56 @@ async function request<Result>(path: string, options: RequestInit = {}): Promise
   } catch {
     throw new ConnectionError()
   }
-  const payload = await response.json().catch(() => undefined)
   if (!response.ok) {
+    const payload = await response.json().catch(() => undefined)
     throw new AuthError(payload?.error ?? 'unavailable')
   }
+  return response
+}
+
+async function request<Result>(path: string, options: RequestInit = {}): Promise<Result> {
+  const response = await authResponse(path, options)
+  const payload = await response.json().catch(() => undefined)
   if (payload === undefined) throw new ConnectionError()
   return payload
+}
+
+export async function listApiTokens(signal: AbortSignal, cursor?: string): Promise<ApiTokenPage> {
+  const query = cursor === undefined ? '' : '?' + new URLSearchParams({ cursor })
+  const result = await request<ApiTokenPage>('/api-tokens' + query, { signal })
+  if (!Array.isArray(result?.tokens) || (result.next_cursor !== undefined
+    && (typeof result.next_cursor !== 'string' || !result.next_cursor))) throw new ConnectionError()
+  return result
+}
+
+export async function revokeApiToken(id: string, signal: AbortSignal): Promise<void> {
+  await authResponse('/api-tokens/' + encodeURIComponent(id), {
+    method: 'DELETE', headers: { 'X-SousARC-CSRF': '1' }, signal,
+  })
+}
+
+const grantKey = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+export async function listOAuthGrants(signal: AbortSignal, cursor?: string) {
+  const query = cursor ? '?' + new URLSearchParams({ cursor }) : ''
+  const result = await request<{ grants: OAuthGrant[]; next_cursor?: string | null }>('/oauth-grants' + query, { signal })
+  if (!Array.isArray(result?.grants) || !result.grants.every(grant =>
+    grant && typeof grant.id === 'string' && grantKey.test(grant.id)
+    && typeof grant.client_id === 'string' && typeof grant.resource === 'string'
+    && (grant.target?.kind === 'workshop' || grant.target?.kind === 'book')
+    && typeof grant.target.key === 'string' && grantKey.test(grant.target.key)
+    && typeof grant.read === 'boolean' && typeof grant.write === 'boolean'
+    && Number.isSafeInteger(grant.expires_at) && Number.isFinite(new Date(grant.expires_at * 1000).getTime()),
+  )) throw new ConnectionError()
+  if (result.next_cursor != null && !grantKey.test(result.next_cursor)) throw new ConnectionError()
+  return result
+}
+
+export async function revokeOAuthGrant(id: string, signal: AbortSignal): Promise<void> {
+  if (!grantKey.test(id)) throw new AuthInputError('接続 ID が無効です。')
+  await authResponse('/oauth-grants/' + id, {
+    method: 'DELETE', headers: { 'X-SousARC-CSRF': '1' }, signal,
+  })
 }
 
 export function post<Path extends keyof Actions>(path: Path, body: Actions[Path][0], options?: Pick<RequestInit, 'signal'>) {

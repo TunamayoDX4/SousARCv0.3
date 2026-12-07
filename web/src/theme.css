@@ -15,6 +15,26 @@
 body { margin: 0; }
 html:has(.reader) { font-size: 112.5%; }
 
+:is(.reader-nav-tabs, .reader-tab-bar, .richtext-tab-row) {
+  border-block-end: 1px solid var(--border);
+  background: var(--frame);
+}
+
+:is(.reader-nav-tabs > button, .reader-tab-item, .reader-tab-add, .richtext-tabs > button) {
+  border: 1px solid var(--border);
+  border-block-end: 0;
+  border-radius: 0.25rem 0.25rem 0 0;
+  background: #d0d0d0;
+}
+
+:is(.reader-nav-tabs > button, .reader-tab-item > [role="tab"], .richtext-tabs > button) {
+  padding: 0 0.5rem;
+}
+
+:is(.reader-nav-tabs > [aria-pressed="true"], .reader-tab-item[data-active="true"], .richtext-tabs > [aria-selected="true"]) {
+  background: #f5f5f5;
+}
+
 :where(.reader, .account-page, .signed-in) :is(button, input, textarea, select, a, [tabindex]):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;

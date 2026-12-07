@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { SaveReceipt } from '../../src/reader/types.ts'
 import { account, button, chooseAccountAction } from './auth-helpers.ts'
 import {
-  article, book, confirmPage, createPath, edit, editPath, entry, form, header, life, money,
+  article, book, confirmPage, createPath, documentTab, edit, editPath, editorTitle, entry, form, header, life, money,
   openChildPageDialog, owner, pageDialog, pageId, pageOverview, pageSummary, pageTitle,
   postDocument, read, register, seedTags, snapshot, readerTabList, test, titleField, tree, watchMoveFeedback, wire,
 } from './editor-library.ts'
@@ -70,7 +70,7 @@ async function search(page: Page, query: string) {
   return results
 }
 
-async function splitLifeAndBook(page: Page) {
+async function splitLifeAndBook(page: Page, side: 'right' | 'bottom' = 'right') {
   await page.setViewportSize({ width: 1600, height: 900 })
   await entry(tree(page), life.title).dblclick()
   await button(page, '新しいタブを開く').click()
@@ -81,18 +81,20 @@ async function splitLifeAndBook(page: Page) {
   const to = (await target.boundingBox())!
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
   await page.mouse.down()
-  await page.mouse.move(to.x + to.width - 2, to.y + to.height / 2, { steps: 8 })
-  await expect(page.locator('[data-reader-drop="right"]')).toBeVisible()
+  const x = side === 'right' ? to.width - 2 : to.width / 2
+  const y = side === 'bottom' ? to.height - 2 : to.height / 2
+  await page.mouse.move(to.x + x, to.y + y, { steps: 8 })
+  await expect(page.locator(`[data-reader-drop="${side}"]`)).toBeVisible()
   await page.mouse.up()
   const left = page.locator('[data-reader-pane]').filter({ has: page.locator('#reader-tab-1') })
   const right = page.locator('[data-reader-pane]').filter({ has: source })
   await expect(page.getByRole('tabpanel')).toHaveCount(2)
 
-  return { left, right }
+  return { lifePane: left, bookPane: right }
 }
 
 test('Book と Page の子を発火元のペインに開き、親・階層・検索を更新する', async ({ page, library }) => {
-  const { left, right } = await splitLifeAndBook(page)
+  const { lifePane: left, bookPane: right } = await splitLifeAndBook(page)
   let parent = book
   let parentPath = owner + '/sousarc/' + book.id
   for (const [index, id] of ['field-notes', 'night-notes'].entries()) {
@@ -130,7 +132,7 @@ test('Book と Page の子を発火元のペインに開き、親・階層・検
     await right.locator('#' + parentTabId).click()
     await expect(article(right, parent.title)).toBeVisible()
     await right.locator('#' + childTabId).click()
-    await expect(titleField(right)).toHaveValue(title)
+    await expect(editorTitle(right)).toHaveText(title)
     await replaceText(bodyEditor(right).locator('h1'), root)
     const saved = await save(page, editPath(created.entry.key), right)
     expect(saved).toEqual({ revision: '2', entry: created.entry })
@@ -299,8 +301,8 @@ test('7件の原本文書を既存のタブで編集し、タイトルだけ変�
       expect(before.revision).toBe('0')
       expectNodeKeys(before.body!['doc-root'], new Set())
       const heading = before.body!['doc-root'].heading.title
-      await edit(page)
-      await expect(titleField(page)).toHaveValue(original.title)
+      await edit(page, '基本')
+      await expect(editorTitle(page)).toHaveText(original.title)
       await expect(bodyEditor(page).locator('h1')).toHaveText(heading)
       // Force an actual WYSIWYG round trip before saving the metadata change.
       await bodyEditor(page).locator('h1').click()
@@ -309,6 +311,7 @@ test('7件の原本文書を既存のタブで編集し、タイトルだけ変�
       await page.keyboard.press('Control+z')
       await expect(bodyEditor(page).locator('h1')).toHaveText(heading)
       const title = '改訂 ' + original.title
+      await documentTab(page).click()
       await titleField(page).fill(title)
       expect((await save(page, editPath(original.key))).revision).toBe('1')
       await view(page, title)
@@ -317,7 +320,7 @@ test('7件の原本文書を既存のタブで編集し、タイトルだけ変�
       await expect(article(page, title).getByRole('heading', { level: 1 })).toHaveText(heading)
       expect((await snapshot(page, original.key)).body).toEqual(before.body)
       // Change just the root heading so the second write carries the entire keyed SSDF tree.
-      await edit(page)
+      await edit(page, '基本')
       const expected = structuredClone(before.body!)
       expected['doc-root'].heading.title = '新見出し ' + heading
       await replaceText(bodyEditor(page).locator('h1'), expected['doc-root'].heading.title)
@@ -333,7 +336,7 @@ test('7件の原本文書を既存のタブで編集し、タイトルだけ変�
 })
 
 test('別ペインで開いた検索結果とタグの関連一覧に改名を反映する', async ({ page, library }) => {
-  const { left, right } = await splitLifeAndBook(page)
+  const { lifePane: left, bookPane: right } = await splitLifeAndBook(page)
   await left.getByRole('tabpanel').focus()
   const results = await search(page, book.id)
   await expect(entry(results, book.title)).toBeVisible()
@@ -367,11 +370,15 @@ test('両スコープの Local Tag のタイトルと本文を保存し、付与
     await expect(header(page).getByText(scope, { exact: true })).toBeVisible()
     const key = (await page.locator('.reader-main:visible').getAttribute('data-entry-key'))!
     expect((await snapshot(page, key)).body).toBeNull()
-    await edit(page)
+    await edit(page, '基本')
+    await expect(button(form(page), '本文を追加')).toBeVisible()
+    await expect(titleField(page)).toHaveCount(0)
+    await documentTab(page).click()
     const title = name + '改訂'
     await titleField(page).fill(title)
     await save(page, editPath(key))
     expect((await snapshot(page, key)).body).toBeNull()
+    await ribbonTab(form(page), '基本').click()
     await button(form(page), '本文を追加').click()
     await replaceText(bodyEditor(page).locator('h1'), 'タグの見出し')
     await replaceText(bodyEditor(page).locator('p'), 'タグ本文 ' + name)
@@ -498,17 +505,19 @@ test('再読み込み・閲覧に戻った後・タブを閉じた後に編集�
   const body = '未確定の観察本文'
   const paragraph = bodyEditor(page).locator('p').first()
   await titleField(page).fill(title)
+  await ribbonTab(form(page), '基本').click()
   await replaceText(paragraph, body)
   await stored(page)
   await page.reload()
-  await expect(titleField(page)).toHaveValue(title)
+  await expect(editorTitle(page)).toHaveText(title)
   await expect(paragraph).toHaveText(body)
   await view(page, money.title)
   await expect(entry(tree(page), title)).toHaveCount(0)
   await edit(page)
   await expect(titleField(page)).toHaveValue(money.title)
   await restoreCandidate(page)
-  await expect(titleField(page)).toHaveValue(title)
+  await expect(editorTitle(page)).toHaveText(title)
+  await ribbonTab(form(page), '基本').click()
   await expect(paragraph).toHaveText(body)
   await view(page, money.title)
 
@@ -521,7 +530,7 @@ test('再読み込み・閲覧に戻った後・タブを閉じた後に編集�
   await entry(tree(page), life.title).dblclick()
   await edit(page)
   await restoreCandidate(page)
-  await expect(titleField(page)).toHaveValue('閉じたタブの草稿')
+  await expect(editorTitle(page)).toHaveText('閉じたタブの草稿')
   await stored(page)
   await view(page, life.title)
 
@@ -534,7 +543,7 @@ test('再読み込み・閲覧に戻った後・タブを閉じた後に編集�
   await entry(tree(page), book.title).dblclick()
   await edit(page)
   await restoreCandidate(page)
-  await expect(titleField(page)).toHaveValue('閉じたブラウザタブの書名')
+  await expect(editorTitle(page)).toHaveText('閉じたブラウザタブの書名')
   const second = await page.context().newPage()
   await second.goto(library.url)
   expect(await draftCount(second)).toBeGreaterThan(0)
@@ -552,6 +561,7 @@ test('再読み込み・閲覧に戻った後・タブを閉じた後に編集�
   await entry(tree(page), money.title).dblclick()
   await edit(page)
   await expect(titleField(page)).toHaveValue(money.title)
+  await ribbonTab(form(page), '基本').click()
   await expect(paragraph).not.toHaveText(body)
   await expect(form(page)).not.toContainText('この端末の別の下書き')
   await view(page, money.title)
@@ -568,7 +578,7 @@ test('同一利用者の別ブラウザタブで競合した変更を確認し�
   const second = await page.context().newPage()
   await second.goto(library.url)
   await edit(page)
-  await edit(second)
+  await edit(second, '基本')
   const localH1 = '別タブで書いた本文見出し'
   await replaceText(bodyEditor(second).locator('h1'), localH1)
   const title = '最初に保存した書名'
@@ -584,7 +594,7 @@ test('同一利用者の別ブラウザタブで競合した変更を確認し�
   await expect(second.getByRole('region', { name: 'サーバーの最新版' })).toContainText(title)
   expect((await snapshot(page, book.key)).body!['doc-root'].heading.title).toBe('スプライトの設定')
   await button(form(second), '自分の変更を最新版に適用').click()
-  await expect(titleField(second)).toHaveValue(title)
+  await expect(editorTitle(second)).toHaveText(title)
   expect((await save(second, editPath(book.key))).revision).toBe('2')
   await view(second, title)
   await expect(article(second, title).getByRole('heading', { level: 1 })).toHaveText(localH1)
@@ -644,16 +654,17 @@ test('作成の二重送信を防ぎ、応答喪失後と再読み込み後に�
 
   await page.reload()
   const open = button(header(page), '子ページ作成')
-  await expect(dialog.or(open).or(titleField(page)).first()).toBeVisible()
-  if (posts === 2 && !(await dialog.isVisible()) && !(await titleField(page).isVisible())) await open.click()
+  const currentTitle = editorTitle(page)
+  await expect(dialog.or(open).or(currentTitle).first()).toBeVisible()
+  if (posts === 2 && !(await dialog.isVisible()) && !(await currentTitle.isVisible())) await open.click()
   if (posts === 2 && await dialog.isVisible()) {
-    await expect(retry.or(titleField(page)).first()).toBeVisible()
+    await expect(retry.or(currentTitle).first()).toBeVisible()
     if (await retry.isVisible()) await retry.click()
   }
   await expect.poll(() => posts).toBe(3)
   expect(await attempts[2].promise).toEqual(first)
   await expect(dialog).toBeHidden()
-  await expect(titleField(page)).toHaveValue(title)
+  await expect(currentTitle).toHaveText(title)
   await expect(tabs).toHaveCount(2)
   await expect(entry(tree(page), title)).toHaveCount(1)
   expect(posts).toBe(3)
@@ -693,6 +704,7 @@ test('編集の保存応答を待つ間のタイトルと本文の追記は、�
     await button(form(page), '保存').click()
     await committed.promise
     await replaceText(paragraph, later)
+    await documentTab(page).click()
     await titleField(page).fill(laterTitle)
     const before = await snapshot(page, created.entry.key)
     expect(before.revision).toBe('2')
@@ -704,7 +716,8 @@ test('編集の保存応答を待つ間のタイトルと本文の追記は、�
   }
   const response = await firstSave
   expect((await wire()).decode('saveReceipt', await response.body())).toEqual({ revision: '2', entry: created.entry })
-  await expect(titleField(page)).toHaveValue(laterTitle)
+  await expect(editorTitle(page)).toHaveText(laterTitle)
+  await ribbonTab(form(page), '基本').click()
   await expect(paragraph).toHaveText(later)
   await expect(form(page).locator('footer').getByRole('status')).toContainText('サーバーに未保存')
   await expect(entry(tree(page), title)).toHaveCount(1)
@@ -717,14 +730,172 @@ test('編集の保存応答を待つ間のタイトルと本文の追記は、�
     .toEqual([{ ...created.entry, title: laterTitle }])
 })
 
+test('文書タブで情報を編集し、本文の選択範囲とスクロール位置を保つ', async ({ page, library }) => {
+  await page.setViewportSize({ width: 390, height: 460 })
+  await edit(page, '基本')
+  const editor = form(page)
+  const title = editorTitle(page)
+  const operations = editor.getByRole('toolbar', { name: '操作' })
+  const undo = button(operations, '取り消し')
+  const redo = button(operations, 'やり直し')
+  const stage = editor.locator('.richtext-stage')
+  const paragraph = bodyEditor(page).locator('p:has(+ .reader-table)').first()
+  const text = '文書タブを開く前の本文'
+  await expect(title).toHaveText(book.title)
+  await expect(titleField(page)).toHaveCount(0)
+  await expect(editor.getByRole('region', { name: 'タグ', exact: true })).toHaveCount(0)
+  await expect(editor.locator('.editor-information')).toHaveCount(0)
+  await replaceText(paragraph, text)
+  await selectContents(paragraph)
+  await expect(undo).toBeEnabled()
+  const scrollTop = () => stage.evaluate(node => node.scrollTop)
+  const before = await scrollTop()
+  expect(before).toBeGreaterThan(0)
+
+  await documentTab(page).click()
+  const settings = editor.getByRole('tabpanel', { name: '文書', exact: true })
+  await expect(settings).toBeVisible()
+  await expect(bodyEditor(page)).toBeHidden()
+  await expect(undo).toBeDisabled()
+  await expect(redo).toBeDisabled()
+  await expect(titleField(page)).toHaveValue(book.title)
+  await expect(settings.getByRole('region', { name: 'タグ', exact: true })).toBeVisible()
+  await expect(settings.locator('.editor-information output')).toHaveText([book.id, owner + '/sousarc/' + book.id])
+  const operationHeader = editor.locator('.editor-operation-header')
+  const height = (await operationHeader.boundingBox())!.height
+  const renamed = '長いタイトルで折り返しと横幅を確認する'.repeat(5)
+  await titleField(page).fill(renamed)
+  await expect(title).toHaveText(renamed)
+  const headerBox = (await operationHeader.boundingBox())!
+  const operationsBox = (await operationHeader.locator('.richtext-operations').boundingBox())!
+  const titleBox = (await title.boundingBox())!
+  const availableCenter = (operationsBox.x + operationsBox.width + headerBox.x + headerBox.width) / 2
+  expect(Math.abs(headerBox.height - height)).toBeLessThanOrEqual(1)
+  expect(Math.abs(titleBox.x + titleBox.width / 2 - availableCenter)).toBeLessThanOrEqual(1)
+  await expect(title).toHaveCSS('text-align', 'center')
+  const summary = settings.getByRole('textbox', { name: /一言要約/ })
+  const overview = settings.getByRole('textbox', { name: /概要/ })
+  await summary.fill('文書タブで書いた要約')
+  await overview.fill('# 文書タブで書いた概要')
+  expect(await settings.evaluate(node => node.scrollTop)).toBeGreaterThan(0)
+  await expect(overview).toBeInViewport()
+  await expect(title).toBeInViewport()
+  await expect(button(editor, '保存')).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+
+  await ribbonTab(editor, '基本').click()
+  await expect(settings).toBeHidden()
+  await expect(title).toHaveText(renamed)
+  await expect.poll(async () => Math.abs((await scrollTop()) - before)).toBeLessThanOrEqual(1)
+  await button(editor.getByRole('toolbar', { name: '本文の書式' }), '太字').click()
+  await expect(paragraph.locator('strong')).toHaveText(text)
+  await undo.click()
+  await expect(paragraph.locator('strong')).toHaveCount(0)
+  await redo.click()
+  await expect(paragraph.locator('strong')).toHaveText(text)
+
+  await documentTab(page).click()
+  await expect(summary).toHaveValue('文書タブで書いた要約')
+  await expect(overview).toHaveValue('# 文書タブで書いた概要')
+})
+
+test('基本リボンの見本とグループを表示し、マウスとキーボードで操作の説明を開く', async ({ page, library }) => {
+  await page.setViewportSize({ width: 1024, height: 640 })
+  await edit(page, '基本')
+  const editor = form(page)
+  const body = bodyEditor(page)
+  const toolbar = editor.getByRole('toolbar', { name: '本文の書式' })
+  await expect(toolbar.getByRole('group')).toHaveCount(6)
+  for (const name of ['段落', '強調', '文字修飾', 'リスト', '引用・リンク', 'コード']) {
+    await expect(toolbar.getByRole('group', { name, exact: true })).toBeVisible()
+  }
+  const emphasis = toolbar.getByRole('group', { name: '強調', exact: true })
+  const italic = button(emphasis, '斜体')
+  const bold = button(emphasis, '太字')
+  const dots = button(emphasis, '傍点')
+  await expect(bold).toHaveText('A')
+  await expect(bold).toHaveAttribute('aria-pressed', 'false')
+  const italicBox = (await italic.boundingBox())!
+  const boldBox = (await bold.boundingBox())!
+  const dotsBox = (await dots.boundingBox())!
+  expect(Math.abs(italicBox.x - boldBox.x)).toBeLessThanOrEqual(1)
+  expect(Math.abs(boldBox.x - dotsBox.x)).toBeLessThanOrEqual(1)
+  expect(italicBox.y + italicBox.height).toBeLessThanOrEqual(boldBox.y)
+  expect(boldBox.y + boldBox.height).toBeLessThanOrEqual(dotsBox.y)
+
+  await body.getByRole('heading', { level: 1 }).click()
+  await expect(bold).toBeDisabled()
+  const now = new Date()
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(new Date(now.getTime() + 1000))
+  const tooltip = page.getByRole('tooltip')
+  const hoverForHint = async () => {
+    await bold.evaluate(node => node.scrollIntoView({ block: 'nearest', inline: 'start' }))
+    const box = (await bold.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.clock.runFor(999)
+    await expect(tooltip).toBeHidden()
+    await page.clock.runFor(51)
+    await expect(tooltip).toBeVisible()
+    await expect(tooltip).toHaveText('太字を適用')
+    await expect(bold).toHaveAccessibleDescription('太字を適用')
+    const { x, y, width, height } = (await tooltip.boundingBox())!
+    const viewport = page.viewportSize()!
+    const bar = (await editor.locator('.richtext-tools').boundingBox())!
+    expect(y >= bar.y + bar.height - 1 || y + height <= bar.y + 1).toBe(true)
+    expect(x).toBeGreaterThanOrEqual(0)
+    expect(y).toBeGreaterThanOrEqual(0)
+    expect(x + width).toBeLessThanOrEqual(viewport.width)
+    expect(y + height).toBeLessThanOrEqual(viewport.height)
+    await page.keyboard.press('Escape')
+    await expect(tooltip).toBeHidden()
+    await page.mouse.move(0, 0)
+  }
+  await hoverForHint()
+
+  await page.setViewportSize({ width: 210, height: 640 })
+  const paragraph = body.locator('p').filter({ hasText: 'この文書と配下のページは' })
+  await paragraph.click()
+  await expect(bold).toBeEnabled()
+  await hoverForHint()
+  await italic.press('ArrowRight')
+  await expect(bold).toBeFocused()
+  await expect(tooltip).toBeVisible()
+  await expect(tooltip).toHaveText('太字を適用')
+  await page.keyboard.press('Escape')
+  await expect(tooltip).toBeHidden()
+  await expect(bold).toBeFocused()
+  await bold.press('ArrowDown')
+  await expect(dots).toBeFocused()
+  await dots.press('ArrowUp')
+  await expect(bold).toBeFocused()
+  await page.clock.resume()
+
+  await selectContents(paragraph)
+  const selectedText = await paragraph.innerText()
+  await expect(bold).toHaveAttribute('aria-pressed', 'false')
+  await bold.click()
+  await expect(body).toBeFocused()
+  await expect(bold).toHaveAttribute('aria-pressed', 'true')
+  await expect(paragraph.locator('strong')).toHaveText(selectedText)
+})
+
 test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し、保存した本文を閲覧する', async ({ page, library }) => {
   await page.setViewportSize({ width: 1024, height: 640 })
   const title = 'フィールド手帳'
   const created = await create(page, title)
   const editor = form(page)
   const body = bodyEditor(page)
-  const toolbar = editor.getByRole('toolbar')
-  await expect(titleField(page)).toBeInViewport()
+  const toolbar = editor.getByRole('toolbar', { name: '本文の書式' })
+  const operations = editor.getByRole('toolbar', { name: '操作' })
+  const undo = button(operations, '取り消し')
+  const redo = button(operations, 'やり直し')
+  await expect(undo).toBeDisabled()
+  await expect(redo).toBeDisabled()
+  await expect(undo).toHaveText('←')
+  await expect(redo).toHaveText('→')
+  await expect(button(toolbar, '取り消し')).toHaveCount(0)
+  await expect(editorTitle(page)).toBeInViewport()
   await expect(toolbar).toBeInViewport()
   await expect(button(editor, '保存')).toBeInViewport()
   const first = body.locator('p').first()
@@ -739,6 +910,18 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
   } finally {
     await cdp.detach()
   }
+  await expect(first).toHaveText('生態観察')
+  await ribbonTab(editor, '挿入').click()
+  await undo.click()
+  await expect(first).toBeEmpty()
+  await expect(ribbonTab(editor, '挿入')).toHaveAttribute('aria-selected', 'true')
+  await expect(undo).toBeDisabled()
+  await ribbonTab(editor, '関数').click()
+  await redo.click()
+  await expect(first).toHaveText('生態観察')
+  await expect(ribbonTab(editor, '関数')).toHaveAttribute('aria-selected', 'true')
+  await expect(redo).toBeDisabled()
+  await ribbonTab(editor, '基本').click()
   await selectContents(first)
   await button(toolbar, '太字').click()
   await expect(first.locator('strong')).toHaveText('生態観察')
@@ -781,18 +964,33 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
   await expect(ribbonTab(editor, '挿入')).toHaveAttribute('aria-selected', 'true')
   const table = body.getByRole('table')
   const rows = table.getByRole('row')
-  await rows.first().getByRole('cell').first().click()
+  await rows.first().getByRole('columnheader').first().click()
   await ribbonTab(editor, 'テーブル編集').click()
   const controls = toolbar
+  await expect(controls.getByRole('group')).toHaveCount(5)
+  for (const name of ['行', '列', 'ヘッダ', 'セル', '表題']) {
+    await expect(controls.getByRole('group', { name, exact: true })).toBeVisible()
+  }
+  const rowGroup = controls.getByRole('group', { name: '行', exact: true })
+  const columnGroup = controls.getByRole('group', { name: '列', exact: true })
+  const addRowBox = (await button(rowGroup, '行を追加').boundingBox())!
+  const removeRowBox = (await button(rowGroup, '行を削除').boundingBox())!
+  const addColumnBox = (await button(columnGroup, '列を追加').boundingBox())!
+  const removeColumnBox = (await button(columnGroup, '列を削除').boundingBox())!
+  expect(Math.abs(addRowBox.x - removeRowBox.x)).toBeLessThanOrEqual(1)
+  expect(Math.abs(addColumnBox.x - removeColumnBox.x)).toBeLessThanOrEqual(1)
+  expect(Math.abs(addRowBox.y - addColumnBox.y)).toBeLessThanOrEqual(1)
+  expect(Math.abs(removeRowBox.y - removeColumnBox.y)).toBeLessThanOrEqual(1)
+  expect(addRowBox.x + addRowBox.width).toBeLessThanOrEqual(addColumnBox.x)
+  expect(addRowBox.y + addRowBox.height).toBeLessThanOrEqual(removeRowBox.y)
   await expect(button(controls, '表題を削除')).toBeDisabled()
+  await expect(controls.getByLabel('ヘッダの位置')).toHaveValue('first_row')
   const initialRows = await rows.count()
-  const initialColumns = await rows.first().getByRole('cell').count()
+  const initialColumns = await rows.first().getByRole('columnheader').count()
   await button(controls, '行を追加').click()
   await expect(rows).toHaveCount(initialRows + 1)
   await button(controls, '列を追加').click()
-  await expect(rows.first().getByRole('cell')).toHaveCount(initialColumns + 1)
-  await rows.first().getByRole('cell').first().click()
-  await button(controls, '行のヘッダー').click()
+  await expect(rows.first().getByRole('columnheader')).toHaveCount(initialColumns + 1)
   await replaceText(rows.first().locator('th').first(), '季節')
   await button(controls, '表題を編集').click()
   await replaceText(table.locator('caption'), '観察表')
@@ -815,8 +1013,8 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
   await expect(savedTable.getByRole('columnheader', { name: '季節' })).toBeVisible()
   await expect(savedTable.getByRole('cell', { name: '秋' })).toBeVisible()
   await expect(reader.getByRole('link', { name: '観察資料' })).toHaveAttribute('href', external)
-  expect((await snapshot(page, receipt.entry.key)).body?.schema_version).toBe(3)
-  await edit(page)
+  expect((await snapshot(page, receipt.entry.key)).body?.schema_version).toBe(4)
+  await edit(page, '基本')
   await expect(bodyEditor(page).locator('p small').first()).toHaveText('生態観察')
   await view(page, title)
   const [destination] = await Promise.all([
@@ -829,6 +1027,177 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
   expect(destination.ok()).toBe(true)
   await expect(article(page, money.title).locator('[data-anchor="' + money.anchor + '"] > h2')).toBeInViewport()
   expect(new URL(page.url()).origin).toBe(library.url)
+})
+
+test('旧形式の表を含む端末下書きを復元し、処理済みの旧保存要求を再送する', async ({ page, library }) => {
+  const title = '移行前の表'
+  const created = await create(page, title)
+  const original = await snapshot(page, created.entry.key)
+  await documentTab(page).click()
+  await titleField(page).fill('送信後に書いたタイトル')
+  await stored(page)
+
+  let next = 0
+  const key = () => {
+    const bytes = Buffer.alloc(8)
+    bytes.writeUInt32BE(++next, 4)
+    return bytes.toString('base64url')
+  }
+  const legacyCell = (label: string, header: boolean) => ({ type: 'table_cell', key: key(), header,
+    children: [{ type: 'text', key: key(), text: label }] })
+  const legacy = { schema_version: 1, 'doc-root': { ...original.body!['doc-root'], children: [{
+    type: 'table', anchor: key(), children: [
+      { type: 'table_row', key: key(), children: [legacyCell('品名', true)] },
+      { type: 'table_row', key: key(), children: [legacyCell('春', false), legacyCell('夏', true)] },
+    ],
+  }] } }
+  const command = { mode: 'update', key: created.entry.key,
+    payload: { base_revision: original.revision, request_id: randomUUID(), body: legacy } }
+  const path = editPath(created.entry.key)
+  expect(await postDocument(page, path, 'update', command.payload)).toBe(200)
+  const bytes = Buffer.from((await wire()).encode_write('update', command.payload))
+  await page.evaluate(({ command, title }) => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open('sousarc.editor.drafts')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const tx = db.transaction('drafts', 'readwrite')
+      const scan = tx.objectStore('drafts').openCursor()
+      let found = false
+      scan.onsuccess = () => {
+        const cursor = scan.result
+        if (!cursor) return
+        const row = cursor.value
+        if (row.value.draft?.entry.key === command.key) {
+          found = true
+          const draft = { ...row.value.draft, body: command.payload.body }
+          row.value = { ...row.value, draft, pending: { command, submitted: { ...draft, title } } }
+          cursor.update(row)
+        }
+        cursor.continue()
+      }
+      tx.oncomplete = () => { db.close(); if (found) resolve(); else reject(Error('missing local draft')) }
+      tx.onabort = () => { db.close(); reject(tx.error) }
+    }
+  }), { command, title })
+  await page.reload()
+  await expect(editorTitle(page)).toHaveText('送信後に書いたタイトル')
+  await ribbonTab(form(page), '基本').click()
+  const table = bodyEditor(page).getByRole('table')
+  await expect(table.locator('th')).toHaveText(['品名', ''])
+  await expect(table.locator('td')).toHaveText(['春', '夏'])
+  const response = page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === 'POST')
+  await button(form(page), '保存を再試行').click()
+  const retry = await response
+  expect(retry.ok()).toBe(true)
+  expect(retry.request().postDataBuffer()).toEqual(bytes)
+  await expect(form(page).locator('footer')).toContainText('サーバーに未保存')
+  const saved = await snapshot(page, created.entry.key)
+  expect(saved.body?.schema_version).toBe(4)
+  expect(saved.revision).toBe('2')
+  await save(page, path)
+  await view(page, '送信後に書いたタイトル')
+  await expect(article(page, '送信後に書いたタイトル').locator('th')).toHaveText(['品名', ''])
+})
+
+test('表のヘッダ方向とセル結合を保存し、警告・解除・取り消しを扱う', async ({ page, library }) => {
+  const title = '名前と種類の記録'
+  const created = await create(page, title)
+  const editor = form(page)
+  const body = bodyEditor(page)
+  await body.locator('p').click()
+  await ribbonTab(editor, '挿入').click()
+  await button(editor, '表を挿入').click()
+  const table = body.getByRole('table')
+  const heads = table.locator('th')
+  const values = table.locator('td')
+  await replaceText(heads.nth(0), '名前')
+  await replaceText(heads.nth(1), '種類')
+  await replaceText(values.nth(0), '春')
+  await replaceText(values.nth(1), '夏')
+  await ribbonTab(editor, 'テーブル編集').click()
+  const position = editor.getByLabel('ヘッダの位置')
+  const merge = button(editor, 'セルを結合')
+  const split = button(editor, '結合を解除')
+  async function range(cells: Locator) {
+    await cells.nth(0).click()
+    await cells.nth(1).click({ modifiers: ['Shift'] })
+  }
+
+  await range(values)
+  await merge.click()
+  await button(editor, 'キャンセル').click()
+  await expect(values).toHaveText(['春', '夏'])
+  await range(values)
+  await merge.click()
+  await button(editor, '結合する').click()
+  await expect(values).toHaveText(['春'])
+  await expect(values).toHaveAttribute('colspan', '2')
+  await position.selectOption('first_column')
+  await expect(table.locator('th[scope=row]')).toHaveText(['名前', '春'])
+  await expect(table.locator('td')).toHaveText(['種類', ''])
+  await button(editor, '取り消し').click()
+  await expect(position).toHaveValue('first_row')
+  await expect(values).toHaveAttribute('colspan', '2')
+
+  await range(heads)
+  await merge.click()
+  await button(editor, '結合する').click()
+  await position.selectOption('first_column')
+  await expect(position).toHaveValue('first_row')
+  await expect(editor.getByRole('alert')).toContainText('解除')
+  await expect(heads).toHaveClass(/table-cell-warning/)
+  await values.click()
+  await expect(heads).toHaveClass(/table-cell-warning/)
+  await heads.click()
+  await split.click()
+  await expect(editor.getByRole('alert')).toHaveCount(0)
+  await expect(heads).toHaveText(['名前', ''])
+  await replaceText(heads.nth(1), '種類')
+
+  await save(page, editPath(created.entry.key))
+  await view(page, title)
+  const saved = article(page, title).getByRole('table')
+  await expect(saved.getByRole('columnheader')).toHaveText(['名前', '種類'])
+  const firstHeader = await saved.getByRole('columnheader', { name: '名前' }).getAttribute('id')
+  await expect(saved.getByRole('cell', { name: '春' })).toHaveAttribute('headers', firstHeader!)
+  await expect(saved.getByRole('cell', { name: '春' })).toHaveAttribute('colspan', '2')
+  await edit(page, '基本')
+  await expect(body.locator('td')).toHaveAttribute('colspan', '2')
+  await body.locator('td').click()
+  await ribbonTab(editor, 'テーブル編集').click()
+  await position.selectOption('none')
+  await expect(table.locator('th')).toHaveCount(0)
+})
+
+test('HTML表の貼り付けとキーボードの範囲選択で縦結合し、先頭の削除後も代表の値を保つ', async ({ page, library }) => {
+  const title = '縦方向の表'
+  const created = await create(page, title)
+  const editor = form(page)
+  const body = bodyEditor(page)
+  await body.locator('p').click()
+  await body.evaluate(element => {
+    const clipboard = new DataTransfer()
+    clipboard.setData('text/html', '<table><tbody><tr><th>春</th><td>代表の値</td></tr><tr><th>夏</th><td></td></tr><tr><th>秋</th><td></td></tr></tbody></table>')
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true, cancelable: true }))
+  })
+  const table = body.getByRole('table')
+  await expect(table.getByRole('rowheader')).toHaveText(['春', '夏', '秋'])
+  await table.locator('td').first().click()
+  await ribbonTab(editor, 'テーブル編集').click()
+  await expect(editor.getByLabel('ヘッダの位置')).toHaveValue('first_column')
+  await table.locator('td').first().click()
+  await page.keyboard.press('Shift+ArrowDown')
+  await button(editor, 'セルを結合').click()
+  await expect(table.locator('td[rowspan="2"]')).toHaveText('代表の値')
+  await table.locator('th').first().click()
+  await button(editor, '行を削除').click()
+  await expect(table.locator('th')).toHaveText(['夏', '秋'])
+  await expect(table.locator('td')).toHaveText(['代表の値', ''])
+  await save(page, editPath(created.entry.key))
+  await view(page, title)
+  await expect(article(page, title).getByRole('rowheader')).toHaveText(['夏', '秋'])
+  await expect(article(page, title).getByRole('cell')).toHaveText(['代表の値', ''])
 })
 
 // Place the last line of prose and the first table cell in the same viewport before measuring.
@@ -878,14 +1247,10 @@ async function checkRibbonLayout(editor: Locator) {
   await stable()
   await tableTab.click()
   await stable()
-  const last = button(editor.getByRole('toolbar'), '表題を削除')
+  const toolbar = editor.getByRole('toolbar', { name: '本文の書式' })
+  const last = button(toolbar, '表題を削除')
   await last.scrollIntoViewIfNeeded()
   await expect(last).toBeInViewport()
-  if (page.viewportSize()!.width === 390) {
-    const first = (await button(editor.getByRole('toolbar'), '行を追加').boundingBox())!
-    const bar = (await tools.boundingBox())!
-    expect(first.x + first.width).toBeLessThanOrEqual(bar.x)
-  }
   await stable()
   await clickProse()
   await expect(tableTab).toBeDisabled()
@@ -896,7 +1261,7 @@ async function checkRibbonLayout(editor: Locator) {
 }
 
 test('表の選択とタブの横スクロールで本文の位置を保つ', async ({ page, library }) => {
-  await edit(page)
+  await edit(page, '基本')
   for (const width of [1024, 390]) {
     await page.setViewportSize({ width, height: 640 })
     await checkRibbonLayout(form(page))
@@ -905,9 +1270,25 @@ test('表の選択とタブの横スクロールで本文の位置を保つ', as
   const editor = form(page)
   const basic = ribbonTab(editor, '基本')
   await basic.click()
+  await bodyEditor(page).locator('p').first().click()
+  const toolbar = editor.getByRole('toolbar', { name: '本文の書式' })
+  const commandStrip = editor.getByRole('tabpanel', { name: '基本', exact: true }).locator('..')
+  expect(await commandStrip.evaluate(strip => strip.scrollWidth - strip.clientWidth)).toBeGreaterThan(0)
+  const first = toolbar.getByRole('combobox', { name: '見出し', exact: true })
+  const last = button(toolbar, '行内コード')
+  await first.press('End')
+  await expect(last).toBeFocused()
+  await expect(last).toBeInViewport()
+  expect(await commandStrip.evaluate(strip => strip.scrollLeft)).toBeGreaterThan(0)
+  await last.press('ArrowLeft')
+  const internalLink = button(toolbar, '内部リンク')
+  await expect(internalLink).toBeFocused()
+  await internalLink.press('Home')
+  await expect(first).toBeFocused()
+  await expect(first).toBeInViewport()
   await bodyEditor(page).locator('table :is(td,th)').first().click()
   await ribbonTab(editor, 'テーブル編集').click()
-  const tabStrip = editor.locator('.richtext-strip').first()
+  const tabStrip = editor.locator('.richtext-strip:has(.richtext-tabs)')
   expect(await tabStrip.evaluate(strip => strip.scrollLeft)).toBeGreaterThan(0)
   await bodyEditor(page).locator('p').first().click()
   await expect(basic).toHaveAttribute('aria-selected', 'true')
@@ -917,9 +1298,30 @@ test('表の選択とタブの横スクロールで本文の位置を保つ', as
   expect(buttonBox.x).toBeGreaterThanOrEqual(visible.x - 1)
   expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(visible.x + visible.width + 1)
   await view(page, book.title)
-  const { right } = await splitLifeAndBook(page)
-  await edit(right)
+  const { bookPane: right } = await splitLifeAndBook(page)
+  await edit(right, '基本')
   await checkRibbonLayout(form(right))
+})
+
+test('上下分割でペインの高さが小さくても本文を編集できる', async ({ page, library }) => {
+  const { bookPane } = await splitLifeAndBook(page, 'bottom')
+  await edit(bookPane, '基本')
+  await page.setViewportSize({ width: 1100, height: 535 })
+  const editor = form(bookPane)
+  const scroll = editor.locator('.richtext-editor')
+  const stage = editor.locator('.richtext-stage')
+  await expect.poll(() => stage.evaluate(el => el.clientHeight)).toBeGreaterThan(50)
+  await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
+  const paragraph = bodyEditor(bookPane).locator('p').first()
+  await paragraph.click()
+  await page.keyboard.insertText('上下分割テスト')
+  await expect(paragraph).toContainText('上下分割テスト')
+  await expect(button(editor, '保存')).toBeInViewport()
+  const undo = button(editor.getByRole('toolbar', { name: '操作' }), '取り消し')
+  await undo.focus()
+  await expect(page.getByRole('tooltip')).toBeVisible()
+  await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect(page.getByRole('tooltip')).toBeHidden()
 })
 
 async function markdownHasColor(code: Locator) {
@@ -941,7 +1343,7 @@ test('Markdown の色と空白を閲覧まで保持し、コード境界を越�
   const title = 'Markdown 観察記録'
   const created = await create(page, title)
   const body = bodyEditor(page)
-  const toolbar = form(page).getByRole('toolbar')
+  const toolbar = form(page).getByRole('toolbar', { name: '本文の書式' })
   const paragraphs = body.locator('section > p')
   await replaceText(paragraphs.first(), '前の段落')
   await button(toolbar, '段落').click()
@@ -1000,8 +1402,7 @@ test('要約・概要のゲージと検索の代表文が保存した内容に�
   await entry(tree(page), money.title).dblclick()
   await edit(page)
   await page.setViewportSize({ width: 390, height: 760 })
-  const info = form(page).locator('details.editor-information')
-  await info.locator('summary').first().click()
+  const info = form(page).getByRole('tabpanel', { name: '文書', exact: true })
   const summary = info.getByRole('textbox', { name: /一言要約/ })
   const overview = info.getByRole('textbox', { name: /概要/ })
   const saveButton = button(form(page), '保存')
@@ -1048,7 +1449,6 @@ test('要約・概要のゲージと検索の代表文が保存した内容に�
   await hit.click()
   await expect(article(page, money.title).locator('[data-anchor="' + money.anchor + '"]')).toBeInViewport()
   await edit(page)
-  await info.locator('summary').first().click()
   await summary.fill('')
   await save(page, editPath(money.key))
   await view(page, money.title)
@@ -1056,7 +1456,6 @@ test('要約・概要のゲージと検索の代表文が保存した内容に�
   await expect(fallback).toContainText('森の地図')
   await fallback.click()
   await edit(page)
-  await info.locator('summary').first().click()
   await overview.fill('')
   await save(page, editPath(money.key))
   await view(page, money.title)
@@ -1087,8 +1486,7 @@ test('要約・概要の計測中は表示を保ち、最新の応答だけを�
 
   await entry(tree(page), money.title).dblclick()
   await edit(page)
-  const info = form(page).locator('details.editor-information')
-  await info.locator('summary').first().click()
+  const info = form(page).getByRole('tabpanel', { name: '文書', exact: true })
   const summary = info.getByRole('textbox', { name: /一言要約/ })
   const overview = info.getByRole('textbox', { name: /概要/ })
   const summaryMeter = info.getByRole('meter', { name: /一言要約/ })
@@ -1143,7 +1541,6 @@ test('Pageのタグを選択・作成し、幅に合わせて展開して保存�
   await edit(page)
   const field = form(page).getByRole('region', { name: 'タグ', exact: true })
   const list = field.getByRole('list', { name: '割り当てるタグ' })
-  await expect(form(page).locator('.editor-information')).not.toHaveAttribute('open')
   await expect(list).toContainText('タグなし')
   await expect(field.getByRole('button', { name: 'すべてのタグを表示' })).toBeHidden()
 
@@ -1179,6 +1576,7 @@ test('Pageのタグを選択・作成し、幅に合わせて展開して保存�
     ['公開タグ', 'global'], [names[0], 'book'], [names[1], 'workshop'],
   ]))
   await page.reload()
+  await documentTab(page).click()
   await expect(list.getByText(names[0], { exact: true })).toBeVisible()
   await button(field, '公開タグの割り当てを解除').click()
   await save(page, editPath(life.key))

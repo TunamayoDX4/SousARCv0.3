@@ -1,4 +1,6 @@
 use super::*;
+#[path = "external/tests.rs"]
+mod external_tests;
 use crate::{
   crypto::{decode, encode, hash, hash_secret, is_token},
   records::{Challenge, Rate, challenge_key, now},

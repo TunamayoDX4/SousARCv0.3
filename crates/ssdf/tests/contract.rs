@@ -11,10 +11,12 @@ use sousarc_model::{
   MoveEntrySource, MovePage, MovePageConflict, MovePageReceipt,
   PagePlacement, Placement, ReorderEntries, SaveReceipt, Scope,
   SuspendedTag, Tree, UpdateDocument, Workshop,
+  external::DocumentLink,
 };
 use sousarc_ssdf::{
   Document, decode_named, encode, from_mock, pack,
-  pack_with_limit, search_fields, unpack, visit_internal_links,
+  pack_with_limit, search_fields, unpack,
+  visit_body_link_hrefs, visit_internal_links,
 };
 use std::{collections::HashSet, fs, path::Path};
 
@@ -93,6 +95,41 @@ fn node_keys(node: &mut Value, keys: &mut HashSet<String>) {
   }
 }
 
+// The five tables in the original seven fixtures have exactly a first header
+// row. Retain the source as the oracle for all content and other attributes.
+fn expected_seed_render(source: &[u8]) -> Value {
+  fn visit(node: &mut Value) -> usize {
+    if node["type"] == "table" {
+      node["header_position"] = json!("first_row");
+      for (row_index, row) in node["children"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+      {
+        for cell in row["children"].as_array_mut().unwrap() {
+          let header =
+            cell.as_object_mut().unwrap().remove("header");
+          assert_eq!(header, Some(json!(row_index == 0)));
+        }
+      }
+      return 1;
+    }
+    node
+      .get_mut("children")
+      .and_then(Value::as_array_mut)
+      .map_or(0, |children| {
+        children.iter_mut().map(visit).sum()
+      })
+  }
+  let mut expected: Value =
+    serde_json::from_slice(source).unwrap();
+  if visit(&mut expected["doc-root"]) > 0 {
+    expected["schema_version"] = json!(4);
+  }
+  expected
+}
+
 #[test]
 fn all_seven_documents_match_their_mock_and_keep_every_key() {
   let docs = mock_documents();
@@ -114,8 +151,7 @@ fn all_seven_documents_match_their_mock_and_keep_every_key() {
     let mut actual: Value =
       rmp_serde::from_slice(&raw).unwrap();
     node_keys(&mut actual["doc-root"], &mut keys);
-    let expected: Value =
-      serde_json::from_slice(&source).unwrap();
+    let expected = expected_seed_render(&source);
     assert_eq!(actual, expected, "{path}");
   }
 }
@@ -235,7 +271,7 @@ fn rejects_invalid_mock_nodes() {
     .is_err()
   );
   for (pointer, invalid) in [
-    ("/schema_version", json!(4)),
+    ("/schema_version", json!(6)),
     ("/doc-root/type", json!("paragraph")),
     ("/doc-root/heading", json!([1, "見出し"])),
     ("/doc-root/heading/level", json!(2)),
@@ -498,14 +534,37 @@ fn internal_links_visit_typed_nodes_at_every_depth() {
     }]}],
   }));
   children.push(json!({"type": "code_block", "language": "markdown", "text": internal}));
+  let document = import(&body).unwrap();
   let mut targets = Vec::new();
-  visit_internal_links(&import(&body).unwrap(), |key| {
-    targets.push(key)
-  });
+  visit_internal_links(&document, |key| targets.push(key));
   assert_eq!(
     targets,
     [MONEY, MONEY, WORKSHOP_KEY]
       .map(|key| key.parse::<uuid::Uuid>().unwrap())
+  );
+  let mut hrefs = Vec::new();
+  visit_body_link_hrefs(&document, |href, key| {
+    hrefs.push((href.to_owned(), key.unwrap()))
+  });
+  let nodes =
+    sousarc_ssdf::external::nodes(&document, None).unwrap();
+  assert_eq!(hrefs.len(), 4);
+  assert_eq!(hrefs[2].0, format!("sarcdoc:{WORKSHOP_KEY}"));
+  assert_eq!(
+    hrefs[3].0,
+    format!("https://example.test/{internal}")
+  );
+  let keys: Vec<_> = nodes
+    .iter()
+    .filter(|node| node["type"] == "link")
+    .map(|node| node["node_handle"].as_str().unwrap())
+    .collect();
+  assert_eq!(
+    hrefs
+      .iter()
+      .map(|(_, key)| key.as_str())
+      .collect::<Vec<_>>(),
+    keys
   );
   visit_internal_links(
     &import(&mock_body(Vec::new())).unwrap(),
@@ -607,6 +666,7 @@ fn write_fixture(
 #[test]
 fn write_requests_require_named_maps_and_exactly_one_value() {
   let request = UpdateDocument {
+    links: None,
     tag_changes: Default::default(),
     short_summary: None,
     overview_markdown: None,
@@ -762,6 +822,7 @@ fn write_envelopes<D: Clone>(
       body: body.clone(),
     },
     UpdateDocument {
+      links: None,
       tag_changes: Default::default(),
       short_summary: None,
       overview_markdown: None,
@@ -960,8 +1021,12 @@ fn write_wasm_fixtures() {
       encode(&document).unwrap(),
     )
     .unwrap();
-    fs::write(dir.join(format!("{name}.json")), source)
-      .unwrap();
+    fs::write(
+      dir.join(format!("{name}.json")),
+      serde_json::to_vec(&expected_seed_render(&source))
+        .unwrap(),
+    )
+    .unwrap();
     let snapshot = EditSnapshot {
       tags: None,
       short_summary: None,
@@ -972,6 +1037,7 @@ fn write_wasm_fixtures() {
     };
     write_fixture(&edit, name, &snapshot);
     let update = UpdateDocument {
+      links: None,
       tag_changes: Default::default(),
       short_summary: None,
       overview_markdown: None,
@@ -1107,6 +1173,65 @@ fn write_wasm_fixtures() {
     body: Some(v2.clone()),
     revision: "1".into(),
   };
+  let old_request: Value = serde_json::from_str(include_str!(
+    "fixtures/legacy-table-update.json"
+  ))
+  .unwrap();
+  let legacy_body = &old_request["body"];
+  let upgraded: Document =
+    serde_json::from_value(legacy_body.clone()).unwrap();
+  write_fixture(&writes, "legacy-body", legacy_body);
+  write_fixture(
+    &writes,
+    "legacy-snapshot",
+    &EditSnapshot {
+      tags: None,
+      short_summary: None,
+      overview_markdown: None,
+      entry: entry.clone(),
+      revision: "0".into(),
+      body: Some(legacy_body),
+    },
+  );
+  write_fixture(&writes, "upgraded-body", &upgraded);
+  let mut merged = mock_body(vec![json!({
+    "type":"table","header_position":"first_column","caption":"Merged",
+    "children":[
+      {"type":"table_row","children":[
+        {"type":"table_cell","rowspan":2,"children":[{"type":"text","text":"Row heading"}]},
+        {"type":"table_cell","colspan":2,"rowspan":2,"children":[{"type":"text","text":"Merged body"}]}
+      ]},
+      {"type":"table_row","children":[]}
+    ]
+  })]);
+  merged["schema_version"] = json!(4);
+  let (merged_snapshot, _, merged_update) =
+    write_envelopes(import(&merged).unwrap());
+  write_fixture(&writes, "merged-snapshot", &merged_snapshot);
+  write_fixture(&writes, "merged-update", &merged_update);
+  write_fixture(
+    &writes,
+    "merged-body",
+    merged_snapshot.body.as_ref().unwrap(),
+  );
+  let mut linked = merged_snapshot.body.unwrap();
+  linked
+    .set_explicit_links(vec![
+      DocumentLink {
+        href: format!("sarcdoc:{MONEY}#{TABLE_ANCHOR}"),
+        label: Some("通貨".into()),
+      },
+      DocumentLink {
+        href: "https://example.test/?read=author%2Fbook".into(),
+        label: None,
+      },
+    ])
+    .unwrap();
+  let (linked_snapshot, _, linked_update) =
+    write_envelopes(linked.clone());
+  write_fixture(&writes, "linked-snapshot", &linked_snapshot);
+  write_fixture(&writes, "linked-body", &linked);
+  write_fixture(&writes, "linked-update", &linked_update);
   write_fixture(&writes, "snapshot", &snapshot);
   let mut tag = entry.clone();
   tag.key = MONEY.into();
@@ -1138,6 +1263,7 @@ fn write_wasm_fixtures() {
       body: None,
       short_summary: None,
       overview_markdown: None,
+      links: None,
       tag_changes: [
         (MONEY.into(), true),
         (WORKSHOP_KEY.into(), false),
@@ -1171,6 +1297,7 @@ fn write_wasm_fixtures() {
     &writes,
     "update",
     &UpdateDocument {
+      links: None,
       tag_changes: Default::default(),
       short_summary: None,
       overview_markdown: None,
@@ -1184,6 +1311,7 @@ fn write_wasm_fixtures() {
     &writes,
     "title",
     &UpdateDocument::<Document> {
+      links: None,
       tag_changes: Default::default(),
       short_summary: None,
       overview_markdown: None,

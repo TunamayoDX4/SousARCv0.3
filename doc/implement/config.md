@@ -35,11 +35,23 @@ cargo xtask dev-certs target/local-config/certs
 
 配備先で使う場合は `content.ui_dir` を配備したWeb成果物のパスに合わせる。文書サイズ上限を変更する場合は、両ファイルの `authority.max_document_bytes` に同じ値を設定する。
 
+## 周辺関係の探索距離を変更する
+
+外部APIとMCPで周辺関係をたどるときに指定できる最大距離は、既定で8ホップです。変更する場合は、`authority.toml` と `content.toml` の両方の `[authority]` 節で `max_relation_hops` に同じ値を設定し、両サーバーを再起動します。設定値は1から4,294,967,295までの整数です。既定より大きい値も小さい値も指定できます。
+
+たとえば上限を12にするには、両ファイルの既存の `[authority]` 節に次の項目を設定します。
+
+```toml
+max_relation_hops = 12
+```
+
+距離の上限を変更しても、複数ホップの探索1回あたりに処理できる候補とタグ照会の合計は16,384件です。[周辺関係の取得](external-api.md#周辺関係の取得)
+
 ## 設定項目
 
 | 節 | フィールド（開発例） |
 | --- | --- |
-| authority | listen = "127.0.0.1:9443", cert = "certs/authority.pem", key = "certs/authority.key", client_ca = "certs/client-ca.pem", max_document_bytes = 134217728 |
+| authority | listen = "127.0.0.1:9443", cert = "certs/authority.pem", key = "certs/authority.key", client_ca = "certs/client-ca.pem", max_document_bytes = 134217728, max_relation_hops = 8 |
 | content | listen = "127.0.0.1:8443", cert = "certs/web.pem", key = "certs/web.key", authority_url = "https://localhost:9443", authority_ca = "certs/authority-ca.pem", client_cert = "certs/client.pem", client_key = "certs/client.key", ui_dir = "../web/dist" |
 | storage | driver = "fjall", path = "data", url_env = "SOUSARC_DATABASE_URL" |
 | auth | public_origin = "https://localhost:8443", rp_id = "localhost", email_delivery_enabled = false（省略時も無効） |

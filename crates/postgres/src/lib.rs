@@ -100,6 +100,49 @@ async fn write_transaction(
   Ok(tx)
 }
 
+impl PgStore {
+  async fn scan_range(
+    &self,
+    prefix: &str,
+    before: Option<&str>,
+    descending: bool,
+    limit: usize,
+  ) -> Result<Vec<Record>> {
+    let end = before.map(|suffix| {
+      encode_key(&format!("{prefix}{suffix}")).into_owned()
+    });
+    let prefix = encode_key(prefix);
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let direction = if descending { "DESC" } else { "ASC" };
+    let rows: Vec<Record> = if let Some(end) =
+      end.or_else(|| prefix_end(&prefix))
+    {
+      sqlx::query_as(&format!(
+          "SELECT key, value FROM sousarc_store_records
+           WHERE key >= $1 AND key < $2 ORDER BY key {direction} LIMIT $3",
+        ))
+        .bind(prefix.as_ref())
+        .bind(end)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?
+    } else {
+      sqlx::query_as(&format!(
+        "SELECT key, value FROM sousarc_store_records
+           WHERE key >= $1 ORDER BY key {direction} LIMIT $2",
+      ))
+      .bind(prefix.as_ref())
+      .bind(limit)
+      .fetch_all(&self.pool)
+      .await?
+    };
+    rows
+      .into_iter()
+      .map(|(key, value)| Ok((decode_key(key)?, value)))
+      .collect()
+  }
+}
+
 #[async_trait]
 impl Store for PgStore {
   async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
@@ -120,33 +163,16 @@ impl Store for PgStore {
     prefix: &str,
     limit: usize,
   ) -> Result<Vec<Record>> {
-    let prefix = encode_key(prefix);
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    let rows: Vec<Record> =
-      if let Some(end) = prefix_end(&prefix) {
-        sqlx::query_as(
-          "SELECT key, value FROM sousarc_store_records
-           WHERE key >= $1 AND key < $2 ORDER BY key LIMIT $3",
-        )
-        .bind(prefix.as_ref())
-        .bind(end)
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await?
-      } else {
-        sqlx::query_as(
-          "SELECT key, value FROM sousarc_store_records
-           WHERE key >= $1 ORDER BY key LIMIT $2",
-        )
-        .bind(prefix.as_ref())
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await?
-      };
-    rows
-      .into_iter()
-      .map(|(key, value)| Ok((decode_key(key)?, value)))
-      .collect()
+    self.scan_range(prefix, None, false, limit).await
+  }
+
+  async fn scan_before(
+    &self,
+    prefix: &str,
+    before: Option<&str>,
+    limit: usize,
+  ) -> Result<Vec<Record>> {
+    self.scan_range(prefix, before, true, limit).await
   }
 
   async fn commit_before(

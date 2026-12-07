@@ -1,0 +1,14 @@
+.richtext-hint-target { display: inline-flex; min-width: 0; }
+.richtext-hint-bubble {
+  position: fixed;
+  z-index: 100;
+  box-sizing: border-box;
+  max-width: calc(100vw - 8px);
+  padding: .2rem .45rem;
+  border: 1px solid var(--ink);
+  border-radius: .2rem;
+  background: var(--ink);
+  color: var(--surface);
+  font: .8rem/1.4 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}

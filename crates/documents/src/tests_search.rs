@@ -16,7 +16,9 @@ async fn post_search(
   owner: Option<&User>,
   payload: Value,
 ) -> Response {
-  let mut req = Request::post("/api/v1/search")
+  let mut req = Request::builder()
+    .method("QUERY")
+    .uri("/api/v1/search")
     .header(header::CONTENT_TYPE, "application/json")
     .body(Body::from(payload.to_string()))
     .unwrap();
@@ -828,4 +830,273 @@ async fn dictionary_capabilities_and_revisions_use_the_loaded_identity()
     ).await).await;
     assert_eq!(hits.hits[0].entry.key, f.page.key);
   }
+}
+
+fn external_search_app(store: &SharedStore) -> Router {
+  Router::new().nest(
+    "/internal/external",
+    crate::search::external_routes()
+      .layer(axum::middleware::map_response(
+        crate::api::no_store,
+      ))
+      .with_state(crate::api::DocumentState {
+        store: store.clone(),
+        max_bytes: MAX_BYTES,
+        max_relation_hops:
+          sousarc_model::external::default_max_relation_hops(),
+        dictionary: None,
+      }),
+  )
+}
+
+async fn external_post_search(
+  app: &Router,
+  access: Option<&sousarc_model::external::ExternalAccess>,
+  payload: Value,
+) -> Response {
+  let mut request = Request::builder()
+    .method("QUERY")
+    .uri("/internal/external/search")
+    .header(header::CONTENT_TYPE, "application/json")
+    .body(Body::from(payload.to_string()))
+    .unwrap();
+  if let Some(access) = access {
+    request.extensions_mut().insert(access.clone());
+  }
+  let response = app.clone().oneshot(request).await.unwrap();
+  assert_eq!(
+    response.headers()[header::CACHE_CONTROL],
+    "no-store"
+  );
+  response
+}
+
+#[tokio::test]
+async fn external_search_returns_exact_nodes_and_keeps_the_legacy_representative()
+ {
+  use sousarc_model::external::{
+    ExternalAccess, GrantTarget, TargetKind,
+  };
+
+  let store: SharedStore = Arc::new(Memory::default());
+  let f = SearchFixture::write(&store).await;
+  let body = json!({
+    "schema_version": 4,
+    "doc-root": {
+      "type": "section", "heading": {"level": 1, "title": "本文"},
+      "children": [
+        {"type": "paragraph", "children": [{"type": "text", "text": "交換札"}]},
+        {"type": "paragraph", "children": [{"type": "text", "text": "交換札"}]},
+        {"type": "table", "header_position": "none", "children": [
+          {"type": "table_row", "children": [
+            {"type": "table_cell", "children": [{"type": "text", "text": "交換札"}]}
+          ]}
+        ]},
+        {"type": "code_block", "language": "text", "text": "交換札\n交換札"}
+      ]
+    }
+  });
+  let document =
+    from_mock(&f.page.key, &serde_json::to_vec(&body).unwrap())
+      .unwrap();
+  let encoded = serde_json::to_value(&document).unwrap();
+  let root = &encoded["doc-root"];
+  let blocks = &root["children"];
+  let mut batch = Batch::default();
+  let ns = namespace(&f.owner);
+  put(
+    &mut batch,
+    ns.working_body(parse_key(&f.page.key).unwrap()),
+    pack(&document).unwrap(),
+  );
+  advance(&mut batch, ns);
+  assert!(store.commit(batch).await.unwrap());
+
+  let access = ExternalAccess {
+    user: f.owner.clone(),
+    grant_id: "book-search".into(),
+    target: Some(GrantTarget {
+      kind: TargetKind::Book,
+      key: f.book.key.clone(),
+    }),
+    read: true,
+    write: false,
+    expires_at: u64::MAX,
+    public_origin: "https://example.test".into(),
+    checks: Vec::new(),
+  };
+  let app = external_search_app(&store);
+  let legacy_app = Router::new()
+    .nest("/api/v1", router(store.clone(), MAX_BYTES));
+  let request = json!({"query": "交換札", "methods": {"exact": 1.0}, "explain": true});
+  let response: Value = json_response(
+    external_post_search(&app, Some(&access), request.clone())
+      .await,
+  )
+  .await;
+
+  let hits = response["hits"].as_array().unwrap();
+  assert_eq!(hits.len(), 1);
+  assert_eq!(hits[0]["anchor"], root["anchor"]);
+  let legacy: Value = json_response(
+    post_search(&legacy_app, Some(&f.owner), request).await,
+  )
+  .await;
+  let mut expected = legacy["hits"].clone();
+  assert_eq!(
+    expected[0]["entry"]["workshop"],
+    json!(f.page.workshop)
+  );
+  expected[0]["entry"]["workshop"] = Value::Null;
+  assert_eq!(response["hits"], expected);
+  assert!(legacy.get("node_hits").is_none());
+
+  let nodes = response["node_hits"].as_array().unwrap();
+  assert_eq!(nodes.len(), 4);
+  for (hit, key) in nodes.iter().zip([
+    &blocks[0]["key"],
+    &blocks[1]["key"],
+    &blocks[2]["children"][0]["children"][0]["key"],
+    &blocks[3]["key"],
+  ]) {
+    assert_eq!(
+      hit,
+      &json!({"document_key": f.page.key, "node_handle": key, "field": "body", "snippet": "交換札", "score": 0.25})
+    );
+  }
+
+  let metadata: Value = json_response(
+    external_post_search(
+      &app,
+      Some(&access),
+      json!({"query": "新題"}),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(metadata["hits"][0]["entry"]["key"], f.page.key);
+  assert_eq!(metadata["node_hits"], json!([]));
+}
+
+#[tokio::test]
+async fn external_search_intersects_scope_and_requires_read_permission()
+ {
+  use sousarc_model::external::{
+    ExternalAccess, GrantTarget, TargetKind,
+  };
+
+  let store: SharedStore = Arc::new(Memory::default());
+  let f = SearchFixture::write(&store).await;
+  let mut batch = Batch::default();
+  let ns = namespace(&f.owner);
+  let sibling = member(
+    Kind::Page,
+    Some(&f.workshop),
+    Some(&f.destination),
+    "別Book",
+  );
+  let other_book = member(
+    Kind::Book,
+    Some(&f.other_workshop),
+    None,
+    "別Workshop",
+  );
+  for row in [&sibling, &other_book] {
+    add_entry(&mut batch, ns, row.clone(), 1);
+    put(
+      &mut batch,
+      ns.body(parse_key(&row.key).unwrap()),
+      pack(&sample_body("交換札")).unwrap(),
+    );
+  }
+  advance(&mut batch, ns);
+  assert!(store.commit(batch).await.unwrap());
+  let app = external_search_app(&store);
+  let mut access = ExternalAccess {
+    user: f.owner.clone(),
+    grant_id: "scoped-search".into(),
+    target: Some(GrantTarget {
+      kind: TargetKind::Book,
+      key: f.book.key.clone(),
+    }),
+    read: true,
+    write: false,
+    expires_at: u64::MAX,
+    public_origin: "https://example.test".into(),
+    checks: Vec::new(),
+  };
+  let query = json!({"query": "交換札"});
+  let result: Value = json_response(
+    external_post_search(&app, Some(&access), query.clone())
+      .await,
+  )
+  .await;
+  assert_eq!(result["node_hits"].as_array().unwrap().len(), 1);
+  assert_eq!(
+    result["node_hits"][0]["document_key"],
+    f.page.key
+  );
+  assert_eq!(
+    external_post_search(
+      &app,
+      Some(&access),
+      json!({"query": "交換札", "book": f.destination.key})
+    )
+    .await
+    .status(),
+    StatusCode::NOT_FOUND,
+  );
+  access.target = Some(GrantTarget {
+    kind: TargetKind::Workshop,
+    key: f.workshop.clone(),
+  });
+  let result: Value = json_response(
+    external_post_search(&app, Some(&access), query.clone())
+      .await,
+  )
+  .await;
+  assert_eq!(result["node_hits"].as_array().unwrap().len(), 2);
+  let result: Value = json_response(
+    external_post_search(
+      &app,
+      Some(&access),
+      json!({"query": "交換札", "book": f.destination.key}),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(result["node_hits"].as_array().unwrap().len(), 1);
+  assert_eq!(
+    result["node_hits"][0]["document_key"],
+    sibling.key
+  );
+  let result: Value = json_response(
+    external_post_search(
+      &app,
+      Some(&access),
+      json!({"query": f.global_tag.title}),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(result["hits"], json!([]));
+
+  access.target = None;
+  let result: Value = json_response(
+    external_post_search(&app, Some(&access), query.clone())
+      .await,
+  )
+  .await;
+  assert_eq!(result["node_hits"].as_array().unwrap().len(), 3);
+  access.read = false;
+  assert_eq!(
+    external_post_search(&app, Some(&access), query.clone())
+      .await
+      .status(),
+    StatusCode::FORBIDDEN,
+  );
+  assert_eq!(
+    external_post_search(&app, None, query).await.status(),
+    StatusCode::UNAUTHORIZED,
+  );
 }

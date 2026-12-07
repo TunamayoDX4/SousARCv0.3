@@ -1,28 +1,25 @@
 use axum::{
   Json, Router,
   body::{Body, to_bytes},
-  extract::{
-    DefaultBodyLimit, FromRequest, Request, State,
-    rejection::JsonRejection,
-  },
+  extract::{DefaultBodyLimit, FromRequest, Request, State},
   http::{HeaderMap, HeaderValue, StatusCode, header},
   middleware,
   response::{IntoResponse, Response},
   routing::post,
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sousarc_auth::Auth;
 use sousarc_model::User;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-const SUPPORTED_VERSIONS: [&str; 2] =
-  ["2025-11-25", "2025-06-18"];
-const VERSION_HEADER: &str = "mcp-protocol-version";
-const MAX_REQUEST_BYTES: usize = 128 * 1024;
-const MAX_SEARCH_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
-
+use sousarc_mcp::{
+  MAX_REQUEST_BYTES, MAX_SEARCH_RESPONSE_BYTES, RpcError,
+  Service, ToolCall, search_tools, tool_error,
+};
+#[cfg(test)]
+use sousarc_mcp::{SUPPORTED_VERSIONS, VERSION_HEADER};
 #[derive(Clone)]
 struct Mcp {
   auth: Auth,
@@ -96,136 +93,8 @@ impl Mcp {
   }
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(untagged)]
-enum RpcId {
-  Text(String),
-  Signed(i64),
-  Unsigned(u64),
-}
-
-#[derive(Deserialize)]
-struct RpcMessage {
-  jsonrpc: String,
-  method: String,
-  #[serde(default, deserialize_with = "present")]
-  id: Option<RpcId>,
-  #[serde(default, deserialize_with = "present")]
-  params: Option<Map<String, Value>>,
-  #[serde(flatten)]
-  extra: Map<String, Value>,
-}
-
-fn present<'de, D, T>(
-  deserializer: D,
-) -> Result<Option<T>, D::Error>
-where
-  D: Deserializer<'de>,
-  T: Deserialize<'de>,
-{
-  T::deserialize(deserializer).map(Some)
-}
-
 async fn rpc(State(mcp): State<Mcp>, req: Request) -> Response {
-  if !mcp.auth.accepts_mcp_origin(req.headers()) {
-    return StatusCode::FORBIDDEN.into_response();
-  }
-  // Resolve credentials after reading the body so a slow upload cannot
-  // carry a revoked or expired session into dispatch.
-  let headers = req.headers().clone();
-  let parsed =
-    Json::<RpcMessage>::from_request(req, &mcp).await;
-  let (user, book) =
-    match mcp.auth.delegated_search_user(&headers).await {
-      Ok(grant) => grant,
-      Err(status) => return auth_error(status),
-    };
-  if let Err(status) = mcp.check_book(&user, book).await {
-    return auth_error(status);
-  }
-  if !supported_version_header(&headers) {
-    return rpc_error(
-      StatusCode::BAD_REQUEST,
-      None,
-      -32600,
-      "Unsupported MCP protocol version",
-    );
-  }
-
-  let mut message = match parsed {
-    Ok(Json(message))
-      if message.jsonrpc == "2.0"
-        && !message.method.is_empty()
-        && message.extra.is_empty() =>
-    {
-      message
-    }
-    Ok(_) | Err(JsonRejection::JsonDataError(_)) => {
-      return rpc_error(
-        StatusCode::BAD_REQUEST,
-        None,
-        -32600,
-        "Invalid Request",
-      );
-    }
-    Err(JsonRejection::JsonSyntaxError(_)) => {
-      return rpc_error(
-        StatusCode::BAD_REQUEST,
-        None,
-        -32700,
-        "Parse error",
-      );
-    }
-    Err(error) => return error.status().into_response(),
-  };
-  let mut params = message.params.take().unwrap_or_default();
-  let valid_meta = params
-    .remove("_meta")
-    .is_none_or(|meta| meta.is_object());
-  let Some(id) = message.id else {
-    return if message.method == "notifications/initialized"
-      && valid_meta
-      && params.is_empty()
-    {
-      StatusCode::ACCEPTED.into_response()
-    } else {
-      StatusCode::BAD_REQUEST.into_response()
-    };
-  };
-
-  let result = if !valid_meta {
-    Err(RpcError::INVALID_PARAMS)
-  } else {
-    match message.method.as_str() {
-      "initialize" => initialize(&params),
-      "ping" if params.is_empty() => Ok(json!({})),
-      "tools/list" if params.is_empty() => Ok(tools()),
-      "ping" | "tools/list" => Err(RpcError::INVALID_PARAMS),
-      "tools/call" => mcp.call_tool(user, book, params).await,
-      _ => Err(RpcError(-32601, "Method not found")),
-    }
-  };
-  match result {
-    Ok(result) => Json(
-      json!({"jsonrpc": "2.0", "id": id, "result": result}),
-    )
-    .into_response(),
-    Err(RpcError(code, message)) => {
-      rpc_error(StatusCode::OK, Some(id), code, message)
-    }
-  }
-}
-
-fn supported_version_header(headers: &HeaderMap) -> bool {
-  let mut versions = headers.get_all(VERSION_HEADER).iter();
-  let Some(version) = versions.next() else {
-    // Older HTTP clients may omit the header.
-    return true;
-  };
-  versions.next().is_none()
-    && version
-      .to_str()
-      .is_ok_and(|value| SUPPORTED_VERSIONS.contains(&value))
+  sousarc_mcp::respond(&mcp, req).await
 }
 
 fn auth_error(status: StatusCode) -> Response {
@@ -239,129 +108,33 @@ fn auth_error(status: StatusCode) -> Response {
   response
 }
 
-fn rpc_error(
-  status: StatusCode,
-  id: Option<RpcId>,
-  code: i32,
-  message: &str,
-) -> Response {
-  (status, Json(json!({
-    "jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}
-  }))).into_response()
-}
-
-struct RpcError(i32, &'static str);
-
-impl RpcError {
-  const INVALID_PARAMS: Self = Self(-32602, "Invalid params");
-  const SEARCH_FAILED: Self =
-    Self(-32603, "Search service failed");
-}
-
-fn initialize(
-  params: &Map<String, Value>,
-) -> Result<Value, RpcError> {
-  let protocol = params
-    .get("protocolVersion")
-    .and_then(Value::as_str)
-    .ok_or(RpcError::INVALID_PARAMS)?;
-  let client = params
-    .get("clientInfo")
-    .and_then(Value::as_object)
-    .ok_or(RpcError::INVALID_PARAMS)?;
-  if protocol.is_empty()
-    || !params.get("capabilities").is_some_and(Value::is_object)
-    || !client.get("name").is_some_and(Value::is_string)
-    || !client.get("version").is_some_and(Value::is_string)
-  {
-    return Err(RpcError::INVALID_PARAMS);
+#[async_trait::async_trait]
+impl Service for Mcp {
+  type Grant = (User, Uuid);
+  fn name(&self) -> &'static str {
+    "sousarc-search"
   }
-  let version = if SUPPORTED_VERSIONS.contains(&protocol) {
-    protocol
-  } else {
-    SUPPORTED_VERSIONS[0]
-  };
-  Ok(json!({
-    "protocolVersion": version,
-    "capabilities": {"tools": {}},
-    "serverInfo": {"name": "sousarc-search", "version": env!("CARGO_PKG_VERSION")}
-  }))
-}
-
-fn tools() -> Value {
-  json!({"tools": [{
-    "name": "search",
-    "description": "Search documents visible in the delegated SousARC Book. Use query for space-separated AND terms, or condition for a Boolean expression.",
-    "inputSchema": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "query": {"type": "string"},
-        "condition": {"anyOf": [{"$ref": "#/$defs/condition"}, {"type": "null"}]},
-        "preprocess": {"enum": [null, "whitespace", "identity", "raw", "lines", "lindera"]},
-        "methods": {"type": ["object", "null"], "additionalProperties": {"type": "number"}},
-        "fields": {"type": "array", "items": {"type": "string"}},
-        "kinds": {"type": "array", "items": {"enum": ["book", "page", "tag"]}},
-        "sort": {"enum": [null, "relevance", "tree"]},
-        "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 200},
-        "explain": {"type": "boolean"},
-        "context": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "active_documents": {"type": "array", "items": {"type": "string", "format": "uuid"}},
-            "anchor_page": {"type": ["string", "null"], "format": "uuid"},
-            "weights": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "parent": {"$ref": "#/$defs/weight"},
-                "child": {"$ref": "#/$defs/weight"},
-                "tag": {"$ref": "#/$defs/weight"},
-                "link": {"$ref": "#/$defs/weight"}
-              }
-            }
-          }
-        }
-      },
-      "$defs": {"weight": {"type": "integer", "minimum": 0, "maximum": 10}, "condition": {
-        "type": "object",
-        "minProperties": 1,
-        "maxProperties": 1,
-        "additionalProperties": false,
-        "properties": {
-          "term": {"type": "string"},
-          "and": {"type": "array", "items": {"$ref": "#/$defs/condition"}},
-          "or": {"type": "array", "items": {"$ref": "#/$defs/condition"}},
-          "not": {"$ref": "#/$defs/condition"}
-        }
-      }}
-    },
-    "outputSchema": {
-      "type": "object",
-      "required": ["hits", "incomplete"],
-      "properties": {
-        "hits": {"type": "array", "items": {"type": "object"}},
-        "incomplete": {"type": "boolean"}
-      }
-    },
-    "annotations": {"readOnlyHint": true, "openWorldHint": false}
-  }]})
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ToolCall {
-  name: String,
-  #[serde(default)]
-  arguments: Map<String, Value>,
-}
-
-impl Mcp {
-  async fn call_tool(
+  fn accepts_origin(&self, headers: &HeaderMap) -> bool {
+    self.auth.accepts_mcp_origin(headers)
+  }
+  async fn authenticate(
     &self,
-    user: User,
-    book: Uuid,
+    headers: &HeaderMap,
+  ) -> Result<Self::Grant, Response> {
+    let (user, book) = self
+      .auth
+      .delegated_search_user(headers)
+      .await
+      .map_err(auth_error)?;
+    self.check_book(&user, book).await.map_err(auth_error)?;
+    Ok((user, book))
+  }
+  fn tools(&self) -> Value {
+    search_tools()
+  }
+  async fn call(
+    &self,
+    (user, book): Self::Grant,
     params: Map<String, Value>,
   ) -> Result<Value, RpcError> {
     let ToolCall {
@@ -380,7 +153,9 @@ impl Mcp {
       ));
     }
     arguments.insert("book".into(), json!(book));
-    let request = Request::post("/search")
+    let request = Request::builder()
+      .method(axum::http::Method::QUERY)
+      .uri("/search")
       .header(header::CONTENT_TYPE, "application/json")
       .extension(user)
       .body(Body::from(Value::Object(arguments).to_string()))
@@ -425,10 +200,6 @@ impl Mcp {
       "content": [{"type": "text", "text": response.to_string()}]
     }))
   }
-}
-
-fn tool_error(message: &str) -> Value {
-  json!({"isError": true, "content": [{"type": "text", "text": message}]})
 }
 
 #[cfg(test)]

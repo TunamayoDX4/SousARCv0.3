@@ -17,6 +17,31 @@ function body(title: string): EditableBody {
   return { schema_version: 1, 'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title }, children: [] } }
 }
 
+test('v5 link metadata survives draft recovery and incorporates an external link clear on rebase', async () => {
+  const { session, api, server, writes } = fixture()
+  const metadata = { links: [{ href: 'https://sousarc.example/?read=author%2Fbook', label: 'Book' }] }
+  const original: EditableBody = { ...body('本文'), schema_version: 5, metadata }
+  server.latest.body = original
+  const editor = session()
+  await editor.open()
+  const edited: EditableBody = { ...body('追記'), schema_version: 5, metadata }
+  editor.changeBody(edited)
+  await editor.whenQuiet()
+  const resumed = session()
+  await resumed.open()
+  assert.deepEqual(resumed.getSnapshot().draft?.body, edited)
+
+  const submit = api.write
+  api.write = async () => { throw new ReaderHttpError(409) }
+  const cleared = { links: [] }
+  server.latest = { ...server.latest, revision: '1', body: { ...original, metadata: cleared } }
+  await resumed.save()
+  resumed.rebaseConflict()
+  api.write = submit
+  await resumed.save()
+  assert.deepEqual(writes[0].payload.body, { ...edited, metadata: cleared })
+})
+
 function memory() {
   const rows = new Map<string, { target: string; value: unknown; updatedAt: number }>()
   let sequence = 0

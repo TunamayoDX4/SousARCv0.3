@@ -1,5 +1,6 @@
 import { Schema, type DOMOutputSpec, type Mark, type MarkSpec, type NodeSpec } from 'prosemirror-model'
 import { encodeBase64Url } from '../auth/encoding.ts'
+import { parseSpans, tableDOMAttrs, tableDOMContent } from './tableDOM.ts'
 import { documentLink } from '../reader/documentLink.ts'
 
 export function newKey(): string {
@@ -26,7 +27,11 @@ const heading: NodeSpec = {
 }
 const list: NodeSpec = { attrs: keyed, group: 'block', content: 'list_item*' }
 const rowGroup: NodeSpec = { content: 'table_row*' }
-const cell: NodeSpec = { attrs: keyed, content: 'inline*', isolating: true }
+const spans = { rowspan: { default: 1 }, colspan: { default: 1 } }
+function domSpans(attrs: Record<string, unknown>) {
+  return { rowspan: attrs.rowspan === 1 ? null : attrs.rowspan, colspan: attrs.colspan === 1 ? null : attrs.colspan }
+}
+const cell: NodeSpec = { attrs: { key, ...spans }, content: 'inline*', isolating: true }
 
 const wrapperSelectors = { strong: 'strong,b', em: 'em', i: 'i', small: 'small', s: 's,strike,del', a: 'a' }
 const wrapperSelector = Object.values(wrapperSelectors).join(',')
@@ -59,7 +64,7 @@ function wrapper(tag: keyof typeof wrapperSelectors): MarkSpec {
 
 export const schema = new Schema({
   nodes: {
-    doc: { content: 'root_section', attrs: { version: { default: 1 } } },
+    doc: { content: 'root_section', attrs: { version: { default: 1 }, metadata: { default: null } } },
     paragraph: {
       group: 'block', attrs: keyed, content: 'inline*',
       parseDOM: [{ tag: 'p' }], toDOM: () => ['p', 0],
@@ -75,20 +80,20 @@ export const schema = new Schema({
     ordered_list: { ...list, parseDOM: [{ tag: 'ol' }], toDOM: () => ['ol', 0] },
     list_item: { attrs: keyed, content: 'block*', defining: true,
       parseDOM: [{ tag: 'li' }], toDOM: () => ['li', 0] },
-    table: { attrs: anchored, group: 'block', content: 'caption? table_head? table_body', isolating: true,
-      parseDOM: [{ tag: 'table' }], toDOM: node => [
+    table: { attrs: { ...anchored, headerPosition: { default: 'none' } }, group: 'block', content: 'caption? table_head? table_body', isolating: true,
+      parseDOM: [{ tag: 'table', getAttrs: tableDOMAttrs, getContent: tableDOMContent }], toDOM: node => [
         'div', { class: 'reader-table', 'data-anchor': node.attrs.anchor, role: 'region',
           'aria-label': node.firstChild?.type.name === 'caption' ? node.firstChild.textContent || '表' : '表' },
-        ['table', 0],
+        ['table', { 'data-header-position': node.attrs.headerPosition }, 0],
       ] },
     caption: { content: 'text*', marks: '', parseDOM: [{ tag: 'caption' }], toDOM: () => ['caption', 0] },
     table_head: { ...rowGroup, parseDOM: [{ tag: 'thead' }], toDOM: () => ['thead', 0] },
     table_body: { ...rowGroup, parseDOM: [{ tag: 'tbody' }], toDOM: () => ['tbody', 0] },
     table_row: { attrs: keyed, content: '(table_cell | table_header)*', parseDOM: [{ tag: 'tr' }], toDOM: () => ['tr', 0] },
-    table_cell: { ...cell, parseDOM: [{ tag: 'td' }], toDOM: () => ['td', 0] },
-    table_header: { ...cell, attrs: { key, scope: { default: 'row' } },
-      parseDOM: [{ tag: 'th', getAttrs: dom => ({ scope: dom.closest('thead') ? 'col' : 'row' }) }],
-      toDOM: node => ['th', { scope: node.attrs.scope }, 0] },
+    table_cell: { ...cell, parseDOM: [{ tag: 'td', getAttrs: parseSpans }], toDOM: node => ['td', domSpans(node.attrs), 0] },
+    table_header: { ...cell, attrs: { key, ...spans, scope: { default: 'row' } },
+      parseDOM: [{ tag: 'th', getAttrs: dom => ({ ...parseSpans(dom), scope: dom.closest('thead') ? 'col' : 'row' }) }],
+      toDOM: node => ['th', { ...domSpans(node.attrs), scope: node.attrs.scope }, 0] },
     code_block: { attrs: { key, language: { default: 'markdown' } }, group: 'block', content: 'text*',
       marks: '', code: true, defining: true,
       parseDOM: [{ tag: 'pre', preserveWhitespace: 'full', getAttrs: dom => ({ language: dom.dataset.language ?? 'markdown' }) }],

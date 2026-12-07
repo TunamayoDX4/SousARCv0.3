@@ -1,6 +1,7 @@
 import { type Mark, type Node as PMNode } from 'prosemirror-model'
 import type { BlockNode, EditableBody, HeadingLevel, InlineNode, SectionNode, TableRow } from '../reader/types.ts'
 import { schema, wrappers } from './schema.ts'
+import { checkTableStructure, makeTable, tableParts } from './tableModel.ts'
 
 const n = schema.nodes
 const m = schema.marks
@@ -27,26 +28,6 @@ function sectionNode(node: SectionNode<true>, root = false) {
   return (root ? n.root_section : n.section).create({ anchor: node.anchor }, [heading, ...node.children.map(blockNode)])
 }
 
-// The two row groups make <caption>, <thead> and <tbody> editable with native table semantics.
-// SSDF stores header flags per cell. Only a complete first header row becomes a column header group.
-export function makeTable(anchor: string | null, caption: PMNode | null, rows: PMNode[]): PMNode {
-  const hasHead = rows[0]?.childCount > 0 && rows[0].children.every(cell => cell.type === n.table_header)
-  const scoped = rows.map((row, index) => {
-    const scope = index === 0 && hasHead ? 'col' : 'row'
-    if (row.children.every(cell => cell.type !== n.table_header || cell.attrs.scope === scope)) return row
-    return n.table_row.create(row.attrs, row.children.map(cell => cell.type === n.table_header
-      ? cell.type.create({ ...cell.attrs, scope }, cell.content) : cell))
-  })
-  const groups = hasHead ? [n.table_head.create(null, scoped[0]), n.table_body.create(null, scoped.slice(1))]
-    : [n.table_body.create(null, scoped)]
-  return n.table.create({ anchor }, caption ? [caption, ...groups] : groups)
-}
-
-export function tableParts(table: PMNode) {
-  const caption = table.firstChild?.type === n.caption ? table.firstChild : null
-  return { caption, rows: table.children.filter(child => child !== caption).flatMap(group => group.children) }
-}
-
 function blockNode(node: BlockNode<true>): PMNode {
   switch (node.type) {
     case 'section': return sectionNode(node)
@@ -54,16 +35,16 @@ function blockNode(node: BlockNode<true>): PMNode {
     case 'quote': return n.quote.create({ key: node.key }, node.children.map(blockNode))
     case 'list': return (node.ordered ? n.ordered_list : n.bullet_list).create({ key: node.key },
       node.children.map(item => n.list_item.create({ key: item.key }, item.children.map(blockNode))))
-    case 'table': return makeTable(node.anchor, node.caption === undefined ? null :
+    case 'table': return makeTable(node.anchor, node.header_position, node.caption === undefined ? null :
       n.caption.create(null, node.caption ? schema.text(node.caption) : null),
       node.children.map(row => n.table_row.create({ key: row.key }, row.children.map(cell =>
-        (cell.header ? n.table_header : n.table_cell).create({ key: cell.key }, inlineNodes(cell.children))))))
+        n.table_cell.create({ key: cell.key, rowspan: cell.rowspan, colspan: cell.colspan }, inlineNodes(cell.children))))))
     case 'code_block': return n.code_block.create({ key: node.key, language: node.language }, node.text ? schema.text(node.text) : null)
   }
 }
 
 export function bodyToDoc(body: EditableBody) {
-  return n.doc.create({ version: body.schema_version }, sectionNode(body['doc-root'], true))
+  return n.doc.create({ version: body.schema_version, metadata: body.metadata }, sectionNode(body['doc-root'], true))
 }
 
 type Wrapper = Extract<InlineNode<true>, { children: unknown }>
@@ -106,7 +87,8 @@ function readSection(node: PMNode): SectionNode<true> {
 
 function readRow(row: PMNode): TableRow<true> {
   return { type: 'table_row', key: row.attrs.key, children: row.children.map(cell =>
-    ({ type: 'table_cell', key: cell.attrs.key, header: cell.type === n.table_header, children: readInline(cell) })) }
+    ({ type: 'table_cell', key: cell.attrs.key, ...(cell.attrs.rowspan > 1 && { rowspan: cell.attrs.rowspan }),
+      ...(cell.attrs.colspan > 1 && { colspan: cell.attrs.colspan }), children: readInline(cell) })) }
 }
 
 function readBlock(node: PMNode): BlockNode<true> {
@@ -119,7 +101,8 @@ function readBlock(node: PMNode): BlockNode<true> {
       children: node.children.map(item => ({ type: 'list_item', key: item.attrs.key, children: item.children.map(readBlock) })) }
     case n.table: {
       const { caption, rows } = tableParts(node)
-      return { type: 'table', anchor: node.attrs.anchor, ...(caption && { caption: caption.textContent }), children: rows.map(readRow) }
+      checkTableStructure(node)
+      return { type: 'table', anchor: node.attrs.anchor, header_position: node.attrs.headerPosition, ...(caption && { caption: caption.textContent }), children: rows.map(readRow) }
     }
     case n.code_block: return { type: 'code_block', key, language: node.attrs.language, text: node.textContent }
     default: throw new RangeError('Unexpected SSDF block ' + node.type.name)
@@ -128,11 +111,13 @@ function readBlock(node: PMNode): BlockNode<true> {
 
 export function docToBody(doc: PMNode): EditableBody {
   let version: EditableBody['schema_version'] = doc.attrs.version
-  if (version < 3) doc.descendants(node => {
-    if (version === 3) return false
+  if (version < 4) doc.descendants(node => {
+    if (version === 4) return false
+    if (node.type === n.table) { version = 4; return false }
     const { marks } = node
     if (m.italic.isInSet(marks) || m.small.isInSet(marks) || m.strike.isInSet(marks)) version = 3
     else if (version === 1 && (node.type === n.code_block || m.link.isInSet(marks))) version = 2
   })
-  return { schema_version: version, 'doc-root': readSection(doc.child(0)) }
+  const metadata: EditableBody['metadata'] | null = doc.attrs.metadata
+  return { schema_version: version, 'doc-root': readSection(doc.child(0)), ...(metadata !== null && { metadata }) }
 }

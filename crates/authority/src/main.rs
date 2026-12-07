@@ -1,4 +1,5 @@
 //! ユーザーと文書を管理する権威プロセスと、同じ保存契約を使う管理CLI。
+mod external;
 mod mcp;
 mod search_dictionary;
 use anyhow::{Context, Result, ensure};
@@ -13,11 +14,13 @@ use axum_server::tls_rustls::RustlsConfig;
 use clap::{Parser, Subcommand};
 use serde::Deserialize;
 use sousarc_auth::{Auth, AuthConfig};
+use sousarc_model::external::default_max_relation_hops;
 use sousarc_store::SharedStore;
 use sousarc_transport::{
   default_document_limit, document_request_limit, relative,
   server_tls, settings,
 };
+use std::num::NonZeroU32;
 use std::{
   env,
   net::SocketAddr,
@@ -69,6 +72,8 @@ struct Authority {
   client_ca: PathBuf,
   #[serde(default = "default_document_limit")]
   max_document_bytes: usize,
+  #[serde(default = "default_max_relation_hops")]
+  max_relation_hops: NonZeroU32,
   search_dictionary: Option<PathBuf>,
 }
 #[derive(Deserialize)]
@@ -108,8 +113,10 @@ async fn authorize(
   next: Next,
 ) -> Result<Response, StatusCode> {
   let user = auth.current_user(request.headers()).await?;
-  if request.method() == axum::http::Method::POST
-    && !auth.is_same_origin_write(request.headers())
+  if matches!(
+    *request.method(),
+    axum::http::Method::POST | axum::http::Method::QUERY
+  ) && !auth.is_same_origin_write(request.headers())
   {
     return Err(StatusCode::FORBIDDEN);
   }
@@ -156,6 +163,22 @@ async fn main() -> Result<()> {
         dictionary.clone(),
       );
       let mcp = mcp::router(auth.clone(), read.clone());
+      let external = external::router(
+        auth.clone(),
+        store.clone(),
+        sousarc_documents::external_read_router_with_hop_limit(
+          store.clone(),
+          max_bytes,
+          dictionary.clone(),
+          cfg.max_relation_hops,
+        ),
+        sousarc_documents::external_write_router(
+          store.clone(),
+          max_bytes,
+          document_request_limit(max_bytes),
+          hooks.clone(),
+        ),
+      );
       let docs = read
         .merge(search_dictionary::router(dictionary))
         .merge(sousarc_documents::editor_router(
@@ -169,6 +192,8 @@ async fn main() -> Result<()> {
           authorize,
         ));
       let app = Router::new()
+        .merge(external)
+        .merge(auth.oauth_router())
         .nest("/api/v1/auth", auth.router())
         .nest("/api/v1", docs.merge(mcp))
         .layer(SetResponseHeaderLayer::overriding(

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { emptyDescriptions } from '../descriptions.ts'
 import { readerRoutes } from '../reader/api'
 import { DocumentContent } from '../reader/DocumentContent'
@@ -33,14 +33,13 @@ if (typeof window !== 'undefined') {
   })
 }
 
-function DocumentInformation({ entry, creating, id, idLocked, onId, children }: {
-  entry: Entry; creating: boolean; id: string; idLocked: boolean; onId: (id: string) => void; children: ReactNode
+function DocumentInformation({ entry, creating, id, idLocked, onId }: {
+  entry: Entry; creating: boolean; id: string; idLocked: boolean; onId: (id: string) => void
 }) {
   const info = useResource('documentHeader', readerRoutes.documentHeader(entry.key))
   const header = info.result.phase === 'ready' ? info.result.value : null
   const path = header?.breadcrumbs.map(crumb => crumb.segment).join('/')
-  return <details className="editor-information">
-    <summary>文書情報</summary>
+  return <section className="editor-information" aria-label="文書情報">
     <div className="editor-information-fields">
       {creating ? <>
         <label>文書ID<input type="text" value={id} disabled={idLocked} onChange={event => onId(event.target.value)}
@@ -52,8 +51,7 @@ function DocumentInformation({ entry, creating, id, idLocked, onId, children }: 
       </>}
       {info.result.phase === 'error' && <button type="button" onClick={info.retry}>文書情報を再読み込み</button>}
     </div>
-    {children}
-  </details>
+  </section>
 }
 
 export interface EditorProps {
@@ -131,24 +129,6 @@ export function DocumentEditor({ owner, target, tree, onTagCreated, onSaved, onE
         void save()
       }
     }}>
-    <header className="editor-header">
-      <span className="editor-mode-label">{creating ? '子ページ作成' : '文書の編集'}</span>
-      <label className="editor-title-field"><span>タイトル</span>
-        <input type="text" aria-label="文書タイトル" value={draft?.title ?? ''} disabled={!draft}
-          onChange={event => session.changeTitle(event.target.value)} />
-      </label>
-    </header>
-    {draft && draft.entry.kind !== 'tag' && <EditorTagField key={draft.entry.key} entry={draft.entry}
-      tags={draft.tags ?? []} tree={tree} disabled={creating || !!conflict || state.phase !== 'ready'}
-      onChange={session.changeTag} onCreated={tag => {
-        session.changeTag(tag, true)
-        onTagCreated(tag)
-      }} onOpenLink={onOpenLink} />}
-    {draft && <DocumentInformation key={draft.entry.key} entry={draft.entry}
-      creating={creating} id={draft.id} idLocked={state.saving || state.pending} onId={session.changeId}>
-      <DescriptionFields key={historyId} value={draft} analysis={descriptions}
-        onSummary={session.changeShortSummary} onOverview={session.changeOverview} onDocumentLink={link.follow} />
-    </DocumentInformation>}
     {link.phase !== 'idle' && <div className="editor-message">
       <ResourceStatus name="リンク先の文書" phase={link.phase} retry={link.retry} />
     </div>}
@@ -185,11 +165,23 @@ export function DocumentEditor({ owner, target, tree, onTagCreated, onSaved, onE
       </>}
     </div>}
     {state.phase === 'loading' && <p className="editor-empty" role="status">読み込み中…</p>}
-    {draft && (draft.body
-      ? <RichTextEditor key={historyId} sessionId={historyId} initialBody={draft.body}
-          onChange={body => session.changeBody(body)} />
-      : <div className="editor-empty"><p>本文はありません。</p>
-          <button type="button" onClick={() => session.addBody()}>本文を追加</button></div>)}
+    {draft && <RichTextEditor key={historyId} sessionId={historyId} initialBody={draft.body}
+      title={draft.title} onChange={body => session.changeBody(body)} onAddBody={session.addBody}>
+      <label className="editor-title-field"><span>タイトル</span>
+        <input type="text" aria-label="文書タイトル" value={draft.title}
+          onChange={event => session.changeTitle(event.target.value)} />
+      </label>
+      {draft.entry.kind !== 'tag' && <EditorTagField entry={draft.entry}
+        tags={draft.tags ?? []} tree={tree} disabled={creating || !!conflict || state.phase !== 'ready'}
+        onChange={session.changeTag} onCreated={tag => {
+          session.changeTag(tag, true)
+          onTagCreated(tag)
+        }} onOpenLink={onOpenLink} />}
+      <DescriptionFields value={draft} analysis={descriptions}
+        onSummary={session.changeShortSummary} onOverview={session.changeOverview} onDocumentLink={link.follow} />
+      <DocumentInformation entry={draft.entry}
+        creating={creating} id={draft.id} idLocked={state.saving || state.pending} onId={session.changeId} />
+    </RichTextEditor>}
     <footer className="editor-actions">
       <div className="editor-save-status" role="status"><span>{status}</span>{localStatus && <span>{localStatus}</span>}</div>
       <div className="editor-action-buttons">

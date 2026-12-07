@@ -1,7 +1,7 @@
 use sousarc_ssdf::{
   analyze_overview, analyze_overview_with_links,
   legacy_overview, remap_overview_links, summary_units,
-  try_analyze_overview,
+  try_analyze_overview, visit_overview_link_hrefs,
 };
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -34,6 +34,29 @@ fn only_rendered_internal_links_are_visited() {
       panic!("literal link")
     });
   assert_eq!(fallback.text, over_budget);
+}
+
+#[test]
+fn href_visitor_includes_rendered_reader_urls_and_autolinks() {
+  let reader = "https://example.test/?read=author%2Fbook";
+  let source = format!(
+    "[reader][book] <sarcdoc:{OLD}#AAAAAAAAAAA> {reader}\n\n\
+     [book]: {reader}\n[unused]: https://example.test/unused\n\n\
+     `[code]({reader})` ![[alt]({reader})](image.png)\n\n\
+     <a href=\"{reader}\">raw</a> [bad](javascript:alert(1)) [relative](/?read=book)"
+  );
+  let mut hrefs = Vec::new();
+  visit_overview_link_hrefs(&source, |href| {
+    hrefs.push(href.to_owned())
+  });
+  assert_eq!(
+    hrefs,
+    [
+      reader.to_owned(),
+      format!("sarcdoc:{OLD}#AAAAAAAAAAA"),
+      reader.to_owned()
+    ]
+  );
 }
 
 #[test]

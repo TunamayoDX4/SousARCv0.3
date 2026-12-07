@@ -1,4 +1,6 @@
 //! ブラウザ向けHTTPSと、固定の権威サーバーへのAPI中継。
+mod external;
+mod mcp;
 mod search_cache;
 mod search_dictionary;
 use anyhow::{Context, Result, ensure};
@@ -15,10 +17,12 @@ use clap::Parser;
 use search_cache::{Key, MAX_SNAPSHOT, SnapshotCache, Version};
 use search_dictionary::DictionaryMirror;
 use serde::{Deserialize, Serialize};
+use sousarc_model::external::default_max_relation_hops;
 use sousarc_transport::{
   client_tls, default_document_limit, document_request_limit,
   relative, server_tls, settings,
 };
+use std::num::NonZeroU32;
 use std::{
   net::SocketAddr, path::PathBuf, sync::Arc, time::Duration,
 };
@@ -43,12 +47,15 @@ struct FileConfig {
 struct DocumentLimits {
   #[serde(default = "default_document_limit")]
   max_document_bytes: usize,
+  #[serde(default = "default_max_relation_hops")]
+  max_relation_hops: NonZeroU32,
 }
 
 impl Default for DocumentLimits {
   fn default() -> Self {
     Self {
       max_document_bytes: default_document_limit(),
+      max_relation_hops: default_max_relation_hops(),
     }
   }
 }
@@ -62,6 +69,7 @@ struct Config {
   client_cert: PathBuf,
   client_key: PathBuf,
   ui_dir: PathBuf,
+  handle_store: Option<PathBuf>,
   search_dictionary: Option<PathBuf>,
 }
 #[derive(Clone)]
@@ -69,7 +77,9 @@ struct Upstream {
   origin: String,
   client: reqwest::Client,
   document_limit: usize,
+  max_relation_hops: NonZeroU32,
   snapshots: SnapshotCache,
+  handles: external::HandleStore,
   dictionary: Option<DictionaryMirror>,
 }
 
@@ -114,6 +124,23 @@ async fn proxy(
     .path_and_query()
     .map(|p| p.as_str())
     .unwrap_or("/");
+  let Ok(target) =
+    reqwest::Url::parse(&format!("{}{path}", up.origin))
+  else {
+    return api_error(
+      StatusCode::BAD_REQUEST,
+      "invalid_request",
+    );
+  };
+  if target.path() != parts.uri.path()
+    || parts.uri.path().contains('\\')
+  {
+    return api_error(
+      StatusCode::BAD_REQUEST,
+      "invalid_request",
+    );
+  }
+  let oauth = parts.uri.path().starts_with("/oauth/");
   let limit = match (&parts.method, parts.uri.path()) {
     (&axum::http::Method::POST, "/api/v1/library/command") => {
       document_request_limit(0)
@@ -178,9 +205,7 @@ async fn proxy(
   {
     return response;
   }
-  let mut outgoing = up
-    .client
-    .request(parts.method, format!("{}{path}", up.origin));
+  let mut outgoing = up.client.request(parts.method, target);
   for name in [
     "accept",
     "content-type",
@@ -192,10 +217,15 @@ async fn proxy(
       outgoing = outgoing.header(name, value);
     }
   }
-  if parts.uri.path() == "/api/v1/mcp" {
+  if matches!(
+    parts.uri.path(),
+    "/api/v1/mcp" | "/oauth/token" | "/oauth/revoke"
+  ) {
     for value in parts.headers.get_all(header::AUTHORIZATION) {
       outgoing = outgoing.header(header::AUTHORIZATION, value);
     }
+  }
+  if parts.uri.path() == "/api/v1/mcp" {
     for value in parts.headers.get_all("mcp-protocol-version") {
       outgoing = outgoing.header("mcp-protocol-version", value);
     }
@@ -203,7 +233,18 @@ async fn proxy(
   let Ok(response) = outgoing.body(bytes).send().await else {
     return api_error(StatusCode::BAD_GATEWAY, "unavailable");
   };
-  let builder = upstream_response(&response);
+  let mut builder = upstream_response(&response);
+  if oauth {
+    for name in [
+      header::LOCATION,
+      header::CONTENT_SECURITY_POLICY,
+      header::PRAGMA,
+    ] {
+      if let Some(value) = response.headers().get(&name) {
+        builder = builder.header(name, value);
+      }
+    }
+  }
   if let Some(key) = cache_key
     && response.status() == StatusCode::OK
     && response
@@ -297,13 +338,59 @@ async fn main() -> Result<()> {
     "style-src 'self' 'unsafe-inline'; object-src 'none'; ",
     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
   );
+  let handle_path =
+    cfg.handle_store.as_deref().unwrap_or_else(|| {
+      std::path::Path::new("content-data/handles")
+    });
+  let handles =
+    external::HandleStore::open(&relative(&file, handle_path))?;
   let app = Router::new()
+    .nest("/api/v1/external", external::routes())
+    .route(
+      "/api/v1/mcp",
+      axum::routing::post(mcp::rpc).layer(
+        axum::extract::DefaultBodyLimit::max(
+          sousarc_mcp::MAX_REQUEST_BYTES,
+        ),
+      ),
+    )
+    .route(
+      "/api/v1/search",
+      sousarc_transport::query::get_and_json_query(
+        proxy,
+        external::browser_search,
+      ),
+    )
+    .route(
+      "/.well-known/oauth-authorization-server",
+      get(proxy),
+    )
+    .route("/.well-known/oauth-protected-resource", get(proxy))
+    .route(
+      "/.well-known/oauth-protected-resource/api/v1/external",
+      get(proxy),
+    )
+    .route(
+      "/.well-known/oauth-protected-resource/api/v1/mcp",
+      get(proxy),
+    )
+    .route("/oauth/{*path}", get(proxy).post(proxy))
+    .route(
+      "/api/v1/auth/api-tokens/{id}",
+      axum::routing::delete(proxy),
+    )
+    .route(
+      "/api/v1/auth/oauth-grants/{id}",
+      axum::routing::delete(proxy),
+    )
     .route("/api/v1/{*path}", get(proxy).post(proxy))
     .with_state(Upstream {
       origin: origin.origin().ascii_serialization(),
       client,
       document_limit,
+      max_relation_hops: config.authority.max_relation_hops,
       snapshots: SnapshotCache::default(),
+      handles,
       dictionary,
     })
     .layer(SetResponseHeaderLayer::overriding(
@@ -320,7 +407,7 @@ async fn main() -> Result<()> {
       header::REFERRER_POLICY,
       HeaderValue::from_static("no-referrer"),
     ))
-    .layer(SetResponseHeaderLayer::overriding(
+    .layer(SetResponseHeaderLayer::if_not_present(
       HeaderName::from_static("content-security-policy"),
       HeaderValue::from_static(security_policy),
     ));
@@ -359,8 +446,11 @@ mod tests {
         .build()
         .unwrap(),
       document_limit: document_request_limit(100),
+      max_relation_hops:
+        sousarc_model::external::default_max_relation_hops(),
       snapshots: SnapshotCache::default(),
       dictionary: None,
+      handles: crate::external::HandleStore::temporary(),
     });
     let large = 128 * 1024 + 1;
     for (path, method, size, expected) in [

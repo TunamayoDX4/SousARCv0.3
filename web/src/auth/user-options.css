@@ -81,6 +81,125 @@
   position: absolute;
 }
 
+.external-api-options,
+.external-api-verifier {
+  display: grid;
+  min-width: 0;
+  gap: 0.75rem;
+}
+
+.external-api-options h4 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.external-api-field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.external-api-options :is(select, textarea) {
+  width: 100%;
+  min-width: 0;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid #798976;
+  border-radius: 0.25rem;
+  background: var(--input);
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+}
+
+.external-api-options textarea {
+  font-family: ui-monospace, monospace;
+  resize: vertical;
+}
+
+.external-api-options :is(select, textarea, pre):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.external-api-options .external-api-permissions label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0.75rem 0 0;
+  min-height: 2rem;
+}
+
+.external-api-options input[type='checkbox'] {
+  width: auto;
+  min-height: 0;
+  accent-color: var(--green);
+}
+
+.external-api-tokens {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.external-api-tokens li,
+.external-api-issued,
+.external-api-result {
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.external-api-issued p + p,
+.external-api-tokens button,
+.external-api-actions {
+  margin-block-start: 0.4rem;
+}
+
+.external-api-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.external-api-verifier {
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--border);
+}
+
+.external-api-verifier h4 { margin: 0; }
+
+.external-api-export {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.external-api-export p { flex: 1 1 9rem; }
+
+.external-api-options .external-api-secondary {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.external-api-options .external-api-secondary:not(:disabled):hover {
+  background: #e2efdf;
+}
+
+.external-api-result pre {
+  max-height: 15rem;
+  margin: 0.5rem 0 0;
+  padding: 0.4rem;
+  overflow: auto;
+  background: var(--input);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @container (min-width: 31rem) {
   .account-options-layout {
     grid-template-columns: 10rem minmax(0, 1fr);

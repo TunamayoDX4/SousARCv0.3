@@ -13,7 +13,9 @@ export const createPath = '/api/v1/pages'
 export const header = (container: Page | Locator) => container.getByRole('group', { name: '文書情報', exact: true })
 export const form = (container: Page | Locator) => container.getByRole('form', { name: '文書の編集', exact: true })
 export const readerTabList = (container: Page | Locator) => container.locator('[role="tablist"][aria-label="閲覧タブ"]')
+export const editorTitle = (container: Page | Locator) => form(container).locator('.editor-document-title')
 export const titleField = (container: Page | Locator) => form(container).getByRole('textbox', { name: '文書タイトル', exact: true })
+export const documentTab = (container: Page | Locator) => form(container).getByRole('tab', { name: '文書', exact: true })
 export const pageDialog = (page: Page) => page.getByRole('dialog', { name: '新規Pageの作成', exact: true })
 export const pageTitle = (dialog: Locator) => dialog.getByRole('textbox', { name: 'タイトル', exact: true })
 export const pageId = (dialog: Locator) => dialog.getByRole('textbox', { name: 'ID（任意）', exact: true })
@@ -38,9 +40,10 @@ export async function register(page: Page, url: string, id: string) {
 }
 
 type Harness = Awaited<ReturnType<typeof startHarness>>
-export const test = base.extend<{ library: Harness }>({
-  library: async ({ page }, use, info) => {
-    const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0], { emailDelivery: false })
+export const test = base.extend<{ library: Harness; maxRelationHops: number | undefined }>({
+  maxRelationHops: [undefined, { option: true }],
+  library: async ({ page, maxRelationHops }, use, info) => {
+    const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0], { emailDelivery: false, maxRelationHops })
     try {
       await register(page, harness.url, owner)
       await harness.seed(owner)
@@ -75,9 +78,14 @@ export async function read<K extends keyof ReadModels>(page: Page, path: string,
 }
 export const snapshot = (page: Page, key: string) => read(page, editPath(key), 'editSnapshot')
 
-export async function edit(container: Page | Locator) {
+export async function edit(container: Page | Locator, tab: '基本' | '文書' = '文書') {
   await button(header(container), '編集').click()
-  await expect(titleField(container)).toBeEditable()
+  if (tab === '文書') {
+    await documentTab(container).click()
+    await expect(titleField(container)).toBeEditable()
+  } else {
+    await expect(form(container).getByRole('tab', { name: tab, exact: true })).toHaveAttribute('aria-selected', 'true')
+  }
 }
 
 export async function openChildPageDialog(page: Page, source: Page | Locator = page) {
@@ -98,8 +106,8 @@ export async function confirmPage(page: Page, title: string, pane: Page | Locato
   expect(response.headers()['content-type']).toContain('application/msgpack')
   const receipt = (await wire()).decode('saveReceipt', await response.body()) as SaveReceipt
   await expect(dialog).toBeHidden()
-  await expect(titleField(pane)).toHaveValue(title)
-  await expect(titleField(pane)).toBeEditable()
+  await expect(editorTitle(pane)).toHaveText(title)
+  await expect(form(pane).getByRole('tab', { name: '基本', exact: true })).toHaveAttribute('aria-selected', 'true')
   return receipt
 }
 

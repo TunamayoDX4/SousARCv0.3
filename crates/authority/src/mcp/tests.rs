@@ -122,7 +122,7 @@ fn stub(visible: Arc<AtomicBool>) -> Router {
     )
     .route(
       "/search",
-      post(async |Extension(user): Extension<User>, Json(input): Json<Value>| {
+      sousarc_transport::query::json_query(async |Extension(user): Extension<User>, Json(input): Json<Value>| {
         Json(json!({"hits": [{"user": user.id, "input": input}], "incomplete": false}))
       }),
     )
@@ -491,7 +491,11 @@ async fn mcp_matches_document_search_for_the_delegated_book() {
   scoped["book"] = json!(BOOK);
   let direct = send(
     &read,
-    post_json("/search").extension(fixture.alice.clone()),
+    Request::builder()
+      .method("QUERY")
+      .uri("/search")
+      .header(header::CONTENT_TYPE, "application/json")
+      .extension(fixture.alice.clone()),
     scoped.to_string(),
   )
   .await;

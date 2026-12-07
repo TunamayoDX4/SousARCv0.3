@@ -1,0 +1,154 @@
+# 文書の外部API
+
+公開HTTPSの文書APIは `/api/v1/external`、MCPは `/api/v1/mcp` です。権威サーバーが操作ごとに利用者と対象のBook・Workshopを確認し、コンテンツサーバーが利用者別の文書ハンドルを保存します。[OpenAPI仕様](external-api.openapi.json) · [旧クライアントの移行手順](external-api-methods-draft.md)
+
+## 検索結果から本文を読む
+
+1. 利用者メニューの「オプション」から「外部API」を開き、対象のWorkshopまたはBookと「読み取り」を選んでトークンを発行します。「検証に使う」を押すと、そのトークンで同じ画面から要求を送れます。
+2. HTTPクライアントから使う場合は、各要求に `Authorization: Bearer <token>` を付けます。JSONを送る要求には `Content-Type: application/json` を付けます。
+3. `QUERY /api/v1/external/search` に次のJSONを送ります。サンプルBookでは、通貨を説明するPageの表セルが `node_hits` に含まれます。
+
+```json
+{"query":"受け取るもの","fields":["body"],"methods":{"exact":1},"preprocess":"identity"}
+```
+
+4. `node_hits` の同じ項目から `document_handle` と `node_handle` を取り、`GET /api/v1/external/documents/{document_handle}/nodes/{node_handle}` に渡します。応答にはセルのキーと子ノードが含まれます。`GET /api/v1/external/documents/{document_handle}/export?format=markdown` で文書全体も読めます。端末での一括確認と書き込み例は検証ツールの手順を参照してください。[HTTPS検証ツール](verify-external-api.md)
+
+## HTTP操作
+
+ブラウザーの「オプション → 外部API → HTTP 検証」では、下表の全操作を選んで送信できます。「周辺関係の取得」では関係の種類を選び、必要に応じて「ホップ数（任意）」に `3` や `2..=3` を入力します。次のページを読むときは、取得条件を保ったまま応答の `next_cursor` を「カーソル（任意）」に貼り付けます。「ハンドル詳細の取得」では、参照先の文書とハンドルの有効期限を確認できます。
+
+次のパスはすべて `/api/v1/external` からの相対パスです。`h` は文書ハンドル、`n` は文書内のノードキーです。UUIDは小文字でハイフンを含むUUIDv7を指定します。文書のURLには、設定した公開オリジンの `/?read=…` または `sarcdoc:<uuid>` が使えます。
+
+| 操作 | 要求と応答 |
+| --- | --- |
+| POST /handles | JSONの Locator（url、またはkeyと任意のkind・workshop_key・book_key）。{handle,key,revision,expires_at} |
+| GET /handles/{h} | ハンドルの有効期限と参照先文書のサマリ。読み取り権限が必要 |
+| GET /documents/{h}/relations | relation で指定した周辺文書のハンドル・サマリ。[関係の種類と返却項目](#周辺関係の取得) |
+| GET /ssdf、GET /documents/{h}/ssdf | Locatorをクエリで指定、またはハンドルを指定。名前付きMessagePack、本文未作成は204 |
+| GET /documents/{h}/metadata | DocumentHeaderにrevisionを追加したJSON |
+| GET /documents/{h}/nodes、GET /documents/{h}/nodes/{n} | JSONで一覧、またはキーを保持したSSDF部分木。heading指定は同名の節すべてを文書順に返す。一覧の外形は {nodes:[…]} |
+| GET /documents/{h}/section | `heading` の完全一致で節全体をSSDFのJSONとして取得する。同名の節は文書順に数え、`occurrence=2` で2番目の節を取得する。既定は1。 |
+| GET /documents/{h}/export | format=markdown/html/json、part=document（既定）/metadata/node。part=nodeではnodeにキーを指定 |
+| OPTIONS /search | 認証不要。204。Allow: QUERY, OPTIONS と Accept-Query: application/json を返す。 |
+| QUERY /search | 既存SearchRequest。hits[].document_handle、node_hits[].{document_key,document_handle,node_handle,field,snippet,score}、incomplete |
+| POST /pages | {parent_handle,request_id,id,title,body,…}。既存CreatePageと同じデータ、戻りはSaveReceiptとdocument_handle |
+| PATCH /documents/{h} | 既存UpdateDocumentと同じJSON。request_id、base_revision。戻りはSaveReceipt |
+| POST /documents/{h}/node-reservations | {request_id,count} → {temp_ids:[…],expires_at}。仮IDの期限は15分 |
+| PATCH /documents/{h}/nodes | {request_id,base_revision,operations:[…]} → {revision,node_keys:{仮ID:正式キー}}。各操作は {op:"insert",target,position:"before"/"after"/"first_child"/"last_child",node} または {op:"replace",target,node}。新ノードの key/anchor に予約した仮IDを置ける。未指定の新しいキーはサーバーが補い、置換対象のキーは引き継ぐ。 |
+
+予約は利用者・委任・文書に束縛し、確定済み要求の再送は同じ結果を返す。409は版または要求IDの競合。文書ハンドルは正常利用の最終時刻から7日間有効で、検索結果に含めるときは有効なハンドルとその期限を再利用し、未発行・期限切れなら発行する。長期参照にはUUID・URLを使用する。メタデータだけが一致した検索結果のノード配列は空になる。既存のCookie検索はQUERY /api/v1/search?include_handles=trueで拡張結果を指定する。
+
+外部のWorkshop委任はその工房に所属する文書、Book委任はそのBookに所属する文書を対象にする。Global Tagは工房を持たない。既存のブラウザセッション検索ではログイン利用者の可視集合を使う。読み取り権限を持たない書き込みトークンでも、編集できる対象をURL・UUIDから解決し、ハンドルと編集版を取得できる。
+
+## 認証
+
+管理はブラウザセッションで `GET/POST /api/v1/auth/api-tokens`、失効は `DELETE /api/v1/auth/api-tokens/{id}`。発行要求は {name,target:{kind:"book"/"workshop",key},read,write}。発行応答は {id,token,expires_at}、一覧は {tokens:[{id,name,target,read,write,expires_at,…}]}。秘密値を表示するのは発行時だけで、既定期限は30日。変更系の管理要求には同一OriginとX-SousARC-CSRF: 1を付ける。
+
+発行済みトークンとOAuth接続の一覧は1ページ最大25件です。続きがある場合、応答の `next_cursor` を次のGETの `cursor` に指定します。トークンの発行などで `409 stale_cursor` が返ったら先頭から読み直してください。利用者は「オプション」→「外部API」→「OAuth クライアントの接続」で個別に接続を解除できます。管理APIは `GET /api/v1/auth/oauth-grants` と `DELETE /api/v1/auth/oauth-grants/{id}` です。解除後はその接続のアクセストークンと更新トークンが失効します。
+
+OAuth は公開オリジンの /oauth/authorize、/oauth/token、/oauth/revoke とRFC 8414・9728のメタデータを使う。scope は documents:read と documents:write、resource は /api/v1/external または /api/v1/mcp の完全な公開URL。利用者が同意時にBookまたはWorkshopを選ぶ。CIMDの公開HTTPS、PKCE S256、単回利用コード、更新トークンのローテーションを利用する。旧sarc_mcp_委任は検索専用。
+
+### OAuthクライアントを接続する
+
+1. クライアントが管理する公開HTTPS URLに次の形式のJSONを置きます。`client_id` はその文書のURL、`redirect_uris` はクライアントが受け取るコールバックの完全なURLです。開発用のループバックHTTPコールバックにも対応します。
+
+```json
+{
+  "client_id": "https://app.example.org/oauth/client.json",
+  "client_name": "文書閲覧クライアント",
+  "redirect_uris": ["https://app.example.org/oauth/callback"],
+  "token_endpoint_auth_method": "none",
+  "grant_types": ["authorization_code", "refresh_token"]
+}
+```
+
+2. 対象の `/.well-known/oauth-protected-resource/api/v1/external` または `/.well-known/oauth-protected-resource/api/v1/mcp` を取得します。返された `authorization_servers` のオリジンで `/.well-known/oauth-authorization-server` を取得すると、認可・トークン・失効の各URLが分かります。
+3. 認可URLをブラウザで開きます。`response_type=code`、上記の `client_id`、登録した `redirect_uri`、対象の完全な `resource`、`scope`、`state`、PKCEの `code_challenge` と `code_challenge_method=S256` を渡します。利用者がログインし、対象の種類とUUIDを指定して権限を確認するとコールバックに戻ります。
+4. クライアントが `state` と `iss` を照合し、トークンURLにフォーム形式で `grant_type=authorization_code`、`code`、`client_id`、`redirect_uri`、`resource`、元の `code_verifier` を送ります。認可コードの有効期間は5分、アクセストークンは最長15分です。更新時は応答の新しい更新トークンを保存してください。クライアントの接続を解除するときは失効URLに `client_id` と `token` を送ります。
+
+仕様の参照版はOAuth 2.1のドラフト17、CIMDのドラフト03です。リソースの指定と検出にはRFC 8707・9728を使います。[OAuth 2.1](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-17)・[CIMD](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03)・[RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)・[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)
+
+ネイティブアプリまたはクライアントのバックエンドでトークン交換とAPI呼び出しを行います。ブラウザの同一オリジン検証はSousARC自身の画面を対象にしています。
+
+MCPリソースで利用できるスコープは `documents:read` です。RESTリソースでは読み取りと書き込みを個別に指定できます。CIMDで `scope` を宣言した場合、その範囲内で利用者が同意した権限を使います。更新にはCIMDの `grant_types` に `refresh_token` が必要です。数値ループバックアドレスを登録したネイティブアプリは、OSが割り当てたポートを指定できます。
+
+### MCPツール
+
+個人トークンまたはMCPリソース向けのOAuthトークンで `POST /api/v1/mcp` を呼びます。`tools/list` から `search`、`resolve_document`、`get_document`、`list_nodes`、`get_node`、`get_section`、`list_document_relations`、`get_handle` の入力スキーマを取得できます。たとえば `search` のノード一致を `get_node` に渡す引数は `{"handle":"<document_handle>","node":"<node_handle>"}` です。JSONは `structuredContent` でも返します。編集にはHTTPの書き込み操作を使ってください。
+
+## サーバー間の契約
+
+mTLS専用の `/internal/external/{rest|mcp|session}` 以下に GET /principal（{user_key,grant_id,read,write}）、QUERY /resolve（Locator → DocumentVersion）、GET /documents/{uuid}/version、GET /documents/{uuid}/snapshot（DocumentSnapshot）、QUERY /search を配置する。session入口は既存Cookie検索のアダプタ用で、権威が同一Origin・CSRF検証を行う。公開ルーターからinternalへの汎用中継は行わない。SSDFと派生表現は配信側の同じスナップショットを読む。版照合は資格情報を伴って毎回行う。権威の書き込み先は同じ内部基点の POST /pages（parent_key）、PATCH /documents/{uuid}、POST /documents/{uuid}/node-reservations と PATCH /documents/{uuid}/nodes。
+
+権威ミドルウェアはsousarc_model::external::ExternalAccessをExtensionに入れる。target=Noneは検証済みブラウザセッション専用。権威は対象範囲を変更確定時にも照合し、checksとexpires_atを同じ永続化バッチに適用する。APIの失敗はHTTP状態と短いコードで表し、本文・秘密値は監査記録に含めない。
+
+## 周辺関係の取得
+
+周辺文書を取得するとき、`hops` で起点からの距離を指定できます。1ホップは、表のいずれか一つの関係をたどる1回の移動です。
+
+| `relation` | 1ホップで到達する文書 |
+| --- | --- |
+| hierarchy | 直属の親と、直下のPage・Book Local Tag |
+| siblings | 同じWorkshop・親・種類のきょうだい（起点を除く） |
+| tags | BookまたはPageに実際に付与された可視Tag |
+| tag_members | 起点Tagを付与したBook・Page |
+| shared_tags | 可視Tagを共有する他のBook・Page。可視文書から可視Tagを経由して別の可視文書に移動するまでが1ホップ |
+| outgoing_links / incoming_links | リンク先／リンク元。本文・Markdown概要・SSDFの明示リンクを対象に、自己参照を除き文書ごとに集約 |
+
+### 距離を指定する
+
+RESTでは、`hops=N` で1から `N` ホップまで、`hops=M..=N` で `M` から `N` ホップまでを取得します。範囲には両端を含みます。たとえば、1から3ホップまでの祖先と子孫は `GET /documents/{h}/relations?relation=hierarchy&hops=3` で取得できます。起点から最短で2ホップまたは3ホップのリンク先を取得するURLは `/api/v1/external/documents/{h}/relations?relation=outgoing_links&hops=2..%3D3` です。`%3D` は `=` のURLエンコードです。
+
+MCPの `list_document_relations` では、正の整数 `N` または `{"min":M,"max":N}` を `hops` に渡します。たとえば `tools/call` の `params` に次のJSONを指定します。
+
+```json
+{"name":"list_document_relations","arguments":{"handle":"abcdefghijk","relation":"outgoing_links","hops":{"min":2,"max":3}}}
+```
+
+同じ引数で `"hops":3` を指定すると、1から3ホップまでが対象になります。RESTとMCPのどちらでも、省略、整数の `1`、範囲の `1` から `1` までは同じ条件として扱います。指定できる最大距離は既定で8です。配備先の上限は設定で変更できます。[上限の設定](config.md#周辺関係の探索距離を変更する)
+
+たとえば、閲覧できる文書がリンクで `A → B → C → D` とつながっている場合、Aから `outgoing_links` をたどる結果は次のとおりです。
+
+| RESTの `hops` | MCPの `hops` | `items` に入る文書と `hop` |
+| --- | --- | --- |
+| 省略、`1`、`1..=1` | 省略、`1`、`{"min":1,"max":1}` | B（`hop` フィールドは省略） |
+| `2` | `2` | B（1）、C（2） |
+| `2..=2` | `{"min":2,"max":2}` | C（2） |
+| `2..=3` | `{"min":2,"max":3}` | C（2）、D（3） |
+
+### 応答とページ送り
+
+最大距離が1の場合、応答は従来と同じ形式です。変更前に受け取った1ホップのカーソルも、文書や関係が更新されるまでは引き続き使えます。`hierarchy` は可視の直属の親を `parent`、直下の可視の子を文書ツリー順で `items` に返します。可視の親がなければ `parent` は `null` です。`parent` は各ページに付き、`limit` は `items` の件数に適用します。ほかの関係では、文書ツリー順の `items` を返します。
+
+最大距離が2以上の場合、同じ関係を繰り返したどり、可視範囲内の最短距離が指定範囲に入る文書を各1件返します。起点は除外します。`hierarchy` では上向きだけにたどった結果を `ancestors`、下向きだけにたどった結果を `items` に返します。ほかの関係では `items` を返します。`siblings`、`tags`、`tag_members` は1ホップで探索を終えるため、最小距離が2以上なら `items` は空です。
+
+複数ホップの結果は距離の昇順でページ分けします。同じ距離では祖先を先に並べ、子孫とほかの関係の文書は文書ツリー順です。`hierarchy` の `limit` は `ancestors` と `items` の合計件数に適用します。たとえば `hops=2&limit=1` の最初のページで距離1の祖先が返る場合、同じ距離の子孫は後続ページに入ります。
+
+各文書のサマリには、文書ハンドル `handle`、種別 `kind`、タイトル `title` が入ります。最大距離が2以上の場合、すべてのサマリに起点からの最短距離を表す正の整数 `hop` が入ります。最大距離が1の場合、`hop` は省略します。`id` は著者指定の文書ID、`summary` は一言要約です。RESTの `include=description,snippet` でMarkdown概要 `{format:"markdown",text}` と本文冒頭の最大160文字の抜粋 `{type:"body_lead",text}` を個別に要求できます。MCPでは `include` に文字列の配列を指定します。未設定の値は省略します。サーバーは返す文書にだけサマリの生成とハンドルの発行・更新を行い、有効なハンドルがあれば再利用します。
+
+`limit` は既定25件、最大100件です。続きがある場合は `next_cursor` が返ります。次の要求では、同じトークンで起点、関係、`include`、`limit`、正規化後の最小・最大距離を保ち、`next_cursor` の値を `cursor` に指定します。たとえば `hops=3` と `hops=1..=3` には同じカーソルを使えます。
+
+### エラーから再試行する
+
+| HTTP状態とコード | 条件と対処 |
+| --- | --- |
+| `400 invalid_request` | `hops` の形式、値、順序、上限に問題があるか、カーソルが要求条件に合いません。正の整数を昇順で指定し、配備先の上限を確認してください。条件を変えて取得する場合は、`cursor` を外します。 |
+| `409 stale_cursor` | ページ送り中に文書の状態が変わり、カーソルが古くなりました。`cursor` を外して先頭から取得し直してください。 |
+| `413 traversal_too_large` | 複数ホップの探索1回で、関係の候補とタグの照会の合計が16,384件を超えました。この場合、途中までの結果も返りません。最大距離を小さくして再試行してください。 |
+
+MCPでは `hops` が不正な場合、JSON-RPCエラー `-32602` が返ります。カーソルの不一致、`stale_cursor`、`traversal_too_large` は、対応するHTTP状態を含むツールエラーとして返ります。
+
+### 取得したハンドルを使う
+
+`GET /handles/{h}` は `{handle,expires_at,document:{key,revision,kind,title,id?,summary?,description?,snippet?}}` を返します。同じ `include` が使えます。`expires_at` は利用後の期限（Unix秒）です。MCPでは `get_handle` を使います。
+
+SSDF v5は任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
+
+たとえば、Pageの付与タグから別のPageを開くには、次の順に呼び出します。各要求に同じ読み取り用Bearerトークンを付けます。
+
+1. `GET /documents/{h}/relations?relation=tags` の `items` から、使いたいTagの `handle` を選びます。
+2. 選んだハンドルで `GET /documents/{tag_handle}/relations?relation=tag_members&include=snippet` を呼びます。抜粋がある項目では `snippet.text` から本文の冒頭を読めます。
+3. 選んだ文書の `handle` を `GET /handles/{h}` に渡すと、`document.key` で長期保存に使えるUUIDを確認できます。`GET /documents/{h}/ssdf` で本文も取得できます。
+
+文書解決・検索・周辺一覧は利用者ごとに同じ有効なハンドルを返します。Book委任では、そのBookから見える相手と経由タグだけが対象です。リンク先のタイトルやハンドルを調べる操作には読み取り権限が必要です。SSDFや文書全体のJSONエクスポートでは、著者が保存した明示リンクのURIとラベルを確認できます。

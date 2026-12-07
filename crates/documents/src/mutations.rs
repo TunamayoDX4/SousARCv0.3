@@ -1,5 +1,10 @@
 //! 作業版・保存要求の結果・検索索引・配信イベントを同じ比較付きバッチで確定する。
 mod entry_move;
+mod external_edit;
+pub use external_edit::external_write_router;
+use external_edit::{
+  NodeKeys, NodeOperation, Reservation, WriteAttempt,
+};
 mod library;
 mod page_move;
 
@@ -7,8 +12,8 @@ use crate::{
   api::{ApiError, ApiResult, Owner, msgpack, no_store},
   catalog::{
     Catalog, EntryRow, Group, Namespace, OrderRecord,
-    WorkingEntry, WorkingVersion, advance, claim, decode,
-    encode, parse_key,
+    WorkingEntry, WorkingVersion, advance, claim, encode,
+    parse_key,
   },
   hooks::{DocumentEvent, DocumentHooks, EventType},
   index,
@@ -25,12 +30,14 @@ use axum::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
+use sousarc_model::external::{DocumentLink, ExternalAccess};
 use sousarc_model::{
   CreatePage, EditSnapshot, Entry, Kind, ReorderEntries,
   SaveReceipt, Scope, UpdateDocument,
 };
 use sousarc_ssdf::{
-  Document, decode_named, pack_with_limit, unpack,
+  Document, WriteDocument, decode_named, pack_with_limit,
+  unpack,
 };
 use sousarc_store::{Batch, SharedStore};
 use std::{collections::BTreeMap, sync::Arc};
@@ -156,13 +163,13 @@ async fn create(
   State(state): State<Editor>,
   request: Request,
 ) -> ApiResult {
-  let change = prepare::<CreatePage<Document>>(
+  let change = prepare::<CreatePage<WriteDocument>>(
     request,
     &state,
     Operation::Create,
   )
   .await?;
-  msgpack(&state.save(owner, change).await?)
+  msgpack(&state.save(owner, change, None).await?.receipt)
 }
 
 async fn update(
@@ -172,13 +179,13 @@ async fn update(
   request: Request,
 ) -> ApiResult {
   let key = parse_key(&key).ok_or(ApiError::NOT_FOUND)?;
-  let change = prepare::<UpdateDocument<Document>>(
+  let change = prepare::<UpdateDocument<WriteDocument>>(
     request,
     &state,
     move |value| Operation::Update(key, value),
   )
   .await?;
-  msgpack(&state.save(owner, change).await?)
+  msgpack(&state.save(owner, change, None).await?.receipt)
 }
 
 async fn prepare<T: DeserializeOwned + Send + 'static>(
@@ -188,11 +195,10 @@ async fn prepare<T: DeserializeOwned + Send + 'static>(
 ) -> Result<Change, ApiError> {
   let bytes =
     msgpack_body(request, state.request_limit).await?;
-  let limit = state.max_bytes;
   tokio::task::spawn_blocking(move || {
     let value = decode_named::<T>(&bytes)
       .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
-    operation(value).prepare(limit)
+    operation(value).prepare()
   })
   .await
   .context("join document write decoder")?
@@ -200,8 +206,8 @@ async fn prepare<T: DeserializeOwned + Send + 'static>(
 
 #[derive(Serialize)]
 enum Operation {
-  Create(CreatePage<Document>),
-  Update(Uuid, UpdateDocument<Document>),
+  Create(CreatePage<WriteDocument>),
+  Update(Uuid, UpdateDocument<WriteDocument>),
 }
 
 enum Action {
@@ -217,7 +223,9 @@ struct Change {
   title: Option<String>,
   short_summary: Option<String>,
   overview_markdown: Option<String>,
-  body: Option<(Arc<Document>, Vec<u8>)>,
+  body: Option<WriteDocument>,
+  links: Option<Vec<DocumentLink>>,
+  operations: Vec<NodeOperation>,
   tag_changes: BTreeMap<Uuid, bool>,
 }
 
@@ -228,8 +236,16 @@ fn valid_id(id: &str) -> bool {
     })
 }
 
+fn base_revision(text: &str) -> Result<u64, ApiError> {
+  text
+    .parse::<u64>()
+    .ok()
+    .filter(|n| n.to_string() == text)
+    .ok_or(ApiError(StatusCode::BAD_REQUEST))
+}
+
 impl Operation {
-  fn prepare(self, limit: usize) -> Result<Change, ApiError> {
+  fn prepare(self) -> Result<Change, ApiError> {
     // 名前付きDTOに戻してからハッシュし、フィールド順や整数の表記の違いを取り除く。
     let mut hash = Sha256::new();
     rmp_serde::encode::write_named(&mut hash, &self)
@@ -242,6 +258,7 @@ impl Operation {
       short_summary,
       overview_markdown,
       body,
+      links,
       tag_changes,
     ) = match self {
       Self::Create(input) => {
@@ -258,21 +275,26 @@ impl Operation {
           input.short_summary,
           input.overview_markdown,
           Some(input.body),
+          None,
           BTreeMap::new(),
         )
       }
       Self::Update(key, input) => {
-        let base = input
-          .base_revision
-          .parse::<u64>()
-          .ok()
-          .filter(|n| n.to_string() == input.base_revision)
-          .ok_or(ApiError(StatusCode::BAD_REQUEST))?;
+        let base = base_revision(&input.base_revision)?;
         if input.title.is_none()
           && input.body.is_none()
           && input.short_summary.is_none()
           && input.overview_markdown.is_none()
+          && input.links.is_none()
           && input.tag_changes.is_empty()
+        {
+          return Err(ApiError(StatusCode::BAD_REQUEST));
+        }
+        if input.links.is_some()
+          && input
+            .body
+            .as_ref()
+            .is_some_and(WriteDocument::has_explicit_links)
         {
           return Err(ApiError(StatusCode::BAD_REQUEST));
         }
@@ -294,6 +316,7 @@ impl Operation {
           input.short_summary,
           input.overview_markdown,
           input.body,
+          input.links,
           tag_changes,
         )
       }
@@ -303,27 +326,70 @@ impl Operation {
     {
       return Err(ApiError(StatusCode::BAD_REQUEST));
     }
-    let body = body
-      .map(|document| -> Result<_, ApiError> {
-        if sousarc_ssdf::encode(&document)?.len() > limit {
-          return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
-        }
-        let packed = pack_with_limit(&document, limit)?;
-        Ok((Arc::new(document), packed))
-      })
-      .transpose()?;
     Ok(Change {
       target,
       action,
       request_id,
       fingerprint: hash.finalize().into(),
+      operations: Vec::new(),
       title,
       short_summary,
       overview_markdown,
       body,
+      links,
       tag_changes,
     })
   }
+}
+
+struct PreparedBody {
+  document: Document,
+  packed: Vec<u8>,
+}
+
+impl PreparedBody {
+  fn new(
+    document: Document,
+    limit: usize,
+  ) -> Result<Self, ApiError> {
+    if sousarc_ssdf::encode(&document)?.len() > limit {
+      return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
+    }
+    let packed = pack_with_limit(&document, limit)?;
+    Ok(Self { document, packed })
+  }
+}
+
+// Apply to the body read by this transaction. A legacy replacement can
+// change the tree without having any way to express its authored links.
+fn patch_body(
+  replacement: Option<Arc<PreparedBody>>,
+  previous: Option<&Document>,
+  links: Option<Vec<DocumentLink>>,
+  inherit_links: bool,
+  title: &str,
+  limit: usize,
+) -> Result<Option<Arc<PreparedBody>>, ApiError> {
+  let links = links.or_else(|| {
+    let saved = previous?.explicit_links();
+    (inherit_links && !saved.is_empty()).then(|| saved.to_vec())
+  });
+  let Some(links) = links else {
+    return Ok(replacement);
+  };
+  let source = replacement
+    .as_ref()
+    .map(|body| &body.document)
+    .or(previous);
+  let mut document = match source {
+    Some(body) => body.clone(),
+    None if links.is_empty() => return Ok(None),
+    None => Document::empty_with_title(title)?,
+  };
+  document
+    .set_explicit_links(links)
+    .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
+  Ok(Some(Arc::new(PreparedBody::new(document, limit)?)))
 }
 
 impl Change {
@@ -423,7 +489,6 @@ impl Change {
       .revision
       .checked_add(1)
       .context("document version exhausted")?;
-    version.has_working_body |= self.body.is_some();
     Ok((key, WorkingEntry { row, version }, event_type))
   }
 }
@@ -466,52 +531,75 @@ impl EntryRow {
 struct Completed {
   fingerprint: [u8; 32],
   receipt: SaveReceipt,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  node_keys: NodeKeys,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  reservation: Option<Reservation>,
 }
 
 impl Editor {
   async fn save(
     &self,
     owner: Uuid,
-    change: Change,
-  ) -> Result<SaveReceipt, ApiError> {
+    mut change: Change,
+    access: Option<&ExternalAccess>,
+  ) -> Result<Completed, ApiError> {
     let namespace = Namespace::Owner(owner);
-    // 利用者指定の文字や長さに依存しないキーで、所有者ごとに要求結果を記録する。
-    let request_key = namespace.receipt(&format!(
-      "{:x}",
-      Sha256::digest(change.request_id.as_bytes())
-    ));
+    let inherit_links = change
+      .body
+      .as_ref()
+      .is_some_and(|b| !b.has_explicit_links());
+    let mut replacement = None;
     loop {
-      let before =
-        self.store.get(&namespace.revision()).await?;
-      let global = if !change.tag_changes.is_empty() {
-        self.store.get(&Namespace::Global.revision()).await?
-      } else {
-        None
-      };
-      let catalog = Catalog::load(&self.store, owner).await?;
-      let target = editable(&catalog, change.target)?;
+      let mut attempt = WriteAttempt::load(
+        self,
+        owner,
+        access,
+        change.target,
+        &change.tag_changes,
+        &change.request_id,
+      )
+      .await?;
+      let catalog = &attempt.catalog;
+      let target = editable(catalog, change.target)?;
       if matches!(change.action, Action::Create { .. })
         && !matches!(target.entry.kind, Kind::Book | Kind::Page)
       {
         return Err(ApiError(StatusCode::FORBIDDEN));
       }
-      if let Some(bytes) = self.store.get(&request_key).await? {
-        if self.store.get(&namespace.revision()).await?
-          != before
-        {
-          continue;
+      if let Some(completed) = attempt.completed.take() {
+        let replay = completed
+          .matches(change.fingerprint)
+          .and_then(|completed| {
+            let key = parse_key(&completed.receipt.entry.key)
+              .ok_or(ApiError::NOT_FOUND)?;
+            external_edit::require_scope(catalog, access, key)?;
+            editable(catalog, key)?;
+            Ok(completed)
+          });
+        // A receipt can be newer than the catalog. Check the
+        // revisions before returning any replay result.
+        if attempt.commit(&self.store).await? {
+          return replay;
         }
-        let completed: Completed = decode(&bytes)?;
-        return if completed.fingerprint == change.fingerprint {
-          editable(
-            &catalog,
-            parse_key(&completed.receipt.entry.key)
-              .ok_or(ApiError::NOT_FOUND)?,
-          )?;
-          Ok(completed.receipt)
-        } else {
-          Err(ApiError(StatusCode::CONFLICT))
-        };
+        continue;
+      }
+
+      // A completed legacy request is replayable even when its upgraded body
+      // would exceed today's size or padding limit. Prepare new writes once.
+      if let Some(original) = change.body.take() {
+        let limit = self.max_bytes;
+        replacement = Some(
+          tokio::task::spawn_blocking(move || {
+            let document =
+              original.into_document().map_err(|_| {
+                ApiError(StatusCode::PAYLOAD_TOO_LARGE)
+              })?;
+            PreparedBody::new(document, limit).map(Arc::new)
+          })
+          .await
+          .context("join SSDF write preparation")??,
+        );
       }
 
       let workshop = target
@@ -519,33 +607,29 @@ impl Editor {
         .workshop
         .as_deref()
         .context("editable document has no workshop")?;
-      let mut batch = Batch {
-        checks: vec![
-          (namespace.revision(), before),
-          (request_key.clone(), None),
-        ],
-        ..Batch::default()
-      };
-      let (key, working, event_type) = change.working_entry(
-        &catalog, target, workshop, owner, &mut batch,
-      )?;
+      let batch = &mut attempt.batch;
+      let (key, mut working, event_type) = change
+        .working_entry(
+          catalog, target, workshop, owner, batch,
+        )?;
       if !change.tag_changes.is_empty() {
-        batch
-          .checks
-          .push((Namespace::Global.revision(), global));
         change.assign_tags(
-          &catalog,
+          catalog,
           &target.entry,
           namespace,
-          &mut batch,
+          batch,
         )?;
       }
       let previous_row =
         matches!(change.action, Action::Update { .. })
           .then(|| target.clone());
-      // The description and body have independent index keys.
+      // Body and explicit-link index rows have their own keys. A header-only
+      // change can replace the header rows without decoding the stored SSDF.
+      let edits_body = replacement.is_some()
+        || change.links.is_some()
+        || !change.operations.is_empty();
       let previous_bytes =
-        if previous_row.is_some() && change.body.is_some() {
+        if previous_row.is_some() && edits_body {
           self
             .store
             .get(&catalog.body_key(namespace, key))
@@ -553,38 +637,118 @@ impl Editor {
         } else {
           None
         };
+      if self.store.get(&namespace.revision()).await?
+        != attempt.owner_revision
+      {
+        continue;
+      }
+
       let limit = self.max_bytes;
       let next_row = working.row.clone();
-      let next_body =
-        change.body.as_ref().map(|(doc, _)| Arc::clone(doc));
-      let index_writes =
-        tokio::task::spawn_blocking(move || {
-          let previous_body = previous_bytes
-            .as_deref()
-            .map(|bytes| unpack(bytes, limit))
-            .transpose()?;
-          index::replacement(
-            namespace,
-            key,
-            previous_row.as_ref(),
-            previous_body.as_ref(),
-            &next_row,
-            next_body.as_deref(),
-          )
-        })
+      let supplied = replacement.clone();
+      let links = change.links.clone();
+      let operations = change.operations.clone();
+      let (body, node_keys, index_writes) =
+        tokio::task::spawn_blocking(
+          move || -> Result<_, ApiError> {
+            let previous = previous_bytes
+              .as_deref()
+              .map(|bytes| unpack(bytes, limit))
+              .transpose()?;
+            let (body, node_keys) = if operations.is_empty() {
+              (
+                patch_body(
+                  supplied,
+                  previous.as_ref(),
+                  links,
+                  inherit_links,
+                  &next_row.entry.title,
+                  limit,
+                )?,
+                NodeKeys::new(),
+              )
+            } else {
+              let (document, keys) = external_edit::edit_body(
+                previous.as_ref().ok_or(ApiError::NOT_FOUND)?,
+                key,
+                operations,
+              )?;
+              (
+                Some(Arc::new(PreparedBody::new(
+                  document, limit,
+                )?)),
+                keys,
+              )
+            };
+            let next = body
+              .as_ref()
+              .map(|body| &body.document)
+              .or(previous.as_ref());
+            let writes = index::replacement(
+              namespace,
+              key,
+              previous_row.as_ref(),
+              previous.as_ref(),
+              &next_row,
+              next,
+            )?;
+            Ok((body, node_keys, writes))
+          },
+        )
         .await
-        .context("join document reindex task")??;
+        .context("join document mutation and reindex task")??;
+
+      if !node_keys.is_empty()
+        && let Err(error) = external_edit::consume(
+          &self.store,
+          namespace,
+          access
+            .context("node edit requires external access")?,
+          key,
+          &node_keys,
+          batch,
+          &mut attempt.deadline,
+        )
+        .await
+      {
+        // A concurrent identical request can consume the reservation after
+        // we read the receipt. Reload its committed result in that case.
+        if self.store.get(&namespace.revision()).await?
+          != attempt.owner_revision
+        {
+          continue;
+        }
+        return Err(error);
+      }
+      let mut completed = Completed {
+        fingerprint: change.fingerprint,
+        receipt: SaveReceipt {
+          entry: working.row.entry.clone(),
+          revision: working.version.revision.to_string(),
+        },
+        node_keys,
+        reservation: None,
+      };
+      if let Some(access) = access {
+        external_edit::check_receipt(
+          &mut completed,
+          &change,
+          access,
+          self.request_limit,
+        )?;
+      }
       batch.writes.extend(index_writes);
-      if let Some((_, packed)) = &change.body {
+      if let Some(body) = body {
+        working.version.has_working_body = true;
         batch.writes.push((
           namespace.working_body(key),
-          Some(packed.clone()),
+          Some(
+            Arc::try_unwrap(body)
+              .map(|body| body.packed)
+              .unwrap_or_else(|body| body.packed.clone()),
+          ),
         ));
       }
-      let receipt = SaveReceipt {
-        entry: working.row.entry.clone(),
-        revision: working.version.revision.to_string(),
-      };
       let event = DocumentEvent {
         event_id: Uuid::now_v7().to_string(),
         request_id: change.request_id.clone(),
@@ -600,17 +764,14 @@ impl Editor {
         namespace.working_entry(key),
         Some(encode(&working)?),
       ));
-      let completed = Completed {
-        fingerprint: change.fingerprint,
-        receipt,
-      };
-      batch
-        .writes
-        .push((request_key.clone(), Some(encode(&completed)?)));
-      advance(&mut batch, namespace);
-      self.hooks.enqueue(&mut batch, &event)?;
-      if self.store.commit(batch).await? {
-        return Ok(completed.receipt);
+      batch.writes.push((
+        attempt.request_key.clone(),
+        Some(encode(&completed)?),
+      ));
+      advance(batch, namespace);
+      self.hooks.enqueue(batch, &event)?;
+      if attempt.commit(&self.store).await? {
+        return Ok(completed);
       }
     }
   }

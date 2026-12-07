@@ -1,7 +1,7 @@
 import { encodeBase64Url } from '../auth/encoding.ts'
 import { creationDescriptions, emptyDescriptions, type DescriptionInput } from '../descriptions.ts'
 import { ReaderHttpError } from '../reader/api.ts'
-import type { EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
+import type { BlockNode, EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
 import { openDraftStore, type DraftStore } from './draftStore.ts'
 import { createEditorApi, EditorInputError, type EditorApi, type EditorWrite } from './editorApi.ts'
 import { onEditorTabClosed } from './tabLifetime.ts'
@@ -120,6 +120,15 @@ function changed(draft: StoredDraft, base: StoredDraft, includeDescriptions = tr
       || (draft.overview_markdown ?? '') !== (base.overview_markdown ?? '')))
 }
 
+function rebaseBody(draft: EditableBody | null, base: EditableBody | null, latest: EditableBody | null) {
+  if (equal(draft, base)) return latest
+  // A prose edit can conflict with an independent change to authored links.
+  const metadata = latest?.metadata
+  if (!draft || !equal(draft.metadata, base?.metadata) || equal(draft.metadata, metadata)) return draft
+  const { metadata: _previous, ...content } = draft
+  return metadata === undefined ? content : { ...content, schema_version: 5 as const, metadata }
+}
+
 function normalizedTags(tags: Entry[] = []): Entry[] {
   return [...new Map(tags.map(tag => [tag.key, tag])).values()]
 }
@@ -163,6 +172,29 @@ function replayCommand(command: EditorWrite, version: StoredSession['version']):
     payload.tag_changes = { ...command.payload.tag_changes }
   }
   return { mode: 'update', key: command.key, payload }
+}
+
+function containsTable(block: BlockNode<true>): boolean {
+  switch (block.type) {
+    case 'table': return true
+    case 'section': case 'quote': return block.children.some(containsTable)
+    case 'list': return block.children.some(item => item.children.some(containsTable))
+    default: return false
+  }
+}
+
+async function upgradeStoredTables(record: StoredSession): Promise<StoredSession> {
+  async function upgrade(draft: StoredDraft) {
+    const body = draft.body
+    if (!body || body.schema_version >= 4 || !containsTable(body['doc-root'])) return draft
+    const { upgradeTableBody } = await import('../wasm.ts')
+    return { ...draft, body: await upgradeTableBody(body) }
+  }
+  // Upgrade editable snapshots together. The frozen pending command still identifies the original request.
+  const [base, draft, submitted] = await Promise.all([
+    upgrade(record.base), upgrade(record.draft), record.pending && upgrade(record.pending.submitted),
+  ])
+  return { ...record, base, draft, pending: record.pending && submitted && { ...record.pending, submitted } }
 }
 
 function belongsTo(record: StoredRecord | null, target: Pick<EditorTarget, 'mode' | 'entry'>): record is StoredSession {
@@ -291,7 +323,9 @@ export class EditorSession {
     }
     signal.throwIfAborted()
     if (record) {
-      this.adopt(record, parent)
+      const restored = await upgradeStoredTables(record)
+      signal.throwIfAborted()
+      this.adopt(restored, parent)
       if (record.version === 1) await this.persist()
     } else {
       const draft: EditorDraft = parent
@@ -377,10 +411,11 @@ export class EditorSession {
       let parent: Entry | undefined
       if (draft.mode === 'update') snapshot = await this.services.api.load(draft.entry.key, this.abort.signal)
       else parent = await this.services.api.parent(draft.entry.key, this.abort.signal)
+      const restored = await upgradeStoredTables(row.value)
       this.abort.signal.throwIfAborted()
       if (this.state.draft !== draft || this.state.saving || this.pendingSave) return
       this.latest = snapshot
-      this.adopt(row.value, parent)
+      this.adopt(restored, parent)
       await this.persist()
     } catch (error) {
       this.publish({ problem: loadError(error) })
@@ -587,7 +622,7 @@ export class EditorSession {
     const rebased = {
       ...latest,
       title: draft.title === this.base.title ? latest.title : draft.title,
-      body: equal(draft.body, this.base.body) ? latest.body : draft.body,
+      body: rebaseBody(draft.body, this.base.body, latest.body),
       short_summary: draft.short_summary === this.base.short_summary ? latest.short_summary : draft.short_summary,
       overview_markdown: draft.overview_markdown === this.base.overview_markdown ? latest.overview_markdown : draft.overview_markdown,
       tags: mergeTags(draft.tags, this.base.tags, latest.tags),

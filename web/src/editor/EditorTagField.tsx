@@ -43,7 +43,7 @@ type TagSearchResult = { hits: { entry: { key: string }; score: number }[]; inco
 
 async function searchTags({ query, workshop, entryKey }: TagSearchRequest, signal: AbortSignal): Promise<TagSearchResult> {
   const response = await fetch('/api/v1/search', {
-    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    method: 'QUERY', credentials: 'same-origin', cache: 'no-store',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-SousARC-CSRF': '1' },
     body: JSON.stringify({
       query, workshop, kinds: ['tag'], fields: ['title', 'id'], sort: 'relevance', limit: tagSearchLimit,

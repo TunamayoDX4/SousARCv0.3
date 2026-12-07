@@ -1,8 +1,8 @@
 .richtext-editor, .richtext-stage, .richtext-tools { min-width: 0; }
 .richtext-editor { display: flex; flex-direction: column; gap: .5rem; }
 .richtext-tools {
+  --richtext-command-height: 1.58rem;
   flex: none;
-  padding-block: .25rem;
   border-block: 1px solid var(--border);
   background: var(--surface);
   font-size: .85rem;
@@ -14,23 +14,137 @@
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
 }
-.richtext-tab-row, .richtext-tabs, .richtext-toolbar, .richtext-toolbar-empty {
+.richtext-tab-row, .richtext-toolbar, .richtext-toolbar-empty {
   display: flex;
   align-items: center;
   gap: .2rem;
   width: max-content;
   white-space: nowrap;
-}
-.richtext-tab-row, .richtext-toolbar, .richtext-toolbar-empty {
   min-height: 1.75rem;
   padding-inline: var(--richtext-inline-padding, .25rem);
 }
+.richtext-tab-row {
+  min-width: 100%;
+  padding-block-start: .25rem;
+}
+.richtext-tabs { display: flex; align-self: stretch; }
+.richtext-tabs > button { min-height: 1.75rem; }
+.richtext-command-strip {
+  --richtext-command-height: 1.375rem;
+  block-size: calc(3 * var(--richtext-command-height) + 1.1rem);
+}
+.richtext-command-strip > [role="tabpanel"] { block-size: 100%; }
+.richtext-command-strip :is(.richtext-toolbar, .richtext-toolbar-empty) {
+  box-sizing: border-box;
+  block-size: 100%;
+}
+.richtext-command-strip .richtext-toolbar { gap: 0; }
+.richtext-toolbar-grouped { padding-inline: .15rem; }
+.richtext-toolbar-group {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-self: stretch;
+  padding-inline: .35rem;
+}
+.richtext-toolbar-group + .richtext-toolbar-group::before {
+  content: '';
+  position: absolute;
+  inset-block: .1rem;
+  inset-inline-start: 0;
+  border-inline-start: 1px solid var(--border);
+}
+.richtext-toolbar-group-controls {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(3, var(--richtext-command-height));
+}
+.richtext-toolbar-group-controls .richtext-hint-target:has([data-sample]) {
+  inline-size: 1.75rem;
+  justify-self: center;
+}
+.richtext-toolbar-group-label {
+  color: color-mix(in srgb, var(--ink) 68%, var(--surface));
+  font-size: .68rem;
+  line-height: .79rem;
+  text-align: center;
+}
 .richtext-tools :is(button, select, input) { font: inherit; }
-.richtext-tools :is(button[aria-pressed="true"], button[aria-selected="true"]) {
+.richtext-toolbar .richtext-hint-target > :is(button, select) {
+  flex: 1;
+  box-sizing: border-box;
+  min-block-size: var(--richtext-command-height);
+  min-inline-size: 2.15rem;
+  padding: 0 .35rem;
+}
+.richtext-command-strip .richtext-hint-target > :is(button, select) {
+  min-inline-size: 1.75rem;
+  padding-inline: .25rem;
+  border-color: transparent;
+  background: transparent;
+}
+.richtext-command-strip .richtext-hint-target:hover > :is(button, select) {
+  border-color: var(--border);
+  background: white;
+  filter: none;
+}
+.editor-operation-header {
+  display: flex;
+  align-items: center;
+  min-height: 1.95rem;
+  background: var(--frame);
+}
+.richtext-operations { max-width: 65%; overflow-x: auto; }
+.richtext-operations .richtext-toolbar { padding-inline-end: 0; }
+.richtext-operations .richtext-hint-target > .richtext-command-symbol { font-size: 1rem; }
+.editor-document-title {
+  flex: 1;
+  min-width: 0;
+  padding-inline: .35rem;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.richtext-toolbar .richtext-command-glyph[data-sample] {
+  font-size: 1rem;
+  line-height: 1;
+}
+.richtext-toolbar .richtext-command-glyph[data-sample="bold"] { font-weight: 700; }
+.richtext-toolbar .richtext-command-glyph[data-sample="italic"] { font-style: italic; }
+.richtext-toolbar .richtext-command-glyph[data-sample="small"] { font-size: .72rem; }
+.richtext-toolbar .richtext-command-glyph[data-sample="strike"] { text-decoration: line-through; }
+.richtext-toolbar .richtext-command-glyph[data-sample="emphasis"] {
+  display: grid;
+  justify-items: center;
+  row-gap: 1px;
+  font-size: .875rem;
+}
+.richtext-toolbar .richtext-command-glyph[data-sample="emphasis"]::before {
+  content: '';
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  forced-color-adjust: none;
+}
+.richtext-tabs > [aria-selected="true"] { color: var(--focus); }
+.richtext-toolbar button[aria-pressed="true"] {
   color: var(--green);
   box-shadow: inset 0 -2px var(--accent);
 }
-.richtext-tabs button[aria-selected="true"] { background: var(--surface); }
+.richtext-command-strip .richtext-hint-target > :is(button, select):enabled:active {
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+.richtext-header-position { display: inline-flex; align-items: center; gap: .25rem; }
+.richtext-table-feedback {
+  padding: .35rem var(--richtext-inline-padding, .25rem);
+  border-block-start: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.richtext-table-feedback p { margin: 0; color: #971a1a; }
+.richtext-table-actions { margin-block-start: .25rem; }
 .richtext-link-repair { margin-inline-start: .4rem; color: #971a1a; }
 .richtext-link-overlay {
   box-sizing: border-box;
@@ -53,7 +167,7 @@
 .richtext-link-overlay ul { padding-inline-start: 1.2rem; }
 .richtext-link-overlay li { margin-block: .2rem; }
 .richtext-link-overlay button { max-width: 100%; }
-.richtext-link-actions { display: flex; flex-wrap: wrap; gap: .3rem; }
+.richtext-link-actions, .richtext-table-actions { display: flex; flex-wrap: wrap; gap: .3rem; }
 .richtext-body {
   box-sizing: border-box;
   width: 100%;
@@ -65,4 +179,17 @@
 .richtext-body a { color: var(--green); text-decoration: underline; }
 .richtext-body a:not([href]) { text-decoration: underline wavy #971a1a; }
 .richtext-body :is(td, th, caption) { white-space: pre-wrap; }
+.richtext-body .reader-table .table-cell-selected {
+  background-color: #dfe9fb;
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.richtext-body .reader-table .table-cell-warning {
+  outline: 3px dashed #a52121;
+  outline-offset: -3px;
+}
+@media (forced-colors: active) {
+  .richtext-body .reader-table .table-cell-selected { outline-color: Highlight; }
+  .richtext-body .reader-table .table-cell-warning { outline-color: CanvasText; }
+}
 .richtext-body [data-ssdf-empty] { display: inline-block; width: 0; }

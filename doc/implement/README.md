@@ -59,7 +59,7 @@ Pageの親の変更と末尾への移動には `POST /api/v1/workshops/{key}/tre
 
 移動先のBook内でIDが重複する場合は、子孫を含む移動全体を取り消し、409の `conflicts` に重複したIDを返す。画面で移動に失敗したときはJavaScriptコンソールで原因を確認できる。IDの重複とBook Local Tagの一時停止は、ブラウザの `sousarc-tree-move-notice` イベントでも通知する。
 
-SSDFは schema_version と doc-root を持つ。v1の文書を読み書きできる。コードブロックと本文リンクはv2以降、斜体・小字・打ち消し線はv3で保存する。セクションと表に anchor を付ける。ノードに割り当てた64bitキーはBase64URL文字列で渡し、ブラウザの数値変換を避ける。本文保存は名前付きMessagePackをZstd圧縮し、転送は展開したMessagePack。設定の展開後上限は既定128MiBで、投入・取得・保存・再索引で共用する。WASMが共有型で受信値をデコードし、型付きノードをReactが描画する。画面切替・ログアウト後は古い応答を破棄する。[作成・更新API](editor.md#共通契約)
+SSDFは schema_version と doc-root を持つ。v1の文書を読み書きできる。コードブロックと本文リンクはv2以降、斜体・小字・打ち消し線はv3以降で保存する。表を含む本文はv4以降で保存し、表に見出しの位置、結合セルに行数と列数を持たせる。[表の構造と互換性](editor.md#表の構造と互換性)を参照。v5では著者が登録した文書リンクを `metadata.links` に保存できる。[周辺関係の取得](external-api.md#周辺関係の取得)を参照。セクションと表に anchor を付ける。ノードに割り当てた64bitキーはBase64URL文字列で渡し、ブラウザの数値変換を避ける。本文保存は名前付きMessagePackをZstd圧縮し、転送は展開したMessagePack。設定の展開後上限は既定128MiBで、投入・取得・保存・再索引で共用する。WASMが共有型で受信値をデコードし、型付きノードをReactが描画する。画面切替・ログアウト後は古い応答を破棄する。[作成・更新API](editor.md#共通契約)
 
 管理CLI `sousarc-authority seed-sprites --owner USER --config FILE` は登録済み利用者を解決してサンプル一式を原子的に投入する。fjall の投入時は権威を停止してからCLIを開く。元のBook・Pageキーと順序を保存し、同一所有者の再実行では二重生成しない。他の所有者とのキー衝突では一式を変更せずにエラーを返す。モックのタグはBook配下のタグ定義として保存する。タグの所属と付与先を個別に記録し、サンプルではBook自身にこのタグを1件付与する。Tagsから関連するBookに移動できる。
 
@@ -79,3 +79,5 @@ SSDFは schema_version と doc-root を持つ。v1の文書を読み書きでき
 2. PostgreSQL、fjall、SSDF/WASMを専用Worktreeで実装し、契約試験と7本文の往復で照合する。
 3. 認証、文書取得・検索、Reactを接続し、両DBで同じ公開HTTPS入口から検証する。
 4. Passkey・ML-DSAの登録と再ログイン、認証器追加、メール復旧、無権限アクセス、再起動後の閲覧、索引の一致を試す。「交換札」と「受け取る」は「スプライトの通貨」の同じ節を指す。誤PIN・期限切れ・同時消費・証明書不一致・古い画面応答も検証する。親が統合した版でGraphifyを再生成する。
+
+外部クライアント用の文書取得・検索・書き込みと認可は[外部APIの契約](external-api.md)と[OpenAPI定義](external-api.openapi.json)を参照。

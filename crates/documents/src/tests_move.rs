@@ -173,6 +173,7 @@ async fn verify_persisted_move<
   let app = writer_app(&store, MAX_BYTES);
   let edit_path = format!("/documents/{}/edit", b.root.key);
   let update = UpdateDocument {
+    links: None,
     tag_changes: Default::default(),
     short_summary: None,
     overview_markdown: None,
@@ -297,6 +298,7 @@ async fn verify_persisted_move<
   assert_eq!(hits[0].entry, snapshot.entry);
   assert!(hits[0].anchor.is_some());
   let rename = UpdateDocument::<Document> {
+    links: None,
     tag_changes: Default::default(),
     short_summary: None,
     overview_markdown: None,
@@ -702,6 +704,7 @@ async fn a_save_started_before_move_retries_with_effective_parent_and_preserves_
   let app = writer_app(&store, MAX_BYTES);
   let owner = Some(&b.owner);
   let update = UpdateDocument {
+    links: None,
     tag_changes: Default::default(),
     short_summary: None,
     overview_markdown: None,

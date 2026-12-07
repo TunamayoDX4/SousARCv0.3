@@ -27,6 +27,7 @@ use uuid::Uuid;
 pub(crate) struct DocumentState {
   pub(crate) store: SharedStore,
   pub(crate) max_bytes: usize,
+  pub(crate) max_relation_hops: std::num::NonZeroU32,
   pub(crate) dictionary: Option<Arc<DictionaryAnalyzer>>,
 }
 
@@ -52,6 +53,8 @@ pub fn router_with_dictionary(
     .with_state(DocumentState {
       store,
       max_bytes,
+      max_relation_hops:
+        sousarc_model::external::default_max_relation_hops(),
       dictionary,
     })
 }

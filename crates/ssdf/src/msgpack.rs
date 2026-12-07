@@ -3,7 +3,8 @@ use rmp::{Marker, decode};
 use serde::de::DeserializeOwned;
 
 const MAX_DEPTH: usize = 128;
-const ARRAY_FIELDS: &[&str] = &["children", "entries", "tags"];
+const ARRAY_FIELDS: &[&str] =
+  &["children", "entries", "tags", "links"];
 
 pub(crate) fn object<T: DeserializeOwned>(
   bytes: &[u8],

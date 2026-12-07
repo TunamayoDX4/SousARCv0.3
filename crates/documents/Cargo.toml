@@ -4,8 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+sousarc-transport = { path = "../transport" }
 anyhow.workspace = true
 async-trait.workspace = true
+base64 = "0.22"
 sha2 = "0.10"
 axum.workspace = true
 rmp-serde.workspace = true
@@ -18,6 +20,7 @@ sousarc-ssdf = { path = "../ssdf" }
 sousarc-store.workspace = true
 tokio.workspace = true
 tracing = "0.1"
+url = "2"
 uuid.workspace = true
 
 [dev-dependencies]

@@ -11,11 +11,11 @@
 | メソッドとパス | 用途 |
 | --- | --- |
 | `GET /api/v1/search?q=語&workshop=UUID` | v0.3既存クライアント用。正規化した前方一致で節とツリー順を保持し、従来のMessagePack Hit配列を返す。 |
-| `POST /api/v1/search` | JSONで条件を受けて文書ごとに最高の一致箇所を返す。ブラウザはログイン時のCookie、同一オリジン、`X-SousARC-CSRF: 1` を使う。 |
+| `QUERY /api/v1/search` | JSONで条件を受けて文書ごとに最高の一致箇所を返す。ブラウザはログイン時のCookie、同一オリジン、`X-SousARC-CSRF: 1` を使う。 |
 | `GET /api/v1/search/capabilities` | 任意の `workshop`・`book` に対して許可された方式・前処理、辞書名・指紋、利用可能な場合はベクトルモデル名を返す。 |
 | `GET /api/v1/search/books/{book}/snapshot` | Bookの閲覧可能な検索データを `{revision, documents}` で返す。全件を転送できる予算を超えると413を返す。 |
 | `GET /api/v1/search/books/{book}/revision` | 同じ閲覧範囲の現在の版を返す。権限・文書更新・解析設定の照合に使う。 |
-| `POST /api/v1/search/delegations`、`POST /api/v1/mcp` | ブラウザセッションからBook限定の検索権限を委任する。ツール引数の検索条件は通常のPOSTと共通。Bookは委任時に決まる。[MCP接続例](search-mcp.md) |
+| `POST /api/v1/search/delegations`、`POST /api/v1/mcp` | ブラウザセッションからBook限定の検索権限を委任する。ツール引数の検索条件は詳細検索のQUERYと共通。Bookは委任時に決まる。[MCP接続例](search-mcp.md) |
 
 たとえば、編集中の文書から「交換札」に関連するタグを探す要求は次のようになる。UUIDを手元のWorkShop・文書に置き換えて送る。
 
@@ -51,7 +51,7 @@
 
 ## Book内検索と辞書
 
-コンテンツサーバーはBookスナップショットをセッション別に最大120秒保持する。ヒット時にも権威へ資格情報を送り、閲覧権限と版を確認する。ブラウザは完全なBookを取得できると、Worker内のWASMで検索し、結果を表示する前に権威へ版を再照合する。このためローカル計算時も接続が必要になる。スナップショットが大きい場合やローカル実行が使えない場合は、同じ条件で権威のPOSTを使う。
+コンテンツサーバーはBookスナップショットをセッション別に最大120秒保持する。ヒット時にも権威へ資格情報を送り、閲覧権限と版を確認する。ブラウザは完全なBookを取得できると、Worker内のWASMで検索し、結果を表示する前に権威へ版を再照合する。このためローカル計算時も接続が必要になる。スナップショットが大きい場合やローカル実行が使えない場合は、同じ条件で権威のQUERYを使う。
 
 Lindera 7.3.0の辞書は配備ごとに1つ選ぶ。IPADICは形態素解析を選んだBook検索に限りブラウザへ読み込む。IPADIC-NEologdは権威で実行する。ベクトル方式は文字の1-gramと2-gramの出現頻度を使う。[辞書の設定と実測比較](lindera.md)
 
@@ -69,6 +69,6 @@ Lindera 7.3.0の辞書は配備ごとに1つ選ぶ。IPADICは形態素解析を
 
 FjallとPostgreSQLをそれぞれ公開HTTPS入口に接続し、Bookを指定したJSON検索とMCP委任検索について、ヒット順・アンカー・近接加点・方式別根拠の一致を確認した。ログアウト後には同じ委任とキャッシュ済みBookの取得が401になる。権威側の回帰試験には、他の所有者、Book外のリンク、削除、移動、検索中の版変更を含めた。親2段の経路が直接リンクを上回る例は、件数上限1・中間文書を除く種類フィルタを同時に指定して検証した。
 
-ChromiumではIPADICを使うBook検索が権威の検索POSTを呼ばずに同じ順位を表示し、IPADIC-NEologdの配備では同じ条件のPOSTで結果が返ることを確認した。小数の差も検出できるよう、別の試験ではWeb Workerの全応答とネイティブの全応答を比較する。実行手順と評価データは各資料を参照。[検索と辞書の実測](lindera.md)・[QAフィクスチャ](../../tests/search-fixtures/README.md)・[Orcaの担当記録](orca.md)
+ChromiumではIPADICを使うBook検索が権威の詳細検索を呼ばずに同じ順位を表示し、IPADIC-NEologdの配備では同じ検索条件で結果が返ることを確認した。小数の差も検出できるよう、別の試験ではWeb Workerの全応答とネイティブの全応答を比較する。実行手順と評価データは各資料を参照。[検索と辞書の実測](lindera.md)・[QAフィクスチャ](../../tests/search-fixtures/README.md)・[Orcaの担当記録](orca.md)
 
 公開入口と画面のPlaywright試験はFjall・PostgreSQLで計160ケースを確認した。途中のストレージ更新と試験用バイナリの並行ビルドが重なった2ケースは、ビルド完了後に同じ条件で個別に再実行して通過した。別途、NEologdの権威フォールバックと辞書未設定のBook検索も検証した。

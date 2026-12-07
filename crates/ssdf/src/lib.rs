@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod document;
+pub mod external;
 mod msgpack;
 mod overview;
 #[cfg(not(target_arch = "wasm32"))]
@@ -10,17 +11,18 @@ mod storage;
 mod wasm;
 
 pub use document::{
-  Document, search_fields, visit_internal_links,
+  Document, WriteDocument, search_fields, search_node_fields,
+  visit_body_link_hrefs, visit_internal_links,
 };
 pub use overview::{
   Overview, analyze_overview, analyze_overview_with_links,
   legacy_overview, remap_overview_links, summary_units,
-  try_analyze_overview,
+  try_analyze_overview, visit_overview_link_hrefs,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use storage::{from_mock, pack, pack_with_limit, unpack};
 #[cfg(target_arch = "wasm32")]
-pub use wasm::{decode, encode_write};
+pub use wasm::{decode, encode_write, upgrade_table_body};
 
 use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;

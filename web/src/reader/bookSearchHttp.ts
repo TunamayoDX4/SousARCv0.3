@@ -11,9 +11,9 @@ export async function fetchSearch(path: string, { signal, body, accept = jsonTyp
   const headers: Record<string, string> = { Accept: accept, 'X-SousARC-CSRF': '1' }
   if (body !== undefined) headers['Content-Type'] = jsonType
   const response = await fetch(path, {
-    method: body === undefined ? 'GET' : 'POST',
+    method: body === undefined ? 'GET' : 'QUERY',
     credentials: 'same-origin',
-    // With no-referrer, Firefox sends Origin: null for a POST in same-origin mode.
+    // With no-referrer, Firefox sends Origin: null for a body-bearing request in same-origin mode.
     mode: body === undefined ? 'same-origin' : 'cors',
     redirect: 'error',
     cache: 'no-store',

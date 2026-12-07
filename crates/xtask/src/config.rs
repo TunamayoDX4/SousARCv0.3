@@ -223,9 +223,16 @@ pub(crate) fn tables(root: &Path) -> Result<(Table, Table)> {
     })?;
     authority.insert(section.into(), value);
   }
-  let max_bytes = authority["authority"].get("max_document_bytes")
-    .context("Missing authority.max_document_bytes in examples/local.toml")?
-    .clone();
+  let mut limits = Table::new();
+  for key in ["max_document_bytes", "max_relation_hops"] {
+    let value =
+      authority["authority"].get(key).with_context(|| {
+        format!(
+          "Missing authority.{key} in examples/local.toml"
+        )
+      })?;
+    limits.insert(key.into(), value.clone());
+  }
   let mut web = example
     .remove("content")
     .context("Missing [content] in examples/local.toml")?;
@@ -237,10 +244,6 @@ pub(crate) fn tables(root: &Path) -> Result<(Table, Table)> {
     .as_table_mut()
     .context("[content] must be a TOML table")?
     .insert("ui_dir".into(), Value::String(ui_dir.into()));
-  let limits = Table::from_iter([(
-    "max_document_bytes".into(),
-    max_bytes,
-  )]);
   let content = Table::from_iter([
     ("content".into(), web),
     ("authority".into(), Value::Table(limits)),
@@ -300,11 +303,19 @@ mod tests {
     assert_eq!(content.len(), 2);
     assert_eq!(
       content["authority"].as_table().unwrap().len(),
-      1
+      2
     );
     assert_eq!(
       content["authority"]["max_document_bytes"],
       authority["authority"]["max_document_bytes"]
+    );
+    assert_eq!(
+      authority["authority"]["max_relation_hops"].as_integer(),
+      Some(8)
+    );
+    assert_eq!(
+      content["authority"]["max_relation_hops"],
+      authority["authority"]["max_relation_hops"]
     );
     assert_eq!(
       content["content"]["cert"].as_str(),

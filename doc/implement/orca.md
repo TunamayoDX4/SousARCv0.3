@@ -231,3 +231,67 @@ Run `run_32242af1e15c`。設計の基点は `181df3241b8de2e9b78e51d57cf44ecb27e
 | 統合レビュー・toolbar-audit | `task_fb48863323c6` / `ctx_d2287b2d5fc6` | GPT-6.2-Sol xhigh | `a392870b969697be5d6e878345d511f599016cbb` を検証 |
 
 レビューで再現した追加タブのEndキー試験を `3712112` で修正し、表から出た際に戻り先タブが画面外に残るケースを `f7ff88b` で修正した。結合試験で文書情報を展開すると本文がフッターのボタンに重なることを確認し、`ca36b34` で上下余白をスクロール領域の内側に移した。
+
+## 文書の外部API
+
+Run ID `run_73eb976fe3ce`。SSDF v4の作業状態を `65b5312` に保存し、HTTP・MCPの共通契約 `6ec2e0c` から10担当で実装した。親が公開ルーターとMCP通信を統合し、別の子Worktreeで文書操作とOAuthの監査を行った。各子Worktreeの名前は `extapi-担当ID`。モデルと推論強度は起動時の指定と実効値が一致した。
+
+| 担当（ID） | Task | Dispatch | 基点 | モデル・強度 | 成果 |
+| --- | --- | --- | --- | --- | --- |
+| 個人トークン（auth） | task_155d6df7ee55 | ctx_3f8813afd840 | 6ec2e0c | gpt-6.2-astra high | ba1156c |
+| 権威側の取得（docs） | task_f28d6768da20 | ctx_5e268a6e89b3 | 6ec2e0c | gpt-6.2-sol high | 2b547d7 |
+| SSDFノードと出力（ssdf） | task_8fa84317a8fe | ctx_d32b69e4c289 | 6ec2e0c | gpt-6.2-sol high | 277c23b |
+| 検索順位・ノード（search） | task_423d838fdbb0 | ctx_19e5a313d23a | 6ec2e0c | gpt-6.2-sol high | 8578c2d |
+| 原子的な編集（write） | task_192610abd413 | ctx_acf6069985c8 | 6ec2e0c | gpt-6.2-astra high | 9504bd6 |
+| ハンドルと配信（content） | task_f17727de7b4c | ctx_b9f789e33c63 | 6ec2e0c | gpt-6.2-astra high | 536b38d |
+| OAuthとCIMD（oauth） | task_f820da1df16b | ctx_f033cb4879da | 6ec2e0c | gpt-6.2-astra high | 0a4d100 |
+| オプション画面（web） | task_3af59d59e26c | ctx_f425f6fe5d10 | 6ec2e0c | gpt-6.2-sol high | 54226b7 |
+| HTTPS検証CLI（cli） | task_f5e5dd96a8e7 | ctx_ec9eba9cc62a | 6ec2e0c | gpt-6.2-sol high | 6fa5ee2 |
+| 両DBの結合試験（e2e） | task_6e0797987aa4 | ctx_a16b47ceae7a | 6ec2e0c | gpt-6.2-sol high | 77ec162 |
+| 文書API監査（audit） | task_7f4a1668b6de | ctx_0f344c573a94 | b7054e9 | gpt-6.2-astra high | 文書操作の監査報告 |
+| 認可・通信の監査（oauth-audit） | task_fcdc860d18ec | ctx_6d57cd92be27 | 326b87c | gpt-6.2-astra high | 認可・通信の監査報告 |
+| 同時再送の修正（pg-review） | task_c1bccf1c8376 | ctx_8669b9dc825c | 326b87c | gpt-6.2-sol high | 440d974 |
+| 読み取り中の失効（read-guards） | task_e16b9992027a | ctx_32386504b3bd | e9f2fc8 | gpt-6.2-astra high | 2dcb701 |
+| 書き込み応答の上限（receipts） | task_29d9e83bd191 | ctx_c44ebca9c589 | e9f2fc8 | gpt-6.2-sol high | e774be8 |
+| CIMDの権限・キャッシュ（oauth-policy） | task_b0c9e7937471 | ctx_3db0081f9e55 | e9f2fc8 | gpt-6.2-astra high | 017bafe |
+| 所有者による接続解除（oauth-account） | task_534c891cecb4 | ctx_de172d1807d1 | e9f2fc8 | gpt-6.2-astra high | a3615f8 |
+| トークン一覧のページング（pat-pages） | task_be1078e2c81b | ctx_88280ae3d858 | e9f2fc8 | gpt-6.2-sol high | c2dc9d0 |
+
+両監査の指摘を受けて、取得結果を返す時点での資格情報・期限・カタログ世代の照合、外部応答のサイズ検証、Book委任時のWorkshop識別子の除外、CIMDの権限・期限・戻り先の検証を追加した。公開MCPの本文上限は128 KiB。PostgreSQLで同じPage作成要求が同時に届いた場合も、版を照合して同じ保存結果を返す。検証の再現手順は[公開HTTPS入口の検証](verify-external-api.md)を参照。
+
+統合後の検証ではRustのワークスペース試験224件、Web単体試験152件、Fjall・PostgreSQLの公開HTTPSブラウザー試験58件が成功した。通常は個別に起動するPostgreSQL契約試験7件と実辞書試験2件、Chromiumでのネイティブ検索とWASM検索の一致も確認した。公開CIMDは両DBで初回取得から接続解除まで実行した。Rustの整形チェック、Clippyの警告をエラーとして扱うチェック、Webの本番ビルドも通過した。
+
+## 外部APIからの文書の周辺関係取得
+
+Run ID `run_d86b67df2459`。外部APIの統合コミット `f62acde` に共通の関係種別、明示リンク型と通信契約を追加し、`14d7525` から6つの子Worktreeに分担した。担当ごとのブランチは `ruschi/relnav-担当ID`、統合先は `ruschi/relations-integration`。指定したモデルと推論強度は全担当で起動時の実効値と一致した。
+
+| 担当（ID） | Task | Dispatch | モデル・強度 | 成果 |
+| --- | --- | --- | --- | --- |
+| SSDF v5と編集・下書き（ssdf） | task_412434028a18 | ctx_55e0911cc3d9 | gpt-6.2-sol high | a23c626 |
+| 版照合と明示リンク更新（writes） | task_ce4bee681b99 | ctx_b837851a2d0a | gpt-6.2-astra high | 85d82d2 |
+| ローカルリンクの索引（index） | task_88d1a8e9af06 | ctx_9b56d556b269 | gpt-6.2-astra high | c8e821c |
+| 権威側の関係取得（reads） | task_190d4629e63f | ctx_1cdbe516eb91 | gpt-6.2-astra high | 163dd78 |
+| ハンドル・REST・MCP（content） | task_15f51d8488b0 | ctx_6ce107ba2f51 | gpt-6.2-sol high | 25b1de9 |
+| 公開HTTPSの結合試験（e2e） | task_9209d7cb9ac8 | ctx_aaf4ad5faf0b | gpt-6.2-sol high | 63c808c |
+
+親はOpenAPI、利用例、HTTPS検証CLIを更新した。タイトル・タグ・概要のみの更新では、保存済みSSDFの本体を展開せずに本文の索引を保持する。公開APIでのタグを介した往復、可視範囲、リンクの両方向、ハンドルの再利用の例は[周辺関係の取得](external-api.md#周辺関係の取得)を参照。
+
+統合後、Rustのワークスペース試験245件、専用PostgreSQLの契約試験7件、実辞書を使う試験2件、Web単体試験154件が通過した。Rust・WASM・ProseMirror間では既存の7本文、結合表、v5の明示リンクを往復し、保存要求のバイト一致を確認した。Rustの整形とClippy、Webの本番ビルドも通過した。
+
+公開HTTPSでは外部API、オプション画面、エディタの3スイートをFjallとPostgreSQLで実行した。初回に、上下分割のレイアウトが確定する前にスクロール量を測る画面試験が1件失敗した。サイズ変更後にスクロール可能になるまで待つ形に直し、全72件が通過した。両DBで配信サーバーの再起動後もリンク元とリンク先が同じハンドルで取得できた。
+
+主作業ツリーに今回の差分を適用し、ソースと文書が統合ブランチと一致することを照合した。Graphifyは各作業ツリーで更新し、両方で5,286ノードと13,714辺が一致した。ルートの `Cargo.toml` はワークスペース設定のみで、抽出シンボルは0件だった。
+
+## 複数ホップの周辺関係取得
+
+Run `run_5bc330e95b3f` では、HTTP検証画面を含む版 `e3be4a3` を基点とし、整数と範囲の共通型を `d3098ad` で確定した。統合ブランチは `ruschi/hops-integration`。親が担当した設定の読み込みと生成は `6a71c83`。子worktreeは表の担当名に対応し、各Workerの指定モデル・推論強度は起動時の実効値と一致した。
+
+| 担当・子worktree | Task | Dispatch | モデル・強度 | 成果コミット |
+| --- | --- | --- | --- | --- |
+| 権威サーバーの探索・カーソル（hops-authority） | task_ce1303fc7ea5 | ctx_9d444cce88bc | gpt-6.2-astra high | 8316d46 |
+| REST・MCP（hops-public） | task_5ad98694cc3b | ctx_73ef38812ac1 | gpt-6.2-sol high | 0dfa05b |
+| HTTP検証画面・OpenAPI・文書（hops-webdocs） | task_94ff1e7ee681 | ctx_a95c0a27d938 | gpt-6.2-sol medium | 378fb9b |
+
+FjallとPostgreSQLの専用インスタンスで、範囲指定・循環と近道・不可視の中継先・祖先と子孫のページ送り・設定上限2と12を検証した。初回の通し試験では、先頭が `-` の有効なハンドルを検証CLIがオプションとして扱う不具合を検出した。引数処理と回帰試験を `e498038` で追加し、外部APIとHTTP検証画面の全32件が再実行で通過した。
+
+Rustのワークスペース試験258件、追加のPostgreSQL契約試験7件と辞書試験2件、Web単体試験157件が通過した。Rustの整形とClippy、Webの本番ビルドも確認した。[REST・MCPの指定例](external-api.md#距離を指定する) · [設定上限の変更](config.md#周辺関係の探索距離を変更する)

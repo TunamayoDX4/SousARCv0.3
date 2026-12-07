@@ -1,0 +1,243 @@
+use super::{
+  Block, Cell, Document, Inline, ListItem, NodeKey, Row,
+};
+use anyhow::Result;
+use comrak::{Arena, html, nodes::NodeValue as V};
+use serde_json::{Value, json};
+
+mod render;
+pub(crate) use render::render;
+
+pub(crate) fn preserve_markdown_link<'a>(
+  arena: &'a Arena<'a>,
+  node: comrak::Node<'a>,
+) {
+  // An AST link with an identical first text child is formatted as a raw
+  // autolink, even if other children follow or the URL contains angle brackets.
+  node.prepend(arena.alloc(V::Text("".into()).into()));
+  if let V::Link(link) = &mut node.data_mut().value {
+    link.url = link.url.replace('&', "&amp;");
+  }
+}
+
+pub(crate) fn code_requires_html(text: &str) -> bool {
+  text.is_empty()
+    || text
+      .contains(['`', '<', '>', '[', ']', '&', '|', '\r', '\n'])
+}
+
+pub(crate) fn markdown_code_html(text: &str) -> String {
+  let mut code = String::from("<code>");
+  html::escape(&mut code, text).expect("writing to a String");
+  code.push_str("</code>");
+  single_line_html(&code).replace('|', "&#124;")
+}
+
+fn single_line_html(html: &str) -> String {
+  html.replace('\r', "&#13;").replace('\n', "&#10;")
+}
+
+// A fence language must fit on its info line without changing Markdown syntax.
+pub(crate) fn code_language(language: &str) -> &str {
+  if language.bytes().all(|byte| {
+    byte.is_ascii_alphanumeric() || b"_+-.#".contains(&byte)
+  }) {
+    language
+  } else {
+    ""
+  }
+}
+
+#[derive(Clone, Copy)]
+enum Node<'a> {
+  Block(&'a Block),
+  Inline(&'a Inline),
+  Item(&'a ListItem),
+  Row(&'a Row),
+  Cell(&'a Cell),
+}
+
+impl<'a> Node<'a> {
+  fn descriptor(
+    self,
+  ) -> (NodeKey, &'static str, Option<&'a str>) {
+    let (key, kind, heading) = match self {
+      Self::Block(Block::Section {
+        anchor, heading, ..
+      }) => (anchor, "section", Some(heading.title.as_str())),
+      Self::Block(Block::Table { anchor, .. }) => {
+        (anchor, "table", None)
+      }
+      Self::Block(Block::Paragraph { key, .. }) => {
+        (key, "paragraph", None)
+      }
+      Self::Block(Block::Code { key, .. }) => {
+        (key, "code_block", None)
+      }
+      Self::Block(Block::Quote { key, .. }) => {
+        (key, "quote", None)
+      }
+      Self::Block(Block::List { key, .. }) => {
+        (key, "list", None)
+      }
+      Self::Inline(Inline::Text { key, .. }) => {
+        (key, "text", None)
+      }
+      Self::Inline(Inline::Code { key, .. }) => {
+        (key, "code", None)
+      }
+      Self::Inline(Inline::Strong { key, .. }) => {
+        (key, "strong", None)
+      }
+      Self::Inline(Inline::Emphasis { key, .. }) => {
+        (key, "emphasis", None)
+      }
+      Self::Inline(Inline::Italic { key, .. }) => {
+        (key, "italic", None)
+      }
+      Self::Inline(Inline::Small { key, .. }) => {
+        (key, "small", None)
+      }
+      Self::Inline(Inline::Strike { key, .. }) => {
+        (key, "strike", None)
+      }
+      Self::Inline(Inline::Link { key, .. }) => {
+        (key, "link", None)
+      }
+      Self::Item(ListItem::ListItem { key, .. }) => {
+        (key, "list_item", None)
+      }
+      Self::Row(Row::TableRow { key, .. }) => {
+        (key, "table_row", None)
+      }
+      Self::Cell(Cell::TableCell { key, .. }) => {
+        (key, "table_cell", None)
+      }
+    };
+    (
+      key.expect("validated SSDF node has a key"),
+      kind,
+      heading,
+    )
+  }
+
+  fn children(self) -> impl Iterator<Item = Self> {
+    (0..).map_while(move |index| match self {
+      Self::Block(
+        Block::Section { children, .. }
+        | Block::Quote { children, .. },
+      )
+      | Self::Item(ListItem::ListItem { children, .. }) => {
+        children.get(index).map(Self::Block)
+      }
+      Self::Block(Block::List { children, .. }) => {
+        children.get(index).map(Self::Item)
+      }
+      Self::Block(Block::Table { children, .. }) => {
+        children.get(index).map(Self::Row)
+      }
+      Self::Row(Row::TableRow { children, .. }) => {
+        children.get(index).map(Self::Cell)
+      }
+      Self::Block(Block::Paragraph { children, .. })
+      | Self::Cell(Cell::TableCell { children, .. })
+      | Self::Inline(
+        Inline::Strong { children, .. }
+        | Inline::Emphasis { children, .. }
+        | Inline::Italic { children, .. }
+        | Inline::Small { children, .. }
+        | Inline::Strike { children, .. }
+        | Inline::Link { children, .. },
+      ) => children.get(index).map(Self::Inline),
+      Self::Block(Block::Code { .. })
+      | Self::Inline(
+        Inline::Text { .. } | Inline::Code { .. },
+      ) => None,
+    })
+  }
+
+  fn find(
+    self,
+    matches: &mut impl FnMut(Self) -> bool,
+  ) -> Option<Self> {
+    if matches(self) {
+      Some(self)
+    } else {
+      self.children().find_map(|child| child.find(matches))
+    }
+  }
+
+  fn collect(
+    self,
+    parent: Option<NodeKey>,
+    filter: Option<&str>,
+    output: &mut Vec<Value>,
+  ) {
+    let (key, kind, heading) = self.descriptor();
+    let filter = filter.filter(|title| Some(*title) != heading);
+    if filter.is_none() {
+      let mut value = json!({
+        "node_handle": String::from(key),
+        "parent": parent.map(String::from),
+        "type": kind,
+      });
+      if let Some(heading) = heading {
+        value["heading"] = json!(heading);
+      }
+      output.push(value);
+    }
+    for child in self.children() {
+      child.collect(Some(key), filter, output);
+    }
+  }
+
+  fn to_value(self) -> serde_json::Result<Value> {
+    match self {
+      Self::Block(node) => serde_json::to_value(node),
+      Self::Inline(node) => serde_json::to_value(node),
+      Self::Item(node) => serde_json::to_value(node),
+      Self::Row(node) => serde_json::to_value(node),
+      Self::Cell(node) => serde_json::to_value(node),
+    }
+  }
+}
+
+pub(crate) fn nodes(
+  body: &Document,
+  heading: Option<&str>,
+) -> Vec<Value> {
+  let mut output = Vec::new();
+  Node::Block(&body.0.root).collect(None, heading, &mut output);
+  output
+}
+
+pub(crate) fn node(
+  body: &Document,
+  key: &str,
+) -> Result<Option<Value>> {
+  let Ok(key) = NodeKey::try_from(key.to_owned()) else {
+    return Ok(None);
+  };
+  Ok(
+    Node::Block(&body.0.root)
+      .find(&mut |n| n.descriptor().0 == key)
+      .map(Node::to_value)
+      .transpose()?,
+  )
+}
+
+pub(crate) fn section(
+  body: &Document,
+  heading: &str,
+  occurrence: std::num::NonZeroUsize,
+) -> Result<Option<Value>> {
+  let mut remaining = occurrence.get();
+  let section = Node::Block(&body.0.root).find(&mut |node| {
+    if node.descriptor().2 != Some(heading) {
+      return false;
+    }
+    remaining -= 1;
+    remaining == 0
+  });
+  Ok(section.map(Node::to_value).transpose()?)
+}

@@ -1,4 +1,5 @@
 //! API で共有する文書メタデータ。共有キーの外部表現は UUID の文字列。
+pub mod external;
 mod library;
 pub use library::{
   DeletedItem, LibraryCommand, LibraryResult, TransferMode,
@@ -141,6 +142,12 @@ pub struct UpdateDocument<D> {
   pub overview_markdown: Option<String>,
   #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
   pub tag_changes: BTreeMap<String, bool>,
+  #[serde(
+    default,
+    deserialize_with = "document_links",
+    skip_serializing_if = "Option::is_none"
+  )]
+  pub links: Option<Vec<external::DocumentLink>>,
 }
 
 #[derive(
@@ -247,7 +254,7 @@ pub struct MoveEntrySource {
 )]
 #[serde(deny_unknown_fields)]
 pub struct MoveEntries {
-  #[serde(deserialize_with = "move_entry_sources")]
+  #[serde(deserialize_with = "named_objects")]
   pub entries: Vec<MoveEntrySource>,
   #[serde(deserialize_with = "Option::deserialize")]
   pub destination_parent_key: Option<String>,
@@ -258,54 +265,68 @@ pub struct MoveEntries {
   pub anchor_key: Option<String>,
 }
 
-fn move_entry_sources<'de, D: serde::Deserializer<'de>>(
+fn document_links<'de, D: serde::Deserializer<'de>>(
   input: D,
-) -> Result<Vec<MoveEntrySource>, D::Error> {
+) -> Result<Option<Vec<external::DocumentLink>>, D::Error> {
+  named_objects(input).map(Some)
+}
+
+fn named_objects<
+  'de,
+  D: serde::Deserializer<'de>,
+  T: Deserialize<'de>,
+>(
+  input: D,
+) -> Result<Vec<T>, D::Error> {
   // WASM also accepts this DTO from JSON, where struct arrays must be rejected.
   #[derive(Deserialize)]
   #[serde(transparent)]
-  struct NamedSource(
-    #[serde(deserialize_with = "named_move_entry_source")]
-    MoveEntrySource,
+  #[serde(bound(deserialize = "T: Deserialize<'de>"))]
+  struct Named<T>(
+    #[serde(deserialize_with = "named_object")] T,
   );
 
   Ok(
-    Vec::<NamedSource>::deserialize(input)?
+    Vec::<Named<T>>::deserialize(input)?
       .into_iter()
       .map(|source| source.0)
       .collect(),
   )
 }
 
-fn named_move_entry_source<'de, D: serde::Deserializer<'de>>(
+fn named_object<
+  'de,
+  D: serde::Deserializer<'de>,
+  T: Deserialize<'de>,
+>(
   input: D,
-) -> Result<MoveEntrySource, D::Error> {
+) -> Result<T, D::Error> {
   use serde::de::{
     MapAccess, Visitor, value::MapAccessDeserializer,
   };
 
-  struct SourceVisitor;
-  impl<'de> Visitor<'de> for SourceVisitor {
-    type Value = MoveEntrySource;
+  struct ObjectVisitor<T>(std::marker::PhantomData<T>);
+  impl<'de, T: Deserialize<'de>> Visitor<'de>
+    for ObjectVisitor<T>
+  {
+    type Value = T;
 
     fn expecting(
       &self,
       f: &mut std::fmt::Formatter,
     ) -> std::fmt::Result {
-      f.write_str("a named move entry source")
+      f.write_str("a named object")
     }
 
     fn visit_map<M: MapAccess<'de>>(
       self,
       map: M,
     ) -> Result<Self::Value, M::Error> {
-      MoveEntrySource::deserialize(MapAccessDeserializer::new(
-        map,
-      ))
+      T::deserialize(MapAccessDeserializer::new(map))
     }
   }
 
-  input.deserialize_map(SourceVisitor)
+  input.deserialize_map(ObjectVisitor(std::marker::PhantomData))
 }
 
 #[derive(

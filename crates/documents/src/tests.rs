@@ -966,3 +966,6 @@ mod library;
 
 #[path = "tests_search.rs"]
 mod search_api;
+
+#[path = "mutations/external_edit/tests.rs"]
+mod external_writes;

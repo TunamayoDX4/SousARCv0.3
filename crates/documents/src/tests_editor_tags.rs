@@ -30,6 +30,7 @@ fn changes(
     body: None,
     short_summary: None,
     overview_markdown: None,
+    links: None,
     tag_changes: tags
       .iter()
       .map(|(tag, assigned)| (tag.key.clone(), *assigned))

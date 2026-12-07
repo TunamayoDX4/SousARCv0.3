@@ -344,6 +344,7 @@ async fn verify_cross_book_branches<
     body: Some(sample_body("Working text")),
     short_summary: None,
     overview_markdown: None,
+    links: None,
     tag_changes: Default::default(),
   };
   let saved: SaveReceipt =
@@ -830,6 +831,7 @@ async fn cas_retry_uses_new_ancestor_order_and_preserves_new_child_and_draft()
             body: Some(sample_body("Concurrent text")),
             short_summary: None,
             overview_markdown: None,
+            links: None,
             tag_changes: Default::default(),
           },
         )

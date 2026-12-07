@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { EditorState } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import type { EditableBody } from '../reader/types.ts'
@@ -18,16 +18,24 @@ export function forgetEditorSession(sessionId: string) {
 
 interface Props {
   sessionId: string
-  initialBody: EditableBody
+  title: string
+  children: ReactNode
+  onAddBody: () => void
+  initialBody: EditableBody | null
   onChange: (body: EditableBody) => void
 }
 
-export function RichTextEditor({ sessionId, initialBody, onChange }: Props) {
+export function RichTextEditor({ sessionId, initialBody, onChange, onAddBody, title, children }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const current = useRef({ initialBody, onChange })
   const [editor, setEditor] = useState<{ state: EditorState; view: EditorView } | null>(null)
   useLayoutEffect(() => { current.current = { initialBody, onChange } }, [initialBody, onChange])
+  const hasBody = !!initialBody
   useLayoutEffect(() => {
+    if (!hasBody || !current.current.initialBody) {
+      setEditor(null)
+      return
+    }
     const state = sessions.get(sessionId) ?? createEditorState(current.current.initialBody)
     sessions.set(sessionId, state)
     const view = new EditorView(host.current, {
@@ -46,10 +54,13 @@ export function RichTextEditor({ sessionId, initialBody, onChange }: Props) {
     })
     setEditor({ view, state })
     return () => { view.destroy() }
-  }, [sessionId])
+  }, [sessionId, hasBody])
 
   return <div className="richtext-editor">
-    {editor && <Toolbar key={sessionId} state={editor.state} view={editor.view} />}
-    <div className="richtext-stage" ref={host} />
+    <Toolbar state={editor?.state} view={editor?.view} title={title} settings={children}>
+      {hasBody ? <div className="richtext-stage" ref={host} />
+        : <div className="editor-empty"><p>本文はありません。</p>
+            <button type="button" onClick={onAddBody}>本文を追加</button></div>}
+    </Toolbar>
   </div>
 }

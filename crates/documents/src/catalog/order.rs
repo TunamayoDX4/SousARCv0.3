@@ -33,6 +33,17 @@ impl Group {
     }
   }
 
+  pub(crate) fn tags(
+    workshop: Uuid,
+    parent: Option<Uuid>,
+  ) -> Self {
+    Self {
+      workshop,
+      parent,
+      kind: Kind::Tag,
+    }
+  }
+
   pub(crate) fn of(entry: &Entry) -> Option<Self> {
     let workshop = parse_key(entry.workshop.as_deref()?)?;
     let parent = match (
@@ -299,7 +310,7 @@ impl Projection {
     });
   }
 
-  pub(super) fn children(
+  pub(crate) fn children(
     &self,
     workshop: Uuid,
     parent: Uuid,

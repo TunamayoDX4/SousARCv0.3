@@ -113,6 +113,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arrayvec"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
+
+[[package]]
 name = "asn1-rs"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -361,6 +367,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "blake3"
+version = "1.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+dependencies = [
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq",
+ "cpufeatures 0.3.1",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -571,6 +590,15 @@ dependencies = [
  "rustc-hash",
  "smallvec",
  "typed-arena",
+]
+
+[[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
 ]
 
 [[package]]
@@ -1499,6 +1527,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -2780,6 +2809,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-streams",
  "web-sys",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -3226,13 +3256,18 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.22.1",
+ "httpdate",
  "lettre",
  "mime",
+ "reqwest",
  "serde",
  "serde_json",
+ "sousarc-documents",
+ "sousarc-fjall",
  "sousarc-model",
  "sousarc-store",
  "subtle",
+ "tempfile",
  "tokio",
  "tower",
  "url",
@@ -3246,6 +3281,7 @@ name = "sousarc-authority"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
  "axum-server",
  "clap",
@@ -3255,6 +3291,7 @@ dependencies = [
  "sousarc-documents",
  "sousarc-fjall",
  "sousarc-lindera",
+ "sousarc-mcp",
  "sousarc-model",
  "sousarc-postgres",
  "sousarc-store",
@@ -3271,19 +3308,31 @@ name = "sousarc-content"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
  "axum-server",
+ "base64 0.22.1",
+ "blake3",
  "clap",
+ "getrandom 0.3.4",
  "reqwest",
  "serde",
  "serde_json",
  "sha2",
+ "sousarc-fjall",
  "sousarc-lindera",
+ "sousarc-mcp",
+ "sousarc-model",
+ "sousarc-search",
+ "sousarc-ssdf",
+ "sousarc-store",
  "sousarc-transport",
  "tempfile",
  "tokio",
  "tokio-util",
+ "tower",
  "tower-http",
+ "url",
  "uuid",
 ]
 
@@ -3294,6 +3343,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "rmp-serde",
  "serde",
  "serde_json",
@@ -3305,10 +3355,12 @@ dependencies = [
  "sousarc-search",
  "sousarc-ssdf",
  "sousarc-store",
+ "sousarc-transport",
  "tempfile",
  "tokio",
  "tower",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -3338,6 +3390,16 @@ dependencies = [
  "sousarc-ssdf",
  "tempfile",
  "zip",
+]
+
+[[package]]
+name = "sousarc-mcp"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3409,9 +3471,11 @@ name = "sousarc-transport"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "axum",
  "rustls",
  "rustls-pemfile",
  "serde",
+ "serde_json",
  "toml",
 ]
 
@@ -4586,12 +4650,17 @@ dependencies = [
  "clap",
  "libc",
  "ratatui",
+ "reqwest",
  "serde",
  "serde_json",
+ "sousarc-model",
+ "sousarc-ssdf",
  "sousarc-transport",
  "tempfile",
+ "tokio",
  "toml",
  "tui-input",
+ "uuid",
 ]
 
 [[package]]

@@ -6,6 +6,7 @@ mod menu;
 #[cfg(target_os = "linux")]
 mod preview;
 mod tui;
+mod verify_external_api;
 mod wizard;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -65,6 +66,8 @@ enum Task {
   },
   /// Run the Rust, WASM and Node SSDF round-trip checks.
   TestWasm,
+  /// Verify the deployed public document API over HTTPS.
+  VerifyExternalApi(verify_external_api::Options),
 }
 
 #[derive(
@@ -95,7 +98,15 @@ fn main() -> Result<()> {
   let task = if interactive {
     None
   } else {
-    Some(Cli::parse().task)
+    let cli = Cli::try_parse().unwrap_or_else(|error| {
+      if env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("verify-external-api"))
+      {
+        verify_external_api::safe_argument_error(error).exit();
+      }
+      error.exit()
+    });
+    Some(cli.task)
   };
   let directory = env::current_dir()?;
   let root = directory
@@ -124,6 +135,7 @@ fn execute(root: &Path, task: &Task) -> Result<()> {
   let _lock = match task {
     Task::DevCerts { .. }
     | Task::GenConfig { .. }
+    | Task::VerifyExternalApi(_)
     | Task::Preview {
       action: PreviewAction::Status,
     } => None,
@@ -149,6 +161,9 @@ fn execute(root: &Path, task: &Task) -> Result<()> {
       build::deploy(root, dest, *release)
     }
     Task::TestWasm => build::test_wasm(root),
+    Task::VerifyExternalApi(options) => {
+      verify_external_api::run(options)
+    }
     Task::Preview { action } => run_preview(root, *action),
   }
 }

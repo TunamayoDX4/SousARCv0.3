@@ -12,7 +12,7 @@ test('uses the same credentialed JSON POST for each scope when Worker is unavail
   const requests: object[] = []
   t.mock.method(globalThis, 'fetch', async (path, options) => {
     assert.equal(path, '/api/v1/search')
-    assert.equal(options.method, 'POST')
+    assert.equal(options.method, 'QUERY')
     assert.equal(options.credentials, 'same-origin')
     assert.equal(options.cache, 'no-store')
     assert.equal(options.mode, 'cors')

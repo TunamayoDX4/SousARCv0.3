@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+sousarc-mcp = { path = "../mcp" }
+async-trait.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 axum-server = { version = "0.9", features = ["tls-rustls-no-provider"] }

@@ -10,7 +10,7 @@ import { TextSelection, type Command, type Transaction } from 'prosemirror-state
 import type { EditorView } from 'prosemirror-view'
 import { bodyToDoc, docToBody } from '../src/editor/adapter.ts'
 import { headingCommand, inlineCommand, insertCode, insertTable, linkCommand, listCommand, markActive, nextCell,
-  paragraphCommand, quoteCommand, tableCommand } from '../src/editor/commands.ts'
+  paragraphCommand, quoteCommand, setTableHeader, tableCommand } from '../src/editor/commands.ts'
 import { freshSlice } from '../src/editor/identity.ts'
 import { linkIssue, newKey, schema } from '../src/editor/schema.ts'
 import { createEditorState } from '../src/editor/state.ts'
@@ -79,6 +79,19 @@ test('all seven seeded v1 documents round trip with the keys derived by the SSDF
       node.children?.forEach((child: Record<string, unknown>, i: number) => assign(child, [...path, i]))
     }
     assign(original['doc-root'], [])
+    // The edit snapshot upgrades these seeded v1 tables before the adapter sees them.
+    function migrateSeed(node: Record<string, any>) {
+      if (node.type === 'table') {
+        node.header_position = 'first_row'
+        original.schema_version = 4
+        node.children.forEach((row: any, i: number) => row.children.forEach((cell: any) => {
+          assert.equal(cell.header, i === 0)
+          delete cell.header
+        }))
+      }
+      node.children?.forEach(migrateSeed)
+    }
+    migrateSeed(original['doc-root'])
     const state = createEditorState(original)
     state.doc.check()
     assert.deepEqual(docToBody(state.doc), original)
@@ -100,6 +113,23 @@ test('no-op retains leaf boundaries, empty wrappers, duplicate mark types, nesti
   doc.check()
   assert.deepEqual(docToBody(schema.nodeFromJSON(doc.toJSON())), original)
   assert.deepEqual(docToBody(bodyToDoc({ ...body(), schema_version: 2 })).schema_version, 2)
+})
+
+test('v5 retains authored link metadata through document JSON and prose edits', () => {
+  for (const metadata of [undefined, {}, { links: [] }, { links: [
+    { href, label: '章' }, { href: 'https://sousarc.example/?read=author%2Fbook' },
+  ] }]) {
+    const original: EditableBody = { ...body(para(text('本文'))), schema_version: 5,
+      ...(metadata !== undefined && { metadata }) }
+    const restored = schema.nodeFromJSON(bodyToDoc(original).toJSON())
+    assert.deepEqual(docToBody(restored), original)
+    const e = editing(original)
+    e.select(e.pos('paragraph') + 1)
+    e.type('追記')
+    assert.equal(e.body.schema_version, 5)
+    assert.equal(Object.hasOwn(e.body, 'metadata'), metadata !== undefined)
+    assert.deepEqual(e.body.metadata, metadata)
+  }
 })
 
 test('v3 keeps nested wrapper identities, and an earlier v2 block does not hide later v3 styles', () => {
@@ -342,11 +372,12 @@ test('table editing keeps caption, row and cell keys, and recomputes header grou
   e.run(insertTable)
   e.type('見出し')
   const original = e.body['doc-root'].children[0] as any
-  e.run(tableCommand('row-header'))
+  assert.equal(original.header_position, 'first_row')
   assert.equal(e.doc.nodeAt(e.pos('table_head'))?.child(0).child(0).attrs.scope, 'col')
   e.run(tableCommand('col-add'))
   e.run(tableCommand('row-add'))
-  e.run(tableCommand('cell-header'))
+  e.run(setTableHeader('first_column'))
+  e.select(e.pos('table_header', 1) + 1)
   assert.equal(e.state.selection.$from.parent.attrs.scope, 'row')
   e.run(nextCell(-1))
   e.run(tableCommand('caption'))

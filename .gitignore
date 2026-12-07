@@ -13,5 +13,7 @@
 /web/*.tsbuildinfo
 /examples/certs/
 /examples/data/
+/examples/content-data/
 
 /skills/
+/develop-assets/*

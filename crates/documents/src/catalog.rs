@@ -532,6 +532,13 @@ impl Catalog {
       .unwrap_or_else(|| &self.global[&key])
   }
 
+  pub(crate) fn global_tags(&self) -> &[Uuid] {
+    let ordered = &self.projection.ordered;
+    let start = ordered
+      .partition_point(|key| self.entries.contains_key(key));
+    &ordered[start..]
+  }
+
   pub(crate) fn visible(
     &self,
   ) -> impl Iterator<Item = (Uuid, &EntryRow)> {
@@ -692,7 +699,7 @@ impl Catalog {
   }
 }
 
-fn entry_segment(entry: &Entry) -> String {
+pub(crate) fn entry_segment(entry: &Entry) -> String {
   entry
     .id
     .as_deref()

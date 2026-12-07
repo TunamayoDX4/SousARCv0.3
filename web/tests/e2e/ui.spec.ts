@@ -337,7 +337,7 @@ test('閲覧画面は遅れて届いた本文を表示せず、壊れた SSDF �
 
     const previousRequest = page.waitForRequest(lifeUrl)
     await entryButton(tree, life).dblclick()
-    await expect(main.getByRole('status')).toHaveText('本文を読み込み中…')
+    await expect(main.getByRole('status').filter({ hasText: /^本文を読み込み中…$/ })).toBeVisible()
     expect(await staleReady.promise).toBe(200)
     await entryButton(tree, culture).dblclick()
     await expectDocument(main, culture)
@@ -424,7 +424,7 @@ test('閲覧タブの空画面、読み位置、検索と再読み込みを同�
     const requested = page.waitForResponse(response => {
       const url = new URL(response.url())
       const request = response.request()
-      if (url.pathname !== '/api/v1/search' || request.method() !== 'POST') return false
+      if (url.pathname !== '/api/v1/search' || request.method() !== 'QUERY') return false
       const body = request.postDataJSON()
       return body.query === '受け取る' && body.workshop == null && body.book == null
     })

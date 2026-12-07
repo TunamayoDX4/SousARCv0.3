@@ -1,23 +1,41 @@
-[
-  {
-    "id": "basic",
-    "label": "基本",
-    "commands": ["heading", "paragraph", "italic", "bold", "small", "strike", "emphasis", "bullet-list", "ordered-list", "quote", "external-link", "internal-link", "inline-code", "undo", "redo"]
+{
+  "operations": {
+    "label": "操作",
+    "commands": ["undo", "redo"]
   },
-  {
-    "id": "insert",
-    "label": "挿入",
-    "commands": ["insert-table", "code-block"]
-  },
-  {
-    "id": "functions",
-    "label": "関数",
-    "commands": []
-  },
-  {
-    "id": "table",
-    "label": "テーブル編集",
-    "when": "table",
-    "commands": ["row-add", "row-remove", "col-add", "col-remove", "cell-header", "row-header", "col-header", "caption", "caption-remove"]
-  }
-]
+  "tabs": [
+    { "id": "document", "label": "文書", "panel": "document", "commands": [] },
+    {
+      "id": "basic",
+      "label": "基本",
+      "groups": [
+        { "label": "段落", "commands": ["heading", "paragraph"] },
+        { "label": "強調", "commands": ["italic", "bold", "emphasis"] },
+        { "label": "文字修飾", "commands": ["small", "strike"] },
+        { "label": "リスト", "commands": ["bullet-list", "ordered-list"] },
+        { "label": "引用・リンク", "commands": ["quote", "external-link", "internal-link"] },
+        { "label": "コード", "commands": ["inline-code"] }
+      ]
+    },
+    {
+      "id": "insert",
+      "label": "挿入",
+      "groups": [
+        { "label": "挿入", "commands": ["insert-table", "code-block"] }
+      ]
+    },
+    { "id": "functions", "label": "関数", "commands": [] },
+    {
+      "id": "table",
+      "label": "テーブル編集",
+      "when": "table",
+      "groups": [
+        { "label": "行", "commands": ["row-add", "row-remove"] },
+        { "label": "列", "commands": ["col-add", "col-remove"] },
+        { "label": "ヘッダ", "commands": ["header-position"] },
+        { "label": "セル", "commands": ["cell-merge", "cell-split"] },
+        { "label": "表題", "commands": ["caption", "caption-remove"] }
+      ]
+    }
+  ]
+}

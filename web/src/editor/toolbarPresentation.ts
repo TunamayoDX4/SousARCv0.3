@@ -1,0 +1,50 @@
+import { toolbarCommands, type ToolbarCommandId } from './toolbarCommands.ts'
+
+const hints = {
+  heading: '見出しのレベルを選択',
+  paragraph: '段落として編集',
+  italic: '斜体を適用',
+  bold: '太字を適用',
+  small: '小字を適用',
+  strike: '打ち消し線を適用',
+  emphasis: '傍点を適用',
+  'bullet-list': '箇条書きにする',
+  'ordered-list': '番号付きリストにする',
+  quote: '引用にする',
+  'external-link': '外部リンクを設定',
+  'internal-link': '文書への内部リンクを設定',
+  'inline-code': '行内コードを適用',
+  undo: '直前の本文操作を取り消す',
+  redo: '取り消した本文操作をやり直す',
+  'insert-table': '表を挿入',
+  'code-block': 'コードブロックを挿入',
+  'row-add': '選択した行の下に行を追加',
+  'row-remove': '選択した行を削除',
+  'col-add': '選択した列の右に列を追加',
+  'col-remove': '選択した列を削除',
+  'header-position': '表のヘッダの位置を選択',
+  'cell-merge': '選択したセルを結合',
+  'cell-split': 'セルの結合を解除',
+  caption: '表題を編集',
+  'caption-remove': '表題を削除',
+} satisfies Record<ToolbarCommandId, string>
+
+type Sample = 'italic' | 'bold' | 'small' | 'strike' | 'emphasis'
+type Presentation = { text: string; hint: string; sample?: Sample }
+
+export function getToolbarPresentation(id: ToolbarCommandId, groupLabel?: string): Presentation {
+  const hint = hints[id]
+  switch (id) {
+    case 'italic': case 'bold': case 'small': case 'strike': case 'emphasis':
+      return { hint, text: 'A', sample: id }
+    case 'undo': case 'redo':
+      return { hint, text: toolbarCommands[id].symbol }
+    case 'row-add': case 'row-remove':
+      if (groupLabel === '行') return { hint, text: id === 'row-add' ? '追加' : '削除' }
+      break
+    case 'col-add': case 'col-remove':
+      if (groupLabel === '列') return { hint, text: id === 'col-add' ? '追加' : '削除' }
+      break
+  }
+  return { hint, text: toolbarCommands[id].label }
+}

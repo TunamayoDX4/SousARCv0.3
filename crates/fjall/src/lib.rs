@@ -101,6 +101,23 @@ fn encode_key(key: &str) -> Option<Vec<u8>> {
     .then(|| [RECORD_PREFIX, key.as_bytes()].concat())
 }
 
+fn scan_records(
+  entries: impl Iterator<Item = fjall::Guard>,
+  limit: usize,
+) -> Result<Vec<Record>> {
+  entries
+    .take(limit)
+    .map(|entry| {
+      let (key, value) =
+        entry.into_inner().context("read Fjall scan entry")?;
+      let key =
+        std::str::from_utf8(&key[RECORD_PREFIX.len()..])
+          .context("invalid UTF-8 in Fjall record key")?;
+      Ok((key.to_owned(), value.to_vec()))
+    })
+    .collect()
+}
+
 #[async_trait]
 impl Store for FjallStore {
   async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
@@ -132,19 +149,37 @@ impl Store for FjallStore {
     let store = self.clone();
     spawn_blocking(move || {
       let snapshot = store.db.read_tx();
-      snapshot
-        .prefix(&store.keyspace, prefix)
-        .take(limit)
-        .map(|entry| {
-          let (key, value) = entry
-            .into_inner()
-            .context("read Fjall scan entry")?;
-          let key =
-            std::str::from_utf8(&key[RECORD_PREFIX.len()..])
-              .context("invalid UTF-8 in Fjall record key")?;
-          Ok((key.to_owned(), value.to_vec()))
-        })
-        .collect()
+      scan_records(
+        snapshot.prefix(&store.keyspace, prefix),
+        limit,
+      )
+    })
+    .await
+    .context("join Fjall scan task")?
+  }
+
+  async fn scan_before(
+    &self,
+    prefix: &str,
+    before: Option<&str>,
+    limit: usize,
+  ) -> Result<Vec<Record>> {
+    let Some(prefix) = encode_key(prefix) else {
+      return Ok(Vec::new());
+    };
+    let end = before.map(|suffix| {
+      [prefix.as_slice(), suffix.as_bytes()].concat()
+    });
+    let store = self.clone();
+    spawn_blocking(move || {
+      let snapshot = store.db.read_tx();
+      let entries = match end {
+        Some(end) => {
+          snapshot.range(&store.keyspace, prefix..end)
+        }
+        None => snapshot.prefix(&store.keyspace, prefix),
+      };
+      scan_records(entries.rev(), limit)
     })
     .await
     .context("join Fjall scan task")?

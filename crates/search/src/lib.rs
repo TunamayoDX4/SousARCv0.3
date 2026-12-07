@@ -98,6 +98,24 @@ pub struct SearchResponse {
   pub incomplete: bool,
 }
 
+/// Authority search output. The public adapter adds document handles.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SearchResponseWithNodes {
+  #[serde(flatten)]
+  pub response: SearchResponse,
+  pub node_hits: Vec<NodeHit>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct NodeHit {
+  pub document_key: String,
+  /// Exact SSDF key, scoped by the document handle in the public API.
+  pub node_handle: String,
+  pub field: String,
+  pub snippet: String,
+  pub score: f64,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SearchHit {
   pub entry: Entry,
@@ -142,7 +160,7 @@ mod plan;
 mod profile;
 mod text;
 
-pub use engine::run;
+pub use engine::{run, run_with_nodes};
 pub use plan::validate_request;
 pub use profile::SearchProfile;
 pub use text::normalize;

@@ -1,0 +1,635 @@
+use super::*;
+use crate::crypto::token;
+use sousarc_model::external::{
+  ExternalAccess, GrantTarget, TargetKind,
+};
+
+const MANAGEMENT: &str = "/api-tokens";
+const REST: &str = "/api/v1/external";
+const MCP: &str = "/api/v1/mcp";
+const BOOK: &str = "01a1cdde-1b0b-7a36-8d65-29143df2e2f1";
+
+async fn login(auth: &Auth, id: &str) -> (User, Client) {
+  let user = User {
+    id: id.into(),
+    key: Uuid::now_v7().to_string(),
+    display_name: id.into(),
+  };
+  let account = Account {
+    user: user.clone(),
+    email: None,
+    generation: 1,
+    credentials: vec![],
+    recovery: vec![],
+  };
+  let cookie = token::<32>().unwrap();
+  let session = Session {
+    id: id.into(),
+    generation: 1,
+    expires: now() + 3600,
+  };
+  let mut batch = Batch::default();
+  records::insert(&mut batch, account_key(id), &account)
+    .unwrap();
+  records::insert(
+    &mut batch,
+    session_key(&hash(&cookie)),
+    &session,
+  )
+  .unwrap();
+  assert!(auth.0.store.commit(batch).await.unwrap());
+  let client = Client {
+    app: auth.router(),
+    pre: None,
+    session: Some(cookie),
+  };
+  (user, client)
+}
+
+fn bearer(value: &str) -> HeaderMap {
+  let mut headers = HeaderMap::new();
+  headers.insert(
+    header::AUTHORIZATION,
+    format!("Bearer {value}").parse().unwrap(),
+  );
+  headers
+}
+
+fn browser(client: &Client) -> HeaderMap {
+  let mut headers = HeaderMap::new();
+  headers.insert(
+    header::COOKIE,
+    format!(
+      "{SESSION_COOKIE}={}",
+      client.session.as_ref().unwrap()
+    )
+    .parse()
+    .unwrap(),
+  );
+  headers.insert(header::ORIGIN, ORIGIN.parse().unwrap());
+  headers.insert("x-sousarc-csrf", "1".parse().unwrap());
+  headers
+}
+
+fn create(name: &str) -> Value {
+  json!({
+    "name": name,
+    "target": {"kind": "book", "key": BOOK},
+    "read": true,
+    "write": false,
+  })
+}
+
+async fn guard_passes(
+  auth: &Auth,
+  access: &ExternalAccess,
+) -> bool {
+  auth
+    .0
+    .store
+    .commit_before(
+      Batch {
+        checks: access.checks.clone(),
+        ..Default::default()
+      },
+      Some(access.expires_at),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn personal_token_is_private_and_revocable() {
+  let store: SharedStore = Arc::new(MemoryStore::default());
+  let auth =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let (user, reader) = login(&auth, "reader").await;
+  let (_, stranger) = login(&auth, "stranger").await;
+  sousarc_documents::seed_sprites(&store, &user, 8 << 20)
+    .await
+    .unwrap();
+  let issued = reader.post(MANAGEMENT, create("client")).await;
+  issued.expect(201);
+  let token = issued.field("token");
+  let id = issued.field("id");
+  assert!(token.starts_with("sarc_pat_"));
+  let expires = issued.json["expires_at"].as_u64().unwrap();
+  let listed = reader.call(MANAGEMENT, None).await;
+  listed.expect(200);
+  let created =
+    listed.json["tokens"][0]["created_at"].as_u64().unwrap();
+  assert_eq!(expires - created, 30 * 24 * 60 * 60);
+  assert_eq!(
+    listed.json,
+    json!({"tokens": [{
+      "id": id, "name": "client",
+      "target": {"kind": "book", "key": BOOK},
+      "read": true, "write": false,
+      "created_at": created, "expires_at": expires
+    }]})
+  );
+  for (key, value) in store.scan("auth/").await.unwrap() {
+    assert!(!key.contains(token));
+    assert!(!String::from_utf8_lossy(&value).contains(token));
+  }
+
+  let headers = bearer(token);
+  let access =
+    auth.personal_access(&headers, REST).await.unwrap();
+  assert_eq!(access.user, user);
+  assert_eq!(access.grant_id, id);
+  assert_eq!(
+    access.target,
+    Some(GrantTarget {
+      kind: TargetKind::Book,
+      key: BOOK.into()
+    })
+  );
+  assert!(access.read && !access.write);
+  assert_eq!(access.public_origin, ORIGIN);
+  assert_eq!(access.expires_at, expires);
+  assert!(guard_passes(&auth, &access).await);
+  assert!(auth.personal_access(&headers, MCP).await.is_ok());
+  let revoke = format!("{MANAGEMENT}/{id}");
+  let mut other_request =
+    Request::delete(&revoke).body(Body::empty()).unwrap();
+  *other_request.headers_mut() = browser(&stranger);
+  stranger
+    .send(other_request)
+    .await
+    .error(404, "not_found");
+  assert_eq!(
+    stranger.call(MANAGEMENT, None).await.json,
+    json!({"tokens":[]})
+  );
+  stranger
+    .post(MANAGEMENT, create("hidden"))
+    .await
+    .error(404, "not_found");
+  let mut req = Request::builder()
+    .method("DELETE")
+    .uri(&revoke)
+    .body(Body::empty())
+    .unwrap();
+  *req.headers_mut() = browser(&reader);
+  let result = auth.router().oneshot(req).await.unwrap();
+  assert_eq!(result.status(), StatusCode::NO_CONTENT);
+  assert_eq!(
+    result.headers()[header::CACHE_CONTROL],
+    "no-store"
+  );
+  assert_eq!(
+    reader.call(MANAGEMENT, None).await.json,
+    json!({"tokens":[]})
+  );
+  assert_eq!(
+    auth.personal_access(&headers, REST).await.unwrap_err(),
+    StatusCode::UNAUTHORIZED
+  );
+  assert!(!guard_passes(&auth, &access).await);
+  for prefix in
+    ["auth/personal/grants/", "auth/personal/bearer/"]
+  {
+    assert!(store.scan(prefix).await.unwrap().is_empty());
+  }
+}
+
+fn persisted_token(
+  batch: &mut Batch,
+  prefix: &str,
+  index: u16,
+  owner: &str,
+  generation: u64,
+) -> String {
+  let id = format!("00000000-0001-7000-8000-{index:012x}");
+  records::insert(batch, format!("{prefix}{id}"), &json!({
+    "info": {
+      "id": id, "name": format!("token-{index}"), "target": {"kind": "book", "key": BOOK},
+      "read": true, "write": false, "created_at": 1, "expires_at": 2
+    },
+    "user_key": owner, "generation": generation, "digest": format!("digest-{index}")
+  })).unwrap();
+  id
+}
+
+fn list_after(page: &Reply) -> String {
+  format!("{MANAGEMENT}?cursor={}", page.field("next_cursor"))
+}
+
+#[tokio::test]
+async fn personal_token_pages_are_bounded_through_old_generations()
+ {
+  let directory = tempfile::tempdir().unwrap();
+  let store =
+    sousarc_fjall::open(&directory.path().join("store"))
+      .unwrap();
+  let auth =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let (user, reader) = login(&auth, "reader").await;
+  let (stranger_user, stranger) =
+    login(&auth, "reader-other").await;
+  let mut batch = Batch::default();
+  let prefix = "auth/personal/grants/reader/";
+  let valid: Vec<_> = (1..=28)
+    .rev()
+    .map(|index| {
+      persisted_token(&mut batch, prefix, index, &user.key, 1)
+    })
+    .collect();
+  for index in 29..=128 {
+    let (owner, generation) = if index % 2 == 0 {
+      (&user.key, 0)
+    } else {
+      (&stranger_user.key, 1)
+    };
+    persisted_token(
+      &mut batch, prefix, index, owner, generation,
+    );
+  }
+  persisted_token(
+    &mut batch,
+    "auth/personal/grants/reader-other/",
+    129,
+    &stranger_user.key,
+    1,
+  );
+  assert!(store.commit(batch).await.unwrap());
+
+  let first = reader.call(MANAGEMENT, None).await;
+  first.expect(200);
+  assert_eq!(first.json["tokens"], json!([]));
+  assert_eq!(
+    first.json,
+    reader.call(MANAGEMENT, None).await.json
+  );
+  let next = list_after(&first);
+  stranger
+    .call(&next, None)
+    .await
+    .error(400, "invalid_request");
+  for query in ["?cursor=", "?cursor=bad", "?cursor=a&cursor=b"]
+  {
+    reader
+      .call(&format!("{MANAGEMENT}{query}"), None)
+      .await
+      .error(400, "invalid_request");
+  }
+
+  let second = reader.call(&next, None).await;
+  second.expect(200);
+  let third = reader.call(&list_after(&second), None).await;
+  third.expect(200);
+  assert_eq!(
+    second.json["tokens"].as_array().unwrap().len(),
+    25
+  );
+  assert_eq!(third.json["tokens"].as_array().unwrap().len(), 3);
+  assert!(third.json.get("next_cursor").is_none());
+  let ids = [&second, &third]
+    .into_iter()
+    .flat_map(|page| {
+      page.json["tokens"].as_array().unwrap().iter().map(
+        |row| {
+          assert_eq!(row["expires_at"], 2);
+          assert!(row.get("digest").is_none());
+          row["id"].as_str().unwrap()
+        },
+      )
+    })
+    .collect::<Vec<_>>();
+  assert_eq!(ids, valid);
+}
+
+#[tokio::test]
+async fn personal_token_cursor_survives_revoke_and_restarts_after_issuance()
+ {
+  let store: SharedStore = Arc::new(MemoryStore::default());
+  let auth =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let (user, reader) = login(&auth, "reader").await;
+  let (other, stranger) = login(&auth, "reader-other").await;
+  sousarc_documents::seed_sprites(&store, &user, 8 << 20)
+    .await
+    .unwrap();
+  sousarc_documents::seed_sprites_with_fresh_keys(
+    &store,
+    &other,
+    8 << 20,
+    true,
+  )
+  .await
+  .unwrap();
+  let mut batch = Batch::default();
+  let ids: Vec<_> = (1..=26)
+    .map(|index| {
+      persisted_token(
+        &mut batch,
+        "auth/personal/grants/reader/",
+        index,
+        &user.key,
+        1,
+      )
+    })
+    .collect();
+  assert!(store.commit(batch).await.unwrap());
+
+  let first = reader.call(MANAGEMENT, None).await;
+  first.expect(200);
+  let next = list_after(&first);
+  let revoke = format!("{MANAGEMENT}/{}", ids[1]);
+  let mut request = Request::builder()
+    .method("DELETE")
+    .uri(revoke)
+    .body(Body::empty())
+    .unwrap();
+  *request.headers_mut() = browser(&reader);
+  assert_eq!(
+    auth.router().oneshot(request).await.unwrap().status(),
+    StatusCode::NO_CONTENT
+  );
+  let workshops = store
+    .scan(&format!("documents/catalog/{}/workshop/", other.key))
+    .await
+    .unwrap();
+  let other_workshop =
+    workshops[0].0.rsplit('/').next().unwrap();
+  let mut input = create("unrelated issuance");
+  input["target"] =
+    json!({"kind":"workshop", "key":other_workshop});
+  stranger.post(MANAGEMENT, input).await.expect(201);
+  let second = reader.call(&next, None).await;
+  second.expect(200);
+  assert_eq!(second.json["tokens"][0]["id"], ids[0]);
+  assert!(second.json.get("next_cursor").is_none());
+
+  let issued =
+    reader.post(MANAGEMENT, create("new issuance")).await;
+  issued.expect(201);
+  reader
+    .call(&next, None)
+    .await
+    .error(409, "stale_cursor");
+  let restarted = reader.call(MANAGEMENT, None).await;
+  restarted.expect(200);
+  assert_eq!(
+    restarted.json["tokens"][0]["id"],
+    issued.field("id")
+  );
+}
+
+#[tokio::test]
+async fn personal_tokens_require_session_scope_and_live_account()
+ {
+  let store: SharedStore = Arc::new(MemoryStore::default());
+  let auth =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let (user, client) = login(&auth, "reader").await;
+  sousarc_documents::seed_sprites(&store, &user, 8 << 20)
+    .await
+    .unwrap();
+  let unauthenticated = Client {
+    session: None,
+    ..client.clone()
+  };
+  unauthenticated
+    .call(MANAGEMENT, None)
+    .await
+    .error(401, "unauthenticated");
+  unauthenticated
+    .post(MANAGEMENT, create("reader"))
+    .await
+    .error(401, "unauthenticated");
+
+  let mut input = create("reader");
+  input["read"] = json!(false);
+  client
+    .post(MANAGEMENT, input.clone())
+    .await
+    .error(400, "invalid_request");
+  input["write"] = json!(true);
+  input["target"]["kind"] = json!("workshop");
+  client
+    .post(MANAGEMENT, input.clone())
+    .await
+    .error(404, "not_found");
+  let workshops = store
+    .scan(&format!("documents/catalog/{}/workshop/", user.key))
+    .await
+    .unwrap();
+  let workshop = workshops[0].0.rsplit('/').next().unwrap();
+  input["target"]["key"] = json!(workshop);
+  let issued = client.post(MANAGEMENT, input).await;
+  issued.expect(201);
+  let headers = bearer(issued.field("token"));
+  let access =
+    auth.personal_access(&headers, MCP).await.unwrap();
+  assert_eq!(
+    access.target,
+    Some(GrantTarget {
+      kind: TargetKind::Workshop,
+      key: workshop.into()
+    })
+  );
+  assert!(!access.read && access.write);
+  assert_eq!(
+    auth
+      .personal_access(&headers, "/api/v1/auth")
+      .await
+      .unwrap_err(),
+    StatusCode::UNAUTHORIZED
+  );
+  for invalid in [
+    browser(&client),
+    bearer("sarc_mcp_invalid"),
+    bearer("sarc_oauth_invalid"),
+    bearer(issued.field("id")),
+    {
+      let mut duplicate = headers.clone();
+      duplicate.append(
+        header::AUTHORIZATION,
+        headers[header::AUTHORIZATION].clone(),
+      );
+      duplicate
+    },
+  ] {
+    assert_eq!(
+      auth.personal_access(&invalid, REST).await.unwrap_err(),
+      StatusCode::UNAUTHORIZED
+    );
+  }
+  let mut account =
+    load::<Account>(&store, account_key(&user.id))
+      .await
+      .unwrap()
+      .unwrap()
+      .value;
+  account.generation += 1;
+  assert!(
+    store
+      .commit(Batch {
+        writes: vec![(
+          account_key(&user.id),
+          Some(serde_json::to_vec(&account).unwrap())
+        )],
+        ..Default::default()
+      })
+      .await
+      .unwrap()
+  );
+  assert_eq!(
+    auth.personal_access(&headers, MCP).await.unwrap_err(),
+    StatusCode::UNAUTHORIZED
+  );
+  assert!(!guard_passes(&auth, &access).await);
+  client
+    .call(MANAGEMENT, None)
+    .await
+    .error(401, "unauthenticated");
+}
+
+#[tokio::test]
+async fn personal_token_issuance_checks_expiry_at_commit() {
+  use std::time::{SystemTime, UNIX_EPOCH};
+
+  let store = Arc::new(MemoryStore::default());
+  let auth =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let (user, client) = login(&auth, "reader").await;
+  sousarc_documents::seed_sprites(
+    &auth.0.store,
+    &user,
+    8 << 20,
+  )
+  .await
+  .unwrap();
+  let expires = now() + 2;
+  let key =
+    session_key(&hash(client.session.as_ref().unwrap()));
+  let session = Session {
+    id: user.id,
+    generation: 1,
+    expires,
+  };
+  store
+    .rows
+    .lock()
+    .await
+    .insert(key, serde_json::to_vec(&session).unwrap());
+  let writer = store.writer.lock().await;
+  let issue = client.post(MANAGEMENT, create("queued"));
+  tokio::pin!(issue);
+  let remaining = (UNIX_EPOCH + Duration::from_secs(expires))
+    .duration_since(SystemTime::now())
+    .unwrap();
+  tokio::select! {
+    biased;
+    _ = &mut issue => panic!("issuance completed with writer held"),
+    () = tokio::time::sleep(remaining) => {}
+  }
+  drop(writer);
+  issue.await.error(401, "unauthenticated");
+  assert!(
+    store.scan("auth/personal/").await.unwrap().is_empty()
+  );
+}
+
+#[tokio::test]
+async fn personal_token_outlives_browser_and_database_restart_until_expiry()
+ {
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("authority");
+  let headers = {
+    let store = sousarc_fjall::open(&path).unwrap();
+    let auth =
+      Auth::new(store.clone(), config_without_smtp()).unwrap();
+    let (user, client) = login(&auth, "reader").await;
+    sousarc_documents::seed_sprites(&store, &user, 8 << 20)
+      .await
+      .unwrap();
+    let issued =
+      client.post(MANAGEMENT, create("persistent")).await;
+    issued.expect(201);
+    client.post("/logout", json!({})).await.expect(200);
+    bearer(issued.field("token"))
+  };
+  let store = sousarc_fjall::open(&path).unwrap();
+  let auth =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let access =
+    auth.personal_access(&headers, REST).await.unwrap();
+  assert!(guard_passes(&auth, &access).await);
+
+  // Advance the persisted deadline to the present.
+  let key =
+    format!("auth/personal/grants/reader/{}", access.grant_id);
+  let original = store.get(&key).await.unwrap().unwrap();
+  let mut grant: Value =
+    serde_json::from_slice(&original).unwrap();
+  grant["info"]["expires_at"] = json!(now());
+  assert!(
+    store
+      .commit(Batch {
+        checks: vec![(key.clone(), Some(original))],
+        writes: vec![(
+          key,
+          Some(serde_json::to_vec(&grant).unwrap())
+        )],
+      })
+      .await
+      .unwrap()
+  );
+  assert_eq!(
+    auth.personal_access(&headers, REST).await.unwrap_err(),
+    StatusCode::UNAUTHORIZED
+  );
+  assert!(!guard_passes(&auth, &access).await);
+}
+
+#[tokio::test]
+async fn external_session_requires_csrf_and_is_revoked_on_logout()
+ {
+  let store: SharedStore = Arc::new(MemoryStore::default());
+  let auth =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let (user, client) = login(&auth, "reader").await;
+  let headers = browser(&client);
+  let access = auth.external_session(&headers).await.unwrap();
+  assert_eq!(access.user, user);
+  assert_eq!(access.target, None);
+  assert!(access.read && !access.write);
+  assert!(guard_passes(&auth, &access).await);
+  for header in ["origin", "x-sousarc-csrf"] {
+    let mut invalid = headers.clone();
+    invalid.remove(header);
+    assert_eq!(
+      auth.external_session(&invalid).await.unwrap_err(),
+      StatusCode::FORBIDDEN
+    );
+    for (method, path) in
+      [("POST", MANAGEMENT), ("DELETE", "/api-tokens/id")]
+    {
+      let mut req = Request::builder()
+        .method(method)
+        .uri(path)
+        .body(Body::empty())
+        .unwrap();
+      *req.headers_mut() = invalid.clone();
+      client.send(req).await.error(403, "forbidden");
+    }
+  }
+  let mut cross_origin = headers.clone();
+  cross_origin.insert(
+    header::ORIGIN,
+    "https://example.com".parse().unwrap(),
+  );
+  assert_eq!(
+    auth.external_session(&cross_origin).await.unwrap_err(),
+    StatusCode::FORBIDDEN
+  );
+  client.post("/logout", json!({})).await.expect(200);
+  assert_eq!(
+    auth.external_session(&headers).await.unwrap_err(),
+    StatusCode::UNAUTHORIZED
+  );
+  assert!(!guard_passes(&auth, &access).await);
+}

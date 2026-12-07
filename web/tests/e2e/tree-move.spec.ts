@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { MovePage, MovePageReceipt, SaveReceipt } from '../../src/reader/types.ts'
 import selectionFixture from '../fixtures/tree-selection.json' with { type: 'json' }
 import {
-  article, book, createPath, edit, entry, header, life, money, owner, postDocument,
+  article, book, createPath, documentTab, edit, entry, header, life, money, owner, postDocument,
   read, seedTags, snapshot, readerTabList, test, titleField, tree, watchMoveFeedback, wire,
 } from './editor-library.ts'
 
@@ -468,5 +468,6 @@ test('空の409・404・通信失敗と移動後の再取得失敗をコンソ�
   expect(dialogs).toEqual([])
   await page.reload()
   await expect(children(page, childcare)).toHaveText([culture])
+  await documentTab(page).click()
   await expect(titleField(page)).toHaveValue(draft)
 })

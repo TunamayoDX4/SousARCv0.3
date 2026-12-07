@@ -1,3 +1,9 @@
+mod links;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use links::{LinkTraversal, linked_documents};
+
 use crate::catalog::{
   Catalog, EntryRow, Namespace, advance, decode, encode,
   owner_key, parse_key,
@@ -165,6 +171,13 @@ pub(crate) fn records(
       encode(&excerpt(&overview.text))?,
     ));
   }
+  links::append_records(
+    &mut records,
+    namespace,
+    key,
+    row,
+    body,
+  )?;
   Ok(records)
 }
 
@@ -301,6 +314,23 @@ async fn read_excerpt(
     .transpose()
 }
 
+pub(crate) async fn body_lead(
+  store: &SharedStore,
+  owner: Uuid,
+  row: &EntryRow,
+  key: Uuid,
+) -> Result<Option<String>> {
+  let workshop =
+    row.entry.workshop.as_deref().and_then(parse_key);
+  let prefix = prefix(row.namespace(owner), workshop);
+  Ok(
+    read_excerpt(store, &prefix, "lead", key)
+      .await?
+      .filter(|lead| !lead.is_empty())
+      .map(|lead| lead.chars().take(SNIPPET_CHARS).collect()),
+  )
+}
+
 /// 所有者の文書と共有 Global Tag の索引を一括で更新する。
 /// 本文の展開には文書 API と同じ上限を適用する。
 pub async fn reindex(
@@ -332,7 +362,7 @@ async fn rebuild(
     format!("{}/index-format", local.revision());
   let global_format =
     format!("{}/index-format", global.revision());
-  const FORMAT: &[u8] = b"2";
+  const FORMAT: &[u8] = b"3";
   loop {
     let (local_stamp, global_stamp) = tokio::try_join!(
       store.get(&local_format),
@@ -416,6 +446,34 @@ async fn rebuild(
   }
 }
 
+async fn visit_index<E: From<anyhow::Error>>(
+  store: &SharedStore,
+  prefix: &str,
+  mut visit: impl FnMut(&str, &[u8]) -> Result<(), E>,
+) -> Result<(), E> {
+  const PAGE: usize = 64;
+  let mut before = None;
+  loop {
+    let rows = store
+      .scan_before(prefix, before.as_deref(), PAGE)
+      .await?;
+    for (key, bytes) in &rows {
+      visit(
+        key
+          .strip_prefix(prefix)
+          .context("invalid index key")?,
+        bytes,
+      )?;
+    }
+    if rows.len() < PAGE {
+      return Ok(());
+    }
+    before = rows
+      .last()
+      .map(|(key, _)| key[prefix.len()..].to_owned());
+  }
+}
+
 async fn update(
   store: &SharedStore,
   batch: &mut Batch,
@@ -423,12 +481,16 @@ async fn update(
   mut next: BTreeMap<String, Vec<u8>>,
 ) -> Result<()> {
   let start = batch.writes.len();
-  for (key, old) in store.scan(&namespace.index()).await? {
+  let prefix = namespace.index();
+  visit_index(store, &prefix, |suffix, old| -> Result<()> {
+    let key = format!("{prefix}{suffix}");
     match next.remove(&key) {
       Some(new) if old == new => {}
       value => batch.writes.push((key, value)),
     }
-  }
+    Ok(())
+  })
+  .await?;
   batch.writes.extend(
     next.into_iter().map(|(key, bytes)| (key, Some(bytes))),
   );

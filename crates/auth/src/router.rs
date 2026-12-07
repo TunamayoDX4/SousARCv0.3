@@ -307,6 +307,7 @@ pub(crate) struct SignedIn {
 
 pub(crate) fn build(auth: Auth) -> Router {
   Router::new()
+        .merge(crate::oauth::management::router())
         .route("/options", get(|State(auth): State<Auth>| async move {
             Json(serde_json::json!({ "email_delivery_enabled": auth.0.mailer.is_some() }))
         }))

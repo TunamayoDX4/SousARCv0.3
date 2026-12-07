@@ -1,9 +1,10 @@
 const assert = require('node:assert/strict')
 const { readdirSync, readFileSync } = require('node:fs')
+const { createHash } = require('node:crypto')
 const { join } = require('node:path')
 
 const scratch = process.argv[2]
-const { analyze_overview, decode, encode_write, summary_units } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
+const { analyze_overview, decode, encode_write, summary_units, upgrade_table_body } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
 const fixtures = join(scratch, 'fixtures')
 const wire = (name) => readFileSync(join(fixtures, `${name}.msgpack`))
 const expected = (name) => JSON.parse(readFileSync(join(fixtures, `${name}.json`), 'utf8'))
@@ -141,4 +142,58 @@ assert.throws(() => encode_write('update', badLink))
 const cycle = { ...update }
 cycle.body = cycle
 assert.throws(() => encode_write('update', cycle))
-console.log('WASM verified seven keyed v1 edit round trips, v2 rendering, validated writes and shared metadata')
+const legacyRequest = require('./fixtures/legacy-table-update.json')
+const originalBytes = encode_write('update', legacyRequest)
+// SHA-256 of the request serialized with the pre-v4 DTO (including header: false).
+assert.equal(createHash('sha256').update(originalBytes).digest('hex'),
+  'c5c0a24e57c34589d95d2f3958c4399d37c4b150cfbe9b23e0c849488d008a38')
+const upgraded = expected('writes/upgraded-body')
+assert.deepStrictEqual(upgrade_table_body(legacyRequest.body), upgraded)
+assert.deepStrictEqual(upgrade_table_body(upgraded), upgraded)
+assert.deepStrictEqual(decode('editSnapshot', wire('writes/legacy-snapshot')).body, upgraded)
+assert.deepStrictEqual(decode('document', wire('writes/legacy-body')), decode('document', wire('writes/upgraded-body')))
+const merged = decode('document', wire('writes/merged-body'))['doc-root'].children[0]
+assert.equal(merged.header_position, 'first_column')
+assert.deepStrictEqual(merged.children[1], { type: 'table_row', children: [] })
+assert.deepStrictEqual(merged.children[0].children[1], {
+  type: 'table_cell', rowspan: 2, colspan: 2, children: [{ type: 'text', text: 'Merged body' }],
+})
+const crossedHeader = expected('writes/merged-body')
+crossedHeader['doc-root'].children[0].header_position = 'first_row'
+assert.throws(() => upgrade_table_body(crossedHeader), /header and data/)
+assert.throws(() => encode_write('update', { ...legacyRequest, body: crossedHeader }), /header and data/)
+const draft = structuredClone(legacyRequest.body)
+draft.schema_version = 2
+const draftRoot = draft['doc-root']
+draftRoot.heading.title = ''
+const draftTable = draftRoot.children[0]
+draftTable.caption = ''
+draftTable.children[1].children[0].children = [{ type: 'link', key: 'AAAAAAAAAAk', href: 'https://', children: [] }]
+draftRoot.children = [{ type: 'quote', key: 'AAAAAAAAAAg', children: [draftTable] }]
+const savedDraft = upgrade_table_body(draft)
+assert.equal(savedDraft.schema_version, 4)
+assert.equal(savedDraft['doc-root'].heading.title, '')
+const restoredTable = savedDraft['doc-root'].children[0].children[0]
+assert.equal(restoredTable.caption, '')
+assert.deepStrictEqual(restoredTable.children[1].children[0].children, draftTable.children[1].children[0].children)
+assert.deepStrictEqual(restoredTable.children[1].children[1], upgraded['doc-root'].children[0].children[1].children[1])
+assert.throws(() => encode_write('update', { ...legacyRequest, body: savedDraft }))
+assert.throws(() => upgrade_table_body({ ...draft, schema_version: 1 }), /link requires SSDF v2/)
+delete draftTable.children[0].key
+assert.throws(() => upgrade_table_body(draft), /missing SSDF node key/)
+assert.deepStrictEqual(upgrade_table_body(update.body), update.body)
+const linked = expected('writes/linked-body')
+assert.equal(linked.schema_version, 5)
+assert.deepStrictEqual(decode('editSnapshot', wire('writes/linked-snapshot')), expected('writes/linked-snapshot'))
+assert.deepStrictEqual(decode('document', wire('writes/linked-body')).metadata, linked.metadata)
+const linkedDraft = structuredClone(linked)
+linkedDraft['doc-root'].heading.title = ''
+assert.deepStrictEqual(upgrade_table_body(linkedDraft), linkedDraft)
+const linkedUpdate = expected('writes/linked-update')
+assert.deepStrictEqual(Buffer.from(encode_write('update', linkedUpdate)), wire('writes/linked-update'))
+const clearedBody = { ...linked, metadata: { links: [] } }
+const { metadata: _cleared, ...omittedBody } = clearedBody
+assert.deepStrictEqual(upgrade_table_body(clearedBody), clearedBody)
+assert.notDeepStrictEqual(encode_write('update', { ...linkedUpdate, body: clearedBody }),
+  encode_write('update', { ...linkedUpdate, body: omittedBody }))
+console.log('WASM verified keyed fixtures, legacy request bytes, draft migration, merged tables and v5 links')

@@ -1,6 +1,7 @@
 import { Fragment, Slice, type Mark, type Node as PMNode } from 'prosemirror-model'
 import { Plugin, type Transaction } from 'prosemirror-state'
 import { Mapping, ReplaceStep, dropPoint } from 'prosemirror-transform'
+import { normalizeTableSlice, rejectedTableSlice } from './tableClipboard.ts'
 import { newKey, schema, wrappers } from './schema.ts'
 
 type Occurrence = {
@@ -166,14 +167,16 @@ export const identityPlugin = new Plugin({
       return Slice.maxOpen(Fragment.fromArray(blocks))
     },
     transformPasted(slice, view) {
-      if (slice === view.dragging?.slice) return slice
+      const normalized = normalizeTableSlice(slice)
+      if (normalized === rejectedTableSlice || slice === view.dragging?.slice) return normalized
       // Only the plain-text parser reuses these exact mark objects. HTML marks are parsed
       // independently, including marks with the same key copied from this document.
       const inherited = (view.state.storedMarks ?? view.state.selection.$from.marks())
         .filter(mark => mark.type !== schema.marks.text_key)
-      return freshSlice(slice, inherited)
+      return freshSlice(normalized, inherited)
     },
     handlePaste(view, _event, slice) {
+      if (slice === rejectedTableSlice) return true
       if (!slice.content.size) return false
       // Native plain-text paste normally overwrites the single pasted node's marks with
       // the cursor's marks, which would also overwrite its new text key.
@@ -181,6 +184,7 @@ export const identityPlugin = new Plugin({
       return true
     },
     handleDrop(view, event, slice, moved) {
+      if (slice === rejectedTableSlice) return true
       if (moved || !view.dragging) return false
       const hit = view.posAtCoords({ left: event.clientX, top: event.clientY })
       if (!hit) return false

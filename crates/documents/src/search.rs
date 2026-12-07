@@ -1,6 +1,7 @@
 use crate::{
   api::{ApiError, ApiResult, DocumentState, Owner, msgpack},
-  catalog::{Catalog, Namespace, parse_key},
+  catalog::{Catalog, parse_key},
+  external::{AuthorityAccess, Generations, stable_read},
   index,
 };
 use anyhow::{Context, Result};
@@ -11,43 +12,90 @@ use axum::{
     rejection::JsonRejection,
   },
   http::{StatusCode, header},
-  response::IntoResponse,
-  routing::{get, post},
+  response::{IntoResponse, Response},
+  routing::get,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sousarc_model::Kind;
+use sousarc_model::{
+  Entry, Kind,
+  external::{ExternalAccess, GrantTarget, TargetKind},
+};
 use sousarc_search::{
   Analyzer, SearchProfile, SearchRequest, VECTOR_MODEL,
   validate_request,
 };
-use std::future::Future;
 use uuid::Uuid;
 
 mod projection;
-use projection::{collect, search_bytes};
+use projection::{Projection, collect, search_bytes};
 
-const MAX_ATTEMPTS: usize = 4;
 const MAX_REQUEST_BYTES: usize = 32 * 1024;
 
 pub(crate) fn routes() -> Router<DocumentState> {
   Router::new()
     .route(
       "/search",
-      get(compat).merge(
-        post(search)
-          .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES)),
-      ),
+      sousarc_transport::query::get_and_json_query(
+        compat, search,
+      )
+      .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES)),
     )
     .route("/search/capabilities", get(capabilities))
     .route("/search/books/{book}/snapshot", get(snapshot))
     .route("/search/books/{book}/revision", get(revision))
 }
 
+/// Authenticated grant boundary shared with individual document operations.
+#[derive(Clone, Copy)]
+pub(crate) enum GrantScope {
+  Book(Uuid),
+  Workshop(Uuid),
+}
+
+impl GrantScope {
+  pub(crate) fn parse(
+    target: &GrantTarget,
+  ) -> Result<Self, ApiError> {
+    let key =
+      parse_key(&target.key).ok_or(ApiError::NOT_FOUND)?;
+    Ok(match target.kind {
+      TargetKind::Book => Self::Book(key),
+      TargetKind::Workshop => Self::Workshop(key),
+    })
+  }
+
+  pub(crate) fn permits(
+    self,
+    catalog: &Catalog,
+    key: Uuid,
+    entry: &Entry,
+  ) -> bool {
+    match self {
+      Self::Book(book) => {
+        catalog.containing_book(key, entry) == Some(book)
+      }
+      Self::Workshop(workshop) => {
+        entry.workshop.as_deref().and_then(parse_key)
+          == Some(workshop)
+      }
+    }
+  }
+}
+
+pub(crate) fn external_routes() -> Router<DocumentState> {
+  Router::new().route(
+    "/search",
+    sousarc_transport::query::json_query(external_search)
+      .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES)),
+  )
+}
+
 #[derive(Clone, Copy)]
 struct Selection {
   workshop: Option<Uuid>,
   book: Option<Uuid>,
+  grant: Option<GrantScope>,
 }
 
 impl Selection {
@@ -68,7 +116,35 @@ impl Selection {
     Ok(Self {
       workshop: optional_uuid(workshop)?,
       book: optional_uuid(book)?,
+      grant: None,
     })
+  }
+
+  fn restrict(
+    mut self,
+    grant: Option<GrantScope>,
+  ) -> Result<Self, ApiError> {
+    match grant {
+      Some(GrantScope::Book(book)) => {
+        if self.book.is_some_and(|requested| requested != book)
+        {
+          return Err(ApiError::NOT_FOUND);
+        }
+        self.book = Some(book);
+      }
+      Some(GrantScope::Workshop(workshop)) => {
+        if self
+          .workshop
+          .is_some_and(|requested| requested != workshop)
+        {
+          return Err(ApiError::NOT_FOUND);
+        }
+        self.workshop = Some(workshop);
+      }
+      None => {}
+    }
+    self.grant = grant;
+    Ok(self)
   }
 
   fn authorize(
@@ -101,52 +177,6 @@ impl Selection {
   }
 }
 
-#[derive(Clone, PartialEq)]
-struct Versions {
-  owner: Option<Vec<u8>>,
-  global: Option<Vec<u8>>,
-}
-
-impl Versions {
-  async fn load(
-    state: &DocumentState,
-    owner: Uuid,
-  ) -> Result<Self> {
-    let local = Namespace::Owner(owner).revision();
-    let global = Namespace::Global.revision();
-    let (owner, global) = tokio::try_join!(
-      state.store.get(&local),
-      state.store.get(&global)
-    )?;
-    Ok(Self { owner, global })
-  }
-}
-
-// Mutations change the namespace stamp in the same batch as catalog and body writes.
-// Bracketing all reads (and response preparation) avoids returning a mixed revision.
-async fn stable<'a, F>(
-  state: &'a DocumentState,
-  owner: Uuid,
-  read: impl Fn(&'a DocumentState, Catalog, Versions) -> F,
-) -> ApiResult
-where
-  F: Future<Output = ApiResult> + Send,
-{
-  for _ in 0..MAX_ATTEMPTS {
-    let before = Versions::load(state, owner).await?;
-    let response = match Catalog::load(&state.store, owner)
-      .await
-    {
-      Ok(catalog) => read(state, catalog, before.clone()).await,
-      Err(error) => Err(error.into()),
-    };
-    if before == Versions::load(state, owner).await? {
-      return response;
-    }
-  }
-  Err(ApiError(StatusCode::SERVICE_UNAVAILABLE))
-}
-
 #[derive(Deserialize)]
 struct CompatQuery {
   q: String,
@@ -165,8 +195,10 @@ async fn compat(
       .map(|key| parse_key(key).ok_or(ApiError::NOT_FOUND))
       .transpose()?,
     book: None,
+    grant: None,
   };
-  stable(&state, owner, |state, catalog, _| {
+  let state = &state;
+  stable_read(state, owner, None, |catalog, _| {
     let query = &query.q;
     async move {
       selection.authorize(&catalog)?;
@@ -203,53 +235,143 @@ async fn search(
       return Ok(json_error(error.status(), error.body_text()));
     }
   };
+  query_search(&state, owner, request, None).await
+}
+
+async fn external_search(
+  access: AuthorityAccess,
+  State(state): State<DocumentState>,
+  request: Result<Json<SearchRequest>, JsonRejection>,
+) -> Response {
+  async fn run(
+    state: &DocumentState,
+    access: AuthorityAccess,
+    request: Result<Json<SearchRequest>, JsonRejection>,
+  ) -> ApiResult {
+    if !access.grant.read {
+      return Err(ApiError(StatusCode::FORBIDDEN));
+    }
+    let Json(request) =
+      request.map_err(|error| ApiError(error.status()))?;
+    query_search(
+      state,
+      access.owner,
+      request,
+      Some(&access.grant),
+    )
+    .await
+  }
+
+  match run(&state, access, request).await {
+    Ok(response) => response,
+    Err(ApiError(status)) => {
+      let code = match status {
+        StatusCode::BAD_REQUEST
+        | StatusCode::UNPROCESSABLE_ENTITY
+        | StatusCode::UNSUPPORTED_MEDIA_TYPE => {
+          "invalid_request"
+        }
+        StatusCode::UNAUTHORIZED => "unauthorized",
+        StatusCode::FORBIDDEN => "forbidden",
+        StatusCode::NOT_FOUND => "not_found",
+        StatusCode::PAYLOAD_TOO_LARGE => "payload_too_large",
+        StatusCode::SERVICE_UNAVAILABLE => "unavailable",
+        _ => "internal_error",
+      };
+      json_error(status, code.into())
+    }
+  }
+}
+
+async fn query_search(
+  state: &DocumentState,
+  owner: Uuid,
+  mut request: SearchRequest,
+  access: Option<&ExternalAccess>,
+) -> ApiResult {
+  let grant = access
+    .and_then(|access| access.target.as_ref())
+    .map(GrantScope::parse)
+    .transpose()?;
+  let include_nodes = access.is_some();
   let selection = Selection::parse(
     request.workshop.as_deref(),
     request.book.as_deref(),
-  )?;
-  let cross_scope = selection.cross_scope();
+  )?
+  .restrict(grant)?;
+  if grant.is_some() {
+    // The credential's scope is also the effective search profile.
+    request.workshop =
+      selection.workshop.map(|key| key.to_string());
+    request.book = selection.book.map(|key| key.to_string());
+  }
   if let Err(error) = validate_request(
     &request,
-    cross_scope,
+    selection.cross_scope(),
     state.dictionary.is_some(),
   ) {
+    if include_nodes {
+      return Err(ApiError(StatusCode::BAD_REQUEST));
+    }
     return Ok(json_error(StatusCode::BAD_REQUEST, error));
   }
-  stable(&state, owner, |state, catalog, _| {
+  stable_read(state, owner, access, |catalog, _| {
     let request = request.clone();
     async move {
       selection.authorize(&catalog)?;
-      let (documents, incomplete) =
-        if request.condition.is_none()
-          && request.query.trim().is_empty()
-        {
-          (Vec::new(), false)
-        } else {
-          collect(
-            state,
-            owner,
-            &catalog,
-            selection,
-            search_bytes(state),
-            request.context.as_ref().is_some_and(|context| {
-              context.anchor_page.is_some()
-                || !context.active_documents.is_empty()
-            }),
-          )
-          .await?
-        };
+      let projection = if request.condition.is_none()
+        && request.query.trim().is_empty()
+      {
+        Projection::default()
+      } else {
+        collect(
+          state,
+          owner,
+          &catalog,
+          selection,
+          search_bytes(state),
+          request.context.as_ref().is_some_and(|context| {
+            context.anchor_page.is_some()
+              || !context.active_documents.is_empty()
+          }),
+          include_nodes,
+        )
+        .await?
+      };
       let dictionary = state.dictionary.clone();
       tokio::task::spawn_blocking(move || {
         let analyzer = dictionary
           .as_deref()
           .map(|value| value as &dyn Analyzer);
-        let mut response =
-          sousarc_search::run(&request, &documents, analyzer)
-            .map_err(|error| {
-            anyhow::anyhow!("run validated search: {error}")
-          })?;
-        response.incomplete |= incomplete;
-        Ok::<_, ApiError>(Json(response).into_response())
+        let search_error = |error| {
+          anyhow::anyhow!("run validated search: {error}")
+        };
+        let response = if include_nodes {
+          let mut result = sousarc_search::run_with_nodes(
+            &request,
+            &projection.documents,
+            analyzer,
+            &projection.node_keys,
+          )
+          .map_err(search_error)?;
+          result.response.incomplete |= projection.incomplete;
+          if matches!(grant, Some(GrantScope::Book(_))) {
+            for hit in &mut result.response.hits {
+              TargetKind::Book.project_entry(&mut hit.entry);
+            }
+          }
+          Json(result).into_response()
+        } else {
+          let mut result = sousarc_search::run(
+            &request,
+            &projection.documents,
+            analyzer,
+          )
+          .map_err(search_error)?;
+          result.incomplete |= projection.incomplete;
+          Json(result).into_response()
+        };
+        Ok::<_, ApiError>(response)
       })
       .await
       .context("join search task")?
@@ -309,7 +431,8 @@ async fn capabilities(
     query.workshop.as_deref(),
     query.book.as_deref(),
   )?;
-  stable(&state, owner, |state, catalog, _| async move {
+  let state = &state;
+  stable_read(state, owner, None, |catalog, _| async move {
     selection.authorize(&catalog)?;
     let profile = SearchProfile::for_scope(
       selection.cross_scope(),
@@ -348,7 +471,7 @@ fn book_revision(
   owner: Uuid,
   catalog: &Catalog,
   selection: Selection,
-  versions: &Versions,
+  versions: &Generations,
 ) -> Result<String> {
   let mut hash = Sha256::new();
   // Bump when projection or analysis changes so previous snapshots cannot be reused.
@@ -393,42 +516,49 @@ async fn book_view(
   let selection = Selection {
     workshop: None,
     book: Some(parse_key(book).ok_or(ApiError::NOT_FOUND)?),
+    grant: None,
   };
-  stable(state, owner, |state, catalog, versions| async move {
-    selection.authorize(&catalog)?;
-    let revision = book_revision(
-      state, owner, &catalog, selection, &versions,
-    )?;
-    if !include_documents {
-      return Ok(Json(Revision { revision }).into_response());
-    }
-    let mut snapshot = Snapshot {
-      revision,
-      documents: Vec::new(),
-    };
-    let envelope = serde_json::to_vec(&snapshot)
-      .context("encode search snapshot")?
-      .len();
-    let budget = search_bytes(state)
-      .checked_sub(envelope)
-      .ok_or(ApiError(StatusCode::PAYLOAD_TOO_LARGE))?;
-    let (documents, incomplete) =
-      collect(state, owner, &catalog, selection, budget, true)
-        .await?;
-    if incomplete {
-      return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
-    }
-    snapshot.documents = documents;
-    let bytes = tokio::task::spawn_blocking(move || {
-      serde_json::to_vec(&snapshot)
-    })
-    .await
-    .context("join search snapshot encode task")?
-    .context("encode search snapshot")?;
-    Ok(
-      ([(header::CONTENT_TYPE, "application/json")], bytes)
-        .into_response(),
-    )
-  })
+  stable_read(
+    state,
+    owner,
+    None,
+    |catalog, stamps| async move {
+      selection.authorize(&catalog)?;
+      let revision = book_revision(
+        state, owner, &catalog, selection, &stamps,
+      )?;
+      if !include_documents {
+        return Ok(Json(Revision { revision }).into_response());
+      }
+      let mut snapshot = Snapshot {
+        revision,
+        documents: Vec::new(),
+      };
+      let envelope = serde_json::to_vec(&snapshot)
+        .context("encode search snapshot")?
+        .len();
+      let budget = search_bytes(state)
+        .checked_sub(envelope)
+        .ok_or(ApiError(StatusCode::PAYLOAD_TOO_LARGE))?;
+      let projection = collect(
+        state, owner, &catalog, selection, budget, true, false,
+      )
+      .await?;
+      if projection.incomplete {
+        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
+      }
+      snapshot.documents = projection.documents;
+      let bytes = tokio::task::spawn_blocking(move || {
+        serde_json::to_vec(&snapshot)
+      })
+      .await
+      .context("join search snapshot encode task")?
+      .context("encode search snapshot")?;
+      Ok(
+        ([(header::CONTENT_TYPE, "application/json")], bytes)
+          .into_response(),
+      )
+    },
+  )
   .await
 }

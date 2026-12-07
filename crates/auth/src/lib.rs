@@ -2,7 +2,9 @@ mod challenges;
 mod config;
 mod crypto;
 mod delegations;
+mod external;
 mod flows;
+mod oauth;
 mod records;
 mod router;
 
@@ -54,6 +56,11 @@ impl Auth {
 
   pub fn router(&self) -> Router {
     router::build(self.clone())
+      .merge(external::router(self.clone()))
+  }
+
+  pub fn public_origin(&self) -> &str {
+    &self.0.origin
   }
 
   pub async fn current_user(

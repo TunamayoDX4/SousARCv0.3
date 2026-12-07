@@ -6,6 +6,8 @@ SousARC v0.3 は非公開の創作資料をWorkShop・Book・Page・Tagで管理
 
 稼働中のWeb版の更新やプレビューの起動・停止には、[ビルド・配備・停止・再起動の手順](doc/implement/deploy.md)を参照してください。
 
+外部アプリから文書を検索・取得・編集する手順と、MCPクライアントの接続方法を用意しています。[外部API](doc/implement/external-api.md)・[公開HTTPS入口の検証](doc/implement/verify-external-api.md)
+
 既存の[GUIモック](src/static-doc/mock/sousarc-v3-mock/)の操作と調査画面は[フロントエンド資料](doc/README.md)から確認できます。
 
 ## Graphifyを準備する

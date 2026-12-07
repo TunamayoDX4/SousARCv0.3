@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { WindowWidget } from '../widgets/WindowWidget'
 import { post, type User } from './api.ts'
+import { ApiTokenOptions } from './ApiTokenOptions.tsx'
 import {
   AuthenticateForm, CreateAuthenticatorForm, validateDisplayName, type Authenticator, type Capabilities, type NewAuthenticator,
 } from './AuthenticatorForms.tsx'
@@ -9,11 +10,12 @@ import './user-options.css'
 const categoryLabels = {
   profile: 'プロフィール',
   authenticator: '認証器',
+  externalApi: '外部API',
 } as const
 
 export type OptionsCategory = keyof typeof categoryLabels
 export type OptionsSelection = { category: OptionsCategory }
-const categories: OptionsCategory[] = ['profile', 'authenticator']
+const categories: OptionsCategory[] = ['profile', 'authenticator', 'externalApi']
 
 type Props = {
   user: User
@@ -71,13 +73,13 @@ export function UserOptions({
     return () => controller.abort()
   }, [])
 
-  function run(operation: () => Promise<void>) {
+  function run(operation: (signal: AbortSignal) => Promise<void>) {
     const signal = lifetime.current?.signal
     if (!signal || signal.aborted || busy) return
     runOperation(async () => {
       activeHeading.current?.focus({ preventScroll: true })
       setFeedback(undefined)
-      await operation()
+      await operation(signal)
     }, message => {
       if (!signal.aborted) setFeedback({ category, message, error: true })
     })
@@ -94,8 +96,7 @@ export function UserOptions({
   function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!profileChanged) return
-    run(async () => {
-      const signal = lifetime.current?.signal
+    run(async signal => {
       validateDisplayName(name)
       const result = await post('/profile', { display_name: name }, { signal })
       if (signal?.aborted) return
@@ -158,6 +159,11 @@ export function UserOptions({
                   run={run} submitLabel="新しい認証器を追加" create={authenticator => add(flowId, authenticator)} />
                 <button type="button" disabled={busy} onClick={restartAuthenticator}>再認証からやり直す</button>
               </>}
+            </section>
+            <section id={id + '-externalApi'} aria-labelledby={id + '-externalApi-heading'} hidden={category !== 'externalApi'}>
+              <h3 id={id + '-externalApi-heading'} ref={category === 'externalApi' ? activeHeading : undefined}
+                tabIndex={-1}>{categoryLabels.externalApi}</h3>
+              {category === 'externalApi' && <ApiTokenOptions busy={busy} run={run} />}
             </section>
             <p role="status" className="account-options-status">
               {saving ? '処理中です。' : !visibleFeedback?.error && visibleFeedback?.message}

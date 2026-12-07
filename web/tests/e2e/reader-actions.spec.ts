@@ -67,6 +67,13 @@ async function mount(page: Page, command?: (c: LibraryCommand) => Promise<Librar
 const item = (page: Page, name: string) => page.getByRole('menuitem', { name, exact: true })
 const row = (page: Page, key: string) => page.locator('li[data-entry-key="' + key + '"] > .reader-entry')
 const foreground = (page: Page) => page.locator('[data-foreground=true]')
+const readerTabs = (page: Page) => foreground(page).getByRole('tablist', { name: '閲覧タブ', exact: true }).getByRole('tab')
+const editorTitle = (page: Page) => foreground(page).locator('.editor-document-title:visible')
+
+async function openTitleField(page: Page) {
+  await foreground(page).getByRole('tab', { name: '文書', exact: true }).click()
+  return foreground(page).getByRole('textbox', { name: '文書タイトル', exact: true })
+}
 
 test('nested navigation and an inactive reading pane retain selection until an action and copy the source scroll', async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 900 })
@@ -89,7 +96,7 @@ test('nested navigation and an inactive reading pane retain selection until an a
   const copy = foreground(page).locator('.reader-main')
   await expect(copy).toHaveAttribute('data-position-ready', 'true')
   expect(await copy.evaluate(el => el.scrollTop)).toBe(260)
-  await expect(foreground(page).getByRole('tab')).toHaveCount(2)
+  await expect(readerTabs(page)).toHaveCount(2)
 })
 
 test('tag scope follows the clicked row and text inputs retain native context menus', async ({ page }) => {
@@ -179,22 +186,22 @@ test('opening a document in the tree restores its live draft and editor inputs k
   await mount(page)
   await row(page, 'page').press('ContextMenu')
   await item(page, '文書を編集').click()
-  const title = page.getByRole('textbox', { name: '文書タイトル' })
+  const title = await openTitleField(page)
   await title.fill('Local draft')
   await title.press('Shift+F10')
   await expect(page.getByRole('menu')).toHaveCount(0)
   await row(page, 'page').click({ button: 'right' })
   await item(page, '文書を開く').click()
   await expect(page.getByRole('article', { name: 'Page B' })).toBeVisible()
-  await expect(page.getByRole('tab')).toHaveCount(2)
+  await expect(readerTabs(page)).toHaveCount(2)
   await row(page, 'page').dblclick()
-  await expect(title).toHaveValue('Local draft')
+  await expect(editorTitle(page)).toHaveText('Local draft')
   await row(page, 'page').press('ContextMenu')
   await item(page, '新しいタブで文書を編集').click()
   await item(page, '文書を新しい水平分割ペインで編集').click()
   await expect(page.locator('[data-reader-pane]')).toHaveCount(1)
-  await expect(page.getByRole('tab')).toHaveCount(2)
-  await expect(title).toHaveValue('Local draft')
+  await expect(readerTabs(page)).toHaveCount(2)
+  await expect(editorTitle(page)).toHaveText('Local draft')
 })
 
 test('copying a tree link falls back to a selected URL for the clicked entry', async ({ page }) => {
@@ -221,7 +228,7 @@ test('moving a book to another workshop retains a descendant editor and its unsa
   }, catalog)
   await row(page, 'page').press('ContextMenu')
   await item(page, '文書を編集').click()
-  const title = page.getByRole('textbox', { name: '文書タイトル' })
+  const title = await openTitleField(page)
   await title.fill('Cross-workshop draft')
   await expect(page.getByText('端末に下書き保存済み')).toBeVisible()
   await row(page, 'book').press('ContextMenu')
@@ -233,10 +240,10 @@ test('moving a book to another workshop retains a descendant editor and its unsa
   await item(page, 'Bookの貼付け').click()
   await expect(row(page, 'page')).toBeVisible()
   await row(page, 'page').dblclick()
-  await expect(title).toHaveValue('Cross-workshop draft')
+  await expect(editorTitle(page)).toHaveText('Cross-workshop draft')
   await expect(selector).toHaveValue(second.key)
   await page.reload()
-  await expect(title).toHaveValue('Cross-workshop draft')
+  await expect(editorTitle(page)).toHaveText('Cross-workshop draft')
   await expect(selector).toHaveValue(second.key)
 })
 
@@ -311,7 +318,7 @@ test('advanced search submits the visible pane context and restores the precise 
   await item(page, '文書を新しい垂直分割ペインで開く').click()
   const requests: import('../../src/reader/searchTypes.ts').SearchInput[] = []
   await page.route('**/api/v1/search', async route => {
-    expect(route.request().method()).toBe('POST')
+    expect(route.request().method()).toBe('QUERY')
     expect(route.request().headers()['x-sousarc-csrf']).toBe('1')
     expect(route.request().headers()['content-type']).toBe('application/json')
     requests.push(route.request().postDataJSON())
@@ -394,7 +401,7 @@ test('a restored legacy search reads MessagePack by GET until the next submissio
   await expect(page.getByRole('region', { name: '検索結果' })).toContainText('legacy hit')
   expect(new URL(urls.at(-1)!).searchParams.get('q')).toBe('restored')
   await page.route('**/api/v1/search', route => {
-    expect(route.request().method()).toBe('POST')
+    expect(route.request().method()).toBe('QUERY')
     return route.fulfill({ json: { hits: [], incomplete: false } })
   })
   await page.getByRole('search').getByRole('button', { name: 'Search', exact: true }).click()

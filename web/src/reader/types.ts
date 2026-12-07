@@ -103,7 +103,8 @@ export type SectionNode<K extends boolean = false> = {
   children: BlockNode<K>[]
 }
 
-export type TableCell<K extends boolean = false> = Key<K> & { type: 'table_cell'; header: boolean; children: InlineNode<K>[] }
+export type HeaderPosition = 'first_row' | 'first_column' | 'none'
+export type TableCell<K extends boolean = false> = Key<K> & { type: 'table_cell'; rowspan?: number; colspan?: number; children: InlineNode<K>[] }
 export type TableRow<K extends boolean = false> = Key<K> & { type: 'table_row'; children: TableCell<K>[] }
 
 export type BlockNode<K extends boolean = false> =
@@ -111,12 +112,15 @@ export type BlockNode<K extends boolean = false> =
   | (Key<K> & { type: 'paragraph'; children: InlineNode<K>[] })
   | (Key<K> & { type: 'quote'; children: BlockNode<K>[] })
   | (Key<K> & { type: 'list'; ordered: boolean; children: (Key<K> & { type: 'list_item'; children: BlockNode<K>[] })[] })
-  | { type: 'table'; anchor: string; caption?: string; children: TableRow<K>[] }
+  | { type: 'table'; anchor: string; header_position: HeaderPosition; caption?: string; children: TableRow<K>[] }
   | (Key<K> & { type: 'code_block'; language: string; text: string })
 
+export interface DocumentLink { href: string; label?: string }
+
 export interface DocumentBody<K extends boolean = false> {
-  schema_version: 1 | 2 | 3
+  schema_version: 1 | 2 | 3 | 4 | 5
   'doc-root': SectionNode<K>
+  metadata?: { links?: DocumentLink[] }
 }
 
 export type EditableBody = DocumentBody<true>

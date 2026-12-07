@@ -4,7 +4,9 @@ import { liftListItem, wrapInList } from 'prosemirror-schema-list'
 import { NodeSelection, Selection, TextSelection, type Command, type EditorState } from 'prosemirror-state'
 import { liftTarget } from 'prosemirror-transform'
 import { newKey, schema } from './schema.ts'
-import { makeTable, tableParts } from './adapter.ts'
+import { blankRow, makeTable } from './tableModel.ts'
+export { selectedTable } from './tableModel.ts'
+export { confirmTableMerge, mergeTableCells, nextCell, setTableHeader, splitTableCell, tableCommand } from './tableCommands.ts'
 
 const n = schema.nodes
 const m = schema.marks
@@ -157,107 +159,5 @@ export function linkCommand(href: string | null): Command {
   }
 }
 
-const blankRow = (count: number) => n.table_row.create(null, Array.from({ length: count }, () => n.table_cell.create()))
-export const insertTable = insertBlock(makeTable(null, null, [blankRow(2), blankRow(2)]))
+export const insertTable = insertBlock(makeTable(null, 'first_row', null, [blankRow(2), blankRow(2)]))
 export const insertCode = insertBlock(n.code_block.create())
-
-export function selectedTable(state: EditorState) {
-  const { $from } = state.selection
-  const table = state.selection instanceof NodeSelection && state.selection.node.type === n.table
-    ? { node: state.selection.node, pos: $from.pos } : ancestor($from, 'table')
-  if (!table || state.selection.to > table.pos + table.node.nodeSize) return null
-  const { caption, rows } = tableParts(table.node)
-  const rowNode = ancestor($from, 'table_row')
-  const row = rowNode ? rows.indexOf(rowNode.node) : 0
-  const col = rowNode ? $from.index(rowNode.depth) : 0
-  return { ...table, caption, rows, row, col }
-}
-
-type TableAction = 'row-add' | 'row-remove' | 'col-add' | 'col-remove' | 'cell-header' | 'row-header' | 'col-header' | 'caption' | 'caption-remove'
-
-export function tableCommand(action: TableAction): Command {
-  return (state, dispatch) => {
-    const table = selectedTable(state)
-    if (!table) return false
-    let { caption, rows, row, col } = table
-    const current = rows[row]
-    if ((action === 'row-remove' || action === 'row-header') && !current) return false
-    if ((action === 'cell-header' || action === 'col-header' || action === 'col-remove') && !current?.maybeChild(col)) return false
-    if (action === 'caption-remove' && !caption) return false
-    if (!dispatch) return true
-    if (action === 'caption') caption ??= n.caption.create()
-    if (action === 'caption-remove') caption = null
-    if (action === 'row-add') {
-      row = current ? row + 1 : 0
-      const next = current?.children.some(cell => cell.type === n.table_cell)
-        ? n.table_row.create(null, current.children.map(cell => cell.type.create()))
-        : blankRow(Math.max(1, current?.childCount ?? 0))
-      rows.splice(row, 0, next)
-    }
-    if (action === 'row-remove') rows.splice(row, 1)
-    if (action === 'col-add' || action === 'col-remove') {
-      if (!rows.length) rows.push(blankRow(0))
-      const column = action === 'col-add' && current?.childCount ? col + 1 : col
-      rows = rows.map(source => {
-        const cells = [...source.children]
-        if (action === 'col-remove') cells.splice(column, 1)
-        else {
-          const headerRow = source.childCount > 0 && cells.every(cell => cell.type === n.table_header)
-          cells.splice(column, 0, (headerRow ? n.table_header : n.table_cell).create())
-        }
-        return n.table_row.create(source.attrs, cells)
-      })
-      col = column
-    }
-    if (action.endsWith('header')) {
-      const header = action === 'row-header' ? !current.children.every(cell => cell.type === n.table_header)
-        : action === 'col-header' ? rows.some(source => source.maybeChild(col)?.type === n.table_cell)
-        : current.child(col).type === n.table_cell
-      rows = rows.map((source, r) => n.table_row.create(source.attrs, source.children.map((cell, c) => {
-        const matches = action === 'row-header' ? r === row : action === 'col-header' ? c === col : r === row && c === col
-        return matches ? (header ? n.table_header : n.table_cell).create(cell.attrs, cell.content) : cell
-      })))
-    }
-    const updated = makeTable(table.node.attrs.anchor, caption, rows)
-    const tr = state.tr.replaceWith(table.pos, table.pos + table.node.nodeSize, updated)
-    let target = table.pos + 1
-    if (action !== 'caption') {
-      row = Math.min(row, rows.length - 1)
-      let index = 0
-      updated.descendants((child, offset) => {
-        if (child.type !== n.table_row) return
-        if (index++ === row) {
-          target = table.pos + offset + 2
-          child.forEach((_cell, cellOffset, i) => {
-            if (i === Math.min(col, child.childCount - 1)) target = table.pos + offset + cellOffset + 3
-          })
-        }
-        return false
-      })
-    } else target++
-    const $target = tr.doc.resolve(target)
-    tr.setSelection($target.parent.inlineContent ? TextSelection.create(tr.doc, target) : NodeSelection.create(tr.doc, table.pos))
-    dispatch(tr.scrollIntoView())
-    return true
-  }
-}
-
-// Let Tab reach the next control at either edge of the table.
-export function nextCell(direction: -1 | 1): Command {
-  return (state, dispatch) => {
-    const table = selectedTable(state)
-    const cell = ancestor(state.selection.$from, 'table_cell', 'table_header')
-    if (!table || !cell) return false
-    const positions: number[] = []
-    table.node.descendants((node, pos) => {
-      if (node.type === n.table_cell || node.type === n.table_header) {
-        positions.push(table.pos + 1 + pos)
-        return false
-      }
-    })
-    const next = positions[positions.indexOf(cell.pos) + direction]
-    if (next === undefined) return false
-    dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, next + 1)).scrollIntoView())
-    return true
-  }
-}

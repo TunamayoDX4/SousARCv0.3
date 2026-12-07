@@ -45,6 +45,7 @@ async function openPicker(page: Page) {
   await page.goto(server.resolvedUrls!.local[0] + 'fixture.html')
   await page.locator(`li[data-entry-key="${edited.key}"] > .reader-entry`).dblclick()
   await page.getByRole('button', { name: '編集', exact: true }).click()
+  await page.getByRole('tab', { name: '文書', exact: true }).click()
   await page.getByRole('button', { name: 'タグを選択', exact: true }).click()
   return page.getByRole('dialog', { name: 'タグを選択' })
 }
@@ -60,7 +61,7 @@ test('the editor tag search uses the edited page context and ranks only assignab
   const calls: unknown[] = []
   await page.route('**/api/v1/search', route => {
     const request = route.request()
-    expect(request.method()).toBe('POST')
+    expect(request.method()).toBe('QUERY')
     expect(request.headers()['x-sousarc-csrf']).toBe('1')
     calls.push(request.postDataJSON())
     return route.fulfill({ json: { incomplete: true, hits: [

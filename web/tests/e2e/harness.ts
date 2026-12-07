@@ -51,7 +51,10 @@ async function availablePort() {
   await new Promise<void>((r) => s.close(() => r()))
   return address.port
 }
-export async function startHarness(backend: Backend, { emailDelivery = true } = {}) {
+export async function startHarness(
+  backend: Backend,
+  { emailDelivery = true, maxRelationHops }: { emailDelivery?: boolean; maxRelationHops?: number } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'sousarc-e2e-'))
   const file = join(dir, 'config.toml')
   const maildir = join(dir, 'mail')
@@ -134,6 +137,7 @@ listen="127.0.0.1:${authorityPort}"
 cert="certs/authority.pem"
 key="certs/authority.key"
 client_ca="certs/client-ca.pem"
+${maxRelationHops === undefined ? '' : 'max_relation_hops=' + maxRelationHops}
 ${env.SOUSARC_TEST_SEARCH_DICTIONARY ? 'search_dictionary=' + JSON.stringify(env.SOUSARC_TEST_SEARCH_DICTIONARY) : ''}
 [content]
 listen="127.0.0.1:${webPort}"
@@ -199,7 +203,8 @@ mail_from="sousarc@localhost.test"
     const startAuthority = () =>
       run(authorityBin, ['serve', '--config', file])
     let auth = startAuthority()
-    const content = run(contentBin, ['--config', file])
+    const startContent = () => run(contentBin, ['--config', file])
+    let content = startContent()
     const webCa = await readFile(join(certs, 'public-ca.pem'))
     const ca = await readFile(join(certs, 'authority-ca.pem'))
     async function status(target: string, trusted: Buffer, options: https.RequestOptions = {}) {
@@ -284,11 +289,17 @@ mail_from="sousarc@localhost.test"
     }
     return {
       url,
+      publicCa: join(certs, 'public-ca.pem'),
       maildir,
       seed: (user: string) => updateDocuments('seed-sprites', user),
       seedEditorTags,
       reindex: (user: string) => updateDocuments('reindex', user),
       restart,
+      restartContent: async () => {
+        await stop(content)
+        content = startContent()
+        await ready()
+      },
       setEmailDelivery: (enabled: boolean) => restart(() => configureEmail(enabled)),
       close,
       mailFiles: () => readdir(maildir),

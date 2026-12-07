@@ -1,10 +1,13 @@
 use crate::{
-  Analyzer, Evidence, Proximity, SearchDocument, SearchHit,
-  SearchRequest, SearchResponse,
+  Analyzer, Evidence, NodeHit, Proximity, SearchDocument,
+  SearchHit, SearchRequest, SearchResponse,
+  SearchResponseWithNodes,
   matching::{Field, Lexicon, Sample, Term},
   plan::{self, Expr, Method, Query},
   validate_request,
 };
+
+use std::collections::{BTreeMap, HashMap};
 
 const MAX_DOCUMENTS: usize = 4096;
 const MAX_FRAGMENTS: usize = 16384;
@@ -15,6 +18,7 @@ const SNIPPET_CHARS: usize = 160;
 
 struct Prepared<'a> {
   doc: &'a SearchDocument,
+  index: usize,
   fields: Vec<Field>,
 }
 
@@ -41,7 +45,9 @@ impl<'a> Corpus<'a> {
       methods.iter().any(|(m, _)| *m == Method::Vector);
     let mode =
       request.preprocess.as_deref().unwrap_or("whitespace");
-    'scan: for doc in documents.iter().take(MAX_DOCUMENTS) {
+    'scan: for (index, doc) in
+      documents.iter().take(MAX_DOCUMENTS).enumerate()
+    {
       if !request.kinds.is_empty()
         && !request.kinds.contains(&doc.entry.kind)
       {
@@ -93,7 +99,7 @@ impl<'a> Corpus<'a> {
         for field in &fields {
           stats.observe(field);
         }
-        docs.push(Prepared { doc, fields });
+        docs.push(Prepared { doc, index, fields });
       }
     }
     Ok(Self { docs, incomplete })
@@ -169,36 +175,43 @@ struct Ranked<'a> {
   score: f64,
   proximity: Option<Proximity>,
   winners: Vec<Winner>,
+  supporting: u32,
   field: usize,
   start: usize,
 }
 
-impl<'a> Prepared<'a> {
-  fn rank(
+struct Scorer<'a, 'query> {
+  terms: &'a [Term<'query>],
+  methods: &'a [(Method, f64)],
+  stats: &'a Lexicon,
+  denominator: f64,
+}
+
+impl Scorer<'_, '_> {
+  fn winners<'field>(
     &self,
-    terms: &[Term],
-    expression: &Expr,
-    positive: u32,
-    methods: &[(Method, f64)],
-    stats: &Lexicon,
-  ) -> Option<Ranked<'a>> {
-    let mut matched = 0u32;
+    doc: &SearchDocument,
+    fields: impl Iterator<Item = &'field Field> + Clone,
+    terms: u32,
+  ) -> Vec<Winner> {
     let mut winners = Vec::new();
-    for (i, term) in terms.iter().enumerate() {
-      for &(method, weight) in methods {
+    for (i, term) in self.terms.iter().enumerate() {
+      if terms & (1 << i) == 0 {
+        continue;
+      }
+      for &(method, weight) in self.methods {
         let mut best: Option<Winner> = None;
-        for field in &self.fields {
+        for field in fields.clone() {
           if let Some(mut sample) =
-            field.sample(term, method, stats)
+            field.sample(term, method, self.stats)
           {
-            matched |= 1 << i;
             sample.normalized *=
-              boost(&self.doc.fragments[field.index].field);
+              boost(&doc.fragments[field.index].field);
             if best.as_ref().is_none_or(|b| {
               b.sample.normalized < sample.normalized
             }) {
-              let contribution = weight * sample.normalized
-                / f64::from(positive.count_ones().max(1));
+              let contribution =
+                weight * sample.normalized / self.denominator;
               best = Some(Winner {
                 term: i,
                 method,
@@ -212,32 +225,56 @@ impl<'a> Prepared<'a> {
         winners.extend(best);
       }
     }
+    winners
+  }
+}
+
+fn representative(
+  winners: &[Winner],
+  fallback: usize,
+) -> (usize, usize) {
+  // Choose the fragment with the greatest combined contribution. Source
+  // order breaks ties for both the fragment and its excerpt.
+  let mut field_scores = BTreeMap::new();
+  for winner in winners {
+    let field = field_scores
+      .entry(winner.field)
+      .or_insert((0., usize::MAX));
+    field.0 += winner.contribution;
+    field.1 = field.1.min(winner.sample.range.start);
+  }
+  let mut best = (fallback, 0., 0);
+  for (field, (score, start)) in field_scores {
+    if score > best.1 {
+      best = (field, score, start);
+    }
+  }
+  (best.0, best.2)
+}
+
+impl<'a> Prepared<'a> {
+  fn rank(
+    &self,
+    expression: &Expr,
+    scorer: &Scorer<'_, '_>,
+  ) -> Option<Ranked<'a>> {
+    let mut winners =
+      scorer.winners(self.doc, self.fields.iter(), u32::MAX);
+    let matched =
+      winners.iter().fold(0, |mask, w| mask | (1 << w.term));
     let supporting = expression.evaluate(matched, false)?;
     winners.retain(|w| supporting & (1 << w.term) != 0);
     let score = winners.iter().map(|w| w.contribution).sum();
-    // Choose the field with the greatest combined contribution. Source order
-    // breaks ties for both the representative fragment and its excerpt.
-    let mut field_scores = std::collections::BTreeMap::new();
-    for winner in &winners {
-      let field = field_scores
-        .entry(winner.field)
-        .or_insert((0., usize::MAX));
-      field.0 += winner.contribution;
-      field.1 = field.1.min(winner.sample.range.start);
-    }
-    let mut best = (self.fields.first()?.index, 0., 0);
-    for (field, (score, start)) in field_scores {
-      if score > best.1 {
-        best = (field, score, start);
-      }
-    }
+    let (field, start) =
+      representative(&winners, self.fields.first()?.index);
     Some(Ranked {
       doc: self.doc,
       score,
       proximity: None,
       winners,
-      field: best.0,
-      start: best.2,
+      supporting,
+      field,
+      start,
     })
   }
 }
@@ -305,6 +342,76 @@ impl Ranked<'_> {
   }
 }
 
+struct RankedNode<'a> {
+  doc: &'a SearchDocument,
+  key: &'a str,
+  field: usize,
+  start: usize,
+  score: f64,
+}
+
+impl<'a> Prepared<'a> {
+  fn rank_nodes(
+    &self,
+    keys: &'a [Option<String>],
+    supporting: u32,
+    scorer: &Scorer<'_, '_>,
+    output: &mut Vec<RankedNode<'a>>,
+  ) {
+    if supporting == 0 {
+      return;
+    }
+
+    // Group related fragments (e.g. code lines) by the real node key.
+    // Keep the order of first occurrence for stable tree ties.
+    let mut indices = HashMap::new();
+    let mut groups: Vec<(&str, Vec<&Field>)> = Vec::new();
+    for field in &self.fields {
+      let Some(key) = keys[field.index].as_deref() else {
+        continue;
+      };
+      let index = *indices.entry(key).or_insert(groups.len());
+      if index == groups.len() {
+        groups.push((key, Vec::new()));
+      }
+      groups[index].1.push(field);
+    }
+    for (key, fields) in groups {
+      // A document can satisfy a branch across several nodes. Only the
+      // positive terms in successful document branches contribute here.
+      let winners = scorer.winners(
+        self.doc,
+        fields.iter().copied(),
+        supporting,
+      );
+      if !winners.is_empty() {
+        let (field, start) =
+          representative(&winners, fields[0].index);
+        output.push(RankedNode {
+          doc: self.doc,
+          key,
+          field,
+          start,
+          score: winners.iter().map(|w| w.contribution).sum(),
+        });
+      }
+    }
+  }
+}
+
+impl RankedNode<'_> {
+  fn hit(self) -> NodeHit {
+    let fragment = &self.doc.fragments[self.field];
+    NodeHit {
+      document_key: self.doc.entry.key.clone(),
+      node_handle: self.key.into(),
+      field: fragment.field.clone(),
+      snippet: excerpt(&fragment.text, self.start),
+      score: self.score,
+    }
+  }
+}
+
 /// Runs against the caller's visible, tree-ordered projection. Scope keys
 /// describe the projection; the caller selects and authorizes its documents.
 pub fn run(
@@ -312,6 +419,37 @@ pub fn run(
   documents: &[SearchDocument],
   analyzer: Option<&dyn Analyzer>,
 ) -> Result<SearchResponse, String> {
+  Ok(run_search(request, documents, analyzer, None)?.response)
+}
+
+/// Also ranks real fragment nodes across matching documents. For each document,
+/// supply the exact SSDF key of each fragment, or None for metadata. Keys and
+/// fragments must be aligned. The result limit applies independently to nodes.
+pub fn run_with_nodes(
+  request: &SearchRequest,
+  documents: &[SearchDocument],
+  analyzer: Option<&dyn Analyzer>,
+  node_keys: &[Vec<Option<String>>],
+) -> Result<SearchResponseWithNodes, String> {
+  if documents.len() != node_keys.len()
+    || documents
+      .iter()
+      .zip(node_keys)
+      .any(|(doc, keys)| doc.fragments.len() != keys.len())
+  {
+    return Err(
+      "search node keys do not match fragments".into(),
+    );
+  }
+  run_search(request, documents, analyzer, Some(node_keys))
+}
+
+fn run_search(
+  request: &SearchRequest,
+  documents: &[SearchDocument],
+  analyzer: Option<&dyn Analyzer>,
+  node_keys: Option<&[Vec<Option<String>>]>,
+) -> Result<SearchResponseWithNodes, String> {
   validate_request(
     request,
     request.book.is_none() && request.workshop.is_none(),
@@ -319,9 +457,12 @@ pub fn run(
   )?;
   let (query, expression) = Query::parse(request)?;
   if query.leaves.is_empty() {
-    return Ok(SearchResponse {
-      hits: vec![],
-      incomplete: false,
+    return Ok(SearchResponseWithNodes {
+      response: SearchResponse {
+        hits: vec![],
+        incomplete: false,
+      },
+      node_hits: vec![],
     });
   }
   let methods = plan::methods(request)?;
@@ -343,13 +484,27 @@ pub fn run(
   )?;
   let positive = expression.positive(false);
   stats.finish(&terms, positive);
-  let mut ranked: Vec<_> = corpus
-    .docs
-    .iter()
-    .filter_map(|d| {
-      d.rank(&terms, &expression, positive, &methods, &stats)
-    })
-    .collect();
+  let scorer = Scorer {
+    terms: &terms,
+    methods: &methods,
+    stats: &stats,
+    denominator: f64::from(positive.count_ones().max(1)),
+  };
+  let mut ranked = Vec::new();
+  let mut nodes = Vec::new();
+  for doc in &corpus.docs {
+    if let Some(hit) = doc.rank(&expression, &scorer) {
+      if let Some(keys) = node_keys {
+        doc.rank_nodes(
+          &keys[doc.index],
+          hit.supporting,
+          &scorer,
+          &mut nodes,
+        );
+      }
+      ranked.push(hit);
+    }
+  }
   if !ranked.is_empty()
     && (request.context.is_some() || request.explain)
   {
@@ -365,14 +520,23 @@ pub fn run(
   }
   if request.sort.as_deref() != Some("tree") {
     ranked.sort_by(|a, b| b.score.total_cmp(&a.score));
+    nodes.sort_by(|a, b| b.score.total_cmp(&a.score));
   }
+  let limit = request.limit.unwrap_or(plan::DEFAULT_LIMIT);
   let hits = ranked
     .into_iter()
-    .take(request.limit.unwrap_or(plan::DEFAULT_LIMIT))
+    .take(limit)
     .map(|r| r.hit(&terms, request.explain))
     .collect();
-  Ok(SearchResponse {
-    hits,
-    incomplete: corpus.incomplete,
+  Ok(SearchResponseWithNodes {
+    response: SearchResponse {
+      hits,
+      incomplete: corpus.incomplete,
+    },
+    node_hits: nodes
+      .into_iter()
+      .take(limit)
+      .map(RankedNode::hit)
+      .collect(),
   })
 }

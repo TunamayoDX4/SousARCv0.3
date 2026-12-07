@@ -1,16 +1,16 @@
 import { redo, undo } from 'prosemirror-history'
-import type { Node as PMNode } from 'prosemirror-model'
 import type { Command, EditorState } from 'prosemirror-state'
 import {
-  inlineCommand, insertCode, insertTable, listCommand, markActive,
-  paragraphCommand, quoteCommand, selectedTable, tableCommand,
+  inlineCommand, insertCode, insertTable, listCommand, markActive, mergeTableCells,
+  paragraphCommand, quoteCommand, splitTableCell, tableCommand,
 } from './commands.ts'
 import { schema } from './schema.ts'
 
 type Pressed = (state: EditorState) => boolean
-type ToolbarCommand =
-  | { kind: 'command'; label: string; command: Command; pressed?: Pressed }
+export type ToolbarCommand =
+  | { kind: 'command'; label: string; command: Command; pressed?: Pressed; symbol?: string }
   | { kind: 'heading'; label: string }
+  | { kind: 'header-position'; label: string }
   | { kind: 'link'; label: string; internal: boolean }
 
 function button(label: string, command: Command, pressed?: Pressed): ToolbarCommand {
@@ -31,11 +31,9 @@ function listPressed(state: EditorState, ordered: boolean) {
   return false
 }
 
-function tableButton(label: string, action: Parameters<typeof tableCommand>[0], pressed?: Pressed) {
-  return button(label, tableCommand(action), pressed)
+function tableButton(label: string, action: Parameters<typeof tableCommand>[0]) {
+  return button(label, tableCommand(action))
 }
-
-const isHeader = (cell: PMNode | null | undefined) => cell?.type === schema.nodes.table_header
 
 export const toolbarCommands = {
   heading: { kind: 'heading', label: '見出し' },
@@ -56,29 +54,17 @@ export const toolbarCommands = {
   'external-link': { kind: 'link', label: '外部リンク', internal: false },
   'internal-link': { kind: 'link', label: '内部リンク', internal: true },
   'inline-code': mark('行内コード', 'code'),
-  undo: button('取り消し', undo),
-  redo: button('やり直し', redo),
+  undo: { kind: 'command', label: '取り消し', command: undo, symbol: '←' },
+  redo: { kind: 'command', label: 'やり直し', command: redo, symbol: '→' },
   'insert-table': button('表を挿入', insertTable),
   'code-block': button('コードブロック', insertCode),
   'row-add': tableButton('行を追加', 'row-add'),
   'row-remove': tableButton('行を削除', 'row-remove'),
   'col-add': tableButton('列を追加', 'col-add'),
   'col-remove': tableButton('列を削除', 'col-remove'),
-  'cell-header': tableButton('セルのヘッダー', 'cell-header', state => {
-    const table = selectedTable(state)
-    return !!table && isHeader(table.rows[table.row]?.maybeChild(table.col))
-  }),
-  'row-header': tableButton('行のヘッダー', 'row-header', state => {
-    const table = selectedTable(state)
-    const row = table?.rows[table.row]
-    return !!row?.childCount && row.children.every(isHeader)
-  }),
-  'col-header': tableButton('列のヘッダー', 'col-header', state => {
-    const table = selectedTable(state)
-    if (!table) return false
-    const cells = table.rows.flatMap(row => row.maybeChild(table.col) ?? [])
-    return cells.length > 0 && cells.every(isHeader)
-  }),
+  'header-position': { kind: 'header-position', label: 'ヘッダの位置' },
+  'cell-merge': button('セルを結合', mergeTableCells),
+  'cell-split': button('結合を解除', splitTableCell),
   caption: tableButton('表題を編集', 'caption'),
   'caption-remove': tableButton('表題を削除', 'caption-remove'),
 } satisfies Record<string, ToolbarCommand>

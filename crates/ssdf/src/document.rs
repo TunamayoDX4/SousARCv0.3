@@ -1,15 +1,36 @@
+pub(crate) mod external;
+mod table;
+
 use anyhow::{Context, Result, bail, ensure};
 use base64::{
   Engine, engine::general_purpose::URL_SAFE_NO_PAD,
 };
 use serde::{Deserialize, Deserializer, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use sousarc_model::external::DocumentLink;
+use std::{
+  collections::{BTreeMap, HashSet},
+  num::NonZeroU64,
+};
+use table::HeaderPosition;
 use uuid::Uuid;
 
 /// 各ノードに永続キーを付けた検証済みの文書。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct Document(Body);
+
+#[cfg(not(target_arch = "wasm32"))]
+mod edit;
+
+/// A validated request body in its original schema, for replaying persisted write requests.
+/// Serialize this type for the request fingerprint, then upgrade it for storage.
+#[derive(Debug, Serialize)]
+#[serde(transparent)]
+pub struct WriteDocument {
+  body: Body,
+  #[serde(skip)]
+  keys: HashSet<NodeKey>,
+}
 
 #[derive(
   Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
@@ -19,6 +40,49 @@ pub(crate) struct Body {
   schema_version: u8,
   #[serde(rename = "doc-root")]
   root: Block,
+  #[serde(
+    default,
+    deserialize_with = "deserialize_metadata",
+    skip_serializing_if = "Option::is_none"
+  )]
+  metadata: Option<Metadata>,
+}
+
+#[derive(
+  Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+struct Metadata {
+  #[serde(
+    default,
+    deserialize_with = "deserialize_document_links",
+    skip_serializing_if = "Option::is_none"
+  )]
+  links: Option<Vec<DocumentLink>>,
+}
+
+fn deserialize_metadata<'de, D: Deserializer<'de>>(
+  input: D,
+) -> Result<Option<Metadata>, D::Error> {
+  deserialize_object(input).map(Some)
+}
+
+fn deserialize_document_links<'de, D: Deserializer<'de>>(
+  input: D,
+) -> Result<Option<Vec<DocumentLink>>, D::Error> {
+  #[derive(Deserialize)]
+  #[serde(transparent)]
+  struct NamedLink(
+    #[serde(deserialize_with = "deserialize_object")]
+    DocumentLink,
+  );
+
+  Ok(Some(
+    Vec::<NamedLink>::deserialize(input)?
+      .into_iter()
+      .map(|link| link.0)
+      .collect(),
+  ))
 }
 
 #[derive(
@@ -64,7 +128,7 @@ impl From<NodeKey> for String {
 #[serde(deny_unknown_fields)]
 struct Heading {
   level: HeadingLevel,
-  title: NonBlank,
+  title: String,
 }
 
 #[derive(
@@ -88,36 +152,6 @@ impl TryFrom<u8> for HeadingLevel {
 impl From<HeadingLevel> for u8 {
   fn from(level: HeadingLevel) -> Self {
     level.0
-  }
-}
-
-#[derive(
-  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
-)]
-#[serde(try_from = "String")]
-struct NonBlank(String);
-
-impl TryFrom<String> for NonBlank {
-  type Error = anyhow::Error;
-
-  fn try_from(text: String) -> Result<Self> {
-    ensure!(!text.trim().is_empty(), "expected nonblank text");
-    Ok(Self(text))
-  }
-}
-
-#[derive(
-  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
-)]
-#[serde(try_from = "String")]
-struct LinkTarget(String);
-
-impl TryFrom<String> for LinkTarget {
-  type Error = anyhow::Error;
-
-  fn try_from(target: String) -> Result<Self> {
-    validate_link(&target)?;
-    Ok(Self(target))
   }
 }
 
@@ -146,6 +180,40 @@ pub(crate) fn validate_link(
   Ok(None)
 }
 
+fn validate_explicit_links(
+  links: &[DocumentLink],
+) -> Result<()> {
+  for link in links {
+    if validate_link(&link.href)?.is_none() {
+      // Check the URL shape independently of the current public origin.
+      // An imported URL may resolve after moving the document to another site.
+      let (authority, path) = link
+        .href
+        .strip_prefix("https://")
+        .and_then(|href| href.split_once('?'))
+        .and_then(|(base, _)| base.split_once('/'))
+        .context("expected an absolute HTTPS reader URL")?;
+      ensure!(
+        !authority.is_empty()
+          && !authority.contains('@')
+          && path.is_empty(),
+        "expected an absolute HTTPS reader URL"
+      );
+      let url = url::Url::parse(&link.href)?;
+      let mut query = url.query_pairs();
+      ensure!(
+        url.fragment().is_none()
+          && query.next().is_some_and(|(name, path)| name
+            == "read"
+            && !path.is_empty())
+          && query.next().is_none(),
+        "expected a single read address in the HTTPS reader URL"
+      );
+    }
+  }
+  Ok(())
+}
+
 fn internal_address(address: &str) -> Result<(Uuid, &str)> {
   let (id, suffix) = address
     .split_at(address.find('#').unwrap_or(address.len()));
@@ -161,7 +229,7 @@ fn internal_address(address: &str) -> Result<(Uuid, &str)> {
   Ok((key, suffix))
 }
 
-fn internal_link(target: &str) -> Option<Uuid> {
+pub(crate) fn internal_link(target: &str) -> Option<Uuid> {
   let (key, _) =
     internal_address(target.strip_prefix("sarcdoc:")?).ok()?;
   Some(key)
@@ -221,10 +289,16 @@ enum Block {
     anchor: Option<NodeKey>,
     #[serde(
       default,
-      deserialize_with = "deserialize_caption",
+      deserialize_with = "deserialize_present",
       skip_serializing_if = "Option::is_none"
     )]
-    caption: Option<NonBlank>,
+    caption: Option<String>,
+    #[serde(
+      default,
+      deserialize_with = "deserialize_present",
+      skip_serializing_if = "Option::is_none"
+    )]
+    header_position: Option<HeaderPosition>,
     children: Vec<Row>,
   },
 }
@@ -276,7 +350,7 @@ enum Inline {
   Link {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
-    href: LinkTarget,
+    href: String,
     children: Vec<Inline>,
   },
 }
@@ -325,16 +399,36 @@ enum Cell {
   TableCell {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
-    #[serde(default)]
-    header: bool,
+    #[serde(
+      default,
+      deserialize_with = "deserialize_present",
+      skip_serializing_if = "Option::is_none"
+    )]
+    header: Option<bool>,
+    #[serde(
+      default,
+      deserialize_with = "deserialize_present",
+      skip_serializing_if = "Option::is_none"
+    )]
+    rowspan: Option<NonZeroU64>,
+    #[serde(
+      default,
+      deserialize_with = "deserialize_present",
+      skip_serializing_if = "Option::is_none"
+    )]
+    colspan: Option<NonZeroU64>,
     children: Vec<Inline>,
   },
 }
 
-fn deserialize_caption<'de, D: Deserializer<'de>>(
+fn deserialize_present<
+  'de,
+  D: Deserializer<'de>,
+  T: Deserialize<'de>,
+>(
   deserializer: D,
-) -> Result<Option<NonBlank>, D::Error> {
-  NonBlank::deserialize(deserializer).map(Some)
+) -> Result<Option<T>, D::Error> {
+  T::deserialize(deserializer).map(Some)
 }
 
 // derive した構造体は位置指定の配列も受理するため、SSDF では JSON・MessagePack ともに名前付きマップを検査する。
@@ -376,27 +470,74 @@ impl<'de> Deserialize<'de> for Document {
   fn deserialize<D: Deserializer<'de>>(
     deserializer: D,
   ) -> Result<Self, D::Error> {
+    WriteDocument::deserialize(deserializer)?
+      .into_document()
+      .map_err(serde::de::Error::custom)
+  }
+}
+
+impl<'de> Deserialize<'de> for WriteDocument {
+  fn deserialize<D: Deserializer<'de>>(
+    deserializer: D,
+  ) -> Result<Self, D::Error> {
     let body = deserialize_object(deserializer)?;
     Self::validate(body).map_err(serde::de::Error::custom)
   }
 }
 
-impl Document {
+impl WriteDocument {
   fn validate(mut body: Body) -> Result<Self> {
+    let keys = body.validate(true)?;
+    Ok(Self { body, keys })
+  }
+
+  /// Whether this write supplied metadata.links, including an empty array.
+  pub fn has_explicit_links(&self) -> bool {
+    self.body.explicit_links().is_some()
+  }
+
+  pub fn into_document(self) -> Result<Document> {
+    Ok(Document(self.body.upgrade_tables(self.keys)?))
+  }
+}
+
+impl Body {
+  fn explicit_links(&self) -> Option<&[DocumentLink]> {
+    self.metadata.as_ref()?.links.as_deref()
+  }
+
+  #[cfg(target_arch = "wasm32")]
+  pub(crate) fn upgrade_draft(mut self) -> Result<Self> {
+    // Drafts can contain unfinished titles, captions and link targets.
+    // All structural, key and original schema checks still apply.
+    let keys = self.validate(false)?;
+    self.upgrade_tables(keys)
+  }
+
+  fn validate(
+    &mut self,
+    validate_text: bool,
+  ) -> Result<HashSet<NodeKey>> {
     ensure!(
-      matches!(body.schema_version, 1..=3),
+      matches!(self.schema_version, 1..=5),
       "unsupported SSDF version {}",
-      body.schema_version
+      self.schema_version
     );
     ensure!(
-      matches!(&body.root, Block::Section { heading, .. } if heading.level.0 == 1),
+      self.schema_version >= 5 || self.metadata.is_none(),
+      "SSDF metadata requires v5"
+    );
+    if let Some(links) = self.explicit_links() {
+      validate_explicit_links(links)?;
+    }
+    ensure!(
+      matches!(&self.root, Block::Section { heading, .. } if heading.level.0 == 1),
       "SSDF doc-root must be a level-1 section"
     );
 
     let mut keys = HashSet::new();
-    body.root.walk_keys(&mut KeyWalk::new(
-      body.schema_version,
-      &mut |key, _, position| {
+    let mut collect =
+      |key: &mut Option<NodeKey>, _, position: &[u64]| {
         let Some(key) = *key else {
           bail!("missing SSDF node key at {position:?}");
         };
@@ -405,9 +546,84 @@ impl Document {
           "duplicate SSDF node key at {position:?}"
         );
         Ok(())
+      };
+    let mut walk =
+      KeyWalk::new(self.schema_version, &mut collect);
+    walk.validate_text = validate_text;
+    self.root.walk_keys(&mut walk)?;
+    self.root.visit_tables(&mut |position, rows| {
+      table::validate(self.schema_version, *position, rows)
+    })?;
+    Ok(keys)
+  }
+
+  fn upgrade_tables(
+    mut self,
+    mut keys: HashSet<NodeKey>,
+  ) -> Result<Self> {
+    if self.schema_version < 4 {
+      let mut remaining = table::MAX_PADDING_CELLS;
+      self.root.visit_tables(&mut |position, rows| {
+        *position = Some(table::upgrade(
+          rows,
+          &mut keys,
+          &mut remaining,
+        )?);
+        self.schema_version = 4;
+        Ok(())
+      })?;
+    }
+    Ok(self)
+  }
+}
+
+impl Document {
+  /// Build a blank document with durable keys for link-only writes.
+  #[cfg(not(target_arch = "wasm32"))]
+  pub fn empty_with_title(title: &str) -> Result<Self> {
+    fn key() -> NodeKey {
+      let uuid = Uuid::new_v4();
+      NodeKey(
+        uuid.as_bytes()[8..].try_into().expect("eight bytes"),
+      )
+    }
+
+    let body = Body {
+      schema_version: 1,
+      root: Block::Section {
+        anchor: Some(key()),
+        heading: Heading {
+          level: HeadingLevel(1),
+          title: title.into(),
+        },
+        children: vec![Block::Paragraph {
+          key: Some(key()),
+          children: Vec::new(),
+        }],
       },
-    ))?;
-    Ok(Self(body))
+      metadata: None,
+    };
+    WriteDocument::validate(body)?.into_document()
+  }
+
+  /// Authored references stored in the SSDF metadata, in their original order.
+  pub fn explicit_links(&self) -> &[DocumentLink] {
+    self.0.explicit_links().unwrap_or_default()
+  }
+
+  /// Replace the authored references, upgrading the (already migrated) body to v5.
+  pub fn set_explicit_links(
+    &mut self,
+    links: Vec<DocumentLink>,
+  ) -> Result<()> {
+    validate_explicit_links(&links)?;
+    self.0.schema_version = 5;
+    self
+      .0
+      .metadata
+      .get_or_insert_with(Metadata::default)
+      .links = Some(links);
+    Ok(())
   }
 
   #[cfg(not(target_arch = "wasm32"))]
@@ -440,7 +656,7 @@ impl Document {
       },
     ))?;
 
-    Self::validate(body)
+    WriteDocument::validate(body)?.into_document()
   }
 
   /// Redirect references within a copied subtree, preserving document-local anchors.
@@ -448,7 +664,22 @@ impl Document {
     &mut self,
     copies: &BTreeMap<Uuid, Uuid>,
   ) -> Result<()> {
-    if self.0.schema_version == 1 || copies.is_empty() {
+    if copies.is_empty() {
+      return Ok(());
+    }
+    if let Some(links) = self
+      .0
+      .metadata
+      .as_mut()
+      .and_then(|metadata| metadata.links.as_mut())
+    {
+      for link in links {
+        if let Some(href) = remapped_link(&link.href, copies) {
+          link.href = href;
+        }
+      }
+    }
+    if self.0.schema_version == 1 {
       return Ok(());
     }
     let mut keep_keys =
@@ -480,6 +711,7 @@ type KeyOperation<'a> = dyn FnMut(&mut Option<NodeKey>, bool, &[u64]) -> Result<
 struct KeyWalk<'a> {
   version: u8,
   inside_link: bool,
+  validate_text: bool,
   copies: Option<&'a BTreeMap<Uuid, Uuid>>,
   position: Vec<u64>,
   operation: &'a mut KeyOperation<'a>,
@@ -493,6 +725,7 @@ impl<'a> KeyWalk<'a> {
     Self {
       version,
       inside_link: false,
+      validate_text: false,
       copies: None,
       position: Vec::new(),
       operation,
@@ -527,11 +760,32 @@ impl WalkKeys for Block {
   ) -> Result<()> {
     match self {
       Self::Section {
-        anchor, children, ..
-      } => walk.visit(anchor, true, children),
+        anchor,
+        heading,
+        children,
+      } => {
+        ensure!(
+          !walk.validate_text
+            || !heading.title.trim().is_empty(),
+          "expected nonblank heading title"
+        );
+        walk.visit(anchor, true, children)
+      }
       Self::Table {
-        anchor, children, ..
-      } => walk.visit(anchor, true, children),
+        anchor,
+        caption,
+        children,
+        ..
+      } => {
+        ensure!(
+          !walk.validate_text
+            || caption
+              .as_ref()
+              .is_none_or(|text| !text.trim().is_empty()),
+          "expected nonblank table caption"
+        );
+        walk.visit(anchor, true, children)
+      }
       Self::Quote { key, children } => {
         walk.visit(key, false, children)
       }
@@ -579,10 +833,13 @@ impl WalkKeys for Inline {
         href,
         children,
       } => {
+        if walk.validate_text {
+          validate_link(href)?;
+        }
         if let Some(copies) = walk.copies
-          && let Some(target) = remapped_link(&href.0, copies)
+          && let Some(target) = remapped_link(href, copies)
         {
-          href.0 = target;
+          *href = target;
         }
         ensure!(
           walk.version >= 2,
@@ -628,20 +885,35 @@ impl WalkKeys for Cell {
   }
 }
 
-type SearchField = (String, String, String);
-
 /// Visit the document UUID in each internal link, including links to an anchor.
 pub fn visit_internal_links(
   document: &Document,
   mut visit: impl FnMut(Uuid),
 ) {
   if document.0.schema_version >= 2 {
-    document.0.root.visit_links(&mut visit);
+    document.0.root.visit_links(&mut |href, _| {
+      if let Some(key) = internal_link(href) {
+        visit(key);
+      }
+    });
   }
 }
 
+/// Visit each inline link's href and persistent source node key in body order.
+pub fn visit_body_link_hrefs(
+  document: &Document,
+  mut visit: impl FnMut(&str, Option<String>),
+) {
+  document.0.root.visit_links(&mut |href, key| {
+    visit(href, key.map(String::from))
+  });
+}
+
 impl Block {
-  fn visit_links(&self, visit: &mut impl FnMut(Uuid)) {
+  fn visit_links(
+    &self,
+    visit: &mut impl FnMut(&str, Option<NodeKey>),
+  ) {
     match self {
       Self::Section { children, .. }
       | Self::Quote { children, .. } => {
@@ -673,15 +945,11 @@ impl Block {
 
 fn visit_inline_links(
   nodes: &[Inline],
-  visit: &mut impl FnMut(Uuid),
+  visit: &mut impl FnMut(&str, Option<NodeKey>),
 ) {
   for node in nodes {
     match node {
-      Inline::Link { href, .. } => {
-        if let Some(key) = internal_link(&href.0) {
-          visit(key);
-        }
-      }
+      Inline::Link { href, key, .. } => visit(href, *key),
       Inline::Strong { children, .. }
       | Inline::Emphasis { children, .. }
       | Inline::Italic { children, .. }
@@ -694,96 +962,5 @@ fn visit_inline_links(
   }
 }
 
-/// 見出しと本文を、そのセクションのアンカーと組にして検索に渡す。
-pub fn search_fields(document: &Document) -> Vec<SearchField> {
-  let mut fields = Vec::new();
-  document.0.root.search("", &mut fields);
-  fields
-}
-
-impl Block {
-  fn search(
-    &self,
-    section: &str,
-    fields: &mut Vec<SearchField>,
-  ) {
-    match self {
-      Self::Section {
-        anchor,
-        heading,
-        children,
-      } => {
-        let section = String::from(
-          anchor.expect("validated section has a key"),
-        );
-        fields.push((
-          "heading".into(),
-          section.clone(),
-          heading.title.0.clone(),
-        ));
-        for block in children {
-          block.search(&section, fields);
-        }
-      }
-      Self::Paragraph { children, .. } => {
-        push_body(fields, section, inline_text(children))
-      }
-      Self::Code { text, .. } => {
-        for line in text.lines() {
-          push_body(fields, section, line.to_owned());
-        }
-      }
-      Self::Quote { children, .. } => {
-        for block in children {
-          block.search(section, fields);
-        }
-      }
-      Self::List { children, .. } => {
-        for ListItem::ListItem { children, .. } in children {
-          for block in children {
-            block.search(section, fields);
-          }
-        }
-      }
-      Self::Table { children, .. } => {
-        for Row::TableRow { children, .. } in children {
-          for Cell::TableCell { children, .. } in children {
-            push_body(fields, section, inline_text(children));
-          }
-        }
-      }
-    }
-  }
-}
-
-fn push_body(
-  fields: &mut Vec<SearchField>,
-  section: &str,
-  text: String,
-) {
-  if !text.trim().is_empty() {
-    fields.push(("body".into(), section.into(), text));
-  }
-}
-
-fn inline_text(nodes: &[Inline]) -> String {
-  fn append(nodes: &[Inline], output: &mut String) {
-    for node in nodes {
-      match node {
-        Inline::Text { text, .. }
-        | Inline::Code { text, .. } => output.push_str(text),
-        Inline::Strong { children, .. }
-        | Inline::Emphasis { children, .. }
-        | Inline::Italic { children, .. }
-        | Inline::Small { children, .. }
-        | Inline::Strike { children, .. }
-        | Inline::Link { children, .. } => {
-          append(children, output)
-        }
-      }
-    }
-  }
-  let mut text = String::new();
-  append(nodes, &mut text);
-  text
-}
+mod node_search;
+pub use node_search::{search_fields, search_node_fields};
