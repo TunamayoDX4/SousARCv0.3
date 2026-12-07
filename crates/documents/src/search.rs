@@ -9,7 +9,7 @@ use axum::{
   Json, Router,
   extract::{
     DefaultBodyLimit, Path, Query, State,
-    rejection::JsonRejection,
+    rejection::{JsonRejection, QueryRejection},
   },
   http::{StatusCode, header},
   response::{IntoResponse, Response},
@@ -19,7 +19,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sousarc_model::{
   Entry, Kind,
-  external::{ExternalAccess, GrantTarget, TargetKind},
+  external::{
+    ExternalAccess, GrantTarget, TargetKind,
+    browsing::BrowseScope,
+  },
 };
 use sousarc_search::{
   Analyzer, SearchProfile, SearchRequest, VECTOR_MODEL,
@@ -235,17 +238,54 @@ async fn search(
       return Ok(json_error(error.status(), error.body_text()));
     }
   };
-  query_search(&state, owner, request, None).await
+  query_search(&state, owner, request, None, None).await
+}
+
+#[derive(Deserialize)]
+struct BrowseQuery {
+  scope: Option<BrowseScope>,
+  root: Option<Uuid>,
+}
+
+#[derive(Clone, Copy)]
+struct BrowseSelection {
+  root: Uuid,
+  subtree: bool,
+}
+
+impl BrowseQuery {
+  fn selection(
+    self,
+  ) -> Result<Option<BrowseSelection>, ApiError> {
+    match (self.scope, self.root) {
+      (None | Some(BrowseScope::Global), None) => Ok(None),
+      (Some(BrowseScope::Document), Some(root)) => {
+        Ok(Some(BrowseSelection {
+          root,
+          subtree: false,
+        }))
+      }
+      (Some(BrowseScope::Subtree), Some(root)) => {
+        Ok(Some(BrowseSelection {
+          root,
+          subtree: true,
+        }))
+      }
+      _ => Err(ApiError(StatusCode::BAD_REQUEST)),
+    }
+  }
 }
 
 async fn external_search(
   access: AuthorityAccess,
   State(state): State<DocumentState>,
+  query: Result<Query<BrowseQuery>, QueryRejection>,
   request: Result<Json<SearchRequest>, JsonRejection>,
 ) -> Response {
   async fn run(
     state: &DocumentState,
     access: AuthorityAccess,
+    query: Result<Query<BrowseQuery>, QueryRejection>,
     request: Result<Json<SearchRequest>, JsonRejection>,
   ) -> ApiResult {
     if !access.grant.read {
@@ -253,16 +293,19 @@ async fn external_search(
     }
     let Json(request) =
       request.map_err(|error| ApiError(error.status()))?;
+    let Query(query) =
+      query.map_err(|error| ApiError(error.status()))?;
     query_search(
       state,
       access.owner,
       request,
       Some(&access.grant),
+      query.selection()?,
     )
     .await
   }
 
-  match run(&state, access, request).await {
+  match run(&state, access, query, request).await {
     Ok(response) => response,
     Err(ApiError(status)) => {
       let code = match status {
@@ -288,6 +331,7 @@ async fn query_search(
   owner: Uuid,
   mut request: SearchRequest,
   access: Option<&ExternalAccess>,
+  browse: Option<BrowseSelection>,
 ) -> ApiResult {
   let grant = access
     .and_then(|access| access.target.as_ref())
@@ -319,6 +363,8 @@ async fn query_search(
     let request = request.clone();
     async move {
       selection.authorize(&catalog)?;
+      let rows =
+        projection::candidates(&catalog, selection, browse)?;
       let projection = if request.condition.is_none()
         && request.query.trim().is_empty()
       {
@@ -328,7 +374,7 @@ async fn query_search(
           state,
           owner,
           &catalog,
-          selection,
+          rows,
           search_bytes(state),
           request.context.as_ref().is_some_and(|context| {
             context.anchor_page.is_some()
@@ -541,7 +587,13 @@ async fn book_view(
         .checked_sub(envelope)
         .ok_or(ApiError(StatusCode::PAYLOAD_TOO_LARGE))?;
       let projection = collect(
-        state, owner, &catalog, selection, budget, true, false,
+        state,
+        owner,
+        &catalog,
+        projection::rows(&catalog, selection),
+        budget,
+        true,
+        false,
       )
       .await?;
       if projection.incomplete {

@@ -20,8 +20,9 @@ use uuid::Uuid;
 
 pub(crate) const DEFAULT_LIMIT: u16 = 25;
 pub(crate) const MAX_LIMIT: u16 = 100;
-pub(crate) const RELATIONS: [Relation; 7] = [
+pub(crate) const RELATIONS: [Relation; 8] = [
   Relation::Hierarchy,
+  Relation::Children,
   Relation::Siblings,
   Relation::Tags,
   Relation::TagMembers,
@@ -170,6 +171,11 @@ pub(crate) fn relations_path(
   limit: Option<u16>,
   cursor: Option<&str>,
 ) -> Option<String> {
+  if relation == Relation::Children
+    && hops.max > NonZeroU32::MIN
+  {
+    return None;
+  }
   if limit
     .is_some_and(|value| !(1..=MAX_LIMIT).contains(&value))
   {
@@ -384,7 +390,8 @@ impl RelationPage<KeyedDocument> {
     }
 
     let max = match query.relation {
-      Relation::Siblings
+      Relation::Children
+      | Relation::Siblings
       | Relation::Tags
       | Relation::TagMembers => NonZeroU32::MIN,
       _ => hops.max,
@@ -398,6 +405,8 @@ impl RelationPage<KeyedDocument> {
       .chain(&mut self.items)
     {
       if doc.hop.is_some() != multi
+        || (query.relation == Relation::Children
+          && doc.fields.kind != Kind::Page)
         || doc
           .hop
           .is_some_and(|hop| hop < hops.min || hop > max)

@@ -1,6 +1,6 @@
-use super::Selection;
+use super::{BrowseSelection, Selection};
 use crate::{
-  api::DocumentState,
+  api::{ApiError, DocumentState},
   catalog::{Catalog, EntryRow, Namespace, parse_key},
 };
 use anyhow::{Context, Result};
@@ -9,6 +9,7 @@ use sousarc_search::{Fragment, SearchDocument};
 use std::{
   collections::{BTreeSet, HashMap, HashSet},
   io::{self, Write},
+  iter::from_fn,
   sync::Arc,
 };
 use uuid::Uuid;
@@ -28,22 +29,86 @@ pub(super) fn rows(
   catalog: &Catalog,
   selection: Selection,
 ) -> impl Iterator<Item = (Uuid, &EntryRow)> {
-  catalog.visible().filter(move |(key, row)| {
-    if selection.grant.is_some_and(|grant| {
-      !grant.permits(catalog, *key, &row.entry)
-    }) {
-      return false;
-    }
-    if let Some(book) = selection.book {
-      return catalog.containing_book(*key, &row.entry)
-        == Some(book);
-    }
-    selection.workshop.is_none_or(|workshop| {
-      row.entry.scope == Some(Scope::Global)
-        || row.entry.workshop.as_deref().and_then(parse_key)
-          == Some(workshop)
-    })
+  catalog.visible().filter(move |&(key, row)| {
+    permits(catalog, selection, key, row)
   })
+}
+
+fn permits(
+  catalog: &Catalog,
+  selection: Selection,
+  key: Uuid,
+  row: &EntryRow,
+) -> bool {
+  if selection.grant.is_some_and(|grant| {
+    !grant.permits(catalog, key, &row.entry)
+  }) {
+    return false;
+  }
+  if let Some(book) = selection.book {
+    return catalog.containing_book(key, &row.entry)
+      == Some(book);
+  }
+  selection.workshop.is_none_or(|workshop| {
+    row.entry.scope == Some(Scope::Global)
+      || row.entry.workshop.as_deref().and_then(parse_key)
+        == Some(workshop)
+  })
+}
+
+pub(super) fn candidates(
+  catalog: &Catalog,
+  selection: Selection,
+  browse: Option<BrowseSelection>,
+) -> Result<impl Iterator<Item = (Uuid, &EntryRow)>, ApiError> {
+  let mut all = rows(catalog, selection);
+  let mut scoped = browse
+    .map(|browse| browse_rows(catalog, selection, browse))
+    .transpose()?;
+  Ok(from_fn(move || match &mut scoped {
+    Some(rows) => rows.next(),
+    None => all.next(),
+  }))
+}
+
+fn browse_rows(
+  catalog: &Catalog,
+  selection: Selection,
+  browse: BrowseSelection,
+) -> Result<impl Iterator<Item = (Uuid, &EntryRow)>, ApiError> {
+  let root = catalog
+    .entry(browse.root)
+    .filter(|row| permits(catalog, selection, browse.root, row))
+    .ok_or(ApiError::NOT_FOUND)?;
+  let workshop = root
+    .entry
+    .workshop
+    .as_deref()
+    .and_then(parse_key)
+    .filter(|_| browse.subtree && root.entry.kind != Kind::Tag);
+  let mut pending = vec![browse.root];
+  Ok(from_fn(move || {
+    while let Some(key) = pending.pop() {
+      // Only a visible, permitted row can lead to another candidate.
+      if let Some(row) = catalog
+        .entry(key)
+        .filter(|row| permits(catalog, selection, key, row))
+      {
+        if let Some(workshop) = workshop {
+          pending.extend(
+            catalog
+              .projection
+              .children(workshop, key, Kind::Page)
+              .iter()
+              .rev()
+              .copied(),
+          );
+        }
+        return Some((key, row));
+      }
+    }
+    None
+  }))
 }
 
 #[derive(Default)]
@@ -60,18 +125,17 @@ impl Projection {
   }
 }
 
-pub(super) async fn collect(
+pub(super) async fn collect<'a>(
   state: &DocumentState,
   owner: Uuid,
   catalog: &Catalog,
-  selection: Selection,
+  rows: impl Iterator<Item = (Uuid, &'a EntryRow)>,
   mut transfer: usize,
   include_relations: bool,
   include_nodes: bool,
 ) -> Result<Projection> {
-  let mut selected: Vec<_> = rows(catalog, selection)
-    .take(MAX_DOCUMENTS + 1)
-    .collect();
+  let mut selected: Vec<_> =
+    rows.take(MAX_DOCUMENTS + 1).collect();
   let mut incomplete = selected.len() > MAX_DOCUMENTS;
   selected.truncate(MAX_DOCUMENTS);
   let eligible: Arc<HashSet<_>> =

@@ -5,7 +5,7 @@ use super::{
   stable_read,
 };
 use crate::{
-  catalog::{Catalog, EntryRow},
+  catalog::{Catalog, EntryRow, parse_key},
   index,
 };
 use axum::{
@@ -273,22 +273,37 @@ async fn summary(
 
 enum Candidates<'a> {
   Children(&'a str),
+  OrderedPages(&'a [Uuid]),
   Siblings(&'a Entry),
   Documents(HashSet<Uuid>),
 }
 
 impl Candidates<'_> {
-  fn contains(&self, key: Uuid, entry: &Entry) -> bool {
+  fn ordered<'a>(
+    &'a self,
+    catalog: &'a Catalog,
+  ) -> Box<dyn Iterator<Item = (Uuid, &'a EntryRow)> + 'a> {
     match self {
       Self::Children(parent) => {
-        entry.parent.as_deref() == Some(parent)
+        Box::new(catalog.visible().filter(|(_, row)| {
+          row.entry.parent.as_deref() == Some(parent)
+        }))
+      }
+      Self::OrderedPages(keys) => {
+        Box::new(keys.iter().filter_map(|&key| {
+          catalog.entry(key).map(|row| (key, row))
+        }))
       }
       Self::Siblings(source) => {
-        entry.kind == source.kind
-          && entry.parent == source.parent
-          && entry.workshop == source.workshop
+        Box::new(catalog.visible().filter(|(_, row)| {
+          row.entry.kind == source.kind
+            && row.entry.parent == source.parent
+            && row.entry.workshop == source.workshop
+        }))
       }
-      Self::Documents(keys) => keys.contains(&key),
+      Self::Documents(keys) => Box::new(
+        catalog.visible().filter(|(key, _)| keys.contains(key)),
+      ),
     }
   }
 }
@@ -311,6 +326,11 @@ async fn relations(
     .unwrap_or_default()
     .bounds(state.max_relation_hops)
     .map_err(|_| INVALID)?;
+  if query.relation == Relation::Children
+    && range.max.get() != 1
+  {
+    return Err(INVALID);
+  }
   let limit = query.limit.unwrap_or(25);
   if !(1..=100).contains(&limit) {
     return Err(INVALID);
@@ -372,6 +392,19 @@ async fn relations(
         Relation::Hierarchy => {
           Candidates::Children(&source.key)
         }
+        Relation::Children => Candidates::OrderedPages(
+          source
+            .workshop
+            .as_deref()
+            .and_then(parse_key)
+            .map_or(&[], |workshop| {
+              catalog.projection.children(
+                workshop,
+                key,
+                Kind::Page,
+              )
+            }),
+        ),
         Relation::Siblings => Candidates::Siblings(source),
         Relation::Tags
         | Relation::TagMembers
@@ -413,11 +446,10 @@ async fn relations(
           catalog.entry(key).map(|row| (key, row))
         });
       let (selected, more) = {
-        let mut ordered = catalog
-          .visible()
-          .filter(|(target, row): &(Uuid, &EntryRow)| {
+        let mut ordered = candidates
+          .ordered(&catalog)
+          .filter(|(target, _)| {
             *target != key
-              && candidates.contains(*target, &row.entry)
               && permits(&catalog, &access.grant, *target)
           })
           .skip(offset)

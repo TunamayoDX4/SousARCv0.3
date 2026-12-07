@@ -57,6 +57,17 @@ async fn hierarchy_and_siblings_follow_tree_order_and_return_lightweight_rows()
     Some(&f.book.key),
   );
   put_entry(&mut changes, f.ns(), &another);
+  let hidden = entry(
+    Kind::Page,
+    "hidden",
+    None,
+    Some(&f.workshop),
+    Some(&f.book.key),
+  );
+  put_entry(&mut changes, f.ns(), &hidden);
+  changes
+    .writes
+    .push((f.ns().deletion(id(&hidden)), Some(vec![])));
   let group = crate::catalog::Group::pages(
     canonical_key(&f.workshop).unwrap(),
     id(&f.book),
@@ -65,7 +76,7 @@ async fn hierarchy_and_siblings_follow_tree_order_and_return_lightweight_rows()
     &mut changes,
     f.ns(),
     group,
-    vec![id(&another), id(&f.parent)],
+    vec![id(&hidden), id(&another), id(&f.parent)],
   )
   .unwrap();
   advance(&mut changes, f.ns());
@@ -100,6 +111,37 @@ async fn hierarchy_and_siblings_follow_tree_order_and_return_lightweight_rows()
   let page =
     related(&app, &grant, &f.book_tag, "hierarchy").await;
   assert_eq!(page["parent"]["key"], f.book.key);
+
+  let first =
+    related(&app, &grant, &f.book, "children&limit=1").await;
+  assert_eq!(keys(&first), [&another.key]);
+  assert!(first.get("parent").is_none());
+  assert!(first["items"][0].get("hop").is_none());
+  let cursor = first["next_cursor"].as_str().unwrap();
+  let second = related(
+    &app,
+    &grant,
+    &f.book,
+    &format!("children&limit=1&cursor={cursor}"),
+  )
+  .await;
+  assert_eq!(keys(&second), [&f.parent.key]);
+  assert!(second.get("next_cursor").is_none());
+  let page =
+    related(&app, &grant, &f.parent, "children&hops=1..=1")
+      .await;
+  assert_eq!(keys(&page), [&f.page.key]);
+  let page =
+    related(&app, &grant, &f.book_tag, "children").await;
+  assert!(keys(&page).is_empty());
+  let response = get(
+    &app,
+    &grant,
+    &f.book,
+    "relations?relation=children&hops=2",
+  )
+  .await;
+  assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

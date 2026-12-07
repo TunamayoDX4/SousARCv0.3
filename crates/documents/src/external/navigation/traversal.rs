@@ -121,6 +121,7 @@ impl Walk<'_> {
         let source =
           &authorized_row(catalog, access, key)?.entry;
         match relation {
+          Relation::Children => return Err(INVALID),
           Relation::Hierarchy => {
             if (hop == 1 || node.ancestor)
               && let Some(parent) =

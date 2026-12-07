@@ -1220,6 +1220,46 @@ async fn navigation_hops_follow_the_configured_limit_and_protocol_types()
 }
 
 #[tokio::test]
+async fn children_require_one_hop_and_page_results() {
+  let f = Fixture::start().await;
+  let source = f.issue("grant1").await;
+  let path =
+    format!("/documents/{source}/relations?relation=children");
+
+  let reply = f.get("grant1", &format!("{path}&hops=2")).await;
+  assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
+  let reply = f
+    .tool(
+      "list_document_relations",
+      json!({"handle":source,"relation":"children","hops":2}),
+    )
+    .await;
+  assert_eq!(reply["error"]["code"], -32602);
+  assert!(f.a.navigation.lock().unwrap().is_empty());
+
+  *f.a.relation_reply.lock().unwrap() = Some((
+    StatusCode::OK,
+    json!({"items":[{"key":CHILD,"kind":"tag","title":"Tag"}]}),
+  ));
+  let reply = f.get("grant1", &path).await;
+  assert_eq!(reply.status(), StatusCode::BAD_GATEWAY);
+
+  *f.a.relation_reply.lock().unwrap() = Some((
+    StatusCode::OK,
+    json!({"items":[{"key":CHILD,"kind":"page","title":"Child"}]}),
+  ));
+  let rest = success(f.get("grant1", &path).await).await;
+  let mcp = f
+    .tool(
+      "list_document_relations",
+      json!({"handle":source,"relation":"children"}),
+    )
+    .await;
+  assert_eq!(mcp["result"]["structuredContent"], rest);
+  assert_eq!(rest["items"][0]["kind"], "page");
+}
+
+#[tokio::test]
 async fn navigation_checks_authority_shape_before_updating_handle_leases()
  {
   let f = Fixture::start().await;

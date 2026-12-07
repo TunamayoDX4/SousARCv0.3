@@ -112,6 +112,7 @@ pub struct DocumentLink {
 #[serde(rename_all = "snake_case")]
 pub enum Relation {
   Hierarchy,
+  Children,
   Siblings,
   Tags,
   TagMembers,

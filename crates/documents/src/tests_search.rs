@@ -854,9 +854,18 @@ async fn external_post_search(
   access: Option<&sousarc_model::external::ExternalAccess>,
   payload: Value,
 ) -> Response {
+  external_search_at(app, access, "", payload).await
+}
+
+async fn external_search_at(
+  app: &Router,
+  access: Option<&sousarc_model::external::ExternalAccess>,
+  suffix: &str,
+  payload: Value,
+) -> Response {
   let mut request = Request::builder()
     .method("QUERY")
-    .uri("/internal/external/search")
+    .uri(format!("/internal/external/search{suffix}"))
     .header(header::CONTENT_TYPE, "application/json")
     .body(Body::from(payload.to_string()))
     .unwrap();
@@ -1101,4 +1110,243 @@ async fn external_search_intersects_scope_and_requires_read_permission()
     external_post_search(&app, None, query).await.status(),
     StatusCode::UNAUTHORIZED,
   );
+}
+
+#[tokio::test]
+async fn external_scoped_search_uses_visible_page_branches_and_authorizes_root()
+ {
+  use crate::catalog::{Group, OrderRecord};
+  use sousarc_model::external::{
+    ExternalAccess, GrantTarget, TargetKind,
+  };
+
+  let store: SharedStore = Arc::new(Memory::default());
+  let owner = user("browse-search");
+  let ns = namespace(&owner);
+  let mut batch = Batch::default();
+  let workshop = add_workshop(&mut batch, &owner, "workshop");
+  let ws = Some(workshop.as_str());
+  let book = member(Kind::Book, ws, None, "needle book");
+  let peer = member(Kind::Book, ws, None, "needle peer");
+  let branch =
+    member(Kind::Page, ws, Some(&book), "needle branch");
+  let sibling =
+    member(Kind::Page, ws, Some(&book), "needle sibling");
+  let leaf =
+    member(Kind::Page, ws, Some(&branch), "needle leaf");
+  let hidden =
+    member(Kind::Page, ws, Some(&branch), "needle hidden");
+  let hidden_leaf =
+    member(Kind::Page, ws, Some(&hidden), "needle hidden leaf");
+  let tag = member(Kind::Tag, ws, Some(&book), "needle tag");
+  let key = |row: &Entry| parse_key(&row.key).unwrap();
+  for (order, row) in [
+    &book,
+    &peer,
+    &branch,
+    &sibling,
+    &leaf,
+    &hidden,
+    &hidden_leaf,
+    &tag,
+  ]
+  .into_iter()
+  .enumerate()
+  {
+    add_entry(&mut batch, ns, row.clone(), order);
+  }
+  put(&mut batch, ns.deletion(key(&hidden)), vec![]);
+  OrderRecord::replace(
+    &mut batch,
+    ns,
+    Group::pages(parse_key(&workshop).unwrap(), key(&book)),
+    vec![key(&sibling), key(&branch)],
+  )
+  .unwrap();
+  advance(&mut batch, ns);
+  assert!(store.commit(batch).await.unwrap());
+
+  let app = external_search_app(&store);
+  let access = ExternalAccess {
+    session_name: None,
+    user: owner,
+    grant_id: "browse-search".into(),
+    target: Some(GrantTarget {
+      kind: TargetKind::Book,
+      key: book.key.clone(),
+    }),
+    read: true,
+    write: false,
+    expires_at: u64::MAX,
+    public_origin: "https://example.test".into(),
+    checks: Vec::new(),
+  };
+  let query = json!({"query": "needle", "sort": "tree"});
+  for (suffix, expected) in [
+    (
+      format!("?scope=document&root={}", branch.key),
+      vec![&branch],
+    ),
+    (
+      format!("?scope=subtree&root={}", branch.key),
+      vec![&branch, &leaf],
+    ),
+    (
+      format!("?scope=subtree&root={}", book.key),
+      vec![&book, &sibling, &branch, &leaf],
+    ),
+    (format!("?scope=subtree&root={}", tag.key), vec![&tag]),
+    (
+      "?scope=global".into(),
+      vec![&book, &sibling, &branch, &leaf, &tag],
+    ),
+    ("".into(), vec![&book, &sibling, &branch, &leaf, &tag]),
+  ] {
+    let result: SearchResponse = json_response(
+      external_search_at(
+        &app,
+        Some(&access),
+        &suffix,
+        query.clone(),
+      )
+      .await,
+    )
+    .await;
+    assert_eq!(
+      result
+        .hits
+        .iter()
+        .map(|hit| &hit.entry.key)
+        .collect::<Vec<_>>(),
+      expected.iter().map(|row| &row.key).collect::<Vec<_>>(),
+      "{suffix}"
+    );
+    assert!(!result.incomplete);
+  }
+  for root in [&peer, &hidden, &hidden_leaf] {
+    assert_eq!(
+      external_search_at(
+        &app,
+        Some(&access),
+        &format!("?scope=subtree&root={}", root.key),
+        json!({})
+      )
+      .await
+      .status(),
+      StatusCode::NOT_FOUND
+    );
+  }
+  for suffix in [
+    "?scope=document".into(),
+    "?scope=subtree&root=bad".into(),
+    format!("?scope=global&root={}", book.key),
+    format!("?root={}", book.key),
+  ] {
+    assert_eq!(
+      external_search_at(
+        &app,
+        Some(&access),
+        &suffix,
+        query.clone()
+      )
+      .await
+      .status(),
+      StatusCode::BAD_REQUEST,
+      "{suffix}"
+    );
+  }
+}
+
+#[tokio::test]
+async fn external_scoped_search_filters_before_candidate_and_result_limits()
+ {
+  use sousarc_model::external::{
+    ExternalAccess, GrantTarget, TargetKind,
+  };
+
+  let store: SharedStore = Arc::new(Memory::default());
+  let owner = user("browse-rank");
+  let ns = namespace(&owner);
+  let mut batch = Batch::default();
+  let workshop = add_workshop(&mut batch, &owner, "workshop");
+  let ws = Some(workshop.as_str());
+  let book = member(Kind::Book, ws, None, "book");
+  let branch =
+    member(Kind::Page, ws, Some(&book), "outside branch");
+  let mut outside =
+    member(Kind::Page, ws, Some(&branch), "needle");
+  outside.title = "needle".into();
+  let target =
+    member(Kind::Page, ws, Some(&book), "inside branch");
+  for (order, row) in [&book, &branch, &outside, &target]
+    .into_iter()
+    .enumerate()
+  {
+    add_entry(&mut batch, ns, row.clone(), order);
+  }
+  put(
+    &mut batch,
+    ns.body(parse_key(&target.key).unwrap()),
+    pack(&sample_body("needle")).unwrap(),
+  );
+  advance(&mut batch, ns);
+  assert!(store.commit(batch).await.unwrap());
+
+  let access = ExternalAccess {
+    session_name: None,
+    user: owner,
+    grant_id: "browse-rank".into(),
+    target: Some(GrantTarget {
+      kind: TargetKind::Book,
+      key: book.key.clone(),
+    }),
+    read: true,
+    write: false,
+    expires_at: u64::MAX,
+    public_origin: "https://example.test".into(),
+    checks: Vec::new(),
+  };
+  let app = external_search_app(&store);
+  let query = json!({"query": "needle", "methods": {"exact": 1.0}, "limit":1});
+  let suffix = format!("?scope=subtree&root={}", target.key);
+  let result: SearchResponse = json_response(
+    external_post_search(&app, Some(&access), query.clone())
+      .await,
+  )
+  .await;
+  assert_eq!(result.hits[0].entry.key, outside.key);
+  assert!(!result.incomplete);
+  let result: SearchResponse = json_response(
+    external_search_at(
+      &app,
+      Some(&access),
+      &suffix,
+      query.clone(),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(result.hits[0].entry.key, target.key);
+  assert!(!result.incomplete);
+
+  let mut batch = Batch::default();
+  for order in 0..2048 {
+    let page = member(Kind::Page, ws, Some(&branch), "needle");
+    add_entry(&mut batch, ns, page, order);
+  }
+  advance(&mut batch, ns);
+  assert!(store.commit(batch).await.unwrap());
+  let result: SearchResponse = json_response(
+    external_post_search(&app, Some(&access), query.clone())
+      .await,
+  )
+  .await;
+  assert!(result.incomplete);
+  let result: SearchResponse = json_response(
+    external_search_at(&app, Some(&access), &suffix, query)
+      .await,
+  )
+  .await;
+  assert_eq!(result.hits[0].entry.key, target.key);
+  assert!(!result.incomplete);
 }
