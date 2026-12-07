@@ -913,6 +913,7 @@ async fn external_search_returns_exact_nodes_and_keeps_the_legacy_representative
   assert!(store.commit(batch).await.unwrap());
 
   let access = ExternalAccess {
+    session_name: None,
     user: f.owner.clone(),
     grant_id: "book-search".into(),
     target: Some(GrantTarget {
@@ -1013,6 +1014,7 @@ async fn external_search_intersects_scope_and_requires_read_permission()
   assert!(store.commit(batch).await.unwrap());
   let app = external_search_app(&store);
   let mut access = ExternalAccess {
+    session_name: None,
     user: f.owner.clone(),
     grant_id: "scoped-search".into(),
     target: Some(GrantTarget {

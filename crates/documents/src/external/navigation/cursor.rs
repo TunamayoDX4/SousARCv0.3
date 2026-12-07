@@ -122,6 +122,7 @@ mod tests {
     let access = AuthorityAccess {
       owner: owner.parse().unwrap(),
       grant: ExternalAccess {
+        session_name: None,
         user: User {
           key: owner.into(),
           id: "owner".into(),

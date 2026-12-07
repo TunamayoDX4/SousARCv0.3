@@ -69,3 +69,31 @@ pub fn render(
     _ => bail!("unsupported export format"),
   }
 }
+
+/// Portable heading identity, derived from the stored eight-byte SSDF anchor.
+pub fn heading_id(
+  document_key: uuid::Uuid,
+  anchor: &str,
+) -> Result<uuid::Uuid> {
+  use base64::{
+    Engine, engine::general_purpose::URL_SAFE_NO_PAD,
+  };
+  let raw: [u8; 8] = URL_SAFE_NO_PAD
+    .decode(anchor)?
+    .try_into()
+    .map_err(|_| anyhow::anyhow!("invalid heading anchor"))?;
+  Ok(uuid::Uuid::new_v5(&document_key, &raw))
+}
+
+#[derive(
+  Debug, Clone, serde::Deserialize, serde::Serialize,
+)]
+pub struct HeadingEntry {
+  pub heading_id: uuid::Uuid,
+  pub parent_id: Option<uuid::Uuid>,
+  pub level: u8,
+  pub depth: usize,
+  pub title: String,
+  pub node_handle: String,
+  pub href: String,
+}

@@ -52,6 +52,7 @@ impl Fixture {
     put(&mut batch, "auth/account".into(), vec![2]);
     assert!(store.commit(batch).await.unwrap());
     let access = ExternalAccess {
+      session_name: None,
       user: owner,
       grant_id: "writer".into(),
       read: true,

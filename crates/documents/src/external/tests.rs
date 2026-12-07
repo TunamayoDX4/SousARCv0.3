@@ -153,6 +153,7 @@ impl Fixture {
       TargetKind::Workshop => self.workshop.clone(),
     };
     ExternalAccess {
+      session_name: None,
       user: self.owner.clone(),
       grant_id: "test-grant".into(),
       target: Some(GrantTarget { kind, key }),

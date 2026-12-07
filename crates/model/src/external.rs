@@ -57,6 +57,8 @@ pub struct GrantTarget {
 pub struct ExternalAccess {
   pub user: User,
   pub grant_id: String,
+  /// URL-safe name of the personal token when browsing sessions are enabled.
+  pub session_name: Option<String>,
   pub target: Option<GrantTarget>,
   pub read: bool,
   pub write: bool,
@@ -117,6 +119,8 @@ pub enum Relation {
   OutgoingLinks,
   IncomingLinks,
 }
+
+pub mod browsing;
 
 mod hops;
 pub use hops::{HopRange, Hops, default_max_relation_hops};
