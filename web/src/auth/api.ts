@@ -4,11 +4,17 @@ export type CreationPurpose = 'register' | 'add' | 'replace'
 export type AuthenticationPurpose = 'login' | 'reauth'
 export type RecoveryMethod = 'email_and_code' | 'code'
 export type ApiTokenTarget = { kind: 'book' | 'workshop'; key: string }
-type ApiTokenInput = { name: string; target: ApiTokenTarget; read: boolean; write: boolean }
+type ApiTokenInput = { name: string; target: ApiTokenTarget; read: boolean; write: boolean; replaces_id?: string }
 export type ApiToken = ApiTokenInput & { id: string; expires_at: number }
 export type OAuthGrant = Omit<ApiToken, 'name'> & { client_id: string; resource: string }
 export type ApiTokenPage = { tokens: ApiToken[]; next_cursor?: string }
 export type IssuedApiToken = Pick<ApiToken, 'id' | 'expires_at'> & { token: string }
+export type VerifierProtocol = 'http' | 'mcp'
+export type IntegrationKind = 'pat' | 'oauth' | 'mcp_delegation'
+export type IntegrationRef = { kind: IntegrationKind; id: string }
+export type Integration = IntegrationRef & ApiTokenInput & { expires_at: number; client_id?: string; resource?: string }
+export type IntegrationPage = { items: Integration[]; next_cursor?: string | null; total: number; revision: string }
+export type RevokeIntegrations = { items: IntegrationRef[] } | { all: true; revision: string }
 
 type PasskeyChallenge<Options> = { challenge_id: string; method: 'webauthn'; publicKey: Options }
 export type KeyChallenge = {
@@ -48,6 +54,7 @@ type Actions = {
   '/credentials/start': [Flow & { method: Method }, CreateChallenge]
   '/credentials/finish': [{ challenge_id: string; proof: CreateProof }, SignedIn & { recovery_codes?: string[] }]
   '/api-tokens': [ApiTokenInput, IssuedApiToken]
+  '/integrations/revoke': [RevokeIntegrations, { revoked: number }]
 }
 
 export class AuthError extends Error {
@@ -125,6 +132,31 @@ export async function revokeOAuthGrant(id: string, signal: AbortSignal): Promise
   })
 }
 
+function validIntegration(row: Integration): boolean {
+  return !!row && (row.kind === 'pat' || row.kind === 'oauth' || row.kind === 'mcp_delegation')
+    && grantKey.test(row.id) && typeof row.name === 'string'
+    && (row.target?.kind === 'book' || row.target?.kind === 'workshop') && grantKey.test(row.target.key)
+    && typeof row.read === 'boolean' && typeof row.write === 'boolean' && Number.isSafeInteger(row.expires_at)
+    && Number.isFinite(new Date(row.expires_at * 1000).getTime())
+    && (row.kind !== 'oauth' || (typeof row.client_id === 'string' && typeof row.resource === 'string'))
+    && (row.replaces_id === undefined || grantKey.test(row.replaces_id))
+}
+
+export async function listIntegrations(signal: AbortSignal, cursor?: string): Promise<IntegrationPage> {
+  const query = cursor ? '?' + new URLSearchParams({ cursor }) : ''
+  const page = await request<IntegrationPage>('/integrations' + query, { signal })
+  if (!Array.isArray(page?.items) || !page.items.every(validIntegration)
+    || !Number.isSafeInteger(page.total) || page.total < page.items.length || typeof page.revision !== 'string'
+    || !page.revision || (page.next_cursor != null && typeof page.next_cursor !== 'string')) throw new ConnectionError()
+  return page
+}
+
+export async function getIntegration(ref: IntegrationRef, signal: AbortSignal): Promise<Integration> {
+  const row = await request<Integration>('/integrations/' + encodeURIComponent(ref.kind) + '/' + encodeURIComponent(ref.id), { signal })
+  if (!validIntegration(row) || row.kind !== ref.kind || row.id !== ref.id) throw new ConnectionError()
+  return row
+}
+
 export function post<Path extends keyof Actions>(path: Path, body: Actions[Path][0], options?: Pick<RequestInit, 'signal'>) {
   return request<Actions[Path][1]>(path, {
     method: 'POST',
@@ -134,10 +166,12 @@ export function post<Path extends keyof Actions>(path: Path, body: Actions[Path]
   })
 }
 
-export async function authOptions(signal?: AbortSignal): Promise<{ email_delivery_enabled: boolean }> {
-  const options = await request<{ email_delivery_enabled: boolean } | null>('/options', { signal })
+export async function authOptions(signal?: AbortSignal): Promise<{ email_delivery_enabled: boolean; api_verifier_protocols: VerifierProtocol[] }> {
+  const options = await request<{ email_delivery_enabled: boolean; api_verifier_protocols?: VerifierProtocol[] } | null>('/options', { signal })
   if (typeof options?.email_delivery_enabled !== 'boolean') throw new ConnectionError()
-  return options
+  const protocols = options.api_verifier_protocols === undefined ? ['http' as const] : options.api_verifier_protocols
+  if (!Array.isArray(protocols) || !protocols.every(value => value === 'http' || value === 'mcp')) throw new ConnectionError()
+  return { email_delivery_enabled: options.email_delivery_enabled, api_verifier_protocols: protocols }
 }
 
 export async function currentUser(signal?: AbortSignal): Promise<User | null> {
