@@ -309,3 +309,25 @@ Run `run_4a8337078455`。既存の作業ツリーを記録した `3c2ceb7` に�
 親がTOML設定と配信、MCPのツール一覧のページ送り、PostgreSQLでのOAuth失効試験、両DBのHTTPS受入試験を統合した。実装版は `3c92f5b`。390px幅の画面でも設定ウィンドウを操作でき、ダイアログ本体の表示幅・スクロール幅はともに372pxだった。[操作と保存仕様](account-options.md)
 
 Rustのワークスペース試験264件、専用スキーマでの追加PostgreSQL試験9件、Web単体試験163件が通過した。FjallとPostgreSQLを使ったブラウザー試験は246件が通過し、公開OAuthクライアントのメタデータURLを必要とする2件は未設定のためスキップした。実際のHTTP・MCPリクエスト、新旧PATの切り替え、確認後に連携が増えた場合の全件失効を両DBで確認した。Graphifyは5,679ノード・15,199エッジに更新した。ワークスペースルートの `Cargo.toml` は定義ノードが0件で、追加したRust・TypeScript・試験ファイルのノードを確認した。
+
+## MCPの文書索引と閲覧セッション
+
+Run `run_ea7cb071d0af`。SousARC v0.2の見出し索引と既存のv0.3外部APIを調査し、主作業ツリーを記録した `dfae641` から `ruschi/browse-integration` を作成した。9つの外部Codex Workerが共通契約 `10460d4e63aea223bb7bf5f319fb25b3636b2c68` を基点に子worktreeで実装を完了した。各Workerの実効モデル・推論強度は起動時の指定に一致した。
+
+| 担当・子worktree | Task / Dispatch | モデル・強度 | 成果 → 統合 |
+| --- | --- | --- | --- |
+| rmcpのStreamable HTTPと短期委任・browse-sdk | task_9991dd6005cc / ctx_762858bdaad9 | gpt-6.2-astra high | 675ab0e → c54a2a9 |
+| SSDFの見出しと平文出力・browse-outline | task_3b1d74961d7e / ctx_dc8ccdbe8d9b | gpt-6.2-sol high | b903c91 → 883527f |
+| PATの命名・発行・セッション権限・browse-grants | task_6c2bd7d651b5 / ctx_461791929067 | gpt-6.2-sol high | 7ad0199 → 493e962 |
+| 権威側の現在地・履歴・期限管理・browse-sessions | task_5d88724d16b6 / ctx_1ed8d1ef383b | gpt-6.2-astra high | e50bb06 → 4bf53fd |
+| 検索範囲と直属の子Page・browse-scope | task_79818b788361 / ctx_75640b00f0c6 | gpt-6.2-sol high | 34a20dd → 11d4847 |
+| 公開RESTの閲覧セッション・browse-gateway | task_0387a4053f70 / ctx_2255f55ba97b | gpt-6.2-astra high | 39c689a → a16db45 |
+| MCPのツールと出力形式・browse-tools | task_d0476a34fb28 / ctx_ec4198f57acb | gpt-6.2-astra high | 53774da → 1d8f4b9 |
+| 発行画面・HTTP/MCP検証画面・browse-web | task_db7b92e49812 / ctx_12f37559d9a8 | gpt-6.2-sol high | 6977f29 → a5149de |
+| 公開HTTPSの受入試験・browse-https | task_475ccbadea35 / ctx_5add1c292115 | gpt-6.2-astra high | 41d3231 → 2ee3ee8 |
+
+親がRESTとMCPの読み取り処理、公開Hostの引き渡し、OpenAPIと利用手順を統合した。MCPの整形に成功した時点で閲覧期限を更新し、混合出力では実際に読んだ文書のUUID・ハンドル・版を返す。索引は該当する見出しを数えながら1ページ分のタイトルとリンクだけを確保し、見出しUUIDでの節取得は一致した節で探索を終える。実装版は `d8e4f70`。[文書索引と閲覧セッション](browsing.md) · [外部API定義](external-api.openapi.json)
+
+統合版でRustのワークスペース試験295件、専用PostgreSQLの契約試験10件、実辞書を使う試験2件、Web単体試験167件が通過した。Rustの整形・Clippy、Webの本番ビルド、Rust・WASM・ProseMirror間の往復を確認した。FjallとPostgreSQLの公開HTTPS試験は全260件のうち258件が通過した。公開OAuthクライアントのメタデータURLが未設定のため、CIMD試験2件をスキップした。索引のメモリ使用量を抑えた版でも、閲覧セッションと索引の公開HTTPS試験10件を両DBで再実行した。
+
+主作業ツリーで差分適用前に既存ファイルを基点と照合し、適用後に今回のソース・文書が統合ブランチと一致することを確認した。両worktreeで個別に更新したGraphifyのノード6,190件と辺16,572件が一致した。ルートの `Cargo.toml` はワークスペース設定のみで抽出シンボルは0件だった。
