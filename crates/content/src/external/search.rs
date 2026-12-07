@@ -3,7 +3,8 @@ use super::{
   input, response,
 };
 use axum::{
-  extract::Request, http::Method, response::Response,
+  body::Bytes, extract::Request, http::Method,
+  response::Response,
 };
 use serde::Serialize;
 use sousarc_search::{
@@ -51,9 +52,18 @@ pub(super) async fn external_search(
 ) -> Result<Response> {
   call.require(call.principal.read)?;
   let body = input(req, SMALL).await?;
+  query(&call, body, "/search").await
+}
+
+pub(super) async fn query(
+  call: &Call,
+  body: Bytes,
+  path: &str,
+) -> Result<Response> {
+  call.require(call.principal.read)?;
   const LIMIT: usize = 8 * 1024 * 1024;
   let (status, bytes) = call
-    .request(Method::QUERY, "/search", Some(body), LIMIT)
+    .request(Method::QUERY, path, Some(body), LIMIT)
     .await?;
   let search: SearchResponseWithNodes = decode(&bytes)?;
   let mut handles = HashMap::new();
@@ -65,7 +75,7 @@ pub(super) async fn external_search(
   for hit in search.response.hits {
     out.hits.push(PublicHit {
       document_handle: handle(
-        &call,
+        call,
         &mut handles,
         &hit.entry.key,
       )
@@ -76,7 +86,7 @@ pub(super) async fn external_search(
   for node in search.node_hits {
     out.node_hits.push(PublicHit {
       document_handle: handle(
-        &call,
+        call,
         &mut handles,
         &node.document_key,
       )
