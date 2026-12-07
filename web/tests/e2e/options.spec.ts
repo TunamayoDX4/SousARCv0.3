@@ -210,3 +210,33 @@ test('項目の折りたたみと設定ページを個別に切り替え、見�
   await button(options, 'プロフィール設定').click()
   await expect(displayName(options)).toHaveValue('書きかけの名前')
 })
+
+test('設定ツリーから本文の見出しへスクロールし、同じ項目を選び直しても移動できる', async ({ page, library }) => {
+  await chooseAccountAction(page, 'オプション')
+  const options = userOptions(page)
+  const body = options.locator('.window-widget__body')
+  const nav = options.getByRole('navigation', { name: 'ユーザオプションのカテゴリ' })
+  await button(nav, 'API設定').click()
+  const rootScroll = await page.evaluate(() => window.scrollY)
+
+  for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+    await page.emulateMedia({ reducedMotion })
+    for (const name of ['API検証', '発行済APIトークン一覧', 'API検証']) {
+      const target = options.getByRole('heading', { name, exact: true })
+      await button(nav, name).click()
+      await expect(target).toBeFocused()
+      await expect.poll(() => target.evaluate(heading => {
+        const body = heading.closest('.window-widget__body')!
+        const top = body.scrollTop + heading.getBoundingClientRect().top - body.getBoundingClientRect().top
+          - parseFloat(getComputedStyle(body).paddingTop)
+        const destination = Math.max(0, Math.min(top, body.scrollHeight - body.clientHeight))
+        return Math.abs(body.scrollTop - destination)
+      })).toBeLessThan(2)
+      await expect(nav).toBeInViewport()
+      expect(await page.evaluate(() => window.scrollY)).toBe(rootScroll)
+    }
+    await body.evaluate(element => element.scrollTo({ top: 0, behavior: 'instant' }))
+    await button(nav, 'API検証').click()
+    await expect.poll(() => body.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+  }
+})

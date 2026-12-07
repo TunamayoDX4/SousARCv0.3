@@ -47,7 +47,15 @@ export function SettingsNavigation({ id, selection, select, busy, verifier }: {
     }
     const destination = document.getElementById(headingId(id, target))
     destination?.focus({ preventScroll: true })
-    destination?.scrollIntoView({ block: 'nearest' })
+    const body = destination?.closest<HTMLElement>('.window-widget__body')
+    if (destination && body) {
+      const top = body.scrollTop + destination.getBoundingClientRect().top - body.getBoundingClientRect().top
+        - parseFloat(getComputedStyle(body).paddingTop)
+      body.scrollTo({
+        top,
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      })
+    }
   }, [id, selection, target])
 
   function item(key: SettingsTarget, children?: SettingsTarget[]) {
