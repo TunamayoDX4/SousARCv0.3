@@ -1,5 +1,14 @@
 //! Public handles are owner-local leases. Only the mTLS authority decides which documents a grant can use.
 mod authority;
+mod browsing;
+mod operations;
+mod outline;
+use operations::{
+  DocumentRead, document_query, focus_section, read_operation,
+};
+pub(crate) use operations::{
+  McpGrant, authenticate_mcp, invoke_mcp,
+};
 mod handles;
 pub(super) mod navigation;
 mod search;
@@ -32,6 +41,8 @@ use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
 const SMALL: usize = 128 * 1024;
+const MARKDOWN: &str = "text/markdown; charset=utf-8";
+const TEXT: &str = "text/plain; charset=utf-8";
 const JSON: &str = "application/json";
 
 pub(super) fn query_path(
@@ -71,6 +82,8 @@ pub(super) fn routes_for(
       "/documents/{h}/nodes",
       get(nodes).patch(writes::edit),
     )
+    .merge(browsing::routes())
+    .route("/documents/{h}/index", get(index))
     .route("/documents/{h}/section", get(section))
     .route("/documents/{h}/nodes/{n}", get(node))
     .route("/documents/{h}/export", get(export))
@@ -180,7 +193,14 @@ async fn create_handle(
   let locator: Locator =
     serde_json::from_slice(&input(req, SMALL).await?)
       .map_err(|_| Failure::invalid())?;
-  let version = resolve(&call, &locator).await?;
+  resolve_handle(&call, &locator).await
+}
+
+async fn resolve_handle(
+  call: &Call,
+  locator: &Locator,
+) -> Result<Response> {
+  let version = resolve(call, locator).await?;
   let handle = call.issue(document_key(&version.key)?).await?;
   Ok(
     axum::Json(json!({
@@ -215,7 +235,9 @@ struct NodesQuery {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SectionQuery {
-  heading: String,
+  heading: Option<String>,
+  heading_id: Option<Uuid>,
+  format: Option<String>,
   occurrence: Option<std::num::NonZeroUsize>,
 }
 #[derive(Default, Deserialize)]
@@ -229,6 +251,7 @@ struct ExportQuery {
 enum Projection {
   Ssdf,
   Metadata,
+  Index(outline::IndexQuery),
   Nodes(NodesQuery),
   Section(SectionQuery),
   Node(String),
@@ -239,13 +262,13 @@ async fn handle_ssdf(
   call: Call,
   Param(id): Param<String>,
 ) -> Result<Response> {
-  read(call, &id, Projection::Ssdf).await
+  read(&call, &id, Projection::Ssdf).await
 }
 async fn metadata(
   call: Call,
   Param(id): Param<String>,
 ) -> Result<Response> {
-  read(call, &id, Projection::Metadata).await
+  read(&call, &id, Projection::Metadata).await
 }
 async fn nodes(
   call: Call,
@@ -254,13 +277,22 @@ async fn nodes(
 ) -> Result<Response> {
   let Query(q) = Query::try_from_uri(&uri)
     .map_err(|_| Failure::invalid())?;
-  read(call, &id, Projection::Nodes(q)).await
+  read(&call, &id, Projection::Nodes(q)).await
 }
 async fn node(
   call: Call,
   Param((id, key)): Param<(String, String)>,
 ) -> Result<Response> {
-  read(call, &id, Projection::Node(key)).await
+  read(&call, &id, Projection::Node(key)).await
+}
+async fn index(
+  call: Call,
+  Param(id): Param<String>,
+  uri: Uri,
+) -> Result<Response> {
+  let Query(q) = Query::try_from_uri(&uri)
+    .map_err(|_| Failure::invalid())?;
+  read(&call, &id, Projection::Index(q)).await
 }
 async fn section(
   call: Call,
@@ -269,7 +301,7 @@ async fn section(
 ) -> Result<Response> {
   let Query(q) = Query::try_from_uri(&uri)
     .map_err(|_| Failure::invalid())?;
-  read(call, &id, Projection::Section(q)).await
+  read(&call, &id, Projection::Section(q)).await
 }
 async fn export(
   call: Call,
@@ -278,10 +310,10 @@ async fn export(
 ) -> Result<Response> {
   let Query(q) = Query::try_from_uri(&uri)
     .map_err(|_| Failure::invalid())?;
-  read(call, &id, Projection::Export(q)).await
+  read(&call, &id, Projection::Export(q)).await
 }
 async fn read(
-  call: Call,
+  call: &Call,
   id: &str,
   projection: Projection,
 ) -> Result<Response> {
@@ -347,17 +379,52 @@ fn represent(
       )
     }
     Projection::Metadata => (JSON, encode(&header(snapshot)?)?),
+    Projection::Index(q) => {
+      return outline::represent(snapshot, q, limit);
+    }
     Projection::Section(q) => {
       let body =
         snapshot.body.as_ref().ok_or_else(Failure::missing)?;
-      let section = ssdf::section(
-        body,
-        &q.heading,
-        q.occurrence.unwrap_or(std::num::NonZeroUsize::MIN),
-      )
-      .map_err(Failure::internal)?
-      .ok_or_else(Failure::missing)?;
-      (JSON, encode(&section)?)
+      let section = match (
+        q.heading_id,
+        q.heading.as_deref(),
+        q.occurrence,
+      ) {
+        (Some(id), None, None) => {
+          let key = document_key(&snapshot.version.key)?;
+          let entry = ssdf::heading_index(key, body)
+            .map_err(Failure::internal)?
+            .into_iter()
+            .find(|e| e.heading_id == id)
+            .ok_or_else(Failure::missing)?;
+          subtree(snapshot, &entry.node_handle)?
+        }
+        (None, Some(heading), occurrence) => ssdf::section(
+          body,
+          heading,
+          occurrence.unwrap_or(std::num::NonZeroUsize::MIN),
+        )
+        .map_err(Failure::internal)?
+        .ok_or_else(Failure::missing)?,
+        _ => return Err(Failure::invalid()),
+      };
+      let format = q.format.as_deref().unwrap_or("json");
+      let mime = export_mime(format)?;
+      if format == "json" {
+        (JSON, encode(&section)?)
+      } else {
+        (
+          mime,
+          ssdf::render(
+            &Value::Null,
+            Some(&section),
+            "node",
+            format,
+          )
+          .map_err(Failure::internal)?
+          .into(),
+        )
+      }
     }
     Projection::Node(key) => {
       (JSON, encode(&subtree(snapshot, &key)?)?)
@@ -372,12 +439,7 @@ fn represent(
     }
     Projection::Export(q) => {
       let format = q.format.as_deref().unwrap_or("markdown");
-      let mime = match format {
-        "markdown" => "text/markdown; charset=utf-8",
-        "html" => "text/html; charset=utf-8",
-        "json" => JSON,
-        _ => return Err(Failure::invalid()),
-      };
+      let mime = export_mime(format)?;
       let part = q.part.as_deref().unwrap_or("document");
       let body = match (part, q.node.as_deref()) {
         ("metadata", None) => None,
@@ -401,4 +463,14 @@ fn represent(
     }
   };
   Ok(response(StatusCode::OK, mime, bytes, limit))
+}
+
+fn export_mime(format: &str) -> Result<&'static str> {
+  match format {
+    "markdown" => Ok(MARKDOWN),
+    "text" => Ok(TEXT),
+    "html" => Ok("text/html; charset=utf-8"),
+    "json" => Ok(JSON),
+    _ => Err(Failure::invalid()),
+  }
 }

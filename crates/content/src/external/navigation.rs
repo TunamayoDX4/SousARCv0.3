@@ -56,25 +56,33 @@ impl Include {
 fn csv_include<'de, D: Deserializer<'de>>(
   deserializer: D,
 ) -> std::result::Result<Vec<Include>, D::Error> {
-  let value = String::deserialize(deserializer)?;
-  value
-    .split(',')
-    .map(|field| {
-      Include::deserialize(field.into_deserializer())
-    })
-    .collect()
+  #[derive(Deserialize)]
+  #[serde(untagged)]
+  enum Input {
+    Csv(String),
+    List(Vec<Include>),
+  }
+  match Input::deserialize(deserializer)? {
+    Input::List(items) => Ok(items),
+    Input::Csv(value) => value
+      .split(',')
+      .map(|field| {
+        Include::deserialize(field.into_deserializer())
+      })
+      .collect(),
+  }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SummaryQuery {
+pub(super) struct SummaryQuery {
   #[serde(default, deserialize_with = "csv_include")]
   include: Vec<Include>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RelationsQuery {
+pub(super) struct RelationsQuery {
   relation: Relation,
   #[serde(default, deserialize_with = "parse_hops")]
   hops: Hops,
@@ -84,12 +92,49 @@ struct RelationsQuery {
   cursor: Option<String>,
 }
 
+impl SummaryQuery {
+  pub(super) fn default_snippet(&mut self) {
+    if self.include.is_empty() {
+      self.include.push(Include::Snippet);
+    }
+  }
+}
+
+impl RelationsQuery {
+  pub(super) fn valid(&self, max: NonZeroU32) -> bool {
+    self
+      .hops
+      .bounds(max)
+      .ok()
+      .and_then(|hops| {
+        relations_path(
+          String::new(),
+          self.relation,
+          hops,
+          &self.include,
+          self.limit,
+          self.cursor.as_deref(),
+        )
+      })
+      .is_some()
+  }
+}
+
 fn parse_hops<'de, D: Deserializer<'de>>(
   deserializer: D,
 ) -> std::result::Result<Hops, D::Error> {
-  String::deserialize(deserializer)?
-    .parse()
-    .map_err(serde::de::Error::custom)
+  #[derive(Deserialize)]
+  #[serde(untagged)]
+  enum Input {
+    Text(String),
+    Structured(Hops),
+  }
+  match Input::deserialize(deserializer)? {
+    Input::Text(s) => {
+      s.parse().map_err(serde::de::Error::custom)
+    }
+    Input::Structured(hops) => Ok(hops),
+  }
 }
 
 fn include_query(
@@ -211,10 +256,18 @@ pub(super) async fn summary(
   Param(id): Param<String>,
   uri: Uri,
 ) -> Result<Response> {
-  call.require(call.principal.read)?;
-  let Query(q) = Query::<SummaryQuery>::try_from_uri(&uri)
+  let Query(q) = Query::try_from_uri(&uri)
     .map_err(|_| Failure::invalid())?;
-  let handle = call.lookup(&id).await?;
+  read_summary(&call, &id, q).await
+}
+
+pub(super) async fn read_summary(
+  call: &Call,
+  id: &str,
+  q: SummaryQuery,
+) -> Result<Response> {
+  call.require(call.principal.read)?;
+  let handle = call.lookup(id).await?;
   let path = summary_path(
     format!("/documents/{}/summary", handle.key),
     &q.include,
@@ -385,14 +438,22 @@ pub(super) async fn relations(
   Param(id): Param<String>,
   uri: Uri,
 ) -> Result<Response> {
-  call.require(call.principal.read)?;
-  let Query(q) = Query::<RelationsQuery>::try_from_uri(&uri)
+  let Query(q) = Query::try_from_uri(&uri)
     .map_err(|_| Failure::invalid())?;
+  read_relations(&call, &id, q).await
+}
+
+pub(super) async fn read_relations(
+  call: &Call,
+  id: &str,
+  q: RelationsQuery,
+) -> Result<Response> {
+  call.require(call.principal.read)?;
   let hops = q
     .hops
     .bounds(call.up.max_relation_hops)
     .map_err(|_| Failure::invalid())?;
-  let handle = call.lookup(&id).await?;
+  let handle = call.lookup(id).await?;
   let path = relations_path(
     format!("/documents/{}/relations", handle.key),
     q.relation,
@@ -409,19 +470,19 @@ pub(super) async fn relations(
   page.validate_and_project(handle.key, &q, hops)?;
   let parent = match page.parent {
     Some(Some(parent)) => {
-      Some(Some(related_document(&call, parent).await?))
+      Some(Some(related_document(call, parent).await?))
     }
     Some(None) => Some(None),
     None => None,
   };
   let ancestors = match page.ancestors {
     Some(ancestors) => {
-      Some(related_documents(&call, ancestors).await?)
+      Some(related_documents(call, ancestors).await?)
     }
     None => None,
   };
   let projected = RelationPage {
-    items: related_documents(&call, page.items).await?,
+    items: related_documents(call, page.items).await?,
     parent,
     ancestors,
     next_cursor: page.next_cursor,

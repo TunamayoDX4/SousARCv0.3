@@ -28,3 +28,5 @@
 `GET /documents/{handle}/index` または `get_index` で、SSDF本文の見出しを文書順に取得します。JSONは `{items,total,next_cursor?}`。1ページ50見出しです。各項目は `heading_id,parent_id,level,depth,title,node_handle,href` を持ちます。levels に H1〜H6 の数値範囲（例 2、1..=3、2..4、..=3、3..）を指定できます。省略時は全レベルです。ページ送りでは同じ文書・版・範囲の cursor を渡します。改版後は409を受けて先頭から取得します。get_sectionでは heading と occurrence の代わりに heading_id を指定できます。
 
 MCPの本文・節・ノードは既定でMarkdown、検索・索引・一覧・現在地はMarkdownと構造化JSONを返します。format には markdown、text、json、json_markdown を指定できます。文書・ノードのHTML出力も利用できます。RESTの索引は既定がJSONで、format=markdown または text も指定できます。RESTの文書 export は既定がMarkdownです。
+
+RESTの索引をMarkdownまたは平文で読む場合は、応答ヘッダー `X-SousARC-Total` で対象件数、`X-SousARC-Next-Cursor` で次ページを確認できます。

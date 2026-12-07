@@ -167,7 +167,14 @@ async fn authorize(
   } else {
     None
   };
-  let action = parts.next().unwrap_or(resource).to_owned();
+  // Session paths contain a per-task code after the resource. Audit the
+  // resource name, as the complete position is private to the PAT.
+  let action = if resource == "sessions" {
+    "sessions"
+  } else {
+    parts.next().unwrap_or(resource)
+  }
+  .to_owned();
   let method = request.method().as_str().to_owned();
   let (response, user, grant, target) =
     match access(&auth, channel, request.headers()).await {
