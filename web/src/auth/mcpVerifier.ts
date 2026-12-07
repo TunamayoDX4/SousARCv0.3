@@ -87,13 +87,24 @@ export async function listMcpTools(bearer: string, signal: AbortSignal) {
 
   const ready = await post('notifications/initialized', token, signal, version)
   if (!ready.result) return { response: ready }
-  const list = await post('tools/list', token, signal, version)
-  if (!list.result) return { response: list }
-  const tools = list.result.tools
-  if (!Array.isArray(tools) || !tools.every(isTool) || new Set(tools.map(tool => tool.name)).size !== tools.length) {
-    return { response: { ...list, label: `${list.label} · ツール一覧の形式エラー` } }
+  const tools = new Map<string, McpTool>()
+  const cursors = new Set<string>()
+  let cursor: string | undefined
+  while (true) {
+    const list = await post('tools/list', token, signal, version, cursor === undefined ? undefined : { cursor })
+    if (!list.result) return { response: list }
+    const { tools: page, nextCursor } = list.result
+    const invalid = { response: { ...list, label: `${list.label} · ツール一覧の形式エラー` } }
+    if (!Array.isArray(page)) return invalid
+    for (const tool of page) {
+      if (!isTool(tool) || tools.has(tool.name)) return invalid
+      tools.set(tool.name, tool)
+    }
+    if (nextCursor === undefined) return { response: list, connection: { version, tools: [...tools.values()] } }
+    if (typeof nextCursor !== 'string' || cursors.has(nextCursor)) return invalid
+    cursors.add(nextCursor)
+    cursor = nextCursor
   }
-  return { response: list, connection: { version, tools } }
 }
 
 export async function callMcpTool(bearer: string, signal: AbortSignal, version: Version, tool: McpTool, source: string) {

@@ -36,13 +36,20 @@ struct BrowserTest {
   clients: Arc<cimd::Clients>,
   cookie: String,
   second_cookie: String,
-  _db: TempDir,
+  _db: Option<TempDir>,
 }
 impl BrowserTest {
   async fn new() -> Self {
     let dir = tempfile::tempdir().unwrap();
     let store =
       sousarc_fjall::open(&dir.path().join("db")).unwrap();
+    Self::with_store(store, Some(dir)).await
+  }
+
+  async fn with_store(
+    store: sousarc_store::SharedStore,
+    dir: Option<TempDir>,
+  ) -> Self {
     let config: AuthConfig = serde_json::from_value(
       json!({"public_origin":ORIGIN,"rp_id":"localhost"}),
     )

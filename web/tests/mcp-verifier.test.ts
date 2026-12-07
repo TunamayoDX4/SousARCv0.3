@@ -65,6 +65,27 @@ test('MCP discovers only the tools advertised to the supplied token and sends th
   assert.equal(new Set(requests.map(request => request.id).filter(Boolean)).size, 3)
 })
 
+test('MCP collects every advertised tool page and stops on a repeated cursor', async t => {
+  const nextTool = { ...search, name: 'resolve_document' }
+  let repeated = false
+  t.mock.method(globalThis, 'fetch', async (_path, options) => {
+    const request = message(options)
+    if (request.method === 'initialize') return rpc(request, negotiate)
+    if (request.method === 'notifications/initialized') return new Response(null, { status: 202 })
+    assert.equal(request.method, 'tools/list')
+    if (!request.params) return rpc(request, { tools: [search], nextCursor: 'next-page' })
+    assert.deepEqual(request.params, { cursor: 'next-page' })
+    return rpc(request, { tools: [nextTool], ...(repeated && { nextCursor: 'next-page' }) })
+  })
+  const signal = new AbortController().signal
+  const complete = await listMcpTools(bearer, signal)
+  assert.deepEqual(complete.connection?.tools, [search, nextTool])
+  repeated = true
+  const invalid = await listMcpTools(bearer, signal)
+  assert.equal(invalid.connection, undefined)
+  assert.match(invalid.response.label, /一覧の形式エラー/)
+})
+
 test('MCP separates HTTP, JSON-RPC and tool errors and redacts each response', async t => {
   const signal = new AbortController().signal
   const fetch = t.mock.method(globalThis, 'fetch', async (_path, options) => {

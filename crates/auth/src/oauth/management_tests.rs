@@ -365,7 +365,22 @@ pub(super) async fn revoke_integrations(
 #[tokio::test]
 async fn migrated_integration_revocation_wins_over_refresh_and_redeemed_code()
  {
-  let f = BrowserTest::new().await;
+  check_migrated_family_revocation(BrowserTest::new().await)
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL schema in SOUSARC_TEST_POSTGRES_URL"]
+async fn postgres_migrated_oauth_family_revocation() {
+  let url = std::env::var("SOUSARC_TEST_POSTGRES_URL").unwrap();
+  let store = sousarc_postgres::open(&url).await.unwrap();
+  check_migrated_family_revocation(
+    BrowserTest::with_store(store, None).await,
+  )
+  .await;
+}
+
+async fn check_migrated_family_revocation(f: BrowserTest) {
   let code = f.authorize().await;
   let pair = f.exchange(&exchange(&code)).await.1;
   let access = bearer(pair["access_token"].as_str().unwrap());

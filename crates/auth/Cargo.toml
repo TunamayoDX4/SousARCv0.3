@@ -27,6 +27,7 @@ webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation",
 [dev-dependencies]
 async-trait.workspace = true
 sousarc-fjall = { path = "../fjall" }
+sousarc-postgres = { path = "../postgres" }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 webauthn-authenticator-rs = { version = "0.5", features = ["softpasskey"] }

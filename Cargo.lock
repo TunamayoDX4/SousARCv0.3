@@ -3265,6 +3265,7 @@ dependencies = [
  "sousarc-documents",
  "sousarc-fjall",
  "sousarc-model",
+ "sousarc-postgres",
  "sousarc-store",
  "subtle",
  "tempfile",

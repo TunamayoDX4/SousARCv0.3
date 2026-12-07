@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import type { Integration, IntegrationPage, IssuedApiToken, VerifierProtocol } from '../../src/auth/api.ts'
-import { button, chooseAccountAction, userOptions } from './auth-helpers.ts'
+import { button, chooseAccountAction, fillSecret, userOptions } from './auth-helpers.ts'
 import { book, test } from './editor-library.ts'
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
@@ -82,9 +82,9 @@ test('MCP検証でトークンに対応するツールを取得し、編集し�
   const tool = panel.getByLabel('ツール', { exact: true })
   const load = button(panel, 'ツール一覧を取得')
   const invoke = button(panel, 'ツールを実行')
-  await bearer.fill(pat.token)
+  await fillSecret(panel, 'Bearer トークン', pat.token)
   await load.click()
-  await tool.selectOption('resolve_document')
+  await tool.selectOption({ label: 'resolve_document' })
   await panel.getByLabel('引数（JSON）').fill(JSON.stringify({ key: book.key }))
   const response = page.waitForResponse(res => res.url() === url + '/api/v1/mcp' && res.request().postDataJSON()?.method === 'tools/call')
   await invoke.click()
@@ -95,17 +95,47 @@ test('MCP検証でトークンに対応するツールを取得し、編集し�
   expect(headers.cookie).toBeUndefined()
   expect(headers['mcp-protocol-version']).toBeTruthy()
   await expect(panel.getByRole('group', { name: 'MCP 応答' })).toContainText('structuredContent')
-  await bearer.fill(delegation)
+  await fillSecret(panel, 'Bearer トークン', delegation)
   await expect(tool).toHaveCount(0)
   await load.click()
   await expect(tool.locator('option')).toHaveCount(1)
-  await expect(tool).toHaveValue('search')
+  await expect(tool.locator('option:checked')).toHaveText('search')
   await panel.getByLabel('引数（JSON）').fill('{"query":"スプライト"}')
   await invoke.click()
   await expect(panel.getByRole('group', { name: 'MCP 応答' })).toContainText('hits')
   await button(panel, 'プロフィール設定').click()
   await button(panel, 'API設定').click()
   await expect(bearer).toHaveValue('')
+})
+
+test('PATの権限を再発行画面で変更し、移行後に旧トークンだけを失効する', async ({ page, library }) => {
+  const { url } = library
+  const old = await issue(page, url, '閲覧アプリ')
+  await chooseAccountAction(page, 'オプション')
+  const panel = userOptions(page)
+  await button(panel, '各種トークン・連携一覧').click()
+  await panel.getByRole('link', { name: '閲覧アプリの設定を開く' }).click()
+  const detail = panel.getByRole('region', { name: 'トークンごとの権限' })
+  await button(detail, '同じ条件で再発行').click()
+  await expect(panel.getByLabel('トークン名')).toHaveValue('閲覧アプリ')
+  await panel.getByLabel('トークン名').fill('編集アプリ')
+  await panel.getByLabel('書き込み').check()
+  const issuing = page.waitForResponse(res => res.url() === url + auth + '/api-tokens' && res.request().method() === 'POST')
+  await button(panel, 'トークンを再発行').click()
+  const issued = await issuing
+  expect(issued.status()).toBe(201)
+  const replacement: IssuedApiToken = await issued.json()
+  expect(await resolveBook(page, url, old.token)).toBe(200)
+  expect(await resolveBook(page, url, replacement.token)).toBe(200)
+  const receipt = panel.getByRole('group', { name: '発行したトークン' })
+  await receipt.getByRole('link', { name: '発行したトークンの設定を開く' }).click()
+  await expect(detail).toContainText('読み取り・書き込み')
+  await expect(detail).toContainText(old.id)
+  page.once('dialog', dialog => dialog.accept())
+  await button(detail, '旧トークンを失効').click()
+  await expect(detail).toContainText('旧トークンは失効済みです。')
+  expect(await resolveBook(page, url, old.token)).toBe(401)
+  expect(await resolveBook(page, url, replacement.token)).toBe(200)
 })
 
 test('複数ページにあるPATと短期MCPの選択・全件失効を公開入口で確認する', async ({ page, library }) => {
