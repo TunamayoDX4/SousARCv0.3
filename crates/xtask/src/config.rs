@@ -304,6 +304,16 @@ mod tests {
       authority["authority"]["cert"].as_str(),
       Some("certs/authority.pem")
     );
+    assert_eq!(
+      authority["authority"]["session_idle_seconds"]
+        .as_integer(),
+      Some(86400)
+    );
+    assert_eq!(
+      authority["authority"]["session_max_idle_seconds"]
+        .as_integer(),
+      Some(604800)
+    );
     assert_eq!(content.len(), 2);
     assert_eq!(
       content["authority"].as_table().unwrap().len(),

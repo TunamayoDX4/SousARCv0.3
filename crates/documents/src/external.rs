@@ -32,6 +32,10 @@ use std::{future::Future, io, sync::Arc};
 use url::Url;
 use uuid::{Uuid, Variant};
 
+mod browsing;
+pub use browsing::{
+  BrowseSessionLimits, start_browse_session_cleanup,
+};
 mod navigation;
 #[cfg(test)]
 mod tests;
@@ -61,6 +65,24 @@ pub fn external_read_router_with_hop_limit(
   dictionary: Option<Arc<DictionaryAnalyzer>>,
   max_relation_hops: std::num::NonZeroU32,
 ) -> Router {
+  external_read_router_with_limits(
+    store,
+    max_bytes,
+    dictionary,
+    max_relation_hops,
+    BrowseSessionLimits::default(),
+  )
+}
+
+pub fn external_read_router_with_limits(
+  store: SharedStore,
+  max_bytes: usize,
+  dictionary: Option<Arc<DictionaryAnalyzer>>,
+  max_relation_hops: std::num::NonZeroU32,
+  session_limits: BrowseSessionLimits,
+) -> Router {
+  let sessions =
+    browsing::routes(store.clone(), max_bytes, session_limits);
   Router::new()
     .route(
       "/resolve",
@@ -71,13 +93,14 @@ pub fn external_read_router_with_hop_limit(
     .route("/documents/{key}/snapshot", get(snapshot))
     .merge(navigation::routes())
     .merge(search::external_routes())
-    .layer(middleware::map_response(no_store))
     .with_state(DocumentState {
       store,
       max_bytes,
       max_relation_hops,
       dictionary,
     })
+    .merge(sessions)
+    .layer(middleware::map_response(no_store))
 }
 
 pub(crate) fn canonical_key(text: &str) -> Option<Uuid> {
@@ -654,6 +677,35 @@ async fn scoped_tag_rows<'a>(
   Ok(tags)
 }
 
+fn unpack_body(
+  bytes: &[u8],
+  max_bytes: usize,
+) -> Result<Document, ReadError> {
+  // A valid compressed frame can be slightly larger than its source.
+  if bytes.len()
+    > max_bytes
+      .saturating_add(max_bytes / 128)
+      .saturating_add(256)
+  {
+    return Err(ReadError::TOO_LARGE);
+  }
+  let document = sousarc_ssdf::unpack(bytes, max_bytes)
+    .map_err(|error| {
+      if error.to_string()
+        == "SSDF expanded byte limit exceeded"
+      {
+        ReadError::TOO_LARGE
+      } else {
+        error.into()
+      }
+    })?;
+  // Legacy SSDF can expand when it is upgraded to the current schema.
+  if sousarc_ssdf::encode(&document)?.len() > max_bytes {
+    return Err(ReadError::TOO_LARGE);
+  }
+  Ok(document)
+}
+
 fn encode_snapshot(
   version: DocumentVersion,
   mut metadata: DocumentHeader,
@@ -670,31 +722,7 @@ fn encode_snapshot(
   bytes.bytes.clear();
   let body = stored
     .as_deref()
-    .map(|bytes| {
-      // A valid compressed frame can be slightly larger than its source.
-      if bytes.len()
-        > max_bytes
-          .saturating_add(max_bytes / 128)
-          .saturating_add(256)
-      {
-        return Err(ReadError::TOO_LARGE);
-      }
-      let document = sousarc_ssdf::unpack(bytes, max_bytes)
-        .map_err(|error| {
-          if error.to_string()
-            == "SSDF expanded byte limit exceeded"
-          {
-            ReadError::TOO_LARGE
-          } else {
-            error.into()
-          }
-        })?;
-      // Legacy SSDF can expand when it is upgraded to the current schema.
-      if sousarc_ssdf::encode(&document)?.len() > max_bytes {
-        return Err(ReadError::TOO_LARGE);
-      }
-      Ok(document)
-    })
+    .map(|bytes| unpack_body(bytes, max_bytes))
     .transpose()?;
   // Allow JSON escapes and the envelope in addition to the named SSDF bytes.
   bytes.limit = max_bytes

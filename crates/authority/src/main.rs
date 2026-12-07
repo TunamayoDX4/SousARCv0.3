@@ -74,6 +74,8 @@ struct Authority {
   max_document_bytes: usize,
   #[serde(default = "default_max_relation_hops")]
   max_relation_hops: NonZeroU32,
+  #[serde(flatten)]
+  session_limits: sousarc_documents::BrowseSessionLimits,
   search_dictionary: Option<PathBuf>,
 }
 #[derive(Deserialize)]
@@ -160,6 +162,11 @@ async fn main() -> Result<()> {
       let hooks =
         sousarc_documents::hooks::DocumentHooks::standard();
       let _dispatcher = hooks.spawn(store.clone());
+      let _session_cleanup =
+        sousarc_documents::start_browse_session_cleanup(
+          store.clone(),
+        )
+        .await?;
       let dictionary = cfg
         .search_dictionary
         .as_deref()
@@ -181,11 +188,12 @@ async fn main() -> Result<()> {
       let external = external::router(
         auth.clone(),
         store.clone(),
-        sousarc_documents::external_read_router_with_hop_limit(
+        sousarc_documents::external_read_router_with_limits(
           store.clone(),
           max_bytes,
           dictionary.clone(),
           cfg.max_relation_hops,
+          cfg.session_limits,
         ),
         sousarc_documents::external_write_router(
           store.clone(),

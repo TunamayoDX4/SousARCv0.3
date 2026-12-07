@@ -6,6 +6,8 @@ key = "certs/authority.key"
 client_ca = "certs/client-ca.pem"
 max_document_bytes = 134217728
 max_relation_hops = 8
+session_idle_seconds = 86400
+session_max_idle_seconds = 604800
 # Lindera 7.3.0 の検証用 ZIP を展開したディレクトリ。metadata.json をここに置く。
 # search_dictionary = "dictionaries/lindera-ipadic"
 

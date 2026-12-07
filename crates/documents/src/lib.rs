@@ -12,8 +12,10 @@ mod seed;
 
 pub use api::{router, router_with_dictionary};
 pub use external::{
-  external_read_router, external_read_router_with_hop_limit,
-  grant_target_visible,
+  BrowseSessionLimits, external_read_router,
+  external_read_router_with_hop_limit,
+  external_read_router_with_limits, grant_target_visible,
+  start_browse_session_cleanup,
 };
 pub use index::reindex;
 pub use mutations::{editor_router, external_write_router};
