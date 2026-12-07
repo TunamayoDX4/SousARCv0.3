@@ -556,7 +556,7 @@ test('本文とナビの幅、開閉、認証器追加の表示をデスクト�
     await expect(trigger).toBeFocused()
     await chooseAccountAction(page, '認証方法の追加')
     const panel = userOptions(page)
-    await expect(panel).toBeVisible()
+    await expect(panel.getByRole('heading', { name: 'ログイン認証方式' })).toBeFocused()
     await panel.getByLabel(keyMethod, { exact: true }).check()
     await expect(panel.getByLabel('鍵ファイル', { exact: true })).toBeVisible()
     expect(await top()).toBe(bodyTop)

@@ -12,7 +12,7 @@ const expiresAt = 2_000_000_000
 async function openExternalOptions(page: Page) {
   await chooseAccountAction(page, 'オプション')
   const options = userOptions(page)
-  await button(options, '外部API').click()
+  await button(options, 'API設定').click()
   return options
 }
 
@@ -40,6 +40,8 @@ test('PAT の範囲と権限を選び、発行時の表示とコピーから失�
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: library.url })
 
   const options = await openExternalOptions(page)
+  await expect(options.getByLabel('トークン名')).toHaveCount(0)
+  await button(options, '新規発行').click()
   const issue = button(options, 'トークンを発行')
   const name = options.getByLabel('トークン名', { exact: true })
   const targetKind = options.getByLabel('対象の種類', { exact: true })
@@ -91,8 +93,8 @@ test('PAT の範囲と権限を選び、発行時の表示とコピーから失�
   await expect(bearer).toHaveValue('')
   expect(calls[2]).toEqual({ method: 'DELETE', csrf: '1', origin: library.url, data: null })
 
-  await button(options, 'プロフィール').click()
-  await button(options, '外部API').click()
+  await button(options, 'プロフィール設定').click()
+  await button(options, 'API設定').click()
   await expect(secret).toHaveCount(0)
   await expect(bearer).toHaveValue('')
   await expect(options.getByText('Workshop の閲覧', { exact: true })).toBeVisible()
@@ -347,62 +349,184 @@ test('OAuth の同意ページへログイン後に戻る', async ({ page, libra
   await expect(page.getByText('OAuth consent')).toBeVisible()
 })
 
-test('OAuth の接続を個別に確認して解除し、終了済みの接続と取得エラーから復帰する', async ({ page, library }) => {
-  const path = '/api/v1/auth/oauth-grants'
-  const client = 'https://client.example.org/metadata.json'
-  const resource = library.url + externalPath
-  const id = '019a8123-82bf-71a6-b604-eee850612a22'
-  const staleId = '019a8123-82bf-71a6-b604-eee850612a23'
-  const grants = [id, staleId].map(id => ({
-    id, client_id: client, target: { kind: 'book', key: book.key },
-    resource, read: true, write: id !== staleId, expires_at: expiresAt,
-  }))
-  let firstGet = true
-  const revoked: string[] = []
-  await page.route(library.url + path, route => {
-    if (firstGet) {
-      firstGet = false
-      return route.fulfill({ json: { grants: [{ ...grants[0], expires_at: 'invalid' }] } })
-    }
-    return route.fulfill({ json: { grants: grants.filter(grant => !revoked.includes(grant.id)) } })
-  })
-  await page.route(library.url + path + '/*', async route => {
-    const request = route.request()
-    const headers = await request.allHeaders()
-    expect(request.method()).toBe('DELETE')
-    expect(headers['x-sousarc-csrf']).toBe('1')
-    expect(headers.origin).toBe(library.url)
-    expect(request.postData()).toBeNull()
-    const grantId = new URL(request.url()).pathname.split('/').at(-1)!
-    revoked.push(grantId)
-    return grantId === staleId
-      ? route.fulfill({ status: 404, json: { error: 'not_found' } })
-      : route.fulfill({ status: 204 })
-  })
+const integrationsPath = '/api/v1/auth/integrations'
+const firstId = '019a8123-82bf-71a6-b604-eee850612a22'
+const secondId = '019a8123-82bf-71a6-b604-eee850612a23'
+const target = { kind: 'book', key: book.key }
+const grant = { id: firstId, target, read: true, write: false, expires_at: expiresAt }
 
-  const options = await openExternalOptions(page)
-  const section = options.getByRole('region', { name: 'OAuth クライアントの接続' })
-  await expect(section.getByRole('alert')).toContainText('接続一覧を取得できませんでした。')
+async function openIntegrations(page: Page) {
+  await chooseAccountAction(page, 'オプション')
+  const options = userOptions(page)
+  await button(options, '各種トークン・連携一覧').click()
+  return options.getByRole('region', { name: '各種トークン・連携一覧', exact: true })
+}
+
+test('OAuth 接続の取得失敗を再試行し、詳細から終了済みの接続を解除する', async ({ page, library }) => {
+  const oauth = { ...grant, kind: 'oauth', name: '調査ツール', client_id: 'https://client.example.org/metadata.json', resource: library.url + externalPath }
+  let revoked = false
+  await page.route(library.url + integrationsPath, route => route.fulfill({ json: {
+    items: revoked ? [] : [oauth], total: revoked ? 0 : 1, revision: 'first',
+  } }))
+  await page.route(library.url + integrationsPath, route => route.fulfill({ json: {
+    items: [{ ...oauth, expires_at: 'invalid' }], total: 1, revision: 'first',
+  } }), { times: 1 })
+  await page.route(library.url + integrationsPath + '/oauth/' + firstId, route => route.fulfill({ json: oauth }))
+  await page.route(library.url + integrationsPath + '/revoke', async route => {
+    const request = route.request()
+    expect(request.method()).toBe('POST')
+    expect(await request.allHeaders()).toMatchObject({ origin: library.url, 'x-sousarc-csrf': '1' })
+    expect(request.postDataJSON()).toEqual({ items: [{ kind: 'oauth', id: firstId }] })
+    revoked = true
+    return route.fulfill({ json: { revoked: 0 } })
+  })
+  const section = await openIntegrations(page)
+  await expect(section.getByRole('alert')).toContainText('連携一覧を取得できませんでした。')
   await button(section, '再取得').click()
-  const rows = section.getByRole('listitem')
-  await expect(rows).toHaveCount(2)
-  const first = rows.filter({ hasText: '読み取り・書き込み' })
-  await expect(first).toContainText(resource)
-  await expect(first.locator('time')).toHaveAttribute('datetime', new Date(expiresAt * 1000).toISOString())
-  const name = '接続を解除 ' + client + ' Book · ' + book.title
-  const action = button(first, name)
+  await expect(section.getByRole('listitem')).toContainText('HTTP リソース ' + oauth.resource)
+  await section.getByRole('link', { name: '調査ツールの設定を開く' }).click()
+  const detail = section.getByRole('region', { name: 'OAuth接続の詳細' })
+  await expect(detail).toContainText(oauth.resource)
+  await expect(detail).toContainText(oauth.client_id)
+  await expect(detail.locator('time')).toHaveAttribute('datetime', new Date(expiresAt * 1000).toISOString())
+  const action = button(detail, '接続を解除')
   page.once('dialog', dialog => dialog.dismiss())
   await action.click()
-  expect(revoked).toEqual([])
+  expect(revoked).toBe(false)
   page.once('dialog', dialog => dialog.accept())
   await action.click()
-  await expect(section.getByText('接続を解除しました。')).toBeVisible()
-  await expect(rows).toHaveCount(1)
-  expect(revoked).toEqual([id])
+  await expect(section.getByText('対象の連携はすでに終了しています。')).toBeVisible()
+  await expect(section.getByText('有効なトークン・連携はありません。')).toBeVisible()
+})
+
+test('ページをまたいで選択した連携を失効し、全件失効の版が古い場合は再取得して確認し直す', async ({ page, library }) => {
+  const pat = { ...grant, kind: 'pat', name: '先頭' }
+  const delegation = { ...grant, id: secondId, kind: 'mcp_delegation', name: '検索の委任' }
+  let revision = 'v1'
+  let stale = true
+  const requests: unknown[] = []
+  await page.route(url => url.origin === library.url && url.pathname === integrationsPath, route => {
+    const secondPage = new URL(route.request().url()).searchParams.has('cursor')
+    return route.fulfill({ json: {
+      items: secondPage ? [delegation] : [pat], next_cursor: secondPage ? null : 'p2', total: 26, revision,
+    } })
+  })
+  await page.route(library.url + integrationsPath + '/mcp_delegation/' + secondId, route => route.fulfill({ json: delegation }))
+  await page.route(library.url + integrationsPath + '/revoke', route => {
+    const body = route.request().postDataJSON()
+    requests.push(body)
+    if (body.all && stale) {
+      stale = false
+      revision = 'v2'
+      return route.fulfill({ status: 409, json: { error: 'stale_cursor' } })
+    }
+    return route.fulfill({ json: { revoked: body.all ? 26 : 2 } })
+  })
+  const section = await openIntegrations(page)
+  await section.getByRole('checkbox', { name: '先頭', exact: true }).check()
+  await button(section, '次のページ').click()
+  await section.getByRole('checkbox', { name: '検索の委任', exact: true }).check()
+  await section.getByRole('link', { name: '検索の委任の設定を開く' }).click()
+  await expect(section.getByRole('region', { name: '検索専用の短期MCP委任の詳細' })).toContainText(secondId)
+  await button(section, '前のページ').click()
+  await expect(section.getByRole('checkbox', { name: '先頭', exact: true })).toBeChecked()
+  await expect(section).toContainText('選択中 2件')
   page.once('dialog', dialog => dialog.accept())
-  await button(rows, name).click()
-  await expect(section.getByText('この接続はすでに終了しています。')).toBeVisible()
-  await expect(section.getByText('接続中の OAuth クライアントはありません。')).toBeVisible()
-  await expect(button(options, 'トークンを発行')).toBeVisible()
-  expect(revoked).toEqual([id, staleId])
+  await button(section, '選択した連携を失効').click()
+  await expect(section).toContainText('2件の連携を失効しました。')
+  expect(requests).toEqual([{ items: [{ kind: 'pat', id: firstId }, { kind: 'mcp_delegation', id: secondId }] }])
+
+  for (const version of ['v1', 'v2']) {
+    page.once('dialog', async dialog => {
+      expect(dialog.message()).toContain('26件')
+      await dialog.accept()
+    })
+    await button(section, 'すべての連携を失効').click()
+    if (version === 'v1') {
+      await expect(section.getByRole('alert')).toContainText('連携一覧が更新されました。')
+      await button(section, '最初のページを再取得').click()
+    } else await expect(section).toContainText('26件の連携を失効しました。')
+    expect(requests.at(-1)).toEqual({ all: true, revision: version })
+  }
+})
+
+test('一覧の別ページにあるPATを直接開き、名前と権限を編集して再発行する', async ({ page, library }) => {
+  const original = { ...grant, kind: 'pat', name: '元のPAT' }
+  let replacement: typeof original & { replaces_id: string } | undefined
+  await page.route(library.url + integrationsPath, route => route.fulfill({ json: { items: [original], total: 1, revision: 'r' } }))
+  let retired = false
+  await page.route(library.url + integrationsPath + '/pat/' + firstId, route => retired
+    ? route.fulfill({ status: 404, json: { error: 'not_found' } }) : route.fulfill({ json: original }))
+  await page.route(library.url + integrationsPath + '/pat/' + secondId, route => route.fulfill({ json: replacement }))
+  await page.route(library.url + patPath + '/' + firstId, route => {
+    expect(route.request().method()).toBe('DELETE')
+    retired = true
+    return route.fulfill({ status: 204 })
+  })
+  await page.route(library.url + patPath, route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: { tokens: replacement ? [replacement] : [], next_cursor: 'older' } })
+    expect(request.postDataJSON()).toEqual({ name: '次のPAT', read: true, write: true, replaces_id: firstId, target })
+    replacement = { ...original, ...request.postDataJSON(), id: secondId }
+    return route.fulfill({ status: 201, json: { id: secondId, token, expires_at: expiresAt } })
+  })
+  await page.route(library.url + '/api/v1/auth/options', route => route.fulfill({ json: { email_delivery_enabled: false, api_verifier_protocols: [] } }))
+  await page.reload()
+  const section = await openIntegrations(page)
+  await section.getByRole('link', { name: '元のPATの設定を開く' }).click()
+  const options = userOptions(page)
+  await expect(options.getByRole('heading', { name: 'トークンごとの権限', exact: true })).toBeFocused()
+  const detail = options.getByRole('region', { name: 'トークンごとの権限' })
+  await expect(detail).toContainText(firstId)
+  await button(detail, '同じ条件で再発行').click()
+  const name = options.getByLabel('トークン名')
+  await expect(name).toHaveValue(original.name)
+  await expect(options.getByLabel('読み取り')).toBeChecked()
+  await expect(options.getByLabel('書き込み')).not.toBeChecked()
+  await name.fill('次のPAT')
+  await options.getByLabel('書き込み').check()
+  await button(options, 'トークンを再発行').click()
+  await expect(options.getByText(token, { exact: true })).toBeVisible()
+  await expect(options.getByRole('link', { name: firstId })).toBeVisible()
+  await expect(button(options, '検証に使う')).toHaveCount(0)
+  await expect(options.getByRole('heading', { name: 'API検証', exact: true })).toHaveCount(0)
+  await button(options, '認証設定').click()
+  await button(options, 'API設定').click()
+  await expect(options.getByText(token, { exact: true })).toHaveCount(0)
+  await options.getByRole('link', { name: '次のPATの設定を開く' }).click()
+  const retireOld = button(detail, '旧トークンを失効')
+  for (const accept of [false, true]) {
+    page.once('dialog', async dialog => {
+      expect(dialog.message()).toContain(original.name)
+      expect(dialog.message()).toContain(firstId)
+      if (accept) await dialog.accept()
+      else await dialog.dismiss()
+    })
+    await retireOld.click()
+    if (!accept) await expect(retireOld).toBeEnabled()
+  }
+  await expect(detail).toContainText('旧トークンは失効済みです。')
+  expect(retired).toBe(true)
+  await button(options, 'プロフィール設定').click()
+  await button(options, 'API設定').click()
+  await button(detail, '旧トークンを失効').click()
+  await expect(options.getByText('このトークンはすでに失効しています。')).toBeVisible()
+  await expect(detail).toContainText(secondId)
+})
+
+test('検証方式の取得失敗時にもPATを管理でき、再取得後にAPI検証を開ける', async ({ page, library }) => {
+  await page.route(library.url + '/api/v1/auth/options', route => route.fulfill({ json: {
+    email_delivery_enabled: false, api_verifier_protocols: ['http'],
+  } }))
+  await page.route(library.url + '/api/v1/auth/options', route => route.abort(), { times: 1 })
+  await page.reload()
+  const options = await openExternalOptions(page)
+  await expect(options.getByRole('alert')).toContainText('API検証の設定を取得できませんでした。')
+  await button(options, '新規発行').click()
+  await expect(options.getByLabel('トークン名')).toBeEditable()
+  await expect(button(options, 'API検証')).toHaveCount(0)
+  await button(options, '設定を再取得').click()
+  await button(options, 'API検証').click()
+  await expect(options.getByRole('heading', { name: 'API検証', exact: true })).toBeFocused()
+  await expect(options.getByLabel('Bearer トークン')).toBeEditable()
 })

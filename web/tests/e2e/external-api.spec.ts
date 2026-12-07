@@ -214,7 +214,8 @@ test('ブラウザで再ログインして発行したPATでSSDFのセルを取�
   const workshop = (await read(page, api + '/document-header?key=' + book.key, 'documentHeader')).entry.workshop!
   await chooseAccountAction(page, 'オプション')
   const options = userOptions(page)
-  await button(options, '外部API').click()
+  await button(options, 'API設定').click()
+  await button(options, '新規発行').click()
   await options.getByLabel('トークン名', { exact: true }).fill('外部API読取')
   await options.getByLabel('Workshop', { exact: true }).selectOption(workshop)
   await options.getByLabel('Book', { exact: true }).selectOption(book.key)
