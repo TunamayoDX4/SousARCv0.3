@@ -2,13 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import {
   AuthError, AuthInputError, ConnectionError, authOptions, currentUser, post,
   type AuthenticationPurpose, type CreateChallenge, type CreateProof, type CreationPurpose, type GetChallenge, type GetProof,
-  type RecoveryMethod, type User,
+  type RecoveryMethod, type User, type VerifierProtocol,
 } from './api.ts'
 import {
   AuthenticateForm, CreateAuthenticatorForm, UserIdInput, formFields, validateDisplayName,
   type Authenticator, type NewAuthenticator,
 } from './AuthenticatorForms.tsx'
-import { UserOptions, type OptionsCategory, type OptionsSelection } from './UserOptions.tsx'
+import { UserOptions } from './UserOptions.tsx'
+import type { OptionsSelection, SettingsTarget } from './SettingsNavigation.tsx'
 import { takeEmailLink, type EmailLink } from './email.ts'
 import { oauthReturn } from './oauthReturn.ts'
 import {
@@ -116,7 +117,7 @@ function UserMenu({ name, busy, trigger, openOptions, logout }: {
   name: string
   busy: boolean
   trigger: RefObject<HTMLButtonElement | null>
-  openOptions: (category: OptionsCategory) => void
+  openOptions: (target: SettingsTarget) => void
   logout: () => void
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
@@ -129,7 +130,7 @@ function UserMenu({ name, busy, trigger, openOptions, logout }: {
     {anchor && <ContextMenu anchor={{ placement: 'bottom-end', trigger: anchor }} label="ユーザメニュー"
       onClose={() => setAnchor(null)} items={[
         { kind: 'action', label: 'オプション', disabled: busy, run: () => openOptions('profile') },
-        { kind: 'action', label: '認証方法の追加', disabled: busy, run: () => openOptions('authenticator') },
+        { kind: 'action', label: '認証方法の追加', disabled: busy, run: () => openOptions('loginMethods') },
         { kind: 'action', label: 'ログアウト', danger: true, disabled: busy, run: logout },
       ]} />}
   </>
@@ -139,6 +140,7 @@ export default function Account({ children }: { children: (user: User, controls:
   const [user, setUser] = useState<User | null>(null)
   const [checked, setChecked] = useState(false)
   const [emailDeliveryEnabled, setEmailDeliveryEnabled] = useState<boolean>()
+  const [protocols, setProtocols] = useState<VerifierProtocol[]>()
   const [optionsError, setOptionsError] = useState('')
   const [screen, setScreen] = useState<Screen>('login')
   const [flow, setFlow] = useState(readAuthFlow)
@@ -169,10 +171,13 @@ export default function Account({ children }: { children: (user: User, controls:
     setOptionsError('')
     try {
       const options = await authOptions(signal)
-      if (!signal?.aborted) setEmailDeliveryEnabled(options.email_delivery_enabled)
+      if (signal?.aborted) return
+      setEmailDeliveryEnabled(options.email_delivery_enabled)
+      setProtocols(options.api_verifier_protocols)
     } catch (error) {
       if (signal?.aborted) return
       setEmailDeliveryEnabled(undefined)
+      setProtocols(undefined)
       setOptionsError(errorMessage(error))
     }
   }, [])
@@ -493,8 +498,8 @@ export default function Account({ children }: { children: (user: User, controls:
   }
 
   if (user) {
-    const openOptions = (category: OptionsCategory) => {
-      if (!operationRunning.current) setOptions({ category })
+    const openOptions = (target: SettingsTarget) => {
+      if (!operationRunning.current) setOptions({ target })
     }
     const controls = (
       <section className="reader-account" aria-label="アカウント操作">
@@ -508,7 +513,8 @@ export default function Account({ children }: { children: (user: User, controls:
           {codes && <RecoveryCodes codes={codes} dismiss={() => setCodes(undefined)} />}
         </div>
         {children(user, controls)}
-        {options && <UserOptions key={'options-' + user.key} user={user} selection={options} selectCategory={openOptions}
+        {options && <UserOptions key={'options-' + user.key} user={user} selection={options} select={openOptions}
+          protocols={protocols} optionsError={optionsError} retryOptions={() => void loadOptions()}
           capabilities={capabilities} busy={busy} saving={pending === 'options'}
           runOperation={(operation, reportError) => run(operation, undefined, reportError)}
           onClose={() => setOptions(null)} returnFocusRef={userButton}

@@ -128,7 +128,7 @@
   min-height: 2rem;
 }
 
-.external-api-options input[type='checkbox'] {
+.account-options .external-api-options input[type='checkbox'] {
   width: auto;
   min-height: 0;
   accent-color: var(--green);
@@ -200,19 +200,72 @@
   overflow-wrap: anywhere;
 }
 
+.account-options .settings-navigation {
+  display: block;
+  min-width: 0;
+  align-self: start;
+  max-height: 12rem;
+  padding: 0.2rem;
+  overflow: auto;
+}
+
+.settings-navigation ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-navigation li > ul {
+  margin-inline-start: 0.65rem;
+  padding-inline-start: 0.35rem;
+  border-inline-start: 1px solid var(--border);
+}
+
+.settings-nav-row {
+  display: flex;
+  gap: 0.15rem;
+  margin-block: 0.2rem;
+}
+
+.settings-nav-row > button {
+  flex: 1;
+  text-align: start;
+}
+
+.settings-nav-row > .settings-nav-toggle {
+  flex: 0 0 1.65rem;
+  padding-inline: 0;
+  text-align: center;
+}
+
+.account-options-content :is(h4, h5) {
+  margin-block: 0.75rem 0.35rem;
+  font-size: 1rem;
+}
+
+.grant-details dl {
+  margin-block: 0.5rem;
+}
+
+.grant-details dt {
+  font-weight: 600;
+}
+
+.grant-details dd {
+  margin: 0 0 0.4rem;
+}
+
 @container (min-width: 31rem) {
   .account-options-layout {
-    grid-template-columns: 10rem minmax(0, 1fr);
+    grid-template-columns: 13rem minmax(0, 1fr);
   }
 
-  .account-options nav {
-    flex-direction: column;
+  .account-options .settings-navigation {
+    max-height: min(30rem, 65dvh);
+    position: sticky;
+    top: 0;
     padding-inline-end: 0.75rem;
     border-inline-end: 1px solid var(--border);
-  }
-
-  .account-options nav button {
-    text-align: start;
   }
 }
 
