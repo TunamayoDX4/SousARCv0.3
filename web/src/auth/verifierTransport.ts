@@ -29,6 +29,16 @@ export function redactBearer(text: string, bearer: string) {
   return text.replace(new RegExp(escaped.sort((a, b) => b.length - a.length).join('|'), 'g'), '…')
 }
 
+export type VerifierSession = { code: string; revision?: number }
+
+export function readVerifierSession(value: unknown, bearer: string): VerifierSession | undefined {
+  if (!isObject(value)) return undefined
+  const { session_code: code, revision } = value
+  if (typeof code !== 'string' || !code || redactBearer(code, bearer) !== code) return undefined
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) return undefined
+  return { code, revision }
+}
+
 export function verifierFetch(path: string, options: RequestInit) {
   return fetch(path, {
     ...options, mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'manual',

@@ -10,10 +10,10 @@ const integrations = auth + '/integrations'
 const bookTarget = { kind: 'book', key: book.key }
 const sessionHeaders = (origin: string) => ({ Origin: origin, 'X-SousARC-CSRF': '1' })
 
-async function issue(page: Page, origin: string, name: string, replacesId?: string): Promise<IssuedApiToken> {
+async function issue(page: Page, origin: string, name: string, replacesId?: string, sessions = false): Promise<IssuedApiToken> {
   const response = await page.request.post(origin + auth + '/api-tokens', {
     headers: sessionHeaders(origin),
-    data: { name, target: bookTarget, read: true, write: !!replacesId, replaces_id: replacesId },
+    data: { name, target: bookTarget, read: true, write: !!replacesId, replaces_id: replacesId, sessions },
   })
   expect(response.status()).toBe(201)
   return response.json()
@@ -58,7 +58,7 @@ for (const protocols of configured) {
         await expect(button(panel, 'API検証')).toHaveCount(0)
         await expect(mode).toHaveCount(0)
       }
-      const receipt = await issue(page, url, '外部クライアント')
+      const receipt = await issue(page, url, 'external-client')
       expect(await resolveBook(page, url, receipt.token)).toBe(200)
       expect(await pingMcp(page, url, receipt.token)).toBe(200)
     })
@@ -67,7 +67,7 @@ for (const protocols of configured) {
 
 test('MCP検証でトークンに対応するツールを取得し、編集した引数で実行する', async ({ page, library }) => {
   const { url } = library
-  const pat = await issue(page, url, '検証用')
+  const pat = await issue(page, url, 'verifier')
   const short = await page.request.post(url + '/api/v1/search/delegations', {
     headers: sessionHeaders(url), data: { book: book.key },
   })
@@ -110,15 +110,16 @@ test('MCP検証でトークンに対応するツールを取得し、編集し�
 
 test('PATの権限を再発行画面で変更し、移行後に旧トークンだけを失効する', async ({ page, library }) => {
   const { url } = library
-  const old = await issue(page, url, '閲覧アプリ')
+  const old = await issue(page, url, 'reader-app', undefined, true)
   await chooseAccountAction(page, 'オプション')
   const panel = userOptions(page)
   await button(panel, '各種トークン・連携一覧').click()
-  await panel.getByRole('link', { name: '閲覧アプリの設定を開く' }).click()
+  await panel.getByRole('link', { name: 'reader-appの設定を開く' }).click()
   const detail = panel.getByRole('region', { name: 'トークンごとの権限' })
   await button(detail, '同じ条件で再発行').click()
-  await expect(panel.getByLabel('トークン名')).toHaveValue('閲覧アプリ')
-  await panel.getByLabel('トークン名').fill('編集アプリ')
+  await expect(panel.getByLabel('トークン名')).toHaveValue('reader-app')
+  await expect(panel.getByLabel('閲覧セッション', { exact: true })).toBeChecked()
+  await panel.getByLabel('トークン名').fill('editor-app')
   await panel.getByLabel('書き込み').check()
   const issuing = page.waitForResponse(res => res.url() === url + auth + '/api-tokens' && res.request().method() === 'POST')
   await button(panel, 'トークンを再発行').click()
@@ -129,7 +130,7 @@ test('PATの権限を再発行画面で変更し、移行後に旧トークン�
   expect(await resolveBook(page, url, replacement.token)).toBe(200)
   const receipt = panel.getByRole('group', { name: '発行したトークン' })
   await receipt.getByRole('link', { name: '発行したトークンの設定を開く' }).click()
-  await expect(detail).toContainText('読み取り・書き込み')
+  await expect(detail).toContainText('読み取り・書き込み・閲覧セッション')
   await expect(detail).toContainText(old.id)
   page.once('dialog', dialog => dialog.accept())
   await button(detail, '旧トークンを失効').click()
@@ -140,8 +141,8 @@ test('PATの権限を再発行画面で変更し、移行後に旧トークン�
 
 test('複数ページにあるPATと短期MCPの選択・全件失効を公開入口で確認する', async ({ page, library }) => {
   const { url } = library
-  const old = await issue(page, url, '移行前')
-  const replacement = await issue(page, url, '移行後', old.id)
+  const old = await issue(page, url, 'before-migration')
+  const replacement = await issue(page, url, 'after-migration', old.id)
   const detail = await page.request.get(url + integrations + '/pat/' + replacement.id)
   expect(await detail.json()).toMatchObject({ id: replacement.id, kind: 'pat', replaces_id: old.id, read: true, write: true })
   const grant = await page.request.post(url + '/api/v1/search/delegations', {
@@ -150,7 +151,7 @@ test('複数ページにあるPATと短期MCPの選択・全件失効を公開�
   expect(grant.status()).toBe(201)
   const delegated = (await grant.json()).token
   expect(await pingMcp(page, url, delegated)).toBe(200)
-  for (let n = 1; n <= 24; n++) await issue(page, url, '接続 ' + n)
+  for (let n = 1; n <= 24; n++) await issue(page, url, 'connection-' + n)
   const first = await list(page, url)
   expect(first.total).toBe(27)
   expect(first.items).toHaveLength(25)
@@ -170,7 +171,7 @@ test('複数ページにあるPATと短期MCPの選択・全件失効を公開�
   expect(await resolveBook(page, url, replacement.token)).toBe(200)
 
   const seen = await list(page, url)
-  const late = await issue(page, url, '確認中に発行')
+  const late = await issue(page, url, 'issued-during-review')
   const stale = await revoke({ all: true, revision: seen.revision })
   expect(stale.status()).toBe(409)
   expect(await stale.json()).toMatchObject({ error: 'stale_cursor' })

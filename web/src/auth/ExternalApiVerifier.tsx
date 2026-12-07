@@ -1,15 +1,16 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { AuthInputError, type VerifierProtocol } from './api.ts'
 import { externalApiDefinition, externalApiOperations, externalApiRequest, fieldValue, verifyExternalApi, visibleFields, type DocumentContext, type ExternalApiOperation, type FieldValues } from './externalApi.ts'
-import { callMcpTool, listMcpTools } from './mcpVerifier.ts'
-import { redactBearer, responseStatus } from './verifierTransport.ts'
+import { callMcpTool, listMcpTools, mcpSessionChange, mcpSessionExample } from './mcpVerifier.ts'
+import { isObject, parseJson, readVerifierSession, redactBearer, responseStatus, type VerifierSession } from './verifierTransport.ts'
 import './external-api-verifier.css'
 
 const defaultProtocols = ['http'] as const
 const protocolLabels = { http: 'HTTP', mcp: 'MCP' } satisfies Record<VerifierProtocol, string>
 type VerifierProps = { bearer: string; disabled: boolean }
 type Props = VerifierProps & { setBearer: (bearer: string) => void; protocols?: readonly VerifierProtocol[] }
-type Result = { label: string; body: string }
+type SessionProps = VerifierProps & { session: VerifierSession; setSession: (session: VerifierSession) => void }
+type Result = { label: string; body: string; text?: string; index?: { total: string; nextCursor?: string } }
 
 export function ExternalApiVerifier({ bearer, setBearer, disabled, protocols = defaultProtocols }: Props) {
   const id = useId()
@@ -22,7 +23,6 @@ export function ExternalApiVerifier({ bearer, setBearer, disabled, protocols = d
   if (credential.bearer !== bearer) setCredential({ bearer, generation: credential.generation + 1 })
   if (!protocol) return null
 
-  const key = `${protocol}-${credential.generation}`
   return <div className="external-api-verifier">
     <div className="external-api-field">
       <label htmlFor={`${id}-protocol`}>検証方式</label>
@@ -32,10 +32,15 @@ export function ExternalApiVerifier({ bearer, setBearer, disabled, protocols = d
     </div>
     <label className="external-api-field">Bearer トークン <input type="password" autoComplete="off" spellCheck={false}
       value={bearer} disabled={disabled} onChange={event => setBearer(event.currentTarget.value)} /></label>
-    {protocol === 'http'
-      ? <HttpVerifier key={key} bearer={bearer} disabled={disabled} />
-      : <McpVerifier key={key} bearer={bearer} disabled={disabled} />}
+    <Verifier key={credential.generation} protocol={protocol} bearer={bearer} disabled={disabled} />
   </div>
+}
+
+function Verifier({ protocol, ...props }: VerifierProps & { protocol: VerifierProtocol }) {
+  const [session, setSession] = useState<VerifierSession>({ code: '' })
+  return protocol === 'http'
+    ? <HttpVerifier {...props} session={session} setSession={setSession} />
+    : <McpVerifier {...props} session={session} setSession={setSession} />
 }
 
 function useVerifierRequest(disabled: boolean) {
@@ -72,30 +77,51 @@ function VerifierResult({ protocol, pending, error, result }: { protocol: Verifi
     {error && <p role="alert">{error}</p>}
     {result && <div className="external-api-result" role="group" aria-label={`${protocolLabels[protocol]} 応答`}>
       <p role="status">{result.label}</p>
-      {result.body && <pre tabIndex={0}>{result.body}</pre>}
+      {result.index && <p>見出しは全 {result.index.total} 件です。
+        {result.index.nextCursor && <> 次のページのカーソル <code>{result.index.nextCursor}</code></>}
+      </p>}
+      {result.text ? <>
+        <pre tabIndex={0} aria-label="ツールのテキスト出力">{result.text}</pre>
+        <details open>
+          <summary>JSON-RPC 応答</summary>
+          <pre tabIndex={0}>{result.body}</pre>
+        </details>
+      </> : result.body && <pre tabIndex={0}>{result.body}</pre>}
     </div>}
   </>
 }
 
-function example(operation: ExternalApiOperation, document: DocumentContext, values: FieldValues) {
+function example(operation: ExternalApiOperation, document: DocumentContext, values: FieldValues, session: VerifierSession) {
   const body = externalApiDefinition(operation).body
-  return body ? JSON.stringify(body.example(document, values), null, 2) : ''
+  return body ? JSON.stringify(body.example(document, values, session), null, 2) : ''
 }
 
-function HttpVerifier({ bearer, disabled }: VerifierProps) {
+function withCursorRevision(source: string, revision?: number) {
+  const args = parseJson(source)
+  return revision !== undefined && isObject(args)
+    ? JSON.stringify({ ...args, base_revision: revision }, null, 2)
+    : source
+}
+
+function SessionRevision({ revision }: { revision?: number }) {
+  return revision === undefined ? null : <p>セッションの現在の revision <code>{revision}</code></p>
+}
+
+function HttpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
   const id = useId()
   const [operation, setOperation] = useState<ExternalApiOperation>('search')
   const [document, setDocument] = useState<DocumentContext>({ handle: '' })
   const [values, setValues] = useState<FieldValues>({})
-  const [source, setSource] = useState(() => example('search', { handle: '' }, {}))
+  const [source, setSource] = useState(() => example('search', { handle: '' }, {}, session))
   const [result, setResult] = useState<Result>()
   const { pending, error, run, clearError } = useVerifierRequest(disabled)
   const definition = externalApiDefinition(operation)
-  const fields = { ...values, handle: document.handle }
+  const fields = { ...values, handle: document.handle, sessionCode: session.code }
   const preview = externalApiRequest(operation, fields, true)
 
   function changeField(name: string, value: FieldValues[string]) {
     if (name === 'handle' && typeof value === 'string') setDocument({ handle: value })
+    else if (name === 'sessionCode' && typeof value === 'string') setSession({ code: value })
     else {
       const next = { ...values, [name]: value }
       for (const field of definition.fields ?? []) {
@@ -109,13 +135,14 @@ function HttpVerifier({ bearer, disabled }: VerifierProps) {
     const nextFields = externalApiDefinition(next).fields ?? []
     setValues(previous => {
       const retained = { ...previous }
+      delete retained.cursor
       for (const field of definition.fields ?? []) {
         if (!field.remember && !nextFields.some(candidate => candidate.name === field.name)) delete retained[field.name]
       }
       return retained
     })
     setOperation(next)
-    setSource(example(next, document, fields))
+    setSource(example(next, document, fields, session))
     clearError()
   }
 
@@ -126,7 +153,15 @@ function HttpVerifier({ bearer, disabled }: VerifierProps) {
       return { request, response: await verifyExternalApi(request, bearer, definition.body ? source : undefined, signal) }
     }, ({ request, response }) => {
       const target = redactBearer(`${request.method} ${request.path}`, bearer)
-      setResult({ label: `${target} · ${responseStatus(response.status)}`, body: response.body })
+      setResult({ label: `${target} · ${responseStatus(response.status)}`, body: response.body, index: response.index })
+      if (definition.sessionResult === 'closed' && response.status >= 200 && response.status < 300) setSession({ code: '' })
+      if (definition.sessionResult === 'state') {
+        const updated = readVerifierSession(response.data, bearer)
+        if (updated && (operation === 'createSession' || updated.code === session.code.trim())) {
+          setSession(updated)
+          if (operation === 'moveCursor') setSource(source => withCursorRevision(source, updated.revision))
+        }
+      }
       if (!response.data || !definition.onSuccess) return
       const updated = definition.onSuccess(document, response.data)
       // An echoed credential must not populate a reusable handle, revision or ID.
@@ -174,6 +209,7 @@ function HttpVerifier({ bearer, disabled }: VerifierProps) {
                 onChange={event => changeField(field.name, event.currentTarget.value)} />}
           </div>
         })}
+        {definition.fields?.some(field => field.name === 'sessionCode') && <SessionRevision revision={session.revision} />}
         {definition.body && <>
           {definition.body.hint && <p>{definition.body.hint}</p>}
           <div className="external-api-field">
@@ -182,7 +218,9 @@ function HttpVerifier({ bearer, disabled }: VerifierProps) {
               onChange={event => setSource(event.currentTarget.value)} required />
           </div>
           {definition.body.refreshExample && <button type="button" className="external-api-secondary"
-            onClick={() => setSource(example(operation, document, fields))}>現在の文書情報で入力例を作成</button>}
+            onClick={() => setSource(example(operation, document, fields, session))}>
+            {definition.body.refreshLabel ?? '現在の文書情報で入力例を作成'}
+          </button>}
         </>}
         <p className="external-api-request-preview"><code>{redactBearer(`${preview.method} ${preview.path}`, bearer)}</code></p>
         <button type="submit">{definition.submitLabel ?? 'リクエストを送信'}</button>
@@ -192,7 +230,7 @@ function HttpVerifier({ bearer, disabled }: VerifierProps) {
   </>
 }
 
-function McpVerifier({ bearer, disabled }: VerifierProps) {
+function McpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
   const id = useId()
   const [connection, setConnection] = useState<Awaited<ReturnType<typeof listMcpTools>>['connection']>()
   const [selected, setSelected] = useState(0)
@@ -200,6 +238,7 @@ function McpVerifier({ bearer, disabled }: VerifierProps) {
   const [result, setResult] = useState<Result>()
   const { pending, error, run, clearError } = useVerifierRequest(disabled)
   const tool = connection?.tools[selected]
+  const sessionExample = tool && mcpSessionExample(tool, session)
 
   function discover() {
     void run(signal => {
@@ -210,6 +249,8 @@ function McpVerifier({ bearer, disabled }: VerifierProps) {
       return listMcpTools(bearer, signal)
     }, ({ connection, response }) => {
       setConnection(connection)
+      const first = connection?.tools[0]
+      if (first) setSource(JSON.stringify(mcpSessionExample(first, session) ?? {}, null, 2))
       setResult({ label: response.label, body: response.body })
     })
   }
@@ -218,7 +259,13 @@ function McpVerifier({ bearer, disabled }: VerifierProps) {
     event.preventDefault()
     if (!tool || !connection) return
     void run(signal => callMcpTool(bearer, signal, connection.version, tool, source),
-      ({ label, body }) => setResult({ label, body }))
+      ({ label, body, text, args, result }) => {
+        setResult({ label, body, text })
+        const updated = mcpSessionChange(tool, session, args, result, bearer)
+        if (!updated) return
+        setSession(updated)
+        if (tool.name === 'move_cursor') setSource(source => withCursorRevision(source, updated.revision))
+      })
   }
 
   return <>
@@ -229,8 +276,10 @@ function McpVerifier({ bearer, disabled }: VerifierProps) {
         <div className="external-api-field">
           <label htmlFor={`${id}-tool`}>ツール</label>
           <select id={`${id}-tool`} value={selected} onChange={event => {
-            setSelected(Number(event.currentTarget.value))
-            setSource('{}')
+            const index = Number(event.currentTarget.value)
+            const next = connection.tools[index]
+            setSelected(index)
+            setSource(JSON.stringify(mcpSessionExample(next, session) ?? {}, null, 2))
             setResult(undefined)
             clearError()
           }}>
@@ -242,11 +291,17 @@ function McpVerifier({ bearer, disabled }: VerifierProps) {
           <summary>入力スキーマ</summary>
           <pre tabIndex={0}>{redactBearer(JSON.stringify(tool.inputSchema, null, 2), bearer)}</pre>
         </details>
+        {session.code && sessionExample && <>
+          <p>閲覧セッションコード <code>{redactBearer(session.code, bearer)}</code></p>
+          <SessionRevision revision={session.revision} />
+        </>}
         <div className="external-api-field">
           <label htmlFor={`${id}-arguments`}>引数（JSON）</label>
           <textarea id={`${id}-arguments`} rows={6} spellCheck={false} value={source} required
             onChange={event => setSource(event.currentTarget.value)} />
         </div>
+        {sessionExample && <button type="button" className="external-api-secondary"
+          onClick={() => setSource(JSON.stringify(sessionExample, null, 2))}>閲覧セッションの入力例を作成</button>}
         <button type="submit">ツールを実行</button>
       </fieldset>
     </form>}

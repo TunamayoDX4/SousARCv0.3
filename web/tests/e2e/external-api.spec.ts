@@ -86,7 +86,7 @@ test('詳細検索は各ブラウザからJSON付きQUERYを受け、POSTを拒�
     expect(old.headers().allow).toBe(allow)
   }
   const session = await page.context().storageState()
-  const pat = await issue(page, library.url, 'ブラウザ検索', bookTarget)
+  const pat = await issue(page, library.url, 'browser-search', bookTarget)
   for (const engine of [playwright.chromium, playwright.firefox, playwright.webkit]) {
     await test.step(engine.name(), async () => {
       const browser = await engine.launch()
@@ -119,7 +119,7 @@ test('詳細検索は各ブラウザからJSON付きQUERYを受け、POSTを拒�
 
 test('書き込み専用の対象解決と公開HTTPS検証CLI', async ({ page, library, client }) => {
   const writeOnly = await json<IssuedToken>(await page.request.post(library.url + tokens, {
-    headers: mutationHeaders(library.url), data: { name: '書き込み専用', target: bookTarget, read: false, write: true },
+    headers: mutationHeaders(library.url), data: { name: 'write-only', target: bookTarget, read: false, write: true },
   }), 201)
   const headers = bearer(writeOnly.token)
   const parent = await resolve(client, headers, { key: book.key })
@@ -133,7 +133,7 @@ test('書き込み専用の対象解決と公開HTTPS検証CLI', async ({ page, 
   expect(updated.entry.key).toBe(book.key)
   expect(updated.revision).not.toBe(parent.revision)
 
-  const pat = await issue(page, library.url, 'CLIで検証', bookTarget, true)
+  const pat = await issue(page, library.url, 'cli-verification', bookTarget, true)
   const { stdout } = await promisify(execFile)('cargo', [
     'xtask', 'verify-external-api', '--origin', library.url, '--ca-cert', library.publicCa,
     '--query', cellText, '--parent-handle', parent.handle,
@@ -216,7 +216,7 @@ test('ブラウザで再ログインして発行したPATでSSDFのセルを取�
   const options = userOptions(page)
   await button(options, 'API設定').click()
   await button(options, '新規発行').click()
-  await options.getByLabel('トークン名', { exact: true }).fill('外部API読取')
+  await options.getByLabel('トークン名', { exact: true }).fill('external-api-read')
   await options.getByLabel('Workshop', { exact: true }).selectOption(workshop)
   await options.getByLabel('Book', { exact: true }).selectOption(book.key)
   const [issuedResponse] = await Promise.all([
@@ -232,7 +232,7 @@ test('ブラウザで再ログインして発行したPATでSSDFのセルを取�
   await expect(secret).toBeHidden()
   const headers = bearer(issued.token)
   const list = await json<{ tokens: object[] }>(await page.request.get(origin + tokens))
-  expect(list.tokens).toContainEqual(expect.objectContaining({ id: issued.id, name: '外部API読取', target: bookTarget, read: true, write: false }))
+  expect(list.tokens).toContainEqual(expect.objectContaining({ id: issued.id, name: 'external-api-read', target: bookTarget, read: true, write: false }))
   expect(JSON.stringify(list).includes(issued.token), '一覧に発行時の秘密値が含まれる').toBe(false)
   expectStatus(await client.get(tokens, { headers }), 401)
 
@@ -300,7 +300,7 @@ test('ブラウザで再ログインして発行したPATでSSDFのセルを取�
   expect(byId.node_hits).toEqual([])
 
   const other = await createEmptyBook(page, origin, workshop)
-  const workshopHeaders = bearer((await issue(page, origin, '工房の読取', { kind: 'workshop', key: workshop })).token)
+  const workshopHeaders = bearer((await issue(page, origin, 'workshop-read', { kind: 'workshop', key: workshop })).token)
   const otherHandle = await resolve(client, workshopHeaders, { key: other, kind: 'book', workshop_key: workshop })
   expect(otherHandle.key).toBe(other)
   expectStatus(await client.get(documentPath(otherHandle.handle) + '/ssdf', { headers: workshopHeaders }), 204)
@@ -313,10 +313,10 @@ test('ブラウザで再ログインして発行したPATでSSDFのセルを取�
   page.once('dialog', dialog => dialog.accept())
   const [revoked] = await Promise.all([
     page.waitForResponse(response => new URL(response.url()).pathname === `${tokens}/${issued.id}`),
-    button(options, '外部API読取を失効').click(),
+    button(options, 'external-api-readを失効').click(),
   ])
   expect(revoked.status()).toBe(204)
-  await expect(button(options, '外部API読取を失効')).toBeHidden()
+  await expect(button(options, 'external-api-readを失効')).toBeHidden()
   for (const warmPath of [path + '/metadata', path + '/ssdf', path + '/nodes', cell, markdownExport, htmlExport, jsonExport, jsonNodeExport]) {
     expectStatus(await client.get(warmPath, { headers }), 401)
   }
@@ -326,7 +326,7 @@ test('ブラウザで再ログインして発行したPATでSSDFのセルを取�
 const paragraph = (text: string) => ({ type: 'paragraph' as const, children: [{ type: 'text' as const, text }] })
 
 test('外部APIでPageを作成・更新し、仮ID付きノード編集を再送しても一度だけ適用する', async ({ page, library, client }) => {
-  const headers = bearer((await issue(page, library.url, '外部API書込', bookTarget, true)).token)
+  const headers = bearer((await issue(page, library.url, 'external-api-write', bookTarget, true)).token)
   const parent = await resolve(client, headers, { key: book.key, kind: 'book' })
   expect(parent.key).toBe(book.key)
   const initial = '外部APIで作成した本文'
@@ -433,11 +433,11 @@ function mcpCalls(client: APIRequestContext) {
 
 test('MCPのPATで検索した文書とセルを取得し、旧委任では検索だけが使える', async ({ page, library, client }) => {
   const origin = library.url
-  const pat = await issue(page, origin, 'MCPの読取', bookTarget)
+  const pat = await issue(page, origin, 'mcp-read', bookTarget)
   const { rpc, call } = mcpCalls(client)
   const tools = await rpc<{ tools: { name: string }[] }>(pat.token, 'tools/list')
   expect(tools.result?.tools.map(tool => tool.name).sort()).toEqual([
-    'get_document', 'get_handle', 'get_node', 'get_section', 'list_document_relations',
+    'get_document', 'get_handle', 'get_index', 'get_node', 'get_section', 'list_document_relations',
     'list_nodes', 'resolve_document', 'search',
   ])
   expectStatus(await client.post(mcp, {
@@ -451,7 +451,7 @@ test('MCPのPATで検索した文書とセルを取得し、旧委任では検�
   const source = await snapshot(page, money.key)
   expect(document.metadata).toMatchObject({ entry: { ...source.entry, workshop: null }, revision: source.revision })
   expect(document.body).toEqual(source.body)
-  const cell = await call<TableCell<true>>(pat.token, 'get_node', { handle: restMatch.document_handle, node: restMatch.node_handle })
+  const cell = await call<TableCell<true>>(pat.token, 'get_node', { handle: restMatch.document_handle, node: restMatch.node_handle, format: 'json' })
   expect(cell).toMatchObject({ type: 'table_cell', key: restMatch.node_handle, children: [{ type: 'text', text: cellText }] })
 
   const browserHeaders = mutationHeaders(origin)
@@ -519,8 +519,8 @@ test('公開HTTPSでツリー順、Tagの付与、委任の範囲をたどる', 
   })
   const otherBook = await createEmptyBook(page, origin, workshop)
 
-  const token = (await issue(page, origin, 'Bookの周辺関係', bookTarget)).token
-  const workshopToken = (await issue(page, origin, 'Workshopの周辺関係', { kind: 'workshop', key: workshop }, true)).token
+  const token = (await issue(page, origin, 'book-relations', bookTarget)).token
+  const workshopToken = (await issue(page, origin, 'workshop-relations', { kind: 'workshop', key: workshop }, true)).token
   const headers = bearer(token)
   const workshopHeaders = bearer(workshopToken)
   const { relations, getHandle } = relationRequests(client, headers)
@@ -666,14 +666,14 @@ function linkBody(title: string, lead: string, hrefs: string[] = []): LinkBody {
 
 test('公開RESTとMCPでリンクを双方向にたどり、文書ハンドルと明示リンクを維持する', async ({ page, library, client }) => {
   const origin = library.url
-  const token = (await issue(page, origin, 'Bookのリンク', bookTarget, true)).token
+  const token = (await issue(page, origin, 'book-links', bookTarget, true)).token
   const headers = bearer(token)
   const { relations, getHandle } = relationRequests(client, headers)
   const { call } = mcpCalls(client)
   const parent = await resolve(client, headers, { key: book.key })
   const workshop = (await read(page, api + '/document-header?key=' + book.key, 'documentHeader')).entry.workshop!
   const outsideKey = await createEmptyBook(page, origin, workshop)
-  const workshopHeaders = bearer((await issue(page, origin, 'Workshopのリンク', { kind: 'workshop', key: workshop }, true)).token)
+  const workshopHeaders = bearer((await issue(page, origin, 'workshop-links', { kind: 'workshop', key: workshop }, true)).token)
   const { relations: workshopRelations } = relationRequests(client, workshopHeaders)
   const outside = await resolve(client, workshopHeaders, { key: outsideKey })
 
@@ -798,10 +798,10 @@ test('公開RESTとMCPでリンクを双方向にたどり、文書ハンドル�
 })
 
 test('複数ホップのリンク列を最短距離で絞り、権限外の中継先を除く', async ({ page, library, client }) => {
-  const token = (await issue(page, library.url, 'リンクの近傍', bookTarget, true)).token
+  const token = (await issue(page, library.url, 'link-neighborhood', bookTarget, true)).token
   const headers = bearer(token)
   const workshop = (await read(page, api + '/document-header?key=' + book.key, 'documentHeader')).entry.workshop!
-  const wide = (await issue(page, library.url, '工房の近傍', { kind: 'workshop', key: workshop }, true)).token
+  const wide = (await issue(page, library.url, 'workshop-neighborhood', { kind: 'workshop', key: workshop }, true)).token
   const wideHeaders = bearer(wide)
   const outside = await resolve(client, wideHeaders, { key: await createEmptyBook(page, library.url, workshop) })
   const parent = await resolve(client, headers, { key: book.key })
@@ -859,7 +859,7 @@ for (const maximum of [2, 12]) {
   test.describe('TOMLのホップ上限 ' + maximum, () => {
     test.use({ maxRelationHops: maximum })
     test('RESTとMCPが設定上限を適用する', async ({ page, library, client }) => {
-      const token = (await issue(page, library.url, '上限の確認', bookTarget)).token
+      const token = (await issue(page, library.url, 'relation-limit', bookTarget)).token
       const headers = bearer(token)
       const { handle } = await resolve(client, headers, { key: book.key })
       const { call, rpc } = mcpCalls(client)

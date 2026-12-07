@@ -1,4 +1,4 @@
-import { bearerToken, isObject, jsonObject, parseJson, redactBearer, responseContentType, responseStatus, verifierFetch } from './verifierTransport.ts'
+import { bearerToken, isObject, jsonObject, parseJson, readVerifierSession, redactBearer, responseContentType, responseStatus, verifierFetch, type VerifierSession } from './verifierTransport.ts'
 
 const versions = ['2025-11-25', '2025-06-18'] as const
 type Version = (typeof versions)[number]
@@ -110,5 +110,41 @@ export async function listMcpTools(bearer: string, signal: AbortSignal) {
 export async function callMcpTool(bearer: string, signal: AbortSignal, version: Version, tool: McpTool, source: string) {
   const token = bearerToken(bearer)
   const args = jsonObject(source, '引数に JSON オブジェクトを入力してください。')
-  return post('tools/call', token, signal, version, { name: tool.name, arguments: args })
+  const response = await post('tools/call', token, signal, version, { name: tool.name, arguments: args })
+  const content = toolText(response.result?.content)
+  return { ...response, args, text: redactBearer(content.join('\n\n'), token) }
+}
+
+function toolText(content: unknown) {
+  return Array.isArray(content)
+    ? content.flatMap(item => isObject(item) && item.type === 'text' && typeof item.text === 'string' ? [item.text] : [])
+    : []
+}
+
+export function mcpSessionExample(tool: McpTool, session: VerifierSession) {
+  const { properties } = tool.inputSchema
+  if (!isObject(properties) || !Object.hasOwn(properties, 'session_code')) return undefined
+  const session_code = session.code
+  if (tool.name === 'manage_session') return session_code ? { action: 'status', session_code } : { action: 'create' }
+  if (tool.name === 'move_cursor') return { session_code, action: 'open', base_revision: session.revision ?? 0, key: '' }
+  if (session_code && tool.name === 'search') return { session_code, query: '' }
+  return session_code ? { session_code } : undefined
+}
+
+export function mcpSessionChange(
+  tool: McpTool,
+  session: VerifierSession,
+  args: Record<string, unknown>,
+  result: Record<string, unknown> | undefined,
+  bearer: string,
+): VerifierSession | undefined {
+  if (!result) return undefined
+  const create = tool.name === 'manage_session' && args.action === 'create'
+  if (tool.name === 'manage_session' && args.action === 'close') {
+    return args.session_code === session.code ? { code: '' } : undefined
+  }
+  if (!create && tool.name !== 'move_cursor' && !(tool.name === 'manage_session' && args.action === 'status')) return undefined
+  const updated = readVerifierSession(result.structuredContent, bearer)
+    ?? toolText(result.content).map(text => readVerifierSession(parseJson(text), bearer)).find(value => value !== undefined)
+  return updated && (create || updated.code === args.session_code) ? updated : undefined
 }

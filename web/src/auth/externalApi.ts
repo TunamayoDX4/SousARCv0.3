@@ -1,8 +1,9 @@
 import { AuthInputError } from './api.ts'
-import { bearerToken, isObject, jsonObject, parseJson, redactBearer, responseContentType, verifierFetch } from './verifierTransport.ts'
+import { bearerToken, isObject, jsonObject, parseJson, redactBearer, responseContentType, verifierFetch, type VerifierSession } from './verifierTransport.ts'
 
 export const externalApiRelations = {
   hierarchy: '祖先と子孫',
+  children: '直下の子 Page',
   siblings: 'きょうだい',
   tags: '付与されたタグ',
   tag_members: 'このタグが付与された文書',
@@ -17,7 +18,7 @@ type Field = {
   name: string
   label: string
   pathSegment?: string
-  query?: boolean
+  query?: boolean | string
   required?: boolean
   preserveWhitespace?: boolean
   remember?: boolean
@@ -34,21 +35,58 @@ type Definition = {
   path: `/${string}`
   fields?: readonly Field[]
   body?: {
-    example: (context: DocumentContext, fields: FieldValues) => object
+    example: (context: DocumentContext, fields: FieldValues, session: VerifierSession) => object
     hint?: string
     rows?: number
     refreshExample?: boolean
+    refreshLabel?: string
   }
   submitLabel?: string
   onSuccess?: (context: DocumentContext, data: Record<string, unknown>) => DocumentContext & { clearNode?: boolean }
+  sessionResult?: 'state' | 'closed'
 }
 
 const handle = { name: 'handle', label: '文書ハンドル', required: true, pathSegment: 'h' } as const
+const sessionCode = { name: 'sessionCode', label: '閲覧セッションコード', required: true, pathSegment: 'code' } as const
 const node = { name: 'node', label: 'ノードキー', required: true, remember: true } as const
 const heading = { name: 'heading', label: '見出し', query: true, remember: true } as const
 const include = { name: 'include', label: '追加情報', kind: 'checkboxes', query: true,
   choices: { description: 'Markdown概要', snippet: '本文の抜粋' } } as const
 const locatorByKey = { field: 'locatorMode', value: 'key' }
+const paginationCursor = { name: 'cursor', label: 'カーソル（任意）', placeholder: 'next_cursor', query: true } as const
+const relationFields = [
+  { name: 'relation', label: '関係の種類', kind: 'select', choices: externalApiRelations, query: true },
+  { name: 'hops', label: 'ホップ数（任意）', placeholder: '3 または 2..=3', query: true },
+  { name: 'limit', label: '取得件数（任意）', kind: 'number', min: 1, max: 100, placeholder: '25', query: true },
+  paginationCursor,
+  include,
+] as const satisfies readonly Field[]
+const nodeFields = [{ ...heading, label: '見出し（任意）' }] as const
+const headingByTitle = { field: 'sectionMode', value: 'title' }
+const sectionMode = { name: 'sectionMode', label: '見出しの指定方法', kind: 'select', choices: { title: '見出し名', id: '見出し ID' } } as const
+const sectionHeading = { ...heading, required: true, preserveWhitespace: true, when: headingByTitle } as const
+const textFormats = { markdown: 'Markdown', text: 'プレーンテキスト' } as const
+const sectionOptions = [
+  { name: 'occurrence', label: '同名の節の出現順（任意）', kind: 'number', min: 1, placeholder: '1', query: true, when: headingByTitle },
+  { name: 'heading_id', label: '見出し ID', query: true, required: true, when: { field: 'sectionMode', value: 'id' } },
+  { name: 'sectionFormat', label: '形式', kind: 'select', choices: { '': 'JSON（既定）', ...textFormats, html: 'HTML' }, query: 'format' },
+] as const satisfies readonly Field[]
+const sectionFields = [sectionMode, sectionHeading, ...sectionOptions] as const
+const currentSectionFields = [
+  { ...sectionMode, choices: { current: '現在地の見出し', ...sectionMode.choices } },
+  { ...sectionHeading, preserveWhitespace: false },
+  ...sectionOptions,
+] as const
+const indexFields = [
+  { name: 'levels', label: '見出しレベル（任意）', placeholder: '2 または 1..=3', query: true },
+  paginationCursor,
+  { name: 'indexFormat', label: '形式', kind: 'select', choices: { '': 'JSON（既定）', ...textFormats }, query: 'format' },
+] as const satisfies readonly Field[]
+const exportFields = [
+  { name: 'format', label: '形式', kind: 'select', choices: { ...textFormats, html: 'HTML', json: 'JSON' }, query: true, remember: true },
+  { name: 'part', label: '出力範囲', kind: 'select', choices: { document: '文書', metadata: 'メタデータ', node: 'ノード' }, query: true, remember: true },
+  { ...node, query: true, when: { field: 'part', value: 'node' } },
+] as const satisfies readonly Field[]
 
 function readHandle(context: DocumentContext, handle: unknown, revision: unknown) {
   return typeof handle === 'string' ? { handle, revision: asString(revision), clearNode: true } : context
@@ -82,26 +120,19 @@ export const externalApiOperations = {
     onSuccess: (context, data) => readRevision(context, data.revision),
   },
   relations: {
-    label: '周辺関係の取得', method: 'GET', path: '/documents/{h}/relations', fields: [
-      handle,
-      { name: 'relation', label: '関係の種類', kind: 'select', choices: externalApiRelations, query: true },
-      { name: 'hops', label: 'ホップ数（任意）', placeholder: '3 または 2..=3', query: true },
-      { name: 'limit', label: '取得件数（任意）', kind: 'number', min: 1, max: 100, placeholder: '25', query: true },
-      { name: 'cursor', label: 'カーソル（任意）', placeholder: 'next_cursor', query: true },
-      include,
-    ],
+    label: '周辺関係の取得', method: 'GET', path: '/documents/{h}/relations', fields: [handle, ...relationFields],
   },
+  index: { label: '文書の索引', method: 'GET', path: '/documents/{h}/index', fields: [handle, ...indexFields] },
   nodes: {
     label: 'ノード一覧・見出し検索', method: 'GET', path: '/documents/{h}/nodes',
-    fields: [handle, { ...heading, label: '見出し（任意）' }],
+    fields: [handle, ...nodeFields],
   },
   node: {
     label: 'ノードの取得', method: 'GET', path: '/documents/{h}/nodes/{n}', fields: [handle, { ...node, pathSegment: 'n' }],
   },
   section: {
     label: '見出しで節を取得', method: 'GET', path: '/documents/{h}/section',
-    fields: [handle, { ...heading, required: true, preserveWhitespace: true },
-      { name: 'occurrence', label: '同名の節の出現順（任意）', kind: 'number', min: 1, placeholder: '1', query: true }],
+    fields: [handle, ...sectionFields],
   },
   ssdf: { label: '文書の SSDF', method: 'GET', path: '/documents/{h}/ssdf', fields: [handle] },
   locatorSsdf: {
@@ -116,12 +147,7 @@ export const externalApiOperations = {
     ],
   },
   export: {
-    label: 'エクスポート', method: 'GET', path: '/documents/{h}/export', fields: [
-      handle,
-      { name: 'format', label: '形式', kind: 'select', choices: { markdown: 'Markdown', html: 'HTML', json: 'JSON' }, query: true, remember: true },
-      { name: 'part', label: '出力範囲', kind: 'select', choices: { document: '文書', metadata: 'メタデータ', node: 'ノード' }, query: true, remember: true },
-      { ...node, query: true, when: { field: 'part', value: 'node' } },
-    ],
+    label: 'エクスポート', method: 'GET', path: '/documents/{h}/export', fields: [handle, ...exportFields],
   },
   create: {
     label: 'Page を作成', method: 'POST', path: '/pages', submitLabel: '作成を送信',
@@ -167,6 +193,60 @@ export const externalApiOperations = {
     },
     onSuccess: (context, data) => readRevision(context, data.revision, true),
   },
+  createSession: {
+    label: '閲覧セッションを開始', method: 'POST', path: '/sessions',
+    body: { example: () => ({}), hint: '無操作で失効するまでの秒数を指定する場合は、本文の idle_seconds に設定してください。' },
+    sessionResult: 'state',
+  },
+  listSessions: { label: '閲覧セッション一覧', method: 'GET', path: '/sessions' },
+  sessionStatus: {
+    label: '閲覧セッションの状態', method: 'GET', path: '/sessions/{code}', fields: [sessionCode], sessionResult: 'state',
+  },
+  closeSession: {
+    label: '閲覧セッションを終了', method: 'DELETE', path: '/sessions/{code}', fields: [sessionCode],
+    submitLabel: '閲覧セッションを終了', sessionResult: 'closed',
+  },
+  moveCursor: {
+    label: '閲覧セッションの現在地を移動', method: 'PATCH', path: '/sessions/{code}/cursor', fields: [sessionCode],
+    body: {
+      example: ({ handle }, _, session) => ({ action: 'open', base_revision: session.revision ?? 0, ...(handle ? { handle } : { key: '' }) }),
+      hint: 'base_revision にはセッションの現在の revision を指定します。open では key、url、handle のいずれか一つと任意の heading_id を指定します。first_child、parent、back、forward では移動先の指定は不要です。',
+      refreshExample: true, refreshLabel: '現在のセッション情報で入力例を作成',
+    },
+    sessionResult: 'state',
+  },
+  sessionCurrent: {
+    label: '現在地の文書情報', method: 'GET', path: '/sessions/{code}/current', fields: [sessionCode, include],
+  },
+  sessionIndex: {
+    label: '現在地の索引', method: 'GET', path: '/sessions/{code}/current/index', fields: [sessionCode, ...indexFields],
+  },
+  sessionRelations: {
+    label: '現在地の周辺関係', method: 'GET', path: '/sessions/{code}/current/relations', fields: [sessionCode, ...relationFields],
+  },
+  sessionExport: {
+    label: '現在地のエクスポート', method: 'GET', path: '/sessions/{code}/current/export', fields: [sessionCode, ...exportFields],
+  },
+  sessionNodes: {
+    label: '現在地のノード一覧・見出し検索', method: 'GET', path: '/sessions/{code}/current/nodes', fields: [sessionCode, ...nodeFields],
+  },
+  sessionNode: {
+    label: '現在地のノードを取得', method: 'GET', path: '/sessions/{code}/current/nodes/{n}',
+    fields: [sessionCode, { ...node, pathSegment: 'n' }],
+  },
+  sessionSection: {
+    label: '現在地の節', method: 'GET', path: '/sessions/{code}/current/section', fields: [sessionCode, ...currentSectionFields],
+  },
+  sessionSearch: {
+    label: '閲覧セッション内の検索', method: 'QUERY', path: '/sessions/{code}/search', fields: [sessionCode],
+    body: {
+      example: () => ({ query: '', scope: 'subtree' }),
+      hint: 'scope は document（現在の文書）、subtree（現在の文書と配下の Page、既定）、global（PAT の許可範囲全体）から選べます。',
+    },
+  },
+  sessionSearchOptions: {
+    label: '閲覧セッション内検索の対応メソッドと本文形式', method: 'OPTIONS', path: '/sessions/{code}/search', fields: [sessionCode],
+  },
 } as const satisfies Record<string, Definition>
 
 export type ExternalApiOperation = keyof typeof externalApiOperations
@@ -176,7 +256,11 @@ export function externalApiDefinition(operation: ExternalApiOperation): Definiti
 }
 
 export function fieldValue(field: Field, values: FieldValues) {
-  return values[field.name] ?? (field.kind === 'select' ? Object.keys(field.choices)[0] : '')
+  const value = values[field.name]
+  if (field.kind === 'select') {
+    return typeof value === 'string' && Object.hasOwn(field.choices, value) ? value : Object.keys(field.choices)[0]
+  }
+  return value ?? ''
 }
 
 export function visibleFields(definition: Definition, values: FieldValues) {
@@ -202,7 +286,7 @@ export function externalApiRequest(operation: ExternalApiOperation, values: Fiel
       continue
     }
     if (field.pathSegment) path = path.replace(`{${field.pathSegment}}`, encodeURIComponent(value.replace(/[\uD800-\uDFFF]/gu, '\uFFFD')))
-    if (field.query) query.set(field.name, field.preserveWhitespace ? text : value)
+    if (field.query) query.set(typeof field.query === 'string' ? field.query : field.name, field.preserveWhitespace ? text : value)
   }
   return { method: definition.method, path: query.size ? path + '?' + query : path }
 }
@@ -229,5 +313,12 @@ export async function verifyExternalApi(request: ReturnType<typeof externalApiRe
   const body = await response.text()
   const json = contentType === 'application/json' ? parseJson(body) : undefined
   const display = json === undefined ? body : JSON.stringify(json, null, 2)
-  return { status: response.status, body: redactBearer(display, bearer), data: response.ok && isObject(json) ? json : undefined }
+  const total = response.headers.get('X-SousARC-Total')
+  const nextCursor = response.headers.get('X-SousARC-Next-Cursor')
+  return {
+    status: response.status, body: redactBearer(display, bearer), data: response.ok && isObject(json) ? json : undefined,
+    ...(response.ok && total !== null && {
+      index: { total: redactBearer(total, bearer), nextCursor: nextCursor === null ? undefined : redactBearer(nextCursor, bearer) },
+    }),
+  }
 }

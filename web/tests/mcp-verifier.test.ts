@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { callMcpTool, listMcpTools } from '../src/auth/mcpVerifier.ts'
+import { callMcpTool, listMcpTools, mcpSessionChange, mcpSessionExample } from '../src/auth/mcpVerifier.ts'
 
 const bearer = 'sarc_mcp_verifier-test'
 const search = { name: 'search', inputSchema: {
@@ -142,4 +142,55 @@ test('MCP reads a matching streamed reply without waiting for the stream to clos
   const response = await callMcpTool(bearer, AbortSignal.timeout(500), '2025-11-25', search, '{}')
   assert.equal(response.label, 'tools/call · HTTP 200')
   assert.deepEqual(JSON.parse(response.body).result, { content: [] })
+})
+
+test('MCP discovers browsing schemas, reuses its cursor revision and displays a mixed response', async t => {
+  const tool = (name: string, properties: object) => ({ name, inputSchema: { type: 'object', properties } })
+  const sessionCode = { type: 'string' }
+  const manage = tool('manage_session', { session_code: sessionCode, action: { enum: ['create', 'status', 'list', 'close'] } })
+  const move = tool('move_cursor', { session_code: sessionCode, base_revision: { type: 'integer' } })
+  const index = tool('get_index', { session_code: sessionCode, format: { enum: ['json_markdown', 'text'] } })
+  const code = 'test-reader:session-code'
+  const state = { session_code: code, revision: 0, current: null }
+  const markdown = '# 本文\n\n- 見出し\n' + bearer
+  const fetch = t.mock.method(globalThis, 'fetch', async (_path, options) => {
+    const request = message(options)
+    if (request.method === 'initialize') return rpc(request, negotiate)
+    if (request.method === 'notifications/initialized') return new Response(null, { status: 202 })
+    if (request.method === 'tools/list') return rpc(request, { tools: [manage, move, index] })
+    const { name, arguments: args } = request.params as { name: string; arguments: Record<string, unknown> }
+    if (name === manage.name) return rpc(request, args.action === 'close' ? {} : { structuredContent: state })
+    if (name === move.name) {
+      assert.deepEqual(args, { session_code: code, action: 'open', base_revision: 0, key: 'doc' })
+      return rpc(request, { content: [{ type: 'text', text: JSON.stringify({ ...state, revision: 1 }) }] })
+    }
+    assert.deepEqual(args, { session_code: code, format: 'json_markdown' })
+    return rpc(request, { structuredContent: { items: [{ title: '見出し' }] }, content: [{ type: 'text', text: markdown }] })
+  })
+
+  const signal = new AbortController().signal
+  const { connection } = await listMcpTools(bearer, signal)
+  assert.deepEqual(connection?.tools, [manage, move, index])
+  const empty = { code: '' }
+  assert.deepEqual(mcpSessionExample(manage, empty), { action: 'create' })
+  const created = await callMcpTool(bearer, signal, negotiate.protocolVersion, manage, '{"action":"create"}')
+  const opened = mcpSessionChange(manage, empty, created.args, created.result, bearer)
+  assert.deepEqual(opened, { code, revision: 0 })
+  assert.ok(opened)
+  assert.deepEqual(mcpSessionExample(move, opened), { session_code: code, action: 'open', base_revision: 0, key: '' })
+  assert.equal(mcpSessionExample(search, opened), undefined)
+  const moved = await callMcpTool(bearer, signal, negotiate.protocolVersion, move,
+    JSON.stringify({ ...mcpSessionExample(move, opened), key: 'doc' }))
+  const current = mcpSessionChange(move, opened, moved.args, moved.result, bearer)
+  assert.deepEqual(current, { code, revision: 1 })
+  assert.ok(current)
+  const answer = await callMcpTool(bearer, signal, negotiate.protocolVersion, index,
+    JSON.stringify({ ...mcpSessionExample(index, current), format: 'json_markdown' }))
+  assert.equal(answer.text, '# 本文\n\n- 見出し\n…')
+  assert.deepEqual(JSON.parse(answer.body).result.structuredContent, { items: [{ title: '見出し' }] })
+  assert.ok(!answer.body.includes(bearer))
+  const closed = await callMcpTool(bearer, signal, negotiate.protocolVersion, manage, JSON.stringify({ action: 'close', session_code: code }))
+  assert.deepEqual(mcpSessionChange(manage, current, closed.args, closed.result, bearer), empty)
+  assert.equal(mcpSessionChange(manage, empty, created.args, { structuredContent: { ...state, session_code: bearer } }, bearer), undefined)
+  assert.equal(fetch.mock.callCount(), 7)
 })

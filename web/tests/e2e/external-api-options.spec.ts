@@ -49,11 +49,20 @@ test('PAT の範囲と権限を選び、発行時の表示とコピーから失�
   const selectBook = options.getByLabel('Book', { exact: true })
   const secret = options.getByRole('group', { name: '発行したトークン' })
   const bearer = options.getByLabel('Bearer トークン', { exact: true })
+  const sessions = options.getByRole('checkbox', { name: '閲覧セッション', exact: true })
   await expect(issue).toBeDisabled()
-  await name.fill('連携ツール')
   await selectWorkshop.selectOption({ label: `${tree.workshop.title}（${tree.workshop.id}）` })
   await selectBook.selectOption({ label: `${book.title}（${book.id}）` })
+  await name.fill(' integration-tool')
+  await expect(issue).toBeDisabled()
+  await name.fill('連携ツール')
+  await expect(issue).toBeDisabled()
+  await name.fill('integration-tool')
+  await expect(sessions).not.toBeChecked()
+  await sessions.check()
   await options.getByRole('checkbox', { name: '読み取り' }).uncheck()
+  await expect(sessions).toBeDisabled()
+  await expect(sessions).not.toBeChecked()
   await expect(issue).toBeDisabled()
   await options.getByRole('checkbox', { name: '書き込み' }).check()
   await issue.click()
@@ -69,21 +78,23 @@ test('PAT の範囲と権限を選び、発行時の表示とコピーから失�
   await expect(options.getByText('Book · ' + book.title, { exact: true })).toBeVisible()
   expect(calls[0]).toEqual({
     method: 'POST', csrf: '1', origin: library.url,
-    data: { name: '連携ツール', target: { kind: 'book', key: book.key }, read: false, write: true },
+    data: { name: 'integration-tool', target: { kind: 'book', key: book.key }, read: false, write: true, sessions: false },
   })
 
   await targetKind.selectOption('workshop')
   await expect(selectBook).toHaveCount(0)
-  await name.fill('Workshop の閲覧')
+  await name.fill('workshop-reader')
   await options.getByRole('checkbox', { name: '書き込み' }).uncheck()
   await options.getByRole('checkbox', { name: '読み取り' }).check()
+  await sessions.check()
   await issue.click()
   await expect(secret).toBeVisible()
-  expect(calls[1].data).toEqual({ name: 'Workshop の閲覧', target: { kind: 'workshop', key: workshopKey }, read: true, write: false })
+  expect(calls[1].data).toEqual({ name: 'workshop-reader', target: { kind: 'workshop', key: workshopKey }, read: true, write: false, sessions: true })
+  await expect(options.getByText('読み取り・閲覧セッション', { exact: true })).toBeVisible()
   await expect(options.getByText('Workshop · ' + tree.workshop.title, { exact: true })).toBeVisible()
 
   page.once('dialog', dialog => dialog.dismiss())
-  const revoke = button(options, '連携ツールを失効')
+  const revoke = button(options, 'integration-toolを失効')
   await revoke.click()
   expect(calls).toHaveLength(2)
   page.once('dialog', dialog => dialog.accept())
@@ -97,7 +108,7 @@ test('PAT の範囲と権限を選び、発行時の表示とコピーから失�
   await button(options, 'API設定').click()
   await expect(secret).toHaveCount(0)
   await expect(bearer).toHaveValue('')
-  await expect(options.getByText('Workshop の閲覧', { exact: true })).toBeVisible()
+  await expect(options.getByText('workshop-reader', { exact: true })).toBeVisible()
   await expect(page.getByText(token, { exact: true })).toHaveCount(0)
 })
 
@@ -151,9 +162,13 @@ test('PAT の前後のページを表示し、同じ Book の名前は一度だ�
   expect(cursors).toEqual([null, firstCursor, lastCursor, firstCursor, lastCursor, null])
 })
 
-test('公開 API の検索からノード編集まで Bearer で検証し、HTML はソースとして表示する', async ({ page, library }) => {
+test('公開 API の検索、ノード編集、閲覧セッションを Bearer で検証する', async ({ page, library }) => {
   const records: { path: string; method: string; authorization: string | undefined; cookie: string | undefined; body: unknown }[] = []
   const document = externalPath + '/documents/sample-handle'
+  const sessionCode = 'test-reader:session'
+  const sessionsPath = externalPath + '/sessions'
+  const sessionPath = sessionsPath + '/' + encodeURIComponent(sessionCode)
+  const session = { session_code: sessionCode, revision: 0, current: null }
   const malicious = '<img src=x onerror="window.untrustedRan=true">'
   await page.route(library.url + patPath, route => route.fulfill({ json: { tokens: [] } }))
   await page.route(library.url + externalPath + '/**', async route => {
@@ -171,8 +186,28 @@ test('公開 API の検索からノード編集まで Bearer で検証し、HTML
       case document + '/nodes/example_node': return route.fulfill({ json: { type: 'paragraph', key: 'example_node' } })
       case document + '/export': return route.fulfill({ body: malicious + token, contentType: 'text/html' })
       case document + '/node-reservations': return route.fulfill({ json: { temp_ids: ['reserved_node'] } })
+      case sessionsPath: return route.fulfill({ status: 201, json: session })
+      case sessionPath + '/cursor': return route.fulfill({ json: { ...session, revision: 1, current: { handle: 'sample-handle' } } })
+      case sessionPath + '/current/index': return route.fulfill({
+        body: '# 本文\n\n## 見出し', contentType: 'text/markdown',
+        headers: { 'X-SousARC-Total': '51', 'X-SousARC-Next-Cursor': 'next-page' },
+      })
       default: return route.fulfill({ status: 404 })
     }
+  })
+  await page.route(library.url + '/api/v1/mcp', async route => {
+    const { id, method, params } = route.request().postDataJSON()
+    const reply = (result: object) => route.fulfill({ json: { jsonrpc: '2.0', id, result } })
+    if (method === 'initialize') return reply({ protocolVersion: '2025-11-25' })
+    if (method === 'notifications/initialized') return route.fulfill({ status: 202 })
+    if (method === 'tools/list') return reply({
+      tools: [{ name: 'move_cursor', inputSchema: { type: 'object', properties: { session_code: { type: 'string' } } } }],
+    })
+    expect(params).toEqual({ name: 'move_cursor', arguments: { session_code: sessionCode, base_revision: 1, action: 'parent' } })
+    return reply({
+      structuredContent: { ...session, revision: 2 },
+      content: [{ type: 'text', text: '# 現在地\n\n親の文書' }],
+    })
   })
 
   const options = await openExternalOptions(page)
@@ -234,7 +269,39 @@ test('公開 API の検索からノード編集まで Bearer で検証し、HTML
   await button(options, '編集を送信').click()
   await expect(result).toContainText('HTTP 409')
   expect(records.at(-1)).toMatchObject({ path: document + '/nodes', method: 'PATCH', body: edit })
+
+  await operation.selectOption('createSession')
+  await send.click()
+  await expect(result).toContainText('HTTP 201')
+  await operation.selectOption('moveCursor')
+  await expect(options.getByLabel('閲覧セッションコード', { exact: true })).toHaveValue(sessionCode)
+  expect(JSON.parse(await payload.inputValue())).toEqual({ action: 'open', base_revision: 0, handle: 'sample-handle' })
+  await send.click()
+  await expect(result).toContainText('HTTP 200')
+  expect(JSON.parse(await payload.inputValue()).base_revision).toBe(1)
+  await operation.selectOption('sessionIndex')
+  await options.getByLabel('形式', { exact: true }).selectOption('markdown')
+  await send.click()
+  await expect(result.locator('pre')).toHaveText('# 本文\n\n## 見出し', { useInnerText: true })
+  await expect(result.getByText('next-page', { exact: true })).toBeVisible()
+  expect(records.at(-1)).toMatchObject({ path: sessionPath + '/current/index?format=markdown', method: 'GET' })
   expect(records.every(record => record.authorization === 'Bearer ' + token && !record.cookie)).toBe(true)
+
+  const protocols = options.getByLabel('検証方式', { exact: true })
+  await protocols.selectOption('mcp')
+  await button(options, 'ツール一覧を取得').click()
+  const args = options.getByLabel('引数（JSON）')
+  const example = JSON.parse(await args.inputValue())
+  expect(example).toMatchObject({ session_code: sessionCode, base_revision: 1 })
+  await args.fill(JSON.stringify({ session_code: example.session_code, base_revision: example.base_revision, action: 'parent' }))
+  await button(options, 'ツールを実行').click()
+  const mcpResult = options.getByRole('group', { name: 'MCP 応答' })
+  await expect(mcpResult.getByLabel('ツールのテキスト出力')).toHaveText('# 現在地\n\n親の文書')
+  await expect(mcpResult).toContainText('structuredContent')
+  await protocols.selectOption('http')
+  await operation.selectOption('moveCursor')
+  await expect(options.getByLabel('閲覧セッションコード', { exact: true })).toHaveValue(sessionCode)
+  expect(JSON.parse(await payload.inputValue()).base_revision).toBe(2)
 
   await button(options, '閉じる').click()
   const reopened = await openExternalOptions(page)
@@ -245,7 +312,7 @@ test('公開 API の検索からノード編集まで Bearer で検証し、HTML
 test('HTTP 検証で文書を作成・更新し、ハンドルと周辺関係から読み直す', async ({ page, library }) => {
   const issued = await page.request.post(library.url + patPath, {
     headers: { Origin: library.url, 'X-SousARC-CSRF': '1' },
-    data: { name: 'HTTP 検証用', target: { kind: 'book', key: book.key }, read: true, write: true },
+    data: { name: 'http-verifier', target: { kind: 'book', key: book.key }, read: true, write: true },
   })
   expect(issued.status()).toBe(201)
   const options = await openExternalOptions(page)
@@ -466,7 +533,7 @@ test('一覧の別ページにあるPATを直接開き、名前と権限を編�
   await page.route(library.url + patPath, route => {
     const request = route.request()
     if (request.method() === 'GET') return route.fulfill({ json: { tokens: replacement ? [replacement] : [], next_cursor: 'older' } })
-    expect(request.postDataJSON()).toEqual({ name: '次のPAT', read: true, write: true, replaces_id: firstId, target })
+    expect(request.postDataJSON()).toEqual({ name: 'replacement-pat', read: true, write: true, sessions: true, replaces_id: firstId, target })
     replacement = { ...original, ...request.postDataJSON(), id: secondId }
     return route.fulfill({ status: 201, json: { id: secondId, token, expires_at: expiresAt } })
   })
@@ -483,8 +550,11 @@ test('一覧の別ページにあるPATを直接開き、名前と権限を編�
   await expect(name).toHaveValue(original.name)
   await expect(options.getByLabel('読み取り')).toBeChecked()
   await expect(options.getByLabel('書き込み')).not.toBeChecked()
-  await name.fill('次のPAT')
+  await expect(button(options, 'トークンを再発行')).toBeDisabled()
+  await expect(options.getByLabel('閲覧セッション', { exact: true })).not.toBeChecked()
+  await name.fill('replacement-pat')
   await options.getByLabel('書き込み').check()
+  await options.getByLabel('閲覧セッション', { exact: true }).check()
   await button(options, 'トークンを再発行').click()
   await expect(options.getByText(token, { exact: true })).toBeVisible()
   await expect(options.getByRole('link', { name: firstId })).toBeVisible()
@@ -493,7 +563,7 @@ test('一覧の別ページにあるPATを直接開き、名前と権限を編�
   await button(options, '認証設定').click()
   await button(options, 'API設定').click()
   await expect(options.getByText(token, { exact: true })).toHaveCount(0)
-  await options.getByRole('link', { name: '次のPATの設定を開く' }).click()
+  await options.getByRole('link', { name: 'replacement-patの設定を開く' }).click()
   const retireOld = button(detail, '旧トークンを失効')
   for (const accept of [false, true]) {
     page.once('dialog', async dialog => {

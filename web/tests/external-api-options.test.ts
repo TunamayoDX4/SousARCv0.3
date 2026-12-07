@@ -1,22 +1,75 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { externalApiOperations, externalApiRelations, externalApiRequest, verifyExternalApi } from '../src/auth/externalApi.ts'
+import { validApiTokenName } from '../src/auth/api.ts'
+import { externalApiDefinition, externalApiOperations, externalApiRelations, externalApiRequest, verifyExternalApi } from '../src/auth/externalApi.ts'
 import { oauthReturn } from '../src/auth/oauthReturn.ts'
 
 const fields = { handle: 'doc', node: 'node', heading: '', format: 'json', part: 'node' }
 
-test('HTTP verifier covers the public REST operations and relation kinds in OpenAPI', () => {
+test('HTTP verifier covers the REST operations and relation kinds in OpenAPI and the browsing contract', () => {
   const { paths } = JSON.parse(readFileSync(new URL('../../doc/implement/external-api.openapi.json', import.meta.url), 'utf8'))
   const methods = new Set(['get', 'query', 'post', 'patch', 'put', 'delete', 'head', 'options', 'trace'])
   const documented = Object.entries(paths).flatMap(([path, operations]) =>
     Object.keys(operations as object).filter(method => methods.has(method)).map(method => method.toUpperCase() + ' ' + path))
+  const browsing = [
+    'GET /documents/{h}/index',
+    'POST /sessions', 'GET /sessions', 'GET /sessions/{code}', 'DELETE /sessions/{code}',
+    'PATCH /sessions/{code}/cursor', 'QUERY /sessions/{code}/search', 'OPTIONS /sessions/{code}/search',
+    ...['', '/index', '/relations', '/export', '/nodes', '/nodes/{n}', '/section'].map(suffix => 'GET /sessions/{code}/current' + suffix),
+  ]
   assert.deepEqual(
     Object.values(externalApiOperations).map(({ method, path }) => method + ' ' + path).sort(),
-    documented.sort(),
+    [...new Set([...documented, ...browsing])].sort(),
   )
   const relation = paths['/documents/{h}/relations'].get.parameters.find((param: { name: string }) => param.name === 'relation')
-  assert.deepEqual(Object.keys(externalApiRelations).sort(), [...relation.schema.enum].sort())
+  assert.deepEqual(Object.keys(externalApiRelations).sort(), [...new Set([...relation.schema.enum, 'children'])].sort())
+})
+
+test('new and reissued PAT names accept exactly the URL-safe alphabet and length', () => {
+  for (const name of ['a', 'Mixed09-._~', '~'.repeat(80)]) assert.equal(validApiTokenName(name), true, name)
+  for (const name of ['', 'a'.repeat(81), ' abc', 'abc ', 'ab c', 'abc\n', '日本語', 'ab:c', 'a/b', 'a%20b']) {
+    assert.equal(validApiTokenName(name), false, name)
+  }
+})
+
+test('HTTP browsing requests encode session codes, heading IDs and index cursors', () => {
+  const sessionCode = 'reader-app.~:AQID'
+  const base = '/api/v1/external/sessions/reader-app.~%3AAQID'
+  assert.deepEqual(externalApiRequest('sessionSearch', { sessionCode }), { method: 'QUERY', path: base + '/search' })
+  assert.deepEqual(externalApiRequest('sessionSearchOptions', { sessionCode }), { method: 'OPTIONS', path: base + '/search' })
+  assert.deepEqual(externalApiRequest('closeSession', { sessionCode }), { method: 'DELETE', path: base })
+  assert.equal(externalApiRequest('sessionNode', { sessionCode, node: 'node/key' }).path, base + '/current/nodes/node%2Fkey')
+  assert.throws(() => externalApiRequest('sessionStatus', {}), /閲覧セッションコード/)
+  assert.equal(externalApiRequest('sessionCurrent', { sessionCode, include: ['snippet'] }).path, base + '/current?include=snippet')
+  assert.equal(externalApiRequest('sessionRelations', { sessionCode, relation: 'children' }).path, base + '/current/relations?relation=children')
+  assert.equal(externalApiRequest('sessionIndex', { sessionCode }).path, base + '/current/index')
+  const index = new URL(externalApiRequest('sessionIndex', { sessionCode, levels: '1..=3', cursor: 'next&levels=5', indexFormat: 'text' }).path, 'https://sousarc.test')
+  assert.equal(index.pathname, base + '/current/index')
+  assert.deepEqual(Object.fromEntries(index.searchParams), { levels: '1..=3', cursor: 'next&levels=5', format: 'text' })
+  const section = new URL(externalApiRequest('sessionSection', {
+    sessionCode, sectionMode: 'id', heading_id: 'heading-id', heading: 'ignored', occurrence: '3',
+  }).path, 'https://sousarc.test')
+  assert.deepEqual(Object.fromEntries(section.searchParams), { heading_id: 'heading-id' })
+  assert.equal(externalApiRequest('sessionSection', { sessionCode, sectionFormat: 'text' }).path, base + '/current/section?format=text')
+  assert.equal(externalApiRequest('sessionExport', { sessionCode, format: 'text' }).path, base + '/current/export?format=text&part=document')
+  assert.deepEqual(
+    externalApiDefinition('moveCursor').body?.example({ handle: 'doc' }, {}, { code: sessionCode, revision: 4 }),
+    { action: 'open', base_revision: 4, handle: 'doc' },
+  )
+})
+
+test('HTTP verifier preserves Markdown and plaintext index responses and their pagination headers', async t => {
+  const request = externalApiRequest('index', { handle: 'doc', indexFormat: 'markdown' })
+  let contentType = 'text/markdown; charset=utf-8'
+  t.mock.method(globalThis, 'fetch', async () => new Response('First\n\nSecond\n', {
+    headers: { 'Content-Type': contentType, 'X-SousARC-Total': '51', 'X-SousARC-Next-Cursor': 'next-page' },
+  }))
+  for (const format of ['text/markdown; charset=utf-8', 'text/plain']) {
+    contentType = format
+    const result = await verifyExternalApi(request, 'test-token', undefined, new AbortController().signal)
+    assert.deepEqual(result, { status: 200, body: 'First\n\nSecond\n', data: undefined, index: { total: '51', nextCursor: 'next-page' } })
+  }
 })
 
 test('external API request paths keep user input in a path segment or query parameter', () => {

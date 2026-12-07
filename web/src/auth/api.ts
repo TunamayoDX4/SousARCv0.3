@@ -4,15 +4,17 @@ export type CreationPurpose = 'register' | 'add' | 'replace'
 export type AuthenticationPurpose = 'login' | 'reauth'
 export type RecoveryMethod = 'email_and_code' | 'code'
 export type ApiTokenTarget = { kind: 'book' | 'workshop'; key: string }
-type ApiTokenInput = { name: string; target: ApiTokenTarget; read: boolean; write: boolean; replaces_id?: string }
-export type ApiToken = ApiTokenInput & { id: string; expires_at: number }
-export type OAuthGrant = Omit<ApiToken, 'name'> & { client_id: string; resource: string }
+type GrantPermissions = { name: string; target: ApiTokenTarget; read: boolean; write: boolean; replaces_id?: string }
+type ApiTokenInput = GrantPermissions & { sessions: boolean }
+type Grant = GrantPermissions & { id: string; expires_at: number }
+export type ApiToken = Grant & { sessions?: boolean }
+export type OAuthGrant = Omit<Grant, 'name'> & { client_id: string; resource: string }
 export type ApiTokenPage = { tokens: ApiToken[]; next_cursor?: string }
 export type IssuedApiToken = Pick<ApiToken, 'id' | 'expires_at'> & { token: string }
 export type VerifierProtocol = 'http' | 'mcp'
 export type IntegrationKind = 'pat' | 'oauth' | 'mcp_delegation'
 export type IntegrationRef = { kind: IntegrationKind; id: string }
-export type Integration = IntegrationRef & ApiTokenInput & { expires_at: number; client_id?: string; resource?: string }
+export type Integration = IntegrationRef & ApiToken & { client_id?: string; resource?: string }
 export type IntegrationPage = { items: Integration[]; next_cursor?: string | null; total: number; revision: string }
 export type RevokeIntegrations = { items: IntegrationRef[] } | { all: true; revision: string }
 
@@ -68,6 +70,13 @@ export class AuthError extends Error {
 
 export class ConnectionError extends Error {}
 export class AuthInputError extends Error {}
+
+export const apiTokenNamePattern = String.raw`[A-Za-z0-9._~\-]{1,80}`
+const apiTokenName = new RegExp(`^(?:${apiTokenNamePattern})$`)
+
+export function validApiTokenName(name: string) {
+  return apiTokenName.test(name)
+}
 
 async function authResponse(path: string, options: RequestInit): Promise<Response> {
   let response: Response
@@ -137,6 +146,7 @@ function validIntegration(row: Integration): boolean {
     && grantKey.test(row.id) && typeof row.name === 'string'
     && (row.target?.kind === 'book' || row.target?.kind === 'workshop') && grantKey.test(row.target.key)
     && typeof row.read === 'boolean' && typeof row.write === 'boolean' && Number.isSafeInteger(row.expires_at)
+    && (row.sessions === undefined || typeof row.sessions === 'boolean')
     && Number.isFinite(new Date(row.expires_at * 1000).getTime())
     && (row.kind !== 'oauth' || (typeof row.client_id === 'string' && typeof row.resource === 'string'))
     && (row.replaces_id === undefined || grantKey.test(row.replaces_id))

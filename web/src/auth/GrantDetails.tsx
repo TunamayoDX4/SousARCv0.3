@@ -46,8 +46,8 @@ export const integrationKinds = {
   mcp_delegation: '検索専用の短期MCP委任',
 }
 
-export function permissions(grant: Pick<Integration, 'read' | 'write'>) {
-  return [grant.read && '読み取り', grant.write && '書き込み'].filter(Boolean).join('・') || '権限なし'
+export function permissions(grant: Pick<Integration, 'read' | 'write' | 'sessions'>) {
+  return [grant.read && '読み取り', grant.write && '書き込み', grant.sessions && '閲覧セッション'].filter(Boolean).join('・') || '権限なし'
 }
 
 function fragmentId(kind: IntegrationKind, id: string) {
