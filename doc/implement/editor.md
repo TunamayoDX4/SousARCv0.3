@@ -49,7 +49,7 @@ SSDF v4の表は `header_position` に `first_row`（先頭行）、`first_colum
 | タブID | 初期配置のグループとコマンドID |
 | --- | --- |
 | `document` | タイトル、タグ、一言要約、概要を表示する設定画面 |
-| `basic` | 「段落」`heading`, `paragraph`／「強調」`italic`, `bold`, `emphasis`／「文字修飾」`small`, `strike`／「リスト」`bullet-list`, `ordered-list`／「引用・リンク」`quote`, `external-link`, `internal-link`／「コード」`inline-code` |
+| `basic` | 「段落」`heading`, `paragraph`／「強調」`italic`, `bold`, `emphasis`／「打消」`small`, `strike`／「リスト」`bullet-list`, `ordered-list`／「引用・リンク」`quote`, `external-link`, `internal-link`／「コード」`inline-code` |
 | `insert` | 「挿入」`insert-table`, `code-block` |
 | `functions` | `commands: []`（空配列） |
 | `table` | 「行」`row-add`, `row-remove`／「列」`col-add`, `col-remove`／「ヘッダ」`header-position`／「セル」`cell-merge`, `cell-split`／「表題」`caption`, `caption-remove` |
@@ -61,6 +61,16 @@ SSDF v4の表は `header_position` に `first_row`（先頭行）、`first_colum
 ```
 
 変更後はリポジトリの `web/` で `npm run build` を実行する。ビルドは最初にタブ定義を検査し、タブIDの重複や未登録のコマンドIDを報告する。
+
+## 本文の入力とコピー
+
+本文と引用ではEnterで段落内を改行する。空白行でEnterを押すか、Shift+Enterを押すと段落が分かれる。リストでは同じ操作で次の項目へ進み、空項目からはリストを抜ける。表セルではEnterとShift+Enterのどちらでもセル内を改行できる。段落内の改行はSSDFの文字列にLFとして保存し、編集と閲覧では `<br>` で表示する。
+
+手動改行のない段落の末尾でEnterを押すと、先頭の見出し記号（`#` から `######`）、箇条書き記号（`-`、`*`、`+`）、番号付きリスト記号（`1.`）に続く半角空白と本文を認識する。見出しからは同じ節の本文へ、リストからは次の空項目へ進む。取り消しを1回実行すると記号を含む原文に戻る。
+
+本文の右クリックまたはShift+F10で編集メニューを開く。通常のコピーは選択範囲のHTMLと平文を渡し、「書式なし貼り付け」は貼り付け先の書式を使う。表セルでは「行の操作」「列の操作」から、空の行・列やコピーした行・列をクリック位置に挿入できる。元の行は下へ、元の列は右へ移動する。寸法の差は空セルで補う。結合の境界にかかる場合は対象セルを表示する。
+
+Altを押して離すとリボンのキーを表示する。文書はDか0、基本はBか1、挿入はIか2、表内のテーブル編集はTか3で開く。基本タブでは段落にpか0、強調にeか1、打消にcか2、リストにlか3、引用・リンクにqか4、コードにgか5で入る。段落のhで見出し一覧、pで段落、コードのpで行内コードを選ぶ。他のエリアは表示順に1から数える。Escでキー操作を終了する。
 
 ## 画面の接続
 

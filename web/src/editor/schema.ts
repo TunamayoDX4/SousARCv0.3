@@ -99,6 +99,10 @@ export const schema = new Schema({
       parseDOM: [{ tag: 'pre', preserveWhitespace: 'full', getAttrs: dom => ({ language: dom.dataset.language ?? 'markdown' }) }],
       toDOM: node => ['pre', { 'data-language': node.attrs.language }, ['code', 0]] },
     text: { group: 'inline' },
+    hard_break: {
+      inline: true, group: 'inline', selectable: false, linebreakReplacement: true,
+      leafText: () => '\n', parseDOM: [{ tag: 'br' }], toDOM: () => ['br'],
+    },
     // PM has no empty text node. A marked atom carries an empty leaf or the path to a childless wrapper.
     empty_inline: { inline: true, group: 'inline', atom: true,
       attrs: { leaf: { default: true } },
