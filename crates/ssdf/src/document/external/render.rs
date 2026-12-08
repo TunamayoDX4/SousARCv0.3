@@ -78,6 +78,22 @@ struct Renderer<'a> {
   markdown: bool,
 }
 
+// Markdown emphasis delimiters next to a BR can lose their flanking
+// condition (for example, an underscore between a tag and a letter).
+fn multiline(inlines: &[Inline]) -> bool {
+  inlines.iter().any(|node| match node {
+    Inline::Text { text, .. } | Inline::Code { text, .. } => {
+      text.contains('\n')
+    }
+    Inline::Strong { children, .. }
+    | Inline::Emphasis { children, .. }
+    | Inline::Italic { children, .. }
+    | Inline::Small { children, .. }
+    | Inline::Strike { children, .. }
+    | Inline::Link { children, .. } => multiline(children),
+  })
+}
+
 impl<'a> Renderer<'a> {
   fn append(&self, parent: Node<'a>, value: V) -> Node<'a> {
     let node = self.arena.alloc(value.into());
@@ -100,6 +116,19 @@ impl<'a> Renderer<'a> {
 
   fn text(&self, parent: Node<'a>, text: &str) {
     self.append(parent, V::Text(text.to_owned().into()));
+  }
+
+  fn inline_text(&self, parent: Node<'a>, text: &str) {
+    for (index, line) in text.split('\n').enumerate() {
+      if index > 0 {
+        // An inline tag preserves even leading, adjacent and trailing
+        // breaks when the exported Markdown is parsed again.
+        self.raw(parent, "<br>");
+      }
+      if !line.is_empty() {
+        self.text(parent, line);
+      }
+    }
   }
 
   fn heading(&self, parent: Node<'a>, level: u8, title: &str) {
@@ -247,7 +276,14 @@ impl<'a> Renderer<'a> {
         )
       };
       match node {
-        Inline::Text { text, .. } => self.text(parent, text),
+        Inline::Text { text, .. } => {
+          self.inline_text(parent, text)
+        }
+        Inline::Code { text, .. } if text.contains('\n') => {
+          self.raw(parent, "<code>");
+          self.inline_text(parent, text);
+          self.raw(parent, "</code>");
+        }
         Inline::Code { text, .. } => {
           // CommonMark code spans fold newlines and can collide with adjacent
           // delimiters. Use escaped HTML when the literal needs those bytes.
@@ -259,12 +295,19 @@ impl<'a> Renderer<'a> {
             self.append(parent, V::Code(NodeCode::new(text)));
           }
         }
+        Inline::Strong { children, .. }
+          if self.markdown && multiline(children) =>
+        {
+          self.mark(parent, "<strong>", "</strong>", children)
+        }
         Inline::Strong { children, .. } => {
           let strong =
             self.append(parent, V::Strong(Default::default()));
           self.inlines(strong, children);
         }
-        Inline::Emphasis { children, .. } if self.markdown => {
+        Inline::Emphasis { children, .. }
+          if self.markdown && !multiline(children) =>
+        {
           let emphasis =
             self.append(parent, V::Emph(Default::default()));
           self.inlines(emphasis, children);
@@ -281,7 +324,9 @@ impl<'a> Renderer<'a> {
         Inline::Small { children, .. } => {
           self.mark(parent, "<small>", "</small>", children)
         }
-        Inline::Strike { children, .. } if self.markdown => {
+        Inline::Strike { children, .. }
+          if self.markdown && !multiline(children) =>
+        {
           let strike = self.append(
             parent,
             V::Strikethrough(Default::default()),

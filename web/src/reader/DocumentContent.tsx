@@ -17,11 +17,17 @@ function InlineLink({ href, children }: { href: string; children: ReactNode }) {
   return <>{children}</>
 }
 
+function renderText(text: string): ReactNode {
+  if (!text.includes('\n')) return text
+  return text.split('\n').map((line, index) =>
+    <Fragment key={index}>{index > 0 && <br />}{line}</Fragment>)
+}
+
 function renderInline(nodes: InlineNode<boolean>[]): ReactNode {
   return nodes.map((node, index) => {
     switch (node.type) {
-      case 'text': return node.text
-      case 'code': return <code key={index}>{node.text}</code>
+      case 'text': return <Fragment key={index}>{renderText(node.text)}</Fragment>
+      case 'code': return <code key={index}>{renderText(node.text)}</code>
       case 'strong': return <strong key={index}>{renderInline(node.children)}</strong>
       case 'emphasis': return <em key={index}>{renderInline(node.children)}</em>
       case 'italic': return <i key={index}>{renderInline(node.children)}</i>

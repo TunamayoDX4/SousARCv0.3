@@ -56,6 +56,46 @@ fn markdown_html(source: &str) -> String {
 }
 
 #[test]
+fn inline_breaks_survive_html_and_markdown_exports() {
+  let inlines = json!([
+    text("\n左\n\n右\n"),
+    {"type":"strong","children":[text("太\n字")]},
+    {"type":"emphasis","children":[text("\n端\n")]}, text("続"),
+    {"type":"code","text":"\n*<&>*\n\nuser@example.com\n"},
+    {"type":"link","href":"https://example.com/","children":[text("参\n照")]}
+  ]);
+  let body = serde_json::to_value(document(4, json!([
+    {"type":"paragraph","children":inlines},
+    {"type":"table","header_position":"none","children":[
+      {"type":"table_row","children":[{"type":"table_cell","children":inlines}]}
+    ]},
+    {"type":"code_block","language":"rust","text":"<literal>\n\nnext\n"}
+  ]))).unwrap();
+  let markdown =
+    render(&Value::Null, Some(&body), "document", "markdown")
+      .unwrap();
+  for html in [
+    render(&Value::Null, Some(&body), "document", "html")
+      .unwrap(),
+    markdown_html(&markdown),
+  ] {
+    for expected in [
+      "<br>左<br><br>右<br><strong>太<br>字</strong>",
+      "<code><br>*&lt;&amp;&gt;*<br><br>user@example.com<br></code>",
+      "href=\"https://example.com/\">参<br>照</a>",
+    ] {
+      assert_eq!(html.matches(expected).count(), 2, "{html}");
+    }
+    assert_eq!(
+      html.matches("><br>端<br></em>続").count(),
+      2,
+      "{html}"
+    );
+    assert!(html.contains("&lt;literal&gt;\n\nnext\n</code>"));
+  }
+}
+
+#[test]
 fn listing_is_preorder_and_an_exact_heading_includes_every_matching_subtree_once()
  {
   let body = document(

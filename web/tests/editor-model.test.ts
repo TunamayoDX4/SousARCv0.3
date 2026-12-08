@@ -11,7 +11,7 @@ import type { EditorView } from 'prosemirror-view'
 import { bodyToDoc, docToBody } from '../src/editor/adapter.ts'
 import { headingCommand, inlineCommand, insertCode, insertTable, linkCommand, listCommand, markActive, nextCell,
   paragraphCommand, quoteCommand, setTableHeader, tableCommand } from '../src/editor/commands.ts'
-import { freshSlice } from '../src/editor/identity.ts'
+import { freshSlice, identityPlugin } from '../src/editor/identity.ts'
 import { linkIssue, newKey, schema } from '../src/editor/schema.ts'
 import { createEditorState } from '../src/editor/state.ts'
 import type { BlockNode, EditableBody, InlineNode } from '../src/reader/types.ts'
@@ -113,6 +113,87 @@ test('no-op retains leaf boundaries, empty wrappers, duplicate mark types, nesti
   doc.check()
   assert.deepEqual(docToBody(schema.nodeFromJSON(doc.toJSON())), original)
   assert.deepEqual(docToBody(bodyToDoc({ ...body(), schema_version: 2 })).schema_version, 2)
+})
+
+test('v1 through v5 preserve keyed multiline text and code across reload and unrelated edits', () => {
+  for (const schema_version of [1, 2, 3, 4, 5] as const) {
+    const paragraph = para(strong(text('\n左\n\n'), text('\n'), text('右\n'),
+      { type: 'code', key: newKey(), text: '\n<&\n\n' }), text(''))
+    const original = { ...body(paragraph, para(text('別'))), schema_version }
+    const doc = bodyToDoc(original)
+    const multiline = doc.child(0).child(1)
+    assert.equal(multiline.children.filter(node => node.type === schema.nodes.hard_break).length, 8)
+    assert.equal(multiline.textContent, '\n左\n\n\n右\n\n<&\n\n')
+    assert.deepEqual(docToBody(schema.nodeFromJSON(doc.toJSON())), original)
+    const e = editing(original)
+    e.select(e.pos('paragraph', 1) + 1)
+    e.type('他')
+    assert.deepEqual(e.body['doc-root'].children[0], paragraph)
+    assert.equal(e.body.schema_version, schema_version)
+    unique(e.body)
+  }
+})
+
+test('a soft break inherits its leaf identity, and copying the whole run creates one fresh leaf', () => {
+  const leaf = text('一\n二')
+  const marked = strong(leaf)
+  const original = body(para(marked))
+  const e = editing(original)
+  const start = e.pos('paragraph') + 1
+  e.select(start + 1)
+  e.dispatch(e.state.tr.replaceSelectionWith(schema.nodes.hard_break.create()))
+  const changed = { ...marked, children: [{ ...leaf, text: '一\n\n二' }] }
+  const content = e.doc.nodeAt(start - 1)!.content
+  for (const copied of [freshSlice(new Slice(content, 0, 0)).content, content]) {
+    e.dispatch(closeHistory(e.state.tr).insert(start, copied))
+    const result = e.body['doc-root'].children[0]
+    assert.ok(result.type === 'paragraph')
+    assert.deepEqual(result.children[1], changed)
+    const copy = result.children[0]
+    assert.ok(copy.type === 'strong' && copy.children.length === 1)
+    assert.ok(copy.children[0].type === 'text' && copy.children[0].text === '一\n\n二')
+    unique(e.body)
+    e.run(undo)
+  }
+  e.run(undo)
+  assert.deepEqual(e.body, original)
+})
+
+test('plain paste inherits destination marks and preserves LF, including blank lines in cells', () => {
+  const e = editing(body(para(strong(text('前')))))
+  const paste = (value: string) => {
+    const view = e as unknown as EditorView
+    const props = identityPlugin.props
+    const parsed = props.clipboardTextParser!.call(identityPlugin, value, e.state.selection.$from, true, view)
+    const copied = props.transformPasted!.call(identityPlugin, parsed, view, true)
+    props.handlePaste!.call(identityPlugin, view, {} as ClipboardEvent, copied)
+  }
+  e.select(e.pos('paragraph') + 2)
+  paste('A\r\nB\r\n \t　\r\nC\n')
+  const paragraphs = e.body['doc-root'].children
+  assert.equal(paragraphs.length, 2)
+  for (const [i, block] of paragraphs.entries()) {
+    assert.ok(block.type === 'paragraph' && block.children.length === 1)
+    const mark = block.children[0]
+    assert.ok(mark.type === 'strong')
+    assert.deepEqual(mark.children.map(leaf => 'text' in leaf && leaf.text), i ? ['C\n'] : ['前', 'A\nB'])
+  }
+  unique(e.body)
+  e.run(listCommand(false))
+  paste('甲\n\n\n乙')
+  const list = e.body['doc-root'].children[1]
+  assert.ok(list.type === 'list' && list.children.length === 1)
+  const item = e.doc.nodeAt(e.pos('list_item'))!
+  assert.deepEqual(item.children.map(block => block.textContent), ['C\n甲', '\n乙'])
+  e.run(insertTable)
+  e.select(e.pos('table_header') + 1)
+  e.run(inlineCommand('strong'))
+  paste('\r\nA\r\n\r\nB\n')
+  const cell = e.doc.nodeAt(e.pos('table_header'))!
+  assert.equal(cell.textContent, '\nA\n\nB\n')
+  assert.ok(cell.children.every(node => schema.marks.strong.isInSet(node.marks)))
+  assert.equal(new Set(cell.children.map(node => schema.marks.text_key.isInSet(node.marks)?.attrs.key)).size, 1)
+  unique(e.body)
 })
 
 test('v5 retains authored link metadata through document JSON and prose edits', () => {

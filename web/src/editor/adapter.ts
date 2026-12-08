@@ -6,12 +6,21 @@ import { checkTableStructure, makeTable, tableParts } from './tableModel.ts'
 const n = schema.nodes
 const m = schema.marks
 
+export function textWithBreaks(text: string, marks: readonly Mark[]): PMNode[] {
+  const nodes: PMNode[] = []
+  text.split('\n').forEach((line, i) => {
+    if (i) nodes.push(n.hard_break.create(null, null, marks))
+    if (line) nodes.push(schema.text(line, marks))
+  })
+  return nodes
+}
+
 function inlineNodes(source: InlineNode<true>[], path: readonly Mark[] = []): PMNode[] {
   return source.flatMap((node): PMNode[] => {
     if (node.type === 'text' || node.type === 'code') {
       const marks = [...path, m.text_key.create({ key: node.key })]
       if (node.type === 'code') marks.push(m.code.create())
-      return [node.text ? schema.text(node.text, marks) : n.empty_inline.create({ leaf: true }, null, marks)]
+      return node.text ? textWithBreaks(node.text, marks) : [n.empty_inline.create({ leaf: true }, null, marks)]
     }
     if ('children' in node) {
       const mark = m[node.type].create({ key: node.key, depth: path.length, href: node.type === 'link' ? node.href : undefined })
@@ -69,10 +78,14 @@ function readInline(parent: PMNode): InlineNode<true>[] {
       open.push(wrapper)
       children = wrapper.children
     }
-    if (node.isText || node.attrs.leaf) {
+    if (node.isText || node.type === n.hard_break || node.attrs.leaf) {
       const key = m.text_key.isInSet(node.marks)?.attrs.key
       if (!key) throw new RangeError('Missing SSDF text identity')
-      children.push({ type: m.code.isInSet(node.marks) ? 'code' : 'text', key, text: node.text ?? '' })
+      const type = m.code.isInSet(node.marks) ? 'code' : 'text'
+      const text = node.textContent
+      const previous = children.at(-1)
+      if (previous?.type === type && previous.key === key) previous.text += text
+      else children.push({ type, key, text })
     }
   })
   return result

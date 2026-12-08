@@ -1,7 +1,9 @@
-import { Fragment, Slice, type Mark, type Node as PMNode } from 'prosemirror-model'
+import { Fragment, Mark, Slice, type Node as PMNode } from 'prosemirror-model'
 import { Plugin, type Transaction } from 'prosemirror-state'
 import { Mapping, ReplaceStep, dropPoint } from 'prosemirror-transform'
 import { normalizeTableSlice, rejectedTableSlice } from './tableClipboard.ts'
+import { textWithBreaks } from './adapter.ts'
+import { isCell } from './tableModel.ts'
 import { newKey, schema, wrappers } from './schema.ts'
 
 type Occurrence = {
@@ -23,7 +25,8 @@ function occurrences(doc: PMNode): Occurrence[] {
     if (!node.isTextblock) return
     if (!node.type.allowsMarkType(schema.marks.text_key)) return false
     let open: Occurrence[] = []
-    node.forEach((child, offset) => {
+    let leaf: Occurrence | undefined
+    node.forEach((child, offset, index) => {
       const from = pos + 1 + offset, to = from + child.nodeSize
       const path = wrappers(child.marks)
       let shared = 0
@@ -37,10 +40,15 @@ function occurrences(doc: PMNode): Occurrence[] {
         result.push(wrapper)
         open.push(wrapper)
       }
-      if (child.isText || child.attrs.leaf) {
-        const mark = schema.marks.text_key.isInSet(child.marks)
-        result.push({ from, to, key: mark?.attrs.key ?? null, mark })
-      }
+      if (child.isText || child.type === schema.nodes.hard_break || child.attrs.leaf) {
+        // A text/code leaf spans its hard breaks, with the same wrappers and key throughout.
+        if (leaf && Mark.sameSet(node.child(index - 1).marks, child.marks)) leaf.to = to
+        else {
+          const mark = schema.marks.text_key.isInSet(child.marks)
+          leaf = { from, to, key: mark?.attrs.key ?? null, mark }
+          result.push(leaf)
+        }
+      } else leaf = undefined
     })
     return false
   })
@@ -162,8 +170,13 @@ export const identityPlugin = new Plugin({
       // Plain text inherits the insertion context. It owns fresh leaves, and may continue
       // the surrounding keyed strong/emphasis/link across the paste in the same paragraph.
       const marks = (view.state.storedMarks ?? $context.marks()).filter(mark => mark.type !== schema.marks.text_key)
-      const blocks = text.split(/\r\n?|\n/).map(line =>
-        schema.nodes.paragraph.create(null, line ? schema.text(line, marks) : null))
+      const normalized = text.replace(/\r\n?/g, '\n')
+      if (isCell($context.parent)) return new Slice(Fragment.fromArray(textWithBreaks(normalized, marks)), 0, 0)
+      // Headings and captions only accept text. Keep their existing line-by-line paste.
+      const separator = $context.parent.isTextblock && !$context.parent.type.allowsMarkType(schema.marks.text_key)
+        ? '\n' : /\n[^\S\n]*\n/u
+      const blocks = normalized.split(separator).map(paragraph =>
+        schema.nodes.paragraph.create(null, textWithBreaks(paragraph, marks)))
       return Slice.maxOpen(Fragment.fromArray(blocks))
     },
     transformPasted(slice, view) {
