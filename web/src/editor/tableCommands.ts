@@ -10,12 +10,12 @@ import { cellRectangle } from './tableSelection.ts'
 
 const n = schema.nodes
 type Dispatch = ((tr: Transaction) => void) | undefined
-const maxNewCells = 65536
-const expansionMessage = 'この操作で一度に作成できるセル数を超えます。'
+export const maxNewCells = 65536
+export const expansionMessage = 'この操作で一度に作成できるセル数を超えます。'
 const limitMessage = '結合後のセルが表で扱える大きさを超えます。'
 const limitHint = '結合範囲を小さくするか、先にセルの結合を解除してください。'
 
-function blankSlot(row: number, col: number): CellSlot {
+export function blankSlot(row: number, col: number): CellSlot {
   return { row, col, rowspan: 1, colspan: 1, cell: n.table_cell.create({ key: newKey() }) }
 }
 
@@ -34,7 +34,7 @@ function splitOwner(slot: CellSlot) {
 }
 
 // Keep the owner's content and key even when a removed row/column contained its old origin.
-function buildRows(rows: readonly PMNode[], slots: readonly CellSlot[]) {
+export function buildRows(rows: readonly PMNode[], slots: readonly CellSlot[]) {
   const byRow: CellSlot[][] = rows.map(() => [])
   for (const slot of slots) byRow[slot.row].push(slot)
   return rows.map((row, i) => n.table_row.create(row.attrs, byRow[i].sort((a, b) => a.col - b.col).map(slot => {
@@ -44,7 +44,7 @@ function buildRows(rows: readonly PMNode[], slots: readonly CellSlot[]) {
   })))
 }
 
-function replaceTable(state: EditorState, dispatch: NonNullable<Dispatch>, table: SelectedTable, updated: PMNode,
+export function replaceTable(state: EditorState, dispatch: NonNullable<Dispatch>, table: SelectedTable, updated: PMNode,
                       row = table.row, col = table.col, selectCaption = false) {
   const tr = closeHistory(state.tr).replaceWith(table.pos, table.pos + table.node.nodeSize, updated)
   const index = tableIndex(updated)

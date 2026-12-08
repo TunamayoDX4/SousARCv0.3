@@ -1,0 +1,16 @@
+.richtext-body .reader-table .table-axis-hover:where(:not(.table-cell-selected, .table-cell-warning)) {
+  background-color: #eaf2f5;
+}
+
+.richtext-body .reader-table .table-cell-hover:where(:not(.table-cell-selected, .table-cell-warning)) {
+  background-color: #c9e1e9;
+  outline: 2px solid #477788;
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  .richtext-body .reader-table .table-axis-hover:where(:not(.table-cell-selected, .table-cell-warning)) {
+    outline: 1px dotted GrayText;
+    outline-offset: -1px;
+  }
+}
