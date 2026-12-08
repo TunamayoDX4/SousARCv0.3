@@ -1,0 +1,296 @@
+.account-options-window {
+  --window-widget-width: 42rem;
+}
+
+.account-options {
+  container-type: inline-size;
+  color: var(--ink);
+  font: 1rem / 1.45 system-ui, sans-serif;
+}
+
+.account-options, .account-options * {
+  box-sizing: border-box;
+}
+
+.account-options-layout {
+  display: grid;
+  gap: 1rem;
+}
+
+.account-options nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: start;
+  gap: 0.35rem;
+}
+
+.account-options nav button {
+  min-height: 2.5rem;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+.account-options nav button:is([aria-pressed="true"], :hover:enabled) {
+  border-color: var(--green);
+  background: #e2f1df;
+}
+
+.account-options nav button[aria-pressed="true"] {
+  font-weight: 650;
+}
+
+.account-options nav button:enabled {
+  cursor: pointer;
+}
+
+.account-options nav button:disabled {
+  color: #596257;
+}
+
+.account-options nav button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.account-options .account-options-content {
+  gap: 0.75rem;
+  max-width: none;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.account-options-content h3 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.account-options-content section > * + * {
+  margin-block-start: 0.75rem;
+}
+
+.account-options-status:empty {
+  position: absolute;
+}
+
+.external-api-options,
+.external-api-verifier {
+  display: grid;
+  min-width: 0;
+  gap: 0.75rem;
+}
+
+.external-api-options h4 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.external-api-field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.external-api-options :is(select, textarea) {
+  width: 100%;
+  min-width: 0;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid #798976;
+  border-radius: 0.25rem;
+  background: var(--input);
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+}
+
+.external-api-options textarea {
+  font-family: ui-monospace, monospace;
+  resize: vertical;
+}
+
+.external-api-options :is(select, textarea, pre):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.external-api-options .external-api-permissions label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0.75rem 0 0;
+  min-height: 2rem;
+}
+
+.account-options .external-api-options input[type='checkbox'] {
+  width: auto;
+  min-height: 0;
+  accent-color: var(--green);
+}
+
+.external-api-tokens {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.external-api-tokens li,
+.external-api-issued,
+.external-api-result {
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.external-api-issued p + p,
+.external-api-tokens button,
+.external-api-actions {
+  margin-block-start: 0.4rem;
+}
+
+.external-api-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.external-api-verifier {
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--border);
+}
+
+.external-api-export {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.external-api-export p { flex: 1 1 9rem; }
+
+.external-api-options .external-api-secondary {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.external-api-options .external-api-secondary:not(:disabled):hover {
+  background: #e2efdf;
+}
+
+.external-api-result pre {
+  max-height: 15rem;
+  margin: 0.5rem 0 0;
+  padding: 0.4rem;
+  overflow: auto;
+  background: var(--input);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.account-options .settings-navigation {
+  display: block;
+  min-width: 0;
+  align-self: start;
+  max-height: 12rem;
+  padding: 0.2rem;
+  overflow: auto;
+}
+
+.settings-navigation ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-navigation li > ul {
+  margin-inline-start: 0.75rem;
+  padding-inline-start: 0.25rem;
+  border-inline-start: 1px solid var(--border);
+}
+
+.settings-nav-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.1rem;
+  margin-block: 0.1rem;
+}
+
+.account-options .settings-nav-row > button {
+  flex: 1;
+  min-height: 2.25rem;
+  padding: 0.3rem 0.4rem;
+  border-color: transparent;
+  background: transparent;
+  line-height: 1.35;
+  text-align: start;
+}
+
+.account-options .settings-nav-row > .settings-nav-toggle {
+  flex: 0 0 1.5rem;
+  padding-inline: 0;
+  color: var(--green);
+  text-align: center;
+}
+
+.settings-navigation > ul > li > .settings-nav-row { font-weight: 650; }
+.settings-navigation li > ul { font-size: 0.94rem; }
+
+.account-options .settings-nav-row > button:enabled:hover { background: #edf4e9; }
+.account-options .settings-nav-row > button[aria-pressed="true"] {
+  border-color: var(--green);
+  background: #e2f1df;
+}
+
+.token-permissions {
+  padding-inline-start: 0.75rem;
+  border-inline-start: 2px solid var(--border);
+}
+
+.account-options-content :is(h4, h5) {
+  margin-block: 0.75rem 0.35rem;
+  font-size: 1rem;
+}
+
+.grant-details dl {
+  margin-block: 0.5rem;
+}
+
+.grant-details dt {
+  font-weight: 600;
+}
+
+.grant-details dd {
+  margin: 0 0 0.4rem;
+}
+
+@container (min-width: 31rem) {
+  .account-options-layout {
+    grid-template-columns: clamp(12rem, 37cqi, 15rem) minmax(0, 1fr);
+  }
+
+  .account-options .settings-navigation {
+    max-height: min(30rem, 65dvh);
+    position: sticky;
+    top: 0;
+    padding-inline-end: 0.75rem;
+    border-inline-end: 1px solid var(--border);
+  }
+}
+
+@media (max-width: 40rem), (max-height: 34rem) {
+  .window-widget.account-options-window {
+    max-height: calc(var(--window-widget-available-height, 100dvh) * 0.72);
+  }
+}

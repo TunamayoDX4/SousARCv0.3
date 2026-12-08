@@ -1,0 +1,49 @@
+.reader-pane-frame, .reader-pane-canvas {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.reader-pane-frame { column-gap: var(--divider); }
+.reader-pane-measure {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  width: 12ic;
+  height: 3lh;
+  line-height: 1.8;
+}
+.reader-pane-canvas { overflow: clip; }
+.reader-layout-pane {
+  display: flex;
+  position: absolute;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+}
+.reader-layout-pane[hidden] { display: none; }
+.reader-layout-pane .reader-main { scrollbar-gutter: stable; }
+.reader-layout-pane[data-foreground="true"]:not(:only-of-type) .reader-tab-bar {
+  box-shadow: inset 0 -2px var(--focus);
+}
+.reader-pane-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.15rem 0.35rem;
+}
+.reader-pane-picker select { flex: 1; min-width: 0; }
+.reader-pane-divider {
+  position: absolute;
+  background: var(--frame);
+  border: solid var(--border);
+  touch-action: none;
+  user-select: none;
+}
+.reader-pane-divider[aria-orientation="vertical"] { border-width: 0 1px; cursor: col-resize; }
+.reader-pane-divider[aria-orientation="horizontal"] { border-width: 1px 0; cursor: row-resize; }
+.reader-pane-divider:is(:hover, :focus-visible, :active) { border-color: var(--focus); background: var(--control); }
+.reader-pane-canvas:has(.reader-pane-divider:active) { user-select: none; }

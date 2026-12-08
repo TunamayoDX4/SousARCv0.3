@@ -1,0 +1,104 @@
+import { createContext, Fragment, useContext, type ReactNode } from 'react'
+import { CodeBlock } from '../editor/CodeBlock'
+import { documentLink, type OpenDocumentLink } from './documentLink'
+import { headerAt, isTableHeader, layoutTable } from './tableGrid.ts'
+import type { BlockNode, DocumentBody, InlineNode } from './types.ts'
+
+const DocumentNavigation = createContext<OpenDocumentLink | undefined>(undefined)
+
+function InlineLink({ href, children }: { href: string; children: ReactNode }) {
+  const navigate = useContext(DocumentNavigation)
+  const link = documentLink(href)
+  if (link?.kind === 'external') return <a href={link.href} target="_blank" rel="noopener noreferrer">{children}</a>
+  if (link?.kind === 'document' && navigate) return <a href={href} onClick={event => {
+    event.preventDefault()
+    navigate(link.key, link.anchor)
+  }} onAuxClick={event => event.preventDefault()}>{children}</a>
+  return <>{children}</>
+}
+
+function renderText(text: string): ReactNode {
+  if (!text.includes('\n')) return text
+  return text.split('\n').map((line, index) =>
+    <Fragment key={index}>{index > 0 && <br />}{line}</Fragment>)
+}
+
+function renderInline(nodes: InlineNode<boolean>[]): ReactNode {
+  return nodes.map((node, index) => {
+    switch (node.type) {
+      case 'text': return <Fragment key={index}>{renderText(node.text)}</Fragment>
+      case 'code': return <code key={index}>{renderText(node.text)}</code>
+      case 'strong': return <strong key={index}>{renderInline(node.children)}</strong>
+      case 'emphasis': return <em key={index}>{renderInline(node.children)}</em>
+      case 'italic': return <i key={index}>{renderInline(node.children)}</i>
+      case 'small': return <small key={index}>{renderInline(node.children)}</small>
+      case 'strike': return <s key={index}>{renderInline(node.children)}</s>
+      case 'link': return <InlineLink key={index} href={node.href}>{renderInline(node.children)}</InlineLink>
+    }
+  })
+}
+
+function renderTable(node: Extract<BlockNode<boolean>, { type: 'table' }>, tabId: string | number) {
+  const layout = layoutTable(node.children.map(row => row.children), cell => cell)
+  const id = `reader-anchor-${tabId}-${node.anchor}`
+  const headerId = (row: number, col: number) => `${id}-header-${row}-${col}`
+  const rows = layout.byRow.map((owners, row) => (
+    <tr key={row}>
+      {owners.map(({ cell, col, rowspan, colspan }) => {
+        const spans = { rowSpan: rowspan, colSpan: colspan }
+        if (isTableHeader(node.header_position, row, col)) {
+          return <th key={col} id={headerId(row, col)} {...spans} scope={node.header_position === 'first_row' ? 'col' : 'row'}>
+            {renderInline(cell.children)}
+          </th>
+        }
+        const header = headerAt(layout, node.header_position, row, col)
+        return <td key={col} {...spans} headers={header && headerId(header.row, header.col)}>{renderInline(cell.children)}</td>
+      })}
+    </tr>
+  ))
+  const hasHead = node.header_position === 'first_row' && rows.length > 0
+  return <div className="reader-table" role="region" aria-label={node.caption ?? '表'}
+    id={id} data-anchor={node.anchor} tabIndex={0}>
+    <table data-header-position={node.header_position}>
+      {node.caption && <caption>{node.caption}</caption>}
+      {hasHead && <thead>{rows[0]}</thead>}
+      <tbody>{hasHead ? rows.slice(1) : rows}</tbody>
+    </table>
+  </div>
+}
+
+function renderBlocks(nodes: BlockNode<boolean>[], tabId: number | string): ReactNode {
+  return nodes.map((node, index) => (
+    <Fragment key={'anchor' in node ? node.anchor : index}>{renderBlock(node, tabId)}</Fragment>
+  ))
+}
+
+function renderBlock(node: BlockNode<boolean>, tabId: number | string): ReactNode {
+  switch (node.type) {
+    case 'section': {
+      const Heading = `h${node.heading.level}` as const
+      return (
+        <section className="reader-section" id={`reader-anchor-${tabId}-${node.anchor}`} data-anchor={node.anchor}>
+          <Heading className="reader-heading">{node.heading.title}</Heading>
+          {renderBlocks(node.children, tabId)}
+        </section>
+      )
+    }
+    case 'paragraph': return <p>{renderInline(node.children)}</p>
+    case 'code_block': return <CodeBlock language={node.language} text={node.text} />
+    case 'quote': return <blockquote>{renderBlocks(node.children, tabId)}</blockquote>
+    case 'list': {
+      const List = node.ordered ? 'ol' : 'ul'
+      return <List>{node.children.map((item, index) => <li key={index}>{renderBlocks(item.children, tabId)}</li>)}</List>
+    }
+    case 'table': return renderTable(node, tabId)
+  }
+}
+
+export function DocumentContent({ body, tabId, onDocumentLink }: {
+  body: DocumentBody<boolean>; tabId: number | string; onDocumentLink?: OpenDocumentLink
+}) {
+  return <DocumentNavigation.Provider value={onDocumentLink}>
+    <div className="reader-content">{renderBlock(body['doc-root'], tabId)}</div>
+  </DocumentNavigation.Provider>
+}

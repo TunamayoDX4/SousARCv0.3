@@ -1,0 +1,242 @@
+.reader-document-header {
+  display: grid;
+  flex: none;
+  gap: 0.18rem;
+  max-block-size: 50%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: 0.2rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  line-height: 1.4;
+}
+
+.reader-document-address, .reader-document-title, .reader-document-header-error, .reader-address-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.18rem 0.45rem;
+}
+
+.reader-document-address, .reader-document-header-error, .reader-address-status {
+  font-size: 0.78rem;
+}
+
+.reader-document-address nav { min-width: 0; font-family: ui-monospace, monospace; }
+.reader-document-address nav button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 0.12em;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.reader-document-title strong { min-width: 0; }
+.reader-document-kind {
+  padding: 0 0.28rem;
+  border: 1px solid var(--border);
+  border-radius: 0.2rem;
+  font-size: 0.72rem;
+}
+.reader-document-actions {
+  display: flex;
+  gap: 0.2rem;
+  margin-inline-start: auto;
+  font-size: 0.78rem;
+}
+.reader-document-copy { min-width: 0; width: 100%; font-size: 0.78rem; }
+.reader-document-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.18rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.78rem;
+}
+.reader-document-tags li { min-width: 0; }
+.reader-document-tags button { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.reader-document-tags small { color: #454545; }
+.reader-document-summary { margin: 0; font-size: 0.85rem; white-space: pre-wrap; }
+.reader-document-summary > span, .reader-document-overview-label { color: #454545; font-weight: 600; }
+.reader-document-overview { font-size: 0.85rem; min-width: 0; margin-block-end: 1.2rem; }
+.reader-document-overview-label { display: block; }
+.document-overview-fallback { margin: 0; white-space: pre-wrap; }
+.document-overview-content { display: flow-root; line-height: 1.5; overflow-wrap: anywhere; }
+.document-overview-content :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, table) { margin-block: 0.3em; }
+.document-overview-content > :first-child { margin-block-start: 0; }
+.document-overview-content > :last-child { margin-block-end: 0; }
+.document-overview-content :where(h1, h2, h3, h4, h5, h6) { font-size: inherit; font-weight: bold; }
+.document-overview-content :where(ul, ol) { padding-inline-start: 1.4em; }
+.document-overview-content blockquote { margin-inline: 0; padding-inline-start: 0.6em; border-inline-start: 2px solid var(--border); }
+.document-overview-content pre { overflow: auto; background: var(--frame); padding: 0.35em; }
+.document-overview-content table { border-collapse: collapse; }
+.document-overview-content :is(th, td) { padding: 0.12em 0.35em; border: 1px solid var(--border); }
+.document-overview-content a[href] { color: #235899; }
+.reader-document-link-status { padding-inline: 0.5rem; font-size: 0.85rem; }
+.reader-document-link-status p { margin-block: 0.2rem; }
+.reader-address-status { padding: 0.2rem 0.5rem; border-bottom: 1px solid var(--border); }
+
+.reader-content, .reader-results, .reader-return, .reader-document-overview, .reader-main .reader-status {
+  max-width: var(--measure);
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+.reader-return {
+  margin-bottom: 1.2rem;
+}
+
+.reader-status [role="alert"], .reader-status[role="alert"] {
+  color: #971a1a;
+}
+
+.reader-content {
+  line-height: 1.8;
+}
+
+.reader-content :where(h1, h2, h3, h4, h5, h6, p, ol, ul, blockquote) {
+  margin: 0;
+}
+
+.reader-section > * + *, .reader-content blockquote > * + * {
+  margin-top: 0.85rem;
+}
+
+.reader-section > .reader-section {
+  margin-top: 1.8rem;
+}
+
+.reader-content [data-anchor] {
+  scroll-margin-block-start: 1rem;
+}
+
+.reader-heading {
+  padding-inline-start: 0.65rem;
+  border-inline-start: 3px solid var(--accent);
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+h1.reader-heading {
+  padding-bottom: 0.45rem;
+  border-bottom: 3px solid var(--accent);
+  font-size: 1.8rem;
+}
+
+h2.reader-heading {
+  padding-block: 0.3rem;
+  border-top: 1px solid var(--border);
+  border-inline-start-width: 5px;
+  font-size: 1.4rem;
+}
+
+h3.reader-heading {
+  border-inline-start-width: 7px;
+  font-size: 1.15rem;
+}
+
+:is(h4, h5, h6).reader-heading {
+  font-size: 1rem;
+}
+
+.reader-content p {
+  text-indent: 1em;
+}
+
+.reader-content :is(li, blockquote) p {
+  text-indent: 0;
+}
+
+.reader-content strong { font-weight: 750; }
+
+.reader-content em {
+  text-emphasis: dot;
+  font-style: inherit;
+}
+
+.reader-content code {
+  padding: 0.1em 0.3em;
+  border: 1px solid var(--border);
+  border-radius: 0.2rem;
+  background: rgb(63 183 63 / 8%);
+  font: 0.9em ui-monospace, monospace;
+  font-style: inherit;
+  box-decoration-break: clone;
+}
+
+.reader-content :is(ol, ul) {
+  padding-inline-start: 1.6rem;
+}
+
+.reader-content li + li, .reader-content li > * + * {
+  margin-top: 0.4rem;
+}
+
+.reader-content blockquote {
+  padding: 0.7rem 1rem;
+  border-inline-start: 0.25rem solid var(--accent);
+  background: rgb(63 183 63 / 8%);
+}
+
+.reader-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.reader-table table {
+  min-width: 100%;
+  border-collapse: collapse;
+  overflow-wrap: normal;
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.reader-table caption {
+  padding-bottom: 0.4rem;
+  text-align: start;
+  font-weight: 600;
+}
+
+.reader-table :is(th, td) {
+  min-width: 7rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+}
+
+.reader-table th {
+  background: rgb(63 183 63 / 12%);
+}
+
+.reader-table tbody tr:nth-child(even) td {
+  background: rgb(63 183 63 / 4%);
+}
+
+.reader-results :is(h1, h2) {
+  margin: 0 0 0.5rem;
+}
+
+article + .reader-results {
+  margin-top: 1.4rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.reader-links {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.reader .reader-link {
+  display: grid;
+  width: 100%;
+  gap: 0.15rem;
+  padding: 0.65rem 0.8rem;
+  text-align: start;
+}

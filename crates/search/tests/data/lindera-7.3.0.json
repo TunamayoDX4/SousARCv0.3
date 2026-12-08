@@ -1,0 +1,61 @@
+{
+  "ipadic": {
+    "交換所": [
+      {"surface": "交換", "base_form": "交換", "reading": "コウカン", "part_of_speech": "名詞", "start": 0, "end": 6},
+      {"surface": "所", "base_form": "所", "reading": "ショ", "part_of_speech": "名詞", "start": 6, "end": 9}
+    ],
+    "森の交換札": [
+      {"surface": "森", "base_form": "森", "reading": "モリ", "part_of_speech": "名詞", "start": 0, "end": 3},
+      {"surface": "の", "base_form": "の", "reading": "ノ", "part_of_speech": "助詞", "start": 3, "end": 6},
+      {"surface": "交換", "base_form": "交換", "reading": "コウカン", "part_of_speech": "名詞", "start": 6, "end": 12},
+      {"surface": "札", "base_form": "札", "reading": "サツ", "part_of_speech": "名詞", "start": 12, "end": 15}
+    ],
+    "森を走った": [
+      {"surface": "森", "base_form": "森", "reading": "モリ", "part_of_speech": "名詞", "start": 0, "end": 3},
+      {"surface": "を", "base_form": "を", "reading": "ヲ", "part_of_speech": "助詞", "start": 3, "end": 6},
+      {"surface": "走っ", "base_form": "走る", "reading": "ハシッ", "part_of_speech": "動詞", "start": 6, "end": 12},
+      {"surface": "た", "base_form": "た", "reading": "タ", "part_of_speech": "助動詞", "start": 12, "end": 15}
+    ],
+    "走者の記録": [
+      {"surface": "走者", "base_form": "走者", "reading": "ソウシャ", "part_of_speech": "名詞", "start": 0, "end": 6},
+      {"surface": "の", "base_form": "の", "reading": "ノ", "part_of_speech": "助詞", "start": 6, "end": 9},
+      {"surface": "記録", "base_form": "記録", "reading": "キロク", "part_of_speech": "名詞", "start": 9, "end": 15}
+    ],
+    "交換札": [
+      {"surface": "交換", "base_form": "交換", "reading": "コウカン", "part_of_speech": "名詞", "start": 0, "end": 6},
+      {"surface": "札", "base_form": "札", "reading": "サツ", "part_of_speech": "名詞", "start": 6, "end": 9}
+    ],
+    "走る": [
+      {"surface": "走る", "base_form": "走る", "reading": "ハシル", "part_of_speech": "動詞", "start": 0, "end": 6}
+    ]
+  },
+  "ipadic-neologd": {
+    "交換所": [
+      {"surface": "交換所", "base_form": "交換所", "reading": "コウカンジョ", "part_of_speech": "名詞", "start": 0, "end": 9}
+    ],
+    "森の交換札": [
+      {"surface": "森", "base_form": "森", "reading": "モリ", "part_of_speech": "名詞", "start": 0, "end": 3},
+      {"surface": "の", "base_form": "の", "reading": "ノ", "part_of_speech": "助詞", "start": 3, "end": 6},
+      {"surface": "交換", "base_form": "交換", "reading": "コウカン", "part_of_speech": "名詞", "start": 6, "end": 12},
+      {"surface": "札", "base_form": "札", "reading": "サツ", "part_of_speech": "名詞", "start": 12, "end": 15}
+    ],
+    "森を走った": [
+      {"surface": "森", "base_form": "森", "reading": "モリ", "part_of_speech": "名詞", "start": 0, "end": 3},
+      {"surface": "を", "base_form": "を", "reading": "ヲ", "part_of_speech": "助詞", "start": 3, "end": 6},
+      {"surface": "走っ", "base_form": "走る", "reading": "ハシッ", "part_of_speech": "動詞", "start": 6, "end": 12},
+      {"surface": "た", "base_form": "た", "reading": "タ", "part_of_speech": "助動詞", "start": 12, "end": 15}
+    ],
+    "走者の記録": [
+      {"surface": "走者", "base_form": "走者", "reading": "ソウシャ", "part_of_speech": "名詞", "start": 0, "end": 6},
+      {"surface": "の", "base_form": "の", "reading": "ノ", "part_of_speech": "助詞", "start": 6, "end": 9},
+      {"surface": "記録", "base_form": "記録", "reading": "キロク", "part_of_speech": "名詞", "start": 9, "end": 15}
+    ],
+    "交換札": [
+      {"surface": "交換", "base_form": "交換", "reading": "コウカン", "part_of_speech": "名詞", "start": 0, "end": 6},
+      {"surface": "札", "base_form": "札", "reading": "サツ", "part_of_speech": "名詞", "start": 6, "end": 9}
+    ],
+    "走る": [
+      {"surface": "走る", "base_form": "走る", "reading": "ハシル", "part_of_speech": "動詞", "start": 0, "end": 6}
+    ]
+  }
+}

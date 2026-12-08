@@ -1,8 +1,14 @@
 # SousARC v0.3
 
-SousARCのGUIモックを開発し、Graphifyでコードの関係を調べるためのリポジトリです。現在のReact・TypeScriptモックとテストは、[src/static-doc/mock/sousarc-v3-mock/](src/static-doc/mock/sousarc-v3-mock/)にあります。
+SousARC v0.3 は非公開の創作資料をWorkShop・Book・Page・Tagで管理するWebアプリです。Axumの権威サーバーとコンテンツ提供サーバーを起動し、React/WASMの画面から利用します。既定の設定ではSMTPサービスを用意せずに登録・ログイン・復旧を試せます。
 
-本体実装へ進むには、[フロントエンド実装資料](doc/README.md)から、[モックの操作と保守](doc/mockup-guide.md)と[本体への実装指針](doc/frontend-implementation.md)を確認してください。資料の入口に、調査正本のJSONと、`http://localhost:5173/implementation-review/`を別タブで閲覧するための起動案内もまとめています。
+[ビルド・起動・登録・サンプル投入](doc/implement/run.md)には、「スプライト設定」をブラウザで読むまでの手順があります。GUIモックを中心とした従来のmasterから追加・変更した機能は、実装と試験の参照先をまとめた[実装の概要](doc/implement/README.md#masterからの機能別差分)で確認できます。
+
+稼働中のWeb版の更新やプレビューの起動・停止には、[ビルド・配備・停止・再起動の手順](doc/implement/deploy.md)を参照してください。
+
+外部アプリから文書を検索・取得・編集する手順と、MCPクライアントの接続方法を用意しています。[外部API](doc/implement/external-api.md)・[公開HTTPS入口の検証](doc/implement/verify-external-api.md)
+
+既存の[GUIモック](src/static-doc/mock/sousarc-v3-mock/)の操作と調査画面は[フロントエンド資料](doc/README.md)から確認できます。
 
 ## Graphifyを準備する
 

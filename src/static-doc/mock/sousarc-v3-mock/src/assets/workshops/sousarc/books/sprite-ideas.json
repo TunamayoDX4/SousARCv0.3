@@ -2,18 +2,21 @@
   "book_title": "スプライト設定",
   "book_id": "sprites-ideas",
   "book_uuid": "01a1cdde-1b0b-7a36-8d65-29143df2e2f1",
+  "summary": "小さな精霊、スプライトの暮らしと文化の設定です。",
   "body_path": "documents/sprite-settings.json",
   "child_pages": [
     {
       "page_title": "スプライトの生態",
       "page_id": "sprites-life",
       "page_uuid": "01a1cdde-1b0b-7b0c-a925-b85f03a58d77",
+      "summary": "スプライトの生息地と日々の暮らしをまとめます。",
       "body_path": "documents/sprites-life.json",
       "child_pages": [
         {
           "page_title": "スプライトの子育て",
           "page_id": "sprites-childcare",
           "page_uuid": "01a1cdde-1b0b-785f-8e2f-24c05700a1e5",
+          "summary": "共同体で幼いスプライトを見守る仕組みです。",
           "body_path": "documents/sprites-childcare.json",
           "child_pages": []
         }
@@ -23,12 +26,14 @@
       "page_title": "スプライトの文化",
       "page_id": "sprites-culture",
       "page_uuid": "01a1cdde-1b0b-7178-8bcc-2d8234bf97f2",
+      "summary": "スプライトの集会や祭り、日々の約束事をまとめます。",
       "body_path": "documents/sprites-culture.json",
       "child_pages": [
         {
           "page_title": "スプライトの教育",
           "page_id": "sprites-education",
           "page_uuid": "01a1cdde-1b0b-76a4-95d7-62b2af4e76f9",
+          "summary": "観察と実践を通じたスプライトの学び方です。",
           "body_path": "documents/sprites-education.json",
           "child_pages": []
         },
@@ -36,6 +41,7 @@
           "page_title": "スプライトの技術",
           "page_id": "sprites-technology",
           "page_uuid": "01a1cdde-1b0b-7fde-8102-7cfcf0df912e",
+          "summary": "自然素材を生かすスプライトの道具と工房です。",
           "body_path": "documents/sprites-technology.json",
           "child_pages": []
         },
@@ -43,6 +49,7 @@
           "page_title": "スプライトの通貨",
           "page_id": "sprites-money",
           "page_uuid": "01a1cdde-1b0b-7fde-8102-7cfcf0df912f",
+          "summary": "スプライトが取引に使う交換札の仕組みです。",
           "body_path": "documents/sprites-money.json",
           "child_pages": []
         }
@@ -52,7 +59,8 @@
   "book-tags": [
     {
       "tag_title": "スプライトの設定",
-      "tag_id": "sprites-setting"
+      "tag_id": "sprites-setting",
+      "summary": "スプライトの設定資料に付けるタグです。"
     }
   ]
 }

@@ -1,0 +1,83 @@
+import type { MenuItem } from './contextMenuTypes.ts'
+import type { Destination, DocumentAction } from './menuTabs.ts'
+import type { DocumentHeader, Entry, Tree, Workshop } from './types.ts'
+
+export interface MenuTarget {
+  area: 'tree' | 'document'
+  header?: DocumentHeader
+  sourceId: number
+  workshop: Workshop | null
+  entry: Entry | null
+  book: Entry | null
+}
+export type LibraryCreateKind = 'WorkShop' | 'Book' | 'Tag'
+export type CreateKind = LibraryCreateKind | 'Page'
+export interface MenuActions {
+  permissions: Pick<DocumentHeader, 'can_create_child_page' | 'can_update_document'> | null
+  navigate: (action: DocumentAction, destination: Destination) => void
+  split: (edge: 'bottom' | 'right') => boolean
+  create: (kind: CreateKind) => void
+  link: () => void
+  clip: (mode: 'cut' | 'copy') => void
+  paste?: { kind: Entry['kind']; run: () => void }
+  remove: () => void
+  trash: () => void
+}
+
+export function owningBook(entry: Entry | null, tree?: Tree): Entry | null {
+  if (!tree || !entry) return null
+  const entries = new Map(tree.entries.map(row => [row.key, row]))
+  let row: Entry | undefined = entry
+  while (row && row.kind !== 'book') row = row.parent ? entries.get(row.parent) : undefined
+  return row ?? null
+}
+
+const action = (label: string, run: () => void, disabled = false): MenuItem => ({ kind: 'action', label, run, disabled })
+const submenu = (label: string, items: MenuItem[]): MenuItem => ({ kind: 'submenu', label, items })
+const kinds = { book: 'Book', page: 'Page', tag: 'Tag' } as const
+
+export function documentMenu(target: MenuTarget, a: MenuActions): MenuItem[] {
+  const { area, entry, workshop } = target
+  const owned = !!entry && entry.scope !== 'global'
+  const editable = owned && a.permissions?.can_update_document === true
+  const items: MenuItem[] = []
+  function destinations(label: string, command: DocumentAction, suffix: string) {
+    const prefix = area === 'tree' ? '文書を' : ''
+    return submenu(label, [
+      action(prefix + '現在のペイン' + suffix, () => a.navigate(command, 'tab')),
+      action(prefix + '新しい水平分割ペイン' + suffix, () => a.navigate(command, 'bottom'), !a.split('bottom')),
+      action(prefix + '新しい垂直分割ペイン' + suffix, () => a.navigate(command, 'right'), !a.split('right')),
+    ])
+  }
+  if (area === 'document') {
+    items.push(destinations('新しいタブに複製', 'duplicate', 'に複製'))
+    if (editable) items.push(action('編集', () => a.navigate('edit', 'replace')), destinations('新しいタブで編集', 'edit', 'で編集'))
+    return [...items, action('リンクのコピー', a.link)]
+  }
+  if (entry) {
+    items.push(action('文書を開く', () => a.navigate('open', 'replace')), destinations('新しいタブで文書を開く', 'open', 'で開く'))
+    if (editable) items.push(action('文書を編集', () => a.navigate('edit', 'replace')),
+      destinations('新しいタブで文書を編集', 'edit', 'で編集'))
+  }
+  const create: MenuItem[] = []
+  if (!entry) {
+    create.push(action('新規WorkShopの作成', () => a.create('WorkShop')))
+    if (workshop) create.push(action('新規Bookの作成', () => a.create('Book')))
+  }
+  if (workshop) create.push(action('新規Tagの作成', () => a.create('Tag')))
+  if (entry && entry.kind !== 'tag' && a.permissions?.can_create_child_page === true) {
+    create.push(action('新規Pageの作成', () => a.create('Page')))
+  }
+  if (create.length) items.push(submenu('新規文書の作成', create))
+
+  const commands: MenuItem[] = []
+  if (entry) {
+    commands.push(action('リンクのコピー', a.link), action(kinds[entry.kind] + 'のコピー', () => a.clip('copy')))
+    if (owned) commands.push(action(kinds[entry.kind] + 'の切取り', () => a.clip('cut')))
+  }
+  if (a.paste) commands.push(action(kinds[a.paste.kind] + 'の貼付け', a.paste.run))
+  if (owned) commands.push(action(kinds[entry.kind] + 'の削除', a.remove))
+  if (!entry && workshop) commands.push(action('削除済み文書', a.trash))
+  if (commands.length) items.push({ kind: 'separator' }, ...commands)
+  return items
+}

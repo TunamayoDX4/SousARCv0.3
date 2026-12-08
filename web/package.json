@@ -1,0 +1,41 @@
+{
+  "name": "sousarc-web",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "scripts": {
+    "build:wasm": "wasm-pack build ../crates/ssdf --release --target web --out-dir ../../web/src/generated",
+    "build": "node src/editor/toolbarConfig.ts && npm run build:wasm && tsc --noEmit && vite build --config bookSearch.vite.config.ts",
+    "test": "node --test tests/*.test.ts",
+    "test:e2e": "playwright test",
+    "test:book-search-browser": "npm run build:wasm && node --test tests/book-search.browser.ts"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/language-data": "^6.5.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/highlight": "^1.2.5",
+    "lindera-wasm": "7.3.0",
+    "prosemirror-commands": "^1.7.2",
+    "prosemirror-history": "^1.5.2",
+    "prosemirror-keymap": "^1.2.3",
+    "prosemirror-model": "^1.25.13",
+    "prosemirror-schema-list": "^1.6.1",
+    "prosemirror-state": "^1.4.4",
+    "prosemirror-transform": "^1.12.7",
+    "prosemirror-view": "^1.44.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.0",
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.3.5"
+  }
+}

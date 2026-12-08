@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { history, undo, undoDepth } from 'prosemirror-history'
+import type { Mark, Node as PMNode } from 'prosemirror-model'
+import { EditorState, NodeSelection, type Transaction } from 'prosemirror-state'
+import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
+import { identityPlugin } from '../src/editor/identity.ts'
+import { newKey, schema } from '../src/editor/schema.ts'
+import { insertTableBand, tableAxisActions as actions } from '../src/editor/tableAxis.ts'
+import { tableFeedback, tableFeedbackPlugin } from '../src/editor/tableFeedback.ts'
+import { tableHoverPlugin } from '../src/editor/tableHover.ts'
+import { makeTable, tableIndex } from '../src/editor/tableModel.ts'
+import type { HeaderPosition } from '../src/reader/types.ts'
+
+const n = schema.nodes
+function cell(text = '', rowspan = 1, colspan = 1, marks: Mark[] = []) {
+  const content = text && schema.text(text, [...marks, schema.marks.text_key.create({ key: newKey() })])
+  return n.table_cell.create({ key: newKey(), rowspan, colspan }, content || null)
+}
+function table(headerPosition: HeaderPosition, ...rows: PMNode[][]) {
+  return makeTable(newKey(), headerPosition, n.caption.create(null, schema.text('表題')),
+    rows.map(cells => n.table_row.create({ key: newKey() }, cells)))
+}
+function editor(node: PMNode) {
+  const heading = n.root_heading.create()
+  const pos = 1 + heading.nodeSize
+  const doc = n.doc.create(null, n.root_section.create({ anchor: newKey() }, [heading, node]))
+  let state = EditorState.create({ doc, plugins: [identityPlugin, tableFeedbackPlugin, history(), tableHoverPlugin] })
+  const dispatch = (tr: Transaction) => { state = state.apply(tr); state.doc.check() }
+  const view = { get state() { return state }, dispatch } as EditorView
+  function at(r: number, c: number) {
+    const index = tableIndex(state.doc.nodeAt(pos)!)
+    const target = actions.target(state, pos + index.offsets.get(index.grid.at(r, c)!)! + 1)
+    assert.ok(target)
+    return target
+  }
+  return { view, at, pos, get node() { return state.doc.nodeAt(pos)! },
+    undo() { assert.ok(undo(state, dispatch)) } }
+}
+function textRows(node: PMNode) {
+  return tableIndex(node).rows.map(row => row.children.map(c => c.textContent))
+}
+
+test('row copy and insert before the clicked row preserve marks and horizontal spans, rekey the copy, and grow right in one undo', () => {
+  const link = schema.marks.link.create({ href: 'https://example.org/article', key: newKey(), depth: 0 })
+  const strong = schema.marks.strong.create({ key: newKey(), depth: 1 })
+  const source = editor(table('none', [cell('リンク', 1, 2, [link, strong]), cell('右')]))
+  const before = source.view.state
+  const slice = actions.copy(source.view, source.at(0, 1), 'row')!
+  assert.deepEqual([slice.openStart, slice.openEnd], [0, 0])
+  assert.equal(source.view.state, before)
+  const copied = slice.content.firstChild!
+  assert.equal(tableIndex(copied).caption, null)
+  const original = table('first_row', [cell('A')], [cell('B')], [cell('C')])
+  const e = editor(original)
+  assert.ok(insertTableBand(e.view, e.at(1, 0), 'row', copied))
+  assert.deepEqual(textRows(e.node), [['A', '', ''], ['リンク', '右'], ['B', '', ''], ['C', '', '']])
+  const result = tableIndex(e.node)
+  assert.equal(e.node.attrs.anchor, original.attrs.anchor)
+  assert.equal(result.caption, original.firstChild)
+  assert.equal(result.rows[2].attrs.key, tableIndex(original).rows[1].attrs.key)
+  assert.equal(result.grid.at(2, 0)!.cell, tableIndex(original).grid.at(1, 0)!.cell)
+  assert.equal(result.grid.at(0, 2)!.cell.type, n.table_header)
+  assert.equal(result.grid.at(0, 2)!.cell.attrs.scope, 'col')
+  const pasted = result.grid.at(1, 1)!
+  assert.equal(pasted.colspan, 2)
+  const oldCell = tableIndex(copied).owners[0].cell
+  assert.notEqual(pasted.cell.attrs.key, oldCell.attrs.key)
+  assert.notEqual(result.rows[1].attrs.key, tableIndex(copied).rows[0].attrs.key)
+  for (const mark of oldCell.firstChild!.marks) {
+    const fresh = mark.type.isInSet(pasted.cell.firstChild!.marks)!
+    assert.notEqual(fresh.attrs.key, mark.attrs.key)
+    assert.deepEqual({ ...fresh.attrs, key: mark.attrs.key }, { ...mark.attrs })
+  }
+  assert.equal(undoDepth(e.view.state), 1)
+  e.undo()
+  assert.ok(e.node.eq(original))
+})
+
+test('column copy preserves vertical spans and inserting at B grows all destination columns down', () => {
+  const src = editor(table('first_column', [cell('縦', 2), cell('x')], [cell('y')], [cell('下'), cell('z')]))
+  const col = actions.copy(src.view, src.at(0, 0), 'column')!.content.firstChild!
+  assert.deepEqual(textRows(col), [['縦'], [], ['下']])
+  const original = table('first_column', [cell('A'), cell('B'), cell('C')])
+  const e = editor(original)
+  assert.ok(insertTableBand(e.view, e.at(0, 1), 'column', col))
+  assert.deepEqual(textRows(e.node), [['A', '縦', 'B', 'C'], ['', '', ''], ['', '下', '', '']])
+  const grid = tableIndex(e.node).grid
+  assert.equal(grid.at(1, 1), grid.at(0, 1))
+  assert.equal(grid.at(0, 1)!.cell.type, n.table_cell)
+  assert.equal(grid.at(2, 0)!.cell.attrs.scope, 'row')
+  e.undo()
+  assert.ok(e.node.eq(original))
+})
+
+test('1×1 works along either axis, pads right or bottom, and resolves a saved target by cell key', () => {
+  const band = table('first_row', [cell('X')])
+  const e = editor(table('none', [cell('A'), cell('B')], [cell('C'), cell('D')]))
+  const target = e.at(1, 1)
+  assert.ok(insertTableBand(e.view, target, 'row', band))
+  assert.deepEqual(textRows(e.node), [['A', 'B'], ['X', ''], ['C', 'D']])
+  assert.ok(insertTableBand(e.view, target, 'column', band))
+  assert.deepEqual(textRows(e.node), [['A', 'X', 'B'], ['X', '', ''], ['C', '', 'D']])
+  assert.ok(actions.insert(e.view, target, 'column'))
+  assert.deepEqual(textRows(e.node)[2], ['C', '', '', 'D'])
+  const state = e.view.state
+  for (const stale of [{ ...target, tablePos: 0 }, { ...target, tableAnchor: newKey() }, { ...target, cellKey: newKey() }]) {
+    assert.equal(actions.copy(e.view, stale, 'row'), null)
+    assert.equal(actions.remove(e.view, stale, 'row'), false)
+    assert.equal(actions.insert(e.view, stale, 'column'), false)
+  }
+  assert.equal(e.view.state, state)
+})
+
+test('copy, cut and insert warn on the crossing owners without a document edit or undo event', () => {
+  const original = table('none', [cell('跨ぐ', 2), cell('A')], [cell('B')])
+  const e = editor(original)
+  const at = e.at(1, 1)
+  assert.equal(actions.copy(e.view, at, 'row'), null)
+  assert.equal(actions.remove(e.view, at, 'row'), false)
+  assert.equal(actions.insert(e.view, at, 'row'), false)
+  assert.equal(tableFeedback(e.view.state)?.kind, 'warning')
+  const marks = tableFeedbackPlugin.props.decorations!.call(tableFeedbackPlugin, e.view.state)!
+  assert.ok(marks instanceof DecorationSet)
+  const owner = tableIndex(original).owners[0]
+  assert.deepEqual(marks.find().map(mark => mark.from), [e.pos + tableIndex(original).offsets.get(owner)!])
+  assert.equal(e.node, original)
+  assert.equal(undoDepth(e.view.state), 0)
+  // Inserting before the top of the same merged owner leaves it intact.
+  assert.ok(actions.insert(e.view, e.at(0, 0), 'row'))
+  assert.equal(tableIndex(e.node).grid.at(2, 0)!.cell, owner.cell)
+})
+
+test('cut preflight detects header promotion before clipboard write, and copied spans respect destination headers', () => {
+  const original = table('first_row', [cell('H')], [cell('本文', 2)], [])
+  const e = editor(original)
+  const header = e.at(0, 0)
+  assert.ok(actions.copy(e.view, header, 'row'))
+  assert.equal(actions.copy(e.view, header, 'row', true), null)
+  assert.equal(actions.remove(e.view, header, 'row'), false)
+  assert.match(tableFeedback(e.view.state)!.message, /ヘッダ/)
+  const tall = table('none', [cell('高', 2)], [])
+  assert.equal(insertTableBand(e.view, header, 'column', tall), false)
+  assert.match(tableFeedback(e.view.state)!.message, /ヘッダ/)
+  assert.equal(e.node, original)
+  const wrongShape = table('none', [cell('A'), cell('B')], [cell('C'), cell('D')])
+  assert.equal(insertTableBand(e.view, header, 'row', wrongShape), false)
+  assert.equal(insertTableBand(e.view, header, 'column', wrongShape), false)
+  assert.equal(e.node, original)
+})
+
+test('removing the last column or row leaves a keyed table that accepts a new band by NodeSelection', () => {
+  for (const axis of ['row', 'column'] as const) {
+    const original = table('first_row', [cell('last')])
+    const e = editor(original)
+    const at = e.at(0, 0)
+    const band = actions.copy(e.view, at, axis, true)!.content.firstChild!
+    assert.equal(e.node, original)
+    assert.ok(actions.remove(e.view, at, axis))
+    assert.ok(e.view.state.selection instanceof NodeSelection)
+    const target = actions.target(e.view.state, e.view.state.selection.head)!
+    assert.deepEqual(target, { tablePos: e.pos, tableAnchor: original.attrs.anchor, cellKey: null })
+    assert.equal(actions.copy(e.view, at, axis), null)
+    assert.ok(insertTableBand(e.view, target, axis, band))
+    assert.deepEqual(textRows(e.node), [['last']])
+    assert.equal(tableIndex(e.node).grid.at(0, 0)!.cell.type, n.table_header)
+    e.undo(); e.undo()
+    assert.ok(e.node.eq(original))
+  }
+})
+
+test('padding and the incoming cells share one allocation limit', () => {
+  const e = editor(table('none', [cell('A'), cell('B')], [cell('C'), cell('D')]))
+  const wide = table('none', Array.from({ length: 33 }, () => cell('', 1, 1000)))
+  const initial = e.node
+  assert.equal(insertTableBand(e.view, e.at(0, 0), 'row', wide), false)
+  assert.match(tableFeedback(e.view.state)!.message, /セル数/)
+  assert.equal(e.node, initial)
+  assert.equal(undoDepth(e.view.state), 0)
+})
+
+test('hover uses the top-left of a merged owner, leaves selection and undo intact, and clears on exit', () => {
+  const original = table('none',
+    [cell('northwest'), cell('north'), cell('northeast'), cell('right', 2)],
+    [cell('west', 2), cell('hover', 2, 2)], [cell('other')])
+  const e = editor(original)
+  const index = tableIndex(original)
+  const offset = e.pos + index.offsets.get(index.grid.at(1, 1)!)! + 1
+  const td = { closest: () => td }
+  const span = { closest: () => td }
+  const view = Object.assign(e.view, { dom: { contains: (element: unknown) => element === td }, posAtDOM: () => offset })
+  const events = tableHoverPlugin.props.handleDOMEvents!
+  const selection = view.state.selection
+  const enter = (target: unknown) => events.pointerover!.call(tableHoverPlugin, view, { target } as PointerEvent)
+  enter(td)
+  const hovered = view.state
+  enter(span)
+  assert.equal(view.state, hovered)
+  assert.equal(view.state.selection, selection)
+  assert.equal(view.state.doc.nodeAt(e.pos), original)
+  assert.equal(undoDepth(view.state), 0)
+  function marks() {
+    const set = tableHoverPlugin.props.decorations!.call(tableHoverPlugin, view.state)
+    return set instanceof DecorationSet ? set.find() : []
+  }
+  const decorations = marks()
+  const names = decorations.map(d => view.state.doc.nodeAt(d.from)!.textContent).sort()
+  assert.deepEqual(names, ['hover', 'north', 'right', 'west'])
+  const cellPos = offset - 1
+  assert.deepEqual(decorations.find(d => d.from === cellPos),
+    Decoration.node(cellPos, cellPos + view.state.doc.nodeAt(cellPos)!.nodeSize, { class: 'table-cell-hover' }))
+  events.pointerout!.call(tableHoverPlugin, view, { relatedTarget: null } as PointerEvent)
+  assert.deepEqual(marks(), [])
+})

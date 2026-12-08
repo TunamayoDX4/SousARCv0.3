@@ -1,0 +1,13 @@
+[package]
+name = "sousarc-store"
+version.workspace = true
+edition.workspace = true
+
+[features]
+contract-tests = ["dep:tokio", "dep:uuid"]
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+tokio = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }

@@ -1,0 +1,911 @@
+use super::*;
+use crate::{
+  hooks::DocumentHooks, mutations::external_write_router,
+};
+use axum::http::Method;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use sousarc_model::external::{
+  ExternalAccess, GrantTarget, TargetKind,
+};
+use sousarc_model::{SaveReceipt, UpdateDocument};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+struct Fixture {
+  store: SharedStore,
+  access: ExternalAccess,
+  app: Router,
+  book: Entry,
+  other: Entry,
+  tag: Entry,
+  outside: Entry,
+  doc: Value,
+}
+
+impl Fixture {
+  async fn new(store: SharedStore, owner: User) -> Self {
+    let ns = namespace(&owner);
+    let mut batch = Batch::default();
+    let workshop = add_workshop(&mut batch, &owner, "studio");
+    let book = entry(Kind::Book, "Book", Some(&workshop));
+    let other = entry(Kind::Book, "Other", Some(&workshop));
+    let mut tag = entry(Kind::Tag, "Tag", Some(&workshop));
+    tag.parent = Some(book.key.clone());
+    tag.scope = Some(Scope::Book);
+    let mut outside = tag.clone();
+    outside.key = Uuid::now_v7().to_string();
+    outside.parent = Some(other.key.clone());
+    let doc = editor::sample_body("original");
+    for (i, row) in
+      [&book, &other, &tag, &outside].into_iter().enumerate()
+    {
+      add_entry(&mut batch, ns, row.clone(), i);
+    }
+    for row in [&book, &other] {
+      put(
+        &mut batch,
+        ns.body(parse_key(&row.key).unwrap()),
+        pack(&doc).unwrap(),
+      );
+    }
+    put(&mut batch, "auth/grant".into(), vec![1]);
+    put(&mut batch, "auth/account".into(), vec![2]);
+    assert!(store.commit(batch).await.unwrap());
+    let access = ExternalAccess {
+      session_name: None,
+      user: owner,
+      grant_id: "writer".into(),
+      read: true,
+      write: true,
+      expires_at: u64::MAX,
+      public_origin: "https://authority.example".into(),
+      target: Some(GrantTarget {
+        kind: TargetKind::Book,
+        key: book.key.clone(),
+      }),
+      checks: vec![
+        ("auth/grant".into(), Some(vec![1])),
+        ("auth/account".into(), Some(vec![2])),
+      ],
+    };
+    let app = external_write_router(
+      store.clone(),
+      MAX_BYTES,
+      MAX_BYTES,
+      DocumentHooks::standard(),
+    );
+    Self {
+      store,
+      access,
+      app,
+      book,
+      other,
+      tag,
+      outside,
+      doc: serde_json::to_value(doc).unwrap(),
+    }
+  }
+
+  fn path(&self, suffix: &str) -> String {
+    format!("/documents/{}{suffix}", self.book.key)
+  }
+
+  async fn call(
+    &self,
+    method: Method,
+    path: &str,
+    access: Option<&ExternalAccess>,
+    value: &Value,
+  ) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+      .method(method)
+      .uri(path)
+      .header(header::CONTENT_TYPE, "application/json")
+      .body(Body::from(serde_json::to_vec(value).unwrap()))
+      .unwrap();
+    if let Some(access) = access {
+      req.extensions_mut().insert(access.clone());
+    }
+    let response = self.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(
+      response.headers()[header::CACHE_CONTROL],
+      "no-store"
+    );
+    let status = response.status();
+    let bytes =
+      to_bytes(response.into_body(), MAX_BYTES).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+  }
+
+  async fn post(
+    &self,
+    suffix: &str,
+    body: &Value,
+  ) -> (StatusCode, Value) {
+    self
+      .call(
+        Method::POST,
+        &self.path(suffix),
+        Some(&self.access),
+        body,
+      )
+      .await
+  }
+
+  async fn edit(&self, body: &Value) -> (StatusCode, Value) {
+    self
+      .call(
+        Method::PATCH,
+        &self.path("/nodes"),
+        Some(&self.access),
+        body,
+      )
+      .await
+  }
+
+  async fn patch(&self, body: &Value) -> (StatusCode, Value) {
+    self
+      .call(
+        Method::PATCH,
+        &self.path(""),
+        Some(&self.access),
+        body,
+      )
+      .await
+  }
+
+  async fn ids(&self, req: &str, count: usize) -> Value {
+    let (status, result) = self
+      .post(
+        "/node-reservations",
+        &json!({"request_id":req,"count":count}),
+      )
+      .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    result
+  }
+
+  async fn stored(&self) -> Value {
+    let ns = namespace(&self.access.user);
+    let bytes = self
+      .store
+      .get(&ns.working_body(parse_key(&self.book.key).unwrap()))
+      .await
+      .unwrap()
+      .unwrap();
+    serde_json::to_value(
+      sousarc_ssdf::unpack(&bytes, MAX_BYTES).unwrap(),
+    )
+    .unwrap()
+  }
+}
+
+#[tokio::test]
+async fn concurrent_edit_and_reservation_replays_keep_keys_and_one_event()
+ {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let (left, right) =
+    tokio::join!(f.ids("ids", 3), f.ids("ids", 3));
+  assert_eq!(left, right);
+  let now = SystemTime::now()
+    .duration_since(UNIX_EPOCH)
+    .unwrap()
+    .as_secs();
+  assert!(
+    (now + 890..=now + 900)
+      .contains(&left["expires_at"].as_u64().unwrap())
+  );
+  let ids = &left["temp_ids"];
+  let root = &f.doc["doc-root"];
+  let original = &root["children"][0];
+  let req = json!({"request_id":"edit","base_revision":"0","operations":[
+    {"op":"insert","target":original["key"],"position":"after","node":{
+      "type":"section","anchor":ids[0],"heading":{"level":2,"title":"child"},"children":[]}},
+    {"op":"insert","target":ids[0],"position":"first_child","node":{
+      "type":"paragraph","key":ids[1],"children":[{"type":"link","href":format!("sarcdoc:{}#{}",f.book.key,ids[2].as_str().unwrap()),"children":[]}]}},
+    {"op":"insert","target":ids[1],"position":"last_child","node":{"type":"text","key":ids[2],"text":"inserted"}},
+    {"op":"replace","target":ids[2],"node":{"type":"code","text":"replacement"}},
+    {"op":"insert","target":ids[1],"position":"before","node":{"type":"quote","children":[]}}
+  ]});
+  let (a, b) = tokio::join!(f.edit(&req), f.edit(&req));
+  assert_eq!(a.0, StatusCode::OK, "{:?}", a.1);
+  assert_eq!(a, b);
+  assert_eq!(a.1["revision"], "1");
+  let keys = &a.1["node_keys"];
+  assert_eq!(keys.as_object().unwrap().len(), 3);
+  let key = |i: usize| &keys[ids[i].as_str().unwrap()];
+  let stored = f.stored().await;
+  let children = &stored["doc-root"]["children"];
+  assert_eq!(stored["schema_version"], 4);
+  assert_eq!(stored["doc-root"]["anchor"], root["anchor"]);
+  assert_eq!(&children[0], original);
+  assert_eq!(children[1]["anchor"], *key(0));
+  let paragraph = &children[1]["children"][1];
+  assert_eq!(paragraph["key"], *key(1));
+  assert_eq!(paragraph["children"][1]["key"], *key(2));
+  assert_eq!(paragraph["children"][1]["text"], "replacement");
+  assert_eq!(
+    paragraph["children"][0]["href"],
+    format!(
+      "sarcdoc:{}#{}",
+      f.book.key,
+      key(2).as_str().unwrap()
+    )
+  );
+  assert!(!stored.to_string().contains("tmp:"));
+  assert_eq!(
+    f.store
+      .scan("documents/hooks/queued/")
+      .await
+      .unwrap()
+      .len(),
+    1
+  );
+
+  // Expire the original reservation in persistent storage. Replaying the
+  // committed edit still returns the map; a new edit cannot reuse its IDs.
+  let reservation = namespace(&f.access.user)
+    .receipt(&format!("{:x}", Sha256::digest(b"ids")));
+  let mut record: Value = rmp_serde::from_slice(
+    &f.store.get(&reservation).await.unwrap().unwrap(),
+  )
+  .unwrap();
+  record["reservation"]["ids"]["expires_at"] = json!(0);
+  let mut update = Batch::default();
+  put(&mut update, reservation, encode(&record).unwrap());
+  assert!(f.store.commit(update).await.unwrap());
+  assert_eq!(f.edit(&req).await, a);
+  let mut conflict = req.clone();
+  conflict["operations"][3]["node"]["text"] = json!("changed");
+  assert_eq!(f.edit(&conflict).await.0, StatusCode::CONFLICT);
+  let mut reused = req;
+  reused["request_id"] = json!("another");
+  reused["base_revision"] = json!("1");
+  assert_eq!(f.edit(&reused).await.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn malformed_edits_leave_body_reservations_index_and_hooks_untouched()
+ {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let id = &f.ids("one", 1).await["temp_ids"][0];
+  let root = &f.doc["doc-root"];
+  let p = &root["children"][0];
+  let target = &root["anchor"];
+  let baseline = f.store.scan("documents/").await.unwrap();
+  for node in [
+    json!({"type":"text","text":"invalid block"}),
+    json!({"type":"paragraph","key":p["key"],"children":[]}),
+    json!({"type":"paragraph","children":[{"type":"text","key":p["children"][0]["key"],"text":"stolen"}]}),
+    json!({"type":"table","anchor":id,"header_position":"first_row","children":[{"type":"table_row","children":[{"type":"table_cell","rowspan":2,"children":[]}]}]}),
+    json!({"type":"table","children":[]}),
+    json!({"type":"quote","children":[{"type":"paragraph","children":[{"type":"text","text":"bad","key":id},{"type":"text","text":"duplicate","key":id}]}]}),
+  ] {
+    let req = json!({"request_id":"same","base_revision":"0","operations":[{"op":"insert","target":target,"position":"last_child","node":node}]});
+    assert_eq!(
+      f.edit(&req).await.0,
+      StatusCode::BAD_REQUEST,
+      "{node}"
+    );
+    assert_eq!(
+      f.store.scan("documents/").await.unwrap(),
+      baseline
+    );
+  }
+  let req = json!({"request_id":"same","base_revision":"0","operations":[{"op":"replace","target":p["key"],
+    "node":{"type":"paragraph","children":[p["children"][0],{"type":"text","key":id,"text":"works"}]}}]});
+  let mut wrong = f.access.clone();
+  wrong.grant_id = "second".into();
+  assert_eq!(
+    f.call(
+      Method::PATCH,
+      &f.path("/nodes"),
+      Some(&wrong),
+      &req
+    )
+    .await
+    .0,
+    StatusCode::BAD_REQUEST
+  );
+  wrong = f.access.clone();
+  wrong.target = Some(GrantTarget {
+    kind: TargetKind::Book,
+    key: f.other.key.clone(),
+  });
+  assert_eq!(
+    f.call(
+      Method::PATCH,
+      &format!("/documents/{}/nodes", f.other.key),
+      Some(&wrong),
+      &req
+    )
+    .await
+    .0,
+    StatusCode::BAD_REQUEST
+  );
+  assert_eq!(
+    f.store.scan("documents/").await.unwrap(),
+    baseline
+  );
+  assert_eq!(f.edit(&req).await.0, StatusCode::OK);
+  let stored = f.stored().await;
+  assert_eq!(
+    stored["doc-root"]["children"][0]["key"],
+    p["key"]
+  );
+  assert_eq!(
+    stored["doc-root"]["children"][0]["children"][0],
+    p["children"][0]
+  );
+}
+
+#[tokio::test]
+async fn create_and_patch_honor_parent_tag_and_replay_scope() {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let req = json!({"request_id":"create","parent_key":f.book.key,"id":"page","title":"page","body":f.doc});
+  let mut wrong = f.access.clone();
+  wrong.target = Some(GrantTarget {
+    kind: TargetKind::Book,
+    key: f.other.key.clone(),
+  });
+  assert_eq!(
+    f.call(Method::POST, "/pages", Some(&wrong), &req)
+      .await
+      .0,
+    StatusCode::NOT_FOUND
+  );
+  assert_eq!(
+    f.call(Method::POST, "/pages", None, &req).await.0,
+    StatusCode::UNAUTHORIZED
+  );
+  let mut reader = f.access.clone();
+  reader.write = false;
+  assert_eq!(
+    f.call(Method::POST, "/pages", Some(&reader), &req)
+      .await
+      .0,
+    StatusCode::FORBIDDEN
+  );
+  let created = f
+    .call(Method::POST, "/pages", Some(&f.access), &req)
+    .await;
+  assert_eq!(created.0, StatusCode::OK, "{:?}", created.1);
+  assert_eq!(
+    f.call(Method::POST, "/pages", Some(&f.access), &req)
+      .await,
+    created
+  );
+  let mut patch = json!({"request_id":"patch","base_revision":"1","tag_changes":{&f.tag.key:true,&f.outside.key:false}});
+  let path = format!(
+    "/documents/{}",
+    created.1["entry"]["key"].as_str().unwrap()
+  );
+  assert_eq!(
+    f.call(Method::PATCH, &path, Some(&f.access), &patch)
+      .await
+      .0,
+    StatusCode::NOT_FOUND
+  );
+  patch["tag_changes"]
+    .as_object_mut()
+    .unwrap()
+    .remove(&f.outside.key);
+  let patched = f
+    .call(Method::PATCH, &path, Some(&f.access), &patch)
+    .await;
+  assert_eq!(patched.0, StatusCode::OK);
+  assert_eq!(patched.1["revision"], "2");
+  assert!(
+    f.store
+      .commit(Batch {
+        writes: vec![("auth/account".into(), None)],
+        ..Batch::default()
+      })
+      .await
+      .unwrap()
+  );
+  assert_eq!(
+    f.call(Method::PATCH, &path, Some(&f.access), &patch)
+      .await
+      .0,
+    StatusCode::UNAUTHORIZED
+  );
+  assert_eq!(
+    f.call(Method::POST, "/pages", Some(&f.access), &req)
+      .await
+      .0,
+    StatusCode::UNAUTHORIZED
+  );
+}
+
+#[tokio::test]
+async fn link_patch_replays_and_survives_legacy_body_and_node_edits()
+ {
+  let mut f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  f.access.read = false;
+  reindex(&f.store, &f.access.user, MAX_BYTES)
+    .await
+    .unwrap();
+  let links = json!([{"href":format!("sarcdoc:{}", f.tag.key),"label":"Tag"}]);
+  let patch = json!({"request_id":"links","base_revision":"0","links":links});
+  let (left, right) =
+    tokio::join!(f.patch(&patch), f.patch(&patch));
+  assert_eq!(left.0, StatusCode::OK, "{:?}", left.1);
+  assert_eq!(left, right);
+  assert_eq!(left.1["revision"], "1");
+  let stored = f.stored().await;
+  assert_eq!(stored["schema_version"], 5);
+  assert_eq!(stored["metadata"]["links"], links);
+  assert_eq!(stored["doc-root"], f.doc["doc-root"]);
+
+  let legacy =
+    serde_json::to_value(editor::sample_body("older editor"))
+      .unwrap();
+  let browser = editor::writer_app(&f.store, MAX_BYTES);
+  let path = f.path("/edit");
+  let user = Some(&f.access.user);
+  let change = json!({"request_id":"legacy","base_revision":"1","body":legacy});
+  let saved: SaveReceipt =
+    msgpack(editor::post(&browser, &path, user, &change).await)
+      .await;
+  assert_eq!(saved.revision, "2");
+  let stored = f.stored().await;
+  assert_eq!(stored["doc-root"], legacy["doc-root"]);
+  assert_eq!(stored["metadata"]["links"], links);
+
+  let note = json!({"request_id":"summary","base_revision":"2","short_summary":"Updated"});
+  assert_eq!(f.patch(&note).await.0, StatusCode::OK);
+  assert_eq!(f.stored().await, stored);
+  let prefix = namespace(&f.access.user).index();
+  let indexed = f.store.scan(&prefix).await.unwrap();
+  reindex(&f.store, &f.access.user, MAX_BYTES)
+    .await
+    .unwrap();
+  assert_eq!(f.store.scan(&prefix).await.unwrap(), indexed);
+  let node_edit = json!({"request_id":"edit-node","base_revision":"3","operations":[{
+    "op":"replace","target":legacy["doc-root"]["children"][0]["children"][0]["key"],
+    "node":{"type":"text","text":"after node edit"}
+  }]});
+  assert_eq!(f.edit(&node_edit).await.0, StatusCode::OK);
+  let stored = f.stored().await;
+  assert_eq!(stored["schema_version"], 5);
+  assert_eq!(stored["metadata"]["links"], links);
+  assert_eq!(
+    stored["doc-root"]["children"][0]["children"][0]["text"],
+    "after node edit"
+  );
+
+  let clear = json!({"request_id":"remove","base_revision":"4","links":[]});
+  let saved: SaveReceipt =
+    msgpack(editor::post(&browser, &path, user, &clear).await)
+      .await;
+  assert_eq!(saved.revision, "5");
+  let cleared = f.stored().await;
+  assert!(
+    serde_json::from_value::<Document>(cleared.clone())
+      .unwrap()
+      .explicit_links()
+      .is_empty()
+  );
+  assert_eq!(cleared["doc-root"], stored["doc-root"]);
+  assert_eq!(f.patch(&patch).await, left);
+  let before = f.store.scan("").await.unwrap();
+  let mut reused = patch.clone();
+  reused["links"] = json!([]);
+  assert_eq!(f.patch(&reused).await.0, StatusCode::CONFLICT);
+  reused["request_id"] = json!("stale-revision");
+  assert_eq!(f.patch(&reused).await.0, StatusCode::CONFLICT);
+  assert_eq!(f.store.scan("").await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn full_body_and_envelope_accept_one_source_of_links() {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let mut explicit = f.doc.clone();
+  let links =
+    json!([{"href":format!("sarcdoc:{}",f.book.key)}]);
+  explicit["schema_version"] = json!(5);
+  explicit["metadata"] = json!({"links": links});
+  let patch = json!({"request_id":"body-links","base_revision":"0","body":explicit});
+  assert_eq!(f.patch(&patch).await.0, StatusCode::OK);
+  assert_eq!(f.stored().await["metadata"]["links"], links);
+
+  let mut dual = json!({"request_id":"two-sources","base_revision":"1","body":explicit,"links":[]});
+  dual["body"]["metadata"]["links"] = json!([]);
+  let before = f.store.scan("").await.unwrap();
+  assert_eq!(f.patch(&dual).await.0, StatusCode::BAD_REQUEST);
+  let browser = editor::writer_app(&f.store, MAX_BYTES);
+  assert_eq!(
+    editor::post(
+      &browser,
+      &f.path("/edit"),
+      Some(&f.access.user),
+      &dual
+    )
+    .await
+    .status(),
+    StatusCode::BAD_REQUEST
+  );
+  for malformed in [
+    Value::Null,
+    json!([[format!("sarcdoc:{}", f.tag.key)]]),
+    json!([{"href":"http://bad.example/"}]),
+  ] {
+    let patch = json!({"request_id":"invalid-links","base_revision":"1","links":malformed,"title":"Must not commit"});
+    assert_eq!(
+      f.patch(&patch).await.0,
+      StatusCode::BAD_REQUEST
+    );
+  }
+  assert_eq!(f.store.scan("").await.unwrap(), before);
+
+  let update = json!({"request_id":"replace-links","base_revision":"1","links":[],"body":f.doc});
+  assert_eq!(f.patch(&update).await.0, StatusCode::OK);
+  assert!(
+    serde_json::from_value::<Document>(f.stored().await)
+      .unwrap()
+      .explicit_links()
+      .is_empty()
+  );
+  let body = json!({"request_id":"editor-links","base_revision":"2","body":explicit});
+  let saved: SaveReceipt = msgpack(
+    editor::post(
+      &browser,
+      &f.path("/edit"),
+      Some(&f.access.user),
+      &body,
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(saved.revision, "3");
+  assert_eq!(f.stored().await["metadata"]["links"], links);
+  explicit["metadata"]["links"] = json!([]);
+  let clear = json!({"request_id":"clear-body-links","base_revision":"3","body":explicit});
+  assert_eq!(f.patch(&clear).await.0, StatusCode::OK);
+  assert!(
+    serde_json::from_value::<Document>(f.stored().await)
+      .unwrap()
+      .explicit_links()
+      .is_empty()
+  );
+}
+
+#[tokio::test]
+async fn links_must_fit_in_the_final_encoded_body() {
+  let mut f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let document: Document =
+    serde_json::from_value(f.doc.clone()).unwrap();
+  let limit = sousarc_ssdf::encode(&document).unwrap().len();
+  f.app = external_write_router(
+    f.store.clone(),
+    limit,
+    MAX_BYTES,
+    DocumentHooks::standard(),
+  );
+  let links =
+    json!([{"href":format!("sarcdoc:{}", f.tag.key)}]);
+  let request = json!({"request_id":"link-size","base_revision":"0","links":links});
+  let before = f.store.scan("").await.unwrap();
+  assert_eq!(
+    f.patch(&request).await.0,
+    StatusCode::PAYLOAD_TOO_LARGE
+  );
+  assert_eq!(f.store.scan("").await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn registering_links_creates_a_body_for_a_bodyless_document()
+ {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let tag = &f.tag;
+  let links =
+    json!([{"href":format!("sarcdoc:{}",f.book.key)}]);
+  let patch = json!({"request_id":"register","base_revision":"0","title":"New tag title","links":links});
+  let (status, receipt) = f
+    .call(
+      Method::PATCH,
+      &format!("/documents/{}", tag.key),
+      Some(&f.access),
+      &patch,
+    )
+    .await;
+  assert_eq!(status, StatusCode::OK, "{receipt}");
+  assert_eq!(receipt["revision"], "1");
+  let browser = editor::writer_app(&f.store, MAX_BYTES);
+  let saved: Value = msgpack(
+    get(
+      &browser,
+      &format!("/documents/{}/edit", tag.key),
+      Some(&f.access.user),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(saved["body"]["schema_version"], 5);
+  assert_eq!(saved["body"]["metadata"]["links"], links);
+  assert_eq!(
+    saved["body"]["doc-root"]["heading"]["title"],
+    "New tag title"
+  );
+}
+
+#[tokio::test]
+async fn page_create_and_title_patch_replay_long_receipts() {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let title = "\0文\"".repeat(13_000);
+  assert!(
+    serde_json::to_vec(&title).unwrap().len() > 128 * 1024
+  );
+  let create = json!({"request_id":"long-create","parent_key":f.book.key,"title":title,"body":f.doc});
+  let created = f
+    .call(Method::POST, "/pages", Some(&f.access), &create)
+    .await;
+  assert_eq!(created.0, StatusCode::OK);
+  assert_eq!(created.1["entry"]["title"], title);
+  assert_eq!(created.1["revision"], "1");
+  let path = format!(
+    "/documents/{}",
+    created.1["entry"]["key"].as_str().unwrap()
+  );
+  let new_title = format!("Revised {title}");
+  let patch = json!({"request_id":"long-title-patch","base_revision":"1","title":new_title});
+  let patched = f
+    .call(Method::PATCH, &path, Some(&f.access), &patch)
+    .await;
+  assert_eq!(patched.0, StatusCode::OK);
+  assert_eq!(patched.1["entry"]["title"], new_title);
+  assert_eq!(patched.1["revision"], "2");
+  assert_eq!(
+    f.call(Method::PATCH, &path, Some(&f.access), &patch)
+      .await,
+    patched
+  );
+  assert_eq!(
+    f.call(Method::POST, "/pages", Some(&f.access), &create)
+      .await,
+    created
+  );
+}
+
+#[tokio::test]
+async fn legacy_title_receipts_are_bounded_before_commit_and_on_replay()
+ {
+  let mut f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let title = format!("Legacy {}", "\0".repeat(24_000));
+  let browser = editor::writer_app(&f.store, MAX_BYTES);
+  let browser_patch = UpdateDocument::<Document> {
+    request_id: "browser-title".into(),
+    base_revision: "0".into(),
+    title: Some(title.clone()),
+    body: None,
+    short_summary: None,
+    overview_markdown: None,
+    links: None,
+    tag_changes: BTreeMap::new(),
+  };
+  let browser_receipt: SaveReceipt = msgpack(
+    editor::post(
+      &browser,
+      &f.path("/edit"),
+      Some(&f.access.user),
+      &browser_patch,
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(browser_receipt.entry.title, title);
+  assert!(browser_receipt.entry.workshop.is_some());
+
+  f.app = external_write_router(
+    f.store.clone(),
+    MAX_BYTES,
+    32 * 1024,
+    DocumentHooks::standard(),
+  );
+  let path = f.path("");
+  let old_patch = json!({"request_id":"retain-legacy-title","base_revision":"1","short_summary":"First summary"});
+  let old = f
+    .call(Method::PATCH, &path, Some(&f.access), &old_patch)
+    .await;
+  assert_eq!(old.0, StatusCode::OK);
+  assert_eq!(old.1["entry"]["title"], title);
+  assert!(
+    serde_json::to_vec(&old.1).unwrap().len() > 128 * 1024
+  );
+  assert_eq!(old.1["revision"], "2");
+  assert_eq!(
+    f.call(Method::PATCH, &path, Some(&f.access), &old_patch)
+      .await,
+    old
+  );
+
+  f.app = external_write_router(
+    f.store.clone(),
+    MAX_BYTES,
+    1024,
+    DocumentHooks::standard(),
+  );
+  let before = f.store.scan("").await.unwrap();
+  let oversized = (
+    StatusCode::PAYLOAD_TOO_LARGE,
+    json!({"error":"payload_too_large"}),
+  );
+  assert_eq!(
+    f.call(Method::PATCH, &path, Some(&f.access), &old_patch)
+      .await,
+    oversized
+  );
+  let mut patch = json!({"request_id":"retryable-title","base_revision":"2","short_summary":"Second summary"});
+  assert_eq!(
+    f.call(Method::PATCH, &path, Some(&f.access), &patch)
+      .await,
+    oversized
+  );
+  assert_eq!(f.store.scan("").await.unwrap(), before);
+
+  let reserved = f.ids("legacy-title-reservation", 1).await;
+  let temp = reserved["temp_ids"][0].as_str().unwrap();
+  let edit = json!({"request_id":"legacy-title-node-edit","base_revision":"2","operations":[
+    {"op":"insert","target":f.doc["doc-root"]["anchor"],"position":"last_child",
+      "node":{"type":"paragraph","key":temp,"children":[]}}
+  ]});
+  let edited = f.edit(&edit).await;
+  assert_eq!(edited.0, StatusCode::OK);
+  assert_eq!(edited.1["revision"], "3");
+  assert!(edited.1["node_keys"][temp].is_string());
+  assert!(edited.1.get("entry").is_none());
+  assert_eq!(f.edit(&edit).await, edited);
+
+  patch["base_revision"] = json!("3");
+  patch["title"] = json!("Shortened title");
+  let retried = f
+    .call(Method::PATCH, &path, Some(&f.access), &patch)
+    .await;
+  assert_eq!(retried.0, StatusCode::OK);
+  assert_eq!(retried.1["revision"], "4");
+}
+
+#[tokio::test]
+async fn queued_write_checks_revocation_at_commit() {
+  let owner = user("writer");
+  let receipt = namespace(&owner)
+    .receipt(&format!("{:x}", Sha256::digest(b"guarded")));
+  let gated = CommitGate::new(receipt);
+  let f = Fixture::new(gated.clone(), owner).await;
+  let id =
+    f.ids("guard-reservation", 1).await["temp_ids"][0].clone();
+  let req = json!({"request_id":"guarded","base_revision":"0","operations":[{"op":"insert","target":f.doc["doc-root"]["anchor"],
+    "position":"last_child","node":{"type":"paragraph","key":id,"children":[]}}]});
+  let baseline = f.store.scan("documents/").await.unwrap();
+  let status =
+    tokio::time::timeout(Duration::from_secs(5), async {
+      tokio::join!(f.edit(&req), async {
+        gated.reached.notified().await;
+        assert!(
+          gated
+            .store
+            .commit(Batch {
+              writes: vec![("auth/grant".into(), None)],
+              ..Batch::default()
+            })
+            .await
+            .unwrap()
+        );
+        gated.resume.notify_one();
+      })
+      .0
+      .0
+    })
+    .await
+    .unwrap();
+  assert_eq!(status, StatusCode::UNAUTHORIZED);
+  assert_eq!(
+    f.store.scan("documents/").await.unwrap(),
+    baseline
+  );
+  assert!(
+    gated
+      .store
+      .commit(Batch {
+        writes: vec![("auth/grant".into(), Some(vec![1]))],
+        ..Batch::default()
+      })
+      .await
+      .unwrap()
+  );
+  assert_eq!(f.edit(&req).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn queued_edit_rejects_reservation_expiry_even_with_a_live_grant()
+ {
+  let owner = user("writer");
+  let ns = namespace(&owner);
+  let gate = CommitGate::new(
+    ns.receipt(&format!("{:x}", Sha256::digest(b"late"))),
+  );
+  let f = Fixture::new(gate.clone(), owner).await;
+  for count in [0, 257] {
+    let result = f
+      .post(
+        "/node-reservations",
+        &json!({"request_id":"reserve","count":count}),
+      )
+      .await;
+    assert_eq!(result.0, StatusCode::BAD_REQUEST);
+  }
+  let temp = f.ids("reserve", 1).await["temp_ids"][0].clone();
+  let reservation =
+    ns.receipt(&format!("{:x}", Sha256::digest(b"reserve")));
+  let mut record: Value = rmp_serde::from_slice(
+    &f.store.get(&reservation).await.unwrap().unwrap(),
+  )
+  .unwrap();
+  let expires = SystemTime::now()
+    .duration_since(UNIX_EPOCH)
+    .unwrap()
+    .as_secs()
+    + 2;
+  record["reservation"]["ids"]["expires_at"] = json!(expires);
+  let mut update = Batch::default();
+  put(&mut update, reservation, encode(&record).unwrap());
+  assert!(f.store.commit(update).await.unwrap());
+  let baseline = f.store.scan("documents/").await.unwrap();
+  let req = json!({"request_id":"late","base_revision":"0","operations":[{"op":"insert",
+    "target":f.doc["doc-root"]["anchor"], "position":"last_child","node":{"type":"paragraph","key":temp,"children":[]}}]});
+  let status =
+    tokio::time::timeout(Duration::from_secs(6), async {
+      tokio::join!(f.edit(&req), async {
+        gate.reached.notified().await;
+        let wait = (UNIX_EPOCH + Duration::from_secs(expires))
+          .duration_since(SystemTime::now())
+          .unwrap_or_default();
+        tokio::time::sleep(wait).await;
+        gate.resume.notify_one();
+      })
+      .0
+      .0
+    })
+    .await
+    .unwrap();
+  assert_eq!(status, StatusCode::BAD_REQUEST);
+  assert_eq!(
+    f.store.scan("documents/").await.unwrap(),
+    baseline
+  );
+}
+
+#[tokio::test]
+async fn invalid_intermediate_subtree_cannot_be_masked_by_a_later_operation()
+ {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let p = &f.doc["doc-root"]["children"][0];
+  let base = f.store.scan("documents/").await.unwrap();
+  let req = json!({"request_id":"batch","base_revision":"0","operations":[
+    {"op":"replace","target":p["key"],"node":{"type":"text","text":"wrong block"}},
+    {"op":"replace","target":p["key"],"node":{"type":"paragraph","children":[]}}
+  ]});
+  assert_eq!(f.edit(&req).await.0, StatusCode::BAD_REQUEST);
+  assert_eq!(f.store.scan("documents/").await.unwrap(), base);
+}

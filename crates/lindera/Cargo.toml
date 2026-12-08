@@ -1,0 +1,18 @@
+[package]
+name = "sousarc-lindera"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+lindera = { version = "=7.3.0", default-features = false, features = ["analysis", "mmap"] }
+sha2 = "0.10"
+sousarc-search = { path = "../search" }
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sousarc-model.workspace = true
+sousarc-ssdf = { path = "../ssdf" }
+tempfile = "3"
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }

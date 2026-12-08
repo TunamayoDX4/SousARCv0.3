@@ -1,0 +1,12 @@
+[package]
+name = "sousarc-mcp"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rmcp.workspace = true
+tokio.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true

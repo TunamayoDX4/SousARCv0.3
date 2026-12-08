@@ -1,2 +1,2 @@
-[build]
-build-dir = "/work/rust/targets/sousarc"
+[alias]
+xtask = "run --locked --package xtask --"

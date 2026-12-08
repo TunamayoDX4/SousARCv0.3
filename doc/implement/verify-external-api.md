@@ -1,0 +1,69 @@
+# 公開文書APIをHTTPSで検証する
+
+`cargo xtask verify-external-api`を使うと、配信サーバーの公開入口で、検索結果のハンドルを使って、文書の詳細、有効期限、直属の親と子、本文のエクスポートを確認できます。検証には、対象のBookまたはWorkshopの読み取り権限を持つPAT、または公開入口`/api/v1/external`向けに発行されたOAuthアクセストークンを使います。
+
+リポジトリのルートで実行します。次のBashの例では、入力したトークンを画面に表示せず、標準入力で渡します。開発用証明書で起動した配信サーバーには、`--ca-cert`で公開向けCAのPEMファイルを指定します。公開CAの証明書を使う場合は、このオプションを省略できます。
+
+```bash
+IFS= read -r -s -p 'Bearer token: ' token
+printf '\n'
+printf '%s\n' "$token" | cargo xtask verify-external-api \
+  --origin https://localhost:8443 --token-stdin \
+  --ca-cert target/local-config/certs/public-ca.pem
+unset token
+```
+
+自動実行ではトークンを環境変数`SOUSARC_EXTERNAL_API_TOKEN`から渡せます。その場合は`--token-stdin`を省略します。検索語の既定値は`交換札`です。トークンの対象にこの語を含む文書がなければ、SSDF本文に含まれる語を`--query`で指定してください。
+
+## Cloudflare経由で検索を確認する
+
+公開ホストの `/api/v1/external/search` に認証なしで `OPTIONS` を送ると、配信サーバーは `204`、`Allow: QUERY, OPTIONS`、`Accept-Query: application/json` を返します。上の検証CLIで同じホストを指定すると、Bearer認証とJSON本文を伴う `QUERY` が検索結果を返すところまで確認できます。Cloudflareでメソッドを制限している場合は、外部検索には `QUERY` と `OPTIONS`、ブラウザー検索の `/api/v1/search` には加えて `GET` と `HEAD` を許可してください。拒否された場合はSecurity Eventsで対象ホスト、パス、メソッドに一致したルールを確認します。[Cloudflareのメソッド制限](https://developers.cloudflare.com/use-cases/solutions/discover-secure-api-endpoints/) · [Security Events](https://developers.cloudflare.com/waf/analytics/security-events/)
+
+## ブラウザーで複数ホップの結果を確認する
+
+閲覧できる祖先や子孫が複数階層にある文書を使うと、距離を指定した周辺関係の応答とページ送りを確認できます。
+
+1. 「オプション」→「API設定」→「API検証」で「HTTP」を選び、操作欄で「周辺関係の取得」を選びます。読み取り用のBearerトークンと文書ハンドルを入力し、「関係の種類」は「祖先と子孫」を選びます。
+2. 「ホップ数（任意）」を空欄にして送信し、`parent` と `items` が返り、各サマリで `hop` が省略されることを確認します。
+3. 最大距離2以上を指定できる配備先では、「ホップ数（任意）」に `2`、「取得件数（任意）」に `1` を入力して送信します。`ancestors` と `items` の合計が1件以内で、返された各サマリの `hop` が1か2であることを確認します。
+4. `next_cursor` があれば「カーソル（任意）」に貼り付け、同じ条件で次のページを取得します。距離2の結果だけを確認する場合は、カーソルを消して「ホップ数（任意）」に `2..=2` を入力します。
+
+ページ送りの条件やエラーの意味は、外部APIの仕様を参照してください。[周辺関係の取得](external-api.md#周辺関係の取得)
+
+## 検証用Pageを作成して書き込みを確認する
+
+書き込みも確認する場合は、読み取りと書き込みが許可されたトークンを使い、上のコマンドに`--parent-handle HANDLE`を追加します。`HANDLE`には、同じ利用者が取得した検証用BookまたはPageの文書ハンドルを指定します。親文書のUUIDが分かっている場合は、`POST /api/v1/external/handles`に`{"key":"<UUID>"}`を送り、応答の`handle`を取得できます。
+
+指定した親の下に`xtask-external-…`というIDのPageを作成し、タイトルの変更、ノードIDの予約、ノードの挿入と同一要求の再送を確認します。作成したPageは失敗時も残ります。端末に表示されるIDで確認できます。
+
+成功時は各検証の結果を表示します。失敗時は処理名とHTTP状態または検証エラーを表示し、異常終了します。トークン、検索結果の本文、サーバーが返したエラー本文は表示しません。[外部APIの契約](external-api.md)
+
+## 両方のストレージでブラウザー試験を再現する
+
+以下の試験で、公開HTTPSのMCPと文書APIをfjallとPostgreSQLの両方で確認できます。リポジトリのルートで実行してください。PostgreSQLにはUTF-8の試験用DBとスキーマ作成権限のある利用者を用意し、`psql` を利用できる状態で `SOUSARC_TEST_DATABASE_URL` に接続URLを設定します。各試験は専用のスキーマを作り、終了時に削除します。fjallだけを試す場合は、試験コマンドに `--project=fjall` を追加できます。[全E2Eの準備](run.md#公開httpsのe2eを両方のdbで実行する)
+
+公開CIMDの試験には、`authorization_code` と `refresh_token` に対応し、`http://127.0.0.1/` を戻り先に登録した公開クライアントのメタデータURLを `SOUSARC_TEST_CIMD_URL` に設定します。戻り先のパスが `/` と異なる場合は `SOUSARC_TEST_CIMD_CALLBACK_PATH` も設定してください。メタデータURLを省略すると、その試験だけがスキップされます。
+
+```bash
+npm --prefix web ci
+npm --prefix web exec -- playwright install chromium firefox webkit
+npm --prefix web run build
+cargo build --locked -p sousarc-authority -p sousarc-content -p xtask
+npm --prefix web run test:e2e -- mcp-functional.spec.ts browsing.spec.ts external-api.spec.ts external-api-options.spec.ts \
+  account-integrations.spec.ts options.spec.ts oauth-cimd.spec.ts search-connectors.spec.ts reader-actions.spec.ts
+```
+
+`mcp-functional.spec.ts`は、MCPの両対応版での初期化、検索方式と前処理、文書・節・表セルの出力形式を確認します。`external-api.spec.ts`では、文書やノードをHTTPで保存し、MCPで検索・読み込みできることを確認します。`browsing.spec.ts`では、見出しUUIDと索引のページ送り、複数セッションの現在地と履歴、同時移動の競合、無操作期限を確認します。
+
+親子・タグ・双方向のローカルリンク、配信サーバー再起動後のハンドル再利用、HTTPS検証CLI、オプション画面のトークン管理も試験します。
+
+Firefox、WebKit、Chromiumでは、オプション画面からPATを発行し、MCPのツール一覧を取得して検索を実行します。公開CIMDを指定した場合は、文書APIとMCPのそれぞれで、メタデータ取得、ブラウザーでの同意、コード交換、トークン更新と接続解除を確認します。
+
+### 辞書を使うMCP検索を確認する
+
+展開したIPADICまたはIPADIC-NEologdを使って、MCPの形態素解析とBM25の検索結果を文書APIと照合できます。`SOUSARC_TEST_SEARCH_DICTIONARY`に、辞書の`metadata.json`があるディレクトリを指定して実行します。次のパスは指定例です。 [辞書の配置](lindera.md#辞書の配置)
+
+```bash
+SOUSARC_TEST_SEARCH_DICTIONARY=/path/to/lindera-ipadic \
+  npm --prefix web run test:e2e -- mcp-functional.spec.ts -g '各方式'
+```

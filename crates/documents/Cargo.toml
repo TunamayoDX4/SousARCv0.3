@@ -1,0 +1,34 @@
+[package]
+name = "sousarc-documents"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sousarc-transport = { path = "../transport" }
+anyhow.workspace = true
+async-trait.workspace = true
+base64 = "0.22"
+sha2 = "0.10"
+axum.workspace = true
+rmp-serde.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sousarc-lindera = { path = "../lindera" }
+sousarc-model.workspace = true
+sousarc-search = { path = "../search" }
+sousarc-ssdf = { path = "../ssdf" }
+sousarc-store.workspace = true
+tokio.workspace = true
+tracing = "0.1"
+url = "2"
+uuid.workspace = true
+
+[dev-dependencies]
+sousarc-fjall = { path = "../fjall" }
+sousarc-postgres = { path = "../postgres" }
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+
+[[example]]
+name = "editor-e2e-tags"
+path = "../../web/tests/e2e/fixtures/editor-tags/main.rs"

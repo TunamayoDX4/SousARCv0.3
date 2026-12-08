@@ -1,0 +1,53 @@
+{
+  "request_id": "old-table-save",
+  "base_revision": "0",
+  "body": {
+    "schema_version": 1,
+    "doc-root": {
+      "type": "section",
+      "anchor": "AAAAAAAAAAE",
+      "heading": {
+        "level": 1,
+        "title": "Tables"
+      },
+      "children": [
+        {
+          "type": "table",
+          "anchor": "AAAAAAAAAAI",
+          "caption": "Example",
+          "children": [
+            {
+              "type": "table_row",
+              "key": "AAAAAAAAAAM",
+              "children": [
+                {
+                  "type": "table_cell",
+                  "key": "AAAAAAAAAAQ",
+                  "header": true,
+                  "children": []
+                },
+                {
+                  "type": "table_cell",
+                  "key": "AAAAAAAAAAU",
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type": "table_row",
+              "key": "AAAAAAAAAAY",
+              "children": [
+                {
+                  "type": "table_cell",
+                  "key": "AAAAAAAAAAc",
+                  "header": true,
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

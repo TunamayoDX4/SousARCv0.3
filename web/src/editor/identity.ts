@@ -1,0 +1,210 @@
+import { Fragment, Mark, Slice, type Node as PMNode } from 'prosemirror-model'
+import { Plugin, type Transaction } from 'prosemirror-state'
+import { Mapping, ReplaceStep, dropPoint } from 'prosemirror-transform'
+import { normalizeTableSlice, rejectedTableSlice } from './tableClipboard.ts'
+import { textWithBreaks } from './adapter.ts'
+import { isCell } from './tableModel.ts'
+import { newKey, schema, wrappers } from './schema.ts'
+
+type Occurrence = {
+  from: number
+  to: number
+  key: string | null
+  attr?: 'anchor' | 'key'
+  mark?: Mark
+  depth?: number
+}
+
+// One occurrence per SSDF node, including one range for the whole lifetime of each open wrapper.
+// A disjoint continuation (after a split or partial mark change) is a new SSDF node.
+function occurrences(doc: PMNode): Occurrence[] {
+  const result: Occurrence[] = []
+  doc.descendants((node, pos) => {
+    const attr = 'anchor' in node.attrs ? 'anchor' : 'key' in node.attrs ? 'key' : undefined
+    if (attr) result.push({ from: pos, to: pos + 1, key: node.attrs[attr], attr })
+    if (!node.isTextblock) return
+    if (!node.type.allowsMarkType(schema.marks.text_key)) return false
+    let open: Occurrence[] = []
+    let leaf: Occurrence | undefined
+    node.forEach((child, offset, index) => {
+      const from = pos + 1 + offset, to = from + child.nodeSize
+      const path = wrappers(child.marks)
+      let shared = 0
+      while (shared < open.length && shared < path.length && open[shared].mark!.eq(path[shared])) {
+        open[shared++].to = to
+      }
+      open.length = shared
+      for (let depth = shared; depth < path.length; depth++) {
+        const mark = path[depth]
+        const wrapper = { from, to, key: mark.attrs.key, mark, depth }
+        result.push(wrapper)
+        open.push(wrapper)
+      }
+      if (child.isText || child.type === schema.nodes.hard_break || child.attrs.leaf) {
+        // A text/code leaf spans its hard breaks, with the same wrappers and key throughout.
+        if (leaf && Mark.sameSet(node.child(index - 1).marks, child.marks)) leaf.to = to
+        else {
+          const mark = schema.marks.text_key.isInSet(child.marks)
+          leaf = { from, to, key: mark?.attrs.key ?? null, mark }
+          result.push(leaf)
+        }
+      } else leaf = undefined
+    })
+    return false
+  })
+  return result
+}
+
+function repair(tr: Transaction, before: PMNode, mapping: Mapping) {
+  const all = occurrences(tr.doc)
+  const owners = new Map<string, Occurrence>()
+  const duplicates = new Map<string, Occurrence[]>()
+  for (const item of all) {
+    if (!item.key) continue
+    const first = owners.get(item.key)
+    if (!first) owners.set(item.key, item)
+    else {
+      const group = duplicates.get(item.key) ?? [first]
+      group.push(item)
+      duplicates.set(item.key, group)
+    }
+  }
+  // When a copy was inserted before its source, the mapped original gets first claim.
+  // In a move only one occurrence survives. On a split the original start stays in the left piece.
+  if (duplicates.size) {
+    for (const old of occurrences(before)) {
+      if (!old.key) continue
+      const group = duplicates.get(old.key)
+      if (!group) continue
+      const pos = mapping.map(old.from, 1)
+      const original = group.find(item => item.from <= pos && pos < item.to)
+      if (original) owners.set(old.key, original)
+    }
+  }
+  for (const item of all) {
+    let key = item.key
+    if (!key || owners.get(key) !== item) {
+      do { key = newKey() } while (owners.has(key))
+      owners.set(key, item)
+    }
+    if (key === item.key && (item.depth === undefined || item.mark?.attrs.depth === item.depth)) continue
+    if (item.attr) tr.setNodeAttribute(item.from, item.attr, key)
+    else {
+      const mark = item.mark
+      if (mark) tr.removeMark(item.from, item.to, mark)
+      const type = mark?.type ?? schema.marks.text_key
+      tr.addMark(item.from, item.to, type.create({ ...mark?.attrs, key, depth: item.depth }))
+    }
+  }
+}
+
+// Rekey at the clipboard boundary, before identical adjacent text has a chance to merge.
+// Keep a shared wrapper shared throughout a slice, including nested wrappers of the same type.
+export function freshSlice(slice: Slice, inherited: readonly Mark[] = []): Slice {
+  const keys = new Map<string, string>()
+  function fresh(key: string | null) {
+    if (!key) return newKey()
+    if (!keys.has(key)) keys.set(key, newKey())
+    return keys.get(key)!
+  }
+  function copy(node: PMNode): PMNode {
+    const marks = node.marks.map(mark => 'key' in mark.attrs && !inherited.includes(mark)
+      ? mark.type.create({ ...mark.attrs, key: fresh(mark.attrs.key) }) : mark)
+    if (node.isText) return node.mark(marks)
+    const attrs = { ...node.attrs }
+    for (const name of ['anchor', 'key']) if (name in attrs) attrs[name] = fresh(attrs[name])
+    return node.type.create(attrs, node.children.map(copy), marks)
+  }
+  return new Slice(Fragment.fromArray(slice.content.content.map(copy)), slice.openStart, slice.openEnd)
+}
+
+// Fragment joins adjacent text immediately. Inserting an existing inline node can thus erase
+// the duplication boundary before repair sees the resulting document. Recover it from the
+// original ReplaceStep. Typed text has a new node object, even when its marks were inherited.
+function separateInlineCopies(transactions: readonly Transaction[], mapping: Mapping, tr: Transaction) {
+  let mapIndex = 0
+  for (const transaction of transactions) {
+    for (const [i, step] of transaction.steps.entries()) {
+      const index = mapIndex++
+      if (!(step instanceof ReplaceStep) || step.from !== step.to || !step.slice.content.firstChild?.isInline) continue
+      const inserted = step.slice.content.content
+      if (!inserted.some(node => node.marks.some(mark => mark.attrs.key))) continue
+      const nodes = new Set(inserted)
+      const surviving = new Set<PMNode>()
+      const original = mapping.slice(index)
+      transaction.docs[i].descendants((node, pos) => {
+        if (nodes.has(node) && original.map(pos, 1) < original.map(pos + node.nodeSize, -1)) surviving.add(node)
+      })
+      if (!surviving.size) continue
+      const copied = freshSlice(step.slice).content
+      const subsequent = mapping.slice(index + 1)
+      step.slice.content.forEach((node, offset, child) => {
+        if (!surviving.has(node)) return
+        const from = subsequent.map(step.from + offset, 1)
+        const to = subsequent.map(step.from + offset + node.nodeSize, -1)
+        if (to <= from) return
+        node.marks.forEach((mark, m) => {
+          if (!('key' in mark.attrs) || !tr.doc.rangeHasMark(from, to, mark)) return
+          tr.removeMark(from, to, mark)
+          tr.addMark(from, to, copied.child(child).marks[m])
+        })
+      })
+    }
+  }
+}
+
+export const identityPlugin = new Plugin({
+  appendTransaction(transactions, before, after) {
+    if (!transactions.some(tr => tr.docChanged)) return
+    const mapping = new Mapping()
+    transactions.forEach(tr => mapping.appendMapping(tr.mapping))
+    const tr = after.tr
+    separateInlineCopies(transactions, mapping, tr)
+    repair(tr, before.doc, mapping)
+    if (!tr.docChanged) return
+    if (after.storedMarks) tr.ensureMarks(after.storedMarks)
+    return tr
+  },
+  props: {
+    clipboardTextParser(text, $context, _plain, view) {
+      // Plain text inherits the insertion context. It owns fresh leaves, and may continue
+      // the surrounding keyed strong/emphasis/link across the paste in the same paragraph.
+      const marks = (view.state.storedMarks ?? $context.marks()).filter(mark => mark.type !== schema.marks.text_key)
+      const normalized = text.replace(/\r\n?/g, '\n')
+      if (isCell($context.parent)) return new Slice(Fragment.fromArray(textWithBreaks(normalized, marks)), 0, 0)
+      // Headings and captions only accept text. Keep their existing line-by-line paste.
+      const separator = $context.parent.isTextblock && !$context.parent.type.allowsMarkType(schema.marks.text_key)
+        ? '\n' : /\n[^\S\n]*\n/u
+      const blocks = normalized.split(separator).map(paragraph =>
+        schema.nodes.paragraph.create(null, textWithBreaks(paragraph, marks)))
+      return Slice.maxOpen(Fragment.fromArray(blocks))
+    },
+    transformPasted(slice, view) {
+      const normalized = normalizeTableSlice(slice)
+      if (normalized === rejectedTableSlice || slice === view.dragging?.slice) return normalized
+      // Only the plain-text parser reuses these exact mark objects. HTML marks are parsed
+      // independently, including marks with the same key copied from this document.
+      const inherited = (view.state.storedMarks ?? view.state.selection.$from.marks())
+        .filter(mark => mark.type !== schema.marks.text_key)
+      return freshSlice(normalized, inherited)
+    },
+    handlePaste(view, _event, slice) {
+      if (slice === rejectedTableSlice) return true
+      if (!slice.content.size) return false
+      // Native plain-text paste normally overwrites the single pasted node's marks with
+      // the cursor's marks, which would also overwrite its new text key.
+      view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste'))
+      return true
+    },
+    handleDrop(view, event, slice, moved) {
+      if (slice === rejectedTableSlice) return true
+      if (moved || !view.dragging) return false
+      const hit = view.posAtCoords({ left: event.clientX, top: event.clientY })
+      if (!hit) return false
+      const pos = dropPoint(view.state.doc, hit.pos, slice) ?? hit.pos
+      view.dispatch(view.state.tr.replaceRange(pos, pos, freshSlice(slice)).scrollIntoView().setMeta('uiEvent', 'drop'))
+      view.focus()
+      return true
+    },
+  },
+})

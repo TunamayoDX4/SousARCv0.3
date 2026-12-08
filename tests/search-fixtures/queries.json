@@ -1,0 +1,138 @@
+[
+  {
+    "query": "sprites-money",
+    "category": "id",
+    "expected": [
+      {
+        "id": "sprites-money",
+        "entry_key": "01a1cdde-1b0b-7fde-8102-7cfcf0df912f",
+        "anchor": null
+      }
+    ],
+    "notes": "ID exact; null anchor denotes entry-level result."
+  },
+  {
+    "query": "交換札",
+    "category": "plain_term",
+    "expected": [
+      {
+        "id": "sprites-money",
+        "entry_key": "01a1cdde-1b0b-7fde-8102-7cfcf0df912f",
+        "anchor": "_FbFaMe64-c",
+        "field": "heading",
+        "source_text": "交換札の仕組み"
+      }
+    ],
+    "notes": "Known relevant section; other relevant hits may exist."
+  },
+  {
+    "query": "道具",
+    "category": "ambiguous",
+    "expected": [
+      {
+        "id": "sprites-technology",
+        "entry_key": "01a1cdde-1b0b-7fde-8102-7cfcf0df912e",
+        "anchor": "l9E67d7Umoo",
+        "field": "heading",
+        "source_text": "素材と道具"
+      },
+      {
+        "id": "sprites-technology",
+        "entry_key": "01a1cdde-1b0b-7fde-8102-7cfcf0df912e",
+        "anchor": "v1ETWvay89o",
+        "field": "body",
+        "source_text": "道具には持ち主の印に加え、修理した人の小さな印が残ります。壊れた箇所を隠すのではなく、どのように直したかを次の使い手へ伝えます。"
+      }
+    ],
+    "notes": "Multiple relevant sections in one document; ranking is not specified."
+  },
+  {
+    "query": "交換札 共同体",
+    "category": "multi_term",
+    "expected": [
+      {
+        "id": "sprites-money",
+        "entry_key": "01a1cdde-1b0b-7fde-8102-7cfcf0df912f",
+        "anchor": "dWZKQ9V4jCc",
+        "field": "body",
+        "source_text": "スプライトの小さな取引では、物々交換と共同体ごとの交換札を併用します。札そのものより、誰がどの仕事を引き受けたかという記録が大切にされます。"
+      }
+    ],
+    "notes": "AND terms co-occur in one fragment."
+  },
+  {
+    "query": "修理する",
+    "category": "inflection",
+    "expected": [
+      {
+        "id": "sprites-technology",
+        "entry_key": "01a1cdde-1b0b-7fde-8102-7cfcf0df912e",
+        "anchor": "v1ETWvay89o",
+        "field": "body",
+        "source_text": "道具には持ち主の印に加え、修理した人の小さな印が残ります。壊れた箇所を隠すのではなく、どのように直したかを次の使い手へ伝えます。"
+      }
+    ],
+    "notes": "Semantic relevance for morphological experiment, not a required literal match."
+  },
+  {
+    "query": "交換札の仕組み",
+    "category": "heading",
+    "expected": [
+      {
+        "id": "sprites-money",
+        "entry_key": "01a1cdde-1b0b-7fde-8102-7cfcf0df912f",
+        "anchor": "_FbFaMe64-c",
+        "field": "heading",
+        "source_text": "交換札の仕組み"
+      }
+    ]
+  },
+  {
+    "query": "春になってからの種まきの手伝い。",
+    "category": "table",
+    "expected": [
+      {
+        "id": "sprites-money",
+        "entry_key": "01a1cdde-1b0b-7fde-8102-7cfcf0df912f",
+        "anchor": "_FbFaMe64-c",
+        "field": "body",
+        "source_text": "春になってからの種まきの手伝い。"
+      }
+    ],
+    "notes": "Table cell belongs to enclosing section, not table anchor."
+  },
+  {
+    "query": "ｽﾌﾟﾗｲﾄ",
+    "category": "normalization",
+    "expected": [
+      {
+        "id": "sprites-money",
+        "entry_key": "01a1cdde-1b0b-7fde-8102-7cfcf0df912f",
+        "anchor": "dWZKQ9V4jCc",
+        "field": "heading",
+        "source_text": "スプライトの通貨"
+      }
+    ],
+    "notes": "Desired width-normalization relevance; contract does not mandate NFKC."
+  },
+  {
+    "query": "架空検索語彙未存在987654321",
+    "category": "no_match",
+    "expected": [],
+    "notes": "Negative control for the seven sample documents."
+  },
+  {
+    "query": "スプライト",
+    "category": "named_entity",
+    "expected": [
+      {
+        "id": "sprites-money",
+        "entry_key": "01a1cdde-1b0b-7fde-8102-7cfcf0df912f",
+        "anchor": "dWZKQ9V4jCc",
+        "field": "heading",
+        "source_text": "スプライトの通貨"
+      }
+    ],
+    "notes": "Fictional proper name in the sample; tokenization varies by dictionary."
+  }
+]

@@ -1,0 +1,800 @@
+//! Fetch a public client's metadata through public PKI. DNS is consulted
+//! once, before building a transport restricted to the approved addresses.
+use super::{Error, Result, Scopes};
+use reqwest::{
+  dns::{Addrs, Name, Resolve, Resolving},
+  header,
+};
+use serde::{Deserialize, Deserializer};
+use std::{
+  collections::HashMap,
+  net::{IpAddr, SocketAddr},
+  sync::{Arc, Mutex},
+  time::{Duration, Instant, SystemTime},
+};
+use tokio::{net::lookup_host, sync::Semaphore};
+use url::{Host, Url};
+
+const MAX_BYTES: usize = 16 * 1024;
+const MAX_CACHE: usize = 256;
+const MAX_AGE: u64 = 300;
+const DEADLINE: Duration = Duration::from_secs(5);
+
+pub(super) struct Clients {
+  cache: Mutex<HashMap<String, (Instant, Arc<Client>)>>,
+  fetch_slots: Semaphore,
+}
+impl Default for Clients {
+  fn default() -> Self {
+    Self {
+      cache: Default::default(),
+      fetch_slots: Semaphore::new(8),
+    }
+  }
+}
+
+#[derive(Deserialize)]
+pub(super) struct Client {
+  client_id: String,
+  pub(super) client_name: String,
+  redirect_uris: Vec<String>,
+  #[serde(default, deserialize_with = "present")]
+  token_endpoint_auth_method: Option<String>,
+  #[serde(default, deserialize_with = "present")]
+  token_endpoint_auth_methods_supported: Option<Vec<String>>,
+  #[serde(default, deserialize_with = "present")]
+  grant_types: Option<Vec<String>>,
+  #[serde(default, deserialize_with = "present")]
+  scope: Option<String>,
+  #[serde(default, deserialize_with = "present")]
+  response_types: Option<Vec<String>>,
+}
+
+fn present<'de, D, T>(
+  deserializer: D,
+) -> std::result::Result<Option<T>, D::Error>
+where
+  D: Deserializer<'de>,
+  T: Deserialize<'de>,
+{
+  T::deserialize(deserializer).map(Some)
+}
+
+impl Client {
+  fn validate(&self, id: &str) -> Result<()> {
+    let auth_none = self
+      .token_endpoint_auth_method
+      .as_deref()
+      .is_none_or(|v| v == "none")
+      && self
+        .token_endpoint_auth_methods_supported
+        .as_ref()
+        .is_none_or(|v| {
+          v.iter().any(|m| m == "none")
+            && !v.iter().any(|m| m.starts_with("client_secret"))
+        });
+    if self.client_id != id
+      || !auth_none
+      || self.client_name.trim().is_empty()
+      || self.client_name.len() > 256
+      || self.redirect_uris.is_empty()
+      || self.redirect_uris.len() > 64
+      || self.scope.as_deref().is_some_and(|value| {
+        // RFC 6749 scope-token. A client may also name scopes used by other servers.
+        value.split(' ').any(|token| {
+          token.is_empty()
+            || !token.bytes().all(
+              |b| matches!(b, 0x21 | 0x23..=0x5b | 0x5d..=0x7e),
+            )
+        })
+      })
+      || !self
+        .redirect_uris
+        .iter()
+        .all(|u| redirect_url(u).is_ok())
+      || !self.grant_types.as_ref().is_none_or(|v| {
+        v.iter().any(|s| s == "authorization_code")
+      })
+      || !self
+        .response_types
+        .as_ref()
+        .is_none_or(|v| v.iter().any(|s| s == "code"))
+    {
+      return Err(Error::Client);
+    }
+    Ok(())
+  }
+  pub(super) fn permits(&self, uri: &str) -> bool {
+    if self.redirect_uris.iter().any(|s| s == uri) {
+      return true;
+    }
+    let Some(parts) = loopback_parts(uri) else {
+      return false;
+    };
+    self
+      .redirect_uris
+      .iter()
+      .any(|s| loopback_parts(s) == Some(parts))
+  }
+  pub(super) fn check_scope(
+    &self,
+    scopes: Scopes,
+  ) -> Result<()> {
+    if let Some(ceiling) = &self.scope
+      && !scopes
+        .names()
+        .split(' ')
+        .all(|name| ceiling.split(' ').any(|s| s == name))
+    {
+      return Err(Error::Scope);
+    }
+    Ok(())
+  }
+  pub(super) fn refresh(&self) -> bool {
+    self
+      .grant_types
+      .as_ref()
+      .is_some_and(|v| v.iter().any(|s| s == "refresh_token"))
+  }
+}
+
+// RFC 8252 §7.3. Keep the raw components: URL normalization would also
+// equate distinct spellings of the address, path and query.
+fn loopback_parts(raw: &str) -> Option<(&str, &str, &str)> {
+  let (scheme, tail) = raw.split_once("://")?;
+  if !scheme.eq_ignore_ascii_case("http") {
+    return None;
+  }
+  let (authority, suffix) = tail
+    .split_at(tail.find(['/', '?', '#']).unwrap_or(tail.len()));
+  let host = match authority.rsplit_once(':') {
+    Some((host, port))
+      if port.bytes().all(|b| b.is_ascii_digit()) =>
+    {
+      port.parse::<u16>().ok()?;
+      host
+    }
+    _ => authority,
+  };
+  let ip = host
+    .strip_prefix('[')
+    .and_then(|v| v.strip_suffix(']'))
+    .unwrap_or(host);
+  ip.parse::<IpAddr>()
+    .ok()?
+    .is_loopback()
+    .then_some((scheme, host, suffix))
+}
+
+fn absolute_url(raw: &str) -> Result<Url> {
+  let (_, tail) = raw.split_once("://").ok_or(Error::Client)?;
+  let authority =
+    tail.split(['/', '?', '#']).next().unwrap_or("");
+  if raw.len() > 2048
+    || raw
+      .bytes()
+      .any(|b| b <= 0x20 || b == 0x7f || b == b'\\')
+    || authority.is_empty()
+    || authority.contains('@')
+  {
+    return Err(Error::Client);
+  }
+  let url = Url::parse(raw).map_err(|_| Error::Client)?;
+  if url.host().is_none() || url.fragment().is_some() {
+    return Err(Error::Client);
+  }
+  Ok(url)
+}
+pub(super) fn identifier(raw: &str) -> Result<Url> {
+  let url = absolute_url(raw)?;
+  let path = raw.split(['?', '#']).next().unwrap_or("");
+  if url.scheme() != "https"
+    || url.path() == "/"
+    || url.query().is_some()
+    || path.split('/').any(|s| {
+      matches!(
+        s.to_ascii_lowercase().replace("%2e", ".").as_str(),
+        "." | ".."
+      )
+    })
+  {
+    return Err(Error::Client);
+  }
+  match url.host().ok_or(Error::Client)? {
+    Host::Domain(d) => {
+      let d = d.trim_end_matches('.');
+      if !d.contains('.')
+        || d.ends_with(".localhost")
+        || d.ends_with(".local")
+      {
+        return Err(Error::Client);
+      }
+    }
+    Host::Ipv4(ip) if !public(ip.into()) => {
+      return Err(Error::Client);
+    }
+    Host::Ipv6(ip) if !public(ip.into()) => {
+      return Err(Error::Client);
+    }
+    _ => {}
+  }
+  Ok(url)
+}
+pub(super) fn redirect_url(raw: &str) -> Result<Url> {
+  let url = absolute_url(raw)?;
+  let loopback = match url.host() {
+    Some(Host::Ipv4(ip)) => ip.is_loopback(),
+    Some(Host::Ipv6(ip)) => ip.is_loopback(),
+    Some(Host::Domain("localhost")) => true,
+    _ => false,
+  };
+  if !(url.scheme() == "https"
+    || (url.scheme() == "http" && loopback))
+    || url.query_pairs().any(|(k, _)| {
+      matches!(k.as_ref(), "code" | "state" | "iss" | "error")
+    })
+  {
+    return Err(Error::Client);
+  }
+  Ok(url)
+}
+fn public(ip: IpAddr) -> bool {
+  match ip {
+    IpAddr::V4(v) => {
+      let [a, b, c, _] = v.octets();
+      !v.is_private()
+        && !v.is_loopback()
+        && !v.is_link_local()
+        && !v.is_documentation()
+        && a != 0
+        && v.octets() != [168,63,129,16] // Azure platform virtual address
+        && a < 224
+        && !(a == 100 && (64..128).contains(&b))
+        && !(a == 198 && (18..=19).contains(&b))
+        && !(a == 192
+          && ((b == 0 && c == 0) || (b == 88 && c == 99)))
+    }
+    IpAddr::V6(v) => {
+      let [first, second, ..] = v.segments();
+      // Only global unicast; exclude transition, benchmark, reserved and
+      // documentation blocks, including 6to4 (embedded IPv4 destinations).
+      first >> 13 == 1
+        && !(first == 0x2001
+          && (second < 0x200 || second == 0xdb8))
+        && first != 0x2002
+        && first != 0x3ffe
+        && !(first == 0x3fff && second < 0x1000)
+    }
+  }
+}
+
+struct Pinned(Vec<SocketAddr>);
+impl Resolve for Pinned {
+  fn resolve(&self, _: Name) -> Resolving {
+    let addresses = self.0.clone();
+    Box::pin(async move {
+      Ok(Box::new(addresses.into_iter()) as Addrs)
+    })
+  }
+}
+
+fn cache_age(
+  headers: &header::HeaderMap,
+  received: SystemTime,
+  response_delay: Duration,
+) -> u64 {
+  let mut max_age = None;
+  let mut shared_max_age = None;
+  for h in headers.get_all(header::CACHE_CONTROL) {
+    let Ok(s) = h.to_str() else { return 0 };
+    for directive in s.split(',').map(str::trim) {
+      // An ambiguous list (such as a comma inside a quoted extension)
+      // can safely be used for this request without caching it.
+      if directive.contains('\\')
+        || !directive.matches('"').count().is_multiple_of(2)
+      {
+        return 0;
+      }
+      let (name, value) =
+        directive.split_once('=').unwrap_or((directive, ""));
+      let slot = match name.trim().to_ascii_lowercase().as_str()
+      {
+        "no-cache" | "no-store" | "private" => return 0,
+        "max-age" => &mut max_age,
+        "s-maxage" => &mut shared_max_age,
+        _ => continue,
+      };
+      let value = value.trim();
+      let seconds = value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or(value);
+      if !seconds.bytes().all(|b| b.is_ascii_digit()) {
+        return 0;
+      }
+      let Ok(seconds) = seconds.parse::<u64>() else {
+        return 0;
+      };
+      if slot.replace(seconds).is_some() {
+        return 0;
+      }
+    }
+  }
+  let date_value = |v: &header::HeaderValue| {
+    httpdate::parse_http_date(v.to_str().ok()?).ok()
+  };
+  let date = match headers.get(header::DATE) {
+    None => received,
+    Some(v) => match date_value(v) {
+      Some(date) => date,
+      None => return 0,
+    },
+  };
+  let lifetime =
+    shared_max_age
+      .or(max_age)
+      .unwrap_or_else(|| match headers.get(header::EXPIRES) {
+        None => MAX_AGE,
+        Some(v) => date_value(v)
+          .and_then(|t| t.duration_since(date).ok())
+          .map_or(0, |d| d.as_secs()),
+      });
+  let age = match headers.get(header::AGE) {
+    None => 0,
+    Some(v) => v
+      .to_str()
+      .ok()
+      .and_then(|v| v.parse().ok())
+      .unwrap_or(u64::MAX),
+  };
+  // RFC 9111 §4.2.3: Date and Age independently estimate current age.
+  let apparent_age =
+    received.duration_since(date).unwrap_or_default();
+  let corrected_age =
+    Duration::from_secs(age).saturating_add(response_delay);
+  Duration::from_secs(lifetime.min(MAX_AGE))
+    .saturating_sub(apparent_age.max(corrected_age))
+    .as_secs()
+}
+
+impl Clients {
+  pub(super) async fn get(
+    &self,
+    id: &str,
+  ) -> Result<Arc<Client>> {
+    let url = identifier(id)?;
+    if let Some((_, client)) = self
+      .cache
+      .lock()
+      .map_err(|_| Error::Service)?
+      .get(id)
+      .filter(|(until, _)| *until > Instant::now())
+    {
+      return Ok(client.clone());
+    }
+    let _permit = self
+      .fetch_slots
+      .try_acquire()
+      .map_err(|_| Error::Busy)?;
+    let (client, ttl) =
+      tokio::time::timeout(DEADLINE, fetch(url, id))
+        .await
+        .map_err(|_| Error::Service)??;
+    self.remember(id, client, ttl)
+  }
+
+  pub(super) fn remember(
+    &self,
+    id: &str,
+    client: Client,
+    ttl: u64,
+  ) -> Result<Arc<Client>> {
+    client.validate(id)?;
+    let client = Arc::new(client);
+    if ttl > 0 {
+      let mut cache =
+        self.cache.lock().map_err(|_| Error::Service)?;
+      let now = Instant::now();
+      cache.retain(|_, (until, _)| *until > now);
+      if cache.len() >= MAX_CACHE
+        && let Some(first) = cache
+          .iter()
+          .min_by_key(|(_, v)| v.0)
+          .map(|(k, _)| k.clone())
+      {
+        cache.remove(&first);
+      }
+      cache.insert(
+        id.into(),
+        (
+          now + Duration::from_secs(ttl.min(MAX_AGE)),
+          client.clone(),
+        ),
+      );
+    }
+    Ok(client)
+  }
+}
+async fn fetch(url: Url, id: &str) -> Result<(Client, u64)> {
+  let port =
+    url.port_or_known_default().ok_or(Error::Client)?;
+  let addrs: Vec<_> = match url.host().ok_or(Error::Client)? {
+    Host::Domain(domain) => lookup_host((
+      format!("{}.", domain.trim_end_matches('.')),
+      port,
+    ))
+    .await
+    .map_err(|_| Error::Service)?
+    .take(33)
+    .collect(),
+    Host::Ipv4(ip) => vec![SocketAddr::new(ip.into(), port)],
+    Host::Ipv6(ip) => vec![SocketAddr::new(ip.into(), port)],
+  };
+  if addrs.is_empty()
+    || addrs.len() > 32
+    || addrs.iter().any(|a| !public(a.ip()))
+  {
+    return Err(Error::Client);
+  }
+  let client = reqwest::Client::builder()
+    .use_rustls_tls()
+    .tls_built_in_root_certs(false)
+    .tls_built_in_webpki_certs(true)
+    .no_proxy()
+    .https_only(true)
+    .redirect(reqwest::redirect::Policy::none())
+    .dns_resolver(Arc::new(Pinned(addrs)))
+    .timeout(DEADLINE)
+    .no_gzip()
+    .no_brotli()
+    .no_deflate()
+    .no_zstd()
+    .build()
+    .map_err(|_| Error::Service)?;
+  let request_started = Instant::now();
+  let response = client
+    .get(url)
+    .header(header::ACCEPT, "application/json")
+    .send()
+    .await
+    .map_err(|_| Error::Service)?;
+  decode_response(response, id, request_started).await
+}
+
+async fn decode_response(
+  mut response: reqwest::Response,
+  id: &str,
+  request_started: Instant,
+) -> Result<(Client, u64)> {
+  if response.status() != reqwest::StatusCode::OK
+    || !response
+      .headers()
+      .get(header::CONTENT_TYPE)
+      .and_then(|v| v.to_str().ok())
+      .is_some_and(|v| {
+        v.split(';')
+          .next()
+          .unwrap_or("")
+          .trim()
+          .eq_ignore_ascii_case("application/json")
+      })
+    || response
+      .content_length()
+      .is_some_and(|n| n > MAX_BYTES as u64)
+  {
+    return Err(Error::Client);
+  }
+  let mut bytes = Vec::new();
+  while let Some(chunk) =
+    response.chunk().await.map_err(|_| Error::Service)?
+  {
+    if chunk.len() > MAX_BYTES - bytes.len() {
+      return Err(Error::Client);
+    }
+    bytes.extend_from_slice(&chunk);
+  }
+  let metadata: Client = serde_json::from_slice(&bytes)
+    .map_err(|_| Error::Client)?;
+  if metadata.client_id != id {
+    return Err(Error::Client);
+  }
+  let ttl = cache_age(
+    response.headers(),
+    SystemTime::now(),
+    request_started.elapsed(),
+  );
+  Ok((metadata, ttl))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use serde_json::{Value, json};
+
+  const ID: &str = "https://apps.example.org/clients/tools";
+  const CALLBACK: &str = "http://127.0.0.1:1234/cb";
+  fn metadata() -> Value {
+    json!({"client_id":ID,"client_name":"Tools","redirect_uris":[CALLBACK]})
+  }
+
+  #[test]
+  fn only_public_destinations_and_exact_redirects() {
+    for addr in [
+      "127.0.0.1",
+      "127.42.1.2",
+      "0.0.0.1",
+      "10.1.2.3",
+      "172.16.1.1",
+      "192.168.1.1",
+      "169.254.169.254",
+      "100.100.100.200",
+      "198.19.1.1",
+      "192.0.2.1",
+      "224.0.0.1",
+      "255.255.255.255",
+      "168.63.129.16",
+      "::",
+      "::1",
+      "fc00::1",
+      "fe80::a",
+      "ff02::1",
+      "::ffff:127.0.0.1",
+      "64:ff9b::a00:1",
+      "2002::1",
+      "2001:db8::1",
+      "2001::1",
+      "3fff::1",
+    ] {
+      assert!(!public(addr.parse().unwrap()), "{addr}");
+    }
+    for addr in ["1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"] {
+      assert!(public(addr.parse().unwrap()))
+    }
+    for id in [
+      "http://example.org/client",
+      "https://user@example.org/c",
+      "https://@example.org/c",
+      "https://example.org/",
+      "https://example.org/a/%2e%2E/c",
+      "https://127.1/client",
+      "https://[::ffff:127.0.0.1]/client",
+      "https://internal/client",
+      "https://app.localhost/client",
+      "https://example.org/c#fragment",
+    ] {
+      assert!(identifier(id).is_err(), "{id}")
+    }
+    let c: Client = serde_json::from_value(metadata()).unwrap();
+    assert!(c.validate(ID).is_ok());
+    assert!(!c.permits("http://127.0.0.1:1234/cb/"));
+    assert!(!c.permits("http://localhost:1234/cb"));
+    for url in [
+      "https://good.example/cb",
+      "http://[::1]:9999/cb",
+      CALLBACK,
+    ] {
+      assert!(redirect_url(url).is_ok())
+    }
+    for url in [
+      "http://good.example/cb",
+      "https://good.example/cb#f",
+      "https://good.example/cb?code=fixed",
+      "https://wrong@good.example/cb",
+    ] {
+      assert!(redirect_url(url).is_err())
+    }
+  }
+
+  #[test]
+  fn only_numeric_http_loopback_registrations_allow_a_port_change()
+   {
+    for (registered, requested, expected) in [
+      (
+        "http://127.0.0.1/cb?x=1",
+        "http://127.0.0.1:49321/cb?x=1",
+        true,
+      ),
+      ("http://[::1]:80/cb", "http://[::1]:49321/cb", true),
+      (
+        "http://[::1]/cb",
+        "http://[0:0:0:0:0:0:0:1]:49321/cb",
+        false,
+      ),
+      (
+        "http://127.0.0.1/cb",
+        "http://127.0.0.2:49321/cb",
+        false,
+      ),
+      (
+        "http://127.0.0.1/cb",
+        "http://127.0.0.1:49321/a/../cb",
+        false,
+      ),
+      (
+        "http://127.0.0.1/cb?x=%61",
+        "http://127.0.0.1:49321/cb?x=a",
+        false,
+      ),
+      (
+        "http://127.0.0.1/cb",
+        "HTTP://127.0.0.1:49321/cb",
+        false,
+      ),
+      (
+        "http://localhost/cb",
+        "http://localhost:49321/cb",
+        false,
+      ),
+      (
+        "https://127.0.0.1/cb",
+        "https://127.0.0.1:49321/cb",
+        false,
+      ),
+      (
+        "https://app.example/cb",
+        "https://app.example:443/cb",
+        false,
+      ),
+    ] {
+      let mut m = metadata();
+      m["redirect_uris"] = json!([registered]);
+      let client: Client = serde_json::from_value(m).unwrap();
+      client.validate(ID).unwrap();
+      assert_eq!(
+        client.permits(requested),
+        expected,
+        "{requested}"
+      );
+    }
+  }
+
+  #[test]
+  fn freshness_uses_http_precedence_and_the_greater_of_date_age_and_reported_age()
+   {
+    let received = httpdate::parse_http_date(
+      "Sun, 06 Nov 1994 08:49:50 GMT",
+    )
+    .unwrap();
+    let ttl = |h: &header::HeaderMap| {
+      cache_age(h, received, Duration::from_secs(2))
+    };
+    let mut h = header::HeaderMap::new();
+    h.insert(
+      header::EXPIRES,
+      "Sun, 06 Nov 1994 08:50:30 GMT".parse().unwrap(),
+    );
+    assert_eq!(ttl(&h), 38); // No Date: measure the lifetime from receipt.
+    h.insert(
+      header::DATE,
+      "Sun, 06 Nov 1994 08:49:30 GMT".parse().unwrap(),
+    );
+    assert_eq!(ttl(&h), 40);
+    h.insert(header::AGE, "30".parse().unwrap());
+    assert_eq!(ttl(&h), 28); // Age includes 30 seconds upstream, plus two in transit.
+    h.insert(
+      header::CACHE_CONTROL,
+      "max-age=120".parse().unwrap(),
+    );
+    assert_eq!(ttl(&h), 88);
+    h.append(
+      header::CACHE_CONTROL,
+      "s-maxage=180".parse().unwrap(),
+    );
+    assert_eq!(ttl(&h), 148);
+    h.remove(header::CACHE_CONTROL);
+    h.insert(header::EXPIRES, "0".parse().unwrap());
+    assert_eq!(ttl(&h), 0);
+  }
+
+  #[tokio::test]
+  async fn pinned_dns_never_falls_back_to_a_second_lookup() {
+    let addr: SocketAddr = "1.1.1.1:443".parse().unwrap();
+    let resolver = Pinned(vec![addr]);
+    for host in ["apps.example.org", "localhost"] {
+      let name = host.parse().unwrap();
+      assert_eq!(
+        resolver
+          .resolve(name)
+          .await
+          .unwrap()
+          .collect::<Vec<_>>(),
+        [addr]
+      );
+    }
+  }
+
+  #[tokio::test]
+  async fn metadata_identity_methods_freshness_and_body_limit()
+  {
+    let clients = Clients::default();
+    for (k, v) in [
+      ("token_endpoint_auth_method", json!("private_key_jwt")),
+      (
+        "token_endpoint_auth_methods_supported",
+        json!(["private_key_jwt"]),
+      ),
+      ("token_endpoint_auth_method", Value::Null),
+      ("client_id", json!("https://other.example.org/app")),
+      ("grant_types", json!(["client_credentials"])),
+      ("scope", Value::Null),
+      ("scope", json!(["documents:read"])),
+      ("scope", json!("documents:read\tdocuments:write")),
+      ("response_types", json!(["token"])),
+      ("redirect_uris", json!([])),
+    ] {
+      let mut m = metadata();
+      m[k] = v;
+      if let Ok(c) = serde_json::from_value(m) {
+        assert!(clients.remember(ID, c, 180).is_err());
+      }
+      assert!(clients.cache.lock().unwrap().is_empty());
+    }
+    let mut h = header::HeaderMap::new();
+    h.insert(
+      header::CACHE_CONTROL,
+      "max-age=5000".parse().unwrap(),
+    );
+    h.insert(header::AGE, "12".parse().unwrap());
+    assert_eq!(
+      cache_age(&h, SystemTime::now(), Duration::ZERO),
+      MAX_AGE - 12
+    );
+    h.append(
+      header::CACHE_CONTROL,
+      "no-store".parse().unwrap(),
+    );
+    assert_eq!(
+      cache_age(&h, SystemTime::now(), Duration::ZERO),
+      0
+    );
+    let response =
+      |status: u16, content: &str, body: Vec<u8>| {
+        reqwest::Response::from(
+          axum::http::Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, content)
+            .body(reqwest::Body::from(body))
+            .unwrap(),
+        )
+      };
+    let json = metadata().to_string().into_bytes();
+    for bad in [
+      response(302, "application/json", json.clone()),
+      response(200, "text/html", json.clone()),
+      response(
+        200,
+        "application/json",
+        vec![b' '; MAX_BYTES + 1],
+      ),
+    ] {
+      assert!(
+        decode_response(bad, ID, Instant::now()).await.is_err()
+      );
+    }
+    let mut expired = response(
+      200,
+      "application/json; charset=utf-8",
+      json.clone(),
+    );
+    expired.headers_mut().insert(
+      header::EXPIRES,
+      "Thu, 01 Jan 1970 00:00:00 GMT".parse().unwrap(),
+    );
+    let (c, ttl) = decode_response(expired, ID, Instant::now())
+      .await
+      .unwrap();
+    assert_eq!(ttl, 0);
+    clients.remember(ID, c, ttl).unwrap();
+    assert!(clients.cache.lock().unwrap().is_empty());
+    let (c, ttl) = decode_response(
+      response(200, "application/json", json),
+      ID,
+      Instant::now(),
+    )
+    .await
+    .unwrap();
+    assert!(ttl > 0);
+    clients.remember(ID, c, ttl).unwrap();
+    assert!(clients.get(ID).await.unwrap().permits(CALLBACK));
+  }
+}

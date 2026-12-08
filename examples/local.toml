@@ -1,0 +1,40 @@
+# Paths are relative to this file. Generate certs with cargo xtask dev-certs examples/certs.
+[authority]
+listen = "127.0.0.1:9443"
+cert = "certs/authority.pem"
+key = "certs/authority.key"
+client_ca = "certs/client-ca.pem"
+max_document_bytes = 134217728
+max_relation_hops = 8
+session_idle_seconds = 86400
+session_max_idle_seconds = 604800
+# Lindera 7.3.0 の検証用 ZIP を展開したディレクトリ。metadata.json をここに置く。
+# search_dictionary = "dictionaries/lindera-ipadic"
+
+[content]
+listen = "127.0.0.1:8443"
+cert = "certs/web.pem"
+key = "certs/web.key"
+authority_url = "https://localhost:9443"
+authority_ca = "certs/authority-ca.pem"
+client_cert = "certs/client.pem"
+client_key = "certs/client.key"
+ui_dir = "../web/dist"
+# この配信プロセス専用の永続ハンドル領域。権威のDBとは別の場所を指定する。
+handle_store = "content-data/handles"
+# 権威と同じ IPADIC を配信サーバーに置く場合に指定する。
+# search_dictionary = "dictionaries/lindera-ipadic"
+
+[storage]
+driver = "fjall"
+path = "data"
+url_env = "SOUSARC_DATABASE_URL"
+
+[auth]
+public_origin = "https://localhost:8443"
+rp_id = "localhost"
+email_delivery_enabled = false
+
+# ユーザオプションで使用できる検証方式。表示順に指定する。
+[auth.api_verifier]
+enabled = ["http", "mcp"]

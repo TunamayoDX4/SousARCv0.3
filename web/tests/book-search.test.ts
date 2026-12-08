@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { BookSearchClient } from '../src/reader/bookSearch.ts'
+import type { SearchInput } from '../src/reader/searchTypes.ts'
+
+const book = '00000000-0000-0000-0000-000000000001'
+const workshop = '00000000-0000-0000-0000-000000000002'
+const empty = { hits: [], incomplete: false }
+const json = () => Response.json(empty)
+
+test('uses the same credentialed JSON POST for each scope when Worker is unavailable', async t => {
+  const requests: object[] = []
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/api/v1/search')
+    assert.equal(options.method, 'QUERY')
+    assert.equal(options.credentials, 'same-origin')
+    assert.equal(options.cache, 'no-store')
+    assert.equal(options.mode, 'cors')
+    assert.equal(options.redirect, 'error')
+    const headers = new Headers(options.headers)
+    assert.equal(headers.get('X-SousARC-CSRF'), '1')
+    assert.equal(headers.get('Content-Type'), 'application/json')
+    requests.push(JSON.parse(options.body))
+    return json()
+  })
+  const methods = new Map([['exact', 2], ['bm25', 1.25]])
+  const client = new BookSearchClient()
+  const signal = new AbortController().signal
+  assert.deepEqual(await client.search({ query: '交換札' }, signal), empty)
+  await client.search({ query: '交換札', workshop, methods: { exact: 1 } }, signal)
+  await client.search({ condition: { term: '交換札' }, book, workshop, preprocess: 'lindera', methods } as unknown as SearchInput, signal)
+  assert.deepEqual(requests, [
+    { query: '交換札' },
+    { query: '交換札', workshop, methods: { exact: 1 } },
+    { condition: { term: '交換札' }, book, workshop, preprocess: 'lindera', methods: { exact: 2, bm25: 1.25 } },
+  ])
+  client.dispose()
+})
+
+test('disposal and caller abort prevent an in-flight response from being delivered', async t => {
+  const response = Promise.withResolvers<Response>()
+  t.mock.method(globalThis, 'fetch', () => response.promise)
+  const client = new BookSearchClient()
+  const controller = new AbortController()
+  const cancelled = client.search({ query: 'old' }, controller.signal)
+  controller.abort()
+  const disposed = client.search({ query: 'new' }, new AbortController().signal)
+  client.dispose()
+  response.resolve(json())
+  await assert.rejects(cancelled, { name: 'AbortError' })
+  await assert.rejects(disposed, { name: 'AbortError' })
+  await assert.rejects(client.search({ query: 'closed' }, new AbortController().signal), { name: 'AbortError' })
+})
+
+test('a 401 rejects the request and closes the client for the session', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 401 }))
+  const client = new BookSearchClient()
+  const signal = new AbortController().signal
+  await assert.rejects(client.search({ query: 'expired' }, signal), { status: 401 })
+  await assert.rejects(client.search({ query: 'retry' }, signal), { name: 'AbortError' })
+  assert.equal(fetch.mock.callCount(), 1)
+})

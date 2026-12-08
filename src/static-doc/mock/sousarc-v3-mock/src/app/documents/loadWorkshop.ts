@@ -1,5 +1,5 @@
 import type { BookDocument, BookTag, PageDocument, WorkshopDocuments, WorkshopInfo } from './types.ts'
-import { fetchJson, readArray, readObject, readString } from './json.ts'
+import { fetchJson, readArray, readObject, readString, readText } from './json.ts'
 import { documentKey, tagKey } from './targets.ts'
 
 function parseWorkshop(value: unknown, location: string): WorkshopInfo {
@@ -19,6 +19,7 @@ function parsePage(value: unknown, location: string): PageDocument {
     page_title: readString(page.page_title, `${location}: page_title`),
     page_id: readString(page.page_id, `${location}: page_id`),
     page_uuid: readString(page.page_uuid, `${location}: page_uuid`),
+    ...(page.summary === undefined ? {} : { summary: readText(page.summary, `${location}: summary`) }),
     ...(page.body_path === undefined ? {} : { body_path: readString(page.body_path, `${location}: body_path`) }),
     child_pages: readArray(page.child_pages, `${location}: child_pages`).map((child, index) =>
       parsePage(child, `${location}.child_pages[${index}]`),
@@ -31,6 +32,7 @@ function parseTag(value: unknown, location: string): BookTag {
   return {
     tag_title: readString(tag.tag_title, `${location}: tag_title`),
     tag_id: readString(tag.tag_id, `${location}: tag_id`),
+    ...(tag.summary === undefined ? {} : { summary: readText(tag.summary, `${location}: summary`) }),
   }
 }
 
@@ -40,6 +42,7 @@ function parseBook(value: unknown, location: string): BookDocument {
     book_title: readString(book.book_title, `${location}: book_title`),
     book_id: readString(book.book_id, `${location}: book_id`),
     book_uuid: readString(book.book_uuid, `${location}: book_uuid`),
+    ...(book.summary === undefined ? {} : { summary: readText(book.summary, `${location}: summary`) }),
     ...(book.body_path === undefined ? {} : { body_path: readString(book.body_path, `${location}: body_path`) }),
     child_pages: readArray(book.child_pages, `${location}: child_pages`).map((page, index) =>
       parsePage(page, `${location}.child_pages[${index}]`),

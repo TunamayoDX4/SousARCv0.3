@@ -1,0 +1,39 @@
+[
+  {
+    "id": "clipboard",
+    "items": [
+      { "id": "copy", "command": "copy", "enabledWhen": "selection" },
+      { "id": "cut", "command": "cut", "enabledWhen": "selection" },
+      { "id": "paste", "command": "paste" },
+      { "id": "paste-plain", "command": "paste-plain" }
+    ]
+  },
+  {
+    "id": "format",
+    "items": [
+      { "id": "bold", "command": "bold" },
+      { "id": "italic", "command": "italic" },
+      { "id": "emphasis", "command": "emphasis" },
+      { "id": "small", "command": "small" },
+      { "id": "strike", "command": "strike" }
+    ]
+  },
+  {
+    "id": "row", "label": "行の操作", "when": "cell",
+    "items": [
+      { "id": "row-insert", "command": "row-insert" },
+      { "id": "row-copy", "command": "row-copy" },
+      { "id": "row-cut", "command": "row-cut" },
+      { "id": "row-paste", "command": "row-paste" }
+    ]
+  },
+  {
+    "id": "column", "label": "列の操作", "when": "cell",
+    "items": [
+      { "id": "column-insert", "command": "column-insert" },
+      { "id": "column-copy", "command": "column-copy" },
+      { "id": "column-cut", "command": "column-cut" },
+      { "id": "column-paste", "command": "column-paste" }
+    ]
+  }
+]

@@ -8,6 +8,7 @@ export interface PageDocument {
   page_title: string
   page_id: string
   page_uuid: string
+  summary?: string
   body_path?: string
   child_pages: PageDocument[]
 }
@@ -15,12 +16,14 @@ export interface PageDocument {
 export interface BookTag {
   tag_title: string
   tag_id: string
+  summary?: string
 }
 
 export interface BookDocument {
   book_title: string
   book_id: string
   book_uuid: string
+  summary?: string
   body_path?: string
   child_pages: PageDocument[]
   'book-tags': BookTag[]

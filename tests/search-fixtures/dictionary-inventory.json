@@ -1,0 +1,231 @@
+{
+  "source_path": "/work/orca/workspaces/sousarc-v0.3/SousARC-v0.3-Implement/develop-assets/dictionary/lindera",
+  "dictionaries": [
+    {
+      "name": "ipadic",
+      "version": "7.3.0",
+      "format_version": 3,
+      "encoding": "UTF-8",
+      "archive": "lindera-ipadic-7.3.0.zip",
+      "sha256": "fdf5e04c40be2d49d98610d875ac575fac21ffc67463a8bf808ec717d72d6451",
+      "archive_bytes": 10519912,
+      "uncompressed_bytes": 47528959,
+      "files": 10,
+      "baseline_sample_outputs": [
+        {
+          "input": "交換札の仕組み",
+          "tokens": [
+            {
+              "surface": "交換",
+              "base_form": "交換",
+              "reading": "コウカン",
+              "part_of_speech": "名詞",
+              "start": 0,
+              "end": 6
+            },
+            {
+              "surface": "札",
+              "base_form": "札",
+              "reading": "サツ",
+              "part_of_speech": "名詞",
+              "start": 6,
+              "end": 9
+            },
+            {
+              "surface": "の",
+              "base_form": "の",
+              "reading": "ノ",
+              "part_of_speech": "助詞",
+              "start": 9,
+              "end": 12
+            },
+            {
+              "surface": "仕組み",
+              "base_form": "仕組み",
+              "reading": "シクミ",
+              "part_of_speech": "名詞",
+              "start": 12,
+              "end": 21
+            }
+          ]
+        },
+        {
+          "input": "修理した人",
+          "tokens": [
+            {
+              "surface": "修理",
+              "base_form": "修理",
+              "reading": "シュウリ",
+              "part_of_speech": "名詞",
+              "start": 0,
+              "end": 6
+            },
+            {
+              "surface": "し",
+              "base_form": "する",
+              "reading": "シ",
+              "part_of_speech": "動詞",
+              "start": 6,
+              "end": 9
+            },
+            {
+              "surface": "た",
+              "base_form": "た",
+              "reading": "タ",
+              "part_of_speech": "助動詞",
+              "start": 9,
+              "end": 12
+            },
+            {
+              "surface": "人",
+              "base_form": "人",
+              "reading": "ヒト",
+              "part_of_speech": "名詞",
+              "start": 12,
+              "end": 15
+            }
+          ]
+        },
+        {
+          "input": "東京スカイツリー",
+          "tokens": [
+            {
+              "surface": "東京",
+              "base_form": "東京",
+              "reading": "トウキョウ",
+              "part_of_speech": "名詞",
+              "start": 0,
+              "end": 6
+            },
+            {
+              "surface": "スカイ",
+              "base_form": "スカイ",
+              "reading": "スカイ",
+              "part_of_speech": "名詞",
+              "start": 6,
+              "end": 15
+            },
+            {
+              "surface": "ツリー",
+              "base_form": "ツリー",
+              "reading": "ツリー",
+              "part_of_speech": "名詞",
+              "start": 15,
+              "end": 24
+            }
+          ]
+        }
+      ],
+      "baseline_status": "Measured with Lindera CLI 7.3.0, default tokenization and no filters."
+    },
+    {
+      "name": "ipadic-neologd",
+      "version": "7.3.0",
+      "format_version": 3,
+      "encoding": "UTF-8",
+      "archive": "lindera-ipadic-neologd-7.3.0.zip",
+      "sha256": "6fa2e24601c24688160b11d743e59a4803af2c7eb22ea2aec4448d1e3aa35927",
+      "archive_bytes": 141644798,
+      "uncompressed_bytes": 737246447,
+      "files": 10,
+      "baseline_sample_outputs": [
+        {
+          "input": "交換札の仕組み",
+          "tokens": [
+            {
+              "surface": "交換",
+              "base_form": "交換",
+              "reading": "コウカン",
+              "part_of_speech": "名詞",
+              "start": 0,
+              "end": 6
+            },
+            {
+              "surface": "札",
+              "base_form": "札",
+              "reading": "サツ",
+              "part_of_speech": "名詞",
+              "start": 6,
+              "end": 9
+            },
+            {
+              "surface": "の",
+              "base_form": "の",
+              "reading": "ノ",
+              "part_of_speech": "助詞",
+              "start": 9,
+              "end": 12
+            },
+            {
+              "surface": "仕組み",
+              "base_form": "仕組み",
+              "reading": "シクミ",
+              "part_of_speech": "名詞",
+              "start": 12,
+              "end": 21
+            }
+          ]
+        },
+        {
+          "input": "修理した人",
+          "tokens": [
+            {
+              "surface": "修理",
+              "base_form": "修理",
+              "reading": "シュウリ",
+              "part_of_speech": "名詞",
+              "start": 0,
+              "end": 6
+            },
+            {
+              "surface": "し",
+              "base_form": "する",
+              "reading": "シ",
+              "part_of_speech": "動詞",
+              "start": 6,
+              "end": 9
+            },
+            {
+              "surface": "た",
+              "base_form": "た",
+              "reading": "タ",
+              "part_of_speech": "助動詞",
+              "start": 9,
+              "end": 12
+            },
+            {
+              "surface": "人",
+              "base_form": "人",
+              "reading": "ヒト",
+              "part_of_speech": "名詞",
+              "start": 12,
+              "end": 15
+            }
+          ]
+        },
+        {
+          "input": "東京スカイツリー",
+          "tokens": [
+            {
+              "surface": "東京スカイツリー",
+              "base_form": "東京スカイツリー",
+              "reading": "トウキョウスカイツリー",
+              "part_of_speech": "名詞",
+              "start": 0,
+              "end": 24
+            }
+          ]
+        }
+      ],
+      "baseline_status": "Measured with Lindera CLI 7.3.0, default tokenization and no filters."
+    }
+  ],
+  "measurement": {
+    "cli_version": "7.3.0",
+    "cli_archive_url": "https://github.com/lindera/lindera/releases/download/v7.3.0/lindera-x86_64-unknown-linux-gnu-7.3.0.zip",
+    "cli_archive_sha256": "ebc67d933a4b870a2818de5cd602f3b60b97b7b00eb567367d8120859169afc9",
+    "command": "lindera tokenize --dict <extracted-dictionary-directory> --output json",
+    "offset_unit": "UTF-8 bytes, half-open",
+    "dictionary_files_verified_against_archives": true
+  }
+}

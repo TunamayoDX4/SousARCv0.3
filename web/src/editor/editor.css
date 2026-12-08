@@ -1,0 +1,120 @@
+.document-editor {
+  display: flex;
+  container-type: inline-size;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.editor-actions, .editor-message, .editor-other-drafts {
+  flex: none;
+  padding: 0.35rem clamp(0.45rem, 2vw, 1rem);
+  border-bottom: 1px solid var(--border);
+}
+
+.editor-document-settings, .editor-body-panel {
+  flex: 1;
+  min-width: 0;
+  min-height: 5rem;
+}
+.editor-body-panel:not([hidden]) { display: flex; flex-direction: column; }
+.editor-document-settings {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(.6rem, 2vw, 1rem);
+}
+.editor-document-settings > * + * { margin-block-start: 1rem; }
+.editor-document-settings .editor-title-field { flex-direction: column; align-items: stretch; }
+.editor-information { font-size: .8rem; overflow-wrap: anywhere; }
+
+.editor-title-field, .editor-actions, .editor-action-buttons, .editor-save-status {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+}
+
+.editor-title-field { margin-block: 0.15rem; font-size: 0.8rem; }
+.editor-title-field > input, .editor-information input {
+  min-width: 0;
+  padding: 0.15rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 0.15rem;
+  background: var(--input);
+  color: var(--ink);
+}
+.editor-title-field > input { flex: 1; font-size: 1.1rem; font-weight: 650; }
+
+.editor-other-drafts {
+  max-height: 22%;
+  overflow: auto;
+  background: var(--frame);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.document-editor > details > summary { cursor: pointer; font-weight: 600; }
+.editor-information-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem 0.75rem;
+  margin-block: 0.4rem 0.15rem;
+}
+.editor-information-fields > :is(div, label) { display: grid; align-content: start; gap: 0.1rem; }
+.editor-information-fields output { white-space: pre-wrap; }
+.editor-other-drafts ul { padding-inline-start: 1.2rem; margin-block: 0.3rem; }
+.editor-other-drafts time { margin-inline-end: 0.5rem; }
+.editor-message { max-height: 35%; overflow: auto; background: #fff7dd; font-size: 0.82rem; }
+.editor-message p, .editor-empty p { margin-block: 0.2rem 0.4rem; }
+.editor-message [role="alert"] { color: #881e17; }
+.editor-message button { margin: 0.1rem 0.25rem 0.1rem 0; }
+.editor-compare { margin-block-start: 0.4rem; padding: 0.5rem; background: var(--surface); }
+.editor-compare-descriptions { margin-block: 0.4rem; overflow-wrap: anywhere; }
+.editor-compare-descriptions dt { font-weight: 600; }
+.editor-compare-descriptions dd { margin-inline-start: 0; margin-block-end: 0.35rem; }
+.editor-empty { flex: 1; min-height: 0; margin: 0; padding: 1rem; overflow: auto; }
+.document-editor .richtext-editor { flex: 1; min-height: 0; gap: 0; overflow: auto; }
+.document-editor .richtext-tools {
+  --richtext-inline-padding: clamp(0.45rem, 2vw, 1rem);
+  border-top: 0;
+  background: #f2f4f0;
+}
+.document-editor .richtext-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding-inline: clamp(1rem, 3vw, 2rem);
+}
+.document-editor .richtext-body {
+  min-height: 100%;
+  padding: clamp(1rem, 3vw, 2rem) 0;
+}
+.document-editor .richtext-body a[href] { color: #235899; }
+
+.editor-actions {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-block-start: auto;
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+  background: var(--frame);
+  font-size: 0.8rem;
+}
+.editor-save-status, .editor-action-buttons { flex-wrap: wrap; }
+.editor-save-status { font-size: 0.72rem; }
+.editor-action-buttons { justify-content: end; margin-inline-start: auto; }
+.editor-action-buttons > button { min-height: 1.65rem; }
+.editor-action-buttons > .editor-save:enabled {
+  border-color: var(--green);
+  background: var(--green);
+  color: white;
+}
+
+@container (max-width: 25rem) {
+  .editor-actions, .editor-action-buttons, .editor-title-field { gap: 0.2rem; }
+  .editor-information-fields { grid-template-columns: minmax(0, 1fr); }
+}

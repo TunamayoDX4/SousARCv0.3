@@ -1,0 +1,55 @@
+.reader-context-menu {
+  /* Fixed panels share the viewport. A transform or paint containment here would clip descendants. */
+  position: fixed;
+  z-index: 100;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: min(12rem, var(--menu-width, 100vw));
+  max-width: min(26rem, var(--menu-width, 100vw));
+  max-height: var(--menu-height, 100dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 0.22rem;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--surface);
+  box-shadow: 0 0.3rem 0.9rem #17171738;
+  color: var(--ink);
+  font: 0.9rem/1.4 system-ui, sans-serif;
+}
+.reader-context-menu > li > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  width: 100%;
+  border: 0;
+  border-radius: 0.15rem;
+  padding: 0.32rem 0.55rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.reader-context-menu > li > button:is(:hover:enabled, :focus, [aria-expanded="true"]) {
+  background: var(--frame);
+}
+.reader-context-menu > li > button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.reader-context-menu > li > button[data-danger]:enabled { color: #941818; }
+.reader-context-menu > li > button:disabled { color: #656565; cursor: default; }
+.reader-context-menu > li > hr { margin: 0.2rem; border: 0; border-block-start: 1px solid var(--border); }
+.reader-menu-arrow {
+  flex: none;
+  border-block: 0.26em solid transparent;
+  border-left: 0.36em solid currentColor;
+}
+.reader-context-menu > li:has(> [data-side="left"]) > button .reader-menu-arrow { rotate: 180deg; }
