@@ -1598,6 +1598,16 @@ test('書式なし貼り付けとクリップボード拒否時の切り取り�
     await item(label).click()
     await expect(paragraph.locator(tag)).toHaveText('観察')
   }
+  await page.evaluate(() => navigator.clipboard.writeText('選択の前'))
+  await selectContents(paragraph)
+  await paragraph.locator('s').click({ button: 'right' })
+  await item('コピー').click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('観察')
+  await selectContents(paragraph)
+  await body.locator('h1').click({ button: 'right' })
+  await expect(item('コピー')).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect.poll(() => body.locator('h1').evaluate(heading => heading.contains(getSelection()?.anchorNode ?? null))).toBe(true)
   await selectContents(paragraph)
   await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'write', {
     configurable: true, value: () => Promise.reject(new DOMException('denied', 'NotAllowedError')),

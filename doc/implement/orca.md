@@ -331,3 +331,19 @@ Run `run_ea7cb071d0af`。SousARC v0.2の見出し索引と既存のv0.3外部API
 統合版でRustのワークスペース試験295件、専用PostgreSQLの契約試験10件、実辞書を使う試験2件、Web単体試験167件が通過した。Rustの整形・Clippy、Webの本番ビルド、Rust・WASM・ProseMirror間の往復を確認した。FjallとPostgreSQLの公開HTTPS試験は全260件のうち258件が通過した。公開OAuthクライアントのメタデータURLが未設定のため、CIMD試験2件をスキップした。索引のメモリ使用量を抑えた版でも、閲覧セッションと索引の公開HTTPS試験10件を両DBで再実行した。
 
 主作業ツリーで差分適用前に既存ファイルを基点と照合し、適用後に今回のソース・文書が統合ブランチと一致することを確認した。両worktreeで個別に更新したGraphifyのノード6,190件と辺16,572件が一致した。ルートの `Cargo.toml` はワークスペース設定のみで抽出シンボルは0件だった。
+
+## 文書編集の改行・本文メニュー・リボン
+
+Run `run_ba5ed4a6b51f`。既存の編集機能を含む `46f4b4d` と主作業ツリーの対象ファイルを照合し、`ruschi/editor-ux-integration` で改行・行列操作・リボンの共通仕様を確定した。各担当は共通の基点 `38d3b14bdb17261230f797eaa16f9c7a158eb039` から専用の子worktreeで作業した。下表のモデルと推論強度は指定と実効値が一致した。
+
+| 担当・子worktree | Task / Dispatch | モデル・強度 | 成果 → 統合 |
+| --- | --- | --- | --- |
+| SSDF・閲覧・改行の往復（editor-ux-breaks） | task_04c9ebb5d8a4 / ctx_c2634c19c9e7 | gpt-6.2-astra high | 5d4b4bf → 4b87aa6 |
+| Enter・Markdown入力（editor-ux-input） | task_e3cc796f1eea / ctx_d1ae30845ab9 | gpt-6.2-astra high | d97786e → 9af18e4 |
+| 本文メニュー・クリップボード（editor-ux-menu） | task_0ac30263ea1a / ctx_3ae39759ba4a | gpt-6.2-astra high | 178da15 → 7de420e |
+| 表のハイライト・行列操作（editor-ux-table） | task_9f72f57c19d8 / ctx_e944f92e59a3 | gpt-6.2-astra high | ff1ae35 → 740cc70 |
+| 打消・リボンのキー操作（editor-ux-ribbon） | task_66e2091f725f / ctx_aef3f1c5d50f | gpt-6.2-sol high | 9f2868e → ec6ff1c |
+
+親が切り取り前のヘッダ境界検査を `11d1a9b` で共有し、本文への接続とブラウザ試験を `1c9da90` で追加した。`188aca5` では最後の行を切り取った表への右クリック貼り付けと、ブロック全体の選択からEnterで続きを書く操作を確認した。[編集の仕様とキー割り当て](editor.md#本文の入力とコピー)
+
+統合版でWeb単体206件、SSDFのRust試験45件、Fjall・PostgreSQLを使った編集画面とコンテキストメニューのブラウザ試験78件が通過した。書式付き範囲の内側と外側を右クリックした場合の選択も両DBで確認した。型検査、本番ビルド、既存7本文・結合表・v5リンクのRust・WASM・ProseMirror間の往復が通過した。主作業ツリーでも本番ビルドと新規5操作のブラウザ試験を両DBで実行した。
