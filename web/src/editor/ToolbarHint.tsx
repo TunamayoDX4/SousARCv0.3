@@ -1,9 +1,62 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEventHandler, type ReactNode } from 'react'
+import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEventHandler, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
+import { ignoresKeytipEvent } from './toolbarKeytipKeys.ts'
 import './toolbarHint.css'
 
-export function ToolbarHint({ hint, children }: { hint: string; children: ReactNode }) {
-  return <span className="richtext-hint-target" data-toolbar-hint={hint}>{children}</span>
+export function ToolbarKeytip({ keys }: { keys?: readonly string[] }) {
+  if (!keys?.length) return null
+  return <span className="richtext-keytip" aria-hidden="true">{keys.join(' / ')}</span>
+}
+
+export function ToolbarHint({ hint, keys, children }: { hint: string; keys?: readonly string[]; children: ReactNode }) {
+  return <span className="richtext-hint-target" data-toolbar-hint={hint}>
+    {children}
+    <ToolbarKeytip keys={keys} />
+  </span>
+}
+
+export function ToolbarKeytipPicker({ id, anchor, label, options, index, onChoose }: {
+  id: string; anchor: HTMLSelectElement; label: string; options: readonly { label: string; disabled: boolean }[];
+  index: number; onChoose: (index: number) => void
+}) {
+  const listbox = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const element = listbox.current!
+    const document = anchor.ownerDocument
+    const window = document.defaultView!
+    function position() {
+      const { left, bottom, top } = anchor.getBoundingClientRect()
+      const { clientWidth, clientHeight } = document.documentElement
+      const margin = 4
+      element.style.left = Math.max(margin, Math.min(left, clientWidth - element.offsetWidth - margin)) + 'px'
+      const below = bottom + element.offsetHeight <= clientHeight - margin
+      element.style.top = Math.max(margin, below ? bottom : top - element.offsetHeight) + 'px'
+    }
+    position()
+    element.focus({ preventScroll: true })
+    window.addEventListener('resize', position)
+    document.addEventListener('scroll', position, true)
+    return () => {
+      window.removeEventListener('resize', position)
+      document.removeEventListener('scroll', position, true)
+    }
+  }, [anchor])
+  useLayoutEffect(() => {
+    const container = listbox.current!
+    const option = container.children[index]
+    if (!option) return
+    const viewport = container.getBoundingClientRect()
+    const { top, bottom } = option.getBoundingClientRect()
+    if (top < viewport.top) container.scrollTop -= viewport.top - top
+    else if (bottom > viewport.bottom) container.scrollTop += bottom - viewport.bottom
+  }, [index])
+
+  return <div id={id} ref={listbox} className="richtext-keytip-picker" role="listbox" aria-label={label}
+    tabIndex={-1} aria-activedescendant={`${id}-${index}`}>
+    {options.map((option, i) => <div key={option.label} id={`${id}-${i}`} role="option" aria-selected={i === index}
+      aria-disabled={option.disabled || undefined} onMouseDown={event => event.preventDefault()}
+      onClick={() => { if (!option.disabled) onChoose(i) }}>{option.label}</div>)}
+  </div>
 }
 
 function hintTarget(node: EventTarget | null) {
@@ -58,8 +111,9 @@ function HintBubble({ anchor, id, dismiss, onEnter, onLeave }: {
   </div>, anchor.closest('dialog') ?? anchor.ownerDocument.body)
 }
 
-export function ToolbarHints({ tabId, onKeyDown, children }: {
-  tabId: string; onKeyDown: KeyboardEventHandler<HTMLDivElement>; children: ReactNode
+export function ToolbarHints({ tools, tabId, suspended, onKeyDown, children }: {
+  tools: RefObject<HTMLDivElement | null>; tabId: string; suspended: boolean;
+  onKeyDown: KeyboardEventHandler<HTMLDivElement>; children: ReactNode
 }) {
   const id = useId()
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
@@ -79,19 +133,20 @@ export function ToolbarHints({ tabId, onKeyDown, children }: {
 
   useLayoutEffect(() => {
     dismiss()
+    const scope = tools.current?.closest<HTMLElement>('.richtext-editor') ?? tools.current
     function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !event.isComposing) dismiss()
+      if (event.key === 'Escape' && !ignoresKeytipEvent(event)) dismiss()
     }
-    document.addEventListener('keydown', escape, true)
+    scope?.addEventListener('keydown', escape, true)
     return () => {
       cancelTimer()
-      document.removeEventListener('keydown', escape, true)
+      scope?.removeEventListener('keydown', escape, true)
     }
-  }, [tabId, dismiss])
+  }, [tabId, tools, suspended, dismiss])
 
-  return <div className="richtext-tools" onKeyDown={onKeyDown}
+  return <div ref={tools} className="richtext-tools" onKeyDown={onKeyDown}
     onPointerOver={event => {
-      if (event.pointerType === 'touch') return
+      if (suspended || event.pointerType === 'touch') return
       const target = hintTarget(event.target)
       if (!target || target === hintTarget(event.relatedTarget)) return
       cancelTimer()
@@ -99,18 +154,19 @@ export function ToolbarHints({ tabId, onKeyDown, children }: {
       else timer.current = window.setTimeout(() => setAnchor(target), 1000)
     }}
     onPointerOut={event => {
-      if (event.pointerType === 'touch' || hintTarget(event.target) === hintTarget(event.relatedTarget)) return
+      if (suspended || event.pointerType === 'touch' || hintTarget(event.target) === hintTarget(event.relatedTarget)) return
       if (event.relatedTarget instanceof Element && event.relatedTarget.id === id) return
       cancelTimer()
       timer.current = window.setTimeout(restoreFocusHint, 200)
     }}
     onFocus={event => {
+      if (suspended) return
       cancelTimer()
       focused.current = hintTarget(event.target)
       setAnchor(focused.current)
     }}
     onBlur={dismiss} onPointerDownCapture={dismiss} onClickCapture={dismiss}>
     {children}
-    {anchor && <HintBubble anchor={anchor} id={id} dismiss={dismiss} onEnter={cancelTimer} onLeave={restoreFocusHint} />}
+    {!suspended && anchor && <HintBubble anchor={anchor} id={id} dismiss={dismiss} onEnter={cancelTimer} onLeave={restoreFocusHint} />}
   </div>
 }

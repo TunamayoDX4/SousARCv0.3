@@ -1,4 +1,46 @@
-.richtext-hint-target { display: inline-flex; min-width: 0; }
+.richtext-hint-target { position: relative; display: inline-flex; min-width: 0; }
+.richtext-tabs > button { position: relative; }
+.richtext-keytip {
+  position: absolute;
+  z-index: 1;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  padding: 0 .2rem;
+  border: 1px solid var(--ink);
+  border-radius: .2rem;
+  background: var(--ink);
+  color: var(--surface);
+  font: 700 .7rem/1.05rem system-ui, sans-serif;
+  pointer-events: none;
+}
+.richtext-tabs > button:has(> .richtext-keytip) { padding-block-end: .65rem; }
+.richtext-tabs > button > .richtext-keytip {
+  inset-inline-end: .1rem;
+  font-size: .6rem;
+  line-height: .65rem;
+}
+.richtext-toolbar-group > .richtext-keytip {
+  inset-block: 0 auto;
+  inset-inline: 50% auto;
+  translate: -50%;
+}
+.richtext-keytip-picker {
+  position: fixed;
+  z-index: 100;
+  box-sizing: border-box;
+  min-inline-size: 6rem;
+  max-block-size: calc(100vh - 8px);
+  overflow: auto;
+  padding: .15rem;
+  border: 1px solid var(--ink);
+  border-radius: .2rem;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 .15rem .4rem #0003;
+}
+.richtext-keytip-picker > [role="option"] { padding: .15rem .45rem; cursor: pointer; }
+.richtext-keytip-picker > [aria-selected="true"] { background: var(--focus); color: var(--surface); }
+.richtext-keytip-picker > [aria-disabled="true"] { opacity: .55; cursor: default; }
 .richtext-hint-bubble {
   position: fixed;
   z-index: 100;

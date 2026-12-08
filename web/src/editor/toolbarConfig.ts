@@ -1,9 +1,13 @@
 import config from './toolbarTabs.json' with { type: 'json' }
 import { isToolbarCommandId, type ToolbarCommandId } from './toolbarCommands.ts'
 
+type CommandKeys = Partial<Record<ToolbarCommandId, readonly string[]>>
+
 export interface ToolbarGroup {
   readonly label: string
   readonly commands: readonly ToolbarCommandId[]
+  readonly keys?: readonly string[]
+  readonly commandKeys?: CommandKeys
 }
 
 export interface ToolbarTab extends ToolbarGroup {
@@ -30,12 +34,56 @@ function validateCommands(commands: unknown, location: string): ToolbarCommandId
   return ids
 }
 
+function validateKeys(value: unknown, used: Set<string>, location: string): string[] {
+  if (!Array.isArray(value) || !value.length) throw new Error(`Invalid toolbar keytips in ${location}`)
+  return value.map(key => {
+    if (typeof key !== 'string' || !/^[a-z0-9]$/i.test(key)) {
+      throw new Error(`Invalid toolbar keytip "${String(key)}" in ${location}`)
+    }
+    const normalized = key.toLowerCase()
+    if (used.has(normalized)) throw new Error(`Duplicate toolbar keytip "${normalized}" in ${location}`)
+    used.add(normalized)
+    return normalized
+  })
+}
+
+function validateCommandKeys(value: unknown, commands: readonly ToolbarCommandId[], location: string): CommandKeys {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`Invalid command keytips in ${location}`)
+  }
+  const used = new Set<string>()
+  const result: CommandKeys = {}
+  for (const [id, keys] of Object.entries(value)) {
+    if (!isToolbarCommandId(id) || !commands.includes(id)) {
+      throw new Error(`Keytip for unlisted toolbar command "${id}" in ${location}`)
+    }
+    if (commands.indexOf(id) !== commands.lastIndexOf(id)) {
+      throw new Error(`Duplicate toolbar keytip for repeated command "${id}" in ${location}`)
+    }
+    result[id] = validateKeys(keys, used, `${location}, command "${id}"`)
+  }
+  return result
+}
+
+function validateGroup(label: string, commands: unknown, commandKeys: unknown, location: string): ToolbarGroup {
+  const ids = validateCommands(commands, location)
+  return {
+    label, commands: ids,
+    ...(commandKeys === undefined ? {} : { commandKeys: validateCommandKeys(commandKeys, ids, location) }),
+  }
+}
+
 function validateGroups(value: unknown, tabId: string): ToolbarGroup[] {
   if (!Array.isArray(value)) throw new Error(`Invalid groups in tab "${tabId}"`)
+  const used = new Set<string>()
   return value.map((group, index) => {
-    const { label, commands } = (group ?? {}) as Record<string, unknown>
+    const { label, commands, keys, commandKeys } = (group ?? {}) as Record<string, unknown>
     if (typeof label !== 'string' || !label.trim()) throw new Error(`Invalid group label in tab "${tabId}" at index ${index}`)
-    return { label, commands: validateCommands(commands, `tab "${tabId}", group "${label}"`) }
+    const location = `tab "${tabId}", group "${label}"`
+    return {
+      ...validateGroup(label, commands, commandKeys, location),
+      ...(keys === undefined ? {} : { keys: validateKeys(keys, used, location) }),
+    }
   })
 }
 
@@ -44,9 +92,10 @@ export function validateToolbarTabs(config: unknown): ToolbarTab[] {
 
   const tabs: unknown[] = config
   const seen = new Set<string>()
+  const usedKeys = new Set<string>()
   let hasDocumentPanel = false
   const validated = tabs.map((tab, index): ToolbarTab => {
-    const { id, label, when, panel, commands, groups } = (tab ?? {}) as Record<string, unknown>
+    const { id, label, when, panel, commands, groups, keys, commandKeys } = (tab ?? {}) as Record<string, unknown>
     if (typeof id !== 'string' || !id || /\s/.test(id)) {
       throw new Error(`Invalid toolbar tab ID at index ${index}`)
     }
@@ -54,23 +103,27 @@ export function validateToolbarTabs(config: unknown): ToolbarTab[] {
     seen.add(id)
     if (typeof label !== 'string' || !label.trim()) throw new Error(`Invalid label for toolbar tab "${id}"`)
     if (when !== undefined && when !== 'table') throw new Error(`Invalid condition for toolbar tab "${id}"`)
+    const location = `tab "${id}"`
+    const shortcuts = keys === undefined ? {} : { keys: validateKeys(keys, usedKeys, location) }
     if (panel !== undefined) {
-      if (panel !== 'document' || hasDocumentPanel || id === 'basic' || when || groups !== undefined || !Array.isArray(commands) || commands.length) {
+      if (panel !== 'document' || hasDocumentPanel || id === 'basic' || when || groups !== undefined ||
+        commandKeys !== undefined || !Array.isArray(commands) || commands.length) {
         throw new Error('Invalid document settings panel')
       }
       hasDocumentPanel = true
-      return { id, label, panel, commands: [] }
+      return { id, label, panel, commands: [], ...shortcuts }
     }
     if (groups !== undefined) {
+      if (commandKeys !== undefined) throw new Error(`Specify command keytips in groups in ${location}`)
       const validatedGroups = validateGroups(groups, id)
       const ordered = validatedGroups.flatMap(group => group.commands)
       if (commands !== undefined && (!Array.isArray(commands) || commands.length !== ordered.length ||
         commands.some((command, i) => command !== ordered[i]))) {
         throw new Error(`Conflicting commands and groups in tab "${id}"`)
       }
-      return { id, label, when, groups: validatedGroups, commands: ordered }
+      return { id, label, when, groups: validatedGroups, commands: ordered, ...shortcuts }
     }
-    return { id, label, when, commands: validateCommands(commands, `tab "${id}"`) }
+    return { id, when, ...validateGroup(label, commands, commandKeys, location), ...shortcuts }
   })
   if (!hasDocumentPanel) {
     let id = 'document'

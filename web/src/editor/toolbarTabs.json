@@ -4,37 +4,52 @@
     "commands": ["undo", "redo"]
   },
   "tabs": [
-    { "id": "document", "label": "文書", "panel": "document", "commands": [] },
+    { "id": "document", "label": "文書", "keys": ["d", "0"], "panel": "document", "commands": [] },
     {
       "id": "basic",
       "label": "基本",
+      "keys": ["b", "1"],
       "groups": [
-        { "label": "段落", "commands": ["heading", "paragraph"] },
-        { "label": "強調", "commands": ["italic", "bold", "emphasis"] },
-        { "label": "文字修飾", "commands": ["small", "strike"] },
-        { "label": "リスト", "commands": ["bullet-list", "ordered-list"] },
-        { "label": "引用・リンク", "commands": ["quote", "external-link", "internal-link"] },
-        { "label": "コード", "commands": ["inline-code"] }
+        { "label": "段落", "keys": ["p", "0"], "commands": ["heading", "paragraph"],
+          "commandKeys": { "heading": ["h"], "paragraph": ["p"] } },
+        { "label": "強調", "keys": ["e", "1"], "commands": ["italic", "bold", "emphasis"],
+          "commandKeys": { "italic": ["1"], "bold": ["2"], "emphasis": ["3"] } },
+        { "label": "打消", "keys": ["c", "2"], "commands": ["small", "strike"],
+          "commandKeys": { "small": ["1"], "strike": ["2"] } },
+        { "label": "リスト", "keys": ["l", "3"], "commands": ["bullet-list", "ordered-list"],
+          "commandKeys": { "bullet-list": ["1"], "ordered-list": ["2"] } },
+        { "label": "引用・リンク", "keys": ["q", "4"], "commands": ["quote", "external-link", "internal-link"],
+          "commandKeys": { "quote": ["1"], "external-link": ["2"], "internal-link": ["3"] } },
+        { "label": "コード", "keys": ["g", "5"], "commands": ["inline-code"],
+          "commandKeys": { "inline-code": ["p"] } }
       ]
     },
     {
       "id": "insert",
       "label": "挿入",
+      "keys": ["i", "2"],
       "groups": [
-        { "label": "挿入", "commands": ["insert-table", "code-block"] }
+        { "label": "挿入", "keys": ["1"], "commands": ["insert-table", "code-block"],
+          "commandKeys": { "insert-table": ["1"], "code-block": ["2"] } }
       ]
     },
     { "id": "functions", "label": "関数", "commands": [] },
     {
       "id": "table",
       "label": "テーブル編集",
+      "keys": ["t", "3"],
       "when": "table",
       "groups": [
-        { "label": "行", "commands": ["row-add", "row-remove"] },
-        { "label": "列", "commands": ["col-add", "col-remove"] },
-        { "label": "ヘッダ", "commands": ["header-position"] },
-        { "label": "セル", "commands": ["cell-merge", "cell-split"] },
-        { "label": "表題", "commands": ["caption", "caption-remove"] }
+        { "label": "行", "keys": ["1"], "commands": ["row-add", "row-remove"],
+          "commandKeys": { "row-add": ["1"], "row-remove": ["2"] } },
+        { "label": "列", "keys": ["2"], "commands": ["col-add", "col-remove"],
+          "commandKeys": { "col-add": ["1"], "col-remove": ["2"] } },
+        { "label": "ヘッダ", "keys": ["3"], "commands": ["header-position"],
+          "commandKeys": { "header-position": ["1"] } },
+        { "label": "セル", "keys": ["4"], "commands": ["cell-merge", "cell-split"],
+          "commandKeys": { "cell-merge": ["1"], "cell-split": ["2"] } },
+        { "label": "表題", "keys": ["5"], "commands": ["caption", "caption-remove"],
+          "commandKeys": { "caption": ["1"], "caption-remove": ["2"] } }
       ]
     }
   ]

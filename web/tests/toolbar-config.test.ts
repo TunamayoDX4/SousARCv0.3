@@ -21,7 +21,7 @@ test('production basic and table tabs preserve group labels and expose commands 
   const basic = [
     { label: '段落', commands: ['heading', 'paragraph'] },
     { label: '強調', commands: ['italic', 'bold', 'emphasis'] },
-    { label: '文字修飾', commands: ['small', 'strike'] },
+    { label: '打消', commands: ['small', 'strike'] },
     { label: 'リスト', commands: ['bullet-list', 'ordered-list'] },
     { label: '引用・リンク', commands: ['quote', 'external-link', 'internal-link'] },
     { label: 'コード', commands: ['inline-code'] },
@@ -35,8 +35,49 @@ test('production basic and table tabs preserve group labels and expose commands 
   ]
   for (const [id, groups] of Object.entries({ basic, table })) {
     const tab = toolbarTabs.find(candidate => candidate.id === id)
-    assert.deepEqual(tab?.groups, groups)
+    assert.deepEqual(tab?.groups?.map(({ label, commands }) => ({ label, commands })), groups)
     assert.deepEqual(tab?.commands, groups.flatMap(group => group.commands))
+  }
+})
+
+test('production keytips are tied to tab and command IDs at each level', () => {
+  assert.deepEqual(toolbarTabs.flatMap(tab => tab.keys ? [[tab.id, tab.keys]] : []), [
+    ['document', ['d', '0']], ['basic', ['b', '1']], ['insert', ['i', '2']], ['table', ['t', '3']],
+  ])
+  const groups = toolbarTabs.find(tab => tab.id === 'basic')?.groups
+  assert.deepEqual(groups?.map(({ keys, commandKeys }) => [keys, commandKeys]), [
+    [['p', '0'], { heading: ['h'], paragraph: ['p'] }],
+    [['e', '1'], { italic: ['1'], bold: ['2'], emphasis: ['3'] }],
+    [['c', '2'], { small: ['1'], strike: ['2'] }],
+    [['l', '3'], { 'bullet-list': ['1'], 'ordered-list': ['2'] }],
+    [['q', '4'], { quote: ['1'], 'external-link': ['2'], 'internal-link': ['3'] }],
+    [['g', '5'], { 'inline-code': ['p'] }],
+  ])
+})
+
+test('rejects keytip collisions among siblings and accepts reuse at different levels', () => {
+  const group = { label: '項目', keys: ['p', '1'], commands: ['bold', 'italic'], commandKeys: { bold: ['P', '1'] } }
+  const tab = { id: 'custom', label: '追加', keys: ['P', '1'], groups: [group] }
+  assert.deepEqual(validateToolbarTabs([tab]).at(-1)?.groups?.[0].commandKeys, { bold: ['p', '1'] })
+  assert.throws(() => validateToolbarTabs([tab, { ...tab, id: 'other' }]), /Duplicate toolbar keytip "p"/)
+  assert.throws(() => validateToolbarTabs([{ ...tab, groups: [group, { ...group, keys: ['1'] }] }]),
+    /Duplicate toolbar keytip "1"/)
+  assert.throws(() => validateToolbarTabs([{ ...tab, groups: [{ ...group, commandKeys: { bold: ['P'], italic: ['p'] } }] }]),
+    /Duplicate toolbar keytip "p"/)
+  assert.throws(() => validateToolbarTabs([{ ...tab, groups: [{ ...group, commands: ['bold', 'bold'] }] }]),
+    /Duplicate toolbar keytip for repeated command "bold"/)
+  assert.throws(() => validateToolbarTabs([{ ...tab, keys: ['p', 'P'] }]), /Duplicate toolbar keytip "p"/)
+})
+
+test('validates keytip tokens and rejects leaves for unlisted commands', () => {
+  const tab = { id: 'custom', label: '追加', commands: ['bold'], commandKeys: { bold: ['1'] } }
+  assert.deepEqual(validateToolbarTabs([tab]).at(-1)?.commandKeys, { bold: ['1'] })
+  for (const keys of ['p', [], ['10'], ['Alt+p'], ['あ'], [1]]) {
+    assert.throws(() => validateToolbarTabs([{ ...tab, keys }]), /Invalid toolbar keytip/)
+  }
+  for (const id of ['italic', 'constructor']) {
+    assert.throws(() => validateToolbarTabs([{ ...tab, commandKeys: { [id]: ['2'] } }]),
+      /Keytip for unlisted toolbar command/)
   }
 })
 
