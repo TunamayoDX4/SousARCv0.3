@@ -5,7 +5,7 @@ SousARC v0.3を更新するときは、権威サーバー・コンテンツ提�
 | 対象 | ビルド成果物 | 配備先での役割 |
 | --- | --- | --- |
 | 権威サーバー | `target/debug/sousarc-authority` | データベースを開き、認証と文書APIを提供する |
-| コンテンツ提供サーバー | `target/debug/sousarc-content` | HTTPSで画面を配信し、`/api/v1/` を相互TLSで権威サーバーに中継する |
+| コンテンツ提供サーバー | `target/debug/sousarc-content` | HTTPSで画面と外部REST・MCPを提供し、通常の認証・文書APIを相互TLSで権威サーバーに中継する |
 | Webクライアント | `web/dist/index.html` と `web/dist/assets/` | ブラウザーで動くHTML・CSS・JavaScript・WASM。コンテンツ提供サーバーの `content.ui_dir` から配信する |
 
 ブラウザーでクライアントを起動するには、コンテンツ提供サーバーのURLを開く。クライアントだけを閉じる場合はブラウザーのタブを閉じ、配備済みの画面を読み直す場合はタブを再読み込みする。

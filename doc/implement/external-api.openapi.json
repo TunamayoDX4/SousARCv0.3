@@ -195,7 +195,8 @@
     "/documents/{h}/nodes": {
       "get": {
         "operationId": "listNodes",
-        "summary": "ノード一覧または見出しに一致する節を取得",
+        "summary": "文書内のノード一覧を取得",
+        "description": "heading を指定すると、見出し名が完全に一致するすべての節と、その配下のノードに絞り込む。",
         "parameters": [
           {
             "name": "h",
@@ -226,7 +227,7 @@
                     "nodes": {
                       "type": "array",
                       "items": {
-                        "type": "object"
+                        "$ref": "#/components/schemas/NodeSummary"
                       }
                     }
                   },
@@ -790,6 +791,7 @@
       "get": {
         "operationId": "getSection",
         "summary": "見出し名・出現順、または見出しUUIDで節を取得",
+        "description": "heading と任意の occurrence、または索引で取得した heading_id を指定する。heading を指定した場合の occurrence の既定値は1。",
         "parameters": [
           {
             "name": "h",
@@ -813,8 +815,7 @@
             "name": "occurrence",
             "schema": {
               "type": "integer",
-              "minimum": 1,
-              "default": 1
+              "minimum": 1
             }
           },
           {
@@ -958,7 +959,7 @@
           {
             "name": "hops",
             "in": "query",
-            "description": "正の10進整数 N で1からNホップまで、M..=N でMからNホップまでを指定する。両端を含む。省略、1、1..=1 は等価。最大距離は配備先の authority.max_relation_hops 以下。上限の既定値は8。",
+            "description": "正の10進整数 N で1からNホップまで、M..=N でMからNホップまでを指定する。両端を含む。省略、1、1..=1 は等価。最大距離は配備先の authority.max_relation_hops 以下。上限の既定値は8。relation が children の場合は最大1ホップ。",
             "schema": {
               "type": "string",
               "pattern": "^0*[1-9][0-9]*(\\.\\.=0*[1-9][0-9]*)?$",
@@ -1172,6 +1173,7 @@
       "post": {
         "operationId": "createSession",
         "summary": "閲覧セッションを開始",
+        "description": "読み取りと閲覧セッションを許可したPATが必要。本文を省略すると配備先の既定の無操作期限を使う。",
         "parameters": [],
         "responses": {
           "201": {
@@ -1192,7 +1194,7 @@
           }
         },
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -1203,7 +1205,6 @@
                     "minimum": 1
                   }
                 },
-                "required": [],
                 "additionalProperties": false
               }
             }
@@ -1593,7 +1594,7 @@
           {
             "name": "hops",
             "in": "query",
-            "description": "正の10進整数 N で1からNホップまで、M..=N でMからNホップまでを指定する。両端を含む。省略、1、1..=1 は等価。最大距離は配備先の authority.max_relation_hops 以下。上限の既定値は8。",
+            "description": "正の10進整数 N で1からNホップまで、M..=N でMからNホップまでを指定する。両端を含む。省略、1、1..=1 は等価。最大距離は配備先の authority.max_relation_hops 以下。上限の既定値は8。relation が children の場合は最大1ホップ。",
             "schema": {
               "type": "string",
               "pattern": "^0*[1-9][0-9]*(\\.\\.=0*[1-9][0-9]*)?$",
@@ -1721,7 +1722,8 @@
     "/sessions/{code}/current/nodes": {
       "get": {
         "operationId": "currentListNodes",
-        "summary": "ノード一覧または見出しに一致する節を取得",
+        "summary": "現在の文書内のノード一覧を取得",
+        "description": "heading を指定すると、見出し名が完全に一致するすべての節と、その配下のノードに絞り込む。",
         "parameters": [
           {
             "name": "code",
@@ -1752,7 +1754,7 @@
                     "nodes": {
                       "type": "array",
                       "items": {
-                        "type": "object"
+                        "$ref": "#/components/schemas/NodeSummary"
                       }
                     }
                   },
@@ -1814,6 +1816,7 @@
       "get": {
         "operationId": "currentGetSection",
         "summary": "見出し名・出現順、または見出しUUIDで節を取得",
+        "description": "heading と任意の occurrence、または索引で取得した heading_id を指定する。heading を指定した場合の occurrence の既定値は1。heading、heading_id、occurrence をすべて省略すると、現在地に設定した見出しを使う。",
         "parameters": [
           {
             "name": "code",
@@ -1837,8 +1840,7 @@
             "name": "occurrence",
             "schema": {
               "type": "integer",
-              "minimum": 1,
-              "default": 1
+              "minimum": 1
             }
           },
           {
@@ -2163,6 +2165,33 @@
           "type"
         ]
       },
+      "NodeSummary": {
+        "type": "object",
+        "properties": {
+          "node_handle": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{11}$"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-Za-z0-9_-]{11}$"
+          },
+          "type": {
+            "type": "string"
+          },
+          "heading": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_handle",
+          "parent",
+          "type"
+        ]
+      },
       "SearchRequest": {
         "type": "object",
         "description": "汎用検索のSearchRequest。queryまたはconditionと任意の検索条件を指定。",
@@ -2233,11 +2262,37 @@
             "items": {
               "type": "object",
               "properties": {
+                "entry": {
+                  "$ref": "#/components/schemas/Entry"
+                },
+                "field": {
+                  "type": "string"
+                },
+                "anchor": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "snippet": {
+                  "type": "string"
+                },
+                "score": {
+                  "type": "number"
+                },
                 "document_handle": {
                   "type": "string",
                   "pattern": "^[A-Za-z0-9_-]{11}$"
                 }
-              }
+              },
+              "required": [
+                "entry",
+                "field",
+                "anchor",
+                "snippet",
+                "score",
+                "document_handle"
+              ]
             }
           },
           "node_hits": {

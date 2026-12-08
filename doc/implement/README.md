@@ -1,12 +1,24 @@
-# SousARC v0.3 のWeb実装
+# SousARC v0.3の実装
 
-## 実装状況（2026年12月3日）
+## masterからの機能別差分
+
+2026年12月9日時点の統合対象を、GUIモックを中心とした従来のmaster（`9fae7a332f3c0`）と比較しています。動作を試す場合は[起動手順](run.md)と[試験手順](run.md#試験)、実施済みの結果を確認する場合は[検証記録](verification.md)を参照してください。
+
+| 機能 | 追加・変更した内容と実装 | 主な試験 |
+| --- | --- | --- |
+| Rustの2サーバー | 権威サーバーが認証・文書操作・保存を担い、コンテンツ提供サーバーが公開HTTPSでWebアセットと外部API・MCPを提供する。ブラウザー向けの内部APIは相互TLSで権威へ中継する。[権威](../../crates/authority/src/main.rs)・[コンテンツ提供](../../crates/content/src/main.rs)・[設定](config.md) | [公開入口と権限](../../web/tests/e2e/private-library.spec.ts)・[公開HTTPSの試験環境](../../web/tests/e2e/harness.ts) |
+| 保存・認証 | 共通の比較付きバッチをfjallとPostgreSQLで実装し、文書、版、索引、再送結果を保存する。パスキーとML-DSA-87による登録・ログイン、認証器の追加・復旧、任意のメール確認を追加した。[保存契約](../../crates/store/src/lib.rs)・[認証ルート](../../crates/auth/src/router.rs)・[認証仕様](auth.md) | [fjall](../../crates/fjall/src/tests.rs)・[PostgreSQL](../../crates/postgres/tests/postgres.rs)・[認証契約](../../crates/auth/src/tests.rs)・[メール配送](../../web/tests/e2e/email-delivery.spec.ts) |
+| 検索・SSDF | サンプル文書を取り込み、前方一致と条件式・重み・辞書を用いた詳細検索を提供する。Book内検索は条件を満たすとWASMで実行する。共有SSDFはv1〜v5を扱い、表示・編集・索引・外部出力に使う。[検索コア](../../crates/search/src/lib.rs)・[検索用データの抽出](../../crates/documents/src/search/projection.rs)・[WASM](../../crates/ssdf/src/wasm.rs)・[検索契約](search.md) | [検索コア](../../crates/search/tests/search.rs)・[検索経路の照合](../../web/tests/e2e/search-connectors.spec.ts)・[SSDF往復](../../crates/ssdf/tests/wasm.cjs) |
+| 外部HTTP・MCP | PATとOAuthによる対象範囲付きアクセス、ハンドルによる取得・検索、RESTでの作成・編集、MCPの読み取りツールを追加した。セッションを許可したPATではRESTとMCPで閲覧位置を共有できる。[公開REST](../../crates/content/src/external.rs)・[MCP](../../crates/content/src/mcp.rs)・[外部API](external-api.md)・[OpenAPI](external-api.openapi.json)・[閲覧セッション](browsing.md) | [REST・書き込み・周辺関係](../../web/tests/e2e/external-api.spec.ts)・[MCP](../../web/tests/e2e/mcp-functional.spec.ts)・[閲覧セッション](../../web/tests/e2e/browsing.spec.ts)・[OAuth](../../web/tests/e2e/oauth-cimd.spec.ts) |
+| Web UI・GUIモック | Web本体には閲覧タブとペイン、ツリーの選択・移動、文書とタグの編集、下書き、連携管理を追加した。既存のGUIモックではBook・Page・Tagに一言要約を読み込めるようにし、サンプルは権威の投入CLIでも使う。[Web閲覧画面](../../web/src/reader/Reader.tsx)・[Web編集画面](../../web/src/editor/DocumentEditor.tsx)・[モックの読込](../../src/static-doc/mock/sousarc-v3-mock/src/app/documents/loadWorkshop.ts)・[投入処理](../../crates/documents/src/seed.rs) | [タブ・ペイン](../../web/tests/e2e/ui.spec.ts)・[ツリー移動](../../web/tests/e2e/tree-move.spec.ts)・[編集](../../web/tests/e2e/editor.spec.ts)・[連携管理](../../web/tests/e2e/account-integrations.spec.ts)・[モックの文書ツリー試験](../../src/static-doc/mock/sousarc-v3-mock/tests/doc-nav.test.ts) |
+
+## Web版で使える機能
 
 Web版では、ログインした利用者が自分のWorkShopで文書を閲覧・検索し、ヘッダやツリーから子Pageを作成できる。作成を確定すると親の下に保存され、新しいタブで編集できる。[起動とサンプル投入](run.md)・[編集と保存の仕様](editor.md)
 
 | 機能 | 使える操作 |
 | --- | --- |
-| アカウント | パスキーまたはML-DSA-87の暗号化鍵ファイルとPINで登録・ログインできる。「ユーザオプション」で表示名を変更し、認証器を追加できる。外部連携の一括失効とHTTP・MCPの検証も行える。[設定画面の操作](account-options.md)認証器を紛失した場合は復旧手続きで交換できる。 |
+| アカウント | パスキーまたはML-DSA-87の暗号化鍵ファイルとPINで登録・ログインできる。「ユーザオプション」で表示名を変更し、認証器を追加できる。認証器を紛失した場合は復旧手続きで交換できる。外部連携の一括失効とHTTP・MCPの検証も行える。[設定画面の操作](account-options.md) |
 | メール | TOMLの `[auth] email_delivery_enabled` は既定で `false`。メールなしで登録した利用者は未使用の復旧コード1個で復旧する。メール確認済みの利用者は、配送停止中もログインでき、新たに復旧を始めるには配送再開後にメールとコードの両方を使う。[認証と復旧](auth.md) |
 | 文書 | 所有者のWorkShopに「スプライト設定」1冊と6ページを投入できる。ブラウザではページ階層をたどり、Tagから関連するBookを開ける。 |
 | 文書ツリー | WorkShopツリーの各行に六点ノブを表示する。Pageを別のPageの中央に落とすと、その最後の子になる。上端・下端に落とすとそのPageの直前・直後に入り、Bookに落とすとBook直下の最後のPageになる。子孫も一緒に移動する。 |
@@ -19,13 +31,13 @@ Web版では、ログインした利用者が自分のWorkShopで文書を閲覧
 
 ## Web版の構成
 
-ブラウザ → コンテンツ提供サーバー → 権威サーバー → 権威DBの順にアクセスする。コンテンツ提供側は React/WASM の静的ファイルを配信し、同じオリジンの `/api/v1/` を固定の権威宛先へ中継する。サーバー間は専用CAを用いたrustlsのTLS 1.3相互認証とする。ブラウザ側にもHTTPSを提供する。権威側だけがDBを開き、セッションCookieから利用者を取得する。クライアントが送るユーザーIDや転送ヘッダーに閲覧権限を与えない。API応答は no-store とし、未認証は401、他人の対象と存在しない対象はいずれも404とする。
+ブラウザーはコンテンツ提供サーバーのHTTPS入口を使う。コンテンツ提供側はReact/WASMを配信し、通常の認証・文書APIを固定の権威宛先へ中継する。外部RESTと公開MCPの要求はコンテンツ提供側が受け、権威側で利用者と対象範囲を照合する。サーバー間には専用CAを用いたTLS 1.3の相互認証を使う。権威側が文書・認証を格納するDBを開き、コンテンツ提供側は文書ハンドル用の保存領域を別に持つ。通常の文書APIはセッションCookieから利用者を取得する。API応答は `Cache-Control: no-store` とし、文書APIの未認証は401、他人の対象と存在しない対象はいずれも404とする。[プロセス設定](config.md)・[外部API](external-api.md)
 
 原典のTauri利用を見越し、型と文書変換はDOM・HTTP・DBから独立させる。設計の根拠、認証の通信契約、統合環境での試験結果は個別の文書にまとめた。[事前調査](research.md)・[認証仕様](auth.md)・[検証結果](verification.md)・[Orca作業記録](orca.md)
 
 ## 保存契約
 
-Rust workspace 内で `sousarc-store` が `SharedStore = Arc<dyn Store>` を提供する。Store の非同期操作は `get(&str) -> Option<Vec<u8>>`、`scan(&str) -> Vec<(String, Vec<u8>)>`（文字列prefix、UTF-8バイト順）、`commit(Batch) -> bool`。全操作が anyhow::Result を返す。Batch は checks と writes をそれぞれ `Vec<(String, Option<Vec<u8>>)>` で持つ。checks の None は不存在を表し、writes の None は削除。全条件を単一トランザクションで確認してから全変更を永続化し、条件不一致なら false を返す。期限付きの認証処理は、書き込みロック取得後もサーバー時刻と絶対期限を照合する。SQLx はバイナリ照合順序の主キーとトランザクション内の書き込み直列化、fjall は単一writerトランザクションで同じ挙動にする。検索は索引キーの範囲走査で行う。
+Rustの共有ストアは `SharedStore = Arc<dyn Store>` を提供する。`get` で1件を取得し、`scan` で接頭辞が一致するレコードをUTF-8バイト順で取得する。件数を制限する場合は `scan_limited`、上限キーより前のレコードを逆順で取得する場合は `scan_before` を使う。`commit` は `Batch` の比較条件 `checks` と変更 `writes` を一つのトランザクションで処理する。比較の `None` はキーの不存在、変更の `None` は削除を表す。比較不一致、または `commit_before` で指定した期限への到達では、変更を破棄して `false` を返す。PostgreSQLはバイナリ照合順序の主キーとトランザクション内の書き込み直列化、fjallは単一ライターのトランザクションで同じ契約を満たす。[ストア契約と共通試験](../../crates/store/src/lib.rs)
 
 設定 `[storage]` の driver は `postgresql` または `fjall`。各DBは独立した領域であり、起動時に選択する。postgresql は url_env（既定 SOUSARC_DATABASE_URL）、fjall は path を使う。専用DBにアプリ用テーブルを初期化し、データ形式の版を検査する。fjall は権威プロセスが排他オープンする。
 
@@ -43,7 +55,7 @@ Rust workspace 内で `sousarc-store` が `SharedStore = Arc<dyn Store>` を提�
 | /api/v1/tags/{key}/documents | このTagが付いた閲覧可能な Entry の配列 |
 | /api/v1/search?q=語&workshop=UUID | Hit の配列。workshop省略時は閲覧可能なWorkShopを横断 |
 
-Workshop は key, id, title。Entry は key, kind（book/page/tag）, id（任意）, title, parent（Book/親Page、Book Local TagならBookのkey）, workshop（Global Tag以外の所属key）, scope（Tagのみ global/workshop/book）。任意項目はnullを許す。Tree は workshop と entries。ツリー取得時に `?order_versions=true` を指定すると、手動順のあるグループの親・種類・版を `order_versions` 配列に含める。Hit は entry, field（title/id/heading/body）, anchor（任意）, snippet。画面でTagを開くと関連文書に移動し、本文一致から該当セクションへスクロールする。
+Workshop は key, id, title。Entry は key, kind（book/page/tag）, id（任意）, title, parent（Book/親Page、Book Local TagならBookのkey）, workshop（Global Tag以外の所属key）, scope（Tagのみ global/workshop/book）。任意項目はnullを許す。Tree は workshop と entries。ツリー取得時に `?order_versions=true` を指定すると、手動順のあるグループの親・種類・版を `order_versions` 配列に含める。Hit は entry, field（title/id/summary/overview/heading/body）, anchor（任意）, snippet。画面でTagを開くと関連文書に移動し、本文一致から該当セクションへスクロールする。[詳細検索の要求と応答](search.md#http-api)
 
 兄弟の並べ替えには `POST /api/v1/workshops/{key}/tree/reorder` を使う。移動元の `source_key`、基準行の `anchor_key`、挿入位置の `placement`（`before` または `after`）、そのグループを表示した時の `base_revision`（初回は文字列 `"0"`）を名前付きMessagePackで送る。成功は204。版が古ければ409を返し、画面は最新の順序を読み直す。表示順は権威DBのカタログに保存し、文書内の編集版と独立して扱う。検索結果とTagの関連文書にも同じツリー順を適用する。
 
@@ -73,11 +85,8 @@ SSDFは schema_version と doc-root を持つ。v1の文書を読み書きでき
 
 権威サーバーの `POST /api/v1/library/command` は、名前付きMessagePackの `LibraryCommand` を受けて `LibraryResult` を返す。貼付け先はクリックした行のUUID、余白なら明示的なnull。貼付け可否・削除件数・削除済み一覧を取得した応答の `revision` を実行要求に添える。変更時は `request_id` で同じ要求の再送を識別し、状態の競合は409で返す。[共有型](../../crates/model/src/library.rs)
 
-## 実装と受入順
+## 受入試験をたどる
 
-1. 親が workspace、保存契約、共有DTOを固定する。
-2. PostgreSQL、fjall、SSDF/WASMを専用Worktreeで実装し、契約試験と7本文の往復で照合する。
-3. 認証、文書取得・検索、Reactを接続し、両DBで同じ公開HTTPS入口から検証する。
-4. Passkey・ML-DSAの登録と再ログイン、認証器追加、メール復旧、無権限アクセス、再起動後の閲覧、索引の一致を試す。「交換札」と「受け取る」は「スプライトの通貨」の同じ節を指す。誤PIN・期限切れ・同時消費・証明書不一致・古い画面応答も検証する。親が統合した版でGraphifyを再生成する。
+両DBで保存契約とSSDFの往復を確認し、同じ公開HTTPS入口を通して認証、文書取得・編集、検索を試験する。サンプルでは「交換札」と「受け取る」から「スプライトの通貨」の同じ節を参照できる。[試験環境の準備とコマンド](run.md#試験)・[検証記録](verification.md)
 
-MCPでBookを開き、見出しや子Pageをたどるには[文書索引と閲覧セッション](browsing.md)を参照。外部クライアント用の文書取得・検索・書き込みと認可は[外部APIの契約](external-api.md)と[OpenAPI定義](external-api.openapi.json)を参照。
+外部クライアントから文書の取得・書き込みを確認したり、MCPでBook内をたどったりする手順は、[公開HTTPSの検証](verify-external-api.md)と[文書索引と閲覧セッション](browsing.md)を参照。

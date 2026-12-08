@@ -26,18 +26,20 @@
 
 | REST | MCP | 動作 |
 | --- | --- | --- |
-| POST /sessions | manage_session(action=create) | 任意の idle_seconds。空の現在地と revision=0、サーバー生成の session_code を含む状態を返す |
+| POST /sessions | manage_session(action=create) | 本文を省略するか、任意の idle_seconds をJSONで指定する。201で空の現在地、revision=0、サーバー生成の session_code を含む状態を返す |
 | GET /sessions | manage_session(action=list) | このPATの有効なセッション一覧 {sessions:[…]}。一覧取得では期限を延長しない |
 | GET /sessions/{code} | manage_session(action=status, session_code) | 現在地、revision、戻る・進むの可否、無操作期限（Unix秒） |
-| DELETE /sessions/{code} | manage_session(action=close, session_code) | セッションと履歴を破棄 |
+| DELETE /sessions/{code} | manage_session(action=close, session_code) | セッションと履歴を破棄。RESTの成功応答は204 |
 | PATCH /sessions/{code}/cursor | move_cursor(session_code, action, base_revision, …) | open、first_child、parent、back、forward。成功時は新しい状態 |
 | GET /sessions/{code}/current | get_handle(session_code) | 現在の文書をハンドル・スニペット付きで読む |
-| GET /sessions/{code}/current/{index,relations,export,nodes,section} | get_index、list_document_relations、get_document、list_nodes、get_section | 現在の文書を対象にする。get_nodeにもsession_codeを指定できる |
+| GET /sessions/{code}/current/{index,relations,export,nodes,section} | get_index、list_document_relations、get_document、list_nodes、get_section | 現在の文書を対象にする。節の取得で `heading`・`heading_id`・`occurrence` を省略すると、現在地に設定した見出しを使う |
+| GET /sessions/{code}/current/nodes/{n} | get_node | 現在の文書からノードキーで部分木を取得する |
 | QUERY /sessions/{code}/search | search(session_code, scope, …) | 既存の検索JSONに任意のscopeを追加。documentは現在の文書、subtreeはその文書と可視の子孫Page、globalは委任範囲全体。セッション検索の既定はsubtree |
+| OPTIONS /sessions/{code}/search | — | 認証なしの204で検索メソッドと本文形式を返す |
 
 `open` は文書の `key`（UUID）、`url`、`handle` のどれか一つと任意の `heading_id` を受け取ります。索引の `sarcdoc:<UUID>#<アンカー>` も指定できます。成功した移動は revision を進めます。古い base_revision は409、現在地が空で現在地が必要な操作も409、移動先がない場合は404です。検索や索引の取得で現在地は動きません。現在地の親または最初の子Pageに移動すると、見出し指定は解除されます。範囲外の文書を現在地・履歴に基づく応答へ含めません。
 
-`relation=children` は直属の可視Pageを文書ツリー順に返します。先頭項目が first_child の移動先です。応答の current は文書の key、kind、title、handle と、該当する場合は snippet、heading_id と node_handle を含みます。セッションコードの形式は `PAT名:Base64URL乱数` です。
+`relation=children` は直属の可視Pageを文書ツリー順に返します。指定できる最大距離は1ホップで、先頭項目が first_child の移動先です。応答の current は文書の key、kind、title、handle と、該当する場合は snippet、heading_id と node_handle を含みます。セッションコードの形式は `PAT名:Base64URL乱数` です。
 
 権威サーバーの `[authority]` 節で `session_idle_seconds`（既定86400）と `session_max_idle_seconds`（既定604800）を設定します。どちらも正の整数で、既定値は上限以下にします。各セッションの期限は、そのコードで最後に成功した操作から数え、PATの期限を越えません。期限切れは404として扱い、期限索引を使って記録と履歴を回収します。
 

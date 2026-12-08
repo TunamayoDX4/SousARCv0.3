@@ -27,23 +27,24 @@
 | GET /documents/{h}/relations | relation で指定した周辺文書のハンドル・サマリ。[関係の種類と返却項目](#周辺関係の取得) |
 | GET /ssdf、GET /documents/{h}/ssdf | Locatorをクエリで指定、またはハンドルを指定。名前付きMessagePack、本文未作成は204 |
 | GET /documents/{h}/metadata | DocumentHeaderにrevisionを追加したJSON |
-| GET /documents/{h}/nodes、GET /documents/{h}/nodes/{n} | JSONで一覧、またはキーを保持したSSDF部分木。heading指定は同名の節すべてを文書順に返す。一覧の外形は {nodes:[…]} |
-| GET /documents/{h}/section | `heading` の完全一致で節全体をSSDFのJSONとして取得する。同名の節は文書順に数え、`occurrence=2` で2番目の節を取得する。既定は1。 |
-| GET /documents/{h}/export | format=markdown/html/json/text、part=document（既定）/metadata/node。part=nodeではnodeにキーを指定 |
+| GET /documents/{h}/nodes、GET /documents/{h}/nodes/{n} | JSONの一覧 `{nodes:[…]}`、またはキーを保持したSSDF部分木。一覧で `heading` を指定すると、名前が完全に一致するすべての節と配下のノードを文書順に返す。 |
+| GET /documents/{h}/section | `heading` の完全一致と出現順 `occurrence`（既定1）、または索引が返す `heading_id` で節全体を取得。既定はJSONで、Markdown・HTML・平文も指定できる。 |
+| GET /documents/{h}/index | 見出しを文書順に50件ずつ取得。[索引と出力形式](browsing.md#索引と出力形式) |
+| GET /documents/{h}/export | format=markdown（既定）/html/json/text、part=document（既定）/metadata/node。part=nodeではnodeにキーを指定 |
 | OPTIONS /search | 認証不要。204。Allow: QUERY, OPTIONS と Accept-Query: application/json を返す。 |
 | QUERY /search | 既存SearchRequest。hits[].document_handle、node_hits[].{document_key,document_handle,node_handle,field,snippet,score}、incomplete |
-| POST /pages | {parent_handle,request_id,id,title,body,…}。既存CreatePageと同じデータ、戻りはSaveReceiptとdocument_handle |
+| POST /pages | {parent_handle,request_id,id,title,body,…}。CreatePageと同じデータを親のハンドルで指定し、成功時は200でSaveReceiptとdocument_handleを返す。 |
 | PATCH /documents/{h} | 既存UpdateDocumentと同じJSON。request_id、base_revision。戻りはSaveReceipt |
 | POST /documents/{h}/node-reservations | {request_id,count} → {temp_ids:[…],expires_at}。仮IDの期限は15分 |
 | PATCH /documents/{h}/nodes | {request_id,base_revision,operations:[…]} → {revision,node_keys:{仮ID:正式キー}}。各操作は {op:"insert",target,position:"before"/"after"/"first_child"/"last_child",node} または {op:"replace",target,node}。新ノードの key/anchor に予約した仮IDを置ける。未指定の新しいキーはサーバーが補い、置換対象のキーは引き継ぐ。 |
 
-予約は利用者・委任・文書に束縛し、確定済み要求の再送は同じ結果を返す。409は版または要求IDの競合。文書ハンドルは正常利用の最終時刻から7日間有効で、検索結果に含めるときは有効なハンドルとその期限を再利用し、未発行・期限切れなら発行する。長期参照にはUUID・URLを使用する。メタデータだけが一致した検索結果のノード配列は空になる。既存のCookie検索はQUERY /api/v1/search?include_handles=trueで拡張結果を指定する。
+予約は利用者・委任・文書に束縛し、確定済み要求の再送は同じ結果を返す。409は版または要求IDの競合。文書ハンドルは正常利用の最終時刻から7日間有効で、検索結果に含めるときは有効なハンドルとその期限を再利用し、未発行・期限切れなら発行する。長期参照にはUUID・URLを使用する。メタデータだけが一致した検索結果のノード配列は空になる。既存のCookie検索は `QUERY /api/v1/search?include_handles=true` で拡張結果を指定する。セッションを許可したPATが使える `/sessions` 以下の操作は、[位置を保存して読む手順](browsing.md#位置を保存して読む)を参照。
 
 外部のWorkshop委任はその工房に所属する文書、Book委任はそのBookに所属する文書を対象にする。Global Tagは工房を持たない。既存のブラウザセッション検索ではログイン利用者の可視集合を使う。読み取り権限を持たない書き込みトークンでも、編集できる対象をURL・UUIDから解決し、ハンドルと編集版を取得できる。
 
 ## 認証
 
-管理はブラウザセッションで `GET/POST /api/v1/auth/api-tokens`、失効は `DELETE /api/v1/auth/api-tokens/{id}`。発行要求は {name,target:{kind:"book"/"workshop",key},read,write}。発行応答は {id,token,expires_at}、一覧は {tokens:[{id,name,target,read,write,expires_at,…}]}。秘密値を表示するのは発行時だけで、既定期限は30日。変更系の管理要求には同一OriginとX-SousARC-CSRF: 1を付ける。
+管理はブラウザセッションで `GET/POST /api/v1/auth/api-tokens`、失効は `DELETE /api/v1/auth/api-tokens/{id}`。発行要求は `{name,target:{kind:"book"/"workshop",key},read,write}` と、任意の `sessions`・`replaces_id`。閲覧セッションを許可するには `read: true` と `sessions: true` を指定する。発行に成功すると201で `{id,token,expires_at}` が返る。一覧は `{tokens:[{id,name,target,read,write,sessions,expires_at,…}]}`。秘密値を表示するのは発行時だけで、有効期間は30日。変更系の管理要求には同一Originと `X-SousARC-CSRF: 1` を付ける。[PATの再発行と管理API](account-options.md#ブラウザーセッション用管理api)
 
 発行済みトークンとOAuth接続の一覧は1ページ最大25件です。続きがある場合、応答の `next_cursor` を次のGETの `cursor` に指定します。トークンの発行などで `409 stale_cursor` が返ったら先頭から読み直してください。
 
@@ -94,6 +95,7 @@ mTLS専用の `/internal/external/{rest|mcp|session}` 以下に GET /principal�
 | `relation` | 1ホップで到達する文書 |
 | --- | --- |
 | hierarchy | 直属の親と、直下のPage・Book Local Tag |
+| children | 直下の可視Page。指定できる最大距離は1ホップ |
 | siblings | 同じWorkshop・親・種類のきょうだい（起点を除く） |
 | tags | BookまたはPageに実際に付与された可視Tag |
 | tag_members | 起点Tagを付与したBook・Page |

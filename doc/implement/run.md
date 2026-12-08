@@ -135,16 +135,32 @@ BookやPageの下に子ページを作ると、作成したページがすぐに
 
 ## 試験
 
+RustとWebの単体・契約試験を実行する。Webの依存パッケージは `cargo xtask build` でもインストールされる。単体試験だけを実行する場合は `npm --prefix web ci` で準備できる。
+
 ```sh
 cargo test --locked --workspace
+npm --prefix web ci
 npm --prefix web test
-(cd web && npx playwright install chromium)
+```
+
+### 公開HTTPSのE2Eを両方のDBで実行する
+
+ブラウザーから公開HTTPS入口を通る試験を一通り実行すると、fjallとPostgreSQLの両プロジェクトを検証できる。初回起動と同じビルド環境に加え、Chromium・Firefox・WebKitの3ブラウザー、メール配送試験用の `python3`、PostgreSQL試験用の `psql` が必要。PostgreSQLは起動済みのUTF-8の試験DBを用意し、接続とスキーマの作成ができる利用者のURLを `SOUSARC_TEST_DATABASE_URL` に設定する。以下のURLは接続先に合わせて置き換える。
+
+```sh
+cargo xtask build
+(cd web && npx playwright install chromium firefox webkit)
+export SOUSARC_TEST_DATABASE_URL='postgresql://sousarc@localhost/sousarc_test'
 npm --prefix web run test:e2e
 ```
 
-ブラウザ試験の前に上記のRustバイナリとWebアセットをビルドし、`SOUSARC_TEST_DATABASE_URL` にスキーマ作成権限のある試験用PostgreSQLデータベースを指定する。試験は独立した一時ディレクトリとポートを確保し、配送を試すケースでSMTP受信箱を使う。PostgreSQLでは試験専用スキーマに、fjallでは一時DBに保存する。片方だけの実行は `npm --prefix web run test:e2e -- --project=fjall` または `--project=postgresql`。
+試験は `target/debug` のサーバー実行ファイルと `web/dist` を使う。サーバーの出力先を変更した場合は `SOUSARC_BIN_DIR` を設定する。一時ディレクトリ、ポート、開発用証明書、配送試験で使うSMTP受信箱は試験が用意する。PostgreSQLでは作成した試験専用スキーマを終了時に削除し、fjallでは一時DBを使う。片方だけ実行する場合は `npm --prefix web run test:e2e -- --project=fjall` または `npm --prefix web run test:e2e -- --project=postgresql` を使う。fjallだけならPostgreSQLの準備は不要。[Playwright設定](../../web/playwright.config.ts)・[試験用サーバーの起動処理](../../web/tests/e2e/harness.ts)
 
-Rust の PostgreSQL 保存契約試験は新規の空スキーマまたは空の試験DBの URL を `SOUSARC_TEST_POSTGRES_URL` に設定し、`cargo test --locked -p sousarc-postgres -- --ignored` で実行する。この試験は格納形式の版や制約を変更する。共通SSDFのWASM往復は `cargo xtask test-wasm` で検証できる。実行前にWebの依存パッケージをインストールし、SSDFと同じバージョンの `wasm-bindgen` CLIを用意する。
+公開CIMDを使うOAuth試験と辞書を指定するMCP検索の準備は、[外部APIのブラウザー試験](verify-external-api.md#両方のストレージでブラウザー試験を再現する)を参照。
+
+### PostgreSQLの個別試験とWASM往復を実行する
+
+RustのPostgreSQL保存契約試験では、専用の空スキーマまたは空の試験DBのURLを `SOUSARC_TEST_POSTGRES_URL` に設定し、`cargo test --locked -p sousarc-postgres -- --ignored` を実行する。この試験は格納形式の版や制約を変更する。共通SSDFのWASM往復は `cargo xtask test-wasm` で検証できる。実行前にWebの依存パッケージをインストールし、SSDFと同じバージョンの `wasm-bindgen` CLIを用意する。
 
 PostgreSQLで文書編集と通知を個別に試すには、以下の各コマンドに別々の空の試験スキーマを用意し、そのURLを `SOUSARC_TEST_POSTGRES_URL` に設定する。通知の試験は子プロセスを終了させ、同じDBに残ったイベントを別プロセスが再配送するまで待つ。
 
