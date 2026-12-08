@@ -4,11 +4,14 @@ import { EditorView } from 'prosemirror-view'
 import type { EditableBody } from '../reader/types.ts'
 import { codeBlockView } from './codeBlock'
 import { docToBody } from './adapter.ts'
+import { EditorContextMenu } from './EditorContextMenu'
 import { createEditorState } from './state.ts'
+import { tableAxisActions } from './tableAxis.ts'
 import { Toolbar } from './Toolbar.tsx'
 import 'prosemirror-view/style/prosemirror.css'
 import './codeBlock.css'
 import './richtext.css'
+import './tableHover.css'
 
 const sessions = new Map<string, EditorState>()
 
@@ -62,5 +65,6 @@ export function RichTextEditor({ sessionId, initialBody, onChange, onAddBody, ti
         : <div className="editor-empty"><p>本文はありません。</p>
             <button type="button" onClick={onAddBody}>本文を追加</button></div>}
     </Toolbar>
+    <EditorContextMenu view={editor?.view} axisActions={tableAxisActions} />
   </div>
 }
