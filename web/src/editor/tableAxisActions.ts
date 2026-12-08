@@ -13,7 +13,8 @@ export interface TableAxisTarget {
 
 export interface TableAxisActions {
   target(state: EditorState, pos: number): TableAxisTarget | null
-  copy(view: EditorView, target: TableAxisTarget, axis: TableAxis): Slice | null
+  /** A cut also validates the header that the removal would promote, before writing. */
+  copy(view: EditorView, target: TableAxisTarget, axis: TableAxis, forCut?: boolean): Slice | null
   remove(view: EditorView, target: TableAxisTarget, axis: TableAxis): boolean
   /** Without clipboard HTML, insert an empty line at the target. */
   insert(view: EditorView, target: TableAxisTarget, axis: TableAxis, html?: string): boolean
