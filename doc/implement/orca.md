@@ -347,3 +347,18 @@ Run `run_ba5ed4a6b51f`。既存の編集機能を含む `46f4b4d` と主作業�
 親が切り取り前のヘッダ境界検査を `11d1a9b` で共有し、本文への接続とブラウザ試験を `1c9da90` で追加した。`188aca5` では最後の行を切り取った表への右クリック貼り付けと、ブロック全体の選択からEnterで続きを書く操作を確認した。[編集の仕様とキー割り当て](editor.md#本文の入力とコピー)
 
 統合版でWeb単体206件、SSDFのRust試験45件、Fjall・PostgreSQLを使った編集画面とコンテキストメニューのブラウザ試験78件が通過した。書式付き範囲の内側と外側を右クリックした場合の選択も両DBで確認した。型検査、本番ビルド、既存7本文・結合表・v5リンクのRust・WASM・ProseMirror間の往復が通過した。主作業ツリーでも本番ビルドと新規5操作のブラウザ試験を両DBで実行した。
+
+## ローカルmasterへの統合（2026年12月9日）
+
+Run `run_defa6b10cb65`。比較元のmasterは `9fae7a332f3c02c0c6df01a2fb04be6aa6bc0b7d`。実装ブランチの189コミットと、`ruschi/editor-ux-integration` の先端 `228528829213ba8743589ce178fb1471e1c4d99f` までの追加44コミットを引き継いだ。親が新しいworktreeで作業元と全パス・内容・実行属性を照合し、MCP機能試験の追加1件と既存ファイルの変更13件を保存した。Graphifyの共有2ファイルは統合後のソースから生成した。
+
+4つの外部Codex Workerが、それぞれ独立したスレッド・子worktreeで、共通の基点 `4eb1e50a1b72db1e4e87cc251d9739597af61892` から作業した。モデルと推論強度の指定値と実効値は全Dispatchで一致した。
+
+| 担当・子worktree | Task / Dispatch | モデル・強度 | 受け入れた成果 |
+| --- | --- | --- | --- |
+| 差分・文書 `master-merge-audit` | `task_5145c373ad0d` / `ctx_c89126d182f3` | `gpt-6.2-sol` high | `bddf35fd47b3ed82b2a95df0962f15782382e8fe`。機能別の差分、試験手順、設定、公開APIとOpenAPIを照合し、文書10ファイルを修正した。 |
+| Rust・保存 `master-merge-rust` | `task_964706dcd047` / `ctx_0f40e1156b45` | `gpt-6.2-astra` high | 共通基点でRust 296件、個別のPostgreSQL契約10件、実辞書3件が成功。旧SSDFの往復、両サーバーのreleaseビルドも確認した。 |
+| Web・WASM・モック `master-merge-web` | `task_e240838d0595` / `ctx_51702908481c` | `gpt-6.2-sol` high | 共通基点でWeb単体213件、WASMの往復、辞書あり・なしのBook検索、モックの単体43件・ブラウザー58件が成功した。 |
+| 公開HTTPS `master-merge-e2e` | `task_103229db884a` / `ctx_11d1f948a252` | `gpt-6.2-astra` high | 共通基点でMCP、外部API、編集を両DBから検証した。重点46件のうち42件成功。専用メタデータURLを使う公開CIMDの4件は条件付き。 |
+
+親が受け入れた文書修正を統合し、同じソースSHAから両サーバーとWebをビルドして全試験を実行した。機能ごとの変更と参照先は[実装の概要](README.md)、統合版の件数と条件は[検証結果](verification.md)に記録した。

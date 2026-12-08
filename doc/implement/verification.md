@@ -1,5 +1,24 @@
 # Web版の検証結果
 
+## master統合版の受入試験（2026年12月9日）
+
+比較元は `master` の `9fae7a332f3c02c0c6df01a2fb04be6aa6bc0b7d`。文書とOpenAPIの修正を含む `bddf35fd47b3ed82b2a95df0962f15782382e8fe` で、権威サーバー・コンテンツ提供サーバー・Webを `cargo xtask build` からビルドした。Linux、Rust 1.100.0、Node.js 24.22.1、PostgreSQL 18.7、Playwright 1.65.1を使用した。[機能別の変更](README.md#masterからの機能別差分)・[試験手順](run.md#試験)
+
+| 対象 | 統合版での結果 |
+| --- | --- |
+| Rust | `cargo fmt --all --check`、警告をエラーにしたClippy、`cargo test --locked --workspace` が成功。通常試験は296件。 |
+| PostgreSQL・実辞書 | 通常実行で除外される14件のうち、10件の保存・認証・文書契約を個別の空スキーマで実行し、実辞書を使う3件をIPADICとIPADIC-NEologdで確認した。残り1件は通知回復試験が起動する子プロセスで実行した。[実辞書の準備](lindera.md#検索比較の再現) |
+| Web・WASM | 単体213件と型検査を含む本番ビルドが成功。`cargo xtask test-wasm` で既存7本文、結合表、v5リンクをRust・WASM・ProseMirror間で往復し、保存要求のバイト一致を確認した。Book検索のブラウザー試験はIPADICあり・なし各1件が成功した。 |
+| GUIモック | 単体43件、Chromiumのブラウザー試験58件、本番ビルドが成功した。 |
+| 公開HTTPS | 両DBで290件を収集し、fjall・PostgreSQLともに143件成功・2件スキップ、計286件成功・失敗0件。Chromium・Firefox・WebKitからのAPI検証を含む。[公開HTTPSの試験条件](verify-external-api.md) |
+| API定義・コードグラフ | 公開RESTの26パス・31操作、OpenAPI内部参照51件を照合した。Graphify 0.9.61で6,328ノード・16,998辺・215コミュニティを生成し、MCP機能試験、エディター、GUIモックの代表シンボルをソースの行と照合した。[OpenAPI](external-api.openapi.json)・[グラフレポート](../../graphify-out/GRAPH_REPORT.md) |
+
+公開OAuthクライアントのメタデータURL（`SOUSARC_TEST_CIMD_URL`）を設定していないため、外部API用とMCP用のCIMD試験を各DBで2件ずつスキップした。両DBを別プロセスで同時に起動した先行試験では、Cargoが証明書生成用の `xtask` を起動できず、実行を中断した。表の公開HTTPSの結果は、リポジトリ既定のPlaywright 1ワーカーで両DBを通した全件の記録である。
+
+Graphifyの抽出では、ワークスペース設定だけを持つルートの `Cargo.toml` は0ノードとなった。抽出器の対象外はCSSなど37ファイル。共有グラフにある全ノードの参照先ファイルと、全辺の両端のノードIDを確認した。
+
+## 初期実装の検証（2026年12月1日）
+
 2026年12月1日、Linux 上の Chromium 159.0.8154.6・Node.js 24.22.1・PostgreSQL 18.6 で確認した。再現手順と環境変数は[起動・検証手順](run.md)にある。
 
 | 検証対象 | 結果 |
