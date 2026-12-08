@@ -1,0 +1,15 @@
+.editor-clipboard-notice {
+  position: fixed;
+  z-index: 100;
+  inset-inline-start: 50%;
+  inset-block-end: 1rem;
+  translate: -50% 0;
+  inline-size: max-content;
+  max-inline-size: calc(100vw - 2rem);
+  box-sizing: border-box;
+  padding: .45rem .8rem;
+  border: 1px solid var(--border);
+  border-radius: .25rem;
+  background: var(--surface);
+  color: var(--ink);
+}
