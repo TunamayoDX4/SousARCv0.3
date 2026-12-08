@@ -84,27 +84,38 @@ async fn principal(
   })))
 }
 
-fn challenge(
+enum AccessFailure {
+  InvalidOrigin,
+  InsufficientScope,
+  Status(StatusCode),
+}
+
+fn failure_response(
   auth: &Auth,
   channel: Channel,
-  status: StatusCode,
+  failure: AccessFailure,
 ) -> Response {
-  let code = match status {
-    StatusCode::UNAUTHORIZED => "invalid_token",
-    StatusCode::FORBIDDEN => "forbidden",
-    StatusCode::NOT_FOUND => "not_found",
-    _ => "unavailable",
+  let (status, code, bearer_error) = match failure {
+    AccessFailure::InvalidOrigin => {
+      (StatusCode::FORBIDDEN, "invalid_origin", None)
+    }
+    AccessFailure::InsufficientScope => (
+      StatusCode::FORBIDDEN,
+      "forbidden",
+      Some("insufficient_scope"),
+    ),
+    AccessFailure::Status(status) => match status {
+      StatusCode::UNAUTHORIZED => {
+        (status, "invalid_token", Some("invalid_token"))
+      }
+      StatusCode::FORBIDDEN => (status, "forbidden", None),
+      StatusCode::NOT_FOUND => (status, "not_found", None),
+      _ => (status, "unavailable", None),
+    },
   };
   let mut response =
     (status, Json(json!({"error":code}))).into_response();
-  if status == StatusCode::UNAUTHORIZED
-    || status == StatusCode::FORBIDDEN
-  {
-    let reason = if status == StatusCode::UNAUTHORIZED {
-      "invalid_token"
-    } else {
-      "insufficient_scope"
-    };
+  if let Some(reason) = bearer_error {
     let metadata = format!(
       "{}/.well-known/oauth-protected-resource{}",
       auth.public_origin(),
@@ -126,32 +137,34 @@ async fn access(
   auth: &Auth,
   channel: Channel,
   headers: &HeaderMap,
-) -> Result<ExternalAccess, StatusCode> {
+) -> Result<ExternalAccess, AccessFailure> {
   if channel == Channel::Session {
-    return auth.external_session(headers).await;
+    return auth
+      .external_session(headers)
+      .await
+      .map_err(AccessFailure::Status);
   }
   if !auth.accepts_mcp_origin(headers) {
-    return Err(StatusCode::FORBIDDEN);
+    return Err(AccessFailure::InvalidOrigin);
   }
   let mut values =
     headers.get_all(header::AUTHORIZATION).iter();
-  let value = values
+  let token = values
     .next()
     .and_then(|v| v.to_str().ok())
-    .and_then(|s| s.split_once(' '));
-  let Some((scheme, token)) = value else {
-    return Err(StatusCode::UNAUTHORIZED);
-  };
-  if values.next().is_some()
-    || !scheme.eq_ignore_ascii_case("Bearer")
-  {
-    return Err(StatusCode::UNAUTHORIZED);
-  }
-  if token.starts_with("sarc_oauth_") {
+    .and_then(|s| s.split_once(' '))
+    .filter(|(scheme, _)| {
+      scheme.eq_ignore_ascii_case("Bearer")
+        && values.next().is_none()
+    })
+    .map(|(_, token)| token)
+    .ok_or(AccessFailure::Status(StatusCode::UNAUTHORIZED))?;
+  let result = if token.starts_with("sarc_oauth_") {
     auth.oauth_access(headers, channel.resource()).await
   } else {
     auth.personal_access(headers, channel.resource()).await
-  }
+  };
+  result.map_err(AccessFailure::Status)
 }
 
 async fn authorize(
@@ -189,7 +202,11 @@ async fn authorize(
         let target = actor.target.clone();
         if channel == Channel::Mcp && !actor.read {
           (
-            challenge(&auth, channel, StatusCode::FORBIDDEN),
+            failure_response(
+              &auth,
+              channel,
+              AccessFailure::InsufficientScope,
+            ),
             user,
             grant,
             target,
@@ -200,9 +217,12 @@ async fn authorize(
           (response, user, grant, target)
         }
       }
-      Err(status) => {
-        (challenge(&auth, channel, status), None, None, None)
-      }
+      Err(failure) => (
+        failure_response(&auth, channel, failure),
+        None,
+        None,
+        None,
+      ),
     };
   let time = SystemTime::now()
     .duration_since(UNIX_EPOCH)

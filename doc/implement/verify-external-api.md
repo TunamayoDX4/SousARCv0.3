@@ -40,7 +40,7 @@ unset token
 
 ## 両方のストレージでブラウザー試験を再現する
 
-リポジトリのルートで実行します。PostgreSQLにはスキーマを作成できるテスト用データベースを用意し、その接続URLを環境変数 `SOUSARC_TEST_DATABASE_URL` に設定してください。各試験は専用のスキーマを作り、終了時に削除します。Fjallだけを試す場合は、最後のコマンドに `--project=fjall` を追加できます。
+以下の試験で、公開HTTPSのMCPと文書APIをFjallとPostgreSQLの両方で確認できます。リポジトリのルートで実行してください。PostgreSQLにはスキーマを作成できるテスト用データベースを用意し、その接続URLを環境変数 `SOUSARC_TEST_DATABASE_URL` に設定します。各試験は専用のスキーマを作り、終了時に削除します。Fjallだけを試す場合は、試験コマンドに `--project=fjall` を追加できます。
 
 公開CIMDの試験には、`authorization_code` と `refresh_token` に対応し、`http://127.0.0.1/` を戻り先に登録した公開クライアントのメタデータURLを `SOUSARC_TEST_CIMD_URL` に設定します。戻り先のパスが `/` と異なる場合は `SOUSARC_TEST_CIMD_CALLBACK_PATH` も設定してください。メタデータURLを省略すると、その試験だけがスキップされます。
 
@@ -49,10 +49,21 @@ npm --prefix web ci
 npm --prefix web exec -- playwright install chromium firefox webkit
 npm --prefix web run build
 cargo build --locked -p sousarc-authority -p sousarc-content -p xtask
-npm --prefix web run test:e2e -- browsing.spec.ts external-api.spec.ts external-api-options.spec.ts \
+npm --prefix web run test:e2e -- mcp-functional.spec.ts browsing.spec.ts external-api.spec.ts external-api-options.spec.ts \
   account-integrations.spec.ts options.spec.ts oauth-cimd.spec.ts search-connectors.spec.ts reader-actions.spec.ts
 ```
 
-`browsing.spec.ts` は、見出しUUIDによる節の取得、索引のページ送り、複数セッションの現在地と履歴、無操作期限とトークンの失効を両DBで確認します。
+`mcp-functional.spec.ts`は、MCPの両対応版での初期化、検索方式と前処理、文書・節・表セルの出力形式を確認します。`external-api.spec.ts`では、文書やノードをHTTPで保存し、MCPで検索・読み込みできることを確認します。`browsing.spec.ts`では、見出しUUIDと索引のページ送り、複数セッションの現在地と履歴、同時移動の競合、無操作期限を確認します。
 
-この組み合わせでは、公開HTTPSからの検索・取得・編集、親子・タグ・双方向のローカルリンク、配信サーバー再起動後のハンドル再利用、MCPと検証CLI、オプション画面でのトークン管理を確認できます。公開CIMDを指定した場合は、実際のメタデータ取得から、ブラウザーでの同意、コード交換、トークン更新、利用者による接続解除までを通して確認します。
+親子・タグ・双方向のローカルリンク、配信サーバー再起動後のハンドル再利用、HTTPS検証CLI、オプション画面のトークン管理も試験します。
+
+Firefox、WebKit、Chromiumでは、オプション画面からPATを発行し、MCPのツール一覧を取得して検索を実行します。公開CIMDを指定した場合は、文書APIとMCPのそれぞれで、メタデータ取得、ブラウザーでの同意、コード交換、トークン更新と接続解除を確認します。
+
+### 辞書を使うMCP検索を確認する
+
+展開したIPADICまたはIPADIC-NEologdを使って、MCPの形態素解析とBM25の検索結果を文書APIと照合できます。`SOUSARC_TEST_SEARCH_DICTIONARY`に、辞書の`metadata.json`があるディレクトリを指定して実行します。次のパスは指定例です。 [辞書の配置](lindera.md#辞書の配置)
+
+```bash
+SOUSARC_TEST_SEARCH_DICTIONARY=/path/to/lindera-ipadic \
+  npm --prefix web run test:e2e -- mcp-functional.spec.ts -g '各方式'
+```

@@ -27,6 +27,7 @@ type Index = { items: IndexItem[]; total: number; next_cursor?: string }
 type Section = { type: string; anchor: string; heading: { level: number; title: string }; children: unknown[] }
 type Relations = { items: { handle: string; title: string; kind: string }[] }
 type Search = { hits: { entry: { key: string }; document_handle: string }[]; incomplete: boolean }
+type FailedTool = { result: { isError: boolean; content: { type: string; text: string }[] } }
 
 function expectPosition(s: Session, doc: { key: string; title: string }, revision: number) {
   expect(s.revision).toBe(revision)
@@ -67,6 +68,15 @@ test('索引の順序・見出しUUIDとリンクをRESTとMCPの両方で読め
   expect(hasText(dual.content, section.href)).toBe(true)
   const filtered = json<Index>(await pat.rest('GET', doc + '/index?levels=2..3'))
   expect(filtered.items.map(h => h.heading_id)).toEqual([section.heading_id, day.heading_id])
+  for (const [levels, expected] of [
+    ['2', [section, day]], ['2..3', [section, day]], ['..=2', [root, section, day]], ['3..', [winter]], ['1..=3', index.items],
+  ] as const) {
+    const result = await pat.tool<Index>('get_index', { handle, levels })
+    expect(result.structuredContent.items).toEqual(expected)
+  }
+  const invalid = json<FailedTool>(await pat.rpc('get_index', { handle, levels: '3..2' })).result
+  expect(invalid.isError).toBe(true)
+  expect(invalid.content[0].text).toContain('HTTP 400')
   for (const format of ['markdown', 'text']) {
     const response = await pat.rest('GET', doc + '/index?format=' + format)
     expect(response.status).toBe(200)
@@ -106,6 +116,7 @@ test('索引の順序・見出しUUIDとリンクをRESTとMCPの両方で読め
   expect(exported.status).toBe(200)
   expect(exported.mediaType).toBe('text/markdown')
   expect(exported.text.includes(winter.title)).toBe(true)
+  expect((await pat.tool<undefined>('get_document', args)).content).toEqual([{ type: 'text', text: exported.text }])
   const currentNode = await pat.tool<Section>('get_node', { ...args, node: section.node_handle, format: 'json' })
   expect(currentNode.structuredContent.anchor).toBe(section.node_handle)
   const read = json<Session>(await pat.rest('GET', pathS))
@@ -126,7 +137,7 @@ test('50見出しずつ索引を読み、改版後は古いカーソルを拒否
   const pat = await browse.issue('index-pages', true, true)
   const parent = json<{ handle: string }>(await pat.rest('POST', '/handles', { key: book.key }))
   const anchor = (n: number) => Buffer.from([0, 0, 0, 0, 0, 0, 0, n]).toString('base64url')
-  const titles = ['索引のページ送り', ...Array.from({ length: 50 }, (_, i) => '見出し ' + (i + 1))]
+  const titles = ['索引のページ送り', ...Array.from({ length: 50 }, (_, i) => i < 2 ? '同名の見出し' : '見出し ' + (i + 1))]
   const body = {
     schema_version: 5,
     'doc-root': {
@@ -144,17 +155,32 @@ test('50見出しずつ索引を読み、改版後は古いカーソルを拒否
   const first = json<Index>(await pat.rest('GET', index))
   expect(first.total).toBe(51)
   expect(first.items.map(item => item.title)).toEqual(titles.slice(0, 50))
+  const [firstName, secondName] = first.items.slice(1, 3)
+  expect(firstName.heading_id).not.toBe(secondName.heading_id)
+  for (const [occurrence, item] of [[1, firstName], [2, secondName]] as const) {
+    const detail = await pat.tool<Section>('get_section', {
+      handle: page.document_handle, heading: item.title, occurrence, format: 'json',
+    })
+    expect(detail.structuredContent.anchor).toBe(item.node_handle)
+  }
   expect(Boolean(first.next_cursor)).toBe(true)
   const args = { handle: page.document_handle, cursor: first.next_cursor, format: 'json_markdown' }
   const last = await pat.tool<Index>('get_index', args)
   expect(last.structuredContent.items.map(item => item.title)).toEqual(titles.slice(50))
   expect(Boolean(last.structuredContent.next_cursor)).toBe(false)
   expect(hasText(last.content, last.structuredContent.items[0].href)).toBe(true)
+  const renamed = '改版した見出し'
+  body['doc-root'].children[0].heading.title = renamed
   expect((await pat.rest('PATCH', path, {
-    request_id: randomUUID(), base_revision: page.revision, title: '改版した文書',
+    request_id: randomUUID(), base_revision: page.revision, title: '改版した文書', body,
   })).status).toBe(200)
   expect((await pat.rest('GET', index + '?cursor=' + encodeURIComponent(first.next_cursor!))).status).toBe(409)
-  expect(json<Index>(await pat.rest('GET', index)).items.map(item => item.title)).toEqual(titles.slice(0, 50))
+  const stale = json<FailedTool>(await pat.rpc('get_index', args)).result
+  expect(stale.isError).toBe(true)
+  expect(stale.content[0].text).toContain('HTTP 409 (stale_cursor)')
+  const refreshed = json<Index>(await pat.rest('GET', index))
+  expect(refreshed.items[1]).toEqual({ ...firstName, title: renamed })
+  expect(refreshed.items.slice(2)).toEqual(first.items.slice(2))
 })
 
 test('同じPATの二つの現在地を独立に保ち、直属のPage・検索範囲・履歴を共有する', async ({ browse, library }) => {
@@ -174,16 +200,28 @@ test('同じPATの二つの現在地を独立に保ち、直属のPage・検索�
   const other = sessionPath(second.session_code)
   const sessionCodes = () => pat.rest('GET', '/sessions').then(r => json<{ sessions: Session[] }>(r).sessions.map(s => s.session_code).sort())
   expect(await sessionCodes()).toEqual([first.session_code, second.session_code].sort())
+  const listing = await pat.tool<{ sessions: Session[] }>('manage_session', { action: 'list' })
+  expect(listing.structuredContent.sessions.map(s => s.session_code).sort()).toEqual(await sessionCodes())
   const move = async (action: string, base_revision: number, locator = {}) =>
     json<Session>(await pat.rest('PATCH', path + '/cursor', { action, base_revision, ...locator }))
   const mcpMove = async (action: string, base_revision: number) =>
     (await pat.tool<Session>('move_cursor', { ...args, action, base_revision })).structuredContent
 
   expect((await pat.rest('GET', path + '/current')).status).toBe(409)
-  expectPosition(await move('open', 0, { key: book.key }), book, 1)
+  const opened = await pat.tool<Session>('move_cursor', { ...args, action: 'open', base_revision: 0, key: book.key, format: 'json' })
+  expectPosition(opened.structuredContent, book, 1)
+  const currentBook = (await pat.tool<{ document: Position }>('get_handle', args)).structuredContent
+  expect(currentBook.document).toMatchObject({ key: book.key, title: book.title, snippet: { text: expect.any(String) } })
+  expect((await pat.tool<Index>('get_index', args)).structuredContent.items[0].title).toBe('スプライトの設定')
   const children = json<Relations>(await pat.rest('GET', path + '/current/relations?relation=children'))
   expect(children.items.map(item => [item.kind, item.title])).toEqual([['page', life.title], ['page', culture.title]])
-  const b = await mcpMove('first_child', 1)
+  const mcpChildren = await pat.tool<Relations>('list_document_relations', { ...args, relation: 'children' })
+  expect(mcpChildren.structuredContent).toEqual(children)
+  for (const child of children.items) expect(hasText(mcpChildren.content, child.title)).toBe(true)
+  const firstChild = await pat.tool<undefined>('move_cursor', { ...args, action: 'first_child', base_revision: 1, format: 'markdown' })
+  expect(firstChild.structuredContent).toBeUndefined()
+  expect(hasText(firstChild.content, life.title)).toBe(true)
+  const b = json<Session>(await pat.rest('GET', path))
   expectPosition(b, life, 2)
   expect(b.current?.handle).toBe(children.items[0].handle)
   expect(Boolean(b.current?.snippet?.text)).toBe(true)
@@ -209,29 +247,58 @@ test('同じPATの二つの現在地を独立に保ち、直属のPage・検索�
   }
   const subtree = [life.key, childcare.key].sort()
   expect(keys(json<Search>(await pat.rest('QUERY', path + '/search', query)))).toEqual(subtree)
+  expect(keys((await pat.tool<Search>('search', { ...args, ...query })).structuredContent)).toEqual(subtree)
   expect(keys((await pat.tool<Search>('search', { ...args, ...query, scope: 'subtree' })).structuredContent)).toEqual(subtree)
   expect(keys(json<Search>(await pat.rest('QUERY', path + '/search', { ...query, scope: 'document' })))).toEqual([life.key])
-  const global = keys((await pat.tool<Search>('search', { ...args, ...query, scope: 'global' })).structuredContent)
-  expect(global).toContain(culture.key)
-  expect(global).toEqual(keys(json<Search>(await pat.rest('QUERY', '/search', query))))
+  expect(keys((await pat.tool<Search>('search', { ...args, ...query, scope: 'document' })).structuredContent)).toEqual([life.key])
+  const global = (await pat.tool<Search>('search', { ...args, ...query, scope: 'global' })).structuredContent
+  expect(keys(global)).toContain(culture.key)
+  expect(keys(global)).toEqual(keys(json<Search>(await pat.rest('QUERY', '/search', query))))
   expectPosition(json<Session>(await pat.rest('GET', path)), life, 2)
   const c = await move('first_child', 2)
   expectPosition(c, childcare, 3)
   expect(c.current?.handle).toBe(relation.items[0].handle)
   expect((await pat.rest('PATCH', path + '/cursor', { action: 'parent', base_revision: 2 })).status).toBe(409)
   expect((await pat.rest('PATCH', path + '/cursor', { action: 'first_child', base_revision: 3 })).status).toBe(404)
-  expectPosition(await mcpMove('parent', 3), life, 4)
+  const parent = { ...args, action: 'parent', base_revision: 3 }
+  const moves = await Promise.all([
+    pat.rpc('move_cursor', parent), pat.rpc('move_cursor', parent),
+  ])
+  const replies = moves.map(reply => json<FailedTool>(reply).result)
+  const rejected = replies.filter(reply => reply.isError)
+  expect(rejected).toHaveLength(1)
+  expect(rejected[0].content[0].text).toContain('HTTP 409 (stale_revision)')
+  expectPosition(json<Session>(await pat.rest('GET', path)), life, 4)
   const back = await move('back', 4)
   expectPosition(back, childcare, 5)
   expect([back.can_back, back.can_forward]).toEqual([true, true])
   await library.restart()
   await library.restartContent()
-  expectPosition((await pat.tool<Session>('manage_session', { ...args, action: 'status' })).structuredContent, childcare, 5)
+  const statusArgs = { ...args, action: 'status' }
+  expectPosition((await pat.tool<Session>('manage_session', statusArgs)).structuredContent, childcare, 5)
+  expectPosition((await pat.tool<Session>('manage_session', { ...statusArgs, format: 'json' })).structuredContent, childcare, 5)
+  for (const format of ['markdown', 'text']) {
+    const state = await pat.tool<undefined>('manage_session', { ...statusArgs, format })
+    expect(state.structuredContent).toBeUndefined()
+    expect(hasText(state.content, childcare.title)).toBe(true)
+  }
   const forward = await mcpMove('forward', 5)
   expectPosition(forward, life, 6)
   expect(forward.can_forward).toBe(false)
+  const again = await mcpMove('back', 6)
+  expectPosition(again, childcare, 7)
+  expect(again.can_forward).toBe(true)
+  const fromGlobal = await pat.tool<Session>('move_cursor', {
+    ...args, action: 'open', base_revision: 7, handle: global.hits.find(hit => hit.entry.key === culture.key)!.document_handle,
+  })
+  expectPosition(fromGlobal.structuredContent, culture, 8)
+  expect(fromGlobal.structuredContent.can_forward).toBe(false)
+  const backToBook = await pat.tool<undefined>('move_cursor', { ...args, action: 'parent', base_revision: 8, format: 'text' })
+  expect(backToBook.structuredContent).toBeUndefined()
+  expect(hasText(backToBook.content, book.title)).toBe(true)
+  expectPosition(json<Session>(await pat.rest('GET', path)), book, 9)
   expectPosition(json<Session>(await pat.rest('GET', other)), culture, 1)
-  expect([200, 204]).toContain((await pat.rest('DELETE', path)).status)
+  expect((await pat.tool<{ closed: boolean }>('manage_session', { ...args, action: 'close' })).structuredContent.closed).toBe(true)
   expect((await pat.rest('GET', path)).status).toBe(404)
   expect(await sessionCodes()).toEqual([second.session_code])
 })
@@ -284,5 +351,8 @@ test('無操作期限の上限と秒単位の失効を適用し、一覧取得�
   expect((await list()).find(s => s.session_code === short.session_code)?.expires_at).toBe(touched.expires_at)
   await waitUntil(touched.expires_at)
   expect((await pat.rest('GET', shortPath)).status).toBe(404)
+  const expired = json<FailedTool>(await pat.rpc('manage_session', { action: 'status', session_code: short.session_code })).result
+  expect(expired.isError).toBe(true)
+  expect(expired.content[0].text).toContain('HTTP 404')
   expect((await list()).map(s => s.session_code)).toEqual([long.session_code])
 })

@@ -41,7 +41,13 @@ export function readVerifierSession(value: unknown, bearer: string): VerifierSes
 
 export function verifierFetch(path: string, options: RequestInit) {
   return fetch(path, {
-    ...options, mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'manual',
+    ...options,
+    mode: 'same-origin',
+    // Firefox and WebKit can send Origin: null for a POST under the page's no-referrer policy.
+    referrerPolicy: 'strict-origin',
+    credentials: 'omit',
+    cache: 'no-store',
+    redirect: 'manual',
   })
 }
 

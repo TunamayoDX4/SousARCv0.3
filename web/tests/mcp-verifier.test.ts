@@ -27,6 +27,7 @@ test('MCP discovers only the tools advertised to the supplied token and sends th
     assert.equal(options?.credentials, 'omit')
     assert.equal(options?.redirect, 'manual')
     assert.equal(options?.mode, 'same-origin')
+    assert.equal(options?.referrerPolicy, 'strict-origin')
     assert.equal(options?.cache, 'no-store')
     assert.equal(options?.signal, signal)
     const headers = new Headers(options?.headers)

@@ -60,9 +60,16 @@ test('OAuthの公開メタデータと認可開始を配信サーバー経由で
     expect(await json(await client.get(discovery))).toMatchObject({
       resource: issuer + resource, authorization_servers: [issuer], bearer_methods_supported: ['header'],
     })
-    const response = await client.fetch(resource === external ? external + '/search' : mcp, { method: resource === external ? 'QUERY' : 'POST', data: {} })
+    const path = resource === external ? external + '/search' : mcp
+    const method = resource === external ? 'QUERY' : 'POST'
+    const response = await client.fetch(path, { method, data: {} })
     expectStatus(response, 401)
     expect(response.headers()['www-authenticate']).toContain(issuer + discovery)
+    for (const origin of ['null', 'https://unrelated.example']) {
+      const rejected = await client.fetch(path, { method, data: {}, headers: { Origin: origin } })
+      expect(await json(rejected, 403)).toEqual({ error: 'invalid_origin' })
+      expect(rejected.headers()['www-authenticate']).toBeUndefined()
+    }
   }
   const start = await client.get('/oauth/authorize', { params: {
     client_id: 'https://client.example.org/sousarc.json', redirect_uri: 'https://client.example.org/callback',
@@ -127,6 +134,9 @@ test('書き込み専用の対象解決と公開HTTPS検証CLI', async ({ page, 
   expectStatus(await client.get(handlePath(parent.handle), { headers }), 403)
   expectStatus(await client.get(relationPath(parent.handle), { headers, params: { relation: 'hierarchy' } }), 403)
   expectStatus(await client.fetch(external + '/search', { method: 'QUERY', headers, data: cellSearch }), 403)
+  const mcpDenied = await client.post(mcp, { headers, data: {} })
+  expect(await json(mcpDenied, 403)).toEqual({ error: 'forbidden' })
+  expect(mcpDenied.headers()['www-authenticate']).toContain('error="insufficient_scope"')
   const updated = await json<SaveReceipt>(await client.patch(documentPath(parent.handle), {
     headers, data: { request_id: randomUUID(), base_revision: parent.revision, title: '書き込み専用で更新したBook' },
   }))
@@ -326,7 +336,9 @@ test('ブラウザで再ログインして発行したPATでSSDFのセルを取�
 const paragraph = (text: string) => ({ type: 'paragraph' as const, children: [{ type: 'text' as const, text }] })
 
 test('外部APIでPageを作成・更新し、仮ID付きノード編集を再送しても一度だけ適用する', async ({ page, library, client }) => {
-  const headers = bearer((await issue(page, library.url, 'external-api-write', bookTarget, true)).token)
+  const { token } = await issue(page, library.url, 'external-api-write', bookTarget, true)
+  const headers = bearer(token)
+  const { call } = mcpCalls(client)
   const parent = await resolve(client, headers, { key: book.key, kind: 'book' })
   expect(parent.key).toBe(book.key)
   const initial = '外部APIで作成した本文'
@@ -338,24 +350,39 @@ test('外部APIでPageを作成・更新し、仮ID付きノード編集を再�
     },
   }
   const create = { parent_handle: parent.handle, request_id: randomUUID(), id: 'external-api-page', title: '外部APIページ', body }
-  const created = await json<SaveReceipt & { document_handle: string }>(await client.post(external + '/pages', {
-    headers, data: create,
-  }))
+  const createPage = async () => json<SaveReceipt & { document_handle: string }>(await client.post(external + '/pages', { headers, data: create }))
+  const [created, repeatedCreate] = await Promise.all([createPage(), createPage()])
+  expect(repeatedCreate).toEqual(created)
   expect(created.entry).toMatchObject({ parent: book.key, title: '外部APIページ', id: 'external-api-page', kind: 'page' })
   expect(created.document_handle).toBeTruthy()
   const path = documentPath(created.document_handle)
-  expect(await json(await client.post(external + '/pages', { headers, data: create }))).toEqual(created)
+  expect(await createPage()).toEqual(created)
   const original = await snapshot(page, created.entry.key)
   expect(original).toMatchObject({ revision: created.revision, body })
+  const root = body['doc-root']
+  const child = await json<SaveReceipt & { document_handle: string }>(await client.post(external + '/pages', {
+    headers, data: {
+      parent_handle: created.document_handle, request_id: randomUUID(), title: '外部APIの子ページ',
+      body: { ...body, 'doc-root': { ...root, children: [] } },
+    },
+  }))
+  expect(child.entry.parent).toBe(created.entry.key)
+  const children = await call<RelationPage>(token, 'list_document_relations', { handle: created.document_handle, relation: 'children' })
+  expect(children.items.map(item => item.handle)).toEqual([child.document_handle])
 
   const meta = path + '/metadata'
   expect(await json<Metadata>(await client.get(meta, { headers }))).toMatchObject({ entry: created.entry, revision: created.revision })
-  const patch = { request_id: randomUUID(), base_revision: created.revision, title: '外部API更新後', short_summary: '外部から更新した要約' }
+  const heading = '外部APIで更新した見出し'
+  const patch = {
+    request_id: randomUUID(), base_revision: created.revision, title: '外部API更新後',
+    short_summary: '外部から更新した要約', overview_markdown: '外部APIで更新した概要',
+    body: { ...body, 'doc-root': { ...root, heading: { ...root.heading, title: heading } } },
+  }
   const updated = await json<SaveReceipt>(await client.patch(path, { headers, data: patch }))
   expect(updated.entry).toMatchObject({ key: created.entry.key, title: patch.title })
   expect(updated.revision).not.toBe(created.revision)
   expect(await json<Metadata>(await client.get(meta, { headers }))).toMatchObject({
-    entry: updated.entry, revision: updated.revision, short_summary: patch.short_summary,
+    entry: updated.entry, revision: updated.revision, short_summary: patch.short_summary, overview_markdown: patch.overview_markdown,
   })
   expect(await json(await client.patch(path, { headers, data: patch }))).toEqual(updated)
   expectStatus(await client.patch(path, { headers, data: { ...patch, request_id: randomUUID() } }), 409)
@@ -373,6 +400,9 @@ test('外部APIでPageを作成・更新し、仮ID付きノード編集を再�
   if (target.type !== 'paragraph') throw new Error('作成した段落がフィクスチャにありません')
   const inserted = '仮IDで挿入した段落'
   const replaced = '既存キーを引き継いで置換した段落'
+  const before = '対象の前に挿入した段落'
+  const first = '先頭の子として挿入した段落'
+  const last = '末尾の子として挿入した段落'
   const editsPath = path + '/nodes'
   const edit = {
     request_id: randomUUID(), base_revision: updated.revision, operations: [
@@ -380,29 +410,63 @@ test('外部APIでPageを作成・更新し、仮ID付きノード編集を再�
         ...paragraph(inserted), key: tempParagraph, children: [{ type: 'text', key: tempText, text: inserted }],
       } },
       { op: 'replace', target: target.key, node: paragraph(replaced) },
+      { op: 'insert', target: target.key, position: 'before', node: paragraph(before) },
+      { op: 'insert', target: root.anchor, position: 'first_child', node: paragraph(first) },
+      { op: 'insert', target: root.anchor, position: 'last_child', node: paragraph(last) },
     ],
   }
-  const edited = await json<{ revision: string; node_keys: Record<string, string> }>(await client.patch(editsPath, { headers, data: edit }))
+  const editNodes = async () => json<{ revision: string; node_keys: Record<string, string> }>(await client.patch(editsPath, { headers, data: edit }))
+  const [edited, repeatedEdit] = await Promise.all([editNodes(), editNodes()])
+  expect(repeatedEdit).toEqual(edited)
   expect(edited.revision).not.toBe(updated.revision)
   expect(edited.node_keys).toEqual({ [tempParagraph]: expect.stringMatching(nodeKey), [tempText]: expect.stringMatching(nodeKey) })
   const paragraphKey = edited.node_keys[tempParagraph]
   const textKey = edited.node_keys[tempText]
   expect(new Set([target.key, paragraphKey, textKey]).size).toBe(3)
-  expect(await json(await client.patch(editsPath, { headers, data: edit }))).toEqual(edited)
+  expect(await editNodes()).toEqual(edited)
   expectStatus(await client.patch(editsPath, {
     headers, data: { ...edit, operations: [{ op: 'replace', target: target.key, node: paragraph('同じ要求IDの別内容') }] },
   }), 409)
   expectStatus(await client.patch(editsPath, {
     headers, data: { ...edit, request_id: randomUUID(), operations: [edit.operations[1]] },
   }), 409)
+  const rejected = '一括編集で拒否された本文'
+  expectStatus(await client.patch(editsPath, {
+    headers, data: {
+      request_id: randomUUID(), base_revision: edited.revision,
+      operations: [
+        { op: 'replace', target: target.key, node: paragraph(rejected) },
+        { op: 'insert', target: root.anchor, position: 'before', node: paragraph('ルートの前に挿入') },
+      ],
+    },
+  }), 400)
 
   const final = await snapshot(page, created.entry.key)
   expect(final.revision).toBe(edited.revision)
+  const keyedParagraph = (text: string) => ({
+    type: 'paragraph', key: expect.stringMatching(nodeKey), children: [{ type: 'text', key: expect.stringMatching(nodeKey), text }],
+  })
   expect(final.body!['doc-root'].children).toEqual([
+    keyedParagraph(first),
+    keyedParagraph(before),
     { ...paragraph(replaced), key: target.key, children: [{ type: 'text', key: expect.stringMatching(nodeKey), text: replaced }] },
     { ...paragraph(inserted), key: paragraphKey, children: [{ type: 'text', key: textKey, text: inserted }] },
+    keyedParagraph(last),
   ])
-  expect(await json(await client.get(nodePath(path, paragraphKey), { headers }))).toEqual(final.body!['doc-root'].children[1])
+  const handle = created.document_handle
+  expect(await call<DocumentExport>(token, 'get_document', { handle, format: 'json' })).toMatchObject({
+    metadata: { revision: edited.revision, entry: { title: patch.title } }, body: final.body,
+  })
+  expect(await call(token, 'get_node', { handle, node: paragraphKey, format: 'json' })).toEqual(final.body!['doc-root'].children[3])
+  expect(await call(token, 'get_index', { handle })).toMatchObject({ items: [{ title: heading, node_handle: root.anchor }] })
+  for (const [query, field, keys] of [
+    [inserted, 'body', [created.entry.key]], [patch.overview_markdown, 'overview', [created.entry.key]],
+    [patch.short_summary, 'summary', [created.entry.key]],
+    [patch.title, 'title', [created.entry.key]], [initial, 'body', []], [rejected, 'body', []],
+  ] as const) {
+    const result = await call<SearchResult>(token, 'search', { ...cellSearch, query, fields: [field] })
+    expect(result.hits.map(hit => hit.entry.key), query).toEqual(keys)
+  }
 })
 
 type ToolReply<T> = { isError?: boolean; structuredContent: T }
@@ -626,6 +690,11 @@ test('公開HTTPSでツリー順、Tagの付与、委任の範囲をたどる', 
   ])
   expect((await relations(bookHandle, 'shared_tags')).items).toEqual([lifeItem])
   expect((await workshopRelations(bookHandle, 'shared_tags')).items.map(item => item.handle)).toEqual([lifeItem.handle, otherHandle])
+  for (const [handle, relation] of [
+    [bookHandle, 'tags'], [localTagItem.handle, 'tag_members'], [bookHandle, 'shared_tags'],
+  ] as const) {
+    expect(await call<RelationPage>(token, 'list_document_relations', { handle, relation })).toEqual(await relations(handle, relation))
+  }
   expect((await relations(cultureItem.handle, 'tags')).items).toEqual([])
   for (const handle of [cultureItem.handle, lifeItem.handle]) {
     const { document } = await getHandle(handle)
@@ -638,6 +707,28 @@ test('公開HTTPSでツリー順、Tagの付与、委任の範囲をたどる', 
   for (const [source, relation] of [[bookHandle, 'tags'], [localTagItem.handle, 'tag_members'], [moneyItem.handle, 'siblings']] as const) {
     expect((await relations(source, relation, { hops: '2..=2' })).items).toEqual([])
   }
+  const current = await getHandle(lifeItem.handle)
+  await json(await client.patch(documentPath(lifeItem.handle), {
+    headers: workshopHeaders,
+    data: { request_id: randomUUID(), base_revision: current.document.revision, tag_changes: { [localTag.key]: false } },
+  }))
+  const members = await call<RelationPage>(token, 'list_document_relations', { handle: localTagItem.handle, relation: 'tag_members' })
+  expect(members.items.map(item => item.handle)).toEqual([bookHandle])
+
+  const sameTitle = await json<SaveReceipt>(await client.post(external + '/pages', {
+    headers: workshopHeaders, data: {
+      parent_handle: otherHandle, request_id: randomUUID(), title: life.title, body: linkBody(life.title, '同じタイトルのBook範囲外文書'),
+    },
+  }))
+  const query = { ...cellSearch, query: life.title, fields: ['title'] }
+  expect((await call<SearchResult>(token, 'search', query)).hits.map(hit => hit.entry.key)).toEqual([life.key])
+  expect((await call<SearchResult>(workshopToken, 'search', query)).hits.map(hit => hit.entry.key).sort()).toEqual(
+    [life.key, sameTitle.entry.key].sort(),
+  )
+  const narrowed = await call<SearchResult>(workshopToken, 'search', { ...query, workshop, book: book.key })
+  expect(narrowed.hits.map(hit => hit.entry.key)).toEqual([life.key])
+  const outsideGrant = await rpc<ToolReply<unknown>>(token, 'tools/call', { name: 'search', arguments: { ...query, book: otherBook } })
+  expect(outsideGrant.result?.isError).toBe(true)
 })
 
 type DocumentLink = { href: string; label?: string }

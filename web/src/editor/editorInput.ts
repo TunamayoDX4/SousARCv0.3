@@ -2,29 +2,23 @@ import { createParagraphNear } from 'prosemirror-commands'
 import { closeHistory } from 'prosemirror-history'
 import type { Node as PMNode, ResolvedPos } from 'prosemirror-model'
 import { liftListItem } from 'prosemirror-schema-list'
-import { NodeSelection, Plugin, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
+import { NodeSelection, Plugin, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
+import { canJoin, liftTarget } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
+import { paragraphCommand } from './commands.ts'
 import { schema } from './schema.ts'
+import { nextCell } from './tableCommands.ts'
 
 const n = schema.nodes
+const advanceCell = nextCell(1)
 
 // Keep string indices aligned with PM offsets, including invisible SSDF atoms.
 function inlineText(paragraph: PMNode) {
   return paragraph.textBetween(0, paragraph.content.size, '', node => node.type === n.hard_break ? '\n' : ' ')
 }
 
-function blankLine(text: string, offset: number) {
-  const previous = offset ? text.lastIndexOf('\n', offset - 1) : -1
-  const next = text.indexOf('\n', offset)
-  const end = next < 0 ? text.length : next
-  if (text.slice(previous + 1, end).trim()) return null
-  // Both adjacent breaks delimit this same empty line. The new block
-  // boundary takes their place, even when more text follows the cursor.
-  return { from: Math.max(0, previous), to: next < 0 ? end : next + 1 }
-}
-
 // Remove whitespace and breaks without discarding keyed empty leaves/wrappers.
-function clearBlankLine(tr: Transaction, from: number, to: number) {
+function clearEmptyItemText(tr: Transaction, from: number, to: number) {
   const atoms: number[] = []
   tr.doc.nodesBetween(from, to, (node, pos) => { if (node.type === n.empty_inline) atoms.push(pos) })
   for (const pos of atoms.reverse()) {
@@ -64,7 +58,7 @@ function markdownTransaction(state: EditorState, text: string) {
     cursor = start + 1 + item.nodeSize + 2
   }
   const tr = state.tr.replaceWith(start, $from.after(), block)
-  return closeHistory(tr.setSelection(TextSelection.create(tr.doc, cursor)))
+  return tr.setSelection(TextSelection.create(tr.doc, cursor))
 }
 
 function hardBreak(state: EditorState) {
@@ -85,12 +79,52 @@ function siblingParagraphs($from: ResolvedPos, $to: ResolvedPos) {
   return true
 }
 
-function enter(view: EditorView, shift: boolean) {
+function dispatchBlockChange(view: EditorView, tr: Transaction) {
+  view.dispatch(closeHistory(tr).scrollIntoView())
+  // Close the other side after identity repairs so subsequent typing is a separate undo step.
+  view.dispatch(closeHistory(view.state.tr))
+}
+
+function backspace(view: EditorView) {
+  const { state } = view
+  const { selection } = state
+  const cursor = selection instanceof TextSelection && selection.$cursor
+  if (!cursor || cursor.parent.content.size) return false
+  const type = cursor.parent.type
+  if (type === n.heading) return paragraphCommand(state, tr => dispatchBlockChange(view, tr))
+  if (type !== n.paragraph) return false
+
+  const container = cursor.node(-1)
+  if (container.type === n.list_item && container.childCount === 1) {
+    // Lift the paragraph itself so a nested item loses its bullet as well.
+    const range = cursor.blockRange()
+    const target = range && liftTarget(range)
+    if (!range || target === null) return false
+    dispatchBlockChange(view, state.tr.lift(range, target))
+    return true
+  }
+
+  const from = cursor.before()
+  const tr = state.tr.delete(from, cursor.after())
+  const boundary = tr.doc.resolve(from)
+  const previous = Selection.findFrom(boundary, -1)
+  if (!previous) return false
+  tr.setSelection(previous)
+  // Rejoin a list split by the paragraph without adding an empty list item.
+  const list = boundary.nodeBefore?.type
+  if ((list === n.bullet_list || list === n.ordered_list) && boundary.nodeAfter?.type === list && canJoin(tr.doc, from)) {
+    tr.join(from)
+  }
+  dispatchBlockChange(view, tr)
+  return true
+}
+
+function enter(view: EditorView, lineBreak: boolean) {
   const { state } = view
   const { selection } = state
   const { $from, $to } = selection
   if (selection instanceof NodeSelection && selection.node.isBlock) {
-    return createParagraphNear(state, view.dispatch)
+    return lineBreak || createParagraphNear(state, view.dispatch)
   }
   // Keep range selections across unrelated sections, cells or list items intact.
   if (!(selection instanceof TextSelection) || (!$from.sameParent($to) && !siblingParagraphs($from, $to))) return true
@@ -100,80 +134,91 @@ function enter(view: EditorView, shift: boolean) {
     return true
   }
   if (type === n.code_block) return apply(state.tr.insertText('\n'))
-  if (type === n.table_header || type === n.table_cell) return apply(hardBreak(state))
+  if (type === n.table_header || type === n.table_cell) {
+    if (lineBreak) return apply(hardBreak(state))
+    advanceCell(state, view.dispatch)
+    // Consume Enter at the last cell too, where there is no next selection.
+    return true
+  }
   if (type === n.heading || type === n.root_heading) {
-    return apply(state.tr.deleteSelection().split($from.pos, 1, [{ type: n.paragraph }]))
+    return lineBreak || apply(state.tr.deleteSelection().split($from.pos, 1, [{ type: n.paragraph }]))
   }
   if (type !== n.paragraph) return false
+  if (lineBreak) return apply(hardBreak(state))
 
   const text = inlineText($from.parent)
-  if (!shift && selection.empty) {
+  if (selection.empty) {
     const converted = markdownTransaction(state, text)
     if (converted) {
-      apply(converted)
-      // Close the other side of this event after identity repairs have run so
-      // immediate typing in the new paragraph is a separate undo step.
-      view.dispatch(closeHistory(view.state.tr))
+      dispatchBlockChange(view, converted)
       return true
     }
   }
-  const line = selection.empty ? blankLine(text, $from.parentOffset) : null
-  if (!shift && !line) return apply(hardBreak(state))
-
   const inItem = $from.node(-1).type === n.list_item
   if (inItem && selection.empty && !text.trim() && $from.node(-1).childCount === 1) {
     return liftListItem(n.list_item)(state, tr => {
       const cursor = tr.selection.$from
-      apply(clearBlankLine(tr, cursor.start(), cursor.end()))
+      apply(clearEmptyItemText(tr, cursor.start(), cursor.end()))
     })
   }
-  const tr = state.tr
-  if (line) clearBlankLine(tr, $from.start() + line.from, $from.start() + line.to)
-  else tr.deleteSelection()
+  const tr = state.tr.deleteSelection()
   const after = inItem ? [{ type: n.list_item }, { type: n.paragraph }] : [{ type: n.paragraph }]
   return apply(tr.split(tr.selection.from, after.length, after).ensureMarks(state.storedMarks ?? $from.marks()))
 }
 
-// A physical keydown can have a matching beforeinput. Conversely, iOS can
-// send beforeinput first and ProseMirror can then replay Enter as a synthetic
-// keydown. Scope either acknowledgement to its editor and input sequence.
-type EnterEvent = 'keydown' | 'beforeinput' | 'ime' | 'compositionend' | 'modified'
-const pending = new WeakMap<EditorView, EnterEvent>()
+// ProseMirror may replay input as a synthetic keydown. Match each acknowledgement
+// to the key and view that handled the original event.
+type EditorKey = 'Enter' | 'Backspace'
+type PendingInput =
+  | { source: 'keydown' | 'beforeinput'; key: EditorKey }
+  | { source: 'ime' | 'compositionend' | 'modified' }
+const pending = new WeakMap<EditorView, PendingInput>()
+
+function isEditorKey(key: string): key is EditorKey {
+  return key === 'Enter' || key === 'Backspace'
+}
+
+function edit(view: EditorView, key: EditorKey, lineBreak: boolean) {
+  return key === 'Enter' ? enter(view, lineBreak) : backspace(view)
+}
 
 export const editorInputPlugin = new Plugin({
   props: {
     handleKeyDown(view, event) {
-      if (event.key !== 'Enter' || event.altKey || event.metaKey || event.ctrlKey || event.defaultPrevented ||
+      const { key } = event
+      if (!isEditorKey(key) || event.altKey || event.metaKey || event.ctrlKey || event.defaultPrevented ||
           event.isComposing || event.keyCode === 229 || view.composing || view.editable === false) return false
-      if (event.target === null && pending.get(view) === 'beforeinput') {
+      const previous = pending.get(view)
+      if (event.target === null && previous?.source === 'beforeinput' && previous.key === key) {
         pending.delete(view)
         return true
       }
-      if (!enter(view, event.shiftKey)) return false
-      pending.set(view, 'keydown')
+      if (!edit(view, key, event.shiftKey)) return false
+      pending.set(view, { source: 'keydown', key })
       return true
     },
     handleDOMEvents: {
       keydown(view, event) {
         const previous = pending.get(view)
         pending.delete(view)
-        if (event.keyCode === 229 || (event.key === 'Enter' && (event.isComposing || view.composing || previous === 'compositionend'))) {
-          pending.set(view, 'ime')
-          // Let the IME receive the key without running the later Enter keymap.
+        const editingKey = isEditorKey(event.key)
+        if (event.keyCode === 229 || (editingKey && (event.isComposing || view.composing || previous?.source === 'compositionend'))) {
+          pending.set(view, { source: 'ime' })
+          // Let the IME receive the key without running the later keymap.
           return true
         }
-        if (event.key === 'Enter' && (event.altKey || event.metaKey || event.ctrlKey)) pending.set(view, 'modified')
+        if (editingKey && (event.altKey || event.metaKey || event.ctrlKey)) pending.set(view, { source: 'modified' })
         return false
       },
       compositionend(view) {
         // WebKit may report compositionend just before the confirming Enter.
-        pending.set(view, 'compositionend')
-        setTimeout(() => { if (pending.get(view) === 'compositionend') pending.delete(view) }, 0)
+        pending.set(view, { source: 'compositionend' })
+        setTimeout(() => { if (pending.get(view)?.source === 'compositionend') pending.delete(view) }, 0)
         return false
       },
       keyup(view) {
-        // The iOS synthetic Enter can arrive after the native keyup.
-        if (pending.get(view) !== 'beforeinput') pending.delete(view)
+        // The synthetic keydown can arrive after the native keyup.
+        if (pending.get(view)?.source !== 'beforeinput') pending.delete(view)
         return false
       },
       blur(view) {
@@ -182,15 +227,19 @@ export const editorInputPlugin = new Plugin({
       },
       beforeinput(view, event) {
         const previous = pending.get(view)
-        if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') {
-          if (previous !== 'compositionend') pending.delete(view)
+        let key: EditorKey
+        if (event.inputType === 'deleteContentBackward') key = 'Backspace'
+        else if (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') key = 'Enter'
+        else {
+          if (previous?.source !== 'compositionend') pending.delete(view)
           return false
         }
         pending.delete(view)
         if (event.defaultPrevented || !event.cancelable || event.isComposing || view.composing || view.editable === false ||
-            previous === 'ime' || previous === 'compositionend' || previous === 'modified') return false
-        if (previous !== 'keydown' && !enter(view, event.inputType === 'insertLineBreak')) return false
-        pending.set(view, 'beforeinput')
+            previous?.source === 'ime' || previous?.source === 'compositionend' || previous?.source === 'modified') return false
+        const handledOnKeyDown = previous?.source === 'keydown' && previous.key === key
+        if (!handledOnKeyDown && !edit(view, key, event.inputType === 'insertLineBreak')) return false
+        pending.set(view, { source: 'beforeinput', key })
         event.preventDefault()
         return true
       },

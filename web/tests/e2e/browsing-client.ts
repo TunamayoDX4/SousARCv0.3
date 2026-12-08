@@ -10,6 +10,7 @@ type Reply = {
   status: number
   mediaType: string
   text: string
+  mcpSessionId?: string
 }
 
 export function json<T>(reply: Reply, statuses = [200]): T {
@@ -45,6 +46,7 @@ function browsingClient(origin: string, ca: Buffer, cookie: string) {
           status: res.statusCode ?? 0,
           mediaType: (res.headers['content-type'] ?? '').split(';')[0],
           text: Buffer.concat(chunks).toString('utf8'),
+          mcpSessionId: res.headers['mcp-session-id']?.toString(),
         }))
       })
       req.on('error', error => reject(Error('HTTPS request failed: ' + (error as NodeJS.ErrnoException).code)))
@@ -63,13 +65,17 @@ function browsingClient(origin: string, ca: Buffer, cookie: string) {
       const pat = json<{ id: string; token: string; expires_at: number }>(response, [201])
       expect(Boolean(pat.id && pat.token && pat.expires_at)).toBe(true)
       const bearer = () => ({ Authorization: 'Bearer ' + pat.token })
-      const rpc = (name: string, args: object) => send('POST', '/api/v1/mcp', {
+      const mcp = (message: object, version?: string) => send('POST', '/api/v1/mcp', {
         ...bearer(), Accept: 'application/json, text/event-stream',
-      }, { jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } })
+        ...(version ? { 'MCP-Protocol-Version': version } : {}),
+      }, message)
+      const rpc = (name: string, args: object) =>
+        mcp({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } })
       return {
         expiresAt: pat.expires_at,
         revoke: () => send('DELETE', tokens + '/' + encodeURIComponent(pat.id), admin()),
         rest: (method: string, path: string, data?: object) => send(method, external + path, bearer(), data),
+        mcp,
         rpc,
         async tool<T>(name: string, args: object) {
           const response = json<{ result?: ToolResult<T>; error?: object }>(await rpc(name, args))

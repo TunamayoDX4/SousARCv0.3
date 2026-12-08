@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import { account, button, chooseAccountAction, heading, userOptions } from './auth-helpers.ts'
-import { book, owner, read, test } from './editor-library.ts'
+import { book, money, owner, read, test } from './editor-library.ts'
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 
@@ -308,6 +308,52 @@ test('公開 API の検索、ノード編集、閲覧セッションを Bearer �
   await expect(reopened.getByLabel('Bearer トークン')).toHaveValue('')
   await expect(reopened.getByRole('group', { name: 'HTTP 応答' })).toHaveCount(0)
 })
+
+for (const engine of ['firefox', 'webkit', 'chromium'] as const) {
+  test(`実際に発行した PAT で MCP のツール一覧と検索を検証する (${engine})`, async ({ page, library, playwright }) => {
+    const { entry } = await read(page, '/api/v1/document-header?key=' + book.key, 'documentHeader')
+    const storageState = await page.context().storageState()
+    const browser = await playwright[engine].launch()
+    try {
+      const tab = await browser.newPage({ ignoreHTTPSErrors: true, storageState })
+      await tab.goto(library.url)
+      const options = await openExternalOptions(tab)
+      await button(options, '新規発行').click()
+      await options.getByLabel('トークン名', { exact: true }).fill('verifier-' + engine)
+      await options.getByLabel('Workshop', { exact: true }).selectOption(entry.workshop!)
+      await options.getByLabel('Book', { exact: true }).selectOption(book.key)
+      const [issued] = await Promise.all([
+        tab.waitForResponse(response => response.url() === library.url + patPath && response.request().method() === 'POST'),
+        button(options, 'トークンを発行').click(),
+      ])
+      expect(issued.status()).toBe(201)
+      const secret = options.getByRole('group', { name: '発行したトークン' })
+      await button(secret, '検証に使う').click()
+
+      const protocols = options.getByLabel('検証方式', { exact: true })
+      const mcpResult = options.getByRole('group', { name: 'MCP 応答' })
+      const query = JSON.stringify({ query: money.title, fields: ['title'], methods: { exact: 1 }, preprocess: 'identity' })
+      await protocols.selectOption('mcp')
+      await button(options, 'ツール一覧を取得').click()
+      await expect(mcpResult.getByRole('status')).toHaveText('tools/list · HTTP 200')
+      await options.getByLabel('ツール', { exact: true }).selectOption({ label: 'search' })
+      await options.getByLabel('引数（JSON）', { exact: true }).fill(query)
+      await button(options, 'ツールを実行').click()
+      await expect(mcpResult.getByRole('status')).toHaveText('tools/call · HTTP 200')
+      await expect(mcpResult.getByLabel('ツールのテキスト出力')).toContainText(money.title)
+
+      await protocols.selectOption('http')
+      await options.getByLabel('操作', { exact: true }).selectOption('search')
+      await options.getByLabel('リクエスト本文（JSON）', { exact: true }).fill(query)
+      await button(options, 'リクエストを送信').click()
+      const httpResult = options.getByRole('group', { name: 'HTTP 応答' })
+      await expect(httpResult.getByRole('status')).toHaveText('QUERY /api/v1/external/search · HTTP 200')
+      await expect(httpResult.locator('pre')).toContainText(money.key)
+    } finally {
+      await browser.close()
+    }
+  })
+}
 
 test('HTTP 検証で文書を作成・更新し、ハンドルと周辺関係から読み直す', async ({ page, library }) => {
   const issued = await page.request.post(library.url + patPath, {
