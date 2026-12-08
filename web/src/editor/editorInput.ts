@@ -1,7 +1,8 @@
+import { createParagraphNear } from 'prosemirror-commands'
 import { closeHistory } from 'prosemirror-history'
 import type { Node as PMNode, ResolvedPos } from 'prosemirror-model'
 import { liftListItem } from 'prosemirror-schema-list'
-import { Plugin, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
+import { NodeSelection, Plugin, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { schema } from './schema.ts'
 
@@ -88,8 +89,10 @@ function enter(view: EditorView, shift: boolean) {
   const { state } = view
   const { selection } = state
   const { $from, $to } = selection
-  // Claim Enter on structural selections so a later base keymap or native
-  // editing cannot join unrelated sections, cells, or list items.
+  if (selection instanceof NodeSelection && selection.node.isBlock) {
+    return createParagraphNear(state, view.dispatch)
+  }
+  // Keep range selections across unrelated sections, cells or list items intact.
   if (!(selection instanceof TextSelection) || (!$from.sameParent($to) && !siblingParagraphs($from, $to))) return true
   const type = $from.parent.type
   function apply(tr: Transaction) {

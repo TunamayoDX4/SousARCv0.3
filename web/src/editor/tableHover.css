@@ -1,3 +1,8 @@
+.richtext-body .reader-table:not(:has(th, td)) {
+  min-block-size: 2rem;
+  border: 1px dashed var(--border);
+}
+
 .richtext-body .reader-table .table-axis-hover:where(:not(.table-cell-selected, .table-cell-warning)) {
   background-color: #eaf2f5;
 }

@@ -252,7 +252,7 @@ test('Markdown requires an explicit plain Enter at the end of a single logical p
   assert.equal(list.cursor.parent.textContent, '# test\n')
 })
 
-test('IME confirmation, modified keys and structural selections preserve the document', () => {
+test('IME confirmation, modified keys and ranges across different block structures preserve the document', () => {
   const e = editor(p(txt('# 原文')), n.quote.create(null, p(txt('引用'))), p(txt('末')))
   e.select(n.paragraph, 4)
   const source = e.state.doc
@@ -271,10 +271,20 @@ test('IME confirmation, modified keys and structural selections preserve the doc
   e.range(e.position(n.paragraph) + 1, e.position(n.paragraph, 2) + 2)
   assert.ok(e.key())
   assert.ok(!e.state.selection.empty)
-  e.dispatch(e.state.tr.setSelection(NodeSelection.create(e.state.doc, e.position(n.quote))))
-  assert.ok(e.key())
-  assert.ok(e.state.selection instanceof NodeSelection)
   assert.equal(e.state.doc, source)
+})
+
+test('Enter from a selected block opens an adjacent paragraph and Undo restores the selection', () => {
+  const e = editor(n.quote.create(null, p(txt('引用'))), p(txt('末')))
+  const source = e.state.doc
+  const selected = NodeSelection.create(source, e.position(n.quote))
+  e.dispatch(e.state.tr.setSelection(selected))
+  assert.ok(e.key())
+  assert.deepEqual(e.blocks.map(node => node.textContent), ['引用', '', '末'])
+  assert.equal(e.cursor.parent, e.blocks[1])
+  assert.ok(undo(e.state, e.dispatch))
+  assert.ok(e.state.doc.eq(source))
+  assert.ok(e.state.selection.eq(selected))
 })
 
 test('keyboard and mobile beforeinput apply Enter once in either order', () => {

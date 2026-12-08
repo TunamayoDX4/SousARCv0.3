@@ -57,7 +57,7 @@ function warn(view: EditorView, table: SelectedTable, message: string, cells = t
 function bandAllowed(view: EditorView, table: SelectedTable, axis: TableAxis, forCut: boolean) {
   const { coord, span, length } = directions[axis]
   const line = table[coord]
-  if (!table.grid[length]) return false
+  if (!table.slot || !table.grid[length]) return false
   const crossing = table.owners.filter(s => s[coord] <= line && line < s[coord] + s[span] && s[span] > 1)
   if (crossing.length) return warn(view, table, '対象の行または列をまたぐ結合セルがあります。先に結合を解除してください。', crossing)
   if (forCut && line === 0) {

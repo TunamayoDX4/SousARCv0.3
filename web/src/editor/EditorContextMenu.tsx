@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Selection, type EditorState } from 'prosemirror-state'
+import { NodeSelection, Selection, type EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { ContextMenu } from '../reader/ContextMenu'
 import type { MenuAnchor } from '../reader/contextMenuTypes.ts'
@@ -32,6 +32,7 @@ export function EditorContextMenu({ view, axisActions }: { view?: EditorView; ax
     clipboard.current = actions
     const dom = view.dom
     const document = dom.ownerDocument
+    const mac = /Mac|iP(hone|ad|od)/.test(document.defaultView?.navigator.platform ?? '')
     const listeners = new AbortController()
     const options = { capture: true, signal: listeners.signal }
 
@@ -42,34 +43,40 @@ export function EditorContextMenu({ view, axisActions }: { view?: EditorView; ax
       actions.cancel()
       const keyboard = 'key' in event || (!event.clientX && !event.clientY && event.target === dom)
       let pos = view.state.selection.head
-      let cellPos: number | undefined
+      let cell: TableAxisTarget | null = null
       let x: number, y: number
       if (!keyboard && 'clientX' in event) {
         x = event.clientX
         y = event.clientY
-        const cell = event.target instanceof Element ? event.target.closest('td, th') : null
-        if (cell) cellPos = view.posAtDOM(cell, 0)
+        const element = event.target instanceof Element ? event.target : null
+        const cellElement = element?.closest('td, th')
+        const tableElement = cellElement ?? element?.closest('.reader-table')?.querySelector('table')
+        const tablePos = tableElement ? view.posAtDOM(tableElement, 0) : undefined
+        if (tablePos !== undefined) cell = axisActions.target(view.state, tablePos)
         const hit = view.posAtCoords({ left: x, top: y })
-        pos = hit?.pos ?? cellPos ?? pos
+        pos = hit?.pos ?? tablePos ?? pos
         // Clicking padding at the edge of a cell can hit the neighboring row.
-        if (cellPos !== undefined) {
-          const $cell = view.state.doc.resolve(cellPos)
-          pos = Math.max(cellPos, Math.min(pos, $cell.end()))
+        if (cellElement && tablePos !== undefined) {
+          const $cell = view.state.doc.resolve(tablePos)
+          pos = Math.max(tablePos, Math.min(pos, $cell.end()))
         }
         const inside = view.state.selection.ranges.some(({ $from, $to }) => $from.pos <= pos && pos <= $to.pos)
-        if (!inside) view.dispatch(view.state.tr.setSelection(Selection.near(view.state.doc.resolve(pos))))
+        if (!inside) {
+          const selection = cell?.cellKey === null ? NodeSelection.create(view.state.doc, cell.tablePos)
+            : Selection.near(view.state.doc.resolve(pos))
+          view.dispatch(view.state.tr.setSelection(selection))
+        }
       } else {
         const caret = view.coordsAtPos(pos)
         x = caret.left
         y = caret.bottom
-        cellPos = pos
+        cell = axisActions.target(view.state, pos)
       }
-      const cell = cellPos === undefined ? null : axisActions.target(view.state, cellPos)
       setMenu({ anchor: { x, y, trigger: dom }, state: view.state, cell, clipboard: actions })
     }
 
     dom.addEventListener('mousedown', event => {
-      if ((event.button === 2 || (event.button === 0 && event.ctrlKey)) && !embedded(event.target)) {
+      if ((event.button === 2 || (mac && event.button === 0 && event.ctrlKey)) && !embedded(event.target)) {
         event.preventDefault() // Keep the original selection until the contextmenu hit test.
       }
     }, options)
@@ -111,7 +118,8 @@ export function EditorContextMenu({ view, axisActions }: { view?: EditorView; ax
           if (sameClipboardTarget(view, menu.state)) command.command(view.state, view.dispatch, view)
         } }
       }
-      return { disabled: !!command.axis && !menu.cell, run: () => {
+      const needsCell = command.operation === 'cut' || command.operation === 'copy'
+      return { disabled: !!command.axis && (!menu.cell || (needsCell && menu.cell.cellKey === null)), run: () => {
         if (!sameClipboardTarget(view, menu.state)) return
         view.focus()
         const axis = command.axis && menu.cell ? { axis: command.axis, target: menu.cell } : undefined
