@@ -16,8 +16,11 @@ use std::{
   fs::{File, TryLockError},
   io::{self, IsTerminal},
   path::{Path, PathBuf},
-  process::Command,
+  process::{Command, ExitCode},
 };
+
+#[cfg(target_os = "linux")]
+use sousarc_startup::{StartupError, io_cause};
 
 #[derive(Parser)]
 #[command(
@@ -90,7 +93,7 @@ enum PreviewAction {
   Deploy,
 }
 
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
   let interactive = env::args_os().nth(1).is_none()
     && io::stdin().is_terminal()
     && io::stdout().is_terminal();
@@ -108,27 +111,81 @@ fn main() -> Result<()> {
     });
     Some(cli.task)
   };
-  let directory = env::current_dir()?;
-  let root = directory
-    .ancestors()
-    .find(|path| {
-      path.join("Cargo.toml").is_file()
-        && path.join("crates/xtask/Cargo.toml").is_file()
-    })
-    .context("Run cargo xtask from the SousARC workspace")?;
-  if let Some(task) = task {
-    return execute(root, &task);
+  let result = (|| -> Result<()> {
+    let root = workspace(task.as_ref())?;
+    if let Some(task) = &task {
+      return execute(&root, task);
+    }
+    if tui::available() {
+      return menu::run(&root);
+    }
+    if let Some(task) = interactive::choose_task(
+      io::stdin().lock(),
+      io::stdout().lock(),
+    )? {
+      execute(&root, &task)?;
+    }
+    Ok(())
+  })();
+  #[cfg(target_os = "linux")]
+  if task.as_ref().is_none_or(is_preview_startup)
+    && let Err(error) = &result
+    && let Some(diagnostic) =
+      error.downcast_ref::<StartupError>()
+  {
+    return Ok(diagnostic.report("cargo xtask preview"));
   }
-  if tui::available() {
-    return menu::run(root);
+  result.map(|()| ExitCode::SUCCESS)
+}
+
+#[cfg(target_os = "linux")]
+fn is_preview_startup(task: &Task) -> bool {
+  matches!(
+    task,
+    Task::Preview {
+      action: PreviewAction::Start
+        | PreviewAction::Restart
+        | PreviewAction::Deploy,
+    }
+  )
+}
+
+fn workspace(task: Option<&Task>) -> Result<PathBuf> {
+  #[cfg(not(target_os = "linux"))]
+  let _ = task;
+  let directory = env::current_dir();
+  #[cfg(target_os = "linux")]
+  if task.is_some_and(is_preview_startup) {
+    let repair = "SousARC の worktree に移動して cargo xtask preview を再実行してください。";
+    let directory = directory.map_err(|error| {
+      StartupError::new(
+        "ワークスペースの確認",
+        io_cause(&error),
+        repair,
+      )
+    })?;
+    return workspace_root(&directory)
+      .map(Path::to_owned)
+      .ok_or_else(|| {
+        StartupError::new(
+          "ワークスペースの確認",
+          "SousARC のワークスペースが見つかりません。",
+          repair,
+        )
+        .with_target(directory.display())
+        .into()
+      });
   }
-  if let Some(task) = interactive::choose_task(
-    io::stdin().lock(),
-    io::stdout().lock(),
-  )? {
-    execute(root, &task)?;
-  }
-  Ok(())
+  workspace_root(&directory?)
+    .map(Path::to_owned)
+    .context("Run cargo xtask from the SousARC workspace")
+}
+
+fn workspace_root(directory: &Path) -> Option<&Path> {
+  directory.ancestors().find(|path| {
+    path.join("Cargo.toml").is_file()
+      && path.join("crates/xtask/Cargo.toml").is_file()
+  })
 }
 
 fn execute(root: &Path, task: &Task) -> Result<()> {
@@ -140,6 +197,13 @@ fn execute(root: &Path, task: &Task) -> Result<()> {
       action: PreviewAction::Status,
     } => None,
     Task::Preview { .. } if !cfg!(target_os = "linux") => None,
+    #[cfg(target_os = "linux")]
+    task if is_preview_startup(task) => {
+      Some(preview::acquire_lock(
+        &root.join("target/xtask/workspace.lock"),
+        "ワークスペースのロック",
+      )?)
+    }
     _ => Some(lock(&root.join("target/xtask/workspace.lock"))?),
   };
   match task {
