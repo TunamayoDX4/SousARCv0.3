@@ -27,6 +27,7 @@ test('本文末尾から3形式を開き、兄弟順と元の読み位置を復�
   await expect(cards).toHaveCount(2)
   const small = await cards.first().boundingBox()
   await expect(cards.first()).toContainText(book.title)
+  await expect(cards.first()).toContainText('スプライトの生息地と日々の暮らしをまとめます。')
   await layout.selectOption({ label: '大カード' })
   await expect(cards.first().getByText('本文を開く', { exact: true })).toBeVisible()
   const wide = await cards.first().boundingBox()
@@ -53,6 +54,13 @@ test('本文末尾から3形式を開き、兄弟順と元の読み位置を復�
   expect(narrow!.width).toBeLessThanOrEqual(390)
   await cards.last().getByText('本文を開く', { exact: true }).click()
   await expect(article(main, life.title)).toBeVisible()
+  await main.locator('tbody tr').filter({ hasText: 'sprites-childcare' })
+    .getByRole('button', { name: /^スプライトの子育て/ }).click()
+  const empty = header(main).getByRole('button', { name: /子ページを表示.*0件/ })
+  await empty.click()
+  await expect(main.getByText('子ページはありません。', { exact: true })).toBeVisible()
+  await main.getByRole('button', { name: '本文に戻る' }).click()
+  await expect(empty).toBeFocused()
 })
 
 test('Tagの関連文書を3形式で開き、一覧の通信エラーから本文上で再試行できる', async ({ page }) => {
@@ -68,10 +76,10 @@ test('Tagの関連文書を3形式で開き、一覧の通信エラーから本�
   const layout = main.getByRole('combobox', { name: '表示形式' })
   for (const label of ['小カード', '大カード', '一覧']) {
     await layout.selectOption({ label })
-    await expect(main.getByText(book.id, { exact: true }).first()).toBeVisible()
+    await expect(main.locator('[data-field="id"]').filter({ hasText: book.id }).first()).toBeVisible()
     await expect(main.getByRole('button', { name: /並べ替え/ })).toHaveCount(0)
   }
-  await main.locator('tbody tr').filter({ hasText: book.id }).getByText(book.title, { exact: true }).click()
+  await main.locator('tbody tr').filter({ hasText: book.id }).getByRole('button', { name: new RegExp('^' + book.title) }).click()
   await expect(article(main, book.title)).toBeVisible()
 })
 
