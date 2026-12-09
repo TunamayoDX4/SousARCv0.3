@@ -3,7 +3,6 @@ mod external;
 mod mcp;
 mod search_cache;
 mod search_dictionary;
-use anyhow::{Context, Result, ensure};
 use axum::{
   Router,
   body::{Body, to_bytes},
@@ -18,13 +17,21 @@ use search_cache::{Key, MAX_SNAPSHOT, SnapshotCache, Version};
 use search_dictionary::DictionaryMirror;
 use serde::{Deserialize, Serialize};
 use sousarc_model::external::default_max_relation_hops;
+use sousarc_startup::{
+  StartupError, bind_failure, io_cause, runtime_failure,
+};
 use sousarc_transport::{
   TlsFile, client_tls, default_document_limit,
   document_request_limit, relative, server_tls, settings,
 };
-use std::num::NonZeroU32;
 use std::{
-  net::SocketAddr, path::PathBuf, sync::Arc, time::Duration,
+  env, io,
+  net::SocketAddr,
+  num::{NonZeroU32, NonZeroUsize},
+  path::{Path, PathBuf},
+  process::ExitCode,
+  sync::Arc,
+  time::Duration,
 };
 use tower_http::{
   services::{ServeDir, ServeFile},
@@ -320,24 +327,80 @@ fn is_editor_path(path: &str) -> bool {
     })
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-  let file = Args::parse().config;
-  let config = settings::<FileConfig>(&file)?;
+const PROGRAM: &str = "sousarc-content";
+
+fn main() -> ExitCode {
+  let runtime = match build_runtime() {
+    Ok(runtime) => runtime,
+    Err(error) => return error.report(PROGRAM),
+  };
+  match runtime.block_on(async {
+    let file = Args::parse().config;
+    run(&file).await
+  }) {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(error) => error.report(PROGRAM),
+  }
+}
+
+fn build_runtime()
+-> Result<tokio::runtime::Runtime, StartupError> {
+  const WORKER_THREADS: &str = "TOKIO_WORKER_THREADS";
+  let mut builder = tokio::runtime::Builder::new_multi_thread();
+  match env::var(WORKER_THREADS) {
+    Err(env::VarError::NotPresent) => {}
+    value => {
+      // Tokio は不正な環境変数の値を含むメッセージでパニックする。
+      let threads = value
+        .ok()
+        .and_then(|value| value.parse::<NonZeroUsize>().ok())
+        .ok_or_else(|| {
+          StartupError::new(
+            "実行環境の初期化",
+            "ワーカースレッド数を正の整数として読み取れません。",
+            "1 以上の整数（例 4）を指定するか、この環境変数を削除してください。",
+          )
+          .with_setting(WORKER_THREADS)
+        })?;
+      builder.worker_threads(threads.get());
+    }
+  }
+  builder
+    .enable_all()
+    .build()
+    .map_err(|error| runtime_failure(&error))
+}
+
+async fn run(file: &Path) -> Result<(), StartupError> {
+  let config = settings::<FileConfig>(file)?;
   let document_limit =
     document_request_limit(config.authority.max_document_bytes);
   let cfg = config.content;
-  let path = |p: &PathBuf| relative(&file, p);
-  let origin = reqwest::Url::parse(&cfg.authority_url)?;
-  ensure!(
-    origin.scheme() == "https"
-      && origin.path() == "/"
-      && origin.query().is_none()
-      && origin.fragment().is_none()
-      && origin.username().is_empty()
-      && origin.password().is_none(),
-    "authority_url はHTTPSオリジンを指定してください"
-  );
+  let path = |p: &Path| relative(file, p);
+  let authority_url_error = |cause| {
+    StartupError::new(
+      "権威サーバーの接続先確認",
+      cause,
+      "https://authority.example:8443 のように、HTTPS のホストと必要に応じてポートを指定してください。",
+    )
+    .with_config(file)
+    .with_setting("content.authority_url")
+  };
+  let origin = reqwest::Url::parse(&cfg.authority_url)
+    .map_err(|_| {
+      authority_url_error("URL の形式が正しくありません。")
+    })?;
+  if origin.scheme() != "https"
+    || origin.path() != "/"
+    || origin.query().is_some()
+    || origin.fragment().is_some()
+    || !origin.username().is_empty()
+    || origin.password().is_some()
+  {
+    return Err(authority_url_error(
+      "パス、クエリ、フラグメント、資格情報のない HTTPS オリジンが必要です。",
+    ));
+  }
   let client = reqwest::Client::builder()
     .no_proxy()
     .https_only(true)
@@ -356,18 +419,42 @@ async fn main() -> Result<()> {
           path: &path(&cfg.client_key),
         },
       )
-      .map_err(|error| error.with_config(&file))?,
+      .map_err(|error| error.with_config(file))?,
     )
     .redirect(reqwest::redirect::Policy::none())
     .connect_timeout(Duration::from_secs(8))
     .timeout(Duration::from_secs(90))
-    .build()?;
+    .build()
+    .map_err(|_| {
+      StartupError::new(
+        "権威サーバーとの TLS 通信の構成",
+        "HTTPS クライアントを初期化できません。",
+        "content.authority_ca、content.client_cert、content.client_key の設定と実行環境の TLS 構成を確認してください。",
+      )
+      .with_config(file)
+    })?;
   let dir = path(&cfg.ui_dir);
-  ensure!(
-    dir.join("index.html").is_file(),
-    "UIがありません: {}",
-    dir.display()
-  );
+  let index = dir.join("index.html");
+  let ui_failure = |cause| {
+    StartupError::new(
+      "Web UI の確認",
+      cause,
+      "ビルド済みの Web UI の index.html があるディレクトリを指定し、起動ユーザーのアクセス権限を確認してください。",
+    )
+    .with_config(file)
+    .with_setting("content.ui_dir")
+    .with_target(index.display())
+  };
+  match index.metadata() {
+    Ok(metadata) if metadata.is_file() => {}
+    Ok(_) => {
+      return Err(ui_failure(
+        "index.html が通常のファイルではありません。"
+          .to_owned(),
+      ));
+    }
+    Err(error) => return Err(ui_failure(io_cause(&error))),
+  }
   let tls = server_tls(
     TlsFile {
       setting: "content.cert",
@@ -379,17 +466,27 @@ async fn main() -> Result<()> {
     },
     None,
   )
-  .map_err(|error| error.with_config(&file))?;
+  .map_err(|error| error.with_config(file))?;
   let dictionary =
     cfg.search_dictionary.as_deref().and_then(|dir| {
-      let dir = relative(&file, dir);
+      let dir = path(dir);
       match DictionaryMirror::load(&dir) {
         Ok(dictionary) => Some(dictionary),
         Err(error) => {
-          eprintln!(
-            "辞書ミラーを開けません: {}: {error:#}",
-            dir.display()
+          let cause = error.downcast_ref::<io::Error>().map_or_else(
+            || "辞書のメタデータまたは形式が正しくありません。".to_owned(),
+            io_cause,
           );
+          StartupError::new(
+            "検索辞書ミラーの確認",
+            cause,
+            "権威サーバーと同じ IPADIC 一式があるディレクトリを指定するか、この項目を省略してください。",
+          )
+          .with_config(file)
+          .with_setting("content.search_dictionary")
+          .with_target(dir.display())
+          .with_note("辞書配信は権威サーバーに中継します。")
+          .warn(PROGRAM);
           None
         }
       }
@@ -399,12 +496,27 @@ async fn main() -> Result<()> {
     "style-src 'self' 'unsafe-inline'; object-src 'none'; ",
     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
   );
-  let handle_path =
-    cfg.handle_store.as_deref().unwrap_or_else(|| {
-      std::path::Path::new("content-data/handles")
-    });
-  let handles =
-    external::HandleStore::open(&relative(&file, handle_path))?;
+  let handle_path = path(
+    cfg
+      .handle_store
+      .as_deref()
+      .unwrap_or_else(|| Path::new("content-data/handles")),
+  );
+  let handles = external::HandleStore::open(&handle_path)
+    .map_err(|error| {
+      error
+        .downcast::<StartupError>()
+        .unwrap_or_else(|_| {
+          StartupError::new(
+            "ハンドルストアの初期化",
+            "ハンドルの保存領域を開けません。",
+            "保存先の場所と起動ユーザーの読み書き権限を確認してください。",
+          )
+          .with_target(handle_path.display())
+        })
+        .with_config(file)
+        .with_setting("content.handle_store")
+    })?;
   let app = Router::new()
     .nest("/api/v1/external", external::routes())
     .route(
@@ -458,7 +570,7 @@ async fn main() -> Result<()> {
       header::CACHE_CONTROL,
       HeaderValue::from_static("no-store"),
     ))
-    .route_service("/", ServeFile::new(dir.join("index.html")))
+    .route_service("/", ServeFile::new(index))
     .nest_service("/assets", ServeDir::new(dir.join("assets")))
     .layer(SetResponseHeaderLayer::overriding(
       header::X_CONTENT_TYPE_OPTIONS,
@@ -472,15 +584,57 @@ async fn main() -> Result<()> {
       HeaderName::from_static("content-security-policy"),
       HeaderValue::from_static(security_policy),
     ));
-  eprintln!("SousARC Web https://{}", cfg.listen);
-  axum_server::bind_rustls(
-    cfg.listen,
+  let listener = tokio::net::TcpListener::bind(cfg.listen)
+    .await
+    .map_err(|error| {
+      bind_failure(file, "content.listen", cfg.listen, &error)
+    })?;
+  let listener_failure = |address, cause| {
+    StartupError::new(
+      "HTTPS 待受",
+      cause,
+      "待受のアドレスとポート、起動ユーザーの権限を確認し、再起動してください。",
+    )
+    .with_config(file)
+    .with_setting("content.listen")
+    .with_target(address)
+  };
+  let address = listener.local_addr().map_err(|error| {
+    listener_failure(
+      cfg.listen,
+      format!(
+        "実際の待受アドレスを取得できません。{}",
+        io_cause(&error)
+      ),
+    )
+  })?;
+  let conversion_failure = |error| {
+    listener_failure(
+      address,
+      format!(
+        "待受リスナーを構成できません。{}",
+        io_cause(&error)
+      ),
+    )
+  };
+  let listener =
+    listener.into_std().map_err(conversion_failure)?;
+  let server = axum_server::from_tcp_rustls(
+    listener,
     RustlsConfig::from_config(Arc::new(tls)),
   )
-  .serve(app.into_make_service())
-  .await
-  .context("HTTPS配信に失敗しました")?;
-  Ok(())
+  .map_err(conversion_failure)?;
+  eprintln!("SousARC Web https://{address}");
+  server.serve(app.into_make_service()).await.map_err(|error| {
+    StartupError::new(
+      "HTTPS 配信",
+      io_cause(&error),
+      "起動ユーザーの権限と実行環境のリソース上限を確認し、再起動してください。",
+    )
+    .with_config(file)
+    .with_setting("content.listen")
+    .with_target(address)
+  })
 }
 
 #[cfg(test)]
