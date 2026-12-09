@@ -16,19 +16,16 @@ use serde::Deserialize;
 use sousarc_auth::{Auth, AuthConfig};
 use sousarc_documents::BrowseSessionLimits;
 use sousarc_model::external::default_max_relation_hops;
-use sousarc_startup::{
-  StartupError, bind_failure, io_cause, runtime_failure,
-};
+use sousarc_startup::{StartupError, bind_failure, io_cause};
 use sousarc_store::SharedStore;
 use sousarc_transport::{
   TlsFile, default_document_limit, document_request_limit,
-  relative, server_tls, settings,
+  relative, server_tls, settings, startup_runtime,
 };
 use std::{
   env, io,
   net::SocketAddr,
-  num::{NonZeroU32, NonZeroU64, NonZeroUsize},
-  panic,
+  num::{NonZeroU32, NonZeroU64},
   path::{Path, PathBuf},
   process::ExitCode,
   sync::Arc,
@@ -206,10 +203,10 @@ async fn authorize(
 }
 fn main() -> ExitCode {
   let args = Args::parse();
-  let runtime = match runtime() {
+  let runtime = match startup_runtime() {
     Ok(runtime) => runtime,
     Err(error) => {
-      return error.report("SousARC Authority");
+      return error.report("sousarc-authority");
     }
   };
   match runtime.block_on(run(args)) {
@@ -217,51 +214,11 @@ fn main() -> ExitCode {
     Err(error) => {
       if let Some(error) = error.downcast_ref::<StartupError>()
       {
-        return error.report("SousARC Authority");
+        return error.report("sousarc-authority");
       }
       eprintln!("Error: {error:?}");
       ExitCode::FAILURE
     }
-  }
-}
-
-fn runtime() -> Result<tokio::runtime::Runtime, StartupError> {
-  const WORKER_THREADS: &str = "TOKIO_WORKER_THREADS";
-  let cause = match env::var(WORKER_THREADS) {
-    Ok(value) if value.parse::<NonZeroUsize>().is_err() => {
-      Some(
-        "Tokio のワーカースレッド数が正の整数ではありません。",
-      )
-    }
-    Err(env::VarError::NotUnicode(_)) => Some(
-      "Tokio のワーカースレッド数が有効な Unicode 文字列ではありません。",
-    ),
-    _ => None,
-  };
-  if let Some(cause) = cause {
-    return Err(StartupError::new(
-      "実行環境の初期化",
-      cause,
-      "環境変数 TOKIO_WORKER_THREADS に正の整数を指定するか、設定を外して既定のスレッド数を使ってください。",
-    )
-    .with_setting(WORKER_THREADS));
-  }
-
-  // Tokio はワーカーを起動できない場合にパニックすることがある。
-  let previous_hook = panic::take_hook();
-  panic::set_hook(Box::new(|_| {}));
-  let runtime =
-    panic::catch_unwind(tokio::runtime::Runtime::new);
-  panic::set_hook(previous_hook);
-  match runtime {
-    Ok(result) => {
-      result.map_err(|error| runtime_failure(&error))
-    }
-    Err(_) => Err(StartupError::new(
-      "実行環境の初期化",
-      "非同期ランタイムを開始できません。",
-      "ワーカースレッド数、実行ユーザーのスレッド上限、システムの空きメモリーを確認してください。",
-    )),
   }
 }
 

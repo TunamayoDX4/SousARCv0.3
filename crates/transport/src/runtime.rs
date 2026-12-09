@@ -1,6 +1,7 @@
 use sousarc_startup::{StartupError, runtime_failure};
-use std::{env, num::NonZeroUsize};
+use std::{env, num::NonZeroUsize, panic};
 
+/// Call from the binary entry point, before starting other application threads.
 pub fn startup_runtime()
 -> Result<tokio::runtime::Runtime, StartupError> {
   const WORKER_THREADS: &str = "TOKIO_WORKER_THREADS";
@@ -23,8 +24,22 @@ pub fn startup_runtime()
       builder.worker_threads(threads.get());
     }
   }
-  builder
-    .enable_all()
-    .build()
-    .map_err(|error| runtime_failure(&error))
+  // Tokio can panic while spawning the runtime's worker threads.
+  let previous_hook = panic::take_hook();
+  panic::set_hook(Box::new(|_| {}));
+  let runtime =
+    panic::catch_unwind(panic::AssertUnwindSafe(|| {
+      builder.enable_all().build()
+    }));
+  panic::set_hook(previous_hook);
+  match runtime {
+    Ok(result) => {
+      result.map_err(|error| runtime_failure(&error))
+    }
+    Err(_) => Err(StartupError::new(
+      "実行環境の初期化",
+      "非同期ランタイムを開始できません。",
+      "ワーカースレッド数、実行ユーザーのスレッド上限、システムの空きメモリーを確認してください。",
+    )),
+  }
 }
