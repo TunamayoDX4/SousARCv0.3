@@ -1,6 +1,6 @@
 {
   "list": {
-    "fields": ["kind", "title", "id", "summary", "tags"],
+    "fields": ["title", "id", "summary", "tags"],
     "actions": ["open", "reorder"]
   },
   "small": {

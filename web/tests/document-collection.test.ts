@@ -15,7 +15,7 @@ function item(key: string, title: string, attributes: Partial<Entry> = {}): Coll
 
 test('組み込み定義はレイアウトごとの標準項目と操作を指定する', () => {
   assert.deepEqual(defaultCollectionDefinitions, {
-    list: { fields: ['kind', 'title', 'id', 'summary', 'tags'], actions: ['open', 'reorder'] },
+    list: { fields: ['title', 'id', 'summary', 'tags'], actions: ['open', 'reorder'] },
     small: { fields: ['title', 'kind', 'id', 'path', 'summary', 'tags', 'overview'], actions: ['open', 'reorder'] },
     large: { fields: ['title', 'kind', 'id', 'path', 'summary', 'tags', 'overview', 'snippet'], actions: ['open', 'open-body', 'reorder'] },
   })

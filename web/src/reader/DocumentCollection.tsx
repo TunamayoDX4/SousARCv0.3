@@ -26,10 +26,10 @@ function CollectionOverview({ markdown, onDocumentLink }: {
 }
 
 function CollectionTags({ tags, onOpen }: { tags: Entry[]; onOpen?: DocumentCollectionProps['onOpen'] }) {
-  return <ul className="reader-document-tags document-collection-tags" aria-label="付与タグ">
+  return <ul className="reader-document-tags document-collection-tags" aria-label={collectionFieldLabels.tags}>
     {tags.map(tag => {
       const content = <>{tag.title} <small>{entryKind(tag)}</small></>
-      return <li key={tag.key} className="document-kind-colors" data-kind="tag">
+      return <li key={tag.key}>
         {onOpen
           ? <button type="button" title={entryId(tag)} onClick={() => onOpen(tag)}>{content}</button>
           : content}
@@ -43,7 +43,8 @@ export function DocumentCollection({ collection, layout, sort, label, definition
   const fields = [...new Set(definition.fields)]
   const open = definition.actions.includes('open') ? onOpen : undefined
   const openBody = definition.actions.includes('open-body')
-  const canReorder = sort === 'manual' && onReorder && definition.actions.includes('reorder')
+  const showHandles = definition.actions.includes('reorder')
+  const canReorder = showHandles && sort === 'manual' && onReorder
   const reorder = useCollectionReorder(canReorder ? collection : null, layout, onReorder)
   const items = sortCollection(collection.items, sort)
 
@@ -72,10 +73,12 @@ export function DocumentCollection({ collection, layout, sort, label, definition
   }
 
   function handle(entry: Entry) {
+    if (!showHandles) return null
     const props = reorder.handleProps(entry.key)
-    return props && <button type="button" className="document-collection-reorder" {...props}
-      aria-label={`${entry.title}の並べ替え`} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-      title="ドラッグまたは Alt+↑ / Alt+↓ で並べ替え">
+    return <button type="button" className="document-collection-reorder document-kind-colors"
+      data-kind={entry.kind} disabled={!props} {...props} aria-label={`${entry.title}の並べ替え`}
+      aria-keyshortcuts={props ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+      title={props ? 'ドラッグまたは Alt+↑ / Alt+↓ で並べ替え' : '現在の表示では並べ替えできません'}>
       <span aria-hidden="true">⠿</span>
     </button>
   }
@@ -95,15 +98,14 @@ export function DocumentCollection({ collection, layout, sort, label, definition
           <caption className="document-collection-visually-hidden">{label}</caption>
           <thead>
             <tr>
-              {reorder.hasHandles && <th scope="col"><span className="document-collection-visually-hidden">並べ替え</span></th>}
+              {showHandles && <th scope="col"><span className="document-collection-visually-hidden">並べ替え</span></th>}
               {fields.map(field => <th scope="col" key={field}>{collectionFieldLabels[field]}</th>)}
               {openBody && <th scope="col">操作</th>}
             </tr>
           </thead>
           <tbody>
-            {items.map(item => <tr key={item.entry.key} className="document-kind-colors"
-              data-kind={item.entry.kind} data-collection-key={item.entry.key}>
-              {reorder.hasHandles && <td className="document-collection-grip-cell">{handle(item.entry)}</td>}
+            {items.map(item => <tr key={item.entry.key} data-kind={item.entry.kind} data-collection-key={item.entry.key}>
+              {showHandles && <td className="document-collection-grip-cell">{handle(item.entry)}</td>}
               {fields.map(field => {
                 const Cell = field === 'title' ? 'th' : 'td'
                 return <Cell key={field} scope={field === 'title' ? 'row' : undefined} data-field={field}>
@@ -117,7 +119,7 @@ export function DocumentCollection({ collection, layout, sort, label, definition
       </div>
     ) : (
       <div className="document-collection-cards" data-layout={layout}>
-        {items.map(item => <article className="document-collection-card document-kind-colors" aria-label={item.entry.title}
+        {items.map(item => <article className="document-collection-card" aria-label={item.entry.title}
           key={item.entry.key} data-kind={item.entry.kind} data-collection-key={item.entry.key}>
           {handle(item.entry)}
           {fields.map(field => {

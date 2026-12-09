@@ -49,10 +49,6 @@
 
 .document-collection-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--ink) 4%, var(--surface)); }
 .document-collection-table [data-field="title"] { min-inline-size: 9rem; }
-.document-collection-table tbody [data-field="title"] {
-  background: var(--document-banner);
-  color: var(--document-label);
-}
 .document-collection-table [data-field="summary"] { min-inline-size: 12rem; }
 .document-collection-table [data-field="tags"] { min-inline-size: 9rem; }
 .document-collection-table .document-collection-grip-cell { inline-size: 1%; padding: 0.24rem; }
@@ -71,10 +67,6 @@
 .document-collection button.document-collection-title { color: inherit; }
 .document-collection button.document-collection-title:focus-visible { outline-color: currentColor; }
 .document-collection button.document-collection-path { color: var(--green); }
-.document-collection .document-collection-tags button {
-  border-color: var(--document-line);
-  background: color-mix(in srgb, var(--document-banner) 14%, var(--surface));
-}
 
 .document-collection :is(.document-collection-title, .document-collection-path, .document-collection-tags button) { overflow-wrap: anywhere; }
 .document-collection-summary { margin: 0; white-space: pre-wrap; }
@@ -98,20 +90,14 @@
   position: relative;
   min-inline-size: 0;
   padding: 0.65rem 0.85rem;
-  border: 1px solid var(--document-line);
+  border: 1px solid var(--border);
   border-radius: 0.25rem;
   background: var(--surface);
 }
 
 .document-collection-card > * { margin-block: 0; }
 .document-collection-card > :not(.document-collection-reorder) + * { margin-block-start: 0.35rem; }
-.document-collection-card > h3 {
-  padding: 0.25rem 0.45rem;
-  border-radius: 0.2rem;
-  background: var(--document-banner);
-  color: var(--document-label);
-  font-size: 1.03rem;
-}
+.document-collection-card > h3 { font-size: 1.03rem; }
 .document-collection-card > :is([data-field="kind"], [data-field="id"]) {
   display: inline-block;
   max-inline-size: 100%;
@@ -123,7 +109,10 @@
   border-radius: 0.2rem;
   font-size: 0.72rem;
 }
-.document-collection-card:has(> .document-collection-reorder) > h3 { margin-inline-end: 2.55rem; }
+.document-collection-card:has(> .document-collection-reorder) > h3 {
+  min-block-size: 2rem;
+  margin-inline-end: 2.55rem;
+}
 .document-collection-card > .document-collection-reorder {
   position: absolute;
   inset-block-start: 0.4rem;
@@ -142,15 +131,19 @@
 .document-collection-card[data-collection-placement="inline-before"]::after { border-inline-start-width: 3px; }
 .document-collection-card[data-collection-placement="inline-after"]::after { border-inline-end-width: 3px; }
 
-.document-collection-reorder {
+.document-collection button.document-collection-reorder {
   min-inline-size: 2.25rem;
   min-block-size: 2.25rem;
-  cursor: grab;
+  border-color: var(--document-line);
+  background: var(--document-banner);
+  color: var(--document-label);
   touch-action: none;
   user-select: none;
 }
-.document-collection-reorder:active { cursor: grabbing; }
-.document-collection-reorder[aria-disabled="true"] { opacity: 0.6; cursor: default; }
+.document-collection button.document-collection-reorder:enabled { cursor: grab; }
+.document-collection button.document-collection-reorder:enabled:active { cursor: grabbing; }
+.document-collection button.document-collection-reorder:disabled { border-style: dashed; }
+.document-collection button.document-collection-reorder[aria-disabled="true"] { opacity: 0.6; cursor: default; }
 
 .document-collection-snippet {
   display: -webkit-box;

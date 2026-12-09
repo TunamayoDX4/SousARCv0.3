@@ -7,7 +7,7 @@ export const collectionFieldLabels = {
   id: 'ID',
   path: '階層',
   summary: '要約',
-  tags: '付与タグ',
+  tags: 'タグ',
   overview: '概要',
   snippet: '本文の抜粋',
 } satisfies Record<CollectionField, string>
