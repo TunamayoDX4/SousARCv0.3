@@ -1,4 +1,5 @@
 use super::*;
+use anyhow::bail;
 use sousarc_store::{verify_contract, verify_queued_expiry};
 #[cfg(not(unix))]
 use tempfile::tempdir;
@@ -132,10 +133,8 @@ fn opens_exclusively() -> Result<()> {
   let Err(error) = open(dir.path()) else {
     bail!("opened an already locked store");
   };
-  assert!(matches!(
-    error.downcast_ref(),
-    Some(fjall::Error::Locked)
-  ));
+  assert!(error.is::<StartupError>());
+  assert!(error.to_string().contains("ロックされています"));
   drop(store);
   open(dir.path())?;
   Ok(())
@@ -146,9 +145,9 @@ fn rejects_unknown_or_missing_format() -> Result<()> {
   for (marker, message) in [
     (
       Some(b"99".as_slice()),
-      "unsupported SousARC Fjall format version",
+      "SousARC の保存形式に対応していません",
     ),
-    (None, "missing SousARC Fjall format version"),
+    (None, "SousARC の保存形式の情報がありません"),
   ] {
     let dir = tempdir()?;
     let db =
@@ -168,7 +167,8 @@ fn rejects_unknown_or_missing_format() -> Result<()> {
     let Err(error) = open(dir.path()) else {
       bail!("opened a store with an invalid format marker");
     };
-    assert_eq!(error.root_cause().to_string(), message);
+    assert!(error.is::<StartupError>());
+    assert!(error.to_string().contains(message));
   }
   Ok(())
 }
