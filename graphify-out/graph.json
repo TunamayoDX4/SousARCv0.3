@@ -5224,7 +5224,7 @@
       "file_type": "code",
       "norm_label": "bodybutton()",
       "source_file": "web/src/reader/DocumentCollection.tsx",
-      "source_location": "L83"
+      "source_location": "L86"
     },
     {
       "id": "web_src_reader_documentcollection_documentcollection_fieldcontent",
@@ -5236,7 +5236,7 @@
       "file_type": "code",
       "norm_label": "fieldcontent()",
       "source_file": "web/src/reader/DocumentCollection.tsx",
-      "source_location": "L50"
+      "source_location": "L51"
     },
     {
       "id": "web_src_reader_documentcollection_documentcollection_handle",
@@ -5248,7 +5248,7 @@
       "file_type": "code",
       "norm_label": "handle()",
       "source_file": "web/src/reader/DocumentCollection.tsx",
-      "source_location": "L74"
+      "source_location": "L75"
     },
     {
       "id": "web_src_reader_documentcollection_entryid",
@@ -114011,7 +114011,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/src/reader/DocumentCollection.tsx",
-      "source_location": "L47",
+      "source_location": "L48",
       "weight": 1.0
     },
     {
@@ -114023,7 +114023,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/src/reader/DocumentCollection.tsx",
-      "source_location": "L48",
+      "source_location": "L49",
       "weight": 1.0
     },
     {
@@ -114035,7 +114035,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/src/reader/DocumentCollection.tsx",
-      "source_location": "L53",
+      "source_location": "L54",
       "weight": 1.0
     },
     {
@@ -114047,7 +114047,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/src/reader/DocumentCollection.tsx",
-      "source_location": "L56",
+      "source_location": "L57",
       "weight": 1.0
     },
     {
@@ -122351,7 +122351,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/src/reader/DocumentCollection.tsx",
-      "source_location": "L50",
+      "source_location": "L51",
       "weight": 1.0
     },
     {
@@ -122363,7 +122363,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/src/reader/DocumentCollection.tsx",
-      "source_location": "L74",
+      "source_location": "L75",
       "weight": 1.0
     },
     {
@@ -122375,7 +122375,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/src/reader/DocumentCollection.tsx",
-      "source_location": "L83",
+      "source_location": "L86",
       "weight": 1.0
     },
     {
@@ -282936,5 +282936,5 @@
     }
   ],
   "hyperedges": [],
-  "built_at_commit": "591489e4553dda7c9bb676321651909aebd4a0fb"
+  "built_at_commit": "82190d46d300b421d79b7e55c50893ae86aee342"
 }
