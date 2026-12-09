@@ -126,6 +126,18 @@ async fn groups_order_tree_search_and_tag_documents_after_reopen()
   let routes = writer_app(&store, MAX_BYTES);
   let initial = tree(&routes, &owner, &first).await;
   assert!(initial.order_versions.is_empty());
+  let children = format!("/documents/{}/collection", a.key);
+  let collection: CollectionResponse =
+    msgpack(get(&routes, &children, Some(&owner)).await).await;
+  assert_eq!(collection.order_revision.as_deref(), Some("0"));
+  assert_eq!(
+    collection
+      .items
+      .into_iter()
+      .map(|item| item.entry)
+      .collect::<Vec<_>>(),
+    [x.clone(), y.clone()]
+  );
   assert_eq!(
     ids(&initial.entries),
     [&a, &x, &x1, &y, &bt, &bt2, &b, &b1, &wt, &wt2, &global]
@@ -202,6 +214,20 @@ async fn groups_order_tree_search_and_tag_documents_after_reopen()
   let routes = writer_app(&store, MAX_BYTES);
   let restored = tree(&routes, &owner, &first).await;
   assert_eq!(saved, restored);
+  let collection: CollectionResponse =
+    msgpack(get(&routes, &children, Some(&owner)).await).await;
+  assert_eq!(
+    collection.order_revision.as_deref(),
+    Some(revision(&restored, &x))
+  );
+  assert_eq!(
+    collection
+      .items
+      .into_iter()
+      .map(|item| item.entry)
+      .collect::<Vec<_>>(),
+    [y.clone(), x.clone()]
+  );
   let expected =
     [&b, &b1, &a, &y, &x, &x1, &bt2, &bt, &wt2, &wt, &global]
       .map(|e| e.key.as_str());

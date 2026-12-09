@@ -1,6 +1,9 @@
 //! Keyed SSDF traversal and standalone export for the external document API.
 
-use crate::{Document, document::external};
+use crate::{
+  Document,
+  document::{external, plain_text::single_line_text},
+};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::Value;
@@ -71,7 +74,7 @@ pub fn section_by_id(
 pub fn index_markdown(items: &[HeadingEntry]) -> String {
   render_index(items, |output, item| {
     output.push_str("- [");
-    for c in external::single_line_text(&item.title).chars() {
+    for c in single_line_text(&item.title).chars() {
       if c.is_ascii_punctuation() {
         output.push('\\');
       }
@@ -96,7 +99,7 @@ pub fn index_markdown(items: &[HeadingEntry]) -> String {
 /// Render the supplied headings as an indented list of plain-text titles.
 pub fn index_text(items: &[HeadingEntry]) -> String {
   render_index(items, |output, item| {
-    output.push_str(&external::single_line_text(&item.title));
+    output.push_str(&single_line_text(&item.title));
   })
 }
 

@@ -6,12 +6,12 @@ use base64::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use sousarc_model::{
-  ConflictingPageId, CreatePage, DocumentCrumb, DocumentHeader,
-  EditSnapshot, Entry, GroupVersion, Hit, Kind, MoveEntries,
-  MoveEntrySource, MovePage, MovePageConflict, MovePageReceipt,
-  PagePlacement, Placement, ReorderEntries, SaveReceipt, Scope,
-  SuspendedTag, Tree, UpdateDocument, Workshop,
-  external::DocumentLink,
+  CollectionResponse, ConflictingPageId, CreatePage,
+  DocumentCrumb, DocumentHeader, EditSnapshot, Entry,
+  GroupVersion, Hit, Kind, MoveEntries, MoveEntrySource,
+  MovePage, MovePageConflict, MovePageReceipt, PagePlacement,
+  Placement, ReorderEntries, SaveReceipt, Scope, SuspendedTag,
+  Tree, UpdateDocument, Workshop, external::DocumentLink,
 };
 use sousarc_ssdf::{
   Document, decode_named, encode, from_mock, pack,
@@ -193,6 +193,59 @@ fn mock_body(children: Vec<Value>) -> Value {
       "children": children,
     },
   })
+}
+
+#[test]
+fn collection_snippet_preserves_body_order_and_limits() {
+  let mut body = mock_body(vec![
+    json!({"type":"section","heading":{"level":2,"title":"節の見出し"},"children":[]}),
+    json!({"type":"paragraph","children":[{"type":"strong","children":[{"type":"text","text":"段落"}]}]}),
+    json!({"type":"table","children":[{"type":"table_row","children":[
+      {"type":"table_cell","children":[{"type":"text","text":"セル\n内"}]},
+      {"type":"table_cell","children":[{"type":"text","text":"列"}]}
+    ]}]}),
+    json!({"type":"list","ordered":false,"children":[{"type":"list_item","children":[
+      {"type":"quote","children":[{"type":"paragraph","children":[{"type":"text","text":"リスト"}]}]}
+    ]}]}),
+    json!({"type":"code_block","language":"text","text":"  コード\r\n\r\n続き"}),
+  ]);
+  body["schema_version"] = json!(2);
+  assert_eq!(
+    import(&body)
+      .unwrap()
+      .collection_snippet("見出し")
+      .as_deref(),
+    Some("節の見出し\n段落\nセル 内\t列\nリスト\n  コード…")
+  );
+  let long = mock_body(vec![json!({
+    "type":"paragraph","children":[{"type":"text","text":"あ".repeat(401)}]
+  })]);
+  assert_eq!(
+    import(&long).unwrap().collection_snippet("見出し"),
+    Some(format!("{}…", "あ".repeat(399)))
+  );
+  let mut boundary = mock_body(vec![
+    json!({"type":"code_block","language":"text","text":format!("1\n2\n3\n4\n{}", "あ".repeat(392))}),
+    json!({"type":"paragraph","children":[{"type":"text","text":"  "}]}),
+  ]);
+  boundary["schema_version"] = json!(2);
+  assert_eq!(
+    import(&boundary).unwrap().collection_snippet("見出し"),
+    Some(format!("1\n2\n3\n4\n{}", "あ".repeat(392)))
+  );
+  assert_eq!(
+    import(&mock_body(vec![]))
+      .unwrap()
+      .collection_snippet("見出し"),
+    None
+  );
+  assert_eq!(
+    import(&mock_body(vec![]))
+      .unwrap()
+      .collection_snippet("文書タイトル")
+      .as_deref(),
+    Some("見出し")
+  );
 }
 
 fn import(value: &Value) -> anyhow::Result<Document> {
@@ -1321,6 +1374,26 @@ fn write_wasm_fixtures() {
       body: None,
     },
   );
+  let mut collection: CollectionResponse =
+    serde_json::from_str(include_str!(
+      "../../../web/tests/fixtures/document-collection.json"
+    ))
+    .unwrap();
+  write_fixture(dir, "collection", &collection);
+  collection.order_revision = None;
+  let item = &mut collection.items[0];
+  item.overview_markdown = None;
+  item.snippet = None;
+  item.tags = vec![Entry {
+    key: MONEY.into(),
+    kind: Kind::Tag,
+    id: Some("places".into()),
+    title: "場所".into(),
+    parent: item.entry.parent.clone(),
+    workshop: item.entry.workshop.clone(),
+    scope: Some(Scope::Book),
+  }];
+  write_fixture(&writes, "collection-basic", &collection);
   for (kind, expected) in [
     ("workshops", json!([workshop])),
     ("tree", json!(tree)),

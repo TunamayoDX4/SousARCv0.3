@@ -13,7 +13,8 @@ use axum::{
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use sousarc_model::{
-  DocumentHeader, Entry, Hit, Kind, Scope, Tree, User, Workshop,
+  CollectionResponse, DocumentHeader, Entry, Hit, Kind, Scope,
+  Tree, User, Workshop,
 };
 use sousarc_ssdf::{Document, from_mock, pack};
 use sousarc_store::{
@@ -666,6 +667,32 @@ async fn tag_membership_and_assignment_follow_their_own_scopes()
       "{}",
       tag.title
     );
+    let collection: CollectionResponse = msgpack(
+      get(
+        &app,
+        &format!("/documents/{}/collection", tag.key),
+        Some(&owner),
+      )
+      .await,
+    )
+    .await;
+    assert_eq!(collection.order_revision, None);
+    assert_eq!(
+      collection
+        .items
+        .iter()
+        .map(|item| &item.entry)
+        .collect::<Vec<_>>(),
+      expected
+    );
+    assert_eq!(
+      collection.items[1].tags,
+      [&book_tag, &workshop_tag, &global_tag].map(Clone::clone)
+    );
+    assert_eq!(
+      collection.items[1].path,
+      format!("First / {} / {}", first_book.title, page.title)
+    );
   }
   let empty: Vec<Entry> = msgpack(
     get(
@@ -948,6 +975,9 @@ async fn seed_checks_the_expanded_limit_before_writing_any_records()
 
 #[path = "tests_editor.rs"]
 mod editor;
+
+#[path = "tests_collection.rs"]
+mod collection;
 
 #[path = "tests_editor_tags.rs"]
 mod editor_tags;

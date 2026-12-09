@@ -20,11 +20,14 @@ assert.deepStrictEqual(analyze_overview(''), { html: '', text: '', blocks: [], u
 assert.equal(analyze_overview('[森](https://example.org/' + 'a'.repeat(300_000) + ')').units, 2)
 assert.throws(() => analyze_overview(' '.repeat(1024 * 1024 + 1)), { name: 'Error', message: /1 MiB/ })
 
-const metadata = ['workshops', 'tree', 'entries', 'hits', 'documentHeader', 'saveReceipt']
+const metadata = ['workshops', 'tree', 'entries', 'hits', 'documentHeader', 'saveReceipt', 'collection']
 for (const kind of metadata) {
   assert.deepStrictEqual(decode(kind, wire(kind)), expected(kind))
 }
 assert.deepStrictEqual(decode('entries', Uint8Array.of(0x90)), [])
+assert.deepStrictEqual(decode('collection', wire('writes/collection-basic')), expected('writes/collection-basic'))
+assert.throws(() => decode('collection', Uint8Array.of(0x90)), /expected a MessagePack map/)
+assert.throws(() => decode('collection', Buffer.from('81a56974656d739190', 'hex')), /expected a MessagePack map in array/)
 assert.throws(() => decode('unknown', wire('tree')), /unknown SSDF decode kind/)
 assert.throws(() => decode('tree', wire('workshops')), /expected a MessagePack map/)
 assert.throws(() => decode('workshops', wire('tree')), /expected a MessagePack array/)

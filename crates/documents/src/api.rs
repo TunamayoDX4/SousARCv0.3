@@ -1,6 +1,9 @@
+mod collection;
+
 use crate::{
   catalog::{
-    Catalog, Namespace, encode, owner_key, parse_key, workshops,
+    Catalog, EntryRow, Namespace, encode, owner_key, parse_key,
+    workshops,
   },
   search,
 };
@@ -46,6 +49,7 @@ pub fn router_with_dictionary(
     .route("/workshops", get(list_workshops))
     .route("/workshops/{key}/tree", get(workshop_tree))
     .route("/documents/{key}", get(document))
+    .route("/documents/{key}/collection", get(collection::read))
     .route("/document-header", get(document_header))
     .route("/tags/{key}/documents", get(tag_documents))
     .merge(search::routes())
@@ -256,9 +260,23 @@ async fn tag_documents(
     .ok_or(ApiError::NOT_FOUND)?
     .entry;
 
+  let members =
+    tag_members(&state.store, owner, &catalog, key, tag)
+      .await?;
+  let entries: Vec<_> =
+    members.into_iter().map(|(_, row)| &row.entry).collect();
+  msgpack(&entries)
+}
+
+async fn tag_members<'a>(
+  store: &SharedStore,
+  owner: Uuid,
+  catalog: &'a Catalog,
+  key: Uuid,
+  tag: &Entry,
+) -> anyhow::Result<Vec<(Uuid, &'a EntryRow)>> {
   let prefix = Namespace::Owner(owner).assignments(key);
-  let targets: HashSet<_> = state
-    .store
+  let targets: HashSet<_> = store
     .scan(&prefix)
     .await?
     .into_iter()
@@ -266,13 +284,13 @@ async fn tag_documents(
       assignment.strip_prefix(&prefix).and_then(parse_key)
     })
     .collect();
-  let entries: Vec<_> = catalog
-    .visible()
-    .filter(|(key, row)| {
-      targets.contains(key)
-        && catalog.can_assign(tag, &row.entry)
-    })
-    .map(|(_, row)| &row.entry)
-    .collect();
-  msgpack(&entries)
+  Ok(
+    catalog
+      .visible()
+      .filter(|(key, row)| {
+        targets.contains(key)
+          && catalog.can_assign(tag, &row.entry)
+      })
+      .collect(),
+  )
 }

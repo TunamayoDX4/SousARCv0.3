@@ -1,4 +1,5 @@
 pub(crate) mod external;
+pub(crate) mod plain_text;
 mod table;
 
 use anyhow::{Context, Result, bail, ensure};

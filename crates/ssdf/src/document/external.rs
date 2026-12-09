@@ -41,12 +41,6 @@ fn single_line_html(html: &str) -> String {
   html.replace('\r', "&#13;").replace('\n', "&#10;")
 }
 
-pub(crate) fn single_line_text(text: &str) -> String {
-  text
-    .replace("\r\n", "\n")
-    .replace(['\r', '\n', '\t', '\u{2028}', '\u{2029}'], " ")
-}
-
 // A fence language must fit on its info line without changing Markdown syntax.
 pub(crate) fn code_language(language: &str) -> &str {
   if language.bytes().all(|byte| {

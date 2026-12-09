@@ -1,8 +1,11 @@
-use super::super::{Node, Subtree, single_line_text};
+use super::super::{Node, Subtree};
 use super::metadata::{self, Item};
 use crate::{
   Document,
-  document::{Block, Cell, Row, node_search::inline_text},
+  document::{
+    Block, Cell,
+    plain_text::{inline_text, row_text},
+  },
   overview::analyze_overview,
 };
 use anyhow::{Context, Result};
@@ -92,19 +95,4 @@ impl Text {
       self.node(child);
     }
   }
-}
-
-fn row_text(row: &Row) -> String {
-  let Row::TableRow { children, .. } = row;
-  let mut text = String::new();
-  for (index, Cell::TableCell { children, .. }) in
-    children.iter().enumerate()
-  {
-    if index > 0 {
-      text.push('\t');
-    }
-    // A line break or tab inside a cell must not look like a row or cell boundary.
-    text.push_str(&single_line_text(&inline_text(children)));
-  }
-  text
 }

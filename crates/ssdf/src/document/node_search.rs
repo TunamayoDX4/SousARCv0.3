@@ -1,5 +1,6 @@
 use super::{
-  Block, Cell, Document, Inline, ListItem, NodeKey, Row,
+  Block, Cell, Document, ListItem, NodeKey, Row,
+  plain_text::inline_text,
 };
 
 type SearchField = (String, String, String);
@@ -103,26 +104,4 @@ impl Block {
       }
     }
   }
-}
-
-pub(super) fn inline_text(nodes: &[Inline]) -> String {
-  fn append(nodes: &[Inline], output: &mut String) {
-    for node in nodes {
-      match node {
-        Inline::Text { text, .. }
-        | Inline::Code { text, .. } => output.push_str(text),
-        Inline::Strong { children, .. }
-        | Inline::Emphasis { children, .. }
-        | Inline::Italic { children, .. }
-        | Inline::Small { children, .. }
-        | Inline::Strike { children, .. }
-        | Inline::Link { children, .. } => {
-          append(children, output)
-        }
-      }
-    }
-  }
-  let mut text = String::new();
-  append(nodes, &mut text);
-  text
 }

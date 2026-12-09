@@ -8,9 +8,10 @@ use serde::{
 };
 use serde_json::value::RawValue;
 use sousarc_model::{
-  CreatePage, DocumentHeader, EditSnapshot, Entry, Hit,
-  MoveEntries, MovePage, MovePageConflict, MovePageReceipt,
-  ReorderEntries, SaveReceipt, Tree, UpdateDocument, Workshop,
+  CollectionResponse, CreatePage, DocumentHeader, EditSnapshot,
+  Entry, Hit, MoveEntries, MovePage, MovePageConflict,
+  MovePageReceipt, ReorderEntries, SaveReceipt, Tree,
+  UpdateDocument, Workshop,
 };
 use sousarc_search::{
   Analyzer, SearchDocument, SearchRequest, Token,
@@ -125,6 +126,9 @@ fn decode_value(kind: &str, bytes: &[u8]) -> Result<JsValue> {
       )?)
     }
     "entries" => to_js(&msgpack::array::<Entry>(bytes)?),
+    "collection" => to_js(&msgpack::object_with_arrays::<
+      CollectionResponse,
+    >(bytes, &["items", "tags"])?),
     "hits" => to_js(&msgpack::array::<Hit>(bytes)?),
     "documentHeader" => {
       to_js(&msgpack::object_with_arrays::<DocumentHeader>(
