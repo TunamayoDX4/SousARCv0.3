@@ -512,8 +512,12 @@ async fn delivery_defaults_off_and_only_enabled_delivery_requires_smtp()
     serde_json::from_value(wrong_type.clone()).unwrap();
   assert!(Auth::new(store.clone(), config).is_ok());
   wrong_type["email_delivery_enabled"] = json!(true);
-  assert!(
-    serde_json::from_value::<AuthConfig>(wrong_type).is_err()
+  let error = serde_json::from_value::<AuthConfig>(wrong_type)
+    .err()
+    .expect("invalid enabled SMTP port");
+  assert_eq!(
+    error.to_string(),
+    "invalid setting auth.smtp_port"
   );
   for invalid in [json!("false"), json!(0), Value::Null] {
     let mut settings = enabled.clone();
@@ -527,39 +531,114 @@ async fn delivery_defaults_off_and_only_enabled_delivery_requires_smtp()
   {
     let mut settings = enabled.clone();
     settings.as_object_mut().unwrap().remove(field);
-    assert!(
-      serde_json::from_value::<AuthConfig>(settings).is_err(),
-      "missing {field}"
+    let error = serde_json::from_value::<AuthConfig>(settings)
+      .err()
+      .expect("missing required SMTP setting");
+    assert_eq!(
+      error.to_string(),
+      format!("missing field `{field}`")
     );
   }
-  for (field, invalid, expected_error) in [
-    ("smtp_port", json!(0), "invalid auth.smtp_port"),
+  for (field, invalid, setting, expected_cause) in [
+    ("smtp_port", json!(0), "auth.smtp_port", "ポートがゼロ"),
+    (
+      "smtp_host",
+      json!("smtp://private-host"),
+      "auth.smtp_host",
+      "ホストの形式",
+    ),
     (
       "smtp_host",
       json!("smtp.example.test"),
-      "plaintext SMTP requires loopback",
+      "auth.smtp_tls / auth.smtp_host",
+      "ループバック",
     ),
     (
       "mail_from",
       json!("bad-address"),
-      "invalid auth.mail_from",
+      "auth.mail_from",
+      "メールアドレスの形式",
     ),
     (
       "smtp_username_env",
       json!("SOUSARC_AUTH_TEST_USERNAME"),
-      "both SMTP credential environment variables",
+      "auth.smtp_username_env / auth.smtp_password_env",
+      "片方だけ指定",
     ),
   ] {
     let mut settings = enabled.clone();
-    settings[field] = invalid;
+    settings[field] = invalid.clone();
     let config = serde_json::from_value(settings).unwrap();
     let Err(error) = Auth::new(store.clone(), config) else {
       panic!("invalid enabled SMTP setting: {field}");
     };
+    assert!(error.is::<sousarc_startup::StartupError>());
     assert!(
-      error.to_string().contains(expected_error),
-      "{error}"
+      error
+        .to_string()
+        .contains(&format!("設定項目　{setting}"))
     );
+    assert!(error.to_string().contains(expected_cause));
+    if let Some(value) = invalid.as_str() {
+      assert!(!format!("{error:#}").contains(value));
+    }
+  }
+}
+
+#[test]
+fn webauthn_startup_errors_identify_the_invalid_setting() {
+  let store = Arc::new(MemoryStore::default());
+  for (origin, rp_id, setting, cause) in [
+    (
+      "private-value",
+      "localhost",
+      "auth.public_origin",
+      "正規形式の HTTPS",
+    ),
+    (
+      "https://private.example.test/",
+      "example.test",
+      "auth.public_origin",
+      "正規形式の HTTPS",
+    ),
+    (
+      "https://192.0.2.1",
+      "example.test",
+      "auth.public_origin",
+      "IP アドレス",
+    ),
+    (
+      "https://private.example.test",
+      "PRIVATE_ID",
+      "auth.rp_id",
+      "RP ID の形式",
+    ),
+    (
+      "https://private.example.test",
+      "wrong.test",
+      "auth.rp_id / auth.public_origin",
+      "ホスト名に対応",
+    ),
+  ] {
+    let config = serde_json::from_value(json!({
+      "public_origin": origin,
+      "rp_id": rp_id,
+    }))
+    .unwrap();
+    let Err(error) = Auth::new(store.clone(), config) else {
+      panic!("invalid WebAuthn configuration");
+    };
+    assert!(error.is::<sousarc_startup::StartupError>());
+    let diagnostic = format!("{error:#}");
+    assert!(
+      diagnostic.contains(&format!("設定項目　{setting}"))
+    );
+    assert!(diagnostic.contains(cause));
+    for value in [origin, rp_id] {
+      if value != "localhost" && value != "example.test" {
+        assert!(!diagnostic.contains(value));
+      }
+    }
   }
 }
 

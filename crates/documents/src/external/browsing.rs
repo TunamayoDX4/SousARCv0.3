@@ -58,11 +58,21 @@ impl TryFrom<ConfiguredLimits> for BrowseSessionLimits {
   fn try_from(
     value: ConfiguredLimits,
   ) -> Result<Self, Self::Error> {
+    Self::from_seconds(
+      value.session_idle_seconds,
+      value.session_max_idle_seconds,
+    )
+  }
+}
+
+impl BrowseSessionLimits {
+  pub fn from_seconds(
+    idle: Option<NonZeroU64>,
+    max: Option<NonZeroU64>,
+  ) -> Result<Self, &'static str> {
     let defaults = Self::default();
-    let idle =
-      value.session_idle_seconds.unwrap_or(defaults.idle);
-    let max =
-      value.session_max_idle_seconds.unwrap_or(defaults.max);
+    let idle = idle.unwrap_or(defaults.idle);
+    let max = max.unwrap_or(defaults.max);
     if idle > max {
       return Err(
         "session_idle_seconds must be <= session_max_idle_seconds",

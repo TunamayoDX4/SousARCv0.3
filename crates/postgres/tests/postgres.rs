@@ -1,10 +1,36 @@
 use anyhow::{Context, Result, ensure};
 use sousarc_postgres::open;
+use sousarc_startup::StartupError;
 use sousarc_store::{
   Batch, Record, SharedStore, verify_contract,
   verify_queued_expiry,
 };
 use sqlx::PgPool;
+
+#[tokio::test]
+async fn invalid_connection_url_hides_details() {
+  for (url, cause) in [
+    (
+      "https://example.test/private-value",
+      "接続 URL のスキーム",
+    ),
+    (
+      "postgres://example.test/sousarc?sslmode=private-value",
+      "接続 URL を読み取れません",
+    ),
+  ] {
+    let error = open(url)
+      .await
+      .err()
+      .expect("invalid PostgreSQL connection URL");
+    assert!(error.is::<StartupError>());
+    assert_eq!(error.chain().count(), 1);
+    let diagnostic = format!("{error:#}");
+    assert!(diagnostic.contains(cause));
+    assert!(!diagnostic.contains("private-value"));
+    assert!(!diagnostic.contains(url));
+  }
+}
 
 #[tokio::test]
 #[ignore = "requires a disposable empty database in SOUSARC_TEST_POSTGRES_URL"]
@@ -172,8 +198,12 @@ async fn verify_format_version(
     .await
     .err()
     .context("unsupported version opened")?;
-  assert!(format!("{error:#}").contains(
-    "unsupported PostgreSQL store format version 99"
-  ));
+  assert!(error.is::<StartupError>());
+  assert!(
+    error.to_string().contains(
+      "対応していない SousARC の保存形式のバージョン"
+    )
+  );
+  assert!(!format!("{error:#}").contains("99"));
   Ok(())
 }

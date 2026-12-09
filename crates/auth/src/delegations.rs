@@ -11,6 +11,7 @@ use crate::{
 use axum::http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use sousarc_model::external::{GrantTarget, TargetKind};
+use sousarc_startup::StartupError;
 use sousarc_store::{Batch, SharedStore};
 use uuid::Uuid;
 
@@ -162,6 +163,13 @@ impl Auth {
     let issuer = Issuer::new(Some(slot.clone()));
     let process = issuer.process;
     let auth = Self::with_issuer(store, config, issuer)?;
+    let registration_failure = || {
+      StartupError::new(
+        "認証の発行元の登録",
+        "起動した認証の発行元を保存先に登録できません。",
+        "保存先の稼働状態と読み書き権限を確認してください。",
+      )
+    };
     anyhow::ensure!(
       auth
         .0
@@ -173,8 +181,9 @@ impl Auth {
           )],
           ..Default::default()
         })
-        .await?,
-      "could not register authority listener"
+        .await
+        .map_err(|_| registration_failure())?,
+      registration_failure()
     );
     Ok(auth)
   }
