@@ -24,34 +24,47 @@
 .document-collection-status[role="alert"] { color: #971a1a; }
 
 .document-collection-scroll {
+  position: relative;
   max-inline-size: 100%;
   overflow-x: auto;
 }
 .document-collection-scroll:focus-visible { outline-offset: -2px; }
 
 .document-collection-table {
-  inline-size: 100%;
-  border-collapse: collapse;
+  inline-size: max-content;
+  min-inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0 0.125rem;
   font-size: 0.9rem;
 }
 
-.document-collection-table :is(th, td) {
-  padding: 0.32rem 0.55rem;
-  border: 1px solid var(--border);
+.document-collection-table thead th { padding: 0; }
+
+.document-collection-table tbody tr > * {
+  padding: 0.1rem 0.35rem;
+  border-block: 1px solid var(--border);
+  background: color-mix(in srgb, var(--frame) 65%, var(--surface));
   text-align: start;
   vertical-align: middle;
   white-space: nowrap;
 }
 
-.document-collection-table thead th {
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+.document-collection-table tbody tr > :first-child {
+  border-inline-start: 1px solid var(--border);
+  border-start-start-radius: 0.25rem;
+  border-end-start-radius: 0.25rem;
 }
 
-.document-collection-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--ink) 4%, var(--surface)); }
-.document-collection-table [data-field="title"] { min-inline-size: 9rem; }
-.document-collection-table [data-field="summary"] { min-inline-size: 12rem; }
-.document-collection-table [data-field="tags"] { min-inline-size: 9rem; }
-.document-collection-table .document-collection-grip-cell { inline-size: 1%; padding: 0.24rem; }
+.document-collection-table tbody tr > :last-child {
+  border-inline-end: 1px solid var(--border);
+  border-start-end-radius: 0.25rem;
+  border-end-end-radius: 0.25rem;
+}
+
+.document-collection-table [data-field="title"] { min-inline-size: 9rem; font-weight: normal; }
+.document-collection-table [data-field="summary"] { min-inline-size: 10rem; }
+.document-collection-table [data-field="tags"] { min-inline-size: 5rem; }
+.document-collection-table .document-collection-grip-cell { inline-size: 1%; padding-inline: 0.15rem 0.25rem; }
 .document-collection-table [data-collection-placement="before"] > * { box-shadow: inset 0 3px var(--green); }
 .document-collection-table [data-collection-placement="after"] > * { box-shadow: inset 0 -3px var(--green); }
 
@@ -75,6 +88,7 @@
 .document-collection-table .document-collection-summary { white-space: nowrap; }
 .document-collection-table .document-collection-tags { flex-wrap: nowrap; }
 .document-collection-table .document-collection-tags li { flex: none; }
+.document-collection-table .document-collection-tags button { border-radius: 1em; }
 
 .document-collection-cards {
   display: grid;
@@ -89,36 +103,48 @@
 .document-collection-card {
   position: relative;
   min-inline-size: 0;
-  padding: 0.65rem 0.85rem;
   border: 1px solid var(--border);
-  border-radius: 0.25rem;
+  border-radius: 0.35rem;
   background: var(--surface);
 }
 
-.document-collection-card > * { margin-block: 0; }
-.document-collection-card > :not(.document-collection-reorder) + * { margin-block-start: 0.35rem; }
-.document-collection-card > h3 { font-size: 1.03rem; }
-.document-collection-card > :is([data-field="kind"], [data-field="id"]) {
+.document-collection-card-header {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-block-size: 2.5rem;
+  padding: 0.25rem 0.35rem;
+  border-block-end: 1px solid var(--document-line);
+  border-start-start-radius: calc(0.35rem - 1px);
+  border-start-end-radius: calc(0.35rem - 1px);
+  background: var(--document-banner);
+  color: var(--document-label);
+}
+
+.document-collection-card-header h3 {
+  flex: 1;
+  min-inline-size: 0;
+  margin: 0;
+  padding-inline: 0.2rem;
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+
+.document-collection-card-header button.document-collection-title:not(:hover, :focus-visible) { text-decoration: none; }
+.document-collection-card-header :focus-visible { outline-color: currentColor; }
+.document-collection-card-body:not(:empty) { padding: 0.65rem 0.85rem; }
+.document-collection-card-body > * + * { margin-block-start: 0.35rem; }
+.document-collection-card-body > :is([data-field="kind"], [data-field="id"]) {
   display: inline-block;
   max-inline-size: 100%;
 }
-.document-collection-card > [data-field="kind"] {
+.document-collection-card-body > [data-field="kind"] {
   margin-inline-end: 0.45rem;
   padding-inline: 0.28rem;
   border: 1px solid var(--border);
   border-radius: 0.2rem;
   font-size: 0.72rem;
 }
-.document-collection-card:has(> .document-collection-reorder) > h3 {
-  min-block-size: 2rem;
-  margin-inline-end: 2.55rem;
-}
-.document-collection-card > .document-collection-reorder {
-  position: absolute;
-  inset-block-start: 0.4rem;
-  inset-inline-end: 0.4rem;
-}
-.document-collection-card:has(> .document-collection-reorder):not(:has(> h3)) { padding-inline-end: 3rem; }
 .document-collection-card[data-collection-placement]::after {
   position: absolute;
   inset: 0;
@@ -132,13 +158,22 @@
 .document-collection-card[data-collection-placement="inline-after"]::after { border-inline-end-width: 3px; }
 
 .document-collection button.document-collection-reorder {
-  min-inline-size: 2.25rem;
-  min-block-size: 2.25rem;
+  display: grid;
+  place-items: center;
+  inline-size: 1.8rem;
+  block-size: 1.8rem;
+  padding: 0;
   border-color: var(--document-line);
   background: var(--document-banner);
   color: var(--document-label);
   touch-action: none;
   user-select: none;
+}
+.document-collection-card-header button.document-collection-reorder {
+  flex: none;
+  inline-size: 2rem;
+  block-size: 2rem;
+  border-color: currentColor;
 }
 .document-collection button.document-collection-reorder:enabled { cursor: grab; }
 .document-collection button.document-collection-reorder:enabled:active { cursor: grabbing; }

@@ -41,6 +41,8 @@ function CollectionTags({ tags, onOpen }: { tags: Entry[]; onOpen?: DocumentColl
 export function DocumentCollection({ collection, layout, sort, label, definition = defaultCollectionDefinitions[layout],
   onOpen, onDocumentLink, onReorder }: DocumentCollectionProps) {
   const fields = [...new Set(definition.fields)]
+  const showTitle = fields.includes('title')
+  const cardFields = fields.filter(field => field !== 'title')
   const open = definition.actions.includes('open') ? onOpen : undefined
   const openBody = definition.actions.includes('open-body')
   const showHandles = definition.actions.includes('reorder')
@@ -99,8 +101,10 @@ export function DocumentCollection({ collection, layout, sort, label, definition
           <thead>
             <tr>
               {showHandles && <th scope="col"><span className="document-collection-visually-hidden">並べ替え</span></th>}
-              {fields.map(field => <th scope="col" key={field}>{collectionFieldLabels[field]}</th>)}
-              {openBody && <th scope="col">操作</th>}
+              {fields.map(field => <th scope="col" key={field}>
+                <span className="document-collection-visually-hidden">{collectionFieldLabels[field]}</span>
+              </th>)}
+              {openBody && <th scope="col"><span className="document-collection-visually-hidden">操作</span></th>}
             </tr>
           </thead>
           <tbody>
@@ -121,13 +125,18 @@ export function DocumentCollection({ collection, layout, sort, label, definition
       <div className="document-collection-cards" data-layout={layout}>
         {items.map(item => <article className="document-collection-card" aria-label={item.entry.title}
           key={item.entry.key} data-kind={item.entry.kind} data-collection-key={item.entry.key}>
-          {handle(item.entry)}
-          {fields.map(field => {
-            const content = fieldContent(field, item)
-            if (content === null) return null
-            return field === 'title' ? <h3 key={field}>{content}</h3> : <div key={field} data-field={field}>{content}</div>
-          })}
-          {openBody && bodyButton(item.entry)}
+          {(showTitle || showHandles) && <header className="document-collection-card-header document-kind-colors"
+            data-kind={item.entry.kind}>
+            {handle(item.entry)}
+            {showTitle && <h3>{fieldContent('title', item)}</h3>}
+          </header>}
+          <div className="document-collection-card-body">
+            {cardFields.map(field => {
+              const content = fieldContent(field, item)
+              return content === null ? null : <div key={field} data-field={field}>{content}</div>
+            })}
+            {openBody && bodyButton(item.entry)}
+          </div>
         </article>)}
       </div>
     )}
