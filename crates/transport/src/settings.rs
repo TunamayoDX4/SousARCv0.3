@@ -83,7 +83,9 @@ fn decode<T: DeserializeOwned>(
       diagnostic = diagnostic.with_setting(key);
     }
     // Some errors have only the table's span rather than a value's span.
-    if missing.is_none() && explicit.is_none() && candidate == parent {
+    if missing.is_none() && explicit.is_none()
+      && (candidate == parent || candidate == "storage.driver")
+    {
       diagnostic = located(diagnostic, input, inner);
     }
     diagnostic
