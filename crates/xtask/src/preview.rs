@@ -691,8 +691,7 @@ impl Preview {
           }
           Err(_) => {}
         }
-      }
-      if Instant::now() >= deadline {
+      } else if Instant::now() >= deadline {
         return Err(state_failure(
           "プレビューの起動・停止待ち",
           &units,
