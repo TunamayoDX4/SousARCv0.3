@@ -1,8 +1,12 @@
 import { expect } from '@playwright/test'
 import { article, book, header, life, test } from './editor-library.ts'
 
-test('本文末尾から3形式を開き、兄弟順と元の読み位置を復元する', async ({ page, library }) => {
-  expect(library.url).toBeTruthy()
+// Provision and seed a private library before exercising each reader view.
+test.beforeEach(async ({ page, library }) => {
+  await expect(page).toHaveURL(library.url + '/')
+})
+
+test('本文末尾から3形式を開き、兄弟順と元の読み位置を復元する', async ({ page }) => {
   await page.setViewportSize({ width: 1320, height: 610 })
   const main = page.getByRole('main')
   const footer = main.locator('.reader-main').getByRole('button', { name: /子ページを表示/ })
@@ -51,8 +55,7 @@ test('本文末尾から3形式を開き、兄弟順と元の読み位置を復�
   await expect(article(main, life.title)).toBeVisible()
 })
 
-test('Tagの関連文書を3形式で開き、一覧の通信エラーから本文上で再試行できる', async ({ page, library }) => {
-  expect(library.url).toBeTruthy()
+test('Tagの関連文書を3形式で開き、一覧の通信エラーから本文上で再試行できる', async ({ page }) => {
   const main = page.getByRole('main')
   await page.route('**/api/v1/documents/*/collection', route => route.fulfill({ status: 503 }))
   await header(main).getByRole('list', { name: '付与タグ' }).getByRole('button', { name: /スプライトの設定/ }).click()
@@ -72,8 +75,7 @@ test('Tagの関連文書を3形式で開き、一覧の通信エラーから本�
   await expect(article(main, book.title)).toBeVisible()
 })
 
-test('分割ペインの表示形式を個別に選び、ドラッグで保存した本棚順を両方に反映する', async ({ page, library }) => {
-  expect(library.url).toBeTruthy()
+test('分割ペインの表示形式を個別に選び、ドラッグで保存した本棚順を両方に反映する', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 })
   await header(page).getByText(book.title, { exact: true }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: '新しいタブに複製', exact: true }).hover()

@@ -17,6 +17,9 @@ test('builds routes for workshop, document, tag, and both search scopes', () => 
   assert.equal(readerRoutes.movePage('workshop/a'), '/workshops/workshop%2Fa/tree/move-page')
   assert.equal(readerRoutes.moveEntries('workshop/a'), '/workshops/workshop%2Fa/tree/move-entries')
   assert.equal(readerRoutes.document('page/a'), '/documents/page%2Fa')
+  assert.equal(readerRoutes.collection('page/a', 'list'), '/documents/page%2Fa/collection')
+  assert.equal(readerRoutes.collection('page/a', 'small'), '/documents/page%2Fa/collection?include=overview')
+  assert.equal(readerRoutes.collection('page/a', 'large'), '/documents/page%2Fa/collection?include=overview,snippet')
   assert.equal(readerRoutes.entries('tag/a'), '/tags/tag%2Fa/documents')
 
   const query = '交換札 & 受け取る'
