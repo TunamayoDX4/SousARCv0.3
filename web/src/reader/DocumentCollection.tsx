@@ -55,9 +55,7 @@ export function DocumentCollection({ collection, layout, sort, label, definition
       case 'title': return open
         ? <button type="button" className="document-collection-title" data-collection-open
           aria-label={`${entry.title} ${entryId(entry)}`} onClick={() => open(entry)}>
-          {entry.title}{layout === 'list' && <span className="document-collection-visually-hidden" aria-hidden="true">
-            {' ID '}{entryId(entry)}
-          </span>}
+          {entry.title}
         </button>
         : entry.title
       case 'id': return entryId(entry)

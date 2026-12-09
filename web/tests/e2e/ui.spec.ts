@@ -197,7 +197,7 @@ test('画面で ML-DSA-87 を登録し、鍵ファイルでログインして文
     await tag.dblclick()
     await expect(tag).toHaveAttribute('aria-current', 'page')
     const related = main.getByRole('region', { name: '関連文書', exact: true })
-    await entryButton(related, book).click()
+    await related.getByRole('button', { name: `${book.title} ${book.id}`, exact: true }).click()
     await expect(entryButton(tree, book)).toHaveAttribute('aria-current', 'page')
     await expectDocument(main, book)
 

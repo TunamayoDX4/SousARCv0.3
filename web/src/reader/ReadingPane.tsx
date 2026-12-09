@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { readerRoutes } from './api.ts'
+import { defaultCollectionDefinitions } from './collectionConfig.ts'
 import { defaultCollectionDisplay, type CollectionDisplay } from './collectionSettings.ts'
 import { updateReadAddress } from './documentAddress.ts'
 import { DocumentCollection } from './DocumentCollection'
@@ -92,7 +93,8 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
   const showingCollection = !!entry && !search && !!tab.collectionView?.open
   const layout = showingCollection ? display.layout : 'list'
   const label = entry?.kind === 'tag' ? '関連文書' : '子ページ'
-  const collection = useResource('collection', parent ? readerRoutes.collection(parent.key, layout) : null, refresh + orderRefresh)
+  const fields = defaultCollectionDefinitions[layout].fields
+  const collection = useResource('collection', parent ? readerRoutes.collection(parent.key, fields) : null, refresh + orderRefresh)
   const count = collection.result.phase === 'ready' ? collection.result.value.items.length : undefined
   const hits = useSearchResults(load ? search : null, refresh, orderRefresh)
   const info = header.result.phase === 'ready' ? header.result.value : null
@@ -106,7 +108,7 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
   const link = useDocumentLinkNavigation(onOpen)
   const ready = search ? hits.result.phase === 'ready'
     : showingCollection ? collection.result.phase === 'ready' && header.result.phase !== 'loading'
-    : (document.result.phase === 'ready' || document.result.phase === 'error')
+    : document.result.phase === 'ready'
       && collection.result.phase !== 'loading' && header.result.phase !== 'loading' && overview.phase !== 'loading'
   const position = search ? tab.searchTop : showingCollection ? tab.collectionView!.top : tab.position
   const viewKey = showingCollection ? `collection:${layout}:${display.sort}` : 'body'
@@ -139,13 +141,13 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
       pane.dataset.positionReady = 'true'
     }
     const target = focusTarget.current
-    if (target && (target === 'return' ? showingCollection : !showingCollection && ready)) {
+    if (target && (target === 'return' ? showingCollection : !showingCollection && (ready || document.result.phase === 'error'))) {
       const focus = pane.parentElement?.querySelector<HTMLElement>(`[data-collection-switch="${target}"]`) ?? pane
       focus.focus({ preventScroll: true })
       focusTarget.current = null
     }
     return () => observer?.disconnect()
-  }, [layout, position, ready, showingCollection, viewKey, visible])
+  }, [document.result.phase, layout, position, ready, showingCollection, viewKey, visible])
 
   const missing = document.result.phase === 'missing' || hits.result.phase === 'missing'
   useEffect(() => {

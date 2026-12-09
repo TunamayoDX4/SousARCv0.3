@@ -12,9 +12,8 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 const bodyEditor = (container: Page | Locator) => form(container).getByRole('textbox', { name: '本文', exact: true })
 const ribbonTab = (editor: Locator, name: string) => editor.getByRole('tab', { name, exact: true })
 const relatedDocuments = (container: Page | Locator) => container.getByRole('region', { name: '関連文書', exact: true })
-const titleWithId = (title: string) => new RegExp(`^${RegExp.escape(title)}(?:\\s|$)`)
 const relatedTitle = (container: Page | Locator, title: string) =>
-  relatedDocuments(container).locator('[data-collection-open]').filter({ hasText: titleWithId(title) })
+  relatedDocuments(container).locator('[data-collection-open]').and(container.getByText(title, { exact: true }))
 
 type KeyedNode = { key?: string; anchor?: string; children?: KeyedNode[] }
 function expectNodeKeys(node: KeyedNode, seen: Set<string>) {
@@ -209,9 +208,9 @@ test('六点ノブで枝・Book・Local Tagを並べ替え、開いた一覧と�
 
   await entry(nav, '共有タグ').dblclick()
   const related = relatedDocuments(page).locator('[data-collection-open]')
-  await expect(related).toHaveText([book.title, culture, life.title].map(titleWithId))
+  await expect(related).toHaveText([book.title, culture, life.title])
   await move(() => grip(culture).press('Alt+ArrowDown'))
-  await expect(related).toHaveText([book.title, life.title, culture].map(titleWithId))
+  await expect(related).toHaveText([book.title, life.title, culture])
   await button(page, 'Tags').click()
   const tags = page.getByRole('list', { name: 'タグ一覧' })
   await expect(tags.locator('.reader-entry strong')).toHaveText(['資料タグ', bookTag, '索引タグ', '共有タグ', '公開タグ'])
@@ -221,7 +220,7 @@ test('六点ノブで枝・Book・Local Tagを並べ替え、開いた一覧と�
   await button(page, 'WorkShop').click()
   await expect(rootTitles).toHaveText(['資料集', book.title, '索引タグ', '共有タグ', '公開タグ'])
   await expect(bookTitles).toHaveText([life.title, culture, '資料タグ', bookTag])
-  await expect(related).toHaveText([book.title, life.title, culture].map(titleWithId))
+  await expect(related).toHaveText([book.title, life.title, culture])
 })
 
 test('別画面との並べ替え競合で最新順を読み直し、編集中の入力を保つ', async ({ page, library }) => {
