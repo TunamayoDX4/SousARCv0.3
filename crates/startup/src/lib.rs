@@ -180,10 +180,20 @@ pub fn bind_failure(
       "listen の IP アドレスとポート、実行ユーザーの権限を確認してください。"
     }
   };
-  StartupError::new("HTTPS 待受", io_cause(error), repair)
-    .with_config(config)
-    .with_setting(setting)
-    .with_target(address)
+  let diagnostic =
+    StartupError::new("HTTPS 待受", io_cause(error), repair)
+      .with_config(config)
+      .with_setting(setting)
+      .with_target(address);
+  match (error.kind(), setting) {
+    (io::ErrorKind::AddrInUse, "authority.listen") => diagnostic.with_note(
+      "権威サーバーのポートを変更する場合は、content.authority_url のポートも合わせてください。",
+    ),
+    (io::ErrorKind::AddrInUse, "content.listen") => diagnostic.with_note(
+      "ブラウザーからアクセスする URL が変わる場合は、auth.public_origin も合わせてください。",
+    ),
+    _ => diagnostic,
+  }
 }
 
 pub fn runtime_failure(error: &io::Error) -> StartupError {
