@@ -1,3 +1,4 @@
+import type { CollectionLayout, CollectionResponse } from './collectionTypes.ts'
 import type { DocumentBody, DocumentHeader, Entry, Hit, MovePageConflict, MovePageReceipt, Tree, TreeMove, Workshop } from './types.ts'
 
 export type ReaderPayload = {
@@ -5,6 +6,7 @@ export type ReaderPayload = {
   tree: Tree
   document: DocumentBody | null
   documentHeader: DocumentHeader
+  collection: CollectionResponse
   entries: Entry[]
   hits: Hit[]
 }
@@ -26,6 +28,10 @@ export const readerRoutes = {
   reorder: (key: string) => `/workshops/${encodeURIComponent(key)}/tree/reorder`,
   movePage: (key: string) => `/workshops/${encodeURIComponent(key)}/tree/move-page`,
   moveEntries: (key: string) => `/workshops/${encodeURIComponent(key)}/tree/move-entries`,
+  collection(key: string, layout: CollectionLayout) {
+    const include = layout === 'list' ? '' : layout === 'small' ? '?include=overview' : '?include=overview,snippet'
+    return `/documents/${encodeURIComponent(key)}/collection${include}`
+  },
   document: (key: string) => `/documents/${encodeURIComponent(key)}`,
   documentHeader: (key: string) => `/document-header?key=${encodeURIComponent(key)}`,
   resolveAddress: (path: string) => `/document-header?path=${encodeURIComponent(path)}`,

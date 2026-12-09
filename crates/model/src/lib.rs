@@ -97,6 +97,30 @@ pub struct DocumentHeader {
 #[derive(
   Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
 )]
+pub struct CollectionItem {
+  pub entry: Entry,
+  pub path: String,
+  pub tags: Vec<Entry>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub short_summary: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub overview_markdown: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub snippet: Option<String>,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+pub struct CollectionResponse {
+  pub items: Vec<CollectionItem>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub order_revision: Option<String>,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
 pub struct EditSnapshot<D> {
   pub entry: Entry,
   pub body: Option<D>,
@@ -302,7 +326,7 @@ fn named_object<
   input: D,
 ) -> Result<T, D::Error> {
   use serde::de::{
-    MapAccess, Visitor, value::MapAccessDeserializer,
+    value::MapAccessDeserializer, MapAccess, Visitor,
   };
 
   struct ObjectVisitor<T>(std::marker::PhantomData<T>);
