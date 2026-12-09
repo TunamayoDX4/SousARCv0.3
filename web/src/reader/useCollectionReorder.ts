@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { ReaderHttpError } from './api.ts'
 import { collectionDropPosition, collectionMove, collectionOrder, keyboardCollectionMove } from './collectionOrder.ts'
-import type { CollectionItem, CollectionLayout, DocumentCollectionProps } from './collectionTypes.ts'
+import type { CollectionLayout, CollectionResponse, DocumentCollectionProps } from './collectionTypes.ts'
 import type { ReorderEntries } from './types.ts'
 
 type Gesture = {
@@ -16,9 +16,9 @@ type Gesture = {
 const rowSelector = '[data-collection-key]'
 const handleSelector = '.document-collection-reorder'
 
-export function useCollectionReorder(items: CollectionItem[], layout: CollectionLayout, revision: string | null,
+export function useCollectionReorder(collection: CollectionResponse | null, layout: CollectionLayout,
   onReorder: DocumentCollectionProps['onReorder']) {
-  const rows = useMemo(() => collectionOrder(revision === null ? [] : items), [items, revision])
+  const rows = useMemo(() => collectionOrder(collection), [collection])
   const root = useRef<HTMLDivElement>(null)
   const gesture = useRef<Gesture | null>(null)
   const request = useRef(false)
@@ -43,7 +43,7 @@ export function useCollectionReorder(items: CollectionItem[], layout: Collection
       // 更新前のドラッグを、新しい一覧やレイアウトの座標に読み替えない。
       cancel()
     }
-  }, [layout, revision, rows])
+  }, [layout, rows])
 
   useLayoutEffect(() => {
     const element = root.current
@@ -60,7 +60,7 @@ export function useCollectionReorder(items: CollectionItem[], layout: Collection
 
   function canSubmit(key: string) {
     const row = rows.get(key)
-    return row && !request.current && outdated.current.get(row.group) !== revision
+    return row && !request.current && outdated.current.get(row.group) !== row.revision
   }
 
   async function submit(input: ReorderEntries, handle: HTMLButtonElement) {
@@ -96,7 +96,7 @@ export function useCollectionReorder(items: CollectionItem[], layout: Collection
   }
 
   function dropAt(event: PointerEvent<HTMLDivElement>, active: Gesture) {
-    if (revision === null || Math.hypot(event.clientX - active.x, event.clientY - active.y) < 6) return null
+    if (Math.hypot(event.clientX - active.x, event.clientY - active.y) < 6) return null
     const element = root.current
     const hit = element?.ownerDocument.elementFromPoint(event.clientX, event.clientY)
     const row = hit?.closest<HTMLElement>(rowSelector)
@@ -107,7 +107,7 @@ export function useCollectionReorder(items: CollectionItem[], layout: Collection
     )
     const rtl = horizontal && getComputedStyle(row).direction === 'rtl'
     const placement = collectionDropPosition(rect, event.clientX, event.clientY, horizontal, rtl)
-    const input = collectionMove(rows, active.key, row.dataset.collectionKey ?? '', placement, revision)
+    const input = collectionMove(rows, active.key, row.dataset.collectionKey ?? '', placement)
     return input && { row, input, marker: horizontal ? `inline-${placement}` : placement }
   }
 
@@ -115,7 +115,7 @@ export function useCollectionReorder(items: CollectionItem[], layout: Collection
     const row = rows.get(key)
     if (!row) return null
     return {
-      'aria-disabled': pending || outdated.current.get(row.group) === revision || undefined,
+      'aria-disabled': pending || outdated.current.get(row.group) === row.revision || undefined,
       onPointerDown(event: PointerEvent<HTMLButtonElement>) {
         if (!event.isPrimary || event.button !== 0 || gesture.current || !canSubmit(key)) return
         event.preventDefault()
@@ -134,8 +134,8 @@ export function useCollectionReorder(items: CollectionItem[], layout: Collection
         if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
           || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
         event.preventDefault()
-        if (revision === null || event.repeat || gesture.current || !canSubmit(key)) return
-        const input = keyboardCollectionMove(rows, key, event.key === 'ArrowUp', revision)
+        if (event.repeat || gesture.current || !canSubmit(key)) return
+        const input = keyboardCollectionMove(rows, key, event.key === 'ArrowUp')
         if (input) void submit(input, event.currentTarget)
         else setMessage({ text: 'この方向には移動できません。' })
       },

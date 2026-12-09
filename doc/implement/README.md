@@ -50,7 +50,7 @@ Rustの共有ストアは `SharedStore = Arc<dyn Store>` を提供する。`get`
 | /api/v1/workshops | Workshop の配列。自分の一覧 |
 | /api/v1/workshops/{key}/tree | Tree。Book、親子Page、可視のTagを文書順に返す |
 | /api/v1/documents/{key} | Book、Page、本文を持つTagのSSDF。本文のない対象は204 |
-| /api/v1/documents/{key}/collection | Book・Pageの直下Page、またはTagを付与したBook・Pageを本棚順で返す。各項目は種別・ID・タイトル・実際の所属階層・一言要約・付与タグを持つ。`include=overview` で概要、`include=overview,snippet` で本文冒頭の抜粋も取得できる。兄弟の順序版は `order_revision`。 |
+| /api/v1/documents/{key}/collection | Bookでは直下Pageに続けてBook Local Tagを返す。Pageでは直下Page、Tagでは付与先のBook・Pageを返す。各項目は種別・ID・タイトル・所属階層・一言要約・付与タグを持つ。`include=overview` で概要、`include=overview,snippet` で本文冒頭の抜粋も取得できる。PageとBook Local Tagはそれぞれ本棚順で並び、順序版は `order_revision` と `tag_order_revision` に入る。 |
 | /api/v1/document-header?key=UUID または ?path=階層ID | 文書情報、パンくず、タグ、一言要約、概要、現在の利用者が実行できる作成・更新操作 |
 | /api/v1/documents/{key}/edit | 編集可能な文書のメタデータ、全キーを保持した本文、現在の版 |
 | /api/v1/tags/{key}/documents | このTagが付いた閲覧可能な Entry の配列 |

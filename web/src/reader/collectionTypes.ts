@@ -16,6 +16,7 @@ export interface CollectionItem {
 export interface CollectionResponse {
   items: CollectionItem[]
   order_revision?: string | null
+  tag_order_revision?: string | null
 }
 
 export type CollectionField = 'kind' | 'title' | 'id' | 'path' | 'summary' | 'tags' | 'overview' | 'snippet'

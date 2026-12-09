@@ -41,30 +41,34 @@ test('名前順は数値に対応し、同値なら昇順と降順のどちら�
 })
 
 test('並べ替えは同種の実際の兄弟に限り、位置が変わらない場合は送信しない', () => {
-  const rows = collectionOrder([
+  const items = [
     item('a', '資料1'),
     item('other-parent', '別の親', { parent: 'parent' }),
     item('b', '資料2'),
     item('other-workshop', '別のWorkShop', { workshop: 'workshop' }),
-    item('tag', 'タグ', { kind: 'tag', scope: 'book' }),
+    item('tag-a', 'BookのタグA', { kind: 'tag', scope: 'book' }),
+    item('tag-b', 'BookのタグB', { kind: 'tag', scope: 'book' }),
+    item('tag-workshop', 'WorkShopのタグ', { kind: 'tag', scope: 'workshop', parent: null }),
     item('c', '資料3'),
-  ])
-  const revision = collection.order_revision!
-  assert.deepEqual(keyboardCollectionMove(rows, 'a', false, revision), {
+  ]
+  const rows = collectionOrder({ items, order_revision: '0', tag_order_revision: 'tag-revision' })
+  assert.deepEqual(keyboardCollectionMove(rows, 'a', false), {
     source_key: 'a', anchor_key: 'b', placement: 'after', base_revision: '0',
   })
-  assert.deepEqual(keyboardCollectionMove(rows, 'c', true, '変換しない版'), {
-    source_key: 'c', anchor_key: 'b', placement: 'before', base_revision: '変換しない版',
+  assert.deepEqual(keyboardCollectionMove(rows, 'tag-b', true), {
+    source_key: 'tag-b', anchor_key: 'tag-a', placement: 'before', base_revision: 'tag-revision',
   })
-  assert.deepEqual(collectionMove(rows, 'a', 'c', 'before', revision), {
+  assert.deepEqual(collectionMove(rows, 'a', 'c', 'before'), {
     source_key: 'a', anchor_key: 'c', placement: 'before', base_revision: '0',
   })
-  for (const target of ['a', 'b', 'other-parent', 'other-workshop', 'tag', 'missing']) {
-    assert.equal(collectionMove(rows, 'a', target, 'before', revision), null)
+  for (const target of ['a', 'b', 'other-parent', 'other-workshop', 'tag-a', 'tag-workshop', 'missing']) {
+    assert.equal(collectionMove(rows, 'a', target, 'before'), null)
   }
-  assert.equal(collectionMove(rows, 'b', 'a', 'after', revision), null)
-  assert.equal(keyboardCollectionMove(rows, 'a', true, revision), null)
-  assert.equal(keyboardCollectionMove(rows, 'c', false, revision), null)
+  assert.equal(collectionMove(rows, 'b', 'a', 'after'), null)
+  assert.equal(keyboardCollectionMove(rows, 'a', true), null)
+  assert.equal(keyboardCollectionMove(rows, 'c', false), null)
+  assert.equal(keyboardCollectionMove(rows, 'tag-a', true), null)
+  assert.equal(collectionOrder({ items, order_revision: '0' }).has('tag-a'), false)
 })
 
 test('縦並びの行と横並びのカードで、ポインター位置を前後に変換する', () => {

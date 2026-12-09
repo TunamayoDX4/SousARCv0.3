@@ -1,4 +1,4 @@
-import type { CollectionItem, CollectionSort } from './collectionTypes.ts'
+import type { CollectionItem, CollectionResponse, CollectionSort } from './collectionTypes.ts'
 import type { ReorderEntries } from './types.ts'
 
 const names = new Intl.Collator('ja', { numeric: true })
@@ -14,20 +14,25 @@ interface CollectionOrderRow {
   group: string
   siblings: readonly string[]
   index: number
+  revision: string
 }
 
-export function collectionOrder(items: readonly CollectionItem[]) {
-  const groups = new Map<string, string[]>()
-  for (const { entry } of items) {
-    const group = JSON.stringify([entry.workshop, entry.parent, entry.kind, entry.scope])
-    const keys = groups.get(group)
-    if (keys) keys.push(entry.key)
-    else groups.set(group, [entry.key])
-  }
+export function collectionOrder(collection: CollectionResponse | null) {
   const rows = new Map<string, CollectionOrderRow>()
-  for (const [group, siblings] of groups) {
+  if (!collection) return rows
+  const groups = new Map<string, { siblings: string[]; revision: string }>()
+  for (const { entry } of collection.items) {
+    const revision = entry.kind === 'page' ? collection.order_revision
+      : entry.kind === 'tag' && entry.scope === 'book' ? collection.tag_order_revision : undefined
+    if (revision == null) continue
+    const group = JSON.stringify([entry.workshop, entry.parent, entry.kind])
+    const current = groups.get(group)
+    if (current) current.siblings.push(entry.key)
+    else groups.set(group, { siblings: [entry.key], revision })
+  }
+  for (const [group, { siblings, revision }] of groups) {
     if (siblings.length < 2) continue
-    siblings.forEach((key, index) => rows.set(key, { group, siblings, index }))
+    siblings.forEach((key, index) => rows.set(key, { group, siblings, index, revision }))
   }
   return rows
 }
@@ -35,19 +40,18 @@ export function collectionOrder(items: readonly CollectionItem[]) {
 type Rows = ReadonlyMap<string, CollectionOrderRow>
 type Placement = ReorderEntries['placement']
 
-export function collectionMove(rows: Rows, source: string, anchor: string, placement: Placement,
-  revision: string): ReorderEntries | null {
+export function collectionMove(rows: Rows, source: string, anchor: string, placement: Placement): ReorderEntries | null {
   const from = rows.get(source)
   const to = rows.get(anchor)
   if (!from || !to || from.group !== to.group || source === anchor) return null
   if (to.index === from.index + (placement === 'before' ? 1 : -1)) return null
-  return { source_key: source, anchor_key: anchor, placement, base_revision: revision }
+  return { source_key: source, anchor_key: anchor, placement, base_revision: from.revision }
 }
 
-export function keyboardCollectionMove(rows: Rows, source: string, up: boolean, revision: string) {
+export function keyboardCollectionMove(rows: Rows, source: string, up: boolean) {
   const row = rows.get(source)
   const anchor = row?.siblings[row.index + (up ? -1 : 1)]
-  return anchor === undefined ? null : collectionMove(rows, source, anchor, up ? 'before' : 'after', revision)
+  return anchor === undefined ? null : collectionMove(rows, source, anchor, up ? 'before' : 'after')
 }
 
 export function collectionDropPosition(rect: Pick<DOMRectReadOnly, 'left' | 'top' | 'width' | 'height'>,

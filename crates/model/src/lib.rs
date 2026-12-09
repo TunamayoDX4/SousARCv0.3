@@ -116,6 +116,8 @@ pub struct CollectionResponse {
   pub items: Vec<CollectionItem>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub order_revision: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tag_order_revision: Option<String>,
 }
 
 #[derive(

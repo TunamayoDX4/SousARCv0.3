@@ -131,12 +131,16 @@ async fn groups_order_tree_search_and_tag_documents_after_reopen()
     msgpack(get(&routes, &children, Some(&owner)).await).await;
   assert_eq!(collection.order_revision.as_deref(), Some("0"));
   assert_eq!(
+    collection.tag_order_revision.as_deref(),
+    Some("0")
+  );
+  assert_eq!(
     collection
       .items
       .into_iter()
       .map(|item| item.entry)
       .collect::<Vec<_>>(),
-    [x.clone(), y.clone()]
+    [x.clone(), y.clone(), bt.clone(), bt2.clone()]
   );
   assert_eq!(
     ids(&initial.entries),
@@ -221,12 +225,16 @@ async fn groups_order_tree_search_and_tag_documents_after_reopen()
     Some(revision(&restored, &x))
   );
   assert_eq!(
+    collection.tag_order_revision.as_deref(),
+    Some(revision(&restored, &bt))
+  );
+  assert_eq!(
     collection
       .items
       .into_iter()
       .map(|item| item.entry)
       .collect::<Vec<_>>(),
-    [y.clone(), x.clone()]
+    [y.clone(), x.clone(), bt2.clone(), bt.clone()]
   );
   let expected =
     [&b, &b1, &a, &y, &x, &x1, &bt2, &bt, &wt2, &wt, &global]

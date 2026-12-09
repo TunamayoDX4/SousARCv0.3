@@ -92,7 +92,7 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
   const display = tab.collectionDisplay ?? defaultCollectionDisplay
   const showingCollection = !!entry && !search && !!tab.collectionView?.open
   const layout = showingCollection ? display.layout : 'list'
-  const label = entry?.kind === 'tag' ? '関連文書' : '子ページ'
+  const label = entry?.kind === 'tag' ? '関連文書' : entry?.kind === 'book' ? '子ページ・タグ' : '子ページ'
   const fields = defaultCollectionDefinitions[layout].fields
   const collection = useResource('collection', parent ? readerRoutes.collection(parent.key, fields) : null, refresh + orderRefresh)
   const count = collection.result.phase === 'ready' ? collection.result.value.items.length : undefined
@@ -224,7 +224,7 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
                   {document.result.phase === 'ready' && <p>本文はありません。</p>}
                 </div>}
             </article>
-            <section className="reader-results reader-document-collection" aria-label={label} data-reader-collection>
+            <section className="reader-document-collection" aria-label={label} data-reader-collection>
               <div className="reader-collection-controls">
                 <h2>{label}</h2>
                 {showCollectionButton('footer')}

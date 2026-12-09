@@ -677,6 +677,7 @@ async fn tag_membership_and_assignment_follow_their_own_scopes()
     )
     .await;
     assert_eq!(collection.order_revision, None);
+    assert_eq!(collection.tag_order_revision, None);
     assert_eq!(
       collection
         .items

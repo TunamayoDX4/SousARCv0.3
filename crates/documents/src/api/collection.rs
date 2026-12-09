@@ -61,36 +61,47 @@ pub(super) async fn read(
   let catalog = Catalog::load(&state.store, owner).await?;
   let parent =
     &catalog.entry(key).ok_or(ApiError::NOT_FOUND)?.entry;
-  let (members, order_revision) = match parent.kind {
-    Kind::Book | Kind::Page => {
-      let workshop = parent
-        .workshop
-        .as_deref()
-        .and_then(parse_key)
-        .ok_or(ApiError::NOT_FOUND)?;
-      let siblings = catalog
-        .projection
-        .siblings(Group::pages(workshop, key));
-      let members = siblings
-        .into_iter()
-        .flat_map(|group| &group.keys)
-        .filter_map(|&key| {
-          catalog.entry(key).map(|row| (key, row))
-        })
-        .collect();
-      (
-        members,
-        Some(
-          siblings.map_or("0", Siblings::revision).to_owned(),
-        ),
-      )
-    }
-    Kind::Tag => (
-      tag_members(&state.store, owner, &catalog, key, parent)
-        .await?,
-      None,
-    ),
-  };
+  let (members, order_revision, tag_order_revision) =
+    match parent.kind {
+      Kind::Book | Kind::Page => {
+        let workshop = parent
+          .workshop
+          .as_deref()
+          .and_then(parse_key)
+          .ok_or(ApiError::NOT_FOUND)?;
+        let pages = catalog
+          .projection
+          .siblings(Group::pages(workshop, key));
+        let local_tags = if parent.kind == Kind::Book {
+          catalog
+            .projection
+            .siblings(Group::tags(workshop, Some(key)))
+        } else {
+          None
+        };
+        let members = pages
+          .into_iter()
+          .chain(local_tags)
+          .flat_map(|group| &group.keys)
+          .filter_map(|&key| {
+            catalog.entry(key).map(|row| (key, row))
+          })
+          .collect();
+        (
+          members,
+          Some(
+            pages.map_or("0", Siblings::revision).to_owned(),
+          ),
+          local_tags.map(|group| group.revision().to_owned()),
+        )
+      }
+      Kind::Tag => (
+        tag_members(&state.store, owner, &catalog, key, parent)
+          .await?,
+        None,
+        None,
+      ),
+    };
 
   let mut tags =
     assigned_tags(&state.store, owner, &catalog, &members)
@@ -123,6 +134,7 @@ pub(super) async fn read(
   msgpack(&CollectionResponse {
     items,
     order_revision,
+    tag_order_revision,
   })
 }
 

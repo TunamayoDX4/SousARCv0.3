@@ -29,7 +29,7 @@ function CollectionTags({ tags, onOpen }: { tags: Entry[]; onOpen?: DocumentColl
   return <ul className="reader-document-tags document-collection-tags" aria-label="付与タグ">
     {tags.map(tag => {
       const content = <>{tag.title} <small>{entryKind(tag)}</small></>
-      return <li key={tag.key}>
+      return <li key={tag.key} className="document-kind-colors" data-kind="tag">
         {onOpen
           ? <button type="button" title={entryId(tag)} onClick={() => onOpen(tag)}>{content}</button>
           : content}
@@ -43,9 +43,8 @@ export function DocumentCollection({ collection, layout, sort, label, definition
   const fields = [...new Set(definition.fields)]
   const open = definition.actions.includes('open') ? onOpen : undefined
   const openBody = definition.actions.includes('open-body')
-  const revision = sort === 'manual' && onReorder && definition.actions.includes('reorder')
-    ? collection.order_revision ?? null : null
-  const reorder = useCollectionReorder(collection.items, layout, revision, onReorder)
+  const canReorder = sort === 'manual' && onReorder && definition.actions.includes('reorder')
+  const reorder = useCollectionReorder(canReorder ? collection : null, layout, onReorder)
   const items = sortCollection(collection.items, sort)
 
   function fieldContent(field: CollectionField, item: CollectionItem): ReactNode {
@@ -102,7 +101,8 @@ export function DocumentCollection({ collection, layout, sort, label, definition
             </tr>
           </thead>
           <tbody>
-            {items.map(item => <tr key={item.entry.key} data-collection-key={item.entry.key}>
+            {items.map(item => <tr key={item.entry.key} className="document-kind-colors"
+              data-kind={item.entry.kind} data-collection-key={item.entry.key}>
               {reorder.hasHandles && <td className="document-collection-grip-cell">{handle(item.entry)}</td>}
               {fields.map(field => {
                 const Cell = field === 'title' ? 'th' : 'td'
@@ -117,8 +117,8 @@ export function DocumentCollection({ collection, layout, sort, label, definition
       </div>
     ) : (
       <div className="document-collection-cards" data-layout={layout}>
-        {items.map(item => <article className="document-collection-card" aria-label={item.entry.title}
-          key={item.entry.key} data-collection-key={item.entry.key}>
+        {items.map(item => <article className="document-collection-card document-kind-colors" aria-label={item.entry.title}
+          key={item.entry.key} data-kind={item.entry.kind} data-collection-key={item.entry.key}>
           {handle(item.entry)}
           {fields.map(field => {
             const content = fieldContent(field, item)

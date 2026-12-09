@@ -222,6 +222,7 @@ async fn page_collection_uses_moved_path_and_legacy_overview() {
   let response: CollectionResponse =
     msgpack(get(&routes, &format!("/documents/{parent_key}/collection?include=overview,snippet"), Some(&owner)).await).await;
   assert_eq!(response.order_revision.as_deref(), Some("0"));
+  assert_eq!(response.tag_order_revision, None);
   assert_eq!(response.items.len(), 1);
   let item = &response.items[0];
   assert_eq!(item.entry, child);
