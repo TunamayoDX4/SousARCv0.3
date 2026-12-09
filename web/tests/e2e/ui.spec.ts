@@ -368,6 +368,7 @@ test('閲覧画面は遅れて届いた本文を表示せず、壊れた SSDF �
 
 test('閲覧タブの空画面、読み位置、検索と再読み込みを同じ利用者で復元する', async ({ page }, info) => {
   const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0])
+  const releaseFooter = Promise.withResolvers<void>()
   try {
     await page.setViewportSize({ width: 1100, height: 560 })
     await registerOwner(page, harness, 'value')
@@ -379,11 +380,16 @@ test('閲覧タブの空画面、読み位置、検索と再読み込みを同�
     const scroller = main.locator('.reader-main')
     const scrollTop = () => scroller.evaluate(pane => pane.scrollTop)
 
+    await page.route('**/api/v1/documents/*/collection', async route => {
+      await releaseFooter.promise
+      await route.continue()
+    }, { times: 1 })
     await entryButton(tree, money).dblclick()
     await expectDocument(main, money)
     await scroller.evaluate(pane => { pane.scrollTop = 90 })
     await expect.poll(scrollTop).toBe(90)
     await add.click()
+    releaseFooter.resolve()
     await expect(tabs.nth(1)).toHaveAccessibleName('新しいタブ')
     await expect(empty).toBeVisible()
     await page.reload()
@@ -449,6 +455,7 @@ test('閲覧タブの空画面、読み位置、検索と再読み込みを同�
     await expect(tabs.first()).toBeFocused()
     await expect(empty).toBeVisible()
   } finally {
+    releaseFooter.resolve()
     await harness.close()
   }
 })

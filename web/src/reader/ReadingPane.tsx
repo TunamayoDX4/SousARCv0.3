@@ -111,12 +111,14 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
     : document.result.phase === 'ready'
       && collection.result.phase !== 'loading' && header.result.phase !== 'loading' && overview.phase !== 'loading'
   const position = search ? tab.searchTop : showingCollection ? tab.collectionView!.top : tab.position
+  // 文頭から開くときは、末尾の一覧を読み込み中でも本文の読み位置を記録する。
+  const canPosition = ready || (!!parent && !showingCollection && position === 0)
   const viewKey = showingCollection ? `collection:${layout}:${display.sort}` : 'body'
   useLayoutEffect(() => {
     const pane = paneRef.current
     if (!pane || !visible) return
     let observer: ResizeObserver | undefined
-    if (ready && positioned.current !== pane) {
+    if (canPosition && positioned.current !== pane) {
       if (typeof position === 'number') {
         pane.scrollTop = position
         const content = layout !== 'list' && pane.querySelector(':scope > [data-reader-collection]')
@@ -147,7 +149,7 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
       focusTarget.current = null
     }
     return () => observer?.disconnect()
-  }, [document.result.phase, layout, position, ready, showingCollection, viewKey, visible])
+  }, [canPosition, document.result.phase, layout, position, ready, showingCollection, viewKey, visible])
 
   const missing = document.result.phase === 'missing' || hits.result.phase === 'missing'
   useEffect(() => {
