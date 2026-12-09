@@ -1,0 +1,14 @@
+{
+  "list": {
+    "fields": ["kind", "title", "id", "summary", "tags"],
+    "actions": ["open", "reorder"]
+  },
+  "small": {
+    "fields": ["title", "kind", "id", "path", "summary", "tags", "overview"],
+    "actions": ["open", "reorder"]
+  },
+  "large": {
+    "fields": ["title", "kind", "id", "path", "summary", "tags", "overview", "snippet"],
+    "actions": ["open", "open-body", "reorder"]
+  }
+}

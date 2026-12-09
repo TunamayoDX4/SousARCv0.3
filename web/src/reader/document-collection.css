@@ -1,0 +1,152 @@
+.document-collection {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.document-collection-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.document-collection-status, .document-collection-empty { margin: 0 0 0.5rem; }
+.document-collection-status:empty {
+  position: absolute;
+  clip-path: inset(50%);
+  margin: 0;
+}
+.document-collection-status[role="alert"] { color: #971a1a; }
+
+.document-collection-scroll {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.document-collection-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.document-collection-table :is(th, td) {
+  padding: 0.32rem 0.55rem;
+  border: 1px solid var(--border);
+  text-align: start;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.document-collection-table thead th {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+
+.document-collection-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--accent) 4%, var(--surface)); }
+.document-collection-table [data-field="title"] { min-inline-size: 9rem; }
+.document-collection-table [data-field="summary"] { min-inline-size: 12rem; }
+.document-collection-table [data-field="tags"] { min-inline-size: 9rem; }
+.document-collection-table .document-collection-grip-cell { inline-size: 1%; padding: 0.24rem; }
+.document-collection-table [data-collection-placement="before"] > * { box-shadow: inset 0 3px var(--green); }
+.document-collection-table [data-collection-placement="after"] > * { box-shadow: inset 0 -3px var(--green); }
+
+.document-collection button:is(.document-collection-title, .document-collection-path) {
+  max-inline-size: 100%;
+  padding: 0.15rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--green);
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 0.14em;
+}
+
+.document-collection :is(.document-collection-title, .document-collection-path, .document-collection-tags button) { overflow-wrap: anywhere; }
+.document-collection-summary { margin: 0; white-space: pre-wrap; }
+.document-collection .document-collection-path { font-size: 0.85rem; }
+.document-collection [data-field="id"] { font: 0.85rem ui-monospace, monospace; }
+.document-collection-table .document-collection-summary { white-space: nowrap; }
+.document-collection-table .document-collection-tags { flex-wrap: nowrap; }
+.document-collection-table .document-collection-tags li { flex: none; }
+
+.document-collection-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.7rem;
+}
+
+.document-collection-cards[data-layout="small"] {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+}
+
+.document-collection-card {
+  position: relative;
+  min-inline-size: 0;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--surface);
+}
+
+.document-collection-card > * { margin-block: 0; }
+.document-collection-card > :not(.document-collection-reorder) + * { margin-block-start: 0.35rem; }
+.document-collection-card h3 { font-size: 1.03rem; }
+.document-collection-card > :is([data-field="kind"], [data-field="id"]) {
+  display: inline-block;
+  max-inline-size: 100%;
+}
+.document-collection-card > [data-field="kind"] {
+  margin-inline-end: 0.45rem;
+  padding-inline: 0.28rem;
+  border: 1px solid var(--border);
+  border-radius: 0.2rem;
+  font-size: 0.72rem;
+}
+.document-collection-card:has(> .document-collection-reorder) > h3 { padding-inline-end: 2.55rem; }
+.document-collection-card > .document-collection-reorder {
+  position: absolute;
+  inset-block-start: 0.4rem;
+  inset-inline-end: 0.4rem;
+}
+.document-collection-card:has(> .document-collection-reorder):not(:has(> h3)) { padding-inline-end: 3rem; }
+.document-collection-card[data-collection-placement]::after {
+  position: absolute;
+  inset: 0;
+  border: 0 solid var(--green);
+  content: "";
+  pointer-events: none;
+}
+.document-collection-card[data-collection-placement="before"]::after { border-block-start-width: 3px; }
+.document-collection-card[data-collection-placement="after"]::after { border-block-end-width: 3px; }
+.document-collection-card[data-collection-placement="inline-before"]::after { border-inline-start-width: 3px; }
+.document-collection-card[data-collection-placement="inline-after"]::after { border-inline-end-width: 3px; }
+
+.document-collection-reorder {
+  min-inline-size: 2.25rem;
+  min-block-size: 2.25rem;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.document-collection-reorder:active { cursor: grabbing; }
+.document-collection-reorder[aria-disabled="true"] { opacity: 0.6; cursor: default; }
+
+.document-collection-snippet {
+  display: -webkit-box;
+  margin: 0;
+  padding-inline-start: 0.55rem;
+  border-inline-start: 2px solid var(--border);
+  overflow: hidden;
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+}
+
+@media (forced-colors: active) {
+  .document-collection-table [data-collection-placement] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .document-collection-card[data-collection-placement]::after { border-color: Highlight; }
+}

@@ -1,0 +1,135 @@
+import type { ReactNode } from 'react'
+import { collectionFieldLabels, defaultCollectionDefinitions } from './collectionConfig.ts'
+import { sortCollection } from './collectionOrder.ts'
+import type { CollectionField, CollectionItem, DocumentCollectionProps } from './collectionTypes.ts'
+import { DocumentOverview, useOverview } from './Overview.tsx'
+import type { Entry } from './types.ts'
+import { useCollectionReorder } from './useCollectionReorder.ts'
+import './document-collection.css'
+
+const kinds = { book: 'Book', page: 'Page', tag: 'Tag' }
+const tagScopes = { global: 'Global Tag', workshop: 'WorkShop Local Tag', book: 'Book Local Tag' }
+
+function entryKind(entry: Entry) {
+  return entry.scope ? tagScopes[entry.scope] : kinds[entry.kind]
+}
+
+function entryId(entry: Entry) {
+  return entry.id || `@${entry.key}`
+}
+
+function CollectionOverview({ markdown, onDocumentLink }: {
+  markdown: string; onDocumentLink: DocumentCollectionProps['onDocumentLink']
+}) {
+  const overview = useOverview(markdown)
+  return <DocumentOverview overview={overview} onDocumentLink={onDocumentLink} />
+}
+
+function CollectionTags({ tags, onOpen }: { tags: Entry[]; onOpen?: DocumentCollectionProps['onOpen'] }) {
+  return <ul className="reader-document-tags document-collection-tags" aria-label="付与タグ">
+    {tags.map(tag => {
+      const content = <>{tag.title} <small>{entryKind(tag)}</small></>
+      return <li key={tag.key}>
+        {onOpen
+          ? <button type="button" title={entryId(tag)} onClick={() => onOpen(tag)}>{content}</button>
+          : content}
+      </li>
+    })}
+  </ul>
+}
+
+export function DocumentCollection({ collection, layout, sort, label, definition = defaultCollectionDefinitions[layout],
+  onOpen, onDocumentLink, onReorder }: DocumentCollectionProps) {
+  const fields = [...new Set(definition.fields)]
+  const open = definition.actions.includes('open') ? onOpen : undefined
+  const openBody = definition.actions.includes('open-body')
+  const revision = sort === 'manual' && onReorder && definition.actions.includes('reorder')
+    ? collection.order_revision ?? null : null
+  const reorder = useCollectionReorder(collection.items, layout, revision, onReorder)
+  const items = sortCollection(collection.items, sort)
+
+  function fieldContent(field: CollectionField, item: CollectionItem): ReactNode {
+    const { entry } = item
+    switch (field) {
+      case 'kind': return entryKind(entry)
+      case 'title': return open
+        ? <button type="button" className="document-collection-title" data-collection-open
+          aria-label={`${entry.title} ${entryId(entry)}`} onClick={() => open(entry)}>
+          {entry.title}{layout === 'list' && <span className="document-collection-visually-hidden" aria-hidden="true">
+            {' ID '}{entryId(entry)}
+          </span>}
+        </button>
+        : entry.title
+      case 'id': return entryId(entry)
+      case 'path': return item.path ? (
+        open
+          ? <button type="button" className="document-collection-path" onClick={() => open(entry)}>{item.path}</button>
+          : <span className="document-collection-path">{item.path}</span>
+      ) : null
+      case 'summary': return item.short_summary ? <p className="document-collection-summary">{item.short_summary}</p> : null
+      case 'tags': return item.tags.length ? <CollectionTags tags={item.tags} onOpen={open} /> : null
+      case 'overview': return item.overview_markdown
+        ? <CollectionOverview markdown={item.overview_markdown} onDocumentLink={onDocumentLink} /> : null
+      case 'snippet': return item.snippet ? <p className="document-collection-snippet">{item.snippet}</p> : null
+    }
+  }
+
+  function handle(entry: Entry) {
+    const props = reorder.handleProps(entry.key)
+    return props && <button type="button" className="document-collection-reorder" {...props}
+      aria-label={`${entry.title}の並べ替え`} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+      title="ドラッグまたは Alt+↑ / Alt+↓ で並べ替え">
+      <span aria-hidden="true">⠿</span>
+    </button>
+  }
+
+  function bodyButton(entry: Entry) {
+    return <button type="button" className="document-collection-open-body" onClick={() => onOpen(entry)}>本文を開く</button>
+  }
+
+  return <div className="document-collection" {...reorder.surfaceProps}>
+    {(reorder.hasHandles || reorder.message) && <p className="document-collection-status" role="status">
+      {!reorder.message?.error && reorder.message?.text}
+    </p>}
+    {reorder.message?.error && <p className="document-collection-status" role="alert">{reorder.message.text}</p>}
+    {items.length === 0 ? <p className="document-collection-empty">{label}はありません。</p> : layout === 'list' ? (
+      <div className="document-collection-scroll" role="region" aria-label={`${label}の表`} tabIndex={0}>
+        <table className="document-collection-table">
+          <caption className="document-collection-visually-hidden">{label}</caption>
+          <thead>
+            <tr>
+              {reorder.hasHandles && <th scope="col"><span className="document-collection-visually-hidden">並べ替え</span></th>}
+              {fields.map(field => <th scope="col" key={field}>{collectionFieldLabels[field]}</th>)}
+              {openBody && <th scope="col">操作</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {items.map(item => <tr key={item.entry.key} data-collection-key={item.entry.key}>
+              {reorder.hasHandles && <td className="document-collection-grip-cell">{handle(item.entry)}</td>}
+              {fields.map(field => {
+                const Cell = field === 'title' ? 'th' : 'td'
+                return <Cell key={field} scope={field === 'title' ? 'row' : undefined} data-field={field}>
+                  {fieldContent(field, item) ?? '—'}
+                </Cell>
+              })}
+              {openBody && <td>{bodyButton(item.entry)}</td>}
+            </tr>)}
+          </tbody>
+        </table>
+      </div>
+    ) : (
+      <div className="document-collection-cards" data-layout={layout}>
+        {items.map(item => <article className="document-collection-card" aria-label={item.entry.title}
+          key={item.entry.key} data-collection-key={item.entry.key}>
+          {handle(item.entry)}
+          {fields.map(field => {
+            const content = fieldContent(field, item)
+            if (content === null) return null
+            return field === 'title' ? <h3 key={field}>{content}</h3> : <div key={field} data-field={field}>{content}</div>
+          })}
+          {openBody && bodyButton(item.entry)}
+        </article>)}
+      </div>
+    )}
+  </div>
+}
