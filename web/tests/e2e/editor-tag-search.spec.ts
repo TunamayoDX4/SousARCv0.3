@@ -39,6 +39,7 @@ async function openPicker(page: Page) {
       const entry = entries.find(item => item.key === url.searchParams.get('key'))!
       data = { entry, tags: [], breadcrumbs: [], can_update_document: true, summary: null }
     } else if (path.endsWith('/edit')) data = { entry: edited, revision: '1', body: null, tags: [local] }
+    else if (path.endsWith('/collection')) data = { items: [], order_revision: '0' }
     else if (path.startsWith('/documents/')) return route.fulfill({ status: 204 })
     await route.fulfill({ contentType: 'application/msgpack', body: JSON.stringify(data) })
   })

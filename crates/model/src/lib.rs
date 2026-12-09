@@ -326,7 +326,7 @@ fn named_object<
   input: D,
 ) -> Result<T, D::Error> {
   use serde::de::{
-    value::MapAccessDeserializer, MapAccess, Visitor,
+    MapAccess, Visitor, value::MapAccessDeserializer,
   };
 
   struct ObjectVisitor<T>(std::marker::PhantomData<T>);

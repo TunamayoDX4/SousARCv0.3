@@ -54,6 +54,7 @@ async function mount(page: Page, command?: (c: LibraryCommand) => Promise<Librar
       data = { entry, breadcrumbs: [{ segment: 'owner', entry: null }, { segment: entry.key, entry: null }],
         tags: [], can_create_child_page: entry.kind !== 'tag', can_update_document: true, summary: null }
     } else if (path.endsWith('/edit')) data = { entry: catalog.entries.find(e => e.key === path.split('/')[2]), revision: 'edit', body: null }
+    else if (path.endsWith('/collection')) data = { items: [], order_revision: '0' }
     else if (path.startsWith('/documents/')) {
       data = { schema_version: 2, 'doc-root': { type: 'section', anchor: 'head', heading: { level: 1, title: 'Text' },
         children: Array.from({ length: 90 }, () => ({ type: 'paragraph', children: [{ type: 'text', text: 'Line' }] })) } }
