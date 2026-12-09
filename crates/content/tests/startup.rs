@@ -6,6 +6,7 @@ fn invalid_worker_threads_reports_a_safe_repair_once() {
     let output =
       Command::new(env!("CARGO_BIN_EXE_sousarc-content"))
         .env("TOKIO_WORKER_THREADS", value)
+        .args(["--config", "unused.toml"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));

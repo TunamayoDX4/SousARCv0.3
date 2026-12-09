@@ -1,9 +1,11 @@
 //! TOML の読み込みと、公開リスナー・サーバー間接続の証明書設定。
 pub mod query;
 
+mod runtime;
 mod settings;
 mod tls;
 
+pub use runtime::startup_runtime;
 pub use settings::settings;
 pub use tls::{TlsFile, client_tls, server_tls};
 
