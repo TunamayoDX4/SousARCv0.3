@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { EditorTab } from '../editor/EditorTab'
 import { releaseClosedEditorTabs } from '../editor/tabLifetime.ts'
 import { readerRoutes } from './api.ts'
+import { collectionPreferenceKey, readCollectionDisplay, saveCollectionDisplay, type CollectionDisplay } from './collectionSettings.ts'
 import { clearReadAddress, readAddress } from './documentAddress.ts'
 import { applyTreeMove } from './treeMove.ts'
 import { Navigation } from './Navigation'
@@ -19,7 +20,7 @@ import { canSplitPane, moveLayout, paneFor, resizeLayout, type DropTarget, type 
 import { TabBar } from './TabBar'
 import { addTab, closeTab, exitEditor, openAddressTab, openEntryTab, openPageEditorTab, readingTab, reconcileTab, reference,
   savedEditor, selectTab, restoreTabs, saveTabs, selectedEntry, updateTab,
-  type ReaderTab, type Search, type Tabs } from './tabs.ts'
+  type CollectionOrigin, type ReaderTab, type Search, type Tabs } from './tabs.ts'
 import type { EditorTarget, Entry, TreeMove, SaveReceipt, Workshop } from './types.ts'
 import { useUpdateDocument } from './useEditorActions'
 import { LibraryRefresh, readResource, useResource, useWorkshopTrees } from './useResource'
@@ -77,7 +78,8 @@ export default function Reader({ owner, accountControls }: {
     const tabs = state.tabs.map(tab => {
       const { tree, phase } = metadata(tab)
       const next = reconcileTab(tab, workshops, tree)
-      return next.selection && !next.editor && phase === 'missing' ? { ...next, selection: null, position: 0 } : next
+      return next.selection && !next.editor && phase === 'missing'
+        ? { ...next, selection: null, position: 0, collectionView: null } : next
     })
     if (tabs.some((tab, index) => tab !== state.tabs[index])) setState({ ...state, tabs })
   }
@@ -150,8 +152,11 @@ export default function Reader({ owner, accountControls }: {
     movingWorkshops.current.add(key)
     try {
       await applyTreeMove(key, input, async () => {
-        await trees.refreshOrder(key)
-        setOrderRefresh(value => value + 1)
+        try {
+          await trees.refreshOrder(key)
+        } finally {
+          setOrderRefresh(value => value + 1)
+        }
       })
     } finally {
       movingWorkshops.current.delete(key)
@@ -199,6 +204,15 @@ export default function Reader({ owner, accountControls }: {
   useEffect(() => {
     editorSessions.current = releaseClosedEditorTabs(owner, editorSessions.current, state.tabs)
   }, [owner, state.tabs])
+  useEffect(() => {
+    function syncCollectionDefaults(event: StorageEvent) {
+      if (event.key !== null && event.key !== collectionPreferenceKey(owner)) return
+      const collectionDefaults = readCollectionDisplay(owner)
+      setState(previous => ({ ...previous, collectionDefaults }))
+    }
+    window.addEventListener('storage', syncCollectionDefaults)
+    return () => window.removeEventListener('storage', syncCollectionDefaults)
+  }, [owner])
   useLayoutEffect(() => {
     if (saveTabs(owner, state)) {
       for (const [sessionId, handoff] of pageHandoffs.current) {
@@ -220,12 +234,32 @@ export default function Reader({ owner, accountControls }: {
   function patchTab(id: number, patch: Partial<ReaderTab>) {
     change(previous => updateTab(selectTab(previous, id), id, patch))
   }
+  function switchCollection(tab: ReaderTab, origin?: CollectionOrigin) {
+    change(previous => {
+      const source = previous.tabs.find(item => item.id === tab.id)
+      if (!source || source.editor || source.showingSearch || source.selection !== tab.selection) return previous
+      // 本文と一覧の切替直前に読み取ったスクロール位置を、新しい状態にも引き継ぐ。
+      const view = source.collectionView
+      const collectionView = origin ? { open: true, origin, top: view?.top ?? 0 } : view && { ...view, open: false }
+      return updateTab(selectTab(previous, tab.id), tab.id, { collectionView })
+    })
+  }
+  function changeCollectionDisplay(id: number, display: CollectionDisplay) {
+    saveCollectionDisplay(owner, display)
+    change(previous => {
+      const view = previous.tabs.find(item => item.id === id)?.collectionView
+      return updateTab({ ...previous, collectionDefaults: display }, id, {
+        collectionDisplay: display, collectionView: view && { ...view, top: 0 },
+      })
+    })
+  }
   const missing = useCallback((source: ReaderTab) => {
     setState(previous => {
       const tab = previous.tabs.find(item => item.id === source.id)
       if (!tab || tab.editor || tab.showingSearch !== source.showingSearch || tab.selection !== source.selection || tab.search !== source.search) return previous
       return updateTab(previous, tab.id, tab.showingSearch
-        ? { search: null, searchTop: 0, showingSearch: false } : { selection: null, position: 0 })
+        ? { search: null, searchTop: 0, showingSearch: false }
+        : { selection: null, position: 0, collectionView: null })
     })
   }, [])
 
@@ -312,7 +346,7 @@ export default function Reader({ owner, accountControls }: {
         if (!byKey.has(created.key)) list.replace([...workshops, created])
         change(previous => {
           const next = readingTab(previous, sourceId, created.key)
-          return updateTab(next, next.active, { workshop: created.key, selection: null, position: 0,
+          return updateTab(next, next.active, { workshop: created.key, selection: null, position: 0, collectionView: null,
             search: null, showingSearch: false, searchTop: 0 })
         })
       }
@@ -373,6 +407,9 @@ export default function Reader({ owner, accountControls }: {
           onCreateChild={(source, parent, trigger) => requestPage(source.id, parent, trigger, true)} onUpdate={updateDocument}
           openNav={() => { select(tab.id); toggleNav(true) }} onOpen={(target, anchor) => openEntry(tab, target, anchor)}
           onReturn={() => patchTab(tab.id, { showingSearch: true })} onMissing={missing} metadataPhase={info.phase}
+          onCollectionView={origin => switchCollection(tab, origin)}
+          onCollectionDisplay={display => changeCollectionDisplay(tab.id, display)}
+          onReorder={onReorder}
           retryMetadata={list.result.phase === 'ready' && info.workshop ? () => trees.retry(info.workshop!.key) : list.retry} />
       </PaneSearch>}
     </>
@@ -418,7 +455,7 @@ export default function Reader({ owner, accountControls }: {
             WorkShop
             <select value={workshop.key} onChange={event => browse({
               workshop: event.target.value, selection: current.selection === null ? null : 'first',
-              position: 0, search: null, searchTop: 0, showingSearch: false,
+              position: 0, search: null, searchTop: 0, showingSearch: false, collectionView: null,
             })}>
               {workshops.map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
             </select>

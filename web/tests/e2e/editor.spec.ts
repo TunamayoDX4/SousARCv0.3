@@ -11,6 +11,10 @@ import {
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 const bodyEditor = (container: Page | Locator) => form(container).getByRole('textbox', { name: '本文', exact: true })
 const ribbonTab = (editor: Locator, name: string) => editor.getByRole('tab', { name, exact: true })
+const relatedDocuments = (container: Page | Locator) => container.getByRole('region', { name: '関連文書', exact: true })
+const titleWithId = (title: string) => new RegExp(`^${RegExp.escape(title)}(?:\\s|$)`)
+const relatedTitle = (container: Page | Locator, title: string) =>
+  relatedDocuments(container).locator('[data-collection-open]').filter({ hasText: titleWithId(title) })
 
 type KeyedNode = { key?: string; anchor?: string; children?: KeyedNode[] }
 function expectNodeKeys(node: KeyedNode, seen: Set<string>) {
@@ -204,10 +208,10 @@ test('六点ノブで枝・Book・Local Tagを並べ替え、開いた一覧と�
   await expect(button(nav, life.title + 'を展開する')).toBeVisible()
 
   await entry(nav, '共有タグ').dblclick()
-  const related = page.getByRole('region', { name: '関連文書' }).locator('.reader-link strong')
-  await expect(related).toHaveText([book.title, culture, life.title])
+  const related = relatedDocuments(page).locator('[data-collection-open]')
+  await expect(related).toHaveText([book.title, culture, life.title].map(titleWithId))
   await move(() => grip(culture).press('Alt+ArrowDown'))
-  await expect(related).toHaveText([book.title, life.title, culture])
+  await expect(related).toHaveText([book.title, life.title, culture].map(titleWithId))
   await button(page, 'Tags').click()
   const tags = page.getByRole('list', { name: 'タグ一覧' })
   await expect(tags.locator('.reader-entry strong')).toHaveText(['資料タグ', bookTag, '索引タグ', '共有タグ', '公開タグ'])
@@ -217,7 +221,7 @@ test('六点ノブで枝・Book・Local Tagを並べ替え、開いた一覧と�
   await button(page, 'WorkShop').click()
   await expect(rootTitles).toHaveText(['資料集', book.title, '索引タグ', '共有タグ', '公開タグ'])
   await expect(bookTitles).toHaveText([life.title, culture, '資料タグ', bookTag])
-  await expect(related).toHaveText([book.title, life.title, culture])
+  await expect(related).toHaveText([book.title, life.title, culture].map(titleWithId))
 })
 
 test('別画面との並べ替え競合で最新順を読み直し、編集中の入力を保つ', async ({ page, library }) => {
@@ -349,16 +353,15 @@ test('別ペインで開いた検索結果とタグの関連一覧に改名を�
   await view(right, updated)
   await left.getByRole('tabpanel').focus()
   await entry(tree(page), 'スプライトの設定').dblclick()
-  const related = left.getByRole('region', { name: '関連文書' })
-  await expect(entry(related, updated)).toBeVisible()
+  await expect(relatedTitle(left, updated)).toBeVisible()
   await edit(right)
   const finalTitle = '決定版スプライト設定'
   await titleField(right).fill(finalTitle)
   await save(page, editPath(book.key), right)
-  await expect(entry(related, finalTitle)).toBeVisible()
-  await expect(entry(related, updated)).toHaveCount(0)
+  await expect(relatedTitle(left, finalTitle)).toBeVisible()
+  await expect(relatedTitle(left, updated)).toHaveCount(0)
   await view(right, finalTitle)
-  await entry(related, finalTitle).click()
+  await relatedTitle(left, finalTitle).click()
   await expect(header(left).getByText(finalTitle, { exact: true })).toBeVisible()
   expect(new URL(page.url()).origin).toBe(library.url)
 })
@@ -387,7 +390,7 @@ test('両スコープの Local Tag のタイトルと本文を保存し、付与
     await expect(article(page, title).getByText('タグ本文 ' + name, { exact: true })).toBeVisible()
     await button(page.getByRole('navigation', { name: '文書ナビゲーション' }), 'Tags').click()
     await expect(entry(page.getByRole('list', { name: 'タグ一覧' }), title)).toBeVisible()
-    await entry(page.getByRole('region', { name: '関連文書' }), book.title).click()
+    await relatedTitle(page, book.title).click()
     await expect(header(page).getByRole('list', { name: '付与タグ' }).getByRole('button', { name: title + ' ' + scope })).toBeVisible()
   }
   await entry(await search(page, '共有タグ改訂'), '共有タグ改訂').click()
@@ -1957,5 +1960,5 @@ test('Pageのタグを選択・作成し、幅に合わせて展開して保存�
   const assigned = header(page).getByRole('list', { name: '付与タグ' })
   await expect(assigned.getByRole('button')).toHaveCount(2)
   await assigned.getByRole('button', { name: names[0] + ' Book Local Tag' }).click()
-  await expect(entry(page.getByRole('region', { name: '関連文書' }), life.title)).toBeVisible()
+  await expect(relatedTitle(page, life.title)).toBeVisible()
 })

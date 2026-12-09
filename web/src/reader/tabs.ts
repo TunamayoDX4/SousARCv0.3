@@ -1,9 +1,12 @@
 import { paneFor, panes, removeFromLayout, replaceNode, type Layout, type Pane } from './layout.ts'
+import { defaultCollectionDisplay, readCollectionDisplay, validCollectionDisplay, type CollectionDisplay } from './collectionSettings.ts'
 import type { EditorTarget, Entry, Tree, Workshop } from './types.ts'
 import { validDraft, validSearch, type Search, type SearchDraft } from './searchSettings.ts'
 
 export type { Search } from './searchSettings.ts'
 type DocumentRef = { key: string; globalTag?: string }
+export type CollectionOrigin = 'header' | 'footer'
+type CollectionView = { open: boolean; top: number; origin: CollectionOrigin }
 export type ReaderTab = {
   id: number
   workshop: string | null
@@ -14,18 +17,21 @@ export type ReaderTab = {
   searchDraft?: SearchDraft
   searchTop: number
   showingSearch: boolean
+  collectionDisplay?: CollectionDisplay
+  collectionView?: CollectionView | null
   tags: boolean
   editor?: EditorTarget
   parentTab?: number
 }
-export type Tabs = { active: number; tabs: ReaderTab[]; layout: Layout }
+export type Tabs = { active: number; tabs: ReaderTab[]; layout: Layout; collectionDefaults?: CollectionDisplay }
 
-export function newTab(id: number, workshop: string | null): ReaderTab {
-  return { id, workshop, selection: null, position: 0, search: null, searchTop: 0, showingSearch: false, tags: false }
+export function newTab(id: number, workshop: string | null, display = defaultCollectionDisplay): ReaderTab {
+  return { id, workshop, selection: null, position: 0, search: null, searchTop: 0, showingSearch: false, tags: false,
+    collectionDisplay: display, collectionView: null }
 }
 
-export function initialTabs(): Tabs {
-  return { active: 1, tabs: [{ ...newTab(1, null), selection: 'first' }],
+export function initialTabs(display?: CollectionDisplay): Tabs {
+  return { ...(display && { collectionDefaults: display }), active: 1, tabs: [{ ...newTab(1, null, display), selection: 'first' }],
     layout: { kind: 'pane', id: 1, tabs: [1], active: 1 } }
 }
 
@@ -42,7 +48,7 @@ export function addTab(state: Tabs, workshop: string | null, sourceTab = state.a
   if (!pane) return state
   const id = state.tabs.reduce((last, tab) => Math.max(last, tab.id), 0) + 1
   const layout = replaceNode(state.layout, pane.id, { ...pane, tabs: [...pane.tabs, id], active: id })
-  return { active: id, tabs: [...state.tabs, newTab(id, workshop)], layout }
+  return { ...state, active: id, tabs: [...state.tabs, newTab(id, workshop, state.collectionDefaults)], layout }
 }
 
 export function closeTab(state: Tabs, id: number): Tabs {
@@ -59,8 +65,8 @@ export function closeTab(state: Tabs, id: number): Tabs {
   }
   const tabs = state.tabs.filter(tab => tab.id !== id)
   if (!tabs.length) {
-    const empty = newTab(id + 1, state.tabs[0].workshop)
-    return { active: empty.id, tabs: [empty], layout: { ...source, active: empty.id, tabs: [empty.id] } }
+    const empty = newTab(id + 1, state.tabs[0].workshop, state.collectionDefaults)
+    return { ...state, active: empty.id, tabs: [empty], layout: { ...source, active: empty.id, tabs: [empty.id] } }
   }
   const layout = removeFromLayout(state.layout, id)!
   let active = state.active
@@ -69,7 +75,7 @@ export function closeTab(state: Tabs, id: number): Tabs {
     const sourceIndex = panes(state.layout).findIndex(pane => pane.id === source.id)
     active = (remaining.find(pane => pane.id === source.id) ?? remaining[Math.min(sourceIndex, remaining.length - 1)]).active
   }
-  const next = { active, tabs, layout }
+  const next = { ...state, active, tabs, layout }
   return parent ? selectTab(next, parent.id) : next
 }
 
@@ -96,7 +102,7 @@ export function beginEditing(state: Tabs, sourceId: number, editor: EditorTarget
   }
   const workshop = editor.entry.workshop ?? source.workshop
   const next = editor.mode === 'create' ? addTab(state, workshop, sourceId) : selectTab(state, sourceId)
-  return updateTab(next, next.active, { editor, selection: reference(editor.entry), workshop,
+  return updateTab(next, next.active, { editor, selection: reference(editor.entry), workshop, collectionView: null,
     parentTab: editor.mode === 'create' ? sourceId : undefined })
 }
 
@@ -137,7 +143,7 @@ export function openEntryTab(state: Tabs, sourceId: number, entry: Entry, worksh
   if (editor) return selectTab(state, editor.id)
   const next = readingTab(state, sourceId, workshop)
   return updateTab(next, next.active, { selection: reference(entry), workshop: entry.workshop ?? workshop,
-    position: anchor ?? 0, showingSearch: false, tags: entry.kind === 'tag' && source.tags })
+    position: anchor ?? 0, showingSearch: false, collectionView: null, tags: entry.kind === 'tag' && source.tags })
 }
 
 export function openAddressTab(state: Tabs, entry: Entry): Tabs {
@@ -148,7 +154,7 @@ export function openAddressTab(state: Tabs, entry: Entry): Tabs {
     ?? state.tabs.find(tab => !tab.editor && typeof tab.selection === 'object' && tab.selection?.key === entry.key)
   if (opened) {
     return updateTab(selectTab(state, opened.id), opened.id, {
-      selection: reference(entry), workshop: entry.workshop ?? opened.workshop, showingSearch: false,
+      selection: reference(entry), workshop: entry.workshop ?? opened.workshop, showingSearch: false, collectionView: null,
     })
   }
 
@@ -163,6 +169,7 @@ export function openAddressTab(state: Tabs, entry: Entry): Tabs {
     search: null,
     searchTop: 0,
     showingSearch: false,
+    collectionView: null,
     tags: entry.kind === 'tag',
   })
 }
@@ -189,7 +196,7 @@ export function reconcileTab(tab: ReaderTab, workshops: Workshop[], tree?: Tree)
     return entry ? { ...next, selection: reference(entry) } : next
   }
   if (!tab.editor && tab.selection && (tree || !workshop) && !selectedEntry(tab, tree)) {
-    return { ...next, selection: null, position: 0, editor: undefined, parentTab: undefined }
+    return { ...next, selection: null, position: 0, collectionView: null, editor: undefined, parentTab: undefined }
   }
   return next
 }
@@ -225,6 +232,11 @@ function validEditor(value: unknown, tab: Record<string, unknown>) {
   return value.mode === 'update' && (document || (entry.kind === 'tag' && (entry.scope === 'book' || entry.scope === 'workshop')))
 }
 
+function validCollectionView(value: unknown, tab: Record<string, unknown>) {
+  return record(tab.selection) && tab.editor === undefined && record(value) && typeof value.open === 'boolean'
+    && offset(value.top) && (value.origin === 'header' || value.origin === 'footer')
+}
+
 function validTab(value: unknown): value is ReaderTab {
   if (!record(value) || !identifier(value.id) || !nullableString(value.workshop)) return false
   const { selection, search } = value
@@ -232,6 +244,8 @@ function validTab(value: unknown): value is ReaderTab {
       && (selection.globalTag === undefined || typeof selection.globalTag === 'string')))
     && (search === null || validSearch(search))
     && (value.searchDraft === undefined || validDraft(value.searchDraft))
+    && (value.collectionDisplay === undefined || validCollectionDisplay(value.collectionDisplay))
+    && (value.collectionView == null || validCollectionView(value.collectionView, value))
     && typeof value.showingSearch === 'boolean' && (!value.showingSearch || search !== null)
     && typeof value.tags === 'boolean' && (offset(value.position) || typeof value.position === 'string')
     && offset(value.searchTop) && (value.editor === undefined || validEditor(value.editor, value))
@@ -255,11 +269,12 @@ function validLayout(value: unknown, ids: Set<number>, foreground: number): valu
 
 export function restoreTabs(owner: string): Tabs {
   writingOwner = owner
+  const display = readCollectionDisplay(owner)
   try {
     // window.open では元のタブの sessionStorage が初回に複製される。
     if (typeof window !== 'undefined' && window.opener &&
       (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'navigate') {
-      return initialTabs()
+      return initialTabs(display)
     }
     const current = sessionStorage.getItem(storageKey)
     const saved: unknown = JSON.parse(current ?? sessionStorage.getItem(legacyKey) ?? 'null')
@@ -269,12 +284,15 @@ export function restoreTabs(owner: string): Tabs {
       && saved.tabs.some(tab => tab.id === saved.active)) {
       const ids = saved.tabs.map(tab => tab.id)
       const sessions = saved.tabs.flatMap(tab => tab.editor ? [tab.editor.sessionId] : [])
-      if (new Set(sessions).size !== sessions.length) return initialTabs()
+      if (new Set(sessions).size !== sessions.length) return initialTabs(display)
       const layout = current === null ? { kind: 'pane', id: 1, tabs: ids, active: saved.active } satisfies Pane : saved.layout
-      if (validLayout(layout, new Set(ids), saved.active)) return { active: saved.active, tabs: saved.tabs, layout }
+      if (validLayout(layout, new Set(ids), saved.active)) {
+        const tabs = saved.tabs.map(tab => tab.collectionDisplay ? tab : { ...tab, collectionDisplay: display ?? defaultCollectionDisplay })
+        return { ...(display && { collectionDefaults: display }), active: saved.active, tabs, layout }
+      }
     }
   } catch { /* 保存領域を使用できない場合や壊れた記録は、初回表示として扱う。 */ }
-  return initialTabs()
+  return initialTabs(display)
 }
 
 export function saveTabs(owner: string, state: Tabs) {

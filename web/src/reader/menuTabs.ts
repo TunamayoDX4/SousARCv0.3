@@ -20,7 +20,8 @@ export function navigateFromMenu(state: Tabs, sourceId: number, entry: Entry, wo
   let next: Tabs
   if (destination === 'bottom' || destination === 'right') {
     const id = Math.max(...state.tabs.map(tab => tab.id)) + 1
-    next = { active: id, tabs: [...state.tabs, newTab(id, shop)], layout: splitPane(state.layout, pane, id, destination) }
+    next = { ...state, active: id, tabs: [...state.tabs, newTab(id, shop, state.collectionDefaults)],
+      layout: splitPane(state.layout, pane, id, destination) }
   } else if (destination === 'tab') {
     next = addTab(state, shop, sourceId)
   } else {
@@ -32,6 +33,7 @@ export function navigateFromMenu(state: Tabs, sourceId: number, entry: Entry, wo
   const position = sameDocument && (action === 'duplicate' || action === 'edit') ? source.position : 0
   next = updateTab(next, next.active, {
     selection: reference(entry), workshop: shop, tags: source.tags && entry.kind === 'tag', showingSearch: false, position,
+    collectionView: null,
   })
   return action === 'edit' ? beginEditing(next, next.active, { mode: 'update', sessionId, entry }) : next
 }

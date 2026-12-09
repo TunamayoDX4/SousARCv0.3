@@ -1,14 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { readerRoutes } from './api.ts'
+import { defaultCollectionDisplay, type CollectionDisplay } from './collectionSettings.ts'
 import { updateReadAddress } from './documentAddress.ts'
+import { DocumentCollection } from './DocumentCollection'
 import { DocumentContent } from './DocumentContent'
-import { DocumentViewHeader } from './DocumentViewHeader'
+import { CollectionViewHeader, DocumentViewHeader } from './DocumentViewHeader'
 import { DocumentOverview, useOverview } from './Overview.tsx'
 import { menuHandlers } from './ReaderMenus'
 import type { MenuAnchor } from './contextMenuTypes.ts'
 import { ResourceStatus } from './ResourceStatus'
-import { updateTab, type ReaderTab, type Tabs } from './tabs.ts'
-import type { DocumentHeader, Entry, Workshop } from './types.ts'
+import { updateTab, type CollectionOrigin, type ReaderTab, type Tabs } from './tabs.ts'
+import type { DocumentHeader, Entry, ReorderEntries, Workshop } from './types.ts'
 import { useDocumentLinkNavigation } from './useDocumentLinkNavigation.ts'
 import { useSearchResults } from './PaneSearch'
 import { SearchHits } from './SearchHits'
@@ -16,7 +18,7 @@ import { useResource } from './useResource'
 
 type OpenEntry = (entry: Entry, anchor?: string | null) => void
 
-type ViewPosition = { id: number; entry?: string; search?: string; top: number }
+type ViewPosition = { id: number; entry?: string; search?: string; collection: boolean; top: number }
 
 export function readPositions(reader: HTMLElement | null): ViewPosition[] {
   const positions: ViewPosition[] = []
@@ -24,33 +26,28 @@ export function readPositions(reader: HTMLElement | null): ViewPosition[] {
     // 狭幅で隠した要素はscrollTopが0を返すため、直前の表示位置を使う。
     const top = pane.clientHeight ? pane.scrollTop : Number(pane.dataset.readTop)
     if (Number.isFinite(top)) positions.push({
-      id: Number(pane.dataset.tab), entry: pane.dataset.entryKey, search: pane.dataset.search, top: Math.max(0, top),
+      id: Number(pane.dataset.tab), entry: pane.dataset.entryKey, search: pane.dataset.search,
+      collection: pane.dataset.collection === 'true', top: Math.max(0, top),
     })
   }
   return positions
 }
 
 export function withPositions(state: Tabs, positions: ViewPosition[]): Tabs {
-  for (const { id, entry, search, top } of positions) {
+  for (const { id, entry, search, collection, top } of positions) {
     const tab = state.tabs.find(item => item.id === id)
     if (!tab || tab.showingSearch !== (search !== undefined)) continue
     if (tab.showingSearch ? JSON.stringify(tab.search) !== search
       : !tab.selection || (tab.selection !== 'first' && tab.selection.key !== entry)) continue
+    if (!tab.showingSearch && !!tab.collectionView?.open !== collection) continue
+    if (collection && tab.collectionView) {
+      if (tab.collectionView.top !== top) state = updateTab(state, id, { collectionView: { ...tab.collectionView, top } })
+      continue
+    }
     const field = tab.showingSearch ? 'searchTop' : 'position'
     if (tab[field] !== top) state = updateTab(state, id, { [field]: top })
   }
   return state
-}
-
-function LinkList({ entries, onOpen }: { entries: Entry[]; onOpen: OpenEntry }) {
-  return <ul className="reader-links">{entries.map(entry => (
-    <li key={entry.key}>
-      <button type="button" className="reader-link" onClick={() => onOpen(entry)}>
-        <strong>{entry.title}</strong>
-        {entry.id && <small>{entry.id}</small>}
-      </button>
-    </li>
-  ))}</ul>
 }
 
 type PaneProps = {
@@ -72,19 +69,31 @@ type PaneProps = {
   onCreateChild: (tab: ReaderTab, entry: Entry, trigger: HTMLButtonElement) => void
   onUpdate: (tab: ReaderTab, entry: Entry) => void
   onReturn: () => void
+  onCollectionView: (origin?: CollectionOrigin) => void
+  onCollectionDisplay: (display: CollectionDisplay) => void
+  onReorder: (workshop: string, input: ReorderEntries) => Promise<void>
   onMissing: (source: ReaderTab) => void
 }
 
 export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh, orderRefresh, syncAddress, visible, navOpen, openNav,
-  metadataPhase, retryMetadata, onOpen, onDocumentMenu, onCreateChild, onUpdate, onReturn, onMissing }: PaneProps) {
+  metadataPhase, retryMetadata, onOpen, onDocumentMenu, onCreateChild, onUpdate, onReturn, onMissing,
+  onCollectionView, onCollectionDisplay, onReorder }: PaneProps) {
   const paneRef = useRef<HTMLDivElement>(null)
+  const positioned = useRef<HTMLDivElement>(null)
+  const focusTarget = useRef<CollectionOrigin | 'return'>(null)
   const [opened, setOpened] = useState(visible)
   if (visible && !opened) setOpened(true)
   const load = visible || opened
   const search = tab.showingSearch ? tab.search : null
-  const header = useResource('documentHeader', load && entry && !search ? readerRoutes.documentHeader(entry.key) : null, refresh, orderRefresh)
-  const document = useResource('document', load && entry && !search ? readerRoutes.document(entry.key) : null, refresh)
-  const related = useResource('entries', load && entry?.kind === 'tag' && !search ? readerRoutes.entries(entry.key) : null, refresh, orderRefresh)
+  const parent = load && !search ? entry : null
+  const header = useResource('documentHeader', parent ? readerRoutes.documentHeader(parent.key) : null, refresh, orderRefresh)
+  const document = useResource('document', parent ? readerRoutes.document(parent.key) : null, refresh)
+  const display = tab.collectionDisplay ?? defaultCollectionDisplay
+  const showingCollection = !!entry && !search && !!tab.collectionView?.open
+  const layout = showingCollection ? display.layout : 'list'
+  const label = entry?.kind === 'tag' ? '関連文書' : '子ページ'
+  const collection = useResource('collection', parent ? readerRoutes.collection(parent.key, layout) : null, refresh + orderRefresh)
+  const count = collection.result.phase === 'ready' ? collection.result.value.items.length : undefined
   const hits = useSearchResults(load ? search : null, refresh, orderRefresh)
   const info = header.result.phase === 'ready' ? header.result.value : null
   const overview = useOverview(info?.overview_markdown ?? '')
@@ -96,39 +105,91 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
   }, [syncAddress, header.result])
   const link = useDocumentLinkNavigation(onOpen)
   const ready = search ? hits.result.phase === 'ready'
-    : document.result.phase === 'ready' && related.result.phase !== 'loading' && header.result.phase !== 'loading'
-      && overview.phase !== 'loading'
-  const position = useRef(search ? tab.searchTop : tab.position)
-  const positioned = useRef(false)
+    : showingCollection ? collection.result.phase === 'ready' && header.result.phase !== 'loading'
+    : (document.result.phase === 'ready' || document.result.phase === 'error')
+      && collection.result.phase !== 'loading' && header.result.phase !== 'loading' && overview.phase !== 'loading'
+  const position = search ? tab.searchTop : showingCollection ? tab.collectionView!.top : tab.position
+  const viewKey = showingCollection ? `collection:${layout}:${display.sort}` : 'body'
   useLayoutEffect(() => {
     const pane = paneRef.current
-    if (!pane || !ready || !visible || positioned.current) return
-    if (typeof position.current === 'number') pane.scrollTop = position.current
-    else pane.querySelector(`[data-anchor="${CSS.escape(position.current)}"]`)?.scrollIntoView({ block: 'start', inline: 'nearest' })
-    positioned.current = true
-    pane.dataset.readTop = String(pane.scrollTop)
-    pane.dataset.positionReady = 'true'
-  }, [ready, visible, paneRef])
+    if (!pane || !visible) return
+    let observer: ResizeObserver | undefined
+    if (ready && positioned.current !== pane) {
+      if (typeof position === 'number') {
+        pane.scrollTop = position
+        const content = layout !== 'list' && pane.querySelector(':scope > [data-reader-collection]')
+        if (content && pane.scrollTop + 1 < position) {
+          // カードの概要が後から描画される場合は、内容の高さが足りるまで復元を試みる。
+          let last = pane.scrollTop
+          const resize = new ResizeObserver(() => {
+            if (pane.scrollTop !== last) {
+              resize.disconnect()
+              return
+            }
+            pane.scrollTop = position
+            last = pane.scrollTop
+            if (last + 1 >= position) resize.disconnect()
+          })
+          resize.observe(content)
+          observer = resize
+        }
+      } else pane.querySelector(`[data-anchor="${CSS.escape(position)}"]`)?.scrollIntoView({ block: 'start', inline: 'nearest' })
+      positioned.current = pane
+      pane.dataset.readTop = String(pane.scrollTop)
+      pane.dataset.positionReady = 'true'
+    }
+    const target = focusTarget.current
+    if (target && (target === 'return' ? showingCollection : !showingCollection && ready)) {
+      const focus = pane.parentElement?.querySelector<HTMLElement>(`[data-collection-switch="${target}"]`) ?? pane
+      focus.focus({ preventScroll: true })
+      focusTarget.current = null
+    }
+    return () => observer?.disconnect()
+  }, [layout, position, ready, showingCollection, viewKey, visible])
 
-  const missing = document.result.phase === 'missing' || related.result.phase === 'missing' || hits.result.phase === 'missing'
+  const missing = document.result.phase === 'missing' || hits.result.phase === 'missing'
   useEffect(() => {
     if (missing) onMissing(tab)
   }, [missing, onMissing, tab])
 
+  function switchCollection(origin?: CollectionOrigin) {
+    focusTarget.current = origin ? 'return' : tab.collectionView?.origin ?? 'header'
+    onCollectionView(origin)
+  }
+  function showCollectionButton(origin: CollectionOrigin) {
+    if (count === undefined) return null
+    return <button type="button" data-collection-switch={origin} onClick={() => switchCollection(origin)}>
+      {label}を表示（{count}件）
+    </button>
+  }
+  const reorderWorkshop = entry?.kind !== 'tag' && display.sort === 'manual' ? entry?.workshop : null
+  const collectionContent = <>
+    <ResourceStatus name={label} phase={collection.result.phase} retry={collection.retry} />
+    {collection.result.phase === 'ready' && <DocumentCollection collection={collection.result.value}
+      layout={layout} sort={display.sort} label={label} onOpen={onOpen} onDocumentLink={link.follow!}
+      onReorder={reorderWorkshop ? input => onReorder(reorderWorkshop, input) : undefined} />}
+  </>
+
   return (
     <div id={panelId} className="reader-panel" role="tabpanel" aria-labelledby={`reader-tab-${tab.id}`} tabIndex={-1}
-      {...(entry && !search && menuHandlers(anchor => onDocumentMenu(anchor, entry, info ?? undefined)))}>
-      {entry && !search && <DocumentViewHeader entry={entry}
+      {...(entry && !search && menuHandlers(anchor => onDocumentMenu(anchor, entry, info ?? undefined),
+        element => !element.closest('[data-reader-collection], [data-collection-switch]')))}>
+      {showingCollection && <CollectionViewHeader title={info?.entry.title ?? entry.title}
+        summary={info?.short_summary || info?.summary} count={count} display={display} onChange={onCollectionDisplay}
+        onReturn={() => switchCollection()} />}
+      {entry && !search && !showingCollection && <DocumentViewHeader entry={entry}
         info={info}
         failed={header.result.phase === 'error' || header.result.phase === 'missing'} retry={header.retry} onOpen={onOpen}
-        onCreateChild={(target, trigger) => onCreateChild(tab, target, trigger)} onUpdate={target => onUpdate(tab, target)} />}
+        onCreateChild={(target, trigger) => onCreateChild(tab, target, trigger)} onUpdate={target => onUpdate(tab, target)}
+        collectionSwitch={showCollectionButton('header')} />}
       {link.phase !== 'idle' && <div className="reader-document-link-status">
         <ResourceStatus name="リンク先の文書" phase={link.phase} retry={link.retry} />
       </div>}
-      <div className="reader-main" ref={paneRef} tabIndex={0} data-tab={tab.id} data-entry-key={entry?.key}
+      <div key={viewKey} className="reader-main" ref={paneRef} tabIndex={0} data-tab={tab.id} data-entry-key={entry?.key}
+        data-collection={showingCollection || undefined}
         data-search={search ? JSON.stringify(search) : undefined} onScroll={event => {
           const pane = event.currentTarget
-          if (pane.clientHeight && positioned.current) pane.dataset.readTop = String(pane.scrollTop)
+          if (pane.clientHeight && positioned.current === pane) pane.dataset.readTop = String(pane.scrollTop)
         }}>
         {tab.search && !search && <div className="reader-return">
           <button type="button" onClick={onReturn}>検索結果へ戻る</button>
@@ -143,6 +204,8 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
             {hits.result.phase === 'ready' && <SearchHits {...hits.result.value} across={search.workshop === null && !search.book}
               workshops={workshops} onOpen={onOpen} />}
           </section>
+        ) : showingCollection ? (
+          <section aria-label={label} data-reader-collection>{collectionContent}</section>
         ) : entry ? (
           <>
             {showOverview && <section className="reader-document-overview" aria-label="概要">
@@ -157,12 +220,13 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
                   {document.result.phase === 'ready' && <p>本文はありません。</p>}
                 </div>}
             </article>
-            {entry.kind === 'tag' && <section className="reader-results" aria-label="関連文書">
-              <h2>関連文書</h2>
-              <ResourceStatus name="関連文書" phase={related.result.phase} retry={related.retry} />
-              {related.result.phase === 'ready' && (related.result.value.length
-                ? <LinkList entries={related.result.value} onOpen={onOpen} /> : <p>関連文書はありません。</p>)}
-            </section>}
+            <section className="reader-results reader-document-collection" aria-label={label} data-reader-collection>
+              <div className="reader-collection-controls">
+                <h2>{label}</h2>
+                {showCollectionButton('footer')}
+              </div>
+              {collectionContent}
+            </section>
           </>
         ) : tab.selection && metadataPhase !== 'ready' ? (
           <ResourceStatus name="文書一覧" phase={metadataPhase} retry={retryMetadata} />

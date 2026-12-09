@@ -1,4 +1,5 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
+import { collectionLayouts, collectionSorts, isCollectionLayout, isCollectionSort, type CollectionDisplay } from './collectionSettings.ts'
 import { documentUrl } from './documentAddress.ts'
 import type { DocumentHeader, Entry } from './types.ts'
 import { headerActions } from './useEditorActions'
@@ -49,7 +50,7 @@ function Address({ breadcrumbs, onOpen }: {
   </>
 }
 
-export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreateChild, onUpdate }: {
+export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreateChild, onUpdate, collectionSwitch }: {
   entry: Entry
   info: DocumentHeader | null
   failed: boolean
@@ -57,6 +58,7 @@ export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreat
   onOpen: (entry: Entry) => void
   onCreateChild: (entry: Entry, trigger: HTMLButtonElement) => void
   onUpdate: (entry: Entry) => void
+  collectionSwitch: ReactNode
 }) {
   const isDocument = entry.kind !== 'tag'
   const actions = headerActions(info, onCreateChild, onUpdate)
@@ -67,11 +69,13 @@ export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreat
       <div className="reader-document-title">
         <strong>{info?.entry.title ?? entry.title}</strong>
         <span className="reader-document-kind">{kindLabel(entry)}</span>
-        {(isDocument || entry.scope !== 'global') && <div className="reader-document-actions">
+        <div className="reader-document-actions">
+          {collectionSwitch}
           {isDocument && <button type="button" data-create-child disabled={!actions.createChild}
             onClick={event => actions.createChild?.(event.currentTarget)}>子ページ作成</button>}
-          <button type="button" disabled={!actions.update} onClick={actions.update}>編集</button>
-        </div>}
+          {(isDocument || entry.scope !== 'global')
+            && <button type="button" disabled={!actions.update} onClick={actions.update}>編集</button>}
+        </div>
       </div>
       {info?.short_summary && <p className="reader-document-summary"><span>一言要約</span> {info.short_summary}</p>}
       {!!info?.tags.length && <ul className="reader-document-tags" aria-label="付与タグ">
@@ -87,4 +91,40 @@ export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreat
       </div>}
     </header>
   )
+}
+
+export function CollectionViewHeader({ title, summary, count, display, onChange, onReturn }: {
+  title: string
+  summary: string | null | undefined
+  count?: number
+  display: CollectionDisplay
+  onChange: (display: CollectionDisplay) => void
+  onReturn: () => void
+}) {
+  return <header className="reader-document-header reader-collection-header">
+    <div className="reader-document-title">
+      <h1>{title}</h1>
+      <button type="button" data-collection-switch="return" onClick={onReturn}>本文に戻る</button>
+    </div>
+    {summary && <p className="reader-document-summary">{summary}</p>}
+    <div className="reader-collection-controls" data-reader-collection>
+      <label>表示形式
+        <select value={display.layout} onChange={event => {
+          const layout = event.target.value
+          if (isCollectionLayout(layout)) onChange({ ...display, layout })
+        }}>
+          {Object.entries(collectionLayouts).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+        </select>
+      </label>
+      <label>並び順
+        <select value={display.sort} onChange={event => {
+          const sort = event.target.value
+          if (isCollectionSort(sort)) onChange({ ...display, sort })
+        }}>
+          {Object.entries(collectionSorts).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+        </select>
+      </label>
+      <span aria-live="polite">{count === undefined ? '' : `${count}件`}</span>
+    </div>
+  </header>
 }

@@ -18,9 +18,13 @@ function nativeControl(target: EventTarget | null) {
   return target instanceof Element && !!target.closest('input, select, textarea, [contenteditable="true"], [role="textbox"]')
 }
 
-export function menuHandlers(invoke: (anchor: MenuAnchor, element: Element) => void) {
+export function menuHandlers(invoke: (anchor: MenuAnchor, element: Element) => void,
+  accepts: (element: Element) => boolean = () => true) {
+  function trigger(target: EventTarget | null): target is Element {
+    return target instanceof Element && !nativeControl(target) && accepts(target)
+  }
   function open(event: TriggerEvent) {
-    if (event.defaultPrevented || nativeControl(event.target) || !(event.target instanceof Element)) return
+    if (event.defaultPrevented || !trigger(event.target)) return
     const anchor = contextMenuAnchor(event)
     if (anchor) invoke(anchor, event.target)
   }
@@ -28,7 +32,7 @@ export function menuHandlers(invoke: (anchor: MenuAnchor, element: Element) => v
     onContextMenu: open, onKeyDown: open,
     onMouseDown: (event: MouseEvent<HTMLElement>) => {
       // Secondary mouse down otherwise focuses the reading surface before contextmenu fires.
-      if (event.button === 2 && !nativeControl(event.target)) event.preventDefault()
+      if (event.button === 2 && trigger(event.target)) event.preventDefault()
     },
   }
 }

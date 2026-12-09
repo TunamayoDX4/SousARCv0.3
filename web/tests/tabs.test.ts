@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { addTab, beginEditing, closeTab, exitEditor, forgetTabs, initialTabs, openAddressTab, openEntryTab,
   openPageEditorTab, reconcileTab, reference, restoreTabs, savedEditor, saveTabs, selectTab, selectedEntry, updateTab } from '../src/reader/tabs.ts'
 import { moveLayout, panes, resizeLayout } from '../src/reader/layout.ts'
+import { defaultCollectionDisplay, saveCollectionDisplay } from '../src/reader/collectionSettings.ts'
 import type { Entry } from '../src/reader/types.ts'
 
 const shop = { key: 'work', id: 'library', title: 'Library' }
@@ -213,6 +214,42 @@ test('tab snapshots belong to the confirmed owner and a late pagehide cannot und
     if (descriptor) Object.defineProperty(globalThis, 'sessionStorage', descriptor)
     else Reflect.deleteProperty(globalThis, 'sessionStorage')
   }
+})
+
+test('collection preferences initialize legacy and new tabs while a saved view keeps its own settings', t => {
+  const preference = { layout: 'large', sort: 'name-desc' } as const
+  const storage = new Map<string, string>()
+  const browserStorage = { getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) }
+  for (const name of ['localStorage', 'sessionStorage']) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { configurable: true, value: browserStorage })
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original)
+      else Reflect.deleteProperty(globalThis, name)
+    })
+  }
+  t.after(forgetTabs)
+
+  const { collectionDisplay: _display, collectionView: _view, ...legacy } = parentTab.tabs[0]
+  browserStorage.setItem('sousarc.reader.tabs.v1', JSON.stringify({ owner: 'reader', active: 1, tabs: [legacy] }))
+  saveCollectionDisplay('reader', preference)
+  const restored = restoreTabs('reader')
+  assert.deepEqual(restored.tabs[0].collectionDisplay, preference)
+  const displayed = updateTab(restored, 1, {
+    collectionDisplay: defaultCollectionDisplay, collectionView: { open: true, top: 240, origin: 'footer' },
+  })
+  const added = addTab(displayed, shop.key)
+  assert.deepEqual(added.tabs[1].collectionDisplay, preference)
+  assert.equal(added.tabs[1].collectionView, null)
+  saveTabs('reader', added)
+  assert.deepEqual(restoreTabs('reader'), added)
+  assert.deepEqual(restoreTabs('other').tabs[0].collectionDisplay, defaultCollectionDisplay)
+
+  assert.equal(openAddressTab(displayed, book).tabs[0].collectionView, null)
+  assert.equal(openEntryTab(displayed, 1, child, shop.key, null).tabs[0].collectionView, null)
+  assert.equal(beginEditing(displayed, 1, { mode: 'update', sessionId: 'edit', entry: book }).tabs[0].collectionView, null)
+  assert.equal(reconcileTab(displayed.tabs[0], [shop], { workshop: shop, entries: [] }).collectionView, null)
 })
 
 test('a newly opened browser tab isolates its editor sessions from the opener, while reload restores its own', t => {
