@@ -17,6 +17,7 @@ sousarc-fjall = { path = "../fjall" }
 sousarc-postgres = { path = "../postgres" }
 sousarc-store.workspace = true
 sousarc-transport = { path = "../transport" }
+sousarc-startup.workspace = true
 tokio.workspace = true
 tokio-util = { version = "0.7", features = ["io"] }
 tower-http = { version = "0.6", features = ["set-header"] }

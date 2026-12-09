@@ -18,6 +18,8 @@ uuid = { version = "1", features = ["v7", "serde"] }
 rmp-serde = "1"
 sousarc-store = { path = "crates/store" }
 sousarc-model = { path = "crates/model" }
+sousarc-startup = { path = "crates/startup" }
+serde_path_to_error = "0.1"
 
 [profile.dev]
 debug = 1

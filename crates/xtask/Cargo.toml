@@ -24,3 +24,4 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 sousarc-transport = { path = "../transport" }
+sousarc-startup.workspace = true

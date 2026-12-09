@@ -18,6 +18,7 @@ axum-server = {version="0.9", features=["tls-rustls-no-provider"]}
 reqwest = {version="0.12", default-features=false, features=["rustls-tls-manual-roots", "stream"]}
 tower-http = {version="0.6",features=["fs","set-header"]}
 sousarc-transport = {path="../transport"}
+sousarc-startup.workspace = true
 sousarc-lindera = { path = "../lindera" }
 serde_json.workspace = true
 sha2 = "0.10"

@@ -1,11 +1,12 @@
 use std::{path::Path, sync::Arc};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
 use fjall::{
   KeyspaceCreateOptions, PersistMode, Readable,
   SingleWriterTxDatabase, SingleWriterTxKeyspace,
 };
+use sousarc_startup::{StartupError, io_cause};
 use sousarc_store::{
   Batch, Record, SharedStore, Store, deadline_expired,
 };
@@ -30,26 +31,64 @@ pub fn open(path: &Path) -> Result<SharedStore> {
   prepare_directory(path)?;
   let db = SingleWriterTxDatabase::builder(path)
     .open()
-    .with_context(|| {
-      format!("open Fjall at {}", path.display())
-    })?;
-  ensure!(
-    db.keyspace_exists(KEYSPACE) || db.keyspace_count() == 0,
-    "missing SousARC keyspace in Fjall at {}",
-    path.display(),
-  );
+    .map_err(|error| open_failure(path, error))?;
+  if !db.keyspace_exists(KEYSPACE) && db.keyspace_count() != 0 {
+    return Err(
+      format_failure(path, "SousARC の保存領域がありません。")
+        .into(),
+    );
+  }
   let keyspace = db
     .keyspace(KEYSPACE, KeyspaceCreateOptions::default)
-    .context("open SousARC keyspace")?;
-  validate_format(&db, &keyspace).with_context(|| {
-    format!("validate Fjall format at {}", path.display())
-  })?;
-
+    .map_err(|error| open_failure(path, error))?;
+  validate_format(path, &db, &keyspace)?;
   Ok(Arc::new(FjallStore { db, keyspace }))
 }
 
+fn open_failure(
+  path: &Path,
+  error: fjall::Error,
+) -> StartupError {
+  match error {
+    fjall::Error::Locked => StartupError::new(
+      "Fjall の初期化",
+      "データディレクトリがロックされています。",
+      "同じデータディレクトリを使うプロセスを確認し、そのプロセスを停止してから起動してください。",
+    ).with_target(path.display()),
+    fjall::Error::InvalidVersion(_) => format_failure(path, "Fjall の保存形式に対応していません。"),
+    fjall::Error::Io(error) => directory_failure(path, &error),
+    _ => StartupError::new(
+      "Fjall の初期化",
+      "Fjall のデータを読み込みまたは初期化できません。",
+      "指定先と空き容量を確認してください。既存のデータは対応する SousARC のバージョンで開いてください。",
+    ).with_target(path.display()),
+  }
+}
+
+fn directory_failure(
+  path: &Path,
+  error: &std::io::Error,
+) -> StartupError {
+  StartupError::new(
+    "Fjall の初期化",
+    format!("データディレクトリを利用できません。{}", io_cause(error)),
+    "ディレクトリの場所、空き容量、起動ユーザーの読み書き権限を確認してください。",
+  ).with_target(path.display())
+}
+
+fn format_failure(
+  path: &Path,
+  cause: &'static str,
+) -> StartupError {
+  StartupError::new(
+    "Fjall の保存形式の確認",
+    cause,
+    "指定先が SousARC のデータディレクトリか確認し、保存形式に対応するバージョンで開いてください。",
+  ).with_target(path.display())
+}
+
 #[cfg(unix)]
-fn prepare_directory(path: &Path) -> Result<()> {
+fn prepare_directory(path: &Path) -> Result<(), StartupError> {
   use std::{
     fs,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
@@ -59,36 +98,51 @@ fn prepare_directory(path: &Path) -> Result<()> {
     .mode(0o700)
     .recursive(true)
     .create(path)
-    .with_context(|| {
-      format!("create Fjall directory at {}", path.display())
-    })?;
-  let mode = fs::metadata(path)?.permissions().mode() & 0o777;
-  ensure!(
-    mode & 0o077 == 0,
-    "Fjall directory {} has mode {mode:04o}; restrict access with chmod 700 on this directory",
-    path.display()
-  );
+    .map_err(|error| directory_failure(path, &error))?;
+  let mode = fs::metadata(path)
+    .map_err(|error| directory_failure(path, &error))?
+    .permissions()
+    .mode()
+    & 0o777;
+  if mode & 0o077 != 0 {
+    return Err(StartupError::new(
+      "Fjall の初期化",
+      format!("データディレクトリの権限 {mode:04o} で他のユーザーもアクセスできます。"),
+      "起動ユーザーの専用ディレクトリであることを確認し、そのディレクトリを chmod 700 で所有者専用にしてください。",
+    ).with_target(path.display()));
+  }
   Ok(())
 }
 
 fn validate_format(
+  path: &Path,
   db: &SingleWriterTxDatabase,
   keyspace: &SingleWriterTxKeyspace,
-) -> Result<()> {
+) -> Result<(), StartupError> {
   let mut tx =
     db.write_tx().durability(Some(PersistMode::SyncAll));
-  match tx.get(keyspace, FORMAT_KEY)?.as_deref() {
+  match tx
+    .get(keyspace, FORMAT_KEY)
+    .map_err(|error| open_failure(path, error))?
+    .as_deref()
+  {
     Some(FORMAT_VERSION) => Ok(()),
-    Some(_) => {
-      bail!("unsupported SousARC Fjall format version")
-    }
+    Some(_) => Err(format_failure(
+      path,
+      "SousARC の保存形式に対応していません。",
+    )),
     None => {
-      ensure!(
-        tx.is_empty(keyspace)?,
-        "missing SousARC Fjall format version"
-      );
+      if !tx
+        .is_empty(keyspace)
+        .map_err(|error| open_failure(path, error))?
+      {
+        return Err(format_failure(
+          path,
+          "SousARC の保存形式の情報がありません。",
+        ));
+      }
       tx.insert(keyspace, FORMAT_KEY, FORMAT_VERSION);
-      tx.commit()?;
+      tx.commit().map_err(|error| open_failure(path, error))?;
       Ok(())
     }
   }

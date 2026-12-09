@@ -17,8 +17,8 @@ use sousarc_auth::{Auth, AuthConfig};
 use sousarc_model::external::default_max_relation_hops;
 use sousarc_store::SharedStore;
 use sousarc_transport::{
-  default_document_limit, document_request_limit, relative,
-  server_tls, settings,
+  TlsFile, default_document_limit, document_request_limit,
+  relative, server_tls, settings,
 };
 use std::num::NonZeroU32;
 use std::{
@@ -139,10 +139,20 @@ async fn main() -> Result<()> {
     Command::Serve => {
       let cfg = config.authority;
       let tls = server_tls(
-        &relative(&args.config, &cfg.cert),
-        &relative(&args.config, &cfg.key),
-        Some(&relative(&args.config, &cfg.client_ca)),
-      )?;
+        TlsFile {
+          setting: "authority.cert",
+          path: &relative(&args.config, &cfg.cert),
+        },
+        TlsFile {
+          setting: "authority.key",
+          path: &relative(&args.config, &cfg.key),
+        },
+        Some(TlsFile {
+          setting: "authority.client_ca",
+          path: &relative(&args.config, &cfg.client_ca),
+        }),
+      )
+      .map_err(|error| error.with_config(&args.config))?;
       let listener = tokio::net::TcpListener::bind(cfg.listen)
         .await?
         .into_std()?;

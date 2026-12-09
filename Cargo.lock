@@ -3473,10 +3473,12 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "sousarc-documents",
  "sousarc-fjall",
  "sousarc-model",
  "sousarc-postgres",
+ "sousarc-startup",
  "sousarc-store",
  "subtle",
  "tempfile",
@@ -3506,6 +3508,7 @@ dependencies = [
  "sousarc-mcp",
  "sousarc-model",
  "sousarc-postgres",
+ "sousarc-startup",
  "sousarc-store",
  "sousarc-transport",
  "tokio",
@@ -3538,6 +3541,7 @@ dependencies = [
  "sousarc-model",
  "sousarc-search",
  "sousarc-ssdf",
+ "sousarc-startup",
  "sousarc-store",
  "sousarc-transport",
  "tempfile",
@@ -3584,6 +3588,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "fjall",
+ "sousarc-startup",
  "sousarc-store",
  "tempfile",
  "tokio",
@@ -3631,6 +3636,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "sousarc-startup",
  "sousarc-store",
  "sqlx",
  "tokio",
@@ -3673,6 +3679,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sousarc-startup"
+version = "0.3.0"
+
+[[package]]
 name = "sousarc-store"
 version = "0.3.0"
 dependencies = [
@@ -3686,12 +3696,13 @@ dependencies = [
 name = "sousarc-transport"
 version = "0.3.0"
 dependencies = [
- "anyhow",
  "axum",
  "rustls",
  "rustls-pemfile",
  "serde",
  "serde_json",
+ "serde_path_to_error",
+ "sousarc-startup",
  "toml",
 ]
 
@@ -4891,6 +4902,7 @@ dependencies = [
  "serde_json",
  "sousarc-model",
  "sousarc-ssdf",
+ "sousarc-startup",
  "sousarc-transport",
  "tempfile",
  "tokio",

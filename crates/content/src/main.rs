@@ -19,8 +19,8 @@ use search_dictionary::DictionaryMirror;
 use serde::{Deserialize, Serialize};
 use sousarc_model::external::default_max_relation_hops;
 use sousarc_transport::{
-  client_tls, default_document_limit, document_request_limit,
-  relative, server_tls, settings,
+  TlsFile, client_tls, default_document_limit,
+  document_request_limit, relative, server_tls, settings,
 };
 use std::num::NonZeroU32;
 use std::{
@@ -341,11 +341,23 @@ async fn main() -> Result<()> {
   let client = reqwest::Client::builder()
     .no_proxy()
     .https_only(true)
-    .use_preconfigured_tls(client_tls(
-      &path(&cfg.authority_ca),
-      &path(&cfg.client_cert),
-      &path(&cfg.client_key),
-    )?)
+    .use_preconfigured_tls(
+      client_tls(
+        TlsFile {
+          setting: "content.authority_ca",
+          path: &path(&cfg.authority_ca),
+        },
+        TlsFile {
+          setting: "content.client_cert",
+          path: &path(&cfg.client_cert),
+        },
+        TlsFile {
+          setting: "content.client_key",
+          path: &path(&cfg.client_key),
+        },
+      )
+      .map_err(|error| error.with_config(&file))?,
+    )
     .redirect(reqwest::redirect::Policy::none())
     .connect_timeout(Duration::from_secs(8))
     .timeout(Duration::from_secs(90))
@@ -356,8 +368,18 @@ async fn main() -> Result<()> {
     "UIがありません: {}",
     dir.display()
   );
-  let tls =
-    server_tls(&path(&cfg.cert), &path(&cfg.key), None)?;
+  let tls = server_tls(
+    TlsFile {
+      setting: "content.cert",
+      path: &path(&cfg.cert),
+    },
+    TlsFile {
+      setting: "content.key",
+      path: &path(&cfg.key),
+    },
+    None,
+  )
+  .map_err(|error| error.with_config(&file))?;
   let dictionary =
     cfg.search_dictionary.as_deref().and_then(|dir| {
       let dir = relative(&file, dir);
