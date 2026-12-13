@@ -379,3 +379,15 @@ Run ID `run_e791bc5378b4`。親作業先は `doc-view_improvement`、開始時�
 | browser-qa | task_b60cdbd89986 | ctx_d5cc45584a5c | wy6-browser-qa | ea8b0bfbfd8ffaedeabd6f4ab288133cdc82606e | gpt-6.2-sol high | gpt-6.2-sol high | 161cc99d0e7b7e12ca746cdf662a57811c916178 |
 
 親は保存形式と編集コマンドの境界、編集対象の照合、削除確認、両DBでの再読込試験と統合を担当した。子の成果を取り込んでから、旧版の本文全置換では元の契約を維持し、v6の本文を保存した後は版を維持するよう調整した。入力イベントの重複防止は行内要素・段落で共用し、水平線のやり直し後は選択を線の直後に戻す。DOM更新後もメニューを継承するよう子要素の指定にセレクターを追加した。[検証結果](verification.md)
+
+## WYSIWYGのTab操作（2026年12月14日）
+
+Run ID `run_f201a74c3a2f`。親の `doc-view_improvement` で[操作仕様](editor.md#tabとshifttab)を確定した。全担当の基点は `92b5d21786820601dc163123b8561f31bb366523`。ローカルで独立した子Worktreeを作成し、起動時の指定と実効値を照合した。
+
+| 担当・子Worktree | Task | Dispatch | 指定 | 実効 | 受け入れた成果 |
+| --- | --- | --- | --- | --- | --- |
+| 本文・表・リスト `wy-tab-pm` | task_fd53895e0f4a | ctx_475a108358ca | gpt-6.2-sol high | gpt-6.2-sol high | b3c56d43f7504578eec3bc5374ad67af1d995f7c |
+| コードの入力・閲覧 `wy-tab-cm` | task_bd6fbed619b0 | ctx_16b13170b65b | gpt-6.3-astra high | gpt-6.3-astra high | 1873b1c645130715b8f2b38a1c450e35a3efe1b4 |
+| ブラウザー試験 `wy-tab-e2e` | task_f5c672ac89b5 | ctx_5b08f728dabe | gpt-6.2-sol high | gpt-6.2-sol high | 3ba8e24e662b75dc444c02b432b3e2b38dc04a8c |
+
+親は実画面で下書きの破棄ボタンへフォーカスが移る問題を再現した。仮統合時にProseMirror自身がEscを処理済みにすることを確認し、本文担当と退出の判定を修正した。統合後は読み上げ用の説明を追加し、設定幅2での編集・閲覧、両DBでの下書き復元と保存、3種類のブラウザーでの操作を検証した。[検証結果](verification.md)
