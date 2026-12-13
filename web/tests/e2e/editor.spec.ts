@@ -1892,7 +1892,7 @@ test('要約・概要のゲージと検索の代表文が保存した内容に�
 test('要約・概要の計測中は表示を保ち、最新の応答だけを反映する', async ({ page, library }) => {
   expect(new URL(page.url()).origin).toBe(library.url)
   type MeasurementControl = { hold: boolean; replies: (() => void)[] }
-  type TestWindow = Window & { measurementControl: MeasurementControl }
+  type TestWindow = typeof window & { measurementControl: MeasurementControl }
   await page.evaluate(() => {
     const control: MeasurementControl = { hold: false, replies: [] }
     Object.assign(window, { measurementControl: control })
