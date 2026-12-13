@@ -49,7 +49,7 @@ function editor(children: Inline[], cell = false) {
     select, run, dispatch,
     type(value: string) { dispatch(state.tr.insertText(value)) },
     key(key: string, options: Partial<KeyboardEvent> = {}) {
-      return inlineDeletionPlugin.props.handleKeyDown!.call(inlineDeletionPlugin, view, { key, ...options } as KeyboardEvent)
+      return editorInputPlugin.props.handleKeyDown!.call(editorInputPlugin, view, { key, ...options } as KeyboardEvent)
     },
     // Match the browser path in prosemirror-view's readDOMChange.
     nativeDelete(from: number, to: number, composing = false) {
@@ -136,7 +136,9 @@ for (const name of styles) {
       assert.equal(undoDepth(e.state), 0)
       assert.ok(!markActive(e.state, name))
       assert.equal(markActive(e.state, 'strong'), initial[0]?.type === 'strong')
-      assert.equal(e.key('Backspace'), false)
+      // The next press reaches normal block deletion only in the empty paragraph.
+      assert.equal(e.key('Backspace'), initial.length === 0)
+      if (!initial.length) assert.equal(e.state.doc.firstChild!.childCount, 1)
     }
   })
 

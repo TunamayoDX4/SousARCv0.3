@@ -7,6 +7,7 @@ import { NodeSelection, Plugin, Selection, TextSelection, type EditorState, type
 import { canJoin, liftTarget } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
 import { paragraphCommand } from './commands.ts'
+import { deleteInline } from './inlineDeletion.ts'
 import { schema } from './schema.ts'
 import { nextCell } from './tableCommands.ts'
 
@@ -171,18 +172,19 @@ function enter(view: EditorView, lineBreak: boolean) {
 
 // ProseMirror may replay input as a synthetic keydown. Match each acknowledgement
 // to the key and view that handled the original event.
-type EditorKey = 'Enter' | 'Backspace'
+type EditorKey = 'Enter' | 'Backspace' | 'Delete'
 type PendingInput =
   | { source: 'keydown' | 'beforeinput'; key: EditorKey }
   | { source: 'ime' | 'compositionend' | 'modified' }
 const pending = new WeakMap<EditorView, PendingInput>()
 
 function isEditorKey(key: string): key is EditorKey {
-  return key === 'Enter' || key === 'Backspace'
+  return key === 'Enter' || key === 'Backspace' || key === 'Delete'
 }
 
 function edit(view: EditorView, key: EditorKey, lineBreak: boolean) {
-  return key === 'Enter' ? enter(view, lineBreak) : backspace(view)
+  if (key === 'Enter') return enter(view, lineBreak)
+  return deleteInline(view, key === 'Backspace') || (key === 'Backspace' && backspace(view))
 }
 
 export const editorInputPlugin = new Plugin({
@@ -232,6 +234,7 @@ export const editorInputPlugin = new Plugin({
         const previous = pending.get(view)
         let key: EditorKey
         if (event.inputType === 'deleteContentBackward') key = 'Backspace'
+        else if (event.inputType === 'deleteContentForward') key = 'Delete'
         else if (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') key = 'Enter'
         else {
           if (previous?.source !== 'compositionend') pending.delete(view)

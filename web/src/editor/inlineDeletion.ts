@@ -1,5 +1,6 @@
 import { Mark, type ResolvedPos } from 'prosemirror-model'
 import { Plugin, TextSelection } from 'prosemirror-state'
+import type { EditorView } from 'prosemirror-view'
 import { ReplaceStep } from 'prosemirror-transform'
 import { schema } from './schema.ts'
 
@@ -34,27 +35,6 @@ export const inlineDeletionPlugin = new Plugin<readonly Mark[]>({
       return tr.storedMarks.filter(mark => mark.type !== text_key && (mark.isInSet(pending) || !mark.isInSet(previous)))
     },
   },
-  props: {
-    handleKeyDown(view, event) {
-      const backwards = event.key === 'Backspace'
-      if ((!backwards && event.key !== 'Delete') || event.defaultPrevented || event.ctrlKey || event.metaKey ||
-          event.altKey || event.isComposing || event.keyCode === 229 || view.composing || view.editable === false) return false
-      const { state } = view
-      const cursor = state.selection instanceof TextSelection && state.selection.$cursor
-      if (!cursor) return false
-      const pending = this.getState(state)
-      if (backwards && pending?.length && state.storedMarks) {
-        view.dispatch(state.tr.setStoredMarks(state.storedMarks.filter(mark => !mark.isInSet(pending))))
-        return true
-      }
-      if (cursor.textOffset) return false
-      const atom = backwards ? cursor.nodeBefore : cursor.nodeAfter
-      if (atom?.type !== schema.nodes.empty_inline) return false
-      const from = backwards ? cursor.pos - atom.nodeSize : cursor.pos
-      view.dispatch(state.tr.delete(from, from + atom.nodeSize).ensureMarks(atom.marks).scrollIntoView())
-      return true
-    },
-  },
   // Leave text deletion (including grapheme boundaries) to the browser and
   // PM. Both DOM deletion and TextSelection.replace can retain marksAcross.
   appendTransaction(transactions, _before, after) {
@@ -70,3 +50,20 @@ export const inlineDeletionPlugin = new Plugin<readonly Mark[]>({
     if (marks !== after.storedMarks) return after.tr.setStoredMarks(marks)
   },
 })
+
+export function deleteInline(view: EditorView, backwards: boolean) {
+  const { state } = view
+  const cursor = state.selection instanceof TextSelection && state.selection.$cursor
+  if (!cursor) return false
+  const pending = inlineDeletionPlugin.getState(state)
+  if (backwards && pending?.length && state.storedMarks) {
+    view.dispatch(state.tr.setStoredMarks(state.storedMarks.filter(mark => !mark.isInSet(pending))))
+    return true
+  }
+  if (cursor.textOffset) return false
+  const atom = backwards ? cursor.nodeBefore : cursor.nodeAfter
+  if (atom?.type !== schema.nodes.empty_inline) return false
+  const from = backwards ? cursor.pos - atom.nodeSize : cursor.pos
+  view.dispatch(state.tr.delete(from, from + atom.nodeSize).ensureMarks(atom.marks).scrollIntoView())
+  return true
+}

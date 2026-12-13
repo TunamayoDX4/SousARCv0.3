@@ -11,6 +11,7 @@ import { inlineCommand, nextCell, paragraphCommand } from './commands.ts'
 import { editorClipboardGuard } from './editorClipboard.ts'
 import { editorInputPlugin } from './editorInput.ts'
 import { identityPlugin } from './identity.ts'
+import { inlineDeletionPlugin } from './inlineDeletion.ts'
 import { tableFeedbackPlugin } from './tableFeedback.ts'
 import { tableHoverPlugin } from './tableHover.ts'
 import { extendCellRange, tableSelectionPlugin } from './tableSelection.ts'
@@ -20,7 +21,7 @@ export function createEditorState(body: EditableBody) {
   const item = schema.nodes.list_item
   return EditorState.create({ doc: bodyToDoc(body), plugins: [
     editorClipboardGuard, identityPlugin, tableFeedbackPlugin, tableSelectionPlugin, tableHoverPlugin, history(),
-    blockCursorPlugin, editorInputPlugin,
+    blockCursorPlugin, inlineDeletionPlugin, editorInputPlugin,
     keymap({
       ...codeBlockArrowKeys,
       'Shift-ArrowUp': extendCellRange(-1, 0), 'Shift-ArrowDown': extendCellRange(1, 0),
