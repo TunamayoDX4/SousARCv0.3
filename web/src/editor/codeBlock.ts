@@ -89,7 +89,10 @@ class CodeBlockView implements NodeView {
       state: CodeState.create({ doc: node.textContent, extensions: [
         this.syntax.of([]), syntaxHighlighting(codeHighlighter),
         CodeState.lineSeparator.of('\n'), CodeView.lineWrapping,
-        CodeView.contentAttributes.of({ 'aria-label': 'コードブロックの本文', spellcheck: 'false' }),
+        CodeView.contentAttributes.of({
+          'aria-label': 'コードブロックの本文', spellcheck: 'false',
+          'aria-description': 'Tab で字下げし、Shift+Tab で戻します。Esc の直後に Tab または Shift+Tab でコード欄を離れます。',
+        }),
         Prec.highest(CodeView.domEventHandlers({
           keydown: event => {
             if (event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)) return false

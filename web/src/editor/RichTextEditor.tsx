@@ -44,7 +44,10 @@ export function RichTextEditor({ sessionId, initialBody, onChange, onAddBody, ti
     sessions.set(sessionId, state)
     const view = new EditorView(host.current, {
       state, nodeViews: { code_block: codeBlockView },
-      attributes: { class: 'reader-content richtext-body', role: 'textbox', 'aria-label': '本文', 'aria-multiline': 'true' },
+      attributes: {
+        class: 'reader-content richtext-body', role: 'textbox', 'aria-label': '本文', 'aria-multiline': 'true',
+        'aria-description': '本文から移動するには、Esc の直後に Tab または Shift+Tab を押します。',
+      },
       dispatchTransaction(this: EditorView, tr) {
         const view = this
         if (view.isDestroyed) return

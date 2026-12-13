@@ -81,6 +81,8 @@ SSDF v4の表は `header_position` に `first_row`（先頭行）、`first_colum
 
 表では見出しセルも含めて左上から順にたどり、結合セルは1回だけ通る。範囲選択中は選択を伸ばした先のセルを起点にする。表の先頭で戻るときや末尾で進むときはその場に留まり、行は増えない。リスト内の表でもセル移動を優先する。階層を変更できないリスト項目ではそのまま留まる。
 
+コードの字下げ幅は `web/src/editor/codeBlockOptions.ts` の `defaultCodeBlockOptions.indentWidth` で指定する。編集時に追加する半角空白の数と、編集・閲覧時のタブ文字の表示幅に同じ値を使う。既存のタブ文字は読み込み時に変換しない。別の幅を使う場合は、同じ設定を編集側の `createCodeBlockView(options)` と閲覧側の `CodeBlock` の `options` に渡す。
+
 ### 改行と削除
 
 本文と引用ではEnterでカーソル位置から段落を分け、Shift+Enterで段落内を改行する。リストではEnterで次の項目を作り、空項目ではリストを抜ける。入れ子の空項目では1段浅い項目へ進む。Shift+Enterは同じ項目内で改行する。
