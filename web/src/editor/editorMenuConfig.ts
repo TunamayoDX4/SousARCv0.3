@@ -59,6 +59,7 @@ export function validateEditorMenu(value: unknown): MenuDefinition[] {
 }
 
 const sections = validateEditorMenu(config)
+export const formatItemIds = sections.flatMap(section => section.id === 'format' ? section.items.map(item => item.id) : [])
 
 export function editorMenuItems(scope: 'body' | 'cell', selection: boolean, bind: (command: ClipboardCommand | typeof toolbarCommands.bold) =>
   { disabled?: boolean; run: () => void }): MenuItem[] {

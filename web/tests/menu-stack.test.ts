@@ -74,3 +74,18 @@ test('resolves ancestor layers first and cleans up each registration independent
   earlier()
   assert.deepEqual(resolveMenu(hit), [])
 })
+
+test('delegated dynamic descendants follow DOM depth even when registered first', () => {
+  const parent = { parentElement: null } as Element
+  const middle = { parentElement: parent, matches: () => false } as unknown as Element
+  const a = action('a'), b = action('b'), c = action('c')
+  const unregister = registerMenuLayer(parent, () => [{ op: 'add', items: [c] }], 'hr')
+  registerMenuLayer(parent, () => [{ op: 'add', items: [a] }])
+  registerMenuLayer(middle, () => [{ op: 'add', items: [b] }])
+  const hit = { element: middle, x: 1, y: 2, keyboard: false }
+  assert.deepEqual(resolveMenu(hit), [a, b])
+  const element = { parentElement: middle, matches: (s: string) => s === 'hr' } as Element
+  assert.deepEqual(resolveMenu({ ...hit, element }), [a, b, c])
+  unregister()
+  assert.deepEqual(resolveMenu({ ...hit, element }), [a, b])
+})

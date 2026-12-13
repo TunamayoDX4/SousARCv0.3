@@ -1,11 +1,12 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import { NodeSelection, Selection, type EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
-import type { MenuHit, MenuItem, MenuOperation } from '../reader/contextMenuTypes.ts'
+import type { MenuHit, MenuOperation } from '../reader/contextMenuTypes.ts'
+import { registerMenuLayer } from '../reader/menuStack.ts'
 import { codeMenuContext } from './codeBlock.ts'
 import { deletableBlock, deleteBlock } from './blockDeletion.ts'
 import { sameClipboardTarget, type EditorClipboard } from './editorClipboard.ts'
-import { editorMenuItems } from './editorMenuConfig.ts'
+import { editorMenuItems, formatItemIds } from './editorMenuConfig.ts'
 import { schema } from './schema.ts'
 import type { TableAxisActions, TableAxisTarget } from './tableAxisActions.ts'
 
@@ -87,32 +88,35 @@ function bindItems(view: EditorView, state: EditorState, cell: TableAxisTarget |
 
 type EditorHit = MenuHit & { target?: ReturnType<typeof editorTarget> }
 
-export function editorLayer(view: EditorView, axis: TableAxisActions, clipboard: EditorClipboard,
+export function registerEditorMenu(view: EditorView, axis: TableAxisActions, clipboard: EditorClipboard,
   confirm: (block: BlockTarget) => void) {
-  return (hit: EditorHit): MenuOperation[] => {
+  // Share one prospective selection between ancestor and descendant layers.
+  const targets = new WeakMap<MenuHit, ReturnType<typeof editorTarget>>()
+  const body = registerMenuLayer(view.dom, (hit: EditorHit) => {
     const target = hit.target ?? editorTarget(view, hit, axis)
+    targets.set(hit, target)
     if (!target) return [{ op: 'reset' }]
-    const ops: MenuOperation[] = []
+    if (target.code) return []
+    return [{ op: 'add', items: bindItems(view, target.state, target.cell, clipboard, axis, 'body') }]
+  })
+  const inserted = registerMenuLayer(view.dom, hit => {
+    const target = targets.get(hit)
+    if (!target?.block) return []
     const { block, state, cell, code } = target
-    const add = (items: MenuItem[]) => ops.push({ op: 'add', items })
-    if (code) {
-      ops.push({ op: 'reset' })
-      add(code.items)
-    } else {
-      add(bindItems(view, state, cell, clipboard, axis, 'body'))
-      if (cell) add(bindItems(view, state, cell, clipboard, axis, 'cell'))
-      if (block?.node.type === schema.nodes.horizontal_rule) {
-        ops.push({ op: 'remove', ids: ['bold', 'italic', 'emphasis', 'small', 'strike'] })
-      }
-    }
-    if (block) add([{ kind: 'separator' }, {
+    const ops: MenuOperation[] = []
+    if (code) ops.push({ op: 'reset' }, { op: 'add', items: code.items })
+    if (cell) ops.push({ op: 'add', items: bindItems(view, state, cell, clipboard, axis, 'cell') })
+    const rule = block.node.type === schema.nodes.horizontal_rule
+    if (rule) ops.push({ op: 'remove', ids: formatItemIds })
+    ops.push({ op: 'add', items: [{ kind: 'separator' }, {
       id: 'delete-block', kind: 'action', label: '削除', danger: true,
       run: () => {
         if (view.isDestroyed || view.state.doc !== block.doc) return
-        if (block.node.type !== schema.nodes.horizontal_rule && block.node.textContent.length) confirm(block)
+        if (!rule && block.node.textContent.length) confirm(block)
         else removeTarget(view, block)
       },
-    }])
+    }] })
     return ops
-  }
+  }, '.reader-table, .sousarc-code, hr')
+  return () => { inserted(); body() }
 }

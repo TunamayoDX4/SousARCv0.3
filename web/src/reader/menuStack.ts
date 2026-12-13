@@ -56,31 +56,34 @@ export function composeMenu(operations: MenuOperation[]): MenuItem[] {
   return normalize(items)
 }
 
-type Registration = { layer: MenuLayer }
+type Registration = { layer: MenuLayer; selector?: string }
 const menuLayers = new WeakMap<Element, Set<Registration>>()
 
-export function registerMenuLayer(element: Element, layer: MenuLayer): () => void {
+// A selector delegates to the closest matching descendant. This also covers
+// DOM replaced by ProseMirror without a React mount/unmount for each block.
+export function registerMenuLayer(element: Element, layer: MenuLayer, selector?: string): () => void {
   let layers = menuLayers.get(element)
   if (!layers) {
     layers = new Set()
     menuLayers.set(element, layers)
   }
-  const registration = { layer }
+  const registration = { layer, selector }
   layers.add(registration)
   return () => { layers.delete(registration) }
 }
 
 export function resolveMenu(hit: MenuHit): MenuItem[] {
-  const layers: Set<Registration>[] = []
-  for (let element: Element | null = hit.element; element; element = element.parentElement) {
-    const registered = menuLayers.get(element)
-    if (registered) layers.push(registered)
+  const path: Element[] = []
+  for (let element: Element | null = hit.element; element; element = element.parentElement) path.push(element)
+  path.reverse()
+  const layers = path.map(() => [] as MenuLayer[])
+  for (const [index, element] of path.entries()) {
+    for (const { layer, selector } of menuLayers.get(element) ?? []) {
+      const at = selector ? path.findLastIndex((node, i) => i > index && node.matches(selector)) : index
+      if (at >= 0) layers[at].push(layer)
+    }
   }
-  const operations: MenuOperation[] = []
-  for (const registered of layers.reverse()) {
-    for (const { layer } of registered) operations.push(...layer(hit))
-  }
-  return composeMenu(operations)
+  return composeMenu(layers.flatMap(level => level.flatMap(layer => layer(hit))))
 }
 
 function snapshotItems(items: MenuItem[]): MenuSnapshot['items'] {

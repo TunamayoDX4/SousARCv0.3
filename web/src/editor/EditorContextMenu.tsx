@@ -4,8 +4,8 @@ import type { EditorView } from 'prosemirror-view'
 import { ContextMenu } from '../reader/ContextMenu'
 import type { MenuAnchor, MenuItem, MenuHit } from '../reader/contextMenuTypes.ts'
 import { EditorClipboard, sameClipboardTarget } from './editorClipboard.ts'
-import { registerMenuLayer, resolveMenu } from '../reader/menuStack.ts'
-import { editorLayer, editorTarget, keyboardElement, nativeControl, removeTarget, type BlockTarget } from './editorMenuTarget.ts'
+import { resolveMenu } from '../reader/menuStack.ts'
+import { registerEditorMenu, editorTarget, keyboardElement, nativeControl, removeTarget, type BlockTarget } from './editorMenuTarget.ts'
 import { schema } from './schema.ts'
 import type { TableAxisActions } from './tableAxisActions.ts'
 import './editorContextMenu.css'
@@ -59,7 +59,7 @@ export function EditorContextMenu({ view, axisActions }: { view?: EditorView; ax
     const listeners = new AbortController()
     const options = { capture: true, signal: listeners.signal }
 
-    const unregister = registerMenuLayer(dom, editorLayer(view, axisActions, actions, setPending))
+    const unregister = registerEditorMenu(view, axisActions, actions, setPending)
     function open(event: MouseEvent | KeyboardEvent) {
       if (!view || view.isDestroyed || !(event.target instanceof Element) || nativeControl(event.target)) return
       const keyboard = 'key' in event || (!event.clientX && !event.clientY && event.target === dom)
