@@ -59,3 +59,20 @@ test('Backspace and Delete remove one persisted empty atom at a time', async ({ 
   await expect(p).toHaveText('Lx')
   await expect(p.locator('code, strong, [data-ssdf-empty]')).toHaveCount(0)
 })
+
+test('beforeinput cancels a pending mark and removes empty atoms once per input', async ({ page }) => {
+  const p = await open(page, '?atom')
+  const remove = (inputType: string) => p.evaluate((p, inputType) => !p.dispatchEvent(
+    new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType })), inputType)
+  await page.keyboard.press('Control+Backquote')
+  expect(await remove('deleteContentBackward')).toBe(true)
+  await expect(p.locator('[data-ssdf-empty]')).toHaveCount(2)
+  expect(await remove('deleteContentBackward')).toBe(true)
+  await expect(p.locator('[data-ssdf-empty]')).toHaveCount(1)
+  await open(page, '?forward')
+  expect(await remove('deleteContentForward')).toBe(true)
+  await expect(p.locator('[data-ssdf-empty]')).toHaveCount(1)
+  expect(await remove('deleteContentForward')).toBe(true)
+  await expect(p.locator('[data-ssdf-empty]')).toHaveCount(0)
+  await expect(p).toHaveText('L')
+})

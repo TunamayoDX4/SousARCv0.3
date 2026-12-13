@@ -616,13 +616,15 @@ impl Document {
     self.0.explicit_links().unwrap_or_default()
   }
 
-  /// Preserve the stored schema when an older client replaces the body.
-  /// Both documents have already migrated any legacy tables.
+  /// Keep v6 after replacing a body, including when its last rule is gone.
+  /// For legacy v1–v5 bodies keep the original full-replacement contract.
   pub fn upgrade_to_match(
     &self,
     previous: &Self,
   ) -> Option<Self> {
-    if self.0.schema_version >= previous.0.schema_version {
+    if previous.0.schema_version < 6
+      || self.0.schema_version >= previous.0.schema_version
+    {
       return None;
     }
     let mut upgraded = self.clone();
