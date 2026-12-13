@@ -38,6 +38,12 @@ for (const [tag, shortcut] of [['code', 'Control+Backquote'], ['strong', 'Contro
       await page.keyboard.insertText(value)
       await expect(p.locator(tag)).toHaveText(value)
       for (const name of keys) await key(name)
+      // Firefox deletes the laptop and joiner first. A surviving character
+      // must still carry the style, until the next native deletion.
+      if (value === '👩‍💻' && (await p.textContent())?.endsWith('👩')) {
+        await expect(p.locator(tag)).toHaveText('👩')
+        await key('Backspace')
+      }
       await expect(p.locator(tag)).toHaveCount(0)
       await key('b')
       await expect(p.locator(tag)).toHaveCount(0)

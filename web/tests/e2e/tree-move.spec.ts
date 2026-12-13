@@ -219,7 +219,7 @@ test('文書ツリーとタグ一覧で選択と閲覧を分け、編集中の�
   await tag.press('Enter')
   await expect(tag).toHaveAttribute('aria-current', 'page')
   await expect(active).not.toHaveAttribute('id', editTab!)
-  await expect(page.getByRole('region', { name: '関連文書' })).toBeVisible()
+  await expect(page.getByRole('region', { name: '関連文書', exact: true })).toBeVisible()
 
   await nav.getByRole('button', { name: 'WorkShop', exact: true }).click()
   await expect(row(page, technology)).toHaveAttribute('aria-pressed', 'true')
