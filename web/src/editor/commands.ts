@@ -1,4 +1,7 @@
 import { Fragment, type Mark, type Node as PMNode, type ResolvedPos } from 'prosemirror-model'
+import { GapCursor } from 'prosemirror-gapcursor'
+import { closeHistory } from 'prosemirror-history'
+import { afterBlock } from './blockPosition.ts'
 import { toggleMark, wrapIn } from 'prosemirror-commands'
 import { liftListItem, wrapInList } from 'prosemirror-schema-list'
 import { NodeSelection, Selection, TextSelection, type Command, type EditorState } from 'prosemirror-state'
@@ -54,7 +57,7 @@ function insertionPoint(state: EditorState) {
   const { $from } = state.selection
   const table = ancestor($from, 'table')
   if (table) return { from: table.pos + table.node.nodeSize, to: table.pos + table.node.nodeSize }
-  if (state.selection instanceof NodeSelection) {
+  if (state.selection instanceof GapCursor || state.selection instanceof NodeSelection) {
     const to = state.selection.to
     return { from: to, to }
   }
@@ -71,8 +74,10 @@ export function insertBlock(node: PMNode): Command {
     if (!$pos.parent.canReplace($pos.index(), state.doc.resolve(at.to).index(), Fragment.from(node))) return false
     if (dispatch) {
       const tr = state.tr.replaceWith(at.from, at.to, node)
-      tr.setSelection(Selection.near(tr.doc.resolve(at.from + 1), 1))
-      dispatch(tr.scrollIntoView())
+      tr.setSelection(node.type === n.horizontal_rule
+        ? afterBlock(tr.doc, at.from + node.nodeSize)
+        : Selection.near(tr.doc.resolve(at.from + 1), 1))
+      dispatch(closeHistory(tr).scrollIntoView())
     }
     return true
   }
@@ -161,3 +166,4 @@ export function linkCommand(href: string | null): Command {
 
 export const insertTable = insertBlock(makeTable(null, 'first_row', null, [blankRow(2), blankRow(2)]))
 export const insertCode = insertBlock(n.code_block.create())
+export const insertRule: Command = (state, dispatch) => insertBlock(n.horizontal_rule.create())(state, dispatch)

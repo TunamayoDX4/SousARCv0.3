@@ -1,5 +1,6 @@
 import { createParagraphNear } from 'prosemirror-commands'
-import { closeHistory } from 'prosemirror-history'
+import { deleteBlock, deletableBlock, dispatchBlockChange } from './blockDeletion.ts'
+import { afterBlock } from './blockPosition.ts'
 import type { Node as PMNode, ResolvedPos } from 'prosemirror-model'
 import { liftListItem } from 'prosemirror-schema-list'
 import { NodeSelection, Plugin, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
@@ -31,13 +32,19 @@ function clearEmptyItemText(tr: Transaction, from: number, to: number) {
 function markdownTransaction(state: EditorState, text: string) {
   const { $from } = state.selection
   if ($from.parentOffset !== text.length || /[\r\n]/.test(text)) return null
+  const paragraph = $from.parent
+  const plain = paragraph.children.every(node => node.isText && node.marks.every(mark => mark.type === schema.marks.text_key))
+  if (text === '---' && plain) {
+    const rule = n.horizontal_rule.create({ key: paragraph.attrs.key })
+    const tr = state.tr.replaceWith($from.before(), $from.after(), rule)
+    return tr.setSelection(afterBlock(tr.doc, $from.before() + rule.nodeSize))
+  }
   const match = /^(#{1,6}|[-*+]|1\.) /.exec(text)
   if (!match) return null
   for (let depth = 1; depth < $from.depth; depth++) {
     const type = $from.node(depth).type
     if (type !== n.root_section && type !== n.section && type !== n.quote) return null
   }
-  const paragraph = $from.parent
   if (paragraph.textBetween(0, match[0].length) !== match[0]) return null
   const payload = paragraph.content.cut(match[0].length)
   const title = payload.textBetween(0, payload.size)
@@ -47,7 +54,7 @@ function markdownTransaction(state: EditorState, text: string) {
   let cursor: number
   const start = $from.before()
   if (match[1].startsWith('#')) {
-    if (paragraph.children.some(node => !node.isText || node.marks.some(mark => mark.type !== schema.marks.text_key))) return null
+    if (!plain) return null
     const heading = n.heading.create({ level: match[1].length }, schema.text(title))
     block = n.section.create({ anchor: paragraph.attrs.key }, [heading, body])
     cursor = start + 1 + heading.nodeSize + 1
@@ -79,18 +86,14 @@ function siblingParagraphs($from: ResolvedPos, $to: ResolvedPos) {
   return true
 }
 
-function dispatchBlockChange(view: EditorView, tr: Transaction) {
-  view.dispatch(closeHistory(tr).scrollIntoView())
-  // Close the other side after identity repairs so subsequent typing is a separate undo step.
-  view.dispatch(closeHistory(view.state.tr))
-}
-
 function backspace(view: EditorView) {
   const { state } = view
   const { selection } = state
+  if (selection instanceof NodeSelection && deletableBlock(selection.node)) return deleteBlock(view, selection.from)
   const cursor = selection instanceof TextSelection && selection.$cursor
   if (!cursor || cursor.parent.content.size) return false
   const type = cursor.parent.type
+  if (type === n.code_block) return deleteBlock(view, cursor.before())
   if (type === n.heading) return paragraphCommand(state, tr => dispatchBlockChange(view, tr))
   if (type !== n.paragraph) return false
 
