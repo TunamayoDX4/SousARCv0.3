@@ -362,3 +362,20 @@ Run `run_defa6b10cb65`。比較元のmasterは `9fae7a332f3c02c0c6df01a2fb04be6a
 | 公開HTTPS `master-merge-e2e` | `task_103229db884a` / `ctx_11d1f948a252` | `gpt-6.2-astra` high | 共通基点でMCP、外部API、編集を両DBから検証した。重点46件のうち42件成功。専用メタデータURLを使う公開CIMDの4件は条件付き。 |
 
 親が受け入れた文書修正を統合し、同じソースSHAから両サーバーとWebをビルドして全試験を実行した。機能ごとの変更と参照先は[実装の概要](README.md)、統合版の件数と条件は[検証結果](verification.md)に記録した。
+
+## 本文編集の水平線・ブロック境界・右クリックメニュー（2026年12月13日）
+
+Run ID `run_e791bc5378b4`。親作業先は `doc-view_improvement`、開始時点は `d7aaeea7ce6edc59bb4e597ff77836b205822b29`。[共通仕様](wysiwyg-v6.md)と共通の型を先に確定した。子作業先はすべてローカルで、指定・実効は起動時の記録を照合した。
+
+| Task | Task ID | Dispatch ID | 子Worktree | 基点 | 指定 | 実効 | 成果コミット |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ssdf-rule | task_e63d4fab7e11 | ctx_adcb15329e01 | wy6-ssdf-rule | d0bf8331bc3570bcfa91b0e52023bbc6a1a0c118 | gpt-6.3-astra high | gpt-6.3-astra high | 785db878d3bafcd867a3783191e5bb9ac36b4323 |
+| editor-rule | task_8b5aec7cc578 | ctx_a4ccc20624dc | wy6-editor-rule | d0bf8331bc3570bcfa91b0e52023bbc6a1a0c118 | gpt-6.2-sol high | gpt-6.2-sol high | bf94a33652b0aaaf6a1e946f85c09036e3a051e9 |
+| menu-core | task_77d37853ce41 | ctx_112882d868a4 | wy6-menu-core | d0bf8331bc3570bcfa91b0e52023bbc6a1a0c118 | gpt-6.2-sol high | gpt-6.2-sol high | e0cf04e8bf402aa36e089004e969f2bc77c53251 |
+| reader-menu | task_cce8ed738594 | ctx_cce5decbc902 | wy6-reader-menu | d0bf8331bc3570bcfa91b0e52023bbc6a1a0c118 | gpt-6.3-astra high | gpt-6.3-astra high | fd73ca2da5c6846339c10a4f716b6ac0e62dc1e5 |
+| code-block | task_d23705f122fa | ctx_a76da035cb01 | wy6-code-block | 6b94d226975bd64804af1e9e8d4cfb7ed17088e4 | gpt-6.2-sol high | gpt-6.2-sol high | 2c910e0f366721096263295d810f88fb38a68317 |
+| block-cursor | task_b5b165805e96 | ctx_f123c49933ce | wy6-block-cursor | d0bf8331bc3570bcfa91b0e52023bbc6a1a0c118 | gpt-6.3-astra high | gpt-6.3-astra high | 67afdd069d6aa355e68a311fabeb514778204c85 |
+| inline-edit | task_7bf3baab4107 | ctx_68ab75725fc3 | wy6-inline-edit | d0bf8331bc3570bcfa91b0e52023bbc6a1a0c118 | gpt-6.3-astra high | gpt-6.3-astra high | a65bfbc9d05c09051ecac3047612f7f4764f0c10 |
+| browser-qa | task_b60cdbd89986 | ctx_d5cc45584a5c | wy6-browser-qa | ea8b0bfbfd8ffaedeabd6f4ab288133cdc82606e | gpt-6.2-sol high | gpt-6.2-sol high | 161cc99d0e7b7e12ca746cdf662a57811c916178 |
+
+親は保存形式と編集コマンドの境界、編集対象の照合、削除確認、両DBでの再読込試験と統合を担当した。子の成果を取り込んでから、旧版の本文全置換では元の契約を維持し、v6の本文を保存した後は版を維持するよう調整した。入力イベントの重複防止は行内要素・段落で共用し、水平線のやり直し後は選択を線の直後に戻す。DOM更新後もメニューを継承するよう子要素の指定にセレクターを追加した。[検証結果](verification.md)

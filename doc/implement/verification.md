@@ -1,5 +1,21 @@
 # Web版の検証結果
 
+## 本文編集とコンテキストメニュー（2026年12月13日）
+
+[実装の仕様と確認方法](wysiwyg-v6.md)・[操作手順](editor.md#本文の入力とコピー)・[Orcaの分担](orca.md)。本体の最終変更は `29aab51c`、追加のテスト調整は `13704452`。
+
+| 対象 | 確認結果 |
+| --- | --- |
+| 形式と保存 | `cargo test --locked --workspace --no-fail-fast` で315件成功。通常は除外されるPostgreSQL用の10件も、試験ごとに空のDBを用意して成功した。実辞書が必要な3件は未実施。通知のプロセス試験が子として起動する1件は単独実行していない。 |
+| WebとWASM | `npm --prefix web test` で263件成功。`cargo xtask test-wasm` と型検査を含む `cargo xtask build` が成功した。水平線を含むv6のキーとリンク、旧版の保存要求のバイト列を確認した。 |
+| Playwright全体 | 350件中、FjallとPostgreSQLで各173件、合計346件成功。公開HTTPSの `SOUSARC_TEST_CIMD_URL` を指定していないため、外部APIとMCPの認可試験を各DBで2件ずつ除外した。 |
+| ブラウザー別の操作 | Chromium、Firefox、WebKitで各16件成功。余白からの選択、コードの削除、座標のJSON、確認と取り消し、空の行内要素と連結絵文字を確認した。ブラウザー固有のクリップボード権限やCDPを使うIME試験はChromiumで実施した。 |
+| コンテキストメニュー | 長い一覧をスクロールしただけで別の枝に切り替わる問題を再現して修正した。両プロジェクトで `context-menu.spec.ts` を3回ずつ実行して54件成功した。 |
+| 静的検査 | `cargo fmt --all -- --check`、変更した `sousarc-ssdf` と `sousarc-documents` に対する `cargo clippy --locked -p sousarc-ssdf -p sousarc-documents --all-targets --no-deps -- -D warnings` が成功。全体では既存の `StartupError` に対する `clippy::result_large_err` が `transport` と `fjall` でエラーになり、この警告だけを許可した全体検査は成功した。 |
+| コードグラフ | `graphify update .` で6,750ノード、18,184辺、238コミュニティ。変更したRustとTypeScriptの全ファイル、代表的なシンボルの行、全辺の接続先を照合した。テストのみの調整後の再実行では構造が変わらず、生成時点は `29aab51c` のまま。ワークスペース設定のみのルート `Cargo.toml` は変更前と同様に0ノードだった。 |
+
+最終ビルドの全体試験では、関連文書とその表の両方を拾っていたテストを完全一致に変更した。実行プロセスが途中で終了したため、収集一覧をプロジェクト、ファイル、テスト名で成功ログと照合した。成功済み319件に加えて、未完了分と修正したテストを合わせてFjallで4件、PostgreSQLで23件を再実行し、全件成功を確認した。水平線とブロックの後ろへ入力した段落は、両DBで実際に保存して読み直した。
+
 ## master統合版の受入試験（2026年12月9日）
 
 比較元は `master` の `9fae7a332f3c02c0c6df01a2fb04be6aa6bc0b7d`。文書とOpenAPIの修正を含む `bddf35fd47b3ed82b2a95df0962f15782382e8fe` で、権威サーバー・コンテンツ提供サーバー・Webを `cargo xtask build` からビルドした。Linux、Rust 1.100.0、Node.js 24.22.1、PostgreSQL 18.7、Playwright 1.65.1を使用した。[機能別の変更](README.md#masterからの機能別差分)・[試験手順](run.md#試験)
