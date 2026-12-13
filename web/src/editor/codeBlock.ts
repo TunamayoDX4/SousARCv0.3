@@ -1,5 +1,5 @@
-import { defaultKeymap } from '@codemirror/commands'
-import { syntaxHighlighting } from '@codemirror/language'
+import { defaultKeymap, indentWithTab, temporarilySetTabFocusMode, toggleTabFocusMode } from '@codemirror/commands'
+import { indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { Compartment, EditorSelection, EditorState as CodeState, Prec } from '@codemirror/state'
 import { EditorView as CodeView, keymap, type ViewUpdate } from '@codemirror/view'
 import { exitCode } from 'prosemirror-commands'
@@ -9,6 +9,7 @@ import { Selection, TextSelection, type Command } from 'prosemirror-state'
 import type { EditorView, NodeView, NodeViewConstructor } from 'prosemirror-view'
 import type { MenuItem } from '../reader/contextMenuTypes.ts'
 import { deleteBlock } from './blockDeletion.ts'
+import { defaultCodeBlockOptions, type CodeBlockOptions } from './codeBlockOptions.ts'
 import { codeHighlighter, codeLanguage, languageChoices, loadCodeLanguage } from './codeLanguage.ts'
 
 type CodeMenuContext = { pos: number; trigger: HTMLElement; items: MenuItem[]; prepare: () => void }
@@ -37,6 +38,17 @@ export function codeChange(before: string, after: string) {
   return { from, to: oldEnd, insert: after.slice(from, newEnd) }
 }
 
+const codeKeymap = keymap.of([
+  indentWithTab,
+  // Esc also works with a selection. Ctrl-M must not enable permanent tab focus.
+  { key: 'Escape', run: temporarilySetTabFocusMode },
+  ...defaultKeymap.filter(binding => binding.run !== toggleTabFocusMode),
+])
+
+export function codeBlockExtensions({ indentWidth }: CodeBlockOptions) {
+  return [CodeState.tabSize.of(indentWidth), indentUnit.of(' '.repeat(indentWidth)), codeKeymap]
+}
+
 class CodeBlockView implements NodeView {
   readonly dom: HTMLElement
   private readonly cm: CodeView
@@ -52,7 +64,7 @@ class CodeBlockView implements NodeView {
   private readonly outer: EditorView
   private readonly getPos: () => number | undefined
 
-  constructor(node: DocumentNode, outer: EditorView, getPos: () => number | undefined) {
+  constructor(node: DocumentNode, outer: EditorView, getPos: () => number | undefined, options: CodeBlockOptions) {
     this.node = node
     this.outer = outer
     this.getPos = getPos
@@ -99,8 +111,8 @@ class CodeBlockView implements NodeView {
           { key: 'ArrowLeft', run: () => this.escape(-1, false) }, { key: 'ArrowRight', run: () => this.escape(1, false) },
           { key: 'ArrowUp', run: () => this.escape(-1, true) }, { key: 'ArrowDown', run: () => this.escape(1, true) },
           { key: 'Mod-Enter', run: () => { if (!run(exitCode)) return false; this.outer.focus(); return true } },
-          ...defaultKeymap,
         ]),
+        codeBlockExtensions(options),
         CodeView.updateListener.of(update => this.forward(update)),
       ] }),
     })
@@ -108,14 +120,23 @@ class CodeBlockView implements NodeView {
     // Capture before CodeMirror can finish a composition or synthesize a key from beforeinput.
     const content = this.cm.contentDOM
     const capture = { capture: true, signal: this.listeners.signal }
+    const resetTabFocus = () => this.cm.setTabFocusMode(false)
+    content.addEventListener('focus', () => owner.addEventListener('pointerdown', resetTabFocus, capture), capture)
+    content.addEventListener('compositionstart', resetTabFocus, capture)
     content.addEventListener('keydown', event => {
       this.clearClipboardNotice()
+      if (event.isComposing || event.keyCode === 229 || this.cm.compositionStarted) {
+        resetTabFocus()
+        // Leave these keys to the IME without invoking CodeMirror's keymap.
+        if (event.key === 'Tab' || event.key === 'Escape') event.stopImmediatePropagation()
+      }
       if (event.key !== 'Backspace' || 'synthetic' in event) return
       this.backspaceKeydown = event
       if (event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       this.deleteEmpty(event)
     }, capture)
     content.addEventListener('beforeinput', event => {
+      resetTabFocus()
       if (event.inputType !== 'deleteContentBackward') return
       const keydown = this.backspaceKeydown
       this.backspaceKeydown = null
@@ -129,6 +150,8 @@ class CodeBlockView implements NodeView {
     }, capture)
     content.addEventListener('keyup', () => { this.backspaceKeydown = null }, capture)
     content.addEventListener('blur', () => {
+      owner.removeEventListener('pointerdown', resetTabFocus, capture)
+      resetTabFocus()
       this.backspaceKeydown = null
       this.clipboardRequest++
       this.clearClipboardNotice()
@@ -286,7 +309,14 @@ class CodeBlockView implements NodeView {
       const changes = codeChange(this.cm.state.doc.toString(), next.textContent)
       this.updating = true
       try {
-        if (changes) this.cm.dispatch({ changes })
+        if (changes) {
+          // A single diff spans multiple indented lines. Restore both history
+          // endpoints instead of mapping positions through that replacement.
+          const { $anchor, $head } = this.outer.state.selection
+          const selection = $anchor.parent === next && $head.parent === next
+            ? EditorSelection.single($anchor.parentOffset, $head.parentOffset) : undefined
+          this.cm.dispatch({ changes, selection })
+        }
         if (languageChanged) this.configureLanguage(next.attrs.language)
       } finally { this.updating = false }
     }
@@ -311,7 +341,11 @@ class CodeBlockView implements NodeView {
   }
 }
 
-export const codeBlockView: NodeViewConstructor = (node, view, getPos) => new CodeBlockView(node, view, getPos)
+export function createCodeBlockView(options: CodeBlockOptions): NodeViewConstructor {
+  return (node, view, getPos) => new CodeBlockView(node, view, getPos, options)
+}
+
+export const codeBlockView = createCodeBlockView(defaultCodeBlockOptions)
 
 function enterCode(direction: 'left' | 'right' | 'up' | 'down'): Command {
   return (state, dispatch, view) => {

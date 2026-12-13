@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { defaultCodeBlockOptions, type CodeBlockOptions } from './codeBlockOptions.ts'
 import type { CodeToken } from './codeLanguage'
 import './codeBlock.css'
 
@@ -11,7 +12,13 @@ function renderCode(source: string, tokens: CodeToken[]): ReactNode {
   })}{source.slice(offset)}</>
 }
 
-export function CodeBlock({ language, text }: { language: string; text: string }) {
+interface Props {
+  language: string
+  text: string
+  options?: CodeBlockOptions
+}
+
+export function CodeBlock({ language, text, options = defaultCodeBlockOptions }: Props) {
   const [highlighted, setHighlighted] = useState<{ language: string; label: string; text: string; tokens: CodeToken[] }>()
   useEffect(() => {
     let current = true
@@ -27,6 +34,6 @@ export function CodeBlock({ language, text }: { language: string; text: string }
   const tokens = highlighted?.language === language && highlighted.text === text ? highlighted.tokens : null
   return <div className="sousarc-code" data-language={language}>
     <div className="code-language">{highlighted?.language === language ? highlighted.label : language}</div>
-    <pre><code>{tokens ? renderCode(text, tokens) : text}</code></pre>
+    <pre style={{ tabSize: options.indentWidth }}><code>{tokens ? renderCode(text, tokens) : text}</code></pre>
   </div>
 }
