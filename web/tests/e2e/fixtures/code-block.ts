@@ -1,14 +1,23 @@
 import { EditorView as CodeView } from '@codemirror/view'
 import { EditorView } from 'prosemirror-view'
-import { codeBlockView, codeMenuContext } from '../../../src/editor/codeBlock.ts'
+import { createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { CodeBlock } from '../../../src/editor/CodeBlock.tsx'
+import { codeBlockView, codeMenuContext, createCodeBlockView } from '../../../src/editor/codeBlock.ts'
 import { newKey } from '../../../src/editor/schema.ts'
 import { createEditorState } from '../../../src/editor/state.ts'
 import '../../../src/editor/codeBlock.css'
 
-const input = new URL(location.href).searchParams.get('blocks')
+const params = new URL(location.href).searchParams
+const input = params.get('blocks')
 const blocks: string[] = input ? JSON.parse(input) : ['']
+const options = params.has('width') ? { indentWidth: Number(params.get('width')) } : undefined
+if (options) {
+  const reader = document.body.appendChild(document.createElement('article'))
+  createRoot(reader).render(createElement(CodeBlock, { language: 'markdown', text: blocks[0], options }))
+}
 const view = new EditorView(document.querySelector('#editor'), {
-  nodeViews: { code_block: codeBlockView },
+  nodeViews: { code_block: options ? createCodeBlockView(options) : codeBlockView },
   state: createEditorState({ schema_version: 5, 'doc-root': {
     type: 'section', anchor: newKey(), heading: { level: 1, title: 'Title' }, children: [
       { type: 'paragraph', key: newKey(), children: [{ type: 'text', key: newKey(), text: 'Before' }] },

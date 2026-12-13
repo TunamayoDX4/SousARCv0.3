@@ -21,11 +21,14 @@ const selectCode = (page: Page, anchor: number, head = anchor) =>
 const codeSelection = (page: Page) => page.evaluate(() => window.codeBlockFixture.selection())
 const readDocument = (page: Page) => page.evaluate(() => window.codeBlockFixture.document())
 
-async function mount(page: Page, ...blocks: string[]) {
+async function mount(page: Page, source: string | string[], width?: number) {
+  const blocks = typeof source === 'string' ? [source] : source
+  const params = new URLSearchParams({ blocks: JSON.stringify(blocks) })
+  if (width !== undefined) params.set('width', String(width))
   await page.route('**/code-fixture.html?*', route => route.fulfill({ contentType: 'text/html',
     body: '<!doctype html><meta charset="utf-8"><div id="editor"></div><button>Outside</button>' +
       '<script type="module" src="/tests/e2e/fixtures/code-block.ts"></script>' }))
-  await page.goto(`${origin}code-fixture.html?blocks=${encodeURIComponent(JSON.stringify(blocks))}`)
+  await page.goto(`${origin}code-fixture.html?${params}`)
   await expect(code(page)).toHaveCount(blocks.length)
 }
 
@@ -147,8 +150,20 @@ test('the language selector keeps native Tab traversal and can change the langua
   expect(await readDocument(page)).toEqual(initial)
 })
 
+test('a two-space setting applies to indentation and to existing tabs in both views', async ({ page }) => {
+  const source = '\talpha'
+  await mount(page, source, 2)
+  const reader = page.locator('article pre > code')
+  await expect(reader).toHaveCSS('tab-size', '2')
+  await expect(code(page)).toHaveCSS('tab-size', '2')
+  expect(await reader.textContent()).toBe(source)
+  await selectCode(page, 3)
+  await page.keyboard.press('Tab')
+  expect((await readDocument(page))[2]).toEqual(['code_block', '  ' + source])
+})
+
 test('Backspace deletes an empty block once and outer undo restores it', async ({ page }) => {
-  await mount(page, '', 'next')
+  await mount(page, ['', 'next'])
   const initial = await readDocument(page)
   await code(page).first().press('Backspace')
   await expect(code(page)).toHaveCount(1)
