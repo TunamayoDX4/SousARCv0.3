@@ -193,3 +193,14 @@
   .richtext-body .reader-table .table-cell-warning { outline-color: CanvasText; }
 }
 .richtext-body [data-ssdf-empty] { display: inline-block; width: 0; }
+.richtext-body :is(ul, ol, li):empty { min-block-size: 1lh; }
+.richtext-body li:has(> :is(.sousarc-code, .reader-table, hr, blockquote, ul, ol)) {
+  padding-inline-end: .75rem;
+  padding-block-end: .5rem;
+}
+.richtext-body.ProseMirror-hideselection { caret-color: transparent; }
+.richtext-body .ProseMirror-gapcursor { margin: 0; }
+.richtext-body .ProseMirror-gapcursor::after {
+  top: .15rem;
+  border-top: 2px solid currentColor;
+}

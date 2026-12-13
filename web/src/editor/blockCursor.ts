@@ -1,0 +1,115 @@
+import { GapCursor, gapCursor } from 'prosemirror-gapcursor'
+import type { Node as PMNode } from 'prosemirror-model'
+import { Plugin, Selection, TextSelection } from 'prosemirror-state'
+import type { EditorView } from 'prosemirror-view'
+import { afterBlock } from './blockPosition.ts'
+
+const containers = 'section, blockquote, ul, ol, li'
+const blocks = '.sousarc-code, pre, .reader-table, hr, blockquote, ul, ol'
+
+// Follow the vertical stack, including the space up to the next sibling.
+// Sections are transparent. Leaving a quote/list targets the whole container,
+// while a gap between its children stays in that quote/list item.
+function blockAt(view: EditorView, x: number, y: number) {
+  let parent = view.dom.firstElementChild
+  if (!parent) return null
+  const pastEnd = y >= parent.getBoundingClientRect().bottom
+  for (;;) {
+    const children: ChildNode[] = Array.from(parent.childNodes)
+    const index = children.findLastIndex(el => el instanceof Element &&
+      !el.classList.contains('ProseMirror-widget') && el.getBoundingClientRect().top <= y)
+    const child = children[index]
+    if (!(child instanceof Element)) return null
+    const rect = child.getBoundingClientRect()
+    if (!pastEnd && x < rect.left) return null
+    if ((child.matches(blocks) && (y >= rect.bottom || x >= rect.right)) ||
+        (pastEnd && child.matches('p, .reader-heading'))) {
+      return view.posAtDOM(parent, index + 1, -1)
+    }
+    if (!child.matches(containers)) return null
+    parent = child
+  }
+}
+
+// The stage owns the margin outside the editable DOM. Wait for a real click
+// so a text/table drag ending in that margin doesn't collapse the selection.
+function exteriorClicks(view: EditorView) {
+  const stage = view.dom.closest<HTMLElement>('.richtext-stage') ?? view.dom
+  let start: { x: number; y: number; pos: number; doc: PMNode } | null = null
+  function down(event: MouseEvent) {
+    start = null
+    const { target, clientX: x, clientY: y } = event
+    if (event.button !== 0 || event.defaultPrevented || !view.editable || view.composing ||
+        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+    if (!(target instanceof Element)) return
+    if (target !== stage && target !== view.dom && !target.matches(containers)) return
+    const pos = blockAt(view, x, y)
+    if (pos === null) return
+    // ProseMirror otherwise selects and scrolls a nearby node on mousedown.
+    event.preventDefault()
+    start = { x, y, pos, doc: view.state.doc }
+  }
+  function click(event: MouseEvent) {
+    const origin = start
+    start = null
+    const { state } = view
+    if (!origin || origin.doc !== state.doc || event.defaultPrevented ||
+        Math.hypot(origin.x - event.clientX, origin.y - event.clientY) > 4) return
+    view.dispatch(state.tr.setSelection(afterBlock(state.doc, origin.pos)).scrollIntoView())
+    view.focus()
+  }
+  stage.addEventListener('mousedown', down, true)
+  stage.addEventListener('click', click)
+  return {
+    destroy() {
+      stage.removeEventListener('mousedown', down, true)
+      stage.removeEventListener('click', click)
+    },
+  }
+}
+
+function paragraph(view: EditorView) {
+  const { state } = view
+  const pos = state.selection.from
+  const tr = state.tr.insert(pos, state.schema.nodes.paragraph.create())
+  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, pos + 1)).scrollIntoView())
+  return true
+}
+
+// Use the package's caret and composition support only. Its general click and
+// arrow handlers would also create gaps between ordinary text paragraphs.
+const gap = gapCursor()
+export const blockCursorPlugin = new Plugin({
+  view: exteriorClicks,
+  props: {
+    decorations: gap.props.decorations,
+    handleKeyDown(view, event) {
+      const { state } = view
+      if (!(state.selection instanceof GapCursor) || !view.editable || event.defaultPrevented ||
+          view.composing || event.isComposing || event.keyCode === 229 || event.metaKey || event.altKey || event.ctrlKey) return false
+      if (event.key === 'Enter') return paragraph(view)
+      if (event.shiftKey) return false
+      const dir = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1
+        : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : 0
+      if (!dir) return false
+      const next = Selection.findFrom(state.selection.$head, dir)
+      if (next) view.dispatch(state.tr.setSelection(next).scrollIntoView())
+      return true
+    },
+    handleDOMEvents: {
+      beforeinput(view, event) {
+        if (!(view.state.selection instanceof GapCursor) || !view.editable || event.defaultPrevented) return false
+        if (event.inputType === 'insertCompositionText') return gap.props.handleDOMEvents!.beforeinput!.call(gap, view, event)
+        if (event.isComposing || view.composing || !event.cancelable) return false
+        if (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') {
+          event.preventDefault()
+          return paragraph(view)
+        }
+        if (event.inputType !== 'insertText' || !event.data) return false
+        event.preventDefault()
+        view.dispatch(view.state.tr.insertText(event.data).scrollIntoView())
+        return true
+      },
+    },
+  },
+})
