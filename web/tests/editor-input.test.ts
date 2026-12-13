@@ -23,7 +23,7 @@ function editor(...children: PMNode[]) {
   let state = EditorState.create({ doc, plugins: [identityPlugin, history(), editorInputPlugin] })
   const dispatch = (tr: Transaction) => { state = state.apply(tr); state.doc.check() }
   dispatch(state.tr.setNodeAttribute(0, 'anchor', newKey()).setMeta('addToHistory', false))
-  const view = { get state() { return state }, dispatch, composing: false, editable: true } as EditorView
+  const view = { get state() { return state }, dispatch, composing: false, editable: true, focus() {} } as EditorView
   function position(type: NodeType, nth = 0) {
     let found = -1
     state.doc.descendants((node, pos) => { if (node.type === type && nth-- === 0) found = pos })
@@ -480,5 +480,74 @@ test('keyboard and mobile beforeinput handle empty-block Backspace once per inpu
     assert.equal(e.cursor.parent, e.blocks[1])
     assert.ok(e.backspace())
     assert.deepEqual(e.blocks.map(node => node.textContent), ['前'])
+  }
+})
+
+test('standalone rule preserves the paragraph key, exits the block and undoes as a single edit', () => {
+  const e = editor(p(txt('前')), p(txt('---')), p(txt('後')))
+  e.select(n.paragraph, 3, 1)
+  const original = e.state.doc
+  assert.ok(e.key())
+  assert.equal(e.blocks[1].type, n.horizontal_rule)
+  assert.equal(e.blocks[1].attrs.key, original.firstChild!.child(2).attrs.key)
+  assert.equal(e.cursor.parent, e.blocks[2])
+  assert.equal(e.cursor.parentOffset, 0)
+  assert.ok(undo(e.state, e.dispatch))
+  assert.ok(e.state.doc.eq(original))
+  assert.ok(redo(e.state, e.dispatch))
+  assert.equal(e.blocks[1].type, n.horizontal_rule)
+  const end = editor(p(txt('---')))
+  end.select(n.paragraph, 3)
+  assert.ok(end.beforeinput('insertParagraph'))
+  assert.equal(end.blocks.length, 1)
+  assert.equal(end.state.selection.toJSON().type, 'gapcursor')
+  end.type('続き')
+  assert.deepEqual(end.blocks.map(b => b.type.name), ['horizontal_rule', 'paragraph'])
+  assert.equal(end.blocks[1].textContent, '続き')
+})
+
+test('rule shortcut protects styled text, code, cells, normal text and manual line breaks', () => {
+  for (const [paragraph, offset, shiftKey] of [
+    [p(txt('---', [schema.marks.code.create()])), 3, false],
+    [p(txt('---', [schema.marks.strong.create()])), 3, false],
+    [p(txt('---')), 2, false], [p(txt('---')), 3, true],
+    [p(txt(' ---')), 4, false], [p(txt('----')), 4, false],
+  ] as const) {
+    const e = editor(paragraph)
+    e.select(n.paragraph, offset)
+    assert.ok(e.key({ shiftKey }))
+    assert.ok(e.blocks.every(block => block.type === n.paragraph))
+    assert.match(e.root.textContent, /---/)
+  }
+  for (const type of [n.code_block, n.table_cell]) {
+    const block = type === n.code_block ? type.create(null, txt('---'))
+      : makeTable(null, 'none', null, [n.table_row.create(null, type.create(null, txt('---')))])
+    const e = editor(block)
+    e.select(type, 3)
+    assert.ok(e.key())
+    assert.match(e.blocks[0].textContent, /---/)
+  }
+})
+
+test('Backspace removes only an empty code block or the selected block, preserving history and H1', () => {
+  const table = makeTable(null, 'none', null, [blankRow(2)])
+  for (const block of [table, n.code_block.create(), n.horizontal_rule.create()]) {
+    const e = editor(block)
+    const original = e.state.doc
+    if (block.type === n.table) {
+      e.select(n.table_cell, 0)
+      assert.equal(e.backspace(), false)
+      assert.ok(e.state.doc.eq(original))
+    }
+    if (block.type === n.code_block) e.select(block.type, 0)
+    else e.dispatch(e.state.tr.setSelection(NodeSelection.create(original, e.position(block.type))))
+    assert.ok(e.backspace())
+    assert.equal(e.blocks.length, 0)
+    assert.equal(e.root.firstChild!.textContent, 'Root')
+    assert.equal(e.state.selection.toJSON().type, 'gapcursor')
+    assert.ok(undo(e.state, e.dispatch))
+    assert.ok(e.state.doc.eq(original))
+    assert.ok(redo(e.state, e.dispatch))
+    assert.equal(e.blocks.length, 0)
   }
 })

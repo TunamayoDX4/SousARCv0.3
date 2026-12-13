@@ -60,18 +60,18 @@ export function validateEditorMenu(value: unknown): MenuDefinition[] {
 
 const sections = validateEditorMenu(config)
 
-export function editorMenuItems(cell: boolean, selection: boolean, bind: (command: ClipboardCommand | typeof toolbarCommands.bold) =>
+export function editorMenuItems(scope: 'body' | 'cell', selection: boolean, bind: (command: ClipboardCommand | typeof toolbarCommands.bold) =>
   { disabled?: boolean; run: () => void }): MenuItem[] {
   const result: MenuItem[] = []
   for (const section of sections) {
-    if (section.when === 'cell' && !cell) continue
-    const items = section.items.map(({ command, enabledWhen }): MenuItem => {
+    if ((section.when ?? 'body') !== scope) continue
+    const items = section.items.map(({ id, command, enabledWhen }): MenuItem => {
       const definition = commands[command]
       const action = bind(definition)
-      return { kind: 'action', label: definition.label, run: action.run,
+      return { id, kind: 'action', label: definition.label, run: action.run,
         disabled: action.disabled || (enabledWhen === 'selection' && !selection) }
     })
-    if (section.label) result.push({ kind: 'submenu', label: section.label, items })
+    if (section.label) result.push({ id: section.id, kind: 'submenu', label: section.label, items })
     else {
       if (result.length) result.push({ kind: 'separator' })
       result.push(...items)

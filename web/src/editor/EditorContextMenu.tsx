@@ -1,31 +1,54 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { NodeSelection, Selection, type EditorState } from 'prosemirror-state'
+import type { EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { ContextMenu } from '../reader/ContextMenu'
-import type { MenuAnchor } from '../reader/contextMenuTypes.ts'
+import type { MenuAnchor, MenuItem, MenuHit } from '../reader/contextMenuTypes.ts'
 import { EditorClipboard, sameClipboardTarget } from './editorClipboard.ts'
-import { editorMenuItems } from './editorMenuConfig.ts'
-import type { TableAxisActions, TableAxisTarget } from './tableAxisActions.ts'
+import { registerMenuLayer, resolveMenu } from '../reader/menuStack.ts'
+import { editorLayer, editorTarget, keyboardElement, nativeControl, removeTarget, type BlockTarget } from './editorMenuTarget.ts'
+import { schema } from './schema.ts'
+import type { TableAxisActions } from './tableAxisActions.ts'
 import './editorContextMenu.css'
 
 interface Invocation {
   anchor: MenuAnchor
-  cell: TableAxisTarget | null
+  items: MenuItem[]
   state: EditorState
-  clipboard: EditorClipboard
 }
 
-function embedded(target: EventTarget | null) {
-  return target instanceof Element && !!target.closest('.sousarc-code, input, select, textarea, button')
+function ConfirmDeletion({ target, view, close }: { target: BlockTarget; view: EditorView; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    cancel.current?.focus()
+    return () => element.close()
+  }, [])
+  const label = target.node.type === schema.nodes.table ? '表' : 'コードブロック'
+  return <dialog ref={dialog} className="richtext-link-overlay" aria-label="削除の確認"
+    onKeyDown={event => event.stopPropagation()} onCancel={close}>
+    <p>{label}とその内容を削除しますか？</p>
+    <div className="richtext-link-actions">
+      <button type="button" ref={cancel} onClick={close}>キャンセル</button>
+      <button type="button" onClick={() => {
+        dialog.current?.close()
+        close()
+        removeTarget(view, target)
+      }}>削除</button>
+    </div>
+  </dialog>
 }
 
 export function EditorContextMenu({ view, axisActions }: { view?: EditorView; axisActions: TableAxisActions }) {
   const [menu, setMenu] = useState<Invocation | null>(null)
+  const [pending, setPending] = useState<BlockTarget | null>(null)
   const [notice, setNotice] = useState('')
   const clipboard = useRef<EditorClipboard | null>(null)
 
   useLayoutEffect(() => {
     setMenu(null)
+    setPending(null)
     setNotice('')
     if (!view) return
     const actions = new EditorClipboard(view, axisActions, setNotice)
@@ -36,47 +59,33 @@ export function EditorContextMenu({ view, axisActions }: { view?: EditorView; ax
     const listeners = new AbortController()
     const options = { capture: true, signal: listeners.signal }
 
+    const unregister = registerMenuLayer(dom, editorLayer(view, axisActions, actions, setPending))
     function open(event: MouseEvent | KeyboardEvent) {
-      if (!view || view.isDestroyed || embedded(event.target)) return
+      if (!view || view.isDestroyed || !(event.target instanceof Element) || nativeControl(event.target)) return
+      const keyboard = 'key' in event || (!event.clientX && !event.clientY && event.target === dom)
+      let hit: MenuHit
+      if (keyboard) {
+        const caret = view.coordsAtPos(view.state.selection.head)
+        const element = event.target === dom ? keyboardElement(view) : event.target
+        hit = { element, x: caret.left, y: caret.bottom, keyboard }
+      } else {
+        hit = { element: event.target, x: event.clientX, y: event.clientY, keyboard }
+      }
+      const target = editorTarget(view, hit, axisActions)
+      if (!target) return
+      const items = resolveMenu(hit)
+      if (!items.length) return
       event.preventDefault()
       event.stopPropagation()
       actions.cancel()
-      const keyboard = 'key' in event || (!event.clientX && !event.clientY && event.target === dom)
-      let pos = view.state.selection.head
-      let cell: TableAxisTarget | null = null
-      let x: number, y: number
-      if (!keyboard && 'clientX' in event) {
-        x = event.clientX
-        y = event.clientY
-        const element = event.target instanceof Element ? event.target : null
-        const cellElement = element?.closest('td, th')
-        const tableElement = cellElement ?? element?.closest('.reader-table')?.querySelector('table')
-        const tablePos = tableElement ? view.posAtDOM(tableElement, 0) : undefined
-        if (tablePos !== undefined) cell = axisActions.target(view.state, tablePos)
-        const hit = view.posAtCoords({ left: x, top: y })
-        pos = hit?.pos ?? tablePos ?? pos
-        // Clicking padding at the edge of a cell can hit the neighboring row.
-        if (cellElement && tablePos !== undefined) {
-          const $cell = view.state.doc.resolve(tablePos)
-          pos = Math.max(tablePos, Math.min(pos, $cell.end()))
-        }
-        const inside = view.state.selection.ranges.some(({ $from, $to }) => $from.pos <= pos && pos <= $to.pos)
-        if (!inside) {
-          const selection = cell?.cellKey === null ? NodeSelection.create(view.state.doc, cell.tablePos)
-            : Selection.near(view.state.doc.resolve(pos))
-          view.dispatch(view.state.tr.setSelection(selection))
-        }
-      } else {
-        const caret = view.coordsAtPos(pos)
-        x = caret.left
-        y = caret.bottom
-        cell = axisActions.target(view.state, pos)
-      }
-      setMenu({ anchor: { x, y, trigger: dom }, state: view.state, cell, clipboard: actions })
+      if (target.code) target.code.prepare()
+      else if (view.state !== target.state) view.dispatch(view.state.tr.setSelection(target.state.selection))
+      const anchor = { x: hit.x, y: hit.y, trigger: target.code?.trigger ?? dom }
+      setMenu({ anchor, state: view.state, items })
     }
 
     dom.addEventListener('mousedown', event => {
-      if ((event.button === 2 || (mac && event.button === 0 && event.ctrlKey)) && !embedded(event.target)) {
+      if ((event.button === 2 || (mac && event.button === 0 && event.ctrlKey)) && event.target instanceof Element && !nativeControl(event.target)) {
         event.preventDefault() // Keep the original selection until the contextmenu hit test.
       }
     }, options)
@@ -87,7 +96,8 @@ export function EditorContextMenu({ view, axisActions }: { view?: EditorView; ax
     }, options)
     for (const name of ['paste', 'copy', 'cut'] as const) {
       dom.addEventListener(name, event => {
-        if (!event.defaultPrevented && !embedded(event.target)) actions.handleNative(event)
+        if (!event.defaultPrevented && event.target instanceof Element &&
+            !nativeControl(event.target) && !event.target.closest('.sousarc-code')) actions.handleNative(event)
       }, options)
     }
     document.addEventListener('keydown', event => { if (event.key === 'Escape') actions.cancel() }, options)
@@ -97,6 +107,7 @@ export function EditorContextMenu({ view, axisActions }: { view?: EditorView; ax
     }, options)
     document.addEventListener('selectionchange', () => actions.checkTarget(), options)
     return () => {
+      unregister()
       listeners.abort()
       actions.cancel()
       clipboard.current = null
@@ -107,30 +118,13 @@ export function EditorContextMenu({ view, axisActions }: { view?: EditorView; ax
   // selection changes that leave the DOM focus on the same editing surface.
   useLayoutEffect(() => {
     clipboard.current?.checkTarget()
+    if (pending && (!view || view.isDestroyed || view.state.doc !== pending.doc)) setPending(null)
     if (menu && (!view || !sameClipboardTarget(view, menu.state))) setMenu(null)
   })
 
-  const items = view && menu ? editorMenuItems(!!menu.cell,
-    !menu.state.selection.empty && menu.state.selection.content().size > 0, command => {
-      if (!('operation' in command)) {
-        if (command.kind !== 'command') throw new Error('Expected editor formatting command')
-        return { disabled: !command.command(view.state), run: () => {
-          if (sameClipboardTarget(view, menu.state)) command.command(view.state, view.dispatch, view)
-        } }
-      }
-      const needsCell = command.operation === 'cut' || command.operation === 'copy'
-      return { disabled: !!command.axis && (!menu.cell || (needsCell && menu.cell.cellKey === null)), run: () => {
-        if (!sameClipboardTarget(view, menu.state)) return
-        view.focus()
-        const axis = command.axis && menu.cell ? { axis: command.axis, target: menu.cell } : undefined
-        if (command.operation === 'insert') {
-          if (axis) axisActions.insert(view, axis.target, axis.axis)
-        } else void menu.clipboard.run(command.operation, axis)
-      } }
-    }) : []
-
   return <>
-    {menu && view && <ContextMenu anchor={menu.anchor} items={items} label="本文の編集メニュー" onClose={() => setMenu(null)} />}
+    {menu && view && <ContextMenu anchor={menu.anchor} items={menu.items} label="本文の編集メニュー" onClose={() => setMenu(null)} />}
+    {pending && view && <ConfirmDeletion view={view} target={pending} close={() => setPending(null)} />}
     {notice && <div className="editor-clipboard-notice" role="status">{notice}</div>}
   </>
 }

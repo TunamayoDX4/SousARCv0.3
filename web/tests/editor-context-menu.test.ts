@@ -53,10 +53,10 @@ test('editor configuration validates the command, section/item identity and cond
     assert.throws(() => validateEditorMenu(invalid))
   }
   const bind = () => ({ run() {} })
-  const body = editorMenuItems(false, false, bind)
+  const body = editorMenuItems('body', false, bind)
   assert.ok(body.every(item => item.kind !== 'submenu'))
   assert.equal(body[0].kind === 'action' && body[0].disabled, true)
-  const table = editorMenuItems(true, true, bind)
+  const table = [...editorMenuItems('body', true, bind), ...editorMenuItems('cell', true, bind)]
   assert.deepEqual(table.filter(item => item.kind === 'submenu').map(item => item.label), ['行の操作', '列の操作'])
   assert.deepEqual(table.filter(item => item.kind === 'action').map(item => item.label),
     ['コピー', '切り取り', '貼り付け', '書式なし貼り付け', '太字', '斜体', '傍点', '小字', '打ち消し線'])
