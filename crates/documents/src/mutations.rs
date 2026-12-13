@@ -374,21 +374,24 @@ fn patch_body(
     let saved = previous?.explicit_links();
     (inherit_links && !saved.is_empty()).then(|| saved.to_vec())
   });
-  let Some(links) = links else {
-    return Ok(replacement);
+  let supplied =
+    replacement.as_ref().map(|body| &body.document);
+  let upgraded =
+    supplied.and_then(|body| body.upgrade_to_match(previous?));
+  let mut document = match (upgraded, &links) {
+    (Some(body), _) => body,
+    (None, None) => return Ok(replacement),
+    (None, Some(links)) => match supplied.or(previous) {
+      Some(body) => body.clone(),
+      None if links.is_empty() => return Ok(None),
+      None => Document::empty_with_title(title)?,
+    },
   };
-  let source = replacement
-    .as_ref()
-    .map(|body| &body.document)
-    .or(previous);
-  let mut document = match source {
-    Some(body) => body.clone(),
-    None if links.is_empty() => return Ok(None),
-    None => Document::empty_with_title(title)?,
-  };
-  document
-    .set_explicit_links(links)
-    .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
+  if let Some(links) = links {
+    document
+      .set_explicit_links(links)
+      .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
+  }
   Ok(Some(Arc::new(PreparedBody::new(document, limit)?)))
 }
 

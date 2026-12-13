@@ -199,4 +199,20 @@ const { metadata: _cleared, ...omittedBody } = clearedBody
 assert.deepStrictEqual(upgrade_table_body(clearedBody), clearedBody)
 assert.notDeepStrictEqual(encode_write('update', { ...linkedUpdate, body: clearedBody }),
   encode_write('update', { ...linkedUpdate, body: omittedBody }))
-console.log('WASM verified keyed fixtures, legacy request bytes, draft migration, merged tables and v5 links')
+const ruleBody = expected('writes/rule-body')
+const rule = ruleBody['doc-root'].children.at(-1)
+assert.match(rule.key, /^[A-Za-z0-9_-]{11}$/)
+assert.deepStrictEqual(ruleBody.metadata, linked.metadata)
+assert.deepStrictEqual(upgrade_table_body(ruleBody), ruleBody)
+const ruleRender = decode('document', wire('writes/rule-body'))
+assert.equal(ruleRender.schema_version, 6)
+assert.deepStrictEqual(ruleRender['doc-root'].children.at(-1), { type: 'horizontal_rule' })
+assert.deepStrictEqual(decode('editSnapshot', wire('writes/rule-snapshot')), expected('writes/rule-snapshot'))
+const ruleUpdate = expected('writes/rule-update')
+assert.deepStrictEqual(Buffer.from(encode_write('update', ruleUpdate)), wire('writes/rule-update'))
+const oldBody = { ...ruleBody, schema_version: 5 }
+assert.throws(() => upgrade_table_body(oldBody), /horizontal_rule requires SSDF v6/)
+assert.throws(() => encode_write('update', { ...ruleUpdate, body: oldBody }), /horizontal_rule requires SSDF v6/)
+delete rule.key
+assert.throws(() => upgrade_table_body(ruleBody), /missing SSDF node key/)
+console.log('WASM verified keyed fixtures, legacy request bytes, draft migration, merged tables, links and v6 rules')

@@ -83,6 +83,7 @@ impl Snippet {
       Block::Paragraph { children, .. } => {
         self.push(&inline_text(children))
       }
+      Block::HorizontalRule { .. } => Continue(()),
       Block::Code { text, .. } => self.push(text),
       Block::Quote { children, .. } => {
         children.iter().try_for_each(|block| self.block(block))

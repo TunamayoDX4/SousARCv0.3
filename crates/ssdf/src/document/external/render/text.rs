@@ -67,6 +67,9 @@ impl Text {
       | Node::Cell(Cell::TableCell { children, .. }) => {
         self.block(&inline_text(children));
       }
+      Node::Block(Block::HorizontalRule { .. }) => {
+        self.block("---")
+      }
       Node::Block(Block::Code { text, .. }) => self.block(text),
       Node::Block(Block::Table {
         caption, children, ..

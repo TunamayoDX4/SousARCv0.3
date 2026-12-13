@@ -267,6 +267,65 @@ async fn concurrent_edit_and_reservation_replays_keep_keys_and_one_event()
 }
 
 #[tokio::test]
+async fn rule_edits_upgrade_legacy_trees_and_keep_keys_and_links()
+ {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let paragraph = &f.doc["doc-root"]["children"][0];
+  let temp = &f.ids("reserve-rule", 1).await["temp_ids"][0];
+  let insert = json!({"request_id":"insert-rule","base_revision":"0","operations":[{
+    "op":"insert","position":"after","target":paragraph["key"],
+    "node":{"type":"quote","children":[{"type":"horizontal_rule","key":temp}]}
+  }]});
+  let (status, receipt) = f.edit(&insert).await;
+  assert_eq!(status, StatusCode::OK);
+  let key = &receipt["node_keys"][temp.as_str().unwrap()];
+  assert_eq!(key.as_str().unwrap().len(), 11);
+  let stored = f.stored().await;
+  assert_eq!(stored["schema_version"], 6);
+  assert_eq!(
+    stored["doc-root"]["children"][1]["children"][0],
+    json!({"type":"horizontal_rule","key":key})
+  );
+
+  for target in [key, &paragraph["key"]] {
+    let invalid = json!({"request_id":"invalid","base_revision":"1","operations":[{
+      "op":"insert","position":"last_child","target":target,"node":{"type":"horizontal_rule"}
+    }]});
+    assert_eq!(
+      f.edit(&invalid).await.0,
+      StatusCode::BAD_REQUEST
+    );
+  }
+  let links = json!([{"href":format!("sarcdoc:{}",f.tag.key)}]);
+  let patch = json!({"request_id":"links","base_revision":"1","links":links});
+  assert_eq!(f.patch(&patch).await.0, StatusCode::OK);
+  let linked = f.stored().await;
+  assert_eq!(linked["schema_version"], 6);
+  assert_eq!(linked["doc-root"], stored["doc-root"]);
+
+  let replace = json!({"request_id":"replace-rule","base_revision":"2","operations":[{
+    "op":"replace","target":key,"node":{"type":"paragraph","children":[]}
+  }]});
+  assert_eq!(f.edit(&replace).await.0, StatusCode::OK);
+  let replaced = f.stored().await;
+  assert_eq!(replaced["schema_version"], 6);
+  assert_eq!(replaced["metadata"]["links"], links);
+  assert_eq!(
+    replaced["doc-root"]["children"][1]["children"][0]["key"],
+    *key
+  );
+
+  let legacy = json!({"request_id":"legacy","base_revision":"3","body":f.doc});
+  assert_eq!(f.patch(&legacy).await.0, StatusCode::OK);
+  let saved = f.stored().await;
+  assert_eq!(saved["schema_version"], 6);
+  assert_eq!(saved["metadata"]["links"], links);
+  assert_eq!(saved["doc-root"], f.doc["doc-root"]);
+}
+
+#[tokio::test]
 async fn malformed_edits_leave_body_reservations_index_and_hooks_untouched()
  {
   let f =

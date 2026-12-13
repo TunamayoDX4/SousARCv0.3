@@ -74,7 +74,7 @@ impl Subtree {
     Ok(match body.get("type").and_then(Value::as_str) {
       Some(
         "section" | "paragraph" | "code_block" | "quote"
-        | "list" | "table",
+        | "list" | "table" | "horizontal_rule",
       ) => Self::Block(Block::deserialize(body)?),
       Some("list_item") => {
         Self::Item(ListItem::deserialize(body)?)
@@ -115,6 +115,9 @@ impl<'a> Node<'a> {
       }
       Self::Block(Block::Paragraph { key, .. }) => {
         (key, "paragraph", None)
+      }
+      Self::Block(Block::HorizontalRule { key }) => {
+        (key, "horizontal_rule", None)
       }
       Self::Block(Block::Code { key, .. }) => {
         (key, "code_block", None)
@@ -194,7 +197,9 @@ impl<'a> Node<'a> {
         | Inline::Strike { children, .. }
         | Inline::Link { children, .. },
       ) => children.get(index).map(Self::Inline),
-      Self::Block(Block::Code { .. })
+      Self::Block(
+        Block::Code { .. } | Block::HorizontalRule { .. },
+      )
       | Self::Inline(
         Inline::Text { .. } | Inline::Code { .. },
       ) => None,

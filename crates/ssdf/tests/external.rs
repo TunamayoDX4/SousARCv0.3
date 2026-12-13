@@ -56,6 +56,63 @@ fn markdown_html(source: &str) -> String {
 }
 
 #[test]
+fn rules_export_as_standalone_blocks_and_keep_literal_dashes() {
+  let rule = json!({"type":"horizontal_rule"});
+  let doc = document(
+    6,
+    json!([
+      paragraph("before"), rule, paragraph("after"),
+      {"type":"code_block","language":"text","text":"-----\n"},
+      {"type":"quote","children":[rule]},
+      {"type":"list","ordered":false,"children":[
+        {"type":"list_item","children":[rule, paragraph("item")]}
+      ]}
+    ]),
+  );
+  let body = serde_json::to_value(&doc).unwrap();
+  let root = &body["doc-root"];
+  let leaf = subtree(&doc, &body, "/doc-root/children/1");
+  assert_eq!(leaf, root["children"][1]);
+  assert_eq!(
+    nodes(&doc, None).unwrap()[3],
+    json!({
+      "type":"horizontal_rule","node_handle":leaf["key"],"parent":root["anchor"]
+    })
+  );
+  let export = |part, body: &Value, format| {
+    render(&Value::Null, Some(body), part, format).unwrap()
+  };
+  assert_eq!(export("node", &leaf, "markdown"), "---\n");
+  assert_eq!(export("node", &leaf, "text"), "---");
+  assert!(export("node", &leaf, "html").contains("<hr>"));
+  let markdown = export("document", &body, "markdown");
+  assert!(
+    markdown.contains("before\n\n---\n\nafter"),
+    "{markdown}"
+  );
+  assert!(markdown.contains("\n-----\n"), "{markdown}");
+  assert!(markdown.contains("> ---"), "{markdown}");
+  for html in [
+    export("document", &body, "html"),
+    markdown_html(&markdown),
+  ] {
+    assert_eq!(
+      html.matches("<hr").count(),
+      3,
+      "{markdown}\n{html}"
+    );
+    assert!(
+      html.contains("<li>\n<hr") || html.contains("<li><hr"),
+      "{markdown}\n{html}"
+    );
+  }
+  assert_eq!(
+    export("document", &body, "text"),
+    "Root\n\nbefore\n\n---\n\nafter\n\n-----\n\n\n---\n\n---\n\nitem"
+  );
+}
+
+#[test]
 fn inline_breaks_survive_html_and_markdown_exports() {
   let inlines = json!([
     text("\n左\n\n右\n"),

@@ -267,6 +267,10 @@ enum Block {
     key: Option<NodeKey>,
     children: Vec<Inline>,
   },
+  HorizontalRule {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+  },
   #[serde(rename = "code_block")]
   Code {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -520,7 +524,7 @@ impl Body {
     validate_text: bool,
   ) -> Result<HashSet<NodeKey>> {
     ensure!(
-      matches!(self.schema_version, 1..=5),
+      matches!(self.schema_version, 1..=6),
       "unsupported SSDF version {}",
       self.schema_version
     );
@@ -612,13 +616,27 @@ impl Document {
     self.0.explicit_links().unwrap_or_default()
   }
 
-  /// Replace the authored references, upgrading the (already migrated) body to v5.
+  /// Preserve the stored schema when an older client replaces the body.
+  /// Both documents have already migrated any legacy tables.
+  pub fn upgrade_to_match(
+    &self,
+    previous: &Self,
+  ) -> Option<Self> {
+    if self.0.schema_version >= previous.0.schema_version {
+      return None;
+    }
+    let mut upgraded = self.clone();
+    upgraded.0.schema_version = previous.0.schema_version;
+    Some(upgraded)
+  }
+
+  /// Replace authored references, upgrading older bodies to at least v5.
   pub fn set_explicit_links(
     &mut self,
     links: Vec<DocumentLink>,
   ) -> Result<()> {
     validate_explicit_links(&links)?;
-    self.0.schema_version = 5;
+    self.0.schema_version = self.0.schema_version.max(5);
     self
       .0
       .metadata
@@ -793,6 +811,13 @@ impl WalkKeys for Block {
       Self::Paragraph { key, children } => {
         walk.visit(key, false, children)
       }
+      Self::HorizontalRule { key } => {
+        ensure!(
+          walk.version >= 6,
+          "horizontal_rule requires SSDF v6 or later"
+        );
+        walk.visit(key, false, &mut [] as &mut [Self])
+      }
       Self::Code { key, .. } => {
         ensure!(
           walk.version >= 2,
@@ -939,7 +964,7 @@ impl Block {
       Self::Paragraph { children, .. } => {
         visit_inline_links(children, visit);
       }
-      Self::Code { .. } => {}
+      Self::Code { .. } | Self::HorizontalRule { .. } => {}
     }
   }
 }

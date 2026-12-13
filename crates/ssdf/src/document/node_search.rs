@@ -72,6 +72,7 @@ impl Block {
           visit("body", section, *key, text);
         }
       }
+      Self::HorizontalRule { .. } => {}
       Self::Code { key, text, .. } => {
         for line in
           text.lines().filter(|line| !line.trim().is_empty())

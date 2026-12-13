@@ -42,6 +42,18 @@
 
 外部のWorkshop委任はその工房に所属する文書、Book委任はそのBookに所属する文書を対象にする。Global Tagは工房を持たない。既存のブラウザセッション検索ではログイン利用者の可視集合を使う。読み取り権限を持たない書き込みトークンでも、編集できる対象をURL・UUIDから解決し、ハンドルと編集版を取得できる。
 
+### 水平線の保存と出力
+
+SSDF v6 では、節・引用・リスト項目の直下に水平線を置けます。本文全体を送る場合は `schema_version` を `6` にし、水平線には文書内で一意のキーを指定します。水平線は `{"type":"horizontal_rule","key":"AAAAAAAAAAE"}` のように表し、子ノードや本文を持ちません。v1〜v5 の本文に水平線がある場合は 400 を返します。
+
+`PATCH /documents/{h}/nodes` では、たとえば次の操作で指定したブロックの後に水平線を挿入できます。サーバーがキーを発行し、旧版の本文を v6 に引き上げます。水平線を削除したり、明示リンクを更新したりしても v6 を維持します。
+
+```json
+{"op":"insert","target":"AAAAAAAAAAI","position":"after","node":{"type":"horizontal_rule"}}
+```
+
+水平線はノード一覧と部分木の取得対象です。Markdown と平文では独立した行に `---`、HTML では `<hr>` として出力します。検索対象や抜粋には含めません。
+
 ## 認証
 
 管理はブラウザセッションで `GET/POST /api/v1/auth/api-tokens`、失効は `DELETE /api/v1/auth/api-tokens/{id}`。発行要求は `{name,target:{kind:"book"/"workshop",key},read,write}` と、任意の `sessions`・`replaces_id`。閲覧セッションを許可するには `read: true` と `sessions: true` を指定する。発行に成功すると201で `{id,token,expires_at}` が返る。一覧は `{tokens:[{id,name,target,read,write,sessions,expires_at,…}]}`。秘密値を表示するのは発行時だけで、有効期間は30日。変更系の管理要求には同一Originと `X-SousARC-CSRF: 1` を付ける。[PATの再発行と管理API](account-options.md#ブラウザーセッション用管理api)
@@ -149,7 +161,7 @@ MCPでは `hops` が不正な場合、JSON-RPCエラー `-32602` が返ります
 
 `GET /handles/{h}` は `{handle,expires_at,document:{key,revision,kind,title,id?,summary?,description?,snippet?}}` を返します。同じ `include` が使えます。`expires_at` は利用後の期限（Unix秒）です。MCPでは `get_handle` を使います。
 
-SSDF v5は任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
+SSDF v5以降では任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
 
 たとえば、Pageの付与タグから別のPageを開くには、次の順に呼び出します。各要求に同じ読み取り用Bearerトークンを付けます。
 

@@ -288,6 +288,21 @@ impl Identities {
   }
 }
 
+// Legacy tables are migrated on unpack. Keep the v4 table grammar
+// for edits, raising the minimum for rules anywhere in the final tree.
+fn edit_version(node: &Value) -> u64 {
+  if node["type"] == "horizontal_rule" {
+    return 6;
+  }
+  node["children"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .map(edit_version)
+    .max()
+    .unwrap_or(4)
+}
+
 pub(in crate::mutations) fn edit_body(
   document: &Document,
   key: Uuid,
@@ -295,15 +310,9 @@ pub(in crate::mutations) fn edit_body(
 ) -> Result<(Document, NodeKeys), ApiError> {
   let mut body = serde_json::to_value(document)
     .context("project validated SSDF for editing")?;
-  // Legacy stored tables have already been upgraded by unpack. Validate new
-  // tables and inline types using the current schema, including span geometry.
-  if body["schema_version"]
+  let version = body["schema_version"]
     .as_u64()
-    .context("SSDF version")?
-    < 4
-  {
-    body["schema_version"] = Value::from(4);
-  }
+    .context("SSDF version")?;
   let root = &mut body["doc-root"];
   let mut ids = Identities {
     allocated: HashSet::new(),
@@ -316,6 +325,8 @@ pub(in crate::mutations) fn edit_body(
   let mut live = HashSet::new();
   visit_keys(root, &mut live);
   ids.resolve_links(root, key, &live)?;
+  body["schema_version"] =
+    Value::from(version.max(edit_version(root)));
   let document =
     serde_json::from_value(body).map_err(|_| invalid())?;
   Ok((document, ids.temps))

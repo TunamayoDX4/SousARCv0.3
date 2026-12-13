@@ -14,9 +14,9 @@ use sousarc_model::{
   Tree, UpdateDocument, Workshop, external::DocumentLink,
 };
 use sousarc_ssdf::{
-  Document, decode_named, encode, from_mock, pack,
-  pack_with_limit, search_fields, unpack,
-  visit_body_link_hrefs, visit_internal_links,
+  Document, WriteDocument, decode_named, encode, from_mock,
+  pack, pack_with_limit, search_fields, search_node_fields,
+  unpack, visit_body_link_hrefs, visit_internal_links,
 };
 use std::{collections::HashSet, fs, path::Path};
 
@@ -253,6 +253,61 @@ fn import(value: &Value) -> anyhow::Result<Document> {
 }
 
 #[test]
+fn horizontal_rules_are_keyed_v6_leaves_without_search_text() {
+  let mut body = mock_body(vec![
+    json!({"type":"quote","children":[{"type":"horizontal_rule"}]}),
+    json!({"type":"paragraph","children":[{"type":"text","text":"本文"}]}),
+  ]);
+  body["schema_version"] = json!(6);
+  let mut doc = import(&body).unwrap();
+  assert_eq!(
+    doc.collection_snippet("見出し").as_deref(),
+    Some("本文")
+  );
+  let mut hits = vec![];
+  search_node_fields(&doc, |_, _, _, text| hits.push(text));
+  assert_eq!(hits, ["見出し", "本文"]);
+  assert_eq!(search_fields(&doc).len(), 2);
+  let mut keyed = serde_json::to_value(&doc).unwrap();
+  for version in 1..=5 {
+    keyed["schema_version"] = json!(version);
+    assert!(
+      serde_json::from_value::<WriteDocument>(keyed.clone())
+        .is_err()
+    );
+    assert!(import(&keyed).is_err());
+  }
+  keyed["schema_version"] = json!(6);
+  let rule = &keyed["doc-root"]["children"][0]["children"][0];
+  assert_eq!(rule["key"].as_str().unwrap().len(), 11);
+  for invalid in [
+    json!({"type":"horizontal_rule"}),
+    json!({"type":"horizontal_rule","key":"invalid"}),
+    json!({"type":"horizontal_rule","key":keyed["doc-root"]["anchor"]}),
+    json!({"type":"horizontal_rule","key":rule["key"],"children":[]}),
+    json!({"type":"horizontal_rule","key":rule["key"],"text":"---"}),
+  ] {
+    let mut bad = keyed.clone();
+    bad["doc-root"]["children"][0]["children"][0] = invalid;
+    assert!(serde_json::from_value::<Document>(bad).is_err());
+  }
+  for links in [
+    vec![DocumentLink {
+      href: format!("sarcdoc:{MONEY}"),
+      label: None,
+    }],
+    vec![],
+  ] {
+    doc.set_explicit_links(links.clone()).unwrap();
+    let stored = unpack(&pack(&doc).unwrap(), 4096).unwrap();
+    assert_eq!(stored.explicit_links(), links);
+    let saved = serde_json::to_value(stored).unwrap();
+    assert_eq!(saved["schema_version"], 6);
+    assert_eq!(saved["doc-root"], keyed["doc-root"]);
+  }
+}
+
+#[test]
 fn search_joins_inline_text_in_lists_and_quotes() {
   let body = mock_body(vec![json!({
     "type": "list", "ordered": true, "children": [{
@@ -324,7 +379,7 @@ fn rejects_invalid_mock_nodes() {
     .is_err()
   );
   for (pointer, invalid) in [
-    ("/schema_version", json!(6)),
+    ("/schema_version", json!(7)),
     ("/doc-root/type", json!("paragraph")),
     ("/doc-root/heading", json!([1, "見出し"])),
     ("/doc-root/heading/level", json!(2)),
@@ -1285,6 +1340,18 @@ fn write_wasm_fixtures() {
   write_fixture(&writes, "linked-snapshot", &linked_snapshot);
   write_fixture(&writes, "linked-body", &linked);
   write_fixture(&writes, "linked-update", &linked_update);
+  let mut ruled = serde_json::to_value(linked).unwrap();
+  ruled["schema_version"] = json!(6);
+  ruled["doc-root"]["children"]
+    .as_array_mut()
+    .unwrap()
+    .push(json!({"type":"horizontal_rule"}));
+  let ruled = import(&ruled).unwrap();
+  let (rule_snapshot, _, rule_update) =
+    write_envelopes(ruled.clone());
+  write_fixture(&writes, "rule-body", &ruled);
+  write_fixture(&writes, "rule-snapshot", &rule_snapshot);
+  write_fixture(&writes, "rule-update", &rule_update);
   write_fixture(&writes, "snapshot", &snapshot);
   let mut tag = entry.clone();
   tag.key = MONEY.into();

@@ -198,6 +198,12 @@ impl<'a> Renderer<'a> {
         let paragraph = self.append(parent, V::Paragraph);
         self.inlines(paragraph, children);
       }
+      Block::HorizontalRule { .. } => {
+        // A literal block keeps Comrak's blank lines and container
+        // prefixes without its five-dash thematic break spelling.
+        let rule = if self.markdown { "---" } else { "<hr>" };
+        self.html_block(parent, rule.into());
+      }
       Block::Code { language, text, .. } => {
         // CommonMark also treats bare carriage returns as line breaks, so
         // normalize them before formatting the surrounding quote/list prefix.

@@ -246,6 +246,7 @@
       "patch": {
         "operationId": "editNodes",
         "summary": "ノード操作を原子的に保存",
+        "description": "horizontal_rule を含む部分木を挿入・置換すると、旧版の本文も SSDF v6 になります。新規ノードの key は省略するか、予約した仮IDを指定します。置換では対象のキーを引き継ぎます。",
         "parameters": [
           {
             "name": "h",
@@ -293,7 +294,7 @@
                               ]
                             },
                             "node": {
-                              "$ref": "#/components/schemas/Node"
+                              "$ref": "#/components/schemas/EditNode"
                             }
                           },
                           "required": [
@@ -314,7 +315,7 @@
                               "type": "string"
                             },
                             "node": {
-                              "$ref": "#/components/schemas/Node"
+                              "$ref": "#/components/schemas/EditNode"
                             }
                           },
                           "required": [
@@ -2102,7 +2103,7 @@
       },
       "SSDF": {
         "type": "object",
-        "description": "SSDFのschema_versionとdoc-rootを持つ名前付き文書",
+        "description": "SSDFのschema_versionとdoc-rootを持つ名前付き文書。horizontal_rule を含む本文には v6 が必要です。",
         "properties": {
           "schema_version": {
             "type": "integer",
@@ -2111,7 +2112,8 @@
               2,
               3,
               4,
-              5
+              5,
+              6
             ]
           },
           "doc-root": {
@@ -2127,7 +2129,7 @@
                 }
               }
             },
-            "description": "SSDF v5 の明示リンク"
+            "description": "SSDF v5 以降の明示リンク"
           }
         },
         "required": [
@@ -2142,14 +2144,82 @@
         "then": {
           "properties": {
             "schema_version": {
-              "const": 5
+              "enum": [
+                5,
+                6
+              ]
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "schema_version": {
+                  "maximum": 5
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "doc-root": {
+                  "$ref": "#/components/schemas/PreV6Node"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "PreV6Node": {
+        "description": "SSDF v1〜v5 では水平線を使用できません。",
+        "not": {
+          "properties": {
+            "type": {
+              "const": "horizontal_rule"
+            }
+          }
+        },
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreV6Node"
             }
           }
         }
       },
       "Node": {
+        "$ref": "#/components/schemas/EditNode",
+        "description": "SSDFのtypeと永続keyまたはanchorを保持するノード。v6 の水平線には key が必要です。",
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Node"
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "type": {
+              "const": "horizontal_rule"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "key"
+          ],
+          "properties": {
+            "key": {
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            }
+          }
+        }
+      },
+      "EditNode": {
         "type": "object",
-        "description": "SSDFのtypeと永続keyまたはanchorを保持するノード",
+        "description": "部分木操作の入力。水平線は type が horizontal_rule の葉ブロックです。新しい key は省略または仮IDを指定できます。",
         "properties": {
           "type": {
             "type": "string"
@@ -2159,11 +2229,31 @@
           },
           "anchor": {
             "type": "string"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EditNode"
+            }
           }
         },
         "required": [
           "type"
-        ]
+        ],
+        "if": {
+          "properties": {
+            "type": {
+              "const": "horizontal_rule"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "type": {},
+            "key": {}
+          },
+          "additionalProperties": false
+        }
       },
       "NodeSummary": {
         "type": "object",
