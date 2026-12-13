@@ -32,8 +32,10 @@ export function owningBook(entry: Entry | null, tree?: Tree): Entry | null {
   return row ?? null
 }
 
-const action = (label: string, run: () => void, disabled = false): MenuItem => ({ kind: 'action', label, run, disabled })
-const submenu = (label: string, items: MenuItem[]): MenuItem => ({ kind: 'submenu', label, items })
+const action = (id: string, label: string, run: () => void, disabled = false): MenuItem =>
+  ({ kind: 'action', id: 'reader.' + id, label, run, disabled })
+const submenu = (id: string, label: string, items: MenuItem[]): MenuItem =>
+  ({ kind: 'submenu', id: 'reader.' + id, label, items })
 const kinds = { book: 'Book', page: 'Page', tag: 'Tag' } as const
 
 export function documentMenu(target: MenuTarget, a: MenuActions): MenuItem[] {
@@ -43,41 +45,41 @@ export function documentMenu(target: MenuTarget, a: MenuActions): MenuItem[] {
   const items: MenuItem[] = []
   function destinations(label: string, command: DocumentAction, suffix: string) {
     const prefix = area === 'tree' ? '文書を' : ''
-    return submenu(label, [
-      action(prefix + '現在のペイン' + suffix, () => a.navigate(command, 'tab')),
-      action(prefix + '新しい水平分割ペイン' + suffix, () => a.navigate(command, 'bottom'), !a.split('bottom')),
-      action(prefix + '新しい垂直分割ペイン' + suffix, () => a.navigate(command, 'right'), !a.split('right')),
+    return submenu(command + '.destinations', label, [
+      action(command + '.tab', prefix + '現在のペイン' + suffix, () => a.navigate(command, 'tab')),
+      action(command + '.bottom', prefix + '新しい水平分割ペイン' + suffix, () => a.navigate(command, 'bottom'), !a.split('bottom')),
+      action(command + '.right', prefix + '新しい垂直分割ペイン' + suffix, () => a.navigate(command, 'right'), !a.split('right')),
     ])
   }
   if (area === 'document') {
     items.push(destinations('新しいタブに複製', 'duplicate', 'に複製'))
-    if (editable) items.push(action('編集', () => a.navigate('edit', 'replace')), destinations('新しいタブで編集', 'edit', 'で編集'))
-    return [...items, action('リンクのコピー', a.link)]
+    if (editable) items.push(action('edit', '編集', () => a.navigate('edit', 'replace')), destinations('新しいタブで編集', 'edit', 'で編集'))
+    return [...items, action('link', 'リンクのコピー', a.link)]
   }
   if (entry) {
-    items.push(action('文書を開く', () => a.navigate('open', 'replace')), destinations('新しいタブで文書を開く', 'open', 'で開く'))
-    if (editable) items.push(action('文書を編集', () => a.navigate('edit', 'replace')),
+    items.push(action('open', '文書を開く', () => a.navigate('open', 'replace')), destinations('新しいタブで文書を開く', 'open', 'で開く'))
+    if (editable) items.push(action('edit', '文書を編集', () => a.navigate('edit', 'replace')),
       destinations('新しいタブで文書を編集', 'edit', 'で編集'))
   }
   const create: MenuItem[] = []
   if (!entry) {
-    create.push(action('新規WorkShopの作成', () => a.create('WorkShop')))
-    if (workshop) create.push(action('新規Bookの作成', () => a.create('Book')))
+    create.push(action('create.workshop', '新規WorkShopの作成', () => a.create('WorkShop')))
+    if (workshop) create.push(action('create.book', '新規Bookの作成', () => a.create('Book')))
   }
-  if (workshop) create.push(action('新規Tagの作成', () => a.create('Tag')))
+  if (workshop) create.push(action('create.tag', '新規Tagの作成', () => a.create('Tag')))
   if (entry && entry.kind !== 'tag' && a.permissions?.can_create_child_page === true) {
-    create.push(action('新規Pageの作成', () => a.create('Page')))
+    create.push(action('create.page', '新規Pageの作成', () => a.create('Page')))
   }
-  if (create.length) items.push(submenu('新規文書の作成', create))
+  if (create.length) items.push(submenu('create', '新規文書の作成', create))
 
   const commands: MenuItem[] = []
   if (entry) {
-    commands.push(action('リンクのコピー', a.link), action(kinds[entry.kind] + 'のコピー', () => a.clip('copy')))
-    if (owned) commands.push(action(kinds[entry.kind] + 'の切取り', () => a.clip('cut')))
+    commands.push(action('link', 'リンクのコピー', a.link), action('copy', kinds[entry.kind] + 'のコピー', () => a.clip('copy')))
+    if (owned) commands.push(action('cut', kinds[entry.kind] + 'の切取り', () => a.clip('cut')))
   }
-  if (a.paste) commands.push(action(kinds[a.paste.kind] + 'の貼付け', a.paste.run))
-  if (owned) commands.push(action(kinds[entry.kind] + 'の削除', a.remove))
-  if (!entry && workshop) commands.push(action('削除済み文書', a.trash))
+  if (a.paste) commands.push(action('paste', kinds[a.paste.kind] + 'の貼付け', a.paste.run))
+  if (owned) commands.push(action('remove', kinds[entry.kind] + 'の削除', a.remove))
+  if (!entry && workshop) commands.push(action('trash', '削除済み文書', a.trash))
   if (commands.length) items.push({ kind: 'separator' }, ...commands)
   return items
 }

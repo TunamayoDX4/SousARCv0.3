@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { createServer, type ViteDevServer } from 'vite'
 import type { LibraryCommand, LibraryResult } from '../../src/reader/libraryApi.ts'
@@ -75,6 +75,104 @@ async function openTitleField(page: Page) {
   await foreground(page).getByRole('tab', { name: '文書', exact: true }).click()
   return foreground(page).getByRole('textbox', { name: '文書タイトル', exact: true })
 }
+
+// This isolated fixture mounts Reader without the development entry point.
+async function preview(locator: Locator) {
+  return locator.evaluate(async (node, path) => {
+    const stack: typeof import('../../src/reader/menuStack.ts') = await import(path)
+    const rect = node.getBoundingClientRect()
+    const x = rect.left + rect.width / 2
+    const y = rect.top + rect.height / 2
+    const element = document.elementFromPoint(x, y)
+    if (!element || !node.contains(element)) throw new Error('Preview target is not visible')
+    return stack.menuSnapshot(stack.resolveMenu({ element, x, y, keyboard: false }))?.items
+      .flatMap(item => item.kind === 'separator' ? [] : [item.label]) ?? null
+  }, '/src/reader/menuStack.ts')
+}
+
+test('nested row previews and keyboard menus share layers and refresh only the inspected row', async ({ page }) => {
+  const calls: LibraryCommand[] = []
+  await mount(page, async command => { calls.push(command); return result })
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  let headers = 0
+  await page.route('**/document-header?key=page', async route => {
+    headers++
+    await pending
+    await route.fallback()
+  })
+  const title = row(page, 'page').locator('strong')
+  await row(page, 'book').focus()
+  await title.evaluate(async (node, path) => {
+    const stack: typeof import('../../src/reader/menuStack.ts') = await import(path)
+    stack.registerMenuLayer(node.closest('button')!, () => [{ op: 'remove', ids: ['reader.cut'] }])
+  }, '/src/reader/menuStack.ts')
+  const before = await preview(title)
+  expect(before).toContain('Pageのコピー')
+  expect(before).not.toContain('Pageの切取り')
+  expect(before).not.toContain('文書を編集')
+  expect(await preview(page.locator('.reader-nav-body'))).toEqual(['新規文書の作成', '削除済み文書'])
+  await expect(row(page, 'book')).toBeFocused()
+  await expect(row(page, 'page')).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  expect(headers).toBe(0)
+  await row(page, 'page').press('Shift+F10')
+  await expect(page.getByRole('menuitem')).toHaveText(before!)
+  release()
+  await expect(item(page, '文書を編集')).toBeVisible()
+  await expect(page.getByRole('menuitem')).toHaveText((await preview(title))!)
+  expect(await preview(row(page, 'book').locator('strong'))).not.toContain('文書を編集')
+  await expect(item(page, '文書を開く')).toBeFocused()
+  await item(page, 'Pageのコピー').click()
+  expect(await preview(row(page, 'book'))).not.toContain('Pageの貼付け')
+  expect(calls).toHaveLength(0)
+  await row(page, 'book').press('ContextMenu')
+  await expect(item(page, 'Pageの貼付け')).toBeVisible()
+  await expect(item(page, '文書を編集')).toBeVisible()
+  await expect(page.getByRole('menuitem')).toHaveText((await preview(row(page, 'book')))!)
+  expect(calls).toHaveLength(1)
+})
+
+test('an open viewer menu follows the pane header even if the separate menu request fails', async ({ page }) => {
+  await mount(page)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  let requests = 0
+  await page.route('**/document-header?key=page', async route => {
+    if (++requests > 1) return route.fulfill({ status: 503 })
+    await pending
+    await route.fallback()
+  })
+  await row(page, 'page').dblclick()
+  await expect.poll(() => requests).toBe(1)
+  await page.locator('.reader-main').press('ContextMenu')
+  await expect(item(page, '新しいタブに複製')).toBeVisible()
+  await expect(item(page, '編集')).toHaveCount(0)
+  release()
+  await expect(item(page, '編集')).toBeVisible()
+  await expect(item(page, '新しいタブに複製')).toBeFocused()
+})
+
+test('document previews preserve text selection and skip native controls and collections', async ({ page }) => {
+  await mount(page)
+  const title = page.locator('.reader-document-title strong')
+  await expect(page.locator('[data-collection-switch=header]')).toBeVisible()
+  await expect(page.locator('.reader-document-actions button').last()).toBeEnabled()
+  await title.evaluate(node => window.getSelection()!.selectAllChildren(node))
+  const labels = await preview(title)
+  expect(labels).toEqual(['新しいタブに複製', '編集', '新しいタブで編集', 'リンクのコピー'])
+  expect(await page.evaluate(() => window.getSelection()!.toString())).toBe('Book A')
+  expect(await preview(page.getByRole('combobox', { name: 'WorkShop', exact: true }))).toBeNull()
+  const button = page.locator('[data-collection-switch=header]')
+  expect(await preview(button)).toBeNull()
+  await title.click({ button: 'right' })
+  await expect(page.getByRole('menuitem')).toHaveText(labels!)
+  await page.keyboard.press('Escape')
+  await button.click()
+  expect(await preview(page.locator('.reader-collection-header h1'))).toBeNull()
+  await page.locator('.reader-main').press('ContextMenu')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+})
 
 test('nested navigation and an inactive reading pane retain selection until an action and copy the source scroll', async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 900 })
@@ -399,7 +497,9 @@ test('a restored legacy search reads MessagePack by GET until the next submissio
     sessionStorage.setItem(key, JSON.stringify(state))
   })
   await page.reload()
-  await expect(page.getByRole('region', { name: '検索結果' })).toContainText('legacy hit')
+  const results = page.getByRole('region', { name: '検索結果' })
+  await expect(results).toContainText('legacy hit')
+  expect(await preview(results.locator('h1'))).toBeNull()
   expect(new URL(urls.at(-1)!).searchParams.get('q')).toBe('restored')
   await page.route('**/api/v1/search', route => {
     expect(route.request().method()).toBe('QUERY')

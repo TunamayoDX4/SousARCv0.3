@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { ContextMenu, contextMenuAnchor } from './ContextMenu'
-import type { MenuAnchor } from './contextMenuTypes.ts'
+import type { MenuAnchor, MenuHit, MenuItem } from './contextMenuTypes.ts'
+import { registerMenuLayer, resolveMenu } from './menuStack.ts'
 import { documentUrl } from './documentAddress.ts'
 import { documentMenu, type MenuTarget } from './documentMenu.ts'
 import { LibraryDialog, libraryProblem, type LibraryWrite, type LibraryDialogRequest } from './LibraryDialog'
@@ -12,44 +13,71 @@ import type { Entry } from './types.ts'
 
 type TriggerEvent = MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>
 type Clipboard = { entry: Entry; mode: TransferTarget['mode'] }
-export type MenuInvocation = { anchor: MenuAnchor; target: MenuTarget }
+type MenuInvocation = { anchor: MenuAnchor; target: MenuTarget; hit: MenuHit }
 
-function nativeControl(target: EventTarget | null) {
-  return target instanceof Element && !!target.closest('input, select, textarea, [contenteditable="true"], [role="textbox"]')
-}
-
-export function menuHandlers(invoke: (anchor: MenuAnchor, element: Element) => void,
-  accepts: (element: Element) => boolean = () => true) {
-  function trigger(target: EventTarget | null): target is Element {
-    return target instanceof Element && !nativeControl(target) && accepts(target)
+function menuHandlers(targetAt: (element: Element) => MenuTarget | null, items: (target: MenuTarget) => MenuItem[],
+  menu: MenuInvocation | null, invoke: (menu: MenuInvocation) => void) {
+  function targetFor(element: Element) {
+    if (element.closest('input, select, textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"]')) return null
+    return targetAt(element)
   }
   function open(event: TriggerEvent) {
-    if (event.defaultPrevented || !trigger(event.target)) return
+    if (event.defaultPrevented || !(event.target instanceof Element)) return
+    if ('key' in event && event.key !== 'ContextMenu' && event.key !== 'F10') return
+    const target = targetFor(event.target)
+    if (!target) return
     const anchor = contextMenuAnchor(event)
-    if (anchor) invoke(anchor, event.target)
+    if (!anchor || !('x' in anchor)) return
+    invoke({ target, anchor, hit: { element: event.target, x: anchor.x, y: anchor.y, keyboard: 'key' in event } })
   }
   return {
+    ref: (region: HTMLElement | null) => {
+      if (!region) return
+      // A pane may finish loading its header independently of the menu's request.
+      if (menu?.target.area === 'document' && region.contains(menu.hit.element)) {
+        const target = targetFor(menu.hit.element)
+        if (target?.header && target.header !== menu.target.header && target.entry?.key === menu.target.entry?.key) {
+          invoke({ ...menu, target })
+        }
+      }
+      return registerMenuLayer(region, hit => {
+        const target = targetFor(hit.element)
+        return target ? [{ op: 'add', items: items(target) }] : []
+      })
+    },
     onContextMenu: open, onKeyDown: open,
     onMouseDown: (event: MouseEvent<HTMLElement>) => {
       // Secondary mouse down otherwise focuses the reading surface before contextmenu fires.
-      if (event.button === 2 && trigger(event.target)) event.preventDefault()
+      if (event.button === 2 && event.target instanceof Element && targetFor(event.target)) event.preventDefault()
     },
   }
 }
 
-export function ReaderMenus({ menu, close, canSplit, navigate, openLink, applied, createPage }: {
-  menu: MenuInvocation | null
-  close: () => void
+export type MenuRegion = (targetAt: (element: Element) => MenuTarget | null) => ReturnType<typeof menuHandlers>
+
+// Resolve after the region refs have installed this render's permissions and paste actions.
+function ReaderMenu({ anchor, resolve, close }: { anchor: MenuAnchor; resolve: () => MenuItem[]; close: () => void }) {
+  const [items, setItems] = useState<MenuItem[]>([])
+  useLayoutEffect(() => {
+    const next = resolve()
+    if (next.length) setItems(next)
+    else close()
+  }, [resolve, close])
+  return items.length ? <ContextMenu anchor={anchor} items={items} onClose={close} /> : null
+}
+
+export function useReaderMenus({ canSplit, navigate, openLink, applied, createPage }: {
   canSplit: (id: number, edge: 'bottom' | 'right') => boolean
   navigate: (target: MenuTarget, action: DocumentAction, destination: Destination) => void
   openLink?: (sourceId: number, entry: Entry, anchor: string | null) => void
   createPage: (sourceId: number, parent: Entry, trigger: HTMLElement) => void
   applied: (command: LibraryWrite, receipt: LibraryResult, signal: AbortSignal, sourceId?: number) => Promise<void>
 }) {
+  const [menu, setMenu] = useState<MenuInvocation | null>(null)
   const entry = menu?.target.entry
   const knownHeader = menu?.target.header
   const { result } = useResource('documentHeader', entry && !knownHeader ? readerRoutes.documentHeader(entry.key) : null)
-  const info = knownHeader ?? (result.phase === 'ready' ? result.value : null)
+  const loaded = result.phase === 'ready' ? result.value : undefined
   const [clip, setClip] = useState<Clipboard | null>(null)
   const [paste, setPaste] = useState<{ menu: MenuInvocation; clip: Clipboard; target: TransferTarget; revision: string }>()
   const [dialog, setDialog] = useState<LibraryDialogRequest | null>(null)
@@ -82,7 +110,7 @@ export function ReaderMenus({ menu, close, canSplit, navigate, openLink, applied
     return () => controller.abort()
   }, [menu, clip])
 
-  async function copyLink(entry: Entry) {
+  async function copyLink(entry: Entry, info: MenuTarget['header']) {
     copying.current?.abort()
     const controller = new AbortController()
     copying.current = controller
@@ -100,26 +128,29 @@ export function ReaderMenus({ menu, close, canSplit, navigate, openLink, applied
     }
   }
 
-  function items({ target, anchor }: MenuInvocation) {
+  function items(target: MenuTarget) {
     const entry = target.entry
+    const active = menu && menu.target.area === target.area && menu.target.sourceId === target.sourceId
+      && menu.target.workshop?.key === target.workshop?.key && menu.target.entry?.key === entry?.key
+    const info = target.header ?? (active && loaded?.entry.key === entry?.key ? loaded : undefined)
     return documentMenu(target, {
-      permissions: info,
+      permissions: info ?? null,
       navigate: (action, destination) => navigate(target, action, destination),
       split: edge => canSplit(target.sourceId, edge),
       create: type => {
         if (type === 'Page') {
-          if (entry && info?.entry.key === entry.key && info.can_create_child_page) {
-            createPage(target.sourceId, info.entry, anchor.trigger)
+          if (active && entry && info?.entry.key === entry.key && info.can_create_child_page) {
+            createPage(target.sourceId, info.entry, menu.anchor.trigger)
           }
         } else setDialog({ kind: 'create', type, target })
       },
-      link: () => { if (entry) void copyLink(entry) },
+      link: () => { if (entry) void copyLink(entry, info) },
       clip: mode => {
         if (!entry) return
         setClip({ entry, mode })
         setNotice('「' + entry.title + (mode === 'cut' ? '」を切取り対象にしました。' : '」をコピーしました。'))
       },
-      paste: paste && paste.menu === menu && paste.clip === clip ? { kind: paste.clip.entry.kind, run: () => setDialog({
+      paste: active && paste && paste.menu === menu && paste.clip === clip ? { kind: paste.clip.entry.kind, run: () => setDialog({
         kind: 'paste', command: { action: 'paste', request_id: crypto.randomUUID(), target: paste.target, revision: paste.revision },
       }) } : undefined,
       remove: () => { if (entry) setDialog({ kind: 'delete', key: entry.key, title: entry.title }) },
@@ -127,8 +158,9 @@ export function ReaderMenus({ menu, close, canSplit, navigate, openLink, applied
     })
   }
 
-  return <>
-    {menu && <ContextMenu anchor={menu.anchor} items={items(menu)} onClose={close} />}
+  const region: MenuRegion = targetAt => menuHandlers(targetAt, items, menu, setMenu)
+  const overlays = <>
+    {menu && <ReaderMenu anchor={menu.anchor} resolve={() => resolveMenu(menu.hit)} close={() => setMenu(null)} />}
     {notice && <div className="reader-library-notice" role="status">{notice}</div>}
     {problem && <div className="reader-library-notice" role="alert">{problem}</div>}
     {dialog && <LibraryDialog request={dialog} close={() => setDialog(null)}
@@ -143,4 +175,5 @@ export function ReaderMenus({ menu, close, canSplit, navigate, openLink, applied
         setNotice(message[command.action])
       }} />}
   </>
+  return { region, overlays }
 }

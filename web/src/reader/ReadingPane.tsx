@@ -7,11 +7,10 @@ import { DocumentCollection } from './DocumentCollection'
 import { DocumentContent } from './DocumentContent'
 import { CollectionViewHeader, DocumentViewHeader } from './DocumentViewHeader'
 import { DocumentOverview, useOverview } from './Overview.tsx'
-import { menuHandlers } from './ReaderMenus'
-import type { MenuAnchor } from './contextMenuTypes.ts'
+import type { MenuRegion } from './ReaderMenus'
 import { ResourceStatus } from './ResourceStatus'
 import { updateTab, type CollectionOrigin, type ReaderTab, type Tabs } from './tabs.ts'
-import type { DocumentHeader, Entry, ReorderEntries, Workshop } from './types.ts'
+import type { Entry, ReorderEntries, Workshop } from './types.ts'
 import { useDocumentLinkNavigation } from './useDocumentLinkNavigation.ts'
 import { useSearchResults } from './PaneSearch'
 import { SearchHits } from './SearchHits'
@@ -66,7 +65,8 @@ type PaneProps = {
   metadataPhase: 'idle' | 'loading' | 'ready' | 'error' | 'missing'
   retryMetadata: () => void
   onOpen: OpenEntry
-  onDocumentMenu: (anchor: MenuAnchor, entry: Entry, header?: DocumentHeader) => void
+  menuRegion: MenuRegion
+  workshop: Workshop | null
   onCreateChild: (tab: ReaderTab, entry: Entry, trigger: HTMLButtonElement) => void
   onUpdate: (tab: ReaderTab, entry: Entry) => void
   onReturn: () => void
@@ -77,7 +77,7 @@ type PaneProps = {
 }
 
 export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh, orderRefresh, syncAddress, visible, navOpen, openNav,
-  metadataPhase, retryMetadata, onOpen, onDocumentMenu, onCreateChild, onUpdate, onReturn, onMissing,
+  metadataPhase, retryMetadata, onOpen, menuRegion, workshop, onCreateChild, onUpdate, onReturn, onMissing,
   onCollectionView, onCollectionDisplay, onReorder }: PaneProps) {
   const paneRef = useRef<HTMLDivElement>(null)
   const positioned = useRef<HTMLDivElement>(null)
@@ -176,8 +176,9 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
 
   return (
     <div id={panelId} className="reader-panel" role="tabpanel" aria-labelledby={`reader-tab-${tab.id}`} tabIndex={-1}
-      {...(entry && !search && menuHandlers(anchor => onDocumentMenu(anchor, entry, info ?? undefined),
-        element => !element.closest('[data-reader-collection], [data-collection-switch]')))}>
+      {...(entry && !search && !showingCollection && menuRegion(element =>
+        element.closest('[data-reader-collection], [data-collection-switch]') ? null
+          : { area: 'document', entry, header: info ?? undefined, sourceId: tab.id, workshop, book: null }))}>
       {showingCollection && <CollectionViewHeader title={info?.entry.title ?? entry.title}
         summary={info?.short_summary || info?.summary} count={count} display={display} onChange={onCollectionDisplay}
         onReturn={() => switchCollection()} />}

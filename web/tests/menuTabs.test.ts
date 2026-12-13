@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { documentMenu, owningBook, type MenuActions, type MenuTarget } from '../src/reader/documentMenu.ts'
+import type { MenuItem } from '../src/reader/contextMenuTypes.ts'
 import { canSplitPane, panes } from '../src/reader/layout.ts'
 import { followMovedDocuments, navigateFromMenu } from '../src/reader/menuTabs.ts'
 import { beginEditing, initialTabs, openPageEditorTab, selectTab, updateTab } from '../src/reader/tabs.ts'
@@ -108,4 +109,29 @@ test('tree and reading menus order their actions and restrict global tags and em
   assert.equal(background.length, 1)
   assert.equal(background[0].kind, 'submenu')
   assert.deepEqual(background[0].items.map(i => i.kind === 'action' && i.label), ['新規WorkShopの作成'])
+})
+
+test('reader menu IDs stay distinct and independent of labels, permissions and paste availability', () => {
+  const target: MenuTarget = { area: 'tree', workshop, entry: page, book, sourceId: 1 }
+  const noop = () => {}
+  const actions: MenuActions = { permissions: { can_create_child_page: true, can_update_document: true },
+    navigate: noop, split: () => false, create: noop, link: noop, clip: noop, remove: noop, trash: noop,
+    paste: { kind: 'book', run: noop } }
+  function ids(items: MenuItem[]): string[] {
+    return items.flatMap(item => {
+      if (item.kind === 'separator') return []
+      assert.ok(item.id)
+      return item.kind === 'submenu' ? [item.id, ...ids(item.items)] : [item.id]
+    })
+  }
+  const full = ids(documentMenu(target, actions))
+  assert.deepEqual(full, ['reader.open', 'reader.open.destinations', 'reader.open.tab', 'reader.open.bottom', 'reader.open.right',
+    'reader.edit', 'reader.edit.destinations', 'reader.edit.tab', 'reader.edit.bottom', 'reader.edit.right',
+    'reader.create', 'reader.create.tag', 'reader.create.page', 'reader.link', 'reader.copy', 'reader.cut', 'reader.paste', 'reader.remove'])
+  assert.deepEqual(ids(documentMenu({ ...target, entry: book }, { ...actions, permissions: null, paste: undefined })),
+    full.filter(id => !id.startsWith('reader.edit') && id !== 'reader.paste' && id !== 'reader.create.page'))
+  for (const menu of [{ ...target, entry: null }, { ...target, area: 'document' as const }]) {
+    const names = ids(documentMenu(menu, actions))
+    assert.equal(new Set(names).size, names.length)
+  }
 })

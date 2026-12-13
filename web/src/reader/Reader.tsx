@@ -8,7 +8,7 @@ import { applyTreeMove } from './treeMove.ts'
 import { Navigation } from './Navigation'
 import { readPositions, withPositions, ReadingPane } from './ReadingPane'
 import { ResourceStatus } from './ResourceStatus'
-import { menuHandlers, ReaderMenus, type MenuInvocation } from './ReaderMenus'
+import { useReaderMenus } from './ReaderMenus'
 import { PageCreationDialog } from './PageCreationDialog'
 import { owningBook, type MenuTarget } from './documentMenu.ts'
 import { followMovedDocuments, navigateFromMenu, type Destination, type DocumentAction } from './menuTabs.ts'
@@ -43,7 +43,6 @@ export default function Reader({ owner, accountControls }: {
     return incomingAddress !== null && active?.selection === 'first'
       ? updateTab(restored, active.id, { selection: null }) : restored
   })
-  const [menu, setMenu] = useState<MenuInvocation | null>(null)
   const [pageRequest, setPageRequest] = useState<PageRequest | null>(null)
   const [geometry, setGeometry] = useState<PaneGeometry>()
   const [visits, setVisits] = useState<Record<number, number>>({})
@@ -354,6 +353,11 @@ export default function Reader({ owner, accountControls }: {
     setRefresh(value => value + 1)
   }
 
+  const menus = useReaderMenus({
+    canSplit, navigate: menuNavigate, applied: libraryApplied, createPage: requestPage,
+    openLink: (id, linked, anchor) => openEntry(byId.get(id) ?? current, linked, anchor),
+  })
+
   function renderPane(pane: Pane, visible: boolean) {
     const tab = byId.get(pane.active)!
     const info = metadata(tab)
@@ -402,8 +406,7 @@ export default function Reader({ owner, accountControls }: {
           workshops={workshops} visible={visible && (!narrow || !navOpen)} navOpen={navOpen}
           refresh={refresh} orderRefresh={orderRefresh}
           syncAddress={tab.id === current.id && addressTarget !== null && addressTarget === info.entry?.key}
-          onDocumentMenu={(anchor, entry, header) => setMenu({ anchor, target: { area: 'document', entry, header, sourceId: tab.id,
-            workshop: info.workshop ?? null, book: null } })}
+          menuRegion={menus.region} workshop={info.workshop ?? null}
           onCreateChild={(source, parent, trigger) => requestPage(source.id, parent, trigger, true)} onUpdate={updateDocument}
           openNav={() => { select(tab.id); toggleNav(true) }} onOpen={(target, anchor) => openEntry(tab, target, anchor)}
           onReturn={() => patchTab(tab.id, { showingSearch: true })} onMissing={missing} metadataPhase={info.phase}
@@ -442,12 +445,13 @@ export default function Reader({ owner, accountControls }: {
           <button type="button" aria-pressed={current.tags} onClick={() => patchTab(current.id, { tags: true })}>Tags</button>
         </div>
         <div className="reader-nav-body" tabIndex={0} aria-label="文書ツリーの操作"
-          {...menuHandlers((anchor, element) => {
+          {...menus.region(element => {
+            // Descendant branches are nested inside their parents. Only the nearest row applies.
             const key = element.closest<HTMLElement>('[data-entry-key]')?.dataset.entryKey
             const target = key ? tree?.entries.find(item => item.key === key) : null
-            if (key && !target) return
-            setMenu({ anchor, target: { area: 'tree', entry: target ?? null, sourceId: current.id,
-              workshop: workshop ?? null, book: owningBook(target ?? null, tree) } })
+            if (key && !target) return null
+            return { area: 'tree', entry: target ?? null, sourceId: current.id,
+              workshop: workshop ?? null, book: owningBook(target ?? null, tree) }
           })}>
           <ResourceStatus name="WorkShop一覧" phase={list.result.phase} retry={list.retry} />
           {list.result.phase === 'ready' && !workshop && <p className="reader-status">WorkShopはありません。</p>}
@@ -471,9 +475,7 @@ export default function Reader({ owner, accountControls }: {
           resize={(id, ratio) => change(previous => ({ ...previous, layout: resizeLayout(previous.layout, id, ratio) }))}
           surface={(children, allowed) => <TabDragSurface allowed={allowed} move={move}>{children}</TabDragSurface>} />
       </Workspace>
-      <ReaderMenus menu={menu} close={() => setMenu(null)} canSplit={canSplit} navigate={menuNavigate} applied={libraryApplied}
-        createPage={requestPage}
-        openLink={(id, linked, anchor) => openEntry(byId.get(id) ?? current, linked, anchor)} />
+      {menus.overlays}
       {pageRequest && <PageCreationDialog owner={owner} parent={pageRequest.parent} close={() => cancelPage(pageRequest)}
         onCreated={(receipt, sessionId, forget) => onPageCreated(pageRequest, receipt, sessionId, forget)}
         onRestore={target => openPageEditor(pageRequest, target)}
