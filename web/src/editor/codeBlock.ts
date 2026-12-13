@@ -7,7 +7,25 @@ import { redo, undo } from 'prosemirror-history'
 import type { Node as DocumentNode } from 'prosemirror-model'
 import { Selection, TextSelection, type Command } from 'prosemirror-state'
 import type { EditorView, NodeView, NodeViewConstructor } from 'prosemirror-view'
+import type { MenuItem } from '../reader/contextMenuTypes.ts'
+import { deleteBlock } from './blockDeletion.ts'
 import { codeHighlighter, codeLanguage, languageChoices, loadCodeLanguage } from './codeLanguage.ts'
+
+type CodeMenuContext = { pos: number; trigger: HTMLElement; items: MenuItem[]; prepare: () => void }
+
+const codeViews = new WeakMap<Element, CodeBlockView>()
+const clipboardActions = [
+  { id: 'copy', label: 'コピー', shortcut: 'C' },
+  { id: 'cut', label: '切り取り', shortcut: 'X' },
+  { id: 'paste', label: '貼り付け', shortcut: 'V' },
+] as const
+type ClipboardAction = typeof clipboardActions[number]
+
+export function codeMenuContext(element: Element, x: number, y: number, keyboard: boolean): CodeMenuContext | null {
+  const block = element.closest('.sousarc-code')
+  if (!block || element.closest('select')) return null
+  return codeViews.get(block)?.menuContext(element, x, y, keyboard) ?? null
+}
 
 /** 更新された範囲だけを置き換え、変更前後のカーソル位置とIMEの入力範囲を維持する。 */
 export function codeChange(before: string, after: string) {
@@ -24,6 +42,10 @@ class CodeBlockView implements NodeView {
   private readonly cm: CodeView
   private readonly selector: HTMLSelectElement
   private readonly syntax = new Compartment()
+  private readonly listeners = new AbortController()
+  private backspaceKeydown: KeyboardEvent | null = null
+  private clipboardRequest = 0
+  private clipboardNotice?: HTMLElement
   private updating = false
   private destroyed = false
   private node: DocumentNode
@@ -82,7 +104,125 @@ class CodeBlockView implements NodeView {
         CodeView.updateListener.of(update => this.forward(update)),
       ] }),
     })
+    codeViews.set(this.dom, this)
+    // Capture before CodeMirror can finish a composition or synthesize a key from beforeinput.
+    const content = this.cm.contentDOM
+    const capture = { capture: true, signal: this.listeners.signal }
+    content.addEventListener('keydown', event => {
+      this.clearClipboardNotice()
+      if (event.key !== 'Backspace' || 'synthetic' in event) return
+      this.backspaceKeydown = event
+      if (event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      this.deleteEmpty(event)
+    }, capture)
+    content.addEventListener('beforeinput', event => {
+      if (event.inputType !== 'deleteContentBackward') return
+      const keydown = this.backspaceKeydown
+      this.backspaceKeydown = null
+      if (event.isComposing || this.cm.compositionStarted || keydown?.isComposing || keydown?.keyCode === 229) return
+      // The same press may have just removed the last character inside CodeMirror.
+      if (keydown?.defaultPrevented) {
+        event.preventDefault()
+        return
+      }
+      this.deleteEmpty(event)
+    }, capture)
+    content.addEventListener('keyup', () => { this.backspaceKeydown = null }, capture)
+    content.addEventListener('blur', () => {
+      this.backspaceKeydown = null
+      this.clipboardRequest++
+      this.clearClipboardNotice()
+    }, capture)
     this.configureLanguage(node.attrs.language)
+  }
+
+  private blockPos() {
+    if (this.destroyed || this.outer.isDestroyed || !this.outer.editable || !this.dom.isConnected) return undefined
+    const pos = this.getPos()
+    return pos !== undefined && this.outer.state.doc.nodeAt(pos) === this.node ? pos : undefined
+  }
+
+  private deleteEmpty(event: KeyboardEvent | InputEvent) {
+    if (event.defaultPrevented || !event.cancelable || event.isComposing || this.cm.compositionStarted ||
+        this.cm.state.doc.length !== 0 || this.node.content.size !== 0) return
+    const pos = this.blockPos()
+    if (pos !== undefined && deleteBlock(this.outer, pos)) event.preventDefault()
+  }
+
+  private hitsSelection(element: Element, hit: number, x: number, y: number) {
+    const { from, to, empty } = this.cm.state.selection.main
+    if (empty || hit < from || hit > to || !this.cm.contentDOM.contains(element)) return false
+    const start = this.cm.domAtPos(from)
+    const end = this.cm.domAtPos(to)
+    const range = this.dom.ownerDocument.createRange()
+    range.setStart(start.node, start.offset)
+    range.setEnd(end.node, end.offset)
+    return Array.from(range.getClientRects()).some(rect =>
+      rect.left <= x && x <= rect.right && rect.top <= y && y <= rect.bottom)
+  }
+
+  menuContext(element: Element, x: number, y: number, keyboard: boolean): CodeMenuContext | null {
+    const pos = this.blockPos()
+    if (pos === undefined || this.cm.compositionStarted) return null
+    const trigger = this.cm.contentDOM
+    const outerDoc = this.outer.state.doc
+    const { doc, selection: original } = this.cm.state
+    const hit = keyboard ? null : this.cm.posAtCoords({ x, y }, false)
+    const selection = hit === null || this.hitsSelection(element, hit, x, y)
+      ? original : EditorSelection.single(hit)
+    const current = (expected: EditorSelection) => this.blockPos() === pos && !this.cm.compositionStarted &&
+      this.outer.state.doc === outerDoc && this.cm.state.doc === doc && this.cm.state.selection.eq(expected)
+    return {
+      pos, trigger,
+      prepare: () => {
+        if (!current(original)) return
+        this.clipboardRequest++
+        this.clearClipboardNotice()
+        if (!original.eq(selection)) this.cm.dispatch({ selection })
+      },
+      items: clipboardActions.map(action => ({
+        kind: 'action', id: action.id, label: action.label,
+        disabled: action.id !== 'paste' && selection.main.empty,
+        run: () => {
+          if (current(selection)) void this.runClipboard(action, () => current(selection))
+        },
+      })),
+    }
+  }
+
+  private clearClipboardNotice() {
+    this.clipboardNotice?.remove()
+    this.clipboardNotice = undefined
+  }
+
+  private async runClipboard(action: ClipboardAction, current: () => boolean) {
+    const { id, label, shortcut } = action
+    const { doc, selection } = this.cm.state
+    if (id !== 'paste' && selection.main.empty) return
+    this.cm.focus()
+    this.clearClipboardNotice()
+    const request = ++this.clipboardRequest
+    const active = () => request === this.clipboardRequest && this.cm.hasFocus && current()
+    let replacement = ''
+    try {
+      const clipboard = this.dom.ownerDocument.defaultView?.navigator.clipboard
+      if (!clipboard) throw new Error('Clipboard unavailable')
+      if (id === 'paste') replacement = (await clipboard.readText()).replace(/\r\n?/g, '\n')
+      else await clipboard.writeText(doc.sliceString(selection.main.from, selection.main.to))
+    } catch {
+      if (active()) {
+        const notice = this.clipboardNotice = this.dom.ownerDocument.createElement('div')
+        notice.className = 'editor-clipboard-notice'
+        notice.setAttribute('role', 'status')
+        this.dom.appendChild(notice)
+        notice.textContent = `クリップボードを利用できませんでした。${label}するには Ctrl+${shortcut}（Macでは ⌘+${shortcut}）を押してください。`
+      }
+      return
+    }
+    if (active() && (id === 'cut' || replacement)) {
+      this.cm.dispatch({ ...this.cm.state.replaceSelection(replacement),
+        userEvent: id === 'cut' ? 'delete.cut' : 'input.paste', scrollIntoView: true })
+    }
   }
 
   private configureLanguage(label: string) {
@@ -104,6 +244,7 @@ class CodeBlockView implements NodeView {
   }
 
   private forward(update: ViewUpdate) {
+    if (update.docChanged || !update.state.selection.eq(update.startState.selection)) this.clipboardRequest++
     if (this.updating || (!update.docChanged && !(update.view.hasFocus && (update.selectionSet || update.focusChanged)))) return
     const pos = this.getPos()
     if (pos === undefined) return
@@ -162,7 +303,12 @@ class CodeBlockView implements NodeView {
   }
   stopEvent() { return true }
   ignoreMutation() { return true }
-  destroy() { this.destroyed = true; this.cm.destroy() }
+  destroy() {
+    this.destroyed = true
+    this.listeners.abort()
+    codeViews.delete(this.dom)
+    this.cm.destroy()
+  }
 }
 
 export const codeBlockView: NodeViewConstructor = (node, view, getPos) => new CodeBlockView(node, view, getPos)
