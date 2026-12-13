@@ -126,7 +126,7 @@
   line-height: 1.8;
 }
 
-.reader-content :where(h1, h2, h3, h4, h5, h6, p, ol, ul, blockquote) {
+.reader-content :where(h1, h2, h3, h4, h5, h6, p, ol, ul, blockquote, hr) {
   margin: 0;
 }
 
@@ -208,6 +208,12 @@ h3.reader-heading {
   padding: 0.7rem 1rem;
   border-inline-start: 0.25rem solid var(--accent);
   background: rgb(63 183 63 / 8%);
+}
+
+.reader-content hr {
+  border: 0;
+  border-block-start: 1px solid var(--border);
+  padding-block-end: 0.35rem;
 }
 
 .reader-table {

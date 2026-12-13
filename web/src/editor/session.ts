@@ -120,13 +120,23 @@ function changed(draft: StoredDraft, base: StoredDraft, includeDescriptions = tr
       || (draft.overview_markdown ?? '') !== (base.overview_markdown ?? '')))
 }
 
+function preserveBodyVersion(body: EditableBody | null, saved: EditableBody | null | undefined) {
+  if (body && saved && body.schema_version < saved.schema_version) {
+    return { ...body, schema_version: saved.schema_version }
+  }
+  return body
+}
+
 function rebaseBody(draft: EditableBody | null, base: EditableBody | null, latest: EditableBody | null) {
-  if (equal(draft, base)) return latest
+  const content = equal(draft, base) ? latest : draft
+  if (!content) return null
   // A prose edit can conflict with an independent change to authored links.
-  const metadata = latest?.metadata
-  if (!draft || !equal(draft.metadata, base?.metadata) || equal(draft.metadata, metadata)) return draft
-  const { metadata: _previous, ...content } = draft
-  return metadata === undefined ? content : { ...content, schema_version: 5 as const, metadata }
+  const metadata = equal(content.metadata, base?.metadata) ? latest?.metadata : content.metadata
+  const schema_version = Math.max(content.schema_version, base?.schema_version ?? 1, latest?.schema_version ?? 1,
+    metadata === undefined ? 1 : 5) as EditableBody['schema_version']
+  if (schema_version === content.schema_version && equal(metadata, content.metadata)) return content
+  const { metadata: _previous, ...body } = content
+  return { ...body, schema_version, ...(metadata !== undefined && { metadata }) }
 }
 
 function normalizedTags(tags: Entry[] = []): Entry[] {
@@ -437,7 +447,7 @@ export class EditorSession {
   descriptionChanged(field: keyof DescriptionInput) {
     return this.state.draft?.[field] !== this.base?.[field]
   }
-  changeBody = (body: EditableBody) => this.update({ body })
+  changeBody = (body: EditableBody) => this.update({ body: preserveBodyVersion(body, this.base?.body) })
   changeTag = (tag: Entry, assigned: boolean) => {
     const draft = this.state.draft
     if (!draft || draft.mode !== 'update' || draft.entry.kind === 'tag' || tag.kind !== 'tag') return
@@ -556,7 +566,7 @@ export class EditorSession {
     const draft = {
       ...this.base,
       title: current.title === submitted.title ? this.base.title : current.title,
-      body: equal(current.body, submitted.body) ? this.base.body : current.body,
+      body: equal(current.body, submitted.body) ? this.base.body : preserveBodyVersion(current.body, this.base.body),
       short_summary: current.short_summary === submitted.short_summary ? this.base.short_summary : current.short_summary,
       overview_markdown: current.overview_markdown === submitted.overview_markdown ? this.base.overview_markdown : current.overview_markdown,
       tags: mergeTags(current.tags, submitted.tags, this.base.tags),

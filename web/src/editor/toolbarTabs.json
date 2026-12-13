@@ -29,8 +29,12 @@
       "label": "挿入",
       "keys": ["i", "2"],
       "groups": [
-        { "label": "挿入", "keys": ["1"], "commands": ["insert-table", "code-block"],
-          "commandKeys": { "insert-table": ["1"], "code-block": ["2"] } }
+        { "label": "テーブル", "keys": ["1"], "commands": ["insert-table"],
+          "commandKeys": { "insert-table": ["1"] } },
+        { "label": "コード", "keys": ["2"], "commands": ["code-block"],
+          "commandKeys": { "code-block": ["1"] } },
+        { "label": "分割線", "keys": ["3"], "commands": ["horizontal-rule"],
+          "commandKeys": { "horizontal-rule": ["1"] } }
       ]
     },
     { "id": "functions", "label": "関数", "commands": [] },

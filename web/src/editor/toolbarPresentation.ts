@@ -18,6 +18,7 @@ const hints = {
   redo: '取り消した本文操作をやり直す',
   'insert-table': '表を挿入',
   'code-block': 'コードブロックを挿入',
+  'horizontal-rule': '水平線を挿入',
   'row-add': '選択した行の下に行を追加',
   'row-remove': '選択した行を削除',
   'col-add': '選択した列の右に列を追加',
@@ -39,6 +40,9 @@ export function getToolbarPresentation(id: ToolbarCommandId, groupLabel?: string
       return { hint, text: 'A', sample: id }
     case 'undo': case 'redo':
       return { hint, text: toolbarCommands[id].symbol }
+    case 'insert-table':
+      if (groupLabel === 'テーブル') return { hint, text: '表' }
+      break
     case 'row-add': case 'row-remove':
       if (groupLabel === '行') return { hint, text: id === 'row-add' ? '追加' : '削除' }
       break

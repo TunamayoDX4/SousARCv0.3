@@ -49,6 +49,7 @@ function blockNode(node: BlockNode<true>): PMNode {
       node.children.map(row => n.table_row.create({ key: row.key }, row.children.map(cell =>
         n.table_cell.create({ key: cell.key, rowspan: cell.rowspan, colspan: cell.colspan }, inlineNodes(cell.children))))))
     case 'code_block': return n.code_block.create({ key: node.key, language: node.language }, node.text ? schema.text(node.text) : null)
+    case 'horizontal_rule': return n.horizontal_rule.create({ key: node.key })
   }
 }
 
@@ -118,19 +119,25 @@ function readBlock(node: PMNode): BlockNode<true> {
       return { type: 'table', anchor: node.attrs.anchor, header_position: node.attrs.headerPosition, ...(caption && { caption: caption.textContent }), children: rows.map(readRow) }
     }
     case n.code_block: return { type: 'code_block', key, language: node.attrs.language, text: node.textContent }
+    case n.horizontal_rule: return { type: 'horizontal_rule', key }
     default: throw new RangeError('Unexpected SSDF block ' + node.type.name)
   }
 }
 
 export function docToBody(doc: PMNode): EditableBody {
   let version: EditableBody['schema_version'] = doc.attrs.version
-  if (version < 4) doc.descendants(node => {
-    if (version === 4) return false
-    if (node.type === n.table) { version = 4; return false }
+  const metadata: EditableBody['metadata'] | null = doc.attrs.metadata
+  if (metadata !== null && version < 5) version = 5
+  if (version < 6) doc.descendants(node => {
+    if (version === 6) return false
+    if (node.type === n.horizontal_rule) { version = 6; return false }
+    if (node.type === n.table) {
+      if (version < 4) version = 4
+      return false
+    }
     const { marks } = node
-    if (m.italic.isInSet(marks) || m.small.isInSet(marks) || m.strike.isInSet(marks)) version = 3
+    if (version < 3 && (m.italic.isInSet(marks) || m.small.isInSet(marks) || m.strike.isInSet(marks))) version = 3
     else if (version === 1 && (node.type === n.code_block || m.link.isInSet(marks))) version = 2
   })
-  const metadata: EditableBody['metadata'] | null = doc.attrs.metadata
   return { schema_version: version, 'doc-root': readSection(doc.child(0)), ...(metadata !== null && { metadata }) }
 }

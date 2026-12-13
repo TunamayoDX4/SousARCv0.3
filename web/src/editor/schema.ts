@@ -16,16 +16,16 @@ const key = { default: null }
 const keyed = { key }
 const anchored = { anchor: key }
 const section: NodeSpec = {
-  attrs: anchored, defining: true, content: 'heading block*', group: 'block',
+  attrs: anchored, defining: true, content: 'heading block*', group: 'block', createGapCursor: true,
   parseDOM: [{ tag: 'section' }],
   toDOM: node => ['section', { class: 'reader-section', 'data-anchor': node.attrs.anchor }, 0],
 }
 const heading: NodeSpec = {
-  attrs: { level: { default: 2 } }, content: 'text*', marks: '', defining: true,
+  attrs: { level: { default: 2 } }, content: 'text*', marks: '', defining: true, createGapCursor: true,
   parseDOM: [1, 2, 3, 4, 5, 6].map(level => ({ tag: 'h' + level, attrs: { level } })),
   toDOM: node => ['h' + node.attrs.level, { class: 'reader-heading' }, 0],
 }
-const list: NodeSpec = { attrs: keyed, group: 'block', content: 'list_item*' }
+const list: NodeSpec = { attrs: keyed, group: 'block', content: 'list_item*', createGapCursor: true }
 const rowGroup: NodeSpec = { content: 'table_row*' }
 const spans = { rowspan: { default: 1 }, colspan: { default: 1 } }
 function domSpans(attrs: Record<string, unknown>) {
@@ -66,7 +66,7 @@ export const schema = new Schema({
   nodes: {
     doc: { content: 'root_section', attrs: { version: { default: 1 }, metadata: { default: null } } },
     paragraph: {
-      group: 'block', attrs: keyed, content: 'inline*',
+      group: 'block', attrs: keyed, content: 'inline*', createGapCursor: true,
       parseDOM: [{ tag: 'p' }], toDOM: () => ['p', 0],
     },
     root_section: { ...section, group: undefined, content: 'root_heading block*', isolating: true,
@@ -74,7 +74,7 @@ export const schema = new Schema({
     root_heading: { ...heading, attrs: {}, parseDOM: [{ tag: 'h1', context: 'root_section/' }],
       toDOM: () => ['h1', { class: 'reader-heading' }, 0] },
     section, heading,
-    quote: { group: 'block', attrs: keyed, content: 'block*', defining: true,
+    quote: { group: 'block', attrs: keyed, content: 'block*', defining: true, createGapCursor: true,
       parseDOM: [{ tag: 'blockquote' }], toDOM: () => ['blockquote', 0] },
     bullet_list: { ...list, parseDOM: [{ tag: 'ul' }], toDOM: () => ['ul', 0] },
     ordered_list: { ...list, parseDOM: [{ tag: 'ol' }], toDOM: () => ['ol', 0] },
@@ -95,9 +95,11 @@ export const schema = new Schema({
       parseDOM: [{ tag: 'th', getAttrs: dom => ({ ...parseSpans(dom), scope: dom.closest('thead') ? 'col' : 'row' }) }],
       toDOM: node => ['th', { ...domSpans(node.attrs), scope: node.attrs.scope }, 0] },
     code_block: { attrs: { key, language: { default: 'markdown' } }, group: 'block', content: 'text*',
-      marks: '', code: true, defining: true,
+      marks: '', code: true, defining: true, createGapCursor: true,
       parseDOM: [{ tag: 'pre', preserveWhitespace: 'full', getAttrs: dom => ({ language: dom.dataset.language ?? 'markdown' }) }],
       toDOM: node => ['pre', { 'data-language': node.attrs.language }, ['code', 0]] },
+    horizontal_rule: { attrs: keyed, group: 'block', selectable: true, leafText: () => '---',
+      parseDOM: [{ tag: 'hr' }], toDOM: () => ['hr'] },
     text: { group: 'inline' },
     hard_break: {
       inline: true, group: 'inline', selectable: false, linebreakReplacement: true,

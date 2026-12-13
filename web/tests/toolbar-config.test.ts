@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { toolbarCommands } from '../src/editor/toolbarCommands.ts'
 import { toolbarOperations, toolbarTabs, validateToolbarConfig, validateToolbarTabs } from '../src/editor/toolbarConfig.ts'
+import { getToolbarPresentation } from '../src/editor/toolbarPresentation.ts'
 import rawToolbarConfig from '../src/editor/toolbarTabs.json' with { type: 'json' }
 
 test('production toolbar configuration preserves the standard tabs and their availability', () => {
@@ -53,6 +55,20 @@ test('production keytips are tied to tab and command IDs at each level', () => {
     [['q', '4'], { quote: ['1'], 'external-link': ['2'], 'internal-link': ['3'] }],
     [['g', '5'], { 'inline-code': ['p'] }],
   ])
+})
+
+test('the insert tab exposes table, code block and horizontal rule groups with distinct keytips', () => {
+  const tab = toolbarTabs.find(candidate => candidate.id === 'insert')
+  assert.deepEqual(tab?.groups, [
+    { label: 'テーブル', keys: ['1'], commands: ['insert-table'], commandKeys: { 'insert-table': ['1'] } },
+    { label: 'コード', keys: ['2'], commands: ['code-block'], commandKeys: { 'code-block': ['1'] } },
+    { label: '分割線', keys: ['3'], commands: ['horizontal-rule'], commandKeys: { 'horizontal-rule': ['1'] } },
+  ])
+  assert.deepEqual(tab?.commands, ['insert-table', 'code-block', 'horizontal-rule'])
+  assert.equal(toolbarCommands['insert-table'].label, '表を挿入')
+  assert.deepEqual(getToolbarPresentation('insert-table', 'テーブル'), { text: '表', hint: '表を挿入' })
+  assert.equal(getToolbarPresentation('code-block', 'コード').text, 'コードブロック')
+  assert.equal(getToolbarPresentation('horizontal-rule', '分割線').text, '水平線')
 })
 
 test('rejects keytip collisions among siblings and accepts reuse at different levels', () => {

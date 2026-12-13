@@ -86,6 +86,7 @@ function renderBlock(node: BlockNode<boolean>, tabId: number | string): ReactNod
     }
     case 'paragraph': return <p>{renderInline(node.children)}</p>
     case 'code_block': return <CodeBlock language={node.language} text={node.text} />
+    case 'horizontal_rule': return <hr />
     case 'quote': return <blockquote>{renderBlocks(node.children, tabId)}</blockquote>
     case 'list': {
       const List = node.ordered ? 'ol' : 'ul'

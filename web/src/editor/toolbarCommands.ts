@@ -4,6 +4,7 @@ import {
   inlineCommand, insertCode, insertTable, listCommand, markActive, mergeTableCells,
   paragraphCommand, quoteCommand, splitTableCell, tableCommand,
 } from './commands.ts'
+import { insertRule } from './commands.ts'
 import { schema } from './schema.ts'
 
 type Pressed = (state: EditorState) => boolean
@@ -58,6 +59,7 @@ export const toolbarCommands = {
   redo: { kind: 'command', label: 'やり直し', command: redo, symbol: '→' },
   'insert-table': button('表を挿入', insertTable),
   'code-block': button('コードブロック', insertCode),
+  'horizontal-rule': button('水平線', insertRule),
   'row-add': tableButton('行を追加', 'row-add'),
   'row-remove': tableButton('行を削除', 'row-remove'),
   'col-add': tableButton('列を追加', 'col-add'),
