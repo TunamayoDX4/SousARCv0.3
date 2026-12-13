@@ -1348,6 +1348,49 @@ async function markdownHasColor(code: Locator) {
   })
 }
 
+test('本文のTabは下書き破棄へ移動せず、コードの字下げは下書きと保存後の本文に残る', async ({ page, library }) => {
+  const title = 'Tabの編集操作'
+  const created = await create(page, title)
+  const body = bodyEditor(page)
+  const discard = button(form(page), '下書きを破棄')
+  await replaceText(body.locator('p').first(), '前後')
+  await expect(discard).toBeEnabled()
+  await page.keyboard.press('ArrowLeft')
+  for (const key of ['Tab', 'Tab', 'Shift+Tab']) {
+    await page.keyboard.press(key)
+    await expect(body).toBeFocused()
+  }
+  await page.keyboard.insertText('と')
+  await expect(body.locator('p').first()).toHaveText('前と後')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Tab')
+  await expect(discard).toBeFocused()
+
+  await body.locator('p').first().click()
+  await ribbonTab(form(page), '挿入').click()
+  await button(form(page).getByRole('toolbar', { name: '本文の書式' }), 'コードブロック').click()
+  const code = body.getByRole('textbox', { name: 'コードブロックの本文' })
+  await code.click()
+  await page.keyboard.insertText('alpha')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('Tab')
+  await expect(code).toBeFocused()
+  const expected = '    alpha'
+  await expect.poll(() => code.textContent()).toBe(expected)
+  await expect(code).toHaveCSS('tab-size', '4')
+  await stored(page)
+  await page.reload()
+  await expect.poll(() => code.textContent()).toBe(expected)
+  await save(page, editPath(created.entry.key))
+  await view(page, title)
+  await page.reload()
+  const rendered = article(page, title).locator('pre > code')
+  await expect.poll(() => rendered.textContent()).toBe(expected)
+  await expect(rendered).toHaveCSS('tab-size', '4')
+  expect((await snapshot(page, created.entry.key)).body!['doc-root'].children).toContainEqual(
+    expect.objectContaining({ type: 'code_block', text: expected }))
+})
+
 test('Markdown の色と空白を閲覧まで保持し、コード境界を越えて同じ履歴を操作する', async ({ page, library }) => {
   await page.setViewportSize({ width: 1024, height: 640 })
   const title = 'Markdown 観察記録'
