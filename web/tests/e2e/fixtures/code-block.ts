@@ -33,6 +33,9 @@ const fixture = {
     const { anchor, head } = codeView().state.selection.main
     return [anchor, head]
   },
+  language() {
+    return view.state.doc.firstChild!.child(2).attrs.language as string
+  },
   document() {
     const blocks: [string, string][] = []
     view.state.doc.firstChild!.forEach(node => blocks.push([node.type.name, node.textContent]))

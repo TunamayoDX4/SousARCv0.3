@@ -15,6 +15,10 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await server?.close() })
 
 const code = (page: Page) => page.getByRole('textbox', { name: 'コードブロックの本文' })
+const language = (page: Page) => page.getByRole('combobox', { name: 'コードブロックの言語' })
+const selectCode = (page: Page, anchor: number, head = anchor) =>
+  page.evaluate(({ anchor, head }) => window.codeBlockFixture.select(anchor, head), { anchor, head })
+const codeSelection = (page: Page) => page.evaluate(() => window.codeBlockFixture.selection())
 const readDocument = (page: Page) => page.evaluate(() => window.codeBlockFixture.document())
 
 async function mount(page: Page, ...blocks: string[]) {
@@ -24,6 +28,124 @@ async function mount(page: Page, ...blocks: string[]) {
   await page.goto(`${origin}code-fixture.html?blocks=${encodeURIComponent(JSON.stringify(blocks))}`)
   await expect(code(page)).toHaveCount(blocks.length)
 }
+
+test('Tab indents the current code line at its start and Shift+Tab restores it', async ({ page }) => {
+  await mount(page, 'alpha\nbravo')
+  const initial = await readDocument(page)
+  await selectCode(page, 8)
+  await page.keyboard.press('Tab')
+  await expect(code(page)).toBeFocused()
+  expect(await codeSelection(page)).toEqual([12, 12])
+  expect(await readDocument(page)).toEqual(initial.with(2, ['code_block', 'alpha\n    bravo']))
+  await page.keyboard.press('Shift+Tab')
+  await expect(code(page)).toBeFocused()
+  expect(await codeSelection(page)).toEqual([8, 8])
+  expect(await readDocument(page)).toEqual(initial)
+  await page.keyboard.press('Shift+Tab')
+  await expect(code(page)).toBeFocused()
+  expect(await codeSelection(page)).toEqual([8, 8])
+  expect(await readDocument(page)).toEqual(initial)
+})
+
+test('Tab indents a backward multiline code selection as one undoable edit', async ({ page }) => {
+  await mount(page, 'one\n  two\nthree')
+  const initial = await readDocument(page)
+  await selectCode(page, 10, 1)
+  await page.keyboard.press('Tab')
+  await expect(code(page)).toBeFocused()
+  expect(await codeSelection(page)).toEqual([18, 5])
+  const indented = initial.with(2, ['code_block', '    one\n      two\nthree'])
+  expect(await readDocument(page)).toEqual(indented)
+  await page.keyboard.press('Control+z')
+  await expect(code(page)).toBeFocused()
+  expect(await readDocument(page)).toEqual(initial)
+  expect(await codeSelection(page)).toEqual([10, 1])
+  await page.keyboard.press('Control+Shift+z')
+  await expect(code(page)).toBeFocused()
+  expect(await readDocument(page)).toEqual(indented)
+  await selectCode(page, 18, 5)
+  await page.keyboard.press('Shift+Tab')
+  await expect(code(page)).toBeFocused()
+  expect(await codeSelection(page)).toEqual([10, 1])
+  expect(await readDocument(page)).toEqual(initial)
+})
+
+test('Escape lets Tab and Shift+Tab reach the controls next to code', async ({ page }) => {
+  await mount(page, 'alpha')
+  const initial = await readDocument(page)
+  await selectCode(page, 2)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: 'Outside' })).toBeFocused()
+  await selectCode(page, 4, 2)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Shift+Tab')
+  await expect(language(page)).toBeFocused()
+  expect(await codeSelection(page)).toEqual([4, 2])
+  expect(await readDocument(page)).toEqual(initial)
+})
+
+test('typing cancels the Escape shortcut in code', async ({ page }) => {
+  await mount(page, 'alpha')
+  await selectCode(page, 2)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('x')
+  await page.keyboard.press('Tab')
+  await expect(code(page)).toBeFocused()
+  expect(await codeSelection(page)).toEqual([7, 7])
+  expect((await readDocument(page))[2]).toEqual(['code_block', '    alxpha'])
+})
+
+test('moving focus and expiration cancel the Escape shortcut in code', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await mount(page, 'alpha')
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+  await selectCode(page, 2)
+  await page.keyboard.press('Escape')
+  await language(page).focus()
+  await selectCode(page, 2)
+  await page.keyboard.press('Tab')
+  await expect(code(page)).toBeFocused()
+  expect((await readDocument(page))[2]).toEqual(['code_block', '    alpha'])
+  await page.keyboard.press('Escape')
+  await page.clock.runFor(2001)
+  await page.keyboard.press('Shift+Tab')
+  await expect(code(page)).toBeFocused()
+  expect(await codeSelection(page)).toEqual([2, 2])
+  expect((await readDocument(page))[2]).toEqual(['code_block', 'alpha'])
+})
+
+test('a composing Tab leaves the code text unchanged', async ({ page }) => {
+  await mount(page, 'alpha')
+  await selectCode(page, 2)
+  const ime = await page.context().newCDPSession(page)
+  try {
+    await ime.send('Input.imeSetComposition', { text: 'もり', selectionStart: 2, selectionEnd: 2 })
+    await expect(code(page)).toHaveText('alもりpha')
+    // Deliver a composing key without asking Chromium to emulate the IME candidate window.
+    await code(page).evaluate(element => element.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Tab', bubbles: true, cancelable: true, isComposing: true,
+    })))
+    await expect(code(page)).toBeFocused()
+    await ime.send('Input.insertText', { text: '森' })
+    await expect.poll(async () => (await readDocument(page))[2]).toEqual(['code_block', 'al森pha'])
+  } finally { await ime.detach() }
+})
+
+test('the language selector keeps native Tab traversal and can change the language', async ({ page }) => {
+  await mount(page, 'alpha')
+  const initial = await readDocument(page)
+  await language(page).focus()
+  await page.keyboard.press('Shift+Tab')
+  await expect(page.locator('.ProseMirror')).toBeFocused()
+  await language(page).focus()
+  await page.keyboard.press('Tab')
+  await expect(code(page)).toBeFocused()
+  await language(page).selectOption('plaintext')
+  expect(await page.evaluate(() => window.codeBlockFixture.language())).toBe('plaintext')
+  await expect(code(page)).toBeFocused()
+  expect(await readDocument(page)).toEqual(initial)
+})
 
 test('Backspace deletes an empty block once and outer undo restores it', async ({ page }) => {
   await mount(page, '', 'next')
