@@ -1,10 +1,9 @@
 import { redo, undo } from 'prosemirror-history'
 import type { Command, EditorState } from 'prosemirror-state'
 import {
-  inlineCommand, insertCode, insertTable, listCommand, markActive, mergeTableCells,
+  inlineCommand, insertCode, insertRule, insertTable, listCommand, markActive, mergeTableCells,
   paragraphCommand, quoteCommand, splitTableCell, tableCommand,
 } from './commands.ts'
-import { insertRule } from './commands.ts'
 import { schema } from './schema.ts'
 
 type Pressed = (state: EditorState) => boolean

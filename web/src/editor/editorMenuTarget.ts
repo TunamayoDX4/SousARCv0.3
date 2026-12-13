@@ -85,16 +85,20 @@ function bindItems(view: EditorView, state: EditorState, cell: TableAxisTarget |
   })
 }
 
+type EditorHit = MenuHit & { target?: ReturnType<typeof editorTarget> }
+
 export function editorLayer(view: EditorView, axis: TableAxisActions, clipboard: EditorClipboard,
   confirm: (block: BlockTarget) => void) {
-  return (hit: MenuHit): MenuOperation[] => {
-    const target = editorTarget(view, hit, axis)
-    const ops: MenuOperation[] = [{ op: 'reset' }]
-    if (!target) return ops
+  return (hit: EditorHit): MenuOperation[] => {
+    const target = hit.target ?? editorTarget(view, hit, axis)
+    if (!target) return [{ op: 'reset' }]
+    const ops: MenuOperation[] = []
     const { block, state, cell, code } = target
     const add = (items: MenuItem[]) => ops.push({ op: 'add', items })
-    if (code) add(code.items)
-    else {
+    if (code) {
+      ops.push({ op: 'reset' })
+      add(code.items)
+    } else {
       add(bindItems(view, state, cell, clipboard, axis, 'body'))
       if (cell) add(bindItems(view, state, cell, clipboard, axis, 'cell'))
       if (block?.node.type === schema.nodes.horizontal_rule) {

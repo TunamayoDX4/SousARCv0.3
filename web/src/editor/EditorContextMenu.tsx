@@ -73,7 +73,9 @@ export function EditorContextMenu({ view, axisActions }: { view?: EditorView; ax
       }
       const target = editorTarget(view, hit, axisActions)
       if (!target) return
-      const items = resolveMenu(hit)
+      // The command callbacks must use the same CodeMirror selection as prepare().
+      const invocation = { ...hit, target }
+      const items = resolveMenu(invocation)
       if (!items.length) return
       event.preventDefault()
       event.stopPropagation()

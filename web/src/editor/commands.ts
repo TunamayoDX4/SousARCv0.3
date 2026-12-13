@@ -166,4 +166,4 @@ export function linkCommand(href: string | null): Command {
 
 export const insertTable = insertBlock(makeTable(null, 'first_row', null, [blankRow(2), blankRow(2)]))
 export const insertCode = insertBlock(n.code_block.create())
-export const insertRule: Command = (state, dispatch) => insertBlock(n.horizontal_rule.create())(state, dispatch)
+export const insertRule = insertBlock(n.horizontal_rule.create())
