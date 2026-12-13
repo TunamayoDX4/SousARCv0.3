@@ -20,6 +20,7 @@
     "@lezer/highlight": "^1.2.5",
     "lindera-wasm": "7.3.0",
     "prosemirror-commands": "^1.7.2",
+    "prosemirror-gapcursor": "^1.4.1",
     "prosemirror-history": "^1.5.2",
     "prosemirror-keymap": "^1.2.3",
     "prosemirror-model": "^1.25.13",
