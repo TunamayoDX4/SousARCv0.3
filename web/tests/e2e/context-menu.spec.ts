@@ -147,6 +147,9 @@ test('refreshing away the focused branch moves focus to an enabled item in its s
 test('long scrolled lists anchor descendants outside their scrollport and follow visible owners', async ({ page }) => {
   await page.setViewportSize({ width: 970, height: 380 })
   const trigger = await fixture(page)
+  const now = new Date()
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(new Date(now.getTime() + 1000))
   await trigger.press('ContextMenu')
   await page.keyboard.press('ArrowRight')
   const child = menu(page, 'Destinations')
@@ -166,7 +169,11 @@ test('long scrolled lists anchor descendants outside their scrollport and follow
   expect(before.x).toBeGreaterThan((await box(child)).x + (await box(child)).width - 1)
   await child.evaluate(el => { el.scrollTop += 22 })
   await expect.poll(async () => (await box(leaf)).y).toBeCloseTo(before.y - 22)
-  await leaf.click({ trial: true })
+  // Scrolling puts the next sibling under a stationary mouse. This isn't
+  // a request to switch branches, even after the normal hover delay.
+  await page.clock.runFor(500)
+  await expect(leaf).toBeVisible()
+  await leaf.click({ trial: true, timeout: 3000 })
   await child.evaluate(el => { el.scrollTop = 0 })
   await expect(menu(page, 'More locations')).toHaveCount(0)
   await expect(child).toBeVisible()

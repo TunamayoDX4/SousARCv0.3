@@ -140,10 +140,12 @@ export function ContextMenu({ anchor, items, label = 'コンテキストメニ�
   const focusHistory = useRef<HTMLElement[]>([])
   const closing = useRef(false)
   const hoverTimer = useRef<number | undefined>(undefined)
+  const hovered = useRef<HTMLButtonElement | null>(null)
   const pointer = useRef<Point | null>(null)
   const rows = useMemo(() => menuRows(composeMenu([{ op: 'add', items }])), [items])
 
   function cancelHover() {
+    hovered.current = null
     window.clearTimeout(hoverTimer.current)
   }
 
@@ -282,9 +284,12 @@ export function ContextMenu({ anchor, items, label = 'コンテキストメニ�
   }
 
   function hover(event: PointerEvent<HTMLButtonElement>, row: Row, branch: string[]) {
-    if (event.pointerType === 'touch' || row.item.disabled) return
-    cancelHover()
+    // Scrolling the panel can fire pointerenter on a sibling under a
+    // stationary cursor. Only actual pointer movement should switch branches.
     const button = event.currentTarget
+    if (event.pointerType === 'touch' || row.item.disabled || hovered.current === button) return
+    cancelHover()
+    hovered.current = button
     const child = button.closest<Panel>('[role="menu"]')!.querySelector<Panel>(':scope > li > [role="menu"]')
     if (child ? ownerOf(child) === button : !row.children.length) return
     const aiming = child && towardChild(pointer.current, { x: event.clientX, y: event.clientY }, child)
@@ -312,7 +317,7 @@ export function ContextMenu({ anchor, items, label = 'コンテキストメニ�
               data-danger={item.kind === 'action' && item.danger || undefined}
               aria-haspopup={group ? 'menu' : undefined} aria-expanded={group ? expanded : undefined}
               aria-controls={expanded ? id + '-' + (depth + 1) : undefined}
-              onPointerEnter={event => hover(event, row, branch)} onPointerLeave={cancelHover}
+              onPointerMove={event => hover(event, row, branch)} onPointerLeave={cancelHover}
               onClick={event => {
                 event.stopPropagation()
                 if (closing.current) return
