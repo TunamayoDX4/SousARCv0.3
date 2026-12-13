@@ -1,0 +1,4 @@
+interface:
+  display_name: "Orcaで並行作業を分担する"
+  short_description: "外部Workerを子Worktreeに分け、各担当の成果を親で検証・統合する"
+  default_prompt: "$orca-parallel-work を使い、この作業を子Worktreeの担当に分け、受け渡しを決めてから統合・検証まで進めてください。"
