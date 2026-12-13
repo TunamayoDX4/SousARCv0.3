@@ -1,7 +1,8 @@
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { ContextMenuProps, MenuAnchor, MenuItem } from './contextMenuTypes'
+import type { ContextMenuProps, MenuAnchor, MenuItem, MenuSnapshot } from './contextMenuTypes'
+import { composeMenu, menuSnapshot } from './menuStack'
 import './context-menu.css'
 
 export function contextMenuAnchor(event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>): MenuAnchor | null {
@@ -37,11 +38,14 @@ function menuRows(items: MenuItem[]): Row[] {
       continue
     }
     const children = item.kind === 'submenu' ? menuRows(item.items) : []
-    if (item.kind === 'submenu' && !children.length) continue
-    const name = item.kind + ':' + item.label
-    const occurrence = occurrences.get(name) ?? 0
-    occurrences.set(name, occurrence + 1)
-    rows.push({ item, children, separated, key: occurrence + ':' + name })
+    let key = 'id:' + item.id
+    if (item.id === undefined) {
+      const name = item.kind + ':' + item.label
+      const occurrence = occurrences.get(name) ?? 0
+      occurrences.set(name, occurrence + 1)
+      key = 'label:' + occurrence + ':' + name
+    }
+    rows.push({ item, children, separated, key })
     separated = false
   }
   return rows
@@ -49,6 +53,13 @@ function menuRows(items: MenuItem[]): Row[] {
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
 type Panel = HTMLUListElement
+const displayedMenus = new WeakMap<Panel, MenuItem[]>()
+
+export function currentContextMenu(): MenuSnapshot | null {
+  const menus = document.querySelectorAll<Panel>('body > .reader-context-menu')
+  const panel = menus[menus.length - 1]
+  return panel ? menuSnapshot(displayedMenus.get(panel) ?? []) : null
+}
 
 function panelsIn(root: Panel) {
   return [root, ...root.querySelectorAll<Panel>('[role="menu"]')]
@@ -130,7 +141,7 @@ export function ContextMenu({ anchor, items, label = 'コンテキストメニ�
   const closing = useRef(false)
   const hoverTimer = useRef<number | undefined>(undefined)
   const pointer = useRef<Point | null>(null)
-  const rows = useMemo(() => menuRows(items), [items])
+  const rows = useMemo(() => menuRows(composeMenu([{ op: 'add', items }])), [items])
 
   function cancelHover() {
     window.clearTimeout(hoverTimer.current)
@@ -166,6 +177,7 @@ export function ContextMenu({ anchor, items, label = 'コンテキストメニ�
       dismiss(true)
       return
     }
+    if (import.meta.env.DEV) displayedMenus.set(menu, items)
     const panels = panelsIn(menu)
     function position() {
       const visible = positionPanels(panels, anchor)

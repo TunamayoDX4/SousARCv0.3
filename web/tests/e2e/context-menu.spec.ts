@@ -15,10 +15,16 @@ test.beforeAll(async () => {
 })
 test.afterAll(async () => { await server?.close() })
 
-async function fixture(page: Page, query = '') {
+async function loadFixture(page: Page, query: string) {
+  await page.route('**/src/App.tsx*', route => route.fulfill({ contentType: 'text/javascript',
+    body: "export { default } from '/tests/e2e/fixtures/context-menu.tsx'" }))
   await page.route('**/fixture.html*', route => route.fulfill({ contentType: 'text/html',
-    body: '<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="/tests/e2e/fixtures/context-menu.tsx"></script>' }))
+    body: '<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="/src/main.tsx"></script>' }))
   await page.goto(origin + 'fixture.html' + query)
+}
+
+async function fixture(page: Page, query = '') {
+  await loadFixture(page, query)
   const trigger = page.getByRole('button', { name: 'Trigger' })
   await trigger.focus()
   return trigger
@@ -203,4 +209,55 @@ test('dismissal from a nonfocusable reading area restores the previously focused
   await expect(row(page, 'Destinations')).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(trigger).toBeFocused()
+})
+
+test('development inspection resolves coordinate layers and reports the latest displayed menu', async ({ page }) => {
+  await loadFixture(page, '?layers')
+  const parent = page.getByText('Layer parent')
+  const child = page.getByText('Layer child')
+  const input = page.getByRole('textbox', { name: 'Excluded input' })
+  const focus = page.getByRole('button', { name: 'Keep focus' })
+  const snapshotAt = async (location: Locator) => {
+    const { x, y, width, height } = await box(location)
+    return page.evaluate(([x, y]) => window.sousarcDebug!.contextMenuAt(x, y), [x + width / 2, y + height / 2])
+  }
+  const current = () => page.evaluate(() => window.sousarcDebug!.currentContextMenu())
+  const action = (id: string, label: string, disabled = false) => ({ kind: 'action', id, label, disabled, danger: false })
+  const structure = (base: string, ...extra: ReturnType<typeof action>[]) => ({ items: [
+    action('base', base), { kind: 'separator' },
+    { kind: 'submenu', id: 'tools', label: 'Tools', disabled: false, items: [action('read', 'Read'), ...extra] },
+  ] })
+  const expected = structure('Child action', action('write', 'Write pending', true))
+
+  await focus.focus()
+  await parent.evaluate(element => {
+    const selection = window.getSelection()!
+    selection.selectAllChildren(element)
+  })
+  expect(await snapshotAt(parent)).toEqual(structure('Parent action'))
+  expect(await snapshotAt(child)).toEqual(expected)
+  expect(await snapshotAt(input)).toBeNull()
+  expect(await snapshotAt(focus)).toEqual(structure('Parent action'))
+  expect(await page.evaluate(() => window.sousarcDebug!.contextMenuAt(0, -1))).toBeNull()
+  expect(await page.evaluate(() => window.getSelection()!.toString())).toBe('Layer parent')
+  await expect(focus).toBeFocused()
+  await expect(input).toHaveValue('Unchanged')
+  await expect(page.locator('#result')).toBeEmpty()
+  expect(await current()).toBeNull()
+
+  await child.click({ button: 'right' })
+  await expect(row(page, 'Child action')).toBeFocused()
+  expect(await current()).toEqual(expected)
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowRight')
+  await expect(row(page, 'Write pending')).toBeDisabled()
+  await page.evaluate(() => window.dispatchEvent(new Event('refresh-menu')))
+  await expect(row(page, 'Write')).toBeEnabled()
+  await expect(row(page, 'Read')).toBeFocused()
+  const updated = structure('Child action', action('write', 'Write'))
+  expect(await current()).toEqual(updated)
+  await row(page, 'Write').click()
+  await expect(page.locator('#result')).toHaveText('Write')
+  expect(await current()).toBeNull()
+  expect(await snapshotAt(child)).toEqual(updated)
 })

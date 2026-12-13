@@ -1,7 +1,7 @@
-import { StrictMode, useEffect, useState, type KeyboardEvent, type MouseEvent } from 'react'
-import { createRoot } from 'react-dom/client'
+import { StrictMode, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { ContextMenu, contextMenuAnchor } from '../../../src/reader/ContextMenu'
-import type { MenuAnchor, MenuItem } from '../../../src/reader/contextMenuTypes'
+import type { MenuAnchor, MenuHit, MenuItem } from '../../../src/reader/contextMenuTypes'
+import { registerMenuLayer, resolveMenu } from '../../../src/reader/menuStack'
 import '../../../src/theme.css'
 
 function Fixture() {
@@ -47,4 +47,56 @@ function Fixture() {
   </div>
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><Fixture /></StrictMode>)
+function LayeredFixture() {
+  const parent = useRef<HTMLElement>(null)
+  const child = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [allowed, setAllowed] = useState(false)
+  const [menu, setMenu] = useState<{ anchor: MenuAnchor; hit: MenuHit } | null>(null)
+  const [items, setItems] = useState<MenuItem[]>([])
+  const [result, setResult] = useState('')
+
+  useEffect(() => {
+    const refresh = () => setAllowed(true)
+    window.addEventListener('refresh-menu', refresh)
+    return () => window.removeEventListener('refresh-menu', refresh)
+  }, [])
+
+  useLayoutEffect(() => {
+    const action = (id: string, label: string, disabled = false): MenuItem => ({
+      kind: 'action', id, label, disabled, run: () => setResult(label),
+    })
+    const tools = (item: MenuItem): MenuItem => ({ kind: 'submenu', id: 'tools', label: 'Tools', items: [item] })
+    const unregisterParent = registerMenuLayer(parent.current!, () => [{ op: 'add', items: [
+      action('base', 'Parent action'), { kind: 'separator' }, tools(action('read', 'Read')),
+    ] }])
+    const unregisterChild = registerMenuLayer(child.current!, () => [{ op: 'add', items: [
+      action('base', 'Child action'), tools(action('write', allowed ? 'Write' : 'Write pending', !allowed)),
+    ] }])
+    const unregisterInput = registerMenuLayer(input.current!, () => [{ op: 'reset' }])
+    return () => { unregisterInput(); unregisterChild(); unregisterParent() }
+  }, [allowed])
+
+  useLayoutEffect(() => {
+    if (menu) setItems(resolveMenu(menu.hit))
+  }, [menu, allowed])
+
+  return <section ref={parent} style={{ padding: 40 }} onContextMenu={event => {
+    if (!(event.target instanceof Element)) return
+    const hit = { element: event.target, x: event.clientX, y: event.clientY, keyboard: false }
+    if (!resolveMenu(hit).length) return
+    const anchor = contextMenuAnchor(event)
+    if (anchor) setMenu({ anchor, hit })
+  }}>
+    <p>Layer parent</p>
+    <div ref={child}><p>Layer child</p><input ref={input} aria-label="Excluded input" defaultValue="Unchanged" /></div>
+    <button type="button">Keep focus</button>
+    <output id="result">{result}</output>
+    {menu && items.length > 0 && <ContextMenu anchor={menu.anchor} items={items} onClose={() => setMenu(null)} />}
+  </section>
+}
+
+export default function FixtureApp() {
+  const layers = new URLSearchParams(location.search).has('layers')
+  return <StrictMode>{layers ? <LayeredFixture /> : <Fixture />}</StrictMode>
+}
