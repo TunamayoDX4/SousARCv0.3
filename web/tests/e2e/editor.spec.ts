@@ -1990,7 +1990,11 @@ test('水平線をボタンと記法で挿入し、保存・閲覧・再編集�
   await page.keyboard.press('Control+z')
   await expect(body.locator('p').last()).toHaveText('---')
   await page.keyboard.press('Control+Shift+z')
+  await expect(body.locator('hr')).toHaveCount(2)
+  await expect(body.locator('.ProseMirror-gapcursor')).toHaveCount(1)
   await page.keyboard.insertText('末尾')
+  await expect(body.locator('hr')).toHaveCount(2)
+  await expect(body.locator('p')).toHaveText(['中間', '末尾'])
   await save(page, editPath(created.entry.key))
   const stored = (await snapshot(page, created.entry.key)).body!
   expect(stored.schema_version).toBe(6)

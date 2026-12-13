@@ -4,6 +4,7 @@ import { history, redo, undo } from 'prosemirror-history'
 import type { Mark, Node as PMNode, NodeType } from 'prosemirror-model'
 import { EditorState, NodeSelection, TextSelection, type Transaction } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
+import { blockCursorPlugin } from '../src/editor/blockCursor.ts'
 import { editorInputPlugin } from '../src/editor/editorInput.ts'
 import { identityPlugin } from '../src/editor/identity.ts'
 import { newKey, schema } from '../src/editor/schema.ts'
@@ -20,7 +21,7 @@ const item = (...blocks: PMNode[]) => n.list_item.create(null, blocks)
 
 function editor(...children: PMNode[]) {
   const doc = n.doc.create(null, n.root_section.create(null, [n.root_heading.create(null, txt('Root')), ...children]))
-  let state = EditorState.create({ doc, plugins: [identityPlugin, history(), editorInputPlugin] })
+  let state = EditorState.create({ doc, plugins: [identityPlugin, history(), blockCursorPlugin, editorInputPlugin] })
   const dispatch = (tr: Transaction) => { state = state.apply(tr); state.doc.check() }
   dispatch(state.tr.setNodeAttribute(0, 'anchor', newKey()).setMeta('addToHistory', false))
   const view = { get state() { return state }, dispatch, composing: false, editable: true, focus() {} } as EditorView
@@ -500,6 +501,9 @@ test('standalone rule preserves the paragraph key, exits the block and undoes as
   end.select(n.paragraph, 3)
   assert.ok(end.beforeinput('insertParagraph'))
   assert.equal(end.blocks.length, 1)
+  assert.equal(end.state.selection.toJSON().type, 'gapcursor')
+  assert.ok(undo(end.state, end.dispatch))
+  assert.ok(redo(end.state, end.dispatch))
   assert.equal(end.state.selection.toJSON().type, 'gapcursor')
   end.type('続き')
   assert.deepEqual(end.blocks.map(b => b.type.name), ['horizontal_rule', 'paragraph'])

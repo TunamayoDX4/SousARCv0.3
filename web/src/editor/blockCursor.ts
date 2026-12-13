@@ -1,6 +1,8 @@
 import { GapCursor, gapCursor } from 'prosemirror-gapcursor'
+import { isHistoryTransaction } from 'prosemirror-history'
 import type { Node as PMNode } from 'prosemirror-model'
 import { Plugin, Selection, TextSelection } from 'prosemirror-state'
+import { ReplaceStep } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
 import { afterBlock } from './blockPosition.ts'
 
@@ -81,6 +83,18 @@ function paragraph(view: EditorView) {
 const gap = gapCursor()
 export const blockCursorPlugin = new Plugin({
   view: exteriorClicks,
+  // History computes the redo selection with Selection.near(). At the end
+  // of a section this selects the rule itself, so typing would erase it.
+  appendTransaction(transactions, _before, state) {
+    const history = transactions.find(isHistoryTransaction)
+    if (!history) return
+    const rule = state.schema.nodes.horizontal_rule
+    const step = history.steps.find(s => s instanceof ReplaceStep &&
+      s.slice.size === 1 && s.slice.content.firstChild?.type === rule)
+    if (!(step instanceof ReplaceStep) || state.doc.nodeAt(step.from)?.type !== rule) return
+    const next = afterBlock(state.doc, step.from + 1)
+    if (!state.selection.eq(next)) return state.tr.setSelection(next)
+  },
   props: {
     decorations: gap.props.decorations,
     handleKeyDown(view, event) {
