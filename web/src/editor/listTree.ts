@@ -1,7 +1,7 @@
-import { isHistoryTransaction } from 'prosemirror-history'
-import { NodeRange, type Node as PMNode } from 'prosemirror-model'
-import { Plugin, type Transaction } from 'prosemirror-state'
-import { AddMarkStep, RemoveMarkStep } from 'prosemirror-transform'
+import { isHistoryTransaction, redoDepth } from 'prosemirror-history'
+import { NodeRange, Slice, type Node as PMNode } from 'prosemirror-model'
+import { Plugin, TextSelection, type Transaction } from 'prosemirror-state'
+import { AddMarkStep, RemoveMarkStep, ReplaceAroundStep, ReplaceStep } from 'prosemirror-transform'
 import { schema } from './schema.ts'
 
 const n = schema.nodes
@@ -16,6 +16,10 @@ function repairItem(tr: Transaction, item: PMNode, pos: number, index: number) {
   if (index > 0) {
     // Append the item's blocks to its previous sibling, keeping their keys.
     tr.join(pos)
+  } else if (item.childCount === 1 && item.firstChild!.type === tr.doc.resolve(pos).parent.type) {
+    // Promote in place so the outer list keeps its identity.
+    const end = pos + item.nodeSize
+    tr.step(new ReplaceAroundStep(pos, end, pos + 2, end - 2, Slice.empty, 0, true))
   } else {
     // Unwrap the leading item and its list, leaving later siblings in
     // their original list. A different kind of child list stays separate.
@@ -79,11 +83,27 @@ function normalize(tr: Transaction, from: number, to: number) {
 }
 
 export const listTreePlugin = new Plugin({
-  appendTransaction(transactions, _before, after) {
+  appendTransaction(transactions, before, after) {
     // Run before identity repair. Undo must be able to restore a legacy
     // list exactly, and selection changes must never rewrite a document.
     const edit = transactions[0]
-    if (!edit.docChanged || edit.getMeta('appendedTransaction') || isHistoryTransaction(edit)) return
+    if (!edit.docChanged || edit.getMeta('appendedTransaction')) return
+    if (isHistoryTransaction(edit)) {
+      // Redo normally selects the last changed boundary, which may be
+      // a different item when list joins followed an inline edit.
+      const first = edit.steps[0]
+      if (redoDepth(before) > redoDepth(after) && edit.steps.length > 1 && first instanceof ReplaceStep) {
+        const start = before.doc.resolve(first.from)
+        if (start.parent.type === n.paragraph && start.node(-1).type === n.list_item &&
+            start.sameParent(before.doc.resolve(first.to))) {
+          const pos = edit.mapping.map(first.to)
+          if (after.doc.resolve(pos).parent.type === n.paragraph && pos !== after.selection.head) {
+            return after.tr.setSelection(TextSelection.create(after.doc, pos))
+          }
+        }
+      }
+      return
+    }
     const tr = after.tr
     edit.mapping.maps.forEach((map, i) => {
       const rest = edit.mapping.slice(i + 1)
