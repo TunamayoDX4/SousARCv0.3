@@ -14,6 +14,7 @@ import { nextCell } from './tableCommands.ts'
 
 const n = schema.nodes
 const advanceCell = nextCell(1)
+const outdentListItem = liftListItem(n.list_item)
 
 // Keep string indices aligned with PM offsets, including invisible SSDF atoms.
 function inlineText(paragraph: PMNode) {
@@ -102,7 +103,21 @@ function backspace(view: EditorView) {
 
   const container = cursor.node(-1)
   if (container.type === n.list_item && container.childCount === 1) {
-    // Lift the paragraph itself so a nested item loses its bullet as well.
+    if (cursor.node(-3).type === n.list_item) {
+      return outdentListItem(state, tr => dispatchBlockChange(view, tr))
+    }
+
+    const list = cursor.node(-2)
+    const itemIndex = cursor.index(-2)
+    if (itemIndex > 0 && itemIndex < list.childCount - 1) {
+      const from = cursor.before(-1)
+      const tr = state.tr.delete(from, cursor.after(-1))
+      const previous = Selection.findFrom(tr.doc.resolve(from), -1, true)
+      if (!previous) return false
+      dispatchBlockChange(view, tr.setSelection(previous))
+      return true
+    }
+
     const range = cursor.blockRange()
     const target = range && liftTarget(range)
     if (!range || target === null) return false
@@ -163,7 +178,7 @@ function enter(view: EditorView, lineBreak: boolean) {
   }
   const inItem = $from.node(-1).type === n.list_item
   if (inItem && selection.empty && !text.trim() && $from.node(-1).childCount === 1) {
-    return liftListItem(n.list_item)(state, tr => {
+    return outdentListItem(state, tr => {
       const cursor = tr.selection.$from
       apply(clearEmptyItemText(tr, cursor.start(), cursor.end()))
     })

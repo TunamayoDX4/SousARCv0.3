@@ -1561,7 +1561,7 @@ test('段落とリストの余白から連続削除しても、残りの本文�
   await expect(reader.locator('section > p')).toHaveText('覚え')
 })
 
-test('空の見出しとリスト項目は空段落を経てBackspaceで削除できる', async ({ page, library }) => {
+test('空の見出しを段落に変え、リストの中間にある空項目を直接削除できる', async ({ page, library }) => {
   const title = '空段落への変換'
   const created = await create(page, title)
   const path = editPath(created.entry.key)
@@ -1607,16 +1607,62 @@ test('空の見出しとリスト項目は空段落を経てBackspaceで削除�
   await page.keyboard.press('Backspace')
   await expect(items).toHaveText(['最初', '', '最後'])
   await page.keyboard.press('Backspace')
-  await expect(body.locator('ol')).toHaveCount(2)
-  await expect(paragraphs.last()).toHaveText('')
-  await page.keyboard.press('Backspace')
   await expect(body.locator('ol')).toHaveCount(1)
+  await expect(items).toHaveText(['最初', '最後'])
   await expect(paragraphs).toHaveText(['先行段落。', '節の本文'])
   await page.keyboard.insertText('。')
   await expect(items).toHaveText(['最初。', '最後'])
   await save(page, path)
   await view(page, title)
   await expect(article(page, title).locator('ol li')).toHaveText(['最初。', '最後'])
+})
+
+test('入れ子の空項目をBackspaceで一段戻して段落に変え、保存して読み直せる', async ({ page, library }) => {
+  const title = 'リストのネスト解除'
+  const created = await create(page, title)
+  const body = bodyEditor(page)
+  const listHTML = (tag: 'ul' | 'ol') =>
+    `<${tag}><li>A</li><li>B</li><li><p>C</p><${tag}><li>D</li><li>E</li></${tag}></li></${tag}>`
+  await body.locator('p').click()
+  await body.evaluate((el, html) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/html', html)
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+  }, listHTML('ul') + '<p>区切り</p>' + listHTML('ol'))
+
+  for (const tag of ['ul', 'ol'] as const) {
+    const list = body.locator('section > ' + tag)
+    const outer = list.locator(':scope > li > p')
+    const nested = list.locator(`:scope > li > ${tag} > li > p`)
+    await nested.last().click()
+    await page.keyboard.press('End')
+    await page.keyboard.press('Backspace')
+    await expect(nested).toHaveText(['D', ''])
+    await expect(outer).toHaveText(['A', 'B', 'C'])
+
+    await page.keyboard.press('Backspace')
+    await expect(nested).toHaveText(['D'])
+    await expect(outer).toHaveText(['A', 'B', 'C', ''])
+    await page.keyboard.press('Backspace')
+    await expect(outer).toHaveText(['A', 'B', 'C'])
+    const afterList = body.locator('section > ' + tag + ' + p')
+    await expect(afterList).toHaveText('')
+    await page.keyboard.insertText(tag + 'の次の段落')
+    await expect(afterList).toHaveText(tag + 'の次の段落')
+  }
+
+  await save(page, editPath(created.entry.key))
+  const saved = (await snapshot(page, created.entry.key)).body!['doc-root']
+  expectNodeKeys(saved, new Set())
+  expect(saved.children.map(node => node.type)).toEqual(['list', 'paragraph', 'paragraph', 'list', 'paragraph'])
+  await view(page, title)
+  await page.reload()
+  const reader = article(page, title).locator('.reader-content')
+  for (const tag of ['ul', 'ol'] as const) {
+    await expect(reader.locator(`section > ${tag} > li > p`)).toHaveText(['A', 'B', 'C'])
+    await expect(reader.locator(`section > ${tag} > li > ${tag} > li`)).toHaveText('D')
+    await expect(reader.locator(`section > ${tag} + p`)).toHaveText(tag + 'の次の段落')
+  }
 })
 
 test('表セルでは Enter で順に移動し、Shift+Enter でセル内を改行する', async ({ page, library }) => {
