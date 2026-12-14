@@ -1499,15 +1499,17 @@ test('行末のMarkdown確定を取り消し、段落内改行とリストを保
   await page.keyboard.insertText('青森')
   await page.keyboard.press('Enter')
   await page.keyboard.press('Enter')
-  await expect(body.locator('li')).toHaveText(['プリン', 'リンゴ青森'])
-  await expect(body.locator('li').last().locator('br')).toHaveCount(1)
+  const items = ['プリン', 'リンゴ青森', '', '']
+  await expect(body.locator('li')).toHaveText(items)
+  await expect(body.locator('li').nth(1).locator('br')).toHaveCount(1)
   await save(page, editPath(created.entry.key))
   await view(page, title)
   await page.reload()
   const reader = article(page, title)
   await expect(reader.locator('h2')).toHaveText(heading)
   await expect(reader.locator('section:has(> h2) > p').first().locator('br')).toHaveCount(1)
-  await expect(reader.locator('li').last().locator('br')).toHaveCount(1)
+  await expect(reader.locator('.reader-content li')).toHaveText(items)
+  await expect(reader.locator('.reader-content li').nth(1).locator('br')).toHaveCount(1)
 })
 
 test('段落とリストの余白から連続削除しても、残りの本文を保存して読み直せる', async ({ page, library }) => {
@@ -1617,18 +1619,72 @@ test('空の見出しを段落に変え、リストの中間にある空項目�
   await expect(article(page, title).locator('ol li')).toHaveText(['最初。', '最後'])
 })
 
-test('入れ子の空項目をBackspaceで一段戻して段落に変え、保存して読み直せる', async ({ page, library }) => {
-  const title = 'リストのネスト解除'
-  const created = await create(page, title)
-  const body = bodyEditor(page)
+async function pasteNestedLists(body: Locator, withFollowingItem = false) {
   const listHTML = (tag: 'ul' | 'ol') =>
-    `<${tag}><li>A</li><li>B</li><li><p>C</p><${tag}><li>D</li><li>E</li></${tag}></li></${tag}>`
+    `<${tag}><li>A</li><li>B</li><li><p>C</p><${tag}><li>D</li><li>E</li>` +
+    (withFollowingItem ? '<li>F</li>' : '') + `</${tag}></li></${tag}>`
   await body.locator('p').click()
   await body.evaluate((el, html) => {
     const clipboardData = new DataTransfer()
     clipboardData.setData('text/html', html)
     el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
   }, listHTML('ul') + '<p>区切り</p>' + listHTML('ol'))
+}
+
+test('Eを一段戻して削除するとCの下にDとFが並び、保存後もキーと階層を保つ', async ({ page, library }) => {
+  const title = '子リストの引き継ぎ'
+  const created = await create(page, title)
+  const body = bodyEditor(page)
+  await pasteNestedLists(body, true)
+  const path = editPath(created.entry.key)
+  await save(page, path)
+  const expected = (await snapshot(page, created.entry.key)).body!['doc-root']
+  for (const [index, tag] of [[0, 'ul'], [2, 'ol']] as const) {
+    const outer = body.locator(`section > ${tag} > li`)
+    const children = outer.nth(2).locator(`:scope > ${tag} > li > p`)
+    await expect(children).toHaveText(['D', 'E', 'F'])
+    await children.nth(1).click()
+    await page.keyboard.press('End')
+    await page.keyboard.press('Shift+Tab')
+    await expect(outer.locator(':scope > p')).toHaveText(['A', 'B', 'C', 'E'])
+    await expect(outer.last().locator(`:scope > ${tag} > li > p`)).toHaveText('F')
+    await page.keyboard.press('Backspace')
+    await expect(outer.last().locator(':scope > p')).toHaveText('')
+    await page.keyboard.press('Backspace')
+    await expect(outer).toHaveCount(3)
+    await expect(children).toHaveText(['D', 'F'])
+    expect(await children.first().evaluate(el => el.contains(getSelection()?.focusNode ?? null) &&
+      getSelection()?.focusOffset === 1)).toBe(true)
+    await page.keyboard.press('Control+z')
+    await expect(outer.last().locator(`:scope > ${tag} > li > p`)).toHaveText('F')
+    await page.keyboard.press('Control+Shift+z')
+    await expect(children).toHaveText(['D', 'F'])
+
+    const list = expected.children[index]
+    if (list.type !== 'list') throw Error('Missing outer list')
+    const nested = list.children[2].children[1]
+    if (nested.type !== 'list') throw Error('Missing nested list')
+    nested.children.splice(1, 1)
+  }
+  await save(page, path)
+  const saved = (await snapshot(page, created.entry.key)).body!['doc-root']
+  expectNodeKeys(saved, new Set())
+  expect(saved).toEqual(expected)
+  await view(page, title)
+  await page.reload()
+  const reader = article(page, title).locator('.reader-content')
+  for (const tag of ['ul', 'ol']) {
+    const outer = reader.locator(`section > ${tag} > li`)
+    await expect(outer).toHaveCount(3)
+    await expect(outer.last().locator(`:scope > ${tag} > li`)).toHaveText(['D', 'F'])
+  }
+})
+
+test('入れ子の空項目をBackspaceで一段戻して段落に変え、保存して読み直せる', async ({ page, library }) => {
+  const title = 'リストのネスト解除'
+  const created = await create(page, title)
+  const body = bodyEditor(page)
+  await pasteNestedLists(body)
 
   for (const tag of ['ul', 'ol'] as const) {
     const list = body.locator('section > ' + tag)
