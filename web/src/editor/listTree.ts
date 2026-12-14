@@ -1,7 +1,8 @@
 import { isHistoryTransaction, redoDepth } from 'prosemirror-history'
 import { NodeRange, Slice, type Node as PMNode } from 'prosemirror-model'
-import { Plugin, TextSelection, type Transaction } from 'prosemirror-state'
+import { Plugin, TextSelection, type Selection, type Transaction } from 'prosemirror-state'
 import { AddMarkStep, RemoveMarkStep, ReplaceAroundStep, ReplaceStep } from 'prosemirror-transform'
+import { emptyParentDestination } from './blockPosition.ts'
 import { schema } from './schema.ts'
 
 const n = schema.nodes
@@ -82,6 +83,26 @@ function normalize(tr: Transaction, from: number, to: number) {
   }
 }
 
+// Redo selects the last structural step, which can be far from the
+// edit that caused the joins. Resolve the caret from the original edit.
+function redoListCursor(edit: Transaction, selection: Selection) {
+  const cursor = selection instanceof TextSelection && selection.$cursor
+  if (cursor && cursor.parent.type === n.paragraph && !cursor.parent.content.size &&
+      cursor.node(-1).type === n.list_item && cursor.node(-1).childCount > 1 &&
+      cursor.node(-1).children.every(node => node === cursor.parent || isList(node)) &&
+      edit.mapping.mapResult(cursor.pos).deletedAcross) {
+    return emptyParentDestination(cursor)?.map(edit.doc, edit.mapping)
+  }
+  const first = edit.steps[0]
+  if (edit.steps.length < 2 || !(first instanceof ReplaceStep)) return
+  const start = edit.before.resolve(first.from)
+  if (start.parent.type === n.paragraph && start.node(-1).type === n.list_item &&
+      start.sameParent(edit.before.resolve(first.to))) {
+    const pos = edit.mapping.map(first.to)
+    if (edit.doc.resolve(pos).parent.type === n.paragraph) return TextSelection.create(edit.doc, pos)
+  }
+}
+
 export const listTreePlugin = new Plugin({
   appendTransaction(transactions, before, after) {
     // Run before identity repair. Undo must be able to restore a legacy
@@ -89,19 +110,9 @@ export const listTreePlugin = new Plugin({
     const edit = transactions[0]
     if (!edit.docChanged || edit.getMeta('appendedTransaction')) return
     if (isHistoryTransaction(edit)) {
-      // Redo normally selects the last changed boundary, which may be
-      // a different item when list joins followed an inline edit.
-      const first = edit.steps[0]
-      if (redoDepth(before) > redoDepth(after) && edit.steps.length > 1 && first instanceof ReplaceStep) {
-        const start = before.doc.resolve(first.from)
-        if (start.parent.type === n.paragraph && start.node(-1).type === n.list_item &&
-            start.sameParent(before.doc.resolve(first.to))) {
-          const pos = edit.mapping.map(first.to)
-          if (after.doc.resolve(pos).parent.type === n.paragraph && pos !== after.selection.head) {
-            return after.tr.setSelection(TextSelection.create(after.doc, pos))
-          }
-        }
-      }
+      if (redoDepth(before) <= redoDepth(after)) return
+      const next = redoListCursor(edit, before.selection)
+      if (next && !next.eq(after.selection)) return after.tr.setSelection(next)
       return
     }
     const tr = after.tr

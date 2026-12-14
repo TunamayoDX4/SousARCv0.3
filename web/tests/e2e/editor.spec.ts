@@ -1619,23 +1619,52 @@ test('空の見出しを段落に変え、リストの中間にある空項目�
   await expect(article(page, title).locator('ol li')).toHaveText(['最初。', '最後'])
 })
 
-async function pasteNestedLists(body: Locator, withFollowingItem = false) {
-  const listHTML = (tag: 'ul' | 'ol') =>
-    `<${tag}><li>A</li><li>B</li><li><p>C</p><${tag}><li>D</li><li>E</li>` +
-    (withFollowingItem ? '<li>F</li>' : '') + `</${tag}></li></${tag}>`
+async function pasteLists(body: Locator, html: string) {
   await body.locator('p').click()
   await body.evaluate((el, html) => {
     const clipboardData = new DataTransfer()
     clipboardData.setData('text/html', html)
     el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
-  }, listHTML('ul') + '<p>区切り</p>' + listHTML('ol'))
+  }, html)
 }
+
+function nestedLists(withFollowingItem = false) {
+  const listHTML = (tag: 'ul' | 'ol') =>
+    `<${tag}><li>A</li><li>B</li><li><p>C</p><${tag}><li>D</li><li>E</li>` +
+    (withFollowingItem ? '<li>F</li>' : '') + `</${tag}></li></${tag}>`
+  return listHTML('ul') + '<p>区切り</p>' + listHTML('ol')
+}
+
+test('連続リストの貼り付けと切り取り後も異種の境界ではカーソルだけが移る', async ({ page, library }) => {
+  await create(page, '連続リスト')
+  const body = bodyEditor(page)
+  await pasteLists(body, '<ul><li>A</li></ul><ul><li>B</li></ul><ol><li>C</li></ol>')
+  const bullets = body.locator('section > ul')
+  const numbers = body.locator('section > ol')
+  await expect(bullets).toHaveCount(1)
+  await expect(bullets.locator('li')).toHaveText(['A', 'B'])
+  await selectContents(bullets.locator('p').last())
+  await page.keyboard.press('Control+x')
+  await expect(bullets.locator('li')).toHaveText(['A', ''])
+  await page.keyboard.press('Control+z')
+  await expect(bullets.locator('li')).toHaveText(['A', 'B'])
+  await bullets.locator('p').last().click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Delete')
+  await page.keyboard.insertText('前')
+  await expect(numbers.locator('li')).toHaveText('前C')
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.insertText('後')
+  await expect(bullets.locator('li')).toHaveText(['A', 'B後'])
+  await expect(numbers.locator('li')).toHaveText('前C')
+})
 
 test('Eを一段戻して削除するとCの下にDとFが並び、保存後もキーと階層を保つ', async ({ page, library }) => {
   const title = '子リストの引き継ぎ'
   const created = await create(page, title)
   const body = bodyEditor(page)
-  await pasteNestedLists(body, true)
+  await pasteLists(body, nestedLists(true))
   const path = editPath(created.entry.key)
   await save(page, path)
   const expected = (await snapshot(page, created.entry.key)).body!['doc-root']
@@ -1684,7 +1713,7 @@ test('入れ子の空項目をBackspaceで一段戻して段落に変え、保�
   const title = 'リストのネスト解除'
   const created = await create(page, title)
   const body = bodyEditor(page)
-  await pasteNestedLists(body)
+  await pasteLists(body, nestedLists())
 
   for (const tag of ['ul', 'ol'] as const) {
     const list = body.locator('section > ' + tag)
