@@ -20,9 +20,11 @@ SSDF v6 にキーを持つ葉ブロック `{type: "horizontal_rule", key}` を�
 
 設定はエディター内のノード型のみに持たせる。ProseMirror の [createGapCursor](https://github.com/ProseMirror/prosemirror-gapcursor/blob/master/src/gapcursor.ts) は前後両側で判定されるため、片側の操作を決めるこの設定とは独立に保つ。取り消しや位置の再計算で無効な末尾に GapCursor が復元されたときも同じ規則を適用する。
 
+例えば水平線の直後にコードだけのリストを挿入すると、元のカーソルがリストの後ろに移されることがある。リスト内にも直後にも移動先がなく、元の選択を新しい文書に移しても同じ問題が起こる場合は、同じ親の中でリストの手前まで戻す。
+
 ### 実装の分担
 
-- [挿入位置の決定](../../web/src/editor/commands.ts#L56)と[ブロック直後の選択](../../web/src/editor/blockPosition.ts#L7)を共通化した。[ブロック境界のプラグイン](../../web/src/editor/blockCursor.ts#L84)はProseMirrorのGapCursorの描画とIME処理を利用し、通常の段落間のクリックや矢印キーには介入しない。
+- [挿入位置の決定](../../web/src/editor/commands.ts#L56)と[ブロック直後の選択](../../web/src/editor/blockPosition.ts#L35)を共通化した。[ブロック境界のプラグイン](../../web/src/editor/blockCursor.ts#L99)はProseMirrorのGapCursorの描画とIME処理を利用し、通常の段落間のクリックや矢印キーには介入しない。
 - [コードの入力処理](../../web/src/editor/codeBlock.ts)はCodeMirrorと本文の両方が空であることを検査し、[ブロックの削除](../../web/src/editor/blockDeletion.ts#L21)を本文側の履歴に記録する。行内要素では[入力待ちの書式と削除後に残る書式](../../web/src/editor/inlineDeletion.ts#L25)を分けて扱う。文字を消す単位はブラウザーに従う。
 - [Reactの表示](../../web/src/reader/ContextMenu.tsx)はポータルを使うため、メニューを組み立てるときは右クリックした元要素から親をたどる。[編集メニュー](../../web/src/editor/editorMenuTarget.ts#L91)は開く前に対象を計算し、実際に開く場合だけ選択を変更する。
 
