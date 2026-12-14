@@ -18,17 +18,22 @@ const p = (value: string): Block => ({ type: 'paragraph', key: newKey(), childre
 const code = (text = ''): Block => ({ type: 'code_block', key: newKey(), language: 'plaintext', text })
 const rule = (): Block => ({ type: 'horizontal_rule', key: newKey() })
 const quote = (...children: Block[]): Block => ({ type: 'quote', key: newKey(), children })
-const list = (ordered: boolean, ...children: Block[]): Block => ({
-  type: 'list', key: newKey(), ordered, children: children.length ? [{ type: 'list_item', key: newKey(), children }] : [],
+const list = (ordered: boolean, ...items: Block[][]): Block => ({
+  type: 'list', key: newKey(), ordered, children: items.map(children => ({ type: 'list_item', key: newKey(), children })),
 })
 const table = (value?: string): Block => ({
   type: 'table', header_position: 'none', anchor: newKey(), children: value === undefined ? [] :
     [{ type: 'table_row', key: newKey(), children: [{ type: 'table_cell', key: newKey(), children: [text(value)] }] }],
 })
 const examples: Record<string, Block[]> = {
-  blocks: [code(), code('code'), table(), table('cell'), quote(), quote(p('quote')), list(false), list(false, p('bullet')),
-    list(true), list(true, p('ordered')), rule()],
-  nested: [quote(code(), table('cell'), list(true, rule(), code('last'))), p('next')],
+  blocks: [code(), code('code'), table(), table('cell'), quote(), quote(p('quote')), rule(),
+    list(false), list(false, [p('bullet')]), list(true), list(true, [p('ordered')])],
+  nested: [quote(code(), table('cell'), list(true, [rule(), list(false, [code('last')])]), p('inside')), p('next')],
+  mixed: [rule(), list(false,
+    [code('lead')],
+    [p('first'), list(true, [p('middle')], [p('last'), code('tail')])],
+    [table('cell')],
+  ), p('next')],
   prose: [p('one'), p('two')],
   arrows: [p('start'), code('code'), p('end')],
   input: [code('left'), code('right')],
@@ -50,6 +55,7 @@ export function cursor() {
   return {
     type: selection.toJSON().type, parent: $from.parent.type.name, index: $from.index(),
     before: $from.nodeBefore?.type.name, offset: $from.parentOffset, empty: selection.empty,
+    anchor: selection.anchor, head: selection.head, text: $from.parent.textContent,
     unchanged: doc.eq(state.doc), history: undoDepth(view.state),
   }
 }

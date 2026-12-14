@@ -23,6 +23,8 @@ async function fixture(page: Page, example: string) {
 }
 
 const read = (page: Page): Promise<ReturnType<typeof cursor>> => page.evaluate(() => window.cursor())
+const caret = (text: string, offset = text.length) => ({ type: 'text', parent: 'paragraph', empty: true, text, offset })
+
 async function outside(block: Locator, side: 'right' | 'below' = 'below') {
   await block.evaluate(el => el.scrollIntoView({ block: 'center' }))
   const { x, y, width, height } = (await block.boundingBox())!
@@ -34,8 +36,7 @@ async function outside(block: Locator, side: 'right' | 'below' = 'below') {
 test('right and lower margins of consecutive empty and filled blocks target exactly that block after scrolling', async ({ page }) => {
   await fixture(page, 'blocks')
   const blocks = page.locator('.richtext-body > section > :not(h1, .ProseMirror-widget)')
-  const types = ['code_block', 'code_block', 'table', 'table', 'quote', 'quote',
-    'bullet_list', 'bullet_list', 'ordered_list', 'ordered_list', 'horizontal_rule']
+  const types = ['code_block', 'code_block', 'table', 'table', 'quote', 'quote', 'horizontal_rule']
   for (const [index, before] of types.entries()) {
     for (const side of ['right', 'below'] as const) {
       await outside(blocks.nth(index), side)
@@ -46,6 +47,76 @@ test('right and lower margins of consecutive empty and filled blocks target exac
       await expect(page.locator('.ProseMirror-focused .ProseMirror-gapcursor')).toHaveCount(1)
     }
   }
+})
+
+test('margins of empty and code-only lists without a sibling paragraph preserve the exact text range', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  for (const [name, ...selectors] of [['blocks', 'ul:empty', 'ol:empty'], ['nested', 'ul']]) {
+    await fixture(page, name)
+    await page.locator('h1').click()
+    await page.keyboard.press('Shift+ArrowLeft')
+    await expect.poll(() => read(page)).toMatchObject({ type: 'text', empty: false, unchanged: true, history: 0 })
+    const range = await read(page)
+    for (const selector of selectors) {
+      for (const side of ['right', 'below'] as const) {
+        await outside(page.locator(selector), side)
+        expect(await read(page), selector + ' ' + side).toEqual(range)
+      }
+    }
+  }
+  expect(errors).toEqual([])
+})
+
+test('right and lower margins of filled lists place the caret at their own paragraph end', async ({ page }) => {
+  await fixture(page, 'blocks')
+  for (const side of ['right', 'below'] as const) {
+    for (const [tag, text] of [['ul', 'bullet'], ['ol', 'ordered']]) {
+      await outside(page.locator(tag).last(), side)
+      expect(await read(page), tag + ' ' + side).toMatchObject({ ...caret(text), unchanged: true, history: 0 })
+      await expect(page.locator('.richtext-body')).toBeFocused()
+      await expect(page.locator('.ProseMirror-gapcursor')).toHaveCount(0)
+    }
+  }
+})
+
+test('list margins skip trailing code and table items and prefer nested text over the next paragraph', async ({ page }) => {
+  await fixture(page, 'mixed')
+  await outside(page.locator('ol'), 'right')
+  expect(await read(page)).toMatchObject({ ...caret('last'), unchanged: true, history: 0 })
+  await page.locator('section > p').click()
+  await outside(page.locator('ul'))
+  const end = await read(page)
+  expect(end).toMatchObject({ ...caret('last'), unchanged: true, history: 0 })
+  await page.keyboard.insertText('!')
+  await expect(page.locator('p')).toHaveText(['first', 'middle', 'last!', 'next'])
+  expect(await read(page)).toMatchObject({ ...caret('last!'), history: 1 })
+  await page.keyboard.press('Control+z')
+  expect(await read(page)).toEqual(end)
+  await page.keyboard.press('Control+Shift+z')
+  expect(await read(page)).toMatchObject({ ...caret('last!'), history: 1 })
+})
+
+test('Delete before a list enters its first body paragraph, then deletes one character', async ({ page }) => {
+  await fixture(page, 'mixed')
+  await outside(page.locator('hr'))
+  expect(await read(page)).toMatchObject({ type: 'gapcursor', before: 'horizontal_rule' })
+  await page.keyboard.press('Delete')
+  expect(await read(page)).toMatchObject({ ...caret('first', 0), unchanged: true, history: 0 })
+  await page.keyboard.press('Delete')
+  await expect(page.locator('p')).toHaveText(['irst', 'middle', 'last', 'next'])
+  expect(await read(page)).toMatchObject({ ...caret('irst', 0), history: 1 })
+})
+
+test('a list without body paragraphs uses its next paragraph only on an outside click', async ({ page }) => {
+  await fixture(page, 'nested')
+  await outside(page.locator('ol'))
+  expect(await read(page)).toMatchObject({ ...caret('inside', 0), unchanged: true, history: 0 })
+  await outside(page.locator('.reader-table'))
+  const gap = await read(page)
+  expect(gap).toMatchObject({ type: 'gapcursor', before: 'table', unchanged: true, history: 0 })
+  await page.keyboard.press('Delete')
+  expect(await read(page)).toEqual(gap)
 })
 
 test('nested gaps stay in their context, but the outside of a quote uses its following paragraph', async ({ page }) => {
@@ -61,7 +132,7 @@ test('nested gaps stay in their context, but the outside of a quote uses its fol
   await outside(page.locator('blockquote'))
   expect(await read(page)).toMatchObject({ type: 'text', parent: 'paragraph', offset: 0, unchanged: true, history: 0 })
   await page.keyboard.insertText('prefix ')
-  await expect(page.locator('p')).toHaveText('prefix next')
+  await expect(page.locator('p')).toHaveText(['inside', 'prefix next'])
 })
 
 test('line ends still select text and clicks below the final line stay in its section', async ({ page }) => {
@@ -70,10 +141,25 @@ test('line ends still select text and clicks below the final line stay in its se
     const line = page.locator(tag)
     await line.click({ position: { x: 400, y: 12 } })
     expect(await read(page)).toMatchObject({ type: 'text', parent: before, offset: (await line.innerText()).length })
+    await page.keyboard.press('ArrowLeft')
     await page.mouse.click(320, 390)
-    expect(await read(page)).toMatchObject({ type: 'gapcursor', before, unchanged: true, history: 0 })
+    const target = name === 'paragraph' ? caret('last') : { type: 'gapcursor', before }
+    expect(await read(page)).toMatchObject({ ...target, unchanged: true, history: 0 })
     await page.keyboard.press('Enter')
     await expect(page.locator(tag + ' + p')).toHaveCount(1)
+  }
+})
+
+test('repeated Backspace from paragraph and list margins deletes only text, never selecting the block', async ({ page }) => {
+  for (const [name, tag, text] of [['paragraph', 'p', 'last'], ['blocks', 'ul', 'bullet'], ['blocks', 'ol', 'ordered']]) {
+    await fixture(page, name)
+    await outside(page.locator(tag).last())
+    expect(await read(page)).toMatchObject(caret(text))
+    for (let offset = text.length - 1; offset >= 0; offset--) {
+      await page.keyboard.press('Backspace')
+      await expect.poll(() => read(page)).toMatchObject(caret(text.slice(0, offset)))
+    }
+    await expect(page.locator(tag === 'p' ? 'section > p' : tag + ' > li > p')).toHaveText('')
   }
 })
 
