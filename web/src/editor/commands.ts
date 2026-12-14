@@ -74,9 +74,10 @@ export function insertBlock(node: PMNode): Command {
     if (!$pos.parent.canReplace($pos.index(), state.doc.resolve(at.to).index(), Fragment.from(node))) return false
     if (dispatch) {
       const tr = state.tr.replaceWith(at.from, at.to, node)
-      tr.setSelection(node.type === n.horizontal_rule
+      const next = node.type === n.horizontal_rule
         ? afterBlock(tr.doc, at.from + node.nodeSize)
-        : Selection.near(tr.doc.resolve(at.from + 1), 1))
+        : Selection.near(tr.doc.resolve(at.from + 1), 1)
+      if (next) tr.setSelection(next)
       dispatch(closeHistory(tr).scrollIntoView())
     }
     return true

@@ -1,10 +1,10 @@
 import { GapCursor, gapCursor } from 'prosemirror-gapcursor'
 import { isHistoryTransaction } from 'prosemirror-history'
 import type { Node as PMNode } from 'prosemirror-model'
-import { Plugin, Selection, TextSelection } from 'prosemirror-state'
+import { Plugin, Selection, TextSelection, type Transaction } from 'prosemirror-state'
 import { ReplaceStep } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
-import { afterBlock } from './blockPosition.ts'
+import { afterBlock, blockEndFallback } from './blockPosition.ts'
 
 const containers = 'section, blockquote, ul, ol, li'
 const blocks = '.sousarc-code, pre, .reader-table, hr, blockquote, ul, ol'
@@ -57,7 +57,9 @@ function exteriorClicks(view: EditorView) {
     const { state } = view
     if (!origin || origin.doc !== state.doc || event.defaultPrevented ||
         Math.hypot(origin.x - event.clientX, origin.y - event.clientY) > 4) return
-    view.dispatch(state.tr.setSelection(afterBlock(state.doc, origin.pos)).scrollIntoView())
+    const next = afterBlock(state.doc, origin.pos)
+    if (!next) return
+    view.dispatch(state.tr.setSelection(next).scrollIntoView())
     view.focus()
   }
   stage.addEventListener('mousedown', down, true)
@@ -78,22 +80,44 @@ function paragraph(view: EditorView) {
   return true
 }
 
+function previousSelection(selection: Selection, transactions: readonly Transaction[]) {
+  for (const tr of transactions) if (tr.docChanged) selection = selection.map(tr.doc, tr.mapping)
+  if (!(selection instanceof GapCursor) || !blockEndFallback(selection.$head.nodeBefore)) return selection
+  // Inserting a list at a gap can map the old gap to the same unusable end.
+  // Walk back over lists without a destination, staying inside this parent.
+  let $pos = selection.$head
+  for (;;) {
+    const next = afterBlock($pos.doc, $pos.pos)
+    if (next || !$pos.nodeBefore) return next
+    $pos = $pos.doc.resolve($pos.pos - $pos.nodeBefore.nodeSize)
+  }
+}
+
 // Use the package's caret and composition support only. Its general click and
 // arrow handlers would also create gaps between ordinary text paragraphs.
 const gap = gapCursor()
 export const blockCursorPlugin = new Plugin({
   view: exteriorClicks,
-  // History computes the redo selection with Selection.near(). At the end
-  // of a section this selects the rule itself, so typing would erase it.
-  appendTransaction(transactions, _before, state) {
+  appendTransaction(transactions, before, state) {
+    const { selection } = state
+    if (selection instanceof GapCursor) {
+      if (!blockEndFallback(selection.$head.nodeBefore)) return
+      const next = afterBlock(state.doc, selection.head) ?? previousSelection(before.selection, transactions)
+      if (next && !selection.eq(next)) return state.tr.setSelection(next).setMeta('addToHistory', false)
+      return
+    }
+
+    // History computes the redo selection with Selection.near(). At the end
+    // of a section this selects the rule itself, so typing would erase it.
     const history = transactions.find(isHistoryTransaction)
     if (!history) return
     const rule = state.schema.nodes.horizontal_rule
     const step = history.steps.find(s => s instanceof ReplaceStep &&
       s.slice.size === 1 && s.slice.content.firstChild?.type === rule)
     if (!(step instanceof ReplaceStep) || state.doc.nodeAt(step.from)?.type !== rule) return
+    if (!selection.eq(Selection.near(state.doc.resolve(step.from + 1)))) return
     const next = afterBlock(state.doc, step.from + 1)
-    if (!state.selection.eq(next)) return state.tr.setSelection(next)
+    if (next && !selection.eq(next)) return state.tr.setSelection(next)
   },
   props: {
     decorations: gap.props.decorations,

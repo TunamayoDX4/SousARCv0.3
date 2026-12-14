@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { history, redo, undo } from 'prosemirror-history'
+import { GapCursor } from 'prosemirror-gapcursor'
+import { history, redo, redoDepth, undo, undoDepth } from 'prosemirror-history'
 import type { Mark, Node as PMNode, NodeType } from 'prosemirror-model'
 import { EditorState, NodeSelection, TextSelection, type Transaction } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { blockCursorPlugin } from '../src/editor/blockCursor.ts'
+import { deleteBlock } from '../src/editor/blockDeletion.ts'
+import { insertRule } from '../src/editor/commands.ts'
 import { editorInputPlugin } from '../src/editor/editorInput.ts'
 import { identityPlugin } from '../src/editor/identity.ts'
 import { newKey, schema } from '../src/editor/schema.ts'
@@ -49,6 +52,7 @@ function editor(...children: PMNode[]) {
     get cursor() { return state.selection.$from },
     get blocks() { return state.doc.child(0).children.slice(1) },
     type(text: string) { dispatch(state.tr.insertText(text)) },
+    gap(pos: number) { dispatch(state.tr.setSelection(new GapCursor(state.doc.resolve(pos)))) },
     range(from: number, to: number) { dispatch(state.tr.setSelection(TextSelection.create(state.doc, from, to))) },
   }
 }
@@ -225,6 +229,40 @@ test('Backspace in an empty bullet or numbered item leaves a paragraph and then 
     assert.equal(e.cursor.parent, joined.child(0).child(0))
     assert.equal(e.cursor.parentOffset, 1)
   }
+})
+
+test('Backspace rejoins lists at the last body paragraph even when the earlier list ends in code', () => {
+  const list = n.ordered_list.create(null, [item(p(txt('前'), br())), item(n.code_block.create(null, txt('code')))])
+  const e = editor(list, p(), n.ordered_list.create(null, item(p(txt('後')))))
+  e.select(n.paragraph, 0, 1)
+  const original = e.state.doc
+  assert.ok(e.backspace())
+  assert.equal(e.blocks.length, 1)
+  assert.equal(e.blocks[0].childCount, 3)
+  assert.equal(e.cursor.parent, e.blocks[0].child(0).child(0))
+  assert.equal(e.cursor.parentOffset, 2)
+  assert.ok(undo(e.state, e.dispatch))
+  assert.ok(e.state.doc.eq(original))
+  assert.ok(redo(e.state, e.dispatch))
+  assert.equal(e.blocks[0].childCount, 3)
+})
+
+test('block deletion prefers a list paragraph and keeps the mapped selection without a destination', () => {
+  const list = n.bullet_list.create(null, item(p(txt('末尾')), n.horizontal_rule.create()))
+  const e = editor(list, n.code_block.create(), p(txt('後')))
+  e.select(n.code_block, 0)
+  assert.ok(e.backspace())
+  assert.equal(e.cursor.parent, e.blocks[0].child(0).child(0))
+  assert.equal(e.cursor.parentOffset, 2)
+
+  const empty = editor(p(txt('範囲')), n.bullet_list.create(), n.horizontal_rule.create())
+  const from = empty.position(n.paragraph) + 1
+  empty.range(from, from + 2)
+  const range = empty.state.selection
+  assert.ok(deleteBlock(empty.view, empty.position(n.horizontal_rule)))
+  assert.ok(empty.state.selection.eq(range))
+  assert.ok(undo(empty.state, empty.dispatch))
+  assert.ok(empty.state.selection.eq(range))
 })
 
 test('Backspace lifts an empty nested item to a regular paragraph inside its parent item', () => {
@@ -482,6 +520,164 @@ test('keyboard and mobile beforeinput handle empty-block Backspace once per inpu
     assert.ok(e.backspace())
     assert.deepEqual(e.blocks.map(node => node.textContent), ['前'])
   }
+})
+
+test('only gaps at disabled block ends are redirected, without adding history', () => {
+  const nested = n.ordered_list.create(null, item(p()))
+  const list = n.bullet_list.create(null, [item(p(txt('外')), nested), item(n.code_block.create())])
+  const e = editor(p(txt('前'), br(), n.empty_inline.create()), list, p(txt('後')))
+  const doc = e.state.doc
+  e.gap(e.position(n.bullet_list))
+  assert.equal(e.cursor.parent, e.blocks[0])
+  assert.equal(e.cursor.parentOffset, 3)
+  e.gap(e.position(n.paragraph, 3))
+  assert.equal(e.cursor.pos, e.position(n.paragraph, 2) + 1)
+  e.gap(e.position(n.paragraph))
+  assert.ok(e.state.selection instanceof GapCursor)
+  assert.equal(e.state.doc, doc)
+  assert.equal(undoDepth(e.state), 0)
+  assert.equal(redoDepth(e.state), 0)
+})
+
+test('Undo repairs an old list-end gap and leaves the edit available to Redo', () => {
+  const { doc } = editor(n.ordered_list.create(null, item(p(txt('本文')), n.horizontal_rule.create()))).state
+  const selection = new GapCursor(doc.resolve(doc.content.size - 1))
+  let state = EditorState.create({ doc, selection, plugins: [history(), blockCursorPlugin] })
+  const dispatch = (tr: Transaction) => { state = state.apply(tr) }
+  dispatch(state.tr.insertText('続き'))
+  const edited = state.doc
+  assert.ok(undo(state, dispatch))
+  assert.ok(state.doc.eq(doc))
+  assert.ok(state.selection instanceof TextSelection)
+  assert.equal(state.selection.$head.parent.textContent, '本文')
+  assert.equal(state.selection.$head.parentOffset, 2)
+  assert.equal(undoDepth(state), 0)
+  assert.equal(redoDepth(state), 1)
+  assert.ok(redo(state, dispatch))
+  assert.ok(state.doc.eq(edited))
+  assert.equal(undoDepth(state), 1)
+})
+
+test('gaps after empty lists use an adjacent paragraph or restore the prior range across edits', () => {
+  const e = editor(n.bullet_list.create(), p(txt('本文')), n.ordered_list.create(null, item()))
+  e.gap(e.position(n.paragraph))
+  assert.equal(e.cursor.parent, e.blocks[1])
+  assert.equal(e.cursor.parentOffset, 0)
+  e.range(e.cursor.pos + 2, e.cursor.pos)
+  const range = e.state.selection
+  const end = e.position(n.ordered_list) + e.blocks[2].nodeSize
+  e.gap(end)
+  assert.ok(e.state.selection.eq(range))
+  const tr = e.state.tr.insert(e.position(n.bullet_list), p(txt('追加')))
+  const mapped = tr.selection
+  e.dispatch(tr.setSelection(new GapCursor(tr.doc.resolve(tr.mapping.map(end)))))
+  assert.ok(e.state.selection.eq(mapped))
+  assert.equal(e.cursor.parent, e.blocks[2])
+  assert.equal(undoDepth(e.state), 1)
+})
+
+test('restoring a previous gap respects a paragraph newly inserted at its position', () => {
+  const e = editor(n.bullet_list.create())
+  const start = e.position(n.bullet_list)
+  e.gap(start)
+  const tr = e.state.tr.insert(start, p(txt('追加')))
+  e.dispatch(tr.setSelection(new GapCursor(tr.doc.resolve(tr.doc.content.size - 1))))
+  assert.equal(e.cursor.parent, e.blocks[0])
+  assert.equal(e.cursor.parentOffset, 2)
+})
+
+test('inserting lists without paragraphs at a gap keeps the gap before them', () => {
+  const list = n.ordered_list.create(null, item(n.code_block.create(null, txt('code'))))
+  for (const inserted of [list, [list, n.bullet_list.create()]]) {
+    const e = editor(n.horizontal_rule.create())
+    const pos = e.position(n.horizontal_rule) + 1
+    e.gap(pos)
+    e.dispatch(e.state.tr.insert(pos, inserted))
+    assert.ok(e.state.selection instanceof GapCursor)
+    assert.equal(e.cursor.pos, pos)
+    assert.equal(e.cursor.nodeAfter, e.blocks[1])
+    assert.equal(undoDepth(e.state), 1)
+  }
+})
+
+const forward = { key: 'Delete', keyCode: 46 }
+
+test('Delete before a list enters its first body paragraph exactly once for keyboard and beforeinput', () => {
+  const table = makeTable(null, 'none', n.caption.create(null, txt('題')), [blankRow(1)])
+  const nested = n.bullet_list.create(null, item(p(n.empty_inline.create(), txt('先頭'))))
+  for (const keyboard of [true, false]) {
+    const e = editor(n.horizontal_rule.create(), n.ordered_list.create(null, [
+      item(n.code_block.create(), table), item(nested), item(p(txt('末尾'))),
+    ]))
+    e.gap(e.position(n.ordered_list))
+    const original = e.state.doc
+    if (keyboard) {
+      assert.ok(e.key(forward))
+      assert.ok(e.beforeinput('deleteContentForward'))
+    } else {
+      assert.ok(e.beforeinput('deleteContentForward'))
+      const replay = { key: 'Delete', target: null } as KeyboardEvent
+      assert.ok(props.handleKeyDown!.call(editorInputPlugin, e.view, replay))
+    }
+    assert.equal(e.cursor.pos, e.position(n.paragraph) + 1)
+    assert.equal(e.state.doc, original)
+    assert.equal(undoDepth(e.state), 0)
+    // Only a fresh Delete removes the atom. Ordinary text is left to the browser.
+    assert.ok(e.key(forward))
+    assert.equal(e.cursor.nodeAfter!.text, '先頭')
+    assert.equal(e.key(forward), false)
+    assert.equal(e.beforeinput('deleteContentForward'), false)
+    assert.ok(undo(e.state, e.dispatch))
+    assert.ok(e.state.doc.eq(original))
+  }
+})
+
+test('a list with no body paragraph consumes Delete without crossing into the next block', () => {
+  for (const list of [n.bullet_list.create(), n.ordered_list.create(null, item(n.code_block.create()))]) {
+    const e = editor(list, p(txt('後')))
+    e.gap(e.position(list.type))
+    const original = e.state
+    assert.ok(e.beforeinput('deleteContentForward'))
+    assert.ok(e.key(forward))
+    assert.equal(e.state, original)
+  }
+})
+
+test('Delete leaves composition, modified keys, other gaps and explicit list selections alone', () => {
+  const e = editor(n.code_block.create(), n.bullet_list.create(null, item(p(txt('項目')))), p(txt('後')))
+  e.gap(e.position(n.code_block))
+  assert.equal(e.key(forward), false)
+  e.gap(e.position(n.bullet_list))
+  const original = e.state
+  assert.ok(e.key({ ...forward, isComposing: true }))
+  assert.equal(e.beforeinput('deleteContentForward'), false)
+  assert.equal(e.beforeinput('deleteContentForward', { isComposing: true }), false)
+  for (const modifier of [{ ctrlKey: true }, { shiftKey: true }]) {
+    assert.equal(e.key({ ...forward, ...modifier }), false)
+    assert.equal(e.beforeinput('deleteContentForward'), false)
+  }
+  assert.equal(e.state, original)
+  e.dispatch(e.state.tr.setSelection(NodeSelection.create(e.state.doc, e.position(n.bullet_list))))
+  assert.equal(e.key(forward), false)
+  assert.ok(e.state.selection instanceof NodeSelection)
+  e.range(e.position(n.paragraph) + 1, e.position(n.paragraph, 1) + 2)
+  const range = e.state
+  assert.equal(e.beforeinput('deleteContentForward'), false)
+  assert.equal(e.state, range)
+})
+
+test('Redo of a rule inserted before a list restores the gap and Delete can enter an empty paragraph', () => {
+  const e = editor(p(), n.bullet_list.create(null, item(p())))
+  e.select(n.paragraph, 0)
+  assert.ok(insertRule(e.state, e.dispatch))
+  assert.ok(e.state.selection instanceof GapCursor)
+  assert.ok(undo(e.state, e.dispatch))
+  assert.ok(redo(e.state, e.dispatch))
+  assert.ok(e.state.selection instanceof GapCursor)
+  assert.equal(e.cursor.pos, e.position(n.bullet_list))
+  assert.ok(e.key(forward))
+  assert.equal(e.cursor.pos, e.position(n.paragraph) + 1)
+  assert.equal(undoDepth(e.state), 1)
 })
 
 test('standalone rule preserves the paragraph key, exits the block and undoes as a single edit', () => {

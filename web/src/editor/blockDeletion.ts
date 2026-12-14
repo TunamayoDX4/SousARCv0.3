@@ -1,6 +1,6 @@
 import { closeHistory } from 'prosemirror-history'
 import type { Node as PMNode } from 'prosemirror-model'
-import { Selection, type Transaction } from 'prosemirror-state'
+import type { Transaction } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { afterBlock } from './blockPosition.ts'
 import { schema } from './schema.ts'
@@ -25,11 +25,8 @@ export function deleteBlock(view: EditorView, pos: number) {
   const node = state.doc.nodeAt(pos)
   if (!node || !deletableBlock(node)) return false
   const tr = state.tr.delete(pos, pos + node.nodeSize)
-  const boundary = tr.doc.resolve(pos)
-  const previous = boundary.nodeBefore
-  // Don't put the next keystroke inside the mandatory heading, table or code.
-  tr.setSelection(previous?.type === n.paragraph
-    ? Selection.near(boundary, -1) : afterBlock(tr.doc, pos))
+  const next = afterBlock(tr.doc, pos)
+  if (next) tr.setSelection(next)
   dispatchBlockChange(view, tr)
   view.focus()
   return true

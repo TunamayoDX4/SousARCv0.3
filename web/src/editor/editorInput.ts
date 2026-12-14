@@ -1,6 +1,7 @@
 import { createParagraphNear } from 'prosemirror-commands'
+import { GapCursor } from 'prosemirror-gapcursor'
 import { deleteBlock, deletableBlock, dispatchBlockChange } from './blockDeletion.ts'
-import { afterBlock } from './blockPosition.ts'
+import { afterBlock, blockEndFallback, listParagraphCursor } from './blockPosition.ts'
 import type { Node as PMNode, ResolvedPos } from 'prosemirror-model'
 import { liftListItem } from 'prosemirror-schema-list'
 import { NodeSelection, Plugin, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
@@ -38,7 +39,8 @@ function markdownTransaction(state: EditorState, text: string) {
   if (text === '---' && plain) {
     const rule = n.horizontal_rule.create({ key: paragraph.attrs.key })
     const tr = state.tr.replaceWith($from.before(), $from.after(), rule)
-    return tr.setSelection(afterBlock(tr.doc, $from.before() + rule.nodeSize))
+    const next = afterBlock(tr.doc, $from.before() + rule.nodeSize)
+    return next ? tr.setSelection(next) : tr
   }
   const match = /^(#{1,6}|[-*+]|1\.) /.exec(text)
   if (!match) return null
@@ -111,9 +113,10 @@ function backspace(view: EditorView) {
   const from = cursor.before()
   const tr = state.tr.delete(from, cursor.after())
   const boundary = tr.doc.resolve(from)
-  const previous = Selection.findFrom(boundary, -1)
-  if (!previous) return false
-  tr.setSelection(previous)
+  const fallback = blockEndFallback(boundary.nodeBefore)
+  const previous = fallback ? afterBlock(tr.doc, from) : Selection.findFrom(boundary, -1)
+  if (previous) tr.setSelection(previous)
+  else if (!fallback) return false
   // Rejoin a list split by the paragraph without adding an empty list item.
   const list = boundary.nodeBefore?.type
   if ((list === n.bullet_list || list === n.ordered_list) && boundary.nodeAfter?.type === list && canJoin(tr.doc, from)) {
@@ -182,9 +185,19 @@ function isEditorKey(key: string): key is EditorKey {
   return key === 'Enter' || key === 'Backspace' || key === 'Delete'
 }
 
-function edit(view: EditorView, key: EditorKey, lineBreak: boolean) {
-  if (key === 'Enter') return enter(view, lineBreak)
-  return deleteInline(view, key === 'Backspace') || (key === 'Backspace' && backspace(view))
+function edit(view: EditorView, key: EditorKey, shift: boolean) {
+  if (key === 'Enter') return enter(view, shift)
+  if (deleteInline(view, key === 'Backspace')) return true
+  if (key === 'Backspace') return backspace(view)
+
+  // Forward delete from a gap would otherwise select the entire list.
+  const { state } = view
+  const { selection } = state
+  if (shift || !(selection instanceof GapCursor) || blockEndFallback(selection.$head.nodeBefore) ||
+      blockEndFallback(selection.$head.nodeAfter) !== 'lastParagraphEnd') return false
+  const first = listParagraphCursor(selection.$head, 'first')
+  if (first) view.dispatch(state.tr.setSelection(first).scrollIntoView())
+  return true
 }
 
 export const editorInputPlugin = new Plugin({
@@ -212,7 +225,8 @@ export const editorInputPlugin = new Plugin({
           // Let the IME receive the key without running the later keymap.
           return true
         }
-        if (editingKey && (event.altKey || event.metaKey || event.ctrlKey)) pending.set(view, { source: 'modified' })
+        const shiftDelete = event.key === 'Delete' && event.shiftKey && view.state.selection instanceof GapCursor
+        if (editingKey && (event.altKey || event.metaKey || event.ctrlKey || shiftDelete)) pending.set(view, { source: 'modified' })
         return false
       },
       compositionend(view) {
