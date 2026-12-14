@@ -33,7 +33,7 @@ function editor(initial: List) {
   function select(index: number, offset = 0) {
     dispatch(state.tr.setSelection(TextSelection.create(state.doc, paragraphs()[index] + offset)))
   }
-  function press(key: 'Tab' | 'Shift+Tab' | 'Enter' | 'Backspace') {
+  function press(key: 'Tab' | 'Shift+Tab' | 'Enter' | 'Backspace' | 'Delete') {
     const shiftKey = key === 'Shift+Tab'
     const event = { key: shiftKey ? 'Tab' : key, shiftKey } as KeyboardEvent
     assert.ok(state.plugins.some(p => p.props.handleDOMEvents?.keydown?.call(p, view, event)) ||
@@ -59,6 +59,52 @@ function editor(initial: List) {
   }
   return { select, press, paragraphs, get doc() { return state.doc }, get cursor() { return state.selection.$head } }
 }
+
+test('Enter at either edge inserts a sibling, and Delete rejoins just that pair', () => {
+  for (const ordered of [false, true]) {
+    for (const values of [['A'], ['A', 'B', 'C']]) {
+      for (const index of values.keys()) for (const offset of [0, 1]) {
+        const e = editor(list(ordered, ...values.map(value => item(value))))
+        e.select(index, offset)
+        e.press('Enter')
+        const inserted = values.toSpliced(index + offset, 0, '')
+        assert.deepEqual(e.cursor.node(-2).children.map(i => i.textContent), inserted)
+        assert.deepEqual([e.cursor.index(-2), e.cursor.parentOffset], [index + 1, 0])
+        e.select(index, offset)
+        e.press('Delete')
+        assert.deepEqual(e.cursor.node(-2).children.map(i => i.textContent), values)
+        assert.deepEqual([e.cursor.index(-2), e.cursor.parentOffset], [index, offset])
+      }
+    }
+  }
+})
+
+test('Tab and Shift+Tab at every sibling position keep reading order and item identity', () => {
+  for (const ordered of [false, true]) for (const values of [['A'], ['A', 'B', 'C']]) {
+    const items = values.map(value => item(value))
+    for (const index of values.keys()) {
+      const child = list(!ordered, ...items)
+      const outer = list(ordered, item('P', child), item('Z'))
+      for (const key of ['Tab', 'Shift+Tab'] as const) {
+        const e = editor(outer)
+        e.select(index + 1, 1)
+        const before = e.doc
+        e.press(key)
+        assert.equal(e.doc.textContent, before.textContent)
+        assert.equal(e.cursor.node(-1).attrs.key, items[index].key)
+        assert.equal(e.cursor.parentOffset, 1)
+        if (key === 'Tab') {
+          if (!index) assert.equal(e.doc, before)
+          else assert.equal(e.cursor.node(-3).attrs.key, items[index - 1].key)
+        } else {
+          assert.equal(e.cursor.depth, 4)
+          assert.equal(e.cursor.index(-2), 1)
+          assert.equal(e.cursor.node(-1).textContent, values.slice(index).join(''))
+        }
+      }
+    }
+  }
+})
 
 test('Backspace on a first, middle, last or sole empty parent preserves keyed subtrees and list kinds', () => {
   for (const ordered of [false, true]) for (const mixed of [false, true]) {

@@ -144,6 +144,9 @@ test('Tab sinks a range into an empty child list and Shift+Tab keeps following i
     assert.ok(undo(e.state, e.dispatch) && e.state.doc.eq(original.doc))
     assert.ok(e.state.selection.eq(original.selection))
     assert.ok(redo(e.state, e.dispatch) && e.state.doc.eq(nested.doc))
+    // The second edit began after moving the caret to B.
+    assert.equal(e.state.selection.$head.parent.textContent, 'B')
+    assert.equal(e.state.selection.$head.parentOffset, 0)
   }
 })
 

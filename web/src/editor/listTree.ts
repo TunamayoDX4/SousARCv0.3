@@ -1,8 +1,7 @@
 import { isHistoryTransaction, redoDepth } from 'prosemirror-history'
 import { NodeRange, Slice, type Node as PMNode } from 'prosemirror-model'
-import { Plugin, TextSelection, type Selection, type Transaction } from 'prosemirror-state'
-import { AddMarkStep, RemoveMarkStep, ReplaceAroundStep, ReplaceStep } from 'prosemirror-transform'
-import { emptyParentDestination } from './blockPosition.ts'
+import { Plugin, TextSelection, type SelectionBookmark, type Transaction } from 'prosemirror-state'
+import { AddMarkStep, RemoveMarkStep, ReplaceAroundStep } from 'prosemirror-transform'
 import { schema } from './schema.ts'
 
 const n = schema.nodes
@@ -83,27 +82,27 @@ function normalize(tr: Transaction, from: number, to: number) {
   }
 }
 
-// Redo selects the last structural step, which can be far from the
-// edit that caused the joins. Resolve the caret from the original edit.
-function redoListCursor(edit: Transaction, selection: Selection) {
-  const cursor = selection instanceof TextSelection && selection.$cursor
-  if (cursor && cursor.parent.type === n.paragraph && !cursor.parent.content.size &&
-      cursor.node(-1).type === n.list_item && cursor.node(-1).childCount > 1 &&
-      cursor.node(-1).children.every(node => node === cursor.parent || isList(node)) &&
-      edit.mapping.mapResult(cursor.pos).deletedAcross) {
-    return emptyParentDestination(cursor)?.map(edit.doc, edit.mapping)
-  }
-  const first = edit.steps[0]
-  if (edit.steps.length < 2 || !(first instanceof ReplaceStep)) return
-  const start = edit.before.resolve(first.from)
-  if (start.parent.type === n.paragraph && start.node(-1).type === n.list_item &&
-      start.sameParent(edit.before.resolve(first.to))) {
-    const pos = edit.mapping.map(first.to)
-    if (edit.doc.resolve(pos).parent.type === n.paragraph) return TextSelection.create(edit.doc, pos)
-  }
-}
-
-export const listTreePlugin = new Plugin({
+// ProseMirror normally derives the redo selection from the last step.
+// A join may be several items away from the caret. Keep only the list
+// selection bookmarks for the current redo branch, never document copies.
+// Register after history() so its depth is available during apply.
+type ListBookmarks = readonly (SelectionBookmark | null)[]
+export const listTreePlugin = new Plugin<ListBookmarks>({
+  state: {
+    init: () => [],
+    apply(tr, bookmarks, before, after) {
+      if (!tr.docChanged) return bookmarks
+      if (!isHistoryTransaction(tr)) return []
+      if (redoDepth(after) < redoDepth(before)) return bookmarks.slice(0, -1)
+      const { selection } = before
+      const { $head } = selection
+      // Moving the caret to an unrelated list before Undo must not
+      // redirect Redo to that list.
+      const local = selection instanceof TextSelection && $head.node(-1).type === n.list_item &&
+        tr.doc.nodeAt(tr.mapping.map($head.before(-2))) !== $head.node(-2)
+      return [...bookmarks, local ? selection.getBookmark() : null]
+    },
+  },
   appendTransaction(transactions, before, after) {
     // Run before identity repair. Undo must be able to restore a legacy
     // list exactly, and selection changes must never rewrite a document.
@@ -111,7 +110,7 @@ export const listTreePlugin = new Plugin({
     if (!edit.docChanged || edit.getMeta('appendedTransaction')) return
     if (isHistoryTransaction(edit)) {
       if (redoDepth(before) <= redoDepth(after)) return
-      const next = redoListCursor(edit, before.selection)
+      const next = this.getState(before)?.at(-1)?.resolve(after.doc)
       if (next && !next.eq(after.selection)) return after.tr.setSelection(next)
       return
     }

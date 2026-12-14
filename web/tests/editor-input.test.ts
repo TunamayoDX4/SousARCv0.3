@@ -25,7 +25,7 @@ const item = (...blocks: PMNode[]) => n.list_item.create(null, blocks)
 
 function editor(...children: PMNode[]) {
   const doc = n.doc.create(null, n.root_section.create(null, [n.root_heading.create(null, txt('Root')), ...children]))
-  let state = EditorState.create({ doc, plugins: [listTreePlugin, identityPlugin, history(), blockCursorPlugin, editorInputPlugin] })
+  let state = EditorState.create({ doc, plugins: [history(), listTreePlugin, identityPlugin, blockCursorPlugin, editorInputPlugin] })
   const dispatch = (tr: Transaction) => { state = state.apply(tr); state.doc.check() }
   dispatch(state.tr.setNodeAttribute(0, 'anchor', newKey()).setMeta('addToHistory', false))
   const view = { get state() { return state }, dispatch, composing: false, editable: true, focus() {} } as EditorView
@@ -169,8 +169,14 @@ test('Enter adds a sibling even on empty nested items, one undo step per press',
       assert.equal(e.cursor.depth, before.selection.$from.depth)
       assert.equal(e.cursor.index(-2), 2)
       assert.equal(undoDepth(e.state), 2)
+      const second = e.state
       for (const state of [first, before]) {
         assert.ok(undo(e.state, e.dispatch))
+        assert.ok(e.state.doc.eq(state.doc))
+        assert.ok(e.state.selection.eq(state.selection))
+      }
+      for (const state of [first, second]) {
+        assert.ok(redo(e.state, e.dispatch))
         assert.ok(e.state.doc.eq(state.doc))
         assert.ok(e.state.selection.eq(state.selection))
       }

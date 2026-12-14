@@ -19,7 +19,7 @@ import { extendCellRange, tableSelectionPlugin } from './tableSelection.ts'
 
 export function createEditorState(body: EditableBody) {
   return EditorState.create({ doc: bodyToDoc(body), plugins: [
-    editorClipboardGuard, listTreePlugin, identityPlugin, tableFeedbackPlugin, tableSelectionPlugin, tableHoverPlugin, history(),
+    editorClipboardGuard, history(), listTreePlugin, identityPlugin, tableFeedbackPlugin, tableSelectionPlugin, tableHoverPlugin,
     editorTabPlugin, blockCursorPlugin, inlineDeletionPlugin, editorInputPlugin,
     keymap({
       ...codeBlockArrowKeys,

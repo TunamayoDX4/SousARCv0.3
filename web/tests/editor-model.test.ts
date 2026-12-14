@@ -234,7 +234,7 @@ test('Mod-i, small and strike combine with emphasis and undo restores the keyed 
   e.select(start, start + 2)
   const mac = /Mac|iP(hone|[oa]d)/.test(navigator.platform)
   const shortcut = { key: 'i', metaKey: mac, ctrlKey: !mac } as KeyboardEvent
-  assert.ok(e.state.plugins.some(plugin => plugin.props.handleKeyDown?.(e as unknown as EditorView, shortcut)))
+  assert.ok(e.state.plugins.some(plugin => plugin.props.handleKeyDown?.call(plugin, e as unknown as EditorView, shortcut)))
   const italicized = e.body
   assert.ok(markActive(e.state, 'italic'))
   assert.ok(markActive(e.state, 'emphasis'))
@@ -408,6 +408,8 @@ test('pasting an open list into an empty item preserves its kind, while copied t
   assert.deepEqual(e.body['doc-root'].children, [target])
   e.run(redo)
   assert.deepEqual(e.body, pasted)
+  assert.equal(e.state.selection.$head.parent.textContent, 'D')
+  assert.equal(e.state.selection.$head.parentOffset, 1)
 })
 
 test('inserting the same inline nodes directly next to their source keeps two independently keyed runs', () => {
