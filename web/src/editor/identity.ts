@@ -3,6 +3,8 @@ import { Plugin, type Transaction } from 'prosemirror-state'
 import { Mapping, ReplaceStep, dropPoint } from 'prosemirror-transform'
 import { normalizeTableSlice, rejectedTableSlice } from './tableClipboard.ts'
 import { textWithBreaks } from './adapter.ts'
+import { dispatchBlockChange } from './blockDeletion.ts'
+import { isList } from './listTree.ts'
 import { isCell } from './tableModel.ts'
 import { newKey, schema, wrappers } from './schema.ts'
 
@@ -191,9 +193,22 @@ export const identityPlugin = new Plugin({
     handlePaste(view, _event, slice) {
       if (slice === rejectedTableSlice) return true
       if (!slice.content.size) return false
+      const { empty, $from } = view.state.selection
+      // A copied text range includes the enclosing section. Only treat a
+      // top-level list pasted at an empty paragraph as a block edit.
+      const listPaste = empty && $from.parent.type === schema.nodes.paragraph &&
+        !$from.parent.content.size && isList(slice.content.firstChild)
+      if (listPaste && slice.openStart && $from.node(-1).type === schema.nodes.list_item &&
+          slice.content.content.some(node => isList(node) && node.type !== $from.node(-2).type)) {
+        // Stop replaceSelection from fitting the items into a different list
+        // type. Leave the end open so the cursor stays after the pasted text.
+        slice = new Slice(slice.content, 0, slice.openEnd)
+      }
       // Native plain-text paste normally overwrites the single pasted node's marks with
       // the cursor's marks, which would also overwrite its new text key.
-      view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste'))
+      const tr = view.state.tr.replaceSelection(slice).setMeta('paste', true).setMeta('uiEvent', 'paste')
+      if (listPaste) dispatchBlockChange(view, tr)
+      else view.dispatch(tr.scrollIntoView())
       return true
     },
     handleDrop(view, event, slice, moved) {

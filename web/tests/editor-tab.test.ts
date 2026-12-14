@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { GapCursor } from 'prosemirror-gapcursor'
-import { redoDepth, undo, undoDepth } from 'prosemirror-history'
+import { redo, redoDepth, undo, undoDepth } from 'prosemirror-history'
 import { TextSelection, type Transaction } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
+import { listCommand } from '../src/editor/commands.ts'
 import { editorTabPlugin } from '../src/editor/editorTab.ts'
 import { newKey } from '../src/editor/schema.ts'
 import { createEditorState } from '../src/editor/state.ts'
@@ -94,7 +95,7 @@ test('Tab and Shift+Tab leave ordinary body selections and gaps unchanged', t =>
   assert.equal(e.state, gap)
 })
 
-test('list depth changes use the existing undoable commands for both kinds of list', t => {
+test('list depth changes are undoable for both kinds of list', t => {
   for (const ordered of [false, true]) {
     const e = editor(t, list(ordered, [paragraph('first')], [paragraph('second')]))
     e.select('paragraph', 0)
@@ -113,6 +114,57 @@ test('list depth changes use the existing undoable commands for both kinds of li
     assert.equal(e.state.selection.$head.depth, 4)
     assert.equal(e.state.selection.$head.parent.textContent, 'second')
   }
+})
+
+test('Tab sinks a range into an empty child list and Shift+Tab keeps following items in order', t => {
+  for (const ordered of [false, true]) {
+    const e = editor(t, list(ordered, [paragraph('A'), list(ordered)],
+      [paragraph('B')], [paragraph('C')], [paragraph('D')]))
+    const anchor = e.pos('paragraph', 2) + 2, head = e.pos('paragraph', 1) + 1
+    e.dispatch(e.state.tr.setSelection(TextSelection.create(e.state.doc, anchor, head)))
+    const original = e.state
+    const [a, b, c, d] = original.doc.child(0).child(1).children
+    assert.ok(e.tab())
+    const nested = e.state
+    const [parent, ...rest] = nested.doc.child(0).child(1).children
+    assert.deepEqual(rest, [d])
+    assert.equal(parent.attrs.key, a.attrs.key)
+    assert.equal(parent.child(1).attrs.key, a.child(1).attrs.key)
+    assert.deepEqual(parent.child(1).children, [b, c])
+    assert.equal(nested.selection.$anchor.parentOffset, 1)
+    assert.equal(nested.selection.$head.parent.textContent, 'B')
+
+    e.select('paragraph', 1)
+    assert.ok(e.tab(true))
+    const lifted = e.state.doc.child(0).child(1)
+    assert.equal(lifted.child(1).attrs.key, b.attrs.key)
+    assert.deepEqual(lifted.child(1).child(1).children, [c])
+    assert.ok(lifted.child(2).eq(d))
+    assert.ok(undo(e.state, e.dispatch) && e.state.doc.eq(nested.doc))
+    assert.ok(undo(e.state, e.dispatch) && e.state.doc.eq(original.doc))
+    assert.ok(e.state.selection.eq(original.selection))
+    assert.ok(redo(e.state, e.dispatch) && e.state.doc.eq(nested.doc))
+  }
+})
+
+test('Tab keeps unlike lists separate until the ribbon changes the nested list type', t => {
+  const e = editor(t, list(false, [paragraph('A'), list(true, [paragraph('B')])], [paragraph('C')]))
+  e.select('paragraph', 2)
+  const original = e.state.doc.child(0).child(1)
+  assert.ok(e.tab())
+  const nested = e.state.doc
+  const parent = nested.child(0).child(1).child(0)
+  assert.ok(parent.child(1).eq(original.child(0).child(1)))
+  assert.equal(parent.child(2).type, original.type)
+  assert.ok(listCommand(true)(e.state, e.dispatch))
+  const converted = e.state.doc
+  const merged = converted.child(0).child(1).child(0)
+  assert.equal(merged.childCount, 2)
+  assert.equal(merged.child(1).attrs.key, parent.child(1).attrs.key)
+  assert.deepEqual(merged.child(1).children, [parent.child(1).child(0), original.child(1)])
+  assert.ok(listCommand(false)(e.state, e.dispatch))
+  assert.ok(undo(e.state, e.dispatch) && e.state.doc.eq(converted))
+  assert.ok(undo(e.state, e.dispatch) && e.state.doc.eq(nested))
 })
 
 test('Tab visits merged owners in order inside lists, without edits at either edge or in the caption', t => {

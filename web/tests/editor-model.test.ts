@@ -368,6 +368,48 @@ test('pasting a keyed slice preserves nested v3 styles and allocates keys in bot
   unique(e.body)
 })
 
+test('pasting an open list into an empty item preserves its kind, while copied text stays in the destination list', () => {
+  const list = (ordered: boolean, ...blocks: Block[]) => ({ type: 'list' as const, key: newKey(), ordered,
+    children: blocks.map(block => ({ type: 'list_item' as const, key: newKey(), children: [block] })),
+  })
+  const source = editing(body(list(true, para(strong(text('ABC'))), para(text('D')))))
+  const target = list(false, para(text('前')), para(), para(text('後')))
+  const e = editing(body(target))
+  const paste = (slice: Slice) => {
+    e.select(e.pos('paragraph', 1) + 1)
+    const view = e as unknown as EditorView
+    const copied = identityPlugin.props.transformPasted!.call(identityPlugin, slice, view, false)
+    assert.ok(identityPlugin.props.handlePaste!.call(identityPlugin, view, {} as ClipboardEvent, copied))
+  }
+  source.select(source.pos('paragraph') + 2, source.pos('paragraph') + 3)
+  paste(source.state.selection.content())
+  const result = e.doc.child(0).child(1)
+  assert.equal(result.type, schema.nodes.bullet_list)
+  assert.deepEqual(result.children.map(item => item.textContent), ['前', 'B', '後'])
+  assert.equal(result.child(1).child(0).type, schema.nodes.paragraph)
+  e.run(undo)
+
+  paste(Slice.maxOpen(Fragment.from(source.doc.child(0).child(1))))
+  const pasted = e.body
+  const outer = pasted['doc-root'].children[0]
+  assert.ok(outer.type === 'list' && !outer.ordered && outer.children.length === 2)
+  assert.deepEqual(outer.children[1], target.children[2])
+  const nested = outer.children[0].children[1]
+  assert.ok(nested.type === 'list' && nested.ordered && nested.children.length === 2)
+  const sourceKeys = allKeys(source.body)
+  assert.ok(allKeys(nested).every(key => !sourceKeys.includes(key)))
+  assert.equal(e.state.selection.$head.parent.textContent, 'D')
+  assert.equal(e.state.selection.$head.parentOffset, 1)
+  unique(pasted)
+  e.type('!')
+  e.run(undo)
+  assert.deepEqual(e.body, pasted)
+  e.run(undo)
+  assert.deepEqual(e.body['doc-root'].children, [target])
+  e.run(redo)
+  assert.deepEqual(e.body, pasted)
+})
+
 test('inserting the same inline nodes directly next to their source keeps two independently keyed runs', () => {
   const original = body(para(strong(text('a'), text('b'))))
   const e = editing(original)

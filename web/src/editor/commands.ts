@@ -35,9 +35,10 @@ export function listCommand(ordered: boolean): Command {
   const type = ordered ? n.ordered_list : n.bullet_list
   return (state, dispatch) => {
     const list = ancestor(state.selection.$from, 'ordered_list', 'bullet_list')
-    if (!list) return wrapInList(type)(state, dispatch)
-    if (type === list.node.type) return liftListItem(n.list_item)(state, dispatch)
-    dispatch?.(state.tr.setNodeMarkup(list.pos, type, list.node.attrs))
+    const apply: typeof dispatch = dispatch && (tr => dispatch(closeHistory(tr)))
+    if (!list) return wrapInList(type)(state, apply)
+    if (type === list.node.type) return liftListItem(n.list_item)(state, apply)
+    apply?.(state.tr.setNodeMarkup(list.pos, type, list.node.attrs))
     return true
   }
 }

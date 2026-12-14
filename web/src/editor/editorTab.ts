@@ -1,7 +1,9 @@
 import { GapCursor } from 'prosemirror-gapcursor'
-import { liftListItem, sinkListItem } from 'prosemirror-schema-list'
-import { Plugin } from 'prosemirror-state'
+import { liftListItem } from 'prosemirror-schema-list'
+import { Plugin, type Command } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
+import { dispatchBlockChange } from './blockDeletion.ts'
+import { isList } from './listTree.ts'
 import { schema } from './schema.ts'
 import { nextCell } from './tableCommands.ts'
 import { enclosingTable, selectedTable } from './tableModel.ts'
@@ -10,7 +12,16 @@ const exitWindowMs = 2000
 const previousCell = nextCell(-1)
 const followingCell = nextCell(1)
 const outdent = liftListItem(schema.nodes.list_item)
-const indent = sinkListItem(schema.nodes.list_item)
+
+const indent: Command = (state, dispatch) => {
+  const { $from, $to } = state.selection
+  const range = $from.blockRange($to, isList)
+  if (!range?.startIndex) return false
+  // sinkListItem assumes an existing child list has a last item. SSDF allows
+  // empty lists. Append a list and let listTreePlugin join matching neighbors.
+  dispatch?.(state.tr.wrap(range, [{ type: schema.nodes.list_item }, { type: range.parent.type }]).join(range.start))
+  return true
+}
 
 interface TabInput {
   exit?: { expiresAt: number; tab?: KeyboardEvent }
@@ -84,7 +95,7 @@ export const editorTabPlugin = new Plugin({
         move(state, dispatch)
       } else if (!enclosingTable(selection.$head) && !enclosingTable(selection.$anchor)) {
         const changeDepth = event.shiftKey ? outdent : indent
-        changeDepth(state, dispatch)
+        changeDepth(state, tr => dispatchBlockChange(view, tr))
       }
       return true
     },
