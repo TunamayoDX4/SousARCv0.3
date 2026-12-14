@@ -10,6 +10,7 @@ import { deleteBlock } from '../src/editor/blockDeletion.ts'
 import { insertRule } from '../src/editor/commands.ts'
 import { editorInputPlugin } from '../src/editor/editorInput.ts'
 import { identityPlugin } from '../src/editor/identity.ts'
+import { listTreePlugin } from '../src/editor/listTree.ts'
 import { newKey, schema } from '../src/editor/schema.ts'
 import { blankRow, makeTable } from '../src/editor/tableModel.ts'
 import { TableRangeSelection } from '../src/editor/tableSelection.ts'
@@ -24,7 +25,7 @@ const item = (...blocks: PMNode[]) => n.list_item.create(null, blocks)
 
 function editor(...children: PMNode[]) {
   const doc = n.doc.create(null, n.root_section.create(null, [n.root_heading.create(null, txt('Root')), ...children]))
-  let state = EditorState.create({ doc, plugins: [identityPlugin, history(), blockCursorPlugin, editorInputPlugin] })
+  let state = EditorState.create({ doc, plugins: [listTreePlugin, identityPlugin, history(), blockCursorPlugin, editorInputPlugin] })
   const dispatch = (tr: Transaction) => { state = state.apply(tr); state.doc.check() }
   dispatch(state.tr.setNodeAttribute(0, 'anchor', newKey()).setMeta('addToHistory', false))
   const view = { get state() { return state }, dispatch, composing: false, editable: true, focus() {} } as EditorView
@@ -111,7 +112,7 @@ test('sibling paragraph selections replace in one edit, preserving the first key
   }
 })
 
-test('Shift+Enter keeps the list item and Enter advances or exits the list', () => {
+test('Shift+Enter keeps the list item and Enter preserves whitespace and breaks', () => {
   const e = editor(n.ordered_list.create(null, item(p(txt('項目')))))
   e.select(n.paragraph, 2)
   assert.ok(e.key({ shiftKey: true }))
@@ -126,12 +127,12 @@ test('Shift+Enter keeps the list item and Enter advances or exits the list', () 
   assert.equal(e.cursor.parent.textContent, '\n')
   e.type(' \t')
   assert.ok(e.key())
-  assert.deepEqual(e.blocks.map(node => node.type), [n.ordered_list, n.paragraph])
-  assert.equal(e.blocks[0].childCount, 1)
+  assert.deepEqual(e.blocks[0].children.map(node => node.textContent), ['項目\n続き', '\n \t', ''])
+  assert.equal(e.cursor.parent, e.blocks[0].child(2).firstChild)
   assert.equal(e.cursor.parent.content.size, 0)
 })
 
-test('list splits carry trailing blocks and outdent one nested level', () => {
+test('list splits carry trailing blocks with the suffix', () => {
   const e = editor(n.bullet_list.create(null, item(p(txt('a'), br(), br(), txt('b')), p(txt('c')))))
   e.select(n.paragraph, 2)
   assert.ok(e.key())
@@ -139,22 +140,67 @@ test('list splits carry trailing blocks and outdent one nested level', () => {
   e.select(n.paragraph, 0, 1)
   assert.ok(e.key())
   assert.deepEqual(e.blocks[0].children.map(i => i.children.map(p => p.textContent)), [['a\n'], [''], ['\nb', 'c']])
-  const nested = editor(n.bullet_list.create(null, item(p(txt('外')), n.ordered_list.create(null, item(p())))))
-  nested.select(n.paragraph, 0, 1)
-  assert.ok(nested.key())
-  assert.equal(nested.blocks[0].childCount, 2)
-  assert.equal(nested.cursor.node(-1), nested.blocks[0].child(1))
 })
 
-test('an empty SSDF leaf survives exiting an otherwise blank list item', () => {
+test('Enter splits a blank-looking list item without losing an empty SSDF leaf, break or space', () => {
   const empty = n.empty_inline.create(null, null, [schema.marks.text_key.create({ key: newKey() })])
   const e = editor(n.bullet_list.create(null, [item(p(txt('上'))), item(p(br(), empty, txt('　'))), item(p(txt('下')))]))
   e.select(n.paragraph, 2, 1)
   assert.ok(e.key())
-  assert.deepEqual(e.blocks.map(node => node.type), [n.bullet_list, n.paragraph, n.bullet_list])
-  assert.deepEqual(e.blocks.map(node => node.textContent), ['上', '', '下'])
-  assert.ok(e.blocks[1].child(0).eq(empty))
-  assert.equal(e.cursor.parent, e.blocks[1])
+  assert.deepEqual(e.blocks[0].children.map(node => node.textContent), ['上', '\n', '　', '下'])
+  assert.ok(e.blocks[0].child(1).child(0).child(1).eq(empty))
+  assert.equal(e.cursor.parent, e.blocks[0].child(2).firstChild)
+  assert.equal(e.cursor.parentOffset, 0)
+})
+
+test('Enter adds a sibling even on empty nested items, one undo step per press', () => {
+  for (const type of [n.bullet_list, n.ordered_list]) {
+    const list = type.create(null, [item(p()), item(p(txt('後')))])
+    for (const nested of [false, true]) {
+      const e = editor(nested ? n.ordered_list.create(null, item(p(txt('外')), list)) : list)
+      e.select(n.paragraph, 0, nested ? 1 : 0)
+      const before = e.state
+      assert.ok(e.key())
+      const first = e.state
+      assert.ok(e.beforeinput('insertParagraph'))
+      assert.ok(e.key())
+      assert.deepEqual(e.cursor.node(-2).children.map(child => child.textContent), ['', '', '', '後'])
+      assert.equal(e.cursor.node(-2).type, type)
+      assert.equal(e.cursor.depth, before.selection.$from.depth)
+      assert.equal(e.cursor.index(-2), 2)
+      assert.equal(undoDepth(e.state), 2)
+      for (const state of [first, before]) {
+        assert.ok(undo(e.state, e.dispatch))
+        assert.ok(e.state.doc.eq(state.doc))
+        assert.ok(e.state.selection.eq(state.selection))
+      }
+    }
+  }
+})
+
+test('Enter leaves child lists on the original item at the body end, but splits them off mid-text', () => {
+  for (const type of [n.bullet_list, n.ordered_list]) {
+    const children = [n.ordered_list.create(null, item(p(txt('D')))), n.bullet_list.create(null, item(p(txt('E'))))]
+    for (const body of [p(), p(txt('AB'))]) {
+      const e = editor(type.create(null, [item(body, ...children), item(p(txt('F')))]))
+      e.select(n.paragraph, body.content.size)
+      const original = e.blocks[0]
+      assert.ok(e.beforeinput('insertParagraph'))
+      const list = e.blocks[0]
+      assert.ok(list.child(0).eq(original.child(0)))
+      assert.ok(list.child(2).eq(original.child(1)))
+      assert.equal(list.child(1).childCount, 1)
+      assert.equal(e.cursor.parent, list.child(1).firstChild)
+      assert.equal(e.cursor.parent.content.size, 0)
+      assert.ok(undo(e.state, e.dispatch))
+      assert.ok(e.blocks[0].eq(original))
+    }
+    const middle = editor(type.create(null, item(p(txt('AB')), ...children)))
+    middle.select(n.paragraph, 1)
+    assert.ok(middle.key())
+    assert.deepEqual(middle.blocks[0].children.map(i => i.children.map(b => b.textContent)), [['A'], ['B', 'D', 'E']])
+    assert.equal(middle.cursor.parentOffset, 0)
+  }
 })
 
 test('Enter at the start, middle, or end of either heading puts the suffix in its section body', () => {
@@ -332,7 +378,7 @@ test('Backspace outdents an empty item once per press through mixed list levels'
   }
 })
 
-test('Backspace moves a following item under the lifted item and preserves it when removing the blank paragraph', () => {
+test('Backspace lifts an empty item, then moves its children back beside their former siblings', () => {
   const e = editor(n.bullet_list.create(null, [
     item(p(txt('親')), n.ordered_list.create(null, [item(p(txt('前'))), item(p()), item(p(txt('後')))])),
     item(p(txt('外の次項目'))),
@@ -351,9 +397,64 @@ test('Backspace moves a following item under the lifted item and preserves it wh
   const following = lifted.child(1)
   assert.equal(following.type, n.ordered_list)
   assert.deepEqual(following.children, [nested.child(2)])
+  const before = e.state
   assert.ok(e.backspace())
-  assert.deepEqual(e.blocks[0].child(1).children, [following])
-  assert.equal(e.cursor.parent.textContent, '前')
+  const merged = e.blocks[0].child(0).child(1)
+  assert.equal(e.blocks[0].childCount, 2)
+  assert.ok(e.blocks[0].child(1).eq(original.child(1)))
+  assert.equal(merged.attrs.key, nested.attrs.key)
+  assert.deepEqual(merged.children.map(child => child.attrs.key), [nested.child(0).attrs.key, nested.child(2).attrs.key])
+  assert.ok(e.cursor.parent.eq(nested.child(0).firstChild!))
+  assert.equal(e.cursor.parentOffset, 1)
+  assert.equal(undoDepth(e.state), 2)
+  const after = e.state
+  assert.ok(undo(e.state, e.dispatch))
+  assert.ok(e.state.doc.eq(before.doc))
+  assert.ok(e.state.selection.eq(before.selection))
+  assert.ok(redo(e.state, e.dispatch))
+  assert.ok(e.state.doc.eq(after.doc))
+  assert.deepEqual(e.state.selection.toJSON(), after.selection.toJSON())
+})
+
+test('Backspace on an empty parent returns to the previous body, skipping code and tables and preserving list kinds', () => {
+  const table = makeTable(null, 'none', null, [blankRow(1)])
+  const e = editor(n.bullet_list.create(null, [
+    item(p(txt('C')), n.ordered_list.create(null, [item(p(txt('D'), br())), item(n.code_block.create(), table)])),
+    item(p(txt('E')), n.bullet_list.create(null, item(p(txt('F'))))),
+  ]))
+  e.select(n.paragraph, 1, 2)
+  assert.equal(e.backspace(), false)
+  e.dispatch(e.state.tr.delete(e.cursor.pos - 1, e.cursor.pos))
+  const before = e.state
+  assert.equal(e.cursor.parent.content.size, 0)
+  assert.ok(e.beforeinput('deleteContentBackward'))
+  assert.equal(e.blocks[0].childCount, 1)
+  assert.deepEqual(e.blocks[0].child(0).children.map(node => node.type.name), ['paragraph', 'ordered_list', 'bullet_list'])
+  assert.equal(e.cursor.parent.textContent, 'D\n')
+  assert.equal(e.cursor.parentOffset, 2)
+  assert.equal(undoDepth(e.state), 2)
+  assert.ok(undo(e.state, e.dispatch))
+  assert.ok(e.state.doc.eq(before.doc))
+  assert.ok(e.state.selection.eq(before.selection))
+})
+
+test('Backspace on a leading empty parent promotes its children and targets the first body start', () => {
+  for (const type of [n.ordered_list, n.bullet_list]) {
+    const children = type.create(null, [item(n.code_block.create(null, txt('code'))), item(p(txt('F')))])
+    const e = editor(p(txt('前')), n.ordered_list.create(null, [item(p(), children), item(p(txt('G')))]))
+    e.select(n.paragraph, 0, 1)
+    const before = e.state
+    assert.ok(e.backspace())
+    assert.equal(e.blocks[1].type, type)
+    assert.equal(e.blocks.length, type === n.ordered_list ? 2 : 3)
+    assert.equal(e.blocks[1].childCount, type === n.ordered_list ? 3 : 2)
+    assert.equal(e.cursor.parent.textContent, 'F')
+    assert.equal(e.cursor.parentOffset, 0)
+    assert.equal(e.cursor.depth, before.selection.$from.depth)
+    assert.ok(undo(e.state, e.dispatch))
+    assert.ok(e.state.doc.eq(before.doc))
+    assert.ok(e.state.selection.eq(before.selection))
+  }
 })
 
 test('Backspace handles a sole empty item and leaves actual inline content to ordinary deletion', () => {
@@ -374,8 +475,10 @@ test('Backspace handles a sole empty item and leaves actual inline content to or
     const content = editor(n.bullet_list.create(null, item(p(node))))
     content.select(n.paragraph, 0)
     const state = content.state
-    assert.equal(content.backspace(), false)
+    assert.ok(content.backspace())
     assert.equal(content.state, state)
+    content.select(n.paragraph, 1)
+    assert.equal(content.backspace(), node.type === n.empty_inline)
   }
 })
 
@@ -678,6 +781,97 @@ test('inserting lists without paragraphs at a gap keeps the gap before them', ()
 })
 
 const forward = { key: 'Delete', keyCode: 46 }
+
+test('Backspace and Delete join only the touching paragraphs of sibling list items in one edit', () => {
+  const strong = schema.marks.strong.create({ key: newKey(), depth: 0 })
+  for (const type of [n.bullet_list, n.ordered_list]) {
+    for (const backwards of [false, true]) {
+      const child = n.bullet_list.create(null, item(p(txt('子'))))
+      const list = type.create(null, [
+        item(p(txt('前')), p(txt('左'), br())), item(p(txt('右', [strong])), child), item(p(txt('後'))),
+      ])
+      const e = editor(n.ordered_list.create(null, item(p(txt('親')), list)))
+      e.select(n.paragraph, backwards ? 0 : 2, backwards ? 3 : 2)
+      const before = e.state
+      const original = e.cursor.node(-2)
+      assert.ok(backwards ? e.backspace() : e.key(forward))
+      assert.ok(e.beforeinput(backwards ? 'deleteContentBackward' : 'deleteContentForward'))
+      const joined = e.cursor.node(-2)
+      assert.equal(joined.childCount, 2)
+      assert.equal(joined.child(0).attrs.key, original.child(0).attrs.key)
+      assert.ok(joined.child(0).child(0).eq(original.child(0).child(0)))
+      assert.ok(joined.child(0).child(2).eq(original.child(1).child(1)))
+      assert.ok(joined.child(1).eq(original.child(2)))
+      assert.equal(e.cursor.parent.attrs.key, original.child(0).child(1).attrs.key)
+      assert.equal(e.cursor.parent.textContent, '左\n右')
+      assert.ok(strong.isInSet(e.cursor.nodeAfter!.marks))
+      assert.equal(e.cursor.parentOffset, 2)
+      const after = e.state.doc
+      e.type('!')
+      assert.equal(undoDepth(e.state), 2)
+      assert.ok(undo(e.state, e.dispatch))
+      assert.ok(e.state.doc.eq(after))
+      assert.ok(undo(e.state, e.dispatch))
+      assert.ok(e.state.doc.eq(before.doc))
+      assert.ok(e.state.selection.eq(before.selection))
+    }
+  }
+})
+
+test('Backspace and Delete only move the caret across list levels and kinds', () => {
+  for (const type of [n.bullet_list, n.ordered_list]) {
+    const other = type === n.bullet_list ? n.ordered_list : n.bullet_list
+    const e = editor(
+      type.create(null, [
+        item(p(txt('C')), type.create(null, item(p(txt('D')))), other.create(null, item(p(txt('E'))))),
+        item(p(txt('F'))),
+      ]),
+      other.create(null, item(p(txt('G')))),
+    )
+    const original = e.state.doc
+    for (let i = 0; i < 4; i++) {
+      e.select(n.paragraph, 1, i)
+      const left = e.state.selection
+      assert.ok(e.key(forward))
+      assert.equal(e.cursor.pos, e.position(n.paragraph, i + 1) + 1)
+      assert.equal(e.state.doc, original)
+      assert.ok(e.beforeinput('deleteContentBackward'))
+      assert.ok(e.state.selection.eq(left))
+      assert.equal(e.state.doc, original)
+      assert.equal(undoDepth(e.state), 0)
+    }
+  }
+})
+
+test('list edges consume deletion without lifting or crossing a heading, quote edge or bodyless item', () => {
+  for (const quoted of [true, false]) {
+    const list = n.bullet_list.create(null, [item(p(txt('A'))), item(n.code_block.create()), item(p(txt('B')))])
+    const e = editor(quoted ? n.quote.create(null, list) : list)
+    for (const i of [0, 1]) {
+      e.select(n.paragraph, 0, i)
+      const start = e.state
+      assert.ok(e.backspace())
+      assert.equal(e.state, start)
+      e.select(n.paragraph, 1, i)
+      const end = e.state
+      assert.ok(e.key(forward))
+      assert.equal(e.state, end)
+    }
+  }
+})
+
+test('deletion at the edges of a list moves into adjacent body text without changing the list', () => {
+  const e = editor(p(txt('前')), n.ordered_list.create(null, item(p(txt('中')))), p(txt('後')))
+  const doc = e.state.doc
+  e.select(n.paragraph, 0, 1)
+  assert.ok(e.backspace())
+  assert.equal(e.cursor.pos, e.position(n.paragraph) + 2)
+  e.select(n.paragraph, 1, 1)
+  assert.ok(e.beforeinput('deleteContentForward'))
+  assert.equal(e.cursor.pos, e.position(n.paragraph, 2) + 1)
+  assert.equal(e.state.doc, doc)
+  assert.equal(undoDepth(e.state), 0)
+})
 
 test('Delete before a list enters its first body paragraph exactly once for keyboard and beforeinput', () => {
   const table = makeTable(null, 'none', n.caption.create(null, txt('題')), [blankRow(1)])

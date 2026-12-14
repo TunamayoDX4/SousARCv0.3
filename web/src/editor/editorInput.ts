@@ -1,35 +1,23 @@
 import { createParagraphNear } from 'prosemirror-commands'
 import { GapCursor } from 'prosemirror-gapcursor'
+import type { Node as PMNode, ResolvedPos } from 'prosemirror-model'
+import { NodeSelection, Plugin, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
+import type { EditorView } from 'prosemirror-view'
 import { deleteBlock, deletableBlock, dispatchBlockChange } from './blockDeletion.ts'
 import { afterBlock, blockEndFallback, listParagraphCursor } from './blockPosition.ts'
-import type { Node as PMNode, ResolvedPos } from 'prosemirror-model'
-import { liftListItem } from 'prosemirror-schema-list'
-import { NodeSelection, Plugin, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
-import { canJoin, liftTarget } from 'prosemirror-transform'
-import type { EditorView } from 'prosemirror-view'
 import { paragraphCommand } from './commands.ts'
 import { deleteInline } from './inlineDeletion.ts'
+import { backspaceEmptyItem, deleteListBoundary, enterListItem } from './listInput.ts'
+import { isList } from './listTree.ts'
 import { schema } from './schema.ts'
 import { nextCell } from './tableCommands.ts'
 
 const n = schema.nodes
 const advanceCell = nextCell(1)
-const outdentListItem = liftListItem(n.list_item)
 
 // Keep string indices aligned with PM offsets, including invisible SSDF atoms.
 function inlineText(paragraph: PMNode) {
   return paragraph.textBetween(0, paragraph.content.size, '', node => node.type === n.hard_break ? '\n' : ' ')
-}
-
-// Remove whitespace and breaks without discarding keyed empty leaves/wrappers.
-function clearEmptyItemText(tr: Transaction, from: number, to: number) {
-  const atoms: number[] = []
-  tr.doc.nodesBetween(from, to, (node, pos) => { if (node.type === n.empty_inline) atoms.push(pos) })
-  for (const pos of atoms.reverse()) {
-    tr.delete(pos + 1, to)
-    to = pos
-  }
-  return tr.delete(from, to)
 }
 
 function markdownTransaction(state: EditorState, text: string) {
@@ -102,27 +90,9 @@ function backspace(view: EditorView) {
   if (type !== n.paragraph) return false
 
   const container = cursor.node(-1)
-  if (container.type === n.list_item && container.childCount === 1) {
-    if (cursor.node(-3).type === n.list_item) {
-      return outdentListItem(state, tr => dispatchBlockChange(view, tr))
-    }
-
-    const list = cursor.node(-2)
-    const itemIndex = cursor.index(-2)
-    if (itemIndex > 0 && itemIndex < list.childCount - 1) {
-      const from = cursor.before(-1)
-      const tr = state.tr.delete(from, cursor.after(-1))
-      const previous = Selection.findFrom(tr.doc.resolve(from), -1, true)
-      if (!previous) return false
-      dispatchBlockChange(view, tr.setSelection(previous))
-      return true
-    }
-
-    const range = cursor.blockRange()
-    const target = range && liftTarget(range)
-    if (!range || target === null) return false
-    dispatchBlockChange(view, state.tr.lift(range, target))
-    return true
+  if (container.type === n.list_item &&
+      container.children.every((block, i) => i === cursor.index(-1) || isList(block))) {
+    return backspaceEmptyItem(view, cursor)
   }
 
   const from = cursor.before()
@@ -132,11 +102,6 @@ function backspace(view: EditorView) {
   const previous = fallback ? afterBlock(tr.doc, from) : Selection.findFrom(boundary, -1)
   if (previous) tr.setSelection(previous)
   else if (!fallback) return false
-  // Rejoin a list split by the paragraph without adding an empty list item.
-  const list = boundary.nodeBefore?.type
-  if ((list === n.bullet_list || list === n.ordered_list) && boundary.nodeAfter?.type === list && canJoin(tr.doc, from)) {
-    tr.join(from)
-  }
   dispatchBlockChange(view, tr)
   return true
 }
@@ -168,24 +133,16 @@ function enter(view: EditorView, lineBreak: boolean) {
   if (type !== n.paragraph) return false
   if (lineBreak) return apply(hardBreak(state))
 
-  const text = inlineText($from.parent)
   if (selection.empty) {
-    const converted = markdownTransaction(state, text)
+    const converted = markdownTransaction(state, inlineText($from.parent))
     if (converted) {
       dispatchBlockChange(view, converted)
       return true
     }
   }
-  const inItem = $from.node(-1).type === n.list_item
-  if (inItem && selection.empty && !text.trim() && $from.node(-1).childCount === 1) {
-    return outdentListItem(state, tr => {
-      const cursor = tr.selection.$from
-      apply(clearEmptyItemText(tr, cursor.start(), cursor.end()))
-    })
-  }
+  if ($from.node(-1).type === n.list_item) return enterListItem(view)
   const tr = state.tr.deleteSelection()
-  const after = inItem ? [{ type: n.list_item }, { type: n.paragraph }] : [{ type: n.paragraph }]
-  return apply(tr.split(tr.selection.from, after.length, after).ensureMarks(state.storedMarks ?? $from.marks()))
+  return apply(tr.split(tr.selection.from, 1, [{ type: n.paragraph }]).ensureMarks(state.storedMarks ?? $from.marks()))
 }
 
 // ProseMirror may replay input as a synthetic keydown. Match each acknowledgement
@@ -203,7 +160,8 @@ function isEditorKey(key: string): key is EditorKey {
 function edit(view: EditorView, key: EditorKey, shift: boolean) {
   if (key === 'Enter') return enter(view, shift)
   if (deleteInline(view, key === 'Backspace')) return true
-  if (key === 'Backspace') return backspace(view)
+  if (key === 'Backspace') return backspace(view) || deleteListBoundary(view, true)
+  if (deleteListBoundary(view, false)) return true
 
   // Forward delete from a gap would otherwise select the entire list.
   const { state } = view
