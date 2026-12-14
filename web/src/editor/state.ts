@@ -12,13 +12,14 @@ import { editorInputPlugin } from './editorInput.ts'
 import { editorTabPlugin } from './editorTab.ts'
 import { identityPlugin } from './identity.ts'
 import { inlineDeletionPlugin } from './inlineDeletion.ts'
+import { listTreePlugin } from './listTree.ts'
 import { tableFeedbackPlugin } from './tableFeedback.ts'
 import { tableHoverPlugin } from './tableHover.ts'
 import { extendCellRange, tableSelectionPlugin } from './tableSelection.ts'
 
 export function createEditorState(body: EditableBody) {
   return EditorState.create({ doc: bodyToDoc(body), plugins: [
-    editorClipboardGuard, identityPlugin, tableFeedbackPlugin, tableSelectionPlugin, tableHoverPlugin, history(),
+    editorClipboardGuard, listTreePlugin, identityPlugin, tableFeedbackPlugin, tableSelectionPlugin, tableHoverPlugin, history(),
     editorTabPlugin, blockCursorPlugin, inlineDeletionPlugin, editorInputPlugin,
     keymap({
       ...codeBlockArrowKeys,

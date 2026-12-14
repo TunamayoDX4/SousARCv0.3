@@ -113,6 +113,41 @@ fn rules_export_as_standalone_blocks_and_keep_literal_dashes() {
 }
 
 #[test]
+fn nested_siblings_keep_their_parent_in_list_exports() {
+  for ordered in [false, true] {
+    let item = |label| json!({"type":"list_item","children":[paragraph(label)]});
+    let mut parent = item("C");
+    parent["children"].as_array_mut().unwrap().push(json!({
+      "type":"list", "ordered":ordered,
+      "children":[item("D"), item("F")]
+    }));
+    let doc = document(
+      6,
+      json!([{"type":"list", "ordered":ordered,
+        "children":[item("A"), item("B"), parent]}]),
+    );
+    let body = serde_json::to_value(&doc).unwrap();
+    let export = |format| {
+      render(&Value::Null, Some(&body), "document", format)
+        .unwrap()
+    };
+    let tag = if ordered { "ol" } else { "ul" };
+    for html in
+      [export("html"), markdown_html(&export("markdown"))]
+    {
+      let compact = html
+        .replace(['\n', '\r'], "")
+        .replace("<p>", "")
+        .replace("</p>", "");
+      let expected = format!(
+        "<{tag}><li>A</li><li>B</li><li>C<{tag}><li>D</li><li>F</li></{tag}></li></{tag}>"
+      );
+      assert!(compact.contains(&expected), "{html}");
+    }
+  }
+}
+
+#[test]
 fn inline_breaks_survive_html_and_markdown_exports() {
   let inlines = json!([
     text("\n左\n\n右\n"),
