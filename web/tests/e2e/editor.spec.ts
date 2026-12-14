@@ -47,6 +47,12 @@ async function view(container: Page | Locator, title: string) {
   await expect(article(container, title)).toHaveAttribute('aria-busy', 'false')
 }
 
+async function clickRightMargin(block: Locator) {
+  await block.scrollIntoViewIfNeeded()
+  const box = (await block.boundingBox())!
+  await block.page().mouse.click(box.x + box.width + 3, box.y + box.height / 2)
+}
+
 // Select a single rendered textblock even if it wraps. All mutations then use native keyboard input.
 async function selectContents(block: Locator) {
   await block.click()
@@ -1504,6 +1510,57 @@ test('行末のMarkdown確定を取り消し、段落内改行とリストを保
   await expect(reader.locator('li').last().locator('br')).toHaveCount(1)
 })
 
+test('段落とリストの余白から連続削除しても、残りの本文を保存して読み直せる', async ({ page, library }) => {
+  const title = '余白からの編集'
+  const created = await create(page, title)
+  const path = editPath(created.entry.key)
+  const body = bodyEditor(page)
+  await body.locator('p').click()
+  await body.evaluate(el => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/html', '<hr><ul><li>青りんご</li><li>洋なし</li></ul><p>覚え書き</p>')
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+  })
+  const items = body.locator('ul li')
+  await expect(items).toHaveText(['青りんご', '洋なし'])
+  const original = await save(page, path)
+  const before = (await snapshot(page, created.entry.key)).body!['doc-root']
+  const status = form(page).locator('footer').getByRole('status')
+  await clickRightMargin(body.locator('hr'))
+  await expect(body.locator('.ProseMirror-gapcursor')).toHaveCount(1)
+  await page.keyboard.press('Delete')
+  await expect(items).toHaveText(['青りんご', '洋なし'])
+  await expect(status).toContainText('作業版 ' + original.revision)
+  await page.keyboard.press('Delete')
+  await expect(items).toHaveText(['りんご', '洋なし'])
+
+  await clickRightMargin(body.locator('ul'))
+  await page.keyboard.press('Backspace')
+  await page.keyboard.press('Backspace')
+  await expect(items).toHaveText(['りんご', '洋'])
+  const last = body.locator('section > p')
+  const box = (await last.boundingBox())!
+  await page.mouse.click(box.x + 20, box.y + box.height + 5)
+  await page.keyboard.press('Backspace')
+  await page.keyboard.press('Backspace')
+  await expect(last).toHaveText('覚え')
+
+  await save(page, path)
+  const after = (await snapshot(page, created.entry.key)).body!['doc-root']
+  const originalKeys = new Set<string>(), savedKeys = new Set<string>()
+  expectNodeKeys(before, originalKeys)
+  expectNodeKeys(after, savedKeys)
+  expect(savedKeys).toEqual(originalKeys)
+  expect(after.children[0]).toEqual(before.children[0])
+  expect(after.children.map(node => node.type)).toEqual(['horizontal_rule', 'list', 'paragraph'])
+  await view(page, title)
+  await page.reload()
+  const reader = article(page, title).locator('.reader-content')
+  await expect(reader.locator('hr')).toHaveCount(1)
+  await expect(reader.locator('ul li')).toHaveText(['りんご', '洋'])
+  await expect(reader.locator('section > p')).toHaveText('覚え')
+})
+
 test('空の見出しとリスト項目は空段落を経てBackspaceで削除できる', async ({ page, library }) => {
   const title = '空段落への変換'
   const created = await create(page, title)
@@ -2064,9 +2121,7 @@ test('文末の空コードを削除し、表とコードの後ろに追記し�
   const toolbar = form(page).getByRole('toolbar', { name: '本文の書式' })
   const code = body.getByRole('textbox', { name: 'コードブロックの本文' })
   const after = async (block: Locator) => {
-    await block.scrollIntoViewIfNeeded()
-    const box = (await block.boundingBox())!
-    await page.mouse.click(box.x + box.width + 3, box.y + box.height / 2)
+    await clickRightMargin(block)
     await expect(body.locator('.ProseMirror-gapcursor')).toHaveCount(1)
   }
   await body.locator('p').click()
