@@ -1,11 +1,45 @@
 import { GapCursor } from 'prosemirror-gapcursor'
-import type { Node as PMNode } from 'prosemirror-model'
-import { TextSelection } from 'prosemirror-state'
+import type { Node as PMNode, ResolvedPos } from 'prosemirror-model'
+import { TextSelection, type Selection } from 'prosemirror-state'
 import { schema } from './schema.ts'
 
+/** A non-null fallback means a gap immediately after this node is disabled. */
+export function blockEndFallback(node: PMNode | null) {
+  const cursor = node?.type.spec.blockEndCursor
+  return cursor?.enabled === false ? cursor.fallback : null
+}
+
+// Enter from just before (+1) or just after (-1) the node and stop at the first body paragraph.
+function paragraphPosition(node: PMNode, pos: number, dir: 1 | -1): number | null {
+  if (node.type === schema.nodes.paragraph) return pos + dir
+  if (node.isTextblock || node.type === schema.nodes.table) return null
+  pos += dir
+  for (let i = dir === 1 ? 0 : node.childCount - 1; i >= 0 && i < node.childCount; i += dir) {
+    const child = node.child(i)
+    const found = paragraphPosition(child, pos, dir)
+    if (found !== null) return found
+    pos += dir * child.nodeSize
+  }
+  return null
+}
+
+/** From the boundary before a list, find its first paragraph start. From after it, find its last end. */
+export function listParagraphCursor($pos: ResolvedPos, edge: 'first' | 'last'): TextSelection | null {
+  const list = edge === 'first' ? $pos.nodeAfter : $pos.nodeBefore
+  if (!list || blockEndFallback(list) !== 'lastParagraphEnd') return null
+  const target = paragraphPosition(list, $pos.pos, edge === 'first' ? 1 : -1)
+  return target === null ? null : TextSelection.create($pos.doc, target)
+}
+
 /** A caret at a block boundary, without editing the document just to move there. */
-export function afterBlock(doc: PMNode, pos: number) {
+export function afterBlock(doc: PMNode, pos: number): Selection | null {
   const $pos = doc.resolve(pos)
-  return $pos.nodeAfter?.type === schema.nodes.paragraph
-    ? TextSelection.create(doc, pos + 1) : new GapCursor($pos)
+  const fallback = blockEndFallback($pos.nodeBefore)
+  if (fallback === 'textEnd') return TextSelection.create(doc, pos - 1)
+  if (fallback === 'lastParagraphEnd') {
+    const end = listParagraphCursor($pos, 'last')
+    if (end) return end
+  }
+  if ($pos.nodeAfter?.type === schema.nodes.paragraph) return TextSelection.create(doc, pos + 1)
+  return fallback === null ? new GapCursor($pos) : null
 }
