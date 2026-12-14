@@ -4,7 +4,7 @@ import { Selection, TextSelection } from 'prosemirror-state'
 import { liftTarget } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
 import { dispatchBlockChange } from './blockDeletion.ts'
-import { listParagraphCursor } from './blockPosition.ts'
+import { emptyParentDestination, listParagraphCursor } from './blockPosition.ts'
 import { isList } from './listTree.ts'
 import { schema } from './schema.ts'
 
@@ -28,29 +28,13 @@ export function enterListItem(view: EditorView) {
   return true
 }
 
-// Stay inside the item on this side of the boundary. Code and table
-// cells are text positions too, but are not body paragraphs.
-function itemParagraph(boundary: ResolvedPos, backwards: boolean) {
-  const item = backwards ? boundary.nodeBefore : boundary.nodeAfter
-  if (!item) return null
-  const start = backwards ? boundary.pos - item.nodeSize : boundary.pos
-  let target: number | null = null
-  item.descendants((node, offset) => {
-    if (!backwards && target !== null) return false
-    if (node.type === n.paragraph) target = start + 2 + offset + (backwards ? node.content.size : 0)
-    return !node.isTextblock && node.type !== n.table
-  })
-  return target === null ? null : TextSelection.create(boundary.doc, target)
-}
-
 export function backspaceEmptyItem(view: EditorView, cursor: ResolvedPos) {
   const { state } = view
   if (cursor.node(-1).childCount > 1) {
     // listTreePlugin moves the children and maps this selection with them.
     const tr = state.tr.delete(cursor.before(), cursor.after())
-    const boundary = tr.doc.resolve(cursor.before(-1))
-    const next = itemParagraph(boundary, true) ?? itemParagraph(boundary, false)
-    if (next) tr.setSelection(next)
+    const next = emptyParentDestination(cursor)
+    if (next) tr.setSelection(next.map(tr.doc, tr.mapping))
     dispatchBlockChange(view, tr)
     return true
   }
@@ -103,8 +87,8 @@ export function deleteListBoundary(view: EditorView, backwards: boolean) {
       dispatchBlockChange(view, state.tr.join(edge.pos, 2))
       return true
     }
-    next = itemParagraph(edge, backwards)
-  } else if (isList(other)) {
+  }
+  if (other.type === n.list_item || isList(other)) {
     next = listParagraphCursor(edge, backwards ? 'last' : 'first')
   } else if (other.type === n.paragraph && crossedItem) {
     next = TextSelection.create(state.doc, edge.pos + (backwards ? -1 : 1))
