@@ -23,7 +23,7 @@ const selection = (page: Page) => page.evaluate(() => window.editorTabFixture.se
 const selectText = (page: Page, text: string, offset = 0) =>
   page.evaluate(({ text, offset }) => window.editorTabFixture.selectText(text, offset), { text, offset })
 
-async function mount(page: Page, example: 'prose' | 'table' | 'lists') {
+async function mount(page: Page, example: 'prose' | 'table' | 'lists' | 'nested') {
   await page.route('**/editor-tab-fixture.html?*', route => route.fulfill({
     contentType: 'text/html',
     body: '<!doctype html><meta charset="utf-8"><button>Previous</button><div class="richtext-stage"></div>' +
@@ -103,6 +103,57 @@ test('Tab keeps the first list item in place when it cannot be nested', async ({
   await mount(page, 'lists')
   await selectText(page, 'Bullet first', 2)
   await tab(page, 'Tab', 'Bullet first', 2)
+})
+
+test('arrows cross list levels and Shift+Enter breaks only the current item', async ({ page }) => {
+  await mount(page, 'nested')
+  await selectText(page, 'Parent', 2)
+  for (const [key, headText, headOffset] of [
+    ['End', 'Parent', 6], ['ArrowRight', 'Alpha', 0], ['ArrowDown', 'Beta', 0],
+    ['ArrowUp', 'Alpha', 0], ['ArrowLeft', 'Parent', 6], ['Home', 'Parent', 0], ['ArrowRight', 'Parent', 1],
+  ] as const) {
+    await page.keyboard.press(key)
+    await expect.poll(() => selection(page)).toMatchObject({ headText, headOffset, empty: true, unchanged: true })
+  }
+  await page.keyboard.press('Shift+Enter')
+  await expect(editor(page).locator('ul > li > p br')).toHaveCount(1)
+  expect(await selection(page)).toMatchObject({ headText: 'P\narent', headOffset: 2, empty: true })
+  await page.keyboard.press('Control+z')
+  expect(await selection(page)).toMatchObject({ headText: 'Parent', headOffset: 1, unchanged: true })
+})
+
+test('Enter keeps children on the parent and Delete joins the new sibling to the next one', async ({ page }) => {
+  await mount(page, 'nested')
+  await selectText(page, 'Parent')
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  expect(await selection(page)).toMatchObject({ headText: '', headOffset: 0, empty: true })
+  await page.keyboard.press('x')
+  const items = editor(page).locator('ul > li > p')
+  await expect(items).toHaveText(['Parent', 'x', 'Tail'])
+  await expect(editor(page).locator('ul > li:first-child > ol > li > p')).toHaveText(['Alpha', 'Beta'])
+  await page.keyboard.press('Delete')
+  await expect(items).toHaveText(['Parent', 'xTail'])
+  expect(await selection(page)).toMatchObject({ headText: 'xTail', headOffset: 1, empty: true })
+})
+
+test('Backspace promotes children of the first empty item and Undo restores the empty parent', async ({ page }) => {
+  await mount(page, 'nested')
+  await selectText(page, 'Parent')
+  await page.keyboard.press('Shift+End')
+  await page.keyboard.press('Backspace')
+  const children = editor(page).locator('ul > li:first-child > ol > li > p')
+  await expect(children).toHaveText(['Alpha', 'Beta'])
+  const blank = await selection(page)
+  expect(blank).toMatchObject({ headText: '', headOffset: 0, empty: true })
+  await page.keyboard.press('Backspace')
+  await expect(editor(page).locator('section > ol > li > p')).toHaveText(['Alpha', 'Beta'])
+  await expect(editor(page).locator('section > ul > li > p')).toHaveText(['Tail'])
+  const promoted = await selection(page)
+  await page.keyboard.press('Control+z')
+  await expect(children).toHaveText(['Alpha', 'Beta'])
+  expect(await selection(page)).toEqual(blank)
+  expect(promoted).toMatchObject({ headText: 'Alpha', headOffset: 0, empty: true })
 })
 
 test('table navigation takes priority inside a list even at a table edge', async ({ page }) => {

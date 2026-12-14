@@ -40,6 +40,10 @@ const examples: Record<string, Block[]> = {
     list(false, [paragraph('Bullet first')], [paragraph('Bullet second')]),
     list(true, [paragraph('Number first')], [paragraph('Number second'), table]),
   ],
+  nested: [list(false,
+    [paragraph('Parent'), list(true, [paragraph('Alpha')], [paragraph('Beta')])],
+    [paragraph('Tail')],
+  )],
 }
 const state = createEditorState({
   schema_version: 6,
