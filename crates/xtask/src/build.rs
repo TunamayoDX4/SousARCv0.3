@@ -14,6 +14,7 @@ use tempfile::{Builder, TempDir};
 
 pub(crate) const SERVERS: [&str; 2] =
   ["sousarc-authority", "sousarc-content"];
+pub(crate) const ISOLATED_TARGET: &str = "target/xtask/build";
 
 pub(crate) fn build(
   root: &Path,
@@ -112,7 +113,7 @@ pub(crate) fn servers(
   if isolated {
     command
       .arg("--target-dir")
-      .arg(root.join("target/xtask/build"));
+      .arg(root.join(ISOLATED_TARGET));
   }
   let mut child = command
     .stdout(Stdio::piped())

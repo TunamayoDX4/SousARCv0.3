@@ -6,6 +6,7 @@ mod menu;
 #[cfg(target_os = "linux")]
 mod preview;
 mod tui;
+mod update;
 mod verify_external_api;
 mod wizard;
 
@@ -53,6 +54,8 @@ enum Task {
     #[arg(long)]
     release: bool,
   },
+  /// Build and replace both servers and the Web client without restarting services.
+  Update(update::Options),
   /// Manage the existing Linux systemd user preview.
   Preview {
     #[command(subcommand)]
@@ -120,6 +123,7 @@ fn main() -> Result<ExitCode> {
       return menu::run(&root);
     }
     if let Some(task) = interactive::choose_task(
+      &root,
       io::stdin().lock(),
       io::stdout().lock(),
     )? {
@@ -224,6 +228,7 @@ fn execute(root: &Path, task: &Task) -> Result<()> {
     Task::Deploy { dest, release } => {
       build::deploy(root, dest, *release)
     }
+    Task::Update(options) => options.run(root),
     Task::TestWasm => build::test_wasm(root),
     Task::VerifyExternalApi(options) => {
       verify_external_api::run(options)

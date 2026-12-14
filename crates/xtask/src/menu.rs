@@ -2,6 +2,7 @@ use crate::{
   Cli, Component, PreviewAction, Task, check_absent, config,
   execute,
   tui::{self, View},
+  update,
   wizard::{ConfigForm, Navigation},
 };
 use anyhow::{Result, ensure};
@@ -41,6 +42,7 @@ enum Selected {
 enum Job {
   Build(Component, bool),
   Deploy(bool),
+  Update(bool),
   Certs,
   TestWasm,
   Preview(PreviewAction),
@@ -57,6 +59,9 @@ enum Page {
   WebDir(Component, bool),
   DeployDir,
   DeployProfile,
+  UpdateProfile,
+  UpdateBin(bool),
+  UpdateWeb(bool),
   CertDir,
   Preview,
   Config,
@@ -77,7 +82,11 @@ impl Page {
       ],
       Delivery => vec![
         ("ビルド", Target),
-        ("インストール（配備用ディレクトリを作成）", DeployDir),
+        ("新規インストール（配備先を作成）", DeployDir),
+        (
+          "アップデート（サーバーと Web を更新）",
+          UpdateProfile,
+        ),
       ],
       Verify => {
         vec![("SSDF の WASM 往復試験", Review(Job::TestWasm))]
@@ -108,6 +117,10 @@ impl Page {
         ("debug", Review(Job::Deploy(false))),
         ("release", Review(Job::Deploy(true))),
       ],
+      UpdateProfile => vec![
+        ("debug", UpdateBin(false)),
+        ("release", UpdateBin(true)),
+      ],
       Preview => [
         ("状態を確認", PreviewAction::Status),
         ("起動", PreviewAction::Start),
@@ -130,11 +143,13 @@ impl Page {
       Self::Verify => "検証",
       Self::Manage => "管理",
       Self::Target => "ビルド対象",
-      Self::BuildProfile(_) | Self::DeployProfile => {
-        "サーバーのビルドプロファイル"
-      }
+      Self::BuildProfile(_)
+      | Self::DeployProfile
+      | Self::UpdateProfile => "サーバーのビルドプロファイル",
       Self::WebDir(..) => "Web の出力先",
       Self::DeployDir => "インストール先",
+      Self::UpdateBin(_) => "アップデート先（バイナリ）",
+      Self::UpdateWeb(_) => "アップデート先（Web）",
       Self::CertDir => "開発用証明書の出力先",
       Self::Preview => "systemd プレビュー",
       Self::Config => "設定ファイルを作成",
@@ -150,6 +165,8 @@ struct Menu<'a> {
   cursors: HashMap<Page, usize>,
   web_dir: Input,
   deploy_dir: Input,
+  update_bin: Input,
+  update_web: Input,
   cert_dir: Input,
   config: Option<ConfigForm>,
   help: String,
@@ -165,6 +182,8 @@ impl<'a> Menu<'a> {
       cursors: HashMap::new(),
       web_dir: Input::default(),
       deploy_dir: Input::default(),
+      update_bin: Input::default(),
+      update_web: Input::default(),
       cert_dir: Input::default(),
       config: None,
       help: Cli::command().render_long_help().to_string(),
@@ -189,6 +208,8 @@ impl<'a> Menu<'a> {
     match self.page() {
       Page::WebDir(..) => Some(&mut self.web_dir),
       Page::DeployDir => Some(&mut self.deploy_dir),
+      Page::UpdateBin(_) => Some(&mut self.update_bin),
+      Page::UpdateWeb(_) => Some(&mut self.update_web),
       Page::CertDir => Some(&mut self.cert_dir),
       _ => None,
     }
@@ -207,6 +228,13 @@ impl<'a> Menu<'a> {
         dest: self.deploy_dir.value().into(),
         release,
       },
+      Job::Update(release) => {
+        Task::Update(update::Options::from_input(
+          release,
+          self.update_bin.value(),
+          self.update_web.value(),
+        ))
+      }
       Job::Certs => Task::DevCerts {
         dir: self.cert_dir.value().into(),
       },
@@ -240,10 +268,11 @@ impl<'a> Menu<'a> {
         lines.join("\n")
       }
       Task::Deploy { dest, release } => format!(
-        "インストール  {}\nサーバー  {}（bin/）\nWeb クライアント  web/dist/",
+        "新規インストール  {}\nサーバー  {}（bin/）\nWeb クライアント  web/dist/",
         dest.display(),
         profile(release)
       ),
+      Task::Update(options) => options.summary(self.root),
       Task::DevCerts { dir } => format!(
         "localhost 用の開発証明書と秘密鍵を生成\n保存先  {}",
         dir.display()
@@ -293,6 +322,8 @@ impl<'a> Menu<'a> {
         check_absent(Path::new(self.deploy_dir.value()))?;
         DeployProfile
       }
+      UpdateBin(release) => UpdateWeb(release),
+      UpdateWeb(release) => Review(Job::Update(release)),
       CertDir => {
         ensure!(
           !self.cert_dir.value().is_empty(),
@@ -429,6 +460,15 @@ impl View for Menu<'_> {
       Page::DeployDir => {
         "サーバーと Web クライアントをまとめて配置する、新規ディレクトリを指定します。"
       }
+      Page::UpdateBin(false) => {
+        "空欄で target/debug にサーバー2本を配置します。"
+      }
+      Page::UpdateBin(true) => {
+        "空欄で target/release にサーバー2本を配置します。"
+      }
+      Page::UpdateWeb(_) => {
+        "空欄で web/dist の index.html と assets/ を更新します。"
+      }
       Page::CertDir => {
         "localhost 用の証明書と秘密鍵を保存するディレクトリを指定します。"
       }
@@ -442,9 +482,15 @@ impl View for Menu<'_> {
       self.error.as_deref(),
     );
     let controls = match page {
-      Page::WebDir(..) | Page::DeployDir | Page::CertDir => {
+      Page::WebDir(..)
+      | Page::DeployDir
+      | Page::UpdateBin(_)
+      | Page::UpdateWeb(_)
+      | Page::CertDir => {
         let input = match page {
           Page::DeployDir => &self.deploy_dir,
+          Page::UpdateBin(_) => &self.update_bin,
+          Page::UpdateWeb(_) => &self.update_web,
           Page::CertDir => &self.cert_dir,
           _ => &self.web_dir,
         };
@@ -543,6 +589,49 @@ mod tests {
       component: Component::Web, release: false, web_out_dir: Some(output),
     })) if output == path)
     );
+  }
+
+  #[test]
+  fn update_reviews_defaults_and_keeps_edits_separate_from_build()
+   {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut menu = Menu::new(tmp.path());
+    menu.web_dir = Input::new("build-only".into());
+    navigate(
+      &mut menu,
+      &[Enter, Down, Down, Enter, Down, Enter, Enter, Enter],
+    );
+    assert_eq!(menu.page(), Page::Review(Job::Update(true)));
+    let summary = menu.summary(Job::Update(true));
+    for dir in ["target/release", "web/dist"] {
+      assert!(
+        summary
+          .contains(tmp.path().join(dir).to_str().unwrap())
+      );
+    }
+    navigate(&mut menu, &[Esc, Esc]);
+    let bin = tmp.path().join("配備 先");
+    menu.event(Event::Paste(bin.to_str().unwrap().into()));
+    navigate(&mut menu, &[Enter]);
+    menu.event(Event::Paste("公開 Web".into()));
+    navigate(&mut menu, &[Enter, Esc, Esc, Enter, Enter]);
+    let Some(Selected::Task(Task::Update(options))) =
+      press(&mut menu, Enter)
+    else {
+      panic!("expected update");
+    };
+    let summary = options.summary(tmp.path());
+    assert!(summary.contains(bin.to_str().unwrap()));
+    assert!(summary.contains("公開 Web"));
+    assert_eq!(menu.web_dir.value(), "build-only");
+    assert!(!bin.exists());
+    assert!(matches!(
+      menu.event(Event::Key(KeyEvent::new(
+        Char('c'),
+        KeyModifiers::CONTROL
+      ))),
+      Some(Selected::Cancel)
+    ));
   }
 
   #[test]

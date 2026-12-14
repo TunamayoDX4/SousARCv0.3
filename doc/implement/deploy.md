@@ -22,7 +22,7 @@ cargo xtask build
 
 | メニュー | 操作 |
 | --- | --- |
-| ビルド・デプロイ | ビルド対象と出力先を選ぶ。インストールでは、サーバー2本とWebクライアントを新しい配備先にまとめる |
+| ビルド・デプロイ | ビルド、新規インストール、アップデートから選ぶ。アップデートではバイナリとWebの出力先を個別に指定できる |
 | 検証 | Rust・WASM・Node.js間でSSDFの往復試験を実行する |
 | 管理 | 設定ファイルや開発用証明書を作成する。Linuxではsystemdプレビューの状態確認・起動・停止・再起動・更新も選べる |
 
@@ -30,7 +30,14 @@ cargo xtask build
 
 実行に失敗してエラー画面が開いたら、Enterで同じ内容を再試行するか、Escで確認画面に戻って入力を編集する。Lを押すと端末で実行ログを確認でき、Enterでエラー画面に戻れる。成果物やプレビューの状態の復元に失敗した場合は、端末に原因を表示して終了する。
 
-スクリプトで使うコマンドの一覧は `cargo xtask help`、ビルド用の引数は `cargo xtask help build` で確認できる。
+スクリプトで使うコマンドの一覧は `cargo xtask help`、個別の引数は `cargo xtask help build` や `cargo xtask help update` で確認できる。
+
+| 目的 | コマンド | 出力先と動作 |
+| --- | --- | --- |
+| 開発用にビルドする | `cargo xtask build` | サーバーとWebの両方、または片方をビルドする |
+| 新規インストールする | `cargo xtask deploy --dest DIR` | 新規ディレクトリに `bin/` と `web/dist/` をまとめて作成する |
+| 成果物を更新する | `cargo xtask update` | サーバー2本とWebを指定先または既定先で置き換える |
+| Linuxのプレビューを更新する | `cargo xtask preview deploy` | systemdで停止・起動し、更新後のHTTPS応答も確認する |
 
 サーバーだけを作るには `cargo xtask build servers`、Webだけを作るには `cargo xtask build web` を使う。サーバーを最適化する場合は `--release` を付ける。Cargoの出力先を変更している場合は、コマンドが表示する実行ファイルのパスを使う。Windowsの実行ファイルには `.exe` が付く。
 
@@ -60,6 +67,36 @@ cargo xtask deploy --release --dest target/releases/0.3.0
 公開URLを変える場合は、Web用証明書の名前と、認証設定の `auth.public_origin`・`auth.rp_id` を確認する。権威サーバーはコンテンツ提供サーバーから相互TLSで接続できる位置に置く。[接続と証明書の設定](config.md)
 
 切り替え後に不具合が出た場合は、両サーバーを停止し、保存形式の互換性を確認したうえで前の版のバイナリ・Webクライアント・設定に戻す。互換性がない場合は、データベースの復旧手順に従う。
+
+## サーバーとWebをアップデートする
+
+`cargo xtask update` はサーバー2本とWebをビルドし、成果物を更新する。引数なしの `cargo xtask` では「ビルド・デプロイ」→「アップデート」を選び、プロファイル、バイナリ出力先、Web出力先の順に指定して実行内容を確認する。
+
+| 引数 | 更新対象 | 省略時・空欄時の出力先 |
+| --- | --- | --- |
+| `--bin-out-dir DIR` | 直下の `sousarc-authority` と `sousarc-content`（Windowsでは `.exe` 付き） | `target/debug/`。最適化する `--release` を付けると `target/release/` |
+| `--web-out-dir DIR` | 直下の `index.html` と `assets/` 全体 | `web/dist/` |
+
+既定先はワークスペースのルートが基準になる。片方だけ指定しても、もう片方は既定先で更新される。次の2つは同じ更新を行う。
+
+```sh
+cargo xtask update
+cargo xtask update --bin-out-dir "" --web-out-dir ""
+```
+
+`deploy` で作成した配備先を更新する場合は、両方の出力先を直接指定する。例えば配備先が `/opt/sousarc` の場合は次のように実行する。
+
+```sh
+cargo xtask update --release \
+  --bin-out-dir /opt/sousarc/bin \
+  --web-out-dir /opt/sousarc/web/dist
+```
+
+出力先がなければ作成する。設定ファイル、証明書、データベースなどは更新しない。**Web出力先の `assets/` は丸ごと入れ替える**ため、独自ファイルはその外に置く。出力先のパスや置き換える項目にシンボリックリンクは使えない。バイナリの出力先はWebの公開ディレクトリの外に置く。
+
+ビルドと成果物の検証が完了してから置き換えを始める。途中で配置に失敗すると変更済みの項目を元に戻す。復元にも失敗した場合は表示された退避先を確認する。成功時は旧版を残さないため、手動で前の版に戻す予定があれば実行前にバックアップを取る。
+
+**サーバーの停止・起動は行わない。** 稼働中の環境では更新前にコンテンツ提供、権威の順に停止する。更新後は `content.ui_dir` がWeb出力先を指すことを確認し、権威、コンテンツ提供の順に起動する。systemdで管理するプレビューには [`cargo xtask preview deploy`](#ローカルプレビューをsystemdで管理する) を使う。
 
 ## 端末で起動・停止する
 

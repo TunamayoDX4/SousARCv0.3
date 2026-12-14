@@ -2,17 +2,18 @@ use crate::config::{
   self, Certificates, DEFAULT_DB_ENV, Database, TLS_FIELDS,
   valid_env_name,
 };
-use crate::{Cli, Component, PreviewAction, Task};
+use crate::{Cli, Component, PreviewAction, Task, update};
 use clap::CommandFactory;
 use std::{
   io::{self, BufRead, Write},
-  path::PathBuf,
+  path::{Path, PathBuf},
 };
 
 #[derive(Clone, Copy)]
 enum Operation {
   Build,
   Deploy,
+  Update,
   DevCerts,
   TestWasm,
   Help,
@@ -21,6 +22,7 @@ enum Operation {
 }
 
 pub(crate) fn choose_task(
+  root: &Path,
   input: impl BufRead,
   output: impl Write,
 ) -> io::Result<Option<Task>> {
@@ -32,7 +34,7 @@ pub(crate) fn choose_task(
 
   let mut options = vec![
     ("ビルド", Operation::Build),
-    ("配備用成果物を作成", Operation::Deploy),
+    ("新規インストール（配備先を作成）", Operation::Deploy),
     ("開発用証明書を生成", Operation::DevCerts),
     ("WASM 往復試験", Operation::TestWasm),
     ("コマンドと引数の一覧", Operation::Help),
@@ -41,6 +43,11 @@ pub(crate) fn choose_task(
     options.push(("systemd プレビュー", Operation::Preview));
   }
   options.push(("設定ファイルを作成", Operation::GenConfig));
+  // Append to preserve the existing operation numbers.
+  options.push((
+    "アップデート（サーバーと Web を更新）",
+    Operation::Update,
+  ));
 
   loop {
     let Some(operation) = dialog
@@ -50,6 +57,7 @@ pub(crate) fn choose_task(
     };
     match operation {
       Operation::Build => return dialog.build(),
+      Operation::Update => return dialog.update(root),
       Operation::Deploy => {
         let Some(dest) =
           dialog.directory("配備先の新規ディレクトリ")?
@@ -282,6 +290,38 @@ impl<R: BufRead, W: Write> Dialog<R, W> {
     )
   }
 
+  fn update(
+    &mut self,
+    root: &Path,
+  ) -> io::Result<Option<Task>> {
+    let Some(release) = self.profile()? else {
+      return Ok(None);
+    };
+    let profile = if release { "release" } else { "debug" };
+    let Some(bin) = self.ask(&format!(
+      "バイナリの出力先（空欄で target/{profile}）"
+    ))?
+    else {
+      return Ok(None);
+    };
+    let Some(web) =
+      self.ask("Web の出力先（空欄で web/dist）")?
+    else {
+      return Ok(None);
+    };
+    let options =
+      update::Options::from_input(release, &bin, &web);
+    writeln!(self.output, "{}", options.summary(root))?;
+    Ok(
+      self
+        .select(
+          "更新内容を確認してください。",
+          &[("実行", ())],
+        )?
+        .map(|()| Task::Update(options)),
+    )
+  }
+
   fn build(&mut self) -> io::Result<Option<Task>> {
     let Some(component) = self.select(
       "ビルド対象を選んでください。",
@@ -330,7 +370,11 @@ mod tests {
   {
     let mut output = Vec::new();
     let answers = "1\n1\n2\n出力先 with spaces\n";
-    let task = choose_task(answers.as_bytes(), &mut output)?;
+    let task = choose_task(
+      Path::new("."),
+      answers.as_bytes(),
+      &mut output,
+    )?;
     assert!(matches!(
       task,
       Some(Task::Build {
@@ -348,11 +392,40 @@ mod tests {
   }
 
   #[test]
+  fn update_requires_confirmation_after_both_paths()
+  -> io::Result<()> {
+    let root = Path::new("workspace");
+    let number = if cfg!(target_os = "linux") { 8 } else { 7 };
+    for confirm in ["", "0\n", "1\n"] {
+      let mut output = Vec::new();
+      let answers =
+        format!("{number}\n2\n\n公開 Web\n{confirm}");
+      let task =
+        choose_task(root, answers.as_bytes(), &mut output)?;
+      assert_eq!(
+        matches!(task, Some(Task::Update(_))),
+        confirm == "1\n"
+      );
+      let output = String::from_utf8(output).unwrap();
+      assert!(output.contains(
+        root.join("target/release").to_str().unwrap()
+      ));
+      assert!(output.contains("公開 Web"));
+      assert!(output.contains("停止・起動は行いません"));
+    }
+    Ok(())
+  }
+
+  #[test]
   fn displays_help_and_can_exit() -> io::Result<()> {
     let mut output = Vec::new();
     assert!(
-      choose_task(&b"invalid\n5\n0\n"[..], &mut output)?
-        .is_none()
+      choose_task(
+        Path::new("."),
+        &b"invalid\n5\n0\n"[..],
+        &mut output
+      )?
+      .is_none()
     );
     let output = String::from_utf8(output).unwrap();
     assert!(output.contains("番号を入力してください"));
@@ -364,7 +437,10 @@ mod tests {
   #[test]
   fn end_of_input_during_required_arguments_cancels()
   -> io::Result<()> {
-    assert!(choose_task(&b"2\n\n"[..], io::sink())?.is_none());
+    assert!(
+      choose_task(Path::new("."), &b"2\n\n"[..], io::sink())?
+        .is_none()
+    );
     Ok(())
   }
 }
