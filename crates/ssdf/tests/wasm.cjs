@@ -215,4 +215,18 @@ assert.throws(() => upgrade_table_body(oldBody), /horizontal_rule requires SSDF 
 assert.throws(() => encode_write('update', { ...ruleUpdate, body: oldBody }), /horizontal_rule requires SSDF v6/)
 delete rule.key
 assert.throws(() => upgrade_table_body(ruleBody), /missing SSDF node key/)
-console.log('WASM verified keyed fixtures, legacy request bytes, draft migration, merged tables, links and v6 rules')
+const v7Body = expected('writes/v7-body')
+assert.deepStrictEqual(upgrade_table_body(v7Body), v7Body)
+assert.deepStrictEqual(decode('editSnapshot', wire('writes/v7-snapshot')), expected('writes/v7-snapshot'))
+const v7Update = expected('writes/v7-update')
+assert.deepStrictEqual(Buffer.from(encode_write('update', v7Update)), wire('writes/v7-update'))
+assert.throws(() => encode_write('update', { ...v7Update, body: { ...v7Body, schema_version: 6 } }), /SSDF v7/)
+const v7Render = decode('document', wire('writes/v7-body'))
+const frame = v7Body['doc-root'].children.at(-1)
+for (let node = frame; node; node = node.children?.[0]) {
+  assert.match(node.key, /^[A-Za-z0-9_-]{11}$/)
+  delete node.key
+}
+assert.equal(v7Render.schema_version, 7)
+assert.deepStrictEqual(v7Render['doc-root'].children.at(-1), frame)
+console.log('WASM verified keyed fixtures, legacy request bytes, draft migration, merged tables, links and v6–v7 nodes')

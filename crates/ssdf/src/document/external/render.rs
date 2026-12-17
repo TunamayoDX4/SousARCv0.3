@@ -1,9 +1,10 @@
 use super::super::{
-  Block, Document, Inline, ListItem, Row, validate_link,
+  Block, BoxKind, Document, Inline, ListItem, Row,
+  validate_link,
 };
 use super::{
   Subtree, code_language, code_requires_html,
-  markdown_code_html, preserve_markdown_link,
+  markdown_code_html, preserve_markdown_link, single_line_html,
 };
 use anyhow::{Context, Result};
 use comrak::{
@@ -67,7 +68,13 @@ pub(crate) fn render(
     "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>",
   );
   html::escape(&mut output, title.unwrap_or("SousARC"))?;
-  output.push_str("</title>\n<style>.ssdf-emphasis { font-style: normal; text-emphasis: dot; }</style>\n</head>\n<body>\n");
+  output.push_str(concat!(
+    "</title>\n<style>",
+    ".ssdf-emphasis { font-style: normal; text-emphasis: dot; }\n",
+    ".ssdf-box { border: 1px solid; padding: 0.75em; margin-block: 1em; }\n",
+    ".ssdf-box > header { font-weight: bold; }",
+    "</style>\n</head>\n<body>\n",
+  ));
   format_html(root, &options, &mut output)?;
   output.push_str("</body>\n</html>\n");
   Ok(output)
@@ -85,12 +92,7 @@ fn multiline(inlines: &[Inline]) -> bool {
     Inline::Text { text, .. } | Inline::Code { text, .. } => {
       text.contains('\n')
     }
-    Inline::Strong { children, .. }
-    | Inline::Emphasis { children, .. }
-    | Inline::Italic { children, .. }
-    | Inline::Small { children, .. }
-    | Inline::Strike { children, .. }
-    | Inline::Link { children, .. } => multiline(children),
+    _ => multiline(node.children()),
   })
 }
 
@@ -224,6 +226,51 @@ impl<'a> Renderer<'a> {
         let quote = self.append(parent, V::BlockQuote);
         self.blocks(quote, children);
       }
+      Block::Collapse {
+        title,
+        default_close,
+        children,
+        ..
+      } => {
+        self.frame(
+          parent,
+          if *default_close {
+            "<details>"
+          } else {
+            "<details open>"
+          },
+          "</details>",
+          Some(("summary", title.as_deref().unwrap_or("詳細"))),
+          children,
+        );
+      }
+      Block::Box {
+        title,
+        kind,
+        children,
+        ..
+      } => {
+        let (kind, fallback) = match kind {
+          BoxKind::Plain => ("plain", None),
+          BoxKind::Note => ("note", Some("補足")),
+          BoxKind::Tip => ("tip", Some("ヒント")),
+          BoxKind::Important => ("important", Some("重要")),
+          BoxKind::Warning => ("warning", Some("警告")),
+          BoxKind::Caution => ("caution", Some("注意")),
+        };
+        self.frame(
+          parent,
+          &format!(
+            "<aside class=\"ssdf-box\" data-kind=\"{kind}\">"
+          ),
+          "</aside>",
+          title
+            .as_deref()
+            .or(fallback)
+            .map(|text| ("header", text)),
+          children,
+        );
+      }
       Block::List {
         ordered, children, ..
       } => self.list(parent, *ordered, children),
@@ -250,6 +297,55 @@ impl<'a> Renderer<'a> {
     for block in children {
       self.block(parent, block);
     }
+  }
+
+  fn frame(
+    &self,
+    parent: Node<'a>,
+    open: &str,
+    close: &str,
+    title: Option<(&str, &str)>,
+    children: &[Block],
+  ) {
+    if self.markdown {
+      // Preserve the frame and its content as one CommonMark HTML block.
+      let arena = Arena::new();
+      let root = arena.alloc(V::Document.into());
+      let renderer = Renderer {
+        arena: &arena,
+        markdown: false,
+      };
+      renderer.html_frame(root, open, close, title, children);
+      let mut output = String::new();
+      format_html(root, &Options::default(), &mut output)
+        .expect("writing HTML to a String");
+      self.html_block(
+        parent,
+        single_line_html(output.trim_end()),
+      );
+    } else {
+      self.html_frame(parent, open, close, title, children);
+    }
+  }
+
+  fn html_frame(
+    &self,
+    parent: Node<'a>,
+    open: &str,
+    close: &str,
+    title: Option<(&str, &str)>,
+    children: &[Block],
+  ) {
+    self.raw(parent, format!("{open}\n"));
+    if let Some((tag, text)) = title {
+      let mut title = format!("<{tag}>");
+      html::escape(&mut title, text)
+        .expect("writing HTML to a String");
+      title.push_str(&format!("</{tag}>\n"));
+      self.raw(parent, title);
+    }
+    self.blocks(parent, children);
+    self.raw(parent, format!("{close}\n"));
   }
 
   fn list(
@@ -357,6 +453,31 @@ impl<'a> Renderer<'a> {
           };
           self.inlines(target, children);
         }
+        Inline::Ruby {
+          reading, children, ..
+        } => {
+          self.raw(parent, "<ruby>");
+          self.inlines(parent, children);
+          self.raw(parent, "<rt>");
+          self.text(parent, reading);
+          self.raw(parent, "</rt></ruby>");
+        }
+        Inline::TextColor {
+          color, children, ..
+        } => self.mark(
+          parent,
+          format!("<span style=\"color: {color}\">"),
+          "</span>",
+          children,
+        ),
+        Inline::BackgroundColor {
+          color, children, ..
+        } => self.mark(
+          parent,
+          format!("<span style=\"background-color: {color}\">"),
+          "</span>",
+          children,
+        ),
       }
     }
   }
@@ -364,7 +485,7 @@ impl<'a> Renderer<'a> {
   fn mark(
     &self,
     parent: Node<'a>,
-    start: &'static str,
+    start: impl Into<String>,
     end: &'static str,
     children: &[Inline],
   ) {

@@ -283,6 +283,30 @@ enum Block {
     key: Option<NodeKey>,
     children: Vec<Block>,
   },
+  Collapse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    #[serde(
+      default,
+      deserialize_with = "deserialize_frame_title",
+      skip_serializing_if = "Option::is_none"
+    )]
+    title: Option<String>,
+    default_close: bool,
+    children: Vec<Block>,
+  },
+  Box {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    #[serde(
+      default,
+      deserialize_with = "deserialize_frame_title",
+      skip_serializing_if = "Option::is_none"
+    )]
+    title: Option<String>,
+    kind: BoxKind,
+    children: Vec<Block>,
+  },
   List {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
@@ -306,6 +330,35 @@ enum Block {
     header_position: Option<HeaderPosition>,
     children: Vec<Row>,
   },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum BoxKind {
+  Plain,
+  Note,
+  Tip,
+  Important,
+  Warning,
+  Caution,
+}
+
+impl<'de> Deserialize<'de> for BoxKind {
+  fn deserialize<D: Deserializer<'de>>(
+    deserializer: D,
+  ) -> Result<Self, D::Error> {
+    match String::deserialize(deserializer)?.as_str() {
+      "plain" => Ok(Self::Plain),
+      "note" => Ok(Self::Note),
+      "tip" => Ok(Self::Tip),
+      "important" => Ok(Self::Important),
+      "warning" => Ok(Self::Warning),
+      "caution" => Ok(Self::Caution),
+      _ => {
+        Err(serde::de::Error::custom("invalid SSDF box kind"))
+      }
+    }
+  }
 }
 
 #[derive(
@@ -358,6 +411,44 @@ enum Inline {
     href: String,
     children: Vec<Inline>,
   },
+  Ruby {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    #[serde(deserialize_with = "deserialize_reading")]
+    reading: String,
+    children: Vec<Inline>,
+  },
+  TextColor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    #[serde(deserialize_with = "deserialize_color")]
+    color: String,
+    children: Vec<Inline>,
+  },
+  BackgroundColor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    #[serde(deserialize_with = "deserialize_color")]
+    color: String,
+    children: Vec<Inline>,
+  },
+}
+
+impl Inline {
+  fn children(&self) -> &[Self] {
+    match self {
+      Self::Strong { children, .. }
+      | Self::Emphasis { children, .. }
+      | Self::Italic { children, .. }
+      | Self::Small { children, .. }
+      | Self::Strike { children, .. }
+      | Self::Link { children, .. }
+      | Self::Ruby { children, .. }
+      | Self::TextColor { children, .. }
+      | Self::BackgroundColor { children, .. } => children,
+      Self::Text { .. } | Self::Code { .. } => &[],
+    }
+  }
 }
 
 #[derive(
@@ -434,6 +525,55 @@ fn deserialize_present<
   deserializer: D,
 ) -> Result<Option<T>, D::Error> {
   T::deserialize(deserializer).map(Some)
+}
+
+fn nonblank_line(value: &str) -> bool {
+  !value.trim().is_empty()
+    && !value.chars().any(|ch| {
+      ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')
+    })
+}
+
+fn deserialize_frame_title<'de, D: Deserializer<'de>>(
+  deserializer: D,
+) -> Result<Option<String>, D::Error> {
+  let title = String::deserialize(deserializer)?;
+  if !nonblank_line(&title) {
+    return Err(serde::de::Error::custom(
+      "expected a nonblank one-line frame title",
+    ));
+  }
+  Ok(Some(title))
+}
+
+fn deserialize_reading<'de, D: Deserializer<'de>>(
+  deserializer: D,
+) -> Result<String, D::Error> {
+  let reading = String::deserialize(deserializer)?;
+  if !nonblank_line(&reading) {
+    return Err(serde::de::Error::custom(
+      "expected a nonblank one-line ruby reading",
+    ));
+  }
+  Ok(reading)
+}
+
+fn deserialize_color<'de, D: Deserializer<'de>>(
+  deserializer: D,
+) -> Result<String, D::Error> {
+  let color = String::deserialize(deserializer)?;
+  let valid = color.strip_prefix('#').is_some_and(|hex| {
+    hex.len() == 6
+      && hex.bytes().all(|byte| {
+        byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+      })
+  });
+  if !valid {
+    return Err(serde::de::Error::custom(
+      "expected lowercase SSDF color #rrggbb",
+    ));
+  }
+  Ok(color)
 }
 
 // derive した構造体は位置指定の配列も受理するため、SSDF では JSON・MessagePack ともに名前付きマップを検査する。
@@ -524,7 +664,7 @@ impl Body {
     validate_text: bool,
   ) -> Result<HashSet<NodeKey>> {
     ensure!(
-      matches!(self.schema_version, 1..=6),
+      matches!(self.schema_version, 1..=7),
       "unsupported SSDF version {}",
       self.schema_version
     );
@@ -616,7 +756,7 @@ impl Document {
     self.0.explicit_links().unwrap_or_default()
   }
 
-  /// Keep v6 after replacing a body, including when its last rule is gone.
+  /// Keep v6 or v7 after replacing a body, even after removing newer nodes.
   /// For legacy v1–v5 bodies keep the original full-replacement contract.
   pub fn upgrade_to_match(
     &self,
@@ -731,7 +871,7 @@ type KeyOperation<'a> = dyn FnMut(&mut Option<NodeKey>, bool, &[u64]) -> Result<
 
 struct KeyWalk<'a> {
   version: u8,
-  inside_link: bool,
+  inline_formats: Vec<&'static str>,
   validate_text: bool,
   copies: Option<&'a BTreeMap<Uuid, Uuid>>,
   position: Vec<u64>,
@@ -745,7 +885,7 @@ impl<'a> KeyWalk<'a> {
   ) -> Self {
     Self {
       version,
-      inside_link: false,
+      inline_formats: Vec::new(),
       validate_text: false,
       copies: None,
       position: Vec::new(),
@@ -766,6 +906,27 @@ impl<'a> KeyWalk<'a> {
       self.position.pop();
     }
     Ok(())
+  }
+
+  fn visit_inline_format(
+    &mut self,
+    kind: &'static str,
+    minimum_version: u8,
+    key: &mut Option<NodeKey>,
+    children: &mut [Inline],
+  ) -> Result<()> {
+    ensure!(
+      self.version >= minimum_version,
+      "{kind} requires SSDF v{minimum_version} or later"
+    );
+    ensure!(
+      !self.inline_formats.contains(&kind),
+      "nested SSDF {kind}"
+    );
+    self.inline_formats.push(kind);
+    let result = self.visit(key, false, children);
+    self.inline_formats.pop();
+    result
   }
 }
 
@@ -808,6 +969,14 @@ impl WalkKeys for Block {
         walk.visit(anchor, true, children)
       }
       Self::Quote { key, children } => {
+        walk.visit(key, false, children)
+      }
+      Self::Collapse { key, children, .. }
+      | Self::Box { key, children, .. } => {
+        ensure!(
+          walk.version >= 7,
+          "block frame requires SSDF v7 or later"
+        );
         walk.visit(key, false, children)
       }
       Self::Paragraph { key, children } => {
@@ -869,16 +1038,31 @@ impl WalkKeys for Inline {
         {
           *href = target;
         }
-        ensure!(
-          walk.version >= 2,
-          "link requires SSDF v2 or later"
-        );
-        ensure!(!walk.inside_link, "nested SSDF link");
-        walk.inside_link = true;
-        let result = walk.visit(key, false, children);
-        walk.inside_link = false;
-        result
+        walk.visit_inline_format("link", 2, key, children)
       }
+      Self::Ruby { key, children, .. } => {
+        walk.visit_inline_format("ruby", 7, key, children)?;
+        let base = plain_text::inline_text(children);
+        ensure!(!base.is_empty(), "empty SSDF ruby base");
+        ensure!(
+          !base.contains([
+            '\r', '\n', '\u{b}', '\u{c}', '\u{85}', '\u{2028}',
+            '\u{2029}',
+          ]),
+          "expected a one-line SSDF ruby base"
+        );
+        Ok(())
+      }
+      Self::TextColor { key, children, .. } => {
+        walk.visit_inline_format("text_color", 7, key, children)
+      }
+      Self::BackgroundColor { key, children, .. } => walk
+        .visit_inline_format(
+          "background_color",
+          7,
+          key,
+          children,
+        ),
     }
   }
 }
@@ -944,7 +1128,9 @@ impl Block {
   ) {
     match self {
       Self::Section { children, .. }
-      | Self::Quote { children, .. } => {
+      | Self::Quote { children, .. }
+      | Self::Collapse { children, .. }
+      | Self::Box { children, .. } => {
         for block in children {
           block.visit_links(visit);
         }
@@ -976,17 +1162,10 @@ fn visit_inline_links(
   visit: &mut impl FnMut(&str, Option<NodeKey>),
 ) {
   for node in nodes {
-    match node {
-      Inline::Link { href, key, .. } => visit(href, *key),
-      Inline::Strong { children, .. }
-      | Inline::Emphasis { children, .. }
-      | Inline::Italic { children, .. }
-      | Inline::Small { children, .. }
-      | Inline::Strike { children, .. } => {
-        visit_inline_links(children, visit);
-      }
-      Inline::Text { .. } | Inline::Code { .. } => {}
+    if let Inline::Link { href, key, .. } = node {
+      visit(href, *key);
     }
+    visit_inline_links(node.children(), visit);
   }
 }
 

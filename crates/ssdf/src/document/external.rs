@@ -74,7 +74,8 @@ impl Subtree {
     Ok(match body.get("type").and_then(Value::as_str) {
       Some(
         "section" | "paragraph" | "code_block" | "quote"
-        | "list" | "table" | "horizontal_rule",
+        | "list" | "table" | "horizontal_rule" | "collapse"
+        | "box",
       ) => Self::Block(Block::deserialize(body)?),
       Some("list_item") => {
         Self::Item(ListItem::deserialize(body)?)
@@ -85,7 +86,8 @@ impl Subtree {
       }
       Some(
         "text" | "code" | "strong" | "emphasis" | "italic"
-        | "small" | "strike" | "link",
+        | "small" | "strike" | "link" | "ruby" | "text_color"
+        | "background_color",
       ) => Self::Inline(Inline::deserialize(body)?),
       _ => bail!("unknown SSDF subtree type"),
     })
@@ -125,6 +127,10 @@ impl<'a> Node<'a> {
       Self::Block(Block::Quote { key, .. }) => {
         (key, "quote", None)
       }
+      Self::Block(Block::Collapse { key, .. }) => {
+        (key, "collapse", None)
+      }
+      Self::Block(Block::Box { key, .. }) => (key, "box", None),
       Self::Block(Block::List { key, .. }) => {
         (key, "list", None)
       }
@@ -152,6 +158,15 @@ impl<'a> Node<'a> {
       Self::Inline(Inline::Link { key, .. }) => {
         (key, "link", None)
       }
+      Self::Inline(Inline::Ruby { key, .. }) => {
+        (key, "ruby", None)
+      }
+      Self::Inline(Inline::TextColor { key, .. }) => {
+        (key, "text_color", None)
+      }
+      Self::Inline(Inline::BackgroundColor { key, .. }) => {
+        (key, "background_color", None)
+      }
       Self::Item(ListItem::ListItem { key, .. }) => {
         (key, "list_item", None)
       }
@@ -173,7 +188,9 @@ impl<'a> Node<'a> {
     (0..).map_while(move |index| match self {
       Self::Block(
         Block::Section { children, .. }
-        | Block::Quote { children, .. },
+        | Block::Quote { children, .. }
+        | Block::Collapse { children, .. }
+        | Block::Box { children, .. },
       )
       | Self::Item(ListItem::ListItem { children, .. }) => {
         children.get(index).map(Self::Block)
@@ -188,20 +205,14 @@ impl<'a> Node<'a> {
         children.get(index).map(Self::Cell)
       }
       Self::Block(Block::Paragraph { children, .. })
-      | Self::Cell(Cell::TableCell { children, .. })
-      | Self::Inline(
-        Inline::Strong { children, .. }
-        | Inline::Emphasis { children, .. }
-        | Inline::Italic { children, .. }
-        | Inline::Small { children, .. }
-        | Inline::Strike { children, .. }
-        | Inline::Link { children, .. },
-      ) => children.get(index).map(Self::Inline),
+      | Self::Cell(Cell::TableCell { children, .. }) => {
+        children.get(index).map(Self::Inline)
+      }
+      Self::Inline(inline) => {
+        inline.children().get(index).map(Self::Inline)
+      }
       Self::Block(
         Block::Code { .. } | Block::HorizontalRule { .. },
-      )
-      | Self::Inline(
-        Inline::Text { .. } | Inline::Code { .. },
       ) => None,
     })
   }
@@ -277,7 +288,12 @@ impl<'a> Node<'a> {
         }
         (Some(heading_id), depth + 1)
       }
-      Self::Block(Block::Quote { .. } | Block::List { .. })
+      Self::Block(
+        Block::Quote { .. }
+        | Block::List { .. }
+        | Block::Collapse { .. }
+        | Block::Box { .. },
+      )
       | Self::Item(_) => (parent_id, depth),
       _ => return,
     };

@@ -13,12 +13,16 @@ impl Document {
     node: &Value,
   ) -> Result<()> {
     match parent {
-      None | Some("section" | "quote" | "list_item") => {
+      None
+      | Some(
+        "section" | "quote" | "list_item" | "collapse" | "box",
+      ) => {
         Block::deserialize(node)?;
       }
       Some(
         "paragraph" | "table_cell" | "link" | "strong"
-        | "emphasis" | "italic" | "small" | "strike",
+        | "emphasis" | "italic" | "small" | "strike" | "ruby"
+        | "text_color" | "background_color",
       ) => {
         Inline::deserialize(node)?;
       }

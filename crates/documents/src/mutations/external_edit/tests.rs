@@ -326,6 +326,105 @@ async fn rule_edits_upgrade_legacy_trees_and_keep_keys_and_links()
 }
 
 #[tokio::test]
+async fn v7_edits_upgrade_inside_paragraphs_and_keep_v7_after_removal()
+ {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let paragraph = &f.doc["doc-root"]["children"][0]["key"];
+  let ids = f.ids("formats", 3).await;
+  let [ruby, collapse, heading] =
+    ids["temp_ids"].as_array().unwrap().as_slice()
+  else {
+    panic!("expected three reservations");
+  };
+  let insert = json!({"request_id":"add-ruby","base_revision":"0","operations":[
+    {"op":"insert","position":"last_child","target":paragraph,
+     "node":{"type":"ruby","key":ruby,"reading":"つきかげ","children":[
+       {"type":"text","text":"月影"}
+     ]}},
+    {"op":"insert","position":"last_child","target":ruby,
+     "node":{"type":"text_color","color":"#3366cc","children":[
+       {"type":"text","text":"夜"}
+     ]}}
+  ]});
+  let (status, receipt) = f.edit(&insert).await;
+  assert_eq!(status, StatusCode::OK, "{receipt}");
+  let ruby_key = &receipt["node_keys"][ruby.as_str().unwrap()];
+  let stored = f.stored().await;
+  assert_eq!(stored["schema_version"], 7);
+  assert_eq!(
+    stored["doc-root"]["children"][0]["children"]
+      .as_array()
+      .unwrap()
+      .last()
+      .unwrap()["key"],
+    *ruby_key
+  );
+
+  let frames = json!({"request_id":"add-frame","base_revision":"1","operations":[
+    {"op":"insert","position":"after","target":paragraph,
+     "node":{"type":"collapse","key":collapse,"default_close":true,"children":[]}},
+    {"op":"insert","position":"last_child","target":collapse,
+     "node":{"type":"box","kind":"warning","children":[
+       {"type":"section","anchor":heading,"heading":{"level":2,"title":"見出し"},"children":[]},
+       {"type":"paragraph","children":[{"type":"background_color","color":"#fff0aa","children":[
+         {"type":"link","href":format!("sarcdoc:{}#{}",f.book.key,heading.as_str().unwrap()),"children":[
+           {"type":"text","text":"見出しへのリンク"}
+         ]}
+       ]}]}
+     ]}}
+  ]});
+  let (status, receipt) = f.edit(&frames).await;
+  assert_eq!(status, StatusCode::OK, "{receipt}");
+  let collapse_key =
+    &receipt["node_keys"][collapse.as_str().unwrap()];
+  let heading_key = receipt["node_keys"]
+    [heading.as_str().unwrap()]
+  .as_str()
+  .unwrap();
+  let stored = f.stored().await;
+  let frame = &stored["doc-root"]["children"][1];
+  assert_eq!(frame["key"], *collapse_key);
+  assert_eq!(
+    frame["children"][0]["children"][1]["children"][0]["children"]
+      [0]["href"],
+    format!("sarcdoc:{}#{heading_key}", f.book.key)
+  );
+
+  for (target, child) in [
+    (
+      collapse_key,
+      json!({"type":"text","text":"invalid block child"}),
+    ),
+    (
+      ruby_key,
+      json!({"type":"ruby","reading":"nested","children":[{"type":"text","text":"base"}]}),
+    ),
+  ] {
+    let invalid = json!({"request_id":"invalid-v7","base_revision":"2","operations":[
+      {"op":"insert","position":"last_child","target":target,"node":child}
+    ]});
+    assert_eq!(
+      f.edit(&invalid).await.0,
+      StatusCode::BAD_REQUEST
+    );
+  }
+  assert_eq!(f.stored().await, stored);
+
+  let remove = json!({"request_id":"remove-v7","base_revision":"2","operations":[
+    {"op":"replace","target":ruby_key,"node":{"type":"text","text":"月影"}},
+    {"op":"replace","target":collapse_key,"node":{"type":"paragraph","children":[]}}
+  ]});
+  assert_eq!(f.edit(&remove).await.0, StatusCode::OK);
+  assert_eq!(f.stored().await["schema_version"], 7);
+
+  let legacy = json!({"request_id":"legacy-v7","base_revision":"3","body":f.doc});
+  assert_eq!(f.patch(&legacy).await.0, StatusCode::OK);
+  assert_eq!(f.stored().await["schema_version"], 7);
+}
+
+#[tokio::test]
 async fn malformed_edits_leave_body_reservations_index_and_hooks_untouched()
  {
   let f =

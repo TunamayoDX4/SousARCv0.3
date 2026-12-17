@@ -88,6 +88,17 @@ impl Snippet {
       Block::Quote { children, .. } => {
         children.iter().try_for_each(|block| self.block(block))
       }
+      Block::Collapse {
+        title, children, ..
+      }
+      | Block::Box {
+        title, children, ..
+      } => {
+        if let Some(title) = title {
+          self.push(title)?;
+        }
+        children.iter().try_for_each(|block| self.block(block))
+      }
       Block::List { children, .. } => {
         children.iter().try_for_each(
           |ListItem::ListItem { children, .. }| {
@@ -103,37 +114,56 @@ impl Snippet {
         if let Some(caption) = caption {
           self.push(caption)?;
         }
-        children
-          .iter()
-          .try_for_each(|row| self.push(&row_text(row)))
+        children.iter().try_for_each(|row| {
+          self.push(&row_text(row, inline_text))
+        })
       }
     }
   }
 }
 
 pub(super) fn inline_text(nodes: &[Inline]) -> String {
-  fn append(nodes: &[Inline], output: &mut String) {
+  collect_inline_text(nodes, false)
+}
+
+pub(super) fn export_inline_text(nodes: &[Inline]) -> String {
+  collect_inline_text(nodes, true)
+}
+
+fn collect_inline_text(
+  nodes: &[Inline],
+  include_readings: bool,
+) -> String {
+  fn append(
+    nodes: &[Inline],
+    output: &mut String,
+    include_readings: bool,
+  ) {
     for node in nodes {
       match node {
         Inline::Text { text, .. }
         | Inline::Code { text, .. } => output.push_str(text),
-        Inline::Strong { children, .. }
-        | Inline::Emphasis { children, .. }
-        | Inline::Italic { children, .. }
-        | Inline::Small { children, .. }
-        | Inline::Strike { children, .. }
-        | Inline::Link { children, .. } => {
-          append(children, output)
+        Inline::Ruby {
+          reading, children, ..
+        } if include_readings => {
+          append(children, output, include_readings);
+          output.push('（');
+          output.push_str(reading);
+          output.push('）');
         }
+        _ => append(node.children(), output, include_readings),
       }
     }
   }
   let mut text = String::new();
-  append(nodes, &mut text);
+  append(nodes, &mut text, include_readings);
   text
 }
 
-pub(super) fn row_text(row: &Row) -> String {
+pub(super) fn row_text(
+  row: &Row,
+  render_inline: fn(&[Inline]) -> String,
+) -> String {
   let Row::TableRow { children, .. } = row;
   let mut text = String::new();
   for (index, Cell::TableCell { children, .. }) in
@@ -143,7 +173,7 @@ pub(super) fn row_text(row: &Row) -> String {
       text.push('\t');
     }
     // A line break or tab inside a cell must not look like a row or cell boundary.
-    text.push_str(&single_line_text(&inline_text(children)));
+    text.push_str(&single_line_text(&render_inline(children)));
   }
   text
 }

@@ -43,7 +43,9 @@ impl Block {
         ..
       } => visit(header_position, children)?,
       Self::Section { children, .. }
-      | Self::Quote { children, .. } => {
+      | Self::Quote { children, .. }
+      | Self::Collapse { children, .. }
+      | Self::Box { children, .. } => {
         for child in children {
           child.visit_tables(visit)?;
         }

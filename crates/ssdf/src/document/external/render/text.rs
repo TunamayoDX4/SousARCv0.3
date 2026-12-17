@@ -4,7 +4,7 @@ use crate::{
   Document,
   document::{
     Block, Cell,
-    plain_text::{inline_text, row_text},
+    plain_text::{export_inline_text, row_text},
   },
   overview::analyze_overview,
 };
@@ -63,9 +63,18 @@ impl Text {
       }
       Node::Block(Block::Quote { .. } | Block::List { .. })
       | Node::Item(_) => self.children(node),
+      Node::Block(
+        Block::Collapse { title, .. }
+        | Block::Box { title, .. },
+      ) => {
+        if let Some(title) = title {
+          self.block(title);
+        }
+        self.children(node);
+      }
       Node::Block(Block::Paragraph { children, .. })
       | Node::Cell(Cell::TableCell { children, .. }) => {
-        self.block(&inline_text(children));
+        self.block(&export_inline_text(children));
       }
       Node::Block(Block::HorizontalRule { .. }) => {
         self.block("---")
@@ -82,13 +91,17 @@ impl Text {
           if index > 0 {
             table.push('\n');
           }
-          table.push_str(&row_text(row));
+          table.push_str(&row_text(row, export_inline_text));
         }
         self.block(&table);
       }
-      Node::Row(row) => self.block(&row_text(row)),
+      Node::Row(row) => {
+        self.block(&row_text(row, export_inline_text))
+      }
       Node::Inline(inline) => {
-        self.block(&inline_text(std::slice::from_ref(inline)));
+        self.block(&export_inline_text(std::slice::from_ref(
+          inline,
+        )));
       }
     }
   }

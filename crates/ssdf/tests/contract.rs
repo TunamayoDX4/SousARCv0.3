@@ -379,7 +379,7 @@ fn rejects_invalid_mock_nodes() {
     .is_err()
   );
   for (pointer, invalid) in [
-    ("/schema_version", json!(7)),
+    ("/schema_version", json!(8)),
     ("/doc-root/type", json!("paragraph")),
     ("/doc-root/heading", json!([1, "見出し"])),
     ("/doc-root/heading/level", json!(2)),
@@ -1352,6 +1352,32 @@ fn write_wasm_fixtures() {
   write_fixture(&writes, "rule-body", &ruled);
   write_fixture(&writes, "rule-snapshot", &rule_snapshot);
   write_fixture(&writes, "rule-update", &rule_update);
+  let mut formatted = serde_json::to_value(&ruled).unwrap();
+  formatted["schema_version"] = json!(7);
+  formatted["doc-root"]["children"]
+    .as_array_mut()
+    .unwrap()
+    .push(json!({
+      "type":"collapse","default_close":true,"children":[
+        {"type":"box","kind":"important","children":[
+          {"type":"paragraph","children":[
+            {"type":"ruby","reading":"つきかげ","children":[
+              {"type":"text_color","color":"#3366cc","children":[
+                {"type":"background_color","color":"#fff0aa","children":[
+                  {"type":"text","text":"月影"}
+                ]}
+              ]}
+            ]}
+          ]}
+        ]}
+      ]
+    }));
+  let formatted = import(&formatted).unwrap();
+  let (formatted_snapshot, _, formatted_update) =
+    write_envelopes(formatted.clone());
+  write_fixture(&writes, "v7-body", &formatted);
+  write_fixture(&writes, "v7-snapshot", &formatted_snapshot);
+  write_fixture(&writes, "v7-update", &formatted_update);
   write_fixture(&writes, "snapshot", &snapshot);
   let mut tag = entry.clone();
   tag.key = MONEY.into();

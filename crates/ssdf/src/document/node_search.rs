@@ -85,6 +85,25 @@ impl Block {
           block.search(section, visit);
         }
       }
+      Self::Collapse {
+        key,
+        title,
+        children,
+        ..
+      }
+      | Self::Box {
+        key,
+        title,
+        children,
+        ..
+      } => {
+        if let Some(title) = title {
+          visit("body", section, *key, title.clone());
+        }
+        for block in children {
+          block.search(section, visit);
+        }
+      }
       Self::List { children, .. } => {
         for ListItem::ListItem { children, .. } in children {
           for block in children {

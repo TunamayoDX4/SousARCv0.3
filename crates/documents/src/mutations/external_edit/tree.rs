@@ -289,18 +289,22 @@ impl Identities {
 }
 
 // Legacy tables are migrated on unpack. Keep the v4 table grammar
-// for edits, raising the minimum for rules anywhere in the final tree.
+// for edits and raise the minimum to match the final tree.
 fn edit_version(node: &Value) -> u64 {
-  if node["type"] == "horizontal_rule" {
-    return 6;
-  }
+  let minimum = match node["type"].as_str() {
+    Some(
+      "collapse" | "box" | "ruby" | "text_color"
+      | "background_color",
+    ) => 7,
+    Some("horizontal_rule") => 6,
+    _ => 4,
+  };
   node["children"]
     .as_array()
     .into_iter()
     .flatten()
     .map(edit_version)
-    .max()
-    .unwrap_or(4)
+    .fold(minimum, u64::max)
 }
 
 pub(in crate::mutations) fn edit_body(
