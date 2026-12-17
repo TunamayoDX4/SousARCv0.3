@@ -8,7 +8,7 @@ import {
   readdir,
   rm,
 } from 'node:fs/promises'
-import { createConnection, createServer } from 'node:net'
+import { createConnection, createServer, isIPv4 } from 'node:net'
 import https from 'node:https'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -24,8 +24,40 @@ const contentBin = join(bin, 'sousarc-content' + suffix)
 type Backend = 'fjall' | 'postgresql'
 type HarnessOptions = {
   emailDelivery?: boolean
+  imageStorage?: 'local' | 's3'
   maxRelationHops?: number
   verifierProtocols?: readonly ('http' | 'mcp')[]
+}
+
+function imageStorageConfig(storage: HarnessOptions['imageStorage']): string {
+  if (storage === undefined) return ''
+  const images = `[images]
+active_storage="${storage}"
+default_user_quota_bytes=268435456
+max_upload_bytes=33554432
+`
+  if (storage === 'local') return images + `[images.storages.local]
+kind="filesystem"
+root="resources/images"
+`
+
+  const endpoint = process.env.SOUSARC_TEST_S3_ENDPOINT
+  if (!endpoint) throw Error('SOUSARC_TEST_S3_ENDPOINT にテスト用 S3 の URL を指定してください')
+  const url = URL.parse(endpoint)
+  const hostname = url?.hostname ?? ''
+  const loopback = hostname === 'localhost' || hostname === '[::1]'
+    || (isIPv4(hostname) && hostname.startsWith('127.'))
+  if (!url || url.protocol !== 'http:' || !loopback || url.username || url.password || /[?#]/.test(url.href))
+    throw Error('SOUSARC_TEST_S3_ENDPOINT には認証情報・クエリー・フラグメントのない HTTP ループバック URL を指定してください')
+  return images + `[images.storages.s3]
+kind="s3"
+endpoint=${JSON.stringify(url.href)}
+region="us-east-1"
+bucket="sousarc-test"
+prefix="e2e/${randomUUID()}"
+access_key_env="AWS_ACCESS_KEY_ID"
+secret_key_env="AWS_SECRET_ACCESS_KEY"
+`
 }
 
 function editorTagBinary(outputDir: string): string {
@@ -58,8 +90,9 @@ async function availablePort() {
 }
 export async function startHarness(
   backend: Backend,
-  { emailDelivery = true, maxRelationHops, verifierProtocols }: HarnessOptions = {},
+  { emailDelivery = true, imageStorage, maxRelationHops, verifierProtocols }: HarnessOptions = {},
 ) {
+  const images = imageStorageConfig(imageStorage)
   const dir = await mkdtemp(join(tmpdir(), 'sousarc-e2e-'))
   const file = join(dir, 'config.toml')
   const maildir = join(dir, 'mail')
@@ -158,7 +191,7 @@ ${env.SOUSARC_TEST_CONTENT_DICTIONARY ? 'search_dictionary=' + JSON.stringify(en
 driver="${backend}"
 path="data"
 url_env="SOUSARC_QA_URL"
-[auth]
+${images}[auth]
 public_origin="${url}"
 rp_id="localhost"
 ${verifierProtocols === undefined ? '' : 'api_verifier.enabled=' + JSON.stringify(verifierProtocols)}
