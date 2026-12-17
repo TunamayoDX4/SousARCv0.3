@@ -24,6 +24,7 @@ const hints = {
   'insert-table': '表を挿入',
   'code-block': 'コードブロックを挿入',
   'horizontal-rule': '水平線を挿入',
+  image: '登録済みの画像を挿入',
   'row-add': '選択した行の下に行を追加',
   'row-remove': '選択した行を削除',
   'col-add': '選択した列の右に列を追加',

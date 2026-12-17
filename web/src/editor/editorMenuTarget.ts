@@ -1,7 +1,7 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import { NodeSelection, Selection, TextSelection, type EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
-import type { MenuHit, MenuOperation } from '../reader/contextMenuTypes.ts'
+import type { MenuHit, MenuItem, MenuOperation } from '../reader/contextMenuTypes.ts'
 import { registerMenuLayer } from '../reader/menuStack.ts'
 import { codeMenuContext } from './codeBlock.ts'
 import { deletableBlock, deleteBlock } from './blockDeletion.ts'
@@ -10,6 +10,7 @@ import { sameClipboardTarget, type EditorClipboard } from './editorClipboard.ts'
 import { pointInCell, selectedTextAt } from './editorCoordinates.ts'
 import { copyHeadingLinkItem, editorMenuItems, formatItemIds } from './editorMenuConfig.ts'
 import { formatStatus, type OpenFormat } from './formatActions.ts'
+import type { ImageAction, OpenImage } from './imageActions.ts'
 import { schema } from './schema.ts'
 import type { TableAxisActions } from './tableAxisActions.ts'
 import { splitTableCell } from './tableCommands.ts'
@@ -46,7 +47,7 @@ export function editorTarget(view: EditorView, hit: MenuHit, axis: TableAxisActi
   const { doc, selection } = state
   const code = codeMenuContext(element, x, y, keyboard)
   if (element.closest('.sousarc-code') && !code) return null
-  const wrapper = element.closest('.reader-table, hr')
+  const wrapper = element.closest('.reader-table, .editor-image, hr')
   const pos = code?.pos ?? (wrapper?.parentNode
     ? view.posAtDOM(wrapper.parentNode, Array.prototype.indexOf.call(wrapper.parentNode.childNodes, wrapper)) : null)
   const node = pos === null ? null : doc.nodeAt(pos)
@@ -57,7 +58,8 @@ export function editorTarget(view: EditorView, hit: MenuHit, axis: TableAxisActi
 
   let next = selection
   if (!keyboard && !code && !element.closest('.reader-frame-title')) {
-    if (block && (block.node.type === schema.nodes.horizontal_rule || (table && !cellElement && !element.closest('caption')))) {
+    if (block && (block.node.type === schema.nodes.horizontal_rule || block.node.type === schema.nodes.image ||
+        (table && !cellElement && !element.closest('caption')))) {
       next = NodeSelection.create(doc, block.pos)
     } else {
       const point = cellPos === null
@@ -115,7 +117,7 @@ type EditorHit = MenuHit & { target?: ReturnType<typeof editorTarget> }
 
 export function registerEditorMenu(view: EditorView, axis: TableAxisActions, clipboard: EditorClipboard,
   confirm: (block: BlockTarget) => void, headingLink?: (anchor: string) => (() => void) | undefined,
-  openFormat?: OpenFormat) {
+  openFormat?: OpenFormat, openImage?: OpenImage) {
   // Share one prospective selection between ancestor and descendant layers.
   const targets = new WeakMap<MenuHit, ReturnType<typeof editorTarget>>()
   const body = registerMenuLayer(view.dom, (hit: EditorHit) => {
@@ -156,16 +158,30 @@ export function registerEditorMenu(view: EditorView, axis: TableAxisActions, cli
     if (code) ops.push({ op: 'reset' }, { op: 'add', items: code.items })
     if (cell) ops.push({ op: 'add', items: [{ kind: 'separator' }, ...bindItems(view, target, clipboard, axis, 'cell')] })
     const rule = block.node.type === schema.nodes.horizontal_rule
-    if (rule) ops.push({ op: 'remove', ids: formatItemIds })
-    ops.push({ op: 'add', items: [{ kind: 'separator' }, {
+    const image = block.node.type === schema.nodes.image
+    if (rule || image) ops.push({ op: 'remove', ids: formatItemIds })
+    const items: MenuItem[] = [{ kind: 'separator' }]
+    if (image && openImage) {
+      const actions: { action: Exclude<ImageAction, 'insert'>; label: string }[] = [
+        { action: 'settings', label: '画像の設定' }, { action: 'replace', label: '画像を差し替え' },
+      ]
+      for (const { action, label } of actions) items.push({
+        kind: 'action', id: `image-${action}`, label,
+        run: () => {
+          if (sameClipboardTarget(view, target.state)) openImage({ state: view.state, action })
+        },
+      })
+    }
+    items.push({
       id: 'delete-block', kind: 'action', label: '削除', danger: true,
       run: () => {
         if (view.isDestroyed || view.state.doc !== block.doc) return
-        if (!rule && block.node.textContent.length) confirm(block)
+        if (!rule && !image && block.node.textContent.length) confirm(block)
         else removeTarget(view, block)
       },
-    }] })
+    })
+    ops.push({ op: 'add', items })
     return ops
-  }, '.reader-table, .sousarc-code, hr')
+  }, '.reader-table, .sousarc-code, .editor-image, hr')
   return () => { inserted(); body() }
 }

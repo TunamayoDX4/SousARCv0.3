@@ -14,7 +14,7 @@ export function dispatchBlockChange(view: EditorView, tr: Transaction) {
 }
 
 export function deletableBlock(node: PMNode) {
-  return node.type === n.table || node.type === n.code_block || node.type === n.horizontal_rule
+  return node.type === n.table || node.type === n.code_block || node.type === n.horizontal_rule || node.type === n.image
 }
 
 /** Only for a verified menu target, an empty code editor, or a selected block. */

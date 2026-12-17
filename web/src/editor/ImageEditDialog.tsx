@@ -1,0 +1,88 @@
+import { useId, useRef, useState } from 'react'
+import type { Command } from 'prosemirror-state'
+import { ImageLibrary } from '../images/ImageLibrary.tsx'
+import type { ImageSettings } from '../images/types.ts'
+import { useMeasurement } from '../reader/Overview.tsx'
+import { WindowWidget } from '../widgets/WindowWidget.tsx'
+import { changeSelectedImage, insertImage, replaceSelectedImage, selectedImage, type ImageRequest } from './imageActions.ts'
+import { readImageSettings } from './imageBlock.ts'
+import { defaultImageSettings, imageAltLimit, imageDescriptionLimit, imageTextIssue, validImageThumbnail } from './imageSettings.ts'
+import { measureSummary } from './measureDescriptions.ts'
+import './formatDialog.css'
+import './imageBlock.css'
+
+function ImageSettingsForm({ initial, inserting, apply, close }: {
+  initial: ImageSettings; inserting: boolean; apply: (settings: ImageSettings) => void; close: () => void
+}) {
+  const { thumbnail: initialThumbnail, ...rest } = initial
+  const [settings, setSettings] = useState(rest)
+  const [thumbnailEnabled, setThumbnailEnabled] = useState(!!initialThumbnail)
+  const [width, setWidth] = useState(initialThumbnail?.width ?? '')
+  const [height, setHeight] = useState(initialThumbnail?.height ?? '')
+  const composing = useRef(false)
+  const id = useId()
+  const alt = useMeasurement(settings.alt, measureSummary, 0)
+  const description = useMeasurement(settings.element_description, measureSummary, 0)
+  const thumbnail = thumbnailEnabled ? { ...(width && { width }), ...(height && { height }) } : undefined
+  const error = alt.phase === 'error' || description.phase === 'error'
+  const issue = error ? 'テキストの長さを計測できませんでした。'
+    : imageTextIssue(settings, alt.phase === 'ready' ? alt.value : 0, description.phase === 'ready' ? description.value : 0)
+      || (!validImageThumbnail(thumbnail) ? '幅か高さを、0 より大きい数値と px または em で指定してください。' : '')
+  const ready = alt.phase === 'ready' && description.phase === 'ready' && !issue
+
+  return <WindowWidget mode="modal" title="画像の設定" onClose={close} className="editor-format-window">
+    <form className="editor-format-form editor-image-form" aria-describedby={issue ? id : undefined}
+      onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
+      onKeyDown={event => {
+        if ((event.key === 'Enter' || event.key === 'Escape') &&
+            (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault()
+      }}
+      onSubmit={event => {
+        event.preventDefault()
+        if (ready && !composing.current) apply({ ...settings, ...(thumbnail && { thumbnail }) })
+      }}>
+      <label>Alt
+        <input autoFocus value={settings.alt} onChange={event => setSettings({ ...settings, alt: event.target.value })} />
+        <small>{alt.phase === 'ready' ? alt.value : '—'} / {imageAltLimit}（半角換算）</small>
+      </label>
+      <label>画像要素の説明
+        <textarea rows={3} value={settings.element_description}
+          onChange={event => setSettings({ ...settings, element_description: event.target.value })} />
+        <small>{description.phase === 'ready' ? description.value : '—'} / {imageDescriptionLimit}（半角換算）</small>
+      </label>
+      <label className="editor-frame-check"><input type="checkbox" checked={settings.viewer_enabled}
+        onChange={event => setSettings({ ...settings, viewer_enabled: event.target.checked })} />ビューワを利用</label>
+      <label className="editor-frame-check"><input type="checkbox" checked={thumbnailEnabled}
+        onChange={event => setThumbnailEnabled(event.target.checked)} />サムネイルを利用</label>
+      {thumbnailEnabled && <div className="editor-image-dimensions">
+        <label>幅<input value={width} placeholder="320px" onChange={event => setWidth(event.target.value)} /></label>
+        <label>高さ<input value={height} placeholder="20em" onChange={event => setHeight(event.target.value)} /></label>
+      </div>}
+      {issue && <p id={id} role="status">{issue}</p>}
+      {error && <button type="button" onClick={() => { alt.retry(); description.retry() }}>長さを再計測</button>}
+      <div className="editor-format-actions">
+        <button type="button" onClick={close}>キャンセル</button>
+        <button type="submit" disabled={!ready}>{inserting ? '挿入' : '適用'}</button>
+      </div>
+    </form>
+  </WindowWidget>
+}
+
+export function ImageEditDialog({ request, apply, close }: {
+  request: ImageRequest; apply: (command: Command) => void; close: () => void
+}) {
+  const [newImage, setNewImage] = useState<ImageSettings | null>(null)
+  const { action, state } = request
+  if (action === 'insert' && newImage) {
+    return <ImageSettingsForm initial={newImage} inserting apply={settings => apply(insertImage(settings))} close={close} />
+  }
+  if (action === 'settings') {
+    const selection = selectedImage(state)
+    return selection && <ImageSettingsForm initial={readImageSettings(selection.node.attrs)} inserting={false}
+      apply={settings => apply(changeSelectedImage(settings))} close={close} />
+  }
+  return <ImageLibrary onClose={close} onSelect={image => {
+    if (action === 'replace') apply(replaceSelectedImage(image.key))
+    else setNewImage(defaultImageSettings(image))
+  }} />
+}

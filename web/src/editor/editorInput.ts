@@ -120,6 +120,11 @@ function enter(view: EditorView, intent: EnterIntent) {
   if (intent === 'table-break' && !isTableCellSelection(selection)) return false
   const lineBreak = intent !== 'enter'
   if (selection instanceof NodeSelection && selection.node.isBlock) {
+    if (selection.node.type === n.image && !lineBreak) {
+      const tr = state.tr.insert(selection.to, n.paragraph.create())
+      dispatchBlockChange(view, tr.setSelection(TextSelection.create(tr.doc, selection.to + 1)))
+      return true
+    }
     return lineBreak || createParagraphNear(state, view.dispatch)
   }
   // Keep range selections across unrelated sections, cells or list items intact.
@@ -175,13 +180,14 @@ function enterIntent(state: EditorState, event: KeyboardEvent): EnterIntent | nu
 function deleteInput(view: EditorView, key: 'Backspace' | 'Delete', shift: boolean) {
   if (deleteInline(view, key === 'Backspace')) return true
   if (key === 'Backspace') return backspace(view) || deleteListBoundary(view, true)
+  const { state } = view
+  const { selection } = state
+  if (selection instanceof NodeSelection && selection.node.type === n.image) return deleteBlock(view, selection.from)
   // The base keymap would join the first hidden paragraph into the visible heading.
   if (atFoldedHeadingEnd(view.state)) return true
   if (deleteListBoundary(view, false)) return true
 
   // Forward delete from a gap would otherwise select the entire list.
-  const { state } = view
-  const { selection } = state
   if (shift || !(selection instanceof GapCursor) || blockEndFallback(selection.$head.nodeBefore) ||
       blockEndFallback(selection.$head.nodeAfter) !== 'lastParagraphEnd') return false
   const first = listParagraphCursor(selection.$head, 'first')

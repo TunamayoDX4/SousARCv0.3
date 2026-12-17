@@ -1,9 +1,11 @@
 import { Fragment, Mark, Slice, type Node as PMNode } from 'prosemirror-model'
-import { Plugin, TextSelection, type Transaction } from 'prosemirror-state'
+import { NodeSelection, Plugin, TextSelection, type Transaction } from 'prosemirror-state'
 import { Mapping, ReplaceStep, dropPoint } from 'prosemirror-transform'
 import { normalizeTableSlice, rejectedTableSlice } from './tableClipboard.ts'
 import { textWithBreaks } from './adapter.ts'
 import { dispatchBlockChange } from './blockDeletion.ts'
+import { afterBlock } from './blockPosition.ts'
+import { insertBlock } from './commands.ts'
 import { isList } from './listTree.ts'
 import { isCell } from './tableModel.ts'
 import { newKey, schema, wrappers } from './schema.ts'
@@ -213,6 +215,23 @@ export const identityPlugin = new Plugin({
         // Stop replaceSelection from fitting the items into a different list
         // type. Leave the end open so the cursor stays after the pasted text.
         slice = new Slice(slice.content, 0, slice.openEnd)
+      }
+      const pasted = slice.content.childCount === 1 ? slice.content.firstChild : null
+      if (pasted?.type === schema.nodes.image) {
+        const { state } = view
+        const dispatch = (tr: Transaction) => dispatchBlockChange(view, tr.setMeta('paste', true).setMeta('uiEvent', 'paste'))
+        // A heading, cell, or code block cannot contain an image. Insert at the
+        // same block boundary as the ribbon, preserving that text.
+        if ($from.parent.isTextblock && $from.parent.type !== schema.nodes.paragraph) {
+          return insertBlock(pasted)(state, dispatch)
+        }
+        const tr = state.tr.replaceSelection(slice)
+        if (tr.selection instanceof NodeSelection && tr.selection.node.attrs.key === pasted.attrs.key) {
+          const next = afterBlock(tr.doc, tr.selection.to)
+          if (next) tr.setSelection(next)
+        }
+        dispatch(tr)
+        return true
       }
       // Native plain-text paste normally overwrites the single pasted node's marks with
       // the cursor's marks, which would also overwrite its new text key.

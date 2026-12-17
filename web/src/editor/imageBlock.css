@@ -1,0 +1,41 @@
+.richtext-body .editor-image {
+  margin: 0;
+  cursor: pointer;
+}
+
+.editor-image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.editor-image [hidden] { display: none; }
+
+.editor-image-fallback {
+  padding: .75rem;
+  border: 1px dashed var(--border);
+}
+
+.editor-image figcaption, .editor-image-fallback {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.editor-image figcaption { margin-top: .35rem; }
+
+.editor-image-form textarea {
+  min-width: 0;
+  padding: .45rem;
+  border: 1px solid var(--border);
+  border-radius: .25rem;
+  color: var(--ink);
+  background: var(--input);
+  font: inherit;
+  resize: vertical;
+}
+
+.editor-image-dimensions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .65rem;
+}

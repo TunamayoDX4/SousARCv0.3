@@ -1,6 +1,7 @@
 import { type Mark, type Node as PMNode } from 'prosemirror-model'
 import type { BlockNode, EditableBody, HeadingLevel, InlineNode, SectionNode, TableRow } from '../reader/types.ts'
 import { schema, wrappers } from './schema.ts'
+import { readImageSettings } from './imageBlock.ts'
 import { checkTableStructure, makeTable, tableParts } from './tableModel.ts'
 
 const n = schema.nodes
@@ -55,6 +56,7 @@ function blockNode(node: BlockNode<true>): PMNode {
         n.table_cell.create({ key: cell.key, rowspan: cell.rowspan, colspan: cell.colspan }, inlineNodes(cell.children))))))
     case 'code_block': return n.code_block.create({ key: node.key, language: node.language }, node.text ? schema.text(node.text) : null)
     case 'horizontal_rule': return n.horizontal_rule.create({ key: node.key })
+    case 'image': return n.image.create(node)
   }
 }
 
@@ -139,6 +141,7 @@ function readBlock(node: PMNode): BlockNode<true> {
     }
     case n.code_block: return { type: 'code_block', key, language: node.attrs.language, text: node.textContent }
     case n.horizontal_rule: return { type: 'horizontal_rule', key }
+    case n.image: return { type: 'image', key, ...readImageSettings(node.attrs) }
     default: throw new RangeError('Unexpected SSDF block ' + node.type.name)
   }
 }
@@ -147,17 +150,14 @@ export function docToBody(doc: PMNode): EditableBody {
   let version: EditableBody['schema_version'] = doc.attrs.version
   const metadata: EditableBody['metadata'] | null = doc.attrs.metadata
   if (metadata !== null && version < 5) version = 5
-  if (version < 7) doc.descendants(node => {
-    if (version === 7) return false
+  if (version < 8) doc.descendants(node => {
+    if (version === 8) return false
+    if (node.type === n.image) { version = 8; return false }
     const { marks } = node
-    if (node.type === n.collapse || node.type === n.box || m.ruby.isInSet(marks) ||
-        m.text_color.isInSet(marks) || m.background_color.isInSet(marks)) {
-      version = 7
-      return false
-    }
-    if (node.type === n.horizontal_rule) { version = 6; return false }
-    // A v7 mark may occur only in a table cell, even in a document with a horizontal rule.
-    if (node.type === n.table && version < 4) version = 4
+    if (version < 7 && (node.type === n.collapse || node.type === n.box || m.ruby.isInSet(marks) ||
+        m.text_color.isInSet(marks) || m.background_color.isInSet(marks))) version = 7
+    if (version < 6 && node.type === n.horizontal_rule) version = 6
+    if (version < 4 && node.type === n.table) version = 4
     if (version < 3 && (m.italic.isInSet(marks) || m.small.isInSet(marks) || m.strike.isInSet(marks))) version = 3
     else if (version === 1 && (node.type === n.code_block || m.link.isInSet(marks))) version = 2
   })

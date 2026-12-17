@@ -4,6 +4,7 @@ import { parseSpans, tableDOMAttrs, tableDOMContent } from './tableDOM.ts'
 import { frameSpecs } from './frameSpecs.ts'
 import { formatSpecs } from './inlineSpecs.ts'
 import { documentLink } from '../reader/documentLink.ts'
+import { imageSpec } from './imageBlock.ts'
 
 export type BlockEndCursor =
   | { enabled: true }
@@ -124,6 +125,7 @@ export const schema = new Schema({
     horizontal_rule: { attrs: keyed, group: 'block', selectable: true, leafText: () => '---',
       blockEndCursor: { enabled: true },
       parseDOM: [{ tag: 'hr' }], toDOM: () => ['hr'] },
+    image: imageSpec,
     text: { group: 'inline' },
     hard_break: {
       inline: true, group: 'inline', selectable: false, linebreakReplacement: true,

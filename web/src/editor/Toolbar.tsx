@@ -5,6 +5,7 @@ import type { HeaderPosition } from '../reader/types.ts'
 import { confirmTableMerge, headingCommand, linkCommand, linkSelectionState, selectedTable, setTableHeader } from './commands.ts'
 import { sameClipboardTarget } from './editorClipboard.ts'
 import { applyPickedLink } from './editorLinkPaste.ts'
+import { canInsertImage, type OpenImage } from './imageActions.ts'
 import type { LinkPickerContext } from './linkPicker.ts'
 import { formatStatus, type OpenFormat } from './formatActions.ts'
 import { schema } from './schema.ts'
@@ -73,9 +74,9 @@ function navigateControls(event: KeyboardEvent, controls: ToolbarControl[]) {
   return next
 }
 
-export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext, openFormat }: {
+export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext, openFormat, openImage }: {
   state?: EditorState; view?: EditorView; title: string; settings: ReactNode; children: ReactNode; revealBody?: boolean
-  active: boolean; linkContext?: LinkPickerContext; openFormat: OpenFormat
+  active: boolean; linkContext?: LinkPickerContext; openFormat: OpenFormat; openImage: OpenImage
 }) {
   const id = useId()
   const [selectedId, setSelectedId] = useState(basicTab.id)
@@ -391,6 +392,7 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
         case 'header-position': return !!table
         case 'link': return !!link?.canApply
         case 'format': return !!formats[index]?.enabled
+        case 'image': return canInsertImage(state)
       }
     })
     const tabStop = available[focusedIndex] ? focusedIndex : available.indexOf(true)
@@ -439,7 +441,7 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
       }
       const { pressed: formatPressed, swatch } = formats[index] ?? {}
       const pressed = control.kind === 'format' ? formatPressed : control.kind === 'command' ? state && control.pressed?.(state)
-        : link?.href != null && link.href.startsWith('sarcdoc:') === control.internal
+        : control.kind === 'link' ? link?.href != null && link.href.startsWith('sarcdoc:') === control.internal : undefined
       return <ToolbarHint key={key} hint={hint} keys={keytips}>
         <button {...props} type="button" aria-pressed={pressed}
           className={control.kind === 'command' && control.symbol ? 'richtext-command-symbol' : undefined}
@@ -448,6 +450,9 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
           onClick={() => {
             if (control.kind === 'command') run(control.command)
             else if (control.kind === 'link') open(control.internal)
+            else if (control.kind === 'image') {
+              if (view) openImage({ state: view.state, action: 'insert' })
+            }
             else if (state) openFormat({ state, format: control.format })
           }}>
           {(commandId === 'text_color' || commandId === 'background_color') &&

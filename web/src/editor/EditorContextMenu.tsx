@@ -9,6 +9,7 @@ import { resolveMenu } from '../reader/menuStack.ts'
 import { copyHeadingLinkId } from './editorMenuConfig.ts'
 import { registerEditorMenu, editorTarget, keyboardElement, nativeControl, removeTarget, type BlockTarget } from './editorMenuTarget.ts'
 import type { OpenFormat } from './formatActions.ts'
+import type { OpenImage } from './imageActions.ts'
 import { schema } from './schema.ts'
 import type { TableAxisActions } from './tableAxisActions.ts'
 import './editorContextMenu.css'
@@ -49,8 +50,9 @@ function ConfirmDeletion({ target, view, close }: { target: BlockTarget; view: E
   </dialog>
 }
 
-export function EditorContextMenu({ view, axisActions, active = true, headingLinks, openFormat }: {
-  view?: EditorView; axisActions: TableAxisActions; active?: boolean; headingLinks?: HeadingLinkActions; openFormat?: OpenFormat
+export function EditorContextMenu({ view, axisActions, active = true, headingLinks, openFormat, openImage }: {
+  view?: EditorView; axisActions: TableAxisActions; active?: boolean; headingLinks?: HeadingLinkActions
+  openFormat?: OpenFormat; openImage?: OpenImage
 }) {
   const [menu, setMenu] = useState<Invocation | null>(null)
   const [pending, setPending] = useState<BlockTarget | null>(null)
@@ -94,7 +96,7 @@ export function EditorContextMenu({ view, axisActions, active = true, headingLin
     }
 
     const unregister = registerEditorMenu(view, axisActions, actions, setPending,
-      anchor => linkActions.current?.canCopy(anchor) ? () => void copyHeading(anchor) : undefined, openFormat)
+      anchor => linkActions.current?.canCopy(anchor) ? () => void copyHeading(anchor) : undefined, openFormat, openImage)
     function open(event: MouseEvent | KeyboardEvent) {
       if (!view || view.isDestroyed || !(event.target instanceof Element) || nativeControl(event.target)) return
       const keyboard = 'key' in event || (!event.clientX && !event.clientY && event.target === dom)
@@ -152,7 +154,7 @@ export function EditorContextMenu({ view, axisActions, active = true, headingLin
       copying.current?.abort()
       clipboard.current = null
     }
-  }, [view, axisActions, openFormat])
+  }, [view, axisActions, openFormat, openImage])
 
   useLayoutEffect(() => {
     if (!active) {

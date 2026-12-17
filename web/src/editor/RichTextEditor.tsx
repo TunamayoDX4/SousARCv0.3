@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { EditorState } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import type { EditableBody } from '../reader/types.ts'
+import { dispatchBlockChange } from './blockDeletion.ts'
 import { FormatDialog } from './FormatDialog'
 import type { FormatRequest } from './formatActions.ts'
 import { sameClipboardTarget } from './editorClipboard.ts'
@@ -11,6 +12,9 @@ import { codeBlockView } from './codeBlock'
 import { docToBody } from './adapter.ts'
 import { EditorContextMenu, type HeadingLinkActions } from './EditorContextMenu'
 import { scrollEditorAnchor } from './editorAnchors.ts'
+import { ImageEditDialog } from './ImageEditDialog.tsx'
+import type { ImageRequest } from './imageActions.ts'
+import { imageBlockView, trackDeletedImages } from './imageBlock.ts'
 import type { LinkPickerContext } from './linkPicker.ts'
 import { createEditorState } from './state.ts'
 import { tableAxisActions } from './tableAxis.ts'
@@ -59,8 +63,10 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
     }
     const state = sessions.get(sessionId) ?? createEditorState(current.current.initialBody)
     sessions.set(sessionId, state)
+    const owner = host.current?.ownerDocument.defaultView
+    if (owner) trackDeletedImages(owner)
     const view = new EditorView(host.current, {
-      state, nodeViews: { code_block: codeBlockView },
+      state, nodeViews: { code_block: codeBlockView, image: imageBlockView },
       attributes: {
         class: 'reader-content richtext-body', role: 'textbox', 'aria-label': '本文', 'aria-multiline': 'true',
         'aria-description': '本文から移動するには、Esc の直後に Tab または Shift+Tab を押します。',
@@ -82,13 +88,17 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
 
   const view = editor?.view
   const [format, setFormat] = useState<FormatRequest | null>(null)
+  const [image, setImage] = useState<ImageRequest | null>(null)
   const currentFormat = format && view && active && sameClipboardTarget(view, format.state) ? format : null
+  const currentImage = image && view && active && sameClipboardTarget(view, image.state) ? image : null
   const restoreSelection = useRef(false)
   useLayoutEffect(() => {
     if (format && !currentFormat) setFormat(null)
-    if (restoreSelection.current && !currentFormat && active && view && !view.isDestroyed) view.focus()
-    restoreSelection.current = !!currentFormat
-  }, [active, format, currentFormat, view])
+    if (image && !currentImage) setImage(null)
+    const dialogOpen = !!(currentFormat || currentImage)
+    if (restoreSelection.current && !dialogOpen && active && view && !view.isDestroyed) view.focus()
+    restoreSelection.current = dialogOpen
+  }, [active, format, currentFormat, image, currentImage, view])
 
   useLayoutEffect(() => {
     const surface = hasBody ? view?.dom : host.current
@@ -115,7 +125,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
 
   return <div className="richtext-editor" onKeyDownCapture={clearMissingAnchor} onPointerDownCapture={clearMissingAnchor}>
     <Toolbar state={editor?.state} view={view} title={title} settings={children} active={active}
-      openFormat={setFormat} linkContext={linkContext} revealBody={active && !!anchorRequest}>
+      openFormat={setFormat} openImage={setImage} linkContext={linkContext} revealBody={active && !!anchorRequest}>
       {hasBody ? <div className="richtext-stage" ref={host} />
         : <div className="editor-empty" ref={host}><p>本文はありません。</p>
             <button type="button" onClick={onAddBody}>本文を追加</button></div>}
@@ -125,7 +135,15 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
         if (sameClipboardTarget(view, currentFormat.state)) command(view.state, view.dispatch, view)
         setFormat(null)
       }} />}
-    <EditorContextMenu openFormat={setFormat} active={active} view={view} axisActions={tableAxisActions} headingLinks={headingLinks} />
+    {currentImage && view && <ImageEditDialog request={currentImage} close={() => setImage(null)}
+      apply={command => {
+        if (active && sameClipboardTarget(view, currentImage.state) && view.editable && !view.composing) {
+          command(view.state, tr => dispatchBlockChange(view, tr), view)
+        }
+        setImage(null)
+      }} />}
+    <EditorContextMenu openFormat={setFormat} openImage={setImage} active={active} view={view}
+      axisActions={tableAxisActions} headingLinks={headingLinks} />
     {active && anchorMissing && <div className="editor-clipboard-notice" role="status">リンク先の見出しや表が編集中の本文に見つかりません。</div>}
   </div>
 }

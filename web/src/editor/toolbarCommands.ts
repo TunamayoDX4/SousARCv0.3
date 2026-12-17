@@ -14,6 +14,7 @@ export type ToolbarCommand =
   | { kind: 'header-position'; label: string }
   | { kind: 'format'; label: string; format: Format }
   | { kind: 'link'; label: string; internal: boolean }
+  | { kind: 'image'; label: string }
 
 function button(label: string, command: Command, pressed?: Pressed): ToolbarCommand {
   return { kind: 'command', label, command, pressed }
@@ -66,6 +67,7 @@ export const toolbarCommands = {
   'insert-table': button('表を挿入', insertTable),
   'code-block': button('コードブロック', insertCode),
   'horizontal-rule': button('水平線', insertRule),
+  image: { kind: 'image', label: '画像' },
   'row-add': tableButton('行を追加', 'row-add'),
   'row-remove': tableButton('行を削除', 'row-remove'),
   'col-add': tableButton('列を追加', 'col-add'),

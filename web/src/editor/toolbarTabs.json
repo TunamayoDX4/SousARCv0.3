@@ -38,7 +38,9 @@
         { "label": "分割線", "keys": ["3"], "commands": ["horizontal-rule"],
           "commandKeys": { "horizontal-rule": ["1"] } },
         { "label": "枠", "keys": ["4"], "commands": ["collapse", "box"],
-          "commandKeys": { "collapse": ["1"], "box": ["2"] } }
+          "commandKeys": { "collapse": ["1"], "box": ["2"] } },
+        { "label": "画像", "keys": ["5"], "commands": ["image"],
+          "commandKeys": { "image": ["1"] } }
       ]
     },
     { "id": "functions", "label": "関数", "commands": [] },

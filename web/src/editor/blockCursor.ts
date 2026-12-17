@@ -1,12 +1,12 @@
 import { GapCursor, gapCursor } from 'prosemirror-gapcursor'
-import { isHistoryTransaction } from 'prosemirror-history'
-import { Plugin, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
+import { isHistoryTransaction, redoDepth } from 'prosemirror-history'
+import { NodeSelection, Plugin, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import { ReplaceStep } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
 import { afterBlock, blockEndFallback } from './blockPosition.ts'
 
 const containers = 'section, blockquote, ul, ol, li, .reader-frame, .reader-frame-body'
-const blocks = '.sousarc-code, pre, .reader-table, hr, blockquote, ul, ol, .reader-frame'
+const blocks = '.sousarc-code, pre, .reader-table, .editor-image, hr, blockquote, ul, ol, .reader-frame'
 
 type BlockBounds = { child: Element; rect: DOMRect }
 
@@ -161,13 +161,18 @@ export const blockCursorPlugin = new Plugin({
     }
 
     // History computes the redo selection with Selection.near(). At the end
-    // of a section this selects the rule itself, so typing would erase it.
+    // of a section this selects the rule or image itself, so typing would erase it.
     const history = transactions.find(isHistoryTransaction)
     if (!history) return
-    const rule = state.schema.nodes.horizontal_rule
-    const step = history.steps.find(s => s instanceof ReplaceStep &&
-      s.slice.size === 1 && s.slice.content.firstChild?.type === rule)
-    if (!(step instanceof ReplaceStep) || state.doc.nodeAt(step.from)?.type !== rule) return
+    const { horizontal_rule, image } = state.schema.nodes
+    const step = history.steps.find(s => {
+      if (!(s instanceof ReplaceStep) || s.slice.size !== 1) return false
+      const type = s.slice.content.firstChild?.type
+      return type === horizontal_rule || type === image
+    })
+    if (!(step instanceof ReplaceStep) || state.doc.nodeAt(step.from)?.type !== step.slice.content.firstChild?.type) return
+    // Undoing deletion must restore the selected image.
+    if (step.slice.content.firstChild?.type === image && redoDepth(state) >= redoDepth(before)) return
     if (!selection.eq(Selection.near(state.doc.resolve(step.from + 1)))) return
     const next = afterBlock(state.doc, step.from + 1)
     if (next && !selection.eq(next)) return state.tr.setSelection(next)
@@ -176,8 +181,16 @@ export const blockCursorPlugin = new Plugin({
     decorations: gap.props.decorations,
     handleKeyDown(view, event) {
       const { state } = view
-      if (!(state.selection instanceof GapCursor) || !view.editable || event.defaultPrevented ||
-          view.composing || event.isComposing || event.keyCode === 229 || event.metaKey || event.altKey || event.ctrlKey) return false
+      if (!view.editable || event.defaultPrevented || view.composing || event.isComposing || event.keyCode === 229 ||
+          event.metaKey || event.altKey || event.ctrlKey) return false
+      const { selection } = state
+      if (selection instanceof NodeSelection && selection.node.type === state.schema.nodes.image &&
+          !event.shiftKey && (event.key === 'ArrowRight' || event.key === 'ArrowDown')) {
+        const next = afterBlock(state.doc, selection.to)
+        if (next) view.dispatch(state.tr.setSelection(next).scrollIntoView())
+        return !!next
+      }
+      if (!(selection instanceof GapCursor)) return false
       if (event.key === 'Enter') return paragraph(view)
       if (event.shiftKey) return false
       const dir = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1

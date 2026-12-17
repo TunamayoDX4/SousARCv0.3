@@ -1,3 +1,5 @@
+import type { ImageSettings } from '../images/types.ts'
+
 export interface Workshop {
   key: string
   id: string
@@ -124,11 +126,12 @@ export type BlockNode<K extends boolean = false> =
   | { type: 'table'; anchor: string; header_position: HeaderPosition; caption?: string; children: TableRow<K>[] }
   | (Key<K> & { type: 'code_block'; language: string; text: string })
   | (Key<K> & { type: 'horizontal_rule' })
+  | (Key<K> & { type: 'image' } & ImageSettings)
 
 export interface DocumentLink { href: string; label?: string }
 
 export interface DocumentBody<K extends boolean = false> {
-  schema_version: 1 | 2 | 3 | 4 | 5 | 6 | 7
+  schema_version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
   'doc-root': SectionNode<K>
   metadata?: { links?: DocumentLink[] }
 }
