@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createReaderApi, readerRoutes } from '../src/reader/api.ts'
-import { documentUrl, readAddress } from '../src/reader/documentAddress.ts'
+import { clearReadAddress, documentUrl, readAddress, readDocumentAddress, updateReadAddress } from '../src/reader/documentAddress.ts'
 import { moveLayout, paneFor } from '../src/reader/layout.ts'
 import { addTab, initialTabs, reference, updateTab, type Tabs } from '../src/reader/tabs.ts'
 import { applySavedEntry, countEntries, groupEntries } from '../src/reader/tree.ts'
@@ -47,6 +47,49 @@ test('copies the complete hierarchy in a same-origin URL and forwards it for res
   assert.equal(readAddress('?other=value'), null)
   assert.equal(readAddress('?read='), '')
   assert.equal(readAddress('?read=first&read=second'), '')
+})
+
+test('reads SSDF fragments only alongside a valid read parameter', () => {
+  const origin = 'https://example.test'
+  const path = 'owner/work/book/page'
+  const anchor = 'AAAAAAAAAAA'
+  const url = new URL(documentUrl(path, origin, anchor))
+  assert.deepEqual(readDocumentAddress(url.search, url.hash), { path, anchor })
+  assert.equal(readDocumentAddress('?other=value', url.hash), null)
+  assert.deepEqual(readDocumentAddress('?read=', url.hash), { path: '', anchor: null })
+  assert.deepEqual(readDocumentAddress('?read=one&read=two', url.hash), { path: '', anchor: null })
+  for (const hash of ['', '#section', '#AAAAAAAAAAB', '#auth=email&flow_id=registration']) {
+    assert.deepEqual(readDocumentAddress(url.search, hash), { path, anchor: null })
+  }
+})
+
+test('rewrites the read path while retaining fragments and leaves standalone anchors alone', t => {
+  let href = ''
+  const historyState = { key: 'history' }
+  for (const [key, value] of Object.entries({
+    location: { get href() { return href } },
+    history: { state: historyState, replaceState(state: unknown, _title: string, url: URL) {
+      assert.strictEqual(state, historyState)
+      href = url.href
+    } },
+  })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original)
+      else Reflect.deleteProperty(globalThis, key)
+    })
+  }
+  for (const hash of ['#AAAAAAAAAAA', '#auth=email&flow_id=registration', '#unrelated']) {
+    href = 'https://example.test/?read=old&other=value' + hash
+    updateReadAddress('owner/work/new')
+    assert.equal(readAddress(new URL(href).search), 'owner/work/new')
+    assert.equal(new URL(href).hash, hash)
+    assert.equal(new URL(href).searchParams.get('other'), 'value')
+  }
+  href = 'https://example.test/#AAAAAAAAAAA'
+  clearReadAddress()
+  assert.equal(href, 'https://example.test/#AAAAAAAAAAA')
 })
 
 function msgpack() {

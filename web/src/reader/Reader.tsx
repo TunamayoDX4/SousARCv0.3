@@ -3,7 +3,7 @@ import { EditorTab } from '../editor/EditorTab'
 import { releaseClosedEditorTabs } from '../editor/tabLifetime.ts'
 import { readerRoutes } from './api.ts'
 import { collectionPreferenceKey, readCollectionDisplay, saveCollectionDisplay, type CollectionDisplay } from './collectionSettings.ts'
-import { clearReadAddress, readAddress } from './documentAddress.ts'
+import { clearReadAddress, readDocumentAddress } from './documentAddress.ts'
 import { applyTreeMove } from './treeMove.ts'
 import { Navigation } from './Navigation'
 import { readPositions, withPositions, ReadingPane } from './ReadingPane'
@@ -18,9 +18,9 @@ import { PaneLayout, type PaneGeometry } from './PaneLayout'
 import { TabDragSurface } from './TabDragSurface'
 import { canSplitPane, moveLayout, paneFor, resizeLayout, type DropTarget, type Pane } from './layout.ts'
 import { TabBar } from './TabBar'
-import { addTab, closeTab, exitEditor, openAddressTab, openEntryTab, openPageEditorTab, readingTab, reconcileTab, reference,
+import { addTab, closeTab, consumeAnchorRequest, exitEditor, openAddressTab, openEntryTab, openPageEditorTab, readingTab, reconcileTab, reference,
   savedEditor, selectTab, restoreTabs, saveTabs, selectedEntry, updateTab,
-  type CollectionOrigin, type ReaderTab, type Search, type Tabs } from './tabs.ts'
+  type AnchorRequest, type CollectionOrigin, type ReaderTab, type Search, type Tabs } from './tabs.ts'
 import type { EditorTarget, Entry, TreeMove, SaveReceipt, Workshop } from './types.ts'
 import { useUpdateDocument } from './useEditorActions'
 import { LibraryRefresh, readResource, useResource, useWorkshopTrees } from './useResource'
@@ -35,7 +35,7 @@ type PageRequest = { sourceId: number; parent: Entry; trigger: HTMLElement; from
 export default function Reader({ owner, accountControls }: {
   owner: string; accountControls: ReactNode
 }) {
-  const [incomingAddress, setIncomingAddress] = useState(() => readAddress(location.search))
+  const [incomingAddress, setIncomingAddress] = useState(() => readDocumentAddress(location.search, location.hash))
   const [addressTarget, setAddressTarget] = useState<string | null>(null)
   const [state, setState] = useState(() => {
     const restored = restoreTabs(owner)
@@ -59,8 +59,8 @@ export default function Reader({ owner, accountControls }: {
   const focusAfterPage = useRef<PageRequest | 'editor' | null>(null)
   const pageHandoffs = useRef(new Map<string, { key: string; forget: () => Promise<void> }>())
   const list = useResource('workshops', readerRoutes.workshops, refresh)
-  const address = useResource('documentHeader', incomingAddress ? readerRoutes.resolveAddress(incomingAddress) : null)
-  const addressPhase = incomingAddress === '' ? 'missing' : address.result.phase
+  const address = useResource('documentHeader', incomingAddress?.path ? readerRoutes.resolveAddress(incomingAddress.path) : null)
+  const addressPhase = incomingAddress?.path === '' ? 'missing' : address.result.phase
   const workshops = list.result.phase === 'ready' ? list.result.value : []
   const byKey = new Map(workshops.map(item => [item.key, item]))
   const workshopFor = (tab: ReaderTab) => (tab.workshop ? byKey.get(tab.workshop) : undefined) ?? workshops[0]
@@ -78,7 +78,7 @@ export default function Reader({ owner, accountControls }: {
       const { tree, phase } = metadata(tab)
       const next = reconcileTab(tab, workshops, tree)
       return next.selection && !next.editor && phase === 'missing'
-        ? { ...next, selection: null, position: 0, collectionView: null } : next
+        ? { ...next, selection: null, position: 0, anchorRequest: undefined, collectionView: null } : next
     })
     if (tabs.some((tab, index) => tab !== state.tabs[index])) setState({ ...state, tabs })
   }
@@ -106,6 +106,9 @@ export default function Reader({ owner, accountControls }: {
   const change = useCallback((transition: (previous: Tabs) => Tabs) => {
     const positions = readPositions(reader.current)
     setState(previous => transition(withPositions(previous, positions)))
+  }, [])
+  const anchorHandled = useCallback((id: number, request: AnchorRequest, position?: number) => {
+    setState(previous => consumeAnchorRequest(previous, id, request, position))
   }, [])
   const updateDocument = useUpdateDocument(change)
 
@@ -139,7 +142,9 @@ export default function Reader({ owner, accountControls }: {
       const next = addTab(previous, entry.workshop, request.sourceId)
       if (next === previous) return previous
       const source = paneFor(previous.layout, request.sourceId)!
-      const linked = updateTab(next, next.active, { selection: reference(entry), position: anchor ?? 0 })
+      const linked = updateTab(next, next.active, {
+        selection: reference(entry), anchorRequest: anchor === null ? undefined : { anchor },
+      })
       // Leave the launching pane on its previous tab while the link opens behind the modal.
       return selectTab(selectTab(linked, source.active), previous.active)
     })
@@ -168,19 +173,30 @@ export default function Reader({ owner, accountControls }: {
     setRefresh(value => value + 1)
   }
   useEffect(() => {
+    function followHash() {
+      const next = readDocumentAddress(location.search, location.hash)
+      // An unrelated fragment does not reopen the document, but can replace a pending anchor.
+      setIncomingAddress(previous => next?.anchor || previous !== null ? next : null)
+    }
+    window.addEventListener('hashchange', followHash)
+    return () => window.removeEventListener('hashchange', followHash)
+  }, [])
+  useEffect(() => {
     if (incomingAddress === null || address.result.phase !== 'ready') return
+    const latest = readDocumentAddress(location.search, location.hash)
+    if (latest?.path !== incomingAddress.path) return
     const target = address.result.value.entry
-    change(previous => openAddressTab(previous, target))
+    change(previous => openAddressTab(previous, target, latest.anchor))
     setAddressTarget(target.key)
     setIncomingAddress(null)
     setMobileNav(false)
   }, [address.result, change, incomingAddress])
   useEffect(() => {
-    if (addressTarget === null) return
+    if (addressTarget === null || incomingAddress !== null) return
     if (!current.showingSearch && typeof current.selection === 'object' && current.selection?.key === addressTarget) return
     clearReadAddress()
     setAddressTarget(null)
-  }, [addressTarget, current.selection, current.showingSearch])
+  }, [addressTarget, current.selection, current.showingSearch, incomingAddress])
   useLayoutEffect(() => {
     if (focusAfterClose.current) {
       focusAfterClose.current = false
@@ -281,7 +297,7 @@ export default function Reader({ owner, accountControls }: {
   }
   function openEntry(tab: ReaderTab, target: Entry, anchor: string | null = null) {
     change(previous => openEntryTab(previous, tab.id, target, workshopFor(tab)?.key ?? null, anchor))
-    if (!tab.editor && typeof tab.selection === 'object' && tab.selection?.key === target.key) visit(tab.id)
+    if (anchor === null && !tab.editor && typeof tab.selection === 'object' && tab.selection?.key === target.key) visit(tab.id)
     else showDocumentArea()
   }
   function browse(patch: Partial<ReaderTab>) {
@@ -385,11 +401,13 @@ export default function Reader({ owner, accountControls }: {
         const target = source?.editor
         if (!source || !target) return null
         const selected = id === tab.id
+        const request = source.anchorRequest
         return <div key={target.sessionId} hidden={!selected} className="reader-panel reader-editor-panel"
           role="tabpanel" id={selected ? panelId : undefined} aria-labelledby={`reader-tab-${id}`} tabIndex={-1}>
           <div className="reader-main" data-tab={id} tabIndex={0}>
             <LibraryRefresh.Provider value={refresh}>
               <EditorTab owner={owner} target={target} active={id === current.id && visible && (!narrow || !navOpen)}
+                anchorRequest={request} onAnchorHandled={request && (() => anchorHandled(id, request))}
                 onSaved={receipt => onSaved(id, target.sessionId, receipt)}
                 tree={metadata(source).tree} onTagCreated={tag => {
                   trees.refreshAfterSave(tag)
@@ -406,11 +424,12 @@ export default function Reader({ owner, accountControls }: {
           bookTitle={info.tree?.entries.find(row => row.key === tab.search?.book)?.title}
           workshops={workshops} visible={visible && (!narrow || !navOpen)} navOpen={navOpen}
           refresh={refresh} orderRefresh={orderRefresh}
-          syncAddress={tab.id === current.id && addressTarget !== null && addressTarget === info.entry?.key}
+          syncAddress={tab.id === current.id && incomingAddress === null && addressTarget !== null && addressTarget === info.entry?.key}
           menuRegion={menus.region} workshop={info.workshop ?? null}
           onCreateChild={(source, parent, trigger) => requestPage(source.id, parent, trigger, true)} onUpdate={updateDocument}
           openNav={() => { select(tab.id); toggleNav(true) }} onOpen={(target, anchor) => openEntry(tab, target, anchor)}
           onReturn={() => patchTab(tab.id, { showingSearch: true })} onMissing={missing} metadataPhase={info.phase}
+          onAnchorHandled={anchorHandled}
           onCollectionView={origin => switchCollection(tab, origin)}
           onCollectionDisplay={display => changeCollectionDisplay(tab.id, display)}
           onReorder={onReorder}

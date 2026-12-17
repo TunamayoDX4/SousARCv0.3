@@ -7,12 +7,14 @@ export type { Search } from './searchSettings.ts'
 type DocumentRef = { key: string; globalTag?: string }
 export type CollectionOrigin = 'header' | 'footer'
 type CollectionView = { open: boolean; top: number; origin: CollectionOrigin }
+export type AnchorRequest = { anchor: string }
 export type ReaderTab = {
   id: number
   workshop: string | null
   selection: 'first' | DocumentRef | null
-  // 検索から開いた直後は節のアンカー、表示後はスクロール量を記録する。
+  // 旧形式のスナップショットには、スクロール量の代わりに節アンカーが入っていることがある。
   position: number | string
+  anchorRequest?: AnchorRequest
   search: Search | null
   searchDraft?: SearchDraft
   searchTop: number
@@ -80,7 +82,20 @@ export function closeTab(state: Tabs, id: number): Tabs {
 }
 
 export function updateTab(state: Tabs, id: number, patch: Partial<ReaderTab>): Tabs {
-  return { ...state, tabs: state.tabs.map(tab => tab.id === id ? { ...tab, ...patch } : tab) }
+  return { ...state, tabs: state.tabs.map(tab => {
+    if (tab.id !== id) return tab
+    const next = { ...tab, ...patch }
+    if (!next.anchorRequest || (next.anchorRequest === tab.anchorRequest && (
+      next.showingSearch || next.collectionView?.open || next.editor?.sessionId !== tab.editor?.sessionId
+      || (!next.editor && next.selection !== tab.selection)
+    ))) delete next.anchorRequest
+    return next
+  }) }
+}
+
+export function consumeAnchorRequest(state: Tabs, id: number, request: AnchorRequest, position?: number): Tabs {
+  if (state.tabs.find(tab => tab.id === id)?.anchorRequest !== request) return state
+  return updateTab(state, id, { anchorRequest: undefined, ...(position !== undefined && { position }) })
 }
 
 export function reference(entry: Entry): DocumentRef {
@@ -90,6 +105,13 @@ export function reference(entry: Entry): DocumentRef {
 
 function editingDocument(state: Tabs, key: string) {
   return state.tabs.find(tab => tab.editor?.mode === 'update' && tab.editor.entry.key === key)
+}
+
+function openEditedDocument(state: Tabs, editor: ReaderTab, anchor: string | null) {
+  const next = selectTab(state, editor.id)
+  return anchor === null && !editor.anchorRequest ? next : updateTab(next, editor.id, {
+    anchorRequest: anchor === null ? undefined : { anchor },
+  })
 }
 
 export function beginEditing(state: Tabs, sourceId: number, editor: EditorTarget): Tabs {
@@ -140,21 +162,25 @@ export function openEntryTab(state: Tabs, sourceId: number, entry: Entry, worksh
   const source = state.tabs.find(tab => tab.id === sourceId)
   if (!source) return state
   const editor = editingDocument(state, entry.key)
-  if (editor) return selectTab(state, editor.id)
+  if (editor) return openEditedDocument(state, editor, anchor)
   const next = readingTab(state, sourceId, workshop)
+  const sameDocument = !source.editor && source.selection !== 'first' && source.selection?.key === entry.key
   return updateTab(next, next.active, { selection: reference(entry), workshop: entry.workshop ?? workshop,
-    position: anchor ?? 0, showingSearch: false, collectionView: null, tags: entry.kind === 'tag' && source.tags })
+    position: anchor !== null && sameDocument ? source.position : 0,
+    anchorRequest: anchor === null ? undefined : { anchor },
+    showingSearch: false, collectionView: null, tags: entry.kind === 'tag' && source.tags })
 }
 
-export function openAddressTab(state: Tabs, entry: Entry): Tabs {
+export function openAddressTab(state: Tabs, entry: Entry, anchor: string | null = null): Tabs {
   const editor = editingDocument(state, entry.key)
-  if (editor) return selectTab(state, editor.id)
+  if (editor) return openEditedDocument(state, editor, anchor)
+  const anchorRequest = anchor === null ? undefined : { anchor }
   const opened = state.tabs.find(tab => !tab.editor && tab.id === state.active && typeof tab.selection === 'object'
     && tab.selection?.key === entry.key)
     ?? state.tabs.find(tab => !tab.editor && typeof tab.selection === 'object' && tab.selection?.key === entry.key)
   if (opened) {
     return updateTab(selectTab(state, opened.id), opened.id, {
-      selection: reference(entry), workshop: entry.workshop ?? opened.workshop, showingSearch: false, collectionView: null,
+      selection: reference(entry), workshop: entry.workshop ?? opened.workshop, anchorRequest, showingSearch: false, collectionView: null,
     })
   }
 
@@ -166,6 +192,7 @@ export function openAddressTab(state: Tabs, entry: Entry): Tabs {
     selection: reference(entry),
     workshop: entry.workshop ?? tab.workshop,
     position: 0,
+    anchorRequest,
     search: null,
     searchTop: 0,
     showingSearch: false,
@@ -196,7 +223,8 @@ export function reconcileTab(tab: ReaderTab, workshops: Workshop[], tree?: Tree)
     return entry ? { ...next, selection: reference(entry) } : next
   }
   if (!tab.editor && tab.selection && (tree || !workshop) && !selectedEntry(tab, tree)) {
-    return { ...next, selection: null, position: 0, collectionView: null, editor: undefined, parentTab: undefined }
+    return { ...next, selection: null, position: 0, anchorRequest: undefined,
+      collectionView: null, editor: undefined, parentTab: undefined }
   }
   return next
 }
@@ -287,7 +315,9 @@ export function restoreTabs(owner: string): Tabs {
       if (new Set(sessions).size !== sessions.length) return initialTabs(display)
       const layout = current === null ? { kind: 'pane', id: 1, tabs: ids, active: saved.active } satisfies Pane : saved.layout
       if (validLayout(layout, new Set(ids), saved.active)) {
-        const tabs = saved.tabs.map(tab => tab.collectionDisplay ? tab : { ...tab, collectionDisplay: display ?? defaultCollectionDisplay })
+        const tabs = saved.tabs.map(({ anchorRequest: _request, ...tab }) => ({
+          ...tab, collectionDisplay: tab.collectionDisplay ?? display ?? defaultCollectionDisplay,
+        }))
         return { ...(display && { collectionDefaults: display }), active: saved.active, tabs, layout }
       }
     }
@@ -299,7 +329,8 @@ export function saveTabs(owner: string, state: Tabs) {
   // ログアウト後に届く pagehide で、破棄した記録を書き戻さない。
   if (owner !== writingOwner) return false
   try {
-    sessionStorage.setItem(storageKey, JSON.stringify({ owner, ...state }))
+    const tabs = state.tabs.map(({ anchorRequest: _request, ...tab }) => tab)
+    sessionStorage.setItem(storageKey, JSON.stringify({ owner, ...state, tabs }))
     sessionStorage.removeItem(legacyKey)
     return true
   } catch { return false }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addTab, beginEditing, closeTab, exitEditor, forgetTabs, initialTabs, openAddressTab, openEntryTab,
+import { addTab, beginEditing, closeTab, consumeAnchorRequest, exitEditor, forgetTabs, initialTabs, openAddressTab, openEntryTab,
   openPageEditorTab, reconcileTab, reference, restoreTabs, savedEditor, saveTabs, selectTab, selectedEntry, updateTab } from '../src/reader/tabs.ts'
 import { moveLayout, panes, resizeLayout } from '../src/reader/layout.ts'
 import { defaultCollectionDisplay, saveCollectionDisplay } from '../src/reader/collectionSettings.ts'
@@ -12,6 +12,7 @@ const tree = { workshop: shop, entries: [book] }
 const parentTab = updateTab(initialTabs(), 1, { selection: reference(book), workshop: shop.key, position: 200 })
 const creating = { mode: 'create', sessionId: 'create-session', entry: book } as const
 const child: Entry = { ...book, kind: 'page', key: 'child', parent: book.key, title: 'Child' }
+const heading = 'AAAAAAAAAAA'
 
 test('a created page opens exactly one update tab in the source pane and survives missing tree metadata', () => {
   const other = addTab(parentTab, shop.key)
@@ -54,7 +55,7 @@ test('a late save promotes only its original session and preserves the foregroun
   assert.equal(promoted.active, 3)
   assert.deepEqual(promoted.tabs[1].editor, { mode: 'update', sessionId: creating.sessionId, entry: child })
   assert.equal(promoted.tabs[0].position, 200)
-  assert.equal(promoted.tabs[2].position, 'section')
+  assert.deepEqual(promoted.tabs[2].anchorRequest, { anchor: 'section' })
   assert.deepEqual(promoted.tabs[1].selection, reference(child))
   const viewed = exitEditor(promoted, 2, creating.sessionId)
   assert.deepEqual(viewed.tabs[1].selection, reference(child))
@@ -78,6 +79,31 @@ test('opening an edited document from navigation, a copied address, or a second 
     assert.deepEqual(next.tabs, editing.tabs)
     assert.equal(next.tabs[0].position, 200)
   }
+})
+
+test('an anchor targets the existing editor session from either an address or a document link', () => {
+  const editor = { mode: 'update', entry: book, sessionId: 'original' } as const
+  const editing = beginEditing(addTab(parentTab, shop.key), 1, editor)
+  const other = selectTab(editing, 2)
+  const opened = openAddressTab(other, book, heading)
+  const first = opened.tabs[0].anchorRequest!
+  const again = openEntryTab(opened, 1, book, shop.key, heading)
+  const second = again.tabs[0].anchorRequest!
+  assert.deepEqual(first, { anchor: heading })
+  assert.deepEqual(second, first)
+  assert.notStrictEqual(second, first)
+  assert.strictEqual(consumeAnchorRequest(again, 1, first), again)
+  for (const state of [opened, again, consumeAnchorRequest(again, 1, second)]) {
+    assert.equal(state.active, 1)
+    assert.strictEqual(state.tabs[0].editor, editor)
+    assert.strictEqual(state.tabs[1], other.tabs[1])
+    assert.equal(state.tabs[0].position, 200)
+  }
+  assert.equal(consumeAnchorRequest(again, 1, second).tabs[0].anchorRequest, undefined)
+  assert.strictEqual(savedEditor(again, 1, editor.sessionId, { ...book, title: 'Saved' }).tabs[0].anchorRequest, second)
+  assert.equal(exitEditor(again, 1, editor.sessionId).tabs[0].anchorRequest, undefined)
+  assert.equal(openEntryTab(again, 2, book, shop.key, null).tabs[0].anchorRequest, undefined)
+  assert.equal(closeTab(again, 1).tabs[0].anchorRequest, undefined)
 })
 
 test('only initial discovery opens the first entry; explicit empty tabs survive a fresh tree', () => {
@@ -121,6 +147,36 @@ test('opening an address reuses the document or an empty tab and preserves readi
   assert.equal(third.tabs.length, 3)
   assert.equal(third.active, 3)
   assert.equal(third.tabs[0].position, 120)
+})
+
+test('repeated anchors navigate the same reading tab while retaining ordinary reading and search positions', () => {
+  const searching = updateTab(parentTab, 1, { search: { query: 'heading', workshop: null }, searchTop: 240, showingSearch: true })
+  const opened = openAddressTab(addTab(searching, shop.key), book, heading)
+  const first = opened.tabs[0].anchorRequest!
+  assert.deepEqual(first, { anchor: heading })
+  assert.equal(opened.active, 1)
+  assert.equal(opened.tabs.length, 2)
+  assert.equal(opened.tabs[0].position, 200)
+  assert.equal(opened.tabs[0].showingSearch, false)
+  assert.equal(opened.tabs[0].searchTop, 240)
+  assert.strictEqual(opened.tabs[0].search, searching.tabs[0].search)
+  assert.strictEqual(updateTab(opened, 1, { tags: true }).tabs[0].anchorRequest, first)
+
+  const repeated = openEntryTab(opened, 1, book, shop.key, heading)
+  const second = repeated.tabs[0].anchorRequest!
+  assert.notStrictEqual(second, first)
+  assert.deepEqual(second, first)
+  assert.strictEqual(consumeAnchorRequest(repeated, 1, first, 300), repeated)
+  const consumed = consumeAnchorRequest(repeated, 1, second, 400)
+  assert.equal(consumed.tabs[0].anchorRequest, undefined)
+  assert.equal(openAddressTab(consumed, book).tabs[0].position, 400)
+  assert.equal(updateTab(repeated, 1, { showingSearch: true }).tabs[0].anchorRequest, undefined)
+
+  const fresh = openAddressTab(opened, child, heading)
+  assert.equal(fresh.active, 2)
+  assert.deepEqual(fresh.tabs[1].selection, reference(child))
+  assert.deepEqual(fresh.tabs[1].anchorRequest, { anchor: heading })
+  assert.equal(fresh.tabs[1].position, 0)
 })
 
 test('closing the last tab of a pane foregrounds a surviving selected tab', () => {
@@ -172,6 +228,14 @@ test('tab snapshots belong to the confirmed owner and a late pagehide cannot und
     assert.deepEqual(restoreTabs('owner'), editing)
     assert.deepEqual(restoreTabs('other'), initialTabs())
     restoreTabs('owner')
+    const anchoredReader = openAddressTab(parentTab, book, heading)
+    const anchoredEditor = openAddressTab(beginEditing(parentTab, 1, { mode: 'update', entry: book, sessionId: 'anchor' }), book, heading)
+    for (const anchored of [anchoredReader, anchoredEditor]) {
+      saveTabs('owner', anchored)
+      assert.equal(storage.get('sousarc.reader.tabs.v2')!.includes('anchorRequest'), false)
+      assert.equal(restoreTabs('owner').tabs[0].anchorRequest, undefined)
+      assert.equal(restoreTabs('owner').tabs[0].position, 200)
+    }
     const promoted = savedEditor(editing, 2, creating.sessionId, child)
     saveTabs('owner', promoted)
     assert.deepEqual(restoreTabs('owner').tabs[1].editor, promoted.tabs[1].editor)

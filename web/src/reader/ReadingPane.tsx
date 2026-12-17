@@ -9,7 +9,7 @@ import { CollectionViewHeader, DocumentViewHeader } from './DocumentViewHeader'
 import { DocumentOverview, useOverview } from './Overview.tsx'
 import type { MenuRegion } from './ReaderMenus'
 import { ResourceStatus } from './ResourceStatus'
-import { updateTab, type CollectionOrigin, type ReaderTab, type Tabs } from './tabs.ts'
+import { updateTab, type AnchorRequest, type CollectionOrigin, type ReaderTab, type Tabs } from './tabs.ts'
 import type { Entry, ReorderEntries, Workshop } from './types.ts'
 import { useDocumentLinkNavigation } from './useDocumentLinkNavigation.ts'
 import { useSearchResults } from './PaneSearch'
@@ -74,13 +74,15 @@ type PaneProps = {
   onCollectionDisplay: (display: CollectionDisplay) => void
   onReorder: (workshop: string, input: ReorderEntries) => Promise<void>
   onMissing: (source: ReaderTab) => void
+  onAnchorHandled: (id: number, request: AnchorRequest, position: number) => void
 }
 
 export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh, orderRefresh, syncAddress, visible, navOpen, openNav,
   metadataPhase, retryMetadata, onOpen, menuRegion, workshop, onCreateChild, onUpdate, onReturn, onMissing,
-  onCollectionView, onCollectionDisplay, onReorder }: PaneProps) {
+  onCollectionView, onCollectionDisplay, onReorder, onAnchorHandled }: PaneProps) {
   const paneRef = useRef<HTMLDivElement>(null)
   const positioned = useRef<HTMLDivElement>(null)
+  const handledAnchor = useRef<AnchorRequest>(null)
   const focusTarget = useRef<CollectionOrigin | 'return'>(null)
   const [opened, setOpened] = useState(visible)
   if (visible && !opened) setOpened(true)
@@ -111,15 +113,21 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
     : document.result.phase === 'ready'
       && collection.result.phase !== 'loading' && header.result.phase !== 'loading' && overview.phase !== 'loading'
   const position = search ? tab.searchTop : showingCollection ? tab.collectionView!.top : tab.position
+  const anchorRequest = !search && !showingCollection ? tab.anchorRequest : undefined
   // 文頭から開くときは、末尾の一覧を読み込み中でも本文の読み位置を記録する。
   const canPosition = ready || (!!parent && !showingCollection && position === 0)
   const viewKey = showingCollection ? `collection:${layout}:${display.sort}` : 'body'
   useLayoutEffect(() => {
     const pane = paneRef.current
     if (!pane || !visible) return
+    const pendingAnchor = anchorRequest !== handledAnchor.current ? anchorRequest : undefined
     let observer: ResizeObserver | undefined
-    if (canPosition && positioned.current !== pane) {
-      if (typeof position === 'number') {
+    if (pendingAnchor ? ready : canPosition && positioned.current !== pane) {
+      const anchor = pendingAnchor?.anchor ?? (typeof position === 'string' ? position : null)
+      const destination = anchor === null ? null : pane.querySelector(`[data-anchor="${CSS.escape(anchor)}"]`)
+      if (destination) {
+        destination.scrollIntoView({ block: 'start', inline: 'nearest' })
+      } else if (typeof position === 'number' && positioned.current !== pane) {
         pane.scrollTop = position
         const content = layout !== 'list' && pane.querySelector(':scope > [data-reader-collection]')
         if (content && pane.scrollTop + 1 < position) {
@@ -137,10 +145,14 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
           resize.observe(content)
           observer = resize
         }
-      } else pane.querySelector(`[data-anchor="${CSS.escape(position)}"]`)?.scrollIntoView({ block: 'start', inline: 'nearest' })
+      }
       positioned.current = pane
       pane.dataset.readTop = String(pane.scrollTop)
       pane.dataset.positionReady = 'true'
+      if (pendingAnchor) {
+        handledAnchor.current = pendingAnchor
+        onAnchorHandled(tab.id, pendingAnchor, pane.scrollTop)
+      }
     }
     const target = focusTarget.current
     if (target && (target === 'return' ? showingCollection : !showingCollection && (ready || document.result.phase === 'error'))) {
@@ -149,7 +161,7 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
       focusTarget.current = null
     }
     return () => observer?.disconnect()
-  }, [canPosition, document.result.phase, layout, position, ready, showingCollection, viewKey, visible])
+  }, [anchorRequest, canPosition, document.result.phase, layout, onAnchorHandled, position, ready, showingCollection, tab.id, viewKey, visible])
 
   const missing = document.result.phase === 'missing' || hits.result.phase === 'missing'
   useEffect(() => {
