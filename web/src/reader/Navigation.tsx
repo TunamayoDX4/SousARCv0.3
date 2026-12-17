@@ -49,6 +49,7 @@ export function Navigation({ tree, showTags, current, tab, open, onOpen, onReord
   current: string | null
   tab: number
   open: boolean
+  onCopyLink: (entry: Entry) => void
   onOpen: (entry: Entry) => void
   onReorder: (input: TreeMove) => Promise<void>
 }) {

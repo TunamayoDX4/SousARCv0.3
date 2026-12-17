@@ -110,7 +110,7 @@ export function useReaderMenus({ canSplit, navigate, openLink, applied, createPa
     return () => controller.abort()
   }, [menu, clip])
 
-  async function copyLink(entry: Entry, info: MenuTarget['header']) {
+  async function copyLink(entry: Entry, info?: MenuTarget['header']) {
     copying.current?.abort()
     const controller = new AbortController()
     copying.current = controller
@@ -175,5 +175,5 @@ export function useReaderMenus({ canSplit, navigate, openLink, applied, createPa
         setNotice(message[command.action])
       }} />}
   </>
-  return { region, overlays }
+  return { region, overlays, copyLink }
 }

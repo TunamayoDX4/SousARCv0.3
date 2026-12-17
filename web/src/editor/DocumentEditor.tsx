@@ -61,10 +61,13 @@ export interface EditorProps {
   onTagCreated: (tag: Entry) => void
   onSaved: (receipt: SaveReceipt) => void
   onExit: () => void
+  active?: boolean
+  anchorRequest?: { anchor: string }
+  onAnchorHandled?: () => void
   onOpenLink?: OpenLinkedEntry
 }
 
-export function DocumentEditor({ owner, target, tree, onTagCreated, onSaved, onExit, onOpenLink }: EditorProps) {
+export function DocumentEditor({ owner, target, active = true, tree, onTagCreated, onSaved, onExit, onOpenLink }: EditorProps) {
   const session = useMemo(() => getEditorSession(owner, target), [owner, target])
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
   const { draft, conflict } = state
@@ -165,7 +168,7 @@ export function DocumentEditor({ owner, target, tree, onTagCreated, onSaved, onE
       </>}
     </div>}
     {state.phase === 'loading' && <p className="editor-empty" role="status">読み込み中…</p>}
-    {draft && <RichTextEditor key={historyId} sessionId={historyId} initialBody={draft.body}
+    {draft && <RichTextEditor active={active} key={historyId} sessionId={historyId} initialBody={draft.body}
       title={draft.title} onChange={body => session.changeBody(body)} onAddBody={session.addBody}>
       <label className="editor-title-field"><span>タイトル</span>
         <input type="text" aria-label="文書タイトル" value={draft.title}

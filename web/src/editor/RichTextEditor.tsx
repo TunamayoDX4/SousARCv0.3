@@ -21,6 +21,7 @@ export function forgetEditorSession(sessionId: string) {
 }
 
 interface Props {
+  active?: boolean
   sessionId: string
   title: string
   children: ReactNode
@@ -29,7 +30,7 @@ interface Props {
   onChange: (body: EditableBody) => void
 }
 
-export function RichTextEditor({ sessionId, initialBody, onChange, onAddBody, title, children }: Props) {
+export function RichTextEditor({ sessionId, active = true, initialBody, onChange, onAddBody, title, children }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const current = useRef({ initialBody, onChange })
   const [editor, setEditor] = useState<{ state: EditorState; view: EditorView } | null>(null)
@@ -69,6 +70,6 @@ export function RichTextEditor({ sessionId, initialBody, onChange, onAddBody, ti
         : <div className="editor-empty"><p>本文はありません。</p>
             <button type="button" onClick={onAddBody}>本文を追加</button></div>}
     </Toolbar>
-    <EditorContextMenu view={editor?.view} axisActions={tableAxisActions} />
+    <EditorContextMenu active={active} view={editor?.view} axisActions={tableAxisActions} />
   </div>
 }

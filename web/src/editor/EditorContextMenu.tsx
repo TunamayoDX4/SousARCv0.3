@@ -40,7 +40,9 @@ function ConfirmDeletion({ target, view, close }: { target: BlockTarget; view: E
   </dialog>
 }
 
-export function EditorContextMenu({ view, axisActions }: { view?: EditorView; axisActions: TableAxisActions }) {
+export function EditorContextMenu({ view, axisActions, active = true }: {
+  view?: EditorView; axisActions: TableAxisActions; active?: boolean
+}) {
   const [menu, setMenu] = useState<Invocation | null>(null)
   const [pending, setPending] = useState<BlockTarget | null>(null)
   const [notice, setNotice] = useState('')
@@ -115,6 +117,10 @@ export function EditorContextMenu({ view, axisActions }: { view?: EditorView; ax
       clipboard.current = null
     }
   }, [view, axisActions])
+
+  useLayoutEffect(() => {
+    if (!active) clipboard.current?.cancel()
+  }, [active])
 
   // RichTextEditor re-renders with each applied transaction, including keyboard
   // selection changes that leave the DOM focus on the same editing surface.

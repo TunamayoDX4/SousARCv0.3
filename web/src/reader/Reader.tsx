@@ -389,7 +389,8 @@ export default function Reader({ owner, accountControls }: {
           role="tabpanel" id={selected ? panelId : undefined} aria-labelledby={`reader-tab-${id}`} tabIndex={-1}>
           <div className="reader-main" data-tab={id} tabIndex={0}>
             <LibraryRefresh.Provider value={refresh}>
-              <EditorTab owner={owner} target={target} onSaved={receipt => onSaved(id, target.sessionId, receipt)}
+              <EditorTab owner={owner} target={target} active={id === current.id && visible && (!narrow || !navOpen)}
+                onSaved={receipt => onSaved(id, target.sessionId, receipt)}
                 tree={metadata(source).tree} onTagCreated={tag => {
                   trees.refreshAfterSave(tag)
                   setRefresh(value => value + 1)
@@ -466,6 +467,7 @@ export default function Reader({ owner, accountControls }: {
           </label>}
           {workshop && <ResourceStatus name="文書ツリー" phase={refreshFailed ? 'error' : phase} retry={() => trees.retry(workshop.key)} />}
           {tree && <Navigation key={tree.workshop.key} tree={tree} showTags={current.tags} tab={current.id} open={navOpen}
+            onCopyLink={menus.copyLink}
             onReorder={input => onReorder(tree.workshop.key, input)}
             current={current.showingSearch ? null : entry?.key ?? null} onOpen={target => openEntry(current, target)} />}
         </div>
