@@ -56,7 +56,7 @@ test('right and lower margins follow the displayed boxes when they are reordered
   await fixture(page, 'input')
   await page.addStyleTag({ content: `
     .richtext-body > section { display: flex; flex-direction: column }
-    .sousarc-code:nth-child(2) { order: 1; margin-inline-end: 2rem }
+    .reader-heading + .sousarc-code { order: 1; margin-inline-end: 2rem }
   ` })
   const code = page.locator('.sousarc-code')
   expect((await code.nth(1).boundingBox())!.y).toBeLessThan((await code.nth(0).boundingBox())!.y)
@@ -360,4 +360,16 @@ test('ordinary text arrows enter and leave CodeMirror, and arrows from a gap mov
     await expect(page.locator('.cm-content').nth(index)).toBeFocused()
     expect(await read(page)).toMatchObject({ parent: 'code_block', unchanged: true, history: 0 })
   }
+})
+
+test('frame margins allow typing outside the last frame and keep nested gaps inside', async ({ page }) => {
+  await fixture(page, 'frames')
+  await outside(page.locator('.reader-box .sousarc-code'))
+  expect(await read(page)).toMatchObject({ type: 'gapcursor', parent: 'box', before: 'code_block' })
+  await outside(page.locator('.reader-box'), 'right')
+  expect(await read(page)).toMatchObject({ type: 'gapcursor', parent: 'root_section', before: 'box' })
+  await outside(page.locator('.reader-collapse'))
+  expect(await read(page)).toMatchObject({ type: 'gapcursor', parent: 'root_section', before: 'collapse', history: 0 })
+  await page.keyboard.insertText('outside')
+  await expect(page.locator('.reader-collapse + p')).toHaveText('outside')
 })

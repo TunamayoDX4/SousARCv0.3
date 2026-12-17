@@ -37,12 +37,16 @@ const examples: Record<string, Block[]> = {
   prose: [p('one'), p('two')],
   arrows: [p('start'), code('code'), p('end')],
   input: [code('left'), code('right')],
+  frames: [
+    { type: 'box', key: newKey(), kind: 'important', children: [code('inside'), rule()] },
+    { type: 'collapse', key: newKey(), default_close: true, children: [p('last')] },
+  ],
   paragraph: [p('last')],
   heading: [{ type: 'section', anchor: newKey(), heading: { level: 2, title: 'Heading' }, children: [] }],
   title: [],
 }
 const state = createEditorState({
-  schema_version: 6,
+  schema_version: location.search === '?frames' ? 7 : 6,
   'doc-root': { type: 'section', heading: { level: 1, title: 'Title' }, anchor: newKey(), children: examples[location.search.slice(1)] },
 })
 const view = new EditorView(document.querySelector('.richtext-stage'), {

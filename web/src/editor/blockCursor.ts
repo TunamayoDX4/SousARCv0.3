@@ -5,8 +5,8 @@ import { ReplaceStep } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
 import { afterBlock, blockEndFallback } from './blockPosition.ts'
 
-const containers = 'section, blockquote, ul, ol, li'
-const blocks = '.sousarc-code, pre, .reader-table, hr, blockquote, ul, ol'
+const containers = 'section, blockquote, ul, ol, li, .reader-frame, .reader-frame-body'
+const blocks = '.sousarc-code, pre, .reader-table, hr, blockquote, ul, ol, .reader-frame'
 
 type BlockBounds = { child: Element; rect: DOMRect }
 
@@ -41,7 +41,7 @@ function blockBox(parent: Element, x: number, y: number) {
   return rowTop === undefined ? lowerMargin : rightMargin
 }
 
-// Sections are transparent. Leaving a quote/list targets the whole container,
+// Sections are transparent. Leaving a frame/quote/list targets the whole container,
 // while a gap between its children stays in that quote/list item.
 function blockAt(view: EditorView, x: number, y: number) {
   let parent = view.dom.firstElementChild
