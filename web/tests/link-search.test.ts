@@ -20,6 +20,9 @@ test('standard link search uses all fields, the original weights, and the saved 
 })
 
 test('single-method searches use only that method and honor scope capabilities', () => {
+  const pattern = linkSearchInput('第[0-9]+ 章', 'workshop', undefined, 'regex', ['page'], undefined, available)
+  assert.deepEqual(pattern.condition, { term: '第[0-9]+ 章' })
+  assert.equal(pattern.query, undefined)
   const bm25 = linkSearchInput('本文', 'workshop', undefined, 'bm25', ['page'], undefined, available)
   assert.deepEqual(bm25.methods, { bm25: 1 })
   assert.equal(bm25.book, undefined)

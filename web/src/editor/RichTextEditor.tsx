@@ -6,6 +6,7 @@ import { codeBlockView } from './codeBlock'
 import { docToBody } from './adapter.ts'
 import { EditorContextMenu, type HeadingLinkActions } from './EditorContextMenu'
 import { scrollEditorAnchor } from './editorAnchors.ts'
+import type { LinkPickerContext } from './linkPicker.ts'
 import { createEditorState } from './state.ts'
 import { tableAxisActions } from './tableAxis.ts'
 import { Toolbar } from './Toolbar.tsx'
@@ -26,6 +27,7 @@ interface Props {
   anchorRequest?: { anchor: string }
   onAnchorHandled?: () => void
   headingLinks?: HeadingLinkActions
+  linkContext?: LinkPickerContext
   sessionId: string
   title: string
   children: ReactNode
@@ -34,7 +36,7 @@ interface Props {
   onChange: (body: EditableBody) => void
 }
 
-export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnchorHandled, headingLinks,
+export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnchorHandled, headingLinks, linkContext,
   initialBody, onChange, onAddBody, title, children }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const current = useRef({ initialBody, onChange })
@@ -95,7 +97,8 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
   }
 
   return <div className="richtext-editor" onKeyDownCapture={clearMissingAnchor} onPointerDownCapture={clearMissingAnchor}>
-    <Toolbar state={editor?.state} view={view} title={title} settings={children} revealBody={active && !!anchorRequest}>
+    <Toolbar state={editor?.state} view={view} title={title} settings={children} active={active}
+      linkContext={linkContext} revealBody={active && !!anchorRequest}>
       {hasBody ? <div className="richtext-stage" ref={host} />
         : <div className="editor-empty" ref={host}><p>本文はありません。</p>
             <button type="button" onClick={onAddBody}>本文を追加</button></div>}

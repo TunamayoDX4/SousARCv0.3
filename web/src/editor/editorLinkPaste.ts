@@ -63,10 +63,11 @@ export function applyPickedLink(view: EditorView, link: ResolvedLink): boolean {
   if (selection instanceof TableRangeSelection) return linkCells(link)(state, dispatch)
   if (selection instanceof TextSelection && selection.empty) {
     const existing = selectedLink(state)
-    if (existing && existing.from < selection.from && selection.to < existing.to) {
+    // Match the toolbar's edit/remove state, including one-character links and the repair cursor.
+    if (existing) {
       return existing.mark.attrs.href === link.href || linkCommand(link.href)(state, dispatch)
     }
   }
   const handler = linkPasteHandler(selection)
-  return handler ? handler.command(link)(state, dispatch) : false
+  return handler ? handler.command(link)(state, dispatch) : linkCommand(link.href)(state, dispatch)
 }

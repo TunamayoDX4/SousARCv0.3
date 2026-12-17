@@ -3,6 +3,9 @@ import { TextSelection, type Command, type EditorState } from 'prosemirror-state
 import type { EditorView } from 'prosemirror-view'
 import type { HeaderPosition } from '../reader/types.ts'
 import { confirmTableMerge, headingCommand, linkCommand, linkSelectionState, selectedTable, setTableHeader } from './commands.ts'
+import { sameClipboardTarget } from './editorClipboard.ts'
+import { applyPickedLink } from './editorLinkPaste.ts'
+import type { LinkPickerContext } from './linkPicker.ts'
 import { schema } from './schema.ts'
 import { clearTableFeedback, tableFeedback } from './tableFeedback.ts'
 import { isTableCellSelection } from './tableNavigation.ts'
@@ -69,14 +72,16 @@ function navigateControls(event: KeyboardEvent, controls: ToolbarControl[]) {
   return next
 }
 
-export function Toolbar({ state, view, title, settings, children, revealBody }: {
+export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext }: {
   state?: EditorState; view?: EditorView; title: string; settings: ReactNode; children: ReactNode; revealBody?: boolean
+  active: boolean; linkContext?: LinkPickerContext
 }) {
   const id = useId()
   const [selectedId, setSelectedId] = useState(basicTab.id)
   const [operationIndex, setOperationIndex] = useState(-1)
   const [commandIndex, setCommandIndex] = useState(-1)
   const [overlay, setOverlay] = useState<LinkOverlayRequest | null>(null)
+  const overlayWasOpen = useRef(false)
   const [keytipMode, setKeytipMode] = useState<KeytipMode | null>(null)
   const currentMode = useRef<KeytipMode | null>(null)
   const keytipOrigin = useRef<KeytipOrigin | null>(null)
@@ -115,6 +120,13 @@ export function Toolbar({ state, view, title, settings, children, revealBody }: 
   const headingLevel = parent?.type === schema.nodes.root_heading ? 1 : parent?.type === schema.nodes.heading ? parent.attrs.level : ''
   const allowedHeadings = headings.map(({ command }) => !!state && command(state))
   const link = state && linkSelectionState(state)
+  const overlayCurrent = active && view && overlay && sameClipboardTarget(view, overlay.state)
+  useLayoutEffect(() => {
+    if (overlay && !overlayCurrent) setOverlay(null)
+    // Returning DOM focus from the modal alone does not restore ProseMirror's selection.
+    if (!overlay && overlayWasOpen.current && active && view && !view.isDestroyed) view.focus()
+    overlayWasOpen.current = !!overlayCurrent
+  }, [overlay, overlayCurrent, active, view])
 
   function selectTab(tab: ToolbarTab) {
     if (!tab.when && !tab.panel) lastOrdinary.current = tab
@@ -147,7 +159,7 @@ export function Toolbar({ state, view, title, settings, children, revealBody }: 
   function open(internal: boolean) {
     if (!view || view.isDestroyed) return
     const previous = linkSelectionState(view.state)
-    setOverlay({ kind: 'link', internal, href: previous.href ?? (internal && !previous.mixed ? 'sarcdoc:' : '') })
+    setOverlay({ kind: 'link', internal, state: view.state, href: previous.href ?? '' })
   }
 
   function repair(href: string, pos: number) {
@@ -495,7 +507,7 @@ export function Toolbar({ state, view, title, settings, children, revealBody }: 
           </button>)}
         </div>
         {!documentTab && issues.length > 0 && <button type="button" className="richtext-link-repair" aria-haspopup="dialog"
-          onMouseDown={event => event.preventDefault()} onClick={() => setOverlay({ kind: 'issues' })}>リンク先を確認</button>}
+          onMouseDown={event => event.preventDefault()} onClick={() => view && setOverlay({ kind: 'issues', state: view.state })}>リンク先を確認</button>}
       </div>
     </div>
     {keytipMode?.kind === 'picker' && <ToolbarKeytipPicker id={`${id}-keytip-picker`} anchor={keytipMode.anchor}
@@ -521,8 +533,10 @@ export function Toolbar({ state, view, title, settings, children, revealBody }: 
           onClick={() => run(clearTableFeedback)}>キャンセル</button>
       </div>}
     </div>}
-    {overlay && <ToolbarLinkOverlay key={overlay.kind} request={overlay} issues={issues} canRemove={!!link?.canRemove}
-      onClose={() => { setOverlay(null); focusEditor() }} onApply={href => dispatch(linkCommand(href))} onRepair={repair} />}
+    {overlayCurrent && <ToolbarLinkOverlay key={overlay.kind} request={overlay} issues={issues} canRemove={!!link?.canRemove}
+      context={linkContext} onClose={() => setOverlay(null)} onRepair={repair}
+      onApply={target => sameClipboardTarget(view, overlay.state) && (target && typeof target === 'object'
+        ? applyPickedLink(view, target) : dispatch(linkCommand(target)))} />}
   </ToolbarHints>
     {toolbarTabs.filter(tab => tab.panel === 'document').map(tab =>
       <section key={tab.id} className="editor-document-settings" role="tabpanel" id={`${id}-panel-${tab.id}`}

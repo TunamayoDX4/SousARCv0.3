@@ -1,7 +1,7 @@
-.window-widget:has(.link-search) { --window-widget-width: 38rem; }
-
 .link-search:not([hidden]) {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
   gap: 0.55rem;
   min-width: 0;
 }
@@ -50,7 +50,8 @@
 .link-search__status:empty { display: none; }
 
 .link-search__results {
-  max-block-size: min(22rem, 45dvh);
+  flex: 1 0 6rem;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   margin: 0;
@@ -64,6 +65,7 @@
 
 .link-search__results button {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.15rem;
   width: 100%;
   padding: 0.4rem 0.55rem;
@@ -77,8 +79,20 @@
   cursor: pointer;
 }
 
+.link-search__results button > * { grid-column: 1; }
+.link-search__results button::after {
+  content: '';
+  grid-area: 1 / 2 / 3;
+  align-self: center;
+  width: .45rem;
+  height: .45rem;
+  margin-inline: .5rem;
+  border-block-start: 2px solid var(--green);
+  border-inline-end: 2px solid var(--green);
+  transform: rotate(45deg);
+}
 .link-search__results button:is(:hover, :focus-visible) { background: var(--control); }
-.link-search__results button small { font-size: 0.8rem; }
+.link-search__results button small { font-size: 0.8rem; color: var(--green); }
 .link-search__results button span { font-size: 0.9rem; }
 
 @media (pointer: coarse) {

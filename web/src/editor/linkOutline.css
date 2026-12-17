@@ -1,5 +1,7 @@
 .link-outline {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
   gap: .5rem;
   min-inline-size: 0;
 }
@@ -21,17 +23,21 @@
 .link-outline > input {
   inline-size: 100%;
   min-inline-size: 0;
-  padding: .3rem;
+  min-height: 2rem;
+  padding: .25rem .45rem;
+  border-radius: .25rem;
   border: 1px solid var(--border);
   background: var(--input);
   color: var(--ink);
 }
 
 .link-outline__destinations {
-  max-block-size: min(21rem, 50dvh);
+  flex: 1 0 6rem;
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--border);
+  border-radius: .25rem;
 }
 
 .link-outline__row {
@@ -49,7 +55,9 @@
 }
 
 .link-outline__row:enabled:hover { background: var(--frame); cursor: pointer; }
+.link-outline__destinations > .link-outline__row { font-weight: 650; color: var(--green); }
 .link-outline__row:disabled { opacity: .6; }
 .link-outline__heading { padding-inline-start: calc(.15rem + min(var(--outline-depth) * .85rem, 20%)); }
 .link-outline__toggle { flex: 0 0 1.5rem; text-align: center; }
+.link-outline__level { flex: 0 0 1.8rem; color: var(--green); font-size: .8rem; font-weight: 650; }
 .link-outline__heading[aria-expanded] .link-outline__toggle:hover { background: var(--control); }

@@ -12,7 +12,7 @@ const hints = {
   'ordered-list': '番号付きリストにする',
   quote: '引用にする',
   'external-link': '外部リンクを設定',
-  'internal-link': '文書への内部リンクを設定',
+  'internal-link': '文書や見出しを検索して内部リンクを設定',
   'inline-code': '行内コードを適用',
   undo: '直前の本文操作を取り消す',
   redo: '取り消した本文操作をやり直す',

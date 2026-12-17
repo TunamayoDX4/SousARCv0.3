@@ -136,13 +136,13 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
       state.dirty && state.local === 'writing' ? '端末に下書きを保存中…' : ''
 
   return <section className="document-editor" role="form" aria-label={creating ? '子ページ作成' : '文書の編集'}
-    onCompositionStartCapture={() => { composing.current = true }}
+    onCompositionStartCapture={event => { composing.current = event.currentTarget.contains(event.target as Node) }}
     onCompositionEndCapture={() => { composing.current = false }}
     onKeyDown={event => {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's' &&
           !composing.current && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
         event.preventDefault()
-        void save()
+        if (event.currentTarget.contains(event.target as Node)) void save()
       }
     }}>
     {link.phase !== 'idle' && <div className="editor-message">
@@ -182,6 +182,7 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
     </div>}
     {state.phase === 'loading' && <p className="editor-empty" role="status">読み込み中…</p>}
     {draft && <RichTextEditor active={active} key={historyId} sessionId={historyId} initialBody={draft.body}
+      linkContext={{ entry: draft.entry, tree }}
       anchorRequest={state.phase === 'ready' ? anchorRequest : undefined} onAnchorHandled={onAnchorHandled}
       headingLinks={{ canCopy: anchor => !!session.savedHeadingEntry(anchor), copy: copyHeading }}
       title={draft.title} onChange={body => session.changeBody(body)} onAddBody={session.addBody}>

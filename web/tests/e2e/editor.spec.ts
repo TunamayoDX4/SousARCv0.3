@@ -969,6 +969,8 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
       await expect(dialog).toBeHidden()
       await expect(body).toBeFocused()
       await button(toolbar, kind).click()
+    } else {
+      await dialog.getByText('リンク先を直接入力', { exact: true }).click()
     }
     await target.fill(href)
     await button(dialog, 'リンクを適用').click()

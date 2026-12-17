@@ -159,13 +159,7 @@
   overflow-wrap: anywhere;
 }
 .richtext-link-overlay::backdrop { background: #19192566; }
-.richtext-link-overlay label { display: grid; gap: .25rem; }
-.richtext-link-overlay input { min-width: 0; padding: .25rem; }
-.richtext-link-overlay [role="alert"] { color: #971a1a; }
 .richtext-link-overlay p { margin: 0 0 .5rem; }
-.richtext-link-overlay input { margin-block-end: .5rem; }
-.richtext-link-overlay ul { padding-inline-start: 1.2rem; }
-.richtext-link-overlay li { margin-block: .2rem; }
 .richtext-link-overlay button { max-width: 100%; }
 .richtext-link-actions, .richtext-table-actions { display: flex; flex-wrap: wrap; gap: .3rem; }
 .richtext-body {

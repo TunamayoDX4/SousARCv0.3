@@ -1,0 +1,32 @@
+.editor-link-window { overflow-wrap: anywhere; }
+.editor-link-picker {
+  --window-widget-width: 38rem;
+  /* Keep the search input still as the result count changes. */
+  height: min(30rem, var(--window-widget-available-height, calc(100dvh - 16px)));
+}
+.editor-link-content { display: grid; gap: 0.65rem; grid-template-columns: minmax(0, 1fr); }
+.editor-link-picker .editor-link-content { display: flex; flex-direction: column; height: 100%; }
+.editor-link-content > :is(ul, p) { margin: 0; }
+.editor-link-content > ul { padding-inline-start: 1.2rem; }
+.editor-link-content button { max-width: 100%; overflow-wrap: anywhere; }
+.editor-link-content [role="alert"] { color: #971a1a; }
+.editor-link-manual {
+  padding-block-start: 0.55rem;
+  border-block-start: 1px solid var(--border);
+}
+.editor-link-manual summary { cursor: pointer; font-size: 0.9rem; color: var(--green); }
+.editor-link-manual[open] summary { margin-block-end: 0.6rem; }
+.editor-link-direct { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; }
+.editor-link-direct label { display: grid; flex: 1 1 16rem; min-width: 0; gap: 0.3rem; }
+.editor-link-direct input {
+  min-width: 0;
+  padding: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--input);
+  color: var(--ink);
+  font: inherit;
+}
+.editor-link-direct p { margin: 0; flex-basis: 100%; }
+.editor-link-remove { justify-self: start; }
+.editor-link-direct button, .editor-link-remove { padding: 0.35rem 0.65rem; font: inherit; }

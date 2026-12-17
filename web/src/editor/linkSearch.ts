@@ -1,20 +1,23 @@
 import { groupEntries } from '../reader/tree.ts'
 import { initialDraft, methodNames, scopedSettings, searchInput } from '../reader/searchSettings.ts'
-import type { SearchCapabilities, SearchHit } from '../reader/searchTypes.ts'
+import type { SearchCapabilities, SearchHit, SearchInput } from '../reader/searchTypes.ts'
 import type { Entry, Tree } from '../reader/types.ts'
 
 export const linkSearchLimit = 50
 export type LinkSearchMethod = 'standard' | keyof typeof methodNames
 
 export function linkSearchInput(query: string, workshop: string | null, book: string | undefined,
-  method: LinkSearchMethod, kinds: Entry['kind'][], anchorKey: string | undefined, available: SearchCapabilities) {
+  method: LinkSearchMethod, kinds: Entry['kind'][], anchorKey: string | undefined, available: SearchCapabilities): SearchInput {
   const defaults = initialDraft(null, !!workshop).settings
   const methods = method === 'standard' ? defaults.methods : { [method]: 1 }
   const settings = scopedSettings({ ...defaults, methods, kinds }, available)
-  return {
-    ...searchInput({ query, workshop, book, settings, context: anchorKey ? { anchor_page: anchorKey } : undefined }),
-    limit: linkSearchLimit,
+  const input = searchInput({ query, workshop, book, settings, context: anchorKey ? { anchor_page: anchorKey } : undefined })
+  // Ordinary queries split at whitespace. A regular expression is a single pattern.
+  if (method === 'regex') {
+    input.condition = { term: query.trim() }
+    delete input.query
   }
+  return { ...input, limit: linkSearchLimit }
 }
 
 interface LinkCandidate {

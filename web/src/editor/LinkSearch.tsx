@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent } from 'react'
-import { readerRoutes } from '../reader/api.ts'
+import { ReaderHttpError, readerRoutes } from '../reader/api.ts'
 import { BookSearchClient } from '../reader/bookSearch.ts'
 import { owningBook } from '../reader/documentMenu.ts'
 import { ResourceStatus } from '../reader/ResourceStatus.tsx'
@@ -10,7 +10,7 @@ import type { Entry } from '../reader/types.ts'
 import { useResource } from '../reader/useResource.ts'
 import { useSearchCapabilities } from '../reader/useSearchCapabilities.ts'
 import type { LinkSearchProps } from './linkPicker.ts'
-import { browseLinkCandidates, linkSearchInput, searchLinkCandidates, type LinkSearchMethod } from './linkSearch.ts'
+import { browseLinkCandidates, linkSearchInput, linkSearchLimit, searchLinkCandidates, type LinkSearchMethod } from './linkSearch.ts'
 import './linkSearch.css'
 
 const scopes = { workshop: '現在のWorkShop', book: '現在のBook', all: '全WorkShop' } as const
@@ -21,7 +21,7 @@ function useLinkSearchResults(input: SearchInput | undefined, hidden: boolean) {
   const client = useRef<BookSearchClient>(null)
   const [attempt, setAttempt] = useState(0)
   const request = useMemo(() => input && { input, attempt }, [input, attempt])
-  const [settled, setSettled] = useState<{ request: typeof request; result: SearchResult | null }>()
+  const [settled, setSettled] = useState<{ request: typeof request; result?: SearchResult; error?: string }>()
   const current = settled?.request === request ? settled : undefined
 
   useEffect(() => () => {
@@ -37,7 +37,11 @@ function useLinkSearchResults(input: SearchInput | undefined, hidden: boolean) {
       const search = client.current ??= new BookSearchClient()
       void search.search(request.input, signal).then(
         result => { if (!signal.aborted) setSettled({ request, result }) },
-        () => { if (!signal.aborted) setSettled({ request, result: null }) },
+        error => {
+          if (signal.aborted) return
+          const invalid = error instanceof ReaderHttpError && (error.status === 400 || error.status === 422)
+          setSettled({ request, error: invalid ? '検索条件を確認してください。' : 'リンク先を検索できませんでした。' })
+        },
       )
     }, 200)
     return () => {
@@ -46,7 +50,7 @@ function useLinkSearchResults(input: SearchInput | undefined, hidden: boolean) {
     }
   }, [request, hidden, current])
 
-  return { result: current?.result, pending: !!request && !current, retry: () => setAttempt(value => value + 1) }
+  return { result: current?.result, error: current?.error, pending: !!request && !current, retry: () => setAttempt(value => value + 1) }
 }
 
 export function LinkSearch({ context, hidden, onSelect }: LinkSearchProps) {
@@ -119,10 +123,7 @@ export function LinkSearch({ context, hidden, onSelect }: LinkSearchProps) {
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     const { key, target, nativeEvent } = event
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
-    if (composing || nativeEvent.isComposing || nativeEvent.keyCode === 229) {
-      if (key === 'Enter') event.preventDefault()
-      return
-    }
+    if (composing || nativeEvent.isComposing || nativeEvent.keyCode === 229) return
     const fromInput = target === input.current
     const fromList = target instanceof HTMLButtonElement && list.current?.contains(target)
     if (!fromInput && !fromList) return
@@ -146,6 +147,7 @@ export function LinkSearch({ context, hidden, onSelect }: LinkSearchProps) {
     else if (term && !available && !capabilities.failed) status = '利用できる検索方式を確認中…'
     else if (search.pending) status = 'リンク先を検索中…'
     else if (search.result?.incomplete) status = `検索結果 ${rows.length}件（一部）`
+    else if (search.result && rows.length === linkSearchLimit) status = `検索結果 上位${linkSearchLimit}件`
     else if (search.result) status = rows.length ? `検索結果 ${rows.length}件` : '一致する文書はありません。'
     else if (!term && browsingTree && tree && !rows.length) status = '選択できる文書がありません。'
     else if (!term && all && workshops.result.phase === 'ready' && !workshopList.length) status = '閲覧できるWorkShopがありません。'
@@ -201,7 +203,7 @@ export function LinkSearch({ context, hidden, onSelect }: LinkSearchProps) {
       input.current?.focus()
     }}>再試行</button></div>}
     {prepared.issue && <p role="alert">{prepared.issue}</p>}
-    {search.result === null && <div role="alert">リンク先を検索できませんでした。 <button type="button" onClick={() => {
+    {search.error && <div role="alert">{search.error} <button type="button" onClick={() => {
       search.retry()
       input.current?.focus()
     }}>再試行</button></div>}

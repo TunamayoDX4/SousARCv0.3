@@ -144,11 +144,13 @@ test('picking retargets the existing link under an interior cursor and preserves
   assert.deepEqual(e.body, e.original)
 })
 
-test('picking at a link boundary inserts a separate link', () => {
-  const e = fixture(paragraph(link(previous, text('旧リンク')), text('末尾')))
-  e.select(e.position('末尾'))
-  assert.ok(applyPickedLink(e.view, destination))
-  assert.deepEqual(e.marks, [['旧リンク', previous], ['文書名', destination.href], ['末尾', null]])
+test('picking updates a one-character link from either boundary, including the repair cursor', () => {
+  for (const offset of [0, 1]) {
+    const e = fixture(paragraph(link('sarcdoc:invalid', text('旧')), text('末尾')))
+    e.select(e.position('旧') + offset)
+    assert.ok(applyPickedLink(e.view, destination))
+    assert.deepEqual(e.marks, [['旧', destination.href], ['末尾', null]])
+  }
 })
 
 test('picking preserves cells and the rectangle, including a partially selected merged cell', () => {

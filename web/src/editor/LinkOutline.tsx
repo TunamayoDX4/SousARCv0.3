@@ -121,6 +121,7 @@ export function LinkOutline({ entry, pending, onBack, onSelect }: LinkOutlinePro
               event.stopPropagation()
               toggle(row.anchor)
             }}>{row.expanded === undefined ? '' : row.expanded ? '▾' : '▸'}</span>
+            <span className="link-outline__level" aria-hidden="true">H{row.level}</span>
             <span>{title}</span>
           </button>
         })}
