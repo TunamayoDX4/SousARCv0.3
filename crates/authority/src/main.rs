@@ -66,6 +66,8 @@ struct Config {
   authority: Authority,
   storage: Storage,
   auth: AuthConfig,
+  #[serde(default)]
+  images: sousarc_images::ImageConfig,
 }
 #[derive(Deserialize)]
 struct Authority {
@@ -367,6 +369,13 @@ async fn run(args: Args) -> Result<()> {
         ),
       );
       let docs = read
+        .merge(sousarc_images::router(
+          store.clone(), config.images, &args.config,
+        ).map_err(|_| StartupError::new(
+          "画像ストレージの設定",
+          "画像の保存先または容量の設定を利用できません。",
+          "保存先の名前、ディレクトリ権限、S3接続用環境変数とアップロード上限を確認してください。",
+        ).with_config(&args.config).with_setting("images"))?)
         .merge(search_dictionary::router(dictionary))
         .merge(sousarc_documents::editor_router(
           store,

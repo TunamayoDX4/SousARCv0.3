@@ -651,7 +651,7 @@ impl Editor {
       let supplied = replacement.clone();
       let links = change.links.clone();
       let operations = change.operations.clone();
-      let (body, node_keys, index_writes) =
+      let (body, node_keys, index_writes, new_images) =
         tokio::task::spawn_blocking(
           move || -> Result<_, ApiError> {
             let previous = previous_bytes
@@ -695,11 +695,45 @@ impl Editor {
               &next_row,
               next,
             )?;
-            Ok((body, node_keys, writes))
+            let mut new_images = body
+              .as_ref()
+              .map(|body| body.document.image_keys())
+              .unwrap_or_default();
+            if !new_images.is_empty()
+              && let Some(previous) = previous.as_ref()
+            {
+              let existing = previous.image_keys();
+              new_images.retain(|key| !existing.contains(key));
+            }
+            Ok((body, node_keys, writes, new_images))
           },
         )
         .await
         .context("join document mutation and reindex task")??;
+
+      // Only the owner's browser session may introduce an image.
+      // Check the live record in the commit batch to serialize with
+      // deletion. Existing images may already have been removed.
+      if !new_images.is_empty() {
+        if access.is_some() {
+          return Err(ApiError(StatusCode::FORBIDDEN));
+        }
+        if !sousarc_images::check_references(
+          &self.store,
+          owner,
+          &new_images,
+          batch,
+        )
+        .await?
+        {
+          if self.store.get(&namespace.revision()).await?
+            != attempt.owner_revision
+          {
+            continue;
+          }
+          return Err(ApiError::NOT_FOUND);
+        }
+      }
 
       if !node_keys.is_empty()
         && let Err(error) = external_edit::consume(

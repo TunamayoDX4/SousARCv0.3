@@ -1067,3 +1067,66 @@ async fn invalid_intermediate_subtree_cannot_be_masked_by_a_later_operation()
   assert_eq!(f.edit(&req).await.0, StatusCode::BAD_REQUEST);
   assert_eq!(f.store.scan("documents/").await.unwrap(), base);
 }
+
+#[tokio::test]
+async fn only_browser_can_introduce_owned_images_and_deleted_refs_survive()
+ {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let key = Uuid::now_v7();
+  let owner = &f.access.user;
+  let mut document = f.doc.clone();
+  document["schema_version"] = json!(8);
+  let node_key =
+    document["doc-root"]["children"][0]["key"].clone();
+  document["doc-root"]["children"][0] = json!({
+    "type":"image","key":node_key,"image_key":key,
+    "viewer_enabled":true,"alt":"月影","element_description":"観察記録"
+  });
+  let app = editor::writer_app(&f.store, MAX_BYTES);
+  let path = f.path("/edit");
+  let request = UpdateDocument {
+    links: None,
+    tag_changes: Default::default(),
+    short_summary: None,
+    overview_markdown: None,
+    request_id: "insert-image".into(),
+    base_revision: "0".into(),
+    title: None,
+    body: Some(
+      serde_json::from_value::<Document>(document.clone())
+        .unwrap(),
+    ),
+  };
+  let record =
+    |owner: &User| format!("images/{}/item/{key}", owner.key);
+  let mut batch = Batch::default();
+  put(&mut batch, record(&user("stranger")), vec![1]);
+  assert!(f.store.commit(batch).await.unwrap());
+  assert_eq!(
+    editor::post(&app, &path, Some(owner), &request)
+      .await
+      .status(),
+    StatusCode::NOT_FOUND
+  );
+  let mut batch = Batch::default();
+  put(&mut batch, record(owner), vec![1]);
+  assert!(f.store.commit(batch).await.unwrap());
+  let external = json!({"request_id":"external-image","base_revision":"0","body":document});
+  assert_eq!(f.patch(&external).await.0, StatusCode::FORBIDDEN);
+  assert_eq!(
+    editor::post(&app, &path, Some(owner), &request)
+      .await
+      .status(),
+    StatusCode::OK
+  );
+  let mut batch = Batch::default();
+  batch.writes.push((record(owner), None));
+  assert!(f.store.commit(batch).await.unwrap());
+  document["doc-root"]["children"][0]["alt"] =
+    json!("保存される代替テキスト");
+  let keep = json!({"request_id":"preserve","base_revision":"1","body":document});
+  assert_eq!(f.patch(&keep).await.0, StatusCode::OK);
+  assert_eq!(f.stored().await, document);
+}
