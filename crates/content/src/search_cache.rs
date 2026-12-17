@@ -209,6 +209,7 @@ mod tests {
         .build()
         .unwrap(),
       document_limit: 2048,
+      image_request_limit: 2048,
       max_relation_hops:
         sousarc_model::external::default_max_relation_hops(),
       snapshots: SnapshotCache::default(),

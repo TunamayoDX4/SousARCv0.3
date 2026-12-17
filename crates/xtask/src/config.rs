@@ -217,7 +217,7 @@ pub(crate) fn tables(root: &Path) -> Result<(Table, Table)> {
   let mut example: Table = toml::from_str(LOCAL_EXAMPLE)
     .context("Read defaults from examples/local.toml")?;
   let mut authority = Table::new();
-  for section in ["authority", "storage", "auth"] {
+  for section in ["authority", "storage", "auth", "images"] {
     let value = example.remove(section).with_context(|| {
       format!("Missing [{section}] in examples/local.toml")
     })?;
@@ -233,6 +233,14 @@ pub(crate) fn tables(root: &Path) -> Result<(Table, Table)> {
       })?;
     limits.insert(key.into(), value.clone());
   }
+  let max_upload_bytes =
+    authority["images"].get("max_upload_bytes").context(
+      "Missing images.max_upload_bytes in examples/local.toml",
+    )?;
+  let image_limits = Table::from_iter([(
+    "max_upload_bytes".into(),
+    max_upload_bytes.clone(),
+  )]);
   let mut web = example
     .remove("content")
     .context("Missing [content] in examples/local.toml")?;
@@ -247,6 +255,7 @@ pub(crate) fn tables(root: &Path) -> Result<(Table, Table)> {
   let content = Table::from_iter([
     ("content".into(), web),
     ("authority".into(), Value::Table(limits)),
+    ("images".into(), Value::Table(image_limits)),
   ]);
   Ok((authority, content))
 }
@@ -287,7 +296,7 @@ mod tests {
     let content: Table = toml::from_str(&fs::read_to_string(
       dest.join("content.toml"),
     )?)?;
-    assert_eq!(authority.len(), 3);
+    assert_eq!(authority.len(), 4);
     assert_eq!(
       authority["storage"]["driver"].as_str(),
       Some("fjall")
@@ -314,7 +323,7 @@ mod tests {
         .as_integer(),
       Some(604800)
     );
-    assert_eq!(content.len(), 2);
+    assert_eq!(content.len(), 3);
     assert_eq!(
       content["authority"].as_table().unwrap().len(),
       2
@@ -330,6 +339,36 @@ mod tests {
     assert_eq!(
       content["authority"]["max_relation_hops"],
       authority["authority"]["max_relation_hops"]
+    );
+    let images = authority["images"].as_table().unwrap();
+    assert_eq!(images.len(), 4);
+    assert_eq!(
+      images["active_storage"].as_str(),
+      Some("local")
+    );
+    assert_eq!(
+      images["default_user_quota_bytes"].as_integer(),
+      Some(268435456)
+    );
+    assert_eq!(
+      images["max_upload_bytes"].as_integer(),
+      Some(33554432)
+    );
+    let storages = images["storages"].as_table().unwrap();
+    assert_eq!(storages.len(), 1);
+    assert_eq!(
+      storages["local"]["kind"].as_str(),
+      Some("filesystem")
+    );
+    assert_eq!(
+      storages["local"]["root"].as_str(),
+      Some("resources/images")
+    );
+    let content_images = content["images"].as_table().unwrap();
+    assert_eq!(content_images.len(), 1);
+    assert_eq!(
+      content_images["max_upload_bytes"],
+      images["max_upload_bytes"]
     );
     assert_eq!(
       content["content"]["cert"].as_str(),

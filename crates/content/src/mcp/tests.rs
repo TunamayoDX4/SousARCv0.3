@@ -331,6 +331,7 @@ async fn only_an_authority_validated_session_grant_enables_browsing()
       .build()
       .unwrap(),
     document_limit: 128 * 1024,
+    image_request_limit: 128 * 1024,
     max_relation_hops: default_max_relation_hops(),
     snapshots: crate::SnapshotCache::default(),
     handles: external::HandleStore::temporary(),

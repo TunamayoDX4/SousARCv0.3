@@ -230,6 +230,7 @@ impl Fixture {
         .build()
         .unwrap(),
       document_limit: SMALL,
+      image_request_limit: SMALL,
       max_relation_hops:
         sousarc_model::external::default_max_relation_hops(),
       handles: super::super::HandleStore::temporary(),

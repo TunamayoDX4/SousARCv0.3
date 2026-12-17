@@ -38,3 +38,12 @@ email_delivery_enabled = false
 # ユーザオプションで使用できる検証方式。表示順に指定する。
 [auth.api_verifier]
 enabled = ["http", "mcp"]
+
+[images]
+active_storage = "local"
+default_user_quota_bytes = 268435456
+max_upload_bytes = 33554432
+
+[images.storages.local]
+kind = "filesystem"
+root = "resources/images"

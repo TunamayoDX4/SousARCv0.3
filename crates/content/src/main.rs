@@ -5,7 +5,7 @@ mod search_cache;
 mod search_dictionary;
 use axum::{
   Router,
-  body::{Body, to_bytes},
+  body::{Body, HttpBody, to_bytes},
   extract::{Request, State},
   http::{HeaderName, HeaderValue, Method, StatusCode, header},
   response::{IntoResponse, Response},
@@ -13,6 +13,7 @@ use axum::{
 };
 use axum_server::tls_rustls::RustlsConfig;
 use clap::Parser;
+use http_body_util::{BodyExt, LengthLimitError, Limited};
 use search_cache::{Key, MAX_SNAPSHOT, SnapshotCache, Version};
 use search_dictionary::DictionaryMirror;
 use serde::{Deserialize, Serialize};
@@ -29,13 +30,24 @@ use std::{
   num::NonZeroU32,
   path::{Path, PathBuf},
   process::ExitCode,
-  sync::Arc,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
   time::Duration,
 };
 use tower_http::{
   services::{ServeDir, ServeFile},
   set_header::SetResponseHeaderLayer,
 };
+
+const IMAGE_COLLECTION: &str = "/api/v1/images";
+const SMALL_REQUEST_LIMIT: usize = 128 * 1024;
+const SECURITY_POLICY: &str = concat!(
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; ",
+  "style-src 'self' 'unsafe-inline'; img-src 'self' blob:; object-src 'none'; ",
+  "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+);
 
 #[derive(Parser)]
 struct Args {
@@ -47,6 +59,29 @@ struct FileConfig {
   content: Config,
   #[serde(default)]
   authority: DocumentLimits,
+  #[serde(default)]
+  images: ImageLimits,
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct ImageLimits {
+  max_upload_bytes: usize,
+}
+
+impl Default for ImageLimits {
+  fn default() -> Self {
+    Self {
+      max_upload_bytes: 32 * 1024 * 1024,
+    }
+  }
+}
+
+impl ImageLimits {
+  fn request_limit(&self) -> usize {
+    // Allow space for multipart field values, headers, and delimiters.
+    self.max_upload_bytes.saturating_add(128 * 1024)
+  }
 }
 
 #[derive(Deserialize)]
@@ -83,6 +118,7 @@ struct Upstream {
   origin: String,
   client: reqwest::Client,
   document_limit: usize,
+  image_request_limit: usize,
   max_relation_hops: NonZeroU32,
   snapshots: SnapshotCache,
   handles: external::HandleStore,
@@ -176,17 +212,8 @@ async fn proxy(
     );
   }
   let oauth = parts.uri.path().starts_with("/oauth/");
-  let limit = match (&parts.method, parts.uri.path()) {
-    (&axum::http::Method::POST, "/api/v1/library/command") => {
-      document_request_limit(0)
-    }
-    (&axum::http::Method::POST, path)
-      if is_editor_path(path) =>
-    {
-      up.document_limit
-    }
-    _ => 128 * 1024,
-  };
+  let image_upload = parts.method == Method::POST
+    && parts.uri.path() == IMAGE_COLLECTION;
   let cache_key = (parts.method == axum::http::Method::GET)
     .then(|| Key::for_snapshot(path, &parts.headers))
     .flatten();
@@ -223,13 +250,53 @@ async fn proxy(
     }
     up.snapshots.remove(key);
   }
-  let bytes = match to_bytes(body, limit).await {
-    Ok(b) => b,
-    Err(_) => {
+  // Record overflow before reqwest translates the body failure to a send error.
+  let image_limit_exceeded =
+    image_upload.then(|| Arc::new(AtomicBool::new(false)));
+  let body = if let Some(exceeded) = &image_limit_exceeded {
+    let limit = up.image_request_limit;
+    let declared_length = parts
+      .headers
+      .get(header::CONTENT_LENGTH)
+      .and_then(|value| value.to_str().ok())
+      .and_then(|value| value.parse::<u64>().ok());
+    if body.size_hint().lower() > limit as u64
+      || declared_length
+        .is_some_and(|length| length > limit as u64)
+    {
       return api_error(
         StatusCode::PAYLOAD_TOO_LARGE,
-        "invalid_request",
+        "too_large",
       );
+    }
+    let exceeded = Arc::clone(exceeded);
+    let stream = Limited::new(body, limit)
+      .map_err(move |error| {
+        if error.is::<LengthLimitError>() {
+          exceeded.store(true, Ordering::Relaxed);
+        }
+        error
+      })
+      .into_data_stream();
+    reqwest::Body::wrap_stream(stream)
+  } else {
+    let limit = match (&parts.method, parts.uri.path()) {
+      (&Method::POST, "/api/v1/library/command") => {
+        document_request_limit(0)
+      }
+      (&Method::POST, path) if is_editor_path(path) => {
+        up.document_limit
+      }
+      _ => SMALL_REQUEST_LIMIT,
+    };
+    match to_bytes(body, limit).await {
+      Ok(bytes) => reqwest::Body::from(bytes),
+      Err(_) => {
+        return api_error(
+          StatusCode::PAYLOAD_TOO_LARGE,
+          "invalid_request",
+        );
+      }
     }
   };
   if parts.method == Method::GET
@@ -275,7 +342,16 @@ async fn proxy(
       outgoing = outgoing.header("mcp-protocol-version", value);
     }
   }
-  let Ok(response) = outgoing.body(bytes).send().await else {
+  let response = outgoing.body(body).send().await;
+  if image_limit_exceeded
+    .is_some_and(|exceeded| exceeded.load(Ordering::Relaxed))
+  {
+    return api_error(
+      StatusCode::PAYLOAD_TOO_LARGE,
+      "too_large",
+    );
+  }
+  let Ok(response) = response else {
     return api_error(StatusCode::BAD_GATEWAY, "unavailable");
   };
   let mut builder = upstream_response(&response);
@@ -460,11 +536,6 @@ async fn run(file: &Path) -> Result<(), StartupError> {
         }
       }
     });
-  let security_policy = concat!(
-    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; ",
-    "style-src 'self' 'unsafe-inline'; object-src 'none'; ",
-    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-  );
   let handle_path = path(
     cfg
       .handle_store
@@ -530,6 +601,7 @@ async fn run(file: &Path) -> Result<(), StartupError> {
       origin: origin.origin().ascii_serialization(),
       client,
       document_limit,
+      image_request_limit: config.images.request_limit(),
       max_relation_hops: config.authority.max_relation_hops,
       snapshots: SnapshotCache::default(),
       handles,
@@ -551,7 +623,7 @@ async fn run(file: &Path) -> Result<(), StartupError> {
     ))
     .layer(SetResponseHeaderLayer::if_not_present(
       HeaderName::from_static("content-security-policy"),
-      HeaderValue::from_static(security_policy),
+      HeaderValue::from_static(SECURITY_POLICY),
     ));
   let listener = tokio::net::TcpListener::bind(cfg.listen)
     .await
@@ -609,10 +681,227 @@ async fn run(file: &Path) -> Result<(), StartupError> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use axum::body::Bytes;
+  use tokio::{io::AsyncWriteExt, sync::Notify, time::timeout};
+  use tokio_util::io::ReaderStream;
+
+  fn test_upstream(addr: SocketAddr) -> State<Upstream> {
+    State(Upstream {
+      origin: format!("http://{addr}"),
+      client: reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap(),
+      document_limit: document_request_limit(100),
+      image_request_limit: SMALL_REQUEST_LIMIT + 4096,
+      max_relation_hops: default_max_relation_hops(),
+      snapshots: SnapshotCache::default(),
+      dictionary: None,
+      handles: external::HandleStore::temporary(),
+    })
+  }
+
+  #[test]
+  fn image_limit_defaults_for_existing_configs() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let example = include_str!("../../../examples/local.toml");
+    let (legacy, _) =
+      example.split_once("\n[images]\n").unwrap();
+    for (input, expected) in [
+      (legacy.to_owned(), 33_554_432),
+      (format!("{legacy}\n[images]\n"), 33_554_432),
+      (example.to_owned(), 33_554_432),
+      (
+        format!(
+          "{legacy}\n[images]\nmax_upload_bytes = 4096\n"
+        ),
+        4096,
+      ),
+    ] {
+      std::fs::write(file.path(), input).unwrap();
+      let config = settings::<FileConfig>(file.path()).unwrap();
+      assert_eq!(
+        config.images.request_limit(),
+        expected + 128 * 1024
+      );
+    }
+  }
+
+  #[test]
+  fn blob_preview_is_allowed_only_for_images() {
+    let blob_directives: Vec<_> = SECURITY_POLICY
+      .split(';')
+      .map(str::trim)
+      .filter(|directive| directive.contains("blob:"))
+      .collect();
+    assert_eq!(blob_directives, ["img-src 'self' blob:"]);
+    assert!(SECURITY_POLICY.starts_with("default-src 'self';"));
+  }
 
   #[tokio::test]
-  async fn proxy_applies_the_larger_limit_only_to_document_writes()
-   {
+  async fn image_upload_and_authority_response_are_streamed() {
+    let listener =
+      tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let state = test_upstream(listener.local_addr().unwrap());
+    let request_started = Arc::new(Notify::new());
+    let response_continue = Arc::new(Notify::new());
+    let app = Router::new().fallback({
+      let request_started = Arc::clone(&request_started);
+      let response_continue = Arc::clone(&response_continue);
+      move |req: Request| async move {
+        assert_eq!(req.method(), Method::POST);
+        assert_eq!(req.uri().path(), IMAGE_COLLECTION);
+        assert_eq!(req.uri().query(), Some("example=1"));
+        assert_eq!(
+          req.headers()[header::CONTENT_TYPE],
+          "multipart/form-data; boundary=example"
+        );
+        assert_eq!(
+          req.headers()[header::COOKIE],
+          "session=example"
+        );
+        assert_eq!(
+          req.headers()[header::ORIGIN],
+          "https://example.test"
+        );
+        assert_eq!(req.headers()["x-sousarc-csrf"], "token");
+        let mut body = req.into_body();
+        let first = body.frame().await.unwrap().unwrap();
+        assert_eq!(first.into_data().unwrap(), "first");
+        request_started.notify_one();
+        assert_eq!(to_bytes(body, 32).await.unwrap(), "rest");
+
+        let (mut writer, reader) = tokio::io::duplex(64);
+        writer.write_all(b"reply").await.unwrap();
+        tokio::spawn(async move {
+          response_continue.notified().await;
+          writer.write_all(b" remainder").await.unwrap();
+        });
+        (
+          StatusCode::CREATED,
+          [(header::CONTENT_TYPE, "application/json")],
+          Body::from_stream(ReaderStream::new(reader)),
+        )
+      }
+    });
+    let server = tokio::spawn(async move {
+      axum::serve(listener, app).await.unwrap();
+    });
+    let (mut writer, reader) = tokio::io::duplex(64);
+    let request = Request::builder()
+      .method(Method::POST)
+      .uri("/api/v1/images?example=1")
+      .header(
+        header::CONTENT_TYPE,
+        "multipart/form-data; boundary=example",
+      )
+      .header(header::COOKIE, "session=example")
+      .header(header::ORIGIN, "https://example.test")
+      .header("x-sousarc-csrf", "token")
+      .body(Body::from_stream(ReaderStream::new(reader)))
+      .unwrap();
+    let relay = tokio::spawn(proxy(state, request));
+    writer.write_all(b"first").await.unwrap();
+    let deadline = Duration::from_secs(5);
+    timeout(deadline, request_started.notified())
+      .await
+      .expect(
+        "the authority receives data before the upload ends",
+      );
+    writer.write_all(b"rest").await.unwrap();
+    writer.shutdown().await.unwrap();
+
+    let response =
+      timeout(deadline, relay).await.unwrap().unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(
+      response.headers()[header::CONTENT_TYPE],
+      "application/json"
+    );
+    let mut body = response.into_body();
+    let first = timeout(deadline, body.frame())
+      .await
+      .expect(
+        "the caller receives data before the response ends",
+      )
+      .unwrap()
+      .unwrap();
+    assert_eq!(first.into_data().unwrap(), "reply");
+    response_continue.notify_one();
+    assert_eq!(to_bytes(body, 32).await.unwrap(), " remainder");
+    server.abort();
+  }
+
+  #[tokio::test]
+  async fn image_upload_rejects_declared_and_streamed_overflow()
+  {
+    let listener =
+      tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let state = test_upstream(listener.local_addr().unwrap());
+    let limit = state.image_request_limit;
+    let app =
+      Router::new().fallback(move |req: Request| async move {
+        match to_bytes(req.into_body(), limit + 1).await {
+          Ok(bytes) => bytes.len().to_string().into_response(),
+          Err(_) => StatusCode::BAD_REQUEST.into_response(),
+        }
+      });
+    let server = tokio::spawn(async move {
+      axum::serve(listener, app).await.unwrap();
+    });
+
+    let declared = Request::builder()
+      .method(Method::POST)
+      .uri(IMAGE_COLLECTION)
+      .header(header::CONTENT_LENGTH, limit + 1)
+      .body(Body::empty())
+      .unwrap();
+    let response = proxy(state.clone(), declared).await;
+    assert_eq!(
+      response.status(),
+      StatusCode::PAYLOAD_TOO_LARGE
+    );
+    assert_eq!(
+      to_bytes(response.into_body(), 64).await.unwrap(),
+      r#"{"error":"too_large"}"#
+    );
+
+    for size in [limit, limit + 1] {
+      let stream = ReaderStream::with_capacity(
+        io::Cursor::new(vec![0; size]),
+        8192,
+      );
+      let request = Request::builder()
+        .method(Method::POST)
+        .uri(IMAGE_COLLECTION)
+        .body(Body::from_stream(stream))
+        .unwrap();
+      let response = timeout(
+        Duration::from_secs(5),
+        proxy(state.clone(), request),
+      )
+      .await
+      .unwrap();
+      let status = response.status();
+      let body =
+        to_bytes(response.into_body(), 64).await.unwrap();
+      if size == limit {
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, Bytes::from(limit.to_string()));
+      } else {
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body, r#"{"error":"too_large"}"#);
+      }
+    }
+    server.abort();
+  }
+
+  #[tokio::test]
+  async fn proxy_applies_buffer_limits_to_other_routes() {
     let listener =
       tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -623,21 +912,33 @@ mod tests {
         .fallback(|| async { StatusCode::NO_CONTENT });
       axum::serve(listener, app).await.unwrap();
     });
-    let state = State(Upstream {
-      origin: format!("http://{target}"),
-      client: reqwest::Client::builder()
-        .no_proxy()
-        .build()
-        .unwrap(),
-      document_limit: document_request_limit(100),
-      max_relation_hops:
-        sousarc_model::external::default_max_relation_hops(),
-      snapshots: SnapshotCache::default(),
-      dictionary: None,
-      handles: crate::external::HandleStore::temporary(),
-    });
-    let large = 128 * 1024 + 1;
+    let state = test_upstream(target);
+    let large = SMALL_REQUEST_LIMIT + 1;
     for (path, method, size, expected) in [
+      (
+        IMAGE_COLLECTION,
+        "GET",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/images/key/metadata",
+        "POST",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/images/key/delete",
+        "POST",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/images/",
+        "POST",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
       ("/api/v1/pages", "POST", large, StatusCode::NO_CONTENT),
       (
         "/api/v1/library/command",
