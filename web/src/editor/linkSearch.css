@@ -1,0 +1,88 @@
+.window-widget:has(.link-search) { --window-widget-width: 38rem; }
+
+.link-search:not([hidden]) {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.link-search__field {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.link-search__settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.4rem 0.7rem;
+}
+
+.link-search__field :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 2rem;
+  padding: 0.25rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--input);
+  color: var(--ink);
+  font: inherit;
+}
+
+.link-search__field select:disabled { opacity: 0.6; }
+
+.link-search__kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.9rem;
+}
+
+.link-search__kinds label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.link-search__kinds input,
+.link-search p { margin: 0; }
+.link-search__status:empty { display: none; }
+
+.link-search__results {
+  max-block-size: min(22rem, 45dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  list-style: none;
+}
+
+.link-search__results li + li { border-block-start: 1px solid var(--border); }
+
+.link-search__results button {
+  display: grid;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0.4rem 0.55rem;
+  padding-inline-start: calc(0.55rem + var(--link-search-depth) * min(0.8rem, 2vw));
+  border: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.link-search__results button:is(:hover, :focus-visible) { background: var(--control); }
+.link-search__results button small { font-size: 0.8rem; }
+.link-search__results button span { font-size: 0.9rem; }
+
+@media (pointer: coarse) {
+  .link-search__field :is(input, select),
+  .link-search__kinds label,
+  .link-search__results button { min-height: 2.5rem; }
+}
