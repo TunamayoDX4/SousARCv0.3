@@ -1,5 +1,21 @@
 # Orca Run 台帳
 
+## 画像挿入とSSDF v8（2026年12月17日）
+
+Run ID `run_5d2fa4957c2b`。v0.3 の `a54f2d90b970b7cd3c1fcccc29381110ccac19a5` と v0.2 の `e83d23b56a26c438b2436c1d40a625e4568b19c7` を照合した。[SSDF・画像 API・部品の契約](images.md)と依存関係を確定した `0320c26bc01f892860348373b63b222be170d512` から、各担当の Worktree を作成した。
+
+| 担当 | Task ID | Dispatch ID | 子 Worktree | 子コミット | 親への取り込み |
+| --- | --- | --- | --- | --- | --- |
+| 配信と設定 | task_b4b37ebca7e0 | ctx_f99a2255d95f | image8-proxy | 2d575cacf57c6beb117a87580e308e01bfb24735 | 327a3f0 |
+| SSDF と外部出力 | task_a24f7dd37c13 | ctx_0c78fb675ac0 | image8-ssdf | 503b2dfec08dce9f8d2e3cd55ffca496ddc939ce | 40eb363 |
+| 閲覧とビューワ | task_4d3e2a05feee | ctx_c4cc027f405b | image8-viewer | 56f4ff6005edb8d41c3210d5a085e1e19085c24a | 11cbacc |
+| Chromium 試験 | task_34c3a5a5841e | ctx_8a907be7468d | image8-qa | 6914e3357f11199e93a23d437bb47912e536b067 | 24a26c4 |
+| 保存先と画像検査 | task_cc953acc39a2 | ctx_b5239643422c | image8-storage | cb9eac087366d309cc20d394e974f4d66b7bd21c | 2e2e5da |
+| 本文への挿入と編集 | task_4ce1ff4289e6 | ctx_8b49295f811a | image8-editor | 40ec5f7d4e35dfbcf9e7759a89e751e9423bc8ba | 69fb8af |
+| 画像管理とアップロード | task_cad84958e6ad | ctx_0a96e4a2743b | image8-library | 616c8390ae8928e82d2423d642b5301c611ff6d0 | 1ec3e7f |
+
+全7件で起動記録上の指定・実効エージェントは `codex`。モデルと推論強度はともに指定・実効値が `null`。親は完了通知とコミットを照合して取り込み、画像 API、容量の予約・回収、文書保存時の参照権限を `f1bb48623020784f2260fd32ce29e2d0405e1a66` で実装した。送信中止と再送、縦横比、遅延読み込み、統合試験を `5c1c462e9690e46cdf08802752aed78545b74a17` に反映。グラフは `d7d1927` で更新した。[統合後の検証](verification.md#画像挿入とssdf-v82026年12月17日)
+
 ## 折りたたみ・囲み枠・ルビ・色（2026年12月17日）
 
 Run ID `run_3a5a0d98b830`。v0.3 の `bc4960058a3a114290742e7ceb2376503613aed6` から開始し、v0.2 の `e83d23b56a26c438b2436c1d40a625e4568b19c7` を参照した。[本文・部品の共通契約](wysiwyg-v7.md)を決めた `d56cbf12ca3bc1a76f8a84602d9e762c6ea46659` が6件に共通の基点。分担時の契約はこの版、確定した仕様は現行の文書に記載している。

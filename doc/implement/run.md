@@ -133,6 +133,14 @@ BookやPageの下に子ページを作ると、作成したページがすぐに
 
 文字を選んで「太字」「傍点」などを押すと、その場で閲覧時の書式を確認できる。「コードブロック」を挿入するとMarkdownが選ばれ、ブロック上部で言語を切り替えられる。本文のない文書には「本文を追加」で書き始められる。
 
+### 画像を登録して本文に挿入する
+
+1. 利用者メニュー「画像管理」から「画像をアップロード」を開き、PNG・JPEG・GIF・WebP のいずれかを登録する。
+2. 子Pageの本文で「挿入」→「画像」から登録した画像を選ぶ。Alt と画像要素の説明を入力し、「サムネイルを利用」にチェックを入れて幅に `120px` を指定する。
+3. 「挿入」→「保存」→「閲覧に戻る」の順に操作し、画像とキャプションを確認する。画像をクリックして原寸、ホイール拡縮、左ドラッグ、ホイールクリックを試す。
+
+[画面例と操作](images.md) ・ [保存先と上限](config.md#画像の保存先と上限を変える)
+
 ### 枠とルビと色を試す
 
 1. 子Pageの本文に「月影」と入力し、文字を選んで「挿入」→「折りたたみ」を開く。「夜の記録」と入力し、「初期状態を閉じる」をオンにして適用する。
@@ -210,6 +218,33 @@ npm --prefix web run test:e2e
 試験は `target/debug` のサーバー実行ファイルと `web/dist` を使う。サーバーの出力先を変更した場合は `SOUSARC_BIN_DIR` を設定する。一時ディレクトリ、ポート、開発用証明書、配送試験で使うSMTP受信箱は試験が用意する。PostgreSQLでは作成した試験専用スキーマを終了時に削除し、fjallでは一時DBを使う。片方だけ実行する場合は `npm --prefix web run test:e2e -- --project=fjall` または `npm --prefix web run test:e2e -- --project=postgresql` を使う。fjallだけならPostgreSQLの準備は不要。[Playwright設定](../../web/playwright.config.ts)・[試験用サーバーの起動処理](../../web/tests/e2e/harness.ts)
 
 公開CIMDを使うOAuth試験と辞書を指定するMCP検索の準備は、[外部APIのブラウザー試験](verify-external-api.md#両方のストレージでブラウザー試験を再現する)を参照。
+
+### 画像挿入を試験する
+
+上の HTTPS 試験と同じビルドと Chromium を使う。Fjall とリソースディレクトリだけなら次のコマンドで実行できる。S3 互換環境と大容量の試験は設定を指定した場合に実行する。
+
+```sh
+cargo test --locked -p sousarc-images -p sousarc-ssdf
+cargo xtask test-wasm
+npm --prefix web test
+npm --prefix web run test:e2e -- images.spec.ts image-api.spec.ts --project=fjall
+```
+
+全構成では Playwright 用の `SOUSARC_TEST_DATABASE_URL` のほか、Rust 用の空の試験 DB または専用スキーマの URL を `SOUSARC_TEST_POSTGRES_URL` に設定する。検証には Moto の一時サーバーを使用した。Moto と boto3 のある環境で別端末から `moto_server -H 127.0.0.1 -p 19382` を起動し、次の操作を試験専用のシェルで行う。ここで使う鍵はローカルエミュレーターのダミー値である。
+
+```sh
+export SOUSARC_TEST_S3_ENDPOINT=http://127.0.0.1:19382
+export AWS_ACCESS_KEY_ID=local-test AWS_SECRET_ACCESS_KEY=local-test
+python3 - <<'PY'
+import boto3, os
+client = boto3.client("s3", endpoint_url=os.environ["SOUSARC_TEST_S3_ENDPOINT"], region_name="us-east-1")
+client.create_bucket(Bucket="sousarc-test")
+PY
+cargo test --locked -p sousarc-images -- --include-ignored
+SOUSARC_TEST_IMAGE_LIMITS=1 npm --prefix web run test:e2e -- images.spec.ts image-api.spec.ts
+```
+
+`SOUSARC_TEST_IMAGE_LIMITS=1` は、試験ごとに原本を合計256 MiB保存する。試験用の空き容量を確保する。Playwright は一時環境にユーザーを登録し、仮想認証器でログインする。試験後は一時サーバーを終了する。[ブラウザーのシナリオ](../../web/tests/e2e/images.spec.ts#L208) ・ [容量と認証の試験](../../web/tests/e2e/image-api.spec.ts#L28)
 
 ### SSDF v7 の編集と検索を試験する
 

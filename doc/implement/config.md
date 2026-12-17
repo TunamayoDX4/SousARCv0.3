@@ -69,6 +69,51 @@ enabled = ["http", "mcp"]
 
 HTTPだけを表示するには `["http"]`、MCPだけなら `["mcp"]` を指定します。空配列 `[]` にすると「API検証」と「検証に使う」が非表示になります。この設定を省略した場合はHTTPとMCPの両方を表示します。外部クライアントからの呼び出しには、各トークンに付与された権限が適用されます。[検証画面を使う](account-options.md)
 
+## 画像の保存先と上限を変える
+
+[画像管理](images.md)には画像原本と DB 上の台帳の両方が必要。設定を省略した場合は、権威サーバーの設定ファイルから見た `resources/images` に原本を置く。画像の保存先は Fjall と PostgreSQL のどちらからも選べる。配信側の `ui_dir` や公開ディレクトリには置かない。バックアップでは DB と参照中の保存先を合わせて保管する。
+
+`authority.toml` の生成時の既定値は次のとおり。
+
+```toml
+[images]
+active_storage = "local"
+default_user_quota_bytes = 268435456
+max_upload_bytes = 33554432
+
+[images.storages.local]
+kind = "filesystem"
+root = "resources/images"
+```
+
+`default_user_quota_bytes` は1アカウント分、`max_upload_bytes` は1ファイル分。いずれもバイト単位。使用量を下回る値に上限を変更しても既存ファイルは消えない。新しい画像を登録できるのは空き容量に収まる場合のみ。`content.toml` には次の設定だけを置き、1枚の上限を両プロセスでそろえる。
+
+```toml
+[images]
+max_upload_bytes = 33554432
+```
+
+### S3 互換ストレージを追加する
+
+権威サーバーからアクセスできる非公開のバケットを用意する。認証情報は権威の環境変数に設定し、TOML には変数名を書く。次の例を `authority.toml` に追加して接続先を実際の値に置き換え、上の `[images]` にある `active_storage` を `"archive"` に変更する。設定を反映するには対象のプロセスを再起動する。
+
+```toml
+[images.storages.archive]
+kind = "s3"
+endpoint = "https://s3.example.org"
+region = "us-east-1"
+bucket = "sousarc-private"
+prefix = "images"
+access_key_env = "SOUSARC_IMAGES_ACCESS_KEY"
+secret_key_env = "SOUSARC_IMAGES_SECRET_KEY"
+```
+
+- HTTPS を使う。ローカルの接続試験に限りループバック宛ての HTTP も使える。クライアントはオブジェクトの新規作成・取得・削除を行う。既存キーの上書きを防ぐ条件付き PUT に対応するサービスを使用する。
+- **切り替わるのは新規登録分だけ。** 旧画像の読み出しと削除には、登録時に記録した保存先名を使う。`local` の設定も残す。`active_storage` を戻す際も `archive` の設定と認証情報を維持する。
+- 既存の保存先名を別のディレクトリやバケットに割り当てると過去の画像を読めなくなる。場所を変える場合は保存先名を新設する。原本の自動移行は行わない。
+
+[既定値と保存先の選択](../../crates/images/src/lib.rs#L24) ・ [パスと S3 の設定](../../crates/images/src/storage.rs#L50) ・ [設定ファイルの生成](../../crates/xtask/src/config.rs#L220)
+
 ## 設定項目
 
 | 節 | フィールド（開発例） |
