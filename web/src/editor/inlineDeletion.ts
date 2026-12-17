@@ -64,6 +64,10 @@ export function deleteInline(view: EditorView, backwards: boolean) {
   const atom = backwards ? cursor.nodeBefore : cursor.nodeAfter
   if (atom?.type !== schema.nodes.empty_inline) return false
   const from = backwards ? cursor.pos - atom.nodeSize : cursor.pos
-  view.dispatch(state.tr.delete(from, from + atom.nodeSize).ensureMarks(atom.marks).scrollIntoView())
+  const tr = state.tr.delete(from, from + atom.nodeSize)
+  const ruby = schema.marks.ruby
+  const active = ruby?.isInSet(tr.selection.$from.marks())
+  const marks = atom.marks.filter(mark => mark.type !== ruby || (active && mark.eq(active)))
+  view.dispatch(tr.ensureMarks(marks).scrollIntoView())
   return true
 }

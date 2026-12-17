@@ -1,0 +1,5 @@
+.richtext-body ruby > rt {
+  pointer-events: none;
+  user-select: none;
+}
+.richtext-body [data-text-color] a { color: inherit; }

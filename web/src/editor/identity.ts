@@ -1,5 +1,5 @@
 import { Fragment, Mark, Slice, type Node as PMNode } from 'prosemirror-model'
-import { Plugin, type Transaction } from 'prosemirror-state'
+import { Plugin, TextSelection, type Transaction } from 'prosemirror-state'
 import { Mapping, ReplaceStep, dropPoint } from 'prosemirror-transform'
 import { normalizeTableSlice, rejectedTableSlice } from './tableClipboard.ts'
 import { textWithBreaks } from './adapter.ts'
@@ -7,6 +7,7 @@ import { dispatchBlockChange } from './blockDeletion.ts'
 import { isList } from './listTree.ts'
 import { isCell } from './tableModel.ts'
 import { newKey, schema, wrappers } from './schema.ts'
+import { repairRuby } from './rubyIdentity.ts'
 
 type Occurrence = {
   from: number
@@ -162,17 +163,26 @@ export const identityPlugin = new Plugin({
     transactions.forEach(tr => mapping.appendMapping(tr.mapping))
     const tr = after.tr
     separateInlineCopies(transactions, mapping, tr)
+    repairRuby(tr, before.doc, mapping)
     repair(tr, before.doc, mapping)
-    if (!tr.docChanged) return
-    if (after.storedMarks) tr.ensureMarks(after.storedMarks)
-    return tr
+    if (after.storedMarks) {
+      const cursor = tr.selection instanceof TextSelection && tr.selection.$cursor
+      const ruby = schema.marks.ruby
+      const active = ruby && cursor ? ruby.isInSet(cursor.marks()) : undefined
+      const stored = after.storedMarks.flatMap(mark => mark.type !== ruby ? [mark] :
+        active && active.attrs.key === mark.attrs.key ? [active] : [])
+      if (tr.docChanged || !Mark.sameSet(stored, after.storedMarks)) tr.ensureMarks(stored)
+    }
+    if (tr.docChanged || tr.storedMarksSet) return tr
   },
   props: {
     clipboardTextParser(text, $context, _plain, view) {
       // Plain text inherits the insertion context. It owns fresh leaves, and may continue
       // the surrounding keyed strong/emphasis/link across the paste in the same paragraph.
-      const marks = (view.state.storedMarks ?? $context.marks()).filter(mark => mark.type !== schema.marks.text_key)
       const normalized = text.replace(/\r\n?/g, '\n')
+      const multiline = /[\n\u2028\u2029]/u.test(normalized)
+      const marks = (view.state.storedMarks ?? $context.marks()).filter(mark =>
+        mark.type !== schema.marks.text_key && (!multiline || mark.type !== schema.marks.ruby))
       if (isCell($context.parent)) return new Slice(Fragment.fromArray(textWithBreaks(normalized, marks)), 0, 0)
       // Headings and captions only accept text. Keep their existing line-by-line paste.
       const separator = $context.parent.isTextblock && !$context.parent.type.allowsMarkType(schema.marks.text_key)
