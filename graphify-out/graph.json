@@ -4317,7 +4317,7 @@
       "file_type": "code",
       "norm_label": "measurementcontrol",
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L2177"
+      "source_location": "L2185"
     },
     {
       "id": "web_tests_e2e_editor_spec_testwindow",
@@ -4330,7 +4330,7 @@
       "file_type": "code",
       "norm_label": "testwindow",
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L2178"
+      "source_location": "L2186"
     },
     {
       "id": "web_tests_e2e_tree_move_spec_fixturepage",
@@ -13394,7 +13394,7 @@
       "file_type": "code",
       "norm_label": "openpicker()",
       "source_file": "web/tests/e2e/link-picker.spec.ts",
-      "source_location": "L47"
+      "source_location": "L46"
     },
     {
       "id": "web_tests_e2e_options_spec_bounds",
@@ -19982,7 +19982,7 @@
       "file_type": "code",
       "norm_label": "checkribbonlayout()",
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L1281"
+      "source_location": "L1289"
     },
     {
       "id": "web_tests_e2e_editor_spec_clickrightmargin",
@@ -20006,7 +20006,7 @@
       "file_type": "code",
       "norm_label": "constructor()",
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L2183"
+      "source_location": "L2191"
     },
     {
       "id": "web_tests_e2e_editor_spec_draftcount",
@@ -20054,7 +20054,7 @@
       "file_type": "code",
       "norm_label": "markdownhascolor()",
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L1404"
+      "source_location": "L1412"
     },
     {
       "id": "web_tests_e2e_editor_spec_nestedlists",
@@ -20066,7 +20066,7 @@
       "file_type": "code",
       "norm_label": "nestedlists()",
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L1692"
+      "source_location": "L1700"
     },
     {
       "id": "web_tests_e2e_editor_spec_operate",
@@ -20078,7 +20078,7 @@
       "file_type": "code",
       "norm_label": "operate()",
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L2075"
+      "source_location": "L2083"
     },
     {
       "id": "web_tests_e2e_editor_spec_pastelists",
@@ -20090,7 +20090,7 @@
       "file_type": "code",
       "norm_label": "pastelists()",
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L1683"
+      "source_location": "L1691"
     },
     {
       "id": "web_tests_e2e_editor_spec_range",
@@ -20342,7 +20342,7 @@
       "file_type": "code",
       "norm_label": "startparagraph()",
       "source_file": "web/tests/e2e/link-picker.spec.ts",
-      "source_location": "L52"
+      "source_location": "L51"
     },
     {
       "id": "web_tests_e2e_oauth_cimd_spec_accessbook",
@@ -130154,7 +130154,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L1287",
+      "source_location": "L1295",
       "weight": 1.0
     },
     {
@@ -130166,7 +130166,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L1328",
+      "source_location": "L1336",
       "weight": 1.0
     },
     {
@@ -131738,7 +131738,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/tests/e2e/link-picker.spec.ts",
-      "source_location": "L48",
+      "source_location": "L47",
       "weight": 1.0
     },
     {
@@ -131750,7 +131750,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/tests/e2e/link-picker.spec.ts",
-      "source_location": "L53",
+      "source_location": "L52",
       "weight": 1.0
     },
     {
@@ -283258,7 +283258,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L1281",
+      "source_location": "L1289",
       "weight": 1.0
     },
     {
@@ -283291,7 +283291,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L1404",
+      "source_location": "L1412",
       "weight": 1.0
     },
     {
@@ -283313,7 +283313,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L1683",
+      "source_location": "L1691",
       "weight": 1.0
     },
     {
@@ -283324,7 +283324,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L1692",
+      "source_location": "L1700",
       "weight": 1.0
     },
     {
@@ -283357,7 +283357,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L2075",
+      "source_location": "L2083",
       "weight": 1.0
     },
     {
@@ -283368,7 +283368,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L2177",
+      "source_location": "L2185",
       "weight": 1.0
     },
     {
@@ -283379,7 +283379,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L2178",
+      "source_location": "L2186",
       "weight": 1.0
     },
     {
@@ -283390,7 +283390,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "web/tests/e2e/editor.spec.ts",
-      "source_location": "L2183",
+      "source_location": "L2191",
       "weight": 1.0
     },
     {
@@ -285183,7 +285183,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "web/tests/e2e/link-picker.spec.ts",
-      "source_location": "L47",
+      "source_location": "L46",
       "weight": 1.0
     },
     {
@@ -285194,7 +285194,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "web/tests/e2e/link-picker.spec.ts",
-      "source_location": "L52",
+      "source_location": "L51",
       "weight": 1.0
     },
     {
@@ -299344,7 +299344,7 @@
       "confidence_score": 0.85,
       "context": "argument",
       "source_file": "web/tests/e2e/link-picker.spec.ts",
-      "source_location": "L49",
+      "source_location": "L48",
       "weight": 1.0
     },
     {
@@ -311805,5 +311805,5 @@
     }
   ],
   "hyperedges": [],
-  "built_at_commit": "986b05adac4aee17d22c096d1b33242761ba3be1"
+  "built_at_commit": "d550e60a05fbbd40b6f13f43d3f0f51411461e68"
 }

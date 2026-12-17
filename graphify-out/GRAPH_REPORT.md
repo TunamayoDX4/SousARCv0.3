@@ -1,7 +1,7 @@
 # Graph Report - WYSIWYGの機能拡充  (2026-12-17)
 
 ## Corpus Check
-- 506 files · ~377,057 words
+- 506 files · ~377,074 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 41 file(s) not represented in the graph (top: .css 33, (none) 4, .toml 3)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `986b05ad`
+- Built from commit: `d550e60a`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
