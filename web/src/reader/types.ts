@@ -90,9 +90,16 @@ export interface Hit {
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
 type Key<K extends boolean> = K extends true ? { key: string } : { key?: string }
 
+export const boxLabels = {
+  plain: '通常', note: '補足', tip: 'ヒント', important: '重要', warning: '警告', caution: '注意',
+} as const
+export type BoxKind = keyof typeof boxLabels
+
 export type InlineNode<K extends boolean = false> = Key<K> & (
   | { type: 'text' | 'code'; text: string }
   | { type: 'strong' | 'emphasis' | 'italic' | 'small' | 'strike'; children: InlineNode<K>[] }
+  | { type: 'ruby'; reading: string; children: InlineNode<K>[] }
+  | { type: 'text_color' | 'background_color'; color: string; children: InlineNode<K>[] }
   | { type: 'link'; href: string; children: InlineNode<K>[] }
 )
 
@@ -110,6 +117,8 @@ export type TableRow<K extends boolean = false> = Key<K> & { type: 'table_row'; 
 export type BlockNode<K extends boolean = false> =
   | SectionNode<K>
   | (Key<K> & { type: 'paragraph'; children: InlineNode<K>[] })
+  | (Key<K> & { type: 'collapse'; title?: string; default_close: boolean; children: BlockNode<K>[] })
+  | (Key<K> & { type: 'box'; title?: string; kind: BoxKind; children: BlockNode<K>[] })
   | (Key<K> & { type: 'quote'; children: BlockNode<K>[] })
   | (Key<K> & { type: 'list'; ordered: boolean; children: (Key<K> & { type: 'list_item'; children: BlockNode<K>[] })[] })
   | { type: 'table'; anchor: string; header_position: HeaderPosition; caption?: string; children: TableRow<K>[] }
@@ -119,7 +128,7 @@ export type BlockNode<K extends boolean = false> =
 export interface DocumentLink { href: string; label?: string }
 
 export interface DocumentBody<K extends boolean = false> {
-  schema_version: 1 | 2 | 3 | 4 | 5 | 6
+  schema_version: 1 | 2 | 3 | 4 | 5 | 6 | 7
   'doc-root': SectionNode<K>
   metadata?: { links?: DocumentLink[] }
 }
