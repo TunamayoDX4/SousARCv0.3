@@ -150,7 +150,7 @@ test('drops a decoder result after cancellation during decoding', async () => {
     if (bytes[0] !== 144) return []
     decoding.resolve()
     return delayedDto.promise
-  }, async path => path.endsWith('/old') ? msgpack() : new Response(new Uint8Array([145]), {
+  }, async path => String(path).endsWith('/old') ? msgpack() : new Response(new Uint8Array([145]), {
     headers: { 'Content-Type': 'application/msgpack' },
   }))
   const stale = get('document', readerRoutes.document('old'), controller.signal)
