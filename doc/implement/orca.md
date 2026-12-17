@@ -1,5 +1,20 @@
 # Orca Run 台帳
 
+## 内部リンクの検索と選択（2026年12月17日）
+
+Run ID `run_d5e1664375b7`。v0.3 の `b3399fa` と v0.2 の `e83d23b` を比較した。親が[操作仕様](document-links.md#編集ツールからリンクを選ぶ)と[部品の引数](../../web/src/editor/linkPicker.ts)を定めた `6141470136392c78e96d8f6a70c5f06b9315e6ff` を全 Task の基点とした。指示書は各 Dispatch の brief に記録した。
+
+| Task | Task ID | Dispatch ID | 子 Worktree | 子コミット | 親への取り込み |
+| --- | --- | --- | --- | --- | --- |
+| link-search | task_e90e8ab009df | ctx_b5960efc8c54 | picker-link-search | c0f822998b267600bbbb7650713a12b9ea9042e7 | 761cef3 |
+| link-outline | task_36a5ec7cc19a | ctx_86fb4fe0d85f | picker-link-outline | 9b6cce536068be1ab169de433afc466ffcb7bfbb | a099024 |
+| link-editor | task_14e2b25a4f23 | ctx_4a35586fdc0b | picker-link-editor | 34ea6262085e644b732062c6cde972cb4f6bc603 | 1092c3b |
+| link-browser-qa | task_8c1320d1ce4c | ctx_689b41c0a5e4 | picker-link-browser-qa | 6eb7f77b063bf281a5ce8ec3580ca64836b540de | 156102f |
+
+4件とも起動結果の指定・実効エージェントは `codex`。モデルと推論強度は指定値・実効値ともに `null` で、実際のモデル名と強度は未確認。各担当から文書検索、見出しの抽出とツリー、本文への適用、ブラウザー試験を受領した。
+
+親がウィンドウとツールバーを接続し、選択復元、正規表現の空白、1文字リンクの修復、Esc、狭い画面での表示を調整して `986b05a` に統合した。両ストレージと複数セルの試験を `d550e60` で追加し、`750e039` でグラフを更新した。[検証結果](verification.md#内部リンクの検索と選択2026年12月17日)
+
 ## 文書と見出しへのリンク（2026年12月17日）
 
 Run ID `run_91ab8f572cbd`。調査の基点は `19b8204789f783de24dc7a48fb67210f0f707ea9`。親が3件の調査結果を確認し、[操作と受け渡し](document-links.md)と共通処理・単体試験を `07ab7d092c62a4b4781a607116e270aa6e2d9442` で確定した。グラフを更新した `f6efb703d6e41b29329b0aa3d14734a88c49a86c` を実装とブラウザー試験の共通基点とした。
