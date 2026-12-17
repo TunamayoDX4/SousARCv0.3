@@ -5,9 +5,10 @@ import type { MenuHit, MenuOperation } from '../reader/contextMenuTypes.ts'
 import { registerMenuLayer } from '../reader/menuStack.ts'
 import { codeMenuContext } from './codeBlock.ts'
 import { deletableBlock, deleteBlock } from './blockDeletion.ts'
+import { editorHeadingAnchor } from './editorAnchors.ts'
 import { sameClipboardTarget, type EditorClipboard } from './editorClipboard.ts'
 import { pointInCell, selectedTextAt } from './editorCoordinates.ts'
-import { editorMenuItems, formatItemIds } from './editorMenuConfig.ts'
+import { copyHeadingLinkItem, editorMenuItems, formatItemIds } from './editorMenuConfig.ts'
 import { schema } from './schema.ts'
 import type { TableAxisActions } from './tableAxisActions.ts'
 import { splitTableCell } from './tableCommands.ts'
@@ -70,7 +71,8 @@ export function editorTarget(view: EditorView, hit: MenuHit, axis: TableAxisActi
   const nextState = next.eq(selection) ? state : state.apply(state.tr.setSelection(next))
   const cell = table ? axis.target(nextState, keyboard ? nextState.selection.head : cellPos ?? table.pos + 1) : null
   const hasContent = !code && !nextState.selection.empty && nextState.selection.content().size > 0
-  return { block, cell, code, state: nextState, hasContent }
+  const headingAnchor = editorHeadingAnchor(view.dom, element)
+  return { block, cell, code, state: nextState, hasContent, headingAnchor }
 }
 
 function cellSelection(state: EditorState) {
@@ -105,7 +107,7 @@ function bindItems(view: EditorView, target: NonNullable<ReturnType<typeof edito
 type EditorHit = MenuHit & { target?: ReturnType<typeof editorTarget> }
 
 export function registerEditorMenu(view: EditorView, axis: TableAxisActions, clipboard: EditorClipboard,
-  confirm: (block: BlockTarget) => void) {
+  confirm: (block: BlockTarget) => void, headingLink?: (anchor: string) => (() => void) | undefined) {
   // Share one prospective selection between ancestor and descendant layers.
   const targets = new WeakMap<MenuHit, ReturnType<typeof editorTarget>>()
   const body = registerMenuLayer(view.dom, (hit: EditorHit) => {
@@ -113,7 +115,10 @@ export function registerEditorMenu(view: EditorView, axis: TableAxisActions, cli
     targets.set(hit, target)
     if (!target) return [{ op: 'reset' }]
     if (target.code) return []
-    return [{ op: 'add', items: bindItems(view, target, clipboard, axis, 'body') }]
+    const items = bindItems(view, target, clipboard, axis, 'body')
+    const copyHeading = target.headingAnchor && headingLink?.(target.headingAnchor)
+    if (copyHeading) items.push({ kind: 'separator' }, copyHeadingLinkItem(copyHeading))
+    return [{ op: 'add', items }]
   })
   const inserted = registerMenuLayer(view.dom, hit => {
     const target = targets.get(hit)

@@ -2,9 +2,11 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { ContextMenu } from '../reader/ContextMenu'
+import { LibraryDialog } from '../reader/LibraryDialog'
 import type { MenuAnchor, MenuItem, MenuHit } from '../reader/contextMenuTypes.ts'
 import { EditorClipboard, sameClipboardTarget } from './editorClipboard.ts'
 import { resolveMenu } from '../reader/menuStack.ts'
+import { copyHeadingLinkId } from './editorMenuConfig.ts'
 import { registerEditorMenu, editorTarget, keyboardElement, nativeControl, removeTarget, type BlockTarget } from './editorMenuTarget.ts'
 import { schema } from './schema.ts'
 import type { TableAxisActions } from './tableAxisActions.ts'
@@ -14,7 +16,15 @@ interface Invocation {
   anchor: MenuAnchor
   items: MenuItem[]
   state: EditorState
+  headingAnchor: string | null
 }
+
+export interface HeadingLinkActions {
+  canCopy(anchor: string): boolean
+  copy(anchor: string, signal: AbortSignal): Promise<{ copied: boolean; url: string } | null>
+}
+
+type HeadingCopy = { copied: boolean; url: string } | 'error'
 
 function ConfirmDeletion({ target, view, close }: { target: BlockTarget; view: EditorView; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -40,18 +50,24 @@ function ConfirmDeletion({ target, view, close }: { target: BlockTarget; view: E
   </dialog>
 }
 
-export function EditorContextMenu({ view, axisActions, active = true }: {
-  view?: EditorView; axisActions: TableAxisActions; active?: boolean
+export function EditorContextMenu({ view, axisActions, active = true, headingLinks }: {
+  view?: EditorView; axisActions: TableAxisActions; active?: boolean; headingLinks?: HeadingLinkActions
 }) {
   const [menu, setMenu] = useState<Invocation | null>(null)
   const [pending, setPending] = useState<BlockTarget | null>(null)
   const [notice, setNotice] = useState('')
+  const [headingCopy, setHeadingCopy] = useState<HeadingCopy | null>(null)
   const clipboard = useRef<EditorClipboard | null>(null)
+  const linkActions = useRef(headingLinks)
+  const copying = useRef<AbortController | null>(null)
+
+  useLayoutEffect(() => { linkActions.current = headingLinks }, [headingLinks])
 
   useLayoutEffect(() => {
     setMenu(null)
     setPending(null)
     setNotice('')
+    setHeadingCopy(null)
     if (!view) return
     const actions = new EditorClipboard(view, axisActions, setNotice)
     clipboard.current = actions
@@ -61,7 +77,22 @@ export function EditorContextMenu({ view, axisActions, active = true }: {
     const listeners = new AbortController()
     const options = { capture: true, signal: listeners.signal }
 
-    const unregister = registerEditorMenu(view, axisActions, actions, setPending)
+    async function copyHeading(anchor: string) {
+      const links = linkActions.current
+      if (!links?.canCopy(anchor)) return
+      copying.current?.abort()
+      const controller = new AbortController()
+      copying.current = controller
+      try {
+        const result = await links.copy(anchor, controller.signal)
+        if (!controller.signal.aborted) setHeadingCopy(result)
+      } catch {
+        if (!controller.signal.aborted) setHeadingCopy('error')
+      }
+    }
+
+    const unregister = registerEditorMenu(view, axisActions, actions, setPending,
+      anchor => linkActions.current?.canCopy(anchor) ? () => void copyHeading(anchor) : undefined)
     function open(event: MouseEvent | KeyboardEvent) {
       if (!view || view.isDestroyed || !(event.target instanceof Element) || nativeControl(event.target)) return
       const keyboard = 'key' in event || (!event.clientX && !event.clientY && event.target === dom)
@@ -82,10 +113,12 @@ export function EditorContextMenu({ view, axisActions, active = true }: {
       event.preventDefault()
       event.stopPropagation()
       actions.cancel()
+      copying.current?.abort()
+      setHeadingCopy(null)
       if (target.code) target.code.prepare()
       else if (view.state !== target.state) view.dispatch(view.state.tr.setSelection(target.state.selection))
       const anchor = { x: hit.x, y: hit.y, trigger: target.code?.trigger ?? dom }
-      setMenu({ anchor, state: view.state, items })
+      setMenu({ anchor, state: view.state, items, headingAnchor: target.headingAnchor })
     }
 
     dom.addEventListener('mousedown', event => {
@@ -114,12 +147,17 @@ export function EditorContextMenu({ view, axisActions, active = true }: {
       unregister()
       listeners.abort()
       actions.cancel()
+      copying.current?.abort()
       clipboard.current = null
     }
   }, [view, axisActions])
 
   useLayoutEffect(() => {
-    if (!active) clipboard.current?.cancel()
+    if (!active) {
+      clipboard.current?.cancel()
+      copying.current?.abort()
+      setHeadingCopy(null)
+    }
   }, [active])
 
   // RichTextEditor re-renders with each applied transaction, including keyboard
@@ -127,12 +165,20 @@ export function EditorContextMenu({ view, axisActions, active = true }: {
   useLayoutEffect(() => {
     clipboard.current?.checkTarget()
     if (pending && (!view || view.isDestroyed || view.state.doc !== pending.doc)) setPending(null)
-    if (menu && (!view || !sameClipboardTarget(view, menu.state))) setMenu(null)
+    if (menu) {
+      const headingChanged = menu.headingAnchor && !!headingLinks?.canCopy(menu.headingAnchor) !==
+        menu.items.some(item => item.kind === 'action' && item.id === copyHeadingLinkId)
+      if (!view || !sameClipboardTarget(view, menu.state) || headingChanged) setMenu(null)
+    }
   })
 
   return <>
     {menu && view && <ContextMenu anchor={menu.anchor} items={menu.items} label="本文の編集メニュー" onClose={() => setMenu(null)} />}
     {pending && view && <ConfirmDeletion view={view} target={pending} close={() => setPending(null)} />}
     {notice && <div className="editor-clipboard-notice" role="status">{notice}</div>}
+    {headingCopy === 'error' ? <div className="editor-clipboard-notice" role="alert">リンクを取得できませんでした。</div>
+      : headingCopy?.copied ? <div className="editor-clipboard-notice" role="status">リンクをコピーしました。</div>
+        : headingCopy && <LibraryDialog request={{ kind: 'link', url: headingCopy.url }}
+          close={() => setHeadingCopy(null)} applied={async () => {}} />}
   </>
 }

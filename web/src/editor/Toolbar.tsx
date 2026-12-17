@@ -69,8 +69,8 @@ function navigateControls(event: KeyboardEvent, controls: ToolbarControl[]) {
   return next
 }
 
-export function Toolbar({ state, view, title, settings, children }: {
-  state?: EditorState; view?: EditorView; title: string; settings: ReactNode; children: ReactNode
+export function Toolbar({ state, view, title, settings, children, revealBody }: {
+  state?: EditorState; view?: EditorView; title: string; settings: ReactNode; children: ReactNode; revealBody?: boolean
 }) {
   const id = useId()
   const [selectedId, setSelectedId] = useState(basicTab.id)
@@ -91,7 +91,8 @@ export function Toolbar({ state, view, title, settings, children }: {
 
   const table = state && selectedTable(state)
   const enabled = (tab: ToolbarTab) => !tab.when || !!table
-  const activeTab = toolbarTabs.find(tab => tab.id === selectedId && enabled(tab)) ?? lastOrdinary.current
+  const selectedTab = toolbarTabs.find(tab => tab.id === selectedId && enabled(tab)) ?? lastOrdinary.current
+  const activeTab = revealBody && selectedTab.panel === 'document' ? lastOrdinary.current : selectedTab
   const activeId = activeTab.id
   useLayoutEffect(() => {
     if (activeId !== selectedId) {

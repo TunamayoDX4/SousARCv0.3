@@ -4,7 +4,8 @@ import { EditorView } from 'prosemirror-view'
 import type { EditableBody } from '../reader/types.ts'
 import { codeBlockView } from './codeBlock'
 import { docToBody } from './adapter.ts'
-import { EditorContextMenu } from './EditorContextMenu'
+import { EditorContextMenu, type HeadingLinkActions } from './EditorContextMenu'
+import { scrollEditorAnchor } from './editorAnchors.ts'
 import { createEditorState } from './state.ts'
 import { tableAxisActions } from './tableAxis.ts'
 import { Toolbar } from './Toolbar.tsx'
@@ -22,6 +23,9 @@ export function forgetEditorSession(sessionId: string) {
 
 interface Props {
   active?: boolean
+  anchorRequest?: { anchor: string }
+  onAnchorHandled?: () => void
+  headingLinks?: HeadingLinkActions
   sessionId: string
   title: string
   children: ReactNode
@@ -30,10 +34,13 @@ interface Props {
   onChange: (body: EditableBody) => void
 }
 
-export function RichTextEditor({ sessionId, active = true, initialBody, onChange, onAddBody, title, children }: Props) {
+export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnchorHandled, headingLinks,
+  initialBody, onChange, onAddBody, title, children }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const current = useRef({ initialBody, onChange })
   const [editor, setEditor] = useState<{ state: EditorState; view: EditorView } | null>(null)
+  const handledAnchor = useRef<Props['anchorRequest']>(undefined)
+  const [anchorMissing, setAnchorMissing] = useState(false)
   useLayoutEffect(() => { current.current = { initialBody, onChange } }, [initialBody, onChange])
   const hasBody = !!initialBody
   useLayoutEffect(() => {
@@ -64,12 +71,32 @@ export function RichTextEditor({ sessionId, active = true, initialBody, onChange
     return () => { view.destroy() }
   }, [sessionId, hasBody])
 
+  const view = editor?.view
+  useLayoutEffect(() => {
+    const surface = hasBody ? view?.dom : host.current
+    if (!active || !anchorRequest || handledAnchor.current === anchorRequest || !surface || view?.isDestroyed) return
+    const follow = () => {
+      const result = scrollEditorAnchor(surface, anchorRequest.anchor)
+      if (result === 'hidden') return false
+      handledAnchor.current = anchorRequest
+      setAnchorMissing(result === 'missing')
+      onAnchorHandled?.()
+      return true
+    }
+    if (follow()) return
+    // A pane can finish loading before its layout becomes visible.
+    const observer = new ResizeObserver(() => { if (follow()) observer.disconnect() })
+    observer.observe(surface)
+    return () => observer.disconnect()
+  }, [active, anchorRequest, hasBody, onAnchorHandled, view])
+
   return <div className="richtext-editor">
-    <Toolbar state={editor?.state} view={editor?.view} title={title} settings={children}>
+    <Toolbar state={editor?.state} view={view} title={title} settings={children} revealBody={active && !!anchorRequest}>
       {hasBody ? <div className="richtext-stage" ref={host} />
-        : <div className="editor-empty"><p>本文はありません。</p>
+        : <div className="editor-empty" ref={host}><p>本文はありません。</p>
             <button type="button" onClick={onAddBody}>本文を追加</button></div>}
     </Toolbar>
-    <EditorContextMenu active={active} view={editor?.view} axisActions={tableAxisActions} />
+    <EditorContextMenu active={active} view={view} axisActions={tableAxisActions} headingLinks={headingLinks} />
+    {active && anchorMissing && <div className="editor-clipboard-notice" role="status">リンク先の見出しや表が編集中の本文に見つかりません。</div>}
   </div>
 }

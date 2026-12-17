@@ -70,6 +70,12 @@ export function validateEditorMenu(value: unknown): MenuDefinition[] {
 const sections = validateEditorMenu(config)
 export const formatItemIds = sections.flatMap(section => section.id === 'format' ? section.items.map(item => item.id) : [])
 
+export const copyHeadingLinkId = 'copy-heading-link'
+
+export function copyHeadingLinkItem(run: () => void): MenuItem {
+  return { kind: 'action', id: copyHeadingLinkId, label: '見出しへのリンクをコピー', run }
+}
+
 export function editorMenuItems(scope: 'body' | 'cell', selection: boolean,
   bind: (command: ClipboardCommand | ToolbarCommand) => { disabled?: boolean; run: () => void },
   cellSelection?: CellSelection): MenuItem[] {

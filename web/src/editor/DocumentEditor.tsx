@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { emptyDescriptions } from '../descriptions.ts'
 import { readerRoutes } from '../reader/api'
 import { DocumentContent } from '../reader/DocumentContent'
+import { copyDocumentLink } from '../reader/linkService.ts'
 import { DocumentOverview, useOverview } from '../reader/Overview.tsx'
 import { ResourceStatus } from '../reader/ResourceStatus.tsx'
-import type { EditorTarget, Entry, SaveReceipt, Tree } from '../reader/types'
+import type { DocumentHeader, EditorTarget, Entry, SaveReceipt, Tree } from '../reader/types'
 import { useDocumentLinkNavigation, type OpenLinkedEntry } from '../reader/useDocumentLinkNavigation.ts'
-import { useResource } from '../reader/useResource'
+import { readResource, useResource } from '../reader/useResource'
 import { DescriptionFields, useDescriptionFields } from './DescriptionFields.tsx'
 import { EditorTagField } from './EditorTagField'
 import { forgetEditorSession, RichTextEditor } from './RichTextEditor'
@@ -33,11 +34,10 @@ if (typeof window !== 'undefined') {
   })
 }
 
-function DocumentInformation({ entry, creating, id, idLocked, onId }: {
-  entry: Entry; creating: boolean; id: string; idLocked: boolean; onId: (id: string) => void
+function DocumentInformation({ entry, header, creating, id, idLocked, onId, onRetry }: {
+  entry: Entry; header?: DocumentHeader; creating: boolean; id: string; idLocked: boolean
+  onId: (id: string) => void; onRetry?: () => void
 }) {
-  const info = useResource('documentHeader', readerRoutes.documentHeader(entry.key))
-  const header = info.result.phase === 'ready' ? info.result.value : null
   const path = header?.breadcrumbs.map(crumb => crumb.segment).join('/')
   return <section className="editor-information" aria-label="文書情報">
     <div className="editor-information-fields">
@@ -49,7 +49,7 @@ function DocumentInformation({ entry, creating, id, idLocked, onId }: {
         <div><span>文書ID</span><output>{id || '未設定'}</output></div>
         <div><span>階層</span><output>{path ?? '—'}</output></div>
       </>}
-      {info.result.phase === 'error' && <button type="button" onClick={info.retry}>文書情報を再読み込み</button>}
+      {onRetry && <button type="button" onClick={onRetry}>文書情報を再読み込み</button>}
     </div>
   </section>
 }
@@ -67,10 +67,13 @@ export interface EditorProps {
   onOpenLink?: OpenLinkedEntry
 }
 
-export function DocumentEditor({ owner, target, active = true, tree, onTagCreated, onSaved, onExit, onOpenLink }: EditorProps) {
+export function DocumentEditor({ owner, target, active = true, anchorRequest, onAnchorHandled,
+  tree, onTagCreated, onSaved, onExit, onOpenLink }: EditorProps) {
   const session = useMemo(() => getEditorSession(owner, target), [owner, target])
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
   const { draft, conflict } = state
+  const info = useResource('documentHeader', draft ? readerRoutes.documentHeader(draft.entry.key) : null)
+  const header = info.result.phase === 'ready' && info.result.value.entry.key === draft?.entry.key ? info.result.value : undefined
   const historyId = JSON.stringify([owner, target.sessionId, state.generation])
   const descriptions = useDescriptionFields(draft ?? emptyDescriptions, draft ? historyId : undefined)
   const link = useDocumentLinkNavigation(onOpenLink)
@@ -103,6 +106,16 @@ export function DocumentEditor({ owner, target, active = true, tree, onTagCreate
   }, [state.recoveredReceipt, target.mode])
 
   const creating = (draft?.mode ?? target.mode) === 'create'
+  async function copyHeading(anchor: string, signal: AbortSignal) {
+    const entry = session.savedHeadingEntry(anchor)
+    if (!entry) return null
+    const info = header?.entry.key === entry.key ? header
+      : await readResource('documentHeader', readerRoutes.documentHeader(entry.key), signal)
+    signal.throwIfAborted()
+    if (info.entry.key !== entry.key) throw new Error('Unexpected document')
+    if (session.savedHeadingEntry(anchor)?.key !== entry.key) return null
+    return copyDocumentLink(info.breadcrumbs, anchor)
+  }
   const descriptionsValid = (!session.descriptionChanged('short_summary') || descriptions.summaryValid)
     && (!session.descriptionChanged('overview_markdown') || descriptions.overviewValid)
   const canSave = !!draft && !state.saving && !conflict &&
@@ -169,6 +182,8 @@ export function DocumentEditor({ owner, target, active = true, tree, onTagCreate
     </div>}
     {state.phase === 'loading' && <p className="editor-empty" role="status">読み込み中…</p>}
     {draft && <RichTextEditor active={active} key={historyId} sessionId={historyId} initialBody={draft.body}
+      anchorRequest={state.phase === 'ready' ? anchorRequest : undefined} onAnchorHandled={onAnchorHandled}
+      headingLinks={{ canCopy: anchor => !!session.savedHeadingEntry(anchor), copy: copyHeading }}
       title={draft.title} onChange={body => session.changeBody(body)} onAddBody={session.addBody}>
       <label className="editor-title-field"><span>タイトル</span>
         <input type="text" aria-label="文書タイトル" value={draft.title}
@@ -182,8 +197,9 @@ export function DocumentEditor({ owner, target, active = true, tree, onTagCreate
         }} onOpenLink={onOpenLink} />}
       <DescriptionFields value={draft} analysis={descriptions}
         onSummary={session.changeShortSummary} onOverview={session.changeOverview} onDocumentLink={link.follow} />
-      <DocumentInformation entry={draft.entry}
-        creating={creating} id={draft.id} idLocked={state.saving || state.pending} onId={session.changeId} />
+      <DocumentInformation entry={draft.entry} header={header} creating={creating} id={draft.id}
+        idLocked={state.saving || state.pending} onId={session.changeId}
+        onRetry={info.result.phase === 'error' ? info.retry : undefined} />
     </RichTextEditor>}
     <footer className="editor-actions">
       <div className="editor-save-status" role="status"><span>{status}</span>{localStatus && <span>{localStatus}</span>}</div>
