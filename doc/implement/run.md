@@ -74,6 +74,13 @@ python3 scripts/test-smtp.py --port 1025 --out "${XDG_RUNTIME_DIR:-/tmp}/sousarc
 
 別の所有者が既にサンプルを使っている場合は、`seed-sprites` に `--fresh-keys` を付けると、Book と Page の UUID を新しく発行して投入できる。既に投入済みの所有者には再投入しない。
 
+## 文書や見出しへのリンクを使う
+
+1. リンク元の文書を編集する。左のツリーでリンク先の文書を1回クリックし、Ctrl＋C（Mac は ⌘＋C）を押す。編集画面は開いたままになる。
+2. 本文の段落で、リンクにしたい文字を選んで Ctrl＋V（Mac は ⌘＋V）を押す。文書の題名を使いたい場合はカーソルだけを置いて貼り付ける。
+3. 特定の節へ移動するには、リンク先の本文見出しを右クリックし「見出しへのリンクをコピー」を選んで同様に貼り付ける。編集画面で追加した見出しは、保存後にコピーできる。
+4. 保存して「閲覧に戻る」を選び、リンクをクリックする。指定した節が表示される。対象を別タブで編集中なら、その下書きの同じ節へ移動する。[詳しい操作と対象範囲](document-links.md)
+
 ## 文書をタブで読み比べる
 
 今の文書を開いたまま別の文書を読むには、本文上部の「＋」で空のタブを追加し、左ナビの文書ツリーまたはタグ一覧で次の文書をダブルクリックする。タッチ画面では同じ行を2回続けてタップする。行にフォーカスしてEnterを押しても、操作中のタブに開く。同じ文書の別の節も、それぞれのタブで読み位置を保てる。
@@ -184,6 +191,15 @@ npm --prefix web run test:e2e
 試験は `target/debug` のサーバー実行ファイルと `web/dist` を使う。サーバーの出力先を変更した場合は `SOUSARC_BIN_DIR` を設定する。一時ディレクトリ、ポート、開発用証明書、配送試験で使うSMTP受信箱は試験が用意する。PostgreSQLでは作成した試験専用スキーマを終了時に削除し、fjallでは一時DBを使う。片方だけ実行する場合は `npm --prefix web run test:e2e -- --project=fjall` または `npm --prefix web run test:e2e -- --project=postgresql` を使う。fjallだけならPostgreSQLの準備は不要。[Playwright設定](../../web/playwright.config.ts)・[試験用サーバーの起動処理](../../web/tests/e2e/harness.ts)
 
 公開CIMDを使うOAuth試験と辞書を指定するMCP検索の準備は、[外部APIのブラウザー試験](verify-external-api.md#両方のストレージでブラウザー試験を再現する)を参照。
+
+### 文書と見出しのリンクを試験する
+
+上記のビルドとブラウザーの準備を済ませてから実行する。1行目は一時HTTPS環境とFjallを使い、Chromiumで鍵ファイルの登録・再ログイン、リンクの保存、見出しへの移動、失敗時の挙動を確認する。2行目は認証を使わず、Chromium・Firefox・WebKitで編集画面の貼り付けを確認する。
+
+```sh
+npm --prefix web run test:e2e -- --project=fjall document-links.spec.ts link-guards.spec.ts
+(cd web && npx playwright test --config tests/e2e --browser=all --workers=1 link-paste.spec.ts)
+```
 
 ### PostgreSQLの個別試験とWASM往復を実行する
 

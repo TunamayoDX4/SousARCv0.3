@@ -1,5 +1,35 @@
 # Orca Run 台帳
 
+## 文書と見出しへのリンク（2026年12月17日）
+
+Run ID `run_91ab8f572cbd`。調査の基点は `19b8204789f783de24dc7a48fb67210f0f707ea9`。親が3件の調査結果を確認し、[操作と受け渡し](document-links.md)と共通処理・単体試験を `07ab7d092c62a4b4781a607116e270aa6e2d9442` で確定した。グラフを更新した `f6efb703d6e41b29329b0aa3d14734a88c49a86c` を実装とブラウザー試験の共通基点とした。
+
+| Task（指示書） | Task ID | Dispatch ID | 子Worktree | 指定モデル・強度 | 実効モデル・強度 |
+| --- | --- | --- | --- | --- | --- |
+| research-reader | task_1ac6c1752f73 | ctx_aae6ebc33a7e | links-research-reader | gpt-6.2-sol high | gpt-6.2-sol high |
+| research-editor | task_e498a02f619e | ctx_527f59f710d2 | links-research-editor | gpt-6.2-sol high | gpt-6.2-sol high |
+| research-qa | task_aba759514739 | ctx_40783dae73ba | links-research-qa | gpt-6.2-sol high | gpt-6.2-sol high |
+| reader-copy | task_9dfeaf476acd | ctx_4c8bec8d85e2 | links-reader-copy | gpt-6.2-sol high | gpt-6.2-sol high |
+| editor-copy | task_b32007e639c2 | ctx_048ab3127823 | links-editor-copy | gpt-6.2-sol high | gpt-6.2-sol high |
+| editor-paste | task_1e705fd3421c | ctx_162f23de3a84 | links-editor-paste | gpt-6.2-sol xhigh | gpt-6.2-sol xhigh |
+| reader-navigation | task_1ab37c3ae94b | ctx_45085ab25d89 | links-reader-navigation | gpt-6.2-sol high | gpt-6.2-sol high |
+| browser-qa | task_2e998793f2ea | ctx_60f7476f80a8 | links-browser-qa | gpt-6.2-sol high | gpt-6.2-sol high |
+
+| Task | 担当 | 調査・採用した子コミット | 親での統合 |
+| --- | --- | --- | --- |
+| research-reader | ツリーの選択・本文見出しの判定、アドレス・表示タブ・読み位置の経路を調査 | 調査済み | 共通仕様へ反映 |
+| research-editor | v0.2 の e83d23b と比較し、HTML・書式なし・結合セルの保護と非同期処理を調査 | 調査済み | 共通仕様へ反映 |
+| research-qa | Fjall と HTTPS、ML-DSA-87 による登録・再ログイン、ブラウザー試験環境を調査 | 調査済み | 共通仕様へ反映 |
+| reader-copy | 明示選択、閲覧メニュー、コピー通知と代替表示 | 2414a9bc8a49350de752708f0ae0a4a14d7ddd14 | dcc10aa |
+| editor-copy | 保存済みの節の判定、編集メニュー、編集中のスクロール、設定パネルから本文への切り替え | 789a495e20a73504d9fe41898d3f79aab677cf93 | 663db1c |
+| editor-paste | 貼り付けの優先順、範囲・セル・履歴・応答の失効 | 57ec330f0e4b31b88cdac8441eae8ffab333579f | bbcbd9a |
+| reader-navigation | 直接アクセス、ハッシュ変更、既存の閲覧・編集タブへの移動 | 5b0ff70b2c13337b86e1a241e29462b71fd10a5b | dd7996b |
+| browser-qa | 鍵ファイル認証、コピー・貼り付け・移動・保存の Chromium 試験 | edcfe9c5f4cf9a4f660579146b4fe85d32290cf4 | 1e3e27f |
+
+指示書は各 Dispatch の brief に記録した。親が共通 API、タブの有効状態、統合後の実装と検証、操作手順、グラフを担当した。本文を隠す「文書」タブを開いている場合も移動先が見えるように、editor-copy に Toolbar の変更を追加で依頼した。親が [操作の競合と失敗時の試験](../../web/tests/e2e/link-guards.spec.ts) と [3ブラウザーの試験](../../web/tests/e2e/link-paste.spec.ts) を追加した。手動コピー後の選択復元とツリーの読み上げ案内を修正した `f0d201f` を検証し、`3afe056` でグラフとレポートを更新した。[検証結果](verification.md#文書と見出しへのリンク2026年12月17日)
+
+## 初期実装
+
 Run ID `run_5df772feee60`
 
 | Task | Task ID | Dispatch ID | 子Worktree | 基点 | 指定 | 実効 | 状態 |
