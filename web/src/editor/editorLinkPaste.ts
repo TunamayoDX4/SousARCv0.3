@@ -2,7 +2,7 @@ import { closeHistory } from 'prosemirror-history'
 import { TextSelection, type Command, type Selection, type Transaction } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import type { ResolvedLink } from '../reader/linkService.ts'
-import { canInsertLinkLabel, insertLinkLabel, linkCommand } from './commands.ts'
+import { canInsertLinkLabel, insertLinkLabel, linkCommand, selectedLink } from './commands.ts'
 import { schema } from './schema.ts'
 import { TableRangeSelection } from './tableSelection.ts'
 
@@ -18,10 +18,11 @@ function acceptsInlineLink(selection: Selection) {
 }
 
 const linkText = ({ href, label }: ResolvedLink) => linkCommand(href, label)
+const linkCells = ({ href }: ResolvedLink) => linkCommand(href)
 const handlers: LinkPasteHandler[] = [
   {
     matches: selection => selection instanceof TableRangeSelection && !selection.area.rect.partial.length,
-    command: ({ href }) => linkCommand(href),
+    command: linkCells,
   },
   {
     matches: selection => !selection.empty && acceptsInlineLink(selection),
@@ -37,16 +38,35 @@ export function linkPasteHandler(selection: Selection) {
   return handlers.find(handler => handler.matches(selection))
 }
 
-function dispatchPaste(view: EditorView, tr: Transaction) {
+function dispatchLinkChange(view: EditorView, tr: Transaction, paste = false) {
   if (!tr.docChanged) return
-  view.dispatch(closeHistory(tr).setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView())
+  if (paste) tr.setMeta('paste', true).setMeta('uiEvent', 'paste')
+  view.dispatch(closeHistory(tr).scrollIntoView())
   if (!view.isDestroyed) view.dispatch(closeHistory(view.state.tr))
 }
 
 export function applyLinkPaste(view: EditorView, handler: LinkPasteHandler, link: ResolvedLink) {
-  handler.command(link)(view.state, tr => dispatchPaste(view, tr))
+  handler.command(link)(view.state, tr => dispatchLinkChange(view, tr, true))
 }
 
 export function pasteUnlinkedLabel(view: EditorView, text: string) {
-  if (canInsertLinkLabel(view.state.selection)) dispatchPaste(view, insertLinkLabel(view.state, text, null))
+  if (canInsertLinkLabel(view.state.selection)) dispatchLinkChange(view, insertLinkLabel(view.state, text, null), true)
+}
+
+export function applyPickedLink(view: EditorView, link: ResolvedLink): boolean {
+  if (view.isDestroyed) return false
+  const { state } = view
+  const { selection } = state
+  const dispatch = (tr: Transaction) => dispatchLinkChange(view, tr)
+
+  // Toolbar formatting includes all painted cells, even a partially intersecting merged cell.
+  if (selection instanceof TableRangeSelection) return linkCells(link)(state, dispatch)
+  if (selection instanceof TextSelection && selection.empty) {
+    const existing = selectedLink(state)
+    if (existing && existing.from < selection.from && selection.to < existing.to) {
+      return existing.mark.attrs.href === link.href || linkCommand(link.href)(state, dispatch)
+    }
+  }
+  const handler = linkPasteHandler(selection)
+  return handler ? handler.command(link)(state, dispatch) : false
 }
