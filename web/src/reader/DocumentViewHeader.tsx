@@ -1,6 +1,6 @@
-import { Fragment, useState, type ReactNode } from 'react'
+import { Fragment, useRef, useState, type ReactNode } from 'react'
 import { collectionLayouts, collectionSorts, isCollectionLayout, isCollectionSort, type CollectionDisplay } from './collectionSettings.ts'
-import { documentUrl } from './documentAddress.ts'
+import { copyDocumentLink } from './linkService.ts'
 import type { DocumentHeader, Entry } from './types.ts'
 import { headerActions } from './useEditorActions'
 
@@ -18,16 +18,14 @@ function Address({ breadcrumbs, onOpen }: {
   breadcrumbs: DocumentHeader['breadcrumbs']
   onOpen: (entry: Entry) => void
 }) {
-  const [copy, setCopy] = useState<'ready' | 'copied' | 'manual'>('ready')
-  const path = breadcrumbs.map(crumb => crumb.segment).join('/')
-  const url = documentUrl(path, location.origin)
+  const [copy, setCopy] = useState<Awaited<ReturnType<typeof copyDocumentLink>> | null>(null)
+  const copying = useRef<ReturnType<typeof copyDocumentLink> | null>(null)
   async function copyAddress() {
-    try {
-      await navigator.clipboard.writeText(url)
-      setCopy('copied')
-    } catch {
-      setCopy('manual')
-    }
+    setCopy(null)
+    const attempt = copyDocumentLink(breadcrumbs)
+    copying.current = attempt
+    const result = await attempt
+    if (copying.current === attempt) setCopy(result)
   }
 
   return <>
@@ -43,10 +41,10 @@ function Address({ breadcrumbs, onOpen }: {
         ))}
       </nav>
       <button type="button" onClick={() => void copyAddress()}>アドレスをコピー</button>
-      {copy === 'copied' && <span role="status">コピーしました</span>}
+      {copy?.copied && <span role="status">コピーしました</span>}
     </div>
-    {copy === 'manual' && <input className="reader-document-copy" aria-label="コピー用の文書 URL" type="text"
-      readOnly value={url} autoFocus onFocus={event => event.currentTarget.select()} />}
+    {copy && !copy.copied && <input className="reader-document-copy" aria-label="コピー用の文書 URL" type="text"
+      readOnly value={copy.url} autoFocus onFocus={event => event.currentTarget.select()} />}
   </>
 }
 

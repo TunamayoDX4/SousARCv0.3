@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { ContextMenu, contextMenuAnchor } from './ContextMenu'
 import type { MenuAnchor, MenuHit, MenuItem } from './contextMenuTypes.ts'
 import { registerMenuLayer, resolveMenu } from './menuStack.ts'
-import { documentUrl } from './documentAddress.ts'
-import { documentMenu, type MenuTarget } from './documentMenu.ts'
+import { documentMenu, readerHeadingAnchor, type MenuTarget } from './documentMenu.ts'
 import { LibraryDialog, libraryProblem, type LibraryWrite, type LibraryDialogRequest } from './LibraryDialog'
 import { libraryCommand, type LibraryResult, type TransferTarget } from './libraryApi.ts'
+import { copyDocumentLink } from './linkService.ts'
 import { readerRoutes, ReaderHttpError } from './api.ts'
 import { readResource, useResource } from './useResource'
 import type { Destination, DocumentAction } from './menuTabs.ts'
@@ -19,7 +19,10 @@ function menuHandlers(targetAt: (element: Element) => MenuTarget | null, items: 
   menu: MenuInvocation | null, invoke: (menu: MenuInvocation) => void) {
   function targetFor(element: Element) {
     if (element.closest('input, select, textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"]')) return null
-    return targetAt(element)
+    const target = targetAt(element)
+    if (target?.area !== 'document' || !target.entry) return target
+    const headingAnchor = readerHeadingAnchor(element)
+    return headingAnchor ? { ...target, headingAnchor } : target
   }
   function open(event: TriggerEvent) {
     if (event.defaultPrevented || !(event.target instanceof Element)) return
@@ -110,21 +113,23 @@ export function useReaderMenus({ canSplit, navigate, openLink, applied, createPa
     return () => controller.abort()
   }, [menu, clip])
 
-  async function copyLink(entry: Entry, info?: MenuTarget['header']) {
+  async function copyLink(entry: Entry, info?: MenuTarget['header'], anchor?: string) {
     copying.current?.abort()
     const controller = new AbortController()
     copying.current = controller
+    setNotice('')
+    setProblem('')
     try {
       const header = info ?? await readResource('documentHeader', readerRoutes.documentHeader(entry.key), controller.signal)
-      const url = documentUrl(header.breadcrumbs.map(crumb => crumb.segment).join('/'), location.origin)
-      try {
-        await navigator.clipboard.writeText(url)
-        if (!controller.signal.aborted) setNotice('リンクをコピーしました。')
-      } catch {
-        if (!controller.signal.aborted) setDialog({ kind: 'link', url })
-      }
+      if (controller.signal.aborted) return
+      const { copied, url } = await copyDocumentLink(header.breadcrumbs, anchor)
+      if (controller.signal.aborted) return
+      if (copied) setNotice('リンクをコピーしました。')
+      else setDialog({ kind: 'link', url })
     } catch (err) {
       if (!controller.signal.aborted) setProblem(libraryProblem(err))
+    } finally {
+      if (copying.current === controller) copying.current = null
     }
   }
 
@@ -144,7 +149,7 @@ export function useReaderMenus({ canSplit, navigate, openLink, applied, createPa
           }
         } else setDialog({ kind: 'create', type, target })
       },
-      link: () => { if (entry) void copyLink(entry, info) },
+      link: anchor => { if (entry) void copyLink(entry, info, anchor) },
       clip: mode => {
         if (!entry) return
         setClip({ entry, mode })

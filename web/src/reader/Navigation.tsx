@@ -1,6 +1,6 @@
-import { useId, useLayoutEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useMemo, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react'
 import { countEntries, groupEntries, type EntryCount } from './tree.ts'
-import { emptySelection, retainSelection, selectedBranches, selectRow, treeOrder } from './treeSelection.ts'
+import { emptySelection, retainSelection, selectedBranches, selectRow, singleSelectedRow, treeOrder } from './treeSelection.ts'
 import { useEntryActivation } from './useEntryActivation.ts'
 import { useTreeReorder } from './useTreeReorder.ts'
 import type { Entry, Tree, TreeMove } from './types.ts'
@@ -30,9 +30,13 @@ function EntryButton({ entry, count, current, pressed, selectionHelp, activation
 
   return (
     <button type="button" className="reader-entry" {...activation}
+      onClick={event => {
+        activation.onClick?.(event)
+        if (event.button === 0 && !event.defaultPrevented) event.currentTarget.focus({ preventScroll: true })
+      }}
       aria-describedby={count ? `${countId} ${selectionHelp}` : selectionHelp}
       aria-pressed={pressed} aria-current={current === entry.key ? 'page' : undefined}
-      aria-keyshortcuts="Enter Space Shift+Space Control+Space Meta+Space">
+      aria-keyshortcuts="Enter Space Shift+Space Control+Space Meta+Space Control+C Meta+C">
       <span className="reader-entry-banner">
         <strong>{entry.title}</strong>
         {count && <span className="reader-entry-count" aria-hidden="true" title={countDescription}>{countLabel}</span>}
@@ -43,7 +47,7 @@ function EntryButton({ entry, count, current, pressed, selectionHelp, activation
   )
 }
 
-export function Navigation({ tree, showTags, current, tab, open, onOpen, onReorder }: {
+export function Navigation({ tree, showTags, current, tab, open, onCopyLink, onOpen, onReorder }: {
   tree: Tree
   showTags: boolean
   current: string | null
@@ -82,7 +86,22 @@ export function Navigation({ tree, showTags, current, tab, open, onOpen, onReord
   const selectionInstructions = <span id={selectionHelp} hidden>
     クリック、タップ、またはSpaceで選択します。Ctrl（MacではCommand）を押しながら選択を切り替え、
     Shiftを押しながら表示中の行を範囲選択できます。同じ行をダブルクリックするか、ダブルタップするか、Enterを押すと開きます。
+    1行を選択し、行にフォーカスした状態でCtrl+C（MacではCommand+C）を押すと文書のリンクをコピーできます。
   </span>
+
+  function copySelected(event: KeyboardEvent<HTMLUListElement>) {
+    if (!open || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.shiftKey
+      || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'c') return
+    const row = event.target
+    if (!(row instanceof HTMLButtonElement) || !row.matches('.reader-entry') || row.ownerDocument.activeElement !== row
+      || row.ownerDocument.getSelection()?.isCollapsed === false) return
+    const key = singleSelectedRow(selection[view], visible)
+    if (key === null) return
+    const entry = tree.entries.find(entry => entry.key === key)
+    if (!entry) return
+    event.preventDefault()
+    if (!event.repeat) onCopyLink(entry)
+  }
 
   function expand(path: string[]) {
     if (!path.some(key => collapsed.has(key))) return false
@@ -139,7 +158,7 @@ export function Navigation({ tree, showTags, current, tab, open, onOpen, onReord
     if (!tags.length) return <p className="reader-status">タグはありません。</p>
     return <>
       {selectionInstructions}
-      <ul className="reader-tree" aria-label="タグ一覧">
+      <ul className="reader-tree" aria-label="タグ一覧" onKeyDown={copySelected}>
         {tags.map(entry => (
           <li key={entry.key} className="reader-branch" data-kind="tag" data-entry-key={entry.key}>
             <span className="reader-branch-mark" aria-hidden="true" />
@@ -166,7 +185,7 @@ export function Navigation({ tree, showTags, current, tab, open, onOpen, onReord
         Altキーと上下の矢印キーで兄弟の順番を変更できます。
       </span>
       <ul className="reader-tree" aria-label={`${tree.workshop.title}の文書ツリー`}
-        tabIndex={-1} {...reorder.listProps}>
+        tabIndex={-1} {...reorder.listProps} onKeyDown={copySelected}>
         {renderBranch(roots)}
       </ul>
     </> : <p className="reader-status">文書はありません。</p>}

@@ -1,9 +1,11 @@
 import type { MenuItem } from './contextMenuTypes.ts'
+import { readAnchor } from './documentLink.ts'
 import type { Destination, DocumentAction } from './menuTabs.ts'
 import type { DocumentHeader, Entry, Tree, Workshop } from './types.ts'
 
 export interface MenuTarget {
   area: 'tree' | 'document'
+  headingAnchor?: string
   header?: DocumentHeader
   sourceId: number
   workshop: Workshop | null
@@ -17,11 +19,16 @@ export interface MenuActions {
   navigate: (action: DocumentAction, destination: Destination) => void
   split: (edge: 'bottom' | 'right') => boolean
   create: (kind: CreateKind) => void
-  link: () => void
+  link: (anchor?: string) => void
   clip: (mode: 'cut' | 'copy') => void
   paste?: { kind: Entry['kind']; run: () => void }
   remove: () => void
   trash: () => void
+}
+
+export function readerHeadingAnchor(element: Element): string | null {
+  const heading = element.closest('.reader-main article .reader-content .reader-section > :is(h1, h2, h3, h4, h5, h6).reader-heading')
+  return readAnchor('#' + (heading?.parentElement?.getAttribute('data-anchor') ?? ''))
 }
 
 export function owningBook(entry: Entry | null, tree?: Tree): Entry | null {
@@ -54,7 +61,10 @@ export function documentMenu(target: MenuTarget, a: MenuActions): MenuItem[] {
   if (area === 'document') {
     items.push(destinations('新しいタブに複製', 'duplicate', 'に複製'))
     if (editable) items.push(action('edit', '編集', () => a.navigate('edit', 'replace')), destinations('新しいタブで編集', 'edit', 'で編集'))
-    return [...items, action('link', 'リンクのコピー', a.link)]
+    items.push(action('link', 'リンクのコピー', a.link))
+    const anchor = target.headingAnchor
+    if (entry && anchor) items.push(action('heading-link', '見出しへのリンクをコピー', () => a.link(anchor)))
+    return items
   }
   if (entry) {
     items.push(action('open', '文書を開く', () => a.navigate('open', 'replace')), destinations('新しいタブで文書を開く', 'open', 'で開く'))

@@ -29,6 +29,11 @@ export function retainSelection(selection: RowSelection, keys: ReadonlySet<strin
   return explicit.size === selection.explicit.size && anchor === selection.anchor ? selection : { explicit, anchor }
 }
 
+export function singleSelectedRow({ explicit }: RowSelection, visible: readonly string[]): string | null {
+  if (explicit.size !== 1) return null
+  return visible.find(key => explicit.has(key)) ?? null
+}
+
 export function treeOrder(groups: ReadonlyMap<string | null, readonly Entry[]>, collapsed?: ReadonlySet<string>) {
   const result: Entry[] = []
   function append(parent: string | null) {
