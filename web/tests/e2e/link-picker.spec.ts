@@ -25,8 +25,7 @@ async function selectText(block: Locator, collapseToEnd = false) {
   }, collapseToEnd)
 }
 
-test('内部リンクの検索から文書全体と見出しを選び、保存したリンクで移動する', async ({ page, library, browserName }, info) => {
-  test.skip(info.project.name !== 'fjall' || browserName !== 'chromium', 'Fjall と Chromium の受入試験')
+test('内部リンクの検索から文書全体と見出しを選び、保存したリンクで移動する', async ({ page, library }) => {
   expect(new URL(library.url).protocol).toBe('https:')
 
   const source = article(page, life.title)
