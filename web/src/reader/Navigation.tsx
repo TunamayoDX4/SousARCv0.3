@@ -85,8 +85,8 @@ export function Navigation({ tree, showTags, current, tab, open, onCopyLink, onO
 
   const selectionInstructions = <span id={selectionHelp} hidden>
     クリック、タップ、またはSpaceで選択します。Ctrl（MacではCommand）を押しながら選択を切り替え、
-    Shiftを押しながら表示中の行を範囲選択できます。同じ行をダブルクリックするか、ダブルタップするか、Enterを押すと開きます。
-    1行を選択し、行にフォーカスした状態でCtrl+C（MacではCommand+C）を押すと文書のリンクをコピーできます。
+    Shiftを押しながら表示中の行を範囲選択できます。1行だけ選択してCtrl+C（MacではCommand+C）でリンクをコピーします。
+    同じ行をダブルクリックするか、ダブルタップするか、Enterを押すと開きます。
   </span>
 
   function copySelected(event: KeyboardEvent<HTMLUListElement>) {

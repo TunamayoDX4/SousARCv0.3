@@ -55,6 +55,7 @@ export function EditorContextMenu({ view, axisActions, active = true, headingLin
   const [pending, setPending] = useState<BlockTarget | null>(null)
   const [notice, setNotice] = useState('')
   const [manualUrl, setManualUrl] = useState<string | null>(null)
+  const manualWasOpen = useRef(false)
   const clipboard = useRef<EditorClipboard | null>(null)
   const linkActions = useRef(headingLinks)
   const copying = useRef<AbortController | null>(null)
@@ -159,6 +160,13 @@ export function EditorContextMenu({ view, axisActions, active = true, headingLin
       setManualUrl(null)
     }
   }, [active])
+
+  // Closing a native dialog can restore focus to the editor while leaving the
+  // browser selection outside it. Sync the existing selection after unmount.
+  useLayoutEffect(() => {
+    if (manualWasOpen.current && !manualUrl && active && view && !view.isDestroyed) view.focus()
+    manualWasOpen.current = !!manualUrl
+  }, [manualUrl, active, view])
 
   // RichTextEditor re-renders with each applied transaction, including keyboard
   // selection changes that leave the DOM focus on the same editing surface.
