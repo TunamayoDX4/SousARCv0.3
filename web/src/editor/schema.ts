@@ -1,6 +1,8 @@
 import { Schema, type DOMOutputSpec, type Mark, type MarkSpec, type NodeSpec } from 'prosemirror-model'
 import { encodeBase64Url } from '../auth/encoding.ts'
 import { parseSpans, tableDOMAttrs, tableDOMContent } from './tableDOM.ts'
+import { frameSpecs } from './frameSpecs.ts'
+import { formatSpecs } from './inlineSpecs.ts'
 import { documentLink } from '../reader/documentLink.ts'
 
 export type BlockEndCursor =
@@ -50,7 +52,7 @@ function domSpans(attrs: Record<string, unknown>) {
 const cell: NodeSpec = { attrs: { key, ...spans }, content: 'inline*', isolating: true }
 
 const wrapperSelectors = { strong: 'strong,b', em: 'em', i: 'i', small: 'small', s: 's,strike,del', a: 'a' }
-const wrapperSelector = Object.values(wrapperSelectors).join(',')
+const wrapperSelector = [...Object.values(wrapperSelectors), 'ruby', 'span[data-text-color]', 'span[data-background-color]'].join(',')
 
 function wrapper(tag: keyof typeof wrapperSelectors): MarkSpec {
   const isLink = tag === 'a'
@@ -91,6 +93,7 @@ export const schema = new Schema({
     root_heading: { ...heading, attrs: {}, parseDOM: [{ tag: 'h1', context: 'root_section/' }],
       toDOM: () => ['h1', { class: 'reader-heading' }, 0] },
     section, heading,
+    ...frameSpecs,
     quote: { group: 'block', attrs: keyed, content: 'block*', defining: true, createGapCursor: true,
       blockEndCursor: { enabled: true },
       parseDOM: [{ tag: 'blockquote' }], toDOM: () => ['blockquote', 0] },
@@ -133,6 +136,7 @@ export const schema = new Schema({
       toDOM: node => ['span', { 'data-ssdf-empty': node.attrs.leaf ? 'leaf' : 'wrapper', 'aria-hidden': 'true' }] },
   },
   marks: {
+    ...formatSpecs,
     strong: wrapper('strong'), emphasis: wrapper('em'), link: wrapper('a'),
     italic: wrapper('i'), small: wrapper('small'), strike: wrapper('s'),
     code: { code: true, parseDOM: [{ tag: 'code' }], toDOM: () => ['code', 0] },

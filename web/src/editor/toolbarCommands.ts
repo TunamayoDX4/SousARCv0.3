@@ -4,6 +4,7 @@ import {
   inlineCommand, insertCode, insertRule, insertTable, listCommand, markActive, mergeTableCells,
   paragraphCommand, quoteCommand, splitTableCell, tableCommand,
 } from './commands.ts'
+import type { Format } from './formatActions.ts'
 import { schema } from './schema.ts'
 
 type Pressed = (state: EditorState) => boolean
@@ -11,6 +12,7 @@ export type ToolbarCommand =
   | { kind: 'command'; label: string; command: Command; pressed?: Pressed; symbol?: string }
   | { kind: 'heading'; label: string }
   | { kind: 'header-position'; label: string }
+  | { kind: 'format'; label: string; format: Format }
   | { kind: 'link'; label: string; internal: boolean }
 
 function button(label: string, command: Command, pressed?: Pressed): ToolbarCommand {
@@ -38,6 +40,11 @@ function tableButton(label: string, action: Parameters<typeof tableCommand>[0]) 
 export const toolbarCommands = {
   heading: { kind: 'heading', label: '見出し' },
   paragraph: button('段落', paragraphCommand),
+  ruby: { kind: 'format', label: 'ルビ', format: 'ruby' },
+  text_color: { kind: 'format', label: '文字色', format: 'text_color' },
+  background_color: { kind: 'format', label: '背景色', format: 'background_color' },
+  collapse: { kind: 'format', label: '折りたたみ', format: 'collapse' },
+  box: { kind: 'format', label: '囲み枠', format: 'box' },
   italic: mark('斜体', 'italic'),
   bold: mark('太字', 'strong'),
   small: mark('小字', 'small'),

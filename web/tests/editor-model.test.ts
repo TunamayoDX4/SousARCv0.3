@@ -527,3 +527,41 @@ test('table editing keeps caption, row and cell keys, and recomputes header grou
   assert.ok(trimmed.children.every((r: any) => r.children.length === 2))
   assert.ok(!('caption' in trimmed))
 })
+
+test('v7 preserves nested frames, optional titles, annotated text and existing link metadata', () => {
+  const annotated: Inline = { type: 'ruby', key: newKey(), reading: 'つきかげ', children: [
+    strong(text('月')), { type: 'link', href, key: newKey(), children: [text('影')] },
+  ] }
+  const original = body({
+    type: 'collapse', key: newKey(), default_close: false, children: [{
+      type: 'box', key: newKey(), kind: 'important', title: '伝承', children: [
+        para({ type: 'text_color', key: newKey(), color: '#3366cc', children: [
+          { type: 'background_color', key: newKey(), color: '#fff0aa', children: [annotated] },
+        ] }),
+      ],
+    }],
+  })
+  original.schema_version = 7
+  original.metadata = { links: [{ href }] }
+  assert.deepEqual(docToBody(bodyToDoc(original)), original)
+  assert.deepEqual(editing(original).body, original)
+  const stripped = body(para(text('本文')))
+  stripped.schema_version = 7
+  assert.deepEqual(docToBody(bodyToDoc(stripped)), stripped)
+})
+
+test('a v7 mark inside a table upgrades the whole document even after a v6 rule', () => {
+  const initial = body({ type: 'horizontal_rule', key: newKey() }, {
+    type: 'table', anchor: newKey(), header_position: 'none', children: [
+      { type: 'table_row', key: newKey(), children: [{ type: 'table_cell', key: newKey(), children: [text('月影')] }] },
+    ],
+  })
+  initial.schema_version = 6
+  const e = editing(initial)
+  const start = e.pos('table_cell') + 1
+  e.dispatch(e.state.tr.addMark(start, start + 2, schema.marks.background_color.create({ color: '#fff0aa' })))
+  assert.equal(e.body.schema_version, 7)
+  assert.deepEqual(docToBody(bodyToDoc(e.body)), e.body)
+  e.run(undo)
+  assert.deepEqual(e.body, initial)
+})

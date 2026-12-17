@@ -1170,4 +1170,7 @@ fn visit_inline_links(
 }
 
 mod node_search;
-pub use node_search::{search_fields, search_node_fields};
+pub use node_search::{
+  SearchText, search_fields, search_node_fields,
+  searchable_nodes,
+};

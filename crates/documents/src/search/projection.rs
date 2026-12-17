@@ -319,6 +319,7 @@ fn project(
   };
   let mut add = |field: &str, text: &str| {
     fragments.push(Fragment {
+      reading_of: None,
       field: field.into(),
       anchor: None,
       text: text.into(),
@@ -369,28 +370,28 @@ fn project(
     if eligible.is_some() {
       sousarc_ssdf::visit_internal_links(&document, visit_link);
     }
-    if include_nodes {
-      sousarc_ssdf::search_node_fields(
-        &document,
-        |field, section, key, text| {
-          fragments.push(Fragment {
-            field: field.into(),
-            anchor: Some(section.into()),
-            text,
-          });
-          keys.push(Some(key));
-        },
-      );
-    } else {
-      fragments.extend(
-        sousarc_ssdf::search_fields(&document).into_iter().map(
-          |(field, anchor, text)| Fragment {
-            field,
-            anchor: Some(anchor),
-            text,
-          },
-        ),
-      );
+    for node in sousarc_ssdf::searchable_nodes(&document) {
+      let base = fragments.len();
+      if include_nodes {
+        keys.push(Some(node.key.clone()));
+      }
+      fragments.push(Fragment {
+        field: node.field.into(),
+        anchor: Some(node.anchor.clone()),
+        text: node.text,
+        reading_of: None,
+      });
+      for (offset, reading) in node.readings {
+        fragments.push(Fragment {
+          field: node.field.into(),
+          anchor: Some(node.anchor.clone()),
+          text: reading,
+          reading_of: Some((base, offset)),
+        });
+        if include_nodes {
+          keys.push(Some(node.key.clone()));
+        }
+      }
     }
   }
   Ok(Some((

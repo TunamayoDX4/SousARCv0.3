@@ -188,7 +188,7 @@ function replayCommand(command: EditorWrite, version: StoredSession['version']):
 function containsTable(block: BlockNode<true>): boolean {
   switch (block.type) {
     case 'table': return true
-    case 'section': case 'quote': return block.children.some(containsTable)
+    case 'section': case 'quote': case 'box': case 'collapse': return block.children.some(containsTable)
     case 'list': return block.children.some(item => item.children.some(containsTable))
     default: return false
   }

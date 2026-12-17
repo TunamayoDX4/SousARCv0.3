@@ -288,6 +288,23 @@ fn excerpt(text: &str, at: usize) -> String {
   text[start..].chars().take(SNIPPET_CHARS).collect()
 }
 
+// Match evidence still points at the reading. The visible result should
+// quote the original phrase, even when a long paragraph precedes it.
+fn hit_excerpt(
+  doc: &SearchDocument,
+  index: usize,
+  start: usize,
+) -> String {
+  let fragment = &doc.fragments[index];
+  if let Some((base, offset)) = fragment.reading_of
+    && let Some(source) = doc.fragments.get(base)
+    && source.text.is_char_boundary(offset)
+  {
+    return excerpt(&source.text, offset);
+  }
+  excerpt(&fragment.text, start)
+}
+
 impl Ranked<'_> {
   fn hit(self, terms: &[Term], explain: bool) -> SearchHit {
     let fragment = &self.doc.fragments[self.field];
@@ -301,11 +318,11 @@ impl Ranked<'_> {
         .iter()
         .find(|f| f.field == "body" && !f.text.is_empty())
         .map_or_else(
-          || excerpt(&fragment.text, self.start),
+          || hit_excerpt(self.doc, self.field, self.start),
           |f| excerpt(&f.text, 0),
         )
     } else {
-      excerpt(&fragment.text, self.start)
+      hit_excerpt(self.doc, self.field, self.start)
     };
     let evidence = if explain {
       self
@@ -406,7 +423,7 @@ impl RankedNode<'_> {
       document_key: self.doc.entry.key.clone(),
       node_handle: self.key.into(),
       field: fragment.field.clone(),
-      snippet: excerpt(&fragment.text, self.start),
+      snippet: hit_excerpt(self.doc, self.field, self.start),
       score: self.score,
     }
   }

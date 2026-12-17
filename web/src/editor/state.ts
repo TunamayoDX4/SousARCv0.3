@@ -4,6 +4,8 @@ import { keymap } from 'prosemirror-keymap'
 import { EditorState } from 'prosemirror-state'
 import type { EditableBody } from '../reader/types.ts'
 import { bodyToDoc } from './adapter.ts'
+import { framePlugin } from './blockFrames.ts'
+import { inlineFormatPlugin } from './inlineFormats.ts'
 import { blockCursorPlugin } from './blockCursor.ts'
 import { codeBlockArrowKeys } from './codeBlock.ts'
 import { inlineCommand, paragraphCommand } from './commands.ts'
@@ -20,7 +22,7 @@ import { createTableRangeDragGuard, extendCellRange, tableSelectionPlugin } from
 
 export function createEditorState(body: EditableBody) {
   return EditorState.create({ doc: bodyToDoc(body), plugins: [
-    editorClipboardGuard, history(), listTreePlugin, identityPlugin, tableFeedbackPlugin,
+    editorClipboardGuard, history(), framePlugin, inlineFormatPlugin, listTreePlugin, identityPlugin, tableFeedbackPlugin,
     tableSelectionPlugin, createTableRangeDragGuard(), createTablePointerPlugin(), tableHoverPlugin,
     editorTabPlugin, blockCursorPlugin, inlineDeletionPlugin, editorInputPlugin,
     keymap({

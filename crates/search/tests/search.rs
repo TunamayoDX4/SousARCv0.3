@@ -740,3 +740,35 @@ fn node_limit_applies_independently_and_ties_keep_document_then_fragment_order()
   assert_eq!(hits.response.hits[0].entry.key, "first");
   assert_eq!(hits.node_hits[0].document_key, "second");
 }
+
+#[test]
+fn ruby_matches_keep_base_excerpt_and_node_identity() {
+  let prefix = "序".repeat(180);
+  let text = format!("{prefix}月影が差す");
+  let mut page = doc(
+    "page",
+    &[
+      ("body", Some("section"), &text),
+      ("body", Some("section"), "つきかげ"),
+    ],
+  );
+  page.fragments[1].reading_of = Some((0, prefix.len()));
+  let keys = [vec![Some("line".into()), Some("line".into())]];
+  for query in ["月影", "つきかげ"] {
+    let found = sousarc_search::run_with_nodes(
+      &request(query, "partial"),
+      std::slice::from_ref(&page),
+      None,
+      &keys,
+    )
+    .unwrap();
+    assert_eq!(found.response.hits.len(), 1);
+    assert_eq!(found.node_hits.len(), 1);
+    assert!(found.node_hits[0].snippet.contains("月影が差す"));
+    assert_eq!(
+      found.response.hits[0].snippet,
+      found.node_hits[0].snippet
+    );
+    assert_eq!(found.node_hits[0].node_handle, "line");
+  }
+}

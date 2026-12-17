@@ -23,9 +23,10 @@ function inlineNodes(source: InlineNode<true>[], path: readonly Mark[] = []): PM
       return node.text ? textWithBreaks(node.text, marks) : [n.empty_inline.create({ leaf: true }, null, marks)]
     }
     if ('children' in node) {
-      const mark = m[node.type].create({ key: node.key, depth: path.length, href: node.type === 'link' ? node.href : undefined })
+      const { type, children, ...attrs } = node
+      const mark = m[type].create({ ...attrs, depth: path.length })
       const nested = [...path, mark]
-      return node.children.length ? inlineNodes(node.children, nested) : [n.empty_inline.create({ leaf: false }, null, nested)]
+      return children.length ? inlineNodes(children, nested) : [n.empty_inline.create({ leaf: false }, null, nested)]
     }
     throw new RangeError('Unknown SSDF inline node')
   })
@@ -41,6 +42,10 @@ function blockNode(node: BlockNode<true>): PMNode {
   switch (node.type) {
     case 'section': return sectionNode(node)
     case 'paragraph': return n.paragraph.create({ key: node.key }, inlineNodes(node.children))
+    case 'collapse': case 'box': {
+      const { type, children, ...attrs } = node
+      return n[type].create(attrs, children.map(blockNode))
+    }
     case 'quote': return n.quote.create({ key: node.key }, node.children.map(blockNode))
     case 'list': return (node.ordered ? n.ordered_list : n.bullet_list).create({ key: node.key },
       node.children.map(item => n.list_item.create({ key: item.key }, item.children.map(blockNode))))
@@ -58,7 +63,18 @@ export function bodyToDoc(body: EditableBody) {
 }
 
 type Wrapper = Extract<InlineNode<true>, { children: unknown }>
-type Style = Exclude<Wrapper['type'], 'link'>
+type Style = Extract<Wrapper['type'], 'strong' | 'emphasis' | 'italic' | 'small' | 'strike'>
+
+function readWrapper(mark: Mark): Wrapper {
+  const { key, href, color, reading } = mark.attrs
+  const type = mark.type.name
+  switch (type) {
+    case 'link': return { type, key, href, children: [] }
+    case 'ruby': return { type, key, reading, children: [] }
+    case 'text_color': case 'background_color': return { type, key, color, children: [] }
+    default: return { type: type as Style, key, children: [] }
+  }
+}
 
 function readInline(parent: PMNode): InlineNode<true>[] {
   const result: InlineNode<true>[] = []
@@ -72,9 +88,7 @@ function readInline(parent: PMNode): InlineNode<true>[] {
     }
     open = open.slice(0, shared)
     for (const mark of path.slice(shared)) {
-      const key: string = mark.attrs.key
-      const wrapper: Wrapper = mark.type === m.link ? { type: 'link', key, href: mark.attrs.href, children: [] }
-        : { type: mark.type.name as Style, key, children: [] }
+      const wrapper = readWrapper(mark)
       children.push(wrapper)
       open.push(wrapper)
       children = wrapper.children
@@ -110,6 +124,11 @@ function readBlock(node: PMNode): BlockNode<true> {
   switch (node.type) {
     case n.section: return readSection(node)
     case n.paragraph: return { type: 'paragraph', key, children: readInline(node) }
+    case n.collapse: case n.box: {
+      const { title, default_close, kind } = node.attrs
+      const shared = { key, ...(title !== null && { title }), children: node.children.map(readBlock) }
+      return node.type === n.collapse ? { type: 'collapse', ...shared, default_close } : { type: 'box', ...shared, kind }
+    }
     case n.quote: return { type: 'quote', key, children: node.children.map(readBlock) }
     case n.bullet_list: case n.ordered_list: return { type: 'list', key, ordered: node.type === n.ordered_list,
       children: node.children.map(item => ({ type: 'list_item', key: item.attrs.key, children: item.children.map(readBlock) })) }
@@ -128,14 +147,17 @@ export function docToBody(doc: PMNode): EditableBody {
   let version: EditableBody['schema_version'] = doc.attrs.version
   const metadata: EditableBody['metadata'] | null = doc.attrs.metadata
   if (metadata !== null && version < 5) version = 5
-  if (version < 6) doc.descendants(node => {
-    if (version === 6) return false
-    if (node.type === n.horizontal_rule) { version = 6; return false }
-    if (node.type === n.table) {
-      if (version < 4) version = 4
+  if (version < 7) doc.descendants(node => {
+    if (version === 7) return false
+    const { marks } = node
+    if (node.type === n.collapse || node.type === n.box || m.ruby.isInSet(marks) ||
+        m.text_color.isInSet(marks) || m.background_color.isInSet(marks)) {
+      version = 7
       return false
     }
-    const { marks } = node
+    if (node.type === n.horizontal_rule) { version = 6; return false }
+    // A v7 mark may occur only in a table cell, even in a document with a horizontal rule.
+    if (node.type === n.table && version < 4) version = 4
     if (version < 3 && (m.italic.isInSet(marks) || m.small.isInSet(marks) || m.strike.isInSet(marks))) version = 3
     else if (version === 1 && (node.type === n.code_block || m.link.isInSet(marks))) version = 2
   })

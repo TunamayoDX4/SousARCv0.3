@@ -228,3 +228,38 @@ test('rectangle colors apply to text in every selected cell and skip empty cells
   assert.equal(applyColor('text_color', blue)(e.state), false)
   assert.equal(rubySelection(e.state), null)
 })
+
+test('a caret sets or clears the color for new text without recoloring adjacent text', () => {
+  const e = edit(paragraph(text('月')))
+  const start = e.at('paragraph')
+  e.select(start + 1)
+  assert.equal(colorSelection(e.state, 'text_color'), null)
+  const before = e.doc
+  e.run(applyColor('text_color', blue))
+  assert.equal(e.doc, before)
+  assert.equal(colorSelection(e.state, 'text_color'), blue)
+  e.dispatch(e.state.tr.insertText('影'))
+  e.run(applyColor('text_color', null))
+  e.dispatch(e.state.tr.insertText('。'))
+  for (const [i, expected] of [undefined, blue, undefined].entries()) {
+    assert.equal(m.text_color.isInSet(e.doc.resolve(start + i).nodeAfter!.marks)?.attrs.color, expected)
+  }
+  e.run(undo)
+  assert.equal(e.doc.textContent, '本文月影')
+  e.select(e.at('root_heading'))
+  assert.equal(colorSelection(e.state, 'background_color'), undefined)
+  assert.equal(applyColor('background_color', yellow)(e.state), false)
+})
+
+test('a selection crossing only part of an existing ruby cannot split its reading', () => {
+  const e = edit(paragraph(text('春月影秋')))
+  const start = e.at('paragraph')
+  e.select(start + 1, start + 3)
+  e.run(applyRuby('つきかげ'))
+  for (const offset of [0, 2]) {
+    e.select(start + offset, start + offset + 2)
+    assert.equal(rubySelection(e.state), null)
+    assert.equal(applyRuby('よみ')(e.state, e.dispatch), false)
+  }
+  checkRuby(e.doc, 'つきかげ', '月影')
+})

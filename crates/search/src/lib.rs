@@ -73,6 +73,10 @@ pub struct SearchDocument {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Fragment {
+  /// For a ruby reading, the base fragment index and the UTF-8 byte offset
+  /// of its annotated word. Normal text keeps the original wire format.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub reading_of: Option<(usize, usize)>,
   pub field: String,
   pub anchor: Option<String>,
   pub text: String,

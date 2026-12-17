@@ -1,4 +1,4 @@
-.richtext-body .reader-section[data-editor-folded] > :not(.reader-heading),
+.richtext-body .reader-section[data-editor-folded] > :not(.reader-heading, .editor-frame-toggle),
 .richtext-body :is(.editor-frame-toggle, .reader-frame-title, .reader-frame-body)[hidden] {
   display: none;
 }
@@ -14,20 +14,11 @@
   cursor: pointer;
 }
 
-.richtext-body .reader-heading > .editor-frame-toggle {
-  inline-size: 1.3em;
-  margin-inline-end: .16em;
-  text-align: center;
-}
-
-.richtext-body .editor-frame-toggle::before {
-  content: '▸' / '';
-}
-
-.richtext-body .editor-frame-toggle[aria-expanded="true"]::before {
-  content: '▾' / '';
-}
-
 .richtext-body .reader-collapse > .editor-frame-toggle::before {
+  content: '▸' / '';
   margin-inline-end: .4em;
+}
+
+.richtext-body .reader-collapse > .editor-frame-toggle[aria-expanded="true"]::before {
+  content: '▾' / '';
 }

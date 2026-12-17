@@ -33,7 +33,7 @@ async function dismiss(page: Page) {
 
 const ids = (snapshot: MenuSnapshot) => snapshot.items.map(item => item.kind === 'separator' ? '|' : item.id)
 const clipboardIds = ['copy', 'cut', 'paste', 'paste-plain']
-const formatIds = ['bold', 'italic', 'emphasis', 'small', 'strike']
+const formatIds = ['bold', 'italic', 'emphasis', 'small', 'strike', 'ruby', 'text_color', 'background_color']
 const proseItems = [...clipboardIds, '|', ...formatIds]
 const cellItems = (...commands: string[]) => [...proseItems, '|', ...commands, 'row', 'column', '|', 'delete-block']
 

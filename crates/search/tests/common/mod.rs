@@ -18,6 +18,7 @@ pub fn doc(
     fragments: fields
       .iter()
       .map(|&(field, anchor, text)| Fragment {
+        reading_of: None,
         field: field.into(),
         anchor: anchor.map(str::to_owned),
         text: text.into(),

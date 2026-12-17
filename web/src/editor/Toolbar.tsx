@@ -6,6 +6,7 @@ import { confirmTableMerge, headingCommand, linkCommand, linkSelectionState, sel
 import { sameClipboardTarget } from './editorClipboard.ts'
 import { applyPickedLink } from './editorLinkPaste.ts'
 import type { LinkPickerContext } from './linkPicker.ts'
+import { formatStatus, type OpenFormat } from './formatActions.ts'
 import { schema } from './schema.ts'
 import { clearTableFeedback, tableFeedback } from './tableFeedback.ts'
 import { isTableCellSelection } from './tableNavigation.ts'
@@ -72,9 +73,9 @@ function navigateControls(event: KeyboardEvent, controls: ToolbarControl[]) {
   return next
 }
 
-export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext }: {
+export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext, openFormat }: {
   state?: EditorState; view?: EditorView; title: string; settings: ReactNode; children: ReactNode; revealBody?: boolean
-  active: boolean; linkContext?: LinkPickerContext
+  active: boolean; linkContext?: LinkPickerContext; openFormat: OpenFormat
 }) {
   const id = useId()
   const [selectedId, setSelectedId] = useState(basicTab.id)
@@ -380,13 +381,16 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
     tab?: ToolbarTab) {
     const groups = tab?.groups
     const controls: ToolbarCommand[] = row.commands.map(commandId => toolbarCommands[commandId])
-    const available = controls.map(control => {
+    const formats = controls.map(control => control.kind === 'format' && state && !documentTab
+      ? formatStatus(state, control.format) : undefined)
+    const available = controls.map((control, index) => {
       if (!state || documentTab) return false
       switch (control.kind) {
         case 'command': return control.command(state)
         case 'heading': return allowedHeadings.some(Boolean)
         case 'header-position': return !!table
         case 'link': return !!link?.canApply
+        case 'format': return !!formats[index]?.enabled
       }
     })
     const tabStop = available[focusedIndex] ? focusedIndex : available.indexOf(true)
@@ -433,14 +437,22 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
         return groupLabel === 'ヘッダ' ? select :
           <label key={key} className="richtext-header-position">{control.label}{select}</label>
       }
-      const pressed = control.kind === 'command' ? state && control.pressed?.(state)
+      const { pressed: formatPressed, swatch } = formats[index] ?? {}
+      const pressed = control.kind === 'format' ? formatPressed : control.kind === 'command' ? state && control.pressed?.(state)
         : link?.href != null && link.href.startsWith('sarcdoc:') === control.internal
       return <ToolbarHint key={key} hint={hint} keys={keytips}>
         <button {...props} type="button" aria-pressed={pressed}
           className={control.kind === 'command' && control.symbol ? 'richtext-command-symbol' : undefined}
-          aria-haspopup={control.kind === 'link' ? 'dialog' : undefined}
+          aria-haspopup={control.kind !== 'command' ? 'dialog' : undefined}
           onMouseDown={event => event.preventDefault()}
-          onClick={() => control.kind === 'command' ? run(control.command) : open(control.internal)}>
+          onClick={() => {
+            if (control.kind === 'command') run(control.command)
+            else if (control.kind === 'link') open(control.internal)
+            else if (state) openFormat({ state, format: control.format })
+          }}>
+          {(commandId === 'text_color' || commandId === 'background_color') &&
+            <span aria-hidden="true" className="editor-color-indicator" data-mixed={swatch === 'mixed' || undefined}
+              style={{ backgroundColor: swatch === 'mixed' ? undefined : swatch ?? (commandId === 'text_color' ? 'var(--ink)' : 'var(--surface)') }} />}
           <span aria-hidden="true" className="richtext-command-glyph" data-sample={sample}>{text}</span>
         </button>
       </ToolbarHint>

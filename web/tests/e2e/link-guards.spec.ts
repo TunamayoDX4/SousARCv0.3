@@ -130,7 +130,7 @@ test('同じURLの節移動で設定パネルから本文に戻り、削除済�
   await page.keyboard.press('Control+z')
   await expect(heading).toHaveCount(1)
   await expect(page.getByText(/リンク先の見出しや表が/)).toHaveCount(0)
-  await heading.click({ position: { x: 18, y: 14 } })
+  await heading.click()
   await page.keyboard.press('Home')
   await page.keyboard.insertText('下書き')
   await expect(heading).toContainText('下書き')

@@ -9,6 +9,7 @@ import { editorHeadingAnchor } from './editorAnchors.ts'
 import { sameClipboardTarget, type EditorClipboard } from './editorClipboard.ts'
 import { pointInCell, selectedTextAt } from './editorCoordinates.ts'
 import { copyHeadingLinkItem, editorMenuItems, formatItemIds } from './editorMenuConfig.ts'
+import { formatStatus, type OpenFormat } from './formatActions.ts'
 import { schema } from './schema.ts'
 import type { TableAxisActions } from './tableAxisActions.ts'
 import { splitTableCell } from './tableCommands.ts'
@@ -33,7 +34,7 @@ export function keyboardElement(view: EditorView) {
 }
 
 export function nativeControl(element: Element) {
-  return !!element.closest('input, select, textarea, button')
+  return !!element.closest('input, select, textarea, button:not(.reader-frame-title)')
 }
 
 // Compute the same prospective selection for inspection and invocation. The
@@ -55,7 +56,7 @@ export function editorTarget(view: EditorView, hit: MenuHit, axis: TableAxisActi
   const table = block?.node.type === schema.nodes.table ? block : null
 
   let next = selection
-  if (!keyboard && !code) {
+  if (!keyboard && !code && !element.closest('.reader-frame-title')) {
     if (block && (block.node.type === schema.nodes.horizontal_rule || (table && !cellElement && !element.closest('caption')))) {
       next = NodeSelection.create(doc, block.pos)
     } else {
@@ -82,10 +83,16 @@ function cellSelection(state: EditorState) {
 }
 
 function bindItems(view: EditorView, target: NonNullable<ReturnType<typeof editorTarget>>,
-  clipboard: EditorClipboard, axisActions: TableAxisActions, section: 'body' | 'cell') {
+  clipboard: EditorClipboard, axisActions: TableAxisActions, section: 'body' | 'cell', openFormat?: OpenFormat) {
   const { state, cell, hasContent } = target
   return editorMenuItems(section, hasContent, command => {
     if (!('operation' in command)) {
+      if (command.kind === 'format') {
+        const format = command.format
+        return { disabled: !openFormat || !formatStatus(state, format).enabled, run: () => {
+          if (sameClipboardTarget(view, state)) openFormat?.({ state: view.state, format })
+        } }
+      }
       if (command.kind !== 'command') throw new Error('Expected editor command')
       return { disabled: !command.command(state), run: () => {
         if (sameClipboardTarget(view, state)) command.command(view.state, view.dispatch, view)
@@ -107,7 +114,8 @@ function bindItems(view: EditorView, target: NonNullable<ReturnType<typeof edito
 type EditorHit = MenuHit & { target?: ReturnType<typeof editorTarget> }
 
 export function registerEditorMenu(view: EditorView, axis: TableAxisActions, clipboard: EditorClipboard,
-  confirm: (block: BlockTarget) => void, headingLink?: (anchor: string) => (() => void) | undefined) {
+  confirm: (block: BlockTarget) => void, headingLink?: (anchor: string) => (() => void) | undefined,
+  openFormat?: OpenFormat) {
   // Share one prospective selection between ancestor and descendant layers.
   const targets = new WeakMap<MenuHit, ReturnType<typeof editorTarget>>()
   const body = registerMenuLayer(view.dom, (hit: EditorHit) => {
@@ -115,7 +123,27 @@ export function registerEditorMenu(view: EditorView, axis: TableAxisActions, cli
     targets.set(hit, target)
     if (!target) return [{ op: 'reset' }]
     if (target.code) return []
-    const items = bindItems(view, target, clipboard, axis, 'body')
+    const items = bindItems(view, target, clipboard, axis, 'body', openFormat)
+    const frame = hit.element.closest('[data-frame]')
+    if (frame?.parentNode && openFormat) {
+      const pos = view.posAtDOM(frame.parentNode, Array.prototype.indexOf.call(frame.parentNode.childNodes, frame))
+      const format = target.state.doc.nodeAt(pos)?.type.name
+      if (format === 'box' || format === 'collapse') {
+        items.push({ kind: 'separator' }, {
+          kind: 'action', id: 'frame-settings', label: format === 'box' ? '囲み枠の設定' : '折りたたみの設定',
+          run: () => {
+            if (sameClipboardTarget(view, target.state)) openFormat({ state: view.state, format, pos })
+          },
+        })
+      }
+    }
+    const toggle = hit.element.closest('.reader-heading')?.parentElement
+      ?.querySelector<HTMLButtonElement>(':scope > .editor-frame-toggle')
+    if (toggle) items.push({ kind: 'separator' }, {
+      kind: 'action', id: 'toggle-heading',
+      label: toggle.getAttribute('aria-expanded') === 'true' ? '見出しを折りたたむ' : '見出しを開く',
+      run: () => { if (sameClipboardTarget(view, target.state) && toggle.isConnected) toggle.click() },
+    })
     const copyHeading = target.headingAnchor && headingLink?.(target.headingAnchor)
     if (copyHeading) items.push({ kind: 'separator' }, copyHeadingLinkItem(copyHeading))
     return [{ op: 'add', items }]

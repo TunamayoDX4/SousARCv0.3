@@ -246,7 +246,7 @@
       "patch": {
         "operationId": "editNodes",
         "summary": "ノード操作を原子的に保存",
-        "description": "horizontal_rule を含む部分木を挿入・置換すると、旧版の本文も SSDF v6 になります。新規ノードの key は省略するか、予約した仮IDを指定します。置換では対象のキーを引き継ぎます。",
+        "description": "部分木を変更すると水平線は SSDF v6 以上、折りたたみ・囲み枠・ルビ・文字色・背景色は v7 へ自動昇格します。新規ノードの key は省略するか、予約した仮IDを指定します。置換では対象のキーを引き継ぎます。",
         "parameters": [
           {
             "name": "h",
@@ -2103,7 +2103,7 @@
       },
       "SSDF": {
         "type": "object",
-        "description": "SSDFのschema_versionとdoc-rootを持つ名前付き文書。horizontal_rule を含む本文には v6 が必要です。",
+        "description": "SSDF の名前付き文書。horizontal_rule は v6 以上、collapse、box、ruby、text_color、background_color は v7 が必要です。",
         "properties": {
           "schema_version": {
             "type": "integer",
@@ -2113,7 +2113,8 @@
               3,
               4,
               5,
-              6
+              6,
+              7
             ]
           },
           "doc-root": {
@@ -2146,7 +2147,8 @@
             "schema_version": {
               "enum": [
                 5,
-                6
+                6,
+                7
               ]
             }
           }
@@ -2164,6 +2166,22 @@
               "properties": {
                 "doc-root": {
                   "$ref": "#/components/schemas/PreV6Node"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "schema_version": {
+                  "maximum": 6
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "doc-root": {
+                  "$ref": "#/components/schemas/PreV7Node"
                 }
               }
             }
@@ -2190,7 +2208,7 @@
       },
       "Node": {
         "$ref": "#/components/schemas/EditNode",
-        "description": "SSDFのtypeと永続keyまたはanchorを保持するノード。v6 の水平線には key が必要です。",
+        "description": "SSDF の type と永続 key または anchor を保持するノード。水平線と v7 の新要素には key が必要です。",
         "properties": {
           "children": {
             "type": "array",
@@ -2202,7 +2220,14 @@
         "if": {
           "properties": {
             "type": {
-              "const": "horizontal_rule"
+              "enum": [
+                "horizontal_rule",
+                "collapse",
+                "box",
+                "ruby",
+                "text_color",
+                "background_color"
+              ]
             }
           }
         },
@@ -2253,7 +2278,130 @@
             "key": {}
           },
           "additionalProperties": false
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "collapse",
+                    "box"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "children"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "collapse"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "default_close",
+                "children"
+              ],
+              "properties": {
+                "default_close": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "box"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "kind",
+                "children"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "plain",
+                    "note",
+                    "tip",
+                    "important",
+                    "warning",
+                    "caution"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "ruby"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "reading",
+                "children"
+              ],
+              "properties": {
+                "reading": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "text_color",
+                    "background_color"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "color",
+                "children"
+              ],
+              "properties": {
+                "color": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-f]{6}$"
+                }
+              }
+            }
+          }
+        ]
       },
       "NodeSummary": {
         "type": "object",
@@ -3019,6 +3167,29 @@
             "additionalProperties": false
           }
         ]
+      },
+      "PreV7Node": {
+        "not": {
+          "properties": {
+            "type": {
+              "enum": [
+                "collapse",
+                "box",
+                "ruby",
+                "text_color",
+                "background_color"
+              ]
+            }
+          }
+        },
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreV7Node"
+            }
+          }
+        }
       }
     }
   }

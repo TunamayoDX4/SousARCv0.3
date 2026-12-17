@@ -15,7 +15,10 @@
       { "id": "italic", "command": "italic" },
       { "id": "emphasis", "command": "emphasis" },
       { "id": "small", "command": "small" },
-      { "id": "strike", "command": "strike" }
+      { "id": "strike", "command": "strike" },
+      { "id": "ruby", "command": "ruby" },
+      { "id": "text_color", "command": "text_color" },
+      { "id": "background_color", "command": "background_color" }
     ]
   },
   {

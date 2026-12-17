@@ -27,6 +27,7 @@ test('production basic and table tabs preserve group labels and expose commands 
     { label: 'リスト', commands: ['bullet-list', 'ordered-list'] },
     { label: '引用・リンク', commands: ['quote', 'external-link', 'internal-link'] },
     { label: 'コード', commands: ['inline-code'] },
+    { label: '文字装飾', commands: ['ruby', 'text_color', 'background_color'] },
   ]
   const table = [
     { label: '行', commands: ['row-add', 'row-remove'] },
@@ -54,6 +55,7 @@ test('production keytips are tied to tab and command IDs at each level', () => {
     [['l', '3'], { 'bullet-list': ['1'], 'ordered-list': ['2'] }],
     [['q', '4'], { quote: ['1'], 'external-link': ['2'], 'internal-link': ['3'] }],
     [['g', '5'], { 'inline-code': ['p'] }],
+    [['r', '6'], { ruby: ['1'], text_color: ['2'], background_color: ['3'] }],
   ])
 })
 
@@ -63,8 +65,9 @@ test('the insert tab exposes table, code block and horizontal rule groups with d
     { label: 'テーブル', keys: ['1'], commands: ['insert-table'], commandKeys: { 'insert-table': ['1'] } },
     { label: 'コード', keys: ['2'], commands: ['code-block'], commandKeys: { 'code-block': ['1'] } },
     { label: '分割線', keys: ['3'], commands: ['horizontal-rule'], commandKeys: { 'horizontal-rule': ['1'] } },
+    { label: '枠', keys: ['4'], commands: ['collapse', 'box'], commandKeys: { collapse: ['1'], box: ['2'] } },
   ])
-  assert.deepEqual(tab?.commands, ['insert-table', 'code-block', 'horizontal-rule'])
+  assert.deepEqual(tab?.commands, ['insert-table', 'code-block', 'horizontal-rule', 'collapse', 'box'])
   assert.equal(toolbarCommands['insert-table'].label, '表を挿入')
   assert.deepEqual(getToolbarPresentation('insert-table', 'テーブル'), { text: '表', hint: '表を挿入' })
   assert.equal(getToolbarPresentation('code-block', 'コード').text, 'コードブロック')

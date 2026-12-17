@@ -321,3 +321,35 @@ async fn backfill_and_reader_resolution_follow_the_current_catalog()
   assert_eq!(links(new_key, true, &grant).await?, expected);
   Ok(())
 }
+
+#[test]
+fn ruby_reading_and_original_share_section_and_excerpt()
+-> Result<()> {
+  let ns = Namespace::Owner(Uuid::now_v7());
+  let (key, row) = row(Uuid::now_v7(), None, "novel");
+  let body = from_mock(
+    &key.to_string(),
+    &serde_json::to_vec(&json!({
+      "schema_version":7, "doc-root":{"type":"section","heading":{"level":1,"title":"夜"},
+      "children":[{"type":"collapse","default_close":true,"children":[
+        {"type":"paragraph","children":[
+          {"type":"text","text":"空に"},
+          {"type":"ruby","reading":"つきかげ","children":[{"type":"text","text":"月影"}]},
+          {"type":"text","text":"が差す"}
+        ]}
+      ]}]}
+    }))?,
+  )?;
+  let index = records(ns, key, &row, Some(&body))?;
+  let fragments: Vec<IndexRow> = index
+    .iter()
+    .filter(|(k, _)| k.contains("/body/"))
+    .map(|(_, value)| decode(value))
+    .collect::<Result<_>>()?;
+  assert_eq!(fragments.len(), 2);
+  assert_eq!(fragments[0].text, "空に月影が差す");
+  assert_eq!(fragments[1].text, "つきかげ");
+  assert_eq!(fragments[0].snippet, fragments[1].snippet);
+  assert_eq!(fragments[0].anchor, fragments[1].anchor);
+  Ok(())
+}

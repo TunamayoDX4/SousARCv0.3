@@ -3,6 +3,11 @@ import { toolbarCommands, type ToolbarCommandId } from './toolbarCommands.ts'
 const hints = {
   heading: '見出しのレベルを選択',
   paragraph: '段落として編集',
+  ruby: '選択文字のルビを設定・解除',
+  text_color: '文字色を設定・解除',
+  background_color: '文字の背景色を設定・解除',
+  collapse: '開閉できる範囲を挿入',
+  box: '囲み枠を挿入',
   italic: '斜体を適用',
   bold: '太字を適用',
   small: '小字を適用',

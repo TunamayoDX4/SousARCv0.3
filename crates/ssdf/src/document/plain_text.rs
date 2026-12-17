@@ -123,21 +123,25 @@ impl Snippet {
 }
 
 pub(super) fn inline_text(nodes: &[Inline]) -> String {
-  collect_inline_text(nodes, false)
+  collect_inline_text(nodes, &mut |_, _, _| {})
 }
 
 pub(super) fn export_inline_text(nodes: &[Inline]) -> String {
-  collect_inline_text(nodes, true)
+  collect_inline_text(nodes, &mut |output, reading, _| {
+    output.push('（');
+    output.push_str(reading);
+    output.push('）');
+  })
 }
 
-fn collect_inline_text(
+pub(super) fn collect_inline_text(
   nodes: &[Inline],
-  include_readings: bool,
+  on_ruby: &mut impl FnMut(&mut String, &str, usize),
 ) -> String {
   fn append(
     nodes: &[Inline],
     output: &mut String,
-    include_readings: bool,
+    on_ruby: &mut impl FnMut(&mut String, &str, usize),
   ) {
     for node in nodes {
       match node {
@@ -145,18 +149,17 @@ fn collect_inline_text(
         | Inline::Code { text, .. } => output.push_str(text),
         Inline::Ruby {
           reading, children, ..
-        } if include_readings => {
-          append(children, output, include_readings);
-          output.push('（');
-          output.push_str(reading);
-          output.push('）');
+        } => {
+          let start = output.len();
+          append(children, output, on_ruby);
+          on_ruby(output, reading, start);
         }
-        _ => append(node.children(), output, include_readings),
+        _ => append(node.children(), output, on_ruby),
       }
     }
   }
   let mut text = String::new();
-  append(nodes, &mut text, include_readings);
+  append(nodes, &mut text, on_ruby);
   text
 }
 

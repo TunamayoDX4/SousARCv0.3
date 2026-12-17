@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createElement, type ComponentType } from 'react'
+import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { linkOutlineHeadings } from '../src/editor/linkOutlineTree.ts'
-import { internalHref, type OpenDocumentLink } from '../src/reader/documentLink.ts'
+import { internalHref } from '../src/reader/documentLink.ts'
 import { revealReaderAnchor } from '../src/reader/readerAnchors.ts'
 import { initialTabs, openEntryTab } from '../src/reader/tabs.ts'
 import type { BlockNode, DocumentBody, Entry, SectionNode } from '../src/reader/types.ts'
@@ -47,9 +47,8 @@ test('renders v7 frames and ruby with colors while keeping headings directly ins
     server: { middlewareMode: true, ws: false },
   })
   try {
-    const { DocumentContent }: { DocumentContent: ComponentType<{
-      body: DocumentBody; tabId: number; onDocumentLink: OpenDocumentLink
-    }> } = await server.ssrLoadModule('/src/reader/DocumentContent.tsx')
+    const { DocumentContent } = await server.ssrLoadModule('/src/reader/DocumentContent.tsx') as
+      typeof import('../src/reader/DocumentContent.tsx')
     const markup = renderToStaticMarkup(createElement(DocumentContent, { body, tabId: 7, onDocumentLink: () => {} }))
     assert.ok(markup.includes(`id="reader-anchor-7-${root}" data-anchor="${root}"><h1 class="reader-heading">本文</h1>`))
     assert.ok(markup.includes(`id="reader-anchor-7-${nested}" data-anchor="${nested}"><h2 class="reader-heading">月影</h2>`))

@@ -132,7 +132,13 @@ fn v7_keys_survive_storage_and_drive_links_headings_and_search()
     paragraph["key"],
     "月影"
   ])));
-  assert!(!search.iter().any(|item| item[3] == "つきかげ"));
+  assert!(search.contains(&json!([
+    "body",
+    nested["anchor"],
+    paragraph["key"],
+    "つきかげ"
+  ])));
+  assert!(search.iter().any(|item| item[3] == "そら"));
   assert_eq!(
     doc.collection_snippet("Root").as_deref(),
     Some("場面 <1>\n文書 & 補足\n月夜\n月影\n表題…")

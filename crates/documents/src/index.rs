@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sousarc_model::{Hit, User};
 use sousarc_search::normalize;
 use sousarc_ssdf::{
-  Document, analyze_overview, search_fields, unpack,
+  Document, analyze_overview, searchable_nodes, unpack,
 };
 use sousarc_store::{Batch, Record, SharedStore};
 use std::{collections::BTreeMap, fmt::Write};
@@ -61,6 +61,7 @@ impl IndexRow {
     field: String,
     anchor: Option<String>,
     text: &str,
+    source: &str,
   ) -> Option<Self> {
     let normalized = normalize(text);
     if normalized.is_empty() {
@@ -72,7 +73,7 @@ impl IndexRow {
       field,
       anchor,
       text: normalized,
-      snippet: excerpt(text),
+      snippet: excerpt(source),
     })
   }
 
@@ -122,37 +123,68 @@ pub(crate) fn records(
   );
   let prefix = prefix(namespace, workshop);
   let mut records = Vec::new();
-  let mut add =
-    |ordinal, field: &str, anchor, text: &str| -> Result<()> {
-      if let Some(index) =
-        IndexRow::new(key, ordinal, field.into(), anchor, text)
-      {
-        records.push(index.record(&prefix)?);
-      }
-      Ok(())
-    };
-  add(0, "title", None, &row.entry.title)?;
+  let mut add = |ordinal,
+                 field: &str,
+                 anchor,
+                 text: &str,
+                 source: &str|
+   -> Result<()> {
+    if let Some(index) = IndexRow::new(
+      key,
+      ordinal,
+      field.into(),
+      anchor,
+      text,
+      source,
+    ) {
+      records.push(index.record(&prefix)?);
+    }
+    Ok(())
+  };
+  add(0, "title", None, &row.entry.title, &row.entry.title)?;
   if let Some(id) = &row.entry.id {
-    add(1, "id", None, id)?;
+    add(1, "id", None, id, id)?;
   }
   if let Some(summary) = &row.short_summary {
-    add(0, "summary", None, summary)?;
+    add(0, "summary", None, summary, summary)?;
   }
   let overview =
     row.overview_markdown.as_deref().map(analyze_overview);
   if let Some(overview) = &overview {
     for (ordinal, block) in overview.blocks.iter().enumerate() {
-      add(ordinal, "overview", None, block)?;
+      add(ordinal, "overview", None, block, block)?;
     }
   }
   let mut lead = None;
   if let Some(body) = body {
-    for (ordinal, (field, anchor, text)) in
-      search_fields(body).into_iter().enumerate()
-    {
-      add(ordinal, &field, Some(anchor), &text)?;
-      if lead.is_none() && field == "body" {
-        lead = Some(excerpt(&text));
+    let mut ordinal = 0;
+    for node in searchable_nodes(body) {
+      if lead.is_none() && node.field == "body" {
+        lead = Some(excerpt(&node.text));
+      }
+      add(
+        ordinal,
+        node.field,
+        Some(node.anchor.clone()),
+        &node.text,
+        &node.text,
+      )?;
+      ordinal += 1;
+      for (offset, reading) in &node.readings {
+        // Start close enough to include the base even in a long paragraph.
+        let start = node.text[..*offset]
+          .char_indices()
+          .rev()
+          .nth(39)
+          .map_or(0, |(i, _)| i);
+        add(
+          ordinal,
+          node.field,
+          Some(node.anchor.clone()),
+          reading,
+          &node.text[start..],
+        )?;
+        ordinal += 1;
       }
     }
   }

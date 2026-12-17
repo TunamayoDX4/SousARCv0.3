@@ -4,7 +4,7 @@ import { history, redo, redoDepth, undo, undoDepth } from 'prosemirror-history'
 import type { Node as PMNode } from 'prosemirror-model'
 import { EditorState, TextSelection, type Command, type Transaction } from 'prosemirror-state'
 import type { DecorationSet, EditorView } from 'prosemirror-view'
-import { framePlugin, insertFrame, revealEditorAnchor, updateFrame } from '../src/editor/blockFrames.ts'
+import { framePlugin, insertFrame, revealEditorAnchor, toggleFold, updateFrame } from '../src/editor/blockFrames.ts'
 import { scrollEditorAnchor } from '../src/editor/editorAnchors.ts'
 import { editorInputPlugin } from '../src/editor/editorInput.ts'
 import { frameSpecs } from '../src/editor/frameSpecs.ts'
@@ -62,6 +62,7 @@ function editor(...children: PMNode[]) {
     return result.dom as unknown as ElementStub
   }
   function toggle(type: string, index = 0) {
+    if (type.endsWith('heading')) return toggleFold(view, at(type, index) - 1)
     const button = nodeView(type, index).children[0]
     assert.equal(button.tagName, 'button')
     assert.equal(button.hidden, false)
@@ -78,7 +79,14 @@ function editor(...children: PMNode[]) {
   return { view, dispatch, run, at, nodeView, toggle, select, press,
     get state() { return state },
     get blocks() { return state.doc.firstChild!.children.slice(1) },
-    expanded(type: string, index = 0) { return nodeView(type, index).children[0].attrs.get('aria-expanded') },
+    expanded(type: string, index = 0) {
+      if (!type.endsWith('heading')) return nodeView(type, index).children[0].attrs.get('aria-expanded')
+      const pos = at(type, index)
+      const set = framePlugin.props.decorations!.call(framePlugin, state) as DecorationSet
+      const widget = set.find(pos, pos).find(d => d.from === pos && d.to === pos)
+      assert.ok(widget)
+      return String(!widget.spec.folded)
+    },
   }
 }
 
@@ -273,4 +281,17 @@ test('both frame types support hard breaks, splitting, deleting empty paragraphs
       assert.equal(e.blocks[0].firstChild!.type.name, result)
     }
   }
+})
+
+test('body search opens matching section content but preserves folds in subordinate sections', () => {
+  const e = editor(section(key(2), n.collapse.create(null, p('月影')),
+    section(key(3), n.collapse.create(null, p('別の本文')))))
+  e.toggle('collapse', 1)
+  e.toggle('collapse')
+  e.toggle('heading')
+  revealEditorAnchor(e.view, key(2), true)
+  assert.equal(e.expanded('heading'), 'true')
+  assert.equal(e.expanded('collapse'), 'true')
+  assert.equal(e.expanded('collapse', 1), 'false')
+  assert.equal(undoDepth(e.state), 0)
 })

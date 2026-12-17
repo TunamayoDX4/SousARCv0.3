@@ -1,7 +1,12 @@
+import type { AnchorRequest } from '../reader/tabs.ts'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { EditorState } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import type { EditableBody } from '../reader/types.ts'
+import { FormatDialog } from './FormatDialog'
+import type { FormatRequest } from './formatActions.ts'
+import { sameClipboardTarget } from './editorClipboard.ts'
+import { revealEditorAnchor } from './blockFrames.ts'
 import { codeBlockView } from './codeBlock'
 import { docToBody } from './adapter.ts'
 import { EditorContextMenu, type HeadingLinkActions } from './EditorContextMenu'
@@ -13,6 +18,8 @@ import { Toolbar } from './Toolbar.tsx'
 import 'prosemirror-view/style/prosemirror.css'
 import 'prosemirror-gapcursor/style/gapcursor.css'
 import './codeBlock.css'
+import './inlineFormats.css'
+import './blockFrames.css'
 import './richtext.css'
 import './tableHover.css'
 
@@ -24,7 +31,7 @@ export function forgetEditorSession(sessionId: string) {
 
 interface Props {
   active?: boolean
-  anchorRequest?: { anchor: string }
+  anchorRequest?: AnchorRequest
   onAnchorHandled?: () => void
   headingLinks?: HeadingLinkActions
   linkContext?: LinkPickerContext
@@ -74,10 +81,20 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
   }, [sessionId, hasBody])
 
   const view = editor?.view
+  const [format, setFormat] = useState<FormatRequest | null>(null)
+  const currentFormat = format && view && active && sameClipboardTarget(view, format.state) ? format : null
+  const restoreSelection = useRef(false)
+  useLayoutEffect(() => {
+    if (format && !currentFormat) setFormat(null)
+    if (restoreSelection.current && !currentFormat && active && view && !view.isDestroyed) view.focus()
+    restoreSelection.current = !!currentFormat
+  }, [active, format, currentFormat, view])
+
   useLayoutEffect(() => {
     const surface = hasBody ? view?.dom : host.current
     if (!active || !anchorRequest || handledAnchor.current === anchorRequest || !surface || view?.isDestroyed) return
     const follow = () => {
+      if (view) revealEditorAnchor(view, anchorRequest.anchor, anchorRequest.bodySearch)
       const result = scrollEditorAnchor(surface, anchorRequest.anchor)
       if (result === 'hidden') return false
       handledAnchor.current = anchorRequest
@@ -98,12 +115,17 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
 
   return <div className="richtext-editor" onKeyDownCapture={clearMissingAnchor} onPointerDownCapture={clearMissingAnchor}>
     <Toolbar state={editor?.state} view={view} title={title} settings={children} active={active}
-      linkContext={linkContext} revealBody={active && !!anchorRequest}>
+      openFormat={setFormat} linkContext={linkContext} revealBody={active && !!anchorRequest}>
       {hasBody ? <div className="richtext-stage" ref={host} />
         : <div className="editor-empty" ref={host}><p>本文はありません。</p>
             <button type="button" onClick={onAddBody}>本文を追加</button></div>}
     </Toolbar>
-    <EditorContextMenu active={active} view={view} axisActions={tableAxisActions} headingLinks={headingLinks} />
+    {currentFormat && view && <FormatDialog request={currentFormat} close={() => setFormat(null)}
+      apply={command => {
+        if (sameClipboardTarget(view, currentFormat.state)) command(view.state, view.dispatch, view)
+        setFormat(null)
+      }} />}
+    <EditorContextMenu openFormat={setFormat} active={active} view={view} axisActions={tableAxisActions} headingLinks={headingLinks} />
     {active && anchorMissing && <div className="editor-clipboard-notice" role="status">リンク先の見出しや表が編集中の本文に見つかりません。</div>}
   </div>
 }

@@ -821,8 +821,8 @@ test('基本リボンの見本とグループを表示し、マウスとキー�
   const editor = form(page)
   const body = bodyEditor(page)
   const toolbar = editor.getByRole('toolbar', { name: '本文の書式' })
-  await expect(toolbar.getByRole('group')).toHaveCount(6)
-  for (const name of ['段落', '強調', '打消', 'リスト', '引用・リンク', 'コード']) {
+  await expect(toolbar.getByRole('group')).toHaveCount(7)
+  for (const name of ['段落', '強調', '打消', 'リスト', '引用・リンク', 'コード', '文字装飾']) {
     await expect(toolbar.getByRole('group', { name, exact: true })).toBeVisible()
   }
   const emphasis = toolbar.getByRole('group', { name: '強調', exact: true })
@@ -1360,12 +1360,19 @@ test('表の選択とタブの横スクロールで本文の位置を保つ', as
   const commandStrip = editor.getByRole('tabpanel', { name: '基本', exact: true }).locator('..')
   expect(await commandStrip.evaluate(strip => strip.scrollWidth - strip.clientWidth)).toBeGreaterThan(0)
   const first = toolbar.getByRole('combobox', { name: '見出し', exact: true })
-  const last = button(toolbar, '行内コード')
+  const last = button(toolbar, '背景色')
   await first.press('End')
   await expect(last).toBeFocused()
   await expect(last).toBeInViewport()
   expect(await commandStrip.evaluate(strip => strip.scrollLeft)).toBeGreaterThan(0)
   await last.press('ArrowLeft')
+  const foreground = button(toolbar, '文字色')
+  await expect(foreground).toBeFocused()
+  // The caret has no ruby, so left skips the disabled reading command.
+  await foreground.press('ArrowLeft')
+  const inlineCode = button(toolbar, '行内コード')
+  await expect(inlineCode).toBeFocused()
+  await inlineCode.press('ArrowLeft')
   const internalLink = button(toolbar, '内部リンク')
   await expect(internalLink).toBeFocused()
   await internalLink.press('Home')
@@ -1576,7 +1583,7 @@ test('行末のMarkdown確定を取り消し、段落内改行とリストを保
   await page.reload()
   const reader = article(page, title)
   await expect(reader.locator('h2')).toHaveText(heading)
-  await expect(reader.locator('section:has(> h2) > p').first().locator('br')).toHaveCount(1)
+  await expect(reader.locator('section:has(> h2) > details > .reader-section-body > p').first().locator('br')).toHaveCount(1)
   await expect(reader.locator('.reader-content li')).toHaveText(items)
   await expect(reader.locator('.reader-content li').nth(1).locator('br')).toHaveCount(1)
 })
@@ -1629,7 +1636,7 @@ test('段落とリストの余白から連続削除しても、残りの本文�
   const reader = article(page, title).locator('.reader-content')
   await expect(reader.locator('hr')).toHaveCount(1)
   await expect(reader.locator('ul li')).toHaveText(['りんご', '洋'])
-  await expect(reader.locator('section > p')).toHaveText('覚え')
+  await expect(reader.locator('.reader-section-body > p')).toHaveText('覚え')
 })
 
 test('空の見出しを段落に変え、リストの中間にある空項目を直接削除できる', async ({ page, library }) => {
@@ -1772,7 +1779,7 @@ test('Eを一段戻して削除するとCの下にDとFが並び、保存後も�
   await page.reload()
   const reader = article(page, title).locator('.reader-content')
   for (const tag of ['ul', 'ol']) {
-    const outer = reader.locator(`section > ${tag} > li`)
+    const outer = reader.locator(`.reader-section-body > ${tag} > li`)
     await expect(outer).toHaveCount(3)
     await expect(outer.last().locator(`:scope > ${tag} > li`)).toHaveText(['D', 'F'])
   }
@@ -1813,9 +1820,9 @@ test('入れ子の空項目をBackspaceで一段戻して段落に変え、保�
   await page.reload()
   const reader = article(page, title).locator('.reader-content')
   for (const tag of ['ul', 'ol'] as const) {
-    await expect(reader.locator(`section > ${tag} > li > p`)).toHaveText(['A', 'B', 'C'])
-    await expect(reader.locator(`section > ${tag} > li > ${tag} > li`)).toHaveText('D')
-    await expect(reader.locator(`section > ${tag} + p`)).toHaveText(tag + 'の次の段落')
+    await expect(reader.locator(`.reader-section-body > ${tag} > li > p`)).toHaveText(['A', 'B', 'C'])
+    await expect(reader.locator(`.reader-section-body > ${tag} > li > ${tag} > li`)).toHaveText('D')
+    await expect(reader.locator(`.reader-section-body > ${tag} + p`)).toHaveText(tag + 'の次の段落')
   }
 })
 
@@ -2310,7 +2317,7 @@ test('水平線をボタンと記法で挿入し、保存・閲覧・再編集�
   const body = bodyEditor(page)
   await body.locator('p').click()
   await ribbonTab(form(page), '挿入').click()
-  for (const name of ['テーブル', 'コード', '分割線']) {
+  for (const name of ['テーブル', 'コード', '分割線', '枠']) {
     await expect(form(page).getByRole('group', { name, exact: true })).toBeVisible()
   }
   await button(form(page), '水平線').click()

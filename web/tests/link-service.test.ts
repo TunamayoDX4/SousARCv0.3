@@ -114,3 +114,17 @@ test('clipboard rejection returns the same URL for manual copy', async t => {
   navigator.clipboard.writeText = async () => { throw new Error('denied') }
   assert.deepEqual(await copyDocumentLink(breadcrumbs, section), { copied: false, url: url + '#' + section })
 })
+
+test('a section or table inside nested frames can be selected as a link target', () => {
+  const frames: DocumentBody = {
+    schema_version: 7,
+    'doc-root': { ...body['doc-root'], anchor: 'BBBBBBBBBBA', children: [
+      { type: 'collapse', default_close: true, children: [{ type: 'box', kind: 'tip', children: [
+        { ...body['doc-root'], heading: { level: 2, title: '節' } },
+      ] }] },
+    ] },
+  }
+  assert.ok(hasAnchor(frames, section, 'section'))
+  assert.ok(hasAnchor(frames, table, 'table'))
+  assert.equal(hasAnchor(frames, table, 'section'), false)
+})

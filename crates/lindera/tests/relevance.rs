@@ -58,11 +58,13 @@ impl Sample {
     };
     let mut fragments = vec![
       Fragment {
+        reading_of: None,
         field: "title".into(),
         anchor: None,
         text: self.title.clone(),
       },
       Fragment {
+        reading_of: None,
         field: "id".into(),
         anchor: None,
         text: self.id.clone(),
@@ -72,6 +74,7 @@ impl Sample {
       analyze_overview(&legacy_overview(&self.summary));
     fragments.extend(overview.blocks.into_iter().map(|text| {
       Fragment {
+        reading_of: None,
         field: "overview".into(),
         anchor: None,
         text,
@@ -83,6 +86,7 @@ impl Sample {
     )?;
     fragments.extend(search_fields(&document).into_iter().map(
       |(field, anchor, text)| Fragment {
+        reading_of: None,
         field,
         anchor: Some(anchor),
         text,

@@ -114,7 +114,7 @@ test('editor configuration validates the command, section/item identity and cond
   const table = [...editorMenuItems('body', true, bind), ...editorMenuItems('cell', true, bind)]
   assert.deepEqual(table.filter(item => item.kind === 'submenu').map(item => item.label), ['行の操作', '列の操作'])
   assert.deepEqual(table.filter(item => item.kind === 'action').map(item => item.label),
-    ['コピー', '切り取り', '貼り付け', '書式なし貼り付け', '太字', '斜体', '傍点', '小字', '打ち消し線'])
+    ['コピー', '切り取り', '貼り付け', '書式なし貼り付け', '太字', '斜体', '傍点', '小字', '打ち消し線', 'ルビ', '文字色', '背景色'])
   for (const [axis, name] of [['row', '行'], ['column', '列']]) {
     const group = table.find(item => item.kind === 'submenu' && item.id === axis)
     assert.ok(group?.kind === 'submenu')
@@ -133,7 +133,7 @@ test('the cell layer uses the prospective selection for inspection, right-click 
     const items = resolveMenu(hit(key))
     const labels = items.map(item => item.kind === 'separator' ? '|' : item.label)
     assert.deepEqual(labels.slice(labels.indexOf('打ち消し線')),
-      ['打ち消し線', '|', ...(label ? [label] : []), '行の操作', '列の操作', '|', '削除'])
+      ['打ち消し線', 'ルビ', '文字色', '背景色', '|', ...(label ? [label] : []), '行の操作', '列の操作', '|', '削除'])
     assert.equal(action(items, 'delete-block').danger, true)
     assert.equal(view.state, before)
   }

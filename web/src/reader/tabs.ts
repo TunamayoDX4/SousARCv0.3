@@ -107,10 +107,10 @@ function editingDocument(state: Tabs, key: string) {
   return state.tabs.find(tab => tab.editor?.mode === 'update' && tab.editor.entry.key === key)
 }
 
-function openEditedDocument(state: Tabs, editor: ReaderTab, anchor: string | null) {
+function openEditedDocument(state: Tabs, editor: ReaderTab, anchor: string | null, bodySearch = false) {
   const next = selectTab(state, editor.id)
   return anchor === null && !editor.anchorRequest ? next : updateTab(next, editor.id, {
-    anchorRequest: anchor === null ? undefined : { anchor },
+    anchorRequest: anchor === null ? undefined : { anchor, ...(bodySearch && { bodySearch: true }) },
   })
 }
 
@@ -163,7 +163,7 @@ export function openEntryTab(state: Tabs, sourceId: number, entry: Entry, worksh
   const source = state.tabs.find(tab => tab.id === sourceId)
   if (!source) return state
   const editor = editingDocument(state, entry.key)
-  if (editor) return openEditedDocument(state, editor, anchor)
+  if (editor) return openEditedDocument(state, editor, anchor, bodySearch)
   const next = readingTab(state, sourceId, workshop)
   const sameDocument = !source.editor && source.selection !== 'first' && source.selection?.key === entry.key
   return updateTab(next, next.active, { selection: reference(entry), workshop: entry.workshop ?? workshop,

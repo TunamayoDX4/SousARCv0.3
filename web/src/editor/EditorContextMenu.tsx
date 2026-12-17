@@ -8,6 +8,7 @@ import { EditorClipboard, sameClipboardTarget } from './editorClipboard.ts'
 import { resolveMenu } from '../reader/menuStack.ts'
 import { copyHeadingLinkId } from './editorMenuConfig.ts'
 import { registerEditorMenu, editorTarget, keyboardElement, nativeControl, removeTarget, type BlockTarget } from './editorMenuTarget.ts'
+import type { OpenFormat } from './formatActions.ts'
 import { schema } from './schema.ts'
 import type { TableAxisActions } from './tableAxisActions.ts'
 import './editorContextMenu.css'
@@ -48,8 +49,8 @@ function ConfirmDeletion({ target, view, close }: { target: BlockTarget; view: E
   </dialog>
 }
 
-export function EditorContextMenu({ view, axisActions, active = true, headingLinks }: {
-  view?: EditorView; axisActions: TableAxisActions; active?: boolean; headingLinks?: HeadingLinkActions
+export function EditorContextMenu({ view, axisActions, active = true, headingLinks, openFormat }: {
+  view?: EditorView; axisActions: TableAxisActions; active?: boolean; headingLinks?: HeadingLinkActions; openFormat?: OpenFormat
 }) {
   const [menu, setMenu] = useState<Invocation | null>(null)
   const [pending, setPending] = useState<BlockTarget | null>(null)
@@ -93,7 +94,7 @@ export function EditorContextMenu({ view, axisActions, active = true, headingLin
     }
 
     const unregister = registerEditorMenu(view, axisActions, actions, setPending,
-      anchor => linkActions.current?.canCopy(anchor) ? () => void copyHeading(anchor) : undefined)
+      anchor => linkActions.current?.canCopy(anchor) ? () => void copyHeading(anchor) : undefined, openFormat)
     function open(event: MouseEvent | KeyboardEvent) {
       if (!view || view.isDestroyed || !(event.target instanceof Element) || nativeControl(event.target)) return
       const keyboard = 'key' in event || (!event.clientX && !event.clientY && event.target === dom)
@@ -151,7 +152,7 @@ export function EditorContextMenu({ view, axisActions, active = true, headingLin
       copying.current?.abort()
       clipboard.current = null
     }
-  }, [view, axisActions])
+  }, [view, axisActions, openFormat])
 
   useLayoutEffect(() => {
     if (!active) {

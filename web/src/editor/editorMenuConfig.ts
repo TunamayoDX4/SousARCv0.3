@@ -29,6 +29,7 @@ const clipboardCommands = {
 const commands = {
   ...clipboardCommands,
   bold: toolbarCommands.bold, emphasis: toolbarCommands.emphasis, italic: toolbarCommands.italic,
+  ruby: toolbarCommands.ruby, text_color: toolbarCommands.text_color, background_color: toolbarCommands.background_color,
   small: toolbarCommands.small, strike: toolbarCommands.strike,
   'cell-merge': { ...toolbarCommands['cell-merge'], label: 'セル結合' },
   'cell-split': { ...toolbarCommands['cell-split'], label: '結合の解除' },

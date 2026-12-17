@@ -74,6 +74,13 @@ function rubyTarget(state: EditorState) {
     existing = ruby
     break
   }
+  // A partial overlap would split an existing reading across unrelated bases.
+  if (!existing) {
+    for (const edge of [$from, $to]) {
+      const mark = edge.nodeBefore && type.isInSet(edge.nodeBefore.marks)
+      if (mark && edge.nodeAfter && mark.isInSet(edge.nodeAfter.marks)) return null
+    }
+  }
   if (from === to || doc.slice(from, to).content.content.some(rubyLineBoundary)) return null
   const base = doc.textBetween(from, to)
   return base.length ? { from, to, base, existing } : null
@@ -105,14 +112,6 @@ export function applyRuby(reading: string | null): Command {
 
 function colorRanges(state: EditorState, type: MarkType): Range[] {
   const { doc, selection } = state
-  if (selection.empty) {
-    if (!(selection instanceof TextSelection)) return []
-    const { $from } = selection
-    const mark = type.isInSet(state.storedMarks ?? $from.marks())
-    if (!mark || !$from.parent.type.allowsMarkType(type)) return []
-    const range = markRange($from, mark)
-    return range.from < range.to ? [range] : []
-  }
   // A table rectangle exposes each selected owner as its own selection range.
   const rectangle = selection instanceof TableRangeSelection ? selection :
     TableRangeSelection.between(selection.$anchor, selection.$head)
@@ -134,6 +133,11 @@ function colorRanges(state: EditorState, type: MarkType): Range[] {
 export function colorSelection(state: EditorState, name: ColorName): string | null | 'mixed' | undefined {
   const type = schema.marks[name]
   if (!type) return undefined
+  if (state.selection.empty) {
+    const cursor = state.selection instanceof TextSelection && state.selection.$cursor
+    if (!cursor || !cursor.parent.type.allowsMarkType(type)) return undefined
+    return type.isInSet(state.storedMarks ?? cursor.marks())?.attrs.color ?? null
+  }
   const ranges = colorRanges(state, type)
   const colors = new Set<string | null>()
   for (const { from, to } of ranges) {
@@ -150,6 +154,15 @@ export function applyColor(name: ColorName, color: string | null): Command {
   return (state, dispatch) => {
     const type = schema.marks[name]
     if (!type || (color !== null && !hexColor.test(color))) return false
+    if (state.selection.empty) {
+      const current = colorSelection(state, name)
+      if (current === undefined) return false
+      if (dispatch && current !== color) {
+        const tr = closeHistory(state.tr)
+        dispatch(color === null ? tr.removeStoredMark(type) : tr.addStoredMark(type.create({ key: newKey(), color })))
+      }
+      return true
+    }
     const ranges = colorRanges(state, type)
     if (!ranges.length || (color === null && !ranges.some(({ from, to }) => state.doc.rangeHasMark(from, to, type)))) return false
     if (!dispatch || (color !== null && color === colorSelection(state, name))) return true

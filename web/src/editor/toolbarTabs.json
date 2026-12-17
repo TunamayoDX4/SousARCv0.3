@@ -21,7 +21,9 @@
         { "label": "引用・リンク", "keys": ["q", "4"], "commands": ["quote", "external-link", "internal-link"],
           "commandKeys": { "quote": ["1"], "external-link": ["2"], "internal-link": ["3"] } },
         { "label": "コード", "keys": ["g", "5"], "commands": ["inline-code"],
-          "commandKeys": { "inline-code": ["p"] } }
+          "commandKeys": { "inline-code": ["p"] } },
+        { "label": "文字装飾", "keys": ["r", "6"], "commands": ["ruby", "text_color", "background_color"],
+          "commandKeys": { "ruby": ["1"], "text_color": ["2"], "background_color": ["3"] } }
       ]
     },
     {
@@ -34,7 +36,9 @@
         { "label": "コード", "keys": ["2"], "commands": ["code-block"],
           "commandKeys": { "code-block": ["1"] } },
         { "label": "分割線", "keys": ["3"], "commands": ["horizontal-rule"],
-          "commandKeys": { "horizontal-rule": ["1"] } }
+          "commandKeys": { "horizontal-rule": ["1"] } },
+        { "label": "枠", "keys": ["4"], "commands": ["collapse", "box"],
+          "commandKeys": { "collapse": ["1"], "box": ["2"] } }
       ]
     },
     { "id": "functions", "label": "関数", "commands": [] },

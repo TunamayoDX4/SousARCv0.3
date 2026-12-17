@@ -1,3 +1,4 @@
+import type { AnchorRequest } from '../reader/tabs.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { emptyDescriptions } from '../descriptions.ts'
 import { readerRoutes } from '../reader/api'
@@ -62,7 +63,7 @@ export interface EditorProps {
   onSaved: (receipt: SaveReceipt) => void
   onExit: () => void
   active?: boolean
-  anchorRequest?: { anchor: string }
+  anchorRequest?: AnchorRequest
   onAnchorHandled?: () => void
   onOpenLink?: OpenLinkedEntry
 }

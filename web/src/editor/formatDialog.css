@@ -1,0 +1,36 @@
+.editor-format-window { --window-widget-width: 24rem; }
+.editor-format-form, .editor-format-form label { display: grid; gap: .4rem; grid-template-columns: minmax(0, 1fr); }
+.editor-format-form { gap: .9rem; }
+.editor-format-form .editor-frame-check { display: flex; align-items: center; }
+.editor-format-form :is(input:not([type="checkbox"]), select) {
+  min-width: 0;
+  padding: .45rem;
+  border: 1px solid var(--border);
+  border-radius: .25rem;
+  color: var(--ink);
+  background: var(--input);
+  font: inherit;
+}
+.editor-format-form p { margin: 0; font-size: .87rem; }
+.editor-ruby-example {
+  padding: .75rem;
+  font-size: 1.3rem;
+  text-align: center;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: .25rem;
+}
+.editor-format-actions { display: flex; gap: .45rem; flex-wrap: wrap; justify-content: flex-end; }
+.editor-format-actions button { padding: .35rem .65rem; font: inherit; }
+.editor-format-actions button:nth-last-child(3) { margin-right: auto; }
+.editor-format-actions button[type="submit"]:enabled { background: var(--green); color: white; border-color: var(--green); }
+.editor-color-indicator {
+  display: inline-block;
+  width: .72rem;
+  height: .72rem;
+  margin-inline-end: .3rem;
+  border-radius: .15rem;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
+  vertical-align: -.05rem;
+}
+.editor-color-indicator[data-mixed] { background: linear-gradient(135deg, #ba6167 50%, #457dc2 50%); }

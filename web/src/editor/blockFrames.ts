@@ -114,7 +114,22 @@ function foldState(doc: PMNode, closed: Set<number>) {
       decorations.push(Decoration.node(pos, pos + node.nodeSize, { 'data-editor-folded': 'true' }))
     }
     if (isSection(node)) {
-      decorations.push(Decoration.node(pos + 1, pos + 1 + node.firstChild!.nodeSize, {}, { folded }))
+      // Keep the control outside the editable heading, including when the whole
+      // textblock is selected for replacement or copied to the clipboard.
+      const title = node.firstChild!.textContent
+      decorations.push(Decoration.widget(pos + 1, (view, getPos) => {
+        const button = toggleButton(view.dom.ownerDocument, () => {
+          const at = getPos()
+          if (at !== undefined) toggleFold(view, at - 1)
+        })
+        // Keep the native Tab path through the editor. Shift+F10 on the
+        // heading exposes this action to keyboard users.
+        button.tabIndex = -1
+        const label = folded ? '見出しを開く' : '見出しを折りたたむ'
+        button.setAttribute('aria-expanded', String(!folded))
+        button.setAttribute('aria-label', title ? `${label} (${title})` : label)
+        return button
+      }, { key: `heading-${folded}-${title}`, folded, stopEvent: () => true }))
     } else if (folded) {
       decorations.push(Decoration.node(pos, pos + node.nodeSize, {}, { folded }))
     }
@@ -151,7 +166,7 @@ function inFoldedBody($pos: ResolvedPos, pos: number, node: PMNode) {
   return offset >= bodyStart && offset < node.nodeSize
 }
 
-function toggleFold(view: EditorView, pos: number) {
+export function toggleFold(view: EditorView, pos: number) {
   if (view.isDestroyed || view.composing) return
   const { state } = view
   const node = state.doc.nodeAt(pos)
@@ -221,36 +236,6 @@ const frameView: NodeViewConstructor = (node, view, getPos, decorations) => {
   }
 }
 
-const headingView: NodeViewConstructor = (node, view, getPos, decorations) => {
-  const doc = view.dom.ownerDocument
-  const level = node.type.name === 'root_heading' ? 1 : node.attrs.level
-  const dom = doc.createElement('h' + level)
-  dom.className = 'reader-heading'
-  const contentDOM = doc.createElement('span')
-  const toggle = toggleButton(doc, () => {
-    const pos = getPos()
-    // The heading is always the section's first child.
-    if (pos !== undefined) toggleFold(view, pos - 1)
-  })
-  dom.append(toggle, contentDOM)
-
-  function update(current: PMNode, decorations: readonly Decoration[]) {
-    if (current.type.name !== 'root_heading' && current.attrs.level !== level) return false
-    const folding = decorations.find(decoration => typeof decoration.spec.folded === 'boolean')?.spec.folded
-    toggle.hidden = folding === undefined
-    toggle.setAttribute('aria-expanded', String(!folding))
-    const label = folding ? '見出しを開く' : '見出しを折りたたむ'
-    toggle.setAttribute('aria-label', current.textContent ? `${label} (${current.textContent})` : label)
-    return true
-  }
-  update(node, decorations)
-  return {
-    dom, contentDOM, update,
-    stopEvent: event => toggle.contains(event.target as Node),
-    ignoreMutation: mutation => mutation.type !== 'selection' && toggle.contains(mutation.target),
-  }
-}
-
 export const framePlugin = new Plugin({
   key: frameKey,
   state: {
@@ -262,7 +247,7 @@ export const framePlugin = new Plugin({
   },
   props: {
     decorations: state => frameKey.getState(state)?.decorations,
-    nodeViews: { collapse: frameView, box: frameView, heading: headingView, root_heading: headingView },
+    nodeViews: { collapse: frameView, box: frameView },
   },
 })
 
@@ -274,7 +259,7 @@ export function atFoldedHeadingEnd(state: EditorState) {
     frameKey.getState(state)?.closed.has(cursor.before(-1)) === true
 }
 
-export function revealEditorAnchor(view: EditorView, anchor: string): void {
+export function revealEditorAnchor(view: EditorView, anchor: string, bodySearch = false): void {
   if (!readAnchor('#' + anchor) || view.isDestroyed) return
   const { state } = view
   const folded = frameKey.getState(state)?.closed
@@ -292,5 +277,16 @@ export function revealEditorAnchor(view: EditorView, anchor: string): void {
   const $pos = state.doc.resolve(target)
   const closed = new Set(folded)
   for (let depth = 1; depth <= $pos.depth; depth++) closed.delete($pos.before(depth))
+  if (bodySearch) {
+    const start = target
+    const section = state.doc.nodeAt(start)!
+    if (isSection(section)) {
+      closed.delete(start)
+      section.descendants((child, offset) => {
+        if (isSection(child) || child.isTextblock || child.type.name === 'table') return false
+        closed.delete(start + 1 + offset)
+      })
+    }
+  }
   if (closed.size !== folded.size) view.dispatch(state.tr.setMeta(frameKey, closed).setMeta('addToHistory', false))
 }
