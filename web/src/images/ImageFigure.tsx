@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { ImageViewer } from './ImageViewer'
-import { imageDeletedEvent, imageUrl, type ImageSettings } from './types'
+import { imageBounds, imageDeletedEvent, imageUrl, type ImageSettings } from './types'
 
 export function ImageFigure({ settings }: { settings: ImageSettings }) {
   return <Figure key={settings.image_key} settings={settings} />
@@ -26,8 +26,8 @@ function Figure({ settings }: { settings: ImageSettings }) {
     return () => window.removeEventListener(imageDeletedEvent, deleted)
   }, [key])
 
-  const image = <img className="reader-image__image" src={src} alt={alt} draggable={false}
-    style={thumbnail} onError={unavailableImage} />
+  const image = <img className="reader-image__image" src={src} alt={alt} loading="lazy" draggable={false}
+    style={imageBounds(thumbnail)} onError={unavailableImage} />
 
   function keepViewerEventInModal(event: SyntheticEvent<HTMLElement>) {
     // The common window portals to document.body but its events bubble through the reader.

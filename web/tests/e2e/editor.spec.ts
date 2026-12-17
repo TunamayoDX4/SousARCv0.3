@@ -2317,7 +2317,7 @@ test('水平線をボタンと記法で挿入し、保存・閲覧・再編集�
   const body = bodyEditor(page)
   await body.locator('p').click()
   await ribbonTab(form(page), '挿入').click()
-  for (const name of ['テーブル', 'コード', '分割線', '枠']) {
+  for (const name of ['テーブル', 'コード', '分割線', '枠', '画像']) {
     await expect(form(page).getByRole('group', { name, exact: true })).toBeVisible()
   }
   await button(form(page), '水平線').click()

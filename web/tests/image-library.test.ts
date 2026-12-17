@@ -222,3 +222,22 @@ test('reports upload size rejection without a JSON body and aborts a pending upl
   await assert.rejects(send(), { name: 'AbortError' })
   assert.equal(FakeUpload.sent.length, 2)
 })
+
+test('normalizes a generic or APNG multipart type without changing the file name or bytes', async t => {
+  FakeUpload.sent = []
+  installGlobal(t, 'XMLHttpRequest', FakeUpload)
+  for (const [name, type, expected] of [
+    ['sample.JPEG', '', 'image/jpeg'], ['資料.webp', 'application/octet-stream', 'image/webp'],
+    ['sample.apng', 'image/apng', 'image/png'],
+  ]) {
+    const file = new File(['original bytes'], name, { type })
+    const result = uploadImage('request', file, imageMetadataInput(image), signal, () => {})
+    const xhr = FakeUpload.sent.at(-1)!
+    const sent = xhr.form!.get('file') as File
+    assert.equal(sent.name, name)
+    assert.equal(sent.type, expected)
+    assert.equal(await sent.text(), 'original bytes')
+    xhr.complete(201, image)
+    await result
+  }
+})

@@ -209,10 +209,38 @@
   background: color-mix(in srgb, var(--surface) 80%, var(--accent));
 }
 
-.image-library__drop input {
-  display: block;
-  max-width: 100%;
-  margin-block-start: 0.25rem;
+.image-library__choose {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  border-radius: 0.25rem;
+  background: var(--green);
+  color: white;
+  font-weight: 600;
+  padding: 0.35rem 0.7rem;
+}
+
+.image-library__choose:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.image-library__choose input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.image-library__choose:has(input:disabled) { opacity: 0.6; }
+
+.image-library button[type="submit"]:enabled,
+.image-library .image-library__primary:enabled {
+  background: var(--green);
+  border-color: var(--green);
+  color: white;
 }
 
 .image-library__uploads li {

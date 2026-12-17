@@ -1,8 +1,8 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { imageUrl, type AccountImage, type ImageList, type ImageSettings } from '../../src/images/types.ts'
 import { button, chooseAccountAction } from './auth-helpers.ts'
 import {
-  article, book, confirmPage, editPath, form, openChildPageDialog, owner, pageTitle, register, snapshot,
+  article, book, confirmPage, editPath, form, openChildPageDialog, owner, pageTitle, register, snapshot, test,
 } from './editor-library.ts'
 import { startHarness } from './harness.ts'
 
@@ -16,17 +16,46 @@ const imagesPath = '/api/v1/images'
 const filename = 'moon.png'
 const displayName = '月面の標本'
 const description = '画像管理に保存した説明'
-const alt = '白黒の月面標本'
+const alt = 'クレーターが見える月面'
 const caption = '観察に使用した月面の標本。'
 const title = '月面の観察記録'
 const dimensions = { width: 1280, height: 960 }
-// A 229-byte grayscale PNG whose original dimensions exceed the viewport for the pan test.
-const png = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAABQAAAAPAAQAAAABCp+nUAAAArElEQVR42u3BMQEAAADCoPVP7W8GoAAAAAAAAAAAAAAAAAAA'
-  + 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
-  + 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgDdb3gABK55J'
-  + '7QAAAABJRU5ErkJggg==', 'base64',
-)
+// A repeatable, asymmetric test pattern makes offsets and image stretching
+// visible in screenshots, including the drag and fit checks.
+async function moonSample(page: Page) {
+  const data = await page.evaluate(({ width, height }) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#101b30'
+    ctx.fillRect(0, 0, width, height)
+    let seed = 42
+    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647
+    function circle(x: number, y: number, r: number, fill: string | CanvasGradient) {
+      ctx.beginPath()
+      ctx.arc(x, y, r, 0, Math.PI * 2)
+      ctx.fillStyle = fill
+      ctx.fill()
+    }
+    for (let i = 0; i < 600; i++) circle(random() * width, random() * height, 0.5 + random() ** 4 * 2.5, '#d4eaff')
+    const sphere = ctx.createRadialGradient(480, 340, 60, 580, 440, 420)
+    sphere.addColorStop(0, '#fffbe8')
+    sphere.addColorStop(0.65, '#c5d4dc')
+    sphere.addColorStop(1, '#526784')
+    circle(640, 480, 356, sphere)
+    ctx.clip()
+    for (let i = 0; i < 180; i++) {
+      const x = 280 + random() * 720
+      const y = 120 + random() * 720
+      const r = 3 + 46 * random() ** 5
+      circle(x, y + r * 0.18, r, '#ffffff32')
+      circle(x, y, r, '#4357772a')
+    }
+    return canvas.toDataURL().split(',')[1]
+  }, dimensions)
+  return Buffer.from(data, 'base64')
+}
 
 const dialog = (page: Page, name: string) => page.getByRole('dialog', { name, exact: true })
 const get = (page: Page, path: string) => page.request.get(new URL(path, page.url()).href)
@@ -47,7 +76,7 @@ async function openManager(page: Page) {
   return manager
 }
 
-async function upload(page: Page): Promise<AccountImage> {
+async function upload(page: Page, png: Buffer): Promise<AccountImage> {
   const manager = await openManager(page)
   await button(manager, '画像をアップロード').click()
   const uploader = manager.getByRole('region', { name: '画像アップロード', exact: true })
@@ -58,6 +87,7 @@ async function upload(page: Page): Promise<AccountImage> {
   await pending.getByLabel('画像 ID', { exact: true }).fill('moon-sample')
   await pending.getByLabel(/^画像名/).fill(displayName)
   await pending.getByLabel(/^説明/).fill(description)
+  await manager.screenshot({ path: test.info().outputPath('upload.png') })
   const response = await postFrom(button(pending, 'アップロード'), imagesPath)
   expect(response.ok(), `画像の登録 HTTP ${response.status()}`).toBe(true)
   const image: AccountImage = await response.json()
@@ -73,15 +103,20 @@ async function upload(page: Page): Promise<AccountImage> {
   return image
 }
 
-async function insert(page: Page, image: AccountImage): Promise<ImageSettings> {
+async function openPicker(page: Page) {
   const editor = form(page)
   await editor.getByRole('textbox', { name: '本文', exact: true }).locator('p').first().click()
   await editor.getByRole('tab', { name: '挿入', exact: true }).click()
   await button(editor.getByRole('toolbar', { name: '本文の書式', exact: true }), '画像').click()
 
-  const picker = dialog(page, '画像の選択')
+  return dialog(page, '画像の選択')
+}
+
+async function insert(page: Page, image: AccountImage): Promise<ImageSettings> {
+  const picker = await openPicker(page)
   const catalog = picker.getByRole('list', { name: '登録済み画像', exact: true })
   await catalog.getByRole('button', { name: displayName }).click()
+  await picker.screenshot({ path: test.info().outputPath('picker.png') })
   await button(picker, '選択').click()
   const settings = dialog(page, '画像の設定')
   const altField = settings.getByLabel(/^Alt\b/)
@@ -91,6 +126,7 @@ async function insert(page: Page, image: AccountImage): Promise<ImageSettings> {
   await expect(settings.getByRole('checkbox', { name: 'ビューワを利用' })).toBeChecked()
   await settings.getByRole('checkbox', { name: 'サムネイルを利用' }).check()
   await settings.getByLabel('幅', { exact: true }).fill('120px')
+  await settings.screenshot({ path: test.info().outputPath('settings.png') })
   await button(settings, '挿入').click()
   await expect(settings).toBeHidden()
   return { image_key: image.key, viewer_enabled: true, alt, element_description: caption, thumbnail: { width: '120px' } }
@@ -111,6 +147,7 @@ async function exerciseViewer(page: Page, thumbnail: Locator) {
   await expect(percentage).toHaveText(/^\d+(?:\.\d+)?%$/)
   await expect.poll(zoom).toBeLessThan(100)
   const fit = await zoom()
+  await viewer.screenshot({ path: test.info().outputPath('viewer.png') })
   const fitPosition = (await original.boundingBox())!
 
   await button(viewer, '原寸').click()
@@ -181,7 +218,8 @@ for (const storage of ['local', 's3'] as const) {
         await page.reload()
         await expect(article(page, book.title)).toHaveAttribute('aria-busy', 'false')
 
-        const image = await test.step('アカウントの画像管理から PNG を登録する', () => upload(page))
+        const png = await moonSample(page)
+        const image = await test.step('アカウントの画像管理から PNG を登録する', () => upload(page, png))
         const path = imageUrl(image.key)
         const reader = article(page, title)
         const thumbnail = reader.getByRole('img', { name: alt, exact: true })
@@ -277,3 +315,71 @@ for (const storage of ['local', 's3'] as const) {
     })
   })
 }
+
+test('挿入画面で登録結果を受け取る前に中止し、再試行しても容量を二重に計上しない', async ({ page, library }) => {
+  const create = await openChildPageDialog(page)
+  await pageTitle(create).fill(title)
+  const { entry } = await confirmPage(page, title)
+  const picker = await openPicker(page)
+  await button(picker, '画像をアップロード').click()
+  const png = await moonSample(page)
+  await picker.getByLabel('画像ファイルを選択', { exact: true }).setInputFiles({
+    name: filename, mimeType: 'application/octet-stream', buffer: png,
+  })
+
+  // Deliver the request to the real server but hold the first response until
+  // the user has stopped the transfer. Retrying must find the same upload.
+  let registered!: (image: AccountImage) => void
+  let rejectUpload!: (error: unknown) => void
+  const firstResponse = new Promise<AccountImage>((resolve, reject) => {
+    registered = resolve
+    rejectUpload = reject
+  })
+  let release!: () => void
+  const cancelled = new Promise<void>(resolve => { release = resolve })
+  await page.route(library.url + imagesPath, async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    try {
+      const saved = await route.fetch()
+      if (saved.status() !== 201) throw new Error('画像登録 HTTP ' + saved.status())
+      registered(await saved.json())
+      await cancelled
+      await route.abort()
+    } catch (error) {
+      rejectUpload(error)
+    }
+  }, { times: 1 })
+  let image: AccountImage
+  try {
+    await button(picker, 'アップロード').click()
+    image = await firstResponse
+    await button(picker, 'アップロードを中止').click()
+    await expect(picker.getByRole('alert')).toContainText('送信を中止しました')
+  } finally {
+    release()
+  }
+  const retry = await postFrom(button(picker, '再試行'), imagesPath)
+  expect(await retry.json()).toEqual(image)
+  expect(await (await get(page, imagesPath)).json()).toMatchObject({
+    images: [image], used_bytes: png.byteLength, reserved_bytes: 0,
+  })
+  await button(picker, '選択').click()
+  const settings = dialog(page, '画像の設定')
+  await settings.getByRole('checkbox', { name: 'ビューワを利用' }).uncheck()
+  await settings.getByRole('checkbox', { name: 'サムネイルを利用' }).check()
+  await settings.getByLabel('高さ', { exact: true }).fill('5em')
+  await button(settings, '挿入').click()
+  const save = button(form(page), '保存')
+  expect((await postFrom(save, editPath(entry.key))).status()).toBe(200)
+  await expect(save).toBeDisabled()
+  await button(form(page), '閲覧に戻る').click()
+  const thumbnail = article(page, title).getByRole('img', { name: image.display_name, exact: true })
+  await expect(thumbnail).toHaveJSProperty('naturalWidth', dimensions.width)
+  expect(await thumbnail.evaluate(el => {
+    const { width, height } = el.getBoundingClientRect()
+    const em = Number.parseFloat(getComputedStyle(el).fontSize)
+    return height === 5 * em && Math.abs(width / height - 4 / 3) < 0.001
+  })).toBe(true)
+  await thumbnail.click()
+  await expect(dialog(page, '画像ビューワ')).toHaveCount(0)
+})

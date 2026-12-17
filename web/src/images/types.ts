@@ -34,3 +34,11 @@ export function imageUrl(key: string): string {
 }
 
 export const imageDeletedEvent = 'sousarc-image-deleted'
+
+/** Bound the same original in both the editor and the reader, without cropping. */
+export function imageBounds(thumbnail?: ImageSettings['thumbnail']) {
+  return {
+    maxWidth: thumbnail?.width ? `min(100%, ${thumbnail.width})` : '100%',
+    maxHeight: thumbnail?.height ?? '',
+  }
+}

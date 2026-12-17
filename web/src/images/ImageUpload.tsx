@@ -120,6 +120,20 @@ export function ImageUpload({ hidden, maxBytes, listedImages, onBusy, onFinish, 
     enqueue(event.dataTransfer.files)
   }
 
+  function cancel() {
+    if (!request.current) return
+    request.current.abort()
+    request.current = null
+    setEntries(current => current.map(entry => {
+      if (!('file' in entry) || entry.state.phase !== 'uploading') return entry
+      return { ...entry, state: { phase: 'failed', retryOnly: true,
+        message: '送信を中止しました。登録済みか確認するには同じ内容で再試行してください。' } }
+    }))
+    setBusy(false)
+    onBusy(false)
+    onFinish()
+  }
+
   async function send(items: PendingUpload[]) {
     if (request.current || !items.length) return
     const controller = new AbortController()
@@ -134,7 +148,6 @@ export function ImageUpload({ hidden, maxBytes, listedImages, onBusy, onFinish, 
         if (signal.aborted) return
         const { requestId, file, metadata, state } = entry
         const setState = (state: UploadState) => change(requestId, current => ({ ...current, state }))
-        setState({ phase: 'uploading' })
         const retryOnly = state.phase === 'failed' && state.retryOnly
         const localError = retryOnly ? '' : imageFileProblem(file, maxBytes) || await imageMetadataProblem(metadata, measureSummary)
         if (signal.aborted) return
@@ -142,6 +155,7 @@ export function ImageUpload({ hidden, maxBytes, listedImages, onBusy, onFinish, 
           setState({ phase: 'failed', message: localError, retryOnly: false })
           continue
         }
+        setState({ phase: 'uploading' })
         submitted = true
         try {
           const image = await uploadImage(requestId, file, metadata, signal, progress => {
@@ -160,7 +174,7 @@ export function ImageUpload({ hidden, maxBytes, listedImages, onBusy, onFinish, 
         }
       }
     } finally {
-      request.current = null
+      if (request.current === controller) request.current = null
       if (!signal.aborted) {
         setBusy(false)
         onBusy(false)
@@ -192,7 +206,7 @@ export function ImageUpload({ hidden, maxBytes, listedImages, onBusy, onFinish, 
         if (!dragDepth.current) setDragging(false)
       }}
       onDrop={drop}>
-      <label>画像ファイルを選択
+      <label className="image-library__choose">画像ファイルを選択
         <input type="file" accept={imageFileAccept} multiple disabled={busy} onChange={event => {
           if (event.currentTarget.files) enqueue(event.currentTarget.files)
           event.currentTarget.value = ''
@@ -200,6 +214,7 @@ export function ImageUpload({ hidden, maxBytes, listedImages, onBusy, onFinish, 
       </label>
       <p>ここに画像をドロップすることもできます。PNG、JPEG、GIF、WebP に対応しています。</p>
     </div>
+    {busy && <button type="button" onClick={cancel}>アップロードを中止</button>}
     {pending.length > 1 && <button type="button" disabled={busy} onClick={() => void send(pending)}>
       まとめてアップロード（{pending.length}件）
     </button>}
@@ -211,7 +226,7 @@ export function ImageUpload({ hidden, maxBytes, listedImages, onBusy, onFinish, 
             <strong>{entry.image.display_name}</strong>
             <p role="status">アップロードしました。</p>
             <div className="image-library__actions">
-              {onSelect && <button type="button" disabled={busy} onClick={() => onSelect(entry.image)}>選択</button>}
+              {onSelect && <button type="button" className="image-library__primary" disabled={busy} onClick={() => onSelect(entry.image)}>選択</button>}
               <button type="button" disabled={busy} onClick={() => remove(entry.requestId)}>完了表示を閉じる</button>
             </div>
           </div>

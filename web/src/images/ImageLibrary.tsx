@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { measureSummary } from '../editor/measureDescriptions.ts'
 import { WindowWidget } from '../widgets/WindowWidget.tsx'
 import { ImageMetadataFields, ImagePreview } from './ImageLibraryFields.tsx'
@@ -10,6 +10,7 @@ import './image-library.css'
 
 type Props = {
   onClose: () => void
+  returnFocusRef?: RefObject<HTMLElement | null>
   onSelect?: (image: AccountImage) => void
 }
 
@@ -41,7 +42,7 @@ function ImageDetails({ image }: { image: AccountImage }) {
   </>
 }
 
-export function ImageLibrary({ onClose, onSelect }: Props) {
+export function ImageLibrary({ onClose, onSelect, returnFocusRef }: Props) {
   const searchId = useId()
   const [searchInput, setSearchInput] = useState('')
   const [query, setQuery] = useState('')
@@ -162,7 +163,7 @@ export function ImageLibrary({ onClose, onSelect }: Props) {
   }
 
   return <WindowWidget mode="modal" title={onSelect ? '画像の選択' : '画像管理'} onClose={onClose}
-    closeDisabled={saving || uploading} className="image-library">
+    returnFocusRef={returnFocusRef} closeDisabled={saving || uploading} className="image-library">
     {usage && <ImageUsage usage={usage} />}
     <div hidden={uploadOpen}>
       <div className="image-library__controls">
@@ -216,7 +217,7 @@ export function ImageLibrary({ onClose, onSelect }: Props) {
         <section className="image-library__detail" aria-label="画像情報">
           <ImageDetails image={action?.image ?? selected} />
           {!action && <div className="image-library__actions">
-            {onSelect && <button type="button" disabled={loading} onClick={() => onSelect(selected)}>選択</button>}
+            {onSelect && <button type="button" className="image-library__primary" disabled={loading} onClick={() => onSelect(selected)}>選択</button>}
             <button type="button" disabled={loading} onClick={() => changeAction({
               kind: 'edit', image: selected, metadata: imageMetadataInput(selected),
             })}>編集</button>

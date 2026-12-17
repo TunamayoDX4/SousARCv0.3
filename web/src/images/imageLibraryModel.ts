@@ -5,8 +5,12 @@ import type { ImageMetadata } from './imageLibraryApi.ts'
 export const imageNameLimit = 60
 export const imageDescriptionLimit = 600
 const imageIdPattern = /^[A-Za-z0-9_-]{1,32}$/
-const imageMediaTypes = new Set(['image/png', 'image/apng', 'image/jpeg', 'image/gif', 'image/webp'])
-export const imageFileAccept = [...imageMediaTypes, '.png', '.apng', '.jpg', '.jpeg', '.gif', '.webp'].join(',')
+const fileMediaTypes = new Map([
+  ['png', 'image/png'], ['apng', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'],
+  ['gif', 'image/gif'], ['webp', 'image/webp'],
+])
+const imageMediaTypes = new Set([...fileMediaTypes.values(), 'image/apng'])
+export const imageFileAccept = [...imageMediaTypes, ...Array.from(fileMediaTypes.keys(), ext => '.' + ext)].join(',')
 const imageFileExtension = /\.(?:png|apng|jpe?g|gif|webp)$/i
 
 export function imageMetadataInput(image: ImageMetadata): ImageMetadata {
@@ -41,9 +45,15 @@ export function initialImageMetadata(filename: string, ids: ReadonlySet<string>)
   return { id, display_name: display_name || id, description: '' }
 }
 
+export function imageMediaType(file: File): string | undefined {
+  if (file.type === 'image/apng') return 'image/png'
+  if (file.type && file.type !== 'application/octet-stream') return file.type
+  const extension = file.name.match(imageFileExtension)?.[0].slice(1).toLowerCase()
+  return extension && fileMediaTypes.get(extension)
+}
+
 export function canPreviewImageFile(file: File): boolean {
-  return imageMediaTypes.has(file.type)
-    || ((!file.type || file.type === 'application/octet-stream') && imageFileExtension.test(file.name))
+  return imageMediaTypes.has(imageMediaType(file) ?? '')
 }
 
 export function imageFileProblem(file: File, maxBytes: number | undefined): string {

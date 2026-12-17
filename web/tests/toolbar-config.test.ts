@@ -59,15 +59,16 @@ test('production keytips are tied to tab and command IDs at each level', () => {
   ])
 })
 
-test('the insert tab exposes table, code block and horizontal rule groups with distinct keytips', () => {
+test('the insert tab exposes all block groups with distinct keytips', () => {
   const tab = toolbarTabs.find(candidate => candidate.id === 'insert')
   assert.deepEqual(tab?.groups, [
     { label: 'テーブル', keys: ['1'], commands: ['insert-table'], commandKeys: { 'insert-table': ['1'] } },
     { label: 'コード', keys: ['2'], commands: ['code-block'], commandKeys: { 'code-block': ['1'] } },
     { label: '分割線', keys: ['3'], commands: ['horizontal-rule'], commandKeys: { 'horizontal-rule': ['1'] } },
     { label: '枠', keys: ['4'], commands: ['collapse', 'box'], commandKeys: { collapse: ['1'], box: ['2'] } },
+    { label: '画像', keys: ['5'], commands: ['image'], commandKeys: { image: ['1'] } },
   ])
-  assert.deepEqual(tab?.commands, ['insert-table', 'code-block', 'horizontal-rule', 'collapse', 'box'])
+  assert.deepEqual(tab?.commands, ['insert-table', 'code-block', 'horizontal-rule', 'collapse', 'box', 'image'])
   assert.equal(toolbarCommands['insert-table'].label, '表を挿入')
   assert.deepEqual(getToolbarPresentation('insert-table', 'テーブル'), { text: '表', hint: '表を挿入' })
   assert.equal(getToolbarPresentation('code-block', 'コード').text, 'コードブロック')

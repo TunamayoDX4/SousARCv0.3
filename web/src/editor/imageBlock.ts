@@ -1,6 +1,6 @@
 import type { NodeSpec } from 'prosemirror-model'
 import type { NodeViewConstructor } from 'prosemirror-view'
-import { imageDeletedEvent, imageUrl, type ImageSettings } from '../images/types.ts'
+import { imageBounds, imageDeletedEvent, imageUrl, type ImageSettings } from '../images/types.ts'
 import { parseClipboardImage } from './imageSettings.ts'
 
 const deletedByWindow = new WeakMap<Window, Set<string>>()
@@ -45,6 +45,7 @@ export const imageBlockView: NodeViewConstructor = (node, view) => {
   dom.className = 'editor-image'
   const img = dom.appendChild(owner.createElement('img'))
   img.draggable = false
+  img.loading = 'lazy'
   const fallback = dom.appendChild(owner.createElement('div'))
   fallback.className = 'editor-image-fallback'
   fallback.hidden = true
@@ -60,8 +61,7 @@ export const imageBlockView: NodeViewConstructor = (node, view) => {
   }
   function render(settings: ImageSettings) {
     img.alt = settings.alt
-    img.style.maxWidth = settings.thumbnail?.width ? `min(100%, ${settings.thumbnail.width})` : ''
-    img.style.maxHeight = settings.thumbnail?.height ?? ''
+    Object.assign(img.style, imageBounds(settings.thumbnail))
     fallback.textContent = settings.alt || '画像を表示できません。'
     caption.textContent = settings.element_description
     caption.hidden = !settings.element_description

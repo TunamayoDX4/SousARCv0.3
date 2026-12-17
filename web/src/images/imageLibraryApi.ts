@@ -1,3 +1,4 @@
+import { imageMediaType } from './imageLibraryModel.ts'
 import { imageDeletedEvent, imageUrl, type AccountImage, type ImageList } from './types.ts'
 
 const base = '/api/v1/images'
@@ -102,7 +103,11 @@ export function uploadImage(requestId: string, file: File, metadata: ImageMetada
   form.set('id', metadata.id)
   form.set('display_name', metadata.display_name)
   form.set('description', metadata.description)
-  form.set('file', file)
+  // Some systems provide a generic file type. Supply a format hint for
+  // multipart, then let the authority check the signature and decode it.
+  const mime = imageMediaType(file)
+  if (mime && mime !== file.type) form.set('file', file.slice(0, file.size, mime), file.name)
+  else form.set('file', file)
 
   return new Promise((resolve, reject) => {
     if (signal.aborted) {

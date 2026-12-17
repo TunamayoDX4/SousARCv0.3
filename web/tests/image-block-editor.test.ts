@@ -32,7 +32,7 @@ const settings: ImageSettings = {
   image_key: assetKey, viewer_enabled: true, alt: '代替テキスト', element_description: '画像の説明',
   thumbnail: { width: '320px', height: '20em' },
 }
-const image: Block = { type: 'image', key: 'first', ...settings }
+const image: Extract<Block, { type: 'image' }> = { type: 'image', key: 'first', ...settings }
 const paragraph: Block = { type: 'paragraph', key: 'next', children: [{ type: 'text', key: 'text', text: '本文' }] }
 
 function body(schema_version: EditableBody['schema_version'], children: Block[]): EditableBody {
@@ -99,7 +99,8 @@ test('inserts at the saved caret and restores a safe trailing caret on redo', ()
   const inserted = read()
   assert.equal(inserted.schema_version, 8)
   assert.deepEqual(inserted['doc-root'].children.map(block => block.type), ['paragraph', 'image'])
-  assert.ok(inserted['doc-root'].children[1].key)
+  const block = inserted['doc-root'].children[1]
+  assert.ok(block.type === 'image' && block.key)
   assert.ok(view.state.selection instanceof GapCursor)
   assert.equal(view.state.selection.$head.nodeBefore?.type, schema.nodes.image)
   assert.equal(undoDepth(view.state), 1)
@@ -140,7 +141,7 @@ test('reconfiguration and replacement preserve the node key, selection and separ
 })
 
 function input(view: EditorView, key: string) {
-  return editorInputPlugin.props.handleKeyDown!.call(editorInputPlugin, view, { key, target: view.dom } as KeyboardEvent)
+  return editorInputPlugin.props.handleKeyDown!.call(editorInputPlugin, view, { key, target: view.dom } as unknown as KeyboardEvent)
 }
 
 test('image end navigation and Enter stay in the container, including when the image is its only block', () => {
@@ -216,7 +217,7 @@ test('image context actions preserve the selection on cancel and reject a stale 
     undefined, undefined, request => requests.push(request)))
   const hit = { element, x: 1, y: 1, keyboard: false }
   const target = editorTarget(mounted, hit, tableAxisActions)!
-  const items = resolveMenu({ ...hit, target })
+  const items = resolveMenu(hit)
   assert.ok(target.state.selection instanceof NodeSelection)
   selectImage()
   for (const action of ['settings', 'replace']) {

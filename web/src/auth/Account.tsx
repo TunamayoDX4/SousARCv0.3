@@ -21,7 +21,7 @@ import { createPasskey, getPasskey, supportsPasskeys } from './passkey.ts'
 import { ContextMenu } from '../reader/ContextMenu'
 import { forgetTabs } from '../reader/tabs.ts'
 import { forgetOwnerDrafts, setAuthenticatedDraftOwner } from '../editor/draftStore.ts'
-import { ImageLibrary } from '../images/ImageLibrary.tsx'
+import { AccountImages } from '../images/AccountImages.tsx'
 import './account.css'
 
 export type { User } from './api.ts'
@@ -525,7 +525,7 @@ export default function Account({ children }: { children: (user: User, controls:
           {codes && <RecoveryCodes codes={codes} dismiss={() => setCodes(undefined)} />}
         </div>
         {children(user, controls)}
-        {imageOwner === user.key && <ImageLibrary onClose={() => setImageOwner(null)} />}
+        {imageOwner === user.key && <AccountImages onClose={() => setImageOwner(null)} returnFocusRef={userButton} />}
         {options && <UserOptions key={'options-' + user.key} user={user} selection={options} select={openOptions}
           protocols={protocols} optionsError={optionsError} retryOptions={() => void loadOptions()}
           capabilities={capabilities} busy={busy} saving={pending === 'options'}
