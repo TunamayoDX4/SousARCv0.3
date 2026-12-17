@@ -1,0 +1,115 @@
+.reader-image {
+  margin-inline: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.reader-image__image {
+  display: block;
+  max-width: 100%;
+  object-fit: contain;
+  object-position: left center;
+}
+
+.reader-image__trigger {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: zoom-in;
+}
+
+.reader-image__trigger:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.reader-image__fallback {
+  display: inline-block;
+  padding: 0.25rem 0.45rem;
+  border: 1px dashed var(--border);
+  border-radius: 0.25rem;
+}
+
+.reader-image__caption,
+.image-viewer__caption {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.9em;
+}
+
+.reader-image__caption { margin-block-start: 0.3rem; }
+
+.window-widget.image-viewer {
+  --window-widget-width: 54rem;
+  height: 78dvh;
+  min-width: min(20rem, var(--window-widget-available-width, 100vw));
+  min-height: min(16rem, var(--window-widget-available-height, 100dvh));
+  resize: both;
+}
+
+.image-viewer > .window-widget__body {
+  padding: 0.55rem;
+}
+
+.image-viewer__content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  height: 100%;
+}
+
+.image-viewer__toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.image-viewer__toolbar button {
+  min-width: 2rem;
+  padding: 0.18rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.image-viewer__toolbar button:enabled:hover { background: var(--control); }
+.image-viewer__toolbar button:disabled { opacity: 0.55; cursor: default; }
+.image-viewer__toolbar output { font-variant-numeric: tabular-nums; }
+
+.image-viewer__stage {
+  position: relative;
+  display: grid;
+  flex: 1;
+  min-height: 3rem;
+  place-items: center;
+  overflow: clip;
+  border-radius: 0.25rem;
+  background: var(--control);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.image-viewer__stage[data-dragging] { cursor: grabbing; }
+
+.image-viewer__stage img {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  max-width: none;
+  pointer-events: none;
+}
+
+.image-viewer__caption {
+  flex: 0 1 auto;
+  max-height: 25%;
+  margin: 0;
+  overflow: auto;
+}

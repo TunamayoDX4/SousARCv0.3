@@ -1,5 +1,6 @@
 import { createContext, Fragment, useContext, type ReactNode } from 'react'
 import { CodeBlock } from '../editor/CodeBlock'
+import { ImageFigure } from '../images/ImageFigure'
 import { documentLink, type OpenDocumentLink } from './documentLink'
 import { headerAt, isTableHeader, layoutTable } from './tableGrid.ts'
 import { boxLabels, type BlockNode, type DocumentBody, type InlineNode } from './types.ts'
@@ -95,6 +96,7 @@ function renderBlock(node: BlockNode<boolean>, tabId: number | string): ReactNod
       )
     }
     case 'paragraph': return <p>{renderInline(node.children)}</p>
+    case 'image': return <ImageFigure settings={node} />
     case 'code_block': return <CodeBlock language={node.language} text={node.text} />
     case 'horizontal_rule': return <hr />
     case 'quote': return <blockquote>{renderBlocks(node.children, tabId)}</blockquote>
