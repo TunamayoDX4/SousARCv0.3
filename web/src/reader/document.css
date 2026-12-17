@@ -130,11 +130,12 @@
   margin: 0;
 }
 
-.reader-section > * + *, .reader-content blockquote > * + * {
+.reader-section > * + *, .reader-section-body > *,
+.reader-frame-body > * + *, .reader-content blockquote > * + * {
   margin-top: 0.85rem;
 }
 
-.reader-section > .reader-section {
+.reader-section > .reader-section, .reader-section-body > .reader-section {
   margin-top: 1.8rem;
 }
 
@@ -170,6 +171,62 @@ h3.reader-heading {
 :is(h4, h5, h6).reader-heading {
   font-size: 1rem;
 }
+
+.reader-section:has(> .reader-section-content) {
+  position: relative;
+}
+
+.reader-section:has(> .reader-section-content) > .reader-heading {
+  padding-inline-end: 2rem;
+}
+
+.reader-section > .reader-section-content { margin-block-start: 0; }
+.reader-section-body { display: flow-root; }
+
+.reader-section-content > summary {
+  position: absolute;
+  inset-block-start: 0.1rem;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border-radius: 0.2rem;
+  cursor: pointer;
+}
+
+.reader-section-content > summary::-webkit-details-marker { display: none; }
+.reader-section-content > summary::before {
+  content: '';
+  inline-size: 0.45em;
+  block-size: 0.45em;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+.reader-section-content[open] > summary::before { transform: rotate(45deg); }
+.reader-section-content > summary:hover { background: var(--control); }
+.reader-section-content > summary:focus-visible { outline: 2px solid currentColor; }
+
+.reader-frame {
+  --frame-accent: var(--border);
+  min-inline-size: 0;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--frame-accent);
+  border-inline-start-width: 0.25rem;
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--frame-accent) 9%, var(--surface));
+}
+
+.reader-frame > .reader-frame-title { font-weight: 650; }
+.reader-frame-title + .reader-frame-body { margin-block-start: 0.4rem; }
+.reader-collapse { --frame-accent: var(--accent); }
+.reader-collapse > summary { cursor: pointer; }
+.reader-box[data-kind="note"] { --frame-accent: #3569a4; }
+.reader-box[data-kind="tip"] { --frame-accent: #378248; }
+.reader-box[data-kind="important"] { --frame-accent: #7755a6; }
+.reader-box[data-kind="warning"] { --frame-accent: #a56b18; }
+.reader-box[data-kind="caution"] { --frame-accent: #b64646; }
 
 .reader-content p {
   text-indent: 1em;

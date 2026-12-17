@@ -2,7 +2,7 @@ import { createContext, Fragment, useContext, type ReactNode } from 'react'
 import { CodeBlock } from '../editor/CodeBlock'
 import { documentLink, type OpenDocumentLink } from './documentLink'
 import { headerAt, isTableHeader, layoutTable } from './tableGrid.ts'
-import type { BlockNode, DocumentBody, InlineNode } from './types.ts'
+import { boxLabels, type BlockNode, type DocumentBody, type InlineNode } from './types.ts'
 
 const DocumentNavigation = createContext<OpenDocumentLink | undefined>(undefined)
 
@@ -33,6 +33,13 @@ function renderInline(nodes: InlineNode<boolean>[]): ReactNode {
       case 'italic': return <i key={index}>{renderInline(node.children)}</i>
       case 'small': return <small key={index}>{renderInline(node.children)}</small>
       case 'strike': return <s key={index}>{renderInline(node.children)}</s>
+      case 'ruby': return <ruby key={index}>{renderInline(node.children)}<rt>{node.reading}</rt></ruby>
+      case 'text_color': return <span key={index} data-text-color={node.color} style={{ color: node.color }}>
+        {renderInline(node.children)}
+      </span>
+      case 'background_color': return <span key={index} data-background-color={node.color} style={{ backgroundColor: node.color }}>
+        {renderInline(node.children)}
+      </span>
       case 'link': return <InlineLink key={index} href={node.href}>{renderInline(node.children)}</InlineLink>
     }
   })
@@ -80,7 +87,10 @@ function renderBlock(node: BlockNode<boolean>, tabId: number | string): ReactNod
       return (
         <section className="reader-section" id={`reader-anchor-${tabId}-${node.anchor}`} data-anchor={node.anchor}>
           <Heading className="reader-heading">{node.heading.title}</Heading>
-          {renderBlocks(node.children, tabId)}
+          {node.children.length > 0 && <details className="reader-section-content" open>
+            <summary aria-label={`「${node.heading.title}」の本文`} />
+            <div className="reader-section-body">{renderBlocks(node.children, tabId)}</div>
+          </details>}
         </section>
       )
     }
@@ -88,6 +98,17 @@ function renderBlock(node: BlockNode<boolean>, tabId: number | string): ReactNod
     case 'code_block': return <CodeBlock language={node.language} text={node.text} />
     case 'horizontal_rule': return <hr />
     case 'quote': return <blockquote>{renderBlocks(node.children, tabId)}</blockquote>
+    case 'collapse': return <details className="reader-frame reader-collapse" open={!node.default_close}>
+      <summary className="reader-frame-title">{node.title ?? '詳細'}</summary>
+      <div className="reader-frame-body">{renderBlocks(node.children, tabId)}</div>
+    </details>
+    case 'box': {
+      const title = node.title ?? (node.kind === 'plain' ? null : boxLabels[node.kind])
+      return <div className="reader-frame reader-box" data-kind={node.kind}>
+        {title && <div className="reader-frame-title">{title}</div>}
+        <div className="reader-frame-body">{renderBlocks(node.children, tabId)}</div>
+      </div>
+    }
     case 'list': {
       const List = node.ordered ? 'ol' : 'ul'
       return <List>{node.children.map((item, index) => <li key={index}>{renderBlocks(item.children, tabId)}</li>)}</List>

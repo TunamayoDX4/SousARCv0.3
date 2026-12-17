@@ -7,7 +7,7 @@ const method = (key: string) => methodNames[key as keyof typeof methodNames] ?? 
 
 export function SearchHits({ hits, incomplete, workshops, across, onOpen }: {
   hits: VisibleHit[]; incomplete: boolean; workshops: Workshop[]; across: boolean
-  onOpen: (entry: Entry, anchor: string | null) => void
+  onOpen: (entry: Entry, anchor: string | null, bodySearch: boolean) => void
 }) {
   const names = new Map(workshops.map(workshop => [workshop.key, workshop.title]))
   return <>
@@ -15,7 +15,7 @@ export function SearchHits({ hits, incomplete, workshops, across, onOpen }: {
       {incomplete && '　検索の上限に達したため、一部の結果のみ表示しています。'}</p>
     <ul className="reader-links">{hits.map(({ entry, field, anchor, snippet, score, evidence, proximity }, index) =>
       <li key={entry.key + ':' + index}>
-        <button type="button" className="reader-link" onClick={() => onOpen(entry, anchor)}>
+        <button type="button" className="reader-link" onClick={() => onOpen(entry, anchor, field === 'body')}>
           <strong>{entry.title}</strong>
           <small>{[kindNames[entry.kind], entry.id, across && entry.workshop && names.get(entry.workshop), fieldNames[field],
             anchor && '§ ' + anchor, score !== undefined && 'スコア ' + decimal.format(score)].filter(Boolean).join(' · ')}</small>

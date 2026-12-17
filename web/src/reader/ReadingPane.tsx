@@ -8,6 +8,7 @@ import { DocumentContent } from './DocumentContent'
 import { CollectionViewHeader, DocumentViewHeader } from './DocumentViewHeader'
 import { DocumentOverview, useOverview } from './Overview.tsx'
 import type { MenuRegion } from './ReaderMenus'
+import { revealReaderAnchor } from './readerAnchors.ts'
 import { ResourceStatus } from './ResourceStatus'
 import { updateTab, type AnchorRequest, type CollectionOrigin, type ReaderTab, type Tabs } from './tabs.ts'
 import type { Entry, ReorderEntries, Workshop } from './types.ts'
@@ -16,7 +17,7 @@ import { useSearchResults } from './PaneSearch'
 import { SearchHits } from './SearchHits'
 import { useResource } from './useResource'
 
-type OpenEntry = (entry: Entry, anchor?: string | null) => void
+type OpenEntry = (entry: Entry, anchor?: string | null, bodySearch?: boolean) => void
 
 type ViewPosition = { id: number; entry?: string; search?: string; collection: boolean; top: number }
 
@@ -124,7 +125,7 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
     let observer: ResizeObserver | undefined
     if (pendingAnchor ? ready : canPosition && positioned.current !== pane) {
       const anchor = pendingAnchor?.anchor ?? (typeof position === 'string' ? position : null)
-      const destination = anchor === null ? null : pane.querySelector(`[data-anchor="${CSS.escape(anchor)}"]`)
+      const destination = anchor === null ? null : revealReaderAnchor(pane, anchor, pendingAnchor?.bodySearch)
       if (destination) {
         destination.scrollIntoView({ block: 'start', inline: 'nearest' })
       } else if (typeof position === 'number' && positioned.current !== pane) {

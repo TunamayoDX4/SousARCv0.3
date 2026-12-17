@@ -16,6 +16,8 @@ function collectHeading(node: BlockNode, headings: OutlineHeading[]) {
       break
     }
     case 'quote':
+    case 'collapse':
+    case 'box':
       for (const child of node.children) collectHeading(child, headings)
       break
     case 'list':

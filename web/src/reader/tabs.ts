@@ -7,7 +7,7 @@ export type { Search } from './searchSettings.ts'
 type DocumentRef = { key: string; globalTag?: string }
 export type CollectionOrigin = 'header' | 'footer'
 type CollectionView = { open: boolean; top: number; origin: CollectionOrigin }
-export type AnchorRequest = { anchor: string }
+export type AnchorRequest = { anchor: string; bodySearch?: true }
 export type ReaderTab = {
   id: number
   workshop: string | null
@@ -158,7 +158,8 @@ export function readingTab(state: Tabs, sourceId: number, workshop: string | nul
   return source?.editor ? addTab(state, workshop, sourceId) : selectTab(state, sourceId)
 }
 
-export function openEntryTab(state: Tabs, sourceId: number, entry: Entry, workshop: string | null, anchor: string | null): Tabs {
+export function openEntryTab(state: Tabs, sourceId: number, entry: Entry, workshop: string | null,
+  anchor: string | null, bodySearch = false): Tabs {
   const source = state.tabs.find(tab => tab.id === sourceId)
   if (!source) return state
   const editor = editingDocument(state, entry.key)
@@ -167,7 +168,7 @@ export function openEntryTab(state: Tabs, sourceId: number, entry: Entry, worksh
   const sameDocument = !source.editor && source.selection !== 'first' && source.selection?.key === entry.key
   return updateTab(next, next.active, { selection: reference(entry), workshop: entry.workshop ?? workshop,
     position: anchor !== null && sameDocument ? source.position : 0,
-    anchorRequest: anchor === null ? undefined : { anchor },
+    anchorRequest: anchor === null ? undefined : { anchor, ...(bodySearch && { bodySearch: true }) },
     showingSearch: false, collectionView: null, tags: entry.kind === 'tag' && source.tags })
 }
 
