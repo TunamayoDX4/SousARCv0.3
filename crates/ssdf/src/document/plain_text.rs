@@ -84,6 +84,14 @@ impl Snippet {
         self.push(&inline_text(children))
       }
       Block::HorizontalRule { .. } => Continue(()),
+      Block::Image {
+        alt,
+        element_description,
+        ..
+      } => {
+        self.push(alt)?;
+        self.push(element_description)
+      }
       Block::Code { text, .. } => self.push(text),
       Block::Quote { children, .. } => {
         children.iter().try_for_each(|block| self.block(block))

@@ -229,4 +229,31 @@ for (let node = frame; node; node = node.children?.[0]) {
 }
 assert.equal(v7Render.schema_version, 7)
 assert.deepStrictEqual(v7Render['doc-root'].children.at(-1), frame)
-console.log('WASM verified keyed fixtures, legacy request bytes, draft migration, merged tables, links and v6–v7 nodes')
+
+const v8Body = expected('writes/v8-body')
+const v8Update = expected('writes/v8-update')
+assert.deepStrictEqual(upgrade_table_body(v8Body), v8Body)
+assert.deepStrictEqual(decode('editSnapshot', wire('writes/v8-snapshot')), expected('writes/v8-snapshot'))
+assert.deepStrictEqual(Buffer.from(encode_write('update', v8Update)), wire('writes/v8-update'))
+const v8Render = decode('document', wire('writes/v8-body'))
+const { key: imageNodeKey, ...imageSettings } = v8Body['doc-root'].children.at(-1)
+assert.match(imageNodeKey, /^[A-Za-z0-9_-]{11}$/)
+assert.equal(v8Render.schema_version, 8)
+assert.deepStrictEqual(v8Render['doc-root'].children.at(-1), imageSettings)
+assert.equal(imageSettings.image_key, '019b2a41-72c4-7000-8000-123456789abc')
+const preV8 = { ...v8Body, schema_version: 7 }
+assert.throws(() => upgrade_table_body(preV8), /image requires SSDF v8/)
+assert.throws(() => encode_write('update', { ...v8Update, body: preV8 }), /image requires SSDF v8/)
+for (const [changes, error] of [
+  [{ image_key: '019b2a41-72c4-4000-8000-123456789abc' }, /UUIDv7/],
+  [{ alt: '森'.repeat(31) }, /alt text/],
+  [{ element_description: '森'.repeat(101) }, /element_description/],
+  [{ thumbnail: { width: '0.000em' } }, /thumbnail dimension/],
+  [{ children: [] }, /unknown field/],
+]) {
+  const malformed = structuredClone(v8Body)
+  Object.assign(malformed['doc-root'].children.at(-1), changes)
+  assert.throws(() => upgrade_table_body(malformed), error)
+  assert.throws(() => encode_write('update', { ...v8Update, body: malformed }), error)
+}
+console.log('WASM verified keyed fixtures, legacy request bytes, draft migration, merged tables, links and v6–v8 nodes')

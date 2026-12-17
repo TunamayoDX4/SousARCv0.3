@@ -1,4 +1,5 @@
 pub(crate) mod external;
+mod image;
 pub(crate) mod plain_text;
 mod table;
 
@@ -6,10 +7,11 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::{
   Engine, engine::general_purpose::URL_SAFE_NO_PAD,
 };
+use image::Thumbnail;
 use serde::{Deserialize, Deserializer, Serialize};
 use sousarc_model::external::DocumentLink;
 use std::{
-  collections::{BTreeMap, HashSet},
+  collections::{BTreeMap, BTreeSet, HashSet},
   num::NonZeroU64,
 };
 use table::HeaderPosition;
@@ -270,6 +272,28 @@ enum Block {
   HorizontalRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
+  },
+  Image {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    #[serde(
+      serialize_with = "image::serialize_key",
+      deserialize_with = "image::deserialize_key"
+    )]
+    image_key: Uuid,
+    viewer_enabled: bool,
+    #[serde(deserialize_with = "image::deserialize_alt")]
+    alt: String,
+    #[serde(
+      deserialize_with = "image::deserialize_description"
+    )]
+    element_description: String,
+    #[serde(
+      default,
+      deserialize_with = "image::deserialize_thumbnail",
+      skip_serializing_if = "Option::is_none"
+    )]
+    thumbnail: Option<Thumbnail>,
   },
   #[serde(rename = "code_block")]
   Code {
@@ -664,7 +688,7 @@ impl Body {
     validate_text: bool,
   ) -> Result<HashSet<NodeKey>> {
     ensure!(
-      matches!(self.schema_version, 1..=7),
+      matches!(self.schema_version, 1..=8),
       "unsupported SSDF version {}",
       self.schema_version
     );
@@ -756,7 +780,7 @@ impl Document {
     self.0.explicit_links().unwrap_or_default()
   }
 
-  /// Keep v6 or v7 after replacing a body, even after removing newer nodes.
+  /// Keep v6 and later after replacing a body, even after removing newer nodes.
   /// For legacy v1–v5 bodies keep the original full-replacement contract.
   pub fn upgrade_to_match(
     &self,
@@ -785,6 +809,13 @@ impl Document {
       .get_or_insert_with(Metadata::default)
       .links = Some(links);
     Ok(())
+  }
+
+  /// Collect the distinct asset UUIDs referenced by image blocks in the body.
+  pub fn image_keys(&self) -> BTreeSet<Uuid> {
+    let mut keys = BTreeSet::new();
+    self.0.root.collect_image_keys(&mut keys);
+    keys
   }
 
   #[cfg(not(target_arch = "wasm32"))]
@@ -989,6 +1020,13 @@ impl WalkKeys for Block {
         );
         walk.visit(key, false, &mut [] as &mut [Self])
       }
+      Self::Image { key, .. } => {
+        ensure!(
+          walk.version >= 8,
+          "image requires SSDF v8 or later"
+        );
+        walk.visit(key, false, &mut [] as &mut [Self])
+      }
       Self::Code { key, .. } => {
         ensure!(
           walk.version >= 2,
@@ -1122,6 +1160,33 @@ pub fn visit_body_link_hrefs(
 }
 
 impl Block {
+  fn collect_image_keys(&self, keys: &mut BTreeSet<Uuid>) {
+    match self {
+      Self::Image { image_key, .. } => {
+        keys.insert(*image_key);
+      }
+      Self::Section { children, .. }
+      | Self::Quote { children, .. }
+      | Self::Collapse { children, .. }
+      | Self::Box { children, .. } => {
+        for block in children {
+          block.collect_image_keys(keys);
+        }
+      }
+      Self::List { children, .. } => {
+        for ListItem::ListItem { children, .. } in children {
+          for block in children {
+            block.collect_image_keys(keys);
+          }
+        }
+      }
+      Self::Code { .. }
+      | Self::HorizontalRule { .. }
+      | Self::Paragraph { .. }
+      | Self::Table { .. } => {}
+    }
+  }
+
   fn visit_links(
     &self,
     visit: &mut impl FnMut(&str, Option<NodeKey>),
@@ -1152,7 +1217,9 @@ impl Block {
       Self::Paragraph { children, .. } => {
         visit_inline_links(children, visit);
       }
-      Self::Code { .. } | Self::HorizontalRule { .. } => {}
+      Self::Code { .. }
+      | Self::HorizontalRule { .. }
+      | Self::Image { .. } => {}
     }
   }
 }

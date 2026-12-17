@@ -117,6 +117,24 @@ impl Block {
         search_inline(children, section, *key, visit);
       }
       Self::HorizontalRule { .. } => {}
+      Self::Image {
+        key,
+        alt,
+        element_description,
+        ..
+      } => {
+        for text in [alt, element_description] {
+          if !text.trim().is_empty() {
+            visit(
+              "body",
+              section,
+              *key,
+              text.clone(),
+              Vec::new(),
+            );
+          }
+        }
+      }
       Self::Code { key, text, .. } => {
         for line in
           text.lines().filter(|line| !line.trim().is_empty())

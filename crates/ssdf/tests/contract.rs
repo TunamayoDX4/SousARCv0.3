@@ -379,7 +379,7 @@ fn rejects_invalid_mock_nodes() {
     .is_err()
   );
   for (pointer, invalid) in [
-    ("/schema_version", json!(8)),
+    ("/schema_version", json!(9)),
     ("/doc-root/type", json!("paragraph")),
     ("/doc-root/heading", json!([1, "見出し"])),
     ("/doc-root/heading/level", json!(2)),
@@ -1378,6 +1378,26 @@ fn write_wasm_fixtures() {
   write_fixture(&writes, "v7-body", &formatted);
   write_fixture(&writes, "v7-snapshot", &formatted_snapshot);
   write_fixture(&writes, "v7-update", &formatted_update);
+  let mut illustrated =
+    serde_json::to_value(formatted).unwrap();
+  illustrated["schema_version"] = json!(8);
+  illustrated["doc-root"]["children"]
+    .as_array_mut()
+    .unwrap()
+    .push(json!({
+      "type":"image",
+      "image_key":"019b2a41-72c4-7000-8000-123456789abc",
+      "viewer_enabled":true,
+      "alt":"月影の全身図",
+      "element_description":"北方の個体。\n冬毛の姿。",
+      "thumbnail":{"width":"320px","height":"20em"}
+    }));
+  let illustrated = import(&illustrated).unwrap();
+  let (image_snapshot, _, image_update) =
+    write_envelopes(illustrated.clone());
+  write_fixture(&writes, "v8-body", &illustrated);
+  write_fixture(&writes, "v8-snapshot", &image_snapshot);
+  write_fixture(&writes, "v8-update", &image_update);
   write_fixture(&writes, "snapshot", &snapshot);
   let mut tag = entry.clone();
   tag.key = MONEY.into();

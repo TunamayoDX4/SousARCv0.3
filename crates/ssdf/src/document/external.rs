@@ -75,7 +75,7 @@ impl Subtree {
       Some(
         "section" | "paragraph" | "code_block" | "quote"
         | "list" | "table" | "horizontal_rule" | "collapse"
-        | "box",
+        | "box" | "image",
       ) => Self::Block(Block::deserialize(body)?),
       Some("list_item") => {
         Self::Item(ListItem::deserialize(body)?)
@@ -120,6 +120,9 @@ impl<'a> Node<'a> {
       }
       Self::Block(Block::HorizontalRule { key }) => {
         (key, "horizontal_rule", None)
+      }
+      Self::Block(Block::Image { key, .. }) => {
+        (key, "image", None)
       }
       Self::Block(Block::Code { key, .. }) => {
         (key, "code_block", None)
@@ -212,7 +215,9 @@ impl<'a> Node<'a> {
         inline.children().get(index).map(Self::Inline)
       }
       Self::Block(
-        Block::Code { .. } | Block::HorizontalRule { .. },
+        Block::Code { .. }
+        | Block::HorizontalRule { .. }
+        | Block::Image { .. },
       ) => None,
     })
   }

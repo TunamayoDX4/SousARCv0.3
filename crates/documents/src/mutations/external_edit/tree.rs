@@ -292,6 +292,7 @@ impl Identities {
 // for edits and raise the minimum to match the final tree.
 fn edit_version(node: &Value) -> u64 {
   let minimum = match node["type"].as_str() {
+    Some("image") => 8,
     Some(
       "collapse" | "box" | "ruby" | "text_color"
       | "background_color",
@@ -334,4 +335,55 @@ pub(in crate::mutations) fn edit_body(
   let document =
     serde_json::from_value(body).map_err(|_| invalid())?;
   Ok((document, ids.temps))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use serde_json::json;
+
+  #[test]
+  fn image_subtrees_raise_the_schema_version_and_removal_keeps_it()
+   {
+    let id = Uuid::now_v7();
+    let original = Document::empty_with_title("Root").unwrap();
+    let body = serde_json::to_value(&original).unwrap();
+    let root = body["doc-root"]["anchor"].as_str().unwrap();
+    let (illustrated, keys) = edit_body(
+      &original,
+      id,
+      vec![NodeOperation::Insert {
+        target: root.to_owned(),
+        position: Position::LastChild,
+        node: json!({"type":"quote","key":"tmp:quote","children":[{
+          "type":"image",
+          "image_key":"019b2a41-72c4-7000-8000-123456789abc",
+          "viewer_enabled":true,
+          "alt":"",
+          "element_description":"Caption"
+        }]}),
+      }],
+    )
+    .map_err(|error| error.0)
+    .expect("insert nested image");
+    assert_eq!(
+      serde_json::to_value(&illustrated).unwrap()["schema_version"],
+      8
+    );
+    let (replaced, _) = edit_body(
+      &illustrated,
+      id,
+      vec![NodeOperation::Replace {
+        target: keys["tmp:quote"].clone(),
+        node: json!({"type":"paragraph","children":[]}),
+      }],
+    )
+    .map_err(|error| error.0)
+    .expect("remove the last image");
+    assert_eq!(
+      serde_json::to_value(&replaced).unwrap()["schema_version"],
+      8
+    );
+    assert!(replaced.image_keys().is_empty());
+  }
 }

@@ -79,6 +79,14 @@ impl Text {
       Node::Block(Block::HorizontalRule { .. }) => {
         self.block("---")
       }
+      Node::Block(Block::Image {
+        alt,
+        element_description,
+        ..
+      }) => {
+        self.block(alt);
+        self.block(element_description);
+      }
       Node::Block(Block::Code { text, .. }) => self.block(text),
       Node::Block(Block::Table {
         caption, children, ..

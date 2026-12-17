@@ -59,7 +59,8 @@ impl Block {
       }
       Self::Paragraph { .. }
       | Self::Code { .. }
-      | Self::HorizontalRule { .. } => {}
+      | Self::HorizontalRule { .. }
+      | Self::Image { .. } => {}
     }
     Ok(())
   }

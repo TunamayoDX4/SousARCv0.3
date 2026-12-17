@@ -206,6 +206,13 @@ impl<'a> Renderer<'a> {
         let rule = if self.markdown { "---" } else { "<hr>" };
         self.html_block(parent, rule.into());
       }
+      Block::Image {
+        alt,
+        element_description,
+        ..
+      } => {
+        self.image(parent, alt, element_description);
+      }
       Block::Code { language, text, .. } => {
         // CommonMark also treats bare carriage returns as line breaks, so
         // normalize them before formatting the surrounding quote/list prefix.
@@ -296,6 +303,41 @@ impl<'a> Renderer<'a> {
   fn blocks(&self, parent: Node<'a>, children: &[Block]) {
     for block in children {
       self.block(parent, block);
+    }
+  }
+
+  fn image(
+    &self,
+    parent: Node<'a>,
+    alt: &str,
+    description: &str,
+  ) {
+    if alt.is_empty() && description.is_empty() {
+      return;
+    }
+    if self.markdown {
+      for text in [alt, description] {
+        if !text.is_empty() {
+          let paragraph = self.append(parent, V::Paragraph);
+          let text =
+            text.replace("\r\n", "\n").replace('\r', "\n");
+          self.inline_text(paragraph, &text);
+        }
+      }
+    } else {
+      let mut figure = String::from("<figure>\n");
+      for (tag, text) in
+        [("p", alt), ("figcaption", description)]
+      {
+        if !text.is_empty() {
+          figure.push_str(&format!("<{tag}>"));
+          html::escape(&mut figure, text)
+            .expect("writing HTML to a String");
+          figure.push_str(&format!("</{tag}>\n"));
+        }
+      }
+      figure.push_str("</figure>");
+      self.html_block(parent, figure);
     }
   }
 
