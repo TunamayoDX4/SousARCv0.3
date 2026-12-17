@@ -21,6 +21,7 @@ import { createPasskey, getPasskey, supportsPasskeys } from './passkey.ts'
 import { ContextMenu } from '../reader/ContextMenu'
 import { forgetTabs } from '../reader/tabs.ts'
 import { forgetOwnerDrafts, setAuthenticatedDraftOwner } from '../editor/draftStore.ts'
+import { ImageLibrary } from '../images/ImageLibrary.tsx'
 import './account.css'
 
 export type { User } from './api.ts'
@@ -113,11 +114,12 @@ function RecoveryCodes({ codes, dismiss }: { codes: string[]; dismiss: () => voi
   )
 }
 
-function UserMenu({ name, busy, trigger, openOptions, logout }: {
+function UserMenu({ name, busy, trigger, openOptions, openImages, logout }: {
   name: string
   busy: boolean
   trigger: RefObject<HTMLButtonElement | null>
   openOptions: (target: SettingsTarget) => void
+  openImages: () => void
   logout: () => void
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
@@ -131,6 +133,7 @@ function UserMenu({ name, busy, trigger, openOptions, logout }: {
       onClose={() => setAnchor(null)} items={[
         { kind: 'action', label: 'オプション', disabled: busy, run: () => openOptions('profile') },
         { kind: 'action', label: '認証方法の追加', disabled: busy, run: () => openOptions('loginMethods') },
+        { kind: 'action', label: '画像管理', disabled: busy, run: openImages },
         { kind: 'action', label: 'ログアウト', danger: true, disabled: busy, run: logout },
       ]} />}
   </>
@@ -149,6 +152,7 @@ export default function Account({ children }: { children: (user: User, controls:
   const [recoveryToken, setRecoveryToken] = useState('')
   const [codes, setCodes] = useState<string[]>()
   const [options, setOptions] = useState<OptionsSelection | null>(null)
+  const [imageOwner, setImageOwner] = useState<string | null>(null)
   const [passkey] = useState(supportsPasskeys)
   const [keyFile, setKeyFile] = useState<boolean | null>(null)
   const [pending, setPending] = useState<'account' | 'options' | null>(null)
@@ -268,6 +272,7 @@ export default function Account({ children }: { children: (user: User, controls:
     setUser(null)
     setCodes(undefined)
     setOptions(null)
+    setImageOwner(null)
     setRecoveryToken('')
     if (expired) void clearDrafts().then(() => window.location.reload())
     else window.location.reload()
@@ -353,6 +358,7 @@ export default function Account({ children }: { children: (user: User, controls:
         forgetTabs()
         setUser(null)
         setOptions(null)
+        setImageOwner(null)
         setCodes(undefined)
         setScreen('login')
         await purged
@@ -418,6 +424,7 @@ export default function Account({ children }: { children: (user: User, controls:
     await checkDraftOwner(activeUser.key, true)
     setUser(activeUser)
     setOptions(null)
+    setImageOwner(null)
     setScreen('login')
     sessionChannel.current?.postMessage('changed')
   }
@@ -474,6 +481,7 @@ export default function Account({ children }: { children: (user: User, controls:
     setUser(null)
     setCodes(undefined)
     setOptions(null)
+    setImageOwner(null)
     navigate('login')
     await purged
     sessionChannel.current?.postMessage('changed')
@@ -501,9 +509,13 @@ export default function Account({ children }: { children: (user: User, controls:
     const openOptions = (target: SettingsTarget) => {
       if (!operationRunning.current) setOptions({ target })
     }
+    const openImages = () => {
+      if (!operationRunning.current) setImageOwner(user.key)
+    }
     const controls = (
       <section className="reader-account" aria-label="アカウント操作">
-        <UserMenu name={user.display_name} busy={busy} trigger={userButton} openOptions={openOptions} logout={() => run(logout)} />
+        <UserMenu name={user.display_name} busy={busy} trigger={userButton} openOptions={openOptions}
+          openImages={openImages} logout={() => run(logout)} />
       </section>
     )
     return (
@@ -513,6 +525,7 @@ export default function Account({ children }: { children: (user: User, controls:
           {codes && <RecoveryCodes codes={codes} dismiss={() => setCodes(undefined)} />}
         </div>
         {children(user, controls)}
+        {imageOwner === user.key && <ImageLibrary onClose={() => setImageOwner(null)} />}
         {options && <UserOptions key={'options-' + user.key} user={user} selection={options} select={openOptions}
           protocols={protocols} optionsError={optionsError} retryOptions={() => void loadOptions()}
           capabilities={capabilities} busy={busy} saving={pending === 'options'}
