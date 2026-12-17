@@ -208,10 +208,32 @@ function editCellLinks(state: EditorState, selection: TableRangeSelection, href:
   return true
 }
 
-export function linkCommand(href: string | null): Command {
+export function canInsertLinkLabel(selection: Selection) {
+  if (!selection.empty) return false
+  const { $from } = selection
+  if (selection instanceof GapCursor) return $from.parent.canReplaceWith($from.index(), $from.index(), n.paragraph)
+  return selection instanceof TextSelection && $from.parent.type.allowsMarkType(m.link)
+}
+
+export function insertLinkLabel(state: EditorState, label: string, href: string | null) {
+  const marks = (state.storedMarks ?? state.selection.$from.marks())
+    .filter(mark => mark.type !== m.link && mark.type !== m.text_key)
+  if (href !== null) marks.push(m.link.create({ href, key: newKey() }))
+  const text = schema.text(label, marks)
+  const node = state.selection instanceof GapCursor ? n.paragraph.create(null, text) : text
+  return state.tr.replaceSelectionWith(node, false)
+}
+
+export function linkCommand(href: string | null, label?: string): Command {
   return (state, dispatch) => {
     const { selection } = state
     if (selection instanceof TableRangeSelection) return editCellLinks(state, selection, href, dispatch)
+    // An explicit label gives cursor paste its own link inside or beside an existing one.
+    if (selection.empty && href !== null && label !== undefined) {
+      if (!canInsertLinkLabel(selection)) return false
+      dispatch?.(insertLinkLabel(state, label || href, href).scrollIntoView())
+      return true
+    }
     if (!selection.$from.parent.type.allowsMarkType(m.link)) return false
     const existing = selectedLink(state)
     let { from, to } = selection
@@ -220,16 +242,14 @@ export function linkCommand(href: string | null): Command {
     if (whole) ({ from, to } = existing)
     if (href === null && !existing && selection.empty) return false
     if (dispatch) {
-      const tr = state.tr
       if (from === to && href !== null) {
-        const marks = state.storedMarks ?? selection.$from.marks()
-        tr.replaceSelectionWith(schema.text(href, [...marks.filter(mark => mark.type !== m.link && mark.type !== m.text_key),
-          m.link.create({ href, key: newKey() })]), false)
+        dispatch(insertLinkLabel(state, href, href).scrollIntoView())
       } else {
-        tr.removeMark(from, to, whole ? existing.mark : m.link)
+        const tr = state.tr
+        tr.removeMark(from, to, whole && label === undefined ? existing.mark : m.link)
         if (href !== null) tr.addMark(from, to, m.link.create({ ...(whole ? existing.mark.attrs : {}), href }))
+        dispatch(tr.scrollIntoView())
       }
-      dispatch(tr.scrollIntoView())
     }
     return true
   }

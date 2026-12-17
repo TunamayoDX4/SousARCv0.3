@@ -1,19 +1,55 @@
 import { Plugin, type EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
+import { parseLinkSource, resolveLink, type LinkSource, type ResolvedLink } from '../reader/linkService.ts'
+import { applyLinkPaste, linkPasteHandler, pasteUnlinkedLabel, type LinkPasteHandler } from './editorLinkPaste.ts'
 import { TableRangeSelection } from './tableSelection.ts'
 import type { ClipboardOperation } from './editorMenuConfig.ts'
 import type { TableAxis, TableAxisActions, TableAxisTarget } from './tableAxisActions.ts'
 
 export type AxisClipboardTarget = { axis: TableAxis; target: TableAxisTarget }
-type Request = { operation: ClipboardOperation; state: EditorState; axis?: AxisClipboardTarget }
+type Request = {
+  operation: ClipboardOperation
+  state: EditorState
+  axis?: AxisClipboardTarget
+  retry?: boolean
+  controller?: AbortController
+}
 type Payload = { html: string; text: string }
+type ResolveLink = (source: LinkSource, signal: AbortSignal) => Promise<ResolvedLink>
 
-// Even nonempty HTML (for example an unsupported image) can parse to an empty
-// slice. Consume it before a default paste can replace the selected contents.
+const clipboards = new WeakMap<EditorView, EditorClipboard>()
+const plainPastes = new WeakMap<EditorView, boolean>()
+
+function partialRectangle(state: EditorState) {
+  const { selection } = state
+  return selection instanceof TableRangeSelection && selection.area.rect.partial.length > 0
+}
+
 export const editorClipboardGuard = new Plugin({
+  view(view) {
+    // Observe each view update so a selection change and return cannot be batched away by React.
+    return {
+      update: () => clipboards.get(view)?.checkTarget(),
+      destroy() {
+        clipboards.get(view)?.cancel()
+        clipboards.delete(view)
+        plainPastes.delete(view)
+      },
+    }
+  },
   props: {
-    handlePaste(view, _event, slice) {
-      return slice.size <= 0 || (view.state.selection instanceof TableRangeSelection && !view.state.selection.content().size)
+    transformPasted(slice, view, plain) {
+      plainPastes.set(view, plain)
+      return slice
+    },
+    handlePaste(view, event, slice) {
+      const plain = plainPastes.get(view)
+      plainPastes.delete(view)
+      // Unsupported HTML can parse to an empty slice and erase selected contents.
+      if (slice.size <= 0 || partialRectangle(view.state)) return true
+      const data = event.clipboardData
+      if (plain !== false || !data || data.getData('text/html')) return false
+      return clipboards.get(view)?.pasteLink(data.getData('text/plain')) ?? false
     },
   },
 })
@@ -55,16 +91,21 @@ export class EditorClipboard {
   private view: EditorView
   private actions: TableAxisActions
   private notice: (message: string) => void
+  private resolve: ResolveLink
   private pending: Request | null = null
 
-  constructor(view: EditorView, actions: TableAxisActions, notice: (message: string) => void) {
+  constructor(view: EditorView, actions: TableAxisActions, notice: (message: string) => void, resolve: ResolveLink = resolveLink) {
     this.view = view
     this.actions = actions
     this.notice = notice
+    this.resolve = resolve
+    clipboards.set(view, this)
   }
 
   cancel() {
+    const controller = this.pending?.controller
     this.pending = null
+    controller?.abort()
     this.notice('')
   }
 
@@ -95,6 +136,35 @@ export class EditorClipboard {
     else this.view.dispatch(this.view.state.tr.deleteSelection().scrollIntoView().setMeta('uiEvent', 'cut'))
   }
 
+  pasteLink(text: string) {
+    const handler = linkPasteHandler(this.view.state.selection)
+    if (!handler) return false
+    const source = parseLinkSource(text, globalThis.location?.origin ?? '')
+    if (!source) return false
+    this.cancel()
+    const controller = new AbortController()
+    const request = this.pending = { operation: 'paste', state: this.view.state, controller }
+    void this.resolvePaste(request, source, controller.signal, handler, text)
+    return true
+  }
+
+  private async resolvePaste(request: Request, source: LinkSource, signal: AbortSignal,
+    handler: LinkPasteHandler, text: string) {
+    let link: ResolvedLink
+    try {
+      link = await this.resolve(source, signal)
+    } catch {
+      if (!this.current(request)) return
+      this.pending = null
+      pasteUnlinkedLabel(this.view, text)
+      this.notice('リンク先を確認できませんでした。')
+      return
+    }
+    if (!this.current(request)) return
+    this.pending = null
+    applyLinkPaste(this.view, handler, { href: link.href, label: link.label || text })
+  }
+
   private finishPaste(request: Request, data: Payload, event?: ClipboardEvent) {
     if (!this.current(request)) return
     this.cancel()
@@ -102,16 +172,22 @@ export class EditorClipboard {
       // Empty HTML is an invalid clipboard line. Only the blank insertion
       // command calls insert without the HTML argument.
       this.actions.insert(this.view, request.axis.target, request.axis.axis, data.html)
-    } else if (request.operation !== 'paste-plain' && data.html) {
+      return
+    }
+    if (partialRectangle(this.view.state)) return
+    const plain = request.operation === 'paste-plain'
+    if (!plain && data.html) {
       this.view.pasteHTML(data.html, event)
     } else if (data.text) {
-      this.view.pasteText(data.text, event)
+      // ProseMirror treats pasteText as explicit plain paste, even for the regular menu item.
+      if (plain || !this.pasteLink(data.text)) this.view.pasteText(data.text, event)
     }
   }
 
   async run(operation: ClipboardOperation, axis?: AxisClipboardTarget) {
     this.cancel()
-    const request = this.pending = { operation, axis, state: this.view.state }
+    const request: Request = { operation, axis, state: this.view.state }
+    this.pending = request
     if (isWrite(operation)) {
       const data = this.serialize(request)
       if (!data) { this.cancel(); return }
@@ -130,7 +206,10 @@ export class EditorClipboard {
       try {
         data = await readClipboard(operation === 'paste-plain')
       } catch {
-        if (this.current(request)) this.notice(fallbackHint(operation))
+        if (this.current(request)) {
+          request.retry = true
+          this.notice(fallbackHint(operation))
+        }
         return
       }
       this.finishPaste(request, data)
@@ -139,7 +218,10 @@ export class EditorClipboard {
 
   handleNative(event: ClipboardEvent) {
     this.checkTarget()
-    if (this.pending && nativeEvent(this.pending.operation) !== event.type) this.cancel()
+    // A fresh native paste supersedes clipboard reads and resolutions. A failed
+    // menu read is the exception because it asked the user for a keyboard retry.
+    if (this.pending && (nativeEvent(this.pending.operation) !== event.type ||
+        (event.type === 'paste' && !this.pending.retry))) this.cancel()
     const request = this.pending
     if (event.type === 'paste' && !request) return // Includes the editor's native plain-paste shortcut.
     const data = event.clipboardData
