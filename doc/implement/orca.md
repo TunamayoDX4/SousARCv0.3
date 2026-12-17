@@ -1,5 +1,22 @@
 # Orca Run 台帳
 
+## 折りたたみ・囲み枠・ルビ・色（2026年12月17日）
+
+Run ID `run_3a5a0d98b830`。v0.3 の `bc4960058a3a114290742e7ceb2376503613aed6` から開始し、v0.2 の `e83d23b56a26c438b2436c1d40a625e4568b19c7` を参照した。[本文・部品の共通契約](wysiwyg-v7.md)を決めた `d56cbf12ca3bc1a76f8a84602d9e762c6ea46659` が6件に共通の基点。分担時の契約はこの版、確定した仕様は現行の文書に記載している。
+
+| 担当 | Task ID | Dispatch ID | 子 Worktree | 子コミット | 親への取り込み |
+| --- | --- | --- | --- | --- | --- |
+| SSDFと外部編集 | task_a1adbda26c72 | ctx_41a93f6acbc2 | wysiwyg7-ssdf | 827a89a3164931cf328c218a20c9d4e98c1e749e | d674566 |
+| 枠と見出し開閉 | task_160bd7bebd48 | ctx_3cd3cb7412f4 | wysiwyg7-frames | 5e146d4fa4bdbff11a339559661cb1d72620d2b3 | 3336400 |
+| ルビと色の編集 | task_0d9efd11edec | ctx_668186735b75 | wysiwyg7-inline | 790b4bb53c9e63cadefb7a7f6b4b2b5804c96dc1 | 8010d1c |
+| カラーピッカー | task_b4b4b23c60af | ctx_f3739a3e4fa3 | wysiwyg7-picker | 9c8b03f4bd3e34027b9097fd31aa8670925cc22f | eeb4bfa |
+| 閲覧と移動 | task_d878125f837b | ctx_a2779fad1742 | wysiwyg7-reader | a33ae9d506c3128b27aa2e56424b5e7534842e96 | 8567f37 |
+| ブラウザー試験 | task_102069a88942 | ctx_52fb0b3a5cd4 | wysiwyg7-browser | 30d1cd31df9202eedb052b382ba0d6784ea95f32 | a7316e4 |
+
+全件とも指定・実効エージェントは `codex`。モデルと推論強度は指定・実効値がいずれも `null` で、実際のモデル名と強度は未確認。各担当の完了通知とコミットを照合して親に取り込んだ。
+
+親が検索・抜粋、編集画面、保存形式との変換、リボン、設定窓、右クリック、OpenAPIを統合した版は `65160712b5636093650a6ddc71c237bb124b6656`。枠内外の余白操作と試験を `edfb8764b6c48be5061717f2c8769001728cc9cf` に追加した。グラフの更新は `8330c61` と `e7755a3`。[検証結果](verification.md#折りたたみ囲み枠ルビ色2026年12月17日)
+
 ## 内部リンクの検索と選択（2026年12月17日）
 
 Run ID `run_d5e1664375b7`。v0.3 の `b3399fa` と v0.2 の `e83d23b` を比較した。親が[操作仕様](document-links.md#編集ツールからリンクを選ぶ)と[部品の引数](../../web/src/editor/linkPicker.ts)を定めた `6141470136392c78e96d8f6a70c5f06b9315e6ff` を全 Task の基点とした。指示書は各 Dispatch の brief に記録した。

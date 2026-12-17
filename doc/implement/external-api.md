@@ -42,6 +42,21 @@
 
 外部のWorkshop委任はその工房に所属する文書、Book委任はそのBookに所属する文書を対象にする。Global Tagは工房を持たない。既存のブラウザセッション検索ではログイン利用者の可視集合を使う。読み取り権限を持たない書き込みトークンでも、編集できる対象をURL・UUIDから解決し、ハンドルと編集版を取得できる。
 
+### 枠・ルビ・色の保存と出力
+
+[SSDF v7](wysiwyg-v7.md#ssdf-v7-と検索)は `collapse`、`box`、`ruby`、`text_color`、`background_color` に対応します。全文の書き込みでは `schema_version` に `7`、各要素に文書内で一意の `key` を指定します。例えば段落の `children` に次の要素を入れると「月影」に読みが付きます。
+
+```json
+{
+  "type": "ruby",
+  "key": "AAAAAAAAAAE",
+  "reading": "つきかげ",
+  "children": [{ "type": "text", "key": "AAAAAAAAAAI", "text": "月影" }]
+}
+```
+
+ノード編集で新しい要素を追加するときはサーバーがキーを発行し、必要に応じてv7に更新します。タイトルや読みは1行に収め、色は小文字の `#rrggbb` で渡してください。平文で書き出すと「月影（つきかげ）」になります。検索の抜粋には「月影」が使われます。[外部編集の試験](../../crates/documents/src/mutations/external_edit/tests.rs)
+
 ### 水平線の保存と出力
 
 SSDF v6 では、節・引用・リスト項目の直下に水平線を置けます。本文全体を送る場合は `schema_version` を `6` にし、水平線には文書内で一意のキーを指定します。水平線は `{"type":"horizontal_rule","key":"AAAAAAAAAAE"}` のように表し、子ノードや本文を持ちません。v1〜v5 の本文に水平線がある場合は 400 を返します。

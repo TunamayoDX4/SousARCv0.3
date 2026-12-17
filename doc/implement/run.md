@@ -133,6 +133,14 @@ BookやPageの下に子ページを作ると、作成したページがすぐに
 
 文字を選んで「太字」「傍点」などを押すと、その場で閲覧時の書式を確認できる。「コードブロック」を挿入するとMarkdownが選ばれ、ブロック上部で言語を切り替えられる。本文のない文書には「本文を追加」で書き始められる。
 
+### 枠とルビと色を試す
+
+1. 子Pageの本文に「月影」と入力し、文字を選んで「挿入」→「折りたたみ」を開く。「夜の記録」と入力し、「初期状態を閉じる」をオンにして適用する。
+2. 中の「月影」を選び直し、「挿入」→「囲み枠」で「重要」を選んで適用する。本文の一部だけを選んでも段落全体が入る。
+3. 「月影」を選んで「基本」→「ルビ」で「つきかげ」を適用する。続いて「文字色」で `#36c`、「背景色」で `#fff0aa` を指定し、それぞれ「適用」を押す。
+4. 保存して閲覧に戻る。「夜の記録」を押すと、重要枠の中に「月影」と読みが現れる。見出しの左の矢印でも配下を開閉できる。
+5. 「つきかげ」で検索する。「月影」を含む抜粋から文書を開くと該当節が開く。枠の再設定や解除は、編集中に枠内を右クリックする。[画面例と操作の詳細](wysiwyg-v7.md)
+
 ### 表の見出しを設定してセルを結合する
 
 「挿入」で「表を挿入」を選ぶと、先頭行を見出しにした2行2列の表ができる。表内をクリックして「テーブル編集」を開き、「ヘッダの位置」で「先頭行」「先頭列」「なし」を選ぶ。
@@ -202,6 +210,19 @@ npm --prefix web run test:e2e
 試験は `target/debug` のサーバー実行ファイルと `web/dist` を使う。サーバーの出力先を変更した場合は `SOUSARC_BIN_DIR` を設定する。一時ディレクトリ、ポート、開発用証明書、配送試験で使うSMTP受信箱は試験が用意する。PostgreSQLでは作成した試験専用スキーマを終了時に削除し、fjallでは一時DBを使う。片方だけ実行する場合は `npm --prefix web run test:e2e -- --project=fjall` または `npm --prefix web run test:e2e -- --project=postgresql` を使う。fjallだけならPostgreSQLの準備は不要。[Playwright設定](../../web/playwright.config.ts)・[試験用サーバーの起動処理](../../web/tests/e2e/harness.ts)
 
 公開CIMDを使うOAuth試験と辞書を指定するMCP検索の準備は、[外部APIのブラウザー試験](verify-external-api.md#両方のストレージでブラウザー試験を再現する)を参照。
+
+### SSDF v7 の編集と検索を試験する
+
+上記のビルドとブラウザーの準備後、試験専用のPostgreSQLに `SOUSARC_TEST_DATABASE_URL` を設定して実行する。Fjallだけで試す場合は最後のコマンドに `--project=fjall` を加える。
+
+```sh
+cargo test --locked -p sousarc-ssdf -p sousarc-documents -p sousarc-search
+cargo xtask test-wasm
+npm --prefix web test
+npm --prefix web run test:e2e -- v7-editor.spec.ts block-cursor.spec.ts
+```
+
+[新機能の試験](../../web/tests/e2e/v7-editor.spec.ts)は一時HTTPSサーバーの試験用アカウントで操作する。編集画面、閲覧画面、幅360pxでの色選択窓をPlaywrightの出力先に保存する。
 
 ### 文書と見出しのリンクを試験する
 
