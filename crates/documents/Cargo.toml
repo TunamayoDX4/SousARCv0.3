@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+sousarc-images = { path = "../images" }
 sousarc-transport = { path = "../transport" }
 anyhow.workspace = true
 async-trait.workspace = true
