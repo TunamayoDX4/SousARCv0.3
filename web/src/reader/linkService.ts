@@ -22,8 +22,8 @@ export function parseLinkSource(text: string, origin: string): LinkSource | null
   return { kind: 'address', path, anchor }
 }
 
-export function hasAnchor(body: DocumentBody | null, anchor: string, kind?: 'section' | 'table'): boolean {
-  function matches(node: BlockNode): boolean {
+export function hasAnchor(body: DocumentBody<boolean> | null, anchor: string, kind?: 'section' | 'table'): boolean {
+  function matches(node: BlockNode<boolean>): boolean {
     switch (node.type) {
       case 'section':
         return (kind !== 'table' && node.anchor === anchor) || node.children.some(matches)

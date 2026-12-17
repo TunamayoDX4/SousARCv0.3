@@ -23,6 +23,7 @@ export function documentLink(href: string) {
 
 export function internalHref(key: string, anchor: string | null) {
   const href = 'sarcdoc:' + key + (anchor === null ? '' : '#' + anchor)
-  if (documentLink(href)?.kind !== 'document') throw new Error('Invalid document link')
+  const link = documentLink(href)
+  if (link?.kind !== 'document' || link.key !== key) throw new Error('Invalid document link')
   return href
 }

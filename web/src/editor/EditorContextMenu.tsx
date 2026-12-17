@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { ContextMenu } from '../reader/ContextMenu'
-import { LibraryDialog } from '../reader/LibraryDialog'
+import { CopyLinkDialog } from '../reader/LibraryDialog'
 import type { MenuAnchor, MenuItem, MenuHit } from '../reader/contextMenuTypes.ts'
 import { EditorClipboard, sameClipboardTarget } from './editorClipboard.ts'
 import { resolveMenu } from '../reader/menuStack.ts'
@@ -23,8 +23,6 @@ export interface HeadingLinkActions {
   canCopy(anchor: string): boolean
   copy(anchor: string, signal: AbortSignal): Promise<{ copied: boolean; url: string } | null>
 }
-
-type HeadingCopy = { copied: boolean; url: string } | 'error'
 
 function ConfirmDeletion({ target, view, close }: { target: BlockTarget; view: EditorView; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -56,7 +54,7 @@ export function EditorContextMenu({ view, axisActions, active = true, headingLin
   const [menu, setMenu] = useState<Invocation | null>(null)
   const [pending, setPending] = useState<BlockTarget | null>(null)
   const [notice, setNotice] = useState('')
-  const [headingCopy, setHeadingCopy] = useState<HeadingCopy | null>(null)
+  const [manualUrl, setManualUrl] = useState<string | null>(null)
   const clipboard = useRef<EditorClipboard | null>(null)
   const linkActions = useRef(headingLinks)
   const copying = useRef<AbortController | null>(null)
@@ -67,7 +65,7 @@ export function EditorContextMenu({ view, axisActions, active = true, headingLin
     setMenu(null)
     setPending(null)
     setNotice('')
-    setHeadingCopy(null)
+    setManualUrl(null)
     if (!view) return
     const actions = new EditorClipboard(view, axisActions, setNotice)
     clipboard.current = actions
@@ -85,9 +83,11 @@ export function EditorContextMenu({ view, axisActions, active = true, headingLin
       copying.current = controller
       try {
         const result = await links.copy(anchor, controller.signal)
-        if (!controller.signal.aborted) setHeadingCopy(result)
+        if (!result || controller.signal.aborted) return
+        if (result.copied) setNotice('リンクをコピーしました。')
+        else setManualUrl(result.url)
       } catch {
-        if (!controller.signal.aborted) setHeadingCopy('error')
+        if (!controller.signal.aborted) setNotice('リンクを取得できませんでした。')
       }
     }
 
@@ -114,7 +114,7 @@ export function EditorContextMenu({ view, axisActions, active = true, headingLin
       event.stopPropagation()
       actions.cancel()
       copying.current?.abort()
-      setHeadingCopy(null)
+      setManualUrl(null)
       if (target.code) target.code.prepare()
       else if (view.state !== target.state) view.dispatch(view.state.tr.setSelection(target.state.selection))
       const anchor = { x: hit.x, y: hit.y, trigger: target.code?.trigger ?? dom }
@@ -156,7 +156,7 @@ export function EditorContextMenu({ view, axisActions, active = true, headingLin
     if (!active) {
       clipboard.current?.cancel()
       copying.current?.abort()
-      setHeadingCopy(null)
+      setManualUrl(null)
     }
   }, [active])
 
@@ -176,9 +176,6 @@ export function EditorContextMenu({ view, axisActions, active = true, headingLin
     {menu && view && <ContextMenu anchor={menu.anchor} items={menu.items} label="本文の編集メニュー" onClose={() => setMenu(null)} />}
     {pending && view && <ConfirmDeletion view={view} target={pending} close={() => setPending(null)} />}
     {notice && <div className="editor-clipboard-notice" role="status">{notice}</div>}
-    {headingCopy === 'error' ? <div className="editor-clipboard-notice" role="alert">リンクを取得できませんでした。</div>
-      : headingCopy?.copied ? <div className="editor-clipboard-notice" role="status">リンクをコピーしました。</div>
-        : headingCopy && <LibraryDialog request={{ kind: 'link', url: headingCopy.url }}
-          close={() => setHeadingCopy(null)} applied={async () => {}} />}
+    {manualUrl && <CopyLinkDialog url={manualUrl} close={() => setManualUrl(null)} />}
   </>
 }

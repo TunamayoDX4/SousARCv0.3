@@ -90,7 +90,11 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
     return () => observer.disconnect()
   }, [active, anchorRequest, hasBody, onAnchorHandled, view])
 
-  return <div className="richtext-editor">
+  function clearMissingAnchor() {
+    if (anchorMissing) setAnchorMissing(false)
+  }
+
+  return <div className="richtext-editor" onKeyDownCapture={clearMissingAnchor} onPointerDownCapture={clearMissingAnchor}>
     <Toolbar state={editor?.state} view={view} title={title} settings={children} revealBody={active && !!anchorRequest}>
       {hasBody ? <div className="richtext-stage" ref={host} />
         : <div className="editor-empty" ref={host}><p>本文はありません。</p>

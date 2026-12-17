@@ -42,6 +42,13 @@ function Modal({ title, close, busy, children }: { title: string; close: () => v
   </dialog>
 }
 
+export function CopyLinkDialog({ url, close }: { url: string; close: () => void }) {
+  return <Modal title="リンクのコピー" close={close} busy={false}>
+    <label>コピー用の文書 URL<input readOnly value={url} autoFocus
+      onFocus={event => event.currentTarget.select()} /></label>
+  </Modal>
+}
+
 function createCommand(request: Extract<LibraryDialogRequest, { kind: 'create' }>, metadata: DocumentMetadata): LibraryWrite {
   const { title, id } = metadata
   const request_id = crypto.randomUUID()
@@ -137,9 +144,10 @@ export function LibraryDialog({ request, close, applied, onOpenLink }: {
     queueMicrotask(() => { if (!signal.aborted) void write(request.command) })
   }, [request])
 
+  if (request.kind === 'link') return <CopyLinkDialog url={request.url} close={close} />
   const heading = request.kind === 'create' ? '新規' + request.type + 'の作成' :
     request.kind === 'delete' ? '削除の確認' : request.kind === 'trash' ? '削除済み文書' :
-    request.kind === 'paste' ? '貼付け' : 'リンクのコピー'
+    '貼付け'
   if (request.kind === 'create') {
     const workshop = request.type === 'WorkShop'
     const destination = !workshop && request.target.workshop
@@ -169,8 +177,6 @@ export function LibraryDialog({ request, close, applied, onOpenLink }: {
         action: 'restore', key: entry.key, revision: review.revision, request_id: crypto.randomUUID(),
       })}>復元</button>
     </li>)}</ul> : <p>削除済み文書はありません。</p>)}
-    {request.kind === 'link' && <label>コピー用の文書 URL<input readOnly value={request.url} autoFocus
-      onFocus={event => event.currentTarget.select()} /></label>}
     {busy && <p role="status">処理中…</p>}
     {readError && <><p role="alert">{readError}</p><button type="button" onClick={reread}>再読み込み</button></>}
     {error && <p role="alert">{error}</p>}

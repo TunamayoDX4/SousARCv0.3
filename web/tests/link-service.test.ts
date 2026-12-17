@@ -45,6 +45,7 @@ test('ambiguous, unsupported and malformed input stays on the regular paste path
   assert.equal(readAnchor('#auth=email'), null)
   assert.throws(() => documentUrl(path, origin, 'bad'))
   assert.throws(() => internalHref(key, 'bad'))
+  assert.throws(() => internalHref(key + '#' + section, null))
 })
 
 test('only reader-owned hashes are removed along with the address', t => {

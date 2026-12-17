@@ -2,7 +2,7 @@ import { encodeBase64Url } from '../auth/encoding.ts'
 import { creationDescriptions, emptyDescriptions, type DescriptionInput } from '../descriptions.ts'
 import { ReaderHttpError } from '../reader/api.ts'
 import { hasAnchor } from '../reader/linkService.ts'
-import type { BlockNode, DocumentBody, EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
+import type { BlockNode, EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
 import { openDraftStore, type DraftStore } from './draftStore.ts'
 import { createEditorApi, EditorInputError, type EditorApi, type EditorWrite } from './editorApi.ts'
 import { onEditorTabClosed } from './tabLifetime.ts'
@@ -263,8 +263,7 @@ export class EditorSession {
     const draft = this.state.draft
     const latest = this.latest
     if (draft?.mode !== 'update' || latest?.entry.key !== draft.entry.key) return null
-    // The reader's optional keys also admit the fully keyed edit snapshot.
-    return hasAnchor(latest.body as DocumentBody | null, anchor, 'section') ? latest.entry : null
+    return hasAnchor(latest.body, anchor, 'section') ? latest.entry : null
   }
 
   private track<T>(work: Promise<T>): Promise<T> {
