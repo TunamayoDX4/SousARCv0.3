@@ -5,9 +5,9 @@ import { freshSlice } from './identity.ts'
 import { schema } from './schema.ts'
 import type { TableAxis, TableAxisActions, TableAxisTarget } from './tableAxisActions.ts'
 import { normalizeTableSlice } from './tableClipboard.ts'
-import { blankSlot, buildRows, expansionMessage, maxNewCells, replaceTable } from './tableCommands.ts'
+import { buildRows, expansionMessage, insertLine, maxNewCells, replaceTable, tableInsertion } from './tableCommands.ts'
 import { showTableFeedback } from './tableFeedback.ts'
-import { blankRow, cellAtPosition, cellBoundary, enclosingTable, makeTable, selectedTable, tableIndex,
+import { cellAtPosition, cellBoundary, enclosingTable, makeTable, selectedTable, tableIndex,
   type CellSlot, type SelectedTable } from './tableModel.ts'
 
 const directions = {
@@ -107,14 +107,15 @@ function clipboardTable(view: EditorView, html: string): PMNode | null {
 export function insertTableBand(view: EditorView, at: TableAxisTarget, axis: TableAxis, pasted?: PMNode | null) {
   const table = resolveTarget(view.state, at)
   if (!table) return false
-  const { coord, span, length, breadth } = directions[axis]
-  const line = table[coord]
-  const crossing = table.owners.filter(s => s[coord] < line && line < s[coord] + s[span])
-  if (crossing.length) return warn(view, table, '挿入位置をまたぐ結合セルがあります。先に結合を解除してください。', crossing)
+  const { coord, length, breadth } = directions[axis]
+  const { cursor, crossing, message } = tableInsertion(view.state, table, coord, at.placement)
+  if (crossing) return warn(view, table, message, crossing)
+  const line = cursor[coord]
 
-  let incoming = pasted && tableIndex(pasted)
+  const operation = at.placement === 'after' ? '追加' : '挿入'
+  let incoming = pasted ? tableIndex(pasted) : undefined
   if (pasted !== undefined && incoming?.grid[length] !== 1) {
-    return warn(view, table, axis === 'row' ? '1行の表をコピーしてから挿入してください。' : '1列の表をコピーしてから挿入してください。')
+    return warn(view, table, `1${axis === 'row' ? '行' : '列'}の表をコピーしてから${operation}してください。`)
   }
 
   const oldBreadth = table.grid[breadth]
@@ -132,27 +133,13 @@ export function insertTableBand(view: EditorView, at: TableAxisTarget, axis: Tab
         const destination = axis === 'row' ? table.grid.at(line, s.col) : table.grid.at(s.row, line)
         if (destination) highlighted.add(destination)
       }
-      return warn(view, table, '挿入する結合セルが表のヘッダの境界をまたぎます。', highlighted.size ? [...highlighted] : undefined)
+      return warn(view, table, `${operation}する結合セルが表のヘッダの境界をまたぎます。`, highlighted.size ? [...highlighted] : undefined)
     }
     incoming = tableIndex(freshSlice(new Slice(Fragment.from(pasted), 0, 0)).content.firstChild!)
   }
 
-  const slots = table.owners.map(s => s[coord] >= line ? { ...s, [coord]: s[coord] + 1 } : s)
-  for (const s of incoming?.owners ?? []) slots.push({ ...s, [coord]: line })
-  function pad(index: number, start: number) {
-    for (let i = start; i < newBreadth; i++) {
-      slots.push(axis === 'row' ? blankSlot(index, i) : blankSlot(i, index))
-    }
-  }
-  pad(line, incomingBreadth)
-  if (newBreadth > oldBreadth) {
-    for (let i = 0; i < table.grid[length]; i++) pad(i < line ? i : i + 1, oldBreadth)
-  }
-  const rows = [...table.rows]
-  if (axis === 'row') rows.splice(line, 0, incoming?.rows[0] ?? blankRow(0))
-  else while (rows.length < newBreadth) rows.push(blankRow(0))
-  const updated = makeTable(table.node.attrs.anchor, table.headerPosition, table.caption, buildRows(rows, slots))
-  replaceTable(view.state, view.dispatch, table, updated)
+  const updated = insertLine(table, coord, line, newBreadth, incoming)
+  replaceTable(view.state, view.dispatch, table, updated, cursor.row, cursor.col)
   return true
 }
 

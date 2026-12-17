@@ -11,6 +11,7 @@ import type { MenuItem } from '../reader/contextMenuTypes.ts'
 import { deleteBlock } from './blockDeletion.ts'
 import { defaultCodeBlockOptions, type CodeBlockOptions } from './codeBlockOptions.ts'
 import { codeHighlighter, codeLanguage, languageChoices, loadCodeLanguage } from './codeLanguage.ts'
+import { hitsTextRange } from './editorCoordinates.ts'
 
 type CodeMenuContext = { pos: number; trigger: HTMLElement; items: MenuItem[]; prepare: () => void }
 
@@ -175,16 +176,10 @@ class CodeBlockView implements NodeView {
     if (pos !== undefined && deleteBlock(this.outer, pos)) event.preventDefault()
   }
 
-  private hitsSelection(element: Element, hit: number, x: number, y: number) {
+  private hitsSelection(element: Element, x: number, y: number) {
     const { from, to, empty } = this.cm.state.selection.main
-    if (empty || hit < from || hit > to || !this.cm.contentDOM.contains(element)) return false
-    const start = this.cm.domAtPos(from)
-    const end = this.cm.domAtPos(to)
-    const range = this.dom.ownerDocument.createRange()
-    range.setStart(start.node, start.offset)
-    range.setEnd(end.node, end.offset)
-    return Array.from(range.getClientRects()).some(rect =>
-      rect.left <= x && x <= rect.right && rect.top <= y && y <= rect.bottom)
+    return !empty && this.cm.contentDOM.contains(element) &&
+      hitsTextRange(element, this.cm.domAtPos(from, 1), this.cm.domAtPos(to, -1), x, y)
   }
 
   menuContext(element: Element, x: number, y: number, keyboard: boolean): CodeMenuContext | null {
@@ -193,9 +188,8 @@ class CodeBlockView implements NodeView {
     const trigger = this.cm.contentDOM
     const outerDoc = this.outer.state.doc
     const { doc, selection: original } = this.cm.state
-    const hit = keyboard ? null : this.cm.posAtCoords({ x, y }, false)
-    const selection = hit === null || this.hitsSelection(element, hit, x, y)
-      ? original : EditorSelection.single(hit)
+    const selection = keyboard || this.hitsSelection(element, x, y)
+      ? original : EditorSelection.single(this.cm.posAtCoords({ x, y }, false) ?? original.main.head)
     const current = (expected: EditorSelection) => this.blockPos() === pos && !this.cm.compositionStarted &&
       this.outer.state.doc === outerDoc && this.cm.state.doc === doc && this.cm.state.selection.eq(expected)
     return {
@@ -290,10 +284,17 @@ class CodeBlockView implements NodeView {
   private escape(dir: -1 | 1, vertical: boolean) {
     const { state } = this.cm
     const selection = state.selection.main
-    if (!selection.empty || this.cm.composing) return false
-    const line = state.doc.lineAt(selection.head)
-    const edge = vertical ? (dir < 0 ? line.from : line.to) : selection.head
-    if (edge !== (dir < 0 ? 0 : state.doc.length)) return false
+    if (!selection.empty || this.cm.compositionStarted) return false
+    const edge = dir < 0 ? 0 : state.doc.length
+    if (vertical) {
+      const line = state.doc.lineAt(selection.head)
+      if ((dir < 0 ? line.from : line.to) !== edge) return false
+      // A wrap can put the same offset on two rows. The caret's association
+      // picks its row, and the document endpoint picks the row we can leave.
+      const caret = this.cm.coordsAtPos(selection.head, selection.assoc || 1)
+      const boundary = this.cm.coordsAtPos(edge, dir < 0 ? 1 : -1)
+      if (!caret || !boundary || caret.bottom <= boundary.top || boundary.bottom <= caret.top) return false
+    } else if (selection.head !== edge) return false
     const pos = this.getPos()
     if (pos === undefined) return false
     const end = pos + this.node.nodeSize

@@ -19,21 +19,32 @@
     ]
   },
   {
+    "id": "cell", "when": "cell",
+    "items": [
+      { "id": "cell-merge", "command": "cell-merge", "visibleWhen": "cell-range" },
+      { "id": "cell-split", "command": "cell-split", "visibleWhen": "merged-cell" }
+    ]
+  },
+  {
     "id": "row", "label": "行の操作", "when": "cell",
     "items": [
       { "id": "row-insert", "command": "row-insert" },
+      { "id": "row-add", "command": "row-add" },
       { "id": "row-copy", "command": "row-copy" },
       { "id": "row-cut", "command": "row-cut" },
-      { "id": "row-paste", "command": "row-paste" }
+      { "id": "row-paste", "command": "row-paste" },
+      { "id": "row-paste-after", "command": "row-paste-after" }
     ]
   },
   {
     "id": "column", "label": "列の操作", "when": "cell",
     "items": [
       { "id": "column-insert", "command": "column-insert" },
+      { "id": "column-add", "command": "column-add" },
       { "id": "column-copy", "command": "column-copy" },
       { "id": "column-cut", "command": "column-cut" },
-      { "id": "column-paste", "command": "column-paste" }
+      { "id": "column-paste", "command": "column-paste" },
+      { "id": "column-paste-after", "command": "column-paste-after" }
     ]
   }
 ]

@@ -23,7 +23,7 @@ const selection = (page: Page) => page.evaluate(() => window.editorTabFixture.se
 const selectText = (page: Page, text: string, offset = 0) =>
   page.evaluate(({ text, offset }) => window.editorTabFixture.selectText(text, offset), { text, offset })
 
-async function mount(page: Page, example: 'prose' | 'table' | 'lists' | 'nested') {
+async function mount(page: Page, example: 'prose' | 'table' | 'arrows' | 'lists' | 'nested') {
   await page.route('**/editor-tab-fixture.html?*', route => route.fulfill({
     contentType: 'text/html',
     body: '<!doctype html><meta charset="utf-8"><button>Previous</button><div class="richtext-stage"></div>' +
@@ -80,6 +80,136 @@ test('Tab starts at the moving end of a table range', async ({ page }) => {
   await page.keyboard.press('Shift+ArrowUp')
   expect(await selection(page)).toMatchObject({ type: 'ssdf-table-range', anchorText: 'Cell E', headText: 'Header B' })
   await tab(page, 'Shift+Tab', 'Header A')
+})
+
+const hoverColors = {
+  header: { row: 'rgb(250, 231, 231)', column: 'rgb(251, 247, 216)', cell: 'rgb(214, 232, 249)' },
+  odd: { row: 'rgb(253, 245, 245)', column: 'rgb(253, 252, 239)', cell: 'rgb(239, 246, 253)' },
+  even: { row: 'rgb(252, 241, 241)', column: 'rgb(253, 250, 232)', cell: 'rgb(230, 241, 251)' },
+}
+
+test('hover preserves the header and alternating body shades on both axes', async ({ page }) => {
+  await mount(page, 'arrows')
+  const rows = editor(page).locator('tr')
+  const shades = [hoverColors.header, hoverColors.odd, hoverColors.even]
+  for (const [index, shade] of shades.entries()) {
+    const cells = rows.nth(index).locator('th, td')
+    await cells.last().hover()
+    await expect(cells.last()).toHaveCSS('background-color', shade.cell)
+    await expect(cells.first()).toHaveCSS('background-color', shade.row)
+    for (const [other, target] of shades.entries()) {
+      if (other !== index) await expect(rows.nth(other).locator('th, td').last()).toHaveCSS('background-color', target.column)
+    }
+  }
+})
+
+test('hover colors only the cell and its logical row and column, including merged cells', async ({ page }) => {
+  await mount(page, 'table')
+  const body = editor(page)
+  const background = (text: string, color: string) =>
+    expect(body.locator('th, td').filter({ hasText: text })).toHaveCSS('background-color', color)
+  await body.getByText('Cell D').hover()
+  await expect(body.locator('th').first()).toHaveCSS('border-top-color', 'rgb(146, 146, 146)')
+  await expect(body.locator('td').first()).toHaveCSS('border-top-color', 'rgb(146, 146, 146)')
+  await background('Cell D', hoverColors.odd.cell)
+  await background('Cell C', hoverColors.odd.row)
+  await background('Cell E', hoverColors.odd.row)
+  await background('Header A', hoverColors.header.column)
+  await background('Cell F', hoverColors.even.column)
+  await background('Header B', 'rgba(63, 183, 63, 0.12)')
+  await expect(body.locator('table')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await body.getByText('Cell F').hover()
+  await background('Cell F', hoverColors.even.cell)
+  await background('Cell C', hoverColors.odd.row)
+  await background('Cell D', hoverColors.odd.column)
+  await body.locator('caption').hover()
+  await expect(body.locator('[class*="-hover"]')).toHaveCount(0)
+  await background('Header A', 'rgba(63, 183, 63, 0.12)')
+  await background('Cell D', 'rgba(0, 0, 0, 0)')
+  await background('Cell F', 'rgba(63, 183, 63, 0.04)')
+  expect(await selection(page)).toMatchObject({ unchanged: true, history: 0 })
+})
+
+test('the active cell stays white under hover and follows the keyboard until selection leaves the cell', async ({ page }) => {
+  await mount(page, 'arrows')
+  const body = editor(page)
+  const active = body.locator('.table-cell-active')
+  async function checkActive(text: string | RegExp) {
+    await expect(active).toHaveText(text)
+    await expect(active).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+    await expect(active).toHaveCSS('box-shadow', /rgb\(0, 0, 0\).*2px.*inset/)
+  }
+  const empty = body.locator('td').last()
+  const bounds = await empty.boundingBox()
+  await empty.click()
+  await checkActive('')
+  expect(await empty.boundingBox()).toEqual(bounds)
+  await page.keyboard.press('Shift+Enter')
+  await checkActive(/^Words that wrap/)
+  await page.keyboard.press('Enter')
+  await checkActive('')
+  await page.keyboard.press('Shift+Tab')
+  await checkActive('Cell C')
+  await expect(empty).toHaveCSS('background-color', hoverColors.even.cell)
+  await page.keyboard.press('Shift+ArrowRight')
+  await expect(active).toHaveCount(0)
+  await expect(empty).toHaveCSS('background-color', 'rgb(223, 233, 251)')
+  await page.keyboard.press('ArrowRight')
+  await checkActive('')
+  await page.keyboard.press('ArrowRight')
+  await expect(active).toHaveCount(0)
+  expect(await selection(page)).toMatchObject({ headText: 'After table', unchanged: true, history: 0 })
+})
+
+test('arrows move between lines of a cell before crossing to the same column', async ({ page }) => {
+  await mount(page, 'arrows')
+  await page.addStyleTag({ content: '.reader-table { width: 18rem } .reader-table table { table-layout: fixed; width: 100%; font-family: monospace }' })
+  await selectText(page, 'abc\ndef', 1)
+  for (const [key, headText, headOffset] of [
+    ['ArrowDown', 'abc\ndef', 5], ['ArrowDown', 'Cell C', 1],
+    ['ArrowUp', 'abc\ndef', 5], ['ArrowUp', 'abc\ndef', 1],
+    ['ArrowLeft', 'abc\ndef', 0], ['ArrowRight', 'abc\ndef', 1],
+  ] as const) {
+    await page.keyboard.press(key)
+    await expect.poll(() => selection(page)).toMatchObject({ headText, headOffset, empty: true, unchanged: true, history: 0 })
+  }
+  const wrapped = (await editor(page).locator('tr').nth(1).locator('td').last().textContent())!
+  await selectText(page, wrapped, 1)
+  await page.keyboard.press('ArrowDown')
+  await expect.poll(async () => (await selection(page)).headOffset).toBeGreaterThan(1)
+  expect(await selection(page)).toMatchObject({ headText: wrapped, empty: true, unchanged: true, history: 0 })
+  await page.keyboard.press('ArrowUp')
+  await expect.poll(() => selection(page)).toMatchObject({ headText: wrapped, headOffset: 1 })
+})
+
+test('arrows wrap across rows in cell order and leave a nested table only at its edges', async ({ page }) => {
+  await mount(page, 'arrows')
+  for (const [start, offset, key, headText, headOffset] of [
+    ['Header B', 8, 'ArrowRight', 'abc\ndef', 0], ['abc\ndef', 0, 'ArrowLeft', 'Header B', 8],
+    ['Header A', 0, 'ArrowLeft', 'Before table', 12], ['Header A', 2, 'ArrowUp', 'Before table', 12],
+    ['', 0, 'ArrowRight', 'After table', 0], ['', 0, 'ArrowDown', 'After table', 0],
+  ] as const) {
+    await selectText(page, start, offset)
+    await page.keyboard.press(key)
+    await expect.poll(() => selection(page)).toMatchObject({ headText, headOffset, empty: true, unchanged: true, history: 0 })
+  }
+})
+
+test('arrows visit merged cells once, collapse a cell range, and stop at the next leaf block', async ({ page }) => {
+  await mount(page, 'prose')
+  await selectText(page, 'Cell E', 6)
+  await page.keyboard.press('ArrowRight')
+  expect(await selection(page)).toMatchObject({ headText: 'Cell F', headOffset: 0, unchanged: true })
+  await page.keyboard.press('ArrowLeft')
+  expect(await selection(page)).toMatchObject({ headText: 'Cell E', headOffset: 6, unchanged: true })
+  await page.keyboard.press('Shift+ArrowDown')
+  expect(await selection(page)).toMatchObject({ type: 'ssdf-table-range', headText: 'Cell F' })
+  await page.keyboard.press('ArrowDown')
+  expect(await selection(page)).toMatchObject({ type: 'text', headText: 'Cell F', headOffset: 0, empty: true })
+  await selectText(page, 'Cell C', 1)
+  await page.keyboard.press('ArrowDown')
+  await expect(editor(page).locator('hr').first()).toHaveClass(/ProseMirror-selectednode/)
+  expect(await selection(page)).toMatchObject({ type: 'node', unchanged: true, history: 0 })
 })
 
 for (const [tag, label] of [['ul', 'Bullet'], ['ol', 'Number']]) {
@@ -166,6 +296,11 @@ test('table navigation takes priority inside a list even at a table edge', async
   await tab(page, 'Shift+Tab', 'Header A')
   await selectText(page, 'Cell F', 1)
   await tab(page, 'Tab', 'Cell F', 1)
+  await page.keyboard.press('ArrowDown')
+  expect(await selection(page)).toMatchObject({ headText: 'Cell F', headOffset: 1, unchanged: true })
+  await selectText(page, 'Header A', 1)
+  await page.keyboard.press('ArrowUp')
+  expect(await selection(page)).toMatchObject({ headText: 'Number second', headOffset: 13, unchanged: true, history: 0 })
   await expect(editor(page).locator('ol ol')).toHaveCount(0)
 })
 
@@ -220,6 +355,7 @@ test('Escape that closes the editing menu leaves Tab in the table', async ({ pag
   await page.keyboard.press('Shift+F10')
   const menu = page.getByRole('menu', { name: '本文の編集メニュー' })
   await expect(menu).toBeVisible()
+  await expect(editor(page).locator('.table-cell-active')).toHaveText('Cell D')
   await page.keyboard.press('Escape')
   await expect(menu).toHaveCount(0)
   await expect(editor(page)).toBeFocused()

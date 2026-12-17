@@ -1,14 +1,17 @@
 import type { Node as PMNode } from 'prosemirror-model'
-import { NodeSelection, Selection, type EditorState } from 'prosemirror-state'
+import { NodeSelection, Selection, TextSelection, type EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import type { MenuHit, MenuOperation } from '../reader/contextMenuTypes.ts'
 import { registerMenuLayer } from '../reader/menuStack.ts'
 import { codeMenuContext } from './codeBlock.ts'
 import { deletableBlock, deleteBlock } from './blockDeletion.ts'
 import { sameClipboardTarget, type EditorClipboard } from './editorClipboard.ts'
+import { pointInCell, selectedTextAt } from './editorCoordinates.ts'
 import { editorMenuItems, formatItemIds } from './editorMenuConfig.ts'
 import { schema } from './schema.ts'
-import type { TableAxisActions, TableAxisTarget } from './tableAxisActions.ts'
+import type { TableAxisActions } from './tableAxisActions.ts'
+import { splitTableCell } from './tableCommands.ts'
+import { TableRangeSelection } from './tableSelection.ts'
 
 export interface BlockTarget {
   pos: number
@@ -49,27 +52,39 @@ export function editorTarget(view: EditorView, hit: MenuHit, axis: TableAxisActi
   const cellElement = element.closest('td, th')
   const cellPos = cellElement ? view.posAtDOM(cellElement, 0) : null
   const table = block?.node.type === schema.nodes.table ? block : null
-  const cell = table ? axis.target(state, keyboard ? selection.head : cellPos ?? table.pos + 1) : null
 
   let next = selection
   if (!keyboard && !code) {
-    let point = view.posAtCoords({ left: x, top: y })?.pos ?? cellPos ?? selection.head
-    // The nearest text can belong to another cell when hitting the padding.
-    if (cellPos !== null) point = Math.max(cellPos, Math.min(point, doc.resolve(cellPos).end()))
-    const inside = selection.ranges.some(({ $from, $to }) => $from.pos <= point && point <= $to.pos)
     if (block && (block.node.type === schema.nodes.horizontal_rule || (table && !cellElement && !element.closest('caption')))) {
       next = NodeSelection.create(doc, block.pos)
-    } else if (!inside) next = Selection.near(doc.resolve(point))
+    } else {
+      const point = cellPos === null
+        ? doc.resolve(view.posAtCoords({ left: x, top: y })?.pos ?? selection.head)
+        : pointInCell(view, cellPos, x, y)
+      if (selection instanceof TextSelection) next = selectedTextAt(view, element, x, y) ?? Selection.near(point)
+      else if (selection instanceof TableRangeSelection) {
+        if (cellPos === null || !selection.containsCell(point)) next = Selection.near(point)
+      } else if (point.pos < selection.from || point.pos > selection.to) next = Selection.near(point)
+    }
   }
-  return { block, cell, code, state: next.eq(selection) ? state : state.apply(state.tr.setSelection(next)) }
+  const nextState = next.eq(selection) ? state : state.apply(state.tr.setSelection(next))
+  const cell = table ? axis.target(nextState, keyboard ? nextState.selection.head : cellPos ?? table.pos + 1) : null
+  const hasContent = !code && !nextState.selection.empty && nextState.selection.content().size > 0
+  return { block, cell, code, state: nextState, hasContent }
 }
 
-function bindItems(view: EditorView, state: EditorState, cell: TableAxisTarget | null,
+function cellSelection(state: EditorState) {
+  // Partial overlaps have no clipboard slice, but merge must still explain the conflict.
+  if (state.selection instanceof TableRangeSelection) return 'cell-range'
+  if (splitTableCell(state)) return 'merged-cell'
+}
+
+function bindItems(view: EditorView, target: NonNullable<ReturnType<typeof editorTarget>>,
   clipboard: EditorClipboard, axisActions: TableAxisActions, section: 'body' | 'cell') {
-  const selected = !state.selection.empty && state.selection.content().size > 0
-  return editorMenuItems(section, selected, command => {
+  const { state, cell, hasContent } = target
+  return editorMenuItems(section, hasContent, command => {
     if (!('operation' in command)) {
-      if (command.kind !== 'command') throw new Error('Expected editor formatting command')
+      if (command.kind !== 'command') throw new Error('Expected editor command')
       return { disabled: !command.command(state), run: () => {
         if (sameClipboardTarget(view, state)) command.command(view.state, view.dispatch, view)
       } }
@@ -78,12 +93,13 @@ function bindItems(view: EditorView, state: EditorState, cell: TableAxisTarget |
     return { disabled: !!command.axis && (!cell || (needsCell && cell.cellKey === null)), run: () => {
       if (!sameClipboardTarget(view, state)) return
       view.focus()
-      const axis = command.axis && cell ? { axis: command.axis, target: cell } : undefined
+      const at = cell && command.placement ? { ...cell, placement: command.placement } : cell
+      const axis = command.axis && at ? { axis: command.axis, target: at } : undefined
       if (command.operation === 'insert') {
         if (axis) axisActions.insert(view, axis.target, axis.axis)
       } else void clipboard.run(command.operation, axis)
     } }
-  })
+  }, section === 'cell' ? cellSelection(state) : undefined)
 }
 
 type EditorHit = MenuHit & { target?: ReturnType<typeof editorTarget> }
@@ -97,15 +113,15 @@ export function registerEditorMenu(view: EditorView, axis: TableAxisActions, cli
     targets.set(hit, target)
     if (!target) return [{ op: 'reset' }]
     if (target.code) return []
-    return [{ op: 'add', items: bindItems(view, target.state, target.cell, clipboard, axis, 'body') }]
+    return [{ op: 'add', items: bindItems(view, target, clipboard, axis, 'body') }]
   })
   const inserted = registerMenuLayer(view.dom, hit => {
     const target = targets.get(hit)
     if (!target?.block) return []
-    const { block, state, cell, code } = target
+    const { block, cell, code } = target
     const ops: MenuOperation[] = []
     if (code) ops.push({ op: 'reset' }, { op: 'add', items: code.items })
-    if (cell) ops.push({ op: 'add', items: bindItems(view, state, cell, clipboard, axis, 'cell') })
+    if (cell) ops.push({ op: 'add', items: [{ kind: 'separator' }, ...bindItems(view, target, clipboard, axis, 'cell')] })
     const rule = block.node.type === schema.nodes.horizontal_rule
     if (rule) ops.push({ op: 'remove', ids: formatItemIds })
     ops.push({ op: 'add', items: [{ kind: 'separator' }, {

@@ -10,10 +10,10 @@ import { deleteInline } from './inlineDeletion.ts'
 import { backspaceEmptyItem, deleteListBoundary, enterListItem } from './listInput.ts'
 import { isList } from './listTree.ts'
 import { schema } from './schema.ts'
-import { nextCell } from './tableCommands.ts'
+import { isCell } from './tableModel.ts'
+import { isTableCellSelection, moveTableArrow, moveTableRow, tableArrowDirection } from './tableNavigation.ts'
 
 const n = schema.nodes
-const advanceCell = nextCell(1)
 
 // Keep string indices aligned with PM offsets, including invisible SSDF atoms.
 function inlineText(paragraph: PMNode) {
@@ -106,10 +106,14 @@ function backspace(view: EditorView) {
   return true
 }
 
-function enter(view: EditorView, lineBreak: boolean) {
+type EnterIntent = 'enter' | 'shift-enter' | 'line-break' | 'table-break'
+
+function enter(view: EditorView, intent: EnterIntent) {
   const { state } = view
   const { selection } = state
   const { $from, $to } = selection
+  if (intent === 'table-break' && !isTableCellSelection(selection)) return false
+  const lineBreak = intent !== 'enter'
   if (selection instanceof NodeSelection && selection.node.isBlock) {
     return lineBreak || createParagraphNear(state, view.dispatch)
   }
@@ -121,10 +125,9 @@ function enter(view: EditorView, lineBreak: boolean) {
     return true
   }
   if (type === n.code_block) return apply(state.tr.insertText('\n'))
-  if (type === n.table_header || type === n.table_cell) {
-    if (lineBreak) return apply(hardBreak(state))
-    advanceCell(state, view.dispatch)
-    // Consume Enter at the last cell too, where there is no next selection.
+  if (isCell($from.parent)) {
+    if (intent === 'line-break' || intent === 'table-break') return apply(hardBreak(state))
+    moveTableRow(view, intent === 'shift-enter' ? -1 : 1)
     return true
   }
   if (type === n.heading || type === n.root_heading) {
@@ -150,6 +153,7 @@ function enter(view: EditorView, lineBreak: boolean) {
 type EditorKey = 'Enter' | 'Backspace' | 'Delete'
 type PendingInput =
   | { source: 'keydown' | 'beforeinput'; key: EditorKey }
+  | { source: 'native-enter'; intent: EnterIntent }
   | { source: 'ime' | 'compositionend' | 'modified' }
 const pending = new WeakMap<EditorView, PendingInput>()
 
@@ -157,8 +161,13 @@ function isEditorKey(key: string): key is EditorKey {
   return key === 'Enter' || key === 'Backspace' || key === 'Delete'
 }
 
-function edit(view: EditorView, key: EditorKey, shift: boolean) {
-  if (key === 'Enter') return enter(view, shift)
+function enterIntent(state: EditorState, event: KeyboardEvent): EnterIntent | null {
+  if (event.metaKey || event.ctrlKey) return null
+  if (!event.altKey) return event.shiftKey ? 'shift-enter' : 'enter'
+  return !event.shiftKey && !event.getModifierState('AltGraph') && isTableCellSelection(state.selection) ? 'table-break' : null
+}
+
+function deleteInput(view: EditorView, key: 'Backspace' | 'Delete', shift: boolean) {
   if (deleteInline(view, key === 'Backspace')) return true
   if (key === 'Backspace') return backspace(view) || deleteListBoundary(view, true)
   if (deleteListBoundary(view, false)) return true
@@ -177,14 +186,21 @@ export const editorInputPlugin = new Plugin({
   props: {
     handleKeyDown(view, event) {
       const { key } = event
-      if (!isEditorKey(key) || event.altKey || event.metaKey || event.ctrlKey || event.defaultPrevented ||
+      if (event.defaultPrevented ||
           event.isComposing || event.keyCode === 229 || view.composing || view.editable === false) return false
+      const arrow = tableArrowDirection(event)
+      if (arrow) return moveTableArrow(view, arrow)
+      if (!isEditorKey(key)) return false
       const previous = pending.get(view)
-      if (event.target === null && previous?.source === 'beforeinput' && previous.key === key) {
-        pending.delete(view)
+      if (event.target === null && (previous?.source === 'beforeinput' || previous?.source === 'keydown') && previous.key === key) {
+        if (previous.source === 'beforeinput') pending.delete(view)
         return true
       }
-      if (!edit(view, key, event.shiftKey)) return false
+      if (key === 'Enter') {
+        const intent = event.target === null && previous?.source === 'native-enter'
+          ? previous.intent : enterIntent(view.state, event)
+        if (!intent || !enter(view, intent)) return false
+      } else if (event.altKey || event.metaKey || event.ctrlKey || !deleteInput(view, key, event.shiftKey)) return false
       pending.set(view, { source: 'keydown', key })
       return true
     },
@@ -193,13 +209,21 @@ export const editorInputPlugin = new Plugin({
         const previous = pending.get(view)
         pending.delete(view)
         const editingKey = isEditorKey(event.key)
-        if (event.keyCode === 229 || (editingKey && (event.isComposing || view.composing || previous?.source === 'compositionend'))) {
+        const composing = event.isComposing || view.composing
+        if (event.keyCode === 229 || (editingKey && (composing || previous?.source === 'compositionend')) ||
+            (composing && tableArrowDirection(event) && isTableCellSelection(view.state.selection))) {
           pending.set(view, { source: 'ime' })
           // Let the IME receive the key without running the later keymap.
           return true
         }
-        const shiftDelete = event.key === 'Delete' && event.shiftKey && view.state.selection instanceof GapCursor
-        if (editingKey && (event.altKey || event.metaKey || event.ctrlKey || shiftDelete)) pending.set(view, { source: 'modified' })
+        if (event.key === 'Enter') {
+          // Mobile browsers may send beforeinput or a synthetic Enter in place of handleKeyDown.
+          const intent = enterIntent(view.state, event)
+          pending.set(view, intent ? { source: 'native-enter', intent } : { source: 'modified' })
+        } else if (editingKey) {
+          const shiftDelete = event.key === 'Delete' && event.shiftKey && view.state.selection instanceof GapCursor
+          if (event.altKey || event.metaKey || event.ctrlKey || shiftDelete) pending.set(view, { source: 'modified' })
+        }
         return false
       },
       compositionend(view) {
@@ -231,7 +255,13 @@ export const editorInputPlugin = new Plugin({
         if (event.defaultPrevented || !event.cancelable || event.isComposing || view.composing || view.editable === false ||
             previous?.source === 'ime' || previous?.source === 'compositionend' || previous?.source === 'modified') return false
         const handledOnKeyDown = previous?.source === 'keydown' && previous.key === key
-        if (!handledOnKeyDown && !edit(view, key, event.inputType === 'insertLineBreak')) return false
+        if (!handledOnKeyDown) {
+          const handled = key === 'Enter'
+            ? enter(view, previous?.source === 'native-enter' ? previous.intent :
+              event.inputType === 'insertLineBreak' ? 'line-break' : 'enter')
+            : deleteInput(view, key, false)
+          if (!handled) return false
+        }
         pending.set(view, { source: 'beforeinput', key })
         event.preventDefault()
         return true

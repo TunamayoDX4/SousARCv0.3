@@ -20,7 +20,7 @@ function highlight(doc: PMNode, cellPos: number): Hover | null {
     const inColumn = slot.col <= col && col < slot.col + slot.colspan
     if (!inRow && !inColumn) continue
     const at = hit.pos + table.offsets.get(slot)!
-    const name = slot === hit.slot ? 'table-cell-hover' : 'table-axis-hover'
+    const name = slot === hit.slot ? 'table-cell-hover' : inRow ? 'table-row-hover' : 'table-column-hover'
     decorations.push(Decoration.node(at, at + slot.cell.nodeSize, { class: name }))
   }
   return { cellPos, decorations: DecorationSet.create(doc, decorations) }

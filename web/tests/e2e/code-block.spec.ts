@@ -32,6 +32,50 @@ async function mount(page: Page, source: string | string[], width?: number) {
   await expect(code(page)).toHaveCount(blocks.length)
 }
 
+test('vertical arrows traverse wrapped rows before leaving the code block', async ({ page }) => {
+  const source = 'abcdefghij '.repeat(6).trimEnd()
+  await mount(page, source)
+  const initial = await readDocument(page)
+  const editor = code(page)
+  await editor.evaluate(element => { element.closest<HTMLElement>('.sousarc-code')!.style.width = '220px' })
+  const rows = await editor.locator('.cm-line').evaluate(line => {
+    const range = document.createRange()
+    range.selectNodeContents(line)
+    return new Set(Array.from(range.getClientRects(), rect => rect.top)).size
+  })
+  expect(rows).toBeGreaterThan(2)
+
+  for (const { key, start, direction, destination } of [
+    { key: 'ArrowDown', start: 2, direction: 1, destination: 'After' },
+    { key: 'ArrowUp', start: source.length - 2, direction: -1, destination: 'Before' },
+  ]) {
+    await selectCode(page, start)
+    let previous = start
+    for (let row = 1; row < rows; row++) {
+      await page.keyboard.press(key)
+      await expect(editor).toBeFocused()
+      const [anchor, head] = await codeSelection(page)
+      expect(head).toBe(anchor)
+      expect(direction * (head - previous)).toBeGreaterThan(0)
+      previous = head
+    }
+    await page.keyboard.press(key)
+    await expect(page.locator('.ProseMirror')).toBeFocused()
+    const paragraph = page.getByText(destination, { exact: true })
+    expect(await paragraph.evaluate(element => element.contains(window.getSelection()!.focusNode))).toBe(true)
+  }
+  expect(await readDocument(page)).toEqual(initial)
+})
+
+test('vertical arrows can leave a right-to-left code line', async ({ page }) => {
+  await mount(page, 'אבגדהוזחטי')
+  for (const key of ['ArrowUp', 'ArrowDown']) {
+    await selectCode(page, 3)
+    await page.keyboard.press(key)
+    await expect(page.locator('.ProseMirror')).toBeFocused()
+  }
+})
+
 test('Tab indents the current code line at its start and Shift+Tab restores it', async ({ page }) => {
   await mount(page, 'alpha\nbravo')
   const initial = await readDocument(page)
@@ -224,11 +268,11 @@ test('spaces count as code and a paired beforeinput cannot delete the newly empt
 
 test('code menu inspection preserves selection and focus until preparation', async ({ page }) => {
   await mount(page, '**alpha** bravo')
-  await expect(code(page).locator('.tok-strong').first()).toBeVisible()
+  await expect(code(page).locator('.tok-strong:not(.tok-meta)')).toBeVisible()
   const checks = await page.evaluate(() => {
     const fixture = window.codeBlockFixture
     fixture.select(7, 2)
-    const inside = fixture.inspect('.tok-strong', 4)
+    const inside = fixture.inspect('.tok-strong:not(.tok-meta)', 4)
     const keyboard = fixture.inspect('.cm-content', 12, true)
     const header = fixture.inspect('.code-language')
     const padding = fixture.inspect('.sousarc-code', 12)

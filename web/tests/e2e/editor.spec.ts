@@ -1152,6 +1152,11 @@ test('表のヘッダ方向とセル結合を保存し、警告・解除・取�
   await position.selectOption('first_column')
   await expect(table.locator('th[scope=row]')).toHaveText(['名前', '春'])
   await expect(table.locator('td')).toHaveText(['種類', ''])
+  await values.first().click()
+  await heads.last().hover()
+  await expect(heads.last()).toHaveCSS('background-color', 'rgb(214, 232, 249)')
+  await expect(heads.first()).toHaveCSS('background-color', 'rgb(251, 247, 216)')
+  await expect(values.last()).toHaveCSS('background-color', 'rgb(252, 241, 241)')
   await button(editor, '取り消し').click()
   await expect(position).toHaveValue('first_row')
   await expect(values).toHaveAttribute('colspan', '2')
@@ -1163,6 +1168,8 @@ test('表のヘッダ方向とセル結合を保存し、警告・解除・取�
   await expect(position).toHaveValue('first_row')
   await expect(editor.getByRole('alert')).toContainText('解除')
   await expect(heads).toHaveClass(/table-cell-warning/)
+  await heads.hover()
+  await expect(heads).toHaveCSS('outline-style', 'dashed')
   await values.click()
   await expect(heads).toHaveClass(/table-cell-warning/)
   await heads.click()
@@ -1184,6 +1191,9 @@ test('表のヘッダ方向とセル結合を保存し、警告・解除・取�
   await ribbonTab(editor, 'テーブル編集').click()
   await position.selectOption('none')
   await expect(table.locator('th')).toHaveCount(0)
+  await values.first().hover()
+  await expect(values.first()).toHaveCSS('background-color', 'rgb(239, 246, 253)')
+  await expect(values.nth(1)).toHaveCSS('background-color', 'rgb(253, 245, 245)')
 })
 
 test('HTML表の貼り付けとキーボードの範囲選択で縦結合し、先頭の削除後も代表の値を保つ', async ({ page, library }) => {
@@ -1214,6 +1224,55 @@ test('HTML表の貼り付けとキーボードの範囲選択で縦結合し、�
   await view(page, title)
   await expect(article(page, title).getByRole('rowheader')).toHaveText(['夏', '秋'])
   await expect(article(page, title).getByRole('cell')).toHaveText(['代表の値', ''])
+})
+
+test('表の範囲を選び直し、選択したセルの文字だけにリンクを付けて保存する', async ({ page, library }) => {
+  const title = '項目別の参考資料'
+  const created = await create(page, title)
+  const body = bodyEditor(page)
+  await body.locator('p').click()
+  await body.evaluate(element => {
+    const clipboard = new DataTransfer()
+    clipboard.setData('text/html', '<table><tr><td>A2</td><td><strong>B2</strong></td><td></td><td>D2</td></tr>' +
+      '<tr><td>A3</td><td>B3</td><td>C3</td><td>D3</td></tr></table>')
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true, cancelable: true }))
+  })
+  const cells = body.locator('td')
+  const selected = body.locator('.table-cell-selected')
+  const content = ['A2', 'B2', '', 'D2', 'A3', 'B3', 'C3', 'D3']
+  await expect(cells).toHaveText(content)
+  await body.locator('table').evaluate(el => el.scrollIntoView({ block: 'center' }))
+  async function drag(from: number, to: number) {
+    const start = (await cells.nth(from).locator('[data-ssdf-text]').boundingBox())!
+    const end = (await cells.nth(to).boundingBox())!
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2)
+    await page.mouse.up()
+  }
+  await drag(1, 6)
+  await expect(selected).toHaveText(['B2', '', 'B3', 'C3'])
+  await drag(3, 7)
+  await expect(selected).toHaveText(['D2', 'D3'])
+  await drag(6, 1)
+  await expect(selected).toHaveText(['B2', '', 'B3', 'C3'])
+  await button(form(page), '外部リンク').click()
+  const dialog = page.getByRole('dialog', { name: 'リンクの編集' })
+  const href = 'https://example.org/ref'
+  await dialog.getByLabel('外部リンク先').fill(href)
+  await button(dialog, 'リンクを適用').click()
+  await expect(cells.locator('a')).toHaveText(['B2', 'B3', 'C3'])
+  await save(page, editPath(created.entry.key))
+  await view(page, title)
+  await page.reload()
+  const saved = article(page, title).locator('table')
+  await expect(saved.locator('td')).toHaveText(content)
+  await expect(saved.locator('td a')).toHaveText(['B2', 'B3', 'C3'])
+  await expect(saved.locator('strong')).toHaveText('B2')
+  const table = (await snapshot(page, created.entry.key)).body!['doc-root'].children.find(b => b.type === 'table')!
+  expectNodeKeys(table, new Set())
+  await edit(page, '基本')
+  await expect(cells.locator(`a[href="${href}"]`)).toHaveText(['B2', 'B3', 'C3'])
 })
 
 // Place the last line of prose and the first table cell in the same viewport before measuring.
@@ -1750,7 +1809,7 @@ test('入れ子の空項目をBackspaceで一段戻して段落に変え、保�
   }
 })
 
-test('表セルでは Enter で順に移動し、Shift+Enter でセル内を改行する', async ({ page, library }) => {
+test('表セルを Enter と Shift+Enter で上下に移動し、Alt+Enter の改行を保存する', async ({ page, library }) => {
   const title = '表セルの入力と移動'
   const created = await create(page, title)
   const body = bodyEditor(page)
@@ -1758,36 +1817,55 @@ test('表セルでは Enter で順に移動し、Shift+Enter でセル内を改�
   await body.evaluate(el => {
     const clipboardData = new DataTransfer()
     clipboardData.setData('text/html', '<table><thead><tr><th colspan="2">先頭</th><th>右</th></tr></thead>'
-      + '<tbody><tr><td rowspan="2">左</td><td colspan="2">中</td></tr><tr><td colspan="2">末尾</td></tr></tbody></table>')
+      + '<tbody><tr><td rowspan="2">左</td><td colspan="2">中</td></tr><tr><td colspan="2"><strong>末尾</strong></td></tr></tbody></table>')
     el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
   })
   const cells = body.locator('table :is(th, td)')
   const labels = ['先頭', '右', '左', '中', '末尾']
   await expect(cells).toHaveText(labels)
-  await cells.first().click()
-  for (let i = 1; i < labels.length; i++) {
-    await page.keyboard.press('Enter')
+  await cells.nth(1).click()
+  for (const [key, i] of [['Enter', 3], ['Enter', 4], ['Enter', 4],
+    ['Shift+Enter', 3], ['Shift+Enter', 0], ['Shift+Enter', 0]] as const) {
+    await page.keyboard.press(key)
     await expect.poll(() => cells.nth(i).evaluate(el => {
       const selection = getSelection()
-      return el.contains(selection?.anchorNode ?? null) && selection?.anchorOffset === 0
+      return selection?.isCollapsed && el.contains(selection.anchorNode) && selection.anchorOffset === 0
     })).toBe(true)
   }
   await expect(cells).toHaveText(labels)
   const last = cells.last()
+  const keytips = form(page).locator('.richtext-keytip')
+  await last.click()
   await page.keyboard.press('End')
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Alt')
+  await expect(keytips.first()).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.keyboard.down('Alt')
+  await page.waitForTimeout(550)
+  await page.keyboard.up('Alt')
+  await expect(keytips).toHaveCount(0)
   await expect(cells).toHaveText(labels)
-  await page.keyboard.press('Shift+Enter')
+  await expect(last.locator('strong br')).toHaveCount(0)
+  await page.keyboard.press('Alt+t')
+  await expect(ribbonTab(form(page), 'テーブル編集')).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Escape')
+
+  await page.keyboard.down('Alt')
+  await page.waitForTimeout(550)
+  await page.keyboard.press('Enter')
+  await page.keyboard.up('Alt')
+  await expect(keytips).toHaveCount(0)
+  await expect(body).toBeFocused()
   await page.keyboard.insertText('続き')
   await expect(last).toHaveText('末尾続き')
-  await expect(last.locator('br')).toHaveCount(1)
+  await expect(last.locator('strong br')).toHaveCount(1)
   await expect(body.locator('table tr')).toHaveCount(3)
 
   await save(page, editPath(created.entry.key))
   await view(page, title)
   await page.reload()
   const savedCell = article(page, title).getByRole('cell', { name: /末尾\s*続き/ })
-  await expect(savedCell.locator('br')).toHaveCount(1)
+  await expect(savedCell.locator('strong br')).toHaveCount(1)
 })
 
 test('基本タブのキー列で段落と行内コードを選び、Escで本文に戻る', async ({ page, library }) => {
@@ -1840,7 +1918,7 @@ test('基本タブのキー列で段落と行内コードを選び、Escで本�
   await expect(ribbonTab(editor, '挿入')).toHaveAttribute('aria-selected', 'true')
 })
 
-test('書式と改行を含む行を別文書のクリック位置に挿入し、列の拡張ごと取り消せる', async ({ page, library }) => {
+test('書式と改行を含む行を別文書に挿入し、列の拡張ごと取り消してから範囲の下にも追加できる', async ({ page, library }) => {
   const sourceTitle = '表のコピー元'
   const source = await create(page, sourceTitle)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: library.url })
@@ -1878,12 +1956,15 @@ test('書式と改行を含む行を別文書のクリック位置に挿入し�
   await target.click()
   await page.keyboard.press('Alt+t')
   await expect(ribbonTab(form(page), 'テーブル編集')).toHaveAttribute('aria-selected', 'true')
+  await expect(target).toHaveClass(/table-cell-active/)
+  await expect(target).toHaveCSS('background-color', 'rgb(255, 255, 255)')
   await page.keyboard.press('Escape')
   await target.hover()
   await expect(target).toHaveClass(/table-cell-hover/)
-  await expect(rows.first().locator('th').first()).toHaveClass(/table-axis-hover/)
-  await expect(rows.nth(1).locator('td').last()).toHaveClass(/table-axis-hover/)
-  await expect(rows.first().locator('th').last()).not.toHaveClass(/table-axis-hover/)
+  await expect(target).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(rows.first().locator('th').first()).toHaveClass(/table-column-hover/)
+  await expect(rows.nth(1).locator('td').last()).toHaveClass(/table-row-hover/)
+  await expect(rows.first().locator('th').last()).not.toHaveClass(/hover/)
   await replaceText(target, '元の行')
   await target.click({ button: 'right' })
   await action('行の操作').click()
@@ -1898,12 +1979,24 @@ test('書式と改行を含む行を別文書のクリック位置に挿入し�
   await expect(rows.first().locator('th')).toHaveCount(2)
   await page.keyboard.press('Control+Shift+z')
   await expect(rows).toHaveCount(3)
+  await rows.last().locator('td').last().click()
+  await rows.nth(1).locator('td').nth(1).click({ modifiers: ['Shift'] })
+  await expect(body.locator('.table-cell-selected')).toHaveText(['秋', '冬', '', ''])
+  await page.keyboard.press('Shift+F10')
+  await action('行の操作').click()
+  await action('クリップボードの行を追加').click()
+  await expect(rows).toHaveCount(4)
+  await expect(rows.last().locator('td').nth(1)).toHaveClass(/table-cell-active/)
   await save(page, editPath(dest.entry.key))
   await view(page, destTitle)
   await page.reload()
   const rendered = article(page, destTitle).locator('tr')
-  await expect(rendered.nth(1).locator('strong br')).toHaveCount(1)
-  await expect(rendered.last().locator('td')).toHaveText(['元の行', '', ''])
+  await expect(rendered).toHaveCount(4)
+  for (const index of [1, 3]) {
+    await expect(rendered.nth(index).locator('td')).toHaveText(['春夏', '秋', '冬'])
+    await expect(rendered.nth(index).locator('strong br')).toHaveCount(1)
+  }
+  await expect(rendered.nth(2).locator('td')).toHaveText(['元の行', '', ''])
   const sourceTable = (await snapshot(page, source.entry.key)).body!['doc-root'].children.find(b => b.type === 'table')!
   const destTable = (await snapshot(page, dest.entry.key)).body!['doc-root'].children.find(b => b.type === 'table')!
   const sourceKeys = new Set<string>(), destKeys = new Set<string>()

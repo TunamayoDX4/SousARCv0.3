@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { history, undo, undoDepth } from 'prosemirror-history'
 import type { Mark, Node as PMNode } from 'prosemirror-model'
-import { EditorState, NodeSelection, type Transaction } from 'prosemirror-state'
+import { EditorState, NodeSelection, TextSelection, type Transaction } from 'prosemirror-state'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 import { identityPlugin } from '../src/editor/identity.ts'
 import { newKey, schema } from '../src/editor/schema.ts'
@@ -10,6 +10,7 @@ import { insertTableBand, tableAxisActions as actions } from '../src/editor/tabl
 import { tableFeedback, tableFeedbackPlugin } from '../src/editor/tableFeedback.ts'
 import { tableHoverPlugin } from '../src/editor/tableHover.ts'
 import { makeTable, tableIndex } from '../src/editor/tableModel.ts'
+import { TableRangeSelection } from '../src/editor/tableSelection.ts'
 import type { HeaderPosition } from '../src/reader/types.ts'
 
 const n = schema.nodes
@@ -21,25 +22,120 @@ function table(headerPosition: HeaderPosition, ...rows: PMNode[][]) {
   return makeTable(newKey(), headerPosition, n.caption.create(null, schema.text('表題')),
     rows.map(cells => n.table_row.create({ key: newKey() }, cells)))
 }
-function editor(node: PMNode) {
+function editor(node: PMNode, ...extra: PMNode[]) {
   const heading = n.root_heading.create()
   const pos = 1 + heading.nodeSize
-  const doc = n.doc.create(null, n.root_section.create({ anchor: newKey() }, [heading, node]))
+  const doc = n.doc.create(null, n.root_section.create({ anchor: newKey() }, [heading, node, ...extra]))
   let state = EditorState.create({ doc, plugins: [identityPlugin, tableFeedbackPlugin, history(), tableHoverPlugin] })
   const dispatch = (tr: Transaction) => { state = state.apply(tr); state.doc.check() }
   const view = { get state() { return state }, dispatch } as EditorView
-  function at(r: number, c: number) {
-    const index = tableIndex(state.doc.nodeAt(pos)!)
-    const target = actions.target(state, pos + index.offsets.get(index.grid.at(r, c)!)! + 1)
+  function point(r: number, c: number, tablePos = pos) {
+    const index = tableIndex(state.doc.nodeAt(tablePos)!)
+    return tablePos + index.offsets.get(index.grid.at(r, c)!)! + 1
+  }
+  function at(r: number, c: number, tablePos = pos) {
+    const target = actions.target(state, point(r, c, tablePos))
     assert.ok(target)
     return target
   }
   return { view, at, pos, get node() { return state.doc.nodeAt(pos)! },
+    range(ar: number, ac: number, br: number, bc: number) {
+      const selection = TableRangeSelection.between(state.doc.resolve(point(ar, ac)), state.doc.resolve(point(br, bc)))
+      assert.ok(selection)
+      dispatch(state.tr.setSelection(selection))
+      return selection
+    },
+    checkCursor(r: number, c: number, tablePos = pos) {
+      assert.ok(state.selection instanceof TextSelection && state.selection.empty)
+      assert.equal(state.selection.head, point(r, c, tablePos))
+    },
     undo() { assert.ok(undo(state, dispatch)) } }
 }
 function textRows(node: PMNode) {
   return tableIndex(node).rows.map(row => row.children.map(c => c.textContent))
 }
+
+for (const axis of ['row', 'column'] as const) {
+  for (const placement of ['before', 'after'] as const) {
+    test(`${axis} ${placement} uses the whole rectangle for blank and pasted lines in either selection direction`, () => {
+      const original = table('first_row', ...Array.from({ length: 4 }, (_, r) =>
+        Array.from({ length: 6 }, (_, c) => cell(`${r},${c}`))))
+      const e = editor(original)
+      const row = axis === 'row' && placement === 'after' ? 3 : 1
+      const col = axis === 'column' && placement === 'after' ? 5 : 2
+      for (const reverse of [false, true]) {
+        const selection = reverse ? e.range(2, 4, 1, 2) : e.range(1, 2, 2, 4)
+        for (const pasted of [false, true]) {
+          const target = e.at(reverse ? 1 : 2, 3)
+          if (placement === 'after') target.placement = placement
+          assert.ok(pasted ? insertTableBand(e.view, target, axis, table('none', [cell('X')])) :
+            actions.insert(e.view, target, axis))
+          const expected = textRows(original)
+          const first = pasted ? 'X' : ''
+          if (axis === 'row') expected.splice(row, 0, [first, '', '', '', '', ''])
+          else expected.forEach((cells, i) => cells.splice(col, 0, i === 0 ? first : ''))
+          assert.deepEqual(textRows(e.node), expected)
+          e.checkCursor(row, col)
+          assert.equal(undoDepth(e.view.state), 1)
+          e.undo()
+          assert.ok(e.node.eq(original))
+          assert.ok(e.view.state.selection.eq(selection))
+        }
+      }
+    })
+  }
+
+  test(`${axis} after a single merged cell can append at the table edge`, () => {
+    const original = table('none', [cell('A'), cell('B'), cell('C')], [cell('D'), cell('E', 2, 2)], [cell('F')])
+    const e = editor(original)
+    const target = { ...e.at(2, 2), placement: 'after' as const }
+    assert.ok(actions.insert(e.view, target, axis))
+    const { grid } = tableIndex(e.node)
+    assert.equal(grid.at(2, 2)!.cell, tableIndex(original).grid.at(1, 1)!.cell)
+    e.checkCursor(axis === 'row' ? 3 : 1, axis === 'column' ? 3 : 1)
+    e.undo()
+    assert.ok(e.node.eq(original))
+  })
+
+  test(`${axis} warns on a merge crossing either edge for blank and pasted lines without changing history`, () => {
+    const original = axis === 'row'
+      ? table('none', [cell(), cell()], [cell(), cell('縦', 2)], [cell()], [cell(), cell()])
+      : table('none', [cell(), cell(), cell(), cell()], [cell(), cell('横', 1, 2), cell()])
+    const e = editor(original)
+    const before = e.view.state.doc
+    const index = tableIndex(original)
+    for (const [placement, start, end] of [['before', 2, 3], ['after', 1, 0]] as const) {
+      const selection = axis === 'row' ? e.range(start, 0, end, 0) : e.range(0, start, 0, end)
+      const target = axis === 'row' ? e.at(end, 0) : e.at(0, end)
+      if (placement === 'after') target.placement = placement
+      for (const pasted of [undefined, table('none', [cell('X')])]) {
+        assert.equal(insertTableBand(e.view, target, axis, pasted), false)
+        assert.equal(tableFeedback(e.view.state)?.kind, 'warning')
+        const marks = tableFeedbackPlugin.props.decorations!.call(tableFeedbackPlugin, e.view.state)!
+        assert.ok(marks instanceof DecorationSet)
+        assert.deepEqual(marks.find().map(mark => mark.from), [e.pos + index.offsets.get(index.grid.at(1, 1)!)!])
+        assert.equal(e.view.state.doc, before)
+        assert.equal(e.view.state.selection, selection)
+        assert.equal(undoDepth(e.view.state), 0)
+      }
+    }
+  })
+}
+
+test('a saved target outside the rectangle or in another table uses only the targeted cell', () => {
+  const original = table('none', [cell(), cell(), cell()], [cell(), cell(), cell()], [cell(), cell(), cell()])
+  const other = table('none', [cell('X'), cell('Y')], [cell(), cell()])
+  const e = editor(original, other)
+  e.range(0, 0, 1, 1)
+  assert.ok(actions.insert(e.view, { ...e.at(2, 2), placement: 'after' }, 'row'))
+  e.checkCursor(3, 2)
+  e.undo()
+  const second = e.pos + original.nodeSize
+  assert.ok(actions.insert(e.view, { ...e.at(0, 0, second), placement: 'after' }, 'column'))
+  assert.ok(e.node.eq(original))
+  assert.deepEqual(textRows(e.view.state.doc.nodeAt(second)!), [['X', '', 'Y'], ['', '', '']])
+  e.checkCursor(0, 1, second)
+})
 
 test('row copy and insert before the clicked row preserve marks and horizontal spans, rekey the copy, and grow right in one undo', () => {
   const link = schema.marks.link.create({ href: 'https://example.org/article', key: newKey(), depth: 0 })
@@ -204,11 +300,15 @@ test('hover uses the top-left of a merged owner, leaves selection and undo intac
     return set instanceof DecorationSet ? set.find() : []
   }
   const decorations = marks()
-  const names = decorations.map(d => view.state.doc.nodeAt(d.from)!.textContent).sort()
-  assert.deepEqual(names, ['hover', 'north', 'right', 'west'])
-  const cellPos = offset - 1
-  assert.deepEqual(decorations.find(d => d.from === cellPos),
-    Decoration.node(cellPos, cellPos + view.state.doc.nodeAt(cellPos)!.nodeSize, { class: 'table-cell-hover' }))
+  assert.equal(decorations.length, 4)
+  for (const [row, col, name] of [
+    [1, 1, 'table-cell-hover'], [0, 1, 'table-column-hover'],
+    [0, 3, 'table-row-hover'], [1, 0, 'table-row-hover'],
+  ] as const) {
+    const slot = index.grid.at(row, col)!
+    const pos = e.pos + index.offsets.get(slot)!
+    assert.deepEqual(decorations.find(d => d.from === pos), Decoration.node(pos, pos + slot.cell.nodeSize, { class: name }))
+  }
   events.pointerout!.call(tableHoverPlugin, view, { relatedTarget: null } as PointerEvent)
   assert.deepEqual(marks(), [])
 })

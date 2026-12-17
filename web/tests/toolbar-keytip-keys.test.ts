@@ -5,7 +5,7 @@ import { createToolbarKeytipKeys } from '../src/editor/toolbarKeytipKeys.ts'
 const isTabKey = (key: string) => ['b', 'd', 'i', 't', '0', '1', '2', '3'].includes(key)
 
 function event(key: string, options: Partial<KeyboardEvent> = {}): KeyboardEvent {
-  return { key, code: '', getModifierState: () => false, ...options } as KeyboardEvent
+  return { key, code: '', timeStamp: 0, getModifierState: () => false, ...options } as KeyboardEvent
 }
 
 test('Alt reveals keytips on release, direct Alt chords consume the matching releases', () => {
@@ -40,6 +40,33 @@ test('ordinary shortcuts, composing keys and AltGraph retain ownership', () => {
   keys.down(altDown, 'idle', isTabKey)
   keys.reset()
   assert.equal(keys.up(event('Alt')), undefined)
+})
+
+test('Alt taps within a cell toggle only before 500 ms, and Alt+Enter reaches the cell editor', () => {
+  const keys = createToolbarKeytipKeys()
+  const alt = event('Alt', { altKey: true, timeStamp: 100 })
+  keys.down(alt, 'idle', isTabKey, true)
+  assert.deepEqual(keys.up(event('Alt', { timeStamp: 599 })), { type: 'toggle' })
+  keys.down(alt, 'idle', isTabKey, true)
+  keys.down(event('Alt', { altKey: true, repeat: true, timeStamp: 550 }), 'idle', isTabKey, true)
+  assert.deepEqual(keys.up(event('Alt', { timeStamp: 600 })), { type: 'consume' })
+  keys.down(alt, 'idle', isTabKey, false)
+  assert.deepEqual(keys.up(event('Alt', { timeStamp: 700 })), { type: 'toggle' })
+
+  const enter = event('Enter', { altKey: true, timeStamp: 700 })
+  keys.down(alt, 'idle', isTabKey, true)
+  assert.equal(keys.down(enter, 'idle', isTabKey, true), undefined)
+  assert.equal(keys.up(enter), undefined)
+  assert.deepEqual(keys.up(event('Alt', { timeStamp: 710 })), { type: 'consume' })
+  keys.down(alt, 'keytips', isTabKey, true)
+  assert.deepEqual(keys.down(enter, 'keytips', isTabKey, true), { type: 'dismiss' })
+  assert.deepEqual(keys.up(event('Alt', { timeStamp: 710 })), { type: 'consume' })
+
+  keys.down(alt, 'idle', isTabKey, true)
+  const tableTab = event('t', { altKey: true, timeStamp: 700 })
+  assert.deepEqual(keys.down(tableTab, 'idle', isTabKey, true), { type: 'tab', key: 't' })
+  assert.deepEqual(keys.up(tableTab), { type: 'consume' })
+  assert.deepEqual(keys.up(event('Alt', { timeStamp: 710 })), { type: 'consume' })
 })
 
 test('held keys cannot advance a second level or leak into the body after a command', () => {

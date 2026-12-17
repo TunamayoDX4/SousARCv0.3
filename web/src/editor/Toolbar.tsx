@@ -2,9 +2,10 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { TextSelection, type Command, type EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import type { HeaderPosition } from '../reader/types.ts'
-import { confirmTableMerge, headingCommand, linkCommand, selectedLink, selectedTable, setTableHeader } from './commands.ts'
+import { confirmTableMerge, headingCommand, linkCommand, linkSelectionState, selectedTable, setTableHeader } from './commands.ts'
 import { schema } from './schema.ts'
 import { clearTableFeedback, tableFeedback } from './tableFeedback.ts'
+import { isTableCellSelection } from './tableNavigation.ts'
 import { toolbarCommands, type ToolbarCommand, type ToolbarCommandId } from './toolbarCommands.ts'
 import { basicTab, toolbarOperations, toolbarTabs, type ToolbarGroup, type ToolbarTab } from './toolbarConfig.ts'
 import { ToolbarHint, ToolbarHints, ToolbarKeytip, ToolbarKeytipPicker } from './ToolbarHint.tsx'
@@ -112,8 +113,7 @@ export function Toolbar({ state, view, title, settings, children }: {
   const parent = state?.selection.$from.parent
   const headingLevel = parent?.type === schema.nodes.root_heading ? 1 : parent?.type === schema.nodes.heading ? parent.attrs.level : ''
   const allowedHeadings = headings.map(({ command }) => !!state && command(state))
-  const linkAllowed = !!state && linkCommand('')(state)
-  const link = state && selectedLink(state)
+  const link = state && linkSelectionState(state)
 
   function selectTab(tab: ToolbarTab) {
     if (!tab.when && !tab.panel) lastOrdinary.current = tab
@@ -145,8 +145,8 @@ export function Toolbar({ state, view, title, settings, children }: {
 
   function open(internal: boolean) {
     if (!view || view.isDestroyed) return
-    const previous = selectedLink(view.state)
-    setOverlay({ kind: 'link', internal, href: previous?.mark.attrs.href ?? (internal ? 'sarcdoc:' : '') })
+    const previous = linkSelectionState(view.state)
+    setOverlay({ kind: 'link', internal, href: previous.href ?? (internal && !previous.mixed ? 'sarcdoc:' : '') })
   }
 
   function repair(href: string, pos: number) {
@@ -254,8 +254,9 @@ export function Toolbar({ state, view, title, settings, children }: {
         return
       }
       const mode = currentMode.current
+      const inCell = view?.editable && view.dom.contains(target) && isTableCellSelection(view.state.selection)
       const action = keys.down(event, mode?.kind === 'picker' ? 'picker' : mode ? 'keytips' : 'idle',
-        key => toolbarTabs.some(tab => tab.keys?.includes(key)))
+        key => toolbarTabs.some(tab => tab.keys?.includes(key)), inCell)
       if (!action) return
       if (action.type === 'dismiss') {
         finishKeytips(mode?.kind === 'picker')
@@ -372,7 +373,7 @@ export function Toolbar({ state, view, title, settings, children }: {
         case 'command': return control.command(state)
         case 'heading': return allowedHeadings.some(Boolean)
         case 'header-position': return !!table
-        case 'link': return linkAllowed
+        case 'link': return !!link?.canApply
       }
     })
     const tabStop = available[focusedIndex] ? focusedIndex : available.indexOf(true)
@@ -420,7 +421,7 @@ export function Toolbar({ state, view, title, settings, children }: {
           <label key={key} className="richtext-header-position">{control.label}{select}</label>
       }
       const pressed = control.kind === 'command' ? state && control.pressed?.(state)
-        : !!link && link.mark.attrs.href.startsWith('sarcdoc:') === control.internal
+        : link?.href != null && link.href.startsWith('sarcdoc:') === control.internal
       return <ToolbarHint key={key} hint={hint} keys={keytips}>
         <button {...props} type="button" aria-pressed={pressed}
           className={control.kind === 'command' && control.symbol ? 'richtext-command-symbol' : undefined}
@@ -519,7 +520,7 @@ export function Toolbar({ state, view, title, settings, children }: {
           onClick={() => run(clearTableFeedback)}>キャンセル</button>
       </div>}
     </div>}
-    {overlay && <ToolbarLinkOverlay key={overlay.kind} request={overlay} issues={issues} canRemove={!!link}
+    {overlay && <ToolbarLinkOverlay key={overlay.kind} request={overlay} issues={issues} canRemove={!!link?.canRemove}
       onClose={() => { setOverlay(null); focusEditor() }} onApply={href => dispatch(linkCommand(href))} onRepair={repair} />}
   </ToolbarHints>
     {toolbarTabs.filter(tab => tab.panel === 'document').map(tab =>

@@ -25,12 +25,15 @@ async function fixture(page: Page, example: string) {
 const read = (page: Page): Promise<ReturnType<typeof cursor>> => page.evaluate(() => window.cursor())
 const caret = (text: string, offset = text.length) => ({ type: 'text', parent: 'paragraph', empty: true, text, offset })
 
-async function outside(block: Locator, side: 'right' | 'below' = 'below') {
+async function marginPoint(block: Locator, side: 'right' | 'below' = 'below') {
   await block.evaluate(el => el.scrollIntoView({ block: 'center' }))
   const { x, y, width, height } = (await block.boundingBox())!
-  const mouse = block.page().mouse
-  if (side === 'right') await mouse.click(x + width + 4, y + height / 2)
-  else await mouse.click(x + 20, y + height + 3)
+  return side === 'right' ? { x: x + width + 4, y: y + height / 2 } : { x: x + 20, y: y + height + 3 }
+}
+
+async function outside(block: Locator, side: 'right' | 'below' = 'below') {
+  const { x, y } = await marginPoint(block, side)
+  await block.page().mouse.click(x, y)
 }
 
 test('right and lower margins of consecutive empty and filled blocks target exactly that block after scrolling', async ({ page }) => {
@@ -46,6 +49,48 @@ test('right and lower margins of consecutive empty and filled blocks target exac
       await expect(page.locator('.richtext-body')).toBeFocused()
       await expect(page.locator('.ProseMirror-focused .ProseMirror-gapcursor')).toHaveCount(1)
     }
+  }
+})
+
+test('right and lower margins follow the displayed boxes when they are reordered', async ({ page }) => {
+  await fixture(page, 'input')
+  await page.addStyleTag({ content: `
+    .richtext-body > section { display: flex; flex-direction: column }
+    .sousarc-code:nth-child(2) { order: 1; margin-inline-end: 2rem }
+  ` })
+  const code = page.locator('.sousarc-code')
+  expect((await code.nth(1).boundingBox())!.y).toBeLessThan((await code.nth(0).boundingBox())!.y)
+  for (const side of ['right', 'below'] as const) {
+    for (const index of [0, 1]) {
+      await outside(code.nth(index), side)
+      expect(await read(page)).toMatchObject({ type: 'gapcursor', before: 'code_block', index: index + 2, unchanged: true, history: 0 })
+    }
+  }
+})
+
+test('the lower margin belongs to the block above the pointer when two blocks share a row', async ({ page }) => {
+  await fixture(page, 'input')
+  await page.addStyleTag({ content: `
+    .richtext-body > section { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px }
+    .richtext-body h1 { grid-column: 1 / -1 }
+    .sousarc-code { min-width: 0 }
+    .ProseMirror-widget { position: absolute }
+  ` })
+  const code = page.locator('.sousarc-code')
+  for (const index of [1, 0]) {
+    await outside(code.nth(index), 'below')
+    expect(await read(page)).toMatchObject({ type: 'gapcursor', index: index + 2, unchanged: true, history: 0 })
+  }
+  // The point below the shorter block is still beside the taller one.
+  for (const index of [1, 0]) {
+    const style = await page.addStyleTag({ content: `
+      .sousarc-code { align-self: start }
+      .sousarc-code:nth-of-type(${2 - index}) { padding-bottom: 48px }
+    ` })
+    expect((await code.nth(index).boundingBox())!.height).toBeLessThan((await code.nth(1 - index).boundingBox())!.height)
+    await outside(code.nth(index), 'below')
+    expect(await read(page)).toMatchObject({ type: 'gapcursor', index: index + 2, unchanged: true, history: 0 })
+    await style.evaluate(style => { style.parentNode?.removeChild(style) })
   }
 })
 
@@ -205,6 +250,7 @@ test('inside clicks and dragging text into the margin retain native selections',
   await expect(page.locator('.cm-content').last()).toBeFocused()
   for (const selector of ['td', 'blockquote p', 'ul p', 'ol p']) {
     await page.locator(selector).click()
+    await expect(page.locator('.richtext-body')).toBeFocused()
     expect(await read(page), selector).toMatchObject({ type: 'text', parent: selector === 'td' ? 'table_cell' : 'paragraph' })
   }
   const line = page.locator('ol p')
@@ -216,6 +262,75 @@ test('inside clicks and dragging text into the margin retain native selections',
   expect(await read(page)).toMatchObject({ type: 'text', empty: false, unchanged: true, history: 0 })
   await page.locator('hr').click()
   expect(await read(page)).toMatchObject({ type: 'node', unchanged: true, history: 0 })
+})
+
+test('a drag from either margin stays cancelled after returning to the press point', async ({ page }) => {
+  await fixture(page, 'arrows')
+  const code = page.locator('.sousarc-code')
+  for (const side of ['right', 'below'] as const) {
+    await page.locator('p').first().click()
+    await page.keyboard.press('End')
+    await page.keyboard.press('Shift+ArrowLeft')
+    await expect.poll(() => read(page)).toMatchObject({ text: 'start', empty: false, unchanged: true, history: 0 })
+    const range = await read(page)
+    const { x, y } = await marginPoint(code, side)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 12, y)
+    await page.mouse.move(x, y)
+    await page.mouse.up()
+    expect(await read(page), side).toEqual(range)
+
+    await page.mouse.down()
+    await page.mouse.move(x + 4, y)
+    await page.mouse.up()
+    expect(await read(page), side).toMatchObject({ ...caret('end', 0), unchanged: true, history: 0 })
+  }
+})
+
+test('Escape, pointer cancellation, blur and a new table press clear a pending margin click', async ({ page }) => {
+  await fixture(page, 'blocks')
+  const code = page.locator('.sousarc-code').first()
+  const cell = page.locator('td')
+  for (const reason of ['Escape', 'pointercancel', 'blur', 'table press']) {
+    await page.locator('h1').click()
+    const before = await read(page)
+    const { x, y } = await marginPoint(code, 'right')
+    if (reason === 'pointercancel') {
+      await page.evaluate(() => {
+        document.addEventListener('pointerup', ({ pointerId }) => {
+          document.dispatchEvent(new PointerEvent('pointercancel', { pointerId }))
+        }, { capture: true, once: true })
+      })
+    }
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    if (reason === 'Escape') await page.keyboard.press('Escape')
+    if (reason === 'blur') await page.locator('.richtext-body').evaluate(el => (el as HTMLElement).blur())
+    if (reason === 'table press') {
+      await cell.evaluate(el => {
+        el.addEventListener('pointerdown', event => event.preventDefault(), { once: true })
+        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, buttons: 1 }))
+      })
+    }
+    await page.mouse.up()
+    expect(await read(page), reason).toEqual(before)
+    await outside(code, 'right')
+    expect(await read(page), reason).toMatchObject({ type: 'gapcursor', before: 'code_block', unchanged: true, history: 0 })
+  }
+})
+
+test('editing the document during a margin press cancels its pending caret move', async ({ page }) => {
+  await fixture(page, 'arrows')
+  await page.locator('p').first().click()
+  await page.keyboard.press('End')
+  const { x, y } = await marginPoint(page.locator('.sousarc-code'), 'right')
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.keyboard.insertText('!')
+  await expect(page.locator('p').first()).toHaveText('start!')
+  await page.mouse.up()
+  expect(await read(page)).toMatchObject({ ...caret('start!'), history: 1 })
 })
 
 test('ordinary text arrows enter and leave CodeMirror, and arrows from a gap move into the adjacent code', async ({ page }) => {

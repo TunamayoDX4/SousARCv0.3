@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { GapCursor } from 'prosemirror-gapcursor'
+import { undoDepth } from 'prosemirror-history'
 import { TextSelection } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
 import { EditorContextMenu } from '../../../src/editor/EditorContextMenu.tsx'
@@ -11,13 +12,15 @@ import 'prosemirror-view/style/prosemirror.css'
 import 'prosemirror-gapcursor/style/gapcursor.css'
 import '../../../src/reader/document.css'
 import '../../../src/editor/richtext.css'
+import '../../../src/editor/tableHover.css'
 
 type Block = BlockNode<true>
 const text = (text: string) => ({ type: 'text' as const, text, key: newKey() })
 const paragraph = (value: string): Block => ({ type: 'paragraph', key: newKey(), children: [text(value)] })
 const rule = (): Block => ({ type: 'horizontal_rule', key: newKey() })
 const cell = (value: string, span: Pick<TableCell, 'rowspan' | 'colspan'> = {}): TableCell<true> =>
-  ({ type: 'table_cell', key: newKey(), children: [text(value)], ...span })
+  ({ type: 'table_cell', key: newKey(), children: value ? [text(value)] : [], ...span })
+const row = (children: TableCell<true>[]) => ({ type: 'table_row' as const, key: newKey(), children })
 const list = (ordered: boolean, ...items: Block[][]): Block => ({
   type: 'list', key: newKey(), ordered,
   children: items.map(children => ({ type: 'list_item', key: newKey(), children })),
@@ -28,14 +31,22 @@ const table: Block = {
     [cell('Header A', { colspan: 2 }), cell('Header B')],
     [cell('Cell C', { rowspan: 2 }), cell('Cell D'), cell('Cell E')],
     [cell('Cell F', { colspan: 2 })],
-  ].map(children => ({ type: 'table_row', key: newKey(), children })),
+  ].map(row),
 }
+const wrappedCell = 'Words that wrap onto several lines inside the same table cell'
 const examples: Record<string, Block[]> = {
   prose: [
     paragraph('Body paragraph'), { type: 'quote', key: newKey(), children: [paragraph('Quote paragraph')] },
     table, rule(), rule(),
   ],
   table: [table],
+  arrows: [paragraph('Before table'), {
+    type: 'quote', key: newKey(), children: [{
+      ...table, children: [
+        [cell('Header A'), cell('Header B')], [cell('abc\ndef'), cell(wrappedCell)], [cell('Cell C'), cell('')],
+      ].map(row),
+    }],
+  }, paragraph('After table')],
   lists: [
     list(false, [paragraph('Bullet first')], [paragraph('Bullet second')]),
     list(true, [paragraph('Number first')], [paragraph('Number second'), table]),
@@ -87,6 +98,7 @@ const fixture = {
       headOffset: selection.$head.parentOffset,
       empty: selection.empty,
       unchanged: doc.eq(state.doc),
+      history: undoDepth(view.state),
     }
   },
 }

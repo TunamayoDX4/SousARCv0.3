@@ -2,7 +2,7 @@ import { Fragment, Slice, type Node as PMNode, type ResolvedPos } from 'prosemir
 import { Plugin, Selection, SelectionRange, TextSelection, type Command } from 'prosemirror-state'
 import type { Mappable } from 'prosemirror-transform'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
-import { cellAtPosition, makeTable, selectedTable, tableIndex, type CellSlot } from './tableModel.ts'
+import { cellAtPosition, isCell, makeTable, selectedTable, tableIndex, type CellSlot } from './tableModel.ts'
 import { schema } from './schema.ts'
 
 export function cellRectangle(owners: readonly CellSlot[], anchor: CellSlot, head: CellSlot) {
@@ -21,10 +21,25 @@ function rectangleBetween($anchor: ResolvedPos, $head: ResolvedPos) {
   return { table, pos: a.pos, rect: cellRectangle(table.owners, a.slot, b.slot), head: b.slot }
 }
 
-// The browser supplies the endpoints for drag and Shift-click through createSelectionBetween.
+type CellArea = NonNullable<ReturnType<typeof rectangleBetween>>
+
 // Give PM one editable range per owner so typing or cutting never joins rows across the rectangle.
 export class TableRangeSelection extends Selection {
   visible = false
+  // Logical owners are immutable for this document. Reuse the same set for
+  // painting, hit testing and copying, and rebuild it in map() after edits.
+  readonly area: CellArea
+
+  private constructor($anchor: ResolvedPos, $head: ResolvedPos, area: CellArea) {
+    const { table, pos, rect, head } = area
+    const first = (slot: CellSlot) => slot === head ? 0 : 1
+    const ranges = [...rect.cells].sort((a, b) => first(a) - first(b)).map(slot => {
+      const start = pos + table.offsets.get(slot)! + 1
+      return new SelectionRange($head.doc.resolve(start), $head.doc.resolve(start + slot.cell.content.size))
+    })
+    super($anchor, $head, ranges)
+    this.area = area
+  }
 
   // EditorView chooses the common DOM ancestor for anchor/head from these bounds.
   // The individual ranges below still delimit each owner's editable content.
@@ -32,16 +47,16 @@ export class TableRangeSelection extends Selection {
   get $to() { return this.$anchor.max(this.$head) }
   get empty() { return false }
 
+  // Share the painted owners, including partially intersecting merged cells.
+  containsCell($point: ResolvedPos) {
+    if ($point.doc !== this.$anchor.doc) return false
+    const hit = cellAtPosition($point)
+    return !!hit && this.area.pos === hit.pos && this.area.rect.cells.includes(hit.slot)
+  }
+
   static between($anchor: ResolvedPos, $head: ResolvedPos) {
-    const range = rectangleBetween($anchor, $head)
-    if (!range) return null
-    const { table, pos, rect, head } = range
-    const first = (slot: CellSlot) => slot === head ? 0 : 1
-    const ranges = [...rect.cells].sort((a, b) => first(a) - first(b)).map(slot => {
-      const start = pos + table.offsets.get(slot)! + 1
-      return new SelectionRange($head.doc.resolve(start), $head.doc.resolve(start + slot.cell.content.size))
-    })
-    return new TableRangeSelection($anchor, $head, ranges)
+    const area = rectangleBetween($anchor, $head)
+    return area ? new TableRangeSelection($anchor, $head, area) : null
   }
 
   eq(other: Selection) {
@@ -59,8 +74,7 @@ export class TableRangeSelection extends Selection {
   }
 
   content() {
-    const range = rectangleBetween(this.$anchor, this.$head)!
-    const { table, rect } = range
+    const { table, rect } = this.area
     if (rect.partial.length) return Slice.empty
     const rows = table.rows.slice(rect.top, rect.bottom).map((row, i) =>
       schema.nodes.table_row.create(row.attrs, table.grid.byRow[i + rect.top]
@@ -82,6 +96,11 @@ function rangeBookmark(anchor: number, head: number) {
 }
 Selection.jsonID('ssdf-table-range', TableRangeSelection)
 
+// Commands can also receive a regular text selection across two cells.
+export function selectedCellArea(selection: Selection) {
+  return selection instanceof TableRangeSelection ? selection.area : rectangleBetween(selection.$anchor, selection.$head)
+}
+
 export function extendCellRange(dr: number, dc: number): Command {
   return (state, dispatch) => {
     const table = selectedTable(state)
@@ -102,7 +121,7 @@ export function extendCellRange(dr: number, dc: number): Command {
 // from overwriting the clipboard or removing the original cell contents.
 function rejectPartialCopy(view: EditorView, event: ClipboardEvent) {
   const selection = view.state.selection
-  if (!(selection instanceof TableRangeSelection) || !rectangleBetween(selection.$anchor, selection.$head)?.rect.partial.length) return false
+  if (!(selection instanceof TableRangeSelection) || !selection.area.rect.partial.length) return false
   event.preventDefault()
   return true
 }
@@ -113,8 +132,15 @@ export const tableSelectionPlugin = new Plugin({
     createSelectionBetween(_view, $anchor, $head) { return TableRangeSelection.between($anchor, $head) },
     decorations(state) {
       const selection = state.selection
+      if (selection instanceof TextSelection) {
+        const { $anchor, $head } = selection
+        if (!$anchor.sameParent($head) || !isCell($head.parent)) return null
+        return DecorationSet.create(state.doc, [
+          Decoration.node($head.before(), $head.after(), { class: 'table-cell-active' }),
+        ])
+      }
       if (!(selection instanceof TableRangeSelection)) return null
-      const { rect, pos, table } = rectangleBetween(selection.$anchor, selection.$head)!
+      const { rect, pos, table } = selection.area
       return DecorationSet.create(state.doc, rect.cells.map(slot => {
         const at = pos + table.offsets.get(slot)!
         return Decoration.node(at, at + slot.cell.nodeSize, { class: 'table-cell-selected' })
@@ -122,3 +148,40 @@ export const tableSelectionPlugin = new Plugin({
     },
   },
 })
+
+export function createTableRangeDragGuard() {
+  let drag: AbortController | null = null
+
+  function finish() {
+    drag?.abort()
+    drag = null
+  }
+
+  function dragstart(view: EditorView, event: DragEvent) {
+    if (!(view.state.selection instanceof TableRangeSelection)) return false
+    event.preventDefault()
+    finish()
+    drag = new AbortController()
+    const { signal } = drag
+    // Chromium may start selecting text even outside the editor.
+    view.root.addEventListener('selectstart', e => e.preventDefault(), { signal })
+    // ProseMirror still handles mousemove and mouseup. Release the guard
+    // in the bubble phase after its mouseup listener on the same root.
+    view.root.addEventListener('mouseup', finish, { signal })
+    view.root.addEventListener('pointerdown', finish, { capture: true, signal })
+    view.root.addEventListener('mousedown', finish, { capture: true, signal })
+    view.root.addEventListener('pointercancel', finish, { signal })
+    view.dom.addEventListener('blur', finish, { signal })
+    view.dom.ownerDocument.defaultView?.addEventListener('blur', finish, { signal })
+    return true
+  }
+
+  return new Plugin({
+    props: { handleDOMEvents: { dragstart } },
+    filterTransaction(tr) {
+      if (!drag || !tr.selectionSet || tr.docChanged || tr.storedMarksSet) return true
+      return tr.getMeta('pointer') !== true
+    },
+    view: () => ({ destroy: finish }),
+  })
+}

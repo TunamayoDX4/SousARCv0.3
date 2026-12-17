@@ -1,5 +1,6 @@
 type Mode = 'idle' | 'keytips' | 'picker'
 type KeyAction = { type: 'tab' | 'key'; key: string } | { type: 'toggle' | 'escape' | 'consume' | 'dismiss' }
+const tableAltTapMs = 500
 
 export function ignoresKeytipEvent(event: KeyboardEvent) {
   return event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
@@ -14,12 +15,13 @@ function chordKey(event: KeyboardEvent) {
 }
 
 export function createToolbarKeytipKeys() {
-  let altTap = false
+  let altTap: { startedAt: number; inCell: boolean } | undefined
   let altChord = false
   const consumed = new Set<string>()
 
   function reset() {
-    altTap = altChord = false
+    altTap = undefined
+    altChord = false
     consumed.clear()
   }
 
@@ -27,9 +29,9 @@ export function createToolbarKeytipKeys() {
     return event.repeat && !ignoresKeytipEvent(event) && consumed.has(event.code || event.key)
   }
 
-  function down(event: KeyboardEvent, mode: Mode, isTabKey: (key: string) => boolean): KeyAction | undefined {
+  function down(event: KeyboardEvent, mode: Mode, isTabKey: (key: string) => boolean, inCell = false): KeyAction | undefined {
     if (ignoresKeytipEvent(event)) {
-      altTap = false
+      altTap = undefined
       return
     }
     const identity = event.code || event.key
@@ -39,13 +41,18 @@ export function createToolbarKeytipKeys() {
     const modified = event.ctrlKey || event.metaKey || event.shiftKey
     if (event.key === 'Alt') {
       if (!event.repeat) {
-        altTap = !modified
+        altTap = modified ? undefined : { startedAt: event.timeStamp, inCell }
         altChord = false
       }
       return
     }
-    altTap = false
+    altTap = undefined
     if (event.altKey && !modified && mode !== 'picker') {
+      if (inCell && event.key === 'Enter') {
+        altChord = true
+        if (mode !== 'idle') return { type: 'dismiss' }
+        return
+      }
       const key = chordKey(event)
       if (key && isTabKey(key)) {
         altChord = true
@@ -72,9 +79,10 @@ export function createToolbarKeytipKeys() {
     if (event.key === 'Alt') {
       const tap = altTap
       const chord = altChord
-      altTap = altChord = false
+      altTap = undefined
+      altChord = false
       if (ignoresKeytipEvent(event) || event.ctrlKey || event.metaKey || event.shiftKey) return
-      if (tap) return { type: 'toggle' }
+      if (tap) return { type: tap.inCell && event.timeStamp - tap.startedAt >= tableAltTapMs ? 'consume' : 'toggle' }
       if (chord) return { type: 'consume' }
     }
     if (consumed.delete(event.code || event.key) && !ignoresKeytipEvent(event)) return { type: 'consume' }

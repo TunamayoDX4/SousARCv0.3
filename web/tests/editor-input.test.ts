@@ -22,6 +22,8 @@ const txt = (s: string, marks?: readonly Mark[]) => schema.text(s, marks)
 const br = () => n.hard_break.create()
 const p = (...nodes: PMNode[]) => n.paragraph.create(null, nodes)
 const item = (...blocks: PMNode[]) => n.list_item.create(null, blocks)
+const enterEvent = (options: Partial<KeyboardEvent> = {}) =>
+  ({ key: 'Enter', keyCode: 13, shiftKey: false, getModifierState: () => false, ...options }) as KeyboardEvent
 
 function editor(...children: PMNode[]) {
   const doc = n.doc.create(null, n.root_section.create(null, [n.root_heading.create(null, txt('Root')), ...children]))
@@ -39,7 +41,7 @@ function editor(...children: PMNode[]) {
     dispatch(state.tr.setSelection(TextSelection.create(state.doc, position(type, nth) + 1 + offset)))
   }
   function key(options: Partial<KeyboardEvent> = {}) {
-    const event = { key: 'Enter', keyCode: 13, shiftKey: false, ...options } as KeyboardEvent
+    const event = enterEvent(options)
     return events.keydown!.call(editorInputPlugin, view, event) || props.handleKeyDown!.call(editorInputPlugin, view, event)
   }
   function beforeinput(inputType: string, options: Partial<InputEvent> = {}) {
@@ -496,21 +498,30 @@ test('both Enter keys insert a literal LF in a code block', () => {
   assert.equal(e.cursor.nodeBefore!.text, 'a\n\n')
 })
 
-test('Shift+Enter in header and body cells inserts a break regardless of the current line', () => {
-  const e = editor(makeTable(null, 'first_row', n.caption.create(null, txt('題')), [blankRow(1), blankRow(1)]))
+test('Alt+Enter replaces selected text in header and body cells with a marked break', () => {
+  const strong = schema.marks.strong
+  const row = () => n.table_row.create(null, n.table_cell.create(null, txt('abcd', [strong.create({ key: newKey(), depth: 0 })])))
+  const e = editor(makeTable(null, 'first_row', n.caption.create(null, txt('題')), [row(), row()]))
   for (const cell of [n.table_header, n.table_cell]) {
-    e.select(cell, 0)
-    assert.ok(e.key({ shiftKey: true }))
-    assert.ok(e.key({ shiftKey: true }))
+    const start = e.position(cell) + 1
+    e.range(start + 1, start + 3)
+    const source = e.state
+    assert.ok(e.key({ altKey: true }))
+    assert.ok(e.beforeinput('insertLineBreak'))
     assert.equal(e.cursor.parent.type, cell)
-    assert.equal(e.cursor.parent.textContent, '\n\n')
-    assert.ok(e.cursor.parent.children.every(child => child.type === n.hard_break))
+    assert.equal(e.cursor.parent.textContent, 'a\nd')
+    assert.equal(e.cursor.nodeBefore!.type, n.hard_break)
+    assert.ok(strong.isInSet(e.cursor.nodeBefore!.marks))
+    assert.ok(undo(e.state, e.dispatch))
+    assert.ok(e.state.doc.eq(source.doc))
+    assert.ok(e.state.selection.eq(source.selection))
   }
   e.select(n.caption, 1)
   assert.equal(e.key(), false)
+  assert.equal(e.key({ altKey: true }), false)
 })
 
-test('Enter visits merged table cells once in logical order, and stops in the last cell', () => {
+test('Enter and Shift+Enter traverse the logical column and stop at the table edges', () => {
   const cell = (label: string, attrs?: { rowspan?: number; colspan?: number }) =>
     n.table_cell.create(attrs, txt(label))
   const e = editor(makeTable(null, 'first_row', null, [
@@ -525,12 +536,22 @@ test('Enter visits merged table cells once in logical order, and stops in the la
   assert.equal(e.beforeinput('insertParagraph'), false)
   assert.equal(e.state, composing)
   e.range(e.position(n.table_header) + 1, e.position(n.table_header) + 3)
-  for (const label of ['右', '左', '中', '末尾']) {
-    assert.ok(e.key())
+  for (const [shiftKey, label] of [[false, '左'], [false, '左'], [true, '見出し']] as const) {
+    assert.ok(e.key({ shiftKey }))
     assert.equal(e.cursor.parent.textContent, label)
     assert.equal(e.cursor.parentOffset, 0)
-    assert.equal(e.state.doc, source)
   }
+  e.select(n.table_header, 1, 1)
+  const first = e.state
+  assert.ok(e.key({ shiftKey: true }))
+  assert.equal(e.state, first)
+  for (const [shiftKey, label] of [[false, '中'], [false, '末尾'], [true, '中'], [true, '見出し']] as const) {
+    assert.ok(e.key({ shiftKey }))
+    assert.equal(e.cursor.parent.textContent, label)
+    assert.equal(e.cursor.parentOffset, 0)
+  }
+  assert.equal(e.state.doc, source)
+  assert.equal(undoDepth(e.state), 0)
   e.select(n.table_cell, 1, 2)
   const last = e.state
   assert.ok(e.key())
@@ -542,7 +563,39 @@ test('Enter visits merged table cells once in logical order, and stops in the la
   const selected = e.state
   assert.ok(e.key())
   assert.ok(e.key({ shiftKey: true }))
+  assert.ok(e.key({ altKey: true }))
   assert.equal(e.state, selected)
+})
+
+test('table Enter intents survive beforeinput and a synthetic keydown without running twice', () => {
+  const table = makeTable(null, 'first_row', null, [blankRow(1), blankRow(1), blankRow(1)])
+  for (const [options, target, text] of [
+    [{}, n.table_cell, ''], [{ shiftKey: true }, n.table_header, ''], [{ altKey: true }, n.table_cell, '\n'],
+  ] as const) {
+    const e = editor(table)
+    e.select(n.table_cell, 0)
+    assert.equal(events.keydown!.call(editorInputPlugin, e.view, enterEvent(options)), false)
+    assert.ok(e.beforeinput('insertParagraph'))
+    const after = e.state
+    assert.ok(props.handleKeyDown!.call(editorInputPlugin, e.view, enterEvent({ target: null })))
+    assert.equal(e.state, after)
+    assert.equal(e.cursor.parent.type, target)
+    assert.equal(e.cursor.parent.textContent, text)
+    if (!('shiftKey' in options) && !('altKey' in options)) assert.equal(e.cursor.index(-2), 1)
+  }
+
+  const e = editor(table)
+  e.select(n.table_cell, 0)
+  const original = e.state
+  assert.ok(e.key({ altKey: true, isComposing: true }))
+  assert.equal(e.beforeinput('insertLineBreak'), false)
+  for (const modifier of [{ shiftKey: true }, { ctrlKey: true }, { getModifierState: (name: string) => name === 'AltGraph' }]) {
+    assert.equal(e.key({ altKey: true, ...modifier }), false)
+    assert.equal(e.beforeinput('insertLineBreak'), false)
+  }
+  assert.equal(e.state, original)
+  assert.ok(e.beforeinput('insertLineBreak'))
+  assert.equal(e.cursor.parent.textContent, '\n')
 })
 
 test('Markdown conversion is an isolated undo and redo step, with the literal source and caret restored', () => {

@@ -1,7 +1,6 @@
 import { GapCursor, gapCursor } from 'prosemirror-gapcursor'
 import { isHistoryTransaction } from 'prosemirror-history'
-import type { Node as PMNode } from 'prosemirror-model'
-import { Plugin, Selection, TextSelection, type Transaction } from 'prosemirror-state'
+import { Plugin, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import { ReplaceStep } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
 import { afterBlock, blockEndFallback } from './blockPosition.ts'
@@ -9,7 +8,39 @@ import { afterBlock, blockEndFallback } from './blockPosition.ts'
 const containers = 'section, blockquote, ul, ol, li'
 const blocks = '.sousarc-code, pre, .reader-table, hr, blockquote, ul, ol'
 
-// Follow the vertical stack, including the space up to the next sibling.
+type BlockBounds = { child: Element; rect: DOMRect }
+
+// Prefer the box under the pointer. In the surrounding margin use the
+// nearest right or bottom edge, keeping the same column within a row.
+function blockBox(parent: Element, x: number, y: number) {
+  let rowTop: number | undefined
+  let rightMargin: BlockBounds | null = null
+  let lowerMargin: BlockBounds | null = null
+  let above: BlockBounds | null = null
+  const horizontalGap = (rect: DOMRect) => Math.max(0, rect.left - x, x - rect.right)
+  for (const child of parent.children) {
+    if (child.classList.contains('ProseMirror-widget')) continue
+    const rect = child.getBoundingClientRect()
+    if ((!rect.width && !rect.height) || y < rect.top) continue
+    if (y >= rect.bottom) {
+      if (x >= rect.left && x < rect.right && (!above || rect.bottom > above.rect.bottom)) above = { child, rect }
+      if (!lowerMargin || rect.bottom > lowerMargin.rect.bottom ||
+          (rect.bottom === lowerMargin.rect.bottom && horizontalGap(rect) < horizontalGap(lowerMargin.rect))) {
+        lowerMargin = { child, rect }
+      }
+      continue
+    }
+    rowTop = Math.max(rowTop ?? rect.top, rect.top)
+    if (x < rect.left) continue
+    if (x < rect.right) return { child, rect }
+    if (!rightMargin || rect.right > rightMargin.rect.right) rightMargin = { child, rect }
+  }
+  // A shorter block can end above the pointer while its neighbour is
+  // still beside it. Do not jump sideways or back to a previous row.
+  if (above && lowerMargin && above.rect.bottom > (rowTop ?? lowerMargin.rect.top)) return above
+  return rowTop === undefined ? lowerMargin : rightMargin
+}
+
 // Sections are transparent. Leaving a quote/list targets the whole container,
 // while a gap between its children stays in that quote/list item.
 function blockAt(view: EditorView, x: number, y: number) {
@@ -17,15 +48,13 @@ function blockAt(view: EditorView, x: number, y: number) {
   if (!parent) return null
   const pastEnd = y >= parent.getBoundingClientRect().bottom
   for (;;) {
-    const children: ChildNode[] = Array.from(parent.childNodes)
-    const index = children.findLastIndex(el => el instanceof Element &&
-      !el.classList.contains('ProseMirror-widget') && el.getBoundingClientRect().top <= y)
-    const child = children[index]
-    if (!(child instanceof Element)) return null
-    const rect = child.getBoundingClientRect()
+    const box = blockBox(parent, x, y)
+    if (!box) return null
+    const { child, rect } = box
     if (!pastEnd && x < rect.left) return null
     if ((child.matches(blocks) && (y >= rect.bottom || x >= rect.right)) ||
-        (pastEnd && child.matches('p, .reader-heading'))) {
+        (pastEnd && y >= rect.bottom && child.matches('p, .reader-heading'))) {
+      const index = Array.from(parent.childNodes).indexOf(child)
       return view.posAtDOM(parent, index + 1, -1)
     }
     if (!child.matches(containers)) return null
@@ -37,37 +66,61 @@ function blockAt(view: EditorView, x: number, y: number) {
 // so a text/table drag ending in that margin doesn't collapse the selection.
 function exteriorClicks(view: EditorView) {
   const stage = view.dom.closest<HTMLElement>('.richtext-stage') ?? view.dom
-  let start: { x: number; y: number; pos: number; doc: PMNode } | null = null
-  function down(event: MouseEvent) {
-    start = null
-    const { target, clientX: x, clientY: y } = event
-    if (event.button !== 0 || event.defaultPrevented || !view.editable || view.composing ||
-        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-    if (!(target instanceof Element)) return
-    if (target !== stage && target !== view.dom && !target.matches(containers)) return
+  const owner = stage.ownerDocument
+  let pending: AbortController | null = null
+  function cancel() {
+    pending?.abort()
+    pending = null
+  }
+  function down(event: PointerEvent) {
+    const { target, clientX: x, clientY: y, pointerId } = event
+    if (!event.isPrimary || event.button !== 0 || event.buttons !== 1 || !canPlaceCursor(event)) return
+    if (target !== stage && target !== view.dom &&
+        (!(target instanceof Element) || !view.dom.contains(target) || !target.matches(containers))) return
     const pos = blockAt(view, x, y)
     if (pos === null) return
-    // ProseMirror otherwise selects and scrolls a nearby node on mousedown.
+    // Prevent the compatibility mousedown from selecting a nearby node.
     event.preventDefault()
-    start = { x, y, pos, doc: view.state.doc }
+    pending = new AbortController()
+    const options = { capture: true, signal: pending.signal }
+    const moved = (point: PointerEvent) => Math.hypot(point.clientX - x, point.clientY - y) > 4
+    const interrupt = (point: PointerEvent) => { if (point.pointerId === pointerId) cancel() }
+    owner.addEventListener('pointermove', point => {
+      if (point.pointerId === pointerId &&
+          (point.buttons !== 1 || moved(point) || point.getCoalescedEvents?.().some(moved))) cancel()
+    }, options)
+    owner.addEventListener('pointerup', point => {
+      if (point.pointerId !== pointerId) return
+      cancel()
+      if (point.button !== 0 || moved(point) || !canPlaceCursor(point) || !point.composedPath().includes(stage) ||
+          blockAt(view, point.clientX, point.clientY) !== pos) return
+      const { state } = view
+      const next = afterBlock(state.doc, pos)
+      if (!next) return
+      view.dispatch(state.tr.setSelection(next).scrollIntoView())
+      view.focus()
+    }, options)
+    // A new press cancels even when a table handler suppresses its mousedown.
+    owner.addEventListener('pointerdown', cancel, options)
+    owner.addEventListener('pointercancel', interrupt, options)
+    owner.addEventListener('lostpointercapture', interrupt, options)
+    owner.addEventListener('dragstart', cancel, options)
+    owner.addEventListener('keydown', key => { if (key.key === 'Escape') cancel() }, options)
+    stage.addEventListener('blur', cancel, options)
+    owner.defaultView?.addEventListener('blur', cancel, { signal: pending.signal })
   }
-  function click(event: MouseEvent) {
-    const origin = start
-    start = null
-    const { state } = view
-    if (!origin || origin.doc !== state.doc || event.defaultPrevented ||
-        Math.hypot(origin.x - event.clientX, origin.y - event.clientY) > 4) return
-    const next = afterBlock(state.doc, origin.pos)
-    if (!next) return
-    view.dispatch(state.tr.setSelection(next).scrollIntoView())
-    view.focus()
+  function canPlaceCursor(event: PointerEvent) {
+    return !event.defaultPrevented && view.editable && !view.composing &&
+      !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
   }
-  stage.addEventListener('mousedown', down, true)
-  stage.addEventListener('click', click)
+  stage.addEventListener('pointerdown', down)
   return {
+    update(view: EditorView, previous: EditorState) {
+      if (previous.doc !== view.state.doc) cancel()
+    },
     destroy() {
-      stage.removeEventListener('mousedown', down, true)
-      stage.removeEventListener('click', click)
+      cancel()
+      stage.removeEventListener('pointerdown', down)
     },
   }
 }

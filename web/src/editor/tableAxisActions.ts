@@ -9,6 +9,8 @@ export interface TableAxisTarget {
   tablePos: number
   tableAnchor: string
   cellKey: string | null
+  /** Applies to empty and clipboard insertions only. Omission inserts before the selection. */
+  placement?: 'before' | 'after'
 }
 
 export interface TableAxisActions {

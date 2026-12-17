@@ -16,10 +16,10 @@ const initialBody: EditableBody = {
       { type: 'paragraph', key: 'prose', children: [{ type: 'text', key: 'prose-text', text: 'Prose before the blocks' }] },
       {
         type: 'table', anchor: 'filled-table', caption: 'Table caption', header_position: 'first_row',
-        children: [
-          { type: 'table_row', key: 'head', children: [cell('head-one', 'Header one'), cell('head-two', 'Header two')] },
-          { type: 'table_row', key: 'row', children: [cell('body-one', 'Cell one'), cell('body-two', 'Cell two')] },
-        ],
+        children: [1, 2, 3, 4].map(index => ({
+          type: 'table_row', key: `row-${index}`,
+          children: ['A', 'B', 'C', 'D'].map(column => cell(column + index, column + index)),
+        })),
       },
       { type: 'code_block', key: 'filled-code', language: 'plaintext', text: 'alpha bravo' },
       { type: 'horizontal_rule', key: 'rule' },

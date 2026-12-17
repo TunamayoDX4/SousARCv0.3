@@ -4,9 +4,10 @@ import { NodeSelection, TextSelection, type Command, type EditorState, type Tran
 import { validTableSpan } from '../reader/tableGrid.ts'
 import type { HeaderPosition } from '../reader/types.ts'
 import { newKey, schema } from './schema.ts'
+import type { TableAxisTarget } from './tableAxisActions.ts'
 import { showTableFeedback, tableFeedback } from './tableFeedback.ts'
 import { blankRow, cellAtPosition, cellBoundary, makeTable, selectedTable, tableIndex, type CellSlot, type SelectedTable } from './tableModel.ts'
-import { cellRectangle } from './tableSelection.ts'
+import { selectedCellArea } from './tableSelection.ts'
 
 const n = schema.nodes
 type Dispatch = ((tr: Transaction) => void) | undefined
@@ -15,7 +16,7 @@ export const expansionMessage = 'この操作で一度に作成できるセル�
 const limitMessage = '結合後のセルが表で扱える大きさを超えます。'
 const limitHint = '結合範囲を小さくするか、先にセルの結合を解除してください。'
 
-export function blankSlot(row: number, col: number): CellSlot {
+function blankSlot(row: number, col: number): CellSlot {
   return { row, col, rowspan: 1, colspan: 1, cell: n.table_cell.create({ key: newKey() }) }
 }
 
@@ -79,10 +80,10 @@ export function setTableHeader(position: HeaderPosition): Command {
 function merge(confirmed: boolean): Command {
   return (state, dispatch) => {
     const table = selectedTable(state)
-    const anchor = cellAtPosition(state.selection.$anchor)
-    if (!table?.slot || !anchor || anchor.pos !== table.pos || anchor.slot === table.slot) return false
+    const area = selectedCellArea(state.selection)
+    if (!table?.slot || area?.pos !== table.pos) return false
     if (confirmed && tableFeedback(state)?.kind !== 'confirm') return false
-    const { top, left, bottom, right, cells, partial } = cellRectangle(table.owners, anchor.slot, table.slot)
+    const { top, left, bottom, right, cells, partial } = area.rect
     if (partial.length) return warning(state, dispatch, table, partial, '選択範囲に、すでに結合されたセルの一部が含まれています。',
       '結合済みセル全体を選択してください。')
     if (cells.some(s => s.cell.type !== cells[0].cell.type))
@@ -122,46 +123,61 @@ export const splitTableCell: Command = (state, dispatch) => {
 type TableAction = 'row-add' | 'row-remove' | 'col-add' | 'col-remove' | 'caption' | 'caption-remove'
 type Axis = 'row' | 'col'
 
-function resizeLine(table: SelectedTable, axis: Axis, insert: boolean, line: number) {
-  const slots: CellSlot[] = []
-  const crossing: CellSlot[] = []
-  const overflow: CellSlot[] = []
+function insertionBounds(state: EditorState, table: SelectedTable) {
+  const { slot, row: top, col: left } = table
+  const area = selectedCellArea(state.selection)
+  // The menu target can be any owner in the rectangle, or an unrelated cell.
+  if (slot && area?.pos === table.pos && area.rect.cells.includes(slot)) return area.rect
+  // A caption or a table selection uses the first line on each nonempty axis.
+  if (!slot) return { top, left, bottom: Math.min(1, table.grid.height), right: Math.min(1, table.grid.width) }
+  return { top, left, bottom: top + slot.rowspan, right: left + slot.colspan }
+}
+
+export function tableInsertion(state: EditorState, table: SelectedTable, axis: Axis, placement: TableAxisTarget['placement']) {
+  const { top, left, bottom, right } = insertionBounds(state, table)
+  const cursor = { row: top, col: left }
+  if (placement === 'after') cursor[axis] = axis === 'row' ? bottom : right
+  const line = cursor[axis]
   const span = axis === 'row' ? 'rowspan' : 'colspan'
-  const delta = insert ? 1 : -1
+  const crossing = table.owners.filter(s => s[axis] < line && line < s[axis] + s[span])
+  if (crossing.length) {
+    const operation = placement === 'after' ? '追加' : '挿入'
+    return { crossing, message: `${operation}位置をまたぐ結合セルがあります。先に結合を解除してください。` }
+  }
+  return { cursor }
+}
+
+// Both callers validate the boundary and the allocation limit before building cells.
+export function insertLine(table: SelectedTable, axis: Axis, line: number, breadth: number, incoming?: ReturnType<typeof tableIndex>) {
+  const row = axis === 'row'
+  const across = row ? 'width' : 'height'
+  const oldBreadth = table.grid[across]
+  const length = row ? table.grid.height : table.grid.width
+  const slots = table.owners.map(s => s[axis] >= line ? { ...s, [axis]: s[axis] + 1 } : s)
+  for (const s of incoming?.owners ?? []) slots.push({ ...s, [axis]: line })
+  function pad(index: number, start: number) {
+    for (let i = start; i < breadth; i++) slots.push(row ? blankSlot(index, i) : blankSlot(i, index))
+  }
+  pad(line, incoming?.grid[across] ?? 0)
+  if (breadth > oldBreadth) {
+    for (let i = 0; i < length; i++) pad(i < line ? i : i + 1, oldBreadth)
+  }
+  const rows = [...table.rows]
+  if (row) rows.splice(line, 0, incoming?.rows[0] ?? blankRow(0))
+  else while (rows.length < breadth) rows.push(blankRow(0))
+  return makeTable(table.node.attrs.anchor, table.headerPosition, table.caption, buildRows(rows, slots))
+}
+
+function removeLine(table: SelectedTable, axis: Axis) {
+  const span = axis === 'row' ? 'rowspan' : 'colspan'
+  const line = table[axis]
+  const slots: CellSlot[] = []
   for (const slot of table.owners) {
-    const start = slot[axis], extent = slot[span]
-    if (start > line || (insert && start === line)) {
-      slots.push({ ...slot, [axis]: start + delta })
-    } else if (start + extent > line) {
-      // Insertions extend owners on both sides of the new line. Deletions
-      // remove unit owners and transfer surviving content to the new origin.
-      if (extent + delta === 0) continue
-      const updated = { ...slot, [span]: extent + delta }
-      if (!validTableSpan(updated.rowspan, updated.colspan)) overflow.push(slot)
-      crossing.push(updated)
-      slots.push(updated)
-    } else slots.push(slot)
+    if (slot[axis] > line) slots.push({ ...slot, [axis]: slot[axis] - 1 })
+    else if (slot[axis] + slot[span] <= line) slots.push(slot)
+    else if (slot[span] > 1) slots.push({ ...slot, [span]: slot[span] - 1 })
   }
-  if (insert && !overflow.length) {
-    const other = axis === 'row' ? 'col' : 'row'
-    const otherSpan = axis === 'row' ? 'colspan' : 'rowspan'
-    const size = axis === 'row' ? (table.grid.height ? table.grid.width : 1) : Math.max(1, table.grid.height)
-    const newCells = size - crossing.reduce((sum, slot) => sum + slot[otherSpan], 0)
-    if (newCells > maxNewCells) return { slots, overflow, expansion: true }
-    let cursor = 0
-    function fill(until: number) {
-      while (cursor < until) {
-        slots.push(axis === 'row' ? blankSlot(line, cursor) : blankSlot(cursor, line))
-        cursor++
-      }
-    }
-    for (const slot of crossing.sort((a, b) => a[other] - b[other])) {
-      fill(slot[other])
-      cursor = slot[other] + slot[otherSpan]
-    }
-    fill(size)
-  }
-  return { slots, overflow, expansion: false }
+  return slots
 }
 
 export function tableCommand(action: TableAction): Command {
@@ -186,21 +202,24 @@ export function tableCommand(action: TableAction): Command {
     const insert = action.endsWith('add')
     if (!insert && !size) return false
     if (!dispatch) return true
-    const line = table[axis] + (insert && size ? 1 : 0)
-    const { slots, overflow, expansion } = resizeLine(table, axis, insert, line)
-    if (expansion) return warning(state, dispatch, table, table.slot ? [table.slot] : [], expansionMessage, limitHint)
-    if (overflow.length) return warning(state, dispatch, table, overflow, limitMessage, limitHint)
+    if (insert) {
+      const { cursor, crossing, message } = tableInsertion(state, table, axis, 'after')
+      if (crossing) return warning(state, dispatch, table, crossing, message)
+      const { width, height } = table.grid
+      const breadth = axis === 'row' ? (height ? width : 1) : Math.max(1, height)
+      if (breadth > maxNewCells) return warning(state, dispatch, table, table.slot ? [table.slot] : [], expansionMessage, limitHint)
+      replaceTable(state, dispatch, table, insertLine(table, axis, cursor[axis], breadth), cursor.row, cursor.col)
+      return true
+    }
+    const slots = removeLine(table, axis)
     const rows = [...table.rows]
-    if (axis === 'row') {
-      if (insert) rows.splice(line, 0, blankRow(0))
-      else rows.splice(line, 1)
-    } else if (!rows.length) rows.push(blankRow(0))
+    if (axis === 'row') rows.splice(table.row, 1)
     // Removing the old header can promote a merged body cell across the new boundary.
     const crossing = slots.filter(slot => cellBoundary(table.headerPosition, slot))
     if (splitCost(crossing) > maxNewCells) return warning(state, dispatch, table, table.slot ? [table.slot] : [], expansionMessage, limitHint)
     const scoped = slots.flatMap(slot => cellBoundary(table.headerPosition, slot) ? splitOwner(slot) : slot)
     const updated = makeTable(table.node.attrs.anchor, table.headerPosition, table.caption, buildRows(rows, scoped))
-    replaceTable(state, dispatch, table, updated, axis === 'row' ? line : table.row, axis === 'col' ? line : table.col)
+    replaceTable(state, dispatch, table, updated)
     return true
   }
 }
