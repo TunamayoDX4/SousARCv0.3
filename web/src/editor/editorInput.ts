@@ -4,6 +4,7 @@ import type { Node as PMNode, ResolvedPos } from 'prosemirror-model'
 import { NodeSelection, Plugin, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { deleteBlock, deletableBlock, dispatchBlockChange } from './blockDeletion.ts'
+import { atFoldedHeadingEnd } from './blockFrames.ts'
 import { afterBlock, blockEndFallback, listParagraphCursor } from './blockPosition.ts'
 import { paragraphCommand } from './commands.ts'
 import { deleteInline } from './inlineDeletion.ts'
@@ -20,6 +21,11 @@ function inlineText(paragraph: PMNode) {
   return paragraph.textBetween(0, paragraph.content.size, '', node => node.type === n.hard_break ? '\n' : ' ')
 }
 
+function paragraphContainer(type: PMNode['type']) {
+  return type === n.root_section || type === n.section || type === n.quote ||
+    type === n.collapse || type === n.box
+}
+
 function markdownTransaction(state: EditorState, text: string) {
   const { $from } = state.selection
   if ($from.parentOffset !== text.length || /[\r\n]/.test(text)) return null
@@ -34,8 +40,7 @@ function markdownTransaction(state: EditorState, text: string) {
   const match = /^(#{1,6}|[-*+]|1\.) /.exec(text)
   if (!match) return null
   for (let depth = 1; depth < $from.depth; depth++) {
-    const type = $from.node(depth).type
-    if (type !== n.root_section && type !== n.section && type !== n.quote) return null
+    if (!paragraphContainer($from.node(depth).type)) return null
   }
   if (paragraph.textBetween(0, match[0].length) !== match[0]) return null
   const payload = paragraph.content.cut(match[0].length)
@@ -71,7 +76,7 @@ function siblingParagraphs($from: ResolvedPos, $to: ResolvedPos) {
   const depth = $from.depth - 1
   if ($to.depth !== $from.depth || $from.sharedDepth($to.pos) !== depth) return false
   const container = $from.node(depth)
-  if (container.type !== n.root_section && container.type !== n.section && container.type !== n.quote) return false
+  if (!paragraphContainer(container.type)) return false
   for (let i = $from.index(depth); i <= $to.index(depth); i++) {
     if (container.child(i).type !== n.paragraph) return false
   }
@@ -170,6 +175,8 @@ function enterIntent(state: EditorState, event: KeyboardEvent): EnterIntent | nu
 function deleteInput(view: EditorView, key: 'Backspace' | 'Delete', shift: boolean) {
   if (deleteInline(view, key === 'Backspace')) return true
   if (key === 'Backspace') return backspace(view) || deleteListBoundary(view, true)
+  // The base keymap would join the first hidden paragraph into the visible heading.
+  if (atFoldedHeadingEnd(view.state)) return true
   if (deleteListBoundary(view, false)) return true
 
   // Forward delete from a gap would otherwise select the entire list.

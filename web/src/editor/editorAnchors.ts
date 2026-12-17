@@ -12,6 +12,7 @@ export function scrollEditorAnchor(surface: HTMLElement, anchor: string): 'hidde
   const value = readAnchor('#' + anchor)
   const target = value && surface.querySelector(`:is(section.reader-section, .reader-table)[data-anchor="${value}"]`)
   if (!target) return 'missing'
+  if (target.getClientRects?.().length === 0) return 'hidden'
   target.scrollIntoView({ block: 'start', inline: 'nearest' })
   return 'scrolled'
 }

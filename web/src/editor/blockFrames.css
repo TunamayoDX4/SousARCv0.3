@@ -1,0 +1,33 @@
+.richtext-body .reader-section[data-editor-folded] > :not(.reader-heading),
+.richtext-body :is(.editor-frame-toggle, .reader-frame-title, .reader-frame-body)[hidden] {
+  display: none;
+}
+
+.richtext-body button.editor-frame-toggle {
+  appearance: none;
+  border: 0;
+  padding: 0 .25em;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.richtext-body .reader-heading > .editor-frame-toggle {
+  inline-size: 1.3em;
+  margin-inline-end: .16em;
+  text-align: center;
+}
+
+.richtext-body .editor-frame-toggle::before {
+  content: '▸' / '';
+}
+
+.richtext-body .editor-frame-toggle[aria-expanded="true"]::before {
+  content: '▾' / '';
+}
+
+.richtext-body .reader-collapse > .editor-frame-toggle::before {
+  margin-inline-end: .4em;
+}
