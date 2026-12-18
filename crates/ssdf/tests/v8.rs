@@ -23,7 +23,7 @@ fn image() -> Value {
 }
 
 fn body(children: Value) -> Value {
-  json!({"schema_version":8,"doc-root":{
+  json!({"schema_version":9,"doc-root":{
     "type":"section","heading":{"level":1,"title":"Root"},"children":children
   }})
 }
@@ -33,7 +33,7 @@ fn import(input: &Value) -> anyhow::Result<Document> {
 }
 
 #[test]
-fn collects_unique_assets_and_preserves_v8_through_storage_and_replacement()
+fn collects_unique_assets_and_preserves_v9_through_storage_and_replacement()
  {
   let mut other = image();
   other["image_key"] = json!(OTHER_IMAGE);
@@ -70,7 +70,7 @@ fn collects_unique_assets_and_preserves_v8_through_storage_and_replacement()
     document
   );
   let json = serde_json::to_value(&document).unwrap();
-  assert_eq!(json["schema_version"], 8);
+  assert_eq!(json["schema_version"], 9);
   assert_eq!(
     json["doc-root"]["children"][0]["image_key"],
     IMAGE
@@ -85,30 +85,27 @@ fn collects_unique_assets_and_preserves_v8_through_storage_and_replacement()
   previous.set_explicit_links(Vec::new()).unwrap();
   assert_eq!(
     serde_json::to_value(&previous).unwrap()["schema_version"],
-    8
+    9
   );
   let empty =
     Document::empty_with_title("Replacement").unwrap();
-  let replacement = empty.upgrade_to_match(&previous).unwrap();
   assert_eq!(
-    serde_json::to_value(&replacement).unwrap()["schema_version"],
-    8
+    serde_json::to_value(&empty).unwrap()["schema_version"],
+    9
   );
-  assert!(replacement.image_keys().is_empty());
+  assert!(empty.image_keys().is_empty());
 }
 
 #[test]
 fn validates_leaf_shape_versions_and_field_limits() {
-  let v8 = body(json!([image()]));
-  let mut v7 = v8.clone();
-  v7["schema_version"] = json!(7);
-  assert!(
-    format!("{:#}", import(&v7).unwrap_err())
-      .contains("requires SSDF v8")
-  );
-
+  let current = body(json!([image()]));
+  for version in 1..=8 {
+    let mut old = current.clone();
+    old["schema_version"] = json!(version);
+    assert!(import(&old).is_err());
+  }
   let keyed =
-    serde_json::to_value(import(&v8).unwrap()).unwrap();
+    serde_json::to_value(import(&current).unwrap()).unwrap();
   for duplicate in [false, true] {
     let mut value = keyed.clone();
     let anchor = value["doc-root"]["anchor"].clone();
@@ -179,23 +176,23 @@ fn validates_leaf_shape_versions_and_field_limits() {
     json!({"width":"99999.999px","height":"00001em"});
   assert!(import(&body(json!([edge]))).is_ok());
 
-  for parent in
-    ["section", "quote", "list_item", "collapse", "box"]
-  {
+  for parent in [
+    "section",
+    "quote",
+    "list_item",
+    "collapse",
+    "box",
+    "table_cell",
+  ] {
     assert!(
       Document::validate_edit_child(Some(parent), &image())
         .is_ok(),
       "{parent}"
     );
   }
-  for parent in [
-    "paragraph",
-    "table",
-    "table_row",
-    "table_cell",
-    "list",
-    "image",
-  ] {
+  for parent in
+    ["paragraph", "table", "table_row", "list", "image"]
+  {
     assert!(
       Document::validate_edit_child(Some(parent), &image())
         .is_err(),
@@ -209,7 +206,7 @@ fn validates_leaf_shape_versions_and_field_limits() {
     .is_err()
   );
   assert!(
-    import(&json!({"schema_version":8,"doc-root":image()}))
+    import(&json!({"schema_version":9,"doc-root":image()}))
       .is_err()
   );
 }
@@ -282,4 +279,45 @@ fn indexes_image_text_and_exports_keyed_subtrees_without_asset_urls()
   assert!(
     export("node", &subtree, "html").contains("<figcaption>")
   );
+}
+
+#[test]
+fn table_cell_images_are_keyed_and_walked_once() {
+  let doc = import(&body(json!([
+    {"type":"table","header":{"metadata":{},"settings":{}},"body":{"rows":[
+      {"type":"table_row","cols":[
+        {"type":"table_cell","rowspan":2,"colspan":2,"children":[image()]},
+        {"type":"dummy","count":1}
+      ]},
+      {"type":"table_row","cols":[{"type":"dummy","count":2}]}
+    ]}}
+  ]))).unwrap();
+  assert_eq!(
+    doc.image_keys().into_iter().collect::<Vec<_>>(),
+    [Uuid::parse_str(IMAGE).unwrap()]
+  );
+  let wire = serde_json::to_value(&doc).unwrap();
+  let table = &wire["doc-root"]["children"][0];
+  let cell = &table["body"]["rows"][0]["cols"][0];
+  let image = &cell["children"][0];
+  let image_key = image["key"].as_str().unwrap();
+  assert_eq!(
+    node(&doc, image_key).unwrap().as_ref(),
+    Some(image)
+  );
+  let mut found = Vec::new();
+  search_node_fields(&doc, |field, section, _, text| {
+    if field == "body" {
+      assert_eq!(
+        section,
+        wire["doc-root"]["anchor"].as_str().unwrap()
+      );
+      found.push(text);
+    }
+  });
+  assert_eq!(found, [ALT, DESCRIPTION]);
+  let html =
+    render(&Value::Null, Some(table), "node", "html").unwrap();
+  assert_eq!(html.matches("月影 &lt;figure&gt;").count(), 1);
+  assert_eq!(html.matches("<td").count(), 1);
 }

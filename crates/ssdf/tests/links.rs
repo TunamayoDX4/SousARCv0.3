@@ -23,9 +23,9 @@ fn body(version: u8) -> Value {
 }
 
 #[test]
-fn v5_write_storage_and_copy_preserve_order_labels_and_presence()
+fn v9_write_storage_and_copy_preserve_order_labels_and_presence()
  {
-  let mut source = body(5);
+  let mut source = body(9);
   let values = [
     None,
     Some(json!({})),
@@ -89,7 +89,7 @@ fn v5_write_storage_and_copy_preserve_order_labels_and_presence()
 
 #[test]
 fn rejects_invalid_metadata_and_reference_shapes() {
-  for version in 1..=4 {
+  for version in 1..=8 {
     let mut legacy = body(version);
     legacy["metadata"] = json!({"links": []});
     assert!(
@@ -97,7 +97,7 @@ fn rejects_invalid_metadata_and_reference_shapes() {
     );
   }
   let target = format!("sarcdoc:{SOURCE}");
-  let mut source = body(5);
+  let mut source = body(9);
   for metadata in [
     Value::Null,
     json!([[]]),
@@ -123,7 +123,7 @@ fn rejects_invalid_metadata_and_reference_shapes() {
   }
 
   let mut document: Document =
-    serde_json::from_value(body(1)).unwrap();
+    serde_json::from_value(body(9)).unwrap();
   for href in [
     format!("sarcdoc:{}", SOURCE.to_uppercase()),
     format!("sarcdoc:{SOURCE}#AAAAAAAAAAB"),
@@ -154,13 +154,13 @@ fn rejects_invalid_metadata_and_reference_shapes() {
     );
     assert_eq!(
       serde_json::to_value(&document).unwrap(),
-      body(1)
+      body(9)
     );
   }
 }
 
 #[test]
-fn fresh_and_migrated_documents_accept_explicit_links_without_rekeying()
+fn fresh_and_table_documents_accept_explicit_links_without_rekeying()
  {
   let empty =
     Document::empty_with_title("New document").unwrap();
@@ -174,21 +174,20 @@ fn fresh_and_migrated_documents_accept_explicit_links_without_rekeying()
     "fixtures/legacy-table-update.json"
   ))
   .unwrap();
-  let legacy: WriteDocument =
-    serde_json::from_value(source["body"].clone()).unwrap();
-  assert!(!legacy.has_explicit_links());
-  assert_eq!(
-    serde_json::to_value(&legacy).unwrap()["schema_version"],
-    1
+  assert!(
+    serde_json::from_value::<WriteDocument>(
+      source["body"].clone()
+    )
+    .is_err()
   );
-  let migrated = legacy.into_document().unwrap();
-  let root = serde_json::to_value(&migrated).unwrap();
-  assert_eq!(root["schema_version"], 4);
-  assert_eq!(
-    root["doc-root"]["children"][0]["header_position"],
-    "first_column"
-  );
-  for mut document in [empty, migrated] {
+  let table = sousarc_ssdf::from_mock(SOURCE, &serde_json::to_vec(&json!({
+    "schema_version":9,"doc-root":{"type":"section","heading":{"level":1,"title":"Tables"},"children":[
+      {"type":"table","header":{"metadata":{"display_name":"Example"},"settings":{"header_position":"first_column"}},"body":{"rows":[
+        {"type":"table_row","cols":[{"type":"table_cell","children":[{"type":"paragraph","children":[]}]}]}
+      ]}}
+    ]}
+  })).unwrap()).unwrap();
+  for mut document in [empty, table] {
     let nodes =
       sousarc_ssdf::external::nodes(&document, None).unwrap();
     document
@@ -208,7 +207,7 @@ fn fresh_and_migrated_documents_accept_explicit_links_without_rekeying()
       nodes
     );
     let cleared = serde_json::to_value(decoded).unwrap();
-    assert_eq!(cleared["schema_version"], 5);
+    assert_eq!(cleared["schema_version"], 9);
     assert_eq!(cleared["metadata"]["links"], json!([]));
   }
 }

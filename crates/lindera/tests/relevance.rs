@@ -39,7 +39,7 @@ struct Sample {
 impl Sample {
   fn append_documents(
     &self,
-    assets: &Path,
+    fixtures: &Path,
     parent: Option<&str>,
     docs: &mut Vec<SearchDocument>,
   ) -> Result<()> {
@@ -82,7 +82,7 @@ impl Sample {
     }));
     let document = from_mock(
       &self.key,
-      &fs::read(assets.join(&self.body_path))?,
+      &fs::read(fixtures.join(&self.body_path))?,
     )?;
     fragments.extend(search_fields(&document).into_iter().map(
       |(field, anchor, text)| Fragment {
@@ -100,7 +100,11 @@ impl Sample {
       "tags": [],
     }))?);
     for child in &self.child_pages {
-      child.append_documents(assets, Some(&self.key), docs)?;
+      child.append_documents(
+        fixtures,
+        Some(&self.key),
+        docs,
+      )?;
     }
     Ok(())
   }
@@ -287,7 +291,11 @@ fn compare_rank_and_latency() -> Result<()> {
     assets.join("books/sprite-ideas.json"),
   )?)?;
   let mut docs = Vec::new();
-  corpus.append_documents(&assets, None, &mut docs)?;
+  corpus.append_documents(
+    &root.join("tests/ssdf-v9"),
+    None,
+    &mut docs,
+  )?;
   let query_path =
     root.join("tests/search-fixtures/queries.json");
   let queries: Vec<Query> = serde_json::from_slice(

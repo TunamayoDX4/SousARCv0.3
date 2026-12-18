@@ -15,7 +15,7 @@ const DOC: &str = "01a1cdde-1b0b-7fde-8102-7cfcf0df912f";
 const TARGET: &str = "8ba90420-3c35-4310-afad-b3b9d28407ab";
 
 fn body(children: Value) -> Value {
-  json!({"schema_version":7,"doc-root":{
+  json!({"schema_version":9,"doc-root":{
     "type":"section","heading":{"level":1,"title":"Root"},"children":children
   }})
 }
@@ -52,11 +52,11 @@ fn example() -> Value {
       {"type":"box","title":"文書 & 補足","kind":"important","children":[
         {"type":"section","heading":{"level":2,"title":"月夜"},"children":[
           paragraph(json!([ruby("つきかげ", json!([foreground]))])),
-          {"type":"table","caption":"表題","header_position":"none","children":[
-            {"type":"table_row","children":[
-              {"type":"table_cell","children":[ruby("そら", json!([text("空")]))]}
+          {"type":"table","header":{"metadata":{"display_name":"表題"},"settings":{}},"body":{"rows":[
+            {"type":"table_row","cols":[
+              {"type":"table_cell","children":[paragraph(json!([ruby("そら", json!([text("空")]))]))]}
             ]}
-          ]}
+          ]}}
         ]}
       ]}
     ]}
@@ -64,7 +64,7 @@ fn example() -> Value {
 }
 
 #[test]
-fn v7_keys_survive_storage_and_drive_links_headings_and_search()
+fn v9_keys_survive_storage_and_drive_links_headings_and_search()
 {
   let source = import(&example()).unwrap();
   let bytes = encode(&source).unwrap();
@@ -72,7 +72,7 @@ fn v7_keys_survive_storage_and_drive_links_headings_and_search()
   assert_eq!(doc, source);
   assert_eq!(decode_named::<Document>(&bytes).unwrap(), doc);
   let keyed = serde_json::to_value(&doc).unwrap();
-  assert_eq!(keyed["schema_version"], 7);
+  assert_eq!(keyed["schema_version"], 9);
   let root = &keyed["doc-root"];
   let collapse = &root["children"][0];
   let boxed = &collapse["children"][0];
@@ -138,7 +138,22 @@ fn v7_keys_survive_storage_and_drive_links_headings_and_search()
     paragraph["key"],
     "つきかげ"
   ])));
-  assert!(search.iter().any(|item| item[3] == "そら"));
+  let table = &nested["children"][1];
+  let table_key = &table["header"]["metadata"]["key"];
+  let cell_key = &table["body"]["rows"][0]["cols"][0]["key"];
+  assert!(
+    search.contains(&json!([
+      "table", table_key, table_key, "表題"
+    ]))
+  );
+  for text in ["空", "そら"] {
+    assert!(search.contains(&json!([
+      "body",
+      nested["anchor"],
+      cell_key,
+      text
+    ])));
+  }
   assert_eq!(
     doc.collection_snippet("Root").as_deref(),
     Some("場面 <1>\n文書 & 補足\n月夜\n月影\n表題…")
@@ -162,16 +177,15 @@ fn v7_keys_survive_storage_and_drive_links_headings_and_search()
     ])]
   );
 
-  let legacy = Document::empty_with_title("Root").unwrap();
-  let replaced = legacy.upgrade_to_match(&copy).unwrap();
+  let empty = Document::empty_with_title("Root").unwrap();
   assert_eq!(
-    serde_json::to_value(replaced).unwrap()["schema_version"],
-    7
+    serde_json::to_value(empty).unwrap()["schema_version"],
+    9
   );
 }
 
 #[test]
-fn each_new_type_requires_v7_and_a_unique_key() {
+fn each_formatted_type_requires_v9_and_a_unique_key() {
   let single = || json!([text("base")]);
   for (block, pointer) in [
     (
@@ -206,7 +220,7 @@ fn each_new_type_requires_v7_and_a_unique_key() {
     let mut input = body(json!([block]));
     let mut keyed =
       serde_json::to_value(import(&input).unwrap()).unwrap();
-    for version in 1..=6 {
+    for version in 1..=8 {
       input["schema_version"] = json!(version);
       keyed["schema_version"] = json!(version);
       assert!(import(&input).is_err(), "{input}");
@@ -217,7 +231,7 @@ fn each_new_type_requires_v7_and_a_unique_key() {
       );
     }
 
-    keyed["schema_version"] = json!(7);
+    keyed["schema_version"] = json!(9);
     let root_key = keyed["doc-root"]["anchor"].clone();
     assert_eq!(
       keyed.pointer(pointer).unwrap()["key"]
@@ -238,7 +252,7 @@ fn each_new_type_requires_v7_and_a_unique_key() {
 }
 
 #[test]
-fn v7_enforces_attributes_child_types_and_nesting() {
+fn v9_enforces_attributes_child_types_and_nesting() {
   let collapse = json!({"type":"collapse","default_close":true,"children":[]});
   let boxed =
     json!({"type":"box","kind":"plain","children":[]});
@@ -339,13 +353,13 @@ fn v7_enforces_attributes_child_types_and_nesting() {
   }
   let mut bad_table = example();
   bad_table["doc-root"]["children"][0]["children"][0]["children"]
-    [0]["children"][1]["children"][0]["children"][0]["rowspan"] =
+    [0]["children"][1]["body"]["rows"][0]["cols"][0]["rowspan"] =
     json!(2);
   assert!(import(&bad_table).is_err());
 }
 
 #[test]
-fn v7_exports_frames_ruby_and_colors_as_document_and_subtrees()
+fn v9_exports_frames_ruby_and_colors_as_document_and_subtrees()
 {
   let mut input = example();
   input["doc-root"]["children"].as_array_mut().unwrap().extend([
@@ -375,7 +389,7 @@ fn v7_exports_frames_ruby_and_colors_as_document_and_subtrees()
       "<header>文書 &amp; 補足</header>",
       "<ruby><span style=\"color: #3366cc\"><span style=\"background-color: #fff0aa\">",
       "月影</a></span></span><rt>つきかげ</rt></ruby>",
-      "<td><ruby>空<rt>そら</rt></ruby></td>",
+      "<ruby>空<rt>そら</rt></ruby>",
       "<details open>",
       "<summary>詳細</summary>",
       "<ruby>親<rt>&lt;rt&gt; &amp; *</rt></ruby>",

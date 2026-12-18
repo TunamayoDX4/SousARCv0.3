@@ -1,10 +1,9 @@
 const assert = require('node:assert/strict')
 const { readdirSync, readFileSync } = require('node:fs')
-const { createHash } = require('node:crypto')
 const { join } = require('node:path')
 
 const scratch = process.argv[2]
-const { analyze_overview, decode, encode_write, summary_units, upgrade_table_body } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
+const { analyze_overview, decode, encode_write, summary_units, validate_draft_body } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
 const fixtures = join(scratch, 'fixtures')
 const wire = (name) => readFileSync(join(fixtures, `${name}.msgpack`))
 const expected = (name) => JSON.parse(readFileSync(join(fixtures, `${name}.json`), 'utf8'))
@@ -37,14 +36,19 @@ assert.throws(() => decode('document', Buffer.concat([wire('sprites-money'), Uin
 assert.throws(() => decode('document', wire('sprites-money').subarray(0, -1)))
 
 function takeAnchors(node, seen) {
-  if (node.type === 'section' || node.type === 'table') {
-    assert.match(node.anchor, /^[A-Za-z0-9_-]{11}$/)
-    assert.equal(Buffer.from(node.anchor, 'base64url').byteLength, 8)
-    assert.ok(!seen.has(node.anchor))
-    seen.add(node.anchor)
-    delete node.anchor
+  const owner = node.type === 'section' ? node : node.type === 'table' ? node.header.metadata : undefined
+  if (owner) {
+    const field = node.type === 'section' ? 'anchor' : 'key'
+    assert.match(owner[field], /^[A-Za-z0-9_-]{11}$/)
+    assert.equal(Buffer.from(owner[field], 'base64url').byteLength, 8)
+    assert.ok(!seen.has(owner[field]))
+    seen.add(owner[field])
+    delete owner[field]
+  } else {
+    assert.equal(node.key, undefined)
   }
-  node.children?.forEach((child) => takeAnchors(child, seen))
+  const children = node.type === 'table' ? node.body.rows : node.type === 'table_row' ? node.cols : node.children
+  children?.forEach((child) => takeAnchors(child, seen))
 }
 
 const anchors = new Set()
@@ -68,14 +72,14 @@ assert.equal(documents, 7)
 const money = decode('document', wire('sprites-money'))
 const section = money['doc-root'].children[1]
 assert.equal(section.anchor, decode('hits', wire('hits'))[0].anchor)
-assert.equal(section.children[1].anchor, '7v3sb6c6rds')
+assert.equal(section.children[1].header.metadata.key, '7v3sb6c6rds')
 
 for (const name of ['snapshot', 'empty-snapshot', 'boundary-snapshot', 'tagged-snapshot', 'empty-tags-snapshot']) {
   assert.deepStrictEqual(decode('editSnapshot', wire('writes/' + name)), expected('writes/' + name))
 }
 const rendered = decode('document', wire('writes/body'))
 const [paragraph, block] = rendered['doc-root'].children
-assert.equal(rendered.schema_version, 2)
+assert.equal(rendered.schema_version, 9)
 assert.equal(block.text, '# 見出し\n\n本文 **装飾**\n')
 assert.equal(block.language, 'markdown')
 assert.equal(block.key, undefined)
@@ -132,7 +136,11 @@ for (const kind of ['create', 'update']) {
 assert.throws(() => encode_write('bad', update), /unknown SSDF write kind/)
 assert.throws(() => encode_write('update', { ...update, unexpected: true }), /unknown field/)
 assert.throws(() => encode_write('update', [update.request_id, '1', null, update.body]))
-assert.throws(() => encode_write('update', { ...update, body: { ...update.body, schema_version: 1 } }), /v2/)
+for (let version = 1; version <= 8; version++) {
+  const body = { ...update.body, schema_version: version }
+  assert.throws(() => encode_write('update', { ...update, body }))
+  assert.throws(() => validate_draft_body(body))
+}
 const bad = structuredClone(update)
 bad.body['doc-root'].children[1].key = bad.body['doc-root'].anchor
 assert.throws(() => encode_write('update', bad), /duplicate/)
@@ -146,104 +154,131 @@ const cycle = { ...update }
 cycle.body = cycle
 assert.throws(() => encode_write('update', cycle))
 const legacyRequest = require('./fixtures/legacy-table-update.json')
-const originalBytes = encode_write('update', legacyRequest)
-// SHA-256 of the request serialized with the pre-v4 DTO (including header: false).
-assert.equal(createHash('sha256').update(originalBytes).digest('hex'),
-  'c5c0a24e57c34589d95d2f3958c4399d37c4b150cfbe9b23e0c849488d008a38')
-const upgraded = expected('writes/upgraded-body')
-assert.deepStrictEqual(upgrade_table_body(legacyRequest.body), upgraded)
-assert.deepStrictEqual(upgrade_table_body(upgraded), upgraded)
-assert.deepStrictEqual(decode('editSnapshot', wire('writes/legacy-snapshot')).body, upgraded)
-assert.deepStrictEqual(decode('document', wire('writes/legacy-body')), decode('document', wire('writes/upgraded-body')))
+assert.throws(() => encode_write('update', legacyRequest))
+assert.throws(() => validate_draft_body(legacyRequest.body))
+assert.throws(() => decode('editSnapshot', wire('writes/legacy-snapshot')))
+assert.throws(() => decode('document', wire('writes/legacy-body')))
+
 const merged = decode('document', wire('writes/merged-body'))['doc-root'].children[0]
-assert.equal(merged.header_position, 'first_column')
-assert.deepStrictEqual(merged.children[1], { type: 'table_row', children: [] })
-assert.deepStrictEqual(merged.children[0].children[1], {
-  type: 'table_cell', rowspan: 2, colspan: 2, children: [{ type: 'text', text: 'Merged body' }],
+assert.equal(merged.header.settings.header_position, 'first_column')
+assert.match(merged.header.metadata.key, /^[A-Za-z0-9_-]{11}$/)
+assert.deepStrictEqual(merged.body.rows[1], { type: 'table_row', cols: [{ type: 'dummy', count: 3 }] })
+assert.deepStrictEqual(merged.body.rows[0].cols[1], {
+  type: 'table_cell', rowspan: 2, colspan: 2, children: [
+    { type: 'paragraph', children: [{ type: 'text', text: 'Merged body' }] },
+  ],
 })
+const mergedUpdate = expected('writes/merged-update')
+assert.deepStrictEqual(decode('editSnapshot', wire('writes/merged-snapshot')), expected('writes/merged-snapshot'))
+assert.deepStrictEqual(Buffer.from(encode_write('update', mergedUpdate)), wire('writes/merged-update'))
 const crossedHeader = expected('writes/merged-body')
-crossedHeader['doc-root'].children[0].header_position = 'first_row'
-assert.throws(() => upgrade_table_body(crossedHeader), /header and data/)
-assert.throws(() => encode_write('update', { ...legacyRequest, body: crossedHeader }), /header and data/)
-const draft = structuredClone(legacyRequest.body)
-draft.schema_version = 2
+crossedHeader['doc-root'].children[0].header.settings.header_position = 'first_row'
+assert.throws(() => validate_draft_body(crossedHeader))
+assert.throws(() => encode_write('update', { ...mergedUpdate, body: crossedHeader }))
+const draft = expected('writes/merged-body')
 const draftRoot = draft['doc-root']
 draftRoot.heading.title = ''
 const draftTable = draftRoot.children[0]
-draftTable.caption = ''
-draftTable.children[1].children[0].children = [{ type: 'link', key: 'AAAAAAAAAAk', href: 'https://', children: [] }]
-draftRoot.children = [{ type: 'quote', key: 'AAAAAAAAAAg', children: [draftTable] }]
-const savedDraft = upgrade_table_body(draft)
-assert.equal(savedDraft.schema_version, 4)
-assert.equal(savedDraft['doc-root'].heading.title, '')
-const restoredTable = savedDraft['doc-root'].children[0].children[0]
-assert.equal(restoredTable.caption, '')
-assert.deepStrictEqual(restoredTable.children[1].children[0].children, draftTable.children[1].children[0].children)
-assert.deepStrictEqual(restoredTable.children[1].children[1], upgraded['doc-root'].children[0].children[1].children[1])
-assert.throws(() => encode_write('update', { ...legacyRequest, body: savedDraft }))
-assert.throws(() => upgrade_table_body({ ...draft, schema_version: 1 }), /link requires SSDF v2/)
-delete draftTable.children[0].key
-assert.throws(() => upgrade_table_body(draft), /missing SSDF node key/)
-assert.deepStrictEqual(upgrade_table_body(update.body), update.body)
+draftTable.header.metadata.display_name = ''
+const draftParagraph = draftTable.body.rows[0].cols[0].children[0]
+const linkKey = draftParagraph.children[0].key
+draftParagraph.children = [{ type: 'link', key: linkKey, href: 'https://', children: [] }]
+assert.deepStrictEqual(validate_draft_body(draft), draft)
+assert.throws(() => encode_write('update', { ...mergedUpdate, body: draft }))
+delete draftTable.body.rows[0].key
+assert.throws(() => validate_draft_body(draft))
+assert.deepStrictEqual(validate_draft_body(update.body), update.body)
+
+for (const mutate of [
+  table => { delete table.header },
+  table => { delete table.header.metadata.key },
+  table => { delete table.header.settings },
+  table => { delete table.body },
+  table => { delete table.body.rows },
+  table => { delete table.body.rows[0].cols },
+  table => { delete table.body.rows[0].cols[0].key },
+  table => { delete table.body.rows[0].cols[0].children[0].key },
+  table => { table.body.rows[0].cols[0].children = [] },
+  table => { table.body.rows[0].cols[1].key = table.header.metadata.key },
+  table => { table.body.rows[0].cols[2].key = 'AAAAAAAAAAA' },
+  table => { table.body.rows[1].cols[0].count = 2 },
+  table => { table.body.rows[1].cols[0].count = 4 },
+  table => { table.body.rows[1].cols = [{ type: 'dummy', count: 1 }, { type: 'dummy', count: 2 }] },
+]) {
+  const invalid = expected('writes/merged-body')
+  mutate(invalid['doc-root'].children[0])
+  assert.throws(() => validate_draft_body(invalid))
+  assert.throws(() => encode_write('update', { ...mergedUpdate, body: invalid }))
+}
 const linked = expected('writes/linked-body')
-assert.equal(linked.schema_version, 5)
+assert.equal(linked.schema_version, 9)
 assert.deepStrictEqual(decode('editSnapshot', wire('writes/linked-snapshot')), expected('writes/linked-snapshot'))
 assert.deepStrictEqual(decode('document', wire('writes/linked-body')).metadata, linked.metadata)
 const linkedDraft = structuredClone(linked)
 linkedDraft['doc-root'].heading.title = ''
-assert.deepStrictEqual(upgrade_table_body(linkedDraft), linkedDraft)
+assert.deepStrictEqual(validate_draft_body(linkedDraft), linkedDraft)
 const linkedUpdate = expected('writes/linked-update')
 assert.deepStrictEqual(Buffer.from(encode_write('update', linkedUpdate)), wire('writes/linked-update'))
 const clearedBody = { ...linked, metadata: { links: [] } }
 const { metadata: _cleared, ...omittedBody } = clearedBody
-assert.deepStrictEqual(upgrade_table_body(clearedBody), clearedBody)
+assert.deepStrictEqual(validate_draft_body(clearedBody), clearedBody)
 assert.notDeepStrictEqual(encode_write('update', { ...linkedUpdate, body: clearedBody }),
   encode_write('update', { ...linkedUpdate, body: omittedBody }))
 const ruleBody = expected('writes/rule-body')
 const rule = ruleBody['doc-root'].children.at(-1)
 assert.match(rule.key, /^[A-Za-z0-9_-]{11}$/)
 assert.deepStrictEqual(ruleBody.metadata, linked.metadata)
-assert.deepStrictEqual(upgrade_table_body(ruleBody), ruleBody)
+assert.deepStrictEqual(validate_draft_body(ruleBody), ruleBody)
 const ruleRender = decode('document', wire('writes/rule-body'))
-assert.equal(ruleRender.schema_version, 6)
+assert.equal(ruleRender.schema_version, 9)
 assert.deepStrictEqual(ruleRender['doc-root'].children.at(-1), { type: 'horizontal_rule' })
 assert.deepStrictEqual(decode('editSnapshot', wire('writes/rule-snapshot')), expected('writes/rule-snapshot'))
 const ruleUpdate = expected('writes/rule-update')
 assert.deepStrictEqual(Buffer.from(encode_write('update', ruleUpdate)), wire('writes/rule-update'))
 const oldBody = { ...ruleBody, schema_version: 5 }
-assert.throws(() => upgrade_table_body(oldBody), /horizontal_rule requires SSDF v6/)
-assert.throws(() => encode_write('update', { ...ruleUpdate, body: oldBody }), /horizontal_rule requires SSDF v6/)
+assert.throws(() => validate_draft_body(oldBody))
+assert.throws(() => encode_write('update', { ...ruleUpdate, body: oldBody }))
 delete rule.key
-assert.throws(() => upgrade_table_body(ruleBody), /missing SSDF node key/)
-const v7Body = expected('writes/v7-body')
-assert.deepStrictEqual(upgrade_table_body(v7Body), v7Body)
-assert.deepStrictEqual(decode('editSnapshot', wire('writes/v7-snapshot')), expected('writes/v7-snapshot'))
-const v7Update = expected('writes/v7-update')
-assert.deepStrictEqual(Buffer.from(encode_write('update', v7Update)), wire('writes/v7-update'))
-assert.throws(() => encode_write('update', { ...v7Update, body: { ...v7Body, schema_version: 6 } }), /SSDF v7/)
-const v7Render = decode('document', wire('writes/v7-body'))
-const frame = v7Body['doc-root'].children.at(-1)
+assert.throws(() => validate_draft_body(ruleBody), /missing SSDF node key/)
+const formatBody = expected('writes/format-body')
+assert.deepStrictEqual(validate_draft_body(formatBody), formatBody)
+assert.deepStrictEqual(decode('editSnapshot', wire('writes/format-snapshot')), expected('writes/format-snapshot'))
+const formatUpdate = expected('writes/format-update')
+assert.deepStrictEqual(Buffer.from(encode_write('update', formatUpdate)), wire('writes/format-update'))
+assert.throws(() => encode_write('update', { ...formatUpdate, body: { ...formatBody, schema_version: 6 } }))
+const formatRender = decode('document', wire('writes/format-body'))
+const frame = formatBody['doc-root'].children.at(-1)
 for (let node = frame; node; node = node.children?.[0]) {
   assert.match(node.key, /^[A-Za-z0-9_-]{11}$/)
   delete node.key
 }
-assert.equal(v7Render.schema_version, 7)
-assert.deepStrictEqual(v7Render['doc-root'].children.at(-1), frame)
+assert.equal(formatRender.schema_version, 9)
+assert.deepStrictEqual(formatRender['doc-root'].children.at(-1), frame)
 
-const v8Body = expected('writes/v8-body')
-const v8Update = expected('writes/v8-update')
-assert.deepStrictEqual(upgrade_table_body(v8Body), v8Body)
-assert.deepStrictEqual(decode('editSnapshot', wire('writes/v8-snapshot')), expected('writes/v8-snapshot'))
-assert.deepStrictEqual(Buffer.from(encode_write('update', v8Update)), wire('writes/v8-update'))
-const v8Render = decode('document', wire('writes/v8-body'))
-const { key: imageNodeKey, ...imageSettings } = v8Body['doc-root'].children.at(-1)
+const imageBody = expected('writes/image-body')
+const imageUpdate = expected('writes/image-update')
+assert.deepStrictEqual(validate_draft_body(imageBody), imageBody)
+assert.deepStrictEqual(decode('editSnapshot', wire('writes/image-snapshot')), expected('writes/image-snapshot'))
+assert.deepStrictEqual(Buffer.from(encode_write('update', imageUpdate)), wire('writes/image-update'))
+const imageRender = decode('document', wire('writes/image-body'))
+const { key: imageNodeKey, ...imageSettings } = imageBody['doc-root'].children.at(-1)
 assert.match(imageNodeKey, /^[A-Za-z0-9_-]{11}$/)
-assert.equal(v8Render.schema_version, 8)
-assert.deepStrictEqual(v8Render['doc-root'].children.at(-1), imageSettings)
+assert.equal(imageRender.schema_version, 9)
+assert.deepStrictEqual(imageRender['doc-root'].children.at(-1), imageSettings)
 assert.equal(imageSettings.image_key, '019b2a41-72c4-7000-8000-123456789abc')
-const preV8 = { ...v8Body, schema_version: 7 }
-assert.throws(() => upgrade_table_body(preV8), /image requires SSDF v8/)
-assert.throws(() => encode_write('update', { ...v8Update, body: preV8 }), /image requires SSDF v8/)
+const imageCell = imageBody['doc-root'].children[0].body.rows[0].cols[1]
+const renderedCell = imageRender['doc-root'].children[0].body.rows[0].cols[1]
+assert.deepStrictEqual(imageCell.children.map(node => node.type), ['paragraph', 'image', 'paragraph'])
+assert.match(imageCell.children[1].key, /^[A-Za-z0-9_-]{11}$/)
+assert.notEqual(imageCell.children[1].key, imageNodeKey)
+assert.deepStrictEqual(renderedCell.children[1], imageSettings)
+assert.deepStrictEqual(renderedCell.children[2], {
+  type: 'paragraph', children: [{ type: 'text', text: '画像の続き' }],
+})
+
+const preV8 = { ...imageBody, schema_version: 7 }
+assert.throws(() => validate_draft_body(preV8))
+assert.throws(() => encode_write('update', { ...imageUpdate, body: preV8 }))
 for (const [changes, error] of [
   [{ image_key: '019b2a41-72c4-4000-8000-123456789abc' }, /UUIDv7/],
   [{ alt: '森'.repeat(31) }, /alt text/],
@@ -251,9 +286,9 @@ for (const [changes, error] of [
   [{ thumbnail: { width: '0.000em' } }, /thumbnail dimension/],
   [{ children: [] }, /unknown field/],
 ]) {
-  const malformed = structuredClone(v8Body)
+  const malformed = structuredClone(imageBody)
   Object.assign(malformed['doc-root'].children.at(-1), changes)
-  assert.throws(() => upgrade_table_body(malformed), error)
-  assert.throws(() => encode_write('update', { ...v8Update, body: malformed }), error)
+  assert.throws(() => validate_draft_body(malformed), error)
+  assert.throws(() => encode_write('update', { ...imageUpdate, body: malformed }), error)
 }
-console.log('WASM verified keyed fixtures, legacy request bytes, draft migration, merged tables, links and v6–v8 nodes')
+console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links and formatted/image nodes')

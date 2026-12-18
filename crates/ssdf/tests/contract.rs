@@ -32,7 +32,15 @@ const SECTION_ANCHOR: &str = "_FbFaMe64-c";
 const TABLE_ANCHOR: &str = "7v3sb6c6rds";
 
 fn mock(path: &str) -> Vec<u8> {
-  fs::read(Path::new(MOCK).join(path)).unwrap()
+  let root = if path.starts_with("documents/") {
+    Path::new(concat!(
+      env!("CARGO_MANIFEST_DIR"),
+      "/../../tests/ssdf-v9"
+    ))
+  } else {
+    Path::new(MOCK)
+  };
+  fs::read(root.join(path)).unwrap()
 }
 
 fn mock_documents() -> Vec<(Entry, String)> {
@@ -78,56 +86,44 @@ fn mock_documents() -> Vec<(Entry, String)> {
   docs
 }
 
+// Check durable keys throughout the complete tree, then compare content to
+// the keyless template. Dummy runs never carry keys.
 fn node_keys(node: &mut Value, keys: &mut HashSet<String>) {
-  let map = node.as_object_mut().unwrap();
-  let key_field = match map["type"].as_str().unwrap() {
-    "section" | "table" => "anchor",
-    _ => "key",
-  };
-  let key = map.remove(key_field).unwrap();
+  if node["type"] == "dummy" {
+    assert!(node.get("key").is_none());
+    return;
+  }
+  let key = if node["type"] == "table" {
+    node["header"]["metadata"]
+      .as_object_mut()
+      .unwrap()
+      .remove("key")
+  } else {
+    let key_field = if node["type"] == "section" {
+      "anchor"
+    } else {
+      "key"
+    };
+    node.as_object_mut().unwrap().remove(key_field)
+  }
+  .unwrap();
   let key = key.as_str().unwrap();
   assert_eq!(URL_SAFE_NO_PAD.decode(key).unwrap().len(), 8);
   assert!(keys.insert(key.into()), "duplicate key: {key}");
-  if let Some(children) = map.get_mut("children") {
+  let children = match node["type"].as_str().unwrap() {
+    "table" => node["body"].get_mut("rows"),
+    "table_row" => node.get_mut("cols"),
+    _ => node.get_mut("children"),
+  };
+  if let Some(children) = children {
     for child in children.as_array_mut().unwrap() {
       node_keys(child, keys);
     }
   }
 }
 
-// The five tables in the original seven fixtures have exactly a first header
-// row. Retain the source as the oracle for all content and other attributes.
 fn expected_seed_render(source: &[u8]) -> Value {
-  fn visit(node: &mut Value) -> usize {
-    if node["type"] == "table" {
-      node["header_position"] = json!("first_row");
-      for (row_index, row) in node["children"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .enumerate()
-      {
-        for cell in row["children"].as_array_mut().unwrap() {
-          let header =
-            cell.as_object_mut().unwrap().remove("header");
-          assert_eq!(header, Some(json!(row_index == 0)));
-        }
-      }
-      return 1;
-    }
-    node
-      .get_mut("children")
-      .and_then(Value::as_array_mut)
-      .map_or(0, |children| {
-        children.iter_mut().map(visit).sum()
-      })
-  }
-  let mut expected: Value =
-    serde_json::from_slice(source).unwrap();
-  if visit(&mut expected["doc-root"]) > 0 {
-    expected["schema_version"] = json!(4);
-  }
-  expected
+  serde_json::from_slice(source).unwrap()
 }
 
 #[test]
@@ -166,7 +162,7 @@ fn currency_heading_and_table_cell_point_to_the_same_section() {
   assert_eq!(root["anchor"], ROOT_ANCHOR);
   assert_eq!(root["children"][1]["anchor"], SECTION_ANCHOR);
   assert_eq!(
-    root["children"][1]["children"][1]["anchor"],
+    root["children"][1]["children"][1]["header"]["metadata"]["key"],
     TABLE_ANCHOR
   );
 
@@ -187,7 +183,7 @@ fn currency_heading_and_table_cell_point_to_the_same_section() {
 
 fn mock_body(children: Vec<Value>) -> Value {
   json!({
-    "schema_version": 1,
+    "schema_version": 9,
     "doc-root": {
       "type": "section", "heading": {"level": 1, "title": "見出し"},
       "children": children,
@@ -197,19 +193,18 @@ fn mock_body(children: Vec<Value>) -> Value {
 
 #[test]
 fn collection_snippet_preserves_body_order_and_limits() {
-  let mut body = mock_body(vec![
+  let body = mock_body(vec![
     json!({"type":"section","heading":{"level":2,"title":"節の見出し"},"children":[]}),
     json!({"type":"paragraph","children":[{"type":"strong","children":[{"type":"text","text":"段落"}]}]}),
-    json!({"type":"table","children":[{"type":"table_row","children":[
-      {"type":"table_cell","children":[{"type":"text","text":"セル\n内"}]},
-      {"type":"table_cell","children":[{"type":"text","text":"列"}]}
-    ]}]}),
+    json!({"type":"table","header":{"metadata":{},"settings":{}},"body":{"rows":[{"type":"table_row","cols":[
+      {"type":"table_cell","children":[{"type":"paragraph","children":[{"type":"text","text":"セル\n内"}]}]},
+      {"type":"table_cell","children":[{"type":"paragraph","children":[{"type":"text","text":"列"}]}]}
+    ]}]}}),
     json!({"type":"list","ordered":false,"children":[{"type":"list_item","children":[
       {"type":"quote","children":[{"type":"paragraph","children":[{"type":"text","text":"リスト"}]}]}
     ]}]}),
     json!({"type":"code_block","language":"text","text":"  コード\r\n\r\n続き"}),
   ]);
-  body["schema_version"] = json!(2);
   assert_eq!(
     import(&body)
       .unwrap()
@@ -224,11 +219,10 @@ fn collection_snippet_preserves_body_order_and_limits() {
     import(&long).unwrap().collection_snippet("見出し"),
     Some(format!("{}…", "あ".repeat(399)))
   );
-  let mut boundary = mock_body(vec![
+  let boundary = mock_body(vec![
     json!({"type":"code_block","language":"text","text":format!("1\n2\n3\n4\n{}", "あ".repeat(392))}),
     json!({"type":"paragraph","children":[{"type":"text","text":"  "}]}),
   ]);
-  boundary["schema_version"] = json!(2);
   assert_eq!(
     import(&boundary).unwrap().collection_snippet("見出し"),
     Some(format!("1\n2\n3\n4\n{}", "あ".repeat(392)))
@@ -253,12 +247,11 @@ fn import(value: &Value) -> anyhow::Result<Document> {
 }
 
 #[test]
-fn horizontal_rules_are_keyed_v6_leaves_without_search_text() {
-  let mut body = mock_body(vec![
+fn horizontal_rules_are_keyed_v9_leaves_without_search_text() {
+  let body = mock_body(vec![
     json!({"type":"quote","children":[{"type":"horizontal_rule"}]}),
     json!({"type":"paragraph","children":[{"type":"text","text":"本文"}]}),
   ]);
-  body["schema_version"] = json!(6);
   let mut doc = import(&body).unwrap();
   assert_eq!(
     doc.collection_snippet("見出し").as_deref(),
@@ -269,7 +262,7 @@ fn horizontal_rules_are_keyed_v6_leaves_without_search_text() {
   assert_eq!(hits, ["見出し", "本文"]);
   assert_eq!(search_fields(&doc).len(), 2);
   let mut keyed = serde_json::to_value(&doc).unwrap();
-  for version in 1..=5 {
+  for version in 1..=8 {
     keyed["schema_version"] = json!(version);
     assert!(
       serde_json::from_value::<WriteDocument>(keyed.clone())
@@ -277,7 +270,7 @@ fn horizontal_rules_are_keyed_v6_leaves_without_search_text() {
     );
     assert!(import(&keyed).is_err());
   }
-  keyed["schema_version"] = json!(6);
+  keyed["schema_version"] = json!(9);
   let rule = &keyed["doc-root"]["children"][0]["children"][0];
   assert_eq!(rule["key"].as_str().unwrap().len(), 11);
   for invalid in [
@@ -302,7 +295,7 @@ fn horizontal_rules_are_keyed_v6_leaves_without_search_text() {
     let stored = unpack(&pack(&doc).unwrap(), 4096).unwrap();
     assert_eq!(stored.explicit_links(), links);
     let saved = serde_json::to_value(stored).unwrap();
-    assert_eq!(saved["schema_version"], 6);
+    assert_eq!(saved["schema_version"], 9);
     assert_eq!(saved["doc-root"], keyed["doc-root"]);
   }
 }
@@ -379,7 +372,7 @@ fn rejects_invalid_mock_nodes() {
     .is_err()
   );
   for (pointer, invalid) in [
-    ("/schema_version", json!(9)),
+    ("/schema_version", json!(10)),
     ("/doc-root/type", json!("paragraph")),
     ("/doc-root/heading", json!([1, "見出し"])),
     ("/doc-root/heading/level", json!(2)),
@@ -413,6 +406,164 @@ fn rejects_invalid_mock_nodes() {
   let mut trailing = serde_json::to_vec(&baseline).unwrap();
   trailing.extend(b"{}");
   assert!(from_mock(MONEY, &trailing).is_err());
+}
+
+#[test]
+fn rejects_old_versions_even_without_tables() {
+  let valid =
+    serde_json::to_value(import(&mock_body(vec![])).unwrap())
+      .unwrap();
+  for version in 1..=8 {
+    let mut invalid = valid.clone();
+    invalid["schema_version"] = json!(version);
+    assert!(
+      serde_json::from_value::<Document>(invalid.clone())
+        .is_err()
+    );
+    assert!(
+      serde_json::from_value::<WriteDocument>(invalid.clone())
+        .is_err()
+    );
+    assert!(
+      decode_named::<Document>(
+        &rmp_serde::to_vec_named(&invalid).unwrap()
+      )
+      .is_err()
+    );
+    assert!(import(&invalid).is_err());
+  }
+  let legacy_request: Value = serde_json::from_str(
+    include_str!("fixtures/legacy-table-update.json"),
+  )
+  .unwrap();
+  assert!(
+    serde_json::from_value::<Document>(
+      legacy_request["body"].clone()
+    )
+    .is_err()
+  );
+  assert!(
+    decode_named::<UpdateDocument<WriteDocument>>(
+      &rmp_serde::to_vec_named(&legacy_request).unwrap()
+    )
+    .is_err()
+  );
+  assert!(
+    unpack(
+      include_bytes!("fixtures/legacy-table-body.zst"),
+      8192
+    )
+    .is_err()
+  );
+}
+
+#[test]
+fn v9_table_named_wire_requires_unique_keys_and_complete_shape()
+{
+  let input = mock_body(vec![json!({
+    "type":"table",
+    "header":{"metadata":{"id":"moon_1","display_name":"月の名前","description":"観測用の呼び名"},"settings":{}},
+    "body":{"rows":[
+      {"type":"table_row","cols":[
+        {"type":"table_cell","rowspan":2,"colspan":2,"children":[{"type":"paragraph","children":[{"type":"text","text":"月影"}]}]},
+        {"type":"dummy","count":1}
+      ]},
+      {"type":"table_row","cols":[{"type":"dummy","count":2}]}
+    ]}
+  })]);
+  let document = import(&input).unwrap();
+  assert_eq!(document, import(&input).unwrap());
+  let raw = encode(&document).unwrap();
+  let keyed = serde_json::to_value(&document).unwrap();
+  assert_eq!(decode_named::<Value>(&raw).unwrap(), keyed);
+  assert_eq!(decode_named::<Document>(&raw).unwrap(), document);
+  let mut stripped = keyed.clone();
+  let mut keys = HashSet::new();
+  node_keys(&mut stripped["doc-root"], &mut keys);
+  assert_eq!(keys.len(), 7); // root, table, two rows, cell, paragraph, text
+  assert_eq!(stripped, input);
+
+  let table = "/doc-root/children/0";
+  let reject = |invalid: Value| {
+    assert!(
+      serde_json::from_value::<Document>(invalid.clone())
+        .is_err(),
+      "{invalid}"
+    );
+    assert!(
+      decode_named::<WriteDocument>(
+        &rmp_serde::to_vec_named(&invalid).unwrap()
+      )
+      .is_err(),
+      "{invalid}"
+    );
+  };
+  for (path, field) in [
+    ("", "header"),
+    ("/header", "metadata"),
+    ("/header", "settings"),
+    ("/header/metadata", "key"),
+    ("", "body"),
+    ("/body", "rows"),
+    ("/body/rows/0", "key"),
+    ("/body/rows/0", "cols"),
+    ("/body/rows/0/cols/0", "key"),
+    ("/body/rows/0/cols/0", "children"),
+    ("/body/rows/0/cols/0/children/0", "key"),
+    ("/body/rows/0/cols/0/children/0/children/0", "key"),
+    ("/body/rows/0/cols/1", "count"),
+  ] {
+    let mut invalid = keyed.clone();
+    invalid
+      .pointer_mut(&format!("{table}{path}"))
+      .unwrap()
+      .as_object_mut()
+      .unwrap()
+      .remove(field);
+    reject(invalid);
+  }
+  let root = keyed["doc-root"]["anchor"].clone();
+  for path in [
+    "/header/metadata/key",
+    "/body/rows/0/key",
+    "/body/rows/0/cols/0/key",
+    "/body/rows/0/cols/0/children/0/key",
+    "/body/rows/0/cols/0/children/0/children/0/key",
+  ] {
+    let mut invalid = keyed.clone();
+    *invalid.pointer_mut(&format!("{table}{path}")).unwrap() =
+      root.clone();
+    reject(invalid);
+  }
+  let mut invalid = keyed.clone();
+  invalid["doc-root"]["children"][0]["body"]["rows"][0]["cols"]
+    [1]["key"] = json!("AAAAAAAAAAA");
+  reject(invalid);
+
+  let table_key = keyed
+    .pointer(&format!("{table}/header/metadata/key"))
+    .unwrap()
+    .as_str()
+    .unwrap();
+  let fields = search_fields(&document);
+  for text in ["moon_1", "月の名前", "観測用の呼び名"]
+  {
+    assert!(fields.contains(&(
+      "table".into(),
+      table_key.into(),
+      text.into()
+    )));
+  }
+  let nodes =
+    sousarc_ssdf::external::nodes(&document, None).unwrap();
+  assert_eq!(nodes.len(), 7);
+  assert!(nodes.iter().all(|node| node["type"] != "dummy"));
+  assert_eq!(
+    sousarc_ssdf::external::node(&document, table_key)
+      .unwrap()
+      .as_ref(),
+    keyed.pointer(table)
+  );
 }
 
 fn unpack_raw(raw: &[u8]) -> anyhow::Result<Document> {
@@ -489,20 +640,18 @@ fn rejects_excessive_nesting_before_decoding_the_tree() {
   assert!(import(&body).is_err());
 }
 
-fn v2_body() -> Value {
-  let mut document = mock_body(vec![
+fn link_code_body() -> Value {
+  mock_body(vec![
     json!({"type":"paragraph","children":[{"type":"link","href":format!("sarcdoc:{MONEY}#{TABLE_ANCHOR}"),
       "children":[{"type":"strong","children":[{"type":"text","text":"交換札"}]},{"type":"code","text":"の表"}]}]}),
     json!({"type":"code_block","language":"markdown","text":"# 見出し\n\n本文 **装飾**\n"}),
-  ]);
-  document["schema_version"] = json!(2);
-  document
+  ])
 }
 
 #[test]
 fn copy_redirects_only_internal_document_keys_and_preserves_anchors()
  {
-  let mut source = v2_body();
+  let mut source = link_code_body();
   let other_id = "ef6fd6b1-e8c8-41ac-9214-55399af28315";
   let children = source["doc-root"]["children"][0]["children"]
     .as_array_mut()
@@ -529,8 +678,8 @@ fn copy_redirects_only_internal_document_keys_and_preserves_anchors()
 }
 
 #[test]
-fn v2_preserves_keys_version_code_and_link_search_text() {
-  let document = import(&v2_body()).unwrap();
+fn v9_preserves_keys_version_code_and_link_search_text() {
+  let document = import(&link_code_body()).unwrap();
   let raw = encode(&document).unwrap();
   assert_eq!(decode_named::<Document>(&raw).unwrap(), document);
   assert_eq!(
@@ -558,7 +707,7 @@ fn v2_preserves_keys_version_code_and_link_search_text() {
   let mut value = serde_json::to_value(document).unwrap();
   let mut without_keys = value.clone();
   node_keys(&mut without_keys["doc-root"], &mut HashSet::new());
-  assert_eq!(without_keys, v2_body());
+  assert_eq!(without_keys, link_code_body());
   value["doc-root"]["children"] = json!([]);
   let emptied = decode_named::<Document>(
     &rmp_serde::to_vec_named(&value).unwrap(),
@@ -566,14 +715,13 @@ fn v2_preserves_keys_version_code_and_link_search_text() {
   .unwrap();
   assert_eq!(
     serde_json::to_value(emptied).unwrap()["schema_version"],
-    2
+    9
   );
 }
 
 #[test]
 fn styled_text_preserves_keys_search_and_copy_targets() {
-  let mut body = v2_body();
-  body["schema_version"] = json!(3);
+  let mut body = link_code_body();
   let inline = &mut body["doc-root"]["children"][0]["children"];
   for style in ["strike", "small", "italic"] {
     *inline =
@@ -585,7 +733,7 @@ fn styled_text_preserves_keys_search_and_copy_targets() {
   assert_eq!(decode_named::<Document>(&raw).unwrap(), document);
   assert_eq!(
     search_fields(&document),
-    search_fields(&import(&v2_body()).unwrap())
+    search_fields(&import(&link_code_body()).unwrap())
   );
   let original = MONEY.parse().unwrap();
   let copy = uuid::Uuid::from_u128(7);
@@ -613,7 +761,7 @@ fn styled_text_preserves_keys_search_and_copy_targets() {
 
 #[test]
 fn internal_links_visit_typed_nodes_at_every_depth() {
-  let mut body = v2_body();
+  let mut body = link_code_body();
   let children =
     body["doc-root"]["children"].as_array_mut().unwrap();
   let link = children[0]["children"][0].clone();
@@ -632,14 +780,14 @@ fn internal_links_visit_typed_nodes_at_every_depth() {
     }],
   }));
   children.push(json!({
-    "type": "table", "children": [{"type": "table_row", "children": [{
-      "type": "table_cell", "children": [
+    "type": "table", "header":{"metadata":{},"settings":{}}, "body":{"rows":[{"type": "table_row", "cols": [{
+      "type": "table_cell", "children": [{"type":"paragraph","children":[
         {"type": "link", "href": format!("sarcdoc:{WORKSHOP_KEY}"), "children": []},
         {"type": "link", "href": format!("https://example.test/{internal}"), "children": []},
         {"type": "text", "text": internal},
         {"type": "code", "text": internal},
-      ],
-    }]}],
+      ]}],
+    }]}]},
   }));
   children.push(json!({"type": "code_block", "language": "markdown", "text": internal}));
   let document = import(&body).unwrap();
@@ -676,14 +824,15 @@ fn internal_links_visit_typed_nodes_at_every_depth() {
   );
   visit_internal_links(
     &import(&mock_body(Vec::new())).unwrap(),
-    |_| panic!("v1 link"),
+    |_| panic!("unexpected link"),
   );
 }
 
 #[test]
 fn version_keys_and_link_targets_are_checked_before_writing() {
   let baseline =
-    serde_json::to_value(import(&v2_body()).unwrap()).unwrap();
+    serde_json::to_value(import(&link_code_body()).unwrap())
+      .unwrap();
   for index in [0, 1] {
     let mut invalid = baseline.clone();
     invalid["schema_version"] = json!(1);
@@ -740,7 +889,7 @@ fn version_keys_and_link_targets_are_checked_before_writing() {
       "{target}"
     );
   }
-  let mut nested = v2_body();
+  let mut nested = link_code_body();
   nested.pointer_mut(link).unwrap()["children"][0]["children"] = json!([{"type":"link","href":"https://example.test","children":[]}]);
   assert!(import(&nested).is_err());
   let mut bad_key = baseline;
@@ -781,7 +930,7 @@ fn write_requests_require_named_maps_and_exactly_one_value() {
     request_id: MONEY.into(),
     base_revision: "0".into(),
     title: None,
-    body: Some(import(&v2_body()).unwrap()),
+    body: Some(import(&link_code_body()).unwrap()),
   };
   let wire = rmp_serde::to_vec_named(&request).unwrap();
   assert_eq!(
@@ -818,7 +967,7 @@ fn write_requests_require_named_maps_and_exactly_one_value() {
 #[test]
 fn editor_tags_use_boolean_records_and_optional_named_arrays() {
   let (mut snapshot, _, mut update) =
-    write_envelopes(import(&v2_body()).unwrap());
+    write_envelopes(import(&link_code_body()).unwrap());
   let legacy = rmp_serde::to_vec_named(&update).unwrap();
   let old_json = serde_json::to_value(&update).unwrap();
   assert!(old_json.get("tag_changes").is_none());
@@ -943,7 +1092,7 @@ fn write_envelopes<D: Clone>(
 }
 
 #[test]
-fn maximum_v1_depth_can_be_wrapped_without_extending_the_document_limit()
+fn maximum_v9_depth_can_be_wrapped_without_extending_the_document_limit()
  {
   // 最深値までの段数は外側のマップを含めてそれぞれ128・129。
   for (valid, source) in [
@@ -1272,13 +1421,13 @@ fn write_wasm_fixtures() {
     tags: vec![],
     summary: Some("交換札の仕組み".into()),
   };
-  let v2 = import(&v2_body()).unwrap();
+  let link_code = import(&link_code_body()).unwrap();
   let snapshot = EditSnapshot {
     tags: None,
     short_summary: None,
     overview_markdown: None,
     entry: entry.clone(),
-    body: Some(v2.clone()),
+    body: Some(link_code.clone()),
     revision: "1".into(),
   };
   let old_request: Value = serde_json::from_str(include_str!(
@@ -1286,8 +1435,6 @@ fn write_wasm_fixtures() {
   ))
   .unwrap();
   let legacy_body = &old_request["body"];
-  let upgraded: Document =
-    serde_json::from_value(legacy_body.clone()).unwrap();
   write_fixture(&writes, "legacy-body", legacy_body);
   write_fixture(
     &writes,
@@ -1301,18 +1448,17 @@ fn write_wasm_fixtures() {
       body: Some(legacy_body),
     },
   );
-  write_fixture(&writes, "upgraded-body", &upgraded);
-  let mut merged = mock_body(vec![json!({
-    "type":"table","header_position":"first_column","caption":"Merged",
-    "children":[
-      {"type":"table_row","children":[
-        {"type":"table_cell","rowspan":2,"children":[{"type":"text","text":"Row heading"}]},
-        {"type":"table_cell","colspan":2,"rowspan":2,"children":[{"type":"text","text":"Merged body"}]}
+  let merged = mock_body(vec![json!({
+    "type":"table","header":{"metadata":{"display_name":"Merged","id":"merged","description":"Two rows"},"settings":{"header_position":"first_column"}},
+    "body":{"rows":[
+      {"type":"table_row","cols":[
+        {"type":"table_cell","rowspan":2,"children":[{"type":"paragraph","children":[{"type":"text","text":"Row heading"}]}]},
+        {"type":"table_cell","colspan":2,"rowspan":2,"children":[{"type":"paragraph","children":[{"type":"text","text":"Merged body"}]}]},
+        {"type":"dummy","count":1}
       ]},
-      {"type":"table_row","children":[]}
-    ]
+      {"type":"table_row","cols":[{"type":"dummy","count":3}]}
+    ]}
   })]);
-  merged["schema_version"] = json!(4);
   let (merged_snapshot, _, merged_update) =
     write_envelopes(import(&merged).unwrap());
   write_fixture(&writes, "merged-snapshot", &merged_snapshot);
@@ -1341,7 +1487,6 @@ fn write_wasm_fixtures() {
   write_fixture(&writes, "linked-body", &linked);
   write_fixture(&writes, "linked-update", &linked_update);
   let mut ruled = serde_json::to_value(linked).unwrap();
-  ruled["schema_version"] = json!(6);
   ruled["doc-root"]["children"]
     .as_array_mut()
     .unwrap()
@@ -1353,7 +1498,6 @@ fn write_wasm_fixtures() {
   write_fixture(&writes, "rule-snapshot", &rule_snapshot);
   write_fixture(&writes, "rule-update", &rule_update);
   let mut formatted = serde_json::to_value(&ruled).unwrap();
-  formatted["schema_version"] = json!(7);
   formatted["doc-root"]["children"]
     .as_array_mut()
     .unwrap()
@@ -1375,12 +1519,15 @@ fn write_wasm_fixtures() {
   let formatted = import(&formatted).unwrap();
   let (formatted_snapshot, _, formatted_update) =
     write_envelopes(formatted.clone());
-  write_fixture(&writes, "v7-body", &formatted);
-  write_fixture(&writes, "v7-snapshot", &formatted_snapshot);
-  write_fixture(&writes, "v7-update", &formatted_update);
+  write_fixture(&writes, "format-body", &formatted);
+  write_fixture(
+    &writes,
+    "format-snapshot",
+    &formatted_snapshot,
+  );
+  write_fixture(&writes, "format-update", &formatted_update);
   let mut illustrated =
     serde_json::to_value(formatted).unwrap();
-  illustrated["schema_version"] = json!(8);
   illustrated["doc-root"]["children"]
     .as_array_mut()
     .unwrap()
@@ -1392,12 +1539,23 @@ fn write_wasm_fixtures() {
       "element_description":"北方の個体。\n冬毛の姿。",
       "thumbnail":{"width":"320px","height":"20em"}
     }));
+  let image = illustrated["doc-root"]["children"]
+    .as_array()
+    .unwrap()
+    .last()
+    .unwrap()
+    .clone();
+  illustrated["doc-root"]["children"][0]["body"]["rows"][0]["cols"][1]["children"]
+    .as_array_mut().unwrap().extend([
+      image,
+      json!({"type":"paragraph","children":[{"type":"text","text":"画像の続き"}]}),
+    ]);
   let illustrated = import(&illustrated).unwrap();
   let (image_snapshot, _, image_update) =
     write_envelopes(illustrated.clone());
-  write_fixture(&writes, "v8-body", &illustrated);
-  write_fixture(&writes, "v8-snapshot", &image_snapshot);
-  write_fixture(&writes, "v8-update", &image_update);
+  write_fixture(&writes, "image-body", &illustrated);
+  write_fixture(&writes, "image-snapshot", &image_snapshot);
+  write_fixture(&writes, "image-update", &image_update);
   write_fixture(&writes, "snapshot", &snapshot);
   let mut tag = entry.clone();
   tag.key = MONEY.into();
@@ -1445,7 +1603,7 @@ fn write_wasm_fixtures() {
       ..snapshot
     },
   );
-  write_fixture(&writes, "body", &v2);
+  write_fixture(&writes, "body", &link_code);
   write_fixture(
     &writes,
     "create",
@@ -1456,7 +1614,7 @@ fn write_wasm_fixtures() {
       request_id: MONEY.into(),
       id: None,
       title: "Markdownの例".into(),
-      body: v2.clone(),
+      body: link_code.clone(),
     },
   );
   write_fixture(
@@ -1470,7 +1628,7 @@ fn write_wasm_fixtures() {
       request_id: MONEY.into(),
       base_revision: "1".into(),
       title: None,
-      body: Some(v2),
+      body: Some(link_code),
     },
   );
   write_fixture(
