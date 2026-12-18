@@ -147,18 +147,14 @@ impl<'a> Renderer<'a> {
     match node {
       Subtree::Block(block) => self.block(root, &block),
       Subtree::Item(item) => self.list(root, false, &[item]),
-      Subtree::Row(row) => {
-        self.table(root, None, None, None, &[row])?
-      }
+      Subtree::Row(row) => self.table(root, None, &[row])?,
       Subtree::Cell(cell) => {
         self.table(
           root,
           None,
-          None,
-          None,
           &[Row::TableRow {
             key: None,
-            children: vec![cell],
+            cols: vec![cell],
           }],
         )?;
       }
@@ -281,20 +277,9 @@ impl<'a> Renderer<'a> {
       Block::List {
         ordered, children, ..
       } => self.list(parent, *ordered, children),
-      Block::Table {
-        anchor,
-        caption,
-        header_position,
-        children,
-      } => {
+      Block::Table { header, body } => {
         self
-          .table(
-            parent,
-            *anchor,
-            caption.as_deref(),
-            *header_position,
-            children,
-          )
+          .table(parent, Some(header), &body.rows)
           .expect("writing HTML to a String");
       }
     }

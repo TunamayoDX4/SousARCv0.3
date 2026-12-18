@@ -72,8 +72,7 @@ impl Text {
         }
         self.children(node);
       }
-      Node::Block(Block::Paragraph { children, .. })
-      | Node::Cell(Cell::TableCell { children, .. }) => {
+      Node::Block(Block::Paragraph { children, .. }) => {
         self.block(&export_inline_text(children));
       }
       Node::Block(Block::HorizontalRule { .. }) => {
@@ -88,14 +87,19 @@ impl Text {
         self.block(element_description);
       }
       Node::Block(Block::Code { text, .. }) => self.block(text),
-      Node::Block(Block::Table {
-        caption, children, ..
-      }) => {
-        if let Some(caption) = caption {
-          self.block(caption);
+      Node::Block(Block::Table { header, body }) => {
+        if let Some(name) = &header.metadata.display_name {
+          self.block(name);
+        }
+        if let Some(id) = &header.metadata.id {
+          self.block(&id.0);
+        }
+        if let Some(description) = &header.metadata.description
+        {
+          self.block(description);
         }
         let mut table = String::new();
-        for (index, row) in children.iter().enumerate() {
+        for (index, row) in body.rows.iter().enumerate() {
           if index > 0 {
             table.push('\n');
           }
@@ -103,6 +107,8 @@ impl Text {
         }
         self.block(&table);
       }
+      Node::Cell(Cell::TableCell { .. }) => self.children(node),
+      Node::Cell(Cell::Dummy { .. }) => {}
       Node::Row(row) => {
         self.block(&row_text(row, export_inline_text))
       }

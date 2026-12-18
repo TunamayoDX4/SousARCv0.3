@@ -9,8 +9,8 @@ use sousarc_ssdf::{
 
 const DOC: &str = "01a1cdde-1b0b-7fde-8102-7cfcf0df912f";
 
-fn document(version: u8, children: Value) -> Document {
-  let input = json!({"schema_version":version,"doc-root":section(1, "Root", children)});
+fn document(children: Value) -> Document {
+  let input = json!({"schema_version":9,"doc-root":section(1, "Root", children)});
   from_mock(DOC, &serde_json::to_vec(&input).unwrap()).unwrap()
 }
 
@@ -30,6 +30,7 @@ fn key(node: &Value) -> &str {
   node
     .get("anchor")
     .or_else(|| node.get("key"))
+    .or_else(|| node.pointer("/header/metadata/key"))
     .unwrap()
     .as_str()
     .unwrap()
@@ -58,17 +59,14 @@ fn markdown_html(source: &str) -> String {
 #[test]
 fn rules_export_as_standalone_blocks_and_keep_literal_dashes() {
   let rule = json!({"type":"horizontal_rule"});
-  let doc = document(
-    6,
-    json!([
-      paragraph("before"), rule, paragraph("after"),
-      {"type":"code_block","language":"text","text":"-----\n"},
-      {"type":"quote","children":[rule]},
-      {"type":"list","ordered":false,"children":[
-        {"type":"list_item","children":[rule, paragraph("item")]}
-      ]}
-    ]),
-  );
+  let doc = document(json!([
+    paragraph("before"), rule, paragraph("after"),
+    {"type":"code_block","language":"text","text":"-----\n"},
+    {"type":"quote","children":[rule]},
+    {"type":"list","ordered":false,"children":[
+      {"type":"list_item","children":[rule, paragraph("item")]}
+    ]}
+  ]));
   let body = serde_json::to_value(&doc).unwrap();
   let root = &body["doc-root"];
   let leaf = subtree(&doc, &body, "/doc-root/children/1");
@@ -121,11 +119,9 @@ fn nested_siblings_keep_their_parent_in_list_exports() {
       "type":"list", "ordered":ordered,
       "children":[item("D"), item("F")]
     }));
-    let doc = document(
-      6,
-      json!([{"type":"list", "ordered":ordered,
-        "children":[item("A"), item("B"), parent]}]),
-    );
+    let doc =
+      document(json!([{"type":"list", "ordered":ordered,
+        "children":[item("A"), item("B"), parent]}]));
     let body = serde_json::to_value(&doc).unwrap();
     let export = |format| {
       render(&Value::Null, Some(&body), "document", format)
@@ -156,11 +152,11 @@ fn inline_breaks_survive_html_and_markdown_exports() {
     {"type":"code","text":"\n*<&>*\n\nuser@example.com\n"},
     {"type":"link","href":"https://example.com/","children":[text("参\n照")]}
   ]);
-  let body = serde_json::to_value(document(4, json!([
+  let body = serde_json::to_value(document(json!([
     {"type":"paragraph","children":inlines},
-    {"type":"table","header_position":"none","children":[
-      {"type":"table_row","children":[{"type":"table_cell","children":inlines}]}
-    ]},
+    {"type":"table","header":{"metadata":{},"settings":{}},"body":{"rows":[
+      {"type":"table_row","cols":[{"type":"table_cell","children":[{"type":"paragraph","children":inlines}]}]}
+    ]}},
     {"type":"code_block","language":"rust","text":"<literal>\n\nnext\n"}
   ]))).unwrap();
   let markdown =
@@ -190,39 +186,32 @@ fn inline_breaks_survive_html_and_markdown_exports() {
 #[test]
 fn listing_is_preorder_and_an_exact_heading_includes_every_matching_subtree_once()
  {
-  let body = document(
-    1,
-    json!([
-      paragraph("outside"),
-      section(
-        2,
-        "Match",
-        json!([
-          paragraph("first"),
-          section(
-            3,
-            "Match",
-            json!([paragraph("nested match")])
-          ),
-          section(
-            3,
-            "Other",
-            json!([paragraph("also a descendant")])
-          )
-        ])
-      ),
-      section(
-        2,
-        "Other",
-        json!([section(
+  let body = document(json!([
+    paragraph("outside"),
+    section(
+      2,
+      "Match",
+      json!([
+        paragraph("first"),
+        section(3, "Match", json!([paragraph("nested match")])),
+        section(
           3,
-          "Match",
-          json!([paragraph("second branch")])
-        )])
-      ),
-      section(2, "match", json!([paragraph("case-sensitive")]))
-    ]),
-  );
+          "Other",
+          json!([paragraph("also a descendant")])
+        )
+      ])
+    ),
+    section(
+      2,
+      "Other",
+      json!([section(
+        3,
+        "Match",
+        json!([paragraph("second branch")])
+      )])
+    ),
+    section(2, "match", json!([paragraph("case-sensitive")]))
+  ]));
   let source = serde_json::to_value(&body).unwrap();
   let root = &source["doc-root"];
   let all = nodes(&body, None).unwrap();
@@ -294,46 +283,49 @@ fn listing_is_preorder_and_an_exact_heading_includes_every_matching_subtree_once
 }
 
 fn complex_document() -> Document {
-  document(
-    4,
-    json!([
-      {"type":"quote","children":[
-        {"type":"list","ordered":true,"children":[
-          {"type":"list_item","children":[
-            {"type":"paragraph","children":[
-              text("<script>literal</script> [label](javascript:bad) "),
-              {"type":"strong","children":[text("bold")]}, text(" "),
-              {"type":"emphasis","children":[text("emphasis")]}, text(" "),
-              {"type":"italic","children":[text("italic")]}, text(" "),
-              {"type":"small","children":[text("small")]}, text(" "),
-              {"type":"strike","children":[text("old")]}, text(" "),
-              {"type":"code","text":"inline"}, text(" "),
-              {"type":"code","text":"`<img>\n[code](javascript:literal)`"}, text(" "),
-              {"type":"code","text":""}, text(" "),
-              {"type":"link","href":"https://example.com/a(b)?x=1&y=2","children":[text("web")]}, text(" "),
-              {"type":"link","href":format!("sarcdoc:{DOC}#AAAAAAAAAAA"),"children":[text("SousARC")]}
-            ]},
-            {"type":"code_block","language":"rust","text":"let n = 1;\r```\r<script>code</script>"},
-            {"type":"code_block","language":"rust\n```\n<script>info</script>","text":"literal info"}
-          ]}
-        ]}
-      ]},
-      {"type":"table","caption":"Caption <&>\n\nline","header_position":"first_column","children":[
-        {"type":"table_row","children":[
-          {"type":"table_cell","rowspan":2,"children":[text("Left")]},
-          {"type":"table_cell","colspan":2,"children":[text("wide")]}
-        ]},
-        {"type":"table_row","children":[
-          {"type":"table_cell","children":[text("one")]},
-          {"type":"table_cell","children":[text("two")]}
-        ]},
-        {"type":"table_row","children":[
-          {"type":"table_cell","children":[text("New left")]},
-          {"type":"table_cell","colspan":2,"children":[text("last")]}
+  document(json!([
+    {"type":"quote","children":[
+      {"type":"list","ordered":true,"children":[
+        {"type":"list_item","children":[
+          {"type":"paragraph","children":[
+            text("<script>literal</script> [label](javascript:bad) "),
+            {"type":"strong","children":[text("bold")]}, text(" "),
+            {"type":"emphasis","children":[text("emphasis")]}, text(" "),
+            {"type":"italic","children":[text("italic")]}, text(" "),
+            {"type":"small","children":[text("small")]}, text(" "),
+            {"type":"strike","children":[text("old")]}, text(" "),
+            {"type":"code","text":"inline"}, text(" "),
+            {"type":"code","text":"`<img>\n[code](javascript:literal)`"}, text(" "),
+            {"type":"code","text":""}, text(" "),
+            {"type":"link","href":"https://example.com/a(b)?x=1&y=2","children":[text("web")]}, text(" "),
+            {"type":"link","href":format!("sarcdoc:{DOC}#AAAAAAAAAAA"),"children":[text("SousARC")]}
+          ]},
+          {"type":"code_block","language":"rust","text":"let n = 1;\r```\r<script>code</script>"},
+          {"type":"code_block","language":"rust\n```\n<script>info</script>","text":"literal info"}
         ]}
       ]}
-    ]),
-  )
+    ]},
+    {"type":"table","header":{
+      "metadata":{"id":"moon_1","display_name":"Caption <&>","description":"Detail <&>\nline"},
+      "settings":{"header_position":"first_column"}
+    },"body":{"rows":[
+      {"type":"table_row","cols":[
+        {"type":"table_cell","rowspan":2,"children":[paragraph("Left")]},
+        {"type":"table_cell","colspan":2,"children":[paragraph("wide")]},
+        {"type":"dummy","count":1}
+      ]},
+      {"type":"table_row","cols":[
+        {"type":"dummy","count":1},
+        {"type":"table_cell","children":[paragraph("one")]},
+        {"type":"table_cell","children":[paragraph("two")]}
+      ]},
+      {"type":"table_row","cols":[
+        {"type":"table_cell","children":[paragraph("New left")]},
+        {"type":"table_cell","colspan":2,"children":[paragraph("last")]},
+        {"type":"dummy","count":1}
+      ]}
+    ]}}
+  ]))
 }
 
 #[test]
@@ -365,9 +357,15 @@ fn every_listed_node_resolves_to_its_typed_keyed_subtree_and_exports()
         );
       }
     }
-    if let Some(children) = source["children"].as_array() {
+    let children = source
+      .get("children")
+      .or_else(|| source.pointer("/body/rows"))
+      .or_else(|| source.get("cols"));
+    if let Some(children) = children.and_then(Value::as_array) {
       for child in children {
-        verify(document, child, rows, Some(key(source)));
+        if child["type"] != "dummy" {
+          verify(document, child, rows, Some(key(source)));
+        }
       }
     }
   }
@@ -407,6 +405,8 @@ fn standalone_formats_preserve_structure_and_only_emit_allowed_active_markup()
   assert!(roundtrip.contains("<del>old</del>"));
 
   for html in [&html, &roundtrip] {
+    let compact =
+      html.replace(['\n', '\r'], "").replace("&#10;", "");
     for present in [
       "&lt;Title&gt;",
       "Summary &lt;script&gt;tag&lt;/script&gt;",
@@ -429,13 +429,14 @@ fn standalone_formats_preserve_structure_and_only_emit_allowed_active_markup()
       "language-rust",
       "&lt;script&gt;code&lt;/script&gt;",
       "<table",
-      "<caption>Caption &lt;&amp;&gt;",
-      "<th scope=\"row\" rowspan=\"2\">Left</th><td colspan=\"2\">wide</td>",
-      "<tr><td>one</td><td>two</td></tr>",
-      "<th scope=\"row\">New left</th>",
+      "<caption>Caption &lt;&amp;&gt;<br>Detail &lt;&amp;&gt;<br>line</caption>",
+      "data-table-id=\"moon_1\"",
+      "<th scope=\"row\" rowspan=\"2\"><p>Left</p></th><td colspan=\"2\"><p>wide</p></td>",
+      "<tr><td><p>one</p></td><td><p>two</p></td></tr>",
+      "<th scope=\"row\"><p>New left</p></th>",
     ] {
       assert!(
-        html.contains(present),
+        compact.contains(present),
         "missing {present}: {html}"
       );
     }
@@ -452,13 +453,13 @@ fn standalone_formats_preserve_structure_and_only_emit_allowed_active_markup()
       );
     }
   }
-  let row = &body["doc-root"]["children"][1]["children"][0];
-  let cell = &row["children"][0];
+  let row = &body["doc-root"]["children"][1]["body"]["rows"][0];
+  let cell = &row["cols"][0];
   for item in [row, cell] {
     let html =
       render(&metadata, Some(item), "node", "html").unwrap();
-    assert!(html.contains(
-      "<table><tbody><tr><td rowspan=\"2\">Left</td>"
+    assert!(html.replace('\n', "").contains(
+      "<table><tbody><tr><td rowspan=\"2\"><p>Left</p></td>"
     ));
     assert!(!html.contains("bold overview"));
     assert!(!html.contains("&lt;Title&gt;"));
@@ -469,7 +470,7 @@ fn standalone_formats_preserve_structure_and_only_emit_allowed_active_markup()
 fn markdown_links_keep_their_labels_and_destination_when_reparsed()
  {
   let href = "https://example.com/a><img>?q=&copy;";
-  let body = serde_json::to_value(document(2, json!([
+  let body = serde_json::to_value(document(json!([
     {"type":"paragraph","children":[
       {"type":"link","href":href,"children":[text(href), text(" remainder")]},
       text(" user@example.com")
@@ -501,13 +502,13 @@ fn markdown_links_keep_their_labels_and_destination_when_reparsed()
 
 #[test]
 fn a_merged_table_in_a_quote_keeps_a_head_and_covered_rows() {
-  let body = serde_json::to_value(document(4, json!([
+  let body = serde_json::to_value(document(json!([
     {"type":"quote","children":[
-      {"type":"table","header_position":"first_row","children":[
-        {"type":"table_row","children":[{"type":"table_cell","colspan":2,"children":[text("Header")]}]},
-        {"type":"table_row","children":[{"type":"table_cell","rowspan":2,"colspan":2,"children":[text("Data")]}]},
-        {"type":"table_row","children":[]}
-      ]}
+      {"type":"table","header":{"metadata":{},"settings":{"header_position":"first_row"}},"body":{"rows":[
+        {"type":"table_row","cols":[{"type":"table_cell","colspan":2,"children":[paragraph("Header")]},{"type":"dummy","count":1}]},
+        {"type":"table_row","cols":[{"type":"table_cell","rowspan":2,"colspan":2,"children":[paragraph("Data")]},{"type":"dummy","count":1}]},
+        {"type":"table_row","cols":[{"type":"dummy","count":2}]}
+      ]}}
     ]}
   ]))).unwrap();
   let markdown =
@@ -519,51 +520,22 @@ fn a_merged_table_in_a_quote_keeps_a_head_and_covered_rows() {
     markdown_html(&markdown),
   ] {
     assert!(html.contains("<blockquote>\n<table"), "{html}");
-    assert!(html.contains("<thead><tr><th scope=\"col\" colspan=\"2\">Header</th></tr></thead>"));
-    assert!(html.contains("<tbody><tr><td rowspan=\"2\" colspan=\"2\">Data</td></tr><tr></tr></tbody>"));
+    let compact = html.replace('\n', "").replace("&#10;", "");
+    assert!(compact.contains("<thead><tr><th scope=\"col\" colspan=\"2\"><p>Header</p></th></tr></thead>"));
+    assert!(compact.contains("<tbody><tr><td rowspan=\"2\" colspan=\"2\"><p>Data</p></td></tr><tr></tr></tbody>"));
   }
 }
 
 #[test]
-fn legacy_versions_and_absent_body_render_through_the_same_api()
-{
-  let legacy: Value = serde_json::from_str(include_str!(
-    "fixtures/legacy-table-update.json"
-  ))
-  .unwrap();
-  let mut body = legacy["body"].clone();
+fn v9_document_and_absent_body_render_through_the_same_api() {
+  let body = serde_json::to_value(complex_document()).unwrap();
   let metadata = json!({"title":"Metadata","summary":"Old *literal* summary","revision":"1"});
-  for version in 1..=3 {
-    let document =
-      document(version, json!([paragraph("legacy body")]));
-    let source = serde_json::to_value(&document).unwrap();
-    assert_eq!(source["schema_version"], version);
-    assert_eq!(nodes(&document, None).unwrap().len(), 3);
-    assert!(
-      render(&metadata, Some(&source), "document", "markdown")
-        .unwrap()
-        .contains("legacy body")
-    );
-
-    body["schema_version"] = json!(version);
-    let document: Document =
-      serde_json::from_value(body.clone()).unwrap();
-    let upgraded = serde_json::to_value(&document).unwrap();
-    assert_eq!(upgraded["schema_version"], 4);
-    assert_eq!(
-      render(&metadata, Some(&body), "document", "html")
-        .unwrap(),
-      render(&metadata, Some(&upgraded), "document", "html")
-        .unwrap()
-    );
-    let table =
-      subtree(&document, &upgraded, "/doc-root/children/0");
-    assert!(
-      render(&metadata, Some(&table), "node", "html")
-        .unwrap()
-        .contains("<table")
-    );
-  }
+  assert_eq!(body["schema_version"], 9);
+  assert!(
+    render(&metadata, Some(&body), "document", "html")
+      .unwrap()
+      .contains("<table")
+  );
 
   let document =
     render(&metadata, None, "document", "json").unwrap();
@@ -598,4 +570,120 @@ fn legacy_versions_and_absent_body_render_through_the_same_api()
   assert!(
     render(&metadata, None, "document", "invalid").is_err()
   );
+}
+
+#[test]
+fn v9_table_handles_and_exports_survive_covered_coordinates() {
+  const TABLE: &str = "AAAAAAAAAAE";
+  const ROW: &str = "AAAAAAAAAAg";
+  const CELL: &str = "AAAAAAAAAAk";
+  const PARAGRAPH: &str = "AAAAAAAAAAo";
+  const IMAGE: &str = "AAAAAAAAAAw";
+  const ASSET: &str = "019b2a41-72c4-7000-8000-123456789abc";
+  let body = json!({"schema_version":9,"doc-root":{
+    "type":"section","anchor":"AAAAAAAAAAA","heading":{"level":1,"title":"Root"},"children":[
+      {"type":"table","header":{"metadata":{"key":TABLE,"id":"moon","display_name":"Moons","description":"Observation details"},"settings":{}},"body":{"rows":[
+        {"type":"table_row","key":"AAAAAAAAAAI","cols":[
+          {"type":"table_cell","key":"AAAAAAAAAAM","rowspan":2,"colspan":2,"children":[
+            {"type":"paragraph","key":"AAAAAAAAAAQ","children":[{"type":"text","key":"AAAAAAAAAAU","text":"Merged"}]}
+          ]},
+          {"type":"dummy","count":1},
+          {"type":"table_cell","key":"AAAAAAAAAAY","children":[{"type":"paragraph","key":"AAAAAAAAAAc","children":[]}]}
+        ]},
+        {"type":"table_row","key":ROW,"cols":[
+          {"type":"dummy","count":2},
+          {"type":"table_cell","key":CELL,"children":[
+            {"type":"paragraph","key":PARAGRAPH,"children":[{"type":"text","key":"AAAAAAAAAAs","text":"First paragraph"}]},
+            {"type":"image","key":IMAGE,"image_key":ASSET,"viewer_enabled":true,"alt":"Moon <image>","element_description":"Image & details"},
+            {"type":"paragraph","key":"AAAAAAAAAA0","children":[{"type":"text","key":"AAAAAAAAAA4","text":"Last paragraph"}]}
+          ]}
+        ]}
+      ]}}
+    ]
+  }});
+  let document: Document =
+    serde_json::from_value(body.clone()).unwrap();
+  let table = subtree(&document, &body, "/doc-root/children/0");
+  let row = &table["body"]["rows"][1];
+  let cell = &row["cols"][1];
+  let listed = nodes(&document, None).unwrap();
+  assert_eq!(listed.len(), 15);
+  for (handle, parent, kind, expected) in [
+    (TABLE, "AAAAAAAAAAA", "table", &table),
+    (ROW, TABLE, "table_row", row),
+    (CELL, ROW, "table_cell", cell),
+    (PARAGRAPH, CELL, "paragraph", &cell["children"][0]),
+    (IMAGE, CELL, "image", &cell["children"][1]),
+    (
+      "AAAAAAAAAA4",
+      "AAAAAAAAAA0",
+      "text",
+      &cell["children"][2]["children"][0],
+    ),
+  ] {
+    assert!(listed.contains(
+      &json!({"node_handle":handle,"parent":parent,"type":kind})
+    ));
+    assert_eq!(
+      node(&document, handle).unwrap().as_ref(),
+      Some(expected)
+    );
+  }
+  assert!(listed.iter().all(|item| item["type"] != "dummy"));
+  assert_eq!(nodes(&document, Some("Root")).unwrap(), listed);
+  let export = |item: &Value, format| {
+    render(&Value::Null, Some(item), "node", format).unwrap()
+  };
+  for item in [&table, row, cell] {
+    for html in [
+      export(item, "html"),
+      markdown_html(&export(item, "markdown")),
+    ] {
+      let compact = html.replace('\n', "").replace("&#10;", "");
+      assert!(compact.contains("<p>First paragraph</p><figure><p>Moon &lt;image&gt;</p><figcaption>Image &amp; details</figcaption></figure><p>Last paragraph</p>"), "{html}");
+      assert!(!html.contains(ASSET));
+      assert!(!html.contains("<img"));
+    }
+    let text = export(item, "text");
+    let mut cursor = 0;
+    for expected in [
+      "First paragraph",
+      "Moon <image>",
+      "Image & details",
+      "Last paragraph",
+    ] {
+      assert_eq!(text.matches(expected).count(), 1, "{text}");
+      cursor +=
+        text[cursor..].find(expected).unwrap() + expected.len();
+    }
+  }
+  let html = export(&table, "html");
+  assert!(html.contains(&format!(
+    "<table id=\"{TABLE}\" data-table-id=\"moon\">"
+  )));
+  assert!(html.contains(
+    "<caption>Moons<br>Observation details</caption>"
+  ));
+  assert_eq!(html.matches("<td").count(), 3);
+  let plain = export(&table, "text");
+  for expected in
+    ["Moons", "moon", "Observation details", "Merged"]
+  {
+    assert_eq!(plain.matches(expected).count(), 1, "{plain}");
+  }
+  assert_eq!(
+    export(cell, "text"),
+    "First paragraph\n\nMoon <image>\n\nImage & details\n\nLast paragraph"
+  );
+  for format in ["html", "markdown", "text"] {
+    assert!(
+      render(
+        &Value::Null,
+        Some(&row["cols"][0]),
+        "node",
+        format
+      )
+      .is_err()
+    );
+  }
 }

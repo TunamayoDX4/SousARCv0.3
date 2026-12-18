@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 /// List nodes in preorder, including the root. A heading filter includes each
 /// exactly matching section and all of its descendants, in document order.
+/// Table rows list real cells and their blocks, omitting dummy coordinates.
 pub fn nodes(
   body: &Document,
   heading: Option<&str>,
@@ -20,6 +21,8 @@ pub fn nodes(
 }
 
 /// Read the original keyed SSDF subtree for a node handle.
+/// A table handle addresses its metadata key, and the returned table keeps
+/// the dummy coordinates needed to represent its grid.
 pub fn node(
   body: &Document,
   key: &str,

@@ -112,8 +112,8 @@ impl<'a> Node<'a> {
       Self::Block(Block::Section {
         anchor, heading, ..
       }) => (anchor, "section", Some(heading.title.as_str())),
-      Self::Block(Block::Table { anchor, .. }) => {
-        (anchor, "table", None)
+      Self::Block(Block::Table { header, .. }) => {
+        (&header.metadata.key, "table", None)
       }
       Self::Block(Block::Paragraph { key, .. }) => {
         (key, "paragraph", None)
@@ -179,6 +179,9 @@ impl<'a> Node<'a> {
       Self::Cell(Cell::TableCell { key, .. }) => {
         (key, "table_cell", None)
       }
+      Self::Cell(Cell::Dummy { .. }) => {
+        unreachable!("dummy cells have no node handle")
+      }
     };
     (
       key.expect("validated SSDF node has a key"),
@@ -188,38 +191,46 @@ impl<'a> Node<'a> {
   }
 
   fn children(self) -> impl Iterator<Item = Self> {
-    (0..).map_while(move |index| match self {
-      Self::Block(
-        Block::Section { children, .. }
-        | Block::Quote { children, .. }
-        | Block::Collapse { children, .. }
-        | Block::Box { children, .. },
-      )
-      | Self::Item(ListItem::ListItem { children, .. }) => {
-        children.get(index).map(Self::Block)
-      }
-      Self::Block(Block::List { children, .. }) => {
-        children.get(index).map(Self::Item)
-      }
-      Self::Block(Block::Table { children, .. }) => {
-        children.get(index).map(Self::Row)
-      }
-      Self::Row(Row::TableRow { children, .. }) => {
-        children.get(index).map(Self::Cell)
-      }
-      Self::Block(Block::Paragraph { children, .. })
-      | Self::Cell(Cell::TableCell { children, .. }) => {
-        children.get(index).map(Self::Inline)
-      }
-      Self::Inline(inline) => {
-        inline.children().get(index).map(Self::Inline)
-      }
-      Self::Block(
-        Block::Code { .. }
-        | Block::HorizontalRule { .. }
-        | Block::Image { .. },
-      ) => None,
-    })
+    (0..)
+      .map_while(move |index| match self {
+        Self::Block(
+          Block::Section { children, .. }
+          | Block::Quote { children, .. }
+          | Block::Collapse { children, .. }
+          | Block::Box { children, .. },
+        )
+        | Self::Item(ListItem::ListItem { children, .. }) => {
+          children.get(index).map(Self::Block)
+        }
+        Self::Block(Block::List { children, .. }) => {
+          children.get(index).map(Self::Item)
+        }
+        Self::Block(Block::Table { body, .. }) => {
+          body.rows.get(index).map(Self::Row)
+        }
+        Self::Row(Row::TableRow { cols, .. }) => {
+          cols.get(index).map(Self::Cell)
+        }
+        Self::Cell(Cell::TableCell { children, .. }) => {
+          children.get(index).map(Self::Block)
+        }
+        Self::Block(Block::Paragraph { children, .. }) => {
+          children.get(index).map(Self::Inline)
+        }
+        Self::Inline(inline) => {
+          inline.children().get(index).map(Self::Inline)
+        }
+        Self::Block(
+          Block::Code { .. }
+          | Block::HorizontalRule { .. }
+          | Block::Image { .. },
+        )
+        | Self::Cell(Cell::Dummy { .. }) => None,
+      })
+      // Filter after map_while: a covered coordinate does not end a row.
+      .filter(|node| {
+        !matches!(node, Self::Cell(Cell::Dummy { .. }))
+      })
   }
 
   fn find(

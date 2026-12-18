@@ -1,6 +1,6 @@
 use super::super::single_line_html;
 use super::{Node, Renderer, Row, V, html};
-use crate::document::{Cell, NodeKey, table::HeaderPosition};
+use crate::document::{Cell, HeaderPosition, TableHeader};
 use comrak::{Arena, Options};
 use std::fmt::Write;
 
@@ -8,74 +8,82 @@ impl<'a> Renderer<'a> {
   pub(super) fn table(
     &self,
     parent: Node<'a>,
-    anchor: Option<NodeKey>,
-    caption: Option<&str>,
-    header_position: Option<HeaderPosition>,
+    header: Option<&TableHeader>,
     rows: &[Row],
   ) -> std::fmt::Result {
-    // GFM tables cannot represent captions, missing headers, column headers,
-    // or merged cells. Use the same accessible HTML table in both exports.
+    // GFM tables cannot represent captions, multiple blocks, missing headers,
+    // column headers, or merged cells. Use the same HTML table in both exports.
     let arena = Arena::new();
     let renderer = Renderer {
       arena: &arena,
       markdown: false,
     };
     let table = arena.alloc(V::Document.into());
-    if let Some(anchor) = anchor {
-      renderer.raw(
-        table,
-        format!("<table id=\"{}\">", String::from(anchor)),
-      );
-    } else {
-      renderer.raw(table, "<table>");
+    let mut open = String::from("<table");
+    if let Some(header) = header {
+      if let Some(key) = header.metadata.key {
+        write!(open, " id=\"{}\"", String::from(key))?;
+      }
+      if let Some(id) = &header.metadata.id {
+        open.push_str(" data-table-id=\"");
+        html::escape(&mut open, &id.0)?;
+        open.push('"');
+      }
     }
-    if let Some(caption) = caption {
-      renderer.raw(table, "<caption>");
-      renderer.text(table, caption);
-      renderer.raw(table, "</caption>");
+    open.push('>');
+    renderer.raw(table, open);
+    if let Some(header) = header {
+      let name = header.metadata.display_name.as_deref();
+      let description = header.metadata.description.as_deref();
+      if name.is_some() || description.is_some() {
+        renderer.raw(table, "<caption>");
+        if let Some(name) = name {
+          renderer.text(table, name);
+        }
+        if let Some(description) = description {
+          if name.is_some() {
+            renderer.raw(table, "<br>");
+          }
+          renderer.inline_text(table, description);
+        }
+        renderer.raw(table, "</caption>");
+      }
     }
 
+    let header_position =
+      header.and_then(|h| h.settings.header_position);
     let first_row =
       header_position == Some(HeaderPosition::FirstRow);
-    let mut first_column_end = 0;
     if !first_row || rows.is_empty() {
       renderer.raw(table, "<tbody>");
     }
-    for (row, Row::TableRow { children, .. }) in
+    for (row, Row::TableRow { cols, .. }) in
       rows.iter().enumerate()
     {
       if first_row && row == 0 {
         renderer.raw(table, "<thead>");
       }
       renderer.raw(table, "<tr>");
-      for (
-        index,
-        Cell::TableCell {
-          header,
+      for (index, cell) in cols.iter().enumerate() {
+        let Cell::TableCell {
           rowspan,
           colspan,
           children,
           ..
-        },
-      ) in children.iter().enumerate()
-      {
+        } = cell
+        else {
+          continue;
+        };
         let height = rowspan.map_or(1, |value| value.get());
         let width = colspan.map_or(1, |value| value.get());
         let scope = match header_position {
           Some(HeaderPosition::FirstRow) if row == 0 => {
             Some("col")
           }
-          // In a rectangular table, the first cell of this row starts in
-          // column zero exactly when an earlier header no longer covers it.
-          Some(HeaderPosition::FirstColumn)
-            if index == 0 && row >= first_column_end =>
-          {
-            first_column_end = row.saturating_add(
-              usize::try_from(height).unwrap_or(usize::MAX),
-            );
+          // A leading dummy means an earlier row owns column zero.
+          Some(HeaderPosition::FirstColumn) if index == 0 => {
             Some("row")
           }
-          None if *header == Some(true) => Some("col"),
           _ => None,
         };
         let tag = if scope.is_some() { "th" } else { "td" };
@@ -91,7 +99,7 @@ impl<'a> Renderer<'a> {
         }
         open.push('>');
         renderer.raw(table, open);
-        renderer.inlines(table, children);
+        renderer.blocks(table, children);
         renderer.raw(
           table,
           if scope.is_some() { "</th>" } else { "</td>" },
@@ -104,8 +112,6 @@ impl<'a> Renderer<'a> {
     }
     renderer.raw(table, "</tbody></table>");
     let mut output = String::new();
-    // The generated tags supply the table structure. Format the inline nodes
-    // directly so Comrak does not add paragraph wrappers around cell contents.
     html::format_document_with_formatter(
       table,
       &Options::default(),
