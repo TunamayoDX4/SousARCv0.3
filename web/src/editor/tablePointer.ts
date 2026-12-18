@@ -2,7 +2,8 @@ import type { ResolvedPos } from 'prosemirror-model'
 import { Plugin, TextSelection, type Selection } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { cellAtPoint, selectedTextAt } from './editorCoordinates.ts'
-import { TableRangeSelection } from './tableSelection.ts'
+import { cellPointSelection, TableRangeSelection } from './tableSelection.ts'
+import { cellAtPosition } from './tableModel.ts'
 
 function select(view: EditorView, selection: Selection) {
   if (!selection.eq(view.state.selection)) view.dispatch(view.state.tr.setSelection(selection).setMeta('pointer', true))
@@ -65,17 +66,22 @@ export function createTablePointerPlugin() {
     if (!table || !reader) return false
     const stage = view.dom.closest<HTMLElement>('.richtext-stage') ?? view.dom
     const { selection } = view.state
+    const anchorSelection = cellPointSelection(anchor.point)
+    const anchorPoint = anchorSelection.$anchor
     const inside = selection instanceof TableRangeSelection && selection.containsCell(anchor.point)
     // A third click may land on the word selected by the second. Observe the
     // click count even when the browser owns the selected text drag.
     const text = selectedTextAt(view, anchor.cell, down.clientX, down.clientY)
-    const nativeText = text && text.$from.sameParent(anchor.point) && text.$to.sameParent(anchor.point)
+    const nativeText = text && [text.$from, text.$to].every(point => {
+      const owner = cellAtPosition(point)
+      return owner?.pos === anchor.pos && owner.slot === anchor.slot
+    })
     if (nativeText) select(view, text)
     else {
       down.preventDefault()
       // focus() synchronizes the current selection. Leaving the old code
       // selection in place would send focus straight back to CodeMirror.
-      if (!inside) select(view, new TextSelection(anchor.point))
+      if (!inside) select(view, anchorSelection)
       view.focus()
     }
 
@@ -106,9 +112,12 @@ export function createTablePointerPlugin() {
           (hit && hit.slot !== anchor.slot)) dragged = true
       if (!dragged || inside || nativeText) return
 
-      const current = view.state.selection
-      if (hit?.pos === anchor.pos && (anchor.point.pos !== current.anchor || hit.point.pos !== current.head)) {
-        select(view, TableRangeSelection.between(anchor.point, hit.point) ?? new TextSelection(anchor.point, hit.point))
+      if (hit?.pos === anchor.pos) {
+        const head = cellPointSelection(hit.point)
+        const rectangle = TableRangeSelection.between(anchorPoint, head.$anchor)
+        const text = anchorSelection instanceof TextSelection && head instanceof TextSelection
+          ? new TextSelection(anchorPoint, head.$anchor) : null
+        select(view, rectangle ?? text ?? anchorSelection)
       }
       dx = x.scroll
       dy = y.scroll
@@ -125,8 +134,8 @@ export function createTablePointerPlugin() {
       if (!up) return
       finish()
       if (!dragged) {
-        if (inside) select(view, new TextSelection(anchor.point))
-        clickPoint = anchor.point
+        if (inside) select(view, anchorSelection)
+        clickPoint = anchorSelection instanceof TextSelection ? anchorPoint : undefined
       }
     }
 

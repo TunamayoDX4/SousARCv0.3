@@ -193,13 +193,15 @@ test('a copied compound or partially selected ruby gets a distinct key per paste
 })
 
 test('rectangle colors apply to text in every selected cell and skip empty cells', () => {
-  const cell = (...nodes: PMNode[]) => n.table_cell.create({ key: newKey() }, nodes)
+  const cell = (...nodes: PMNode[]) => n.table_cell.create({ key: newKey() }, paragraph(...nodes))
   const row = (...cells: PMNode[]) => n.table_row.create({ key: newKey() }, cells)
+  const image = n.image.create({ key: newKey(), image_key: '01234567-89ab-7cde-8fab-0123456789ab' })
+  const mixed = n.table_cell.create({ key: newKey() }, [paragraph(text('星空')), image, paragraph(text('星影'))])
   const table = makeTable(newKey(), 'first_row', n.caption.create(null, schema.text('表題')), [
-    row(cell(text('月影')), cell()), row(cell(n.hard_break.create()), cell(text('星空'))),
+    row(cell(text('月影')), cell()), row(cell(n.hard_break.create()), mixed),
   ])
   const e = edit(paragraph(text('外')), table, paragraph(text('外')))
-  const header = e.at('table_header'), last = e.at('table_cell', 1)
+  const header = e.at('table_header') + 1, last = e.at('table_cell', 1) + 1
   e.select(header, header + 2)
   e.run(applyRuby('つきかげ'))
   e.run(applyColor('text_color', red))
@@ -212,10 +214,13 @@ test('rectangle colors apply to text in every selected cell and skip empty cells
   e.run(applyColor('background_color', yellow))
   assert.equal(colorSelection(e.state, 'text_color'), blue)
   assert.equal(colorSelection(e.state, 'background_color'), yellow)
+  const after = e.doc.resolve(last).node(-1)
+  assert.deepEqual(after.child(1).toJSON(), image.toJSON())
+  assert.equal(m.text_color.isInSet(after.child(2).firstChild!.marks)?.attrs.color, blue)
   assert.ok(e.state.selection.eq(selection))
   checkRuby(e.doc, 'つきかげ', '月影')
-  assert.deepEqual(wrappers(e.doc.resolve(e.at('table_cell')).parent.firstChild!.marks), [])
-  assert.deepEqual(e.doc.resolve(e.at('table_header', 1)).parent.children, [])
+  assert.deepEqual(wrappers(e.doc.resolve(e.at('table_cell') + 1).parent.firstChild!.marks), [])
+  assert.deepEqual(e.doc.resolve(e.at('table_header', 1) + 1).parent.children, [])
   e.run(applyColor('background_color', null))
   assert.equal(colorSelection(e.state, 'background_color'), null)
   e.run(undo)

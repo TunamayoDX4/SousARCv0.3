@@ -5,8 +5,7 @@ import { validLabel, type ColorName } from './formatTypes.ts'
 import { formatSpecs, hexColor } from './inlineSpecs.ts'
 import { rubyLineBoundary } from './rubyIdentity.ts'
 import { newKey, schema, wrappers } from './schema.ts'
-import { isCell } from './tableModel.ts'
-import { TableRangeSelection } from './tableSelection.ts'
+import { cellParagraphRanges, tableRange } from './tableSelection.ts'
 
 export { formatSpecs } from './inlineSpecs.ts'
 
@@ -57,7 +56,7 @@ function rubyTarget(state: EditorState) {
   const { selection, doc } = state
   const { $from, $to } = selection
   if (!(selection instanceof TextSelection) || !$from.sameParent($to) ||
-      ($from.parent.type !== schema.nodes.paragraph && !isCell($from.parent))) return null
+      $from.parent.type !== schema.nodes.paragraph) return null
   const type = schema.marks.ruby
   if (!type) return null
 
@@ -113,9 +112,9 @@ export function applyRuby(reading: string | null): Command {
 function colorRanges(state: EditorState, type: MarkType): Range[] {
   const { doc, selection } = state
   // A table rectangle exposes each selected owner as its own selection range.
-  const rectangle = selection instanceof TableRangeSelection ? selection :
-    TableRangeSelection.between(selection.$anchor, selection.$head)
-  const ranges = rectangle?.ranges ?? (selection instanceof TextSelection ? selection.ranges : [])
+  const rectangle = tableRange(selection)
+  if (rectangle) return cellParagraphRanges(rectangle).filter(({ nodes }) => nodes.some(node => node.isText))
+  const ranges = selection instanceof TextSelection ? selection.ranges : []
   const result: Range[] = []
   for (const { $from, $to } of ranges) {
     if ($from.pos === $to.pos) continue

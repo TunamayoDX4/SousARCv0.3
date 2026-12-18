@@ -1,8 +1,10 @@
+import type { Slice } from 'prosemirror-model'
 import { Plugin, type EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { parseLinkSource, resolveLink, type LinkSource, type ResolvedLink } from '../reader/linkService.ts'
 import { applyLinkPaste, linkPasteHandler, pasteUnlinkedLabel, type LinkPasteHandler } from './editorLinkPaste.ts'
-import { TableRangeSelection } from './tableSelection.ts'
+import { tableRange } from './tableSelection.ts'
+import { schema } from './schema.ts'
 import type { ClipboardOperation } from './editorMenuConfig.ts'
 import type { TableAxis, TableAxisActions, TableAxisTarget } from './tableAxisActions.ts'
 
@@ -22,7 +24,19 @@ const plainPastes = new WeakMap<EditorView, boolean>()
 
 function partialRectangle(state: EditorState) {
   const { selection } = state
-  return selection instanceof TableRangeSelection && selection.area.rect.partial.length > 0
+  return !!tableRange(selection)?.area.rect.partial.length
+}
+
+// An open clipboard wrapper may just describe the source paragraph's context.
+function cellPasteContent(slice: Slice) {
+  let { content, openStart, openEnd } = slice
+  while (openStart > 0 && openEnd > 0 && content.childCount === 1 && !content.firstChild!.isTextblock) {
+    content = content.firstChild!.content
+    openStart--
+    openEnd--
+  }
+  const { paragraph, image } = schema.nodes
+  return content.content.every(node => node.isInline || node.type === paragraph || node.type === image)
 }
 
 export const editorClipboardGuard = new Plugin({
@@ -46,7 +60,11 @@ export const editorClipboardGuard = new Plugin({
       const plain = plainPastes.get(view)
       plainPastes.delete(view)
       // Unsupported HTML can parse to an empty slice and erase selected contents.
-      if (slice.size <= 0 || partialRectangle(view.state)) return true
+      const rectangle = tableRange(view.state.selection)
+      if (slice.size <= 0 || rectangle?.area.rect.partial.length) return true
+      // Fitting a table or another unsupported block into a rectangle can
+      // split the containing table and change its row widths.
+      if (rectangle && !cellPasteContent(slice)) return true
       const data = event.clipboardData
       if (plain !== false || !data || data.getData('text/html')) return false
       return clipboards.get(view)?.pasteLink(data.getData('text/plain')) ?? false

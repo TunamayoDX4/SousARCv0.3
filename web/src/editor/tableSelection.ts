@@ -1,9 +1,10 @@
 import { Fragment, Slice, type Node as PMNode, type ResolvedPos } from 'prosemirror-model'
-import { Plugin, Selection, SelectionRange, TextSelection, type Command } from 'prosemirror-state'
+import { NodeSelection, Plugin, Selection, SelectionRange, TextSelection, type Command } from 'prosemirror-state'
 import type { Mappable } from 'prosemirror-transform'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
-import { cellAtPosition, isCell, makeTable, selectedTable, tableIndex, type CellSlot } from './tableModel.ts'
+import { cellAtPosition, makeTable, selectedTable, tableIndex, type CellSlot } from './tableModel.ts'
 import { schema } from './schema.ts'
+import { cellStartSelection } from './tableCellContent.ts'
 
 export function cellRectangle(owners: readonly CellSlot[], anchor: CellSlot, head: CellSlot) {
   const top = Math.min(anchor.row, head.row), left = Math.min(anchor.col, head.col)
@@ -90,7 +91,8 @@ function rangeBookmark(anchor: number, head: number) {
     map(mapping: Mappable) { return rangeBookmark(mapping.map(anchor), mapping.map(head)) },
     resolve(doc: PMNode): Selection {
       const $anchor = doc.resolve(anchor), $head = doc.resolve(head)
-      return TableRangeSelection.between($anchor, $head) ?? TextSelection.between($anchor, $head)
+      return TableRangeSelection.between($anchor, $head) ??
+        ($anchor.pos === $head.pos && cellAtPosition($head) ? cellPointSelection($head) : TextSelection.between($anchor, $head))
     },
   }
 }
@@ -101,6 +103,33 @@ export function selectedCellArea(selection: Selection) {
   return selection instanceof TableRangeSelection ? selection.area : rectangleBetween(selection.$anchor, selection.$head)
 }
 
+export function tableRange(selection: Selection) {
+  return selection instanceof TableRangeSelection ? selection : selection instanceof TextSelection && !selection.empty
+    ? TableRangeSelection.between(selection.$anchor, selection.$head) : null
+}
+
+// Walk selected owners directly, including every paragraph within each cell.
+export function cellParagraphRanges(selection: TableRangeSelection) {
+  return selection.ranges.flatMap(({ $from }) => {
+    const paragraphs: { from: number; to: number; nodes: readonly PMNode[] }[] = []
+    $from.parent.forEach((block, offset) => {
+      if (block.type !== schema.nodes.paragraph) return
+      const from = $from.pos + offset + 1
+      paragraphs.push({ from, to: from + block.content.size, nodes: block.children })
+    })
+    return paragraphs
+  })
+}
+
+// Coordinates in cell padding can resolve between blocks. An image is
+// selectable even when the cell has no textblock.
+export function cellPointSelection(point: ResolvedPos): Selection {
+  if (point.parent.isTextblock) return new TextSelection(point)
+  if (point.nodeAfter?.type === schema.nodes.image) return NodeSelection.create(point.doc, point.pos)
+  if (point.nodeBefore?.type === schema.nodes.image) return NodeSelection.create(point.doc, point.pos - point.nodeBefore.nodeSize)
+  return Selection.near(point, point.nodeAfter ? 1 : -1)
+}
+
 export function extendCellRange(dr: number, dc: number): Command {
   return (state, dispatch) => {
     const table = selectedTable(state)
@@ -109,8 +138,8 @@ export function extendCellRange(dr: number, dc: number): Command {
     const next = table.grid.at(row + (dr > 0 ? rowspan : dr), col + (dc > 0 ? colspan : dc))
     if (!next) return false
     if (dispatch) {
-      const $head = state.doc.resolve(table.pos + table.offsets.get(next)! + 1)
-      const selection = TableRangeSelection.between(state.selection.$anchor, $head) ?? TextSelection.create(state.doc, $head.pos)
+      const head = cellStartSelection(state.doc, table.pos + table.offsets.get(next)!)
+      const selection = TableRangeSelection.between(state.selection.$anchor, head.$anchor) ?? head
       dispatch(state.tr.setSelection(selection).scrollIntoView())
     }
     return true
@@ -132,11 +161,12 @@ export const tableSelectionPlugin = new Plugin({
     createSelectionBetween(_view, $anchor, $head) { return TableRangeSelection.between($anchor, $head) },
     decorations(state) {
       const selection = state.selection
-      if (selection instanceof TextSelection) {
-        const { $anchor, $head } = selection
-        if (!$anchor.sameParent($head) || !isCell($head.parent)) return null
+      if (selection instanceof TextSelection || selection instanceof NodeSelection) {
+        const anchor = cellAtPosition(selection.$anchor), head = cellAtPosition(selection.$head)
+        if (!anchor || !head || anchor.pos !== head.pos || anchor.slot !== head.slot) return null
+        const at = head.pos + tableIndex(head.node).offsets.get(head.slot)!
         return DecorationSet.create(state.doc, [
-          Decoration.node($head.before(), $head.after(), { class: 'table-cell-active' }),
+          Decoration.node(at, at + head.slot.cell.nodeSize, { class: 'table-cell-active' }),
         ])
       }
       if (!(selection instanceof TableRangeSelection)) return null

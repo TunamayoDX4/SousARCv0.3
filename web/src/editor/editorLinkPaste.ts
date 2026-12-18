@@ -4,7 +4,7 @@ import type { EditorView } from 'prosemirror-view'
 import type { ResolvedLink } from '../reader/linkService.ts'
 import { canInsertLinkLabel, insertLinkLabel, linkCommand, selectedLink } from './commands.ts'
 import { schema } from './schema.ts'
-import { TableRangeSelection } from './tableSelection.ts'
+import { tableRange } from './tableSelection.ts'
 
 export type LinkPasteHandler = {
   matches: (selection: Selection) => boolean
@@ -21,11 +21,14 @@ const linkText = ({ href, label }: ResolvedLink) => linkCommand(href, label)
 const linkCells = ({ href }: ResolvedLink) => linkCommand(href)
 const handlers: LinkPasteHandler[] = [
   {
-    matches: selection => selection instanceof TableRangeSelection && !selection.area.rect.partial.length,
+    matches: selection => {
+      const rectangle = tableRange(selection)
+      return !!rectangle && !rectangle.area.rect.partial.length
+    },
     command: linkCells,
   },
   {
-    matches: selection => !selection.empty && acceptsInlineLink(selection),
+    matches: selection => !tableRange(selection) && !selection.empty && acceptsInlineLink(selection),
     command: linkText,
   },
   {
@@ -60,7 +63,7 @@ export function applyPickedLink(view: EditorView, link: ResolvedLink): boolean {
   const dispatch = (tr: Transaction) => dispatchLinkChange(view, tr)
 
   // Toolbar formatting includes all painted cells, even a partially intersecting merged cell.
-  if (selection instanceof TableRangeSelection) return linkCells(link)(state, dispatch)
+  if (tableRange(selection)) return linkCells(link)(state, dispatch)
   if (selection instanceof TextSelection && selection.empty) {
     const existing = selectedLink(state)
     // Match the toolbar's edit/remove state, including one-character links and the repair cursor.

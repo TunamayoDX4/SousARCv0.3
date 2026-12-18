@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { redo, undo, undoDepth } from 'prosemirror-history'
-import { TextSelection, type Command, type Transaction } from 'prosemirror-state'
+import { NodeSelection, TextSelection, type Command, type Transaction } from 'prosemirror-state'
+import type { EditorView } from 'prosemirror-view'
 import { bodyToDoc, docToBody } from '../src/editor/adapter.ts'
-import { inlineCommand, linkCommand, linkSelectionState, markActive } from '../src/editor/commands.ts'
+import { headingCommand, inlineCommand, linkCommand, linkSelectionState, markActive } from '../src/editor/commands.ts'
 import { newKey, schema } from '../src/editor/schema.ts'
 import { createEditorState } from '../src/editor/state.ts'
 import { tableIndex } from '../src/editor/tableModel.ts'
-import { TableRangeSelection } from '../src/editor/tableSelection.ts'
-import type { BlockNode, EditableBody, InlineNode, TableCell } from '../src/reader/types.ts'
+import { cellPointSelection, extendCellRange, TableRangeSelection, tableSelectionPlugin } from '../src/editor/tableSelection.ts'
+import type { BlockNode, EditableBody, InlineNode, TableCell, TableCellBlock } from '../src/reader/types.ts'
 
 type Inline = InlineNode<true>
 type Table = Extract<BlockNode<true>, { type: 'table' }>
@@ -17,15 +18,29 @@ const internal = 'sarcdoc:01a1cdde-1b0b-7a36-8d65-29143df2e2f1#AAAAAAAAAAA'
 const text = (value: string): Inline => ({ type: 'text', key: newKey(), text: value })
 const wrap = (type: 'strong' | 'italic' | 'small', ...children: Inline[]): Inline => ({ type, key: newKey(), children })
 const link = (href: string, ...children: Inline[]) => ({ type: 'link' as const, key: newKey(), href, children })
-const cell = (...children: Inline[]): TableCell<true> => ({ type: 'table_cell', key: newKey(), children })
+const paragraph = (...children: Inline[]): Extract<TableCellBlock<true>, { type: 'paragraph' }> =>
+  ({ type: 'paragraph', key: newKey(), children })
+const cell = (...children: Inline[]): TableCell<true> => ({ type: 'table_cell', key: newKey(), children: [paragraph(...children)] })
+const realCell = (table: Table, row: number, col: number) => {
+  const node = table.body.rows[row].cols[col]
+  assert.equal(node.type, 'table_cell')
+  return node
+}
+const cellParagraph = (table: Table, row: number, col: number) => {
+  const node = realCell(table, row, col).children[0]
+  assert.equal(node.type, 'paragraph')
+  return node
+}
 
-function edit(overrides: Record<string, Inline[]>) {
-  const table: Table = { type: 'table', anchor: newKey(), header_position: 'first_column',
-    children: ['1', '2', '3'].map(row => ({ type: 'table_row', key: newKey(), children: [...'ABCD'].map(col => {
+function edit(overrides: Record<string, Inline[]>, blocks: Record<string, TableCellBlock<true>[]> = {}) {
+  const table: Table = { type: 'table', header: { metadata: { key: newKey() }, settings: { header_position: 'first_column' } },
+    body: { rows: ['1', '2', '3'].map(row => ({ type: 'table_row', key: newKey(), cols: [...'ABCD'].map(col => {
       const label = col + row
-      return cell(...(overrides[label] ?? [text(label)]))
-    }) })) }
-  const original: EditableBody = { schema_version: 4, 'doc-root': { type: 'section', anchor: newKey(),
+      const result = cell(...(overrides[label] ?? [text(label)]))
+      if (blocks[label]) result.children = blocks[label]
+      return result
+    }) })) } }
+  const original: EditableBody = { schema_version: 9, 'doc-root': { type: 'section', anchor: newKey(),
     heading: { level: 1, title: '本文' }, children: [
       { type: 'paragraph', key: newKey(), children: [text('前'), link(external, text('本文の前のリンク'))] },
       table,
@@ -37,7 +52,7 @@ function edit(overrides: Record<string, Inline[]>) {
     const root = state.doc.firstChild!
     const pos = 1 + root.child(0).nodeSize + root.child(1).nodeSize
     const index = tableIndex(root.child(2))
-    return pos + index.offsets.get(index.grid.at(row, col)!)! + 1
+    return pos + index.offsets.get(index.grid.at(row, col)!)! + 2
   }
   return {
     original, dispatch, at,
@@ -63,19 +78,21 @@ function tableOf(body: EditableBody) {
 function checkCells(body: EditableBody, before: EditableBody, changes: Record<string, Inline[]>) {
   const expected = structuredClone(before)
   for (const [label, children] of Object.entries(changes)) {
-    tableOf(expected).children[Number(label[1]) - 1].children[label.charCodeAt(0) - 65].children = children
+    cellParagraph(tableOf(expected), Number(label[1]) - 1, label.charCodeAt(0) - 65).children = children
   }
   assert.deepEqual(body, expected)
 }
 
 function checkRoundtrip(body: EditableBody) {
   const keys = new Set<string>()
-  const visit = (node: { key?: string; anchor?: string; children?: unknown[] }) => {
-    const key = node.key ?? node.anchor
+  const visit = (node: { type?: string; key?: string; anchor?: string; children?: unknown[]; header?: Table['header']; body?: Table['body']; cols?: unknown[] }) => {
+    if (node.type === 'dummy') return
+    const key = node.key ?? node.anchor ?? node.header?.metadata.key
     assert.match(key ?? '', /^[\w-]{10}[AEIMQUYcgkosw048]$/)
     assert.ok(key && !keys.has(key), `unique key ${key}`)
     keys.add(key)
-    node.children?.forEach(child => visit(child as Parameters<typeof visit>[0]))
+    const children = node.children ?? node.body?.rows ?? node.cols ?? []
+    children.forEach(child => visit(child as Parameters<typeof visit>[0]))
   }
   visit(body['doc-root'])
   assert.deepEqual(docToBody(bodyToDoc(body)), body)
@@ -100,8 +117,8 @@ for (const reversed of [false, true]) {
         assert.ok($from.parent.children.every(node => schema.marks.strong.isInSet(node.marks)))
       }
     }
-    assert.deepEqual(table.children[1].children[3], originalTable.children[1].children[3])
-    assert.deepEqual(table.children[2].children[0], originalTable.children[2].children[0])
+    assert.deepEqual(realCell(table, 1, 3), realCell(originalTable, 1, 3))
+    assert.deepEqual(realCell(table, 2, 0), realCell(originalTable, 2, 0))
     assert.deepEqual(e.state.selection.toJSON(), selection)
     e.run(undo)
     assert.deepEqual(e.body, e.original)
@@ -127,7 +144,7 @@ for (const reversed of [false, true]) {
     assert.deepEqual(e.state.selection.toJSON(), selection)
     assert.deepEqual(linkSelectionState(e.state), { ...mixed, href: external, mixed: false })
     const applied = e.body
-    const c3Link = tableOf(applied).children[2].children[2].children[0]
+    const c3Link = cellParagraph(tableOf(applied), 2, 2).children[0]
     assert.equal(c3Link.type, 'link')
     assert.equal(c2.type, 'strong')
     const c2WithoutLinks = { ...c2, children: [c2.children[0], label, c2.children[2]] }
@@ -176,7 +193,7 @@ test('rectangle link state ignores empty cells and exposes removal for different
   e.range(false)
   assert.deepEqual(linkSelectionState(e.state), { href: null, mixed: true, canApply: true, canRemove: true })
   e.run(linkCommand(null))
-  assert.deepEqual(tableOf(e.body).children[2].children[1], tableOf(e.original).children[2].children[1])
+  assert.deepEqual(realCell(tableOf(e.body), 2, 1), realCell(tableOf(e.original), 2, 1))
   assert.equal(markActive(e.state, 'link'), false)
 })
 
@@ -197,17 +214,124 @@ test('ordinary text selection and link insertion in an empty cell still use text
   const b2 = e.at(1, 1)
   e.dispatch(e.state.tr.setSelection(TextSelection.create(e.state.doc, b2 + 1, b2 + 2)))
   e.run(linkCommand(internal))
-  const [prefix, target] = tableOf(e.body).children[1].children[1].children
-  assert.deepEqual(prefix, { ...tableOf(e.original).children[1].children[1].children[0], text: 'B' })
+  const [prefix, target] = cellParagraph(tableOf(e.body), 1, 1).children
+  assert.deepEqual(prefix, { ...cellParagraph(tableOf(e.original), 1, 1).children[0], text: 'B' })
   assert.equal(target.type, 'link')
   assert.equal(target.href, internal)
   assert.equal(linkSelectionState(e.state).href, internal)
   e.dispatch(e.state.tr.setSelection(TextSelection.create(e.state.doc, e.at(2, 1))))
   e.run(linkCommand(external))
-  const inserted = tableOf(e.body).children[2].children[1].children[0]
+  const inserted = cellParagraph(tableOf(e.body), 2, 1).children[0]
   assert.equal(inserted.type, 'link')
   assert.equal(inserted.href, external)
   assert.equal(inserted.children[0].type, 'text')
   assert.equal(inserted.children[0].text, external)
   checkRoundtrip(e.body)
+})
+
+const image = (): TableCellBlock<true> => ({ type: 'image', key: newKey(),
+  image_key: '01234567-89ab-7cde-8fab-0123456789ab', viewer_enabled: true, alt: '画像', element_description: '説明' })
+
+test('rectangle formatting applies independently to each paragraph and preserves interleaved and image-only cells', () => {
+  const first = paragraph(wrap('italic', text('最初')))
+  const second = paragraph(text('次'))
+  const between = image(), only = image(), empty = paragraph()
+  const e = edit({}, { B2: [first, between, second], C2: [only], B3: [empty], C3: [paragraph(text('終端'))] })
+  const selection = e.range(true)
+  assert.equal(markActive(e.state, 'italic'), true)
+  assert.equal(headingCommand(2)(e.state), false)
+  e.run(inlineCommand('strong'))
+  e.run(linkCommand(external))
+  const after = tableOf(e.body)
+  const blocks = realCell(after, 1, 1).children
+  for (const [i, expected] of [[0, first], [2, second]] as const) {
+    const p = blocks[i]
+    assert.equal(p.type, 'paragraph')
+    assert.equal(p.key, expected.key)
+    const outer = p.children[0]
+    assert.equal(outer.type, 'link')
+    assert.equal(outer.href, external)
+    const inner = outer.children[0]
+    if (i === 0) {
+      assert.equal(inner.type, 'italic')
+      assert.equal(inner.children[0].type, 'strong')
+    } else assert.equal(inner.type, 'strong')
+  }
+  assert.deepEqual(blocks[1], between)
+  assert.deepEqual(realCell(after, 1, 2).children, [only])
+  assert.deepEqual(realCell(after, 2, 1).children, [empty])
+  assert.deepEqual(e.state.selection.toJSON(), selection)
+  checkRoundtrip(e.body)
+  e.run(linkCommand(null))
+  e.run(inlineCommand('strong'))
+  assert.deepEqual(e.body, e.original)
+})
+
+test('image-only owners support selection and keyboard range extension without enabling inline formatting', () => {
+  const e = edit({}, { B2: [image()], C2: [image()], B3: [paragraph()], C3: [image()] })
+  // The interior of an image-only cell resolves immediately before or after the image.
+  const table = e.state.doc.firstChild!.child(2)
+  const index = tableIndex(table)
+  const tablePos = 1 + e.state.doc.firstChild!.child(0).nodeSize + e.state.doc.firstChild!.child(1).nodeSize
+  const pos = tablePos + index.offsets.get(index.grid.at(1, 1)!)!
+  for (const offset of [1, 2]) {
+    const sel = cellPointSelection(e.state.doc.resolve(pos + offset))
+    assert.ok(sel instanceof NodeSelection)
+    assert.equal(sel.from, pos + 1)
+    e.dispatch(e.state.tr.setSelection(sel))
+    const decorations = tableSelectionPlugin.props.decorations!.call(tableSelectionPlugin, e.state)
+    assert.ok(decorations)
+    assert.equal(inlineCommand('strong')(e.state), false)
+    assert.equal(linkCommand(external)(e.state), false)
+    e.run(extendCellRange(0, 1))
+    assert.ok(e.state.selection instanceof TableRangeSelection)
+    assert.equal(e.state.selection.$head.nodeAfter?.type, schema.nodes.image)
+    assert.equal(inlineCommand('strong')(e.state), false)
+    assert.equal(linkCommand(external)(e.state), false)
+    assert.equal(e.state.selection.content().content.firstChild?.type, schema.nodes.table)
+    e.run(extendCellRange(0, -1))
+    assert.ok(e.state.selection instanceof NodeSelection)
+    assert.equal(e.state.selection.from, pos + 1)
+  }
+})
+
+test('a pointer gesture can begin in an image-only cell and extend into a paragraph cell', () => {
+  const e = edit({}, { B2: [image()] })
+  const imagePos = e.at(1, 1) - 1
+  const textPos = e.at(1, 2)
+  const win = new EventTarget()
+  const reader = { clientLeft: 0, clientWidth: 200, scrollLeft: 0, getBoundingClientRect: () => ({ left: 0 }) }
+  const row = { getBoundingClientRect: () => ({ left: 0, right: 200, top: 0, bottom: 40 }) }
+  const cells = [0, 1].map(col => ({ col, closest: (name: string) => name === 'table' ? { rows: [row] } : reader }))
+  const root = Object.assign(new EventTarget(), {
+    defaultView: win, documentElement: { clientWidth: 800, clientHeight: 600 },
+    elementFromPoint: (x: number) => ({ closest: () => cells[Math.floor(x / 100)] }),
+  })
+  const dom = Object.assign(new EventTarget(), {
+    ownerDocument: root, contains: () => true, closest: () => null,
+    clientTop: 0, clientHeight: 100, scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }),
+  })
+  const view = { dom, root, editable: true, focus() {}, get state() { return e.state }, dispatch: e.dispatch,
+    posAtDOM: ({ col }: { col: number }) => col === 0 ? imagePos : textPos - 1,
+    posAtCoords: ({ left }: { left: number }) => ({ pos: left < 100 ? imagePos + 1 : textPos }),
+  } as unknown as EditorView
+  const plugin = e.state.plugins.find(plugin => plugin.props.handleDOMEvents?.pointerdown)!
+  function pointer(type: string, x: number) {
+    const event = Object.assign(new Event(type, { cancelable: true }), {
+      pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1,
+      clientX: x, clientY: 10,
+    }) as PointerEvent
+    root.dispatchEvent(event)
+    if (type === 'pointerdown') plugin.props.handleDOMEvents!.pointerdown!.call(plugin, view, event)
+  }
+  pointer('pointerdown', 25)
+  assert.ok(e.state.selection instanceof NodeSelection)
+  assert.equal(e.state.selection.from, imagePos)
+  pointer('pointerup', 125)
+  const selection = e.state.selection
+  assert.ok(selection instanceof TableRangeSelection)
+  assert.equal(selection.anchor, imagePos)
+  assert.equal(selection.head, textPos)
+  assert.equal(selection.area.rect.cells.length, 2)
+  assert.deepEqual(e.body, e.original)
 })

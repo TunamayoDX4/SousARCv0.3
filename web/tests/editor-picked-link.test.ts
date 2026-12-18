@@ -9,7 +9,7 @@ import { newKey, schema } from '../src/editor/schema.ts'
 import { createEditorState } from '../src/editor/state.ts'
 import { TableRangeSelection } from '../src/editor/tableSelection.ts'
 import type { ResolvedLink } from '../src/reader/linkService.ts'
-import type { BlockNode, EditableBody, InlineNode, TableCell } from '../src/reader/types.ts'
+import type { BlockNode, EditableBody, InlineNode, TableCell, TableCellBlock } from '../src/reader/types.ts'
 
 type Inline = InlineNode<true>
 type Block = BlockNode<true>
@@ -19,12 +19,12 @@ const previous = 'https://example.com/previous'
 const text = (value: string): Inline => ({ type: 'text', key: newKey(), text: value })
 const style = (type: 'strong' | 'italic', ...children: Inline[]): Inline => ({ type, key: newKey(), children })
 const link = (href: string, ...children: Inline[]) => ({ type: 'link' as const, key: newKey(), href, children })
-const paragraph = (...children: Inline[]): Block => ({ type: 'paragraph', key: newKey(), children })
+const paragraph = (...children: Inline[]): Extract<TableCellBlock<true>, { type: 'paragraph' }> => ({ type: 'paragraph', key: newKey(), children })
 const cell = (children: Inline[], colspan?: number): TableCell<true> =>
-  ({ type: 'table_cell', key: newKey(), children, ...(colspan && { colspan }) })
+  ({ type: 'table_cell', key: newKey(), children: [paragraph(...children)], ...(colspan && { colspan }) })
 
 function fixture(...children: Block[]) {
-  const original: EditableBody = { schema_version: 6, 'doc-root': { type: 'section', anchor: newKey(),
+  const original: EditableBody = { schema_version: 9, 'doc-root': { type: 'section', anchor: newKey(),
     heading: { level: 1, title: '題名' }, children } }
   let state = createEditorState(original)
   const transactions: Transaction[] = []
@@ -60,7 +60,7 @@ function fixture(...children: Block[]) {
     },
     select(from: number, to = from) { view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, from, to))) },
     rectangle(from: TableCell<true>, to: TableCell<true>) {
-      const selection = TableRangeSelection.between(state.doc.resolve(position(from.key) + 1), state.doc.resolve(position(to.key) + 1))
+      const selection = TableRangeSelection.between(state.doc.resolve(position(from.key) + 2), state.doc.resolve(position(to.key) + 2))
       assert.ok(selection)
       view.dispatch(state.tr.setSelection(selection))
       return selection
@@ -155,22 +155,28 @@ test('picking updates a one-character link from either boundary, including the r
 
 test('picking preserves cells and the rectangle, including a partially selected merged cell', () => {
   const merged = cell([style('strong', text('結合'))], 2), right = cell([text('右上')])
+  const picture: TableCellBlock<true> = { type: 'image', key: newKey(),
+    image_key: '01234567-89ab-7cde-8fab-0123456789ab', viewer_enabled: true, alt: '右上画像', element_description: '' }
+  right.children = [picture]
+  merged.children.push(paragraph(text('続き')))
   const left = cell([link(previous, text('左下'))]), empty = cell([]), last = cell([text('右下')])
-  const table: Block = { type: 'table', anchor: newKey(), header_position: 'none',
-    children: [[merged, right], [left, empty, last]].map(children => ({ type: 'table_row', key: newKey(), children })) }
+  const table: Block = { type: 'table', header: { metadata: { key: newKey() }, settings: {} },
+    body: { rows: [[merged, { type: 'dummy' as const, count: 1 }, right], [left, empty, last]].map(cols =>
+      ({ type: 'table_row', key: newKey(), cols })) } }
   const e = fixture(table)
   const p = fixture(table)
   const complete = e.rectangle(last, merged)
   p.rectangle(last, merged)
   assert.ok(applyPickedLink(e.view, destination))
   p.paste(destination)
-  assert.deepEqual(e.marks, [['結合', destination.href, 'strong'], ['右上', destination.href],
+  assert.deepEqual(e.marks, [['結合', destination.href, 'strong'], ['続き', destination.href],
     ['左下', destination.href], ['右下', destination.href]])
   assert.deepEqual(e.marks, p.marks)
   assert.ok(e.view.state.selection.eq(complete))
   const saved = e.body['doc-root'].children[0]
   assert.equal(saved.type, 'table')
-  assert.deepEqual(saved.children[1].children[1], empty)
+  assert.deepEqual(saved.body.rows[1].cols[1], empty)
+  assert.deepEqual(saved.body.rows[0].cols[2], right)
   assert.ok(undo(e.view.state, e.view.dispatch))
   assert.deepEqual(e.body, e.original)
   assert.ok(e.view.state.selection.eq(complete))
@@ -179,7 +185,7 @@ test('picking preserves cells and the rectangle, including a partially selected 
   assert.equal(partial.area.rect.partial.length, 1)
   assert.equal(linkPasteHandler(partial), undefined)
   assert.ok(applyPickedLink(e.view, heading))
-  assert.deepEqual(e.marks, [['結合', heading.href, 'strong'], ['右上', heading.href], ['左下', previous], ['右下', heading.href]])
+  assert.deepEqual(e.marks, [['結合', heading.href, 'strong'], ['続き', heading.href], ['左下', previous], ['右下', heading.href]])
   assert.ok(e.view.state.selection.eq(partial))
   assert.equal(undoDepth(e.view.state), 1)
   assert.ok(undo(e.view.state, e.view.dispatch))

@@ -13,7 +13,7 @@ import { createEditorState } from '../src/editor/state.ts'
 import { tableAxisActions } from '../src/editor/tableAxis.ts'
 import { TableRangeSelection } from '../src/editor/tableSelection.ts'
 import type { LinkSource, ResolvedLink } from '../src/reader/linkService.ts'
-import type { BlockNode, EditableBody, InlineNode, TableCell } from '../src/reader/types.ts'
+import type { BlockNode, EditableBody, InlineNode, TableCell, TableCellBlock } from '../src/reader/types.ts'
 
 type Inline = InlineNode<true>
 type Block = BlockNode<true>
@@ -28,11 +28,11 @@ const resolved = { href: internal, label: '文書名' }
 const text = (value: string): Inline => ({ type: 'text', key: newKey(), text: value })
 const link = (href: string, ...children: Inline[]): Inline => ({ type: 'link', key: newKey(), href, children })
 const style = (type: 'strong' | 'italic', ...children: Inline[]): Inline => ({ type, key: newKey(), children })
-const paragraph = (...children: Inline[]): Block => ({ type: 'paragraph', key: newKey(), children })
+const paragraph = (...children: Inline[]): Extract<TableCellBlock<true>, { type: 'paragraph' }> => ({ type: 'paragraph', key: newKey(), children })
 const code: Block = { type: 'code_block', key: 'BBBBBBBBBBA', language: 'markdown', text: 'コード' }
 
 function fixture(blocks: Block[], resolve?: ConstructorParameters<typeof EditorClipboard>[3]) {
-  const original: EditableBody = { schema_version: 6, 'doc-root': { type: 'section', anchor: newKey(),
+  const original: EditableBody = { schema_version: 9, 'doc-root': { type: 'section', anchor: newKey(),
     heading: { title: 'タイトル', level: 1 }, children: blocks } }
   let state = createEditorState(original)
   let destroyed = false
@@ -95,11 +95,14 @@ function textMarks(doc: PMNode) {
 
 function checkRoundtrip(body: EditableBody) {
   const keys = new Set<string>()
-  function visit(node: { anchor?: string; key?: string; children?: unknown[] }) {
-    const key = node.anchor ?? node.key
+  function visit(node: { type?: string; anchor?: string; key?: string; children?: unknown[];
+    header?: Extract<Block, { type: 'table' }>['header']; body?: Extract<Block, { type: 'table' }>['body']; cols?: unknown[] }) {
+    if (node.type === 'dummy') return
+    const key = node.anchor ?? node.key ?? node.header?.metadata.key
     assert.ok(key && /^[\w-]{10}[AEIMQUYcgkosw048]$/.test(key) && !keys.has(key), `unique SSDF key: ${key}`)
     keys.add(key)
-    node.children?.forEach(child => visit(child as Parameters<typeof visit>[0]))
+    const children = (node.children ?? node.body?.rows ?? node.cols ?? [])
+    children.forEach(child => visit(child as Parameters<typeof visit>[0]))
   }
   visit(body['doc-root'])
   assert.deepEqual(docToBody(bodyToDoc(body)), body)
@@ -213,14 +216,17 @@ test('menu paste resolves one internal URL and inserts its title inside a styled
 
 test('a rectangle pastes links on each complete cell owner and protects empty and partially overlapped cells', async () => {
   const cell = (children: Inline[], colspan = 1): TableCell<true> =>
-    ({ type: 'table_cell', key: newKey(), children, ...(colspan > 1 && { colspan }) })
+    ({ type: 'table_cell', key: newKey(), children: [paragraph(...children)], ...(colspan > 1 && { colspan }) })
   const topLeft = cell([style('strong', text('結合'))], 2), topRight = cell([text('右上')])
+  const image: TableCellBlock<true> = { type: 'image', key: newKey(), image_key: key,
+    viewer_enabled: true, alt: '画像', element_description: '説明' }
+  topLeft.children.push(image, paragraph(text('二段落目')), paragraph())
   const bottomLeft = cell([link(previous, text('左下'))]), empty = cell([]), bottomRight = cell([text('右下')])
-  const table: Block = { type: 'table', anchor: newKey(), caption: '表題', header_position: 'none',
-    children: [[topLeft, topRight], [bottomLeft, empty, bottomRight]].map(children =>
-      ({ type: 'table_row', key: newKey(), children })) }
+  const table: Block = { type: 'table', header: { metadata: { key: newKey(), display_name: '表題' }, settings: {} },
+    body: { rows: [[topLeft, { type: 'dummy' as const, count: 1 }, topRight], [bottomLeft, empty, bottomRight]].map(cols =>
+      ({ type: 'table_row', key: newKey(), cols })) } }
   const e = fixture([table])
-  const cellStart = (cell: TableCell<true>) => e.at(node => node.attrs.key === cell.key) + 1
+  const cellStart = (cell: TableCell<true>) => e.at(node => node.attrs.key === cell.key) + 2
   function selectRectangle(start: TableCell<true>, end: TableCell<true>) {
     const doc = e.state.doc
     const selection = TableRangeSelection.between(doc.resolve(cellStart(start)), doc.resolve(cellStart(end)))
@@ -233,15 +239,24 @@ test('a rectangle pastes links on each complete cell owner and protects empty an
   await setImmediate()
   assert.deepEqual(e.body, e.original)
 
-  const selection = selectRectangle(bottomRight, topLeft).toJSON()
+  const complete = selectRectangle(bottomRight, topLeft)
+  const selection = complete.toJSON()
+  // A copied rectangle is a table slice. It cannot be fitted as cell content.
+  assert.equal(editorClipboardGuard.props.handlePaste!.call(editorClipboardGuard,
+    e.view, {} as ClipboardEvent, complete.content()), true)
+  assert.deepEqual(e.body, e.original)
   assert.equal(e.native(external), true)
   await setImmediate()
   assert.deepEqual(textMarks(e.state.doc).slice(2), [
-    ['結合', external, 'strong'], ['右上', external], ['左下', external], ['右下', external],
+    ['結合', external, 'strong'], ['二段落目', external], ['右上', external], ['左下', external], ['右下', external],
   ])
   const saved = e.body['doc-root'].children[0]
   assert.equal(saved.type, 'table')
-  assert.deepEqual(saved.children[1].children[1], empty)
+  assert.deepEqual(saved.body.rows[1].cols[1], empty)
+  const savedTop = saved.body.rows[0].cols[0]
+  assert.equal(savedTop.type, 'table_cell')
+  assert.deepEqual(savedTop.children[1], image)
+  assert.deepEqual(savedTop.children[3], topLeft.children[3])
   assert.deepEqual(e.state.selection.toJSON(), selection)
   checkRoundtrip(e.body)
   assert.ok(undo(e.state, e.view.dispatch))
@@ -255,7 +270,7 @@ test('a rectangle pastes links on each complete cell owner and protects empty an
 })
 
 test('native explicit plain, HTML, unsupported blocks and ambiguous text remain on the existing paste path', () => {
-  const table: Block = { type: 'table', anchor: newKey(), caption: '表題', header_position: 'none', children: [] }
+  const table: Block = { type: 'table', header: { metadata: { key: newKey(), display_name: '表題' }, settings: {} }, body: { rows: [] } }
   const { resolve, requests } = deferredResolver()
   const e = fixture([paragraph(text('本文')), code, table], resolve)
   for (const type of ['root_heading', 'code_block', 'caption']) {
