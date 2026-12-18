@@ -280,6 +280,7 @@ for (const storage of ['local', 's3'] as const) {
           await expect(thumbnail).toHaveCSS('width', '120px')
           await expect(thumbnail).toHaveCSS('height', '90px')
           await expect(reader.getByText(caption, { exact: true })).toBeVisible()
+          await reader.screenshot({ path: test.info().outputPath('reader.png') })
           return created
         })
 
