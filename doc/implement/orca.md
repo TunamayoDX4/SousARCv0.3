@@ -1,5 +1,25 @@
 # Orca Run 台帳
 
+## インラインセルと画像の配置（2026年12月18日）
+
+Run `run_2d8bd85d0456`。親が[表と画像の保存契約](table-v9.md)と共有型を `dd38e1c1e517012d47ade8d4fe3196500769d26e` で確定し、先頭の8担当を並行して開始した。モデル・表示・変換を統合した `660cf1c3db4ca13976e0a8bad33730bfb2397b59` を基点に、後続の3担当が入力、書式、画像操作を分担した。各担当の起動票で、指定値と実効値はともにエージェント `codex`、モデルと推論強度は `null`。全件ローカルの独立した子 Worktree で実行し、11件とも完了した。
+
+| 担当 | Task | Dispatch | 子 Worktree | 子コミット | 親への取り込み |
+| --- | --- | --- | --- | --- | --- |
+| 旧形式と試験版 v9 の変換 | `task_99446fdd4909` | `ctx_d8104430b444` | `inline9-upgrade` | `f837d0e7a31e2600477066a04d7990bc28647814` | `a63b232c3` |
+| Rust の型・検証・WASM | `task_27768c3bc5c7` | `ctx_fd9dd3f7fd32` | `inline9-rust` | `77a0421ea34b5f76f1b25edd15034fb045ab33c5` | `610c3c814` |
+| 外部編集と出力・REST・MCP | `task_2ae71cd95284` | `ctx_4f2484729912` | `inline9-output` | `010294909a8664adc458dd01f8b5d63c895d15e9` | `3e9072e77` |
+| Web の表モデル・変換・キー管理 | `task_9b70aa8f75ff` | `ctx_d1e7bbacac5d` | `inline9-model` | `de72f659ec01baf38736b18ee3c7b9154fcf9d5b` | `ebcb36113` |
+| 既存試験のセル形式更新 | `task_dcf503960fee` | `ctx_6cc8b4d3c4ef` | `inline9-fixtures` | `6bd4f997920e8ed18c924fa2d9b8076af85220c1` | `09ab5c72c` |
+| 挿入・配置変更・表のブラウザー試験 | `task_7f3a98a3e929` | `ctx_5102b61cf456` | `inline9-browser` | `5834f96062137a76275434f3573c4491259c964c` | `fe6750d6c` |
+| 閲覧と編集の画像表示 | `task_4f3801d0f6c4` | `ctx_3bc094b87baa` | `inline9-reader` | `95c6fc99b98b8ba68e4effafa8d261a3e2ca6bef` | `660cf1c3d` |
+| 検索断片・索引・キャッシュ | `task_8da69d16c401` | `ctx_35ab6d860151` | `inline9-search` | `49da1cd56fd8c78f7074752757cc813d12bfdd41` | `b69e0a578` |
+| キー入力・セル移動・画像の選択と削除 | `task_a27151d92a06` | `ctx_7f20397f0960` | `inline9-input` | `350026c906fc023770b44e847a82e605f0b1a619` | `4faa661a9` |
+| 書式・リンク・貼り付け | `task_171fdcc9eb93` | `ctx_cfb4c47798bc` | `inline9-format` | `c86dde609dd5f865512108a6e54ff3807c03e0ab` | `49e57d09e` |
+| 画像挿入・配置の切り替え・右クリック | `task_b8e1139c6d66` | `ctx_3188163cd30c` | `inline9-images` | `f7d5a5b01aefa88086a1fab6dd448b368384ead0` | `6b56fbe4a` |
+
+親は移行 CLI、端末下書きと保存要求の受領照合、本文要約・表の検証、ブラウザーの回帰試験と配備を担当した。統合後の確認結果は[検証記録](verification.md#インラインセルと画像の配置2026年12月18日)に記載した。
+
 ## SSDF v9 の表と移行（2026年12月18日）
 
 Run `run_d0780f1f3b1c`。親が[表の保存契約](table-v9.md)と Web の共有型を `ac0a9e0f593a9e347caecbf7501a578a12d629b0` で確定し、最初の10件を並行で開始した。表モデルを取り込んだ `18e339e8088023da2883cf9829faec4c6b7991af` を下の3件の基点にした。全件ローカルの独立した子 Worktree で実行した。起動票の指定値・実効値はいずれもエージェント `codex`、モデル・推論強度はともに `null`。個別のモデル ID は記録されていない。
