@@ -13,9 +13,10 @@ import { createEditorState } from '../src/editor/state.ts'
 import { tableAxisActions } from '../src/editor/tableAxis.ts'
 import { TableRangeSelection } from '../src/editor/tableSelection.ts'
 import type { LinkSource, ResolvedLink } from '../src/reader/linkService.ts'
-import type { BlockNode, EditableBody, InlineNode, TableCell } from '../src/reader/types.ts'
+import type { BlockNode, EditableBody, InlineNode, TableCell, TextInlineNode } from '../src/reader/types.ts'
 
 type Inline = InlineNode<true>
+type TextInline = TextInlineNode<true>
 type Block = BlockNode<true>
 const external = 'https://outside.test/target'
 const previous = 'https://outside.test/previous'
@@ -25,9 +26,9 @@ const internal = 'sarcdoc:' + key + '#' + anchor
 const origin = 'https://sousarc.test'
 const address = origin + '/?read=owner%2Fworkshop%2Fbook%2Fpage#' + anchor
 const resolved = { href: internal, label: '文書名' }
-const text = (value: string): Inline => ({ type: 'text', key: newKey(), text: value })
-const link = (href: string, ...children: Inline[]): Inline => ({ type: 'link', key: newKey(), href, children })
-const style = (type: 'strong' | 'italic', ...children: Inline[]): Inline => ({ type, key: newKey(), children })
+const text = (value: string): TextInline => ({ type: 'text', key: newKey(), text: value })
+const link = (href: string, ...children: TextInline[]): TextInline => ({ type: 'link', key: newKey(), href, children })
+const style = (type: 'strong' | 'italic', ...children: TextInline[]): TextInline => ({ type, key: newKey(), children })
 const paragraph = (...children: Inline[]): Extract<Block, { type: 'paragraph' }> => ({ type: 'paragraph', key: newKey(), children })
 const code: Block = { type: 'code_block', key: 'BBBBBBBBBBA', language: 'markdown', text: 'コード' }
 

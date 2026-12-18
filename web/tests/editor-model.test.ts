@@ -14,13 +14,14 @@ import { headingCommand, inlineCommand, insertCode, insertTable, linkCommand, li
 import { freshSlice, identityPlugin } from '../src/editor/identity.ts'
 import { linkIssue, newKey, schema } from '../src/editor/schema.ts'
 import { createEditorState } from '../src/editor/state.ts'
-import type { BlockNode, EditableBody, InlineNode } from '../src/reader/types.ts'
+import type { BlockNode, EditableBody, InlineNode, TextInlineNode } from '../src/reader/types.ts'
 
 type Inline = InlineNode<true>
+type TextInline = TextInlineNode<true>
 type Block = BlockNode<true>
-const text = (value: string): Inline => ({ type: 'text', key: newKey(), text: value })
+const text = (value: string): TextInline => ({ type: 'text', key: newKey(), text: value })
 const styled = (type: 'strong' | 'emphasis' | 'italic' | 'small' | 'strike') =>
-  (...children: Inline[]): Inline => ({ type, key: newKey(), children })
+  (...children: TextInline[]): TextInline => ({ type, key: newKey(), children })
 const strong = styled('strong'), emphasis = styled('emphasis')
 const italic = styled('italic'), small = styled('small'), strike = styled('strike')
 const para = (...children: Inline[]): Extract<Block, { type: 'paragraph' }> => ({ type: 'paragraph', key: newKey(), children })
@@ -611,5 +612,6 @@ test('inline image roundtrip and clipboard keep settings, and copies own indepen
   assert.deepEqual(docToBody(bodyToDoc(e.body)), e.body)
   e.run(undo)
   assert.deepEqual(e.body, original)
+  // @ts-expect-error malformed input must also fail at the untyped wire boundary
   assert.throws(() => bodyToDoc(body(para(strong(image)))), /inline images cannot have marks/)
 })

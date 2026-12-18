@@ -9,15 +9,16 @@ import { newKey, schema } from '../src/editor/schema.ts'
 import { createEditorState } from '../src/editor/state.ts'
 import { tableIndex } from '../src/editor/tableModel.ts'
 import { cellPointSelection, extendCellRange, TableRangeSelection, tableSelectionPlugin } from '../src/editor/tableSelection.ts'
-import type { BlockNode, EditableBody, InlineNode, TableCell } from '../src/reader/types.ts'
+import type { BlockNode, EditableBody, InlineNode, TableCell, TextInlineNode } from '../src/reader/types.ts'
 
 type Inline = InlineNode<true>
+type TextInline = TextInlineNode<true>
 type Table = Extract<BlockNode<true>, { type: 'table' }>
 const external = 'https://example.com/doc'
 const internal = 'sarcdoc:01a1cdde-1b0b-7a36-8d65-29143df2e2f1#AAAAAAAAAAA'
-const text = (value: string): Inline => ({ type: 'text', key: newKey(), text: value })
-const wrap = (type: 'strong' | 'italic' | 'small', ...children: Inline[]): Inline => ({ type, key: newKey(), children })
-const link = (href: string, ...children: Inline[]) => ({ type: 'link' as const, key: newKey(), href, children })
+const text = (value: string): TextInline => ({ type: 'text', key: newKey(), text: value })
+const wrap = (type: 'strong' | 'italic' | 'small', ...children: TextInline[]): TextInline => ({ type, key: newKey(), children })
+const link = (href: string, ...children: TextInline[]) => ({ type: 'link' as const, key: newKey(), href, children })
 const cell = (...children: Inline[]): TableCell<true> => ({ type: 'table_cell', key: newKey(), children })
 const realCell = (table: Table, row: number, col: number) => {
   const node = table.body.rows[row].cols[col]

@@ -9,16 +9,17 @@ import { newKey, schema } from '../src/editor/schema.ts'
 import { createEditorState } from '../src/editor/state.ts'
 import { TableRangeSelection } from '../src/editor/tableSelection.ts'
 import type { ResolvedLink } from '../src/reader/linkService.ts'
-import type { BlockNode, EditableBody, InlineNode, TableCell } from '../src/reader/types.ts'
+import type { BlockNode, EditableBody, InlineNode, TableCell, TextInlineNode } from '../src/reader/types.ts'
 
 type Inline = InlineNode<true>
+type TextInline = TextInlineNode<true>
 type Block = BlockNode<true>
 const destination = { href: 'sarcdoc:01a1cdde-1b0b-785f-8e2f-24c05700a1e5', label: '文書名' }
 const heading = { ...destination, href: destination.href + '#AAAAAAAAAAA' }
 const previous = 'https://example.com/previous'
-const text = (value: string): Inline => ({ type: 'text', key: newKey(), text: value })
-const style = (type: 'strong' | 'italic', ...children: Inline[]): Inline => ({ type, key: newKey(), children })
-const link = (href: string, ...children: Inline[]) => ({ type: 'link' as const, key: newKey(), href, children })
+const text = (value: string): TextInline => ({ type: 'text', key: newKey(), text: value })
+const style = (type: 'strong' | 'italic', ...children: TextInline[]): TextInline => ({ type, key: newKey(), children })
+const link = (href: string, ...children: TextInline[]) => ({ type: 'link' as const, key: newKey(), href, children })
 const paragraph = (...children: Inline[]): Extract<Block, { type: 'paragraph' }> => ({ type: 'paragraph', key: newKey(), children })
 const cell = (children: Inline[], colspan?: number): TableCell<true> =>
   ({ type: 'table_cell', key: newKey(), children, ...(colspan && { colspan }) })

@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
-import type { BlockNode, EditableBody, Entry, InlineNode, SaveReceipt } from '../../src/reader/types.ts'
+import type { BlockNode, EditableBody, Entry, TextInlineNode, SaveReceipt } from '../../src/reader/types.ts'
 import {
   account, button, chooseAccountAction, downloadKeyFile, enterKeySecrets, heading, keyMethod,
   saveRecoveryCodes, userMenuButton,
@@ -25,7 +25,7 @@ const japaneseLine = 'あいうえおかきくけこさしすせそ'
 const selectedJapanese = 'かきくけこ'
 const external = 'https://example.org/links/reference'
 const key = () => randomBytes(8).toString('base64url')
-const text = (value: string): InlineNode<true> => ({ type: 'text', key: key(), text: value })
+const text = (value: string): TextInlineNode<true> => ({ type: 'text', key: key(), text: value })
 const paragraph = (value = ''): BlockNode<true> => ({
   type: 'paragraph', key: key(), children: value ? [text(value)] : [],
 })

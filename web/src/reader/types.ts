@@ -97,14 +97,18 @@ export const boxLabels = {
 } as const
 export type BoxKind = keyof typeof boxLabels
 
-export type InlineNode<K extends boolean = false> = Key<K> & (
-  | ({ type: 'inline_image' } & ImageSettings)
+export type TextInlineNode<K extends boolean = false> = Key<K> & (
   | { type: 'text' | 'code'; text: string }
-  | { type: 'strong' | 'emphasis' | 'italic' | 'small' | 'strike'; children: InlineNode<K>[] }
-  | { type: 'ruby'; reading: string; children: InlineNode<K>[] }
-  | { type: 'text_color' | 'background_color'; color: string; children: InlineNode<K>[] }
-  | { type: 'link'; href: string; children: InlineNode<K>[] }
+  | { type: 'strong' | 'emphasis' | 'italic' | 'small' | 'strike'; children: TextInlineNode<K>[] }
+  | { type: 'ruby'; reading: string; children: TextInlineNode<K>[] }
+  | { type: 'text_color' | 'background_color'; color: string; children: TextInlineNode<K>[] }
+  | { type: 'link'; href: string; children: TextInlineNode<K>[] }
 )
+
+// Only a paragraph or a table cell can contain an inline image.
+export type InlineNode<K extends boolean = false> =
+  | TextInlineNode<K>
+  | (Key<K> & { type: 'inline_image' } & ImageSettings)
 
 export type SectionNode<K extends boolean = false> = {
   type: 'section'

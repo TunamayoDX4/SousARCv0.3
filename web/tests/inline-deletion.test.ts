@@ -9,12 +9,13 @@ import { editorInputPlugin } from '../src/editor/editorInput.ts'
 import { identityPlugin } from '../src/editor/identity.ts'
 import { inlineDeletionPlugin } from '../src/editor/inlineDeletion.ts'
 import { newKey, schema } from '../src/editor/schema.ts'
-import type { BlockNode, InlineNode } from '../src/reader/types.ts'
+import type { BlockNode, InlineNode, TextInlineNode } from '../src/reader/types.ts'
 
 type Inline = InlineNode<true>
-const text = (value: string, key = newKey()): Inline => ({ type: 'text', text: value, key })
-const code = (value: string, key = newKey()): Inline => ({ type: 'code', text: value, key })
-const strong = (...children: Inline[]): Inline => ({ type: 'strong', key: newKey(), children })
+type TextInline = TextInlineNode<true>
+const text = (value: string, key = newKey()): TextInline => ({ type: 'text', text: value, key })
+const code = (value: string, key = newKey()): TextInline => ({ type: 'code', text: value, key })
+const strong = (...children: TextInline[]): TextInline => ({ type: 'strong', key: newKey(), children })
 const links = { internal: 'sarcdoc:01a1cdde-1b0b-7a36-8d65-29143df2e2f1#AAAAAAAAAAA', external: 'https://example.com/' }
 const styles = ['code', 'strong', 'emphasis', 'italic', 'small', 'strike'] as const
 
