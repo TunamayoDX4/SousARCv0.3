@@ -1,5 +1,18 @@
 # Orca Run 台帳
 
+## 画像ビューワの操作と中断（2026年12月18日）
+
+Run ID `run_d3f0d6f19145`。親が `cf472e7` の挙動を調べ、[状態と操作の型](../../web/src/images/viewerState.ts)を決めた `9a853b18a0ffd773d57ef9250a21354e7f442921` からローカルの子 Worktree を作成。4件とも起動記録の指定・実効エージェントは `codex`。モデルと推論強度の指定値・実効値は `null`。
+
+| 担当 | Task ID | Dispatch ID | 子 Worktree | 子コミット | 親への取り込み |
+| --- | --- | --- | --- | --- | --- |
+| 状態遷移と表示位置の計算 | task_1ddb7c68c4ed | ctx_be0f6f6f0062 | viewer-fix-core | 9f59e99bc20dc288a4a7b1cc5553b55603a0d6bd | adabb36 |
+| 入力、ポインター捕捉、描画 | task_9a6d5037875f | ctx_75f83a165c7b | viewer-fix-binding | b3e81b74f2b6051f61dabc8c960190ad92625de3 | 8c180fd |
+| 状態遷移の単体試験 | task_c8402bc69322 | ctx_15bdf582d10b | viewer-fix-unit | bc5f39feccd9118dccf6f1716bc3f659ce7f3275 | ab9bdf8 |
+| Firefox・Chromium 回帰試験 | task_ffec945ac7e2 | ctx_04cd605552f1 | viewer-fix-browser | d4ff90b204665157526186702ec940f54d00b7be | d46598c |
+
+親は4件の完了通知をコミットと照合して取り込み、ポインターの捕捉失敗、通知の欠落、ドラッグ中に画像が削除された場合の試験を追加した。統合版 `6d366d3` の[検証記録](verification.md#画像ビューワの操作と中断2026年12月18日)に、Firefox でのタブ切り替えと保存済み文書での確認を記載した。
+
 ## 文書ビューの画像ボタン（2026年12月18日）
 
 Run ID `run_b8b01828aad4`。基点 `ee9ed9f967e162bd243ffd78d947118ce8e4cc5d` からローカルの子 Worktree で並行作業した。両担当とも起動記録の指定・実効エージェントは `codex`、モデルと推論強度は既定設定で実効値の記載なし。

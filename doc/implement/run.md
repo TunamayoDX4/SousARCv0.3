@@ -138,6 +138,8 @@ BookやPageの下に子ページを作ると、作成したページがすぐに
 1. 利用者メニュー「画像管理」から「画像をアップロード」を開き、PNG・JPEG・GIF・WebP のいずれかを登録する。
 2. 子Pageの本文で「挿入」→「画像」から登録した画像を選ぶ。Alt と画像要素の説明を入力し、「サムネイルを利用」にチェックを入れて幅に `120px` を指定する。
 3. 「挿入」→「保存」→「閲覧に戻る」の順に操作し、画像とキャプションを確認する。画像をクリックして原寸、ホイール拡縮、左ドラッグ、ホイールクリックを試す。
+4. 画像が上下左右にはみ出すまで左クリックで拡大し、ドラッグ中に Esc を押す。表示位置が保たれ、ボタンを離しても拡大せず、次の左ドラッグで移動できることを確認する。待機中に Esc を押すと本文へ戻る。
+5. Firefox では別のタブを開いておき、画像のドラッグ中に Ctrl+Tab でそちらに移る。移動先でマウスを動かしてから左ボタンを離し、元のタブに戻る。画像が切り替え前の位置で止まり、開き直さずにドラッグできることを確認する。
 
 [画面例と操作](images.md) ・ [保存先と上限](config.md#画像の保存先と上限を変える)
 
@@ -228,6 +230,12 @@ cargo test --locked -p sousarc-images -p sousarc-ssdf
 cargo xtask test-wasm
 npm --prefix web test
 npm --prefix web run test:e2e -- images.spec.ts image-api.spec.ts --project=fjall
+```
+
+ビューワの操作だけを調べる場合は、次の試験をリポジトリのルートから実行する。状態遷移は Node.js で、表示と入力は一時ページで確認する。Playwright 用の Chromium・Firefox が未導入の場合は該当ブラウザーの試験がスキップされるため、実行結果の `skipped` を確認する。
+
+```sh
+node --test web/tests/viewer-machine.test.ts web/tests/image-viewer.test.ts
 ```
 
 全構成では Playwright 用の `SOUSARC_TEST_DATABASE_URL` のほか、Rust 用の空の試験 DB または専用スキーマの URL を `SOUSARC_TEST_POSTGRES_URL` に設定する。検証には Moto の一時サーバーを使用した。Moto と boto3 のある環境で別端末から `moto_server -H 127.0.0.1 -p 19382` を起動し、次の操作を試験専用のシェルで行う。ここで使う鍵はローカルエミュレーターのダミー値である。

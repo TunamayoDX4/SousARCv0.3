@@ -45,11 +45,24 @@ PNG・JPEG・GIF・WebP の**原本をそのまま保存**する。1ファイル
 | --- | --- |
 | ホイールを上下に回す | ポインターの位置を中心に拡大・縮小 |
 | 左クリック、右クリック | 左で拡大、右で縮小 |
-| 左ボタンでドラッグ、矢印キー | はみ出した画像を移動 |
+| 左ボタンでドラッグ、矢印キー | 表示領域からはみ出した方向に画像を移動 |
 | ホイールクリック、0、「ウィンドウに合わせる」 | 表示位置と倍率を初期化して全体を中央に表示 |
 | 1、「原寸」 | 100% で中央に表示 |
 | +、− | 拡大・縮小 |
-| Esc、閉じるボタン | 本文に戻る |
+| ボタンを押している間やドラッグ中に Esc | 今の位置で操作を中断する。ビューワは開いたまま |
+| 操作していないときに Esc、または「閉じる」 | 本文に戻る |
+
+**ドラッグを中断しても、倍率と表示位置は変わらない。** ブラウザーがフォーカスの喪失やタブの非表示を通知したとき、ビューワの外を押したとき、複数のマウスボタンを同時に押したときは操作を中断する。画像から始めたドラッグは、ポインターが表示領域の外に出ても続けられる。
+
+ドラッグ中にホイールやキーで拡縮すると、その時点で移動が止まり、拡縮が反映される。もう一度移動するにはボタンを離し、改めて左ボタンでドラッグする。
+
+### ビューワの状態管理
+
+[操作スタック](../../web/src/images/viewerState.ts)は最大2階層。閉じると空になり、開くと読み込み中、画像の取得後は閲覧中になる。閲覧中の倍率・位置を基底に保ち、押下中または移動中の状態を一つだけ載せる。左ボタンの押下点から4 CSS px以上動くと移動に切り替わる。中・右ボタンで同じ距離を動かした場合はクリックを取り消す。
+
+[状態遷移](../../web/src/images/viewerMachine.ts#L87)は画像の表示範囲と次の操作状態を計算する。[入力処理](../../web/src/images/useViewer.ts#L39)はブラウザーの通知を操作に変換し、遷移に合わせてポインターを捕捉・解放する。中断時は一時状態だけを取り除き、遅れて届いた解放ではクリックや移動を確定しない。次の主ポインターの押下で残留した操作を置き換える。[表示領域を破棄するとき](../../web/src/images/useViewer.ts#L122)にイベントと寸法の監視を終了する。
+
+複数ボタンの押下・解放は `pointermove` で通知される場合があるため、移動時にも `buttons` を調べる。中断後は次の押下が届くまでマウスを動かしても移動しない。[Pointer Events の複数ボタン操作](https://www.w3.org/TR/pointerevents3/#chorded-button-interactions) ・ [ページの表示状態の変化](https://developer.mozilla.org/en-US/docs/Web/API/Document/visibilitychange_event) ・ [Firefox での検証](verification.md#画像ビューワの操作と中断2026年12月18日)
 
 ## SSDF と外部連携
 
@@ -101,7 +114,7 @@ PNG・JPEG・GIF・WebP の**原本をそのまま保存**する。1ファイル
 
 | 参照した資料 | v0.3 での適用箇所 |
 | --- | --- |
-| [React の Effect と後処理](https://react.dev/reference/react/useEffect) | [アップロード](../../web/src/images/ImageUpload.tsx#L24)でプレビュー URL を解放し、[ビューワ](../../web/src/images/ImageViewer.tsx#L81)でホイール監視と寸法監視を終了する |
+| [React の Effect と後処理](https://react.dev/reference/react/useEffect) | [アップロード](../../web/src/images/ImageUpload.tsx#L24)でプレビュー URL を解放する |
 | [Axum Multipart](https://docs.rs/axum/latest/axum/extract/struct.Multipart.html) と [Field](https://docs.rs/axum/latest/axum/extract/multipart/struct.Field.html) | [配信側](../../crates/content/src/main.rs#L215)では画像の登録経路だけ別の上限で中継し、権威側で各フィールドを分割して読み取る |
 | [Fjall の書き込みトランザクション](https://docs.rs/fjall/latest/fjall/struct.SingleWriterTxDatabase.html) と [SQLx の Transaction](https://docs.rs/sqlx/0.8.6/sqlx/struct.Transaction.html) | 予約と確定に既存の条件付き一括更新を使用する。[Fjall](../../crates/fjall/src/lib.rs#L242) ・ [PostgreSQL](../../crates/postgres/src/lib.rs#L326) |
 | [object_store の PutMode](https://docs.rs/object_store/0.12.5/object_store/enum.PutMode.html) | [ローカルと S3 の共通処理](../../crates/images/src/storage.rs#L142)では新規作成を指定し、既存の原本への上書きを防ぐ |
