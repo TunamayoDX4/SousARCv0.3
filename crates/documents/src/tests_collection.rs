@@ -97,7 +97,7 @@ async fn collection_wire_uses_current_metadata_and_reads_body_only_for_snippets(
     .unwrap(),
   );
   let body = from_mock(&item.entry.key, &serde_json::to_vec(&json!({
-    "schema_version": 2,
+    "schema_version": 9,
     "doc-root": {"type":"section","heading":{"level":1,"title":item.entry.title},"children":[
       {"type":"section","heading":{"level":2,"title":"基本情報"},"children":[
         {"type":"paragraph","children":[{"type":"text","text":"所属研究者"}]}

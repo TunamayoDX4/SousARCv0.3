@@ -221,7 +221,7 @@ fn put_entry(batch: &mut Batch, ns: Namespace, entry: &Entry) {
 
 fn body(entry: &Entry, text: &str) -> Document {
   let input = json!({
-    "schema_version": 1,
+    "schema_version": 9,
     "doc-root": {
       "type": "section", "heading": {"level": 1, "title": "Heading"},
       "children": [{"type": "paragraph", "children": [{"type": "text", "text": text}]}]

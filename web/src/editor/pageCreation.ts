@@ -27,9 +27,27 @@ export async function readPageCreation(store: DraftStore, parent: string) {
 export class PageCreationStorageError extends Error {}
 
 export async function submitPageCreation(store: DraftStore, creation: PageCreation, signal: AbortSignal,
-  api: Pick<EditorApi, 'write'> = editorApi): Promise<SaveReceipt> {
+  api: Pick<EditorApi, 'write'> & Partial<Pick<EditorApi, 'findReceipt'>> = editorApi): Promise<SaveReceipt> {
   signal.throwIfAborted()
   if (creation.receipt) return creation.receipt
+  if (creation.command.payload.body.schema_version !== 9) {
+    try {
+      if (!api.findReceipt) throw new Error('Receipt service unavailable')
+      const completed = await api.findReceipt(creation.command, signal)
+      if (completed) {
+        creation.receipt = completed
+        return completed
+      }
+      const { upgradeSsdfV9 } = await import('../migration/ssdfV9.ts')
+      const payload = creation.command.payload
+      const body = await upgradeSsdfV9(payload.body)
+      signal.throwIfAborted()
+      creation.command = { mode: 'create', payload: { ...payload, body, request_id: crypto.randomUUID() } }
+    } catch (error) {
+      signal.throwIfAborted()
+      throw new PageCreationStorageError('以前の作成要求を確認できません。元の要求はこの端末に残っています。', { cause: error })
+    }
+  }
   const key = creationKey(creation.command.payload.parent_key)
   try {
     await store.write(key, key, creation)

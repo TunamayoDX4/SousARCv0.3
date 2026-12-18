@@ -23,6 +23,29 @@ struct PgStore {
 
 /// UTF-8 の専用 DB を開き、保存テーブルの初期化と形式の版の確認を行う。
 pub async fn open(url: &str) -> Result<SharedStore> {
+  let pool = connect(url).await?;
+  initialize(&pool)
+    .await
+    .map_err(initialization_failure)?;
+  Ok(Arc::new(PgStore { pool }))
+}
+
+/// 移行前の検査用。接続先が違っても未初期化の DB を変更しない。
+pub async fn open_existing(url: &str) -> Result<SharedStore> {
+  let pool = connect(url).await?;
+  let version: i32 = sqlx::query_scalar(
+    "SELECT version FROM sousarc_store_format WHERE singleton",
+  )
+  .fetch_one(&pool)
+  .await?;
+  ensure!(
+    version == FORMAT_VERSION,
+    "unsupported store format"
+  );
+  Ok(Arc::new(PgStore { pool }))
+}
+
+async fn connect(url: &str) -> Result<PgPool> {
   // SQLx の PostgreSQL ドライバーは URL のスキームを検査しない。
   let scheme = url
     .trim_start()
@@ -41,13 +64,9 @@ pub async fn open(url: &str) -> Result<SharedStore> {
       .into(),
     );
   }
-  let pool = PgPool::connect(url)
+  PgPool::connect(url)
     .await
-    .map_err(|error| sql_failure(CONNECT, &error))?;
-  initialize(&pool)
-    .await
-    .map_err(initialization_failure)?;
-  Ok(Arc::new(PgStore { pool }))
+    .map_err(|error| sql_failure(CONNECT, &error).into())
 }
 
 fn sql_failure(

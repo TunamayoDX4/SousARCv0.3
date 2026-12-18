@@ -27,7 +27,7 @@ export function hasAnchor(body: DocumentBody<boolean> | null, anchor: string, ki
     switch (node.type) {
       case 'section':
         return (kind !== 'table' && node.anchor === anchor) || node.children.some(matches)
-      case 'table': return kind !== 'section' && node.anchor === anchor
+      case 'table': return kind !== 'section' && node.header.metadata.key === anchor
       case 'quote': case 'collapse': case 'box': return node.children.some(matches)
       case 'list': return node.children.some(item => item.children.some(matches))
       default: return false

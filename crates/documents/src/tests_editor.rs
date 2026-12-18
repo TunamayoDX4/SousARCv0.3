@@ -43,7 +43,7 @@ pub(super) async fn post(
 
 pub(super) fn sample_body(text: &str) -> Document {
   from_mock(MONEY, &serde_json::to_vec(&json!({
-    "schema_version":1,"doc-root":{"type":"section","heading":{"level":1,"title":"文書内の題"},
+    "schema_version":9,"doc-root":{"type":"section","heading":{"level":1,"title":"文書内の題"},
       "children":[{"type":"paragraph","children":[{"type":"text","text":text}]}]}
   })).unwrap()).unwrap()
 }
@@ -895,11 +895,12 @@ async fn legacy_overviews_are_indexed_and_only_one_representative_is_returned()
 }
 
 #[tokio::test]
-async fn legacy_table_receipt_replays_and_only_a_body_write_stores_v4()
+async fn legacy_receipt_is_read_only_and_scoped_to_owner_and_target()
  {
   use sha2::{Digest, Sha256};
   let store: SharedStore = Arc::new(Memory::default());
   let owner = user("writer");
+  let stranger = user("other");
   let ns = namespace(&owner);
   let key = parse_key(MONEY).unwrap();
   let mut batch = Batch::default();
@@ -907,95 +908,62 @@ async fn legacy_table_receipt_replays_and_only_a_body_write_stores_v4()
   let mut book = entry(Kind::Book, "Tables", Some(&ws));
   book.key = MONEY.into();
   add_entry(&mut batch, ns, book.clone(), 0);
-
-  let old: serde_json::Value =
-    serde_json::from_str(include_str!(
-      "../../ssdf/tests/fixtures/legacy-table-update.json"
-    ))
-    .unwrap();
-  let stored = include_bytes!(
-    "../../ssdf/tests/fixtures/legacy-table-body.zst"
-  );
-  put(&mut batch, ns.body(key), stored.to_vec());
   let receipt = SaveReceipt {
     entry: book,
     revision: "6".into(),
   };
-  // Captured with the pre-v4 Operation::Update(MONEY, old) and named DTO.
-  let digest = "2ebbd3a52aaefe50bb76ba83159ac38c3d971938a7301706463b73ad00604506";
-  let fingerprint: [u8; 32] = std::array::from_fn(|i| {
-    u8::from_str_radix(&digest[2 * i..2 * i + 2], 16).unwrap()
-  });
   put(
     &mut batch,
     ns.receipt(&format!(
       "{:x}",
-      Sha256::digest(
-        old["request_id"].as_str().unwrap().as_bytes()
-      )
+      Sha256::digest(b"old-table-save")
     )),
     encode(
-      &json!({"receipt":receipt,"fingerprint":fingerprint}),
+      &json!({"receipt":receipt,"fingerprint":vec![0u8; 32]}),
     )
     .unwrap(),
   );
   assert!(store.commit(batch).await.unwrap());
-  let path = format!("/documents/{key}/edit");
   let app = writer_app(&store, MAX_BYTES);
-  let replay: SaveReceipt = msgpack(
-    post(&writer_app(&store, 1), &path, Some(&owner), &old)
-      .await,
-  )
-  .await;
-  assert_eq!(replay, receipt);
-  let mut other = old.clone();
-  other["body"]["doc-root"]["heading"]["title"] =
-    json!("different payload");
+  let path = format!(
+    "/documents/{key}/edit-receipt?mode=update&request_id=old-table-save"
+  );
+  let before = store.scan("documents/").await.unwrap();
+  let result: SaveReceipt =
+    msgpack(get(&app, &path, Some(&owner)).await).await;
+  assert_eq!(result, receipt);
   assert_eq!(
-    post(&app, &path, Some(&owner), &other).await.status(),
+    get(&app, &path, Some(&stranger)).await.status(),
+    StatusCode::NOT_FOUND
+  );
+  assert_eq!(
+    get(&app, &path.replace("update", "create"), Some(&owner))
+      .await
+      .status(),
     StatusCode::CONFLICT
   );
-
-  let canonical =
-    serde_json::from_value::<Document>(old["body"].clone())
-      .unwrap();
-  let expected = serde_json::to_value(&canonical).unwrap();
-  assert_eq!(expected["schema_version"], 4);
-  let read: serde_json::Value = msgpack(
-    get(&app, &format!("/documents/{key}"), Some(&owner)).await,
-  )
-  .await;
-  assert_eq!(read, expected);
-  let snapshot: EditSnapshot<serde_json::Value> =
-    msgpack(get(&app, &path, Some(&owner)).await).await;
-  assert_eq!(snapshot.revision, "0");
-  assert_eq!(snapshot.body.as_ref(), Some(&expected));
-  let _: SaveReceipt = msgpack(
+  assert_eq!(
+    get(
+      &app,
+      &path.replace("old-table-save", "not-sent"),
+      Some(&owner)
+    )
+    .await
+    .status(),
+    StatusCode::NO_CONTENT
+  );
+  let mut old = json!({"request_id":"old-table-save","base_revision":"0","body":sample_body("v9")});
+  old["body"]["schema_version"] = json!(4);
+  assert_eq!(
     post(
       &app,
-      &path,
+      &format!("/documents/{key}/edit"),
       Some(&owner),
-      &change("0", Some("Renamed"), None),
+      &old
     )
-    .await,
-  )
-  .await;
-  assert_eq!(
-    store.get(&ns.working_body(key)).await.unwrap(),
-    None
+    .await
+    .status(),
+    StatusCode::BAD_REQUEST
   );
-  let mut next = old;
-  next["request_id"] = json!("next-table-save");
-  next["base_revision"] = json!("1");
-  let saved: SaveReceipt =
-    msgpack(post(&app, &path, Some(&owner), &next).await).await;
-  assert_eq!(saved.revision, "2");
-  assert_eq!(
-    store.get(&ns.working_body(key)).await.unwrap(),
-    Some(pack(&canonical).unwrap())
-  );
-  assert_eq!(
-    store.get(&ns.body(key)).await.unwrap(),
-    Some(stored.to_vec())
-  );
+  assert_eq!(store.scan("documents/").await.unwrap(), before);
 }

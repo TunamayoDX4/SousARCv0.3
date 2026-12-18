@@ -1,5 +1,5 @@
 import type { EditableBody } from './reader/types.ts'
-import init, { analyze_overview, decode as decodeWasm, encode_write, summary_units, upgrade_table_body } from './generated/sousarc_ssdf.js'
+import init, { analyze_overview, decode as decodeWasm, encode_write, summary_units, validate_draft_body } from './generated/sousarc_ssdf.js'
 import { overviewProblem, summaryProblem } from './descriptions.ts'
 
 export interface OverviewAnalysis {
@@ -23,9 +23,9 @@ export async function decode(kind: string, bytes: Uint8Array) {
   return decodeWasm(kind, bytes)
 }
 
-export async function upgradeTableBody(body: EditableBody): Promise<EditableBody> {
+export async function validateDraftBody(body: EditableBody): Promise<EditableBody> {
   await load()
-  return upgrade_table_body(body)
+  return validate_draft_body(body)
 }
 
 export async function encodeWrite(kind: 'create' | 'update' | 'reorder' | 'movePage' | 'moveEntries' | 'library', value: unknown): Promise<Uint8Array> {

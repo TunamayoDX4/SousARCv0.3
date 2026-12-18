@@ -61,6 +61,7 @@ pub fn editor_router(
   Router::new()
     .route("/library/command", post(library::command))
     .route("/pages", post(create))
+    .route("/documents/{key}/edit-receipt", get(edit_receipt))
     .route("/workshops/{key}/tree/reorder", post(reorder))
     .route(
       "/workshops/{key}/tree/move-entries",
@@ -144,6 +145,74 @@ async fn snapshot(
     })
     .await
     .context("join editor snapshot task")?;
+  }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ReceiptMode {
+  Create,
+  Update,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReceiptQuery {
+  mode: ReceiptMode,
+  request_id: String,
+}
+
+/// A previous browser may have lost a response just before the SSDF cutover.
+/// Resolve the original receipt without accepting a legacy body or writing
+/// anything. Only an explicit 204 permits starting a new save attempt.
+async fn edit_receipt(
+  Owner { key: owner, .. }: Owner,
+  State(state): State<Editor>,
+  Path(key): Path<String>,
+  Query(query): Query<ReceiptQuery>,
+) -> ApiResult {
+  let target = parse_key(&key).ok_or(ApiError::NOT_FOUND)?;
+  if query.request_id.trim().is_empty() {
+    return Err(ApiError(StatusCode::BAD_REQUEST));
+  }
+  loop {
+    let mut attempt = WriteAttempt::load(
+      &state,
+      owner,
+      None,
+      target,
+      &BTreeMap::new(),
+      &query.request_id,
+    )
+    .await?;
+    editable(&attempt.catalog, target)?;
+    let result = match attempt.completed.take() {
+      None => StatusCode::NO_CONTENT.into_response(),
+      Some(completed) => {
+        let entry = &completed.receipt.entry;
+        let valid = match query.mode {
+          ReceiptMode::Create => {
+            entry.kind == Kind::Page
+              && entry.parent.as_deref().and_then(parse_key)
+                == Some(target)
+          }
+          ReceiptMode::Update => {
+            parse_key(&entry.key) == Some(target)
+          }
+        };
+        if !valid || completed.reservation.is_some() {
+          return Err(ApiError(StatusCode::CONFLICT));
+        }
+        editable(
+          &attempt.catalog,
+          parse_key(&entry.key).ok_or(ApiError::NOT_FOUND)?,
+        )?;
+        msgpack(&completed.receipt)?
+      }
+    };
+    if attempt.commit(&state.store).await? {
+      return Ok(result);
+    }
   }
 }
 
@@ -360,8 +429,7 @@ impl PreparedBody {
   }
 }
 
-// Apply to the body read by this transaction. A legacy replacement can
-// change the tree without having any way to express its authored links.
+// A full replacement may omit links to inherit authored references.
 fn patch_body(
   replacement: Option<Arc<PreparedBody>>,
   previous: Option<&Document>,
@@ -374,24 +442,21 @@ fn patch_body(
     let saved = previous?.explicit_links();
     (inherit_links && !saved.is_empty()).then(|| saved.to_vec())
   });
-  let supplied =
-    replacement.as_ref().map(|body| &body.document);
-  let upgraded =
-    supplied.and_then(|body| body.upgrade_to_match(previous?));
-  let mut document = match (upgraded, &links) {
-    (Some(body), _) => body,
-    (None, None) => return Ok(replacement),
-    (None, Some(links)) => match supplied.or(previous) {
-      Some(body) => body.clone(),
-      None if links.is_empty() => return Ok(None),
-      None => Document::empty_with_title(title)?,
-    },
+  let Some(links) = links else {
+    return Ok(replacement);
   };
-  if let Some(links) = links {
-    document
-      .set_explicit_links(links)
-      .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
-  }
+  let mut document = match replacement
+    .as_ref()
+    .map(|body| &body.document)
+    .or(previous)
+  {
+    Some(body) => body.clone(),
+    None if links.is_empty() => return Ok(None),
+    None => Document::empty_with_title(title)?,
+  };
+  document
+    .set_explicit_links(links)
+    .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
   Ok(Some(Arc::new(PreparedBody::new(document, limit)?)))
 }
 
@@ -588,8 +653,7 @@ impl Editor {
         continue;
       }
 
-      // A completed legacy request is replayable even when its upgraded body
-      // would exceed today's size or padding limit. Prepare new writes once.
+      // Prepare a new write only after ruling out a replay.
       if let Some(original) = change.body.take() {
         let limit = self.max_bytes;
         replacement = Some(

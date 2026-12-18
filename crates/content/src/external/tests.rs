@@ -43,7 +43,7 @@ fn entry(key: &str, title: &str) -> Value {
   json!({"key":key,"kind":"page","id":null,"title":title,"parent":null,"workshop":null,"scope":null})
 }
 fn doc() -> Value {
-  json!({"schema_version":4,"doc-root":{"type":"section","anchor":ROOT,"heading":{"level":1,"title":"Title"},"children":[{"type":"paragraph","key":PARAGRAPH,"children":[]}]}})
+  json!({"schema_version":9,"doc-root":{"type":"section","anchor":ROOT,"heading":{"level":1,"title":"Title"},"children":[{"type":"paragraph","key":PARAGRAPH,"children":[]}]}})
 }
 fn denied() -> Response {
   (

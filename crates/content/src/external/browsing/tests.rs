@@ -174,7 +174,7 @@ async fn authority(
     return Json(json!({
       "key":KEY,"revision":"r","version":"v",
       "metadata":{"entry":{"key":KEY,"kind":"page","title":"Visible"},"breadcrumbs":[],"tags":[]},
-      "body":{"schema_version":4,"doc-root":{"type":"section","anchor":ROOT,"heading":{"level":1,"title":"Focused section"},
+      "body":{"schema_version":9,"doc-root":{"type":"section","anchor":ROOT,"heading":{"level":1,"title":"Focused section"},
         "children":[{"type":"paragraph","key":"AAAAAAAAAAE","children":[]}]}}
     })).into_response();
   }

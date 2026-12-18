@@ -3960,6 +3960,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "sousarc-ssdf-migrate"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde_json",
+ "sousarc-documents",
+ "sousarc-postgres",
+ "sousarc-ssdf",
+ "sousarc-store",
+ "sousarc-transport",
+ "tokio",
+ "uuid",
+ "zstd",
+]
+
+[[package]]
 name = "sousarc-startup"
 version = "0.3.0"
 

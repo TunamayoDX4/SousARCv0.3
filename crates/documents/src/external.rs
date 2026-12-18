@@ -418,7 +418,7 @@ impl Generations {
   ) -> Result<DocumentVersion, ReadError> {
     let revision = catalog.version(key).revision;
     let mut hash = Sha256::new();
-    hash.update(b"sousarc-external-document-v1");
+    hash.update(b"sousarc-external-document-v2");
     hash.update(
       serde_json::to_vec(&(
         access.owner,
@@ -699,7 +699,7 @@ fn unpack_body(
         error.into()
       }
     })?;
-  // Legacy SSDF can expand when it is upgraded to the current schema.
+  // Check the canonical encoding as well as the stored payload.
   if sousarc_ssdf::encode(&document)?.len() > max_bytes {
     return Err(ReadError::TOO_LARGE);
   }

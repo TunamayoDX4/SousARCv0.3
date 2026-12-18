@@ -42,6 +42,7 @@ export function createEditorApi(decode: Decode, encode: Encode, fetcher = fetch)
     if (response.status === 401 && typeof window !== 'undefined') {
       window.dispatchEvent(new Event('sousarc-session-expired'))
     }
+    if (response.status === 204 && !bytes && kind === 'saveReceipt') return null
     if (!response.ok) throw new ReaderHttpError(response.status)
     if (response.headers.get('Content-Type')?.split(';', 1)[0].trim() !== 'application/msgpack') {
       throw new Error('Expected MessagePack')
@@ -64,6 +65,13 @@ export function createEditorApi(decode: Decode, encode: Encode, fetcher = fetch)
       if (snapshot.entry.key !== key) throw new Error('Unexpected document')
       return snapshot
     },
+    async findReceipt(command: EditorWrite, signal: AbortSignal): Promise<SaveReceipt | null> {
+      const key = command.mode === 'create' ? command.payload.parent_key : command.key
+      const params = new URLSearchParams({ mode: command.mode, request_id: command.payload.request_id })
+      const result = await request(editPath(key) + '-receipt?' + params, 'saveReceipt', signal)
+      if (result === null) return null
+      return checkedReceipt(command, result as SaveReceipt)
+    },
     async write(command: EditorWrite, signal: AbortSignal) {
       signal.throwIfAborted()
       let bytes: Uint8Array
@@ -74,12 +82,16 @@ export function createEditorApi(decode: Decode, encode: Encode, fetcher = fetch)
       }
       const path = command.mode === 'create' ? '/api/v1/pages' : editPath(command.key)
       const receipt = await request(path, 'saveReceipt', signal, bytes) as SaveReceipt
-      if (command.mode === 'create'
-        ? receipt.entry.kind !== 'page' || receipt.entry.parent !== command.payload.parent_key
-        : receipt.entry.key !== command.key) throw new Error('Unexpected save receipt')
-      return receipt
+      return checkedReceipt(command, receipt)
     },
   }
+}
+
+function checkedReceipt(command: EditorWrite, receipt: SaveReceipt): SaveReceipt {
+  if (command.mode === 'create'
+    ? receipt.entry.kind !== 'page' || receipt.entry.parent !== command.payload.parent_key
+    : receipt.entry.key !== command.key) throw new Error('Unexpected save receipt')
+  return receipt
 }
 
 export type EditorApi = ReturnType<typeof createEditorApi>

@@ -2,7 +2,7 @@ import { encodeBase64Url } from '../auth/encoding.ts'
 import { creationDescriptions, emptyDescriptions, type DescriptionInput } from '../descriptions.ts'
 import { ReaderHttpError } from '../reader/api.ts'
 import { hasAnchor } from '../reader/linkService.ts'
-import type { BlockNode, EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
+import type { EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
 import { openDraftStore, type DraftStore } from './draftStore.ts'
 import { createEditorApi, EditorInputError, type EditorApi, type EditorWrite } from './editorApi.ts'
 import { onEditorTabClosed } from './tabLifetime.ts'
@@ -57,6 +57,7 @@ type StoredRecord = StoredSession | CreatedPage
 
 interface Dependencies {
   api: EditorApi
+  validateDraft?: (body: EditableBody) => Promise<EditableBody>
   openStore: (owner: string) => Promise<DraftStore>
 }
 
@@ -73,7 +74,7 @@ function initialState(): EditorState {
 export function newBody(): EditableBody {
   const key = () => encodeBase64Url(crypto.getRandomValues(new Uint8Array(8)))
   return {
-    schema_version: 1,
+    schema_version: 9,
     'doc-root': {
       type: 'section', anchor: key(), heading: { level: 1, title: '本文' },
       children: [{ type: 'paragraph', key: key(), children: [] }],
@@ -121,23 +122,14 @@ function changed(draft: StoredDraft, base: StoredDraft, includeDescriptions = tr
       || (draft.overview_markdown ?? '') !== (base.overview_markdown ?? '')))
 }
 
-function preserveBodyVersion(body: EditableBody | null, saved: EditableBody | null | undefined) {
-  if (body && saved && body.schema_version < saved.schema_version) {
-    return { ...body, schema_version: saved.schema_version }
-  }
-  return body
-}
-
 function rebaseBody(draft: EditableBody | null, base: EditableBody | null, latest: EditableBody | null) {
   const content = equal(draft, base) ? latest : draft
   if (!content) return null
   // A prose edit can conflict with an independent change to authored links.
   const metadata = equal(content.metadata, base?.metadata) ? latest?.metadata : content.metadata
-  const schema_version = Math.max(content.schema_version, base?.schema_version ?? 1, latest?.schema_version ?? 1,
-    metadata === undefined ? 1 : 5) as EditableBody['schema_version']
-  if (schema_version === content.schema_version && equal(metadata, content.metadata)) return content
+  if (equal(metadata, content.metadata)) return content
   const { metadata: _previous, ...body } = content
-  return { ...body, schema_version, ...(metadata !== undefined && { metadata }) }
+  return { ...body, ...(metadata !== undefined && { metadata }) }
 }
 
 function normalizedTags(tags: Entry[] = []): Entry[] {
@@ -185,27 +177,38 @@ function replayCommand(command: EditorWrite, version: StoredSession['version']):
   return { mode: 'update', key: command.key, payload }
 }
 
-function containsTable(block: BlockNode<true>): boolean {
-  switch (block.type) {
-    case 'table': return true
-    case 'section': case 'quote': case 'box': case 'collapse': return block.children.some(containsTable)
-    case 'list': return block.children.some(item => item.children.some(containsTable))
-    default: return false
-  }
-}
+class DraftRecoveryError extends Error {}
 
-async function upgradeStoredTables(record: StoredSession): Promise<StoredSession> {
-  async function upgrade(draft: StoredDraft) {
-    const body = draft.body
-    if (!body || body.schema_version >= 4 || !containsTable(body['doc-root'])) return draft
-    const { upgradeTableBody } = await import('../wasm.ts')
-    return { ...draft, body: await upgradeTableBody(body) }
+async function prepareStored(record: StoredSession, services: Dependencies, signal: AbortSignal) {
+  // Inspect the durable record before modifying storage. A failed receipt
+  // lookup must never turn an uncertain create into a second create.
+  const old = (body?: EditableBody | null) => body != null && body.schema_version !== 9
+  const pending = record.pending
+  if (![record.base.body, record.draft.body, pending?.submitted.body, pending?.command.payload.body].some(old)) {
+    return { record, migrated: false, receipt: null, latest: null }
   }
-  // Upgrade editable snapshots together. The frozen pending command still identifies the original request.
-  const [base, draft, submitted] = await Promise.all([
-    upgrade(record.base), upgrade(record.draft), record.pending && upgrade(record.pending.submitted),
-  ])
-  return { ...record, base, draft, pending: record.pending && submitted && { ...record.pending, submitted } }
+  try {
+    const { upgradeSsdfV9 } = await import('../migration/ssdfV9.ts')
+    async function upgrade(draft: StoredDraft) {
+      if (!old(draft.body)) return draft
+      const body = await upgradeSsdfV9(draft.body)
+      return { ...draft, body: services.validateDraft ? await services.validateDraft(body) : body }
+    }
+    const [base, draft, submitted] = await Promise.all([
+      upgrade(record.base), upgrade(record.draft), pending && upgrade(pending.submitted),
+    ])
+    signal.throwIfAborted()
+    const receipt = pending && await services.api.findReceipt(pending.command, signal)
+    const latest = receipt && await services.api.load(receipt.entry.key, signal)
+    signal.throwIfAborted()
+    return {
+      record: { ...record, base, draft, pending: pending && submitted && receipt ? { ...pending, submitted } : null },
+      migrated: true, receipt, latest,
+    }
+  } catch (error) {
+    signal.throwIfAborted()
+    throw new DraftRecoveryError('旧下書きの変換または保存結果の確認ができません。元の下書きはこの端末に残っています。', { cause: error })
+  }
 }
 
 function belongsTo(record: StoredRecord | null, target: Pick<EditorTarget, 'mode' | 'entry'>): record is StoredSession {
@@ -223,6 +226,7 @@ async function draftCandidates(store: DraftStore, target: Pick<EditorTarget, 'mo
 }
 
 function loadError(error: unknown) {
+  if (error instanceof DraftRecoveryError) return error.message
   if (error instanceof ReaderHttpError && [401, 403, 404].includes(error.status)) {
     return 'この文書を編集する権限がないか、文書が見つかりません。'
   }
@@ -341,10 +345,10 @@ export class EditorSession {
     }
     signal.throwIfAborted()
     if (record) {
-      const restored = await upgradeStoredTables(record)
+      const restored = await prepareStored(record, this.services, signal)
       signal.throwIfAborted()
-      this.adopt(restored, parent)
-      if (record.version === 1) await this.persist()
+      this.adoptPrepared(restored, parent)
+      if (restored.migrated || record.version === 1) await this.persist()
     } else {
       const draft: EditorDraft = parent
         ? { mode: 'create', entry: parent, title: '', id: '', body: newBody(), tags: [], ...emptyDescriptions }
@@ -356,6 +360,15 @@ export class EditorSession {
       this.publish({ recoveredReceipt: { entry: this.latest.entry, revision: this.latest.revision } })
     }
     await this.listCandidates()
+  }
+
+  private adoptPrepared(restored: Awaited<ReturnType<typeof prepareStored>>, parent?: Entry) {
+    if (restored.latest) this.latest = restored.latest
+    this.adopt(restored.record, parent)
+    if (restored.receipt && this.pendingSave) {
+      this.accept(restored.receipt, this.pendingSave)
+      if (this.target.mode === 'create') this.publish({ recoveredReceipt: restored.receipt })
+    }
   }
 
   /** 文書の版だけでは送信済みの要求を特定できないため、保留中の要求は自身の応答で確定する。 */
@@ -429,11 +442,11 @@ export class EditorSession {
       let parent: Entry | undefined
       if (draft.mode === 'update') snapshot = await this.services.api.load(draft.entry.key, this.abort.signal)
       else parent = await this.services.api.parent(draft.entry.key, this.abort.signal)
-      const restored = await upgradeStoredTables(row.value)
+      const restored = await prepareStored(row.value, this.services, this.abort.signal)
       this.abort.signal.throwIfAborted()
       if (this.state.draft !== draft || this.state.saving || this.pendingSave) return
       this.latest = snapshot
-      this.adopt(restored, parent)
+      this.adoptPrepared(restored, parent)
       await this.persist()
     } catch (error) {
       this.publish({ problem: loadError(error) })
@@ -455,7 +468,7 @@ export class EditorSession {
   descriptionChanged(field: keyof DescriptionInput) {
     return this.state.draft?.[field] !== this.base?.[field]
   }
-  changeBody = (body: EditableBody) => this.update({ body: preserveBodyVersion(body, this.base?.body) })
+  changeBody = (body: EditableBody) => this.update({ body })
   changeTag = (tag: Entry, assigned: boolean) => {
     const draft = this.state.draft
     if (!draft || draft.mode !== 'update' || draft.entry.kind === 'tag' || tag.kind !== 'tag') return
@@ -574,7 +587,7 @@ export class EditorSession {
     const draft = {
       ...this.base,
       title: current.title === submitted.title ? this.base.title : current.title,
-      body: equal(current.body, submitted.body) ? this.base.body : preserveBodyVersion(current.body, this.base.body),
+      body: equal(current.body, submitted.body) ? this.base.body : current.body,
       short_summary: current.short_summary === submitted.short_summary ? this.base.short_summary : current.short_summary,
       overview_markdown: current.overview_markdown === submitted.overview_markdown ? this.base.overview_markdown : current.overview_markdown,
       tags: mergeTags(current.tags, submitted.tags, this.base.tags),
@@ -685,7 +698,10 @@ export function getEditorSession(owner: string, target: EditorTarget): EditorSes
   }
   let cached = owned.get(target.sessionId)
   if (!cached) {
-    cached = { editor: new EditorSession(owner, target, { api: editorApi, openStore: openDraftStore }) }
+    cached = { editor: new EditorSession(owner, target, {
+      api: editorApi, openStore: openDraftStore,
+      validateDraft: async body => (await import('../wasm.ts')).validateDraftBody(body),
+    }) }
     owned.set(target.sessionId, cached)
   }
   cached.closing = undefined

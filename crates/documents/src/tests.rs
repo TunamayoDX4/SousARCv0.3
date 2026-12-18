@@ -532,7 +532,7 @@ async fn tag_membership_and_assignment_follow_their_own_scopes()
     0,
   );
   let global_body = json!({
-    "schema_version": 1,
+    "schema_version": 9,
     "doc-root": {
       "type": "section",
       "heading": {"level": 1, "title": "公開の説明"},
