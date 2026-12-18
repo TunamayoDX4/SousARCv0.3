@@ -62,7 +62,7 @@
     "rows": [
       {"type":"table_row","key":"AAAAAAAAAAI","cols":[
         {"type":"table_cell","key":"AAAAAAAAAAM","rowspan":2,"colspan":2,"children":[
-          {"type":"paragraph","key":"AAAAAAAAAAQ","children":[{"type":"text","key":"AAAAAAAAAAU","text":"月影"}]}
+          {"type":"text","key":"AAAAAAAAAAU","text":"月影"}
         ]},
         {"type":"dummy","count":1}
       ]},
@@ -72,15 +72,15 @@
 }
 ```
 
-表の識別子は `header.metadata.key` に保存します。表の `header.metadata`、`header.settings`、`body.rows`、行の `cols` は必須です。セルの `children` は段落または画像を1件以上持ちます。実セルの幅・高さは `colspan`・`rowspan`（省略時1）で示し、結合が覆う残りの座標は行ごとにまとめた `dummy` の `count` で表します。dummy にキーやノードハンドルはありません。
+表の識別子は `header.metadata.key` に保存します。表の `header.metadata`、`header.settings`、`body.rows`、行の `cols` は必須です。セルの `children` はインライン配列です。空セルは `[]` にします。実セルの幅・高さは `colspan`・`rowspan`（省略時1）で示し、結合が覆う残りの座標は行ごとにまとめた `dummy` の `count` で表します。dummy にキーやノードハンドルはありません。
 
 部分編集では、表の `first_child`・`last_child` は `body.rows`、行では `cols`、実セルでは `children` を対象にします。行・実セル・段落などの `before`・`after` は該当する配列内での挿入位置です。仮IDは表の metadata.key、行・実セル・段落・画像・インラインの key に指定できます。置換では対象のキーを引き継ぎ、置換部分木の既存キーを再利用できます。バッチ終了時に本文全体の結合座標、キーの一意性、セルの内容を検証し、不正な要求には400を返します。例えば表に1行を追加する操作は次の形式です。
 
 ```json
 {"op":"insert","target":"AAAAAAAAAAE","position":"last_child","node":{
   "type":"table_row","cols":[
-    {"type":"table_cell","children":[{"type":"paragraph","children":[]}]},
-    {"type":"table_cell","children":[{"type":"paragraph","children":[]}]}
+    {"type":"table_cell","children":[]},
+    {"type":"table_cell","children":[]}
   ]
 }}
 ```
@@ -89,9 +89,9 @@
 
 ### 画像を含む本文の編集と出力
 
-[画像ブロック](images.md#ssdf-と外部連携)は本文・表セル内に保存できます。外部 API と MCP は、同じ文書に既にある `image_key` と表示設定を SSDF として読み書きできます。画像の管理・原本の取得は本人の Web 画面に限定されます。書き込み権限があっても、その文書で使っていない画像 UUID を追加すると403になります。削除済みの参照も維持できます。
+[画像](images.md#ssdf-と外部連携)はブロックの `image` と、段落・実セルの直下に置く `inline_image` があります。親が変わる配置変更は共通の祖先の部分木または全文を更新し、画像のノードキーを引き継ぎます。外部 API と MCP は、同じ文書に既にある `image_key` と表示設定を SSDF として読み書きできます。画像の管理・原本の取得は本人の Web 画面に限定されます。書き込み権限があっても、その文書で使っていない画像 UUID を追加すると403になります。削除済みの参照も維持できます。
 
-平文と Markdown は代替テキストと画像要素の説明を書き出し、HTML ではこれらを `figure` 内に置きます。出力に原本や配信用 URL は含めません。
+平文と Markdown は代替テキストと画像要素の説明を書き出し、HTML ではブロック画像に `figure`、インライン画像に `span` を使います。出力に原本や配信用 URL は含めません。
 
 ### 枠・ルビ・色の保存と出力
 
