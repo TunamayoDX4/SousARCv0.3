@@ -247,20 +247,20 @@ fn matches_table_and_descendants_through_rows_and_cols() {
     "type":"table","header":{"metadata":{"key":"AAAAAAAAAAM"},"settings":{}},
     "body":{"rows":[{"type":"table_row","key":"AAAAAAAAAAQ","cols":[
       {"type":"table_cell","key":"AAAAAAAAAAU","colspan":2,"children":[
-        {"type":"paragraph","key":"AAAAAAAAAAY","children":[{"type":"text","key":"AAAAAAAAAAc","text":"Cell"}]}
+        {"type":"strong","key":"AAAAAAAAAAY","children":[{"type":"text","key":"AAAAAAAAAAc","text":"Cell"}]}
       ]},
       {"type":"dummy","count":1}
     ]}]}
   });
   let row = &table["body"]["rows"][0];
   let cell = &row["cols"][0];
-  let paragraph = &cell["children"][0];
+  let strong = &cell["children"][0];
   for (key, expected) in [
     ("AAAAAAAAAAM", &table),
     ("AAAAAAAAAAQ", row),
     ("AAAAAAAAAAU", cell),
-    ("AAAAAAAAAAY", paragraph),
-    ("AAAAAAAAAAc", &paragraph["children"][0]),
+    ("AAAAAAAAAAY", strong),
+    ("AAAAAAAAAAc", &strong["children"][0]),
   ] {
     assert_eq!(find_node(&table, key), Some(expected));
   }
