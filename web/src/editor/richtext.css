@@ -173,8 +173,6 @@
 .richtext-body a { color: var(--green); text-decoration: underline; }
 .richtext-body a:not([href]) { text-decoration: underline wavy #971a1a; }
 .richtext-body :is(td, th, caption) { white-space: pre-wrap; }
-.richtext-body .reader-table :is(td, th) > .editor-image { margin-block: 0 .5em; }
-.richtext-body .reader-table :is(td, th) > .editor-image:last-child { margin-block-end: 0; }
 .richtext-body .reader-table .table-cell-selected {
   background-color: #dfe9fb;
   outline: 2px solid var(--focus);

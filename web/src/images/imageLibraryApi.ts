@@ -1,5 +1,5 @@
 import { imageMediaType } from './imageLibraryModel.ts'
-import { imageDeletedEvent, imageUrl, type AccountImage, type ImageList } from './types.ts'
+import { imageDeletedEvent, imageUrl, trackDeletedImages, type AccountImage, type ImageList } from './types.ts'
 
 const base = '/api/v1/images'
 const csrfHeader = 'X-SousARC-CSRF'
@@ -93,7 +93,10 @@ export async function saveImageMetadata(image: AccountImage, metadata: ImageMeta
 export async function deleteImage(image: AccountImage, signal: AbortSignal): Promise<void> {
   const response = await write(imageUrl(image.key) + '/delete', { revision: image.revision }, signal)
   if (response.status !== 204) throw new ImageLibraryError('connection')
-  if (!signal.aborted) window.dispatchEvent(new CustomEvent(imageDeletedEvent, { detail: image.key }))
+  if (!signal.aborted) {
+    trackDeletedImages(window)
+    window.dispatchEvent(new CustomEvent(imageDeletedEvent, { detail: image.key }))
+  }
 }
 
 export function uploadImage(requestId: string, file: File, metadata: ImageMetadata, signal: AbortSignal,

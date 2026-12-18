@@ -87,7 +87,7 @@ test('v9 reader renders inline content in real cells and links their headers', a
   assert.match(markup, /data-anchor="AAAAAAAAAAE" data-table-id="moon_1" data-table-name="月の名前"/)
   assert.match(markup, /<caption>月の名前<\/caption><thead><tr><th[^>]+colSpan="2"[^>]+scope="col">見出し<\/th><\/tr><\/thead>/)
   assert.match(markup, /<td[^>]+rowSpan="2"[^>]+headers="reader-anchor-7-AAAAAAAAAAE-header-0-0">段落1<br\/><strong>段落2<\/strong><\/td>/)
-  assert.match(markup, /<td\b[^>]*>(?:(?!<\/td>).)*<img[^>]+alt="セル画像"[^>]*\/>/)
+  assert.match(markup, /<td\b[^>]*><span class="reader-inline-image"><img[^>]+alt="セル画像"[^>]*\/>/)
   assert.doesNotMatch(markup, /<(?:p|figure|figcaption)\b/)
   assert.doesNotMatch(markup, />画像の説明</)
   assert.equal(markup.match(/<td\b/g)?.length, 3)

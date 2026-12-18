@@ -27,6 +27,7 @@ function renderText(text: string): ReactNode {
 function renderInline(nodes: InlineNode<boolean>[]): ReactNode {
   return nodes.map((node, index) => {
     switch (node.type) {
+      case 'inline_image': return <ImageFigure key={node.key ?? index} settings={node} inline />
       case 'text': return <Fragment key={index}>{renderText(node.text)}</Fragment>
       case 'code': return <code key={index}>{renderText(node.text)}</code>
       case 'strong': return <strong key={index}>{renderInline(node.children)}</strong>
@@ -59,11 +60,11 @@ function renderTable(node: Extract<BlockNode<boolean>, { type: 'table' }>, tabId
         const spans = { rowSpan: rowspan, colSpan: colspan }
         if (isTableHeader(position, row, col)) {
           return <th key={col} id={headerId(row, col)} {...spans} scope={position === 'first_row' ? 'col' : 'row'}>
-            {renderBlocks(cell.children, tabId)}
+            {renderInline(cell.children)}
           </th>
         }
         const header = headerAt(layout, position, row, col)
-        return <td key={col} {...spans} headers={header && headerId(header.row, header.col)}>{renderBlocks(cell.children, tabId)}</td>
+        return <td key={col} {...spans} headers={header && headerId(header.row, header.col)}>{renderInline(cell.children)}</td>
       })}
     </tr>
   ))

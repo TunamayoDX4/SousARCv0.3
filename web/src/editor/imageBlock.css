@@ -1,4 +1,4 @@
-.richtext-body .editor-image {
+.richtext-body :is(.editor-image, .editor-inline-image) {
   margin: 0;
   cursor: pointer;
 }
@@ -9,12 +9,24 @@
   height: auto;
 }
 
-.editor-image [hidden] { display: none; }
+.editor-inline-image img {
+  display: inline;
+  max-width: 100%;
+  height: auto;
+  vertical-align: baseline;
+}
+
+:is(.editor-image, .editor-inline-image) [hidden] { display: none; }
 
 .editor-image-fallback {
   padding: .75rem;
   border: 1px dashed var(--border);
 }
+
+.editor-inline-image .editor-image-fallback { padding: 0 .25em; }
+
+.editor-inline-image.ProseMirror-selectednode { outline: none; }
+.editor-inline-image.ProseMirror-selectednode > :not([hidden]) { outline: 2px solid var(--focus); }
 
 .editor-image figcaption, .editor-image-fallback {
   white-space: pre-wrap;

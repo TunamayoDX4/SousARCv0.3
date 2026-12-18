@@ -35,10 +35,25 @@ export function imageUrl(key: string): string {
 
 export const imageDeletedEvent = 'sousarc-image-deleted'
 
+const deletedByWindow = new WeakMap<Window, Set<string>>()
+
+/** Keep deleted references unavailable even when a reader or editor view is remounted. */
+export function trackDeletedImages(owner: Window) {
+  const known = deletedByWindow.get(owner)
+  if (known) return known
+  const deleted = new Set<string>()
+  owner.addEventListener(imageDeletedEvent, event => {
+    const key = (event as CustomEvent<unknown>).detail
+    if (typeof key === 'string') deleted.add(key)
+  })
+  deletedByWindow.set(owner, deleted)
+  return deleted
+}
+
 /** Bound the same original in both the editor and the reader, without cropping. */
-export function imageBounds(thumbnail?: ImageSettings['thumbnail']) {
+export function imageBounds(thumbnail?: ImageSettings['thumbnail'], maxWidth = '100%') {
   return {
-    maxWidth: thumbnail?.width ? `min(100%, ${thumbnail.width})` : '100%',
+    maxWidth: thumbnail?.width ? `min(${maxWidth}, ${thumbnail.width})` : maxWidth,
     maxHeight: thumbnail?.height ?? '',
   }
 }

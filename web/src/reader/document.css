@@ -235,10 +235,13 @@ h3.reader-heading {
 
 .reader-content p {
   text-indent: 1em;
+  /* Reserve the paragraph indent so an image on its first line cannot overflow. */
+  --inline-image-width: max(0px, calc(100% - 1em));
 }
 
 .reader-content :is(li, blockquote) p {
   text-indent: 0;
+  --inline-image-width: 100%;
 }
 
 .reader-content strong { font-weight: 750; }
@@ -307,9 +310,6 @@ h3.reader-heading {
   text-align: start;
   vertical-align: top;
 }
-
-.reader-table :is(td, th) > :is(p, figure) { margin-block: 0 .5em; }
-.reader-table :is(td, th) > :last-child { margin-block-end: 0; }
 
 .reader-table th {
   background: rgb(63 183 63 / 12%);

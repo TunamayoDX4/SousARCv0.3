@@ -1,23 +1,9 @@
-import type { NodeSpec } from 'prosemirror-model'
-import type { NodeViewConstructor } from 'prosemirror-view'
-import { imageBounds, imageDeletedEvent, imageUrl, type ImageSettings } from '../images/types.ts'
+import type { Node, NodeSpec } from 'prosemirror-model'
+import type { EditorView, NodeView, NodeViewConstructor } from 'prosemirror-view'
+import { imageBounds, imageDeletedEvent, imageUrl, trackDeletedImages, type ImageSettings } from '../images/types.ts'
 import { parseClipboardImage } from './imageSettings.ts'
 
-const deletedByWindow = new WeakMap<Window, Set<string>>()
-
-export function trackDeletedImages(owner: Window) {
-  const known = deletedByWindow.get(owner)
-  if (known) return known
-  const deleted = new Set<string>()
-  // Undo, paste, or a tab remount can rebuild a view after the event while
-  // the browser still holds the original image.
-  owner.addEventListener(imageDeletedEvent, event => {
-    const key = (event as CustomEvent<unknown>).detail
-    if (typeof key === 'string') deleted.add(key)
-  })
-  deletedByWindow.set(owner, deleted)
-  return deleted
-}
+export { trackDeletedImages } from '../images/types.ts'
 
 export function readImageSettings(attrs: Record<string, unknown>): ImageSettings {
   const { image_key, viewer_enabled, alt, element_description, thumbnail } = attrs as unknown as ImageSettings
@@ -38,18 +24,18 @@ export const imageSpec: NodeSpec = {
   },
 }
 
-export const imageBlockView: NodeViewConstructor = (node, view) => {
+function imageView(node: Node, view: EditorView, inline: boolean): NodeView {
   const owner = view.dom.ownerDocument
   const window = owner.defaultView
-  const dom = owner.createElement('figure')
-  dom.className = 'editor-image'
+  const dom = owner.createElement(inline ? 'span' : 'figure')
+  dom.className = inline ? 'editor-inline-image' : 'editor-image'
   const img = dom.appendChild(owner.createElement('img'))
   img.draggable = false
   img.loading = 'lazy'
-  const fallback = dom.appendChild(owner.createElement('div'))
+  const fallback = dom.appendChild(owner.createElement(inline ? 'span' : 'div'))
   fallback.className = 'editor-image-fallback'
   fallback.hidden = true
-  const caption = dom.appendChild(owner.createElement('figcaption'))
+  const caption = inline ? null : dom.appendChild(owner.createElement('figcaption'))
   const key = node.attrs.image_key
 
   function unavailable() {
@@ -61,10 +47,12 @@ export const imageBlockView: NodeViewConstructor = (node, view) => {
   }
   function render(settings: ImageSettings) {
     img.alt = settings.alt
-    Object.assign(img.style, imageBounds(settings.thumbnail))
+    Object.assign(img.style, imageBounds(settings.thumbnail, inline ? 'var(--inline-image-width, 100%)' : '100%'))
     fallback.textContent = settings.alt || '画像を表示できません。'
-    caption.textContent = settings.element_description
-    caption.hidden = !settings.element_description
+    if (caption) {
+      caption.textContent = settings.element_description
+      caption.hidden = !settings.element_description
+    }
   }
 
   render(readImageSettings(node.attrs))
@@ -87,3 +75,6 @@ export const imageBlockView: NodeViewConstructor = (node, view) => {
     },
   }
 }
+
+export const imageBlockView: NodeViewConstructor = (node, view) => imageView(node, view, false)
+export const inlineImageView: NodeViewConstructor = (node, view) => imageView(node, view, true)
