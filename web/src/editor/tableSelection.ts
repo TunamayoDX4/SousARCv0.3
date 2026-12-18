@@ -1,10 +1,11 @@
 import { Fragment, Slice, type Node as PMNode, type ResolvedPos } from 'prosemirror-model'
-import { NodeSelection, Plugin, Selection, SelectionRange, TextSelection, type Command } from 'prosemirror-state'
+import { NodeSelection, Plugin, Selection, SelectionRange, TextSelection, type Command, type Transaction } from 'prosemirror-state'
 import type { Mappable } from 'prosemirror-transform'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 import { cellAtPosition, makeTable, selectedTable, tableIndex, type CellSlot } from './tableModel.ts'
 import { schema } from './schema.ts'
 import { cellStartSelection } from './tableCellContent.ts'
+import { inlineCellSlice, rejectedTableSlice } from './tableClipboard.ts'
 
 export function cellRectangle(owners: readonly CellSlot[], anchor: CellSlot, head: CellSlot) {
   const top = Math.min(anchor.row, head.row), left = Math.min(anchor.col, head.col)
@@ -74,6 +75,29 @@ export class TableRangeSelection extends Selection {
     return rangeBookmark(json.anchor, json.head).resolve(doc)
   }
 
+  // Replace only the inline content of the selected owners. Schema fitting a
+  // block slice at a cell boundary could otherwise split or remove the table.
+  replace(tr: Transaction, content = Slice.empty) {
+    if (content !== Slice.empty) {
+      if (this.area.rect.partial.length) return
+      content = inlineCellSlice(content)
+      if (content === rejectedTableSlice || !content.size) return
+    }
+    const mapFrom = tr.steps.length
+    const [{ $from, $to }, ...rest] = this.ranges
+    tr.replace($from.pos, $to.pos, content)
+    const end = $from.pos + content.size, afterHead = tr.steps.length
+    for (const range of rest) {
+      const mapping = tr.mapping.slice(mapFrom)
+      tr.replace(mapping.map(range.$from.pos), mapping.map(range.$to.pos), Slice.empty)
+    }
+    tr.setSelection(TextSelection.create(tr.doc, tr.mapping.slice(afterHead).map(end)))
+  }
+
+  replaceWith(tr: Transaction, node: PMNode) {
+    this.replace(tr, new Slice(Fragment.from(node), 0, 0))
+  }
+
   content() {
     const { table, rect } = this.area
     if (rect.partial.length) return Slice.empty
@@ -108,26 +132,15 @@ export function tableRange(selection: Selection) {
     ? TableRangeSelection.between(selection.$anchor, selection.$head) : null
 }
 
-// Walk selected owners directly, including every paragraph within each cell.
-export function cellParagraphRanges(selection: TableRangeSelection) {
-  return selection.ranges.flatMap(({ $from }) => {
-    const paragraphs: { from: number; to: number; nodes: readonly PMNode[] }[] = []
-    $from.parent.forEach((block, offset) => {
-      if (block.type !== schema.nodes.paragraph) return
-      const from = $from.pos + offset + 1
-      paragraphs.push({ from, to: from + block.content.size, nodes: block.children })
-    })
-    return paragraphs
-  })
-}
-
-// Coordinates in cell padding can resolve between blocks. An image is
-// selectable even when the cell has no textblock.
+// An image-only cell has no text to place a caret in. For mixed cells the
+// caret must remain reachable on either side of an inline image.
 export function cellPointSelection(point: ResolvedPos): Selection {
-  if (point.parent.isTextblock) return new TextSelection(point)
-  if (point.nodeAfter?.type === schema.nodes.image) return NodeSelection.create(point.doc, point.pos)
-  if (point.nodeBefore?.type === schema.nodes.image) return NodeSelection.create(point.doc, point.pos - point.nodeBefore.nodeSize)
-  return Selection.near(point, point.nodeAfter ? 1 : -1)
+  const image = schema.nodes.inline_image
+  if (cellAtPosition(point) && point.parent.childCount && point.parent.children.every(node => node.type === image)) {
+    if (point.nodeAfter?.type === image) return NodeSelection.create(point.doc, point.pos)
+    if (point.nodeBefore?.type === image) return NodeSelection.create(point.doc, point.pos - point.nodeBefore.nodeSize)
+  }
+  return point.parent.isTextblock ? new TextSelection(point) : Selection.near(point)
 }
 
 export function extendCellRange(dr: number, dc: number): Command {
@@ -149,15 +162,32 @@ export function extendCellRange(dr: number, dc: number): Command {
 // A partial overlap has no rectangular table slice. Keep a failed copy/cut
 // from overwriting the clipboard or removing the original cell contents.
 function rejectPartialCopy(view: EditorView, event: ClipboardEvent) {
-  const selection = view.state.selection
-  if (!(selection instanceof TableRangeSelection) || !selection.area.rect.partial.length) return false
+  const selection = tableRange(view.state.selection)
+  if (!selection?.area.rect.partial.length) return false
+  event.preventDefault()
+  return true
+}
+
+// The cell pointer handler places a text caret for mixed cells so dragging
+// across an image remains possible. A completed click on the actual image
+// selects the atom, while a drag's nonempty text or rectangle range survives.
+function selectCellImage(view: EditorView, event: MouseEvent) {
+  if (!view.editable || event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false
+  const { selection, doc } = view.state
+  if (!selection.empty && !(selection instanceof NodeSelection)) return false
+  const image = (event.target as Element | null)?.closest?.('.editor-inline-image')
+  if (!image || !view.dom.contains(image)) return false
+  const pos = view.posAtDOM(image, 0)
+  if (doc.nodeAt(pos)?.type !== schema.nodes.inline_image || !cellAtPosition(doc.resolve(pos))) return false
+  const next = NodeSelection.create(doc, pos)
+  if (!selection.eq(next)) view.dispatch(view.state.tr.setSelection(next).setMeta('pointer', true))
   event.preventDefault()
   return true
 }
 
 export const tableSelectionPlugin = new Plugin({
   props: {
-    handleDOMEvents: { copy: rejectPartialCopy, cut: rejectPartialCopy },
+    handleDOMEvents: { copy: rejectPartialCopy, cut: rejectPartialCopy, click: selectCellImage },
     createSelectionBetween(_view, $anchor, $head) { return TableRangeSelection.between($anchor, $head) },
     decorations(state) {
       const selection = state.selection

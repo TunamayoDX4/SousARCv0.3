@@ -193,15 +193,15 @@ test('a copied compound or partially selected ruby gets a distinct key per paste
 })
 
 test('rectangle colors apply to text in every selected cell and skip empty cells', () => {
-  const cell = (...nodes: PMNode[]) => n.table_cell.create({ key: newKey() }, paragraph(...nodes))
+  const cell = (...nodes: PMNode[]) => n.table_cell.create({ key: newKey() }, nodes)
   const row = (...cells: PMNode[]) => n.table_row.create({ key: newKey() }, cells)
-  const image = n.image.create({ key: newKey(), image_key: '01234567-89ab-7cde-8fab-0123456789ab' })
-  const mixed = n.table_cell.create({ key: newKey() }, [paragraph(text('星空')), image, paragraph(text('星影'))])
+  const image = n.inline_image.create({ key: newKey(), image_key: '01234567-89ab-7cde-8fab-0123456789ab' })
+  const mixed = cell(text('星空'), image, text('星影'))
   const table = makeTable(newKey(), 'first_row', n.caption.create(null, schema.text('表題')), [
     row(cell(text('月影')), cell()), row(cell(n.hard_break.create()), mixed),
   ])
   const e = edit(paragraph(text('外')), table, paragraph(text('外')))
-  const header = e.at('table_header') + 1, last = e.at('table_cell', 1) + 1
+  const header = e.at('table_header'), last = e.at('table_cell', 1)
   e.select(header, header + 2)
   e.run(applyRuby('つきかげ'))
   e.run(applyColor('text_color', red))
@@ -214,13 +214,13 @@ test('rectangle colors apply to text in every selected cell and skip empty cells
   e.run(applyColor('background_color', yellow))
   assert.equal(colorSelection(e.state, 'text_color'), blue)
   assert.equal(colorSelection(e.state, 'background_color'), yellow)
-  const after = e.doc.resolve(last).node(-1)
+  const after = e.doc.resolve(last).parent
   assert.deepEqual(after.child(1).toJSON(), image.toJSON())
-  assert.equal(m.text_color.isInSet(after.child(2).firstChild!.marks)?.attrs.color, blue)
+  assert.equal(m.text_color.isInSet(after.child(2).marks)?.attrs.color, blue)
   assert.ok(e.state.selection.eq(selection))
   checkRuby(e.doc, 'つきかげ', '月影')
-  assert.deepEqual(wrappers(e.doc.resolve(e.at('table_cell') + 1).parent.firstChild!.marks), [])
-  assert.deepEqual(e.doc.resolve(e.at('table_header', 1) + 1).parent.children, [])
+  assert.deepEqual(wrappers(e.doc.resolve(e.at('table_cell')).parent.firstChild!.marks), [])
+  assert.deepEqual(e.doc.resolve(e.at('table_header', 1)).parent.children, [])
   e.run(applyColor('background_color', null))
   assert.equal(colorSelection(e.state, 'background_color'), null)
   e.run(undo)
@@ -268,3 +268,39 @@ test('a selection crossing only part of an existing ruby cannot split its readin
   }
   checkRuby(e.doc, 'つきかげ', '月影')
 })
+
+for (const target of ['paragraph', 'table_cell', 'table_header'] as const) {
+  test(`${target} allows a ruby beside an image but rejects a reading spanning it`, () => {
+    const image = n.inline_image.create({ key: newKey(), image_key: '01234567-89ab-7cde-8fab-0123456789ab' })
+    const content = [text('月影'), image, text('星空')]
+    const block = target === 'paragraph' ? paragraph(...content) : makeTable(newKey(),
+      target === 'table_header' ? 'first_row' : 'none', null,
+      [n.table_row.create({ key: newKey() }, n.table_cell.create({ key: newKey() }, content))])
+    const e = edit(block)
+    const start = e.at(target)
+    e.select(start, start + 5)
+    assert.equal(rubySelection(e.state), null)
+    assert.equal(applyRuby('つきかげ')(e.state, e.dispatch), false)
+    e.run(applyColor('text_color', blue))
+    e.run(applyColor('background_color', yellow))
+    assert.equal(colorSelection(e.state, 'text_color'), blue)
+    assert.equal(colorSelection(e.state, 'background_color'), yellow)
+    assert.deepEqual(e.doc.nodeAt(start + 2)?.toJSON(), image.toJSON())
+    e.select(start + 2, start + 3)
+    assert.equal(colorSelection(e.state, 'text_color'), undefined)
+    assert.equal(applyColor('text_color', red)(e.state, e.dispatch), false)
+    e.select(start, start + 2)
+    e.run(applyRuby('つきかげ'))
+    const key = checkRuby(e.doc, 'つきかげ', '月影')
+    e.select(start + 3, start + 5)
+    e.run(applyRuby('ほしぞら'))
+    assert.deepEqual(rubies(e.doc).map(({ base, reading }) => [base, reading]),
+      [['月影', 'つきかげ'], ['星空', 'ほしぞら']])
+    assert.notEqual(rubies(e.doc)[1].key, key)
+    e.select(start + 1, start + 4)
+    assert.equal(rubySelection(e.state), null)
+    assert.equal(applyRuby('よみ')(e.state, e.dispatch), false)
+    e.run(undo)
+    assert.equal(checkRuby(e.doc, 'つきかげ', '月影'), key)
+  })
+}

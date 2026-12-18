@@ -5,6 +5,8 @@ import { parseLinkSource, resolveLink, type LinkSource, type ResolvedLink } from
 import { applyLinkPaste, linkPasteHandler, pasteUnlinkedLabel, type LinkPasteHandler } from './editorLinkPaste.ts'
 import { tableRange } from './tableSelection.ts'
 import { schema } from './schema.ts'
+import { cellAtPosition } from './tableModel.ts'
+import { inlineCellSlice, rejectedTableSlice } from './tableClipboard.ts'
 import type { ClipboardOperation } from './editorMenuConfig.ts'
 import type { TableAxis, TableAxisActions, TableAxisTarget } from './tableAxisActions.ts'
 
@@ -25,18 +27,6 @@ const plainPastes = new WeakMap<EditorView, boolean>()
 function partialRectangle(state: EditorState) {
   const { selection } = state
   return !!tableRange(selection)?.area.rect.partial.length
-}
-
-// An open clipboard wrapper may just describe the source paragraph's context.
-function cellPasteContent(slice: Slice) {
-  let { content, openStart, openEnd } = slice
-  while (openStart > 0 && openEnd > 0 && content.childCount === 1 && !content.firstChild!.isTextblock) {
-    content = content.firstChild!.content
-    openStart--
-    openEnd--
-  }
-  const { paragraph, image } = schema.nodes
-  return content.content.every(node => node.isInline || node.type === paragraph || node.type === image)
 }
 
 export const editorClipboardGuard = new Plugin({
@@ -62,12 +52,30 @@ export const editorClipboardGuard = new Plugin({
       // Unsupported HTML can parse to an empty slice and erase selected contents.
       const rectangle = tableRange(view.state.selection)
       if (slice.size <= 0 || rectangle?.area.rect.partial.length) return true
-      // Fitting a table or another unsupported block into a rectangle can
-      // split the containing table and change its row widths.
-      if (rectangle && !cellPasteContent(slice)) return true
+      const { state } = view
+      const { $from, $to } = state.selection
+      const fromCell = cellAtPosition($from), toCell = cellAtPosition($to)
+      // A text range crossing an unrelated cell boundary has no valid cell slice.
+      if (!rectangle && (fromCell || toCell) && fromCell?.slot !== toCell?.slot) return true
+      const cellTarget = rectangle || fromCell
+      const inline = cellTarget ? inlineCellSlice(slice) : null
+      if (inline && (inline === rejectedTableSlice || !inline.size)) return true
+      // An inline image cannot be fitted into a heading, caption or code block.
+      if ($from.sameParent($to) && $from.parent.isTextblock &&
+          !$from.parent.type.contentMatch.matchType(schema.nodes.inline_image)) {
+        let image = false
+        slice.content.descendants(node => { if (node.type === schema.nodes.inline_image) image = true })
+        if (image) return true
+      }
       const data = event.clipboardData
-      if (plain !== false || !data || data.getData('text/html')) return false
-      return clipboards.get(view)?.pasteLink(data.getData('text/plain')) ?? false
+      if (plain === false && data && !data.getData('text/html') &&
+          clipboards.get(view)?.pasteLink(data.getData('text/plain'))) return true
+      if (rectangle && inline) {
+        const tr = state.tr.setSelection(rectangle).replaceSelection(inline)
+        if (tr.docChanged) view.dispatch(tr.setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView())
+        return true
+      }
+      return false
     },
   },
 })
@@ -139,7 +147,7 @@ export class EditorClipboard {
   private serialize(request: Request): Payload | null {
     const { state, axis } = request
     const slice = axis ? this.actions.copy(this.view, axis.target, axis.axis, request.operation === 'cut') :
-      state.selection.empty ? null : state.selection.content()
+      state.selection.empty ? null : (tableRange(state.selection) ?? state.selection).content()
     // A rectangle crossing a merged cell deliberately has an empty slice.
     if (!slice || slice.size <= 0) return null
     const { dom, text } = this.view.serializeForClipboard(slice)
@@ -151,7 +159,11 @@ export class EditorClipboard {
     this.cancel()
     if (request.operation !== 'cut') return
     if (request.axis) this.actions.remove(this.view, request.axis.target, request.axis.axis)
-    else this.view.dispatch(this.view.state.tr.deleteSelection().scrollIntoView().setMeta('uiEvent', 'cut'))
+    else {
+      const { state } = this.view
+      const tr = state.tr.setSelection(tableRange(state.selection) ?? state.selection).deleteSelection()
+      this.view.dispatch(tr.scrollIntoView().setMeta('uiEvent', 'cut'))
+    }
   }
 
   pasteLink(text: string) {

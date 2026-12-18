@@ -8,7 +8,8 @@ import { NodeSelection, Selection, TextSelection, type Command, type EditorState
 import { liftTarget } from 'prosemirror-transform'
 import { newKey, schema } from './schema.ts'
 import { blankRow, makeTable } from './tableModel.ts'
-import { cellParagraphRanges, tableRange, type TableRangeSelection } from './tableSelection.ts'
+import { tableRange, TableRangeSelection } from './tableSelection.ts'
+import { markRanges, type MarkRange } from './markRanges.ts'
 export { selectedTable } from './tableModel.ts'
 export { confirmTableMerge, mergeTableCells, nextCell, setTableHeader, splitTableCell, tableCommand } from './tableCommands.ts'
 
@@ -27,31 +28,36 @@ export function markActive(state: EditorState, name: InlineMark | 'link') {
   const { selection } = state
   const mark = m[name]
   if (selection.empty) return !!mark.isInSet(state.storedMarks ?? selection.$from.marks())
-  const rectangle = tableRange(selection)
-  if (rectangle) {
-    return cellParagraphRanges(rectangle).some(({ nodes }) => nodes.some(node => mark.isInSet(node.marks)))
-  }
-  return state.doc.rangeHasMark(selection.from, selection.to, mark)
+  return markRanges(selection, mark).some(({ nodes }) => nodes.some(node => mark.isInSet(node.marks)))
 }
 
 export function inlineCommand(name: InlineMark): Command {
-  const toggle = toggleMark(m[name])
+  const type = m[name], toggle = toggleMark(type)
   return (state, dispatch) => {
-    const rectangle = tableRange(state.selection)
-    if (!rectangle) return toggle(state, dispatch)
-    const ranges = cellParagraphRanges(rectangle).filter(({ nodes }) => nodes.length > 0)
+    const { selection } = state
+    if (selection.empty) return toggle(state, dispatch)
+    const ranges = markRanges(selection, type)
     if (!ranges.length) return false
+    const rectangle = tableRange(selection)
+    // Keep the native toggle semantics for text ranges without images.
+    if (!rectangle && !state.doc.slice(selection.from, selection.to).content.content.some(hasInlineImage)) {
+      return toggle(state, dispatch)
+    }
     if (dispatch) {
-      const remove = ranges.some(({ nodes }) => nodes.some(node => m[name].isInSet(node.marks)))
+      const remove = ranges.some(({ nodes }) => nodes.some(node => type.isInSet(node.marks)))
       const tr = state.tr
       for (const { from, to } of ranges) {
-        if (remove) tr.removeMark(from, to, m[name])
-        else tr.addMark(from, to, m[name].create())
+        if (remove) tr.removeMark(from, to, type)
+        else tr.addMark(from, to, type.create())
       }
       if (tr.docChanged) dispatch(tr.scrollIntoView())
     }
     return true
   }
+}
+
+function hasInlineImage(node: PMNode): boolean {
+  return node.type === n.inline_image || node.children.some(hasInlineImage)
 }
 
 export function listCommand(ordered: boolean): Command {
@@ -133,6 +139,7 @@ export function headingCommand(level: number): Command {
       return true
     }
     const replace = parent.type === n.paragraph
+    if (replace && hasInlineImage(parent)) return false
     const heading = n.heading.create({ level }, replace && parent.textContent ? schema.text(parent.textContent) : null)
     const section = n.section.create({ anchor: replace ? parent.attrs.key : null }, heading)
     if (!replace) return insertBlock(section)(state, dispatch)
@@ -146,7 +153,9 @@ export function headingCommand(level: number): Command {
 }
 
 export function selectedLink(state: EditorState): { mark: Mark; from: number; to: number } | null {
-  const { $from } = state.selection
+  const { selection } = state
+  if (!(selection instanceof TextSelection)) return null
+  const { $from } = selection
   const nearby = [$from.nodeAfter, $from.nodeBefore]
   const mark = nearby.map(node => node && m.link.isInSet(node.marks)).find(value => value)
   if (!mark || !$from.parent.inlineContent) return null
@@ -164,8 +173,9 @@ export function selectedLink(state: EditorState): { mark: Mark; from: number; to
   return { mark, from, to }
 }
 
-function cellLinkRanges(selection: TableRangeSelection) {
-  return cellParagraphRanges(selection).filter(({ nodes }) => nodes.some(node => node.type !== n.empty_inline))
+function linkRanges(selection: Selection) {
+  if (!(selection instanceof TextSelection || selection instanceof TableRangeSelection)) return []
+  return markRanges(selection, m.link).filter(({ nodes }) => nodes.some(node => node.type !== n.empty_inline))
 }
 
 function linkMarks(node: PMNode) {
@@ -174,15 +184,14 @@ function linkMarks(node: PMNode) {
 
 export function linkSelectionState(state: EditorState) {
   const { selection } = state
-  const rectangle = tableRange(selection)
-  if (!rectangle) {
+  if (selection.empty) {
     const existing = selectedLink(state)
     const href: string | undefined = existing?.mark.attrs.href
     return { href: href ?? null, mixed: false,
       canApply: selection instanceof TextSelection && selection.$from.parent.type.allowsMarkType(m.link), canRemove: !!existing }
   }
 
-  const cells = cellLinkRanges(rectangle)
+  const cells = linkRanges(selection)
   const hrefs = new Set<string | null>()
   let canRemove = false
   for (const { nodes } of cells) {
@@ -195,12 +204,12 @@ export function linkSelectionState(state: EditorState) {
     }
   }
   return { href: hrefs.size === 1 ? hrefs.values().next().value ?? null : null,
-    mixed: hrefs.size > 1, canApply: cells.length > 0, canRemove }
+    mixed: hrefs.size > 1, canApply: cells.length > 0 &&
+      (!!tableRange(selection) || selection.$from.parent.type.allowsMarkType(m.link)), canRemove }
 }
 
-function editCellLinks(state: EditorState, selection: TableRangeSelection, href: string | null,
+function editRangeLinks(state: EditorState, cells: MarkRange[], href: string | null,
   dispatch?: (tr: Transaction) => void) {
-  const cells = cellLinkRanges(selection)
   if (!cells.length || (href === null && !cells.some(({ nodes }) => nodes.some(node => m.link.isInSet(node.marks))))) return false
   if (!dispatch) return true
 
@@ -215,7 +224,7 @@ function editCellLinks(state: EditorState, selection: TableRangeSelection, href:
     const whole = existing && links.every(marks => marks.length === 1 && existing.eq(marks[0]))
     if (whole && existing.attrs.href === href) continue
     tr.removeMark(from, to, m.link)
-    // A paragraph-wide link goes outside existing wrappers so their SSDF keys and spans stay intact.
+    // A link spanning a run goes outside its existing wrappers to preserve their SSDF keys and spans.
     tr.addMark(from, to, m.link.create({ href, key: existing?.attrs.key ?? newKey(), depth: whole ? existing.attrs.depth : -1 }))
   }
   if (tr.docChanged) dispatch(closeHistory(tr).scrollIntoView())
@@ -242,7 +251,7 @@ export function linkCommand(href: string | null, label?: string): Command {
   return (state, dispatch) => {
     const { selection } = state
     const rectangle = tableRange(selection)
-    if (rectangle) return editCellLinks(state, rectangle, href, dispatch)
+    if (rectangle) return editRangeLinks(state, linkRanges(rectangle), href, dispatch)
     // An explicit label gives cursor paste its own link inside or beside an existing one.
     if (selection.empty && href !== null && label !== undefined) {
       if (!canInsertLinkLabel(selection)) return false
@@ -250,6 +259,13 @@ export function linkCommand(href: string | null, label?: string): Command {
       return true
     }
     if (!(selection instanceof TextSelection) || !selection.$from.parent.type.allowsMarkType(m.link)) return false
+    if (!selection.empty) {
+      const ranges = linkRanges(selection)
+      if (!ranges.length) return false
+      if (state.doc.slice(selection.from, selection.to).content.content.some(hasInlineImage)) {
+        return editRangeLinks(state, ranges, href, dispatch)
+      }
+    }
     const existing = selectedLink(state)
     let { from, to } = selection
     // Editing within a link changes its target across all nested styling.

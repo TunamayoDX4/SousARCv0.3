@@ -6,7 +6,7 @@ import { schema, wrappers } from './schema.ts'
 const lineBoundary = /[\r\n\v\f\u0085\u2028\u2029]/u
 
 export function rubyLineBoundary(node: PMNode) {
-  return node.type.name === 'hard_break' || (node.isText && lineBoundary.test(node.text!))
+  return node.type === schema.nodes.inline_image || node.type === schema.nodes.hard_break || (node.isText && lineBoundary.test(node.text!))
 }
 
 type Piece = { node: PMNode; from: number; to: number }

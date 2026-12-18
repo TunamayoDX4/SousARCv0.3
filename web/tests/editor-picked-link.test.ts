@@ -9,7 +9,7 @@ import { newKey, schema } from '../src/editor/schema.ts'
 import { createEditorState } from '../src/editor/state.ts'
 import { TableRangeSelection } from '../src/editor/tableSelection.ts'
 import type { ResolvedLink } from '../src/reader/linkService.ts'
-import type { BlockNode, EditableBody, InlineNode, TableCell, TableCellBlock } from '../src/reader/types.ts'
+import type { BlockNode, EditableBody, InlineNode, TableCell } from '../src/reader/types.ts'
 
 type Inline = InlineNode<true>
 type Block = BlockNode<true>
@@ -19,9 +19,9 @@ const previous = 'https://example.com/previous'
 const text = (value: string): Inline => ({ type: 'text', key: newKey(), text: value })
 const style = (type: 'strong' | 'italic', ...children: Inline[]): Inline => ({ type, key: newKey(), children })
 const link = (href: string, ...children: Inline[]) => ({ type: 'link' as const, key: newKey(), href, children })
-const paragraph = (...children: Inline[]): Extract<TableCellBlock<true>, { type: 'paragraph' }> => ({ type: 'paragraph', key: newKey(), children })
+const paragraph = (...children: Inline[]): Extract<Block, { type: 'paragraph' }> => ({ type: 'paragraph', key: newKey(), children })
 const cell = (children: Inline[], colspan?: number): TableCell<true> =>
-  ({ type: 'table_cell', key: newKey(), children: [paragraph(...children)], ...(colspan && { colspan }) })
+  ({ type: 'table_cell', key: newKey(), children, ...(colspan && { colspan }) })
 
 function fixture(...children: Block[]) {
   const original: EditableBody = { schema_version: 9, 'doc-root': { type: 'section', anchor: newKey(),
@@ -60,7 +60,7 @@ function fixture(...children: Block[]) {
     },
     select(from: number, to = from) { view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, from, to))) },
     rectangle(from: TableCell<true>, to: TableCell<true>) {
-      const selection = TableRangeSelection.between(state.doc.resolve(position(from.key) + 2), state.doc.resolve(position(to.key) + 2))
+      const selection = TableRangeSelection.between(state.doc.resolve(position(from.key) + 1), state.doc.resolve(position(to.key) + 1))
       assert.ok(selection)
       view.dispatch(state.tr.setSelection(selection))
       return selection
@@ -155,10 +155,10 @@ test('picking updates a one-character link from either boundary, including the r
 
 test('picking preserves cells and the rectangle, including a partially selected merged cell', () => {
   const merged = cell([style('strong', text('結合'))], 2), right = cell([text('右上')])
-  const picture: TableCellBlock<true> = { type: 'image', key: newKey(),
+  const picture: Inline = { type: 'inline_image', key: newKey(),
     image_key: '01234567-89ab-7cde-8fab-0123456789ab', viewer_enabled: true, alt: '右上画像', element_description: '' }
   right.children = [picture]
-  merged.children.push(paragraph(text('続き')))
+  merged.children.push(text('続き'))
   const left = cell([link(previous, text('左下'))]), empty = cell([]), last = cell([text('右下')])
   const table: Block = { type: 'table', header: { metadata: { key: newKey() }, settings: {} },
     body: { rows: [[merged, { type: 'dummy' as const, count: 1 }, right], [left, empty, last]].map(cols =>

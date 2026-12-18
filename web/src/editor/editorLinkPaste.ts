@@ -4,6 +4,7 @@ import type { EditorView } from 'prosemirror-view'
 import type { ResolvedLink } from '../reader/linkService.ts'
 import { canInsertLinkLabel, insertLinkLabel, linkCommand, selectedLink } from './commands.ts'
 import { schema } from './schema.ts'
+import { markRanges } from './markRanges.ts'
 import { tableRange } from './tableSelection.ts'
 
 export type LinkPasteHandler = {
@@ -14,7 +15,8 @@ export type LinkPasteHandler = {
 function acceptsInlineLink(selection: Selection) {
   const { $from, $to } = selection
   return selection instanceof TextSelection &&
-    $from.parent.type.allowsMarkType(schema.marks.link) && $to.parent.type.allowsMarkType(schema.marks.link)
+    $from.parent.type.allowsMarkType(schema.marks.link) && $to.parent.type.allowsMarkType(schema.marks.link) &&
+    markRanges(selection, schema.marks.link).some(({ nodes }) => nodes.some(node => node.type !== schema.nodes.empty_inline))
 }
 
 const linkText = ({ href, label }: ResolvedLink) => linkCommand(href, label)

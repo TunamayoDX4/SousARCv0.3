@@ -5,7 +5,9 @@ import { validLabel, type ColorName } from './formatTypes.ts'
 import { formatSpecs, hexColor } from './inlineSpecs.ts'
 import { rubyLineBoundary } from './rubyIdentity.ts'
 import { newKey, schema, wrappers } from './schema.ts'
-import { cellParagraphRanges, tableRange } from './tableSelection.ts'
+import { markRanges } from './markRanges.ts'
+import { TableRangeSelection } from './tableSelection.ts'
+import { isCell } from './tableModel.ts'
 
 export { formatSpecs } from './inlineSpecs.ts'
 
@@ -56,7 +58,7 @@ function rubyTarget(state: EditorState) {
   const { selection, doc } = state
   const { $from, $to } = selection
   if (!(selection instanceof TextSelection) || !$from.sameParent($to) ||
-      $from.parent.type !== schema.nodes.paragraph) return null
+      ($from.parent.type !== schema.nodes.paragraph && !isCell($from.parent))) return null
   const type = schema.marks.ruby
   if (!type) return null
 
@@ -110,23 +112,9 @@ export function applyRuby(reading: string | null): Command {
 }
 
 function colorRanges(state: EditorState, type: MarkType): Range[] {
-  const { doc, selection } = state
-  // A table rectangle exposes each selected owner as its own selection range.
-  const rectangle = tableRange(selection)
-  if (rectangle) return cellParagraphRanges(rectangle).filter(({ nodes }) => nodes.some(node => node.isText))
-  const ranges = selection instanceof TextSelection ? selection.ranges : []
-  const result: Range[] = []
-  for (const { $from, $to } of ranges) {
-    if ($from.pos === $to.pos) continue
-    doc.nodesBetween($from.pos, $to.pos, (node, at) => {
-      if (!node.isTextblock) return
-      if (!node.type.allowsMarkType(type)) return false
-      const from = Math.max(at + 1, $from.pos), to = Math.min(at + node.nodeSize - 1, $to.pos)
-      if (from < to && node.textBetween(from - at - 1, to - at - 1, '', () => '')) result.push({ from, to })
-      return false
-    })
-  }
-  return result
+  const { selection } = state
+  if (!(selection instanceof TextSelection || selection instanceof TableRangeSelection)) return []
+  return markRanges(selection, type).filter(({ nodes }) => nodes.some(node => node.isText))
 }
 
 export function colorSelection(state: EditorState, name: ColorName): string | null | 'mixed' | undefined {

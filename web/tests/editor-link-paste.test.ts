@@ -13,7 +13,7 @@ import { createEditorState } from '../src/editor/state.ts'
 import { tableAxisActions } from '../src/editor/tableAxis.ts'
 import { TableRangeSelection } from '../src/editor/tableSelection.ts'
 import type { LinkSource, ResolvedLink } from '../src/reader/linkService.ts'
-import type { BlockNode, EditableBody, InlineNode, TableCell, TableCellBlock } from '../src/reader/types.ts'
+import type { BlockNode, EditableBody, InlineNode, TableCell } from '../src/reader/types.ts'
 
 type Inline = InlineNode<true>
 type Block = BlockNode<true>
@@ -28,7 +28,7 @@ const resolved = { href: internal, label: '文書名' }
 const text = (value: string): Inline => ({ type: 'text', key: newKey(), text: value })
 const link = (href: string, ...children: Inline[]): Inline => ({ type: 'link', key: newKey(), href, children })
 const style = (type: 'strong' | 'italic', ...children: Inline[]): Inline => ({ type, key: newKey(), children })
-const paragraph = (...children: Inline[]): Extract<TableCellBlock<true>, { type: 'paragraph' }> => ({ type: 'paragraph', key: newKey(), children })
+const paragraph = (...children: Inline[]): Extract<Block, { type: 'paragraph' }> => ({ type: 'paragraph', key: newKey(), children })
 const code: Block = { type: 'code_block', key: 'BBBBBBBBBBA', language: 'markdown', text: 'コード' }
 
 function fixture(blocks: Block[], resolve?: ConstructorParameters<typeof EditorClipboard>[3]) {
@@ -216,17 +216,17 @@ test('menu paste resolves one internal URL and inserts its title inside a styled
 
 test('a rectangle pastes links on each complete cell owner and protects empty and partially overlapped cells', async () => {
   const cell = (children: Inline[], colspan = 1): TableCell<true> =>
-    ({ type: 'table_cell', key: newKey(), children: [paragraph(...children)], ...(colspan > 1 && { colspan }) })
+    ({ type: 'table_cell', key: newKey(), children, ...(colspan > 1 && { colspan }) })
   const topLeft = cell([style('strong', text('結合'))], 2), topRight = cell([text('右上')])
-  const image: TableCellBlock<true> = { type: 'image', key: newKey(), image_key: key,
+  const image: Inline = { type: 'inline_image', key: newKey(), image_key: key,
     viewer_enabled: true, alt: '画像', element_description: '説明' }
-  topLeft.children.push(image, paragraph(text('二段落目')), paragraph())
+  topLeft.children.push(image, text('二段落目'))
   const bottomLeft = cell([link(previous, text('左下'))]), empty = cell([]), bottomRight = cell([text('右下')])
   const table: Block = { type: 'table', header: { metadata: { key: newKey(), display_name: '表題' }, settings: {} },
     body: { rows: [[topLeft, { type: 'dummy' as const, count: 1 }, topRight], [bottomLeft, empty, bottomRight]].map(cols =>
       ({ type: 'table_row', key: newKey(), cols })) } }
   const e = fixture([table])
-  const cellStart = (cell: TableCell<true>) => e.at(node => node.attrs.key === cell.key) + 2
+  const cellStart = (cell: TableCell<true>) => e.at(node => node.attrs.key === cell.key) + 1
   function selectRectangle(start: TableCell<true>, end: TableCell<true>) {
     const doc = e.state.doc
     const selection = TableRangeSelection.between(doc.resolve(cellStart(start)), doc.resolve(cellStart(end)))
@@ -256,7 +256,7 @@ test('a rectangle pastes links on each complete cell owner and protects empty an
   const savedTop = saved.body.rows[0].cols[0]
   assert.equal(savedTop.type, 'table_cell')
   assert.deepEqual(savedTop.children[1], image)
-  assert.deepEqual(savedTop.children[3], topLeft.children[3])
+  assert.equal(savedTop.children.length, 3)
   assert.deepEqual(e.state.selection.toJSON(), selection)
   checkRoundtrip(e.body)
   assert.ok(undo(e.state, e.view.dispatch))
@@ -362,4 +362,99 @@ test('a pending menu read cannot overtake a newer native paste', async t => {
   await pending
   await setImmediate()
   assert.deepEqual(textMarks(e.state.doc).slice(1), [[external, external], ['本文', null]])
+})
+
+test('a pasted URL crosses an inline image in a paragraph without replacing the image or joining link identities', async () => {
+  const picture: Inline = { type: 'inline_image', key: newKey(), image_key: key,
+    viewer_enabled: true, alt: '画像', element_description: '説明' }
+  const e = fixture([paragraph(text('月'), picture, style('italic', text('影')))])
+  const start = e.at(node => node.text === '月')
+  e.select(start, start + 3)
+  const selection = e.state.selection.toJSON()
+  assert.equal(e.native(external), true)
+  await setImmediate()
+  const result = e.body['doc-root'].children[0]
+  assert.equal(result.type, 'paragraph')
+  assert.deepEqual(result.children[1], picture)
+  assert.equal(result.children[0].type, 'link')
+  assert.equal(result.children[2].type, 'link')
+  assert.notEqual(result.children[0].key, result.children[2].key)
+  assert.deepEqual(textMarks(e.state.doc).slice(1), [['月', external], ['影', external, 'italic']])
+  assert.deepEqual(e.state.selection.toJSON(), selection)
+  checkRoundtrip(e.body)
+  assert.ok(undo(e.state, e.view.dispatch))
+  assert.deepEqual(e.body, e.original)
+})
+
+for (const reverse of [false, true]) {
+  test(`rectangle replacement and deletion preserve every cell owner and reject invalid pastes (${reverse ? 'reverse' : 'forward'})`, () => {
+    const picture: Inline = { type: 'inline_image', key: newKey(), image_key: key,
+      viewer_enabled: true, alt: '画像', element_description: '説明' }
+    const cell = (...children: Inline[]): TableCell<true> => ({ type: 'table_cell', key: newKey(), children })
+    const a = cell(text('左'), picture), b = cell(), c = cell(text('右')), outside = cell(text('外側'))
+    const table: Block = { type: 'table', header: { metadata: { key: newKey() }, settings: {} },
+      body: { rows: [[a, b, c, outside]].map(cols => ({ type: 'table_row', key: newKey(), cols })) } }
+    const e = fixture([table])
+    const at = (cell: TableCell<true>) => e.at(node => node.attrs.key === cell.key) + 1
+    const doc = e.state.doc
+    const rect = TableRangeSelection.between(doc.resolve(at(reverse ? c : a)), doc.resolve(at(reverse ? a : c)))!
+    e.view.dispatch(e.state.tr.setSelection(rect))
+    const guard = editorClipboardGuard.props.handlePaste!.bind(editorClipboardGuard)
+    const unsupported = new Slice(Fragment.from(schema.nodes.code_block.create(null, schema.text('拒否'))), 0, 0)
+    assert.equal(guard(e.view, {} as ClipboardEvent, unsupported), true)
+    assert.equal(guard(e.view, {} as ClipboardEvent, Slice.empty), true)
+    e.view.dispatch(e.state.tr.replaceSelection(unsupported))
+    assert.deepEqual(e.body, e.original)
+    assert.ok(e.state.selection.eq(rect))
+
+    const replacement = new Slice(Fragment.fromArray([schema.nodes.paragraph.create(null, schema.text('月')),
+      schema.nodes.paragraph.create(null, schema.text('影'))]), 0, 0)
+    assert.equal(guard(e.view, {} as ClipboardEvent, replacement), true)
+    const saved = e.body['doc-root'].children[0]
+    assert.equal(saved.type, 'table')
+    const cells = saved.body.rows[0].cols
+    assert.deepEqual(cells.map(node => node.type === 'table_cell' && node.key), [a.key, b.key, c.key, outside.key])
+    assert.deepEqual(cells[3], outside)
+    for (const i of [0, 1, 2]) {
+      const owner = cells[i]
+      assert.equal(owner.type, 'table_cell')
+      const value = owner.children.map(node => node.type === 'text' ? node.text : '').join('')
+      assert.equal(value, i === (reverse ? 0 : 2) ? '月\n影' : '')
+    }
+    assert.ok(e.state.selection instanceof TextSelection && e.state.selection.empty)
+    assert.equal(e.state.selection.$from.parent.attrs.key, reverse ? a.key : c.key)
+    checkRoundtrip(e.body)
+    assert.ok(undo(e.state, e.view.dispatch))
+    assert.deepEqual(e.body, e.original)
+    assert.ok(e.state.selection.eq(rect))
+
+    e.view.dispatch(e.state.tr.deleteSelection())
+    const deleted = e.body['doc-root'].children[0]
+    assert.equal(deleted.type, 'table')
+    assert.deepEqual(deleted.body.rows[0].cols, [{ ...a, children: [] }, b, { ...c, children: [] }, outside])
+    assert.ok(e.state.selection instanceof TextSelection && e.state.selection.empty)
+    assert.equal(e.state.selection.$from.parent.attrs.key, reverse ? a.key : c.key)
+    assert.ok(undo(e.state, e.view.dispatch))
+    assert.deepEqual(e.body, e.original)
+  })
+}
+
+test('unsupported cell and heading pastes preserve the selected text and images', () => {
+  const picture: Inline = { type: 'inline_image', key: newKey(), image_key: key,
+    viewer_enabled: true, alt: '画像', element_description: '説明' }
+  const cell: TableCell<true> = { type: 'table_cell', key: newKey(), children: [picture, text('残す')] }
+  const table: Block = { type: 'table', header: { metadata: { key: newKey() }, settings: {} },
+    body: { rows: [{ type: 'table_row', key: newKey(), cols: [cell] }] } }
+  const e = fixture([table])
+  const pos = e.at(node => node.attrs.key === cell.key) + 1
+  e.select(pos, pos + 3)
+  const guard = editorClipboardGuard.props.handlePaste!.bind(editorClipboardGuard)
+  const blocks = [schema.nodes.paragraph.create(null, schema.text('文字')), schema.nodes.image.create(picture)]
+  assert.equal(guard(e.view, {} as ClipboardEvent, new Slice(Fragment.fromArray(blocks), 0, 0)), true)
+  assert.equal(guard(e.view, {} as ClipboardEvent, new Slice(Fragment.from(schema.nodes.code_block.create()), 0, 0)), true)
+  assert.deepEqual(e.body, e.original)
+  const heading = e.at(node => node.type === schema.nodes.root_heading) + 1
+  e.select(heading, heading + 2)
+  assert.equal(guard(e.view, {} as ClipboardEvent, new Slice(Fragment.from(schema.nodes.inline_image.create(picture)), 0, 0)), true)
+  assert.deepEqual(e.body, e.original)
 })
