@@ -83,7 +83,7 @@ fn search_inline(
 ) {
   let mut start = 0;
   for (index, child) in children.iter().enumerate() {
-    if let Inline::InlineImage(image) = child {
+    if let Inline::Image(image) = child {
       search_inline_text(
         &children[start..index],
         section,

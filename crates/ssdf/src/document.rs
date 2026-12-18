@@ -393,7 +393,8 @@ impl<'de> Deserialize<'de> for BoxKind {
   deny_unknown_fields
 )]
 enum Inline {
-  InlineImage(ImageElement),
+  #[serde(rename = "inline_image")]
+  Image(ImageElement),
   Text {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
@@ -481,7 +482,7 @@ impl Inline {
       | Self::BackgroundColor { children, .. } => children,
       Self::Text { .. }
       | Self::Code { .. }
-      | Self::InlineImage(_) => &[],
+      | Self::Image(_) => &[],
     }
   }
 }
@@ -663,7 +664,7 @@ fn deserialize_nested_inlines<'de, D: Deserializer<'de>>(
   let children = deserialize_nodes(input)?;
   if children
     .iter()
-    .any(|child| matches!(child, Inline::InlineImage(_)))
+    .any(|child| matches!(child, Inline::Image(_)))
   {
     return Err(serde::de::Error::custom(
       "inline_image requires a paragraph or table_cell parent",
@@ -1023,7 +1024,7 @@ impl WalkKeys for Inline {
     walk: &mut KeyWalk<'_>,
   ) -> Result<()> {
     match self {
-      Self::InlineImage(image) => walk.visit(
+      Self::Image(image) => walk.visit(
         &mut image.key,
         false,
         &mut [] as &mut [Self],
@@ -1202,7 +1203,7 @@ fn collect_inline_image_keys<'a>(
   keys: &mut BTreeSet<Uuid>,
 ) {
   for node in nodes {
-    if let Inline::InlineImage(image) = node {
+    if let Inline::Image(image) = node {
       keys.insert(image.image_key);
     }
   }

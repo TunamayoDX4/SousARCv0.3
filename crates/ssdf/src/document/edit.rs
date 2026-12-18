@@ -28,7 +28,7 @@ impl Document {
         ensure!(
           !matches!(
             deserialize_object::<_, Inline>(node)?,
-            Inline::InlineImage(_)
+            Inline::Image(_)
           ),
           "inline_image requires a paragraph or table_cell parent"
         );

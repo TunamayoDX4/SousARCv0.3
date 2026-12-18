@@ -250,7 +250,7 @@ fn rejects_legacy_fields_and_malformed_maps_and_scalars() {
     let mut value = baseline.clone();
     value
       .pointer_mut(
-        &format!("{TABLE}/{parent}").trim_end_matches('/'),
+        format!("{TABLE}/{parent}").trim_end_matches('/'),
       )
       .unwrap()
       .as_object_mut()

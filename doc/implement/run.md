@@ -222,13 +222,22 @@ BookやPageの下に子ページを作ると、作成したページがすぐに
 
 ## 試験
 
-Rustの単体・契約試験と、Webのビルド、型検査、単体試験をリポジトリルートから実行する。
+Rustの書式・静的検査と単体・契約試験、Webのビルド、型検査、単体試験をリポジトリルートから実行する。
 
 ```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo xtask build web
 npm --prefix web run typecheck:test
 npm --prefix web test
+```
+
+SSDFを変更した場合は、WASM向けのコードも次のコマンドで検査する。
+
+```sh
+cargo clippy --locked -p sousarc-ssdf --target wasm32-unknown-unknown --lib -- -D warnings
+cargo xtask test-wasm
 ```
 
 ### Webの型検査

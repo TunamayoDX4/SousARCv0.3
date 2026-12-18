@@ -405,7 +405,7 @@ impl<'a> Renderer<'a> {
         )
       };
       match node {
-        Inline::InlineImage(image) => {
+        Inline::Image(image) => {
           let mut fallback = String::new();
           append_image_text(
             &mut fallback,

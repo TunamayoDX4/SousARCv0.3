@@ -148,11 +148,11 @@ pub(super) fn collect_inline_text(
     let mut after_image = false;
     for node in nodes {
       let start = output.len();
-      let image = matches!(node, Inline::InlineImage(_));
+      let image = matches!(node, Inline::Image(_));
       match node {
         Inline::Text { text, .. }
         | Inline::Code { text, .. } => output.push_str(text),
-        Inline::InlineImage(image) => append_image_text(
+        Inline::Image(image) => append_image_text(
           output,
           &image.alt,
           &image.element_description,

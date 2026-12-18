@@ -11,13 +11,19 @@ use std::{
 #[derive(Debug)]
 pub struct StartupError {
   stage: &'static str,
-  config: Option<PathBuf>,
-  setting: Option<String>,
-  position: Option<(usize, usize)>,
-  target: Option<String>,
+  location: Option<Box<StartupLocation>>,
   cause: String,
   repair: String,
   note: Option<String>,
+}
+
+// Keep optional location details out of every Result's inline size.
+#[derive(Debug, Default)]
+struct StartupLocation {
+  config: Option<PathBuf>,
+  position: Option<(usize, usize)>,
+  setting: Option<String>,
+  target: Option<String>,
 }
 
 impl StartupError {
@@ -28,18 +34,19 @@ impl StartupError {
   ) -> Self {
     Self {
       stage,
-      config: None,
-      setting: None,
-      position: None,
-      target: None,
+      location: None,
       cause: cause.into(),
       repair: repair.into(),
       note: None,
     }
   }
 
+  fn location_mut(&mut self) -> &mut StartupLocation {
+    self.location.get_or_insert_default()
+  }
+
   pub fn with_config(mut self, path: &Path) -> Self {
-    self.config = Some(path.to_owned());
+    self.location_mut().config = Some(path.to_owned());
     self
   }
 
@@ -47,7 +54,7 @@ impl StartupError {
     mut self,
     setting: impl Into<String>,
   ) -> Self {
-    self.setting = Some(setting.into());
+    self.location_mut().setting = Some(setting.into());
     self
   }
 
@@ -56,7 +63,7 @@ impl StartupError {
     line: usize,
     column: usize,
   ) -> Self {
-    self.position = Some((line, column));
+    self.location_mut().position = Some((line, column));
     self
   }
 
@@ -64,7 +71,8 @@ impl StartupError {
     mut self,
     target: impl fmt::Display,
   ) -> Self {
-    self.target = Some(escape(&target.to_string()));
+    self.location_mut().target =
+      Some(escape(&target.to_string()));
     self
   }
 
@@ -92,6 +100,20 @@ impl StartupError {
 impl fmt::Display for StartupError {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     writeln!(f, "工程　{}", self.stage)?;
+    if let Some(location) = &self.location {
+      write!(f, "{location}")?;
+    }
+    writeln!(f, "原因　{}", self.cause)?;
+    write!(f, "修正　{}", self.repair)?;
+    if let Some(note) = &self.note {
+      write!(f, "\n補足　{note}")?;
+    }
+    Ok(())
+  }
+}
+
+impl fmt::Display for StartupLocation {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     if let Some(path) = &self.config {
       write!(
         f,
@@ -108,11 +130,6 @@ impl fmt::Display for StartupError {
     }
     if let Some(target) = &self.target {
       writeln!(f, "対象　{target}")?;
-    }
-    writeln!(f, "原因　{}", self.cause)?;
-    write!(f, "修正　{}", self.repair)?;
-    if let Some(note) = &self.note {
-      write!(f, "\n補足　{note}")?;
     }
     Ok(())
   }
@@ -205,4 +222,39 @@ pub fn runtime_failure(error: &io::Error) -> StartupError {
     ),
     "実行ユーザーのスレッド上限とシステムの空きメモリーを確認してください。",
   )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn diagnostic_without_location_has_no_blank_lines() {
+    let error = StartupError::new("起動", "失敗", "再試行");
+    assert_eq!(
+      error.to_string(),
+      "工程　起動\n原因　失敗\n修正　再試行"
+    );
+  }
+
+  #[test]
+  fn location_details_can_be_added_by_different_callers() {
+    let error = StartupError::new("設定", "不正", "再確認")
+      .with_target("host\tname")
+      .with_setting("key\rname")
+      .with_position(3, 10);
+    let error = error
+      .with_config(Path::new("a\nb.toml"))
+      .with_note("再起動が必要");
+    assert_eq!(
+      error.to_string(),
+      "工程　設定\n\
+       設定ファイル　a\\nb.toml（3行、10列）\n\
+       設定項目　key\\rname\n\
+       対象　host\\tname\n\
+       原因　不正\n\
+       修正　再確認\n\
+       補足　再起動が必要"
+    );
+  }
 }

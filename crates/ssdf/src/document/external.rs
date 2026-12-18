@@ -137,7 +137,7 @@ impl<'a> Node<'a> {
       Self::Block(Block::List { key, .. }) => {
         (key, "list", None)
       }
-      Self::Inline(Inline::InlineImage(image)) => {
+      Self::Inline(Inline::Image(image)) => {
         (&image.key, "inline_image", None)
       }
       Self::Inline(Inline::Text { key, .. }) => {

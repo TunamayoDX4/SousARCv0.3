@@ -1,5 +1,14 @@
 # Web版の検証結果
 
+## RustのClippy警告と起動診断（2026年12月18日）
+
+Rust 1.100.0（x86_64 Linux）で、修正前の `39e13e4` にあった警告22件を解消した。[検証手順](run.md#試験)に沿って、ワークスペースの全ターゲットとSSDFのWASMライブラリの両方で、警告をエラーとして扱うClippy検査に成功した。
+
+- `result_large_err` 20件は共通の [StartupError](../../crates/startup/src/lib.rs#L12) に起因した。設定ファイル・行列・設定項目・対象を必要時だけ確保する `StartupLocation` に分けた。`size_of` で測定した `StartupError` と `Result<(), StartupError>` はともに184バイトから96バイトになった。5種類の任意項目の有無を組み合わせた32通りで、変更前後の診断文が一致した。
+- `enum_variant_names` 1件は [Inline::Image](../../crates/ssdf/src/document.rs#L395) に改名し、保存時の型名を `inline_image` と明示した。`needless_borrow` 1件は[表の試験](../../crates/ssdf/tests/tables.rs#L253)で余分な参照を削除した。
+- Rustの通常試験は373件成功。通常除外の16件のうちPostgreSQL 11件、MotoでのS3保存先切り替え1件、辞書関連3件も個別に成功した。残る通知試験の子プロセスは親試験から実行した。
+- WASM往復変換、Webビルド、テストを含む型検査、Web単体試験584件に成功。インライン画像と表のE2E試験はFjallとPostgreSQLで各5件成功した。
+
 ## Webのテスト全体の型検査（2026年12月18日）
 
 [検証手順](run.md#webの型検査)に `npm --prefix web run typecheck:test` を追加した。Git管理下のTypeScript 281ファイル（アプリ175、テスト103、設定2、移行スクリプト1）がすべて検査対象に入ることを確認した。WASMを再生成した状態で、修正前に6ファイルで再現した24件は修正後に0件となった。アプリの型検査とWebビルドも成功した。
