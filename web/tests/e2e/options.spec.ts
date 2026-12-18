@@ -152,7 +152,7 @@ test('認証方法の追加からパスキーで再認証し、追加した鍵�
   await expect(trigger).toHaveAccessibleName(owner)
 })
 
-test('オプションをキーとポインターで移動し、390pxでも画面内に収まりEscapeで閉じられる', async ({ page, library }) => {
+test('オプションをキーとポインターで移動し、390pxでも画面内に収まりEscapeで閉じられる', async ({ page, library: _library }) => {
   await chooseAccountAction(page, 'オプション')
   const options = userOptions(page)
   const move = moveHandle(options)
@@ -190,7 +190,7 @@ test('オプションをキーとポインターで移動し、390pxでも画面
   await expect(userMenuButton(page)).toBeFocused()
 })
 
-test('項目の折りたたみと設定ページを個別に切り替え、見出しに移動してもプロフィールの下書きを保持する', async ({ page, library }) => {
+test('項目の折りたたみと設定ページを個別に切り替え、見出しに移動してもプロフィールの下書きを保持する', async ({ page, library: _library }) => {
   await chooseAccountAction(page, 'オプション')
   const options = userOptions(page)
   const profile = options.getByRole('heading', { name: 'プロフィール設定', exact: true })
@@ -211,7 +211,7 @@ test('項目の折りたたみと設定ページを個別に切り替え、見�
   await expect(displayName(options)).toHaveValue('書きかけの名前')
 })
 
-test('設定ツリーから本文の見出しへスクロールし、同じ項目を選び直しても移動できる', async ({ page, library }) => {
+test('設定ツリーから本文の見出しへスクロールし、同じ項目を選び直しても移動できる', async ({ page, library: _library }) => {
   await chooseAccountAction(page, 'オプション')
   const options = userOptions(page)
   const body = options.locator('.window-widget__body')

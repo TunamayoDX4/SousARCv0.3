@@ -26,6 +26,7 @@ export function readCollectionDisplay(owner: string): CollectionDisplay | undefi
     const saved: unknown = JSON.parse(localStorage.getItem(collectionPreferenceKey(owner)) ?? 'null')
     if (validCollectionDisplay(saved)) return saved
   } catch { /* 保存領域が使えない場合は既定の表示を使う。 */ }
+  return undefined
 }
 
 export function saveCollectionDisplay(owner: string, display: CollectionDisplay) {

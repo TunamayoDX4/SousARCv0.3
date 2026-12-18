@@ -61,7 +61,7 @@ for (const engine of [chromium, firefox, webkit]) {
       server: { host: '127.0.0.1', port: 0, ws: false },
       plugins: [{
         name: module,
-        resolveId(id) { if (id === module) return '\0' + module },
+        resolveId(id) { return id === module ? '\0' + module : undefined },
         load(id) {
           if (id !== '\0' + module) return
           return `

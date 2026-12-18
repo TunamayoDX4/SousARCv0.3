@@ -55,7 +55,7 @@ test('snapshot normalizes legacy rows and includes only the public JSON fields',
 })
 
 test('resolves ancestor layers first and cleans up each registration independently', () => {
-  const parent = { parentElement: null } as Element
+  const parent = { parentElement: null } as HTMLElement
   const child = { parentElement: parent } as Element
   const hit: MenuHit = { element: child, x: 12, y: 34, keyboard: true }
   const replaced = action('same', 'child')
@@ -76,15 +76,15 @@ test('resolves ancestor layers first and cleans up each registration independent
 })
 
 test('delegated dynamic descendants follow DOM depth even when registered first', () => {
-  const parent = { parentElement: null } as Element
-  const middle = { parentElement: parent, matches: () => false } as unknown as Element
+  const parent = { parentElement: null } as HTMLElement
+  const middle = { parentElement: parent, matches: (_selector: string) => false } as HTMLElement
   const a = action('a'), b = action('b'), c = action('c')
   const unregister = registerMenuLayer(parent, () => [{ op: 'add', items: [c] }], 'hr')
   registerMenuLayer(parent, () => [{ op: 'add', items: [a] }])
   registerMenuLayer(middle, () => [{ op: 'add', items: [b] }])
   const hit = { element: middle, x: 1, y: 2, keyboard: false }
   assert.deepEqual(resolveMenu(hit), [a, b])
-  const element = { parentElement: middle, matches: (s: string) => s === 'hr' } as Element
+  const element = { parentElement: middle, matches: (selector: string): boolean => selector === 'hr' } as Element
   assert.deepEqual(resolveMenu({ ...hit, element }), [a, b, c])
   unregister()
   assert.deepEqual(resolveMenu({ ...hit, element }), [a, b])

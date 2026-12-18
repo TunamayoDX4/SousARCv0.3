@@ -206,7 +206,7 @@ export const identityPlugin = new Plugin({
         active && active.attrs.key === mark.attrs.key ? [active] : [])
       if (tr.docChanged || !Mark.sameSet(stored, after.storedMarks)) tr.ensureMarks(stored)
     }
-    if (tr.docChanged || tr.storedMarksSet) return tr
+    return tr.docChanged || tr.storedMarksSet ? tr : undefined
   },
   props: {
     clipboardTextParser(text, $context, _plain, view) {

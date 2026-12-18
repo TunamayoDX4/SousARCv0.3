@@ -175,7 +175,7 @@ export const blockCursorPlugin = new Plugin({
     if (step.slice.content.firstChild?.type === image && redoDepth(state) >= redoDepth(before)) return
     if (!selection.eq(Selection.near(state.doc.resolve(step.from + 1)))) return
     const next = afterBlock(state.doc, step.from + 1)
-    if (next && !selection.eq(next)) return state.tr.setSelection(next)
+    return next && !selection.eq(next) ? state.tr.setSelection(next) : undefined
   },
   props: {
     decorations: gap.props.decorations,

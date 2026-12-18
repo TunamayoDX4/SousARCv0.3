@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { GapCursor } from 'prosemirror-gapcursor'
 import { redo, undo, undoDepth } from 'prosemirror-history'
 import { NodeSelection, TextSelection, type Command, type Transaction } from 'prosemirror-state'
-import type { EditorView } from 'prosemirror-view'
+import { DecorationSet, type EditorView } from 'prosemirror-view'
 import { bodyToDoc, docToBody } from '../src/editor/adapter.ts'
 import { blockCursorPlugin } from '../src/editor/blockCursor.ts'
 import { dispatchBlockChange } from '../src/editor/blockDeletion.ts'
@@ -288,7 +288,7 @@ test('the editor image falls back on load errors and deletion without losing its
   const ownerDocument = { createElement: () => new ElementStub(), defaultView: events }
   const view = { dom: { ownerDocument } } as unknown as EditorView
   const node = schema.nodes.image.create(settings)
-  const createView = () => imageBlockView(node, view, () => 0, [], null as never)
+  const createView = () => imageBlockView(node, view, () => 0, [], DecorationSet.empty)
   const first = createView()
   const second = createView()
   for (const rendered of [first, second]) {
@@ -312,9 +312,9 @@ test('the editor image falls back on load errors and deletion without losing its
   events.dispatchEvent(new CustomEvent(imageDeletedEvent, { detail: assetKey }))
   assert.equal(secondImg.hidden, true)
   assert.equal(secondFallback.hidden, false)
-  assert.ok(second.update!(schema.nodes.image.create({ ...settings, alt: '新しい代替テキスト' }), [], null as never))
+  assert.ok(second.update!(schema.nodes.image.create({ ...settings, alt: '新しい代替テキスト' }), [], DecorationSet.empty))
   assert.equal(secondFallback.textContent, '新しい代替テキスト')
-  assert.equal(second.update!(schema.nodes.image.create({ ...settings, image_key: replacementKey }), [], null as never), false)
+  assert.equal(second.update!(schema.nodes.image.create({ ...settings, image_key: replacementKey }), [], DecorationSet.empty), false)
   first.destroy!()
   second.destroy!()
   const restored = createView()

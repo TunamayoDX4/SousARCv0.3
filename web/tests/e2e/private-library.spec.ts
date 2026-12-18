@@ -4,15 +4,8 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { startHarness } from './harness.ts'
+import type { CreateChallenge, GetChallenge, Method } from '../../src/auth/api.ts'
 
-type Method = 'webauthn' | 'ml-dsa-87'
-type Challenge = {
-  challenge_id: string
-  method: Method
-  nonce?: string
-  purpose?: string
-  publicKey?: any
-}
 async function api(page: Page, path: string, body?: object) {
   return page.evaluate(
     async ({ path, body }) => {
@@ -68,26 +61,20 @@ for p in m.walk():
 }
 async function proof(
   page: Page,
-  ch: Challenge,
+  ch: CreateChallenge | GetChallenge,
   create: boolean,
   pin = '59461738',
 ) {
   return page.evaluate(
     async ({ ch, create, pin }) => {
       if (ch.method === 'webauthn') {
-        const options = create
-          ? PublicKeyCredential.parseCreationOptionsFromJSON(ch.publicKey)
-          : PublicKeyCredential.parseRequestOptionsFromJSON(ch.publicKey)
-        const c = (
-          create
-            ? await navigator.credentials.create({
-                publicKey: options as PublicKeyCredentialCreationOptions,
-              })
-            : await navigator.credentials.get({
-                publicKey: options as PublicKeyCredentialRequestOptions,
-              })
-        ) as PublicKeyCredential
-        return { method: 'webauthn', credential: c.toJSON() }
+        const options = ch.publicKey
+        if (create !== ('user' in options)) throw Error('Unexpected WebAuthn challenge')
+        const credential = 'user' in options
+          ? await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options) })
+          : await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options) })
+        if (!(credential instanceof PublicKeyCredential)) throw Error('Expected a public key credential')
+        return { method: 'webauthn', credential: credential.toJSON() }
       }
       const b64 = (bytes: ArrayBuffer) =>
         btoa(String.fromCharCode(...new Uint8Array(bytes)))

@@ -139,7 +139,7 @@ async function expectInlineLayout(wrapper: Locator, width: number, height: numbe
   expect(layout.lineHeight).toBeGreaterThanOrEqual(layout.imageHeight)
 }
 
-test('本文の既定インライン挿入、右クリックと設定による配置切替、Undo、再読込とビューワ', async ({ page, library }) => {
+test('本文の既定インライン挿入、右クリックと設定による配置切替、Undo、再読込とビューワ', async ({ page, library: _library }) => {
   const image = await upload(page, 'inline-small', '行内標本', 48, 36)
   const creation = await openChildPageDialog(page)
   await pageTitle(creation).fill(title)
@@ -306,7 +306,7 @@ test('本文の既定インライン挿入、右クリックと設定による�
   await expect(button(form(page), '保存')).toBeDisabled()
 })
 
-test('ブロック挿入で本文を分割し、インラインへの切替と画像差し替え後も参照と比率を保つ', async ({ page, library }) => {
+test('ブロック挿入で本文を分割し、インラインへの切替と画像差し替え後も参照と比率を保つ', async ({ page, library: _library }) => {
   const small = await upload(page, 'replace-small', '差し替え前の標本', 48, 36)
   const large = await upload(page, 'replace-large', '差し替え後の標本', 1600, 800)
   const title = '画像差し替えの記録'

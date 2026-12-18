@@ -6,12 +6,14 @@ const bearer = 'sarc_mcp_verifier-test'
 const search = { name: 'search', inputSchema: {
   type: 'object', properties: { query: { type: 'string' } }, additionalProperties: false,
 } }
-const negotiate = { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'search', version: '1.0.0' } }
+const negotiate = { protocolVersion: '2025-06-18' as const, capabilities: { tools: {} }, serverInfo: { name: 'search', version: '1.0.0' } }
 
+type FetchArgs = Parameters<typeof globalThis.fetch>
 type Message = { jsonrpc: string; method: string; id?: string; params?: unknown }
 function message(options: RequestInit | undefined): Message {
-  assert.equal(typeof options?.body, 'string')
-  return JSON.parse(options.body as string)
+  const body = options?.body
+  assert.ok(typeof body === 'string')
+  return JSON.parse(body)
 }
 
 function rpc(request: Message, result: object) {
@@ -20,7 +22,7 @@ function rpc(request: Message, result: object) {
 
 test('MCP discovers only the tools advertised to the supplied token and sends the negotiated version', async t => {
   const signal = new AbortController().signal
-  const fetch = t.mock.method(globalThis, 'fetch', async (path, options) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (...[path, options]: FetchArgs) => {
     const request = message(options)
     assert.equal(path, '/api/v1/mcp')
     assert.equal(options?.method, 'POST')
@@ -69,7 +71,7 @@ test('MCP discovers only the tools advertised to the supplied token and sends th
 test('MCP collects every advertised tool page and stops on a repeated cursor', async t => {
   const nextTool = { ...search, name: 'resolve_document' }
   let repeated = false
-  t.mock.method(globalThis, 'fetch', async (_path, options) => {
+  t.mock.method(globalThis, 'fetch', async (...[, options]: FetchArgs) => {
     const request = message(options)
     if (request.method === 'initialize') return rpc(request, negotiate)
     if (request.method === 'notifications/initialized') return new Response(null, { status: 202 })
@@ -89,7 +91,7 @@ test('MCP collects every advertised tool page and stops on a repeated cursor', a
 
 test('MCP separates HTTP, JSON-RPC and tool errors and redacts each response', async t => {
   const signal = new AbortController().signal
-  const fetch = t.mock.method(globalThis, 'fetch', async (_path, options) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (...[, options]: FetchArgs) => {
     const request = message(options)
     if (fetch.mock.callCount() === 0) return new Response('denied ' + bearer, { status: 401 })
     if (fetch.mock.callCount() === 1) {
@@ -111,7 +113,7 @@ test('MCP separates HTTP, JSON-RPC and tool errors and redacts each response', a
 
 test('MCP rejects invalid local input and stops when initialization fails or is aborted', async t => {
   const controller = new AbortController()
-  const fetch = t.mock.method(globalThis, 'fetch', async (_path, options) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (...[, options]: FetchArgs) => {
     const request = message(options)
     if (fetch.mock.callCount() === 0) return rpc(request, { protocolVersion: 'unsupported' })
     controller.abort()
@@ -128,7 +130,7 @@ test('MCP rejects invalid local input and stops when initialization fails or is 
 })
 
 test('MCP reads a matching streamed reply without waiting for the stream to close', async t => {
-  t.mock.method(globalThis, 'fetch', async (_path, options) => {
+  t.mock.method(globalThis, 'fetch', async (...[, options]: FetchArgs) => {
     const request = message(options)
     const encoder = new TextEncoder()
     return new Response(new ReadableStream({
@@ -154,7 +156,7 @@ test('MCP discovers browsing schemas, reuses its cursor revision and displays a 
   const code = 'test-reader:session-code'
   const state = { session_code: code, revision: 0, current: null }
   const markdown = '# 本文\n\n- 見出し\n' + bearer
-  const fetch = t.mock.method(globalThis, 'fetch', async (_path, options) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (...[, options]: FetchArgs) => {
     const request = message(options)
     if (request.method === 'initialize') return rpc(request, negotiate)
     if (request.method === 'notifications/initialized') return new Response(null, { status: 202 })

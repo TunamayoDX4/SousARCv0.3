@@ -1,5 +1,26 @@
 # Web版の検証結果
 
+## Webのテスト全体の型検査（2026年12月18日）
+
+[検証手順](run.md#webの型検査)に `npm --prefix web run typecheck:test` を追加した。Git管理下のTypeScript 281ファイル（アプリ175、テスト103、設定2、移行スクリプト1）がすべて検査対象に入ることを確認した。WASMを再生成した状態で、修正前に6ファイルで再現した24件は修正後に0件となった。アプリの型検査とWebビルドも成功した。
+
+- 通信モックの引数、MCPの版、保存結果の照会、削除・復元コマンド、DOM要素の型を修正した。テスト内で明示的に指定していた `any` と `null as never` を解消。型の不一致を検証する[不正入力の試験](../../web/tests/editor-model.test.ts#L657)では `@ts-expect-error` を維持した。
+- Web単体試験584件、Book検索のブラウザー試験1件、Fjallの関連E2E試験3件（登録・閲覧・隔離・復旧、削除・復元、表示幅）が成功。`cargo xtask test-wasm` で本文・画像・表の往復変換と保存要求のバイト一致を確認した。
+
+### 追加の型検査
+
+上記24件の修正後に、[テスト用設定](../../web/tsconfig.test.json#L6)で次の5項目を有効にした。アプリ29件とテスト39件の指摘をすべて解消し、今後も `typecheck:test` で検査する。通常のビルド条件は維持した。
+
+| 検査項目 | アプリ | テスト | 対応 |
+| --- | ---: | ---: | --- |
+| `noUnusedParameters` | 0 | 34 | [利用者登録とデータ投入](../../web/tests/e2e/editor-library.ts#L47)が必要なため、準備だけに使う引数を `library: _library` とした。 |
+| `noImplicitReturns` | 18 | 4 | 値がない場合は `undefined`、[文書の子ノードを引き続き調べる場合](../../web/src/editor/blockFrames.ts#L109)は `true` を明示した。 |
+| `noImplicitOverride` | 9 | 0 | [表の範囲選択](../../web/src/editor/tableSelection.ts#L29)で基底クラスのメンバーを上書きする箇所に `override` を追加した。 |
+| `noUnusedLocals` | 2 | 1 | 未使用の `Slice`、`Workshop`、`pageDialog` のインポートを削除した。 |
+| `noFallthroughCasesInSwitch` | 0 | 0 | 変更不要。 |
+
+修正後にWebビルド、281ファイルの型検査、単体試験584件、Book検索のブラウザー試験1件、WASM往復試験が成功した。E2Eは `library` の受け取り方を変更した7ファイル34か所を対象に、[下書きの版と受領状態](../../web/tests/e2e/editor.spec.ts#L1061)や[ツリー移動の条件](../../web/tests/e2e/tree-move.spec.ts#L106)を変えるケースを含めてFjallで40件すべて成功した。
+
 ## インラインセルと画像の配置（2026年12月18日）
 
 実装 `fcc5b55` の[保存仕様](table-v9.md#インライン画像とブロック画像)と[画像の操作](images.md#本文に挿入する)を確認した。担当と統合順は [Orca Run 台帳](orca.md#インラインセルと画像の配置2026年12月18日)にある。

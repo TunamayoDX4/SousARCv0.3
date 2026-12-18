@@ -147,6 +147,7 @@ test('production module Worker matches native search and discards invalid local 
     } catch {
       response.destroy()
     }
+    return undefined
   })
   await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve) })
   t.after(() => { server.closeAllConnections(); server.close() })
@@ -160,7 +161,7 @@ test('production module Worker matches native search and discards invalid local 
   await page.goto(origin + '/tests/book-search-page.html')
   await page.waitForFunction(() => 'searchBook' in window)
   const search = (input: SearchInput, weights?: [string, number][]) =>
-    page.evaluate(([request, methods]) => (window as any).searchBook(request, methods), [input, weights] as const)
+    page.evaluate(([request, methods]) => window.searchBook(request, methods), [input, weights] as const)
 
   const snapshots = () => requestsSeen.filter(request => request.path.endsWith('/snapshot')).length
   const dictionaryDownloads = () => requestsSeen.filter(request => request.path.includes('/dictionary/')).length
@@ -218,7 +219,7 @@ test('production module Worker matches native search and discards invalid local 
   assert.equal(await page.evaluate(() => 'searchExpired' in window), true)
   assert.deepEqual(await search(requests[1]), { name: 'AbortError', status: undefined })
   assert.equal(serverQueries.length, beforeUnauthorized)
-  await page.evaluate(() => (window as any).resetBookSearch())
+  await page.evaluate(() => window.resetBookSearch())
   revisionError = 404
   assert.deepEqual(await search(requests[0]), { name: 'Error', status: 404 })
   assert.equal(serverQueries.length, beforeUnauthorized)

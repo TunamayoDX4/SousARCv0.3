@@ -103,7 +103,7 @@ async function expectTree(page: Page, parent: string, nodes: FixturePage[]) {
 }
 
 for (const scenario of selectionFixture.scenarios) {
-  test(`一括移動 ${scenario.description}`, async ({ page, library }) => {
+  test(`一括移動 ${scenario.description}`, async ({ page, library: _library }) => {
     await page.setViewportSize({ width: 1440, height: 1500 })
     await seedSelectionTree(page, scenario.initialTree)
     await expectTree(page, fixtureRoot, scenario.initialTree)
@@ -130,7 +130,7 @@ for (const scenario of selectionFixture.scenarios) {
   })
 }
 
-test('複数選択をノブのAltキー操作でまとめて並べ替える', async ({ page, library }) => {
+test('複数選択をノブのAltキー操作でまとめて並べ替える', async ({ page, library: _library }) => {
   const scenario = selectionFixture.scenarios[0]
   await seedSelectionTree(page, scenario.initialTree)
   await row(page, 'B').click()
@@ -190,7 +190,7 @@ test('別々の親から別Bookへ集め、戻すときにIDが衝突すると�
   await expect(children(page, life.title)).toHaveCount(0)
 })
 
-test('文書ツリーとタグ一覧で選択と閲覧を分け、編集中の下書きを保つ', async ({ page, library }) => {
+test('文書ツリーとタグ一覧で選択と閲覧を分け、編集中の下書きを保つ', async ({ page, library: _library }) => {
   await edit(page)
   await titleField(page).fill('未保存の設定メモ')
   const active = readerTabList(page).getByRole('tab', { selected: true })
@@ -231,7 +231,7 @@ test('文書ツリーとタグ一覧で選択と閲覧を分け、編集中の�
 
 test.describe('タッチ入力', () => {
   test.use({ hasTouch: true })
-  test('行を1回タップすると選択し、2回目でナビから本文を開く', async ({ page, library }) => {
+  test('行を1回タップすると選択し、2回目でナビから本文を開く', async ({ page, library: _library }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.getByRole('contentinfo').getByRole('button', { name: 'ナビゲーションを開く' }).tap()
     const target = row(page, life.title)
@@ -244,7 +244,7 @@ test.describe('タッチ入力', () => {
   })
 })
 
-test('子孫や自身へのドロップを拒否し、子への追加と行端への移動でも選択中の子孫の下書きを保つ', async ({ page, library }) => {
+test('子孫や自身へのドロップを拒否し、子への追加と行端への移動でも選択中の子孫の下書きを保つ', async ({ page, library: _library }) => {
   await expect(grip(page, book.title)).toBeVisible()
   await expect(grip(page, baseBookTag)).toBeVisible()
   await expect(grip(page, childcare)).toBeEnabled()

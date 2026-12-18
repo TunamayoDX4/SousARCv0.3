@@ -8,6 +8,7 @@ import { splitBlockKeepMarks } from 'prosemirror-commands'
 import { splitListItemKeepMarks } from 'prosemirror-schema-list'
 import { TextSelection, type Command, type Transaction } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
+import { upgradeSsdfV9 } from '../src/migration/ssdfV9.ts'
 import { bodyToDoc, docToBody } from '../src/editor/adapter.ts'
 import { headingCommand, inlineCommand, insertCode, insertTable, linkCommand, listCommand, markActive, nextCell,
   paragraphCommand, quoteCommand, setTableHeader, tableCommand } from '../src/editor/commands.ts'
@@ -28,6 +29,12 @@ const para = (...children: Inline[]): Extract<Block, { type: 'paragraph' }> => (
 const body = (...children: Block[]): EditableBody => ({ schema_version: 9,
   'doc-root': { type: 'section', anchor: newKey(), heading: { level: 1, title: '本文の見出し' }, children } })
 const href = 'sarcdoc:01a1cdde-1b0b-7a36-8d65-29143df2e2f1#AAAAAAAAAAA'
+
+function firstParagraph(value: EditableBody) {
+  const block = value['doc-root'].children[0]
+  assert.ok(block.type === 'paragraph')
+  return block
+}
 
 function editing(initial: EditableBody) {
   let state = createEditorState(initial)
@@ -63,48 +70,60 @@ function unique(value: unknown) {
   assert.equal(new Set(keys).size, keys.length)
 }
 
-test('all seven seeded v1 documents round trip as v9 with the keys derived by the SSDF importer', () => {
+test('all seven seeded v1 documents round trip as v9 with the keys derived by the SSDF importer', async () => {
   const base = new URL('../../src/static-doc/mock/sousarc-v3-mock/src/assets/workshops/sousarc/', import.meta.url)
   function load(file: string) { return JSON.parse(readFileSync(new URL(file, base), 'utf8')) }
   interface Entry { book_uuid?: string; page_uuid?: string; body_path: string; child_pages: Entry[] }
+  interface SeedNode {
+    type: string
+    key?: string
+    anchor?: string
+    caption?: string
+    header?: boolean
+    children?: SeedNode[]
+  }
   let count = 0
-  function check(entry: Entry) {
-    const original = load(entry.body_path)
+  async function check(entry: Entry) {
+    const original: { 'doc-root': SeedNode } = load(entry.body_path)
     const uuid = Buffer.from((entry.book_uuid ?? entry.page_uuid)!.replaceAll('-', ''), 'hex')
     const seed = createHash('sha256').update('sousarc-ssdf-node-key-v1\0').update(uuid)
-    function assign(node: Record<string, any>, path: number[]) {
+    function assign(node: SeedNode, path: number[]) {
       const bytes = Buffer.alloc(path.length * 8)
       path.forEach((index, i) => bytes.writeBigUInt64BE(BigInt(index), i * 8))
       node[node.type === 'section' || node.type === 'table' ? 'anchor' : 'key'] =
         seed.copy().update(bytes).digest().subarray(0, 8).toString('base64url')
-      node.children?.forEach((child: Record<string, unknown>, i: number) => assign(child, [...path, i]))
+      node.children?.forEach((child, i) => assign(child, [...path, i]))
     }
     assign(original['doc-root'], [])
     // Project the seeded v1 tables into v9, retaining the importer keys of existing nodes.
-    function migrateSeed(node: Record<string, any>): Record<string, any> {
+    function migrateSeed(node: SeedNode): object {
       if (node.type === 'table') {
+        assert.ok(node.children)
         return { type: 'table', header: {
           metadata: { key: node.anchor, display_name: node.caption },
           settings: { header_position: 'first_row' },
-        }, body: { rows: node.children.map((row: any, i: number) => ({
-          type: 'table_row', key: row.key, cols: row.children.map((cell: any) => {
+        }, body: { rows: node.children.map((row, i) => {
+          assert.ok(row.children)
+          const cols = row.children.map(cell => {
             assert.equal(cell.header, i === 0)
             return { type: 'table_cell', key: cell.key, children: cell.children }
-          }),
-        })) } }
+          })
+          return { type: 'table_row', key: row.key, cols }
+        }) } }
       }
       return node.children ? { ...node, children: node.children.map(migrateSeed) } : node
     }
-    original['doc-root'] = migrateSeed(original['doc-root'])
-    original.schema_version = 9
-    unique(original)
-    const state = createEditorState(original)
+    const expected = { ...original, schema_version: 9, 'doc-root': migrateSeed(original['doc-root']) }
+    const migrated = await upgradeSsdfV9(original)
+    assert.deepEqual(migrated, expected)
+    unique(migrated)
+    const state = createEditorState(migrated)
     state.doc.check()
-    assert.deepEqual(docToBody(state.doc), original)
+    assert.deepEqual(docToBody(state.doc), expected)
     count++
-    entry.child_pages.forEach(check)
+    for (const child of entry.child_pages) await check(child)
   }
-  check(load('books/sprite-ideas.json'))
+  await check(load('books/sprite-ideas.json'))
   assert.equal(count, 7)
 })
 
@@ -281,13 +300,21 @@ test('typing in a nested run inherits its marks and keys, including after a curs
   e.select(start + 1)
   e.type('中')
   const expected = structuredClone(original)
-  const leaf = ((expected['doc-root'].children[0] as any).children[0].children[0].children[0])
+  function nestedRun(value: EditableBody) {
+    const outer = firstParagraph(value).children[0]
+    assert.ok(outer.type === 'emphasis')
+    const inner = outer.children[0]
+    assert.ok(inner.type === 'strong')
+    return inner.children
+  }
+  const leaf = nestedRun(expected)[0]
+  assert.ok(leaf.type === 'text')
   leaf.text = '前中後'
   assert.deepEqual(e.body, expected)
   e.run(inlineCommand('code'))
   e.type('甲')
   e.type('乙')
-  const children = (e.body['doc-root'].children[0] as any).children[0].children[0].children
+  const children = nestedRun(e.body)
   assert.deepEqual(children.map((node: Inline) => [node.type, 'text' in node && node.text]),
     [['text', '前中'], ['code', '甲乙'], ['text', '後']])
   assert.equal(children[0].key, leaf.key)
@@ -301,14 +328,16 @@ test('a partial mark and a paragraph split rekey only split pieces; undo and red
   e.select(pos + 2, pos + 4)
   e.run(inlineCommand('emphasis'))
   const marked = e.body
-  const inner = (marked['doc-root'].children[0] as any).children[0]
-  assert.equal(inner.children[0].key, (original['doc-root'].children[0] as any).children[0].children[0].key)
+  const inner = firstParagraph(marked).children[0]
+  const source = firstParagraph(original).children[0]
+  assert.ok(inner.type === 'strong' && source.type === 'strong')
+  assert.equal(inner.children[0].key, source.children[0].key)
   assert.deepEqual(inner.children.map((node: Inline) => node.type), ['text', 'emphasis', 'text'])
   unique(marked)
   e.dispatch(closeHistory(e.state.tr).split(pos + 3))
   const split = e.body
   assert.equal(split['doc-root'].children.length, 2)
-  assert.equal((split['doc-root'].children[0] as any).key, (marked['doc-root'].children[0] as any).key)
+  assert.equal(firstParagraph(split).key, firstParagraph(marked).key)
   unique(split)
   e.run(undo); assert.deepEqual(e.body, marked)
   e.run(undo); assert.deepEqual(e.body, original)
@@ -438,20 +467,23 @@ test('links and code keep v9, undo restores the original, and invalid link text 
   assert.equal(linkIssue(href), null)
   assert.equal(linkIssue('https://example.com/p?q=1#abc'), null)
   for (const invalid of ['javascript:alert(0)', 'sarcdoc:broken', href.toUpperCase(), href + '*', 'http://']) assert.ok(linkIssue(invalid))
-  const key = (e.body['doc-root'].children[0] as any).children[0].key
+  const link = firstParagraph(e.body).children[0]
+  assert.ok(link.type === 'link')
   e.select(start + 1)
   e.dispatch(closeHistory(e.state.tr))
   e.run(linkCommand('somewhere invalid'))
-  const invalid = (e.body['doc-root'].children[0] as any).children[0]
+  const invalid = firstParagraph(e.body).children[0]
+  assert.ok(invalid.type === 'link')
   assert.equal(invalid.href, 'somewhere invalid')
-  assert.equal(invalid.key, key)
+  assert.equal(invalid.key, link.key)
   assert.deepEqual(editing(e.body).body, e.body)
   e.run(undo); e.run(undo)
   assert.deepEqual(e.body, original)
   e.run(insertCode)
   assert.equal(e.state.selection.$from.parent.type, schema.nodes.code_block)
   e.type('# Markdown\n\n日本語')
-  const code = e.body['doc-root'].children.at(-1) as any
+  const code = e.body['doc-root'].children.at(-1)
+  assert.ok(code?.type === 'code_block')
   assert.equal(code.language, 'markdown')
   assert.equal(code.text, '# Markdown\n\n日本語')
   assert.equal(e.body.schema_version, 9)
@@ -465,17 +497,27 @@ test('body H1 edits, section heading conversion, list splitting/lifting and quot
   assert.equal(e.body['doc-root'].heading.title, '新本文の見出し')
   e.select(e.pos('paragraph') + 2)
   e.run(headingCommand(3))
-  assert.equal((e.body['doc-root'].children[0] as any).heading.level, 3)
+  const section = e.body['doc-root'].children[0]
+  assert.ok(section.type === 'section')
+  assert.equal(section.heading.level, 3)
   e.run(paragraphCommand)
   e.run(quoteCommand)
-  assert.equal(e.body['doc-root'].children[0].type, 'quote')
+  const quote = e.body['doc-root'].children[0]
+  assert.equal(quote.type, 'quote')
   e.run(quoteCommand)
   e.run(listCommand(false))
   e.run(splitListItemKeepMarks(schema.nodes.list_item))
   e.run(listCommand(true))
-  const list = e.body['doc-root'].children[0] as any
+  const list = e.body['doc-root'].children[0]
+  assert.ok(list.type === 'list')
   assert.equal(list.ordered, true)
-  assert.deepEqual(list.children.map((item: any) => item.children[0].children[0].text), ['一', '二'])
+  assert.deepEqual(list.children.map(item => {
+    const paragraph = item.children[0]
+    assert.ok(paragraph.type === 'paragraph')
+    const leaf = paragraph.children[0]
+    assert.ok(leaf.type === 'text')
+    return leaf.text
+  }), ['一', '二'])
   unique(e.body)
   e.run(listCommand(true))
   assert.equal(e.body['doc-root'].children.at(-1)?.type, 'paragraph')

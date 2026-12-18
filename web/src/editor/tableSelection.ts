@@ -27,7 +27,7 @@ type CellArea = NonNullable<ReturnType<typeof rectangleBetween>>
 
 // Give PM one editable range per owner so typing or cutting never joins rows across the rectangle.
 export class TableRangeSelection extends Selection {
-  visible = false
+  override visible = false
   // Logical owners are immutable for this document. Reuse the same set for
   // painting, hit testing and copying, and rebuild it in map() after edits.
   readonly area: CellArea
@@ -45,9 +45,9 @@ export class TableRangeSelection extends Selection {
 
   // EditorView chooses the common DOM ancestor for anchor/head from these bounds.
   // The individual ranges below still delimit each owner's editable content.
-  get $from() { return this.$anchor.min(this.$head) }
-  get $to() { return this.$anchor.max(this.$head) }
-  get empty() { return false }
+  override get $from() { return this.$anchor.min(this.$head) }
+  override get $to() { return this.$anchor.max(this.$head) }
+  override get empty() { return false }
 
   // Share the painted owners, including partially intersecting merged cells.
   containsCell($point: ResolvedPos) {
@@ -69,15 +69,15 @@ export class TableRangeSelection extends Selection {
     return this.getBookmark().map(mapping).resolve(doc)
   }
 
-  getBookmark() { return rangeBookmark(this.anchor, this.head) }
+  override getBookmark() { return rangeBookmark(this.anchor, this.head) }
   toJSON() { return { type: 'ssdf-table-range', anchor: this.anchor, head: this.head } }
-  static fromJSON(doc: PMNode, json: { anchor: number; head: number }) {
+  static override fromJSON(doc: PMNode, json: { anchor: number; head: number }) {
     return rangeBookmark(json.anchor, json.head).resolve(doc)
   }
 
   // Replace only the inline content of the selected owners. Schema fitting a
   // block slice at a cell boundary could otherwise split or remove the table.
-  replace(tr: Transaction, content = Slice.empty) {
+  override replace(tr: Transaction, content = Slice.empty) {
     if (content !== Slice.empty) {
       if (this.area.rect.partial.length) return
       content = inlineCellSlice(content)
@@ -94,11 +94,11 @@ export class TableRangeSelection extends Selection {
     tr.setSelection(TextSelection.create(tr.doc, tr.mapping.slice(afterHead).map(end)))
   }
 
-  replaceWith(tr: Transaction, node: PMNode) {
+  override replaceWith(tr: Transaction, node: PMNode) {
     this.replace(tr, new Slice(Fragment.from(node), 0, 0))
   }
 
-  content() {
+  override content() {
     const { table, rect } = this.area
     if (rect.partial.length) return Slice.empty
     const rows = table.rows.slice(rect.top, rect.bottom).map((row, i) =>

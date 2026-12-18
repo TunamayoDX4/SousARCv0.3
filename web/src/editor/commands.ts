@@ -22,6 +22,7 @@ function ancestor($pos: ResolvedPos, ...types: string[]) {
     const node = $pos.node(depth)
     if (types.includes(node.type.name)) return { node, pos: $pos.before(depth), depth }
   }
+  return undefined
 }
 
 export function markActive(state: EditorState, name: InlineMark | 'link') {

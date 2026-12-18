@@ -4,7 +4,7 @@ import type { EditableBody, SaveReceipt } from '../../src/reader/types.ts'
 import { account, button, chooseAccountAction } from './auth-helpers.ts'
 import {
   article, book, confirmPage, createPath, documentTab, edit, editPath, editorTitle, entry, form, header, life, money,
-  openChildPageDialog, owner, pageDialog, pageId, pageOverview, pageSummary, pageTitle,
+  openChildPageDialog, owner, pageId, pageOverview, pageSummary, pageTitle,
   postDocument, read, register, seedTags, snapshot, readerTabList, test, titleField, tree, watchMoveFeedback, wire,
 } from './editor-library.ts'
 
@@ -755,7 +755,7 @@ test('編集の保存応答を待つ間のタイトルと本文の追記は、�
     .toEqual([{ ...created.entry, title: laterTitle }])
 })
 
-test('文書タブで情報を編集し、本文の選択範囲とスクロール位置を保つ', async ({ page, library }) => {
+test('文書タブで情報を編集し、本文の選択範囲とスクロール位置を保つ', async ({ page, library: _library }) => {
   await page.setViewportSize({ width: 390, height: 460 })
   await edit(page, '基本')
   const editor = form(page)
@@ -824,7 +824,7 @@ test('文書タブで情報を編集し、本文の選択範囲とスクロー�
   await expect(overview).toHaveValue('# 文書タブで書いた概要')
 })
 
-test('基本リボンの見本とグループを表示し、マウスとキーボードで操作の説明を開く', async ({ page, library }) => {
+test('基本リボンの見本とグループを表示し、マウスとキーボードで操作の説明を開く', async ({ page, library: _library }) => {
   await page.setViewportSize({ width: 1024, height: 640 })
   await edit(page, '基本')
   const editor = form(page)
@@ -1058,7 +1058,7 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
 
 const legacyReceipts = [1, 9].flatMap(version => [true, false].map(processed => ({ version, processed })))
 for (const { version, processed } of legacyReceipts) {
-  test(`旧形式の表を含む端末下書きを復元し、旧保存要求の受領記録を照合する (v${version}、${processed ? '受領済み' : '未受領'})`, async ({ page, library }) => {
+  test(`旧形式の表を含む端末下書きを復元し、旧保存要求の受領記録を照合する (v${version}、${processed ? '受領済み' : '未受領'})`, async ({ page, library: _library }) => {
     const title = '移行前の表'
     const editedTitle = '送信後に書いたタイトル'
     const created = await create(page, title)
@@ -1189,7 +1189,7 @@ for (const { version, processed } of legacyReceipts) {
   })
 }
 
-test('表のヘッダ方向とセル結合を保存し、警告・解除・取り消しを扱う', async ({ page, library }) => {
+test('表のヘッダ方向とセル結合を保存し、警告・解除・取り消しを扱う', async ({ page, library: _library }) => {
   const title = '名前と種類の記録'
   const created = await create(page, title)
   const editor = form(page)
@@ -1269,7 +1269,7 @@ test('表のヘッダ方向とセル結合を保存し、警告・解除・取�
   await expect(values.nth(1)).toHaveCSS('background-color', 'rgb(253, 245, 245)')
 })
 
-test('HTML表の貼り付けとキーボードの範囲選択で縦結合し、先頭の削除後も代表の値を保つ', async ({ page, library }) => {
+test('HTML表の貼り付けとキーボードの範囲選択で縦結合し、先頭の削除後も代表の値を保つ', async ({ page, library: _library }) => {
   const title = '縦方向の表'
   const created = await create(page, title)
   const editor = form(page)
@@ -1299,7 +1299,7 @@ test('HTML表の貼り付けとキーボードの範囲選択で縦結合し、�
   await expect(article(page, title).getByRole('cell')).toHaveText(['代表の値', ''])
 })
 
-test('表の範囲を選び直し、選択したセルの文字だけにリンクを付けて保存する', async ({ page, library }) => {
+test('表の範囲を選び直し、選択したセルの文字だけにリンクを付けて保存する', async ({ page, library: _library }) => {
   const title = '項目別の参考資料'
   const created = await create(page, title)
   const body = bodyEditor(page)
@@ -1416,7 +1416,7 @@ async function checkRibbonLayout(editor: Locator) {
   expect(overflows).toBe(false)
 }
 
-test('表の選択とタブの横スクロールで本文の位置を保つ', async ({ page, library }) => {
+test('表の選択とタブの横スクロールで本文の位置を保つ', async ({ page, library: _library }) => {
   await edit(page, '基本')
   for (const width of [1024, 390]) {
     await page.setViewportSize({ width, height: 640 })
@@ -1466,7 +1466,7 @@ test('表の選択とタブの横スクロールで本文の位置を保つ', as
   await checkRibbonLayout(form(right))
 })
 
-test('上下分割でペインの高さが小さくても本文を編集できる', async ({ page, library }) => {
+test('上下分割でペインの高さが小さくても本文を編集できる', async ({ page, library: _library }) => {
   const { bookPane } = await splitLifeAndBook(page, 'bottom')
   await edit(bookPane, '基本')
   await page.setViewportSize({ width: 1100, height: 535 })
@@ -1501,7 +1501,7 @@ async function markdownHasColor(code: Locator) {
   })
 }
 
-test('本文のTabは下書き破棄へ移動せず、コードの字下げは下書きと保存後の本文に残る', async ({ page, library }) => {
+test('本文のTabは下書き破棄へ移動せず、コードの字下げは下書きと保存後の本文に残る', async ({ page, library: _library }) => {
   const title = 'Tabの編集操作'
   const created = await create(page, title)
   const body = bodyEditor(page)
@@ -1604,7 +1604,7 @@ test('Markdown の色と空白を閲覧まで保持し、コード境界を越�
   }))
 })
 
-test('行末のMarkdown確定を取り消し、段落内改行とリストを保存して読み直せる', async ({ page, library }) => {
+test('行末のMarkdown確定を取り消し、段落内改行とリストを保存して読み直せる', async ({ page, library: _library }) => {
   const title = '入力と改行の観察'
   const created = await create(page, title)
   const body = bodyEditor(page)
@@ -1659,7 +1659,7 @@ test('行末のMarkdown確定を取り消し、段落内改行とリストを保
   await expect(reader.locator('.reader-content li').nth(1).locator('br')).toHaveCount(1)
 })
 
-test('段落とリストの余白から連続削除しても、残りの本文を保存して読み直せる', async ({ page, library }) => {
+test('段落とリストの余白から連続削除しても、残りの本文を保存して読み直せる', async ({ page, library: _library }) => {
   const title = '余白からの編集'
   const created = await create(page, title)
   const path = editPath(created.entry.key)
@@ -1710,7 +1710,7 @@ test('段落とリストの余白から連続削除しても、残りの本文�
   await expect(reader.locator('.reader-section-body > p')).toHaveText('覚え')
 })
 
-test('空の見出しを段落に変え、リストの中間にある空項目を直接削除できる', async ({ page, library }) => {
+test('空の見出しを段落に変え、リストの中間にある空項目を直接削除できる', async ({ page, library: _library }) => {
   const title = '空段落への変換'
   const created = await create(page, title)
   const path = editPath(created.entry.key)
@@ -1782,7 +1782,7 @@ function nestedLists(withFollowingItem = false) {
   return listHTML('ul') + '<p>区切り</p>' + listHTML('ol')
 }
 
-test('連続リストの貼り付けと切り取り後も異種の境界ではカーソルだけが移る', async ({ page, library }) => {
+test('連続リストの貼り付けと切り取り後も異種の境界ではカーソルだけが移る', async ({ page, library: _library }) => {
   await create(page, '連続リスト')
   const body = bodyEditor(page)
   await pasteLists(body, '<ul><li>A</li></ul><ul><li>B</li></ul><ol><li>C</li></ol>')
@@ -1807,7 +1807,7 @@ test('連続リストの貼り付けと切り取り後も異種の境界では�
   await expect(numbers.locator('li')).toHaveText('前C')
 })
 
-test('Eを一段戻して削除するとCの下にDとFが並び、保存後もキーと階層を保つ', async ({ page, library }) => {
+test('Eを一段戻して削除するとCの下にDとFが並び、保存後もキーと階層を保つ', async ({ page, library: _library }) => {
   const title = '子リストの引き継ぎ'
   const created = await create(page, title)
   const body = bodyEditor(page)
@@ -1856,7 +1856,7 @@ test('Eを一段戻して削除するとCの下にDとFが並び、保存後も�
   }
 })
 
-test('入れ子の空項目をBackspaceで一段戻して段落に変え、保存して読み直せる', async ({ page, library }) => {
+test('入れ子の空項目をBackspaceで一段戻して段落に変え、保存して読み直せる', async ({ page, library: _library }) => {
   const title = 'リストのネスト解除'
   const created = await create(page, title)
   const body = bodyEditor(page)
@@ -1897,7 +1897,7 @@ test('入れ子の空項目をBackspaceで一段戻して段落に変え、保�
   }
 })
 
-test('表セルを Enter と Shift+Enter で上下に移動し、Alt+Enter の改行を保存する', async ({ page, library }) => {
+test('表セルを Enter と Shift+Enter で上下に移動し、Alt+Enter の改行を保存する', async ({ page, library: _library }) => {
   const title = '表セルの入力と移動'
   const created = await create(page, title)
   const body = bodyEditor(page)
@@ -1960,7 +1960,7 @@ test('表セルを Enter と Shift+Enter で上下に移動し、Alt+Enter の�
   await expect(savedCell.locator('strong br')).toHaveCount(1)
 })
 
-test('基本タブのキー列で段落と行内コードを選び、Escで本文に戻る', async ({ page, library }) => {
+test('基本タブのキー列で段落と行内コードを選び、Escで本文に戻る', async ({ page, library: _library }) => {
   await create(page, 'リボンキーの観察')
   const editor = form(page)
   const body = bodyEditor(page)
@@ -2386,7 +2386,7 @@ test('Pageのタグを選択・作成し、幅に合わせて展開して保存�
   await expect(relatedTitle(page, life.title)).toBeVisible()
 })
 
-test('水平線をボタンと記法で挿入し、保存・閲覧・再編集・削除・取消ができる', async ({ page, library }) => {
+test('水平線をボタンと記法で挿入し、保存・閲覧・再編集・削除・取消ができる', async ({ page, library: _library }) => {
   const title = '区切りのある記録'
   const created = await create(page, title)
   const body = bodyEditor(page)
@@ -2429,7 +2429,7 @@ test('水平線をボタンと記法で挿入し、保存・閲覧・再編集�
   expect(await page.evaluate(() => 'sousarcDebug' in window)).toBe(false)
 })
 
-test('文末の空コードを削除し、表とコードの後ろに追記した本文を保存して読み直す', async ({ page, library }) => {
+test('文末の空コードを削除し、表とコードの後ろに追記した本文を保存して読み直す', async ({ page, library: _library }) => {
   const title = 'ブロックの後の入力'
   const created = await create(page, title)
   const path = editPath(created.entry.key)

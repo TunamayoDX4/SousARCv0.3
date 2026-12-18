@@ -67,6 +67,8 @@ export function nextCredentialStep(flow: AuthFlow): CredentialStep | undefined {
     case 'recovery-email':
     case 'recovery-verify':
     case 'recovery-code': return 'replace-credential'
+    case 'register-credential':
+    case 'replace-credential': return undefined
   }
 }
 

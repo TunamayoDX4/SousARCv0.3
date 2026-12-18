@@ -146,7 +146,7 @@ async function backgroundMenu(page: Page) {
   await expect(menuItem(page, '新規文書の作成')).toBeVisible()
 }
 
-test('WorkShopを切り替えてPageを切取り・貼付けし、削除済み一覧から同じ文書を復元する', async ({ page, library }) => {
+test('WorkShopを切り替えてPageを切取り・貼付けし、削除済み一覧から同じ文書を復元する', async ({ page, library: _library }) => {
   const shop = (await command(page, {
     action: 'create_workshop', title: '別の工房', id: 'other-shop', request_id: randomUUID(),
   })).workshop!

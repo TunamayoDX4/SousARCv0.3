@@ -68,6 +68,7 @@ function indexTable(node: PMNode) {
       offsets.set(slot, pos + 1)
       return false
     }
+    return true
   })
   return { rows, caption, grid, owners, byOffset, offsets, headerPosition: node.attrs.headerPosition as HeaderPosition }
 }

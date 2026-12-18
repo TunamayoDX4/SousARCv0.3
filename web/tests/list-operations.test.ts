@@ -54,6 +54,7 @@ function editor(initial: List) {
       if (node.type === n.bullet_list || node.type === n.ordered_list) {
         assert.ok(node.childCount && (!index || parent!.child(index - 1).type !== node.type))
       }
+      return true
     })
     return body['doc-root'].children
   }

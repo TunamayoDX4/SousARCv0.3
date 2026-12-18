@@ -1,4 +1,3 @@
-import type { Slice } from 'prosemirror-model'
 import { Plugin, type EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { parseLinkSource, resolveLink, type LinkSource, type ResolvedLink } from '../reader/linkService.ts'

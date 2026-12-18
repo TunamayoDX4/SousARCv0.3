@@ -46,6 +46,7 @@ export function otherTableIds(doc: PMNode, tablePos: number) {
       if (pos !== tablePos && node.attrs.tableId) ids.add(node.attrs.tableId)
       return false
     }
+    return true
   })
   return ids
 }
@@ -155,7 +156,7 @@ export function editorTarget(view: EditorView, hit: MenuHit, axis: TableAxisActi
 function cellSelection(state: EditorState) {
   // Partial overlaps have no clipboard slice, but merge must still explain the conflict.
   if (state.selection instanceof TableRangeSelection) return 'cell-range'
-  if (splitTableCell(state)) return 'merged-cell'
+  return splitTableCell(state) ? 'merged-cell' : undefined
 }
 
 function bindItems(view: EditorView, target: NonNullable<ReturnType<typeof editorTarget>>,

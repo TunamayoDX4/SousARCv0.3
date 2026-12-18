@@ -62,7 +62,7 @@ export const tableFeedbackPlugin = new Plugin<readonly Entry[]>({
   },
   appendTransaction(transactions, _before, after) {
     // Keep the following keystroke out of the structural command's undo event.
-    if (transactions.some(tr => tr.getMeta('ssdfTableEdit'))) return closeHistory(after.tr)
+    return transactions.some(tr => tr.getMeta('ssdfTableEdit')) ? closeHistory(after.tr) : undefined
   },
   props: {
     decorations(state) {

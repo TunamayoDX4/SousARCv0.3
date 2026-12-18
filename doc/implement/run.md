@@ -222,13 +222,24 @@ BookやPageの下に子ページを作ると、作成したページがすぐに
 
 ## 試験
 
-RustとWebの単体・契約試験を実行する。Webの依存パッケージは `cargo xtask build` でもインストールされる。単体試験だけを実行する場合は `npm --prefix web ci` で準備できる。
+Rustの単体・契約試験と、Webのビルド、型検査、単体試験をリポジトリルートから実行する。
 
 ```sh
 cargo test --locked --workspace
-npm --prefix web ci
+cargo xtask build web
+npm --prefix web run typecheck:test
 npm --prefix web test
 ```
+
+### Webの型検査
+
+初回と依存関係・SSDFの変更後は `cargo xtask build web` で依存パッケージとWASM・型定義を更新する。`cargo xtask build` でも同じ準備ができる。依存パッケージが導入済みで、`web/src/generated` の型定義が古い場合は `npm --prefix web run build:wasm` で再生成できる。
+
+Webの実装やテストを変更したら `npm --prefix web run typecheck:test` を実行する。[テスト用設定](../../web/tsconfig.test.json)はアプリの `strict` と `noEmit` を継承し、ES2024で `src`、`tests`（単体・E2E・ブラウザー試験と補助コード）、Web直下の `*.config.ts`、SSDF移行スクリプト、依存先の型定義を検査する。通常のWebビルドは[アプリ用設定](../../web/tsconfig.json)でES2023の互換性も確認する。
+
+`typecheck:test` では、戻り値の抜け、`override` の付け忘れ、未使用のローカル変数・引数、`switch` の意図しない次の分岐への移行も検査する。[E2Eの初期データ](../../web/tests/e2e/editor-library.ts#L47)だけが必要な場合は、[既存の試験例](../../web/tests/e2e/editor.spec.ts#L758)のように `async ({ page, library: _library }) => …` と書く。`library` を引数から外すと利用者登録とデータ投入が実行されない。
+
+型検査の後に `npm --prefix web test` で単体試験を実行し、変更したブラウザー操作は該当するE2E試験で確認する。SSDFの変換や保存形式を変更した場合は `cargo xtask test-wasm` で往復変換も確認する。
 
 ### 公開HTTPSのE2Eを両方のDBで実行する
 

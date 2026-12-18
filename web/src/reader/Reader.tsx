@@ -21,7 +21,7 @@ import { TabBar } from './TabBar'
 import { addTab, closeTab, consumeAnchorRequest, exitEditor, openAddressTab, openEntryTab, openPageEditorTab, readingTab, reconcileTab, reference,
   savedEditor, selectTab, restoreTabs, saveTabs, selectedEntry, updateTab,
   type AnchorRequest, type CollectionOrigin, type ReaderTab, type Search, type Tabs } from './tabs.ts'
-import type { EditorTarget, Entry, TreeMove, SaveReceipt, Workshop } from './types.ts'
+import type { EditorTarget, Entry, TreeMove, SaveReceipt } from './types.ts'
 import { useUpdateDocument } from './useEditorActions'
 import { LibraryRefresh, readResource, useResource, useWorkshopTrees } from './useResource'
 import { useNarrowScreen, Workspace } from './Workspace'

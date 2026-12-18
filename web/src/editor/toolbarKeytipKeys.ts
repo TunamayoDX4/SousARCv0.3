@@ -73,6 +73,7 @@ export function createToolbarKeytipKeys() {
     if (['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
       return { type: 'dismiss' }
     }
+    return undefined
   }
 
   function up(event: KeyboardEvent): KeyAction | undefined {
@@ -86,6 +87,7 @@ export function createToolbarKeytipKeys() {
       if (chord) return { type: 'consume' }
     }
     if (consumed.delete(event.code || event.key) && !ignoresKeytipEvent(event)) return { type: 'consume' }
+    return undefined
   }
 
   return { down, up, reset, consumesRepeat }

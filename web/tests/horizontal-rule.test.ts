@@ -45,6 +45,7 @@ function editing(original: EditableBody) {
     api: {
       async parent() { return entry },
       async load() { return latest },
+      async findReceipt() { return null },
       async write({ payload }) {
         if ('base_revision' in payload && payload.base_revision !== latest.revision) throw new ReaderHttpError(409)
         latest = { ...latest, revision: String(Number(latest.revision) + 1), body: payload.body ?? latest.body }

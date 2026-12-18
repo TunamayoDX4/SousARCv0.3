@@ -59,6 +59,7 @@ function repairOne(tr: Transaction, from: number, to: number) {
         } else if (isList(child) && i && container!.child(i - 1).type === child.type) {
           tr.join(at)
         }
+        return true
       })
     }
     return false

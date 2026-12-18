@@ -8,10 +8,11 @@ const workshop = '00000000-0000-0000-0000-000000000002'
 const empty = { hits: [], incomplete: false }
 const json = () => Response.json(empty)
 
-test('uses the same credentialed JSON POST for each scope when Worker is unavailable', async t => {
+test('uses the same credentialed JSON QUERY for each scope when Worker is unavailable', async t => {
   const requests: object[] = []
-  t.mock.method(globalThis, 'fetch', async (path, options) => {
+  t.mock.method(globalThis, 'fetch', async (...[path, options]: Parameters<typeof fetch>) => {
     assert.equal(path, '/api/v1/search')
+    assert.ok(options)
     assert.equal(options.method, 'QUERY')
     assert.equal(options.credentials, 'same-origin')
     assert.equal(options.cache, 'no-store')
@@ -20,6 +21,7 @@ test('uses the same credentialed JSON POST for each scope when Worker is unavail
     const headers = new Headers(options.headers)
     assert.equal(headers.get('X-SousARC-CSRF'), '1')
     assert.equal(headers.get('Content-Type'), 'application/json')
+    assert.ok(typeof options.body === 'string')
     requests.push(JSON.parse(options.body))
     return json()
   })
@@ -28,7 +30,8 @@ test('uses the same credentialed JSON POST for each scope when Worker is unavail
   const signal = new AbortController().signal
   assert.deepEqual(await client.search({ query: '交換札' }, signal), empty)
   await client.search({ query: '交換札', workshop, methods: { exact: 1 } }, signal)
-  await client.search({ condition: { term: '交換札' }, book, workshop, preprocess: 'lindera', methods } as unknown as SearchInput, signal)
+  await client.search({ condition: { term: '交換札' }, book, workshop, preprocess: 'lindera',
+    methods: methods as unknown as SearchInput['methods'] }, signal)
   await client.search({ condition: { and: [{ term: '交換札' }, { not: { term: '廃止' } }] }, book, fields: ['table'] }, signal)
   assert.deepEqual(requests, [
     { query: '交換札' },

@@ -535,6 +535,7 @@ test('本文とナビの幅、開閉、認証器追加の表示をデスクト�
     }
     const table = main.getByRole('region', { name: 'スプライトの基本情報' })
     expect(await table.evaluate(node => {
+      if (!(node instanceof HTMLElement)) return false
       node.scrollLeft = 64
       return node.scrollLeft > 0 && node.offsetWidth <= document.documentElement.clientWidth
     })).toBe(true)

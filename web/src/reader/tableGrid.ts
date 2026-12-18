@@ -84,6 +84,7 @@ export function layoutTable<T>(
         const slot = cells[lo - 1]
         if (slot && slot.col + slot.colspan > col && slot.row + slot.rowspan > row) return slot
       }
+      return undefined
     },
   }
 }

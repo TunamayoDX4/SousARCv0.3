@@ -84,7 +84,7 @@ async function search(page: Page, query: string, fields: string[], scope: 'WorkS
   return results.locator('.reader-link')
 }
 
-test('表の詳細設定と表題の編集が連動し、保存後も ID・表示名・複数行の説明を閲覧できる', async ({ page, library }) => {
+test('表の詳細設定と表題の編集が連動し、保存後も ID・表示名・複数行の説明を閲覧できる', async ({ page, library: _library }) => {
   const title = '表のメタデータ記録'
   const created = await create(page, title)
   const table = await insertTable(page)

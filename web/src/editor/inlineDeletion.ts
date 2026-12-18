@@ -47,7 +47,7 @@ export const inlineDeletionPlugin = new Plugin<readonly Mark[]>({
     const $from = deletion.before.resolve(step.from)
     if (!$from.sameParent(deletion.before.resolve(step.to))) return
     const marks = survivingMarks(cursor, after.storedMarks, $from.parent.child($from.index()).marks)
-    if (marks !== after.storedMarks) return after.tr.setStoredMarks(marks)
+    return marks !== after.storedMarks ? after.tr.setStoredMarks(marks) : undefined
   },
 })
 

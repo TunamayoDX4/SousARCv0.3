@@ -108,7 +108,7 @@ function foldState(doc: PMNode, closed: Set<number>) {
   const decorations: Decoration[] = []
   doc.descendants((node, pos) => {
     if (node.isTextblock || node.type.name === 'table') return false
-    if (!canFold(node)) return
+    if (!canFold(node)) return true
     const folded = closed.has(pos)
     if (folded && isSection(node)) {
       decorations.push(Decoration.node(pos, pos + node.nodeSize, { 'data-editor-folded': 'true' }))
@@ -133,6 +133,7 @@ function foldState(doc: PMNode, closed: Set<number>) {
     } else if (folded) {
       decorations.push(Decoration.node(pos, pos + node.nodeSize, {}, { folded }))
     }
+    return true
   })
   return { closed, decorations: DecorationSet.create(doc, decorations) }
 }
@@ -243,7 +244,7 @@ export const framePlugin = new Plugin({
     apply: applyFoldState,
   },
   appendTransaction(transactions, _before, state) {
-    if (transactions.some(tr => tr.getMeta(frameEdit))) return closeHistory(state.tr)
+    return transactions.some(tr => tr.getMeta(frameEdit)) ? closeHistory(state.tr) : undefined
   },
   props: {
     decorations: state => frameKey.getState(state)?.decorations,
@@ -271,7 +272,7 @@ export function revealEditorAnchor(view: EditorView, anchor: string, bodySearch 
       target = pos
       return false
     }
-    if (node.isTextblock || node.type.name === 'table') return false
+    return !node.isTextblock && node.type.name !== 'table'
   })
   if (target === undefined) return
   const $pos = state.doc.resolve(target)
@@ -285,6 +286,7 @@ export function revealEditorAnchor(view: EditorView, anchor: string, bodySearch 
       section.descendants((child, offset) => {
         if (isSection(child) || child.isTextblock || child.type.name === 'table') return false
         closed.delete(start + 1 + offset)
+        return true
       })
     }
   }

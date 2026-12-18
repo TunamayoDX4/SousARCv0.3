@@ -356,7 +356,7 @@ for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
   })
 }
 
-test('幅360pxで色見本・HEX・標準色選択を同期し、適用と取消を区別する', async ({ page, library }) => {
+test('幅360pxで色見本・HEX・標準色選択を同期し、適用と取消を区別する', async ({ page, library: _library }) => {
   await createPage(page, '配色の確認')
   const paragraph = bodyEditor(page).locator('p')
   await paragraph.click()
@@ -393,7 +393,7 @@ test('幅360pxで色見本・HEX・標準色選択を同期し、適用と取消
   await expect(paragraph).toHaveText(baseText)
 })
 
-test('段落の一部分から全体を囲み、閉じた状態で初期設定を変更して次の入力に色を付ける', async ({ page, library }) => {
+test('段落の一部分から全体を囲み、閉じた状態で初期設定を変更して次の入力に色を付ける', async ({ page, library: _library }) => {
   const title = '星の記録'
   const { entry: created } = await createPage(page, title)
   const body = bodyEditor(page)
@@ -427,7 +427,7 @@ test('段落の一部分から全体を囲み、閉じた状態で初期設定�
   await expect(article(page, title).locator('.reader-collapse[open] .reader-box [data-text-color]')).toHaveText('北極星')
 })
 
-test('表の複数セルに色を付け、空セル・リンク・ルビを保存して読み直す', async ({ page, library }) => {
+test('表の複数セルに色を付け、空セル・リンク・ルビを保存して読み直す', async ({ page, library: _library }) => {
   const title = '表の配色'
   const { entry: created } = await createPage(page, title)
   const body = bodyEditor(page)

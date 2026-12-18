@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
+import type { SectionNode, TableCellHandle, TableNode, TableRow } from '../src/reader/types.ts'
 import { needsSsdfV9Upgrade, upgradeSsdfV9 } from '../src/migration/ssdfV9.ts'
 
 const key = (n: number) => {
@@ -11,7 +12,28 @@ const key = (n: number) => {
   bytes.writeBigUInt64BE(BigInt(n))
   return bytes.toString('base64url')
 }
-const fixture = (name: string) => JSON.parse(readFileSync(new URL('fixtures/ssdf-v9/' + name + '.json', import.meta.url), 'utf8'))
+
+interface LegacyNode {
+  type: string
+  key?: string
+  anchor?: string
+  children?: LegacyNode[]
+}
+interface LegacyTable {
+  type: 'table'
+  anchor: string
+  caption: string
+  children: { key: string; children: { key: string; children: unknown[] }[] }[]
+}
+interface LegacyBody {
+  'doc-root': { children: LegacyNode[]; type: 'section' }
+  metadata?: unknown
+}
+function fixture(name: 'legacy-v3' | 'merged-v8'): LegacyBody {
+  const file = new URL('fixtures/ssdf-v9/' + name + '.json', import.meta.url)
+  return JSON.parse(readFileSync(file, 'utf8'))
+}
+
 const body = (version: number, children: unknown[]) => ({
   schema_version: version, 'doc-root': { type: 'section', anchor: key(1), heading: { level: 1, title: '本文' }, children },
 })
@@ -38,12 +60,25 @@ function keys(value: unknown): string[] {
   return Object.entries(value).flatMap(([name, value]) => name === 'key' || name === 'anchor' ? [String(value)] : keys(value))
 }
 
-function findTable(value: any): any {
-  if (value.type === 'table') return value
-  for (const child of value.children ?? []) {
-    const found = findTable(child)
-    if (found) return found
+function findTable(root: SectionNode<true>): TableNode<true>
+function findTable(root: LegacyBody['doc-root']): LegacyTable
+function findTable(root: LegacyNode): object {
+  function visit(node: LegacyNode): LegacyNode | undefined {
+    if (node.type === 'table') return node
+    for (const child of node.children ?? []) {
+      const found = visit(child)
+      if (found) return found
+    }
+    return undefined
   }
+  const found = visit(root)
+  assert.ok(found, 'Expected a table in the fixture')
+  return found
+}
+
+function realCell(cell: TableCellHandle<true>) {
+  assert.ok(cell.type === 'table_cell')
+  return cell
 }
 
 test('legacy padding, header inference, draft text, original keys and deterministic result', async () => {
@@ -59,16 +94,16 @@ test('legacy padding, header inference, draft text, original keys and determinis
     metadata: { key: oldTable.anchor, display_name: '未確定\n' },
     settings: { header_position: 'first_row' },
   })
-  assert.deepEqual(converted.body.rows.map((r: any) => r.cols.length), [2, 2, 2])
+  assert.deepEqual(converted.body.rows.map(r => r.cols.length), [2, 2, 2])
   for (const [i, r] of oldTable.children.entries()) {
     assert.equal(r.key, converted.body.rows[i].key)
     for (const [j, c] of r.children.entries()) {
-      const actual = converted.body.rows[i].cols[j]
+      const actual = realCell(converted.body.rows[i].cols[j])
       assert.equal(actual.key, c.key)
       assert.deepEqual(actual.children, c.children)
     }
   }
-  assert.deepEqual(converted.body.rows[2].cols[0].children, [])
+  assert.deepEqual(realCell(converted.body.rows[2].cols[0]).children, [])
   const afterKeys = keys(output)
   assert.equal(afterKeys.length, new Set(afterKeys).size)
   keys(input).forEach(k => assert.ok(afterKeys.includes(k)))
@@ -120,7 +155,7 @@ test('large merged rectangles retain compressed coverage and enforce span area',
   const migrated = findTable(output['doc-root'])
   assert.equal(migrated.body.rows.length, 65)
   assert.deepEqual(migrated.body.rows[0].cols[1], { type: 'dummy', count: 999 })
-  assert.ok(migrated.body.rows.slice(1).every((r: any) => r.cols.length === 1 && r.cols[0].count === 1000))
+  assert.ok(migrated.body.rows.slice(1).every(r => r.cols.length === 1 && r.cols[0].type === 'dummy' && r.cols[0].count === 1000))
   assert.deepEqual(await upgradeSsdfV9(output), output)
   rows[0] = row(3, cell(4, { rowspan: 66, colspan: 1000 }))
   rows.push(row(123))
@@ -133,13 +168,13 @@ test('v8 merged cells under closed ancestors produce canonical dummy runs', asyn
   const oldTable = findTable(input['doc-root'])
   const migrated = findTable(result['doc-root'])
   assert.deepEqual(migrated.header, { metadata: { key: oldTable.anchor, display_name: oldTable.caption }, settings: {} })
-  assert.deepEqual(migrated.body.rows.map((r: any) => r.cols.map((c: any) => c.type === 'dummy' ? c.count : c.key)), [
+  assert.deepEqual(migrated.body.rows.map(r => r.cols.map(c => c.type === 'dummy' ? c.count : c.key)), [
     [oldTable.children[0].children[0].key, 1, oldTable.children[0].children[1].key, 1],
     [4],
     [oldTable.children[2].children[0].key, 1, oldTable.children[2].children[1].key, 1],
   ])
-  assert.deepEqual(migrated.body.rows[0].cols[0].children, oldTable.children[0].children[0].children)
-  assert.equal(migrated.body.rows[2].cols[0].rowspan, undefined)
+  assert.deepEqual(realCell(migrated.body.rows[0].cols[0]).children, oldTable.children[0].children[0].children)
+  assert.equal(realCell(migrated.body.rows[2].cols[0]).rowspan, undefined)
   assert.deepEqual(result.metadata, input.metadata)
   assert.deepEqual(result['doc-root'].children.slice(1), input['doc-root'].children.slice(1))
   keys(input).forEach(k => assert.ok(keys(result).includes(k)))
@@ -161,8 +196,9 @@ test('legacy padding keys avoid collisions anywhere in the original body, includ
   ])
   const result = await upgradeSsdfV9(input)
   const migrated = findTable(result['doc-root'])
-  assert.equal(migrated.body.rows[1].cols[1].key, paddingKey(1))
-  assert.deepEqual(migrated.body.rows[1].cols[1].children, [])
+  const padding = realCell(migrated.body.rows[1].cols[1])
+  assert.equal(padding.key, paddingKey(1))
+  assert.deepEqual(padding.children, [])
   assert.deepEqual(result['doc-root'].children[1], input['doc-root'].children[1])
   assert.equal(keys(result).length, new Set(keys(result)).size)
 })
@@ -199,24 +235,31 @@ test('reject old invalid grids, missing and conflicting keys, unsupported versio
 
 test('v9 rejects absent, excess, split or misplaced dummies and invalid cell children', async () => {
   const valid = await upgradeSsdfV9(fixture('merged-v8'))
-  for (const alter of [
-    (rows: any[]) => rows[0].cols.splice(1, 1),
-    (rows: any[]) => rows[1].cols[0].count++,
-    (rows: any[]) => rows[1].cols.splice(0, 1, { type: 'dummy', count: 2 }, { type: 'dummy', count: 2 }),
-    (rows: any[]) => rows[2].cols.reverse(),
-    (rows: any[]) => rows[1].cols[0].key = key(123),
-    (rows: any[]) => rows[0].cols[0].children = [paragraph(123, text(124, '旧')), text(125, '新')],
-    (rows: any[]) => rows[0].cols[0].children = [{ type: 'quote', key: key(123), children: [] }],
-  ]) {
+  // Only malformed wire inputs add fields or children outside the typed v9 model.
+  const alterations: Array<(rows: TableRow<true>[]) => void> = [
+    rows => rows[0].cols.splice(1, 1),
+    rows => {
+      const dummy = rows[1].cols[0]
+      assert.ok(dummy.type === 'dummy')
+      dummy.count++
+    },
+    rows => rows[1].cols.splice(0, 1, { type: 'dummy', count: 2 }, { type: 'dummy', count: 2 }),
+    rows => rows[2].cols.reverse(),
+    rows => Object.assign(rows[1].cols[0], { key: key(123) }),
+    rows => Object.assign(realCell(rows[0].cols[0]), { children: [paragraph(123, text(124, '旧')), text(125, '新')] }),
+    rows => Object.assign(realCell(rows[0].cols[0]), { children: [{ type: 'quote', key: key(123), children: [] }] }),
+  ]
+  for (const alter of alterations) {
     const input = structuredClone(valid)
     alter(findTable(input['doc-root']).body.rows)
     await assert.rejects(upgradeSsdfV9(input))
   }
   const imageOnly = structuredClone(valid)
-  const image = imageOnly['doc-root'].children.splice(1, 1)[0]
-  findTable(imageOnly['doc-root']).body.rows[0].cols[0].children = [image]
+  const [image] = imageOnly['doc-root'].children.splice(1, 1)
+  assert.ok(image.type === 'image')
+  Object.assign(realCell(findTable(imageOnly['doc-root']).body.rows[0].cols[0]), { children: [image] })
   const converted = await upgradeSsdfV9(imageOnly)
-  assert.deepEqual(findTable(converted['doc-root']).body.rows[0].cols[0].children, [{ ...image, type: 'inline_image' }])
+  assert.deepEqual(realCell(findTable(converted['doc-root']).body.rows[0].cols[0]).children, [{ ...image, type: 'inline_image' }])
   assert.deepEqual(await upgradeSsdfV9(converted), converted)
 })
 
@@ -242,20 +285,21 @@ test('same-version detection looks at direct real cell children throughout the d
 
 test('experimental v9 cells flatten only their blocks and preserve all line boundaries and image settings', async () => {
   const strong = { type: 'strong', key: key(11), children: [text(12, '太字\n本文')] }
+  const originalTable = tableV9(
+    cell(4, { children: [paragraph(10), paragraph(13, strong), image(14), paragraph(15), paragraph(16)] }),
+    cell(5, { children: [paragraph(17)] }),
+    cell(6, { children: [image(18)] }),
+    cell(7, { children: [text(19, '新形式'), inlineImage(20)] }),
+    cell(8),
+  )
   const old = body(9, [
-    tableV9(
-      cell(4, { children: [paragraph(10), paragraph(13, strong), image(14), paragraph(15), paragraph(16)] }),
-      cell(5, { children: [paragraph(17)] }),
-      cell(6, { children: [image(18)] }),
-      cell(7, { children: [text(19, '新形式'), inlineImage(20)] }),
-      cell(8),
-    ),
+    originalTable,
     paragraph(21, text(22, '表外'), inlineImage(23)), image(24),
   ])
   const before = structuredClone(old)
   const converted = await upgradeSsdfV9(old)
-  const cells = findTable(converted['doc-root']).body.rows[0].cols
-  assert.deepEqual(cells[0].children.map((child: any) => child.type), [
+  const cells = findTable(converted['doc-root']).body.rows[0].cols.map(realCell)
+  assert.deepEqual(cells[0].children.map(child => child.type), [
     'text', 'strong', 'text', 'inline_image', 'text', 'text',
   ])
   for (const index of [0, 2, 4, 5]) {
@@ -267,7 +311,7 @@ test('experimental v9 cells flatten only their blocks and preserve all line boun
   assert.deepEqual(cells[2].children, [inlineImage(18)])
   assert.deepEqual(cells[3].children, [text(19, '新形式'), inlineImage(20)])
   assert.deepEqual(cells[4].children, [])
-  assert.deepEqual(findTable(converted['doc-root']).header, findTable(old['doc-root']).header)
+  assert.deepEqual(findTable(converted['doc-root']).header, originalTable.header)
   assert.deepEqual(converted['doc-root'].children.slice(1), old['doc-root'].children.slice(1))
   const removed = [10, 13, 15, 16, 17].map(key)
   const convertedKeys = keys(converted)
@@ -293,7 +337,7 @@ test('experimental v9 line break keys are deterministic and avoid later and remo
     { ...paragraph(7), key: lfKey(1) },
   ])
   const converted = await upgradeSsdfV9(old)
-  assert.deepEqual(findTable(converted['doc-root']).body.rows[0].cols[0].children, [
+  assert.deepEqual(realCell(findTable(converted['doc-root']).body.rows[0].cols[0]).children, [
     { type: 'text', key: lfKey(2), text: '\n' },
   ])
   assert.deepEqual(await upgradeSsdfV9(old), converted)
@@ -352,7 +396,7 @@ test('seed templates are the seven original bodies converted to v9 with keys omi
   for (const file of files) {
     const input = JSON.parse(readFileSync(new URL(file, originals), 'utf8'))
     let counter = 0
-    function assign(node: any) {
+    function assign(node: LegacyNode) {
       node[node.type === 'section' || node.type === 'table' ? 'anchor' : 'key'] = key(counter++)
       node.children?.forEach(assign)
     }

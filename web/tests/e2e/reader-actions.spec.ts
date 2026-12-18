@@ -277,8 +277,9 @@ test('delete and restore use the inspected count and revision and require a fres
   await dialog.getByRole('button', { name: 'Book Aを復元' }).click()
   await expect.poll(() => calls.map(c => c.action)).toEqual(['check_delete', 'delete', 'check_delete', 'delete',
     'list_deleted', 'restore', 'list_deleted'])
-  expect(calls.filter(c => c.action === 'delete' || c.action === 'restore').map(c => [c.key, c.revision]))
-    .toEqual([['book', 'v1'], ['book', 'v3'], ['book', 'trash']])
+  const operations = calls.filter((command): command is Extract<LibraryCommand, { action: 'delete' | 'restore' }> =>
+    command.action === 'delete' || command.action === 'restore')
+  expect(operations.map(command => [command.key, command.revision])).toEqual([['book', 'v1'], ['book', 'v3'], ['book', 'trash']])
 })
 
 test('opening a document in the tree restores its live draft and editor inputs keep their native menus', async ({ page }) => {
