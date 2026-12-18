@@ -44,40 +44,70 @@ pub(in crate::mutations) enum Position {
   LastChild,
 }
 
-fn key_field(node: &Value) -> Result<&'static str, ApiError> {
-  match node.get("type").and_then(Value::as_str) {
-    Some("section" | "table") => Ok("anchor"),
-    Some(_) => Ok("key"),
-    None => Err(invalid()),
+fn key_pointer(node: &Value) -> Option<&'static str> {
+  match node.get("type")?.as_str()? {
+    "section" => Some("/anchor"),
+    "table" => Some("/header/metadata/key"),
+    "dummy" => None,
+    _ => Some("/key"),
   }
 }
 
 fn identity(node: &Value) -> Option<&str> {
-  node.get(key_field(node).ok()?)?.as_str()
+  node.pointer(key_pointer(node)?)?.as_str()
+}
+
+fn children_pointer(node: &Value) -> &'static str {
+  match node["type"].as_str() {
+    Some("table") => "/body/rows",
+    Some("table_row") => "/cols",
+    _ => "/children",
+  }
+}
+
+fn children(node: &Value) -> Option<&Vec<Value>> {
+  node.pointer(children_pointer(node))?.as_array()
+}
+
+fn children_mut(node: &mut Value) -> Option<&mut Vec<Value>> {
+  let pointer = children_pointer(node);
+  node.pointer_mut(pointer)?.as_array_mut()
 }
 
 fn visit_keys(node: &Value, keys: &mut HashSet<String>) {
   if let Some(key) = identity(node) {
     keys.insert(key.to_owned());
   }
-  if let Some(children) = node["children"].as_array() {
+  if let Some(children) = children(node) {
     for child in children {
       visit_keys(child, keys);
     }
   }
 }
 
+#[derive(Clone, Copy)]
+struct Step {
+  array: &'static str,
+  index: usize,
+}
+
+fn child_depth(array: &str) -> usize {
+  // Each path component is a map key, followed by an array index.
+  if array == "/body/rows" { 3 } else { 2 }
+}
+
 fn locate(
   node: &Value,
   key: &str,
-  path: &mut Vec<usize>,
+  path: &mut Vec<Step>,
 ) -> bool {
   if identity(node) == Some(key) {
     return true;
   }
-  if let Some(children) = node["children"].as_array() {
+  if let Some(children) = children(node) {
+    let array = children_pointer(node);
     for (index, child) in children.iter().enumerate() {
-      path.push(index);
+      path.push(Step { array, index });
       if locate(child, key, path) {
         return true;
       }
@@ -89,10 +119,11 @@ fn locate(
 
 fn at<'a>(
   mut node: &'a mut Value,
-  path: &[usize],
+  path: &[Step],
 ) -> &'a mut Value {
-  for &i in path {
-    node = &mut node["children"][i];
+  for step in path {
+    node =
+      &mut node.pointer_mut(step.array).unwrap()[step.index];
   }
   node
 }
@@ -121,14 +152,27 @@ impl Identities {
     reusable: &mut HashSet<String>,
     depth: usize,
   ) -> Result<(), ApiError> {
-    // SSDF storage permits 128 MessagePack levels. The root map, node
-    // fields and children arrays leave room for 62 child edges. Check the
-    // combined depth even when shallow inserts grow the same branch.
-    if depth > 62 {
+    // Keep the combined path within the MessagePack nesting limit.
+    // Table body/rows adds an extra map to the usual child-array path.
+    let max_depth =
+      if node["type"] == "table" { 123 } else { 124 };
+    if depth > max_depth {
       return Err(invalid());
     }
-    let field = key_field(node)?;
-    let supplied = node
+    if node["type"] == "dummy" {
+      // Dummy runs are coordinate placeholders, never keyed nodes.
+      if inherited.is_some() || node.get("key").is_some() {
+        return Err(invalid());
+      }
+      return Ok(());
+    }
+    let pointer = key_pointer(node).ok_or_else(invalid)?;
+    let (container, field) = pointer.rsplit_once('/').unwrap();
+    let object = node
+      .pointer_mut(container)
+      .and_then(Value::as_object_mut)
+      .ok_or_else(invalid)?;
+    let supplied = object
       .get(field)
       .map(|v| v.as_str().ok_or_else(invalid))
       .transpose()?;
@@ -157,12 +201,18 @@ impl Identities {
     if let Some(temp) = fresh_temp {
       self.temps.insert(temp.to_owned(), key.clone());
     }
-    node[field] = Value::String(key);
-    if let Some(children) = node.get_mut("children") {
+    object.insert(field.to_owned(), Value::String(key));
+    let array = children_pointer(node);
+    if let Some(children) = node.pointer_mut(array) {
       for child in
         children.as_array_mut().ok_or_else(invalid)?
       {
-        self.assign(child, None, reusable, depth + 1)?;
+        self.assign(
+          child,
+          None,
+          reusable,
+          depth + child_depth(array),
+        )?;
       }
     }
     Ok(())
@@ -190,7 +240,8 @@ impl Identities {
       return Err(invalid());
     }
     let mut reusable = HashSet::new();
-    let depth = path.len();
+    let depth: usize =
+      path.iter().map(|step| child_depth(step.array)).sum();
     match position {
       None => {
         let parent_type =
@@ -223,10 +274,11 @@ impl Identities {
             (
               parent,
               Some(
-                *i + usize::from(matches!(
-                  position,
-                  Position::After
-                )),
+                i.index
+                  + usize::from(matches!(
+                    position,
+                    Position::After
+                  )),
               ),
             )
           }
@@ -234,21 +286,23 @@ impl Identities {
           Position::LastChild => (path.as_slice(), None),
         };
         let parent = at(root, parent_path);
+        let parent_depth: usize = parent_path
+          .iter()
+          .map(|step| child_depth(step.array))
+          .sum();
         self.assign(
           &mut node,
           None,
           &mut reusable,
-          parent_path.len() + 1,
+          parent_depth + child_depth(children_pointer(parent)),
         )?;
         Document::validate_edit_child(
           parent["type"].as_str(),
           &node,
         )
         .map_err(|_| invalid())?;
-        let children = parent
-          .get_mut("children")
-          .and_then(Value::as_array_mut)
-          .ok_or_else(invalid)?;
+        let children =
+          children_mut(parent).ok_or_else(invalid)?;
         children.insert(offset.unwrap_or(children.len()), node);
       }
     }
@@ -277,35 +331,13 @@ impl Identities {
       }
       node["href"] = Value::String(format!("{target}#{key}"));
     }
-    if let Some(children) =
-      node.get_mut("children").and_then(Value::as_array_mut)
-    {
+    if let Some(children) = children_mut(node) {
       for child in children {
         self.resolve_links(child, doc, live)?;
       }
     }
     Ok(())
   }
-}
-
-// Legacy tables are migrated on unpack. Keep the v4 table grammar
-// for edits and raise the minimum to match the final tree.
-fn edit_version(node: &Value) -> u64 {
-  let minimum = match node["type"].as_str() {
-    Some("image") => 8,
-    Some(
-      "collapse" | "box" | "ruby" | "text_color"
-      | "background_color",
-    ) => 7,
-    Some("horizontal_rule") => 6,
-    _ => 4,
-  };
-  node["children"]
-    .as_array()
-    .into_iter()
-    .flatten()
-    .map(edit_version)
-    .fold(minimum, u64::max)
 }
 
 pub(in crate::mutations) fn edit_body(
@@ -315,9 +347,6 @@ pub(in crate::mutations) fn edit_body(
 ) -> Result<(Document, NodeKeys), ApiError> {
   let mut body = serde_json::to_value(document)
     .context("project validated SSDF for editing")?;
-  let version = body["schema_version"]
-    .as_u64()
-    .context("SSDF version")?;
   let root = &mut body["doc-root"];
   let mut ids = Identities {
     allocated: HashSet::new(),
@@ -330,8 +359,6 @@ pub(in crate::mutations) fn edit_body(
   let mut live = HashSet::new();
   visit_keys(root, &mut live);
   ids.resolve_links(root, key, &live)?;
-  body["schema_version"] =
-    Value::from(version.max(edit_version(root)));
   let document =
     serde_json::from_value(body).map_err(|_| invalid())?;
   Ok((document, ids.temps))
@@ -343,8 +370,54 @@ mod tests {
   use serde_json::json;
 
   #[test]
-  fn image_subtrees_raise_the_schema_version_and_removal_keeps_it()
-   {
+  fn table_identity_assignment_and_array_paths_skip_dummy_runs()
+  {
+    let doc = Uuid::now_v7();
+    let mut table = json!({
+      "type":"table","header":{"metadata":{"key":"tmp:table"},"settings":{}},
+      "body":{"rows":[{"type":"table_row","cols":[
+        {"type":"dummy","count":2},
+        {"type":"table_cell","key":"tmp:cell","children":[{"type":"paragraph","children":[
+          {"type":"link","href":format!("sarcdoc:{doc}#tmp:table"),"children":[]}
+        ]}]}
+      ]}]}
+    });
+    let mut ids = Identities {
+      allocated: HashSet::new(),
+      temps: NodeKeys::new(),
+    };
+    ids
+      .assign(&mut table, None, &mut HashSet::new(), 0)
+      .map_err(|e| e.0)
+      .unwrap();
+    let mut keys = HashSet::new();
+    visit_keys(&table, &mut keys);
+    assert_eq!(keys, ids.allocated);
+    assert_eq!(keys.len(), 5);
+    assert_eq!(
+      identity(&table),
+      Some(ids.temps["tmp:table"].as_str())
+    );
+    let mut path = Vec::new();
+    assert!(locate(&table, &ids.temps["tmp:cell"], &mut path));
+    assert_eq!(path[0].array, "/body/rows");
+    assert_eq!(path[1].array, "/cols");
+    assert_eq!(path[1].index, 1);
+    assert_eq!(at(&mut table, &path)["type"], "table_cell");
+    ids
+      .resolve_links(&mut table, doc, &keys)
+      .map_err(|e| e.0)
+      .unwrap();
+    let cols = &table["body"]["rows"][0]["cols"];
+    assert_eq!(cols[0], json!({"type":"dummy","count":2}));
+    assert_eq!(
+      cols[1]["children"][0]["children"][0]["href"],
+      format!("sarcdoc:{doc}#{}", ids.temps["tmp:table"])
+    );
+  }
+
+  #[test]
+  fn image_subtrees_keep_v9_even_after_removal() {
     let id = Uuid::now_v7();
     let original = Document::empty_with_title("Root").unwrap();
     let body = serde_json::to_value(&original).unwrap();
@@ -368,7 +441,7 @@ mod tests {
     .expect("insert nested image");
     assert_eq!(
       serde_json::to_value(&illustrated).unwrap()["schema_version"],
-      8
+      9
     );
     let (replaced, _) = edit_body(
       &illustrated,
@@ -382,7 +455,7 @@ mod tests {
     .expect("remove the last image");
     assert_eq!(
       serde_json::to_value(&replaced).unwrap()["schema_version"],
-      8
+      9
     );
     assert!(replaced.image_keys().is_empty());
   }

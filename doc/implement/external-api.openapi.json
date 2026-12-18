@@ -246,7 +246,7 @@
       "patch": {
         "operationId": "editNodes",
         "summary": "ノード操作を原子的に保存",
-        "description": "部分木を変更すると、水平線は SSDF v6 以上、折りたたみ・囲み枠・ルビ・文字色・背景色は v7 以上、画像は v8 以上に版を上げます。新規ノードの key は省略するか、予約した仮IDを指定します。置換では対象のキーを引き継ぎます。画像参照は編集前の同じ文書にある画像UUIDを使用できます。",
+        "description": "SSDF v9 の部分木を順番に編集します。新規ノードの key、節の anchor、表の header.metadata.key は省略するか、予約した仮IDを指定できます。置換では対象のキーを引き継ぎます。表の子配列は body.rows、行の子配列は cols、実セルの子配列は children です。dummy はキー・ハンドルを持ちません。バッチ終了時に表の結合座標を含む本文全体を検証します。画像参照は編集前の同じ文書にある画像UUIDを使用できます。",
         "parameters": [
           {
             "name": "h",
@@ -315,7 +315,14 @@
                               "type": "string"
                             },
                             "node": {
-                              "$ref": "#/components/schemas/EditNode"
+                              "$ref": "#/components/schemas/EditNode",
+                              "not": {
+                                "properties": {
+                                  "type": {
+                                    "const": "dummy"
+                                  }
+                                }
+                              }
                             }
                           },
                           "required": [
@@ -2106,27 +2113,23 @@
       },
       "SSDF": {
         "type": "object",
-        "description": "SSDF の名前付き文書。horizontal_rule は v6 以上、collapse、box、ruby、text_color、background_color は v7 以上、image は v8 が必要です。",
+        "description": "SSDF v9 の名前付き文書。表や画像の有無にかかわらず schema_version は 9。全文では全永続キーが必須かつ文書内で一意です。",
         "properties": {
           "schema_version": {
             "type": "integer",
-            "enum": [
-              1,
-              2,
-              3,
-              4,
-              5,
-              6,
-              7,
-              8
-            ]
+            "const": 9
           },
           "doc-root": {
             "$ref": "#/components/schemas/Node",
-            "not": {
-              "properties": {
-                "type": {
-                  "const": "image"
+            "properties": {
+              "type": {
+                "const": "section"
+              },
+              "heading": {
+                "properties": {
+                  "level": {
+                    "const": 1
+                  }
                 }
               }
             }
@@ -2141,102 +2144,43 @@
                 }
               }
             },
-            "description": "SSDF v5 以降の明示リンク"
+            "description": "著者が登録した明示リンク",
+            "additionalProperties": false
           }
         },
         "required": [
           "schema_version",
           "doc-root"
         ],
-        "if": {
-          "required": [
-            "metadata"
-          ]
-        },
-        "then": {
-          "properties": {
-            "schema_version": {
-              "enum": [
-                5,
-                6,
-                7,
-                8
-              ]
-            }
-          }
-        },
-        "allOf": [
+        "additionalProperties": false
+      },
+      "NodeKey": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{10}[AEIMQUYcgkosw048]$",
+        "description": "8バイトの永続キーを Base64URL パディングなしで表した11文字。"
+      },
+      "EditNodeKey": {
+        "oneOf": [
           {
-            "if": {
-              "properties": {
-                "schema_version": {
-                  "maximum": 5
-                }
-              }
-            },
-            "then": {
-              "properties": {
-                "doc-root": {
-                  "$ref": "#/components/schemas/PreV6Node"
-                }
-              }
-            }
+            "$ref": "#/components/schemas/NodeKey"
           },
           {
-            "if": {
-              "properties": {
-                "schema_version": {
-                  "maximum": 6
-                }
-              }
-            },
-            "then": {
-              "properties": {
-                "doc-root": {
-                  "$ref": "#/components/schemas/PreV7Node"
-                }
-              }
-            }
-          },
-          {
-            "if": {
-              "properties": {
-                "schema_version": {
-                  "maximum": 7
-                }
-              }
-            },
-            "then": {
-              "properties": {
-                "doc-root": {
-                  "$ref": "#/components/schemas/PreV8Node"
-                }
-              }
-            }
+            "type": "string",
+            "pattern": "^tmp:.+$",
+            "description": "同じ文書で予約した仮ID。"
           }
         ]
       },
-      "PreV6Node": {
-        "description": "SSDF v1〜v5 では水平線を使用できません。",
+      "Node": {
+        "$ref": "#/components/schemas/EditNode",
+        "description": "SSDF v9 の永続キーを保持するノード。dummy は行の cols に含まれる座標のプレースホルダーで、単独の取得対象にはなりません。",
         "not": {
           "properties": {
             "type": {
-              "const": "horizontal_rule"
+              "const": "dummy"
             }
           }
         },
-        "properties": {
-          "children": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PreV6Node"
-            }
-          }
-        }
-      },
-      "Node": {
-        "$ref": "#/components/schemas/EditNode",
-        "description": "SSDF の type と永続 key または anchor を保持するノード。水平線、v7 の新要素、画像には key が必要です。",
         "properties": {
           "children": {
             "type": "array",
@@ -2245,44 +2189,176 @@
             }
           }
         },
-        "if": {
-          "properties": {
-            "type": {
-              "enum": [
-                "horizontal_rule",
-                "collapse",
-                "box",
-                "ruby",
-                "text_color",
-                "background_color",
-                "image"
-              ]
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "section"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "anchor"
+              ],
+              "properties": {
+                "anchor": {
+                  "$ref": "#/components/schemas/NodeKey"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "table"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "header": {
+                  "properties": {
+                    "metadata": {
+                      "required": [
+                        "key"
+                      ],
+                      "properties": {
+                        "key": {
+                          "$ref": "#/components/schemas/NodeKey"
+                        }
+                      }
+                    }
+                  }
+                },
+                "body": {
+                  "properties": {
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "allOf": [
+                          {
+                            "$ref": "#/components/schemas/Node"
+                          },
+                          {
+                            "properties": {
+                              "type": {
+                                "const": "table_row"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "table_row"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "cols": {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "allOf": [
+                          {
+                            "$ref": "#/components/schemas/Node"
+                          },
+                          {
+                            "properties": {
+                              "type": {
+                                "const": "table_cell"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "$ref": "#/components/schemas/TableDummy"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "not": {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "section",
+                      "table"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "key"
+              ],
+              "properties": {
+                "key": {
+                  "$ref": "#/components/schemas/NodeKey"
+                }
+              }
             }
           }
-        },
-        "then": {
-          "required": [
-            "key"
-          ],
-          "properties": {
-            "key": {
-              "pattern": "^[A-Za-z0-9_-]{11}$"
-            }
-          }
-        }
+        ]
       },
       "EditNode": {
         "type": "object",
-        "description": "部分木操作の入力。horizontal_rule と image は葉ブロックです。新しい key は省略するか、予約した仮IDを指定できます。",
+        "description": "SSDF v9 の部分木操作の入力。新規ノードの key、節の anchor、表の header.metadata.key は省略するか予約した仮IDを指定できます。dummy にはキーを指定できません。",
         "properties": {
           "type": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "section",
+              "paragraph",
+              "collapse",
+              "box",
+              "quote",
+              "list",
+              "list_item",
+              "table",
+              "table_row",
+              "table_cell",
+              "dummy",
+              "code_block",
+              "horizontal_rule",
+              "image",
+              "text",
+              "code",
+              "strong",
+              "emphasis",
+              "italic",
+              "small",
+              "strike",
+              "ruby",
+              "text_color",
+              "background_color",
+              "link"
+            ]
           },
           "key": {
-            "type": "string"
+            "$ref": "#/components/schemas/EditNodeKey"
           },
           "anchor": {
-            "type": "string"
+            "$ref": "#/components/schemas/EditNodeKey"
           },
           "children": {
             "type": "array",
@@ -2330,7 +2406,8 @@
                     "quote",
                     "list_item",
                     "collapse",
-                    "box"
+                    "box",
+                    "table_cell"
                   ]
                 }
               }
@@ -2465,12 +2542,268 @@
                 }
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "table"
+                }
+              }
+            },
+            "then": {
+              "$ref": "#/components/schemas/EditTable"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "table_row"
+                }
+              }
+            },
+            "then": {
+              "$ref": "#/components/schemas/EditTableRow"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "table_cell"
+                }
+              }
+            },
+            "then": {
+              "$ref": "#/components/schemas/EditTableCell"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "dummy"
+                }
+              }
+            },
+            "then": {
+              "$ref": "#/components/schemas/TableDummy"
+            }
           }
         ]
       },
+      "EditTable": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "table"
+          },
+          "header": {
+            "type": "object",
+            "properties": {
+              "metadata": {
+                "$ref": "#/components/schemas/EditTableMetadata"
+              },
+              "settings": {
+                "$ref": "#/components/schemas/TableSettings"
+              }
+            },
+            "required": [
+              "metadata",
+              "settings"
+            ],
+            "additionalProperties": false
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/EditNode"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "table_row"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "rows"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "type",
+          "header",
+          "body"
+        ],
+        "additionalProperties": false,
+        "description": "SSDF v9 の表。表のキーは header.metadata.key に置きます。body.rows の各行は dummy を含む同じ座標幅を持ち、結合が覆う座標を欠落なく表します。幅0・空表も可。"
+      },
+      "EditTableMetadata": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/EditNodeKey"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,32}$",
+            "description": "文書内で大文字小文字を区別して一意。"
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\u2028\\u2029]+$",
+            "description": "空白のみ不可。一行・半角換算60単位以内。"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "空白のみ不可。改行とタブ可、その他の制御文字不可。半角換算300単位以内。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TableSettings": {
+        "type": "object",
+        "properties": {
+          "header_position": {
+            "type": "string",
+            "enum": [
+              "first_row",
+              "first_column"
+            ],
+            "description": "省略時は見出しなし。見出し境界をまたぐ結合は禁止。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "EditTableRow": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "table_row"
+          },
+          "key": {
+            "$ref": "#/components/schemas/EditNodeKey"
+          },
+          "cols": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/EditNode"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "table_cell"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "$ref": "#/components/schemas/TableDummy"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "type",
+          "cols"
+        ],
+        "additionalProperties": false,
+        "description": "cols は実セルと dummy の配列。実セルが1座標を占め、dummy の count が結合に覆われた座標数を表す。"
+      },
+      "EditTableCell": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "table_cell"
+          },
+          "key": {
+            "$ref": "#/components/schemas/EditNodeKey"
+          },
+          "rowspan": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65534,
+            "default": 1
+          },
+          "colspan": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 1
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/EditNode"
+                },
+                {
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "paragraph",
+                        "image"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "type",
+          "children"
+        ],
+        "additionalProperties": false,
+        "description": "実セル。結合の面積は65,536以内。未指定の rowspan、colspan は1。段落または画像を1件以上持ち、空セルは空段落1件で表す。"
+      },
+      "TableDummy": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "dummy"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          }
+        },
+        "required": [
+          "type",
+          "count"
+        ],
+        "additionalProperties": false,
+        "description": "結合が覆う連続座標の範囲。隣接する dummy は行ごとに1件にまとめる。キー、子ノード、描画要素を持たない。"
+      },
       "ImageNode": {
         "type": "object",
-        "description": "SSDF v8 の画像ブロック。同じ画像UUIDを複数のノードで参照できます。",
+        "description": "SSDF v9 の画像ブロック。表の実セルにも置けます。同じ画像UUIDを複数のノードで参照できます。",
         "properties": {
           "type": {
             "const": "image"
@@ -2536,17 +2869,6 @@
           }
         }
       },
-      "PreV8Node": {
-        "$ref": "#/components/schemas/NonImageNode",
-        "properties": {
-          "children": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PreV8Node"
-            }
-          }
-        }
-      },
       "NodeSummary": {
         "type": "object",
         "properties": {
@@ -2574,9 +2896,21 @@
           "type"
         ]
       },
+      "SearchField": {
+        "type": "string",
+        "enum": [
+          "title",
+          "id",
+          "heading",
+          "summary",
+          "overview",
+          "body",
+          "table"
+        ]
+      },
       "SearchRequest": {
         "type": "object",
-        "description": "汎用検索のSearchRequest。queryまたはconditionと任意の検索条件を指定。",
+        "description": "汎用検索のSearchRequest。queryまたはconditionと任意の検索条件を指定。fields が table のみの場合は各表内で条件式を評価し、表ごとに1件返す。混合検索は文書単位。",
         "properties": {
           "query": {
             "type": "string"
@@ -2611,7 +2945,7 @@
           "fields": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/SearchField"
             }
           },
           "kinds": {
@@ -2648,7 +2982,7 @@
                   "$ref": "#/components/schemas/Entry"
                 },
                 "field": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/SearchField"
                 },
                 "anchor": {
                   "type": [
@@ -2696,7 +3030,7 @@
                   "pattern": "^[A-Za-z0-9_-]{11}$"
                 },
                 "field": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/SearchField"
                 },
                 "snippet": {
                   "type": "string"
@@ -3311,29 +3645,6 @@
             "additionalProperties": false
           }
         ]
-      },
-      "PreV7Node": {
-        "not": {
-          "properties": {
-            "type": {
-              "enum": [
-                "collapse",
-                "box",
-                "ruby",
-                "text_color",
-                "background_color"
-              ]
-            }
-          }
-        },
-        "properties": {
-          "children": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PreV7Node"
-            }
-          }
-        }
       }
     }
   }

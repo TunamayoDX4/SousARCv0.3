@@ -36,21 +36,66 @@
 | POST /pages | {parent_handle,request_id,id,title,body,…}。CreatePageと同じデータを親のハンドルで指定し、成功時は200でSaveReceiptとdocument_handleを返す。 |
 | PATCH /documents/{h} | 既存UpdateDocumentと同じJSON。request_id、base_revision。戻りはSaveReceipt |
 | POST /documents/{h}/node-reservations | {request_id,count} → {temp_ids:[…],expires_at}。仮IDの期限は15分 |
-| PATCH /documents/{h}/nodes | {request_id,base_revision,operations:[…]} → {revision,node_keys:{仮ID:正式キー}}。各操作は {op:"insert",target,position:"before"/"after"/"first_child"/"last_child",node} または {op:"replace",target,node}。新ノードの key/anchor に予約した仮IDを置ける。未指定の新しいキーはサーバーが補い、置換対象のキーは引き継ぐ。 |
+| PATCH /documents/{h}/nodes | {request_id,base_revision,operations:[…]} → {revision,node_keys:{仮ID:正式キー}}。各操作は {op:"insert",target,position:"before"/"after"/"first_child"/"last_child",node} または {op:"replace",target,node}。新ノードの key、節の anchor、表の header.metadata.key に予約した仮IDを置ける。未指定の新しいキーはサーバーが補い、置換対象のキーは引き継ぐ。 |
 
 予約は利用者・委任・文書に束縛し、確定済み要求の再送は同じ結果を返す。409は版または要求IDの競合。文書ハンドルは正常利用の最終時刻から7日間有効で、検索結果に含めるときは有効なハンドルとその期限を再利用し、未発行・期限切れなら発行する。長期参照にはUUID・URLを使用する。メタデータだけが一致した検索結果のノード配列は空になる。既存のCookie検索は `QUERY /api/v1/search?include_handles=true` で拡張結果を指定する。セッションを許可したPATが使える `/sessions` 以下の操作は、[位置を保存して読む手順](browsing.md#位置を保存して読む)を参照。
 
 外部のWorkshop委任はその工房に所属する文書、Book委任はそのBookに所属する文書を対象にする。Global Tagは工房を持たない。既存のブラウザセッション検索ではログイン利用者の可視集合を使う。読み取り権限を持たない書き込みトークンでも、編集できる対象をURL・UUIDから解決し、ハンドルと編集版を取得できる。
 
+### SSDF v9 の表
+
+全文の送信・取得は常に `schema_version: 9` です。旧版の本文は移行済みのデータを使用してください。全文の書き込みには全永続キーを指定します。表の仕様は[SSDF v9 の表と移行](table-v9.md)に記載しています。
+
+```json
+{
+  "type": "table",
+  "header": {
+    "metadata": {
+      "key": "AAAAAAAAAAE",
+      "id": "moon_1",
+      "display_name": "月の名前",
+      "description": "観測用の呼び名"
+    },
+    "settings": {}
+  },
+  "body": {
+    "rows": [
+      {"type":"table_row","key":"AAAAAAAAAAI","cols":[
+        {"type":"table_cell","key":"AAAAAAAAAAM","rowspan":2,"colspan":2,"children":[
+          {"type":"paragraph","key":"AAAAAAAAAAQ","children":[{"type":"text","key":"AAAAAAAAAAU","text":"月影"}]}
+        ]},
+        {"type":"dummy","count":1}
+      ]},
+      {"type":"table_row","key":"AAAAAAAAAAY","cols":[{"type":"dummy","count":2}]}
+    ]
+  }
+}
+```
+
+表の識別子は `header.metadata.key` に保存します。表の `header.metadata`、`header.settings`、`body.rows`、行の `cols` は必須です。セルの `children` は段落または画像を1件以上持ちます。実セルの幅・高さは `colspan`・`rowspan`（省略時1）で示し、結合が覆う残りの座標は行ごとにまとめた `dummy` の `count` で表します。dummy にキーやノードハンドルはありません。
+
+部分編集では、表の `first_child`・`last_child` は `body.rows`、行では `cols`、実セルでは `children` を対象にします。行・実セル・段落などの `before`・`after` は該当する配列内での挿入位置です。仮IDは表の metadata.key、行・実セル・段落・画像・インラインの key に指定できます。置換では対象のキーを引き継ぎ、置換部分木の既存キーを再利用できます。バッチ終了時に本文全体の結合座標、キーの一意性、セルの内容を検証し、不正な要求には400を返します。例えば表に1行を追加する操作は次の形式です。
+
+```json
+{"op":"insert","target":"AAAAAAAAAAE","position":"last_child","node":{
+  "type":"table_row","cols":[
+    {"type":"table_cell","children":[{"type":"paragraph","children":[]}]},
+    {"type":"table_cell","children":[{"type":"paragraph","children":[]}]}
+  ]
+}}
+```
+
+検索で表の ID・表示名・説明を対象にするときは `fields: ["table"]` を指定します。条件は同じ表内で評価され、表ごとに1件返ります。結果の anchor と node_handle は表キーです。表フィールドの重みは0.5です。他のフィールドを混ぜた検索は文書単位です。セルの文字と読みは `body` として検索され、ノード一致には実セルのキーを使います。
+
 ### 画像を含む本文の編集と出力
 
-[SSDF v8 の画像ブロック](images.md#ssdf-と外部連携)を含む本文は `schema_version` を `8` にして扱います。外部 API と MCP は、同じ文書に既にある `image_key` と表示設定を SSDF として読み書きできます。画像の管理・原本の取得は本人の Web 画面に限定されます。書き込み権限があっても、その文書で使っていない画像 UUID を追加すると403になります。削除済みの参照も維持できます。
+[画像ブロック](images.md#ssdf-と外部連携)は本文・表セル内に保存できます。外部 API と MCP は、同じ文書に既にある `image_key` と表示設定を SSDF として読み書きできます。画像の管理・原本の取得は本人の Web 画面に限定されます。書き込み権限があっても、その文書で使っていない画像 UUID を追加すると403になります。削除済みの参照も維持できます。
 
 平文と Markdown は代替テキストと画像要素の説明を書き出し、HTML ではこれらを `figure` 内に置きます。出力に原本や配信用 URL は含めません。
 
 ### 枠・ルビ・色の保存と出力
 
-[SSDF v7](wysiwyg-v7.md#ssdf-v7-と検索)は `collapse`、`box`、`ruby`、`text_color`、`background_color` に対応します。全文の書き込みでは `schema_version` に `7`、各要素に文書内で一意の `key` を指定します。例えば段落の `children` に次の要素を入れると「月影」に読みが付きます。
+SSDF v9 は `collapse`、`box`、`ruby`、`text_color`、`background_color` に対応します。全文の書き込みでは各要素に文書内で一意の `key` を指定します。例えば段落の `children` に次の要素を入れると「月影」に読みが付きます。
 
 ```json
 {
@@ -61,13 +106,13 @@
 }
 ```
 
-ノード編集で新しい要素を追加するときはサーバーがキーを発行し、必要に応じてv7に更新します。タイトルや読みは1行に収め、色は小文字の `#rrggbb` で渡してください。平文で書き出すと「月影（つきかげ）」になります。検索の抜粋には「月影」が使われます。[外部編集の試験](../../crates/documents/src/mutations/external_edit/tests.rs)
+ノード編集で新しい要素を追加するときはサーバーがキーを発行します。タイトルや読みは1行に収め、色は小文字の `#rrggbb` で渡してください。平文で書き出すと「月影（つきかげ）」になります。検索の抜粋には「月影」が使われます。[外部編集の試験](../../crates/documents/src/mutations/external_edit/tests.rs)
 
 ### 水平線の保存と出力
 
-SSDF v6 では、節・引用・リスト項目の直下に水平線を置けます。本文全体を送る場合は `schema_version` を `6` にし、水平線には文書内で一意のキーを指定します。水平線は `{"type":"horizontal_rule","key":"AAAAAAAAAAE"}` のように表し、子ノードや本文を持ちません。v1〜v5 の本文に水平線がある場合は 400 を返します。
+節・引用・リスト項目の直下に水平線を置けます。本文全体を送る場合は水平線に文書内で一意のキーを指定します。水平線は `{"type":"horizontal_rule","key":"AAAAAAAAAAE"}` のように表し、子ノードや本文を持ちません。
 
-`PATCH /documents/{h}/nodes` では、たとえば次の操作で指定したブロックの後に水平線を挿入できます。サーバーがキーを発行し、旧版の本文を v6 に引き上げます。水平線を削除したり、明示リンクを更新したりしても v6 を維持します。
+`PATCH /documents/{h}/nodes` では、たとえば次の操作で指定したブロックの後に水平線を挿入できます。サーバーがキーを発行します。
 
 ```json
 {"op":"insert","target":"AAAAAAAAAAI","position":"after","node":{"type":"horizontal_rule"}}
@@ -182,7 +227,7 @@ MCPでは `hops` が不正な場合、JSON-RPCエラー `-32602` が返ります
 
 `GET /handles/{h}` は `{handle,expires_at,document:{key,revision,kind,title,id?,summary?,description?,snippet?}}` を返します。同じ `include` が使えます。`expires_at` は利用後の期限（Unix秒）です。MCPでは `get_handle` を使います。
 
-SSDF v5以降では任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
+SSDF v9 では任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
 
 たとえば、Pageの付与タグから別のPageを開くには、次の順に呼び出します。各要求に同じ読み取り用Bearerトークンを付けます。
 

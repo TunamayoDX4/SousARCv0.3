@@ -102,7 +102,7 @@ function readRevision(context: DocumentContext, revision: unknown, clearTempId =
 
 export const externalApiOperations = {
   search: {
-    label: '検索', method: 'QUERY', path: '/search', body: { example: () => ({ query: '' }) },
+    label: '検索', method: 'QUERY', path: '/search', body: { example: () => ({ query: '' }), hint: '表の ID・表示名・説明を検索するには fields に ["table"] を指定します。' },
   },
   searchOptions: { label: '検索の対応メソッドと本文形式', method: 'OPTIONS', path: '/search' },
   resolve: {
@@ -152,11 +152,11 @@ export const externalApiOperations = {
   create: {
     label: 'Page を作成', method: 'POST', path: '/pages', submitLabel: '作成を送信',
     body: {
-      hint: '指定した parent_handle の下に Page を作成します。', rows: 12, refreshExample: true,
+      hint: '指定した parent_handle の下に Page を作成します。本文の schema_version は 9 を指定します。', rows: 12, refreshExample: true,
       example: context => ({
         parent_handle: context.handle, request_id: crypto.randomUUID(), title: '',
         body: {
-          schema_version: 1,
+          schema_version: 9,
           'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title: '本文' }, children: [] },
         },
       }),
@@ -182,7 +182,7 @@ export const externalApiOperations = {
   edit: {
     label: 'ノード編集', method: 'PATCH', path: '/documents/{h}/nodes', fields: [handle], submitLabel: '編集を送信',
     body: {
-      hint: '編集は実際の文書に適用されます。対象ノードと更新内容を確認して送信してください。', rows: 12, refreshExample: true,
+      hint: '編集は実際の文書に適用されます。対象ノードと更新内容を確認して送信してください。表のキーは header.metadata.key、行は body.rows、セルは cols にあります。', rows: 12, refreshExample: true,
       example: (context, fields) => ({
         request_id: crypto.randomUUID(), base_revision: context.revision ?? '',
         operations: [{
@@ -241,7 +241,7 @@ export const externalApiOperations = {
     label: '閲覧セッション内の検索', method: 'QUERY', path: '/sessions/{code}/search', fields: [sessionCode],
     body: {
       example: () => ({ query: '', scope: 'subtree' }),
-      hint: 'scope は document（現在の文書）、subtree（現在の文書と配下の Page、既定）、global（PAT の許可範囲全体）から選べます。',
+      hint: 'scope は document（現在の文書）、subtree（現在の文書と配下の Page、既定）、global（PAT の許可範囲全体）から選べます。表の ID・表示名・説明は fields に ["table"] を指定して検索できます。',
     },
   },
   sessionSearchOptions: {

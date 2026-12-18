@@ -164,3 +164,26 @@ test('login continuation permits only one relative authorize URL', () => {
   ]) assert.equal(oauthReturn(search(value)), null, value)
   assert.equal(oauthReturn(search(authorize) + '&oauth_return=' + encodeURIComponent(authorize)), null)
 })
+
+test('HTTP verifier uses v9 bodies and advertises the table search field', () => {
+  const context = { handle: 'doc', revision: '1', tempId: 'tmp:reserved' }
+  const session = { code: 'reader:AQID' }
+  const example = externalApiDefinition('create').body!.example(context, fields, session)
+  assert.deepEqual((example as { body: object }).body, {
+    schema_version: 9,
+    'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title: '本文' }, children: [] },
+  })
+  assert.match(externalApiDefinition('search').body!.hint!, /\["table"\]/)
+  assert.match(externalApiDefinition('sessionSearch').body!.hint!, /\["table"\]/)
+  assert.match(externalApiDefinition('edit').body!.hint!, /header\.metadata\.key/)
+  const { components: { schemas } } = JSON.parse(readFileSync(new URL('../../doc/implement/external-api.openapi.json', import.meta.url), 'utf8'))
+  assert.equal(schemas.SSDF.properties.schema_version.const, 9)
+  assert.deepEqual(schemas.EditTable.required, ['type', 'header', 'body'])
+  assert.deepEqual(schemas.EditTable.properties.header.required, ['metadata', 'settings'])
+  assert.deepEqual(schemas.EditTable.properties.body.required, ['rows'])
+  assert.deepEqual(schemas.EditTableRow.required, ['type', 'cols'])
+  assert.equal(schemas.EditTableCell.properties.children.minItems, 1)
+  assert.deepEqual(schemas.TableDummy.required, ['type', 'count'])
+  assert.equal(schemas.TableDummy.additionalProperties, false)
+  assert.ok(schemas.SearchField.enum.includes('table'))
+})

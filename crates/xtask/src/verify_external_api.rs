@@ -647,10 +647,20 @@ fn find_node<'a>(
   node: &'a Value,
   key: &str,
 ) -> Option<&'a Value> {
-  if node["key"] == key || node["anchor"] == key {
+  let (identity, children) = match node["type"].as_str() {
+    Some("table") => (
+      &node["header"]["metadata"]["key"],
+      &node["body"]["rows"],
+    ),
+    Some("table_row") => (&node["key"], &node["cols"]),
+    Some("section") => (&node["anchor"], &node["children"]),
+    Some("dummy") => return None,
+    _ => (&node["key"], &node["children"]),
+  };
+  if identity == key {
     return Some(node);
   }
-  node["children"]
+  children
     .as_array()?
     .iter()
     .find_map(|child| find_node(child, key))
@@ -736,7 +746,7 @@ impl Api {
       "id": id,
       "title": title,
       "body": {
-        "schema_version": 4,
+        "schema_version": 9,
         "doc-root": {
           "type": "section",
           "anchor": ROOT,

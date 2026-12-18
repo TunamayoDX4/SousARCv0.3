@@ -22,7 +22,7 @@ fn metadata() -> Value {
 
 fn body() -> Value {
   json!({
-    "schema_version": 4,
+    "schema_version": 9,
     "doc-root": {
       "type": "section",
       "anchor": ROOT,
@@ -239,4 +239,31 @@ fn matches_the_selected_subtree_and_requires_one_persisted_insert()
     .unwrap()
     .push(duplicate);
   assert!(check_inserted_node(&fixture, PARAGRAPH).is_err());
+}
+
+#[test]
+fn matches_table_and_descendants_through_rows_and_cols() {
+  let table = json!({
+    "type":"table","header":{"metadata":{"key":"AAAAAAAAAAM"},"settings":{}},
+    "body":{"rows":[{"type":"table_row","key":"AAAAAAAAAAQ","cols":[
+      {"type":"table_cell","key":"AAAAAAAAAAU","colspan":2,"children":[
+        {"type":"paragraph","key":"AAAAAAAAAAY","children":[{"type":"text","key":"AAAAAAAAAAc","text":"Cell"}]}
+      ]},
+      {"type":"dummy","count":1}
+    ]}]}
+  });
+  let row = &table["body"]["rows"][0];
+  let cell = &row["cols"][0];
+  let paragraph = &cell["children"][0];
+  for (key, expected) in [
+    ("AAAAAAAAAAM", &table),
+    ("AAAAAAAAAAQ", row),
+    ("AAAAAAAAAAU", cell),
+    ("AAAAAAAAAAY", paragraph),
+    ("AAAAAAAAAAc", &paragraph["children"][0]),
+  ] {
+    assert_eq!(find_node(&table, key), Some(expected));
+  }
+  assert!(find_node(&table, "").is_none());
+  assert!(find_node(&table, "dummy").is_none());
 }
