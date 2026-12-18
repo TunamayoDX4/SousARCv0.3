@@ -1,5 +1,27 @@
 # Orca Run 台帳
 
+## SSDF v9 の表と移行（2026年12月18日）
+
+Run `run_d0780f1f3b1c`。親が[表の保存契約](table-v9.md)と Web の共有型を `ac0a9e0f593a9e347caecbf7501a578a12d629b0` で確定し、最初の10件を並行で開始した。表モデルを取り込んだ `18e339e8088023da2883cf9829faec4c6b7991af` を下の3件の基点にした。全件ローカルの独立した子 Worktree で実行した。起動票の指定値・実効値はいずれもエージェント `codex`、モデル・推論強度はともに `null`。個別のモデル ID は記録されていない。
+
+| 担当 | Task | Dispatch | 子 Worktree | 子コミット | 親への取り込み |
+| --- | --- | --- | --- | --- | --- |
+| SSDF v9 本体と検証 | `task_1524a6c35ce6` | `ctx_e62d8c6ff66e` | `table9-ssdf` | `4b697c4ac951b10a7f7c469f9f11abdb9a68c0b7` | `561080a58` |
+| SSDF v9 共通変換・サンプル | `task_ceb08b690628` | `ctx_fc333226f3ec` | `table9-upgrade` | `ded2065841a3859b00b36bf164204a051b98c5bc` | `e2e2b98b1` |
+| Web の表モデル・変換・行列操作 | `task_f7a19a4e6800` | `ctx_732753f26a9b` | `table9-model` | `02617ffab7454aa5e717d483aaab96b952385ddf` | `18e339e80` |
+| SSDF v9 外部投影・部分木・出力 | `task_982643082cc9` | `ctx_8b1231d44657` | `table9-output` | `e79d1a260e479d32268971a5d391c1de914022c5` | `b500680ad` |
+| v9 Rust契約とWASM往復のテスト | `task_4c53f8123dda` | `ctx_8834276d8429` | `table9-contract` | `e32c90faf1ac8043f7d40a39e643ead795926e18` | `fa8dd5100` |
+| v9 REST 部分編集と OpenAPI | `task_de6fdcdadc19` | `ctx_41741c710af1` | `table9-api` | `95cf2918356f39f2a974fbfd7c278a934ae275af` | `ccf5a3e66` |
+| 表の詳細設定・閲覧・右クリック | `task_afcf43b829fd` | `ctx_779f457f5224` | `table9-widget` | `2aed8f1da788900ab0a794107d3ddf3b94698bb1` | `34635f728` |
+| 表メタデータ検索・結果・索引 | `task_f85c040a03de` | `ctx_ee7024e3cafa` | `table9-search` | `01adf957df9e5db1c6c436397cd9a22f44978047` | `ffe75f6b1` |
+| 表の設定・セル内段落画像・検索のブラウザー試験 | `task_8e9039743f35` | `ctx_deaa01f24b92` | `table9-browser` | `920e1e65442eb704f3767da6acb15c5d5e6b2cca` | `8c178d4c2` |
+| 既存E2Eのv9本文・表移行回帰を更新 | `task_2a4e1626346e` | `ctx_b24e837b4e73` | `table9-e2e` | `cd8679e8eea5dbdf2c3ed98bde5dc1f9e55d9723` | `eca744a89` |
+| セル内の段落と画像・移動・削除 | `task_03a3acf34b5e` | `ctx_d955836b2204` | `table9-input` | `fb975bd339cfdd3b8307edd7c8aabbfe3fa8acb9` | `2e00cb12e` |
+| セル範囲選択と書式・リンク貼付 | `task_6d36990db7b2` | `ctx_a6b72b4464a6` | `table9-selection` | `2a5a45f72361ca56b77b826669c24f1a33f04af4` | `575a066db` |
+| Web既存の編集・閲覧試験の移行 | `task_d825fd5815b9` | `ctx_987305fd1d5d` | `table9-fixtures` | `a2a5ddc4ea8e2a70a2727fa1e9828aae7c656fdb` | `2a628d202` |
+
+親は PostgreSQL 移行、保存要求の照合、端末下書きの復元、依存関係と全体の検証を担当した。子の単体試験で残った旧型への参照、選択範囲、結合セルの余白、メニュー、段落追加で変わった表示要素を統合後に確認し、実装と試験を修正した。検証したソースは `58a14c2904e478de4836864447c2065f754b8f05`。子のグラフは取り込まず、統合版から再生成した。[検証結果](verification.md#ssdf-v9-の表と移行2026年12月18日)に試験・移行・復旧の確認事項を記載した。
+
 ## 画像ビューワの操作と中断（2026年12月18日）
 
 Run ID `run_d3f0d6f19145`。親が `cf472e7` の挙動を調べ、[状態と操作の型](../../web/src/images/viewerState.ts)を決めた `9a853b18a0ffd773d57ef9250a21354e7f442921` からローカルの子 Worktree を作成。4件とも起動記録の指定・実効エージェントは `codex`。モデルと推論強度の指定値・実効値は `null`。
