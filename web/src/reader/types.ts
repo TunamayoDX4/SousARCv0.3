@@ -98,6 +98,7 @@ export const boxLabels = {
 export type BoxKind = keyof typeof boxLabels
 
 export type InlineNode<K extends boolean = false> = Key<K> & (
+  | ({ type: 'inline_image' } & ImageSettings)
   | { type: 'text' | 'code'; text: string }
   | { type: 'strong' | 'emphasis' | 'italic' | 'small' | 'strike'; children: InlineNode<K>[] }
   | { type: 'ruby'; reading: string; children: InlineNode<K>[] }
@@ -121,12 +122,8 @@ export interface TableMetadata {
 }
 export interface TableSettings { header_position?: Exclude<HeaderPosition, 'none'> }
 export interface TableHeader { metadata: TableMetadata; settings: TableSettings }
-export type TableCellBlock<K extends boolean = false> = Key<K> & (
-  | { type: 'paragraph'; children: InlineNode<K>[] }
-  | ({ type: 'image' } & ImageSettings)
-)
 export type TableCell<K extends boolean = false> = Key<K> & {
-  type: 'table_cell'; rowspan?: number; colspan?: number; children: TableCellBlock<K>[]
+  type: 'table_cell'; rowspan?: number; colspan?: number; children: InlineNode<K>[]
 }
 export type TableCellHandle<K extends boolean = false> = TableCell<K> | { type: 'dummy'; count: number }
 export type TableRow<K extends boolean = false> = Key<K> & { type: 'table_row'; cols: TableCellHandle<K>[] }
