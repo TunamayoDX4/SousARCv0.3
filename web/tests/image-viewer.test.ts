@@ -205,13 +205,30 @@ test('image viewer interactions in an isolated document', {
     await page.evaluate(({ name, detail }) => window.dispatchEvent(new CustomEvent(name, { detail })),
       { name: imageDeletedEvent, detail: missingKey })
     await expect(dialog).toBeVisible()
+    const stage = dialog.getByRole('region', { name: '画像の表示領域' })
+    await expect(stage.getByAltText(image.alt)).toBeVisible()
+    const bounds = (await stage.boundingBox())!
+    await page.mouse.move(bounds.x + 30, bounds.y + 30)
+    await page.mouse.down()
+    await page.mouse.move(bounds.x + 60, bounds.y + 40)
+    await expect(stage).toHaveCSS('cursor', 'grabbing')
     await page.evaluate(({ name, detail }) => window.dispatchEvent(new CustomEvent(name, { detail })),
       { name: imageDeletedEvent, detail: imageKey })
     await expect(dialog).toHaveCount(0)
+    await page.mouse.up()
     await expect(page.locator('.reader-image__fallback')).toHaveText([image.alt, '閲覧のみ', '高さ指定', '寸法指定なし', '消えた画像'])
     await expect(page.locator('figcaption').filter({ hasText: '北方の個体。' })).toHaveCount(4)
   })
 })
+
+async function dropReleaseNotifications(page: Page) {
+  await page.evaluate(() => {
+    for (const type of ['pointerup', 'lostpointercapture']) {
+      window.addEventListener(type, e => e.stopImmediatePropagation(), { capture: true, once: true })
+    }
+  })
+  await page.mouse.up()
+}
 
 for (const engine of [firefox, chromium]) {
   test(`image viewer interruption and recovery in ${engine.name()}`, {
@@ -219,7 +236,8 @@ for (const engine of [firefox, chromium]) {
   }, async t => {
     const mount = await viewerFixture(t, engine)
     for (const cause of ['Escape while pressed', 'Escape while dragging', 'backdrop click after missed release',
-      'Tab', 'injected window blur', 'injected pointercancel', 'wheel', 'zoom key', 'left and right buttons']) {
+      'hover after missed release', 'Tab', 'injected window blur', 'hidden document', 'pagehide',
+      'injected pointercancel', 'capture loss', 'wheel', 'zoom key', 'left and right buttons']) {
       await t.test(cause, async subtest => {
         const { page, trigger, dialog } = await mount()
         subtest.after(() => page.close())
@@ -242,27 +260,27 @@ for (const engine of [firefox, chromium]) {
         assert.ok(expected.width > area.width && expected.height > area.height)
 
         const pressed = cause === 'Escape while pressed'
+        const captured = () => stage.evaluate(el => el.hasPointerCapture(Number(document.body.dataset.pointerId)))
         await mouse.down()
+        assert.equal(await captured(), true)
         if (!pressed) {
           await mouse.move(x + 24, y + 16)
           expected = { ...expected, x: expected.x + 24, y: expected.y + 16 }
           await expect.poll(view).toEqual(expected)
         }
+        let released = false
         switch (cause) {
           case 'Escape while pressed':
           case 'Escape while dragging':
             await keyboard.press('Escape')
             break
           case 'backdrop click after missed release':
-            // Drop the release notifications so the real backdrop click encounters a stale drag.
-            await page.evaluate(() => {
-              for (const type of ['pointerup', 'lostpointercapture']) {
-                window.addEventListener(type, e => e.stopImmediatePropagation(), { capture: true, once: true })
-              }
-            })
-            await mouse.up()
-            assert.equal(await stage.getAttribute('data-dragging'), 'true')
-            await mouse.click(2, 2)
+          case 'hover after missed release':
+            await dropReleaseNotifications(page)
+            released = true
+            await expect(stage).toHaveCSS('cursor', 'grabbing')
+            if (cause === 'backdrop click after missed release') await mouse.click(2, 2)
+            else await mouse.move(x + 60, y + 40)
             break
           case 'Tab':
             await keyboard.press('Tab')
@@ -271,10 +289,24 @@ for (const engine of [firefox, chromium]) {
           case 'injected window blur':
             await page.evaluate(() => window.dispatchEvent(new Event('blur')))
             break
+          case 'hidden document':
+            await page.evaluate(() => {
+              Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+              document.dispatchEvent(new Event('visibilitychange'))
+              Reflect.deleteProperty(document, 'visibilityState')
+            })
+            break
+          case 'pagehide':
+            await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
+            break
           case 'injected pointercancel':
             await stage.evaluate(el => el.dispatchEvent(new PointerEvent('pointercancel', {
               bubbles: true, pointerId: Number(document.body.dataset.pointerId), pointerType: 'mouse', isPrimary: true,
             })))
+            break
+          case 'capture loss':
+            await stage.evaluate(el => el.releasePointerCapture(Number(document.body.dataset.pointerId)))
+            await mouse.move(x + 48, y + 32)
             break
           case 'wheel':
           case 'zoom key':
@@ -289,12 +321,13 @@ for (const engine of [firefox, chromium]) {
             await mouse.up({ button: 'right' })
             break
         }
-        if (cause !== 'backdrop click after missed release') {
+        assert.equal(await captured(), false)
+        await expect(stage).toHaveCSS('cursor', 'grab')
+        if (!released) {
           if (!pressed) await mouse.move(x + 60, y + 40)
           await mouse.up()
         }
         assert.ok(await dialog.isVisible())
-        assert.equal(await stage.getAttribute('data-dragging'), null)
         assert.deepEqual(await view(), expected)
 
         await mouse.move(x, y)
@@ -306,6 +339,51 @@ for (const engine of [firefox, chromium]) {
         await expect(dialog).toHaveCount(0)
       })
     }
+
+    await t.test('failed capture and a missed release cannot block the next press', async subtest => {
+      const { page, trigger, dialog } = await mount()
+      subtest.after(() => page.close())
+      const errors: Error[] = []
+      page.on('pageerror', error => errors.push(error))
+      await trigger.click()
+      const stage = dialog.getByRole('region', { name: '画像の表示領域' })
+      const original = stage.getByAltText(image.alt)
+      await expect(original).toBeVisible()
+      await stage.press('1')
+      await expect(original).toHaveCSS('width', '1200px')
+      const before = (await original.boundingBox())!
+      const x = Math.round(before.x + before.width / 2), y = Math.round(before.y + before.height / 2)
+      // A disappearing pointer can cause either an exception or a silent failure.
+      await stage.evaluate(el => {
+        let first = true
+        el.setPointerCapture = () => {
+          if (first) {
+            first = false
+            throw new DOMException('Pointer ended', 'NotFoundError')
+          }
+          Reflect.deleteProperty(el, 'setPointerCapture')
+        }
+      })
+      const { mouse } = page
+      await mouse.click(x, y)
+      await mouse.click(x, y)
+      assert.deepEqual(await original.boundingBox(), before)
+      await mouse.down()
+      await mouse.move(x + 20, y)
+      await expect(stage).toHaveCSS('cursor', 'grabbing')
+      await dropReleaseNotifications(page)
+      await expect(stage).toHaveCSS('cursor', 'grabbing')
+      // The next press reuses the mouse ID without a preceding hover.
+      await mouse.down()
+      await expect(stage).toHaveCSS('cursor', 'grab')
+      await stage.evaluate(el => el.dispatchEvent(new PointerEvent('lostpointercapture', {
+        bubbles: true, pointerId: Number(document.body.dataset.pointerId),
+      })))
+      await mouse.move(x - 30, y)
+      await mouse.up()
+      await expect.poll(() => original.boundingBox()).toEqual({ ...before, x: before.x - 30 })
+      assert.deepEqual(errors, [])
+    })
   })
 }
 
