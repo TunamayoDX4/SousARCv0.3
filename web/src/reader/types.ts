@@ -84,7 +84,7 @@ export type TreeMove = ReorderEntries | MovePage | MoveEntries
 
 export interface Hit {
   entry: Entry
-  field: 'title' | 'id' | 'summary' | 'overview' | 'heading' | 'body'
+  field: 'title' | 'id' | 'summary' | 'overview' | 'heading' | 'body' | 'table'
   anchor: string | null
   snippet: string
 }
@@ -113,8 +113,25 @@ export type SectionNode<K extends boolean = false> = {
 }
 
 export type HeaderPosition = 'first_row' | 'first_column' | 'none'
-export type TableCell<K extends boolean = false> = Key<K> & { type: 'table_cell'; rowspan?: number; colspan?: number; children: InlineNode<K>[] }
-export type TableRow<K extends boolean = false> = Key<K> & { type: 'table_row'; children: TableCell<K>[] }
+export interface TableMetadata {
+  key: string
+  id?: string
+  display_name?: string
+  description?: string
+}
+export interface TableSettings { header_position?: Exclude<HeaderPosition, 'none'> }
+export interface TableHeader { metadata: TableMetadata; settings: TableSettings }
+export type TableCellBlock<K extends boolean = false> = Key<K> & (
+  | { type: 'paragraph'; children: InlineNode<K>[] }
+  | ({ type: 'image' } & ImageSettings)
+)
+export type TableCell<K extends boolean = false> = Key<K> & {
+  type: 'table_cell'; rowspan?: number; colspan?: number; children: TableCellBlock<K>[]
+}
+export type TableCellHandle<K extends boolean = false> = TableCell<K> | { type: 'dummy'; count: number }
+export type TableRow<K extends boolean = false> = Key<K> & { type: 'table_row'; cols: TableCellHandle<K>[] }
+export interface TableBody<K extends boolean = false> { rows: TableRow<K>[] }
+export type TableNode<K extends boolean = false> = { type: 'table'; header: TableHeader; body: TableBody<K> }
 
 export type BlockNode<K extends boolean = false> =
   | SectionNode<K>
@@ -123,7 +140,7 @@ export type BlockNode<K extends boolean = false> =
   | (Key<K> & { type: 'box'; title?: string; kind: BoxKind; children: BlockNode<K>[] })
   | (Key<K> & { type: 'quote'; children: BlockNode<K>[] })
   | (Key<K> & { type: 'list'; ordered: boolean; children: (Key<K> & { type: 'list_item'; children: BlockNode<K>[] })[] })
-  | { type: 'table'; anchor: string; header_position: HeaderPosition; caption?: string; children: TableRow<K>[] }
+  | TableNode<K>
   | (Key<K> & { type: 'code_block'; language: string; text: string })
   | (Key<K> & { type: 'horizontal_rule' })
   | (Key<K> & { type: 'image' } & ImageSettings)
@@ -131,7 +148,7 @@ export type BlockNode<K extends boolean = false> =
 export interface DocumentLink { href: string; label?: string }
 
 export interface DocumentBody<K extends boolean = false> {
-  schema_version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
+  schema_version: 9
   'doc-root': SectionNode<K>
   metadata?: { links?: DocumentLink[] }
 }
