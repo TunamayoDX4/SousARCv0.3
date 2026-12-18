@@ -30,6 +30,7 @@ function fixture(initial: EditableBody) {
   let stored: unknown = null
   const server = { latest: { entry: page, revision: '0', body: initial } as EditSnapshot }
   const api: EditorApi = {
+    async findReceipt() { return null },
     async parent(requested) { assert.equal(requested, book.key); return book },
     async load(requested) { assert.equal(requested, page.key); return server.latest },
     async write(command) {

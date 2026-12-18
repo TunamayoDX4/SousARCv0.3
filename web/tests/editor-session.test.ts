@@ -1071,7 +1071,7 @@ test('unacknowledged legacy update becomes a v9 draft and needs an explicit fres
   const editor = session()
   await editor.open()
   assert.equal(lookups, 1)
-  assert.deepEqual(writes, [])
+  assert.equal(writes.length, 0)
   assert.equal(editor.getSnapshot().pending, false)
   assert.equal(editor.getSnapshot().dirty, true)
   const migrated = editor.getSnapshot().draft?.body
@@ -1124,7 +1124,7 @@ test('preview v9 recovery checks the original receipt and preserves edits after 
     const editor = session()
     await editor.open()
     assert.equal(lookups, 1)
-    assert.deepEqual(writes, [])
+    assert.equal(writes.length, 0)
     assert.equal(editor.getSnapshot().pending, false)
     assert.equal(editor.getSnapshot().dirty, true)
     const table = editor.getSnapshot().draft?.body?.['doc-root'].children[0]
@@ -1161,7 +1161,7 @@ test('legacy create retains the original on lookup failure and reconciles a comm
   assert.equal(editor.getSnapshot().draft?.title, '送信後の編集')
   assert.deepEqual(editor.getSnapshot().draft?.body, server.latest.body)
   assert.equal(editor.getSnapshot().dirty, true)
-  assert.deepEqual(writes, [])
+  assert.equal(writes.length, 0)
   await editor.save()
   assert.equal(writes[0].mode, 'update')
 })
@@ -1176,25 +1176,27 @@ test('a failed validation leaves the original draft intact and never sends an ol
   await editor.open()
   assert.equal(editor.getSnapshot().phase, 'error')
   assert.deepEqual(await store.read(update.sessionId), old)
-  assert.deepEqual(writes, [])
+  assert.equal(writes.length, 0)
 })
 
-test('legacy modal creation checks the original receipt before deciding whether to send a v9 body', async () => {
-  for (const legacy of [{ schema_version: 1 }, previewTable()]) for (const completed of [true, false]) {
-    const { api, storage, writes } = fixture()
-    const store = storage.handle('tab')
-    const request = preparePageCreation(parent.key, { title: '新規', id: '', short_summary: '', overview_markdown: '' })
-    Object.assign(request.command.payload.body, legacy)
-    const original = structuredClone(request.command)
-    api.findReceipt = async command => {
-      assert.deepEqual(command, original)
-      return completed ? { entry: page, revision: '1' } : null
-    }
-    await submitPageCreation(store, request, new AbortController().signal, api)
-    assert.equal(writes.length, completed ? 0 : 1)
-    if (!completed) {
-      assert.notEqual(writes[0].payload.request_id, original.payload.request_id)
-      assert.equal(writes[0].payload.body?.schema_version, 9)
-    }
+for (const legacy of [{ schema_version: 1 }, previewTable()]) {
+  for (const completed of [true, false]) {
+    test(`v${legacy.schema_version} modal creation checks its original receipt (completed=${completed}) before sending`, async () => {
+      const { api, storage, writes } = fixture()
+      const store = storage.handle('tab')
+      const request = preparePageCreation(parent.key, { title: '新規', id: '', short_summary: '', overview_markdown: '' })
+      Object.assign(request.command.payload.body, legacy)
+      const original = structuredClone(request.command)
+      api.findReceipt = async command => {
+        assert.deepEqual(command, original)
+        return completed ? { entry: page, revision: '1' } : null
+      }
+      await submitPageCreation(store, request, new AbortController().signal, api)
+      assert.equal(writes.length, completed ? 0 : 1)
+      if (!completed) {
+        assert.notEqual(writes[0].payload.request_id, original.payload.request_id)
+        assert.equal(writes[0].payload.body?.schema_version, 9)
+      }
+    })
   }
-})
+}
