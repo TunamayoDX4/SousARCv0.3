@@ -1,4 +1,4 @@
-import type { HeaderPosition, TableCell, TableCellHandle, TableRow } from './types.ts'
+import type { HeaderPosition, InlineNode, TableCell, TableCellHandle, TableRow } from './types.ts'
 
 export interface TableSlot<T> {
   cell: T
@@ -117,6 +117,11 @@ export function encodeTableRow<T, K extends boolean>(slots: readonly TableSlot<T
   return cols
 }
 
+const cellContent = new Set<InlineNode['type']>([
+  'text', 'code', 'strong', 'emphasis', 'italic', 'small', 'strike',
+  'ruby', 'text_color', 'background_color', 'link', 'inline_image',
+])
+
 /** Validate compressed v9 rows and return an owner-only grid. */
 export function layoutTableRows<K extends boolean>(rows: readonly TableRow<K>[], position: HeaderPosition = 'none') {
   if (!['none', 'first_row', 'first_column'].includes(position)) throw new RangeError('Invalid table header position')
@@ -131,8 +136,8 @@ export function layoutTableRows<K extends boolean>(rows: readonly TableRow<K>[],
         }
         return false
       }
-      if (handle.type !== 'table_cell' || !Array.isArray(handle.children) || !handle.children.length ||
-          !handle.children.every(child => child && (child.type === 'paragraph' || child.type === 'image'))) {
+      if (handle.type !== 'table_cell' || !Array.isArray(handle.children) ||
+          !handle.children.every(child => child && cellContent.has(child.type))) {
         throw new RangeError('Invalid table cell')
       }
       return true
