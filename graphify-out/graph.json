@@ -9830,7 +9830,7 @@
       "file_type": "code",
       "norm_label": "keepviewereventinmodal()",
       "source_file": "web/src/images/ImageFigure.tsx",
-      "source_location": "L32"
+      "source_location": "L33"
     },
     {
       "id": "web_src_images_imagefigure_figure_unavailableimage",
@@ -132318,7 +132318,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/src/images/ImageFigure.tsx",
-      "source_location": "L30",
+      "source_location": "L29",
       "weight": 1.0
     },
     {
@@ -142146,7 +142146,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "web/tests/e2e/images.spec.ts",
-      "source_location": "L153",
+      "source_location": "L185",
       "weight": 1.0
     },
     {
@@ -299655,7 +299655,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "web/src/images/ImageFigure.tsx",
-      "source_location": "L32",
+      "source_location": "L33",
       "weight": 1.0
     },
     {
@@ -337995,5 +337995,5 @@
     }
   ],
   "hyperedges": [],
-  "built_at_commit": "5c1c462e9690e46cdf08802752aed78545b74a17"
+  "built_at_commit": "b6a15dc7cd116a4087acb2a67be838cb6a6ecb40"
 }

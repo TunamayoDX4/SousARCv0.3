@@ -1,5 +1,12 @@
 # Web版の検証結果
 
+## 文書ビューの画像ボタン（2026年12月18日）
+
+基点 `ee9ed9f` で、[共通のボタン装飾](../../web/src/reader/reader.css#L28)が画像専用の指定を上書きし、ボタンの幅に原寸幅が使われることを再現した。本文幅782 px、原本720 × 540 px、幅指定128 pxでは、Chromiumでボタンが約740 × 105 pxになり、右の空白もクリックを受け取った。[画像とボタンの最大幅を共有](../../web/src/images/ImageFigure.tsx#L29)し、[装飾を画像に限って解除](../../web/src/images/image-viewer.css#L14)した結果、両者は128 × 96 pxで一致した。[画面例](images/reader.png) ・ [Orcaの分担](orca.md#文書ビューの画像ボタン2026年12月18日)
+
+- 統合版 `2fa14de` の Web ビルドが成功。Web 単体466件と、Fjall・ローカル保存を使った Chromium の画像操作2件が成功した。[回帰試験](../../web/tests/e2e/images.spec.ts#L144)は旧版では画像とボタンの上端の差4.59 pxで失敗した。修正版では通常時とホバー時の装飾、四辺の差1 px以内、右余白で開かないこと、画像クリックと Enter・Space による起動、Esc 後のフォーカス復帰を確認した。
+- 一時環境のアカウントで登録から削除までを試験した。別途、localhost:8443 の配信 CSS と実コンポーネントが生成した HTML を組み合わせ、Chromium・Firefox・WebKit で各50条件を確認した。原本5種類、本文幅88・782 px、幅のみ・高さのみ・両方2通り・指定なしで、画像の縦横比とボタンの範囲が許容差1 px以内に収まった。
+
 ## 画像挿入とSSDF v8（2026年12月17日）
 
 [画面例と操作](images.md) ・ [試験手順](run.md#画像挿入を試験する) ・ [Orca の分担](orca.md#画像挿入とssdf-v82026年12月17日)。対象は統合後の `5c1c462e9690e46cdf08802752aed78545b74a17`。実際の文書用 DB や外部サービスのアカウントは使わず、一時環境の権威・コンテンツ両サーバーを HTTPS で接続した。
@@ -10,7 +17,7 @@
 | 通常除外分の追加試験 | 専用スキーマごとに PostgreSQL 11件、ローカル S3 互換環境で保存先の切り替え1件が成功。画像クレート単独の `--include-ignored` は全15件成功で、前記の件数と重複する |
 | WASM ・ビルド | `cargo xtask test-wasm` で既存データと v8 画像ノードの変換を確認。`cargo xtask build`、画像関連のテストの TypeScript 型検査が成功 |
 | Web 単体 | `npm --prefix web test` で466件成功、失敗・除外0件 |
-| Chromium の画像試験 | [画像操作](../../web/tests/e2e/images.spec.ts#L208) 6件と [API・上限](../../web/tests/e2e/image-api.spec.ts#L28) 4件が成功。失敗・除外0件 |
+| Chromium の画像試験 | [画像操作](../../web/tests/e2e/images.spec.ts#L241) 6件と [API・上限](../../web/tests/e2e/image-api.spec.ts#L28) 4件が成功。失敗・除外0件 |
 | 既存機能の回帰試験 | `v7-editor.spec.ts` と `block-cursor.spec.ts` 52件、`editor.spec.ts` の水平線と `ui.spec.ts` のメニュー・画面幅4件が成功。うち一部は Firefox・WebKit でも実行 |
 
 ### 本人と別アカウントの動作

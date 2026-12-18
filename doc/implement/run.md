@@ -244,7 +244,7 @@ cargo test --locked -p sousarc-images -- --include-ignored
 SOUSARC_TEST_IMAGE_LIMITS=1 npm --prefix web run test:e2e -- images.spec.ts image-api.spec.ts
 ```
 
-`SOUSARC_TEST_IMAGE_LIMITS=1` は、試験ごとに原本を合計256 MiB保存する。試験用の空き容量を確保する。Playwright は一時環境にユーザーを登録し、仮想認証器でログインする。試験後は一時サーバーを終了する。[ブラウザーのシナリオ](../../web/tests/e2e/images.spec.ts#L208) ・ [容量と認証の試験](../../web/tests/e2e/image-api.spec.ts#L28)
+`SOUSARC_TEST_IMAGE_LIMITS=1` は、試験ごとに原本を合計256 MiB保存する。試験用の空き容量を確保する。Playwright は一時環境にユーザーを登録し、仮想認証器でログインする。試験後は一時サーバーを終了する。[ブラウザーのシナリオ](../../web/tests/e2e/images.spec.ts#L241) ・ [容量と認証の試験](../../web/tests/e2e/image-api.spec.ts#L28)
 
 ### SSDF v7 の編集と検索を試験する
 

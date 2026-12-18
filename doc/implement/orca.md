@@ -1,5 +1,16 @@
 # Orca Run 台帳
 
+## 文書ビューの画像ボタン（2026年12月18日）
+
+Run ID `run_b8b01828aad4`。基点 `ee9ed9f967e162bd243ffd78d947118ce8e4cc5d` からローカルの子 Worktree で並行作業した。両担当とも起動記録の指定・実効エージェントは `codex`、モデルと推論強度は既定設定で実効値の記載なし。
+
+| 担当 | Task ID | Dispatch ID | 子 Worktree | 子コミット | 親への取り込み |
+| --- | --- | --- | --- | --- | --- |
+| 画像とボタンの寸法・装飾 | task_4c4c4b1e05ae | ctx_7a5e5c2d1693 | reader-trigger | fcde3d309c4f0317211248ca0c41e996ae653dd9 | de1d270 |
+| 閲覧画面の回帰試験 | task_fd91ae3fcb6c | ctx_a058a873efce | reader-trigger-test | f04854007d121886de8d900f88635d13012b6219 | b6a15dc |
+
+親が変更前後を同じ試験で比較し、画面例を加えた `2fa14de` で[統合後の検証](verification.md#文書ビューの画像ボタン2026年12月18日)を行った。
+
 ## 画像挿入とSSDF v8（2026年12月17日）
 
 Run ID `run_5d2fa4957c2b`。v0.3 の `a54f2d90b970b7cd3c1fcccc29381110ccac19a5` と v0.2 の `e83d23b56a26c438b2436c1d40a625e4568b19c7` を照合した。[SSDF・画像 API・部品の契約](images.md)と依存関係を確定した `0320c26bc01f892860348373b63b222be170d512` から、各担当の Worktree を作成した。
