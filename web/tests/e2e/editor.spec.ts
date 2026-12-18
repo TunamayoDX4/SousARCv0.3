@@ -1056,8 +1056,9 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
   expect(new URL(page.url()).origin).toBe(library.url)
 })
 
-for (const processed of [true, false]) {
-  test(`旧形式の表を含む端末下書きを復元し、旧保存要求の受領記録を照合する (${processed ? '受領済み' : '未受領'})`, async ({ page, library }) => {
+const legacyReceipts = [1, 9].flatMap(version => [true, false].map(processed => ({ version, processed })))
+for (const { version, processed } of legacyReceipts) {
+  test(`旧形式の表を含む端末下書きを復元し、旧保存要求の受領記録を照合する (v${version}、${processed ? '受領済み' : '未受領'})`, async ({ page, library }) => {
     const title = '移行前の表'
     const editedTitle = '送信後に書いたタイトル'
     const created = await create(page, title)
@@ -1080,13 +1081,7 @@ for (const processed of [true, false]) {
         { type: 'table_row', key: key(), children: [legacyCell('春', false), legacyCell('夏', true)] },
       ],
     }
-    const legacy = { schema_version: 1, 'doc-root': { ...original.body!['doc-root'], children: [legacyTable] } }
-    const command = { mode: 'update', key: created.entry.key,
-      payload: { base_revision: original.revision, request_id: randomUUID(), body: legacy } }
-    const path = editPath(created.entry.key)
-    const receiptPath = '/api/v1/documents/' + created.entry.key + '/edit-receipt'
-    const receiptQuery = receiptPath + '?mode=update&request_id=' + command.payload.request_id
-    // Reproduce an existing receipt using a valid v9 request. The legacy command lives only in IndexedDB.
+    const root = original.body!['doc-root']
     const migratedRows = legacyTable.children.map((row, index) => ({
       type: 'table_row' as const, key: row.key,
       cols: [
@@ -1098,11 +1093,23 @@ for (const processed of [true, false]) {
           children: [] }] : []),
       ],
     }))
+    const header = { metadata: { key: legacyTable.anchor }, settings: { header_position: 'first_row' as const } }
     const migrated: EditableBody = { schema_version: 9, 'doc-root': {
-      ...legacy['doc-root'], children: [{ type: 'table', header: {
-        metadata: { key: legacyTable.anchor }, settings: { header_position: 'first_row' },
-      }, body: { rows: migratedRows } }],
+      ...root, children: [{ type: 'table', header, body: { rows: migratedRows } }],
     } }
+    const previewTable = { type: 'table', header, body: { rows: migratedRows.map(row => ({
+      ...row, cols: row.cols.map(cell => ({
+        ...cell, children: [{ type: 'paragraph', key: key(), children: cell.children }],
+      })),
+    })) } }
+    // In the preview the base is already v9. Only the cell shape identifies the legacy draft.
+    const legacy = { schema_version: version, 'doc-root': { ...root, children: [version === 1 ? legacyTable : previewTable] } }
+    const command = { mode: 'update', key: created.entry.key,
+      payload: { base_revision: original.revision, request_id: randomUUID(), body: legacy } }
+    const path = editPath(created.entry.key)
+    const receiptPath = '/api/v1/documents/' + created.entry.key + '/edit-receipt'
+    const receiptQuery = receiptPath + '?mode=update&request_id=' + command.payload.request_id
+    // Reproduce an existing receipt using a valid v9 request. The legacy command lives only in IndexedDB.
     if (processed) expect(await postDocument(page, path, 'update', { ...command.payload, body: migrated })).toBe(200)
     await page.evaluate(({ command, title }) => new Promise<void>((resolve, reject) => {
       const open = indexedDB.open('sousarc.editor.drafts')
@@ -1119,7 +1126,7 @@ for (const processed of [true, false]) {
           if (row.value.draft?.entry.key === command.key) {
             found = true
             const draft = { ...row.value.draft, body: command.payload.body }
-            const base = { ...row.value.base, body: { ...row.value.base.body, schema_version: 1 } }
+            const base = { ...row.value.base, body: { ...row.value.base.body, schema_version: command.payload.body.schema_version } }
             row.value = { ...row.value, base, draft, pending: { command, submitted: { ...draft, title } } }
             cursor.update(row)
           }
@@ -1166,6 +1173,7 @@ for (const processed of [true, false]) {
       type: 'table', header: { metadata: { key: legacyTable.anchor }, settings: { header_position: 'first_row' } },
     })
     if (savedTable.type !== 'table') throw new Error('復元した表がありません')
+    if (version === 9) expect(savedTable.body.rows).toEqual(migratedRows)
     expect(savedTable.body.rows.map(row => row.key)).toEqual(legacyTable.children.map(row => row.key))
     for (const [rowIndex, row] of legacyTable.children.entries()) {
       for (const [colIndex, cell] of row.children.entries()) {
