@@ -98,7 +98,7 @@ test('the body menu copies by saved section anchor from H1–H6, including equal
 test('restored drafts and conflicts use the latest confirmed sections instead of persisted draft anchors', async () => {
   const table: BlockNode<true> = { type: 'table', header: { metadata: { key: key(3) }, settings: {} }, body: { rows: [
     { type: 'table_row', key: key(4), cols: [
-      { type: 'table_cell', key: key(5), children: [{ type: 'paragraph', key: key(6), children: [] }] },
+      { type: 'table_cell', key: key(5), children: [] },
     ] },
   ] } }
   const { open, api, server } = fixture(body(section(1)))

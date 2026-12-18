@@ -51,9 +51,8 @@ test('the reader menu exposes read-only details for a table hit', () => {
   }
 })
 
-test('v9 reader renders only real cells, with paragraph and image children and linked header cells', async t => {
-  const cell = (text: string): TableCell => ({ type: 'table_cell', children: [{ type: 'paragraph',
-    children: [{ type: 'text', text }] }] })
+test('v9 reader renders inline content in real cells and links their headers', async t => {
+  const cell = (text: string): TableCell => ({ type: 'table_cell', children: [{ type: 'text', text }] })
   const dummy = { type: 'dummy' as const, count: 1 }
   const anchor = 'AAAAAAAAAAE'
   const table: TableNode = {
@@ -65,8 +64,9 @@ test('v9 reader renders only real cells, with paragraph and image children and l
       { type: 'table_row', cols: [{ ...cell('見出し'), colspan: 2 }, dummy] },
       { type: 'table_row', cols: [
         { ...cell('段落1'), rowspan: 2, children: [...cell('段落1').children,
-          { type: 'paragraph', children: [{ type: 'strong', children: [{ type: 'text', text: '段落2' }] }] }] },
-        { type: 'table_cell', children: [{ type: 'image', image_key: '019b2a41-72c4-7000-8000-123456789abc',
+          { type: 'text', text: '\n' },
+          { type: 'strong', children: [{ type: 'text', text: '段落2' }] }] },
+        { type: 'table_cell', children: [{ type: 'inline_image', image_key: '019b2a41-72c4-7000-8000-123456789abc',
           alt: 'セル画像', element_description: '画像の説明', viewer_enabled: false }] },
       ] },
       { type: 'table_row', cols: [dummy, cell('右下')] },
@@ -85,9 +85,11 @@ test('v9 reader renders only real cells, with paragraph and image children and l
     typeof import('../src/reader/DocumentContent.tsx')
   const markup = renderToStaticMarkup(createElement(DocumentContent, { body, tabId: 7 }))
   assert.match(markup, /data-anchor="AAAAAAAAAAE" data-table-id="moon_1" data-table-name="月の名前"/)
-  assert.match(markup, /<caption>月の名前<\/caption><thead><tr><th[^>]+colSpan="2"[^>]+scope="col"><p>見出し<\/p><\/th><\/tr><\/thead>/)
-  assert.match(markup, /<td[^>]+rowSpan="2"[^>]+headers="reader-anchor-7-AAAAAAAAAAE-header-0-0"><p>段落1<\/p><p><strong>段落2<\/strong><\/p><\/td>/)
-  assert.match(markup, /<figure class="reader-image"><img[^>]+alt="セル画像"[^>]*\/><figcaption[^>]*>画像の説明<\/figcaption><\/figure>/)
+  assert.match(markup, /<caption>月の名前<\/caption><thead><tr><th[^>]+colSpan="2"[^>]+scope="col">見出し<\/th><\/tr><\/thead>/)
+  assert.match(markup, /<td[^>]+rowSpan="2"[^>]+headers="reader-anchor-7-AAAAAAAAAAE-header-0-0">段落1<br\/><strong>段落2<\/strong><\/td>/)
+  assert.match(markup, /<td\b[^>]*>(?:(?!<\/td>).)*<img[^>]+alt="セル画像"[^>]*\/>/)
+  assert.doesNotMatch(markup, /<(?:p|figure|figcaption)\b/)
+  assert.doesNotMatch(markup, />画像の説明</)
   assert.equal(markup.match(/<td\b/g)?.length, 3)
   assert.match(markup, /<table data-header-position="none"><tbody><\/tbody><\/table>/)
 })

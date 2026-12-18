@@ -64,10 +64,8 @@ async function clickRightMargin(block: Locator) {
 
 // Select a single rendered textblock even if it wraps. All mutations then use native keyboard input.
 async function selectContents(block: Locator) {
-  // Cell selections must start and end inside their paragraph textblock.
-  const textblock = await block.evaluate(el => el.matches('td, th')) ? block.locator('p').first() : block
-  await textblock.click()
-  await textblock.evaluate(element => {
+  await block.click()
+  await block.evaluate(element => {
     const range = document.createRange()
     range.selectNodeContents(element)
     const selection = getSelection()!
@@ -1094,10 +1092,10 @@ for (const processed of [true, false]) {
       cols: [
         ...row.children.map(cell => ({
           type: 'table_cell' as const, key: cell.key,
-          children: [{ type: 'paragraph' as const, key: key(), children: cell.children }],
+          children: cell.children,
         })),
         ...(index === 0 ? [{ type: 'table_cell' as const, key: key(),
-          children: [{ type: 'paragraph' as const, key: key(), children: [] }] }] : []),
+          children: [] }] : []),
       ],
     }))
     const migrated: EditableBody = { schema_version: 9, 'doc-root': {
@@ -1145,8 +1143,9 @@ for (const processed of [true, false]) {
     await expect(editorTitle(page)).toHaveText(editedTitle)
     await ribbonTab(form(page), '基本').click()
     const table = bodyEditor(page).getByRole('table')
-    await expect(table.locator('th > p')).toHaveText(['品名', ''])
-    await expect(table.locator('td > p')).toHaveText(['春', '夏'])
+    await expect(table.locator('th')).toHaveText(['品名', ''])
+    await expect(table.locator('td')).toHaveText(['春', '夏'])
+    await expect(table.locator('th > p, td > p')).toHaveCount(0)
     expect((await lookup).status()).toBe(processed ? 200 : 204)
     await expect(button(form(page), '保存')).toBeEnabled()
     await expect(form(page).locator('footer')).toContainText('サーバーに未保存')
@@ -1171,12 +1170,14 @@ for (const processed of [true, false]) {
     for (const [rowIndex, row] of legacyTable.children.entries()) {
       for (const [colIndex, cell] of row.children.entries()) {
         expect(savedTable.body.rows[rowIndex].cols[colIndex]).toMatchObject({
-          type: 'table_cell', key: cell.key, children: [{ type: 'paragraph', children: cell.children }],
+          type: 'table_cell', key: cell.key, children: cell.children,
         })
       }
     }
     await view(page, editedTitle)
-    await expect(article(page, editedTitle).locator('th > p')).toHaveText(['品名', ''])
+    const restored = article(page, editedTitle).getByRole('table')
+    await expect(restored.locator('th')).toHaveText(['品名', ''])
+    await expect(restored.locator('th > p, td > p')).toHaveCount(0)
   })
 }
 
@@ -1908,10 +1909,9 @@ test('表セルを Enter と Shift+Enter で上下に移動し、Alt+Enter の�
     await page.keyboard.press(key)
     await expect.poll(() => cells.nth(i).evaluate(el => {
       const selection = getSelection()
-      const paragraph = el.querySelector('p')
-      if (!selection?.isCollapsed || !paragraph?.contains(selection.anchorNode)) return false
+      if (!selection?.isCollapsed || !el.contains(selection.anchorNode)) return false
       const preceding = document.createRange()
-      preceding.selectNodeContents(paragraph)
+      preceding.selectNodeContents(el)
       preceding.setEnd(selection.anchorNode!, selection.anchorOffset)
       return preceding.toString() === ''
     })).toBe(true)

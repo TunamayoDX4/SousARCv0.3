@@ -37,7 +37,7 @@ const formatIds = ['bold', 'italic', 'emphasis', 'small', 'strike', 'ruby', 'tex
 const proseItems = [...clipboardIds, '|', ...formatIds]
 const cellItems = (...commands: string[]) => [...proseItems, '|', ...commands, 'row', 'column', '|', 'delete-block']
 
-const tableCommands = ['セル内で段落を分割', '表の詳細設定']
+const tableCommands = ['表の詳細設定']
 
 function expectTableItems(snapshot: MenuSnapshot, items: string[]) {
   expect(snapshot.items.filter(item => item.kind !== 'separator' && !tableCommands.includes(item.label))
@@ -61,7 +61,7 @@ test('coordinate inspection matches the real context menu for each editor surfac
       const snapshot = await openAt(page, await center(target))
       if (name.startsWith('table') || name === 'caption') {
         expectTableItems(snapshot, items)
-        if (name.startsWith('table')) expect(snapshot.items).toContainEqual(expect.objectContaining({ label: 'セル内で段落を分割' }))
+        expect(snapshot.items).not.toContainEqual(expect.objectContaining({ label: 'セル内で段落を分割' }))
       } else expect(ids(snapshot)).toEqual(items)
       await expect(menu(page).getByRole('separator')).toHaveCount(snapshot.items.filter(item => item.kind === 'separator').length)
       await expect(row(page, '貼り付け')).toBeEnabled()

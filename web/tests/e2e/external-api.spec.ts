@@ -265,7 +265,7 @@ test('ブラウザで再ログインして発行したPATでSSDFのセルを取�
   const row = table.body.rows[0]
   const expectedCell = row.cols[0]
   if (expectedCell.type !== 'table_cell') throw new Error('交換札の実セルがフィクスチャにありません')
-  expect(expectedCell.children[0]).toMatchObject({ type: 'paragraph', children: [{ type: 'text', text: cellText }] })
+  expect(expectedCell.children).toMatchObject([{ type: 'text', text: cellText }])
   expect(match.node_handle).toBe(expectedCell.key)
 
   const metadata = await json<Metadata>(await client.get(path + '/metadata', { headers }))
@@ -303,7 +303,7 @@ test('ブラウザで再ログインして発行したPATでSSDFのセルを取�
   const html = await client.get(htmlExport, { headers })
   expectStatus(html, 200)
   expect(html.headers()['content-type']).toContain('text/html')
-  expect(await html.text()).toMatch(/<th\b[^>]*>\s*<p\b[^>]*>受け取るもの<\/p>\s*<\/th>/)
+  expect(await html.text()).toMatch(/<th\b[^>]*>\s*受け取るもの\s*<\/th>/)
 
   const byId = await json<SearchResult>(await client.fetch(external + '/search', { method: 'QUERY',
     headers, data: { ...cellSearch, query: 'sprites-money', fields: ['id'] },
@@ -519,7 +519,7 @@ test('MCPのPATで検索した文書とセルを取得し、旧委任では検�
   expect(document.body).toEqual(source.body)
   const cell = await call<TableCell<true>>(pat.token, 'get_node', { handle: restMatch.document_handle, node: restMatch.node_handle, format: 'json' })
   expect(cell).toMatchObject({ type: 'table_cell', key: restMatch.node_handle,
-    children: [{ type: 'paragraph', children: [{ type: 'text', text: cellText }] }] })
+    children: [{ type: 'text', text: cellText }] })
 
   const browserHeaders = mutationHeaders(origin)
   const delegation = await page.request.post(origin + api + '/search/delegations', { headers: browserHeaders, data: { book: book.key } })

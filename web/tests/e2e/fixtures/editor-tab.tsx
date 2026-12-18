@@ -19,7 +19,7 @@ const text = (text: string) => ({ type: 'text' as const, text, key: newKey() })
 const paragraph = (value: string): Block => ({ type: 'paragraph', key: newKey(), children: [text(value)] })
 const rule = (): Block => ({ type: 'horizontal_rule', key: newKey() })
 const cell = (value: string, span: Pick<TableCell, 'rowspan' | 'colspan'> = {}): TableCell<true> =>
-  ({ type: 'table_cell', key: newKey(), children: [{ type: 'paragraph', key: newKey(), children: value ? [text(value)] : [] }], ...span })
+  ({ type: 'table_cell', key: newKey(), children: value ? [text(value)] : [], ...span })
 const row = (cols: TableCellHandle<true>[]) => ({ type: 'table_row' as const, key: newKey(), cols })
 const list = (ordered: boolean, ...items: Block[][]): Block => ({
   type: 'list', key: newKey(), ordered,

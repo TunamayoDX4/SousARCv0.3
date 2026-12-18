@@ -24,7 +24,7 @@ const list = (ordered: boolean, ...items: Block[][]): Block => ({
 const table = (value?: string): Block => ({
   type: 'table', header: { metadata: { key: newKey() }, settings: {} },
   body: { rows: value === undefined ? [] : [
-    { type: 'table_row', key: newKey(), cols: [{ type: 'table_cell', key: newKey(), children: [p(value)] }] },
+    { type: 'table_row', key: newKey(), cols: [{ type: 'table_cell', key: newKey(), children: value ? [text(value)] : [] }] },
   ] },
 })
 const examples: Record<string, Block[]> = {

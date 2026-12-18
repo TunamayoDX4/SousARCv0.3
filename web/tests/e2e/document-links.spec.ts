@@ -160,10 +160,8 @@ function tableFixture(): BlockNode<true> {
       type: 'table_row', key: key(),
       cols: row.map(value => ({
         type: 'table_cell', key: key(),
-        children: [{ type: 'paragraph', key: key(),
-          children: value === '左上' ? [{ type: 'strong', key: key(), children: [text(value)] }]
-            : value ? [text(value)] : [],
-        }],
+        children: value === '左上' ? [{ type: 'strong', key: key(), children: [text(value)] }]
+          : value ? [text(value)] : [],
       })),
     })) },
   }

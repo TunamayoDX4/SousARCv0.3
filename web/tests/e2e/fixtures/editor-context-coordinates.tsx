@@ -5,7 +5,7 @@ import '../../../src/theme.css'
 import '../../../src/reader/document.css'
 
 function cell(key: string, text = ''): TableCell<true> {
-  return { type: 'table_cell', key, children: [{ type: 'paragraph', key: `${key}-paragraph`, children: text ? [{ type: 'text', key: `${key}-text`, text }] : [] }] }
+  return { type: 'table_cell', key, children: text ? [{ type: 'text', key: `${key}-text`, text }] : [] }
 }
 
 const initialBody: EditableBody = {

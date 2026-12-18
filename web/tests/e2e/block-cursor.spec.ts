@@ -134,7 +134,7 @@ test('list margins skip trailing code and table items and prefer nested text ove
   const end = await read(page)
   expect(end).toMatchObject({ ...caret('last'), unchanged: true, history: 0 })
   await page.keyboard.insertText('!')
-  await expect(page.locator('p')).toHaveText(['first', 'middle', 'last!', 'cell', 'next'])
+  await expect(page.locator('p, td')).toHaveText(['first', 'middle', 'last!', 'cell', 'next'])
   expect(await read(page)).toMatchObject({ ...caret('last!'), history: 1 })
   await page.keyboard.press('Control+z')
   expect(await read(page)).toEqual(end)
@@ -149,7 +149,7 @@ test('Delete before a list enters its first body paragraph, then deletes one cha
   await page.keyboard.press('Delete')
   expect(await read(page)).toMatchObject({ ...caret('first', 0), unchanged: true, history: 0 })
   await page.keyboard.press('Delete')
-  await expect(page.locator('p')).toHaveText(['irst', 'middle', 'last', 'cell', 'next'])
+  await expect(page.locator('p, td')).toHaveText(['irst', 'middle', 'last', 'cell', 'next'])
   expect(await read(page)).toMatchObject({ ...caret('irst', 0), history: 1 })
 })
 
@@ -177,7 +177,7 @@ test('nested gaps stay in their context, but the outside of a quote uses its fol
   await outside(page.locator('blockquote'))
   expect(await read(page)).toMatchObject({ type: 'text', parent: 'paragraph', offset: 0, unchanged: true, history: 0 })
   await page.keyboard.insertText('prefix ')
-  await expect(page.locator('p')).toHaveText(['cell', 'inside', 'prefix next'])
+  await expect(page.locator('p, td')).toHaveText(['cell', 'inside', 'prefix next'])
 })
 
 test('line ends still select text and clicks below the final line stay in its section', async ({ page }) => {
@@ -251,7 +251,7 @@ test('inside clicks and dragging text into the margin retain native selections',
   for (const selector of ['td', 'blockquote p', 'ul p', 'ol p']) {
     await page.locator(selector).click()
     await expect(page.locator('.richtext-body')).toBeFocused()
-    expect(await read(page), selector).toMatchObject({ type: 'text', parent: 'paragraph' })
+    expect(await read(page), selector).toMatchObject({ type: 'text', parent: selector === 'td' ? 'table_cell' : 'paragraph' })
   }
   const line = page.locator('ol p')
   const { x, y, width, height } = (await line.boundingBox())!

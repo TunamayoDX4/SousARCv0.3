@@ -17,14 +17,14 @@ import type { EditableBody, HeaderPosition, TableCell, TableNode } from '../src/
 
 function cell(text: string, colspan = 1): TableCell<true> {
   return { type: 'table_cell', key: newKey(), ...(colspan > 1 && { colspan }),
-    children: [{ type: 'paragraph', key: newKey(), children: [{ type: 'text', key: newKey(), text }] }] }
+    children: [{ type: 'text', key: newKey(), text }] }
 }
 
 function fixture(position: HeaderPosition = 'none') {
-  const image = { type: 'image' as const, key: newKey(), image_key: '019b2a41-72c4-7000-8000-123456789abc',
+  const image = { type: 'inline_image' as const, key: newKey(), image_key: '019b2a41-72c4-7000-8000-123456789abc',
     viewer_enabled: true, alt: '画像', element_description: '' }
   const first = cell('左上', 2)
-  const second = cell('分割する段落')
+  const second = cell('セルの文字')
   const imageCell: TableCell<true> = { type: 'table_cell', key: newKey(), children: [image] }
   const table: TableNode<true> = {
     type: 'table', header: { metadata: { key: newKey(), id: 'original', display_name: '元の表' },
@@ -85,7 +85,7 @@ test('blocked header boundary preserves the warning and leaves all settings unap
   assert.deepEqual(edit.table.header.metadata, { key: oldTarget.node.attrs.anchor })
 })
 
-test('the image menu offers both image and table settings and the cell menu can split paragraphs', t => {
+test('the image menu offers both image and table settings and the cell menu cannot split paragraphs', t => {
   const edit = fixture()
   const table = edit.target().node
   const grid = tableIndex(table)
@@ -108,7 +108,7 @@ test('the image menu offers both image and table settings and the cell menu can 
       this.parentNode = parentNode
       parentNode?.childNodes.push(this)
     }
-    get parentElement() { return this.parentNode ?? null }
+    get parentElement(): ElementStub | null { return this.parentNode ?? null }
     matches(selector: string) { return selector.split(', ').includes(this.tag) }
     closest(selector: string): ElementStub | null {
       return this.matches(selector) ? this : this.parentElement?.closest(selector) ?? null
@@ -129,7 +129,9 @@ test('the image menu offers both image and table settings and the cell menu can 
   t.after(registerEditorMenu(view, tableAxisActions, clipboard, () => {}, undefined, undefined, openImage, openTable))
   const imageHit = { element: imageElement as unknown as Element, x: 0, y: 0, keyboard: false }
   const target = editorTarget(view, imageHit, tableAxisActions)!
-  assert.equal(target.block?.node.type, schema.nodes.image)
+  assert.ok(target.state.selection instanceof NodeSelection)
+  assert.equal(target.state.selection.node.type, schema.nodes.inline_image)
+  assert.equal(target.state.selection.node.attrs.key, edit.image.key)
   assert.equal(target.table?.node, table)
   edit.dispatch(edit.state.tr.setSelection(target.state.selection))
   for (const [id, callback] of [['image-settings', openImage], ['table-settings', openTable]] as const) {
@@ -139,10 +141,11 @@ test('the image menu offers both image and table settings and the cell menu can 
     assert.equal(callback.mock.callCount(), 1)
   }
   edit.dispatch(edit.state.tr.setSelection(TextSelection.create(edit.state.doc, textPos + 3)))
-  const split = resolveMenu({ element: textCell as unknown as Element, x: 0, y: 0, keyboard: true })
-    .find(item => item.kind === 'action' && item.id === 'cell-paragraph-split')
-  assert.ok(split?.kind === 'action' && !split.disabled)
-  split.run()
-  const cell = edit.table.body.rows[1].cols[0]
-  assert.equal(cell.type === 'table_cell' && cell.children.length, 2)
+  const items = resolveMenu({ element: textCell as unknown as Element, x: 0, y: 0, keyboard: true })
+  assert.ok(!items.some(item => item.kind === 'action' && item.id === 'cell-paragraph-split'))
+  const settings = items.find(item => item.kind === 'action' && item.id === 'table-settings')
+  assert.ok(settings?.kind === 'action' && !settings.disabled)
+  settings.run()
+  assert.equal(openTable.mock.callCount(), 2)
+  assert.deepEqual(edit.table.body.rows[1].cols[0], edit.second)
 })

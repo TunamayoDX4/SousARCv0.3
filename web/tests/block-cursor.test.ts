@@ -60,7 +60,7 @@ test('paragraphs keep the caret after all inline content, even with a following 
 })
 
 function nonParagraphs() {
-  const cell = n.table_cell.create(null, p(schema.text('セル')))
+  const cell = n.table_cell.create(null, schema.text('セル'))
   const table = n.table.create(null, [
     n.caption.create(null, schema.text('表題')), n.table_body.create(null, n.table_row.create(null, cell)),
   ])
