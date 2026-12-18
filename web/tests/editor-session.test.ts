@@ -1081,12 +1081,61 @@ test('unacknowledged legacy update becomes a v9 draft and needs an explicit fres
   assert.deepEqual(table.header.metadata, { key: 'AAAAAAAAAAE', display_name: '月の名前' })
   const cell = table.body.rows[0].cols[0]
   if (cell.type !== 'table_cell') assert.fail()
-  assert.equal(cell.children[0].type, 'paragraph')
+  assert.deepEqual(cell.children, [{ type: 'text', key: 'AAAAAAAAAAQ', text: '月影' }])
   assert.deepEqual((await store.read<{ draft: { body: unknown } }>(update.sessionId))?.draft.body, migrated)
   await editor.save()
   assert.equal(writes.length, 1)
   assert.notEqual(writes[0].payload.request_id, old.pending.command.payload.request_id)
   assert.deepEqual(writes[0].payload.body, migrated)
+})
+
+function previewTable() {
+  return {
+    schema_version: 9, 'doc-root': { ...body('本文')['doc-root'], children: [{
+      type: 'table', header: { metadata: { key: 'AAAAAAAAAAE' }, settings: {} },
+      body: { rows: [{ type: 'table_row', key: 'AAAAAAAAAAI', cols: [{
+        type: 'table_cell', key: 'AAAAAAAAAAM', children: [{
+          type: 'paragraph', key: 'AAAAAAAAAAU',
+          children: [{ type: 'text', key: 'AAAAAAAAAAQ', text: '月影' }],
+        }],
+      }] }] },
+    }] },
+  }
+}
+
+test('preview v9 recovery checks the original receipt and preserves edits after submission', async () => {
+  for (const completed of [true, false]) {
+    const { storage, session, api, server, writes } = fixture()
+    const old = legacyPending('update')
+    Object.assign(old.base.body, previewTable())
+    Object.assign(old.pending.submitted.body, previewTable())
+    const edited = previewTable()
+    edited['doc-root'].children[0].body.rows[0].cols[0].children[0].children[0].text = '追記'
+    const record = { ...old, draft: { ...old.draft, body: edited } }
+    const store = storage.handle('tab')
+    await store.write(update.sessionId, record.origin, record)
+    let lookups = 0
+    api.findReceipt = async command => {
+      assert.deepEqual(command, old.pending.command)
+      lookups++
+      return completed ? { entry: page, revision: '1' } : null
+    }
+    if (completed) server.latest = { ...server.latest, revision: '1', body: body('保存済み') }
+    const editor = session()
+    await editor.open()
+    assert.equal(lookups, 1)
+    assert.deepEqual(writes, [])
+    assert.equal(editor.getSnapshot().pending, false)
+    assert.equal(editor.getSnapshot().dirty, true)
+    const table = editor.getSnapshot().draft?.body?.['doc-root'].children[0]
+    if (table?.type !== 'table') assert.fail()
+    const cell = table.body.rows[0].cols[0]
+    if (cell.type !== 'table_cell') assert.fail()
+    assert.deepEqual(cell.children, [{ type: 'text', key: 'AAAAAAAAAAQ', text: '追記' }])
+    await editor.save()
+    assert.equal(writes.length, 1)
+    assert.notEqual(writes[0].payload.request_id, old.pending.command.payload.request_id)
+  }
 })
 
 test('legacy create retains the original on lookup failure and reconciles a committed receipt without a second POST', async () => {
@@ -1131,11 +1180,11 @@ test('a failed validation leaves the original draft intact and never sends an ol
 })
 
 test('legacy modal creation checks the original receipt before deciding whether to send a v9 body', async () => {
-  for (const completed of [true, false]) {
+  for (const legacy of [{ schema_version: 1 }, previewTable()]) for (const completed of [true, false]) {
     const { api, storage, writes } = fixture()
     const store = storage.handle('tab')
     const request = preparePageCreation(parent.key, { title: '新規', id: '', short_summary: '', overview_markdown: '' })
-    Object.assign(request.command.payload.body, { schema_version: 1 })
+    Object.assign(request.command.payload.body, legacy)
     const original = structuredClone(request.command)
     api.findReceipt = async command => {
       assert.deepEqual(command, original)

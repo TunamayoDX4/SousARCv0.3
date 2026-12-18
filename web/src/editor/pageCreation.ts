@@ -1,4 +1,5 @@
 import type { DescriptionInput } from '../descriptions.ts'
+import { needsSsdfV9Upgrade, upgradeSsdfV9 } from '../migration/ssdfV9.ts'
 import type { SaveReceipt } from '../reader/types.ts'
 import type { DraftStore } from './draftStore.ts'
 import type { EditorApi, EditorWrite } from './editorApi.ts'
@@ -30,7 +31,7 @@ export async function submitPageCreation(store: DraftStore, creation: PageCreati
   api: Pick<EditorApi, 'write'> & Partial<Pick<EditorApi, 'findReceipt'>> = editorApi): Promise<SaveReceipt> {
   signal.throwIfAborted()
   if (creation.receipt) return creation.receipt
-  if (creation.command.payload.body.schema_version !== 9) {
+  if (needsSsdfV9Upgrade(creation.command.payload.body)) {
     try {
       if (!api.findReceipt) throw new Error('Receipt service unavailable')
       const completed = await api.findReceipt(creation.command, signal)
@@ -38,7 +39,6 @@ export async function submitPageCreation(store: DraftStore, creation: PageCreati
         creation.receipt = completed
         return completed
       }
-      const { upgradeSsdfV9 } = await import('../migration/ssdfV9.ts')
       const payload = creation.command.payload
       const body = await upgradeSsdfV9(payload.body)
       signal.throwIfAborted()

@@ -16,7 +16,7 @@ import { EditorContextMenu, type HeadingLinkActions } from './EditorContextMenu'
 import { scrollEditorAnchor } from './editorAnchors.ts'
 import { ImageEditDialog } from './ImageEditDialog.tsx'
 import type { ImageRequest } from './imageActions.ts'
-import { imageBlockView, trackDeletedImages } from './imageBlock.ts'
+import { imageBlockView, inlineImageView, trackDeletedImages } from './imageBlock.ts'
 import type { LinkPickerContext } from './linkPicker.ts'
 import { createEditorState } from './state.ts'
 import { tableAxisActions } from './tableAxis.ts'
@@ -68,7 +68,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
     const owner = host.current?.ownerDocument.defaultView
     if (owner) trackDeletedImages(owner)
     const view = new EditorView(host.current, {
-      state, nodeViews: { code_block: codeBlockView, image: imageBlockView },
+      state, nodeViews: { code_block: codeBlockView, image: imageBlockView, inline_image: inlineImageView },
       attributes: {
         class: 'reader-content richtext-body', role: 'textbox', 'aria-label': '本文', 'aria-multiline': 'true',
         'aria-description': '本文から移動するには、Esc の直後に Tab または Shift+Tab を押します。',

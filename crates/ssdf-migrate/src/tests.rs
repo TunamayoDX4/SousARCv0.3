@@ -28,7 +28,11 @@ fn legacy(version: u8) -> Result<Vec<u8>> {
       }]
     }
   });
-  let bytes = rmp_serde::to_vec_named(&body)?;
+  compressed(&body)
+}
+
+fn compressed(body: &Value) -> Result<Vec<u8>> {
+  let bytes = rmp_serde::to_vec_named(body)?;
   Ok(zstd::bulk::compress(&bytes, 3)?)
 }
 
@@ -78,13 +82,57 @@ async fn convert_both_copies_once_and_keep_unrelated_records()
   );
   let cols = &table["body"]["rows"][0]["cols"];
   assert_eq!(cols[1], json!({"type":"dummy","count":1}));
-  assert_eq!(
-    cols[0]["children"][0]["children"][0]["key"],
-    "AAAAAAAAAAQ"
-  );
+  assert_eq!(cols[0]["children"][0]["key"], "AAAAAAAAAAQ");
   run(&db, args(Mode::Verify)).await?;
   run(&db, args(Mode::Apply)).await?;
   assert_eq!(db.scan("documents/").await?, after);
+  Ok(())
+}
+
+#[tokio::test]
+async fn preview_and_current_v9_in_the_same_store() -> Result<()>
+{
+  let dir = tempfile::tempdir()?;
+  let db = sousarc_fjall::open(&dir.path().join("test-db"))?;
+  let cfg = args(Mode::Check);
+  let original = decode(&legacy(8)?, cfg.max_bytes)?;
+  let current = convert(&original, &cfg.converter)?;
+  let expected = pack_with_limit(&current, cfg.max_bytes)?;
+  let mut preview = decode(&expected, cfg.max_bytes)?;
+  let path = "/doc-root/children/0/body/rows/0/cols/0/children";
+  let children = preview.pointer_mut(path).unwrap();
+  assert_eq!(children[0]["type"], "text");
+  *children = json!([{
+    "type":"paragraph", "key":"AAAAAAAAAAU",
+    "children":children.take()
+  }]);
+  let old = compressed(&preview)?;
+  write(&db, SAVED, old.clone()).await?;
+  write(&db, DRAFT, expected.clone()).await?;
+  assert!(run(&db, args(Mode::Verify)).await.is_err());
+  let plan = inspect(&db, &cfg).await?;
+  assert_eq!(plan.versions.get(&9), Some(&2));
+  assert_eq!(
+    plan.batch.writes,
+    [(SAVED.into(), Some(expected.clone()))]
+  );
+  assert_eq!(db.get(SAVED).await?, Some(old));
+  run(&db, args(Mode::Apply)).await?;
+  for key in [SAVED, DRAFT] {
+    assert_eq!(db.get(key).await?, Some(expected.clone()));
+  }
+  run(&db, args(Mode::Verify)).await?;
+  assert!(inspect(&db, &cfg).await?.batch.writes.is_empty());
+
+  // Don't treat an arbitrary failure to parse v9 as a preview document.
+  let mut broken = decode(&expected, cfg.max_bytes)?;
+  broken.pointer_mut(path).unwrap()[0]["type"] =
+    json!("future");
+  write(&db, DRAFT, compressed(&broken)?).await?;
+  write(&db, SAVED, compressed(&preview)?).await?;
+  let before = db.scan("documents/").await?;
+  assert!(run(&db, args(Mode::Apply)).await.is_err());
+  assert_eq!(db.scan("documents/").await?, before);
   Ok(())
 }
 

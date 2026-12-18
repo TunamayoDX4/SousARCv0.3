@@ -1,6 +1,7 @@
 import { encodeBase64Url } from '../auth/encoding.ts'
 import { creationDescriptions, emptyDescriptions, type DescriptionInput } from '../descriptions.ts'
 import { ReaderHttpError } from '../reader/api.ts'
+import { needsSsdfV9Upgrade, upgradeSsdfV9 } from '../migration/ssdfV9.ts'
 import { hasAnchor } from '../reader/linkService.ts'
 import type { EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
 import { openDraftStore, type DraftStore } from './draftStore.ts'
@@ -182,15 +183,14 @@ class DraftRecoveryError extends Error {}
 async function prepareStored(record: StoredSession, services: Dependencies, signal: AbortSignal) {
   // Inspect the durable record before modifying storage. A failed receipt
   // lookup must never turn an uncertain create into a second create.
-  const old = (body?: EditableBody | null) => body != null && body.schema_version !== 9
   const pending = record.pending
-  if (![record.base.body, record.draft.body, pending?.submitted.body, pending?.command.payload.body].some(old)) {
-    return { record, migrated: false, receipt: null, latest: null }
-  }
   try {
-    const { upgradeSsdfV9 } = await import('../migration/ssdfV9.ts')
+    if (![record.base.body, record.draft.body, pending?.submitted.body, pending?.command.payload.body]
+      .some(needsSsdfV9Upgrade)) {
+      return { record, migrated: false, receipt: null, latest: null }
+    }
     async function upgrade(draft: StoredDraft) {
-      if (!old(draft.body)) return draft
+      if (!needsSsdfV9Upgrade(draft.body)) return draft
       const body = await upgradeSsdfV9(draft.body)
       return { ...draft, body: services.validateDraft ? await services.validateDraft(body) : body }
     }

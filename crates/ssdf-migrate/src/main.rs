@@ -64,6 +64,7 @@ fn convert(
 ) -> Result<Document> {
   let mut child = Command::new("node")
     .arg(converter)
+    .arg("--require-upgrade")
     .env_clear()
     .env("PATH", env::var_os("PATH").context("missing PATH")?)
     .stdin(Stdio::piped())
@@ -115,17 +116,23 @@ async fn inspect(
           .as_u64()
           .context("missing schema_version")?;
         *plan.versions.entry(version).or_default() += 1;
+        ensure!(
+          (1..=9).contains(&version),
+          "unsupported version {version}"
+        );
         if version == 9 {
-          unpack(&bytes, args.max_bytes)?;
-          return Ok(None);
+          // The preview stored block cells under the same version.
+          // Never re-encode a valid current body. For check/apply the
+          // converter must positively identify an old cell shape.
+          let current = unpack(&bytes, args.max_bytes);
+          if current.is_ok() || args.mode == Mode::Verify {
+            current?;
+            return Ok(None);
+          }
         }
         ensure!(
           args.mode != Mode::Verify,
           "legacy SSDF v{version}"
-        );
-        ensure!(
-          (1..=8).contains(&version),
-          "unsupported version {version}"
         );
         let document = convert(&value, &args.converter)?;
         let new_bytes =
