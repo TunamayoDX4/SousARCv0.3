@@ -138,7 +138,39 @@ async function exerciseViewer(page: Page, thumbnail: Locator) {
   const percentage = viewer.getByRole('status', { name: '倍率', exact: true })
   const stage = viewer.getByRole('region', { name: '画像の表示領域', exact: true })
   const zoom = async () => Number.parseFloat(await percentage.innerText())
-  const trigger = article(page, title).getByRole('button', { name: `画像ビューワを開く（${alt}）`, exact: true })
+  const reader = article(page, title)
+  const trigger = reader.getByRole('button', { name: `画像ビューワを開く（${alt}）`, exact: true })
+
+  await test.step('サムネイルの範囲だけが装飾のない拡大ボタンになる', async () => {
+    const edges = (locator: Locator) => locator.evaluate(el => {
+      const { top, right, bottom, left } = el.getBoundingClientRect()
+      return { top, right, bottom, left }
+    })
+    await thumbnail.scrollIntoViewIfNeeded()
+    await page.mouse.move(0, 0)
+    for (const hover of [false, true]) {
+      if (hover) await thumbnail.hover()
+      const image = await edges(thumbnail)
+      const bounds = await edges(trigger)
+      for (const edge of ['top', 'right', 'bottom', 'left'] as const) {
+        expect(Math.abs(bounds[edge] - image[edge]), edge).toBeLessThanOrEqual(1)
+      }
+      await expect(trigger).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(trigger).toHaveCSS('background-image', 'none')
+      await expect(trigger).toHaveCSS('border-width', '0px')
+      await expect(trigger).toHaveCSS('border-radius', '0px')
+      await expect(trigger).toHaveCSS('padding', '0px')
+      await expect(trigger).toHaveCSS('margin', '0px')
+      await expect(trigger).toHaveCSS('filter', 'none')
+      await expect(trigger).toHaveCSS('cursor', 'zoom-in')
+    }
+
+    const image = await edges(thumbnail)
+    const gap = (await edges(reader)).right - image.right
+    expect(gap, '画像右側のクリック用の余白').toBeGreaterThan(4)
+    await page.mouse.click(image.right + Math.min(8, gap / 2), (image.top + image.bottom) / 2)
+    await expect(viewer).toBeHidden()
+  })
 
   await thumbnail.click()
   await expect(viewer).toBeVisible()
@@ -196,6 +228,7 @@ async function exerciseViewer(page: Page, thumbnail: Locator) {
   await expect.poll(async () => Math.abs((await original.boundingBox())!.y - fitPosition.y)).toBeLessThan(1)
   await page.keyboard.press('Escape')
   await expect(viewer).toBeHidden()
+  await expect(trigger).toBeFocused()
 
   for (const key of ['Enter', 'Space']) {
     await trigger.press(key)
@@ -243,7 +276,9 @@ for (const storage of ['local', 's3'] as const) {
           await expect(reader).toHaveAttribute('aria-busy', 'false')
           await expect(thumbnail).toHaveAttribute('src', path)
           await expect(thumbnail).toHaveJSProperty('naturalWidth', dimensions.width)
+          await expect(thumbnail).toHaveJSProperty('complete', true)
           await expect(thumbnail).toHaveCSS('width', '120px')
+          await expect(thumbnail).toHaveCSS('height', '90px')
           await expect(reader.getByText(caption, { exact: true })).toBeVisible()
           return created
         })
