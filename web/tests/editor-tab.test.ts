@@ -21,7 +21,7 @@ const list = (ordered: boolean, ...items: Block[][]): Block => ({ type: 'list', 
 
 function mergedTable(): Block {
   function cell(value: string, rowspan = 1, colspan = 1): TableCell<true> {
-    return { type: 'table_cell', key: newKey(), rowspan, colspan, children: [paragraph(value)] }
+    return { type: 'table_cell', key: newKey(), rowspan, colspan, children: [text(value)] }
   }
   return { type: 'table', header: { metadata: { key: newKey(), display_name: '表題' }, settings: { header_position: 'first_column' } },
     body: { rows: [
@@ -72,7 +72,7 @@ function editor(t: TestContext, ...children: Block[]) {
   return {
     view, dispatch, document, pos, key,
     get state() { return state },
-    select(type: string, nth = 0) { dispatch(state.tr.setSelection(TextSelection.create(state.doc, pos(type, nth) + (type === 'table_cell' || type === 'table_header' ? 2 : 1)))) },
+    select(type: string, nth = 0) { dispatch(state.tr.setSelection(TextSelection.create(state.doc, pos(type, nth) + 1))) },
     tab(shiftKey = false) { return key('Tab', { shiftKey }).defaultPrevented },
     interrupt(type: 'blur' | 'compositionstart' | 'beforeinput') {
       const handle = editorTabPlugin.props.handleDOMEvents![type]!
@@ -296,31 +296,31 @@ test('read-only views, IME and Ctrl/Meta/Alt leave Tab untouched even inside a l
   assert.equal(e.tab(), true)
 })
 
-test('Tab reaches an image-only cell and returns from its image or trailing gap', t => {
+test('Tab reaches an image-only cell and returns from its image or trailing caret', t => {
   const table: Block = {
     type: 'table', header: { metadata: { key: newKey() }, settings: {} }, body: { rows: [
       { type: 'table_row', key: newKey(), cols: [
-        { type: 'table_cell', key: newKey(), children: [paragraph('A'), paragraph('A2')] },
+        { type: 'table_cell', key: newKey(), children: [text('A'), text('\nA2')] },
         { type: 'table_cell', key: newKey(), children: [
-          { type: 'image', key: newKey(), image_key: 'asset', alt: '', element_description: '', viewer_enabled: true },
+          { type: 'inline_image', key: newKey(), image_key: 'asset', alt: '', element_description: '', viewer_enabled: true },
         ] },
-        { type: 'table_cell', key: newKey(), children: [paragraph('B')] },
+        { type: 'table_cell', key: newKey(), children: [text('B')] },
       ] },
     ] },
   }
   const e = editor(t, table)
-  e.select('paragraph', 1)
+  e.select('table_cell')
   const original = e.state.doc
   assert.ok(e.tab())
   assert.equal(e.state.selection.toJSON().type, 'node')
-  assert.equal(e.state.doc.nodeAt(e.state.selection.from)?.type.name, 'image')
+  assert.equal(e.state.doc.nodeAt(e.state.selection.from)?.type.name, 'inline_image')
   assert.ok(e.tab())
   assert.equal(e.state.selection.$head.parent.textContent, 'B')
   assert.ok(e.tab(true))
   assert.equal(e.state.selection.toJSON().type, 'node')
-  e.dispatch(e.state.tr.setSelection(new GapCursor(e.state.doc.resolve(e.state.selection.to))))
+  e.dispatch(e.state.tr.setSelection(TextSelection.create(e.state.doc, e.state.selection.to)))
   assert.ok(e.tab(true))
-  assert.equal(e.state.selection.$head.parent.textContent, 'A')
+  assert.equal(e.state.selection.$head.parent.textContent, 'A\nA2')
   assert.equal(e.state.doc, original)
   assert.equal(undoDepth(e.state), 0)
 })

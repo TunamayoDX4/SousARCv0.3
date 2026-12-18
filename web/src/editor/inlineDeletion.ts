@@ -1,5 +1,5 @@
 import { Mark, type ResolvedPos } from 'prosemirror-model'
-import { Plugin, TextSelection } from 'prosemirror-state'
+import { NodeSelection, Plugin, TextSelection } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { ReplaceStep } from 'prosemirror-transform'
 import { schema } from './schema.ts'
@@ -62,8 +62,13 @@ export function deleteInline(view: EditorView, backwards: boolean) {
   }
   if (cursor.textOffset) return false
   const atom = backwards ? cursor.nodeBefore : cursor.nodeAfter
-  if (atom?.type !== schema.nodes.empty_inline) return false
+  if (!atom) return false
   const from = backwards ? cursor.pos - atom.nodeSize : cursor.pos
+  if (atom.type === schema.nodes.inline_image) {
+    view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, from)).scrollIntoView())
+    return true
+  }
+  if (atom.type !== schema.nodes.empty_inline) return false
   const tr = state.tr.delete(from, from + atom.nodeSize)
   const ruby = schema.marks.ruby
   const active = ruby?.isInSet(tr.selection.$from.marks())

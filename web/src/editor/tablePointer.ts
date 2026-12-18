@@ -59,6 +59,8 @@ export function createTablePointerPlugin() {
     finish()
     if (!view.editable || view.composing || down.defaultPrevented || down.button !== 0 ||
         !down.isPrimary || down.pointerType !== 'mouse' || down.shiftKey || down.ctrlKey || down.altKey || down.metaKey) return false
+    // Let ProseMirror's atom click handling select an image directly.
+    if ((down.target as Element | null)?.closest?.('span.editor-inline-image')) return false
     const anchor = cellAtPoint(view, down.clientX, down.clientY)
     if (!anchor) return false
     const table = anchor.cell.closest('table')

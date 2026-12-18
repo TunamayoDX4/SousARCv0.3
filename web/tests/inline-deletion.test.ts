@@ -22,7 +22,7 @@ function editor(children: Inline[], cell = false) {
   const key = newKey()
   const block: BlockNode<true> = cell
     ? { type: 'table', header: { metadata: { key: newKey() }, settings: {} }, body: { rows: [
-        { type: 'table_row', key: newKey(), cols: [{ type: 'table_cell', key: newKey(), children: [{ type: 'paragraph', key, children }] }] },
+        { type: 'table_row', key: newKey(), cols: [{ type: 'table_cell', key, children }] },
       ] } }
     : { type: 'paragraph', key, children }
   const doc = bodyToDoc({ schema_version: 9, 'doc-root': {
@@ -47,9 +47,7 @@ function editor(children: Inline[], cell = false) {
       if (block.type === 'paragraph') return block.children
       const cell = block.body.rows[0].cols[0]
       assert.ok(cell.type === 'table_cell')
-      const paragraph = cell.children[0]
-      assert.ok(paragraph.type === 'paragraph')
-      return paragraph.children
+      return cell.children
     },
     select, run, dispatch,
     type(value: string) { dispatch(state.tr.insertText(value)) },

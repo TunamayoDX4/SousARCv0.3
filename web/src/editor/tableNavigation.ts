@@ -1,9 +1,9 @@
-import { GapCursor } from 'prosemirror-gapcursor'
 import type { Node as PMNode } from 'prosemirror-model'
 import { NodeSelection, Selection, TextSelection } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { singleCell } from './cellParagraph.ts'
 import { cellStartSelection } from './tableCellContent.ts'
+import { schema } from './schema.ts'
 import { selectedTable, type CellSlot, type SelectedTable } from './tableModel.ts'
 import { TableRangeSelection } from './tableSelection.ts'
 
@@ -59,17 +59,34 @@ function adjacentSelection(doc: PMNode, table: SelectedTable, step: Step) {
   }
 }
 
-function blockEdge(doc: PMNode, pos: number, block: PMNode, step: Step) {
-  return block.isTextblock
-    ? TextSelection.create(doc, pos + (step === 1 ? 1 : block.nodeSize - 1))
-    : NodeSelection.create(doc, pos)
+function cellEdge(doc: PMNode, pos: number, cell: PMNode, step: Step) {
+  if (step === 1) return cellStartSelection(doc, pos)
+  const end = pos + cell.nodeSize - 1
+  return cell.lastChild?.type === schema.nodes.inline_image
+    ? NodeSelection.create(doc, end - cell.lastChild.nodeSize)
+    : TextSelection.create(doc, end)
+}
+
+// Allow caret positions on both sides of an inline image in a cell or paragraph.
+export function moveInlineImageArrow(view: EditorView, direction: Direction) {
+  if (direction !== 'left' && direction !== 'right') return false
+  const { doc, selection } = view.state
+  const right = direction === 'right'
+  if (selection instanceof NodeSelection && selection.node.type === schema.nodes.inline_image) {
+    return select(view, TextSelection.create(doc, right ? selection.to : selection.from))
+  }
+  const cursor = selection instanceof TextSelection && selection.$cursor
+  if (!cursor || cursor.textOffset) return false
+  const node = right ? cursor.nodeAfter : cursor.nodeBefore
+  if (node?.type !== schema.nodes.inline_image) return false
+  return select(view, NodeSelection.create(doc, right ? cursor.pos : cursor.pos - node.nodeSize))
 }
 
 function verticalCaret(view: EditorView, target: Selection, cellPos: number) {
   if (!(target instanceof TextSelection)) return target
   const { $head } = target
   const cell = view.nodeDOM(cellPos)
-  if (!$head.parent.content.size || !(cell instanceof HTMLElement)) return target
+  if (!$head.parent.content.size || !cell || !(cell instanceof HTMLElement)) return target
   const bounds = cell.getBoundingClientRect()
   const line = view.coordsAtPos(target.head)
   const x = view.coordsAtPos(view.state.selection.head).left
@@ -97,24 +114,14 @@ export function moveTableArrow(view: EditorView, direction: Direction) {
   if (selection instanceof TextSelection) {
     if (!selection.empty) return select(view, TextSelection.create(state.doc, step === 1 ? selection.to : selection.from))
     if (!view.endOfTextblock(direction)) return false
-  } else if (!(selection instanceof NodeSelection || selection instanceof GapCursor)) return false
+  } else if (!(selection instanceof NodeSelection && selection.node.type === schema.nodes.inline_image) ||
+      !view.endOfTextblock(direction)) return false
 
   const vertical = direction === 'up' || direction === 'down'
-  const boundary = state.doc.resolve(selection instanceof TextSelection
-    ? step === 1 ? selection.$head.after() : selection.$head.before()
-    : step === 1 ? selection.to : selection.from)
-  const sibling = step === 1 ? boundary.nodeAfter : boundary.nodeBefore
-  if (sibling) {
-    const pos = step === 1 ? boundary.pos : boundary.pos - sibling.nodeSize
-    const target = blockEdge(state.doc, pos, sibling, step)
-    return select(view, vertical ? verticalCaret(view, target, cellPos) : target)
-  }
   const next = vertical ? verticalCell(table, table.slot, step) : table.owners[table.owners.indexOf(table.slot) + step]
   if (next) {
     const pos = cellPosition(table, next)
-    const block = step === 1 ? next.cell.firstChild! : next.cell.lastChild!
-    const start = step === 1 ? pos + 1 : pos + next.cell.nodeSize - 1 - block.nodeSize
-    const target = blockEdge(state.doc, start, block, step)
+    const target = cellEdge(state.doc, pos, next.cell, step)
     return select(view, vertical ? verticalCaret(view, target, pos) : target)
   }
   const outside = adjacentSelection(state.doc, table, step)

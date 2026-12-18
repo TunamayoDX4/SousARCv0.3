@@ -6,13 +6,13 @@ import type { EditorView } from 'prosemirror-view'
 import { deleteBlock, deletableBlock, dispatchBlockChange } from './blockDeletion.ts'
 import { atFoldedHeadingEnd } from './blockFrames.ts'
 import { afterBlock, blockEndFallback, listParagraphCursor } from './blockPosition.ts'
-import { deleteCellBoundary, singleCell, splitCellParagraph } from './cellParagraph.ts'
+import { deleteCellBoundary, singleCell } from './cellParagraph.ts'
 import { paragraphCommand } from './commands.ts'
 import { deleteInline } from './inlineDeletion.ts'
 import { backspaceEmptyItem, deleteListBoundary, enterListItem } from './listInput.ts'
 import { isList } from './listTree.ts'
 import { schema } from './schema.ts'
-import { isTableCellSelection, moveTableArrow, moveTableRow, tableArrowDirection } from './tableNavigation.ts'
+import { isTableCellSelection, moveInlineImageArrow, moveTableArrow, moveTableRow, tableArrowDirection } from './tableNavigation.ts'
 
 const n = schema.nodes
 
@@ -111,21 +111,21 @@ function backspace(view: EditorView) {
   return true
 }
 
-type EnterIntent = 'enter' | 'shift-enter' | 'line-break' | 'table-break' | 'cell-split'
+type EnterIntent = 'enter' | 'shift-enter' | 'line-break' | 'table-break' | 'after-table'
 
 function enter(view: EditorView, intent: EnterIntent) {
   const { state } = view
   const { selection } = state
   const { $from, $to } = selection
-  if (intent === 'cell-split') return splitCellParagraph(state, view.dispatch, view) || isTableCellSelection(selection)
+  if (intent === 'after-table') return paragraphCommand(state, view.dispatch, view)
   if (isTableCellSelection(selection)) {
     if (!singleCell(selection)) return true
     if (intent === 'enter' || intent === 'shift-enter') moveTableRow(view, intent === 'shift-enter' ? -1 : 1)
-    else if (selection instanceof TextSelection && $from.parent.type === n.paragraph && $to.parent.type === n.paragraph) {
+    else if (selection instanceof TextSelection) {
       view.dispatch(hardBreak(state).scrollIntoView())
-    } else if (selection instanceof GapCursor) {
-      const tr = state.tr.insert(selection.from, n.paragraph.create(null, n.hard_break.create()))
-      view.dispatch(tr.setSelection(TextSelection.create(tr.doc, selection.from + 2)).scrollIntoView())
+    } else if (selection instanceof NodeSelection && selection.node.type === n.inline_image) {
+      const tr = state.tr.insert(selection.to, n.hard_break.create())
+      view.dispatch(tr.setSelection(TextSelection.create(tr.doc, selection.to + 1)).scrollIntoView())
     }
     return true
   }
@@ -180,7 +180,7 @@ function isEditorKey(key: string): key is EditorKey {
 
 function enterIntent(state: EditorState, event: KeyboardEvent): EnterIntent | null {
   if (event.metaKey || event.ctrlKey) return !event.altKey && !event.shiftKey && isTableCellSelection(state.selection)
-    ? 'cell-split' : null
+    ? 'after-table' : null
   if (!event.altKey) return event.shiftKey ? 'shift-enter' : 'enter'
   return !event.shiftKey && !event.getModifierState('AltGraph') && isTableCellSelection(state.selection) ? 'table-break' : null
 }
@@ -191,7 +191,7 @@ function deleteInput(view: EditorView, key: 'Backspace' | 'Delete', shift: boole
   if (key === 'Backspace') return backspace(view) || deleteListBoundary(view, true)
   const { state } = view
   const { selection } = state
-  if (selection instanceof NodeSelection && selection.node.type === n.image) return deleteBlock(view, selection.from)
+  if (selection instanceof NodeSelection && (selection.node.type === n.image || selection.node.type === n.inline_image)) return deleteBlock(view, selection.from)
   // The base keymap would join the first hidden paragraph into the visible heading.
   if (atFoldedHeadingEnd(view.state)) return true
   if (deleteListBoundary(view, false)) return true
@@ -211,7 +211,7 @@ export const editorInputPlugin = new Plugin({
       if (event.defaultPrevented ||
           event.isComposing || event.keyCode === 229 || view.composing || view.editable === false) return false
       const arrow = tableArrowDirection(event)
-      if (arrow) return moveTableArrow(view, arrow)
+      if (arrow) return moveInlineImageArrow(view, arrow) || moveTableArrow(view, arrow)
       if (!isEditorKey(key)) return false
       const previous = pending.get(view)
       if (event.target === null && (previous?.source === 'beforeinput' || previous?.source === 'keydown') && previous.key === key) {
