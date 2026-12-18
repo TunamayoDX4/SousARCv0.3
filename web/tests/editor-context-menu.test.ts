@@ -18,7 +18,7 @@ import { menuSnapshot, resolveMenu } from '../src/reader/menuStack.ts'
 const html = '<p data-pm-slice="1 1 []"><strong><a href="https://example.org">本文</a></strong></p>'
 const target = { tablePos: 2, tableAnchor: 'table', cellKey: 'outside-selection' }
 const axis = { target, axis: 'column' } as const
-const v9TableLabels = ['セル内で段落を分割', '表の詳細設定']
+const v9TableLabels = ['表の詳細設定']
 
 function fixture() {
   const n = schema.nodes
@@ -54,7 +54,7 @@ function native(type: string, initial: Record<string, string> = {}) {
 function tableMenu(t: TestContext, anchor: string, head = anchor) {
   const n = schema.nodes
   const cell = (key: string, rowspan = 1, colspan = 1) =>
-    n.table_cell.create({ key, rowspan, colspan }, n.paragraph.create(null, schema.text(key)))
+    n.table_cell.create({ key, rowspan, colspan }, schema.text(key))
   const table = makeTable('table', 'first_row', null, [
     n.table_row.create(null, [cell('H', 1, 2), cell('I')]),
     n.table_row.create(null, [cell('A'), cell('B', 2), cell('C')]),
@@ -63,7 +63,7 @@ function tableMenu(t: TestContext, anchor: string, head = anchor) {
   const heading = n.root_heading.create()
   const doc = n.doc.create(null, n.root_section.create(null, [heading, table]))
   const cells = new Map<string, number>()
-  doc.descendants((node, pos) => { if (isCell(node)) cells.set(node.attrs.key, pos + 2) })
+  doc.descendants((node, pos) => { if (isCell(node)) cells.set(node.attrs.key, pos + 1) })
   const from = cells.get(anchor)!, to = cells.get(head)!
   const selection = anchor === head ? TextSelection.create(doc, from) : TableRangeSelection.between(doc.resolve(from), doc.resolve(to))
   assert.ok(selection)
@@ -76,7 +76,7 @@ function tableMenu(t: TestContext, anchor: string, head = anchor) {
   function hit(key: string, keyboard = false) {
     const pos = cells.get(key)!
     const element = {
-      pos: pos - 1, parentElement: wrapper, matches: () => false,
+      pos, parentElement: wrapper, matches: () => false,
       closest(s: string) { return wrapper.matches(s) ? wrapper : s === 'td, th' ? this : null },
     } as unknown as Element
     return { element, x: pos, y: 0, keyboard }
@@ -135,9 +135,9 @@ test('the cell layer uses the prospective selection for inspection, right-click 
     const items = resolveMenu(hit(key))
     if (key === 'C') {
       const splitParagraph = items.find(item => item.kind === 'action' && item.label === 'セル内で段落を分割')
-      assert.ok(splitParagraph?.kind === 'action' && !splitParagraph.disabled)
+      assert.equal(splitParagraph, undefined)
     }
-    // v9 adds cell paragraph and table settings actions. Retain the order and grouping of existing actions.
+    // v9 adds the table settings action. Retain the order and grouping of existing actions.
     const labels = items.map(item => item.kind === 'separator' ? '|' : item.label)
       .filter(label => !v9TableLabels.includes(label))
       .filter((label, i, all) => label !== '|' || all[i - 1] !== '|')

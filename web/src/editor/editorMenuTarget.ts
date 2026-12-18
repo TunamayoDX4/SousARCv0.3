@@ -6,16 +6,15 @@ import type { EditorView } from 'prosemirror-view'
 import type { MenuHit, MenuItem, MenuOperation } from '../reader/contextMenuTypes.ts'
 import { registerMenuLayer } from '../reader/menuStack.ts'
 import { codeMenuContext } from './codeBlock.ts'
-import { deletableBlock, deleteBlock } from './blockDeletion.ts'
+import { deletableBlock, deleteBlock, dispatchBlockChange } from './blockDeletion.ts'
 import { editorHeadingAnchor } from './editorAnchors.ts'
 import { sameClipboardTarget, type EditorClipboard } from './editorClipboard.ts'
 import { pointInCell, selectedTextAt } from './editorCoordinates.ts'
 import { copyHeadingLinkItem, editorMenuItems, formatItemIds } from './editorMenuConfig.ts'
 import { formatStatus, type OpenFormat } from './formatActions.ts'
-import type { ImageAction, OpenImage } from './imageActions.ts'
+import { changeImagePlacement, imagePlacement, isImage, type ImageAction, type OpenImage } from './imageActions.ts'
 import { schema } from './schema.ts'
 import type { TableAxisActions } from './tableAxisActions.ts'
-import { splitCellParagraph } from './cellParagraph.ts'
 import { replaceTable, setTableHeader, splitTableCell } from './tableCommands.ts'
 import { makeTable, selectedTable, tableParts } from './tableModel.ts'
 import { cellPointSelection, TableRangeSelection } from './tableSelection.ts'
@@ -85,6 +84,14 @@ export function applyTableDetails(state: EditorState, target: BlockTarget, detai
 export function removeTarget(view: EditorView, target: BlockTarget) {
   // Position alone can refer to a different keyed block after a replacement.
   if (view.isDestroyed || view.state.doc !== target.doc || view.state.doc.nodeAt(target.pos) !== target.node) return false
+  if (target.node.type === schema.nodes.inline_image) {
+    if (view.editable === false || view.composing) return false
+    const tr = view.state.tr.delete(target.pos, target.pos + target.node.nodeSize)
+    tr.setSelection(TextSelection.create(tr.doc, target.pos))
+    dispatchBlockChange(view, tr)
+    view.focus()
+    return true
+  }
   return deleteBlock(view, target.pos)
 }
 
@@ -107,11 +114,11 @@ export function editorTarget(view: EditorView, hit: MenuHit, axis: TableAxisActi
   const { doc, selection } = state
   const code = codeMenuContext(element, x, y, keyboard)
   if (element.closest('.sousarc-code') && !code) return null
-  const wrapper = element.closest('.reader-table, .editor-image, hr')
+  const wrapper = element.closest('.reader-table, .editor-image, .editor-inline-image, hr')
   const pos = code?.pos ?? (wrapper?.parentNode
     ? view.posAtDOM(wrapper.parentNode, Array.prototype.indexOf.call(wrapper.parentNode.childNodes, wrapper)) : null)
   const node = pos === null ? null : doc.nodeAt(pos)
-  const block = pos !== null && node && deletableBlock(node) ? { pos, node, doc } : null
+  const block = pos !== null && node && (deletableBlock(node) || isImage(node)) ? { pos, node, doc } : null
   const cellElement = element.closest('td, th')
   const cellPos = cellElement ? view.posAtDOM(cellElement, 0) : null
   const tableWrapper = element.closest('.reader-table')
@@ -122,7 +129,7 @@ export function editorTarget(view: EditorView, hit: MenuHit, axis: TableAxisActi
 
   let next = selection
   if (!keyboard && !code && !element.closest('.reader-frame-title')) {
-    if (block && (block.node.type === schema.nodes.horizontal_rule || block.node.type === schema.nodes.image ||
+    if (block && (block.node.type === schema.nodes.horizontal_rule || isImage(block.node) ||
         (table && !cellElement && !element.closest('caption')))) {
       next = NodeSelection.create(doc, block.pos)
     } else {
@@ -130,7 +137,7 @@ export function editorTarget(view: EditorView, hit: MenuHit, axis: TableAxisActi
         ? doc.resolve(view.posAtCoords({ left: x, top: y })?.pos ?? selection.head)
         : pointInCell(view, cellPos, x, y)
       // A click in the bottom padding resolves to the end of the cell. Prefer
-      // its last paragraph or image over the first cursor in the next cell.
+      // its own content over the first cursor in the next cell.
       const atPoint = () => cellPos === null ? Selection.near(point) : cellPointSelection(point)
       if (selection instanceof TextSelection) next = selectedTextAt(view, element, x, y) ?? atPoint()
       else if (selection instanceof TableRangeSelection) {
@@ -224,15 +231,9 @@ export function registerEditorMenu(view: EditorView, axis: TableAxisActions, cli
     const ops: MenuOperation[] = []
     if (code) ops.push({ op: 'reset' }, { op: 'add', items: code.items })
     if (cell) ops.push({ op: 'add', items: [{ kind: 'separator' },
-      ...bindItems(view, target, clipboard, axis, 'cell'), {
-        kind: 'action', id: 'cell-paragraph-split', label: 'セル内で段落を分割',
-        disabled: !splitCellParagraph(target.state),
-        run: () => {
-          if (sameClipboardTarget(view, target.state)) splitCellParagraph(view.state, view.dispatch, view)
-        },
-      }] })
+      ...bindItems(view, target, clipboard, axis, 'cell')] })
     const rule = block.node.type === schema.nodes.horizontal_rule
-    const image = block.node.type === schema.nodes.image
+    const image = isImage(block.node)
     if (rule || image) ops.push({ op: 'remove', ids: formatItemIds })
     const items: MenuItem[] = [{ kind: 'separator' }]
     if (table && openTableSettings) items.push({
@@ -252,21 +253,46 @@ export function registerEditorMenu(view: EditorView, axis: TableAxisActions, cli
         },
       })
     }
+    if (image) {
+      const inline = imagePlacement(block.node) === 'inline'
+      const command = changeImagePlacement(inline ? 'block' : 'inline')
+      items.push({
+        id: inline ? 'image-to-block' : 'image-to-inline', kind: 'action',
+        label: inline ? 'ブロック画像にする' : 'インライン画像にする',
+        disabled: !command(target.state),
+        run: () => {
+          if (sameClipboardTarget(view, target.state)) {
+            command(view.state, tr => dispatchBlockChange(view, tr), view)
+            view.focus()
+          }
+        },
+      })
+    }
+    if (image && table) items.push({
+      id: 'delete-image', kind: 'action', label: '画像を削除', danger: true,
+      run: () => { if (sameClipboardTarget(view, target.state)) removeTarget(view, block) },
+    })
+    const deletion = table ?? block
     items.push({
-      id: 'delete-block', kind: 'action', label: '削除', danger: true,
+      id: 'delete-block', kind: 'action', label: image && table ? '表を削除' : '削除', danger: true,
       run: () => {
-        if (view.isDestroyed || view.state.doc !== block.doc) return
+        if (view.isDestroyed || view.state.doc !== deletion.doc) return
         let containsImage = false
-        if (block.node.type === schema.nodes.table) block.node.descendants(node => {
-          if (node.type === schema.nodes.image) containsImage = true
+        if (deletion.node.type === schema.nodes.table) deletion.node.descendants(node => {
+          if (isImage(node)) containsImage = true
           return !containsImage
         })
-        if (!rule && !image && (block.node.textContent.length || containsImage)) confirm(block)
-        else removeTarget(view, block)
+        if (deletion.node.type === schema.nodes.table || (!rule && !image)) {
+          if (deletion.node.textContent.length || containsImage) {
+            confirm(deletion)
+            return
+          }
+        }
+        removeTarget(view, deletion)
       },
     })
     ops.push({ op: 'add', items })
     return ops
-  }, '.reader-table, .sousarc-code, .editor-image, hr')
+  }, '.reader-table, .sousarc-code, .editor-image, .editor-inline-image, hr')
   return () => { inserted(); body() }
 }

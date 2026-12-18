@@ -10,7 +10,7 @@ import { dispatchBlockChange } from '../src/editor/blockDeletion.ts'
 import { EditorClipboard, sameClipboardTarget } from '../src/editor/editorClipboard.ts'
 import { editorInputPlugin } from '../src/editor/editorInput.ts'
 import { editorTarget, registerEditorMenu } from '../src/editor/editorMenuTarget.ts'
-import { canInsertImage, changeSelectedImage, insertImage, replaceSelectedImage, selectedImage,
+import { canInsertImage, changeImagePlacement, changeSelectedImage, insertImage, replaceSelectedImage, selectedImage,
   type ImageRequest } from '../src/editor/imageActions.ts'
 import { imageBlockView } from '../src/editor/imageBlock.ts'
 import { defaultImageSettings, imageTextIssue, parseClipboardImage, validImageThumbnail,
@@ -18,12 +18,13 @@ import { defaultImageSettings, imageTextIssue, parseClipboardImage, validImageTh
 import { identityPlugin } from '../src/editor/identity.ts'
 import { schema } from '../src/editor/schema.ts'
 import { createEditorState } from '../src/editor/state.ts'
+import { TableRangeSelection } from '../src/editor/tableSelection.ts'
 import { tableAxisActions } from '../src/editor/tableAxis.ts'
 import { toolbarTabs } from '../src/editor/toolbarConfig.ts'
 import { toolbarCommands } from '../src/editor/toolbarCommands.ts'
 import { imageDeletedEvent, imageUrl, type AccountImage, type ImageSettings } from '../src/images/types.ts'
 import { resolveMenu } from '../src/reader/menuStack.ts'
-import type { BlockNode, EditableBody, TableCellBlock } from '../src/reader/types.ts'
+import type { BlockNode, EditableBody, InlineNode } from '../src/reader/types.ts'
 
 type Block = BlockNode<true>
 const assetKey = '019b2a41-72c4-7000-8000-123456789abc'
@@ -33,6 +34,7 @@ const settings: ImageSettings = {
   thumbnail: { width: '320px', height: '20em' },
 }
 const image: Extract<Block, { type: 'image' }> = { type: 'image', key: 'first', ...settings }
+const inlineImage: Extract<InlineNode<true>, { type: 'inline_image' }> = { ...image, type: 'inline_image' }
 const paragraph: Extract<Block, { type: 'paragraph' }> = { type: 'paragraph', key: 'next', children: [{ type: 'text', key: 'text', text: '本文' }] }
 
 function body(schema_version: EditableBody['schema_version'], children: Block[]): EditableBody {
@@ -55,7 +57,7 @@ function editor(initial: EditableBody) {
   function selectImage(key = image.key) {
     let found: number | undefined
     state.doc.descendants((node, pos) => {
-      if (node.type === schema.nodes.image && node.attrs.key === key) found = pos
+      if ((node.type === schema.nodes.image || node.type === schema.nodes.inline_image) && node.attrs.key === key) found = pos
     })
     assert.notEqual(found, undefined)
     view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, found!)))
@@ -92,10 +94,10 @@ test('images round-trip under section, quote, list item, collapse and box in v9'
 test('inserts at the saved caret and restores a safe trailing caret on redo', () => {
   const { view, run, history, read } = editor(body(9, [paragraph]))
   const first = 1 + view.state.doc.child(0).child(0).nodeSize
-  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, first + 2)))
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, first + 3)))
   const before = view.state.selection
   assert.ok(canInsertImage(view.state))
-  assert.ok(run(insertImage(settings)))
+  assert.ok(run(insertImage(settings, 'block')))
   const inserted = read()
   assert.equal(inserted.schema_version, 9)
   assert.deepEqual(inserted['doc-root'].children.map(block => block.type), ['paragraph', 'image'])
@@ -236,6 +238,15 @@ test('image context actions preserve the selection on cancel and reject a stale 
   assert.ok(replace?.kind === 'action')
   replace.run()
   assert.equal(requests.length, 2)
+  selectImage()
+  const conversion = items.find(item => item.kind === 'action' && item.label === 'インライン画像にする')
+  assert.ok(conversion?.kind === 'action' && !conversion.disabled)
+  conversion.run()
+  assert.equal(selectedImage(view.state)?.node.type, schema.nodes.inline_image)
+  assert.equal(selectedImage(view.state)?.node.attrs.key, image.key)
+  assert.equal(undoDepth(view.state), 1)
+  const [converted] = read()['doc-root'].children
+  assert.deepEqual(converted, { ...paragraph, children: [inlineImage, ...paragraph.children] })
 })
 
 test('ribbon and field validation use the image contract', () => {
@@ -314,20 +325,21 @@ test('the editor image falls back on load errors and deletion without losing its
   restored.destroy!()
 })
 
-function cellBody(...children: TableCellBlock<true>[]): EditableBody {
+function cellBody(...children: InlineNode<true>[]): EditableBody {
   return body(9, [{ type: 'table', header: { metadata: { key: 'table' }, settings: {} },
     body: { rows: [{ type: 'table_row', key: 'row', cols: [{ type: 'table_cell', key: 'cell', children }] }] },
   }])
 }
 
-test('inserting an image in a cell splits text or replaces its empty paragraph, with undo and redo', () => {
-  for (const content of [paragraph, { type: 'paragraph', key: 'empty', children: [] }] satisfies TableCellBlock<true>[]) {
-    const { view, run, read, history } = editor(cellBody(content))
+test('inserting an inline image in a cell preserves the text and allows undo and redo', () => {
+  for (const content of [paragraph.children, []]) {
+    const { view, run, read, history } = editor(cellBody(...content))
     let pos = -1
-    view.state.doc.descendants((node, at) => { if (node.type === schema.nodes.paragraph) pos = at })
-    const offset = content.children.length ? 1 : 0
+    view.state.doc.descendants((node, at) => { if (node.type === schema.nodes.table_cell) pos = at })
+    const offset = content.length ? 1 : 0
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos + 1 + offset)))
     assert.ok(canInsertImage(view.state))
+    assert.equal(canInsertImage(view.state, 'block'), false)
     const original = read()
     assert.ok(run(insertImage(settings)))
     const inserted = read()
@@ -335,17 +347,15 @@ test('inserting an image in a cell splits text or replaces its empty paragraph, 
     assert.ok(table.type === 'table')
     const cell = table.body.rows[0].cols[0]
     assert.ok(cell.type === 'table_cell')
-    assert.deepEqual(cell.children.map(block => block.type), offset ? ['paragraph', 'image', 'paragraph'] : ['image'])
+    assert.deepEqual(cell.children.map(node => node.type), offset ? ['text', 'inline_image', 'text'] : ['inline_image'])
     if (offset) {
       const [left, , right] = cell.children
-      assert.ok(left.type === 'paragraph' && right.type === 'paragraph')
-      assert.deepEqual(left.children, [{ ...paragraph.children[0], text: '本' }])
-      assert.equal(left.key, content.key)
-      assert.equal(right.children[0].type === 'text' && right.children[0].text, '文')
+      assert.deepEqual(left, { ...paragraph.children[0], text: '本' })
+      assert.ok(right.type === 'text' && right.text === '文')
       assert.notEqual(left.key, right.key)
-      assert.notEqual(left.children[0].key, right.children[0].key)
-      assert.equal(view.state.selection.$head.parent.attrs.key, right.key)
-    } else assert.ok(view.state.selection instanceof GapCursor)
+    }
+    assert.ok(view.state.selection instanceof TextSelection)
+    assert.equal(view.state.selection.head, pos + 1 + offset + 1)
     view.state.doc.check()
     history(undo)
     assert.deepEqual(read(), original)
@@ -355,9 +365,9 @@ test('inserting an image in a cell splits text or replaces its empty paragraph, 
   }
 })
 
-test('deleting the only image of a cell leaves a keyed empty paragraph and undo restores the image', () => {
+test('deleting the only image of a cell leaves an empty cell and undo restores the image', () => {
   for (const key of ['Delete', 'Backspace']) {
-    const { view, selectImage, read, history } = editor(cellBody(image))
+    const { view, selectImage, read, history } = editor(cellBody(inlineImage))
     selectImage()
     const original = read()
     const selected = view.state.selection
@@ -366,10 +376,9 @@ test('deleting the only image of a cell leaves a keyed empty paragraph and undo 
     assert.ok(table.type === 'table')
     const cell = table.body.rows[0].cols[0]
     assert.ok(cell.type === 'table_cell')
-    assert.equal(cell.children.length, 1)
-    assert.equal(cell.children[0].type, 'paragraph')
-    assert.ok(cell.children[0].key)
+    assert.deepEqual(cell.children, [])
     assert.ok(view.state.selection instanceof TextSelection)
+    assert.equal(view.state.selection.$head.parent.attrs.key, cell.key)
     assert.equal(view.state.selection.$head.parent.content.size, 0)
     view.state.doc.check()
     history(undo)
@@ -380,16 +389,271 @@ test('deleting the only image of a cell leaves a keyed empty paragraph and undo 
   }
 })
 
-test('typing at the trailing gap of an image-only cell creates a paragraph in that cell', () => {
-  const { view, selectImage } = editor(cellBody(image))
+test('typing at the trailing caret of an image-only cell keeps the image and text in the cell', () => {
+  const { view, selectImage } = editor(cellBody(inlineImage))
   selectImage()
-  view.dispatch(view.state.tr.setSelection(new GapCursor(view.state.doc.resolve(view.state.selection.to))))
-  const event = Object.assign(new Event('beforeinput', { cancelable: true }), {
-    inputType: 'insertText', data: '本文',
-  }) as InputEvent
-  assert.ok(blockCursorPlugin.props.handleDOMEvents!.beforeinput!.call(blockCursorPlugin, view, event))
-  assert.ok(event.defaultPrevented)
-  assert.equal(view.state.selection.$head.parent.textContent, '本文')
-  assert.deepEqual(view.state.selection.$head.node(-1).children.map(block => block.type.name), ['image', 'paragraph'])
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.to)))
+  view.dispatch(view.state.tr.insertText('本文'))
+  assert.equal(view.state.selection.$head.parent.type, schema.nodes.table_cell)
+  assert.deepEqual(view.state.selection.$head.parent.children.map(node => node.type.name), ['inline_image', 'text'])
+  assert.equal(view.state.selection.$head.parent.lastChild?.text, '本文')
   view.state.doc.check()
+})
+
+test('inline insertion preserves a selected range and uses its active end in both directions', () => {
+  for (const reversed of [false, true]) {
+    const { view, run, read, history } = editor(body(9, [paragraph]))
+    const start = 2 + view.state.doc.child(0).child(0).nodeSize
+    const [anchor, head] = reversed ? [start + 1, start] : [start, start + 1]
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, head)))
+    const original = view.state.selection
+    assert.ok(run(insertImage(settings)))
+    const [p] = read()['doc-root'].children
+    assert.ok(p.type === 'paragraph')
+    assert.deepEqual(p.children.map(child => child.type), reversed ? ['inline_image', 'text'] : ['text', 'inline_image', 'text'])
+    assert.equal(p.children.map(child => child.type === 'text' ? child.text : '').join(''), '本文')
+    assert.equal(view.state.selection.head, head + 1)
+    assert.equal(p.key, paragraph.key)
+    history(undo)
+    assert.deepEqual(read(), body(9, [paragraph]))
+    assert.ok(view.state.selection.eq(original))
+    history(redo)
+    assert.deepEqual(read()['doc-root'].children, [p])
+  }
+})
+
+test('block insertion splits at the active end, keeping the first remaining paragraph key', () => {
+  for (const offset of [0, 1, 2]) {
+    const { view, run, read, history } = editor(body(9, [paragraph]))
+    const start = 2 + view.state.doc.child(0).child(0).nodeSize
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, start, start + offset)))
+    assert.ok(run(insertImage(settings, 'block')))
+    const blocks = read()['doc-root'].children
+    assert.deepEqual(blocks.map(block => block.type), [
+      ...(offset > 0 ? ['paragraph'] : []), 'image', ...(offset < 2 ? ['paragraph'] : []),
+    ])
+    const paragraphs = blocks.filter(block => block.type === 'paragraph')
+    assert.equal(paragraphs[0].key, paragraph.key)
+    assert.equal(paragraphs.flatMap(block => block.children).map(child => child.type === 'text' ? child.text : '').join(''), '本文')
+    if (offset === 1) assert.notEqual(paragraphs[0].key, paragraphs[1].key)
+    history(undo)
+    assert.deepEqual(read(), body(9, [paragraph]))
+    history(redo)
+    assert.deepEqual(read()['doc-root'].children, blocks)
+  }
+})
+
+test('changing inline placement and settings is a single undoable operation with retained image and paragraph keys', () => {
+  const initial = { ...paragraph, children: [
+    { type: 'text', key: 'left', text: '前' }, inlineImage, { type: 'text', key: 'right', text: '後' },
+  ] } satisfies Block
+  const { view, selectImage, run, read, history } = editor(body(9, [initial]))
+  selectImage()
+  const original = view.state.selection
+  const updated = { ...settings, alt: '新しい Alt' }
+  assert.ok(run(changeSelectedImage(updated, 'block')))
+  const blocks = read()['doc-root'].children
+  assert.deepEqual(blocks.map(block => block.type), ['paragraph', 'image', 'paragraph'])
+  assert.deepEqual(blocks[1], { ...image, ...updated })
+  assert.equal(blocks[0].type === 'paragraph' && blocks[0].key, paragraph.key)
+  assert.ok(selectedImage(view.state))
+  assert.equal(undoDepth(view.state), 1)
+  history(undo)
+  assert.deepEqual(read(), body(9, [initial]))
+  assert.ok(view.state.selection.eq(original))
+  history(redo)
+  assert.deepEqual(read()['doc-root'].children, blocks)
+  selectImage()
+  assert.ok(run(changeImagePlacement('inline')))
+  const converted = read()['doc-root'].children
+  assert.deepEqual(converted, [
+    { ...initial, children: [initial.children[0], { ...inlineImage, ...updated }] }, blocks[2],
+  ])
+  assert.ok(run(replaceSelectedImage(replacementKey)))
+  assert.equal(selectedImage(view.state)?.node.type, schema.nodes.inline_image)
+  assert.equal(selectedImage(view.state)?.node.attrs.key, image.key)
+  assert.equal(selectedImage(view.state)?.node.attrs.image_key, replacementKey)
+  history(undo)
+  assert.deepEqual(read()['doc-root'].children, converted)
+  history(undo)
+  assert.deepEqual(read()['doc-root'].children, blocks)
+})
+
+test('block to inline conversion prefers the previous paragraph, then the next, then a new paragraph', () => {
+  for (const children of [[image, paragraph], [paragraph, image], [image]]) {
+    const { view, selectImage, run, read, history } = editor(body(9, children))
+    selectImage()
+    assert.ok(run(changeImagePlacement('inline')))
+    const [p] = read()['doc-root'].children
+    assert.ok(p.type === 'paragraph' && p.key)
+    if (children.length === 2) assert.equal(p.key, paragraph.key)
+    assert.deepEqual(p.children, children.length === 1 ? [inlineImage] :
+      children[0] === image ? [inlineImage, ...paragraph.children] : [...paragraph.children, inlineImage])
+    assert.equal(selectedImage(view.state)?.node.attrs.key, image.key)
+    history(undo)
+    assert.deepEqual(read(), body(9, children))
+    history(redo)
+    assert.deepEqual(read()['doc-root'].children, [p])
+  }
+})
+
+test('an image in a cell cannot be converted to a block', () => {
+  const { view, selectImage, run, read } = editor(cellBody(inlineImage))
+  selectImage()
+  const before = view.state
+  assert.equal(changeImagePlacement('block')(before), false)
+  assert.equal(run(changeSelectedImage({ ...settings, alt: '別名' }, 'block')), false)
+  assert.equal(view.state, before)
+  assert.ok(run(changeSelectedImage({ ...settings, alt: '別名' })))
+  assert.equal(selectedImage(view.state)?.node.attrs.alt, '別名')
+  assert.ok(run(replaceSelectedImage(replacementKey)))
+  assert.deepEqual(read(), cellBody({ ...inlineImage, alt: '別名', image_key: replacementKey }))
+})
+
+test('an inline image is inserted in a paragraph at a block boundary or after a heading, code or caption', () => {
+  const captionTable: Block = {
+    type: 'table', header: { metadata: { key: 'table', display_name: '表題' }, settings: {} },
+    body: { rows: [] },
+  }
+  for (const [children, cursorType] of [
+    [[], 'root_heading'],
+    [[{ type: 'code_block', key: 'code', language: 'markdown', text: 'code' }], 'code_block'],
+    [[captionTable], 'caption'],
+    [[image], 'gap'],
+  ] as [Block[], string][]) {
+    const { view, run, read, history } = editor(body(9, children))
+    if (cursorType === 'gap') {
+      const end = view.state.doc.child(0).nodeSize - 1
+      view.dispatch(view.state.tr.setSelection(new GapCursor(view.state.doc.resolve(end))))
+    } else {
+      view.state.doc.descendants((node, pos) => {
+        if (node.type.name === cursorType) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos + 1)))
+      })
+    }
+    assert.ok(canInsertImage(view.state))
+    assert.ok(run(insertImage(settings)))
+    const result = read()['doc-root'].children
+    assert.deepEqual(result.slice(0, children.length), children)
+    const p = result.at(-1)
+    assert.ok(p?.type === 'paragraph' && p.key)
+    assert.deepEqual(p.children.map(node => node.type), ['inline_image'])
+    assert.ok(view.state.selection instanceof TextSelection)
+    assert.equal(view.state.selection.$head.parent.attrs.key, p.key)
+    assert.equal(view.state.selection.$head.parentOffset, 1)
+    history(undo)
+    assert.deepEqual(read(), body(9, children))
+  }
+})
+
+test('multi-block, multi-cell and ruby-midpoint selections reject both placements without editing', () => {
+  const rubyParagraph: Block = { type: 'paragraph', key: 'ruby-p', children: [
+    { type: 'ruby', key: 'ruby', reading: 'ほんぶん', children: [{ type: 'text', key: 'ruby-text', text: '本文' }] },
+  ] }
+  const table: Block = {
+    type: 'table', header: { metadata: { key: 'table' }, settings: {} }, body: { rows: [
+      { type: 'table_row', key: 'row', cols: [
+        { type: 'table_cell', key: 'cell1', children: [] },
+        { type: 'table_cell', key: 'cell2', children: [] },
+      ] },
+    ] },
+  }
+  for (const children of [
+    [paragraph, { ...paragraph, key: 'second-p', children: [{ type: 'text', key: 'second-text', text: '追記' }] }],
+    [table],
+    [rubyParagraph],
+  ] satisfies Block[][]) {
+    const { view, run } = editor(body(9, children))
+    const starts: number[] = []
+    view.state.doc.descendants((node, pos) => {
+      if (node.type === schema.nodes.paragraph || node.type === schema.nodes.table_cell) starts.push(pos + 1)
+    })
+    const [first, second] = starts
+    const { doc } = view.state
+    const selection = children[0].type === 'table'
+      ? TableRangeSelection.between(doc.resolve(first), doc.resolve(second))!
+      : second ? TextSelection.create(doc, first, second) : TextSelection.create(doc, first + 1)
+    view.dispatch(view.state.tr.setSelection(selection))
+    const before = view.state
+    for (const placement of ['inline', 'block'] as const) {
+      assert.equal(canInsertImage(before, placement), false)
+      assert.equal(run(insertImage(settings, placement)), false)
+      assert.equal(view.state, before)
+    }
+  }
+})
+
+test('an inline image menu inside a cell selects the image and retains table commands and deletion confirmation', t => {
+  const emptyImage = { ...inlineImage, alt: '', element_description: '' }
+  const { view, read } = editor(cellBody(emptyImage))
+  const positions: Record<string, number> = {}
+  view.state.doc.descendants((node, pos) => { positions[node.type.name] = pos })
+  const doc = view.state.doc
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, positions.table_cell + 1)))
+  const dom = { pos: positions.table, childNodes: [] as unknown[] }
+  const table = { pos: positions.table, parentElement: dom, parentNode: dom, matches: (s: string) => s.includes('.reader-table') }
+  const cell = { pos: positions.inline_image, parentElement: table, parentNode: table, childNodes: [] as unknown[],
+    matches: (s: string) => s === 'td, th' }
+  const wrapper = { parentElement: cell, parentNode: cell, matches: (s: string) => s.includes('.editor-inline-image') }
+  dom.childNodes.push(table)
+  cell.childNodes.push(wrapper)
+  const element = {
+    parentElement: wrapper, matches: () => false, closest(s: string) {
+      return wrapper.matches(s) ? wrapper : cell.matches(s) ? cell : table.matches(s) ? table : null
+    },
+  } as unknown as Element
+  const mounted = Object.assign(view, { dom, posAtDOM: (parent: { pos: number }) => parent.pos })
+  const clipboard = new EditorClipboard(mounted, tableAxisActions, () => {})
+  const requests: ImageRequest[] = []
+  const confirmed: string[] = []
+  t.after(registerEditorMenu(mounted, tableAxisActions, clipboard, target => confirmed.push(target.node.type.name),
+    undefined, undefined, request => requests.push(request), () => {}))
+  const hit = { element, x: 1, y: 1, keyboard: false }
+  const target = editorTarget(mounted, hit, tableAxisActions)!
+  assert.ok(selectedImage(target.state))
+  assert.equal(target.cell?.cellKey, 'cell')
+  assert.equal(view.state.selection instanceof TextSelection, true)
+  const items = resolveMenu(hit)
+  view.dispatch(view.state.tr.setSelection(target.state.selection))
+  for (const label of ['行の操作', '列の操作', '表の詳細設定', '画像の設定', '画像を差し替え', '画像を削除', '表を削除']) {
+    assert.ok(items.some(item => item.kind !== 'separator' && item.label === label), label)
+  }
+  assert.equal(items.some(item => item.kind === 'action' && item.id === 'cell-paragraph-split'), false)
+  const placement = items.find(item => item.kind === 'action' && item.label === 'ブロック画像にする')
+  assert.ok(placement?.kind === 'action' && placement.disabled)
+  const settingsItem = items.find(item => item.kind === 'action' && item.id === 'image-settings')
+  assert.ok(settingsItem?.kind === 'action' && !settingsItem.disabled)
+  settingsItem.run()
+  assert.equal(requests[0].action, 'settings')
+  assert.ok(selectedImage(requests[0].state))
+  const deleteTable = items.find(item => item.kind === 'action' && item.id === 'delete-block')
+  assert.ok(deleteTable?.kind === 'action')
+  deleteTable.run()
+  assert.deepEqual(confirmed, ['table'])
+  assert.deepEqual(read(), cellBody(emptyImage))
+  const deleteImage = items.find(item => item.kind === 'action' && item.id === 'delete-image')
+  assert.ok(deleteImage?.kind === 'action')
+  deleteImage.run()
+  assert.deepEqual(read(), cellBody())
+})
+
+test('block insertion in an empty paragraph and block conversion of the only inline image leave just the image', () => {
+  for (const children of [[], [inlineImage]]) {
+    const initial: Block = { type: 'paragraph', key: 'empty-or-image', children }
+    const { view, selectImage, run, read, history } = editor(body(9, [initial]))
+    if (children.length) {
+      selectImage()
+      assert.ok(run(changeImagePlacement('block')))
+      assert.deepEqual(read()['doc-root'].children, [image])
+    } else {
+      const start = 2 + view.state.doc.child(0).child(0).nodeSize
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, start)))
+      assert.ok(run(insertImage(settings, 'block')))
+      const [block] = read()['doc-root'].children
+      assert.ok(block.type === 'image')
+      assert.deepEqual(block, { ...image, key: block.key })
+      assert.equal(read()['doc-root'].children.length, 1)
+    }
+    history(undo)
+    assert.deepEqual(read(), body(9, [initial]))
+  }
 })

@@ -1,0 +1,17 @@
+.editor-image-placement {
+  display: grid;
+  gap: .4rem;
+  margin: 0;
+  padding: .45rem .7rem;
+  border: 1px solid var(--border);
+  border-radius: .25rem;
+}
+.editor-format-form .editor-image-placement label {
+  display: flex;
+  align-items: center;
+}
+.editor-format-form .editor-image-placement input[type="radio"] {
+  margin: 0;
+  padding: 0;
+  accent-color: var(--green);
+}

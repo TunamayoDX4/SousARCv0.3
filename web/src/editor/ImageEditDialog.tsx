@@ -4,16 +4,19 @@ import { ImageLibrary } from '../images/ImageLibrary.tsx'
 import type { ImageSettings } from '../images/types.ts'
 import { useMeasurement } from '../reader/Overview.tsx'
 import { WindowWidget } from '../widgets/WindowWidget.tsx'
-import { changeSelectedImage, insertImage, replaceSelectedImage, selectedImage, type ImageRequest } from './imageActions.ts'
+import { canInsertImage, changeImagePlacement, changeSelectedImage, imagePlacement, insertImage, replaceSelectedImage, selectedImage, type ImagePlacement, type ImageRequest } from './imageActions.ts'
 import { readImageSettings } from './imageBlock.ts'
 import { defaultImageSettings, imageAltLimit, imageDescriptionLimit, imageTextIssue, validImageThumbnail } from './imageSettings.ts'
 import { measureSummary } from './measureDescriptions.ts'
 import './formatDialog.css'
 import './imageBlock.css'
+import './imagePlacement.css'
 
-function ImageSettingsForm({ initial, inserting, apply, close }: {
-  initial: ImageSettings; inserting: boolean; apply: (settings: ImageSettings) => void; close: () => void
+function ImageSettingsForm({ initial, inserting, initialPlacement, blockAllowed, apply, close }: {
+  initial: ImageSettings; inserting: boolean; initialPlacement: ImagePlacement; blockAllowed: boolean
+  apply: (settings: ImageSettings, placement: ImagePlacement) => void; close: () => void
 }) {
+  const [placement, setPlacement] = useState(initialPlacement)
   const { thumbnail: initialThumbnail, ...rest } = initial
   const [settings, setSettings] = useState(rest)
   const [thumbnailEnabled, setThumbnailEnabled] = useState(!!initialThumbnail)
@@ -39,8 +42,16 @@ function ImageSettingsForm({ initial, inserting, apply, close }: {
       }}
       onSubmit={event => {
         event.preventDefault()
-        if (ready && !composing.current) apply({ ...settings, ...(thumbnail && { thumbnail }) })
+        if (ready && !composing.current) apply({ ...settings, ...(thumbnail && { thumbnail }) }, placement)
       }}>
+      <fieldset className="editor-image-placement" aria-describedby={!blockAllowed ? `${id}-placement` : undefined}>
+        <legend>配置</legend>
+        <label><input type="radio" name={`${id}-placement`} checked={placement === 'inline'}
+          onChange={() => setPlacement('inline')} />インライン画像</label>
+        <label><input type="radio" name={`${id}-placement`} checked={placement === 'block'} disabled={!blockAllowed}
+          onChange={() => setPlacement('block')} />ブロック画像</label>
+        {!blockAllowed && <p id={`${id}-placement`}>セル内にはインライン画像のみ配置できます。</p>}
+      </fieldset>
       <label>Alt
         <input autoFocus value={settings.alt} onChange={event => setSettings({ ...settings, alt: event.target.value })} />
         <small>{alt.phase === 'ready' ? alt.value : '—'} / {imageAltLimit}（半角換算）</small>
@@ -74,12 +85,14 @@ export function ImageEditDialog({ request, apply, close }: {
   const [newImage, setNewImage] = useState<ImageSettings | null>(null)
   const { action, state } = request
   if (action === 'insert' && newImage) {
-    return <ImageSettingsForm initial={newImage} inserting apply={settings => apply(insertImage(settings))} close={close} />
+    return <ImageSettingsForm initial={newImage} inserting initialPlacement="inline"
+      blockAllowed={canInsertImage(state, 'block')} apply={(settings, placement) => apply(insertImage(settings, placement))} close={close} />
   }
   if (action === 'settings') {
     const selection = selectedImage(state)
     return selection && <ImageSettingsForm initial={readImageSettings(selection.node.attrs)} inserting={false}
-      apply={settings => apply(changeSelectedImage(settings))} close={close} />
+      initialPlacement={imagePlacement(selection.node)} blockAllowed={changeImagePlacement('block')(state)}
+      apply={(settings, placement) => apply(changeSelectedImage(settings, placement))} close={close} />
   }
   return <ImageLibrary onClose={close} onSelect={image => {
     if (action === 'replace') apply(replaceSelectedImage(image.key))
