@@ -4,12 +4,14 @@ import { redo, undo, undoDepth } from 'prosemirror-history'
 import { Fragment, Slice } from 'prosemirror-model'
 import { NodeSelection, TextSelection, type Command, type Selection, type Transaction } from 'prosemirror-state'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
-import { docToBody } from '../src/editor/adapter.ts'
+import { bodyToDoc, docToBody } from '../src/editor/adapter.ts'
 import { confirmTableMerge, linkCommand, mergeTableCells, nextCell, selectedTable, setTableHeader, splitTableCell, tableCommand } from '../src/editor/commands.ts'
 import { newKey, schema } from '../src/editor/schema.ts'
 import { createEditorState } from '../src/editor/state.ts'
 import { normalizeTableSlice, rejectedTableSlice } from '../src/editor/tableClipboard.ts'
 import { clearTableFeedback, tableFeedback, tableFeedbackPlugin } from '../src/editor/tableFeedback.ts'
+import { blankCell, cellStartSelection } from '../src/editor/tableCellContent.ts'
+import { encodeTableRow, layoutTable } from '../src/reader/tableGrid.ts'
 import { tableIndex } from '../src/editor/tableModel.ts'
 import { extendCellRange, TableRangeSelection, tableSelectionPlugin } from '../src/editor/tableSelection.ts'
 import type { BlockNode, EditableBody, HeaderPosition, TableCell } from '../src/reader/types.ts'
@@ -17,14 +19,20 @@ import type { BlockNode, EditableBody, HeaderPosition, TableCell } from '../src/
 type Table = Extract<BlockNode<true>, { type: 'table' }>
 function cell(text = '', rowspan = 1, colspan = 1): TableCell<true> {
   return { type: 'table_cell', key: newKey(), ...(rowspan > 1 && { rowspan }), ...(colspan > 1 && { colspan }),
-    children: text ? [{ type: 'text', key: newKey(), text }] : [] }
+    children: [{ type: 'paragraph', key: newKey(), children: text ? [{ type: 'text', key: newKey(), text }] : [] }] }
 }
 function table(position: HeaderPosition, ...rows: TableCell<true>[][]): Table {
-  return { type: 'table', anchor: newKey(), caption: '表題', header_position: position,
-    children: rows.map(children => ({ type: 'table_row', key: newKey(), children })) }
+  const grid = layoutTable(rows, cell => cell)
+  return { type: 'table', header: { metadata: { key: newKey(), display_name: '表題', id: 'table_' + newKey(), description: '説明' },
+    settings: position === 'none' ? {} : { header_position: position } },
+    body: { rows: grid.byRow.map(slots => ({ type: 'table_row', key: newKey(),
+      cols: encodeTableRow<TableCell<true>, true>(slots, grid.width, slot => slot.cell) })) } }
+}
+function realRows(table: Table) {
+  return table.body.rows.map(row => ({ key: row.key, children: row.cols.filter((cell): cell is TableCell<true> => cell.type === 'table_cell') }))
 }
 function edit(source: Table, ...extra: BlockNode<true>[]) {
-  const initial: EditableBody = { schema_version: 4, 'doc-root': { type: 'section', anchor: newKey(), heading: { level: 1, title: '本文' },
+  const initial: EditableBody = { schema_version: 9, 'doc-root': { type: 'section', anchor: newKey(), heading: { level: 1, title: '本文' },
     children: [source, ...extra] } }
   let state = createEditorState(initial)
   const dispatch = (tr: Transaction) => { state = state.apply(tr); state.doc.check() }
@@ -38,7 +46,7 @@ function edit(source: Table, ...extra: BlockNode<true>[]) {
     const t = tableAt(index)
     const slot = t.grid.at(row, col)
     assert.ok(slot)
-    return t.pos + t.offsets.get(slot)! + 1
+    return t.pos + t.offsets.get(slot)! + 2
   }
   return {
     at, dispatch, get state() { return state }, get body() { return docToBody(state.doc) },
@@ -92,7 +100,7 @@ test('link changes use each painted owner once and refresh the rectangle after e
   const initial = e.state.selection
   const oldPoint = e.state.doc.resolve(e.at(1, 0))
   e.run(linkCommand('https://example.com/merged'))
-  const linked = e.index.owners.filter(slot => slot.cell.firstChild?.marks.some(mark => mark.type === schema.marks.link))
+  const linked = e.index.owners.filter(slot => slot.cell.firstChild?.firstChild?.marks.some(mark => mark.type === schema.marks.link))
   assert.deepEqual(linked.map(slot => slot.cell.textContent), ['B1', 'C1', 'A2', 'C2', 'B3', 'C3'])
   const { selection, doc } = e.state
   assert.ok(selection instanceof TableRangeSelection && selection.eq(initial))
@@ -358,7 +366,7 @@ test('the active decoration follows text selections within one cell and yields t
   e.cursor(0, 1)
   const header = mark(0, 0, 'table-cell-active')
   assert.deepEqual(marks(), [header])
-  e.dispatch(e.state.tr.setSelection(TextSelection.create(e.state.doc, header.to - 1, header.from + 1)))
+  e.dispatch(e.state.tr.setSelection(TextSelection.create(e.state.doc, header.to - 2, header.from + 2)))
   assert.deepEqual(marks(), [header])
   e.cursor(1, 0)
   assert.deepEqual(marks(), [mark(1, 0, 'table-cell-active')])
@@ -368,7 +376,7 @@ test('the active decoration follows text selections within one cell and yields t
   assert.deepEqual(marks(), [])
 })
 
-test('v4 stores each owner once, including fully covered rows, and Tab visits logical representatives', () => {
+test('v9 stores each owner once, including fully covered rows, and Tab visits logical representatives', () => {
   const original = table('first_column', [cell('行', 2), cell('値', 3, 2)], [], [cell('次')])
   const e = edit(original)
   assert.deepEqual(e.table, original)
@@ -395,8 +403,9 @@ test('merge confirms only when another owner has content, preserves top-left in 
   e.run(mergeTableCells)
   e.run(confirmTableMerge)
   assert.equal(e.feedback, null)
-  assert.deepEqual(e.table.children.map(r => r.children), [[{ ...original.children[0].children[0], rowspan: 2, colspan: 2 }], []])
+  assert.deepEqual(realRows(e.table).map(r => r.children), [[{ ...realRows(original)[0].children[0], rowspan: 2, colspan: 2 }], []])
   const merged = e.table
+  assert.deepEqual(merged.body.rows.map(row => row.cols.filter(c => c.type === 'dummy')), [[{ type: 'dummy', count: 1 }], [{ type: 'dummy', count: 2 }]])
   e.type('新')
   e.run(undo)
   assert.deepEqual(e.table, merged)
@@ -406,11 +415,11 @@ test('merge confirms only when another owner has content, preserves top-left in 
   e.run(redo)
   e.run(splitTableCell)
   const split = e.table
-  assert.deepEqual(split.children[0].children[0], original.children[0].children[0])
-  assert.deepEqual(split.children.map(row => row.key), original.children.map(row => row.key))
-  assert.equal(new Set(split.children.flatMap(row => row.children.map(c => c.key))).size, 4)
-  assert.ok(split.children[1].children.every(c => c.children.length === 0))
-  assert.notEqual(split.children[1].children[1].key, original.children[1].children[1].key)
+  assert.deepEqual(realRows(split)[0].children[0], realRows(original)[0].children[0])
+  assert.deepEqual(realRows(split).map(row => row.key), realRows(original).map(row => row.key))
+  assert.equal(new Set(realRows(split).flatMap(row => row.children.map(c => c.key))).size, 4)
+  assert.ok(realRows(split)[1].children.every(c => c.children.length === 1 && c.children[0].type === 'paragraph' && !c.children[0].children.length))
+  assert.notEqual(realRows(split)[1].children[1].key, realRows(original)[1].children[1].key)
   e.range(0, 0, 1, 1)
   e.run(mergeTableCells)
   assert.deepEqual(e.table, merged)
@@ -446,17 +455,17 @@ test('header conflicts highlight offending headers and persist across unrelated 
   assert.equal(e.feedback, null)
   const beforeDirection = e.table
   e.run(setTableHeader('first_column'))
-  assert.deepEqual(e.table.children[1].children[0], { type: 'table_cell', key: original.children[1].children[0].key,
-    children: original.children[1].children[0].children })
+  assert.deepEqual(realRows(e.table)[1].children[0], { type: 'table_cell', key: realRows(original)[1].children[0].key,
+    children: realRows(original)[1].children[0].children })
   assert.equal(e.index.grid.at(1, 0)?.cell.type, schema.nodes.table_header)
   assert.equal(e.index.grid.at(1, 1)?.cell.type, schema.nodes.table_cell)
-  assert.deepEqual(e.table.children[1].children[1].children, [])
+  assert.ok(realRows(e.table)[1].children[1].children.every(block => block.type === 'paragraph' && !block.children.length))
   e.run(undo)
   assert.deepEqual(e.table, beforeDirection)
   e.run(undo)
   assert.deepEqual(e.table, original)
   e.run(setTableHeader('none'))
-  assert.deepEqual(e.table, { ...original, header_position: 'none' })
+  assert.deepEqual(e.table, { ...original, header: { ...original.header, settings: {} } })
 })
 
 for (const action of ['row-add', 'col-add'] as const) {
@@ -465,7 +474,7 @@ for (const action of ['row-add', 'col-add'] as const) {
     const e = edit(original)
     e.cursor(1, 1)
     e.run(tableCommand(action))
-    assert.deepEqual(e.table.children[0].children[0], original.children[0].children[0])
+    assert.deepEqual(realRows(e.table)[0].children[0], realRows(original)[0].children[0])
     assert.equal(e.index.grid.height, action === 'row-add' ? 4 : 3)
     assert.equal(e.index.grid.width, action === 'col-add' ? 4 : 3)
     e.checkCursor(action === 'row-add' ? 2 : 0, action === 'col-add' ? 2 : 0)
@@ -522,13 +531,13 @@ test('deleting both origin lines transfers the keyed representative', () => {
   const e = edit(original)
   e.cursor(0, 0)
   e.run(tableCommand('row-remove'))
-  const { key, children } = original.children[0].children[0]
+  const { key, children } = realRows(original)[0].children[0]
   const owner = { type: 'table_cell', key, children }
-  assert.equal(e.table.children[0].key, original.children[1].key)
-  assert.deepEqual(e.table.children[0].children[0], { ...owner, colspan: 2 })
+  assert.equal(realRows(e.table)[0].key, realRows(original)[1].key)
+  assert.deepEqual(realRows(e.table)[0].children[0], { ...owner, colspan: 2 })
   e.run(tableCommand('col-remove'))
-  assert.deepEqual(e.table.children[0].children, [owner, original.children[1].children[0]])
-  assert.deepEqual(e.table.children[1].children, original.children[2].children.slice(1))
+  assert.deepEqual(realRows(e.table)[0].children, [owner, realRows(original)[1].children[0]])
+  assert.deepEqual(realRows(e.table)[1].children, realRows(original)[2].children.slice(1))
   e.run(undo); e.run(undo)
   assert.deepEqual(e.table, original)
 })
@@ -540,12 +549,12 @@ test('adding from the caption or a node selection retains the original first-lin
   e.run(tableCommand('caption'))
   e.run(tableCommand('row-add'))
   e.checkCursor(1, 0)
-  assert.equal(e.table.children[2].key, original.children[1].key)
+  assert.equal(realRows(e.table)[2].key, realRows(original)[1].key)
   e.run(undo)
   e.selectTable()
   e.run(tableCommand('col-add'))
   e.checkCursor(0, 1)
-  assert.deepEqual(e.table.children[0].children[2], original.children[0].children[1])
+  assert.deepEqual(realRows(e.table)[0].children[2], realRows(original)[0].children[1])
 })
 
 test('the first-line fallback never expands a merged cell through a ribbon addition', () => {
@@ -575,7 +584,7 @@ test('deleting the header axis splits only promoted owners that would cross the 
     assert.equal(promoted.cell.type, schema.nodes.table_header)
     assert.equal(promoted.cell.textContent, '残す')
     assert.equal(promoted.rowspan * promoted.colspan, 1)
-    assert.equal(promoted.cell.attrs.key, original.children[axis === 'row' ? 1 : 0].children[axis === 'row' ? 0 : 1].key)
+    assert.equal(promoted.cell.attrs.key, realRows(original)[axis === 'row' ? 1 : 0].children[axis === 'row' ? 0 : 1].key)
     e.run(undo)
     assert.deepEqual(e.table, original)
   }
@@ -585,15 +594,15 @@ test('zero-width tables remain editable after the last column or row is removed'
   const e = edit(table('none', [cell()], [cell()]))
   e.cursor(0, 0)
   e.run(tableCommand('col-remove'))
-  assert.deepEqual(e.table.children.map(row => row.children), [[], []])
+  assert.deepEqual(realRows(e.table).map(row => row.children), [[], []])
   e.run(tableCommand('row-add'))
-  assert.deepEqual(e.table.children.map(row => row.children), [[], [], []])
+  assert.deepEqual(realRows(e.table).map(row => row.children), [[], [], []])
   e.run(tableCommand('col-add'))
-  assert.deepEqual(e.table.children.map(row => row.children.length), [1, 1, 1])
+  assert.deepEqual(realRows(e.table).map(row => row.children.length), [1, 1, 1])
   e.run(tableCommand('row-remove')); e.run(tableCommand('row-remove')); e.run(tableCommand('row-remove'))
-  assert.equal(e.table.children.length, 0)
+  assert.equal(realRows(e.table).length, 0)
   e.run(tableCommand('col-add'))
-  assert.deepEqual(e.table.children.map(row => row.children.length), [1])
+  assert.deepEqual(realRows(e.table).map(row => row.children.length), [1])
 })
 
 test('oversized merges, line growth and bulk unmerge are rejected before expansion or confirmation', () => {
@@ -612,7 +621,7 @@ test('oversized merges, line growth and bulk unmerge are rejected before expansi
   many.cursor(0, 0)
   many.run(setTableHeader('first_row'))
   assert.equal(many.feedback?.kind, 'warning')
-  assert.equal(many.table.header_position, 'none')
+  assert.equal(many.table.header.settings.header_position, undefined)
   assert.equal(many.index.owners.length, 66)
   const singleRow = edit(table('none', Array.from({ length: 66 }, () => cell('', 1, 1000))))
   singleRow.cursor(0, 0)
@@ -626,7 +635,7 @@ test('clipboard tables derive first-column headers from native cells, and malfor
   const row = (...cells: ReturnType<typeof n.table_cell.create>[]) => n.table_row.create(null, cells)
   const external = (rows: ReturnType<typeof row>[]) => n.table.create({ headerPosition: null }, n.table_body.create(null, rows))
   const wrap = (node: ReturnType<typeof external>) => new Slice(Fragment.from(node), 0, 0)
-  const raw = external([row(n.table_header.create({ rowspan: 2 }), n.table_cell.create()), row(n.table_cell.create())])
+  const raw = external([row(n.table_header.create({ rowspan: 2 }, n.paragraph.create()), blankCell()), row(blankCell())])
   const normalized = normalizeTableSlice(wrap(raw))
   assert.equal(normalized.content.firstChild!.attrs.headerPosition, 'first_column')
   assert.equal(normalized.content.firstChild!.lastChild!.child(0).child(0).attrs.scope, 'row')
@@ -634,14 +643,80 @@ test('clipboard tables derive first-column headers from native cells, and malfor
   const e = edit(original)
   e.selectTable()
   for (const invalid of [
-    external([row(n.table_cell.create({ colspan: 1001 }))]),
-    external([row(n.table_cell.create({ rowspan: 3 }))]),
-    external([row(n.table_cell.create()), row()]),
-    external([row(n.table_header.create({ rowspan: 2 }), n.table_header.create()), row(n.table_cell.create())]),
+    external([row(n.table_cell.create({ colspan: 1001 }, n.paragraph.create()))]),
+    external([row(n.table_cell.create({ rowspan: 3 }, n.paragraph.create()))]),
+    external([row(blankCell()), row()]),
+    external([row(n.table_header.create({ rowspan: 2 }, n.paragraph.create()), n.table_header.create(null, n.paragraph.create())), row(blankCell())]),
   ]) {
     assert.equal(normalizeTableSlice(wrap(invalid)), rejectedTableSlice)
     e.dispatch(e.state.tr.replaceSelection(wrap(invalid)))
     assert.deepEqual(e.table, original)
   }
   assert.equal(normalizeTableSlice(new Slice(Fragment.from(raw), 1, 0)), rejectedTableSlice)
+})
+
+test('v9 roundtrips metadata, paragraphs and image-only cells, and moves to the image node', () => {
+  const source = table('none', [cell('first'), cell(), cell('last')])
+  const first = source.body.rows[0].cols[0] as TableCell<true>
+  first.children.push({ type: 'paragraph', key: newKey(), children: [] })
+  const images = source.body.rows[0].cols[1] as TableCell<true>
+  images.children = [{ type: 'image', key: newKey(), image_key: '01234567-89ab-7cde-8fab-0123456789ab',
+    viewer_enabled: true, alt: '', element_description: '' }]
+  const e = edit(source)
+  assert.deepEqual(e.table, source)
+  assert.equal(e.body.schema_version, 9)
+  assert.deepEqual(docToBody(bodyToDoc(e.body)), e.body)
+  e.cursor(0, 0)
+  e.run(nextCell(1))
+  assert.ok(e.state.selection instanceof NodeSelection)
+  assert.equal(e.state.selection.node.type, schema.nodes.image)
+  assert.equal(selectedTable(e.state)?.col, 1)
+  e.run(nextCell(1))
+  e.checkCursor(0, 2)
+  e.run(nextCell(-1))
+  assert.ok(e.state.selection instanceof NodeSelection)
+  // The image has no text but still requires confirmation before discarding it.
+  const range = TableRangeSelection.between(e.state.doc.resolve(e.at(0, 0)),
+    e.state.selection.$from)!
+  e.dispatch(e.state.tr.setSelection(range))
+  e.run(mergeTableCells)
+  assert.equal(e.feedback?.kind, 'confirm')
+  assert.deepEqual(e.table, source)
+  e.run(confirmTableMerge)
+  assert.deepEqual(e.table.header, source.header)
+})
+
+test('a copied table gets fresh node keys and loses only its conflicting table ID', () => {
+  const source = table('first_row', [cell('original')])
+  const e = edit(source)
+  e.selectTable()
+  const original = e.state.selection.content()
+  const pos = e.index.pos
+  e.dispatch(e.state.tr.insert(pos, original.content))
+  const [copy, retained] = e.body['doc-root'].children as Table[]
+  assert.deepEqual(retained, source)
+  assert.equal(copy.header.metadata.id, undefined)
+  assert.equal(copy.header.metadata.description, source.header.metadata.description)
+  assert.equal(copy.header.metadata.display_name, source.header.metadata.display_name)
+  assert.notEqual(copy.header.metadata.key, source.header.metadata.key)
+  assert.notEqual(copy.body.rows[0].key, source.body.rows[0].key)
+  const a = realRows(copy)[0].children[0], b = realRows(source)[0].children[0]
+  assert.notEqual(a.key, b.key)
+  assert.notEqual(a.children[0].key, b.children[0].key)
+  assert.equal(e.body['doc-root'].children.length, 2)
+})
+
+test('a newly created paragraph-only cell selects its text start, and multiple empty paragraphs need no confirmation', () => {
+  const source = table('none', [cell('keep'), cell()])
+  const empty = source.body.rows[0].cols[1] as TableCell<true>
+  empty.children.push({ type: 'paragraph', key: newKey(), children: [] })
+  const e = edit(source)
+  const second = e.index.grid.at(0, 1)!
+  const sel = cellStartSelection(e.state.doc, e.index.pos + e.index.offsets.get(second)!)
+  assert.ok(sel instanceof TextSelection)
+  assert.equal(sel.head, e.at(0, 1))
+  e.range(0, 0, 0, 1)
+  e.run(mergeTableCells)
+  assert.equal(e.feedback, null)
+  assert.equal(e.index.owners.length, 1)
 })

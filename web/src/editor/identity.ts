@@ -7,7 +7,7 @@ import { dispatchBlockChange } from './blockDeletion.ts'
 import { afterBlock } from './blockPosition.ts'
 import { insertBlock } from './commands.ts'
 import { isList } from './listTree.ts'
-import { isCell } from './tableModel.ts'
+import { cellAtPosition } from './tableModel.ts'
 import { newKey, schema, wrappers } from './schema.ts'
 import { repairRuby } from './rubyIdentity.ts'
 
@@ -103,6 +103,25 @@ function repair(tr: Transaction, before: PMNode, mapping: Mapping) {
   }
 }
 
+function repairTableIds(tr: Transaction, before: PMNode) {
+  const originals = new Set<string>()
+  before.descendants(node => {
+    if (node.type === schema.nodes.table) originals.add(node.attrs.anchor)
+  })
+  const ids = new Set<string>()
+  const copies: { pos: number; id: string }[] = []
+  tr.doc.descendants((node, pos) => {
+    if (node.type !== schema.nodes.table || !node.attrs.tableId) return
+    const id: string = node.attrs.tableId
+    if (originals.has(node.attrs.anchor)) ids.add(id)
+    else copies.push({ pos, id })
+  })
+  for (const { pos, id } of copies) {
+    if (ids.has(id)) tr.setNodeAttribute(pos, 'tableId', null)
+    else ids.add(id)
+  }
+}
+
 // Rekey at the clipboard boundary, before identical adjacent text has a chance to merge.
 // Keep a shared wrapper shared throughout a slice, including nested wrappers of the same type.
 export function freshSlice(slice: Slice, inherited: readonly Mark[] = []): Slice {
@@ -167,6 +186,7 @@ export const identityPlugin = new Plugin({
     separateInlineCopies(transactions, mapping, tr)
     repairRuby(tr, before.doc, mapping)
     repair(tr, before.doc, mapping)
+    repairTableIds(tr, before.doc)
     if (after.storedMarks) {
       const cursor = tr.selection instanceof TextSelection && tr.selection.$cursor
       const ruby = schema.marks.ruby
@@ -185,7 +205,7 @@ export const identityPlugin = new Plugin({
       const multiline = /[\n\u2028\u2029]/u.test(normalized)
       const marks = (view.state.storedMarks ?? $context.marks()).filter(mark =>
         mark.type !== schema.marks.text_key && (!multiline || mark.type !== schema.marks.ruby))
-      if (isCell($context.parent)) return new Slice(Fragment.fromArray(textWithBreaks(normalized, marks)), 0, 0)
+      if (cellAtPosition($context) && $context.parent.isTextblock) return new Slice(Fragment.fromArray(textWithBreaks(normalized, marks)), 0, 0)
       // Headings and captions only accept text. Keep their existing line-by-line paste.
       const separator = $context.parent.isTextblock && !$context.parent.type.allowsMarkType(schema.marks.text_key)
         ? '\n' : /\n[^\S\n]*\n/u
@@ -220,7 +240,7 @@ export const identityPlugin = new Plugin({
       if (pasted?.type === schema.nodes.image) {
         const { state } = view
         const dispatch = (tr: Transaction) => dispatchBlockChange(view, tr.setMeta('paste', true).setMeta('uiEvent', 'paste'))
-        // A heading, cell, or code block cannot contain an image. Insert at the
+        // A heading, caption, or code block cannot contain an image. Insert at the
         // same block boundary as the ribbon, preserving that text.
         if ($from.parent.isTextblock && $from.parent.type !== schema.nodes.paragraph) {
           return insertBlock(pasted)(state, dispatch)

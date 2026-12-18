@@ -2,6 +2,7 @@ import type { Node as PMNode, ResolvedPos } from 'prosemirror-model'
 import { NodeSelection, type EditorState } from 'prosemirror-state'
 import { isTableHeader, layoutTable, type TableSlot } from '../reader/tableGrid.ts'
 import type { HeaderPosition } from '../reader/types.ts'
+import { blankCell } from './tableCellContent.ts'
 import { schema } from './schema.ts'
 
 const n = schema.nodes
@@ -23,13 +24,14 @@ export function tableParts(table: PMNode) {
 }
 
 // Header node types, scopes, and row groups are projections of the logical grid.
-export function makeTable(anchor: string | null, headerPosition: HeaderPosition, caption: PMNode | null, rows: readonly PMNode[]) {
+export function makeTable(anchor: string | null, headerPosition: HeaderPosition, caption: PMNode | null, rows: readonly PMNode[], attrs: { tableId?: string | null; description?: string | null } = {}) {
   if (!['none', 'first_row', 'first_column'].includes(headerPosition)) throw new RangeError('Invalid table header position')
   const grid = rowLayout(rows)
   const scoped = rows.map((row, r) => {
     const cells = grid.byRow[r].map(slot => {
       if (cellBoundary(headerPosition, slot)) throw new RangeError('Table cell crosses header boundary')
       const { cell } = slot
+      if (!isCell(cell) || !cell.type.validContent(cell.content)) throw new RangeError('Invalid table cell content')
       const header = isTableHeader(headerPosition, slot.row, slot.col)
       const type = header ? n.table_header : n.table_cell
       const scope = headerPosition === 'first_row' ? 'col' : 'row'
@@ -41,11 +43,11 @@ export function makeTable(anchor: string | null, headerPosition: HeaderPosition,
   const groups = headerPosition === 'first_row' && scoped.length
     ? [n.table_head.create(null, scoped[0]), n.table_body.create(null, scoped.slice(1))]
     : [n.table_body.create(null, scoped)]
-  return n.table.create({ anchor, headerPosition }, caption ? [caption, ...groups] : groups)
+  return n.table.create({ anchor, headerPosition, tableId: attrs.tableId ?? null, description: attrs.description ?? null }, caption ? [caption, ...groups] : groups)
 }
 
 export function blankRow(width: number) {
-  return n.table_row.create(null, Array.from({ length: width }, () => n.table_cell.create()))
+  return n.table_row.create(null, Array.from({ length: width }, () => blankCell()))
 }
 
 export function isCell(node: PMNode) {
@@ -89,11 +91,14 @@ export function enclosingTable($pos: ResolvedPos) {
 }
 
 export function cellAtPosition($pos: ResolvedPos) {
-  if (!isCell($pos.parent)) return null
-  const table = enclosingTable($pos)
-  if (!table) return null
-  const slot = tableIndex(table.node).byOffset.get($pos.before() - table.pos)
-  return slot ? { ...table, slot } : null
+  for (let depth = $pos.depth; depth > 0; depth--) {
+    if (!isCell($pos.node(depth))) continue
+    const table = enclosingTable($pos)
+    if (!table) return null
+    const slot = tableIndex(table.node).byOffset.get($pos.before(depth) - table.pos)
+    return slot ? { ...table, slot } : null
+  }
+  return null
 }
 
 export function selectedTable(state: EditorState) {
@@ -116,7 +121,7 @@ export function checkTableStructure(node: PMNode): void {
   if (node.type === n.table) {
     node.check()
     const { caption, rows } = tableParts(node)
-    const rebuilt = makeTable(node.attrs.anchor, node.attrs.headerPosition, caption, rows)
+    const rebuilt = makeTable(node.attrs.anchor, node.attrs.headerPosition, caption, rows, node.attrs)
     if (!rebuilt.eq(node)) throw new RangeError('Inconsistent table header cells or row groups')
   } else if (!node.isTextblock) {
     node.forEach(checkTableStructure)

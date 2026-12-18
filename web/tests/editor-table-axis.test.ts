@@ -16,11 +16,11 @@ import type { HeaderPosition } from '../src/reader/types.ts'
 const n = schema.nodes
 function cell(text = '', rowspan = 1, colspan = 1, marks: Mark[] = []) {
   const content = text && schema.text(text, [...marks, schema.marks.text_key.create({ key: newKey() })])
-  return n.table_cell.create({ key: newKey(), rowspan, colspan }, content || null)
+  return n.table_cell.create({ key: newKey(), rowspan, colspan }, n.paragraph.create({ key: newKey() }, content || null))
 }
 function table(headerPosition: HeaderPosition, ...rows: PMNode[][]) {
   return makeTable(newKey(), headerPosition, n.caption.create(null, schema.text('表題')),
-    rows.map(cells => n.table_row.create({ key: newKey() }, cells)))
+    rows.map(cells => n.table_row.create({ key: newKey() }, cells)), { tableId: 'id_' + newKey(), description: '表の説明' })
 }
 function editor(node: PMNode, ...extra: PMNode[]) {
   const heading = n.root_heading.create()
@@ -31,7 +31,7 @@ function editor(node: PMNode, ...extra: PMNode[]) {
   const view = { get state() { return state }, dispatch } as EditorView
   function point(r: number, c: number, tablePos = pos) {
     const index = tableIndex(state.doc.nodeAt(tablePos)!)
-    return tablePos + index.offsets.get(index.grid.at(r, c)!)! + 1
+    return tablePos + index.offsets.get(index.grid.at(r, c)!)! + 2
   }
   function at(r: number, c: number, tablePos = pos) {
     const target = actions.target(state, point(r, c, tablePos))
@@ -152,7 +152,7 @@ test('row copy and insert before the clicked row preserve marks and horizontal s
   assert.ok(insertTableBand(e.view, e.at(1, 0), 'row', copied))
   assert.deepEqual(textRows(e.node), [['A', '', ''], ['リンク', '右'], ['B', '', ''], ['C', '', '']])
   const result = tableIndex(e.node)
-  assert.equal(e.node.attrs.anchor, original.attrs.anchor)
+  assert.deepEqual(e.node.attrs, original.attrs)
   assert.equal(result.caption, original.firstChild)
   assert.equal(result.rows[2].attrs.key, tableIndex(original).rows[1].attrs.key)
   assert.equal(result.grid.at(2, 0)!.cell, tableIndex(original).grid.at(1, 0)!.cell)
@@ -163,8 +163,8 @@ test('row copy and insert before the clicked row preserve marks and horizontal s
   const oldCell = tableIndex(copied).owners[0].cell
   assert.notEqual(pasted.cell.attrs.key, oldCell.attrs.key)
   assert.notEqual(result.rows[1].attrs.key, tableIndex(copied).rows[0].attrs.key)
-  for (const mark of oldCell.firstChild!.marks) {
-    const fresh = mark.type.isInSet(pasted.cell.firstChild!.marks)!
+  for (const mark of oldCell.firstChild!.firstChild!.marks) {
+    const fresh = mark.type.isInSet(pasted.cell.firstChild!.firstChild!.marks)!
     assert.notEqual(fresh.attrs.key, mark.attrs.key)
     assert.deepEqual({ ...fresh.attrs, key: mark.attrs.key }, { ...mark.attrs })
   }

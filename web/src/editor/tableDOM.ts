@@ -1,3 +1,4 @@
+import { parseClipboardImage } from './imageSettings.ts'
 import { DOMParser, Fragment, type Schema } from 'prosemirror-model'
 
 const editorFiller = 'br.ProseMirror-trailingBreak,img.ProseMirror-separator:not([src])'
@@ -13,21 +14,15 @@ export function parseSpans(dom: HTMLElement) {
 
 export function tableDOMAttrs(dom: HTMLElement) {
   const table = dom as HTMLTableElement
-  // Nested blocks cannot be represented by a v4 inline-only cell. Mark the entire
-  // import for rejection before PM's fitting can move those blocks outside the table.
-  if (table.querySelector('table, img:not(.ProseMirror-separator), img[src], hr, video, audio, iframe, object, embed, canvas, svg, math, input, textarea') || table.querySelectorAll('caption').length > 1) return { headerPosition: 'unsupported' }
-  for (const row of Array.from(table.rows)) {
-    for (const td of Array.from(row.cells)) {
-      const blocks = td.querySelectorAll('p,div,ul,ol,blockquote,pre,h1,h2,h3,h4,h5,h6')
-      if (!blocks.length) continue
-      const otherContent = Array.from(td.childNodes).some(child => child !== blocks[0] &&
-        (child.nodeType === 1 ? !(child as Element).matches(editorFiller) : child.textContent?.trim()))
-      if (blocks.length !== 1 || !blocks[0].matches('p,div') || otherContent) {
-        return { headerPosition: 'unsupported' }
-      }
-    }
+  // Reject blocks which cannot be represented in a v9 cell before schema fitting
+  // can silently move or drop their contents. SSDF image figures carry their metadata.
+  if (table.querySelector('table, section, div[data-frame], img:not(.ProseMirror-separator), img[src], hr, video, audio, iframe, object, embed, canvas, svg, math, input, textarea, ul, ol, blockquote, pre, h1, h2, h3, h4, h5, h6') ||
+      table.querySelectorAll('caption').length > 1 ||
+      Array.from(table.querySelectorAll('figure')).some(figure => !parseClipboardImage(figure.dataset.ssdfImage))) {
+    return { headerPosition: 'unsupported' }
   }
-  return { headerPosition: table.dataset.headerPosition ?? null }
+  return { headerPosition: table.dataset.headerPosition ?? null,
+    tableId: table.dataset.tableId ?? null, description: table.dataset.tableDescription ?? null }
 }
 
 // Native HTML permits several row groups. Read them as one logical table before

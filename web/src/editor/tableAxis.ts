@@ -1,6 +1,7 @@
 import { DOMParser, Fragment, Slice, type Node as PMNode } from 'prosemirror-model'
-import { NodeSelection, TextSelection, type EditorState } from 'prosemirror-state'
+import { NodeSelection, type EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
+import { cellStartSelection } from './tableCellContent.ts'
 import { freshSlice } from './identity.ts'
 import { schema } from './schema.ts'
 import type { TableAxis, TableAxisActions, TableAxisTarget } from './tableAxisActions.ts'
@@ -47,7 +48,7 @@ function warn(view: EditorView, table: SelectedTable, message: string, cells = t
   // The toolbar shows feedback for the selected table. A context click may have
   // targeted another table without moving the text selection.
   if (selectedTable(view.state)?.pos !== table.pos) {
-    tr.setSelection(table.slot ? TextSelection.create(tr.doc, table.pos + table.offsets.get(table.slot)! + 1) :
+    tr.setSelection(table.slot ? cellStartSelection(tr.doc, table.pos + table.offsets.get(table.slot)!) :
       NodeSelection.create(tr.doc, table.pos))
   }
   view.dispatch(showTableFeedback(tr, table, { kind: 'warning', message }, cells).setMeta('addToHistory', false))
@@ -85,7 +86,7 @@ function remove(view: EditorView, at: TableAxisTarget, axis: TableAxis) {
   const slots = table.owners.filter(s => s[coord] !== line)
     .map(s => s[coord] > line ? { ...s, [coord]: s[coord] - 1 } : s)
   const rows = axis === 'row' ? table.rows.filter((_, i) => i !== line) : table.rows
-  const updated = makeTable(table.node.attrs.anchor, table.headerPosition, table.caption, buildRows(rows, slots))
+  const updated = makeTable(table.node.attrs.anchor, table.headerPosition, table.caption, buildRows(rows, slots), table.node.attrs)
   replaceTable(view.state, view.dispatch, table, updated)
   return true
 }

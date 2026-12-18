@@ -1,8 +1,9 @@
 import { type Mark, type Node as PMNode } from 'prosemirror-model'
-import type { BlockNode, EditableBody, HeadingLevel, InlineNode, SectionNode, TableRow } from '../reader/types.ts'
+import type { BlockNode, EditableBody, HeadingLevel, InlineNode, SectionNode, TableCellBlock, TableRow } from '../reader/types.ts'
 import { schema, wrappers } from './schema.ts'
 import { readImageSettings } from './imageBlock.ts'
-import { checkTableStructure, makeTable, tableParts } from './tableModel.ts'
+import { checkTableStructure, makeTable, tableIndex } from './tableModel.ts'
+import { encodeTableRow, layoutTableRows } from '../reader/tableGrid.ts'
 
 const n = schema.nodes
 const m = schema.marks
@@ -50,10 +51,20 @@ function blockNode(node: BlockNode<true>): PMNode {
     case 'quote': return n.quote.create({ key: node.key }, node.children.map(blockNode))
     case 'list': return (node.ordered ? n.ordered_list : n.bullet_list).create({ key: node.key },
       node.children.map(item => n.list_item.create({ key: item.key }, item.children.map(blockNode))))
-    case 'table': return makeTable(node.anchor, node.header_position, node.caption === undefined ? null :
-      n.caption.create(null, node.caption ? schema.text(node.caption) : null),
-      node.children.map(row => n.table_row.create({ key: row.key }, row.children.map(cell =>
-        n.table_cell.create({ key: cell.key, rowspan: cell.rowspan, colspan: cell.colspan }, inlineNodes(cell.children))))))
+    case 'table': {
+      const { metadata, settings } = node.header
+      if (settings.header_position !== undefined && !['first_row', 'first_column'].includes(settings.header_position)) {
+        throw new RangeError('Invalid SSDF table header position')
+      }
+      const position = settings.header_position ?? 'none'
+      const grid = layoutTableRows(node.body.rows, position)
+      const caption = metadata.display_name === undefined ? null :
+        n.caption.create(null, metadata.display_name ? schema.text(metadata.display_name) : null)
+      return makeTable(metadata.key, position, caption,
+        grid.byRow.map((cells, r) => n.table_row.create({ key: node.body.rows[r].key }, cells.map(({ cell }) =>
+          n.table_cell.create({ key: cell.key, rowspan: cell.rowspan, colspan: cell.colspan }, cell.children.map(blockNode))))),
+        { tableId: metadata.id, description: metadata.description })
+    }
     case 'code_block': return n.code_block.create({ key: node.key, language: node.language }, node.text ? schema.text(node.text) : null)
     case 'horizontal_rule': return n.horizontal_rule.create({ key: node.key })
     case 'image': return n.image.create(node)
@@ -61,7 +72,8 @@ function blockNode(node: BlockNode<true>): PMNode {
 }
 
 export function bodyToDoc(body: EditableBody) {
-  return n.doc.create({ version: body.schema_version, metadata: body.metadata }, sectionNode(body['doc-root'], true))
+  if (body.schema_version !== 9) throw new RangeError('Expected SSDF v9 body')
+  return n.doc.create({ version: 9, metadata: body.metadata }, sectionNode(body['doc-root'], true))
 }
 
 type Wrapper = Extract<InlineNode<true>, { children: unknown }>
@@ -115,12 +127,6 @@ function readSection(node: PMNode): SectionNode<true> {
     children: node.children.slice(1).map(readBlock) }
 }
 
-function readRow(row: PMNode): TableRow<true> {
-  return { type: 'table_row', key: row.attrs.key, children: row.children.map(cell =>
-    ({ type: 'table_cell', key: cell.attrs.key, ...(cell.attrs.rowspan > 1 && { rowspan: cell.attrs.rowspan }),
-      ...(cell.attrs.colspan > 1 && { colspan: cell.attrs.colspan }), children: readInline(cell) })) }
-}
-
 function readBlock(node: PMNode): BlockNode<true> {
   const key: string = node.attrs.key
   switch (node.type) {
@@ -135,9 +141,21 @@ function readBlock(node: PMNode): BlockNode<true> {
     case n.bullet_list: case n.ordered_list: return { type: 'list', key, ordered: node.type === n.ordered_list,
       children: node.children.map(item => ({ type: 'list_item', key: item.attrs.key, children: item.children.map(readBlock) })) }
     case n.table: {
-      const { caption, rows } = tableParts(node)
       checkTableStructure(node)
-      return { type: 'table', anchor: node.attrs.anchor, header_position: node.attrs.headerPosition, ...(caption && { caption: caption.textContent }), children: rows.map(readRow) }
+      const { caption, rows, grid, headerPosition } = tableIndex(node)
+      const { anchor, tableId, description } = node.attrs
+      const tableRows: TableRow<true>[] = rows.map((row, r) => ({
+        type: 'table_row', key: row.attrs.key,
+        cols: encodeTableRow<PMNode, true>(grid.byRow[r], grid.width, ({ cell, rowspan, colspan }) => ({
+          type: 'table_cell', key: cell.attrs.key, ...(rowspan > 1 && { rowspan }), ...(colspan > 1 && { colspan }),
+          children: cell.children.map(block => readBlock(block) as TableCellBlock<true>),
+        })),
+      }))
+      return { type: 'table', header: {
+        metadata: { key: anchor, ...(tableId && { id: tableId }),
+          ...(caption?.textContent && { display_name: caption.textContent }), ...(description && { description }) },
+        settings: headerPosition === 'none' ? {} : { header_position: headerPosition },
+      }, body: { rows: tableRows } }
     }
     case n.code_block: return { type: 'code_block', key, language: node.attrs.language, text: node.textContent }
     case n.horizontal_rule: return { type: 'horizontal_rule', key }
@@ -147,19 +165,6 @@ function readBlock(node: PMNode): BlockNode<true> {
 }
 
 export function docToBody(doc: PMNode): EditableBody {
-  let version: EditableBody['schema_version'] = doc.attrs.version
   const metadata: EditableBody['metadata'] | null = doc.attrs.metadata
-  if (metadata !== null && version < 5) version = 5
-  if (version < 8) doc.descendants(node => {
-    if (version === 8) return false
-    if (node.type === n.image) { version = 8; return false }
-    const { marks } = node
-    if (version < 7 && (node.type === n.collapse || node.type === n.box || m.ruby.isInSet(marks) ||
-        m.text_color.isInSet(marks) || m.background_color.isInSet(marks))) version = 7
-    if (version < 6 && node.type === n.horizontal_rule) version = 6
-    if (version < 4 && node.type === n.table) version = 4
-    if (version < 3 && (m.italic.isInSet(marks) || m.small.isInSet(marks) || m.strike.isInSet(marks))) version = 3
-    else if (version === 1 && (node.type === n.code_block || m.link.isInSet(marks))) version = 2
-  })
-  return { schema_version: version, 'doc-root': readSection(doc.child(0)), ...(metadata !== null && { metadata }) }
+  return { schema_version: 9, 'doc-root': readSection(doc.child(0)), ...(metadata !== null && { metadata }) }
 }

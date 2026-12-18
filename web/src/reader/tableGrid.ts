@@ -1,4 +1,4 @@
-import type { HeaderPosition } from './types.ts'
+import type { HeaderPosition, TableCell, TableCellHandle, TableRow } from './types.ts'
 
 export interface TableSlot<T> {
   cell: T
@@ -96,4 +96,62 @@ export function isTableHeader(position: HeaderPosition, row: number, col: number
 export function headerAt<T>(layout: TableLayout<T>, position: HeaderPosition, row: number, col: number) {
   if (position === 'none' || !inBounds(layout.height, layout.width, row, col)) return
   return layout.at(position === 'first_row' ? 0 : row, position === 'first_column' ? 0 : col)
+}
+
+/** Encode each uncovered interval between real cell origins as one dummy run. */
+export function encodeTableRow<T, K extends boolean>(slots: readonly TableSlot<T>[], width: number,
+  readCell: (slot: TableSlot<T>) => TableCell<K>): TableCellHandle<K>[] {
+  const cols: TableCellHandle<K>[] = []
+  let col = 0
+  function gap(end: number) {
+    const count = end - col
+    if (count > 0xffffffff) throw new RangeError('Table dummy count exceeds u32')
+    if (count > 0) cols.push({ type: 'dummy', count })
+  }
+  for (const slot of slots) {
+    gap(slot.col)
+    cols.push(readCell(slot))
+    col = slot.col + 1
+  }
+  gap(width)
+  return cols
+}
+
+/** Validate compressed v9 rows and return an owner-only grid. */
+export function layoutTableRows<K extends boolean>(rows: readonly TableRow<K>[], position: HeaderPosition = 'none') {
+  if (!['none', 'first_row', 'first_column'].includes(position)) throw new RangeError('Invalid table header position')
+  const cells = rows.map(row => {
+    if (!row || row.type !== 'table_row' || !Array.isArray(row.cols)) throw new RangeError('Invalid table row')
+    return row.cols.filter((handle): handle is TableCell<K> => {
+      if (!handle) throw new RangeError('Invalid table cell handle')
+      if (handle.type === 'dummy') {
+        if (!Number.isInteger(handle.count) || handle.count < 1 || handle.count > 0xffffffff ||
+            Object.keys(handle).some(key => key !== 'type' && key !== 'count')) {
+          throw new RangeError('Invalid dummy run')
+        }
+        return false
+      }
+      if (handle.type !== 'table_cell' || !Array.isArray(handle.children) || !handle.children.length ||
+          !handle.children.every(child => child && (child.type === 'paragraph' || child.type === 'image'))) {
+        throw new RangeError('Invalid table cell')
+      }
+      return true
+    })
+  })
+  const grid = layoutTable(cells, cell => cell)
+  for (const [r, slots] of grid.byRow.entries()) {
+    for (const slot of slots) {
+      if ((position === 'first_row' && slot.row === 0 && slot.rowspan > 1) ||
+          (position === 'first_column' && slot.col === 0 && slot.colspan > 1)) {
+        throw new RangeError('Table cell crosses header boundary')
+      }
+    }
+    const expected = encodeTableRow(slots, grid.width, slot => slot.cell)
+    const actual = rows[r].cols
+    if (expected.length !== actual.length || expected.some((handle, i) =>
+      handle.type === 'dummy' ? actual[i].type !== 'dummy' || actual[i].count !== handle.count : actual[i] !== handle)) {
+      throw new RangeError('Invalid table dummy layout')
+    }
+  }
+  return grid
 }

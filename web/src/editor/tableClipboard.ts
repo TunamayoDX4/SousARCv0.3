@@ -24,7 +24,7 @@ function normalizeTable(node: PMNode) {
     const exactRow = owners.every(s => (s.row === 0) === (s.cell.type === n.table_header))
     position = !anyHeader ? 'none' : exactColumn && !exactRow ? 'first_column' : 'first_row'
   }
-  const normalized = makeTable(node.attrs.anchor, position, caption, rows)
+  const normalized = makeTable(node.attrs.anchor, position, caption, rows, node.attrs)
   normalized.check()
   return normalized.eq(node) ? node : normalized
 }
@@ -36,7 +36,10 @@ export function normalizeTableSlice(slice: Slice): Slice {
   if (slice.openStart === slice.openEnd) {
     for (let depth = 1; depth <= slice.openStart && path.childCount === 1; depth++) {
       const child = path.firstChild!
-      if (depth === slice.openStart && (isCell(child) || child.type === n.caption)) return new Slice(child.content, 0, 0)
+      if (isCell(child) || child.type === n.caption) {
+        const remaining = slice.openStart - depth
+        return new Slice(child.content, remaining, remaining)
+      }
       path = child.content
     }
   }

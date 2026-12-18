@@ -50,7 +50,7 @@ const spans = { rowspan: { default: 1 }, colspan: { default: 1 } }
 function domSpans(attrs: Record<string, unknown>) {
   return { rowspan: attrs.rowspan === 1 ? null : attrs.rowspan, colspan: attrs.colspan === 1 ? null : attrs.colspan }
 }
-const cell: NodeSpec = { attrs: { key, ...spans }, content: 'inline*', isolating: true }
+const cell: NodeSpec = { attrs: { key, ...spans }, content: '(paragraph | image)+', isolating: true }
 
 const wrapperSelectors = { strong: 'strong,b', em: 'em', i: 'i', small: 'small', s: 's,strike,del', a: 'a' }
 const wrapperSelector = [...Object.values(wrapperSelectors), 'ruby', 'span[data-text-color]', 'span[data-background-color]'].join(',')
@@ -83,7 +83,7 @@ function wrapper(tag: keyof typeof wrapperSelectors): MarkSpec {
 
 export const schema = new Schema({
   nodes: {
-    doc: { content: 'root_section', attrs: { version: { default: 1 }, metadata: { default: null } } },
+    doc: { content: 'root_section', attrs: { version: { default: 9 }, metadata: { default: null } } },
     paragraph: {
       group: 'block', attrs: keyed, content: 'inline*', createGapCursor: true,
       blockEndCursor: { enabled: false, fallback: 'textEnd' },
@@ -102,12 +102,12 @@ export const schema = new Schema({
     ordered_list: { ...list, parseDOM: [{ tag: 'ol' }], toDOM: () => ['ol', 0] },
     list_item: { attrs: keyed, content: 'block*', defining: true,
       parseDOM: [{ tag: 'li' }], toDOM: () => ['li', 0] },
-    table: { attrs: { ...anchored, headerPosition: { default: 'none' } }, group: 'block', content: 'caption? table_head? table_body', isolating: true,
+    table: { attrs: { ...anchored, headerPosition: { default: 'none' }, tableId: key, description: key }, group: 'block', content: 'caption? table_head? table_body', isolating: true,
       blockEndCursor: { enabled: true },
       parseDOM: [{ tag: 'table', getAttrs: tableDOMAttrs, getContent: tableDOMContent }], toDOM: node => [
         'div', { class: 'reader-table', 'data-anchor': node.attrs.anchor, role: 'region',
           'aria-label': node.firstChild?.type.name === 'caption' ? node.firstChild.textContent || '表' : '表' },
-        ['table', { 'data-header-position': node.attrs.headerPosition }, 0],
+        ['table', { 'data-header-position': node.attrs.headerPosition, 'data-table-id': node.attrs.tableId, 'data-table-description': node.attrs.description }, 0],
       ] },
     caption: { content: 'text*', marks: '', parseDOM: [{ tag: 'caption' }], toDOM: () => ['caption', 0] },
     table_head: { ...rowGroup, parseDOM: [{ tag: 'thead' }], toDOM: () => ['thead', 0] },

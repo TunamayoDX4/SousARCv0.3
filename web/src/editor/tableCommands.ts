@@ -7,6 +7,7 @@ import { newKey, schema } from './schema.ts'
 import type { TableAxisTarget } from './tableAxisActions.ts'
 import { showTableFeedback, tableFeedback } from './tableFeedback.ts'
 import { blankRow, cellAtPosition, cellBoundary, makeTable, selectedTable, tableIndex, type CellSlot, type SelectedTable } from './tableModel.ts'
+import { blankCell, cellHasContent, cellStartSelection } from './tableCellContent.ts'
 import { selectedCellArea } from './tableSelection.ts'
 
 const n = schema.nodes
@@ -17,7 +18,7 @@ const limitMessage = '結合後のセルが表で扱える大きさを超えま�
 const limitHint = '結合範囲を小さくするか、先にセルの結合を解除してください。'
 
 function blankSlot(row: number, col: number): CellSlot {
-  return { row, col, rowspan: 1, colspan: 1, cell: n.table_cell.create({ key: newKey() }) }
+  return { row, col, rowspan: 1, colspan: 1, cell: blankCell(newKey()) }
 }
 
 function splitCost(slots: readonly CellSlot[]) {
@@ -50,8 +51,8 @@ export function replaceTable(state: EditorState, dispatch: NonNullable<Dispatch>
   const tr = closeHistory(state.tr).replaceWith(table.pos, table.pos + table.node.nodeSize, updated)
   const index = tableIndex(updated)
   const slot = index.grid.at(Math.min(row, index.grid.height - 1), Math.min(col, index.grid.width - 1))
-  const target = selectCaption && index.caption ? table.pos + 2 : slot ? table.pos + index.offsets.get(slot)! + 1 : null
-  tr.setSelection(target === null ? NodeSelection.create(tr.doc, table.pos) : TextSelection.create(tr.doc, target))
+  tr.setSelection(selectCaption && index.caption ? TextSelection.create(tr.doc, table.pos + 2) :
+    slot ? cellStartSelection(tr.doc, table.pos + index.offsets.get(slot)!) : NodeSelection.create(tr.doc, table.pos))
   dispatch(tr.setMeta('ssdfTableEdit', true).scrollIntoView())
 }
 
@@ -71,7 +72,7 @@ export function setTableHeader(position: HeaderPosition): Command {
     const crossing = table.owners.filter(slot => cellBoundary(position, slot))
     if (splitCost(crossing) > maxNewCells) return warning(state, dispatch, table, crossing, expansionMessage, limitHint)
     const slots = table.owners.flatMap(slot => cellBoundary(position, slot) ? splitOwner(slot) : slot)
-    const updated = makeTable(table.node.attrs.anchor, position, table.caption, buildRows(table.rows, slots))
+    const updated = makeTable(table.node.attrs.anchor, position, table.caption, buildRows(table.rows, slots), table.node.attrs)
     replaceTable(state, dispatch, table, updated, table.row, table.col, state.selection.$head.parent === table.caption)
     return true
   }
@@ -91,7 +92,7 @@ function merge(confirmed: boolean): Command {
     if (!validTableSpan(bottom - top, right - left)) return warning(state, dispatch, table, cells, limitMessage, limitHint)
     if (!dispatch) return true
     const representative = table.grid.at(top, left)!
-    const lost = cells.filter(slot => slot !== representative && slot.cell.content.size > 0)
+    const lost = cells.filter(slot => slot !== representative && cellHasContent(slot.cell))
     if (lost.length && !confirmed) {
       dispatch(showTableFeedback(state.tr, table, { kind: 'confirm', message: '結合すると左上以外のセルの内容が失われます。',
         hint: '左上のセルの内容を残して結合しますか？' }, lost))
@@ -101,7 +102,7 @@ function merge(confirmed: boolean): Command {
     const slots = table.owners.filter(slot => !selected.has(slot))
     slots.push({ ...representative, rowspan: bottom - top, colspan: right - left })
     replaceTable(state, dispatch, table, makeTable(table.node.attrs.anchor, table.headerPosition, table.caption,
-      buildRows(table.rows, slots)), top, left)
+      buildRows(table.rows, slots), table.node.attrs), top, left)
     return true
   }
 }
@@ -115,7 +116,7 @@ export const splitTableCell: Command = (state, dispatch) => {
       (table.slot.rowspan === 1 && table.slot.colspan === 1)) return false
   if (dispatch) {
     const slots = table.owners.flatMap(slot => slot === table.slot ? splitOwner(slot) : slot)
-    replaceTable(state, dispatch, table, makeTable(table.node.attrs.anchor, table.headerPosition, table.caption, buildRows(table.rows, slots)))
+    replaceTable(state, dispatch, table, makeTable(table.node.attrs.anchor, table.headerPosition, table.caption, buildRows(table.rows, slots), table.node.attrs))
   }
   return true
 }
@@ -165,7 +166,7 @@ export function insertLine(table: SelectedTable, axis: Axis, line: number, bread
   const rows = [...table.rows]
   if (row) rows.splice(line, 0, incoming?.rows[0] ?? blankRow(0))
   else while (rows.length < breadth) rows.push(blankRow(0))
-  return makeTable(table.node.attrs.anchor, table.headerPosition, table.caption, buildRows(rows, slots))
+  return makeTable(table.node.attrs.anchor, table.headerPosition, table.caption, buildRows(rows, slots), table.node.attrs)
 }
 
 function removeLine(table: SelectedTable, axis: Axis) {
@@ -191,7 +192,7 @@ export function tableCommand(action: TableAction): Command {
           dispatch(state.tr.setSelection(TextSelection.create(state.doc, table.pos + 2)).scrollIntoView())
         } else {
           const caption = action === 'caption' ? n.caption.create() : null
-          replaceTable(state, dispatch, table, makeTable(table.node.attrs.anchor, table.headerPosition, caption, table.rows),
+          replaceTable(state, dispatch, table, makeTable(table.node.attrs.anchor, table.headerPosition, caption, table.rows, table.node.attrs),
             table.row, table.col, !!caption)
         }
       }
@@ -218,7 +219,7 @@ export function tableCommand(action: TableAction): Command {
     const crossing = slots.filter(slot => cellBoundary(table.headerPosition, slot))
     if (splitCost(crossing) > maxNewCells) return warning(state, dispatch, table, table.slot ? [table.slot] : [], expansionMessage, limitHint)
     const scoped = slots.flatMap(slot => cellBoundary(table.headerPosition, slot) ? splitOwner(slot) : slot)
-    const updated = makeTable(table.node.attrs.anchor, table.headerPosition, table.caption, buildRows(rows, scoped))
+    const updated = makeTable(table.node.attrs.anchor, table.headerPosition, table.caption, buildRows(rows, scoped), table.node.attrs)
     replaceTable(state, dispatch, table, updated)
     return true
   }
@@ -231,7 +232,7 @@ export function nextCell(direction: -1 | 1): Command {
     if (!table?.slot) return false
     const next = table.owners[table.owners.indexOf(table.slot) + direction]
     if (!next) return false
-    dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, table.pos + table.offsets.get(next)! + 1)).scrollIntoView())
+    dispatch?.(state.tr.setSelection(cellStartSelection(state.doc, table.pos + table.offsets.get(next)!)).scrollIntoView())
     return true
   }
 }
