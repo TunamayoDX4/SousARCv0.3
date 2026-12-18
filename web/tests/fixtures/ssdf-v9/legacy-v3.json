@@ -1,0 +1,85 @@
+{
+  "schema_version": 3,
+  "doc-root": {
+    "type": "section",
+    "heading": {
+      "level": 1,
+      "title": ""
+    },
+    "children": [
+      {
+        "type": "table",
+        "caption": "未確定\n",
+        "children": [
+          {
+            "type": "table_row",
+            "children": [
+              {
+                "type": "table_cell",
+                "header": true,
+                "children": [
+                  {
+                    "type": "italic",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "名前",
+                        "key": "AAAAAAAAAAY"
+                      }
+                    ],
+                    "key": "AAAAAAAAAAU"
+                  }
+                ],
+                "key": "AAAAAAAAAAQ"
+              },
+              {
+                "type": "table_cell",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "値",
+                    "key": "AAAAAAAAAAg"
+                  }
+                ],
+                "key": "AAAAAAAAAAc"
+              }
+            ],
+            "key": "AAAAAAAAAAM"
+          },
+          {
+            "type": "table_row",
+            "children": [
+              {
+                "type": "table_cell",
+                "header": true,
+                "children": [
+                  {
+                    "type": "link",
+                    "href": "https://",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "未確定リンク",
+                        "key": "AAAAAAAAAAw"
+                      }
+                    ],
+                    "key": "AAAAAAAAAAs"
+                  }
+                ],
+                "key": "AAAAAAAAAAo"
+              }
+            ],
+            "key": "AAAAAAAAAAk"
+          },
+          {
+            "type": "table_row",
+            "children": [],
+            "key": "AAAAAAAAAA0"
+          }
+        ],
+        "anchor": "AAAAAAAAAAI"
+      }
+    ],
+    "anchor": "AAAAAAAAAAE"
+  }
+}

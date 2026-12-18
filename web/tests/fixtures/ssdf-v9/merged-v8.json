@@ -1,0 +1,150 @@
+{
+  "schema_version": 8,
+  "doc-root": {
+    "type": "section",
+    "heading": {
+      "level": 1,
+      "title": ""
+    },
+    "children": [
+      {
+        "type": "collapse",
+        "title": "閉じた祖先",
+        "default_close": true,
+        "children": [
+          {
+            "type": "box",
+            "kind": "note",
+            "children": [
+              {
+                "type": "list",
+                "ordered": false,
+                "children": [
+                  {
+                    "type": "list_item",
+                    "children": [
+                      {
+                        "type": "quote",
+                        "children": [
+                          {
+                            "type": "table",
+                            "header_position": "none",
+                            "caption": "結合した表",
+                            "children": [
+                              {
+                                "type": "table_row",
+                                "children": [
+                                  {
+                                    "type": "table_cell",
+                                    "rowspan": 2,
+                                    "colspan": 2,
+                                    "children": [
+                                      {
+                                        "type": "ruby",
+                                        "reading": "つき",
+                                        "children": [
+                                          {
+                                            "type": "text",
+                                            "text": "月",
+                                            "key": "AAAAAAAAAAs"
+                                          }
+                                        ],
+                                        "key": "AAAAAAAAAAo"
+                                      }
+                                    ],
+                                    "key": "AAAAAAAAAAk"
+                                  },
+                                  {
+                                    "type": "table_cell",
+                                    "rowspan": 2,
+                                    "colspan": 2,
+                                    "children": [
+                                      {
+                                        "type": "text",
+                                        "text": "星",
+                                        "key": "AAAAAAAAAA0"
+                                      }
+                                    ],
+                                    "key": "AAAAAAAAAAw"
+                                  }
+                                ],
+                                "key": "AAAAAAAAAAg"
+                              },
+                              {
+                                "type": "table_row",
+                                "children": [],
+                                "key": "AAAAAAAAAA4"
+                              },
+                              {
+                                "type": "table_row",
+                                "children": [
+                                  {
+                                    "type": "table_cell",
+                                    "rowspan": 1,
+                                    "colspan": 2,
+                                    "children": [],
+                                    "key": "AAAAAAAAABA"
+                                  },
+                                  {
+                                    "type": "table_cell",
+                                    "colspan": 2,
+                                    "children": [
+                                      {
+                                        "type": "text",
+                                        "text": "夜",
+                                        "key": "AAAAAAAAABI"
+                                      }
+                                    ],
+                                    "key": "AAAAAAAAABE"
+                                  }
+                                ],
+                                "key": "AAAAAAAAAA8"
+                              }
+                            ],
+                            "anchor": "AAAAAAAAAAc"
+                          }
+                        ],
+                        "key": "AAAAAAAAAAY"
+                      }
+                    ],
+                    "key": "AAAAAAAAAAU"
+                  }
+                ],
+                "key": "AAAAAAAAAAQ"
+              }
+            ],
+            "key": "AAAAAAAAAAM"
+          }
+        ],
+        "key": "AAAAAAAAAAI"
+      },
+      {
+        "type": "image",
+        "image_key": "019b2a41-72c4-7000-8000-123456789abc",
+        "viewer_enabled": true,
+        "alt": "森",
+        "element_description": "画像",
+        "key": "AAAAAAAAABM"
+      },
+      {
+        "type": "horizontal_rule",
+        "key": "AAAAAAAAABQ"
+      },
+      {
+        "type": "code_block",
+        "language": "markdown",
+        "text": "# 文\n",
+        "key": "AAAAAAAAABU"
+      }
+    ],
+    "anchor": "AAAAAAAAAAE"
+  },
+  "metadata": {
+    "links": [
+      {
+        "href": "sarcdoc:019b2a41-72c4-7000-8000-123456789abc",
+        "label": "参照"
+      }
+    ]
+  }
+}

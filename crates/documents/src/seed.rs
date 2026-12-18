@@ -23,31 +23,41 @@ macro_rules! fixture {
   };
 }
 
+macro_rules! document_fixture {
+  ($path:literal) => {
+    include_bytes!(concat!(
+      env!("CARGO_MANIFEST_DIR"),
+      "/../../tests/ssdf-v9/",
+      $path
+    ))
+  };
+}
+
 fn asset(path: &str) -> Result<&'static [u8]> {
   let bytes: &[u8] = match path {
     "books/sprite-ideas.json" => {
       fixture!("books/sprite-ideas.json")
     }
     "documents/sprite-settings.json" => {
-      fixture!("documents/sprite-settings.json")
+      document_fixture!("documents/sprite-settings.json")
     }
     "documents/sprites-life.json" => {
-      fixture!("documents/sprites-life.json")
+      document_fixture!("documents/sprites-life.json")
     }
     "documents/sprites-childcare.json" => {
-      fixture!("documents/sprites-childcare.json")
+      document_fixture!("documents/sprites-childcare.json")
     }
     "documents/sprites-culture.json" => {
-      fixture!("documents/sprites-culture.json")
+      document_fixture!("documents/sprites-culture.json")
     }
     "documents/sprites-education.json" => {
-      fixture!("documents/sprites-education.json")
+      document_fixture!("documents/sprites-education.json")
     }
     "documents/sprites-technology.json" => {
-      fixture!("documents/sprites-technology.json")
+      document_fixture!("documents/sprites-technology.json")
     }
     "documents/sprites-money.json" => {
-      fixture!("documents/sprites-money.json")
+      document_fixture!("documents/sprites-money.json")
     }
     _ => bail!("unknown sprite fixture {path}"),
   };
