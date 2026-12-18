@@ -182,7 +182,11 @@ test('HTTP verifier uses v9 bodies and advertises the table search field', () =>
   assert.deepEqual(schemas.EditTable.properties.header.required, ['metadata', 'settings'])
   assert.deepEqual(schemas.EditTable.properties.body.required, ['rows'])
   assert.deepEqual(schemas.EditTableRow.required, ['type', 'cols'])
-  assert.equal(schemas.EditTableCell.properties.children.minItems, 1)
+  const cellContent = schemas.EditTableCell.properties.children
+  assert.equal(cellContent.minItems ?? 0, 0)
+  const cellTypes = cellContent.items.allOf[1].properties.type.enum
+  assert.ok(cellTypes.includes('inline_image') && cellTypes.includes('text'))
+  assert.ok(!cellTypes.includes('paragraph') && !cellTypes.includes('image'))
   assert.deepEqual(schemas.TableDummy.required, ['type', 'count'])
   assert.equal(schemas.TableDummy.additionalProperties, false)
   assert.ok(schemas.SearchField.enum.includes('table'))

@@ -145,7 +145,10 @@ pub(super) fn collect_inline_text(
     output: &mut String,
     on_ruby: &mut impl FnMut(&mut String, &str, usize),
   ) {
+    let mut after_image = false;
     for node in nodes {
+      let start = output.len();
+      let image = matches!(node, Inline::InlineImage(_));
       match node {
         Inline::Text { text, .. }
         | Inline::Code { text, .. } => output.push_str(text),
@@ -162,6 +165,18 @@ pub(super) fn collect_inline_text(
           on_ruby(output, reading, start);
         }
         _ => append(node.children(), output, on_ruby),
+      }
+      // A text-only fallback should not join the image label to a
+      // neighboring word. Preserve explicit whitespace and line breaks.
+      if start != output.len() {
+        if (image || after_image)
+          && start > 0
+          && !output[..start].ends_with(char::is_whitespace)
+          && !output[start..].starts_with(char::is_whitespace)
+        {
+          output.insert(start, ' ');
+        }
+        after_image = image;
       }
     }
   }

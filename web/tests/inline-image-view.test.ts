@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { chromium, expect, firefox, type Locator } from '@playwright/test'
+import { chromium, expect, firefox, webkit, type Locator } from '@playwright/test'
 import { createServer } from 'vite'
 import { imageDeletedEvent } from '../src/images/types.ts'
-import type { DocumentBody, InlineNode } from '../src/reader/types.ts'
+import type { EditableBody, InlineNode } from '../src/reader/types.ts'
 
 const smallKey = '019b2a41-72c4-7000-8000-123456789abc'
 const largeKey = '019b2a41-72c4-7000-8000-123456789abd'
@@ -18,15 +18,19 @@ const images: Extract<InlineNode, { type: 'inline_image' }>[] = [
   { ...small, image_key: largeKey, alt: 'サムネイル', thumbnail: { width: '200px', height: '60px' } },
   { ...small, image_key: missingKey, alt: '原本なし' },
 ]
-const body: DocumentBody = {
+let nextKey = 1
+function key() {
+  return (++nextKey).toString().padStart(10, 'A') + 'A'
+}
+const body: EditableBody = {
   schema_version: 9,
   'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title: '本文' }, children: [
-    ...images.map(image => ({ type: 'paragraph' as const, children: [
-      { type: 'text' as const, text: '前' }, image, { type: 'text' as const, text: '後' },
+    ...images.map(image => ({ type: 'paragraph' as const, key: key(), children: [
+      { type: 'text' as const, key: key(), text: '前' }, { ...image, key: key() }, { type: 'text' as const, key: key(), text: '後' },
     ] })),
-    { type: 'paragraph', children: [{ ...images[1], alt: '画像だけ', viewer_enabled: true }] },
+    { type: 'paragraph', key: key(), children: [{ ...images[1], key: key(), alt: '画像だけ', viewer_enabled: true }] },
     { type: 'table', header: { metadata: { key: 'AAAAAAAAAAE' }, settings: {} }, body: { rows: [{
-      type: 'table_row', cols: [{ type: 'table_cell', children: [small] }, { type: 'table_cell', children: [] }],
+      type: 'table_row', key: key(), cols: [{ type: 'table_cell', key: key(), children: [{ ...small, key: key() }] }, { type: 'table_cell', key: key(), children: [] }],
     }] } },
   ] },
 }
@@ -45,7 +49,7 @@ async function assertBaseline(image: Locator) {
   assert.ok(Math.abs(difference) < 1, `image bottom differs from the text baseline by ${difference}px`)
 }
 
-for (const engine of [chromium, firefox]) {
+for (const engine of [chromium, firefox, webkit]) {
   test(`inline reader and editor image views in ${engine.name()}`, {
     skip: existsSync(engine.executablePath()) ? false : `${engine.name()} is not installed`,
   }, async t => {
@@ -61,11 +65,11 @@ for (const engine of [chromium, firefox]) {
           return `
             import { createElement } from 'react'
             import { createRoot } from 'react-dom/client'
-            import { Schema } from 'prosemirror-model'
+            import { bodyToDoc } from '/src/editor/adapter.ts'
             import { EditorState } from 'prosemirror-state'
             import { EditorView } from 'prosemirror-view'
             import { DocumentContent } from '/src/reader/DocumentContent.tsx'
-            import { imageSpec, inlineImageView } from '/src/editor/imageBlock.ts'
+            import { inlineImageView } from '/src/editor/imageBlock.ts'
             import '/src/reader/document.css'
             import '/src/editor/imageBlock.css'
             import '/src/editor/richtext.css'
@@ -75,23 +79,18 @@ for (const engine of [chromium, firefox]) {
             const renderReader = tabId => root.render(createElement(DocumentContent, { key: tabId, body, tabId }))
             renderReader(1)
             window.remountReader = () => renderReader(2)
-            const schema = new Schema({ nodes: {
-              doc: { content: 'paragraph+' },
-              paragraph: { content: 'inline*', toDOM: () => ['p', 0] },
-              text: { group: 'inline' },
-              inline_image: { group: 'inline', inline: true, attrs: imageSpec.attrs, selectable: true, toDOM: () => ['span'] },
-            } })
-            const paragraphs = ${JSON.stringify(images)}.map(image => schema.node('paragraph', null, [
-              schema.text('前'), schema.node('inline_image', image), schema.text('後'),
-            ]))
-            paragraphs.push(schema.node('paragraph', null, [schema.node('inline_image', ${JSON.stringify({ ...images[1], alt: '画像だけ' })})]))
-            const doc = schema.node('doc', null, paragraphs)
+            const doc = bodyToDoc(body)
+            doc.check()
+            let firstImage
+            doc.descendants((node, pos) => {
+              if (node.type.name === 'inline_image') firstImage ??= pos
+            })
             const view = new EditorView(document.querySelector('#editor'), {
               state: EditorState.create({ doc }), nodeViews: { inline_image: inlineImageView },
               attributes: { class: 'reader-content richtext-body' },
             })
-            window.updateEditorThumbnail = () => view.dispatch(view.state.tr.setNodeMarkup(2, undefined, {
-              ...view.state.doc.nodeAt(2).attrs, thumbnail: { width: '24px' }, alt: '変更後の原寸',
+            window.updateEditorThumbnail = () => view.dispatch(view.state.tr.setNodeMarkup(firstImage, undefined, {
+              ...view.state.doc.nodeAt(firstImage).attrs, thumbnail: { width: '24px' }, alt: '変更後の原寸',
             }))
           `
         },
@@ -123,7 +122,8 @@ for (const engine of [chromium, firefox]) {
     await expect(reader.locator('td .reader-inline-image')).toHaveCount(1)
     await expect(reader.locator('td').last()).toBeEmpty()
     await expect(reader.locator('.reader-inline-image')).toHaveCount(6)
-    await expect(editor.locator('.editor-inline-image')).toHaveCount(5)
+    await expect(editor.locator('.editor-inline-image')).toHaveCount(6)
+    await expect(editor.locator('td .editor-inline-image')).toHaveCount(1)
     for (const scope of [reader, editor]) {
       await expect(scope.locator('figcaption')).toHaveCount(0)
       await expect(scope.getByText(small.element_description)).toHaveCount(0)
@@ -145,7 +145,9 @@ for (const engine of [chromium, firefox]) {
     }
     const trigger = reader.getByRole('button', { name: '画像ビューワを開く（原寸）' }).first()
     const dialog = page.getByRole('dialog', { name: '画像ビューワ' })
-    await editor.getByAltText('原寸').click()
+    await editor.locator('td').getByAltText('原寸').click()
+    await expect(editor.locator('td .editor-inline-image.ProseMirror-selectednode')).toHaveCount(1)
+    await editor.getByAltText('原寸').first().click()
     await expect(editor.locator('.editor-inline-image.ProseMirror-selectednode')).toHaveCount(1)
     await page.keyboard.press('ArrowRight')
     await expect(editor.locator('.editor-inline-image.ProseMirror-selectednode')).toHaveCount(0)
