@@ -423,6 +423,9 @@ struct Nodes {
 #[derive(Deserialize)]
 struct NodeSummary {
   node_handle: String,
+  #[serde(rename = "type")]
+  kind: String,
+  parent: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -576,9 +579,13 @@ impl Api {
         None,
       )
       .await?;
+    // Exercise the inline-image subtree when one is present and the
+    // search did not already select a node.
     let node = nodes
       .nodes
-      .first()
+      .iter()
+      .find(|node| node.kind == "inline_image")
+      .or_else(|| nodes.nodes.first())
       .context("Nodes returned an empty list")?;
     let key = target.node.unwrap_or(&node.node_handle);
     ensure!(
@@ -601,6 +608,22 @@ impl Api {
       )
       .await?;
     let body = ssdf_json(&ssdf)?;
+    let expected = sousarc_ssdf::external::nodes(&ssdf, None)
+      .map_err(|_| {
+      anyhow!("Could not inspect the SSDF nodes")
+    })?;
+    ensure!(
+      nodes.nodes.len() == expected.len()
+        && nodes.nodes.iter().zip(&expected).all(
+          |(actual, expected)| {
+            expected["node_handle"] == actual.node_handle
+              && expected["type"] == actual.kind
+              && expected["parent"].as_str()
+                == actual.parent.as_deref()
+          }
+        ),
+      "Node list differs from the SSDF tree"
+    );
     ensure!(
       find_node(&body["doc-root"], key) == Some(&subtree),
       "Node subtree differs from the SSDF document"
@@ -612,6 +635,7 @@ impl Api {
 
     for (format, media_type) in [
       ("markdown", "text/markdown"),
+      ("text", "text/plain"),
       ("html", "text/html"),
       ("json", JSON),
     ] {

@@ -1068,92 +1068,108 @@ async fn invalid_intermediate_subtree_cannot_be_masked_by_a_later_operation()
 #[tokio::test]
 async fn only_browser_can_introduce_owned_images_and_deleted_refs_survive()
  {
-  let f =
-    Fixture::new(Arc::new(Memory::default()), user("writer"))
-      .await;
-  let key = Uuid::now_v7();
-  let owner = &f.access.user;
-  let mut document = f.doc.clone();
-  document["schema_version"] = json!(9);
-  let node_key =
-    document["doc-root"]["children"][0]["key"].clone();
-  document["doc-root"]["children"][0] = json!({
-    "type":"table","header":{"metadata":{"key":node_key},"settings":{}},
-    "body":{"rows":[{"type":"table_row","key":"AAAAAAAAAAE","cols":[
-      {"type":"table_cell","key":"AAAAAAAAAAI","children":[{
-        "type":"image","key":"AAAAAAAAAAM","image_key":key,
-        "viewer_enabled":true,"alt":"月影","element_description":"観察記録"
-      }]}
-    ]}]}
-  });
-  let app = editor::writer_app(&f.store, MAX_BYTES);
-  let path = f.path("/edit");
-  let request = UpdateDocument {
-    links: None,
-    tag_changes: Default::default(),
-    short_summary: None,
-    overview_markdown: None,
-    request_id: "insert-image".into(),
-    base_revision: "0".into(),
-    title: None,
-    body: Some(
-      serde_json::from_value::<Document>(document.clone())
-        .unwrap(),
-    ),
-  };
-  let record =
-    |owner: &User| format!("images/{}/item/{key}", owner.key);
-  let mut batch = Batch::default();
-  put(&mut batch, record(&user("stranger")), vec![1]);
-  assert!(f.store.commit(batch).await.unwrap());
-  assert_eq!(
-    editor::post(&app, &path, Some(owner), &request)
-      .await
-      .status(),
-    StatusCode::NOT_FOUND
-  );
-  let mut batch = Batch::default();
-  put(&mut batch, record(owner), vec![1]);
-  assert!(f.store.commit(batch).await.unwrap());
-  let external = json!({"request_id":"external-image","base_revision":"0","body":document});
-  assert_eq!(f.patch(&external).await.0, StatusCode::FORBIDDEN);
-  assert_eq!(
-    editor::post(&app, &path, Some(owner), &request)
-      .await
-      .status(),
-    StatusCode::OK
-  );
-  let mut batch = Batch::default();
-  batch.writes.push((record(owner), None));
-  assert!(f.store.commit(batch).await.unwrap());
-  document["doc-root"]["children"][0]["body"]["rows"][0]["cols"]
-    [0]["children"][0]["alt"] = json!("保存される代替テキスト");
-  let keep = json!({"request_id":"preserve","base_revision":"1","body":document});
-  assert_eq!(f.patch(&keep).await.0, StatusCode::OK);
-  assert_eq!(f.stored().await, document);
-  let edit = json!({"request_id":"edit-image","base_revision":"2","operations":[
-    {"op":"replace","target":"AAAAAAAAAAM","node":{
-      "type":"image","image_key":key,"viewer_enabled":false,"alt":"変更","element_description":"観察記録"
-    }}
-  ]});
-  assert_eq!(f.edit(&edit).await.0, StatusCode::OK);
-  let edited = f.stored().await;
-  let image = &edited["doc-root"]["children"][0]["body"]["rows"]
-    [0]["cols"][0]["children"][0];
-  assert_eq!(image["image_key"], key.to_string());
-  assert_eq!(image["key"], "AAAAAAAAAAM");
-  assert_eq!(image["alt"], "変更");
-  assert_eq!(image["viewer_enabled"], false);
+  for inline in [true, false] {
+    let f =
+      Fixture::new(Arc::new(Memory::default()), user("writer"))
+        .await;
+    let key = Uuid::now_v7();
+    let owner = &f.access.user;
+    let mut document = f.doc.clone();
+    document["schema_version"] = json!(9);
+    let node_key =
+      document["doc-root"]["children"][0]["key"].clone();
+    let image_type =
+      if inline { "inline_image" } else { "image" };
+    let image = json!({
+      "type":image_type,"key":"AAAAAAAAAAM","image_key":key,
+      "viewer_enabled":true,"alt":"月影","element_description":"観察記録"
+    });
+    document["doc-root"]["children"][0] = if inline {
+      json!({
+        "type":"table","header":{"metadata":{"key":node_key},"settings":{}},
+        "body":{"rows":[{"type":"table_row","key":"AAAAAAAAAAE","cols":[
+          {"type":"table_cell","key":"AAAAAAAAAAI","children":[image]}
+        ]}]}
+      })
+    } else {
+      image
+    };
+    let image_path = if inline {
+      "/doc-root/children/0/body/rows/0/cols/0/children/0"
+    } else {
+      "/doc-root/children/0"
+    };
+    let app = editor::writer_app(&f.store, MAX_BYTES);
+    let path = f.path("/edit");
+    let request = UpdateDocument {
+      links: None,
+      tag_changes: Default::default(),
+      short_summary: None,
+      overview_markdown: None,
+      request_id: "insert-image".into(),
+      base_revision: "0".into(),
+      title: None,
+      body: Some(
+        serde_json::from_value::<Document>(document.clone())
+          .unwrap(),
+      ),
+    };
+    let record =
+      |owner: &User| format!("images/{}/item/{key}", owner.key);
+    let mut batch = Batch::default();
+    put(&mut batch, record(&user("stranger")), vec![1]);
+    assert!(f.store.commit(batch).await.unwrap());
+    assert_eq!(
+      editor::post(&app, &path, Some(owner), &request)
+        .await
+        .status(),
+      StatusCode::NOT_FOUND
+    );
+    let mut batch = Batch::default();
+    put(&mut batch, record(owner), vec![1]);
+    assert!(f.store.commit(batch).await.unwrap());
+    let external = json!({"request_id":"external-image","base_revision":"0","body":document});
+    assert_eq!(
+      f.patch(&external).await.0,
+      StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+      editor::post(&app, &path, Some(owner), &request)
+        .await
+        .status(),
+      StatusCode::OK
+    );
+    let mut batch = Batch::default();
+    batch.writes.push((record(owner), None));
+    assert!(f.store.commit(batch).await.unwrap());
+    document.pointer_mut(image_path).unwrap()["alt"] =
+      json!("保存される代替テキスト");
+    let keep = json!({"request_id":"preserve","base_revision":"1","body":document});
+    assert_eq!(f.patch(&keep).await.0, StatusCode::OK);
+    assert_eq!(f.stored().await, document);
+    let edit = json!({"request_id":"edit-image","base_revision":"2","operations":[
+      {"op":"replace","target":"AAAAAAAAAAM","node":{
+        "type":image_type,"image_key":key,"viewer_enabled":false,"alt":"変更","element_description":"観察記録"
+      }}
+    ]});
+    assert_eq!(f.edit(&edit).await.0, StatusCode::OK);
+    let edited = f.stored().await;
+    let image = edited.pointer(image_path).unwrap();
+    assert_eq!(image["image_key"], key.to_string());
+    assert_eq!(image["key"], "AAAAAAAAAAM");
+    assert_eq!(image["alt"], "変更");
+    assert_eq!(image["viewer_enabled"], false);
+  }
 }
 
 #[tokio::test]
-async fn table_edits_follow_rows_cols_and_cell_blocks_and_keep_keys()
+async fn table_edits_follow_rows_cols_and_cell_inlines_and_keep_keys()
  {
   let f =
     Fixture::new(Arc::new(Memory::default()), user("writer"))
       .await;
   let ids = f.ids("table-ids", 6).await;
-  let [table, row, cell, paragraph, text, second_row] =
+  let [table, row, cell, strong, text, second_row] =
     ids["temp_ids"].as_array().unwrap().as_slice()
   else {
     panic!("expected six reserved IDs");
@@ -1163,7 +1179,7 @@ async fn table_edits_follow_rows_cols_and_cell_blocks_and_keep_keys()
       "type":"table","header":{"metadata":{"key":table,"id":"moon"},"settings":{}},
       "body":{"rows":[{"type":"table_row","key":row,"cols":[
         {"type":"table_cell","key":cell,"colspan":2,"rowspan":2,"children":[
-          {"type":"paragraph","key":paragraph,"children":[
+          {"type":"strong","key":strong,"children":[
             {"type":"text","key":text,"text":"old"}
           ]}
         ]},
@@ -1174,13 +1190,13 @@ async fn table_edits_follow_rows_cols_and_cell_blocks_and_keep_keys()
       "type":"table_row","key":second_row,"cols":[{"type":"dummy","count":2}]
     }},
     {"op":"replace","target":text,"node":{"type":"text","text":"月影"}},
-    {"op":"insert","target":paragraph,"position":"after","node":{"type":"paragraph","children":[
-      {"type":"link","href":format!("sarcdoc:{}#{}",f.book.key,table.as_str().unwrap()),"children":[]}
-    ]}},
-    {"op":"insert","target":cell,"position":"before","node":{"type":"table_cell","children":[{"type":"paragraph","children":[]}]}},
-    {"op":"insert","target":second_row,"position":"first_child","node":{"type":"table_cell","children":[{"type":"paragraph","children":[]}]}},
+    {"op":"insert","target":strong,"position":"after","node":{
+      "type":"link","href":format!("sarcdoc:{}#{}",f.book.key,table.as_str().unwrap()),"children":[]
+    }},
+    {"op":"insert","target":cell,"position":"before","node":{"type":"table_cell","children":[]}},
+    {"op":"insert","target":second_row,"position":"first_child","node":{"type":"table_cell","children":[]}},
     {"op":"insert","target":table,"position":"last_child","node":{"type":"table_row","cols":[
-      {"type":"table_cell","colspan":3,"children":[{"type":"paragraph","children":[]}]},
+      {"type":"table_cell","colspan":3,"children":[]},
       {"type":"dummy","count":2}
     ]}}
   ]});
@@ -1200,12 +1216,12 @@ async fn table_edits_follow_rows_cols_and_cell_blocks_and_keep_keys()
   );
   assert_eq!(rows[0]["key"], *key(row));
   assert_eq!(rows[0]["cols"][1]["key"], *key(cell));
-  let blocks = &rows[0]["cols"][1]["children"];
-  assert_eq!(blocks[0]["key"], *key(paragraph));
-  assert_eq!(blocks[0]["children"][0]["key"], *key(text));
-  assert_eq!(blocks[0]["children"][0]["text"], "月影");
+  let inlines = &rows[0]["cols"][1]["children"];
+  assert_eq!(inlines[0]["key"], *key(strong));
+  assert_eq!(inlines[0]["children"][0]["key"], *key(text));
+  assert_eq!(inlines[0]["children"][0]["text"], "月影");
   assert_eq!(
-    blocks[1]["children"][0]["href"],
+    inlines[1]["href"],
     format!(
       "sarcdoc:{}#{}",
       f.book.key,
@@ -1254,7 +1270,7 @@ async fn malformed_tables_and_non_v9_bodies_are_rejected_atomically()
   let table = json!({
     "type":"table","header":{"metadata":{"key":temp},"settings":{}},
     "body":{"rows":[{"type":"table_row","cols":[
-      {"type":"table_cell","colspan":2,"children":[{"type":"paragraph","children":[]}]},
+      {"type":"table_cell","colspan":2,"children":[]},
       {"type":"dummy","count":1}
     ]}]}
   });
@@ -1270,11 +1286,13 @@ async fn malformed_tables_and_non_v9_bodies_are_rejected_atomically()
   invalid.push(malformed);
   let mut malformed = table.clone();
   malformed["body"]["rows"][0]["cols"][0]["children"] =
-    json!([]);
+    json!([{"type":"paragraph","children":[]}]);
   invalid.push(malformed);
   let mut malformed = table.clone();
-  malformed["body"]["rows"][0]["cols"][0]["children"] =
-    json!([{"type":"text","text":"old format"}]);
+  malformed["body"]["rows"][0]["cols"][0]["children"] = json!([{"type":"image","image_key":"019b2a41-72c4-7000-8000-123456789abc","viewer_enabled":true,"alt":"","element_description":""}]);
+  invalid.push(malformed);
+  let mut malformed = table.clone();
+  malformed["body"]["rows"][0]["cols"][0]["children"] = json!([{"type":"strong","children":[{"type":"inline_image","image_key":"019b2a41-72c4-7000-8000-123456789abc","viewer_enabled":true,"alt":"","element_description":""}]}]);
   invalid.push(malformed);
   let mut malformed = table.clone();
   malformed["header"]["settings"]["header_position"] =
@@ -1322,10 +1340,18 @@ async fn malformed_tables_and_non_v9_bodies_are_rejected_atomically()
   for (target, node) in [
     (
       &row["key"],
-      json!({"type":"table_cell","children":[{"type":"image","image_key":"019b2a41-72c4-7000-8000-123456789abc","viewer_enabled":true,"alt":"","element_description":""}]}),
+      json!({"type":"table_cell","children":[{"type":"inline_image","image_key":"019b2a41-72c4-7000-8000-123456789abc","viewer_enabled":true,"alt":"","element_description":""}]}),
     ),
     (
       &cell["key"],
+      json!({"type":"inline_image","image_key":"019b2a41-72c4-7000-8000-123456789abc","viewer_enabled":true,"alt":"","element_description":""}),
+    ),
+    (
+      &stored["doc-root"]["children"][0]["key"],
+      json!({"type":"inline_image","image_key":"019b2a41-72c4-7000-8000-123456789abc","viewer_enabled":true,"alt":"","element_description":""}),
+    ),
+    (
+      &stored["doc-root"]["anchor"],
       json!({"type":"image","image_key":"019b2a41-72c4-7000-8000-123456789abc","viewer_enabled":true,"alt":"","element_description":""}),
     ),
   ] {

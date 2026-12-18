@@ -246,7 +246,7 @@
       "patch": {
         "operationId": "editNodes",
         "summary": "ノード操作を原子的に保存",
-        "description": "SSDF v9 の部分木を順番に編集します。新規ノードの key、節の anchor、表の header.metadata.key は省略するか、予約した仮IDを指定できます。置換では対象のキーを引き継ぎます。表の子配列は body.rows、行の子配列は cols、実セルの子配列は children です。dummy はキー・ハンドルを持ちません。バッチ終了時に表の結合座標を含む本文全体を検証します。画像参照は編集前の同じ文書にある画像UUIDを使用できます。",
+        "description": "SSDF v9 の部分木を順番に編集します。新規ノードの key、節の anchor、表の header.metadata.key は省略するか、予約した仮IDを指定できます。置換では対象のキーを引き継ぎます。表の子配列は body.rows、行の子配列は cols、実セルのインライン配列は children です。dummy はキー・ハンドルを持ちません。バッチ終了時に表の結合座標を含む本文全体を検証します。画像参照は編集前の同じ文書にある画像UUIDを使用できます。",
         "parameters": [
           {
             "name": "h",
@@ -426,7 +426,7 @@
       "get": {
         "operationId": "exportDocument",
         "summary": "全文・ノード・メタデータを変換",
-        "description": "画像ブロックは Markdown・HTML・平文に代替テキストと要素説明を出力します。画像そのものの取得には所有者のログインセッションが必要です。",
+        "description": "ブロック画像とインライン画像は Markdown・HTML・平文に代替テキストと要素説明を出力します。原本のURLや画像UUIDは出力しません。画像そのものの取得には所有者のログインセッションが必要です。",
         "parameters": [
           {
             "name": "h",
@@ -2341,6 +2341,7 @@
               "code_block",
               "horizontal_rule",
               "image",
+              "inline_image",
               "text",
               "code",
               "strong",
@@ -2389,7 +2390,10 @@
             "if": {
               "properties": {
                 "type": {
-                  "const": "image"
+                  "enum": [
+                    "image",
+                    "inline_image"
+                  ]
                 }
               }
             },
@@ -2406,19 +2410,167 @@
                     "quote",
                     "list_item",
                     "collapse",
-                    "box",
+                    "box"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "children": {
+                  "items": {
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "section",
+                          "paragraph",
+                          "collapse",
+                          "box",
+                          "quote",
+                          "list",
+                          "table",
+                          "code_block",
+                          "horizontal_rule",
+                          "image"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "paragraph",
                     "table_cell"
                   ]
                 }
               }
             },
-            "else": {
+            "then": {
               "properties": {
                 "children": {
                   "items": {
-                    "$ref": "#/components/schemas/NonImageNode"
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "inline_image",
+                          "text",
+                          "code",
+                          "strong",
+                          "emphasis",
+                          "italic",
+                          "small",
+                          "strike",
+                          "ruby",
+                          "text_color",
+                          "background_color",
+                          "link"
+                        ]
+                      }
+                    }
                   }
                 }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "strong",
+                    "emphasis",
+                    "italic",
+                    "small",
+                    "strike",
+                    "ruby",
+                    "text_color",
+                    "background_color",
+                    "link"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "children": {
+                  "items": {
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "text",
+                          "code",
+                          "strong",
+                          "emphasis",
+                          "italic",
+                          "small",
+                          "strike",
+                          "ruby",
+                          "text_color",
+                          "background_color",
+                          "link"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "list"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "children": {
+                  "items": {
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "list_item"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "text",
+                    "code",
+                    "code_block",
+                    "image",
+                    "inline_image",
+                    "horizontal_rule",
+                    "table",
+                    "table_row",
+                    "dummy"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "children"
+                ]
               }
             }
           },
@@ -2764,15 +2916,24 @@
                   "properties": {
                     "type": {
                       "enum": [
-                        "paragraph",
-                        "image"
+                        "inline_image",
+                        "text",
+                        "code",
+                        "strong",
+                        "emphasis",
+                        "italic",
+                        "small",
+                        "strike",
+                        "ruby",
+                        "text_color",
+                        "background_color",
+                        "link"
                       ]
                     }
                   }
                 }
               ]
-            },
-            "minItems": 1
+            }
           }
         },
         "required": [
@@ -2780,7 +2941,7 @@
           "children"
         ],
         "additionalProperties": false,
-        "description": "実セル。結合の面積は65,536以内。未指定の rowspan、colspan は1。段落または画像を1件以上持ち、空セルは空段落1件で表す。"
+        "description": "実セル。結合の面積は65,536以内。未指定の rowspan、colspan は1。children は段落と同じインライン配列。空セルは空配列で表し、改行はテキスト内の LF。"
       },
       "TableDummy": {
         "type": "object",
@@ -2803,10 +2964,13 @@
       },
       "ImageNode": {
         "type": "object",
-        "description": "SSDF v9 の画像ブロック。表の実セルにも置けます。同じ画像UUIDを複数のノードで参照できます。",
+        "description": "SSDF v9 の画像。image はブロック専用、inline_image は段落・実セルの直下専用。同じ画像UUIDを複数のノードで参照できます。",
         "properties": {
           "type": {
-            "const": "image"
+            "enum": [
+              "image",
+              "inline_image"
+            ]
           },
           "key": {
             "type": "string"
@@ -2830,7 +2994,7 @@
           },
           "element_description": {
             "type": "string",
-            "description": "画像下とビューワのキャプション。半角換算で200単位まで。空欄可。"
+            "description": "キャプション（ブロック画像は画像下にも表示）。半角換算で200単位まで。空欄可。"
           },
           "thumbnail": {
             "type": "object",
@@ -2859,15 +3023,6 @@
         "type": "string",
         "description": "0 より大きい整数部1〜5桁、小数部1〜3桁（省略可）の10進数と、小文字の px または em。",
         "pattern": "^(?=[0-9.]*[1-9])[0-9]{1,5}(?:\\.[0-9]{1,3})?(?:px|em)(?![\\s\\S])"
-      },
-      "NonImageNode": {
-        "not": {
-          "properties": {
-            "type": {
-              "const": "image"
-            }
-          }
-        }
       },
       "NodeSummary": {
         "type": "object",

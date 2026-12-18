@@ -13,7 +13,7 @@ impl<'a> Renderer<'a> {
     header: Option<&TableHeader>,
     rows: &[Row],
   ) -> std::fmt::Result {
-    // GFM tables cannot represent captions, multiple blocks, missing headers,
+    // GFM tables cannot represent captions, missing headers,
     // column headers, or merged cells. Use the same HTML table in both exports.
     let arena = Arena::new();
     let renderer = Renderer {
@@ -101,7 +101,7 @@ impl<'a> Renderer<'a> {
         }
         open.push('>');
         renderer.raw(table, open);
-        renderer.blocks(table, children);
+        renderer.inlines(table, children);
         renderer.raw(
           table,
           if scope.is_some() { "</th>" } else { "</td>" },

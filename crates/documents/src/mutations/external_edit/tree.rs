@@ -377,9 +377,9 @@ mod tests {
       "type":"table","header":{"metadata":{"key":"tmp:table"},"settings":{}},
       "body":{"rows":[{"type":"table_row","cols":[
         {"type":"dummy","count":2},
-        {"type":"table_cell","key":"tmp:cell","children":[{"type":"paragraph","children":[
+        {"type":"table_cell","key":"tmp:cell","children":[
           {"type":"link","href":format!("sarcdoc:{doc}#tmp:table"),"children":[]}
-        ]}]}
+        ]}
       ]}]}
     });
     let mut ids = Identities {
@@ -393,7 +393,7 @@ mod tests {
     let mut keys = HashSet::new();
     visit_keys(&table, &mut keys);
     assert_eq!(keys, ids.allocated);
-    assert_eq!(keys.len(), 5);
+    assert_eq!(keys.len(), 4);
     assert_eq!(
       identity(&table),
       Some(ids.temps["tmp:table"].as_str())
@@ -411,7 +411,7 @@ mod tests {
     let cols = &table["body"]["rows"][0]["cols"];
     assert_eq!(cols[0], json!({"type":"dummy","count":2}));
     assert_eq!(
-      cols[1]["children"][0]["children"][0]["href"],
+      cols[1]["children"][0]["href"],
       format!("sarcdoc:{doc}#{}", ids.temps["tmp:table"])
     );
   }

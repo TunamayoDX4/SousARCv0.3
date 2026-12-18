@@ -78,13 +78,9 @@ impl Text {
       Node::Block(Block::HorizontalRule { .. }) => {
         self.block("---")
       }
-      Node::Block(Block::Image {
-        alt,
-        element_description,
-        ..
-      }) => {
-        self.block(alt);
-        self.block(element_description);
+      Node::Block(Block::Image(image)) => {
+        self.block(&image.alt);
+        self.block(&image.element_description);
       }
       Node::Block(Block::Code { text, .. }) => self.block(text),
       Node::Block(Block::Table { header, body }) => {
@@ -107,7 +103,9 @@ impl Text {
         }
         self.block(&table);
       }
-      Node::Cell(Cell::TableCell { .. }) => self.children(node),
+      Node::Cell(Cell::TableCell { children, .. }) => {
+        self.block(&export_inline_text(children));
+      }
       Node::Cell(Cell::Dummy { .. }) => {}
       Node::Row(row) => {
         self.block(&row_text(row, export_inline_text))

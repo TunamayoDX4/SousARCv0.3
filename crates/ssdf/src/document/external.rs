@@ -87,7 +87,7 @@ impl Subtree {
       Some(
         "text" | "code" | "strong" | "emphasis" | "italic"
         | "small" | "strike" | "link" | "ruby" | "text_color"
-        | "background_color",
+        | "background_color" | "inline_image",
       ) => Self::Inline(Inline::deserialize(body)?),
       _ => bail!("unknown SSDF subtree type"),
     })
@@ -121,8 +121,8 @@ impl<'a> Node<'a> {
       Self::Block(Block::HorizontalRule { key }) => {
         (key, "horizontal_rule", None)
       }
-      Self::Block(Block::Image { key, .. }) => {
-        (key, "image", None)
+      Self::Block(Block::Image(image)) => {
+        (&image.key, "image", None)
       }
       Self::Block(Block::Code { key, .. }) => {
         (key, "code_block", None)
@@ -136,6 +136,9 @@ impl<'a> Node<'a> {
       Self::Block(Block::Box { key, .. }) => (key, "box", None),
       Self::Block(Block::List { key, .. }) => {
         (key, "list", None)
+      }
+      Self::Inline(Inline::InlineImage(image)) => {
+        (&image.key, "inline_image", None)
       }
       Self::Inline(Inline::Text { key, .. }) => {
         (key, "text", None)
@@ -211,10 +214,8 @@ impl<'a> Node<'a> {
         Self::Row(Row::TableRow { cols, .. }) => {
           cols.get(index).map(Self::Cell)
         }
-        Self::Cell(Cell::TableCell { children, .. }) => {
-          children.get(index).map(Self::Block)
-        }
-        Self::Block(Block::Paragraph { children, .. }) => {
+        Self::Cell(Cell::TableCell { children, .. })
+        | Self::Block(Block::Paragraph { children, .. }) => {
           children.get(index).map(Self::Inline)
         }
         Self::Inline(inline) => {
@@ -223,7 +224,7 @@ impl<'a> Node<'a> {
         Self::Block(
           Block::Code { .. }
           | Block::HorizontalRule { .. }
-          | Block::Image { .. },
+          | Block::Image(_),
         )
         | Self::Cell(Cell::Dummy { .. }) => None,
       })

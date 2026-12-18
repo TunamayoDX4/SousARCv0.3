@@ -84,13 +84,9 @@ impl Snippet {
         self.push(&inline_text(children))
       }
       Block::HorizontalRule { .. } => Continue(()),
-      Block::Image {
-        alt,
-        element_description,
-        ..
-      } => {
-        self.push(alt)?;
-        self.push(element_description)
+      Block::Image(image) => {
+        self.push(&image.alt)?;
+        self.push(&image.element_description)
       }
       Block::Code { text, .. } => self.push(text),
       Block::Quote { children, .. } => {
@@ -153,6 +149,11 @@ pub(super) fn collect_inline_text(
       match node {
         Inline::Text { text, .. }
         | Inline::Code { text, .. } => output.push_str(text),
+        Inline::InlineImage(image) => append_image_text(
+          output,
+          &image.alt,
+          &image.element_description,
+        ),
         Inline::Ruby {
           reading, children, ..
         } => {
@@ -187,33 +188,23 @@ pub(super) fn row_text(
 }
 
 pub(super) fn cell_text(
-  children: &[Block],
+  children: &[Inline],
   render_inline: fn(&[Inline]) -> String,
 ) -> String {
-  let mut parts = Vec::new();
-  for block in children {
-    match block {
-      Block::Paragraph { children, .. } => {
-        parts.push(render_inline(children))
-      }
-      Block::Image {
-        alt,
-        element_description,
-        ..
-      } => {
-        parts.extend(
-          [alt.clone(), element_description.clone()]
-            .into_iter()
-            .filter(|text| !text.is_empty()),
-        );
-      }
-      _ => unreachable!(
-        "validated table cell has only paragraph and image children"
-      ),
-    }
-  }
   // A line break or tab inside a cell must not look like a row or cell boundary.
-  single_line_text(&parts.join(" "))
+  single_line_text(&render_inline(children))
+}
+
+pub(super) fn append_image_text(
+  output: &mut String,
+  alt: &str,
+  description: &str,
+) {
+  output.push_str(alt);
+  if !alt.is_empty() && !description.is_empty() {
+    output.push(' ');
+  }
+  output.push_str(description);
 }
 
 pub(crate) fn single_line_text(text: &str) -> String {

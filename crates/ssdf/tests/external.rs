@@ -155,7 +155,7 @@ fn inline_breaks_survive_html_and_markdown_exports() {
   let body = serde_json::to_value(document(json!([
     {"type":"paragraph","children":inlines},
     {"type":"table","header":{"metadata":{},"settings":{}},"body":{"rows":[
-      {"type":"table_row","cols":[{"type":"table_cell","children":[{"type":"paragraph","children":inlines}]}]}
+      {"type":"table_row","cols":[{"type":"table_cell","children":inlines}]}
     ]}},
     {"type":"code_block","language":"rust","text":"<literal>\n\nnext\n"}
   ]))).unwrap();
@@ -310,18 +310,18 @@ fn complex_document() -> Document {
       "settings":{"header_position":"first_column"}
     },"body":{"rows":[
       {"type":"table_row","cols":[
-        {"type":"table_cell","rowspan":2,"children":[paragraph("Left")]},
-        {"type":"table_cell","colspan":2,"children":[paragraph("wide")]},
+        {"type":"table_cell","rowspan":2,"children":[text("Left")]},
+        {"type":"table_cell","colspan":2,"children":[text("wide")]},
         {"type":"dummy","count":1}
       ]},
       {"type":"table_row","cols":[
         {"type":"dummy","count":1},
-        {"type":"table_cell","children":[paragraph("one")]},
-        {"type":"table_cell","children":[paragraph("two")]}
+        {"type":"table_cell","children":[text("one")]},
+        {"type":"table_cell","children":[text("two")]}
       ]},
       {"type":"table_row","cols":[
-        {"type":"table_cell","children":[paragraph("New left")]},
-        {"type":"table_cell","colspan":2,"children":[paragraph("last")]},
+        {"type":"table_cell","children":[text("New left")]},
+        {"type":"table_cell","colspan":2,"children":[text("last")]},
         {"type":"dummy","count":1}
       ]}
     ]}}
@@ -431,9 +431,9 @@ fn standalone_formats_preserve_structure_and_only_emit_allowed_active_markup()
       "<table",
       "<caption>Caption &lt;&amp;&gt;<br>Detail &lt;&amp;&gt;<br>line</caption>",
       "data-table-id=\"moon_1\"",
-      "<th scope=\"row\" rowspan=\"2\"><p>Left</p></th><td colspan=\"2\"><p>wide</p></td>",
-      "<tr><td><p>one</p></td><td><p>two</p></td></tr>",
-      "<th scope=\"row\"><p>New left</p></th>",
+      "<th scope=\"row\" rowspan=\"2\">Left</th><td colspan=\"2\">wide</td>",
+      "<tr><td>one</td><td>two</td></tr>",
+      "<th scope=\"row\">New left</th>",
     ] {
       assert!(
         compact.contains(present),
@@ -459,7 +459,7 @@ fn standalone_formats_preserve_structure_and_only_emit_allowed_active_markup()
     let html =
       render(&metadata, Some(item), "node", "html").unwrap();
     assert!(html.replace('\n', "").contains(
-      "<table><tbody><tr><td rowspan=\"2\"><p>Left</p></td>"
+      "<table><tbody><tr><td rowspan=\"2\">Left</td>"
     ));
     assert!(!html.contains("bold overview"));
     assert!(!html.contains("&lt;Title&gt;"));
@@ -505,8 +505,8 @@ fn a_merged_table_in_a_quote_keeps_a_head_and_covered_rows() {
   let body = serde_json::to_value(document(json!([
     {"type":"quote","children":[
       {"type":"table","header":{"metadata":{},"settings":{"header_position":"first_row"}},"body":{"rows":[
-        {"type":"table_row","cols":[{"type":"table_cell","colspan":2,"children":[paragraph("Header")]},{"type":"dummy","count":1}]},
-        {"type":"table_row","cols":[{"type":"table_cell","rowspan":2,"colspan":2,"children":[paragraph("Data")]},{"type":"dummy","count":1}]},
+        {"type":"table_row","cols":[{"type":"table_cell","colspan":2,"children":[text("Header")]},{"type":"dummy","count":1}]},
+        {"type":"table_row","cols":[{"type":"table_cell","rowspan":2,"colspan":2,"children":[text("Data")]},{"type":"dummy","count":1}]},
         {"type":"table_row","cols":[{"type":"dummy","count":2}]}
       ]}}
     ]}
@@ -521,8 +521,8 @@ fn a_merged_table_in_a_quote_keeps_a_head_and_covered_rows() {
   ] {
     assert!(html.contains("<blockquote>\n<table"), "{html}");
     let compact = html.replace('\n', "").replace("&#10;", "");
-    assert!(compact.contains("<thead><tr><th scope=\"col\" colspan=\"2\"><p>Header</p></th></tr></thead>"));
-    assert!(compact.contains("<tbody><tr><td rowspan=\"2\" colspan=\"2\"><p>Data</p></td></tr><tr></tr></tbody>"));
+    assert!(compact.contains("<thead><tr><th scope=\"col\" colspan=\"2\">Header</th></tr></thead>"));
+    assert!(compact.contains("<tbody><tr><td rowspan=\"2\" colspan=\"2\">Data</td></tr><tr></tr></tbody>"));
   }
 }
 
@@ -577,7 +577,7 @@ fn v9_table_handles_and_exports_survive_covered_coordinates() {
   const TABLE: &str = "AAAAAAAAAAE";
   const ROW: &str = "AAAAAAAAAAg";
   const CELL: &str = "AAAAAAAAAAk";
-  const PARAGRAPH: &str = "AAAAAAAAAAo";
+  const TEXT: &str = "AAAAAAAAAAs";
   const IMAGE: &str = "AAAAAAAAAAw";
   const ASSET: &str = "019b2a41-72c4-7000-8000-123456789abc";
   let body = json!({"schema_version":9,"doc-root":{
@@ -585,17 +585,17 @@ fn v9_table_handles_and_exports_survive_covered_coordinates() {
       {"type":"table","header":{"metadata":{"key":TABLE,"id":"moon","display_name":"Moons","description":"Observation details"},"settings":{}},"body":{"rows":[
         {"type":"table_row","key":"AAAAAAAAAAI","cols":[
           {"type":"table_cell","key":"AAAAAAAAAAM","rowspan":2,"colspan":2,"children":[
-            {"type":"paragraph","key":"AAAAAAAAAAQ","children":[{"type":"text","key":"AAAAAAAAAAU","text":"Merged"}]}
+            {"type":"text","key":"AAAAAAAAAAU","text":"Merged"}
           ]},
           {"type":"dummy","count":1},
-          {"type":"table_cell","key":"AAAAAAAAAAY","children":[{"type":"paragraph","key":"AAAAAAAAAAc","children":[]}]}
+          {"type":"table_cell","key":"AAAAAAAAAAY","children":[]}
         ]},
         {"type":"table_row","key":ROW,"cols":[
           {"type":"dummy","count":2},
           {"type":"table_cell","key":CELL,"children":[
-            {"type":"paragraph","key":PARAGRAPH,"children":[{"type":"text","key":"AAAAAAAAAAs","text":"First paragraph"}]},
-            {"type":"image","key":IMAGE,"image_key":ASSET,"viewer_enabled":true,"alt":"Moon <image>","element_description":"Image & details"},
-            {"type":"paragraph","key":"AAAAAAAAAA0","children":[{"type":"text","key":"AAAAAAAAAA4","text":"Last paragraph"}]}
+            {"type":"text","key":TEXT,"text":"First line\n"},
+            {"type":"inline_image","key":IMAGE,"image_key":ASSET,"viewer_enabled":true,"alt":"Moon <image>","element_description":"Image & details"},
+            {"type":"text","key":"AAAAAAAAAA4","text":"\nLast line"}
           ]}
         ]}
       ]}}
@@ -607,19 +607,14 @@ fn v9_table_handles_and_exports_survive_covered_coordinates() {
   let row = &table["body"]["rows"][1];
   let cell = &row["cols"][1];
   let listed = nodes(&document, None).unwrap();
-  assert_eq!(listed.len(), 15);
+  assert_eq!(listed.len(), 11);
   for (handle, parent, kind, expected) in [
     (TABLE, "AAAAAAAAAAA", "table", &table),
     (ROW, TABLE, "table_row", row),
     (CELL, ROW, "table_cell", cell),
-    (PARAGRAPH, CELL, "paragraph", &cell["children"][0]),
-    (IMAGE, CELL, "image", &cell["children"][1]),
-    (
-      "AAAAAAAAAA4",
-      "AAAAAAAAAA0",
-      "text",
-      &cell["children"][2]["children"][0],
-    ),
+    (TEXT, CELL, "text", &cell["children"][0]),
+    (IMAGE, CELL, "inline_image", &cell["children"][1]),
+    ("AAAAAAAAAA4", CELL, "text", &cell["children"][2]),
   ] {
     assert!(listed.contains(
       &json!({"node_handle":handle,"parent":parent,"type":kind})
@@ -640,17 +635,18 @@ fn v9_table_handles_and_exports_survive_covered_coordinates() {
       markdown_html(&export(item, "markdown")),
     ] {
       let compact = html.replace('\n', "").replace("&#10;", "");
-      assert!(compact.contains("<p>First paragraph</p><figure><p>Moon &lt;image&gt;</p><figcaption>Image &amp; details</figcaption></figure><p>Last paragraph</p>"), "{html}");
+      assert!(compact.contains("First line<br><span class=\"ssdf-inline-image\">Moon &lt;image&gt; Image &amp; details</span><br>Last line"), "{html}");
       assert!(!html.contains(ASSET));
       assert!(!html.contains("<img"));
     }
     let text = export(item, "text");
+    assert!(!text.contains(ASSET));
     let mut cursor = 0;
     for expected in [
-      "First paragraph",
+      "First line",
       "Moon <image>",
       "Image & details",
-      "Last paragraph",
+      "Last line",
     ] {
       assert_eq!(text.matches(expected).count(), 1, "{text}");
       cursor +=
@@ -673,7 +669,27 @@ fn v9_table_handles_and_exports_survive_covered_coordinates() {
   }
   assert_eq!(
     export(cell, "text"),
-    "First paragraph\n\nMoon <image>\n\nImage & details\n\nLast paragraph"
+    "First line\nMoon <image> Image & details\nLast line"
+  );
+  let image = &cell["children"][1];
+  assert_eq!(
+    export(image, "text"),
+    "Moon <image> Image & details"
+  );
+  for html in [
+    export(image, "html"),
+    markdown_html(&export(image, "markdown")),
+  ] {
+    assert!(html.contains("<span class=\"ssdf-inline-image\">Moon &lt;image&gt; Image &amp; details</span>"), "{html}");
+    assert!(!html.contains(ASSET));
+    assert!(!html.contains("<img"));
+  }
+  let snippet = document.collection_snippet("Root").unwrap();
+  assert!(
+    snippet.contains(
+      "First line Moon <image> Image & details Last line"
+    ),
+    "{snippet}"
   );
   for format in ["html", "markdown", "text"] {
     assert!(
@@ -686,4 +702,62 @@ fn v9_table_handles_and_exports_survive_covered_coordinates() {
       .is_err()
     );
   }
+}
+
+#[test]
+fn paragraph_inline_and_block_images_have_distinct_exports() {
+  const ASSET: &str = "019b2a41-72c4-7000-8000-123456789abc";
+  let image = json!({
+    "type":"inline_image","image_key":ASSET,"viewer_enabled":false,
+    "alt":"<moon>", "element_description":"Description & details"
+  });
+  let mut block = image.clone();
+  block["type"] = json!("image");
+  let doc = document(json!([
+    {"type":"paragraph","children":[text("Before "),image,text(" after")]},
+    block,
+    {"type":"table","header":{"metadata":{},"settings":{}},"body":{"rows":[
+      {"type":"table_row","cols":[{"type":"table_cell","children":[image]}]}
+    ]}}
+  ]));
+  let body = serde_json::to_value(&doc).unwrap();
+  let paragraph = &body["doc-root"]["children"][0];
+  let inline = &paragraph["children"][1];
+  assert_eq!(
+    node(&doc, key(inline)).unwrap().as_ref(),
+    Some(inline)
+  );
+  assert!(nodes(&doc, None).unwrap().contains(&json!({
+    "type":"inline_image","parent":key(paragraph),"node_handle":key(inline)
+  })));
+  let export = |format| {
+    render(&Value::Null, Some(&body), "document", format)
+      .unwrap()
+  };
+  let span = "<span class=\"ssdf-inline-image\">&lt;moon&gt; Description &amp; details</span>";
+  let markdown = export("markdown");
+  for html in [export("html"), markdown_html(&markdown)] {
+    assert!(
+      html.contains(&format!("Before {span} after")),
+      "{html}"
+    );
+    assert!(
+      html.contains(&format!("<td>{span}</td>")),
+      "{html}"
+    );
+    assert!(!html.contains(ASSET));
+    assert!(!html.contains("<img"));
+  }
+  let html = export("html");
+  assert!(html.contains("<figure>"));
+  assert!(html.contains(
+    "<figcaption>Description &amp; details</figcaption>"
+  ));
+  for format in ["markdown", "text"] {
+    assert!(!export(format).contains(ASSET));
+  }
+  assert_eq!(
+    export("text"),
+    "Root\n\nBefore <moon> Description & details after\n\n<moon>\n\nDescription & details\n\n<moon> Description & details"
+  );
 }

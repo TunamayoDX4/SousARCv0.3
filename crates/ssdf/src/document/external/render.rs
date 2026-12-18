@@ -1,6 +1,6 @@
 use super::super::{
   Block, BoxKind, Document, Inline, ListItem, Row,
-  validate_link,
+  plain_text::append_image_text, validate_link,
 };
 use super::{
   Subtree, code_language, code_requires_html,
@@ -202,12 +202,12 @@ impl<'a> Renderer<'a> {
         let rule = if self.markdown { "---" } else { "<hr>" };
         self.html_block(parent, rule.into());
       }
-      Block::Image {
-        alt,
-        element_description,
-        ..
-      } => {
-        self.image(parent, alt, element_description);
+      Block::Image(image) => {
+        self.image(
+          parent,
+          &image.alt,
+          &image.element_description,
+        );
       }
       Block::Code { language, text, .. } => {
         // CommonMark also treats bare carriage returns as line breaks, so
@@ -405,6 +405,25 @@ impl<'a> Renderer<'a> {
         )
       };
       match node {
+        Inline::InlineImage(image) => {
+          let mut fallback = String::new();
+          append_image_text(
+            &mut fallback,
+            &image.alt,
+            &image.element_description,
+          );
+          if !fallback.is_empty() {
+            self.raw(
+              parent,
+              "<span class=\"ssdf-inline-image\">",
+            );
+            let fallback = fallback
+              .replace("\r\n", "\n")
+              .replace('\r', "\n");
+            self.inline_text(parent, &fallback);
+            self.raw(parent, "</span>");
+          }
+        }
         Inline::Text { text, .. } => {
           self.inline_text(parent, text)
         }
