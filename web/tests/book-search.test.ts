@@ -29,10 +29,12 @@ test('uses the same credentialed JSON POST for each scope when Worker is unavail
   assert.deepEqual(await client.search({ query: '交換札' }, signal), empty)
   await client.search({ query: '交換札', workshop, methods: { exact: 1 } }, signal)
   await client.search({ condition: { term: '交換札' }, book, workshop, preprocess: 'lindera', methods } as unknown as SearchInput, signal)
+  await client.search({ condition: { and: [{ term: '交換札' }, { not: { term: '廃止' } }] }, book, fields: ['table'] }, signal)
   assert.deepEqual(requests, [
     { query: '交換札' },
     { query: '交換札', workshop, methods: { exact: 1 } },
     { condition: { term: '交換札' }, book, workshop, preprocess: 'lindera', methods: { exact: 2, bm25: 1.25 } },
+    { condition: { and: [{ term: '交換札' }, { not: { term: '廃止' } }] }, book, fields: ['table'] },
   ])
   client.dispose()
 })

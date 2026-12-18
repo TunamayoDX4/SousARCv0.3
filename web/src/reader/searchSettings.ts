@@ -7,7 +7,7 @@ export const methodNames = {
   bm25: 'BM25', vector: 'ベクトル',
 }
 export const fieldNames = {
-  title: 'タイトル', id: 'ID', summary: '要約', overview: '概要', heading: '見出し', body: '本文',
+  title: 'タイトル', id: 'ID', summary: '要約', overview: '概要', heading: '見出し', body: '本文', table: '表',
 } satisfies Record<Hit['field'], string>
 export const kindNames = { book: 'Book', page: 'Page', tag: 'Tag' } satisfies Record<Entry['kind'], string>
 export const preprocessNames: Record<string, string> = {

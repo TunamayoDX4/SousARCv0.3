@@ -1,8 +1,10 @@
 use crate::{Condition, SearchRequest, normalize};
 use regex::{Regex, RegexBuilder};
 
-pub(crate) const FIELDS: &[&str] =
-  &["title", "id", "heading", "summary", "overview", "body"];
+pub(crate) const FIELDS: &[&str] = &[
+  "title", "id", "heading", "summary", "overview", "body",
+  "table",
+];
 const MAX_TERMS: usize = 16;
 const MAX_QUERY_BYTES: usize = 2048;
 pub(crate) const DEFAULT_LIMIT: usize = 50;

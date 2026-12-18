@@ -41,3 +41,19 @@ test('drafts preserve in-progress edits while executed searches require valid in
     assert.equal(validSearch({ ...search, settings: incomplete }), false)
   }
 })
+
+test('table search is available by default and earlier saved field selections remain valid', () => {
+  const draft = initialDraft(null, true)
+  assert.ok(draft.settings.fields.includes('table'))
+  const oldSettings = { ...draft.settings, fields: draft.settings.fields.filter(field => field !== 'table') }
+  const saved = { query: '月影', workshop: 'w', settings: oldSettings }
+  assert.equal(validSearch(saved), true)
+  assert.equal(validDraft({ ...draft, settings: oldSettings }), true)
+  assert.deepEqual(initialDraft(saved, true).settings.fields, oldSettings.fields)
+  assert.deepEqual(searchInput(saved).fields, oldSettings.fields)
+
+  const search = { ...saved, query: '月影 AND NOT 廃止', settings: { ...oldSettings, fields: draft.settings.fields.filter(field => field === 'table'), boolean: true } }
+  assert.equal(validSearch(search), true)
+  assert.deepEqual(searchInput(search).fields, ['table'])
+  assert.deepEqual(searchInput(search).condition, { and: [{ term: '月影' }, { not: { term: '廃止' } }] })
+})

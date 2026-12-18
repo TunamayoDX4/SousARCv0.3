@@ -61,6 +61,8 @@ sousarc_mcp --header "$MCP_VERSION_HEADER" \
 
 検索結果の`result.structuredContent`には、権威APIの検索と同じ`hits`と`incomplete`が入ります。`result.content[0].text`からも同じJSONを読み取れます。検索条件や方式は[汎用検索の契約](search.md)を参照してください。`book`と`workshop`は検索引数から省略します。距離で順位を調整する場合は、`context.active_documents`に文書UUIDの配列、`context.anchor_page`に起点のページUUIDまたは`null`を指定できます。距離の計算には委任範囲で閲覧できる文書が使われます。`context.weights`の`parent`、`child`、`tag`、`link`には0〜10の整数を指定でき、指定した種類をたどらない場合は0にします。
 
+表の ID・表示名・説明だけを検索するには `fields: ["table"]` を指定します。たとえば `condition: {"and":[{"term":"月影"},{"not":{"term":"廃止"}}]}` は同じ表の中で判定され、一致する表ごとに1件返ります。結果の `anchor` は表キー、`snippet` は一致した属性の抜粋です。複数フィールドの検索では文書ごとに結果を返します。
+
 ## 認証エラーを確認する
 
 - 発行時のHTTP 401はブラウザーセッション、HTTP 403は`Origin`と`X-Sousarc-CSRF: 1`を確認してください。

@@ -494,7 +494,7 @@ async fn search_relations_use_only_visible_documents_in_scope()
     json!({"type": "link", "href": format!("sarcdoc:{}#{SECTION}", target.key), "children": [{"type": "text", "text": "参照"}]})
   }).collect();
   let body = json!({
-    "schema_version": 2,
+    "schema_version": 9,
     "doc-root": {"type": "section", "heading": {"level": 1, "title": "見出し"},
       "children": [{"type": "paragraph", "children": links}]},
   });
@@ -890,17 +890,17 @@ async fn external_search_returns_exact_nodes_and_keeps_the_legacy_representative
   let store: SharedStore = Arc::new(Memory::default());
   let f = SearchFixture::write(&store).await;
   let body = json!({
-    "schema_version": 4,
+    "schema_version": 9,
     "doc-root": {
       "type": "section", "heading": {"level": 1, "title": "本文"},
       "children": [
         {"type": "paragraph", "children": [{"type": "text", "text": "交換札"}]},
         {"type": "paragraph", "children": [{"type": "text", "text": "交換札"}]},
-        {"type": "table", "header_position": "none", "children": [
-          {"type": "table_row", "children": [
-            {"type": "table_cell", "children": [{"type": "text", "text": "交換札"}]}
+        {"type": "table", "header": {"metadata": {"key": "AAAAAAAAAAE", "id": "exchanges", "display_name": "交換札一覧", "description": "有効"}, "settings": {}}, "body": {"rows": [
+          {"type": "table_row", "cols": [
+            {"type": "table_cell", "children": [{"type": "paragraph", "children": [{"type": "text", "text": "交換札"}]}]}
           ]}
-        ]},
+        ]}},
         {"type": "code_block", "language": "text", "text": "交換札\n交換札"}
       ]
     }
@@ -966,7 +966,7 @@ async fn external_search_returns_exact_nodes_and_keeps_the_legacy_representative
   for (hit, key) in nodes.iter().zip([
     &blocks[0]["key"],
     &blocks[1]["key"],
-    &blocks[2]["children"][0]["children"][0]["key"],
+    &blocks[2]["body"]["rows"][0]["cols"][0]["key"],
     &blocks[3]["key"],
   ]) {
     assert_eq!(
@@ -974,6 +974,67 @@ async fn external_search_returns_exact_nodes_and_keeps_the_legacy_representative
       &json!({"document_key": f.page.key, "node_handle": key, "field": "body", "snippet": "交換札", "score": 0.25})
     );
   }
+
+  let table_key = &blocks[2]["header"]["metadata"]["key"];
+  let table_request = json!({
+    "condition": {"and": [{"term": "有効"}, {"term": "交換札一覧"}]},
+    "fields": ["table"], "methods": {"exact": 1.0}, "explain": true,
+    "book": f.book.key
+  });
+  let snapshot: Snapshot = json_response(
+    get(&legacy_app, &f.snapshot_path(), Some(&f.owner)).await,
+  )
+  .await;
+  let table_result: Value = json_response(
+    post_search(
+      &legacy_app,
+      Some(&f.owner),
+      table_request.clone(),
+    )
+    .await,
+  )
+  .await;
+  let local = sousarc_search::run(
+    &serde_json::from_value::<SearchRequest>(
+      table_request.clone(),
+    )
+    .unwrap(),
+    &snapshot.documents,
+    None,
+  )
+  .unwrap();
+  assert_eq!(
+    table_result,
+    serde_json::to_value(&local).unwrap()
+  );
+  assert_eq!(local.hits.len(), 1);
+  assert_eq!(table_result["hits"][0]["anchor"], *table_key);
+  assert_eq!(table_result["hits"][0]["field"], "table");
+  assert_eq!(table_result["hits"][0]["snippet"], "交換札一覧");
+  let external: Value = json_response(
+    external_post_search(&app, Some(&access), table_request)
+      .await,
+  )
+  .await;
+  assert_eq!(
+    external["node_hits"].as_array().unwrap().len(),
+    1
+  );
+  assert_eq!(
+    external["node_hits"][0]["node_handle"],
+    *table_key
+  );
+  let compat = search(
+    &legacy_app,
+    &f.owner,
+    "交換札一覧",
+    Some(&f.workshop),
+  )
+  .await;
+  assert_eq!(compat.len(), 1);
+  assert_eq!(compat[0].field, "table");
+  assert_eq!(compat[0].anchor.as_deref(), table_key.as_str());
+  assert_eq!(compat[0].snippet, "交換札一覧");
 
   let metadata: Value = json_response(
     external_post_search(

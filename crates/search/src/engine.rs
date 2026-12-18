@@ -34,6 +34,7 @@ impl<'a> Corpus<'a> {
     analyzer: Option<&dyn Analyzer>,
     methods: &[(Method, f64)],
     term_count: usize,
+    table_only: bool,
     stats: &mut Lexicon,
   ) -> Result<Self, String> {
     let mut docs = Vec::new();
@@ -99,7 +100,34 @@ impl<'a> Corpus<'a> {
         for field in &fields {
           stats.observe(field);
         }
-        docs.push(Prepared { doc, index, fields });
+        if table_only {
+          // Group only complete, indexed tables. Preserve fragment positions
+          // in the original document for evidence and node handles.
+          let mut indices = HashMap::new();
+          let mut groups: Vec<Vec<Field>> = Vec::new();
+          for field in fields {
+            let Some(anchor) =
+              doc.fragments[field.index].anchor.as_deref()
+            else {
+              continue;
+            };
+            let group =
+              *indices.entry(anchor).or_insert(groups.len());
+            if group == groups.len() {
+              groups.push(Vec::new());
+            }
+            groups[group].push(field);
+          }
+          docs.extend(
+            groups.into_iter().map(|fields| Prepared {
+              doc,
+              index,
+              fields,
+            }),
+          );
+        } else {
+          docs.push(Prepared { doc, index, fields });
+        }
       }
     }
     Ok(Self { docs, incomplete })
@@ -308,7 +336,9 @@ fn hit_excerpt(
 impl Ranked<'_> {
   fn hit(self, terms: &[Term], explain: bool) -> SearchHit {
     let fragment = &self.doc.fragments[self.field];
-    let snippet = if !self.doc.snippet.is_empty() {
+    let snippet = if fragment.field == "table" {
+      hit_excerpt(self.doc, self.field, self.start)
+    } else if !self.doc.snippet.is_empty() {
       self.doc.snippet.chars().take(SNIPPET_CHARS).collect()
     } else if matches!(fragment.field.as_str(), "title" | "id")
     {
@@ -483,6 +513,8 @@ fn run_search(
     });
   }
   let methods = plan::methods(request)?;
+  let table_only = !request.fields.is_empty()
+    && request.fields.iter().all(|field| field == "table");
   let mode =
     request.preprocess.as_deref().unwrap_or("whitespace");
   let mut stats = Lexicon::default();
@@ -497,6 +529,7 @@ fn run_search(
     analyzer,
     &methods,
     terms.len(),
+    table_only,
     &mut stats,
   )?;
   let positive = expression.positive(false);
@@ -512,12 +545,28 @@ fn run_search(
   for doc in &corpus.docs {
     if let Some(hit) = doc.rank(&expression, &scorer) {
       if let Some(keys) = node_keys {
-        doc.rank_nodes(
-          &keys[doc.index],
-          hit.supporting,
-          &scorer,
-          &mut nodes,
-        );
+        if table_only {
+          // A table is itself a search result even for a purely negative
+          // expression. All its metadata fragments have the same node key.
+          if let Some(key) =
+            keys[doc.index][hit.field].as_deref()
+          {
+            nodes.push(RankedNode {
+              doc: hit.doc,
+              key,
+              field: hit.field,
+              start: hit.start,
+              score: hit.score,
+            });
+          }
+        } else {
+          doc.rank_nodes(
+            &keys[doc.index],
+            hit.supporting,
+            &scorer,
+            &mut nodes,
+          );
+        }
       }
       ranked.push(hit);
     }

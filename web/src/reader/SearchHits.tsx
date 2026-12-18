@@ -18,7 +18,7 @@ export function SearchHits({ hits, incomplete, workshops, across, onOpen }: {
         <button type="button" className="reader-link" onClick={() => onOpen(entry, anchor, field === 'body')}>
           <strong>{entry.title}</strong>
           <small>{[kindNames[entry.kind], entry.id, across && entry.workshop && names.get(entry.workshop), fieldNames[field],
-            anchor && '§ ' + anchor, score !== undefined && 'スコア ' + decimal.format(score)].filter(Boolean).join(' · ')}</small>
+            anchor && (field === 'table' ? anchor : '§ ' + anchor), score !== undefined && 'スコア ' + decimal.format(score)].filter(Boolean).join(' · ')}</small>
           {snippet && snippet !== entry.title && <span>{snippet}</span>}
         </button>
         {proximity && <small className="search-distance">起点からの距離 {proximity.anchor_distance ?? '—'}
@@ -30,7 +30,7 @@ export function SearchHits({ hits, incomplete, workshops, across, onOpen }: {
           <summary>一致の根拠（{evidence.length}）</summary>
           <ul>{evidence.map((e, i) => <li key={i}>
             {method(e.method)}「{e.term}」 · {fieldNames[e.field as keyof typeof fieldNames] ?? e.field}
-            {e.anchor && ' § ' + e.anchor} · 断片 {e.fragment + 1} の {e.start}–{e.end} バイト
+            {e.anchor && (e.field === 'table' ? ' ' : ' § ') + e.anchor} · 断片 {e.fragment + 1} の {e.start}–{e.end} バイト
             {' · 寄与 ' + decimal.format(e.contribution)}
           </li>)}</ul>
         </details>}

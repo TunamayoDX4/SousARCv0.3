@@ -3,8 +3,108 @@ use common::{doc, request};
 use sousarc_model::Kind;
 use sousarc_search::{
   Analyzer, Condition::*, SearchRequest, Token, normalize, run,
-  validate_request,
+  run_with_nodes, validate_request,
 };
+
+#[test]
+fn table_metadata_conditions_and_results_are_scoped_to_each_table()
+ {
+  let mut document = doc(
+    "tables",
+    &[
+      ("title", None, "red"),
+      ("table", Some("a"), "red"),
+      ("table", Some("a"), "blue"),
+      ("table", Some("b"), "red"),
+      ("table", Some("b"), "obsolete"),
+      ("table", Some("c"), "blue"),
+      ("table", Some("d"), "red"),
+      ("body", Some("section"), "obsolete"),
+    ],
+  );
+  document.snippet = "Document summary".into();
+  let docs = [
+    document,
+    doc("without table", &[("body", None, "blue")]),
+  ];
+  let keys = docs
+    .iter()
+    .map(|doc| {
+      doc.fragments.iter().map(|f| f.anchor.clone()).collect()
+    })
+    .collect::<Vec<_>>();
+  let t = |s: &str| Term(s.into());
+  let mut r = request("", "exact");
+  r.fields = vec!["table".into()];
+  r.condition = Some(And(vec![
+    t("red"),
+    t("blue"),
+    Not(Box::new(t("obsolete"))),
+  ]));
+  let result = run_with_nodes(&r, &docs, None, &keys).unwrap();
+  assert_eq!(result.response.hits.len(), 1);
+  let hit = &result.response.hits[0];
+  assert_eq!(hit.anchor.as_deref(), Some("a"));
+  assert_eq!(hit.field, "table");
+  assert_eq!(hit.snippet, "red");
+  assert_eq!(hit.score, 0.25);
+  assert_eq!(
+    hit
+      .evidence
+      .iter()
+      .map(|e| e.fragment)
+      .collect::<Vec<_>>(),
+    [1, 2]
+  );
+  assert_eq!(result.node_hits.len(), 1);
+  assert_eq!(result.node_hits[0].node_handle, "a");
+  assert_eq!(result.node_hits[0].snippet, "red");
+
+  r.condition =
+    Some(And(vec![t("red"), Not(Box::new(t("obsolete")))]));
+  let result = run(&r, &docs, None).unwrap();
+  assert_eq!(
+    result
+      .hits
+      .iter()
+      .map(|h| h.anchor.as_deref())
+      .collect::<Vec<_>>(),
+    [Some("a"), Some("d")]
+  );
+  r.limit = Some(1);
+  assert_eq!(run(&r, &docs, None).unwrap().hits.len(), 1);
+  r.limit = None;
+
+  r.condition = Some(Not(Box::new(t("obsolete"))));
+  let result = run_with_nodes(&r, &docs, None, &keys).unwrap();
+  assert_eq!(
+    result
+      .response
+      .hits
+      .iter()
+      .map(|h| h.anchor.as_deref())
+      .collect::<Vec<_>>(),
+    [Some("a"), Some("c"), Some("d")]
+  );
+  assert_eq!(
+    result
+      .node_hits
+      .iter()
+      .map(|h| h.node_handle.as_str())
+      .collect::<Vec<_>>(),
+    ["a", "c", "d"]
+  );
+
+  r.fields.push("body".into());
+  r.condition = Some(And(vec![t("red"), t("obsolete")]));
+  let result = run(&r, &docs, None).unwrap();
+  assert_eq!(result.hits.len(), 1);
+  assert_eq!(result.hits[0].anchor.as_deref(), Some("a"));
+  assert_eq!(result.hits[0].snippet, "red");
+  r.condition =
+    Some(And(vec![t("red"), Not(Box::new(t("obsolete")))]));
+  assert!(run(&r, &docs, None).unwrap().hits.is_empty());
+}
 
 #[test]
 fn normalization_maps_expansion_composition_and_reordered_marks()

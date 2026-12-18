@@ -46,7 +46,7 @@ fn body_with_links(
 ) -> Result<Document> {
   let link = json!({"type":"link","href":href,"children":[{"type":"text","text":"link"}]});
   let json = json!({
-    "schema_version": 2,
+    "schema_version": 9,
     "doc-root":{"type":"section","heading":{"level":1,"title":"heading"},
       "children":[{"type":"paragraph","children":[{"type":"text","text":lead},link,link]}]}
   });
@@ -207,12 +207,12 @@ async fn backfill_and_reader_resolution_follow_the_current_catalog()
         })?,
       ),
       (ns.working_body(source), pack(&body)?),
-      (stamp.clone(), b"2".to_vec()),
+      (stamp.clone(), b"3".to_vec()),
     ],
   )
   .await?;
   ensure_current(&store, owner, 100_000).await?;
-  assert_eq!(store.get(&stamp).await?, Some(b"3".to_vec()));
+  assert_eq!(store.get(&stamp).await?, Some(b"4".to_vec()));
   let mut grant = ExternalAccess {
     session_name: None,
     user: User {
@@ -330,7 +330,7 @@ fn ruby_reading_and_original_share_section_and_excerpt()
   let body = from_mock(
     &key.to_string(),
     &serde_json::to_vec(&json!({
-      "schema_version":7, "doc-root":{"type":"section","heading":{"level":1,"title":"夜"},
+      "schema_version":9, "doc-root":{"type":"section","heading":{"level":1,"title":"夜"},
       "children":[{"type":"collapse","default_close":true,"children":[
         {"type":"paragraph","children":[
           {"type":"text","text":"空に"},

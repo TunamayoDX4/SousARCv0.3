@@ -90,6 +90,7 @@ export function SearchForm({ draft, workshop, workshops, tree, book, ready, chan
         {settings.boolean && <p className="search-help" id={helpId}>例　(交換札 OR 貨幣) AND NOT 廃止。空白を含む語は " " で囲みます。</p>}
         <Choices title="文書の種類" names={kindNames} values={settings.kinds} change={kinds => update({ kinds })} />
         <Choices title="検索フィールド" names={fieldNames} values={settings.fields} change={fields => update({ fields })} />
+        {settings.fields.length === 1 && settings.fields[0] === 'table' && <p className="search-help">表の ID・表示名・説明を検索し、条件を満たす表ごとに結果を表示します。</p>}
         <fieldset><legend>検索方式と重み</legend>
           {!available && !failed && scopeReady && <p role="status">利用できる検索方式を確認中…</p>}
           <div className="search-methods">{Object.entries(methodNames).map(([key, name]) => {

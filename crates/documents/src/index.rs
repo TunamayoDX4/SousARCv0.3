@@ -316,6 +316,7 @@ pub(crate) async fn search(
       };
     }
     let snippet = match &description {
+      _ if row.field == "table" => row.snippet,
       Some(value) => value.clone(),
       None if row.anchor.is_some() => row.snippet,
       None => read_excerpt(store, &prefix, "lead", row.entry)
@@ -394,7 +395,7 @@ async fn rebuild(
     format!("{}/index-format", local.revision());
   let global_format =
     format!("{}/index-format", global.revision());
-  const FORMAT: &[u8] = b"3";
+  const FORMAT: &[u8] = b"4";
   loop {
     let (local_stamp, global_stamp) = tokio::try_join!(
       store.get(&local_format),

@@ -51,7 +51,7 @@ impl RpcError {
 pub fn search_tools() -> Value {
   json!({"tools": [{
     "name": "search",
-    "description": "Search documents visible in the delegated SousARC Book. Use query for space-separated AND terms, or condition for a Boolean expression.",
+    "description": "Search documents visible in the delegated SousARC Book. Use query for space-separated AND terms, or condition for a Boolean expression. Select only the table field to evaluate conditions within each table and return one hit per matching table.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -60,7 +60,7 @@ pub fn search_tools() -> Value {
         "condition": {"anyOf": [{"$ref": "#/$defs/condition"}, {"type": "null"}]},
         "preprocess": {"enum": [null, "whitespace", "identity", "raw", "lines", "lindera"]},
         "methods": {"type": ["object", "null"], "additionalProperties": {"type": "number"}},
-        "fields": {"type": "array", "items": {"type": "string"}},
+        "fields": {"type": "array", "items": {"enum": ["title", "id", "heading", "summary", "overview", "body", "table"]}},
         "kinds": {"type": "array", "items": {"enum": ["book", "page", "tag"]}},
         "sort": {"enum": [null, "relevance", "tree"]},
         "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 200},
