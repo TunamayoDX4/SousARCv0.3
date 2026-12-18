@@ -89,11 +89,10 @@ export const editorTabPlugin = new Plugin({
 
       const { state, dispatch } = view
       const { selection } = state
-      if (selection instanceof GapCursor) return true
       if (selectedTable(state)) {
         const move = event.shiftKey ? previousCell : followingCell
         move(state, dispatch)
-      } else if (!enclosingTable(selection.$head) && !enclosingTable(selection.$anchor)) {
+      } else if (!(selection instanceof GapCursor) && !enclosingTable(selection.$head) && !enclosingTable(selection.$anchor)) {
         const changeDepth = event.shiftKey ? outdent : indent
         changeDepth(state, tr => dispatchBlockChange(view, tr))
       }

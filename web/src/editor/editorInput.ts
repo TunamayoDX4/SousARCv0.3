@@ -6,12 +6,12 @@ import type { EditorView } from 'prosemirror-view'
 import { deleteBlock, deletableBlock, dispatchBlockChange } from './blockDeletion.ts'
 import { atFoldedHeadingEnd } from './blockFrames.ts'
 import { afterBlock, blockEndFallback, listParagraphCursor } from './blockPosition.ts'
+import { deleteCellBoundary, singleCell, splitCellParagraph } from './cellParagraph.ts'
 import { paragraphCommand } from './commands.ts'
 import { deleteInline } from './inlineDeletion.ts'
 import { backspaceEmptyItem, deleteListBoundary, enterListItem } from './listInput.ts'
 import { isList } from './listTree.ts'
 import { schema } from './schema.ts'
-import { isCell } from './tableModel.ts'
 import { isTableCellSelection, moveTableArrow, moveTableRow, tableArrowDirection } from './tableNavigation.ts'
 
 const n = schema.nodes
@@ -111,13 +111,25 @@ function backspace(view: EditorView) {
   return true
 }
 
-type EnterIntent = 'enter' | 'shift-enter' | 'line-break' | 'table-break'
+type EnterIntent = 'enter' | 'shift-enter' | 'line-break' | 'table-break' | 'cell-split'
 
 function enter(view: EditorView, intent: EnterIntent) {
   const { state } = view
   const { selection } = state
   const { $from, $to } = selection
-  if (intent === 'table-break' && !isTableCellSelection(selection)) return false
+  if (intent === 'cell-split') return splitCellParagraph(state, view.dispatch, view) || isTableCellSelection(selection)
+  if (isTableCellSelection(selection)) {
+    if (!singleCell(selection)) return true
+    if (intent === 'enter' || intent === 'shift-enter') moveTableRow(view, intent === 'shift-enter' ? -1 : 1)
+    else if (selection instanceof TextSelection && $from.parent.type === n.paragraph && $to.parent.type === n.paragraph) {
+      view.dispatch(hardBreak(state).scrollIntoView())
+    } else if (selection instanceof GapCursor) {
+      const tr = state.tr.insert(selection.from, n.paragraph.create(null, n.hard_break.create()))
+      view.dispatch(tr.setSelection(TextSelection.create(tr.doc, selection.from + 2)).scrollIntoView())
+    }
+    return true
+  }
+  if (intent === 'table-break') return false
   const lineBreak = intent !== 'enter'
   if (selection instanceof NodeSelection && selection.node.isBlock) {
     if (selection.node.type === n.image && !lineBreak) {
@@ -135,11 +147,6 @@ function enter(view: EditorView, intent: EnterIntent) {
     return true
   }
   if (type === n.code_block) return apply(state.tr.insertText('\n'))
-  if (isCell($from.parent)) {
-    if (intent === 'line-break' || intent === 'table-break') return apply(hardBreak(state))
-    moveTableRow(view, intent === 'shift-enter' ? -1 : 1)
-    return true
-  }
   if (type === n.heading || type === n.root_heading) {
     return lineBreak || apply(state.tr.deleteSelection().split($from.pos, 1, [{ type: n.paragraph }]))
   }
@@ -172,13 +179,15 @@ function isEditorKey(key: string): key is EditorKey {
 }
 
 function enterIntent(state: EditorState, event: KeyboardEvent): EnterIntent | null {
-  if (event.metaKey || event.ctrlKey) return null
+  if (event.metaKey || event.ctrlKey) return !event.altKey && !event.shiftKey && isTableCellSelection(state.selection)
+    ? 'cell-split' : null
   if (!event.altKey) return event.shiftKey ? 'shift-enter' : 'enter'
   return !event.shiftKey && !event.getModifierState('AltGraph') && isTableCellSelection(state.selection) ? 'table-break' : null
 }
 
 function deleteInput(view: EditorView, key: 'Backspace' | 'Delete', shift: boolean) {
   if (deleteInline(view, key === 'Backspace')) return true
+  if (deleteCellBoundary(view, key === 'Backspace')) return true
   if (key === 'Backspace') return backspace(view) || deleteListBoundary(view, true)
   const { state } = view
   const { selection } = state

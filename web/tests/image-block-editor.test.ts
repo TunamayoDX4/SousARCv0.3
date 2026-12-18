@@ -23,7 +23,7 @@ import { toolbarTabs } from '../src/editor/toolbarConfig.ts'
 import { toolbarCommands } from '../src/editor/toolbarCommands.ts'
 import { imageDeletedEvent, imageUrl, type AccountImage, type ImageSettings } from '../src/images/types.ts'
 import { resolveMenu } from '../src/reader/menuStack.ts'
-import type { BlockNode, EditableBody } from '../src/reader/types.ts'
+import type { BlockNode, EditableBody, TableCellBlock } from '../src/reader/types.ts'
 
 type Block = BlockNode<true>
 const assetKey = '019b2a41-72c4-7000-8000-123456789abc'
@@ -33,7 +33,7 @@ const settings: ImageSettings = {
   thumbnail: { width: '320px', height: '20em' },
 }
 const image: Extract<Block, { type: 'image' }> = { type: 'image', key: 'first', ...settings }
-const paragraph: Block = { type: 'paragraph', key: 'next', children: [{ type: 'text', key: 'text', text: '本文' }] }
+const paragraph: Extract<Block, { type: 'paragraph' }> = { type: 'paragraph', key: 'next', children: [{ type: 'text', key: 'text', text: '本文' }] }
 
 function body(schema_version: EditableBody['schema_version'], children: Block[]): EditableBody {
   return { schema_version, 'doc-root': {
@@ -64,7 +64,7 @@ function editor(initial: EditableBody) {
   return { view, run, selectImage, history, read: () => docToBody(state.doc) }
 }
 
-test('images round-trip under section, quote, list item, collapse and box and raise the document to v8', () => {
+test('images round-trip under section, quote, list item, collapse and box in v9', () => {
   const embedded: Block = { type: 'section', anchor: 'section', heading: { level: 2, title: '節' }, children: [
     { type: 'quote', key: 'quote', children: [{ type: 'list', key: 'list', ordered: false, children: [
       { type: 'list_item', key: 'list-item', children: [
@@ -78,26 +78,26 @@ test('images round-trip under section, quote, list item, collapse and box and ra
     { type: 'horizontal_rule', key: 'rule' }, embedded,
     { type: 'image', key: 'second', image_key: assetKey, alt: '', element_description: '', viewer_enabled: false },
   ]
-  for (const version of [1, 7, 8] as const) {
+  for (const version of [9] as const) {
     const doc = bodyToDoc(body(version, children))
     doc.check()
-    assert.deepEqual(docToBody(doc), body(8, children))
+    assert.deepEqual(docToBody(doc), body(9, children))
     const node = doc.child(0).lastChild!
     assert.ok(node.isBlock && node.isLeaf && NodeSelection.isSelectable(node))
     assert.equal(node.textContent, '')
   }
-  assert.deepEqual(docToBody(bodyToDoc(body(8, [paragraph]))), body(8, [paragraph]))
+  assert.deepEqual(docToBody(bodyToDoc(body(9, [paragraph]))), body(9, [paragraph]))
 })
 
 test('inserts at the saved caret and restores a safe trailing caret on redo', () => {
-  const { view, run, history, read } = editor(body(7, [paragraph]))
+  const { view, run, history, read } = editor(body(9, [paragraph]))
   const first = 1 + view.state.doc.child(0).child(0).nodeSize
   view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, first + 2)))
   const before = view.state.selection
   assert.ok(canInsertImage(view.state))
   assert.ok(run(insertImage(settings)))
   const inserted = read()
-  assert.equal(inserted.schema_version, 8)
+  assert.equal(inserted.schema_version, 9)
   assert.deepEqual(inserted['doc-root'].children.map(block => block.type), ['paragraph', 'image'])
   const block = inserted['doc-root'].children[1]
   assert.ok(block.type === 'image' && block.key)
@@ -105,7 +105,7 @@ test('inserts at the saved caret and restores a safe trailing caret on redo', ()
   assert.equal(view.state.selection.$head.nodeBefore?.type, schema.nodes.image)
   assert.equal(undoDepth(view.state), 1)
   history(undo)
-  assert.deepEqual(read(), body(7, [paragraph]))
+  assert.deepEqual(read(), body(9, [paragraph]))
   assert.ok(view.state.selection.eq(before))
   history(redo)
   assert.deepEqual(read(), inserted)
@@ -114,7 +114,7 @@ test('inserts at the saved caret and restores a safe trailing caret on redo', ()
 })
 
 test('reconfiguration and replacement preserve the node key, selection and separate history entries', () => {
-  const { view, run, selectImage, history, read } = editor(body(8, [image]))
+  const { view, run, selectImage, history, read } = editor(body(9, [image]))
   selectImage()
   const original = view.state.selection
   const changed = { image_key: assetKey, viewer_enabled: false, alt: '', element_description: '更新した説明\n2行目' }
@@ -146,7 +146,7 @@ function input(view: EditorView, key: string) {
 
 test('image end navigation and Enter stay in the container, including when the image is its only block', () => {
   const quote: Block = { type: 'quote', key: 'quote', children: [image] }
-  const { view, selectImage, read, history } = editor(body(8, [quote, paragraph]))
+  const { view, selectImage, read, history } = editor(body(9, [quote, paragraph]))
   selectImage()
   const before = view.state.doc
   const keyDown = (key: string) => blockCursorPlugin.props.handleKeyDown!.call(
@@ -169,21 +169,21 @@ test('image end navigation and Enter stay in the container, including when the i
 
 test('Delete and Backspace remove just the document reference and undo restores its selection', () => {
   for (const key of ['Delete', 'Backspace']) {
-    const { view, selectImage, read, history } = editor(body(8, [image]))
+    const { view, selectImage, read, history } = editor(body(9, [image]))
     selectImage()
     const original = view.state.selection
     assert.ok(input(view, key))
-    assert.deepEqual(read(), body(8, []))
+    assert.deepEqual(read(), body(9, []))
     history(undo)
-    assert.deepEqual(read(), body(8, [image]))
+    assert.deepEqual(read(), body(9, [image]))
     assert.ok(view.state.selection.eq(original))
     history(redo)
-    assert.deepEqual(read(), body(8, []))
+    assert.deepEqual(read(), body(9, []))
   }
 })
 
 test('rich clipboard serialization and paste preserve settings but assign a new document node key', () => {
-  const from = editor(body(8, [image]))
+  const from = editor(body(9, [image]))
   from.selectImage()
   const selected = selectedImage(from.view.state)!
   const node = selected.node
@@ -192,18 +192,18 @@ test('rich clipboard serialization and paste preserve settings but assign a new 
     ['p', settings.alt], ['figcaption', settings.element_description]])
   assert.equal(node.textContent, `${settings.alt}\n${settings.element_description}`)
   assert.doesNotMatch(JSON.stringify(output), /\/api\/v1\/images/)
-  const to = editor(body(1, []))
+  const to = editor(body(9, []))
   const copy = identityPlugin.props.transformPasted!.call(identityPlugin, selected.content(), to.view, false)
   assert.ok(identityPlugin.props.handlePaste!.call(identityPlugin, to.view, {} as ClipboardEvent, copy))
   const copied = to.read()['doc-root'].children[0]
   assert.ok(copied.type === 'image')
   assert.notEqual(copied.key, image.key)
   assert.deepEqual(copied, { ...image, key: copied.key })
-  assert.equal(to.read().schema_version, 8)
+  assert.equal(to.read().schema_version, 9)
 })
 
 test('image context actions preserve the selection on cancel and reject a stale target', t => {
-  const { view, selectImage, read } = editor(body(8, [image, paragraph]))
+  const { view, selectImage, read } = editor(body(9, [image, paragraph]))
   const dom = { pos: 1 + view.state.doc.child(0).child(0).nodeSize, childNodes: [] as unknown[] }
   const wrapper = { parentElement: dom, parentNode: dom, matches: (s: string) => s.includes('.editor-image') }
   dom.childNodes.push(wrapper)
@@ -227,7 +227,7 @@ test('image context actions preserve the selection on cancel and reject a stale 
     assert.equal(requests.at(-1)?.action, action)
     const beforeCancel = requests.at(-1)!.state
     assert.ok(sameClipboardTarget(mounted, beforeCancel))
-    assert.deepEqual(read(), body(8, [image, paragraph]))
+    assert.deepEqual(read(), body(9, [image, paragraph]))
     assert.equal(undoDepth(view.state), 0)
   }
   view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2)))
@@ -312,4 +312,84 @@ test('the editor image falls back on load errors and deletion without losing its
   assert.equal(restoredFallback.hidden, false)
   assert.equal(restoredFallback.textContent, settings.alt)
   restored.destroy!()
+})
+
+function cellBody(...children: TableCellBlock<true>[]): EditableBody {
+  return body(9, [{ type: 'table', header: { metadata: { key: 'table' }, settings: {} },
+    body: { rows: [{ type: 'table_row', key: 'row', cols: [{ type: 'table_cell', key: 'cell', children }] }] },
+  }])
+}
+
+test('inserting an image in a cell splits text or replaces its empty paragraph, with undo and redo', () => {
+  for (const content of [paragraph, { type: 'paragraph', key: 'empty', children: [] }] satisfies TableCellBlock<true>[]) {
+    const { view, run, read, history } = editor(cellBody(content))
+    let pos = -1
+    view.state.doc.descendants((node, at) => { if (node.type === schema.nodes.paragraph) pos = at })
+    const offset = content.children.length ? 1 : 0
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos + 1 + offset)))
+    assert.ok(canInsertImage(view.state))
+    const original = read()
+    assert.ok(run(insertImage(settings)))
+    const inserted = read()
+    const table = inserted['doc-root'].children[0]
+    assert.ok(table.type === 'table')
+    const cell = table.body.rows[0].cols[0]
+    assert.ok(cell.type === 'table_cell')
+    assert.deepEqual(cell.children.map(block => block.type), offset ? ['paragraph', 'image', 'paragraph'] : ['image'])
+    if (offset) {
+      const [left, , right] = cell.children
+      assert.ok(left.type === 'paragraph' && right.type === 'paragraph')
+      assert.deepEqual(left.children, [{ ...paragraph.children[0], text: '本' }])
+      assert.equal(left.key, content.key)
+      assert.equal(right.children[0].type === 'text' && right.children[0].text, '文')
+      assert.notEqual(left.key, right.key)
+      assert.notEqual(left.children[0].key, right.children[0].key)
+      assert.equal(view.state.selection.$head.parent.attrs.key, right.key)
+    } else assert.ok(view.state.selection instanceof GapCursor)
+    view.state.doc.check()
+    history(undo)
+    assert.deepEqual(read(), original)
+    history(redo)
+    assert.deepEqual(read(), inserted)
+    view.state.doc.check()
+  }
+})
+
+test('deleting the only image of a cell leaves a keyed empty paragraph and undo restores the image', () => {
+  for (const key of ['Delete', 'Backspace']) {
+    const { view, selectImage, read, history } = editor(cellBody(image))
+    selectImage()
+    const original = read()
+    const selected = view.state.selection
+    assert.ok(input(view, key))
+    const table = read()['doc-root'].children[0]
+    assert.ok(table.type === 'table')
+    const cell = table.body.rows[0].cols[0]
+    assert.ok(cell.type === 'table_cell')
+    assert.equal(cell.children.length, 1)
+    assert.equal(cell.children[0].type, 'paragraph')
+    assert.ok(cell.children[0].key)
+    assert.ok(view.state.selection instanceof TextSelection)
+    assert.equal(view.state.selection.$head.parent.content.size, 0)
+    view.state.doc.check()
+    history(undo)
+    assert.deepEqual(read(), original)
+    assert.ok(view.state.selection.eq(selected))
+    history(redo)
+    view.state.doc.check()
+  }
+})
+
+test('typing at the trailing gap of an image-only cell creates a paragraph in that cell', () => {
+  const { view, selectImage } = editor(cellBody(image))
+  selectImage()
+  view.dispatch(view.state.tr.setSelection(new GapCursor(view.state.doc.resolve(view.state.selection.to))))
+  const event = Object.assign(new Event('beforeinput', { cancelable: true }), {
+    inputType: 'insertText', data: '本文',
+  }) as InputEvent
+  assert.ok(blockCursorPlugin.props.handleDOMEvents!.beforeinput!.call(blockCursorPlugin, view, event))
+  assert.ok(event.defaultPrevented)
+  assert.equal(view.state.selection.$head.parent.textContent, '本文')
+  assert.deepEqual(view.state.selection.$head.node(-1).children.map(block => block.type.name), ['image', 'paragraph'])
+  view.state.doc.check()
 })

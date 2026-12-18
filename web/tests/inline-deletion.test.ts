@@ -21,11 +21,11 @@ const styles = ['code', 'strong', 'emphasis', 'italic', 'small', 'strike'] as co
 function editor(children: Inline[], cell = false) {
   const key = newKey()
   const block: BlockNode<true> = cell
-    ? { type: 'table', anchor: newKey(), header_position: 'none', children: [
-        { type: 'table_row', key: newKey(), children: [{ type: 'table_cell', key, children }] },
-      ] }
+    ? { type: 'table', header: { metadata: { key: newKey() }, settings: {} }, body: { rows: [
+        { type: 'table_row', key: newKey(), cols: [{ type: 'table_cell', key: newKey(), children: [{ type: 'paragraph', key, children }] }] },
+      ] } }
     : { type: 'paragraph', key, children }
-  const doc = bodyToDoc({ schema_version: 5, 'doc-root': {
+  const doc = bodyToDoc({ schema_version: 9, 'doc-root': {
     type: 'section', anchor: newKey(), heading: { level: 1, title: '' }, children: [block],
   } })
   let state = EditorState.create({ doc, plugins: [identityPlugin, history(), inlineDeletionPlugin, editorInputPlugin] })
@@ -44,7 +44,12 @@ function editor(children: Inline[], cell = false) {
     get inlines() {
       const block = docToBody(state.doc)['doc-root'].children[0]
       assert.ok(block.type === 'table' || block.type === 'paragraph')
-      return block.type === 'table' ? block.children[0].children[0].children : block.children
+      if (block.type === 'paragraph') return block.children
+      const cell = block.body.rows[0].cols[0]
+      assert.ok(cell.type === 'table_cell')
+      const paragraph = cell.children[0]
+      assert.ok(paragraph.type === 'paragraph')
+      return paragraph.children
     },
     select, run, dispatch,
     type(value: string) { dispatch(state.tr.insertText(value)) },

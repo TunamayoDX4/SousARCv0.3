@@ -3,6 +3,7 @@ import { isHistoryTransaction, redoDepth } from 'prosemirror-history'
 import { NodeSelection, Plugin, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import { ReplaceStep } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
+import { singleCell } from './cellParagraph.ts'
 import { afterBlock, blockEndFallback } from './blockPosition.ts'
 
 const containers = 'section, blockquote, ul, ol, li, .reader-frame, .reader-frame-body'
@@ -184,6 +185,7 @@ export const blockCursorPlugin = new Plugin({
       if (!view.editable || event.defaultPrevented || view.composing || event.isComposing || event.keyCode === 229 ||
           event.metaKey || event.altKey || event.ctrlKey) return false
       const { selection } = state
+      if (singleCell(selection) && (selection instanceof GapCursor || selection instanceof NodeSelection)) return false
       if (selection instanceof NodeSelection && selection.node.type === state.schema.nodes.image &&
           !event.shiftKey && (event.key === 'ArrowRight' || event.key === 'ArrowDown')) {
         const next = afterBlock(state.doc, selection.to)
@@ -206,6 +208,7 @@ export const blockCursorPlugin = new Plugin({
         if (event.inputType === 'insertCompositionText') return gap.props.handleDOMEvents!.beforeinput!.call(gap, view, event)
         if (event.isComposing || view.composing || !event.cancelable) return false
         if (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') {
+          if (singleCell(view.state.selection)) return false
           event.preventDefault()
           return paragraph(view)
         }

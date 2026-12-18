@@ -13,7 +13,7 @@ import type { BlockNode, EditableBody, TableCell } from '../src/reader/types.ts'
 
 type Block = BlockNode<true>
 const text = (value: string) => ({ type: 'text' as const, key: newKey(), text: value })
-const paragraph = (value: string): Block => ({ type: 'paragraph', key: newKey(), children: [text(value)] })
+const paragraph = (value: string): Extract<Block, { type: 'paragraph' }> => ({ type: 'paragraph', key: newKey(), children: [text(value)] })
 const rule = (): Block => ({ type: 'horizontal_rule', key: newKey() })
 const list = (ordered: boolean, ...items: Block[][]): Block => ({ type: 'list', key: newKey(), ordered,
   children: items.map(children => ({ type: 'list_item', key: newKey(), children })),
@@ -21,16 +21,19 @@ const list = (ordered: boolean, ...items: Block[][]): Block => ({ type: 'list', 
 
 function mergedTable(): Block {
   function cell(value: string, rowspan = 1, colspan = 1): TableCell<true> {
-    return { type: 'table_cell', key: newKey(), rowspan, colspan, children: [text(value)] }
+    return { type: 'table_cell', key: newKey(), rowspan, colspan, children: [paragraph(value)] }
   }
-  return { type: 'table', anchor: newKey(), header_position: 'first_column', caption: '表題',
-    children: [[cell('A', 2), cell('B', 2, 2)], [], [cell('C'), cell('D'), cell('E')]].map(children =>
-      ({ type: 'table_row', key: newKey(), children })),
+  return { type: 'table', header: { metadata: { key: newKey(), display_name: '表題' }, settings: { header_position: 'first_column' } },
+    body: { rows: [
+      { type: 'table_row', key: newKey(), cols: [cell('A', 2), cell('B', 2, 2), { type: 'dummy', count: 1 }] },
+      { type: 'table_row', key: newKey(), cols: [{ type: 'dummy', count: 3 }] },
+      { type: 'table_row', key: newKey(), cols: [cell('C'), cell('D'), cell('E')] },
+    ] },
   }
 }
 
 function editor(t: TestContext, ...children: Block[]) {
-  const body: EditableBody = { schema_version: 4, 'doc-root': { type: 'section', anchor: newKey(),
+  const body: EditableBody = { schema_version: 9, 'doc-root': { type: 'section', anchor: newKey(),
     heading: { level: 1, title: 'Root' }, children,
   } }
   let state = createEditorState(body)
@@ -69,7 +72,7 @@ function editor(t: TestContext, ...children: Block[]) {
   return {
     view, dispatch, document, pos, key,
     get state() { return state },
-    select(type: string, nth = 0) { dispatch(state.tr.setSelection(TextSelection.create(state.doc, pos(type, nth) + 1))) },
+    select(type: string, nth = 0) { dispatch(state.tr.setSelection(TextSelection.create(state.doc, pos(type, nth) + (type === 'table_cell' || type === 'table_header' ? 2 : 1)))) },
     tab(shiftKey = false) { return key('Tab', { shiftKey }).defaultPrevented },
     interrupt(type: 'blur' | 'compositionstart' | 'beforeinput') {
       const handle = editorTabPlugin.props.handleDOMEvents![type]!
@@ -291,4 +294,33 @@ test('read-only views, IME and Ctrl/Meta/Alt leave Tab untouched even inside a l
   e.view.editable = true
   assert.equal(e.state, original)
   assert.equal(e.tab(), true)
+})
+
+test('Tab reaches an image-only cell and returns from its image or trailing gap', t => {
+  const table: Block = {
+    type: 'table', header: { metadata: { key: newKey() }, settings: {} }, body: { rows: [
+      { type: 'table_row', key: newKey(), cols: [
+        { type: 'table_cell', key: newKey(), children: [paragraph('A'), paragraph('A2')] },
+        { type: 'table_cell', key: newKey(), children: [
+          { type: 'image', key: newKey(), image_key: 'asset', alt: '', element_description: '', viewer_enabled: true },
+        ] },
+        { type: 'table_cell', key: newKey(), children: [paragraph('B')] },
+      ] },
+    ] },
+  }
+  const e = editor(t, table)
+  e.select('paragraph', 1)
+  const original = e.state.doc
+  assert.ok(e.tab())
+  assert.equal(e.state.selection.toJSON().type, 'node')
+  assert.equal(e.state.doc.nodeAt(e.state.selection.from)?.type.name, 'image')
+  assert.ok(e.tab())
+  assert.equal(e.state.selection.$head.parent.textContent, 'B')
+  assert.ok(e.tab(true))
+  assert.equal(e.state.selection.toJSON().type, 'node')
+  e.dispatch(e.state.tr.setSelection(new GapCursor(e.state.doc.resolve(e.state.selection.to))))
+  assert.ok(e.tab(true))
+  assert.equal(e.state.selection.$head.parent.textContent, 'A')
+  assert.equal(e.state.doc, original)
+  assert.equal(undoDepth(e.state), 0)
 })

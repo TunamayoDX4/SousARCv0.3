@@ -38,7 +38,7 @@ function editor(...children: PMNode[]) {
     return found
   }
   function select(type: NodeType, offset: number, nth = 0) {
-    dispatch(state.tr.setSelection(TextSelection.create(state.doc, position(type, nth) + 1 + offset)))
+    dispatch(state.tr.setSelection(TextSelection.create(state.doc, position(type, nth) + (type === n.table_cell || type === n.table_header ? 2 : 1) + offset)))
   }
   function key(options: Partial<KeyboardEvent> = {}) {
     const event = enterEvent(options)
@@ -430,7 +430,7 @@ test('Backspace on an empty parent returns to the previous body, skipping code a
     item(p(txt('C')), n.ordered_list.create(null, [item(p(txt('D'), br())), item(n.code_block.create(), table)])),
     item(p(txt('E')), n.bullet_list.create(null, item(p(txt('F'))))),
   ]))
-  e.select(n.paragraph, 1, 2)
+  e.select(n.paragraph, 1, 3)
   assert.equal(e.backspace(), false)
   e.dispatch(e.state.tr.delete(e.cursor.pos - 1, e.cursor.pos))
   const before = e.state
@@ -500,15 +500,16 @@ test('both Enter keys insert a literal LF in a code block', () => {
 
 test('Alt+Enter replaces selected text in header and body cells with a marked break', () => {
   const strong = schema.marks.strong
-  const row = () => n.table_row.create(null, n.table_cell.create(null, txt('abcd', [strong.create({ key: newKey(), depth: 0 })])))
+  const row = () => n.table_row.create(null, n.table_cell.create(null, p(txt('abcd', [strong.create({ key: newKey(), depth: 0 })]))))
   const e = editor(makeTable(null, 'first_row', n.caption.create(null, txt('題')), [row(), row()]))
   for (const cell of [n.table_header, n.table_cell]) {
-    const start = e.position(cell) + 1
+    const start = e.position(cell) + 2
     e.range(start + 1, start + 3)
     const source = e.state
     assert.ok(e.key({ altKey: true }))
     assert.ok(e.beforeinput('insertLineBreak'))
-    assert.equal(e.cursor.parent.type, cell)
+    assert.equal(e.cursor.parent.type, n.paragraph)
+    assert.equal(e.cursor.node(-1).type, cell)
     assert.equal(e.cursor.parent.textContent, 'a\nd')
     assert.equal(e.cursor.nodeBefore!.type, n.hard_break)
     assert.ok(strong.isInSet(e.cursor.nodeBefore!.marks))
@@ -523,7 +524,7 @@ test('Alt+Enter replaces selected text in header and body cells with a marked br
 
 test('Enter and Shift+Enter traverse the logical column and stop at the table edges', () => {
   const cell = (label: string, attrs?: { rowspan?: number; colspan?: number }) =>
-    n.table_cell.create(attrs, txt(label))
+    n.table_cell.create(attrs, p(txt(label)))
   const e = editor(makeTable(null, 'first_row', null, [
     n.table_row.create(null, [cell('見出し', { colspan: 2 }), cell('右')]),
     n.table_row.create(null, [cell('左', { rowspan: 2 }), cell('中', { colspan: 2 })]),
@@ -535,7 +536,7 @@ test('Enter and Shift+Enter traverse the logical column and stop at the table ed
   assert.ok(e.key({ isComposing: true }))
   assert.equal(e.beforeinput('insertParagraph'), false)
   assert.equal(e.state, composing)
-  e.range(e.position(n.table_header) + 1, e.position(n.table_header) + 3)
+  e.range(e.position(n.table_header) + 2, e.position(n.table_header) + 4)
   for (const [shiftKey, label] of [[false, '左'], [false, '左'], [true, '見出し']] as const) {
     assert.ok(e.key({ shiftKey }))
     assert.equal(e.cursor.parent.textContent, label)
@@ -557,7 +558,7 @@ test('Enter and Shift+Enter traverse the logical column and stop at the table ed
   assert.ok(e.key())
   assert.equal(e.state, last)
 
-  const cells = TableRangeSelection.between(source.resolve(e.position(n.table_cell) + 1), e.cursor)
+  const cells = TableRangeSelection.between(source.resolve(e.position(n.table_cell) + 2), e.cursor)
   assert.ok(cells)
   e.dispatch(e.state.tr.setSelection(cells))
   const selected = e.state
@@ -579,9 +580,10 @@ test('table Enter intents survive beforeinput and a synthetic keydown without ru
     const after = e.state
     assert.ok(props.handleKeyDown!.call(editorInputPlugin, e.view, enterEvent({ target: null })))
     assert.equal(e.state, after)
-    assert.equal(e.cursor.parent.type, target)
+    assert.equal(e.cursor.parent.type, n.paragraph)
+    assert.equal(e.cursor.node(-1).type, target)
     assert.equal(e.cursor.parent.textContent, text)
-    if (!('shiftKey' in options) && !('altKey' in options)) assert.equal(e.cursor.index(-2), 1)
+    if (!('shiftKey' in options) && !('altKey' in options)) assert.equal(e.cursor.index(-3), 1)
   }
 
   const e = editor(table)
@@ -949,7 +951,7 @@ test('Delete before a list enters its first body paragraph exactly once for keyb
       const replay = { key: 'Delete', target: null } as KeyboardEvent
       assert.ok(props.handleKeyDown!.call(editorInputPlugin, e.view, replay))
     }
-    assert.equal(e.cursor.pos, e.position(n.paragraph) + 1)
+    assert.equal(e.cursor.pos, e.position(n.paragraph, 1) + 1)
     assert.equal(e.state.doc, original)
     assert.equal(undoDepth(e.state), 0)
     // Only a fresh Delete removes the atom. Ordinary text is left to the browser.
@@ -1051,7 +1053,7 @@ test('rule shortcut protects styled text, code, cells, normal text and manual li
   }
   for (const type of [n.code_block, n.table_cell]) {
     const block = type === n.code_block ? type.create(null, txt('---'))
-      : makeTable(null, 'none', null, [n.table_row.create(null, type.create(null, txt('---')))])
+      : makeTable(null, 'none', null, [n.table_row.create(null, type.create(null, p(txt('---'))))])
     const e = editor(block)
     e.select(type, 3)
     assert.ok(e.key())
@@ -1066,7 +1068,7 @@ test('Backspace removes only an empty code block or the selected block, preservi
     const original = e.state.doc
     if (block.type === n.table) {
       e.select(n.table_cell, 0)
-      assert.equal(e.backspace(), false)
+      assert.equal(e.backspace(), true)
       assert.ok(e.state.doc.eq(original))
     }
     if (block.type === n.code_block) e.select(block.type, 0)
@@ -1080,4 +1082,101 @@ test('Backspace removes only an empty code block or the selected block, preservi
     assert.ok(redo(e.state, e.dispatch))
     assert.equal(e.blocks.length, 0)
   }
+})
+
+test('Ctrl or Meta Enter splits a cell paragraph once and preserves its first key and history', () => {
+  const strong = schema.marks.strong.create({ key: newKey(), depth: 0 })
+  for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+    const e = editor(makeTable(null, 'none', null, [
+      n.table_row.create(null, n.table_cell.create(null, p(txt('abcd', [strong])))),
+    ]))
+    e.select(n.paragraph, 2)
+    const original = e.state
+    assert.ok(e.key({ ...modifier, isComposing: true }))
+    assert.equal(e.beforeinput('insertParagraph'), false)
+    assert.equal(e.state, original)
+    assert.ok(e.key(modifier))
+    assert.ok(e.beforeinput('insertParagraph'))
+    assert.ok(props.handleKeyDown!.call(editorInputPlugin, e.view, enterEvent({ target: null })))
+    const cell = e.cursor.node(-1)
+    assert.deepEqual(cell.children.map(block => block.textContent), ['ab', 'cd'])
+    assert.equal(cell.firstChild!.attrs.key, original.selection.$head.parent.attrs.key)
+    assert.notEqual(cell.lastChild!.attrs.key, cell.firstChild!.attrs.key)
+    assert.equal(e.cursor.parent, cell.lastChild)
+    assert.equal(e.cursor.parentOffset, 0)
+    assert.equal(undoDepth(e.state), 1)
+    assert.ok(undo(e.state, e.dispatch))
+    assert.ok(e.state.doc.eq(original.doc))
+  }
+})
+
+test('cell delete keys join sibling paragraphs and protect both outside cell boundaries', () => {
+  for (const backwards of [true, false]) {
+    const e = editor(makeTable(null, 'none', null, [
+      n.table_row.create(null, [n.table_cell.create(null, [p(txt('a')), p(txt('b'))]), n.table_cell.create(null, p())]),
+    ]))
+    const original = e.state.doc
+    e.select(n.paragraph, backwards ? 0 : 1, backwards ? 1 : 0)
+    assert.ok(e.key(backwards ? { key: 'Backspace' } : forward))
+    assert.equal(e.cursor.parent.textContent, 'ab')
+    assert.equal(e.cursor.parentOffset, 1)
+    assert.equal(e.cursor.node(-1).childCount, 1)
+    assert.ok(undo(e.state, e.dispatch))
+    assert.ok(e.state.doc.eq(original))
+    e.select(n.paragraph, backwards ? 0 : 1, backwards ? 0 : 1)
+    const atEdge = e.state
+    assert.ok(e.key(backwards ? { key: 'Backspace' } : forward))
+    assert.equal(e.state, atEdge)
+    e.select(n.paragraph, 0, 2)
+    assert.ok(e.key(backwards ? { key: 'Backspace' } : forward))
+    assert.ok(e.state.doc.eq(original))
+  }
+})
+
+test('horizontal cell arrows visit paragraph and image siblings before crossing the cell boundary', () => {
+  const image = n.image.create({ image_key: 'asset' })
+  const e = editor(makeTable(null, 'none', null, [
+    n.table_row.create(null, [
+      n.table_cell.create(null, [p(txt('a')), image, p(txt('b'))]),
+      n.table_cell.create(null, image),
+    ]),
+  ]), p(txt('outside')))
+  Object.assign(e.view, { endOfTextblock: () => true })
+  e.select(n.paragraph, 1)
+  const original = e.state.doc
+  for (const [key, target] of [['ArrowRight', 'image'], ['ArrowRight', 'b'], ['ArrowRight', 'image'], ['ArrowRight', 'outside']] as const) {
+    assert.ok(e.key({ key }))
+    const selection = e.state.selection
+    if (target === 'image') assert.ok(selection instanceof NodeSelection && selection.node.type === n.image)
+    else assert.equal(selection.$head.parent.textContent, target)
+  }
+  e.select(n.paragraph, 0, 1)
+  assert.ok(e.key({ key: 'ArrowLeft' }))
+  assert.ok(e.state.selection instanceof NodeSelection)
+  assert.ok(e.key({ key: 'ArrowLeft' }))
+  assert.equal(e.cursor.parent.textContent, 'a')
+  assert.equal(e.cursor.parentOffset, 1)
+  assert.equal(e.state.doc, original)
+  assert.equal(undoDepth(e.state), 0)
+})
+
+test('Enter moves from an image-only cell to a paragraph, and Mod-Enter opens a paragraph after the image', () => {
+  const e = editor(makeTable(null, 'none', null, [
+    n.table_row.create(null, n.table_cell.create(null, n.image.create({ image_key: 'asset' }))),
+    n.table_row.create(null, n.table_cell.create(null, [p(), p(txt('second'))])),
+  ]))
+  e.select(n.paragraph, 1, 1)
+  const original = e.state.doc
+  assert.ok(e.key({ shiftKey: true }))
+  assert.ok(e.state.selection instanceof NodeSelection && e.state.selection.node.type === n.image)
+  assert.ok(e.key())
+  assert.equal(e.cursor.parent.content.size, 0)
+  assert.equal(e.state.doc, original)
+  assert.ok(e.key({ shiftKey: true }))
+  assert.ok(e.key({ metaKey: true }))
+  assert.equal(e.cursor.parent.type, n.paragraph)
+  assert.deepEqual(e.cursor.node(-1).children.map(block => block.type.name), ['image', 'paragraph'])
+  assert.ok(undo(e.state, e.dispatch))
+  assert.ok(e.state.doc.eq(original))
+  assert.ok(e.state.selection instanceof NodeSelection)
 })

@@ -7,6 +7,7 @@ import { bodyToDoc } from './adapter.ts'
 import { framePlugin } from './blockFrames.ts'
 import { inlineFormatPlugin } from './inlineFormats.ts'
 import { blockCursorPlugin } from './blockCursor.ts'
+import { splitCellParagraph } from './cellParagraph.ts'
 import { codeBlockArrowKeys } from './codeBlock.ts'
 import { inlineCommand, paragraphCommand } from './commands.ts'
 import { editorClipboardGuard } from './editorClipboard.ts'
@@ -31,7 +32,7 @@ export function createEditorState(body: EditableBody) {
       'Shift-ArrowLeft': extendCellRange(0, -1), 'Shift-ArrowRight': extendCellRange(0, 1),
       'Mod-z': undo, 'Shift-Mod-z': redo, 'Mod-y': redo,
       'Mod-b': inlineCommand('strong'), 'Mod-i': inlineCommand('italic'), 'Mod-`': inlineCommand('code'),
-      'Mod-Enter': chainCommands(exitCode, paragraphCommand),
+      'Mod-Enter': chainCommands(splitCellParagraph, exitCode, paragraphCommand),
     }),
     keymap(baseKeymap),
   ] })

@@ -1,7 +1,8 @@
 import { closeHistory } from 'prosemirror-history'
 import type { Node as PMNode } from 'prosemirror-model'
-import type { Transaction } from 'prosemirror-state'
+import { TextSelection, type Transaction } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
+import { isCell } from './tableModel.ts'
 import { afterBlock } from './blockPosition.ts'
 import { schema } from './schema.ts'
 
@@ -24,8 +25,12 @@ export function deleteBlock(view: EditorView, pos: number) {
   if (pos < 0 || pos >= state.doc.content.size) return false
   const node = state.doc.nodeAt(pos)
   if (!node || !deletableBlock(node)) return false
-  const tr = state.tr.delete(pos, pos + node.nodeSize)
-  const next = afterBlock(tr.doc, pos)
+  const boundary = state.doc.resolve(pos)
+  const singleImage = node.type === n.image && isCell(boundary.parent) && boundary.parent.childCount === 1
+  const tr = singleImage
+    ? state.tr.replaceWith(pos, pos + node.nodeSize, n.paragraph.create())
+    : state.tr.delete(pos, pos + node.nodeSize)
+  const next = singleImage ? TextSelection.create(tr.doc, pos + 1) : afterBlock(tr.doc, pos)
   if (next) tr.setSelection(next)
   dispatchBlockChange(view, tr)
   view.focus()

@@ -1,7 +1,10 @@
+import { GapCursor } from 'prosemirror-gapcursor'
 import type { Node as PMNode } from 'prosemirror-model'
 import { NodeSelection, Selection, TextSelection } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
-import { isCell, selectedTable, type CellSlot, type SelectedTable } from './tableModel.ts'
+import { singleCell } from './cellParagraph.ts'
+import { cellStartSelection } from './tableCellContent.ts'
+import { selectedTable, type CellSlot, type SelectedTable } from './tableModel.ts'
 import { TableRangeSelection } from './tableSelection.ts'
 
 type Step = -1 | 1
@@ -17,15 +20,15 @@ export function tableArrowDirection(event: KeyboardEvent) {
 
 export function isTableCellSelection(selection: Selection) {
   return selection instanceof TableRangeSelection ||
-    (selection.$anchor.sameParent(selection.$head) && isCell(selection.$head.parent))
+    !!singleCell(selection)
 }
 
 function verticalCell(table: SelectedTable, cell: CellSlot, step: Step) {
   return table.grid.at(cell.row + (step === 1 ? cell.rowspan : -1), cell.col)
 }
 
-function cellStart(table: SelectedTable, cell: CellSlot) {
-  return table.pos + table.offsets.get(cell)! + 1
+function cellPosition(table: SelectedTable, cell: CellSlot) {
+  return table.pos + table.offsets.get(cell)!
 }
 
 function select(view: EditorView, selection: Selection) {
@@ -37,7 +40,7 @@ export function moveTableRow(view: EditorView, step: Step) {
   const table = selectedTable(view.state)
   if (!table?.slot) return
   const next = verticalCell(table, table.slot, step)
-  if (next) select(view, TextSelection.create(view.state.doc, cellStart(table, next)))
+  if (next) select(view, cellStartSelection(view.state.doc, cellPosition(table, next)))
 }
 
 function adjacentSelection(doc: PMNode, table: SelectedTable, step: Step) {
@@ -56,19 +59,26 @@ function adjacentSelection(doc: PMNode, table: SelectedTable, step: Step) {
   }
 }
 
-function verticalCaret(view: EditorView, start: number, end: number, step: Step) {
-  const edge = step === 1 ? start : end
-  const cell = view.nodeDOM(start - 1)
-  if (start === end || !(cell instanceof HTMLElement)) return edge
+function blockEdge(doc: PMNode, pos: number, block: PMNode, step: Step) {
+  return block.isTextblock
+    ? TextSelection.create(doc, pos + (step === 1 ? 1 : block.nodeSize - 1))
+    : NodeSelection.create(doc, pos)
+}
+
+function verticalCaret(view: EditorView, target: Selection, cellPos: number) {
+  if (!(target instanceof TextSelection)) return target
+  const { $head } = target
+  const cell = view.nodeDOM(cellPos)
+  if (!$head.parent.content.size || !(cell instanceof HTMLElement)) return target
   const bounds = cell.getBoundingClientRect()
-  const line = view.coordsAtPos(edge)
+  const line = view.coordsAtPos(target.head)
   const x = view.coordsAtPos(view.state.selection.head).left
   const left = Math.max(bounds.left + 1, Math.min(x, bounds.right - 1))
   const top = (line.top + line.bottom) / 2
   const hit = view.posAtCoords({ left, top })
-  if (!hit || hit.pos < start || hit.pos > end) return edge
+  if (!hit || hit.pos < $head.start() || hit.pos > $head.end()) return target
   const caret = view.coordsAtPos(hit.pos)
-  return caret.top <= top && top <= caret.bottom ? hit.pos : edge
+  return caret.top <= top && top <= caret.bottom ? TextSelection.create(view.state.doc, hit.pos) : target
 }
 
 export function moveTableArrow(view: EditorView, direction: Direction) {
@@ -76,19 +86,36 @@ export function moveTableArrow(view: EditorView, direction: Direction) {
   const { selection } = state
   if (!isTableCellSelection(selection)) return false
   const step = direction === 'down' || direction === 'right' ? 1 : -1
-  if (selection instanceof TableRangeSelection) return select(view, TextSelection.create(state.doc, selection.head))
-  if (!(selection instanceof TextSelection)) return false
-  if (!selection.empty) return select(view, TextSelection.create(state.doc, step === 1 ? selection.to : selection.from))
-
   const table = selectedTable(state)
-  if (!table?.slot || !view.endOfTextblock(direction)) return false
+  if (!table?.slot) return false
+  const cellPos = cellPosition(table, table.slot)
+  if (selection instanceof TableRangeSelection) {
+    const head = selection.$head.parent.isTextblock ? TextSelection.create(state.doc, selection.head)
+      : cellStartSelection(state.doc, cellPos)
+    return select(view, head)
+  }
+  if (selection instanceof TextSelection) {
+    if (!selection.empty) return select(view, TextSelection.create(state.doc, step === 1 ? selection.to : selection.from))
+    if (!view.endOfTextblock(direction)) return false
+  } else if (!(selection instanceof NodeSelection || selection instanceof GapCursor)) return false
+
   const vertical = direction === 'up' || direction === 'down'
+  const boundary = state.doc.resolve(selection instanceof TextSelection
+    ? step === 1 ? selection.$head.after() : selection.$head.before()
+    : step === 1 ? selection.to : selection.from)
+  const sibling = step === 1 ? boundary.nodeAfter : boundary.nodeBefore
+  if (sibling) {
+    const pos = step === 1 ? boundary.pos : boundary.pos - sibling.nodeSize
+    const target = blockEdge(state.doc, pos, sibling, step)
+    return select(view, vertical ? verticalCaret(view, target, cellPos) : target)
+  }
   const next = vertical ? verticalCell(table, table.slot, step) : table.owners[table.owners.indexOf(table.slot) + step]
   if (next) {
-    const start = cellStart(table, next)
-    const end = start + next.cell.content.size
-    const pos = vertical ? verticalCaret(view, start, end, step) : step === 1 ? start : end
-    return select(view, TextSelection.create(state.doc, pos))
+    const pos = cellPosition(table, next)
+    const block = step === 1 ? next.cell.firstChild! : next.cell.lastChild!
+    const start = step === 1 ? pos + 1 : pos + next.cell.nodeSize - 1 - block.nodeSize
+    const target = blockEdge(state.doc, start, block, step)
+    return select(view, vertical ? verticalCaret(view, target, pos) : target)
   }
   const outside = adjacentSelection(state.doc, table, step)
   if (outside) select(view, outside)
