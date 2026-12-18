@@ -894,11 +894,20 @@ async fn external_search_returns_exact_nodes_and_keeps_the_legacy_representative
     "doc-root": {
       "type": "section", "heading": {"level": 1, "title": "本文"},
       "children": [
-        {"type": "paragraph", "children": [{"type": "text", "text": "交換札"}]},
+        {"type": "paragraph", "children": [
+          {"type": "text", "text": "交換札"},
+          {"type": "inline_image", "image_key": "019b2a41-72c4-7000-8000-123456789abc", "viewer_enabled": true, "alt": "段落挿絵", "element_description": "段落画像説明"},
+          {"type": "text", "text": "野原"}
+        ]},
         {"type": "paragraph", "children": [{"type": "text", "text": "交換札"}]},
         {"type": "table", "header": {"metadata": {"key": "AAAAAAAAAAE", "id": "exchanges", "display_name": "交換札一覧", "description": "有効"}, "settings": {}}, "body": {"rows": [
           {"type": "table_row", "cols": [
-            {"type": "table_cell", "children": [{"type": "paragraph", "children": [{"type": "text", "text": "交換札"}]}]}
+            {"type": "table_cell", "children": [
+              {"type": "text", "text": "交換札"},
+              {"type": "inline_image", "image_key": "019b2a41-72c4-7000-8000-123456789abc", "viewer_enabled": true, "alt": "セル挿絵", "element_description": "セル画像説明"},
+              {"type": "text", "text": "夜の"},
+              {"type": "ruby", "reading": "つき", "children": [{"type": "text", "text": "月"}]}
+            ]}
           ]}
         ]}},
         {"type": "code_block", "language": "text", "text": "交換札\n交換札"}
@@ -985,6 +994,76 @@ async fn external_search_returns_exact_nodes_and_keeps_the_legacy_representative
     get(&legacy_app, &f.snapshot_path(), Some(&f.owner)).await,
   )
   .await;
+  let page = snapshot
+    .documents
+    .iter()
+    .find(|doc| doc.entry.key == f.page.key)
+    .unwrap();
+  let (base, _) = page
+    .fragments
+    .iter()
+    .enumerate()
+    .find(|(_, fragment)| fragment.text == "夜の月")
+    .unwrap();
+  let reading = page
+    .fragments
+    .iter()
+    .find(|fragment| fragment.text == "つき")
+    .unwrap();
+  assert_eq!(reading.reading_of, Some((base, "夜の".len())));
+  let cell = &blocks[2]["body"]["rows"][0]["cols"][0];
+  for (query, key, snippet) in [
+    ("段落挿絵", &blocks[0]["children"][1]["key"], "段落挿絵"),
+    (
+      "段落画像説明",
+      &blocks[0]["children"][1]["key"],
+      "段落画像説明",
+    ),
+    ("野原", &blocks[0]["key"], "野原"),
+    ("セル挿絵", &cell["children"][1]["key"], "セル挿絵"),
+    (
+      "セル画像説明",
+      &cell["children"][1]["key"],
+      "セル画像説明",
+    ),
+    ("つき", &cell["key"], "夜の月"),
+  ] {
+    let request = json!({"query": query, "fields": ["body"], "methods": {"exact": 1.0}});
+    let result: Value = json_response(
+      external_post_search(&app, Some(&access), request).await,
+    )
+    .await;
+    let nodes = result["node_hits"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1, "{query}");
+    assert_eq!(nodes[0]["node_handle"], *key, "{query}");
+    assert_eq!(nodes[0]["snippet"], snippet, "{query}");
+    assert_eq!(result["hits"][0]["anchor"], root["anchor"]);
+    let compat =
+      search(&legacy_app, &f.owner, query, Some(&f.workshop))
+        .await;
+    assert_eq!(compat.len(), 1, "{query}");
+    assert_eq!(
+      compat[0].anchor.as_deref(),
+      root["anchor"].as_str()
+    );
+    assert_eq!(compat[0].field, "body", "{query}");
+    assert_eq!(compat[0].snippet, "要点 参照", "{query}");
+  }
+  for query in ["交換札野原", "交換札夜の月"] {
+    let request = json!({"query": query, "fields": ["body"], "methods": {"exact": 1.0}});
+    let result: Value = json_response(
+      external_post_search(&app, Some(&access), request).await,
+    )
+    .await;
+    assert_eq!(result["hits"], json!([]), "{query}");
+    assert_eq!(result["node_hits"], json!([]), "{query}");
+    assert!(
+      search(&legacy_app, &f.owner, query, Some(&f.workshop))
+        .await
+        .is_empty(),
+      "{query}"
+    );
+  }
   let table_result: Value = json_response(
     post_search(
       &legacy_app,

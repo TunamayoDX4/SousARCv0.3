@@ -207,12 +207,12 @@ async fn backfill_and_reader_resolution_follow_the_current_catalog()
         })?,
       ),
       (ns.working_body(source), pack(&body)?),
-      (stamp.clone(), b"3".to_vec()),
+      (stamp.clone(), b"4".to_vec()),
     ],
   )
   .await?;
   ensure_current(&store, owner, 100_000).await?;
-  assert_eq!(store.get(&stamp).await?, Some(b"4".to_vec()));
+  assert_eq!(store.get(&stamp).await?, Some(b"5".to_vec()));
   let mut grant = ExternalAccess {
     session_name: None,
     user: User {
@@ -333,6 +333,8 @@ fn ruby_reading_and_original_share_section_and_excerpt()
       "schema_version":9, "doc-root":{"type":"section","heading":{"level":1,"title":"夜"},
       "children":[{"type":"collapse","default_close":true,"children":[
         {"type":"paragraph","children":[
+          {"type":"text","text":"見上げる"},
+          {"type":"inline_image","image_key":"019b2a41-72c4-7000-8000-123456789abc","viewer_enabled":true,"alt":"挿絵","element_description":"空の説明"},
           {"type":"text","text":"空に"},
           {"type":"ruby","reading":"つきかげ","children":[{"type":"text","text":"月影"}]},
           {"type":"text","text":"が差す"}
@@ -346,10 +348,17 @@ fn ruby_reading_and_original_share_section_and_excerpt()
     .filter(|(k, _)| k.contains("/body/"))
     .map(|(_, value)| decode(value))
     .collect::<Result<_>>()?;
-  assert_eq!(fragments.len(), 2);
-  assert_eq!(fragments[0].text, "空に月影が差す");
-  assert_eq!(fragments[1].text, "つきかげ");
-  assert_eq!(fragments[0].snippet, fragments[1].snippet);
-  assert_eq!(fragments[0].anchor, fragments[1].anchor);
+  assert_eq!(fragments.len(), 5);
+  assert_eq!(fragments[0].text, "見上げる");
+  assert_eq!(fragments[1].text, "挿絵");
+  assert_eq!(fragments[2].text, "空の説明");
+  assert_eq!(fragments[3].text, "空に月影が差す");
+  assert_eq!(fragments[4].text, "つきかげ");
+  assert_eq!(fragments[3].snippet, fragments[4].snippet);
+  assert!(
+    fragments
+      .iter()
+      .all(|row| row.anchor == fragments[0].anchor)
+  );
   Ok(())
 }

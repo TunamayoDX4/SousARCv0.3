@@ -395,7 +395,7 @@ async fn rebuild(
     format!("{}/index-format", local.revision());
   let global_format =
     format!("{}/index-format", global.revision());
-  const FORMAT: &[u8] = b"4";
+  const FORMAT: &[u8] = b"5";
   loop {
     let (local_stamp, global_stamp) = tokio::try_join!(
       store.get(&local_format),

@@ -1,6 +1,6 @@
 use super::{
-  Block, Cell, Document, Inline, ListItem, NodeKey,
-  plain_text::collect_inline_text,
+  Block, Cell, Document, ImageElement, Inline, ListItem,
+  NodeKey, plain_text::collect_inline_text,
 };
 
 type SearchField = (String, String, String);
@@ -81,6 +81,28 @@ fn search_inline(
   key: Option<NodeKey>,
   visit: &mut Visitor<'_>,
 ) {
+  let mut start = 0;
+  for (index, child) in children.iter().enumerate() {
+    if let Inline::InlineImage(image) = child {
+      search_inline_text(
+        &children[start..index],
+        section,
+        key,
+        visit,
+      );
+      search_image(image, section, visit);
+      start = index + 1;
+    }
+  }
+  search_inline_text(&children[start..], section, key, visit);
+}
+
+fn search_inline_text(
+  children: &[Inline],
+  section: &str,
+  key: Option<NodeKey>,
+  visit: &mut Visitor<'_>,
+) {
   let mut readings = Vec::new();
   let text =
     collect_inline_text(children, &mut |_, reading, offset| {
@@ -88,6 +110,24 @@ fn search_inline(
     });
   if !text.trim().is_empty() {
     visit("body", section, key, text, readings);
+  }
+}
+
+fn search_image(
+  image: &ImageElement,
+  section: &str,
+  visit: &mut Visitor<'_>,
+) {
+  for text in [&image.alt, &image.element_description] {
+    if !text.trim().is_empty() {
+      visit(
+        "body",
+        section,
+        image.key,
+        text.clone(),
+        Vec::new(),
+      );
+    }
   }
 }
 
@@ -117,24 +157,7 @@ impl Block {
         search_inline(children, section, *key, visit);
       }
       Self::HorizontalRule { .. } => {}
-      Self::Image {
-        key,
-        alt,
-        element_description,
-        ..
-      } => {
-        for text in [alt, element_description] {
-          if !text.trim().is_empty() {
-            visit(
-              "body",
-              section,
-              *key,
-              text.clone(),
-              Vec::new(),
-            );
-          }
-        }
-      }
+      Self::Image(image) => search_image(image, section, visit),
       Self::Code { key, text, .. } => {
         for line in
           text.lines().filter(|line| !line.trim().is_empty())
@@ -208,15 +231,105 @@ impl Block {
         }
         for cell in body.cells() {
           if let Cell::TableCell { key, children, .. } = cell {
-            for block in children {
-              if let Self::Paragraph { children, .. } = block {
-                search_inline(children, section, *key, visit);
-              } else {
-                block.search(section, visit);
-              }
-            }
+            search_inline(children, section, *key, visit);
           }
         }
+      }
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use serde_json::json;
+
+  #[test]
+  fn images_split_text_and_keep_node_keys_and_ruby_offsets() {
+    let image = |kind, key, alt, description| {
+      json!({"type": kind, "key": key,
+        "image_key": "019b2a41-72c4-7000-8000-123456789abc",
+        "viewer_enabled": true, "alt": alt,
+        "element_description": description})
+    };
+    let doc: Document = serde_json::from_value(json!({
+      "schema_version": 9,
+      "doc-root": {"type":"section", "anchor":"AAAAAAAAAAE", "heading":{"level":1,"title":"本文"}, "children":[
+        {"type":"paragraph","key":"AAAAAAAAAAI","children":[
+          {"type":"text","key":"AAAAAAAAAAM","text":"前"},
+          image("inline_image", "AAAAAAAAAAQ", "挿絵", "図の説明"),
+          {"type":"text","key":"AAAAAAAAAAU","text":"後"},
+          {"type":"ruby","key":"AAAAAAAAAAY","reading":"つき","children":[{"type":"text","key":"AAAAAAAAAAc","text":"月"}]},
+          image("inline_image", "AAAAAAAAAAg", "", " "),
+          {"type":"text","key":"AAAAAAAAAAk","text":"末"}
+        ]},
+        {"type":"table","header":{"metadata":{"key":"AAAAAAAAAAo","id":"moon","display_name":"名称","description":"表の説明"},"settings":{}},"body":{"rows":[
+          {"type":"table_row","key":"AAAAAAAAAAs","cols":[
+            {"type":"table_cell","key":"AAAAAAAAAAw","colspan":2,"children":[
+              image("inline_image", "AAAAAAAAAA0", "セル画像", ""),
+              {"type":"text","key":"AAAAAAAAAA4","text":"セル"},
+              image("inline_image", "AAAAAAAAAA8", "", "セル画像の説明"),
+              image("inline_image", "AAAAAAAAABA", "", ""),
+              {"type":"ruby","key":"AAAAAAAAABE","reading":"ほし","children":[{"type":"text","key":"AAAAAAAAABI","text":"星"}]}
+            ]},
+            {"type":"dummy","count":1},
+            {"type":"table_cell","key":"AAAAAAAAABM","children":[]},
+            {"type":"table_cell","key":"AAAAAAAAABQ","children":[
+              image("inline_image", "AAAAAAAAABU", "画像のみ", "")
+            ]}
+          ]}
+        ]}},
+        image("image", "AAAAAAAAABY", "ブロック画像", "ブロックの説明")
+      ]}
+    })).unwrap();
+
+    let nodes = searchable_nodes(&doc);
+    assert_eq!(
+      nodes
+        .iter()
+        .map(|node| (
+          node.field,
+          node.key.as_str(),
+          node.text.as_str()
+        ))
+        .collect::<Vec<_>>(),
+      [
+        ("heading", "AAAAAAAAAAE", "本文"),
+        ("body", "AAAAAAAAAAI", "前"),
+        ("body", "AAAAAAAAAAQ", "挿絵"),
+        ("body", "AAAAAAAAAAQ", "図の説明"),
+        ("body", "AAAAAAAAAAI", "後月"),
+        ("body", "AAAAAAAAAAI", "末"),
+        ("table", "AAAAAAAAAAo", "moon"),
+        ("table", "AAAAAAAAAAo", "名称"),
+        ("table", "AAAAAAAAAAo", "表の説明"),
+        ("body", "AAAAAAAAAA0", "セル画像"),
+        ("body", "AAAAAAAAAAw", "セル"),
+        ("body", "AAAAAAAAAA8", "セル画像の説明"),
+        ("body", "AAAAAAAAAAw", "星"),
+        ("body", "AAAAAAAAABU", "画像のみ"),
+        ("body", "AAAAAAAAABY", "ブロック画像"),
+        ("body", "AAAAAAAAABY", "ブロックの説明"),
+      ]
+    );
+    for node in &nodes {
+      assert_eq!(
+        node.anchor,
+        if node.field == "table" {
+          "AAAAAAAAAAo"
+        } else {
+          "AAAAAAAAAAE"
+        }
+      );
+      match node.text.as_str() {
+        "後月" => assert_eq!(
+          node.readings,
+          [("後".len(), "つき".into())]
+        ),
+        "星" => {
+          assert_eq!(node.readings, [(0, "ほし".into())])
+        }
+        _ => assert!(node.readings.is_empty()),
       }
     }
   }

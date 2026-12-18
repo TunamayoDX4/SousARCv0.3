@@ -521,7 +521,7 @@ fn book_revision(
 ) -> Result<String> {
   let mut hash = Sha256::new();
   // Bump when projection or analysis changes so previous snapshots cannot be reused.
-  hash.update(b"sousarc-search-snapshot-v3");
+  hash.update(b"sousarc-search-snapshot-v4");
   hash.update(serde_json::to_vec(&(
     owner,
     selection.book,

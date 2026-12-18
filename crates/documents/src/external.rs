@@ -418,7 +418,7 @@ impl Generations {
   ) -> Result<DocumentVersion, ReadError> {
     let revision = catalog.version(key).revision;
     let mut hash = Sha256::new();
-    hash.update(b"sousarc-external-document-v2");
+    hash.update(b"sousarc-external-document-v3");
     hash.update(
       serde_json::to_vec(&(
         access.owner,
