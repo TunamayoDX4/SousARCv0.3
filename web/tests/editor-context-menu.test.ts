@@ -18,6 +18,7 @@ import { menuSnapshot, resolveMenu } from '../src/reader/menuStack.ts'
 const html = '<p data-pm-slice="1 1 []"><strong><a href="https://example.org">本文</a></strong></p>'
 const target = { tablePos: 2, tableAnchor: 'table', cellKey: 'outside-selection' }
 const axis = { target, axis: 'column' } as const
+const v9TableLabels = ['セル内で段落を分割', '表の詳細設定']
 
 function fixture() {
   const n = schema.nodes
@@ -52,7 +53,8 @@ function native(type: string, initial: Record<string, string> = {}) {
 
 function tableMenu(t: TestContext, anchor: string, head = anchor) {
   const n = schema.nodes
-  const cell = (key: string, rowspan = 1, colspan = 1) => n.table_cell.create({ key, rowspan, colspan }, schema.text(key))
+  const cell = (key: string, rowspan = 1, colspan = 1) =>
+    n.table_cell.create({ key, rowspan, colspan }, n.paragraph.create(null, schema.text(key)))
   const table = makeTable('table', 'first_row', null, [
     n.table_row.create(null, [cell('H', 1, 2), cell('I')]),
     n.table_row.create(null, [cell('A'), cell('B', 2), cell('C')]),
@@ -61,7 +63,7 @@ function tableMenu(t: TestContext, anchor: string, head = anchor) {
   const heading = n.root_heading.create()
   const doc = n.doc.create(null, n.root_section.create(null, [heading, table]))
   const cells = new Map<string, number>()
-  doc.descendants((node, pos) => { if (isCell(node)) cells.set(node.attrs.key, pos + 1) })
+  doc.descendants((node, pos) => { if (isCell(node)) cells.set(node.attrs.key, pos + 2) })
   const from = cells.get(anchor)!, to = cells.get(head)!
   const selection = anchor === head ? TextSelection.create(doc, from) : TableRangeSelection.between(doc.resolve(from), doc.resolve(to))
   assert.ok(selection)
@@ -74,7 +76,7 @@ function tableMenu(t: TestContext, anchor: string, head = anchor) {
   function hit(key: string, keyboard = false) {
     const pos = cells.get(key)!
     const element = {
-      pos, parentElement: wrapper, matches: () => false,
+      pos: pos - 1, parentElement: wrapper, matches: () => false,
       closest(s: string) { return wrapper.matches(s) ? wrapper : s === 'td, th' ? this : null },
     } as unknown as Element
     return { element, x: pos, y: 0, keyboard }
@@ -113,7 +115,7 @@ test('editor configuration validates the command, section/item identity and cond
   assert.equal(body[0].kind === 'action' && body[0].disabled, true)
   const table = [...editorMenuItems('body', true, bind), ...editorMenuItems('cell', true, bind)]
   assert.deepEqual(table.filter(item => item.kind === 'submenu').map(item => item.label), ['行の操作', '列の操作'])
-  assert.deepEqual(table.filter(item => item.kind === 'action').map(item => item.label),
+  assert.deepEqual(table.filter(item => item.kind === 'action').map(item => item.label).filter(label => !v9TableLabels.includes(label)),
     ['コピー', '切り取り', '貼り付け', '書式なし貼り付け', '太字', '斜体', '傍点', '小字', '打ち消し線', 'ルビ', '文字色', '背景色'])
   for (const [axis, name] of [['row', '行'], ['column', '列']]) {
     const group = table.find(item => item.kind === 'submenu' && item.id === axis)
@@ -131,7 +133,14 @@ test('the cell layer uses the prospective selection for inspection, right-click 
   const before = view.state
   for (const [key, label] of [['D', 'セル結合'], ['B', '結合の解除'], ['H', '結合の解除'], ['C', '']]) {
     const items = resolveMenu(hit(key))
+    if (key === 'C') {
+      const splitParagraph = items.find(item => item.kind === 'action' && item.label === 'セル内で段落を分割')
+      assert.ok(splitParagraph?.kind === 'action' && !splitParagraph.disabled)
+    }
+    // v9 adds cell paragraph and table settings actions. Retain the order and grouping of existing actions.
     const labels = items.map(item => item.kind === 'separator' ? '|' : item.label)
+      .filter(label => !v9TableLabels.includes(label))
+      .filter((label, i, all) => label !== '|' || all[i - 1] !== '|')
     assert.deepEqual(labels.slice(labels.indexOf('打ち消し線')),
       ['打ち消し線', 'ルビ', '文字色', '背景色', '|', ...(label ? [label] : []), '行の操作', '列の操作', '|', '削除'])
     assert.equal(action(items, 'delete-block').danger, true)

@@ -16,7 +16,7 @@ const image = {
   alt: 'スプライトの全身図', element_description: '北方の個体。\n冬の姿。', thumbnail: { width: '320px', height: '14em' },
 }
 const body: DocumentBody = {
-  schema_version: 8,
+  schema_version: 9,
   'doc-root': {
     type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title: '本文' }, children: [
       { type: 'quote', children: [image] },
@@ -28,7 +28,7 @@ const body: DocumentBody = {
   },
 }
 
-test('a v8 document renders nested images, repeated references, and each reference’s display settings', async t => {
+test('a v9 document renders nested images, repeated references, and each reference’s display settings', async t => {
   const server = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, appType: 'custom',
     server: { middlewareMode: true, ws: false },

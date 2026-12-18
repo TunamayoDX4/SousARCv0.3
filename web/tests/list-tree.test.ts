@@ -15,7 +15,7 @@ const item = (...children: Block[]): List['children'][number] => ({ type: 'list_
 const list = (ordered: boolean, ...children: List['children']): List => ({ type: 'list', key: newKey(), ordered, children })
 
 function editor(...children: Block[]) {
-  let state = createEditorState({ schema_version: 1, 'doc-root': { type: 'section', anchor: newKey(),
+  let state = createEditorState({ schema_version: 9, 'doc-root': { type: 'section', anchor: newKey(),
     heading: { level: 1, title: 'Root' }, children } })
   const dispatch = (tr: Transaction) => { state = state.apply(tr); state.doc.check() }
   function pos(block: { key: string }) {

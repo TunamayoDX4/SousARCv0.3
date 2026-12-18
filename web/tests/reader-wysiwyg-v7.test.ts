@@ -28,7 +28,7 @@ const nestedSection: SectionNode = {
   ],
 }
 const body: DocumentBody = {
-  schema_version: 7,
+  schema_version: 9,
   'doc-root': {
     type: 'section', anchor: root, heading: { level: 1, title: '本文' }, children: [
       { type: 'collapse', default_close: true, children: [
@@ -41,7 +41,7 @@ const body: DocumentBody = {
   },
 }
 
-test('renders v7 frames and ruby with colors while keeping headings directly inside their anchored sections', async () => {
+test('renders v9 frames and ruby with colors while keeping headings directly inside their anchored sections', async () => {
   const server = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, appType: 'custom',
     server: { middlewareMode: true, ws: false },

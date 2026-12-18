@@ -16,10 +16,10 @@ function section(anchor: string, level: HeadingLevel, title: string, ...children
 }
 
 const body: DocumentBody = {
-  schema_version: 6,
+  schema_version: 9,
   'doc-root': section(root, 1, '本文',
     section(first, 2, '手順', section(nested, 4, '準備', section(deep, 6, 'Ａｌｐｈａ の設定'))),
-    { type: 'table', anchor: table, caption: 'Alpha 一覧', header_position: 'none', children: [] },
+    { type: 'table', header: { metadata: { key: table, display_name: 'Alpha 一覧' }, settings: {} }, body: { rows: [] } },
     { type: 'quote', children: [{ type: 'list', ordered: false, children: [{ type: 'list_item', children: [
       section(second, 2, '手順', section(sibling, 3, 'Alpha の確認')),
     ] }] }] }),

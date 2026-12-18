@@ -9,14 +9,14 @@ import type { BlockNode, EditableBody, EditSnapshot, Entry } from '../src/reader
 
 type Block = BlockNode<true>
 
-function body(schema_version: EditableBody['schema_version'], children: Block[] = []): EditableBody {
-  return { schema_version, 'doc-root': {
+function body(children: Block[] = []): EditableBody {
+  return { schema_version: 9, 'doc-root': {
     type: 'section', anchor: newKey(), heading: { level: 1, title: '本文' }, children,
   } }
 }
 
 test('a horizontal rule round-trips as a keyed, selectable leaf block', () => {
-  const original = body(6, [{ type: 'horizontal_rule', key: newKey() }])
+  const original = body([{ type: 'horizontal_rule', key: newKey() }])
   const doc = bodyToDoc(original)
   doc.check()
   const rule = doc.child(0).child(1)
@@ -28,15 +28,13 @@ test('a horizontal rule round-trips as a keyed, selectable leaf block', () => {
   assert.deepEqual(docToBody(doc), original)
 })
 
-test('a nested rule upgrades older bodies to v6 even when a table comes first', () => {
-  const table: Block = { type: 'table', anchor: newKey(), header_position: 'none', children: [] }
+test('a nested rule round-trips in v9 even when a table comes first', () => {
+  const table: Block = { type: 'table', header: { metadata: { key: newKey() }, settings: {} }, body: { rows: [] } }
   const rule: Block = { type: 'horizontal_rule', key: newKey() }
   const quote: Block = { type: 'quote', key: newKey(), children: [rule] }
-  for (const version of [1, 2, 3, 4, 5] as const) {
-    const original = body(version, [table, quote])
-    assert.deepEqual(docToBody(bodyToDoc(original)), { ...original, schema_version: 6 })
-  }
-  const original = body(6)
+  const nested = body([table, quote])
+  assert.deepEqual(docToBody(bodyToDoc(nested)), nested)
+  const original = body()
   assert.deepEqual(docToBody(bodyToDoc(original)), original)
 })
 
@@ -62,12 +60,12 @@ function editing(original: EditableBody) {
   } }
 }
 
-test('rebasing a v6 rule over a concurrent link edit preserves the rule and the version', async () => {
-  const original: EditableBody = { ...body(5), metadata: { links: [{ href: 'https://example.com' }] } }
+test('rebasing a v9 rule over a concurrent link edit preserves the rule and the version', async () => {
+  const original: EditableBody = { ...body(), metadata: { links: [{ href: 'https://example.com' }] } }
   const { session, changeLinks } = editing(original)
   await session.open()
   const rule: Block = { type: 'horizontal_rule', key: newKey() }
-  const draft: EditableBody = { ...original, schema_version: 6, 'doc-root': { ...original['doc-root'], children: [rule] } }
+  const draft: EditableBody = { ...original, 'doc-root': { ...original['doc-root'], children: [rule] } }
   session.changeBody(draft)
   const metadata = { links: [] }
   changeLinks(metadata)
@@ -78,18 +76,18 @@ test('rebasing a v6 rule over a concurrent link edit preserves the rule and the 
   await session.whenQuiet()
 })
 
-test('v6 persists when the editor removes the only rule during or after saving it', async () => {
+test('v9 persists when the editor removes the only rule during or after saving it', async () => {
   for (const timing of ['during', 'after'] as const) {
-    const original = body(1)
+    const original = body()
     const { session } = editing(original)
     await session.open()
     const rule: Block = { type: 'horizontal_rule', key: newKey() }
-    session.changeBody({ ...original, schema_version: 6, 'doc-root': { ...original['doc-root'], children: [rule] } })
+    session.changeBody({ ...original, 'doc-root': { ...original['doc-root'], children: [rule] } })
     const saved = session.save()
     if (timing === 'during') session.changeBody(original)
     assert.ok(await saved)
     if (timing === 'after') session.changeBody(original)
-    assert.deepEqual(session.getSnapshot().draft?.body, { ...original, schema_version: 6 })
+    assert.deepEqual(session.getSnapshot().draft?.body, original)
     await session.whenQuiet()
   }
 })

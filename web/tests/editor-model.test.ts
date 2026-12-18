@@ -23,8 +23,8 @@ const styled = (type: 'strong' | 'emphasis' | 'italic' | 'small' | 'strike') =>
   (...children: Inline[]): Inline => ({ type, key: newKey(), children })
 const strong = styled('strong'), emphasis = styled('emphasis')
 const italic = styled('italic'), small = styled('small'), strike = styled('strike')
-const para = (...children: Inline[]): Block => ({ type: 'paragraph', key: newKey(), children })
-const body = (...children: Block[]): EditableBody => ({ schema_version: 1,
+const para = (...children: Inline[]): Extract<Block, { type: 'paragraph' }> => ({ type: 'paragraph', key: newKey(), children })
+const body = (...children: Block[]): EditableBody => ({ schema_version: 9,
   'doc-root': { type: 'section', anchor: newKey(), heading: { level: 1, title: '本文の見出し' }, children } })
 const href = 'sarcdoc:01a1cdde-1b0b-7a36-8d65-29143df2e2f1#AAAAAAAAAAA'
 
@@ -62,7 +62,7 @@ function unique(value: unknown) {
   assert.equal(new Set(keys).size, keys.length)
 }
 
-test('all seven seeded v1 documents round trip with the keys derived by the SSDF importer', () => {
+test('all seven seeded v1 documents round trip as v9 with the keys derived by the SSDF importer', () => {
   const base = new URL('../../src/static-doc/mock/sousarc-v3-mock/src/assets/workshops/sousarc/', import.meta.url)
   function load(file: string) { return JSON.parse(readFileSync(new URL(file, base), 'utf8')) }
   interface Entry { book_uuid?: string; page_uuid?: string; body_path: string; child_pages: Entry[] }
@@ -79,19 +79,28 @@ test('all seven seeded v1 documents round trip with the keys derived by the SSDF
       node.children?.forEach((child: Record<string, unknown>, i: number) => assign(child, [...path, i]))
     }
     assign(original['doc-root'], [])
-    // The edit snapshot upgrades these seeded v1 tables before the adapter sees them.
-    function migrateSeed(node: Record<string, any>) {
+    // Project the seeded v1 tables into v9, retaining the importer keys of existing nodes.
+    function migrateSeed(node: Record<string, any>): Record<string, any> {
       if (node.type === 'table') {
-        node.header_position = 'first_row'
-        original.schema_version = 4
-        node.children.forEach((row: any, i: number) => row.children.forEach((cell: any) => {
-          assert.equal(cell.header, i === 0)
-          delete cell.header
-        }))
+        return { type: 'table', header: {
+          metadata: { key: node.anchor, display_name: node.caption },
+          settings: { header_position: 'first_row' },
+        }, body: { rows: node.children.map((row: any, i: number) => ({
+          type: 'table_row', key: row.key, cols: row.children.map((cell: any) => {
+            assert.equal(cell.header, i === 0)
+            const paragraphKey = createHash('sha256').update('v9 seed cell paragraph\0').update(cell.key)
+              .digest().subarray(0, 8).toString('base64url')
+            return { type: 'table_cell', key: cell.key, children: [
+              { type: 'paragraph', key: paragraphKey, children: cell.children },
+            ] }
+          }),
+        })) } }
       }
-      node.children?.forEach(migrateSeed)
+      return node.children ? { ...node, children: node.children.map(migrateSeed) } : node
     }
-    migrateSeed(original['doc-root'])
+    original['doc-root'] = migrateSeed(original['doc-root'])
+    original.schema_version = 9
+    unique(original)
     const state = createEditorState(original)
     state.doc.check()
     assert.deepEqual(docToBody(state.doc), original)
@@ -102,36 +111,33 @@ test('all seven seeded v1 documents round trip with the keys derived by the SSDF
   assert.equal(count, 7)
 })
 
-test('no-op retains leaf boundaries, empty wrappers, duplicate mark types, nesting order and v2 fields', () => {
+test('no-op retains leaf boundaries, empty wrappers, duplicate mark types, nesting order, links and code', () => {
   const original = body(para(text(''), text('a'), text('b'),
     strong(strong(text('x')), emphasis(), strong(), text('')), strong(text('y')), strong(text('z')),
     emphasis(strong(emphasis(text('a'))), text('b')), { type: 'code', key: newKey(), text: '' },
     { type: 'link', key: newKey(), href: 'bad target', children: [strong(text('修正'))] }),
     { type: 'code_block', key: newKey(), language: 'markdown', text: '\n# 見出し\n' })
-  original.schema_version = 2
   const doc = bodyToDoc(original)
   doc.check()
   assert.deepEqual(docToBody(schema.nodeFromJSON(doc.toJSON())), original)
-  assert.deepEqual(docToBody(bodyToDoc({ ...body(), schema_version: 2 })).schema_version, 2)
+  assert.equal(docToBody(bodyToDoc(body())).schema_version, 9)
 })
 
-test('v1 through v5 preserve keyed multiline text and code across reload and unrelated edits', () => {
-  for (const schema_version of [1, 2, 3, 4, 5] as const) {
-    const paragraph = para(strong(text('\n左\n\n'), text('\n'), text('右\n'),
-      { type: 'code', key: newKey(), text: '\n<&\n\n' }), text(''))
-    const original = { ...body(paragraph, para(text('別'))), schema_version }
-    const doc = bodyToDoc(original)
-    const multiline = doc.child(0).child(1)
-    assert.equal(multiline.children.filter(node => node.type === schema.nodes.hard_break).length, 8)
-    assert.equal(multiline.textContent, '\n左\n\n\n右\n\n<&\n\n')
-    assert.deepEqual(docToBody(schema.nodeFromJSON(doc.toJSON())), original)
-    const e = editing(original)
-    e.select(e.pos('paragraph', 1) + 1)
-    e.type('他')
-    assert.deepEqual(e.body['doc-root'].children[0], paragraph)
-    assert.equal(e.body.schema_version, schema_version)
-    unique(e.body)
-  }
+test('v9 preserves keyed multiline text and code across reload and unrelated edits', () => {
+  const paragraph = para(strong(text('\n左\n\n'), text('\n'), text('右\n'),
+    { type: 'code', key: newKey(), text: '\n<&\n\n' }), text(''))
+  const original = body(paragraph, para(text('別')))
+  const doc = bodyToDoc(original)
+  const multiline = doc.child(0).child(1)
+  assert.equal(multiline.children.filter(node => node.type === schema.nodes.hard_break).length, 8)
+  assert.equal(multiline.textContent, '\n左\n\n\n右\n\n<&\n\n')
+  assert.deepEqual(docToBody(schema.nodeFromJSON(doc.toJSON())), original)
+  const e = editing(original)
+  e.select(e.pos('paragraph', 1) + 1)
+  e.type('他')
+  assert.deepEqual(e.body['doc-root'].children[0], paragraph)
+  assert.equal(e.body.schema_version, 9)
+  unique(e.body)
 })
 
 test('a soft break inherits its leaf identity, and copying the whole run creates one fresh leaf', () => {
@@ -186,48 +192,48 @@ test('plain paste inherits destination marks and preserves LF, including blank l
   const item = e.doc.nodeAt(e.pos('list_item'))!
   assert.deepEqual(item.children.map(block => block.textContent), ['C\n甲', '\n乙'])
   e.run(insertTable)
-  e.select(e.pos('table_header') + 1)
+  e.select(e.pos('table_header') + 2)
   e.run(inlineCommand('strong'))
   paste('\r\nA\r\n\r\nB\n')
   const cell = e.doc.nodeAt(e.pos('table_header'))!
   assert.equal(cell.textContent, '\nA\n\nB\n')
-  assert.ok(cell.children.every(node => schema.marks.strong.isInSet(node.marks)))
-  assert.equal(new Set(cell.children.map(node => schema.marks.text_key.isInSet(node.marks)?.attrs.key)).size, 1)
+  assert.equal(cell.childCount, 1)
+  assert.equal(cell.firstChild!.type, schema.nodes.paragraph)
+  assert.ok(cell.firstChild!.children.every(node => schema.marks.strong.isInSet(node.marks)))
+  assert.equal(new Set(cell.firstChild!.children.map(node => schema.marks.text_key.isInSet(node.marks)?.attrs.key)).size, 1)
   unique(e.body)
 })
 
-test('v5 retains authored link metadata through document JSON and prose edits', () => {
+test('v9 retains authored link metadata through document JSON and prose edits', () => {
   for (const metadata of [undefined, {}, { links: [] }, { links: [
     { href, label: '章' }, { href: 'https://sousarc.example/?read=author%2Fbook' },
   ] }]) {
-    const original: EditableBody = { ...body(para(text('本文'))), schema_version: 5,
+    const original: EditableBody = { ...body(para(text('本文'))),
       ...(metadata !== undefined && { metadata }) }
     const restored = schema.nodeFromJSON(bodyToDoc(original).toJSON())
     assert.deepEqual(docToBody(restored), original)
     const e = editing(original)
     e.select(e.pos('paragraph') + 1)
     e.type('追記')
-    assert.equal(e.body.schema_version, 5)
+    assert.equal(e.body.schema_version, 9)
     assert.equal(Object.hasOwn(e.body, 'metadata'), metadata !== undefined)
     assert.deepEqual(e.body.metadata, metadata)
   }
 })
 
-test('v3 keeps nested wrapper identities, and an earlier v2 block does not hide later v3 styles', () => {
+test('v9 keeps nested wrapper identities following an earlier code block', () => {
   const code: Block = { type: 'code_block', key: newKey(), language: 'markdown', text: '先' }
   const nested = para(italic(emphasis(small(strike(italic(text('甲'), text('乙'))), strike(), text('')))))
   const quote: Block = { type: 'quote', key: newKey(), children: [nested] }
-  const original = { ...body(code, quote), schema_version: 3 as const }
-  for (const schema_version of [1, 2, 3] as const) {
-    const doc = bodyToDoc({ ...original, schema_version })
-    doc.check()
-    assert.deepEqual(docToBody(schema.nodeFromJSON(doc.toJSON())), original)
-  }
-  const plainV3 = { ...body(para(text('本文'))), schema_version: 3 as const }
-  assert.deepEqual(editing(plainV3).body, plainV3)
+  const original = body(code, quote)
+  const doc = bodyToDoc(original)
+  doc.check()
+  assert.deepEqual(docToBody(schema.nodeFromJSON(doc.toJSON())), original)
+  const plain = body(para(text('本文')))
+  assert.deepEqual(editing(plain).body, plain)
 })
 
-test('Mod-i, small and strike combine with emphasis and undo restores the keyed v1 body', () => {
+test('Mod-i, small and strike combine with emphasis and undo restores the keyed v9 body', () => {
   const original = body(para(emphasis(text('本文'))))
   const e = editing(original)
   const start = e.pos('paragraph') + 1
@@ -245,7 +251,7 @@ test('Mod-i, small and strike combine with emphasis and undo restores the keyed 
   e.run(inlineCommand('strike'))
   const combined = e.body
   for (const style of ['emphasis', 'italic', 'small', 'strike'] as const) assert.ok(markActive(e.state, style))
-  assert.equal(combined.schema_version, 3)
+  assert.equal(combined.schema_version, 9)
   const [paragraph] = combined['doc-root'].children
   const [source] = original['doc-root'].children
   assert.ok(paragraph.type === 'paragraph' && source.type === 'paragraph')
@@ -347,8 +353,8 @@ test('moving a subtree keeps every key; duplicating it before its source claims 
   assert.deepEqual(e.body, original)
 })
 
-test('pasting a keyed slice preserves nested v3 styles and allocates keys in both documents', () => {
-  const original = { ...body(para(strong(italic(emphasis(small(strike(text('原')))), text('文'))))), schema_version: 3 as const }
+test('pasting a keyed slice preserves nested styles and allocates keys in both documents', () => {
+  const original = body(para(strong(italic(emphasis(small(strike(text('原')))), text('文')))))
   const e = editing(original)
   const pos = e.pos('paragraph'), node = e.doc.nodeAt(pos)!
   const slice = new Slice(Fragment.from(node), 0, 0)
@@ -359,7 +365,7 @@ test('pasting a keyed slice preserves nested v3 styles and allocates keys in bot
   elsewhere.select(elsewhere.pos('paragraph') + 1)
   elsewhere.dispatch(elsewhere.state.tr.replaceSelection(freshSlice(new Slice(node.content, 0, 0))))
   assert.ok(allKeys(elsewhere.body).every(key => !allKeys(original).includes(key)))
-  assert.equal(elsewhere.body.schema_version, 3)
+  assert.equal(elsewhere.body.schema_version, 9)
   const structure = (value: EditableBody) => JSON.stringify(value['doc-root'].children,
     (field, child) => field === 'key' ? undefined : child)
   assert.equal(structure(elsewhere.body), structure(original))
@@ -426,13 +432,13 @@ test('inserting the same inline nodes directly next to their source keeps two in
   e.run(redo); assert.deepEqual(e.body, copied)
 })
 
-test('links and code upgrade v1, undo returns to v1 and invalid link text stays repairable', () => {
+test('links and code keep v9, undo restores the original, and invalid link text stays repairable', () => {
   const original = body(para(text('参照文')))
   const e = editing(original)
   const start = e.pos('paragraph') + 1
   e.select(start, start + 3)
   e.run(linkCommand(href))
-  assert.equal(e.body.schema_version, 2)
+  assert.equal(e.body.schema_version, 9)
   assert.equal(linkIssue(href), null)
   assert.equal(linkIssue('https://example.com/p?q=1#abc'), null)
   for (const invalid of ['javascript:alert(0)', 'sarcdoc:broken', href.toUpperCase(), href + '*', 'http://']) assert.ok(linkIssue(invalid))
@@ -452,7 +458,7 @@ test('links and code upgrade v1, undo returns to v1 and invalid link text stays 
   const code = e.body['doc-root'].children.at(-1) as any
   assert.equal(code.language, 'markdown')
   assert.equal(code.text, '# Markdown\n\n日本語')
-  assert.equal(e.body.schema_version, 2)
+  assert.equal(e.body.schema_version, 9)
 })
 
 test('body H1 edits, section heading conversion, list splitting/lifting and quoting run real transforms', () => {
@@ -483,8 +489,9 @@ test('a selection spanning a cell and the following paragraph disables table com
   const e = editing(body(para(), para(text('表の外'))))
   e.select(e.pos('paragraph') + 1)
   e.run(insertTable)
-  const cell = e.pos('table_cell') + 1
-  const paragraph = e.pos('paragraph') + 1
+  const cell = e.pos('table_cell') + 2
+  const paragraph = e.pos('paragraph', 4) + 1
+  assert.equal(e.doc.resolve(paragraph).parent.textContent, '表の外')
   e.select(cell, paragraph)
   assert.equal(tableCommand('row-remove')(e.state), false)
   e.select(paragraph, cell)
@@ -496,39 +503,42 @@ test('table editing keeps caption, row and cell keys, and recomputes header grou
   e.select(e.pos('paragraph') + 1)
   e.run(insertTable)
   e.type('見出し')
-  const original = e.body['doc-root'].children[0] as any
-  assert.equal(original.header_position, 'first_row')
+  const original = e.body['doc-root'].children[0]
+  assert.ok(original.type === 'table')
+  assert.equal(original.header.settings.header_position, 'first_row')
   assert.equal(e.doc.nodeAt(e.pos('table_head'))?.child(0).child(0).attrs.scope, 'col')
   e.run(tableCommand('col-add'))
   e.run(tableCommand('row-add'))
   e.run(setTableHeader('first_column'))
-  e.select(e.pos('table_header', 1) + 1)
-  assert.equal(e.state.selection.$from.parent.attrs.scope, 'row')
+  e.select(e.pos('table_header', 1) + 2)
+  assert.equal(e.state.selection.$from.node(-1).attrs.scope, 'row')
   e.run(nextCell(-1))
   e.run(tableCommand('caption'))
   assert.equal(e.state.selection.$from.parent.type, schema.nodes.caption)
   e.type('表の名前')
-  const updated = e.body['doc-root'].children[0] as any
-  assert.equal(updated.caption, '表の名前')
-  assert.equal(updated.anchor, original.anchor)
-  assert.equal(updated.children[0].key, original.children[0].key)
-  assert.equal(updated.children[0].children[0].key, original.children[0].children[0].key)
-  assert.deepEqual(updated.children[0].children[0].children, original.children[0].children[0].children)
-  assert.equal(updated.children.length, 3)
-  assert.ok(updated.children.every((r: any) => r.children.length === 3))
+  const updated = e.body['doc-root'].children[0]
+  assert.ok(updated.type === 'table')
+  assert.equal(updated.header.metadata.display_name, '表の名前')
+  assert.equal(updated.header.metadata.key, original.header.metadata.key)
+  assert.equal(updated.header.settings.header_position, 'first_column')
+  assert.equal(updated.body.rows[0].key, original.body.rows[0].key)
+  assert.deepEqual(updated.body.rows[0].cols[0], original.body.rows[0].cols[0])
+  assert.equal(updated.body.rows.length, 3)
+  assert.ok(updated.body.rows.every(row => row.cols.length === 3))
   unique(e.body)
   assert.deepEqual(editing(e.body).body, e.body)
-  e.select(e.pos('table_cell') + 1)
+  e.select(e.pos('table_cell') + 2)
   e.run(tableCommand('col-remove'))
   e.run(tableCommand('row-remove'))
   e.run(tableCommand('caption-remove'))
-  const trimmed = e.body['doc-root'].children[0] as any
-  assert.equal(trimmed.children.length, 2)
-  assert.ok(trimmed.children.every((r: any) => r.children.length === 2))
-  assert.ok(!('caption' in trimmed))
+  const trimmed = e.body['doc-root'].children[0]
+  assert.ok(trimmed.type === 'table')
+  assert.equal(trimmed.body.rows.length, 2)
+  assert.ok(trimmed.body.rows.every(row => row.cols.length === 2))
+  assert.ok(!('display_name' in trimmed.header.metadata))
 })
 
-test('v7 preserves nested frames, optional titles, annotated text and existing link metadata', () => {
+test('v9 preserves nested frames, optional titles, annotated text and existing link metadata', () => {
   const annotated: Inline = { type: 'ruby', key: newKey(), reading: 'つきかげ', children: [
     strong(text('月')), { type: 'link', href, key: newKey(), children: [text('影')] },
   ] }
@@ -541,26 +551,34 @@ test('v7 preserves nested frames, optional titles, annotated text and existing l
       ],
     }],
   })
-  original.schema_version = 7
   original.metadata = { links: [{ href }] }
   assert.deepEqual(docToBody(bodyToDoc(original)), original)
   assert.deepEqual(editing(original).body, original)
   const stripped = body(para(text('本文')))
-  stripped.schema_version = 7
   assert.deepEqual(docToBody(bodyToDoc(stripped)), stripped)
 })
 
-test('a v7 mark inside a table upgrades the whole document even after a v6 rule', () => {
+test('a mark inside a v9 table round-trips even after a horizontal rule', () => {
   const initial = body({ type: 'horizontal_rule', key: newKey() }, {
-    type: 'table', anchor: newKey(), header_position: 'none', children: [
-      { type: 'table_row', key: newKey(), children: [{ type: 'table_cell', key: newKey(), children: [text('月影')] }] },
-    ],
+    type: 'table', header: { metadata: { key: newKey() }, settings: {} }, body: { rows: [
+      { type: 'table_row', key: newKey(), cols: [{ type: 'table_cell', key: newKey(), children: [para(text('月影'))] }] },
+    ] },
   })
-  initial.schema_version = 6
   const e = editing(initial)
-  const start = e.pos('table_cell') + 1
+  const start = e.pos('table_cell') + 2
   e.dispatch(e.state.tr.addMark(start, start + 2, schema.marks.background_color.create({ color: '#fff0aa' })))
-  assert.equal(e.body.schema_version, 7)
+  assert.equal(e.body.schema_version, 9)
+  const table = e.body['doc-root'].children[1]
+  assert.ok(table.type === 'table')
+  const cell = table.body.rows[0].cols[0]
+  assert.ok(cell.type === 'table_cell')
+  const paragraph = cell.children[0]
+  assert.ok(paragraph.type === 'paragraph')
+  const mark = paragraph.children[0]
+  assert.ok(mark.type === 'background_color')
+  assert.equal(mark.color, '#fff0aa')
+  assert.ok(mark.children[0].type === 'text' && mark.children[0].text === '月影')
+  unique(e.body)
   assert.deepEqual(docToBody(bodyToDoc(e.body)), e.body)
   e.run(undo)
   assert.deepEqual(e.body, initial)

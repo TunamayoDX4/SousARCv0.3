@@ -17,7 +17,7 @@ const item = (text: string, ...nested: List[]): List['children'][number] => ({
 })
 
 function editor(initial: List) {
-  let state = createEditorState({ schema_version: 6, 'doc-root': {
+  let state = createEditorState({ schema_version: 9, 'doc-root': {
     type: 'section', anchor: newKey(), heading: { level: 1, title: 'Root' }, children: [initial],
   } })
   const dispatch = (tr: Transaction) => { state = state.apply(tr) }

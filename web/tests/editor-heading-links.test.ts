@@ -23,7 +23,7 @@ function section(index: number, level: HeadingLevel = 2): BlockNode<true> {
 }
 
 function body(...children: BlockNode<true>[]): EditableBody {
-  return { schema_version: 4, 'doc-root': { type: 'section', anchor: key(0), heading: { level: 1, title: '本文' }, children } }
+  return { schema_version: 9, 'doc-root': { type: 'section', anchor: key(0), heading: { level: 1, title: '本文' }, children } }
 }
 
 function fixture(initial: EditableBody) {
@@ -96,9 +96,11 @@ test('the body menu copies by saved section anchor from H1–H6, including equal
 })
 
 test('restored drafts and conflicts use the latest confirmed sections instead of persisted draft anchors', async () => {
-  const table: BlockNode<true> = { type: 'table', anchor: key(3), header_position: 'none', children: [
-    { type: 'table_row', key: key(4), children: [{ type: 'table_cell', key: key(5), children: [] }] },
-  ] }
+  const table: BlockNode<true> = { type: 'table', header: { metadata: { key: key(3) }, settings: {} }, body: { rows: [
+    { type: 'table_row', key: key(4), cols: [
+      { type: 'table_cell', key: key(5), children: [{ type: 'paragraph', key: key(6), children: [] }] },
+    ] },
+  ] } }
   const { open, api, server } = fixture(body(section(1)))
   const first = open()
   await first.open()

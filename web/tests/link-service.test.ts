@@ -13,11 +13,11 @@ const section = 'AAAAAAAAAAA'
 const table = '_FbFaMe64-c'
 const url = origin + '/?read=owner%2Fworkshop%2Fbook%2Fpage'
 const body: DocumentBody = {
-  schema_version: 6,
+  schema_version: 9,
   'doc-root': {
     type: 'section', anchor: section, heading: { level: 1, title: '本文' },
     children: [{ type: 'quote', children: [{ type: 'list', ordered: false, children: [
-      { type: 'list_item', children: [{ type: 'table', header_position: 'none', anchor: table, children: [] }] },
+      { type: 'list_item', children: [{ type: 'table', header: { metadata: { key: table }, settings: {} }, body: { rows: [] } }] },
     ] }] }],
   },
 }
@@ -117,7 +117,7 @@ test('clipboard rejection returns the same URL for manual copy', async t => {
 
 test('a section or table inside nested frames can be selected as a link target', () => {
   const frames: DocumentBody = {
-    schema_version: 7,
+    schema_version: 9,
     'doc-root': { ...body['doc-root'], anchor: 'BBBBBBBBBBA', children: [
       { type: 'collapse', default_close: true, children: [{ type: 'box', kind: 'tip', children: [
         { ...body['doc-root'], heading: { level: 2, title: '節' } },
