@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { chromium, expect, type Page } from '@playwright/test'
+import { chromium, expect, firefox, type BrowserType, type Page } from '@playwright/test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
@@ -45,9 +45,7 @@ test('a v8 document renders nested images, repeated references, and each referen
   assert.equal(markup.split(`src="${imageUrl(imageKey)}"`).length - 1, 4)
 })
 
-test('image viewer interactions in an isolated document', {
-  skip: existsSync(chromium.executablePath()) ? false : 'Playwright Chromium is not installed',
-}, async t => {
+async function viewerFixture(t: TestContext, engine: BrowserType) {
   const path = '/image-viewer-fixture'
   const module = 'image-viewer-fixture'
   const server = await createServer({
@@ -62,6 +60,7 @@ test('image viewer interactions in an isolated document', {
           import { createElement } from 'react'
           import { createRoot } from 'react-dom/client'
           import { DocumentContent } from '/src/reader/DocumentContent.tsx'
+          window.addEventListener('pointerdown', event => { document.body.dataset.pointerId = event.pointerId }, true)
           const record = event => {
             if (event.target.closest('dialog')) document.body.dataset.leakedViewerEvent = event.type
           }
@@ -83,10 +82,10 @@ test('image viewer interactions in an isolated document', {
   })
   t.after(() => server.close())
   await server.listen()
-  const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+  const browser = await engine.launch({ executablePath: engine.executablePath() })
   t.after(() => browser.close())
 
-  async function mount() {
+  return async function mount() {
     const page = await browser.newPage({ viewport: { width: 1024, height: 768 } })
     await page.route('**/api/v1/images/*', route => route.request().url().endsWith(imageKey)
       ? route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600"><rect width="1200" height="600" fill="navy"/></svg>' })
@@ -96,6 +95,12 @@ test('image viewer interactions in an isolated document', {
     await expect(trigger).toBeVisible()
     return { page, trigger, dialog: page.getByRole('dialog', { name: '画像ビューワ' }) }
   }
+}
+
+test('image viewer interactions in an isolated document', {
+  skip: existsSync(chromium.executablePath()) ? false : 'Playwright Chromium is not installed',
+}, async t => {
+  const mount = await viewerFixture(t, chromium)
 
   await t.test('display dimensions, load failure, native modal focus, and Space and Enter activation', async subtest => {
     const { page, trigger, dialog } = await mount()
@@ -207,6 +212,102 @@ test('image viewer interactions in an isolated document', {
     await expect(page.locator('figcaption').filter({ hasText: '北方の個体。' })).toHaveCount(4)
   })
 })
+
+for (const engine of [firefox, chromium]) {
+  test(`image viewer interruption and recovery in ${engine.name()}`, {
+    skip: existsSync(engine.executablePath()) ? false : `Playwright ${engine.name()} is not installed`,
+  }, async t => {
+    const mount = await viewerFixture(t, engine)
+    for (const cause of ['Escape while pressed', 'Escape while dragging', 'backdrop click after missed release',
+      'Tab', 'injected window blur', 'injected pointercancel', 'wheel', 'zoom key', 'left and right buttons']) {
+      await t.test(cause, async subtest => {
+        const { page, trigger, dialog } = await mount()
+        subtest.after(() => page.close())
+        await trigger.click()
+        const stage = dialog.getByRole('region', { name: '画像の表示領域' })
+        const original = stage.getByAltText(image.alt)
+        await expect(original).toBeVisible()
+        const view = async () => {
+          const { x, y, width, height } = (await original.boundingBox())!
+          return { x: Math.round(x + width / 2), y: Math.round(y + height / 2),
+            width: Math.round(width), height: Math.round(height) }
+        }
+        const fit = await view()
+        const area = (await stage.boundingBox())!
+        const x = Math.round(area.x + area.width / 2), y = Math.round(area.y + area.height / 2)
+        const { mouse, keyboard } = page
+        for (let i = 0; i < 3; i++) await mouse.click(x, y)
+        await expect.poll(async () => (await view()).width).toBe(Math.round(fit.width * 1.25 ** 3))
+        let expected = await view()
+        assert.ok(expected.width > area.width && expected.height > area.height)
+
+        const pressed = cause === 'Escape while pressed'
+        await mouse.down()
+        if (!pressed) {
+          await mouse.move(x + 24, y + 16)
+          expected = { ...expected, x: expected.x + 24, y: expected.y + 16 }
+          await expect.poll(view).toEqual(expected)
+        }
+        switch (cause) {
+          case 'Escape while pressed':
+          case 'Escape while dragging':
+            await keyboard.press('Escape')
+            break
+          case 'backdrop click after missed release':
+            // Drop the release notifications so the real backdrop click encounters a stale drag.
+            await page.evaluate(() => {
+              for (const type of ['pointerup', 'lostpointercapture']) {
+                window.addEventListener(type, e => e.stopImmediatePropagation(), { capture: true, once: true })
+              }
+            })
+            await mouse.up()
+            assert.equal(await stage.getAttribute('data-dragging'), 'true')
+            await mouse.click(2, 2)
+            break
+          case 'Tab':
+            await keyboard.press('Tab')
+            await expect(stage).not.toBeFocused()
+            break
+          case 'injected window blur':
+            await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+            break
+          case 'injected pointercancel':
+            await stage.evaluate(el => el.dispatchEvent(new PointerEvent('pointercancel', {
+              bubbles: true, pointerId: Number(document.body.dataset.pointerId), pointerType: 'mouse', isPrimary: true,
+            })))
+            break
+          case 'wheel':
+          case 'zoom key':
+            if (cause === 'wheel') await mouse.wheel(0, -100)
+            else await keyboard.press('=')
+            await expect.poll(async () => (await view()).width).toBe(Math.round(fit.width * 1.25 ** 4))
+            expected = await view()
+            break
+          case 'left and right buttons':
+            await mouse.down({ button: 'right' })
+            await mouse.move(x + 40, y + 30)
+            await mouse.up({ button: 'right' })
+            break
+        }
+        if (cause !== 'backdrop click after missed release') {
+          if (!pressed) await mouse.move(x + 60, y + 40)
+          await mouse.up()
+        }
+        assert.ok(await dialog.isVisible())
+        assert.equal(await stage.getAttribute('data-dragging'), null)
+        assert.deepEqual(await view(), expected)
+
+        await mouse.move(x, y)
+        await mouse.down()
+        await mouse.move(x - 32, y - 20)
+        await mouse.up()
+        await expect.poll(view).toEqual({ ...expected, x: expected.x - 32, y: expected.y - 20 })
+        await keyboard.press('Escape')
+        await expect(dialog).toHaveCount(0)
+      })
+    }
+  })
+}
 
 async function resizeDialog(page: Page, x: number, y: number, dx: number, dy: number) {
   await page.mouse.move(x, y)
