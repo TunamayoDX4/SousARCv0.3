@@ -12,9 +12,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 use sousarc_model::external::DocumentLink;
 use std::{
   collections::{BTreeMap, BTreeSet, HashSet},
-  num::NonZeroU64,
+  num::NonZeroU32,
 };
-use table::HeaderPosition;
+use table::{TableBody, TableHeader};
 use uuid::Uuid;
 
 /// 各ノードに永続キーを付けた検証済みの文書。
@@ -25,14 +25,11 @@ pub struct Document(Body);
 #[cfg(not(target_arch = "wasm32"))]
 mod edit;
 
-/// A validated request body in its original schema, for replaying persisted write requests.
-/// Serialize this type for the request fingerprint, then upgrade it for storage.
+/// A validated v9 request body, also used for the write request fingerprint.
 #[derive(Debug, Serialize)]
 #[serde(transparent)]
 pub struct WriteDocument {
   body: Body,
-  #[serde(skip)]
-  keys: HashSet<NodeKey>,
 }
 
 #[derive(
@@ -41,7 +38,10 @@ pub struct WriteDocument {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Body {
   schema_version: u8,
-  #[serde(rename = "doc-root")]
+  #[serde(
+    rename = "doc-root",
+    deserialize_with = "deserialize_object"
+  )]
   root: Block,
   #[serde(
     default,
@@ -262,11 +262,13 @@ enum Block {
     anchor: Option<NodeKey>,
     #[serde(deserialize_with = "deserialize_object")]
     heading: Heading,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Block>,
   },
   Paragraph {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Inline>,
   },
   HorizontalRule {
@@ -305,6 +307,7 @@ enum Block {
   Quote {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Block>,
   },
   Collapse {
@@ -312,11 +315,12 @@ enum Block {
     key: Option<NodeKey>,
     #[serde(
       default,
-      deserialize_with = "deserialize_frame_title",
+      deserialize_with = "deserialize_present",
       skip_serializing_if = "Option::is_none"
     )]
     title: Option<String>,
     default_close: bool,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Block>,
   },
   Box {
@@ -324,35 +328,26 @@ enum Block {
     key: Option<NodeKey>,
     #[serde(
       default,
-      deserialize_with = "deserialize_frame_title",
+      deserialize_with = "deserialize_present",
       skip_serializing_if = "Option::is_none"
     )]
     title: Option<String>,
     kind: BoxKind,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Block>,
   },
   List {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
     ordered: bool,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<ListItem>,
   },
   Table {
-    #[serde(default)]
-    anchor: Option<NodeKey>,
-    #[serde(
-      default,
-      deserialize_with = "deserialize_present",
-      skip_serializing_if = "Option::is_none"
-    )]
-    caption: Option<String>,
-    #[serde(
-      default,
-      deserialize_with = "deserialize_present",
-      skip_serializing_if = "Option::is_none"
-    )]
-    header_position: Option<HeaderPosition>,
-    children: Vec<Row>,
+    #[serde(deserialize_with = "deserialize_object")]
+    header: TableHeader,
+    #[serde(deserialize_with = "deserialize_object")]
+    body: TableBody,
   },
 }
 
@@ -407,32 +402,38 @@ enum Inline {
   Strong {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Inline>,
   },
   Emphasis {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Inline>,
   },
   Italic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Inline>,
   },
   Small {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Inline>,
   },
   Strike {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Inline>,
   },
   Link {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
     href: String,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Inline>,
   },
   Ruby {
@@ -440,6 +441,7 @@ enum Inline {
     key: Option<NodeKey>,
     #[serde(deserialize_with = "deserialize_reading")]
     reading: String,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Inline>,
   },
   TextColor {
@@ -447,6 +449,7 @@ enum Inline {
     key: Option<NodeKey>,
     #[serde(deserialize_with = "deserialize_color")]
     color: String,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Inline>,
   },
   BackgroundColor {
@@ -454,6 +457,7 @@ enum Inline {
     key: Option<NodeKey>,
     #[serde(deserialize_with = "deserialize_color")]
     color: String,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Inline>,
   },
 }
@@ -487,6 +491,7 @@ enum ListItem {
   ListItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
+    #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Block>,
   },
 }
@@ -503,7 +508,8 @@ enum Row {
   TableRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
-    children: Vec<Cell>,
+    #[serde(deserialize_with = "deserialize_nodes")]
+    cols: Vec<Cell>,
   },
 }
 
@@ -516,6 +522,9 @@ enum Row {
   deny_unknown_fields
 )]
 enum Cell {
+  Dummy {
+    count: NonZeroU32,
+  },
   TableCell {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
@@ -524,20 +533,15 @@ enum Cell {
       deserialize_with = "deserialize_present",
       skip_serializing_if = "Option::is_none"
     )]
-    header: Option<bool>,
+    rowspan: Option<NonZeroU32>,
     #[serde(
       default,
       deserialize_with = "deserialize_present",
       skip_serializing_if = "Option::is_none"
     )]
-    rowspan: Option<NonZeroU64>,
-    #[serde(
-      default,
-      deserialize_with = "deserialize_present",
-      skip_serializing_if = "Option::is_none"
-    )]
-    colspan: Option<NonZeroU64>,
-    children: Vec<Inline>,
+    colspan: Option<NonZeroU32>,
+    #[serde(deserialize_with = "deserialize_cell_children")]
+    children: Vec<Block>,
   },
 }
 
@@ -556,18 +560,6 @@ fn nonblank_line(value: &str) -> bool {
     && !value.chars().any(|ch| {
       ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')
     })
-}
-
-fn deserialize_frame_title<'de, D: Deserializer<'de>>(
-  deserializer: D,
-) -> Result<Option<String>, D::Error> {
-  let title = String::deserialize(deserializer)?;
-  if !nonblank_line(&title) {
-    return Err(serde::de::Error::custom(
-      "expected a nonblank one-line frame title",
-    ));
-  }
-  Ok(Some(title))
 }
 
 fn deserialize_reading<'de, D: Deserializer<'de>>(
@@ -635,6 +627,48 @@ where
   deserializer.deserialize_map(Object(std::marker::PhantomData))
 }
 
+fn deserialize_nodes<'de, D, T>(
+  input: D,
+) -> Result<Vec<T>, D::Error>
+where
+  D: Deserializer<'de>,
+  T: Deserialize<'de>,
+{
+  #[derive(Deserialize)]
+  #[serde(
+    transparent,
+    bound(deserialize = "T: Deserialize<'de>")
+  )]
+  struct NamedNode<T>(
+    #[serde(deserialize_with = "deserialize_object")] T,
+  );
+  Ok(
+    Vec::<NamedNode<T>>::deserialize(input)?
+      .into_iter()
+      .map(|node| node.0)
+      .collect(),
+  )
+}
+
+fn deserialize_cell_children<'de, D: Deserializer<'de>>(
+  input: D,
+) -> Result<Vec<Block>, D::Error> {
+  let children = deserialize_nodes(input)?;
+  if children.is_empty()
+    || !children.iter().all(|child| {
+      matches!(
+        child,
+        Block::Paragraph { .. } | Block::Image { .. }
+      )
+    })
+  {
+    return Err(serde::de::Error::custom(
+      "table_cell requires paragraph or image children",
+    ));
+  }
+  Ok(children)
+}
+
 impl<'de> Deserialize<'de> for Document {
   fn deserialize<D: Deserializer<'de>>(
     deserializer: D,
@@ -656,8 +690,8 @@ impl<'de> Deserialize<'de> for WriteDocument {
 
 impl WriteDocument {
   fn validate(mut body: Body) -> Result<Self> {
-    let keys = body.validate(true)?;
-    Ok(Self { body, keys })
+    body.validate(true)?;
+    Ok(Self { body })
   }
 
   /// Whether this write supplied metadata.links, including an empty array.
@@ -666,7 +700,7 @@ impl WriteDocument {
   }
 
   pub fn into_document(self) -> Result<Document> {
-    Ok(Document(self.body.upgrade_tables(self.keys)?))
+    Ok(Document(self.body))
   }
 }
 
@@ -675,28 +709,20 @@ impl Body {
     self.metadata.as_ref()?.links.as_deref()
   }
 
-  #[cfg(target_arch = "wasm32")]
-  pub(crate) fn upgrade_draft(mut self) -> Result<Self> {
-    // Drafts can contain unfinished titles, captions and link targets.
-    // All structural, key and original schema checks still apply.
-    let keys = self.validate(false)?;
-    self.upgrade_tables(keys)
+  #[cfg(any(target_arch = "wasm32", test))]
+  pub(crate) fn validate_draft(mut self) -> Result<Self> {
+    self.validate(false)?;
+    Ok(self)
   }
 
-  fn validate(
-    &mut self,
-    validate_text: bool,
-  ) -> Result<HashSet<NodeKey>> {
+  fn validate(&mut self, validate_text: bool) -> Result<()> {
     ensure!(
-      matches!(self.schema_version, 1..=8),
+      self.schema_version == 9,
       "unsupported SSDF version {}",
       self.schema_version
     );
-    ensure!(
-      self.schema_version >= 5 || self.metadata.is_none(),
-      "SSDF metadata requires v5"
-    );
-    if let Some(links) = self.explicit_links() {
+    if validate_text && let Some(links) = self.explicit_links()
+    {
       validate_explicit_links(links)?;
     }
     ensure!(
@@ -716,33 +742,20 @@ impl Body {
         );
         Ok(())
       };
-    let mut walk =
-      KeyWalk::new(self.schema_version, &mut collect);
+    let mut walk = KeyWalk::new(&mut collect);
     walk.validate_text = validate_text;
     self.root.walk_keys(&mut walk)?;
-    self.root.visit_tables(&mut |position, rows| {
-      table::validate(self.schema_version, *position, rows)
+    let mut ids = HashSet::new();
+    self.root.visit_tables(&mut |header, body| {
+      if validate_text {
+        header.metadata.validate(&mut ids)?;
+      }
+      table::validate(
+        header.settings.header_position,
+        &mut body.rows,
+      )
     })?;
-    Ok(keys)
-  }
-
-  fn upgrade_tables(
-    mut self,
-    mut keys: HashSet<NodeKey>,
-  ) -> Result<Self> {
-    if self.schema_version < 4 {
-      let mut remaining = table::MAX_PADDING_CELLS;
-      self.root.visit_tables(&mut |position, rows| {
-        *position = Some(table::upgrade(
-          rows,
-          &mut keys,
-          &mut remaining,
-        )?);
-        self.schema_version = 4;
-        Ok(())
-      })?;
-    }
-    Ok(self)
+    Ok(())
   }
 }
 
@@ -758,7 +771,7 @@ impl Document {
     }
 
     let body = Body {
-      schema_version: 1,
+      schema_version: 9,
       root: Block::Section {
         anchor: Some(key()),
         heading: Heading {
@@ -780,29 +793,12 @@ impl Document {
     self.0.explicit_links().unwrap_or_default()
   }
 
-  /// Keep v6 and later after replacing a body, even after removing newer nodes.
-  /// For legacy v1–v5 bodies keep the original full-replacement contract.
-  pub fn upgrade_to_match(
-    &self,
-    previous: &Self,
-  ) -> Option<Self> {
-    if previous.0.schema_version < 6
-      || self.0.schema_version >= previous.0.schema_version
-    {
-      return None;
-    }
-    let mut upgraded = self.clone();
-    upgraded.0.schema_version = previous.0.schema_version;
-    Some(upgraded)
-  }
-
-  /// Replace authored references, upgrading older bodies to at least v5.
+  /// Replace authored references.
   pub fn set_explicit_links(
     &mut self,
     links: Vec<DocumentLink>,
   ) -> Result<()> {
     validate_explicit_links(&links)?;
-    self.0.schema_version = self.0.schema_version.max(5);
     self
       .0
       .metadata
@@ -835,7 +831,6 @@ impl Document {
     seed.update(b"sousarc-ssdf-node-key-v1\0");
     seed.update(uuid);
     body.root.walk_keys(&mut KeyWalk::new(
-      body.schema_version,
       &mut |key, _, position| {
         let mut hash = seed.clone();
         for index in position {
@@ -871,21 +866,16 @@ impl Document {
         }
       }
     }
-    if self.0.schema_version == 1 {
-      return Ok(());
-    }
     let mut keep_keys =
       |_: &mut Option<NodeKey>, _: bool, _: &[u64]| Ok(());
-    let mut walk =
-      KeyWalk::new(self.0.schema_version, &mut keep_keys);
+    let mut walk = KeyWalk::new(&mut keep_keys);
     walk.copies = Some(copies);
     self.0.root.walk_keys(&mut walk)
   }
 
-  #[cfg(target_arch = "wasm32")]
+  #[cfg(any(target_arch = "wasm32", test))]
   pub(crate) fn into_render(mut self) -> Result<Body> {
     self.0.root.walk_keys(&mut KeyWalk::new(
-      self.0.schema_version,
       &mut |key, anchored, _| {
         if !anchored {
           *key = None;
@@ -901,7 +891,6 @@ type KeyOperation<'a> = dyn FnMut(&mut Option<NodeKey>, bool, &[u64]) -> Result<
   + 'a;
 
 struct KeyWalk<'a> {
-  version: u8,
   inline_formats: Vec<&'static str>,
   validate_text: bool,
   copies: Option<&'a BTreeMap<Uuid, Uuid>>,
@@ -910,12 +899,8 @@ struct KeyWalk<'a> {
 }
 
 impl<'a> KeyWalk<'a> {
-  fn new(
-    version: u8,
-    operation: &'a mut KeyOperation<'a>,
-  ) -> Self {
+  fn new(operation: &'a mut KeyOperation<'a>) -> Self {
     Self {
-      version,
       inline_formats: Vec::new(),
       validate_text: false,
       copies: None,
@@ -942,14 +927,9 @@ impl<'a> KeyWalk<'a> {
   fn visit_inline_format(
     &mut self,
     kind: &'static str,
-    minimum_version: u8,
     key: &mut Option<NodeKey>,
     children: &mut [Inline],
   ) -> Result<()> {
-    ensure!(
-      self.version >= minimum_version,
-      "{kind} requires SSDF v{minimum_version} or later"
-    );
     ensure!(
       !self.inline_formats.contains(&kind),
       "nested SSDF {kind}"
@@ -984,29 +964,32 @@ impl WalkKeys for Block {
         );
         walk.visit(anchor, true, children)
       }
-      Self::Table {
-        anchor,
-        caption,
+      Self::Table { header, body } => walk.visit(
+        &mut header.metadata.key,
+        true,
+        &mut body.rows,
+      ),
+      Self::Quote { key, children } => {
+        walk.visit(key, false, children)
+      }
+      Self::Collapse {
+        key,
+        title,
+        children,
+        ..
+      }
+      | Self::Box {
+        key,
+        title,
         children,
         ..
       } => {
         ensure!(
           !walk.validate_text
-            || caption
+            || title
               .as_ref()
-              .is_none_or(|text| !text.trim().is_empty()),
-          "expected nonblank table caption"
-        );
-        walk.visit(anchor, true, children)
-      }
-      Self::Quote { key, children } => {
-        walk.visit(key, false, children)
-      }
-      Self::Collapse { key, children, .. }
-      | Self::Box { key, children, .. } => {
-        ensure!(
-          walk.version >= 7,
-          "block frame requires SSDF v7 or later"
+              .is_none_or(|title| nonblank_line(title)),
+          "expected a nonblank one-line frame title"
         );
         walk.visit(key, false, children)
       }
@@ -1014,24 +997,12 @@ impl WalkKeys for Block {
         walk.visit(key, false, children)
       }
       Self::HorizontalRule { key } => {
-        ensure!(
-          walk.version >= 6,
-          "horizontal_rule requires SSDF v6 or later"
-        );
         walk.visit(key, false, &mut [] as &mut [Self])
       }
       Self::Image { key, .. } => {
-        ensure!(
-          walk.version >= 8,
-          "image requires SSDF v8 or later"
-        );
         walk.visit(key, false, &mut [] as &mut [Self])
       }
       Self::Code { key, .. } => {
-        ensure!(
-          walk.version >= 2,
-          "code_block requires SSDF v2 or later"
-        );
         walk.visit(key, false, &mut [] as &mut [Self])
       }
       Self::List { key, children, .. } => {
@@ -1057,10 +1028,6 @@ impl WalkKeys for Inline {
       Self::Italic { key, children }
       | Self::Small { key, children }
       | Self::Strike { key, children } => {
-        ensure!(
-          walk.version >= 3,
-          "text style requires SSDF v3"
-        );
         walk.visit(key, false, children)
       }
       Self::Link {
@@ -1076,10 +1043,10 @@ impl WalkKeys for Inline {
         {
           *href = target;
         }
-        walk.visit_inline_format("link", 2, key, children)
+        walk.visit_inline_format("link", key, children)
       }
       Self::Ruby { key, children, .. } => {
-        walk.visit_inline_format("ruby", 7, key, children)?;
+        walk.visit_inline_format("ruby", key, children)?;
         let base = plain_text::inline_text(children);
         ensure!(!base.is_empty(), "empty SSDF ruby base");
         ensure!(
@@ -1092,15 +1059,10 @@ impl WalkKeys for Inline {
         Ok(())
       }
       Self::TextColor { key, children, .. } => {
-        walk.visit_inline_format("text_color", 7, key, children)
+        walk.visit_inline_format("text_color", key, children)
       }
       Self::BackgroundColor { key, children, .. } => walk
-        .visit_inline_format(
-          "background_color",
-          7,
-          key,
-          children,
-        ),
+        .visit_inline_format("background_color", key, children),
     }
   }
 }
@@ -1120,8 +1082,8 @@ impl WalkKeys for Row {
     &mut self,
     walk: &mut KeyWalk<'_>,
   ) -> Result<()> {
-    let Self::TableRow { key, children } = self;
-    walk.visit(key, false, children)
+    let Self::TableRow { key, cols } = self;
+    walk.visit(key, false, cols)
   }
 }
 
@@ -1130,8 +1092,12 @@ impl WalkKeys for Cell {
     &mut self,
     walk: &mut KeyWalk<'_>,
   ) -> Result<()> {
-    let Self::TableCell { key, children, .. } = self;
-    walk.visit(key, false, children)
+    match self {
+      Self::TableCell { key, children, .. } => {
+        walk.visit(key, false, children)
+      }
+      Self::Dummy { .. } => Ok(()),
+    }
   }
 }
 
@@ -1140,13 +1106,11 @@ pub fn visit_internal_links(
   document: &Document,
   mut visit: impl FnMut(Uuid),
 ) {
-  if document.0.schema_version >= 2 {
-    document.0.root.visit_links(&mut |href, _| {
-      if let Some(key) = internal_link(href) {
-        visit(key);
-      }
-    });
-  }
+  document.0.root.visit_links(&mut |href, _| {
+    if let Some(key) = internal_link(href) {
+      visit(key);
+    }
+  });
 }
 
 /// Visit each inline link's href and persistent source node key in body order.
@@ -1180,10 +1144,14 @@ impl Block {
           }
         }
       }
+      Self::Table { body, .. } => {
+        for block in body.blocks() {
+          block.collect_image_keys(keys);
+        }
+      }
       Self::Code { .. }
       | Self::HorizontalRule { .. }
-      | Self::Paragraph { .. }
-      | Self::Table { .. } => {}
+      | Self::Paragraph { .. } => {}
     }
   }
 
@@ -1207,11 +1175,9 @@ impl Block {
           }
         }
       }
-      Self::Table { children, .. } => {
-        for Row::TableRow { children, .. } in children {
-          for Cell::TableCell { children, .. } in children {
-            visit_inline_links(children, visit);
-          }
+      Self::Table { body, .. } => {
+        for block in body.blocks() {
+          block.visit_links(visit);
         }
       }
       Self::Paragraph { children, .. } => {
@@ -1241,3 +1207,6 @@ pub use node_search::{
   SearchText, search_fields, search_node_fields,
   searchable_nodes,
 };
+
+#[cfg(test)]
+mod v9_tests;

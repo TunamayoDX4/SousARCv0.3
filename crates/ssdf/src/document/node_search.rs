@@ -1,5 +1,5 @@
 use super::{
-  Block, Cell, Document, Inline, ListItem, NodeKey, Row,
+  Block, Cell, Document, Inline, ListItem, NodeKey,
   plain_text::collect_inline_text,
 };
 
@@ -185,11 +185,36 @@ impl Block {
           }
         }
       }
-      Self::Table { children, .. } => {
-        for Row::TableRow { children, .. } in children {
-          for Cell::TableCell { key, children, .. } in children
-          {
-            search_inline(children, section, *key, visit);
+      Self::Table { header, body } => {
+        let metadata = &header.metadata;
+        let anchor = String::from(
+          metadata.key.expect("validated table has a key"),
+        );
+        for text in [
+          metadata.id.as_ref().map(|id| &id.0),
+          metadata.display_name.as_ref(),
+          metadata.description.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+          visit(
+            "table",
+            &anchor,
+            metadata.key,
+            text.clone(),
+            Vec::new(),
+          );
+        }
+        for cell in body.cells() {
+          if let Cell::TableCell { key, children, .. } = cell {
+            for block in children {
+              if let Self::Paragraph { children, .. } = block {
+                search_inline(children, section, *key, visit);
+              } else {
+                block.search(section, visit);
+              }
+            }
           }
         }
       }

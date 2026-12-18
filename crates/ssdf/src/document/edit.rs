@@ -1,8 +1,10 @@
 //! Structural validation for one externally supplied subtree. Whole-document
 //! validation after the batch checks keys, links, and the final table grid.
-use super::{Block, Cell, Document, Inline, ListItem, Row};
-use anyhow::{Result, bail};
-use serde::Deserialize;
+use super::{
+  Block, Cell, Document, Inline, ListItem, Row,
+  deserialize_object,
+};
+use anyhow::{Result, bail, ensure};
 use serde_json::Value;
 
 impl Document {
@@ -17,23 +19,38 @@ impl Document {
       | Some(
         "section" | "quote" | "list_item" | "collapse" | "box",
       ) => {
-        Block::deserialize(node)?;
+        deserialize_object::<_, Block>(node)?;
       }
       Some(
-        "paragraph" | "table_cell" | "link" | "strong"
-        | "emphasis" | "italic" | "small" | "strike" | "ruby"
-        | "text_color" | "background_color",
+        "paragraph" | "link" | "strong" | "emphasis" | "italic"
+        | "small" | "strike" | "ruby" | "text_color"
+        | "background_color",
       ) => {
-        Inline::deserialize(node)?;
+        deserialize_object::<_, Inline>(node)?;
+      }
+      Some("table_cell") => {
+        ensure!(
+          matches!(
+            deserialize_object::<_, Block>(node)?,
+            Block::Paragraph { .. } | Block::Image { .. }
+          ),
+          "table_cell requires paragraph or image children"
+        );
       }
       Some("list") => {
-        ListItem::deserialize(node)?;
+        deserialize_object::<_, ListItem>(node)?;
       }
       Some("table") => {
-        Row::deserialize(node)?;
+        deserialize_object::<_, Row>(node)?;
       }
       Some("table_row") => {
-        Cell::deserialize(node)?;
+        ensure!(
+          matches!(
+            deserialize_object::<_, Cell>(node)?,
+            Cell::TableCell { .. }
+          ),
+          "dummy is not an editable node"
+        );
       }
       Some(other) => {
         bail!("{other} cannot contain an SSDF child")

@@ -150,11 +150,11 @@ fn decode_value(kind: &str, bytes: &[u8]) -> Result<JsValue> {
 }
 
 #[wasm_bindgen]
-pub fn upgrade_table_body(
+pub fn validate_draft_body(
   value: JsValue,
 ) -> Result<JsValue, JsValue> {
   let result = parse_object::<crate::document::Body>(&value)
-    .and_then(crate::document::Body::upgrade_draft)
+    .and_then(crate::document::Body::validate_draft)
     .and_then(|body| to_js(&body));
   result
     .map_err(|error| JsValue::from_str(&format!("{error:#}")))

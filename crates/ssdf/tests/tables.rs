@@ -1,34 +1,31 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use serde_json::{Value, json};
+use sousarc_model::{CreatePage, EditSnapshot, UpdateDocument};
 use sousarc_ssdf::{
-  Document, decode_named, encode, from_mock, search_fields,
-  unpack,
+  Document, WriteDocument, decode_named, encode, from_mock,
+  pack, searchable_nodes, unpack, visit_body_link_hrefs,
+  visit_internal_links,
 };
+use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
 
 const DOC: &str = "01a1cdde-1b0b-7fde-8102-7cfcf0df912f";
-
-fn legacy_body() -> Value {
-  let request: Value = serde_json::from_str(include_str!(
-    "fixtures/legacy-table-update.json"
-  ))
-  .unwrap();
-  request["body"].clone()
-}
+const IMAGE: &str = "01a1cdde-1b0b-7fde-8102-7cfcf0df912e";
+const TABLE: &str = "/doc-root/children/0";
 
 fn mock_table(
   rows: Vec<Vec<Value>>,
   position: Option<&str>,
 ) -> Value {
-  let mut table = json!({"type":"table","children":rows.into_iter().map(|cells|json!({"type":"table_row","children":cells})).collect::<Vec<_>>()});
-  if let Some(p) = position {
-    table["header_position"] = json!(p);
-  }
-  json!({"schema_version":if position.is_some() {4} else {1},"doc-root":{"type":"section","heading":{"level":1,"title":"Example"},"children":[table]}})
+  let settings = position
+    .map_or(json!({}), |p| json!({"header_position": p}));
+  let table = json!({"type":"table","header":{"metadata":{},"settings":settings},"body":{"rows":rows.into_iter().map(|cells|json!({"type":"table_row","cols":cells})).collect::<Vec<_>>()}});
+  json!({"schema_version":9,"doc-root":{"type":"section","heading":{"level":1,"title":"Example"},"children":[table]}})
 }
 
 fn cell(attrs: Value) -> Value {
-  let mut cell = json!({"type":"table_cell","children":[]});
+  let mut cell = json!({"type":"table_cell","children":[{"type":"paragraph","children":[]}]});
   cell
     .as_object_mut()
     .unwrap()
@@ -36,159 +33,94 @@ fn cell(attrs: Value) -> Value {
   cell
 }
 
+fn label(name: &str, attrs: Value) -> Value {
+  let mut cell = cell(attrs);
+  cell["children"][0]["children"] =
+    json!([{"type":"text","text":name}]);
+  cell
+}
+
+fn dummy(count: u32) -> Value {
+  json!({"type":"dummy","count":count})
+}
+
+fn merged(h: u32, w: u32) -> Value {
+  cell(json!({"rowspan":h,"colspan":w}))
+}
+
 fn import(body: &Value) -> anyhow::Result<Document> {
   from_mock(DOC, &serde_json::to_vec(body)?)
 }
 
+fn keyed(body: &Value) -> Value {
+  serde_json::to_value(import(body).unwrap()).unwrap()
+}
+
+fn reject(value: &Value) {
+  assert!(
+    serde_json::from_value::<Document>(value.clone()).is_err(),
+    "JSON accepted {value}"
+  );
+  assert!(
+    decode_named::<WriteDocument>(
+      &rmp_serde::to_vec_named(value).unwrap()
+    )
+    .is_err(),
+    "MessagePack accepted {value}"
+  );
+}
+
 #[test]
-fn legacy_tables_infer_headers_after_padding_and_keep_empty_tables()
- {
-  for (flags, expected) in [
-    (vec![], "none"),
-    (vec![vec![], vec![]], "none"),
-    (vec![vec![false]], "none"),
-    (vec![vec![true]], "first_row"),
-    (vec![vec![true, true], vec![false]], "first_row"),
-    (vec![vec![true, false], vec![true]], "first_column"),
-    (vec![vec![true], vec![true]], "first_column"),
-    (vec![vec![true, false]], "first_column"),
-    (vec![vec![true, true], vec![false, true]], "first_row"),
-    (vec![vec![], vec![true, false]], "first_row"),
-  ] {
-    let width = flags.iter().map(Vec::len).max().unwrap_or(0);
-    let rows = flags
-      .iter()
-      .map(|row| {
-        row
-          .iter()
-          .map(|flag| cell(json!({"header":flag})))
-          .collect()
-      })
-      .collect();
-    let mut body = mock_table(rows, None);
-    for version in [1, 2, 3] {
-      body["schema_version"] = json!(version);
-      let doc =
-        serde_json::to_value(import(&body).unwrap()).unwrap();
-      assert_eq!(doc["schema_version"], 4);
-      let table = &doc["doc-root"]["children"][0];
-      assert_eq!(
-        table["header_position"], expected,
-        "{flags:?}"
-      );
-      let rows = table["children"].as_array().unwrap();
-      assert_eq!(rows.len(), flags.len());
-      for row in rows {
-        let cells = row["children"].as_array().unwrap();
-        assert_eq!(cells.len(), width);
-        assert!(
-          cells.iter().all(|cell| cell.get("header").is_none())
-        );
-      }
+fn empty_tables_and_single_span_defaults() {
+  for rows in
+    [vec![], vec![vec![], vec![]], vec![vec![merged(1, 1)]]]
+  {
+    let body = mock_table(rows, None);
+    let saved = keyed(&body);
+    assert_eq!(saved, keyed(&body));
+    assert_eq!(saved["schema_version"], 9);
+    assert_eq!(
+      saved.pointer(TABLE).unwrap()["header"]["settings"],
+      json!({})
+    );
+    if let Some(cell) =
+      saved.pointer(&format!("{TABLE}/body/rows/0/cols/0"))
+    {
+      assert!(cell.get("rowspan").is_none());
+      assert!(cell.get("colspan").is_none());
     }
+    let doc: Document = serde_json::from_value(saved).unwrap();
+    assert_eq!(
+      unpack(&pack(&doc).unwrap(), 8192).unwrap(),
+      doc
+    );
   }
-}
-
-#[test]
-fn padding_keys_match_across_storage_and_drafts_and_resolve_existing_key_collisions()
- {
-  let legacy = legacy_body();
-  let convert = |value: &Value| {
-    serde_json::to_value(
-      serde_json::from_value::<Document>(value.clone())
-        .unwrap(),
-    )
-    .unwrap()
-  };
-  let expected = convert(&legacy);
-  let packed = include_bytes!("fixtures/legacy-table-body.zst");
+  let empty = Document::empty_with_title("Example").unwrap();
   assert_eq!(
-    serde_json::to_value(unpack(packed, 8192).unwrap())
-      .unwrap(),
-    expected
+    serde_json::to_value(empty).unwrap()["schema_version"],
+    9
   );
-  let padding =
-    "/doc-root/children/0/children/1/children/1/key";
-  let mut draft = legacy.clone();
-  draft["doc-root"]["heading"]["title"] = json!("edited");
-  assert_eq!(
-    convert(&draft).pointer(padding),
-    expected.pointer(padding)
-  );
-  draft["doc-root"]["anchor"] =
-    expected.pointer(padding).unwrap().clone();
-  let collided = convert(&draft);
-  assert_ne!(
-    collided.pointer(padding),
-    expected.pointer(padding)
-  );
-  assert_eq!(convert(&draft), collided);
-  assert_eq!(convert(&collided), collided);
 }
 
 #[test]
-fn validates_original_version_before_upgrading_even_inside_a_list()
+fn grid_accepts_contiguous_runs_across_owners_and_releases_intervals()
  {
-  let mut body = legacy_body();
-  let table = body["doc-root"]["children"][0].take();
-  body["doc-root"]["children"] = json!([{"type":"list","key":"AAAAAAAAAAg","ordered":false,"children":[
-    {"type":"list_item","key":"AAAAAAAAAAk","children":[table]}]}]);
-  let valid = |body: &Value| {
-    decode_named::<Document>(
-      &rmp_serde::to_vec_named(body).unwrap(),
-    )
-    .is_ok()
-  };
-  assert!(valid(&body));
-  for extra in [
-    json!({"type":"code_block","key":"AAAAAAAAAAo","language":"","text":"test"}),
-    json!({"type":"paragraph","key":"AAAAAAAAAAo","children":[{"type":"italic","key":"AAAAAAAAAAs","children":[]}]}),
-  ] {
-    let mut invalid = body.clone();
-    invalid["doc-root"]["children"]
-      .as_array_mut()
-      .unwrap()
-      .push(extra);
-    assert!(!valid(&invalid));
-  }
-  for (offset, field, value) in [
-    ("", "header_position", json!("none")),
-    ("/children/0/children/0", "rowspan", json!(1)),
-    ("/children/0/children/0", "colspan", json!(1)),
-    ("/children/0/children/0", "header", Value::Null),
-    ("/children/0/children/0", "key", json!("AAAAAAAAAAE")),
-  ] {
-    let mut invalid = body.clone();
-    invalid
-      .pointer_mut(&format!(
-        "/doc-root/children/0/children/0/children/0{offset}"
-      ))
-      .unwrap()[field] = value;
-    assert!(!valid(&invalid), "{invalid}");
-  }
-  let mut many_rows = vec![vec![]; 258];
-  many_rows[0] = vec![cell(json!({})); 256];
-  assert!(import(&mock_table(many_rows, None)).is_err());
-}
-
-#[test]
-fn merged_owners_round_trip_and_appear_once_in_section_search()
-{
-  let labeled = |name, attrs| {
-    let mut owner = cell(attrs);
-    owner["children"] = json!([{"type":"text","text":name}]);
-    owner
-  };
   let rows = vec![
     vec![
-      labeled("A", json!({"rowspan":3})),
-      labeled("B", json!({"colspan":2})),
+      label("A", json!({"rowspan":3})),
+      label("B", json!({"colspan":2})),
+      dummy(1),
     ],
-    vec![labeled("C", json!({"rowspan":2,"colspan":2}))],
-    vec![],
     vec![
-      labeled("D", json!({"rowspan":1,"colspan":1})),
-      labeled("E", json!({"colspan":2})),
+      dummy(1),
+      label("C", json!({"rowspan":2,"colspan":2})),
+      dummy(1),
+    ],
+    vec![dummy(3)],
+    vec![
+      label("D", json!({"rowspan":1,"colspan":1})),
+      label("E", json!({"colspan":2})),
+      dummy(1),
     ],
   ];
   let doc =
@@ -198,98 +130,176 @@ fn merged_owners_round_trip_and_appear_once_in_section_search()
     doc
   );
   let value = serde_json::to_value(&doc).unwrap();
-  let rows = &value["doc-root"]["children"][0]["children"];
-  assert_eq!(rows[2]["children"], json!([]));
-  let single = &rows[3]["children"][0];
+  let rows = &value.pointer(TABLE).unwrap()["body"]["rows"];
+  assert_eq!(rows[2]["cols"], json!([dummy(3)]));
+  let single = &rows[3]["cols"][0];
   assert!(
     single.get("rowspan").is_none()
       && single.get("colspan").is_none()
   );
-  let fields = search_fields(&doc);
+  let fields = searchable_nodes(&doc);
   assert_eq!(
     fields
       .iter()
-      .map(|(_, _, text)| text.as_str())
+      .map(|node| node.text.as_str())
       .collect::<Vec<_>>(),
     ["Example", "A", "B", "C", "D", "E"]
   );
-  assert!(fields.iter().all(|(_, section, _)| section
+  assert!(fields.iter().all(|node| node.anchor
     == value["doc-root"]["anchor"].as_str().unwrap()));
+  assert_eq!(
+    fields[3].key,
+    rows[1]["cols"][1]["key"].as_str().unwrap()
+  );
+  // The dummy after a new owner can join a run covered by an older vertical span.
+  let rows = vec![
+    vec![merged(1, 2), dummy(1), merged(2, 1)],
+    vec![merged(1, 2), dummy(2)],
+  ];
+  assert!(import(&mock_table(rows, None)).is_ok());
 }
 
 #[test]
-fn rejects_invalid_header_regions_holes_overlap_and_excessive_spans()
- {
+fn rejects_invalid_grid_runs_and_merge_limits() {
   let blank = || cell(json!({}));
-  let merged =
-    |h: u64, w: u64| cell(json!({"rowspan":h,"colspan":w}));
   for (rows, position) in [
-    (vec![vec![merged(2, 1)], vec![]], "first_row"),
-    (vec![vec![merged(1, 2)]], "first_column"),
-    (vec![vec![merged(3, 1)], vec![]], "none"),
-    (vec![vec![blank()], vec![]], "none"),
-    (vec![vec![], vec![blank()]], "none"),
+    (
+      vec![vec![merged(2, 1)], vec![dummy(1)]],
+      Some("first_row"),
+    ),
+    (vec![vec![merged(1, 2), dummy(1)]], Some("first_column")),
+    (vec![vec![merged(3, 1)], vec![dummy(1)]], None),
+    (vec![vec![blank()], vec![]], None),
+    (vec![vec![], vec![blank()]], None),
+    (vec![vec![dummy(1)]], None),
+    (vec![vec![blank(), dummy(1)]], None),
+    (vec![vec![merged(1, 2)]], None),
+    (vec![vec![merged(1, 3), dummy(1), dummy(1)]], None),
+    (vec![vec![merged(1, 2), dummy(2)]], None),
+    (
+      vec![
+        vec![merged(2, 1), blank()],
+        vec![blank(), dummy(1)],
+      ],
+      None,
+    ),
     (
       vec![
         vec![blank(), merged(2, 1), blank()],
-        vec![merged(1, 2)],
+        vec![merged(1, 2), dummy(1)],
       ],
-      "none",
+      None,
     ),
-    (vec![vec![blank(), blank()], vec![merged(1, 3)]], "none"),
-    (vec![vec![merged(1, 1001)]], "none"),
-    (vec![vec![merged(65535, 1)]], "none"),
-    (vec![vec![merged(1, u64::MAX)]], "none"),
-    (vec![vec![merged(1, u64::MAX), blank()]], "none"),
+    (
+      vec![
+        vec![blank(), blank()],
+        vec![merged(1, 3), dummy(2)],
+      ],
+      None,
+    ),
+    (vec![vec![merged(1, 1001), dummy(1000)]], None),
+    (vec![vec![merged(65535, 1)]], None),
+    (vec![vec![merged(u32::MAX, u32::MAX), dummy(1)]], None),
     (
       {
-        let mut rows = vec![vec![]; 257];
-        rows[0] = vec![merged(257, 256)];
+        let mut rows = vec![vec![dummy(256)]; 257];
+        rows[0] = vec![merged(257, 256), dummy(255)];
         rows
       },
-      "none",
+      None,
+    ),
+    (vec![vec![dummy(u32::MAX)]], None),
+  ] {
+    assert!(
+      import(&mock_table(rows.clone(), position)).is_err(),
+      "accepted {rows:?} ({position:?})"
+    );
+  }
+  let mut limit = vec![vec![dummy(256)]; 256];
+  limit[0] = vec![merged(256, 256), dummy(255)];
+  assert!(import(&mock_table(limit, None)).is_ok());
+  // A large rectangle of many vertical owners has only one dummy per subsequent row.
+  let mut rows = vec![vec![dummy(131_072)]; 65];
+  rows[0] = (0..256)
+    .flat_map(|_| [merged(65, 512), dummy(511)])
+    .collect();
+  assert!(import(&mock_table(rows, None)).is_ok());
+}
+
+#[test]
+fn rejects_legacy_fields_and_malformed_maps_and_scalars() {
+  let baseline =
+    keyed(&mock_table(vec![vec![cell(json!({}))]], None));
+  for version in 1..=8 {
+    let mut old = baseline.clone();
+    old["schema_version"] = json!(version);
+    reject(&old);
+  }
+  for path in [
+    "header",
+    "header/metadata",
+    "header/settings",
+    "body",
+    "body/rows",
+    "body/rows/0/cols",
+  ] {
+    let (parent, field) =
+      path.rsplit_once('/').unwrap_or(("", path));
+    let mut value = baseline.clone();
+    value
+      .pointer_mut(
+        &format!("{TABLE}/{parent}").trim_end_matches('/'),
+      )
+      .unwrap()
+      .as_object_mut()
+      .unwrap()
+      .remove(field);
+    reject(&value);
+    for invalid in
+      [json!(null), json!("wrong"), json!({"unknown":1})]
+    {
+      let mut value = baseline.clone();
+      *value.pointer_mut(&format!("{TABLE}/{path}")).unwrap() =
+        invalid;
+      reject(&value);
+    }
+  }
+  for path in [
+    "header",
+    "header/metadata",
+    "header/settings",
+    "body",
+    "body/rows/0",
+    "body/rows/0/cols/0",
+  ] {
+    let mut value = baseline.clone();
+    *value.pointer_mut(&format!("{TABLE}/{path}")).unwrap() =
+      json!([]);
+    reject(&value);
+  }
+  // Internally tagged Serde enums can otherwise accept positional node arrays.
+  for (path, positional) in [
+    (
+      "/doc-root".to_string(),
+      json!(["section", "AAAAAAAAAAE", {"level":1,"title":"Example"}, []]),
+    ),
+    (
+      format!("{TABLE}/body/rows/0"),
+      json!(["table_row", "AAAAAAAAAAI", []]),
+    ),
+    (
+      format!("{TABLE}/body/rows/0/cols/0"),
+      json!(["table_cell", "AAAAAAAAAAM", null, null, []]),
+    ),
+    (
+      format!("{TABLE}/body/rows/0/cols/0/children/0"),
+      json!(["paragraph", "AAAAAAAAAAQ", []]),
     ),
   ] {
-    assert!(import(&mock_table(rows, Some(position))).is_err());
+    let mut value = baseline.clone();
+    *value.pointer_mut(&path).unwrap() = positional;
+    reject(&value);
   }
-  let mut limit = vec![vec![]; 256];
-  limit[0] = vec![merged(256, 256)];
-  assert!(import(&mock_table(limit, Some("none"))).is_ok());
-  let baseline = serde_json::to_value(
-    import(&mock_table(vec![vec![blank()]], Some("none")))
-      .unwrap(),
-  )
-  .unwrap();
-  let reject = |value: &Value| {
-    assert!(
-      serde_json::from_value::<Document>(value.clone())
-        .is_err(),
-      "{value}"
-    );
-    assert!(
-      decode_named::<Document>(
-        &rmp_serde::to_vec_named(value).unwrap()
-      )
-      .is_err(),
-      "{value}"
-    );
-  };
-  for bad in [
-    json!(null),
-    json!("other"),
-    json!(0),
-    json!({"first_row":null}),
-  ] {
-    let mut v = baseline.clone();
-    v["doc-root"]["children"][0]["header_position"] = bad;
-    reject(&v);
-  }
-  let mut missing = baseline.clone();
-  missing["doc-root"]["children"][0]
-    .as_object_mut()
-    .unwrap()
-    .remove("header_position");
-  reject(&missing);
   for field in ["rowspan", "colspan"] {
     for bad in [
       json!(0),
@@ -298,17 +308,304 @@ fn rejects_invalid_header_regions_holes_overlap_and_excessive_spans()
       json!(null),
       json!(true),
       json!("2"),
+      json!(u64::MAX),
     ] {
-      let mut v = baseline.clone();
-      v["doc-root"]["children"][0]["children"][0]["children"]
-        [0][field] = bad;
-      reject(&v);
+      let mut value = baseline.clone();
+      value
+        .pointer_mut(&format!("{TABLE}/body/rows/0/cols/0"))
+        .unwrap()[field] = bad;
+      reject(&value);
     }
   }
-  for bad in [json!(false), json!(true), json!(null)] {
-    let mut v = baseline.clone();
-    v["doc-root"]["children"][0]["children"][0]["children"]
-      [0]["header"] = bad;
-    reject(&v);
+  for bad in
+    [json!(null), json!("none"), json!("other"), json!(0)]
+  {
+    let mut value = baseline.clone();
+    value
+      .pointer_mut(&format!("{TABLE}/header/settings"))
+      .unwrap()["header_position"] = bad;
+    reject(&value);
   }
+  for (path, field, bad) in [
+    (TABLE.to_string(), "caption", json!("old")),
+    (format!("{TABLE}/body/rows/0"), "children", json!([])),
+    (
+      format!("{TABLE}/body/rows/0/cols/0"),
+      "header",
+      json!(false),
+    ),
+  ] {
+    let mut value = baseline.clone();
+    value.pointer_mut(&path).unwrap()[field] = bad;
+    reject(&value);
+  }
+  let merged = keyed(&mock_table(
+    vec![vec![merged(1, 2), dummy(1)]],
+    None,
+  ));
+  for bad in [
+    json!(0),
+    json!(-1),
+    json!(null),
+    json!(1.5),
+    json!(u64::MAX),
+  ] {
+    let mut value = merged.clone();
+    value
+      .pointer_mut(&format!("{TABLE}/body/rows/0/cols/1"))
+      .unwrap()["count"] = bad;
+    reject(&value);
+  }
+  let mut value = merged;
+  value
+    .pointer_mut(&format!("{TABLE}/body/rows/0/cols/1"))
+    .unwrap()["key"] = json!("AAAAAAAAAAE");
+  reject(&value);
+}
+
+#[test]
+fn validates_metadata_ids_keys_and_cell_children() {
+  let baseline =
+    keyed(&mock_table(vec![vec![cell(json!({}))]], None));
+  let metadata_path = format!("{TABLE}/header/metadata");
+  for (field, bad_values) in [
+    (
+      "id",
+      vec![
+        json!(""),
+        json!("a.b"),
+        json!("あ"),
+        json!("a".repeat(33)),
+        json!(null),
+      ],
+    ),
+    (
+      "display_name",
+      vec![
+        json!(" "),
+        json!("a\nb"),
+        json!("x\t"),
+        json!("あ".repeat(31)),
+        json!(null),
+      ],
+    ),
+    (
+      "description",
+      vec![
+        json!(" \t\n"),
+        json!("x\u{0000}"),
+        json!("あ".repeat(151)),
+        json!(null),
+      ],
+    ),
+  ] {
+    for bad in bad_values {
+      let mut value = baseline.clone();
+      value.pointer_mut(&metadata_path).unwrap()[field] = bad;
+      reject(&value);
+    }
+  }
+  let mut duplicate = mock_table(vec![], None);
+  duplicate.pointer_mut(&metadata_path).unwrap()["id"] =
+    json!("same_ID-1");
+  let table = duplicate.pointer(TABLE).unwrap().clone();
+  duplicate["doc-root"]["children"] =
+    json!([table, {"type":"quote","children":[table]}]);
+  assert!(import(&duplicate).is_err());
+  duplicate["doc-root"]["children"][1]["children"][0]["header"]
+    ["metadata"]["id"] = json!("same_ID-2");
+  assert!(import(&duplicate).is_ok());
+  let key_paths = [
+    metadata_path.clone(),
+    format!("{TABLE}/body/rows/0"),
+    format!("{TABLE}/body/rows/0/cols/0"),
+    format!("{TABLE}/body/rows/0/cols/0/children/0"),
+  ];
+  for path in key_paths {
+    let mut value = baseline.clone();
+    value
+      .pointer_mut(&path)
+      .unwrap()
+      .as_object_mut()
+      .unwrap()
+      .remove("key");
+    reject(&value);
+    let mut value = baseline.clone();
+    let root_key = value["doc-root"]["anchor"].clone();
+    value.pointer_mut(&path).unwrap()["key"] = root_key;
+    reject(&value);
+  }
+  for children in [
+    json!([]),
+    json!([{"type":"text","text":"legacy"}]),
+    json!([{"type":"quote","children":[]}]),
+    json!([{"type":"section","heading":{"level":2,"title":"no"},"children":[]}]),
+  ] {
+    let body = mock_table(
+      vec![vec![cell(json!({"children":children}))]],
+      None,
+    );
+    assert!(import(&body).is_err());
+  }
+  assert!(
+    Document::validate_edit_child(
+      Some("table_cell"),
+      &json!({"type":"paragraph","children":[]})
+    )
+    .is_ok()
+  );
+  assert!(
+    Document::validate_edit_child(
+      Some("table_cell"),
+      &json!({"type":"quote","children":[]})
+    )
+    .is_err()
+  );
+  assert!(
+    Document::validate_edit_child(Some("table_row"), &dummy(1))
+      .is_err()
+  );
+}
+
+#[test]
+fn table_metadata_cell_blocks_images_and_links_are_visited() {
+  let target = Uuid::parse_str(DOC).unwrap();
+  let image = json!({"type":"image","image_key":IMAGE,"alt":"Image alt","element_description":"Image description","viewer_enabled":true});
+  let href = format!("sarcdoc:{target}#AAAAAAAAAAE");
+  let first = cell(json!({"rowspan":2,"colspan":2,"children":[
+    {"type":"paragraph","children":[{"type":"ruby","reading":"つき","children":[{"type":"text","text":"月"}]}]},
+    image,
+    {"type":"paragraph","children":[{"type":"link","href":href,"children":[{"type":"text","text":"reference"}]}]}
+  ]}));
+  let mut body = mock_table(
+    vec![
+      vec![first, dummy(1), cell(json!({"children":[image]}))],
+      vec![dummy(2), cell(json!({}))],
+    ],
+    None,
+  );
+  body.pointer_mut(&format!("{TABLE}/header/metadata")).unwrap().as_object_mut().unwrap().extend(json!({"id":"Moon_1","display_name":"月の名前","description":"観測\n用\t説明"}).as_object().unwrap().clone());
+  body["metadata"] = json!({"links":[{"href":href}]});
+  let doc = import(&body).unwrap();
+  let value = serde_json::to_value(&doc).unwrap();
+  let table_key = value
+    .pointer(&format!("{TABLE}/header/metadata/key"))
+    .unwrap()
+    .as_str()
+    .unwrap();
+  let cell_key = value
+    .pointer(&format!("{TABLE}/body/rows/0/cols/0/key"))
+    .unwrap()
+    .as_str()
+    .unwrap();
+  let image_key = value
+    .pointer(&format!(
+      "{TABLE}/body/rows/0/cols/0/children/1/key"
+    ))
+    .unwrap()
+    .as_str()
+    .unwrap();
+  let section_key =
+    value["doc-root"]["anchor"].as_str().unwrap();
+  let nodes = searchable_nodes(&doc);
+  let metadata: Vec<_> = nodes
+    .iter()
+    .filter(|node| node.field == "table")
+    .collect();
+  assert_eq!(
+    metadata
+      .iter()
+      .map(|n| n.text.as_str())
+      .collect::<Vec<_>>(),
+    ["Moon_1", "月の名前", "観測\n用\t説明"]
+  );
+  assert!(
+    metadata
+      .iter()
+      .all(|n| n.anchor == table_key && n.key == table_key)
+  );
+  let ruby = nodes.iter().find(|n| n.text == "月").unwrap();
+  assert_eq!(ruby.readings, [(0, "つき".into())]);
+  assert_eq!(ruby.key, cell_key);
+  let image_node =
+    nodes.iter().find(|n| n.text == "Image alt").unwrap();
+  assert_eq!(image_node.key, image_key);
+  assert!(
+    nodes
+      .iter()
+      .filter(|n| n.field == "body")
+      .all(|n| n.anchor == section_key)
+  );
+  assert_eq!(
+    nodes.iter().filter(|n| n.text == "reference").count(),
+    1
+  );
+  assert_eq!(
+    doc.image_keys(),
+    BTreeSet::from([Uuid::parse_str(IMAGE).unwrap()])
+  );
+  assert_eq!(
+    doc.collection_snippet("Example").unwrap(),
+    "月の名前\n月 Image alt Image description reference\tImage alt Image description"
+  );
+  let mut targets = Vec::new();
+  visit_internal_links(&doc, |key| targets.push(key));
+  assert_eq!(targets, [target]);
+  let mut hrefs = Vec::new();
+  visit_body_link_hrefs(&doc, |href, key| {
+    hrefs.push((href.to_owned(), key))
+  });
+  assert_eq!(hrefs.len(), 1);
+  assert_eq!(hrefs[0].0, href);
+  assert!(hrefs[0].1.is_some());
+  let mut copied = doc.clone();
+  let copy = Uuid::parse_str(IMAGE).unwrap();
+  copied
+    .remap_links(&BTreeMap::from([(target, copy)]))
+    .unwrap();
+  let mut targets = Vec::new();
+  visit_internal_links(&copied, |key| targets.push(key));
+  assert_eq!(targets, [copy]);
+  assert_eq!(
+    copied.explicit_links()[0].href,
+    format!("sarcdoc:{copy}#AAAAAAAAAAE")
+  );
+}
+
+#[test]
+fn named_map_table_body_round_trips_inside_write_and_snapshot()
+{
+  let body = keyed(&mock_table(
+    vec![vec![merged(1, 2), dummy(1)]],
+    None,
+  ));
+  let update = json!({"request_id":"request","base_revision":"base","body":body});
+  let create = json!({"parent_key":"parent","request_id":"request","id":null,"title":"Example","body":body});
+  let entry = json!({"key":"entry","kind":"page","id":"page","title":"Example","parent":null,"workshop":null,"scope":null});
+  let snapshot =
+    json!({"entry":entry,"body":body,"revision":"base"});
+  let msgpack =
+    |value: &Value| rmp_serde::to_vec_named(value).unwrap();
+  let update: UpdateDocument<WriteDocument> =
+    decode_named(&msgpack(&update)).unwrap();
+  let create: CreatePage<WriteDocument> =
+    decode_named(&msgpack(&create)).unwrap();
+  let snapshot: EditSnapshot<Document> =
+    decode_named(&msgpack(&snapshot)).unwrap();
+  let doc = snapshot.body.unwrap();
+  assert_eq!(
+    update.body.unwrap().into_document().unwrap(),
+    doc
+  );
+  assert_eq!(create.body.into_document().unwrap(), doc);
+  let mut invalid = body.clone();
+  invalid.pointer_mut(&format!("{TABLE}/body")).unwrap()["rows"] =
+    json!({});
+  let invalid_update = json!({"request_id":"request","base_revision":"base","body":invalid});
+  assert!(
+    decode_named::<UpdateDocument<WriteDocument>>(&msgpack(
+      &invalid_update
+    ))
+    .is_err()
+  );
 }

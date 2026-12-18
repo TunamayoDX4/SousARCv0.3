@@ -116,13 +116,11 @@ impl Snippet {
           },
         )
       }
-      Block::Table {
-        caption, children, ..
-      } => {
-        if let Some(caption) = caption {
-          self.push(caption)?;
+      Block::Table { header, body } => {
+        if let Some(name) = &header.metadata.display_name {
+          self.push(name)?;
         }
-        children.iter().try_for_each(|row| {
+        body.rows.iter().try_for_each(|row| {
           self.push(&row_text(row, inline_text))
         })
       }
@@ -175,18 +173,47 @@ pub(super) fn row_text(
   row: &Row,
   render_inline: fn(&[Inline]) -> String,
 ) -> String {
-  let Row::TableRow { children, .. } = row;
-  let mut text = String::new();
-  for (index, Cell::TableCell { children, .. }) in
-    children.iter().enumerate()
-  {
-    if index > 0 {
-      text.push('\t');
+  let Row::TableRow { cols, .. } = row;
+  cols
+    .iter()
+    .filter_map(|cell| match cell {
+      Cell::TableCell { children, .. } => {
+        Some(cell_text(children, render_inline))
+      }
+      Cell::Dummy { .. } => None,
+    })
+    .collect::<Vec<_>>()
+    .join("\t")
+}
+
+pub(super) fn cell_text(
+  children: &[Block],
+  render_inline: fn(&[Inline]) -> String,
+) -> String {
+  let mut parts = Vec::new();
+  for block in children {
+    match block {
+      Block::Paragraph { children, .. } => {
+        parts.push(render_inline(children))
+      }
+      Block::Image {
+        alt,
+        element_description,
+        ..
+      } => {
+        parts.extend(
+          [alt.clone(), element_description.clone()]
+            .into_iter()
+            .filter(|text| !text.is_empty()),
+        );
+      }
+      _ => unreachable!(
+        "validated table cell has only paragraph and image children"
+      ),
     }
-    // A line break or tab inside a cell must not look like a row or cell boundary.
-    text.push_str(&single_line_text(&render_inline(children)));
   }
-  text
+  // A line break or tab inside a cell must not look like a row or cell boundary.
+  single_line_text(&parts.join(" "))
 }
 
 pub(crate) fn single_line_text(text: &str) -> String {
