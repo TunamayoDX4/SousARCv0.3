@@ -52,14 +52,16 @@ function ImageSettingsForm({ initial, inserting, initialPlacement, blockAllowed,
           onChange={() => setPlacement('block')} />ブロック画像</label>
         {!blockAllowed && <p id={`${id}-placement`}>セル内にはインライン画像のみ配置できます。</p>}
       </fieldset>
-      <label>Alt
-        <input autoFocus value={settings.alt} onChange={event => setSettings({ ...settings, alt: event.target.value })} />
-        <small>{alt.phase === 'ready' ? alt.value : '—'} / {imageAltLimit}（半角換算）</small>
+      <label><span id={`${id}-alt`}>Alt</span>
+        <input autoFocus aria-labelledby={`${id}-alt`} aria-describedby={`${id}-alt-count`}
+          value={settings.alt} onChange={event => setSettings({ ...settings, alt: event.target.value })} />
+        <small id={`${id}-alt-count`}>{alt.phase === 'ready' ? alt.value : '—'} / {imageAltLimit}（半角換算）</small>
       </label>
-      <label>画像要素の説明
-        <textarea rows={3} value={settings.element_description}
+      <label><span id={`${id}-description`}>画像要素の説明</span>
+        <textarea rows={3} aria-labelledby={`${id}-description`} aria-describedby={`${id}-description-count`}
+          value={settings.element_description}
           onChange={event => setSettings({ ...settings, element_description: event.target.value })} />
-        <small>{description.phase === 'ready' ? description.value : '—'} / {imageDescriptionLimit}（半角換算）</small>
+        <small id={`${id}-description-count`}>{description.phase === 'ready' ? description.value : '—'} / {imageDescriptionLimit}（半角換算）</small>
       </label>
       <label className="editor-frame-check"><input type="checkbox" checked={settings.viewer_enabled}
         onChange={event => setSettings({ ...settings, viewer_enabled: event.target.checked })} />ビューワを利用</label>

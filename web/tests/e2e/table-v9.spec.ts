@@ -191,10 +191,10 @@ async function insertCellImage(page: Page, image: AccountImage, alt: string, des
   await expect(settings.getByRole('radio', { name: 'インライン画像', exact: true })).toBeChecked()
   await expect(settings.getByRole('radio', { name: 'ブロック画像', exact: true })).toBeDisabled()
   await expect(settings.getByText(/セル.*(?:ブロック画像|インライン画像)|(?:ブロック画像|インライン画像).*セル/)).toBeVisible()
-  const altField = settings.getByRole('textbox', { name: /^Alt/ })
+  const altField = settings.getByRole('textbox', { name: 'Alt', exact: true })
   await expect(altField).toHaveValue(image.display_name)
   await altField.fill(alt)
-  await settings.getByLabel(/^画像要素の説明/).fill(description)
+  await settings.getByRole('textbox', { name: '画像要素の説明', exact: true }).fill(description)
   await button(settings, '挿入').click()
   await expect(settings).toBeHidden()
 }
@@ -270,7 +270,7 @@ test('セル内で改行と移動を行い、インライン画像を文字間�
   const imageSettings = dialog(page, '画像の設定')
   await expect(imageSettings.getByRole('radio', { name: 'インライン画像', exact: true })).toBeChecked()
   await expect(imageSettings.getByRole('radio', { name: 'ブロック画像', exact: true })).toBeDisabled()
-  await expect(imageSettings.getByLabel(/^画像要素の説明/)).toHaveValue('標本の測定記録')
+  await expect(imageSettings.getByRole('textbox', { name: '画像要素の説明', exact: true })).toHaveValue('標本の測定記録')
   await button(imageSettings, 'キャンセル').click()
 
   await first.locator('span[data-ssdf-text]').first().click({ position: { x: 1, y: 1 } })
