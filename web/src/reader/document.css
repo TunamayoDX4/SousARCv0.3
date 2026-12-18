@@ -308,6 +308,9 @@ h3.reader-heading {
   vertical-align: top;
 }
 
+.reader-table :is(td, th) > :is(p, figure) { margin-block: 0 .5em; }
+.reader-table :is(td, th) > :last-child { margin-block-end: 0; }
+
 .reader-table th {
   background: rgb(63 183 63 / 12%);
 }

@@ -7,7 +7,7 @@ import type { MenuAnchor, MenuItem, MenuHit } from '../reader/contextMenuTypes.t
 import { EditorClipboard, sameClipboardTarget } from './editorClipboard.ts'
 import { resolveMenu } from '../reader/menuStack.ts'
 import { copyHeadingLinkId } from './editorMenuConfig.ts'
-import { registerEditorMenu, editorTarget, keyboardElement, nativeControl, removeTarget, type BlockTarget } from './editorMenuTarget.ts'
+import { registerEditorMenu, editorTarget, keyboardElement, nativeControl, removeTarget, type BlockTarget, type OpenTableSettings } from './editorMenuTarget.ts'
 import type { OpenFormat } from './formatActions.ts'
 import type { OpenImage } from './imageActions.ts'
 import { schema } from './schema.ts'
@@ -50,9 +50,9 @@ function ConfirmDeletion({ target, view, close }: { target: BlockTarget; view: E
   </dialog>
 }
 
-export function EditorContextMenu({ view, axisActions, active = true, headingLinks, openFormat, openImage }: {
+export function EditorContextMenu({ view, axisActions, active = true, headingLinks, openFormat, openImage, openTableSettings }: {
   view?: EditorView; axisActions: TableAxisActions; active?: boolean; headingLinks?: HeadingLinkActions
-  openFormat?: OpenFormat; openImage?: OpenImage
+  openFormat?: OpenFormat; openImage?: OpenImage; openTableSettings?: OpenTableSettings
 }) {
   const [menu, setMenu] = useState<Invocation | null>(null)
   const [pending, setPending] = useState<BlockTarget | null>(null)
@@ -96,7 +96,7 @@ export function EditorContextMenu({ view, axisActions, active = true, headingLin
     }
 
     const unregister = registerEditorMenu(view, axisActions, actions, setPending,
-      anchor => linkActions.current?.canCopy(anchor) ? () => void copyHeading(anchor) : undefined, openFormat, openImage)
+      anchor => linkActions.current?.canCopy(anchor) ? () => void copyHeading(anchor) : undefined, openFormat, openImage, openTableSettings)
     function open(event: MouseEvent | KeyboardEvent) {
       if (!view || view.isDestroyed || !(event.target instanceof Element) || nativeControl(event.target)) return
       const keyboard = 'key' in event || (!event.clientX && !event.clientY && event.target === dom)
@@ -154,7 +154,7 @@ export function EditorContextMenu({ view, axisActions, active = true, headingLin
       copying.current?.abort()
       clipboard.current = null
     }
-  }, [view, axisActions, openFormat, openImage])
+  }, [view, axisActions, openFormat, openImage, openTableSettings])
 
   useLayoutEffect(() => {
     if (!active) {

@@ -1,5 +1,7 @@
 import type { Node as PMNode } from 'prosemirror-model'
-import { NodeSelection, Selection, TextSelection, type EditorState } from 'prosemirror-state'
+import { NodeSelection, Selection, TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
+import type { HeaderPosition } from '../reader/types.ts'
+import type { TableDetails } from '../reader/tableDetails.ts'
 import type { EditorView } from 'prosemirror-view'
 import type { MenuHit, MenuItem, MenuOperation } from '../reader/contextMenuTypes.ts'
 import { registerMenuLayer } from '../reader/menuStack.ts'
@@ -13,13 +15,71 @@ import { formatStatus, type OpenFormat } from './formatActions.ts'
 import type { ImageAction, OpenImage } from './imageActions.ts'
 import { schema } from './schema.ts'
 import type { TableAxisActions } from './tableAxisActions.ts'
-import { splitTableCell } from './tableCommands.ts'
+import { splitCellParagraph } from './cellParagraph.ts'
+import { replaceTable, setTableHeader, splitTableCell } from './tableCommands.ts'
+import { makeTable, selectedTable, tableParts } from './tableModel.ts'
 import { TableRangeSelection } from './tableSelection.ts'
 
 export interface BlockTarget {
   pos: number
   node: PMNode
   doc: PMNode
+}
+
+export interface TableSettingsRequest {
+  state: EditorState
+  table: BlockTarget
+}
+export type OpenTableSettings = (request: TableSettingsRequest) => void
+
+export function readTableDetails(node: PMNode): TableDetails {
+  return {
+    id: node.attrs.tableId ?? '', description: node.attrs.description ?? '',
+    displayName: tableParts(node).caption?.textContent ?? '',
+    headerPosition: node.attrs.headerPosition as HeaderPosition,
+  }
+}
+
+export function otherTableIds(doc: PMNode, tablePos: number) {
+  const ids = new Set<string>()
+  doc.descendants((node, pos) => {
+    if (node.type === schema.nodes.table) {
+      if (pos !== tablePos && node.attrs.tableId) ids.add(node.attrs.tableId)
+      return false
+    }
+  })
+  return ids
+}
+
+// Let the original header command calculate the boundary splits and decorations.
+// Commit all successful changes in a single structural replacement.
+export function applyTableDetails(state: EditorState, target: BlockTarget, details: TableDetails,
+  dispatch: (tr: Transaction) => void) {
+  if (state.doc !== target.doc || state.doc.nodeAt(target.pos) !== target.node ||
+      (details.id && otherTableIds(state.doc, target.pos).has(details.id))) return false
+  const working = selectedTable(state)?.pos === target.pos ? state :
+    state.apply(state.tr.setSelection(NodeSelection.create(state.doc, target.pos)))
+  const table = selectedTable(working)
+  if (!table) return false
+  let headerChange: Transaction | undefined
+  if (table.headerPosition !== details.headerPosition) {
+    if (!setTableHeader(details.headerPosition)(working, tr => { headerChange = tr }) || !headerChange) return false
+    if (!headerChange.docChanged) {
+      dispatch(headerChange)
+      return true
+    }
+  }
+  const updated = headerChange?.doc.nodeAt(table.pos) ?? table.node
+  const { rows, caption } = tableParts(updated)
+  const nextCaption = details.displayName
+    ? caption?.textContent === details.displayName ? caption : schema.nodes.caption.create(null, schema.text(details.displayName))
+    : null
+  const next = makeTable(table.node.attrs.anchor, details.headerPosition, nextCaption, rows, {
+    tableId: details.id || null, description: details.description || null,
+  })
+  if (!next.eq(table.node)) replaceTable(working, dispatch, table, next, table.row, table.col,
+    working.selection.$head.parent === table.caption && !!nextCaption)
+  return true
 }
 
 export function removeTarget(view: EditorView, target: BlockTarget) {
@@ -54,7 +114,11 @@ export function editorTarget(view: EditorView, hit: MenuHit, axis: TableAxisActi
   const block = pos !== null && node && deletableBlock(node) ? { pos, node, doc } : null
   const cellElement = element.closest('td, th')
   const cellPos = cellElement ? view.posAtDOM(cellElement, 0) : null
-  const table = block?.node.type === schema.nodes.table ? block : null
+  const tableWrapper = element.closest('.reader-table')
+  const tablePos = tableWrapper?.parentNode
+    ? view.posAtDOM(tableWrapper.parentNode, Array.prototype.indexOf.call(tableWrapper.parentNode.childNodes, tableWrapper)) : null
+  const tableNode = tablePos === null ? null : doc.nodeAt(tablePos)
+  const table = tablePos !== null && tableNode?.type === schema.nodes.table ? { pos: tablePos, node: tableNode, doc } : null
 
   let next = selection
   if (!keyboard && !code && !element.closest('.reader-frame-title')) {
@@ -75,7 +139,7 @@ export function editorTarget(view: EditorView, hit: MenuHit, axis: TableAxisActi
   const cell = table ? axis.target(nextState, keyboard ? nextState.selection.head : cellPos ?? table.pos + 1) : null
   const hasContent = !code && !nextState.selection.empty && nextState.selection.content().size > 0
   const headingAnchor = editorHeadingAnchor(view.dom, element)
-  return { block, cell, code, state: nextState, hasContent, headingAnchor }
+  return { block, table, cell, code, state: nextState, hasContent, headingAnchor }
 }
 
 function cellSelection(state: EditorState) {
@@ -117,7 +181,7 @@ type EditorHit = MenuHit & { target?: ReturnType<typeof editorTarget> }
 
 export function registerEditorMenu(view: EditorView, axis: TableAxisActions, clipboard: EditorClipboard,
   confirm: (block: BlockTarget) => void, headingLink?: (anchor: string) => (() => void) | undefined,
-  openFormat?: OpenFormat, openImage?: OpenImage) {
+  openFormat?: OpenFormat, openImage?: OpenImage, openTableSettings?: OpenTableSettings) {
   // Share one prospective selection between ancestor and descendant layers.
   const targets = new WeakMap<MenuHit, ReturnType<typeof editorTarget>>()
   const body = registerMenuLayer(view.dom, (hit: EditorHit) => {
@@ -153,14 +217,27 @@ export function registerEditorMenu(view: EditorView, axis: TableAxisActions, cli
   const inserted = registerMenuLayer(view.dom, hit => {
     const target = targets.get(hit)
     if (!target?.block) return []
-    const { block, cell, code } = target
+    const { block, table, cell, code } = target
     const ops: MenuOperation[] = []
     if (code) ops.push({ op: 'reset' }, { op: 'add', items: code.items })
-    if (cell) ops.push({ op: 'add', items: [{ kind: 'separator' }, ...bindItems(view, target, clipboard, axis, 'cell')] })
+    if (cell) ops.push({ op: 'add', items: [{ kind: 'separator' },
+      ...bindItems(view, target, clipboard, axis, 'cell'), {
+        kind: 'action', id: 'cell-paragraph-split', label: 'セル内で段落を分割',
+        disabled: !splitCellParagraph(target.state),
+        run: () => {
+          if (sameClipboardTarget(view, target.state)) splitCellParagraph(view.state, view.dispatch, view)
+        },
+      }] })
     const rule = block.node.type === schema.nodes.horizontal_rule
     const image = block.node.type === schema.nodes.image
     if (rule || image) ops.push({ op: 'remove', ids: formatItemIds })
     const items: MenuItem[] = [{ kind: 'separator' }]
+    if (table && openTableSettings) items.push({
+      kind: 'action', id: 'table-settings', label: '表の詳細設定',
+      run: () => {
+        if (sameClipboardTarget(view, target.state)) openTableSettings({ state: view.state, table })
+      },
+    })
     if (image && openImage) {
       const actions: { action: Exclude<ImageAction, 'insert'>; label: string }[] = [
         { action: 'settings', label: '画像の設定' }, { action: 'replace', label: '画像を差し替え' },
@@ -176,7 +253,12 @@ export function registerEditorMenu(view: EditorView, axis: TableAxisActions, cli
       id: 'delete-block', kind: 'action', label: '削除', danger: true,
       run: () => {
         if (view.isDestroyed || view.state.doc !== block.doc) return
-        if (!rule && !image && block.node.textContent.length) confirm(block)
+        let containsImage = false
+        if (block.node.type === schema.nodes.table) block.node.descendants(node => {
+          if (node.type === schema.nodes.image) containsImage = true
+          return !containsImage
+        })
+        if (!rule && !image && (block.node.textContent.length || containsImage)) confirm(block)
         else removeTarget(view, block)
       },
     })

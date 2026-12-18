@@ -1,0 +1,29 @@
+.table-details-window { --window-widget-width: 28rem; }
+.table-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .75rem 1rem;
+  margin: 0;
+}
+.table-details dt { font-weight: 600; }
+.table-details dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.table-settings-form, .table-settings-form label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .4rem;
+}
+.table-settings-form { gap: .9rem; }
+.table-settings-form :is(input, textarea, select) {
+  min-width: 0;
+  padding: .45rem;
+  border: 1px solid var(--border);
+  border-radius: .25rem;
+  color: var(--ink);
+  background: var(--input);
+  font: inherit;
+}
+.table-settings-form textarea { resize: vertical; }
+.table-settings-form p { margin: 0; overflow-wrap: anywhere; font-size: .87rem; }
+.table-settings-actions { display: flex; gap: .45rem; flex-wrap: wrap; justify-content: flex-end; }
+.table-settings-actions button { padding: .35rem .65rem; font: inherit; }
+.table-settings-actions button[type="submit"]:enabled { background: var(--green); color: white; border-color: var(--green); }

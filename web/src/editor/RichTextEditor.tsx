@@ -2,6 +2,7 @@ import type { AnchorRequest } from '../reader/tabs.ts'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { EditorState } from 'prosemirror-state'
 import { EditorView } from 'prosemirror-view'
+import { TableSettingsWindow } from '../reader/TableDetailsWindow.tsx'
 import type { EditableBody } from '../reader/types.ts'
 import { dispatchBlockChange } from './blockDeletion.ts'
 import { FormatDialog } from './FormatDialog'
@@ -10,6 +11,7 @@ import { sameClipboardTarget } from './editorClipboard.ts'
 import { revealEditorAnchor } from './blockFrames.ts'
 import { codeBlockView } from './codeBlock'
 import { docToBody } from './adapter.ts'
+import { applyTableDetails, otherTableIds, readTableDetails, type TableSettingsRequest } from './editorMenuTarget.ts'
 import { EditorContextMenu, type HeadingLinkActions } from './EditorContextMenu'
 import { scrollEditorAnchor } from './editorAnchors.ts'
 import { ImageEditDialog } from './ImageEditDialog.tsx'
@@ -89,16 +91,19 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
   const view = editor?.view
   const [format, setFormat] = useState<FormatRequest | null>(null)
   const [image, setImage] = useState<ImageRequest | null>(null)
+  const [tableSettings, setTableSettings] = useState<TableSettingsRequest | null>(null)
+  const currentTableSettings = tableSettings && view && active && sameClipboardTarget(view, tableSettings.state) ? tableSettings : null
   const currentFormat = format && view && active && sameClipboardTarget(view, format.state) ? format : null
   const currentImage = image && view && active && sameClipboardTarget(view, image.state) ? image : null
   const restoreSelection = useRef(false)
   useLayoutEffect(() => {
     if (format && !currentFormat) setFormat(null)
     if (image && !currentImage) setImage(null)
-    const dialogOpen = !!(currentFormat || currentImage)
+    if (tableSettings && !currentTableSettings) setTableSettings(null)
+    const dialogOpen = !!(currentFormat || currentImage || currentTableSettings)
     if (restoreSelection.current && !dialogOpen && active && view && !view.isDestroyed) view.focus()
     restoreSelection.current = dialogOpen
-  }, [active, format, currentFormat, image, currentImage, view])
+  }, [active, format, currentFormat, image, currentImage, tableSettings, currentTableSettings, view])
 
   useLayoutEffect(() => {
     const surface = hasBody ? view?.dom : host.current
@@ -142,7 +147,15 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
         }
         setImage(null)
       }} />}
-    <EditorContextMenu openFormat={setFormat} openImage={setImage} active={active} view={view}
+    {currentTableSettings && view && <TableSettingsWindow initial={readTableDetails(currentTableSettings.table.node)}
+      otherIds={otherTableIds(currentTableSettings.state.doc, currentTableSettings.table.pos)}
+      close={() => setTableSettings(null)} apply={details => {
+        if (active && sameClipboardTarget(view, currentTableSettings.state) && view.editable && !view.composing) {
+          applyTableDetails(view.state, currentTableSettings.table, details, view.dispatch)
+        }
+        setTableSettings(null)
+      }} />}
+    <EditorContextMenu openFormat={setFormat} openImage={setImage} openTableSettings={setTableSettings} active={active} view={view}
       axisActions={tableAxisActions} headingLinks={headingLinks} />
     {active && anchorMissing && <div className="editor-clipboard-notice" role="status">リンク先の見出しや表が編集中の本文に見つかりません。</div>}
   </div>

@@ -3,7 +3,7 @@ import { CodeBlock } from '../editor/CodeBlock'
 import { ImageFigure } from '../images/ImageFigure'
 import { documentLink, type OpenDocumentLink } from './documentLink'
 import { headerAt, isTableHeader, layoutTable } from './tableGrid.ts'
-import { boxLabels, type BlockNode, type DocumentBody, type InlineNode } from './types.ts'
+import { boxLabels, type BlockNode, type DocumentBody, type InlineNode, type TableCell } from './types.ts'
 
 const DocumentNavigation = createContext<OpenDocumentLink | undefined>(undefined)
 
@@ -47,28 +47,33 @@ function renderInline(nodes: InlineNode<boolean>[]): ReactNode {
 }
 
 function renderTable(node: Extract<BlockNode<boolean>, { type: 'table' }>, tabId: string | number) {
-  const layout = layoutTable(node.children.map(row => row.children), cell => cell)
-  const id = `reader-anchor-${tabId}-${node.anchor}`
+  const { metadata, settings } = node.header
+  const position = settings.header_position ?? 'none'
+  const layout = layoutTable(node.body.rows.map(row =>
+    row.cols.filter((cell): cell is TableCell<boolean> => cell.type === 'table_cell')), cell => cell)
+  const id = `reader-anchor-${tabId}-${metadata.key}`
   const headerId = (row: number, col: number) => `${id}-header-${row}-${col}`
   const rows = layout.byRow.map((owners, row) => (
     <tr key={row}>
       {owners.map(({ cell, col, rowspan, colspan }) => {
         const spans = { rowSpan: rowspan, colSpan: colspan }
-        if (isTableHeader(node.header_position, row, col)) {
-          return <th key={col} id={headerId(row, col)} {...spans} scope={node.header_position === 'first_row' ? 'col' : 'row'}>
-            {renderInline(cell.children)}
+        if (isTableHeader(position, row, col)) {
+          return <th key={col} id={headerId(row, col)} {...spans} scope={position === 'first_row' ? 'col' : 'row'}>
+            {renderBlocks(cell.children, tabId)}
           </th>
         }
-        const header = headerAt(layout, node.header_position, row, col)
-        return <td key={col} {...spans} headers={header && headerId(header.row, header.col)}>{renderInline(cell.children)}</td>
+        const header = headerAt(layout, position, row, col)
+        return <td key={col} {...spans} headers={header && headerId(header.row, header.col)}>{renderBlocks(cell.children, tabId)}</td>
       })}
     </tr>
   ))
-  const hasHead = node.header_position === 'first_row' && rows.length > 0
-  return <div className="reader-table" role="region" aria-label={node.caption ?? '表'}
-    id={id} data-anchor={node.anchor} tabIndex={0}>
-    <table data-header-position={node.header_position}>
-      {node.caption && <caption>{node.caption}</caption>}
+  const hasHead = position === 'first_row' && rows.length > 0
+  return <div className="reader-table" role="region" aria-label={metadata.display_name ?? '表'}
+    id={id} data-anchor={metadata.key} data-table-id={metadata.id}
+    data-table-name={metadata.display_name} data-table-description={metadata.description}
+    data-table-header-position={position} tabIndex={0}>
+    <table data-header-position={position}>
+      {metadata.display_name && <caption>{metadata.display_name}</caption>}
       {hasHead && <thead>{rows[0]}</thead>}
       <tbody>{hasHead ? rows.slice(1) : rows}</tbody>
     </table>
@@ -77,7 +82,7 @@ function renderTable(node: Extract<BlockNode<boolean>, { type: 'table' }>, tabId
 
 function renderBlocks(nodes: BlockNode<boolean>[], tabId: number | string): ReactNode {
   return nodes.map((node, index) => (
-    <Fragment key={'anchor' in node ? node.anchor : index}>{renderBlock(node, tabId)}</Fragment>
+    <Fragment key={node.type === 'table' ? node.header.metadata.key : 'anchor' in node ? node.anchor : index}>{renderBlock(node, tabId)}</Fragment>
   ))
 }
 

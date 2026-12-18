@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { ContextMenu, contextMenuAnchor } from './ContextMenu'
 import type { MenuAnchor, MenuHit, MenuItem } from './contextMenuTypes.ts'
 import { registerMenuLayer, resolveMenu } from './menuStack.ts'
-import { documentMenu, readerHeadingAnchor, type MenuTarget } from './documentMenu.ts'
+import { documentMenu, readerHeadingAnchor, readerTableDetails, type MenuTarget } from './documentMenu.ts'
 import { LibraryDialog, libraryProblem, type LibraryWrite, type LibraryDialogRequest } from './LibraryDialog'
 import { libraryCommand, type LibraryResult, type TransferTarget } from './libraryApi.ts'
 import { copyDocumentLink } from './linkService.ts'
@@ -10,6 +10,8 @@ import { readerRoutes, ReaderHttpError } from './api.ts'
 import { readResource, useResource } from './useResource'
 import type { Destination, DocumentAction } from './menuTabs.ts'
 import type { Entry } from './types.ts'
+import { TableDetailsWindow } from './TableDetailsWindow.tsx'
+import type { TableDetails } from './tableDetails.ts'
 
 type TriggerEvent = MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>
 type Clipboard = { entry: Entry; mode: TransferTarget['mode'] }
@@ -22,7 +24,8 @@ function menuHandlers(targetAt: (element: Element) => MenuTarget | null, items: 
     const target = targetAt(element)
     if (target?.area !== 'document' || !target.entry) return target
     const headingAnchor = readerHeadingAnchor(element)
-    return headingAnchor ? { ...target, headingAnchor } : target
+    const tableDetails = readerTableDetails(element)
+    return { ...target, ...(headingAnchor && { headingAnchor }), ...(tableDetails && { tableDetails }) }
   }
   function open(event: TriggerEvent) {
     if (event.defaultPrevented || !(event.target instanceof Element)) return
@@ -83,6 +86,7 @@ export function useReaderMenus({ canSplit, navigate, openLink, applied, createPa
   const loaded = result.phase === 'ready' ? result.value : undefined
   const [clip, setClip] = useState<Clipboard | null>(null)
   const [paste, setPaste] = useState<{ menu: MenuInvocation; clip: Clipboard; target: TransferTarget; revision: string }>()
+  const [tableDetails, setTableDetails] = useState<TableDetails | null>(null)
   const [dialog, setDialog] = useState<LibraryDialogRequest | null>(null)
   const [notice, setNotice] = useState('')
   const [problem, setProblem] = useState('')
@@ -150,6 +154,7 @@ export function useReaderMenus({ canSplit, navigate, openLink, applied, createPa
         } else setDialog({ kind: 'create', type, target })
       },
       link: anchor => { if (entry) void copyLink(entry, info, anchor) },
+      tableDetails: setTableDetails,
       clip: mode => {
         if (!entry) return
         setClip({ entry, mode })
@@ -168,6 +173,7 @@ export function useReaderMenus({ canSplit, navigate, openLink, applied, createPa
     {menu && <ReaderMenu anchor={menu.anchor} resolve={() => resolveMenu(menu.hit)} close={() => setMenu(null)} />}
     {notice && <div className="reader-library-notice" role="status">{notice}</div>}
     {problem && <div className="reader-library-notice" role="alert">{problem}</div>}
+    {tableDetails && <TableDetailsWindow details={tableDetails} close={() => setTableDetails(null)} />}
     {dialog && <LibraryDialog request={dialog} close={() => setDialog(null)}
       onOpenLink={dialog.kind === 'create' && openLink
         ? (linked, anchor) => openLink(dialog.target.sourceId, linked, anchor) : undefined}

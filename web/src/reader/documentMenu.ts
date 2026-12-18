@@ -1,11 +1,13 @@
 import type { MenuItem } from './contextMenuTypes.ts'
 import { readAnchor } from './documentLink.ts'
 import type { Destination, DocumentAction } from './menuTabs.ts'
+import type { TableDetails } from './tableDetails.ts'
 import type { DocumentHeader, Entry, Tree, Workshop } from './types.ts'
 
 export interface MenuTarget {
   area: 'tree' | 'document'
   headingAnchor?: string
+  tableDetails?: TableDetails
   header?: DocumentHeader
   sourceId: number
   workshop: Workshop | null
@@ -20,6 +22,7 @@ export interface MenuActions {
   split: (edge: 'bottom' | 'right') => boolean
   create: (kind: CreateKind) => void
   link: (anchor?: string) => void
+  tableDetails?: (details: TableDetails) => void
   clip: (mode: 'cut' | 'copy') => void
   paste?: { kind: Entry['kind']; run: () => void }
   remove: () => void
@@ -29,6 +32,14 @@ export interface MenuActions {
 export function readerHeadingAnchor(element: Element): string | null {
   const heading = element.closest('.reader-main article .reader-content .reader-section > :is(h1, h2, h3, h4, h5, h6).reader-heading')
   return readAnchor('#' + (heading?.parentElement?.getAttribute('data-anchor') ?? ''))
+}
+
+export function readerTableDetails(element: Element): TableDetails | undefined {
+  const table = element.closest<HTMLElement>('.reader-main article .reader-content .reader-table[data-table-header-position]')
+  if (!table) return
+  const { tableId, tableName, tableDescription, tableHeaderPosition } = table.dataset
+  return { id: tableId ?? '', displayName: tableName ?? '', description: tableDescription ?? '',
+    headerPosition: tableHeaderPosition === 'first_row' || tableHeaderPosition === 'first_column' ? tableHeaderPosition : 'none' }
 }
 
 export function owningBook(entry: Entry | null, tree?: Tree): Entry | null {
@@ -64,6 +75,8 @@ export function documentMenu(target: MenuTarget, a: MenuActions): MenuItem[] {
     items.push(action('link', 'リンクのコピー', a.link))
     const anchor = target.headingAnchor
     if (entry && anchor) items.push(action('heading-link', '見出しへのリンクをコピー', () => a.link(anchor)))
+    const details = target.tableDetails
+    if (details && a.tableDetails) items.push(action('table-details', '表の詳細', () => a.tableDetails?.(details)))
     return items
   }
   if (entry) {
