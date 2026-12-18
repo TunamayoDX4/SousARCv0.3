@@ -375,7 +375,7 @@ test('an actual image click in a mixed cell selects the atom without changing a 
   function click() {
     const event = Object.assign(new Event('click', { cancelable: true }), { button: 0 })
     Object.defineProperty(event, 'target', { value: element })
-    return tableSelectionPlugin.props.handleDOMEvents!.click!.call(tableSelectionPlugin, view, event as MouseEvent)
+    return tableSelectionPlugin.props.handleDOMEvents!.click!.call(tableSelectionPlugin, view, event as PointerEvent)
   }
   e.dispatch(e.state.tr.setSelection(cellPointSelection(e.state.doc.resolve(pos))))
   assert.ok(e.state.selection instanceof TextSelection && e.state.selection.empty)
