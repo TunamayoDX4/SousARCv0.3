@@ -328,7 +328,7 @@ test('Chromiumで鍵ファイル再ログイン後に文書と見出しのリン
         await expect(sourceReader).toHaveAttribute('aria-busy', 'false')
         await expect(sourceReader.getByRole('link', { name: destination.title, exact: true })).toHaveAttribute('href', href)
         await expect(sourceReader.getByRole('link', { name: selectedJapanese, exact: true })).toHaveAttribute('href', sectionHref)
-        await expect(sourceReader.locator('p strong')).toHaveText(selectedJapanese)
+        await expect(sourceReader.locator('p').nth(1).locator('strong')).toHaveText(selectedJapanese)
         await expect(sourceReader.locator('p').nth(1)).toHaveText(japaneseLine)
         await expect(sourceReader.getByRole('link', { name: external, exact: true })).toHaveAttribute('href', external)
         await expect(sourceReader.locator('td')).toHaveText(['左上', '', '左下', '右下'])

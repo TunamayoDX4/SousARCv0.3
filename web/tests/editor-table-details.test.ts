@@ -116,9 +116,9 @@ test('the image menu offers both image and table settings and the cell menu can 
   }
   const dom = new ElementStub('body', edit.pos)
   const wrapper = new ElementStub('.reader-table', edit.pos + 1, dom)
-  const imageCell = new ElementStub('td', imagePos, wrapper)
+  const imageCell = new ElementStub('td', imagePos + 1, wrapper)
   const imageElement = new ElementStub('.editor-image', imagePos + 1, imageCell)
-  const textCell = new ElementStub('td', textPos, wrapper)
+  const textCell = new ElementStub('td', textPos + 1, wrapper)
   const view = {
     dom, get state() { return edit.state }, dispatch: edit.dispatch, focus: mock.fn(),
     posAtDOM: (node: ElementStub, offset: number) => node === wrapper ? node.childNodes[offset]?.pos ?? node.pos : node.pos,

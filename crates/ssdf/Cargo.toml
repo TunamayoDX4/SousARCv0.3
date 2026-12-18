@@ -12,7 +12,6 @@ base64 = "0.22"
 comrak = { version = "~1.2", default-features = false }
 rmp = "0.8"
 rmp-serde.workspace = true
-sha2 = "0.10"
 serde.workspace = true
 sousarc-model.workspace = true
 unicode-width = { version = "=0.2.2", default-features = false }
@@ -20,6 +19,7 @@ url = "2"
 uuid = { version = "1", default-features = false, features = ["v5","serde"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sha2 = "0.10"
 serde_json.workspace = true
 uuid = { version = "1", default-features = false, features = ["v4"] }
 zstd = "0.13"

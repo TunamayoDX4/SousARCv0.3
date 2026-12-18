@@ -59,7 +59,7 @@ test('loads create permission from the reader header and rejects a receipt for a
   assert.deepEqual(await api.parent(parent.key, signal), parent)
   await assert.rejects(api.write({ mode: 'create', payload: {
     parent_key: parent.key, request_id: 'r', id: null, title: '原稿',
-    body: { schema_version: 1, 'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title: '本文' }, children: [] } },
+    body: { schema_version: 9, 'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title: '本文' }, children: [] } },
   } }, signal), /receipt/)
   assert.deepEqual(paths, ['/api/v1/document-header?key=p%2Fa', '/api/v1/document-header?key=p%2Fa', '/api/v1/pages'])
 })
@@ -82,4 +82,24 @@ test('separates failed local validation, rejected writes and interrupted respons
   controller.abort()
   finish.resolve(snapshot)
   await assert.rejects(reading, { name: 'AbortError' })
+})
+
+test('receipt lookup uses the original scope and request ID without serializing old SSDF', async () => {
+  const command = { mode: 'update', key: entry.key, payload: { request_id: 'lost+id', base_revision: '3' } } as const
+  let status = 200
+  const api = createEditorApi(async kind => {
+    assert.equal(kind, 'saveReceipt')
+    return receipt
+  }, async () => assert.fail('unexpected POST'), async (path, options) => {
+    assert.equal(path, '/api/v1/documents/k%2Fa/edit-receipt?mode=update&request_id=lost%2Bid')
+    assert.equal(options?.method, 'GET')
+    assert.equal(options?.cache, 'no-store')
+    assert.equal(options?.body, undefined)
+    return status === 200 ? response() : new Response(null, { status })
+  })
+  assert.deepEqual(await api.findReceipt(command, signal), receipt)
+  status = 204
+  assert.equal(await api.findReceipt(command, signal), null)
+  status = 409
+  await assert.rejects(api.findReceipt(command, signal), { status: 409 })
 })

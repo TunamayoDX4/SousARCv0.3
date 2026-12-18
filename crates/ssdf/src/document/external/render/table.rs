@@ -1,6 +1,8 @@
 use super::super::single_line_html;
 use super::{Node, Renderer, Row, V, html};
-use crate::document::{Cell, HeaderPosition, TableHeader};
+use crate::document::{
+  Cell, TableHeader, table::HeaderPosition,
+};
 use comrak::{Arena, Options};
 use std::fmt::Write;
 

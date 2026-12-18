@@ -14,7 +14,7 @@ test('standard link search uses all fields, the original weights, and the saved 
   assert.deepEqual(linkSearchInput('  場面  ', 'workshop', 'book', 'standard', ['page', 'tag'], 'editing', available), {
     query: '場面', workshop: 'workshop', book: 'book',
     methods: { exact: 1, prefix: 0.5, partial: 0.25 },
-    fields: ['title', 'id', 'summary', 'overview', 'heading', 'body'], kinds: ['page', 'tag'],
+    fields: ['title', 'id', 'summary', 'overview', 'heading', 'body', 'table'], kinds: ['page', 'tag'],
     preprocess: 'whitespace', sort: 'relevance', explain: false, context: { anchor_page: 'editing' }, limit: 50,
   })
 })

@@ -14,17 +14,17 @@ const page: Entry = { ...parent, key: 'page', id: null, parent: parent.key, kind
 const create: EditorTarget = { mode: 'create', sessionId: 'edit-create', entry: parent }
 const update: EditorTarget = { mode: 'update', sessionId: 'edit-update', entry: page }
 function body(title: string): EditableBody {
-  return { schema_version: 1, 'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title }, children: [] } }
+  return { schema_version: 9, 'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title }, children: [] } }
 }
 
-test('v5 link metadata survives draft recovery and incorporates an external link clear on rebase', async () => {
+test('link metadata survives draft recovery and incorporates an external link clear on rebase', async () => {
   const { session, api, server, writes } = fixture()
   const metadata = { links: [{ href: 'https://sousarc.example/?read=author%2Fbook', label: 'Book' }] }
-  const original: EditableBody = { ...body('本文'), schema_version: 5, metadata }
+  const original: EditableBody = { ...body('本文'), schema_version: 9, metadata }
   server.latest.body = original
   const editor = session()
   await editor.open()
-  const edited: EditableBody = { ...body('追記'), schema_version: 5, metadata }
+  const edited: EditableBody = { ...body('追記'), schema_version: 9, metadata }
   editor.changeBody(edited)
   await editor.whenQuiet()
   const resumed = session()
@@ -71,6 +71,7 @@ function fixture() {
   const loads: string[] = []
   const server = { latest: { entry: page, revision: '0', body: null } as EditSnapshot }
   const api: EditorApi = {
+    async findReceipt() { return null },
     async parent(key) { assert.equal(key, parent.key); return parent },
     async load(key) { loads.push(key); assert.equal(key, server.latest.entry.key); return server.latest },
     async write(command) {
@@ -350,7 +351,7 @@ test('modal creation records the entire request before POST and replays it after
   assert.equal(payload.id, null)
   assert.equal(payload.short_summary, '要約')
   assert.equal(payload.overview_markdown, '# 概要\n')
-  assert.equal(payload.body.schema_version, 1)
+  assert.equal(payload.body.schema_version, 9)
   const root = payload.body['doc-root']
   assert.deepEqual(root.heading, { level: 1, title: '本文' })
   assert.match(root.anchor, /^[A-Za-z0-9_-]{11}$/)
@@ -1034,3 +1035,117 @@ async function waitFor(check: () => boolean) {
   for (let i = 0; i < 20 && !check(); i++) await new Promise(resolve => setImmediate(resolve))
   assert.ok(check())
 }
+
+function legacyPending(mode: 'create' | 'update') {
+  const entry = mode === 'create' ? parent : page
+  const origin = mode + ':' + entry.key
+  const base = { mode, entry, title: entry.title, id: '', body: { ...body('本文'), schema_version: 1 } }
+  const table = {
+    type: 'table', anchor: 'AAAAAAAAAAE', caption: '月の名前', header_position: 'first_row',
+    children: [{ type: 'table_row', key: 'AAAAAAAAAAI', children: [
+      { type: 'table_cell', key: 'AAAAAAAAAAM', children: [{ type: 'text', key: 'AAAAAAAAAAQ', text: '月影' }] },
+    ] }],
+  }
+  const submitted = { ...base, title: '送信分', body: {
+    schema_version: 4, 'doc-root': { ...base.body['doc-root'], children: [table] },
+  } }
+  const payload = { title: submitted.title, body: submitted.body, request_id: 'before-v9' }
+  const command = mode === 'create'
+    ? { mode, payload: { ...payload, parent_key: entry.key, id: null } }
+    : { mode, key: entry.key, payload: { ...payload, base_revision: '0' } }
+  return { version: 2, origin, base, draft: { ...submitted, title: '送信後の編集' },
+    pending: { command, submitted }, revision: mode === 'create' ? null : '0' }
+}
+
+test('unacknowledged legacy update becomes a v9 draft and needs an explicit fresh request', async () => {
+  const { storage, session, api, writes } = fixture()
+  const old = legacyPending('update')
+  const store = storage.handle('tab')
+  await store.write(update.sessionId, old.origin, old)
+  let lookups = 0
+  api.findReceipt = async command => {
+    assert.deepEqual(command, old.pending.command)
+    lookups++
+    return null
+  }
+  const editor = session()
+  await editor.open()
+  assert.equal(lookups, 1)
+  assert.deepEqual(writes, [])
+  assert.equal(editor.getSnapshot().pending, false)
+  assert.equal(editor.getSnapshot().dirty, true)
+  const migrated = editor.getSnapshot().draft?.body
+  assert.equal(migrated?.schema_version, 9)
+  const table = migrated!['doc-root'].children[0]
+  if (table.type !== 'table') assert.fail()
+  assert.deepEqual(table.header.metadata, { key: 'AAAAAAAAAAE', display_name: '月の名前' })
+  const cell = table.body.rows[0].cols[0]
+  if (cell.type !== 'table_cell') assert.fail()
+  assert.equal(cell.children[0].type, 'paragraph')
+  assert.deepEqual((await store.read<{ draft: { body: unknown } }>(update.sessionId))?.draft.body, migrated)
+  await editor.save()
+  assert.equal(writes.length, 1)
+  assert.notEqual(writes[0].payload.request_id, old.pending.command.payload.request_id)
+  assert.deepEqual(writes[0].payload.body, migrated)
+})
+
+test('legacy create retains the original on lookup failure and reconciles a committed receipt without a second POST', async () => {
+  const { storage, session, api, writes, server } = fixture()
+  const old = legacyPending('create')
+  const store = storage.handle('tab')
+  await store.write(create.sessionId, old.origin, old)
+  const editor = session(create)
+  api.findReceipt = async () => { throw new Error('offline') }
+  await editor.open()
+  assert.equal(editor.getSnapshot().phase, 'error')
+  assert.match(editor.getSnapshot().problem, /元の下書き/)
+  assert.deepEqual(await store.read(create.sessionId), old)
+  const receipt = { entry: { ...page, title: old.pending.submitted.title }, revision: '1' }
+  server.latest = { ...receipt, body: body('保存済み') }
+  api.findReceipt = async command => {
+    assert.deepEqual(command, old.pending.command)
+    return receipt
+  }
+  await editor.open()
+  assert.deepEqual(editor.getSnapshot().recoveredReceipt, receipt)
+  assert.equal(editor.getSnapshot().draft?.mode, 'update')
+  assert.equal(editor.getSnapshot().draft?.title, '送信後の編集')
+  assert.deepEqual(editor.getSnapshot().draft?.body, server.latest.body)
+  assert.equal(editor.getSnapshot().dirty, true)
+  assert.deepEqual(writes, [])
+  await editor.save()
+  assert.equal(writes[0].mode, 'update')
+})
+
+test('a failed validation leaves the original draft intact and never sends an old body', async () => {
+  const { api, storage, writes } = fixture()
+  const old = legacyPending('update')
+  const store = storage.handle('tab')
+  await store.write(update.sessionId, old.origin, old)
+  const editor = new EditorSession('owner', update, { api, openStore: async () => store,
+    validateDraft: async () => { throw new Error('invalid draft') } })
+  await editor.open()
+  assert.equal(editor.getSnapshot().phase, 'error')
+  assert.deepEqual(await store.read(update.sessionId), old)
+  assert.deepEqual(writes, [])
+})
+
+test('legacy modal creation checks the original receipt before deciding whether to send a v9 body', async () => {
+  for (const completed of [true, false]) {
+    const { api, storage, writes } = fixture()
+    const store = storage.handle('tab')
+    const request = preparePageCreation(parent.key, { title: '新規', id: '', short_summary: '', overview_markdown: '' })
+    Object.assign(request.command.payload.body, { schema_version: 1 })
+    const original = structuredClone(request.command)
+    api.findReceipt = async command => {
+      assert.deepEqual(command, original)
+      return completed ? { entry: page, revision: '1' } : null
+    }
+    await submitPageCreation(store, request, new AbortController().signal, api)
+    assert.equal(writes.length, completed ? 0 : 1)
+    if (!completed) {
+      assert.notEqual(writes[0].payload.request_id, original.payload.request_id)
+      assert.equal(writes[0].payload.body?.schema_version, 9)
+    }
+  }
+})

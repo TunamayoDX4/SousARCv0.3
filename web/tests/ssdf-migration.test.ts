@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -227,7 +228,7 @@ test('seed templates are the seven original bodies converted to v9 with keys omi
 test('stdin CLI emits only converted JSON and reports malformed input without leaking document text', async () => {
   const script = new URL('../../scripts/upgrade-ssdf-v9.ts', import.meta.url)
   const input = fixture('merged-v8')
-  const run = (input: string) => spawnSync(process.execPath, [script.pathname], { input, encoding: 'utf8' })
+  const run = (input: string) => spawnSync(process.execPath, [fileURLToPath(script)], { input, encoding: 'utf8' })
   const good = run(JSON.stringify(input))
   assert.equal(good.status, 0)
   assert.equal(good.stderr, '')
