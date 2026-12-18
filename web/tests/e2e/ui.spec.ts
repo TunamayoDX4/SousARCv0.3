@@ -245,11 +245,11 @@ test('文書ヘッダから親とタグを開き、コピーしたアドレス�
     await expect(button(header, '子ページ作成')).toBeEnabled()
     await expect(button(header, '編集')).toBeEnabled()
     await expect(scroller).toHaveAttribute('data-position-ready', 'true')
+    await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
     const headerTop = (await header.boundingBox())!.y
     await scroller.press('PageDown')
     await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
     expect((await header.boundingBox())!.y).toBe(headerTop)
-
     await header.getByRole('list', { name: '付与タグ' }).getByRole('button', { name: /スプライトの設定/ }).click()
     await expect(header.getByText('Book Local Tag', { exact: true })).toBeVisible()
     await expect(page.getByText('本文はありません。', { exact: true })).toBeVisible()
