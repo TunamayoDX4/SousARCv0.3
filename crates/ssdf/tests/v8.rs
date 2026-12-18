@@ -22,6 +22,12 @@ fn image() -> Value {
   })
 }
 
+fn inline_image() -> Value {
+  let mut image = image();
+  image["type"] = json!("inline_image");
+  image
+}
+
 fn body(children: Value) -> Value {
   json!({"schema_version":9,"doc-root":{
     "type":"section","heading":{"level":1,"title":"Root"},"children":children
@@ -36,6 +42,7 @@ fn import(input: &Value) -> anyhow::Result<Document> {
 fn collects_unique_assets_and_preserves_v9_through_storage_and_replacement()
  {
   let mut other = image();
+  other["type"] = json!("inline_image");
   other["image_key"] = json!(OTHER_IMAGE);
   other["viewer_enabled"] = json!(false);
   other["alt"] = json!("");
@@ -48,7 +55,7 @@ fn collects_unique_assets_and_preserves_v9_through_storage_and_replacement()
         {"type":"list","ordered":false,"children":[
           {"type":"list_item","children":[
             {"type":"collapse","default_close":true,"children":[
-              {"type":"box","kind":"plain","children":[image(), other]}
+              {"type":"box","kind":"plain","children":[image(), {"type":"paragraph","children":[other]}]}
             ]}
           ]}
         ]}
@@ -176,23 +183,23 @@ fn validates_leaf_shape_versions_and_field_limits() {
     json!({"width":"99999.999px","height":"00001em"});
   assert!(import(&body(json!([edge]))).is_ok());
 
-  for parent in [
-    "section",
-    "quote",
-    "list_item",
-    "collapse",
-    "box",
-    "table_cell",
-  ] {
+  for parent in
+    ["section", "quote", "list_item", "collapse", "box"]
+  {
     assert!(
       Document::validate_edit_child(Some(parent), &image())
         .is_ok(),
       "{parent}"
     );
   }
-  for parent in
-    ["paragraph", "table", "table_row", "list", "image"]
-  {
+  for parent in [
+    "paragraph",
+    "table_cell",
+    "table",
+    "table_row",
+    "list",
+    "image",
+  ] {
     assert!(
       Document::validate_edit_child(Some(parent), &image())
         .is_err(),
@@ -209,6 +216,154 @@ fn validates_leaf_shape_versions_and_field_limits() {
     import(&json!({"schema_version":9,"doc-root":image()}))
       .is_err()
   );
+}
+
+#[test]
+fn inline_images_share_wire_attributes_and_require_direct_inline_parents()
+ {
+  let paragraph = |children: Value| json!({"type":"paragraph","children":children});
+  let mut inline = inline_image();
+  inline["thumbnail"] =
+    json!({"width":"320px","height":"20em"});
+  let input = body(json!([paragraph(json!([
+    {"type":"text","text":"before"}, inline, {"type":"text","text":"after"}
+  ]))]));
+  let doc = import(&input).unwrap();
+  let keyed = serde_json::to_value(&doc).unwrap();
+  assert_eq!(
+    decode_named::<Document>(&encode(&doc).unwrap()).unwrap(),
+    doc
+  );
+  assert_eq!(unpack(&pack(&doc).unwrap(), 4096).unwrap(), doc);
+  assert_eq!(
+    doc.image_keys(),
+    std::collections::BTreeSet::from([
+      Uuid::parse_str(IMAGE).unwrap()
+    ])
+  );
+  let path = "/doc-root/children/0/children/1";
+  let mut actual = keyed.pointer(path).unwrap().clone();
+  actual.as_object_mut().unwrap().remove("key");
+  assert_eq!(actual, inline);
+  for parent in ["paragraph", "table_cell"] {
+    assert!(
+      Document::validate_edit_child(Some(parent), &inline)
+        .is_ok()
+    );
+  }
+  for parent in [
+    "section",
+    "list",
+    "list_item",
+    "quote",
+    "collapse",
+    "box",
+    "table",
+    "table_row",
+    "image",
+    "inline_image",
+    "text",
+    "code",
+    "code_block",
+    "strong",
+    "emphasis",
+    "italic",
+    "small",
+    "strike",
+    "ruby",
+    "link",
+    "text_color",
+    "background_color",
+  ] {
+    assert!(
+      Document::validate_edit_child(Some(parent), &inline)
+        .is_err(),
+      "{parent}"
+    );
+  }
+  assert!(
+    Document::validate_edit_child(None, &inline).is_err()
+  );
+  assert!(import(&body(json!([inline]))).is_err());
+  let reject = |value: Value| {
+    assert!(
+      serde_json::from_value::<Document>(value.clone())
+        .is_err(),
+      "{value}"
+    );
+    assert!(
+      decode_named::<Document>(
+        &rmp_serde::to_vec_named(&value).unwrap()
+      )
+      .is_err(),
+      "{value}"
+    );
+  };
+  for (field, bad) in [
+    ("image_key", json!(OTHER_IMAGE.to_ascii_uppercase())),
+    ("viewer_enabled", json!(null)),
+    ("alt", json!("two\nlines")),
+    ("element_description", json!("森".repeat(101))),
+    ("thumbnail", json!({"width":"0em"})),
+    ("children", json!([])),
+    ("key", keyed["doc-root"]["anchor"].clone()),
+  ] {
+    let mut value = keyed.clone();
+    value.pointer_mut(path).unwrap()[field] = bad;
+    reject(value);
+  }
+  for field in [
+    "key",
+    "image_key",
+    "viewer_enabled",
+    "alt",
+    "element_description",
+  ] {
+    let mut value = keyed.clone();
+    value
+      .pointer_mut(path)
+      .unwrap()
+      .as_object_mut()
+      .unwrap()
+      .remove(field);
+    reject(value);
+  }
+  for kind in [
+    "strong",
+    "emphasis",
+    "italic",
+    "small",
+    "strike",
+    "ruby",
+    "link",
+    "text_color",
+    "background_color",
+  ] {
+    let mut value = keyed.clone();
+    let children =
+      &mut value["doc-root"]["children"][0]["children"];
+    let mut container = json!({"type":kind,"key":children[0]["key"],"children":[children[1]]});
+    match kind {
+      "ruby" => container["reading"] = json!("reading"),
+      "link" => {
+        container["href"] = json!("https://example.org")
+      }
+      "text_color" | "background_color" => {
+        container["color"] = json!("#000000")
+      }
+      _ => {}
+    }
+    assert!(
+      Document::validate_edit_child(
+        Some("paragraph"),
+        &container
+      )
+      .is_err(),
+      "{kind}"
+    );
+    *children = json!([container]);
+    reject(value);
+  }
 }
 
 #[test]
@@ -286,7 +441,7 @@ fn table_cell_images_are_keyed_and_walked_once() {
   let doc = import(&body(json!([
     {"type":"table","header":{"metadata":{},"settings":{}},"body":{"rows":[
       {"type":"table_row","cols":[
-        {"type":"table_cell","rowspan":2,"colspan":2,"children":[image()]},
+        {"type":"table_cell","rowspan":2,"colspan":2,"children":[inline_image()]},
         {"type":"dummy","count":1}
       ]},
       {"type":"table_row","cols":[{"type":"dummy","count":2}]}
@@ -301,6 +456,26 @@ fn table_cell_images_are_keyed_and_walked_once() {
   let cell = &table["body"]["rows"][0]["cols"][0];
   let image = &cell["children"][0];
   let image_key = image["key"].as_str().unwrap();
+  for key in [Some(cell["key"].clone()), None] {
+    let mut invalid = wire.clone();
+    let image = &mut invalid["doc-root"]["children"][0]["body"]
+      ["rows"][0]["cols"][0]["children"][0];
+    if let Some(key) = key {
+      image["key"] = key;
+    } else {
+      image.as_object_mut().unwrap().remove("key");
+    }
+    assert!(
+      serde_json::from_value::<Document>(invalid.clone())
+        .is_err()
+    );
+    assert!(
+      decode_named::<Document>(
+        &rmp_serde::to_vec_named(&invalid).unwrap()
+      )
+      .is_err()
+    );
+  }
   assert_eq!(
     node(&doc, image_key).unwrap().as_ref(),
     Some(image)

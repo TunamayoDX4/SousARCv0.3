@@ -22,20 +22,19 @@ impl Document {
         deserialize_object::<_, Block>(node)?;
       }
       Some(
-        "paragraph" | "link" | "strong" | "emphasis" | "italic"
-        | "small" | "strike" | "ruby" | "text_color"
-        | "background_color",
+        "link" | "strong" | "emphasis" | "italic" | "small"
+        | "strike" | "ruby" | "text_color" | "background_color",
       ) => {
-        deserialize_object::<_, Inline>(node)?;
-      }
-      Some("table_cell") => {
         ensure!(
-          matches!(
-            deserialize_object::<_, Block>(node)?,
-            Block::Paragraph { .. } | Block::Image { .. }
+          !matches!(
+            deserialize_object::<_, Inline>(node)?,
+            Inline::InlineImage(_)
           ),
-          "table_cell requires paragraph or image children"
+          "inline_image requires a paragraph or table_cell parent"
         );
+      }
+      Some("paragraph" | "table_cell") => {
+        deserialize_object::<_, Inline>(node)?;
       }
       Some("list") => {
         deserialize_object::<_, ListItem>(node)?;

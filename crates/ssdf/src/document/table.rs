@@ -1,6 +1,7 @@
 use super::{
-  Block, Cell, ListItem, NodeKey, Row, deserialize_nodes,
-  deserialize_object, deserialize_present, nonblank_line,
+  Block, Cell, Inline, ListItem, NodeKey, Row,
+  deserialize_nodes, deserialize_object, deserialize_present,
+  nonblank_line,
 };
 use crate::summary_units;
 use anyhow::{Context, Result, ensure};
@@ -104,7 +105,9 @@ impl TableBody {
       .filter(|cell| matches!(cell, Cell::TableCell { .. }))
   }
 
-  pub(super) fn blocks(&self) -> impl Iterator<Item = &Block> {
+  pub(super) fn inlines(
+    &self,
+  ) -> impl Iterator<Item = &Inline> {
     self.cells().flat_map(|cell| match cell {
       Cell::TableCell { children, .. } => children.as_slice(),
       Cell::Dummy { .. } => &[],
@@ -140,7 +143,7 @@ impl Block {
       Self::Paragraph { .. }
       | Self::Code { .. }
       | Self::HorizontalRule { .. }
-      | Self::Image { .. } => {}
+      | Self::Image(_) => {}
     }
     Ok(())
   }

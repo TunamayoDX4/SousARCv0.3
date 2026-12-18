@@ -25,7 +25,7 @@ fn mock_table(
 }
 
 fn cell(attrs: Value) -> Value {
-  let mut cell = json!({"type":"table_cell","children":[{"type":"paragraph","children":[]}]});
+  let mut cell = json!({"type":"table_cell","children":[]});
   cell
     .as_object_mut()
     .unwrap()
@@ -35,8 +35,7 @@ fn cell(attrs: Value) -> Value {
 
 fn label(name: &str, attrs: Value) -> Value {
   let mut cell = cell(attrs);
-  cell["children"][0]["children"] =
-    json!([{"type":"text","text":name}]);
+  cell["children"] = json!([{"type":"text","text":name}]);
   cell
 }
 
@@ -88,6 +87,7 @@ fn empty_tables_and_single_span_defaults() {
     {
       assert!(cell.get("rowspan").is_none());
       assert!(cell.get("colspan").is_none());
+      assert_eq!(cell["children"], json!([]));
     }
     let doc: Document = serde_json::from_value(saved).unwrap();
     assert_eq!(
@@ -228,8 +228,10 @@ fn rejects_invalid_grid_runs_and_merge_limits() {
 
 #[test]
 fn rejects_legacy_fields_and_malformed_maps_and_scalars() {
-  let baseline =
-    keyed(&mock_table(vec![vec![cell(json!({}))]], None));
+  let baseline = keyed(&mock_table(
+    vec![vec![label("text", json!({}))]],
+    None,
+  ));
   for version in 1..=8 {
     let mut old = baseline.clone();
     old["schema_version"] = json!(version);
@@ -293,7 +295,7 @@ fn rejects_legacy_fields_and_malformed_maps_and_scalars() {
     ),
     (
       format!("{TABLE}/body/rows/0/cols/0/children/0"),
-      json!(["paragraph", "AAAAAAAAAAQ", []]),
+      json!(["text", "AAAAAAAAAAQ", "text"]),
     ),
   ] {
     let mut value = baseline.clone();
@@ -365,8 +367,10 @@ fn rejects_legacy_fields_and_malformed_maps_and_scalars() {
 
 #[test]
 fn validates_metadata_ids_keys_and_cell_children() {
-  let baseline =
-    keyed(&mock_table(vec![vec![cell(json!({}))]], None));
+  let baseline = keyed(&mock_table(
+    vec![vec![label("text", json!({}))]],
+    None,
+  ));
   let metadata_path = format!("{TABLE}/header/metadata");
   for (field, bad_values) in [
     (
@@ -436,8 +440,8 @@ fn validates_metadata_ids_keys_and_cell_children() {
     reject(&value);
   }
   for children in [
-    json!([]),
-    json!([{"type":"text","text":"legacy"}]),
+    json!([{"type":"paragraph","children":[]}]),
+    json!([{"type":"image","image_key":IMAGE,"viewer_enabled":true,"alt":"","element_description":""}]),
     json!([{"type":"quote","children":[]}]),
     json!([{"type":"section","heading":{"level":2,"title":"no"},"children":[]}]),
   ] {
@@ -450,9 +454,16 @@ fn validates_metadata_ids_keys_and_cell_children() {
   assert!(
     Document::validate_edit_child(
       Some("table_cell"),
-      &json!({"type":"paragraph","children":[]})
+      &json!({"type":"text","text":"inline"})
     )
     .is_ok()
+  );
+  assert!(
+    Document::validate_edit_child(
+      Some("table_cell"),
+      &json!({"type":"paragraph","children":[]})
+    )
+    .is_err()
   );
   assert!(
     Document::validate_edit_child(
@@ -468,14 +479,14 @@ fn validates_metadata_ids_keys_and_cell_children() {
 }
 
 #[test]
-fn table_metadata_cell_blocks_images_and_links_are_visited() {
+fn table_metadata_cell_inlines_images_and_links_are_visited() {
   let target = Uuid::parse_str(DOC).unwrap();
-  let image = json!({"type":"image","image_key":IMAGE,"alt":"Image alt","element_description":"Image description","viewer_enabled":true});
+  let image = json!({"type":"inline_image","image_key":IMAGE,"alt":"Image alt","element_description":"Image description","viewer_enabled":true});
   let href = format!("sarcdoc:{target}#AAAAAAAAAAE");
   let first = cell(json!({"rowspan":2,"colspan":2,"children":[
-    {"type":"paragraph","children":[{"type":"ruby","reading":"つき","children":[{"type":"text","text":"月"}]}]},
+    {"type":"ruby","reading":"つき","children":[{"type":"text","text":"月"}]},
     image,
-    {"type":"paragraph","children":[{"type":"link","href":href,"children":[{"type":"text","text":"reference"}]}]}
+    {"type":"link","href":href,"children":[{"type":"text","text":"reference"}]}
   ]}));
   let mut body = mock_table(
     vec![

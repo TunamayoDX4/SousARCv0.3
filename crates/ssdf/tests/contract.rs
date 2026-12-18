@@ -197,8 +197,8 @@ fn collection_snippet_preserves_body_order_and_limits() {
     json!({"type":"section","heading":{"level":2,"title":"節の見出し"},"children":[]}),
     json!({"type":"paragraph","children":[{"type":"strong","children":[{"type":"text","text":"段落"}]}]}),
     json!({"type":"table","header":{"metadata":{},"settings":{}},"body":{"rows":[{"type":"table_row","cols":[
-      {"type":"table_cell","children":[{"type":"paragraph","children":[{"type":"text","text":"セル\n内"}]}]},
-      {"type":"table_cell","children":[{"type":"paragraph","children":[{"type":"text","text":"列"}]}]}
+      {"type":"table_cell","children":[{"type":"text","text":"セル\n内"}]},
+      {"type":"table_cell","children":[{"type":"text","text":"列"}]}
     ]}]}}),
     json!({"type":"list","ordered":false,"children":[{"type":"list_item","children":[
       {"type":"quote","children":[{"type":"paragraph","children":[{"type":"text","text":"リスト"}]}]}
@@ -465,7 +465,7 @@ fn v9_table_named_wire_requires_unique_keys_and_complete_shape()
     "header":{"metadata":{"id":"moon_1","display_name":"月の名前","description":"観測用の呼び名"},"settings":{}},
     "body":{"rows":[
       {"type":"table_row","cols":[
-        {"type":"table_cell","rowspan":2,"colspan":2,"children":[{"type":"paragraph","children":[{"type":"text","text":"月影"}]}]},
+        {"type":"table_cell","rowspan":2,"colspan":2,"children":[{"type":"text","text":"月影"}]},
         {"type":"dummy","count":1}
       ]},
       {"type":"table_row","cols":[{"type":"dummy","count":2}]}
@@ -480,7 +480,7 @@ fn v9_table_named_wire_requires_unique_keys_and_complete_shape()
   let mut stripped = keyed.clone();
   let mut keys = HashSet::new();
   node_keys(&mut stripped["doc-root"], &mut keys);
-  assert_eq!(keys.len(), 7); // root, table, two rows, cell, paragraph, text
+  assert_eq!(keys.len(), 6); // root, table, two rows, cell, text
   assert_eq!(stripped, input);
 
   let table = "/doc-root/children/0";
@@ -510,7 +510,6 @@ fn v9_table_named_wire_requires_unique_keys_and_complete_shape()
     ("/body/rows/0/cols/0", "key"),
     ("/body/rows/0/cols/0", "children"),
     ("/body/rows/0/cols/0/children/0", "key"),
-    ("/body/rows/0/cols/0/children/0/children/0", "key"),
     ("/body/rows/0/cols/1", "count"),
   ] {
     let mut invalid = keyed.clone();
@@ -528,7 +527,6 @@ fn v9_table_named_wire_requires_unique_keys_and_complete_shape()
     "/body/rows/0/key",
     "/body/rows/0/cols/0/key",
     "/body/rows/0/cols/0/children/0/key",
-    "/body/rows/0/cols/0/children/0/children/0/key",
   ] {
     let mut invalid = keyed.clone();
     *invalid.pointer_mut(&format!("{table}{path}")).unwrap() =
@@ -556,7 +554,7 @@ fn v9_table_named_wire_requires_unique_keys_and_complete_shape()
   }
   let nodes =
     sousarc_ssdf::external::nodes(&document, None).unwrap();
-  assert_eq!(nodes.len(), 7);
+  assert_eq!(nodes.len(), 6);
   assert!(nodes.iter().all(|node| node["type"] != "dummy"));
   assert_eq!(
     sousarc_ssdf::external::node(&document, table_key)
@@ -781,12 +779,12 @@ fn internal_links_visit_typed_nodes_at_every_depth() {
   }));
   children.push(json!({
     "type": "table", "header":{"metadata":{},"settings":{}}, "body":{"rows":[{"type": "table_row", "cols": [{
-      "type": "table_cell", "children": [{"type":"paragraph","children":[
+      "type": "table_cell", "children": [
         {"type": "link", "href": format!("sarcdoc:{WORKSHOP_KEY}"), "children": []},
         {"type": "link", "href": format!("https://example.test/{internal}"), "children": []},
         {"type": "text", "text": internal},
         {"type": "code", "text": internal},
-      ]}],
+      ],
     }]}]},
   }));
   children.push(json!({"type": "code_block", "language": "markdown", "text": internal}));
@@ -1452,8 +1450,8 @@ fn write_wasm_fixtures() {
     "type":"table","header":{"metadata":{"display_name":"Merged","id":"merged","description":"Two rows"},"settings":{"header_position":"first_column"}},
     "body":{"rows":[
       {"type":"table_row","cols":[
-        {"type":"table_cell","rowspan":2,"children":[{"type":"paragraph","children":[{"type":"text","text":"Row heading"}]}]},
-        {"type":"table_cell","colspan":2,"rowspan":2,"children":[{"type":"paragraph","children":[{"type":"text","text":"Merged body"}]}]},
+        {"type":"table_cell","rowspan":2,"children":[{"type":"text","text":"Row heading"}]},
+        {"type":"table_cell","colspan":2,"rowspan":2,"children":[{"type":"text","text":"Merged body"}]},
         {"type":"dummy","count":1}
       ]},
       {"type":"table_row","cols":[{"type":"dummy","count":3}]}
@@ -1539,17 +1537,21 @@ fn write_wasm_fixtures() {
       "element_description":"北方の個体。\n冬毛の姿。",
       "thumbnail":{"width":"320px","height":"20em"}
     }));
-  let image = illustrated["doc-root"]["children"]
+  let mut image = illustrated["doc-root"]["children"]
     .as_array()
     .unwrap()
     .last()
     .unwrap()
     .clone();
+  image["type"] = json!("inline_image");
   illustrated["doc-root"]["children"][0]["body"]["rows"][0]["cols"][1]["children"]
     .as_array_mut().unwrap().extend([
-      image,
-      json!({"type":"paragraph","children":[{"type":"text","text":"画像の続き"}]}),
+      image.clone(),
+      json!({"type":"text","text":"画像の続き"}),
     ]);
+  illustrated["doc-root"]["children"].as_array_mut().unwrap().insert(1, json!({
+    "type":"paragraph","children":[{"type":"text","text":"画像の前"}, image, {"type":"text","text":"画像の後"}]
+  }));
   let illustrated = import(&illustrated).unwrap();
   let (image_snapshot, _, image_update) =
     write_envelopes(illustrated.clone());

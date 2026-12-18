@@ -165,7 +165,7 @@ assert.match(merged.header.metadata.key, /^[A-Za-z0-9_-]{11}$/)
 assert.deepStrictEqual(merged.body.rows[1], { type: 'table_row', cols: [{ type: 'dummy', count: 3 }] })
 assert.deepStrictEqual(merged.body.rows[0].cols[1], {
   type: 'table_cell', rowspan: 2, colspan: 2, children: [
-    { type: 'paragraph', children: [{ type: 'text', text: 'Merged body' }] },
+    { type: 'text', text: 'Merged body' },
   ],
 })
 const mergedUpdate = expected('writes/merged-update')
@@ -180,9 +180,9 @@ const draftRoot = draft['doc-root']
 draftRoot.heading.title = ''
 const draftTable = draftRoot.children[0]
 draftTable.header.metadata.display_name = ''
-const draftParagraph = draftTable.body.rows[0].cols[0].children[0]
-const linkKey = draftParagraph.children[0].key
-draftParagraph.children = [{ type: 'link', key: linkKey, href: 'https://', children: [] }]
+const draftCell = draftTable.body.rows[0].cols[0]
+const linkKey = draftCell.children[0].key
+draftCell.children = [{ type: 'link', key: linkKey, href: 'https://', children: [] }]
 assert.deepStrictEqual(validate_draft_body(draft), draft)
 assert.throws(() => encode_write('update', { ...mergedUpdate, body: draft }))
 delete draftTable.body.rows[0].key
@@ -198,7 +198,9 @@ for (const mutate of [
   table => { delete table.body.rows[0].cols },
   table => { delete table.body.rows[0].cols[0].key },
   table => { delete table.body.rows[0].cols[0].children[0].key },
-  table => { table.body.rows[0].cols[0].children = [] },
+  table => { delete table.body.rows[0].cols[0].children },
+  table => { table.body.rows[0].cols[0].children = [{type: 'paragraph', key: 'AAAAAAAAAAA', children: []}] },
+  table => { table.body.rows[0].cols[0].children = [{type: 'image', key: 'AAAAAAAAAAA', image_key: '019b2a41-72c4-7000-8000-123456789abc', viewer_enabled: true, alt: '', element_description: ''}] },
   table => { table.body.rows[0].cols[1].key = table.header.metadata.key },
   table => { table.body.rows[0].cols[2].key = 'AAAAAAAAAAA' },
   table => { table.body.rows[1].cols[0].count = 2 },
@@ -210,6 +212,10 @@ for (const mutate of [
   assert.throws(() => validate_draft_body(invalid))
   assert.throws(() => encode_write('update', { ...mergedUpdate, body: invalid }))
 }
+const emptyCell = expected('writes/merged-body')
+emptyCell['doc-root'].children[0].body.rows[0].cols[0].children = []
+assert.deepStrictEqual(validate_draft_body(emptyCell), emptyCell)
+assert.doesNotThrow(() => encode_write('update', { ...mergedUpdate, body: emptyCell }))
 const linked = expected('writes/linked-body')
 assert.equal(linked.schema_version, 9)
 assert.deepStrictEqual(decode('editSnapshot', wire('writes/linked-snapshot')), expected('writes/linked-snapshot'))
@@ -268,12 +274,18 @@ assert.deepStrictEqual(imageRender['doc-root'].children.at(-1), imageSettings)
 assert.equal(imageSettings.image_key, '019b2a41-72c4-7000-8000-123456789abc')
 const imageCell = imageBody['doc-root'].children[0].body.rows[0].cols[1]
 const renderedCell = imageRender['doc-root'].children[0].body.rows[0].cols[1]
-assert.deepStrictEqual(imageCell.children.map(node => node.type), ['paragraph', 'image', 'paragraph'])
+assert.deepStrictEqual(imageCell.children.map(node => node.type), ['text', 'inline_image', 'text'])
 assert.match(imageCell.children[1].key, /^[A-Za-z0-9_-]{11}$/)
 assert.notEqual(imageCell.children[1].key, imageNodeKey)
-assert.deepStrictEqual(renderedCell.children[1], imageSettings)
+const inlineSettings = { ...imageSettings, type: 'inline_image' }
+assert.deepStrictEqual(renderedCell.children[1], inlineSettings)
+const imageParagraph = imageBody['doc-root'].children[1]
+assert.deepStrictEqual(imageParagraph.children.map(node => node.type), ['text', 'inline_image', 'text'])
+assert.match(imageParagraph.children[1].key, /^[A-Za-z0-9_-]{11}$/)
+assert.notEqual(imageParagraph.children[1].key, imageCell.children[1].key)
+assert.deepStrictEqual(imageRender['doc-root'].children[1].children[1], inlineSettings)
 assert.deepStrictEqual(renderedCell.children[2], {
-  type: 'paragraph', children: [{ type: 'text', text: '画像の続き' }],
+  type: 'text', text: '画像の続き',
 })
 
 const preV8 = { ...imageBody, schema_version: 7 }
@@ -286,9 +298,33 @@ for (const [changes, error] of [
   [{ thumbnail: { width: '0.000em' } }, /thumbnail dimension/],
   [{ children: [] }, /unknown field/],
 ]) {
+  for (const select of [
+    body => body['doc-root'].children.at(-1),
+    body => body['doc-root'].children[1].children[1],
+    body => body['doc-root'].children[0].body.rows[0].cols[1].children[1],
+  ]) {
+    const malformed = structuredClone(imageBody)
+    Object.assign(select(malformed), changes)
+    assert.throws(() => validate_draft_body(malformed), error)
+    assert.throws(() => encode_write('update', { ...imageUpdate, body: malformed }), error)
+  }
+}
+for (const mutate of [
+  body => { delete body['doc-root'].children[1].children[1].key },
+  body => { body['doc-root'].children[1].children[1].key = imageCell.children[1].key },
+  body => { body['doc-root'].children[1].children[1].type = 'image' },
+  body => { body['doc-root'].children.at(-1).type = 'inline_image' },
+  ...['strong', 'emphasis', 'italic', 'small', 'strike', 'ruby', 'link', 'text_color', 'background_color'].map(type => body => {
+    const paragraph = body['doc-root'].children[1]
+    const props = type === 'ruby' ? { reading: 'よみ' }
+      : type === 'link' ? { href: 'https://example.org' }
+      : type.endsWith('_color') ? { color: '#000000' } : {}
+    paragraph.children = [{ type, key: paragraph.children[0].key, ...props, children: [paragraph.children[1]] }]
+  }),
+]) {
   const malformed = structuredClone(imageBody)
-  Object.assign(malformed['doc-root'].children.at(-1), changes)
-  assert.throws(() => validate_draft_body(malformed), error)
-  assert.throws(() => encode_write('update', { ...imageUpdate, body: malformed }), error)
+  mutate(malformed)
+  assert.throws(() => validate_draft_body(malformed))
+  assert.throws(() => encode_write('update', { ...imageUpdate, body: malformed }))
 }
 console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links and formatted/image nodes')

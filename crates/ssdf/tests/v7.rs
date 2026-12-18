@@ -54,7 +54,7 @@ fn example() -> Value {
           paragraph(json!([ruby("つきかげ", json!([foreground]))])),
           {"type":"table","header":{"metadata":{"display_name":"表題"},"settings":{}},"body":{"rows":[
             {"type":"table_row","cols":[
-              {"type":"table_cell","children":[paragraph(json!([ruby("そら", json!([text("空")]))]))]}
+              {"type":"table_cell","children":[ruby("そら", json!([text("空")]))]}
             ]}
           ]}}
         ]}

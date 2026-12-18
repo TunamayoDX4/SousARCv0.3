@@ -87,16 +87,16 @@
               "type": "table_row",
               "key": "AAAAAAAAABE",
               "cols": [
-                {"type": "table_cell", "key": "AAAAAAAAABI", "children": [{"type": "paragraph", "key": "AAAAAAAAAB0", "children": [{"type": "text", "key": "AAAAAAAAABM", "text": "列A"}]}]},
-                {"type": "table_cell", "key": "AAAAAAAAABQ", "children": [{"type": "paragraph", "key": "AAAAAAAAAB4", "children": [{"type": "text", "key": "AAAAAAAAABU", "text": "列B"}]}]}
+                {"type": "table_cell", "key": "AAAAAAAAABI", "children": [{"type": "text", "key": "AAAAAAAAABM", "text": "列A"}]},
+                {"type": "table_cell", "key": "AAAAAAAAABQ", "children": [{"type": "text", "key": "AAAAAAAAABU", "text": "列B"}]}
               ]
             },
             {
               "type": "table_row",
               "key": "AAAAAAAAABY",
               "cols": [
-                {"type": "table_cell", "key": "AAAAAAAAABc", "children": [{"type": "paragraph", "key": "AAAAAAAAAB8", "children": []}]},
-                {"type": "table_cell", "key": "AAAAAAAAABg", "children": [{"type": "paragraph", "key": "AAAAAAAAACA", "children": [{"type": "text", "key": "AAAAAAAAABk", "text": "一行\r\n二行\t続き"}]}]}
+                {"type": "table_cell", "key": "AAAAAAAAABc", "children": []},
+                {"type": "table_cell", "key": "AAAAAAAAABg", "children": [{"type": "text", "key": "AAAAAAAAABk", "text": "一行\r\n二行\t続き"}]}
               ]
             }
           ]

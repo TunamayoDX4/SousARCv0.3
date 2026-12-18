@@ -183,7 +183,7 @@ fn fresh_and_table_documents_accept_explicit_links_without_rekeying()
   let table = sousarc_ssdf::from_mock(SOURCE, &serde_json::to_vec(&json!({
     "schema_version":9,"doc-root":{"type":"section","heading":{"level":1,"title":"Tables"},"children":[
       {"type":"table","header":{"metadata":{"display_name":"Example"},"settings":{"header_position":"first_column"}},"body":{"rows":[
-        {"type":"table_row","cols":[{"type":"table_cell","children":[{"type":"paragraph","children":[]}]}]}
+        {"type":"table_row","cols":[{"type":"table_cell","children":[]}]}
       ]}}
     ]}
   })).unwrap()).unwrap();

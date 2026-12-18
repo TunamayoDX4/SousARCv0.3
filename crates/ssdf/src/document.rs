@@ -251,6 +251,31 @@ pub(crate) fn remapped_link(
 #[derive(
   Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
 )]
+#[serde(deny_unknown_fields)]
+struct ImageElement {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  key: Option<NodeKey>,
+  #[serde(
+    serialize_with = "image::serialize_key",
+    deserialize_with = "image::deserialize_key"
+  )]
+  image_key: Uuid,
+  viewer_enabled: bool,
+  #[serde(deserialize_with = "image::deserialize_alt")]
+  alt: String,
+  #[serde(deserialize_with = "image::deserialize_description")]
+  element_description: String,
+  #[serde(
+    default,
+    deserialize_with = "image::deserialize_thumbnail",
+    skip_serializing_if = "Option::is_none"
+  )]
+  thumbnail: Option<Thumbnail>,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(
   tag = "type",
   rename_all = "snake_case",
@@ -275,28 +300,7 @@ enum Block {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
   },
-  Image {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    key: Option<NodeKey>,
-    #[serde(
-      serialize_with = "image::serialize_key",
-      deserialize_with = "image::deserialize_key"
-    )]
-    image_key: Uuid,
-    viewer_enabled: bool,
-    #[serde(deserialize_with = "image::deserialize_alt")]
-    alt: String,
-    #[serde(
-      deserialize_with = "image::deserialize_description"
-    )]
-    element_description: String,
-    #[serde(
-      default,
-      deserialize_with = "image::deserialize_thumbnail",
-      skip_serializing_if = "Option::is_none"
-    )]
-    thumbnail: Option<Thumbnail>,
-  },
+  Image(ImageElement),
   #[serde(rename = "code_block")]
   Code {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -389,6 +393,7 @@ impl<'de> Deserialize<'de> for BoxKind {
   deny_unknown_fields
 )]
 enum Inline {
+  InlineImage(ImageElement),
   Text {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
@@ -402,38 +407,38 @@ enum Inline {
   Strong {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
-    #[serde(deserialize_with = "deserialize_nodes")]
+    #[serde(deserialize_with = "deserialize_nested_inlines")]
     children: Vec<Inline>,
   },
   Emphasis {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
-    #[serde(deserialize_with = "deserialize_nodes")]
+    #[serde(deserialize_with = "deserialize_nested_inlines")]
     children: Vec<Inline>,
   },
   Italic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
-    #[serde(deserialize_with = "deserialize_nodes")]
+    #[serde(deserialize_with = "deserialize_nested_inlines")]
     children: Vec<Inline>,
   },
   Small {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
-    #[serde(deserialize_with = "deserialize_nodes")]
+    #[serde(deserialize_with = "deserialize_nested_inlines")]
     children: Vec<Inline>,
   },
   Strike {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
-    #[serde(deserialize_with = "deserialize_nodes")]
+    #[serde(deserialize_with = "deserialize_nested_inlines")]
     children: Vec<Inline>,
   },
   Link {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
     href: String,
-    #[serde(deserialize_with = "deserialize_nodes")]
+    #[serde(deserialize_with = "deserialize_nested_inlines")]
     children: Vec<Inline>,
   },
   Ruby {
@@ -441,7 +446,7 @@ enum Inline {
     key: Option<NodeKey>,
     #[serde(deserialize_with = "deserialize_reading")]
     reading: String,
-    #[serde(deserialize_with = "deserialize_nodes")]
+    #[serde(deserialize_with = "deserialize_nested_inlines")]
     children: Vec<Inline>,
   },
   TextColor {
@@ -449,7 +454,7 @@ enum Inline {
     key: Option<NodeKey>,
     #[serde(deserialize_with = "deserialize_color")]
     color: String,
-    #[serde(deserialize_with = "deserialize_nodes")]
+    #[serde(deserialize_with = "deserialize_nested_inlines")]
     children: Vec<Inline>,
   },
   BackgroundColor {
@@ -457,7 +462,7 @@ enum Inline {
     key: Option<NodeKey>,
     #[serde(deserialize_with = "deserialize_color")]
     color: String,
-    #[serde(deserialize_with = "deserialize_nodes")]
+    #[serde(deserialize_with = "deserialize_nested_inlines")]
     children: Vec<Inline>,
   },
 }
@@ -474,7 +479,9 @@ impl Inline {
       | Self::Ruby { children, .. }
       | Self::TextColor { children, .. }
       | Self::BackgroundColor { children, .. } => children,
-      Self::Text { .. } | Self::Code { .. } => &[],
+      Self::Text { .. }
+      | Self::Code { .. }
+      | Self::InlineImage(_) => &[],
     }
   }
 }
@@ -540,8 +547,8 @@ enum Cell {
       skip_serializing_if = "Option::is_none"
     )]
     colspan: Option<NonZeroU32>,
-    #[serde(deserialize_with = "deserialize_cell_children")]
-    children: Vec<Block>,
+    #[serde(deserialize_with = "deserialize_nodes")]
+    children: Vec<Inline>,
   },
 }
 
@@ -650,20 +657,16 @@ where
   )
 }
 
-fn deserialize_cell_children<'de, D: Deserializer<'de>>(
+fn deserialize_nested_inlines<'de, D: Deserializer<'de>>(
   input: D,
-) -> Result<Vec<Block>, D::Error> {
+) -> Result<Vec<Inline>, D::Error> {
   let children = deserialize_nodes(input)?;
-  if children.is_empty()
-    || !children.iter().all(|child| {
-      matches!(
-        child,
-        Block::Paragraph { .. } | Block::Image { .. }
-      )
-    })
+  if children
+    .iter()
+    .any(|child| matches!(child, Inline::InlineImage(_)))
   {
     return Err(serde::de::Error::custom(
-      "table_cell requires paragraph or image children",
+      "inline_image requires a paragraph or table_cell parent",
     ));
   }
   Ok(children)
@@ -807,7 +810,7 @@ impl Document {
     Ok(())
   }
 
-  /// Collect the distinct asset UUIDs referenced by image blocks in the body.
+  /// Collect the distinct asset UUIDs referenced by images in the body.
   pub fn image_keys(&self) -> BTreeSet<Uuid> {
     let mut keys = BTreeSet::new();
     self.0.root.collect_image_keys(&mut keys);
@@ -999,9 +1002,11 @@ impl WalkKeys for Block {
       Self::HorizontalRule { key } => {
         walk.visit(key, false, &mut [] as &mut [Self])
       }
-      Self::Image { key, .. } => {
-        walk.visit(key, false, &mut [] as &mut [Self])
-      }
+      Self::Image(image) => walk.visit(
+        &mut image.key,
+        false,
+        &mut [] as &mut [Self],
+      ),
       Self::Code { key, .. } => {
         walk.visit(key, false, &mut [] as &mut [Self])
       }
@@ -1018,6 +1023,11 @@ impl WalkKeys for Inline {
     walk: &mut KeyWalk<'_>,
   ) -> Result<()> {
     match self {
+      Self::InlineImage(image) => walk.visit(
+        &mut image.key,
+        false,
+        &mut [] as &mut [Self],
+      ),
       Self::Text { key, .. } | Self::Code { key, .. } => {
         walk.visit(key, false, &mut [] as &mut [Self])
       }
@@ -1126,8 +1136,8 @@ pub fn visit_body_link_hrefs(
 impl Block {
   fn collect_image_keys(&self, keys: &mut BTreeSet<Uuid>) {
     match self {
-      Self::Image { image_key, .. } => {
-        keys.insert(*image_key);
+      Self::Image(image) => {
+        keys.insert(image.image_key);
       }
       Self::Section { children, .. }
       | Self::Quote { children, .. }
@@ -1145,13 +1155,12 @@ impl Block {
         }
       }
       Self::Table { body, .. } => {
-        for block in body.blocks() {
-          block.collect_image_keys(keys);
-        }
+        collect_inline_image_keys(body.inlines(), keys);
       }
-      Self::Code { .. }
-      | Self::HorizontalRule { .. }
-      | Self::Paragraph { .. } => {}
+      Self::Paragraph { children, .. } => {
+        collect_inline_image_keys(children, keys);
+      }
+      Self::Code { .. } | Self::HorizontalRule { .. } => {}
     }
   }
 
@@ -1176,22 +1185,31 @@ impl Block {
         }
       }
       Self::Table { body, .. } => {
-        for block in body.blocks() {
-          block.visit_links(visit);
-        }
+        visit_inline_links(body.inlines(), visit);
       }
       Self::Paragraph { children, .. } => {
         visit_inline_links(children, visit);
       }
       Self::Code { .. }
       | Self::HorizontalRule { .. }
-      | Self::Image { .. } => {}
+      | Self::Image(_) => {}
     }
   }
 }
 
-fn visit_inline_links(
-  nodes: &[Inline],
+fn collect_inline_image_keys<'a>(
+  nodes: impl IntoIterator<Item = &'a Inline>,
+  keys: &mut BTreeSet<Uuid>,
+) {
+  for node in nodes {
+    if let Inline::InlineImage(image) = node {
+      keys.insert(image.image_key);
+    }
+  }
+}
+
+fn visit_inline_links<'a>(
+  nodes: impl IntoIterator<Item = &'a Inline>,
   visit: &mut impl FnMut(&str, Option<NodeKey>),
 ) {
   for node in nodes {

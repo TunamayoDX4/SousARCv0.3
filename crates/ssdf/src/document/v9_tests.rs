@@ -11,7 +11,7 @@ fn draft_allows_temporary_text_but_requires_v9_structure_and_keys()
         {"type":"table","header":{"metadata":{"key":"AAAAAAAAAAM","id":"!","display_name":"","description":" "},"settings":{}},"body":{"rows":[
           {"type":"table_row","key":"AAAAAAAAAAQ","cols":[
             {"type":"table_cell","key":"AAAAAAAAAAU","colspan":2,"children":[
-              {"type":"paragraph","key":"AAAAAAAAAAY","children":[{"type":"link","key":"AAAAAAAAAAc","href":"","children":[]}]}
+              {"type":"link","key":"AAAAAAAAAAc","href":"","children":[]}
             ]},
             {"type":"dummy","count":1}
           ]}
@@ -52,7 +52,7 @@ fn rendering_keeps_section_and_table_anchor_and_discards_editor_keys()
  {
   let body = json!({"schema_version":9,"doc-root":{"type":"section","anchor":"AAAAAAAAAAE","heading":{"level":1,"title":"Example"},"children":[
     {"type":"table","header":{"metadata":{"key":"AAAAAAAAAAI"},"settings":{}},"body":{"rows":[
-      {"type":"table_row","key":"AAAAAAAAAAM","cols":[{"type":"table_cell","key":"AAAAAAAAAAQ","colspan":2,"children":[{"type":"paragraph","key":"AAAAAAAAAAU","children":[]}]},{"type":"dummy","count":1}]}
+      {"type":"table_row","key":"AAAAAAAAAAM","cols":[{"type":"table_cell","key":"AAAAAAAAAAQ","colspan":2,"children":[{"type":"text","key":"AAAAAAAAAAU","text":"月影"}]},{"type":"dummy","count":1}]}
     ]}}
   ]}});
   let doc: Document = serde_json::from_value(body).unwrap();
