@@ -11,15 +11,17 @@
   object-position: left center;
 }
 
-.reader-image__trigger {
+.reader-image > .reader-image__trigger:enabled {
   display: block;
-  max-width: 100%;
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
   font: inherit;
   cursor: zoom-in;
 }
+
+.reader-image > .reader-image__trigger:enabled:hover { filter: none; }
 
 .reader-image__trigger:focus-visible {
   outline: 2px solid var(--focus);
