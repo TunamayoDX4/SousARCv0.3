@@ -119,6 +119,8 @@ async function insert(page: Page, image: AccountImage): Promise<ImageSettings> {
   await picker.screenshot({ path: test.info().outputPath('picker.png') })
   await button(picker, '選択').click()
   const settings = dialog(page, '画像の設定')
+  await expect(settings.getByRole('radio', { name: 'インライン画像', exact: true })).toBeChecked()
+  await settings.getByRole('radio', { name: 'ブロック画像', exact: true }).check()
   const altField = settings.getByLabel(/^Alt\b/)
   await expect(altField).toHaveValue(displayName)
   await altField.fill(alt)
@@ -257,7 +259,7 @@ for (const storage of ['local', 's3'] as const) {
         const reader = article(page, title)
         const thumbnail = reader.getByRole('img', { name: alt, exact: true })
 
-        const { entry } = await test.step('画像ブロックを挿入し、保存した v8 の本文を再読み込みする', async () => {
+        const { entry } = await test.step('画像ブロックを挿入し、保存した v9 の本文を再読み込みする', async () => {
           const create = await openChildPageDialog(page)
           await pageTitle(create).fill(title)
           const created = await confirmPage(page, title)
@@ -274,6 +276,7 @@ for (const storage of ['local', 's3'] as const) {
           await button(form(page), '閲覧に戻る').click()
           await page.reload()
           await expect(reader).toHaveAttribute('aria-busy', 'false')
+          await expect(reader.locator('figure.reader-image').getByRole('img', { name: alt, exact: true })).toBeVisible()
           await expect(thumbnail).toHaveAttribute('src', path)
           await expect(thumbnail).toHaveJSProperty('naturalWidth', dimensions.width)
           await expect(thumbnail).toHaveJSProperty('complete', true)
@@ -401,6 +404,8 @@ test('挿入画面で登録結果を受け取る前に中止し、再試行し�
   })
   await button(picker, '選択').click()
   const settings = dialog(page, '画像の設定')
+  await expect(settings.getByRole('radio', { name: 'インライン画像', exact: true })).toBeChecked()
+  await settings.getByRole('radio', { name: 'ブロック画像', exact: true }).check()
   await settings.getByRole('checkbox', { name: 'ビューワを利用' }).uncheck()
   await settings.getByRole('checkbox', { name: 'サムネイルを利用' }).check()
   await settings.getByLabel('高さ', { exact: true }).fill('5em')

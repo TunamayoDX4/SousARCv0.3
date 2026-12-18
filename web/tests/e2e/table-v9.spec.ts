@@ -178,7 +178,7 @@ async function uploadImage(page: Page): Promise<AccountImage> {
   return image
 }
 
-// The caller has already placed the caret inside the desired paragraph or empty cell.
+// The caller has already placed the caret inside the desired cell.
 async function insertCellImage(page: Page, image: AccountImage, alt: string, description: string) {
   const editor = form(page)
   await editor.getByRole('tab', { name: '挿入', exact: true }).click()
@@ -188,6 +188,9 @@ async function insertCellImage(page: Page, image: AccountImage, alt: string, des
     .getByRole('button', { name: image.display_name }).click()
   await button(picker, '選択').click()
   const settings = dialog(page, '画像の設定')
+  await expect(settings.getByRole('radio', { name: 'インライン画像', exact: true })).toBeChecked()
+  await expect(settings.getByRole('radio', { name: 'ブロック画像', exact: true })).toBeDisabled()
+  await expect(settings.getByText(/セル.*(?:ブロック画像|インライン画像)|(?:ブロック画像|インライン画像).*セル/)).toBeVisible()
   const altField = settings.getByRole('textbox', { name: /^Alt/ })
   await expect(altField).toHaveValue(image.display_name)
   await altField.fill(alt)
@@ -196,90 +199,157 @@ async function insertCellImage(page: Page, image: AccountImage, alt: string, des
   await expect(settings).toBeHidden()
 }
 
-async function caretAfter(paragraph: Locator, prefix: string) {
-  await paragraph.click()
-  await paragraph.page().keyboard.press('Home')
-  for (const _ of prefix) await paragraph.page().keyboard.press('ArrowRight')
+async function caretAfter(cell: Locator, prefix: string) {
+  await cell.click()
+  await cell.page().keyboard.press('Home')
+  for (const _ of prefix) await cell.page().keyboard.press('ArrowRight')
 }
 
-test('セル内でキーボードとメニューで段落を分割し、画像を段落間・空セルに挿入して保存復元する', async ({ page, library }) => {
+test('セル内で改行と移動を行い、インライン画像を文字間と空セルに挿入して保存復元する', async ({ page, library }) => {
   const image = await uploadImage(page)
-  const title = 'セル内の段落と画像'
+  const title = 'セル内の改行と画像'
   const created = await create(page, title)
   const table = await insertTable(page)
+  const headers = table.locator('th')
   const cells = table.locator('td')
   const first = cells.first()
   const second = cells.nth(1)
-  const paragraphs = first.locator(':scope > p')
-  await paragraphs.first().click()
-  await page.keyboard.insertText('春夏秋冬')
-  await caretAfter(paragraphs.first(), '春夏')
-  await page.keyboard.press('Control+Enter')
-  await expect(paragraphs).toHaveText(['春夏', '秋冬'])
-  await caretAfter(paragraphs.last(), '秋')
-  await page.keyboard.press('Shift+F10')
-  await menu(page, 'セル内で段落を分割').click()
-  await expect(paragraphs).toHaveText(['春夏', '秋', '冬'])
 
-  await caretAfter(paragraphs.first(), '春')
+  await headers.first().click()
+  await page.keyboard.press('Shift+ArrowRight')
+  await expect(table.locator('.table-cell-selected')).toHaveCount(2)
+  await form(page).getByRole('tab', { name: '挿入', exact: true }).click()
+  await expect(button(form(page).getByRole('toolbar', { name: '本文の書式', exact: true }), '画像')).toBeDisabled()
+
+  await headers.first().click()
+  for (const [shortcut, cell] of [
+    ['Enter', first], ['Tab', second], ['Shift+Enter', headers.nth(1)],
+    ['Shift+Tab', headers.first()], ['Enter', first],
+  ] as const) {
+    await page.keyboard.press(shortcut)
+    await expect(cell).toHaveClass(/table-cell-active/)
+  }
+  await page.keyboard.insertText('春夏秋冬至')
+  await caretAfter(first, '春夏')
+  await page.keyboard.press('Alt+Enter')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Alt+Enter')
+  await expect(first.locator('br')).toHaveCount(2)
+  await expect(first.locator('p, figure')).toHaveCount(0)
+  expect(await first.innerText()).toBe('春夏\n秋\n冬至')
+
+  // Place the caret on the first line explicitly, even after the cell becomes multiline.
+  await first.locator('span[data-ssdf-text]').first().click({ position: { x: 1, y: 1 } })
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowRight')
   await insertCellImage(page, image, '薄明の標本', '標本の測定記録')
-  await expect(paragraphs).toHaveText(['春', '夏', '秋', '冬'])
-  await expect(first.locator(':scope > figure')).toHaveCount(1)
-  await expect(first.locator(':scope > p + figure + p')).toHaveText('夏')
-  await expect(first.getByRole('img', { name: '薄明の標本', exact: true })).toBeVisible()
-  await second.locator('p').click()
+  await second.click()
   await insertCellImage(page, image, '夜間の標本', '空セルに挿入した画像')
-  await expect(second.locator(':scope > p')).toHaveCount(0)
-  await expect(second.locator(':scope > figure')).toHaveCount(1)
-  await expect(bodyEditor(page).locator('figure')).toHaveCount(2)
+
+  const firstImage = first.locator(':scope > span.editor-inline-image')
+  const secondImage = second.locator(':scope > span.editor-inline-image')
+  await expect(firstImage.getByRole('img', { name: '薄明の標本', exact: true })).toBeVisible()
+  await expect(secondImage.getByRole('img', { name: '夜間の標本', exact: true })).toBeVisible()
+  await expect(table.locator('p, figure')).toHaveCount(0)
+  await expect(first.getByText('標本の測定記録', { exact: true })).toBeHidden()
+  await expect(second.getByText('空セルに挿入した画像', { exact: true })).toBeHidden()
+
+  // Clicking an image in a cell must select the image itself. A single Delete
+  // then removes just that image, and one Undo restores it.
+  await secondImage.getByRole('img').click()
+  await expect(secondImage).toHaveClass(/ProseMirror-selectednode/)
+  await page.keyboard.press('Delete')
+  await expect(secondImage).toHaveCount(0)
+  await expect(second).toHaveText('')
+  await expect(second.locator('img')).toHaveCount(0)
+  await expect(firstImage).toBeVisible()
+  await button(form(page), '取り消し').click()
+  await expect(secondImage).toBeVisible()
+  await firstImage.getByRole('img').click({ button: 'right' })
+  await menu(page, '画像の設定').click()
+  const imageSettings = dialog(page, '画像の設定')
+  await expect(imageSettings.getByRole('radio', { name: 'インライン画像', exact: true })).toBeChecked()
+  await expect(imageSettings.getByRole('radio', { name: 'ブロック画像', exact: true })).toBeDisabled()
+  await expect(imageSettings.getByLabel(/^画像要素の説明/)).toHaveValue('標本の測定記録')
+  await button(imageSettings, 'キャンセル').click()
+
+  await first.locator('span[data-ssdf-text]').first().click({ position: { x: 1, y: 1 } })
+  await page.keyboard.press('Control+Enter')
+  await page.keyboard.insertText('表の後の記録')
+  await expect(bodyEditor(page).locator('p').filter({ hasText: '表の後の記録' })).toBeVisible()
+  await expect(table).not.toContainText('表の後の記録')
 
   await save(page, created.key)
   const stored = await storedTable(page, created.key)
   const [left, right] = stored.body.rows[1].cols
-  const paragraph = (text: string) => expect.objectContaining({ type: 'paragraph', key: expect.any(String),
-    children: [expect.objectContaining({ type: 'text', text })] })
-  expect(left).toMatchObject({ type: 'table_cell', children: [
-    paragraph('春'), expect.objectContaining({ type: 'image', key: expect.any(String), image_key: image.key,
-      alt: '薄明の標本', element_description: '標本の測定記録' }), paragraph('夏'), paragraph('秋'), paragraph('冬'),
-  ] })
-  expect(right).toMatchObject({ type: 'table_cell', children: [expect.objectContaining({
-    type: 'image', key: expect.any(String), image_key: image.key, alt: '夜間の標本', element_description: '空セルに挿入した画像',
-  })] })
+  expect(left.type).toBe('table_cell')
+  expect(right.type).toBe('table_cell')
+  if (left.type !== 'table_cell' || right.type !== 'table_cell') throw new Error('実セルが必要です')
+  const index = left.children.findIndex(node => node.type === 'inline_image')
+  expect(index).toBeGreaterThan(0)
+  expect(left.children[index]).toMatchObject({ type: 'inline_image', key: expect.stringMatching(/^[A-Za-z0-9_-]{11}$/),
+    image_key: image.key, alt: '薄明の標本', element_description: '標本の測定記録', viewer_enabled: true })
+  const cellText = (children: typeof left.children) => children.map(node => {
+    expect(node.type).toBe('text')
+    return node.type === 'text' ? node.text : ''
+  }).join('')
+  expect(cellText(left.children.slice(0, index))).toBe('春')
+  expect(cellText(left.children.slice(index + 1))).toBe('夏\n秋\n冬至')
+  expect(right.children).toEqual([expect.objectContaining({
+    type: 'inline_image', key: expect.stringMatching(/^[A-Za-z0-9_-]{11}$/), image_key: image.key,
+    alt: '夜間の標本', element_description: '空セルに挿入した画像', viewer_enabled: true,
+  })])
+  const saved = await snapshot(page, created.key)
+  const blocks = saved.body!['doc-root'].children
+  const tableIndex = blocks.findIndex(node => node.type === 'table')
+  expect(blocks[tableIndex + 1]).toMatchObject({
+    type: 'paragraph', children: [expect.objectContaining({ type: 'text', text: '表の後の記録' })],
+  })
 
   await view(page, title)
   await page.reload()
   const reader = article(page, title)
   await expect(reader).toHaveAttribute('aria-busy', 'false')
   const readerCells = reader.getByRole('cell')
-  await expect(readerCells.first().locator(':scope > p')).toHaveText(['春', '夏', '秋', '冬'])
-  await expect(readerCells.first().locator(':scope > p + figure + p')).toHaveText('夏')
-  await expect(readerCells.nth(1).locator(':scope > p')).toHaveCount(0)
+  await expect(readerCells.first().locator('br')).toHaveCount(2)
+  expect(await readerCells.first().innerText()).toBe('春夏\n秋\n冬至')
+  await expect(readerCells.first().locator(':scope > span.reader-inline-image')).toHaveCount(1)
+  await expect(readerCells.nth(1).locator(':scope > span.reader-inline-image')).toHaveCount(1)
+  await expect(readerCells.locator('p, figure')).toHaveCount(0)
+  await expect(reader.getByText('標本の測定記録', { exact: true })).toBeHidden()
   for (const alt of ['薄明の標本', '夜間の標本']) {
     const loaded = reader.getByRole('img', { name: alt, exact: true })
     await expect(loaded).toHaveJSProperty('naturalWidth', 32)
   }
   await edit(page, '基本')
-  await expect(paragraphs).toHaveText(['春', '夏', '秋', '冬'])
-  await expect(first.locator(':scope > p + figure + p')).toHaveText('夏')
-  await expect(second.locator(':scope > p')).toHaveCount(0)
-  await expect(second.getByRole('img', { name: '夜間の標本', exact: true })).toBeVisible()
+  await expect(first.locator('br')).toHaveCount(2)
+  await expect(firstImage).toBeVisible()
+  await expect(secondImage).toBeVisible()
+  await expect(table.locator('p, figure')).toHaveCount(0)
   await expect(button(form(page), '保存')).toBeDisabled()
   expect(await storedTable(page, created.key)).toEqual(stored)
   await view(page, title)
 
-  for (const query of ['薄明の標本', '標本の測定記録']) {
+  await library.reindex(owner)
+  for (const [query, target] of [
+    ['薄明の標本', '薄明の標本'],
+    ['標本の測定記録', '薄明の標本'],
+    ['夜間の標本', '夜間の標本'],
+    ['空セルに挿入した画像', '夜間の標本'],
+    ['冬至', '薄明の標本'],
+  ]) {
     const hits = await search(page, query, ['本文'])
     await expect(hits).toHaveCount(1)
     await expect(hits.first()).toContainText(title)
     await hits.first().click()
-    await expect(reader.getByRole('img', { name: '薄明の標本', exact: true })).toBeVisible()
+    await expect(reader.getByRole('img', { name: target, exact: true })).toBeVisible()
   }
 })
 
 function tableFixture(metadata: TableMetadata, text: string): TableNode<true> {
   return {
     type: 'table', header: { metadata, settings: {} }, body: { rows: [{ type: 'table_row', key: key(), cols: [{
-      type: 'table_cell', key: key(), children: [{ type: 'paragraph', key: key(), children: [{ type: 'text', key: key(), text }] }],
+      type: 'table_cell', key: key(), children: [{ type: 'text', key: key(), text }],
     }] }] },
   }
 }
