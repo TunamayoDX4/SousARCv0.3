@@ -1,5 +1,5 @@
 import { type Mark, type Node as PMNode } from 'prosemirror-model'
-import type { BlockNode, EditableBody, HeadingLevel, InlineNode, SectionNode, TableCellBlock, TableRow } from '../reader/types.ts'
+import type { BlockNode, EditableBody, HeadingLevel, InlineNode, SectionNode, TableRow } from '../reader/types.ts'
 import { schema, wrappers } from './schema.ts'
 import { readImageSettings } from './imageBlock.ts'
 import { checkTableStructure, makeTable, tableIndex } from './tableModel.ts'
@@ -23,6 +23,10 @@ function inlineNodes(source: InlineNode<true>[], path: readonly Mark[] = []): PM
       const marks = [...path, m.text_key.create({ key: node.key })]
       if (node.type === 'code') marks.push(m.code.create())
       return node.text ? textWithBreaks(node.text, marks) : [n.empty_inline.create({ leaf: true }, null, marks)]
+    }
+    if (node.type === 'inline_image') {
+      if (path.length) throw new RangeError('SSDF inline images cannot have marks')
+      return [n.inline_image.create(node)]
     }
     if ('children' in node) {
       const { type, children, ...attrs } = node
@@ -62,7 +66,7 @@ function blockNode(node: BlockNode<true>): PMNode {
         n.caption.create(null, metadata.display_name ? schema.text(metadata.display_name) : null)
       return makeTable(metadata.key, position, caption,
         grid.byRow.map((cells, r) => n.table_row.create({ key: node.body.rows[r].key }, cells.map(({ cell }) =>
-          n.table_cell.create({ key: cell.key, rowspan: cell.rowspan, colspan: cell.colspan }, cell.children.map(blockNode))))),
+          n.table_cell.create({ key: cell.key, rowspan: cell.rowspan, colspan: cell.colspan }, inlineNodes(cell.children))))),
         { tableId: metadata.id, description: metadata.description })
     }
     case 'code_block': return n.code_block.create({ key: node.key, language: node.language }, node.text ? schema.text(node.text) : null)
@@ -94,6 +98,12 @@ function readInline(parent: PMNode): InlineNode<true>[] {
   const result: InlineNode<true>[] = []
   let open: Wrapper[] = []
   parent.forEach(node => {
+    if (node.type === n.inline_image) {
+      if (node.marks.length) throw new RangeError('SSDF inline images cannot have marks')
+      open = []
+      result.push({ type: 'inline_image', key: node.attrs.key, ...readImageSettings(node.attrs) })
+      return
+    }
     let children = result
     let shared = 0
     const path = wrappers(node.marks)
@@ -148,7 +158,7 @@ function readBlock(node: PMNode): BlockNode<true> {
         type: 'table_row', key: row.attrs.key,
         cols: encodeTableRow<PMNode, true>(grid.byRow[r], grid.width, ({ cell, rowspan, colspan }) => ({
           type: 'table_cell', key: cell.attrs.key, ...(rowspan > 1 && { rowspan }), ...(colspan > 1 && { colspan }),
-          children: cell.children.map(block => readBlock(block) as TableCellBlock<true>),
+          children: readInline(cell),
         })),
       }))
       return { type: 'table', header: {

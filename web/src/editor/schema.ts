@@ -4,7 +4,8 @@ import { parseSpans, tableDOMAttrs, tableDOMContent } from './tableDOM.ts'
 import { frameSpecs } from './frameSpecs.ts'
 import { formatSpecs } from './inlineSpecs.ts'
 import { documentLink } from '../reader/documentLink.ts'
-import { imageSpec } from './imageBlock.ts'
+import { imageSpec, readImageSettings } from './imageBlock.ts'
+import { parseClipboardImage } from './imageSettings.ts'
 
 export type BlockEndCursor =
   | { enabled: true }
@@ -50,7 +51,7 @@ const spans = { rowspan: { default: 1 }, colspan: { default: 1 } }
 function domSpans(attrs: Record<string, unknown>) {
   return { rowspan: attrs.rowspan === 1 ? null : attrs.rowspan, colspan: attrs.colspan === 1 ? null : attrs.colspan }
 }
-const cell: NodeSpec = { attrs: { key, ...spans }, content: '(paragraph | image)+', isolating: true }
+const cell: NodeSpec = { attrs: { key, ...spans }, content: 'inline*', isolating: true }
 
 const wrapperSelectors = { strong: 'strong,b', em: 'em', i: 'i', small: 'small', s: 's,strike,del', a: 'a' }
 const wrapperSelector = [...Object.values(wrapperSelectors), 'ruby', 'span[data-text-color]', 'span[data-background-color]'].join(',')
@@ -126,6 +127,12 @@ export const schema = new Schema({
       blockEndCursor: { enabled: true },
       parseDOM: [{ tag: 'hr' }], toDOM: () => ['hr'] },
     image: imageSpec,
+    inline_image: {
+      attrs: imageSpec.attrs, leafText: imageSpec.leafText,
+      inline: true, group: 'inline', atom: true, selectable: true,
+      parseDOM: [{ tag: 'span[data-ssdf-image]', getAttrs: dom => parseClipboardImage(dom.dataset.ssdfImage) ?? false }],
+      toDOM: node => ['span', { 'data-ssdf-image': JSON.stringify(readImageSettings(node.attrs)) }],
+    },
     text: { group: 'inline' },
     hard_break: {
       inline: true, group: 'inline', selectable: false, linebreakReplacement: true,

@@ -19,7 +19,7 @@ import type { BlockNode, EditableBody, HeaderPosition, TableCell } from '../src/
 type Table = Extract<BlockNode<true>, { type: 'table' }>
 function cell(text = '', rowspan = 1, colspan = 1): TableCell<true> {
   return { type: 'table_cell', key: newKey(), ...(rowspan > 1 && { rowspan }), ...(colspan > 1 && { colspan }),
-    children: [{ type: 'paragraph', key: newKey(), children: text ? [{ type: 'text', key: newKey(), text }] : [] }] }
+    children: text ? [{ type: 'text', key: newKey(), text }] : [] }
 }
 function table(position: HeaderPosition, ...rows: TableCell<true>[][]): Table {
   const grid = layoutTable(rows, cell => cell)
@@ -46,7 +46,7 @@ function edit(source: Table, ...extra: BlockNode<true>[]) {
     const t = tableAt(index)
     const slot = t.grid.at(row, col)
     assert.ok(slot)
-    return t.pos + t.offsets.get(slot)! + 2
+    return t.pos + t.offsets.get(slot)! + 1
   }
   return {
     at, dispatch, get state() { return state }, get body() { return docToBody(state.doc) },
@@ -100,7 +100,7 @@ test('link changes use each painted owner once and refresh the rectangle after e
   const initial = e.state.selection
   const oldPoint = e.state.doc.resolve(e.at(1, 0))
   e.run(linkCommand('https://example.com/merged'))
-  const linked = e.index.owners.filter(slot => slot.cell.firstChild?.firstChild?.marks.some(mark => mark.type === schema.marks.link))
+  const linked = e.index.owners.filter(slot => slot.cell.firstChild?.marks.some(mark => mark.type === schema.marks.link))
   assert.deepEqual(linked.map(slot => slot.cell.textContent), ['B1', 'C1', 'A2', 'C2', 'B3', 'C3'])
   const { selection, doc } = e.state
   assert.ok(selection instanceof TableRangeSelection && selection.eq(initial))
@@ -366,7 +366,7 @@ test('the active decoration follows text selections within one cell and yields t
   e.cursor(0, 1)
   const header = mark(0, 0, 'table-cell-active')
   assert.deepEqual(marks(), [header])
-  e.dispatch(e.state.tr.setSelection(TextSelection.create(e.state.doc, header.to - 2, header.from + 2)))
+  e.dispatch(e.state.tr.setSelection(TextSelection.create(e.state.doc, header.to - 1, header.from + 1)))
   assert.deepEqual(marks(), [header])
   e.cursor(1, 0)
   assert.deepEqual(marks(), [mark(1, 0, 'table-cell-active')])
@@ -418,7 +418,7 @@ test('merge confirms only when another owner has content, preserves top-left in 
   assert.deepEqual(realRows(split)[0].children[0], realRows(original)[0].children[0])
   assert.deepEqual(realRows(split).map(row => row.key), realRows(original).map(row => row.key))
   assert.equal(new Set(realRows(split).flatMap(row => row.children.map(c => c.key))).size, 4)
-  assert.ok(realRows(split)[1].children.every(c => c.children.length === 1 && c.children[0].type === 'paragraph' && !c.children[0].children.length))
+  assert.ok(realRows(split)[1].children.every(c => c.children.length === 0))
   assert.notEqual(realRows(split)[1].children[1].key, realRows(original)[1].children[1].key)
   e.range(0, 0, 1, 1)
   e.run(mergeTableCells)
@@ -459,7 +459,7 @@ test('header conflicts highlight offending headers and persist across unrelated 
     children: realRows(original)[1].children[0].children })
   assert.equal(e.index.grid.at(1, 0)?.cell.type, schema.nodes.table_header)
   assert.equal(e.index.grid.at(1, 1)?.cell.type, schema.nodes.table_cell)
-  assert.ok(realRows(e.table)[1].children[1].children.every(block => block.type === 'paragraph' && !block.children.length))
+  assert.ok(realRows(e.table)[1].children[1].children.length === 0)
   e.run(undo)
   assert.deepEqual(e.table, beforeDirection)
   e.run(undo)
@@ -635,7 +635,7 @@ test('clipboard tables derive first-column headers from native cells, and malfor
   const row = (...cells: ReturnType<typeof n.table_cell.create>[]) => n.table_row.create(null, cells)
   const external = (rows: ReturnType<typeof row>[]) => n.table.create({ headerPosition: null }, n.table_body.create(null, rows))
   const wrap = (node: ReturnType<typeof external>) => new Slice(Fragment.from(node), 0, 0)
-  const raw = external([row(n.table_header.create({ rowspan: 2 }, n.paragraph.create()), blankCell()), row(blankCell())])
+  const raw = external([row(n.table_header.create({ rowspan: 2 }), blankCell()), row(blankCell())])
   const normalized = normalizeTableSlice(wrap(raw))
   assert.equal(normalized.content.firstChild!.attrs.headerPosition, 'first_column')
   assert.equal(normalized.content.firstChild!.lastChild!.child(0).child(0).attrs.scope, 'row')
@@ -643,10 +643,10 @@ test('clipboard tables derive first-column headers from native cells, and malfor
   const e = edit(original)
   e.selectTable()
   for (const invalid of [
-    external([row(n.table_cell.create({ colspan: 1001 }, n.paragraph.create()))]),
-    external([row(n.table_cell.create({ rowspan: 3 }, n.paragraph.create()))]),
+    external([row(n.table_cell.create({ colspan: 1001 }))]),
+    external([row(n.table_cell.create({ rowspan: 3 }))]),
     external([row(blankCell()), row()]),
-    external([row(n.table_header.create({ rowspan: 2 }, n.paragraph.create()), n.table_header.create(null, n.paragraph.create())), row(blankCell())]),
+    external([row(n.table_header.create({ rowspan: 2 }), n.table_header.create(null)), row(blankCell())]),
   ]) {
     assert.equal(normalizeTableSlice(wrap(invalid)), rejectedTableSlice)
     e.dispatch(e.state.tr.replaceSelection(wrap(invalid)))
@@ -655,12 +655,12 @@ test('clipboard tables derive first-column headers from native cells, and malfor
   assert.equal(normalizeTableSlice(new Slice(Fragment.from(raw), 1, 0)), rejectedTableSlice)
 })
 
-test('v9 roundtrips metadata, paragraphs and image-only cells, and moves to the image node', () => {
+test('v9 roundtrips metadata, line breaks and image-only cells, and moves to the image node', () => {
   const source = table('none', [cell('first'), cell(), cell('last')])
   const first = source.body.rows[0].cols[0] as TableCell<true>
-  first.children.push({ type: 'paragraph', key: newKey(), children: [] })
+  first.children.push({ type: 'text', key: newKey(), text: '\n' })
   const images = source.body.rows[0].cols[1] as TableCell<true>
-  images.children = [{ type: 'image', key: newKey(), image_key: '01234567-89ab-7cde-8fab-0123456789ab',
+  images.children = [{ type: 'inline_image', key: newKey(), image_key: '01234567-89ab-7cde-8fab-0123456789ab',
     viewer_enabled: true, alt: '', element_description: '' }]
   const e = edit(source)
   assert.deepEqual(e.table, source)
@@ -669,7 +669,7 @@ test('v9 roundtrips metadata, paragraphs and image-only cells, and moves to the 
   e.cursor(0, 0)
   e.run(nextCell(1))
   assert.ok(e.state.selection instanceof NodeSelection)
-  assert.equal(e.state.selection.node.type, schema.nodes.image)
+  assert.equal(e.state.selection.node.type, schema.nodes.inline_image)
   assert.equal(selectedTable(e.state)?.col, 1)
   e.run(nextCell(1))
   e.checkCursor(0, 2)
@@ -688,6 +688,9 @@ test('v9 roundtrips metadata, paragraphs and image-only cells, and moves to the 
 
 test('a copied table gets fresh node keys and loses only its conflicting table ID', () => {
   const source = table('first_row', [cell('original')])
+  const originalCell = source.body.rows[0].cols[0] as TableCell<true>
+  originalCell.children.push({ type: 'inline_image', key: newKey(), image_key: '01234567-89ab-7cde-8fab-0123456789ab',
+    viewer_enabled: false, alt: 'moon', element_description: 'description' })
   const e = edit(source)
   e.selectTable()
   const original = e.state.selection.content()
@@ -703,13 +706,13 @@ test('a copied table gets fresh node keys and loses only its conflicting table I
   const a = realRows(copy)[0].children[0], b = realRows(source)[0].children[0]
   assert.notEqual(a.key, b.key)
   assert.notEqual(a.children[0].key, b.children[0].key)
+  assert.notEqual(a.children[1].key, b.children[1].key)
+  assert.deepEqual(a.children[1], { ...b.children[1], key: a.children[1].key })
   assert.equal(e.body['doc-root'].children.length, 2)
 })
 
-test('a newly created paragraph-only cell selects its text start, and multiple empty paragraphs need no confirmation', () => {
+test('a newly created empty cell selects its text start and needs no confirmation', () => {
   const source = table('none', [cell('keep'), cell()])
-  const empty = source.body.rows[0].cols[1] as TableCell<true>
-  empty.children.push({ type: 'paragraph', key: newKey(), children: [] })
   const e = edit(source)
   const second = e.index.grid.at(0, 1)!
   const sel = cellStartSelection(e.state.doc, e.index.pos + e.index.offsets.get(second)!)

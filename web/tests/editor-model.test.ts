@@ -88,11 +88,7 @@ test('all seven seeded v1 documents round trip as v9 with the keys derived by th
         }, body: { rows: node.children.map((row: any, i: number) => ({
           type: 'table_row', key: row.key, cols: row.children.map((cell: any) => {
             assert.equal(cell.header, i === 0)
-            const paragraphKey = createHash('sha256').update('v9 seed cell paragraph\0').update(cell.key)
-              .digest().subarray(0, 8).toString('base64url')
-            return { type: 'table_cell', key: cell.key, children: [
-              { type: 'paragraph', key: paragraphKey, children: cell.children },
-            ] }
+            return { type: 'table_cell', key: cell.key, children: cell.children }
           }),
         })) } }
       }
@@ -192,15 +188,14 @@ test('plain paste inherits destination marks and preserves LF, including blank l
   const item = e.doc.nodeAt(e.pos('list_item'))!
   assert.deepEqual(item.children.map(block => block.textContent), ['C\n甲', '\n乙'])
   e.run(insertTable)
-  e.select(e.pos('table_header') + 2)
+  e.select(e.pos('table_header') + 1)
   e.run(inlineCommand('strong'))
   paste('\r\nA\r\n\r\nB\n')
   const cell = e.doc.nodeAt(e.pos('table_header'))!
   assert.equal(cell.textContent, '\nA\n\nB\n')
-  assert.equal(cell.childCount, 1)
-  assert.equal(cell.firstChild!.type, schema.nodes.paragraph)
-  assert.ok(cell.firstChild!.children.every(node => schema.marks.strong.isInSet(node.marks)))
-  assert.equal(new Set(cell.firstChild!.children.map(node => schema.marks.text_key.isInSet(node.marks)?.attrs.key)).size, 1)
+  assert.equal(cell.childCount, 6)
+  assert.ok(cell.children.every(node => schema.marks.strong.isInSet(node.marks)))
+  assert.equal(new Set(cell.children.map(node => schema.marks.text_key.isInSet(node.marks)?.attrs.key)).size, 1)
   unique(e.body)
 })
 
@@ -489,8 +484,8 @@ test('a selection spanning a cell and the following paragraph disables table com
   const e = editing(body(para(), para(text('表の外'))))
   e.select(e.pos('paragraph') + 1)
   e.run(insertTable)
-  const cell = e.pos('table_cell') + 2
-  const paragraph = e.pos('paragraph', 4) + 1
+  const cell = e.pos('table_cell') + 1
+  const paragraph = e.pos('paragraph') + 1
   assert.equal(e.doc.resolve(paragraph).parent.textContent, '表の外')
   e.select(cell, paragraph)
   assert.equal(tableCommand('row-remove')(e.state), false)
@@ -510,8 +505,8 @@ test('table editing keeps caption, row and cell keys, and recomputes header grou
   e.run(tableCommand('col-add'))
   e.run(tableCommand('row-add'))
   e.run(setTableHeader('first_column'))
-  e.select(e.pos('table_header', 1) + 2)
-  assert.equal(e.state.selection.$from.node(-1).attrs.scope, 'row')
+  e.select(e.pos('table_header', 1) + 1)
+  assert.equal(e.state.selection.$from.parent.attrs.scope, 'row')
   e.run(nextCell(-1))
   e.run(tableCommand('caption'))
   assert.equal(e.state.selection.$from.parent.type, schema.nodes.caption)
@@ -527,7 +522,7 @@ test('table editing keeps caption, row and cell keys, and recomputes header grou
   assert.ok(updated.body.rows.every(row => row.cols.length === 3))
   unique(e.body)
   assert.deepEqual(editing(e.body).body, e.body)
-  e.select(e.pos('table_cell') + 2)
+  e.select(e.pos('table_cell') + 1)
   e.run(tableCommand('col-remove'))
   e.run(tableCommand('row-remove'))
   e.run(tableCommand('caption-remove'))
@@ -561,20 +556,18 @@ test('v9 preserves nested frames, optional titles, annotated text and existing l
 test('a mark inside a v9 table round-trips even after a horizontal rule', () => {
   const initial = body({ type: 'horizontal_rule', key: newKey() }, {
     type: 'table', header: { metadata: { key: newKey() }, settings: {} }, body: { rows: [
-      { type: 'table_row', key: newKey(), cols: [{ type: 'table_cell', key: newKey(), children: [para(text('月影'))] }] },
+      { type: 'table_row', key: newKey(), cols: [{ type: 'table_cell', key: newKey(), children: [text('月影')] }] },
     ] },
   })
   const e = editing(initial)
-  const start = e.pos('table_cell') + 2
+  const start = e.pos('table_cell') + 1
   e.dispatch(e.state.tr.addMark(start, start + 2, schema.marks.background_color.create({ color: '#fff0aa' })))
   assert.equal(e.body.schema_version, 9)
   const table = e.body['doc-root'].children[1]
   assert.ok(table.type === 'table')
   const cell = table.body.rows[0].cols[0]
   assert.ok(cell.type === 'table_cell')
-  const paragraph = cell.children[0]
-  assert.ok(paragraph.type === 'paragraph')
-  const mark = paragraph.children[0]
+  const mark = cell.children[0]
   assert.ok(mark.type === 'background_color')
   assert.equal(mark.color, '#fff0aa')
   assert.ok(mark.children[0].type === 'text' && mark.children[0].text === '月影')
@@ -582,4 +575,41 @@ test('a mark inside a v9 table round-trips even after a horizontal rule', () => 
   assert.deepEqual(docToBody(bodyToDoc(e.body)), e.body)
   e.run(undo)
   assert.deepEqual(e.body, initial)
+})
+
+test('inline image roundtrip and clipboard keep settings, and copies own independent keys', () => {
+  const image: Inline = { type: 'inline_image', key: newKey(), image_key: '01234567-89ab-7cde-8fab-0123456789ab',
+    viewer_enabled: false, alt: '月', element_description: '月の説明', thumbnail: { width: '32px' } }
+  const original = body(para(strong(text('左')), image, strong(text('右'))))
+  const e = editing(original)
+  assert.deepEqual(e.body, original)
+  assert.deepEqual(docToBody(schema.nodeFromJSON(e.doc.toJSON())), original)
+  const pos = e.pos('inline_image')
+  const node = e.doc.nodeAt(pos)!
+  assert.ok(node.isInline && node.isAtom && node.type.spec.selectable)
+  assert.equal(node.type.spec.leafText!(node), '月\n月の説明')
+  const { key, type, ...settings } = image
+  assert.deepEqual(node.type.spec.toDOM!(node), ['span', { 'data-ssdf-image': JSON.stringify(settings) }])
+  const copied = freshSlice(new Slice(Fragment.fromArray([node, node]), 0, 0))
+  assert.equal(new Set(copied.content.content.map(image => image.attrs.key)).size, 2)
+  assert.ok(copied.content.content.every(image => image.attrs.key !== key && image.attrs.image_key === settings.image_key))
+  e.dispatch(e.state.tr.insert(pos, node))
+  const after = e.body['doc-root'].children[0]
+  assert.ok(after.type === 'paragraph')
+  const images = after.children.filter(node => node.type === 'inline_image')
+  assert.equal(images.length, 2)
+  assert.notEqual(images[0].key, key)
+  assert.deepEqual(images[1], image)
+  unique(e.body)
+  e.run(undo)
+  assert.deepEqual(e.body, original)
+  // A generic mark transaction cannot set inline-image marks or merge text
+  // identities across it.
+  e.dispatch(e.state.tr.addMark(pos - 1, pos + 2, schema.marks.emphasis.create()))
+  assert.equal(e.doc.nodeAt(pos)!.marks.length, 0)
+  unique(e.body)
+  assert.deepEqual(docToBody(bodyToDoc(e.body)), e.body)
+  e.run(undo)
+  assert.deepEqual(e.body, original)
+  assert.throws(() => bodyToDoc(body(para(strong(image)))), /inline images cannot have marks/)
 })

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { history, undo, undoDepth } from 'prosemirror-history'
-import type { Mark, Node as PMNode } from 'prosemirror-model'
+import { Fragment, Slice, type Mark, type Node as PMNode } from 'prosemirror-model'
 import { EditorState, NodeSelection, TextSelection, type Transaction } from 'prosemirror-state'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 import { identityPlugin } from '../src/editor/identity.ts'
@@ -16,7 +16,7 @@ import type { HeaderPosition } from '../src/reader/types.ts'
 const n = schema.nodes
 function cell(text = '', rowspan = 1, colspan = 1, marks: Mark[] = []) {
   const content = text && schema.text(text, [...marks, schema.marks.text_key.create({ key: newKey() })])
-  return n.table_cell.create({ key: newKey(), rowspan, colspan }, n.paragraph.create({ key: newKey() }, content || null))
+  return n.table_cell.create({ key: newKey(), rowspan, colspan }, content || null)
 }
 function table(headerPosition: HeaderPosition, ...rows: PMNode[][]) {
   return makeTable(newKey(), headerPosition, n.caption.create(null, schema.text('表題')),
@@ -31,7 +31,7 @@ function editor(node: PMNode, ...extra: PMNode[]) {
   const view = { get state() { return state }, dispatch } as EditorView
   function point(r: number, c: number, tablePos = pos) {
     const index = tableIndex(state.doc.nodeAt(tablePos)!)
-    return tablePos + index.offsets.get(index.grid.at(r, c)!)! + 2
+    return tablePos + index.offsets.get(index.grid.at(r, c)!)! + 1
   }
   function at(r: number, c: number, tablePos = pos) {
     const target = actions.target(state, point(r, c, tablePos))
@@ -163,8 +163,8 @@ test('row copy and insert before the clicked row preserve marks and horizontal s
   const oldCell = tableIndex(copied).owners[0].cell
   assert.notEqual(pasted.cell.attrs.key, oldCell.attrs.key)
   assert.notEqual(result.rows[1].attrs.key, tableIndex(copied).rows[0].attrs.key)
-  for (const mark of oldCell.firstChild!.firstChild!.marks) {
-    const fresh = mark.type.isInSet(pasted.cell.firstChild!.firstChild!.marks)!
+  for (const mark of oldCell.firstChild!.marks) {
+    const fresh = mark.type.isInSet(pasted.cell.firstChild!.marks)!
     assert.notEqual(fresh.attrs.key, mark.attrs.key)
     assert.deepEqual({ ...fresh.attrs, key: mark.attrs.key }, { ...mark.attrs })
   }
@@ -311,4 +311,40 @@ test('hover uses the top-left of a merged owner, leaves selection and undo intac
   }
   events.pointerout!.call(tableHoverPlugin, view, { relatedTarget: null } as PointerEvent)
   assert.deepEqual(marks(), [])
+})
+
+test('pasting a block image into an inline cell rekeys the atom and preserves its settings', () => {
+  const original = table('none', [cell('ABC')])
+  const e = editor(original)
+  const image = n.image.create({ key: newKey(), image_key: '01234567-89ab-7cde-8fab-0123456789ab',
+    viewer_enabled: false, alt: 'moon', element_description: 'description', thumbnail: { height: '2em' } })
+  const cellPos = e.pos + tableIndex(e.node).offsets.get(tableIndex(e.node).owners[0])! + 1
+  const select = e.view.state.tr.setSelection(TextSelection.create(e.view.state.doc, cellPos + 1, cellPos + 2))
+  e.view.dispatch(select)
+  const paste = (slice: Slice) => {
+    const copied = identityPlugin.props.transformPasted!.call(identityPlugin, slice, e.view, false)
+    assert.equal(identityPlugin.props.handlePaste!.call(identityPlugin, e.view, {} as ClipboardEvent, copied), true)
+  }
+  paste(new Slice(Fragment.from(image), 0, 0))
+  const edited = tableIndex(e.node).owners[0].cell
+  assert.deepEqual(edited.children.map(node => node.type.name), ['text', 'inline_image', 'text'])
+  assert.equal(edited.firstChild!.text, 'A')
+  assert.equal(edited.lastChild!.text, 'C')
+  const pasted = edited.child(1)
+  assert.deepEqual({ ...pasted.attrs }, { ...image.attrs, key: pasted.attrs.key })
+  assert.notEqual(pasted.attrs.key, image.attrs.key)
+  assert.equal(pasted.marks.length, 0)
+  e.undo()
+  assert.ok(e.node.eq(original))
+  // Unsupported block content leaves both the selection and its contents intact.
+  const before = e.view.state
+  paste(new Slice(Fragment.from(n.code_block.create(null, schema.text('code'))), 0, 0))
+  assert.equal(e.view.state, before)
+  // Open/closed paragraphs in a normal clipboard carry their line boundaries.
+  const paragraphs = [n.paragraph.create(null, schema.text('first')), n.paragraph.create(),
+    n.paragraph.create(null, schema.text('last'))]
+  paste(new Slice(Fragment.fromArray(paragraphs), 1, 1))
+  assert.equal(tableIndex(e.node).owners[0].cell.textContent, 'Afirst\n\nlastC')
+  e.undo()
+  assert.ok(e.node.eq(original))
 })

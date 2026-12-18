@@ -70,3 +70,28 @@ export function normalizeTableSlice(slice: Slice): Slice {
     throw error
   }
 }
+
+// Cells have a single inline content stream. Close copied paragraph context and
+// join pasted paragraphs with unmarked line breaks before schema fitting.
+export function inlineCellSlice(slice: Slice): Slice {
+  let { content, openStart, openEnd } = slice
+  while (openStart > 0 && openEnd > 0 && content.childCount === 1 && !content.firstChild!.isLeaf) {
+    content = content.firstChild!.content
+    openStart--
+    openEnd--
+  }
+  if (content.content.every(node => node.isInline)) {
+    return new Slice(Fragment.fromArray(content.content.map(node =>
+      node.type === n.inline_image ? node.mark([]) : node)), 0, 0)
+  }
+  if (content.childCount === 1 && content.firstChild!.type === n.image) {
+    return new Slice(Fragment.from(n.inline_image.create(content.firstChild!.attrs)), 0, 0)
+  }
+  if (!content.content.every(node => node.type === n.paragraph)) return rejectedTableSlice
+  const nodes: PMNode[] = []
+  content.forEach((paragraph, _offset, index) => {
+    if (index) nodes.push(n.hard_break.create())
+    nodes.push(...paragraph.children.map(node => node.type === n.inline_image ? node.mark([]) : node))
+  })
+  return new Slice(Fragment.fromArray(nodes), 0, 0)
+}

@@ -1,7 +1,7 @@
 import { Fragment, Mark, Slice, type Node as PMNode } from 'prosemirror-model'
 import { NodeSelection, Plugin, TextSelection, type Transaction } from 'prosemirror-state'
 import { Mapping, ReplaceStep, dropPoint } from 'prosemirror-transform'
-import { normalizeTableSlice, rejectedTableSlice } from './tableClipboard.ts'
+import { normalizeTableSlice, rejectedTableSlice, inlineCellSlice } from './tableClipboard.ts'
 import { textWithBreaks } from './adapter.ts'
 import { dispatchBlockChange } from './blockDeletion.ts'
 import { afterBlock } from './blockPosition.ts'
@@ -33,6 +33,12 @@ function occurrences(doc: PMNode): Occurrence[] {
     let leaf: Occurrence | undefined
     node.forEach((child, offset, index) => {
       const from = pos + 1 + offset, to = from + child.nodeSize
+      if (child.type === schema.nodes.inline_image) {
+        result.push({ from, to, key: child.attrs.key, attr: 'key' })
+        open = []
+        leaf = undefined
+        return
+      }
       const path = wrappers(child.marks)
       let shared = 0
       while (shared < open.length && shared < path.length && open[shared].mark!.eq(path[shared])) {
@@ -132,11 +138,11 @@ export function freshSlice(slice: Slice, inherited: readonly Mark[] = []): Slice
     return keys.get(key)!
   }
   function copy(node: PMNode): PMNode {
-    const marks = node.marks.map(mark => 'key' in mark.attrs && !inherited.includes(mark)
+    const marks = node.type === schema.nodes.inline_image ? [] : node.marks.map(mark => 'key' in mark.attrs && !inherited.includes(mark)
       ? mark.type.create({ ...mark.attrs, key: fresh(mark.attrs.key) }) : mark)
     if (node.isText) return node.mark(marks)
     const attrs = { ...node.attrs }
-    for (const name of ['anchor', 'key']) if (name in attrs) attrs[name] = fresh(attrs[name])
+    for (const name of ['anchor', 'key']) if (name in attrs) attrs[name] = newKey()
     return node.type.create(attrs, node.children.map(copy), marks)
   }
   return new Slice(Fragment.fromArray(slice.content.content.map(copy)), slice.openStart, slice.openEnd)
@@ -184,6 +190,11 @@ export const identityPlugin = new Plugin({
     transactions.forEach(tr => mapping.appendMapping(tr.mapping))
     const tr = after.tr
     separateInlineCopies(transactions, mapping, tr)
+    // Marks are constrained by a parent's schema. Strip marks from the image atom
+    // even when a generic mark transaction or a DOM parse applies them to a range.
+    tr.doc.descendants((node, pos) => {
+      if (node.type === schema.nodes.inline_image && node.marks.length) tr.removeMark(pos, pos + node.nodeSize)
+    })
     repairRuby(tr, before.doc, mapping)
     repair(tr, before.doc, mapping)
     repairTableIds(tr, before.doc)
@@ -225,7 +236,12 @@ export const identityPlugin = new Plugin({
     handlePaste(view, _event, slice) {
       if (slice === rejectedTableSlice) return true
       if (!slice.content.size) return false
-      const { empty, $from } = view.state.selection
+      const { empty, $from, $to } = view.state.selection
+      const source = cellAtPosition($from), destination = cellAtPosition($to)
+      if (source && source.slot === destination?.slot) {
+        slice = inlineCellSlice(slice)
+        if (slice === rejectedTableSlice || !slice.content.size) return true
+      }
       // A copied text range includes the enclosing section. Only treat a
       // top-level list pasted at an empty paragraph as a block edit.
       const listPaste = empty && $from.parent.type === schema.nodes.paragraph &&

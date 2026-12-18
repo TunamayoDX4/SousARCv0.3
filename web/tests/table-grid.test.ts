@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { TableCell } from '../src/reader/types.ts'
 import { encodeTableRow, headerAt, layoutTable, layoutTableRows } from '../src/reader/tableGrid.ts'
 
 type Cell = { name: string; rowspan?: number; colspan?: number }
@@ -43,8 +44,7 @@ test('extents fit native table rendering and can be expanded into editable cells
   assert.throws(() => layout([[{name: 'area', rowspan: 100, colspan: 1000}], ...Array.from({length: 99}, () => [])]))
 })
 
-const block = { type: 'paragraph' as const, children: [] }
-const real = (rowspan = 1, colspan = 1) => ({ type: 'table_cell' as const, rowspan, colspan, children: [block] })
+const real = (rowspan = 1, colspan = 1): TableCell => ({ type: 'table_cell' as const, rowspan, colspan, children: [] })
 const dummy = (count: number) => ({ type: 'dummy' as const, count })
 const row = (...cols: (ReturnType<typeof real> | ReturnType<typeof dummy>)[]) => ({ type: 'table_row' as const, cols })
 
@@ -72,7 +72,7 @@ test('v9 rejects noncanonical or inconsistent runs, invalid spans and header cro
     [row(a, dummy(1), b, dummy(1)), row(dummy(4), real())],
     [row(real(), dummy(1))],
     [row(dummy(0))], [row(dummy(0x100000000))], [row(dummy(1.5))],
-    [row({ ...real(), children: [] })],
+    [row({ ...real(), children: [{ type: 'paragraph' as const, children: [] }] } as unknown as ReturnType<typeof real>)],
     [row(real(0))],
   ]) assert.throws(() => layoutTableRows(rows))
   const merged = [row(a, dummy(1)), row(dummy(2))]
