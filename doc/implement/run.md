@@ -253,13 +253,13 @@ npm --prefix web run test:e2e
 cargo test --locked -p sousarc-images -p sousarc-ssdf
 cargo xtask test-wasm
 npm --prefix web test
-npm --prefix web run test:e2e -- images.spec.ts image-api.spec.ts --project=fjall
+npm --prefix web run test:e2e -- inline-images.spec.ts images.spec.ts image-api.spec.ts table-v9.spec.ts --project=fjall
 ```
 
-ビューワの操作だけを調べる場合は、次の試験をリポジトリのルートから実行する。状態遷移は Node.js で、表示と入力は一時ページで確認する。Playwright 用の Chromium・Firefox が未導入の場合は該当ブラウザーの試験がスキップされるため、実行結果の `skipped` を確認する。
+ビューワの操作とインライン画像の表示を調べる場合は、次の試験をリポジトリのルートから実行する。状態遷移は Node.js で、表示と入力は一時ページで確認する。インライン画像の表示試験では Chromium・Firefox・WebKit を使う。未導入のブラウザーはスキップされるため、実行結果の `skipped` を確認する。
 
 ```sh
-node --test web/tests/viewer-machine.test.ts web/tests/image-viewer.test.ts
+node --test web/tests/viewer-machine.test.ts web/tests/image-viewer.test.ts web/tests/inline-image-view.test.ts
 ```
 
 全構成では Playwright 用の `SOUSARC_TEST_DATABASE_URL` のほか、Rust 用の空の試験 DB または専用スキーマの URL を `SOUSARC_TEST_POSTGRES_URL` に設定する。検証には Moto の一時サーバーを使用した。Moto と boto3 のある環境で別端末から `moto_server -H 127.0.0.1 -p 19382` を起動し、次の操作を試験専用のシェルで行う。ここで使う鍵はローカルエミュレーターのダミー値である。
@@ -273,10 +273,10 @@ client = boto3.client("s3", endpoint_url=os.environ["SOUSARC_TEST_S3_ENDPOINT"],
 client.create_bucket(Bucket="sousarc-test")
 PY
 cargo test --locked -p sousarc-images -- --include-ignored
-SOUSARC_TEST_IMAGE_LIMITS=1 npm --prefix web run test:e2e -- images.spec.ts image-api.spec.ts
+SOUSARC_TEST_IMAGE_LIMITS=1 npm --prefix web run test:e2e -- inline-images.spec.ts images.spec.ts image-api.spec.ts table-v9.spec.ts
 ```
 
-`SOUSARC_TEST_IMAGE_LIMITS=1` は、試験ごとに原本を合計256 MiB保存する。試験用の空き容量を確保する。Playwright は一時環境にユーザーを登録し、仮想認証器でログインする。試験後は一時サーバーを終了する。[ブラウザーのシナリオ](../../web/tests/e2e/images.spec.ts#L241) ・ [容量と認証の試験](../../web/tests/e2e/image-api.spec.ts#L28)
+`SOUSARC_TEST_IMAGE_LIMITS=1` は、試験ごとに原本を合計256 MiB保存する。試験用の空き容量を確保する。Playwright は一時環境にユーザーを登録し、仮想認証器でログインする。試験後は一時サーバーを終了する。[インラインとブロックの切り替え](../../web/tests/e2e/inline-images.spec.ts#L142) ・ [表内の挿入](../../web/tests/e2e/table-v9.spec.ts#L208) ・ [画像の読み書きと削除](../../web/tests/e2e/images.spec.ts#L247) ・ [容量と認証の試験](../../web/tests/e2e/image-api.spec.ts#L28)
 
 ### SSDF v7 の編集と検索を試験する
 
