@@ -16,3 +16,8 @@ sousarc-transport = { path = "../transport" }
 tokio.workspace = true
 uuid.workspace = true
 zstd = "0.13"
+
+[dev-dependencies]
+rmp-serde.workspace = true
+sousarc-fjall = { path = "../fjall" }
+tempfile = "3"

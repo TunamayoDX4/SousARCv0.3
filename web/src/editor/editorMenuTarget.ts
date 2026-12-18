@@ -18,7 +18,7 @@ import type { TableAxisActions } from './tableAxisActions.ts'
 import { splitCellParagraph } from './cellParagraph.ts'
 import { replaceTable, setTableHeader, splitTableCell } from './tableCommands.ts'
 import { makeTable, selectedTable, tableParts } from './tableModel.ts'
-import { TableRangeSelection } from './tableSelection.ts'
+import { cellPointSelection, TableRangeSelection } from './tableSelection.ts'
 
 export interface BlockTarget {
   pos: number
@@ -129,10 +129,13 @@ export function editorTarget(view: EditorView, hit: MenuHit, axis: TableAxisActi
       const point = cellPos === null
         ? doc.resolve(view.posAtCoords({ left: x, top: y })?.pos ?? selection.head)
         : pointInCell(view, cellPos, x, y)
-      if (selection instanceof TextSelection) next = selectedTextAt(view, element, x, y) ?? Selection.near(point)
+      // A click in the bottom padding resolves to the end of the cell. Prefer
+      // its last paragraph or image over the first cursor in the next cell.
+      const atPoint = () => cellPos === null ? Selection.near(point) : cellPointSelection(point)
+      if (selection instanceof TextSelection) next = selectedTextAt(view, element, x, y) ?? atPoint()
       else if (selection instanceof TableRangeSelection) {
-        if (cellPos === null || !selection.containsCell(point)) next = Selection.near(point)
-      } else if (point.pos < selection.from || point.pos > selection.to) next = Selection.near(point)
+        if (cellPos === null || !selection.containsCell(point)) next = atPoint()
+      } else if (point.pos < selection.from || point.pos > selection.to) next = atPoint()
     }
   }
   const nextState = next.eq(selection) ? state : state.apply(state.tr.setSelection(next))

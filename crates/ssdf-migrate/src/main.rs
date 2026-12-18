@@ -153,12 +153,16 @@ async fn inspect(
 
 #[tokio::main]
 async fn main() -> Result<()> {
-  let mut args = Args::parse();
+  let args = Args::parse();
   ensure!(args.max_bytes > 0, "max-bytes must be positive");
   let url = env::var("SOUSARC_DATABASE_URL")
     .context("set SOUSARC_DATABASE_URL")?;
   let db = sousarc_postgres::open_existing(&url).await?;
-  let plan = inspect(&db, &args).await?;
+  run(&db, args).await
+}
+
+async fn run(db: &SharedStore, mut args: Args) -> Result<()> {
+  let plan = inspect(db, &args).await?;
   if args.mode == Mode::Apply {
     let count = plan.versions.values().sum::<usize>();
     ensure!(count > 0, "no document bodies found");
@@ -169,14 +173,14 @@ async fn main() -> Result<()> {
       );
     }
     args.mode = Mode::Verify;
-    let actual = inspect(&db, &args).await?;
+    let actual = inspect(db, &args).await?;
     ensure!(
       actual.versions.get(&9) == Some(&count),
       "body count changed"
     );
     for owner in plan.owners {
       sousarc_documents::prepare_search_index(
-        &db,
+        db,
         owner,
         args.max_bytes,
       )
@@ -186,3 +190,6 @@ async fn main() -> Result<()> {
   }
   Ok(())
 }
+
+#[cfg(test)]
+mod tests;

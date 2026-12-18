@@ -1,0 +1,110 @@
+use super::*;
+use serde_json::json;
+
+fn args(mode: Mode) -> Args {
+  Args {
+    mode,
+    max_bytes: 1024 * 1024,
+    converter: Path::new(env!("CARGO_MANIFEST_DIR"))
+      .join("../../scripts/upgrade-ssdf-v9.ts"),
+  }
+}
+
+fn legacy(version: u8) -> Result<Vec<u8>> {
+  let body = json!({
+    "schema_version":version,
+    "doc-root":{
+      "type":"section", "anchor":"AAAAAAAAAAA",
+      "heading":{"level":1,"title":"記録"},
+      "children":[{
+        "type":"table","anchor":"AAAAAAAAAAE","header_position":"none",
+        "caption":"表題","children":[{
+          "type":"table_row","key":"AAAAAAAAAAI",
+          "children":[{
+            "type":"table_cell","key":"AAAAAAAAAAM","colspan":2,
+            "children":[{"type":"text","key":"AAAAAAAAAAQ","text":"内容"}]
+          }]
+        }]
+      }]
+    }
+  });
+  let bytes = rmp_serde::to_vec_named(&body)?;
+  Ok(zstd::bulk::compress(&bytes, 3)?)
+}
+
+const SAVED: &str = "documents/body/test/doc";
+const DRAFT: &str = "documents/working-body/test/doc";
+
+async fn write(
+  db: &SharedStore,
+  key: &str,
+  value: Vec<u8>,
+) -> Result<()> {
+  assert!(
+    db.commit(Batch {
+      writes: vec![(key.into(), Some(value))],
+      ..Batch::default()
+    })
+    .await?
+  );
+  Ok(())
+}
+
+#[tokio::test]
+async fn convert_both_copies_once_and_keep_unrelated_records()
+-> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let db = sousarc_fjall::open(&dir.path().join("test-db"))?;
+  write(&db, SAVED, legacy(4)?).await?;
+  write(&db, DRAFT, legacy(8)?).await?;
+  write(&db, "documents/receipt/test/id", vec![1, 2]).await?;
+  let before = db.scan("documents/").await?;
+  run(&db, args(Mode::Check)).await?;
+  assert!(run(&db, args(Mode::Verify)).await.is_err());
+  assert_eq!(db.scan("documents/").await?, before);
+  run(&db, args(Mode::Apply)).await?;
+  let after = db.scan("documents/").await?;
+  assert_eq!(
+    db.get("documents/receipt/test/id").await?,
+    Some(vec![1, 2])
+  );
+  let saved = db.get(SAVED).await?.unwrap();
+  assert_eq!(db.get(DRAFT).await?.unwrap(), saved);
+  let doc = decode(&saved, 1024 * 1024)?;
+  let table = &doc["doc-root"]["children"][0];
+  assert_eq!(
+    table["header"]["metadata"],
+    json!({"key":"AAAAAAAAAAE","display_name":"表題"})
+  );
+  let cols = &table["body"]["rows"][0]["cols"];
+  assert_eq!(cols[1], json!({"type":"dummy","count":1}));
+  assert_eq!(
+    cols[0]["children"][0]["children"][0]["key"],
+    "AAAAAAAAAAQ"
+  );
+  run(&db, args(Mode::Verify)).await?;
+  run(&db, args(Mode::Apply)).await?;
+  assert_eq!(db.scan("documents/").await?, after);
+  Ok(())
+}
+
+#[tokio::test]
+async fn errors_and_concurrent_changes_do_not_partially_upgrade()
+-> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let db = sousarc_fjall::open(&dir.path().join("test-db"))?;
+  write(&db, SAVED, legacy(4)?).await?;
+  write(&db, DRAFT, legacy(10)?).await?;
+  let before = db.scan("documents/").await?;
+  assert!(run(&db, args(Mode::Apply)).await.is_err());
+  assert_eq!(db.scan("documents/").await?, before);
+  assert!(decode(&legacy(4)?, 16).is_err());
+  assert!(decode(&[0, 1], 1024).is_err());
+  write(&db, DRAFT, legacy(8)?).await?;
+  let plan = inspect(&db, &args(Mode::Apply)).await?;
+  write(&db, DRAFT, legacy(7)?).await?;
+  assert!(!db.commit(plan.batch).await?);
+  assert_eq!(db.get(SAVED).await?, Some(legacy(4)?));
+  assert_eq!(db.get(DRAFT).await?, Some(legacy(7)?));
+  Ok(())
+}

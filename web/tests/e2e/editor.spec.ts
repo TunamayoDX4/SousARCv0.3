@@ -1059,7 +1059,7 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
 })
 
 for (const processed of [true, false]) {
-  test(`旧形式の表を含む端末下書きを復元し、旧保存要求の受領記録を照合する (${processed ? '受領済み' : '未受領'})`, async ({ page }) => {
+  test(`旧形式の表を含む端末下書きを復元し、旧保存要求の受領記録を照合する (${processed ? '受領済み' : '未受領'})`, async ({ page, library }) => {
     const title = '移行前の表'
     const editedTitle = '送信後に書いたタイトル'
     const created = await create(page, title)
