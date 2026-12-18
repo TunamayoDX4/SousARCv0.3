@@ -4,6 +4,30 @@ type Obj = Record<string, unknown>
 type Position = 'first_row' | 'first_column' | 'none'
 type Interval = { start: number; end: number; until: number }
 
+function isRecord(value: unknown): value is Obj {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isLegacyCellChild(value: unknown): boolean {
+  return isRecord(value) && (value.type === 'paragraph' || value.type === 'image')
+}
+
+function containsLegacyCell(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  if (value.type === 'table_cell') {
+    return Array.isArray(value.children) && value.children.some(isLegacyCellChild)
+  }
+  const children = value.type === 'table' ? (isRecord(value.body) ? value.body.rows : undefined)
+    : value.type === 'table_row' ? value.cols : value.children
+  return Array.isArray(children) && children.some(containsLegacyCell)
+}
+
+/** Identify bodies that need conversion, including the experimental v9 cell format. */
+export function needsSsdfV9Upgrade(value: unknown): boolean {
+  if (value === null || value === undefined) return false
+  return !isRecord(value) || value.schema_version !== 9 || containsLegacyCell(value['doc-root'])
+}
+
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new RangeError(message)
 }
@@ -80,15 +104,15 @@ class Migration {
   }
 
   // Use the v4 padding namespace and byte layout to retain its deterministic
-  // keys. Paragraphs have a separate namespace derived from their cell key.
-  async generatedKey(domain: string, parent: unknown, col?: number) {
+  // keys. Cell line breaks use their own namespace and boundary index.
+  async generatedKey(domain: string, parent: unknown, index: number) {
     string(parent)
     const prefix = new TextEncoder().encode(domain + '\0')
-    const seed = new Uint8Array(prefix.length + 8 + (col === undefined ? 0 : 8) + 8)
+    const seed = new Uint8Array(prefix.length + 24)
     seed.set(prefix)
     seed.set(keyBytes(parent), prefix.length)
     const view = new DataView(seed.buffer)
-    if (col !== undefined) view.setBigUint64(prefix.length + 8, BigInt(col))
+    view.setBigUint64(prefix.length + 8, BigInt(index))
     for (let attempt = 0n; ; attempt++) {
       view.setBigUint64(seed.length - 8, attempt)
       const hash = await crypto.subtle.digest('SHA-256', seed)
@@ -104,11 +128,32 @@ class Migration {
     check(this.version >= version, 'Node or field requires a later SSDF version')
   }
 
-  inline(value: unknown, formats: readonly string[] = []) {
+  image(node: Obj) {
+    fields(node, ['type', 'key', 'image_key', 'viewer_enabled', 'alt', 'element_description'], ['thumbnail'])
+    check(typeof node.image_key === 'string' && node.image_key.length === 36 && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(node.image_key),
+      'Invalid image key')
+    boolean(node.viewer_enabled)
+    string(node.alt)
+    string(node.element_description)
+    if (Object.hasOwn(node, 'thumbnail')) {
+      const thumbnail = object(node.thumbnail)
+      fields(thumbnail, [], ['height', 'width'])
+      check(Object.keys(thumbnail).length, 'Empty image thumbnail')
+      optionalString(thumbnail, 'width')
+      optionalString(thumbnail, 'height')
+    }
+  }
+
+  inline(value: unknown, formats: readonly string[] = [], allowImage = true) {
     const node = object(value)
     this.key(node.key)
     const type = node.type
     switch (type) {
+      case 'inline_image':
+        this.minimum(9)
+        check(allowImage, 'Invalid inline image placement')
+        this.image(node)
+        return
       case 'text': case 'code':
         fields(node, ['type', 'key', 'text'])
         string(node.text)
@@ -141,7 +186,7 @@ class Migration {
       check(!formats.includes(type), 'Nested SSDF inline format')
       formats = [...formats, type]
     }
-    for (const child of array(node.children)) this.inline(child, formats)
+    for (const child of array(node.children)) this.inline(child, formats, false)
   }
 
   block(value: unknown, cell = false) {
@@ -163,7 +208,7 @@ class Migration {
       }
       case 'paragraph':
         fields(node, ['type', 'key', 'children'])
-        array(node.children).forEach(child => this.inline(child))
+        array(node.children).forEach(child => this.inline(child, [], !cell))
         return
       case 'quote':
         fields(node, ['type', 'key', 'children'])
@@ -201,23 +246,10 @@ class Migration {
         this.minimum(6)
         fields(node, ['type', 'key'])
         return
-      case 'image': {
+      case 'image':
         this.minimum(8)
-        fields(node, ['type', 'key', 'image_key', 'viewer_enabled', 'alt', 'element_description'], ['thumbnail'])
-        check(typeof node.image_key === 'string' && node.image_key.length === 36 && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(node.image_key),
-          'Invalid image key')
-        boolean(node.viewer_enabled)
-        string(node.alt)
-        string(node.element_description)
-        if (Object.hasOwn(node, 'thumbnail')) {
-          const thumbnail = object(node.thumbnail)
-          fields(thumbnail, [], ['height', 'width'])
-          check(Object.keys(thumbnail).length, 'Empty image thumbnail')
-          optionalString(thumbnail, 'width')
-          optionalString(thumbnail, 'height')
-        }
+        this.image(node)
         return
-      }
       default: throw new RangeError('Unknown SSDF block node')
     }
     array(node.children).forEach(child => this.block(child))
@@ -265,8 +297,8 @@ class Migration {
         const children = array(cell.children)
         if (this.version < 4 && Object.hasOwn(cell, 'header')) boolean(cell.header)
         if (this.version >= 4) spans(cell)
-        if (this.version === 9) {
-          check(children.length, 'Table cell requires a paragraph or image')
+        if (this.version === 9 && children.some(isLegacyCellChild)) {
+          check(children.every(isLegacyCellChild), 'Mixed block and inline table cell children')
           children.forEach(child => this.block(child, true))
         } else children.forEach(child => this.inline(child))
       }
@@ -318,8 +350,19 @@ class Migration {
         if (cell.type === 'dummy') continue
         if (cell.rowspan === 1) delete cell.rowspan
         if (cell.colspan === 1) delete cell.colspan
-        if (!v9) {
-          cell.children = [{ type: 'paragraph', key: await this.generatedKey('sousarc-ssdf-table-paragraph-v9', cell.key), children: cell.children }]
+        if (v9 && array(cell.children).some(isLegacyCellChild)) {
+          const children: unknown[] = []
+          for (const [index, child] of array(cell.children).map(object).entries()) {
+            if (index > 0) {
+              children.push({
+                type: 'text', key: await this.generatedKey('sousarc-ssdf-table-lf-v9', cell.key, index), text: '\n',
+              })
+            }
+            if (child.type === 'paragraph') {
+              for (const inline of array(child.children)) children.push(inline)
+            } else children.push({ ...child, type: 'inline_image' })
+          }
+          cell.children = children
         }
       }
       delete rows[i].children
@@ -421,8 +464,8 @@ export async function upgradeSsdfV9(value: unknown): Promise<EditableBody> {
   check(root.type === 'section' && object(root.heading).level === 1, 'SSDF doc-root must be a level-1 section')
   migration.block(root)
 
-  // Reserve all original keys first; legacy padding takes precedence over
-  // newly inserted paragraphs regardless of where the tables occur.
+  // Reserve all original keys, including old paragraph keys, before generating
+  // padding or line break keys anywhere in the document.
   if (version < 4) for (const table of migration.tables) await migration.padLegacy(table)
   for (const table of migration.tables) await migration.upgradeTable(table)
   body.schema_version = 9

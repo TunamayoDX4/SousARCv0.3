@@ -86,13 +86,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "項目"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "項目"
                         }
                       ]
                     },
@@ -100,13 +95,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "設定"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "設定"
                         }
                       ]
                     },
@@ -114,13 +104,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "物語での手掛かり"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "物語での手掛かり"
                         }
                       ]
                     }
@@ -133,13 +118,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "住まい"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "住まい"
                         }
                       ]
                     },
@@ -147,13 +127,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "古木の洞や川辺の草むら"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "古木の洞や川辺の草むら"
                         }
                       ]
                     },
@@ -161,13 +136,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "人の目線より低い場所に小さな入口がある。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "人の目線より低い場所に小さな入口がある。"
                         }
                       ]
                     }
@@ -180,13 +150,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "活動時間"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "活動時間"
                         }
                       ]
                     },
@@ -194,13 +159,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "明け方と夕暮れ"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "明け方と夕暮れ"
                         }
                       ]
                     },
@@ -208,13 +168,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "葉の間を行き交う淡い光が目印になる。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "葉の間を行き交う淡い光が目印になる。"
                         }
                       ]
                     }
@@ -227,13 +182,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "得意なこと"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "得意なこと"
                         }
                       ]
                     },
@@ -241,13 +191,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "植物の手入れと小さな道具づくり"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "植物の手入れと小さな道具づくり"
                         }
                       ]
                     },
@@ -255,13 +200,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "壊れたものを捨てず、別の役目を与える。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "壊れたものを捨てず、別の役目を与える。"
                         }
                       ]
                     }

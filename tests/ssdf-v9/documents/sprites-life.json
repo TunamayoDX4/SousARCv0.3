@@ -108,13 +108,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "時間帯"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "時間帯"
                         }
                       ]
                     },
@@ -122,13 +117,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "主な活動"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "主な活動"
                         }
                       ]
                     }
@@ -141,13 +131,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "明け方"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "明け方"
                         }
                       ]
                     },
@@ -155,13 +140,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "水をくみ、住まいの周りを見回る。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "水をくみ、住まいの周りを見回る。"
                         }
                       ]
                     }
@@ -174,13 +154,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "昼"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "昼"
                         }
                       ]
                     },
@@ -188,13 +163,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "木陰で休み、道具を直す。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "木陰で休み、道具を直す。"
                         }
                       ]
                     }
@@ -207,13 +177,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "夕暮れ"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "夕暮れ"
                         }
                       ]
                     },
@@ -221,13 +186,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "食べ物を集め、共同体で分け合う。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "食べ物を集め、共同体で分け合う。"
                         }
                       ]
                     }

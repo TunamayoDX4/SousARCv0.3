@@ -42,13 +42,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "道具"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "道具"
                         }
                       ]
                     },
@@ -56,13 +51,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "主な素材"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "主な素材"
                         }
                       ]
                     },
@@ -70,13 +60,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "用途"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "用途"
                         }
                       ]
                     },
@@ -84,13 +69,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "手入れ"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "手入れ"
                         }
                       ]
                     },
@@ -98,13 +78,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "保管場所"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "保管場所"
                         }
                       ]
                     },
@@ -112,13 +87,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "使うときの約束"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "使うときの約束"
                         }
                       ]
                     }
@@ -131,13 +101,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "葉舟"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "葉舟"
                         }
                       ]
                     },
@@ -145,13 +110,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "厚い葉と樹脂"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "厚い葉と樹脂"
                         }
                       ]
                     },
@@ -159,13 +119,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "泉や小川を渡る"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "泉や小川を渡る"
                         }
                       ]
                     },
@@ -173,13 +128,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "使った後に陰干しする"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "使った後に陰干しする"
                         }
                       ]
                     },
@@ -187,13 +137,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "泉のそばの棚"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "泉のそばの棚"
                         }
                       ]
                     },
@@ -201,13 +146,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "強い流れの場所では使わない。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "強い流れの場所では使わない。"
                         }
                       ]
                     }
@@ -220,13 +160,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "露集め"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "露集め"
                         }
                       ]
                     },
@@ -234,13 +169,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "細い茎と糸"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "細い茎と糸"
                         }
                       ]
                     },
@@ -248,13 +178,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "朝露を集める"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "朝露を集める"
                         }
                       ]
                     },
@@ -262,13 +187,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "糸の張りを確かめる"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "糸の張りを確かめる"
                         }
                       ]
                     },
@@ -276,13 +196,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "共同工房の入口"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "共同工房の入口"
                         }
                       ]
                     },
@@ -290,13 +205,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "使い終わったら次の仲間へ知らせる。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "使い終わったら次の仲間へ知らせる。"
                         }
                       ]
                     }
@@ -309,13 +219,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "木の実の灯り"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "木の実の灯り"
                         }
                       ]
                     },
@@ -323,13 +228,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "空の殻と光苔"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "空の殻と光苔"
                         }
                       ]
                     },
@@ -337,13 +237,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "暗い道の目印"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "暗い道の目印"
                         }
                       ]
                     },
@@ -351,13 +246,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "光苔を乾かしすぎない"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "光苔を乾かしすぎない"
                         }
                       ]
                     },
@@ -365,13 +255,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "住まいの入口"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "住まいの入口"
                         }
                       ]
                     },
@@ -379,13 +264,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "生きた苔を採りすぎない。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "生きた苔を採りすぎない。"
                         }
                       ]
                     }

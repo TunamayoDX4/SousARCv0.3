@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
-import { upgradeSsdfV9 } from '../src/migration/ssdfV9.ts'
+import { needsSsdfV9Upgrade, upgradeSsdfV9 } from '../src/migration/ssdfV9.ts'
 
 const key = (n: number) => {
   const bytes = Buffer.alloc(8)
@@ -20,6 +20,17 @@ const table = (children: unknown[], header_position?: string) => ({
 })
 const row = (n: number, ...children: unknown[]) => ({ type: 'table_row', key: key(n), children })
 const cell = (n: number, attrs: Record<string, unknown> = {}) => ({ type: 'table_cell', key: key(n), children: [], ...attrs })
+const paragraph = (n: number, ...children: unknown[]) => ({ type: 'paragraph', key: key(n), children })
+const text = (n: number, text: string) => ({ type: 'text', key: key(n), text })
+const image = (n: number) => ({
+  type: 'image', key: key(n), image_key: '018eeff1-39c3-7001-aaf2-03cd27945b02',
+  viewer_enabled: false, alt: '画像', element_description: '説明\n2行目', thumbnail: { width: '100px', height: '40px' },
+})
+const inlineImage = (n: number) => ({ ...image(n), type: 'inline_image' })
+const tableV9 = (...cells: unknown[]) => ({
+  type: 'table', header: { metadata: { key: key(2), id: 'moon_1', display_name: '月', description: '観測用' }, settings: {} },
+  body: { rows: [{ type: 'table_row', key: key(3), cols: cells }] },
+})
 
 function keys(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(keys)
@@ -54,12 +65,10 @@ test('legacy padding, header inference, draft text, original keys and determinis
     for (const [j, c] of r.children.entries()) {
       const actual = converted.body.rows[i].cols[j]
       assert.equal(actual.key, c.key)
-      assert.equal(actual.children.length, 1)
-      assert.equal(actual.children[0].type, 'paragraph')
-      assert.deepEqual(actual.children[0].children, c.children)
+      assert.deepEqual(actual.children, c.children)
     }
   }
-  assert.equal(converted.body.rows[2].cols[0].children[0].children.length, 0)
+  assert.deepEqual(converted.body.rows[2].cols[0].children, [])
   const afterKeys = keys(output)
   assert.equal(afterKeys.length, new Set(afterKeys).size)
   keys(input).forEach(k => assert.ok(afterKeys.includes(k)))
@@ -92,6 +101,18 @@ test('every old version upgrades even without tables, preserving the body and me
   }
 })
 
+test('every old version keeps the inline arrays of populated and empty cells', async () => {
+  for (let version = 1; version <= 8; version++) {
+    const children = [text(6, '本文\n'), { type: 'emphasis', key: key(7), children: [text(8, '強調')] }]
+    const input = body(version, [table([row(3, cell(4, { children }), cell(5))], version >= 4 ? 'none' : undefined)])
+    const result = await upgradeSsdfV9(input)
+    const cells = findTable(result['doc-root']).body.rows[0].cols
+    assert.deepEqual(cells, [cell(4, { children }), cell(5)])
+    assert.equal(needsSsdfV9Upgrade(result), false)
+    assert.deepEqual(await upgradeSsdfV9(result), result)
+  }
+})
+
 test('large merged rectangles retain compressed coverage and enforce span area', async () => {
   const rows = [row(3, cell(4, { rowspan: 65, colspan: 1000 })),
     ...Array.from({ length: 64 }, (_, i) => row(5 + i))]
@@ -117,7 +138,7 @@ test('v8 merged cells under closed ancestors produce canonical dummy runs', asyn
     [4],
     [oldTable.children[2].children[0].key, 1, oldTable.children[2].children[1].key, 1],
   ])
-  assert.deepEqual(migrated.body.rows[0].cols[0].children[0].children, oldTable.children[0].children[0].children)
+  assert.deepEqual(migrated.body.rows[0].cols[0].children, oldTable.children[0].children[0].children)
   assert.equal(migrated.body.rows[2].cols[0].rowspan, undefined)
   assert.deepEqual(result.metadata, input.metadata)
   assert.deepEqual(result['doc-root'].children.slice(1), input['doc-root'].children.slice(1))
@@ -126,7 +147,7 @@ test('v8 merged cells under closed ancestors produce canonical dummy runs', asyn
   assert.deepEqual(await upgradeSsdfV9(result), result)
 })
 
-test('generated keys avoid collisions anywhere in the original body, including later nodes', async () => {
+test('legacy padding keys avoid collisions anywhere in the original body, including later nodes', async () => {
   const paddingKey = (attempt: number) => {
     const bytes = Buffer.alloc(16)
     bytes.writeBigUInt64BE(1n)
@@ -134,16 +155,14 @@ test('generated keys avoid collisions anywhere in the original body, including l
     return createHash('sha256').update('sousarc-ssdf-table-padding-v4\0')
       .update(Buffer.from(key(6), 'base64url')).update(bytes).digest().subarray(0, 8).toString('base64url')
   }
-  const paragraphKey = createHash('sha256').update('sousarc-ssdf-table-paragraph-v9\0')
-    .update(Buffer.from(key(4), 'base64url')).update(Buffer.alloc(8)).digest().subarray(0, 8).toString('base64url')
   const input = body(1, [
     table([row(3, cell(4), cell(5)), row(6, cell(7))]),
-    { type: 'paragraph', key: paddingKey(0), children: [{ type: 'text', key: paragraphKey, text: 'Keep' }] },
+    { type: 'paragraph', key: paddingKey(0), children: [text(8, 'Keep')] },
   ])
   const result = await upgradeSsdfV9(input)
   const migrated = findTable(result['doc-root'])
   assert.equal(migrated.body.rows[1].cols[1].key, paddingKey(1))
-  assert.notEqual(migrated.body.rows[0].cols[0].children[0].key, paragraphKey)
+  assert.deepEqual(migrated.body.rows[1].cols[1].children, [])
   assert.deepEqual(result['doc-root'].children[1], input['doc-root'].children[1])
   assert.equal(keys(result).length, new Set(keys(result)).size)
 })
@@ -186,8 +205,8 @@ test('v9 rejects absent, excess, split or misplaced dummies and invalid cell chi
     (rows: any[]) => rows[1].cols.splice(0, 1, { type: 'dummy', count: 2 }, { type: 'dummy', count: 2 }),
     (rows: any[]) => rows[2].cols.reverse(),
     (rows: any[]) => rows[1].cols[0].key = key(123),
-    (rows: any[]) => rows[0].cols[0].children = [],
-    (rows: any[]) => rows[0].cols[0].children[0].type = 'quote',
+    (rows: any[]) => rows[0].cols[0].children = [paragraph(123, text(124, '旧')), text(125, '新')],
+    (rows: any[]) => rows[0].cols[0].children = [{ type: 'quote', key: key(123), children: [] }],
   ]) {
     const input = structuredClone(valid)
     alter(findTable(input['doc-root']).body.rows)
@@ -196,7 +215,126 @@ test('v9 rejects absent, excess, split or misplaced dummies and invalid cell chi
   const imageOnly = structuredClone(valid)
   const image = imageOnly['doc-root'].children.splice(1, 1)[0]
   findTable(imageOnly['doc-root']).body.rows[0].cols[0].children = [image]
-  assert.deepEqual(await upgradeSsdfV9(imageOnly), imageOnly)
+  const converted = await upgradeSsdfV9(imageOnly)
+  assert.deepEqual(findTable(converted['doc-root']).body.rows[0].cols[0].children, [{ ...image, type: 'inline_image' }])
+  assert.deepEqual(await upgradeSsdfV9(converted), converted)
+})
+
+test('same-version detection looks at direct real cell children throughout the document', () => {
+  assert.equal(needsSsdfV9Upgrade(null), false)
+  assert.equal(needsSsdfV9Upgrade(undefined), false)
+  for (let version = 1; version <= 8; version++) assert.equal(needsSsdfV9Upgrade(body(version, [])), true)
+  assert.equal(needsSsdfV9Upgrade(body(10, [])), true)
+  assert.equal(needsSsdfV9Upgrade({}), true)
+  assert.equal(needsSsdfV9Upgrade(body(9, [paragraph(4, inlineImage(5)), image(6)])), false)
+  assert.equal(needsSsdfV9Upgrade(body(9, [tableV9(cell(4), cell(5, { children: [inlineImage(6)] }))])), false)
+  for (const child of [paragraph(10), image(10)]) {
+    const old = body(9, [{
+      type: 'collapse', key: key(7), default_close: true, children: [{
+        type: 'list', key: key(8), ordered: true, children: [{
+          type: 'list_item', key: key(9), children: [tableV9(cell(4), cell(5, { children: [child] }))],
+        }],
+      }],
+    }])
+    assert.equal(needsSsdfV9Upgrade(old), true)
+  }
+})
+
+test('experimental v9 cells flatten only their blocks and preserve all line boundaries and image settings', async () => {
+  const strong = { type: 'strong', key: key(11), children: [text(12, '太字\n本文')] }
+  const old = body(9, [
+    tableV9(
+      cell(4, { children: [paragraph(10), paragraph(13, strong), image(14), paragraph(15), paragraph(16)] }),
+      cell(5, { children: [paragraph(17)] }),
+      cell(6, { children: [image(18)] }),
+      cell(7, { children: [text(19, '新形式'), inlineImage(20)] }),
+      cell(8),
+    ),
+    paragraph(21, text(22, '表外'), inlineImage(23)), image(24),
+  ])
+  const before = structuredClone(old)
+  const converted = await upgradeSsdfV9(old)
+  const cells = findTable(converted['doc-root']).body.rows[0].cols
+  assert.deepEqual(cells[0].children.map((child: any) => child.type), [
+    'text', 'strong', 'text', 'inline_image', 'text', 'text',
+  ])
+  for (const index of [0, 2, 4, 5]) {
+    assert.deepEqual(cells[0].children[index], { type: 'text', key: cells[0].children[index].key, text: '\n' })
+  }
+  assert.deepEqual(cells[0].children[1], strong)
+  assert.deepEqual(cells[0].children[3], inlineImage(14))
+  assert.deepEqual(cells[1].children, [])
+  assert.deepEqual(cells[2].children, [inlineImage(18)])
+  assert.deepEqual(cells[3].children, [text(19, '新形式'), inlineImage(20)])
+  assert.deepEqual(cells[4].children, [])
+  assert.deepEqual(findTable(converted['doc-root']).header, findTable(old['doc-root']).header)
+  assert.deepEqual(converted['doc-root'].children.slice(1), old['doc-root'].children.slice(1))
+  const removed = [10, 13, 15, 16, 17].map(key)
+  const convertedKeys = keys(converted)
+  assert.equal(convertedKeys.length, new Set(convertedKeys).size)
+  for (const original of keys(old)) assert.equal(convertedKeys.includes(original), !removed.includes(original))
+  assert.deepEqual(old, before)
+  assert.equal(needsSsdfV9Upgrade(old), true)
+  assert.equal(needsSsdfV9Upgrade(converted), false)
+  assert.deepEqual(await upgradeSsdfV9(old), converted)
+  assert.deepEqual(await upgradeSsdfV9(converted), converted)
+})
+
+test('experimental v9 line break keys are deterministic and avoid later and removed keys', async () => {
+  function lfKey(attempt: number) {
+    const bytes = Buffer.alloc(16)
+    bytes.writeBigUInt64BE(1n)
+    bytes.writeBigUInt64BE(BigInt(attempt), 8)
+    return createHash('sha256').update('sousarc-ssdf-table-lf-v9\0')
+      .update(Buffer.from(key(4), 'base64url')).update(bytes).digest().subarray(0, 8).toString('base64url')
+  }
+  const old = body(9, [
+    tableV9(cell(4, { children: [{ ...paragraph(5), key: lfKey(0) }, paragraph(6)] })),
+    { ...paragraph(7), key: lfKey(1) },
+  ])
+  const converted = await upgradeSsdfV9(old)
+  assert.deepEqual(findTable(converted['doc-root']).body.rows[0].cols[0].children, [
+    { type: 'text', key: lfKey(2), text: '\n' },
+  ])
+  assert.deepEqual(await upgradeSsdfV9(old), converted)
+  assert.deepEqual(await upgradeSsdfV9(converted), converted)
+})
+
+test('migration rejects legacy mixtures, unknown nodes and invalid inline image placements or fields', async () => {
+  const invalidCells = [
+    [paragraph(5), text(6, '混在')],
+    [inlineImage(5), image(6)],
+    [paragraph(5, inlineImage(6))],
+    [paragraph(5), { type: 'unknown', key: key(6) }],
+    [{ type: 'unknown', key: key(5) }],
+    [{ ...inlineImage(5), image_key: 'invalid' }],
+    [{ ...inlineImage(5), thumbnail: {} }],
+    [{ ...inlineImage(5), viewer_enabled: 'true' }],
+    [{ ...inlineImage(5), alt: undefined }],
+  ]
+  const invalid = [
+    ...invalidCells.map(children => body(9, [tableV9(cell(4, { children }))])),
+    body(8, [paragraph(5, inlineImage(6))]),
+    body(8, [table([row(3, cell(4, { children: [inlineImage(5)] }))], 'none')]),
+    body(9, [inlineImage(5)]),
+    body(9, [paragraph(5, image(6))]),
+    ...[
+      ...['strong', 'emphasis', 'italic', 'small', 'strike'].map(type => ({ type })),
+      { type: 'link', href: 'https://example.com' },
+      { type: 'ruby', reading: 'よみ' },
+      { type: 'text_color', color: '#123456' },
+      { type: 'background_color', color: '#123456' },
+    ].flatMap(format => {
+      const wrapped = { ...format, key: key(5), children: [inlineImage(6)] }
+      return [body(9, [paragraph(7, wrapped)]), body(9, [tableV9(cell(4, { children: [wrapped] }))])]
+    }),
+    body(9, [tableV9(cell(4, { children: [paragraph(5), paragraph(5)] }))]),
+  ]
+  for (const input of invalid) {
+    const before = structuredClone(input)
+    await assert.rejects(upgradeSsdfV9(input))
+    assert.deepEqual(input, before)
+  }
 })
 
 test('legacy padding limit prevents disproportionate expansion', async () => {
@@ -220,6 +358,8 @@ test('seed templates are the seven original bodies converted to v9 with keys omi
     }
     assign(input['doc-root'])
     const result = await upgradeSsdfV9(input)
+    assert.equal(needsSsdfV9Upgrade(result), false)
+    assert.deepEqual(await upgradeSsdfV9(result), result)
     const withoutKeys = JSON.parse(JSON.stringify(result, (name, value) => ['key', 'anchor'].includes(name) ? undefined : value))
     assert.deepEqual(JSON.parse(readFileSync(new URL(file, templates), 'utf8')), withoutKeys)
   }

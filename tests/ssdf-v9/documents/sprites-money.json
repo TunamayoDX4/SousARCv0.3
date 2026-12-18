@@ -51,13 +51,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "受け取るもの"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "受け取るもの"
                         }
                       ]
                     },
@@ -65,13 +60,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "渡すもの・引き受けること"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "渡すもの・引き受けること"
                         }
                       ]
                     }
@@ -84,13 +74,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "新しい水くみの器"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "新しい水くみの器"
                         }
                       ]
                     },
@@ -98,13 +83,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "古い器の材料と修理の手伝い。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "古い器の材料と修理の手伝い。"
                         }
                       ]
                     }
@@ -117,13 +97,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "冬の木の実"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "冬の木の実"
                         }
                       ]
                     },
@@ -131,13 +106,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "春になってからの種まきの手伝い。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "春になってからの種まきの手伝い。"
                         }
                       ]
                     }
@@ -150,13 +120,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "旅の道案内"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "旅の道案内"
                         }
                       ]
                     },
@@ -164,13 +129,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "別の土地で聞いた話や道の情報。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "別の土地で聞いた話や道の情報。"
                         }
                       ]
                     }

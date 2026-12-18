@@ -121,13 +121,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "学ぶこと"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "学ぶこと"
                         }
                       ]
                     },
@@ -135,13 +130,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "小さな実践"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "小さな実践"
                         }
                       ]
                     }
@@ -154,13 +144,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "観察"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "観察"
                         }
                       ]
                     },
@@ -168,13 +153,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "一枚の葉が一日でどう変わるか記録する。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "一枚の葉が一日でどう変わるか記録する。"
                         }
                       ]
                     }
@@ -187,13 +167,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "協力"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "協力"
                         }
                       ]
                     },
@@ -201,13 +176,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "ふたりで水を運ぶ方法を考える。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "ふたりで水を運ぶ方法を考える。"
                         }
                       ]
                     }
@@ -220,13 +190,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "説明"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "説明"
                         }
                       ]
                     },
@@ -234,13 +199,8 @@
                       "type": "table_cell",
                       "children": [
                         {
-                          "type": "paragraph",
-                          "children": [
-                            {
-                              "type": "text",
-                              "text": "道具の直し方を年下の仲間に教える。"
-                            }
-                          ]
+                          "type": "text",
+                          "text": "道具の直し方を年下の仲間に教える。"
                         }
                       ]
                     }
