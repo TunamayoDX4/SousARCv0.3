@@ -5,27 +5,27 @@ import '../../../src/theme.css'
 import '../../../src/reader/document.css'
 
 function cell(key: string, text = ''): TableCell<true> {
-  return { type: 'table_cell', key, children: text ? [{ type: 'text', key: `${key}-text`, text }] : [] }
+  return { type: 'table_cell', key, children: [{ type: 'paragraph', key: `${key}-paragraph`, children: text ? [{ type: 'text', key: `${key}-text`, text }] : [] }] }
 }
 
 const initialBody: EditableBody = {
-  schema_version: 6,
+  schema_version: 9,
   'doc-root': {
     type: 'section', anchor: 'root', heading: { level: 1, title: 'Context menu fixture' },
     children: [
       { type: 'paragraph', key: 'prose', children: [{ type: 'text', key: 'prose-text', text: 'Prose before the blocks' }] },
       {
-        type: 'table', anchor: 'filled-table', caption: 'Table caption', header_position: 'first_row',
-        children: [1, 2, 3, 4].map(index => ({
+        type: 'table', header: { metadata: { key: 'filled-table', display_name: 'Table caption' }, settings: { header_position: 'first_row' } },
+        body: { rows: [1, 2, 3, 4].map(index => ({
           type: 'table_row', key: `row-${index}`,
-          children: ['A', 'B', 'C', 'D'].map(column => cell(column + index, column + index)),
-        })),
+          cols: ['A', 'B', 'C', 'D'].map(column => cell(column + index, column + index)),
+        })) },
       },
       { type: 'code_block', key: 'filled-code', language: 'plaintext', text: 'alpha bravo' },
       { type: 'horizontal_rule', key: 'rule' },
       {
-        type: 'table', anchor: 'empty-table', header_position: 'none',
-        children: [{ type: 'table_row', key: 'empty-row', children: [cell('empty-cell')] }],
+        type: 'table', header: { metadata: { key: 'empty-table' }, settings: {} },
+        body: { rows: [{ type: 'table_row', key: 'empty-row', cols: [cell('empty-cell')] }] },
       },
       { type: 'code_block', key: 'empty-code', language: 'plaintext', text: '' },
       { type: 'paragraph', key: 'tail', children: [{ type: 'text', key: 'tail-text', text: 'Prose after the blocks' }] },

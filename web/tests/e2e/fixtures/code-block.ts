@@ -18,7 +18,7 @@ if (options) {
 }
 const view = new EditorView(document.querySelector('#editor'), {
   nodeViews: { code_block: options ? createCodeBlockView(options) : codeBlockView },
-  state: createEditorState({ schema_version: 5, 'doc-root': {
+  state: createEditorState({ schema_version: 9, 'doc-root': {
     type: 'section', anchor: newKey(), heading: { level: 1, title: 'Title' }, children: [
       { type: 'paragraph', key: newKey(), children: [{ type: 'text', key: newKey(), text: 'Before' }] },
       ...blocks.map(text => ({ type: 'code_block' as const, key: newKey(), language: 'markdown', text })),

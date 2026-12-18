@@ -266,7 +266,7 @@ for (const storage of ['local', 's3'] as const) {
           expect((await postFrom(save, editPath(created.entry.key))).status()).toBe(200)
           await expect(save).toBeDisabled()
           const stored = await snapshot(page, created.entry.key)
-          expect(stored.body?.schema_version).toBe(8)
+          expect(stored.body?.schema_version).toBe(9)
           expect(stored.body?.['doc-root'].children).toContainEqual(
             expect.objectContaining({ type: 'image', key: expect.stringMatching(/^[A-Za-z0-9_-]{11}$/), ...settings }),
           )

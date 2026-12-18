@@ -85,7 +85,7 @@ async function createPage(page: Page, doc: { title: string; id: string }): Promi
 async function replaceStoredBody(page: Page, entry: Entry, children: BlockNode<true>[]) {
   const original = await snapshot(page, entry.key)
   const body: EditableBody = {
-    schema_version: 6,
+    schema_version: 9,
     'doc-root': { type: 'section', anchor: key(), heading: { level: 1, title: entry.title }, children },
   }
   expect(await postDocument(page, editPath(entry.key), 'update', {
@@ -155,29 +155,37 @@ async function center(locator: Locator): Promise<Point> {
 
 function tableFixture(): BlockNode<true> {
   return {
-    type: 'table', anchor: key(), header_position: 'none',
-    children: [['左上', ''], ['左下', '右下']].map(row => ({
+    type: 'table', header: { metadata: { key: key() }, settings: {} },
+    body: { rows: [['左上', ''], ['左下', '右下']].map(row => ({
       type: 'table_row', key: key(),
-      children: row.map(value => ({
+      cols: row.map(value => ({
         type: 'table_cell', key: key(),
-        children: value === '左上' ? [{ type: 'strong', key: key(), children: [text(value)] }]
-          : value ? [text(value)] : [],
+        children: [{ type: 'paragraph', key: key(),
+          children: value === '左上' ? [{ type: 'strong', key: key(), children: [text(value)] }]
+            : value ? [text(value)] : [],
+        }],
       })),
-    })),
+    })) },
   }
 }
 
-type StoredNode = { href?: string; type: string; key?: string; anchor?: string; children?: StoredNode[] }
+type StoredNode = {
+  href?: string; type: string; key?: string; anchor?: string; children?: StoredNode[]
+  header?: { metadata: { key: string } }; body?: { rows: StoredNode[] }; cols?: StoredNode[]
+}
 function checkStoredNodes(root: StoredNode) {
   const keys = new Set<string>()
   const links: string[] = []
   function visit(node: StoredNode) {
-    const id = node.key ?? node.anchor ?? ''
+    if (node.type === 'dummy') return
+    const id = node.key ?? node.anchor ?? node.header?.metadata.key ?? ''
     expect(id).toMatch(/^[A-Za-z0-9_-]{11}$/)
     expect(keys.has(id)).toBe(false)
     keys.add(id)
     if (node.type === 'link' && node.href) links.push(node.href)
     node.children?.forEach(visit)
+    node.body?.rows.forEach(visit)
+    node.cols?.forEach(visit)
   }
   visit(root)
   return links

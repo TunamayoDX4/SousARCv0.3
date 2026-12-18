@@ -56,7 +56,7 @@ async function mount(page: Page, command?: (c: LibraryCommand) => Promise<Librar
     } else if (path.endsWith('/edit')) data = { entry: catalog.entries.find(e => e.key === path.split('/')[2]), revision: 'edit', body: null }
     else if (path.endsWith('/collection')) data = { items: [], order_revision: '0' }
     else if (path.startsWith('/documents/')) {
-      data = { schema_version: 2, 'doc-root': { type: 'section', anchor: 'head', heading: { level: 1, title: 'Text' },
+      data = { schema_version: 9, 'doc-root': { type: 'section', anchor: 'head', heading: { level: 1, title: 'Text' },
         children: Array.from({ length: 90 }, () => ({ type: 'paragraph', children: [{ type: 'text', text: 'Line' }] })) } }
     } else data = []
     await route.fulfill({ contentType: 'application/msgpack', body: JSON.stringify(data) })

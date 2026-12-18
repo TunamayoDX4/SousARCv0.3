@@ -9,7 +9,7 @@ const forward = location.search === '?forward'
 const atom = forward || location.search === '?atom'
 if (atom) children.push({ type: 'code', key: newKey(), text: '' }, { type: 'strong', key: newKey(), children: [] })
 
-const state = createEditorState({ schema_version: 5, 'doc-root': {
+const state = createEditorState({ schema_version: 9, 'doc-root': {
   type: 'section', anchor: newKey(), heading: { level: 1, title: '' },
   children: [{ type: 'paragraph', key: newKey(), children }],
 } })

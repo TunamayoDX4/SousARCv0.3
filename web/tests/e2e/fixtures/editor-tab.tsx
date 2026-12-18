@@ -7,7 +7,7 @@ import { EditorContextMenu } from '../../../src/editor/EditorContextMenu.tsx'
 import { newKey } from '../../../src/editor/schema.ts'
 import { createEditorState } from '../../../src/editor/state.ts'
 import { tableAxisActions } from '../../../src/editor/tableAxis.ts'
-import type { BlockNode, TableCell } from '../../../src/reader/types.ts'
+import type { BlockNode, TableCell, TableCellHandle, TableNode } from '../../../src/reader/types.ts'
 import 'prosemirror-view/style/prosemirror.css'
 import 'prosemirror-gapcursor/style/gapcursor.css'
 import '../../../src/reader/document.css'
@@ -19,19 +19,19 @@ const text = (text: string) => ({ type: 'text' as const, text, key: newKey() })
 const paragraph = (value: string): Block => ({ type: 'paragraph', key: newKey(), children: [text(value)] })
 const rule = (): Block => ({ type: 'horizontal_rule', key: newKey() })
 const cell = (value: string, span: Pick<TableCell, 'rowspan' | 'colspan'> = {}): TableCell<true> =>
-  ({ type: 'table_cell', key: newKey(), children: value ? [text(value)] : [], ...span })
-const row = (children: TableCell<true>[]) => ({ type: 'table_row' as const, key: newKey(), children })
+  ({ type: 'table_cell', key: newKey(), children: [{ type: 'paragraph', key: newKey(), children: value ? [text(value)] : [] }], ...span })
+const row = (cols: TableCellHandle<true>[]) => ({ type: 'table_row' as const, key: newKey(), cols })
 const list = (ordered: boolean, ...items: Block[][]): Block => ({
   type: 'list', key: newKey(), ordered,
   children: items.map(children => ({ type: 'list_item', key: newKey(), children })),
 })
-const table: Block = {
-  type: 'table', anchor: newKey(), header_position: 'first_row', caption: 'Table caption',
-  children: [
-    [cell('Header A', { colspan: 2 }), cell('Header B')],
-    [cell('Cell C', { rowspan: 2 }), cell('Cell D'), cell('Cell E')],
-    [cell('Cell F', { colspan: 2 })],
-  ].map(row),
+const table: TableNode<true> = {
+  type: 'table', header: { metadata: { key: newKey(), display_name: 'Table caption' }, settings: { header_position: 'first_row' } },
+  body: { rows: [
+    row([cell('Header A', { colspan: 2 }), { type: 'dummy', count: 1 }, cell('Header B')]),
+    row([cell('Cell C', { rowspan: 2 }), cell('Cell D'), cell('Cell E')]),
+    row([{ type: 'dummy', count: 1 }, cell('Cell F', { colspan: 2 }), { type: 'dummy', count: 1 }]),
+  ] },
 }
 const wrappedCell = 'Words that wrap onto several lines inside the same table cell'
 const examples: Record<string, Block[]> = {
@@ -42,9 +42,9 @@ const examples: Record<string, Block[]> = {
   table: [table],
   arrows: [paragraph('Before table'), {
     type: 'quote', key: newKey(), children: [{
-      ...table, children: [
+      ...table, body: { rows: [
         [cell('Header A'), cell('Header B')], [cell('abc\ndef'), cell(wrappedCell)], [cell('Cell C'), cell('')],
-      ].map(row),
+      ].map(row) },
     }],
   }, paragraph('After table')],
   lists: [
@@ -57,7 +57,7 @@ const examples: Record<string, Block[]> = {
   )],
 }
 const state = createEditorState({
-  schema_version: 6,
+  schema_version: 9,
   'doc-root': {
     type: 'section', anchor: newKey(), heading: { level: 1, title: 'Body heading' },
     children: examples[location.search.slice(1)],

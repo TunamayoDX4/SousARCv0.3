@@ -37,6 +37,14 @@ const formatIds = ['bold', 'italic', 'emphasis', 'small', 'strike', 'ruby', 'tex
 const proseItems = [...clipboardIds, '|', ...formatIds]
 const cellItems = (...commands: string[]) => [...proseItems, '|', ...commands, 'row', 'column', '|', 'delete-block']
 
+const tableCommands = ['セル内で段落を分割', '表の詳細設定']
+
+function expectTableItems(snapshot: MenuSnapshot, items: string[]) {
+  expect(snapshot.items.filter(item => item.kind !== 'separator' && !tableCommands.includes(item.label))
+    .map(item => item.kind === 'separator' ? '|' : item.id)).toEqual(items.filter(id => id !== '|'))
+  expect(snapshot.items).toContainEqual(expect.objectContaining({ label: '表の詳細設定' }))
+}
+
 test('coordinate inspection matches the real context menu for each editor surface', async ({ page }) => {
   const prose = page.getByText('Prose before the blocks', { exact: true })
   const cases = [
@@ -51,8 +59,11 @@ test('coordinate inspection matches the real context menu for each editor surfac
   for (const { name, target, items, copyDisabled = true } of cases) {
     await test.step(name, async () => {
       const snapshot = await openAt(page, await center(target))
-      expect(ids(snapshot)).toEqual(items)
-      await expect(menu(page).getByRole('separator')).toHaveCount(items.filter(id => id === '|').length)
+      if (name.startsWith('table') || name === 'caption') {
+        expectTableItems(snapshot, items)
+        if (name.startsWith('table')) expect(snapshot.items).toContainEqual(expect.objectContaining({ label: 'セル内で段落を分割' }))
+      } else expect(ids(snapshot)).toEqual(items)
+      await expect(menu(page).getByRole('separator')).toHaveCount(snapshot.items.filter(item => item.kind === 'separator').length)
       await expect(row(page, '貼り付け')).toBeEnabled()
       expect(snapshot.items[0]).toMatchObject({ id: 'copy', disabled: copyDisabled })
       if (copyDisabled) {
@@ -132,8 +143,8 @@ test('inspection and Shift+F10 preserve the rectangle, right-click retargets onl
   await expect(table(page).locator('.table-cell-active')).toHaveText('D2')
   await dismiss(page)
   expect(await readBody(page)).toEqual(before)
-  expect(ids(inside)).toEqual(cellItems('cell-merge'))
-  expect(ids(prospective!)).toEqual(cellItems())
+  expectTableItems(inside, cellItems('cell-merge'))
+  expectTableItems(prospective!, cellItems())
 })
 
 test('merging a reversed rectangle asks before discarding content, splitting keeps only the top left', async ({ page }) => {
@@ -142,7 +153,7 @@ test('merging a reversed rectangle asks before discarding content, splitting kee
   const alert = page.getByRole('alert')
   await selectCells(page, 'C3', 'B2')
   const snapshot = await openAt(page, await center(cell(page, 'C2')))
-  expect(ids(snapshot)).toEqual(cellItems('cell-merge'))
+  expectTableItems(snapshot, cellItems('cell-merge'))
   const merge = row(page, 'セル結合')
   await expect(merge).toBeEnabled()
   await merge.click()
@@ -170,7 +181,7 @@ test('merging a reversed rectangle asks before discarding content, splitting kee
 
   await selectCells(page, 'D2', 'D3')
   const split = await openAt(page, await center(merged))
-  expect(ids(split)).toEqual(cellItems('cell-split'))
+  expectTableItems(split, cellItems('cell-split'))
   await row(page, '結合の解除').click()
   await expect(rows.nth(1).locator('td')).toHaveText(['A2', 'B2', '', 'D2'])
   await expect(rows.nth(2).locator('td')).toHaveText(['A3', '', '', 'D3'])
@@ -207,7 +218,7 @@ test('blocked edits identify the crossing owner, partial merge or mixed header w
   ]) {
     await selectCells(page, from, to)
     const snapshot = await openAt(page, await center(cell(page, from)))
-    expect(ids(snapshot)).toEqual(cellItems('cell-merge'))
+    expectTableItems(snapshot, cellItems('cell-merge'))
     await row(page, 'セル結合').click()
     await expect(alert).toContainText(reason)
     await expect(warning).toHaveText(cells)
@@ -264,7 +275,7 @@ for (const axis of ['行', '列']) {
 
 async function expectDeletedAndUndo(page: Page, before: EditableBody, identity: string) {
   const root = before['doc-root']
-  const children = root.children.filter(block => ('key' in block ? block.key : block.anchor) !== identity)
+  const children = root.children.filter(block => (block.type === 'table' ? block.header.metadata.key : 'key' in block ? block.key : block.anchor) !== identity)
   expect(children).toHaveLength(root.children.length - 1)
   await expect.poll(() => readBody(page)).toEqual({ ...before, 'doc-root': { ...root, children } })
   await expect(page.locator('.richtext-body')).toBeFocused()

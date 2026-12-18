@@ -14,7 +14,7 @@ import '../../../src/editor/tableHover.css'
 
 type Block = BlockNode<true>
 const text = (text: string) => ({ type: 'text' as const, text, key: newKey() })
-const p = (value: string): Block => ({ type: 'paragraph', key: newKey(), children: [text(value)] })
+const p = (value: string) => ({ type: 'paragraph' as const, key: newKey(), children: [text(value)] })
 const code = (text = ''): Block => ({ type: 'code_block', key: newKey(), language: 'plaintext', text })
 const rule = (): Block => ({ type: 'horizontal_rule', key: newKey() })
 const quote = (...children: Block[]): Block => ({ type: 'quote', key: newKey(), children })
@@ -22,8 +22,10 @@ const list = (ordered: boolean, ...items: Block[][]): Block => ({
   type: 'list', key: newKey(), ordered, children: items.map(children => ({ type: 'list_item', key: newKey(), children })),
 })
 const table = (value?: string): Block => ({
-  type: 'table', header_position: 'none', anchor: newKey(), children: value === undefined ? [] :
-    [{ type: 'table_row', key: newKey(), children: [{ type: 'table_cell', key: newKey(), children: [text(value)] }] }],
+  type: 'table', header: { metadata: { key: newKey() }, settings: {} },
+  body: { rows: value === undefined ? [] : [
+    { type: 'table_row', key: newKey(), cols: [{ type: 'table_cell', key: newKey(), children: [p(value)] }] },
+  ] },
 })
 const examples: Record<string, Block[]> = {
   blocks: [code(), code('code'), table(), table('cell'), quote(), quote(p('quote')), rule(),
@@ -46,7 +48,7 @@ const examples: Record<string, Block[]> = {
   title: [],
 }
 const state = createEditorState({
-  schema_version: location.search === '?frames' ? 7 : 6,
+  schema_version: 9,
   'doc-root': { type: 'section', heading: { level: 1, title: 'Title' }, anchor: newKey(), children: examples[location.search.slice(1)] },
 })
 const view = new EditorView(document.querySelector('.richtext-stage'), {

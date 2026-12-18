@@ -163,7 +163,7 @@ test('検索の走査上限に達した場合は有効なヒットと不完全�
   const large = json<SaveReceipt>(await pat.rest('POST', '/pages', {
     parent_handle: parent.handle, request_id: randomUUID(), title: '検索上限の検証',
     body: {
-      schema_version: 5,
+      schema_version: 9,
       'doc-root': {
         type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title: '検索上限の検証' },
         children: [{ type: 'code_block', key: 'AAAAAAAAAAE', language: 'text', text: 'x'.repeat(66 * 1024) }],

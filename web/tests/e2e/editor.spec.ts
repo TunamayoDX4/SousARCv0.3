@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
-import type { SaveReceipt } from '../../src/reader/types.ts'
+import type { EditableBody, SaveReceipt } from '../../src/reader/types.ts'
 import { account, button, chooseAccountAction } from './auth-helpers.ts'
 import {
   article, book, confirmPage, createPath, documentTab, edit, editPath, editorTitle, entry, form, header, life, money,
@@ -15,13 +15,22 @@ const relatedDocuments = (container: Page | Locator) => container.getByRole('reg
 const relatedTitle = (container: Page | Locator, title: string) =>
   relatedDocuments(container).locator('[data-collection-open]').and(container.getByText(title, { exact: true }))
 
-type KeyedNode = { key?: string; anchor?: string; children?: KeyedNode[] }
+type KeyedNode = {
+  type: string; key?: string; anchor?: string; children?: KeyedNode[]
+  header?: { metadata: { key: string } }; body?: { rows: KeyedNode[] }; cols?: KeyedNode[]
+}
 function expectNodeKeys(node: KeyedNode, seen: Set<string>) {
-  const key = node.anchor ?? node.key ?? ''
+  if (node.type === 'dummy') {
+    expect(node).not.toHaveProperty('key')
+    return
+  }
+  const key = node.anchor ?? node.key ?? node.header?.metadata.key ?? ''
   expect(key).toMatch(/^[A-Za-z0-9_-]{11}$/)
   expect(seen.has(key)).toBe(false)
   seen.add(key)
   for (const child of node.children ?? []) expectNodeKeys(child, seen)
+  for (const row of node.body?.rows ?? []) expectNodeKeys(row, seen)
+  for (const col of node.cols ?? []) expectNodeKeys(col, seen)
 }
 
 async function save(page: Page, path: string, container: Page | Locator = page): Promise<SaveReceipt> {
@@ -55,8 +64,10 @@ async function clickRightMargin(block: Locator) {
 
 // Select a single rendered textblock even if it wraps. All mutations then use native keyboard input.
 async function selectContents(block: Locator) {
-  await block.click()
-  await block.evaluate(element => {
+  // Cell selections must start and end inside their paragraph textblock.
+  const textblock = await block.evaluate(el => el.matches('td, th')) ? block.locator('p').first() : block
+  await textblock.click()
+  await textblock.evaluate(element => {
     const range = document.createRange()
     range.selectNodeContents(element)
     const selection = getSelection()!
@@ -127,7 +138,7 @@ test('Book と Page の子を発火元のペインに開き、親・階層・検
     expect(initial).toMatchObject({ revision: '1', short_summary: summary, overview_markdown: overview })
     expect(initial.body).not.toBeNull()
     const initialBody = initial.body!
-    expect([1, 2]).toContain(initialBody.schema_version)
+    expect(initialBody.schema_version).toBe(9)
     expect(initialBody['doc-root']).toMatchObject({
       type: 'section', heading: { level: 1, title: '本文' },
       children: [{ type: 'paragraph', children: [] }],
@@ -1031,7 +1042,7 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
   await expect(savedTable.getByRole('columnheader', { name: '季節' })).toBeVisible()
   await expect(savedTable.getByRole('cell', { name: '秋' })).toBeVisible()
   await expect(reader.getByRole('link', { name: '観察資料' })).toHaveAttribute('href', external)
-  expect((await snapshot(page, receipt.entry.key)).body?.schema_version).toBe(4)
+  expect((await snapshot(page, receipt.entry.key)).body?.schema_version).toBe(9)
   await edit(page, '基本')
   await expect(bodyEditor(page).locator('p small').first()).toHaveText('生態観察')
   await view(page, title)
@@ -1047,76 +1058,127 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
   expect(new URL(page.url()).origin).toBe(library.url)
 })
 
-test('旧形式の表を含む端末下書きを復元し、処理済みの旧保存要求を再送する', async ({ page, library }) => {
-  const title = '移行前の表'
-  const created = await create(page, title)
-  const original = await snapshot(page, created.entry.key)
-  await documentTab(page).click()
-  await titleField(page).fill('送信後に書いたタイトル')
-  await stored(page)
+for (const processed of [true, false]) {
+  test(`旧形式の表を含む端末下書きを復元し、旧保存要求の受領記録を照合する (${processed ? '受領済み' : '未受領'})`, async ({ page }) => {
+    const title = '移行前の表'
+    const editedTitle = '送信後に書いたタイトル'
+    const created = await create(page, title)
+    const original = await snapshot(page, created.entry.key)
+    await documentTab(page).click()
+    await titleField(page).fill(editedTitle)
+    await stored(page)
 
-  let next = 0
-  const key = () => {
-    const bytes = Buffer.alloc(8)
-    bytes.writeUInt32BE(++next, 4)
-    return bytes.toString('base64url')
-  }
-  const legacyCell = (label: string, header: boolean) => ({ type: 'table_cell', key: key(), header,
-    children: [{ type: 'text', key: key(), text: label }] })
-  const legacy = { schema_version: 1, 'doc-root': { ...original.body!['doc-root'], children: [{
-    type: 'table', anchor: key(), children: [
-      { type: 'table_row', key: key(), children: [legacyCell('品名', true)] },
-      { type: 'table_row', key: key(), children: [legacyCell('春', false), legacyCell('夏', true)] },
-    ],
-  }] } }
-  const command = { mode: 'update', key: created.entry.key,
-    payload: { base_revision: original.revision, request_id: randomUUID(), body: legacy } }
-  const path = editPath(created.entry.key)
-  expect(await postDocument(page, path, 'update', command.payload)).toBe(200)
-  const bytes = Buffer.from((await wire()).encode_write('update', command.payload))
-  await page.evaluate(({ command, title }) => new Promise<void>((resolve, reject) => {
-    const open = indexedDB.open('sousarc.editor.drafts')
-    open.onerror = () => reject(open.error)
-    open.onsuccess = () => {
-      const db = open.result
-      const tx = db.transaction('drafts', 'readwrite')
-      const scan = tx.objectStore('drafts').openCursor()
-      let found = false
-      scan.onsuccess = () => {
-        const cursor = scan.result
-        if (!cursor) return
-        const row = cursor.value
-        if (row.value.draft?.entry.key === command.key) {
-          found = true
-          const draft = { ...row.value.draft, body: command.payload.body }
-          row.value = { ...row.value, draft, pending: { command, submitted: { ...draft, title } } }
-          cursor.update(row)
-        }
-        cursor.continue()
-      }
-      tx.oncomplete = () => { db.close(); if (found) resolve(); else reject(Error('missing local draft')) }
-      tx.onabort = () => { db.close(); reject(tx.error) }
+    let next = 0
+    const key = () => {
+      const bytes = Buffer.alloc(8)
+      bytes.writeUInt32BE(++next, 4)
+      return bytes.toString('base64url')
     }
-  }), { command, title })
-  await page.reload()
-  await expect(editorTitle(page)).toHaveText('送信後に書いたタイトル')
-  await ribbonTab(form(page), '基本').click()
-  const table = bodyEditor(page).getByRole('table')
-  await expect(table.locator('th')).toHaveText(['品名', ''])
-  await expect(table.locator('td')).toHaveText(['春', '夏'])
-  const response = page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === 'POST')
-  await button(form(page), '保存を再試行').click()
-  const retry = await response
-  expect(retry.ok()).toBe(true)
-  expect(retry.request().postDataBuffer()).toEqual(bytes)
-  await expect(form(page).locator('footer')).toContainText('サーバーに未保存')
-  const saved = await snapshot(page, created.entry.key)
-  expect(saved.body?.schema_version).toBe(4)
-  expect(saved.revision).toBe('2')
-  await save(page, path)
-  await view(page, '送信後に書いたタイトル')
-  await expect(article(page, '送信後に書いたタイトル').locator('th')).toHaveText(['品名', ''])
-})
+    const legacyCell = (label: string, header: boolean) => ({ type: 'table_cell' as const, key: key(), header,
+      children: [{ type: 'text' as const, key: key(), text: label }] })
+    const legacyTable = {
+      type: 'table', anchor: key(), children: [
+        { type: 'table_row', key: key(), children: [legacyCell('品名', true)] },
+        { type: 'table_row', key: key(), children: [legacyCell('春', false), legacyCell('夏', true)] },
+      ],
+    }
+    const legacy = { schema_version: 1, 'doc-root': { ...original.body!['doc-root'], children: [legacyTable] } }
+    const command = { mode: 'update', key: created.entry.key,
+      payload: { base_revision: original.revision, request_id: randomUUID(), body: legacy } }
+    const path = editPath(created.entry.key)
+    const receiptPath = '/api/v1/documents/' + created.entry.key + '/edit-receipt'
+    const receiptQuery = receiptPath + '?mode=update&request_id=' + command.payload.request_id
+    // Reproduce an existing receipt using a valid v9 request. The legacy command lives only in IndexedDB.
+    const migratedRows = legacyTable.children.map((row, index) => ({
+      type: 'table_row' as const, key: row.key,
+      cols: [
+        ...row.children.map(cell => ({
+          type: 'table_cell' as const, key: cell.key,
+          children: [{ type: 'paragraph' as const, key: key(), children: cell.children }],
+        })),
+        ...(index === 0 ? [{ type: 'table_cell' as const, key: key(),
+          children: [{ type: 'paragraph' as const, key: key(), children: [] }] }] : []),
+      ],
+    }))
+    const migrated: EditableBody = { schema_version: 9, 'doc-root': {
+      ...legacy['doc-root'], children: [{ type: 'table', header: {
+        metadata: { key: legacyTable.anchor }, settings: { header_position: 'first_row' },
+      }, body: { rows: migratedRows } }],
+    } }
+    if (processed) expect(await postDocument(page, path, 'update', { ...command.payload, body: migrated })).toBe(200)
+    await page.evaluate(({ command, title }) => new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open('sousarc.editor.drafts')
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const db = open.result
+        const tx = db.transaction('drafts', 'readwrite')
+        const scan = tx.objectStore('drafts').openCursor()
+        let found = false
+        scan.onsuccess = () => {
+          const cursor = scan.result
+          if (!cursor) return
+          const row = cursor.value
+          if (row.value.draft?.entry.key === command.key) {
+            found = true
+            const draft = { ...row.value.draft, body: command.payload.body }
+            const base = { ...row.value.base, body: { ...row.value.base.body, schema_version: 1 } }
+            row.value = { ...row.value, base, draft, pending: { command, submitted: { ...draft, title } } }
+            cursor.update(row)
+          }
+          cursor.continue()
+        }
+        tx.oncomplete = () => { db.close(); if (found) resolve(); else reject(Error('missing local draft')) }
+        tx.onabort = () => { db.close(); reject(tx.error) }
+      }
+    }), { command, title })
+
+    const posts: string[] = []
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === path && request.method() === 'POST') posts.push(request.url())
+    })
+    const lookup = page.waitForResponse(response => {
+      const url = new URL(response.url())
+      return url.pathname === receiptPath && url.searchParams.get('mode') === 'update' &&
+        url.searchParams.get('request_id') === command.payload.request_id && response.request().method() === 'GET'
+    })
+    await page.reload()
+    await expect(editorTitle(page)).toHaveText(editedTitle)
+    await ribbonTab(form(page), '基本').click()
+    const table = bodyEditor(page).getByRole('table')
+    await expect(table.locator('th > p')).toHaveText(['品名', ''])
+    await expect(table.locator('td > p')).toHaveText(['春', '夏'])
+    expect((await lookup).status()).toBe(processed ? 200 : 204)
+    await expect(button(form(page), '保存')).toBeEnabled()
+    await expect(form(page).locator('footer')).toContainText('サーバーに未保存')
+    expect(posts).toHaveLength(0)
+    expect((await snapshot(page, created.entry.key)).revision).toBe(processed ? '2' : '1')
+
+    const receipt = await save(page, path)
+    expect(receipt.revision).toBe(processed ? '3' : '2')
+    expect(posts).toHaveLength(1)
+    // The old request ID remains unclaimed if the previous save never reached the server.
+    expect(await page.evaluate(async url => (await fetch(url)).status, receiptQuery)).toBe(processed ? 200 : 204)
+    const saved = await snapshot(page, created.entry.key)
+    expect(saved.body?.schema_version).toBe(9)
+    expect(saved.body!['doc-root'].anchor).toBe(original.body!['doc-root'].anchor)
+    expectNodeKeys(saved.body!['doc-root'], new Set())
+    const savedTable = saved.body!['doc-root'].children[0]
+    expect(savedTable).toMatchObject({
+      type: 'table', header: { metadata: { key: legacyTable.anchor }, settings: { header_position: 'first_row' } },
+    })
+    if (savedTable.type !== 'table') throw new Error('復元した表がありません')
+    expect(savedTable.body.rows.map(row => row.key)).toEqual(legacyTable.children.map(row => row.key))
+    for (const [rowIndex, row] of legacyTable.children.entries()) {
+      for (const [colIndex, cell] of row.children.entries()) {
+        expect(savedTable.body.rows[rowIndex].cols[colIndex]).toMatchObject({
+          type: 'table_cell', key: cell.key, children: [{ type: 'paragraph', children: cell.children }],
+        })
+      }
+    }
+    await view(page, editedTitle)
+    await expect(article(page, editedTitle).locator('th > p')).toHaveText(['品名', ''])
+  })
+}
 
 test('表のヘッダ方向とセル結合を保存し、警告・解除・取り消しを扱う', async ({ page, library }) => {
   const title = '名前と種類の記録'
@@ -1846,7 +1908,12 @@ test('表セルを Enter と Shift+Enter で上下に移動し、Alt+Enter の�
     await page.keyboard.press(key)
     await expect.poll(() => cells.nth(i).evaluate(el => {
       const selection = getSelection()
-      return selection?.isCollapsed && el.contains(selection.anchorNode) && selection.anchorOffset === 0
+      const paragraph = el.querySelector('p')
+      if (!selection?.isCollapsed || !paragraph?.contains(selection.anchorNode)) return false
+      const preceding = document.createRange()
+      preceding.selectNodeContents(paragraph)
+      preceding.setEnd(selection.anchorNode!, selection.anchorOffset)
+      return preceding.toString() === ''
     })).toBe(true)
   }
   await expect(cells).toHaveText(labels)
@@ -2338,7 +2405,7 @@ test('水平線をボタンと記法で挿入し、保存・閲覧・再編集�
   await expect(body.locator('p')).toHaveText(['中間', '末尾'])
   await save(page, editPath(created.entry.key))
   const stored = (await snapshot(page, created.entry.key)).body!
-  expect(stored.schema_version).toBe(6)
+  expect(stored.schema_version).toBe(9)
   expect(stored['doc-root'].children.map(block => block.type)).toEqual(['horizontal_rule', 'paragraph', 'horizontal_rule', 'paragraph'])
   expectNodeKeys(stored['doc-root'], new Set())
   await view(page, title)

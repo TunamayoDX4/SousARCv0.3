@@ -262,15 +262,17 @@ test('ブラウザで再ログインして発行したPATでSSDFのセルを取�
   if (section?.type !== 'section') throw new Error('交換札の節がフィクスチャにありません')
   const table = section.children.find(node => node.type === 'table')
   if (!table) throw new Error('交換札の表がフィクスチャにありません')
-  const expectedCell = table.children[0].children[0]
-  expect(expectedCell.children[0]).toMatchObject({ type: 'text', text: cellText })
+  const row = table.body.rows[0]
+  const expectedCell = row.cols[0]
+  if (expectedCell.type !== 'table_cell') throw new Error('交換札の実セルがフィクスチャにありません')
+  expect(expectedCell.children[0]).toMatchObject({ type: 'paragraph', children: [{ type: 'text', text: cellText }] })
   expect(match.node_handle).toBe(expectedCell.key)
 
   const metadata = await json<Metadata>(await client.get(path + '/metadata', { headers }))
   expect(metadata).toMatchObject({ entry: { key: money.key, title: money.title }, revision: source.revision })
   expect(await json<DocumentExport>(await client.get(jsonExport, { headers }))).toEqual({ metadata, body: source.body })
   const nodes = await json<NodeList>(await client.get(path + '/nodes', { headers }))
-  expect(nodes.nodes).toContainEqual({ node_handle: expectedCell.key, type: 'table_cell', parent: table.children[0].key })
+  expect(nodes.nodes).toContainEqual({ node_handle: expectedCell.key, type: 'table_cell', parent: row.key })
   const filtered = await json<NodeList>(await client.get(path + '/nodes', { headers, params: { heading: section.heading.title } }))
   expect(filtered.nodes[0]).toMatchObject({ node_handle: section.anchor, type: 'section', heading: section.heading.title })
   expect(filtered.nodes.map(node => node.node_handle)).toContain(expectedCell.key)
@@ -301,7 +303,7 @@ test('ブラウザで再ログインして発行したPATでSSDFのセルを取�
   const html = await client.get(htmlExport, { headers })
   expectStatus(html, 200)
   expect(html.headers()['content-type']).toContain('text/html')
-  expect(await html.text()).toMatch(/<th\b[^>]*>受け取るもの<\/th>/)
+  expect(await html.text()).toMatch(/<th\b[^>]*>\s*<p\b[^>]*>受け取るもの<\/p>\s*<\/th>/)
 
   const byId = await json<SearchResult>(await client.fetch(external + '/search', { method: 'QUERY',
     headers, data: { ...cellSearch, query: 'sprites-money', fields: ['id'] },
@@ -343,7 +345,7 @@ test('外部APIでPageを作成・更新し、仮ID付きノード編集を再�
   expect(parent.key).toBe(book.key)
   const initial = '外部APIで作成した本文'
   const body: EditableBody = {
-    schema_version: 4,
+    schema_version: 9,
     'doc-root': {
       type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title: '外部API' },
       children: [{ ...paragraph(initial), key: 'AAAAAAAAAAE', children: [{ type: 'text', key: 'AAAAAAAAAAI', text: initial }] }],
@@ -516,7 +518,8 @@ test('MCPのPATで検索した文書とセルを取得し、旧委任では検�
   expect(document.metadata).toMatchObject({ entry: { ...source.entry, workshop: null }, revision: source.revision })
   expect(document.body).toEqual(source.body)
   const cell = await call<TableCell<true>>(pat.token, 'get_node', { handle: restMatch.document_handle, node: restMatch.node_handle, format: 'json' })
-  expect(cell).toMatchObject({ type: 'table_cell', key: restMatch.node_handle, children: [{ type: 'text', text: cellText }] })
+  expect(cell).toMatchObject({ type: 'table_cell', key: restMatch.node_handle,
+    children: [{ type: 'paragraph', children: [{ type: 'text', text: cellText }] }] })
 
   const browserHeaders = mutationHeaders(origin)
   const delegation = await page.request.post(origin + api + '/search/delegations', { headers: browserHeaders, data: { book: book.key } })
@@ -731,13 +734,10 @@ test('公開HTTPSでツリー順、Tagの付与、委任の範囲をたどる', 
   expect(outsideGrant.result?.isError).toBe(true)
 })
 
-type DocumentLink = { href: string; label?: string }
-type LinkBody = Omit<EditableBody, 'schema_version'> & { schema_version: 5; metadata?: { links: DocumentLink[] } }
-
-function linkBody(title: string, lead: string, hrefs: string[] = []): LinkBody {
+function linkBody(title: string, lead: string, hrefs: string[] = []): EditableBody {
   const key = (index: number) => Buffer.from([0, 0, 0, 0, 0, 0, 0, index]).toString('base64url')
-  const body: LinkBody = {
-    schema_version: 5,
+  const body: EditableBody = {
+    schema_version: 9,
     'doc-root': {
       type: 'section', anchor: key(0), heading: { level: 1, title },
       children: [{ type: 'paragraph', key: key(1), children: [{ type: 'text', key: key(2), text: lead }] }],
@@ -768,7 +768,7 @@ test('公開RESTとMCPでリンクを双方向にたどり、文書ハンドル�
   const { relations: workshopRelations } = relationRequests(client, workshopHeaders)
   const outside = await resolve(client, workshopHeaders, { key: outsideKey })
 
-  async function createPage(id: string | null, title: string, body: LinkBody, descriptions: DocumentDescriptions = {}) {
+  async function createPage(id: string | null, title: string, body: EditableBody, descriptions: DocumentDescriptions = {}) {
     return json<SaveReceipt & { document_handle: string }>(await client.post(external + '/pages', {
       headers,
       data: { parent_handle: parent.handle, request_id: randomUUID(), id, title, body, ...descriptions },
@@ -867,11 +867,11 @@ test('公開RESTとMCPでリンクを双方向にたどり、文書ハンドル�
   expect((await workshopRelations(outside.handle, 'incoming_links')).items).toEqual([sourceItem])
 
   const replacement = await json<SaveReceipt>(await client.patch(documentPath(handle), {
-    headers, data: { request_id: randomUUID(), base_revision: saved.revision, body: { ...body, schema_version: 4 } },
+    headers, data: { request_id: randomUUID(), base_revision: saved.revision, body },
   }))
   const exportPath = documentPath(handle) + '/export?format=json'
-  const exported = await json<{ body: LinkBody }>(await client.get(exportPath, { headers }))
-  expect(exported.body).toMatchObject({ schema_version: 5, metadata: { links } })
+  const exported = await json<{ body: EditableBody }>(await client.get(exportPath, { headers }))
+  expect(exported.body).toMatchObject({ schema_version: 9, metadata: { links } })
 
   await library.restartContent()
   expect((await relations(handle, 'outgoing_links')).items.map(item => item.handle)).toEqual(targetHandles)
@@ -885,7 +885,7 @@ test('公開RESTとMCPでリンクを双方向にたどり、文書ハンドル�
   }))
   expect((await relations(handle, 'outgoing_links')).items.map(item => item.handle)).toEqual(targetHandles.slice(1))
   expect((await relations(explicit.document_handle, 'incoming_links')).items).toEqual([])
-  expect((await json<{ body: LinkBody }>(await client.get(exportPath, { headers }))).body.metadata?.links ?? []).toEqual([])
+  expect((await json<{ body: EditableBody }>(await client.get(exportPath, { headers }))).body.metadata?.links ?? []).toEqual([])
 })
 
 test('複数ホップのリンク列を最短距離で絞り、権限外の中継先を除く', async ({ page, library, client }) => {
