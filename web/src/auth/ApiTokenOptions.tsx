@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
 import { readerRoutes } from '../reader/api.ts'
 import { useResource } from '../reader/useResource.ts'
 import { AuthError, getIntegration, listApiTokens, revokeApiToken, type ApiToken, type ApiTokenPage, type IssuedApiToken, type VerifierProtocol } from './api.ts'
 import { DetailLink, Expiry, GrantDetails, permissions, TargetName, useBookTitles } from './GrantDetails.tsx'
-import { headingId, SettingsHeading } from './SettingsNavigation.tsx'
+import { headingId, scrollToHeading, SettingsHeading } from './SettingsNavigation.tsx'
 import { TokenIssueForm } from './TokenIssueForm.tsx'
-import { ExternalApiVerifier } from './ExternalApiVerifier.tsx'
+import type { ExternalApiVerifier } from './ExternalApiVerifier.tsx'
 
 type Props = {
   id: string
@@ -102,7 +102,6 @@ export function ApiTokenOptions({ id, busy, run, protocols, patId, openPat, clea
     }
   }
 
-  const verifierProps = { protocols, bearer: bearer.value, setBearer: (value: string) => setBearer({ value }), disabled: busy }
   return <div className="external-api-options">
     <section aria-labelledby={headingId(id, 'tokens')}>
       <SettingsHeading id={id} target="tokens" level={4} />
@@ -178,7 +177,40 @@ export function ApiTokenOptions({ id, busy, run, protocols, patId, openPat, clea
     {notice && <p role="status">{notice}</p>}
     {protocols.length > 0 && <section aria-labelledby={headingId(id, 'verifier')}>
       <SettingsHeading id={id} target="verifier" level={4} />
-      <ExternalApiVerifier {...verifierProps} />
+      <VerifierPanel id={id} protocols={protocols} bearer={bearer.value} setBearer={value => setBearer({ value })} disabled={busy} />
     </section>}
   </div>
+}
+
+function VerifierPanel({ id, ...props }: { id: string } & ComponentProps<typeof ExternalApiVerifier>) {
+  const [Verifier, setVerifier] = useState<typeof ExternalApiVerifier | 'failed'>()
+  useEffect(() => {
+    if (Verifier) return
+    let current = true
+    async function load() {
+      try {
+        const module = await import('./ExternalApiVerifier.tsx')
+        if (current) setVerifier(() => module.ExternalApiVerifier)
+      } catch {
+        if (current) setVerifier('failed')
+      }
+    }
+    void load()
+    return () => { current = false }
+  }, [Verifier])
+
+  // The shorter loading message can limit scrolling until the form is mounted.
+  useLayoutEffect(() => {
+    const heading = document.getElementById(headingId(id, 'verifier'))
+    if (Verifier && heading && heading === document.activeElement) scrollToHeading(heading)
+  }, [id, Verifier])
+
+  if (!Verifier) return <p role="status">API検証を読み込み中…</p>
+  if (Verifier === 'failed') return <p role="alert">API検証を読み込めませんでした。
+    <button type="button" disabled={props.disabled} onClick={() => {
+      document.getElementById(headingId(id, 'verifier'))?.focus({ preventScroll: true })
+      setVerifier(undefined)
+    }}>再試行</button>
+  </p>
+  return <Verifier {...props} />
 }

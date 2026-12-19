@@ -6,6 +6,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 
 const patPath = '/api/v1/auth/api-tokens'
 const externalPath = '/api/v1/external'
+const verifierChunk = '**/assets/ExternalApiVerifier-*'
 const token = 'sarc_pat_ui_fixture'
 const expiresAt = 2_000_000_000
 
@@ -72,12 +73,14 @@ test('PAT の範囲と権限を選び、発行時の表示とコピーから失�
   await options.getByRole('checkbox', { name: '書き込み' }).check()
   await issue.click()
   await expect(secret.getByText(token, { exact: true })).toBeVisible()
+  await expect(secret).toBeFocused()
   await expect(secret.locator('time')).toHaveAttribute('datetime', new Date(expiresAt * 1000).toISOString())
   await button(secret, 'コピー').click()
   await expect(options.getByText('トークンをコピーしました。')).toBeVisible()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(token)
   await button(secret, '検証に使う').click()
   await expect(bearer).toHaveValue(token)
+  await expect(heading(page, 'API検証')).toBeFocused()
   await button(secret, '表示を閉じる').click()
   await expect(secret).toHaveCount(0)
   await expect(options.getByText('Book · ' + book.title, { exact: true })).toBeVisible()
@@ -596,6 +599,11 @@ test('一覧の別ページにあるPATを直接開き、名前と権限を編�
     return route.fulfill({ status: 201, json: { id: secondId, token, expires_at: expiresAt } })
   })
   await page.route(library.url + '/api/v1/auth/options', route => route.fulfill({ json: { email_delivery_enabled: false, api_verifier_protocols: [] } }))
+  let requested = false
+  await page.route(verifierChunk, route => {
+    requested = true
+    return route.continue()
+  })
   await page.reload()
   const section = await openIntegrations(page)
   await section.getByRole('link', { name: '元のPATの設定を開く' }).click()
@@ -618,6 +626,7 @@ test('一覧の別ページにあるPATを直接開き、名前と権限を編�
   await expect(options.getByRole('link', { name: firstId })).toBeVisible()
   await expect(button(options, '検証に使う')).toHaveCount(0)
   await expect(options.getByRole('heading', { name: 'API検証', exact: true })).toHaveCount(0)
+  expect(requested).toBe(false)
   await button(options, '認証設定').click()
   await button(options, 'API設定').click()
   await expect(options.getByText(token, { exact: true })).toHaveCount(0)
@@ -641,6 +650,69 @@ test('一覧の別ページにあるPATを直接開き、名前と権限を編�
   await expect(options.getByText('このトークンはすでに失効しています。')).toBeVisible()
   await expect(detail).toContainText(secondId)
 })
+
+test('API検証の読み込み中に閉じて開き直し、発行したPATを検証欄に引き継ぐ', async ({ page, library }) => {
+  await page.setViewportSize({ width: 1000, height: 540 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const release = Promise.withResolvers<void>()
+  let requested = false
+  await page.route(library.url + patPath, route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { tokens: [] } })
+    : route.fulfill({ status: 201, json: { id: firstId, token, expires_at: expiresAt } }))
+  await page.route(verifierChunk + '.js', async route => {
+    requested = true
+    await release.promise
+    await route.continue()
+  })
+  const options = userOptions(page)
+  const target = heading(page, 'API検証')
+  const bearer = options.getByLabel('Bearer トークン')
+  try {
+    await page.reload()
+    await chooseAccountAction(page, 'オプション')
+    await expect(button(options, 'API検証')).toBeVisible()
+    expect(requested).toBe(false)
+    await button(options, 'API設定').click()
+    await expect.poll(() => requested).toBe(true)
+    await expect(options.getByText('API検証を読み込み中…')).toBeVisible()
+    await button(options, '閉じる').click()
+    await expect(options).toBeHidden()
+    await openExternalOptions(page)
+    await button(options, '新規発行').click()
+    await options.getByLabel('トークン名').fill('pending-verifier')
+    await options.getByLabel('対象の種類').selectOption('workshop')
+    await options.getByLabel('Workshop', { exact: true }).selectOption({ index: 1 })
+    await button(options, 'トークンを発行').click()
+    await button(options, '検証に使う').click()
+    await expect(target).toBeFocused()
+    await expect(bearer).toHaveCount(0)
+  } finally {
+    release.resolve()
+  }
+  await expect(bearer).toHaveValue(token)
+  await expect(target).toBeFocused()
+  await expect(target).toBeInViewport()
+  await expect(bearer).toBeInViewport()
+})
+
+for (const extension of ['js', 'css']) {
+  test(`API検証の読み込み失敗を通知し、PATの入力を保ったまま再試行できる (${extension})`, async ({ page, library: _library }) => {
+    const asset = verifierChunk + '.' + extension
+    await page.route(asset, route => route.abort())
+    const options = await openExternalOptions(page)
+    const alert = options.getByRole('alert').filter({ hasText: 'API検証を読み込めませんでした。' })
+    await expect(alert).toBeVisible()
+    await button(options, '新規発行').click()
+    const name = options.getByLabel('トークン名')
+    await name.fill('retry-test')
+    await page.unroute(asset)
+    await button(alert, '再試行').click()
+    await expect(options.getByLabel('Bearer トークン')).toBeEditable()
+    await expect(alert).toHaveCount(0)
+    await expect(name).toHaveValue('retry-test')
+    await expect(heading(page, 'API検証')).toBeFocused()
+  })
+}
 
 test('検証方式の取得失敗時にもPATを管理でき、再取得後にAPI検証を開ける', async ({ page, library }) => {
   await page.route(library.url + '/api/v1/auth/options', route => route.fulfill({ json: {

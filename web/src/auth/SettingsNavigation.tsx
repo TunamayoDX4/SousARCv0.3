@@ -25,6 +25,17 @@ export function headingId(id: string, target: SettingsTarget) {
   return id + '-' + target + '-heading'
 }
 
+export function scrollToHeading(destination: HTMLElement) {
+  const body = destination.closest<HTMLElement>('.window-widget__body')
+  if (!body) return
+  const top = body.scrollTop + destination.getBoundingClientRect().top - body.getBoundingClientRect().top
+    - parseFloat(getComputedStyle(body).paddingTop)
+  body.scrollTo({
+    top,
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+  })
+}
+
 export function SettingsHeading({ id, target, level }: { id: string; target: SettingsTarget; level: 3 | 4 | 5 }) {
   const Heading = level === 3 ? 'h3' : level === 4 ? 'h4' : 'h5'
   return <Heading id={headingId(id, target)} tabIndex={-1}>{labels[target]}</Heading>
@@ -46,15 +57,9 @@ export function SettingsNavigation({ id, selection, select, busy, verifier }: {
       setFolded(previous => ({ ...previous, [page]: false, ...(target === 'permissions' && { tokens: false }) }))
     }
     const destination = document.getElementById(headingId(id, target))
-    destination?.focus({ preventScroll: true })
-    const body = destination?.closest<HTMLElement>('.window-widget__body')
-    if (destination && body) {
-      const top = body.scrollTop + destination.getBoundingClientRect().top - body.getBoundingClientRect().top
-        - parseFloat(getComputedStyle(body).paddingTop)
-      body.scrollTo({
-        top,
-        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-      })
+    if (destination) {
+      destination.focus({ preventScroll: true })
+      scrollToHeading(destination)
     }
   }, [id, selection, target])
 
