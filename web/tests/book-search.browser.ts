@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createReadStream } from 'node:fs'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
@@ -60,6 +60,7 @@ serde_json = "1"
 sousarc-search = { path = ${JSON.stringify(search)} }
 ${dictDir ? `sousarc-lindera = { path = ${JSON.stringify(lindera)} }\n[features]\ndictionary = []\n` : ''}
 `)
+  await copyFile(resolve(web, '../Cargo.lock'), join(dir, 'Cargo.lock'))
   const native = spawnSync('cargo', [
     'run', '--quiet', '--manifest-path', manifest, ...(dictDir ? ['--features', 'dictionary'] : []),
   ], {
