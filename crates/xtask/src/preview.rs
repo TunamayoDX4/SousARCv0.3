@@ -39,7 +39,7 @@ pub(crate) fn execute(
       io_cause(&error),
       "SousARC の worktree が存在し、実行ユーザーがアクセスできることを確認してください。",
     )
-    .with_target(crate::display::path(&workspace))
+    .with_target(crate::display::path(workspace))
   })?;
   let requested = env::var_os("SOUSARC_ROOT_DIR")
     .map(PathBuf::from)
