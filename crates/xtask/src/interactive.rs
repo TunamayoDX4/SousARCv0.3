@@ -2,7 +2,10 @@ use crate::config::{
   self, Certificates, DEFAULT_DB_ENV, Database, TLS_FIELDS,
   valid_env_name,
 };
-use crate::{Cli, Component, PreviewAction, Task, update};
+use crate::{
+  Cli, Component, Options, PreviewAction, Target, Task,
+  system_destination,
+};
 use clap::CommandFactory;
 use std::{
   io::{self, BufRead, Write},
@@ -19,6 +22,51 @@ enum Operation {
   Help,
   Preview,
   GenConfig,
+  Prepare,
+  Verify,
+}
+
+pub(crate) const BUILD_TARGETS: [(&str, Component); 5] = [
+  ("両サーバーと Web", Component::All),
+  ("権威サーバー", Component::Authority),
+  ("コンテンツサーバーと Web", Component::Content),
+  ("両サーバーのみ", Component::Servers),
+  ("Web のみ", Component::Web),
+];
+
+pub(crate) const TARGETS: [(&str, Target); 3] = [
+  ("両サーバーと Web", Target::All),
+  ("権威サーバー", Target::Authority),
+  ("コンテンツサーバーと Web", Target::Content),
+];
+
+pub(crate) fn deployment_targets(
+  update: bool,
+) -> Vec<(&'static str, Option<Target>)> {
+  let mut choices = Vec::new();
+  if update {
+    choices.push(("配置済みの全サービス", None));
+  }
+  choices.extend(
+    TARGETS.map(|(label, target)| (label, Some(target))),
+  );
+  choices
+}
+
+pub(crate) fn profiles(
+  update: bool,
+) -> [(&'static str, bool); 2] {
+  [
+    (
+      if update {
+        "既存のプロファイルを引き継ぐ"
+      } else {
+        "debug"
+      },
+      false,
+    ),
+    ("release", true),
+  ]
 }
 
 pub(crate) fn choose_task(
@@ -33,8 +81,8 @@ pub(crate) fn choose_task(
   )?;
 
   let mut options = vec![
-    ("ビルド", Operation::Build),
-    ("新規インストール（配備先を作成）", Operation::Deploy),
+    ("開発用ビルド", Operation::Build),
+    ("本番用の新規配置・サービス追加", Operation::Deploy),
     ("開発用証明書を生成", Operation::DevCerts),
     ("WASM 往復試験", Operation::TestWasm),
     ("コマンドと引数の一覧", Operation::Help),
@@ -44,10 +92,10 @@ pub(crate) fn choose_task(
   }
   options.push(("設定ファイルを作成", Operation::GenConfig));
   // Append to preserve the existing operation numbers.
-  options.push((
-    "アップデート（サーバーと Web を更新）",
-    Operation::Update,
-  ));
+  options.push(("配備済みサービスの更新", Operation::Update));
+  options
+    .push(("システム用の成果物を準備", Operation::Prepare));
+  options.push(("配備の検証", Operation::Verify));
 
   loop {
     let Some(operation) = dialog
@@ -56,19 +104,17 @@ pub(crate) fn choose_task(
       return Ok(None);
     };
     match operation {
-      Operation::Build => return dialog.build(),
-      Operation::Update => return dialog.update(root),
-      Operation::Deploy => {
+      Operation::Build => return dialog.build(root),
+      Operation::Update => return dialog.deploy(root, true),
+      Operation::Deploy => return dialog.deploy(root, false),
+      Operation::Prepare => return dialog.prepare(root),
+      Operation::Verify => {
         let Some(dest) =
-          dialog.directory("配備先の新規ディレクトリ")?
+          dialog.directory("検証する配備ルート")?
         else {
           return Ok(None);
         };
-        return Ok(
-          dialog
-            .profile()?
-            .map(|release| Task::Deploy { dest, release }),
-        );
+        return dialog.confirm(root, Task::Verify { dest });
       }
       Operation::DevCerts => {
         return Ok(
@@ -80,7 +126,7 @@ pub(crate) fn choose_task(
       Operation::TestWasm => return Ok(Some(Task::TestWasm)),
       Operation::GenConfig => {
         let dir =
-          dialog.directory("設定の出力先ディレクトリ")?;
+          dialog.directory("設定を作成する配備ルート")?;
         return Ok(dir.map(|dir| Task::GenConfig {
           dir,
           interactive: true,
@@ -277,81 +323,241 @@ impl<R: BufRead, W: Write> Dialog<R, W> {
     Ok(None)
   }
 
-  fn profile(&mut self) -> io::Result<Option<bool>> {
+  fn profile(
+    &mut self,
+    update: bool,
+  ) -> io::Result<Option<bool>> {
     self.select(
-      "サーバーのビルドプロファイルを選んでください。",
-      &[("debug", false), ("release", true)],
+      "ビルドプロファイルを選んでください。",
+      &profiles(update),
     )
   }
 
-  fn update(
+  fn confirm(
     &mut self,
     root: &Path,
+    task: Task,
   ) -> io::Result<Option<Task>> {
-    let Some(release) = self.profile()? else {
-      return Ok(None);
-    };
-    let profile = if release { "release" } else { "debug" };
-    let Some(bin) = self.ask(&format!(
-      "バイナリの出力先（空欄で target/{profile}）"
-    ))?
-    else {
-      return Ok(None);
-    };
-    let Some(web) =
-      self.ask("Web の出力先（空欄で web/dist）")?
-    else {
-      return Ok(None);
-    };
-    let options =
-      update::Options::from_input(release, &bin, &web);
-    writeln!(self.output, "{}", options.summary(root))?;
+    writeln!(self.output, "{}", summary(root, &task))?;
     Ok(
       self
         .select(
-          "更新内容を確認してください。",
+          "実行内容を確認してください。",
           &[("実行", ())],
         )?
-        .map(|()| Task::Update(options)),
+        .map(|()| task),
     )
   }
 
-  fn build(&mut self) -> io::Result<Option<Task>> {
-    let Some(component) = self.select(
-      "ビルド対象を選んでください。",
-      &[
-        ("サーバーと Web", Component::All),
-        ("サーバーのみ", Component::Servers),
-        ("Web のみ", Component::Web),
-      ],
+  fn deploy(
+    &mut self,
+    root: &Path,
+    update: bool,
+  ) -> io::Result<Option<Task>> {
+    let Some(dest) = self.directory(
+      "配備ルート（/ には管理者権限と準備物が必要）",
     )?
     else {
       return Ok(None);
     };
-    let release = if matches!(component, Component::Web) {
-      false
-    } else {
-      let Some(release) = self.profile()? else {
-        return Ok(None);
-      };
-      release
-    };
-    let web_out_dir = if matches!(component, Component::Servers)
-    {
-      None
-    } else {
-      let Some(path) =
-        self.ask("Web の出力先（空欄で web/dist）")?
+    let options = if system_destination(&dest) {
+      let Some(from) =
+        self.directory("準備物のディレクトリ")?
       else {
         return Ok(None);
       };
-      (!path.is_empty()).then(|| PathBuf::from(path))
+      let Some(digest) =
+        self.ask("準備物の SHA-256（空欄で省略）")?
+      else {
+        return Ok(None);
+      };
+      Options {
+        target: None,
+        dest,
+        release: false,
+        from: Some(from),
+        sha256: (!digest.is_empty()).then_some(digest),
+      }
+    } else {
+      let Some(target) = self.select(
+        "対象を選んでください。",
+        &deployment_targets(update),
+      )?
+      else {
+        return Ok(None);
+      };
+      let Some(release) = self.profile(update)? else {
+        return Ok(None);
+      };
+      Options {
+        target,
+        dest,
+        release,
+        from: None,
+        sha256: None,
+      }
     };
-    Ok(Some(Task::Build {
+    let task = if update {
+      Task::Update(options)
+    } else {
+      Task::Deploy(options)
+    };
+    self.confirm(root, task)
+  }
+
+  fn build(&mut self, root: &Path) -> io::Result<Option<Task>> {
+    let Some(component) = self
+      .select("ビルド対象を選んでください。", &BUILD_TARGETS)?
+    else {
+      return Ok(None);
+    };
+    let Some(release) = self.profile(false)? else {
+      return Ok(None);
+    };
+    let Some(path) =
+      self.ask("開発用配備ルート（空欄で .sousarc/dev）")?
+    else {
+      return Ok(None);
+    };
+    let dest = (!path.is_empty()).then(|| PathBuf::from(path));
+    self.confirm(
+      root,
+      Task::Build {
+        component,
+        release,
+        dest,
+      },
+    )
+  }
+
+  fn prepare(
+    &mut self,
+    root: &Path,
+  ) -> io::Result<Option<Task>> {
+    let Some(target) = self
+      .select("準備する対象を選んでください。", &TARGETS)?
+    else {
+      return Ok(None);
+    };
+    let Some(release) = self.profile(false)? else {
+      return Ok(None);
+    };
+    let Some(out) =
+      self.directory("準備物の新規出力先ディレクトリ")?
+    else {
+      return Ok(None);
+    };
+    self.confirm(
+      root,
+      Task::Prepare {
+        target,
+        out,
+        release,
+      },
+    )
+  }
+}
+
+pub(crate) fn summary(root: &Path, task: &Task) -> String {
+  let profile =
+    |release| if release { "release" } else { "debug" };
+  match task {
+    Task::Build {
       component,
       release,
-      web_out_dir,
-    }))
+      dest,
+    } => {
+      let dir = dest.clone().unwrap_or_else(|| {
+        root.join(sousarc_layout::DEFAULT_ROOT)
+      });
+      format!(
+        "開発用ビルド\n対象  {}\nプロファイル  {}\n配備ルート  {}",
+        component.label(),
+        profile(*release),
+        dir.display()
+      )
+    }
+    Task::Deploy(options) | Task::Update(options) => {
+      let update = matches!(task, Task::Update(_));
+      let command = if update {
+        "配備済みサービスの更新"
+      } else {
+        "本番用の新規配置・サービス追加"
+      };
+      let mut summary = format!(
+        "{command}\n配備ルート  {}",
+        options.dest.display()
+      );
+      if let Some(from) = &options.from {
+        summary.push_str(&format!("\n準備物  {}\n対象・プロファイルは準備物に従います。\n/ への適用には管理者権限が必要です。", from.display()));
+        if let Some(digest) = &options.sha256 {
+          summary.push_str(&format!("\nSHA-256  {digest}"));
+        }
+      } else {
+        let target = options
+          .target
+          .map(Target::label)
+          .unwrap_or(if update {
+            "配置済みの全サービス"
+          } else {
+            "all"
+          });
+        let profile = if update && !options.release {
+          "既存のプロファイルを引き継ぐ"
+        } else {
+          profile(options.release)
+        };
+        summary.push_str(&format!(
+          "\n対象  {target}\nプロファイル  {profile}"
+        ));
+      }
+      if update {
+        summary.push_str(
+          "\n稼働中のサービスの停止・起動は行いません。",
+        );
+      }
+      summary
+    }
+    Task::Prepare {
+      target,
+      out,
+      release,
+    } => format!(
+      "システム用の成果物を準備\n対象  {}\nプロファイル  {}\n出力先  {}",
+      target.label(),
+      profile(*release),
+      out.display()
+    ),
+    Task::Verify { dest } => format!(
+      "配備された全サービスの鍵・署名・配置・権限を検証\n配備ルート  {}",
+      dest.display()
+    ),
+    Task::DevCerts { dir } => format!(
+      "localhost 用の開発証明書と秘密鍵を生成\n保存先  {}",
+      dir.display()
+    ),
+    Task::TestWasm => {
+      "SSDF の Rust・WASM・Node.js 間の往復試験を実行します。"
+        .into()
+    }
+    Task::Preview { action } => format!(
+      "Linux の systemd ユーザープレビュー\n{}",
+      match action {
+        PreviewAction::Status =>
+          "権威・コンテンツの状態を確認します。",
+        PreviewAction::Start => "両サーバーを起動します。",
+        PreviewAction::Stop => "両サーバーを停止します。",
+        PreviewAction::Restart => "両サーバーを再起動します。",
+        PreviewAction::Deploy =>
+          "ビルド後、稼働中の成果物を更新し、プレビューを起動します。",
+      }
+    ),
+    Task::GenConfig { .. } => {
+      unreachable!("configuration has its own review")
+    }
+    Task::VerifyExternalApi(_) => unreachable!(
+      "external API verification is command-line only"
+    ),
   }
 }
 
@@ -359,53 +565,125 @@ impl<R: BufRead, W: Write> Dialog<R, W> {
 mod tests {
   use super::*;
 
+  fn update_number() -> usize {
+    if cfg!(target_os = "linux") { 8 } else { 7 }
+  }
+
   #[test]
-  fn selects_build_profile_and_web_directory() -> io::Result<()>
-  {
-    let mut output = Vec::new();
-    let answers = "1\n1\n2\n出力先 with spaces\n";
-    let task = choose_task(
-      Path::new("."),
-      answers.as_bytes(),
-      &mut output,
-    )?;
-    assert!(matches!(
-      task,
-      Some(Task::Build {
-        component: Component::All,
-        release: true,
-        web_out_dir: Some(ref path),
-      }) if path == &PathBuf::from("出力先 with spaces")
-    ));
-    assert!(
-      String::from_utf8(output)
-        .unwrap()
-        .contains("cargo xtask help")
-    );
+  fn selects_each_development_component_and_profile()
+  -> io::Result<()> {
+    let root = Path::new("workspace");
+    for (index, (_, component)) in
+      BUILD_TARGETS.into_iter().enumerate()
+    {
+      for (release, path) in
+        [(true, "出力先 with spaces"), (false, "")]
+      {
+        let mut output = Vec::new();
+        let answers = format!(
+          "1\n{}\n{}\n{path}\n1\n",
+          index + 1,
+          usize::from(release) + 1
+        );
+        let task =
+          choose_task(root, answers.as_bytes(), &mut output)?;
+        assert!(
+          matches!(task, Some(Task::Build { component: selected, release: selected_release, dest })
+          if component == selected && release == selected_release && dest == (!path.is_empty()).then(|| PathBuf::from(path)))
+        );
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains("cargo xtask help"));
+        let expected = if path.is_empty() {
+          root.join(sousarc_layout::DEFAULT_ROOT)
+        } else {
+          PathBuf::from(path)
+        };
+        assert!(output.contains(expected.to_str().unwrap()));
+      }
+    }
     Ok(())
   }
 
   #[test]
-  fn update_requires_confirmation_after_both_paths()
+  fn update_preserves_profile_and_requires_confirmation()
   -> io::Result<()> {
     let root = Path::new("workspace");
-    let number = if cfg!(target_os = "linux") { 8 } else { 7 };
     for confirm in ["", "0\n", "1\n"] {
       let mut output = Vec::new();
-      let answers =
-        format!("{number}\n2\n\n公開 Web\n{confirm}");
+      let answers = format!(
+        "{}\n配備 先\n1\n1\n{confirm}",
+        update_number()
+      );
       let task =
         choose_task(root, answers.as_bytes(), &mut output)?;
+      if confirm == "1\n" {
+        assert!(
+          matches!(task, Some(Task::Update(Options { target: None, release: false, dest, from: None, sha256: None })) if dest == Path::new("配備 先"))
+        );
+      } else {
+        assert!(task.is_none());
+      }
+      let output = String::from_utf8(output).unwrap();
+      assert!(output.contains("既存のプロファイルを引き継ぐ"));
+      assert!(output.contains("配備 先"));
+      assert!(output.contains("停止・起動は行いません"));
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn selects_production_prepare_and_verify_options()
+  -> io::Result<()> {
+    let root = Path::new("workspace");
+    let select = |answers: &str| {
+      choose_task(root, answers.as_bytes(), io::sink())
+    };
+    assert!(
+      matches!(select("2\n配備 先\n2\n2\n1\n")?, Some(Task::Deploy(Options { target: Some(Target::Authority), release: true, dest, from: None, sha256: None })) if dest == Path::new("配備 先"))
+    );
+    assert!(matches!(
+      select(&format!(
+        "{}\n配備 先\n4\n2\n1\n",
+        update_number()
+      ))?,
+      Some(Task::Update(Options {
+        target: Some(Target::Content),
+        release: true,
+        ..
+      }))
+    ));
+    assert!(
+      matches!(select(&format!("{}\n3\n2\n準備 先\n1\n", update_number() + 1))?, Some(Task::Prepare { target: Target::Content, release: true, out }) if out == Path::new("準備 先"))
+    );
+    assert!(
+      matches!(select(&format!("{}\n配備 先\n1\n", update_number() + 2))?, Some(Task::Verify { dest }) if dest == Path::new("配備 先"))
+    );
+    Ok(())
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn system_install_inherits_target_and_profile_from_bundle()
+  -> io::Result<()> {
+    let digest = "a".repeat(64);
+    for (number, expected_update) in
+      [(2, false), (update_number(), true)]
+    {
+      let answers =
+        format!("{number}\n/\n準備 物\n{digest}\n1\n");
+      let task = choose_task(
+        Path::new("."),
+        answers.as_bytes(),
+        io::sink(),
+      )?;
       assert_eq!(
         matches!(task, Some(Task::Update(_))),
-        confirm == "1\n"
+        expected_update
       );
-      let output = String::from_utf8(output).unwrap();
-      assert!(output.contains(
-        root.join("target/release").to_str().unwrap()
-      ));
-      assert!(output.contains("公開 Web"));
-      assert!(output.contains("停止・起動は行いません"));
+      assert!(
+        matches!(task, Some(Task::Deploy(options) | Task::Update(options))
+        if options.dest == Path::new("/") && options.from.as_deref() == Some(Path::new("準備 物")) && options.sha256.as_deref() == Some(digest.as_str()) && options.target.is_none() && !options.release)
+      );
     }
     Ok(())
   }

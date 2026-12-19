@@ -9,12 +9,12 @@ mod permissions;
 #[cfg(target_os = "linux")]
 mod preview;
 mod tui;
-mod update;
 mod verify_external_api;
 mod wizard;
 
 use anyhow::{Context, Result, bail, ensure};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Parser, Subcommand};
+use distribution::{Component, Options, Target};
 use std::{
   env, fs,
   fs::{File, TryLockError},
@@ -39,26 +39,44 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Task {
-  /// Build the servers and Web client (or select one component).
+  /// Build into a development root (default: .sousarc/dev).
+  ///
+  /// The content component includes Web. The servers component builds both
+  /// server binaries and the web component builds only the frontend.
   Build {
     #[arg(value_enum, default_value = "all")]
     component: Component,
     /// Optimize the native server binaries.
     #[arg(long)]
     release: bool,
-    /// Put the Web client in a new directory instead of web/dist.
+    /// Development root.
     #[arg(long, value_name = "DIR")]
-    web_out_dir: Option<PathBuf>,
+    dest: Option<PathBuf>,
   },
-  /// Build both servers and the Web client into a new deployment directory.
-  Deploy {
+  /// Install services into a production root.
+  ///
+  /// For --dest /, run a trusted built xtask as root with --from DIR.
+  Deploy(Options),
+  /// Update installed services without restarting them.
+  ///
+  /// For --dest /, run a trusted built xtask as root with --from DIR.
+  Update(Options),
+  /// Prepare artifacts for installation into the system root.
+  Prepare {
+    #[arg(value_enum, default_value = "all")]
+    target: Target,
+    /// New directory in which to prepare the bundle.
     #[arg(long, value_name = "DIR")]
-    dest: PathBuf,
+    out: PathBuf,
+    /// Optimize the native server binaries.
     #[arg(long)]
     release: bool,
   },
-  /// Build and replace both servers and the Web client without restarting services.
-  Update(update::Options),
+  /// Verify all installed services, signatures, keys and permissions.
+  Verify {
+    #[arg(long, value_name = "DIR")]
+    dest: PathBuf,
+  },
   /// Manage the existing Linux systemd user preview.
   Preview {
     #[command(subcommand)]
@@ -66,7 +84,7 @@ enum Task {
   },
   /// Generate development certificates in the given directory.
   DevCerts { dir: PathBuf },
-  /// Generate authority.toml and content.toml with local development defaults.
+  /// Generate authority-server.toml and content-server.toml under DIR/etc/sousarc/<role>/.
   GenConfig {
     dir: PathBuf,
     /// Choose storage and TLS settings interactively.
@@ -79,13 +97,22 @@ enum Task {
   VerifyExternalApi(verify_external_api::Options),
 }
 
-#[derive(
-  Clone, Copy, Debug, Hash, PartialEq, Eq, ValueEnum,
-)]
-enum Component {
-  All,
-  Servers,
-  Web,
+impl Task {
+  fn without_workspace(&self) -> bool {
+    match self {
+      Self::Deploy(options) | Self::Update(options) => {
+        options.from.is_some()
+          || system_destination(&options.dest)
+      }
+      Self::Verify { .. } => true,
+      _ => false,
+    }
+  }
+}
+
+fn system_destination(dest: &Path) -> bool {
+  std::path::absolute(dest)
+    .is_ok_and(|path| path.parent().is_none())
 }
 
 #[derive(
@@ -158,8 +185,10 @@ fn is_preview_startup(task: &Task) -> bool {
 }
 
 fn workspace(task: Option<&Task>) -> Result<PathBuf> {
-  #[cfg(not(target_os = "linux"))]
-  let _ = task;
+  if task.is_some_and(Task::without_workspace) {
+    // Bundle application and verification do not use a source tree.
+    return Ok(PathBuf::new());
+  }
   let directory = env::current_dir();
   #[cfg(target_os = "linux")]
   if task.is_some_and(is_preview_startup) {
@@ -197,6 +226,7 @@ fn workspace_root(directory: &Path) -> Option<&Path> {
 
 fn execute(root: &Path, task: &Task) -> Result<()> {
   let _lock = match task {
+    task if task.without_workspace() => None,
     Task::DevCerts { .. }
     | Task::GenConfig { .. }
     | Task::VerifyExternalApi(_)
@@ -221,17 +251,25 @@ fn execute(root: &Path, task: &Task) -> Result<()> {
     Task::Build {
       component,
       release,
-      web_out_dir,
-    } => build::build(
+      dest,
+    } => distribution::develop(
       root,
+      dest.as_deref(),
       *component,
       *release,
-      web_out_dir.as_deref(),
     ),
-    Task::Deploy { dest, release } => {
-      build::deploy(root, dest, *release)
+    Task::Deploy(options) => {
+      distribution::deploy(root, options, false)
     }
-    Task::Update(options) => options.run(root),
+    Task::Update(options) => {
+      distribution::deploy(root, options, true)
+    }
+    Task::Prepare {
+      target,
+      out,
+      release,
+    } => distribution::prepare(root, out, *target, *release),
+    Task::Verify { dest } => distribution::verify(dest),
     Task::TestWasm => build::test_wasm(root),
     Task::VerifyExternalApi(options) => {
       verify_external_api::run(options)
@@ -318,5 +356,176 @@ fn check_absent(path: &Path) -> Result<()> {
     }
     Err(error) => Err(error)
       .with_context(|| format!("Check {}", path.display())),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn parse(args: &[&str]) -> Task {
+    Cli::try_parse_from(
+      std::iter::once("xtask").chain(args.iter().copied()),
+    )
+    .unwrap()
+    .task
+  }
+
+  #[test]
+  fn build_and_prepare_select_supported_targets() {
+    assert!(matches!(
+      parse(&["build"]),
+      Task::Build {
+        component: Component::All,
+        release: false,
+        dest: None
+      }
+    ));
+    for (_, component) in interactive::BUILD_TARGETS {
+      assert!(
+        matches!(parse(&["build", component.label(), "--dest", "dev root", "--release"]), Task::Build { component: selected, release: true, dest: Some(dest) } if selected == component && dest == Path::new("dev root"))
+      );
+    }
+    assert!(
+      matches!(parse(&["prepare", "--out", "bundle"]), Task::Prepare { target: Target::All, release: false, out } if out == Path::new("bundle"))
+    );
+    for (_, target) in interactive::TARGETS {
+      assert!(
+        matches!(parse(&["prepare", target.label(), "--out", "bundle", "--release"]), Task::Prepare { target: selected, release: true, out } if selected == target && out == Path::new("bundle"))
+      );
+    }
+  }
+
+  #[test]
+  fn deployment_commands_preserve_defaults_and_explicit_options()
+   {
+    for command in ["deploy", "update"] {
+      let task = parse(&[command, "--dest", "production"]);
+      assert_eq!(
+        matches!(task, Task::Update(_)),
+        command == "update"
+      );
+      assert!(!task.without_workspace());
+      assert!(
+        matches!(task, Task::Deploy(options) | Task::Update(options) if options.target.is_none() && !options.release && options.from.is_none() && options.sha256.is_none() && options.dest == Path::new("production"))
+      );
+      for (_, target) in interactive::TARGETS {
+        assert!(
+          matches!(parse(&[command, target.label(), "--dest", "production", "--release"]), Task::Deploy(options) | Task::Update(options) if options.target == Some(target) && options.release)
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn old_flags_and_invalid_targets_are_rejected() {
+    for args in [
+      &["build", "--web-out-dir", "dir"][..],
+      &["update", "--dest", "dir", "--bin-out-dir", "bin"],
+      &["update", "--dest", "dir", "--web-out-dir", "web"],
+      &["deploy", "web", "--dest", "dir"],
+      &["update", "servers", "--dest", "dir"],
+      &["prepare", "servers", "--out", "dir"],
+      &["deploy", "--dest", "dir", "--sha256", "hex"],
+      &[
+        "deploy",
+        "--dest",
+        "/",
+        "--release",
+        "--from",
+        "bundle",
+      ],
+      &["deploy"],
+      &["update"],
+      &["prepare"],
+      &["verify"],
+    ] {
+      assert!(
+        Cli::try_parse_from(
+          std::iter::once("xtask").chain(args.iter().copied())
+        )
+        .is_err(),
+        "accepted {args:?}"
+      );
+    }
+  }
+
+  #[test]
+  fn source_independent_commands_skip_workspace_lookup()
+  -> Result<()> {
+    let digest = "a".repeat(64);
+    for command in ["deploy", "update"] {
+      let task = parse(&[
+        command, "--dest", "/", "--from", "bundle", "--sha256",
+        &digest,
+      ]);
+      assert!(task.without_workspace());
+      assert!(workspace(Some(&task))?.as_os_str().is_empty());
+      assert!(
+        matches!(task, Task::Deploy(options) | Task::Update(options) if options.target.is_none() && !options.release && options.from.as_deref() == Some(Path::new("bundle")) && options.sha256.as_deref() == Some(digest.as_str()))
+      );
+      #[cfg(unix)]
+      assert!(
+        parse(&[command, "--dest", "/"]).without_workspace()
+      );
+    }
+    let task = parse(&["verify", "--dest", "production"]);
+    assert!(
+      matches!(task, Task::Verify { ref dest } if dest == Path::new("production"))
+    );
+    assert!(workspace(Some(&task))?.as_os_str().is_empty());
+    Ok(())
+  }
+
+  #[test]
+  fn workspace_lock_remains_required_only_for_source_operations()
+  -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let _locked =
+      lock(&root.join("target/xtask/workspace.lock"))?;
+    let dest = root.join("missing");
+    let dest_arg = dest.to_str().context("test path")?;
+    let error =
+      execute(root, &parse(&["verify", "--dest", dest_arg]))
+        .unwrap_err();
+    assert!(
+      error
+        .to_string()
+        .contains("配備済みのサーバーがありません"),
+      "{error:#}"
+    );
+    for command in ["deploy", "update"] {
+      let error = execute(
+        root,
+        &parse(&[
+          command, "--dest", dest_arg, "--from", "bundle",
+        ]),
+      )
+      .unwrap_err();
+      assert!(
+        error.to_string().contains("--from は / への配備専用"),
+        "{error:#}"
+      );
+      let error =
+        execute(root, &parse(&[command, "--dest", dest_arg]))
+          .unwrap_err();
+      assert!(
+        error.to_string().contains("already using"),
+        "{error:#}"
+      );
+    }
+    for task in [
+      parse(&["build"]),
+      parse(&["prepare", "--out", dest_arg]),
+    ] {
+      let error = execute(root, &task).unwrap_err();
+      assert!(
+        error.to_string().contains("already using"),
+        "{error:#}"
+      );
+    }
+    assert!(!dest.exists());
+    Ok(())
   }
 }

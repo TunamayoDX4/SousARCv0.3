@@ -1,8 +1,12 @@
 use crate::{
-  Cli, Component, PreviewAction, Task, check_absent, config,
+  Cli, Component, Options, PreviewAction, Target, Task, config,
   execute,
+  interactive::{
+    BUILD_TARGETS, TARGETS, deployment_targets, profiles,
+    summary,
+  },
+  system_destination,
   tui::{self, View},
-  update,
   wizard::{ConfigForm, Navigation},
 };
 use anyhow::{Result, ensure};
@@ -13,10 +17,7 @@ use ratatui::{
   text::Line,
   widgets::{Paragraph, Wrap},
 };
-use std::{
-  collections::HashMap,
-  path::{Path, PathBuf},
-};
+use std::{collections::HashMap, path::Path};
 use tui_input::Input;
 
 pub(crate) fn run(root: &Path) -> Result<()> {
@@ -41,11 +42,75 @@ enum Selected {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Job {
   Build(Component, bool),
-  Deploy(bool),
-  Update(bool),
+  Deploy {
+    update: bool,
+    target: Option<Target>,
+    release: bool,
+  },
+  Bundle {
+    update: bool,
+  },
+  Prepare(Target, bool),
+  Verify,
   Certs,
   TestWasm,
   Preview(PreviewAction),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Field {
+  BuildDir,
+  DeployDir(bool),
+  BundleDir(bool),
+  Digest(bool),
+  PrepareDir,
+  VerifyDir,
+  CertDir,
+}
+
+impl Field {
+  fn title(self) -> &'static str {
+    match self {
+      Self::BuildDir => "開発用配備ルート",
+      Self::DeployDir(_) => "配備ルート",
+      Self::BundleDir(_) => "準備物のディレクトリ",
+      Self::Digest(_) => "準備物の SHA-256",
+      Self::PrepareDir => "準備物の出力先",
+      Self::VerifyDir => "検証する配備ルート",
+      Self::CertDir => "開発用証明書の出力先",
+    }
+  }
+
+  fn hint(self) -> &'static str {
+    match self {
+      Self::BuildDir => {
+        "空欄で .sousarc/dev を使用します。別の開発用ルートも指定できます。"
+      }
+      Self::DeployDir(false) => {
+        "本番用の配備先を指定します。別サービスの追加もできます。/ には管理者権限と準備物が必要です。"
+      }
+      Self::DeployDir(true) => {
+        "更新する配備ルートを指定します。/ には管理者権限と準備物が必要です。"
+      }
+      Self::BundleDir(_) => {
+        "prepare で準備した成果物のディレクトリを指定します。"
+      }
+      Self::Digest(_) => {
+        "prepare が表示した SHA-256 を指定すると準備物を照合します。空欄で省略できます。"
+      }
+      Self::PrepareDir => {
+        "システム用の成果物を保存する新規ディレクトリを指定します。"
+      }
+      Self::VerifyDir => "検証する配備ルートを指定します。",
+      Self::CertDir => {
+        "localhost 用の証明書と秘密鍵を保存するディレクトリを指定します。"
+      }
+    }
+  }
+
+  fn optional(self) -> bool {
+    matches!(self, Self::BuildDir | Self::Digest(_))
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -54,15 +119,15 @@ enum Page {
   Delivery,
   Verify,
   Manage,
-  Target,
+  BuildTarget,
   BuildProfile(Component),
-  WebDir(Component, bool),
-  DeployDir,
-  DeployProfile,
-  UpdateProfile,
-  UpdateBin(bool),
-  UpdateWeb(bool),
-  CertDir,
+  DeployTarget(bool),
+  DeployProfile(bool, Option<Target>),
+  PrepareTarget,
+  PrepareProfile(Target),
+  Input(Field, Job),
+  DeployDir(bool),
+  BundleDir(bool),
   Preview,
   Config,
   Review(Job),
@@ -71,7 +136,6 @@ enum Page {
 
 impl Page {
   fn choices(self) -> Vec<(&'static str, Self)> {
-    use Component::{All, Servers, Web};
     use Page::*;
     match self {
       Home => vec![
@@ -81,46 +145,76 @@ impl Page {
         ("コマンドと引数の一覧", Help),
       ],
       Delivery => vec![
-        ("ビルド", Target),
-        ("新規インストール（配備先を作成）", DeployDir),
-        (
-          "アップデート（サーバーと Web を更新）",
-          UpdateProfile,
-        ),
+        ("開発用ビルド", BuildTarget),
+        ("本番用の新規配置・サービス追加", DeployDir(false)),
+        ("配備済みサービスの更新", DeployDir(true)),
+        ("システム用の成果物を準備", PrepareTarget),
       ],
-      Verify => {
-        vec![("SSDF の WASM 往復試験", Review(Job::TestWasm))]
-      }
+      Verify => vec![
+        ("SSDF の WASM 往復試験", Review(Job::TestWasm)),
+        ("配備の検証", Input(Field::VerifyDir, Job::Verify)),
+      ],
       Manage => {
         let mut items = vec![
           ("設定ファイルを作成", Config),
-          ("開発用証明書を生成", CertDir),
+          (
+            "開発用証明書を生成",
+            Input(Field::CertDir, Job::Certs),
+          ),
         ];
         if cfg!(target_os = "linux") {
           items.push(("systemd プレビューを管理", Preview));
         }
         items
       }
-      Target => vec![
-        ("サーバーと Web", BuildProfile(All)),
-        ("サーバーのみ", BuildProfile(Servers)),
-        ("Web のみ", WebDir(Web, false)),
-      ],
-      BuildProfile(component) => {
-        let next = |release| match component {
-          Servers => Review(Job::Build(Servers, release)),
-          _ => WebDir(component, release),
-        };
-        vec![("debug", next(false)), ("release", next(true))]
-      }
-      DeployProfile => vec![
-        ("debug", Review(Job::Deploy(false))),
-        ("release", Review(Job::Deploy(true))),
-      ],
-      UpdateProfile => vec![
-        ("debug", UpdateBin(false)),
-        ("release", UpdateBin(true)),
-      ],
+      BuildTarget => BUILD_TARGETS
+        .map(|(label, component)| {
+          (label, BuildProfile(component))
+        })
+        .into(),
+      BuildProfile(component) => profiles(false)
+        .map(|(label, release)| {
+          (
+            label,
+            Input(
+              Field::BuildDir,
+              Job::Build(component, release),
+            ),
+          )
+        })
+        .into(),
+      DeployTarget(update) => deployment_targets(update)
+        .into_iter()
+        .map(|(label, target)| {
+          (label, DeployProfile(update, target))
+        })
+        .collect(),
+      DeployProfile(update, target) => profiles(update)
+        .map(|(label, release)| {
+          (
+            label,
+            Review(Job::Deploy {
+              update,
+              target,
+              release,
+            }),
+          )
+        })
+        .into(),
+      PrepareTarget => TARGETS
+        .map(|(label, target)| (label, PrepareProfile(target)))
+        .into(),
+      PrepareProfile(target) => profiles(false)
+        .map(|(label, release)| {
+          (
+            label,
+            Input(
+              Field::PrepareDir,
+              Job::Prepare(target, release),
+            ),
+          )
+        })
+        .into(),
       Preview => [
         ("状態を確認", PreviewAction::Status),
         ("起動", PreviewAction::Start),
@@ -136,21 +230,34 @@ impl Page {
     }
   }
 
+  fn field(self) -> Option<Field> {
+    match self {
+      Self::Input(field, _) => Some(field),
+      Self::DeployDir(update) => Some(Field::DeployDir(update)),
+      Self::BundleDir(update) => Some(Field::BundleDir(update)),
+      _ => None,
+    }
+  }
+
   fn title(self) -> &'static str {
     match self {
       Self::Home => "作業メニュー",
       Self::Delivery => "ビルド・デプロイ",
       Self::Verify => "検証",
       Self::Manage => "管理",
-      Self::Target => "ビルド対象",
+      Self::BuildTarget
+      | Self::DeployTarget(_)
+      | Self::PrepareTarget => "対象を選択",
       Self::BuildProfile(_)
-      | Self::DeployProfile
-      | Self::UpdateProfile => "サーバーのビルドプロファイル",
-      Self::WebDir(..) => "Web の出力先",
-      Self::DeployDir => "インストール先",
-      Self::UpdateBin(_) => "アップデート先（バイナリ）",
-      Self::UpdateWeb(_) => "アップデート先（Web）",
-      Self::CertDir => "開発用証明書の出力先",
+      | Self::DeployProfile(..)
+      | Self::PrepareProfile(_) => "ビルドプロファイル",
+      Self::Input(field, _) => field.title(),
+      Self::DeployDir(update) => {
+        Field::DeployDir(update).title()
+      }
+      Self::BundleDir(update) => {
+        Field::BundleDir(update).title()
+      }
       Self::Preview => "systemd プレビュー",
       Self::Config => "設定ファイルを作成",
       Self::Review(_) => "実行内容を確認",
@@ -163,11 +270,7 @@ struct Menu<'a> {
   root: &'a Path,
   history: Vec<Page>,
   cursors: HashMap<Page, usize>,
-  web_dir: Input,
-  deploy_dir: Input,
-  update_bin: Input,
-  update_web: Input,
-  cert_dir: Input,
+  inputs: HashMap<Field, Input>,
   config: Option<ConfigForm>,
   help: String,
   help_scroll: usize,
@@ -180,11 +283,7 @@ impl<'a> Menu<'a> {
       root,
       history: vec![Page::Home],
       cursors: HashMap::new(),
-      web_dir: Input::default(),
-      deploy_dir: Input::default(),
-      update_bin: Input::default(),
-      update_web: Input::default(),
-      cert_dir: Input::default(),
+      inputs: HashMap::new(),
       config: None,
       help: Cli::command().render_long_help().to_string(),
       help_scroll: 0,
@@ -205,38 +304,70 @@ impl<'a> Menu<'a> {
   }
 
   fn input(&mut self) -> Option<&mut Input> {
-    match self.page() {
-      Page::WebDir(..) => Some(&mut self.web_dir),
-      Page::DeployDir => Some(&mut self.deploy_dir),
-      Page::UpdateBin(_) => Some(&mut self.update_bin),
-      Page::UpdateWeb(_) => Some(&mut self.update_web),
-      Page::CertDir => Some(&mut self.cert_dir),
-      _ => None,
+    let field = self.page().field()?;
+    Some(self.inputs.entry(field).or_default())
+  }
+
+  fn value(&self, field: Field) -> &str {
+    self
+      .inputs
+      .get(&field)
+      .map(Input::value)
+      .unwrap_or_default()
+  }
+
+  fn deployment_task(
+    &self,
+    update: bool,
+    target: Option<Target>,
+    release: bool,
+    bundle: bool,
+  ) -> Task {
+    let digest = self.value(Field::Digest(update));
+    let options = Options {
+      target,
+      release,
+      dest: self.value(Field::DeployDir(update)).into(),
+      from: bundle
+        .then(|| self.value(Field::BundleDir(update)).into()),
+      sha256: (bundle && !digest.is_empty())
+        .then(|| digest.to_owned()),
+    };
+    if update {
+      Task::Update(options)
+    } else {
+      Task::Deploy(options)
     }
   }
 
   fn task(&self, job: Job) -> Task {
     match job {
-      Job::Build(component, release) => Task::Build {
-        component,
-        release,
-        web_out_dir: (!matches!(component, Component::Servers)
-          && !self.web_dir.value().is_empty())
-        .then(|| PathBuf::from(self.web_dir.value())),
-      },
-      Job::Deploy(release) => Task::Deploy {
-        dest: self.deploy_dir.value().into(),
-        release,
-      },
-      Job::Update(release) => {
-        Task::Update(update::Options::from_input(
+      Job::Build(component, release) => {
+        let dest = self.value(Field::BuildDir);
+        Task::Build {
+          component,
           release,
-          self.update_bin.value(),
-          self.update_web.value(),
-        ))
+          dest: (!dest.is_empty()).then(|| dest.into()),
+        }
       }
+      Job::Deploy {
+        update,
+        target,
+        release,
+      } => self.deployment_task(update, target, release, false),
+      Job::Bundle { update } => {
+        self.deployment_task(update, None, false, true)
+      }
+      Job::Prepare(target, release) => Task::Prepare {
+        target,
+        release,
+        out: self.value(Field::PrepareDir).into(),
+      },
+      Job::Verify => Task::Verify {
+        dest: self.value(Field::VerifyDir).into(),
+      },
       Job::Certs => Task::DevCerts {
-        dir: self.cert_dir.value().into(),
+        dir: self.value(Field::CertDir).into(),
       },
       Job::TestWasm => Task::TestWasm,
       Job::Preview(action) => Task::Preview { action },
@@ -244,93 +375,31 @@ impl<'a> Menu<'a> {
   }
 
   fn summary(&self, job: Job) -> String {
-    let profile =
-      |release| if release { "release" } else { "debug" };
-    match self.task(job) {
-      Task::Build {
-        component,
-        release,
-        web_out_dir,
-      } => {
-        let mut lines = vec!["ビルド".to_owned()];
-        if component != Component::Web {
-          lines.push(format!(
-            "権威・コンテンツサーバー  {}",
-            profile(release)
-          ));
-        }
-        if component != Component::Servers {
-          let dir = web_out_dir
-            .unwrap_or_else(|| self.root.join("web/dist"));
-          lines
-            .push(format!("Web の出力先  {}", dir.display()));
-        }
-        lines.join("\n")
-      }
-      Task::Deploy { dest, release } => format!(
-        "新規インストール  {}\nサーバー  {}（bin/）\nWeb クライアント  web/dist/",
-        dest.display(),
-        profile(release)
-      ),
-      Task::Update(options) => options.summary(self.root),
-      Task::DevCerts { dir } => format!(
-        "localhost 用の開発証明書と秘密鍵を生成\n保存先  {}",
-        dir.display()
-      ),
-      Task::TestWasm => {
-        "SSDF の Rust・WASM・Node.js 間の往復試験を実行します。"
-          .into()
-      }
-      Task::Preview { action } => format!(
-        "Linux の systemd ユーザープレビュー\n{}",
-        match action {
-          PreviewAction::Status =>
-            "権威・コンテンツの状態を確認します。",
-          PreviewAction::Start => "両サーバーを起動します。",
-          PreviewAction::Stop => "両サーバーを停止します。",
-          PreviewAction::Restart =>
-            "両サーバーを再起動します。",
-          PreviewAction::Deploy =>
-            "ビルド後、稼働中の成果物を更新し、プレビューを起動します。",
-        }
-      ),
-      Task::GenConfig { .. } => {
-        unreachable!("configuration has its own review")
-      }
-      Task::VerifyExternalApi(_) => {
-        unreachable!(
-          "external API verification is command-line only"
-        )
-      }
-    }
+    summary(self.root, &self.task(job))
   }
 
   fn advance(&mut self) -> Result<Option<Selected>> {
     use Page::*;
+    if let Some(field) = self.page().field() {
+      ensure!(
+        field.optional() || !self.value(field).is_empty(),
+        "ディレクトリのパスを入力してください。"
+      );
+    }
     let next = match self.page() {
-      WebDir(component, release) => {
-        if !self.web_dir.value().is_empty() {
-          check_absent(Path::new(self.web_dir.value()))?;
+      DeployDir(update) => {
+        if system_destination(Path::new(
+          self.value(Field::DeployDir(update)),
+        )) {
+          BundleDir(update)
+        } else {
+          DeployTarget(update)
         }
-        Review(Job::Build(component, release))
       }
-      DeployDir => {
-        ensure!(
-          !self.deploy_dir.value().is_empty(),
-          "配備先の新規ディレクトリを入力してください。"
-        );
-        check_absent(Path::new(self.deploy_dir.value()))?;
-        DeployProfile
+      BundleDir(update) => {
+        Input(Field::Digest(update), Job::Bundle { update })
       }
-      UpdateBin(release) => UpdateWeb(release),
-      UpdateWeb(release) => Review(Job::Update(release)),
-      CertDir => {
-        ensure!(
-          !self.cert_dir.value().is_empty(),
-          "証明書の出力先を入力してください。"
-        );
-        Review(Job::Certs)
-      }
+      Input(_, job) => Review(job),
       Review(job) => {
         return Ok(Some(Selected::Task(self.task(job))));
       }
@@ -422,10 +491,8 @@ impl View for Menu<'_> {
       }
       Event::Paste(text) => {
         if let Some(input) = self.input() {
-          self.error = (!tui::paste(input, &text)).then(|| {
-            "ディレクトリのパスを 1 行で入力してください。"
-              .into()
-          });
+          self.error = (!tui::paste(input, &text))
+            .then(|| "値を 1 行で入力してください。".into());
         }
       }
       _ => {}
@@ -450,29 +517,12 @@ impl View for Menu<'_> {
       || "SousARC  /  xtask".into(),
       |p| format!("SousARC  /  xtask  /  {}", p.title()),
     );
-    let hint = match page {
-      Page::Home => {
-        "引数一覧は cargo xtask help、ビルドの詳細は cargo xtask help build で確認できます。"
-      }
-      Page::WebDir(..) => {
-        "空欄で既定の web/dist を更新します。別の場所に出力するには新規ディレクトリを指定します。"
-      }
-      Page::DeployDir => {
-        "サーバーと Web クライアントをまとめて配置する、新規ディレクトリを指定します。"
-      }
-      Page::UpdateBin(false) => {
-        "空欄で target/debug にサーバー2本を配置します。"
-      }
-      Page::UpdateBin(true) => {
-        "空欄で target/release にサーバー2本を配置します。"
-      }
-      Page::UpdateWeb(_) => {
-        "空欄で web/dist の index.html と assets/ を更新します。"
-      }
-      Page::CertDir => {
-        "localhost 用の証明書と秘密鍵を保存するディレクトリを指定します。"
-      }
-      _ => "",
+    let hint = if let Some(field) = page.field() {
+      field.hint()
+    } else if page == Page::Home {
+      "引数一覧は cargo xtask help、ビルドの詳細は cargo xtask help build で確認できます。"
+    } else {
+      ""
     };
     let (body, footer) = tui::draw_page(
       frame,
@@ -482,18 +532,12 @@ impl View for Menu<'_> {
       self.error.as_deref(),
     );
     let controls = match page {
-      Page::WebDir(..)
-      | Page::DeployDir
-      | Page::UpdateBin(_)
-      | Page::UpdateWeb(_)
-      | Page::CertDir => {
-        let input = match page {
-          Page::DeployDir => &self.deploy_dir,
-          Page::UpdateBin(_) => &self.update_bin,
-          Page::UpdateWeb(_) => &self.update_web,
-          Page::CertDir => &self.cert_dir,
-          _ => &self.web_dir,
-        };
+      page if page.field().is_some() => {
+        let empty = Input::default();
+        let input = self
+          .inputs
+          .get(&page.field().unwrap())
+          .unwrap_or(&empty);
         tui::draw_input(frame, body, input);
         "Enter 次へ   Ctrl+U 入力を消去   Esc 戻る"
       }
@@ -564,67 +608,71 @@ mod tests {
   }
 
   #[test]
-  fn editing_build_target_after_review_omits_irrelevant_options()
+  fn development_build_review_preserves_path_when_editing_target()
    {
     let dir = tempfile::tempdir().unwrap();
     let mut menu = Menu::new(dir.path());
     navigate(&mut menu, &[Enter, Enter, Enter, Down, Enter]);
-    let path = dir.path().join("Web 出力先");
+    let path = dir.path().join("開発 ルート");
     menu.event(Event::Paste(path.to_str().unwrap().into()));
     navigate(
       &mut menu,
-      &[Enter, Esc, Esc, Esc, Down, Enter, Enter],
+      &[Enter, Esc, Esc, Esc, Down, Down, Enter, Enter, Enter],
     );
-    assert!(matches!(
-      press(&mut menu, Enter),
-      Some(Selected::Task(Task::Build {
-        component: Component::Servers,
-        release: false,
-        web_out_dir: None,
-      }))
-    ));
-    navigate(&mut menu, &[Esc, Esc, Down, Enter, Enter]);
     assert!(
-      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Build {
-      component: Component::Web, release: false, web_out_dir: Some(output),
-    })) if output == path)
+      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Build { component: Component::Content, release: false, dest: Some(output) })) if output == path)
+    );
+    navigate(
+      &mut menu,
+      &[Esc, Esc, Esc, Down, Down, Enter, Down, Enter, Enter],
+    );
+    assert!(
+      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Build { component: Component::Web, release: true, dest: Some(output) })) if output == path)
     );
   }
 
   #[test]
-  fn update_reviews_defaults_and_keeps_edits_separate_from_build()
+  fn update_reviews_defaults_and_keeps_destination_fields_separate()
    {
     let tmp = tempfile::tempdir().unwrap();
     let mut menu = Menu::new(tmp.path());
-    menu.web_dir = Input::new("build-only".into());
+    menu
+      .inputs
+      .insert(Field::BuildDir, Input::new("build-only".into()));
+    menu.inputs.insert(
+      Field::DeployDir(false),
+      Input::new("deploy-only".into()),
+    );
+    navigate(&mut menu, &[Enter, Down, Down, Enter]);
+    let dest = tmp.path().join("配備 先");
+    menu.event(Event::Paste(dest.to_str().unwrap().into()));
+    navigate(&mut menu, &[Enter, Enter, Enter]);
+    let job = Job::Deploy {
+      update: true,
+      target: None,
+      release: false,
+    };
+    assert_eq!(menu.page(), Page::Review(job));
+    let summary = menu.summary(job);
+    assert!(summary.contains("既存のプロファイルを引き継ぐ"));
+    assert!(summary.contains(dest.to_str().unwrap()));
+    assert!(summary.contains("配置済みの全サービス"));
+    assert!(
+      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Update(Options { target: None, release: false, dest: path, from: None, sha256: None }))) if path == dest)
+    );
     navigate(
       &mut menu,
-      &[Enter, Down, Down, Enter, Down, Enter, Enter, Enter],
+      &[Esc, Esc, Down, Down, Down, Enter, Down, Enter],
     );
-    assert_eq!(menu.page(), Page::Review(Job::Update(true)));
-    let summary = menu.summary(Job::Update(true));
-    for dir in ["target/release", "web/dist"] {
-      assert!(
-        summary
-          .contains(tmp.path().join(dir).to_str().unwrap())
-      );
-    }
-    navigate(&mut menu, &[Esc, Esc]);
-    let bin = tmp.path().join("配備 先");
-    menu.event(Event::Paste(bin.to_str().unwrap().into()));
-    navigate(&mut menu, &[Enter]);
-    menu.event(Event::Paste("公開 Web".into()));
-    navigate(&mut menu, &[Enter, Esc, Esc, Enter, Enter]);
-    let Some(Selected::Task(Task::Update(options))) =
-      press(&mut menu, Enter)
-    else {
-      panic!("expected update");
-    };
-    let summary = options.summary(tmp.path());
-    assert!(summary.contains(bin.to_str().unwrap()));
-    assert!(summary.contains("公開 Web"));
-    assert_eq!(menu.web_dir.value(), "build-only");
-    assert!(!bin.exists());
+    assert!(
+      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Update(Options { target: Some(Target::Content), release: true, dest: path, from: None, sha256: None }))) if path == dest)
+    );
+    assert_eq!(menu.value(Field::BuildDir), "build-only");
+    assert_eq!(
+      menu.value(Field::DeployDir(false)),
+      "deploy-only"
+    );
+    assert!(!dest.exists());
     assert!(matches!(
       menu.event(Event::Key(KeyEvent::new(
         Char('c'),
@@ -635,7 +683,7 @@ mod tests {
   }
 
   #[test]
-  fn install_requires_a_new_destination_and_explicit_confirmation()
+  fn install_allows_existing_root_for_another_service_and_requires_confirmation()
    {
     let tmp = tempfile::tempdir().unwrap();
     let mut menu = Menu::new(tmp.path());
@@ -643,15 +691,15 @@ mod tests {
     assert!(menu.error.is_some());
     menu
       .event(Event::Paste(tmp.path().to_str().unwrap().into()));
-    navigate(&mut menu, &[Enter]);
-    assert_eq!(menu.page(), Page::DeployDir);
-    assert!(menu.error.is_some());
-    menu.event(Event::Paste("/配備 先".into()));
-    navigate(&mut menu, &[Enter, Down, Enter, Esc, Esc]);
-    let dest = tmp.path().join("配備 先");
-    assert_eq!(Path::new(menu.deploy_dir.value()), dest);
-    navigate(&mut menu, &[Enter, Enter]);
-    assert_eq!(menu.page(), Page::Review(Job::Deploy(true)));
+    navigate(&mut menu, &[Enter, Down, Enter, Down, Enter]);
+    assert_eq!(
+      menu.page(),
+      Page::Review(Job::Deploy {
+        update: false,
+        target: Some(Target::Authority),
+        release: true
+      })
+    );
     for kind in [KeyEventKind::Release, KeyEventKind::Repeat] {
       assert!(
         menu
@@ -664,9 +712,62 @@ mod tests {
       );
     }
     assert!(
-      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Deploy { release: true, dest: path })) if path == dest)
+      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Deploy(Options { target: Some(Target::Authority), release: true, dest, from: None, sha256: None }))) if dest == tmp.path())
     );
-    assert!(!dest.exists());
+  }
+
+  #[test]
+  fn prepare_and_verify_review_directory() {
+    let mut menu = Menu::new(Path::new("workspace"));
+    navigate(
+      &mut menu,
+      &[
+        Enter, Down, Down, Down, Enter, Down, Down, Enter,
+        Down, Enter,
+      ],
+    );
+    menu.event(Event::Paste("準備 先".into()));
+    navigate(&mut menu, &[Enter]);
+    assert!(
+      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Prepare { target: Target::Content, release: true, out })) if out == Path::new("準備 先"))
+    );
+    let mut menu = Menu::new(Path::new("workspace"));
+    navigate(&mut menu, &[Down, Enter, Down, Enter, Enter]);
+    assert!(menu.error.is_some());
+    menu.event(Event::Paste("配備 先".into()));
+    navigate(&mut menu, &[Enter]);
+    assert!(
+      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Verify { dest })) if dest == Path::new("配備 先"))
+    );
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn system_install_review_uses_bundle_and_omits_stale_options_after_edit()
+   {
+    let mut menu = Menu::new(Path::new("workspace"));
+    navigate(&mut menu, &[Enter, Down, Enter]);
+    menu.event(Event::Paste("/".into()));
+    navigate(&mut menu, &[Enter, Enter]);
+    assert!(menu.error.is_some());
+    menu.event(Event::Paste("準備 物".into()));
+    navigate(&mut menu, &[Enter]);
+    let digest = "a".repeat(64);
+    menu.event(Event::Paste(digest.clone()));
+    navigate(&mut menu, &[Enter]);
+    assert!(
+      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Deploy(Options { target: None, release: false, dest, from: Some(from), sha256: Some(sha256) }))) if dest == Path::new("/") && from == Path::new("準備 物") && sha256 == digest)
+    );
+    navigate(&mut menu, &[Esc, Esc, Esc]);
+    menu.event(Event::Key(KeyEvent::new(
+      Char('u'),
+      KeyModifiers::CONTROL,
+    )));
+    menu.event(Event::Paste("配備 先".into()));
+    navigate(&mut menu, &[Enter, Enter, Enter]);
+    assert!(
+      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Deploy(Options { target: Some(Target::All), release: false, dest, from: None, sha256: None }))) if dest == Path::new("配備 先"))
+    );
   }
 
   #[test]
@@ -676,7 +777,10 @@ mod tests {
     navigate(&mut menu, &[Down, Down, Enter, Enter, Esc]);
     assert_eq!(menu.page(), Page::Manage);
     navigate(&mut menu, &[Down, Enter]);
-    assert_eq!(menu.page(), Page::CertDir);
+    assert_eq!(
+      menu.page(),
+      Page::Input(Field::CertDir, Job::Certs)
+    );
     navigate(&mut menu, &[Esc, Up, Enter]);
     assert!(matches!(
       menu.event(Event::Key(KeyEvent::new(
