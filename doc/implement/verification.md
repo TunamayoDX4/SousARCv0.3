@@ -1,5 +1,21 @@
 # Web版の検証結果
 
+<a id="xtask-safety"></a>
+## xtask の設定値の保持と画面遷移（2026年12月20日）
+
+[分担と基点](orca.md#xtask-safety) ・ [編集手順](config.md#エディタで確認して保存する) ・ [メニューと再試行](deploy.md#メニューで操作する)
+
+統合コード `08f23e8` で `cargo test --frozen --workspace --no-fail-fast` は **584件成功、失敗0件、既定の除外16件**。除外は専用PostgreSQL、S3、辞書の実データなどを使う試験で、今回は実施していない。`cargo test --frozen -p xtask -- --test-threads=1` は単体127件、プレビュー10件、設定CLI 3件、更新12件の計152件成功。`cargo fmt --all -- --check`、`cargo clippy --frozen --workspace --all-targets --no-deps -- -D warnings`、`git diff --check` も成功した。
+
+| 確認対象 | 結果 |
+| --- | --- |
+| [表示の判定](../../crates/xtask/src/display.rs#L8)と[起動検査](../../crates/xtask/src/checks.rs#L116) | 署名付きの一時配備に架空の接続URLとSMTP・S3の変数名を設定した。設定検査と起動構成検査で5項目の設定キーと警告を確認し、CLI・TUIに架空の認証情報が出ないことを確認した。設定の構文・型エラー、TLS・辞書のパス、未知キー、動的な保存先名の表示も検査した。 |
+| [エディタ](../../crates/xtask/src/settings/editor.rs#L629) | 疑似端末でSMTPの2項目を開いてEnterで戻り保存。修正前は消失し、修正後は元のTOMLとバイト単位で一致した。単体試験で、非表示の保存先・プレフィックス、入力の取消、拒否した貼り付け、Ctrl+Uによる消去と保存先削除後の選択も確認した。 |
+| [メニュー](../../crates/xtask/src/menu/choices.rs#L14)と[選択処理](../../crates/xtask/src/tui/selection.rs#L5) | 項目の順序を反転しても終了、起動検査、対象、プロファイル、TLS項目の対応が変わらない。疑似端末でAuthorityのReleaseコンパイルと設定の作成を実行し、正常終了画面からホーム復帰、再検査、引数一覧、終了まで操作できた。 |
+| [再試行](../../crates/xtask/src/main.rs#L245) | 保存先を一時的にロックして失敗させ、解放後のEnterで承認済みの設定を保存した。元ファイルを外部で変更した場合は上書きしなかった。署名付きの一時配備の更新では、最初のコンパイルを失敗させ、元の設定の保持、再試行後のポートだけの変更、Releaseの継承と署名の再検証を確認した。 |
+
+試験はLinux上で一時ディレクトリと架空の設定を使用した。運用中の配備と実際のsystemdユニットは操作していない。[コードグラフ](../../graphify-out/GRAPH_REPORT.md)では変更したRustファイル31件を全て確認し、参照先の欠落は0件。既知のルート `Cargo.toml` の0ノード警告は下記のとおり。
+
 <a id="xtask-settings"></a>
 ## ビルド・展開・設定編集と起動前検査（2026年12月20日）
 
