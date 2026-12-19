@@ -147,7 +147,7 @@ impl Service for Upstream {
         .await?;
     if response.status() == axum::http::StatusCode::UNAUTHORIZED
     {
-      return Err(DispatchError::Http(response));
+      return Err(DispatchError::Http(Box::new(response)));
     }
     let pending = response
       .extensions_mut()

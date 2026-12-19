@@ -63,7 +63,7 @@ pub trait Service: Send + Sync {
 /// A credential can be revoked after initial authentication.
 pub enum DispatchError {
   Rpc(RpcError),
-  Http(Response),
+  Http(Box<Response>),
 }
 
 impl From<RpcError> for DispatchError {

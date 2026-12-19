@@ -237,7 +237,7 @@ pub async fn respond<S: Service>(
       let result = match result {
         Ok(value) => Ok(value),
         Err(DispatchError::Rpc(error)) => Err(error),
-        Err(DispatchError::Http(response)) => return response,
+        Err(DispatchError::Http(response)) => return *response,
       };
       let _ = reply.send(result);
       http.await

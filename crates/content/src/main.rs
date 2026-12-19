@@ -685,7 +685,9 @@ mod tests {
   use tokio::{io::AsyncWriteExt, sync::Notify, time::timeout};
   use tokio_util::io::ReaderStream;
 
-  pub(crate) fn test_upstream(addr: SocketAddr) -> State<Upstream> {
+  pub(crate) fn test_upstream(
+    addr: SocketAddr,
+  ) -> State<Upstream> {
     State(Upstream {
       origin: format!("http://{addr}"),
       client: reqwest::Client::builder()

@@ -66,7 +66,7 @@ async fn failure(
   let status = reply.status();
   let error = match status {
     StatusCode::UNAUTHORIZED => {
-      return Err(DispatchError::Http(reply));
+      return Err(DispatchError::Http(Box::new(reply)));
     }
     StatusCode::BAD_REQUEST => {
       return Err(RpcError::INVALID_PARAMS.into());
