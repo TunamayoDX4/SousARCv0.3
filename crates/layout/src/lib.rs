@@ -4,6 +4,7 @@
 mod fs;
 mod info;
 mod paths;
+pub mod signature;
 
 pub use fs::{absolute_root, check_path};
 pub use info::{
