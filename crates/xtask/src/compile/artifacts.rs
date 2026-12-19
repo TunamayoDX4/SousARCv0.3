@@ -1,4 +1,4 @@
-use crate::build::ISOLATED_TARGET;
+use crate::build::target_dir;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use sousarc_layout::Role;
@@ -14,51 +14,57 @@ pub(super) fn build_servers(
   workspace: &Path,
   target: &str,
   release: bool,
-  group: &[(Role, String)],
+  roles: &[Role],
 ) -> Result<BTreeMap<Role, PathBuf>> {
+  command.args(["build", "--bins"]);
+  native_options(&mut command, workspace, target, release)?;
+  for role in roles {
+    command.args(["-p", role.package()]);
+  }
+  server_paths(run_artifacts(command)?, roles)
+}
+
+pub(super) fn native_options(
+  command: &mut Command,
+  workspace: &Path,
+  target: &str,
+  release: bool,
+) -> Result<()> {
   command
     .current_dir(workspace)
     .args([
-      "build",
       "--locked",
-      "--bins",
       "--message-format=json-render-diagnostics",
-      // Deployment uses native executable names and a single platform.
-      // Pin the target to the same host triple recorded in BuildInfo.
+      // Pin native builds to the host, even if Cargo is configured for
+      // a different target.
       "--target",
       target,
       "--target-dir",
     ])
-    .arg(workspace.join(ISOLATED_TARGET));
+    .arg(target_dir(workspace)?);
   if release {
     command.arg("--release");
   }
-  for (role, json) in group {
-    command
-      .args(["-p", role.package()])
-      .env(role.build_info_env(), json);
-  }
+  Ok(())
+}
+
+pub(super) fn run_artifacts(
+  mut command: Command,
+) -> Result<Vec<Value>> {
   let mut child = command
     .stdout(Stdio::piped())
     .spawn()
-    .context("Run Cargo server build")?;
+    .context("Run Cargo build")?;
   let stdout =
     child.stdout.take().expect("Cargo stdout is piped");
-  let paths = read_artifacts(BufReader::new(stdout), group);
-  let status =
-    child.wait().context("Wait for Cargo server build")?;
-  ensure!(
-    status.success(),
-    "Cargo server build failed: {status}"
-  );
-  paths.context("Read Cargo build output")
+  let artifacts = read_artifacts(BufReader::new(stdout));
+  let status = child.wait().context("Wait for Cargo build")?;
+  ensure!(status.success(), "Cargo build failed: {status}");
+  artifacts.context("Read Cargo build output")
 }
 
-fn read_artifacts(
-  stdout: impl BufRead,
-  group: &[(Role, String)],
-) -> Result<BTreeMap<Role, PathBuf>> {
-  let mut paths = BTreeMap::new();
+fn read_artifacts(stdout: impl BufRead) -> Result<Vec<Value>> {
+  let mut artifacts = Vec::new();
   for line in stdout.lines() {
     let line = line?;
     let Ok(message) = serde_json::from_str::<Value>(&line)
@@ -71,29 +77,42 @@ fn read_artifacts(
     {
       eprint!("{rendered}");
     }
-    if message["reason"] != "compiler-artifact"
-      || message["target"]["kind"][0] != "bin"
+    if message["reason"] == "compiler-artifact"
+      && message["executable"].is_string()
     {
+      artifacts.push(message);
+    }
+  }
+  Ok(artifacts)
+}
+
+fn server_paths(
+  artifacts: Vec<Value>,
+  roles: &[Role],
+) -> Result<BTreeMap<Role, PathBuf>> {
+  let mut paths = BTreeMap::new();
+  for message in artifacts {
+    if message["target"]["kind"][0] != "bin" {
       continue;
     }
-    if let Some(executable) = message["executable"].as_str() {
-      for (role, _) in group {
-        if message["target"]["name"] == role.binary() {
-          let path = PathBuf::from(executable);
-          if let Some(previous) =
-            paths.insert(*role, path.clone())
-          {
-            ensure!(
-              previous == path,
-              "Multiple executables reported for {}",
-              role.binary()
-            );
-          }
+    for role in roles {
+      if message["target"]["name"] == role.binary() {
+        let path = PathBuf::from(
+          message["executable"].as_str().unwrap(),
+        );
+        if let Some(previous) =
+          paths.insert(*role, path.clone())
+        {
+          ensure!(
+            previous == path,
+            "Multiple executables reported for {}",
+            role.binary()
+          );
         }
       }
     }
   }
-  for (role, _) in group {
+  for role in roles {
     ensure!(
       paths.contains_key(role),
       "Cargo did not report executable for {}",
@@ -127,14 +146,17 @@ mod tests {
       ),
     ]
     .join("\n");
-    let group = [(Role::Authority, String::new())];
-    let paths =
-      read_artifacts(output.as_bytes(), &group).unwrap();
+    let roles = [Role::Authority];
+    let paths = server_paths(
+      read_artifacts(output.as_bytes()).unwrap(),
+      &roles,
+    )
+    .unwrap();
     assert_eq!(paths.len(), 1);
     assert_eq!(
       paths[&Role::Authority],
       Path::new("/arbitrary target/authority-server")
     );
-    assert!(read_artifacts(b"".as_slice(), &group).is_err());
+    assert!(server_paths(Vec::new(), &roles).is_err());
   }
 }

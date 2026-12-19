@@ -45,7 +45,12 @@ pub(crate) struct BuildArgs {
 impl BuildArgs {
   pub(crate) fn selected(&self, resource: Resource) -> bool {
     if self.resources.is_empty() {
-      resource != Resource::Tests
+      matches!(
+        resource,
+        Resource::Authority
+          | Resource::Content
+          | Resource::Wasm
+      )
     } else {
       self.resources.contains(&Resource::All)
         || self.resources.contains(&resource)
@@ -58,5 +63,47 @@ impl BuildArgs {
         .join("target/xtask/artifacts")
         .join(if self.debug { "debug" } else { "release" })
     })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn default_multiple_and_all_resources() {
+    let default = BuildArgs::default();
+    assert!(default.selected(Resource::Authority));
+    assert!(default.selected(Resource::Content));
+    assert!(default.selected(Resource::Wasm));
+    assert!(!default.selected(Resource::Tests));
+    assert_eq!(
+      default.output(Path::new("workspace")),
+      Path::new("workspace/target/xtask/artifacts/release")
+    );
+
+    let multiple = BuildArgs {
+      resources: vec![Resource::Content, Resource::Tests],
+      debug: true,
+      ..Default::default()
+    };
+    assert!(multiple.selected(Resource::Content));
+    assert!(multiple.selected(Resource::Tests));
+    assert!(!multiple.selected(Resource::Authority));
+    assert!(!multiple.selected(Resource::Wasm));
+    assert_eq!(
+      multiple.output(Path::new("workspace")),
+      Path::new("workspace/target/xtask/artifacts/debug")
+    );
+
+    let all = BuildArgs {
+      resources: vec![Resource::All],
+      ..Default::default()
+    };
+    assert!(
+      Resource::INDIVIDUAL
+        .into_iter()
+        .all(|resource| all.selected(resource))
+    );
   }
 }

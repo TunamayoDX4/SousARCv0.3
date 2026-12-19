@@ -1,12 +1,54 @@
 //! Web and WASM builds and reusable staging operations.
 use crate::{cargo, run};
 use anyhow::{Context, Result, bail, ensure};
-use std::{fs, path::Path, process::Command};
+use std::{
+  env, fs,
+  path::{Path, PathBuf},
+  process::Command,
+};
 use tempfile::{Builder, TempDir};
 
 pub(crate) const ISOLATED_TARGET: &str = "target/xtask/build";
+pub(crate) const PROTECTED_WORKSPACE_DIRS: &[&str] = &[
+  ".cargo",
+  ".git",
+  ".sousarc",
+  "crates",
+  "doc",
+  "examples",
+  "graphify-out",
+  "scripts",
+  "skills",
+  "src",
+  "tests",
+  "web",
+];
 
-pub(crate) fn web(root: &Path) -> Result<TempDir> {
+pub(crate) fn target_dir(root: &Path) -> Result<PathBuf> {
+  let root = std::path::absolute(root)?;
+  let target = env::var_os("SOUSARC_XTASK_TARGET_DIR")
+    .map(PathBuf::from)
+    .unwrap_or_else(|| root.join(ISOLATED_TARGET));
+  ensure!(
+    target.is_absolute(),
+    "SOUSARC_XTASK_TARGET_DIR must be an absolute path"
+  );
+  let target = sousarc_layout::absolute_root(&target)?;
+  ensure!(
+    !root.starts_with(&target)
+      && PROTECTED_WORKSPACE_DIRS
+        .iter()
+        .all(|path| !target.starts_with(root.join(path))),
+    "Cargo target overlaps the workspace or a source directory: {}",
+    target.display()
+  );
+  Ok(target)
+}
+
+pub(crate) fn web(
+  root: &Path,
+  release: bool,
+) -> Result<TempDir> {
   let web = root.join("web");
   let stage = stage_in(&web)?;
   let out = stage
@@ -22,6 +64,10 @@ pub(crate) fn web(root: &Path) -> Result<TempDir> {
   run(
     Command::new(npm)
       .current_dir(&web)
+      .env(
+        "SOUSARC_WASM_PROFILE",
+        if release { "release" } else { "debug" },
+      )
       .args(["run", "build", "--", "--outDir"])
       .arg(relative_dist),
     "Build Web client",
@@ -123,7 +169,7 @@ pub(crate) fn copy_tree(
 pub(crate) fn test_wasm(root: &Path) -> Result<()> {
   ensure!(
     root.join("web/node_modules/prosemirror-model").is_dir(),
-    "Install Web dependencies first with cargo xtask build web or npm --prefix web ci"
+    "Install Web dependencies first with npm --prefix web ci"
   );
   let stage = tempfile::tempdir()
     .context("Create WASM test directory")?;

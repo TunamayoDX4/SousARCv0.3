@@ -1,5 +1,11 @@
 mod artifacts;
+mod output;
 mod provenance;
+mod request;
+mod standalone;
+
+pub(crate) use request::{BuildArgs, Resource};
+pub(crate) use standalone::standalone;
 
 use crate::build::{check_dist, copy_tree};
 use anyhow::{Context, Result, ensure};
@@ -38,7 +44,7 @@ fn stage_with(
   destination: &Path,
   plan: &Plan<'_>,
   cargo: impl Fn() -> Command,
-  web: impl Fn(&Path) -> Result<TempDir>,
+  web: impl Fn(&Path, bool) -> Result<TempDir>,
 ) -> Result<()> {
   ensure!(
     fs::read_dir(stage)?.next().is_none(),
@@ -72,12 +78,20 @@ fn stage_with(
     if group.is_empty() {
       continue;
     }
+    let mut command = cargo();
+    let roles: Vec<_> = group
+      .iter()
+      .map(|(role, json)| {
+        command.env(role.build_info_env(), json);
+        *role
+      })
+      .collect();
     let paths = artifacts::build_servers(
-      cargo(),
+      command,
       &workspace,
       &provenance.environment.target,
       release,
-      &group,
+      &roles,
     )?;
     for (role, json) in group {
       let layout = Layout::new(stage, role);
@@ -100,7 +114,7 @@ fn stage_with(
       "web",
       release,
     )?;
-    let built = web(&workspace)?;
+    let built = web(&workspace, release)?;
     let dist = built.path().join("dist");
     check_dist(&dist)?;
     copy_tree(&dist, &layout.frontend())?;

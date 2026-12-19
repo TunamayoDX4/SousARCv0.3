@@ -41,7 +41,7 @@ fn fixture() -> TempDir {
     fs::write(
       package.join("src/main.rs"),
       format!(
-        "fn main() {{ print!(\"{{}}\", option_env!({:?}).unwrap()); }}\n",
+        "fn main() {{ print!(\"{{}}\", option_env!({:?}).unwrap_or(\"no deployment info\")); }}\n",
         role.build_info_env()
       ),
     ).unwrap();
@@ -73,7 +73,7 @@ fn fixture() -> TempDir {
   workspace
 }
 
-fn fake_web(_: &Path) -> Result<TempDir> {
+fn fake_web(_: &Path, _: bool) -> Result<TempDir> {
   let web = tempfile::tempdir()?;
   let dist = web.path().join("dist");
   fs::create_dir_all(dist.join("assets"))?;
@@ -121,16 +121,18 @@ fn stage_grouped_and_mixed_profiles() {
     Path::new("/"),
     &plan,
     cargo,
-    fake_web,
+    |workspace, release| {
+      assert!(release);
+      fake_web(workspace, release)
+    },
   )
   .unwrap();
   // One version query and one build of both packages.
   assert_eq!(cargo_calls.get(), 2);
   assert!(!workspace.path().join("wrong-target").exists());
   assert!(
-    workspace
-      .path()
-      .join(crate::build::ISOLATED_TARGET)
+    crate::build::target_dir(workspace.path())
+      .unwrap()
       .is_dir()
   );
   let authority = staged_server(stage.path(), Role::Authority);
@@ -192,7 +194,7 @@ fn stage_grouped_and_mixed_profiles() {
     workspace.path(),
     &plan,
     cargo,
-    |_| panic!("unexpected Web build"),
+    |_, _| panic!("unexpected Web build"),
   )
   .unwrap();
   // A version query plus a build for each distinct profile.
@@ -236,7 +238,7 @@ fn stage_authority_only_and_web_only() {
     workspace.path(),
     &plan,
     crate::cargo,
-    |_| panic!("unexpected Web build"),
+    |_, _| panic!("unexpected Web build"),
   )
   .unwrap();
   let authority = staged_server(stage.path(), Role::Authority);
@@ -264,7 +266,10 @@ fn stage_authority_only_and_web_only() {
       cargo_calls.set(cargo_calls.get() + 1);
       crate::cargo()
     },
-    fake_web,
+    |workspace, release| {
+      assert!(!release);
+      fake_web(workspace, release)
+    },
   )
   .unwrap();
   assert_eq!(cargo_calls.get(), 1);
@@ -279,4 +284,155 @@ fn stage_authority_only_and_web_only() {
   assert_eq!(web.build.target, "web");
   assert!(!web.build.release);
   assert!(layout.frontend().join("assets/app.wasm").is_file());
+}
+
+#[test]
+fn standalone_native_and_tests_never_execute_harnesses() {
+  let workspace = fixture();
+  let root = workspace.path();
+  let package = root.join("crates/authority");
+  let manifest = package.join("Cargo.toml");
+  let mut text = fs::read_to_string(&manifest).unwrap();
+  text
+    .push_str("\n[lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n");
+  fs::write(manifest, text).unwrap();
+  fs::write(
+    package.join("src/lib.rs"),
+    "#[test] fn do_not_run() { panic!(\"unit test ran\"); }",
+  )
+  .unwrap();
+  fs::create_dir_all(package.join("tests")).unwrap();
+  fs::write(
+    package.join("tests/never_run.rs"),
+    "#[test] fn do_not_run() { panic!(\"integration test ran\"); }",
+  ).unwrap();
+  fs::create_dir_all(package.join("examples")).unwrap();
+  fs::write(
+    package.join("examples/helper.rs"),
+    "fn main() { panic!(\"example ran\"); }",
+  )
+  .unwrap();
+
+  let out = root.join("compiled");
+  let args = BuildArgs {
+    resources: vec![Resource::Authority, Resource::Tests],
+    out: Some(out.clone()),
+    debug: true,
+    ..Default::default()
+  };
+  standalone(root, &args).unwrap();
+  let binary =
+    out.join("bin").join(Role::Authority.executable());
+  assert_eq!(
+    run(&mut Command::new(&binary)),
+    "no deployment info"
+  );
+  assert!(
+    !out
+      .join("bin")
+      .join(Role::Content.executable())
+      .exists()
+  );
+  assert!(!out.join("wasm").exists());
+  assert!(!out.join("usr").exists());
+  assert!(!out.join("etc").exists());
+  let tests = out.join("tests/sousarc-authority");
+  let names: Vec<_> = fs::read_dir(&tests)
+    .unwrap()
+    .map(|entry| {
+      entry.unwrap().file_name().into_string().unwrap()
+    })
+    .collect();
+  assert!(
+    names.iter().any(|name| name.starts_with("never_run-")),
+    "{names:?}"
+  );
+  assert!(
+    names
+      .iter()
+      .any(|name| name.starts_with("sousarc_authority-")),
+    "{names:?}"
+  );
+  assert!(names.iter().any(|name| name.starts_with("sousarc_authority_server-")), "{names:?}");
+  assert!(
+    !names
+      .iter()
+      .any(|name| name == &Role::Authority.executable())
+  );
+  assert!(
+    out
+      .join("tests/examples")
+      .join(format!("helper{}", std::env::consts::EXE_SUFFIX))
+      .is_file()
+  );
+
+  // Repeating one resource keeps the other outputs. Release is the default.
+  standalone(
+    root,
+    &BuildArgs {
+      resources: vec![Resource::Authority],
+      out: Some(out.clone()),
+      ..Default::default()
+    },
+  )
+  .unwrap();
+  assert_eq!(
+    run(&mut Command::new(binary)),
+    "no deployment info"
+  );
+  assert!(tests.is_dir());
+  fs::write(tests.join("stale"), "previous build").unwrap();
+  standalone(
+    root,
+    &BuildArgs {
+      resources: vec![Resource::Tests],
+      ..args
+    },
+  )
+  .unwrap();
+  assert!(!tests.join("stale").exists());
+}
+
+#[test]
+fn standalone_rejects_unsafe_outputs_before_compiling() {
+  let workspace = fixture();
+  let root = workspace.path();
+  let occupied = root.join("occupied");
+  fs::create_dir(&occupied).unwrap();
+  fs::write(occupied.join("existing"), "keep").unwrap();
+  let options = |out| BuildArgs {
+    resources: vec![Resource::Authority],
+    out: Some(out),
+    ..Default::default()
+  };
+  for path in [
+    root.to_owned(),
+    root.join("crates/authority/new"),
+    root.join("web/new"),
+    root.join(crate::build::ISOLATED_TARGET),
+    occupied.clone(),
+  ] {
+    assert!(standalone(root, &options(path)).is_err());
+  }
+  assert_eq!(
+    fs::read_to_string(occupied.join("existing")).unwrap(),
+    "keep"
+  );
+
+  #[cfg(unix)]
+  {
+    let out = root.join("compiled");
+    let output = output::Output::open(root, &out).unwrap();
+    drop(output);
+    std::os::unix::fs::symlink(&occupied, out.join("bin"))
+      .unwrap();
+    assert!(standalone(root, &options(out)).is_err());
+    let link = root.join("linked-output");
+    std::os::unix::fs::symlink(&occupied, &link).unwrap();
+    assert!(standalone(root, &options(link)).is_err());
+    assert_eq!(
+      fs::read_to_string(occupied.join("existing")).unwrap(),
+      "keep"
+    );
+  }
 }

@@ -21,20 +21,8 @@ impl Provenance {
     mut cargo: Command,
   ) -> Result<Self> {
     let git = git_info(workspace)?;
-    let rustc_command = env::var_os("RUSTC")
-      .or_else(|| env::var_os("CARGO_BUILD_RUSTC"))
-      .unwrap_or_else(|| "rustc".into());
-    let rustc = command_output(
-      Command::new(rustc_command)
-        .current_dir(workspace)
-        .arg("-vV"),
-      "rustc version",
-    )?;
-    let target = rustc
-      .lines()
-      .find_map(|line| line.strip_prefix("host: "))
-      .filter(|target| !target.is_empty())
-      .context("Missing host target in rustc version")?;
+    let rustc = rustc_info(workspace)?;
+    let target = host_target(&rustc)?;
     let version =
       rustc.lines().next().context("Missing rustc version")?;
     let cargo = command_output(
@@ -85,6 +73,24 @@ impl Provenance {
     info.validate(role)?;
     Ok(serde_json::to_string(&info)?)
   }
+}
+
+pub(super) fn rustc_info(workspace: &Path) -> Result<String> {
+  let rustc = env::var_os("RUSTC")
+    .or_else(|| env::var_os("CARGO_BUILD_RUSTC"))
+    .unwrap_or_else(|| "rustc".into());
+  command_output(
+    Command::new(rustc).current_dir(workspace).arg("-vV"),
+    "rustc version",
+  )
+}
+
+pub(super) fn host_target(rustc: &str) -> Result<&str> {
+  rustc
+    .lines()
+    .find_map(|line| line.strip_prefix("host: "))
+    .filter(|target| !target.is_empty())
+    .context("Missing host target in rustc version")
 }
 
 fn git_info(workspace: &Path) -> Result<GitInfo> {
