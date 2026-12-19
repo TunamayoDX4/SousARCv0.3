@@ -130,15 +130,14 @@ impl Images {
     ]);
     advance(&mut batch, f.ns());
     assert!(f.store.commit(batch).await.unwrap());
-    let root = f._directory.path();
+    let images = f._directory.path().join("images");
     let service = ImageService::start(
       probe.clone(),
       ImageConfig::default(),
-      &root.join("config.toml"),
+      &images,
     )
     .unwrap();
-    let dir =
-      root.join("resources/images").join(owner.to_string());
+    let dir = images.join(owner.to_string());
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join(key.to_string());
     fs::write(&file, GIF).unwrap();

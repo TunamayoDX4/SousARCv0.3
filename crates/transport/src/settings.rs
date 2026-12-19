@@ -10,7 +10,7 @@ pub fn settings<T: DeserializeOwned>(
     let repair = match error.kind() {
       io::ErrorKind::InvalidData => "設定ファイルを UTF-8 で保存してください。",
       io::ErrorKind::PermissionDenied => "起動ユーザーに設定ファイルの読み取り権限を付けてください。",
-      _ => "設定ファイルの場所を確認してください。直接起動する場合は --config にそのパスを指定します。",
+      _ => "配備ルートの etc/sousarc 内に設定ファイルがあることを確認してください。ルートは --sousarc-root-dir または SOUSARC_ROOT_DIR で指定できます。",
     };
     StartupError::new(
       "設定ファイルの読み取り",
@@ -155,14 +155,14 @@ fn hint(key: &str) -> Option<&'static str> {
       "権威サーバーの HTTPS オリジンを指定してください。例 authority_url = \"https://localhost:9443\"。"
     }
     "content.ui_dir" => {
-      "index.html がある Web 成果物のディレクトリを文字列で指定してください。例 ui_dir = \"../web/dist\"。"
+      "ui_dir を削除してください。配備ルートの usr/share/sousarc/frontend を使います。"
     }
     "content.handle_store" => {
-      "配信プロセス専用のデータディレクトリを指定してください。例 handle_store = \"content-data/handles\"。"
+      "handle_store を削除してください。配備ルートの var/lib/sousarc/content/db を使います。"
     }
     "authority.search_dictionary"
     | "content.search_dictionary" => {
-      "展開済みの Lindera 辞書ディレクトリを指定してください。例 search_dictionary = \"dictionaries/lindera-ipadic\"。"
+      "usr/share/sousarc/dictionaries 内に展開した辞書のディレクトリ名を指定してください。例 search_dictionary = \"lindera-ipadic\"。"
     }
     "authority.max_document_bytes" => {
       "バイト数を正の整数で指定してください。例 max_document_bytes = 134217728。"
@@ -180,7 +180,7 @@ fn hint(key: &str) -> Option<&'static str> {
       "driver = \"fjall\" または driver = \"postgresql\" を指定してください。"
     }
     "storage.path" => {
-      "Fjall のデータディレクトリを文字列で指定してください。例 path = \"data\"。"
+      "path を削除してください。配備ルートの var/lib/sousarc/authority/db を使います。"
     }
     "storage.url_env" => {
       "接続 URL を格納する環境変数の名前を指定してください。例 url_env = \"SOUSARC_DATABASE_URL\"。"

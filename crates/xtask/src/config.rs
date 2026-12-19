@@ -264,19 +264,36 @@ pub(crate) fn stage_defaults(
       pending.push(role);
     }
   }
+  let (authority, content) = tables()?;
   if development && !roles.is_empty() {
-    // Even if a new role has operator-supplied settings, diagnose a
-    // partial managed TLS set. Only issue certificates for new defaults.
-    certs::stage_development(
-      &existing,
-      &stage,
-      !pending.is_empty(),
-    )?;
+    // gen-config can precede a build. Issue the paired development
+    // certificates if any new role still uses the managed TLS paths.
+    let mut issue = !pending.is_empty();
+    for &role in roles {
+      if issue {
+        break;
+      }
+      let defaults = match role {
+        Role::Authority => &authority,
+        Role::Content => &content,
+      };
+      let path = Layout::new(&existing, role).config();
+      let text = fs::read_to_string(path)?;
+      issue = text.parse::<Table>().is_ok_and(|settings| {
+        TLS_FIELDS
+          .iter()
+          .filter(|(section, _, _)| *section == role.name())
+          .all(|&(section, key, _)| {
+            settings.get(section).and_then(|t| t.get(key))
+              == defaults.get(section).and_then(|t| t.get(key))
+          })
+      });
+    }
+    certs::stage_development(&existing, &stage, issue)?;
   }
   if pending.is_empty() {
     return Ok(());
   }
-  let (authority, content) = tables()?;
   for role in pending {
     let settings = match role {
       Role::Authority => &authority,

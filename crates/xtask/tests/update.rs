@@ -1,223 +1,310 @@
 #![cfg(unix)]
 
+mod support;
+
+use sha2::{Digest, Sha256};
+use sousarc_layout::{
+  BuildInfo, DEFAULT_ROOT, Layout, Mode, Role,
+};
 use std::{
   fs,
-  os::unix::fs::PermissionsExt,
+  os::unix::fs::{MetadataExt, PermissionsExt, symlink},
   path::Path,
-  process::{Command, Output},
 };
-use tempfile::TempDir;
+use support::Project;
 
-fn workspace() -> TempDir {
-  let tmp = tempfile::tempdir().unwrap();
-  let root = tmp.path();
-  for dir in ["crates/xtask", "web", "tools"] {
-    fs::create_dir_all(root.join(dir)).unwrap();
-  }
-  for path in ["Cargo.toml", "crates/xtask/Cargo.toml"] {
-    fs::write(root.join(path), "").unwrap();
-  }
-  for (name, body) in [
-    (
-      "cargo",
-      r#"
-case " $* " in
-  *" --target-dir $PWD/target/xtask/build "*) ;;
-  *) exit 10 ;;
-esac
-case " $* " in
-  *" --release "*) profile=release ;;
-  *) profile=debug ;;
-esac
-for name in sousarc-authority sousarc-content; do
-  printf '%s' "$profile" > "$name"
-  printf '{"reason":"compiler-artifact","target":{"kind":["bin"],"name":"%s"},"executable":"%s/%s"}\n' "$name" "$PWD" "$name"
-done
-"#,
-    ),
-    (
-      "npm",
-      r#"
-[ "$1" != ci ] || exit 0
-for dist do :; done
-/bin/mkdir -p "$dist/assets"
-printf 'new' > "$dist/index.html"
-printf 'new' > "$dist/assets/new.js"
-if [ "$MODE" != missing-wasm ]; then
-  printf 'new' > "$dist/assets/new.wasm"
-fi
-"#,
-    ),
-  ] {
-    let tool = root.join("tools").join(name);
-    fs::write(&tool, format!("#!/bin/sh\nset -eu\n{body}"))
+fn mode(path: impl AsRef<Path>) -> u32 {
+  path.as_ref().metadata().unwrap().permissions().mode()
+    & 0o7777
+}
+
+fn inspect(layout: &Layout) -> BuildInfo {
+  let info =
+    BuildInfo::read(&layout.build_info(), layout.role())
       .unwrap();
-    fs::set_permissions(
-      tool,
-      fs::Permissions::from_mode(0o700),
-    )
-    .unwrap();
-  }
-  tmp
-}
-
-fn update(root: &Path, args: &[&str], mode: &str) -> Output {
-  Command::new(env!("CARGO_BIN_EXE_xtask"))
-    .current_dir(root)
-    .env_clear()
-    .env("PATH", root.join("tools"))
-    .env("CARGO", "cargo")
-    .env("MODE", mode)
-    .arg("update")
-    .args(args)
-    .output()
-    .unwrap()
-}
-
-#[test]
-fn creates_outputs_and_defaults_each_empty_or_omitted_path() {
-  for (args, bin, web, profile) in [
-    (vec![], "target/debug", "web/dist", "debug"),
-    (
-      vec!["--bin-out-dir", "", "--web-out-dir=", "--release"],
-      "target/release",
-      "web/dist",
-      "release",
-    ),
-    (
-      vec!["--bin-out-dir", "配備 先/bin"],
-      "配備 先/bin",
-      "web/dist",
-      "debug",
-    ),
-    (
-      vec!["--web-out-dir", "公開 Web"],
-      "target/debug",
-      "公開 Web",
-      "debug",
-    ),
+  let exe = fs::read_to_string(layout.executable()).unwrap();
+  assert!(exe.ends_with(
+    &fs::read_to_string(layout.build_info()).unwrap()
+  ));
+  assert_eq!(mode(layout.executable()), 0o755);
+  assert_eq!(mode(layout.build_info()), 0o644);
+  assert_eq!(mode(layout.config()), 0o640);
+  assert_eq!(mode(layout.config_dir()), 0o750);
+  assert_eq!(mode(layout.keys().join("private")), 0o500);
+  assert_eq!(
+    mode(layout.keys().join("private/signature-priv.pem")),
+    0o400
+  );
+  assert_eq!(
+    mode(layout.keys().join("public/signature.pem")),
+    0o644
+  );
+  for dir in [
+    layout.db(),
+    layout.connect_keys().join("private"),
+    layout.connect_keys().join("public"),
+    layout.log(),
+    layout.cache(),
   ] {
-    let tmp = workspace();
-    let root = tmp.path();
-    let output = update(root, &args, "");
-    assert!(output.status.success(), "{output:?}");
-    for name in ["sousarc-authority", "sousarc-content"] {
-      assert_eq!(
-        fs::read_to_string(root.join(bin).join(name)).unwrap(),
-        profile
-      );
-    }
-    for name in
-      ["index.html", "assets/new.js", "assets/new.wasm"]
-    {
-      assert_eq!(
-        fs::read_to_string(root.join(web).join(name)).unwrap(),
-        "new"
-      );
-    }
+    assert_eq!(mode(&dir), 0o700, "{dir:?}");
+  }
+  info
+}
+
+#[test]
+fn separate_roles_preserve_keys_state_and_profile_on_update() {
+  let p = Project::new();
+  let dest = "配備 先";
+  let root = p.root().join(dest);
+  let a = Layout::new(&root, Role::Authority);
+  let c = Layout::new(&root, Role::Content);
+  p.ok(&["deploy", "authority", "--dest", dest, "--release"]);
+  let info = inspect(&a);
+  assert!(info.build.release);
+  assert_eq!(info.build.mode, Mode::Deployment);
+  assert_eq!(info.build.destination, root.to_str().unwrap());
+  assert_eq!(info.build.target, "authority");
+  assert!(a.images().is_dir());
+  assert!(!c.executable().exists());
+  assert!(!c.frontend().exists());
+  assert!(!c.config().exists());
+  assert!(!a.tls().join("authority.key").exists());
+  assert!(
+    !fs::read_to_string(p.root().join("compiled"))
+      .unwrap()
+      .contains("sousarc-content")
+  );
+  p.ok(&["verify", "--dest", dest]);
+  p.fail(&["update", "content", "--dest", dest]);
+  p.fail(&["deploy", "authority", "--dest", dest]);
+  p.fail(&["build", "authority", "--dest", dest]);
+  let common = a.keys().join("private/signature-priv.pem");
+  let original = fs::read(&common).unwrap();
+  p.ok(&["deploy", "content", "--dest", dest]);
+  assert_eq!(original, fs::read(&common).unwrap());
+  assert!(!inspect(&c).build.release);
+  let keep = [
+    a.config(),
+    c.config(),
+    a.tls().join("authority.key"),
+    a.images().join("original"),
+    a.db().join("original"),
+    c.connect_keys().join("public/operator.pem"),
+    a.cache().join("user"),
+    c.log().join("existing"),
+    c.dictionaries().join("dictionary"),
+    c.assets().join("fonts/user"),
+  ];
+  for file in &keep {
+    fs::write(file, "preserve").unwrap();
+  }
+  let before = fs::read(c.executable()).unwrap();
+  p.run(
+    &["update", "authority", "--dest", dest],
+    "authority-update",
+    true,
+  );
+  assert_eq!(before, fs::read(c.executable()).unwrap());
+  p.run(&["update", "--dest", dest], "upgrade", true);
+  assert_ne!(before, fs::read(c.executable()).unwrap());
+  assert!(inspect(&a).build.release);
+  assert!(!inspect(&c).build.release);
+  assert_eq!(
+    fs::read(c.frontend().join("index.html")).unwrap(),
+    b"upgrade"
+  );
+  assert_eq!(original, fs::read(common).unwrap());
+  for file in keep {
+    assert_eq!(fs::read(file).unwrap(), b"preserve");
+  }
+  assert!(!p.root().join("web/dist").exists());
+  assert!(!p.root().join("target/debug").exists());
+  p.ok(&["verify", "--dest", dest]);
+}
+
+#[test]
+fn development_splits_web_and_servers_in_either_order() {
+  for (first, second) in
+    [("web", "servers"), ("servers", "web"), ("web", "all")]
+  {
+    let p = Project::new();
+    let root = p.root().join(DEFAULT_ROOT);
+    let c = Layout::new(&root, Role::Content);
+    let a = Layout::new(&root, Role::Authority);
+    p.ok(&["build", first]);
+    assert_eq!(c.frontend().exists(), first == "web");
+    assert_eq!(a.executable().exists(), first == "servers");
+    assert_eq!(c.executable().exists(), first == "servers");
     assert_eq!(
-      root.join("web/dist").exists(),
-      web == "web/dist"
+      p.root().join("compiled").exists(),
+      first == "servers"
     );
-    assert_eq!(
-      root.join("target/debug").exists(),
-      bin == "target/debug"
-    );
+    p.fail(&["verify", "--dest", DEFAULT_ROOT]);
+    let unchanged = if first == "web" {
+      c.web_info()
+    } else {
+      c.executable()
+    };
+    let inode = unchanged.metadata().unwrap().ino();
+    let original = fs::read(&unchanged).unwrap();
+    p.run(&["build", second], "second", true);
+    if second != "all" {
+      assert_eq!(inode, unchanged.metadata().unwrap().ino());
+      assert_eq!(original, fs::read(unchanged).unwrap());
+    }
+    assert_eq!(inspect(&a).build.mode, Mode::Development);
+    assert_eq!(inspect(&c).build.mode, Mode::Development);
+    for path in [
+      a.tls().join("authority.key"),
+      c.tls().join("client.pem"),
+    ] {
+      assert_eq!(mode(&path), 0o640);
+      assert_eq!(fs::read(path).unwrap(), b"first");
+    }
+    p.ok(&["verify", "--dest", DEFAULT_ROOT]);
   }
 }
 
 #[test]
-fn validates_build_before_replacing_only_managed_entries() {
-  let tmp = workspace();
-  let root = tmp.path();
-  fs::create_dir_all(root.join("bin")).unwrap();
-  fs::create_dir_all(root.join("public/assets")).unwrap();
-  let managed = [
-    "bin/sousarc-authority",
-    "bin/sousarc-content",
-    "public/index.html",
-    "public/assets/old.js",
-  ];
-  let other =
-    ["bin/authority.toml", "bin/other", "public/keep.txt"];
-  for path in managed.into_iter().chain(other) {
-    fs::write(root.join(path), "old").unwrap();
+fn accepts_pre_generated_settings_and_keeps_the_development_tls_pair()
+ {
+  let p = Project::new();
+  let root = p.root().join("local");
+  let a = Layout::new(&root, Role::Authority);
+  let c = Layout::new(&root, Role::Content);
+  p.ok(&["gen-config", "local"]);
+  let config = fs::read(a.config()).unwrap();
+  p.ok(&["build", "content", "--dest", "local"]);
+  assert!(!a.executable().exists());
+  assert_eq!(
+    fs::read(c.tls().join("client.pem")).unwrap(),
+    b"first"
+  );
+  p.run(
+    &["build", "authority", "--dest", "local"],
+    "second",
+    true,
+  );
+  assert_eq!(config, fs::read(a.config()).unwrap());
+  assert_eq!(
+    fs::read(a.tls().join("authority.key")).unwrap(),
+    b"first"
+  );
+  let output = p
+    .command()
+    .current_dir(&root)
+    .args(["verify", "--dest", "."])
+    .output()
+    .unwrap();
+  assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn rejects_failed_build_tampering_and_missing_keys_before_publication()
+ {
+  let p = Project::new();
+  let c = Layout::new(p.root().join("app"), Role::Content);
+  let update = ["update", "--dest", "app"];
+  p.ok(&["deploy", "content", "--dest", "app"]);
+  let current = fs::read(c.executable()).unwrap();
+  for failure in ["missing-info", "missing-wasm"] {
+    p.run(&update, failure, false);
+    assert_eq!(current, fs::read(c.executable()).unwrap());
+    p.ok(&["verify", "--dest", "app"]);
   }
-  let args = [
+  let page = c.frontend().join("index.html");
+  let saved = fs::read(&page).unwrap();
+  fs::write(&page, "edited").unwrap();
+  p.fail(&["verify", "--dest", "app"]);
+  p.fail(&update);
+  fs::write(&page, saved).unwrap();
+  p.ok(&["verify", "--dest", "app"]);
+  let dir = c.product_keys().join("private");
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+    .unwrap();
+  fs::remove_file(dir.join("cs_product-priv.pem")).unwrap();
+  fs::set_permissions(&dir, fs::Permissions::from_mode(0o500))
+    .unwrap();
+  p.fail(&update);
+  assert!(!dir.join("cs_product-priv.pem").exists());
+  assert_eq!(current, fs::read(c.executable()).unwrap());
+}
+
+#[test]
+fn protects_workspace_legacy_layout_and_symlink_targets() {
+  let p = Project::new();
+  let root = p.root();
+  fs::create_dir_all(root.join("legacy/bin")).unwrap();
+  fs::write(root.join("legacy/bin/sousarc-authority"), "old")
+    .unwrap();
+  symlink("web", root.join("link")).unwrap();
+  fs::create_dir_all(root.join("app/etc")).unwrap();
+  symlink(root.join("web"), root.join("app/etc/sousarc"))
+    .unwrap();
+  for dest in [
+    "web",
+    "link/bin",
+    "crates",
+    "target/xtask/build/child",
+    "legacy",
+    ".",
+    "../other",
+  ] {
+    p.fail(&["deploy", "--dest", dest]);
+  }
+  p.fail(&["update", "--dest", "legacy"]);
+  p.fail(&[
+    "update",
     "--bin-out-dir",
     "bin",
     "--web-out-dir",
-    "public",
-    "--release",
-  ];
-  let failure = update(root, &args, "missing-wasm");
-  assert!(!failure.status.success());
+    "dist",
+  ]);
+  assert!(!root.join("compiled").exists());
+  p.fail(&["deploy", "--dest", "app"]);
   assert!(
-    String::from_utf8_lossy(&failure.stderr)
-      .contains("Missing JavaScript or WASM")
+    fs::read_dir(root.join("web")).unwrap().next().is_none()
   );
-  for path in managed {
-    assert_eq!(
-      fs::read_to_string(root.join(path)).unwrap(),
-      "old"
-    );
-  }
-  let output = update(root, &args, "");
-  assert!(output.status.success(), "{output:?}");
-  for path in &managed[..2] {
-    assert_eq!(
-      fs::read_to_string(root.join(path)).unwrap(),
-      "release"
-    );
-  }
   assert_eq!(
-    fs::read(root.join("public/index.html")).unwrap(),
-    b"new"
+    fs::read(root.join("legacy/bin/sousarc-authority"))
+      .unwrap(),
+    b"old"
   );
-  assert!(root.join("public/assets/new.js").is_file());
-  assert!(!root.join("public/assets/old.js").exists());
-  for path in other {
-    assert_eq!(
-      fs::read_to_string(root.join(path)).unwrap(),
-      "old"
-    );
-  }
-  assert!(!root.join("target/release").exists());
-  assert!(!root.join("web/dist").exists());
 }
 
 #[test]
-fn rejects_collisions_and_links_before_building() {
-  use std::os::unix::fs::symlink;
-  let tmp = workspace();
-  let root = tmp.path();
-  fs::create_dir(root.join("bin")).unwrap();
-  fs::create_dir(root.join("dist")).unwrap();
-  symlink("missing", root.join("bin/sousarc-content")).unwrap();
-  symlink("../web", root.join("dist/assets")).unwrap();
-  symlink("web", root.join("link")).unwrap();
-  for (bin, web) in [
-    ("bin", "public"),
-    ("other", "dist"),
-    ("link/subdir", "public"),
-    ("other", "link/"),
-    ("other", "web"),
-    ("public", "public"),
-    ("public/assets/bin", "public"),
-    ("other", "other/sousarc-authority"),
-    ("target/xtask/build/debug", "public"),
+fn preparation_contains_only_public_artifacts_and_a_pinnable_index()
+ {
+  let p = Project::new();
+  let args =
+    ["prepare", "content", "--out", "bundle", "--release"];
+  let output = p.run(&args, "first", true);
+  let root = p.root().join("bundle");
+  let c = Layout::new(&root, Role::Content);
+  let index =
+    fs::read(root.join("sousarc-bundle.json")).unwrap();
+  let hash = format!("{:x}", Sha256::digest(index));
+  assert!(
+    String::from_utf8(output.stdout)
+      .unwrap()
+      .contains(&hash)
+  );
+  let info =
+    BuildInfo::read(&c.build_info(), Role::Content).unwrap();
+  assert_eq!(info.build.mode, Mode::System);
+  assert_eq!(info.build.destination, "/");
+  assert!(info.build.release);
+  assert!(c.executable().is_file());
+  assert!(c.frontend().is_dir());
+  for path in [
+    c.keys(),
+    c.config(),
+    c.data(),
+    Layout::new(&root, Role::Authority).executable(),
   ] {
-    let output = update(
-      root,
-      &["--bin-out-dir", bin, "--web-out-dir", web],
-      "",
-    );
-    assert!(!output.status.success(), "{bin} {web}");
-    assert!(
-      !root.join("sousarc-authority").exists(),
-      "{bin} {web}"
-    );
+    assert!(!path.exists());
   }
-  assert!(root.join("dist/assets").is_symlink());
-  assert!(root.join("bin/sousarc-content").is_symlink());
+  p.fail(&args);
+  p.fail(&["deploy", "--from", "bundle", "--dest", "other"]);
+  assert!(!p.root().join("other").exists());
 }

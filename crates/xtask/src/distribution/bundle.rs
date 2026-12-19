@@ -15,6 +15,7 @@ use std::{
 };
 
 const INDEX: &str = "sousarc-bundle.json";
+const MAX_INDEX_SIZE: u64 = 16 * 1024 * 1024;
 const BUFFER: usize = 128 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -121,6 +122,10 @@ pub(super) fn write(
   check_metadata(root, roles)?;
   add_files(&mut index, root, root)?;
   let bytes = serde_json::to_vec_pretty(&index)?;
+  ensure!(
+    bytes.len() as u64 <= MAX_INDEX_SIZE,
+    "bundle index is too large"
+  );
   File::create_new(root.join(INDEX))?.write_all(&bytes)?;
   Ok(format!("{:x}", Sha256::digest(bytes)))
 }
@@ -233,8 +238,12 @@ pub(super) fn import(
   check_path(root)?;
   let mut data = Vec::new();
   source(root, INDEX)?
-    .take(16 * 1024 * 1024)
+    .take(MAX_INDEX_SIZE + 1)
     .read_to_end(&mut data)?;
+  ensure!(
+    data.len() as u64 <= MAX_INDEX_SIZE,
+    "bundle index is too large"
+  );
   let digest = format!("{:x}", Sha256::digest(&data));
   if let Some(expected) = expected {
     ensure!(
