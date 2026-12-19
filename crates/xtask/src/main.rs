@@ -8,6 +8,7 @@ mod menu;
 mod permissions;
 #[cfg(target_os = "linux")]
 mod preview;
+mod settings;
 mod tui;
 mod verify_external_api;
 mod wizard;

@@ -1,0 +1,88 @@
+//! The editor exchanges drafts, never partially written files, with the
+//! standalone save operation and the deployment transaction.
+use anyhow::Result;
+use sousarc_layout::Role;
+use std::path::PathBuf;
+
+#[derive(Clone)]
+pub(crate) struct Source {
+  pub role: Role,
+  pub path: PathBuf,
+  /// None on creation. Keep the original bytes to detect concurrent edits.
+  pub original: Option<String>,
+}
+
+pub(crate) struct Revision {
+  pub source: Source,
+  pub text: String,
+}
+
+impl Revision {
+  pub fn changed(&self) -> bool {
+    self.source.original.as_ref() != Some(&self.text)
+  }
+}
+
+pub(crate) struct Review {
+  /// Qualified field names, without secret values.
+  pub changes: Vec<String>,
+  /// Removing rejected unknown keys requires explicit approval.
+  pub deletions: Vec<String>,
+  /// Includes unchanged files, so all settings can be validated together.
+  pub files: Vec<Revision>,
+}
+
+pub(crate) enum Kind {
+  /// Empty is allowed for optional settings.
+  Text,
+  /// Units to display outside the editable digits.
+  Number(&'static str),
+  /// Canonical true / false values, displayed as ENABLED / DISABLED.
+  Boolean,
+  /// The actual string value of each option.
+  Choice(Vec<String>),
+  /// A SocketAddr, edited as IP and port separately.
+  Socket,
+  /// A destructive action on the draft only. Submit "remove" after
+  /// confirmation. No data files are ever migrated or deleted here.
+  Remove,
+}
+
+pub(crate) enum State {
+  Stored,
+  Defaulted,
+  Required,
+  Invalid,
+  Conflict { authority: String, content: String },
+}
+
+pub(crate) struct Field {
+  pub group: &'static str,
+  pub label: String,
+  pub key: String,
+  pub hint: &'static str,
+  pub kind: Kind,
+  pub state: State,
+  pub value: String,
+}
+
+pub(crate) trait Form {
+  fn tabs(&self) -> Vec<&'static str>;
+  fn fields(&self, tab: usize) -> Vec<Field>;
+  fn warnings(&self) -> Vec<String>;
+  fn set(
+    &mut self,
+    tab: usize,
+    index: usize,
+    value: &str,
+  ) -> Result<()>;
+  /// Produces a candidate, never writes to disk. Semantic validation is
+  /// performed before asking for confirmation and again before saving.
+  fn review(&self) -> Result<Review>;
+}
+
+pub(crate) enum Decision {
+  Back,
+  Cancel,
+  Accept(Vec<Revision>),
+}
