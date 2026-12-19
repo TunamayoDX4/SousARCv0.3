@@ -7,12 +7,13 @@ use super::*;
 fn storage_config_uses_tagged_filesystem_and_s3_settings() {
   let filesystem =
     serde_json::from_value::<StorageConfig>(json!({
-      "kind": "filesystem", "root": "resources/images"
+      "kind": "filesystem"
     }))
     .unwrap();
-  assert!(
-    matches!(filesystem, StorageConfig::Filesystem { root } if root == Path::new("resources/images"))
-  );
+  assert!(matches!(
+    filesystem,
+    StorageConfig::Filesystem { root: None }
+  ));
 
   let s3 = serde_json::from_value::<StorageConfig>(json!({
     "kind": "s3", "endpoint": "https://s3.example.com", "region": "local",
@@ -73,11 +74,9 @@ fn http_endpoints_require_loopback_hosts() {
 async fn filesystem_persists_original_bytes_and_isolates_owners()
  {
   let dir = tempfile::tempdir().unwrap();
-  let config_file = dir.path().join("settings/authority.toml");
-  let config = StorageConfig::Filesystem {
-    root: "resources/images".into(),
-  };
-  let store = Storage::open(&config, &config_file).unwrap();
+  let images_root = dir.path().join("images");
+  let config = StorageConfig::Filesystem { root: None };
+  let store = Storage::open(&config, &images_root).unwrap();
   let owner = Uuid::now_v7();
   let other = Uuid::now_v7();
   let key = Uuid::now_v7();
@@ -85,9 +84,7 @@ async fn filesystem_persists_original_bytes_and_isolates_owners()
     Bytes::from_static(b"original\x00image\xffbytes");
 
   store.put(owner, key, original.clone()).await.unwrap();
-  let path = dir
-    .path()
-    .join("settings/resources/images")
+  let path = images_root
     .join(owner.to_string())
     .join(key.to_string());
   assert_eq!(std::fs::read(&path).unwrap(), original);
@@ -106,7 +103,7 @@ async fn filesystem_persists_original_bytes_and_isolates_owners()
     Some(object_store::Error::AlreadyExists { .. })
   ));
 
-  let store = Storage::open(&config, &config_file).unwrap();
+  let store = Storage::open(&config, &images_root).unwrap();
   let body = store.get(owner, key).await.unwrap();
   assert_eq!(
     to_bytes(body, original.len()).await.unwrap(),
@@ -122,11 +119,9 @@ async fn filesystem_persists_original_bytes_and_isolates_owners()
 #[tokio::test]
 async fn concurrent_filesystem_puts_have_one_winner() {
   let dir = tempfile::tempdir().unwrap();
-  let config = StorageConfig::Filesystem {
-    root: dir.path().join("originals"),
-  };
+  let config = StorageConfig::Filesystem { root: None };
   let store =
-    Storage::open(&config, Path::new("elsewhere/config.toml"))
+    Storage::open(&config, &dir.path().join("originals"))
       .unwrap();
   let owner = Uuid::now_v7();
   let key = Uuid::now_v7();

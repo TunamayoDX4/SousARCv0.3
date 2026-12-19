@@ -1,5 +1,6 @@
 use std::{
-  fs::DirBuilder,
+  fs::{self, DirBuilder},
+  io::ErrorKind,
   net::IpAddr,
   path::{Path, PathBuf},
   sync::Arc,
@@ -29,7 +30,7 @@ use super::ImageReadError;
 )]
 pub enum StorageConfig {
   Filesystem {
-    root: PathBuf,
+    root: Option<PathBuf>,
   },
   S3 {
     endpoint: String,
@@ -51,34 +52,18 @@ pub struct Storage {
 impl Storage {
   pub fn open(
     config: &StorageConfig,
-    config_file: &Path,
+    images_root: &Path,
   ) -> Result<Self> {
     match config {
       StorageConfig::Filesystem { root } => {
         ensure!(
-          !root.as_os_str().is_empty(),
-          "image storage root is empty"
+          root.is_none(),
+          "omit filesystem root and migrate originals to the deployed image directory"
         );
-        let root = config_file
-          .parent()
-          .unwrap_or_else(|| Path::new("."))
-          .join(root);
-        let mut directory = DirBuilder::new();
-        directory.recursive(true);
-        #[cfg(unix)]
-        {
-          use std::os::unix::fs::DirBuilderExt;
-          directory.mode(0o700);
-        }
-        directory.create(&root).with_context(|| {
-          format!(
-            "could not create image storage root {}",
-            root.display()
-          )
-        })?;
+        ensure_directory(images_root)?;
         Ok(Self {
           store: Arc::new(LocalFileSystem::new_with_prefix(
-            &root,
+            images_root,
           )?),
           prefix: ObjectPath::default(),
         })
@@ -207,6 +192,38 @@ impl Storage {
       Err(error) => Err(error.into()),
     }
   }
+}
+
+// The deployment validates the managed image root. Also reject links at
+// each storage directory that may already exist below that root.
+pub(super) fn ensure_directory(path: &Path) -> Result<()> {
+  match fs::symlink_metadata(path) {
+    Ok(meta) => {
+      ensure!(
+        meta.is_dir() && !meta.file_type().is_symlink(),
+        "invalid image storage directory"
+      );
+      #[cfg(windows)]
+      {
+        use std::os::windows::fs::MetadataExt;
+        ensure!(
+          meta.file_attributes() & 0x400 == 0,
+          "invalid image storage directory"
+        );
+      }
+    }
+    Err(error) if error.kind() == ErrorKind::NotFound => {
+      let mut directory = DirBuilder::new();
+      #[cfg(unix)]
+      {
+        use std::os::unix::fs::DirBuilderExt;
+        directory.mode(0o700);
+      }
+      directory.create(path)?;
+    }
+    Err(error) => return Err(error.into()),
+  }
+  Ok(())
 }
 
 fn ensure_size(

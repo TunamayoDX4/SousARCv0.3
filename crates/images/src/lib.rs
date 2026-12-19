@@ -43,6 +43,69 @@ impl Default for ImageConfig {
   }
 }
 
+/// Backends prepared before opening the catalog database.
+pub struct PreparedImages {
+  config: ImageConfig,
+  storage: BTreeMap<String, Storage>,
+}
+
+impl ImageConfig {
+  /// The caller supplies the deployed image directory.
+  pub fn prepare(
+    mut self,
+    images_root: &Path,
+  ) -> Result<PreparedImages> {
+    ensure!(
+      self.max_upload_bytes > 0
+        && self
+          .max_upload_bytes
+          .checked_add(api::OVERHEAD)
+          .is_some(),
+      "invalid images.max_upload_bytes"
+    );
+    let local = self
+      .storages
+      .entry("local".into())
+      .or_insert(StorageConfig::Filesystem { root: None });
+    ensure!(
+      matches!(local, StorageConfig::Filesystem { root: None }),
+      "local image storage requires kind = filesystem and no root"
+    );
+    ensure!(
+      self.storages.contains_key(&self.active_storage),
+      "unknown images.active_storage"
+    );
+    storage::ensure_directory(images_root)?;
+    let mut storage = BTreeMap::new();
+    for (name, settings) in &self.storages {
+      ensure!(!name.is_empty(), "empty image storage name");
+      let root = if name != "local"
+        && matches!(settings, StorageConfig::Filesystem { .. })
+      {
+        // Keep each additional storage outside local's UUID directories.
+        // Portable names also avoid collisions on case-insensitive filesystems.
+        ensure!(
+          name.bytes().all(|byte| byte.is_ascii_lowercase()
+            || byte.is_ascii_digit()
+            || matches!(byte, b'-' | b'_')),
+          "invalid filesystem storage name"
+        );
+        let directory = images_root.join(".storages");
+        storage::ensure_directory(&directory)?;
+        directory.join(format!("storage-{name}"))
+      } else {
+        images_root.to_owned()
+      };
+      storage
+        .insert(name.clone(), Storage::open(settings, &root)?);
+    }
+    Ok(PreparedImages {
+      config: self,
+      storage,
+    })
+  }
+}
+
 /// The authority's shared owner-scoped image catalog and storage service.
 pub struct ImageService {
   db: SharedStore,
@@ -52,15 +115,10 @@ pub struct ImageService {
   processing: Arc<Semaphore>,
 }
 
-impl ImageService {
-  /// Initialize storage and start one recovery loop for this service.
-  /// The authority should share the returned Arc with both routers.
-  pub fn start(
-    db: SharedStore,
-    config: ImageConfig,
-    file: &Path,
-  ) -> Result<Arc<Self>> {
-    let service = Arc::new(Self::open(db, config, file)?);
+impl PreparedImages {
+  /// Attach the catalog database and start one recovery loop.
+  pub fn start(self, db: SharedStore) -> Arc<ImageService> {
+    let service = Arc::new(self.open(db));
     let weak = Arc::downgrade(&service);
     tokio::spawn(async move {
       let mut tick =
@@ -73,51 +131,33 @@ impl ImageService {
         }
       }
     });
-    Ok(service)
+    service
+  }
+
+  fn open(self, db: SharedStore) -> ImageService {
+    ImageService {
+      db,
+      config: self.config,
+      storage: self.storage,
+      processing: Arc::new(Semaphore::new(2)),
+    }
+  }
+}
+
+impl ImageService {
+  /// Initialize storage and start one recovery loop for this service.
+  /// The authority should share the returned Arc with both routers.
+  pub fn start(
+    db: SharedStore,
+    config: ImageConfig,
+    images_root: &Path,
+  ) -> Result<Arc<Self>> {
+    Ok(config.prepare(images_root)?.start(db))
   }
 
   /// Construct the existing browser routes using the shared service.
   pub fn router(self: &Arc<Self>) -> axum::Router {
     api::routes(self.clone())
-  }
-
-  fn open(
-    db: SharedStore,
-    mut config: ImageConfig,
-    file: &Path,
-  ) -> Result<Self> {
-    ensure!(
-      config.max_upload_bytes > 0
-        && config
-          .max_upload_bytes
-          .checked_add(api::OVERHEAD)
-          .is_some(),
-      "invalid images.max_upload_bytes"
-    );
-    if config.storages.is_empty() {
-      config.storages.insert(
-        "local".into(),
-        StorageConfig::Filesystem {
-          root: "resources/images".into(),
-        },
-      );
-    }
-    ensure!(
-      config.storages.contains_key(&config.active_storage),
-      "unknown images.active_storage"
-    );
-    let mut storage = BTreeMap::new();
-    for (name, settings) in &config.storages {
-      ensure!(!name.is_empty(), "empty image storage name");
-      storage
-        .insert(name.clone(), Storage::open(settings, file)?);
-    }
-    Ok(Self {
-      db,
-      config,
-      storage,
-      processing: Arc::new(Semaphore::new(2)),
-    })
   }
 
   fn backend(&self, id: &str) -> Result<&Storage> {
@@ -135,9 +175,9 @@ impl ImageService {
 pub fn router(
   db: SharedStore,
   config: ImageConfig,
-  file: &Path,
+  images_root: &Path,
 ) -> Result<axum::Router> {
-  Ok(ImageService::start(db, config, file)?.router())
+  Ok(ImageService::start(db, config, images_root)?.router())
 }
 
 /// Pin newly introduced image references to the same commit as the body.
