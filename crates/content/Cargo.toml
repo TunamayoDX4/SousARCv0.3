@@ -3,6 +3,10 @@ name = "sousarc-content"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "sousarc-content-server"
+path = "src/main.rs"
+
 [dependencies]
 sousarc-mcp = { path = "../mcp" }
 async-trait.workspace = true

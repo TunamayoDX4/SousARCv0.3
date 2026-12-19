@@ -46,14 +46,15 @@ fn assert_failure(
   setting: &str,
   cause: &str,
 ) {
-  let result =
-    Command::new(env!("CARGO_BIN_EXE_sousarc-authority"))
-      .args(args)
-      .arg("--config")
-      .arg(&config.0)
-      .env_remove("SOUSARC_AUTHORITY_TEST_DATABASE_URL")
-      .output()
-      .unwrap();
+  let result = Command::new(env!(
+    "CARGO_BIN_EXE_sousarc-authority-server"
+  ))
+  .args(args)
+  .arg("--config")
+  .arg(&config.0)
+  .env_remove("SOUSARC_AUTHORITY_TEST_DATABASE_URL")
+  .output()
+  .unwrap();
   let stderr = String::from_utf8(result.stderr).unwrap();
   assert_eq!(result.status.code(), Some(1), "{stderr}");
   assert!(result.stdout.is_empty());
@@ -147,12 +148,13 @@ fn identifies_conditional_smtp_errors_in_toml() {
 
 #[test]
 fn invalid_runtime_setting_exits_with_a_safe_diagnostic() {
-  let result =
-    Command::new(env!("CARGO_BIN_EXE_sousarc-authority"))
-      .arg("serve")
-      .env("TOKIO_WORKER_THREADS", "private-value")
-      .output()
-      .unwrap();
+  let result = Command::new(env!(
+    "CARGO_BIN_EXE_sousarc-authority-server"
+  ))
+  .arg("serve")
+  .env("TOKIO_WORKER_THREADS", "private-value")
+  .output()
+  .unwrap();
   let stderr = String::from_utf8(result.stderr).unwrap();
   assert_eq!(result.status.code(), Some(1), "{stderr}");
   assert_eq!(

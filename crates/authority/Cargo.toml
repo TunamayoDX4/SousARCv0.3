@@ -3,6 +3,10 @@ name = "sousarc-authority"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "sousarc-authority-server"
+path = "src/main.rs"
+
 [dependencies]
 sousarc-images = { path = "../images" }
 sousarc-mcp = { path = "../mcp" }

@@ -1,5 +1,6 @@
 mod build;
 mod certs;
+mod compile;
 mod config;
 mod interactive;
 mod menu;

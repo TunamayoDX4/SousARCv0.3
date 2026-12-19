@@ -3,12 +3,13 @@ use std::{fs, process::Command};
 #[test]
 fn invalid_worker_threads_reports_a_safe_repair_once() {
   for value in ["0", "fixture-runtime-value"] {
-    let output =
-      Command::new(env!("CARGO_BIN_EXE_sousarc-content"))
-        .env("TOKIO_WORKER_THREADS", value)
-        .args(["--config", "unused.toml"])
-        .output()
-        .unwrap();
+    let output = Command::new(env!(
+      "CARGO_BIN_EXE_sousarc-content-server"
+    ))
+    .env("TOKIO_WORKER_THREADS", value)
+    .args(["--config", "unused.toml"])
+    .output()
+    .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(
@@ -47,13 +48,14 @@ ui_dir = "web"
       ),
     )
     .unwrap();
-    let output =
-      Command::new(env!("CARGO_BIN_EXE_sousarc-content"))
-        .env("TOKIO_WORKER_THREADS", "1")
-        .arg("--config")
-        .arg(&config)
-        .output()
-        .unwrap();
+    let output = Command::new(env!(
+      "CARGO_BIN_EXE_sousarc-content-server"
+    ))
+    .env("TOKIO_WORKER_THREADS", "1")
+    .arg("--config")
+    .arg(&config)
+    .output()
+    .unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8(output.stderr).unwrap();
