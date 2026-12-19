@@ -124,7 +124,7 @@ async fn personal_token_is_private_and_revocable() {
     json!({"tokens": [{
       "id": id, "name": "c",
       "target": {"kind": "book", "key": BOOK},
-      "read": true, "write": false, "sessions": false,
+      "read": true, "write": false, "sessions": false, "images": false,
       "created_at": created, "expires_at": expires
     }]})
   );
@@ -145,7 +145,7 @@ async fn personal_token_is_private_and_revocable() {
       key: BOOK.into()
     })
   );
-  assert!(access.read && !access.write);
+  assert!(access.read && !access.write && !access.images);
   assert_eq!(access.session_name, None);
   assert_eq!(access.public_origin, ORIGIN);
   assert_eq!(access.expires_at, expires);
@@ -292,6 +292,7 @@ async fn personal_token_pages_are_bounded_through_old_generations()
       page.json["tokens"].as_array().unwrap().iter().map(
         |row| {
           assert_eq!(row["expires_at"], 2);
+          assert_eq!(row["images"], false);
           assert!(row.get("digest").is_none());
           row["id"].as_str().unwrap()
         },
@@ -431,7 +432,7 @@ async fn personal_tokens_require_session_scope_and_live_account()
       key: workshop.into()
     })
   );
-  assert!(!access.read && access.write);
+  assert!(!access.read && access.write && !access.images);
   assert_eq!(access.session_name, None);
   assert_eq!(
     auth
@@ -626,6 +627,7 @@ async fn personal_token_outlives_browser_and_database_restart_until_expiry()
       .as_object_mut()
       .unwrap()
       .remove("sessions");
+    legacy["info"].as_object_mut().unwrap().remove("images");
     assert!(
       store
         .commit(Batch {
@@ -647,6 +649,7 @@ async fn personal_token_outlives_browser_and_database_restart_until_expiry()
   let access =
     auth.personal_access(&headers, REST).await.unwrap();
   assert_eq!(access.session_name, None);
+  assert!(!access.images);
   assert!(guard_passes(&auth, &access).await);
 
   // Advance the persisted deadline to the present.
@@ -686,7 +689,7 @@ async fn external_session_requires_csrf_and_is_revoked_on_logout()
   let access = auth.external_session(&headers).await.unwrap();
   assert_eq!(access.user, user);
   assert_eq!(access.target, None);
-  assert!(access.read && !access.write);
+  assert!(access.read && !access.write && !access.images);
   assert_eq!(access.session_name, None);
   assert!(guard_passes(&auth, &access).await);
   for header in ["origin", "x-sousarc-csrf"] {
@@ -1049,4 +1052,158 @@ async fn integration_all_rolls_back_when_one_member_expires_waiting_for_the_writ
     client.call("/integrations", None).await.json["total"],
     1
   );
+}
+
+#[tokio::test]
+async fn personal_image_permissions_require_explicit_read_and_survive_reissue()
+ {
+  let store: SharedStore = Arc::new(MemoryStore::default());
+  let auth =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let (user, client) = login(&auth, "reader").await;
+  sousarc_documents::seed_sprites(&store, &user, 8 << 20)
+    .await
+    .unwrap();
+
+  let mut input = create("images");
+  input["images"] = json!(true);
+  input["read"] = json!(false);
+  input["write"] = json!(true);
+  client
+    .post(MANAGEMENT, input.clone())
+    .await
+    .error(400, "invalid_request");
+  input["read"] = json!(true);
+  let original = client.post(MANAGEMENT, input.clone()).await;
+  original.expect(201);
+  let id = original.field("id");
+  let headers = bearer(original.field("token"));
+
+  for resource in [REST, MCP] {
+    let access =
+      auth.personal_access(&headers, resource).await.unwrap();
+    assert!(access.images && access.read);
+    assert!(guard_passes(&auth, &access).await);
+  }
+  let detail = client
+    .call(&format!("/integrations/pat/{id}"), None)
+    .await;
+  detail.expect(200);
+  assert_eq!(detail.json["images"], true);
+  assert_eq!(
+    client.call("/integrations", None).await.json["items"][0],
+    detail.json
+  );
+  assert_eq!(
+    client.call(MANAGEMENT, None).await.json["tokens"][0]["images"],
+    true
+  );
+
+  // Reissuing is a new grant. Omission must not inherit the original permission.
+  let mut replacement = create("replacement");
+  replacement["replaces_id"] = json!(id);
+  let omitted =
+    client.post(MANAGEMENT, replacement.clone()).await;
+  omitted.expect(201);
+  replacement["images"] = json!(false);
+  let explicit_false =
+    client.post(MANAGEMENT, replacement.clone()).await;
+  explicit_false.expect(201);
+  replacement["images"] = json!(true);
+  let explicit_true =
+    client.post(MANAGEMENT, replacement).await;
+  explicit_true.expect(201);
+  for (reply, allowed) in [
+    (&omitted, false),
+    (&explicit_false, false),
+    (&explicit_true, true),
+  ] {
+    let id = reply.field("id");
+    let detail = client
+      .call(&format!("/integrations/pat/{id}"), None)
+      .await;
+    assert_eq!(detail.json["images"], allowed);
+    for resource in [REST, MCP] {
+      let access = auth
+        .personal_access(
+          &bearer(reply.field("token")),
+          resource,
+        )
+        .await
+        .unwrap();
+      assert_eq!(access.images, allowed);
+    }
+  }
+  let access =
+    auth.personal_access(&headers, REST).await.unwrap();
+  assert!(access.images);
+  client
+    .post(
+      "/integrations/revoke",
+      json!({"items":[{"kind":"pat","id":id}]}),
+    )
+    .await
+    .expect(200);
+  assert!(auth.personal_access(&headers, REST).await.is_err());
+  assert!(auth.personal_access(&headers, MCP).await.is_err());
+  assert!(!guard_passes(&auth, &access).await);
+}
+
+#[tokio::test]
+async fn legacy_indexed_pat_has_no_image_permission() {
+  let store: SharedStore = Arc::new(MemoryStore::default());
+  let auth =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let (user, client) = login(&auth, "reader").await;
+  sousarc_documents::seed_sprites(&store, &user, 8 << 20)
+    .await
+    .unwrap();
+  let reply = client.post(MANAGEMENT, create("legacy")).await;
+  reply.expect(201);
+  let id = reply.field("id");
+  client.call("/integrations", None).await.expect(200);
+  let mut batch = Batch::default();
+  for (key, field) in [
+    (format!("auth/personal/grants/reader/{id}"), "info"),
+    (
+      crate::integrations::record_key(
+        &user.key,
+        1,
+        crate::integrations::Kind::Pat,
+        id,
+      ),
+      "item",
+    ),
+  ] {
+    let raw = store.get(&key).await.unwrap().unwrap();
+    let mut old: Value = serde_json::from_slice(&raw).unwrap();
+    old[field].as_object_mut().unwrap().remove("images");
+    batch
+      .writes
+      .push((key, Some(serde_json::to_vec(&old).unwrap())));
+  }
+  assert!(store.commit(batch).await.unwrap());
+
+  assert_eq!(
+    client.call(MANAGEMENT, None).await.json["tokens"][0]["images"],
+    false
+  );
+  assert_eq!(
+    client.call("/integrations", None).await.json["items"][0]["images"],
+    false
+  );
+  assert_eq!(
+    client
+      .call(&format!("/integrations/pat/{id}"), None)
+      .await
+      .json["images"],
+    false
+  );
+  for resource in [REST, MCP] {
+    let access = auth
+      .personal_access(&bearer(reply.field("token")), resource)
+      .await
+      .unwrap();
+    assert!(access.read && !access.images);
+  }
 }

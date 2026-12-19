@@ -28,6 +28,7 @@ const REST: &str = "/api/v1/external";
 const MCP: &str = "/api/v1/mcp";
 const READ: &str = "documents:read";
 const WRITE: &str = "documents:write";
+const IMAGES: &str = "images:read";
 
 #[derive(Clone)]
 struct OAuth {
@@ -129,13 +130,16 @@ async fn metadata(State(s): State<OAuth>) -> Json<Value> {
     "code_challenge_methods_supported":["S256"],
     "client_id_metadata_document_supported":true,
     "authorization_response_iss_parameter_supported":true,
-    "scopes_supported":[READ,WRITE],
+    "scopes_supported":[READ,WRITE,IMAGES],
   }))
 }
 
 fn resource_metadata(s: &OAuth, path: &str) -> Json<Value> {
-  let scopes: &[&str] =
-    if path == MCP { &[READ] } else { &[READ, WRITE] };
+  let scopes: &[&str] = if path == MCP {
+    &[READ, IMAGES]
+  } else {
+    &[READ, WRITE, IMAGES]
+  };
   Json(json!({
     "resource":format!("{}{path}",s.auth.0.origin),
     "authorization_servers":[s.auth.0.origin],
@@ -150,28 +154,39 @@ fn resource_metadata(s: &OAuth, path: &str) -> Json<Value> {
 struct Scopes {
   read: bool,
   write: bool,
+  #[serde(default)]
+  images: bool,
 }
 impl Scopes {
   fn parse(input: &str) -> Result<Self> {
     let mut s = Self {
       read: false,
       write: false,
+      images: false,
     };
     for name in input.split(' ') {
       match name {
         READ => s.read = true,
         WRITE => s.write = true,
+        IMAGES => s.images = true,
         _ => return Err(Error::Scope),
       }
+    }
+    if s.images && !s.read {
+      return Err(Error::Scope);
     }
     Ok(s)
   }
   fn names(self) -> &'static str {
-    match (self.read, self.write) {
-      (true, true) => "documents:read documents:write",
-      (true, false) => READ,
-      (false, true) => WRITE,
-      (false, false) => "",
+    match (self.read, self.write, self.images) {
+      (true, true, true) => {
+        "documents:read documents:write images:read"
+      }
+      (true, false, true) => "documents:read images:read",
+      (true, true, false) => "documents:read documents:write",
+      (true, false, false) => READ,
+      (false, true, _) => WRITE,
+      (false, false, _) => "",
     }
   }
 }

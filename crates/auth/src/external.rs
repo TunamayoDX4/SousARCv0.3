@@ -34,6 +34,8 @@ struct TokenInfo {
   read: bool,
   write: bool,
   #[serde(default)]
+  images: bool,
+  #[serde(default)]
   sessions: bool,
   #[serde(skip_serializing_if = "Option::is_none")]
   replaces_id: Option<Uuid>,
@@ -79,6 +81,7 @@ impl Grant {
         target: info.target.clone(),
         read: info.read,
         write: info.write,
+        images: info.images,
         sessions: info.sessions,
         expires_at: info.expires_at,
         replaces_id: info.replaces_id,
@@ -249,7 +252,7 @@ impl Auth {
     account.check(&mut batch);
     let info = grant.value.info;
     Ok(ExternalAccess {
-      images: false,
+      images: info.images && info.read,
       session_name: (info.sessions && info.read)
         .then_some(info.name),
       user: account.value.user,

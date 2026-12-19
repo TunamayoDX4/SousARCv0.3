@@ -186,7 +186,7 @@ async fn owner_list_and_disconnect_follow_the_grant_family_through_rotation()
     summary,
     &json!({
       "id":id, "client_id":CLIENT, "target":{"kind":"book","key":BOOK}, "resource":RESOURCE,
-      "read":true, "write":true, "expires_at":grant.expires,
+      "read":true, "write":true, "images":false, "expires_at":grant.expires,
     })
   );
   let mut scope =

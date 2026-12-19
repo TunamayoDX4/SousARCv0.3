@@ -55,6 +55,8 @@ struct CreateToken {
   read: bool,
   write: bool,
   #[serde(default)]
+  images: bool,
+  #[serde(default)]
   sessions: bool,
 }
 
@@ -102,6 +104,7 @@ fn audit(action: &str, grant: &Grant, status: StatusCode) {
     json!({"event":"personal_api_token","time":now(),"action":action,
       "user":grant.user_key,"grant_id":grant.info.id,"target":grant.info.target,
       "read":grant.info.read,"write":grant.info.write,"sessions":grant.info.sessions,
+      "images":grant.info.images,
       "status":status.as_u16()})
   );
 }
@@ -122,7 +125,7 @@ async fn issue(
     auth.session_account(&cookies).await?;
   if !valid_token_name(&input.name)
     || !(input.read || input.write)
-    || (input.sessions && !input.read)
+    || ((input.sessions || input.images) && !input.read)
   {
     return Err(Error::InvalidRequest);
   }
@@ -168,6 +171,7 @@ async fn issue(
       target: input.target,
       read: input.read,
       write: input.write,
+      images: input.images,
       sessions: input.sessions,
       replaces_id,
       created_at,

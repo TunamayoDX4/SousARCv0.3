@@ -441,6 +441,7 @@ async fn rotate(
       let requested = Scopes::parse(scope)?;
       if (requested.read && !next.scopes.read)
         || (requested.write && !next.scopes.write)
+        || (requested.images && !next.scopes.images)
       {
         return Err(Error::Scope);
       }
@@ -575,7 +576,7 @@ impl Auth {
     account.check(&mut guards);
     grant.check(&mut guards);
     Ok(ExternalAccess {
-      images: false,
+      images: grant.scopes.images && grant.scopes.read,
       session_name: None,
       user: account.value.user,
       grant_id: format!("oauth:{id}"),

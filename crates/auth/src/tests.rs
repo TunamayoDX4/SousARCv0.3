@@ -2003,6 +2003,11 @@ async fn search_delegation_revalidates_session_and_account_generation()
   assert_eq!(grant.expires_at, session.expires);
   assert!(!grant.token.contains(&cookie));
   assert!(!grant.token.contains(&hash(&cookie)));
+  let integration =
+    store.scan("auth/integrations/owner/").await.unwrap();
+  let row: Value =
+    serde_json::from_slice(&integration[0].1).unwrap();
+  assert_eq!(row["item"]["images"], false);
 
   let mut mcp = HeaderMap::new();
   mcp.insert(
@@ -2021,6 +2026,12 @@ async fn search_delegation_revalidates_session_and_account_generation()
     auth.current_user(&mcp).await.unwrap_err(),
     StatusCode::UNAUTHORIZED
   );
+  for resource in ["/api/v1/external", "/api/v1/mcp"] {
+    assert!(
+      auth.personal_access(&mcp, resource).await.is_err()
+    );
+    assert!(auth.oauth_access(&mcp, resource).await.is_err());
+  }
 
   account.generation += 1;
   let write = |key, bytes| Batch {
