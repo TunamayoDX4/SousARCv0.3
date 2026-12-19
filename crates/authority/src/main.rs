@@ -351,6 +351,14 @@ async fn run(args: Args) -> Result<()> {
         dictionary.clone(),
       );
       let mcp = mcp::router(auth.clone(), read.clone());
+      // Browser and delegated reads share storage, limits and one recovery loop.
+      let images = sousarc_images::ImageService::start(
+        store.clone(), config.images, &args.config,
+      ).map_err(|_| StartupError::new(
+        "画像ストレージの設定",
+        "画像の保存先または容量の設定を利用できません。",
+        "保存先の名前、ディレクトリ権限、S3接続用環境変数とアップロード上限を確認してください。",
+      ).with_config(&args.config).with_setting("images"))?;
       let external = external::router(
         auth.clone(),
         store.clone(),
@@ -360,7 +368,8 @@ async fn run(args: Args) -> Result<()> {
           dictionary.clone(),
           cfg.max_relation_hops,
           session_limits,
-        ),
+        )
+        .layer(axum::Extension(images.clone())),
         sousarc_documents::external_write_router(
           store.clone(),
           max_bytes,
@@ -369,13 +378,7 @@ async fn run(args: Args) -> Result<()> {
         ),
       );
       let docs = read
-        .merge(sousarc_images::router(
-          store.clone(), config.images, &args.config,
-        ).map_err(|_| StartupError::new(
-          "画像ストレージの設定",
-          "画像の保存先または容量の設定を利用できません。",
-          "保存先の名前、ディレクトリ権限、S3接続用環境変数とアップロード上限を確認してください。",
-        ).with_config(&args.config).with_setting("images"))?)
+        .merge(images.router())
         .merge(search_dictionary::router(dictionary))
         .merge(sousarc_documents::editor_router(
           store,
