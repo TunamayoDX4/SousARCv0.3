@@ -22,6 +22,7 @@ pub(crate) fn standalone(
   let workspace = std::path::absolute(workspace)?;
   let output =
     Output::open(&workspace, &args.output(&workspace))?;
+  output.check_replacements(args)?;
   let stage = output.stage()?;
   let release = !args.debug;
   let roles: Vec<_> = [

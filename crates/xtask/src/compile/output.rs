@@ -1,3 +1,4 @@
+use super::{BuildArgs, Resource};
 use crate::build::{
   ISOLATED_TARGET, PROTECTED_WORKSPACE_DIRS, target_base,
 };
@@ -118,6 +119,23 @@ impl Output {
     })
   }
 
+  // Fail before starting Cargo or wasm-pack, then recheck at publication
+  // because directories can change during compilation.
+  pub(super) fn check_replacements(
+    &self,
+    args: &BuildArgs,
+  ) -> Result<()> {
+    for (resource, name) in
+      [(Resource::Tests, "tests"), (Resource::Wasm, "wasm")]
+    {
+      let path = self.root.join(name);
+      if args.selected(resource) && path.try_exists()? {
+        validate_tree(&path, true)?;
+      }
+    }
+    Ok(())
+  }
+
   pub(super) fn stage(&self) -> Result<TempDir> {
     Ok(
       tempfile::Builder::new()
@@ -224,12 +242,17 @@ fn validate_tree(path: &Path, replacing: bool) -> Result<()> {
         "etc/sousarc",
         "usr/share/sousarc",
         "var/lib/sousarc",
+        "sousarc-bundle.json",
+        "database.env",
         MARKER
       ]
       .into_iter()
       .any(|suffix| path.ends_with(suffix))
-        && !Role::ALL.into_iter().any(|role| path.file_name()
-          == Layout::new("", role).config().file_name()),
+        && !path.extension().is_some_and(|extension| {
+          ["toml", "pem", "key"].into_iter().any(|protected| {
+            extension.eq_ignore_ascii_case(protected)
+          })
+        }),
       "置換対象に配備または設定が含まれています。別の出力先を選択してください。"
     );
   }
@@ -267,6 +290,11 @@ mod tests {
       "usr/share/sousarc/info/build-info-web.json",
       "var/lib/sousarc/authority/db/example",
       "content-server.toml",
+      "existing.TOML",
+      "tls/authority.key",
+      "client.pem",
+      "database.env",
+      "sousarc-bundle.json",
       MARKER,
     ] {
       let path = root.join("tests/nested").join(sensitive);
@@ -274,6 +302,15 @@ mod tests {
       assert!(Output::open(temp.path(), &path).is_err());
       fs::create_dir_all(path.parent().unwrap())?;
       fs::write(&path, "preserved")?;
+      output.check_replacements(&BuildArgs::default())?;
+      assert!(
+        output
+          .check_replacements(&BuildArgs {
+            resources: vec![Resource::Tests],
+            ..Default::default()
+          })
+          .is_err()
+      );
       let stage = output.stage()?;
       for name in &paths {
         fs::create_dir_all(stage.path().join(name))?;
