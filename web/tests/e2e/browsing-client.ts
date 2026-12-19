@@ -10,6 +10,10 @@ type Reply = {
   status: number
   mediaType: string
   text: string
+  body: Buffer
+  contentLength?: string
+  cacheControl?: string
+  contentTypeOptions?: string
   mcpSessionId?: string
 }
 
@@ -29,6 +33,10 @@ type ToolResult<T> = {
   isError?: boolean
 }
 
+type Permissions = { sessions?: boolean; write?: boolean; images?: boolean; bookKey?: string }
+
+export type Pat = Awaited<ReturnType<ReturnType<typeof browsingClient>['issue']>>
+
 function browsingClient(origin: string, ca: Buffer, cookie: string) {
   // Use the harness CA. Keep bearer headers, response bodies and the browser cookie out of Playwright call logs.
   async function send(method: string, path: string, headers: Record<string, string>, data?: object) {
@@ -42,12 +50,19 @@ function browsingClient(origin: string, ca: Buffer, cookie: string) {
         const chunks: Buffer[] = []
         res.on('data', chunk => chunks.push(chunk))
         res.on('error', () => reject(Error('HTTPS response interrupted')))
-        res.on('end', () => resolve({
-          status: res.statusCode ?? 0,
-          mediaType: (res.headers['content-type'] ?? '').split(';')[0],
-          text: Buffer.concat(chunks).toString('utf8'),
-          mcpSessionId: res.headers['mcp-session-id']?.toString(),
-        }))
+        res.on('end', () => {
+          const body = Buffer.concat(chunks)
+          resolve({
+            status: res.statusCode ?? 0,
+            mediaType: (res.headers['content-type'] ?? '').split(';')[0],
+            body,
+            get text() { return body.toString('utf8') },
+            contentLength: res.headers['content-length'],
+            cacheControl: res.headers['cache-control'],
+            contentTypeOptions: res.headers['x-content-type-options']?.toString(),
+            mcpSessionId: res.headers['mcp-session-id']?.toString(),
+          })
+        })
       })
       req.on('error', error => reject(Error('HTTPS request failed: ' + (error as NodeJS.ErrnoException).code)))
       req.on('timeout', () => req.destroy(Error('timeout')))
@@ -58,9 +73,9 @@ function browsingClient(origin: string, ca: Buffer, cookie: string) {
   const admin = () => ({ Cookie: cookie, Origin: origin, 'X-SousARC-CSRF': '1' })
   let id = 0
   return {
-    async issue(name: string, sessions?: boolean, write = false) {
+    async issue(name: string, { sessions, write = false, images, bookKey = book.key }: Permissions = {}) {
       const response = await send('POST', tokens, admin(), {
-        name, target: { kind: 'book', key: book.key }, read: true, write, sessions,
+        name, target: { kind: 'book', key: bookKey }, read: true, write, sessions, images,
       })
       const pat = json<{ id: string; token: string; expires_at: number }>(response, [201])
       expect(Boolean(pat.id && pat.token && pat.expires_at)).toBe(true)
@@ -69,8 +84,8 @@ function browsingClient(origin: string, ca: Buffer, cookie: string) {
         ...bearer(), Accept: 'application/json, text/event-stream',
         ...(version ? { 'MCP-Protocol-Version': version } : {}),
       }, message)
-      const rpc = (name: string, args: object) =>
-        mcp({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } })
+      const rpc = (name: string, args: object, version?: string) =>
+        mcp({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }, version)
       return {
         expiresAt: pat.expires_at,
         revoke: () => send('DELETE', tokens + '/' + encodeURIComponent(pat.id), admin()),

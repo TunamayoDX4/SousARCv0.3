@@ -44,7 +44,7 @@ function hasText(content: { type: string; text: string }[], fragment: string) {
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 
 test('索引の順序・見出しUUIDとリンクをRESTとMCPの両方で読める', async ({ browse }) => {
-  const pat = await browse.issue('index-reader', true)
+  const pat = await browse.issue('index-reader', { sessions: true })
   const { handle } = json<{ handle: string }>(await pat.rest('POST', '/handles', { key: life.key }))
   const doc = '/documents/' + encodeURIComponent(handle)
   const index = json<Index>(await pat.rest('GET', doc + '/index'))
@@ -134,7 +134,7 @@ test('索引の順序・見出しUUIDとリンクをRESTとMCPの両方で読め
 })
 
 test('50見出しずつ索引を読み、改版後は古いカーソルを拒否する', async ({ browse }) => {
-  const pat = await browse.issue('index-pages', true, true)
+  const pat = await browse.issue('index-pages', { sessions: true, write: true })
   const parent = json<{ handle: string }>(await pat.rest('POST', '/handles', { key: book.key }))
   const anchor = (n: number) => Buffer.from([0, 0, 0, 0, 0, 0, 0, n]).toString('base64url')
   const titles = ['索引のページ送り', ...Array.from({ length: 50 }, (_, i) => i < 2 ? '同名の見出し' : '見出し ' + (i + 1))]
@@ -184,7 +184,7 @@ test('50見出しずつ索引を読み、改版後は古いカーソルを拒否
 })
 
 test('同じPATの二つの現在地を独立に保ち、直属のPage・検索範囲・履歴を共有する', async ({ browse, library }) => {
-  const pat = await browse.issue('navigation', true)
+  const pat = await browse.issue('navigation', { sessions: true })
   const first = json<Session>(await pat.rest('POST', '/sessions', {}), [201])
   const second = (await pat.tool<Session>('manage_session', { action: 'create' })).structuredContent
   for (const s of [first, second]) {
@@ -304,9 +304,9 @@ test('同じPATの二つの現在地を独立に保ち、直属のPage・検索�
 })
 
 test('同名の別PAT・無効な権限・失効済みPATからのセッションアクセスを拒否する', async ({ browse }) => {
-  const pat = await browse.issue('same.pat-01_~', true)
-  const second = await browse.issue('same.pat-01_~', true)
-  const disabled = await browse.issue('no-session', false)
+  const pat = await browse.issue('same.pat-01_~', { sessions: true })
+  const second = await browse.issue('same.pat-01_~', { sessions: true })
+  const disabled = await browse.issue('no-session', { sessions: false })
   const s = json<Session>(await pat.rest('POST', '/sessions', {}), [201])
   const path = sessionPath(s.session_code)
   expect(json<{ sessions: Session[] }>(await second.rest('GET', '/sessions')).sessions).toHaveLength(0)
@@ -329,7 +329,7 @@ test('同名の別PAT・無効な権限・失効済みPATからのセッショ�
 })
 
 test('無操作期限の上限と秒単位の失効を適用し、一覧取得では期限を延長しない', async ({ browse }) => {
-  const pat = await browse.issue('expiry', true)
+  const pat = await browse.issue('expiry', { sessions: true })
   const max = 604800
   for (const idle_seconds of [0, max + 1]) {
     expect((await pat.rest('POST', '/sessions', { idle_seconds })).status).toBe(400)

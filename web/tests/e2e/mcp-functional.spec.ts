@@ -21,7 +21,7 @@ const documentPath = (handle: string) => '/documents/' + encodeURIComponent(hand
 
 test('両対応版でMCPを初期化し、PATごとのツールとエラーを確認する', async ({ browse }) => {
   const ordinary = await browse.issue('mcp-wire')
-  const sessions = await browse.issue('mcp-wire-sessions', true)
+  const sessions = await browse.issue('mcp-wire-sessions', { sessions: true })
   const baseTools = [
     'get_document', 'get_handle', 'get_index', 'get_node', 'get_section',
     'list_document_relations', 'list_nodes', 'resolve_document', 'search',
@@ -158,7 +158,7 @@ test('MCP検索の各方式・前処理・条件・順位を公開RESTと照合�
 })
 
 test('検索の走査上限に達した場合は有効なヒットと不完全フラグを返す', async ({ browse }) => {
-  const pat = await browse.issue('mcp-search-budget', false, true)
+  const pat = await browse.issue('mcp-search-budget', { sessions: false, write: true })
   const parent = (await pat.tool<Resolved>('resolve_document', { key: book.key })).structuredContent
   const large = json<SaveReceipt>(await pat.rest('POST', '/pages', {
     parent_handle: parent.handle, request_id: randomUUID(), title: '検索上限の検証',
