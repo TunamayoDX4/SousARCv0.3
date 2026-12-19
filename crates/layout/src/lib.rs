@@ -40,6 +40,7 @@ pub struct ServerArgs {
   Hash,
   Ord,
   PartialOrd,
+  clap::ValueEnum,
   PartialEq,
   Serialize,
   Deserialize,

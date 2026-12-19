@@ -339,7 +339,7 @@ fn stage_config(
   Ok(path)
 }
 
-fn create_dirs(
+pub(crate) fn create_dirs(
   path: &Path,
   created: &mut Vec<PathBuf>,
 ) -> Result<()> {

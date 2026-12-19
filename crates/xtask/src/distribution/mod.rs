@@ -33,7 +33,7 @@ pub(crate) enum Target {
 }
 
 impl Target {
-  fn roles(self) -> &'static [Role] {
+  pub(crate) fn roles(self) -> &'static [Role] {
     match self {
       Self::All => &Role::ALL,
       Self::Authority => &[Role::Authority],
@@ -93,6 +93,28 @@ pub(crate) struct Options {
 }
 
 pub(crate) fn verify(dest: &Path) -> Result<()> {
+  verified(dest, |root, found| {
+    for (&role, info) in found {
+      report(role.binary(), info);
+      if role == Role::Content {
+        let web = Layout::new(root, role).web_info();
+        report("web", &BuildInfo::read(&web, role)?);
+      }
+    }
+    println!("配備の検証に成功しました  {}", root.display());
+    Ok(())
+  })
+}
+
+/// Keep a shared destination lock while reading the separate Web
+/// record and the files checked by startup diagnostics.
+pub(crate) fn verified<T>(
+  dest: &Path,
+  inspect: impl FnOnce(
+    &Path,
+    &std::collections::BTreeMap<Role, BuildInfo>,
+  ) -> Result<T>,
+) -> Result<T> {
   let root = absolute_root(dest)?;
   let _guard = Destination::read_lock(&root)?;
   let found = installed(&root, true)?;
@@ -105,15 +127,7 @@ pub(crate) fn verify(dest: &Path) -> Result<()> {
   let scratch = scratch(root.parent().is_none())?;
   // Also validate private/public key pair consistency as the installer.
   signature::stage_keys(&root, scratch.path(), &roles)?;
-  for (role, info) in found {
-    report(role.binary(), &info);
-    if role == Role::Content {
-      let web = Layout::new(&root, role).web_info();
-      report("web", &BuildInfo::read(&web, role)?);
-    }
-  }
-  println!("配備の検証に成功しました  {}", root.display());
-  Ok(())
+  inspect(&root, &found)
 }
 
 fn report(component: &str, info: &BuildInfo) {

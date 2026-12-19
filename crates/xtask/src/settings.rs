@@ -4,6 +4,9 @@ use anyhow::Result;
 use sousarc_layout::Role;
 use std::path::PathBuf;
 
+mod files;
+pub(crate) use files::existing;
+
 #[derive(Clone)]
 pub(crate) struct Source {
   pub role: Role,
