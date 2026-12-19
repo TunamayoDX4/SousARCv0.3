@@ -22,6 +22,9 @@ const OUTPUTS: [&str; 9] = [
 ];
 
 pub(crate) fn generate(dir: &Path) -> Result<()> {
+  crate::compile::outside_build_output(&std::path::absolute(
+    dir,
+  )?)?;
   generate_files(dir)?;
   println!(
     "Development certificates generated in {}",

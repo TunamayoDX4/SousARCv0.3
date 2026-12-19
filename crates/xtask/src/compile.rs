@@ -4,6 +4,7 @@ mod provenance;
 mod request;
 mod standalone;
 
+pub(crate) use output::outside_build_output;
 pub(crate) use request::{BuildArgs, Resource};
 pub(crate) use standalone::standalone;
 

@@ -13,6 +13,20 @@ use tempfile::TempDir;
 const MARKER: &str = ".sousarc-compile";
 const MARKER_TEXT: &[u8] = b"SousARC compile artifacts v1\n";
 
+/// A compile directory can replace tests/ and wasm/ as complete trees.
+/// Reserve the directory for compiler output to prevent nested installations.
+pub(crate) fn outside_build_output(path: &Path) -> Result<()> {
+  for ancestor in
+    path.ancestors().filter(|p| p.parent().is_some())
+  {
+    ensure!(
+      !ancestor.join(MARKER).try_exists()?,
+      "コンパイル成果物と配備・設定の保存先を分けてください。"
+    );
+  }
+  Ok(())
+}
+
 pub(super) struct Output {
   pub(super) root: PathBuf,
   _lock: crate::FileLock,
@@ -28,6 +42,9 @@ impl Output {
     out: &Path,
   ) -> Result<Self> {
     let root = absolute_root(out)?;
+    if let Some(parent) = root.parent() {
+      outside_build_output(parent)?;
+    }
     ensure!(
       !workspace.starts_with(&root)
         && !overlaps(&root, &target_dir(workspace)?)
@@ -94,7 +111,7 @@ impl Output {
       file.write_all(MARKER_TEXT)?;
       file
     };
-    validate_tree(&root)?;
+    validate_tree(&root, false)?;
     Ok(Self {
       root,
       _lock: crate::FileLock(lock),
@@ -133,14 +150,14 @@ impl Output {
       let from = stage.path().join(relative);
       let to = self.root.join(relative);
       check_path(&to)?;
-      validate_tree(&from)?;
+      validate_tree(&from, false)?;
       if to.try_exists()? {
         ensure!(
           from.is_dir() == to.is_dir(),
           "Artifact path has the wrong type: {}",
           to.display()
         );
-        validate_tree(&to)?;
+        validate_tree(&to, true)?;
       }
       fs::create_dir_all(to.parent().unwrap())?;
       fs::create_dir_all(
@@ -197,12 +214,29 @@ impl Output {
   }
 }
 
-fn validate_tree(path: &Path) -> Result<()> {
+fn validate_tree(path: &Path, replacing: bool) -> Result<()> {
   check_path(path)?;
+  // Existing worktrees may already have nested deployments or draft TOML
+  // files. Refuse publication before moving any previous artifact.
+  if replacing {
+    ensure!(
+      ![
+        "etc/sousarc",
+        "usr/share/sousarc",
+        "var/lib/sousarc",
+        MARKER
+      ]
+      .into_iter()
+      .any(|suffix| path.ends_with(suffix))
+        && !Role::ALL.into_iter().any(|role| path.file_name()
+          == Layout::new("", role).config().file_name()),
+      "置換対象に配備または設定が含まれています。別の出力先を選択してください。"
+    );
+  }
   let file_type = path.symlink_metadata()?.file_type();
   if file_type.is_dir() {
     for entry in fs::read_dir(path)? {
-      validate_tree(&entry?.path())?;
+      validate_tree(&entry?.path(), replacing)?;
     }
   } else {
     ensure!(
@@ -217,6 +251,40 @@ fn validate_tree(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn keep_nested_installations_and_settings_on_rebuild()
+  -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("artifacts");
+    let output = Output::open(temp.path(), &root)?;
+    let paths = [PathBuf::from("wasm"), PathBuf::from("tests")];
+    let first = root.join("wasm/previous");
+    fs::create_dir_all(first.parent().unwrap())?;
+    fs::write(&first, "before")?;
+    for sensitive in [
+      "etc/sousarc/authority/authority-server.toml",
+      "usr/share/sousarc/info/build-info-web.json",
+      "var/lib/sousarc/authority/db/example",
+      "content-server.toml",
+      MARKER,
+    ] {
+      let path = root.join("tests/nested").join(sensitive);
+      assert!(outside_build_output(&path).is_err());
+      assert!(Output::open(temp.path(), &path).is_err());
+      fs::create_dir_all(path.parent().unwrap())?;
+      fs::write(&path, "preserved")?;
+      let stage = output.stage()?;
+      for name in &paths {
+        fs::create_dir_all(stage.path().join(name))?;
+      }
+      assert!(output.publish(stage, &paths).is_err());
+      assert_eq!(fs::read_to_string(&path)?, "preserved");
+      assert_eq!(fs::read_to_string(&first)?, "before");
+      fs::remove_dir_all(root.join("tests/nested"))?;
+    }
+    Ok(())
+  }
 
   #[test]
   fn one_failed_restore_does_not_prevent_other_restores()

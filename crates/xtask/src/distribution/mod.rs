@@ -216,6 +216,7 @@ fn check_destination(
     root != workspace && !workspace.starts_with(root),
     "ワークスペースの上書きはできません。"
   );
+  compile::outside_build_output(root)?;
   let target = build::target_dir(workspace)?;
   ensure!(
     !root.starts_with(&target) && !target.starts_with(root),

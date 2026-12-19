@@ -235,6 +235,7 @@ pub(crate) fn regular_file_exists(path: &Path) -> Result<bool> {
 
 fn standalone_root(dir: &Path) -> Result<PathBuf> {
   let dir = absolute_root(dir)?;
+  crate::compile::outside_build_output(&dir)?;
   ensure!(
     dir.parent().is_some(),
     "gen-config cannot write directly to the system root"

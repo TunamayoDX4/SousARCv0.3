@@ -81,6 +81,7 @@ pub(super) fn create(
   roles: &[Role],
 ) -> Result<Vec<Source>> {
   let root = absolute_root(base)?;
+  crate::compile::outside_build_output(&root)?;
   ensure!(
     root.parent().is_some(),
     "設定の新規作成先に / は使用できません。"
