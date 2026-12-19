@@ -15,7 +15,9 @@ use std::{
   thread,
   time::{Duration, Instant},
 };
-use systemd::{Unit, safe_state, state_failure, unit_failure};
+use systemd::{
+  StateMatch, Unit, safe_state, state_failure, unit_failure,
+};
 
 const UNITS: [&str; 2] = [
   "sousarc-v3-preview-authority.service",
@@ -108,8 +110,9 @@ pub(crate) fn execute(
         if probe_https {
           preview.check_https(&settings)?;
         } else {
+          preview.observe_processes([true, true])?;
           eprintln!(
-            "未確認  プレビューの HTTPS 応答。公開 CA、curl、固定ポートが必要です。"
+            "起動直後のプロセスを確認しました。HTTPS 応答は未確認です。公開 CA、curl、固定ポートが必要です。"
           );
         }
         Ok(())
@@ -170,7 +173,7 @@ fn artifact_failure(
 
 fn report_failure(
   error: anyhow::Error,
-  restore: Result<()>,
+  restore: Result<StateMatch>,
 ) -> Result<()> {
   let rollback_failed = error.is::<RollbackFailed>();
   let diagnostic = error.downcast::<StartupError>().unwrap_or_else(|_| {
@@ -181,13 +184,14 @@ fn report_failure(
     )
   });
   match restore {
-    Ok(()) if rollback_failed => Err(anyhow::Error::new(
+    Ok(_) if rollback_failed => Err(anyhow::Error::new(
       diagnostic.with_note("成果物の復元に失敗しました。バックアップを確認してください。")
     ).context(RollbackFailed)),
-    Ok(()) => Err(
-      diagnostic
-        .with_note("プレビューを操作前の状態に復元しました。")
-        .into(),
+    Ok(state) => Err(
+      diagnostic.with_note(match state {
+        StateMatch::Exact => "プレビューを操作前の状態に復元しました。",
+        StateMatch::StoppedWithFailure => "操作前の稼働状況に戻しました。停止中のユニットに systemd の失敗記録が残っています。",
+      }).into(),
     ),
     Err(restore) => {
       let detail = restore

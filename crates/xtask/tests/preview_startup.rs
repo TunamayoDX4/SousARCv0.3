@@ -453,6 +453,13 @@ case "$2" in
       exit 22
     fi
     printf 'LoadState=%s\nActiveState=%s\nWorkingDirectory=%s\nExecStart=%s\nMainPID=%s\n' "$load" "$state" "$directory" "$exec_start" "$pid"
+    if [ "$PREVIEW_MODE" = early-failure ] && [ "$state" = active ] && [ "$unit" = sousarc-v3-preview-authority.service ]; then
+      if [ -e "$file.observed" ]; then
+        printf 'failed\n' > "$file.state"
+      else
+        : > "$file.observed"
+      fi
+    fi
     # systemd 259 omits the entire property when the list is empty,
     # even with --all. A missing value is different from a duplicate.
     case "$PREVIEW_MODE" in
@@ -471,7 +478,9 @@ case "$2" in
     fi
     if [ "$pid" != 0 ]; then kill "$pid"; fi
     printf '0\n' > "$file.pid"
-    printf 'inactive\n' > "$file.state"
+    if [ "$PREVIEW_MODE" != early-failure ] || [ "$state" != failed ]; then
+      printf 'inactive\n' > "$file.state"
+    fi
     ;;
   start)
     printf 'start %s\n' "$unit" >> "$PREVIEW_ROOT/runtime/operations"
@@ -1188,5 +1197,31 @@ fn preview_rechecks_tls_and_cross_service_constraints_before_stop()
     }
   }
   write(&client, &pem, 0o640);
+  success(&mut fixture.command("stop", ""));
+}
+
+#[test]
+fn a_process_that_dies_after_exec_is_not_ready_without_https() {
+  let fixture = Fixture::new();
+  let error = diagnostic(
+    fixture
+      .command("start", "early-failure")
+      .output()
+      .unwrap(),
+  );
+  assert!(error.contains("起動直後"), "{error}");
+  assert!(error.contains("失敗記録"), "{error}");
+  assert!(!error.contains("復元できません"), "{error}");
+  fixture.assert_state(["failed", "inactive"]);
+  for unit in [AUTHORITY, CONTENT] {
+    assert_eq!(
+      fs::read_to_string(fixture.unit_file(unit, "pid"))
+        .unwrap()
+        .trim(),
+      "0"
+    );
+  }
+  success(&mut fixture.command("start", ""));
+  fixture.assert_state(["active", "active"]);
   success(&mut fixture.command("stop", ""));
 }

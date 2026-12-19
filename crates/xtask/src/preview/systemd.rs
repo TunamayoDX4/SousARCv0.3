@@ -12,6 +12,11 @@ use std::{
 
 const UNIT_QUERY: &str = "systemd ユーザーユニットの照会";
 
+pub(super) enum StateMatch {
+  Exact,
+  StoppedWithFailure,
+}
+
 pub(super) struct Unit {
   loaded: bool,
   pub(super) state: String,
@@ -453,34 +458,104 @@ impl Preview {
     &self,
     active: [bool; 2],
     settings: &Settings,
-  ) -> Result<()> {
+  ) -> Result<StateMatch> {
     for index in (0..UNITS.len()).rev() {
       if !active[index] {
         self.stop(index)?;
       }
     }
     self.start_selected(active, settings)?;
+    self.wait_for_state(active)?;
+    if active.contains(&true) {
+      self.observe_processes(active)?;
+    }
     self.wait_for_state(active)
+  }
+
+  /// Type=exec can report active before the services bind their listeners.
+  /// Observe the same processes for a short interval when no HTTPS probe
+  /// is possible. This is not an application readiness guarantee.
+  pub(super) fn observe_processes(
+    &self,
+    active: [bool; 2],
+  ) -> Result<()> {
+    let first = self.states()?;
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+      let units = self.states()?;
+      for (((name, unit), original), wanted) in
+        UNITS.into_iter().zip(&units).zip(&first).zip(active)
+      {
+        if wanted
+          && (unit.state != "active"
+            || unit.pid == 0
+            || unit.pid != original.pid)
+        {
+          return Err(unit_failure(
+            "プレビューの起動直後の確認",
+            name,
+            format!("起動したプロセスが停止または交代しました（状態 {}）。",safe_state(&unit.state)),
+            "サービスの設定と待受ポートを確認してください。",
+          ).into());
+        }
+      }
+      self.check_running_binaries(&units)?;
+      if Instant::now() >= deadline {
+        return Ok(());
+      }
+      thread::sleep(Duration::from_millis(100));
+    }
   }
 
   pub(super) fn wait_for_state(
     &self,
     active: [bool; 2],
-  ) -> Result<()> {
+  ) -> Result<StateMatch> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
       let units = [self.local_unit(0)?, self.local_unit(1)?];
+      if units
+        .iter()
+        .zip(active)
+        .any(|(unit, wanted)| wanted && unit.state == "failed")
+      {
+        return Err(
+          state_failure(
+            "プレビューの起動・停止待ち",
+            &units,
+            active,
+            "サービスが起動直後に異常終了しました。",
+            "設定と待受ポートを確認してください。",
+          )
+          .into(),
+        );
+      }
       let ready =
         units.iter().zip(active).all(|(unit, active)| {
           if active {
             unit.state == "active"
           } else {
-            unit.state == "inactive"
+            // systemctl stop can retain a failed transient unit. Keep its
+            // failure record and require the absence of a main process.
+            unit.pid == 0
+              && matches!(
+                unit.state.as_str(),
+                "inactive" | "failed"
+              )
           }
         });
       if ready {
         match self.check_running_binaries(&units) {
-          Ok(()) => return Ok(()),
+          Ok(()) => {
+            return Ok(
+              if units.iter().any(|unit| unit.state == "failed")
+              {
+                StateMatch::StoppedWithFailure
+              } else {
+                StateMatch::Exact
+              },
+            );
+          }
           Err(error) if Instant::now() >= deadline => {
             return Err(error);
           }
