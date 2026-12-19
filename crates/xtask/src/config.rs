@@ -16,17 +16,60 @@ const LOCAL_EXAMPLE: &str =
 
 pub(crate) use sousarc_config::DEFAULT_DB_ENV;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Certificates {
+  #[default]
   Existing,
   Generate,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Database {
+  #[default]
   Fjall,
   Postgres,
 }
+
+// The numbers are part of the line-oriented gen-config interface.
+#[derive(Clone, Copy)]
+pub(crate) struct Choice<T> {
+  pub(crate) id: T,
+  pub(crate) number: usize,
+  pub(crate) label: &'static str,
+  pub(crate) line_label: Option<&'static str>,
+}
+
+pub(crate) const DATABASES: [Choice<Database>; 2] = [
+  Choice {
+    id: Database::Fjall,
+    number: 1,
+    label: "Fjall（配備ルート内の DB）",
+    line_label: None,
+  },
+  Choice {
+    id: Database::Postgres,
+    number: 2,
+    label: "PostgreSQL",
+    line_label: None,
+  },
+];
+
+pub(crate) const TLS_MODES: [Choice<Certificates>; 2] = [
+  Choice {
+    id: Certificates::Existing,
+    number: 1,
+    label: "既存の PEM ファイルを使う",
+    line_label: Some("既存の PEM ファイルのパスを指定"),
+  },
+  Choice {
+    id: Certificates::Generate,
+    number: 2,
+    label: "localhost 用の証明書を各サービスの tls/ に生成する",
+    line_label: Some(
+      "localhost 用の開発証明書と秘密鍵を各サービスの tls/ に生成",
+    ),
+  },
+];
 
 impl Database {
   pub(crate) fn table(self, value: String) -> Value {
@@ -45,54 +88,119 @@ impl Database {
   }
 }
 
-pub(crate) const TLS_FIELDS: [(&str, &str, &str); 8] = [
-  ("authority", "cert", "権威サーバーの TLS 証明書"),
-  ("authority", "key", "権威サーバーの秘密鍵"),
-  (
-    "authority",
-    "client_ca",
-    "権威がクライアント証明書を検証する CA",
-  ),
-  (
-    "content",
-    "cert",
-    "ブラウザーに提示するコンテンツサーバーの TLS 証明書",
-  ),
-  ("content", "key", "コンテンツサーバーの HTTPS 用秘密鍵"),
-  (
-    "content",
-    "authority_ca",
-    "コンテンツが権威のサーバー証明書を検証する CA",
-  ),
-  (
-    "content",
-    "client_cert",
-    "コンテンツが権威に提示するクライアント証明書",
-  ),
-  (
-    "content",
-    "client_key",
-    "クライアント証明書に対応する秘密鍵",
-  ),
+#[derive(
+  Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord,
+)]
+pub(crate) enum TlsField {
+  AuthorityCert,
+  AuthorityKey,
+  ClientCa,
+  WebCert,
+  WebKey,
+  AuthorityCa,
+  ClientCert,
+  ClientKey,
+}
+
+// Prompt order only. The settings editor and both generators resolve
+// each field independently of its position.
+pub(crate) const TLS_FIELDS: [TlsField; 8] = [
+  TlsField::AuthorityCert,
+  TlsField::AuthorityKey,
+  TlsField::ClientCa,
+  TlsField::WebCert,
+  TlsField::WebKey,
+  TlsField::AuthorityCa,
+  TlsField::ClientCert,
+  TlsField::ClientKey,
 ];
 
-pub(crate) fn tls_path_mut<'a>(
-  authority: &'a mut Table,
-  content: &'a mut Table,
-  section: &str,
-  key: &str,
-) -> Result<&'a mut Value> {
-  let config = if section == "authority" {
-    authority
-  } else {
-    content
-  };
-  config
-    .get_mut(section)
-    .and_then(|table| table.get_mut(key))
-    .with_context(|| {
-      format!("Missing TLS setting {section}.{key}")
-    })
+pub(crate) struct TlsSpec {
+  pub(crate) role: Role,
+  pub(crate) key: &'static str,
+  pub(crate) label: &'static str,
+  pub(crate) default: &'static str,
+}
+
+impl TlsField {
+  pub(crate) fn spec(self) -> TlsSpec {
+    let (role, key, label, default) = match self {
+      Self::AuthorityCert => (
+        Role::Authority,
+        "cert",
+        "権威サーバーの TLS 証明書",
+        "tls/authority.pem",
+      ),
+      Self::AuthorityKey => (
+        Role::Authority,
+        "key",
+        "権威サーバーの秘密鍵",
+        "tls/authority.key",
+      ),
+      Self::ClientCa => (
+        Role::Authority,
+        "client_ca",
+        "権威がクライアント証明書を検証する CA",
+        "tls/client-ca.pem",
+      ),
+      Self::WebCert => (
+        Role::Content,
+        "cert",
+        "ブラウザーに提示するコンテンツサーバーの TLS 証明書",
+        "tls/web.pem",
+      ),
+      Self::WebKey => (
+        Role::Content,
+        "key",
+        "コンテンツサーバーの HTTPS 用秘密鍵",
+        "tls/web.key",
+      ),
+      Self::AuthorityCa => (
+        Role::Content,
+        "authority_ca",
+        "コンテンツが権威のサーバー証明書を検証する CA",
+        "tls/authority-ca.pem",
+      ),
+      Self::ClientCert => (
+        Role::Content,
+        "client_cert",
+        "コンテンツが権威に提示するクライアント証明書",
+        "tls/client.pem",
+      ),
+      Self::ClientKey => (
+        Role::Content,
+        "client_key",
+        "クライアント証明書に対応する秘密鍵",
+        "tls/client.key",
+      ),
+    };
+    TlsSpec {
+      role,
+      key,
+      label,
+      default,
+    }
+  }
+}
+
+impl TlsSpec {
+  pub(crate) fn path_mut<'a>(
+    &self,
+    authority: &'a mut Table,
+    content: &'a mut Table,
+  ) -> Result<&'a mut Value> {
+    let config = match self.role {
+      Role::Authority => authority,
+      Role::Content => content,
+    };
+    let section = self.role.name();
+    config
+      .get_mut(section)
+      .and_then(|table| table.get_mut(self.key))
+      .with_context(|| {
+        format!("Missing TLS setting {section}.{}", self.key)
+      })
+  }
 }
 
 pub(crate) fn valid_env_name(name: &str) -> bool {
@@ -181,7 +289,7 @@ pub(crate) fn generate(
     };
     choice
   } else {
-    Certificates::Existing
+    Certificates::default()
   };
   write(dir, certificates, &authority, &content)
 }
@@ -274,13 +382,9 @@ pub(crate) fn stage_defaults(
       if issue {
         break;
       }
-      let defaults = match role {
-        Role::Authority => &authority,
-        Role::Content => &content,
-      };
       let path = Layout::new(&existing, role).config();
       let text = fs::read_to_string(path)?;
-      issue = uses_development_tls(&text, role, defaults);
+      issue = uses_development_tls(&text, role);
     }
     certs::stage_development(&existing, &stage, issue)?;
   }
@@ -297,18 +401,18 @@ pub(crate) fn stage_defaults(
   Ok(())
 }
 
-fn uses_development_tls(
-  text: &str,
-  role: Role,
-  defaults: &Table,
-) -> bool {
+fn uses_development_tls(text: &str, role: Role) -> bool {
   text.parse::<Table>().is_ok_and(|settings| {
     TLS_FIELDS
-      .iter()
-      .filter(|(section, _, _)| *section == role.name())
-      .all(|&(section, key, _)| {
-        settings.get(section).and_then(|t| t.get(key))
-          == defaults.get(section).and_then(|t| t.get(key))
+      .into_iter()
+      .map(TlsField::spec)
+      .filter(|spec| spec.role == role)
+      .all(|spec| {
+        settings
+          .get(role.name())
+          .and_then(|t| t.get(spec.key))
+          .and_then(Value::as_str)
+          == Some(spec.default)
       })
   })
 }
@@ -324,15 +428,10 @@ pub(crate) fn stage_revisions(
   development: bool,
 ) -> Result<()> {
   if development && !fresh.is_empty() {
-    let (authority, content) = tables()?;
     let issue = revisions.iter().any(|revision| {
       let role = revision.source.role;
-      let defaults = match role {
-        Role::Authority => &authority,
-        Role::Content => &content,
-      };
       fresh.contains(&role)
-        && uses_development_tls(&revision.text, role, defaults)
+        && uses_development_tls(&revision.text, role)
     });
     certs::stage_development(existing, stage, issue)?;
   }

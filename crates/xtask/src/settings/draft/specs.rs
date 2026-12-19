@@ -278,26 +278,29 @@ pub(super) fn connection(role: Role) -> Vec<Spec> {
       ),
     ],
   };
-  // Use the same labels and paths as the original generator.
-  let tls_defaults = [
-    "tls/authority.pem",
-    "tls/authority.key",
-    "tls/client-ca.pem",
-    "tls/web.pem",
-    "tls/web.key",
-    "tls/authority-ca.pem",
-    "tls/client.pem",
-    "tls/client.key",
-  ];
-  for ((section, key, label), default) in
-    crate::config::TLS_FIELDS.into_iter().zip(tls_defaults)
-  {
-    if section == role.name() {
-      specs.push(Spec::new("TLS", label, &format!("{section}.{key}"), Text, Required(default), "PEM ファイルのパスです。相対パスはこの設定ファイルを基準とします。"));
-    }
-  }
+  add_tls(&mut specs, role, &crate::config::TLS_FIELDS);
   specs.push(Spec::new("検索", "辞書ディレクトリ名", &format!("{}.search_dictionary", role.name()), Text, Optional, "usr/share/sousarc/dictionaries 内の版別ディレクトリ名を指定します。空欄は辞書を使わない設定です。"));
   specs
+}
+
+fn add_tls(
+  specs: &mut Vec<Spec>,
+  role: Role,
+  fields: &[crate::config::TlsField],
+) {
+  for field in fields {
+    let spec = field.spec();
+    if spec.role == role {
+      specs.push(Spec::new(
+        "TLS",
+        spec.label,
+        &format!("{}.{}", role.name(), spec.key),
+        Text,
+        Required(spec.default),
+        "PEM ファイルのパスです。相対パスはこの設定ファイルを基準とします。",
+      ));
+    }
+  }
 }
 
 pub(super) fn authority(doc: &DocumentMut) -> Vec<Spec> {
@@ -467,4 +470,35 @@ pub(super) fn storage(
     );
   }
   specs
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn required_tls_paths_match_the_template_by_role_and_key() {
+    let (authority, content) = crate::config::tables().unwrap();
+    let mut fields = crate::config::TLS_FIELDS;
+    fields.reverse();
+    let mut keys = std::collections::BTreeSet::new();
+    for (role, table) in
+      [(Role::Content, content), (Role::Authority, authority)]
+    {
+      let mut specs = Vec::new();
+      add_tls(&mut specs, role, &fields);
+      for spec in specs {
+        let field = spec.field(&DocumentMut::new());
+        assert!(matches!(field.state, State::Required));
+        let (section, key) = field.key.split_once('.').unwrap();
+        assert_eq!(section, role.name());
+        assert_eq!(
+          table[section][key].as_str(),
+          Some(field.value.as_str())
+        );
+        assert!(keys.insert(field.key));
+      }
+    }
+    assert_eq!(keys.len(), fields.len());
+  }
 }
