@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Test real Linux ownership, service isolation, upgrades and default-root startup.
+# Only the disposable container installs to /. Never mount host system directories.
+set -euo pipefail
+
+if [[ $# != 4 ]]; then
+  echo "Usage: $0 XTASK AUTHORITY_BUNDLE CONTENT_BUNDLE ALL_BUNDLE" >&2
+  exit 2
+fi
+xtask=$(realpath -- "$1")
+authority=$(realpath -- "$2")
+content=$(realpath -- "$3")
+all=$(realpath -- "$4")
+test -x "$xtask"
+for bundle in "$authority" "$content" "$all"; do
+  test -f "$bundle/sousarc-bundle.json"
+done
+
+cd -- "$(dirname "$0")/.."
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+"$xtask" dev-certs "$scratch/tls"
+docker run --rm --network none --pull never -i \
+  -v "$xtask:/opt/xtask:ro" -v "$authority:/opt/authority:ro" \
+  -v "$content:/opt/content:ro" -v "$all:/opt/all:ro" \
+  -v "$scratch/tls:/opt/tls:ro" --entrypoint /bin/bash \
+  postgres:18-trixie -s <<'CONTAINER'
+set -euo pipefail
+test -f /.dockerenv
+cd /tmp || exit 1
+xtask=/opt/xtask
+check_denied() {
+  if "$@" >/tmp/refusal.log 2>&1; then
+    echo "unexpected success $*" >&2
+    exit 1
+  fi
+  head -n1 /tmp/refusal.log
+}
+apply() {
+  "$xtask" "$1" --dest / --from "/opt/$2" --sha256 "$(sha256sum "/opt/$2/sousarc-bundle.json" | cut -d ' ' -f 1)"
+}
+# The index is pinned locally for the test only. Production takes the digest
+# from the builder over a trusted channel independent of the supplied files.
+check_denied "$xtask" deploy --dest / --from /opt/all --sha256 deadbeef
+check_denied "$xtask" deploy --dest / --from /opt/all
+check_denied "$xtask" deploy --dest /
+test ! -e /usr/share/sousarc
+test ! -e /usr/bin/sousarc-authority-server
+useradd -U -r sousarc-authority
+check_denied runuser -u sousarc-authority -- "$xtask" deploy --dest / --from /opt/all
+apply deploy authority
+"$xtask" verify --dest /
+test ! -e /etc/sousarc/content
+test ! -e /usr/bin/sousarc-content-server
+runuser -u sousarc-authority -- touch /var/lib/sousarc/authority/images/marker
+key=/usr/share/sousarc/keys/private/signature-priv.pem
+sha256sum "$key" >original
+useradd -U -r sousarc-content
+apply deploy content
+"$xtask" verify --dest /
+sha256sum --check original
+for role in authority content; do
+  etc=/etc/sousarc/$role
+  principal=sousarc-$role
+  exe=/usr/bin/$principal-server
+  cfg=$etc/$role-server.toml
+  test "$(stat -c '%a %U:%G' "$cfg")" = "640 root:$principal"
+  test "$(stat -c '%a %U:%G' "$etc")" = "750 root:$principal"
+  test "$(stat -c '%a %U:%G' "$exe")" = '755 root:root'
+  test "$(stat -c '%a %U:%G' "$key")" = '400 root:root'
+  for dir in lib log cache; do
+    test "$(stat -c '%a %U:%G' /var/$dir/sousarc/$role)" = "700 $principal:$principal"
+  done
+  if [[ $role == authority ]]; then
+    certs=(authority.pem authority.key client-ca.pem)
+  else
+    certs=(web.pem web.key authority-ca.pem client.pem client.key public-ca.pem)
+  fi
+  for cert in "${certs[@]}"; do
+    install -o root -g "$principal" -m 0640 "/opt/tls/$cert" "$etc/tls/"
+  done
+  sha256sum "$cfg" "$etc"/tls/* /usr/share/sousarc/keys/$role/private/* >>original
+  runuser -u "$principal" -- test -r "$cfg"
+  check_denied runuser -u "$principal" -- test -w "$cfg"
+  check_denied runuser -u "$principal" -- test -r "$key"
+  check_denied runuser -u "$principal" -- test -r /usr/share/sousarc/keys/$role/private/*.pem
+  runuser -u "$principal" -- "$exe" --build-info | cmp - /usr/share/sousarc/info/build-info-$role.json
+done
+check_denied runuser -u sousarc-content -- test -r /etc/sousarc/authority/authority-server.toml
+check_denied runuser -u sousarc-authority -- test -r /etc/sousarc/content/content-server.toml
+check_denied /usr/bin/sousarc-authority-server serve
+check_denied runuser -u sousarc-authority -- /usr/bin/sousarc-content-server
+check_denied "$xtask" deploy --dest / --from /opt/all
+cp -R /opt/all /tmp/changed
+printf 'invalid' >> /tmp/changed/usr/share/sousarc/info/build-info-authority.json
+check_denied "$xtask" update --dest / --from /tmp/changed
+"$xtask" verify --dest /
+apply update all
+sha256sum --check --quiet original
+test -f /var/lib/sousarc/authority/images/marker
+"$xtask" verify --dest /
+runuser -u sousarc-authority -- /usr/bin/sousarc-authority-server serve >auth.log 2>&1 &
+a=$!
+runuser -u sousarc-content -- /usr/bin/sousarc-content-server >content.log 2>&1 &
+c=$!
+trap 'kill "$a" "$c" 2>/dev/null || true; wait || true' EXIT
+request() {
+  printf 'GET %s HTTP/1.1\r\nHost: localhost:8443\r\nConnection: close\r\n\r\n' "$1" | timeout 4 openssl s_client -connect 127.0.0.1:8443 -servername localhost -CAfile /etc/sousarc/content/tls/public-ca.pem -verify_return_error -verify_hostname localhost -quiet >response 2>tls.log || true
+  head -n1 response | grep -E "HTTP/1\\.[01] $2 "
+}
+for _ in {1..80}; do
+  if request /api/v1/auth/me 401; then break; fi
+  kill -0 "$a" "$c" || { cat auth.log content.log; exit 1; }
+  sleep 0.25
+done
+request /api/v1/auth/me 401 || { cat auth.log content.log tls.log; exit 1; }
+request / 200
+for role in authority content; do
+  db=/var/lib/sousarc/$role/db
+  test -n "$(find "$db" -type f -print -quit)"
+  test -z "$(find "$db" -type f ! -perm 0600 -print -quit)"
+  test -z "$(find "$db" -type d ! -perm 0700 -print -quit)"
+done
+echo 'System deployment, permissions, signed update, default / startup and mTLS verified.'
+CONTAINER
