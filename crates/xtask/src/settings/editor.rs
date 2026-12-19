@@ -540,22 +540,15 @@ fn boolean_label(value: &str) -> &str {
   }
 }
 
-// Existing files can contain other OS-supported names. Leave those
-// untouched on unrelated edits, but never echo a pasted URL or assignment.
-fn env_character(ch: char) -> bool {
-  ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.')
-}
+use crate::display::{self, env_character};
 
-// Configuration fields refer to credential files and environment variable
-// names. Do not redisplay an accidentally stored credential or multiline PEM.
 fn safe_value<'a>(
   field: &Field,
   value: &'a str,
 ) -> Option<&'a str> {
-  (!value.chars().any(char::is_control)
-    && !value.trim_start().starts_with("-----BEGIN ")
+  (display::visible_text(value)
     && (!matches!(field.kind, Kind::Environment)
-      || value.chars().all(env_character)))
+      || display::visible_env(value)))
   .then_some(value)
 }
 

@@ -71,23 +71,7 @@ impl Report {
   }
 }
 
-// Configuration paths and environment-variable names are operator input.
-// Keep control characters out of terminal output without hiding the name.
-fn safe_text(value: &str) -> String {
-  let mut safe = String::new();
-  for ch in value.chars() {
-    if ch.is_control() {
-      safe.extend(ch.escape_debug());
-    } else {
-      safe.push(ch);
-    }
-  }
-  safe
-}
-
-fn safe_path(path: &Path) -> String {
-  safe_text(&path.to_string_lossy())
-}
+use crate::display::path as safe_path;
 
 fn validate_source(
   report: &mut Report,

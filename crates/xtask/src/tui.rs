@@ -249,9 +249,7 @@ pub(crate) fn edit(input: &mut Input, key: KeyEvent) -> bool {
 
 pub(crate) fn paste(input: &mut Input, text: &str) -> bool {
   let text = text.trim_end_matches(['\r', '\n']);
-  if text.chars().any(char::is_control)
-    || text.trim_start().starts_with("-----BEGIN ")
-  {
+  if !crate::display::visible_text(text) {
     return false;
   }
   for ch in text.chars() {
@@ -350,7 +348,7 @@ pub(crate) fn draw_input(
     input.visual_cursor().saturating_sub(scroll).min(width)
       as u16;
   frame.render_widget(
-    Paragraph::new(input.value())
+    Paragraph::new(crate::display::label(input.value()))
       .block(block)
       .scroll((0, scroll_columns)),
     field,

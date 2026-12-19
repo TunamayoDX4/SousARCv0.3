@@ -4,6 +4,7 @@ mod checks;
 mod commands;
 mod compile;
 mod config;
+mod display;
 mod distribution;
 mod interactive;
 mod menu;

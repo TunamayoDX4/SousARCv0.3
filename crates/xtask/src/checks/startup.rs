@@ -1,4 +1,4 @@
-use super::{Report, safe_path, safe_text, validate_source};
+use super::{Report, safe_path, validate_source};
 use crate::{distribution, permissions::Policy, settings};
 use anyhow::{Context, Result, ensure};
 use sousarc_config::{Inspection, Limits};
@@ -71,7 +71,11 @@ fn inspect(
     images(report, layout, policy, config);
   }
   for name in &config.environment {
-    let name_display = safe_text(name);
+    let name_display = if crate::display::visible_env(name) {
+      name.as_str()
+    } else {
+      crate::display::HIDDEN
+    };
     if env::var_os(name).is_some() {
       report.pass(format!("{role} 環境変数名 {name_display}（現在のプロセスに存在）"));
     } else {
