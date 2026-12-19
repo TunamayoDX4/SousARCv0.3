@@ -157,7 +157,7 @@ fn main() -> Result<ExitCode> {
   let result = (|| -> Result<()> {
     let root = workspace(task.as_ref())?;
     if let Some(task) = &task {
-      return execute(&root, task);
+      return execute(&root, task).map(|_| ());
     }
     if tui::available() {
       return menu::run(&root);
@@ -172,7 +172,7 @@ fn main() -> Result<ExitCode> {
     Ok(())
   })();
   #[cfg(target_os = "linux")]
-  if task.as_ref().is_none_or(is_preview_startup)
+  if task.as_ref().is_some_and(is_preview_startup)
     && let Err(error) = &result
     && let Some(diagnostic) =
       error.downcast_ref::<StartupError>()
@@ -234,7 +234,7 @@ fn workspace_root(directory: &Path) -> Option<&Path> {
   })
 }
 
-fn execute(root: &Path, task: &Task) -> Result<()> {
+fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
   let _lock = match task {
     task if task.without_workspace() => None,
     Task::DevCerts { .. }
@@ -288,7 +288,8 @@ fn execute(root: &Path, task: &Task) -> Result<()> {
       verify_external_api::run(options)
     }
     Task::Preview { action } => run_preview(root, *action),
-  }
+  }?;
+  Ok(tui::Flow::Done)
 }
 
 // The command could not restore artifacts or service state after failing.

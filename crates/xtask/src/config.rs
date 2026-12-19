@@ -161,8 +161,10 @@ pub(crate) fn generate(
     return tui::run_job(
       &mut form,
       |form, action| match action {
-        wizard::Navigation::Save => form.save(),
-        _ => Ok(()),
+        wizard::Navigation::Save => {
+          form.save().map(|()| tui::Flow::Done)
+        }
+        _ => Ok(tui::Flow::Done),
       },
     );
   }

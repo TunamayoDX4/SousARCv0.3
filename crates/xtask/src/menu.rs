@@ -28,8 +28,9 @@ pub(crate) fn run(root: &Path) -> Result<()> {
       .config
       .as_ref()
       .expect("active configuration")
-      .save(),
-    Selected::Cancel => Ok(()),
+      .save()
+      .map(|()| tui::Flow::Done),
+    Selected::Cancel => Ok(tui::Flow::Done),
   })
 }
 

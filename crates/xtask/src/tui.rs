@@ -36,9 +36,15 @@ pub(crate) trait View {
   fn event(&mut self, event: Event) -> Option<Self::Output>;
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Flow {
+  Done,
+  Back,
+}
+
 pub(crate) fn run_job<V: View>(
   view: &mut V,
-  mut perform: impl FnMut(&V, &V::Output) -> Result<()>,
+  mut perform: impl FnMut(&V, &V::Output) -> Result<Flow>,
 ) -> Result<()> {
   'form: loop {
     let action = run(view)?;
@@ -46,7 +52,8 @@ pub(crate) fn run_job<V: View>(
     // across attempts. Returning to the form lets the user change arguments.
     loop {
       let error = match perform(view, &action) {
-        Ok(()) => return Ok(()),
+        Ok(Flow::Done) => return Ok(()),
+        Ok(Flow::Back) => continue 'form,
         Err(error) if error.is::<crate::RollbackFailed>() => {
           return Err(error);
         }
@@ -73,7 +80,7 @@ pub(crate) fn run_job<V: View>(
   }
 }
 
-fn run<V: View>(view: &mut V) -> Result<V::Output> {
+pub(crate) fn run<V: View>(view: &mut V) -> Result<V::Output> {
   let mut restore = RestoreTerminal(true);
   let result = (|| -> io::Result<_> {
     enable_raw_mode()?;
