@@ -37,9 +37,9 @@ function startTunnel(port: number) {
   return { origin, running, stop }
 }
 
-// The assigned hostname may not resolve until after the connector comes up.
+// A newly assigned URL took about a minute to serve metadata in a live run.
 async function waitForMetadata(clientId: string, expected: string, running: () => boolean) {
-  const deadline = Date.now() + 60_000
+  const deadline = Date.now() + 90_000
   let reason = ''
   while (Date.now() < deadline) {
     if (!running()) throw Error('公開 CIMD の確認中に Quick Tunnel が終了しました')
