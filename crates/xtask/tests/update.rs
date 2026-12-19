@@ -405,3 +405,55 @@ fn preparation_contains_only_public_artifacts_and_a_pinnable_index()
   p.fail(&["deploy", "--from", "bundle", "--dest", "other"]);
   assert!(!p.root().join("other").exists());
 }
+
+#[test]
+fn noninteractive_updates_refuse_repairs_before_the_build() {
+  let p = Project::new();
+  let root = p.root().join("app");
+  let auth = Layout::new(&root, Role::Authority);
+  p.fail(&[
+    "deploy",
+    "--dest",
+    "absent/child",
+    "--interactive",
+  ]);
+  assert!(!p.root().join("absent").exists());
+  p.ok(&["deploy", "--dest", "app"]);
+  p.ok(&["check", "ssdf", "--dest", "app"]);
+  let before = fs::read(auth.build_info()).unwrap();
+  let compiled = fs::read(p.root().join("compiled")).unwrap();
+  let old = fs::read_to_string(auth.config()).unwrap();
+  let bad = old.replace(
+    "[auth.api_verifier]",
+    "[auth.api_verifier]\nunsupported = 'must-be-reviewed'",
+  );
+  fs::write(auth.config(), &bad).unwrap();
+  p.fail(&["update", "--dest", "app", "--interactive"]);
+  let output =
+    p.run(&["update", "--dest", "app"], "invalid", false);
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(
+    stderr.contains("--interactive")
+      && !stderr.contains("must-be-reviewed"),
+    "{stderr}"
+  );
+  assert_eq!(fs::read_to_string(auth.config()).unwrap(), bad);
+  assert_eq!(fs::read(auth.build_info()).unwrap(), before);
+  assert_eq!(
+    fs::read(p.root().join("compiled")).unwrap(),
+    compiled
+  );
+  let ok = old
+    .replace(
+      "session_idle_seconds = 86400\n",
+      "# omitted, use default\n",
+    )
+    .replace("[authority]", "[authority]\nextra = 'allowed'");
+  fs::write(auth.config(), &ok).unwrap();
+  let inode = auth.config().metadata().unwrap().ino();
+  p.ok(&["update", "--dest", "app"]);
+  assert_eq!(fs::read_to_string(auth.config()).unwrap(), ok);
+  assert_eq!(auth.config().metadata().unwrap().ino(), inode);
+  p.ok(&["check", "config", "app"]);
+  p.ok(&["check", "ssdf", "--dest", "app"]);
+}
