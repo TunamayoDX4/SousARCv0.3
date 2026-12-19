@@ -1,3 +1,4 @@
+pub(crate) mod scroll;
 use anyhow::{Context, Result};
 use ratatui::{
   Frame, Terminal,
@@ -20,6 +21,7 @@ use ratatui::{
   text::Line,
   widgets::{Block, List, ListState, Paragraph, Wrap},
 };
+use scroll::Scroll;
 use std::io::{self, IsTerminal, Write};
 use tui_input::{Input, InputRequest};
 
@@ -61,7 +63,7 @@ pub(crate) fn run_job<V: View>(
       };
       let mut failure = Failure {
         details: format!("{error:#}"),
-        scroll: 0,
+        scroll: Scroll::default(),
       };
       loop {
         let choice = run(&mut failure).with_context(|| {
@@ -148,7 +150,7 @@ enum Recovery {
 
 struct Failure {
   details: String,
-  scroll: u16,
+  scroll: Scroll,
 }
 
 impl Failure {
@@ -177,12 +179,11 @@ impl View for Failure {
       "",
       None,
     );
-    frame.render_widget(
-      Paragraph::new(self.details.as_str())
-        .light_red()
-        .wrap(Wrap { trim: false })
-        .scroll((self.scroll, 0)),
+    self.scroll.draw(
+      frame,
       body,
+      &self.details,
+      Color::LightRed,
     );
     draw_controls(
       frame,
@@ -197,13 +198,12 @@ impl View for Failure {
       return None;
     }
     match key.code {
-      KeyCode::Up => {
-        self.scroll = self.scroll.saturating_sub(1)
-      }
-      KeyCode::Down => {
-        self.scroll = self.scroll.saturating_add(1)
-      }
-      KeyCode::Home => self.scroll = 0,
+      KeyCode::Up
+      | KeyCode::Down
+      | KeyCode::Home
+      | KeyCode::End
+      | KeyCode::PageUp
+      | KeyCode::PageDown => self.scroll.key(key.code),
       _ if key.kind == event::KeyEventKind::Repeat => {}
       KeyCode::Enter => return Some(Recovery::Retry),
       KeyCode::Esc => return Some(Recovery::Back),
