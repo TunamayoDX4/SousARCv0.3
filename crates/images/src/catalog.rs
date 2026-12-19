@@ -1,6 +1,6 @@
 //! One owner-scoped catalog for both DB engines. Never hold a database
 //! transaction open while waiting on an object store.
-use super::{Error, Fields, Metadata, Service, now};
+use super::{Error, Fields, ImageService, Metadata, now};
 use anyhow::{Context, Result};
 use axum::body::Bytes;
 use serde::{Deserialize, Serialize};
@@ -66,7 +66,7 @@ impl Job {
   }
 }
 
-impl Service {
+impl ImageService {
   pub(super) async fn usage(
     &self,
     owner: Uuid,
@@ -395,7 +395,7 @@ mod tests {
     let temp = tempfile::tempdir().unwrap();
     let db =
       sousarc_fjall::open(&temp.path().join("db")).unwrap();
-    let service = Service::open(
+    let service = ImageService::open(
       db.clone(),
       ImageConfig::default(),
       &temp.path().join("config.toml"),

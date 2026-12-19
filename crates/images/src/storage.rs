@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use axum::{
-  body::{Body, Bytes},
+  body::{Body, Bytes, to_bytes},
   http::Uri,
 };
 use object_store::{
@@ -18,6 +18,8 @@ use object_store::{
 };
 use serde::Deserialize;
 use uuid::Uuid;
+
+use super::ImageReadError;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(
@@ -166,6 +168,33 @@ impl Storage {
     Ok(Body::from_stream(object.into_stream()))
   }
 
+  pub async fn get_bytes(
+    &self,
+    owner: Uuid,
+    key: Uuid,
+    size: usize,
+  ) -> Result<Bytes, ImageReadError> {
+    let object = self
+      .store
+      .get(&self.location(owner, key))
+      .await
+      .map_err(|error| match error {
+        object_store::Error::NotFound { .. } => {
+          ImageReadError::NotFound
+        }
+        error => ImageReadError::Unavailable(error.into()),
+      })?;
+    // The catalog's immutable original size also caps the actual download.
+    // An inconsistent backend must not make us buffer arbitrary bytes.
+    ensure_size(object.meta.size, size)?;
+    let bytes =
+      to_bytes(Body::from_stream(object.into_stream()), size)
+        .await
+        .context("could not buffer image original")?;
+    ensure_size(bytes.len() as u64, size)?;
+    Ok(bytes)
+  }
+
   pub async fn delete(
     &self,
     owner: Uuid,
@@ -178,6 +207,18 @@ impl Storage {
       Err(error) => Err(error.into()),
     }
   }
+}
+
+fn ensure_size(
+  actual: u64,
+  expected: usize,
+) -> Result<(), ImageReadError> {
+  if actual != expected as u64 {
+    return Err(ImageReadError::Unavailable(anyhow::anyhow!(
+      "image original size differs from catalog"
+    )));
+  }
+  Ok(())
 }
 
 fn validate_endpoint(endpoint: &str) -> Result<bool> {

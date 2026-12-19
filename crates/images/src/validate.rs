@@ -2,11 +2,12 @@ use std::io::Cursor;
 
 use anyhow::{Context, Result, bail, ensure};
 use image::{
-  AnimationDecoder, Frames, ImageDecoder, Limits,
+  AnimationDecoder, DynamicImage, Frames, ImageDecoder, Limits,
   codecs::{
     gif::GifDecoder, jpeg::JpegDecoder, png::PngDecoder,
     webp::WebPDecoder,
   },
+  metadata::Orientation,
 };
 
 const MAX_EDGE: u32 = 16_384;
@@ -14,11 +15,34 @@ const MAX_PIXELS: u64 = 40_000_000;
 const MAX_FRAMES: u32 = 512;
 const MAX_ANIMATION_PIXELS: u64 = 160_000_000;
 
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(super) struct LimitExceeded(String);
+
 /// Validates the original image and returns the encoded canvas size.
 pub fn validate(
   bytes: &[u8],
   media_type: &str,
 ) -> Result<(u32, u32)> {
+  Ok(decode(bytes, media_type, false)?.0)
+}
+
+/// Share container and allocation checks with upload validation, but decode
+/// only the first displayed frame and apply orientation for a vision read.
+pub(super) fn first_frame(
+  bytes: &[u8],
+  media_type: &str,
+) -> Result<DynamicImage> {
+  decode(bytes, media_type, true)?
+    .1
+    .context("missing first frame")
+}
+
+fn decode(
+  bytes: &[u8],
+  media_type: &str,
+  first_frame: bool,
+) -> Result<((u32, u32), Option<DynamicImage>)> {
   let input = Cursor::new(bytes);
   match media_type {
     "image/jpeg" => {
@@ -27,7 +51,7 @@ pub fn validate(
         "invalid JPEG signature"
       );
       check_jpeg_end(&bytes[2..])?;
-      decode_still(JpegDecoder::new(input)?)
+      decode_still(JpegDecoder::new(input)?, first_frame)
     }
     "image/png" => {
       ensure!(
@@ -41,7 +65,7 @@ pub fn validate(
       let mut decoder =
         PngDecoder::with_limits(input, header_limits)?;
       if frames == 0 {
-        return decode_still(decoder);
+        return decode_still(decoder, first_frame);
       }
       let dimensions = decoder.dimensions();
       check_animation(
@@ -53,8 +77,18 @@ pub fn validate(
         "invalid PNG animation control"
       );
       decoder.set_limits(limits())?;
-      decode_frames(decoder.apng()?.into_frames(), frames)?;
-      Ok(dimensions)
+      let orientation = if first_frame {
+        decoder.orientation()?
+      } else {
+        Orientation::NoTransforms
+      };
+      let image = decode_frames(
+        decoder.apng()?.into_frames(),
+        frames,
+        first_frame,
+        orientation,
+      )?;
+      Ok((dimensions, image))
     }
     "image/gif" => {
       ensure!(
@@ -66,8 +100,13 @@ pub fn validate(
       let dimensions = decoder.dimensions();
       let frames = gif_frames(&bytes[6..], dimensions)?;
       decoder.set_limits(limits())?;
-      decode_frames(decoder.into_frames(), frames)?;
-      Ok(dimensions)
+      let image = decode_frames(
+        decoder.into_frames(),
+        frames,
+        first_frame,
+        Orientation::NoTransforms,
+      )?;
+      Ok((dimensions, image))
     }
     "image/webp" => {
       ensure!(
@@ -84,14 +123,14 @@ pub fn validate(
       let chunks =
         riff.get(4..).context("invalid WebP container size")?;
       let (frames, extended_size) = webp_frames(chunks)?;
-      let decoder =
+      let mut decoder =
         WebPDecoder::new(Cursor::new(&bytes[..8 + size]))?;
       if frames == 0 {
         ensure!(
           !decoder.has_animation(),
           "WebP animation has no frames"
         );
-        return decode_still(decoder);
+        return decode_still(decoder, first_frame);
       }
       let dimensions = decoder.dimensions();
       ensure!(
@@ -100,8 +139,18 @@ pub fn validate(
         "invalid WebP animation control"
       );
       check_animation(dimensions, frames)?;
-      decode_frames(decoder.into_frames(), frames)?;
-      Ok(dimensions)
+      let orientation = if first_frame {
+        decoder.orientation()?
+      } else {
+        Orientation::NoTransforms
+      };
+      let image = decode_frames(
+        decoder.into_frames(),
+        frames,
+        first_frame,
+        orientation,
+      )?;
+      Ok((dimensions, image))
     }
     _ => bail!("unsupported image media type"),
   }
@@ -116,16 +165,19 @@ fn limits() -> Limits {
 
 fn pixel_count((width, height): (u32, u32)) -> Result<u64> {
   ensure!(
-    width != 0
-      && height != 0
-      && width <= MAX_EDGE
-      && height <= MAX_EDGE,
-    "image dimensions must be within 1..={MAX_EDGE}"
+    width != 0 && height != 0,
+    "image dimensions must be nonzero"
+  );
+  ensure!(
+    width <= MAX_EDGE && height <= MAX_EDGE,
+    LimitExceeded(format!(
+      "image dimensions must be within 1..={MAX_EDGE}"
+    ))
   );
   let pixels = u64::from(width) * u64::from(height);
   ensure!(
     pixels <= MAX_PIXELS,
-    "image exceeds {MAX_PIXELS} pixels"
+    LimitExceeded(format!("image exceeds {MAX_PIXELS} pixels"))
   );
   Ok(pixels)
 }
@@ -139,30 +191,49 @@ fn check_animation(
   ensure!(
     frames <= MAX_FRAMES
       && pixels * u64::from(frames) <= MAX_ANIMATION_PIXELS,
-    "image animation exceeds the frame or pixel limit"
+    LimitExceeded(
+      "image animation exceeds the frame or pixel limit".into()
+    )
   );
   Ok(())
 }
 
 fn decode_still(
   mut decoder: impl ImageDecoder,
-) -> Result<(u32, u32)> {
+  first_frame: bool,
+) -> Result<((u32, u32), Option<DynamicImage>)> {
   let dimensions = decoder.dimensions();
   pixel_count(dimensions)?;
   let mut limits = limits();
   limits.reserve(decoder.total_bytes())?;
   decoder.set_limits(limits)?;
+  if first_frame {
+    let orientation = decoder.orientation()?;
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    return Ok((dimensions, Some(image)));
+  }
   let mut pixels =
     vec![0; usize::try_from(decoder.total_bytes())?];
   decoder.read_image(&mut pixels)?;
-  Ok(dimensions)
+  Ok((dimensions, None))
 }
 
 fn decode_frames(
-  frames: Frames<'_>,
+  mut frames: Frames<'_>,
   expected: u32,
-) -> Result<()> {
+  first_frame: bool,
+  orientation: Orientation,
+) -> Result<Option<DynamicImage>> {
   ensure!(expected > 0, "image contains no frames");
+  if first_frame {
+    let frame =
+      frames.next().context("missing first frame")??;
+    let mut image =
+      DynamicImage::ImageRgba8(frame.into_buffer());
+    image.apply_orientation(orientation);
+    return Ok(Some(image));
+  }
   let mut count = 0;
   for frame in frames {
     frame?;
@@ -176,7 +247,7 @@ fn decode_frames(
     count == expected,
     "image animation has missing frames"
   );
-  Ok(())
+  Ok(None)
 }
 
 // Some decoders stop after the last pixel or tolerate a missing end marker.
@@ -235,8 +306,14 @@ fn png_frames(mut data: &[u8]) -> Result<(u32, bool)> {
         let frames =
           u32::from_be_bytes(payload[..4].try_into()?);
         ensure!(
-          (1..=MAX_FRAMES).contains(&frames),
+          frames > 0,
           "invalid PNG animation frame count"
+        );
+        ensure!(
+          frames <= MAX_FRAMES,
+          LimitExceeded(
+            "image animation exceeds the frame limit".into()
+          )
         );
         declared = Some(frames);
       }

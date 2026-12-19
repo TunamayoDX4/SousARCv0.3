@@ -3,8 +3,12 @@
 
 mod api;
 mod catalog;
+mod reading;
 mod storage;
 mod validate;
+mod vision;
+
+pub use reading::{ImageData, ImageReadError};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -39,15 +43,44 @@ impl Default for ImageConfig {
   }
 }
 
-struct Service {
+/// The authority's shared owner-scoped image catalog and storage service.
+pub struct ImageService {
   db: SharedStore,
   config: ImageConfig,
   storage: BTreeMap<String, Storage>,
-  // Bound the number of originals and decoded frames in memory at once.
-  uploads: Arc<Semaphore>,
+  // Bound the number of uploads, buffered reads and decoded frames at once.
+  processing: Arc<Semaphore>,
 }
 
-impl Service {
+impl ImageService {
+  /// Initialize storage and start one recovery loop for this service.
+  /// The authority should share the returned Arc with both routers.
+  pub fn start(
+    db: SharedStore,
+    config: ImageConfig,
+    file: &Path,
+  ) -> Result<Arc<Self>> {
+    let service = Arc::new(Self::open(db, config, file)?);
+    let weak = Arc::downgrade(&service);
+    tokio::spawn(async move {
+      let mut tick =
+        tokio::time::interval(Duration::from_secs(60));
+      loop {
+        tick.tick().await;
+        let Some(s) = weak.upgrade() else { break };
+        if let Err(error) = s.recover().await {
+          eprintln!("画像の未完了処理を再試行します。{error}");
+        }
+      }
+    });
+    Ok(service)
+  }
+
+  /// Construct the existing browser routes using the shared service.
+  pub fn router(self: &Arc<Self>) -> axum::Router {
+    api::routes(self.clone())
+  }
+
   fn open(
     db: SharedStore,
     mut config: ImageConfig,
@@ -83,7 +116,7 @@ impl Service {
       db,
       config,
       storage,
-      uploads: Arc::new(Semaphore::new(2)),
+      processing: Arc::new(Semaphore::new(2)),
     })
   }
 
@@ -104,20 +137,7 @@ pub fn router(
   config: ImageConfig,
   file: &Path,
 ) -> Result<axum::Router> {
-  let service = Arc::new(Service::open(db, config, file)?);
-  let weak = Arc::downgrade(&service);
-  tokio::spawn(async move {
-    let mut tick =
-      tokio::time::interval(Duration::from_secs(60));
-    loop {
-      tick.tick().await;
-      let Some(s) = weak.upgrade() else { break };
-      if let Err(error) = s.recover().await {
-        eprintln!("画像の未完了処理を再試行します。{error}");
-      }
-    }
-  });
-  Ok(api::routes(service))
+  Ok(ImageService::start(db, config, file)?.router())
 }
 
 /// Pin newly introduced image references to the same commit as the body.

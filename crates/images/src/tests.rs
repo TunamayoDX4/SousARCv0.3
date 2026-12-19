@@ -5,7 +5,7 @@ use axum::{
   http::{Request, StatusCode, header},
 };
 use serde_json::{Value, json};
-use sousarc_model::User;
+use sousarc_model::{User, external::images::ImageVariant};
 use tower::ServiceExt;
 
 fn fields(id: &str) -> Fields {
@@ -58,7 +58,7 @@ async fn db_contract(db: SharedStore) {
     ..Default::default()
   };
   let service =
-    Service::open(db.clone(), config, &file).unwrap();
+    ImageService::open(db.clone(), config, &file).unwrap();
   let a = Uuid::now_v7();
   let b = Uuid::now_v7();
   let bytes = Bytes::from_static(b"123456");
@@ -222,9 +222,16 @@ async fn upload_boundaries_and_account_isolation() {
     max_upload_bytes: data.len(),
     ..Default::default()
   };
-  let app = router(db, config, &dir.path().join("config.toml"))
-    .unwrap();
-  let user = app.clone().layer(Extension(account()));
+  let service = ImageService::start(
+    db.clone(),
+    config,
+    &dir.path().join("config.toml"),
+  )
+  .unwrap();
+  let app = service.router();
+  let user_account = account();
+  let owner = user_account.key.parse().unwrap();
+  let user = app.clone().layer(Extension(user_account));
   for (file, status) in [
     (vec![0; data.len() + 1], StatusCode::PAYLOAD_TOO_LARGE),
     (b"fake PNG".to_vec(), StatusCode::UNSUPPORTED_MEDIA_TYPE),
@@ -273,6 +280,182 @@ async fn upload_boundaries_and_account_isolation() {
       .as_ref(),
     &data
   );
+  let key = m["key"].as_str().unwrap().parse().unwrap();
+  let mut batch = Batch::default();
+  assert!(
+    service.exists(owner, key, &mut batch).await.unwrap()
+  );
+  assert!(db.commit(batch).await.unwrap());
+  let stored = service
+    .read_image(
+      owner,
+      key,
+      ImageVariant::Stored,
+      &mut Batch::default(),
+    )
+    .await
+    .unwrap();
+  assert_eq!(stored.mime_type, "image/png");
+  assert_eq!(stored.bytes, data);
+}
+
+#[tokio::test]
+async fn document_reads_pin_catalog_and_distinguish_errors() {
+  let dir = tempfile::tempdir().unwrap();
+  let db = sousarc_fjall::open(&dir.path().join("db")).unwrap();
+  let data = Bytes::from(png());
+  let config = ImageConfig {
+    max_upload_bytes: data.len(),
+    ..Default::default()
+  };
+  let s = ImageService::open(
+    db.clone(),
+    config,
+    &dir.path().join("config.toml"),
+  )
+  .unwrap();
+  let owner = Uuid::now_v7();
+  let other = Uuid::now_v7();
+  let m = s
+    .register(
+      owner,
+      Uuid::now_v7(),
+      metadata("sample", data.len() as u64),
+      data.clone(),
+    )
+    .await
+    .unwrap();
+  let mut missing = Batch::default();
+  assert!(!s.exists(other, m.key, &mut missing).await.unwrap());
+  assert_eq!(
+    missing.checks,
+    vec![(catalog::item(other, m.key), None)]
+  );
+  assert!(matches!(
+    s.read_image(
+      other,
+      m.key,
+      ImageVariant::Stored,
+      &mut Batch::default()
+    )
+    .await,
+    Err(ImageReadError::NotFound)
+  ));
+  let mut batch = Batch::default();
+  let vision = s
+    .read_image(owner, m.key, ImageVariant::Vision, &mut batch)
+    .await
+    .unwrap();
+  assert_eq!(vision.mime_type, "image/jpeg");
+  assert_eq!(s.processing.available_permits(), 1);
+  let clone = vision.bytes.clone();
+  drop(vision);
+  assert_eq!(s.processing.available_permits(), 1);
+  drop(clone);
+  assert_eq!(s.processing.available_permits(), 2);
+  assert_eq!(
+    batch.checks,
+    vec![(
+      catalog::item(owner, m.key),
+      db.get(&catalog::item(owner, m.key)).await.unwrap()
+    )]
+  );
+  let edited = s
+    .update(owner, m.key, m.revision, fields("edited"))
+    .await
+    .unwrap();
+  assert!(!db.commit(batch).await.unwrap());
+
+  let mut batch = Batch::default();
+  assert!(s.exists(owner, m.key, &mut batch).await.unwrap());
+  // A ledger-only availability check never accesses the original.
+  s.backend("local")
+    .unwrap()
+    .delete(owner, m.key)
+    .await
+    .unwrap();
+  assert!(
+    s.exists(owner, m.key, &mut Batch::default())
+      .await
+      .unwrap()
+  );
+  assert!(matches!(
+    s.read_image(
+      owner,
+      m.key,
+      ImageVariant::Vision,
+      &mut Batch::default()
+    )
+    .await,
+    Err(ImageReadError::NotFound)
+  ));
+  s.remove(owner, m.key, edited.revision).await.unwrap();
+  assert!(!db.commit(batch).await.unwrap());
+  assert!(
+    !s.exists(owner, m.key, &mut Batch::default())
+      .await
+      .unwrap()
+  );
+
+  let invalid = s
+    .register(
+      owner,
+      Uuid::now_v7(),
+      metadata("invalid", 3),
+      Bytes::from_static(b"bad"),
+    )
+    .await
+    .unwrap();
+  assert!(matches!(
+    s.read_image(
+      owner,
+      invalid.key,
+      ImageVariant::Vision,
+      &mut Batch::default()
+    )
+    .await,
+    Err(ImageReadError::Conversion)
+  ));
+  // Simulate an inconsistent object store.
+  s.backend("local")
+    .unwrap()
+    .delete(owner, invalid.key)
+    .await
+    .unwrap();
+  s.backend("local")
+    .unwrap()
+    .put(owner, invalid.key, Bytes::from_static(b"longer"))
+    .await
+    .unwrap();
+  assert!(matches!(
+    s.read_image(
+      owner,
+      invalid.key,
+      ImageVariant::Stored,
+      &mut Batch::default()
+    )
+    .await,
+    Err(ImageReadError::Unavailable(_))
+  ));
+  let oversized = s
+    .register(
+      owner,
+      Uuid::now_v7(),
+      metadata("oversized", data.len() as u64 + 1),
+      Bytes::from(vec![0; data.len() + 1]),
+    )
+    .await
+    .unwrap();
+  assert!(matches!(
+    s.read_image(
+      owner,
+      oversized.key,
+      ImageVariant::Stored,
+      &mut Batch::default()
+    )
+    .await,
+    Err(ImageReadError::TooLarge)
+  ));
 }
 
 #[tokio::test]
@@ -296,8 +479,8 @@ async fn switching_storage_keeps_originals_readable() {
   let bytes = Bytes::from(png());
   let mut saved = Vec::new();
   for active in ["local", "remote"] {
-    let s =
-      Service::open(db.clone(), cfg(active), &file).unwrap();
+    let s = ImageService::open(db.clone(), cfg(active), &file)
+      .unwrap();
     saved.push(
       s.register(
         owner,
@@ -309,7 +492,7 @@ async fn switching_storage_keeps_originals_readable() {
       .unwrap(),
     );
   }
-  let s = Service::open(db, cfg("local"), &file).unwrap();
+  let s = ImageService::open(db, cfg("local"), &file).unwrap();
   for m in saved {
     let record = s.read(owner, m.key).await.unwrap();
     assert_eq!(record.storage, m.fields.id);
@@ -323,6 +506,29 @@ async fn switching_storage_keeps_originals_readable() {
       to_bytes(body, bytes.len()).await.unwrap(),
       bytes
     );
+    let mut batch = Batch::default();
+    let original = s
+      .read_image(
+        owner,
+        m.key,
+        ImageVariant::Stored,
+        &mut batch,
+      )
+      .await
+      .unwrap();
+    assert_eq!(original.bytes, bytes);
+    assert_eq!(original.mime_type, "image/png");
+    assert!(s.db.commit(batch).await.unwrap());
+    let vision = s
+      .read_image(
+        owner,
+        m.key,
+        ImageVariant::Vision,
+        &mut Batch::default(),
+      )
+      .await
+      .unwrap();
+    assert_eq!(vision.mime_type, "image/jpeg");
     s.remove(owner, m.key, m.revision).await.unwrap();
   }
 }

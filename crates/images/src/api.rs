@@ -1,5 +1,5 @@
 use super::{
-  Error, Fields, Metadata, Service, catalog, now, validate,
+  Error, Fields, ImageService, Metadata, catalog, now, validate,
 };
 use axum::{
   Extension, Json, Router,
@@ -20,9 +20,9 @@ use std::{collections::BTreeMap, sync::Arc};
 use uuid::Uuid;
 
 pub(super) const OVERHEAD: usize = 128 * 1024;
-type App = State<Arc<Service>>;
+type App = State<Arc<ImageService>>;
 
-pub(super) fn routes(service: Arc<Service>) -> Router {
+pub(super) fn routes(service: Arc<ImageService>) -> Router {
   Router::new()
     .route(
       "/images",
@@ -213,7 +213,7 @@ async fn upload(
 ) -> Result<impl IntoResponse, Error> {
   let owner = owner(&user)?;
   let permit = s
-    .uploads
+    .processing
     .clone()
     .acquire_owned()
     .await

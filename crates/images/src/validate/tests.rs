@@ -1,6 +1,6 @@
 use image::{
-  DynamicImage, ExtendedColorType, Frame, ImageEncoder,
-  ImageFormat, Rgba, RgbaImage,
+  DynamicImage, ExtendedColorType, Frame, GenericImageView,
+  ImageEncoder, ImageFormat, Rgba, RgbaImage,
   codecs::{gif::GifEncoder, webp::WebPEncoder},
 };
 
@@ -106,7 +106,7 @@ fn gif_checks_frame_count_and_canvas_work() {
 }
 
 // Build a two-frame APNG from the IDAT data of a complete static PNG.
-fn apng(corrupt_last: bool) -> Vec<u8> {
+fn apng(corrupt_last: bool, has_poster: bool) -> Vec<u8> {
   fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     let mut crc = u32::MAX;
     for &byte in kind.iter().chain(data) {
@@ -127,7 +127,9 @@ fn apng(corrupt_last: bool) -> Vec<u8> {
   let mut control = [0; 26];
   control[7] = 4; // Width
   control[11] = 3; // Height
-  chunk(&mut apng, b"fcTL", &control);
+  if !has_poster {
+    chunk(&mut apng, b"fcTL", &control);
+  }
   let mut rest = &png[33..];
   let mut compressed = Vec::new();
   loop {
@@ -140,15 +142,46 @@ fn apng(corrupt_last: bool) -> Vec<u8> {
     match kind {
       b"IDAT" => {
         compressed.extend_from_slice(payload);
-        chunk(&mut apng, b"IDAT", payload);
+        if !has_poster {
+          chunk(&mut apng, b"IDAT", payload);
+        }
       }
       b"IEND" => break,
       _ => {}
     }
   }
-  control[3] = 1; // Sequence number after the first frame control
+  if has_poster {
+    // A red default PNG image, separate from the black animation frames.
+    let mut poster = Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+      4,
+      3,
+      image::Rgb([255, 0, 0]),
+    ))
+    .write_to(&mut poster, ImageFormat::Png)
+    .unwrap();
+    let mut rest = &poster.get_ref()[33..];
+    loop {
+      let length = u32::from_be_bytes(
+        take(&mut rest, 4).unwrap().try_into().unwrap(),
+      );
+      let kind = take(&mut rest, 4).unwrap();
+      let payload = take(&mut rest, length as usize).unwrap();
+      take(&mut rest, 4).unwrap();
+      match kind {
+        b"IDAT" => chunk(&mut apng, b"IDAT", payload),
+        b"IEND" => break,
+        _ => {}
+      }
+    }
+    chunk(&mut apng, b"fcTL", &control);
+    let mut first = vec![0, 0, 0, 1];
+    first.extend_from_slice(&compressed);
+    chunk(&mut apng, b"fdAT", &first);
+  }
+  control[3] = if has_poster { 2 } else { 1 };
   chunk(&mut apng, b"fcTL", &control);
-  let mut second = vec![0, 0, 0, 2];
+  let mut second = vec![0, 0, 0, control[3] + 1];
   if corrupt_last {
     compressed[0] = 0;
   }
@@ -161,10 +194,31 @@ fn apng(corrupt_last: bool) -> Vec<u8> {
 #[test]
 fn apng_decodes_later_frames() {
   assert_eq!(
-    validate(&apng(false), "image/png").unwrap(),
+    validate(&apng(false, false), "image/png").unwrap(),
     (4, 3)
   );
-  assert!(validate(&apng(true), "image/png").is_err());
+  assert!(validate(&apng(true, false), "image/png").is_err());
+  let vision =
+    crate::vision::convert(&apng(false, false), "image/png")
+      .unwrap();
+  assert_eq!(vision.mime_type, "image/jpeg");
+  assert_eq!(
+    image::load_from_memory(&vision.bytes)
+      .unwrap()
+      .dimensions(),
+    (4, 3)
+  );
+}
+
+#[test]
+fn apng_vision_uses_animation_frame_instead_of_poster() {
+  let bytes = apng(false, true);
+  assert_eq!(validate(&bytes, "image/png").unwrap(), (4, 3));
+  let result =
+    crate::vision::convert(&bytes, "image/png").unwrap();
+  let decoded = image::load_from_memory(&result.bytes).unwrap();
+  assert_eq!(decoded.dimensions(), (4, 3));
+  assert!(decoded.get_pixel(0, 0).0[0] < 10);
 }
 
 fn webp_animation(corrupt_last: bool) -> Vec<u8> {
@@ -193,6 +247,13 @@ fn webp_animation(corrupt_last: bool) -> Vec<u8> {
   chunk(&mut data, b"ANMF", &frame);
   if corrupt_last {
     frame[24] = 0; // Invalid VP8L bitstream signature in the second frame
+  } else {
+    let mut opaque = Vec::new();
+    WebPEncoder::new_lossless(&mut opaque)
+      .write_image(&[255; 16], 2, 2, ExtendedColorType::Rgba8)
+      .unwrap();
+    frame.truncate(16);
+    frame.extend_from_slice(&opaque[12..]);
   }
   chunk(&mut data, b"ANMF", &frame);
   let size = (data.len() as u32 - 8).to_le_bytes();
@@ -212,4 +273,15 @@ fn webp_decodes_later_frames_and_validates_the_riff_size() {
   assert!(
     validate(b"RIFF\x01\0\0\0WEBP", "image/webp").is_err()
   );
+  let vision = crate::vision::convert(
+    &webp_animation(false),
+    "image/webp",
+  )
+  .unwrap();
+  assert_eq!(vision.mime_type, "image/png");
+  let image = image::load_from_memory(&vision.bytes)
+    .unwrap()
+    .to_rgba8();
+  assert_eq!(image.dimensions(), (2, 2));
+  assert_eq!(image.get_pixel(0, 0).0[3], 0);
 }
