@@ -1,6 +1,7 @@
 //! Terminal display policy for untrusted configuration values. This is
 //! intentionally separate from the server's validation of OS variable names.
-use std::path::Path;
+use sousarc_startup::StartupError;
+use std::path::{Component, Path};
 
 pub(crate) const HIDDEN: &str = "（非表示）";
 
@@ -28,8 +29,42 @@ pub(crate) fn label(value: &str) -> &str {
   if visible_text(value) { value } else { HIDDEN }
 }
 
+// Absolute path resolution can collapse "scheme://" into "scheme:/".
+// Check components so this also handles normalized paths and skips drive prefixes.
 pub(crate) fn path(path: &Path) -> String {
-  label(&path.to_string_lossy()).to_owned()
+  if path.components().any(|part| {
+    matches!(part, Component::Normal(name) if name.to_string_lossy().ends_with(':'))
+  }) {
+    HIDDEN.to_owned()
+  } else {
+    label(&path.to_string_lossy()).to_owned()
+  }
+}
+
+pub(crate) fn config_error(
+  error: StartupError,
+  file: &Path,
+) -> StartupError {
+  error.with_config(Path::new(&path(file)))
+}
+
+// Layout and permission errors can repeat a path or one of its components
+// anywhere in the context chain. Do not attach that chain to the fallback.
+pub(crate) fn path_error(
+  path: &Path,
+  error: anyhow::Error,
+  fallback: &str,
+) -> anyhow::Error {
+  // The underlying operation may have resolved a relative path against
+  // a working directory that itself must not appear in the diagnostic.
+  let absolute = std::path::absolute(path);
+  if self::path(absolute.as_deref().unwrap_or(path)) == HIDDEN
+    || !visible_text(&format!("{error:#}"))
+  {
+    anyhow::anyhow!("{fallback} {}", HIDDEN)
+  } else {
+    error
+  }
 }
 
 #[cfg(test)]

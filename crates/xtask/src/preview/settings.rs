@@ -1,5 +1,5 @@
 use super::{PREFLIGHT, Preview, classified};
-use crate::checks::{config_error, safe_path};
+use crate::display::{config_error, path as safe_path};
 use anyhow::Result;
 use serde::Deserialize;
 use sousarc_layout::{

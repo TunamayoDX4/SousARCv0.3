@@ -16,9 +16,11 @@ fn validate(files: &[Revision]) -> Result<()> {
   let mut limits = None;
   for file in files {
     let src = &file.source;
-    let parsed = sousarc_config::validate(
-      src.role, &src.path, &file.text,
-    )?;
+    let parsed =
+      sousarc_config::validate(src.role, &src.path, &file.text)
+        .map_err(|error| {
+          crate::display::config_error(error, &src.path)
+        })?;
     ensure!(
       limits.is_none_or(|previous| previous == parsed.limits),
       "文書サイズ、関係探索、画像サイズの上限を両サーバーで一致させてください。"
@@ -135,7 +137,13 @@ pub(crate) fn manage(
       )?
     }
     ConfigAction::Edit { path, role } => prepare(
-      files::existing(path, *role)?,
+      files::existing(path, *role).map_err(|e| {
+        crate::display::path_error(
+          path,
+          e,
+          "設定を開けません。",
+        )
+      })?,
       true,
       "設定の編集",
       approved,

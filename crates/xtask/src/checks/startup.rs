@@ -1,9 +1,11 @@
-use super::{
-  Report, config_error, environment, path_error, safe_path,
-  validate_source,
-};
+use super::{Report, environment, validate_source};
 use crate::{
-  display, distribution, permissions::Policy, settings,
+  display::{
+    self, config_error, path as safe_path, path_error,
+  },
+  distribution,
+  permissions::Policy,
+  settings,
 };
 use anyhow::{Context, Result, ensure};
 use sousarc_config::{Inspection, Limits};

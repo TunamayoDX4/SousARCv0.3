@@ -2,12 +2,14 @@
 mod startup;
 mod systemd;
 
+use crate::display::{
+  config_error, path as safe_path, path_error,
+};
 use crate::{commands::Check, display, distribution, settings};
 use anyhow::{Context, Result, ensure};
 use sousarc_config::Inspection;
 use sousarc_layout::{BuildInfo, Role};
-use sousarc_startup::StartupError;
-use std::path::{Component, Path};
+use std::path::Path;
 
 pub(crate) fn run(check: &Check) -> Result<()> {
   inspect(check)?.finish()
@@ -22,7 +24,9 @@ pub(crate) fn inspect(check: &Check) -> Result<Report> {
         path_error(dest, e, "配備先を検証できません。")
       })
     }
-    Check::Ssdf { dest } => ssdf(dest),
+    Check::Ssdf { dest } => ssdf(dest).map_err(|e| {
+      path_error(dest, e, "配備先を検証できません。")
+    }),
     Check::Systemd(options) => systemd::run(options),
   }
 }
@@ -78,45 +82,6 @@ impl Report {
       self.failures
     );
     Ok(())
-  }
-}
-
-// Absolute path resolution can collapse "scheme://" into "scheme:/".
-// Check components so this also handles normalized paths and skips drive prefixes.
-pub(crate) fn safe_path(path: &Path) -> String {
-  if path.components().any(|part| {
-    matches!(part, Component::Normal(name) if name.to_string_lossy().ends_with(':'))
-  }) {
-    display::HIDDEN.to_owned()
-  } else {
-    display::path(path)
-  }
-}
-
-pub(crate) fn config_error(
-  error: StartupError,
-  file: &Path,
-) -> StartupError {
-  error.with_config(Path::new(&safe_path(file)))
-}
-
-// Layout and permission errors can repeat a path or one of its components
-// anywhere in the context chain. Do not attach that chain to the fallback.
-fn path_error(
-  path: &Path,
-  error: anyhow::Error,
-  fallback: &str,
-) -> anyhow::Error {
-  // The underlying operation may have resolved a relative path against
-  // a working directory that itself must not appear in the diagnostic.
-  let absolute = std::path::absolute(path);
-  if safe_path(absolute.as_deref().unwrap_or(path))
-    == display::HIDDEN
-    || !display::visible_text(&format!("{error:#}"))
-  {
-    anyhow::anyhow!("{fallback} {}", display::HIDDEN)
-  } else {
-    error
   }
 }
 
