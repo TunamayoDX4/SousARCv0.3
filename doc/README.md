@@ -1,5 +1,7 @@
 # SousARC v0.3 フロントエンド実装資料
 
+Web 本体の表・装飾・折りたたみ・画像を外部から読む方法は、[API と MCP の現状サマリ](implement/document-api-review.md)にまとめています。[v0.2 の画像取得](implement/image-resources-v02.md)と[拡張案・受入条件](implement/document-api-extension.md)も参照できます。
+
 本体実装の出発点は、WorkShopのBookで子Pageを選び、権限のある本文をSSDFから表示する試作です。実装の順序と完了条件は[フロントエンド本体への実装指針](frontend-implementation.md#段階的な実装順と完了条件)、現在の画面で試せる操作は[モックの操作と保守](mockup-guide.md)で確認できます。
 
 v0.3本体向けに合意した仕様では、外部連携からPageを編集すると、閲覧者には保存済みの作業版Bが見えます。原本Aに入るのは、所有者が差分を確認して採用した内容です。実装前に確認する契約と具体例を、次の箇所にまとめました。

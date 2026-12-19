@@ -1,5 +1,18 @@
 # Orca Run 台帳
 
+<a id="document-api-research"></a>
+## 表・装飾・画像の API と MCP の調査（2026年12月19日）
+
+Run `run_e67d56f1aad4`。3件ともローカルの子 Worktree を `defc13736e24845a80075bf6dd353fcb7592f04e` から作成し、読み取り専用で調査した。指定・実効ともエージェントは `codex`、モデルと推論強度は `null` で個別の値は未確認。子コミットはない。
+
+| 調査対象 | Task | Dispatch | 子 Worktree | 親での照合 |
+| --- | --- | --- | --- | --- |
+| v0.2 画像取得 | `task_266aee607671` | `ctx_50b3e12ffb2d` | `read-mcp-legacy-defc137` | [旧版の参照コミットと取得手順](image-resources-v02.md)をソースと照合 |
+| v0.3 WYSIWYG・SSDF | `task_8475d1d4c9ce` | `ctx_ee2c51d0a7bb` | `read-mcp-editor-defc137` | 保存型、出力、表・色・画像の既存テストで照合 |
+| v0.3 外部 API・MCP | `task_d5fab6336b4b` | `ctx_36dc71ed1f38` | `read-mcp-api-defc137` | ルート、認可、形式変換、REST と MCP の比較試験で照合 |
+
+親が3件を受け入れ、[現状と試験結果](document-api-review.md)、[実装前の統合案](document-api-extension.md)に整理した。
+
 ## インラインセルと画像の配置（2026年12月18日）
 
 Run `run_2d8bd85d0456`。親が[表と画像の保存契約](table-v9.md)と共有型を `dd38e1c1e517012d47ade8d4fe3196500769d26e` で確定し、先頭の8担当を並行して開始した。モデル・表示・変換を統合した `660cf1c3db4ca13976e0a8bad33730bfb2397b59` を基点に、後続の3担当が入力、書式、画像操作を分担した。各担当の起動票で、指定値と実効値はともにエージェント `codex`、モデルと推論強度は `null`。全件ローカルの独立した子 Worktree で実行し、11件とも完了した。

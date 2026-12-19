@@ -89,7 +89,7 @@
 
 ### 画像を含む本文の編集と出力
 
-[画像](images.md#ssdf-と外部連携)はブロックの `image` と、段落・実セルの直下に置く `inline_image` があります。親が変わる配置変更は共通の祖先の部分木または全文を更新し、画像のノードキーを引き継ぎます。外部 API と MCP は、同じ文書に既にある `image_key` と表示設定を SSDF として読み書きできます。画像の管理・原本の取得は本人の Web 画面に限定されます。書き込み権限があっても、その文書で使っていない画像 UUID を追加すると403になります。削除済みの参照も維持できます。
+[画像](images.md#ssdf-と外部連携)はブロックの `image` と、段落・実セルの直下に置く `inline_image` があります。親が変わる配置変更は共通の祖先の部分木または全文を更新し、画像のノードキーを引き継ぎます。外部 REST と文書 MCP は、同じ文書に既にある `image_key` と表示設定を SSDF の JSON で読み取れます。文書を書き込めるのは外部 REST のみです。画像の管理・原本の取得は本人の Web 画面に限定されます。書き込み権限があっても、その文書で使っていない画像 UUID を追加すると403になります。削除済みの参照も維持できます。
 
 平文と Markdown は代替テキストと画像要素の説明を書き出し、HTML ではブロック画像に `figure`、インライン画像に `span` を使います。出力に原本や配信用 URL は含めません。
 
@@ -155,6 +155,8 @@ OAuth は公開オリジンの /oauth/authorize、/oauth/token、/oauth/revoke �
 MCPリソースで利用できるスコープは `documents:read` です。RESTリソースでは読み取りと書き込みを個別に指定できます。CIMDで `scope` を宣言した場合、その範囲内で利用者が同意した権限を使います。更新にはCIMDの `grant_types` に `refresh_token` が必要です。数値ループバックアドレスを登録したネイティブアプリは、OSが割り当てたポートを指定できます。
 
 ### MCPツール
+
+表・色・折りたたみ・画像について、[形式ごとの情報量とノードキーによる部分取得例](document-api-review.md)をまとめています。
 
 個人トークンまたはMCPリソース向けのOAuthトークンで `POST /api/v1/mcp` を呼びます。`tools/list` から `search`、`resolve_document`、`get_document`、`list_nodes`、`get_node`、`get_section`、`list_document_relations`、`get_handle`、`get_index` の入力スキーマを取得できます。たとえば `search` のノード一致を `get_node` に渡す引数は `{"handle":"<document_handle>","node":"<node_handle>"}` です。JSONは `structuredContent` でも返します。編集にはHTTPの書き込み操作を使ってください。
 

@@ -1,5 +1,9 @@
 # SousARC v0.3の実装
 
+## 表・装飾・画像の API と MCP（2026年12月19日）
+
+[現状サマリ](document-api-review.md)で、WYSIWYG から保存した情報が REST・MCP のどの形式に残るか、キーで部分取得する方法を確認できる。[v0.2 の画像リソース調査](image-resources-v02.md)と[未実装の統合案](document-api-extension.md)には、折りたたみ範囲を省いて読む方法と画像を個別に取得するための検討事項をまとめた。
+
 ## masterからの機能別差分
 
 2026年12月9日時点の統合対象を、GUIモックを中心とした従来のmaster（`9fae7a332f3c0`）と比較しています。動作を試す場合は[起動手順](run.md)と[試験手順](run.md#試験)、実施済みの結果を確認する場合は[検証記録](verification.md)を参照してください。
