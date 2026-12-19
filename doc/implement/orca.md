@@ -1,5 +1,27 @@
 # Orca Run 台帳
 
+<a id="deployment-layout"></a>
+## 配備ルートの統一とサービス別ビルド（2026年12月19日）
+
+Run `run_6173456d6fe8`。親は `1f7804f` から[ビルドと配置の仕様](deployment-layout.md)を定め、ローカルの独立した子 Worktree 10件の成果を取り込んだ。起動票は全件で指定と実効値が一致した。エージェントは `codex`、モデルと推論強度は `null` で個別の値は未確認。
+
+- 共有の配置型を定めた `bfe2136` から、コンパイル・設定・署名・権限を並行して実装した。
+- 起動時の共通検証を含む `64d4c79` から両サービスとブラウザー試験、配置と更新を統合した `70cb49d` からメニューとプレビューを分担した。
+- 統合後の `f9fa11e` から[移行試行](deployment-migration.md)を一度実施した。親は専用ディレクトリと隔離コンテナでの[検証](verification.md#deployment-layout)を担当した。
+
+| 担当 | Task | Dispatch | 子 Worktree | 子コミット | 親への取り込み |
+| --- | --- | --- | --- | --- | --- |
+| 個別・一括コンパイルとJSONの埋め込み | `task_7e0c4c99aade` | `ctx_30aee0b89947` | `sousarc-fhs-compile` | `5dd63b0ba1ee92dbe26e34b2f1916255b5b9f37e` | `877cfd7` |
+| 設定と開発用TLSの生成 | `task_f5cb1d9b1eb9` | `ctx_b7e2e280eb82` | `sousarc-fhs-config` | `8d2fc7b17760450262fe9b4fc35a78776726c59f`、`13350fa86148e27a26c4a947c1e86d16125553aa` | `1a7c1e3`、`5c398e9` |
+| 鍵の生成・署名・検証 | `task_e3ec710e04ac` | `ctx_19e1906d2a52` | `sousarc-fhs-sign` | `449f1d3c26906462c19a39fcc58f3ba81b9ed458` | `29f002d` |
+| 所有者とモード | `task_4e47c44882c8` | `ctx_ec7fc4974c6c` | `sousarc-fhs-permissions` | `ab12a936b74cc676a2f3549b171c09b5ce4823c9` | `7509a42` |
+| Authorityと画像の保存先 | `task_ec961ec00183` | `ctx_f6c5c1bc1af5` | `sousarc-fhs-authority` | `b543a78e513d36b9a608bb6f1fecb7c8cfa4fcea`、`bb4a02d18e4e1fa522932cb98b7b05a2886e86c7` | `9e8a22b`、`cb71e44` |
+| Content・Web・ハンドルの保存先 | `task_add061de58d8` | `ctx_2454ee3d8c43` | `sousarc-fhs-content` | `a8bcc009986336ddca97ff6d712fec31113be991` | `fafd973` |
+| ブラウザー試験の隔離配備 | `task_1433e2de654a` | `ctx_ebd4c9857664` | `sousarc-fhs-e2e` | `1e56b81555af44adc271700aa06addf72b78d3d3` | `5123cc7` |
+| コマンドと対話メニュー | `task_1fccbc82cb27` | `ctx_99aaed7b044b` | `sousarc-fhs-ui` | `b76d5e2069e97ff88eac39b75d7a74b6438f0a25` | `ce9c77e` |
+| プレビューの起動・更新・復元 | `task_4167241b9180` | `ctx_5f65ad36aadd` | `sousarc-fhs-preview` | `ed73d98db4bfe6d030be9df9658f5cfdf952209d` | `78a2033` |
+| 隔離コピーでの旧プレビュー移行試行 | `task_ac92e9c4b4f6` | `ctx_3a86ef79756f` | `sousarc-fhs-migration` | `530571030fea60694c96965de135ba895bccc77a` | `67c1218` |
+
 <a id="mcp-warnings-cimd"></a>
 ## 検証時の警告と公開CIMDの試験（2026年12月19日）
 
