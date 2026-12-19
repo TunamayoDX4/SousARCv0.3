@@ -8,7 +8,10 @@ use reqwest::{
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sousarc_model::{DocumentHeader, Entry, Kind, SaveReceipt};
-use sousarc_ssdf::{Document, decode_named};
+use sousarc_ssdf::{
+  Document, decode_named,
+  external::{AnnotatedOptions, Selection, annotated},
+};
 use std::{
   collections::BTreeMap,
   env, fs,
@@ -652,6 +655,21 @@ impl Api {
       check_export(format, &bytes, &metadata, &ssdf)?;
       println!("Export {format} OK");
     }
+    let bytes = self
+      .request(
+        Method::GET,
+        &["documents", handle, "export"],
+        &[
+          ("format", "annotated"),
+          ("expected_revision", &metadata.revision),
+        ],
+        JSON,
+        None,
+      )
+      .await
+      .context("Export annotated")?;
+    check_annotated(&bytes, handle, &metadata.revision, &ssdf)?;
+    println!("Export annotated OK");
     Ok(())
   }
 }
@@ -720,6 +738,35 @@ fn check_export(
       );
     }
   }
+  Ok(())
+}
+
+fn check_annotated(
+  body: &[u8],
+  handle: &str,
+  revision: &str,
+  document: &Document,
+) -> Result<()> {
+  let actual: Value =
+    json_response(body).context("Annotated export")?;
+  let view = annotated(
+    Some(document),
+    Selection::Document,
+    AnnotatedOptions::default(),
+  )
+  .ok()
+  .flatten()
+  .context("Could not render the annotated document")?;
+  let mut expected =
+    serde_json::to_value(view).map_err(|_| {
+      anyhow!("Could not inspect the annotated document")
+    })?;
+  expected["handle"] = json!(handle);
+  expected["revision"] = json!(revision);
+  ensure!(
+    actual == expected,
+    "Annotated export differs from the selected SSDF revision"
+  );
   Ok(())
 }
 

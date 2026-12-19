@@ -222,6 +222,50 @@ fn checks_named_ssdf_and_compares_exports_to_the_document() {
 }
 
 #[test]
+fn checks_annotated_revision_and_content_without_echoing_it() {
+  let document: Document =
+    serde_json::from_value(body()).unwrap();
+  let mut view = serde_json::to_value(
+    annotated(
+      Some(&document),
+      Selection::Document,
+      AnnotatedOptions::default(),
+    )
+    .unwrap()
+    .unwrap(),
+  )
+  .unwrap();
+  view["handle"] = json!(PARAGRAPH);
+  view["revision"] = json!("1");
+  let check = |view: &Value| {
+    check_annotated(
+      &serde_json::to_vec(view).unwrap(),
+      PARAGRAPH,
+      "1",
+      &document,
+    )
+  };
+  check(&view).unwrap();
+  for field in [
+    "handle",
+    "revision",
+    "markdown",
+    "styles",
+    "images",
+    "collapses",
+  ] {
+    let mut invalid = view.clone();
+    invalid[field] = json!(SECRET);
+    assert!(
+      !check(&invalid)
+        .unwrap_err()
+        .to_string()
+        .contains(SECRET)
+    );
+  }
+}
+
+#[test]
 fn matches_the_selected_subtree_and_requires_one_persisted_insert()
  {
   let mut fixture = body();
