@@ -605,4 +605,283 @@ mod tests {
     );
     Ok(())
   }
+
+  #[test]
+  fn production_stage_preserves_existing_config_and_only_adds_selected_roles()
+  -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let existing = scratch.path().join("deployment");
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    stage_defaults(
+      &existing,
+      stage.path(),
+      &[Role::Content],
+      false,
+    )?;
+    let content = Layout::new(stage.path(), Role::Content);
+    assert!(content.config().is_file());
+    assert!(!content.tls().exists());
+    assert!(
+      !Layout::new(stage.path(), Role::Authority)
+        .config_dir()
+        .exists()
+    );
+    assert!(!existing.exists());
+
+    let installed = Layout::new(&existing, Role::Content);
+    fs::create_dir_all(installed.config_dir())?;
+    fs::write(installed.config(), "operator settings")?;
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    stage_defaults(
+      &existing,
+      stage.path(),
+      &[Role::Content],
+      true,
+    )?;
+    assert_eq!(fs::read_dir(stage.path())?.count(), 0);
+    stage_defaults(&existing, stage.path(), &Role::ALL, false)?;
+    assert_eq!(
+      fs::read_to_string(installed.config())?,
+      "operator settings"
+    );
+    assert!(
+      !Layout::new(stage.path(), Role::Content)
+        .config()
+        .exists()
+    );
+    assert!(
+      Layout::new(stage.path(), Role::Authority)
+        .config()
+        .is_file()
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn a_partial_tls_set_is_diagnosed_without_generating_files()
+  -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let existing = scratch.path().join("deployment");
+    let first = Layout::new(&existing, Role::Authority)
+      .tls()
+      .join("authority.pem");
+    fs::create_dir_all(first.parent().unwrap())?;
+    fs::write(&first, "existing certificate")?;
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    let error =
+      stage_defaults(&existing, stage.path(), &Role::ALL, true)
+        .unwrap_err();
+    assert!(
+      error
+        .to_string()
+        .contains("Incomplete development TLS set")
+    );
+    assert!(error.to_string().contains("client.key"));
+    assert_eq!(
+      fs::read_to_string(first)?,
+      "existing certificate"
+    );
+    assert_eq!(fs::read_dir(stage.path())?.count(), 0);
+    let (authority, content) = tables()?;
+    assert!(
+      write(
+        &existing,
+        Certificates::Generate,
+        &authority,
+        &content
+      )
+      .is_err()
+    );
+    assert!(
+      !Layout::new(&existing, Role::Authority)
+        .config()
+        .exists()
+    );
+    assert!(
+      !Layout::new(&existing, Role::Content).config().exists()
+    );
+    // A partial set is also an error when the requested role already
+    // has its configuration.
+    let installed = Layout::new(&existing, Role::Authority);
+    fs::write(installed.config(), "operator settings")?;
+    let error = stage_defaults(
+      &existing,
+      stage.path(),
+      &[Role::Authority],
+      true,
+    )
+    .unwrap_err();
+    assert!(
+      error
+        .to_string()
+        .contains("Incomplete development TLS set")
+    );
+    assert_eq!(fs::read_dir(stage.path())?.count(), 0);
+    Ok(())
+  }
+
+  #[test]
+  fn development_stage_issues_one_set_for_both_roles_and_reuses_it()
+  -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let existing = scratch.path().join("deployment");
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    stage_defaults(
+      &existing,
+      stage.path(),
+      &[Role::Authority],
+      true,
+    )?;
+    let authority = Layout::new(stage.path(), Role::Authority);
+    let content = Layout::new(stage.path(), Role::Content);
+    assert!(authority.config().is_file());
+    assert!(!content.config().exists());
+    assert!(!authority.db().exists());
+    assert!(!content.db().exists());
+    assert!(!existing.exists());
+    let mut files = vec![authority.config()];
+    for layout in [&authority, &content] {
+      let tls = layout.tls();
+      for entry in fs::read_dir(tls)? {
+        files.push(entry?.path());
+      }
+    }
+    assert_eq!(files.len(), 10);
+    for (ca, cert, purpose) in [
+      (
+        content.tls().join("authority-ca.pem"),
+        authority.tls().join("authority.pem"),
+        "sslserver",
+      ),
+      (
+        authority.tls().join("client-ca.pem"),
+        content.tls().join("client.pem"),
+        "sslclient",
+      ),
+      (
+        content.tls().join("public-ca.pem"),
+        content.tls().join("web.pem"),
+        "sslserver",
+      ),
+    ] {
+      let output = std::process::Command::new("openssl")
+        .args(["verify", "-purpose", purpose, "-CAfile"])
+        .arg(ca)
+        .arg(cert)
+        .output()?;
+      assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+      );
+    }
+    publish(stage.path(), &existing, &files)?;
+    let installed_authority =
+      Layout::new(&existing, Role::Authority);
+    let installed_content =
+      Layout::new(&existing, Role::Content);
+    let key =
+      fs::read(installed_content.tls().join("client.key"))?;
+    let next = tempfile::tempdir_in(scratch.path())?;
+    stage_defaults(
+      &existing,
+      next.path(),
+      &[Role::Content],
+      true,
+    )?;
+    assert!(
+      Layout::new(next.path(), Role::Content)
+        .config()
+        .is_file()
+    );
+    assert!(
+      !Layout::new(next.path(), Role::Content).tls().exists()
+    );
+    assert!(
+      !Layout::new(next.path(), Role::Authority)
+        .config_dir()
+        .exists()
+    );
+    assert_eq!(
+      fs::read(installed_content.tls().join("client.key"))?,
+      key
+    );
+    assert!(installed_authority.config().exists());
+    Ok(())
+  }
+
+  #[test]
+  fn publish_rolls_back_on_a_late_conflict() -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let existing = scratch.path().join("deployment");
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    stage_defaults(&existing, stage.path(), &Role::ALL, false)?;
+    let occupied =
+      Layout::new(&existing, Role::Content).config();
+    fs::create_dir_all(occupied.parent().unwrap())?;
+    fs::write(&occupied, "operator settings")?;
+    let files = Role::ALL
+      .map(|role| Layout::new(stage.path(), role).config());
+    assert!(publish(stage.path(), &existing, &files).is_err());
+    assert_eq!(
+      fs::read_to_string(occupied)?,
+      "operator settings"
+    );
+    assert!(
+      !Layout::new(&existing, Role::Authority)
+        .config_dir()
+        .exists()
+    );
+    Ok(())
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn standalone_rejects_system_root_and_links_and_uses_restrictive_modes()
+  -> Result<()> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let scratch = tempfile::tempdir()?;
+    assert!(check_output_paths(Path::new("/")).is_err());
+    let dir = scratch.path().join("deployment");
+    let link = scratch.path().join("link");
+    symlink(&dir, &link)?;
+    assert!(generate(scratch.path(), &link, false).is_err());
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    assert!(
+      stage_defaults(&link, stage.path(), &Role::ALL, false)
+        .is_err()
+    );
+    assert!(!dir.exists());
+    generate(scratch.path(), &dir, false)?;
+    let authority = Layout::new(&dir, Role::Authority);
+    for path in [dir.clone(), authority.config_dir()] {
+      assert_eq!(
+        fs::metadata(path)?.permissions().mode() & 0o027,
+        0
+      );
+    }
+    assert_eq!(
+      fs::metadata(authority.config())?.permissions().mode()
+        & 0o137,
+      0
+    );
+
+    // A dangling link in the second role's TLS directory must fail even
+    // when staging just the first role.
+    let separate = scratch.path().join("separate");
+    let tls = Layout::new(&separate, Role::Content).tls();
+    fs::create_dir_all(tls.parent().unwrap())?;
+    symlink(scratch.path().join("missing"), &tls)?;
+    assert!(
+      stage_defaults(
+        &separate,
+        stage.path(),
+        &[Role::Authority],
+        true
+      )
+      .is_err()
+    );
+    assert_eq!(fs::read_dir(stage.path())?.count(), 0);
+    Ok(())
+  }
 }
