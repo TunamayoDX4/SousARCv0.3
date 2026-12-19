@@ -14,8 +14,6 @@ use toml::{Table, Value};
 const LOCAL_EXAMPLE: &str =
   include_str!("../../../examples/local.toml");
 
-pub(crate) const DEFAULT_DIR: &str =
-  sousarc_layout::DEFAULT_ROOT;
 pub(crate) const DEFAULT_DB_ENV: &str = "SOUSARC_DATABASE_URL";
 
 #[derive(Clone, Copy, PartialEq, Eq)]

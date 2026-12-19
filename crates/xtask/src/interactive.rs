@@ -372,6 +372,7 @@ impl<R: BufRead, W: Write> Dialog<R, W> {
         return Ok(None);
       };
       Options {
+        interactive: false,
         target: None,
         dest,
         release: false,
@@ -390,6 +391,7 @@ impl<R: BufRead, W: Write> Dialog<R, W> {
         return Ok(None);
       };
       Options {
+        interactive: false,
         target,
         dest,
         release,
@@ -571,8 +573,12 @@ pub(crate) fn summary(root: &Path, task: &Task) -> String {
           "ビルド後、稼働中の成果物を更新し、プレビューを起動します。",
       }
     ),
-    Task::Config(_) | Task::GenConfig { .. } => {
-      unreachable!("configuration has its own review")
+    Task::Check(_)
+    | Task::Config(_)
+    | Task::GenConfig { .. } => {
+      unreachable!(
+        "settings and read-only checks do not need this review"
+      )
     }
     Task::VerifyExternalApi(_) => unreachable!(
       "external API verification is command-line only"
@@ -637,7 +643,7 @@ mod tests {
         choose_task(root, answers.as_bytes(), &mut output)?;
       if confirm == "1\n" {
         assert!(
-          matches!(task, Some(Task::Update(Options { target: None, release: false, dest, from: None, sha256: None })) if dest == Path::new("配備 先"))
+          matches!(task, Some(Task::Update(Options { target: None, release: false, dest, from: None, sha256: None, interactive: false })) if dest == Path::new("配備 先"))
         );
       } else {
         assert!(task.is_none());
@@ -658,7 +664,7 @@ mod tests {
       choose_task(root, answers.as_bytes(), io::sink())
     };
     assert!(
-      matches!(select("2\n配備 先\n2\n2\n1\n")?, Some(Task::Deploy { options: Options { target: Some(Target::Authority), release: true, dest, from: None, sha256: None }, .. }) if dest == Path::new("配備 先"))
+      matches!(select("2\n配備 先\n2\n2\n1\n")?, Some(Task::Deploy { options: Options { target: Some(Target::Authority), release: true, dest, from: None, sha256: None, interactive: false }, .. }) if dest == Path::new("配備 先"))
     );
     assert!(matches!(
       select(&format!(

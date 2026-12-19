@@ -4,7 +4,7 @@ use crate::build::{
 use anyhow::{Context, Result, ensure};
 use sousarc_layout::{Layout, Role, absolute_root, check_path};
 use std::{
-  fs::{self, File, OpenOptions},
+  fs::{self, OpenOptions},
   io::Write,
   path::{Path, PathBuf},
 };
@@ -15,7 +15,7 @@ const MARKER_TEXT: &[u8] = b"SousARC compile artifacts v1\n";
 
 pub(super) struct Output {
   pub(super) root: PathBuf,
-  _lock: File,
+  _lock: crate::FileLock,
 }
 
 fn overlaps(a: &Path, b: &Path) -> bool {
@@ -95,7 +95,10 @@ impl Output {
       file
     };
     validate_tree(&root)?;
-    Ok(Self { root, _lock: lock })
+    Ok(Self {
+      root,
+      _lock: crate::FileLock(lock),
+    })
   }
 
   pub(super) fn stage(&self) -> Result<TempDir> {

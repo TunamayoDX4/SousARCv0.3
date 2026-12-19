@@ -75,6 +75,9 @@ enum Task {
   /// Create or edit service settings.
   #[command(subcommand)]
   Config(commands::ConfigAction),
+  /// Read-only checks for settings, startup, signed SSDF versions and systemd.
+  #[command(subcommand)]
+  Check(commands::Check),
   /// Prepare artifacts for installation into the system root.
   Prepare {
     #[arg(value_enum, default_value = "all")]
@@ -118,7 +121,9 @@ impl Task {
         options.from.is_some()
           || system_destination(&options.dest)
       }
-      Self::Verify { .. } | Self::Config(_) => true,
+      Self::Verify { .. }
+      | Self::Config(_)
+      | Self::Check(_) => true,
       _ => false,
     }
   }
@@ -256,10 +261,12 @@ fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
       )?)
     }
     _ => Some(lock(&root.join("target/xtask/workspace.lock"))?),
-  };
+  }
+  .map(FileLock);
   match task {
     Task::Build(args) => compile::standalone(root, args),
     Task::Config(action) => return settings::manage(action),
+    Task::Check(check) => checks::run(check),
     Task::DevCerts { dir } => certs::generate(dir),
     Task::GenConfig { dir, interactive } => {
       config::generate(root, dir, *interactive)
@@ -274,13 +281,19 @@ fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
       *component,
       *release,
     ),
-    Task::Deploy { options, debug } => distribution::deploy(
-      root,
-      options,
-      Operation::Install { debug: *debug },
-    ),
+    Task::Deploy { options, debug } => {
+      return distribution::deploy(
+        root,
+        options,
+        Operation::Install { debug: *debug },
+      );
+    }
     Task::Update(options) => {
-      distribution::deploy(root, options, Operation::Update)
+      return distribution::deploy(
+        root,
+        options,
+        Operation::Update,
+      );
     }
     Task::Prepare {
       target,
@@ -336,6 +349,17 @@ fn run(command: &mut Command, step: &str) -> Result<()> {
   })?;
   ensure!(status.success(), "{step}: {status}");
   Ok(())
+}
+
+// A parallel spawn can briefly inherit a duplicate of this descriptor
+// between fork and exec. Explicitly release our lock before reacquiring
+// it (in particular when switching from inspection to publication).
+struct FileLock(File);
+
+impl Drop for FileLock {
+  fn drop(&mut self) {
+    let _ = self.0.unlock();
+  }
 }
 
 fn lock(path: &Path) -> Result<File> {
@@ -457,6 +481,57 @@ mod tests {
   }
 
   #[test]
+  fn checks_and_interactive_installation_arguments() {
+    for args in [
+      &[
+        "check",
+        "config",
+        "settings.toml",
+        "--role",
+        "content",
+      ][..],
+      &["check", "startup", "--dest", "dir"],
+      &["check", "ssdf", "--dest", "dir"],
+      &[
+        "check",
+        "systemd",
+        "--scope",
+        "system",
+        "--authority-unit",
+        "authority.service",
+      ],
+    ] {
+      let task = parse(args);
+      assert!(matches!(task, Task::Check(_)));
+      assert!(task.without_workspace());
+    }
+    assert!(matches!(
+      parse(&[
+        "deploy",
+        "--dest",
+        "dir",
+        "--debug",
+        "--interactive"
+      ]),
+      Task::Deploy {
+        debug: true,
+        options: Options {
+          interactive: true,
+          ..
+        }
+      }
+    ));
+    assert!(matches!(
+      parse(&["update", "--dest", "dir", "--interactive"]),
+      Task::Update(Options {
+        interactive: true,
+        target: None,
+        ..
+      })
+    ));
+  }
+
+  #[test]
   fn old_flags_and_invalid_targets_are_rejected() {
     for args in [
       &["build", "--web-out-dir", "dir"][..],
@@ -474,6 +549,10 @@ mod tests {
         "--interactive",
       ],
       &["config", "edit", "p", "--role", "invalid"],
+      &["check", "config"],
+      &["check", "startup"],
+      &["check", "ssdf"],
+      &["check", "systemd", "--scope", "user"],
       &["update", "--dest", "dir", "--bin-out-dir", "bin"],
       &["update", "--dest", "dir", "--web-out-dir", "web"],
       &["deploy", "web", "--dest", "dir"],
@@ -544,6 +623,20 @@ mod tests {
       matches!(task, Task::Verify { ref dest } if dest == Path::new("production"))
     );
     assert!(workspace(Some(&task))?.as_os_str().is_empty());
+    Ok(())
+  }
+
+  #[test]
+  #[cfg(unix)]
+  fn releasing_a_lock_does_not_wait_for_inherited_descriptors()
+  -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("lock");
+    let guard = FileLock(lock(&path)?);
+    let _duplicate = guard.0.try_clone()?;
+    assert!(lock(&path).is_err());
+    drop(guard);
+    let _next = FileLock(lock(&path)?);
     Ok(())
   }
 

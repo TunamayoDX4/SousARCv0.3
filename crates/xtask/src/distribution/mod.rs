@@ -4,8 +4,11 @@ mod inspect;
 mod plan;
 mod transaction;
 
-use crate::settings::Revision;
 use crate::{build, compile, permissions::Policy};
+use crate::{
+  settings::{self, Decision, Revision},
+  tui::Flow,
+};
 #[cfg(not(target_os = "linux"))]
 use anyhow::bail;
 use anyhow::{Context, Result, ensure};
@@ -91,6 +94,9 @@ pub(crate) struct Options {
   /// Force release. Updates preserve each previous profile by default.
   #[arg(long, conflicts_with = "from")]
   pub release: bool,
+  /// Review service settings in the TUI before building or installing.
+  #[arg(long)]
+  pub interactive: bool,
   /// Apply a prepared bundle to / without invoking build tools.
   #[arg(long, value_name = "DIR")]
   pub from: Option<PathBuf>,
@@ -245,13 +251,13 @@ pub(crate) fn with_settings_lock(
 
 struct Destination {
   root: PathBuf,
-  _lock: File,
+  _lock: crate::FileLock,
   fresh: bool,
 }
 
 impl Destination {
   // Keep inspection read-only while preventing a concurrent publication.
-  fn read_lock(root: &Path) -> Result<Option<File>> {
+  fn read_lock(root: &Path) -> Result<Option<crate::FileLock>> {
     if !root.try_exists()? {
       return Ok(None);
     }
@@ -277,7 +283,7 @@ impl Destination {
     file
       .try_lock_shared()
       .context("配備先を他の処理が変更しています。")?;
-    Ok(Some(file))
+    Ok(Some(crate::FileLock(file)))
   }
 
   fn open(root: PathBuf, create: bool) -> Result<Self> {
@@ -309,7 +315,7 @@ impl Destination {
     let lock = crate::lock(&root.join(".sousarc.lock"))?;
     Ok(Self {
       root,
-      _lock: lock,
+      _lock: crate::FileLock(lock),
       fresh,
     })
   }
@@ -422,7 +428,7 @@ pub(crate) fn deploy(
   workspace: &Path,
   options: &Options,
   operation: Operation,
-) -> Result<()> {
+) -> Result<Flow> {
   let update = operation == Operation::Update;
   let root = absolute_root(&options.dest)?;
   let system = root.parent().is_none();
@@ -447,8 +453,10 @@ pub(crate) fn deploy(
     );
     check_destination(workspace, &root)?;
   }
-  let dest = Destination::open(root, !update)?;
-  let found = installed(&dest.root, true)?;
+  // Do not create the destination, its ancestors or a lock file when
+  // the user backs out. Recheck our snapshot under the publication lock.
+  let read = Destination::read_lock(&root)?;
+  let found = installed(&root, true)?;
   let stage = scratch(system)?;
   let supplied = if let Some(source) = &options.from {
     let input = absolute_root(source)?;
@@ -463,13 +471,57 @@ pub(crate) fn deploy(
   let selection = Selection::deployment(
     options, operation, &found, supplied,
   )?;
+  ensure!(
+    found
+      .values()
+      .all(|info| info.build.mode == selection.mode),
+    "開発用と本番用を同じ配備先に混在できません。"
+  );
+  let mut title = if update {
+    String::from("アップデート")
+  } else {
+    String::from("新規展開")
+  };
+  for &(role, release) in &selection.servers {
+    let release = if system {
+      BuildInfo::read(
+        &Layout::new(stage.path(), role).build_info(),
+        role,
+      )?
+      .build
+      .release
+    } else {
+      release
+    };
+    title.push_str(&format!(
+      "  {} ({})",
+      role.name(),
+      if release { "Release" } else { "Debug" }
+    ));
+  }
+  let revisions = match settings::deployment(
+    &root,
+    &selection.roles,
+    options.interactive,
+    &title,
+  )? {
+    Decision::Back => return Ok(Flow::Back),
+    Decision::Cancel => return Ok(Flow::Done),
+    Decision::Accept(files) => files,
+  };
+  drop(read);
+  let dest = Destination::open(absolute_root(&root)?, !update)?;
+  ensure!(
+    found == installed(&dest.root, true)?,
+    "設定の確認中に配備が変更されました。最初からやり直してください。"
+  );
   let pending = stage_installation(
     (!system).then_some(workspace),
     dest,
     found,
     selection,
     stage,
-    None,
+    Some(revisions),
   )?;
   pending.install(|| Ok(()))?;
   if update {
@@ -481,7 +533,7 @@ pub(crate) fn deploy(
       "TLS 証明書、接続先と認証設定を確認してから起動してください。"
     );
   }
-  Ok(())
+  Ok(Flow::Done)
 }
 
 #[cfg(target_os = "linux")]
