@@ -1,11 +1,13 @@
 use crate::{
   RollbackFailed, build, parent, permissions::Policy,
+  settings::Revision,
 };
 use anyhow::{Context, Result, bail, ensure};
 use sousarc_layout::check_path;
 #[cfg(any(unix, test))]
 use sousarc_layout::{Layout, Role};
 use std::{
+  collections::BTreeSet,
   fs, io,
   path::{Path, PathBuf},
 };
@@ -201,8 +203,17 @@ pub(super) fn publish(
   stage: &Path,
   entries: &[Entry],
   policy: &Policy,
+  revisions: &[Revision],
   validate: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
+  let mut paths = BTreeSet::new();
+  for entry in entries {
+    ensure!(
+      paths.insert(&entry.relative),
+      "配置項目が重複しています {}",
+      entry.relative.display()
+    );
+  }
   let mut created = Vec::new();
   let mut changes = Vec::new();
   let result = (|| -> Result<()> {
@@ -216,10 +227,24 @@ pub(super) fn publish(
           })?,
       );
     }
+    // Preparing the destination-side copies can take time. Check all
+    // snapshots again before the first publication, including settings
+    // that do not need a new file.
+    for revision in revisions {
+      revision.source.check_current()?;
+    }
     for change in &mut changes {
+      if let Some(revision) =
+        revisions.iter().find(|r| r.source.path == change.dest)
+      {
+        revision.source.check_current()?;
+      }
       change.install().with_context(|| {
         format!("配置 {}", change.dest.display())
       })?;
+    }
+    for revision in revisions.iter().filter(|r| !r.changed()) {
+      revision.source.check_current()?;
     }
     validate()
   })();
@@ -298,6 +323,7 @@ mod tests {
       stage.path(),
       &entries,
       &policy,
+      &[],
       || {
         assert!(
           root.path().join(content.executable()).is_file()

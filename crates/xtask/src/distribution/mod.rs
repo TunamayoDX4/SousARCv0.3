@@ -4,6 +4,7 @@ mod inspect;
 mod plan;
 mod transaction;
 
+use crate::settings::Revision;
 use crate::{build, compile, permissions::Policy};
 #[cfg(not(target_os = "linux"))]
 use anyhow::bail;
@@ -330,6 +331,7 @@ pub(crate) struct Pending {
   entries: Vec<Entry>,
   policy: Policy,
   complete: bool,
+  revisions: Vec<Revision>,
 }
 
 impl Pending {
@@ -354,6 +356,7 @@ impl Pending {
       self.stage.path(),
       &self.entries,
       &self.policy,
+      &self.revisions,
       || {
         for &role in &self.roles {
           inspect::check_role(
@@ -410,6 +413,7 @@ pub(crate) fn develop(
     found,
     selection,
     scratch(false)?,
+    None,
   )?;
   pending.install(|| Ok(()))
 }
@@ -465,6 +469,7 @@ pub(crate) fn deploy(
     found,
     selection,
     stage,
+    None,
   )?;
   pending.install(|| Ok(()))?;
   if update {
@@ -508,5 +513,6 @@ pub(crate) fn prepare_preview(
     found,
     selection,
     scratch(false)?,
+    None,
   )
 }

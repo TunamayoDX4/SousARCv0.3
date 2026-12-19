@@ -1,5 +1,6 @@
 use crate::{
-  RollbackFailed, certs, check_absent, interactive, tui, wizard,
+  RollbackFailed, certs, check_absent, interactive,
+  settings::Revision, tui, wizard,
 };
 use anyhow::{Context, Result, anyhow, ensure};
 use sousarc_layout::{Layout, Role, absolute_root, check_path};
@@ -281,15 +282,7 @@ pub(crate) fn stage_defaults(
       };
       let path = Layout::new(&existing, role).config();
       let text = fs::read_to_string(path)?;
-      issue = text.parse::<Table>().is_ok_and(|settings| {
-        TLS_FIELDS
-          .iter()
-          .filter(|(section, _, _)| *section == role.name())
-          .all(|&(section, key, _)| {
-            settings.get(section).and_then(|t| t.get(key))
-              == defaults.get(section).and_then(|t| t.get(key))
-          })
-      });
+      issue = uses_development_tls(&text, role, defaults);
     }
     certs::stage_development(&existing, &stage, issue)?;
   }
@@ -306,10 +299,71 @@ pub(crate) fn stage_defaults(
   Ok(())
 }
 
+fn uses_development_tls(
+  text: &str,
+  role: Role,
+  defaults: &Table,
+) -> bool {
+  text.parse::<Table>().is_ok_and(|settings| {
+    TLS_FIELDS
+      .iter()
+      .filter(|(section, _, _)| *section == role.name())
+      .all(|&(section, key, _)| {
+        settings.get(section).and_then(|t| t.get(key))
+          == defaults.get(section).and_then(|t| t.get(key))
+      })
+  })
+}
+
+/// Stage the accepted TOML bytes, including edits to pre-generated
+/// settings. As with development builds, only a new service can
+/// request issuance of the paired development certificates.
+pub(crate) fn stage_revisions(
+  existing: &Path,
+  stage: &Path,
+  revisions: &[Revision],
+  fresh: &[Role],
+  development: bool,
+) -> Result<()> {
+  if development && !fresh.is_empty() {
+    let (authority, content) = tables()?;
+    let issue = revisions.iter().any(|revision| {
+      let role = revision.source.role;
+      let defaults = match role {
+        Role::Authority => &authority,
+        Role::Content => &content,
+      };
+      fresh.contains(&role)
+        && uses_development_tls(&revision.text, role, defaults)
+    });
+    certs::stage_development(existing, stage, issue)?;
+  }
+  for revision in revisions.iter().filter(|r| r.changed()) {
+    stage_config_text(
+      stage,
+      revision.source.role,
+      &revision.text,
+    )?;
+  }
+  Ok(())
+}
+
 fn stage_config(
   stage: &Path,
   role: Role,
   settings: &Table,
+) -> Result<PathBuf> {
+  stage_config_text(
+    stage,
+    role,
+    &toml::to_string_pretty(settings)?,
+  )
+}
+
+fn stage_config_text(
+  stage: &Path,
+  role: Role,
+  text: &str,
 ) -> Result<PathBuf> {
   let path = Layout::new(stage, role).config();
   check_path(&path)?;
@@ -325,7 +379,6 @@ fn stage_config(
     use std::os::unix::fs::OpenOptionsExt;
     options.mode(0o640);
   }
-  let text = toml::to_string_pretty(settings)?;
   let mut file = options
     .open(&path)
     .with_context(|| format!("Create {}", path.display()))?;
@@ -747,6 +800,102 @@ mod tests {
   }
 
   #[test]
+  fn accepted_development_settings_use_final_tls_paths()
+  -> Result<()> {
+    use crate::settings::Source;
+
+    let scratch = tempfile::tempdir()?;
+    let existing = scratch.path().join("deployment");
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    let (defaults, _) = tables()?;
+    let original = toml::to_string_pretty(&defaults)?;
+    let layout = Layout::new(&existing, Role::Authority);
+    fs::create_dir_all(layout.tls())?;
+    fs::write(layout.config(), &original)?;
+    let custom = layout.tls().join("custom.key");
+    fs::write(&custom, "custom material")?;
+    let mut edited = defaults.clone();
+    edited["authority"]["key"] =
+      Value::String("tls/custom.key".into());
+    let revision = Revision {
+      source: Source::at_root(&existing, Role::Authority)?,
+      text: toml::to_string_pretty(&edited)?,
+    };
+    stage_revisions(
+      &existing,
+      stage.path(),
+      &[revision],
+      &[Role::Authority],
+      true,
+    )?;
+    let staged = Layout::new(stage.path(), Role::Authority);
+    assert_eq!(fs::read_to_string(layout.config())?, original);
+    assert_eq!(fs::read_to_string(&custom)?, "custom material");
+    assert!(!staged.tls().exists());
+    assert_eq!(
+      fs::read_to_string(staged.config())?.parse::<Table>()?,
+      edited
+    );
+
+    // Even accepting custom paths does not replace an incomplete managed
+    // TLS suite. The original revision and certificate survive the failure.
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    let managed = layout.tls().join("authority.pem");
+    fs::write(&managed, "original certificate")?;
+    let revision = Revision {
+      source: Source::at_root(&existing, Role::Authority)?,
+      text: toml::to_string_pretty(&edited)?,
+    };
+    let error = stage_revisions(
+      &existing,
+      stage.path(),
+      &[revision],
+      &[Role::Authority],
+      true,
+    )
+    .unwrap_err();
+    assert!(
+      error
+        .to_string()
+        .contains("Incomplete development TLS set")
+    );
+    assert_eq!(
+      fs::read_to_string(managed)?,
+      "original certificate"
+    );
+    assert_eq!(fs::read_dir(stage.path())?.count(), 0);
+
+    // A new settings document retaining the default TLS paths requests the
+    // paired issuance, even for a single selected service.
+    let new_root = scratch.path().join("new");
+    let revision = Revision {
+      source: Source::at_root(&new_root, Role::Authority)?,
+      text: original,
+    };
+    stage_revisions(
+      &new_root,
+      stage.path(),
+      &[revision],
+      &[Role::Authority],
+      true,
+    )?;
+    assert!(
+      Layout::new(stage.path(), Role::Authority)
+        .tls()
+        .join("authority.key")
+        .is_file()
+    );
+    assert!(
+      Layout::new(stage.path(), Role::Content)
+        .tls()
+        .join("client.key")
+        .is_file()
+    );
+    assert!(!new_root.exists());
+    Ok(())
+  }
+
+  #[test]
   fn development_stage_issues_one_set_for_both_roles_and_reuses_it()
   -> Result<()> {
     let scratch = tempfile::tempdir()?;
@@ -833,6 +982,34 @@ mod tests {
       key
     );
     assert!(installed_authority.config().exists());
+    let next = tempfile::tempdir_in(scratch.path())?;
+    let (_, content_defaults) = tables()?;
+    let revision = Revision {
+      source: crate::settings::Source::at_root(
+        &existing,
+        Role::Content,
+      )?,
+      text: toml::to_string_pretty(&content_defaults)?,
+    };
+    stage_revisions(
+      &existing,
+      next.path(),
+      &[revision],
+      &[Role::Content],
+      true,
+    )?;
+    assert!(
+      Layout::new(next.path(), Role::Content)
+        .config()
+        .is_file()
+    );
+    assert!(
+      !Layout::new(next.path(), Role::Content).tls().exists()
+    );
+    assert_eq!(
+      fs::read(installed_content.tls().join("client.key"))?,
+      key
+    );
     Ok(())
   }
 

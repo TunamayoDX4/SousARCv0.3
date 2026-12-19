@@ -4,8 +4,10 @@ use super::{
   inspect::{Installed, installed, present},
   transaction,
 };
-use crate::{compile, config, permissions::Policy};
-use anyhow::{Result, ensure};
+use crate::{
+  compile, config, permissions::Policy, settings::Revision,
+};
+use anyhow::{Context, Result, ensure};
 use sousarc_layout::{Layout, Mode, Role, signature};
 use std::{
   fs,
@@ -158,10 +160,19 @@ pub(super) fn stage_installation(
   existing: Installed,
   selection: Selection,
   stage: Scratch,
+  revisions: Option<Vec<Revision>>,
 ) -> Result<Pending> {
   let root = &dest.root;
   let system = selection.mode == Mode::System;
   let dev = selection.mode == Mode::Development;
+  if let Some(revisions) = &revisions {
+    check_revisions(
+      root,
+      &selection.roles,
+      &existing,
+      revisions,
+    )?;
+  }
   ensure!(
     existing
       .values()
@@ -208,11 +219,35 @@ pub(super) fn stage_installation(
       "ビルド中に配置が変更されました。"
     );
   }
+  if let Some(revisions) = &revisions {
+    for revision in revisions {
+      revision.source.check_current()?;
+    }
+  }
 
   let staged = stage.path();
   let mut entries = Vec::new();
-  if !fresh.is_empty() {
+  if let Some(revisions) = &revisions {
+    config::stage_revisions(
+      root, staged, revisions, &fresh, dev,
+    )?;
+    for revision in revisions.iter().filter(|r| r.changed()) {
+      add(
+        &mut entries,
+        Layout::new("", revision.source.role).config(),
+        revision.source.original.is_some(),
+      );
+    }
+  } else if !fresh.is_empty() {
     config::stage_defaults(root, staged, &fresh, dev)?;
+    for &role in &fresh {
+      let relative = Layout::new("", role).config();
+      if staged.join(&relative).is_file() {
+        add(&mut entries, relative, false);
+      }
+    }
+  }
+  if !fresh.is_empty() {
     initial_files(root, staged, &fresh, &mut entries)?;
   }
   signature::stage_keys(root, staged, &selection.roles)?;
@@ -278,7 +313,42 @@ pub(super) fn stage_installation(
     entries,
     policy,
     complete: selection.complete,
+    revisions: revisions.unwrap_or_default(),
   })
+}
+
+fn check_revisions(
+  root: &Path,
+  roles: &[Role],
+  existing: &Installed,
+  revisions: &[Revision],
+) -> Result<()> {
+  ensure!(
+    revisions.len() == roles.len(),
+    "選択されたサーバーと設定の数が一致しません。"
+  );
+  for &role in roles {
+    let mut matching =
+      revisions.iter().filter(|r| r.source.role == role);
+    let revision = matching.next().with_context(|| {
+      format!("{} の設定がありません。", role.name())
+    })?;
+    ensure!(
+      matching.next().is_none()
+        && revision.source.path
+          == Layout::new(root, role).config(),
+      "{} の設定ファイルの指定が不正です。",
+      role.name()
+    );
+    ensure!(
+      !existing.contains_key(&role)
+        || revision.source.original.is_some(),
+      "{} の配備済みの設定がありません。",
+      role.name()
+    );
+    revision.source.check_current()?;
+  }
+  Ok(())
 }
 
 fn add(
@@ -320,9 +390,6 @@ fn initial_files(
   }
   for &role in roles {
     let layout = Layout::new("", role);
-    if stage.join(layout.config()).is_file() {
-      add(entries, layout.config(), false);
-    }
     if !stage.join(layout.tls()).exists()
       && !present(&root.join(layout.tls()))?
     {
@@ -351,4 +418,414 @@ fn initial_files(
     }
   }
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::{build, settings::Source};
+  use anyhow::bail;
+  use sousarc_layout::Paths;
+
+  fn draft(
+    root: &Path,
+    role: Role,
+    text: &str,
+  ) -> Result<Revision> {
+    Ok(Revision {
+      source: Source::at_root(root, role)?,
+      text: text.to_owned(),
+    })
+  }
+
+  // A supplied stage has the same file layout as a compiled stage. Use
+  // inexpensive, but genuinely signed and verified, server artifacts.
+  fn artifacts(
+    stage: &Path,
+    root: &Path,
+    label: &str,
+  ) -> Result<()> {
+    for role in Role::ALL {
+      let layout = Layout::new(stage, role);
+      let mut info = serde_json::json!({
+        "schema_version": 2, "ssdf_schema_version": 9,
+        "component": role,
+        "version": "0.3.0", "built_at": label,
+        "git": {"commit": "0".repeat(40), "branch": "test", "dirty": false},
+        "environment": {"os":"linux", "arch":"x86_64", "rustc":"test", "cargo":"test", "target":"host"},
+        "build": {"command":"deploy", "mode":"deployment", "target":"all", "release":true, "destination":root},
+        "paths": Paths::for_role(role),
+      });
+      let bytes = serde_json::to_vec(&info)?;
+      fs::create_dir_all(layout.bin())?;
+      fs::create_dir_all(layout.info())?;
+      fs::write(layout.executable(), &bytes)?;
+      fs::write(layout.build_info(), bytes)?;
+      if role == Role::Content {
+        info["build"]["target"] = "web".into();
+        fs::write(
+          layout.web_info(),
+          serde_json::to_vec(&info)?,
+        )?;
+        let assets = layout.frontend().join("assets");
+        fs::create_dir_all(&assets)?;
+        fs::write(layout.frontend().join("index.html"), label)?;
+        fs::write(assets.join("app.js"), "js")?;
+        fs::write(assets.join("app.wasm"), "wasm")?;
+      }
+    }
+    Ok(())
+  }
+
+  fn pending(
+    root: &Path,
+    revisions: Vec<Revision>,
+    label: &str,
+  ) -> Result<Pending> {
+    let dest = Destination::open(root.to_owned(), true)?;
+    let existing = installed(root, true)?;
+    let selection = Selection::full(
+      if existing.is_empty() {
+        "deploy"
+      } else {
+        "update"
+      },
+      Mode::Deployment,
+      Role::ALL.to_vec(),
+      &existing,
+      true,
+    );
+    let stage =
+      Scratch(build::stage_in(&std::env::temp_dir())?);
+    artifacts(stage.path(), root, label)?;
+    stage_installation(
+      None,
+      dest,
+      existing,
+      selection,
+      stage,
+      Some(revisions),
+    )
+  }
+
+  #[test]
+  fn accepted_settings_share_publication_and_rollback_with_artifacts()
+  -> Result<()> {
+    let root = Scratch(tempfile::tempdir()?);
+    let a = Layout::new(root.path(), Role::Authority);
+    let c = Layout::new(root.path(), Role::Content);
+    // A config generated independently before deploying a new service.
+    fs::create_dir_all(a.config_dir())?;
+    fs::write(a.config(), "# original\n")?;
+    let policy = Policy::new(false, &Role::ALL)?;
+    policy.apply(root.path(), &a.config_dir())?;
+    policy.apply(root.path(), &a.config())?;
+    let new = || -> Result<Vec<Revision>> {
+      Ok(vec![
+        draft(root.path(), Role::Authority, "# edited\n")?,
+        draft(root.path(), Role::Content, "# created\n")?,
+      ])
+    };
+    let candidate = pending(root.path(), new()?, "first")?;
+    let failure = candidate.install(|| {
+      assert_eq!(fs::read_to_string(a.config())?, "# edited\n");
+      assert_eq!(
+        fs::read_to_string(c.config())?,
+        "# created\n"
+      );
+      assert!(a.executable().is_file());
+      bail!("test validation failure")
+    });
+    assert!(
+      failure
+        .unwrap_err()
+        .to_string()
+        .contains("test validation failure")
+    );
+    assert_eq!(fs::read_to_string(a.config())?, "# original\n");
+    assert!(!c.config().exists());
+    assert!(!a.executable().exists());
+    assert!(!a.keys().exists());
+
+    pending(root.path(), new()?, "first")?
+      .install(|| Ok(()))?;
+    let initial_executable = fs::read(a.executable())?;
+    let initial_page =
+      fs::read(c.frontend().join("index.html"))?;
+    let original_key =
+      fs::read(a.keys().join("private/signature-priv.pem"))?;
+    fs::write(a.db().join("data"), "persistent")?;
+    fs::write(c.tls().join("custom.key"), "certificate")?;
+    let update = || -> Result<Vec<Revision>> {
+      Ok(vec![
+        draft(root.path(), Role::Authority, "# edited\n")?,
+        draft(root.path(), Role::Content, "# changed\n")?,
+      ])
+    };
+    #[cfg(unix)]
+    let unchanged_inode = {
+      use std::os::unix::fs::MetadataExt;
+      a.config().metadata()?.ino()
+    };
+    drop(pending(root.path(), update()?, "discarded")?);
+    assert_eq!(fs::read_to_string(c.config())?, "# created\n");
+    assert_eq!(fs::read(a.executable())?, initial_executable);
+    let failure = pending(root.path(), update()?, "failed")?
+      .install(|| {
+        assert_eq!(
+          fs::read_to_string(c.config())?,
+          "# changed\n"
+        );
+        assert_ne!(
+          fs::read(a.executable())?,
+          initial_executable
+        );
+        bail!("test validation failure")
+      });
+    assert!(failure.is_err());
+    assert_eq!(fs::read_to_string(c.config())?, "# created\n");
+    assert_eq!(fs::read(a.executable())?, initial_executable);
+    assert_eq!(
+      fs::read(c.frontend().join("index.html"))?,
+      initial_page
+    );
+    pending(root.path(), update()?, "updated")?
+      .install(|| Ok(()))?;
+    assert_eq!(fs::read_to_string(a.config())?, "# edited\n");
+    assert_eq!(fs::read_to_string(c.config())?, "# changed\n");
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::{MetadataExt, PermissionsExt};
+      assert_eq!(a.config().metadata()?.ino(), unchanged_inode);
+      assert_eq!(
+        c.config().metadata()?.permissions().mode() & 0o7777,
+        0o640
+      );
+    }
+    assert_eq!(
+      fs::read(a.keys().join("private/signature-priv.pem"))?,
+      original_key
+    );
+    assert_eq!(
+      fs::read_to_string(a.db().join("data"))?,
+      "persistent"
+    );
+    assert_eq!(
+      fs::read_to_string(c.tls().join("custom.key"))?,
+      "certificate"
+    );
+    // Settings remain editable even though the deployment is signed.
+    fs::write(c.config(), "# operator change\n")?;
+    for role in Role::ALL {
+      signature::verify(root.path(), role, true)?;
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn revision_roles_paths_and_current_contents_must_match()
+  -> Result<()> {
+    let root = Scratch(tempfile::tempdir()?);
+    let path = root.path();
+    let existing = Installed::new();
+    let authority = || draft(path, Role::Authority, "# new\n");
+    let content = || draft(path, Role::Content, "# new\n");
+    assert!(
+      check_revisions(
+        path,
+        &Role::ALL,
+        &existing,
+        &[authority()?]
+      )
+      .is_err()
+    );
+    assert!(
+      check_revisions(
+        path,
+        &Role::ALL,
+        &existing,
+        &[authority()?, authority()?]
+      )
+      .is_err()
+    );
+    let mut foreign = content()?;
+    foreign.source.path =
+      Layout::new(path.join("other"), Role::Content).config();
+    assert!(
+      check_revisions(
+        path,
+        &Role::ALL,
+        &existing,
+        &[authority()?, foreign]
+      )
+      .is_err()
+    );
+    let prior = authority()?;
+    let config = prior.source.path.clone();
+    fs::create_dir_all(crate::parent(&config))?;
+    fs::write(&config, "# concurrent\n")?;
+    assert!(
+      pending(path, vec![prior, content()?], "stale").is_err()
+    );
+    assert_eq!(fs::read_to_string(&config)?, "# concurrent\n");
+
+    // Even unchanged settings are rechecked after the publication copies
+    // are prepared. A newly appearing file must also survive a conflict.
+    let candidate = pending(
+      path,
+      vec![
+        draft(path, Role::Authority, "# concurrent\n")?,
+        content()?,
+      ],
+      "next",
+    )?;
+    fs::write(&config, "# later\n")?;
+    assert!(candidate.install(|| Ok(())).is_err());
+    assert_eq!(fs::read_to_string(&config)?, "# later\n");
+    let candidate =
+      pending(path, vec![authority()?, content()?], "next")?;
+    let content_path =
+      Layout::new(path, Role::Content).config();
+    fs::create_dir_all(crate::parent(&content_path))?;
+    fs::write(&content_path, "# appeared\n")?;
+    assert!(candidate.install(|| Ok(())).is_err());
+    assert_eq!(fs::read_to_string(&config)?, "# later\n");
+    assert_eq!(
+      fs::read_to_string(content_path)?,
+      "# appeared\n"
+    );
+    assert!(
+      !Layout::new(path, Role::Authority).executable().exists()
+    );
+    #[cfg(unix)]
+    {
+      let candidate = authority()?;
+      let outside = tempfile::tempdir()?;
+      let linked = outside.path().join("settings.toml");
+      fs::hard_link(&config, &linked)?;
+      assert!(
+        check_revisions(
+          path,
+          &[Role::Authority],
+          &existing,
+          &[candidate]
+        )
+        .is_err()
+      );
+      assert_eq!(fs::read_to_string(linked)?, "# later\n");
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn failed_build_and_edits_during_build_leave_the_previous_deployment()
+  -> Result<()> {
+    use std::process::Command;
+
+    let root = Scratch(tempfile::tempdir()?);
+    let path = root.path();
+    pending(
+      path,
+      vec![
+        draft(path, Role::Authority, "# original\n")?,
+        draft(path, Role::Content, "# content\n")?,
+      ],
+      "first",
+    )?
+    .install(|| Ok(()))?;
+    let a = Layout::new(path, Role::Authority);
+    let before = fs::read(a.executable())?;
+    let workspace = tempfile::tempdir()?;
+    let workspace = workspace.path();
+    fs::create_dir_all(workspace.join("src"))?;
+    fs::write(
+      workspace.join("Cargo.toml"),
+      "[package]\nname = \"sousarc-authority\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[[bin]]\nname = \"sousarc-authority-server\"\npath = \"src/main.rs\"\n",
+    )?;
+    let source = workspace.join("src/main.rs");
+    fs::write(
+      &source,
+      "compile_error!(\"test failure\"); fn main() {}",
+    )?;
+    let run = |command: &mut Command| -> Result<()> {
+      let output = command.current_dir(workspace).output()?;
+      ensure!(output.status.success(), "{output:?}");
+      Ok(())
+    };
+    run(crate::cargo().arg("generate-lockfile"))?;
+    run(Command::new("git").args(["init", "--quiet"]))?;
+    run(Command::new("git").args(["add", "."]))?;
+    run(Command::new("git").args([
+      "-c",
+      "user.name=Deployment Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "--quiet",
+      "--no-gpg-sign",
+      "-m",
+      "Fixture",
+    ]))?;
+
+    let rebuild = || -> Result<Pending> {
+      let dest = Destination::open(path.to_owned(), false)?;
+      let existing = installed(path, true)?;
+      let selection = Selection::full(
+        "update",
+        Mode::Deployment,
+        vec![Role::Authority],
+        &existing,
+        false,
+      );
+      stage_installation(
+        Some(workspace),
+        dest,
+        existing,
+        selection,
+        Scratch(build::stage_in(&std::env::temp_dir())?),
+        Some(vec![draft(
+          path,
+          Role::Authority,
+          "# accepted\n",
+        )?]),
+      )
+    };
+    let Err(error) = rebuild() else {
+      panic!("failed build accepted")
+    };
+    assert!(
+      error.to_string().contains("Cargo build failed"),
+      "{error:#}"
+    );
+    assert_eq!(fs::read_to_string(a.config())?, "# original\n");
+    assert_eq!(fs::read(a.executable())?, before);
+
+    fs::write(
+      &source,
+      "fn main() { print!(\"{}\", env!(\"SOUSARC_BUILD_INFO_AUTHORITY\")); }",
+    )?;
+    fs::write(
+      workspace.join("build.rs"),
+      format!(
+        "fn main() {{ std::fs::write({:?}, \"# concurrent\\n\").unwrap(); }}",
+        a.config()
+      ),
+    )?;
+    let Err(error) = rebuild() else {
+      panic!("changed config accepted")
+    };
+    assert!(
+      error
+        .to_string()
+        .contains("編集中に設定が変更されました"),
+      "{error:#}"
+    );
+    assert_eq!(
+      fs::read_to_string(a.config())?,
+      "# concurrent\n"
+    );
+    assert_eq!(fs::read(a.executable())?, before);
+    signature::verify(path, Role::Authority, true)?;
+    Ok(())
+  }
 }

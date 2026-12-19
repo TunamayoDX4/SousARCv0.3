@@ -271,9 +271,16 @@ fn rejects_failed_build_tampering_and_missing_keys_before_publication()
   let update = ["update", "--dest", "app"];
   p.ok(&["deploy", "content", "--dest", "app"]);
   let current = fs::read(c.executable()).unwrap();
+  let config = fs::read(c.config()).unwrap();
+  let config_inode = c.config().metadata().unwrap().ino();
   for failure in ["missing-info", "missing-wasm"] {
     p.run(&update, failure, false);
     assert_eq!(current, fs::read(c.executable()).unwrap());
+    assert_eq!(config, fs::read(c.config()).unwrap());
+    assert_eq!(
+      config_inode,
+      c.config().metadata().unwrap().ino()
+    );
     p.ok(&["verify", "--dest", "app"]);
   }
   let page = c.frontend().join("index.html");
@@ -292,6 +299,32 @@ fn rejects_failed_build_tampering_and_missing_keys_before_publication()
   p.fail(&update);
   assert!(!dir.join("cs_product-priv.pem").exists());
   assert_eq!(current, fs::read(c.executable()).unwrap());
+  assert_eq!(config, fs::read(c.config()).unwrap());
+}
+
+#[test]
+fn failed_new_deployment_preserves_pre_generated_settings() {
+  let p = Project::new();
+  let root = p.root().join("app");
+  p.ok(&["gen-config", "app"]);
+  let a = Layout::new(&root, Role::Authority);
+  let c = Layout::new(&root, Role::Content);
+  let before = fs::read(a.config()).unwrap();
+  let other = fs::read(c.config()).unwrap();
+  let inode = a.config().metadata().unwrap().ino();
+  p.run(
+    &["deploy", "authority", "--debug", "--dest", "app"],
+    "missing-info",
+    false,
+  );
+  assert_eq!(fs::read(a.config()).unwrap(), before);
+  assert_eq!(a.config().metadata().unwrap().ino(), inode);
+  assert_eq!(fs::read(c.config()).unwrap(), other);
+  for path in
+    [a.executable(), a.data(), a.keys(), a.tls(), c.tls()]
+  {
+    assert!(!path.exists(), "{path:?}");
+  }
 }
 
 #[test]
