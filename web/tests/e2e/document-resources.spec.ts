@@ -1,16 +1,14 @@
 import { expect, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { crc32, deflateSync } from 'node:zlib'
-import type { AccountImage } from '../../src/images/types.ts'
 import type { LibraryCommand, LibraryResult } from '../../src/reader/libraryApi.ts'
-import type { EditableBody, SaveReceipt, TableNode, TextInlineNode } from '../../src/reader/types.ts'
-import { book, createPath, editPath, wire } from './editor-library.ts'
+import type { EditableBody, SaveReceipt } from '../../src/reader/types.ts'
+import { book, wire } from './editor-library.ts'
+import { imageNodeKey as key, saveImageDocument, seedImageDocument } from './document-resource-fixture.ts'
 import { json, type Pat, test } from './browsing-client.ts'
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 
-const key = (n: number) => Buffer.from([0, 0, 0, 0, 0, 0, 0, n]).toString('base64url')
 const outer = key(3)
 const inner = key(4)
 const leaf = key(11)
@@ -20,108 +18,6 @@ const responseLimit = 8 * 1024 * 1024
 const originalLimit = responseLimit / 4 * 3
 const sizeHint = /vision.*REST.*separate authorization/i
 const headers = (Origin: string) => ({ Origin, 'X-SousARC-CSRF': '1' })
-
-// A translucent 2 × 2048 portrait, or a tiny opaque PNG with a private
-// ancillary chunk to control the original size independently of compression.
-function png(paddedSize?: number) {
-  function chunk(type: string, data: Buffer) {
-    const bytes = Buffer.alloc(data.length + 12)
-    bytes.writeUInt32BE(data.length)
-    bytes.write(type, 4)
-    data.copy(bytes, 8)
-    bytes.writeUInt32BE(crc32(bytes.subarray(4, -4)), bytes.length - 4)
-    return bytes
-  }
-  const signature = Buffer.from('89504e470d0a1a0a', 'hex')
-  const height = paddedSize ? 1 : 2048
-  const header = Buffer.from('00000002000000000806000000', 'hex')
-  header.writeUInt32BE(height, 4)
-  const pixels = Buffer.alloc(height * 9, paddedSize ? 255 : 128)
-  for (let i = 0; i < pixels.length; i += 9) pixels[i] = 0
-  const parts = [signature, chunk('IHDR', header), chunk('IDAT', deflateSync(pixels)), chunk('IEND', Buffer.alloc(0))]
-  if (paddedSize) {
-    const size = parts.reduce((n, part) => n + part.length, 0)
-    parts.splice(2, 0, chunk('saRc', Buffer.alloc(paddedSize - size - 12)))
-  }
-  return Buffer.concat(parts)
-}
-
-function documentBody(image_key: string): EditableBody {
-  const image = (key: string, alt: string) => ({
-    key, image_key, alt, element_description: alt + 'の説明', viewer_enabled: true,
-  })
-  const styled: TextInlineNode<true> = { type: 'text_color', key: key(8), color: '#3366cc', children: [
-    { type: 'background_color', key: key(9), color: '#fff0aa', children: [
-      { type: 'link', key: key(10), href: 'https://example.invalid/', children: [
-        { type: 'ruby', key: key(12), reading: 'つきかげ', children: [
-          { type: 'text', key: leaf, text: '月影' },
-        ] },
-      ] },
-      { type: 'code', key: key(13), text: 'x<&y' },
-    ] },
-  ] }
-  const table: TableNode<true> = {
-    type: 'table',
-    header: { metadata: { key: key(5) }, settings: { header_position: 'first_row' } },
-    body: { rows: [
-      { type: 'table_row', key: key(6), cols: [
-        { type: 'table_cell', key: key(7), colspan: 2, children: [styled] },
-        { type: 'dummy', count: 1 },
-      ] },
-      { type: 'table_row', key: key(14), cols: [
-        { type: 'table_cell', key: key(15), children: [
-          { type: 'text', key: key(17), text: '月影' },
-          { type: 'inline_image', ...image(cellImage, 'セル図') },
-        ] },
-        { type: 'table_cell', key: key(18), children: [] },
-      ] },
-    ] },
-  }
-  return {
-    schema_version: 9,
-    'doc-root': {
-      type: 'section', anchor: key(0), heading: { level: 1, title: '図録' }, children: [
-        { type: 'image', ...image(key(1), '表紙') },
-        { type: 'section', anchor: key(2), heading: { level: 2, title: '観察記録' }, children: [
-          { type: 'collapse', key: outer, title: '夜空', default_close: false, children: [
-            table,
-            { type: 'collapse', key: inner, default_close: true, children: [
-              { type: 'paragraph', key: key(19), children: [{ type: 'text', key: key(20), text: '内側の観測値' }] },
-              { type: 'image', ...image(key(21), '拡大図') },
-            ] },
-          ] },
-        ] },
-      ],
-    },
-  }
-}
-
-async function save(page: Page, origin: string, body: EditableBody, previous?: SaveReceipt) {
-  const bindings = await wire()
-  const command = previous ? { base_revision: previous.revision } : { parent_key: book.key, title: '図録', id: null }
-  const response = await page.request.post(origin + (previous ? editPath(previous.entry.key) : createPath), {
-    headers: { ...headers(origin), 'Content-Type': 'application/msgpack' },
-    data: Buffer.from(bindings.encode_write(previous ? 'update' : 'create', { ...command, body, request_id: randomUUID() })),
-  })
-  expect(response.status()).toBe(200)
-  return bindings.decode('saveReceipt', await response.body()) as SaveReceipt
-}
-
-async function seed(page: Page, origin: string, paddedSize?: number) {
-  const bytes = png(paddedSize)
-  const upload = await page.request.post(origin + '/api/v1/images', {
-    headers: headers(origin),
-    multipart: {
-      request_id: randomUUID(), id: 'portrait', display_name: '縦長', description: '',
-      file: { name: 'portrait.png', mimeType: 'image/png', buffer: bytes },
-    },
-  })
-  expect(upload.status()).toBe(201)
-  const image = await upload.json() as AccountImage
-  const body = documentBody(image.key)
-  const saved = await save(page, origin, body)
-  return { image, bytes, body, saved }
-}
 
 async function resolve(pat: Pat, saved: SaveReceipt) {
   const result = json<{ handle: string; revision: string }>(await pat.rest('POST', '/handles', { key: saved.entry.key }))
@@ -192,7 +88,7 @@ async function readBoth(pat: Pat, handle: string, { session_code, version, ...op
 }
 
 test('折りたたみを一段ずつ開き、結合表の装飾と画像を節・現在地・葉から読む', async ({ browse, library, page }) => {
-  const { saved, image, body } = await seed(page, library.url)
+  const { saved, image, body } = await seedImageDocument(page, library.url)
   const pat = await browse.issue('annotated', { images: true, sessions: true })
   const handle = await resolve(pat, saved)
   const path = '/documents/' + handle
@@ -336,7 +232,7 @@ async function checkBytes(pat: Pat, version: string, image: ImageRef, variant: '
 test('両MCP版で画像権限を明示したPATだけが原本と縮小版を取得できる', async ({ browse, library, page }) => {
   const reader = await browse.issue('reader')
   const pat = await browse.issue('images', { images: true })
-  const { saved, bytes } = await seed(page, library.url)
+  const { saved, bytes } = await seedImageDocument(page, library.url)
   const handle = await resolve(pat, saved)
   const denied = await page.request.post(library.url + '/api/v1/auth/api-tokens', {
     headers: headers(library.url),
@@ -398,7 +294,7 @@ async function libraryCommand(page: Page, origin: string, command: LibraryComman
 }
 
 test('委任対象のBookを削除すると既存の画像リンクからは取得できない', async ({ browse, library, page }) => {
-  const { saved } = await seed(page, library.url)
+  const { saved } = await seedImageDocument(page, library.url)
   const pat = await browse.issue('removed-book', { images: true })
   const { rest, links } = await readBoth(pat, await resolve(pat, saved), { images: 'links' })
   const path = rest.images[0].uri!.slice(external.length)
@@ -409,7 +305,7 @@ test('委任対象のBookを削除すると既存の画像リンクからは取�
 })
 
 test('リンクの使用時にBook・版・挿入位置・削除・PAT失効を再検査する', async ({ browse, library, page }) => {
-  const { saved, body, image } = await seed(page, library.url)
+  const { saved, body, image } = await seedImageDocument(page, library.url)
   const pat = await browse.issue('recheck', { images: true })
   const handle = await resolve(pat, saved)
   const base = '/documents/' + handle
@@ -439,7 +335,7 @@ test('リンクの使用時にBook・版・挿入位置・削除・PAT失効を�
 
   // Remove the cover only. Two references to the very same asset survive.
   body['doc-root'].children.shift()
-  const updated = await save(page, library.url, body, saved)
+  const updated = await saveImageDocument(page, library.url, body, saved)
   expect(updated.revision).not.toBe(saved.revision)
   const stale = base + '/export?format=annotated&expected_revision=' + saved.revision
   expect(json(await pat.rest('GET', stale), [409])).toMatchObject({ error: 'revision_conflict' })
@@ -477,7 +373,7 @@ test('リンクの使用時にBook・版・挿入位置・削除・PAT失効を�
 })
 
 test('原本がMCPの上限を超えたときは縮小版と別認可のRESTを案内する', async ({ browse, page, library }) => {
-  const { saved, bytes } = await seed(page, library.url, originalLimit)
+  const { saved, bytes } = await seedImageDocument(page, library.url, originalLimit)
   const pat = await browse.issue('large', { images: true })
   const handle = await resolve(pat, saved)
   const version = '2025-11-25'
@@ -496,7 +392,7 @@ test('原本がMCPの上限を超えたときは縮小版と別認可のRESTを�
 })
 
 test('JSON-RPCのIDを含めて8 MiBちょうどの原本応答と1バイトの超過を区別する', async ({ browse, page, library }) => {
-  const { saved, bytes } = await seed(page, library.url, originalLimit - 4096)
+  const { saved, bytes } = await seedImageDocument(page, library.url, originalLimit - 4096)
   const pat = await browse.issue('boundary', { images: true })
   const handle = await resolve(pat, saved)
   const version = '2025-06-18'

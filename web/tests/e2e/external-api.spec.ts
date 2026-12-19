@@ -54,11 +54,13 @@ test('OAuthの公開メタデータと認可開始を配信サーバー経由で
   expect(metadata).toMatchObject({
     issuer, authorization_endpoint: issuer + '/oauth/authorize', token_endpoint: issuer + '/oauth/token',
     client_id_metadata_document_supported: true, code_challenge_methods_supported: ['S256'],
+    scopes_supported: ['documents:read', 'documents:write', 'images:read'],
   })
   for (const resource of [external, mcp]) {
     const discovery = '/.well-known/oauth-protected-resource' + resource
     expect(await json(await client.get(discovery))).toMatchObject({
       resource: issuer + resource, authorization_servers: [issuer], bearer_methods_supported: ['header'],
+      scopes_supported: resource === mcp ? ['documents:read', 'images:read'] : ['documents:read', 'documents:write', 'images:read'],
     })
     const path = resource === external ? external + '/search' : mcp
     const method = resource === external ? 'QUERY' : 'POST'
