@@ -9,6 +9,10 @@ use sousarc_layout::{BuildInfo, Layout, Role};
 use std::path::Path;
 
 pub(crate) fn run(check: &Check) -> Result<()> {
+  inspect(check)?.finish()
+}
+
+pub(crate) fn inspect(check: &Check) -> Result<Report> {
   match check {
     Check::Config { path, role } => config(path, *role),
     Check::Startup { dest } => startup::run(dest),
@@ -18,9 +22,9 @@ pub(crate) fn run(check: &Check) -> Result<()> {
 }
 
 #[derive(Default)]
-struct Report {
-  lines: Vec<String>,
-  failures: usize,
+pub(crate) struct Report {
+  pub(crate) lines: Vec<String>,
+  pub(crate) failures: usize,
 }
 
 impl Report {
@@ -110,7 +114,7 @@ fn validate_source(
   )
 }
 
-fn config(path: &Path, role: Option<Role>) -> Result<()> {
+fn config(path: &Path, role: Option<Role>) -> Result<Report> {
   let mut report = Report::default();
   for source in settings::existing(path, role)? {
     validate_source(&mut report, &source);
@@ -118,7 +122,7 @@ fn config(path: &Path, role: Option<Role>) -> Result<()> {
   report.unchecked(
     "サービスの稼働状態、起動時のファイル・通信・DB・実行環境",
   );
-  report.finish()
+  Ok(report)
 }
 
 fn schema_version(
@@ -140,16 +144,16 @@ fn schema_version(
   }
 }
 
-fn ssdf(dest: &Path) -> Result<()> {
+fn ssdf(dest: &Path) -> Result<Report> {
   distribution::verified(dest, |root, found| {
     let mut report = Report::default();
     report.pass(
       "配備済み成果物の署名・ハッシュ・ビルド情報・権限・鍵",
     );
-    println!(
+    report.lines.push(format!(
       "xtask SSDF スキーマ版 {}",
       sousarc_ssdf::SCHEMA_VERSION
-    );
+    ));
     for role in Role::ALL {
       match found.get(&role) {
         Some(info) => {
@@ -179,7 +183,7 @@ fn ssdf(dest: &Path) -> Result<()> {
       }
     }
     report.unchecked("既存 DB・保存済み文書のスキーマ版");
-    report.finish()
+    Ok(report)
   })
 }
 

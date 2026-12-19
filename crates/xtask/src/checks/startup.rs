@@ -14,7 +14,7 @@ use std::{
   path::{Component, Path},
 };
 
-pub(super) fn run(dest: &Path) -> Result<()> {
+pub(super) fn run(dest: &Path) -> Result<Report> {
   distribution::verified(dest, |root, found| {
     let mut report = Report::default();
     report.pass(
@@ -49,7 +49,7 @@ pub(super) fn run(dest: &Path) -> Result<()> {
     }
     cross_check(&mut report, &configs);
     report.unchecked("実際の起動ユーザーでのファイルアクセス・環境、待受可否、外部サービスとの通信、TLS ハンドシェイク（信頼関係・証明書の期限・ホスト名）、DB の接続・初期化・データの整合性、サービスの稼働状態");
-    report.finish()
+    Ok(report)
   })
 }
 

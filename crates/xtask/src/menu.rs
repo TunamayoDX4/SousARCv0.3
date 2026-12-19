@@ -1,6 +1,7 @@
 //! Full-screen navigation. Only the resulting typed task can touch the
 //! filesystem. Each page keeps its own cursor and input when going back.
 mod pages;
+mod results;
 
 use crate::{
   Cli, Options, Target, Task,
@@ -26,6 +27,7 @@ use tui_input::Input as TextInput;
 
 pub(crate) fn run(root: &Path) -> Result<()> {
   tui::run_job(&mut Menu::new(root), |_, task| match task {
+    Some(Task::Check(check)) => results::show(check),
     Some(task) => execute(root, task),
     None => Ok(Flow::Done),
   })

@@ -1,8 +1,9 @@
+use super::Report;
 use crate::commands::Systemd;
 use anyhow::Result;
 
 #[cfg(not(target_os = "linux"))]
-pub(super) fn run(_: &Systemd) -> Result<()> {
+pub(super) fn run(_: &Systemd) -> Result<Report> {
   anyhow::bail!(
     "systemd の照会は Linux に対応しています。この OS では未確認です。"
   );
@@ -11,16 +12,18 @@ pub(super) fn run(_: &Systemd) -> Result<()> {
 #[cfg(target_os = "linux")]
 mod linux {
   use super::*;
-  use crate::{checks::Report, commands::Scope};
+  use crate::commands::Scope;
   use anyhow::{Context, bail, ensure};
   use sousarc_layout::Role;
   use sousarc_startup::io_cause;
   use std::{ffi::OsStr, process::Command};
 
-  pub(in super::super) fn run(options: &Systemd) -> Result<()> {
+  pub(in super::super) fn run(
+    options: &Systemd,
+  ) -> Result<Report> {
     let mut report = Report::default();
     inspect(&mut report, options, OsStr::new("systemctl"));
-    report.finish()
+    Ok(report)
   }
 
   fn unit_name(options: &Systemd, role: Role) -> &str {
