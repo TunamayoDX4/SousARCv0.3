@@ -107,3 +107,13 @@ SOUSARC_TEST_CIMD_IMAGES=1 npm --prefix web run test:e2e -- oauth-cimd.spec.ts
 SOUSARC_TEST_SEARCH_DICTIONARY=/path/to/lindera-ipadic \
   npm --prefix web run test:e2e -- mcp-functional.spec.ts -g '各方式'
 ```
+
+Content でも同じ辞書を配信する場合は `SOUSARC_TEST_CONTENT_DICTIONARY` を指定します。試験処理は指定した辞書を試験ごとの `usr/share/sousarc/dictionaries` にコピーし、各 TOML にディレクトリ名を設定します。両 DB を検証する場合は [PostgreSQL 試験用の接続先](run.md#公開httpsのe2eを両方のdbで実行する) も設定します。
+
+```bash
+dictionary=/path/to/lindera-ipadic
+SOUSARC_TEST_SEARCH_DICTIONARY="$dictionary" \
+SOUSARC_TEST_CONTENT_DICTIONARY="$dictionary" \
+  npm --prefix web run test:e2e -- mcp-functional.spec.ts search-connectors.spec.ts \
+  -g 'MCP検索の各方式|Bookの詳細検索は配備中の辞書'
+```

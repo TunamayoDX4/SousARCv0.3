@@ -1,5 +1,27 @@
 # Web版の検証結果
 
+<a id="deployment-layout"></a>
+## サービス別のビルドと配備（2026年12月19日）
+
+[配備と更新の手順](deploy.md) ・ [ディレクトリとビルド情報](deployment-layout.md) ・ [移行試行](deployment-migration.md) ・ [Orca の分担](orca.md#deployment-layout)
+
+基点は `1f7804f`。リリース版の更新とブラウザー試験には `2155fa7` の署名済み配備を使用した。既存のサービスの停止、入れ替え、ホストの `/` への適用は行っていない。
+
+| 検証対象 | 結果 |
+| --- | --- |
+| Rust | `cargo test --locked --workspace` は486件成功、通常対象外16件。うち PostgreSQL とローカルの S3 互換ストレージを使う12件、実辞書を使う3件を別途実行して成功。残る1件は通知の実プロセス再開試験から起動する子プロセス用。書式検査と全ターゲットの Clippy（警告をエラーとして扱う）も成功 |
+| Web・WASM | Node.js 590件成功。テストの型検査、リリース版 Web ビルド、`cargo xtask test-wasm`、WASM 向け Clippy が成功 |
+| [個別・一括ビルドと更新](../../crates/xtask/tests/update.rs) | 両サービスのコンパイル対象、Web とサーバーの分割、共通鍵・初期設定の再利用、プロファイルの保持、同じ配備先への並行操作の拒否を検証。専用ルートの実リリース更新では、設定・鍵・原本領域と共通アセットに置いた確認用ファイルの SHA-256 が更新前後で一致 |
+| 起動時の検証 | 両実行ファイルとも `--build-info` と配備した JSON が完全一致。ルート移設後、環境変数と明示引数の優先順、TLS での通信を検査。JSON、署名、マニフェスト、Web の改変をそれぞれ DB 初期化前に拒否。ビルド情報を名前付きパイプに差し替えた場合も読み込みを拒否 |
+| [Linux のシステム配備](../../scripts/test-system-deployment.sh) | ネットワークなしの使い捨てコンテナで Authority 単独、Content 追加、両方の更新を実施。権限、設定と署名鍵の保持、変更した準備物の拒否、誤った実行ユーザーでの起動拒否を確認。既定の `/` で HTTPS が画面 200、未認証 API 401 を返し、Fjall のディレクトリは 0700、ファイルは 0600 |
+| [プレビュー](../../crates/xtask/tests/preview_startup.rs) | systemd と HTTPS 応答を模した隔離試験10件成功。異なるルートのユニットの保護、プロファイルの維持、起動・応答確認の失敗時の復元を確認。実際の systemd ユニットは操作していない |
+| Windows | `x86_64-pc-windows-gnu` 向けに `xtask`、`sousarc-layout`、`sousarc-authority`、`sousarc-content` の `cargo check --all-targets` が成功。Windows 上の実行と ACL は未検証 |
+
+### ブラウザーによる再確認
+
+- [ログアウト後に文書を開く試験](../../web/tests/e2e/ui.spec.ts#L274) は、画面遷移前にログイン欄が表示されることを確認する。別タブからのログアウト中に文書 API が 401 を返す場合、認証切れ処理が再読み込みを先に行い、通知が失われることも確認した。[下書き消去の完了待ち](../../web/src/auth/Account.tsx#L199) を共有する修正後、[再現試験](../../web/tests/e2e/editor.spec.ts#L2476) と既存の2件を両 DB で5回ずつ実行し、30件成功した。
+- [実辞書を使う検索](verify-external-api.md#辞書を使うmcp検索を確認する) は IPADIC と IPADIC-NEologd を Authority と Content の両方に配置。Fjall と PostgreSQL で MCP・REST の検索結果とブラウザー表示を照合し、4通りで各2件、計8件成功した。
+
 <a id="mcp-warnings-cimd"></a>
 ## API検証画面の分割・試験環境の警告・公開CIMD（2026年12月19日）
 

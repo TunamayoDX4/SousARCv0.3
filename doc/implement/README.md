@@ -2,7 +2,7 @@
 
 ## サービス単位のビルドと更新
 
-[初回起動](run.md#ビルドとローカル設定)・[既存環境の移行と更新](deploy.md)・[配備ルートと署名の仕様](deployment-layout.md)・[設定](config.md)
+[初回起動](run.md#ビルドとローカル設定)・[既存環境の移行と更新](deploy.md)・[配備ルートと署名の仕様](deployment-layout.md)・[設定](config.md)・[移行試行](deployment-migration.md)・[検証結果](verification.md#deployment-layout)
 
 ## 表・装飾・画像の API と MCP（2026年12月19日）
 

@@ -33,6 +33,8 @@ cargo xtask verify --dest .sousarc/dev
 
 実行ファイルの `--build-info` は起動前でも使える。出力にはGitコミットと変更の有無、ビルド時刻、環境、対象、プロファイル、ビルド時に指定した配備先と各格納先が含まれる。配備時のJSONは `usr/share/sousarc/info/build-info-<role>.json` にあり、実行ファイル内の情報と一致する。Webには別に `build-info-web.json` がある。
 
+更新元を確認するには `cargo xtask verify --dest DIR` を使う。サーバーごとに、版、Gitコミット、プロファイル、UTC日時、コマンド、対象を表示する。Webは独立して更新できるため別の行に表示する。コミットの末尾に `+dirty` が付いていれば、ビルド時に作業ツリーに変更があった。更新中と表示された場合は、更新が終わってから検証する。
+
 ## 専用ディレクトリに配備する
 
 既存の設定やデータを参照せずに新しい環境を用意するには、空の専用ディレクトリか未作成のパスを指定する。一般ユーザーで実行でき、配備したユーザーがファイルを所有する。この例は権威を先に配備し、コンテンツ提供を同じルートに追加する。
@@ -82,6 +84,26 @@ OSの `/` に配備するには、一般ユーザーが成果物を準備し、�
 4. 管理者は設定と本番用のTLSファイルを `/etc/sousarc/<role>/` に配置する。サービスの実行ユーザーが読めるよう、設定ディレクトリは `0750`、設定ファイルは `0640`、所有者はroot、グループは対象サービスとする。各実行ユーザーで `/usr/bin/sousarc-authority-server serve` または `/usr/bin/sousarc-content-server` を起動する。
 
 片方だけの場合は `prepare authority` または `prepare content` を使う。更新時は新しい準備物を作り、管理者が上記の `deploy` を `update` に変えて適用する。対象とプロファイルは準備物で決まる。`--sha256` を省略した場合も一覧と各ファイルの照合は行う。署名用の秘密鍵は初回適用時に配備先で生成される。
+
+### Linuxの配備を隔離コンテナで試験する
+
+システムの `/` への配置とサービス権限をテストするには、[コンテナ試験](../../scripts/test-system-deployment.sh) を実行する。Linux のローカル Docker で `postgres:18-trixie` イメージを用意し、リポジトリルートで次を実行する。試験対象はコンテナ内のファイルシステム。ホスト側では一般ユーザーが一時ディレクトリに準備物と試験用の TLS 証明書を作る。
+
+```sh
+(
+  set -eu
+  work="$(mktemp -d)"
+  trap 'rm -rf -- "$work"' EXIT
+  cargo build --locked -p xtask --target-dir "$work/target"
+  for role in authority content all; do
+    cargo xtask prepare "$role" --release --out "$work/$role"
+  done
+  ./scripts/test-system-deployment.sh "$work/target/debug/xtask" \
+    "$work/authority" "$work/content" "$work/all"
+)
+```
+
+試験ではネットワークを無効化したコンテナに準備物を読み取り専用で渡す。サービスユーザーの不足、管理者権限の不足、準備物の不一致を拒否できることを確認する。続いて実行ユーザー、所有者、モード、片方ずつの配備と一括更新、設定と鍵の保持、既定ルートでの HTTPS 起動を検査する。試験後はコンテナと一時ディレクトリを削除する。
 
 ## サーバーとWebをアップデートする
 
@@ -134,7 +156,7 @@ cargo xtask preview stop
 
 初回起動の前に `cargo xtask build` を実行する。別の作業ツリーや別ルートのユニットが既に同名で稼働している場合は操作を中止する。旧形式のプレビューを切り替える際は、元の環境で停止してから新しい環境で起動する。
 
-`preview deploy` は新しい成果物をビルドし、旧成果物を `target/xtask/preview-backups/` に退避してから両サーバーを停止する。新しい成果物で起動後、HTTPS応答を確認する。失敗時は旧成果物を復元し、もとの稼働状態に戻す。バックアップにDB、設定、鍵は含まれない。手動で戻す場合は両サービスを停止して、退避先の `usr/` にある実行ファイル、Web、JSONと署名を相対パスを保って一式で戻し、再検証する。
+`preview deploy` は既存の各サーバーのプロファイルを引き継いでビルドし、旧成果物を `target/xtask/preview-backups/` に退避してから両サーバーを停止する。新しい成果物で起動後、HTTPS応答を確認する。失敗時は旧成果物を復元し、もとの稼働状態に戻す。バックアップにDB、設定、鍵は含まれない。手動で戻す場合は両サービスを停止して、退避先の `usr/` にある実行ファイル、Web、JSONと署名を相対パスを保って一式で戻し、再検証する。
 
 ## 配備結果を確認する
 
