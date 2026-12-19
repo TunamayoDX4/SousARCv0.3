@@ -17,6 +17,10 @@ impl Path {
     path
   }
 
+  pub(super) fn is_active_storage(&self) -> bool {
+    matches!(&self.0[..], [group, key] if group == "images" && key == "active_storage")
+  }
+
   pub(super) fn name(&self) -> String {
     self
       .0
@@ -28,11 +32,25 @@ impl Path {
 
   // Redact untrusted segments before TOML escaping hides control characters.
   pub(super) fn display_name(&self) -> String {
+    self.display_with(&super::StorageLabels::default())
+  }
+
+  pub(super) fn display_with(
+    &self,
+    labels: &super::StorageLabels,
+  ) -> String {
+    let storage = matches!(&self.0[..], [group, field, ..] if group == "images" && field == "storages");
     self
       .0
       .iter()
-      .map(|key| {
-        Key::new(crate::display::label(key)).to_string()
+      .enumerate()
+      .map(|(index, key)| {
+        let shown = if storage && index == 2 {
+          labels.label(key)
+        } else {
+          crate::display::label(key)
+        };
+        Key::new(shown).to_string()
       })
       .collect::<Vec<_>>()
       .join(".")

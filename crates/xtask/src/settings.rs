@@ -39,6 +39,23 @@ pub(crate) struct Review {
   pub files: Vec<Revision>,
 }
 
+// Aliases come from the original document and stay fixed for one editing
+// session. They are never substituted into the stored keys or values.
+#[derive(Clone, Default)]
+pub(crate) struct StorageLabels {
+  aliases: std::collections::BTreeMap<String, String>,
+  initial: Option<String>,
+}
+
+impl StorageLabels {
+  fn label<'a>(&'a self, key: &'a str) -> &'a str {
+    self.aliases.get(key).map_or_else(
+      || crate::display::label(key),
+      String::as_str,
+    )
+  }
+}
+
 pub(crate) enum Kind {
   /// Empty is allowed for optional settings.
   Text,
@@ -50,6 +67,10 @@ pub(crate) enum Kind {
   Boolean,
   /// The actual string value of each option.
   Choice(Vec<String>),
+  StorageChoice {
+    values: Vec<String>,
+    labels: StorageLabels,
+  },
   /// A SocketAddr, edited as IP and port separately.
   Socket,
   /// A destructive action on the draft only. Submit "remove" after

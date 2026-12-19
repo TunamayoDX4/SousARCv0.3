@@ -681,6 +681,19 @@ fn format_value(field: &Field, value: &str) -> String {
   let shown = Presentation::new(&field.kind, value);
   match (&field.kind, &shown) {
     (Kind::Remove, _) => "削除候補".to_owned(),
+    (Kind::StorageChoice { labels, .. }, _) => {
+      if let Some(alias) = labels.aliases.get(value) {
+        let state = if labels.initial.as_deref() == Some(value)
+        {
+          "元の値を保持"
+        } else {
+          "変更済み"
+        };
+        format!("{alias}[{state}]")
+      } else {
+        labels.label(value).to_owned()
+      }
+    }
     (Kind::Number(unit), Presentation::Visible(value)) => {
       format!("{value} {unit}")
     }
@@ -745,9 +758,14 @@ impl EditField {
           port_active: false,
         }
       }
-      Kind::Boolean | Kind::Choice(_) => {
+      Kind::Boolean
+      | Kind::Choice(_)
+      | Kind::StorageChoice { .. } => {
         let values = match &field.kind {
-          Kind::Choice(values) => values.clone(),
+          Kind::Choice(values)
+          | Kind::StorageChoice { values, .. } => {
+            values.clone()
+          }
           _ => vec!["true".to_owned(), "false".to_owned()],
         };
         Mode::Choices {
@@ -1009,6 +1027,9 @@ impl EditField {
           Kind::Boolean => boolean_label(value).to_owned(),
           _ if value == &self.field.value => {
             format_value(&self.field, value)
+          }
+          Kind::StorageChoice { ref labels, .. } => {
+            labels.label(value).to_owned()
           }
           _ => display::label(value).to_owned(),
         },

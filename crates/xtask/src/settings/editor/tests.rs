@@ -867,3 +867,93 @@ fn rejected_paste_does_not_change_visible_or_retained_input() {
     }
   }
 }
+
+#[test]
+fn hidden_storage_numbers_stay_distinct_after_a_change_and_removal()
+ {
+  let mut text = template();
+  for (name, prefix) in [
+    (r"SENTINEL\nfirst", "one"),
+    (r"SENTINEL\nsecond", "two"),
+    ("（非表示の保存先 1）", "three"),
+  ] {
+    text += &format!(
+      r#"
+[images.storages."{name}"]
+kind = "s3"
+endpoint = "https://example.test"
+region = "example"
+bucket = "example"
+prefix = "{prefix}"
+access_key_env = "KEY"
+secret_key_env = "SECRET"
+"#
+    );
+  }
+  let mut draft = authority_draft(&text);
+  let mut editor = Editor::new(&mut draft, "設定", |_| Ok(()));
+  open(&mut editor, "images.active_storage");
+  let choices = render(&editor, 120, 20);
+  for i in 1..=3 {
+    assert!(
+      choices.contains(&format!("（非表示の保存先{i}）"))
+    );
+  }
+  assert!(!choices.contains("SENTINEL"));
+  key(&mut editor, KeyCode::Down);
+  key(&mut editor, KeyCode::Down);
+  key(&mut editor, KeyCode::Enter);
+  let fields = editor.form.fields(editor.tab);
+  let active = fields
+    .iter()
+    .find(|f| f.key == "images.active_storage")
+    .unwrap();
+  assert_eq!(active.value, "SENTINEL\nsecond");
+  assert_eq!(
+    display_value(active),
+    "（非表示の保存先 2）[変更済み]"
+  );
+  let removal = fields
+    .iter()
+    .find(|f| f.label == "（非表示の保存先 1） / 設定から削除")
+    .unwrap();
+  open(&mut editor, &removal.key);
+  let removal_view = render(&editor, 120, 20);
+  assert!(removal_view.contains("非表示の保存先1"));
+  assert!(!removal_view.contains("SENTINEL"));
+  key(&mut editor, KeyCode::Down);
+  key(&mut editor, KeyCode::Enter);
+  open(&mut editor, "images.active_storage");
+  let choices = render(&editor, 120, 20);
+  assert!(!choices.contains("非表示の保存先1"));
+  assert!(choices.contains("非表示の保存先2"));
+  assert!(choices.contains("非表示の保存先3"));
+  assert!(!choices.contains("元の値を保持"));
+  key(&mut editor, KeyCode::Enter);
+  let review = editor.form.review().unwrap();
+  assert!(
+    review
+      .changes
+      .iter()
+      .any(|s| s.contains("非表示の保存先 1"))
+  );
+  assert!(
+    !review.changes.iter().any(|s| s.contains("SENTINEL"))
+  );
+  let updated = confirm(&mut editor);
+  let parsed = updated.parse::<toml::Table>().unwrap();
+  assert_eq!(
+    parsed["images"]["active_storage"].as_str(),
+    Some("SENTINEL\nsecond")
+  );
+  let stores = parsed["images"]["storages"].as_table().unwrap();
+  assert!(!stores.contains_key("SENTINEL\nfirst"));
+  assert_eq!(
+    stores["SENTINEL\nsecond"]["prefix"].as_str(),
+    Some("two")
+  );
+  assert_eq!(
+    stores["（非表示の保存先 1）"]["prefix"].as_str(),
+    Some("three")
+  );
+}

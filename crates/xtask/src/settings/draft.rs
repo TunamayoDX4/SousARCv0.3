@@ -5,7 +5,8 @@ mod verifier;
 mod warnings;
 
 use super::{
-  Field, Form, Kind, Review, Revision, Source, State, Tab,
+  Field, Form, Kind, Review, Revision, Source, State,
+  StorageLabels, Tab,
 };
 use anyhow::{Result, anyhow, bail, ensure};
 use document::{Path, apply_changes};
@@ -18,6 +19,7 @@ struct FileDraft {
   source: Source,
   initial: Option<DocumentMut>,
   document: DocumentMut,
+  labels: StorageLabels,
 }
 
 pub(crate) struct Draft {
@@ -36,8 +38,34 @@ enum Action {
   RemoveStorage(String),
 }
 
-fn qualified(role: Role, path: &Path) -> String {
-  format!("{} / {}", role.name(), path.display_name())
+impl FileDraft {
+  fn qualified(&self, path: &Path) -> String {
+    format!(
+      "{} / {}",
+      self.source.role.name(),
+      path.display_with(&self.labels)
+    )
+  }
+}
+
+impl StorageLabels {
+  fn from_original(doc: &DocumentMut) -> Self {
+    // A real storage may itself have a name resembling an alias.
+    const PREFIX: &str = "（非表示の保存先 ";
+    let aliases = storage_names(doc)
+      .into_iter()
+      .filter(|name| {
+        !crate::display::visible_text(name)
+          || name.starts_with(PREFIX)
+      })
+      .enumerate()
+      .map(|(i, name)| (name, format!("{PREFIX}{}）", i + 1)))
+      .collect();
+    let initial = Path::new("images.active_storage")
+      .text(doc)
+      .map(str::to_owned);
+    Self { aliases, initial }
+  }
 }
 
 // Serde can read positional arrays as structs. Replacing one with a
@@ -141,6 +169,11 @@ impl Draft {
         role,
         FileDraft {
           source: source.clone(),
+          labels: if role == Role::Authority {
+            StorageLabels::from_original(&document)
+          } else {
+            StorageLabels::default()
+          },
           initial,
           document,
         },
@@ -168,6 +201,14 @@ impl Draft {
         };
         let mut field =
           spec.field(&self.files[&primary].document);
+        if spec.path.is_active_storage()
+          && let Kind::Choice(values) = &mut field.kind
+        {
+          field.kind = Kind::StorageChoice {
+            values: std::mem::take(values),
+            labels: self.files[&primary].labels.clone(),
+          };
+        }
         if let Tab::Common = tab {
           let other =
             spec.field(&self.files[&Role::Content].document);
@@ -216,12 +257,13 @@ impl Draft {
       let names = storage_names(doc);
       entries.extend(self.settings(tab, specs::images(&names)));
       for name in names {
+        let label = self.files[&role].labels.label(&name);
         entries.extend(
-          self.settings(tab, specs::storage(doc, &name)),
+          self.settings(tab, specs::storage(doc, &name, label)),
         );
         if can_remove(doc, &name) {
           entries.push(Entry { field: Field {
-            group: "画像ストレージ", label: format!("{} / 設定から削除", crate::display::label(&name)), key: Path::new("images.storages").child(&name).name(),
+            group: "画像ストレージ", label: format!("{label} / 設定から削除"), key: Path::new("images.storages").child(&name).name(),
             hint: "この保存先の設定を削除します。登録済み画像がこの名前を参照していないことを確認してください。画像の原本は削除されません。",
             kind: Kind::Remove, state: State::Stored, value: name.clone(),
           }, action: Action::RemoveStorage(name) });
@@ -320,13 +362,13 @@ impl Form for Draft {
       for (path, hint) in warnings.migration {
         notices.push(format!(
           "{} の旧設定を移行してください。{hint}",
-          qualified(role, &path)
+          file.qualified(&path)
         ));
       }
       for path in warnings.confirm {
         notices.push(format!(
           "{} はサーバーが受け付けないため、保存前に削除の確認が必要です。",
-          qualified(role, &path)
+          file.qualified(&path)
         ));
       }
     }
@@ -454,13 +496,13 @@ impl Form for Draft {
         output.to_string()
       };
       review.changes.extend(
-        changes.iter().map(|path| qualified(role, path)),
+        changes.iter().map(|path| file.qualified(path)),
       );
       review.deletions.extend(
         warnings
           .confirm
           .iter()
-          .map(|path| qualified(role, path)),
+          .map(|path| file.qualified(path)),
       );
       review.files.push(Revision {
         source: file.source.clone(),

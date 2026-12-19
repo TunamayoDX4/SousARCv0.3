@@ -403,13 +403,14 @@ pub(super) fn images(names: &[String]) -> Vec<Spec> {
 pub(super) fn storage(
   doc: &DocumentMut,
   name: &str,
+  display_name: &str,
 ) -> Vec<Spec> {
   let path = Path::new("images.storages").child(name);
   let mut specs = Vec::new();
   let mut add = |label, key, rule, presence, hint| {
     let mut spec = Spec::new(
       "画像ストレージ",
-      &format!("{} / {label}", crate::display::label(name)),
+      &format!("{display_name} / {label}"),
       key,
       rule,
       presence,
