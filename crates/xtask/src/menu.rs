@@ -344,7 +344,7 @@ impl<'a> Menu<'a> {
     match job {
       Job::Build(component, release) => {
         let dest = self.value(Field::BuildDir);
-        Task::Build {
+        Task::DevBuild {
           component,
           release,
           dest: (!dest.is_empty()).then(|| dest.into()),
@@ -620,14 +620,14 @@ mod tests {
       &[Enter, Esc, Esc, Esc, Down, Down, Enter, Enter, Enter],
     );
     assert!(
-      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Build { component: Component::Content, release: false, dest: Some(output) })) if output == path)
+      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::DevBuild { component: Component::Content, release: false, dest: Some(output) })) if output == path)
     );
     navigate(
       &mut menu,
       &[Esc, Esc, Esc, Down, Down, Enter, Down, Enter, Enter],
     );
     assert!(
-      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Build { component: Component::Web, release: true, dest: Some(output) })) if output == path)
+      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::DevBuild { component: Component::Web, release: true, dest: Some(output) })) if output == path)
     );
   }
 

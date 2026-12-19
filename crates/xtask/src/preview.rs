@@ -233,7 +233,7 @@ impl Preview {
       StartupError::new(
         PREFLIGHT,
         cause,
-        "プレビューの公開 HTTPS 証明書に対応する CA を配置してください。初回構築では cargo xtask build で開発用証明書が生成されます。",
+        "プレビューの公開 HTTPS 証明書に対応する CA を配置してください。初回構築では cargo xtask dev-build で開発用証明書が生成されます。",
       ).with_target(ca.display())
     })?;
     let curl_error = |cause| {

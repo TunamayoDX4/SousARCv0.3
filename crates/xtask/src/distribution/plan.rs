@@ -45,7 +45,7 @@ impl Selection {
     )
     .then_some(release);
     Self {
-      command: "build",
+      command: "dev-build",
       target: component.label(),
       mode: Mode::Development,
       roles,

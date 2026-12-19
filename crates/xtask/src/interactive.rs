@@ -422,7 +422,7 @@ impl<R: BufRead, W: Write> Dialog<R, W> {
     let dest = (!path.is_empty()).then(|| PathBuf::from(path));
     self.confirm(
       root,
-      Task::Build {
+      Task::DevBuild {
         component,
         release,
         dest,
@@ -462,7 +462,7 @@ pub(crate) fn summary(root: &Path, task: &Task) -> String {
   let profile =
     |release| if release { "release" } else { "debug" };
   match task {
-    Task::Build {
+    Task::DevBuild {
       component,
       release,
       dest,
@@ -588,7 +588,7 @@ mod tests {
         let task =
           choose_task(root, answers.as_bytes(), &mut output)?;
         assert!(
-          matches!(task, Some(Task::Build { component: selected, release: selected_release, dest })
+          matches!(task, Some(Task::DevBuild { component: selected, release: selected_release, dest })
           if component == selected && release == selected_release && dest == (!path.is_empty()).then(|| PathBuf::from(path)))
         );
         let output = String::from_utf8(output).unwrap();

@@ -122,7 +122,7 @@ impl Preview {
         StartupError::new(
           PREFLIGHT,
           cause,
-          "対象の開発用ルートで cargo xtask build を実行してサーバーを配備してください。",
+          "対象の開発用ルートで cargo xtask dev-build を実行してサーバーを配備してください。",
         )
         .with_target(path.display())
       })?;
@@ -236,13 +236,13 @@ impl Preview {
       check_managed_file(&file).map_err(|cause| StartupError::new(
         PREFLIGHT,
         cause,
-        "cargo xtask build で開発用の成果物を作成してください。",
+        "cargo xtask dev-build で開発用の成果物を作成してください。",
       ).with_target(file.display()))?;
       let info = BuildInfo::read(&file, layout.role())
         .map_err(|error| StartupError::new(
           PREFLIGHT,
           classified(&error, "サーバーのビルド情報を確認できません。"),
-          "cargo xtask build で開発用の成果物を作成してください。",
+          "cargo xtask dev-build で開発用の成果物を作成してください。",
         ).with_target(file.display()))?;
       if info.build.mode != Mode::Development {
         return Err(StartupError::new(
@@ -259,7 +259,7 @@ impl Preview {
               &error,
               "成果物または署名の検査に失敗しました。",
             ),
-            "cargo xtask verify --dest DIR で検査し、必要な成果物を cargo xtask build で作成してください。",
+            "cargo xtask verify --dest DIR で検査し、必要な成果物を cargo xtask dev-build で作成してください。",
           )
           .with_target(layout.manifest().display())
         })?;

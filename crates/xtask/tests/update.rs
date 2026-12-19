@@ -77,7 +77,7 @@ fn separate_roles_preserve_keys_state_and_profile_on_update() {
   p.ok(&["verify", "--dest", dest]);
   p.fail(&["update", "content", "--dest", dest]);
   p.fail(&["deploy", "authority", "--dest", dest]);
-  p.fail(&["build", "authority", "--dest", dest]);
+  p.fail(&["dev-build", "authority", "--dest", dest]);
   let common = a.keys().join("private/signature-priv.pem");
   let original = fs::read(&common).unwrap();
   p.ok(&["deploy", "content", "--dest", dest]);
@@ -127,8 +127,8 @@ fn verify_reports_independent_web_changes_and_refuses_concurrent_publication()
  {
   let p = Project::new();
   let root = p.root().join(DEFAULT_ROOT);
-  p.ok(&["build", "servers", "--release"]);
-  p.ok(&["build", "web"]);
+  p.ok(&["dev-build", "servers", "--release"]);
+  p.ok(&["dev-build", "web"]);
   let verify = &["verify", "--dest", DEFAULT_ROOT];
   let result = p.run(verify, "verify", true);
   let output = String::from_utf8(result.stdout).unwrap();
@@ -138,20 +138,20 @@ fn verify_reports_independent_web_changes_and_refuses_concurrent_publication()
         .lines()
         .any(|line| line.starts_with(role.binary())
           && line.contains("release")
-          && line.ends_with("command=build target=servers")),
+          && line.ends_with("command=dev-build target=servers")),
       "{output}"
     );
   }
   assert!(
     output.lines().any(|line| line.starts_with("web ")
       && line.contains("debug")
-      && line.ends_with("command=build target=web")),
+      && line.ends_with("command=dev-build target=web")),
     "{output}"
   );
   let guard = fs::File::open(root).unwrap();
   guard.try_lock().unwrap();
   p.fail(verify);
-  p.fail(&["build", "web"]);
+  p.fail(&["dev-build", "web"]);
   guard.unlock().unwrap();
   p.ok(verify);
 }
@@ -165,7 +165,7 @@ fn development_splits_web_and_servers_in_either_order() {
     let root = p.root().join(DEFAULT_ROOT);
     let c = Layout::new(&root, Role::Content);
     let a = Layout::new(&root, Role::Authority);
-    p.ok(&["build", first]);
+    p.ok(&["dev-build", first]);
     assert_eq!(c.frontend().exists(), first == "web");
     assert_eq!(a.executable().exists(), first == "servers");
     assert_eq!(c.executable().exists(), first == "servers");
@@ -181,7 +181,7 @@ fn development_splits_web_and_servers_in_either_order() {
     };
     let inode = unchanged.metadata().unwrap().ino();
     let original = fs::read(&unchanged).unwrap();
-    p.run(&["build", second], "second", true);
+    p.run(&["dev-build", second], "second", true);
     if second != "all" {
       assert_eq!(inode, unchanged.metadata().unwrap().ino());
       assert_eq!(original, fs::read(unchanged).unwrap());
@@ -208,14 +208,14 @@ fn accepts_pre_generated_settings_and_keeps_the_development_tls_pair()
   let c = Layout::new(&root, Role::Content);
   p.ok(&["gen-config", "local"]);
   let config = fs::read(a.config()).unwrap();
-  p.ok(&["build", "content", "--dest", "local"]);
+  p.ok(&["dev-build", "content", "--dest", "local"]);
   assert!(!a.executable().exists());
   assert_eq!(
     fs::read(c.tls().join("client.pem")).unwrap(),
     b"first"
   );
   p.run(
-    &["build", "authority", "--dest", "local"],
+    &["dev-build", "authority", "--dest", "local"],
     "second",
     true,
   );

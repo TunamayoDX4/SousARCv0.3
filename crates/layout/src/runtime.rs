@@ -32,7 +32,7 @@ impl ServerArgs {
       StartupError::new(
         "ビルド情報の確認",
         "この実行ファイルにビルド情報がありません。",
-        "cargo xtask build または deploy で配置した実行ファイルを使用してください。",
+        "cargo xtask dev-build または deploy で配置した実行ファイルを使用してください。",
       )
     })?;
     if self.build_info {

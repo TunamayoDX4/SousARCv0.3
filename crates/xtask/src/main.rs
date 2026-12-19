@@ -45,7 +45,7 @@ enum Task {
   ///
   /// The content component includes Web. The servers component builds both
   /// server binaries and the web component builds only the frontend.
-  Build {
+  DevBuild {
     #[arg(value_enum, default_value = "all")]
     component: Component,
     /// Optimize the native server binaries.
@@ -250,7 +250,7 @@ fn execute(root: &Path, task: &Task) -> Result<()> {
     Task::GenConfig { dir, interactive } => {
       config::generate(root, dir, *interactive)
     }
-    Task::Build {
+    Task::DevBuild {
       component,
       release,
       dest,
@@ -376,8 +376,8 @@ mod tests {
   #[test]
   fn build_and_prepare_select_supported_targets() {
     assert!(matches!(
-      parse(&["build"]),
-      Task::Build {
+      parse(&["dev-build"]),
+      Task::DevBuild {
         component: Component::All,
         release: false,
         dest: None
@@ -385,7 +385,7 @@ mod tests {
     ));
     for (_, component) in interactive::BUILD_TARGETS {
       assert!(
-        matches!(parse(&["build", component.label(), "--dest", "dev root", "--release"]), Task::Build { component: selected, release: true, dest: Some(dest) } if selected == component && dest == Path::new("dev root"))
+        matches!(parse(&["dev-build", component.label(), "--dest", "dev root", "--release"]), Task::DevBuild { component: selected, release: true, dest: Some(dest) } if selected == component && dest == Path::new("dev root"))
       );
     }
     assert!(
@@ -518,7 +518,7 @@ mod tests {
       );
     }
     for task in [
-      parse(&["build"]),
+      parse(&["dev-build"]),
       parse(&["prepare", "--out", dest_arg]),
     ] {
       let error = execute(root, &task).unwrap_err();
