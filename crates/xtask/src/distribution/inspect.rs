@@ -137,8 +137,9 @@ pub(super) fn check_role(
   policy: &Policy,
   complete: bool,
 ) -> Result<(BuildInfo, Option<BuildInfo>)> {
-  let info = metadata(root, role, complete)?;
   let layout = Layout::new(root, role);
+  layout.check_system_trust_path()?;
+  let info = metadata(root, role, complete)?;
   for path in [
     layout.config_dir(),
     layout.tls(),
@@ -240,4 +241,22 @@ pub(super) fn installed(
     found.roles.insert(role, info);
   }
   Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn dedicated_roots_still_require_signatures() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let policy = Policy::new(false, &Role::ALL)?;
+    for role in Role::ALL {
+      let error =
+        check_role(&root, role, &policy, true).unwrap_err();
+      assert!(error.to_string().contains("署名"), "{error:#}");
+    }
+    Ok(())
+  }
 }

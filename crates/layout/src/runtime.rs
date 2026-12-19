@@ -8,6 +8,8 @@ use anyhow::{Result, ensure};
 use sousarc_startup::StartupError;
 #[cfg(target_os = "linux")]
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::{
   env,
   path::{Component, Path, PathBuf},
@@ -91,7 +93,6 @@ fn check_identity(layout: &Layout, mode: Mode) -> Result<()> {
   #[cfg(unix)]
   {
     use nix::unistd::{User, geteuid};
-    use std::os::unix::fs::MetadataExt;
     if layout.root() == Path::new("/") {
       ensure!(mode == Mode::System, "unexpected mode");
       let user = User::from_name(layout.role().package())?
@@ -100,17 +101,8 @@ fn check_identity(layout: &Layout, mode: Mode) -> Result<()> {
         !user.uid.is_root() && user.uid == geteuid(),
         "wrong service account"
       );
-      // The installed trust anchor must not be replaceable by the service user.
-      let trust = layout.keys().join("public/signature.pem");
-      check_path(&trust)?;
-      for part in trust.ancestors() {
-        let meta = part.symlink_metadata()?;
-        ensure!(
-          meta.uid() == 0 && meta.mode() & 0o022 == 0,
-          "unsafe trust path"
-        );
-      }
     }
+    layout.check_system_trust_path()?;
     #[cfg(target_os = "linux")]
     {
       // current_exe() is a path. Re-check the actual running inode as well.
@@ -128,7 +120,43 @@ fn check_identity(layout: &Layout, mode: Mode) -> Result<()> {
   Ok(())
 }
 
+#[cfg(unix)]
+fn check_trust_path(
+  trust: &Path,
+  metadata: impl Fn(&Path) -> std::io::Result<(u32, u32)>,
+) -> Result<()> {
+  check_path(trust)?;
+  for part in trust.ancestors() {
+    let (uid, mode) = metadata(part).with_context(|| {
+      format!(
+        "共通公開鍵のパスを検査できません {}",
+        part.display()
+      )
+    })?;
+    ensure!(
+      uid == 0 && mode & 0o022 == 0,
+      "共通公開鍵のパスの所有者または権限が不正です {}",
+      part.display()
+    );
+  }
+  Ok(())
+}
+
 impl Layout {
+  /// On Unix, the service user must not be able to replace
+  /// the system trust anchor or any of its ancestors.
+  pub fn check_system_trust_path(&self) -> Result<()> {
+    #[cfg(unix)]
+    if self.root() == Path::new("/") {
+      let trust = self.keys().join("public/signature.pem");
+      check_trust_path(&trust, |part| {
+        let meta = part.symlink_metadata()?;
+        Ok((meta.uid(), meta.mode()))
+      })?;
+    }
+    Ok(())
+  }
+
   fn check_runtime_paths(&self) -> Result<()> {
     check_path(&self.config())?;
     for dir in [
@@ -182,6 +210,64 @@ impl Layout {
 mod tests {
   use super::*;
   use clap::Parser;
+
+  #[cfg(unix)]
+  #[test]
+  fn trust_path_checks_the_key_and_every_ancestor() -> Result<()>
+  {
+    let dir = tempfile::tempdir()?;
+    let layout =
+      Layout::new(dir.path().canonicalize()?, Role::Authority);
+    let trust = layout.keys().join("public/signature.pem");
+    let safe = |part: &Path| {
+      if part == trust {
+        (0, 0o644)
+      } else {
+        (0, 0o750)
+      }
+    };
+    check_trust_path(&trust, |part| Ok(safe(part)))?;
+    for bad in trust.ancestors() {
+      for invalid in [(4242, 0o755), (0, 0o775), (0, 0o757)] {
+        let result = check_trust_path(&trust, |part| {
+          Ok(if part == bad { invalid } else { safe(part) })
+        });
+        assert!(result.is_err(), "{bad:?} {invalid:?}");
+      }
+    }
+    Ok(())
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn trust_path_rejects_missing_metadata_and_links()
+  -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let link = dir.path().canonicalize()?.join("public");
+    let trust = link.join("signature.pem");
+    assert!(
+      check_trust_path(&trust, |_| {
+        Err(std::io::ErrorKind::NotFound.into())
+      })
+      .is_err()
+    );
+    std::os::unix::fs::symlink("missing", &link)?;
+    assert!(
+      check_trust_path(&trust, |_| Ok((0, 0o755))).is_err()
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn dedicated_roots_skip_system_trust_permissions()
+  -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for role in Role::ALL {
+      Layout::new(dir.path(), role)
+        .check_system_trust_path()?;
+    }
+    Ok(())
+  }
 
   #[derive(Parser)]
   struct TestArgs {
