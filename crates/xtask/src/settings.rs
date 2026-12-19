@@ -10,7 +10,7 @@ mod operations;
 pub(crate) use files::existing;
 pub(crate) use operations::{deployment, manage};
 
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 pub(crate) struct Source {
   pub role: Role,
   pub path: PathBuf,
@@ -18,6 +18,7 @@ pub(crate) struct Source {
   pub original: Option<String>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Revision {
   pub source: Source,
   pub text: String,

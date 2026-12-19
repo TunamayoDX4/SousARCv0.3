@@ -11,7 +11,7 @@ use std::{
 
 /// Retain the separately signed Web record. A development root can have
 /// different native and Web profiles after partial builds.
-#[derive(Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct Installed {
   pub roles: BTreeMap<Role, BuildInfo>,
   pub web: Option<BuildInfo>,

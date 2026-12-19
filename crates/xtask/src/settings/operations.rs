@@ -32,8 +32,18 @@ fn prepare(
   sources: Vec<Source>,
   interactive: bool,
   title: &str,
+  approved: &mut Option<Vec<Revision>>,
 ) -> Result<Decision> {
-  let files = if interactive {
+  let files = if let Some(files) = approved {
+    ensure!(
+      files.len() == sources.len()
+        && files
+          .iter()
+          .all(|file| sources.contains(&file.source)),
+      "確認後に設定が変更されました。戻って再読み込みしてください。"
+    );
+    files.clone()
+  } else if interactive {
     ensure!(
       tui::available(),
       "設定の編集には対話端末が必要です。標準入力と標準出力を端末に接続してください。"
@@ -65,6 +75,9 @@ fn prepare(
   validate(&files).context(
     "設定を適用できません。config edit または --interactive で設定を確認してください。"
   )?;
+  if interactive && approved.is_none() {
+    *approved = Some(files.clone());
+  }
   Ok(Decision::Accept(files))
 }
 
@@ -73,12 +86,13 @@ pub(crate) fn deployment(
   roles: &[Role],
   interactive: bool,
   title: &str,
+  approved: &mut Option<Vec<Revision>>,
 ) -> Result<Decision> {
   let sources = roles
     .iter()
     .map(|&role| Source::at_root(root, role))
     .collect::<Result<Vec<_>>>()?;
-  prepare(sources, interactive, title)
+  prepare(sources, interactive, title, approved)
 }
 
 // A standard file may have been selected by its full path instead of the
@@ -97,7 +111,10 @@ fn deployment_root(source: &Source) -> Option<&Path> {
     .flatten()
 }
 
-pub(crate) fn manage(action: &ConfigAction) -> Result<Flow> {
+pub(crate) fn manage(
+  action: &ConfigAction,
+  approved: &mut Option<Vec<Revision>>,
+) -> Result<Flow> {
   let decision = match action {
     ConfigAction::Create {
       target,
@@ -114,12 +131,14 @@ pub(crate) fn manage(action: &ConfigAction) -> Result<Flow> {
         files::create(base, dir.is_some(), target.roles())?,
         *interactive || (!defaults && tui::available()),
         "設定の新規作成",
+        approved,
       )?
     }
     ConfigAction::Edit { path, role } => prepare(
       files::existing(path, *role)?,
       true,
       "設定の編集",
+      approved,
     )?,
   };
   let files = match decision {
@@ -142,7 +161,10 @@ pub(crate) fn manage(action: &ConfigAction) -> Result<Flow> {
     } else {
       "変更なし"
     };
-    println!("設定  {status}  {}", file.source.path.display());
+    println!(
+      "設定  {status}  {}",
+      crate::display::path(&file.source.path)
+    );
   }
   Ok(Flow::Done)
 }
@@ -165,8 +187,13 @@ mod tests {
         files::create(&root, false, target.roles())?;
       let review = Draft::new(sources)?.review()?;
       validate(&review.files)?;
-      let Decision::Accept(files) =
-        deployment(&root, target.roles(), false, "")?
+      let Decision::Accept(files) = deployment(
+        &root,
+        target.roles(),
+        false,
+        "",
+        &mut None,
+      )?
       else {
         unreachable!()
       };
@@ -201,9 +228,13 @@ mod tests {
         "[auth.api_verifier]\nextra = 'sensitive'",
       );
     fs::write(&path, &text)?;
-    let Err(error) =
-      deployment(root, &[Role::Authority], false, "")
-    else {
+    let Err(error) = deployment(
+      root,
+      &[Role::Authority],
+      false,
+      "",
+      &mut None,
+    ) else {
       panic!("invalid unattended change");
     };
     assert!(!format!("{error:#}").contains("sensitive"));
@@ -221,8 +252,13 @@ mod tests {
     validate(&review.files)?;
     assert_eq!(fs::read_to_string(&path)?, text);
     files::save(&review.files)?;
-    let Decision::Accept(files) =
-      deployment(root, &[Role::Authority], false, "")?
+    let Decision::Accept(files) = deployment(
+      root,
+      &[Role::Authority],
+      false,
+      "",
+      &mut None,
+    )?
     else {
       unreachable!()
     };
@@ -243,13 +279,48 @@ mod tests {
       interactive: false,
     };
     distribution::with_settings_lock(root, || {
-      assert!(manage(&action).is_err());
+      assert!(manage(&action, &mut None).is_err());
       assert!(!root.join("etc").exists());
       Ok(())
     })?;
-    assert_eq!(manage(&action)?, Flow::Done);
-    assert!(manage(&action).is_err());
+    assert_eq!(manage(&action, &mut None)?, Flow::Done);
+    assert!(manage(&action, &mut None).is_err());
     assert_eq!(files::existing(root, None)?.len(), 2);
+    Ok(())
+  }
+  #[test]
+  fn retry_keeps_approved_text_and_checks_the_loaded_snapshot()
+  -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let path = Layout::new(root, Role::Authority).config();
+    fs::create_dir_all(path.parent().unwrap())?;
+    let original =
+      toml::to_string_pretty(&config::tables()?.0)?;
+    fs::write(&path, &original)?;
+    let source = Source::at_root(root, Role::Authority)?;
+    let edited = original.replace("9443", "9444");
+    let mut approved = Some(vec![Revision {
+      source,
+      text: edited.clone(),
+    }]);
+    let action = ConfigAction::Edit {
+      path: path.clone(),
+      role: None,
+    };
+
+    distribution::with_settings_lock(root, || {
+      assert!(manage(&action, &mut approved).is_err());
+      assert_eq!(fs::read_to_string(&path)?, original);
+      Ok(())
+    })?;
+    let external = format!("{original}\n# concurrent edit\n");
+    fs::write(&path, &external)?;
+    assert!(manage(&action, &mut approved).is_err());
+    assert_eq!(fs::read_to_string(&path)?, external);
+    fs::write(&path, &original)?;
+    assert_eq!(manage(&action, &mut approved)?, Flow::Done);
+    assert_eq!(fs::read_to_string(&path)?, edited);
     Ok(())
   }
 }

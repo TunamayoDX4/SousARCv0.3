@@ -7,7 +7,7 @@ use crate::{
   Cli, Options, Target, Task,
   commands::{Check, ConfigAction, Scope, Systemd},
   compile::{BuildArgs, Resource},
-  execute, system_destination,
+  execute_submission, system_destination,
   tui::{self, Flow, View, scroll::Scroll},
 };
 use anyhow::{Result, ensure};
@@ -26,11 +26,17 @@ use std::{
 use tui_input::Input as TextInput;
 
 pub(crate) fn run(root: &Path) -> Result<()> {
-  tui::run_job(&mut Menu::new(root), |menu, task| match task {
-    Some(Task::Check(check)) => results::show(check),
-    Some(task) => Ok(menu.finish(task, execute(root, task)?)),
-    None => Ok(Flow::Cancel),
-  })
+  tui::run_job_with_state(
+    &mut Menu::new(root),
+    |menu, task, submission| match task {
+      Some(Task::Check(check)) => results::show(check),
+      Some(task) => Ok(menu.finish(
+        task,
+        execute_submission(root, task, submission)?,
+      )),
+      None => Ok(Flow::Cancel),
+    },
+  )
 }
 
 fn arguments() -> String {

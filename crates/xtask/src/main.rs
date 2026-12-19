@@ -241,7 +241,21 @@ fn workspace_root(directory: &Path) -> Option<&Path> {
   })
 }
 
+#[derive(Default)]
+struct Submission {
+  approved: Option<Vec<settings::Revision>>,
+  installed: Option<distribution::Installed>,
+}
+
 fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
+  execute_submission(root, task, &mut Submission::default())
+}
+
+fn execute_submission(
+  root: &Path,
+  task: &Task,
+  submission: &mut Submission,
+) -> Result<tui::Flow> {
   let _lock = match task {
     task if task.without_workspace() => None,
     Task::DevCerts { .. }
@@ -263,7 +277,9 @@ fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
   .map(FileLock);
   match task {
     Task::Build(args) => compile::standalone(root, args),
-    Task::Config(action) => return settings::manage(action),
+    Task::Config(action) => {
+      return settings::manage(action, &mut submission.approved);
+    }
     Task::Check(check) => checks::run(check),
     Task::DevCerts { dir } => certs::generate(dir),
     Task::GenConfig { dir, interactive } => {
@@ -284,6 +300,7 @@ fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
         root,
         options,
         Operation::Install { debug: *debug },
+        submission,
       );
     }
     Task::Update(options) => {
@@ -291,6 +308,7 @@ fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
         root,
         options,
         Operation::Update,
+        submission,
       );
     }
     Task::Prepare {

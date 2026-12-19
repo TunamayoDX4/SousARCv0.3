@@ -49,12 +49,28 @@ pub(crate) fn run_job<V: View>(
   view: &mut V,
   mut perform: impl FnMut(&mut V, &V::Output) -> Result<Flow>,
 ) -> Result<()> {
+  run_job_with_state(view, |view, action, _: &mut ()| {
+    perform(view, action)
+  })
+}
+
+/// Only a retry of this exact submission may reuse its approved data.
+/// Going back, cancelling or completing the operation drops the state.
+pub(crate) fn run_job_with_state<V: View, S: Default>(
+  view: &mut V,
+  mut perform: impl FnMut(
+    &mut V,
+    &V::Output,
+    &mut S,
+  ) -> Result<Flow>,
+) -> Result<()> {
   'form: loop {
     let action = run(view)?;
+    let mut state = S::default();
     // Keep subprocess output in the ordinary terminal and retain the form
     // across attempts. Returning to the form lets the user change arguments.
     loop {
-      let error = match perform(view, &action) {
+      let error = match perform(view, &action, &mut state) {
         Ok(Flow::Done | Flow::Cancel) => return Ok(()),
         Ok(Flow::Back) => continue 'form,
         Err(error) if error.is::<crate::RollbackFailed>() => {

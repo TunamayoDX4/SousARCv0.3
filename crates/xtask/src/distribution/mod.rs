@@ -13,6 +13,7 @@ use crate::{
 use anyhow::bail;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
+pub(crate) use inspect::Installed;
 use inspect::installed;
 #[cfg(target_os = "linux")]
 use inspect::managed;
@@ -424,6 +425,7 @@ pub(crate) fn deploy(
   workspace: &Path,
   options: &Options,
   operation: Operation,
+  submission: &mut crate::Submission,
 ) -> Result<Flow> {
   let update = operation == Operation::Update;
   let root = absolute_root(&options.dest)?;
@@ -506,16 +508,27 @@ pub(crate) fn deploy(
       "  Web (Debug)"
     });
   }
+  ensure!(
+    submission
+      .installed
+      .as_ref()
+      .is_none_or(|previous| previous == &found),
+    "確認後に配備が変更されました。戻って最初からやり直してください。"
+  );
   let revisions = match settings::deployment(
     &root,
     &selection.roles,
     options.interactive,
     &title,
+    &mut submission.approved,
   )? {
     Decision::Back => return Ok(Flow::Back),
     Decision::Cancel => return Ok(Flow::Cancel),
     Decision::Accept(files) => files,
   };
+  if options.interactive {
+    submission.installed = Some(found.clone());
+  }
   drop(read);
   let dest = Destination::open(absolute_root(&root)?, !update)?;
   ensure!(
