@@ -1,0 +1,731 @@
+use super::*;
+use std::path::PathBuf;
+
+fn source(role: Role, original: Option<String>) -> Source {
+  Source {
+    role,
+    path: PathBuf::from(format!("{}.toml", role.name())),
+    original,
+  }
+}
+
+fn template(role: Role) -> String {
+  let (authority, content) = crate::config::tables().unwrap();
+  toml::to_string_pretty(match role {
+    Role::Authority => &authority,
+    Role::Content => &content,
+  })
+  .unwrap()
+}
+
+fn existing(role: Role, text: String) -> Draft {
+  Draft::new(vec![source(role, Some(text))]).unwrap()
+}
+
+fn locate(draft: &Draft, key: &str) -> (usize, usize, Field) {
+  for tab in 0..draft.tabs().len() {
+    for (index, field) in
+      draft.fields(tab).into_iter().enumerate()
+    {
+      if field.key == key {
+        return (tab, index, field);
+      }
+    }
+  }
+  panic!("missing field: {key}");
+}
+
+fn field(draft: &Draft, key: &str) -> Field {
+  locate(draft, key).2
+}
+
+fn has_field(draft: &Draft, key: &str) -> bool {
+  (0..draft.tabs().len()).any(|tab| {
+    draft.fields(tab).iter().any(|field| field.key == key)
+  })
+}
+
+fn set(
+  draft: &mut Draft,
+  key: &str,
+  value: &str,
+) -> Result<()> {
+  let (tab, index, _) = locate(draft, key);
+  draft.set(tab, index, value)
+}
+
+fn confirm(draft: &mut Draft, key: &str) {
+  let (tab, index, field) = locate(draft, key);
+  assert!(matches!(field.state, State::Required));
+  draft.set(tab, index, &field.value).unwrap();
+}
+
+fn review_doc(draft: &Draft) -> DocumentMut {
+  draft.review().unwrap().files[0].text.parse().unwrap()
+}
+
+#[test]
+fn creates_single_roles_and_pair_using_template() {
+  for roles in [
+    vec![Role::Authority],
+    vec![Role::Content],
+    vec![Role::Content, Role::Authority],
+  ] {
+    let draft = Draft::new(
+      roles.iter().map(|&role| source(role, None)).collect(),
+    )
+    .unwrap();
+    let review = draft.review().unwrap();
+    assert_eq!(review.files.len(), roles.len());
+    assert_eq!(
+      draft.tabs().contains(&"共通"),
+      roles.len() == 2
+    );
+    for key in [
+      "authority.max_document_bytes",
+      "authority.max_relation_hops",
+      "images.max_upload_bytes",
+    ] {
+      assert_eq!(
+        (0..draft.tabs().len())
+          .flat_map(|tab| draft.fields(tab))
+          .filter(|field| field.key == key)
+          .count(),
+        1
+      );
+    }
+    for file in review.files {
+      assert!(file.changed());
+      assert_eq!(
+        file.text.parse::<toml::Table>().unwrap(),
+        template(file.source.role)
+          .parse::<toml::Table>()
+          .unwrap()
+      );
+    }
+  }
+  assert!(Draft::new(Vec::new()).is_err());
+  assert!(
+    Draft::new(vec![
+      source(Role::Authority, None),
+      source(Role::Authority, None)
+    ])
+    .is_err()
+  );
+}
+
+#[test]
+fn keeps_original_bytes_and_ignored_settings() {
+  let text = template(Role::Authority)
+    .replace("listen = \"127.0.0.1:9443\"", "# listen comment\r\nlisten  = '127.0.0.1:9443' # keep \r")
+    .replace("driver = \"fjall\"", "driver = 'fjall'\nurl_env = 123 # disabled DB field\nfuture_storage = 'kept'")
+    .replace("email_delivery_enabled = false", "email_delivery_enabled = false\nsmtp_host = 987 # disabled SMTP field\nsmtp_password_env = 'ENV_NAME'\nfuture_auth = true")
+    + "\n[extension]\nsecret = 'example value' # ignored key\n";
+  let mut draft = existing(Role::Authority, text.clone());
+  assert!(!has_field(&draft, "storage.url_env"));
+  assert!(!has_field(&draft, "auth.smtp_host"));
+  assert!(draft.warnings().is_empty());
+  set(&mut draft, "authority.listen", "127.0.0.1:9443")
+    .unwrap();
+  let review = draft.review().unwrap();
+  assert!(review.changes.is_empty());
+  assert!(review.deletions.is_empty());
+  assert_eq!(review.files[0].text, text);
+  assert!(!review.files[0].changed());
+  set(&mut draft, "authority.max_document_bytes", "12345")
+    .unwrap();
+  let result = draft.review().unwrap();
+  assert_eq!(
+    result.changes,
+    ["authority / authority.max_document_bytes"]
+  );
+  for comment in [
+    "# listen comment",
+    "listen  = '127.0.0.1:9443' # keep",
+    "url_env = 123 # disabled DB field",
+    "smtp_host = 987 # disabled SMTP field",
+    "secret = 'example value' # ignored key",
+  ] {
+    assert!(
+      result.files[0].text.contains(comment),
+      "missing {comment}"
+    );
+  }
+}
+
+#[test]
+fn completes_defaults_but_requires_explicit_missing_inputs() {
+  let mut doc: DocumentMut =
+    template(Role::Authority).parse().unwrap();
+  for key in [
+    "authority.listen",
+    "authority.max_document_bytes",
+    "authority.max_relation_hops",
+    "authority.session_idle_seconds",
+    "storage.driver",
+    "auth.email_delivery_enabled",
+    "auth.api_verifier",
+    "images",
+  ] {
+    Path::new(key).remove(&mut doc);
+  }
+  let mut draft = existing(Role::Authority, doc.to_string());
+  assert!(matches!(
+    field(&draft, "authority.listen").state,
+    State::Required
+  ));
+  assert!(matches!(
+    field(&draft, "authority.session_idle_seconds").state,
+    State::Defaulted
+  ));
+  assert!(draft.review().is_err());
+  confirm(&mut draft, "authority.listen");
+  assert!(draft.review().is_err());
+  confirm(&mut draft, "storage.driver");
+  let output = review_doc(&draft);
+  assert_eq!(
+    output["authority"]["max_document_bytes"].as_integer(),
+    Some(sousarc_transport::default_document_limit() as i64)
+  );
+  assert_eq!(
+    output["authority"]["max_relation_hops"].as_integer(),
+    Some(
+      sousarc_model::external::default_max_relation_hops().get()
+        as i64
+    )
+  );
+  assert_eq!(
+    output["authority"]["session_idle_seconds"].as_integer(),
+    Some(86400)
+  );
+  assert_eq!(
+    output["images"]["active_storage"].as_str(),
+    Some("local")
+  );
+  assert_eq!(
+    output["images"]["storages"]["local"]["kind"].as_str(),
+    Some("filesystem")
+  );
+  assert_eq!(
+    output["images"]["max_upload_bytes"].as_integer(),
+    Some(33554432)
+  );
+  assert_eq!(
+    output["auth"]["email_delivery_enabled"].as_bool(),
+    Some(false)
+  );
+  assert_eq!(
+    output["auth"]["api_verifier"]["enabled"]
+      .as_array()
+      .unwrap()
+      .len(),
+    2
+  );
+  // The review never mutates the editable draft.
+  assert!(matches!(
+    field(&draft, "authority.session_idle_seconds").state,
+    State::Defaulted
+  ));
+}
+
+#[test]
+fn mixed_creation_and_update_requires_resolution_of_common_limits()
+ {
+  let content = template(Role::Content)
+    .replace("max_relation_hops = 8", "max_relation_hops = 12");
+  let mut draft = Draft::new(vec![
+    source(Role::Content, Some(content.clone())),
+    source(Role::Authority, None),
+  ])
+  .unwrap();
+  let (tab, _, limit) =
+    locate(&draft, "authority.max_relation_hops");
+  assert_eq!(draft.tabs()[tab], "共通");
+  assert!(
+    matches!(limit.state, State::Conflict {authority, content} if authority == "8" && content == "12")
+  );
+  assert!(draft.review().is_err());
+  set(&mut draft, "authority.max_relation_hops", "12").unwrap();
+  let review = draft.review().unwrap();
+  assert_eq!(review.files[1].text, content);
+  assert!(!review.files[1].changed());
+  assert_eq!(review.files[0].text.parse::<DocumentMut>().unwrap()["authority"]["max_relation_hops"].as_integer(), Some(12));
+}
+
+#[test]
+fn type_and_range_errors_require_repair_without_exposing_raw_input()
+ {
+  let input = template(Role::Authority)
+    .replace(
+      "max_relation_hops = 8",
+      "max_relation_hops = 'private value'",
+    )
+    .replace("listen = \"127.0.0.1:9443\"", "listen = false");
+  let mut draft = existing(Role::Authority, input);
+  assert!(matches!(
+    field(&draft, "authority.max_relation_hops").state,
+    State::Invalid
+  ));
+  assert!(matches!(
+    field(&draft, "authority.listen").state,
+    State::Invalid
+  ));
+  let error = draft.review().err().unwrap().to_string();
+  assert!(!error.contains("private value"));
+  for invalid in ["0", "-1", "4294967296", "private value"] {
+    assert!(
+      !set(&mut draft, "authority.max_relation_hops", invalid)
+        .unwrap_err()
+        .to_string()
+        .contains("private value")
+    );
+  }
+  for invalid in
+    ["localhost:80", "127.0.0.1:0", "127.0.0.1:65536"]
+  {
+    assert!(
+      set(&mut draft, "authority.listen", invalid).is_err()
+    );
+  }
+  set(&mut draft, "authority.listen", "[::1]:9443").unwrap();
+  set(&mut draft, "authority.max_relation_hops", "4294967295")
+    .unwrap();
+  assert_eq!(
+    review_doc(&draft)["authority"]["max_relation_hops"]
+      .as_integer(),
+    Some(4294967295)
+  );
+  assert!(
+    !Draft::new(vec![source(
+      Role::Content,
+      Some("listen = \"private value".into())
+    )])
+    .err()
+    .unwrap()
+    .to_string()
+    .contains("private value")
+  );
+}
+
+#[test]
+fn repairs_wrong_parent_type_without_defaulting_it_silently() {
+  let mut doc: DocumentMut =
+    template(Role::Content).parse().unwrap();
+  doc["authority"] = toml_edit::value(1);
+  doc["images"] = toml_edit::value(false);
+  let mut draft = existing(Role::Content, doc.to_string());
+  for key in [
+    "authority.max_document_bytes",
+    "authority.max_relation_hops",
+    "images.max_upload_bytes",
+  ] {
+    assert!(matches!(field(&draft, key).state, State::Invalid));
+  }
+  assert!(draft.review().is_err());
+  set(&mut draft, "authority.max_document_bytes", "100")
+    .unwrap();
+  assert!(matches!(
+    field(&draft, "authority.max_relation_hops").state,
+    State::Defaulted
+  ));
+  assert!(draft.review().is_err());
+  set(&mut draft, "images.max_upload_bytes", "200").unwrap();
+  assert_eq!(
+    review_doc(&draft)["images"]["max_upload_bytes"]
+      .as_integer(),
+    Some(200)
+  );
+}
+
+#[test]
+fn database_mail_and_dictionary_optional_fields() {
+  let input = template(Role::Authority).replace("email_delivery_enabled = false", "email_delivery_enabled = false\nsmtp_host = 1 # retained while disabled");
+  let mut draft = existing(Role::Authority, input);
+  set(&mut draft, "storage.driver", "postgresql").unwrap();
+  assert!(matches!(
+    field(&draft, "storage.url_env").state,
+    State::Defaulted
+  ));
+  assert_eq!(
+    review_doc(&draft)["storage"]["url_env"].as_str(),
+    Some(crate::config::DEFAULT_DB_ENV)
+  );
+  set(&mut draft, "storage.url_env", "DB_URL").unwrap();
+  set(&mut draft, "storage.driver", "fjall").unwrap();
+  assert_eq!(
+    review_doc(&draft)["storage"]["url_env"].as_str(),
+    Some("DB_URL")
+  );
+  set(&mut draft, "auth.email_delivery_enabled", "true")
+    .unwrap();
+  assert!(matches!(
+    field(&draft, "auth.smtp_host").state,
+    State::Invalid
+  ));
+  set(&mut draft, "auth.smtp_host", "localhost").unwrap();
+  for key in
+    ["auth.smtp_port", "auth.smtp_tls", "auth.mail_from"]
+  {
+    confirm(&mut draft, key);
+  }
+  assert!(set(&mut draft, "auth.smtp_port", "65536").is_err());
+  set(&mut draft, "auth.smtp_username_env", "SMTP_USER")
+    .unwrap();
+  set(&mut draft, "auth.smtp_password_env", "SMTP_PASSWORD")
+    .unwrap();
+  set(
+    &mut draft,
+    "authority.search_dictionary",
+    "lindera-ipadic",
+  )
+  .unwrap();
+  assert_eq!(
+    review_doc(&draft)["authority"]["search_dictionary"]
+      .as_str(),
+    Some("lindera-ipadic")
+  );
+  set(&mut draft, "authority.search_dictionary", "").unwrap();
+  assert!(
+    review_doc(&draft)["authority"]
+      .get("search_dictionary")
+      .is_none()
+  );
+  set(&mut draft, "auth.smtp_password_env", "").unwrap();
+  set(&mut draft, "auth.smtp_username_env", "").unwrap();
+  set(&mut draft, "auth.email_delivery_enabled", "false")
+    .unwrap();
+  let output = review_doc(&draft);
+  assert_eq!(
+    output["auth"]["smtp_host"].as_str(),
+    Some("localhost")
+  );
+  assert!(output["auth"].get("smtp_password_env").is_none());
+}
+
+#[test]
+fn api_verifier_toggles_and_order_repair() {
+  let mut draft =
+    existing(Role::Authority, template(Role::Authority));
+  set(
+    &mut draft,
+    "auth.api_verifier.enabled.order",
+    "mcp,http",
+  )
+  .unwrap();
+  set(&mut draft, "auth.api_verifier.enabled.http", "false")
+    .unwrap();
+  assert!(!has_field(
+    &draft,
+    "auth.api_verifier.enabled.order"
+  ));
+  set(&mut draft, "auth.api_verifier.enabled.mcp", "false")
+    .unwrap();
+  let doc = review_doc(&draft);
+  assert!(
+    doc["auth"]["api_verifier"]["enabled"]
+      .as_array()
+      .unwrap()
+      .is_empty()
+  );
+  set(&mut draft, "auth.api_verifier.enabled.mcp", "true")
+    .unwrap();
+  set(&mut draft, "auth.api_verifier.enabled.http", "true")
+    .unwrap();
+  assert_eq!(
+    field(&draft, "auth.api_verifier.enabled.order").value,
+    "mcp,http"
+  );
+  let doc = review_doc(&draft);
+  let values: Vec<_> = doc["auth"]["api_verifier"]["enabled"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|value| value.as_str().unwrap())
+    .collect();
+  assert_eq!(values, ["mcp", "http"]);
+
+  let mut doc: DocumentMut =
+    template(Role::Authority).parse().unwrap();
+  doc["auth"]["api_verifier"]["enabled"] =
+    toml_edit::value("private value");
+  let mut draft = existing(Role::Authority, doc.to_string());
+  assert!(matches!(
+    field(&draft, "auth.api_verifier.enabled.http").state,
+    State::Invalid
+  ));
+  assert!(draft.review().is_err());
+  set(&mut draft, "auth.api_verifier.enabled.http", "true")
+    .unwrap();
+  assert!(draft.review().is_ok());
+}
+
+#[test]
+fn add_and_remove_named_storage_with_active_and_local_protection()
+ {
+  let mut draft =
+    existing(Role::Authority, template(Role::Authority));
+  for invalid in ["local", "", "bad.name", "UPPER"] {
+    assert!(
+      set(&mut draft, "images.storages", invalid).is_err()
+    );
+  }
+  assert!(!has_field(&draft, "images.storages.local"));
+  assert!(
+    set(&mut draft, "images.storages.local.kind", "s3")
+      .is_err()
+  );
+  set(&mut draft, "images.storages", "archive").unwrap();
+  assert!(
+    set(&mut draft, "images.storages", "archive").is_err()
+  );
+  set(&mut draft, "images.storages.archive.kind", "s3")
+    .unwrap();
+  assert!(draft.review().is_err());
+  for key in [
+    "endpoint",
+    "region",
+    "bucket",
+    "access_key_env",
+    "secret_key_env",
+  ] {
+    confirm(
+      &mut draft,
+      &format!("images.storages.archive.{key}"),
+    );
+  }
+  assert_eq!(review_doc(&draft)["images"]["storages"]["archive"]["prefix"].as_str(), Some(""));
+  set(&mut draft, "images.active_storage", "archive").unwrap();
+  assert!(!has_field(&draft, "images.storages.archive"));
+  assert!(
+    set(&mut draft, "images.active_storage", "missing")
+      .is_err()
+  );
+  set(&mut draft, "images.active_storage", "local").unwrap();
+  assert!(matches!(
+    field(&draft, "images.storages.archive").kind,
+    Kind::Remove
+  ));
+  assert!(
+    set(&mut draft, "images.storages.archive", "").is_err()
+  );
+  set(&mut draft, "images.storages.archive", "remove").unwrap();
+  assert!(
+    review_doc(&draft)["images"]["storages"]
+      .get("archive")
+      .is_none()
+  );
+}
+
+#[test]
+fn unknown_keys_are_deleted_only_in_strict_sections() {
+  let mut doc: DocumentMut =
+    template(Role::Authority).parse().unwrap();
+  for key in [
+    "authority.future",
+    "auth.future",
+    "auth.api_verifier.future",
+    "images.future",
+    "images.storages.local.future",
+    "images.storages.local.region",
+    "storage.future",
+  ] {
+    Path::new(key)
+      .set(&mut doc, Some(Value::from("private value")));
+  }
+  let text = doc.to_string();
+  let draft = existing(Role::Authority, text.clone());
+  let warnings = draft.warnings();
+  assert_eq!(warnings.len(), 4);
+  assert!(
+    warnings
+      .iter()
+      .all(|warning| !warning.contains("private value"))
+  );
+  let review = draft.review().unwrap();
+  assert_eq!(review.deletions.len(), 4);
+  assert!(review.changes.is_empty());
+  assert!(
+    review
+      .deletions
+      .iter()
+      .any(|key| key.ends_with("images.storages.local.region"))
+  );
+  let output: DocumentMut =
+    review.files[0].text.parse().unwrap();
+  for key in
+    ["authority.future", "auth.future", "storage.future"]
+  {
+    assert_eq!(
+      Path::new(key).text(&output),
+      Some("private value")
+    );
+  }
+  for key in [
+    "auth.api_verifier.future",
+    "images.future",
+    "images.storages.local.future",
+    "images.storages.local.region",
+  ] {
+    assert!(Path::new(key).get(&output).unwrap().is_none());
+  }
+  assert_eq!(
+    review.files[0].source.original.as_deref(),
+    Some(text.as_str())
+  );
+}
+
+#[test]
+fn legacy_paths_are_preserved_with_migration_guidance() {
+  for (role, keys) in [
+    (
+      Role::Authority,
+      vec!["storage.path", "images.storages.local.root"],
+    ),
+    (
+      Role::Content,
+      vec!["content.ui_dir", "content.handle_store"],
+    ),
+  ] {
+    let mut doc: DocumentMut = template(role).parse().unwrap();
+    for key in &keys {
+      Path::new(key)
+        .set(&mut doc, Some(Value::from("old path")));
+    }
+    let draft = existing(role, doc.to_string());
+    assert_eq!(draft.warnings().len(), keys.len());
+    assert!(
+      draft
+        .warnings()
+        .iter()
+        .all(|warning| warning.contains("移行")
+          && !warning.contains("old path"))
+    );
+    let review = draft.review().unwrap();
+    assert!(review.deletions.is_empty());
+    for key in keys {
+      assert_eq!(
+        Path::new(key).text(&review_doc(&draft)),
+        Some("old path")
+      );
+    }
+  }
+}
+
+#[test]
+fn edits_inline_tables_and_quoted_storage_names_without_flattening()
+ {
+  let text = template(Role::Authority)
+    .replace("[images.storages.local]\nkind = \"filesystem\"", "[images.storages]\nlocal = { kind = 'filesystem' } # preserve local\n\"archive.v1\" = { kind = 's3', endpoint = 'https://example.test', region = 'x', bucket = 'b', access_key_env = 'KEY', secret_key_env = 'SECRET', root = 'unknown' } # preserve archive");
+  assert!(text.contains("archive.v1"));
+  let mut draft = existing(Role::Authority, text);
+  let storage =
+    Path::new("images.storages").child("archive.v1");
+  set(
+    &mut draft,
+    &storage.child("region").name(),
+    "new-region",
+  )
+  .unwrap();
+  assert_eq!(draft.warnings().len(), 1);
+  let review = draft.review().unwrap();
+  assert_eq!(
+    review.deletions,
+    [format!("authority / {}", storage.child("root").name())]
+  );
+  let text = &review.files[0].text;
+  assert!(text.contains("# preserve local"));
+  assert!(text.contains("# preserve archive"));
+  let output = review_doc(&draft);
+  assert_eq!(
+    storage.child("region").text(&output),
+    Some("new-region")
+  );
+  assert_eq!(storage.child("prefix").text(&output), Some(""));
+  assert!(
+    storage.child("root").get(&output).unwrap().is_none()
+  );
+}
+
+#[test]
+fn verifier_order_preserves_comments_and_duplicate_protocols_if_untouched()
+ {
+  let mut doc: DocumentMut =
+    template(Role::Authority).parse().unwrap();
+  let array: DocumentMut = "enabled = [\n  'http', # first protocol\n  'mcp', # second protocol\n  'http',\n] # array comment\n".parse().unwrap();
+  doc["auth"]["api_verifier"]["enabled"] =
+    array["enabled"].clone();
+  let original = doc.to_string();
+  let mut draft = existing(Role::Authority, original.clone());
+  set(&mut draft, "auth.api_verifier.enabled.http", "true")
+    .unwrap();
+  assert_eq!(draft.review().unwrap().files[0].text, original);
+  set(
+    &mut draft,
+    "auth.api_verifier.enabled.order",
+    "mcp,http",
+  )
+  .unwrap();
+  let output = draft.review().unwrap().files[0].text.clone();
+  assert!(output.contains("# first protocol"));
+  assert!(output.contains("# second protocol"));
+  assert!(output.contains("# array comment"));
+  let doc = review_doc(&draft);
+  let array = doc["auth"]["api_verifier"]["enabled"]
+    .as_array()
+    .unwrap();
+  assert_eq!(
+    array
+      .iter()
+      .map(|v| v.as_str().unwrap())
+      .collect::<Vec<_>>(),
+    ["mcp", "http", "http"]
+  );
+}
+
+#[test]
+fn storage_kind_switch_keeps_draft_fields_until_review() {
+  let text = template(Role::Authority)
+    + "\n[images.storages.archive]\nkind = 's3'\nendpoint = 'https://example.test'\nregion = 'x'\nbucket = 'private'\nprefix = 'images'\naccess_key_env = 'KEY'\nsecret_key_env = 'SECRET'\n";
+  let mut draft = existing(Role::Authority, text.clone());
+  assert!(draft.warnings().is_empty());
+  set(&mut draft, "images.storages.archive.kind", "filesystem")
+    .unwrap();
+  assert!(!has_field(
+    &draft,
+    "images.storages.archive.endpoint"
+  ));
+  let review = draft.review().unwrap();
+  assert_eq!(review.deletions.len(), 6);
+  assert!(
+    review_doc(&draft)["images"]["storages"]["archive"]
+      .get("endpoint")
+      .is_none()
+  );
+  set(&mut draft, "images.storages.archive.kind", "s3")
+    .unwrap();
+  assert_eq!(
+    field(&draft, "images.storages.archive.endpoint").value,
+    "https://example.test"
+  );
+  assert_eq!(draft.review().unwrap().files[0].text, text);
+}
+
+#[test]
+fn unknown_storage_keys_removed_with_explicit_storage_removal_are_listed()
+ {
+  let text = template(Role::Authority)
+    + "\n[images.storages.archive]\nkind = 'filesystem'\nunknown = 'private value'\n";
+  let mut draft = existing(Role::Authority, text);
+  assert_eq!(draft.warnings().len(), 1);
+  set(&mut draft, "images.storages.archive", "remove").unwrap();
+  let review = draft.review().unwrap();
+  assert_eq!(
+    review.deletions,
+    ["authority / images.storages.archive.unknown"]
+  );
+  assert!(
+    review_doc(&draft)["images"]["storages"]
+      .get("archive")
+      .is_none()
+  );
+}

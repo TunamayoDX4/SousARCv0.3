@@ -1,5 +1,6 @@
 //! The editor exchanges drafts, never partially written files, with the
 //! standalone save operation and the deployment transaction.
+pub(crate) mod draft;
 use anyhow::Result;
 use sousarc_layout::Role;
 use std::path::PathBuf;
