@@ -22,6 +22,17 @@ fn existing(role: Role, text: String) -> Draft {
   Draft::new(vec![source(role, Some(text))]).unwrap()
 }
 
+fn validated(role: Role, text: String) -> Source {
+  let input = source(role, Some(text));
+  sousarc_config::validate(
+    role,
+    &input.path,
+    input.original.as_deref().unwrap(),
+  )
+  .unwrap();
+  input
+}
+
 fn locate(draft: &Draft, key: &str) -> (Tab, Field) {
   for tab in draft.tabs() {
     for field in draft.fields(tab) {
@@ -306,6 +317,108 @@ fn type_and_range_errors_require_repair_without_exposing_raw_input()
 }
 
 #[test]
+fn unsupported_sections_stop_before_edits_or_default_insertion()
+{
+  let role = Role::Authority;
+  let mut doc: DocumentMut = template(role).parse().unwrap();
+  doc.remove("images");
+  let images = format!(
+    "images = ['archive', {{ archive = {{ kind = 'filesystem' }} }}, 0, 65536]\n{doc}"
+  );
+  let mut content: DocumentMut =
+    template(Role::Content).parse().unwrap();
+  content.remove("authority");
+  let limits =
+    format!("authority = [134217728, 17]\n{content}");
+  let mut auth: DocumentMut = template(role).parse().unwrap();
+  Path::new("auth.api_verifier").remove(&mut auth);
+  let verifier = |value: &str| {
+    auth.to_string().replace(
+      "[auth]",
+      &format!("[auth]\napi_verifier = {value}"),
+    )
+  };
+  for (sources, key) in [
+    (vec![validated(role, images)], "authority / images"),
+    (
+      vec![
+        validated(role, template(role)),
+        validated(Role::Content, limits),
+      ],
+      "content / authority",
+    ),
+    (
+      vec![validated(role, verifier("[['mcp']]"))],
+      "authority / auth.api_verifier",
+    ),
+    (
+      vec![validated(
+        role,
+        verifier("{ enabled = [{ mcp = {} }] }"),
+      )],
+      "authority / auth.api_verifier.enabled",
+    ),
+    (
+      vec![source(
+        role,
+        Some(
+          template(role)
+            + "\n[[images.storages.archive]]\nkind = 'filesystem'\n",
+        ),
+      )],
+      "authority / images.storages.*",
+    ),
+  ] {
+    let error = Draft::new(sources).err().unwrap();
+    let message = format!("{error:#}");
+    assert!(
+      message.contains(key) && message.contains("非対応"),
+      "{message}"
+    );
+    for value in [
+      "archive",
+      "65536",
+      "134217728",
+      "17",
+      "mcp",
+      "filesystem",
+    ] {
+      assert!(!message.contains(value));
+    }
+  }
+}
+
+#[test]
+fn inline_sections_and_unrelated_arrays_remain_editable() {
+  let role = Role::Authority;
+  let mut doc: DocumentMut = template(role).parse().unwrap();
+  Path::new("auth.api_verifier").remove(&mut doc);
+  doc.remove("images");
+  let text = format!(
+    "images = {{ active_storage = 'local', storages = {{ local = {{ kind = 'filesystem' }} }}, max_upload_bytes = 65536, default_user_quota_bytes = 0 }} # keep\n{doc}"
+  ).replace("[auth]", "[auth]\napi_verifier.enabled = ['mcp'] # order\nextra = [{ fake = true }]")
+    + "\n[[extension]]\nexample = 'keep'\n";
+  let mut draft =
+    Draft::new(vec![validated(role, text.clone())]).unwrap();
+  assert_eq!(
+    field(&draft, "auth.api_verifier.enabled.http").value,
+    "false"
+  );
+  set(&mut draft, "images.max_upload_bytes", "65537").unwrap();
+  let review = draft.review().unwrap();
+  assert_eq!(
+    review.changes,
+    ["authority / images.max_upload_bytes"]
+  );
+  assert!(review.deletions.is_empty());
+  assert_eq!(
+    review.files[0].text,
+    text.replace("65536", "65537")
+  );
+  validated(role, review.files[0].text.clone());
+}
+
+#[test]
 fn repairs_wrong_parent_type_without_defaulting_it_silently() {
   let mut doc: DocumentMut =
     template(Role::Content).parse().unwrap();
@@ -333,6 +446,79 @@ fn repairs_wrong_parent_type_without_defaulting_it_silently() {
       .as_integer(),
     Some(200)
   );
+}
+
+#[test]
+fn valid_large_integers_are_distinguished_from_invalid_toml() {
+  let role = Role::Authority;
+  let text = template(role);
+  let quota = |value| text.replace("268435456", value);
+  let max = quota("9223372036854775807");
+  let draft =
+    Draft::new(vec![validated(role, max.clone())]).unwrap();
+  assert_eq!(draft.review().unwrap().files[0].text, max);
+  for input in [
+    quota("9223372036854775808"),
+    quota("18446744073709551615"),
+    text.replace("604800", "18446744073709551615"),
+    format!(
+      "{text}\n[extension]\noperator_id = 0xffffffffffffffff\n"
+    ),
+  ] {
+    let error =
+      Draft::new(vec![validated(role, input)]).err().unwrap();
+    let message = format!("{error:#}");
+    assert!(message.contains("表現範囲外"), "{message}");
+    assert!(!message.contains("構文"));
+    for value in ["922337", "184467", "0xffff"] {
+      assert!(!message.contains(value));
+    }
+  }
+  let broken = source(role, Some("[authority".into()));
+  assert!(
+    Draft::new(vec![broken])
+      .err()
+      .unwrap()
+      .to_string()
+      .contains("構文")
+  );
+}
+
+#[test]
+fn existing_whitespace_paths_survive_unrelated_changes() {
+  for role in Role::ALL {
+    let text = template(role)
+      .replace(
+        &format!("[{}]", role.name()),
+        &format!(
+          "[{}]\nsearch_dictionary = '  ' # keep",
+          role.name()
+        ),
+      )
+      .replace("tls/authority.key", " ")
+      .replace("tls/web.key", " ");
+    let mut draft =
+      Draft::new(vec![validated(role, text.clone())]).unwrap();
+    for name in ["key", "search_dictionary"] {
+      let key = format!("{}.{name}", role.name());
+      let stored = field(&draft, &key);
+      assert!(matches!(stored.state, State::Stored));
+      assert!(
+        !stored.value.is_empty()
+          && stored.value.trim().is_empty()
+      );
+      set(&mut draft, &key, &stored.value).unwrap();
+      assert!(set(&mut draft, &key, "   ").is_err());
+    }
+    set(&mut draft, "authority.max_relation_hops", "18")
+      .unwrap();
+    let review = draft.review().unwrap();
+    assert_eq!(
+      review.files[0].text,
+      text.replace("hops = 8", "hops = 18")
+    );
+    validated(role, review.files[0].text.clone());
+  }
 }
 
 #[test]
@@ -703,6 +889,76 @@ fn verifier_order_preserves_comments_and_duplicate_protocols_if_untouched()
 }
 
 #[test]
+fn reverted_kind_discards_only_transient_keys_at_review() {
+  let text = template(Role::Authority)
+    + "\n[images.storages.archive]\nkind = 'filesystem' # keep\n";
+  let mut draft = existing(Role::Authority, text.clone());
+  let kind = "images.storages.archive.kind";
+  let endpoint = "images.storages.archive.endpoint";
+  set(&mut draft, kind, "s3").unwrap();
+  set(&mut draft, endpoint, "https://fake.example.test")
+    .unwrap();
+  set(&mut draft, kind, "filesystem").unwrap();
+  let review = draft.review().unwrap();
+  assert!(review.deletions.is_empty());
+  assert!(review.changes.is_empty());
+  assert_eq!(review.files[0].text, text);
+  assert!(draft.warnings().is_empty());
+  // Going back from the review must leave the draft intact.
+  set(&mut draft, kind, "s3").unwrap();
+  assert_eq!(
+    field(&draft, endpoint).value,
+    "https://fake.example.test"
+  );
+  set(&mut draft, kind, "filesystem").unwrap();
+  set(&mut draft, "authority.max_relation_hops", "18").unwrap();
+  let review = draft.review().unwrap();
+  assert!(review.deletions.is_empty());
+  assert_eq!(
+    review.changes,
+    ["authority / authority.max_relation_hops"]
+  );
+  assert_eq!(
+    review.files[0].text,
+    text.replace("hops = 8", "hops = 18")
+  );
+}
+
+#[test]
+fn restoring_values_preserves_comments_spelling_and_order() {
+  let mut doc: DocumentMut =
+    template(Role::Authority).parse().unwrap();
+  let array: DocumentMut = "enabled = [\n  'http', # HTTP\n  'mcp', # MCP\n  'http',\n] # keep\n".parse().unwrap();
+  doc["auth"]["api_verifier"]["enabled"] =
+    array["enabled"].clone();
+  let text = doc.to_string().replace(
+    "max_document_bytes = 134217728",
+    "max_document_bytes = 0x8000000 # keep",
+  ) + "\n[images.storages.'archive'] # first\nkind = 'filesystem' # keep\n\n[images.storages.spare]\nkind = 'filesystem'\n";
+  let mut draft = existing(Role::Authority, text.clone());
+  let protocol = "auth.api_verifier.enabled.mcp";
+  set(&mut draft, protocol, "false").unwrap();
+  set(&mut draft, protocol, "true").unwrap();
+  set(&mut draft, "images.storages.archive", "remove").unwrap();
+  set(&mut draft, "images.storages", "archive").unwrap();
+  set(&mut draft, "authority.max_document_bytes", "123")
+    .unwrap();
+  set(&mut draft, "authority.max_document_bytes", "134217728")
+    .unwrap();
+  set(&mut draft, "authority.max_relation_hops", "18").unwrap();
+  let review = draft.review().unwrap();
+  assert!(review.deletions.is_empty());
+  assert_eq!(
+    review.changes,
+    ["authority / authority.max_relation_hops"]
+  );
+  assert_eq!(
+    review.files[0].text,
+    text.replace("hops = 8", "hops = 18")
+  );
+}
+
+#[test]
 fn storage_kind_switch_keeps_draft_fields_until_review() {
   let text = template(Role::Authority)
     + "\n[images.storages.archive]\nkind = 's3'\nendpoint = 'https://example.test'\nregion = 'x'\nbucket = 'private'\nprefix = 'images'\naccess_key_env = 'KEY'\nsecret_key_env = 'SECRET'\n";
@@ -716,6 +972,10 @@ fn storage_kind_switch_keeps_draft_fields_until_review() {
   ));
   let review = draft.review().unwrap();
   assert_eq!(review.deletions.len(), 6);
+  assert_eq!(
+    review.changes,
+    ["authority / images.storages.archive.kind"]
+  );
   assert!(
     review_doc(&draft)["images"]["storages"]["archive"]
       .get("endpoint")
@@ -743,10 +1003,37 @@ fn unknown_storage_keys_removed_with_explicit_storage_removal_are_listed()
     review.deletions,
     ["authority / images.storages.archive.unknown"]
   );
+  assert_eq!(
+    review.changes,
+    ["authority / images.storages.archive.kind"]
+  );
   assert!(
     review_doc(&draft)["images"]["storages"]
       .get("archive")
       .is_none()
+  );
+}
+
+#[test]
+fn readding_storage_still_requires_consent_for_rejected_original_keys()
+ {
+  let text = template(Role::Authority)
+    + "\n[images.storages.archive]\nkind = 's3'\nendpoint = 'https://fake.example.test'\nroot = 'fake'\nunknown = { nested = 'fake' }\n";
+  let mut draft = existing(Role::Authority, text);
+  set(&mut draft, "images.storages.archive", "remove").unwrap();
+  set(&mut draft, "images.storages", "archive").unwrap();
+  let review = draft.review().unwrap();
+  assert_eq!(
+    review.deletions,
+    [
+      "authority / images.storages.archive.endpoint",
+      "authority / images.storages.archive.root",
+      "authority / images.storages.archive.unknown",
+    ]
+  );
+  assert_eq!(
+    review.changes,
+    ["authority / images.storages.archive.kind"]
   );
 }
 

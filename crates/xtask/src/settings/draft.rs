@@ -8,11 +8,11 @@ use super::{
   Field, Form, Kind, Review, Revision, Source, State, Tab,
 };
 use anyhow::{Result, anyhow, bail, ensure};
-use document::{Path, changed_paths};
+use document::{Path, apply_changes};
 use sousarc_layout::Role;
 use specs::Spec;
 use std::collections::BTreeMap;
-use toml_edit::{DocumentMut, Value};
+use toml_edit::{DocumentMut, Item, Value};
 
 struct FileDraft {
   source: Source,
@@ -38,6 +38,49 @@ enum Action {
 
 fn qualified(role: Role, path: &Path) -> String {
   format!("{} / {}", role.name(), path.display_name())
+}
+
+// Serde can read positional arrays as structs. Replacing one with a
+// table to edit a single child would silently discard its siblings.
+fn check_sections(role: Role, doc: &DocumentMut) -> Result<()> {
+  let check = |key: &str, item: &Item| -> Result<()> {
+    ensure!(
+      !matches!(
+        item,
+        Item::ArrayOfTables(_) | Item::Value(Value::Array(_))
+      ),
+      "{} / {key} の配列形式は設定エディタでは非対応です。各項目を TOML の表で指定してください。",
+      role.name()
+    );
+    Ok(())
+  };
+  let sections: &[&str] = match role {
+    Role::Authority => &[
+      "authority",
+      "storage",
+      "auth",
+      "auth.api_verifier",
+      "images",
+      "images.storages",
+    ],
+    Role::Content => &["content", "authority", "images"],
+  };
+  for key in sections {
+    if let Ok(Some(item)) = Path::new(key).get(doc) {
+      check(key, item)?;
+    }
+  }
+  if role == Role::Authority {
+    if let Some(storages) =
+      Path::new("images.storages").table(doc)
+    {
+      for (_, storage) in storages.iter() {
+        check("images.storages.*", storage)?;
+      }
+    }
+    verifier::check_enabled(doc)?;
+  }
+  Ok(())
 }
 
 impl Tab {
@@ -70,13 +113,17 @@ impl Draft {
       let initial = source
         .original
         .as_ref()
-        .map(|text| {
-          text.parse::<DocumentMut>().map_err(|_| {
-            anyhow!(
-              "{}の TOML の構文を確認してください。",
-              Tab::Role(role).label()
-            )
-          })
+        .map(|text| -> Result<_> {
+          let doc = text.parse::<DocumentMut>().map_err(|_| {
+            let label = Tab::Role(role).label();
+            if sousarc_config::validate(role, &source.path, text).is_ok() {
+              anyhow!("{label}の設定はサーバーで有効ですが、設定エディタの表現範囲外です。")
+            } else {
+              anyhow!("{label}の TOML の構文を確認してください。")
+            }
+          })?;
+          check_sections(role, &doc)?;
+          Ok(doc)
         })
         .transpose()?;
       let document = match &initial {
@@ -262,13 +309,28 @@ impl Form for Draft {
   }
 
   fn warnings(&self) -> Vec<String> {
-    self.files.values().flat_map(|file| {
+    let mut notices = Vec::new();
+    for file in self.files.values() {
       let role = file.source.role;
-      let migration = warnings::obsolete(role, &file.document, file.initial.as_ref());
-      let rejected = warnings::rejected(role, &file.document, &migration);
-      migration.into_iter().map(move |(path, hint)| format!("{} の旧設定を移行してください。{hint}", qualified(role, &path)))
-        .chain(rejected.into_iter().map(move |path| format!("{} はサーバーが受け付けないため、保存前に削除の確認が必要です。", qualified(role, &path))))
-    }).collect()
+      let warnings = warnings::inspect(
+        role,
+        &file.document,
+        file.initial.as_ref(),
+      );
+      for (path, hint) in warnings.migration {
+        notices.push(format!(
+          "{} の旧設定を移行してください。{hint}",
+          qualified(role, &path)
+        ));
+      }
+      for path in warnings.confirm {
+        notices.push(format!(
+          "{} はサーバーが受け付けないため、保存前に削除の確認が必要です。",
+          qualified(role, &path)
+        ));
+      }
+    }
+    notices
   }
 
   fn set(
@@ -288,7 +350,6 @@ impl Form for Draft {
       .ok_or_else(|| anyhow!("設定項目が見つかりません。"))?;
     match entry.action {
       Action::Setting { spec, tab } => {
-        let encoded = spec.encode(value)?;
         for role in tab.roles() {
           let doc = self.document_mut(role);
           // Keep a stored value's original representation on an equivalent edit.
@@ -298,7 +359,7 @@ impl Form for Draft {
           {
             continue;
           }
-          spec.path.set(doc, encoded.clone());
+          spec.path.set(doc, spec.encode(value)?);
         }
       }
       Action::Verifier(action) => verifier::set(
@@ -370,43 +431,36 @@ impl Form for Draft {
     for (role, mut doc) in docs {
       let file = &self.files[&role];
       if role == Role::Authority {
-        verifier::complete(&mut doc);
+        verifier::complete(&mut doc, file.initial.as_ref());
       }
-      let changes = changed_paths(file.initial.as_ref(), &doc);
-      let obsolete =
-        warnings::obsolete(role, &doc, file.initial.as_ref());
-      let mut deletions =
-        warnings::rejected(role, &doc, &obsolete);
-      if let Some(before) = &file.initial {
-        // Still report rejected keys removed as part of an explicit storage
-        // removal. Keys that became valid after a kind change are retained.
-        let old_obsolete =
-          warnings::obsolete(role, before, None);
-        for path in
-          warnings::rejected(role, before, &old_obsolete)
-        {
-          if path.get(&doc).is_ok_and(|item| item.is_none()) {
-            deletions.push(path);
-          }
-        }
-      }
-      for path in &deletions {
+      let warnings =
+        warnings::inspect(role, &doc, file.initial.as_ref());
+      for path in &warnings.discard {
         path.remove(&mut doc);
       }
-      let text = if changes.is_empty() && deletions.is_empty() {
-        file
-          .source
-          .original
-          .clone()
-          .unwrap_or_else(|| doc.to_string())
+      // Apply only net changes to the original, excluding separately
+      // confirmed deletions (including their entire subtrees).
+      let mut output = file.initial.clone().unwrap_or_default();
+      for path in &warnings.confirm {
+        path.remove(&mut output);
+      }
+      let changes = apply_changes(&mut output, &doc);
+      let text = if changes.is_empty()
+        && warnings.confirm.is_empty()
+        && let Some(original) = &file.source.original
+      {
+        original.clone()
       } else {
-        doc.to_string()
+        output.to_string()
       };
       review.changes.extend(
         changes.iter().map(|path| qualified(role, path)),
       );
       review.deletions.extend(
-        deletions.iter().map(|path| qualified(role, path)),
+        warnings
+          .confirm
+          .iter()
+          .map(|path| qualified(role, path)),
       );
       review.files.push(Revision {
         source: file.source.clone(),

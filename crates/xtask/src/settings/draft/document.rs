@@ -1,5 +1,4 @@
 //! Paths are segmented because a storage name can itself contain a dot.
-use std::collections::BTreeSet;
 use toml_edit::{
   DocumentMut, Item, Key, Table, TableLike, Value,
 };
@@ -150,58 +149,79 @@ pub(super) fn same_value(a: &Value, b: &Value) -> bool {
       a.len() == b.len()
         && a.iter().zip(b.iter()).all(|(a, b)| same_value(a, b))
     }
-    // Inline tables are compared recursively by changed_paths when they occur as fields.
+    // Inline tables are compared recursively by apply_changes when they occur as fields.
     _ => a.to_string() == b.to_string(),
   }
 }
 
-/// List actual changed setting names without serializing values into diagnostics.
-pub(super) fn changed_paths(
-  before: Option<&DocumentMut>,
-  after: &DocumentMut,
+/// Apply the final values to the original tables. Equal items keep their
+/// spelling, comments, key order and table syntax even after a delete/add.
+pub(super) fn apply_changes(
+  output: &mut DocumentMut,
+  edited: &DocumentMut,
 ) -> Vec<Path> {
   let mut changes = Vec::new();
-  compare_tables(
+  update_table(
     &Path(Vec::new()),
-    before.map(|doc| doc.as_table() as &dyn TableLike),
-    Some(after.as_table()),
+    output.as_table_mut(),
+    edited.as_table(),
     &mut changes,
   );
+  changes.sort();
   changes
 }
 
-fn compare_tables(
+fn update_table(
   path: &Path,
-  before: Option<&dyn TableLike>,
-  after: Option<&dyn TableLike>,
+  output: &mut dyn TableLike,
+  edited: &dyn TableLike,
   changes: &mut Vec<Path>,
 ) {
-  let names: BTreeSet<_> = before
-    .into_iter()
-    .chain(after)
-    .flat_map(|table| table.iter().map(|(key, _)| key))
+  let removed: Vec<_> = output
+    .iter()
+    .filter(|(key, _)| edited.get(key).is_none())
+    .map(|(key, _)| key.to_owned())
     .collect();
-  for key in names {
+  for key in removed {
+    let old = output.remove(&key).expect("existing key");
+    list_paths(path.child(&key), &old, changes);
+  }
+  for (key, new) in edited.iter() {
     let child = path.child(key);
-    let old = before.and_then(|table| table.get(key));
-    let new = after.and_then(|table| table.get(key));
-    let old_table = old.and_then(Item::as_table_like);
-    let new_table = new.and_then(Item::as_table_like);
-    if (old_table.is_some() || old.is_none())
-      && (new_table.is_some() || new.is_none())
+    let Some(old) = output.get_mut(key) else {
+      list_paths(child, new, changes);
+      output.insert(key, new.clone());
+      continue;
+    };
+    if let (Some(table), Some(next)) =
+      (old.as_table_like_mut(), new.as_table_like())
     {
-      let previous = changes.len();
-      compare_tables(&child, old_table, new_table, changes);
-      if changes.len() == previous
-        && (old.is_none() || new.is_none())
-      {
-        changes.push(child);
-      }
-    } else if !matches!((old, new), (Some(a), Some(b)) if match (a.as_value(), b.as_value()) {
+      update_table(&child, table, next, changes);
+      continue;
+    }
+    let same = match (old.as_value(), new.as_value()) {
       (Some(a), Some(b)) => same_value(a, b),
-      _ => a.to_string() == b.to_string(),
-    }) {
+      _ => old.to_string() == new.to_string(),
+    };
+    if !same {
+      *old = new.clone();
       changes.push(child);
     }
+  }
+}
+
+fn list_paths(
+  path: Path,
+  item: &Item,
+  changes: &mut Vec<Path>,
+) {
+  if let Some(table) = item.as_table_like()
+    && !table.is_empty()
+  {
+    for (key, value) in table.iter() {
+      list_paths(path.child(key), value, changes);
+    }
+  } else {
+    changes.push(path);
   }
 }

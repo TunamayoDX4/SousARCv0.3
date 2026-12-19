@@ -65,6 +65,22 @@ fn read(doc: &DocumentMut) -> (Status, Vec<&'static str>) {
   }
 }
 
+pub(super) fn check_enabled(doc: &DocumentMut) -> Result<()> {
+  if let Ok(Some(item)) = Path::new(ENABLED).get(doc)
+    && matches!(read(doc).0, Status::Invalid)
+  {
+    // A scalar is repairable. Never rebuild an unfamiliar collection
+    // from the default protocols, even if the server accepts it.
+    ensure!(
+      item.as_value().is_some()
+        && item.as_array().is_none()
+        && item.as_table_like().is_none(),
+      "authority / {ENABLED} の形式は設定エディタでは非対応です。検証方式を文字列の配列で指定してください。"
+    );
+  }
+  Ok(())
+}
+
 pub(super) fn fields(doc: &DocumentMut) -> Vec<(Field, Edit)> {
   let (status, protocols) = read(doc);
   let mut fields = Vec::new();
@@ -167,8 +183,22 @@ pub(super) fn set(
   Ok(())
 }
 
-pub(super) fn complete(doc: &mut DocumentMut) {
-  if matches!(read(doc).0, Status::Defaulted) {
+pub(super) fn complete(
+  doc: &mut DocumentMut,
+  initial: Option<&DocumentMut>,
+) {
+  let (status, protocols) = read(doc);
+  if matches!(status, Status::Defaulted) {
     write(doc, &defaults());
+  } else if let Some(before) = initial
+    && let (Status::Stored, original) = read(before)
+    && original == protocols
+  {
+    // Protocols are deduplicated by the server. Restoring their order
+    // also restores any repeated entries that the toggles collapsed.
+    let path = Path::new(ENABLED);
+    if let Ok(Some(Item::Value(value))) = path.get(before) {
+      path.set(doc, Some(value.clone()));
+    }
   }
 }

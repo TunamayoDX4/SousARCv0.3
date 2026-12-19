@@ -2,9 +2,10 @@
 //! deliberately retain extensions, including disabled backend settings.
 use super::document::Path;
 use sousarc_layout::Role;
+use std::collections::BTreeSet;
 use toml_edit::DocumentMut;
 
-pub(super) fn obsolete(
+fn obsolete(
   role: Role,
   doc: &DocumentMut,
   initial: Option<&DocumentMut>,
@@ -75,10 +76,49 @@ fn unknown(
   }
 }
 
-pub(super) fn rejected(
+pub(super) struct Warnings {
+  pub(super) migration: Vec<(Path, &'static str)>,
+  /// Rejected keys in the draft, including unsaved experiments.
+  pub(super) discard: BTreeSet<Path>,
+  /// Rejected keys removed from the original, in their original order.
+  pub(super) confirm: Vec<Path>,
+}
+
+pub(super) fn inspect(
+  role: Role,
+  doc: &DocumentMut,
+  initial: Option<&DocumentMut>,
+) -> Warnings {
+  let migration = obsolete(role, doc, initial);
+  let discard: BTreeSet<_> =
+    rejected(role, doc, &migration, doc)
+      .into_iter()
+      .collect();
+  let mut confirm = Vec::new();
+  if let Some(before) = initial {
+    // Only original keys that actually disappear need consent. Inspect
+    // the original too, in case a whole storage was removed or re-added.
+    let old_legacy = obsolete(role, before, None);
+    for path in rejected(role, before, &old_legacy, doc) {
+      if discard.contains(&path)
+        || path.get(doc).is_ok_and(|item| item.is_none())
+      {
+        confirm.push(path);
+      }
+    }
+  }
+  Warnings {
+    migration,
+    discard,
+    confirm,
+  }
+}
+
+fn rejected(
   role: Role,
   doc: &DocumentMut,
   obsolete: &[(Path, &'static str)],
+  final_doc: &DocumentMut,
 ) -> Vec<Path> {
   let mut result = Vec::new();
   if role != Role::Authority {
@@ -105,10 +145,16 @@ pub(super) fn rejected(
   if let Some(table) = storages.table(doc) {
     for (name, _) in table.iter() {
       let storage = storages.child(name);
-      let known: &[&str] = match storage.child("kind").text(doc)
-      {
-        Some("filesystem") => &["kind", "root"],
-        Some("s3") => &[
+      let kind = storage.child("kind");
+      let original = kind.text(doc);
+      let effective = kind.text(final_doc).or(original);
+      let known: &[&str] = match (original, effective) {
+        // Only kind is accepted in both variants. When checking
+        // original keys, inspect() excludes any that survive.
+        (Some("filesystem"), Some("s3"))
+        | (Some("s3"), Some("filesystem")) => &["kind"],
+        (_, Some("filesystem")) => &["kind", "root"],
+        (_, Some("s3")) => &[
           "kind",
           "endpoint",
           "region",

@@ -9,6 +9,7 @@ use toml_edit::{DocumentMut, Item, Value};
 #[derive(Clone)]
 pub(super) enum Rule {
   Text,
+  FilePath,
   Environment,
   Number(&'static str, RangeInclusive<i64>),
   Boolean,
@@ -25,7 +26,7 @@ impl Rule {
 
   fn kind(&self) -> Kind {
     match self {
-      Self::Text => Kind::Text,
+      Self::Text | Self::FilePath => Kind::Text,
       Self::Environment => Kind::Environment,
       Self::Number(unit, _) => Kind::Number(unit),
       Self::Boolean => Kind::Boolean,
@@ -36,9 +37,10 @@ impl Rule {
 
   fn decode(&self, item: &Item) -> Option<String> {
     match self {
-      Self::Text | Self::Environment | Self::Choice(_) => {
-        item.as_str().map(str::to_owned)
-      }
+      Self::Text
+      | Self::FilePath
+      | Self::Environment
+      | Self::Choice(_) => item.as_str().map(str::to_owned),
       Self::Socket => item
         .as_str()?
         .parse::<SocketAddr>()
@@ -60,6 +62,12 @@ impl Rule {
   ) -> Option<Value> {
     match self {
       Self::Text if allow_empty || !input.trim().is_empty() => {
+        Some(Value::from(input))
+      }
+      Self::FilePath
+        if !input.trim().is_empty()
+          && !input.contains('\0') =>
+      {
         Some(Value::from(input))
       }
       Self::Environment
@@ -173,6 +181,11 @@ impl Spec {
   }
 
   fn valid(&self, value: &str) -> bool {
+    // Whitespace can be a valid existing file name. Keep the stricter
+    // blank-input check for newly entered paths.
+    if matches!(self.rule, Rule::FilePath) {
+      return !value.is_empty() && !value.contains('\0');
+    }
     // An explicitly stored empty optional path or environment variable is invalid.
     self
       .rule
@@ -279,7 +292,7 @@ pub(super) fn connection(role: Role) -> Vec<Spec> {
     ],
   };
   add_tls(&mut specs, role, &crate::config::TLS_FIELDS);
-  specs.push(Spec::new("検索", "辞書ディレクトリ名", &format!("{}.search_dictionary", role.name()), Text, Optional, "usr/share/sousarc/dictionaries 内の版別ディレクトリ名を指定します。空欄は辞書を使わない設定です。"));
+  specs.push(Spec::new("検索", "辞書ディレクトリ名", &format!("{}.search_dictionary", role.name()), Rule::FilePath, Optional, "usr/share/sousarc/dictionaries 内の版別ディレクトリ名を指定します。空欄は辞書を使わない設定です。"));
   specs
 }
 
@@ -295,7 +308,7 @@ fn add_tls(
         "TLS",
         spec.label,
         &format!("{}.{}", role.name(), spec.key),
-        Text,
+        Rule::FilePath,
         Required(spec.default),
         "PEM ファイルのパスです。相対パスはこの設定ファイルを基準とします。",
       ));
