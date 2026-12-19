@@ -8,6 +8,7 @@ name = "sousarc-content-server"
 path = "src/main.rs"
 
 [dependencies]
+sousarc-config.workspace = true
 sousarc-mcp = { path = "../mcp" }
 async-trait.workspace = true
 tower = { version = "0.5", features = ["util"] }

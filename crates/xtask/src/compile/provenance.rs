@@ -64,6 +64,7 @@ impl Provenance {
   ) -> Result<String> {
     let info = BuildInfo {
       schema_version: SCHEMA_VERSION,
+      ssdf_schema_version: Some(sousarc_ssdf::SCHEMA_VERSION),
       component: role,
       version: env!("CARGO_PKG_VERSION").into(),
       git: self.git.clone(),

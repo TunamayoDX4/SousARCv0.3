@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[derive(
   Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize,
@@ -56,6 +56,10 @@ pub struct Build {
 #[serde(deny_unknown_fields)]
 pub struct BuildInfo {
   pub schema_version: u32,
+  /// Version 1 predates SSDF metadata. Its original signed bytes must
+  /// remain valid when inspected or upgraded by a newer installer.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub ssdf_schema_version: Option<u8>,
   pub component: Role,
   pub version: String,
   pub git: GitInfo,
@@ -68,7 +72,10 @@ pub struct BuildInfo {
 impl BuildInfo {
   pub fn validate(&self, role: Role) -> Result<()> {
     ensure!(
-      self.schema_version == SCHEMA_VERSION,
+      matches!(
+        (self.schema_version, self.ssdf_schema_version),
+        (1, None) | (SCHEMA_VERSION, Some(1..))
+      ),
       "未対応のビルド情報の形式です。"
     );
     ensure!(
@@ -107,7 +114,12 @@ impl BuildInfo {
     ensure!(
       matches!(
         self.build.command.as_str(),
-        "build" | "deploy" | "update" | "prepare" | "preview"
+        "build"
+          | "dev-build"
+          | "deploy"
+          | "update"
+          | "prepare"
+          | "preview"
       ) && (self.build.target == role.name()
         || matches!(
           self.build.target.as_str(),
@@ -160,6 +172,38 @@ impl BuildInfo {
 mod tests {
   use super::*;
   use std::fs;
+
+  #[test]
+  fn only_current_builds_advertise_the_document_schema() {
+    let mut json = serde_json::json!({
+      "schema_version": 1, "component":"authority",
+      "version":"0.3.0", "built_at":"2026-01-01T00:00:00Z",
+      "git":{"commit":"0".repeat(40),"dirty":false},
+      "environment":{"os":"linux","arch":"x86_64","rustc":"test","cargo":"test","target":"host"},
+      "build":{"command":"build","mode":"development","target":"all","release":false,"destination":"/tmp/dev"},
+      "paths":Paths::for_role(Role::Authority),
+    });
+    let read = |v: &serde_json::Value| {
+      BuildInfo::decode(
+        v.to_string().as_bytes(),
+        Role::Authority,
+      )
+    };
+    assert_eq!(read(&json).unwrap().ssdf_schema_version, None);
+    json["schema_version"] = SCHEMA_VERSION.into();
+    assert!(read(&json).is_err());
+    json["ssdf_schema_version"] = 0.into();
+    assert!(read(&json).is_err());
+    json["ssdf_schema_version"] = 9.into();
+    assert_eq!(
+      read(&json).unwrap().ssdf_schema_version,
+      Some(9)
+    );
+    for version in [1, SCHEMA_VERSION + 1] {
+      json["schema_version"] = version.into();
+      assert!(read(&json).is_err());
+    }
+  }
 
   #[test]
   fn build_info_requires_a_bounded_regular_file() -> Result<()>

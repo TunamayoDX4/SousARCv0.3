@@ -1117,6 +1117,9 @@ name = "email_address"
 version = "0.2.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ab6bbd053d3cdc62ba3de82aae11530a97bbd5b3a572fbdbcd0f0e545e3ff21"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "encoding_rs"
@@ -3843,6 +3846,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "sousarc-config",
  "sousarc-documents",
  "sousarc-fjall",
  "sousarc-model",
@@ -3871,6 +3875,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sousarc-auth",
+ "sousarc-config",
  "sousarc-documents",
  "sousarc-fjall",
  "sousarc-images",
@@ -3892,6 +3897,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "sousarc-config"
+version = "0.3.0"
+dependencies = [
+ "email_address",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sousarc-layout",
+ "sousarc-model",
+ "sousarc-startup",
+ "sousarc-transport",
+ "toml",
+ "url",
+]
+
+[[package]]
 name = "sousarc-content"
 version = "0.3.0"
 dependencies = [
@@ -3908,6 +3929,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sousarc-config",
  "sousarc-fjall",
  "sousarc-layout",
  "sousarc-lindera",
@@ -3980,6 +4002,7 @@ dependencies = [
  "object_store",
  "serde",
  "serde_json",
+ "sousarc-config",
  "sousarc-fjall",
  "sousarc-model",
  "sousarc-postgres",
@@ -4576,7 +4599,7 @@ dependencies = [
  "indexmap",
  "serde_core",
  "serde_spanned",
- "toml_datetime",
+ "toml_datetime 0.7.5+spec-1.1.0",
  "toml_parser",
  "toml_writer",
  "winnow 0.7.15",
@@ -4589,6 +4612,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92e1cfed4a3038bc5a127e35a2d360f145e1f4b971b551a2ba5fd7aedf7e1347"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "toml_datetime"
+version = "1.1.3+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
+name = "toml_edit"
+version = "0.25.21+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
+dependencies = [
+ "indexmap",
+ "toml_datetime 1.1.3+spec-1.1.0",
+ "toml_parser",
+ "toml_writer",
+ "winnow 1.0.5",
 ]
 
 [[package]]
@@ -5382,6 +5427,9 @@ name = "winnow"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "wit-bindgen"
@@ -5426,7 +5474,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sousarc-config",
  "sousarc-layout",
+ "sousarc-lindera",
  "sousarc-model",
  "sousarc-ssdf",
  "sousarc-startup",
@@ -5435,6 +5485,7 @@ dependencies = [
  "time",
  "tokio",
  "toml",
+ "toml_edit",
  "tui-input",
  "uuid",
 ]

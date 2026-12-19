@@ -8,6 +8,7 @@ name = "sousarc-authority-server"
 path = "src/main.rs"
 
 [dependencies]
+sousarc-config.workspace = true
 sousarc-images = { path = "../images" }
 sousarc-mcp = { path = "../mcp" }
 async-trait.workspace = true

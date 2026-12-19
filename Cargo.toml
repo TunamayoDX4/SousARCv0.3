@@ -20,6 +20,7 @@ sousarc-store = { path = "crates/store" }
 sousarc-model = { path = "crates/model" }
 sousarc-startup = { path = "crates/startup" }
 sousarc-layout = { path = "crates/layout" }
+sousarc-config = { path = "crates/config" }
 clap = { version = "4", features = ["derive", "env"] }
 sha2 = "0.10"
 nix = { version = "0.32", features = ["fs", "user"] }

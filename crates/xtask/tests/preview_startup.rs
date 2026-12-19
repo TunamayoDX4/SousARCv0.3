@@ -165,6 +165,7 @@ impl Fixture {
   fn build_info(&self, role: Role, target: &str) -> Vec<u8> {
     serde_json::to_vec(&BuildInfo {
       schema_version: SCHEMA_VERSION,
+      ssdf_schema_version: Some(sousarc_ssdf::SCHEMA_VERSION),
       component: role,
       version: env!("CARGO_PKG_VERSION").into(),
       git: GitInfo {

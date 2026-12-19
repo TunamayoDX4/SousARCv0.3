@@ -1,6 +1,9 @@
 //! SSDF の文書型と保存・転送形式の変換。
 #![forbid(unsafe_code)]
 
+/// Document schema accepted and emitted by the native and Web codecs.
+pub const SCHEMA_VERSION: u8 = 9;
+
 mod document;
 pub mod external;
 mod msgpack;

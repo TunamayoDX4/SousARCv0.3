@@ -721,7 +721,7 @@ impl Body {
 
   fn validate(&mut self, validate_text: bool) -> Result<()> {
     ensure!(
-      self.schema_version == 9,
+      self.schema_version == crate::SCHEMA_VERSION,
       "unsupported SSDF version {}",
       self.schema_version
     );
@@ -775,7 +775,7 @@ impl Document {
     }
 
     let body = Body {
-      schema_version: 9,
+      schema_version: crate::SCHEMA_VERSION,
       root: Block::Section {
         anchor: Some(key()),
         heading: Heading {

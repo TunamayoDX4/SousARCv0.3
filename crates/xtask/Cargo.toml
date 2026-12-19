@@ -8,6 +8,10 @@ publish = false
 anyhow.workspace = true
 clap.workspace = true
 sousarc-layout.workspace = true
+sousarc-config.workspace = true
+sousarc-startup.workspace = true
+sousarc-transport = { path = "../transport" }
+sousarc-lindera = { path = "../lindera" }
 sha2.workspace = true
 memchr = "2"
 time = { version = "0.3", features = ["formatting"] }
@@ -20,13 +24,10 @@ sousarc-ssdf = { path = "../ssdf" }
 tempfile = "3"
 tokio.workspace = true
 toml = "0.9"
+toml_edit = "0.25"
 tui-input = { version = "0.15", default-features = false }
 uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 nix.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
-sousarc-transport = { path = "../transport" }
-sousarc-startup.workspace = true
