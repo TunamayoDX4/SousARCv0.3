@@ -30,6 +30,13 @@ impl ImageVariant {
 
 pub const VISION_MAX_BYTES: usize = 2 * 1024 * 1024;
 
+/// Revisions are emitted as canonical decimal strings, including "0".
+pub fn valid_revision(value: &str) -> bool {
+  value
+    .parse::<u64>()
+    .is_ok_and(|n| n.to_string() == value)
+}
+
 /// Parameters for one image read on both sides of the mTLS boundary.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

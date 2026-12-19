@@ -11,6 +11,7 @@ use operations::{
   document_query, focus_section, read_operation,
 };
 mod handles;
+mod images;
 pub(super) mod navigation;
 mod search;
 mod snapshot;
@@ -86,6 +87,7 @@ pub(super) fn routes_for(
     .merge(browsing::routes())
     .route("/documents/{h}/index", get(index))
     .route("/documents/{h}/section", get(section))
+    .route("/documents/{h}/images/{n}", get(images::get))
     .route("/documents/{h}/nodes/{n}", get(node))
     .route("/documents/{h}/export", get(export))
     .route(

@@ -72,6 +72,8 @@ pub(super) struct Principal {
   pub read: bool,
   pub write: bool,
   #[serde(default)]
+  pub images: bool,
+  #[serde(default)]
   pub sessions: bool,
   #[serde(default)]
   pub public_origin: String,
@@ -84,6 +86,24 @@ pub(super) struct Call {
   headers: HeaderMap,
 }
 
+fn request(
+  up: &Upstream,
+  channel: &str,
+  headers: &HeaderMap,
+  method: Method,
+  path: &str,
+) -> reqwest::RequestBuilder {
+  up.client
+    .request(
+      method,
+      format!(
+        "{}/internal/external/{channel}{path}",
+        up.origin
+      ),
+    )
+    .headers(headers.clone())
+}
+
 async fn send(
   up: &Upstream,
   channel: &str,
@@ -93,24 +113,22 @@ async fn send(
   data: Option<Bytes>,
   limit: usize,
 ) -> Result<(StatusCode, Bytes)> {
-  let mut req = up
-    .client
-    .request(
-      method,
-      format!(
-        "{}/internal/external/{channel}{path}",
-        up.origin
-      ),
-    )
-    .headers(headers.clone())
+  let mut req = request(up, channel, headers, method, path)
     .header(header::ACCEPT, "application/json");
   if let Some(data) = data {
     req = req
       .header(header::CONTENT_TYPE, "application/json")
       .body(data);
   }
-  let mut reply =
+  let reply =
     req.send().await.map_err(|_| Failure::upstream())?;
+  receive(reply, limit).await
+}
+
+pub(super) async fn receive(
+  mut reply: reqwest::Response,
+  limit: usize,
+) -> Result<(StatusCode, Bytes)> {
   let status = reply.status();
   let limit = if status.is_success() { limit } else { 4096 };
   let challenge =
@@ -152,6 +170,23 @@ async fn send(
 }
 
 impl Call {
+  pub(super) async fn image_request(
+    &self,
+    path: &str,
+  ) -> Result<reqwest::Response> {
+    request(
+      &self.up,
+      self.channel,
+      &self.headers,
+      Method::GET,
+      path,
+    )
+    .header(header::ACCEPT, "image/*, application/json")
+    .send()
+    .await
+    .map_err(|_| Failure::upstream())
+  }
+
   pub(super) async fn start(
     up: &Upstream,
     channel: &'static str,

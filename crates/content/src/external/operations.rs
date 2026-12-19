@@ -319,7 +319,7 @@ impl Operation {
   }
 }
 
-pub(crate) struct McpGrant(Call);
+pub(crate) struct McpGrant(pub(super) Call);
 
 impl McpGrant {
   pub(crate) async fn finish_read(
