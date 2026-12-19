@@ -4,6 +4,7 @@ mod compile;
 mod config;
 mod interactive;
 mod menu;
+mod permissions;
 #[cfg(target_os = "linux")]
 mod preview;
 mod tui;
