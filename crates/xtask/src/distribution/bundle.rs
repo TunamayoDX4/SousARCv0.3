@@ -152,6 +152,9 @@ fn check_metadata(root: &Path, roles: &[Role]) -> Result<()> {
           && web.build.command == "prepare"
           && web.build.release == info.build.release
           && web.build.destination == "/"
+          && web.schema_version == info.schema_version
+          && web.ssdf_schema_version
+            == info.ssdf_schema_version
           && web.version == info.version
           && web.environment == info.environment
           && web.built_at == info.built_at

@@ -1,6 +1,6 @@
 use super::{
-  Component, Destination, Entry, Options, Pending, Scratch,
-  Target, bundle,
+  Component, Destination, Entry, Operation, Options, Pending,
+  Scratch, Target, bundle,
   inspect::{Installed, installed, present},
   transaction,
 };
@@ -60,10 +60,11 @@ impl Selection {
 
   pub fn deployment(
     options: &Options,
-    update: bool,
+    operation: Operation,
     existing: &Installed,
     supplied: Option<Vec<Role>>,
   ) -> Result<Self> {
+    let update = operation == Operation::Update;
     let roles = match (options.target, &supplied, update) {
       (Some(target), _, _) => target.roles().to_vec(),
       (_, Some(prepared), _) => prepared.clone(),
@@ -95,17 +96,22 @@ impl Selection {
         );
       }
     }
-    let mode = match (supplied.is_some(), update) {
+    let mode = match (supplied.is_some(), operation) {
       (true, _) => Mode::System,
-      (_, true) => existing[&roles[0]].build.mode,
-      _ => Mode::Deployment,
+      (_, Operation::Update) => existing[&roles[0]].build.mode,
+      (_, Operation::Install { debug: true }) => {
+        Mode::Development
+      }
+      (_, Operation::Install { debug: false }) => {
+        Mode::Deployment
+      }
     };
     Ok(Self::full(
       if update { "update" } else { "deploy" },
       mode,
       roles,
       existing,
-      options.release,
+      options.release || (!update && mode == Mode::Deployment),
     ))
   }
 

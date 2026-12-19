@@ -16,7 +16,7 @@ mod wizard;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
-use distribution::{Component, Options, Target};
+use distribution::{Component, Operation, Options, Target};
 use std::{
   env, fs,
   fs::{File, TryLockError},
@@ -55,10 +55,16 @@ enum Task {
     #[arg(long, value_name = "DIR")]
     dest: Option<PathBuf>,
   },
-  /// Install services into a production root.
+  /// Install services. Defaults to a release production deployment.
   ///
   /// For --dest /, run a trusted built xtask as root with --from DIR.
-  Deploy(Options),
+  Deploy {
+    #[command(flatten)]
+    options: Options,
+    /// Install a development root with debug binaries and development TLS.
+    #[arg(long, conflicts_with_all = ["release", "from"])]
+    debug: bool,
+  },
   /// Update installed services without restarting them.
   ///
   /// For --dest /, run a trusted built xtask as root with --from DIR.
@@ -102,7 +108,7 @@ enum Task {
 impl Task {
   fn without_workspace(&self) -> bool {
     match self {
-      Self::Deploy(options) | Self::Update(options) => {
+      Self::Deploy { options, .. } | Self::Update(options) => {
         options.from.is_some()
           || system_destination(&options.dest)
       }
@@ -260,11 +266,13 @@ fn execute(root: &Path, task: &Task) -> Result<()> {
       *component,
       *release,
     ),
-    Task::Deploy(options) => {
-      distribution::deploy(root, options, false)
-    }
+    Task::Deploy { options, debug } => distribution::deploy(
+      root,
+      options,
+      Operation::Install { debug: *debug },
+    ),
     Task::Update(options) => {
-      distribution::deploy(root, options, true)
+      distribution::deploy(root, options, Operation::Update)
     }
     Task::Prepare {
       target,
@@ -409,11 +417,11 @@ mod tests {
       );
       assert!(!task.without_workspace());
       assert!(
-        matches!(task, Task::Deploy(options) | Task::Update(options) if options.target.is_none() && !options.release && options.from.is_none() && options.sha256.is_none() && options.dest == Path::new("production"))
+        matches!(task, Task::Deploy { options, .. } | Task::Update(options) if options.target.is_none() && !options.release && options.from.is_none() && options.sha256.is_none() && options.dest == Path::new("production"))
       );
       for (_, target) in interactive::TARGETS {
         assert!(
-          matches!(parse(&[command, target.label(), "--dest", "production", "--release"]), Task::Deploy(options) | Task::Update(options) if options.target == Some(target) && options.release)
+          matches!(parse(&[command, target.label(), "--dest", "production", "--release"]), Task::Deploy { options, .. } | Task::Update(options) if options.target == Some(target) && options.release)
         );
       }
     }
@@ -426,6 +434,9 @@ mod tests {
       &["update", "--dest", "dir", "--bin-out-dir", "bin"],
       &["update", "--dest", "dir", "--web-out-dir", "web"],
       &["deploy", "web", "--dest", "dir"],
+      &["deploy", "--debug", "--release", "--dest", "dir"],
+      &["deploy", "--debug", "--dest", "/", "--from", "dir"],
+      &["update", "--debug", "--dest", "dir"],
       &["update", "servers", "--dest", "dir"],
       &["prepare", "servers", "--out", "dir"],
       &["deploy", "--dest", "dir", "--sha256", "hex"],
@@ -464,7 +475,7 @@ mod tests {
       assert!(task.without_workspace());
       assert!(workspace(Some(&task))?.as_os_str().is_empty());
       assert!(
-        matches!(task, Task::Deploy(options) | Task::Update(options) if options.target.is_none() && !options.release && options.from.as_deref() == Some(Path::new("bundle")) && options.sha256.as_deref() == Some(digest.as_str()))
+        matches!(task, Task::Deploy { options, .. } | Task::Update(options) if options.target.is_none() && !options.release && options.from.as_deref() == Some(Path::new("bundle")) && options.sha256.as_deref() == Some(digest.as_str()))
       );
       #[cfg(unix)]
       assert!(

@@ -146,7 +146,7 @@ impl Page {
       ],
       Delivery => vec![
         ("開発用ビルド", BuildTarget),
-        ("本番用の新規配置・サービス追加", DeployDir(false)),
+        ("新規展開・サービス追加", DeployDir(false)),
         ("配備済みサービスの更新", DeployDir(true)),
         ("システム用の成果物を準備", PrepareTarget),
       ],
@@ -336,7 +336,10 @@ impl<'a> Menu<'a> {
     if update {
       Task::Update(options)
     } else {
-      Task::Deploy(options)
+      Task::Deploy {
+        debug: options.from.is_none() && !options.release,
+        options,
+      }
     }
   }
 
@@ -712,7 +715,7 @@ mod tests {
       );
     }
     assert!(
-      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Deploy(Options { target: Some(Target::Authority), release: true, dest, from: None, sha256: None }))) if dest == tmp.path())
+      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Deploy { options: Options { target: Some(Target::Authority), release: true, dest, from: None, sha256: None }, .. })) if dest == tmp.path())
     );
   }
 
@@ -756,7 +759,7 @@ mod tests {
     menu.event(Event::Paste(digest.clone()));
     navigate(&mut menu, &[Enter]);
     assert!(
-      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Deploy(Options { target: None, release: false, dest, from: Some(from), sha256: Some(sha256) }))) if dest == Path::new("/") && from == Path::new("準備 物") && sha256 == digest)
+      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Deploy { options: Options { target: None, release: false, dest, from: Some(from), sha256: Some(sha256) }, .. })) if dest == Path::new("/") && from == Path::new("準備 物") && sha256 == digest)
     );
     navigate(&mut menu, &[Esc, Esc, Esc]);
     menu.event(Event::Key(KeyEvent::new(
@@ -766,7 +769,7 @@ mod tests {
     menu.event(Event::Paste("配備 先".into()));
     navigate(&mut menu, &[Enter, Enter, Enter]);
     assert!(
-      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Deploy(Options { target: Some(Target::All), release: false, dest, from: None, sha256: None }))) if dest == Path::new("配備 先"))
+      matches!(press(&mut menu, Enter), Some(Selected::Task(Task::Deploy { options: Options { target: Some(Target::All), release: false, dest, from: None, sha256: None }, .. })) if dest == Path::new("配備 先"))
     );
   }
 

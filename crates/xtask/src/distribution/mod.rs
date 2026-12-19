@@ -73,6 +73,12 @@ impl Component {
   }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Operation {
+  Install { debug: bool },
+  Update,
+}
+
 #[derive(Debug, Args)]
 pub(crate) struct Options {
   /// Deploy both by default. Update only installed roles by default.
@@ -81,7 +87,7 @@ pub(crate) struct Options {
   /// Deployment root. Only root can apply a prepared bundle to /.
   #[arg(long, value_name = "DIR")]
   pub dest: PathBuf,
-  /// Optimize server binaries. An update preserves the previous profile by default.
+  /// Force release. Updates preserve each previous profile by default.
   #[arg(long, conflicts_with = "from")]
   pub release: bool,
   /// Apply a prepared bundle to / without invoking build tools.
@@ -397,8 +403,9 @@ pub(crate) fn develop(
 pub(crate) fn deploy(
   workspace: &Path,
   options: &Options,
-  update: bool,
+  operation: Operation,
 ) -> Result<()> {
+  let update = operation == Operation::Update;
   let root = absolute_root(&options.dest)?;
   let system = root.parent().is_none();
   if system {
@@ -435,8 +442,9 @@ pub(crate) fn deploy(
   } else {
     None
   };
-  let selection =
-    Selection::deployment(options, update, &found, supplied)?;
+  let selection = Selection::deployment(
+    options, operation, &found, supplied,
+  )?;
   let pending = stage_installation(
     (!system).then_some(workspace),
     dest,

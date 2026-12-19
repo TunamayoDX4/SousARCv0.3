@@ -82,10 +82,8 @@ fn separate_roles_preserve_keys_state_and_profile_on_update() {
   let original = fs::read(&common).unwrap();
   p.ok(&["deploy", "content", "--dest", dest]);
   assert_eq!(original, fs::read(&common).unwrap());
-  assert!(!inspect(&c).build.release);
+  assert!(inspect(&c).build.release);
   let keep = [
-    a.config(),
-    c.config(),
     a.tls().join("authority.key"),
     a.images().join("original"),
     a.db().join("original"),
@@ -98,6 +96,10 @@ fn separate_roles_preserve_keys_state_and_profile_on_update() {
   for file in &keep {
     fs::write(file, "preserve").unwrap();
   }
+  let previous_configs = [
+    fs::read(a.config()).unwrap(),
+    fs::read(c.config()).unwrap(),
+  ];
   let before = fs::read(c.executable()).unwrap();
   p.run(
     &["update", "authority", "--dest", dest],
@@ -108,18 +110,47 @@ fn separate_roles_preserve_keys_state_and_profile_on_update() {
   p.run(&["update", "--dest", dest], "upgrade", true);
   assert_ne!(before, fs::read(c.executable()).unwrap());
   assert!(inspect(&a).build.release);
-  assert!(!inspect(&c).build.release);
+  assert!(inspect(&c).build.release);
   assert_eq!(
     fs::read(c.frontend().join("index.html")).unwrap(),
     b"upgrade"
   );
   assert_eq!(original, fs::read(common).unwrap());
+  assert_eq!(
+    previous_configs,
+    [
+      fs::read(a.config()).unwrap(),
+      fs::read(c.config()).unwrap()
+    ]
+  );
   for file in keep {
     assert_eq!(fs::read(file).unwrap(), b"preserve");
   }
   assert!(!p.root().join("web/dist").exists());
   assert!(!p.root().join("target/debug").exists());
   p.ok(&["verify", "--dest", dest]);
+}
+
+#[test]
+fn debug_deployment_is_development_and_preserves_mixed_profiles()
+ {
+  let p = Project::new();
+  let root = p.root().join("dev");
+  let a = Layout::new(&root, Role::Authority);
+  let c = Layout::new(&root, Role::Content);
+  p.ok(&["deploy", "authority", "--debug", "--dest", "dev"]);
+  assert_eq!(inspect(&a).build.mode, Mode::Development);
+  assert!(!inspect(&a).build.release);
+  assert!(a.tls().join("authority.key").is_file());
+  p.fail(&["deploy", "authority", "--debug", "--dest", "dev"]);
+  p.fail(&["deploy", "content", "--dest", "dev"]);
+  p.ok(&["deploy", "content", "--debug", "--dest", "dev"]);
+  p.ok(&["update", "content", "--dest", "dev", "--release"]);
+  p.run(&["update", "--dest", "dev"], "mixed", true);
+  assert!(!inspect(&a).build.release);
+  assert!(inspect(&c).build.release);
+  assert_eq!(inspect(&c).build.mode, Mode::Development);
+  p.ok(&["verify", "--dest", "dev"]);
 }
 
 #[test]
@@ -134,11 +165,10 @@ fn verify_reports_independent_web_changes_and_refuses_concurrent_publication()
   let output = String::from_utf8(result.stdout).unwrap();
   for role in Role::ALL {
     assert!(
-      output
-        .lines()
-        .any(|line| line.starts_with(role.binary())
-          && line.contains("release")
-          && line.ends_with("command=dev-build target=servers")),
+      output.lines().any(|line| line
+        .starts_with(role.binary())
+        && line.contains("release")
+        && line.ends_with("command=dev-build target=servers")),
       "{output}"
     );
   }

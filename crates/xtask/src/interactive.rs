@@ -82,7 +82,7 @@ pub(crate) fn choose_task(
 
   let mut options = vec![
     ("開発用ビルド", Operation::Build),
-    ("本番用の新規配置・サービス追加", Operation::Deploy),
+    ("新規展開・サービス追加", Operation::Deploy),
     ("開発用証明書を生成", Operation::DevCerts),
     ("WASM 往復試験", Operation::TestWasm),
     ("コマンドと引数の一覧", Operation::Help),
@@ -400,7 +400,10 @@ impl<R: BufRead, W: Write> Dialog<R, W> {
     let task = if update {
       Task::Update(options)
     } else {
-      Task::Deploy(options)
+      Task::Deploy {
+        debug: options.from.is_none() && !options.release,
+        options,
+      }
     };
     self.confirm(root, task)
   }
@@ -477,12 +480,12 @@ pub(crate) fn summary(root: &Path, task: &Task) -> String {
         dir.display()
       )
     }
-    Task::Deploy(options) | Task::Update(options) => {
+    Task::Deploy { options, .. } | Task::Update(options) => {
       let update = matches!(task, Task::Update(_));
       let command = if update {
         "配備済みサービスの更新"
       } else {
-        "本番用の新規配置・サービス追加"
+        "新規展開・サービス追加"
       };
       let mut summary = format!(
         "{command}\n配備ルート  {}",
@@ -639,7 +642,7 @@ mod tests {
       choose_task(root, answers.as_bytes(), io::sink())
     };
     assert!(
-      matches!(select("2\n配備 先\n2\n2\n1\n")?, Some(Task::Deploy(Options { target: Some(Target::Authority), release: true, dest, from: None, sha256: None })) if dest == Path::new("配備 先"))
+      matches!(select("2\n配備 先\n2\n2\n1\n")?, Some(Task::Deploy { options: Options { target: Some(Target::Authority), release: true, dest, from: None, sha256: None }, .. }) if dest == Path::new("配備 先"))
     );
     assert!(matches!(
       select(&format!(
@@ -681,7 +684,7 @@ mod tests {
         expected_update
       );
       assert!(
-        matches!(task, Some(Task::Deploy(options) | Task::Update(options))
+        matches!(task, Some(Task::Deploy { options, .. } | Task::Update(options))
         if options.dest == Path::new("/") && options.from.as_deref() == Some(Path::new("準備 物")) && options.sha256.as_deref() == Some(digest.as_str()) && options.target.is_none() && !options.release)
       );
     }
