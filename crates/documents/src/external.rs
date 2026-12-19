@@ -36,6 +36,7 @@ mod browsing;
 pub use browsing::{
   BrowseSessionLimits, start_browse_session_cleanup,
 };
+mod images;
 mod navigation;
 #[cfg(test)]
 mod tests;
@@ -91,6 +92,7 @@ pub fn external_read_router_with_limits(
     )
     .route("/documents/{key}/version", get(version))
     .route("/documents/{key}/snapshot", get(snapshot))
+    .merge(images::routes())
     .merge(navigation::routes())
     .merge(search::external_routes())
     .with_state(DocumentState {
@@ -380,15 +382,18 @@ impl Generations {
     store: &SharedStore,
     owner: Uuid,
     access: Option<&ExternalAccess>,
+    additional: Batch,
   ) -> Result<bool, ReadError> {
     let Some(access) = access else {
+      debug_assert!(additional.checks.is_empty());
       return Ok(self == Self::load(store, owner).await?);
     };
     let deadline = Some(access.expires_at);
     let mut batch = Batch {
-      checks: access.checks.clone(),
+      checks: additional.checks,
       ..Batch::default()
     };
+    batch.checks.extend_from_slice(&access.checks);
     batch.checks.extend([
       (Namespace::Owner(owner).revision(), self.owner),
       (Namespace::Global.revision(), self.global),
@@ -451,16 +456,43 @@ where
   F: Future<Output = Result<Response, E>> + Send,
   E: From<anyhow::Error> + From<ReadError>,
 {
+  stable_read_with_checks(
+    state,
+    owner,
+    access,
+    |catalog, generations| {
+      let response = read(catalog, generations);
+      async move { (response.await, Batch::default()) }
+    },
+  )
+  .await
+}
+
+/// Include any records consulted by this attempt in the same final
+/// comparison as the credential and document, even for a negative result.
+async fn stable_read_with_checks<F, E>(
+  state: &DocumentState,
+  owner: Uuid,
+  access: Option<&ExternalAccess>,
+  read: impl Fn(Catalog, Generations) -> F,
+) -> Result<Response, E>
+where
+  F: Future<Output = (Result<Response, E>, Batch)> + Send,
+  E: From<anyhow::Error> + From<ReadError>,
+{
   for _ in 0..STABLE_READ_ATTEMPTS {
     let before = Generations::load(&state.store, owner).await?;
-    let response =
+    let (response, batch) =
       match Catalog::load(&state.store, owner).await {
         Ok(catalog) => read(catalog, before.clone()).await,
-        Err(error) => Err(error.into()),
+        Err(error) => (Err(error.into()), Batch::default()),
       };
     // Catalog changes, assignments and body writes advance their namespace
     // in the same batch. Discard results (including misses) from mixed reads.
-    if before.current(&state.store, owner, access).await? {
+    if before
+      .current(&state.store, owner, access, batch)
+      .await?
+    {
       return response;
     }
   }

@@ -18,6 +18,7 @@ use std::{
 use tokio::sync::Notify;
 use tower::ServiceExt;
 
+mod images;
 mod navigation;
 
 const ORIGIN: &str = "https://reader.example.test";
