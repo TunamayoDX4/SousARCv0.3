@@ -708,6 +708,7 @@ for (const extension of ['js', 'css']) {
     await page.unroute(asset)
     await button(alert, '再試行').click()
     await expect(options.getByLabel('Bearer トークン')).toBeEditable()
+    await expect(options.locator('.external-api-verifier fieldset').first()).toHaveCSS('min-inline-size', '0px')
     await expect(alert).toHaveCount(0)
     await expect(name).toHaveValue('retry-test')
     await expect(heading(page, 'API検証')).toBeFocused()
