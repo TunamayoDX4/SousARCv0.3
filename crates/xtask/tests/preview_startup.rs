@@ -441,7 +441,15 @@ case "$2" in
       echo SENSITIVE_STDERR >&2
       exit 22
     fi
-    printf 'LoadState=%s\nActiveState=%s\nWorkingDirectory=%s\nExecStart=%s\nEnvironmentFiles=%s\nMainPID=%s\n' "$load" "$state" "$directory" "$exec_start" "$environment_files" "$pid"
+    printf 'LoadState=%s\nActiveState=%s\nWorkingDirectory=%s\nExecStart=%s\nMainPID=%s\n' "$load" "$state" "$directory" "$exec_start" "$pid"
+    # systemd 259 omits the entire property when the list is empty,
+    # even with --all. A missing value is different from a duplicate.
+    case "$PREVIEW_MODE" in
+      env-missing) ;;
+      env-duplicate) printf 'EnvironmentFiles=\nEnvironmentFiles=\n';;
+      env-empty) printf 'EnvironmentFiles=\n';;
+      *) if [ -n "$environment_files" ]; then printf 'EnvironmentFiles=%s\n' "$environment_files"; fi ;;
+    esac
     ;;
   stop)
     printf 'stop %s\n' "$unit" >> "$PREVIEW_ROOT/runtime/operations"
@@ -1052,6 +1060,56 @@ fn rejects_unsafe_deployment_root_before_querying_units() {
     assert!(
       error.contains("設定項目　SOUSARC_ROOT_DIR"),
       "{error}"
+    );
+  }
+  assert!(!fixture.root().join("runtime/operations").exists());
+}
+
+#[test]
+fn environment_file_must_be_unambiguous_and_match_the_driver() {
+  let fixture = Fixture::new();
+  success(&mut fixture.command("start", "env-missing"));
+  success(&mut fixture.command("status", "env-empty"));
+  let error = diagnostic(
+    fixture
+      .command("restart", "env-duplicate")
+      .output()
+      .unwrap(),
+  );
+  assert!(error.contains("複数"), "{error}");
+  fixture.database("postgresql");
+  write(&fixture.database_env(), b"TEST_CONFIG=example", 0o640);
+  let error = diagnostic(
+    fixture
+      .command("restart", "env-missing")
+      .output()
+      .unwrap(),
+  );
+  assert!(error.contains("環境ファイル"), "{error}");
+  fixture.assert_state(["active", "active"]);
+  success(&mut fixture.command("stop", "env-missing"));
+}
+
+#[test]
+fn invalid_preview_paths_are_masked_before_any_service_change()
+{
+  let fixture = Fixture::new();
+  for action in ["start", "restart", "deploy", "status", "stop"]
+  {
+    let output = fixture
+      .command(action, "")
+      .env(
+        "SOUSARC_ROOT_DIR",
+        "https://user:SENSITIVE_VALUE@example.invalid/../bad",
+      )
+      .output()
+      .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(!error.contains("SENSITIVE_"));
+    assert!(
+      error.contains("SOUSARC_ROOT_DIR")
+        && error.contains("非表示")
     );
   }
   assert!(!fixture.root().join("runtime/operations").exists());

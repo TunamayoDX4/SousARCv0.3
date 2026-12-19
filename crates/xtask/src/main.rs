@@ -225,7 +225,7 @@ fn workspace(task: Option<&Task>) -> Result<PathBuf> {
           "SousARC のワークスペースが見つかりません。",
           repair,
         )
-        .with_target(directory.display())
+        .with_target(display::path(&directory))
         .into()
       });
   }

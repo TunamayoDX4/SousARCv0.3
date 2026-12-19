@@ -39,7 +39,7 @@ pub(crate) fn execute(
       io_cause(&error),
       "SousARC の worktree が存在し、実行ユーザーがアクセスできることを確認してください。",
     )
-    .with_target(workspace.display())
+    .with_target(crate::display::path(&workspace))
   })?;
   let requested = env::var_os("SOUSARC_ROOT_DIR")
     .map(PathBuf::from)
@@ -49,7 +49,7 @@ pub(crate) fn execute(
     PREFLIGHT,
     "開発用の配置ルートを解決できません。",
     "SOUSARC_ROOT_DIR に実体のある開発用ルートを指定してください。システムルート、リンク、.. は使用できません。UTF-8 のパスを指定してください。",
-  ).with_setting("SOUSARC_ROOT_DIR").with_target(requested.display())
+  ).with_setting("SOUSARC_ROOT_DIR").with_target(crate::display::path(&requested))
   };
   let root =
     absolute_root(&requested).map_err(|_| root_failure())?;
@@ -139,7 +139,7 @@ pub(crate) fn acquire_lock(
         "実行中の xtask の完了を待ってから再実行してください。",
       ),
     };
-    StartupError::new(stage, cause, repair).with_target(path.display())
+    StartupError::new(stage, cause, repair).with_target(crate::display::path(path))
   })
 }
 
@@ -155,7 +155,7 @@ fn artifact_failure(
   cause: impl Into<String>,
 ) -> StartupError {
   StartupError::new(stage, cause, ARTIFACT_REPAIR)
-    .with_target(path.display())
+    .with_target(crate::display::path(path))
 }
 
 fn report_failure(
@@ -234,7 +234,7 @@ impl Preview {
         PREFLIGHT,
         cause,
         "プレビューの公開 HTTPS 証明書に対応する CA を配置してください。初回構築では cargo xtask dev-build で開発用証明書が生成されます。",
-      ).with_target(ca.display())
+      ).with_target(crate::display::path(&ca))
     })?;
     let curl_error = |cause| {
       StartupError::new(
@@ -262,7 +262,7 @@ impl Preview {
         "プレビュー成果物の配備準備",
         classified(&error, "既存の開発用配備の検査、ビルドまたは署名に失敗しました。"),
         "cargo xtask verify --dest DIR の結果、Cargo と npm のビルド出力を確認してください。",
-      ).with_target(self.root.display()))?;
+      ).with_target(crate::display::path(&self.root)))?;
     let units = self.states()?;
     for ((name, unit), active) in
       UNITS.into_iter().zip(&units).zip(previous)
@@ -282,7 +282,7 @@ impl Preview {
     let backup = self.backup(&pending)?;
     println!(
       "Previous preview artifacts: {}",
-      backup.display()
+      crate::display::path(&backup)
     );
 
     if let Err(error) = self.stop_all() {

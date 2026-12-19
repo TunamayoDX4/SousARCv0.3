@@ -174,11 +174,16 @@ impl Preview {
         .filter_map(|line| line.split_once('='))
         .filter(|(key, _)| *key == name)
         .map(|(_, value)| value);
-      let value = values.next().ok_or_else(|| {
-        failure(format!(
-          "systemctl の応答に {name} 項目がありません。"
-        ))
-      })?;
+      // systemctl show --all may omit the empty EnvironmentFiles array.
+      // The driver-specific comparison below still requires it for PostgreSQL.
+      let value = values
+        .next()
+        .or_else(|| (name == "EnvironmentFiles").then_some(""))
+        .ok_or_else(|| {
+          failure(format!(
+            "systemctl の応答に {name} 項目がありません。"
+          ))
+        })?;
       if values.next().is_some() {
         return Err(failure(format!(
           "systemctl の応答に {name} 項目が複数あります。"
@@ -311,8 +316,8 @@ impl Preview {
       let unit = self.local_unit(index)?;
       println!(
         "{name}: {} ({})",
-        unit.state,
-        unit.directory.display()
+        safe_state(&unit.state),
+        crate::display::path(&unit.directory)
       );
       all_active &= unit.state == "active";
     }
@@ -515,14 +520,14 @@ impl Preview {
         })?;
         let expected = fs::metadata(&binary).map_err(|error| {
           failure(format!("ディスク上の実行ファイルを確認できません（{name} は状態 active）。{}", io_cause(&error)))
-            .with_target(binary.display())
+            .with_target(crate::display::path(&binary))
         })?;
         if running.dev() != expected.dev()
           || running.ino() != expected.ino()
         {
           return Err(failure(format!(
             "稼働中の実行ファイルがディスク上の成果物と一致しません（{name} は状態 active）。"
-          )).with_target(binary.display()).into());
+          )).with_target(crate::display::path(&binary)).into());
         }
       }
     }
