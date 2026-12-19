@@ -1,5 +1,5 @@
 use crate::build::{
-  ISOLATED_TARGET, PROTECTED_WORKSPACE_DIRS, target_dir,
+  ISOLATED_TARGET, PROTECTED_WORKSPACE_DIRS, target_base,
 };
 use anyhow::{Context, Result, ensure};
 use sousarc_layout::{Layout, Role, absolute_root, check_path};
@@ -47,7 +47,7 @@ impl Output {
     }
     ensure!(
       !workspace.starts_with(&root)
-        && !overlaps(&root, &target_dir(workspace)?)
+        && !overlaps(&root, &target_base(workspace)?)
         && !overlaps(&root, &workspace.join(ISOLATED_TARGET)),
       "Output overlaps the workspace or Cargo target: {}",
       root.display()

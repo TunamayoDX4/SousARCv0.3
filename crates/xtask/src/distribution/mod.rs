@@ -217,7 +217,7 @@ fn check_destination(
     "ワークスペースの上書きはできません。"
   );
   compile::outside_build_output(root)?;
-  let target = build::target_dir(workspace)?;
+  let target = build::target_base(workspace)?;
   ensure!(
     !root.starts_with(&target) && !target.starts_with(root),
     "ビルド作業領域と配置先が重複しています {}",

@@ -24,7 +24,7 @@ pub(crate) const PROTECTED_WORKSPACE_DIRS: &[&str] = &[
   "web",
 ];
 
-pub(crate) fn target_dir(root: &Path) -> Result<PathBuf> {
+pub(crate) fn target_base(root: &Path) -> Result<PathBuf> {
   let root = std::path::absolute(root)?;
   let target = env::var_os("SOUSARC_XTASK_TARGET_DIR")
     .map(PathBuf::from)
@@ -43,6 +43,23 @@ pub(crate) fn target_dir(root: &Path) -> Result<PathBuf> {
     target.display()
   );
   Ok(target)
+}
+
+// A user-selected base can be shared between worktrees. Cargo publishes
+// same-named binaries there, but xtask still has to copy them after Cargo
+// finishes. Keep the default layout and namespace only the external base.
+pub(crate) fn target_dir(root: &Path) -> Result<PathBuf> {
+  let base = target_base(root)?;
+  if env::var_os("SOUSARC_XTASK_TARGET_DIR").is_none() {
+    return Ok(base);
+  }
+  use sha2::{Digest, Sha256};
+  let workspace = root.canonicalize()?;
+  let key =
+    Sha256::digest(workspace.as_os_str().as_encoded_bytes());
+  sousarc_layout::absolute_root(
+    &base.join(format!("workspace-{key:x}")),
+  )
 }
 
 pub(crate) fn web(
