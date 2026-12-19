@@ -1,5 +1,18 @@
 # Orca Run 台帳
 
+<a id="mcp-warnings-cimd"></a>
+## 検証時の警告と公開CIMDの試験（2026年12月19日）
+
+Run `run_a601f4399b06`。基点 `74840e17339d81146a42a80db180b320d06d9c37` からローカルの子 Worktree を3つ作り、並行で実装と試験を行った。3件ともエージェントは `codex`。各行のモデル・推論強度は指定と実効値が一致した。
+
+| 担当 | Task ・ Dispatch | 子 Worktree | モデル・強度 | 子の成果版 | 親の取り込み版 |
+| --- | --- | --- | --- | --- | --- |
+| Book検索の一時プロジェクトに Cargo.lock をコピー | `task_218d3b9c68c7` ・ `ctx_1bd4c5ec8915` | `mcp-book-lock` | `gpt-6.2-sol` high | `56c67ee733d4f8dd428f31644f491a5a4055fd52` | `69b5ef415dc90ee04dd6a96a1cbcd198f952bba0` |
+| Playwrightの色設定の競合解消 | `task_c539752ecda8` ・ `ctx_2a19506667eb` | `mcp-test-colors` | `gpt-6.2-sol` high | `009e3bff4ac48258da09cff08cdbea9d81f79e4a` | `73299b9a9836ddc267c826b557e21c9960d27cf2` |
+| API検証画面の遅延読み込みと再試行 | `task_d6440ac3008d` ・ `ctx_5a5760ca6ac4` | `mcp-lazy-verifier` | `gpt-6.3-astra` high | `cfd6519a8a4a49c478cdad5bb9132537ecfa2ec7` | `732db05d864cd93659a39a80162dd8d73089e3a3` |
+
+親は3件を取り込み、wasm-pack を更新してWebを再ビルドした。CSSの再読み込み後のスタイル確認を `fc7dc91`、[公開CIMDの配信とOAuth試験](verify-external-api.md#public-cimd)を `d45243b` で追加し、配信確認の待ち時間を `c416fcb` で調整した。統合版でオフライン検索、実ワーカーの警告、遅延読み込みとOAuthを検証した。グラフを再生成し（`08e0c8a`）、待ち時間の調整後も構造は同じことを確認した。[検証結果](verification.md#mcp-warnings-cimd)
+
 <a id="document-api-implementation"></a>
 ## 文書の補足情報と画像の REST・MCP 統合（2026年12月19日）
 

@@ -1,5 +1,37 @@
 # Web版の検証結果
 
+<a id="mcp-warnings-cimd"></a>
+## API検証画面の分割・試験環境の警告・公開CIMD（2026年12月19日）
+
+基点は `74840e1`、試験コードの最終版は `c416fcb`。[再現手順](verify-external-api.md#public-cimd) ・ [Orcaの分担と統合](orca.md#mcp-warnings-cimd)
+
+**E2Eは合計603件成功、失敗0件、対象外1件。** 通常実行は598件中593件成功、5件スキップ。スキップのうち公開CIMDの4件は、画像権限ありの4件と拒否の確認2件を加えた別実行で10件すべて成功した。残る1件は[ChromiumとFjallに限定したリンク試験](../../web/tests/e2e/document-links.spec.ts#L194)のPostgreSQL分。以下の個別試験と再実行はこの合計に加算していない。
+
+| 対象 | 変更と確認結果 |
+| --- | --- |
+| [API検証の遅延読み込み](../../web/src/auth/ApiTokenOptions.tsx#L185) | API設定で検証欄を表示するときにJSとCSSを取得する。Viteの初期JSは512.13 kBから483.26 kB、gzip後は160.49 kBから151.34 kBに減少。検証用JSは29.64 kB、CSSは0.33 kBに分離した。500 kBの警告しきい値は変更していない。 |
+| [読み込み中の画面操作](../../web/tests/e2e/external-api-options.spec.ts#L654) | 未表示時と検証方式が無効な場合のリクエストを確認。読み込み中の開き直しとPATの引き継ぎ、JS・CSSそれぞれの取得失敗と再試行を、両DBでChromium・Firefox・WebKitに切り替えて追加確認した。3操作 × 3ブラウザー × 2DBの18件が成功し、入力、見出しへのフォーカス、CSSの適用を確認した。 |
+| [Book検索](../../web/tests/book-search.browser.ts#L63) | 一時Cargoプロジェクトにルートの `Cargo.lock` をコピー。依存取得済みの環境でオンラインとオフライン、IPADICの有無を組み合わせた4件に成功した。コピー直後の内容は元と同一。Cargoが一時プロジェクト用に調整した後も、外部依存は辞書なし33件、あり126件ともルートと版が一致し、`pin-project-lite` は0.2.18。ルートのロックファイルに変更はない。 |
+| [Playwrightの色設定](../../web/playwright.config.ts#L5) | `NO_COLOR` が空でないときに試験プロセス内で `FORCE_COLOR=0` にそろえ、ワーカーへ競合する変数を渡さない。未指定・`NO_COLOR=1`・`FORCE_COLOR=1` をnpm経由と直接起動で試し、6条件で色設定の警告が消え、明示した色設定が反映された。Node.jsの警告全体を隠す設定は加えていない。 |
+| wasm-pack | 検証環境のツールを0.15.0から0.15.2に更新。WebとWASMを再ビルドし、更新通知が出ないことを確認した。 |
+
+### 公開HTTPSを使ったOAuth
+
+前回未確認だった公開CIMDの取得を、製品と同じ[権威サーバーの取得処理](../../crates/auth/src/oauth/cimd.rs#L422)で検証した。試験ごとにローカルHTTPSの権威・配信サーバーを起動した。公開したのは試験用のクライアント情報だけで、認可コードの受信先はループバックに置いた。`/etc/hosts`、製品側の証明書検証や接続先制限には変更を加えていない。
+
+- [自動配信](../../web/tests/e2e/cimd-tunnel.ts#L65)では両DBで1つの一時URLを共有する。DBごとに起動した試作では2件が公開確認の時間切れになった。一時URLが応答するまで約1分かかった回があり、配信開始を90秒まで確認するようにした。試験終了後にトンネルの停止を確認した。
+- [正常系8件](../../web/tests/e2e/oauth-cimd.spec.ts#L40)はREST・MCP × 文書のみ・画像付き × Fjall・PostgreSQL。公開情報の取得、同意、PKCE、別リソースへのアクセス拒否、画像原本の一致、更新での権限縮小、旧トークンと画像URIの拒否、接続解除を確認した。既存の公開URLを指定する方式でも同じ8件に成功した。
+- [拒否の確認2件](../../web/tests/e2e/oauth-cimd.spec.ts#L20)では各DBで未登録の戻り先に `invalid_client`、許可外の書き込み要求に `invalid_scope` が返った。どちらもHTTP 400でリダイレクトしなかった。
+- 補助処理だけの試験では、公開情報以外のパスとPOSTの404、配信遅延からの復帰、内容の不一致・接続プロセス終了時の後片付けを確認した。設定の競合と実行ファイルの不足は試験開始前に検出した。
+
+### 回帰試験と残った警告
+
+Rustは通常419件が成功。通常除外のうちPostgreSQL 11件、Moto 1件、辞書3件を個別に実行して成功した。残る1件は親試験が起動する子プロセス。書式検査、ネイティブ・WASM向けClippy、WASMの往復変換、Webの型検査と単体590件も成功した。MCP検索とRESTの照合はIPADICとIPADIC-NEologdを両DBで試し、4件成功した。
+
+- Node.js 24.22.1で[下書きの試験](../../web/tests/e2e/draft-store.spec.ts#L14)が `stripTypeScriptTypes` の実験的API警告を出した。今回の変更対象から外した。
+- `cargo install wasm-pack --version 0.15.2 --locked` の実行時だけ、ツールの配布用ロックファイルにある `pin-project-lite 0.2.17` が取り下げ済みとの警告が出た。更新後のプロジェクトのビルドでは出ていない。
+- Graphify 0.9.61で変更した7ファイルの反映を確認。8,477ノード・23,460辺（抽出22,161、推論1,299）、参照切れ0件。仮想ワークスペースのルート `Cargo.toml` は再抽出後も従来と同じく0ノードで、内容はファイルで確認した。
+
 <a id="document-resource-checks"></a>
 ## 文書の指定色・折りたたみと画像の取得（2026年12月19日）
 
@@ -16,7 +48,7 @@
 | MCP クライアント | 公式 TypeScript SDK `@modelcontextprotocol/sdk` 1.32.3 を一時環境に導入し、2025-11-25 で接続した。両 DB × ローカル保存・S3 互換保存（Moto）の4組で、空の一覧、文書内リンク、`resources/read`、`asset_get` を確認した。原本と縮小版の MIME と復号したバイト列がそれぞれ REST と一致した。 |
 | OpenAPI | [OpenAPI 3.2.0](external-api.openapi.json) の27パス・32操作・42スキーマを検査した。上記4組で、既定・全展開とリンク・ノードと画像情報なしの3種類の実応答を `AnnotatedDocument` と照合した。 |
 | 通信例 | [読み取り契約](document-api-contract.md)の REST 3要求と MCP 4要求を取り出し、ハンドルと版を試験データの値に置き換えて両 DB で実行した。Markdown を含む初回の応答全体と、画像の `resource_link` が例に一致した。 |
-| ブラウザーの検証画面 | [Chromium・Firefox・WebKit の試験](../../web/tests/e2e/external-api-options.spec.ts#L662)を両 DB で2回ずつ実施し、12件成功。表示画像をデコードし、方式・ツールの切替、トークンの消去、画面を閉じる操作で画像が消え、対応する Blob URL が破棄されることを確認した。 |
+| ブラウザーの検証画面 | [Chromium・Firefox・WebKit の試験](../../web/tests/e2e/external-api-options.spec.ts#L735)を両 DB で2回ずつ実施し、12件成功。表示画像をデコードし、方式・ツールの切替、トークンの消去、画面を閉じる操作で画像が消え、対応する Blob URL が破棄されることを確認した。 |
 | Rust・WASM | 通常419件成功。通常除外の16件のうち PostgreSQL 11件、Moto 1件、辞書3件も個別に成功した。残りは親試験が起動する通知用子プロセス。書式検査、全ターゲットと SSDF の WASM 向け Clippy（警告をエラー扱い）、WASM 往復変換も成功した。 |
 | Web・検索 | Web ビルド、テストを含む型検査、単体試験590件、辞書を使う MCP 試験8件、ブラウザーの Book 検索とネイティブ検索の照合に成功した。Vite の 500 kB を超えるチャンクの警告は変更前から出ている。 |
 
@@ -36,11 +68,13 @@ Chromium 159.0.8154.6 で試験利用者を新規登録し、ログアウト後�
 
 - REST と MCP で、折りたたみの省略・一段展開・全展開、文字色と背景色、節と閲覧セッション、検索を照合した。旧形式で内側の本文も取得できた。期待する版が違う場合、REST は HTTP 409 を返した。
 - MCP 2025-11-25 と 2025-06-18 で、画像権限がある場合に空の `resources/list` と文書内リンクを確認した。`resources/read` と `asset_get` の原本・縮小版は REST とバイト単位で一致した。文書読み取りのみの PAT では画像リンクが付かず、原本・縮小版の URL はともに HTTP 404 となった。
-- [API 設定画面](../../web/tests/e2e/external-api-options.spec.ts#L715)から画像権限付き PAT を発行し、HTTP と MCP の画像プレビュー、切替時の破棄、PAT の失効を確認した。別途発行した3件では失効前に HTTP 200 だった文書取得が失効後に HTTP 401 となり、MCP も HTTP 401 になった。試験利用者の有効な PAT が0件であることを確認してログアウトした。
+- [API 設定画面](../../web/tests/e2e/external-api-options.spec.ts#L788)から画像権限付き PAT を発行し、HTTP と MCP の画像プレビュー、切替時の破棄、PAT の失効を確認した。別途発行した3件では失効前に HTTP 200 だった文書取得が失効後に HTTP 401 となり、MCP も HTTP 401 になった。試験利用者の有効な PAT が0件であることを確認してログアウトした。
 
 ### OAuth の検証範囲
 
-- 公開 CIMD の URL は未指定。別途、[既存の認証試験](../../crates/auth/src/oauth/tests.rs#L106)と同じ方法でクライアント情報をキャッシュした試験専用の権威サーバーを一時的に作った。[OAuth のブラウザー試験](../../web/tests/e2e/oauth-cimd.spec.ts#L14)は REST・MCP × 両 DB × 画像権限あり・なしの8件に成功した。同意、PKCE、コード交換、画像の読取後に更新で権限を文書だけに絞る操作、旧画像リンクの拒否、失効を確認した。公開 HTTPS からの CIMD 取得は未検証。試験用のキャッシュ設定は製品に含めていない。
+以下は `df3fc242` 時点の記録。公開HTTPSからの取得は[後続の検証](#mcp-warnings-cimd)で確認した。
+
+- 公開 CIMD の URL は未指定。別途、[既存の認証試験](../../crates/auth/src/oauth/tests.rs#L106)と同じ方法でクライアント情報をキャッシュした試験専用の権威サーバーを一時的に作った。[OAuth のブラウザー試験](../../web/tests/e2e/oauth-cimd.spec.ts#L44)は REST・MCP × 両 DB × 画像権限あり・なしの8件に成功した。同意、PKCE、コード交換、画像の読取後に更新で権限を文書だけに絞る操作、旧画像リンクの拒否、失効を確認した。公開 HTTPS からの CIMD 取得は未検証。試験用のキャッシュ設定は製品に含めていない。
 
 ### 実装との対応
 
@@ -188,7 +222,7 @@ Chromium 159.0.8154.6 の仮想パスキーを使い、次の4構成それぞれ
 | 保存と外部出力 | `cargo xtask test-wasm` で既存7本文、保存要求のバイト一致、下書き、結合表、リンク、v6・v7を確認。[SSDF試験](../../crates/ssdf/tests/v7.rs)で旧版の拒否、キー、部分木、HTML・Markdown・平文出力を確認。OpenAPIの5要素、旧版の制限、キー要件、属性異常をJSON Schemaで検査 |
 | Web | `cargo xtask build` と変更した試験14ファイルのTypeScript型検査が成功。`npm --prefix web test` は444件成功、失敗・スキップともに0件 |
 | ブラウザー | 最終実装で[新機能](../../web/tests/e2e/v7-editor.spec.ts#L108)7件と[ブロック境界](../../web/tests/e2e/block-cursor.spec.ts#L55)19件を、FjallとPostgreSQLの両プロジェクトで実行。各26件、計52件成功。新機能はローカルHTTPSの権威・配信サーバーと各DBを使い、ブロック境界はViteで試験用画面を配信した |
-| 既存機能を含む回帰試験 | 統合版のFjall全273件で270件成功、公開CIMDの設定が必要な[OAuthの2件](../../web/tests/e2e/oauth-cimd.spec.ts#L12)をスキップ。残る1件は見出し開閉ボタンの追加で試験用CSSの指定がずれたため、見出し直後のコードを指定するよう修正。最終実装で上記52件に含めて成功を確認 |
+| 既存機能を含む回帰試験 | 統合版のFjall全273件で270件成功、公開CIMDの設定が必要な[OAuthの2件](../../web/tests/e2e/oauth-cimd.spec.ts#L11)をスキップ。残る1件は見出し開閉ボタンの追加で試験用CSSの指定がずれたため、見出し直後のコードを指定するよう修正。最終実装で上記52件に含めて成功を確認 |
 
 ### ローカルサーバーで確認した操作
 
@@ -210,7 +244,7 @@ Chromium 159.0.8154.6 の仮想パスキーを使い、次の4構成それぞれ
 | ビルドと単体試験 | `cargo xtask build`、変更した試験6ファイルの型検査、`npm --prefix web test` の414件が成功。[候補と検索条件](../../web/tests/link-search.test.ts)、[見出しの抽出](../../web/tests/link-outline.test.ts)、[貼り付けとの一致と履歴](../../web/tests/editor-picked-link.test.ts)を含む。 |
 | 一時HTTPS・Chromium | [検索から保存・移動、修復](../../web/tests/e2e/link-picker.spec.ts#L28)、[ウィンドウ操作](../../web/tests/e2e/link-window.spec.ts#L36)、[表の範囲選択](../../web/tests/e2e/editor.spec.ts#L1231)がFjallとPostgreSQL 18で各5件成功。ローカルに作成した試験用DBは終了時に削除した。 |
 | Chromium・Firefox・WebKit | Fjallでウィンドウ操作が各2件成功。パスキーの登録だけはChromiumで行い、FirefoxとWebKitでは同じ試験用セッションで画面を操作した。検索・再試行・Esc・閉じるボタン・本文の選択復元・幅360pxの表示を確認。 |
-| 回帰試験 | 実装中にPlaywrightのFjallプロジェクトを分割実行した。途中で終了した実行は未完了の試験を再実行し、266件のうち264件が成功。公開CIMDを用意していないため[OAuthの2件](../../web/tests/e2e/oauth-cimd.spec.ts#L8)はスキップした。統合後にリンク・編集・ウィンドウ関連の18件を再実行してすべて成功。各行の試験には重複がある。 |
+| 回帰試験 | 実装中にPlaywrightのFjallプロジェクトを分割実行した。途中で終了した実行は未完了の試験を再実行し、266件のうち264件が成功。公開CIMDを用意していないため[OAuthの2件](../../web/tests/e2e/oauth-cimd.spec.ts#L11)はスキップした。統合後にリンク・編集・ウィンドウ関連の18件を再実行してすべて成功。各行の試験には重複がある。 |
 
 「スプライトの生態」を編集し、「交換札」で検索した「スプライトの通貨」の文書全体と「交換札の仕組み」を選んだ。保存・再読み込み後、前者はページの先頭、後者は指定した見出しへ移動した。同じ見出しの閲覧URLを貼り付けても、表示は文書名、リンク先は同じ `sarcdoc:UUID#_FbFaMe64-c` になった。表では4セルを選び、文字のある3セルにリンクが付くこと、太字と空セルが保たれること、1回の取り消しで元の範囲に戻ることを確認した。
 

@@ -2,6 +2,8 @@
 
 リポジトリルートから操作する。RustとCargo、wasm32-unknown-unknownターゲット、wasm-pack、Node.js 24、npm、OpenSSLの開発ファイルと `req -addext` に対応するCLI、C/C++ツールチェーンとCMakeが必要。ブラウザはPasskeyに対応するものを使う。鍵ファイルを使う認証にはML-DSA-87対応のWebCryptoも必要になる。
 
+検証に使った wasm-pack は 0.15.2。`wasm-pack --version` で確認し、同じ版を導入する場合は `cargo install wasm-pack --version 0.15.2 --locked` を実行する。
+
 稼働中の環境を更新する場合は、[ビルド・配備・停止・再起動](deploy.md)の手順を使う。
 
 ## SSDF v9 への移行
@@ -263,7 +265,7 @@ npm --prefix web run test:e2e
 
 試験は `target/debug` のサーバー実行ファイルと `web/dist` を使う。サーバーの出力先を変更した場合は `SOUSARC_BIN_DIR` を設定する。一時ディレクトリ、ポート、開発用証明書、配送試験で使うSMTP受信箱は試験が用意する。PostgreSQLでは作成した試験専用スキーマを終了時に削除し、fjallでは一時DBを使う。片方だけ実行する場合は `npm --prefix web run test:e2e -- --project=fjall` または `npm --prefix web run test:e2e -- --project=postgresql` を使う。fjallだけならPostgreSQLの準備は不要。[Playwright設定](../../web/playwright.config.ts)・[試験用サーバーの起動処理](../../web/tests/e2e/harness.ts)
 
-公開CIMDを使うOAuth試験と辞書を指定するMCP検索の準備は、[外部APIのブラウザー試験](verify-external-api.md#両方のストレージでブラウザー試験を再現する)を参照。
+[公開CIMDを使うOAuth試験](verify-external-api.md#public-cimd)は、一時URLの自動配信か既存の公開URLを指定した場合に実行する。辞書を使う場合は[MCP検索の準備](verify-external-api.md#辞書を使うmcp検索を確認する)を参照。
 
 ### 画像挿入を試験する
 

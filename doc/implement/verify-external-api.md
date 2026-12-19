@@ -52,9 +52,7 @@ unset token
 
 以下の試験で、公開HTTPSのMCPと文書APIをfjallとPostgreSQLの両方で確認できます。リポジトリのルートで実行してください。PostgreSQLにはUTF-8の試験用DBとスキーマ作成権限のある利用者を用意し、`psql` を利用できる状態で `SOUSARC_TEST_DATABASE_URL` に接続URLを設定します。各試験は専用のスキーマを作り、終了時に削除します。fjallだけを試す場合は、試験コマンドに `--project=fjall` を追加できます。[全E2Eの準備](run.md#公開httpsのe2eを両方のdbで実行する)
 
-公開CIMDの試験には、`authorization_code` と `refresh_token` に対応し、`http://127.0.0.1/` を戻り先に登録した公開クライアントのメタデータURLを `SOUSARC_TEST_CIMD_URL` に設定します。戻り先のパスが `/` と異なる場合は `SOUSARC_TEST_CIMD_CALLBACK_PATH` も設定してください。メタデータURLを省略すると、その試験だけがスキップされます。
-
-画像の許可も確認する場合は、`documents:read images:read` が利用できるクライアントで `SOUSARC_TEST_CIMD_IMAGES=1` を指定します。同意した画像権限で原本を取得してから、更新時のスコープを `documents:read` に絞り、本文は引き続き読めて以前の画像 URI は使えなくなることを確かめます。
+[公開CIMDを使うOAuth試験](#public-cimd)は明示的に有効にします。既定ではトンネルを起動せず、公開CIMDが必要な試験をスキップします。
 
 ```bash
 npm --prefix web ci
@@ -72,6 +70,36 @@ npm --prefix web run test:e2e -- document-resources.spec.ts mcp-functional.spec.
 親子・タグ・双方向のローカルリンク、配信サーバー再起動後のハンドル再利用、HTTPS検証CLI、オプション画面のトークン管理も試験します。
 
 Firefox、WebKit、Chromiumでは、オプション画面からPATを発行し、MCPのツール一覧を取得して検索を実行します。画像権限のあるPATを使い、HTTPとMCPでのプレビュー表示と、画面の切替時に画像が破棄されることも確認します。公開CIMDを指定した場合は、文書APIとMCPのそれぞれで、メタデータ取得、ブラウザーでの同意、コード交換、トークン更新と接続解除を確認します。
+
+<a id="public-cimd"></a>
+### 公開HTTPSからクライアント情報を取得してOAuthを試す
+
+上のビルドとChromiumを用意します。[試験用クライアント](../../web/tests/e2e/oauth-cimd.spec.ts)がRESTとMCPを別々のリソースとして指定し、ブラウザーで同意を得て、PKCE（S256）で認可コードを交換します。戻り先には試験ごとに `127.0.0.1` の空きポートを割り当て、パス・発行者・`state` を照合します。画像権限を付けた場合は、原本を照合した後、更新時に権限を `documents:read` に絞ります。文書は読めても旧画像URIを使えないこと、接続解除後はアクセストークンも更新トークンも使えないことを確認します。
+
+#### 一時URLを自動で用意する
+
+[Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)を使う場合は `cloudflared` をPATH上に用意します。[検証した版は2026.12.2](https://github.com/cloudflare/cloudflared/releases/tag/2026.12.2)です。リポジトリの `target/test-tools/` に実行ファイルを置く場合も次の例で実行できます。
+
+```bash
+PATH="$PWD/target/test-tools:$PATH" SOUSARC_TEST_CIMD_TUNNEL=1 \
+  npm --prefix web run test:e2e -- oauth-cimd.spec.ts --project=fjall
+```
+
+`SOUSARC_TEST_DATABASE_URL` を設定して `--project=fjall` を外すと両DBを試せます。1つのDBにつき、REST・MCPと画像権限の有無を組み合わせた4件、未登録の戻り先と許可外の書き込み権限の拒否を調べる1件の計5件です。
+
+[一時配信の処理](../../web/tests/e2e/cimd-tunnel.ts)は、両DBで共有するURLを取得します。URLの発行を30秒まで待ち、その後90秒を目安に公開HTTPS経由の応答を確認します。`GET /client.json` の内容が試験用の公開メタデータと一致したら試験を始めます。他のパスやメソッドには404を返します。SousARCのサーバーとコールバックは別ポートのローカル接続で、トンネルには文書・画像・認可コード・トークンを送りません。試験終了時に配信とトンネルを停止します。
+
+この方式には外部への通信が必要です。`spawn cloudflared ENOENT` が出た場合はPATH、公開確認で時間切れになった場合はDNS・HTTPSとトンネルの接続を確認してください。権威サーバーは[公開アドレスとHTTPS証明書を検証](../../crates/auth/src/oauth/cimd.rs#L422)するため、`/etc/hosts` でループバックへ向けても公開CIMDの試験には使えません。
+
+#### 既存の公開CIMDを使う
+
+`SOUSARC_TEST_CIMD_TUNNEL` を外し、`SOUSARC_TEST_CIMD_URL` にクライアント自身の `client_id` と一致する公開HTTPSのメタデータURLを設定します。`authorization_code`、`refresh_token`、`documents:read` に対応し、`http://127.0.0.1/` を戻り先に登録した公開クライアントを使います。戻り先のパスが異なる場合は `SOUSARC_TEST_CIMD_CALLBACK_PATH` に `/callback` などを指定します。これらのURL・パスは一時配信との併用ができません。
+
+```bash
+npm --prefix web run test:e2e -- oauth-cimd.spec.ts
+# images:read も許可したクライアントで画像の取得と権限の縮小を確認する
+SOUSARC_TEST_CIMD_IMAGES=1 npm --prefix web run test:e2e -- oauth-cimd.spec.ts
+```
 
 ### 辞書を使うMCP検索を確認する
 
