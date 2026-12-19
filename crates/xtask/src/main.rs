@@ -16,7 +16,7 @@ mod verify_external_api;
 mod wizard;
 
 use anyhow::{Context, Result, bail, ensure};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use distribution::{Component, Operation, Options, Target};
 use std::{
   env, fs,
@@ -149,6 +149,13 @@ fn main() -> Result<ExitCode> {
   let interactive = env::args_os().nth(1).is_none()
     && io::stdin().is_terminal()
     && io::stdout().is_terminal();
+  if interactive && !tui::available() {
+    eprintln!(
+      "この端末では対話メニューと設定エディタを利用できません。TUI 対応端末で cargo xtask を実行するか、引数を指定してください。"
+    );
+    Cli::command().print_long_help()?;
+    return Ok(ExitCode::FAILURE);
+  }
   // Let Clap handle help and argument errors even outside the workspace.
   let task = if interactive {
     None
@@ -168,17 +175,7 @@ fn main() -> Result<ExitCode> {
     if let Some(task) = &task {
       return execute(&root, task).map(|_| ());
     }
-    if tui::available() {
-      return menu::run(&root);
-    }
-    if let Some(task) = interactive::choose_task(
-      &root,
-      io::stdin().lock(),
-      io::stdout().lock(),
-    )? {
-      execute(&root, &task)?;
-    }
-    Ok(())
+    menu::run(&root)
   })();
   #[cfg(target_os = "linux")]
   if task.as_ref().is_some_and(is_preview_startup)
@@ -405,6 +402,7 @@ fn check_absent(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use clap::ValueEnum;
 
   fn parse(args: &[&str]) -> Task {
     Cli::try_parse_from(
@@ -444,7 +442,7 @@ mod tests {
         dest: None
       }
     ));
-    for (_, component) in interactive::BUILD_TARGETS {
+    for &component in Component::value_variants() {
       assert!(
         matches!(parse(&["dev-build", component.label(), "--dest", "dev root", "--release"]), Task::DevBuild { component: selected, release: true, dest: Some(dest) } if selected == component && dest == Path::new("dev root"))
       );
@@ -452,7 +450,7 @@ mod tests {
     assert!(
       matches!(parse(&["prepare", "--out", "bundle"]), Task::Prepare { target: Target::All, release: false, out } if out == Path::new("bundle"))
     );
-    for (_, target) in interactive::TARGETS {
+    for &target in Target::value_variants() {
       assert!(
         matches!(parse(&["prepare", target.label(), "--out", "bundle", "--release"]), Task::Prepare { target: selected, release: true, out } if selected == target && out == Path::new("bundle"))
       );
@@ -472,7 +470,7 @@ mod tests {
       assert!(
         matches!(task, Task::Deploy { options, .. } | Task::Update(options) if options.target.is_none() && !options.release && options.from.is_none() && options.sha256.is_none() && options.dest == Path::new("production"))
       );
-      for (_, target) in interactive::TARGETS {
+      for &target in Target::value_variants() {
         assert!(
           matches!(parse(&[command, target.label(), "--dest", "production", "--release"]), Task::Deploy { options, .. } | Task::Update(options) if options.target == Some(target) && options.release)
         );

@@ -7,7 +7,7 @@ use crate::{
   Cli, Options, Target, Task,
   commands::{Check, ConfigAction, Scope, Systemd},
   compile::{BuildArgs, Resource},
-  execute, interactive, system_destination,
+  execute, system_destination,
   tui::{self, Flow, View, scroll::Scroll},
 };
 use anyhow::{Result, ensure};
@@ -126,6 +126,21 @@ impl<'a> Menu<'a> {
       debug: self.index(Page::Profile(Job::Compile)) == 1,
       release: false,
     }
+  }
+
+  fn compile_summary(&self) -> String {
+    let args = self.compile();
+    let resources = Resource::INDIVIDUAL
+      .into_iter()
+      .filter(|&r| args.selected(r))
+      .map(Resource::label)
+      .collect::<Vec<_>>()
+      .join("、");
+    format!(
+      "SousARCのコンパイル\n対象  {resources}\nプロファイル  {}\n出力先  {}\n実行環境は展開しません。",
+      if args.debug { "debug" } else { "release" },
+      args.output(self.root).display(),
+    )
   }
 
   fn installation(&self, job: Job) -> Task {
@@ -394,10 +409,7 @@ impl View for Menu<'_> {
         self.scroll.draw(
           frame,
           body,
-          &interactive::summary(
-            self.root,
-            &Task::Build(self.compile()),
-          ),
+          &self.compile_summary(),
           Color::Reset,
         );
         "Enter コンパイル   Esc 戻る   ↑↓ スクロール"
