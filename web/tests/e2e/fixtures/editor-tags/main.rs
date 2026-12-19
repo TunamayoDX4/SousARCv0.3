@@ -21,9 +21,11 @@ async fn main() -> Result<()> {
     Uuid::parse_str(&workshop)?,
     Uuid::parse_str(&book)?,
   );
-  // The harness sets cwd to its fresh config directory and supplies its private PG schema.
+  // The harness sets cwd to its isolated deployment root and supplies its private PG schema.
   let store = match backend.as_str() {
-    "fjall" => sousarc_fjall::open(Path::new("data"))?,
+    "fjall" => sousarc_fjall::open(Path::new(
+      "var/lib/sousarc/authority/db",
+    ))?,
     "postgresql" => {
       sousarc_postgres::open(&env::var("SOUSARC_QA_URL")?)
         .await?
