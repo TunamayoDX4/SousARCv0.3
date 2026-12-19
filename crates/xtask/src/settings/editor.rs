@@ -634,10 +634,12 @@ enum Presentation<'a> {
 
 impl<'a> Presentation<'a> {
   fn new(kind: &Kind, value: &'a str) -> Self {
-    if !display::visible_text(value)
-      || (matches!(kind, Kind::Environment)
-        && !display::visible_env(value))
-    {
+    let visible = match kind {
+      Kind::Text => display::confirmable_input(value),
+      Kind::Environment => display::visible_env(value),
+      _ => display::visible_text(value),
+    };
+    if !visible {
       Self::Retained(value)
     } else if value.is_empty() {
       Self::Empty
@@ -829,6 +831,9 @@ impl EditField {
     let enter = press && key.code == KeyCode::Enter;
     match &mut self.mode {
       Mode::Input(input) if enter => {
+        if !display::confirmable_input(input.value()) {
+          return Err(tui::INVALID_INPUT);
+        }
         return Ok(Some(input.value().to_owned()));
       }
       Mode::Socket {
@@ -907,19 +912,16 @@ impl EditField {
       );
     }
     if matches!(self.mode, Mode::Retained) {
-      if !press {
-        return Ok(None);
+      if press && matches!(key.code, KeyCode::Char(_)) {
+        let mut replacement = Input::default();
+        if tui::edit(&mut replacement, key)? {
+          self.mode = Mode::Input(replacement);
+        }
       }
-      match key.code {
-        KeyCode::Char('u' | 'U') if tui::control(key) => {}
-        KeyCode::Char(ch)
-          if !tui::control(key) && !ch.is_control() => {}
-        _ => return Ok(None),
-      }
-      self.mode = Mode::Input(Input::default());
+      return Ok(None);
     }
     if let Some(input) = self.input() {
-      tui::edit(input, key);
+      tui::edit(input, key)?;
     }
     // Erasing a tentative replacement restores the placeholder. Ctrl+U
     // remains the explicit way to remove a previously hidden value.
@@ -956,7 +958,7 @@ impl EditField {
     match &self.mode {
       Mode::Retained | Mode::Input(_) => {
         if let Mode::Input(input) = &self.mode {
-          draw_entry(frame, body, input);
+          tui::draw_input(frame, body, input);
         } else {
           let shown = Presentation::new(
             &self.field.kind,
@@ -1001,11 +1003,11 @@ impl EditField {
           );
           // Draw the focused input last so its cursor wins.
           if *port_active {
-            draw_entry(frame, ip_area, ip);
-            draw_entry(frame, port_area, port);
+            tui::draw_input(frame, ip_area, ip);
+            tui::draw_input(frame, port_area, port);
           } else {
-            draw_entry(frame, port_area, port);
-            draw_entry(frame, ip_area, ip);
+            tui::draw_input(frame, port_area, port);
+            tui::draw_input(frame, ip_area, ip);
           }
         } else {
           let (label, input) = if *port_active {
@@ -1014,7 +1016,7 @@ impl EditField {
             ("IP アドレス (IPv4 / IPv6)", ip)
           };
           let area = socket_area(frame, body, label, 0, true);
-          draw_entry(frame, area, input);
+          tui::draw_input(frame, area, input);
         }
       }
       Mode::Choices { values, selected } => draw_options(
@@ -1092,28 +1094,6 @@ fn parse_socket(ip: &str, port: u16) -> Option<SocketAddr> {
   } else {
     // SocketAddrV6 also accepts numeric IPv6 scope IDs.
     format!("[{ip}]:{port}").parse().ok()
-  }
-}
-
-fn draw_entry(
-  frame: &mut Frame<'_>,
-  area: Rect,
-  input: &Input,
-) {
-  if area.height >= 3 && area.width >= 3 {
-    tui::draw_input(frame, area, input);
-  } else if area.height > 0 && area.width > 0 {
-    let width = usize::from(area.width - 1);
-    let scroll = input.visual_scroll(width);
-    let cursor =
-      input.visual_cursor().saturating_sub(scroll).min(width)
-        as u16;
-    frame.render_widget(
-      Paragraph::new(display::label(input.value()))
-        .scroll((0, u16::try_from(scroll).unwrap_or(u16::MAX))),
-      area,
-    );
-    frame.set_cursor_position((area.x + cursor, area.y));
   }
 }
 

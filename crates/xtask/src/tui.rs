@@ -1,5 +1,6 @@
 pub(crate) mod scroll;
 mod selection;
+use crate::display;
 use anyhow::{Context, Result};
 use ratatui::{
   Frame, Terminal,
@@ -244,13 +245,35 @@ pub(crate) fn control(key: KeyEvent) -> bool {
     && !key.modifiers.contains(KeyModifiers::ALT)
 }
 
-pub(crate) fn edit(input: &mut Input, key: KeyEvent) -> bool {
+pub(crate) const INVALID_INPUT: &str = "認証情報、PEM 本文、制御文字は入力できません。URL のホストとポートも確認してください。";
+
+// Removing a marker in the middle could expose its entire tail.
+// Backspacing from the end (including undoing a replacement) and
+// clearing the line are safe because the tail disappears first.
+fn preserves_mask(before: &str, after: &str) -> bool {
+  if before.starts_with(after) {
+    return true;
+  }
+  if !display::visible_text(before) {
+    return !display::visible_text(after);
+  }
+  display::visible_input(before)
+    || !display::visible_input(after)
+}
+
+pub(crate) fn edit(
+  input: &mut Input,
+  key: KeyEvent,
+) -> Result<bool, &'static str> {
   let control = control(key);
   let request = match key.code {
     KeyCode::Char('u' | 'U') if control => {
       InputRequest::DeleteLine
     }
-    KeyCode::Char(ch) if !control && !ch.is_control() => {
+    KeyCode::Char(ch) if !control => {
+      if ch.is_control() {
+        return Err("制御文字は入力できません。");
+      }
       InputRequest::InsertChar(ch)
     }
     KeyCode::Left => InputRequest::GoToPrevChar,
@@ -259,15 +282,26 @@ pub(crate) fn edit(input: &mut Input, key: KeyEvent) -> bool {
     KeyCode::End => InputRequest::GoToEnd,
     KeyCode::Backspace => InputRequest::DeletePrevChar,
     KeyCode::Delete => InputRequest::DeleteNextChar,
-    _ => return false,
+    _ => return Ok(false),
   };
-  input.handle(request);
-  true
+  if display::visible_input(input.value()) {
+    input.handle(request);
+  } else {
+    let mut next = input.clone();
+    next.handle(request);
+    if !preserves_mask(input.value(), next.value()) {
+      return Err(
+        "非表示の内容は Ctrl+U で消去してから入力し直してください。",
+      );
+    }
+    *input = next;
+  }
+  Ok(true)
 }
 
 pub(crate) fn paste(input: &mut Input, text: &str) -> bool {
   let text = text.trim_end_matches(['\r', '\n']);
-  if !crate::display::visible_text(text) {
+  if !display::visible_text(text) {
     return false;
   }
   let mut next = input.clone();
@@ -275,7 +309,9 @@ pub(crate) fn paste(input: &mut Input, text: &str) -> bool {
     next.handle(InputRequest::InsertChar(ch));
   }
   // A pasted fragment can complete a sensitive value already in the input.
-  if !crate::display::visible_text(next.value()) {
+  if !display::visible_text(next.value())
+    || !preserves_mask(input.value(), next.value())
+  {
     return false;
   }
   *input = next;
@@ -356,14 +392,25 @@ pub(crate) fn draw_input(
   area: Rect,
   input: &Input,
 ) {
-  let [field, _] = Layout::vertical([
-    Constraint::Length(3),
-    Constraint::Min(0),
-  ])
-  .areas(area);
-  let block = Block::bordered()
-    .border_style(Style::new().fg(Color::Cyan));
-  let inside = block.inner(field);
+  let inside = if area.height >= 3 && area.width >= 3 {
+    let field = Rect { height: 3, ..area };
+    let block = Block::bordered()
+      .border_style(Style::new().fg(Color::Cyan));
+    let inside = block.inner(field);
+    frame.render_widget(block, field);
+    inside
+  } else {
+    area
+  };
+  if inside.width == 0 || inside.height == 0 {
+    return;
+  }
+  if !display::visible_input(input.value()) {
+    // Keep the placeholder fixed even for long values and tiny
+    // terminals. Neither scroll nor position the cursor by length.
+    frame.render_widget(display::HIDDEN, inside);
+    return;
+  }
   let width = usize::from(inside.width.saturating_sub(1));
   let scroll = input.visual_scroll(width);
   let scroll_columns =
@@ -372,12 +419,8 @@ pub(crate) fn draw_input(
     input.visual_cursor().saturating_sub(scroll).min(width)
       as u16;
   frame.render_widget(
-    Paragraph::new(crate::display::label(input.value()))
-      .block(block)
-      .scroll((0, scroll_columns)),
-    field,
+    Paragraph::new(input.value()).scroll((0, scroll_columns)),
+    inside,
   );
-  if inside.width > 0 && inside.height > 0 {
-    frame.set_cursor_position((inside.x + cursor, inside.y));
-  }
+  frame.set_cursor_position((inside.x + cursor, inside.y));
 }

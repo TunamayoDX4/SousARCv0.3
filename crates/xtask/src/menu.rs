@@ -218,6 +218,10 @@ impl<'a> Menu<'a> {
     let page = self.page();
     if let Input(field) = page {
       ensure!(
+        display::confirmable_input(self.value(field)),
+        tui::INVALID_INPUT
+      );
+      ensure!(
         field.optional() || !self.value(field).is_empty(),
         "パスを入力してください。"
       );
@@ -381,7 +385,9 @@ impl View for Menu<'_> {
       }
       _ => match page {
         Page::Input(field) => {
-          tui::edit(self.inputs.entry(field).or_default(), key);
+          let input = self.inputs.entry(field).or_default();
+          self.error =
+            tui::edit(input, key).err().map(String::from);
         }
         Page::Help | Page::Review | Page::Complete(_) => {
           self.scroll.key(key.code);
@@ -462,3 +468,33 @@ impl View for Menu<'_> {
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn unsafe_input_cannot_launch_a_menu_task() {
+  use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+  let mut menu = Menu::new(Path::new("example"));
+  let page = Page::Input(Field::Path(Job::Create));
+  menu.open(page);
+  let key =
+    |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+  for value in [
+    "demo://user:FAKE_AUTH@example.test",
+    "-----BEGIN PRIVATE KEY-----FAKE_BODY",
+  ] {
+    for ch in value.chars() {
+      menu.event(key(KeyCode::Char(ch)));
+    }
+    assert!(menu.event(key(KeyCode::Enter)).is_none());
+    assert_eq!(menu.page(), page);
+    assert!(menu.error.is_some());
+    menu.event(Event::Key(KeyEvent::new(
+      KeyCode::Char('u'),
+      KeyModifiers::CONTROL,
+    )));
+  }
+  menu.event(Event::Paste("設定/例".into()));
+  assert!(matches!(
+    menu.event(key(KeyCode::Enter)),
+    Some(Some(Task::Config(ConfigAction::Create { .. })))
+  ));
+}

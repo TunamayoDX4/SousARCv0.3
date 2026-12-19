@@ -654,12 +654,200 @@ fn confirm(editor: &mut Editor<'_>) -> String {
   };
   let file = files.into_iter().next().unwrap();
   sousarc_config::validate(
-    Role::Authority,
+    file.source.role,
     &file.source.path,
     &file.text,
   )
   .unwrap();
   file.text
+}
+
+#[test]
+fn typed_secrets_stay_hidden_in_every_frame_and_cannot_replace_tls_paths()
+ {
+  let text = template();
+  let mut draft = authority_draft(&text);
+  let mut editor = Editor::new(&mut draft, "設定", |_| Ok(()));
+  for value in [
+    "demo://user:FAKE_AUTH@example.test/k.pem",
+    "demo://user:FAKE_AUTH",
+    "demo://FAKE_USER@example.test",
+    "https://example.test/path?token=FAKE_QUERY",
+    "-----BEGIN PRIVATE KEY-----FAKE_BODY",
+    "path\x1bFAKE_CONTROL",
+  ] {
+    open(&mut editor, "authority.key");
+    ctrl(&mut editor, 'u');
+    for (i, ch) in value.char_indices() {
+      key(&mut editor, KeyCode::Char(ch));
+      let prefix = &value[..i + ch.len_utf8()];
+      for height in [4, 14] {
+        let frame = render(&editor, 80, height);
+        assert!(!frame.contains("FAKE"), "{frame}");
+        if prefix.contains("://")
+          || prefix.contains("-----BEGIN ")
+        {
+          assert!(frame.contains(display::HIDDEN), "{frame}");
+        }
+      }
+    }
+    key(&mut editor, KeyCode::Enter);
+    assert!(matches!(editor.screen, Screen::Edit(_)));
+    assert!(!editor.dirty);
+    if editor.notice.is_some() {
+      key(&mut editor, KeyCode::Enter);
+    }
+    key(&mut editor, KeyCode::Esc);
+    assert_eq!(confirm(&mut editor), text);
+  }
+}
+
+#[test]
+fn hidden_tls_path_survives_rejected_paste_and_undone_replacement()
+ {
+  let text = template().replace(
+    "tls/authority.key",
+    "demo://demo:FAKE_ORIGINAL@example.test/k.pem",
+  );
+  let mut draft = authority_draft(&text);
+  let mut editor = Editor::new(&mut draft, "設定", |_| Ok(()));
+  open(&mut editor, "authority.key");
+  key(&mut editor, KeyCode::Char('\x1b'));
+  assert!(editor.notice.is_some());
+  key(&mut editor, KeyCode::Esc);
+  assert!(render(&editor, 80, 14).contains("元の値を保持"));
+  for value in [
+    "demo://user:FAKE_AUTH@example.test/k.pem",
+    "-----BEGIN PRIVATE KEY-----FAKE_BODY",
+    "name\x1bFAKE_CONTROL",
+  ] {
+    paste(&mut editor, value);
+    assert!(editor.notice.is_some());
+    assert!(!render(&editor, 80, 14).contains("FAKE"));
+    key(&mut editor, KeyCode::Esc);
+    assert!(render(&editor, 80, 14).contains("元の値を保持"));
+  }
+  let prefix = "demo://user:FAKE_AUTH";
+  for ch in prefix.chars() {
+    key(&mut editor, KeyCode::Char(ch));
+  }
+  paste(&mut editor, "@example.test/k.pem");
+  assert!(editor.notice.is_some());
+  key(&mut editor, KeyCode::Enter);
+  assert!(!render(&editor, 80, 14).contains("FAKE"));
+  for _ in prefix.chars() {
+    key(&mut editor, KeyCode::Backspace);
+  }
+  assert!(render(&editor, 80, 14).contains("元の値を保持"));
+  key(&mut editor, KeyCode::Enter);
+  assert_eq!(confirm(&mut editor), text);
+}
+
+#[test]
+fn editing_a_marker_cannot_unmask_the_rest_of_a_secret() {
+  for (prefix, tail) in [
+    ("demo:", "//user:FAKE_AUTH"),
+    ("demo:", "//user:1234"),
+    ("demo:", "//user:FAKE_AUTH@example.test"),
+    ("-", "----BEGIN PRIVATE KEY-----FAKE_BODY"),
+  ] {
+    let text = template();
+    let mut draft = authority_draft(&text);
+    let mut editor =
+      Editor::new(&mut draft, "設定", |_| Ok(()));
+    open(&mut editor, "authority.key");
+    ctrl(&mut editor, 'u');
+    for ch in prefix.chars().chain(tail.chars()) {
+      key(&mut editor, KeyCode::Char(ch));
+    }
+    key(&mut editor, KeyCode::Home);
+    for _ in prefix.chars() {
+      key(&mut editor, KeyCode::Right);
+    }
+    key(&mut editor, KeyCode::Delete);
+    assert!(editor.notice.is_some());
+    key(&mut editor, KeyCode::Esc);
+    assert!(render(&editor, 80, 14).contains(display::HIDDEN));
+    paste(&mut editor, "x");
+    assert!(editor.notice.is_some());
+    key(&mut editor, KeyCode::Esc);
+    assert!(render(&editor, 80, 14).contains(display::HIDDEN));
+    key(&mut editor, KeyCode::Esc);
+    assert_eq!(confirm(&mut editor), text);
+  }
+}
+
+#[test]
+fn safe_text_ports_and_ipv6_can_be_confirmed_after_rejection() {
+  let text = template();
+  let mut draft = authority_draft(&text);
+  let mut editor = Editor::new(&mut draft, "設定", |_| Ok(()));
+  open(&mut editor, "authority.key");
+  ctrl(&mut editor, 'u');
+  paste(&mut editor, "demo://user:1234");
+  assert!(render(&editor, 80, 14).contains(display::HIDDEN));
+  key(&mut editor, KeyCode::Char('@'));
+  key(&mut editor, KeyCode::Enter);
+  assert!(editor.notice.is_some());
+  key(&mut editor, KeyCode::Enter);
+  ctrl(&mut editor, 'u');
+  let path = "鍵/テスト:user@example.test.pem";
+  for ch in path.chars() {
+    key(&mut editor, KeyCode::Char(ch));
+  }
+  assert!(render(&editor, 80, 14).contains(path));
+  key(&mut editor, KeyCode::Enter);
+
+  open(&mut editor, "auth.rp_id");
+  ctrl(&mut editor, 'u');
+  paste(&mut editor, "example.test");
+  key(&mut editor, KeyCode::Enter);
+  open(&mut editor, "auth.public_origin");
+  ctrl(&mut editor, 'u');
+  let origin = "https://app.example.test:9443";
+  for ch in origin.chars() {
+    key(&mut editor, KeyCode::Char(ch));
+  }
+  key(&mut editor, KeyCode::Enter);
+  assert!(render(&editor, 110, 50).contains(origin));
+  open(&mut editor, "authority.listen");
+  ctrl(&mut editor, 'u');
+  for ch in "2001:db8::1".chars() {
+    key(&mut editor, KeyCode::Char(ch));
+  }
+  key(&mut editor, KeyCode::Enter);
+  ctrl(&mut editor, 'u');
+  paste(&mut editor, "10443");
+  key(&mut editor, KeyCode::Enter);
+  let updated = confirm(&mut editor);
+  for value in [path, origin, "[2001:db8::1]:10443"] {
+    assert!(updated.contains(value));
+  }
+}
+
+#[test]
+fn ipv6_origin_can_be_completed_across_keys_and_paste() {
+  let content = crate::config::tables().unwrap().1;
+  let mut draft =
+    crate::settings::draft::Draft::new(vec![Source {
+      role: Role::Content,
+      path: "content-server.toml".into(),
+      original: Some(toml::to_string_pretty(&content).unwrap()),
+    }])
+    .unwrap();
+  let mut editor = Editor::new(&mut draft, "設定", |_| Ok(()));
+  open(&mut editor, "content.authority_url");
+  ctrl(&mut editor, 'u');
+  paste(&mut editor, "https://[2001:");
+  for ch in "db8::1]:".chars() {
+    key(&mut editor, KeyCode::Char(ch));
+  }
+  paste(&mut editor, "9443");
+  assert!(render(&editor, 80, 14).contains(display::HIDDEN));
+  key(&mut editor, KeyCode::Enter);
+  let url = "https://[2001:db8::1]:9443";
+  assert!(render(&editor, 110, 32).contains(url));
+  assert!(confirm(&mut editor).contains(url));
 }
 
 #[test]

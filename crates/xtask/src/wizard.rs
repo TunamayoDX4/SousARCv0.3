@@ -130,7 +130,7 @@ impl Wizard {
     let next = match self.step() {
       Step::Directory => {
         if self.directory.value().is_empty()
-          || !display::visible_text(self.directory.value())
+          || !display::confirmable_input(self.directory.value())
         {
           return self
             .invalid("設定の出力先を入力してください。");
@@ -166,7 +166,8 @@ impl Wizard {
       },
       Step::TlsPath(field) => {
         let path = self.tls_paths[&field].value();
-        if path.is_empty() || !display::visible_text(path) {
+        if path.is_empty() || !display::confirmable_input(path)
+        {
           return self
             .invalid("PEM ファイルのパスを入力してください。");
         }
@@ -236,10 +237,12 @@ impl Wizard {
       }
       _ => {}
     }
-    if let Some(input) = self.input_mut()
-      && tui::edit(input, key)
-    {
-      self.error = None;
+    if let Some(input) = self.input_mut() {
+      match tui::edit(input, key) {
+        Ok(true) => self.error = None,
+        Ok(false) => {}
+        Err(message) => return self.invalid(message),
+      }
     }
     Navigation::Continue
   }
@@ -507,6 +510,32 @@ mod tests {
       );
     }
     Ok(())
+  }
+
+  #[test]
+  fn tls_input_masks_partial_urls_and_rejects_credentials() {
+    let mut wizard = Wizard::new("demo");
+    wizard.history.push(Step::TlsMode);
+    press(&mut wizard, KeyCode::Enter);
+    let step = wizard.step();
+    clear(&mut wizard);
+    for ch in "demo://user:FAKE_AUTH".chars() {
+      press(&mut wizard, KeyCode::Char(ch));
+      assert!(!screen(&wizard).contains("FAKE"));
+    }
+    press(&mut wizard, KeyCode::Enter);
+    assert_eq!(wizard.step(), step);
+    assert!(wizard.error.is_some());
+    for ch in "@example.test/k.pem".chars() {
+      press(&mut wizard, KeyCode::Char(ch));
+    }
+    press(&mut wizard, KeyCode::Enter);
+    assert_eq!(wizard.step(), step);
+    assert!(!screen(&wizard).contains("FAKE"));
+    clear(&mut wizard);
+    wizard.paste("証明書/demo.pem");
+    press(&mut wizard, KeyCode::Enter);
+    assert_ne!(wizard.step(), step);
   }
 
   #[test]
