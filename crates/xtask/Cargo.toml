@@ -6,7 +6,10 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-clap = { version = "4", features = ["derive"] }
+clap.workspace = true
+sousarc-layout.workspace = true
+sha2.workspace = true
+time = { version = "0.3", features = ["formatting"] }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde.workspace = true
@@ -21,6 +24,7 @@ uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+nix.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 sousarc-transport = { path = "../transport" }

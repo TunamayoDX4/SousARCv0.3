@@ -10,6 +10,7 @@ dist/
 dist-ssr/
 build/
 target/
+.sousarc/
 coverage/
 .vite/
 .cache/
