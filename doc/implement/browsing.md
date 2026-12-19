@@ -49,6 +49,8 @@
 
 MCPの本文・節・ノードは既定でMarkdown、検索・索引・一覧・現在地はMarkdownと構造化JSONを返します。format には markdown、text、json、json_markdown を指定できます。本文・節・ノードの `json_markdown` では、Markdown本文に加えて、解決した文書のUUID、ハンドル、版を `structuredContent` から取得できます。HTML出力も利用できます。RESTの索引は既定がJSONで、format=markdown または text も指定できます。RESTの文書 export は既定がMarkdownです。
 
+現在地の本文、節、ノードにも [`annotated`](document-api-contract.md) を使えます。例えば `GET /sessions/{code}/current/export?format=annotated&part=node&node={n}` と MCP の `get_node` に `{"session_code":"<code>","node":"<n>","format":"annotated"}` を渡す操作は同じノードを選びます。`expected_revision` には文書の版を使います。現在地の移動に使うセッションの `base_revision` とは別の値です。画像のリンクには取得時の文書ハンドル・版・挿入位置が入り、現在地を動かしても参照先は変わりません。
+
 RESTの索引をMarkdownまたは平文で読む場合は、応答ヘッダー `X-SousARC-Total` で対象件数、`X-SousARC-Next-Cursor` で次ページを確認できます。
 
 ## 索引とMCPサーバーの実装

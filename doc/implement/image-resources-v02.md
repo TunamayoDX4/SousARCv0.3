@@ -1,6 +1,6 @@
 # SousARC v0.2 で文書から画像を取得する仕組み
 
-[現状比較](document-api-review.md) ・ [v0.3 への統合案](document-api-extension.md)
+[v0.3 の実装](document-api-contract.md) ・ [拡張前の比較](document-api-review.md) ・ [v0.3 への統合案](document-api-extension.md)
 
 2026年12月19日に `/work/01.dev/01.tool/sousarc/sousarc_v0.2` のコミット `e83d23b56a26c438b2436c1d40a625e4568b19c7` を調査した。以下のファイル名と行番号はすべてこの版のルートからの相対位置。作業中の変更は含めていない。旧版はソースと既存テストで確認し、サーバーは起動していない。
 

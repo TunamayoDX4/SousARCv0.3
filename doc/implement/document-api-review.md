@@ -1,6 +1,8 @@
 # 表・装飾・折りたたみ・画像を API と MCP から読む
 
-**現状調査（2026年12月19日）**　SousARC v0.3 `defc13736e24845a80075bf6dd353fcb7592f04e` の Web 本体、SSDF v9、権威・コンテンツ提供サーバーが対象。GUI モックや将来の仕様案は実装に数えない。
+[拡張後の契約と取得例](document-api-contract.md) ・ [公開 API](external-api.md)
+
+**拡張前の調査（2026年12月19日）**　SousARC v0.3 `defc13736e24845a80075bf6dd353fcb7592f04e` の Web 本体、SSDF v9、権威・コンテンツ提供サーバーが対象。GUI モックや将来の仕様案は実装に数えない。
 
 [旧版の画像取得手順](image-resources-v02.md) ・ [次の実装に向けた統合案と受入条件](document-api-extension.md) ・ [外部 API の操作一覧](external-api.md) ・ [OpenAPI](external-api.openapi.json)
 

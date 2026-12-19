@@ -2,7 +2,7 @@
 
 ## 表・装飾・画像の API と MCP（2026年12月19日）
 
-[現状サマリ](document-api-review.md)で、WYSIWYG から保存した情報が REST・MCP のどの形式に残るか、キーで部分取得する方法を確認できる。[v0.2 の画像リソース調査](image-resources-v02.md)と[未実装の統合案](document-api-extension.md)には、折りたたみ範囲を省いて読む方法と画像を個別に取得するための検討事項をまとめた。
+[文書と画像の読み取り契約](document-api-contract.md)では、表や本文に指定した色の確認、折りたたみの部分取得、REST と MCP での原本・縮小版の取得を説明する。[拡張前の調査](document-api-review.md) ・ [v0.2 の画像リソース調査](image-resources-v02.md) ・ [設計と受入条件](document-api-extension.md)
 
 ## masterからの機能別差分
 
