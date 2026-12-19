@@ -1,0 +1,358 @@
+use super::*;
+use std::{fs, process::Command as ProcessCommand};
+
+struct TestConfig {
+  _dir: tempfile::TempDir,
+  layout: Layout,
+}
+
+impl TestConfig {
+  fn write(text: &str) -> Self {
+    let dir = tempfile::tempdir().unwrap();
+    let layout = Layout::new(dir.path(), Role::Authority);
+    fs::create_dir_all(layout.config_dir()).unwrap();
+    fs::create_dir_all(layout.db()).unwrap();
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      fs::set_permissions(
+        layout.db(),
+        fs::Permissions::from_mode(0o700),
+      )
+      .unwrap();
+    }
+    fs::create_dir_all(layout.images()).unwrap();
+    fs::write(layout.config(), text).unwrap();
+    Self { _dir: dir, layout }
+  }
+}
+
+fn settings(
+  authority: &str,
+  storage: &str,
+  auth: &str,
+) -> String {
+  format!(
+    r#"
+[authority]
+listen = "127.0.0.1:0"
+cert = "cert.pem"
+key = "key.pem"
+client_ca = "client-ca.pem"
+{authority}
+[storage]
+{storage}
+[auth]
+public_origin = "https://localhost:8443"
+rp_id = "localhost"
+{auth}
+"#
+  )
+}
+
+const FJALL: &str = "driver = \"fjall\"";
+
+async fn assert_failure(
+  config: &TestConfig,
+  setting: &str,
+  cause: &str,
+) {
+  for command in [
+    Command::Serve,
+    Command::Reindex {
+      owner: "user".into(),
+    },
+    Command::SeedSprites {
+      owner: "user".into(),
+      fresh_keys: false,
+    },
+  ] {
+    let error =
+      run(command, config.layout.clone()).await.unwrap_err();
+    let diagnostic = error
+      .downcast_ref::<StartupError>()
+      .unwrap()
+      .to_string();
+    assert!(
+      diagnostic.contains(&format!(
+        "設定ファイル　{}",
+        config.layout.config().display()
+      )),
+      "{diagnostic}"
+    );
+    assert!(
+      diagnostic.contains(&format!("設定項目　{setting}")),
+      "{diagnostic}"
+    );
+    assert!(diagnostic.contains(cause), "{diagnostic}");
+    assert!(
+      !diagnostic.contains("private-value"),
+      "{diagnostic}"
+    );
+    assert!(
+      !diagnostic
+        .contains("SOUSARC_AUTHORITY_TEST_DATABASE_URL_"),
+      "{diagnostic}"
+    );
+    assert!(
+      fs::read_dir(config.layout.db())
+        .unwrap()
+        .next()
+        .is_none()
+    );
+  }
+}
+
+#[tokio::test]
+async fn validates_browsing_limits_before_opening_storage() {
+  for (value, key, cause) in [
+    (
+      "session_idle_seconds = 0",
+      "authority.session_idle_seconds",
+      "範囲",
+    ),
+    (
+      "session_max_idle_seconds = \"private-value\"",
+      "authority.session_max_idle_seconds",
+      "型",
+    ),
+    (
+      "session_idle_seconds = 2\nsession_max_idle_seconds = 1",
+      "authority.session_idle_seconds / authority.session_max_idle_seconds",
+      "無操作期限が上限を超えています",
+    ),
+    (
+      "session_max_idle_seconds = 1",
+      "authority.session_idle_seconds / authority.session_max_idle_seconds",
+      "無操作期限が上限を超えています",
+    ),
+    (
+      "max_document_bytes = 0",
+      "authority.max_document_bytes",
+      "文書の展開上限がゼロです",
+    ),
+  ] {
+    let config = TestConfig::write(&settings(value, FJALL, ""));
+    assert_failure(&config, key, cause).await;
+  }
+}
+
+#[tokio::test]
+async fn identifies_conditional_smtp_errors_in_toml() {
+  let mail = "smtp_host = \"localhost\"\nsmtp_tls = false\nmail_from = \"user@example.test\"";
+  let config = TestConfig::write(&settings(
+    "",
+    FJALL,
+    &format!(
+      "email_delivery_enabled = true\nsmtp_port = \"private-value\"\n{mail}",
+    ),
+  ));
+  assert_failure(&config, "auth.smtp_port", "型").await;
+  let config = TestConfig::write(&settings(
+    "",
+    FJALL,
+    &format!("email_delivery_enabled = true\n{mail}",),
+  ));
+  assert_failure(&config, "auth.smtp_port", "必須").await;
+  let config = TestConfig::write(&settings(
+    "",
+    &format!(
+      "driver = \"postgresql\"\nurl_env = \"SOUSARC_AUTHORITY_TEST_DATABASE_URL_{}\"",
+      uuid::Uuid::now_v7()
+    ),
+    &format!(
+      "email_delivery_enabled = false\nsmtp_port = \"private-value\"\n{mail}",
+    ),
+  ));
+  assert_failure(
+    &config,
+    "storage.url_env",
+    "環境変数が設定されていません",
+  )
+  .await;
+}
+
+#[tokio::test]
+async fn legacy_storage_paths_are_rejected_before_opening_any_db()
+ {
+  for path in [
+    "\"private-value\"",
+    "123",
+    "{ old = \"private-value\" }",
+  ] {
+    let config = TestConfig::write(&settings(
+      "",
+      &format!("{FJALL}\npath = {path}"),
+      "",
+    ));
+    assert_failure(&config, "storage.path", "移行").await;
+    assert!(
+      !config
+        .layout
+        .config_dir()
+        .join("private-value")
+        .exists()
+    );
+  }
+}
+
+#[tokio::test]
+async fn invalid_dictionary_and_image_paths_precede_db_opening()
+{
+  let config = TestConfig::write(&settings(
+    "search_dictionary = \"../private-value\"",
+    FJALL,
+    "",
+  ));
+  assert_failure(
+    &config,
+    "authority.search_dictionary",
+    "辞書の指定が不正",
+  )
+  .await;
+
+  let config = TestConfig::write(&format!(
+    "{}\n[images.storages.local]\nkind = \"filesystem\"\nroot = \"private-value\"",
+    settings("", FJALL, ""),
+  ));
+  assert_failure(&config, "images", "画像の保存先").await;
+  assert!(
+    !config
+      .layout
+      .config_dir()
+      .join("private-value")
+      .exists()
+  );
+}
+
+#[tokio::test]
+async fn tls_and_dictionary_use_their_deployed_directories() {
+  let config = TestConfig::write(&settings("", FJALL, ""));
+  let error = run(Command::Serve, config.layout.clone())
+    .await
+    .unwrap_err()
+    .downcast::<StartupError>()
+    .unwrap()
+    .to_string();
+  assert!(
+    error.contains(
+      &config
+        .layout
+        .config_dir()
+        .join("client-ca.pem")
+        .display()
+        .to_string()
+    ),
+    "{error}"
+  );
+  assert!(
+    fs::read_dir(config.layout.db())
+      .unwrap()
+      .next()
+      .is_none()
+  );
+
+  let config = TestConfig::write(&settings(
+    "search_dictionary = \"ipadic\"",
+    FJALL,
+    "",
+  ));
+  let error = run(
+    Command::Reindex {
+      owner: "user".into(),
+    },
+    config.layout.clone(),
+  )
+  .await
+  .unwrap_err()
+  .downcast::<StartupError>()
+  .unwrap()
+  .to_string();
+  assert!(
+    error.contains(
+      &config
+        .layout
+        .dictionaries()
+        .join("ipadic")
+        .display()
+        .to_string()
+    ),
+    "{error}"
+  );
+  assert!(
+    fs::read_dir(config.layout.db())
+      .unwrap()
+      .next()
+      .is_none()
+  );
+}
+
+#[tokio::test]
+async fn database_uses_layout_directly_for_default_and_example_settings()
+ {
+  for input in [
+    settings("", FJALL, ""),
+    include_str!("../../../examples/local.toml").to_owned(),
+  ] {
+    let config = TestConfig::write(&input);
+    let prepared =
+      PreparedConfig::load(&config.layout).unwrap();
+    assert!(
+      matches!(&prepared.storage, config::Database::Fjall(path) if path == &config.layout.db())
+    );
+    assert!(
+      fs::read_dir(config.layout.db())
+        .unwrap()
+        .next()
+        .is_none()
+    );
+    let _store = prepared
+      .storage
+      .open(&config.layout.config())
+      .await
+      .unwrap();
+    assert!(
+      fs::read_dir(config.layout.db())
+        .unwrap()
+        .next()
+        .is_some()
+    );
+    assert!(
+      !config.layout.config_dir().join("resources").exists()
+    );
+  }
+}
+
+#[test]
+fn invalid_runtime_setting_exits_with_a_safe_diagnostic() {
+  // Run the actual shared runtime initializer in a child test process:
+  // environment mutation in a multithreaded test runner is unsafe.
+  const CHILD: &str =
+    "SOUSARC_AUTHORITY_RUNTIME_DIAGNOSTIC_CHILD";
+  if std::env::var_os(CHILD).is_some() {
+    let error = startup_runtime()
+      .err()
+      .expect("invalid runtime setting");
+    let _ = error.report(Role::Authority.binary());
+    std::process::exit(1);
+  }
+  let result = ProcessCommand::new(std::env::current_exe().unwrap())
+    .args(["--exact", "startup_tests::invalid_runtime_setting_exits_with_a_safe_diagnostic", "--nocapture"])
+    .env(CHILD, "1")
+    .env("TOKIO_WORKER_THREADS", "private-value")
+    .output()
+    .unwrap();
+  let stderr = String::from_utf8(result.stderr).unwrap();
+  assert_eq!(result.status.code(), Some(1), "{stderr}");
+  assert_eq!(
+    stderr.matches("の起動に失敗しました。").count(),
+    1,
+    "{stderr}"
+  );
+  assert!(
+    stderr.contains("設定項目　TOKIO_WORKER_THREADS"),
+    "{stderr}"
+  );
+  assert!(stderr.contains("正の整数"), "{stderr}");
+  assert!(!stderr.contains("private-value"), "{stderr}");
+}

@@ -1,4 +1,5 @@
 //! ユーザーと文書を管理する権威プロセスと、同じ保存契約を使う管理CLI。
+mod config;
 mod external;
 mod mcp;
 mod search_dictionary;
@@ -11,37 +12,28 @@ use axum::{
   response::Response,
 };
 use axum_server::tls_rustls::RustlsConfig;
-use clap::{Parser, Subcommand};
-use serde::Deserialize;
-use sousarc_auth::{Auth, AuthConfig};
-use sousarc_documents::BrowseSessionLimits;
-use sousarc_model::external::default_max_relation_hops;
+use clap::{
+  CommandFactory, Parser, Subcommand, error::ErrorKind,
+};
+use config::PreparedConfig;
+use sousarc_auth::Auth;
+use sousarc_layout::{Layout, Role, ServerArgs};
 use sousarc_startup::{StartupError, bind_failure, io_cause};
-use sousarc_store::SharedStore;
 use sousarc_transport::{
-  TlsFile, default_document_limit, document_request_limit,
-  relative, server_tls, settings, startup_runtime,
+  TlsFile, document_request_limit, relative, server_tls,
+  startup_runtime,
 };
 use std::{
-  env, io,
-  net::SocketAddr,
-  num::{NonZeroU32, NonZeroU64},
-  path::{Path, PathBuf},
-  process::ExitCode,
-  sync::Arc,
+  io, net::SocketAddr, path::Path, process::ExitCode, sync::Arc,
 };
 use tower_http::set_header::SetResponseHeaderLayer;
 
 #[derive(Parser)]
 struct Args {
+  #[command(flatten)]
+  server: ServerArgs,
   #[command(subcommand)]
-  command: Command,
-  #[arg(
-    long,
-    global = true,
-    default_value = "examples/local.toml"
-  )]
-  config: PathBuf,
+  command: Option<Command>,
 }
 #[derive(Subcommand)]
 enum Command {
@@ -61,132 +53,6 @@ enum Command {
     owner: String,
   },
 }
-#[derive(Deserialize)]
-struct Config {
-  authority: Authority,
-  storage: Storage,
-  auth: AuthConfig,
-  #[serde(default)]
-  images: sousarc_images::ImageConfig,
-}
-#[derive(Deserialize)]
-struct Authority {
-  listen: SocketAddr,
-  cert: PathBuf,
-  key: PathBuf,
-  client_ca: PathBuf,
-  #[serde(default = "default_document_limit")]
-  max_document_bytes: usize,
-  #[serde(default = "default_max_relation_hops")]
-  max_relation_hops: NonZeroU32,
-  session_idle_seconds: Option<NonZeroU64>,
-  session_max_idle_seconds: Option<NonZeroU64>,
-  search_dictionary: Option<PathBuf>,
-}
-
-impl Authority {
-  fn session_limits(
-    &self,
-    file: &Path,
-  ) -> Result<BrowseSessionLimits, StartupError> {
-    BrowseSessionLimits::from_seconds(
-      self.session_idle_seconds,
-      self.session_max_idle_seconds,
-    )
-    .map_err(|_| {
-      StartupError::new(
-        "閲覧セッション期限の設定",
-        "無操作期限が上限を超えています。",
-        "無操作期限が上限以下になるように秒単位で指定してください。例 session_idle_seconds = 86400、session_max_idle_seconds = 604800。",
-      )
-      .with_config(file)
-      .with_setting("authority.session_idle_seconds / authority.session_max_idle_seconds")
-    })
-  }
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "driver", rename_all = "lowercase")]
-enum Storage {
-  Postgresql {
-    #[serde(default = "database_env")]
-    url_env: String,
-  },
-  Fjall {
-    path: PathBuf,
-  },
-}
-fn database_env() -> String {
-  "SOUSARC_DATABASE_URL".to_owned()
-}
-impl Storage {
-  async fn open(&self, file: &Path) -> Result<SharedStore> {
-    match self {
-      Self::Postgresql { url_env } => {
-        let url = database_url(file, url_env)?;
-        sousarc_postgres::open(&url)
-        .await
-        .map_err(|error| {
-          error.downcast::<StartupError>().unwrap_or_else(|_| {
-            StartupError::new(
-              "PostgreSQL の初期化",
-              "PostgreSQL の保存先を開けません。",
-              "接続先の稼働状態とデータベースの利用権限を確認してください。",
-            )
-          })
-          .with_config(file)
-          .with_setting("storage.url_env")
-          .into()
-        })
-      }
-      Self::Fjall { path } => {
-        let path = relative(file, path);
-        sousarc_fjall::open(&path).map_err(|error| {
-          error.downcast::<StartupError>().unwrap_or_else(|_| {
-            StartupError::new(
-              "Fjall の初期化",
-              "Fjall の保存先を開けません。",
-              "データディレクトリの場所と起動ユーザーの読み書き権限を確認してください。",
-            ).with_target(path.display())
-          })
-          .with_config(file)
-          .with_setting("storage.path")
-          .into()
-        })
-      }
-    }
-  }
-}
-
-fn database_url(
-  file: &Path,
-  name: &str,
-) -> Result<String, StartupError> {
-  let cause = if name.is_empty() || name.contains(['=', '\0']) {
-    "接続 URL を格納する環境変数の名前が無効です。"
-  } else {
-    match env::var(name) {
-      Ok(url) if url.trim().is_empty() => {
-        "接続 URL を格納する環境変数が空です。"
-      }
-      Ok(url) => return Ok(url),
-      Err(env::VarError::NotPresent) => {
-        "接続 URL を格納する環境変数が設定されていません。"
-      }
-      Err(env::VarError::NotUnicode(_)) => {
-        "接続 URL を格納する環境変数の値が有効な Unicode 文字列ではありません。"
-      }
-    }
-  };
-  Err(StartupError::new(
-    "PostgreSQL の接続設定",
-    cause,
-    "storage.url_env に環境変数名を指定し、起動プロセスの環境で有効な接続 URL を設定してください。変数名の例は SOUSARC_DATABASE_URL です。",
-  )
-  .with_config(file)
-  .with_setting("storage.url_env"))
-}
-
 async fn authorize(
   State(auth): State<Auth>,
   mut request: Request,
@@ -205,18 +71,39 @@ async fn authorize(
 }
 fn main() -> ExitCode {
   let args = Args::parse();
+  if args.command.is_none() && !args.server.build_info {
+    Args::command()
+      .error(
+        ErrorKind::MissingSubcommand,
+        "サブコマンドを指定してください。",
+      )
+      .exit();
+  }
+  let layout = match args.server.initialize(
+    Role::Authority,
+    option_env!("SOUSARC_BUILD_INFO_AUTHORITY"),
+  ) {
+    Ok(Some(layout)) => layout,
+    Ok(None) => return ExitCode::SUCCESS,
+    Err(error) => {
+      return error.report(Role::Authority.binary());
+    }
+  };
   let runtime = match startup_runtime() {
     Ok(runtime) => runtime,
     Err(error) => {
-      return error.report("sousarc-authority");
+      return error.report(Role::Authority.binary());
     }
   };
-  match runtime.block_on(run(args)) {
+  match runtime.block_on(run(
+    args.command.expect("subcommand required"),
+    layout,
+  )) {
     Ok(()) => ExitCode::SUCCESS,
     Err(error) => {
       if let Some(error) = error.downcast_ref::<StartupError>()
       {
-        return error.report("sousarc-authority");
+        return error.report(Role::Authority.binary());
       }
       eprintln!("Error: {error:?}");
       ExitCode::FAILURE
@@ -224,45 +111,39 @@ fn main() -> ExitCode {
   }
 }
 
-async fn run(args: Args) -> Result<()> {
-  let config: Config = settings(&args.config)?;
-  let max_bytes = config.authority.max_document_bytes;
-  if max_bytes == 0 {
-    return Err(StartupError::new(
-      "文書サイズ上限の設定",
-      "文書の展開上限がゼロです。",
-      "バイト数を正の整数で指定してください。例 max_document_bytes = 134217728。",
-    )
-    .with_config(&args.config)
-    .with_setting("authority.max_document_bytes")
-    .into());
-  }
-  let session_limits =
-    config.authority.session_limits(&args.config)?;
-  let store = config.storage.open(&args.config).await?;
-  match args.command {
+async fn run(command: Command, layout: Layout) -> Result<()> {
+  let file = layout.config();
+  let PreparedConfig {
+    authority: cfg,
+    storage,
+    auth: auth_config,
+    images,
+    dictionary,
+    session_limits,
+  } = PreparedConfig::load(&layout)?;
+  let max_bytes = cfg.max_document_bytes;
+  match command {
     Command::Serve => {
-      let cfg = config.authority;
       let tls = server_tls(
         TlsFile {
           setting: "authority.cert",
-          path: &relative(&args.config, &cfg.cert),
+          path: &relative(&file, &cfg.cert),
         },
         TlsFile {
           setting: "authority.key",
-          path: &relative(&args.config, &cfg.key),
+          path: &relative(&file, &cfg.key),
         },
         Some(TlsFile {
           setting: "authority.client_ca",
-          path: &relative(&args.config, &cfg.client_ca),
+          path: &relative(&file, &cfg.client_ca),
         }),
       )
-      .map_err(|error| error.with_config(&args.config))?;
+      .map_err(|error| error.with_config(&file))?;
       let listener = tokio::net::TcpListener::bind(cfg.listen)
         .await
         .map_err(|error| {
           bind_failure(
-            &args.config,
+            &file,
             "authority.listen",
             cfg.listen,
             &error,
@@ -271,7 +152,7 @@ async fn run(args: Args) -> Result<()> {
         .into_std()
         .map_err(|error| {
           listener_failure(
-            &args.config,
+            &file,
             cfg.listen,
             "待受ソケットを変換できません。",
             &error,
@@ -279,7 +160,7 @@ async fn run(args: Args) -> Result<()> {
         })?;
       let address = listener.local_addr().map_err(|error| {
         listener_failure(
-          &args.config,
+          &file,
           cfg.listen,
           "待受ソケットのローカルアドレスを取得できません。",
           &error,
@@ -290,7 +171,7 @@ async fn run(args: Args) -> Result<()> {
           "認証の発行元の識別",
           format!("システムのホスト名を取得できません。{}", io_cause(&error)),
           "実行環境のホスト名が設定され、起動ユーザーが取得できることを確認してください。",
-        ).with_config(&args.config)
+        ).with_config(&file)
       })?;
       let issuer = format!("{hostname}/{address}");
       let server = axum_server::from_tcp_rustls(
@@ -299,15 +180,16 @@ async fn run(args: Args) -> Result<()> {
       )
       .map_err(|error| {
         listener_failure(
-          &args.config,
+          &file,
           address,
           "待受ソケットを HTTPS サーバーに渡せません。",
           &error,
         )
       })?;
+      let store = storage.open(&file).await?;
       let auth = Auth::for_authority(
         store.clone(),
-        config.auth,
+        auth_config,
         &issuer,
       )
       .await
@@ -318,7 +200,7 @@ async fn run(args: Args) -> Result<()> {
             "認証処理を開始できません。",
             "認証設定と保存先へのアクセスを確認してください。",
           )
-        }).with_config(&args.config)
+        }).with_config(&file)
       })?;
       let hooks =
         sousarc_documents::hooks::DocumentHooks::standard();
@@ -332,19 +214,7 @@ async fn run(args: Args) -> Result<()> {
           "閲覧セッションの初回整理",
           "期限切れセッションを読み取りまたは削除できません。",
           "保存先の稼働状態、読み書き権限、保存データの形式を確認してください。",
-        ).with_config(&args.config))?;
-      let dictionary = cfg
-        .search_dictionary
-        .as_deref()
-        .map(|dir| {
-          let path = relative(&args.config, dir);
-          sousarc_lindera::DictionaryAnalyzer::load(&path)
-            .map_err(|error| {
-              dictionary_failure(&args.config, &path, &error)
-            })
-        })
-        .transpose()?
-        .map(Arc::new);
+        ).with_config(&file))?;
       let read = sousarc_documents::router_with_dictionary(
         store.clone(),
         max_bytes,
@@ -352,13 +222,7 @@ async fn run(args: Args) -> Result<()> {
       );
       let mcp = mcp::router(auth.clone(), read.clone());
       // Browser and delegated reads share storage, limits and one recovery loop.
-      let images = sousarc_images::ImageService::start(
-        store.clone(), config.images, &args.config,
-      ).map_err(|_| StartupError::new(
-        "画像ストレージの設定",
-        "画像の保存先または容量の設定を利用できません。",
-        "保存先の名前、ディレクトリ権限、S3接続用環境変数とアップロード上限を確認してください。",
-      ).with_config(&args.config).with_setting("images"))?;
+      let images = images.start(store.clone());
       let external = external::router(
         auth.clone(),
         store.clone(),
@@ -403,7 +267,7 @@ async fn run(args: Args) -> Result<()> {
       server.serve(app.into_make_service()).await.map_err(
         |error| {
           listener_failure(
-            &args.config,
+            &file,
             address,
             "HTTPS サーバーの処理が終了しました。",
             &error,
@@ -412,6 +276,7 @@ async fn run(args: Args) -> Result<()> {
       )?;
     }
     Command::SeedSprites { owner, fresh_keys } => {
+      let store = storage.open(&file).await?;
       let user = sousarc_auth::lookup_user(&store, &owner)
         .await?
         .context("登録済みユーザーを指定してください")?;
@@ -425,6 +290,7 @@ async fn run(args: Args) -> Result<()> {
       );
     }
     Command::Reindex { owner } => {
+      let store = storage.open(&file).await?;
       let user = sousarc_auth::lookup_user(&store, &owner)
         .await?
         .context("登録済みユーザーを指定してください")?;
@@ -452,36 +318,5 @@ fn listener_failure(
   .with_target(address)
 }
 
-fn dictionary_failure(
-  file: &Path,
-  path: &Path,
-  error: &anyhow::Error,
-) -> StartupError {
-  let cause = match error
-    .chain()
-    .find_map(|cause| cause.downcast_ref::<io::Error>())
-  {
-    Some(error) => {
-      format!("辞書を読めません。{}", io_cause(error))
-    }
-    None
-      if error
-        .chain()
-        .any(|cause| cause.is::<serde_json::Error>()) =>
-    {
-      "辞書の metadata.json を読み取れません。".to_owned()
-    }
-    None => {
-      "辞書のメタデータまたは構成ファイルを読み込めません。"
-        .to_owned()
-    }
-  };
-  StartupError::new(
-    "Lindera 辞書の初期化",
-    cause,
-    "対応する Lindera の IPADIC または IPADIC-NEologd の展開済みディレクトリを指定し、メタデータと必要なファイルを確認してください。",
-  )
-  .with_config(file)
-  .with_setting("authority.search_dictionary")
-  .with_target(path.display())
-}
+#[cfg(test)]
+mod startup_tests;
