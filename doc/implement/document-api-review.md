@@ -6,11 +6,13 @@
 
 [旧版の画像取得手順](image-resources-v02.md) ・ [次の実装に向けた統合案と受入条件](document-api-extension.md) ・ [外部 API の操作一覧](external-api.md) ・ [OpenAPI](external-api.openapi.json)
 
-## 結論
+## 調査結果と実装後の読み方
 
-**今すぐ正確に読み取るには REST の JSON または MCP の `format: "json"` を使う。** 表、指定色、折りたたみのキーと初期状態、画像参照まで取得できる。普段の本文に必要な情報だけを添える方法と、画像のバイト列を外部から読む経路が不足している。
+**現在は REST と文書 MCP の両方で `format=annotated` を指定できる。** 本文に対応する指定色と折りたたみのキーを取得し、必要な範囲だけを追加で読める。画像権限がある場合は `images=links` で原本・縮小版へのリンクを取得できる。[実装後の取得例](document-api-contract.md#文書から画像までを段階的に読む)
 
-| 対象 | WYSIWYG と保存 | 現行の外部 REST・文書 MCP | 足りないもの |
+以下は拡張前の状況をまとめたもの。REST の JSON または MCP の `format: "json"` で表、指定色、折りたたみのキーと初期状態、画像参照まで取得できた。本文に必要な情報だけを添える方法と、画像のバイト列を外部から読む経路が不足していた。
+
+| 対象 | WYSIWYG と保存 | 拡張前の外部 REST・文書 MCP | 調査時の不足点 |
 | --- | --- | --- | --- |
 | 表 | 行列操作、結合・解除、見出し、表の属性、セル内の文字・画像 | 表・行・実セルの部分木を取得可能。表の属性で検索できる | 表やセルを読むための新規 API は不要。セル全面の色や罫線を指定するなら保存形式から検討が必要 |
 | 文字色・背景色 | 選択文字にそれぞれの色を保存。複数セルにも適用可能 | JSON に種類とコード、Markdown・HTML に CSS 指定が残る | 平文に色は残らない。本文と一緒に対象・種類・コードを照会する簡潔な一覧がない |
@@ -154,4 +156,4 @@ npm --prefix web run test:e2e -- --project=fjall mcp-functional.spec.ts table-v9
 | Web のテスト・ビルド | 584件成功、失敗0件。ビルド成功。縮小処理後の一部チャンクが 500 kB を超える警告あり |
 | fjall の選択 E2E | 12件成功。[MCP の両版・REST との一致](../../web/tests/e2e/mcp-functional.spec.ts#L22)、[検索専用委任](../../web/tests/e2e/external-api.spec.ts#L500)、[表・画像](../../web/tests/e2e/table-v9.spec.ts#L87)、[色・折りたたみ](../../web/tests/e2e/v7-editor.spec.ts#L108)、[複数セルへの色指定](../../web/tests/e2e/v7-editor.spec.ts#L430)など |
 
-これらは現行動作の検証結果。v0.2 との実通信、外部の MCP クライアントでの表示、[新しい応答案](document-api-extension.md)の動作は未検証。
+ここまでは拡張前の版の検証結果。追加された機能は[読み取り契約](document-api-contract.md)と[拡張後の検証記録](verification.md#document-resource-checks)を参照。

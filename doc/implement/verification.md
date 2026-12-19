@@ -1,5 +1,44 @@
 # Web版の検証結果
 
+<a id="document-resource-checks"></a>
+## 文書の指定色・折りたたみと画像の取得（2026年12月19日）
+
+[読み取り契約と通信例](document-api-contract.md) ・ [再現手順](verify-external-api.md#両方のストレージでブラウザー試験を再現する) ・ [Orca の担当と取り込み版](orca.md#document-api-implementation)
+
+変更版の権威サーバーとコンテンツ提供サーバーを試験ごとの HTTPS ポートで起動した。データは専用の Fjall と PostgreSQL に分離した。ソースと試験の最終版は `df3fc242`。
+
+**ブラウザー全592件のうち587件成功、失敗0件、スキップ5件。** 公開 CIMD の URL を必要とする4件と、[Fjall 限定のリンク試験](../../web/tests/e2e/document-links.spec.ts#L194)の PostgreSQL 分1件を除外した。以下の個別検証や再実行には全体試験と重なるものがある。
+
+| 確認対象 | 結果 |
+| --- | --- |
+| 文書の読み取り | [同じ文書を REST と MCP で取得](../../web/tests/e2e/document-resources.spec.ts#L90)し、結合表、文字色と背景色の重なり、節・現在地・葉の選択を照合した。`annotated` の既定で省いた本文・画像はリンクにも現れず、キーで一段、`expand_collapses` で全段を取得できた。旧形式の出力と検索も確認した。 |
+| 画像の権限と応答上限 | [両 MCP 版での PAT 試験](../../web/tests/e2e/document-resources.spec.ts#L232)で権限の有無、別 Book、版変更、挿入の解除、画像と Book の削除、失効を確認した。JSON-RPC の ID を含めて [8 MiB ちょうどと 1 バイト超過](../../web/tests/e2e/document-resources.spec.ts#L394)を区別できた。 |
+| MCP クライアント | 公式 TypeScript SDK `@modelcontextprotocol/sdk` 1.32.3 を一時環境に導入し、2025-11-25 で接続した。両 DB × ローカル保存・S3 互換保存（Moto）の4組で、空の一覧、文書内リンク、`resources/read`、`asset_get` を確認した。原本と縮小版の MIME と復号したバイト列がそれぞれ REST と一致した。 |
+| OpenAPI | [OpenAPI 3.2.0](external-api.openapi.json) の27パス・32操作・42スキーマを検査した。上記4組で、既定・全展開とリンク・ノードと画像情報なしの3種類の実応答を `AnnotatedDocument` と照合した。 |
+| 通信例 | [読み取り契約](document-api-contract.md)の REST 3要求と MCP 4要求を取り出し、ハンドルと版を試験データの値に置き換えて両 DB で実行した。Markdown を含む初回の応答全体と、画像の `resource_link` が例に一致した。 |
+| ブラウザーの検証画面 | [Chromium・Firefox・WebKit の試験](../../web/tests/e2e/external-api-options.spec.ts#L662)を両 DB で2回ずつ実施し、12件成功。表示画像をデコードし、方式・ツールの切替、トークンの消去、画面を閉じる操作で画像が消え、対応する Blob URL が破棄されることを確認した。 |
+| Rust・WASM | 通常419件成功。通常除外の16件のうち PostgreSQL 11件、Moto 1件、辞書3件も個別に成功した。残りは親試験が起動する通知用子プロセス。書式検査、全ターゲットと SSDF の WASM 向け Clippy（警告をエラー扱い）、WASM 往復変換も成功した。 |
+| Web・検索 | Web ビルド、テストを含む型検査、単体試験590件、辞書を使う MCP 試験8件、ブラウザーの Book 検索とネイティブ検索の照合に成功した。Vite の 500 kB を超えるチャンクの警告は変更前から出ている。 |
+
+### 変更前に発行した PAT で読み続けられるか
+
+Fjall と PostgreSQL の両方で、次の更新試験に成功した。試験中にデータの書き換えやトークン移行用のコマンドは必要なかった。
+
+1. 拡張前の `defc137` で権威・コンテンツ提供の両サーバーを起動し、画像と入れ子の折りたたみを含む文書を保存した。読み取りと閲覧セッションを許可した PAT を発行し、ハンドルと各形式の応答を記録した。
+2. 両サーバーを停止し、同じ DB、画像保存先、公開オリジンで `df3fc24` に切り替えた。旧 PAT とハンドルをそのまま使い、REST の既定出力・Markdown・HTML・平文・JSON・SSDF がすべて更新前とバイト単位で一致した。MCP の既定の `get_document` の結果も一致した。
+3. 旧 PAT で `annotated` の画像参照は見えるが、リンクが付かず、MCP の画像機能も公開されないことを確認した。画像権限を明示して PAT を再発行すると原本が取得できた。新しいリンクを旧 PAT で使うと原本・縮小版の両方が HTTP 404 になり、旧 PAT での本文取得は引き続き成功した。
+
+### 検証環境による違い
+
+- 既存の開発用 `https://localhost:8443` は開発用 CA で検証した。MCP の保護リソースメタデータは HTTP 200 で、対象スコープは `documents:read` のみだった。認証情報なしの `initialize` は HTTP 401 と `invalid_token` を返した。この環境用の v0.3 トークンがないため、認証後の操作は分離した変更版で検証した。既存環境の設定変更や配備は行っていない。
+- 公開 CIMD の URL は未指定。別途、[既存の認証試験](../../crates/auth/src/oauth/tests.rs#L106)と同じ方法でクライアント情報をキャッシュした試験専用の権威サーバーを一時的に作った。[OAuth のブラウザー試験](../../web/tests/e2e/oauth-cimd.spec.ts#L14)は REST・MCP × 両 DB × 画像権限あり・なしの8件に成功した。同意、PKCE、コード交換、画像の読取後に更新で権限を文書だけに絞る操作、旧画像リンクの拒否、失効を確認した。公開 HTTPS からの CIMD 取得は未検証。試験用のキャッシュ設定は製品に含めていない。
+
+### 実装との対応
+
+[SSDF の選択と出力](../../crates/ssdf/src/external/annotated.rs#L92)を [REST と MCP 共通の処理](../../crates/content/src/external/annotated.rs#L131)から呼び出す。[リンク候補の照会](../../crates/content/src/external/images.rs#L104)と画像取得は、[権威側の文書・版・挿入位置の照合](../../crates/documents/src/external/images.rs#L117)を共有する。[画像サービス](../../crates/images/src/reading.rs#L90)が返したデータを [MCP のリソースまたは画像ブロック](../../crates/content/src/mcp/images.rs#L35)へ変換する。
+
+Graphify 0.9.61 で再生成し、変更した Rust・TypeScript 82ファイルを確認した。8,466ノード、23,441辺（抽出22,143、推論1,298）、参照切れ0件。ルートの仮想ワークスペース用 `Cargo.toml` は再実行しても抽出ノードが0件で、グラフ外にある。上記の処理はソースで確認した。
+
 ## RustのClippy警告と起動診断（2026年12月18日）
 
 Rust 1.100.0（x86_64 Linux）で、修正前の `39e13e4` にあった警告22件を解消した。[検証手順](run.md#試験)に沿って、ワークスペースの全ターゲットとSSDFのWASMライブラリの両方で、警告をエラーとして扱うClippy検査に成功した。

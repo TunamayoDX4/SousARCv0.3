@@ -1,5 +1,30 @@
 # Orca Run 台帳
 
+<a id="document-api-implementation"></a>
+## 文書の補足情報と画像の REST・MCP 統合（2026年12月19日）
+
+Run `run_a99ca56e0496`。親が[共通契約](document-api-contract.md)、mTLS クライアント、画像サービスの配線、OpenAPI、検証 CLI、資料、統合と通し試験を担当した。各行のモデル・推論強度は起動時の指定と実効値が一致した。すべてローカルの独立した子 Worktree で、エージェントは `codex`。
+
+| 組 | 基点 | 親が確定した内容 |
+| --- | --- | --- |
+| A〜C | `6b66519cfb1e276c81a5b5e0d0ba0a926de3901f` | 読み取り契約と共有する型 |
+| D〜F | `a6b07236c605e39ffa04963286ef9767f17a7b42` | 最初の3件、権威側の共用サービス、配信側の画像クライアント |
+| G〜I | `19ccc1309d615c02fb3f796655a1454aa64342b7` | REST と MCP の通信・表示・認可の統合 |
+
+| 担当 | Task ・ Dispatch | 子 Worktree | モデル・強度 | 子の成果版 | 親の取り込み版 |
+| --- | --- | --- | --- | --- | --- |
+| A SSDF の本文・選択範囲・注釈 | `task_386fb9bc91be` ・ `ctx_cc5c931574af` | `annot-ssdf` | `gpt-6.3-astra` high | `792ef39b985581c23aca68b4fd52386e32976abb` | `bbcfe34221b1cbe6f731e89f6d89368173f3f704` |
+| B PAT と OAuth の明示許可 | `task_9f0b45bf8d8a` ・ `ctx_34e74cf69616` | `annot-grant` | `gpt-6.2-sol` high | `7d03a60616542367fa0d26067951a520529d6c2a` | `9cbb976be0cf3baf6ca9ceb75d3dd8272d983ff5` |
+| C 画像台帳・保存先・縮小変換 | `task_855f02fb8174` ・ `ctx_acfa240b5442` | `annot-images` | `gpt-6.2-sol` high | `93e439c1f04ec5b888dc8305d13fa551d359f909` | `cc15465c7679a2ff0ba24ea0b890b8522d562fe8` |
+| D 権威サーバーの認可と読取時の再照合 | `task_d96ef12ef7e2` ・ `ctx_0a16709127e3` | `annot-docauth` | `gpt-6.3-astra` high | `04522f87982f3492a1efe5ff1836e40183f7eb4a` | `dcd6681154bb8067b9f438d2a2159e0a1c5f416d` |
+| E REST と MCP の共通の文書取得 | `task_4b00fefba9c3` ・ `ctx_201225f5101e` | `annot-projection` | `gpt-6.2-sol` high | `95b53d247a4c0fcb4d385ac3fedde945efa5b08f` | `7e2439bccf181e6a2e7155dfbb405f6f76114f4c` |
+| F MCP 通信・ツール・応答上限 | `task_7bd296e30aed` ・ `ctx_1e36616bf19e` | `annot-protocol` | `gpt-6.3-astra` high | `8b55512bb352ad6f3613992f843f857432803b7e` | `19ccc1309d615c02fb3f796655a1454aa64342b7` |
+| G 権限画面と HTTP・MCP 検証画面 | `task_3f917ea6bba3` ・ `ctx_ed41e39cb16f` | `annot-web` | `gpt-6.3-astra` high | `76798ce0e59bd9de706adea903b6399d58abd462` | `4667a470ada9d32a9158619a91d105f4ebff1707` |
+| H 公開 HTTPS の結合試験 | `task_c409c0d9f23e` ・ `ctx_3fc28ab8cebd` | `annot-e2e` | `gpt-6.3-astra` high | `e4bdc78ee8d6ef0f891b6f545f52357dc805b63f` | `5c89c1864cad1f271ed6e4e80fb95da17c030bb8` |
+| I サーバー統合の独立レビュー | `task_c6e6fb912af5` ・ `ctx_42cf89537701` | `annot-read-review` | `gpt-6.3-astra` high | 読み取りのみ | 下記の4件を採用 |
+
+親は I の指摘を試験で再現し、色の前後のインラインコードを `530814e`、MCP 引数の型を `dc3bdcc`、委任対象削除とセッション更新時の失効を `b3b358e` で修正した。削除時の実通信を `0f91876`、OAuth の画像権限を `4e7122d`、3ブラウザーでのプレビュー破棄を `df3fc24` で試験に加えた。親が統合したソースからグラフを再生成した（`9d38f40`）。[最終検証の結果](verification.md#document-resource-checks)
+
 <a id="document-api-research"></a>
 ## 表・装飾・画像の API と MCP の調査（2026年12月19日）
 

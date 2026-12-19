@@ -30,6 +30,16 @@ unset token
 
 ページ送りの条件やエラーの意味は、外部APIの仕様を参照してください。[周辺関係の取得](external-api.md#周辺関係の取得)
 
+## 文書内の画像を検証する
+
+1. 画像を挿入して保存した文書を用意し、その Book または Workshop で「読み取り」と「画像（原本・縮小版）」を選んで PAT を発行します。「検証に使う」から「API検証」を開きます。
+2. HTTP では「エクスポート」を選び、文書ハンドルを入れます。形式を「注釈付き Markdown（annotated）」、画像情報を「取得リンクを含める」にします。折りたたみの中にある画像は、該当ノードを指定するか「すべて展開」を選んで確認します。
+3. 「文書の画像を取得」に切り替え、応答の `handle`、`images[].node_handle`、`revision` を指定します。縮小版と原本を切り替えてプレビューを確認します。
+4. MCP ではツール一覧を取得し、`get_document` の「annotated の入力例を作成」を選んでハンドルを入力します。返された `resource_link` の `uri` を「リソース URI」に貼り付け、`resources/read` を実行します。`resources/list` が空であることも確認できます。
+5. 同じ URI を `asset_get` に渡すと画像がツール結果に入ります。原本は `variant` に `stored` を指定します。[JSON-RPC の例とサイズ上限](document-api-contract.md)
+
+画像確認のために PAT を再発行した場合は、切り替え後に[使い終わったトークンを失効](account-options.md#patの権限を変更する)できます。HTTP 用と MCP 用の OAuth アクセストークンはそれぞれの対象 URL で利用します。
+
 ## 検証用Pageを作成して書き込みを確認する
 
 書き込みも確認する場合は、読み取りと書き込みが許可されたトークンを使い、上のコマンドに`--parent-handle HANDLE`を追加します。`HANDLE`には、同じ利用者が取得した検証用BookまたはPageの文書ハンドルを指定します。親文書のUUIDが分かっている場合は、`POST /api/v1/external/handles`に`{"key":"<UUID>"}`を送り、応答の`handle`を取得できます。
@@ -44,20 +54,24 @@ unset token
 
 公開CIMDの試験には、`authorization_code` と `refresh_token` に対応し、`http://127.0.0.1/` を戻り先に登録した公開クライアントのメタデータURLを `SOUSARC_TEST_CIMD_URL` に設定します。戻り先のパスが `/` と異なる場合は `SOUSARC_TEST_CIMD_CALLBACK_PATH` も設定してください。メタデータURLを省略すると、その試験だけがスキップされます。
 
+画像の許可も確認する場合は、`documents:read images:read` が利用できるクライアントで `SOUSARC_TEST_CIMD_IMAGES=1` を指定します。同意した画像権限で原本を取得してから、更新時のスコープを `documents:read` に絞り、本文は引き続き読めて以前の画像 URI は使えなくなることを確かめます。
+
 ```bash
 npm --prefix web ci
 npm --prefix web exec -- playwright install chromium firefox webkit
 npm --prefix web run build
 cargo build --locked -p sousarc-authority -p sousarc-content -p xtask
-npm --prefix web run test:e2e -- mcp-functional.spec.ts browsing.spec.ts external-api.spec.ts external-api-options.spec.ts \
+npm --prefix web run test:e2e -- document-resources.spec.ts mcp-functional.spec.ts browsing.spec.ts external-api.spec.ts external-api-options.spec.ts \
   account-integrations.spec.ts options.spec.ts oauth-cimd.spec.ts search-connectors.spec.ts reader-actions.spec.ts
 ```
+
+[`document-resources.spec.ts`](../../web/tests/e2e/document-resources.spec.ts) は、同じ SSDF から得た REST と MCP の色、折りたたみ、挿入情報を比較します。画像権限の有無、版の変更、Book と原本の削除、失効、復号したバイト列、8 MiB の上限も確認します。
 
 `mcp-functional.spec.ts`は、MCPの両対応版での初期化、検索方式と前処理、文書・節・表セルの出力形式を確認します。`external-api.spec.ts`では、文書やノードをHTTPで保存し、MCPで検索・読み込みできることを確認します。`browsing.spec.ts`では、見出しUUIDと索引のページ送り、複数セッションの現在地と履歴、同時移動の競合、無操作期限を確認します。
 
 親子・タグ・双方向のローカルリンク、配信サーバー再起動後のハンドル再利用、HTTPS検証CLI、オプション画面のトークン管理も試験します。
 
-Firefox、WebKit、Chromiumでは、オプション画面からPATを発行し、MCPのツール一覧を取得して検索を実行します。公開CIMDを指定した場合は、文書APIとMCPのそれぞれで、メタデータ取得、ブラウザーでの同意、コード交換、トークン更新と接続解除を確認します。
+Firefox、WebKit、Chromiumでは、オプション画面からPATを発行し、MCPのツール一覧を取得して検索を実行します。画像権限のあるPATを使い、HTTPとMCPでのプレビュー表示と、画面の切替時に画像が破棄されることも確認します。公開CIMDを指定した場合は、文書APIとMCPのそれぞれで、メタデータ取得、ブラウザーでの同意、コード交換、トークン更新と接続解除を確認します。
 
 ### 辞書を使うMCP検索を確認する
 

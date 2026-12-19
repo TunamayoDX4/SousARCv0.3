@@ -2,6 +2,8 @@
 
 [設計の背景](document-api-extension.md) ・ [拡張前の調査](document-api-review.md) ・ [v0.2 との比較](image-resources-v02.md)
 
+[検証画面で試す](verify-external-api.md#文書内の画像を検証する) ・ [OpenAPI](external-api.openapi.json) ・ [統合試験](verification.md#document-resource-checks)
+
 2026年12月19日。SSDF v9 の保存・編集、既存の既定形式、検索と索引、検索専用 MCP 委任には変更を加えない。
 
 ## 文書から画像までを段階的に読む
@@ -16,12 +18,13 @@ HTTP ではすべての要求に `Authorization: Bearer <token>` を付ける。
    GET /api/v1/external/documents/AAAAAAAAAAE/export?format=annotated
    ```
 
-   次は応答の一部。Markdown の `〔文字 AAAAAAAAAAU〕` が付いた箇所には文字色と背景色の両方が指定されている。作者が初期表示を「開く」に設定した「観察記録」も、この要求では中身を省いている。
+   「月の観察」の応答例では、本文の「月」に付いた `〔文字 AAAAAAAAAAU〕` が `styles[].targets` の両方に対応する。文字色は `#3366cc`、背景色は `#fff0aa`。作者が初期表示を「開く」に設定した「観察記録」も、この要求では中身を省いている。
 
    ```json
    {
      "handle": "AAAAAAAAAAE",
      "revision": "12",
+     "markdown": "# 月の観察\n\n月〔文字 AAAAAAAAAAU〕\n\n〔折りたたみ AAAAAAAAAAI〕観察記録\n",
      "styles": [
        {"node_handle": "AAAAAAAAAAM", "type": "text_color", "color": "#3366cc", "targets": ["AAAAAAAAAAU"]},
        {"node_handle": "AAAAAAAAAAQ", "type": "background_color", "color": "#fff0aa", "targets": ["AAAAAAAAAAU"]}
@@ -56,7 +59,31 @@ HTTP ではすべての要求に `Authorization: Bearer <token>` を付ける。
 {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"asset_get","arguments":{"uri":"sousarc://documents/AAAAAAAAAAE/revisions/12/images/AAAAAAAAAAc/vision","variant":"stored"}}}
 ```
 
+2回目の `result.content` から `type` が `resource_link` の要素を選ぶ。次は「観察記録」に挿入された画像1件の例。画像が複数ある場合は `name` を `result.structuredContent.images[].node_handle` と照合すると、その挿入位置の代替文や要素説明を確認できる。
+
+```json
+{
+  "type": "resource_link",
+  "name": "AAAAAAAAAAc",
+  "uri": "sousarc://documents/AAAAAAAAAAE/revisions/12/images/AAAAAAAAAAc/vision"
+}
+```
+
+`resources/list` の結果は `{"resources":[]}`。画像を探すときは文書・節・ノードを選んで `images: "links"` を指定する。REST の相対 URL と MCP の `sousarc://` URI はそれぞれの取得先で使う。
+
 `resources/read` は URI の表現をそのまま選び、`contents[0].blob` と `mimeType` を返す。`asset_get` は `variant` で表現を選び、省略時は `vision`。画像は `content[0].data` と `mimeType` に入る。いずれも本体は Base64。リンクは権限の代わりにならず、別の接続で使う場合も読み取り時に認可を受ける。
+
+### エラーと再試行
+
+| 条件 | REST | MCP |
+| --- | --- | --- |
+| 引数・URI の形式が不正 | 400（不正または不在の挿入位置は 404） | `-32602` |
+| 無効な資格情報、処理中の失効 | 401 と Bearer の認証要求 | HTTP 401 |
+| 表示可能な文書の版不一致 | 409 `revision_conflict` | `resources/read` は `-32001`、ツールは `isError` |
+| 画像の削除・挿入の解除・委任範囲外 | 404 | `resources/read` は `-32002`、`asset_get` は `isError` |
+| 大きすぎる画像・変換失敗 | 413・422 | `resources/read` は `-32603`、`asset_get` は `isError` |
+
+画像を許可していない委任では、MCP 初期化時の `capabilities.resources` とツール一覧の `asset_get` が省かれる。その場合、リソース操作は `-32601`、未公開のツール呼び出しは `-32602` になる。
 
 ### 取得できないとき
 
