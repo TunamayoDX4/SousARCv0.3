@@ -523,8 +523,17 @@ impl<'a> Renderer<'a, '_> {
         Inline::Code { text, .. } => {
           // CommonMark code spans fold newlines and can collide with adjacent
           // delimiters. Use escaped HTML when the literal needs those bytes.
+          // Flattening a color in the annotated view can also put two spans
+          // next to each other even though their source parents differ.
           if self.markdown
-            && (code_requires_html(text) || adjacent_code())
+            && (code_requires_html(text)
+              || adjacent_code()
+              || self.annotations.is_some()
+                && parent.last_child().is_some_and(
+                  |previous| {
+                    matches!(previous.data().value, V::Code(_))
+                  },
+                ))
           {
             self.raw(parent, markdown_code_html(text));
           } else {

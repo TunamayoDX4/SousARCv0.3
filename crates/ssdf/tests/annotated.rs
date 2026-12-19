@@ -479,6 +479,30 @@ fn lists_keep_literal_author_text_distinct_from_generated_references()
 }
 
 #[test]
+fn code_spans_remain_separate_across_color_boundaries() {
+  let doc = document(json!([{
+    "type":"paragraph","key":key(1),"children":[
+      {"type":"code","key":key(2),"text":"a"},
+      {"type":"text_color","key":key(3),"color":"#123abc","children":[
+        {"type":"code","key":key(4),"text":"b"}
+      ]},
+      {"type":"code","key":key(5),"text":"c"}
+    ]
+  }]));
+  let view = read(&doc, Selection::Document);
+  let mut options = comrak::Options::default();
+  options.render.r#unsafe = true;
+  let html = comrak::markdown_to_html(&view.markdown, &options);
+  for text in ["a", "b", "c"] {
+    assert!(
+      html.contains(&format!("<code>{text}</code>")),
+      "{html}"
+    );
+  }
+  assert_eq!(view.styles[0].targets, [key(4)]);
+}
+
+#[test]
 fn first_column_scope_tracks_real_cells_across_a_rowspan() {
   let doc = document(json!([{
     "type":"table",
