@@ -89,3 +89,5 @@ pub(crate) enum Decision {
   Cancel,
   Accept(Vec<Revision>),
 }
+
+pub(crate) mod editor;
