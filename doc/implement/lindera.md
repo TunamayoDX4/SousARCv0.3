@@ -2,22 +2,22 @@
 
 ## 辞書の配置
 
-Lindera 7.3.0 で構築した IPADIC または IPADIC-NEologd を版ごとのディレクトリに展開する。設定には `metadata.json` と辞書バイナリが直接入ったディレクトリを指定する。相対パスは各 TOML ファイルの所在を基準に解決する。
+検索で形態素解析を使うには、Lindera 7.3.0 で構築したIPADICまたはIPADIC-NEologdを、配備ルートの `usr/share/sousarc/dictionaries` に版ごとに展開する。次の例では `lindera-ipadic-7.3.0` の直下に `metadata.json` と辞書バイナリを置く。設定にはディレクトリ名だけを書く。
 
-`authority.toml` の例
+`authority-server.toml` の例
 
 ```toml
 [authority]
-search_dictionary = "dictionary/lindera-ipadic"
+search_dictionary = "lindera-ipadic-7.3.0"
 ```
 
 権威の起動時に辞書を検証して開く。辞書を設定すると、辞書を利用できる検索範囲の能力応答に `lindera` と `dictionary: {name, fingerprint}` が加わる。辞書の指定を省略すると文字列検索を利用できる。
 
-ブラウザがBook検索で使う辞書を配信サーバーから直接返すには、権威と同じIPADICを配信サーバーにも展開し、`content.toml`に辞書ディレクトリを指定する。解析用の9ファイルと`NOTICE.txt`には権威と同じ配布物を使う。
+ブラウザがBook検索で使う辞書を配信サーバーから直接返すには、権威と同じIPADICを配信サーバーにも展開し、`content-server.toml`に辞書ディレクトリを指定する。解析用の9ファイルと`NOTICE.txt`には権威と同じ配布物を使う。
 
 ```toml
 [content]
-search_dictionary = "dictionary/lindera-ipadic"
+search_dictionary = "lindera-ipadic-7.3.0"
 ```
 
 ブラウザは権威が提示する`name`と`fingerprint`の組で辞書を識別し、`/api/v1/search/dictionary/{fingerprint}/{file}`から辞書ファイルを取得する。配信サーバーは、IPADICの指紋と配信対象のファイル名が一致するリクエストごとに、同じCookieを付けて権威の同じURLへ`HEAD`を送る。権威がセッションと辞書の配信を承認すると、配信サーバーが手元のファイルをストリームで返す。権威が`401`や`404`を返すと、そのステータスをブラウザへ返す。
