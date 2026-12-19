@@ -2,6 +2,62 @@
 
 配備先は一つのルートと、そこに含まれるサービス種別の組で識別する。開発用は既定で worktree の `.sousarc/dev`。専用の本番用ディレクトリと OS の `/` を同じ配置規則で扱う。後者に書き込むのは、準備済み成果物を適用する管理者だけとする。
 
+## 両サービスを配置したときの構成
+
+両サービスの配備物は同じルートにまとめられる。次の図の `<role>` は `authority` または `content` で、実際には別々のディレクトリやファイルがある。
+
+```text
+<root>/
+├── usr/
+│   ├── bin/
+│   │   ├── sousarc-authority-server
+│   │   └── sousarc-content-server
+│   └── share/sousarc/
+│       ├── info/
+│       │   ├── build-info-<role>.json
+│       │   ├── build-info-web.json
+│       │   ├── manifest-<role>.json
+│       │   └── manifest-<role>.json.sig
+│       ├── keys/
+│       │   ├── private/  public/                共通署名鍵
+│       │   └── <role>/{private,public}/        サービス別の署名鍵と証明
+│       ├── assets/{images,fonts,sounds}/
+│       ├── dictionaries/
+│       └── frontend/                           Web の公開ファイル
+├── etc/sousarc/<role>/
+│   ├── <role>-server.toml
+│   └── tls/
+└── var/
+    ├── lib/sousarc/<role>/
+    │   ├── db/
+    │   ├── connect-keys/{private,public}/
+    │   └── images/                            Authority のみ
+    ├── log/sousarc/<role>/
+    └── cache/sousarc/<role>/
+```
+
+`assets`、`frontend`、`build-info-web.json` は Content 用。共通鍵は一つの配備ルートごとに生成する。別々のルートへ配備した場合、サービス間通信には TLS の証明書と信頼設定を使う。
+
+## ビルド情報を読む
+
+ビルドで埋め込んだ JSON は `--build-info` で確認できる。起動時は、指定ルートの JSON と実行ファイル内の値をバイト単位で照合する。[スキーマの定義](../../crates/layout/src/info.rs)・[情報の収集](../../crates/xtask/src/compile/provenance.rs)・[起動時の確認](../../crates/layout/src/runtime.rs)
+
+| JSON の項目 | 記録する内容 |
+| --- | --- |
+| `schema_version`・`component`・`version` | 形式の版（初版は 1）、対象サービス、SousARC の版 |
+| `git` | `commit`、`branch`、作業ツリーに変更があるかを表す `dirty`。ブランチから離れた状態では `branch` は `null` |
+| `environment`・`built_at` | OS、CPU、rustc、Cargo、ターゲットトリプルと、ビルド開始時の UTC 日時（RFC 3339） |
+| `build` | `command`、`mode`（`development`・`deployment`・`system`）、`target`、`release`、作成時に指定した `destination` |
+| `paths` | 実行ファイル、設定、鍵、データ、ログ、キャッシュなどの論理絶対パス。例えば Authority の `db` は `/var/lib/sousarc/authority/db` |
+
+環境変数の一覧や接続 URL、鍵の内容は記録しない。配布時には、ブランチ名や作成時のパスが公開可能か確認する。JSON は 64 KiB まで、署名対象の一覧は 16 MiB まで。実行ファイルと Web のファイルは分割して SHA-256 を計算する。
+
+## 実装の分担
+
+- 引数は既存の `clap` の `derive` と `env` を使う。[共通の ServerArgs](../../crates/layout/src/lib.rs) を両サービスに組み込み、Authority のサブコマンドの前後で同じ指定を受け付ける。
+- [コンパイル処理](../../crates/xtask/src/compile.rs) は、選んだサービスをプロファイルごとにまとめて Cargo に渡す。実行ファイルの位置は Cargo が出力した `compiler-artifact` から取得する。Web は Content と独立して更新できる。
+- [配備処理](../../crates/xtask/src/distribution/plan.rs) が初回のみ作成する項目と差し替える項目を分ける。[署名処理](../../crates/layout/src/signature.rs) は署名の検証を両サービスと共有する。[権限処理](../../crates/xtask/src/permissions.rs) は配置先と役割から所有者とモードを決める。
+
 ## 共有契約
 
 - 配置の正本は [sousarc-layout](../../crates/layout/src/paths.rs) の `Paths::for_role`。JSON のパスは指定ルート内の論理絶対パスで、ホスト上のパスを組み立てるのは `Layout`。不明な版・役割の取り違え・配置パスの上書きは拒否する。
