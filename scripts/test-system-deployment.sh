@@ -58,6 +58,12 @@ sha256sum "$key" >original
 useradd -U -r sousarc-content
 apply deploy content
 "$xtask" verify --dest /
+"$xtask" check config /
+"$xtask" check ssdf --dest /
+# The bundle contains no TLS credentials. Static config is valid, but neither
+# service has the complete startup configuration yet.
+check_denied "$xtask" check startup --dest /
+grep -q 'authority.cert' /tmp/refusal.log
 sha256sum --check original
 for role in authority content; do
   etc=/etc/sousarc/$role
@@ -99,6 +105,10 @@ apply update all
 sha256sum --check --quiet original
 test -f /var/lib/sousarc/authority/images/marker
 "$xtask" verify --dest /
+"$xtask" check config /
+"$xtask" check startup --dest /
+"$xtask" check ssdf --dest /
+sha256sum --check --quiet original
 runuser -u sousarc-authority -- /usr/bin/sousarc-authority-server serve >auth.log 2>&1 &
 a=$!
 runuser -u sousarc-content -- /usr/bin/sousarc-content-server >content.log 2>&1 &
