@@ -659,8 +659,31 @@ test('検証方式の取得失敗時にもPATを管理でき、再取得後にAP
   await expect(options.getByLabel('Bearer トークン')).toBeEditable()
 })
 
-test('注釈付き文書の画像を HTTP と MCP で取得し、切替時にプレビューを破棄する', async ({ page, library }) => {
-  const { url } = library
+for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
+  test(`注釈付き文書の画像を HTTP と MCP で取得し、切替時にプレビューを破棄する (${engine})`, async ({ page, library, playwright }) => {
+    const storageState = await page.context().storageState()
+    const browser = await playwright[engine].launch()
+    try {
+      const tab = await browser.newPage({ ignoreHTTPSErrors: true, storageState })
+      await tab.goto(library.url)
+      await checkImagePreview(tab, library.url)
+    } finally {
+      await browser.close()
+    }
+  })
+}
+
+async function checkImagePreview(page: Page, url: string) {
+  // A decoder may reuse a decoded image after its URL is revoked.
+  const revoked = await page.evaluateHandle(() => {
+    const urls = new Set<string>()
+    const revoke = URL.revokeObjectURL
+    URL.revokeObjectURL = url => {
+      revoke.call(URL, url)
+      urls.add(url)
+    }
+    return urls
+  })
   const headers = { Origin: url, 'X-SousARC-CSRF': '1' }
   const bytes = await page.evaluate(async () => {
     const canvas = document.createElement('canvas')
@@ -715,17 +738,18 @@ test('注釈付き文書の画像を HTTP と MCP で取得し、切替時にプ
   await expect(http.getByRole('status')).toHaveText('GET ' + images[0].stored_uri + ' · HTTP 200')
   const preview = options.getByRole('img', { name: '取得した画像' })
   async function previewUrl() {
-    await expect(preview).toHaveJSProperty('naturalWidth', 3)
-    const src = await preview.getAttribute('src')
-    expect(src?.startsWith('blob:')).toBe(true)
-    return src!
+    const { width, src } = await preview.evaluate(async (image: HTMLImageElement) => {
+      await image.decode()
+      return { width: image.naturalWidth, src: image.src }
+    })
+    expect(width).toBe(3)
+    expect(src.startsWith('blob:')).toBe(true)
+    expect(await revoked.evaluate((urls, src) => urls.has(src), src)).toBe(false)
+    return src
   }
   async function expectRevoked(src: string) {
-    expect(await page.evaluate(async src => {
-      const image = new Image()
-      image.src = src
-      return image.decode().then(() => false, () => true)
-    }, src)).toBe(true)
+    await expect(preview).toHaveCount(0)
+    expect(await revoked.evaluate((urls, src) => urls.has(src), src)).toBe(true)
   }
   const stored = await previewUrl()
   await options.getByLabel('検証方式').selectOption('mcp')
@@ -776,4 +800,4 @@ test('注釈付き文書の画像を HTTP と MCP で取得し、切替時にプ
   await chooseAccountAction(page, 'ログアウト')
   await expect(heading(page, 'ログイン')).toBeVisible()
   expect((await page.locator('body').innerText()).includes(secret)).toBe(false)
-})
+}
