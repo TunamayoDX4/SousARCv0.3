@@ -162,6 +162,7 @@ export default function Account({ children }: { children: (user: User, controls:
   const operationRunning = useRef(false)
   const sessionChannel = useRef<BroadcastChannel | null>(null)
   const draftOwner = useRef<string | null>(null)
+  const draftCleanup = useRef<Promise<void> | null>(null)
   const reloading = useRef(false)
   const userButton = useRef<HTMLButtonElement>(null)
   const capabilities = { passkey, keyFile }
@@ -195,16 +196,17 @@ export default function Account({ children }: { children: (user: User, controls:
     }
   }, [])
 
-  const clearDrafts = useCallback(async () => {
+  const clearDrafts = useCallback(() => {
     const previous = draftOwner.current
     draftOwner.current = null
     if (previous) {
-      try {
-        await forgetOwnerDrafts(previous)
-      } catch {
+      draftCleanup.current = forgetOwnerDrafts(previous).catch(() => {
         setError('端末に保存した下書きを消去できませんでした。ブラウザの保存領域を確認してください。')
-      }
+      })
     }
+    // A late 401 must wait for the same deletion as logout. Reloading sooner
+    // can interrupt the transaction and the notification to the other tabs.
+    return draftCleanup.current ?? Promise.resolve()
   }, [])
 
   const resolveSession = useCallback(async (signal?: AbortSignal) => {
