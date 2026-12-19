@@ -84,7 +84,7 @@ enum Task {
   },
   /// Generate development certificates in the given directory.
   DevCerts { dir: PathBuf },
-  /// Generate authority-server.toml and content-server.toml under DIR/etc/sousarc/<role>/.
+  /// Generate authority-server.toml and content-server.toml in the role directories under DIR/etc/sousarc/.
   GenConfig {
     dir: PathBuf,
     /// Choose storage and TLS settings interactively.
