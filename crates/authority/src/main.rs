@@ -124,6 +124,9 @@ async fn run(command: Command, layout: Layout) -> Result<()> {
   let max_bytes = cfg.max_document_bytes;
   match command {
     Command::Serve => {
+      let auth_config = auth_config
+        .prepare()
+        .map_err(|error| error.with_config(&file))?;
       let tls = server_tls(
         TlsFile {
           setting: "authority.cert",
@@ -187,7 +190,7 @@ async fn run(command: Command, layout: Layout) -> Result<()> {
         )
       })?;
       let store = storage.open(&file).await?;
-      let auth = Auth::for_authority(
+      let auth = Auth::from_prepared_authority(
         store.clone(),
         auth_config,
         &issuer,

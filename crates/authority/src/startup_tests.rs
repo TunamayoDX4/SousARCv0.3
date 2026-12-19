@@ -226,6 +226,32 @@ async fn invalid_dictionary_and_image_paths_precede_db_opening()
 }
 
 #[tokio::test]
+async fn invalid_origin_does_not_initialize_the_database() {
+  let config =
+    TestConfig::write(&settings("", FJALL, "").replace(
+      "https://localhost:8443",
+      "http://private-value",
+    ));
+  let diagnostic = run(Command::Serve, config.layout.clone())
+    .await
+    .unwrap_err()
+    .downcast::<StartupError>()
+    .unwrap()
+    .to_string();
+  assert!(
+    diagnostic.contains("auth.public_origin"),
+    "{diagnostic}"
+  );
+  assert!(!diagnostic.contains("private-value"));
+  assert!(
+    fs::read_dir(config.layout.db())
+      .unwrap()
+      .next()
+      .is_none()
+  );
+}
+
+#[tokio::test]
 async fn tls_and_dictionary_use_their_deployed_directories() {
   let config = TestConfig::write(&settings("", FJALL, ""));
   let error = run(Command::Serve, config.layout.clone())
