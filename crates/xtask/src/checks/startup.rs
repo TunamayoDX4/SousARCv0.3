@@ -1,5 +1,10 @@
-use super::{Report, safe_path, validate_source};
-use crate::{distribution, permissions::Policy, settings};
+use super::{
+  Report, config_error, environment, path_error, safe_path,
+  validate_source,
+};
+use crate::{
+  display, distribution, permissions::Policy, settings,
+};
 use anyhow::{Context, Result, ensure};
 use sousarc_config::{Inspection, Limits};
 use sousarc_layout::{Layout, Role, check_path};
@@ -8,7 +13,7 @@ use sousarc_startup::{StartupError, io_cause};
 use sousarc_transport::{TlsFile, client_tls, server_tls};
 use std::{
   collections::BTreeMap,
-  env, fs,
+  fs,
   io::ErrorKind,
   net::{IpAddr, SocketAddr},
   path::{Component, Path},
@@ -34,7 +39,9 @@ pub(super) fn run(dest: &Path) -> Result<Report> {
       // keeps draft TOML files at the top of the same directory.
       let Some(source) = report.check(
         &format!("{} の設定読込", role.name()),
-        settings::Source::at_root(root, role),
+        settings::Source::at_root(root, role).map_err(|e| {
+          path_error(&layout.config(), e, "設定を読めません。")
+        }),
       ) else {
         continue;
       };
@@ -70,18 +77,7 @@ fn inspect(
   if layout.role() == Role::Authority {
     images(report, layout, policy, config);
   }
-  for name in &config.environment {
-    let name_display = if crate::display::visible_env(name) {
-      name.as_str()
-    } else {
-      crate::display::HIDDEN
-    };
-    if env::var_os(name).is_some() {
-      report.pass(format!("{role} 環境変数名 {name_display}（現在のプロセスに存在）"));
-    } else {
-      report.unchecked(format!("{role} 環境変数名 {name_display}（現在のプロセスに未設定。サービス起動時の環境を確認してください。）"));
-    }
-  }
+  environment(report, layout.role(), config, true);
 }
 
 fn tls(
@@ -107,7 +103,13 @@ fn tls(
           .components()
           .any(|part| part == Component::ParentDir)
       {
-        policy.check(layout.root(), path)?;
+        policy.check(layout.root(), path).map_err(|e| {
+          path_error(
+            path,
+            e,
+            "TLS ファイルの権限を確認できません。",
+          )
+        })?;
       }
       Ok(())
     })();
@@ -143,7 +145,19 @@ fn tls(
   let with_config = |error: anyhow::Error| match error
     .downcast::<StartupError>(
   ) {
-    Ok(error) => error.with_config(&layout.config()).into(),
+    Ok(error) => {
+      // Transport diagnostics can embed the escaped paths of both files
+      // in a mismatched pair. Replace the whole target before rendering.
+      let error = config_error(error, &layout.config());
+      if files
+        .values()
+        .any(|file| safe_path(file.path) == display::HIDDEN)
+      {
+        error.with_target(display::HIDDEN).into()
+      } else {
+        error.into()
+      }
+    }
     Err(error) => error,
   };
   report.check(
@@ -185,7 +199,9 @@ fn dictionary(
   let dir = match layout.dictionary(name) {
     Ok(dir) => dir,
     Err(error) => {
-      report.fail(error.to_string());
+      report.fail(
+        config_error(error, &layout.config()).to_string(),
+      );
       return;
     }
   };
@@ -206,8 +222,8 @@ fn dictionary(
   if layout.role() == Role::Content
     && let Err(error) = &result
   {
-    report.lines.push(format!(
-      "警告  content.search_dictionary の IPADIC ミラーを読み込めません。権威サーバーへ中継します。{error}"
+    report.warn(format!(
+      "content.search_dictionary の IPADIC ミラーを読み込めません。権威サーバーへ中継します。{error}"
     ));
     return;
   }
@@ -276,6 +292,11 @@ fn image_directory(
       "{label}（未作成。起動時の作成可否は未確認）"
     )),
     Err(error) => {
+      let error = path_error(
+        path,
+        error,
+        "保存先の経路と権限を確認してください。",
+      );
       report.fail(format!("{label}\n{error:#}"));
       return false;
     }
@@ -414,6 +435,96 @@ fn reaches_loopback(host: &str, listen: IpAddr) -> bool {
 mod tests {
   use super::*;
   use crate::checks::tests::{AUTHORITY, CONTENT};
+
+  #[cfg(unix)]
+  #[test]
+  fn tls_and_dictionary_errors_hide_configured_paths()
+  -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir()?;
+    let layout = Layout::new(dir.path(), Role::Content);
+    let policy = Policy::new(false, &[Role::Content])?;
+    let text = CONTENT
+      .replace("[content]", "[content]\nsearch_dictionary = 'https://user:private-dict@example.invalid/path'")
+      .replace("tls/web.pem", "tls/-----BEGIN PRIVATE KEY-----private-cert")
+      .replace("tls/authority-ca.pem", "tls/private-ca\\u001B[31m")
+      .replace("tls/client.key", "tls/https://private-key.invalid");
+    let config = sousarc_config::validate(
+      Role::Content,
+      &layout.config(),
+      &text,
+    )?;
+    for (_, path) in &config.tls {
+      fs::create_dir_all(path.parent().unwrap())?;
+      fs::write(path, "private-file-content")?;
+      policy.apply(dir.path(), path)?;
+    }
+    // Existing files reach the TLS parser, whose own diagnostic has a target.
+    let mut report = Report::default();
+    tls(&mut report, &layout, &policy, &config);
+    dictionary(&mut report, &layout, &config);
+    let output = report.lines.join("\n");
+    assert_eq!(report.failures, 2);
+    assert!(output.contains("設定項目　content.cert"));
+    assert!(output.contains("設定項目　content.authority_ca"));
+    assert!(output.contains("対象　（非表示）"));
+    assert!(output.contains("content.search_dictionary"));
+    assert!(output.contains("中継"));
+    assert!(output.contains("tls/web.key"));
+    for secret in ["private-", "-----BEGIN", "://", "\x1b"] {
+      assert!(!output.contains(secret));
+    }
+
+    // The permissions layer can repeat a name in its error context.
+    let cert = layout
+      .tls()
+      .join("-----BEGIN PRIVATE KEY-----private-cert");
+    fs::set_permissions(
+      cert,
+      fs::Permissions::from_mode(0o600),
+    )?;
+    let mut report = Report::default();
+    tls(&mut report, &layout, &policy, &config);
+    let output = report.lines.join("\n");
+    assert!(output.contains("失敗  content.cert"));
+    assert!(!output.contains("private-"));
+    Ok(())
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn linked_dictionary_and_image_storage_do_not_repeat_hidden_root()
+  -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("private-root\x1B[31m");
+    let layout = Layout::new(&root, Role::Authority);
+    let policy = Policy::new(false, &[Role::Authority])?;
+    fs::create_dir_all(layout.dictionaries())?;
+    fs::create_dir_all(layout.images())?;
+    symlink("missing", layout.dictionaries().join("archive"))?;
+    symlink("missing", layout.images().join(".storages"))?;
+    let text = AUTHORITY.replace(
+      "[authority]",
+      "[authority]\nsearch_dictionary = 'archive'",
+    ) + "\n[images.storages.archive]\nkind = 'filesystem'\n";
+    let config = sousarc_config::validate(
+      Role::Authority,
+      &layout.config(),
+      &text,
+    )?;
+    let mut report = Report::default();
+    dictionary(&mut report, &layout, &config);
+    images(&mut report, &layout, &policy, &config);
+    let output = report.lines.join("\n");
+    assert_eq!(report.failures, 2);
+    assert!(output.contains("authority.search_dictionary"));
+    assert!(output.contains("画像追加保存先"));
+    assert!(output.contains(display::HIDDEN));
+    assert!(!output.contains("private-root"));
+    assert!(!output.contains('\x1B'));
+    Ok(())
+  }
 
   #[test]
   fn reports_every_shared_limit_mismatch() {

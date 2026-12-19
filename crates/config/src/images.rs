@@ -150,15 +150,28 @@ impl StorageConfig {
   }
 
   pub fn environment(&self) -> impl Iterator<Item = &str> {
+    self.environment_settings().map(|(_, name)| name)
+  }
+
+  pub(crate) fn environment_settings(
+    &self,
+  ) -> impl Iterator<Item = (&'static str, &str)> {
     match self {
       Self::Filesystem { .. } => None,
       Self::S3 {
         access_key_env,
         secret_key_env,
         ..
-      } => {
-        Some([access_key_env.as_str(), secret_key_env.as_str()])
-      }
+      } => Some([
+        (
+          "images.storages.*.access_key_env",
+          access_key_env.as_str(),
+        ),
+        (
+          "images.storages.*.secret_key_env",
+          secret_key_env.as_str(),
+        ),
+      ]),
     }
     .into_iter()
     .flatten()

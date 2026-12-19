@@ -281,11 +281,18 @@ impl SmtpConfig {
   }
 
   pub fn environment(&self) -> impl Iterator<Item = &str> {
-    self
-      .smtp_username_env
-      .as_deref()
-      .into_iter()
-      .chain(self.smtp_password_env.as_deref())
+    self.environment_settings().map(|(_, name)| name)
+  }
+
+  pub(crate) fn environment_settings(
+    &self,
+  ) -> impl Iterator<Item = (&'static str, &str)> {
+    [
+      ("auth.smtp_username_env", &self.smtp_username_env),
+      ("auth.smtp_password_env", &self.smtp_password_env),
+    ]
+    .into_iter()
+    .filter_map(|(key, name)| Some((key, name.as_deref()?)))
   }
 }
 

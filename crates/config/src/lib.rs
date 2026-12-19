@@ -1,7 +1,11 @@
 //! Shared, side-effect-free validation of SousARC service configuration.
 #![forbid(unsafe_code)]
 
-use std::{net::SocketAddr, path::PathBuf};
+use std::{
+  collections::{BTreeMap, BTreeSet},
+  net::SocketAddr,
+  path::PathBuf,
+};
 
 /// The three limits represented in both service files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,8 +39,9 @@ pub struct Inspection {
   pub search_dictionary: Option<PathBuf>,
   /// Fully qualified setting names and paths in the TOML.
   pub tls: Vec<(&'static str, PathBuf)>,
-  /// Names only. Never carry credentials in diagnostics.
-  pub environment: Vec<String>,
+  /// Variable name to the fixed settings that use it. Names are untrusted
+  /// input, and S3 storage names must never become diagnostic labels.
+  pub environment: BTreeMap<String, BTreeSet<&'static str>>,
   /// Additional filesystem storages, excluding the implicit local one.
   pub image_directories: Vec<String>,
 }
@@ -58,7 +63,7 @@ pub use server::{
   authority_origin, database_failure, image_failure, validate,
 };
 
-/// TLS settings in service order, with fully qualified TOML names.
+/// Fully qualified TLS settings. The order does not determine the paths.
 pub const TLS_KEYS: [&str; 8] = [
   "authority.cert",
   "authority.key",

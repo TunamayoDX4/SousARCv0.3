@@ -26,6 +26,118 @@ client_cert = "tls/client.pem"
 client_key = "tls/client.key"
 "#;
 
+fn unsafe_env_names() -> String {
+  let database = AUTHORITY.replace(
+    "driver = \"fjall\"",
+    "driver = 'postgresql'\nurl_env = 'postgresql://user:private-db@example.invalid/db'",
+  );
+  format!(
+    r#"{database}
+email_delivery_enabled = true
+smtp_host = "localhost"
+smtp_port = 1025
+smtp_tls = false
+mail_from = "sender@example.test"
+smtp_username_env = "https://private-user.invalid"
+smtp_password_env = "private-password\u001B[31m"
+
+[images.storages."https://user:private-storage@example.invalid"]
+kind = "s3"
+endpoint = "https://example.invalid"
+region = "local"
+bucket = "images"
+access_key_env = "-----BEGIN PRIVATE KEY-----private-access"
+secret_key_env = "postgresql://user:private-db@example.invalid/db"
+"#
+  )
+}
+
+fn assert_env_warnings(report: &Report) {
+  assert_eq!(report.failures, 0);
+  let output = report.lines.join("\n");
+  for secret in ["private-", "://", "-----BEGIN", "\x1b"] {
+    assert!(!output.contains(secret));
+  }
+  for key in [
+    "storage.url_env",
+    "auth.smtp_username_env",
+    "auth.smtp_password_env",
+    "images.storages.*.access_key_env",
+    "images.storages.*.secret_key_env",
+  ] {
+    assert!(
+      report.lines.iter().any(|line| {
+        line.starts_with("警告")
+          && line.contains(key)
+          && line.contains("環境変数名")
+      }),
+      "{key}"
+    );
+  }
+}
+
+#[test]
+fn config_warns_for_hidden_names_without_checking_the_process()
+-> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let path = dir.path().join("authority-server.toml");
+  let text = unsafe_env_names();
+  fs::write(&path, &text)?;
+  let report = inspect(&Check::Config {
+    path: path.clone(),
+    role: None,
+  })?;
+  assert_env_warnings(&report);
+  assert!(!report.lines.join("\n").contains("現在のプロセス"));
+  report.finish()?;
+  assert_eq!(fs::read_to_string(path)?, text);
+  Ok(())
+}
+
+#[test]
+fn config_path_stays_hidden_in_both_load_and_validation_errors()
+-> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let root = dir
+    .path()
+    .join("-----BEGIN PRIVATE KEY-----private-path");
+  let path = root.join("authority-server.toml");
+  let check = Check::Config {
+    path: path.clone(),
+    role: None,
+  };
+  let error = inspect(&check).err().unwrap();
+  assert!(!format!("{error:#}").contains("private-path"));
+  fs::create_dir_all(root)?;
+  fs::write(path, AUTHORITY.replace("tls/authority.key", ""))?;
+  let report = inspect(&check)?;
+  let output = report.lines.join("\n");
+  assert_eq!(report.failures, 1);
+  assert!(output.contains("authority.key"));
+  assert!(output.contains(display::HIDDEN));
+  assert!(!output.contains("private-path"));
+  Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn normalized_url_in_config_path_is_still_hidden() -> Result<()>
+{
+  let dir = tempfile::tempdir()?;
+  let root = dir
+    .path()
+    .join("https://user:private-path@example.invalid");
+  fs::create_dir_all(&root)?;
+  let path = root.join("authority-server.toml");
+  fs::write(&path, "[authority")?;
+  let report = inspect(&Check::Config { path, role: None })?;
+  assert_eq!(report.failures, 1);
+  let output = report.lines.join("\n");
+  assert!(output.contains(display::HIDDEN));
+  assert!(!output.contains("private-path"));
+  Ok(())
+}
+
 #[test]
 fn config_checks_original_without_repairing_or_exposing_values()
 -> Result<()> {
@@ -346,7 +458,7 @@ mod signed {
     // A server's service manager may provide credentials that the xtask
     // process does not inherit. A missing variable alone is not a failure.
     let absent = format!(
-      "SOUSARC_XTASK_TEST_{}",
+      "SOUSARC_XTASK_TEST.接続-{}",
       uuid::Uuid::now_v7().simple()
     );
     assert!(std::env::var_os(&absent).is_none());
@@ -359,7 +471,26 @@ mod signed {
         ),
       ),
     )?;
-    run(&check)?;
+    let report = inspect(&check)?;
+    assert!(report.lines.iter().any(|line| {
+      line.starts_with("未確認")
+        && line.contains(&absent)
+        && line.contains("未設定")
+    }));
+    assert!(
+      !report.lines.iter().any(|line| line.starts_with("警告"))
+    );
+    report.finish()?;
+    fs::write(a.config(), unsafe_env_names())?;
+    let report = inspect(&check)?;
+    assert_env_warnings(&report);
+    assert!(report.lines.iter().any(|line| {
+      line.starts_with("未確認")
+        && line.contains("storage.url_env")
+        && line.contains(display::HIDDEN)
+        && line.contains("未設定")
+    }));
+    report.finish()?;
     fs::write(
       a.config(),
       authority.replace(

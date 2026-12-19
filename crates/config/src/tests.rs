@@ -93,25 +93,25 @@ fn both_roles_use_defaults_and_resolve_every_tls_path_without_io()
   assert!(authority.image_directories.is_empty());
   assert!(content.image_directories.is_empty());
 
-  let tls: Vec<_> =
+  let tls: BTreeMap<_, _> =
     authority.tls.into_iter().chain(content.tls).collect();
   assert_eq!(
-    tls.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
-    TLS_KEYS
+    tls.keys().copied().collect::<BTreeSet<_>>(),
+    TLS_KEYS.into()
   );
-  for ((_, path), filename) in tls.iter().zip([
-    "authority.pem",
-    "authority.key",
-    "client-ca.pem",
-    "web.pem",
-    "web.key",
-    "authority-ca.pem",
-    "client.pem",
-    "client.key",
-  ]) {
+  for (setting, filename) in [
+    ("authority.cert", "authority.pem"),
+    ("authority.key", "authority.key"),
+    ("authority.client_ca", "client-ca.pem"),
+    ("content.cert", "web.pem"),
+    ("content.key", "web.key"),
+    ("content.authority_ca", "authority-ca.pem"),
+    ("content.client_cert", "client.pem"),
+    ("content.client_key", "client.key"),
+  ] {
     assert_eq!(
-      path,
-      &Path::new("no-config-dir/tls").join(filename)
+      tls[setting],
+      Path::new("no-config-dir/tls").join(filename)
     );
   }
   let example = include_str!("../../../examples/local.toml");
@@ -154,7 +154,7 @@ secret_key_env = "TEST_CONFIG_S3_SECRET"
   assert_eq!(authority.limits.max_upload_bytes, 1024);
   assert_eq!(authority.image_directories, ["archive"]);
   assert_eq!(
-    authority.environment,
+    authority.environment.keys().collect::<Vec<_>>(),
     [
       "SOUSARC_DATABASE_URL",
       "TEST_CONFIG_S3_ACCESS",
@@ -162,6 +162,20 @@ secret_key_env = "TEST_CONFIG_S3_SECRET"
       "TEST_CONFIG_SMTP_PASSWORD",
       "TEST_CONFIG_SMTP_USER",
     ]
+  );
+  let shared = input
+    .replace("TEST_CONFIG_SMTP_PASSWORD", DEFAULT_DB_ENV)
+    .replace("TEST_CONFIG_S3_SECRET", DEFAULT_DB_ENV);
+  let shared = inspect(Role::Authority, &shared);
+  assert_eq!(shared.environment.len(), 3);
+  assert_eq!(
+    shared.environment[DEFAULT_DB_ENV],
+    [
+      "storage.url_env",
+      "auth.smtp_password_env",
+      "images.storages.*.secret_key_env",
+    ]
+    .into()
   );
   let input = input
     .replace(
@@ -175,7 +189,7 @@ secret_key_env = "TEST_CONFIG_S3_SECRET"
     .replace("smtp_host = \"localhost\"", "smtp_host = 123");
   let authority = inspect(Role::Authority, &input);
   assert_eq!(
-    authority.environment,
+    authority.environment.keys().collect::<Vec<_>>(),
     [
       "SOUSARC_DATABASE_URL",
       "TEST_CONFIG_S3_ACCESS",

@@ -1,4 +1,5 @@
 use super::{PREFLIGHT, Preview, classified};
+use crate::checks::{config_error, safe_path};
 use anyhow::Result;
 use serde::Deserialize;
 use sousarc_layout::{
@@ -67,7 +68,7 @@ fn legacy_setting(file: &Path, setting: &str) -> StartupError {
     PREFLIGHT,
     "旧構成の設定項目が指定されています。",
     "指定を削除し、配備ルート内の既定の配置を使用してください。",
-  ).with_config(file).with_setting(setting)
+  ).with_config(Path::new(&safe_path(file))).with_setting(setting)
 }
 
 fn check_file(path: &Path) -> Result<(), String> {
@@ -92,6 +93,7 @@ impl Preview {
   }
 
   pub(super) fn root_arg(&self) -> String {
+    // This is an actual argv entry, also matched against the running unit.
     format!("--sousarc-root-dir={}", self.root.display())
   }
 
@@ -124,7 +126,7 @@ impl Preview {
           cause,
           "対象の開発用ルートで cargo xtask dev-build を実行してサーバーを配備してください。",
         )
-        .with_target(path.display())
+        .with_target(safe_path(&path))
       })?;
     }
     let [authority, content] = self.layouts();
@@ -136,12 +138,13 @@ impl Preview {
           cause,
           "配備ルートの etc/sousarc に各サーバーの設定を用意してください。",
         )
-        .with_config(&file)
+        .with_config(Path::new(&safe_path(&file)))
       })?;
     }
     let authority_file = authority.config();
     let authority_config: AuthorityConfig =
-      sousarc_transport::settings(&authority_file)?;
+      sousarc_transport::settings(&authority_file)
+        .map_err(|e| config_error(e, &authority_file))?;
     let postgres = match authority_config.storage {
       Storage::Fjall { path } => {
         if path.is_some() {
@@ -162,13 +165,14 @@ impl Preview {
           cause,
           "起動ユーザーが読み取れる database.env を用意し、PostgreSQL 接続用の環境変数を設定してください。",
         )
-        .with_target(file.display())
+        .with_target(safe_path(&file))
       })?;
     }
 
     let content_file = content.config();
     let content_config: ContentConfig =
-      sousarc_transport::settings(&content_file)?;
+      sousarc_transport::settings(&content_file)
+        .map_err(|e| config_error(e, &content_file))?;
     let config = content_config.content;
     for (present, setting) in [
       (config.ui_dir.is_some(), "content.ui_dir"),
@@ -209,9 +213,9 @@ impl Preview {
             cause,
             "設定ファイルに対応する TLS ファイルを配置し、起動ユーザーの読み取り権限を確認してください。",
           )
-          .with_config(file)
+          .with_config(Path::new(&safe_path(file)))
           .with_setting(*setting)
-          .with_target(path.display())
+          .with_target(safe_path(&path))
         })?;
       }
     }
@@ -237,19 +241,19 @@ impl Preview {
         PREFLIGHT,
         cause,
         "cargo xtask dev-build で開発用の成果物を作成してください。",
-      ).with_target(file.display()))?;
+      ).with_target(safe_path(&file)))?;
       let info = BuildInfo::read(&file, layout.role())
         .map_err(|error| StartupError::new(
           PREFLIGHT,
           classified(&error, "サーバーのビルド情報を確認できません。"),
           "cargo xtask dev-build で開発用の成果物を作成してください。",
-        ).with_target(file.display()))?;
+        ).with_target(safe_path(&file)))?;
       if info.build.mode != Mode::Development {
         return Err(StartupError::new(
           PREFLIGHT,
           "開発用の配備が必要です。",
           "SOUSARC_ROOT_DIR に開発用ルートを指定してください。",
-        ).with_target(self.root.display()).into());
+        ).with_target(safe_path(&self.root)).into());
       }
       signature::verify(&self.root, layout.role(), true)
         .map_err(|error| {
@@ -261,8 +265,112 @@ impl Preview {
             ),
             "cargo xtask verify --dest DIR で検査し、必要な成果物を cargo xtask dev-build で作成してください。",
           )
-          .with_target(layout.manifest().display())
+          .with_target(safe_path(&layout.manifest()))
         })?;
+    }
+    Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::display::HIDDEN;
+  use std::fs;
+
+  fn fixture(root: PathBuf) -> Result<Preview> {
+    let preview = Preview {
+      workspace: root.clone(),
+      root,
+    };
+    for layout in preview.layouts() {
+      fs::create_dir_all(layout.bin())?;
+      fs::write(layout.executable(), "test")?;
+      fs::create_dir_all(layout.config_dir())?;
+      fs::write(layout.config_dir().join("valid.pem"), "test")?;
+    }
+    let [authority, content] = preview.layouts();
+    fs::write(
+      authority.config(),
+      r#"
+[authority]
+cert = "valid.pem"
+key = "valid.pem"
+client_ca = "valid.pem"
+[storage]
+driver = "fjall"
+"#,
+    )?;
+    fs::write(
+      content.config(),
+      r#"
+[content]
+listen = "0.0.0.0:8443"
+cert = "valid.pem"
+key = "valid.pem"
+authority_ca = "valid.pem"
+client_cert = "valid.pem"
+client_key = "valid.pem"
+"#,
+    )?;
+    Ok(preview)
+  }
+
+  #[test]
+  fn preflight_masks_only_the_display_of_tls_paths()
+  -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let preview = fixture(dir.path().to_owned())?;
+    let [authority, _] = preview.layouts();
+    let original = fs::read_to_string(authority.config())?;
+    for name in [
+      "-----BEGIN PRIVATE KEY-----private-key",
+      "private-control\x1B[31m",
+      "https://user:private-token@example.invalid/key",
+    ] {
+      fs::write(
+        authority.config(),
+        original.replace(
+          "key = \"valid.pem\"",
+          &format!(
+            "key = \"{}\"",
+            name.replace('\x1B', "\\u001B")
+          ),
+        ),
+      )?;
+      let error =
+        preview.check_paths().err().unwrap().to_string();
+      assert!(error.contains("authority.key"));
+      assert!(error.contains("authority-server.toml"));
+      assert!(error.contains(HIDDEN));
+      assert!(!error.contains("private-"));
+      assert!(!error.contains('\x1B'));
+
+      let key = authority.config_dir().join(name);
+      fs::create_dir_all(key.parent().unwrap())?;
+      fs::write(&key, "test")?;
+      let settings = preview.check_paths()?;
+      assert!(!settings.postgres);
+      assert_eq!(settings.https, "https://127.0.0.1:8443");
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn preflight_hides_the_root_in_parser_and_artifact_errors()
+  -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let preview =
+      fixture(dir.path().join("private-root\x1B[31m"))?;
+    let [authority, _] = preview.layouts();
+    fs::write(authority.config(), "[authority")?;
+    for error in [
+      preview.check_paths().err().unwrap(),
+      preview.verify_artifacts().unwrap_err(),
+    ] {
+      let message = format!("{error:#}");
+      assert!(message.contains(HIDDEN));
+      assert!(!message.contains("private-root"));
     }
     Ok(())
   }

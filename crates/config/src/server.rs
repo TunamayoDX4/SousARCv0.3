@@ -1,7 +1,7 @@
 use crate::{
   AuthConfig, IMAGE_REQUEST_OVERHEAD, ImageConfig, Inspection,
-  Limits, TLS_KEYS, default_max_upload_bytes,
-  image_request_limit, valid_env_name,
+  Limits, default_max_upload_bytes, image_request_limit,
+  valid_env_name,
 };
 use serde::Deserialize;
 use sousarc_layout::{Layout, Role};
@@ -11,6 +11,7 @@ use sousarc_transport::{
   decode, default_document_limit, relative, settings,
 };
 use std::{
+  collections::{BTreeMap, BTreeSet},
   net::SocketAddr,
   num::{NonZeroU32, NonZeroU64},
   path::{Component, Path, PathBuf},
@@ -168,18 +169,11 @@ impl ContentFile {
     let tls = tls_paths(
       file,
       [
-        TLS_KEYS[3],
-        TLS_KEYS[4],
-        TLS_KEYS[5],
-        TLS_KEYS[6],
-        TLS_KEYS[7],
-      ],
-      [
-        &cfg.cert,
-        &cfg.key,
-        &cfg.authority_ca,
-        &cfg.client_cert,
-        &cfg.client_key,
+        ("content.cert", &cfg.cert),
+        ("content.key", &cfg.key),
+        ("content.authority_ca", &cfg.authority_ca),
+        ("content.client_cert", &cfg.client_cert),
+        ("content.client_key", &cfg.client_key),
       ],
     )?;
     validate_dictionary(
@@ -201,7 +195,7 @@ impl ContentFile {
       public_origin: None,
       search_dictionary: cfg.search_dictionary.clone(),
       tls,
-      environment: vec![],
+      environment: BTreeMap::new(),
       image_directories: vec![],
     })
   }
@@ -299,9 +293,13 @@ impl Storage {
     Ok(())
   }
 
-  fn environment(&self) -> Option<&str> {
+  fn environment_setting(
+    &self,
+  ) -> Option<(&'static str, &str)> {
     match self {
-      Self::Postgresql { url_env, .. } => Some(url_env),
+      Self::Postgresql { url_env, .. } => {
+        Some(("storage.url_env", url_env))
+      }
       Self::Fjall { .. } => None,
     }
   }
@@ -374,31 +372,37 @@ impl AuthorityFile {
       .map_err(|error| error.with_config(file))?;
     let tls = tls_paths(
       file,
-      [TLS_KEYS[0], TLS_KEYS[1], TLS_KEYS[2]],
-      [&cfg.cert, &cfg.key, &cfg.client_ca],
+      [
+        ("authority.cert", &cfg.cert),
+        ("authority.key", &cfg.key),
+        ("authority.client_ca", &cfg.client_ca),
+      ],
     )?;
-    let mut environment: Vec<_> = self
+    let mut environment = BTreeMap::<_, BTreeSet<_>>::new();
+    for (setting, name) in self
       .storage
-      .environment()
+      .environment_setting()
       .into_iter()
       .chain(
         self
           .auth
           .smtp
           .iter()
-          .flat_map(|smtp| smtp.environment()),
+          .flat_map(|smtp| smtp.environment_settings()),
       )
       .chain(
         self
           .images
           .storages
           .values()
-          .flat_map(|storage| storage.environment()),
+          .flat_map(|storage| storage.environment_settings()),
       )
-      .map(str::to_owned)
-      .collect();
-    environment.sort();
-    environment.dedup();
+    {
+      environment
+        .entry(name.to_owned())
+        .or_default()
+        .insert(setting);
+    }
     Ok(Inspection {
       limits: Limits {
         max_document_bytes: cfg.max_document_bytes,
@@ -460,10 +464,9 @@ fn validate_dictionary(
 
 fn tls_paths<const N: usize>(
   file: &Path,
-  keys: [&'static str; N],
-  paths: [&PathBuf; N],
+  paths: [(&'static str, &Path); N],
 ) -> Result<Vec<(&'static str, PathBuf)>, StartupError> {
-  keys.into_iter().zip(paths).map(|(setting, path)| {
+  paths.into_iter().map(|(setting, path)| {
     if path.as_os_str().is_empty() || path.to_string_lossy().contains('\0') {
       return Err(StartupError::new(
         "TLS の構成",

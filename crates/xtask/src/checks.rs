@@ -2,11 +2,12 @@
 mod startup;
 mod systemd;
 
-use crate::{commands::Check, distribution, settings};
+use crate::{commands::Check, display, distribution, settings};
 use anyhow::{Context, Result, ensure};
 use sousarc_config::Inspection;
 use sousarc_layout::{BuildInfo, Role};
-use std::path::Path;
+use sousarc_startup::StartupError;
+use std::path::{Component, Path};
 
 pub(crate) fn run(check: &Check) -> Result<()> {
   inspect(check)?.finish()
@@ -14,8 +15,13 @@ pub(crate) fn run(check: &Check) -> Result<()> {
 
 pub(crate) fn inspect(check: &Check) -> Result<Report> {
   match check {
-    Check::Config { path, role } => config(path, *role),
-    Check::Startup { dest } => startup::run(dest),
+    Check::Config { path, role } => config(path, *role)
+      .map_err(|e| path_error(path, e, "設定を開けません。")),
+    Check::Startup { dest } => {
+      startup::run(dest).map_err(|e| {
+        path_error(dest, e, "配備先を検証できません。")
+      })
+    }
     Check::Ssdf { dest } => ssdf(dest),
     Check::Systemd(options) => systemd::run(options),
   }
@@ -39,6 +45,10 @@ impl Report {
 
   fn unchecked(&mut self, message: impl AsRef<str>) {
     self.lines.push(format!("未確認  {}", message.as_ref()));
+  }
+
+  fn warn(&mut self, message: impl AsRef<str>) {
+    self.lines.push(format!("警告  {}", message.as_ref()));
   }
 
   fn check<T>(
@@ -71,7 +81,44 @@ impl Report {
   }
 }
 
-use crate::display::path as safe_path;
+// Absolute path resolution can collapse "scheme://" into "scheme:/".
+// Check components so this also handles normalized paths and skips drive prefixes.
+pub(crate) fn safe_path(path: &Path) -> String {
+  if path.components().any(|part| {
+    matches!(part, Component::Normal(name) if name.to_string_lossy().ends_with(':'))
+  }) {
+    display::HIDDEN.to_owned()
+  } else {
+    display::path(path)
+  }
+}
+
+pub(crate) fn config_error(
+  error: StartupError,
+  file: &Path,
+) -> StartupError {
+  error.with_config(Path::new(&safe_path(file)))
+}
+
+// Layout and permission errors can repeat a path or one of its components
+// anywhere in the context chain. Do not attach that chain to the fallback.
+fn path_error(
+  path: &Path,
+  error: anyhow::Error,
+  fallback: &str,
+) -> anyhow::Error {
+  // The underlying operation may have resolved a relative path against
+  // a working directory that itself must not appear in the diagnostic.
+  let absolute = std::path::absolute(path);
+  if safe_path(absolute.as_deref().unwrap_or(path))
+    == display::HIDDEN
+    || !display::visible_text(&format!("{error:#}"))
+  {
+    anyhow::anyhow!("{fallback} {}", display::HIDDEN)
+  } else {
+    error
+  }
+}
 
 fn validate_source(
   report: &mut Report,
@@ -89,19 +136,52 @@ fn validate_source(
       .as_deref()
       .context("設定ファイルがありません。")
       .and_then(|text| {
-        Ok(sousarc_config::validate(
+        sousarc_config::validate(
           source.role,
           &source.path,
           text,
-        )?)
+        )
+        .map_err(|error| {
+          config_error(error, &source.path).into()
+        })
       }),
   )
+}
+
+fn environment(
+  report: &mut Report,
+  role: Role,
+  config: &Inspection,
+  check_process: bool,
+) {
+  let role = role.name();
+  for (name, settings) in &config.environment {
+    let label = if display::visible_env(name) {
+      format!("{role} 環境変数名 {name}")
+    } else {
+      let keys =
+        settings.iter().copied().collect::<Vec<_>>().join("、");
+      report.warn(format!("{role} {keys} の環境変数名は安全のため表示できません。設定を確認してください。"));
+      format!("{role} {keys} 環境変数名 {}", display::HIDDEN)
+    };
+    if !check_process {
+      continue;
+    }
+    if std::env::var_os(name).is_some() {
+      report.pass(format!("{label}（現在のプロセスに存在）"));
+    } else {
+      report.unchecked(format!("{label}（現在のプロセスに未設定。サービス起動時の環境を確認してください。）"));
+    }
+  }
 }
 
 fn config(path: &Path, role: Option<Role>) -> Result<Report> {
   let mut report = Report::default();
   for source in settings::existing(path, role)? {
-    validate_source(&mut report, &source);
+    if let Some(config) = validate_source(&mut report, &source)
+    {
+      environment(&mut report, source.role, &config, false);
+    }
   }
   report.unchecked(
     "サービスの稼働状態、起動時のファイル・通信・DB・実行環境",
