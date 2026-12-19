@@ -36,6 +36,21 @@ fn menu() -> Menu<'static> {
   Menu::new(Path::new("source"))
 }
 
+fn screen(m: &Menu<'_>) -> Result<String> {
+  let mut term = Terminal::new(TestBackend::new(100, 16))?;
+  term.draw(|frame| m.draw(frame))?;
+  Ok(
+    term
+      .backend()
+      .buffer()
+      .content()
+      .iter()
+      .map(|c| c.symbol())
+      .collect::<String>()
+      .replace(' ', ""),
+  )
+}
+
 #[test]
 fn success_waits_for_enter_then_starts_a_fresh_menu()
 -> Result<()> {
@@ -47,16 +62,7 @@ fn success_waits_for_enter_then_starts_a_fresh_menu()
   assert_eq!(m.finish(&task, Flow::Done), Flow::Back);
   assert_eq!(m.page(), Page::Complete(Job::Deploy));
 
-  let mut term = Terminal::new(TestBackend::new(60, 10))?;
-  term.draw(|frame| m.draw(frame))?;
-  let screen = term
-    .backend()
-    .buffer()
-    .content()
-    .iter()
-    .map(|c| c.symbol())
-    .collect::<String>()
-    .replace(' ', "");
+  let screen = screen(&m)?;
   assert!(screen.contains("■正常終了■"));
   assert!(
     screen.contains("タスク(新規展開)は正常に終了しました")
@@ -68,14 +74,19 @@ fn success_waits_for_enter_then_starts_a_fresh_menu()
   navigate(&mut m, &[Enter]);
   assert_eq!(m.page(), Page::Home);
   assert!(m.inputs.is_empty());
-  assert!(m.cursors.is_empty());
+  assert_eq!(
+    m.choices.link(Page::Home),
+    Link::Open(Page::Delivery)
+  );
+  assert_eq!(m.choices.profile(Job::Deploy), Profile::Release);
+  assert_eq!(m.choices.role(Job::Deploy), None);
   navigate(&mut m, &[Enter, Enter, Enter, Enter, Enter]);
   let build = press(&mut m, Enter).flatten().unwrap();
   assert_eq!(m.finish(&build, Flow::Done), Flow::Back);
   assert_eq!(m.page(), Page::Complete(Job::Compile));
   navigate(&mut m, &[Enter]);
   navigate(&mut m, &[End]);
-  assert_eq!(Page::Home.options()[m.index(Page::Home)], "終了");
+  assert_eq!(m.choices.link(Page::Home), Link::Exit);
   assert!(matches!(press(&mut m, Enter), Some(None)));
   Ok(())
 }
@@ -96,7 +107,12 @@ fn back_and_cancel_do_not_report_success() {
 fn compilation_multiselect_profiles_and_history() {
   let mut m = menu();
   navigate(&mut m, &[Enter, Enter]);
-  assert_eq!(m.selected, [true, true, true, false]);
+  let defaults = vec![
+    Resource::Authority,
+    Resource::Content,
+    Resource::Wasm,
+  ];
+  assert_eq!(m.choices.resources(), defaults);
   navigate(
     &mut m,
     &[Char(' '), Down, Char(' '), Down, Char(' '), Enter],
@@ -121,7 +137,7 @@ fn compilation_multiselect_profiles_and_history() {
   };
   assert!(!args.debug);
   assert!(args.out.is_none());
-  assert_eq!(args.resources, &Resource::INDIVIDUAL[..3]);
+  assert_eq!(args.resources, defaults);
 }
 
 #[test]
@@ -300,5 +316,175 @@ fn help_includes_nested_arguments_and_handles_narrow_displays()
     Some(None)
   ));
   assert!(matches!(press(&mut menu(), Esc), Some(None)));
+  Ok(())
+}
+
+#[test]
+fn exit_follows_its_label_and_success_returns_home()
+-> Result<()> {
+  let mut m = menu();
+  m.choices.reverse_rows();
+  assert!(screen(&m)?.contains("›ビルド・展開"));
+  navigate(&mut m, &[Enter, Home, Enter]);
+  assert_eq!(m.page(), Page::Input(Field::Path(Job::Update)));
+  let task = submit(&mut m, "sample-root").unwrap();
+  assert_eq!(m.finish(&task, Flow::Done), Flow::Back);
+  m.choices.reverse_rows();
+  navigate(&mut m, &[Enter]);
+  assert_eq!(m.page(), Page::Home);
+  assert!(screen(&m)?.contains("›ビルド・展開"));
+  navigate(&mut m, &[Home, Down, Enter]);
+  assert_eq!(m.page(), Page::Help);
+  navigate(&mut m, &[Enter, Up]);
+  assert!(screen(&m)?.contains("›終了"));
+  assert!(matches!(press(&mut m, Enter), Some(None)));
+  Ok(())
+}
+
+#[test]
+fn reordered_build_preserves_checks_and_profile() -> Result<()>
+{
+  let mut m = menu();
+  m.choices.reverse_rows();
+  navigate(&mut m, &[Enter, Enter]);
+  assert!(screen(&m)?.contains("›[x]Authority"));
+  navigate(&mut m, &[Char(' '), Home]);
+  assert!(
+    screen(&m)?.contains("›[]Rustテスト・補助プログラム")
+  );
+  navigate(&mut m, &[Char(' '), Enter]);
+  assert!(screen(&m)?.contains("›Release最適化あり"));
+  navigate(&mut m, &[Home, Esc]);
+  assert!(
+    screen(&m)?.contains("›[x]Rustテスト・補助プログラム")
+  );
+  m.choices.reverse_rows();
+  navigate(&mut m, &[Enter]);
+  assert!(screen(&m)?.contains("›Debugデバッグ用"));
+  navigate(&mut m, &[Enter, Enter]);
+  let Some(Some(Task::Build(args))) = press(&mut m, Enter)
+  else {
+    panic!("expected build")
+  };
+  assert!(args.debug);
+  assert_eq!(
+    args.resources,
+    [Resource::Content, Resource::Wasm, Resource::Tests]
+  );
+  Ok(())
+}
+
+#[test]
+fn reordered_deploy_and_settings_keep_separate_values()
+-> Result<()> {
+  let mut m = menu();
+  m.choices.reverse_rows();
+  navigate(&mut m, &[Enter, Up, Enter]);
+  submit(&mut m, "sample-deploy");
+  assert!(screen(&m)?.contains("›Release実展開"));
+  navigate(&mut m, &[Home, Enter, Home]);
+  assert!(matches!(
+    press(&mut m, Enter),
+    Some(Some(Task::Deploy {
+      debug: true,
+      options: Options {
+        target: Some(Target::Content),
+        ..
+      }
+    }))
+  ));
+  navigate(&mut m, &[Esc, Esc, Esc, Esc, Up, Enter, Enter]);
+  assert!(screen(&m)?.contains("›作成"));
+  navigate(&mut m, &[Enter, Enter]);
+  assert!(screen(&m)?.contains("›配備ルート"));
+  navigate(&mut m, &[Home, Enter]);
+  assert!(matches!(
+    submit(&mut m, "sample-flat"),
+    Some(Task::Config(ConfigAction::Create {
+      target: Target::All,
+      dest: None,
+      dir: Some(_),
+      ..
+    }))
+  ));
+  navigate(&mut m, &[Esc, Esc, Esc, Home, Enter]);
+  submit(&mut m, "sample.toml");
+  assert!(screen(&m)?.contains("›自動判定"));
+  navigate(&mut m, &[Home]);
+  assert!(matches!(
+    press(&mut m, Enter),
+    Some(Some(Task::Config(ConfigAction::Edit {
+      role: Some(Role::Content),
+      ..
+    })))
+  ));
+  Ok(())
+}
+
+#[test]
+fn reordered_checks_use_the_selected_service_and_scope()
+-> Result<()> {
+  let mut m = menu();
+  m.choices.reverse_rows();
+  navigate(&mut m, &[Up, Up, Enter, Enter, Enter]);
+  submit(&mut m, "sample-config");
+  assert!(matches!(
+    press(&mut m, Enter),
+    Some(Some(Task::Check(Check::Config { role: None, .. })))
+  ));
+  navigate(&mut m, &[Esc, Esc, Home, Enter]);
+  assert!(matches!(
+    submit(&mut m, "sample-check"),
+    Some(Task::Check(Check::Startup { .. }))
+  ));
+  navigate(&mut m, &[Esc, Esc, Home, Enter, Enter]);
+  assert!(matches!(
+    press(&mut m, Enter),
+    Some(Some(Task::Check(Check::Systemd(Systemd {
+      scope: Scope::Preview,
+      role: None,
+      ..
+    }))))
+  ));
+  navigate(&mut m, &[Esc, Home, Enter, Home, Enter]);
+  assert_eq!(m.page(), Page::Input(Field::ContentUnit));
+  assert!(matches!(
+    submit(&mut m, "sample.service"),
+    Some(Task::Check(Check::Systemd(Systemd {
+      scope: Scope::System,
+      role: Some(Role::Content),
+      authority_unit: None,
+      content_unit: Some(_)
+    })))
+  ));
+  assert!(matches!(
+    m.event(Event::Key(KeyEvent::new(
+      Char('c'),
+      KeyModifiers::CONTROL
+    ))),
+    Some(None)
+  ));
+  Ok(())
+}
+
+#[test]
+fn output_hint_and_review_hide_sensitive_paths() -> Result<()> {
+  let mut m = Menu::new(Path::new(
+    "https://user:fake-root@example.invalid",
+  ));
+  navigate(&mut m, &[Enter, Enter, Enter, Enter]);
+  let hint = screen(&m)?;
+  assert!(hint.contains(display::HIDDEN));
+  assert!(!hint.contains("fake-root"));
+  let path = "https://user:fake-output@example.invalid";
+  for ch in path.chars() {
+    navigate(&mut m, &[Char(ch)]);
+  }
+  assert!(!screen(&m)?.contains("fake-output"));
+  navigate(&mut m, &[Enter]);
+  let review = screen(&m)?;
+  assert!(review.contains(display::HIDDEN));
+  assert!(!review.contains("fake-output"));
+  assert_eq!(m.path(Job::Compile), Path::new(path));
   Ok(())
 }

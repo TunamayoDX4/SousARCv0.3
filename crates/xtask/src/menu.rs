@@ -1,5 +1,6 @@
 //! Full-screen navigation. Only the resulting typed task can touch the
 //! filesystem. Each page keeps its own cursor and input when going back.
+mod choices;
 mod pages;
 mod results;
 
@@ -7,10 +8,11 @@ use crate::{
   Cli, Options, Target, Task,
   commands::{Check, ConfigAction, Scope, Systemd},
   compile::{BuildArgs, Resource},
-  execute_submission, system_destination,
+  display, execute_submission, system_destination,
   tui::{self, Flow, View, scroll::Scroll},
 };
 use anyhow::{Result, ensure};
+use choices::{Choices, Link, Profile};
 use clap::CommandFactory;
 use pages::{Field, Job, Page};
 use ratatui::{
@@ -56,12 +58,17 @@ fn arguments() -> String {
   result
 }
 
+enum Transition {
+  Navigate(Link),
+  Back,
+  Run(Task),
+}
+
 struct Menu<'a> {
   root: &'a Path,
   history: Vec<Page>,
-  cursors: HashMap<Page, usize>,
+  choices: Choices,
   inputs: HashMap<Field, TextInput>,
-  selected: [bool; Resource::INDIVIDUAL.len()],
   error: Option<String>,
   scroll: Scroll,
   help: String,
@@ -69,13 +76,11 @@ struct Menu<'a> {
 
 impl<'a> Menu<'a> {
   fn new(root: &'a Path) -> Self {
-    let build = BuildArgs::default();
     Self {
       root,
       history: vec![Page::Home],
-      cursors: HashMap::new(),
+      choices: Choices::default(),
       inputs: HashMap::new(),
-      selected: Resource::INDIVIDUAL.map(|r| build.selected(r)),
       error: None,
       scroll: Scroll::default(),
       help: String::new(),
@@ -104,10 +109,6 @@ impl<'a> Menu<'a> {
     Flow::Back
   }
 
-  fn index(&self, page: Page) -> usize {
-    self.cursors.get(&page).copied().unwrap_or(0)
-  }
-
   fn value(&self, field: Field) -> &str {
     self.inputs.get(&field).map_or("", |i| i.value().trim())
   }
@@ -121,16 +122,8 @@ impl<'a> Menu<'a> {
     self.value(Field::Path(job)).into()
   }
 
-  fn role(&self, job: Job) -> Option<Role> {
-    match self.index(Page::Roles(job)) {
-      1 => Some(Role::Authority),
-      2 => Some(Role::Content),
-      _ => None,
-    }
-  }
-
   fn target(&self, job: Job) -> Target {
-    match self.role(job) {
+    match self.choices.role(job) {
       None => Target::All,
       Some(Role::Authority) => Target::Authority,
       Some(Role::Content) => Target::Content,
@@ -139,31 +132,29 @@ impl<'a> Menu<'a> {
 
   fn compile(&self) -> BuildArgs {
     BuildArgs {
-      resources: Resource::INDIVIDUAL
-        .into_iter()
-        .zip(self.selected)
-        .filter_map(|(r, take)| take.then_some(r))
-        .collect(),
+      resources: self.choices.resources(),
       out: self
         .optional(Field::Path(Job::Compile))
         .map(PathBuf::from),
-      debug: self.index(Page::Profile(Job::Compile)) == 1,
+      debug: self.choices.profile(Job::Compile)
+        == Profile::Debug,
       release: false,
     }
   }
 
   fn compile_summary(&self) -> String {
     let args = self.compile();
-    let resources = Resource::INDIVIDUAL
-      .into_iter()
-      .filter(|&r| args.selected(r))
+    let resources = args
+      .resources
+      .iter()
+      .copied()
       .map(Resource::label)
       .collect::<Vec<_>>()
       .join("、");
     format!(
       "SousARCのコンパイル\n対象  {resources}\nプロファイル  {}\n出力先  {}\n実行環境は展開しません。",
       if args.debug { "debug" } else { "release" },
-      args.output(self.root).display(),
+      display::path(&args.output(self.root)),
     )
   }
 
@@ -189,27 +180,26 @@ impl<'a> Menu<'a> {
     } else {
       Task::Deploy {
         options,
-        debug: !system && self.index(Page::Profile(job)) == 1,
+        debug: !system
+          && self.choices.profile(job) == Profile::Debug,
       }
     }
   }
 
   fn systemd(&self) -> Task {
-    let system = self.index(Page::Scope) == 1;
-    let role = self.role(Job::Systemd);
+    let scope = self.choices.scope();
+    let role = self.choices.role(Job::Systemd);
     let unit = |r, field| {
-      if system && role.is_none_or(|selected| selected == r) {
+      if scope == Scope::System
+        && role.is_none_or(|selected| selected == r)
+      {
         self.optional(field)
       } else {
         None
       }
     };
     Task::Check(Check::Systemd(Systemd {
-      scope: if system {
-        Scope::System
-      } else {
-        Scope::Preview
-      },
+      scope,
       role,
       authority_unit: unit(
         Role::Authority,
@@ -219,12 +209,13 @@ impl<'a> Menu<'a> {
     }))
   }
 
-  fn advance(&mut self) -> Result<Option<Task>> {
+  fn advance(&self) -> Result<Transition> {
+    use crate::commands::Scope::Preview;
     use Field::*;
     use Job::*;
     use Page::*;
+    use Transition::{Back, Navigate, Run};
     let page = self.page();
-    let index = self.index(page);
     if let Input(field) = page {
       ensure!(
         field.optional() || !self.value(field).is_empty(),
@@ -232,51 +223,45 @@ impl<'a> Menu<'a> {
       );
     }
     let next = match page {
-      Home => [Delivery, Manage, Verify, Help][index],
-      Delivery => {
-        [Resources, Input(Path(Deploy)), Input(Path(Update))]
-          [index]
-      }
-      Manage => Settings,
-      Settings => [Roles(Create), Input(Path(Edit))][index],
-      Verify => {
-        [StartupChecks, Input(Path(Ssdf)), Scope][index]
-      }
-      StartupChecks => {
-        [Input(Path(Config)), Input(Path(Startup))][index]
+      Home | Delivery | Manage | Settings | Verify
+      | StartupChecks => {
+        return Ok(Navigate(self.choices.link(page)));
       }
       Resources => {
         ensure!(
-          self.selected.contains(&true),
+          !self.choices.resources().is_empty(),
           "コンパイルする対象を少なくとも1つ選んでください。"
         );
         Profile(Compile)
       }
       Profile(Compile) => Input(Path(Compile)),
       Input(Path(Compile)) => Review,
-      Review => return Ok(Some(Task::Build(self.compile()))),
+      Review => {
+        return Ok(Run(Task::Build(self.compile())));
+      }
       Input(Path(job @ (Deploy | Update))) => {
         if system_destination(&self.path(job)) {
           Input(Bundle(job))
         } else if job == Deploy {
           Profile(Deploy)
         } else {
-          return Ok(Some(self.installation(job)));
+          return Ok(Run(self.installation(job)));
         }
       }
       Input(Bundle(job)) => Input(Digest(job)),
       Profile(Deploy) => Roles(Deploy),
       Roles(Deploy) => {
-        return Ok(Some(self.installation(Deploy)));
+        return Ok(Run(self.installation(Deploy)));
       }
       Input(Digest(job)) => {
-        return Ok(Some(self.installation(job)));
+        return Ok(Run(self.installation(job)));
       }
       Roles(Create) => Location,
       Location => Input(Path(Create)),
       Input(Path(Create)) => {
-        let flat = self.index(Location) == 1;
-        return Ok(Some(Task::Config(ConfigAction::Create {
+        let flat =
+          self.choices.location() == choices::Location::Flat;
+        return Ok(Run(Task::Config(ConfigAction::Create {
           target: self.target(Create),
           dest: (!flat).then(|| self.path(Create)),
           dir: flat.then(|| self.path(Create)),
@@ -286,59 +271,61 @@ impl<'a> Menu<'a> {
       }
       Input(Path(job @ (Edit | Config))) => Roles(job),
       Roles(Edit) => {
-        return Ok(Some(Task::Config(ConfigAction::Edit {
+        return Ok(Run(Task::Config(ConfigAction::Edit {
           path: self.path(Edit),
-          role: self.role(Edit),
+          role: self.choices.role(Edit),
         })));
       }
       Roles(Config) => {
-        return Ok(Some(Task::Check(Check::Config {
+        return Ok(Run(Task::Check(Check::Config {
           path: self.path(Config),
-          role: self.role(Config),
+          role: self.choices.role(Config),
         })));
       }
       Input(Path(Startup)) => {
-        return Ok(Some(Task::Check(Check::Startup {
+        return Ok(Run(Task::Check(Check::Startup {
           dest: self.path(Startup),
         })));
       }
       Input(Path(Ssdf)) => {
-        return Ok(Some(Task::Check(Check::Ssdf {
+        return Ok(Run(Task::Check(Check::Ssdf {
           dest: self.path(Ssdf),
         })));
       }
       Scope => Roles(Systemd),
       Roles(Systemd) => {
-        if self.index(Scope) == 0 {
-          return Ok(Some(self.systemd()));
+        if self.choices.scope() == Preview {
+          return Ok(Run(self.systemd()));
         }
-        if self.role(Systemd) == Some(Role::Content) {
+        if self.choices.role(Systemd) == Some(Role::Content) {
           Input(ContentUnit)
         } else {
           Input(AuthorityUnit)
         }
       }
-      Input(AuthorityUnit) if self.role(Systemd).is_none() => {
+      Input(AuthorityUnit)
+        if self.choices.role(Systemd).is_none() =>
+      {
         Input(ContentUnit)
       }
       Input(AuthorityUnit | ContentUnit) => {
-        return Ok(Some(self.systemd()));
+        return Ok(Run(self.systemd()));
       }
-      Complete(_) | Help => {
-        self.history.pop();
-        return Ok(None);
-      }
+      Complete(_) | Help => return Ok(Back),
       _ => unreachable!("invalid job for menu page"),
     };
-    if let Input(field) = next {
+    Ok(Navigate(Link::Open(next)))
+  }
+
+  fn open(&mut self, next: Page) {
+    if let Page::Input(field) = next {
       self.inputs.entry(field).or_default();
     }
-    if next == Help && self.help.is_empty() {
+    if next == Page::Help && self.help.is_empty() {
       self.help = arguments();
     }
     self.scroll = Scroll::default();
     self.history.push(next);
-    Ok(None)
   }
 }
 
@@ -374,18 +361,24 @@ impl View for Menu<'_> {
         }
         self.history.pop();
       }
-      KeyCode::Enter
-        if press
-          && page == Page::Home
-          && self.index(page) == page.len() - 1 =>
-      {
-        return Some(None);
-      }
       KeyCode::Enter if press => match self.advance() {
-        Ok(Some(task)) => return Some(Some(task)),
-        Ok(None) => {}
+        Ok(Transition::Navigate(Link::Exit)) => {
+          return Some(None);
+        }
+        Ok(Transition::Navigate(Link::Open(next))) => {
+          self.open(next)
+        }
+        Ok(Transition::Back) => {
+          self.history.pop();
+        }
+        Ok(Transition::Run(task)) => return Some(Some(task)),
         Err(error) => self.error = Some(error.to_string()),
       },
+      KeyCode::Char(' ')
+        if press && page == Page::Resources =>
+      {
+        self.choices.toggle_resource();
+      }
       _ => match page {
         Page::Input(field) => {
           tui::edit(self.inputs.entry(field).or_default(), key);
@@ -393,21 +386,7 @@ impl View for Menu<'_> {
         Page::Help | Page::Review | Page::Complete(_) => {
           self.scroll.key(key.code);
         }
-        _ => {
-          let n = self.cursors.entry(page).or_default();
-          match key.code {
-            KeyCode::Up => *n = n.saturating_sub(1),
-            KeyCode::Down => *n = (*n + 1).min(page.len() - 1),
-            KeyCode::Home => *n = 0,
-            KeyCode::End => *n = page.len() - 1,
-            KeyCode::Char(' ')
-              if press && page == Page::Resources =>
-            {
-              self.selected[*n] = !self.selected[*n];
-            }
-            _ => {}
-          }
-        }
+        _ => self.choices.move_cursor(page, key.code),
       },
     }
     None
@@ -421,7 +400,7 @@ impl View for Menu<'_> {
       args.out = None;
       format!(
         "出力先（空欄なら {}）",
-        args.output(self.root).display()
+        display::path(&args.output(self.root))
       )
     } else {
       page.hint().to_owned()
@@ -465,34 +444,15 @@ impl View for Menu<'_> {
         "↑↓ / PageUp・Down スクロール   Enter / Esc 戻る"
       }
       Page::Resources => {
-        let labels = Resource::INDIVIDUAL
-          .into_iter()
-          .zip(self.selected)
-          .map(|(r, selected)| {
-            format!(
-              "[{}] {}",
-              if selected { "x" } else { " " },
-              r.label()
-            )
-          })
-          .collect::<Vec<_>>();
+        let (labels, cursor) = self.choices.resource_labels();
         let choices =
           labels.iter().map(String::as_str).collect::<Vec<_>>();
-        tui::draw_choices(
-          frame,
-          body,
-          &choices,
-          self.index(page),
-        );
+        tui::draw_choices(frame, body, &choices, cursor);
         "↑↓ 移動   Space 切替   Enter 次へ   Esc 戻る"
       }
       _ => {
-        tui::draw_choices(
-          frame,
-          body,
-          page.options(),
-          self.index(page),
-        );
+        let (labels, cursor) = self.choices.labels(page);
+        tui::draw_choices(frame, body, &labels, cursor);
         "↑↓ 移動   Enter 選択   Esc 戻る"
       }
     };

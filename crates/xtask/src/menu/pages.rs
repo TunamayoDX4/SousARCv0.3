@@ -1,5 +1,3 @@
-use crate::compile::Resource;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Job {
   Compile,
@@ -156,63 +154,6 @@ impl Page {
       Self::Scope => "サービスの状態のみを照会します。",
       Self::Input(field) => field.hint(),
       _ => "",
-    }
-  }
-
-  pub(super) fn options(self) -> &'static [&'static str] {
-    match self {
-      Self::Home => {
-        &["ビルド・展開", "管理", "検証", "引数一覧", "終了"]
-      }
-      Self::Delivery => {
-        &["SousARCのコンパイル", "新規展開", "アップデート"]
-      }
-      Self::Manage => &["設定"],
-      Self::Settings => &["作成", "編集"],
-      Self::Verify => &[
-        "起動チェック",
-        "SSDFチェック",
-        "systemd起動状況のチェック",
-      ],
-      Self::StartupChecks => {
-        &["コンフィグ起動チェック", "起動構成のチェック"]
-      }
-      Self::Profile(Job::Deploy) => &[
-        "Release  実展開（TLS は運用者が用意）",
-        "Debug    開発用（開発用 TLS を生成）",
-      ],
-      Self::Profile(_) => {
-        &["Release  最適化あり", "Debug    デバッグ用"]
-      }
-      Self::Roles(Job::Edit | Job::Config) => &[
-        "自動判定（ディレクトリ内の設定をまとめて開く）",
-        "Authority",
-        "Content",
-      ],
-      Self::Roles(_) => {
-        &["両方", "Authority のみ", "Content のみ"]
-      }
-      Self::Scope => &[
-        "開発プレビュー（systemd --user）",
-        "実展開（systemd システム）",
-      ],
-      Self::Location => &[
-        "配備ルートの etc/sousarc/<役割>/ に作成",
-        "指定ディレクトリ直下に作成",
-      ],
-      Self::Resources
-      | Self::Input(_)
-      | Self::Review
-      | Self::Complete(_)
-      | Self::Help => &[],
-    }
-  }
-
-  pub(super) fn len(self) -> usize {
-    if self == Self::Resources {
-      Resource::INDIVIDUAL.len()
-    } else {
-      self.options().len()
     }
   }
 }
