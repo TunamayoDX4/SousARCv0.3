@@ -71,6 +71,9 @@ enum Task {
   ///
   /// For --dest /, run a trusted built xtask as root with --from DIR.
   Update(Options),
+  /// Create or edit service settings.
+  #[command(subcommand)]
+  Config(commands::ConfigAction),
   /// Prepare artifacts for installation into the system root.
   Prepare {
     #[arg(value_enum, default_value = "all")]
@@ -114,7 +117,7 @@ impl Task {
         options.from.is_some()
           || system_destination(&options.dest)
       }
-      Self::Verify { .. } => true,
+      Self::Verify { .. } | Self::Config(_) => true,
       _ => false,
     }
   }
@@ -196,7 +199,7 @@ fn is_preview_startup(task: &Task) -> bool {
 
 fn workspace(task: Option<&Task>) -> Result<PathBuf> {
   if task.is_some_and(Task::without_workspace) {
-    // Bundle application and verification do not use a source tree.
+    // Bundles, settings and diagnostics do not require a source tree.
     return Ok(PathBuf::new());
   }
   let directory = env::current_dir();
@@ -255,6 +258,7 @@ fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
   };
   match task {
     Task::Build(args) => compile::standalone(root, args),
+    Task::Config(action) => return settings::manage(action),
     Task::DevCerts { dir } => certs::generate(dir),
     Task::GenConfig { dir, interactive } => {
       config::generate(root, dir, *interactive)
@@ -458,6 +462,17 @@ mod tests {
       &["build", "--debug", "--release"],
       &["build", "servers"],
       &["build", "--dest", "dir"],
+      &["config", "create"],
+      &["config", "create", "--dest", "p", "--dir", "q"],
+      &[
+        "config",
+        "create",
+        "--dest",
+        "p",
+        "--defaults",
+        "--interactive",
+      ],
+      &["config", "edit", "p", "--role", "invalid"],
       &["update", "--dest", "dir", "--bin-out-dir", "bin"],
       &["update", "--dest", "dir", "--web-out-dir", "web"],
       &["deploy", "web", "--dest", "dir"],
@@ -510,6 +525,20 @@ mod tests {
       );
     }
     let task = parse(&["verify", "--dest", "production"]);
+    for args in [
+      &["config", "create", "--dest", "p"][..],
+      &[
+        "config",
+        "create",
+        "authority",
+        "--dir",
+        "p",
+        "--defaults",
+      ],
+      &["config", "edit", "p", "--role", "content"],
+    ] {
+      assert!(parse(args).without_workspace());
+    }
     assert!(
       matches!(task, Task::Verify { ref dest } if dest == Path::new("production"))
     );

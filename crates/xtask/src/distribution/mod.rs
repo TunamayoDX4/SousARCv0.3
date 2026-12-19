@@ -234,6 +234,14 @@ fn check_destination(
   Ok(())
 }
 
+pub(crate) fn with_settings_lock(
+  root: &Path,
+  save: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+  let _guard = Destination::open(absolute_root(root)?, true)?;
+  save()
+}
+
 struct Destination {
   root: PathBuf,
   _lock: File,

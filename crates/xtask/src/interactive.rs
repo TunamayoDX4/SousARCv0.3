@@ -571,7 +571,7 @@ pub(crate) fn summary(root: &Path, task: &Task) -> String {
           "ビルド後、稼働中の成果物を更新し、プレビューを起動します。",
       }
     ),
-    Task::GenConfig { .. } => {
+    Task::Config(_) | Task::GenConfig { .. } => {
       unreachable!("configuration has its own review")
     }
     Task::VerifyExternalApi(_) => unreachable!(

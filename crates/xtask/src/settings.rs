@@ -6,7 +6,9 @@ use sousarc_layout::Role;
 use std::path::PathBuf;
 
 mod files;
+mod operations;
 pub(crate) use files::existing;
+pub(crate) use operations::{deployment, manage};
 
 #[derive(Clone)]
 pub(crate) struct Source {
