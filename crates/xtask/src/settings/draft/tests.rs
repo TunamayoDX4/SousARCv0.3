@@ -769,3 +769,26 @@ fn existing_ephemeral_port_and_zero_user_quota_round_trip() {
   .unwrap();
   assert_eq!(file.text, text);
 }
+
+#[test]
+fn hidden_segments_do_not_leak_or_merge_in_deletion_warnings() {
+  let text = template(Role::Authority).replace(
+    "[auth.api_verifier]",
+    r#"[auth.api_verifier]
+"-----BEGIN SENTINEL-----" = true
+"line\nSENTINEL" = "example"
+"postgresql://demo:SENTINEL@db.invalid" = false"#,
+  );
+  let draft = existing(Role::Authority, text);
+  let warnings = draft.warnings();
+  let review = draft.review().unwrap();
+  for notices in [&warnings, &review.deletions] {
+    assert_eq!(notices.len(), 3);
+    assert!(notices.iter().all(|s| {
+      s.contains("auth.api_verifier")
+        && s.contains("非表示")
+        && !s.contains("SENTINEL")
+    }));
+  }
+  assert!(!review.files[0].text.contains("SENTINEL"));
+}

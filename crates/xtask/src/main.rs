@@ -278,7 +278,10 @@ fn execute_submission(
   match task {
     Task::Build(args) => compile::standalone(root, args),
     Task::Config(action) => {
-      return settings::manage(action, &mut submission.approved);
+      return settings::manage(
+        action,
+        &mut submission.approved,
+      );
     }
     Task::Check(check) => checks::run(check),
     Task::DevCerts { dir } => certs::generate(dir),

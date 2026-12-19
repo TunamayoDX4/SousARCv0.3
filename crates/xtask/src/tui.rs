@@ -268,9 +268,15 @@ pub(crate) fn paste(input: &mut Input, text: &str) -> bool {
   if !crate::display::visible_text(text) {
     return false;
   }
+  let mut next = input.clone();
   for ch in text.chars() {
-    input.handle(InputRequest::InsertChar(ch));
+    next.handle(InputRequest::InsertChar(ch));
   }
+  // A pasted fragment can complete a sensitive value already in the input.
+  if !crate::display::visible_text(next.value()) {
+    return false;
+  }
+  *input = next;
   true
 }
 

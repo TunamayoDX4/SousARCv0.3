@@ -903,6 +903,17 @@ impl EditField {
     if let Some(input) = self.input() {
       tui::edit(input, key);
     }
+    // Erasing a tentative replacement restores the placeholder. Ctrl+U
+    // remains the explicit way to remove a previously hidden value.
+    if matches!(key.code, KeyCode::Backspace | KeyCode::Delete)
+      && matches!(&self.mode, Mode::Input(input) if input.value().is_empty())
+      && matches!(
+        Presentation::new(&self.field.kind, &self.field.value),
+        Presentation::Retained(_)
+      )
+    {
+      self.mode = Mode::Retained;
+    }
     Ok(None)
   }
 

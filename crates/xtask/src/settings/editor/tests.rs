@@ -691,6 +691,8 @@ smtp_password_env = 'MAIL PASSWORD'"#)
       key(&mut editor, code);
     }
     paste(&mut editor, "\r\n");
+    key(&mut editor, KeyCode::Char('X'));
+    key(&mut editor, KeyCode::Backspace);
     paste(&mut editor, "BAD=SECRET");
     assert!(editor.notice.is_some());
     key(&mut editor, KeyCode::Enter);
@@ -843,4 +845,25 @@ fn reordering_actions_never_changes_the_selected_meaning() {
   ];
   move_choice(&mut resolution, &options, KeyCode::Home);
   assert!(resolution == Resolution::Custom);
+}
+
+#[test]
+fn rejected_paste_does_not_change_visible_or_retained_input() {
+  for original in ["-----BEGIN", "-----BEGIN SENTINEL-----"] {
+    let mut edit = EditField::new(FakeForm::field(
+      "パス",
+      "authority.cert",
+      "TLS",
+      Kind::Text,
+      original,
+      State::Stored,
+    ));
+    if matches!(edit.mode, Mode::Retained) {
+      assert!(edit.paste("-----BEGIN SENTINEL-----").is_err());
+      assert!(matches!(edit.mode, Mode::Retained));
+    } else {
+      assert!(edit.paste(" PRIVATE KEY-----").is_err());
+      assert_eq!(edit.input().unwrap().value(), original);
+    }
+  }
 }

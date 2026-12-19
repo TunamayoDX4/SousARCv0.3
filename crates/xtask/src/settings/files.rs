@@ -2,7 +2,7 @@
 //! publication transaction, but compare the same source snapshots.
 use super::{Revision, Source};
 use crate::{
-  RollbackFailed, build, check_absent, config, parent,
+  RollbackFailed, build, check_absent, config, display, parent,
 };
 use anyhow::{Context, Result, bail, ensure};
 use sousarc_layout::{Layout, Role, absolute_root, check_path};
@@ -18,7 +18,7 @@ fn read(path: &Path) -> Result<Option<String>> {
     return Ok(None);
   }
   let file = File::open(path).with_context(|| {
-    format!("設定を開けません {}", path.display())
+    format!("設定を開けません {}", display::path(path))
   })?;
   let metadata = file.metadata()?;
   ensure!(metadata.is_file(), "通常の設定ファイルが必要です。");
@@ -28,13 +28,16 @@ fn read(path: &Path) -> Result<Option<String>> {
     ensure!(
       metadata.nlink() == 1,
       "ハードリンクは使用できません {}",
-      path.display()
+      display::path(path)
     );
   }
   std::io::read_to_string(file)
     .map(Some)
     .with_context(|| {
-      format!("UTF-8 の設定を読めません {}", path.display())
+      format!(
+        "UTF-8 の設定を読めません {}",
+        display::path(path)
+      )
     })
 }
 
@@ -55,7 +58,7 @@ impl Source {
     ensure!(
       read(&self.path)? == self.original,
       "編集中に設定が変更されました。再読み込みしてください {}",
-      self.path.display()
+      display::path(&self.path)
     );
     Ok(())
   }
@@ -163,7 +166,7 @@ pub(crate) fn existing(
         ensure!(
           files.is_empty(),
           "配備用とディレクトリ直下の両方に設定があります。TOML ファイルを指定してください {}",
-          path.display()
+          display::path(&path)
         );
         files = batch;
       }
@@ -171,12 +174,12 @@ pub(crate) fn existing(
     ensure!(
       !files.is_empty(),
       "指定したディレクトリに対象の設定がありません {}",
-      path.display()
+      display::path(&path)
     );
     Ok(files)
   } else {
     let text = read(&path)?.with_context(|| {
-      format!("設定がありません {}", path.display())
+      format!("設定がありません {}", display::path(&path))
     })?;
     let role = detect_role(&path, &text, role)?;
     Ok(vec![Source {
@@ -293,7 +296,7 @@ fn commit(
       change.install().with_context(|| {
         format!(
           "設定を保存できません {}",
-          change.change.source.path.display()
+          display::path(&change.change.source.path)
         )
       })?;
       installed += 1;
@@ -306,8 +309,8 @@ fn commit(
     if let Err(e) = file.restore() {
       failures.push(format!(
         "{} の復元に失敗しました ({e})。退避先 {}",
-        file.change.source.path.display(),
-        file.dir.path().display()
+        display::path(&file.change.source.path),
+        display::path(file.dir.path())
       ));
       file.dir.disable_cleanup(true);
     }
@@ -317,7 +320,7 @@ fn commit(
     if let Err(e) = fs::remove_dir(path) {
       failures.push(format!(
         "新規ディレクトリ {} の復元に失敗しました ({e})",
-        path.display()
+        display::path(path)
       ));
     }
   }
