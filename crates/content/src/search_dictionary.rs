@@ -5,14 +5,19 @@ use axum::{
   http::{HeaderMap, StatusCode, Uri, header},
   response::Response,
 };
+use sousarc_layout::Layout;
 use sousarc_lindera::{
   ipadic_fingerprint, is_dictionary_asset,
 };
-use std::path::{Path, PathBuf};
+use sousarc_startup::{StartupError, io_cause};
+use std::{
+  io,
+  path::{Path, PathBuf},
+};
 use tokio::fs::{File, symlink_metadata};
 use tokio_util::io::ReaderStream;
 
-use crate::{Upstream, api_error, upstream_response};
+use crate::{PROGRAM, Upstream, api_error, upstream_response};
 
 #[derive(Clone)]
 pub(super) struct DictionaryMirror {
@@ -21,6 +26,38 @@ pub(super) struct DictionaryMirror {
 }
 
 impl DictionaryMirror {
+  pub(super) fn from_layout(
+    layout: &Layout,
+    name: Option<&Path>,
+  ) -> Result<Option<Self>, StartupError> {
+    let Some(name) = name else { return Ok(None) };
+    let dir = layout.dictionary(name)?;
+    match Self::load(&dir) {
+      Ok(dictionary) => Ok(Some(dictionary)),
+      Err(error) => {
+        let cause =
+          error.downcast_ref::<io::Error>().map_or_else(
+            || {
+              "辞書のメタデータまたは形式が正しくありません。"
+                .to_owned()
+            },
+            io_cause,
+          );
+        StartupError::new(
+          "検索辞書ミラーの確認",
+          cause,
+          "usr/share/sousarc/dictionaries に権威サーバーと同じ IPADIC 一式を配置し、その版別ディレクトリ名を指定するか、この項目を省略してください。",
+        )
+        .with_config(&layout.config())
+        .with_setting("content.search_dictionary")
+        .with_target(dir.display())
+        .with_note("辞書配信は権威サーバーに中継します。")
+        .warn(PROGRAM);
+        Ok(None)
+      }
+    }
+  }
+
   pub(super) fn load(dir: &Path) -> Result<Self> {
     let dir = dir
       .canonicalize()
@@ -128,6 +165,49 @@ mod tests {
     )
     .unwrap();
     dir
+  }
+
+  #[test]
+  fn dictionary_mirror_resolves_the_deployed_collection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let layout =
+      Layout::new(tmp.path(), sousarc_layout::Role::Content);
+    fs::create_dir_all(layout.dictionaries()).unwrap();
+    let dir = dictionary(&layout.dictionaries(), "ipadic");
+    let mirror = DictionaryMirror::from_layout(
+      &layout,
+      Some(Path::new("ipadic")),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(mirror.dir, dir.canonicalize().unwrap());
+    assert!(
+      DictionaryMirror::from_layout(&layout, None)
+        .unwrap()
+        .is_none()
+    );
+    assert!(
+      DictionaryMirror::from_layout(
+        &layout,
+        Some(Path::new("missing"))
+      )
+      .unwrap()
+      .is_none()
+    );
+    for invalid in [dir.as_path(), Path::new("../ipadic")] {
+      let diagnostic =
+        DictionaryMirror::from_layout(&layout, Some(invalid))
+          .err()
+          .unwrap()
+          .to_string();
+      assert!(
+        diagnostic
+          .contains("設定項目　content.search_dictionary")
+      );
+      assert!(
+        diagnostic.contains("usr/share/sousarc/dictionaries")
+      );
+    }
   }
 
   struct Authority {
