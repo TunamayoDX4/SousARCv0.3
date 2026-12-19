@@ -2,6 +2,7 @@ mod build;
 mod certs;
 mod compile;
 mod config;
+mod distribution;
 mod interactive;
 mod menu;
 mod permissions;

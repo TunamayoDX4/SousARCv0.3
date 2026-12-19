@@ -25,3 +25,16 @@ TLS は各 TOML に対して相対指定する。既定は `tls/` 配下で、Au
 通常のディレクトリと実行ファイルは 0755、通常ファイルは 0644、秘密鍵ディレクトリは 0500、署名秘密鍵は 0400 とする。設定のディレクトリは 0750、設定ファイルは 0640。実行時領域は 0700、内部の通常ファイルは 0600 とする。OS 直下では配布物を root が所有し、設定は root と対象サービスのグループ、実行時領域は対象サービスのユーザーとグループが所有する。専用ルートは実行ユーザーの所有とする。
 
 管理パスは固定の項目に限定し、既存の共有ディレクトリの権限を変更しない。準備物から指定された任意の配置パスやコマンドは受け付けない。更新時は変更単位を配置先と同じファイルシステム内で退避し、配置または検証に失敗した場合は逆順に復元する。
+
+## コマンドと選択単位
+
+| cargo xtask の引数 | 対象 |
+| --- | --- |
+| `build [all\|authority\|content\|servers\|web] [--dest DIR] [--release]` | 既定は開発用の両サービスと Web。content は Web を含み、servers は両サーバーのみ。 |
+| `deploy [all\|authority\|content] --dest DIR [--release]` | 本番用の新規配置。別サービスを後から追加できる。 |
+| `update [all\|authority\|content] --dest DIR [--release]` | 既定は配置済みサービスとそのプロファイルを引き継ぐ。稼働中サービスは再起動しない。 |
+| `prepare [all\|authority\|content] --out DIR [--release]` | 一般ユーザーが OS 直下への配置に使う成果物を準備する。 |
+| `deploy` または `update` に `--dest / --from DIR [--sha256 HEX]` | 信頼できるビルド済み xtask で管理者が適用する。Cargo や npm は起動しない。対象とプロファイルは準備物で決まる。 |
+| `verify --dest DIR` | 配備された全サービスの鍵、署名、配置、権限を検証する。 |
+
+Linux の `preview` は `SOUSARC_ROOT_DIR` または開発用の既定ルートを使う。PostgreSQL 用の環境ファイルは `etc/sousarc/authority/database.env`。両サービスを更新するときは旧成果物を退避し、停止と差し替えの後で起動・HTTPS 応答確認を行う。失敗時には成果物を復元し、元の起動状態に戻す。

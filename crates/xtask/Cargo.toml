@@ -9,6 +9,7 @@ anyhow.workspace = true
 clap.workspace = true
 sousarc-layout.workspace = true
 sha2.workspace = true
+memchr = "2"
 time = { version = "0.3", features = ["formatting"] }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

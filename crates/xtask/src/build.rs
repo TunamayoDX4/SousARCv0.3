@@ -191,7 +191,13 @@ pub(crate) fn web(root: &Path) -> Result<TempDir> {
 }
 
 pub(crate) fn stage_in(parent: &Path) -> Result<TempDir> {
-  Builder::new()
+  let mut builder = Builder::new();
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    builder.permissions(fs::Permissions::from_mode(0o700));
+  }
+  builder
     .prefix(".deploy.")
     .tempdir_in(parent)
     .with_context(|| {

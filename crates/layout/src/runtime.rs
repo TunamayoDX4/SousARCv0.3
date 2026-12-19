@@ -32,7 +32,7 @@ impl ServerArgs {
       )
     })?;
     if self.build_info {
-      println!("{embedded}");
+      print!("{embedded}");
       return Ok(None);
     }
     #[cfg(unix)]
