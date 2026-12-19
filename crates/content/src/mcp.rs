@@ -121,6 +121,7 @@ impl Service for Upstream {
     let mut tool: ToolCall =
       serde_json::from_value(Value::Object(params))
         .map_err(|_| RpcError::INVALID_PARAMS)?;
+    schema::validate(&tool)?;
     if tool.name == "asset_get" {
       let asset: images::Asset =
         serde_json::from_value(Value::Object(tool.arguments))
@@ -130,7 +131,6 @@ impl Service for Upstream {
       call.overflow = Some(sousarc_mcp::IMAGE_SIZE_ERROR);
       return Ok(call);
     }
-    schema::validate(&tool)?;
     if !grant.sessions()
       && (matches!(
         tool.name.as_str(),

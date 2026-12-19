@@ -262,6 +262,13 @@ pub(super) fn validate(
     return Err(invalid);
   }
   for (key, v) in a {
+    // Serde enums also accept a single-key map. The wire schema
+    // requires the string spelling of the selected representation.
+    if matches!(key.as_str(), "format" | "variant")
+      && !v.is_string()
+    {
+      return Err(invalid);
+    }
     let nullable = tool.name == "search"
       && matches!(
         key.as_str(),

@@ -235,6 +235,7 @@ async fn bad_params_missing_conflicting_and_oversized_images_are_distinct()
     json!({"uri":null}),
     json!({"uri":"invalid"}),
     json!({"uri":uri,"variant":null}),
+    json!({"uri":uri,"variant":{"stored":null}}),
     json!({"uri":uri,"variant":"full"}),
     json!({"uri":uri,"format":"json"}),
   ] {

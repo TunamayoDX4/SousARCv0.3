@@ -454,6 +454,7 @@ fn annotated_inputs_are_exclusive_to_body_reads() {
   }
   for (name, args) in [
     ("get_index", json!({"format":"annotated"})),
+    ("get_document", json!({"format":{"annotated":null}})),
     (
       "get_document",
       json!({"format":"annotated","part":"metadata"}),
