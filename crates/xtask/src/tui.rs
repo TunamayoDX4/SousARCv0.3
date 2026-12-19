@@ -1,4 +1,5 @@
 pub(crate) mod scroll;
+mod selection;
 use anyhow::{Context, Result};
 use ratatui::{
   Frame, Terminal,
@@ -22,6 +23,7 @@ use ratatui::{
   widgets::{Block, List, ListState, Paragraph, Wrap},
 };
 use scroll::Scroll;
+pub(crate) use selection::{Selection, moved_index};
 use std::io::{self, IsTerminal, Write};
 use tui_input::{Input, InputRequest};
 

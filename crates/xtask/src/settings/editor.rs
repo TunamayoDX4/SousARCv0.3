@@ -3,7 +3,7 @@ use super::{
 };
 use crate::display::{self, env_character};
 use crate::tui::{
-  self, View,
+  self, View, moved_index,
   scroll::{Scroll, width, wrap_rows},
 };
 use ratatui::{
@@ -1120,23 +1120,6 @@ fn socket_area(
     y: label_area.bottom(),
     height: (body.height - y - 1).min(3),
     ..body
-  }
-}
-
-fn moved_index(
-  index: usize,
-  count: usize,
-  key: KeyCode,
-) -> usize {
-  let last = count.saturating_sub(1);
-  match key {
-    KeyCode::Up => index.saturating_sub(1),
-    KeyCode::Down => (index + 1).min(last),
-    KeyCode::Home => 0,
-    KeyCode::End => last,
-    KeyCode::PageUp => index.saturating_sub(5),
-    KeyCode::PageDown => (index + 5).min(last),
-    _ => index,
   }
 }
 

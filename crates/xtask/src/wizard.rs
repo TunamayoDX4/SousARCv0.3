@@ -1,66 +1,18 @@
 use crate::config::{
-  self, Certificates, Choice, DATABASES, DEFAULT_DB_ENV,
-  Database, TLS_FIELDS, TLS_MODES, TlsField,
+  self, Certificates, DATABASES, DEFAULT_DB_ENV, Database,
+  TLS_FIELDS, TLS_MODES, TlsField,
 };
 use crate::display;
-use crate::tui::{self, View, draw_choices, draw_input};
+use crate::tui::{self, Selection, View, draw_input};
 use anyhow::Result;
 use ratatui::{
   Frame,
   crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind},
-  layout::Rect,
   widgets::{Paragraph, Wrap},
 };
 use std::{collections::BTreeMap, path::Path};
 use toml::{Table, Value};
 use tui_input::Input;
-
-struct Selection<T> {
-  rows: Vec<Choice<T>>,
-  selected: T,
-}
-
-impl<T: Copy + Eq + Default> Selection<T> {
-  fn new(rows: &[Choice<T>]) -> Self {
-    Self {
-      rows: rows.to_vec(),
-      selected: T::default(),
-    }
-  }
-
-  fn current(&self) -> &Choice<T> {
-    self
-      .rows
-      .iter()
-      .find(|row| row.id == self.selected)
-      .or_else(|| {
-        self.rows.iter().find(|row| row.id == T::default())
-      })
-      .or_else(|| self.rows.first())
-      .expect("wizard choice lists are nonempty")
-  }
-
-  fn index(&self) -> usize {
-    let id = self.current().id;
-    self.rows.iter().position(|row| row.id == id).unwrap()
-  }
-
-  fn key(&mut self, key: KeyCode) {
-    let index = self.index();
-    let next = match key {
-      KeyCode::Up => index.saturating_sub(1),
-      KeyCode::Down => (index + 1).min(self.rows.len() - 1),
-      _ => return,
-    };
-    self.selected = self.rows[next].id;
-  }
-
-  fn draw(&self, frame: &mut Frame<'_>, body: Rect) {
-    let labels: Vec<_> =
-      self.rows.iter().map(|row| row.label).collect();
-    draw_choices(frame, body, &labels, self.index());
-  }
-}
 
 pub(crate) struct ConfigForm {
   wizard: Wizard,
@@ -84,7 +36,7 @@ impl ConfigForm {
     self.wizard.apply(&mut authority, &mut content)?;
     config::write(
       Path::new(self.wizard.directory.value()),
-      self.wizard.certificates.current().id,
+      self.wizard.certificates.selected(),
       &authority,
       &content,
     )
@@ -148,10 +100,16 @@ impl Wizard {
     Self {
       history: vec![Step::Directory],
       directory: Input::new(dir.to_owned()),
-      database: Selection::new(&DATABASES),
+      database: Selection::new(
+        Database::default(),
+        DATABASES.map(|row| (row.id, row.label)),
+      ),
       database_env: Input::new(DEFAULT_DB_ENV.into()),
       env_blocked: false,
-      certificates: Selection::new(&TLS_MODES),
+      certificates: Selection::new(
+        Certificates::default(),
+        TLS_MODES.map(|row| (row.id, row.label)),
+      ),
       tls_order: TLS_FIELDS,
       tls_paths: TLS_FIELDS
         .into_iter()
@@ -185,7 +143,7 @@ impl Wizard {
         }
         Step::Database
       }
-      Step::Database => match self.database.current().id {
+      Step::Database => match self.database.selected() {
         Database::Postgres => Step::DatabaseValue,
         Database::Fjall => Step::TlsMode,
       },
@@ -198,7 +156,7 @@ impl Wizard {
         }
         Step::TlsMode
       }
-      Step::TlsMode => match self.certificates.current().id {
+      Step::TlsMode => match self.certificates.selected() {
         Certificates::Existing => self
           .tls_order
           .first()
@@ -257,8 +215,8 @@ impl Wizard {
       }
     }
     match self.step() {
-      Step::Database => self.database.key(key.code),
-      Step::TlsMode => self.certificates.key(key.code),
+      Step::Database => self.database.move_cursor(key.code),
+      Step::TlsMode => self.certificates.move_cursor(key.code),
       Step::DatabaseValue => {
         // Terminals without bracketed paste may send a URL one key
         // at a time. Do not append or echo its tail after a separator.
@@ -326,12 +284,10 @@ impl Wizard {
       "storage".into(),
       self
         .database
-        .current()
-        .id
+        .selected()
         .table(self.database_env.value().to_owned()),
     );
-    if self.certificates.current().id == Certificates::Existing
-    {
+    if self.certificates.selected() == Certificates::Existing {
       for (field, path) in &self.tls_paths {
         *field.spec().path_mut(authority, content)? =
           Value::String(path.value().to_owned());
@@ -409,13 +365,13 @@ impl Wizard {
         "Enter 次へ   Ctrl+U 入力を消去   Esc 戻る"
       }
       Step::Review => {
-        let db = self.database.current().label;
-        let tls = self.certificates.current().label;
+        let db = self.database.label();
+        let tls = self.certificates.label();
         let mut summary = format!(
           "出力先  {}\n保存先  {db}\nTLS     {tls}",
           display::label(self.directory.value())
         );
-        if self.database.current().id == Database::Postgres {
+        if self.database.selected() == Database::Postgres {
           summary.push_str(&format!(
             "\n環境変数  {}",
             self
@@ -477,8 +433,8 @@ mod tests {
     let dest = tempfile::tempdir()?;
     let mut wizard =
       Wizard::new(dest.path().to_str().context("test path")?);
-    wizard.database.rows.reverse();
-    wizard.certificates.rows.reverse();
+    wizard.database.rows_mut().reverse();
+    wizard.certificates.rows_mut().reverse();
     press(&mut wizard, KeyCode::Enter);
     assert!(screen(&wizard).contains("›Fjall"));
     press(&mut wizard, KeyCode::Enter);
@@ -501,8 +457,8 @@ mod tests {
     press(&mut wizard, KeyCode::Esc);
     wizard
       .certificates
-      .rows
-      .retain(|row| row.id != Certificates::Generate);
+      .rows_mut()
+      .retain(|row| row.0 != Certificates::Generate);
     assert!(screen(&wizard).contains("›既存のPEM"));
     press(&mut wizard, KeyCode::Enter);
     assert_eq!(
@@ -557,7 +513,7 @@ mod tests {
   fn unsafe_environment_input_never_reaches_the_screen_or_storage()
   -> Result<()> {
     let mut wizard = Wizard::new("demo");
-    wizard.database.selected = Database::Postgres;
+    wizard.database.move_cursor(KeyCode::Down);
     wizard.history.push(Step::DatabaseValue);
     for text in [
       "postgresql://demo:FAKE_TOKEN@db.invalid/demo",
@@ -629,7 +585,7 @@ mod tests {
       occupied.to_str().context("test path")?,
     )?;
     let defaults = form.authority.clone();
-    form.wizard.database.selected = Database::Postgres;
+    form.wizard.database.move_cursor(KeyCode::Down);
     form.wizard.database_env =
       Input::new("EDITED_DB_URL".into());
     form.wizard.tls_paths.insert(

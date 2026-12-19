@@ -1,6 +1,7 @@
 //! Rows pair a label with its meaning. Only drawing and cursor movement
 //! need to know where that value appears in the list.
 use super::pages::{Field, Job, Page};
+use crate::tui::Selection;
 use crate::{
   commands::Scope,
   compile::{BuildArgs, Resource},
@@ -27,77 +28,13 @@ pub(super) enum Location {
   Flat,
 }
 
-struct List<T> {
-  rows: Vec<(T, &'static str)>,
-  initial: T,
-  cursor: T,
-}
-
-impl<T: Copy + Eq> List<T> {
-  fn new(
-    initial: T,
-    rows: impl Into<Vec<(T, &'static str)>>,
-  ) -> Self {
-    let rows = rows.into();
-    debug_assert!(rows.iter().any(|&(v, _)| v == initial));
-    debug_assert!(rows.iter().all(|&(value, _)| {
-      rows.iter().filter(|&&(v, _)| v == value).count() == 1
-    }));
-    Self {
-      rows,
-      initial,
-      cursor: initial,
-    }
-  }
-
-  fn contains(&self, value: T) -> bool {
-    self.rows.iter().any(|&(v, _)| v == value)
-  }
-
-  fn selected(&self) -> T {
-    if self.contains(self.cursor) {
-      self.cursor
-    } else {
-      self.initial
-    }
-  }
-
-  fn index(&self) -> usize {
-    let selected = self.selected();
-    self
-      .rows
-      .iter()
-      .position(|&(v, _)| v == selected)
-      .expect("menu must include its default choice")
-  }
-
-  fn move_cursor(&mut self, key: KeyCode) {
-    let last = self.rows.len() - 1;
-    let next = match key {
-      KeyCode::Up => self.index().saturating_sub(1),
-      KeyCode::Down => (self.index() + 1).min(last),
-      KeyCode::Home => 0,
-      KeyCode::End => last,
-      _ => return,
-    };
-    self.cursor = self.rows[next].0;
-  }
-
-  fn labels(&self) -> (Vec<&'static str>, usize) {
-    (
-      self.rows.iter().map(|&(_, label)| label).collect(),
-      self.index(),
-    )
-  }
-}
-
 pub(super) struct Choices {
-  links: HashMap<Page, List<Link>>,
-  profiles: HashMap<Job, List<Profile>>,
-  roles: HashMap<Job, List<Option<Role>>>,
-  location: List<Location>,
-  scope: List<Scope>,
-  resources: List<Resource>,
+  links: HashMap<Page, Selection<Link>>,
+  profiles: HashMap<Job, Selection<Profile>>,
+  roles: HashMap<Job, Selection<Option<Role>>>,
+  location: Selection<Location>,
+  scope: Selection<Scope>,
+  resources: Selection<Resource>,
   checked: Vec<Resource>,
 }
 
@@ -115,7 +52,7 @@ impl Default for Choices {
     let links = HashMap::from([
       (
         Home,
-        List::new(
+        Selection::new(
           Open(Delivery),
           [
             link(Delivery),
@@ -128,7 +65,7 @@ impl Default for Choices {
       ),
       (
         Delivery,
-        List::new(
+        Selection::new(
           Open(Resources),
           [
             link(Resources),
@@ -137,10 +74,13 @@ impl Default for Choices {
           ],
         ),
       ),
-      (Manage, List::new(Open(Settings), [link(Settings)])),
+      (
+        Manage,
+        Selection::new(Open(Settings), [link(Settings)]),
+      ),
       (
         Settings,
-        List::new(
+        Selection::new(
           Open(Roles(Create)),
           [
             (Open(Roles(Create)), "作成"),
@@ -150,7 +90,7 @@ impl Default for Choices {
       ),
       (
         Verify,
-        List::new(
+        Selection::new(
           Open(StartupChecks),
           [
             link(StartupChecks),
@@ -161,7 +101,7 @@ impl Default for Choices {
       ),
       (
         StartupChecks,
-        List::new(
+        Selection::new(
           Open(Input(Path(Config))),
           [
             link(Input(Path(Config))),
@@ -173,7 +113,7 @@ impl Default for Choices {
     let profiles = HashMap::from([
       (
         Compile,
-        List::new(
+        Selection::new(
           Release,
           [
             (Release, "Release  最適化あり"),
@@ -183,7 +123,7 @@ impl Default for Choices {
       ),
       (
         Deploy,
-        List::new(
+        Selection::new(
           Release,
           [
             (Release, "Release  実展開（TLS は運用者が用意）"),
@@ -210,7 +150,7 @@ impl Default for Choices {
             (Some(Role::Content), "Content のみ"),
           ],
         };
-        (job, List::new(None, rows))
+        (job, Selection::new(None, rows))
       })
       .collect();
     let build = BuildArgs::default();
@@ -218,7 +158,7 @@ impl Default for Choices {
       links,
       profiles,
       roles,
-      location: List::new(
+      location: Selection::new(
         Location::Root,
         [
           (
@@ -228,14 +168,14 @@ impl Default for Choices {
           (Location::Flat, "指定ディレクトリ直下に作成"),
         ],
       ),
-      scope: List::new(
+      scope: Selection::new(
         Scope::Preview,
         [
           (Scope::Preview, "開発プレビュー（systemd --user）"),
           (Scope::System, "実展開（systemd システム）"),
         ],
       ),
-      resources: List::new(
+      resources: Selection::new(
         Resource::Authority,
         Resource::INDIVIDUAL.map(|r| (r, r.label())),
       ),
@@ -321,7 +261,7 @@ impl Choices {
   pub(super) fn resource_labels(&self) -> (Vec<String>, usize) {
     let labels = self
       .resources
-      .rows
+      .rows()
       .iter()
       .map(|(r, label)| {
         let mark =
@@ -337,17 +277,17 @@ impl Choices {
 impl Choices {
   pub(super) fn reverse_rows(&mut self) {
     for links in self.links.values_mut() {
-      links.rows.reverse();
+      links.rows_mut().reverse();
     }
     for profiles in self.profiles.values_mut() {
-      profiles.rows.reverse();
+      profiles.rows_mut().reverse();
     }
     for roles in self.roles.values_mut() {
-      roles.rows.reverse();
+      roles.rows_mut().reverse();
     }
-    self.location.rows.reverse();
-    self.scope.rows.reverse();
-    self.resources.rows.reverse();
+    self.location.rows_mut().reverse();
+    self.scope.rows_mut().reverse();
+    self.resources.rows_mut().reverse();
   }
 }
 
@@ -361,7 +301,7 @@ fn removed_choice_returns_to_the_explicit_default() {
     .links
     .get_mut(&Page::Home)
     .unwrap()
-    .rows
+    .rows_mut()
     .retain(|(choice, _)| *choice != Link::Exit);
   assert_eq!(
     choices.link(Page::Home),

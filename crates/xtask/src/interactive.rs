@@ -68,7 +68,7 @@ pub(crate) fn configure(
         return Ok(None);
       };
       anyhow::ensure!(
-        !path.trim_start().starts_with("-----BEGIN "),
+        crate::display::visible_text(&path),
         "証明書や秘密鍵はファイルに保存し、そのパスを指定してください。"
       );
       *spec.path_mut(authority, content)? = Value::String(path);
@@ -139,8 +139,7 @@ impl<R: BufRead, W: Write> Dialog<R, W> {
       }
       writeln!(
         self.output,
-        "0〜{} の番号を入力してください。",
-        choices.len()
+        "表示された選択肢の番号を入力してください。"
       )?;
     }
     Ok(None)
