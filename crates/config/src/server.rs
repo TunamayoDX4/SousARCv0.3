@@ -330,17 +330,27 @@ pub fn image_failure(file: &Path) -> StartupError {
 
 impl AuthorityFile {
   pub fn read(layout: &Layout) -> Result<Self, StartupError> {
-    let file = layout.config();
-    let config = settings::<Self>(&file)?;
-    config.inspect(&file, Some(&layout.db()))?;
+    let config = Self::read_for_maintenance(layout)?;
+    config.inspect_service(&layout.config())?;
     Ok(config)
   }
 
-  fn inspect(
+  /// Maintenance must still work when the public origin or TLS paths
+  /// need repair. It reads the same typed file and uses the same stores.
+  pub fn read_for_maintenance(
+    layout: &Layout,
+  ) -> Result<Self, StartupError> {
+    let file = layout.config();
+    let config = settings::<Self>(&file)?;
+    config.validate_common(&file, Some(&layout.db()))?;
+    Ok(config)
+  }
+
+  fn validate_common(
     &self,
     file: &Path,
     db: Option<&Path>,
-  ) -> Result<Inspection, StartupError> {
+  ) -> Result<(), StartupError> {
     let cfg = &self.authority;
     validate_document_limit(file, cfg.max_document_bytes)?;
     cfg.session_seconds(file)?;
@@ -350,10 +360,14 @@ impl AuthorityFile {
       Role::Authority,
       cfg.search_dictionary.as_deref(),
     )?;
-    self
-      .images
-      .validate()
-      .map_err(|_| image_failure(file))?;
+    self.images.validate().map_err(|_| image_failure(file))
+  }
+
+  fn inspect_service(
+    &self,
+    file: &Path,
+  ) -> Result<Inspection, StartupError> {
+    let cfg = &self.authority;
     let public_origin = self
       .auth
       .validate()
@@ -469,7 +483,9 @@ pub fn validate(
 ) -> Result<Inspection, StartupError> {
   match role {
     Role::Authority => {
-      decode::<AuthorityFile>(file, text)?.inspect(file, None)
+      let config = decode::<AuthorityFile>(file, text)?;
+      config.validate_common(file, None)?;
+      config.inspect_service(file)
     }
     Role::Content => {
       decode::<ContentFile>(file, text)?.inspect(file)

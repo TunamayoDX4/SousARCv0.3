@@ -106,9 +106,16 @@ pub(crate) struct PreparedConfig {
 impl PreparedConfig {
   pub(crate) fn load(
     layout: &Layout,
+    command: &crate::Command,
   ) -> Result<Self, StartupError> {
     let file = layout.config();
-    let config = AuthorityFile::read(layout)?;
+    let config = match command {
+      crate::Command::Serve => AuthorityFile::read(layout)?,
+      crate::Command::SeedSprites { .. }
+      | crate::Command::Reindex { .. } => {
+        AuthorityFile::read_for_maintenance(layout)?
+      }
+    };
     let (idle, max) =
       config.authority.session_seconds(&file)?;
     let session_limits =

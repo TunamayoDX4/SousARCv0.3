@@ -120,7 +120,7 @@ async fn run(command: Command, layout: Layout) -> Result<()> {
     images,
     dictionary,
     session_limits,
-  } = PreparedConfig::load(&layout)?;
+  } = PreparedConfig::load(&layout, &command)?;
   let max_bytes = cfg.max_document_bytes;
   match command {
     Command::Serve => {

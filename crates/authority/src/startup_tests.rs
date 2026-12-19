@@ -322,7 +322,8 @@ async fn database_uses_layout_directly_for_default_and_example_settings()
   ] {
     let config = TestConfig::write(&input);
     let prepared =
-      PreparedConfig::load(&config.layout).unwrap();
+      PreparedConfig::load(&config.layout, &Command::Serve)
+        .unwrap();
     assert!(
       matches!(&prepared.storage, config::Database::Fjall(path) if path == &config.layout.db())
     );
@@ -419,4 +420,44 @@ async fn static_validation_precedes_environment_and_image_io() {
       .next()
       .is_none()
   );
+}
+
+#[test]
+fn service_only_settings_can_be_repaired_while_maintenance_remains_available()
+ {
+  let defaults = settings("", FJALL, "");
+  for input in [
+    defaults.replace(
+      "https://localhost:8443",
+      "https://localhost:8443/",
+    ),
+    defaults.replace("cert.pem", ""),
+  ] {
+    let config = TestConfig::write(&input);
+    let layout = &config.layout;
+    let diagnostic = sousarc_config::validate(
+      Role::Authority,
+      &layout.config(),
+      &input,
+    )
+    .unwrap_err();
+    let Err(error) =
+      PreparedConfig::load(layout, &Command::Serve)
+    else {
+      panic!("invalid serving configuration")
+    };
+    assert_eq!(error.to_string(), diagnostic.to_string());
+    for command in [
+      Command::Reindex {
+        owner: "user".into(),
+      },
+      Command::SeedSprites {
+        owner: "user".into(),
+        fresh_keys: false,
+      },
+    ] {
+      PreparedConfig::load(layout, &command).unwrap();
+    }
+    assert_eq!(fs::read_dir(layout.db()).unwrap().count(), 0);
+  }
 }
