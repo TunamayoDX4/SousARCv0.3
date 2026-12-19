@@ -55,6 +55,10 @@ export function responseContentType(response: Response) {
   return response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
 }
 
+export function isImageType(type: unknown): type is string {
+  return type === 'image/png' || type === 'image/jpeg' || type === 'image/gif' || type === 'image/webp'
+}
+
 export function responseStatus(status: number) {
   return status === 0 ? 'リダイレクト応答' : `HTTP ${status}`
 }

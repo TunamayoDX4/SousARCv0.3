@@ -1,5 +1,5 @@
 import { AuthInputError } from './api.ts'
-import { bearerToken, isObject, jsonObject, parseJson, redactBearer, responseContentType, verifierFetch, type VerifierSession } from './verifierTransport.ts'
+import { bearerToken, isImageType, isObject, jsonObject, parseJson, redactBearer, responseContentType, verifierFetch, type VerifierSession } from './verifierTransport.ts'
 
 export const externalApiRelations = {
   hierarchy: '祖先と子孫',
@@ -66,10 +66,24 @@ const headingByTitle = { field: 'sectionMode', value: 'title' }
 const sectionMode = { name: 'sectionMode', label: '見出しの指定方法', kind: 'select', choices: { title: '見出し名', id: '見出し ID' } } as const
 const sectionHeading = { ...heading, required: true, preserveWhitespace: true, when: headingByTitle } as const
 const textFormats = { markdown: 'Markdown', text: 'プレーンテキスト' } as const
+const documentFormats = { ...textFormats, html: 'HTML', annotated: '注釈付き Markdown（annotated）' } as const
+
+function annotatedFields(field: string): Field[] {
+  const when = { field, value: 'annotated' }
+  return [
+    { name: 'expand_collapses', label: '折りたたみ', kind: 'select', query: true, when,
+      choices: { false: '中身を省略', true: 'すべて展開' } },
+    { name: 'images', label: '画像情報', kind: 'select', query: true, when,
+      choices: { metadata: '挿入情報のみ', links: '取得リンクを含める', none: 'なし' } },
+    { name: 'expected_revision', label: '期待する文書の版（任意）', query: true, when, placeholder: 'expected_revision' },
+  ]
+}
+
 const sectionOptions = [
   { name: 'occurrence', label: '同名の節の出現順（任意）', kind: 'number', min: 1, placeholder: '1', query: true, when: headingByTitle },
   { name: 'heading_id', label: '見出し ID', query: true, required: true, when: { field: 'sectionMode', value: 'id' } },
-  { name: 'sectionFormat', label: '形式', kind: 'select', choices: { '': 'JSON（既定）', ...textFormats, html: 'HTML' }, query: 'format' },
+  { name: 'sectionFormat', label: '形式', kind: 'select', choices: { '': 'JSON（既定）', ...documentFormats }, query: 'format' },
+  ...annotatedFields('sectionFormat'),
 ] as const satisfies readonly Field[]
 const sectionFields = [sectionMode, sectionHeading, ...sectionOptions] as const
 const currentSectionFields = [
@@ -83,9 +97,10 @@ const indexFields = [
   { name: 'indexFormat', label: '形式', kind: 'select', choices: { '': 'JSON（既定）', ...textFormats }, query: 'format' },
 ] as const satisfies readonly Field[]
 const exportFields = [
-  { name: 'format', label: '形式', kind: 'select', choices: { ...textFormats, html: 'HTML', json: 'JSON' }, query: true, remember: true },
+  { name: 'format', label: '形式', kind: 'select', choices: { ...documentFormats, json: 'JSON' }, query: true, remember: true },
   { name: 'part', label: '出力範囲', kind: 'select', choices: { document: '文書', metadata: 'メタデータ', node: 'ノード' }, query: true, remember: true },
   { ...node, query: true, when: { field: 'part', value: 'node' } },
+  ...annotatedFields('format'),
 ] as const satisfies readonly Field[]
 
 function readHandle(context: DocumentContext, handle: unknown, revision: unknown) {
@@ -148,6 +163,13 @@ export const externalApiOperations = {
   },
   export: {
     label: 'エクスポート', method: 'GET', path: '/documents/{h}/export', fields: [handle, ...exportFields],
+  },
+  image: {
+    label: '文書の画像を取得', method: 'GET', path: '/documents/{h}/images/{n}', fields: [
+      handle, { ...node, label: '画像のノードキー', pathSegment: 'n' },
+      { name: 'revision', label: '文書の版', required: true, query: true, placeholder: 'revision' },
+      { name: 'variant', label: '画像の種類', kind: 'select', query: true, choices: { vision: '縮小版（vision）', stored: '原本（stored）' } },
+    ],
   },
   create: {
     label: 'Page を作成', method: 'POST', path: '/pages', submitLabel: '作成を送信',
@@ -275,6 +297,9 @@ export function visibleFields(definition: Definition, values: FieldValues) {
 
 export function externalApiRequest(operation: ExternalApiOperation, values: FieldValues, preview = false) {
   const definition = externalApiDefinition(operation)
+  if (!preview && (operation === 'export' || operation === 'sessionExport') && values.format === 'annotated' && values.part === 'metadata') {
+    throw new AuthInputError('注釈付き Markdown の出力範囲には文書かノードを選択してください。')
+  }
   let path = '/api/v1/external' + definition.path
   const query = new URLSearchParams()
   for (const field of visibleFields(definition, values)) {
@@ -291,7 +316,15 @@ export function externalApiRequest(operation: ExternalApiOperation, values: Fiel
   return { method: definition.method, path: query.size ? path + '?' + query : path }
 }
 
-export async function verifyExternalApi(request: ReturnType<typeof externalApiRequest>, bearer: string, source: string | undefined, signal: AbortSignal) {
+type ExternalApiResponse = {
+  status: number
+  body: string
+  data?: Record<string, unknown>
+  image?: Blob
+  index?: { total: string; nextCursor?: string }
+}
+
+export async function verifyExternalApi(request: ReturnType<typeof externalApiRequest>, bearer: string, source: string | undefined, signal: AbortSignal): Promise<ExternalApiResponse> {
   const headers: Record<string, string> = {}
   if (request.method !== 'OPTIONS') headers.Authorization = 'Bearer ' + bearerToken(bearer)
   const options: RequestInit = { method: request.method, headers, signal }
@@ -306,6 +339,11 @@ export async function verifyExternalApi(request: ReturnType<typeof externalApiRe
     return { status: response.status, body: redactBearer(body, bearer), data: undefined }
   }
   const contentType = responseContentType(response)
+  if (contentType?.startsWith('image/')) {
+    const image = await response.blob()
+    const body = redactBearer(`${contentType}（${image.size} バイト）`, bearer)
+    return { status: response.status, body, data: undefined, image: response.ok && isImageType(contentType) ? image : undefined }
+  }
   if (contentType === 'application/msgpack' || contentType === 'application/octet-stream') {
     const bytes = await response.arrayBuffer()
     return { status: response.status, body: `${contentType}（${bytes.byteLength} バイト）`, data: undefined }

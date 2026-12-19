@@ -10,10 +10,10 @@ const integrations = auth + '/integrations'
 const bookTarget = { kind: 'book', key: book.key }
 const sessionHeaders = (origin: string) => ({ Origin: origin, 'X-SousARC-CSRF': '1' })
 
-async function issue(page: Page, origin: string, name: string, replacesId?: string, sessions = false): Promise<IssuedApiToken> {
+async function issue(page: Page, origin: string, name: string, replacesId?: string, sessions = false, images = false): Promise<IssuedApiToken> {
   const response = await page.request.post(origin + auth + '/api-tokens', {
     headers: sessionHeaders(origin),
-    data: { name, target: bookTarget, read: true, write: !!replacesId, replaces_id: replacesId, sessions },
+    data: { name, target: bookTarget, read: true, write: !!replacesId, replaces_id: replacesId, sessions, images },
   })
   expect(response.status()).toBe(201)
   return response.json()
@@ -85,6 +85,9 @@ test('MCP検証でトークンに対応するツールを取得し、編集し�
   await fillSecret(panel, 'Bearer トークン', pat.token)
   await load.click()
   await tool.selectOption({ label: 'resolve_document' })
+  await expect(panel.getByText('この接続では画像リソースを利用できません。')).toBeVisible()
+  await expect(button(panel, 'resources/list')).toHaveCount(0)
+  await expect(tool.locator('option').filter({ hasText: 'asset_get' })).toHaveCount(0)
   await panel.getByLabel('引数（JSON）').fill(JSON.stringify({ key: book.key }))
   const response = page.waitForResponse(res => res.url() === url + '/api/v1/mcp' && res.request().postDataJSON()?.method === 'tools/call')
   await invoke.click()
@@ -99,24 +102,27 @@ test('MCP検証でトークンに対応するツールを取得し、編集し�
   await expect(tool).toHaveCount(0)
   await load.click()
   await expect(tool.locator('option')).toHaveCount(1)
+  await expect(panel.getByLabel('リソース URI')).toHaveCount(0)
   await expect(tool.locator('option:checked')).toHaveText('search')
   await panel.getByLabel('引数（JSON）').fill('{"query":"スプライト"}')
   await invoke.click()
   await expect(panel.getByRole('group', { name: 'MCP 応答' })).toContainText('hits')
   await button(panel, 'プロフィール設定').click()
   await button(panel, 'API設定').click()
-  await expect(bearer).toHaveValue('')
+  expect((await bearer.inputValue()).length).toBe(0)
 })
 
 test('PATの権限を再発行画面で変更し、移行後に旧トークンだけを失効する', async ({ page, library }) => {
   const { url } = library
-  const old = await issue(page, url, 'reader-app', undefined, true)
+  const old = await issue(page, url, 'reader-app', undefined, true, true)
   await chooseAccountAction(page, 'オプション')
   const panel = userOptions(page)
   await button(panel, '各種トークン・連携一覧').click()
   await panel.getByRole('link', { name: 'reader-appの設定を開く' }).click()
   const detail = panel.getByRole('region', { name: 'トークンごとの権限' })
+  await fillSecret(panel, 'Bearer トークン', old.token)
   await button(detail, '同じ条件で再発行').click()
+  await expect(panel.getByLabel('画像（原本・縮小版）')).toBeChecked()
   await expect(panel.getByLabel('トークン名')).toHaveValue('reader-app')
   await expect(panel.getByLabel('閲覧セッション', { exact: true })).toBeChecked()
   await panel.getByLabel('トークン名').fill('editor-app')
@@ -126,11 +132,12 @@ test('PATの権限を再発行画面で変更し、移行後に旧トークン�
   const issued = await issuing
   expect(issued.status()).toBe(201)
   const replacement: IssuedApiToken = await issued.json()
+  await expect.poll(async () => (await panel.getByLabel('Bearer トークン').inputValue()).length).toBe(0)
   expect(await resolveBook(page, url, old.token)).toBe(200)
   expect(await resolveBook(page, url, replacement.token)).toBe(200)
   const receipt = panel.getByRole('group', { name: '発行したトークン' })
   await receipt.getByRole('link', { name: '発行したトークンの設定を開く' }).click()
-  await expect(detail).toContainText('読み取り・書き込み・閲覧セッション')
+  await expect(detail).toContainText('読み取り・書き込み・閲覧セッション・画像（原本・縮小版）')
   await expect(detail).toContainText(old.id)
   page.once('dialog', dialog => dialog.accept())
   await button(detail, '旧トークンを失効').click()

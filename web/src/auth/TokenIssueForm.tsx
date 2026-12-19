@@ -24,6 +24,7 @@ export function TokenIssueForm({ id, source, busy, workshops, catalogPhase, retr
   const [reuseTarget, setReuseTarget] = useState(!!source)
   const [read, setRead] = useState(source?.read ?? true)
   const [write, setWrite] = useState(source?.write ?? false)
+  const [images, setImages] = useState(source?.images ?? false)
   const [sessions, setSessions] = useState(source?.sessions ?? false)
   const selectedWorkshop = workshops.find(entry => entry.key === workshop)
   const tree = useResource('tree', !reuseTarget && kind === 'book' && selectedWorkshop ? readerRoutes.tree(selectedWorkshop.key) : null)
@@ -38,10 +39,12 @@ export function TokenIssueForm({ id, source, busy, workshops, catalogPhase, retr
     if (busy || !validApiTokenName(name) || !target || (!read && !write)) return
     run(async signal => {
       const result = await post('/api-tokens', {
-        name, target, read, write, sessions: read && sessions, ...(source && { replaces_id: source.id }),
+        name, target, read, write, sessions: read && sessions, ...(read && images && { images: true }),
+        ...(source && { replaces_id: source.id }),
       }, { signal })
       if (signal.aborted) return
       setName('')
+      setImages(false)
       onIssued(result)
     })
   }
@@ -86,12 +89,18 @@ export function TokenIssueForm({ id, source, busy, workshops, catalogPhase, retr
         <legend>権限</legend>
         <label><input type="checkbox" checked={read} onChange={event => {
           setRead(event.currentTarget.checked)
-          if (!event.currentTarget.checked) setSessions(false)
+          if (!event.currentTarget.checked) {
+            setSessions(false)
+            setImages(false)
+          }
         }} /> 読み取り</label>
         <label><input type="checkbox" checked={write} onChange={event => setWrite(event.currentTarget.checked)} /> 書き込み</label>
         <label><input type="checkbox" disabled={!read} checked={read && sessions} aria-describedby={id + '-sessions-help'}
           onChange={event => setSessions(event.currentTarget.checked)} /> 閲覧セッション</label>
+        <label><input type="checkbox" disabled={!read} checked={read && images} aria-describedby={id + '-images-help'}
+          onChange={event => setImages(event.currentTarget.checked)} /> 画像（原本・縮小版）</label>
       </fieldset>
+      <p id={id + '-images-help'}>画像を許可すると、読み取れる文書に挿入された画像の原本と縮小版を HTTP API と MCP で取得できます。読み取り権限が必要です。</p>
       <p id={id + '-sessions-help'}>閲覧セッションを許可すると、読み取り先の文書や見出しを HTTP API と MCP で共有できます。読み取り権限が必要です。</p>
       <p>有効期限は発行から30日です。</p>
       <button disabled={!validApiTokenName(name) || !target || (!read && !write)}>{source ? 'トークンを再発行' : 'トークンを発行'}</button>

@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { AuthInputError, type VerifierProtocol } from './api.ts'
 import { externalApiDefinition, externalApiOperations, externalApiRequest, fieldValue, verifyExternalApi, visibleFields, type DocumentContext, type ExternalApiOperation, type FieldValues } from './externalApi.ts'
-import { callMcpTool, listMcpTools, mcpSessionChange, mcpSessionExample } from './mcpVerifier.ts'
+import { callMcpTool, listMcpTools, mcpAnnotatedExample, mcpSessionChange, mcpSessionExample, requestMcpResource, type McpTool, type ResourceMethod } from './mcpVerifier.ts'
 import { isObject, parseJson, readVerifierSession, redactBearer, responseStatus, type VerifierSession } from './verifierTransport.ts'
 import './external-api-verifier.css'
 
@@ -10,7 +10,7 @@ const protocolLabels = { http: 'HTTP', mcp: 'MCP' } satisfies Record<VerifierPro
 type VerifierProps = { bearer: string; disabled: boolean }
 type Props = VerifierProps & { setBearer: (bearer: string) => void; protocols?: readonly VerifierProtocol[] }
 type SessionProps = VerifierProps & { session: VerifierSession; setSession: (session: VerifierSession) => void }
-type Result = { label: string; body: string; text?: string; index?: { total: string; nextCursor?: string } }
+type Result = { label: string; body: string; text?: string; image?: Blob; index?: { total: string; nextCursor?: string } }
 
 export function ExternalApiVerifier({ bearer, setBearer, disabled, protocols = defaultProtocols }: Props) {
   const id = useId()
@@ -71,12 +71,23 @@ function useVerifierRequest(disabled: boolean) {
   return { pending, error, run, clearError: () => setError('') }
 }
 
+function ImagePreview({ image }: { image: Blob }) {
+  const ref = useRef<HTMLImageElement>(null)
+  useLayoutEffect(() => {
+    const url = URL.createObjectURL(image)
+    if (ref.current) ref.current.src = url
+    return () => URL.revokeObjectURL(url)
+  }, [image])
+  return <img ref={ref} alt="取得した画像" />
+}
+
 function VerifierResult({ protocol, pending, error, result }: { protocol: VerifierProtocol; pending: boolean; error: string; result?: Result }) {
   return <>
     {pending && <p role="status">応答を待っています。</p>}
     {error && <p role="alert">{error}</p>}
     {result && <div className="external-api-result" role="group" aria-label={`${protocolLabels[protocol]} 応答`}>
       <p role="status">{result.label}</p>
+      {result.image && <ImagePreview image={result.image} />}
       {result.index && <p>見出しは全 {result.index.total} 件です。
         {result.index.nextCursor && <> 次のページのカーソル <code>{result.index.nextCursor}</code></>}
       </p>}
@@ -124,6 +135,7 @@ function HttpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
     else if (name === 'sessionCode' && typeof value === 'string') setSession({ code: value })
     else {
       const next = { ...values, [name]: value }
+      if (name === 'format' && value === 'annotated' && next.part === 'metadata') next.part = 'document'
       for (const field of definition.fields ?? []) {
         if (field.when?.field === name && field.when.value !== value && !field.remember) delete next[field.name]
       }
@@ -141,6 +153,7 @@ function HttpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
       }
       return retained
     })
+    if (result?.image) setResult(undefined)
     setOperation(next)
     setSource(example(next, document, fields, session))
     clearError()
@@ -148,12 +161,13 @@ function HttpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (result?.image) setResult(undefined)
     void run(async signal => {
       const request = externalApiRequest(operation, fields)
       return { request, response: await verifyExternalApi(request, bearer, definition.body ? source : undefined, signal) }
     }, ({ request, response }) => {
       const target = redactBearer(`${request.method} ${request.path}`, bearer)
-      setResult({ label: `${target} · ${responseStatus(response.status)}`, body: response.body, index: response.index })
+      setResult({ label: `${target} · ${responseStatus(response.status)}`, body: response.body, index: response.index, image: response.image })
       if (definition.sessionResult === 'closed' && response.status >= 200 && response.status < 300) setSession({ code: '' })
       if (definition.sessionResult === 'state') {
         const updated = readVerifierSession(response.data, bearer)
@@ -200,7 +214,8 @@ function HttpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
             <label htmlFor={fieldId}>{field.label}</label>
             {field.kind === 'select'
               ? <select id={fieldId} value={value} onChange={event => changeField(field.name, event.currentTarget.value)}>
-                {Object.entries(field.choices).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                {Object.entries(field.choices).map(([key, label]) => <option key={key} value={key}
+                  disabled={field.name === 'part' && key === 'metadata' && values.format === 'annotated'}>{label}</option>)}
               </select>
               : <input id={fieldId} value={value} required={field.required} autoComplete="off" spellCheck={false}
                 type={field.kind === 'number' ? 'number' : 'text'}
@@ -233,16 +248,24 @@ function HttpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
 function McpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
   const id = useId()
   const [connection, setConnection] = useState<Awaited<ReturnType<typeof listMcpTools>>['connection']>()
+  const [uri, setUri] = useState('')
   const [selected, setSelected] = useState(0)
   const [source, setSource] = useState('{}')
   const [result, setResult] = useState<Result>()
   const { pending, error, run, clearError } = useVerifierRequest(disabled)
   const tool = connection?.tools[selected]
   const sessionExample = tool && mcpSessionExample(tool, session)
+  const annotated = tool && mcpAnnotatedExample(tool, session)
+
+  function toolExample(tool: McpTool, uri: string) {
+    const args = tool.name === 'asset_get' ? { uri, variant: 'vision' } : mcpSessionExample(tool, session) ?? {}
+    return JSON.stringify(args, null, 2)
+  }
 
   function discover() {
     void run(signal => {
       setConnection(undefined)
+      setUri('')
       setSelected(0)
       setSource('{}')
       setResult(undefined)
@@ -250,7 +273,7 @@ function McpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
     }, ({ connection, response }) => {
       setConnection(connection)
       const first = connection?.tools[0]
-      if (first) setSource(JSON.stringify(mcpSessionExample(first, session) ?? {}, null, 2))
+      if (first) setSource(toolExample(first, ''))
       setResult({ label: response.label, body: response.body })
     })
   }
@@ -258,14 +281,22 @@ function McpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!tool || !connection) return
+    if (result?.image) setResult(undefined)
     void run(signal => callMcpTool(bearer, signal, connection.version, tool, source),
-      ({ label, body, text, args, result }) => {
-        setResult({ label, body, text })
+      ({ label, body, text, image, args, result }) => {
+        setResult({ label, body, text, image })
         const updated = mcpSessionChange(tool, session, args, result, bearer)
         if (!updated) return
         setSession(updated)
         if (tool.name === 'move_cursor') setSource(source => withCursorRevision(source, updated.revision))
       })
+  }
+
+  function resource(method: ResourceMethod) {
+    if (!connection?.resources) return
+    setResult(undefined)
+    void run(signal => requestMcpResource(bearer, signal, connection.version, method, uri),
+      ({ label, body, image }) => setResult({ label, body, image }))
   }
 
   return <>
@@ -279,7 +310,7 @@ function McpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
             const index = Number(event.currentTarget.value)
             const next = connection.tools[index]
             setSelected(index)
-            setSource(JSON.stringify(mcpSessionExample(next, session) ?? {}, null, 2))
+            setSource(toolExample(next, uri))
             setResult(undefined)
             clearError()
           }}>
@@ -300,11 +331,28 @@ function McpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
           <textarea id={`${id}-arguments`} rows={6} spellCheck={false} value={source} required
             onChange={event => setSource(event.currentTarget.value)} />
         </div>
+        {annotated && <button type="button" className="external-api-secondary"
+          onClick={() => setSource(JSON.stringify(annotated, null, 2))}>annotated の入力例を作成</button>}
         {sessionExample && <button type="button" className="external-api-secondary"
           onClick={() => setSource(JSON.stringify(sessionExample, null, 2))}>閲覧セッションの入力例を作成</button>}
         <button type="submit">ツールを実行</button>
       </fieldset>
     </form>}
+    {connection && (connection.resources
+      ? <fieldset disabled={disabled || pending}>
+        <legend>画像リソース</legend>
+        <p>一覧は空です。annotated の応答から resource_link の URI を貼り付けると、resources/read で画像を取得できます。
+          原本を取得するには、ツールで asset_get を選び、variant を stored に変更してください。</p>
+        <label className="external-api-field">リソース URI
+          <input autoComplete="off" spellCheck={false} placeholder="sousarc://documents/…" value={uri}
+            onChange={event => setUri(event.currentTarget.value)} />
+        </label>
+        <div className="external-api-actions">
+          <button type="button" onClick={() => resource('resources/list')}>resources/list</button>
+          <button type="button" disabled={!uri.trim()} onClick={() => resource('resources/read')}>resources/read</button>
+        </div>
+      </fieldset>
+      : <p>この接続では画像リソースを利用できません。</p>)}
     <VerifierResult protocol="mcp" pending={pending} error={error} result={result} />
   </>
 }

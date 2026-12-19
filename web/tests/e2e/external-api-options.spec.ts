@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
-import { account, button, chooseAccountAction, heading, userOptions } from './auth-helpers.ts'
-import { book, money, owner, read, test } from './editor-library.ts'
+import { account, button, chooseAccountAction, fillSecret, heading, userOptions } from './auth-helpers.ts'
+import { book, editPath, money, owner, postDocument, read, snapshot, test } from './editor-library.ts'
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 
@@ -50,6 +50,7 @@ test('PAT の範囲と権限を選び、発行時の表示とコピーから失�
   const secret = options.getByRole('group', { name: '発行したトークン' })
   const bearer = options.getByLabel('Bearer トークン', { exact: true })
   const sessions = options.getByRole('checkbox', { name: '閲覧セッション', exact: true })
+  const images = options.getByRole('checkbox', { name: '画像（原本・縮小版）' })
   await expect(issue).toBeDisabled()
   await selectWorkshop.selectOption({ label: `${tree.workshop.title}（${tree.workshop.id}）` })
   await selectBook.selectOption({ label: `${book.title}（${book.id}）` })
@@ -59,8 +60,12 @@ test('PAT の範囲と権限を選び、発行時の表示とコピーから失�
   await expect(issue).toBeDisabled()
   await name.fill('integration-tool')
   await expect(sessions).not.toBeChecked()
+  await expect(images).not.toBeChecked()
+  await images.check()
   await sessions.check()
   await options.getByRole('checkbox', { name: '読み取り' }).uncheck()
+  await expect(images).toBeDisabled()
+  await expect(images).not.toBeChecked()
   await expect(sessions).toBeDisabled()
   await expect(sessions).not.toBeChecked()
   await expect(issue).toBeDisabled()
@@ -87,10 +92,13 @@ test('PAT の範囲と権限を選び、発行時の表示とコピーから失�
   await options.getByRole('checkbox', { name: '書き込み' }).uncheck()
   await options.getByRole('checkbox', { name: '読み取り' }).check()
   await sessions.check()
+  await expect(images).not.toBeChecked()
+  await images.check()
   await issue.click()
   await expect(secret).toBeVisible()
-  expect(calls[1].data).toEqual({ name: 'workshop-reader', target: { kind: 'workshop', key: workshopKey }, read: true, write: false, sessions: true })
-  await expect(options.getByText('読み取り・閲覧セッション', { exact: true })).toBeVisible()
+  await expect(images).not.toBeChecked()
+  expect(calls[1].data).toEqual({ name: 'workshop-reader', target: { kind: 'workshop', key: workshopKey }, read: true, write: false, sessions: true, images: true })
+  await expect(options.getByText('読み取り・閲覧セッション・画像（原本・縮小版）', { exact: true })).toBeVisible()
   await expect(options.getByText('Workshop · ' + tree.workshop.title, { exact: true })).toBeVisible()
 
   page.once('dialog', dialog => dialog.dismiss())
@@ -163,7 +171,7 @@ test('PAT の前後のページを表示し、同じ Book の名前は一度だ�
 })
 
 test('公開 API の検索、ノード編集、閲覧セッションを Bearer で検証する', async ({ page, library }) => {
-  const records: { path: string; method: string; authorization: string | undefined; cookie: string | undefined; body: unknown }[] = []
+  const records: { path: string; method: string; authorized: boolean; body: unknown }[] = []
   const document = externalPath + '/documents/sample-handle'
   const sessionCode = 'test-reader:session'
   const sessionsPath = externalPath + '/sessions'
@@ -175,7 +183,7 @@ test('公開 API の検索、ノード編集、閲覧セッションを Bearer �
     const request = route.request()
     const { pathname, search } = new URL(request.url())
     const { authorization, cookie } = await request.allHeaders()
-    records.push({ path: pathname + search, method: request.method(), authorization, cookie, body: request.postDataJSON() })
+    records.push({ path: pathname + search, method: request.method(), authorized: authorization === 'Bearer ' + token && !cookie, body: request.postDataJSON() })
     switch (pathname) {
       case externalPath + '/search': return route.fulfill({ json: { hits: [{ document_handle: 'sample-handle' }], node_hits: [] } })
       case externalPath + '/handles': return route.fulfill({ json: { handle: 'sample-handle', revision: 'rev-123' } })
@@ -285,7 +293,7 @@ test('公開 API の検索、ノード編集、閲覧セッションを Bearer �
   await expect(result.locator('pre')).toHaveText('# 本文\n\n## 見出し', { useInnerText: true })
   await expect(result.getByText('next-page', { exact: true })).toBeVisible()
   expect(records.at(-1)).toMatchObject({ path: sessionPath + '/current/index?format=markdown', method: 'GET' })
-  expect(records.every(record => record.authorization === 'Bearer ' + token && !record.cookie)).toBe(true)
+  expect(records.every(record => record.authorized)).toBe(true)
 
   const protocols = options.getByLabel('検証方式', { exact: true })
   await protocols.selectOption('mcp')
@@ -379,7 +387,7 @@ test('HTTP 検証で文書を作成・更新し、ハンドルと周辺関係か
   await submit(204)
   await expect(result).toContainText('Allow: QUERY, OPTIONS')
   await expect(result).toContainText('Accept-Query: application/json')
-  await options.getByLabel('Bearer トークン').fill((await issued.json()).token)
+  await fillSecret(options, 'Bearer トークン', (await issued.json()).token)
   await operation.selectOption('resolve')
   await payload.fill(JSON.stringify({ key: book.key }))
   const parent = await (await submit(200)).json()
@@ -476,7 +484,7 @@ async function openIntegrations(page: Page) {
 }
 
 test('OAuth 接続の取得失敗を再試行し、詳細から終了済みの接続を解除する', async ({ page, library }) => {
-  const oauth = { ...grant, kind: 'oauth', name: '調査ツール', client_id: 'https://client.example.org/metadata.json', resource: library.url + externalPath }
+  const oauth = { ...grant, kind: 'oauth', images: true, name: '調査ツール', client_id: 'https://client.example.org/metadata.json', resource: library.url + externalPath }
   let revoked = false
   await page.route(library.url + integrationsPath, route => route.fulfill({ json: {
     items: revoked ? [] : [oauth], total: revoked ? 0 : 1, revision: 'first',
@@ -488,7 +496,9 @@ test('OAuth 接続の取得失敗を再試行し、詳細から終了済みの�
   await page.route(library.url + integrationsPath + '/revoke', async route => {
     const request = route.request()
     expect(request.method()).toBe('POST')
-    expect(await request.allHeaders()).toMatchObject({ origin: library.url, 'x-sousarc-csrf': '1' })
+    const headers = await request.allHeaders()
+    expect(headers.origin).toBe(library.url)
+    expect(headers['x-sousarc-csrf']).toBe('1')
     expect(request.postDataJSON()).toEqual({ items: [{ kind: 'oauth', id: firstId }] })
     revoked = true
     return route.fulfill({ json: { revoked: 0 } })
@@ -499,6 +509,8 @@ test('OAuth 接続の取得失敗を再試行し、詳細から終了済みの�
   await expect(section.getByRole('listitem')).toContainText('HTTP リソース ' + oauth.resource)
   await section.getByRole('link', { name: '調査ツールの設定を開く' }).click()
   const detail = section.getByRole('region', { name: 'OAuth接続の詳細' })
+  await expect(section.getByRole('listitem')).toContainText('読み取り・画像（原本・縮小版）')
+  await expect(detail).toContainText('images:read')
   await expect(detail).toContainText(oauth.resource)
   await expect(detail).toContainText(oauth.client_id)
   await expect(detail.locator('time')).toHaveAttribute('datetime', new Date(expiresAt * 1000).toISOString())
@@ -645,4 +657,123 @@ test('検証方式の取得失敗時にもPATを管理でき、再取得後にAP
   await button(options, 'API検証').click()
   await expect(options.getByRole('heading', { name: 'API検証', exact: true })).toBeFocused()
   await expect(options.getByLabel('Bearer トークン')).toBeEditable()
+})
+
+test('注釈付き文書の画像を HTTP と MCP で取得し、切替時にプレビューを破棄する', async ({ page, library }) => {
+  const { url } = library
+  const headers = { Origin: url, 'X-SousARC-CSRF': '1' }
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 3
+    canvas.height = 2
+    const png = await new Promise<Blob>(resolve => canvas.toBlob(blob => resolve(blob!)))
+    return Array.from(new Uint8Array(await png.arrayBuffer()))
+  })
+  const uploaded = await page.request.post(url + '/api/v1/images', { headers, multipart: {
+    request_id: crypto.randomUUID(), id: 'sample', display_name: '画像', description: '',
+    file: { name: 'sample.png', mimeType: 'image/png', buffer: Buffer.from(bytes) },
+  } })
+  expect(uploaded.status()).toBe(201)
+  const doc = await snapshot(page, money.key)
+  const node = 'AAAAAAAAAAc'
+  expect(await postDocument(page, editPath(money.key), 'update', {
+    request_id: crypto.randomUUID(), base_revision: doc.revision,
+    body: { schema_version: 9, 'doc-root': { ...doc.body!['doc-root'], children: [
+      { type: 'image', key: node, image_key: (await uploaded.json()).key, viewer_enabled: true, alt: '検証用', element_description: '' },
+    ] } },
+  })).toBe(200)
+
+  const issued = await page.request.post(url + patPath, { headers, data: {
+    name: 'image-reader', target: { kind: 'book', key: book.key }, read: true, write: false, images: true,
+  } })
+  expect(issued.status()).toBe(201)
+  const options = await openExternalOptions(page)
+  const secret = (await issued.json()).token
+  await fillSecret(options, 'Bearer トークン', secret)
+  const operation = options.getByLabel('操作', { exact: true })
+  const send = button(options, 'リクエストを送信')
+  const http = options.getByRole('group', { name: 'HTTP 応答' })
+  await operation.selectOption('resolve')
+  await options.getByLabel('リクエスト本文（JSON）').fill(JSON.stringify({ key: money.key }))
+  await send.click()
+  await expect(http.getByRole('status')).toContainText('/handles · HTTP 200')
+  await operation.selectOption('export')
+  const format = options.getByLabel('形式', { exact: true })
+  await options.getByLabel('出力範囲').selectOption('metadata')
+  await format.selectOption('annotated')
+  await expect(options.getByLabel('出力範囲')).toHaveValue('document')
+  await options.getByLabel('画像情報').selectOption('links')
+  await send.click()
+  await expect(http.getByRole('status')).toContainText('images=links · HTTP 200')
+  const { handle, revision, images } = JSON.parse(await http.locator('pre').innerText())
+  expect(images[0].node_handle).toBe(node)
+  await operation.selectOption('image')
+  await options.getByLabel('画像のノードキー').fill(node)
+  await options.getByLabel('文書の版').fill(revision)
+  await options.getByLabel('画像の種類').selectOption('stored')
+  await send.click()
+  await expect(http.getByRole('status')).toHaveText('GET ' + images[0].stored_uri + ' · HTTP 200')
+  const preview = options.getByRole('img', { name: '取得した画像' })
+  async function previewUrl() {
+    await expect(preview).toHaveJSProperty('naturalWidth', 3)
+    const src = await preview.getAttribute('src')
+    expect(src?.startsWith('blob:')).toBe(true)
+    return src!
+  }
+  async function expectRevoked(src: string) {
+    expect(await page.evaluate(async src => {
+      const image = new Image()
+      image.src = src
+      return image.decode().then(() => false, () => true)
+    }, src)).toBe(true)
+  }
+  const stored = await previewUrl()
+  await options.getByLabel('検証方式').selectOption('mcp')
+  await expectRevoked(stored)
+  const result = options.getByRole('group', { name: 'MCP 応答' })
+  await button(options, 'ツール一覧を取得').click()
+  await button(options, 'resources/list').click()
+  await expect(result.getByRole('status')).toHaveText('resources/list · HTTP 200')
+  expect(JSON.parse(await result.locator('pre').innerText()).result.resources).toEqual([])
+  const tool = options.getByLabel('ツール', { exact: true })
+  const args = options.getByLabel('引数（JSON）')
+  const call = button(options, 'ツールを実行')
+  await tool.selectOption({ label: 'get_document' })
+  await button(options, 'annotated の入力例を作成').click()
+  await args.fill(JSON.stringify({ ...JSON.parse(await args.inputValue()), handle, expected_revision: revision }))
+  await call.click()
+  await expect(result.getByRole('status')).toHaveText('tools/call · HTTP 200')
+  const annotated = JSON.parse(await result.locator('details pre').innerText()).result
+  const uri = annotated.content.find((item: { type: string }) => item.type === 'resource_link').uri
+  await options.getByLabel('リソース URI').fill(uri)
+  await button(options, 'resources/read').click()
+  await expect(result.getByRole('status')).toHaveText('resources/read · HTTP 200')
+  const vision = await previewUrl()
+  expect(JSON.parse(await result.locator('pre').innerText()).result.contents[0].blob === '…').toBe(true)
+  await tool.selectOption({ label: 'asset_get' })
+  await expectRevoked(vision)
+  expect(JSON.parse(await args.inputValue())).toEqual({ uri, variant: 'vision' })
+  await args.fill(JSON.stringify({ uri, variant: 'stored' }))
+  await call.click()
+  const asset = await previewUrl()
+  expect(JSON.parse(await result.locator('pre').innerText()).result.content[0].data === '…').toBe(true)
+  expect(await page.evaluate(secret => {
+    const storage = JSON.stringify([localStorage, sessionStorage])
+    return !storage.includes(secret) && !storage.includes('iVBORw0KGgo')
+  }, secret)).toBe(true)
+  await fillSecret(options, 'Bearer トークン', '')
+  await expectRevoked(asset)
+  await expect(result).toHaveCount(0)
+  await expect(options.getByLabel('リソース URI')).toHaveCount(0)
+
+  await fillSecret(options, 'Bearer トークン', secret)
+  await button(options, 'ツール一覧を取得').click()
+  await options.getByLabel('リソース URI').fill(uri)
+  await button(options, 'resources/read').click()
+  const finalPreview = await previewUrl()
+  await button(options, '閉じる').click()
+  await expectRevoked(finalPreview)
+  await chooseAccountAction(page, 'ログアウト')
+  await expect(heading(page, 'ログイン')).toBeVisible()
+  expect((await page.locator('body').innerText()).includes(secret)).toBe(false)
 })

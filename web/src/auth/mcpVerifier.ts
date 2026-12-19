@@ -1,9 +1,10 @@
-import { bearerToken, isObject, jsonObject, parseJson, readVerifierSession, redactBearer, responseContentType, responseStatus, verifierFetch, type VerifierSession } from './verifierTransport.ts'
+import { bearerToken, isImageType, isObject, jsonObject, parseJson, readVerifierSession, redactBearer, responseContentType, responseStatus, verifierFetch, type VerifierSession } from './verifierTransport.ts'
 
 const versions = ['2025-11-25', '2025-06-18'] as const
 type Version = (typeof versions)[number]
-type Operation = 'initialize' | 'notifications/initialized' | 'tools/list' | 'tools/call'
-type Exchange = { label: string; body: string; result?: Record<string, unknown> }
+export type ResourceMethod = 'resources/list' | 'resources/read'
+type Operation = ResourceMethod | 'initialize' | 'notifications/initialized' | 'tools/list' | 'tools/call'
+type Exchange = { label: string; body: string; image?: Blob; result?: Record<string, unknown> }
 export type McpTool = { name: string; description?: string; inputSchema: Record<string, unknown> }
 
 function isTool(value: unknown): value is McpTool {
@@ -16,13 +17,11 @@ async function readSseResponse(response: Response, id: string, signal: AbortSign
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   const cancel = () => { void reader.cancel().catch(() => {}) }
   let buffer = ''
-  let wire = ''
   let data: string[] = []
   signal.addEventListener('abort', cancel, { once: true })
   try {
     while (true) {
       const { value, done } = await reader.read()
-      wire += value ?? ''
       buffer += value ?? ''
       let end = buffer.search(/[\r\n]/)
       while (end !== -1 && (done || buffer[end] !== '\r' || end < buffer.length - 1)) {
@@ -37,11 +36,28 @@ async function readSseResponse(response: Response, id: string, signal: AbortSign
         }
         end = buffer.search(/[\r\n]/)
       }
-      if (done) return wire
+      if (done) return ''
     }
   } finally {
     signal.removeEventListener('abort', cancel)
     cancel()
+  }
+}
+
+function imageBlock(result: Record<string, unknown>, method: Operation) {
+  const resource = method === 'resources/read'
+  const blocks = resource ? result.contents : result.content
+  const block = Array.isArray(blocks) && blocks.length === 1 ? blocks[0] : undefined
+  if (!isObject(block) || !isImageType(block.mimeType) || (!resource && block.type !== 'image')) return
+  const encoded = resource ? block.blob : block.data
+  if (typeof encoded !== 'string' || !encoded) return
+  try {
+    const binary = atob(encoded)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i)
+    return new Blob([bytes], { type: block.mimeType })
+  } catch {
+    return undefined
   }
 }
 
@@ -59,8 +75,20 @@ async function post(method: Operation, token: string, signal: AbortSignal, versi
   const raw = id && response.ok && responseContentType(response) === 'text/event-stream'
     ? await readSseResponse(response, id, signal) : await response.text()
   signal.throwIfAborted()
+  const expectsImage = method === 'resources/read' || (method === 'tools/call' && isObject(params) && params.name === 'asset_get')
   const envelope = parseJson(raw)
-  const body = redactBearer(envelope === undefined ? raw : JSON.stringify(envelope, null, 2), token)
+  // Never retain encoded image bytes in a displayed exchange, even on an error or mismatched ID.
+  let masked = false
+  const display = envelope === undefined
+    ? (expectsImage || /"(blob|data)"\s*:/.test(raw) ? '' : raw)
+    : JSON.stringify(envelope, (key, value) => {
+      if ((key === 'blob' || key === 'data') && typeof value === 'string') {
+        masked = true
+        return '…'
+      }
+      return value
+    }, 2)
+  const body = redactBearer(display, token)
   const label = `${method} · ${responseStatus(response.status)}`
   if (!response.ok) return { label: `${label} · HTTP エラー`, body }
   if (!id && response.status === 202 && !raw) return { label, body, result: {} }
@@ -70,7 +98,10 @@ async function post(method: Operation, token: string, signal: AbortSignal, versi
     }
     if (isObject(envelope.result) && !('error' in envelope)) {
       if (method === 'tools/call' && envelope.result.isError === true) return { label: `${label} · ツール実行エラー`, body }
-      return { label, body, result: envelope.result }
+      const image = expectsImage ? imageBlock(envelope.result, method) : undefined
+      if (expectsImage && !image) return { label: `${label} · 画像の形式エラー`, body }
+      const safe = masked ? parseJson(body) : envelope
+      return { label, body, image, result: isObject(safe) && isObject(safe.result) ? safe.result : undefined }
     }
   }
   return { label: `${label} · JSON-RPC 応答形式エラー`, body }
@@ -85,6 +116,8 @@ export async function listMcpTools(bearer: string, signal: AbortSignal) {
   const version = versions.find(version => version === init.result?.protocolVersion)
   if (!version) return { response: { ...init, label: `${init.label} · 対応していない MCP プロトコル版` } }
 
+  const { capabilities } = init.result
+  const resources = isObject(capabilities) && isObject(capabilities.resources)
   const ready = await post('notifications/initialized', token, signal, version)
   if (!ready.result) return { response: ready }
   const tools = new Map<string, McpTool>()
@@ -100,11 +133,15 @@ export async function listMcpTools(bearer: string, signal: AbortSignal) {
       if (!isTool(tool) || tools.has(tool.name)) return invalid
       tools.set(tool.name, tool)
     }
-    if (nextCursor === undefined) return { response: list, connection: { version, tools: [...tools.values()] } }
+    if (nextCursor === undefined) return { response: list, connection: { version, resources, tools: [...tools.values()] } }
     if (typeof nextCursor !== 'string' || cursors.has(nextCursor)) return invalid
     cursors.add(nextCursor)
     cursor = nextCursor
   }
+}
+
+export function requestMcpResource(bearer: string, signal: AbortSignal, version: Version, method: ResourceMethod, uri: string) {
+  return post(method, bearerToken(bearer), signal, version, method === 'resources/read' ? { uri: uri.trim() } : undefined)
 }
 
 export async function callMcpTool(bearer: string, signal: AbortSignal, version: Version, tool: McpTool, source: string) {
@@ -119,6 +156,19 @@ function toolText(content: unknown) {
   return Array.isArray(content)
     ? content.flatMap(item => isObject(item) && item.type === 'text' && typeof item.text === 'string' ? [item.text] : [])
     : []
+}
+
+export function mcpAnnotatedExample(tool: McpTool, session: VerifierSession) {
+  const { properties } = tool.inputSchema
+  if (!isObject(properties) || !isObject(properties.format) || !Array.isArray(properties.format.enum)
+    || !properties.format.enum.includes('annotated')) return
+  const current = session.code && properties.session_code
+  return {
+    ...(current ? { session_code: session.code } : { handle: '' }),
+    ...(tool.name === 'get_node' && { node: '' }),
+    ...(tool.name === 'get_section' && !current && { heading: '' }),
+    format: 'annotated', expand_collapses: false, images: 'links',
+  }
 }
 
 export function mcpSessionExample(tool: McpTool, session: VerifierSession) {

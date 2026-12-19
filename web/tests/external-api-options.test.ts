@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { validApiTokenName } from '../src/auth/api.ts'
+import { ConnectionError, listApiTokens, listIntegrations, listOAuthGrants, validApiTokenName } from '../src/auth/api.ts'
 import { externalApiDefinition, externalApiOperations, externalApiRelations, externalApiRequest, verifyExternalApi } from '../src/auth/externalApi.ts'
 import { oauthReturn } from '../src/auth/oauthReturn.ts'
 
@@ -12,18 +12,12 @@ test('HTTP verifier covers the REST operations and relation kinds in OpenAPI and
   const methods = new Set(['get', 'query', 'post', 'patch', 'put', 'delete', 'head', 'options', 'trace'])
   const documented = Object.entries(paths).flatMap(([path, operations]) =>
     Object.keys(operations as object).filter(method => methods.has(method)).map(method => method.toUpperCase() + ' ' + path))
-  const browsing = [
-    'GET /documents/{h}/index',
-    'POST /sessions', 'GET /sessions', 'GET /sessions/{code}', 'DELETE /sessions/{code}',
-    'PATCH /sessions/{code}/cursor', 'QUERY /sessions/{code}/search', 'OPTIONS /sessions/{code}/search',
-    ...['', '/index', '/relations', '/export', '/nodes', '/nodes/{n}', '/section'].map(suffix => 'GET /sessions/{code}/current' + suffix),
-  ]
   assert.deepEqual(
     Object.values(externalApiOperations).map(({ method, path }) => method + ' ' + path).sort(),
-    [...new Set([...documented, ...browsing])].sort(),
+    documented.sort(),
   )
   const relation = paths['/documents/{h}/relations'].get.parameters.find((param: { name: string }) => param.name === 'relation')
-  assert.deepEqual(Object.keys(externalApiRelations).sort(), [...new Set([...relation.schema.enum, 'children'])].sort())
+  assert.deepEqual(Object.keys(externalApiRelations).sort(), relation.schema.enum.sort())
 })
 
 test('new and reissued PAT names accept exactly the URL-safe alphabet and length', () => {
@@ -190,4 +184,56 @@ test('HTTP verifier uses v9 bodies and advertises the table search field', () =>
   assert.deepEqual(schemas.TableDummy.required, ['type', 'count'])
   assert.equal(schemas.TableDummy.additionalProperties, false)
   assert.ok(schemas.SearchField.enum.includes('table'))
+})
+
+test('PAT and OAuth grants accept missing images and reject invalid or write-only image permissions', async t => {
+  const id = '019a8123-82bf-71a6-b604-eee850612a22'
+  const grant = { id, name: 'client', kind: 'oauth', client_id: 'tool', resource: 'https://sousarc.test/api/v1/mcp',
+    target: { kind: 'book', key: id }, expires_at: 2_000_000_000, write: true, read: true }
+  let row: object = grant
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    tokens: [row], grants: [row], items: [row], revision: '1', total: 1,
+  }))
+  const signal = new AbortController().signal
+  for (const list of [listApiTokens, listOAuthGrants, listIntegrations]) {
+    for (row of [grant, { ...grant, images: true }, { ...grant, read: false, images: false }]) await list(signal)
+    for (row of [{ ...grant, images: 'true' }, { ...grant, read: false, images: true }]) {
+      await assert.rejects(list(signal), ConnectionError)
+    }
+  }
+})
+
+test('annotated options are scoped to exports and sections including the browsing cursor', () => {
+  const revision = '18446744073709551615'
+  const options = { images: 'links', expand_collapses: 'true', expected_revision: revision }
+  const inputs = { ...fields, sessionCode: 'app:code', sectionMode: 'title', heading: '本文', format: 'annotated', sectionFormat: 'annotated', ...options }
+  for (const operation of ['export', 'sessionExport', 'section', 'sessionSection'] as const) {
+    const query = (values: typeof inputs) => Object.fromEntries(new URL(externalApiRequest(operation, values).path, 'https://sousarc.test').searchParams)
+    const scope = operation === 'export' || operation === 'sessionExport' ? { part: 'node', node: 'node' } : { heading: '本文' }
+    assert.deepEqual(query(inputs), { ...scope, format: 'annotated', ...options })
+    assert.deepEqual(query({ ...inputs, format: 'markdown', sectionFormat: 'markdown' }), { ...scope, format: 'markdown' })
+  }
+  for (const operation of ['export', 'sessionExport'] as const) {
+    assert.throws(() => externalApiRequest(operation, { ...inputs, part: 'metadata' }), /文書かノード/)
+  }
+  assert.equal(externalApiRequest('node', inputs).path, '/api/v1/external/documents/doc/nodes/node')
+  assert.equal(externalApiRequest('sessionSection', { sessionCode: 'app:code', sectionFormat: 'annotated' }).path,
+    '/api/v1/external/sessions/app%3Acode/current/section?format=annotated&expand_collapses=false&images=metadata')
+})
+
+test('image requests require a document revision and display only MIME and size alongside the binary preview', async t => {
+  assert.throws(() => externalApiRequest('image', fields), /文書の版/)
+  const request = externalApiRequest('image', { ...fields, revision: '0' })
+  assert.equal(request.path, '/api/v1/external/documents/doc/images/node?revision=0&variant=vision')
+  assert.equal(externalApiRequest('image', { ...fields, node: 'n/a', revision: '12', variant: 'stored' }).path,
+    '/api/v1/external/documents/doc/images/n%2Fa?revision=12&variant=stored')
+  let type = 'image/webp'
+  t.mock.method(globalThis, 'fetch', async () => new Response(new Uint8Array([255, 0, 1]), { headers: { 'Content-Type': type } }))
+  const send = () => verifyExternalApi(request, 'test-token', undefined, new AbortController().signal)
+  const result = await send()
+  assert.equal(result.body, 'image/webp（3 バイト）')
+  assert.equal(result.image?.type, type)
+  assert.equal(result.image?.size, 3)
+  type = 'image/svg+xml'
+  assert.equal((await send()).image, undefined)
 })

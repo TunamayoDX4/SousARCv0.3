@@ -46,8 +46,9 @@ export const integrationKinds = {
   mcp_delegation: '検索専用の短期MCP委任',
 }
 
-export function permissions(grant: Pick<Integration, 'read' | 'write' | 'sessions'>) {
-  return [grant.read && '読み取り', grant.write && '書き込み', grant.sessions && '閲覧セッション'].filter(Boolean).join('・') || '権限なし'
+export function permissions(grant: Pick<Integration, 'read' | 'write' | 'sessions' | 'images'>) {
+  return [grant.read && '読み取り', grant.write && '書き込み', grant.sessions && '閲覧セッション', grant.images && '画像（原本・縮小版）']
+    .filter(Boolean).join('・') || '権限なし'
 }
 
 function fragmentId(kind: IntegrationKind, id: string) {
@@ -108,6 +109,7 @@ export function GrantDetails({ kind, grantId, workshops, openPat, busy = false, 
       {result.kind === 'oauth' && <>
         <dt>クライアントID</dt><dd>{result.client_id}</dd>
         <dt>リソース</dt><dd>{result.resource}</dd>
+        {result.images && <><dt>画像の取得</dt><dd>images:read で対象文書の画像の原本と縮小版を取得できます。</dd></>}
       </>}
       {result.replaces_id && <><dt>再発行元ID</dt><dd>{openPat
         ? <DetailLink kind="pat" grantId={result.replaces_id} open={openPat} busy={busy}>{result.replaces_id}</DetailLink>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { callMcpTool, listMcpTools, mcpSessionChange, mcpSessionExample } from '../src/auth/mcpVerifier.ts'
+import { callMcpTool, listMcpTools, mcpAnnotatedExample, mcpSessionChange, mcpSessionExample, requestMcpResource } from '../src/auth/mcpVerifier.ts'
 
 const bearer = 'sarc_mcp_verifier-test'
 const search = { name: 'search', inputSchema: {
@@ -56,7 +56,7 @@ test('MCP discovers only the tools advertised to the supplied token and sends th
     return rpc(request, { content: [{ type: 'text', text: '<img src=x>' + bearer }] })
   })
   const discovery = await listMcpTools(' ' + bearer + ' ', signal)
-  assert.deepEqual(discovery.connection, { version: negotiate.protocolVersion, tools: [search] })
+  assert.deepEqual(discovery.connection, { version: negotiate.protocolVersion, resources: false, tools: [search] })
   assert.match(discovery.response.body, /"inputSchema"/)
   assert.ok(discovery.connection)
   const response = await callMcpTool(bearer, signal, discovery.connection.version, discovery.connection.tools[0], '{"query":"本文"}')
@@ -196,4 +196,78 @@ test('MCP discovers browsing schemas, reuses its cursor revision and displays a 
   assert.deepEqual(mcpSessionChange(manage, current, closed.args, closed.result, bearer), empty)
   assert.equal(mcpSessionChange(manage, empty, created.args, { structuredContent: { ...state, session_code: bearer } }, bearer), undefined)
   assert.equal(fetch.mock.callCount(), 7)
+})
+
+test('annotated tool examples follow the discovered schema and browsing context', () => {
+  const tool = (name: string) => ({ name, inputSchema: { properties: { format: { enum: ['markdown', 'annotated'] }, session_code: {} } } })
+  const options = { format: 'annotated', images: 'links', expand_collapses: false }
+  const empty = { code: '' }
+  assert.equal(mcpAnnotatedExample(search, empty), undefined)
+  assert.deepEqual(mcpAnnotatedExample(tool('get_document'), empty), { handle: '', ...options })
+  assert.deepEqual(mcpAnnotatedExample(tool('get_node'), empty), { handle: '', node: '', ...options })
+  assert.deepEqual(mcpAnnotatedExample(tool('get_section'), empty), { handle: '', heading: '', ...options })
+  assert.deepEqual(mcpAnnotatedExample(tool('get_section'), { code: 'app:code' }), { session_code: 'app:code', ...options })
+})
+
+test('MCP uses the negotiated version for image operations and keeps encoded bytes out of exchanges', async t => {
+  const signal = new AbortController().signal
+  const asset = { name: 'asset_get', inputSchema: {} }
+  const uri = 'sousarc://documents/AAAAAAAAAAE/revisions/12/images/AAAAAAAAAAc/vision'
+  const encoded = btoa('sample pixels')
+  const mimeType = 'image/png'
+  t.mock.method(globalThis, 'fetch', async (...[path, options]: FetchArgs) => {
+    const request = message(options)
+    assert.equal(path, '/api/v1/mcp')
+    assert.equal(options?.credentials, 'omit')
+    assert.equal(options?.cache, 'no-store')
+    if (request.method === 'initialize') return rpc(request, { ...negotiate, capabilities: { tools: {}, resources: {} } })
+    assert.equal(new Headers(options?.headers).get('MCP-Protocol-Version'), negotiate.protocolVersion)
+    if (request.method === 'notifications/initialized') return new Response(null, { status: 202 })
+    if (request.method === 'tools/list') return rpc(request, { tools: [asset] })
+    if (request.method === 'resources/list') {
+      assert.equal(request.params, undefined)
+      return rpc(request, { resources: [] })
+    }
+    if (request.method === 'resources/read') {
+      assert.deepEqual(request.params, { uri })
+      const result = { contents: [{ uri, blob: encoded, mimeType }] }
+      return new Response('data: ' + JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\n\n',
+        { headers: { 'Content-Type': 'text/event-stream' } })
+    }
+    assert.deepEqual(request.params, { name: 'asset_get', arguments: { uri, variant: 'stored' } })
+    return rpc(request, { content: [{ type: 'image', data: encoded, mimeType }] })
+  })
+  const { connection } = await listMcpTools(bearer, signal)
+  assert.ok(connection?.resources)
+  const list = await requestMcpResource(bearer, signal, connection.version, 'resources/list', '')
+  assert.deepEqual(list.result, { resources: [] })
+  const read = await requestMcpResource(bearer, signal, connection.version, 'resources/read', ' ' + uri + ' ')
+  const call = await callMcpTool(bearer, signal, connection.version, asset, JSON.stringify({ uri, variant: 'stored' }))
+  for (const response of [read, call]) {
+    assert.equal(response.image?.type, mimeType)
+    assert.equal(await response.image?.text(), 'sample pixels')
+    assert.equal(JSON.stringify(response).includes(encoded), false)
+    assert.equal(response.body.includes(mimeType), true)
+  }
+})
+
+test('MCP never previews or displays image bytes from errors, malformed blocks or incomplete responses', async t => {
+  const encoded = btoa('private image')
+  const block = { blob: encoded, mimeType: 'image/png' }
+  const replies = [
+    Response.json({ error: { message: bearer, data: encoded } }, { status: 403 }),
+    new Response('{"blob":"' + encoded),
+    new Response('data: ' + JSON.stringify({ id: 'other', result: { contents: [block] } }) + '\n\n',
+      { headers: { 'Content-Type': 'text/event-stream' } }),
+  ]
+  t.mock.method(globalThis, 'fetch', async (...[, options]: FetchArgs) => {
+    const request = message(options)
+    return replies.shift() ?? rpc(request, { contents: [{ ...block, mimeType: 'image/svg+xml' }] })
+  })
+  for (const label of ['HTTP エラー', 'JSON-RPC 応答形式エラー', 'JSON-RPC 応答形式エラー', '画像の形式エラー']) {
+    const response = await requestMcpResource(bearer, new AbortController().signal, '2025-11-25', 'resources/read', 'uri')
+    assert.ok(response.label.endsWith(label))
+    assert.equal(response.image, undefined)
+    assert.equal(response.body.includes(encoded) || response.body.includes(bearer), false)
+  }
 })

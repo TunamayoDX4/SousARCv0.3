@@ -62,6 +62,7 @@ export function ApiTokenOptions({ id, busy, run, protocols, patId, openPat, clea
   }
 
   function issuedToken(result: IssuedApiToken) {
+    if (form?.source) setBearer({ value: '' })
     setIssued(result)
     setNotice(form?.source ? 'トークンを再発行しました。再発行元のトークンは個別に失効できます。' : 'トークンを発行しました。')
     setForm({})

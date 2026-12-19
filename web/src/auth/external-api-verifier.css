@@ -10,3 +10,11 @@
 .external-api-request-preview {
   overflow-wrap: anywhere;
 }
+
+.external-api-result img {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: 20rem;
+  margin-block: 0.5rem;
+  object-fit: contain;
+}
