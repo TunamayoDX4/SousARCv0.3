@@ -1,5 +1,23 @@
 # Orca Run 台帳
 
+<a id="xtask-settings"></a>
+## ビルド・展開・設定編集と検証メニュー（2026年12月20日）
+
+Run `run_c6ea08491462`。親は `580c257` の[配置仕様](deployment-layout.md)を調べ、[変更時の約束](xtask-design.md)と、署名付きビルド情報・設定エディタの共通型を定めた。ローカルの子 Worktree 8件のうち6件が実装、2件が統合後の独立レビューを担当した。起動票の指定値・実効値は全件で `codex`。モデルと推論強度は指定・実効とも `null` で、実際の値は未確認。
+
+| 担当 | Task | Dispatch | 子 Worktree | 基点 | 子コミット | 親の取り込み・指摘への対応 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 設定型とサーバーの検証規則 | `task_5b282041859a` | `ctx_0e69f9585789` | `xa-schema-1219` | `102c1d3` | `ae1b3f8b4fc67b3c765c68603920bced00906b1d` | `4324c16` |
+| 単独コンパイルとWASM | `task_e89057536e11` | `ctx_eec0d36c8428` | `xa-compile-1219` | `102c1d3` | `140d042e0b3861a0491ccef30298adc289d7a31c` | `cf40220` |
+| 設定の下書きとTOML保持 | `task_a6f736f73ad2` | `ctx_0bd5faac20fd` | `xa-draft-1219` | `b9df0a4` | `e3ac4d991101a7abf61434f9835683625e62b415` | `32476b6` |
+| 項目の編集と保存確認 | `task_32a3500abc36` | `ctx_28a10683d057` | `xa-editor-1219` | `b9df0a4` | `0157e9e092b06925a9c0bb0213bb71f4fe9f6cc0` | `2fca12f` |
+| 起動前と稼働状況の検査 | `task_2be4fa2b44c5` | `ctx_5c6b7a9a010f` | `xa-checks-1219` | `4324c16` | `0975fbf1eaf5c0da5d411525b451e2eb3e449315` | `a0f5ede` |
+| 設定と配備物の一括適用 | `task_edab4ad237df` | `ctx_970f0a244464` | `xa-publish-1219` | `4324c16` | `4e03801dc23f342e65322f0ef40619d5e2b2638b` | `ce49bd6` |
+| 設定・互換性のレビュー | `task_e8bebde2b681` | `ctx_dc24a699ef71` | `xa-cfgreview-1219` | `43faa4a` | 読み取りのみ | `37bdf79`、`d744793`、`761f014` |
+| コンパイル・配備・検証のレビュー | `task_d586c7c8d77b` | `ctx_67460492e806` | `xa-deployreview-1219` | `43faa4a` | 読み取りのみ | `3db9e19`、`02afb3c` |
+
+親は `43faa4a` でメニューと設定・配備を接続した。レビュー後に、0を許す設定、保守操作の互換性、環境変数名、復元失敗時の処理、Webのプロファイル継承、TLS追加、任意辞書、非対応端末の動作を修正した。子のグラフは取り込まず、親でソースの統合後に更新した。[統合試験の結果](verification.md#xtask-settings)
+
 <a id="deployment-layout"></a>
 ## 配備ルートの統一とサービス別ビルド（2026年12月19日）
 

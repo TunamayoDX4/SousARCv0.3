@@ -55,7 +55,7 @@ unset token
 [公開CIMDを使うOAuth試験](#public-cimd)は明示的に有効にします。既定ではトンネルを起動せず、公開CIMDが必要な試験をスキップします。
 
 ```bash
-cargo xtask build
+cargo xtask dev-build
 npm --prefix web exec -- playwright install chromium firefox webkit
 npm --prefix web run test:e2e -- document-resources.spec.ts mcp-functional.spec.ts browsing.spec.ts external-api.spec.ts external-api-options.spec.ts \
   account-integrations.spec.ts options.spec.ts oauth-cimd.spec.ts search-connectors.spec.ts reader-actions.spec.ts

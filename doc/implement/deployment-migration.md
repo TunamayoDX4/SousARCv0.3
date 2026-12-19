@@ -1,5 +1,7 @@
 # 旧プレビューから新配備ルートへの移行試行
 
+この記録の `cargo xtask build --dest DIR` は、現在の [`cargo xtask dev-build --dest DIR`](deploy.md#開発環境を部分的にビルドする) に相当する。
+
 2026-12-19 に、基点 `f9fa11e625c7e5b99f5c7688519cfe38bfeed9a1` と一致する独立した worktree で一回実施した。[配備ルートと更新単位](deployment-layout.md) に沿って、旧プレビュー（localhost の 8443・9443 番ポート）を稼働させたまま隔離コピーで新配備の起動・検査ができることを確認した。
 
 ## 試験手順と結果

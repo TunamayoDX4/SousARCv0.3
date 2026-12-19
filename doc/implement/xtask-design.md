@@ -1,10 +1,27 @@
 # xtask の構成と変更時の約束
 
+操作手順は[ビルドと配備](deploy.md)と[設定エディタ](config.md#エディタで確認して保存する)に記載する。ここでは実装を変更する際の判断基準をまとめる。
+
+## 既存機能の整理
+
+基点 `580c257` の `build` はコンパイル後に開発用の配備まで実行していた。`deploy` は新規配備、`update` は既存成果物の更新、`verify` は署名や権限の検証を担当していた。従来の設定ウィザードでは主に DB と TLS を指定できた。配備済みの設定を開いて更新前に不足項目を確認する操作と、配備を伴わないコンパイルは今回追加した。
+
+| 実装 | 判断と責務 |
+| --- | --- |
+| [起動と引数](../../crates/xtask/src/main.rs)・[メニュー](../../crates/xtask/src/menu.rs) | メニューで選んだ内容を CLI と同じ `Task` に変換する。「引数一覧」は clap のコマンド定義から子コマンドまでたどる。補助コマンドもここで確認できる。 |
+| [画面と入力](../../crates/xtask/src/tui.rs)・[スクロール](../../crates/xtask/src/tui/scroll.rs) | 既存の ratatui 0.30、crossterm 0.29、tui-input 0.15 を引き続き使う。全角を含む行は表示幅で折り返す。端末を元に戻してからコンパイラや npm を実行する。 |
+| [設定エディタ](../../crates/xtask/src/settings/editor.rs)・[下書き](../../crates/xtask/src/settings/draft.rs) | カーソルや編集状態と TOML の変更を分ける。既存の TOML は toml_edit で対象項目だけを書き換える。保存候補をサーバーの Serde 型で検証し、保存先と変更キーを確認する。 |
+| [コンパイル](../../crates/xtask/src/compile/standalone.rs)・[出力](../../crates/xtask/src/compile/output.rs) | Cargo の出力から実行ファイルを特定する。テストは `--no-run`、SSDF は wasm-pack、Lindera は固定済みの npm 配布物を使う。全対象が準備できてから、選択した成果物を置き換える。 |
+| [配備の選択](../../crates/xtask/src/distribution/plan.rs)・[適用と復元](../../crates/xtask/src/distribution/transaction.rs) | 読み取った配備情報と設定原文が変わっていないか、変更を適用する前に確認する。失敗時は残りの項目も復元し、復元できなかった退避先を案内する。 |
+| [読み取り専用の検証](../../crates/xtask/src/checks.rs)・[結果画面](../../crates/xtask/src/menu/results.rs) | 検査結果を一覧にまとめ、画面での確認と再試行、または CLI の出力と終了コードに使う。画面で次の操作を待つ前に配備ロックを解放する。 |
+
+[Orcaの分担とレビュー](orca.md#xtask-settings)・[統合試験](verification.md#xtask-settings)
+
 ## 操作の境界
 
 - `build` は Rust サーバーと WebUI の WASM のコンパイルを行う。テストは明示選択時だけ作る。配備用の署名、設定、鍵、配備先と紐づいたビルド情報は生成しない。
 - `deploy` は新しいサービスを展開する。通常は本番向け Release、`--debug` は開発向け Debug。従来の開発用部分ビルドは `dev-build` に移す。
-- `update` は署名を検証して配備サービスとそれぞれのプロファイルを再利用する。サーバーと Web の再構築には選択したプロファイルを渡す。Linux のシステム配備は引き続き準備物から適用する。
+- `update` は署名を検証して配備サービスとそれぞれのプロファイルを再利用する。Content と Web が独立したプロファイルであれば更新後も区別する。Linux のシステム配備は引き続き準備物から適用する。
 - 対話メニューでは新規展開と更新の両方から設定編集を開く。引数指定時は `--interactive` の場合だけ開く。既存 TOML の変更には必ず確認を求め、確認の前にファイルを変更しない。
 - 設定を単独で作成・編集する場合も同じ下書きと検証処理を使う。コンパイルや配置失敗時には変更前の TOML と配備物が揃って残るようにする。設定と永続データを配布用の署名対象に含めない。
 

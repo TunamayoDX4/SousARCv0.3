@@ -44,7 +44,8 @@
 
 | JSON の項目 | 記録する内容 |
 | --- | --- |
-| `schema_version`・`component`・`version` | 形式の版（初版は 1）、対象サービス、SousARC の版 |
+| `schema_version`・`component`・`version` | 形式の版（現行は 2）、対象サービス、SousARC の版 |
+| `ssdf_schema_version` | 各サービスと Web が扱う文書スキーマの版。形式 v1 はこの項目を持たず、署名を検証できても文書の対応版は不明 |
 | `git` | `commit`、`branch`、作業ツリーに変更があるかを表す `dirty`。ブランチから離れた状態では `branch` は `null` |
 | `environment`・`built_at` | OS、CPU、rustc、Cargo、ターゲットトリプルと、ビルド開始時の UTC 日時（RFC 3339） |
 | `build` | `command`、`mode`（`development`・`deployment`・`system`）、`target`、`release`、作成時に指定した `destination` |
@@ -66,7 +67,7 @@
 - `usr/share/sousarc/info/build-info-<role>.json` はサーバーに対する情報。`build-info-web.json` は Content のフロントエンドの情報で、component は content、build.target は web。開発時の Web 単独更新でサーバーの情報を書き換えない。
 - `usr/share/sousarc/info/manifest-<role>.json` に実行ファイルとその JSON、Content ではフロントエンド一式と Web の JSON も含める。一覧に対する署名は `.json.sig`。未知のファイルを含むフロントエンド、リンク、余分な特殊ファイルは拒否する。開発中は Content のサーバー組と Web 組の片方だけでも構築可能とし、起動と完全検査は両方を要求する。
 - 共通鍵は `usr/share/sousarc/keys/{private/signature-priv.pem,public/signature.pem}`。同ディレクトリ直下の `authority` と `content` にそれぞれ `private/as_product-priv.pem`・`public/as_product.pem` と `private/cs_product-priv.pem`・`public/cs_product.pem` を置く。公開鍵と役割の組に共通鍵で署名し、公開鍵の隣の `.pem.sig` に格納する。初版は Ed25519。信頼の起点は管理者が保護する配備先の共通公開鍵。配布元そのものの身元を証明する仕組みではない。
-- 既存鍵は再利用する。鍵の欠損や不一致、旧形式のディレクトリへの誤更新は変更前に失敗させる。初期設定、鍵、DB、原本、運用者の辞書・共通アセット、ログとキャッシュは更新で置換しない。
+- 既存鍵は再利用する。鍵の欠損や不一致、旧形式のディレクトリへの誤更新は変更前に失敗させる。鍵、DB、原本、運用者の辞書・共通アセット、ログとキャッシュは更新で置換しない。設定の変更はエディタで確認した場合だけ適用する。
 
 ## データと設定の分担
 
@@ -86,11 +87,14 @@ TLS は各 TOML に対して相対指定する。既定は `tls/` 配下で、Au
 
 | cargo xtask の引数 | 対象 |
 | --- | --- |
-| `build [all\|authority\|content\|servers\|web] [--dest DIR] [--release]` | 既定は開発用の両サービスと Web。content は Web を含み、servers は両サーバーのみ。 |
-| `deploy [all\|authority\|content] --dest DIR [--release]` | 本番用の新規配置。別サービスを後から追加できる。 |
-| `update [all\|authority\|content] --dest DIR [--release]` | 既定は配置済みサービスとそのプロファイルを引き継ぐ。稼働中サービスは再起動しない。 |
+| `build [authority\|content\|wasm\|tests\|all]... [--out DIR] [--debug\|--release]` | コンパイル専用。既定は両サーバーと WASM の Release。all はテストも含む。 |
+| `dev-build [all\|authority\|content\|servers\|web] [--dest DIR] [--release]` | 既定は開発用の両サービスと Web。content は Web を含み、servers は両サーバーのみ。 |
+| `deploy [all\|authority\|content] --dest DIR [--debug\|--release] [--interactive]` | 既定は本番用の Release、--debug は開発用。別サービスを後から追加できる。 |
+| `update [all\|authority\|content] --dest DIR [--release] [--interactive]` | 既定は配置済みサービスとそのプロファイルを引き継ぐ。稼働中サービスは再起動しない。 |
 | `prepare [all\|authority\|content] --out DIR [--release]` | 一般ユーザーが OS 直下への配置に使う成果物を準備する。 |
 | `deploy` または `update` に `--dest / --from DIR [--sha256 HEX]` | 信頼できるビルド済み xtask で管理者が適用する。Cargo や npm は起動しない。対象とプロファイルは準備物で決まる。 |
 | `verify --dest DIR` | 配備された全サービスの鍵、署名、配置、権限を検証する。 |
+
+メニューの新規展開・アップデートと `--interactive` は、承認した設定変更を成果物と同じ手順で適用・復元する。設定は署名対象から除く。対話なしの更新では設定の原文を保持する。[設定だけを作成・編集する](config.md) ・ [起動前に検査する](deploy.md#起動前に検査する)
 
 Linux の `preview` は `SOUSARC_ROOT_DIR` または開発用の既定ルートを使う。PostgreSQL 用の環境ファイルは `etc/sousarc/authority/database.env`。両サービスを更新するときは旧成果物を退避し、停止と差し替えの後で起動・HTTPS 応答確認を行う。失敗時には成果物を復元し、元の起動状態に戻す。

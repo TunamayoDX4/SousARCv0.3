@@ -16,7 +16,7 @@
 4. 検証が通ったら v9 のサーバーと Web を一緒に起動する。以前のタブは再読み込みする。旧版のまま送信した未確定の作成・更新要求は元の要求 ID で受領記録を確認する。照合や変換の失敗時は端末の原本を保ったまま再試行できる。
 
 ```sh
-cargo xtask build
+cargo xtask dev-build
 cargo build --locked -p sousarc-ssdf-migrate
 target/debug/sousarc-ssdf-migrate check
 # 書き込み停止、バックアップと復元試験の完了後に適用する
@@ -34,7 +34,7 @@ target/debug/sousarc-ssdf-migrate verify
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo xtask build
+cargo xtask dev-build
 cargo xtask verify --dest .sousarc/dev
 ```
 
@@ -230,7 +230,7 @@ Rustの書式・静的検査と単体・契約試験、Webのビルド、型検�
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
-cargo xtask build web
+cargo xtask dev-build web
 npm --prefix web run typecheck:test
 npm --prefix web test
 ```
@@ -244,7 +244,7 @@ cargo xtask test-wasm
 
 ### Webの型検査
 
-初回と依存関係・SSDFの変更後は `cargo xtask build web` で依存パッケージとWASM・型定義を更新する。`cargo xtask build` でも同じ準備ができる。依存パッケージが導入済みで、`web/src/generated` の型定義が古い場合は `npm --prefix web run build:wasm` で再生成できる。
+初回と依存関係・SSDFの変更後は `cargo xtask dev-build web` で依存パッケージとWASM・型定義を更新する。`cargo xtask dev-build` でも同じ準備ができる。依存パッケージが導入済みで、`web/src/generated` の型定義が古い場合は `npm --prefix web run build:wasm` で再生成できる。
 
 Webの実装やテストを変更したら `npm --prefix web run typecheck:test` を実行する。[テスト用設定](../../web/tsconfig.test.json)はアプリの `strict` と `noEmit` を継承し、ES2024で `src`、`tests`（単体・E2E・ブラウザー試験と補助コード）、Web直下の `*.config.ts`、SSDF移行スクリプト、依存先の型定義を検査する。通常のWebビルドは[アプリ用設定](../../web/tsconfig.json)でES2023の互換性も確認する。
 
@@ -257,7 +257,7 @@ Webの実装やテストを変更したら `npm --prefix web run typecheck:test`
 ブラウザーから公開HTTPS入口を通る試験を一通り実行すると、fjallとPostgreSQLの両プロジェクトを検証できる。初回起動と同じビルド環境に加え、Chromium・Firefox・WebKitの3ブラウザー、メール配送試験用の `python3`、PostgreSQL試験用の `psql` が必要。PostgreSQLは起動済みのUTF-8の試験DBを用意し、接続とスキーマの作成ができる利用者のURLを `SOUSARC_TEST_DATABASE_URL` に設定する。以下のURLは接続先に合わせて置き換える。
 
 ```sh
-cargo xtask build
+cargo xtask dev-build
 (cd web && npx playwright install chromium firefox webkit)
 export SOUSARC_TEST_DATABASE_URL='postgresql://sousarc@localhost/sousarc_test'
 npm --prefix web run test:e2e

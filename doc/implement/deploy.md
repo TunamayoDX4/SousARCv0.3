@@ -1,41 +1,75 @@
 # SousARC v0.3をビルド・配備・再起動する
 
-初めて使うときは `cargo xtask build` で、両サーバー、Web、設定、開発用証明書が `.sousarc/dev` に揃う。本番用の新規配置には `deploy`、既存の新形式の配置には `update` を使う。旧版の `bin/` や `web/dist/` を使っている場合は、先に [旧構成から移行する](#旧構成から移行する) を参照。
+開発環境を初めて作るときは `cargo xtask deploy --debug --dest .sousarc/dev` で両サーバー、Web、初期設定、開発用証明書をまとめて用意できる。以前の `build` で開発用の配備や部分ビルドを繰り返していた場合は、コマンド名を `dev-build` に変更する。旧版の `bin/` や `web/dist/` を使っている場合は、先に [旧構成から移行する](#旧構成から移行する) を参照。
 
 | したいこと | コマンド例 |
 | --- | --- |
-| 手元で開発用に両方を起動する準備をする | `cargo xtask build` |
-| 権威サーバーだけをビルドする | `cargo xtask build authority --dest .sousarc/review` |
-| コンテンツ提供サーバーとWebだけをビルドする | `cargo xtask build content --dest .sousarc/review` |
+| 配備せずに両サーバーとWeb用のWASMを作る | `cargo xtask build` |
+| 手元の開発環境を作る、または再ビルドする | `cargo xtask dev-build` |
+| 権威サーバーだけをビルドする | `cargo xtask dev-build authority --dest .sousarc/review` |
+| コンテンツ提供サーバーとWebだけをビルドする | `cargo xtask dev-build content --dest .sousarc/review` |
 | 専用のディレクトリへ配備する | `cargo xtask deploy --release --dest "$HOME/sousarc"` |
 | 配備済みのサービスを更新する | `cargo xtask update --dest "$HOME/sousarc"` |
 | 配備した版と権限を確認する | `cargo xtask verify --dest "$HOME/sousarc"` |
 | Linuxのシステムに配備する | [準備と管理者による適用](#linuxのシステムに配備する) |
 | 開発用プレビューを再起動まで含めて更新する | `cargo xtask preview deploy` |
 
-ビルドにはGitの作業ツリーが必要。リポジトリのルートで実行する。[必要な開発ツールと初回起動](run.md)・[配備仕様と鍵](deployment-layout.md)・[設定](config.md)
+配備用のビルドにはGitの作業ツリーが必要。リポジトリのルートで実行する。[必要な開発ツールと初回起動](run.md)・[配備仕様と鍵](deployment-layout.md)・[設定](config.md)
 
 ## ビルドする
 
-ビルドする対象を選ぶと、選んだサービスの実行ファイルとビルド情報だけを更新できる。対象を省略すると `all` になる。`--release` を付けるとサーバーを最適化する。
+コンパイルだけ行う場合は `build` で、実行ファイルとWASMパッケージを取得できる。起動できる環境は「新規展開」で作る。
 
 ```sh
 cargo xtask build
+cargo xtask build authority content --debug --out ./compiler-output
+cargo xtask build wasm tests --out ./test-output
+```
+
+- 対象は `authority`、`content`、`wasm`、`tests` から複数選べる。省略時は両サーバーとWASM、`all` はテストを含む全対象。テストと補助プログラムはコンパイルだけで、実行しない。
+- 既定はRelease。Debugは `--debug` で指定する。WASMのうちSSDFは選択したプロファイルでコンパイルし、Linderaはnpmのロックファイルにある配布版を使う。ViteによるWebの生成は配備時に行う。
+- 出力先の既定は `target/xtask/artifacts/release/` または `target/xtask/artifacts/debug/`。その下の `bin/`、`wasm/{ssdf,lindera}/`、`tests/` に選んだものを出力する。配備先に対応するビルド情報や署名、設定、鍵は生成しない。
+- `--out` には新規・空のディレクトリ、またはこのコマンドの出力先を指定する。前回と同じ場所なら選択した対象だけが置き換わる。中間生成物は `target/xtask/build/` に置く。別のディスクを使うときは環境変数 `SOUSARC_XTASK_TARGET_DIR` に専用の絶対パスを指定する。
+
+### メニューで操作する
+
+端末で引数なしの `cargo xtask` を実行すると、次の操作を選べる。↑↓で移動し、Enterで決定する。Escで一つ前の画面に戻り、Ctrl+Cで中止する。
+
+| メニュー | 操作 |
+| --- | --- |
+| ビルド・展開 → SousARCのコンパイル | Spaceで対象を切り替え、プロファイル・出力先を選んで実行 |
+| ビルド・展開 → 新規展開 | 配備ルート、実展開（Release）か開発用（Debug）か、対象のサーバーを選んで設定を確認 |
+| ビルド・展開 → アップデート | 配備ルートから対象とプロファイルを読み取り、設定を確認 |
+| 管理 → 設定 → 作成・編集 | [設定エディタ](config.md#エディタで確認して保存する)でTOMLを作成・変更 |
+| 検証 → 起動チェック | コンフィグ起動チェック、起動構成のチェックから選択 |
+| 検証 → SSDFチェック・systemd起動状況のチェック | 配備物の対応版、またはユニットの状態を確認 |
+| 引数一覧 | メニューにない補助コマンドを含め、各引数をスクロールして確認 |
+
+検証結果は↑↓やPageUp・PageDownでスクロールできる。Rで同じ検査を再実行し、EnterまたはEscで入力画面に戻る。
+
+入出力が端末に接続されていない場合や `TERM=dumb` の端末では、メニューと設定エディタを使えない。`cargo xtask help` と各サブコマンドの `--help` で引数を確認して実行する。POSIXシェルでは `./scripts/xtask.sh`、PowerShellでは `./scripts/xtask.ps1` も使える。
+
+### 開発環境を部分的にビルドする
+
+開発中に一部を作り直す場合は、`dev-build` に対象を指定する。対象を省略すると両サービスとWebを作り直す。既定はDebugで、`--release` を付けても開発用の配置を維持する。
+
+```sh
+cargo xtask dev-build
 cargo xtask verify --dest .sousarc/dev
 .sousarc/dev/usr/bin/sousarc-authority-server --build-info
 .sousarc/dev/usr/bin/sousarc-content-server --build-info
 ```
 
-- `authority` は権威サーバーだけをコンパイルする。Web用のnpmやWASMビルドは走らない。
-- `content` はコンテンツ提供サーバーとWebを作る。`servers` は両サーバーの実行ファイル、`web` はWebだけを更新する。初回に `servers` と `web` を分けた場合は、両方を作ってからコンテンツ提供サーバーを起動する。
-- `--dest` の既定はこの作業ツリーの `.sousarc/dev`。ビルドの中間生成物は `target/xtask/build` などに置く。配備先にはDBや画像も入るため、清掃の対象となる `target/` の外を選ぶ。
-- 端末で引数なしの `cargo xtask` を実行すると、メニューから対象や配備先を選べる。スクリプトでは `cargo xtask help` と各サブコマンドの `--help` で指定方法を確認する。POSIXシェルでは `./scripts/xtask.sh`、PowerShellでは `./scripts/xtask.ps1` も使える。
+- `authority` は権威サーバーのみ、`content` はコンテンツ提供サーバーとWebをビルドする。`servers` は両サーバーの実行ファイル、`web` はWebだけを更新する。初回に `servers` と `web` を分けた場合は、両方を作ってからコンテンツ提供サーバーを起動する。
+- `--dest` の既定はこの作業ツリーの `.sousarc/dev`。配備先にはDBや画像も入るため、清掃の対象となる `target/` の外を選ぶ。
 
-実行ファイルの `--build-info` は起動前でも使える。出力にはGitコミットと変更の有無、ビルド時刻、環境、対象、プロファイル、ビルド時に指定した配備先と各格納先が含まれる。配備時のJSONは `usr/share/sousarc/info/build-info-<role>.json` にあり、実行ファイル内の情報と一致する。Webには別に `build-info-web.json` がある。
+配備した実行ファイルの `--build-info` は起動前でも使える。出力にはGitコミットと変更の有無、ビルド時刻、環境、対象、プロファイル、ビルド時に指定した配備先と各格納先が含まれる。配備時のJSONは `usr/share/sousarc/info/build-info-<role>.json` にあり、実行ファイル内の情報と一致する。Webには別に `build-info-web.json` がある。
 
 更新元を確認するには `cargo xtask verify --dest DIR` を使う。サーバーごとに、版、Gitコミット、プロファイル、UTC日時、コマンド、対象を表示する。Webは独立して更新できるため別の行に表示する。コミットの末尾に `+dirty` が付いていれば、ビルド時に作業ツリーに変更があった。更新中と表示された場合は、更新が終わってから検証する。
 
 ## 専用ディレクトリに配備する
+
+新規展開には `deploy` を使う。既定は実展開用のReleaseで、TLS証明書は運用者が用意する。`--debug` は開発用のDebugと既定の開発用TLSを選ぶ。対話メニューと同様に設定を確認したい場合は `--interactive` を付ける。省略すると既存の設定を検査し、未作成のサービスには既定の設定を用意する。
 
 既存の設定やデータを参照せずに新しい環境を用意するには、空の専用ディレクトリか未作成のパスを指定する。一般ユーザーで実行でき、配備したユーザーがファイルを所有する。この例は権威を先に配備し、コンテンツ提供を同じルートに追加する。
 
@@ -61,6 +95,36 @@ SOUSARC_ROOT_DIR="$HOME/sousarc" "$HOME/sousarc/usr/bin/sousarc-content-server"
 ```
 
 指定の優先順は `--sousarc-root-dir`、`SOUSARC_ROOT_DIR`、`/`。JSON内の `/usr/`、`/var/`、`/etc/` はそのルートの下で解決する。ビルド時の配備先は記録用であり、移設後のパス解決には使わない。起動する実行ファイルも指定ルート内のものを使う。Windowsでは実行ファイルに `.exe` が付く。
+
+## 起動前に検査する
+
+配備先の設定とファイルを検査すると、サービスを起動する前に、書式の誤りやTLSファイルの不足、両サーバー間の設定の食い違いを確認できる。
+
+```sh
+root=.sousarc/dev
+cargo xtask check config "$root/etc/sousarc/authority/authority-server.toml"
+cargo xtask check startup --dest "$root"
+cargo xtask check ssdf --dest "$root"
+```
+
+| 検査 | 確認する内容 |
+| --- | --- |
+| `check config PATH [--role authority\|content]` | TOMLファイル、配備ルート、または設定ディレクトリ直下のTOMLをサーバーと同じ型と規則で検査。原文を検査し、書き換えない |
+| `check startup --dest DIR` | 配備の署名と権限、設定、TLS証明書・鍵・CAの読み込み、辞書、保存先、環境変数の指定を確認。両サービスがある場合は上限、待ち受け、接続先も照合 |
+| `check ssdf --dest DIR` | 署名を検証し、サーバーとWebのSSDF対応版を実行中のxtaskの対応版と比較。版の不一致と、ビルド情報v1で版が不明な場合は失敗として表示 |
+| `check systemd` | Linuxでプレビュー用のユーザーユニットを照会。`--scope system` でシステムユニットに切り替え |
+
+CLIでは失敗があると終了コードは非ゼロになる。「未確認」の項目は実際の起動環境で確認する。検査はサービスを起動せず、ポートの確保、TLS通信、DBの初期化・接続、保存済み文書の検査や移行も行わない。サービスにだけ渡した環境変数はxtaskから確認できないことがある。
+
+権威側で指定した辞書を読み込めない場合は起動構成の検査に失敗する。コンテンツ側の任意の辞書が読み込めない場合は警告を表示する。コンテンツ側は権威側に検索を中継できる。辞書のパス指定が不正な場合は両方とも失敗になる。
+
+systemdの既定のユニット名はプレビュー用の `sousarc-v3-preview-authority.service` と `sousarc-v3-preview-content.service`、システム用の `sousarc-authority.service` と `sousarc-content.service`。独自のユニット名を使うときは照会先を指定する。停止中、異常終了、未導入、照会失敗はそれぞれ区別して表示する。
+
+```sh
+cargo xtask check systemd
+cargo xtask check systemd --scope system --role content --content-unit my-content.service
+cargo xtask check systemd --scope system --authority-unit my-auth.service --content-unit my-content.service
+```
 
 ## Linuxのシステムに配備する
 
@@ -107,7 +171,7 @@ OSの `/` に配備するには、一般ユーザーが成果物を準備し、�
 
 ## サーバーとWebをアップデートする
 
-配置済みの実行ファイルとWebを置き換えるには `update` を使う。対象を省くと、配置済みのサービスごとに以前のプロファイルを引き継ぐ。通常の更新ではサービスを再起動しない。
+配置済みの実行ファイルとWebを置き換えるには `update` を使う。対象を省くと、署名を検証したビルド情報から配置済みのサービスを判定する。権威、コンテンツ提供、Webの各プロファイルを個別に引き継ぐ。選択した対象をすべてReleaseにそろえる場合は `--release` を指定する。通常の更新ではサービスを再起動しない。
 
 ```sh
 root="$HOME/sousarc"
@@ -121,7 +185,9 @@ cargo xtask verify --dest "$root"
 3. 更新して再検証する。片方だけの場合は `update authority` または `update content` を使う。途中の配置や検証に失敗したときは、退避した成果物を逆順に戻す。
 4. 権威、コンテンツ提供の順で起動し、[配備結果を確認する](#配備結果を確認する)。ブラウザーでタブを読み直す。
 
-既存の鍵、設定、証明書、実行時データ、共通アセット、辞書は更新で置換しない。鍵の欠損や署名の不一致があれば更新は中止する。復元に失敗したときは表示された退避先を保全する。電源断やDBの変更に対しては、作業前に取得したバックアップからの復旧が必要になる。
+設定の不足や変更を確認するには `cargo xtask update --dest "$root" --interactive` を使う。確定した設定は成果物と一緒に反映し、配置や検証に失敗した場合は一緒に復元する。対話なしでは既存の設定を書き換えず、不正な設定を検出するとビルド前に中止する。
+
+既存の鍵、証明書、実行時データ、共通アセット、辞書は更新で置換しない。鍵の欠損や署名の不一致があれば更新は中止する。復元に失敗したときは表示された退避先を保全する。電源断やDBの変更に対しては、作業前に取得したバックアップからの復旧が必要になる。
 
 ## 旧構成から移行する
 
@@ -131,7 +197,7 @@ cargo xtask verify --dest "$root"
 
 | 旧構成 | 新しい配置・操作 |
 | --- | --- |
-| `target/debug`、`target/release`、配備先の `bin/` | `build` または `deploy` で `usr/bin/*-server` と対応するJSON・署名を生成する |
+| `target/debug`、`target/release`、配備先の `bin/` | `dev-build` または `deploy` で `usr/bin/*-server` と対応するJSON・署名を生成する |
 | `web/dist`、`content.ui_dir` | ビルドで `usr/share/sousarc/frontend` を生成する。旧設定項目は削除する |
 | `--config FILE`、共通のTOML | 生成された2つのTOMLに必要な設定を移し、ルートを指定して起動する |
 | `storage.path` のFjall | 停止後に中身を `var/lib/sousarc/authority/db` に移す。旧設定項目は削除する |
@@ -154,7 +220,7 @@ cargo xtask preview deploy
 cargo xtask preview stop
 ```
 
-初回起動の前に `cargo xtask build` を実行する。別の作業ツリーや別ルートのユニットが既に同名で稼働している場合は操作を中止する。旧形式のプレビューを切り替える際は、元の環境で停止してから新しい環境で起動する。
+初回起動の前に `cargo xtask dev-build` を実行する。別の作業ツリーや別ルートのユニットが既に同名で稼働している場合は操作を中止する。旧形式のプレビューを切り替える際は、元の環境で停止してから新しい環境で起動する。
 
 `preview deploy` は既存の各サーバーのプロファイルを引き継いでビルドし、旧成果物を `target/xtask/preview-backups/` に退避してから両サーバーを停止する。新しい成果物で起動後、HTTPS応答を確認する。失敗時は旧成果物を復元し、もとの稼働状態に戻す。バックアップにDB、設定、鍵は含まれない。手動で戻す場合は両サービスを停止して、退避先の `usr/` にある実行ファイル、Web、JSONと署名を相対パスを保って一式で戻し、再検証する。
 

@@ -9,19 +9,55 @@
 
 ## 開発用の設定ファイルを生成する
 
-初回に `cargo xtask build` を実行すると、`.sousarc/dev` に設定と開発用証明書が揃う。設定を先に選ぶ場合は、新しいルートを指定して次の順に実行する。
+設定を先に作成すると、展開前にサーバーごとの内容を確認できます。端末で `cargo xtask` を実行し、「管理」→「設定」→「作成」または「編集」を選びます。「ビルド・展開」から新規展開やアップデートを選んでも、同じエディタで設定を確認できます。
 
 ```sh
-cargo xtask gen-config .sousarc/local --interactive
-cargo xtask build --dest .sousarc/local
+cargo xtask config create --dest .sousarc/local
+cargo xtask check config .sousarc/local
+cargo xtask deploy --debug --dest .sousarc/local
 cargo xtask verify --dest .sousarc/local
 ```
+
+`config create` は既定で両方の設定を作ります。対象を `authority` または `content` に絞ることもできます。`--dest` は配備ルート、`--dir` はTOMLを直接保存するディレクトリを指定します。対象ファイルが既にあると中止します。端末ではエディタが開き、`--defaults` または非対話実行では既定のファイルを作成します。`--interactive` を指定すると、対話できない場合に作成を中止します。
+
+```sh
+cargo xtask config create authority --dir ./settings --defaults
+cargo xtask config edit ./settings/authority-server.toml
+cargo xtask config create --dir ./pair --defaults
+cargo xtask config edit ./pair
+cargo xtask check config ./pair
+cargo xtask config edit .sousarc/local
+cargo xtask config edit .sousarc/local --role content
+```
+
+`config edit` には対話端末が必要です。`config edit` と `check config` は、TOMLファイル、配備ルート、または `--dir` で作成した設定ディレクトリを開けます。ディレクトリを指定すると、そこにある両方の設定が対象になります。配備用とディレクトリ直下の両方に設定があれば、ファイル名まで指定してください。独自のファイル名で種類を判定できない場合は `--role authority` または `--role content` を指定します。
+
+### エディタで確認して保存する
+
+各項目を編集し、変更するキーと保存先を確認してからファイルに反映できます。
+
+1. TabとShift+Tabで画面を切り替えます。両方を開いた場合は、文書サイズ、関係探索、画像サイズの上限を共通の画面で設定します。値に差があるときは採用する値を確定してください。
+2. ↑↓で項目を選び、Enterで編集します。文字列はカーソル移動や追記、Ctrl+Uでの消去ができます。選択肢は↑↓で変更します。待ち受け先はIPv4またはIPv6アドレスとポートをTabで切り替えて入力します。Enterで確定し、Escで項目の編集を取り消します。操作に迷った場合は一覧でF1を押してください。
+3. Ctrl+Sで検証します。既定値のある不足項目は補完されます。既定値のない必須項目は、候補を使う場合も項目を開いて確定してください。
+4. 「変更と保存先の確認」でEnterを押すと保存します。展開や更新から開いた場合は、設定とビルド成果物を一緒に適用します。Escで編集に戻り、Ctrl+Cで作業を中止できます。
+
+**未知の設定がある場合**　権威サーバーが拒否する `auth.api_verifier`、`images`、`images.storages.<名前>` 内の未知キーは読み込み時に警告します。保存時に削除対象を一覧で確認し、同意した後に最終確認へ進みます。取り消した場合は元のファイルが残ります。それ以外の未知キーは保持します。データの移行が必要な旧設定は自動削除しません。
+
+DB・SMTP・S3の認証情報は環境変数に設定し、エディタには環境変数の名前だけを入力します。文字、数字、下線、ハイフン、ピリオドを使用できます。
+
+「API 検証」のHTTP・MCPと表示順は、利用者向けの検証画面に表示する方式を指定します。サーバーのAPIやMCPの提供自体は停止しません。
+
+### DBと証明書を選ぶ
+
+初回の展開前にDBとTLSの設定を確認すると、起動時に必要な環境変数やファイルを準備できます。
 
 - 権威側でFjallを選ぶと `var/lib/sousarc/authority/db` を使う。PostgreSQLを選ぶ場合は、接続URLを保持する環境変数の名前を入力する。既定は `SOUSARC_DATABASE_URL`。起動前に権威側で値を設定する。
 - 既存の証明書を選ぶ場合は、下表のTLS設定にPEMファイルのパスを指定する。相対パスの起点は各TOMLの所在。開発用証明書を生成した場合は両者の `tls/` に必要なファイルが入り、ブラウザーの開発用プロファイルではコンテンツ側の `tls/public-ca.pem` を信頼する。
 - `gen-config` は既存の設定ファイルが一つでもあると中止する。対話を省くとFjallと既定のTLSパスで設定ファイルだけを生成する。開発用ビルドは既定パスに証明書一式がなければ初回に発行する。一部だけが欠けた場合は元の一式を復元する。本番用の `deploy` では運用者が証明書を用意する。
 
-設定を変えたら対象のサーバーを再起動する。文書の上限は両ファイルの `authority.max_document_bytes` でそろえる。DBやWebの保存先は [配備ルート](deployment-layout.md) から決まる。旧 `storage.path`、`content.ui_dir`、`content.handle_store` とファイルシステム保存先の `root` は、[既存データを移行](deploy.md#旧構成から移行する)してから削除する。
+設定を変えたら対象のサーバーを再起動する。文書の上限 `authority.max_document_bytes` と画像1枚の上限 `images.max_upload_bytes` は、どちらも1以上の値を両ファイルでそろえる。旧版でコンテンツ側だけ0にしていた場合は更新前に修正する。アカウントごとの画像容量 `images.default_user_quota_bytes` には0も指定できる。
+
+DBやWebの保存先は [配備ルート](deployment-layout.md) から決まる。旧 `storage.path`、`content.ui_dir`、`content.handle_store` とファイルシステム保存先の `root` は、[既存データを移行](deploy.md#旧構成から移行する)してから削除する。
 
 ## 周辺関係の探索距離を変更する
 
