@@ -74,14 +74,41 @@ pub(crate) struct Field {
   pub value: String,
 }
 
+impl Field {
+  /// The key is a TOML path. Escaped segments may conceal control characters.
+  fn display_key(&self) -> &str {
+    if self.key.contains('\\') {
+      crate::display::HIDDEN
+    } else {
+      crate::display::label(&self.key)
+    }
+  }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Tab {
+  Common,
+  Role(Role),
+}
+
+impl Tab {
+  fn label(self) -> &'static str {
+    match self {
+      Self::Common => "共通",
+      Self::Role(Role::Authority) => "権威",
+      Self::Role(Role::Content) => "コンテンツ提供",
+    }
+  }
+}
+
 pub(crate) trait Form {
-  fn tabs(&self) -> Vec<&'static str>;
-  fn fields(&self, tab: usize) -> Vec<Field>;
+  fn tabs(&self) -> Vec<Tab>;
+  fn fields(&self, tab: Tab) -> Vec<Field>;
   fn warnings(&self) -> Vec<String>;
   fn set(
     &mut self,
-    tab: usize,
-    index: usize,
+    tab: Tab,
+    key: &str,
     value: &str,
   ) -> Result<()>;
   /// Produces a candidate, never writes to disk. Semantic validation is

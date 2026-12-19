@@ -27,6 +27,18 @@ impl Path {
       .join(".")
   }
 
+  // Redact untrusted segments before TOML escaping hides control characters.
+  pub(super) fn display_name(&self) -> String {
+    self
+      .0
+      .iter()
+      .map(|key| {
+        Key::new(crate::display::label(key)).to_string()
+      })
+      .collect::<Vec<_>>()
+      .join(".")
+  }
+
   /// Err means a parent was present with the wrong type.
   pub(super) fn get<'a>(
     &self,

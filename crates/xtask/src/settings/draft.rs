@@ -5,12 +5,13 @@ mod verifier;
 mod warnings;
 
 use super::{
-  Field, Form, Kind, Review, Revision, Source, State,
+  Field, Form, Kind, Review, Revision, Source, State, Tab,
 };
 use anyhow::{Result, anyhow, bail, ensure};
 use document::{Path, changed_paths};
 use sousarc_layout::Role;
 use specs::Spec;
+use std::collections::BTreeMap;
 use toml_edit::{DocumentMut, Value};
 
 struct FileDraft {
@@ -20,13 +21,7 @@ struct FileDraft {
 }
 
 pub(crate) struct Draft {
-  files: Vec<FileDraft>,
-}
-
-#[derive(Clone, Copy)]
-enum Tab {
-  Role(usize),
-  Common,
+  files: BTreeMap<Role, FileDraft>,
 }
 
 struct Entry {
@@ -36,20 +31,21 @@ struct Entry {
 
 enum Action {
   Setting { spec: Spec, tab: Tab },
-  Verifier { file: usize, action: verifier::Edit },
-  AddStorage(usize),
-  RemoveStorage { file: usize, name: String },
-}
-
-fn role_label(role: Role) -> &'static str {
-  match role {
-    Role::Authority => "権威",
-    Role::Content => "コンテンツ提供",
-  }
+  Verifier(verifier::Edit),
+  AddStorage,
+  RemoveStorage(String),
 }
 
 fn qualified(role: Role, path: &Path) -> String {
-  format!("{} / {}", role.name(), path.name())
+  format!("{} / {}", role.name(), path.display_name())
+}
+
+impl Tab {
+  fn roles(self) -> impl Iterator<Item = Role> {
+    Role::ALL.into_iter().filter(move |&role| {
+      self == Tab::Common || self == Tab::Role(role)
+    })
+  }
 }
 
 impl Draft {
@@ -59,7 +55,7 @@ impl Draft {
       "設定の編集対象がありません。"
     );
     let (authority, content) = crate::config::tables()?;
-    let mut files = Vec::new();
+    let mut files = BTreeMap::new();
     for role in Role::ALL {
       let mut matches =
         sources.iter().filter(|source| source.role == role);
@@ -69,7 +65,7 @@ impl Draft {
       ensure!(
         matches.next().is_none(),
         "{}の設定が重複しています。",
-        role_label(role)
+        Tab::Role(role).label()
       );
       let initial = source
         .original
@@ -78,7 +74,7 @@ impl Draft {
           text.parse::<DocumentMut>().map_err(|_| {
             anyhow!(
               "{}の TOML の構文を確認してください。",
-              role_label(role)
+              Tab::Role(role).label()
             )
           })
         })
@@ -94,39 +90,40 @@ impl Draft {
             .parse::<DocumentMut>()?
         }
       };
-      files.push(FileDraft {
-        source: source.clone(),
-        initial,
-        document,
-      });
+      files.insert(
+        role,
+        FileDraft {
+          source: source.clone(),
+          initial,
+          document,
+        },
+      );
     }
     Ok(Self { files })
   }
 
-  fn tab_ids(&self) -> Vec<Tab> {
-    let mut tabs: Vec<_> =
-      (0..self.files.len()).map(Tab::Role).collect();
-    if self.files.len() == 2 {
-      tabs.insert(0, Tab::Common);
-    }
-    tabs
-  }
-
-  fn targets(&self, tab: Tab) -> Vec<usize> {
-    match tab {
-      Tab::Role(file) => vec![file],
-      Tab::Common => vec![0, 1],
-    }
+  fn document_mut(&mut self, role: Role) -> &mut DocumentMut {
+    // Actions are resolved afresh from the current role's entries in set().
+    &mut self
+      .files
+      .get_mut(&role)
+      .expect("active role")
+      .document
   }
 
   fn settings(&self, tab: Tab, specs: Vec<Spec>) -> Vec<Entry> {
     specs
       .into_iter()
       .map(|spec| {
-        let mut field = spec
-          .field(&self.files[self.targets(tab)[0]].document);
+        let primary = match tab {
+          Tab::Role(role) => role,
+          Tab::Common => Role::Authority,
+        };
+        let mut field =
+          spec.field(&self.files[&primary].document);
         if let Tab::Common = tab {
-          let other = spec.field(&self.files[1].document);
+          let other =
+            spec.field(&self.files[&Role::Content].document);
           if matches!(field.state, State::Invalid)
             || matches!(other.state, State::Invalid)
           {
@@ -152,11 +149,10 @@ impl Draft {
   }
 
   fn entries(&self, tab: Tab) -> Vec<Entry> {
-    let Tab::Role(file) = tab else {
+    let Tab::Role(role) = tab else {
       return self.settings(tab, specs::limits());
     };
-    let doc = &self.files[file].document;
-    let role = self.files[file].source.role;
+    let doc = &self.files[&role].document;
     let mut entries =
       self.settings(tab, specs::connection(role));
     if self.files.len() == 1 {
@@ -167,7 +163,7 @@ impl Draft {
       entries.extend(verifier::fields(doc).into_iter().map(
         |(field, action)| Entry {
           field,
-          action: Action::Verifier { file, action },
+          action: Action::Verifier(action),
         },
       ));
       let names = storage_names(doc);
@@ -178,26 +174,22 @@ impl Draft {
         );
         if can_remove(doc, &name) {
           entries.push(Entry { field: Field {
-            group: "画像ストレージ", label: format!("{name} / 設定から削除"), key: Path::new("images.storages").child(&name).name(),
+            group: "画像ストレージ", label: format!("{} / 設定から削除", crate::display::label(&name)), key: Path::new("images.storages").child(&name).name(),
             hint: "この保存先の設定を削除します。登録済み画像がこの名前を参照していないことを確認してください。画像の原本は削除されません。",
             kind: Kind::Remove, state: State::Stored, value: name.clone(),
-          }, action: Action::RemoveStorage { file, name } });
+          }, action: Action::RemoveStorage(name) });
         }
       }
       entries.push(Entry { field: Field {
         group: "画像ストレージ", label: "保存先を追加".into(), key: "images.storages".into(),
         hint: "新しい名前を英小文字・数字・ハイフン・アンダースコアで入力してください。追加後に種類を選べます。",
         kind: Kind::Text, state: State::Stored, value: String::new(),
-      }, action: Action::AddStorage(file) });
+      }, action: Action::AddStorage });
     }
     entries
   }
 
-  fn add_storage(
-    &mut self,
-    file: usize,
-    name: &str,
-  ) -> Result<()> {
+  fn add_storage(&mut self, name: &str) -> Result<()> {
     ensure!(
       !name.is_empty()
         && name.bytes().all(|byte| byte.is_ascii_lowercase()
@@ -205,7 +197,7 @@ impl Draft {
           || matches!(byte, b'-' | b'_')),
       "保存先名は英小文字・数字・ハイフン・アンダースコアで入力してください。"
     );
-    let doc = &mut self.files[file].document;
+    let doc = self.document_mut(Role::Authority);
     ensure!(
       !storage_names(doc)
         .iter()
@@ -246,31 +238,31 @@ fn can_remove(doc: &DocumentMut, name: &str) -> bool {
 }
 
 impl Form for Draft {
-  fn tabs(&self) -> Vec<&'static str> {
+  fn tabs(&self) -> Vec<Tab> {
+    let mut tabs = Vec::new();
+    if Role::ALL
+      .iter()
+      .all(|role| self.files.contains_key(role))
+    {
+      tabs.push(Tab::Common);
+    }
+    tabs.extend(self.files.keys().copied().map(Tab::Role));
+    tabs
+  }
+
+  fn fields(&self, tab: Tab) -> Vec<Field> {
+    if !self.tabs().contains(&tab) {
+      return vec![];
+    }
     self
-      .tab_ids()
+      .entries(tab)
       .into_iter()
-      .map(|tab| match tab {
-        Tab::Role(file) => {
-          role_label(self.files[file].source.role)
-        }
-        Tab::Common => "共通",
-      })
+      .map(|entry| entry.field)
       .collect()
   }
 
-  fn fields(&self, tab: usize) -> Vec<Field> {
-    self.tab_ids().get(tab).map_or_else(Vec::new, |&tab| {
-      self
-        .entries(tab)
-        .into_iter()
-        .map(|entry| entry.field)
-        .collect()
-    })
-  }
-
   fn warnings(&self) -> Vec<String> {
-    self.files.iter().flat_map(|file| {
+    self.files.values().flat_map(|file| {
       let role = file.source.role;
       let migration = warnings::obsolete(role, &file.document, file.initial.as_ref());
       let rejected = warnings::rejected(role, &file.document, &migration);
@@ -281,24 +273,24 @@ impl Form for Draft {
 
   fn set(
     &mut self,
-    tab: usize,
-    index: usize,
+    tab: Tab,
+    key: &str,
     value: &str,
   ) -> Result<()> {
-    let tab = *self
-      .tab_ids()
-      .get(tab)
-      .ok_or_else(|| anyhow!("設定タブが見つかりません。"))?;
+    ensure!(
+      self.tabs().contains(&tab),
+      "設定タブが見つかりません。"
+    );
     let entry = self
       .entries(tab)
       .into_iter()
-      .nth(index)
+      .find(|entry| entry.field.key == key)
       .ok_or_else(|| anyhow!("設定項目が見つかりません。"))?;
     match entry.action {
       Action::Setting { spec, tab } => {
         let encoded = spec.encode(value)?;
-        for file in self.targets(tab) {
-          let doc = &mut self.files[file].document;
+        for role in tab.roles() {
+          let doc = self.document_mut(role);
           // Keep a stored value's original representation on an equivalent edit.
           let field = spec.field(doc);
           if matches!(field.state, State::Stored)
@@ -309,20 +301,18 @@ impl Form for Draft {
           spec.path.set(doc, encoded.clone());
         }
       }
-      Action::Verifier { file, action } => verifier::set(
-        &mut self.files[file].document,
+      Action::Verifier(action) => verifier::set(
+        self.document_mut(Role::Authority),
         action,
         value,
       )?,
-      Action::AddStorage(file) => {
-        self.add_storage(file, value)?
-      }
-      Action::RemoveStorage { file, name } => {
+      Action::AddStorage => self.add_storage(value)?,
+      Action::RemoveStorage(name) => {
         ensure!(
           value == "remove",
           "保存先の削除には確認が必要です。"
         );
-        let doc = &mut self.files[file].document;
+        let doc = self.document_mut(Role::Authority);
         ensure!(
           can_remove(doc, &name),
           "local または使用中の保存先は削除できません。"
@@ -334,38 +324,39 @@ impl Form for Draft {
   }
 
   fn review(&self) -> Result<Review> {
-    let mut docs: Vec<_> = self
+    let mut docs: BTreeMap<_, _> = self
       .files
       .iter()
-      .map(|file| file.document.clone())
+      .map(|(&role, file)| (role, file.document.clone()))
       .collect();
-    for tab in self.tab_ids() {
+    for tab in self.tabs() {
       for entry in self.entries(tab) {
         let field = &entry.field;
         match field.state {
           State::Required => bail!(
             "{} の候補を確認し、入力を確定してください。",
-            field.key
+            field.display_key()
           ),
           State::Invalid => bail!(
             "{} の型または入力形式を修正してください。",
-            field.key
+            field.display_key()
           ),
           State::Conflict { .. } => bail!(
             "{} の両サーバーの設定をそろえてください。",
-            field.key
+            field.display_key()
           ),
           _ => {}
         }
         if let Action::Setting { spec, tab } = entry.action {
-          for file in self.targets(tab) {
+          for role in tab.roles() {
+            let doc = docs.get_mut(&role).expect("active role");
             if spec
               .path
-              .get(&docs[file])
+              .get(doc)
               .is_ok_and(|item| item.is_none())
               && let Some(value) = spec.default()
             {
-              spec.path.set(&mut docs[file], Some(value));
+              spec.path.set(doc, Some(value));
             }
           }
         }
@@ -376,8 +367,8 @@ impl Form for Draft {
       deletions: Vec::new(),
       files: Vec::new(),
     };
-    for (file, mut doc) in self.files.iter().zip(docs) {
-      let role = file.source.role;
+    for (role, mut doc) in docs {
+      let file = &self.files[&role];
       if role == Role::Authority {
         verifier::complete(&mut doc);
       }

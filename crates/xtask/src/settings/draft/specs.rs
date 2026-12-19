@@ -193,7 +193,7 @@ impl Spec {
     ensure!(
       value.is_some(),
       "{} の入力形式または範囲が正しくありません。",
-      self.path.name()
+      self.path.display_name()
     );
     Ok(value)
   }
@@ -393,7 +393,7 @@ pub(super) fn storage(
   let mut add = |label, key, rule, presence, hint| {
     let mut spec = Spec::new(
       "画像ストレージ",
-      &format!("{name} / {label}"),
+      &format!("{} / {label}", crate::display::label(name)),
       key,
       rule,
       presence,

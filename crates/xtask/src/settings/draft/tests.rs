@@ -22,13 +22,11 @@ fn existing(role: Role, text: String) -> Draft {
   Draft::new(vec![source(role, Some(text))]).unwrap()
 }
 
-fn locate(draft: &Draft, key: &str) -> (usize, usize, Field) {
-  for tab in 0..draft.tabs().len() {
-    for (index, field) in
-      draft.fields(tab).into_iter().enumerate()
-    {
+fn locate(draft: &Draft, key: &str) -> (Tab, Field) {
+  for tab in draft.tabs() {
+    for field in draft.fields(tab) {
       if field.key == key {
-        return (tab, index, field);
+        return (tab, field);
       }
     }
   }
@@ -36,11 +34,11 @@ fn locate(draft: &Draft, key: &str) -> (usize, usize, Field) {
 }
 
 fn field(draft: &Draft, key: &str) -> Field {
-  locate(draft, key).2
+  locate(draft, key).1
 }
 
 fn has_field(draft: &Draft, key: &str) -> bool {
-  (0..draft.tabs().len()).any(|tab| {
+  draft.tabs().into_iter().any(|tab| {
     draft.fields(tab).iter().any(|field| field.key == key)
   })
 }
@@ -50,14 +48,14 @@ fn set(
   key: &str,
   value: &str,
 ) -> Result<()> {
-  let (tab, index, _) = locate(draft, key);
-  draft.set(tab, index, value)
+  let (tab, _) = locate(draft, key);
+  draft.set(tab, key, value)
 }
 
 fn confirm(draft: &mut Draft, key: &str) {
-  let (tab, index, field) = locate(draft, key);
+  let (tab, field) = locate(draft, key);
   assert!(matches!(field.state, State::Required));
-  draft.set(tab, index, &field.value).unwrap();
+  draft.set(tab, key, &field.value).unwrap();
 }
 
 fn review_doc(draft: &Draft) -> DocumentMut {
@@ -78,7 +76,7 @@ fn creates_single_roles_and_pair_using_template() {
     let review = draft.review().unwrap();
     assert_eq!(review.files.len(), roles.len());
     assert_eq!(
-      draft.tabs().contains(&"共通"),
+      draft.tabs().contains(&Tab::Common),
       roles.len() == 2
     );
     for key in [
@@ -87,7 +85,9 @@ fn creates_single_roles_and_pair_using_template() {
       "images.max_upload_bytes",
     ] {
       assert_eq!(
-        (0..draft.tabs().len())
+        draft
+          .tabs()
+          .into_iter()
           .flat_map(|tab| draft.fields(tab))
           .filter(|field| field.key == key)
           .count(),
@@ -238,9 +238,9 @@ fn mixed_creation_and_update_requires_resolution_of_common_limits()
     source(Role::Authority, None),
   ])
   .unwrap();
-  let (tab, _, limit) =
+  let (tab, limit) =
     locate(&draft, "authority.max_relation_hops");
-  assert_eq!(draft.tabs()[tab], "共通");
+  assert_eq!(tab, Tab::Common);
   assert!(
     matches!(limit.state, State::Conflict {authority, content} if authority == "8" && content == "12")
   );

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 #[derive(Default)]
 struct FakeForm {
-  values: Vec<(usize, usize, String)>,
+  values: Vec<(Tab, String, String)>,
   warnings: Vec<String>,
   review_error: bool,
   invalid_revision: bool,
@@ -39,13 +39,17 @@ impl FakeForm {
 }
 
 impl Form for FakeForm {
-  fn tabs(&self) -> Vec<&'static str> {
-    vec!["権威", "コンテンツ", "共通"]
+  fn tabs(&self) -> Vec<Tab> {
+    vec![
+      Tab::Role(Role::Authority),
+      Tab::Role(Role::Content),
+      Tab::Common,
+    ]
   }
 
-  fn fields(&self, tab: usize) -> Vec<Field> {
+  fn fields(&self, tab: Tab) -> Vec<Field> {
     let mut fields = match tab {
-      0 => vec![
+      Tab::Role(Role::Authority) => vec![
         Self::field(
           "環境変数",
           "storage.url_env",
@@ -98,7 +102,7 @@ impl Form for FakeForm {
           State::Invalid,
         ),
       ],
-      1 => vec![Self::field(
+      Tab::Role(Role::Content) => vec![Self::field(
         "接続先",
         "endpoint",
         "接続設定",
@@ -106,7 +110,7 @@ impl Form for FakeForm {
         "127.0.0.1:8080",
         State::Required,
       )],
-      2 => vec![Self::field(
+      Tab::Common => vec![Self::field(
         "文書上限",
         "shared.limit",
         "共通設定",
@@ -117,11 +121,13 @@ impl Form for FakeForm {
           content: "20".into(),
         },
       )],
-      _ => Vec::new(),
     };
     for (t, i, value) in &self.values {
       if *t == tab {
-        let field = &mut fields[*i];
+        let field = fields
+          .iter_mut()
+          .find(|field| &field.key == i)
+          .unwrap();
         field.value = value.clone();
         field.state = State::Stored;
       }
@@ -135,15 +141,15 @@ impl Form for FakeForm {
 
   fn set(
     &mut self,
-    tab: usize,
-    index: usize,
+    tab: Tab,
+    key: &str,
     value: &str,
   ) -> Result<()> {
     ensure!(
       value != "0",
       "数値の範囲外\n値は正の整数で入力してください。"
     );
-    self.values.push((tab, index, value.into()));
+    self.values.push((tab, key.to_owned(), value.into()));
     Ok(())
   }
 
@@ -269,7 +275,7 @@ fn initial_warning_list_group_alignment_and_scroll() {
   let bottom = render(&editor, 24, 11);
   assert!(bottom.contains("旧キー"));
   key(&mut editor, KeyCode::Tab);
-  assert!(render(&editor, 32, 12).contains("[コンテンツ]"));
+  assert!(render(&editor, 32, 12).contains("[コンテンツ提供]"));
   key(&mut editor, KeyCode::BackTab);
   key(&mut editor, KeyCode::Char('?'));
   assert!(render(&editor, 40, 12).contains("storage.url_env"));
@@ -291,10 +297,13 @@ fn credentials_are_filtered_for_all_environment_fields() {
       State::Stored,
     );
     assert_eq!(
-      safe_value(&field, "DB.Url-prod"),
-      Some("DB.Url-prod")
+      Presentation::new(&field.kind, "DB.Url-prod").label(),
+      "DB.Url-prod"
     );
-    assert_eq!(safe_value(&field, "PASSWORD=private"), None);
+    assert!(matches!(
+      Presentation::new(&field.kind, "PASSWORD=private"),
+      Presentation::Retained(_)
+    ));
     let mut edit = EditField::new(field);
     assert!(
       edit
@@ -339,7 +348,10 @@ fn text_number_and_cancelled_input() {
   paste(&mut editor, "77");
   key(&mut editor, KeyCode::Enter);
   key(&mut editor, KeyCode::Esc);
-  assert!(matches!(editor.screen, Screen::Discard(false)));
+  assert!(matches!(
+    editor.screen,
+    Screen::Discard(Confirmation::Cancel)
+  ));
   key(&mut editor, KeyCode::Enter);
   assert!(matches!(editor.screen, Screen::List));
   key(&mut editor, KeyCode::Esc);
@@ -351,7 +363,14 @@ fn text_number_and_cancelled_input() {
   drop(editor);
   assert_eq!(
     form.values,
-    vec![(0, 0, "NEW_ENV".into()), (0, 1, "77".into())]
+    vec![
+      (
+        Tab::Role(Role::Authority),
+        "storage.url_env".into(),
+        "NEW_ENV".into()
+      ),
+      (Tab::Role(Role::Authority), "limit".into(), "77".into())
+    ]
   );
 }
 
@@ -399,11 +418,31 @@ fn boolean_choice_socket_removal() {
   assert_eq!(
     form.values,
     vec![
-      (0, 2, "true".into()),
-      (0, 3, "postgresql".into()),
-      (0, 4, "[2001:db8::1]:1234".into()),
-      (0, 5, "remove".into()),
-      (1, 0, "127.0.0.1:8080".into()),
+      (
+        Tab::Role(Role::Authority),
+        "enabled".into(),
+        "true".into()
+      ),
+      (
+        Tab::Role(Role::Authority),
+        "storage".into(),
+        "postgresql".into()
+      ),
+      (
+        Tab::Role(Role::Authority),
+        "listener".into(),
+        "[2001:db8::1]:1234".into()
+      ),
+      (
+        Tab::Role(Role::Authority),
+        "obsolete".into(),
+        "remove".into()
+      ),
+      (
+        Tab::Role(Role::Content),
+        "endpoint".into(),
+        "127.0.0.1:8080".into()
+      ),
     ]
   );
 }
@@ -431,7 +470,14 @@ fn conflict_can_choose_either_value_or_input() {
       key(&mut editor, KeyCode::Enter);
     }
     drop(editor);
-    assert_eq!(form.values, vec![(2, 0, expected.into())]);
+    assert_eq!(
+      form.values,
+      vec![(
+        Tab::Common,
+        "shared.limit".into(),
+        expected.into()
+      )]
+    );
   }
 }
 
@@ -574,4 +620,227 @@ fn unicode_text_preserves_and_edits_existing_value() {
       .unwrap(),
     Some("/設定/日本語".into())
   );
+}
+
+fn authority_draft(
+  text: &str,
+) -> crate::settings::draft::Draft {
+  crate::settings::draft::Draft::new(vec![Source {
+    role: Role::Authority,
+    path: "authority-server.toml".into(),
+    original: Some(text.to_owned()),
+  }])
+  .unwrap()
+}
+
+fn template() -> String {
+  toml::to_string_pretty(&crate::config::tables().unwrap().0)
+    .unwrap()
+}
+
+fn open(editor: &mut Editor<'_>, name: &str) {
+  editor.selected = Some(name.to_owned());
+  key(editor, KeyCode::Enter);
+  assert!(matches!(editor.screen, Screen::Edit(_)), "{name}");
+}
+
+fn confirm(editor: &mut Editor<'_>) -> String {
+  ctrl(editor, 's');
+  assert!(matches!(editor.screen, Screen::Review { .. }));
+  let Some(Decision::Accept(files)) =
+    key(editor, KeyCode::Enter)
+  else {
+    panic!("missing confirmation");
+  };
+  let file = files.into_iter().next().unwrap();
+  sousarc_config::validate(
+    Role::Authority,
+    &file.source.path,
+    &file.text,
+  )
+  .unwrap();
+  file.text
+}
+
+#[test]
+fn hidden_input_keeps_original_bytes_until_replaced_or_explicitly_cleared()
+ {
+  let text = template()
+    .replace("email_delivery_enabled = false", r#"email_delivery_enabled = true
+smtp_host = "localhost"
+smtp_port = 587
+smtp_tls = true
+mail_from = "demo@example.test"
+smtp_username_env = 'MAIL USER' # preserve
+smtp_password_env = 'MAIL PASSWORD'"#)
+    .replace("driver = \"fjall\"", "driver = 'postgresql'\nurl_env = 'postgresql://demo:SENTINEL@db.invalid/db'");
+  let mut draft = authority_draft(&text);
+  let mut editor = Editor::new(&mut draft, "設定", |_| Ok(()));
+  let smtp =
+    ["auth.smtp_username_env", "auth.smtp_password_env"];
+  for name in smtp.into_iter().chain(["storage.url_env"]) {
+    open(&mut editor, name);
+    let view = render(&editor, 80, 14);
+    assert!(view.contains("元の値を保持"));
+    assert!(
+      !view.contains("MAIL") && !view.contains("SENTINEL")
+    );
+    for code in
+      [KeyCode::End, KeyCode::Delete, KeyCode::Backspace]
+    {
+      key(&mut editor, code);
+    }
+    paste(&mut editor, "\r\n");
+    paste(&mut editor, "BAD=SECRET");
+    assert!(editor.notice.is_some());
+    key(&mut editor, KeyCode::Enter);
+    assert!(render(&editor, 80, 14).contains("元の値を保持"));
+    key(&mut editor, KeyCode::Enter);
+    assert!(!editor.dirty);
+    assert!(render(&editor, 100, 36).contains("元の値を保持"));
+  }
+  assert_eq!(confirm(&mut editor), text);
+  open(&mut editor, "storage.url_env");
+  paste(&mut editor, "APP_DATABASE");
+  key(&mut editor, KeyCode::Esc);
+  assert_eq!(confirm(&mut editor), text);
+  open(&mut editor, "storage.url_env");
+  key(&mut editor, KeyCode::Char('X'));
+  paste(&mut editor, "_DATABASE");
+  key(&mut editor, KeyCode::Enter);
+  let updated = confirm(&mut editor);
+  assert!(
+    updated.contains("X_DATABASE")
+      && !updated.contains("SENTINEL")
+  );
+  assert!(updated.contains("'MAIL USER' # preserve"));
+  for name in smtp {
+    open(&mut editor, name);
+    ctrl(&mut editor, 'u');
+    key(&mut editor, KeyCode::Enter);
+  }
+  let cleared = confirm(&mut editor);
+  assert!(
+    !cleared.contains("smtp_username_env")
+      && !cleared.contains("smtp_password_env")
+  );
+}
+
+#[test]
+fn hidden_storage_identity_survives_choices_help_and_unrelated_changes()
+ {
+  let text = template().replace(
+    "active_storage = \"local\"",
+    r#"active_storage = "SENTINEL\nname""#,
+  ) + r#"
+[images.storages."SENTINEL\nname"]
+kind = "s3"
+endpoint = "https://example.test"
+region = "example"
+bucket = "example"
+prefix = "-----BEGIN SENTINEL-----"
+access_key_env = "KEY"
+secret_key_env = "SECRET"
+"#;
+  let mut draft = authority_draft(&text);
+  let mut editor = Editor::new(&mut draft, "設定", |_| Ok(()));
+  open(&mut editor, "images.active_storage");
+  let choices = render(&editor, 100, 20);
+  assert!(
+    choices.contains("元の値を保持")
+      && !choices.contains("SENTINEL")
+  );
+  key(&mut editor, KeyCode::Enter);
+  let prefix = editor
+    .form
+    .fields(editor.tab)
+    .into_iter()
+    .find(|f| f.key.ends_with(".prefix"))
+    .unwrap()
+    .key;
+  editor.selected = Some(prefix.clone());
+  assert!(!render(&editor, 110, 48).contains("SENTINEL"));
+  key(&mut editor, KeyCode::F(1));
+  assert!(!render(&editor, 110, 48).contains("SENTINEL"));
+  key(&mut editor, KeyCode::Esc);
+  open(&mut editor, &prefix);
+  assert!(render(&editor, 80, 18).contains("元の値を保持"));
+  key(&mut editor, KeyCode::Enter);
+  assert_eq!(confirm(&mut editor), text);
+  open(&mut editor, "authority.session_idle_seconds");
+  ctrl(&mut editor, 'u');
+  paste(&mut editor, "900");
+  key(&mut editor, KeyCode::Enter);
+  assert_eq!(
+    confirm(&mut editor),
+    text.replace("86400", "900")
+  );
+}
+
+#[test]
+fn dynamic_rows_follow_keys_and_do_not_chain_deletions() {
+  let text = template()
+    + "\n[images.storages.a]\nkind='filesystem'\n[images.storages.b]\nkind='filesystem'\n";
+  let mut draft = authority_draft(&text);
+  let mut editor = Editor::new(&mut draft, "設定", |_| Ok(()));
+  open(&mut editor, "storage.driver");
+  key(&mut editor, KeyCode::Enter);
+  assert!(matches!(
+    key(&mut editor, KeyCode::Esc),
+    Some(Decision::Back)
+  ));
+  open(&mut editor, "images.storages.a");
+  key(&mut editor, KeyCode::Down);
+  key(&mut editor, KeyCode::Enter);
+  assert_eq!(
+    editor.selected.as_deref(),
+    Some("images.storages")
+  );
+  key(&mut editor, KeyCode::Enter);
+  paste(&mut editor, "c");
+  key(&mut editor, KeyCode::Enter);
+  assert_eq!(
+    editor.selected.as_deref(),
+    Some("images.storages")
+  );
+  assert!(
+    editor
+      .form
+      .set(editor.tab, "images.storages.a", "remove")
+      .is_err()
+  );
+  assert!(
+    editor
+      .form
+      .set(
+        Tab::Role(Role::Content),
+        "images.storages.b",
+        "remove"
+      )
+      .is_err()
+  );
+  let updated = confirm(&mut editor);
+  assert!(
+    updated.contains("storages.b")
+      && updated.contains("storages.c")
+  );
+  assert!(!updated.contains("storages.a"));
+}
+
+#[test]
+fn reordering_actions_never_changes_the_selected_meaning() {
+  let mut selection = Confirmation::Cancel;
+  let options = [Confirmation::Proceed, Confirmation::Cancel];
+  move_choice(&mut selection, &options, KeyCode::Enter);
+  assert!(selection == Confirmation::Cancel);
+  move_choice(&mut selection, &options, KeyCode::Up);
+  assert!(selection == Confirmation::Proceed);
+  let mut resolution = Resolution::Authority;
+  let options = [
+    Resolution::Custom,
+    Resolution::Content,
+    Resolution::Authority,
+  ];
+  move_choice(&mut resolution, &options, KeyCode::Home);
+  assert!(resolution == Resolution::Custom);
 }

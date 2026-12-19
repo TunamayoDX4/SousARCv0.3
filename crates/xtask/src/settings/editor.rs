@@ -1,6 +1,7 @@
 use super::{
-  Decision, Field, Form, Kind, Review, Revision, State,
+  Decision, Field, Form, Kind, Review, Revision, State, Tab,
 };
+use crate::display::{self, env_character};
 use crate::tui::{
   self, View,
   scroll::{Scroll, width, wrap_rows},
@@ -25,8 +26,8 @@ pub(crate) struct Editor<'a> {
   form: &'a mut dyn Form,
   title: &'a str,
   validate: Validate,
-  tab: usize,
-  selected: usize,
+  tab: Tab,
+  selected: Option<String>,
   list_offset: Cell<usize>,
   discard_offset: Cell<usize>,
   dirty: bool,
@@ -34,10 +35,40 @@ pub(crate) struct Editor<'a> {
   notice: Option<Notice>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Confirmation {
+  Cancel,
+  Proceed,
+}
+
+impl Confirmation {
+  const OPTIONS: [Self; 2] = [Self::Cancel, Self::Proceed];
+
+  fn label(self, proceed: &str) -> String {
+    match self {
+      Self::Cancel => "編集に戻る",
+      Self::Proceed => proceed,
+    }
+    .to_owned()
+  }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Resolution {
+  Authority,
+  Content,
+  Custom,
+}
+
+impl Resolution {
+  const OPTIONS: [Self; 3] =
+    [Self::Authority, Self::Content, Self::Custom];
+}
+
 enum Screen {
   List,
   Edit(Box<EditField>),
-  Discard(bool),
+  Discard(Confirmation),
   Review {
     review: Review,
     deletion_pending: bool,
@@ -65,12 +96,15 @@ impl<'a> Editor<'a> {
       error: false,
       scroll: Scroll::default(),
     });
+    let tab =
+      form.tabs().first().copied().unwrap_or(Tab::Common);
+    let selected = Self::initial_selection(form, tab);
     Self {
       form,
       title,
       validate,
-      tab: 0,
-      selected: 0,
+      tab,
+      selected,
       list_offset: Cell::new(0),
       discard_offset: Cell::new(0),
       dirty: false,
@@ -79,12 +113,20 @@ impl<'a> Editor<'a> {
     }
   }
 
-  fn fields(&self) -> Vec<Field> {
-    if self.tab < self.form.tabs().len() {
-      self.form.fields(self.tab)
-    } else {
-      Vec::new()
-    }
+  fn initial_selection(
+    form: &dyn Form,
+    tab: Tab,
+  ) -> Option<String> {
+    form
+      .fields(tab)
+      .into_iter()
+      .find(|field| !matches!(field.kind, Kind::Remove))
+      .map(|field| field.key)
+  }
+
+  fn current(&self, fields: &[Field]) -> Option<usize> {
+    let selected = self.selected.as_ref()?;
+    fields.iter().position(|field| field.key == *selected)
   }
 
   fn error(&mut self, title: &'static str, details: String) {
@@ -118,13 +160,33 @@ impl<'a> Editor<'a> {
   }
 
   fn submit(&mut self, value: &str) {
-    match self.form.set(self.tab, self.selected, value) {
+    let Screen::Edit(edit) = &self.screen else {
+      return;
+    };
+    let field = &edit.field;
+    // Required and invalid candidates still need an explicit confirmation.
+    if matches!(field.state, State::Stored | State::Defaulted)
+      && !matches!(field.kind, Kind::Remove)
+      && field.value == value
+    {
+      self.screen = Screen::List;
+      return;
+    }
+    match self.form.set(self.tab, &field.key, value) {
       Ok(()) => {
         self.dirty = true;
         self.screen = Screen::List;
-        self.selected = self
-          .selected
-          .min(self.fields().len().saturating_sub(1));
+        let fields = self.form.fields(self.tab);
+        if self.current(&fields).is_none() {
+          // Removing a storage must never put the cursor on another removal.
+          self.selected = fields
+            .iter()
+            .find(|f| f.key == "images.storages")
+            .map(|f| f.key.clone())
+            .or_else(|| {
+              Self::initial_selection(self.form, self.tab)
+            });
+        }
       }
       Err(error) => {
         self.error(
@@ -136,40 +198,43 @@ impl<'a> Editor<'a> {
   }
 
   fn list_key(&mut self, key: KeyEvent) -> Option<Decision> {
-    let len = self.fields().len();
+    let fields = self.form.fields(self.tab);
+    let current = self.current(&fields);
     let press = key.kind == KeyEventKind::Press;
     match key.code {
-      KeyCode::Up => {
-        self.selected = self.selected.saturating_sub(1)
-      }
-      KeyCode::Down => {
+      KeyCode::Up
+      | KeyCode::Down
+      | KeyCode::Home
+      | KeyCode::End
+      | KeyCode::PageUp
+      | KeyCode::PageDown => {
+        let index = moved_index(
+          current.unwrap_or_default(),
+          fields.len(),
+          key.code,
+        );
         self.selected =
-          (self.selected + 1).min(len.saturating_sub(1))
-      }
-      KeyCode::Home => self.selected = 0,
-      KeyCode::End => self.selected = len.saturating_sub(1),
-      KeyCode::PageUp => {
-        self.selected = self.selected.saturating_sub(5)
-      }
-      KeyCode::PageDown => {
-        self.selected =
-          (self.selected + 5).min(len.saturating_sub(1))
+          fields.get(index).map(|field| field.key.clone());
       }
       KeyCode::Tab | KeyCode::BackTab if press => {
-        let count = self.form.tabs().len();
-        if count > 0 {
-          self.tab = if key.code == KeyCode::BackTab {
-            (self.tab + count - 1) % count
+        let tabs = self.form.tabs();
+        if let Some(index) =
+          tabs.iter().position(|tab| *tab == self.tab)
+        {
+          let delta = if key.code == KeyCode::BackTab {
+            tabs.len() - 1
           } else {
-            (self.tab + 1) % count
+            1
           };
-          self.selected = 0;
+          self.tab = tabs[(index + delta) % tabs.len()];
+          self.selected =
+            Self::initial_selection(self.form, self.tab);
           self.list_offset.set(0);
         }
       }
       KeyCode::Enter if press => {
-        if let Some(field) =
-          self.fields().into_iter().nth(self.selected)
+        if let Some(field) = current
+          .and_then(|index| fields.into_iter().nth(index))
         {
           self.screen =
             Screen::Edit(Box::new(EditField::new(field)));
@@ -177,7 +242,7 @@ impl<'a> Editor<'a> {
       }
       KeyCode::Esc if press => {
         if self.dirty {
-          self.screen = Screen::Discard(false);
+          self.screen = Screen::Discard(Confirmation::Cancel);
           self.discard_offset.set(0);
         } else {
           return Some(Decision::Back);
@@ -190,10 +255,14 @@ impl<'a> Editor<'a> {
       }
       KeyCode::Char('?') | KeyCode::F(1) if press => {
         let mut details = String::new();
-        if let Some(field) = self.fields().get(self.selected) {
+        if let Some(field) =
+          current.and_then(|index| fields.get(index))
+        {
           details.push_str(&format!(
             "{}\n{}\n{}\n\n",
-            field.label, field.key, field.hint
+            field.label,
+            field.display_key(),
+            field.hint
           ));
         }
         details.push_str("↑ ↓ 項目の選択\nHome / End 最初・最後の項目\nPageUp / PageDown 5 項目ずつ移動\nTab / Shift+Tab 設定の切替\nEnter 項目の編集・確定\nCtrl+S 検証・変更内容の確認\nEsc 戻る（未保存の編集は破棄確認）\nCtrl+C 中止");
@@ -213,12 +282,12 @@ impl<'a> Editor<'a> {
     let tabs = self.form.tabs();
     let tab_names = tabs
       .iter()
-      .enumerate()
-      .map(|(i, tab)| {
-        if i == self.tab {
-          format!("[{tab}]")
+      .map(|&tab| {
+        let label = tab.label();
+        if tab == self.tab {
+          format!("[{label}]")
         } else {
-          tab.to_string()
+          label.to_owned()
         }
       })
       .collect::<Vec<_>>()
@@ -226,8 +295,15 @@ impl<'a> Editor<'a> {
     let section =
       if width(&tab_names) <= usize::from(frame.area().width) {
         tab_names
-      } else if let Some(tab) = tabs.get(self.tab) {
-        format!("[{tab}]  {}/{}", self.tab + 1, tabs.len())
+      } else if let Some(index) =
+        tabs.iter().position(|&tab| tab == self.tab)
+      {
+        format!(
+          "[{}]  {}/{}",
+          self.tab.label(),
+          index + 1,
+          tabs.len()
+        )
       } else {
         "設定項目なし".to_owned()
       };
@@ -237,15 +313,16 @@ impl<'a> Editor<'a> {
       &section,
       "↑↓ 選択  Tab 切替  Enter 編集\nCtrl+S 確認  Esc 戻る  ? ヘルプ",
     );
-    let fields = self.fields();
-    let Some(field) = fields.get(self.selected) else {
+    let fields = self.form.fields(self.tab);
+    let Some(current) = self.current(&fields) else {
       frame.render_widget(
         Paragraph::new("設定項目がありません。"),
         body,
       );
       return;
     };
-    let help = wrap_rows(field.hint, usize::from(body.width));
+    let help =
+      wrap_rows(fields[current].hint, usize::from(body.width));
     let help_height = if body.height >= 5 {
       help.len().min(2) as u16
     } else {
@@ -289,7 +366,7 @@ impl<'a> Editor<'a> {
         group = Some(field.group);
       }
       let start = rows.len();
-      let selected = index == self.selected;
+      let selected = index == current;
       let value = display_value(field);
       let prefix = if selected { "› " } else { "  " };
       let field_rows = if aligned {
@@ -372,7 +449,7 @@ impl View for Editor<'_> {
     match &self.screen {
       Screen::List => self.draw_list(frame),
       Screen::Edit(edit) => edit.draw(frame, self.title),
-      Screen::Discard(yes) => {
+      Screen::Discard(selected) => {
         let body = page(
           frame,
           self.title,
@@ -382,9 +459,10 @@ impl View for Editor<'_> {
         draw_options(
           frame,
           body,
-          &["編集に戻る", "破棄して戻る"],
-          usize::from(*yes),
+          &Confirmation::OPTIONS,
+          selected,
           &self.discard_offset,
+          |choice| choice.label("破棄して戻る"),
         );
       }
       Screen::Review {
@@ -455,7 +533,11 @@ impl View for Editor<'_> {
         if press
           && (key.code == KeyCode::Esc
             || (key.code == KeyCode::Enter
-              && matches!(edit.mode, Mode::Remove(false))))
+              && matches!(
+                edit.mode,
+                Mode::Remove(Confirmation::Cancel)
+                  | Mode::Retained
+              )))
         {
           self.screen = Screen::List;
         } else {
@@ -469,17 +551,19 @@ impl View for Editor<'_> {
           }
         }
       }
-      Screen::Discard(yes) => match key.code {
-        KeyCode::Up => *yes = false,
-        KeyCode::Down => *yes = true,
+      Screen::Discard(selected) => match key.code {
         KeyCode::Esc if press => self.screen = Screen::List,
         KeyCode::Enter if press => {
-          if *yes {
+          if *selected == Confirmation::Proceed {
             return Some(Decision::Back);
           }
           self.screen = Screen::List;
         }
-        _ => {}
+        _ => move_choice(
+          selected,
+          &Confirmation::OPTIONS,
+          key.code,
+        ),
       },
       Screen::Review {
         deletion_pending,
@@ -522,7 +606,7 @@ fn review_text(review: &Review) -> String {
     text.push_str(&format!(
       "\n{}  [{status}]\n{}",
       file.source.role.name(),
-      file.source.path.display()
+      display::path(&file.source.path)
     ));
   }
   if !review.deletions.is_empty() {
@@ -540,16 +624,42 @@ fn boolean_label(value: &str) -> &str {
   }
 }
 
-use crate::display::{self, env_character};
+// A placeholder is never an input string. It borrows the original value,
+// which stays in the field and in the TOML until an explicit replacement.
+enum Presentation<'a> {
+  Retained(&'a str),
+  Empty,
+  Visible(&'a str),
+}
 
-fn safe_value<'a>(
-  field: &Field,
-  value: &'a str,
-) -> Option<&'a str> {
-  (display::visible_text(value)
-    && (!matches!(field.kind, Kind::Environment)
-      || display::visible_env(value)))
-  .then_some(value)
+impl<'a> Presentation<'a> {
+  fn new(kind: &Kind, value: &'a str) -> Self {
+    if !display::visible_text(value)
+      || (matches!(kind, Kind::Environment)
+        && !display::visible_env(value))
+    {
+      Self::Retained(value)
+    } else if value.is_empty() {
+      Self::Empty
+    } else {
+      Self::Visible(value)
+    }
+  }
+
+  fn label(&self) -> &str {
+    match self {
+      Self::Retained(_) => "（元の値を保持）",
+      Self::Empty => "（空欄）",
+      Self::Visible(value) => value,
+    }
+  }
+
+  fn original(&self) -> &'a str {
+    match self {
+      Self::Visible(value) | Self::Retained(value) => value,
+      Self::Empty => "",
+    }
+  }
 }
 
 fn display_value(field: &Field) -> String {
@@ -568,17 +678,16 @@ fn display_value(field: &Field) -> String {
 }
 
 fn format_value(field: &Field, value: &str) -> String {
-  match (&field.kind, safe_value(field, value)) {
+  let shown = Presentation::new(&field.kind, value);
+  match (&field.kind, &shown) {
     (Kind::Remove, _) => "削除候補".to_owned(),
-    (_, None) => "（表示を省略）".to_owned(),
-    (_, Some("")) => "（空欄）".to_owned(),
-    (Kind::Number(unit), Some(value)) => {
+    (Kind::Number(unit), Presentation::Visible(value)) => {
       format!("{value} {unit}")
     }
-    (Kind::Boolean, Some(value)) => {
+    (Kind::Boolean, Presentation::Visible(value)) => {
       format!("[{}]", boolean_label(value))
     }
-    (_, Some(value)) => value.to_owned(),
+    _ => shown.label().to_owned(),
   }
 }
 
@@ -589,6 +698,7 @@ struct EditField {
 }
 
 enum Mode {
+  Retained,
   Input(Input),
   Socket {
     ip: Input,
@@ -597,17 +707,17 @@ enum Mode {
   },
   Choices {
     values: Vec<String>,
-    selected: usize,
+    selected: String,
   },
-  Conflict(usize),
-  Remove(bool),
+  Conflict(Resolution),
+  Remove(Confirmation),
 }
 
 impl EditField {
   fn new(field: Field) -> Self {
     let mode = if matches!(field.state, State::Conflict { .. })
     {
-      Mode::Conflict(0)
+      Mode::Conflict(Resolution::Authority)
     } else {
       Self::ordinary(&field, &field.value)
     };
@@ -619,10 +729,13 @@ impl EditField {
   }
 
   fn ordinary(field: &Field, value: &str) -> Mode {
-    let value = safe_value(field, value).unwrap_or_default();
+    let shown = Presentation::new(&field.kind, value);
     match &field.kind {
       Kind::Text | Kind::Environment | Kind::Number(_) => {
-        Mode::Input(Input::from(value))
+        match shown {
+          Presentation::Retained(_) => Mode::Retained,
+          _ => Mode::Input(Input::from(value)),
+        }
       }
       Kind::Socket => {
         let (ip, port) = socket_parts(value);
@@ -637,13 +750,12 @@ impl EditField {
           Kind::Choice(values) => values.clone(),
           _ => vec!["true".to_owned(), "false".to_owned()],
         };
-        let selected = values
-          .iter()
-          .position(|option| option == value)
-          .unwrap_or(0);
-        Mode::Choices { values, selected }
+        Mode::Choices {
+          values,
+          selected: shown.original().to_owned(),
+        }
       }
-      Kind::Remove => Mode::Remove(false),
+      Kind::Remove => Mode::Remove(Confirmation::Cancel),
     }
   }
 
@@ -660,24 +772,33 @@ impl EditField {
   }
 
   fn paste(&mut self, text: &str) -> Result<(), &'static str> {
-    let env = matches!(self.field.kind, Kind::Environment);
-    let Some(input) = self.input() else {
+    let text = text.trim_end_matches(['\r', '\n']);
+    if text.is_empty() {
       return Ok(());
-    };
-    if env
-      && !text
-        .trim_end_matches(['\r', '\n'])
-        .chars()
-        .all(env_character)
+    }
+    if matches!(self.field.kind, Kind::Environment)
+      && !display::visible_env(text)
     {
       return Err(
         "認証情報の代わりに環境変数の名前を貼り付けてください。",
       );
     }
+    let mut replacement = Input::default();
+    let retained = matches!(self.mode, Mode::Retained);
+    let input = if retained {
+      &mut replacement
+    } else if let Some(input) = self.input() {
+      input
+    } else {
+      return Ok(());
+    };
     if !tui::paste(input, text) {
       return Err(
-        "値は 1 行で入力してください。PEM ファイルはパスで指定してください。",
+        "1 行の値を入力してください。認証情報や PEM 本文は貼り付けられません。",
       );
+    }
+    if retained {
+      self.mode = Mode::Input(replacement);
     }
     Ok(())
   }
@@ -719,56 +840,67 @@ impl EditField {
         }
       }
       Mode::Choices { values, selected } => {
-        move_choice(selected, values.len(), key.code);
+        move_choice(selected, values, key.code);
         if enter {
-          return values
-            .get(*selected)
-            .cloned()
-            .map(Some)
-            .ok_or("選択肢がありません。");
+          if !values.contains(selected) {
+            return Err("選択肢を選び直してください。");
+          }
+          return Ok(Some(selected.clone()));
         }
       }
       Mode::Conflict(selected) => {
-        move_choice(selected, 3, key.code);
+        move_choice(selected, &Resolution::OPTIONS, key.code);
         if enter {
           let State::Conflict { authority, content } =
             &self.field.state
           else {
             unreachable!()
           };
-          if *selected < 2 {
-            let value =
-              if *selected == 0 { authority } else { content };
-            return safe_value(&self.field, value).map(|value| Some(value.to_owned()))
-              .ok_or("この値は採用できません。任意の値を入力してください。");
+          match selected {
+            Resolution::Authority => {
+              return Ok(Some(authority.clone()));
+            }
+            Resolution::Content => {
+              return Ok(Some(content.clone()));
+            }
+            Resolution::Custom => {
+              self.mode =
+                Self::ordinary(&self.field, authority);
+              self.offset.set(0);
+            }
           }
-          self.mode = Self::ordinary(&self.field, authority);
-          self.offset.set(0);
         }
       }
-      Mode::Remove(yes) => {
-        match key.code {
-          KeyCode::Up => *yes = false,
-          KeyCode::Down => *yes = true,
-          _ => {}
-        }
-        if enter && *yes {
+      Mode::Remove(selected) => {
+        move_choice(selected, &Confirmation::OPTIONS, key.code);
+        if enter && *selected == Confirmation::Proceed {
           return Ok(Some("remove".to_owned()));
         }
       }
       _ => {}
     }
-    let env = matches!(self.field.kind, Kind::Environment);
-    if let Some(input) = self.input() {
-      if let KeyCode::Char(ch) = key.code
-        && env
-        && !tui::control(key)
-        && !env_character(ch)
-      {
-        return Err(
-          "環境変数名には文字、数字、下線、ハイフン、ピリオドを使用してください。",
-        );
+    if let KeyCode::Char(ch) = key.code
+      && matches!(self.field.kind, Kind::Environment)
+      && !tui::control(key)
+      && !env_character(ch)
+    {
+      return Err(
+        "環境変数名には文字、数字、下線、ハイフン、ピリオドを使用してください。",
+      );
+    }
+    if matches!(self.mode, Mode::Retained) {
+      if !press {
+        return Ok(None);
       }
+      match key.code {
+        KeyCode::Char('u' | 'U') if tui::control(key) => {}
+        KeyCode::Char(ch)
+          if !tui::control(key) && !ch.is_control() => {}
+        _ => return Ok(None),
+      }
+      self.mode = Mode::Input(Input::default());
+    }
+    if let Some(input) = self.input() {
       tui::edit(input, key);
     }
     Ok(None)
@@ -782,6 +914,9 @@ impl EditField {
       _ => self.field.label.clone(),
     };
     let controls = match self.mode {
+      Mode::Retained => {
+        "Enter 保持  文字入力で置換  Ctrl+U 消去  Esc 取消"
+      }
       Mode::Input(_) => "Enter 確定  Ctrl+U 消去  Esc 取消",
       Mode::Socket { .. } => {
         "Tab 欄切替  Enter 次へ/確定  Ctrl+U 消去  Esc 取消"
@@ -790,8 +925,19 @@ impl EditField {
     };
     let body = page(frame, title, &section, controls);
     match &self.mode {
-      Mode::Input(input) => {
-        draw_entry(frame, body, input);
+      Mode::Retained | Mode::Input(_) => {
+        if let Mode::Input(input) = &self.mode {
+          draw_entry(frame, body, input);
+        } else {
+          let shown = Presentation::new(
+            &self.field.kind,
+            &self.field.value,
+          );
+          frame.render_widget(
+            Paragraph::new(shown.label()).yellow(),
+            body,
+          );
+        }
         let hint_area = Rect {
           y: body.y + body.height.min(3),
           height: body.height.saturating_sub(3),
@@ -842,54 +988,51 @@ impl EditField {
           draw_entry(frame, area, input);
         }
       }
-      Mode::Choices { values, selected } => {
-        let options: Vec<_> = values
-          .iter()
-          .map(|value| {
-            if matches!(self.field.kind, Kind::Boolean) {
-              boolean_label(value)
-            } else {
-              value
-            }
-          })
-          .collect();
-        draw_options(
-          frame,
-          body,
-          &options,
-          *selected,
-          &self.offset,
-        );
-      }
-      Mode::Remove(yes) => {
-        draw_options(
-          frame,
-          body,
-          &["編集に戻る", "このキーを削除候補にする"],
-          usize::from(*yes),
-          &self.offset,
-        );
-      }
+      Mode::Choices { values, selected } => draw_options(
+        frame,
+        body,
+        values,
+        selected,
+        &self.offset,
+        |value| match self.field.kind {
+          Kind::Boolean => boolean_label(value).to_owned(),
+          _ if value == &self.field.value => {
+            format_value(&self.field, value)
+          }
+          _ => display::label(value).to_owned(),
+        },
+      ),
+      Mode::Remove(selected) => draw_options(
+        frame,
+        body,
+        &Confirmation::OPTIONS,
+        selected,
+        &self.offset,
+        |choice| choice.label("このキーを削除候補にする"),
+      ),
       Mode::Conflict(selected) => {
         let State::Conflict { authority, content } =
           &self.field.state
         else {
           unreachable!()
         };
-        let authority = format!(
-          "権威の値を採用  {}",
-          format_value(&self.field, authority)
-        );
-        let content = format!(
-          "コンテンツの値を採用  {}",
-          format_value(&self.field, content)
-        );
         draw_options(
           frame,
           body,
-          &[&authority, &content, "任意の値を入力"],
-          *selected,
+          &Resolution::OPTIONS,
+          selected,
           &self.offset,
+          |choice| match choice {
+            Resolution::Authority => format!(
+              "権威の値を採用  {}",
+              format_value(&self.field, authority)
+            ),
+            Resolution::Content => format!(
+              "コンテンツの値を採用  {}",
+              format_value(&self.field, content)
+            ),
+            Resolution::Custom => "任意の値を入力".to_owned(),
+          },
         );
       }
     }
@@ -934,7 +1077,7 @@ fn draw_entry(
       input.visual_cursor().saturating_sub(scroll).min(width)
         as u16;
     frame.render_widget(
-      Paragraph::new(input.value())
+      Paragraph::new(display::label(input.value()))
         .scroll((0, u16::try_from(scroll).unwrap_or(u16::MAX))),
       area,
     );
@@ -969,34 +1112,66 @@ fn socket_area(
   }
 }
 
-fn move_choice(
-  selected: &mut usize,
+fn moved_index(
+  index: usize,
   count: usize,
   key: KeyCode,
-) {
+) -> usize {
+  let last = count.saturating_sub(1);
   match key {
-    KeyCode::Up => *selected = selected.saturating_sub(1),
-    KeyCode::Down => {
-      *selected = (*selected + 1).min(count.saturating_sub(1))
-    }
-    KeyCode::Home => *selected = 0,
-    KeyCode::End => *selected = count.saturating_sub(1),
-    _ => {}
+    KeyCode::Up => index.saturating_sub(1),
+    KeyCode::Down => (index + 1).min(last),
+    KeyCode::Home => 0,
+    KeyCode::End => last,
+    KeyCode::PageUp => index.saturating_sub(5),
+    KeyCode::PageDown => (index + 5).min(last),
+    _ => index,
   }
 }
 
-fn draw_options(
+fn move_choice<T: Clone + Eq>(
+  selected: &mut T,
+  options: &[T],
+  key: KeyCode,
+) {
+  let current =
+    options.iter().position(|option| option == selected);
+  let index = match current {
+    Some(index) => moved_index(index, options.len(), key),
+    None
+      if matches!(
+        key,
+        KeyCode::Up
+          | KeyCode::Down
+          | KeyCode::Home
+          | KeyCode::End
+      ) =>
+    {
+      0
+    }
+    None => return,
+  };
+  if Some(index) != current
+    && let Some(option) = options.get(index)
+  {
+    selected.clone_from(option);
+  }
+}
+
+fn draw_options<T: Eq>(
   frame: &mut Frame<'_>,
   area: Rect,
-  options: &[&str],
-  selected: usize,
+  options: &[T],
+  selected: &T,
   offset: &Cell<usize>,
+  label: impl Fn(&T) -> String,
 ) {
   let mut rows = Vec::new();
   let mut range = 0..0;
-  for (i, option) in options.iter().enumerate() {
+  for item in options {
     let start = rows.len();
-    let active = i == selected;
+    let active = item == selected;
+    let option = label(item);
     let style = if active {
       Style::new().fg(Color::Black).bg(Color::Cyan).bold()
     } else {
