@@ -249,6 +249,7 @@ impl Auth {
     account.check(&mut batch);
     let info = grant.value.info;
     Ok(ExternalAccess {
+      images: false,
       session_name: (info.sessions && info.read)
         .then_some(info.name),
       user: account.value.user,
@@ -286,6 +287,7 @@ impl Auth {
     session.check(&mut batch);
     account.check(&mut batch);
     Ok(ExternalAccess {
+      images: false,
       session_name: None,
       user: account.value.user,
       grant_id: hash(format!(

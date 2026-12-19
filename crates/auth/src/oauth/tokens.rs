@@ -575,6 +575,7 @@ impl Auth {
     account.check(&mut guards);
     grant.check(&mut guards);
     Ok(ExternalAccess {
+      images: false,
       session_name: None,
       user: account.value.user,
       grant_id: format!("oauth:{id}"),

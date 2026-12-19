@@ -62,6 +62,8 @@ pub struct ExternalAccess {
   pub target: Option<GrantTarget>,
   pub read: bool,
   pub write: bool,
+  /// Explicit permission for both image variants. Requires document read.
+  pub images: bool,
   pub expires_at: u64,
   pub public_origin: String,
   pub checks: Vec<(String, Option<Vec<u8>>)>,
@@ -122,6 +124,7 @@ pub enum Relation {
 }
 
 pub mod browsing;
+pub mod images;
 
 mod hops;
 pub use hops::{HopRange, Hops, default_max_relation_hops};

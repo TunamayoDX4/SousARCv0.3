@@ -79,6 +79,7 @@ async fn principal(
     "grant_id": access.grant_id,
     "read": access.read,
     "write": access.write,
+    "images": access.read && access.images,
     "sessions": access.session_name.is_some(),
     "public_origin": access.public_origin,
   })))

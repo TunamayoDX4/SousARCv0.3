@@ -214,6 +214,7 @@ async fn backfill_and_reader_resolution_follow_the_current_catalog()
   ensure_current(&store, owner, 100_000).await?;
   assert_eq!(store.get(&stamp).await?, Some(b"5".to_vec()));
   let mut grant = ExternalAccess {
+    images: false,
     session_name: None,
     user: User {
       key: owner.to_string(),

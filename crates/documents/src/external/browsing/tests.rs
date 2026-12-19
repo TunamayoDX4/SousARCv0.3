@@ -21,6 +21,7 @@ const LIMIT: usize = 4 * 1024 * 1024;
 
 fn grant() -> ExternalAccess {
   ExternalAccess {
+    images: false,
     user: User {
       key: Uuid::now_v7().to_string(),
       id: "pat-owner".into(),
