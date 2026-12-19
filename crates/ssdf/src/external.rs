@@ -10,6 +10,12 @@ use serde_json::Value;
 use std::fmt::Write;
 use uuid::Uuid;
 
+mod annotated;
+pub use annotated::{
+  Annotated, AnnotatedOptions, Collapse, Image, ImageKind,
+  Selection, Style, StyleKind, annotated, image_keys_for_nodes,
+};
+
 /// List nodes in preorder, including the root. A heading filter includes each
 /// exactly matching section and all of its descendants, in document order.
 /// Table rows list real cells and their blocks, omitting dummy coordinates.

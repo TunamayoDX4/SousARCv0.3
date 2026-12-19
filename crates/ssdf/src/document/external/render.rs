@@ -3,9 +3,10 @@ use super::super::{
   plain_text::append_image_text, validate_link,
 };
 use super::{
-  Subtree, code_language, code_requires_html,
+  Node as Source, Subtree, code_language, code_requires_html,
   markdown_code_html, preserve_markdown_link, single_line_html,
 };
+use crate::external::ImageKind;
 use anyhow::{Context, Result};
 use comrak::{
   Arena, Node, Options, format_commonmark, format_html, html,
@@ -16,10 +17,15 @@ use comrak::{
 };
 use serde::Deserialize;
 use serde_json::Value;
+use std::slice;
 
+mod annotated;
 mod metadata;
 mod table;
 mod text;
+
+use annotated::Annotations;
+pub(crate) use annotated::annotated;
 pub(crate) use text::render_text;
 
 pub(crate) fn render(
@@ -29,9 +35,10 @@ pub(crate) fn render(
   markdown: bool,
 ) -> Result<String> {
   let arena = Arena::new();
-  let renderer = Renderer {
+  let mut renderer = Renderer {
     arena: &arena,
     markdown,
+    annotations: None,
   };
   let root = arena.alloc(V::Document.into());
   let title = if include_metadata {
@@ -49,15 +56,14 @@ pub(crate) fn render(
       renderer.block(root, &document.0.root);
     }
   } else if let Some(body) = body {
-    renderer.subtree(root, Subtree::parse(body)?)?;
+    renderer.subtree(
+      root,
+      Subtree::parse(body)?.as_node(),
+      &[],
+    )?;
   }
 
-  let mut options = Options::default();
-  options.extension.autolink = true;
-  options.extension.strikethrough = true;
-  options.extension.table = true;
-  options.extension.tasklist = true;
-  options.render.prefer_fenced = true;
+  let options = render_options();
   if markdown {
     let mut output = String::new();
     format_commonmark(root, &options, &mut output)?;
@@ -80,9 +86,20 @@ pub(crate) fn render(
   Ok(output)
 }
 
-struct Renderer<'a> {
+fn render_options() -> Options<'static> {
+  let mut options = Options::default();
+  options.extension.autolink = true;
+  options.extension.strikethrough = true;
+  options.extension.table = true;
+  options.extension.tasklist = true;
+  options.render.prefer_fenced = true;
+  options
+}
+
+struct Renderer<'a, 'b> {
   arena: &'a Arena<'a>,
   markdown: bool,
+  annotations: Option<&'b mut Annotations>,
 }
 
 // Markdown emphasis delimiters next to a BR can lose their flanking
@@ -96,7 +113,7 @@ fn multiline(inlines: &[Inline]) -> bool {
   })
 }
 
-impl<'a> Renderer<'a> {
+impl<'a> Renderer<'a, '_> {
   fn append(&self, parent: Node<'a>, value: V) -> Node<'a> {
     let node = self.arena.alloc(value.into());
     parent.append(node);
@@ -140,33 +157,48 @@ impl<'a> Renderer<'a> {
   }
 
   fn subtree(
-    &self,
+    &mut self,
     root: Node<'a>,
-    node: Subtree,
+    node: Source<'_>,
+    ancestors: &[Source<'_>],
   ) -> Result<()> {
     match node {
-      Subtree::Block(block) => self.block(root, &block),
-      Subtree::Item(item) => self.list(root, false, &[item]),
-      Subtree::Row(row) => self.table(root, None, &[row])?,
-      Subtree::Cell(cell) => {
+      Source::Block(block) => self.block(root, block),
+      Source::Item(item) => {
+        let ordered = matches!(
+          ancestors.last(),
+          Some(Source::Block(Block::List {
+            ordered: true,
+            ..
+          }))
+        );
+        self.list(root, ordered, slice::from_ref(item));
+      }
+      Source::Row(Row::TableRow { cols, .. }) => {
         self.table(
           root,
           None,
-          &[Row::TableRow {
-            key: None,
-            cols: vec![cell],
-          }],
+          table::header_position(node, ancestors),
+          [cols.as_slice()],
         )?;
       }
-      Subtree::Inline(inline) => {
+      Source::Cell(cell) => {
+        self.table(
+          root,
+          None,
+          table::header_position(node, ancestors),
+          [slice::from_ref(cell)],
+        )?;
+      }
+      Source::Inline(inline) => {
         let paragraph = self.append(root, V::Paragraph);
-        self.inlines(paragraph, &[inline]);
+        self.inlines(paragraph, slice::from_ref(inline));
       }
     }
     Ok(())
   }
 
-  fn block(&self, parent: Node<'a>, block: &Block) {
+  fn block(&mut self, parent: Node<'a>, block: &Block) {
     match block {
       Block::Section {
         anchor,
@@ -203,6 +235,14 @@ impl<'a> Renderer<'a> {
         self.html_block(parent, rule.into());
       }
       Block::Image(image) => {
+        if let Some(marker) =
+          self.annotations.as_mut().and_then(|notes| {
+            notes.image(image, ImageKind::Image)
+          })
+        {
+          let paragraph = self.append(parent, V::Paragraph);
+          self.raw(paragraph, marker);
+        }
         self.image(
           parent,
           &image.alt,
@@ -235,6 +275,28 @@ impl<'a> Renderer<'a> {
         children,
         ..
       } => {
+        let title = title.as_deref().unwrap_or("詳細");
+        if let Some(notes) = &mut self.annotations {
+          let (marker, omitted) = notes.collapse(
+            Source::Block(block).descriptor().0,
+            title,
+            *default_close,
+          );
+          if omitted {
+            let paragraph = self.append(parent, V::Paragraph);
+            self.raw(paragraph, marker);
+            self.text(paragraph, title);
+          } else {
+            self.frame(
+              parent,
+              "<details open>",
+              "</details>",
+              Some(("summary", &format!("{marker}{title}"))),
+              children,
+            );
+          }
+          return;
+        }
         self.frame(
           parent,
           if *default_close {
@@ -243,7 +305,7 @@ impl<'a> Renderer<'a> {
             "<details open>"
           },
           "</details>",
-          Some(("summary", title.as_deref().unwrap_or("詳細"))),
+          Some(("summary", title)),
           children,
         );
       }
@@ -279,13 +341,20 @@ impl<'a> Renderer<'a> {
       } => self.list(parent, *ordered, children),
       Block::Table { header, body } => {
         self
-          .table(parent, Some(header), &body.rows)
+          .table(
+            parent,
+            Some(header),
+            header.settings.header_position,
+            body.rows.iter().map(
+              |Row::TableRow { cols, .. }| cols.as_slice(),
+            ),
+          )
           .expect("writing HTML to a String");
       }
     }
   }
 
-  fn blocks(&self, parent: Node<'a>, children: &[Block]) {
+  fn blocks(&mut self, parent: Node<'a>, children: &[Block]) {
     for block in children {
       self.block(parent, block);
     }
@@ -327,7 +396,7 @@ impl<'a> Renderer<'a> {
   }
 
   fn frame(
-    &self,
+    &mut self,
     parent: Node<'a>,
     open: &str,
     close: &str,
@@ -338,9 +407,10 @@ impl<'a> Renderer<'a> {
       // Preserve the frame and its content as one CommonMark HTML block.
       let arena = Arena::new();
       let root = arena.alloc(V::Document.into());
-      let renderer = Renderer {
+      let mut renderer = Renderer {
         arena: &arena,
         markdown: false,
+        annotations: self.annotations.as_deref_mut(),
       };
       renderer.html_frame(root, open, close, title, children);
       let mut output = String::new();
@@ -356,7 +426,7 @@ impl<'a> Renderer<'a> {
   }
 
   fn html_frame(
-    &self,
+    &mut self,
     parent: Node<'a>,
     open: &str,
     close: &str,
@@ -376,7 +446,7 @@ impl<'a> Renderer<'a> {
   }
 
   fn list(
-    &self,
+    &mut self,
     parent: Node<'a>,
     ordered: bool,
     children: &[ListItem],
@@ -393,7 +463,7 @@ impl<'a> Renderer<'a> {
     }
   }
 
-  fn inlines(&self, parent: Node<'a>, children: &[Inline]) {
+  fn inlines(&mut self, parent: Node<'a>, children: &[Inline]) {
     for (index, node) in children.iter().enumerate() {
       let adjacent_code = || {
         matches!(
@@ -404,8 +474,26 @@ impl<'a> Renderer<'a> {
           Some(Inline::Code { .. })
         )
       };
+      // The selected color applies to all descendant text/code leaves.
+      // Annotated Markdown identifies each leaf once, even with both colors.
+      if let Some(notes) = &mut self.annotations
+        && notes.enter_style(node)
+      {
+        self.inlines(parent, node.children());
+        if let Some(notes) = &mut self.annotations {
+          notes.leave_style();
+        }
+        continue;
+      }
       match node {
         Inline::Image(image) => {
+          if let Some(marker) =
+            self.annotations.as_mut().and_then(|notes| {
+              notes.image(image, ImageKind::InlineImage)
+            })
+          {
+            self.raw(parent, marker);
+          }
           let mut fallback = String::new();
           append_image_text(
             &mut fallback,
@@ -525,11 +613,18 @@ impl<'a> Renderer<'a> {
           children,
         ),
       }
+      if let Some(marker) = self
+        .annotations
+        .as_mut()
+        .and_then(|notes| notes.target(node))
+      {
+        self.raw(parent, marker);
+      }
     }
   }
 
   fn mark(
-    &self,
+    &mut self,
     parent: Node<'a>,
     start: impl Into<String>,
     end: &'static str,

@@ -1,16 +1,19 @@
 use super::{
   Block, Cell, Document, Inline, ListItem, NodeKey, Row,
 };
-use crate::external::{HeadingEntry, heading_uuid};
+use crate::external::{HeadingEntry, Selection, heading_uuid};
 use anyhow::{Result, bail};
 use comrak::{Arena, html, nodes::NodeValue as V};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::ops::RangeInclusive;
+use std::{
+  collections::{HashMap, HashSet},
+  ops::RangeInclusive,
+};
 use uuid::Uuid;
 
 mod render;
-pub(crate) use render::{render, render_text};
+pub(crate) use render::{annotated, render, render_text};
 
 pub(crate) fn preserve_markdown_link<'a>(
   arena: &'a Arena<'a>,
@@ -237,11 +240,44 @@ impl<'a> Node<'a> {
   fn find(
     self,
     matches: &mut impl FnMut(Self) -> bool,
+    ancestors: &mut Vec<Self>,
   ) -> Option<Self> {
     if matches(self) {
-      Some(self)
-    } else {
-      self.children().find_map(|child| child.find(matches))
+      return Some(self);
+    }
+    ancestors.push(self);
+    let found = self
+      .children()
+      .find_map(|child| child.find(matches, ancestors));
+    if found.is_none() {
+      ancestors.pop();
+    }
+    found
+  }
+
+  fn collect_images(
+    self,
+    requested: &mut HashSet<NodeKey>,
+    output: &mut HashMap<String, Uuid>,
+  ) {
+    match self {
+      Self::Block(Block::Image(image))
+      | Self::Inline(Inline::Image(image)) => {
+        let key = self.descriptor().0;
+        if requested.remove(&key) {
+          output.insert(key.into(), image.image_key);
+        }
+      }
+      // Inline images can only be direct children of paragraphs or real cells.
+      Self::Inline(_) => {}
+      _ => {
+        for child in self.children() {
+          child.collect_images(requested, output);
+          if requested.is_empty() {
+            break;
+          }
+        }
+      }
     }
   }
 
@@ -359,16 +395,80 @@ pub(crate) fn heading_page(
   (page.items, page.total)
 }
 
+pub(crate) fn image_keys_for_nodes(
+  body: &Document,
+  nodes: &[impl AsRef<str>],
+) -> HashMap<String, Uuid> {
+  let mut requested: HashSet<_> = nodes
+    .iter()
+    .filter_map(|key| {
+      NodeKey::try_from(key.as_ref().to_owned()).ok()
+    })
+    .collect();
+  let mut output = HashMap::new();
+  if !requested.is_empty() {
+    Node::Block(&body.0.root)
+      .collect_images(&mut requested, &mut output);
+  }
+  output
+}
+
+// Keep the original path for inherited colors and table header positions.
+// No sibling or ancestor subtrees are materialized.
+fn select<'a>(
+  body: &'a Document,
+  selection: Selection<'_>,
+  ancestors: &mut Vec<Node<'a>>,
+) -> Option<Node<'a>> {
+  let root = Node::Block(&body.0.root);
+  match selection {
+    Selection::Document => Some(root),
+    Selection::Node(key) => {
+      let key = NodeKey::try_from(key.to_owned()).ok()?;
+      root.find(&mut |n| n.descriptor().0 == key, ancestors)
+    }
+    Selection::SectionById { document_key, heading_id } => {
+      root.find(&mut |node| {
+        matches!(node, Node::Block(Block::Section { anchor: Some(anchor), .. })
+          if heading_uuid(document_key, &anchor.0) == heading_id)
+      }, ancestors)
+    }
+    Selection::Section { heading, occurrence } => {
+      let mut remaining = occurrence.get();
+      root.find(&mut |node| {
+        if node.descriptor().2 != Some(heading) {
+          return false;
+        }
+        remaining -= 1;
+        remaining == 0
+      }, ancestors)
+    }
+  }
+}
+
+fn selected_value(
+  body: &Document,
+  selection: Selection<'_>,
+) -> Result<Option<Value>> {
+  Ok(
+    select(body, selection, &mut Vec::new())
+      .map(Node::to_value)
+      .transpose()?,
+  )
+}
+
 pub(crate) fn section_by_id(
   document_key: Uuid,
   body: &Document,
   id: Uuid,
 ) -> Result<Option<Value>> {
-  let section = Node::Block(&body.0.root).find(&mut |node| {
-    matches!(node, Node::Block(Block::Section { anchor: Some(anchor), .. })
-      if heading_uuid(document_key, &anchor.0) == id)
-  });
-  Ok(section.map(Node::to_value).transpose()?)
+  selected_value(
+    body,
+    Selection::SectionById {
+      document_key,
+      heading_id: id,
+    },
+  )
 }
 
 pub(crate) fn nodes(
@@ -384,15 +484,7 @@ pub(crate) fn node(
   body: &Document,
   key: &str,
 ) -> Result<Option<Value>> {
-  let Ok(key) = NodeKey::try_from(key.to_owned()) else {
-    return Ok(None);
-  };
-  Ok(
-    Node::Block(&body.0.root)
-      .find(&mut |n| n.descriptor().0 == key)
-      .map(Node::to_value)
-      .transpose()?,
-  )
+  selected_value(body, Selection::Node(key))
 }
 
 pub(crate) fn section(
@@ -400,13 +492,11 @@ pub(crate) fn section(
   heading: &str,
   occurrence: std::num::NonZeroUsize,
 ) -> Result<Option<Value>> {
-  let mut remaining = occurrence.get();
-  let section = Node::Block(&body.0.root).find(&mut |node| {
-    if node.descriptor().2 != Some(heading) {
-      return false;
-    }
-    remaining -= 1;
-    remaining == 0
-  });
-  Ok(section.map(Node::to_value).transpose()?)
+  selected_value(
+    body,
+    Selection::Section {
+      heading,
+      occurrence,
+    },
+  )
 }

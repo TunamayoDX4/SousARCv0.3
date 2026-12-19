@@ -82,7 +82,7 @@ pub(super) fn visit(
   }
 }
 
-impl<'a> Renderer<'a> {
+impl<'a> Renderer<'a, '_> {
   pub(super) fn metadata(
     &self,
     root: Node<'a>,
