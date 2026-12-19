@@ -9,6 +9,7 @@ if (process.env.NO_COLOR) {
 
 export default defineConfig({
   testDir: './tests/e2e',
+  globalSetup: process.env.SOUSARC_TEST_CIMD_TUNNEL === '1' ? './tests/e2e/cimd-tunnel.ts' : undefined,
   workers: 1,
   timeout: 240_000,
   use: { ignoreHTTPSErrors: true, headless: true },

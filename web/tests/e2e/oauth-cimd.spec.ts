@@ -2,47 +2,87 @@ import { expect } from '@playwright/test'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
+import { setTimeout as delay } from 'node:timers/promises'
 import { book, test } from './editor-library.ts'
 import { seedImageDocument } from './document-resource-fixture.ts'
 
-const clientId = process.env.SOUSARC_TEST_CIMD_URL
-const withImages = process.env.SOUSARC_TEST_CIMD_IMAGES === '1'
-test.skip(!clientId, '公開HTTPSのCIMDにHTTPループバックの戻り先を登録した場合に実行')
+const tunnel = process.env.SOUSARC_TEST_CIMD_TUNNEL === '1'
+const callbackPath = process.env.SOUSARC_TEST_CIMD_CALLBACK_PATH || '/'
+test.skip(!process.env.SOUSARC_TEST_CIMD_URL && !tunnel, '公開 CIMD の URL または一時トンネルを指定した場合に実行')
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 
-for (const channel of ['external', 'mcp'] as const) {
-  test(`公開CIMDで ${channel} への同意・コード交換・更新・所有者による失効を確認する`, async ({ page, library, playwright }) => {
+function clientIdentifier() {
+  const url = process.env.SOUSARC_TEST_CIMD_URL
+  if (!url) throw Error('公開 CIMD の URL を取得できませんでした')
+  return url
+}
+
+if (tunnel) {
+  test('公開CIMDに登録していない戻り先と書き込み権限を拒否する', async ({ page, library }) => {
+    const params = {
+      client_id: clientIdentifier(), response_type: 'code', resource: library.url + '/api/v1/external',
+      redirect_uri: 'http://127.0.0.1:12345/', scope: 'documents:read',
+      code_challenge: randomBytes(32).toString('base64url'), code_challenge_method: 'S256',
+    }
+    for (const [override, error] of [
+      [{ redirect_uri: params.redirect_uri + 'unregistered' }, 'invalid_client'],
+      [{ scope: 'documents:write' }, 'invalid_scope'],
+    ] as const) {
+      const response = await page.request.get(library.url + '/oauth/authorize', {
+        params: { ...params, ...override }, maxRedirects: 0,
+      })
+      expect(response.status()).toBe(400)
+      expect(await response.json()).toMatchObject({ error })
+    }
+  })
+}
+
+const imageModes = tunnel ? [false, true] : [process.env.SOUSARC_TEST_CIMD_IMAGES === '1']
+const cases = ['external', 'mcp'].flatMap(channel => imageModes.map(withImages => ({ channel, withImages })))
+for (const { channel, withImages } of cases) {
+  const permissions = withImages ? '文書と画像' : '文書のみ'
+  test(`公開CIMDで ${channel} への同意・コード交換・更新・所有者による失効を確認する（${permissions}）`, async ({ page, library, playwright }) => {
+    const clientId = clientIdentifier()
+    if (!callbackPath.startsWith('/') || /[?#\\]/.test(callbackPath)) {
+      throw Error('SOUSARC_TEST_CIMD_CALLBACK_PATH には / で始まるパスだけを指定してください')
+    }
     const image = withImages ? await seedImageDocument(page, library.url) : undefined
-    const callbackPath = process.env.SOUSARC_TEST_CIMD_CALLBACK_PATH ?? '/'
     const state = randomBytes(32).toString('base64url')
     const verifier = randomBytes(32).toString('base64url')
     const listener = createServer()
-    listener.listen(0, '127.0.0.1')
-    await once(listener, 'listening')
     const client = await playwright.request.newContext({ baseURL: library.url, ignoreHTTPSErrors: true })
     try {
+      listener.listen(0, '127.0.0.1')
+      await once(listener, 'listening')
       const address = listener.address()
       if (!address || typeof address === 'string') throw Error('コールバックポートを取得できません')
       const redirect = `http://127.0.0.1:${address.port}${callbackPath}`
-      const callback = new Promise<URL>(resolve => listener.on('request', (req, res) => {
-        const url = new URL(req.url ?? '/', redirect)
+      const callback = new Promise<string>(resolve => listener.on('request', (req, res) => {
+        const url = URL.parse(req.url ?? '/', redirect)
+        const params = url?.searchParams
+        const code = params?.get('code')
+        if (req.method !== 'GET' || req.headers.host !== '127.0.0.1:' + address.port ||
+            url?.pathname !== callbackPath || !code || params?.get('iss') !== library.url || params.get('state') !== state) {
+          res.writeHead(400).end()
+          return
+        }
         res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }).end('SousARC')
-        if (url.pathname === callbackPath && url.searchParams.has('code')) resolve(url)
+        resolve(code)
       }))
       const resource = library.url + '/api/v1/' + channel
-      const query = new URLSearchParams({ response_type: 'code', client_id: clientId!, redirect_uri: redirect,
+      const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirect,
         code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
         scope: image ? 'documents:read images:read' : 'documents:read', resource, state })
-      await page.goto(library.url + '/oauth/authorize?' + query)
+      const consent = await page.goto(library.url + '/oauth/authorize?' + query)
+      expect(consent?.status(), '公開 CIMD の取得と認可要求の検証').toBe(200)
       await expect(page.getByText(/画像の読み取り（原本・縮小版）/)).toHaveCount(image ? 1 : 0)
       await page.getByLabel('対象の種類').selectOption('book')
       await page.getByLabel('対象の UUID').fill(book.key)
       await page.getByRole('button', { name: 'この対象へのアクセスを許可' }).click()
-      const params = (await callback).searchParams
-      expect(params.get('iss')).toBe(library.url)
-      expect(params.get('state') === state).toBe(true)
+      const code = await Promise.race([callback, delay(10_000, undefined, { ref: false })])
+      if (!code) throw Error('戻り先・iss・state が一致する認可コードを受信できませんでした')
       const exchange = await client.post('/oauth/token', { form: { grant_type: 'authorization_code',
-        code: params.get('code')!, code_verifier: verifier, client_id: clientId!, redirect_uri: redirect, resource } })
+        code, code_verifier: verifier, client_id: clientId, redirect_uri: redirect, resource } })
       expect(exchange.status()).toBe(200)
       const pair = await exchange.json()
       expect(pair.scope).toBe(query.get('scope'))
@@ -123,7 +163,7 @@ for (const channel of ['external', 'mcp'] as const) {
       }
       const checkRemoved = image && await storedImage(pair.access_token, image.saved.entry.key, image.bytes)
       const rotate = await client.post('/oauth/token', { form: {
-        grant_type: 'refresh_token', refresh_token: pair.refresh_token, client_id: clientId!, resource,
+        grant_type: 'refresh_token', refresh_token: pair.refresh_token, client_id: clientId, resource,
         ...(image && { scope: 'documents:read' }),
       } })
       expect(rotate.status()).toBe(200)
@@ -145,11 +185,11 @@ for (const channel of ['external', 'mcp'] as const) {
       })
       expect(revoked.status()).toBe(204)
       expect((await accessBook(updated.access_token)).status()).toBe(401)
-      expect((await client.post('/oauth/token', { form: { grant_type: 'refresh_token', refresh_token: updated.refresh_token, client_id: clientId!, resource } })).status()).toBe(400)
+      expect((await client.post('/oauth/token', { form: { grant_type: 'refresh_token', refresh_token: updated.refresh_token, client_id: clientId, resource } })).status()).toBe(400)
     } finally {
-      await client.dispose()
-      listener.closeAllConnections()
       listener.close()
+      listener.closeAllConnections()
+      await client.dispose()
     }
   })
 }
