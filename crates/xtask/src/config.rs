@@ -327,6 +327,12 @@ fn stage_config(
   let mut file = options
     .open(&path)
     .with_context(|| format!("Create {}", path.display()))?;
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    // The staged file is private. Set the exact final mode even with umask 077.
+    file.set_permissions(fs::Permissions::from_mode(0o640))?;
+  }
   file
     .write_all(text.as_bytes())
     .with_context(|| format!("Write {}", path.display()))?;
@@ -350,16 +356,17 @@ fn create_dirs(
     path.parent().context("Missing parent directory")?,
     created,
   )?;
-  let mut builder = fs::DirBuilder::new();
-  #[cfg(unix)]
-  {
-    use std::os::unix::fs::DirBuilderExt;
-    builder.mode(0o750);
-  }
-  builder
-    .create(path)
+  crate::build::create_private_dir(path)
     .with_context(|| format!("Create {}", path.display()))?;
   created.push(path.to_owned());
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(
+      path,
+      fs::Permissions::from_mode(0o750),
+    )?;
+  }
   Ok(())
 }
 

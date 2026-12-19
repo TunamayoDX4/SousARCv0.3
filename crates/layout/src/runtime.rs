@@ -2,7 +2,9 @@ use crate::{
   BuildInfo, Layout, Mode, Role, ServerArgs, absolute_root,
   check_path, signature,
 };
-use anyhow::{Context, Result, ensure};
+#[cfg(unix)]
+use anyhow::Context;
+use anyhow::{Result, ensure};
 use sousarc_startup::StartupError;
 use std::{
   env, fs,

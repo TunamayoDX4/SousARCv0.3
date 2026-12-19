@@ -2,7 +2,9 @@ use crate::{
   RollbackFailed, build, parent, permissions::Policy,
 };
 use anyhow::{Context, Result, bail, ensure};
-use sousarc_layout::{Layout, Role, check_path};
+use sousarc_layout::check_path;
+#[cfg(any(unix, test))]
+use sousarc_layout::{Layout, Role};
 use std::{
   fs, io,
   path::{Path, PathBuf},
@@ -186,13 +188,7 @@ fn make_parents(
         );
       }
     } else {
-      let mut builder = fs::DirBuilder::new();
-      #[cfg(unix)]
-      {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-      }
-      builder.create(&path)?;
+      crate::build::create_private_dir(&path)?;
       created.push(path.clone());
       policy.apply(root, &path)?;
     }

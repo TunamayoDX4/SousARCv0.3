@@ -18,6 +18,8 @@ enum Owner {
 
 #[derive(Clone, Copy, Debug)]
 struct Rule {
+  // Dedicated Windows roots inherit the owner's protected staging ACL.
+  #[cfg_attr(not(unix), allow(dead_code))]
   owner: Owner,
   directory: Option<u32>,
   file: Option<u32>,

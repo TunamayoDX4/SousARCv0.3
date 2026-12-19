@@ -5,9 +5,11 @@ mod plan;
 mod transaction;
 
 use crate::{build, compile, permissions::Policy};
+#[cfg(unix)]
+use anyhow::Context;
 #[cfg(not(target_os = "linux"))]
 use anyhow::bail;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use clap::{Args, ValueEnum};
 use inspect::installed;
 #[cfg(target_os = "linux")]
@@ -347,16 +349,18 @@ pub(crate) fn deploy(
   let system = root.parent().is_none();
   if system {
     #[cfg(target_os = "linux")]
-    ensure!(
-      nix::unistd::geteuid().is_root(),
-      "/ への配備・更新には root 権限が必要です。"
-    );
+    {
+      ensure!(
+        nix::unistd::geteuid().is_root(),
+        "/ への配備・更新には root 権限が必要です。"
+      );
+      ensure!(
+        options.from.is_some(),
+        "/ への配備には prepare の成果物を --from DIR で指定してください。"
+      );
+    }
     #[cfg(not(target_os = "linux"))]
     bail!("システムルートへの配置は Linux に対応しています。");
-    ensure!(
-      options.from.is_some(),
-      "/ への配備には prepare の成果物を --from DIR で指定してください。"
-    );
   } else {
     ensure!(
       options.from.is_none(),

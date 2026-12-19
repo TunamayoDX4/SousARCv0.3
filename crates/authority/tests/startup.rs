@@ -15,10 +15,7 @@ fn build_info_does_not_require_a_subcommand_or_runtime() {
   match option_env!("SOUSARC_BUILD_INFO_AUTHORITY") {
     Some(embedded) => {
       assert!(result.status.success(), "{stderr}");
-      assert_eq!(
-        result.stdout,
-        format!("{embedded}\n").as_bytes()
-      );
+      assert_eq!(result.stdout, embedded.as_bytes());
       assert!(stderr.is_empty());
     }
     None => {

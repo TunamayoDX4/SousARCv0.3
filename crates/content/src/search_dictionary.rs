@@ -17,7 +17,7 @@ use std::{
 use tokio::fs::{File, symlink_metadata};
 use tokio_util::io::ReaderStream;
 
-use crate::{PROGRAM, Upstream, api_error, upstream_response};
+use crate::{Upstream, api_error, upstream_response};
 
 #[derive(Clone)]
 pub(super) struct DictionaryMirror {
@@ -52,7 +52,7 @@ impl DictionaryMirror {
         .with_setting("content.search_dictionary")
         .with_target(dir.display())
         .with_note("辞書配信は権威サーバーに中継します。")
-        .warn(PROGRAM);
+        .warn(sousarc_layout::Role::Content.binary());
         Ok(None)
       }
     }

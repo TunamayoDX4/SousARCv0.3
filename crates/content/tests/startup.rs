@@ -12,7 +12,7 @@ fn invalid_worker_threads_reports_a_safe_repair_once() {
     let error =
       sousarc_transport::startup_runtime().unwrap_err();
     assert_eq!(
-      error.report("sousarc-content"),
+      error.report("sousarc-content-server"),
       ExitCode::FAILURE
     );
     process::exit(1);
@@ -31,7 +31,9 @@ fn invalid_worker_threads_reports_a_safe_repair_once() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(
       stderr
-        .matches("sousarc-content の起動に失敗しました。")
+        .matches(
+          "sousarc-content-server の起動に失敗しました。"
+        )
         .count(),
       1
     );
@@ -56,7 +58,7 @@ fn deployment_is_verified_before_runtime_initialization() {
   let stderr = String::from_utf8(output.stderr).unwrap();
   assert_eq!(
     stderr
-      .matches("sousarc-content の起動に失敗しました。")
+      .matches("sousarc-content-server の起動に失敗しました。")
       .count(),
     1
   );
@@ -84,10 +86,7 @@ fn build_info_does_not_require_a_deployment_or_runtime() {
     Some(embedded) => {
       assert!(output.status.success());
       assert!(output.stderr.is_empty());
-      assert_eq!(
-        output.stdout,
-        format!("{embedded}\n").as_bytes()
-      );
+      assert_eq!(output.stdout, embedded.as_bytes());
     }
     None => {
       assert_eq!(output.status.code(), Some(1));

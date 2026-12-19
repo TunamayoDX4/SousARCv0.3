@@ -37,7 +37,7 @@ pub(crate) fn stage_in(parent: &Path) -> Result<TempDir> {
     use std::os::unix::fs::PermissionsExt;
     builder.permissions(fs::Permissions::from_mode(0o700));
   }
-  builder
+  let stage = builder
     .prefix(".deploy.")
     .tempdir_in(parent)
     .with_context(|| {
@@ -45,7 +45,21 @@ pub(crate) fn stage_in(parent: &Path) -> Result<TempDir> {
         "Create staging directory in {}",
         parent.display()
       )
-    })
+    })?;
+  #[cfg(windows)]
+  crate::certs::restrict_stage(stage.path())?;
+  Ok(stage)
+}
+
+pub(crate) fn create_private_dir(dir: &Path) -> Result<()> {
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(dir)?;
+  }
+  #[cfg(not(unix))]
+  fs::create_dir(dir)?;
+  Ok(())
 }
 
 pub(crate) fn check_dist(dist: &Path) -> Result<()> {

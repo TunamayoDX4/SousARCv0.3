@@ -434,8 +434,6 @@ fn is_editor_path(path: &str) -> bool {
     })
 }
 
-const PROGRAM: &str = "sousarc-content";
-
 fn main() -> ExitCode {
   let args = Args::parse();
   let layout = match args.server.initialize(
@@ -444,15 +442,15 @@ fn main() -> ExitCode {
   ) {
     Ok(Some(layout)) => layout,
     Ok(None) => return ExitCode::SUCCESS,
-    Err(error) => return error.report(PROGRAM),
+    Err(error) => return error.report(Role::Content.binary()),
   };
   let runtime = match startup_runtime() {
     Ok(runtime) => runtime,
-    Err(error) => return error.report(PROGRAM),
+    Err(error) => return error.report(Role::Content.binary()),
   };
   match runtime.block_on(run(&layout)) {
     Ok(()) => ExitCode::SUCCESS,
-    Err(error) => error.report(PROGRAM),
+    Err(error) => error.report(Role::Content.binary()),
   }
 }
 

@@ -213,13 +213,13 @@ pub(super) fn ensure_directory(path: &Path) -> Result<()> {
       }
     }
     Err(error) if error.kind() == ErrorKind::NotFound => {
-      let mut directory = DirBuilder::new();
       #[cfg(unix)]
       {
         use std::os::unix::fs::DirBuilderExt;
-        directory.mode(0o700);
+        DirBuilder::new().mode(0o700).create(path)?;
       }
-      directory.create(path)?;
+      #[cfg(not(unix))]
+      DirBuilder::new().create(path)?;
     }
     Err(error) => return Err(error.into()),
   }
