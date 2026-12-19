@@ -61,6 +61,32 @@ pub(super) fn run(dest: &Path) -> Result<Report> {
   })
 }
 
+// Preview already holds the workspace lock and has read both service
+// settings. Do not reopen the deployment or take a second distribution lock.
+#[cfg(target_os = "linux")]
+pub(crate) fn preview_preflight(
+  root: &Path,
+  authority: Inspection,
+  content: Inspection,
+) -> Result<Report> {
+  let policy = Policy::new(false, &Role::ALL)?;
+  let configs = BTreeMap::from([
+    (Role::Authority, authority),
+    (Role::Content, content),
+  ]);
+  let mut report = Report::default();
+  for (&role, config) in &configs {
+    inspect(
+      &mut report,
+      &Layout::new(root, role),
+      &policy,
+      config,
+    );
+  }
+  cross_check(&mut report, &configs);
+  Ok(report)
+}
+
 fn inspect(
   report: &mut Report,
   layout: &Layout,

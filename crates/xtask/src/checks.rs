@@ -1,5 +1,7 @@
 //! Read-only diagnostics for the installed services and their settings.
 mod startup;
+#[cfg(target_os = "linux")]
+pub(crate) use startup::preview_preflight;
 mod systemd;
 
 use crate::display::{

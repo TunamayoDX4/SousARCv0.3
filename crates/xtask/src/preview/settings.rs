@@ -97,16 +97,19 @@ impl Preview {
       })?;
     }
     let authority_file = authority.config();
-    let authority_config = AuthorityFile::read(&authority)
-      .map_err(|e| {
-        let error = config_error(e, &authority_file);
-        if safe_path(&authority_file) == crate::display::HIDDEN
-        {
-          error.with_target(crate::display::HIDDEN)
-        } else {
-          error
-        }
-      })?;
+    let (authority_config, inspected) =
+      AuthorityFile::read_with_inspection(&authority).map_err(
+        |e| {
+          let error = config_error(e, &authority_file);
+          if safe_path(&authority_file)
+            == crate::display::HIDDEN
+          {
+            error.with_target(crate::display::HIDDEN)
+          } else {
+            error
+          }
+        },
+      )?;
     let postgres = matches!(
       authority_config.storage,
       Storage::Postgresql { .. }
@@ -124,33 +127,15 @@ impl Preview {
     }
 
     let content_file = content.config();
-    let config = ContentFile::read(&content_file)
-      .map_err(|e| config_error(e, &content_file))?
-      .content;
-    let auth = authority_config.authority;
+    let (_, config) =
+      ContentFile::read_with_inspection(&content_file)
+        .map_err(|e| config_error(e, &content_file))?;
     for (file, fields) in [
-      (
-        &authority_file,
-        &[
-          ("authority.cert", auth.cert),
-          ("authority.key", auth.key),
-          ("authority.client_ca", auth.client_ca),
-        ][..],
-      ),
-      (
-        &content_file,
-        &[
-          ("content.cert", config.cert),
-          ("content.key", config.key),
-          ("content.authority_ca", config.authority_ca),
-          ("content.client_cert", config.client_cert),
-          ("content.client_key", config.client_key),
-        ][..],
-      ),
+      (&authority_file, &inspected.tls),
+      (&content_file, &config.tls),
     ] {
-      for (setting, value) in fields {
-        let path = sousarc_transport::relative(file, value);
-        check_file(&path).map_err(|cause| {
+      for (setting, path) in fields {
+        check_file(path).map_err(|cause| {
           StartupError::new(
             PREFLIGHT,
             cause,
@@ -158,12 +143,28 @@ impl Preview {
           )
           .with_config(Path::new(&safe_path(file)))
           .with_setting(*setting)
-          .with_target(safe_path(&path))
+          .with_target(safe_path(path))
         })?;
       }
     }
 
     let mut listen = config.listen;
+    let failure = |cause| {
+      StartupError::new(
+      PREFLIGHT,
+      cause,
+      "cargo xtask check startup --dest DIR で問題のある項目を確認し、修正してください。",
+    ).with_target(safe_path(&self.root))
+    };
+    let report = crate::checks::preview_preflight(
+      &self.root, inspected, config,
+    )
+    .map_err(|error| {
+      failure(classified(&error, "起動構成を確認できません。"))
+    })?;
+    if report.failures > 0 {
+      return Err(failure(format!("設定・TLS・辞書・保存先の確認で {} 件の問題を検出しました。", report.failures)).into());
+    }
     if listen.ip().is_unspecified() {
       listen.set_ip(if listen.is_ipv4() {
         IpAddr::V4(Ipv4Addr::LOCALHOST)
@@ -226,11 +227,19 @@ mod tests {
       workspace: root.clone(),
       root,
     };
+    let certs = preview.root.join("certs");
+    crate::certs::generate(&certs)?;
     for layout in preview.layouts() {
       fs::create_dir_all(layout.bin())?;
       fs::write(layout.executable(), "test")?;
       fs::create_dir_all(layout.config_dir())?;
-      fs::write(layout.config_dir().join("valid.pem"), "test")?;
+      for entry in fs::read_dir(&certs)? {
+        let entry = entry?;
+        fs::copy(
+          entry.path(),
+          layout.config_dir().join(entry.file_name()),
+        )?;
+      }
     }
     let [authority, content] = preview.layouts();
     fs::write(
@@ -241,9 +250,9 @@ public_origin = "https://localhost:8443"
 rp_id = "localhost"
 [authority]
 listen = "127.0.0.1:9443"
-cert = "valid.pem"
-key = "valid.pem"
-client_ca = "valid.pem"
+cert = "authority.pem"
+key = "authority.key"
+client_ca = "client-ca.pem"
 [storage]
 driver = "fjall"
 "#,
@@ -254,11 +263,11 @@ driver = "fjall"
 [content]
 authority_url = "https://localhost:9443"
 listen = "0.0.0.0:8443"
-cert = "valid.pem"
-key = "valid.pem"
-authority_ca = "valid.pem"
-client_cert = "valid.pem"
-client_key = "valid.pem"
+cert = "web.pem"
+key = "web.key"
+authority_ca = "authority-ca.pem"
+client_cert = "client.pem"
+client_key = "client.key"
 "#,
     )?;
     Ok(preview)
@@ -279,7 +288,7 @@ client_key = "valid.pem"
       fs::write(
         authority.config(),
         original.replace(
-          "key = \"valid.pem\"",
+          "key = \"authority.key\"",
           &format!(
             "key = \"{}\"",
             name.replace('\x1B', "\\u001B")
@@ -296,7 +305,10 @@ client_key = "valid.pem"
 
       let key = authority.config_dir().join(name);
       fs::create_dir_all(key.parent().unwrap())?;
-      fs::write(&key, "test")?;
+      fs::copy(
+        authority.config_dir().join("authority.key"),
+        &key,
+      )?;
       let settings = preview.check_paths()?;
       assert!(!settings.postgres);
       assert_eq!(settings.https, "https://127.0.0.1:8443");

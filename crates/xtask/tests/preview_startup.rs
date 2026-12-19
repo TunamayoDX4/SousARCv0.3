@@ -46,6 +46,13 @@ impl Fixture {
       fs::write(root.join(file), "").unwrap();
     }
 
+    let cert_dir = root.join("certs");
+    success(
+      Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .current_dir(root)
+        .arg("dev-certs")
+        .arg(&cert_dir),
+    );
     let empty = root.join("uninstalled");
     directory(&fixture.deployment, 0o700);
     signature::stage_keys(
@@ -102,7 +109,11 @@ impl Fixture {
         ],
       };
       for name in certs {
-        write(&layout.tls().join(name), b"test TLS", 0o640);
+        write(
+          &layout.tls().join(name),
+          &fs::read(cert_dir.join(name)).unwrap(),
+          0o640,
+        );
       }
       if role == Role::Authority {
         directory(&layout.images(), 0o700);
@@ -1136,5 +1147,46 @@ fn preview_rejects_wrong_session_limits_before_stopping_units()
     assert_eq!(fs::read(&operations).unwrap(), before);
     fixture.assert_state(["active", "active"]);
   }
+  success(&mut fixture.command("stop", ""));
+}
+
+#[test]
+fn preview_rechecks_tls_and_cross_service_constraints_before_stop()
+ {
+  let fixture = Fixture::new();
+  success(&mut fixture.command("start", ""));
+  let operations = fixture.root().join("runtime/operations");
+  let before = fs::read(&operations).unwrap();
+  let layout = fixture.layout(Role::Content);
+  let config = layout.config();
+  let original = fs::read_to_string(&config).unwrap();
+  let client = layout.tls().join("client.key");
+  let pem = fs::read(&client).unwrap();
+  for invalid in [
+    original.replace("localhost:19443", "localhost:0"),
+    original.replace("127.0.0.1:18443", "127.0.0.1:19443"),
+    format!(
+      "{original}\n[authority]\nmax_relation_hops = 17\n"
+    ),
+    original.clone(),
+  ] {
+    write(&config, invalid.as_bytes(), 0o640);
+    if invalid == original {
+      write(
+        &client,
+        &fs::read(layout.tls().join("web.key")).unwrap(),
+        0o640,
+      );
+    }
+    for action in ["start", "restart", "deploy"] {
+      let error = diagnostic(
+        fixture.command(action, "").output().unwrap(),
+      );
+      assert!(error.contains("check startup"), "{error}");
+      assert_eq!(fs::read(&operations).unwrap(), before);
+      fixture.assert_state(["active", "active"]);
+    }
+  }
+  write(&client, &pem, 0o640);
   success(&mut fixture.command("stop", ""));
 }

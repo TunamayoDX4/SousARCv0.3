@@ -119,9 +119,16 @@ pub struct Content {
 
 impl ContentFile {
   pub fn read(file: &Path) -> Result<Self, StartupError> {
+    Self::read_with_inspection(file).map(|(config, _)| config)
+  }
+
+  /// Give preflight checks the exact inspection used by the service.
+  pub fn read_with_inspection(
+    file: &Path,
+  ) -> Result<(Self, Inspection), StartupError> {
     let config = settings::<Self>(file)?;
-    config.inspect(file)?;
-    Ok(config)
+    let inspection = config.inspect(file)?;
+    Ok((config, inspection))
   }
 
   fn inspect(
@@ -328,9 +335,17 @@ pub fn image_failure(file: &Path) -> StartupError {
 
 impl AuthorityFile {
   pub fn read(layout: &Layout) -> Result<Self, StartupError> {
+    Self::read_with_inspection(layout).map(|(config, _)| config)
+  }
+
+  /// Read once, including the layout-dependent database check.
+  pub fn read_with_inspection(
+    layout: &Layout,
+  ) -> Result<(Self, Inspection), StartupError> {
     let config = Self::read_for_maintenance(layout)?;
-    config.inspect_service(&layout.config())?;
-    Ok(config)
+    let inspection =
+      config.inspect_service(&layout.config())?;
+    Ok((config, inspection))
   }
 
   /// Maintenance must still work when the public origin or TLS paths
