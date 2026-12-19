@@ -5,12 +5,14 @@ pub use transport::respond;
 use axum::{http::HeaderMap, response::Response};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::{future::Future, pin::Pin};
 
 pub const SUPPORTED_VERSIONS: [&str; 2] =
   ["2025-11-25", "2025-06-18"];
 pub const VERSION_HEADER: &str = "mcp-protocol-version";
 pub const MAX_REQUEST_BYTES: usize = 128 * 1024;
 pub const MAX_SEARCH_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+pub const IMAGE_SIZE_ERROR: &str = "Image exceeds the response size limit. Use vision or the external REST API with separate authorization.";
 
 #[async_trait::async_trait]
 pub trait Service: Send + Sync {
@@ -32,11 +34,64 @@ pub trait Service: Send + Sync {
   fn tools_for(&self, _grant: &Self::Grant) -> Value {
     self.tools()
   }
+  /// Resources are discovered through tool results, never enumerated.
+  fn resources_for(&self, _grant: &Self::Grant) -> bool {
+    false
+  }
+  async fn read_resource(
+    &self,
+    _grant: Self::Grant,
+    _uri: String,
+  ) -> Result<Value, DispatchError> {
+    Err(RpcError(-32601, "Method not found").into())
+  }
   async fn call(
     &self,
     grant: Self::Grant,
     params: Map<String, Value>,
   ) -> Result<Value, RpcError>;
+
+  async fn prepare_call(
+    &self,
+    grant: Self::Grant,
+    params: Map<String, Value>,
+  ) -> Result<PreparedCall, DispatchError> {
+    Ok(self.call(grant, params).await?.into())
+  }
+}
+
+/// A credential can be revoked after initial authentication.
+pub enum DispatchError {
+  Rpc(RpcError),
+  Http(Response),
+}
+
+impl From<RpcError> for DispatchError {
+  fn from(error: RpcError) -> Self {
+    Self::Rpc(error)
+  }
+}
+
+/// Defer a session touch until the SDK has serialized a successful reply
+/// within the wire limit. A failed touch replaces the result with a tool error.
+pub type Completion =
+  Pin<Box<dyn Future<Output = Result<(), Value>> + Send>>;
+
+pub struct PreparedCall {
+  pub result: Value,
+  pub completion: Option<Completion>,
+  /// Return an actionable tool error on overflow. Legacy services use -32603.
+  pub overflow: Option<&'static str>,
+}
+
+impl From<Value> for PreparedCall {
+  fn from(result: Value) -> Self {
+    Self {
+      result,
+      completion: None,
+      overflow: None,
+    }
+  }
 }
 
 pub struct RpcError(pub i32, pub &'static str);

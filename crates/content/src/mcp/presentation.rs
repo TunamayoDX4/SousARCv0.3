@@ -18,9 +18,10 @@ pub(super) enum Format {
   Json,
   JsonMarkdown,
   Html,
+  Annotated,
 }
 
-fn prose(name: &str) -> bool {
+pub(super) fn prose(name: &str) -> bool {
   matches!(name, "get_document" | "get_section" | "get_node")
 }
 
@@ -29,7 +30,7 @@ impl Format {
     let mut choices =
       vec!["markdown", "text", "json", "json_markdown"];
     if prose(name) {
-      choices.push("html");
+      choices.extend(["html", "annotated"]);
     }
     json!({"type":"string","enum":choices,"default":if prose(name) {"markdown"} else {"json_markdown"}})
   }
@@ -43,6 +44,7 @@ impl Format {
       Self::Json => "json",
       Self::Html => "html",
       Self::Text => "text",
+      Self::Annotated => "annotated",
     })
   }
 }
@@ -62,7 +64,9 @@ impl Output {
       None if prose(&tool.name) => Format::Markdown,
       None => Format::JsonMarkdown,
     };
-    if format == Format::Html && !prose(&tool.name) {
+    if matches!(format, Format::Html | Format::Annotated)
+      && !prose(&tool.name)
+    {
       return Err(RpcError::INVALID_PARAMS);
     }
     let mut identifiers = Map::new();
@@ -95,6 +99,11 @@ impl Output {
     response: Response,
   ) -> Result<Value, RpcError> {
     if !response.status().is_success() {
+      if self.format == Format::Annotated
+        && response.status() == StatusCode::BAD_REQUEST
+      {
+        return Err(RpcError::INVALID_PARAMS);
+      }
       return Ok(domain_error(response).await);
     }
     if self.format == Format::JsonMarkdown
@@ -129,6 +138,9 @@ impl Output {
       Ok(bytes) => bytes,
       Err(_) => return Ok(oversized()),
     };
+    if self.format == Format::Annotated {
+      return annotated(&bytes).map(bounded);
+    }
     let (text, structured) = if prose(name)
       && self.format != Format::Json
     {
@@ -171,18 +183,84 @@ impl Output {
     if let Some(structured) = structured {
       result["structuredContent"] = structured;
     }
-    // The wire representation can be much larger than the upstream body:
-    // escaped text and the structured payload both count toward the limit.
-    if serde_json::to_writer(
-      Budget(MAX_SEARCH_RESPONSE_BYTES),
-      &result,
-    )
-    .is_err()
-    {
-      return Ok(oversized());
-    }
-    Ok(result)
+    Ok(bounded(result))
   }
+}
+
+fn annotated(bytes: &[u8]) -> Result<Value, RpcError> {
+  use std::fmt::Write;
+  let mut fields: Map<String, Value> =
+    serde_json::from_slice(bytes)
+      .map_err(|_| invalid_response())?;
+  let Some(Value::String(mut text)) = fields.remove("markdown")
+  else {
+    return Err(invalid_response());
+  };
+  if fields.len() != 5
+    || !fields.get("handle").is_some_and(Value::is_string)
+    || !fields.get("revision").is_some_and(Value::is_string)
+    || !fields.get("collapses").is_some_and(Value::is_array)
+  {
+    return Err(invalid_response());
+  }
+  let data = Value::Object(fields);
+  for style in
+    data["styles"].as_array().ok_or_else(invalid_response)?
+  {
+    let kind =
+      style["type"].as_str().ok_or_else(invalid_response)?;
+    let color =
+      style["color"].as_str().ok_or_else(invalid_response)?;
+    write!(text, "\n\n- `{kind}` `{color}`").unwrap();
+    for target in style["targets"]
+      .as_array()
+      .ok_or_else(invalid_response)?
+    {
+      let key = target.as_str().ok_or_else(invalid_response)?;
+      write!(text, " `{key}`").unwrap();
+    }
+  }
+  let mut blocks = vec![json!({"type":"text"})];
+  let images =
+    data["images"].as_array().ok_or_else(invalid_response)?;
+  for image in images {
+    let node = image["node_handle"]
+      .as_str()
+      .ok_or_else(invalid_response)?;
+    if let Some(uri) = image.get("uri") {
+      let uri = uri.as_str().ok_or_else(invalid_response)?;
+      write!(
+        text,
+        "\n\n- Image `{node}` — `asset_get` URI `{uri}`"
+      )
+      .unwrap();
+      blocks.push(
+        json!({"type":"resource_link","name":node,"uri":uri}),
+      );
+    }
+  }
+  if !images.is_empty() && blocks.len() == 1 {
+    text.push_str("\n\nRequest `images: links` for available image URIs if authorized.");
+  }
+  blocks[0]["text"] = Value::String(text);
+  let mut result = json!({});
+  result["content"] = Value::Array(blocks);
+  result["structuredContent"] = data;
+  Ok(result)
+}
+
+fn bounded(result: Value) -> Value {
+  // The wire representation can be much larger than the upstream body:
+  // escaped text and the structured payload both count toward the limit.
+  if serde_json::to_writer(
+    Budget(MAX_SEARCH_RESPONSE_BYTES),
+    &result,
+  )
+  .is_err()
+  {
+    return oversized();
+  }
+  result
 }
 
 struct Budget(usize);
@@ -203,10 +281,10 @@ pub(super) fn invalid_response() -> RpcError {
   RpcError(-32603, "Invalid document tool response")
 }
 
+pub(super) const SIZE_ERROR: &str = "Tool response exceeded the size limit. Request a smaller section, a narrower search, or a shorter listing.";
+
 fn oversized() -> Value {
-  tool_error(
-    "Tool response exceeded the size limit. Request a smaller section, a narrower search, or a shorter listing.",
-  )
+  tool_error(SIZE_ERROR)
 }
 
 pub(super) async fn domain_error(response: Response) -> Value {
@@ -230,6 +308,10 @@ pub(super) async fn domain_error(response: Response) -> Value {
         })
     });
   match code {
+    Some("response_too_large") => oversized(),
+    Some("revision_conflict") => tool_error(&format!(
+      "Document API returned HTTP {status} (revision_conflict). Reload the document and retry with the current revision."
+    )),
     Some("stale_cursor") => tool_error(&format!(
       "Document API returned HTTP {status} (stale_cursor). Retry from the first page."
     )),

@@ -24,9 +24,10 @@ fn output(
 
 #[test]
 fn capabilities_and_target_schemas_follow_the_grant() {
-  let basic = schema::tools(default_max_relation_hops(), false);
+  let basic =
+    schema::tools(default_max_relation_hops(), false, false);
   let browsing =
-    schema::tools(default_max_relation_hops(), true);
+    schema::tools(default_max_relation_hops(), true, false);
   let basic = basic["tools"].as_array().unwrap();
   let browsing = browsing["tools"].as_array().unwrap();
   assert_eq!(basic.len(), 9);
@@ -404,4 +405,164 @@ async fn index_contains_navigable_markdown_and_the_full_machine_page()
   assert!(text.contains(href));
   assert!(text.contains("Next cursor: `continue`"));
   assert_eq!(result["structuredContent"], index);
+}
+
+mod resources;
+
+#[test]
+fn annotated_inputs_are_exclusive_to_body_reads() {
+  let schema =
+    schema::tools(default_max_relation_hops(), true, true);
+  for tool in schema["tools"].as_array().unwrap() {
+    let name = tool["name"].as_str().unwrap();
+    let props = &tool["inputSchema"]["properties"];
+    if name == "asset_get" {
+      assert_eq!(
+        tool["inputSchema"]["required"],
+        json!(["uri"])
+      );
+      assert_eq!(props["variant"]["default"], "vision");
+      assert_eq!(props.as_object().unwrap().len(), 2);
+      continue;
+    }
+    let body = matches!(
+      name,
+      "get_document" | "get_node" | "get_section"
+    );
+    assert_eq!(
+      props["format"]["enum"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("annotated")),
+      body
+    );
+    for arg in
+      ["expand_collapses", "images", "expected_revision"]
+    {
+      assert_eq!(props.get(arg).is_some(), body);
+    }
+  }
+  for name in ["get_document", "get_section", "get_node"] {
+    let args = json!({"format":"annotated","session_code":"reader:YQ","expand_collapses":false,
+      "images":"links","expected_revision":"0"});
+    let mut request = tool(name, args.clone());
+    assert!(schema::validate(&request).is_ok());
+    assert!(
+      presentation::Output::prepare(&mut request).is_ok()
+    );
+    assert_eq!(Value::Object(request.arguments), args);
+  }
+  for (name, args) in [
+    ("get_index", json!({"format":"annotated"})),
+    (
+      "get_document",
+      json!({"format":"annotated","part":"metadata"}),
+    ),
+    ("get_document", json!({"format":"json","images":"none"})),
+    ("get_node", json!({"expand_collapses":false})),
+    (
+      "get_section",
+      json!({"heading":"title","expected_revision":"1"}),
+    ),
+    (
+      "get_document",
+      json!({"format":"annotated","expected_revision":"01"}),
+    ),
+    (
+      "get_document",
+      json!({"format":"annotated","expected_revision":1}),
+    ),
+    (
+      "get_document",
+      json!({"format":"annotated","expand_collapses":"true"}),
+    ),
+    (
+      "get_document",
+      json!({"format":"annotated","images":"all"}),
+    ),
+  ] {
+    assert_eq!(
+      schema::validate(&tool(name, args)).err().unwrap().0,
+      -32602
+    );
+  }
+}
+
+#[tokio::test]
+async fn annotated_result_preserves_metadata_and_links_each_available_insertion_once()
+ {
+  let mut data = json!({"handle":"AAAAAAAAAAA","revision":"7","markdown":"## One unique heading",
+    "styles":[{"type":"text_color","node_handle":"AAAAAAAAAAE","color":"#0066cc","targets":["AAAAAAAAAAI","AAAAAAAAAAM"]}],
+    "collapses":[{"node_handle":"AAAAAAAAAAQ","title":"Details","default_close":true,"omitted":true}],
+    "images":[]});
+  for node in ["AAAAAAAAAAU", "AAAAAAAAAAY", "AAAAAAAAAAc"] {
+    let mut image = json!({"node_handle":node,"type":"image","alt":"same image","element_description":"",
+      "image_key":"0193dea2-2bf5-7404-bc1e-d95f336cf09d"});
+    if node != "AAAAAAAAAAY" {
+      let uri = format!(
+        "sousarc://documents/AAAAAAAAAAA/revisions/7/images/{node}"
+      );
+      image["uri"] = json!(format!("{uri}/vision"));
+      image["stored_uri"] = json!(format!("{uri}/stored"));
+    }
+    data["images"].as_array_mut().unwrap().push(image);
+  }
+  let result = output(
+    "get_document",
+    json!({"format":"annotated","images":"links"}),
+  )
+  .render("get_document", Json(&data).into_response())
+  .await
+  .ok()
+  .unwrap();
+  data.as_object_mut().unwrap().remove("markdown");
+  assert_eq!(result["structuredContent"], data);
+  let content = result["content"].as_array().unwrap();
+  assert_eq!(content.len(), 3);
+  let text = content[0]["text"].as_str().unwrap();
+  for s in [
+    "One unique heading",
+    "text_color",
+    "#0066cc",
+    "AAAAAAAAAAI",
+    "AAAAAAAAAAM",
+    "asset_get",
+  ] {
+    assert!(text.contains(s));
+  }
+  assert_eq!(
+    result.to_string().matches("One unique heading").count(),
+    1
+  );
+  for (link, index) in content[1..].iter().zip([0, 2]) {
+    assert_eq!(link["type"], "resource_link");
+    assert_eq!(link["uri"], data["images"][index]["uri"]);
+    assert!(text.contains(link["uri"].as_str().unwrap()));
+  }
+  let error =
+    output("get_document", json!({"format":"annotated"}))
+      .render(
+        "get_document",
+        (
+          StatusCode::CONFLICT,
+          Json(json!({"error":"revision_conflict"})),
+        )
+          .into_response(),
+      )
+      .await
+      .ok()
+      .unwrap();
+  assert_eq!(error["isError"], true);
+  assert!(
+    error["content"][0]["text"]
+      .as_str()
+      .unwrap()
+      .contains("Reload")
+  );
+  assert!(
+    output("get_document", json!({"format":"annotated"}))
+      .render("get_document", Json(data).into_response())
+      .await
+      .is_err()
+  );
 }

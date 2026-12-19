@@ -15,7 +15,8 @@ use rmcp::{
     CallToolRequestParams, CallToolResponse, CallToolResult,
     ErrorCode, Implementation, ListToolsResult,
     PaginatedRequestParams, ProtocolVersion,
-    ServerCapabilities, ServerConfig,
+    ReadResourceRequestParams, ReadResourceResponse,
+    ReadResourceResult, ServerCapabilities, ServerConfig,
   },
   service::RequestContext,
   transport::streamable_http_server::{
@@ -37,6 +38,7 @@ const PROTOCOLS: &[ProtocolVersion] = &[
 enum Operation {
   List,
   Call(Map<String, Value>),
+  Read(String),
 }
 
 type Reply = oneshot::Sender<Result<Value, RpcError>>;
@@ -44,6 +46,7 @@ type Reply = oneshot::Sender<Result<Value, RpcError>>;
 #[derive(Clone)]
 struct Handler {
   name: &'static str,
+  resources: bool,
   dispatch: mpsc::Sender<(Operation, Reply)>,
 }
 
@@ -66,24 +69,26 @@ impl Handler {
       },
     )?;
     serde_json::from_value(value).map_err(|_| {
-      ErrorData::internal_error(
-        "Invalid tool service result",
-        None,
-      )
+      ErrorData::internal_error("Invalid service result", None)
     })
   }
 }
 
 impl ServerHandler for Handler {
   fn get_info(&self) -> ServerConfig {
-    ServerConfig::new(
-      ServerCapabilities::builder().enable_tools().build(),
-    )
-    .with_protocol_version(ProtocolVersion::V_2025_11_25)
-    .with_server_info(Implementation::new(
-      self.name,
-      env!("CARGO_PKG_VERSION"),
-    ))
+    let builder = ServerCapabilities::builder().enable_tools();
+    // rmcp's default list_resources returns an empty page when enabled.
+    let capabilities = if self.resources {
+      builder.enable_resources().build()
+    } else {
+      builder.build()
+    };
+    ServerConfig::new(capabilities)
+      .with_protocol_version(ProtocolVersion::V_2025_11_25)
+      .with_server_info(Implementation::new(
+        self.name,
+        env!("CARGO_PKG_VERSION"),
+      ))
   }
 
   fn supported_protocol_versions(
@@ -115,6 +120,19 @@ impl ServerHandler for Handler {
     }
     self
       .dispatch::<CallToolResult>(Operation::Call(params))
+      .await
+      .map(Into::into)
+  }
+
+  async fn read_resource(
+    &self,
+    request: ReadResourceRequestParams,
+    _: RequestContext<RoleServer>,
+  ) -> Result<ReadResourceResponse, ErrorData> {
+    self
+      .dispatch::<ReadResourceResult>(Operation::Read(
+        request.uri,
+      ))
       .await
       .map(Into::into)
   }
@@ -174,13 +192,15 @@ pub async fn respond<S: Service>(
     );
   }
 
-  let (bytes, id) = match envelope::validate(bytes) {
+  let resources = service.resources_for(&grant);
+  let (bytes, id) = match envelope::validate(bytes, resources) {
     Ok(valid) => valid,
     Err(error) => return error.into_response(),
   };
   let (dispatch, mut requests) = mpsc::channel(1);
   let handler = Handler {
     name: service.name(),
+    resources,
     dispatch,
   };
   let sdk = StreamableHttpService::new(
@@ -191,18 +211,45 @@ pub async fn respond<S: Service>(
   let http =
     sdk.handle(Request::from_parts(parts, Body::from(bytes)));
   tokio::pin!(http);
+  let mut completion = None;
+  let mut overflow = envelope::Overflow::Rpc(
+    "Tool response exceeded the size limit",
+  );
   let response = tokio::select! {
     response = &mut http => response,
     Some((op, reply)) = requests.recv() => {
       let result = match op {
         Operation::List => Ok(service.tools_for(&grant)),
-        Operation::Call(params) => service.call(grant, params).await,
+        Operation::Call(params) => {
+          service.prepare_call(grant, params).await.map(|call| {
+            completion = call.completion;
+            if let Some(message) = call.overflow {
+              overflow = envelope::Overflow::Tool(message);
+            }
+            call.result
+          })
+        }
+        Operation::Read(uri) => {
+          overflow = envelope::Overflow::Rpc(IMAGE_SIZE_ERROR);
+          service.read_resource(grant, uri).await
+        }
+      };
+      let result = match result {
+        Ok(value) => Ok(value),
+        Err(DispatchError::Rpc(error)) => Err(error),
+        Err(DispatchError::Http(response)) => return response,
       };
       let _ = reply.send(result);
       http.await
     }
   };
-  envelope::bounded_response(response.map(Body::new), id).await
+  envelope::bounded_response(
+    response.map(Body::new),
+    id,
+    completion,
+    overflow,
+  )
+  .await
 }
 
 fn http_config(

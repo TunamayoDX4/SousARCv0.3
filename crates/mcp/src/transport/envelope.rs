@@ -1,11 +1,12 @@
 //! Compatibility checks for the existing, bounded SousARC MCP endpoint.
 use crate::{
-  MAX_SEARCH_RESPONSE_BYTES, SUPPORTED_VERSIONS, VERSION_HEADER,
+  Completion, MAX_SEARCH_RESPONSE_BYTES, SUPPORTED_VERSIONS,
+  VERSION_HEADER,
 };
 use axum::{
   Json,
   body::{Body, Bytes, to_bytes},
-  http::{HeaderMap, StatusCode},
+  http::{HeaderMap, StatusCode, header},
   response::{IntoResponse, Response},
 };
 use rmcp::model::JsonRpcVersion2_0;
@@ -65,6 +66,7 @@ fn wide_id(id: &Value) -> bool {
 
 pub(super) fn validate(
   bytes: Bytes,
+  resources: bool,
 ) -> Result<(Bytes, Option<Value>), Rejection> {
   let invalid = || {
     rpc_error(
@@ -121,6 +123,13 @@ pub(super) fn validate(
   }
   let valid = match message.method.as_str() {
     "ping" | "tools/list" => clean,
+    "resources/list" if resources => clean,
+    "resources/read" if resources => params.is_some_and(|p| {
+      p.get("uri").is_some_and(Value::is_string)
+        && p
+          .keys()
+          .all(|k| matches!(k.as_str(), "uri" | "_meta"))
+    }),
     "tools/call" => params.is_some_and(|p| {
       p.get("name").is_some_and(Value::is_string)
         && p.get("arguments").is_none_or(Value::is_object)
@@ -191,36 +200,76 @@ fn rpc_error(
   )
 }
 
-pub(super) async fn bounded_response(
-  response: Response,
-  id: Option<Value>,
-) -> Response {
-  let (parts, body) = response.into_parts();
-  // Restoring a u64 can add up to 19 decimal digits to the SDK reply.
-  let id_growth = id
-    .as_ref()
-    .filter(|id| wide_id(id))
-    .map_or(0, |id| id.to_string().len() - 1);
-  let Ok(bytes) =
-    to_bytes(body, MAX_SEARCH_RESPONSE_BYTES - id_growth).await
-  else {
+pub(super) enum Overflow {
+  Tool(&'static str),
+  Rpc(&'static str),
+}
+
+fn tool_failure(id: Option<Value>, error: Value) -> Response {
+  let message = json!({"jsonrpc":"2.0","id":id,"result":error});
+  let bytes = serde_json::to_vec(&message).expect("valid JSON");
+  if bytes.len() > MAX_SEARCH_RESPONSE_BYTES {
     return rpc_error(
       StatusCode::OK,
       id,
       -32603,
-      "Tool response exceeded the size limit",
+      "Tool error exceeded the size limit",
     )
     .into_response();
+  }
+  ([(header::CONTENT_TYPE, "application/json")], bytes)
+    .into_response()
+}
+
+pub(super) async fn bounded_response(
+  response: Response,
+  id: Option<Value>,
+  completion: Option<Completion>,
+  overflow: Overflow,
+) -> Response {
+  let (mut parts, body) = response.into_parts();
+  let too_large = || match overflow {
+    Overflow::Tool(message) => {
+      tool_failure(id.clone(), crate::tool_error(message))
+    }
+    Overflow::Rpc(message) => {
+      rpc_error(StatusCode::OK, id.clone(), -32603, message)
+        .into_response()
+    }
   };
-  // rmcp 3.x stores numeric IDs in i64. Restore a wide unsigned ID on
-  // replies to the legacy requests adapted during validation.
-  if let Some(original) = id.filter(wide_id)
+  let Ok(mut bytes) =
+    to_bytes(body, MAX_SEARCH_RESPONSE_BYTES).await
+  else {
+    return too_large();
+  };
+  // rmcp stores numeric IDs in i64. Restore a wide unsigned ID before
+  // committing the read, checking the exact re-serialized response.
+  if let Some(original) = id.as_ref().filter(|id| wide_id(id))
     && let Ok(mut json) =
       serde_json::from_slice::<Value>(&bytes)
     && json.get("id").is_some()
   {
-    json["id"] = original;
-    return (parts.status, Json(json)).into_response();
+    json["id"] = original.clone();
+    bytes =
+      serde_json::to_vec(&json).expect("valid JSON").into();
+    if bytes.len() > MAX_SEARCH_RESPONSE_BYTES {
+      return too_large();
+    }
+    parts.headers.remove(header::CONTENT_LENGTH);
+  }
+  // A service result can still be rejected by rmcp. Check the actual
+  // envelope without allocating another copy of the document.
+  #[derive(Deserialize)]
+  struct Success {
+    #[serde(rename = "result")]
+    _result: serde::de::IgnoredAny,
+  }
+  if let Some(finish) = completion
+    && parts.status.is_success()
+    && serde_json::from_slice::<Success>(&bytes).is_ok()
+    && let Err(error) = finish.await
+  {
+    return tool_failure(id, error);
   }
   Response::from_parts(parts, Body::from(bytes))
 }

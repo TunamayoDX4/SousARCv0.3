@@ -1,5 +1,5 @@
 //! MCP discovery. Each schema describes the operations available to this grant.
-use super::presentation::Format;
+use super::presentation::{Format, prose};
 use crate::external::navigation::{
   DEFAULT_LIMIT, Include, MAX_LIMIT, RELATIONS,
 };
@@ -46,6 +46,18 @@ fn document_tool(
   let mut t =
     tool(name, description, properties, required, true);
   let s = &mut t["inputSchema"];
+  if prose(name) {
+    s["properties"]["expand_collapses"] =
+      json!({"type":"boolean","default":false});
+    s["properties"]["images"] = json!({"enum":["none","metadata","links"],"default":"metadata",
+      "description":"With annotated output, request image references or links for permitted images."});
+    s["properties"]["expected_revision"] =
+      json!({"type":"string","pattern":"^(0|[1-9][0-9]*)$"});
+    s["if"] = json!({"required":["format"],"properties":{"format":{"const":"annotated"}}});
+    s["then"] =
+      json!({"properties":{"part":{"const":"document"}}});
+    s["else"] = json!({"properties":{"expand_collapses":false,"images":false,"expected_revision":false}});
+  }
   if sessions {
     s["properties"]["session_code"] = code();
     s["anyOf"] = json!([{"required":["handle"]},{"required":["session_code"]}]);
@@ -125,6 +137,7 @@ fn session_tools() -> [Value; 2] {
 pub(super) fn tools(
   max_relation_hops: NonZeroU32,
   sessions: bool,
+  images: bool,
 ) -> Value {
   let include = json!({"type":"array","uniqueItems":true,"items":{"enum":[Include::Description, Include::Snippet]}});
   let hop_distance = json!({"type":"integer","minimum":1,"maximum":max_relation_hops});
@@ -199,6 +212,16 @@ pub(super) fn tools(
   if sessions {
     tools.extend(session_tools());
   }
+  if images {
+    tools.push(json!({
+      "name":"asset_get",
+      "description":"Read an image from an annotated document link. Defaults to vision even for a stored URI.",
+      "inputSchema":{"type":"object","additionalProperties":false,"required":["uri"],
+        "properties":{"uri":{"type":"string","format":"uri"},
+          "variant":{"enum":["vision","stored"],"default":"vision"}}},
+      "annotations":{"readOnlyHint":true,"openWorldHint":false}
+    }));
+  }
   json!({"tools":tools})
 }
 
@@ -210,6 +233,34 @@ pub(super) fn validate(
   let a = &tool.arguments;
   let has = |key: &str| a.contains_key(key);
   let invalid = sousarc_mcp::RpcError::INVALID_PARAMS;
+  if a.get("format").is_some_and(|v| v == "annotated") {
+    if !prose(&tool.name)
+      || a.get("part").is_some_and(|v| {
+        v != "document" || tool.name != "get_document"
+      })
+      || a
+        .get("expand_collapses")
+        .is_some_and(|v| !v.is_boolean())
+      || a.get("images").is_some_and(|v| {
+        !matches!(
+          v.as_str(),
+          Some("none" | "metadata" | "links")
+        )
+      })
+      || a.get("expected_revision").is_some_and(|v| {
+        !v.as_str().is_some_and(
+          sousarc_model::external::images::valid_revision,
+        )
+      })
+    {
+      return Err(invalid);
+    }
+  } else if has("expand_collapses")
+    || has("images")
+    || has("expected_revision")
+  {
+    return Err(invalid);
+  }
   for (key, v) in a {
     let nullable = tool.name == "search"
       && matches!(

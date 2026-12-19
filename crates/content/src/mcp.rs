@@ -1,4 +1,5 @@
 //! PAT/OAuth document tools and the legacy delegated-search endpoint.
+mod images;
 mod listings;
 mod presentation;
 mod schema;
@@ -12,7 +13,10 @@ use axum::{
   response::{IntoResponse, Response},
 };
 use serde_json::{Map, Value};
-use sousarc_mcp::{RpcError, Service, ToolCall, tool_error};
+use sousarc_mcp::{
+  DispatchError, PreparedCall, RpcError, Service, ToolCall,
+  tool_error,
+};
 
 pub(super) async fn rpc(
   State(up): State<Upstream>,
@@ -46,11 +50,30 @@ impl Service for Upstream {
   }
 
   fn tools(&self) -> Value {
-    schema::tools(self.max_relation_hops, false)
+    schema::tools(self.max_relation_hops, false, false)
   }
 
   fn tools_for(&self, grant: &Self::Grant) -> Value {
-    schema::tools(self.max_relation_hops, grant.sessions())
+    schema::tools(
+      self.max_relation_hops,
+      grant.sessions(),
+      grant.images(),
+    )
+  }
+
+  fn resources_for(&self, grant: &Self::Grant) -> bool {
+    grant.images()
+  }
+
+  async fn read_resource(
+    &self,
+    grant: Self::Grant,
+    uri: String,
+  ) -> Result<Value, DispatchError> {
+    if !grant.images() {
+      return Err(RpcError(-32601, "Method not found").into());
+    }
+    images::read(&grant, &uri, None).await
   }
 
   fn public_origin<'a>(
@@ -74,9 +97,39 @@ impl Service for Upstream {
     grant: Self::Grant,
     params: Map<String, Value>,
   ) -> Result<Value, RpcError> {
+    let call = self.prepare_call(grant, params).await.map_err(
+      |error| match error {
+        DispatchError::Rpc(error) => error,
+        DispatchError::Http(_) => {
+          RpcError(-32603, "Authorization failed")
+        }
+      },
+    )?;
+    if let Some(finish) = call.completion
+      && let Err(error) = finish.await
+    {
+      return Ok(error);
+    }
+    Ok(call.result)
+  }
+
+  async fn prepare_call(
+    &self,
+    grant: Self::Grant,
+    params: Map<String, Value>,
+  ) -> Result<PreparedCall, DispatchError> {
     let mut tool: ToolCall =
       serde_json::from_value(Value::Object(params))
         .map_err(|_| RpcError::INVALID_PARAMS)?;
+    if tool.name == "asset_get" {
+      let asset: images::Asset =
+        serde_json::from_value(Value::Object(tool.arguments))
+          .map_err(|_| RpcError::INVALID_PARAMS)?;
+      let mut call =
+        PreparedCall::from(asset.get(&grant).await?);
+      call.overflow = Some(sousarc_mcp::IMAGE_SIZE_ERROR);
+      return Ok(call);
+    }
     schema::validate(&tool)?;
     if !grant.sessions()
       && (matches!(
@@ -86,24 +139,36 @@ impl Service for Upstream {
     {
       return Ok(tool_error(
         "Document API returned HTTP 403 (sessions permission required).",
-      ));
+      ).into());
     }
     let output = presentation::Output::prepare(&mut tool)?;
     let mut response =
       external::invoke_mcp(&grant, &tool.name, tool.arguments)
         .await?;
+    if response.status() == axum::http::StatusCode::UNAUTHORIZED
+    {
+      return Err(DispatchError::Http(response));
+    }
     let pending = response
       .extensions_mut()
       .remove::<external::PendingSessionRead>();
-    let result = output.render(&tool.name, response).await?;
-    if result["isError"] != true
+    let mut call = PreparedCall::from(
+      output.render(&tool.name, response).await?,
+    );
+    call.overflow = Some(presentation::SIZE_ERROR);
+    if call.result["isError"] != true
       && let Some(read) = pending
-      && let Err(error) = grant.finish_read(read).await
     {
-      return Ok(
-        presentation::domain_error(error.into_response()).await,
-      );
+      call.completion = Some(Box::pin(async move {
+        match grant.finish_read(read).await {
+          Ok(()) => Ok(()),
+          Err(error) => Err(
+            presentation::domain_error(error.into_response())
+              .await,
+          ),
+        }
+      }));
     }
-    Ok(result)
+    Ok(call)
   }
 }

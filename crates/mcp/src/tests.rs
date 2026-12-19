@@ -157,3 +157,24 @@ async fn encoded_tool_response_fits_the_response_budget() {
   assert_eq!(reply["id"], -1);
   assert_eq!(reply["error"]["code"], -32603);
 }
+
+#[tokio::test]
+async fn tools_only_services_cannot_expose_resources() {
+  for version in SUPPORTED_VERSIONS {
+    let reply = rpc("reader", json!({"jsonrpc":"2.0","id":1,"method":"initialize",
+      "params":{"protocolVersion":version,"capabilities":{},"clientInfo":{"name":"test","version":"1"}}})).await;
+    assert_eq!(
+      reply["result"]["capabilities"],
+      json!({"tools":{}})
+    );
+    for (method, params) in [
+      ("resources/list", json!({})),
+      ("resources/read", json!({"uri":"sousarc://example"})),
+      ("resources/templates/list", json!({})),
+    ] {
+      let reply = rpc("reader", json!({"jsonrpc":"2.0","id":u64::MAX,"method":method,"params":params})).await;
+      assert_eq!(reply["id"], u64::MAX);
+      assert_eq!(reply["error"]["code"], -32601);
+    }
+  }
+}
