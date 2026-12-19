@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { crc32, deflateSync } from 'node:zlib'
 import type { AccountImage } from '../../src/images/types.ts'
+import type { LibraryCommand, LibraryResult } from '../../src/reader/libraryApi.ts'
 import type { EditableBody, SaveReceipt, TableNode, TextInlineNode } from '../../src/reader/types.ts'
 import { book, createPath, editPath, wire } from './editor-library.ts'
 import { json, type Pat, test } from './browsing-client.ts'
@@ -386,6 +387,27 @@ async function expectUnavailable(pat: Pat, path: string, uri: string, status: 40
   await expectToolFailure(pat.rpc('asset_get', { uri }), status === 404 ? /404/ : /Reload/)
 }
 
+async function libraryCommand(page: Page, origin: string, command: LibraryCommand) {
+  const bindings = await wire()
+  const reply = await page.request.post(origin + '/api/v1/library/command', {
+    headers: { ...headers(origin), 'Content-Type': 'application/msgpack' },
+    data: Buffer.from(bindings.encode_write('library', command)),
+  })
+  expect(reply.status(), command.action).toBe(200)
+  return bindings.decode('libraryResult', await reply.body()) as LibraryResult
+}
+
+test('委任対象のBookを削除すると既存の画像リンクからは取得できない', async ({ browse, library, page }) => {
+  const { saved } = await seed(page, library.url)
+  const pat = await browse.issue('removed-book', { images: true })
+  const { rest, links } = await readBoth(pat, await resolve(pat, saved), { images: 'links' })
+  const path = rest.images[0].uri!.slice(external.length)
+  expect((await pat.rest('GET', path)).status).toBe(200)
+  const { revision } = await libraryCommand(page, library.url, { action: 'check_delete', key: book.key })
+  await libraryCommand(page, library.url, { action: 'delete', key: book.key, revision, request_id: randomUUID() })
+  await expectUnavailable(pat, path, links[0].uri, 404)
+})
+
 test('リンクの使用時にBook・版・挿入位置・削除・PAT失効を再検査する', async ({ browse, library, page }) => {
   const { saved, body, image } = await seed(page, library.url)
   const pat = await browse.issue('recheck', { images: true })
@@ -409,16 +431,10 @@ test('リンクの使用時にBook・版・挿入位置・削除・PAT失効を�
     expect(json<Failure>(await pat.rpc('get_document', { handle, ...args })).error.code).toBe(-32602)
   }
 
-  const bindings = await wire()
-  const created = await page.request.post(library.url + '/api/v1/library/command', {
-    headers: { ...headers(library.url), 'Content-Type': 'application/msgpack' },
-    data: Buffer.from(bindings.encode_write('library', {
-      action: 'create_book', workshop_key: saved.entry.workshop, title: '別の本', id: 'other', request_id: randomUUID(),
-    })),
+  const other = await libraryCommand(page, library.url, {
+    action: 'create_book', workshop_key: saved.entry.workshop!, title: '別の本', id: 'other', request_id: randomUUID(),
   })
-  expect(created.status()).toBe(200)
-  const other = bindings.decode('libraryResult', await created.body()) as { entry: { key: string } }
-  const outside = await browse.issue('other', { images: true, bookKey: other.entry.key })
+  const outside = await browse.issue('other', { images: true, bookKey: other.entry!.key })
   await expectUnavailable(outside, path, uri, 404)
 
   // Remove the cover only. Two references to the very same asset survive.
