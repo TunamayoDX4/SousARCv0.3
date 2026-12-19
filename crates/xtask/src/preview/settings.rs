@@ -1,53 +1,16 @@
 use super::{PREFLIGHT, Preview, classified};
 use crate::display::{config_error, path as safe_path};
 use anyhow::Result;
-use serde::Deserialize;
+use sousarc_config::{AuthorityFile, ContentFile, Storage};
 use sousarc_layout::{
   BuildInfo, Layout, Mode, Role, check_path, signature,
 };
 use sousarc_startup::{StartupError, io_cause};
 use std::{
   fs::File,
-  net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+  net::{IpAddr, Ipv4Addr, Ipv6Addr},
   path::{Path, PathBuf},
 };
-
-#[derive(Deserialize)]
-struct AuthorityConfig {
-  authority: Authority,
-  storage: Storage,
-}
-
-#[derive(Deserialize)]
-struct Authority {
-  cert: PathBuf,
-  key: PathBuf,
-  client_ca: PathBuf,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "driver", rename_all = "lowercase")]
-enum Storage {
-  Fjall { path: Option<PathBuf> },
-  Postgresql,
-}
-
-#[derive(Deserialize)]
-struct ContentConfig {
-  content: Content,
-}
-
-#[derive(Deserialize)]
-struct Content {
-  listen: SocketAddr,
-  cert: PathBuf,
-  key: PathBuf,
-  authority_ca: PathBuf,
-  client_cert: PathBuf,
-  client_key: PathBuf,
-  ui_dir: Option<PathBuf>,
-  handle_store: Option<PathBuf>,
-}
 
 pub(super) struct Settings {
   pub(super) postgres: bool,
@@ -61,14 +24,6 @@ pub(super) fn check_managed_file(
     "管理パスにリンクまたは不正な経路があります。".to_owned()
   })?;
   check_file(path)
-}
-
-fn legacy_setting(file: &Path, setting: &str) -> StartupError {
-  StartupError::new(
-    PREFLIGHT,
-    "旧構成の設定項目が指定されています。",
-    "指定を削除し、配備ルート内の既定の配置を使用してください。",
-  ).with_config(Path::new(&safe_path(file))).with_setting(setting)
 }
 
 fn check_file(path: &Path) -> Result<(), String> {
@@ -142,21 +97,20 @@ impl Preview {
       })?;
     }
     let authority_file = authority.config();
-    let authority_config: AuthorityConfig =
-      sousarc_transport::settings(&authority_file)
-        .map_err(|e| config_error(e, &authority_file))?;
-    let postgres = match authority_config.storage {
-      Storage::Fjall { path } => {
-        if path.is_some() {
-          return Err(
-            legacy_setting(&authority_file, "storage.path")
-              .into(),
-          );
+    let authority_config = AuthorityFile::read(&authority)
+      .map_err(|e| {
+        let error = config_error(e, &authority_file);
+        if safe_path(&authority_file) == crate::display::HIDDEN
+        {
+          error.with_target(crate::display::HIDDEN)
+        } else {
+          error
         }
-        false
-      }
-      Storage::Postgresql => true,
-    };
+      })?;
+    let postgres = matches!(
+      authority_config.storage,
+      Storage::Postgresql { .. }
+    );
     if postgres {
       let file = self.database_env();
       check_managed_file(&file).map_err(|cause| {
@@ -170,20 +124,9 @@ impl Preview {
     }
 
     let content_file = content.config();
-    let content_config: ContentConfig =
-      sousarc_transport::settings(&content_file)
-        .map_err(|e| config_error(e, &content_file))?;
-    let config = content_config.content;
-    for (present, setting) in [
-      (config.ui_dir.is_some(), "content.ui_dir"),
-      (config.handle_store.is_some(), "content.handle_store"),
-    ] {
-      if present {
-        return Err(
-          legacy_setting(&content_file, setting).into(),
-        );
-      }
-    }
+    let config = ContentFile::read(&content_file)
+      .map_err(|e| config_error(e, &content_file))?
+      .content;
     let auth = authority_config.authority;
     for (file, fields) in [
       (
@@ -293,7 +236,11 @@ mod tests {
     fs::write(
       authority.config(),
       r#"
+[auth]
+public_origin = "https://localhost:8443"
+rp_id = "localhost"
 [authority]
+listen = "127.0.0.1:9443"
 cert = "valid.pem"
 key = "valid.pem"
 client_ca = "valid.pem"
@@ -305,6 +252,7 @@ driver = "fjall"
       content.config(),
       r#"
 [content]
+authority_url = "https://localhost:9443"
 listen = "0.0.0.0:8443"
 cert = "valid.pem"
 key = "valid.pem"

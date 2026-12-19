@@ -200,7 +200,7 @@ impl Fixture {
     write(
       &self.layout(Role::Authority).config(),
       format!(
-        "[authority]\nlisten = \"127.0.0.1:19443\"\ncert = \"tls/authority.pem\"\nkey = \"tls/authority.key\"\nclient_ca = \"tls/client-ca.pem\"\n[storage]\ndriver = {driver:?}\n"
+        "[auth]\npublic_origin = \"https://localhost:18443\"\nrp_id = \"localhost\"\n[authority]\nlisten = \"127.0.0.1:19443\"\ncert = \"tls/authority.pem\"\nkey = \"tls/authority.key\"\nclient_ca = \"tls/client-ca.pem\"\n[storage]\ndriver = {driver:?}\n"
       ).as_bytes(),
       0o640,
     );
@@ -1113,4 +1113,28 @@ fn invalid_preview_paths_are_masked_before_any_service_change()
     );
   }
   assert!(!fixture.root().join("runtime/operations").exists());
+}
+
+#[test]
+fn preview_rejects_wrong_session_limits_before_stopping_units()
+{
+  let fixture = Fixture::new();
+  success(&mut fixture.command("start", ""));
+  let operations = fixture.root().join("runtime/operations");
+  let before = fs::read(&operations).unwrap();
+  let config = fixture.layout(Role::Authority).config();
+  let invalid = fs::read_to_string(&config).unwrap().replace(
+    "[authority]", "[authority]\nsession_idle_seconds=90\nsession_max_idle_seconds=80");
+  write(&config, invalid.as_bytes(), 0o640);
+  for action in ["restart", "deploy", "start"] {
+    let error =
+      diagnostic(fixture.command(action, "").output().unwrap());
+    assert!(
+      error.contains("authority.session_idle_seconds"),
+      "{error}"
+    );
+    assert_eq!(fs::read(&operations).unwrap(), before);
+    fixture.assert_state(["active", "active"]);
+  }
+  success(&mut fixture.command("stop", ""));
 }

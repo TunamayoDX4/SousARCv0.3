@@ -97,12 +97,22 @@ pub(crate) fn execute(
       let settings = preview.check_paths()?;
       preview.check_unit_environments(&units, &settings)?;
       preview.verify_artifacts()?;
+      let probe_https = preview.probe_tools().is_ok()
+        && !settings.https.ends_with(":0");
       let result = (|| -> Result<()> {
         if matches!(action, PreviewAction::Restart) {
           preview.stop_all()?;
         }
         preview.start_selected([true, true], &settings)?;
-        preview.wait_for_state([true, true])
+        preview.wait_for_state([true, true])?;
+        if probe_https {
+          preview.check_https(&settings)?;
+        } else {
+          eprintln!(
+            "未確認  プレビューの HTTPS 応答。公開 CA、curl、固定ポートが必要です。"
+          );
+        }
+        Ok(())
       })();
       if let Err(error) = result {
         return report_failure(
@@ -220,14 +230,7 @@ fn probe_result(result: Result<u16, String>) -> String {
 }
 
 impl Preview {
-  fn deploy(
-    &self,
-    units: &[Unit; 2],
-    previous: [bool; 2],
-  ) -> Result<()> {
-    let settings = self.check_paths()?;
-    self.check_unit_environments(units, &settings)?;
-    self.check_running_binaries(units)?;
+  fn probe_tools(&self) -> Result<()> {
     let ca = self.ca();
     check_managed_file(&ca).map_err(|cause| {
       StartupError::new(
@@ -257,6 +260,18 @@ impl Preview {
         .into(),
       );
     }
+    Ok(())
+  }
+
+  fn deploy(
+    &self,
+    units: &[Unit; 2],
+    previous: [bool; 2],
+  ) -> Result<()> {
+    let settings = self.check_paths()?;
+    self.check_unit_environments(units, &settings)?;
+    self.check_running_binaries(units)?;
+    self.probe_tools()?;
     let pending = distribution::prepare_preview(&self.workspace, &self.root)
       .map_err(|error| StartupError::new(
         "プレビュー成果物の配備準備",
@@ -374,9 +389,22 @@ impl Preview {
   }
 
   fn check_https(&self, settings: &Settings) -> Result<()> {
-    const STAGE: &str = "デプロイ後の HTTPS 確認";
+    const STAGE: &str = "プレビューの HTTPS 確認";
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
+      let current = self.states()?;
+      if current.iter().any(|unit| unit.state == "failed") {
+        return Err(
+          state_failure(
+            STAGE,
+            &current,
+            [true, true],
+            "HTTPS の確認中にサービスが異常終了しました。",
+            "設定とサービスのログを確認してください。",
+          )
+          .into(),
+        );
+      }
       let response = self.response_code(&settings.https, "/");
       let api =
         self.response_code(&settings.https, "/api/v1/auth/me");
