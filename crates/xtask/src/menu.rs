@@ -26,10 +26,10 @@ use std::{
 use tui_input::Input as TextInput;
 
 pub(crate) fn run(root: &Path) -> Result<()> {
-  tui::run_job(&mut Menu::new(root), |_, task| match task {
+  tui::run_job(&mut Menu::new(root), |menu, task| match task {
     Some(Task::Check(check)) => results::show(check),
-    Some(task) => execute(root, task),
-    None => Ok(Flow::Done),
+    Some(task) => Ok(menu.finish(task, execute(root, task)?)),
+    None => Ok(Flow::Cancel),
   })
 }
 
@@ -78,6 +78,24 @@ impl<'a> Menu<'a> {
 
   fn page(&self) -> Page {
     *self.history.last().expect("menu root")
+  }
+
+  fn finish(&mut self, task: &Task, flow: Flow) -> Flow {
+    if flow != Flow::Done {
+      return flow;
+    }
+    let job = match task {
+      Task::Build(_) => Job::Compile,
+      Task::Deploy { .. } => Job::Deploy,
+      Task::Update(_) => Job::Update,
+      Task::Config(ConfigAction::Create { .. }) => Job::Create,
+      Task::Config(ConfigAction::Edit { .. }) => Job::Edit,
+      _ => unreachable!("not a menu operation"),
+    };
+    // Never return to a submitted form or reuse its destination.
+    *self = Self::new(self.root);
+    self.history.push(Page::Complete(job));
+    Flow::Back
   }
 
   fn index(&self, page: Page) -> usize {
@@ -300,7 +318,7 @@ impl<'a> Menu<'a> {
       Input(AuthorityUnit | ContentUnit) => {
         return Ok(Some(self.systemd()));
       }
-      Help => {
+      Complete(_) | Help => {
         self.history.pop();
         return Ok(None);
       }
@@ -350,6 +368,13 @@ impl View for Menu<'_> {
         }
         self.history.pop();
       }
+      KeyCode::Enter
+        if press
+          && page == Page::Home
+          && self.index(page) == page.len() - 1 =>
+      {
+        return Some(None);
+      }
       KeyCode::Enter if press => match self.advance() {
         Ok(Some(task)) => return Some(Some(task)),
         Ok(None) => {}
@@ -359,7 +384,9 @@ impl View for Menu<'_> {
         Page::Input(field) => {
           tui::edit(self.inputs.entry(field).or_default(), key);
         }
-        Page::Help | Page::Review => self.scroll.key(key.code),
+        Page::Help | Page::Review | Page::Complete(_) => {
+          self.scroll.key(key.code);
+        }
         _ => {
           let n = self.cursors.entry(page).or_default();
           match key.code {
@@ -413,6 +440,19 @@ impl View for Menu<'_> {
           Color::Reset,
         );
         "Enter コンパイル   Esc 戻る   ↑↓ スクロール"
+      }
+      Page::Complete(job) => {
+        self.scroll.draw(
+          frame,
+          body,
+          &format!(
+            "タスク({})は正常に終了しました",
+            job.title()
+          ),
+          Color::LightGreen,
+        );
+        frame.render_widget("Enter: OK", footer);
+        return;
       }
       Page::Help => {
         self.scroll.draw(frame, body, &self.help, Color::Reset);

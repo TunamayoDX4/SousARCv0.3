@@ -124,7 +124,7 @@ pub(crate) fn manage(action: &ConfigAction) -> Result<Flow> {
   };
   let files = match decision {
     Decision::Back => return Ok(Flow::Back),
-    Decision::Cancel => return Ok(Flow::Done),
+    Decision::Cancel => return Ok(Flow::Cancel),
     Decision::Accept(files) => files,
   };
   if let Some(root) =

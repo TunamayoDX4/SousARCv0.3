@@ -163,7 +163,7 @@ pub(crate) fn generate(
         wizard::Navigation::Save => {
           form.save().map(|()| tui::Flow::Done)
         }
-        _ => Ok(tui::Flow::Done),
+        _ => Ok(tui::Flow::Cancel),
       },
     );
   }

@@ -3,7 +3,9 @@ use ratatui::{
   Terminal,
   backend::TestBackend,
   crossterm::event::{
-    KeyCode::{Backspace, Char, Down, End, Enter, Esc, Home},
+    KeyCode::{
+      Backspace, Char, Down, End, Enter, Esc, Home, Up,
+    },
     KeyEvent, KeyModifiers,
   },
 };
@@ -32,6 +34,62 @@ fn submit(menu: &mut Menu<'_>, text: &str) -> Option<Task> {
 
 fn menu() -> Menu<'static> {
   Menu::new(Path::new("source"))
+}
+
+#[test]
+fn success_waits_for_enter_then_starts_a_fresh_menu()
+-> Result<()> {
+  let mut m = menu();
+  navigate(&mut m, &[Enter, Down, Enter]);
+  submit(&mut m, "配備先");
+  navigate(&mut m, &[Down, Enter, Down]);
+  let task = press(&mut m, Enter).flatten().unwrap();
+  assert_eq!(m.finish(&task, Flow::Done), Flow::Back);
+  assert_eq!(m.page(), Page::Complete(Job::Deploy));
+
+  let mut term = Terminal::new(TestBackend::new(60, 10))?;
+  term.draw(|frame| m.draw(frame))?;
+  let screen = term
+    .backend()
+    .buffer()
+    .content()
+    .iter()
+    .map(|c| c.symbol())
+    .collect::<String>()
+    .replace(' ', "");
+  assert!(screen.contains("■正常終了■"));
+  assert!(
+    screen.contains("タスク(新規展開)は正常に終了しました")
+  );
+  assert!(screen.contains("Enter:OK"));
+
+  navigate(&mut m, &[Down, Char(' ')]);
+  assert_eq!(m.page(), Page::Complete(Job::Deploy));
+  navigate(&mut m, &[Enter]);
+  assert_eq!(m.page(), Page::Home);
+  assert!(m.inputs.is_empty());
+  assert!(m.cursors.is_empty());
+  navigate(&mut m, &[Enter, Enter, Enter, Enter, Enter]);
+  let build = press(&mut m, Enter).flatten().unwrap();
+  assert_eq!(m.finish(&build, Flow::Done), Flow::Back);
+  assert_eq!(m.page(), Page::Complete(Job::Compile));
+  navigate(&mut m, &[Enter]);
+  navigate(&mut m, &[End]);
+  assert_eq!(Page::Home.options()[m.index(Page::Home)], "終了");
+  assert!(matches!(press(&mut m, Enter), Some(None)));
+  Ok(())
+}
+
+#[test]
+fn back_and_cancel_do_not_report_success() {
+  let mut m = menu();
+  navigate(&mut m, &[Enter, End, Enter]);
+  let task = submit(&mut m, "root").unwrap();
+  assert_eq!(m.finish(&task, Flow::Back), Flow::Back);
+  assert_eq!(m.page(), Page::Input(Field::Path(Job::Update)));
+  assert_eq!(m.path(Job::Update), Path::new("root"));
+  assert_eq!(m.finish(&task, Flow::Cancel), Flow::Cancel);
+  assert_eq!(m.page(), Page::Input(Field::Path(Job::Update)));
 }
 
 #[test]
@@ -214,7 +272,7 @@ fn help_includes_nested_arguments_and_handles_narrow_displays()
   let mut m = menu();
   let mut backend = Terminal::new(TestBackend::new(25, 10))?;
   for steps in [
-    &[End, Enter][..],
+    &[End, Up, Enter][..],
     &[End],
     &[Esc, Home, Enter, Enter],
     &[Enter, Enter],

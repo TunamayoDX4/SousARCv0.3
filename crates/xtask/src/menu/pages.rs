@@ -111,6 +111,7 @@ pub(super) enum Page {
   Scope,
   Input(Field),
   Review,
+  Complete(Job),
   Help,
 }
 
@@ -129,6 +130,7 @@ impl Page {
       Self::Scope => Job::Systemd.title(),
       Self::Input(field) => field.job().title(),
       Self::Review => "コンパイル内容の確認",
+      Self::Complete(_) => "■正常終了■",
       Self::Help => "引数一覧",
     }
   }
@@ -160,7 +162,7 @@ impl Page {
   pub(super) fn options(self) -> &'static [&'static str] {
     match self {
       Self::Home => {
-        &["ビルド・展開", "管理", "検証", "引数一覧"]
+        &["ビルド・展開", "管理", "検証", "引数一覧", "終了"]
       }
       Self::Delivery => {
         &["SousARCのコンパイル", "新規展開", "アップデート"]
@@ -201,6 +203,7 @@ impl Page {
       Self::Resources
       | Self::Input(_)
       | Self::Review
+      | Self::Complete(_)
       | Self::Help => &[],
     }
   }

@@ -513,7 +513,7 @@ pub(crate) fn deploy(
     &title,
   )? {
     Decision::Back => return Ok(Flow::Back),
-    Decision::Cancel => return Ok(Flow::Done),
+    Decision::Cancel => return Ok(Flow::Cancel),
     Decision::Accept(files) => files,
   };
   drop(read);

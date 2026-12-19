@@ -92,7 +92,7 @@ impl View for Results {
           return Some(Action::Retry);
         }
         KeyCode::Char('c' | 'C') if tui::control(key) => {
-          return Some(Action::Return(Flow::Done));
+          return Some(Action::Return(Flow::Cancel));
         }
         _ => {}
       }
