@@ -107,12 +107,11 @@ pub(crate) struct Options {
 
 pub(crate) fn verify(dest: &Path) -> Result<()> {
   verified(dest, |root, found| {
-    for (&role, info) in found {
+    for (&role, info) in &found.roles {
       report(role.binary(), info);
-      if role == Role::Content {
-        let web = Layout::new(root, role).web_info();
-        report("web", &BuildInfo::read(&web, role)?);
-      }
+    }
+    if let Some(web) = &found.web {
+      report("web", web);
     }
     println!("配備の検証に成功しました  {}", root.display());
     Ok(())
@@ -123,20 +122,17 @@ pub(crate) fn verify(dest: &Path) -> Result<()> {
 /// record and the files checked by startup diagnostics.
 pub(crate) fn verified<T>(
   dest: &Path,
-  inspect: impl FnOnce(
-    &Path,
-    &std::collections::BTreeMap<Role, BuildInfo>,
-  ) -> Result<T>,
+  inspect: impl FnOnce(&Path, &inspect::Installed) -> Result<T>,
 ) -> Result<T> {
   let root = absolute_root(dest)?;
   let _guard = Destination::read_lock(&root)?;
   let found = installed(&root, true)?;
   ensure!(
-    !found.is_empty(),
+    !found.roles.is_empty(),
     "配備済みのサーバーがありません {}",
     root.display()
   );
-  let roles: Vec<_> = found.keys().copied().collect();
+  let roles: Vec<_> = found.roles.keys().copied().collect();
   let scratch = scratch(root.parent().is_none())?;
   // Also validate private/public key pair consistency as the installer.
   signature::stage_keys(&root, scratch.path(), &roles)?;
@@ -473,6 +469,7 @@ pub(crate) fn deploy(
   )?;
   ensure!(
     found
+      .roles
       .values()
       .all(|info| info.build.mode == selection.mode),
     "開発用と本番用を同じ配備先に混在できません。"
@@ -498,6 +495,16 @@ pub(crate) fn deploy(
       role.name(),
       if release { "Release" } else { "Debug" }
     ));
+  }
+  if !system
+    && let Some(web) = selection.web
+    && selection.servers.contains(&(Role::Content, !web))
+  {
+    title.push_str(if web {
+      "  Web (Release)"
+    } else {
+      "  Web (Debug)"
+    });
   }
   let revisions = match settings::deployment(
     &root,
@@ -546,8 +553,9 @@ pub(crate) fn prepare_preview(
   let dest = Destination::open(root, false)?;
   let found = installed(&dest.root, true)?;
   ensure!(
-    found.len() == 2
+    found.roles.len() == 2
       && found
+        .roles
         .values()
         .all(|info| info.build.mode == Mode::Development),
     "両サーバーが揃った開発用ルートを指定してください。"

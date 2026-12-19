@@ -70,7 +70,9 @@ impl Selection {
     let roles = match (options.target, &supplied, update) {
       (Some(target), _, _) => target.roles().to_vec(),
       (_, Some(prepared), _) => prepared.clone(),
-      (None, None, true) => existing.keys().copied().collect(),
+      (None, None, true) => {
+        existing.roles.keys().copied().collect()
+      }
       (None, None, false) => Role::ALL.to_vec(),
     };
     ensure!(
@@ -86,13 +88,13 @@ impl Selection {
     for role in &roles {
       if update {
         ensure!(
-          existing.contains_key(role),
+          existing.roles.contains_key(role),
           "{} は未配置です。先に deploy してください。",
           role.name()
         );
       } else {
         ensure!(
-          !existing.contains_key(role),
+          !existing.roles.contains_key(role),
           "{} は配置済みです。update を使用してください。",
           role.name()
         );
@@ -100,7 +102,9 @@ impl Selection {
     }
     let mode = match (supplied.is_some(), operation) {
       (true, _) => Mode::System,
-      (_, Operation::Update) => existing[&roles[0]].build.mode,
+      (_, Operation::Update) => {
+        existing.roles[&roles[0]].build.mode
+      }
       (_, Operation::Install { debug: true }) => {
         Mode::Development
       }
@@ -129,6 +133,7 @@ impl Selection {
     let release = |role: &Role| {
       force_release
         || existing
+          .roles
           .get(role)
           .is_some_and(|info| info.build.release)
     };
@@ -145,9 +150,13 @@ impl Selection {
         .iter()
         .map(|&role| (role, release(&role)))
         .collect(),
-      web: roles
-        .contains(&Role::Content)
-        .then(|| release(&Role::Content)),
+      web: roles.contains(&Role::Content).then(|| {
+        force_release
+          || existing.web.as_ref().map_or_else(
+            || release(&Role::Content),
+            |info| info.build.release,
+          )
+      }),
       roles,
       complete: true,
     }
@@ -175,11 +184,12 @@ pub(super) fn stage_installation(
   }
   ensure!(
     existing
+      .roles
       .values()
       .all(|info| info.build.mode == selection.mode),
     "開発用と本番用を同じ配備先に混在できません。"
   );
-  if !system && existing.is_empty() {
+  if !system && existing.roles.is_empty() {
     for entry in fs::read_dir(root)? {
       let name = entry?.file_name();
       ensure!(
@@ -194,7 +204,7 @@ pub(super) fn stage_installation(
     .into_iter()
     .filter(|role| {
       dev
-        || existing.contains_key(role)
+        || existing.roles.contains_key(role)
         || selection.roles.contains(role)
     })
     .collect();
@@ -203,7 +213,7 @@ pub(super) fn stage_installation(
     .roles
     .iter()
     .copied()
-    .filter(|role| !existing.contains_key(role))
+    .filter(|role| !existing.roles.contains_key(role))
     .collect();
   if let Some(workspace) = workspace {
     let plan = compile::Plan {
@@ -251,7 +261,7 @@ pub(super) fn stage_installation(
     initial_files(root, staged, &fresh, &mut entries)?;
   }
   signature::stage_keys(root, staged, &selection.roles)?;
-  if existing.is_empty() {
+  if existing.roles.is_empty() {
     add(
       &mut entries,
       Layout::new("", Role::Authority).keys(),
@@ -341,7 +351,7 @@ fn check_revisions(
       role.name()
     );
     ensure!(
-      !existing.contains_key(&role)
+      !existing.roles.contains_key(&role)
         || revision.source.original.is_some(),
       "{} の配備済みの設定がありません。",
       role.name()
@@ -385,7 +395,16 @@ fn initial_files(
   for role in Role::ALL {
     let tls = Layout::new("", role).tls();
     if stage.join(&tls).is_dir() {
-      add(entries, tls, false);
+      if present(&root.join(&tls))? {
+        // A role using external TLS can already have a directory, even
+        // before the other role requests its first development suite.
+        // Add only generated files and never replace existing material.
+        for file in fs::read_dir(stage.join(&tls))? {
+          add(entries, tls.join(file?.file_name()), false);
+        }
+      } else {
+        add(entries, tls, false);
+      }
     }
   }
   for &role in roles {
@@ -485,7 +504,7 @@ mod tests {
     let dest = Destination::open(root.to_owned(), true)?;
     let existing = installed(root, true)?;
     let selection = Selection::full(
-      if existing.is_empty() {
+      if existing.roles.is_empty() {
         "deploy"
       } else {
         "update"
@@ -627,7 +646,7 @@ mod tests {
   -> Result<()> {
     let root = Scratch(tempfile::tempdir()?);
     let path = root.path();
-    let existing = Installed::new();
+    let existing = Installed::default();
     let authority = || draft(path, Role::Authority, "# new\n");
     let content = || draft(path, Role::Content, "# new\n");
     assert!(

@@ -457,3 +457,66 @@ fn noninteractive_updates_refuse_repairs_before_the_build() {
   p.ok(&["check", "config", "app"]);
   p.ok(&["check", "ssdf", "--dest", "app"]);
 }
+
+#[test]
+fn update_inherits_a_separately_built_web_profile() {
+  let p = Project::new();
+  let layout = Layout::new(p.root().join("app"), Role::Content);
+  let web = || {
+    BuildInfo::read(&layout.web_info(), Role::Content)
+      .unwrap()
+      .build
+      .release
+  };
+  p.ok(&["dev-build", "servers", "--release", "--dest", "app"]);
+  p.ok(&["dev-build", "web", "--dest", "app"]);
+  assert!(!web());
+  p.ok(&["update", "--dest", "app"]);
+  assert!(
+    BuildInfo::read(&layout.build_info(), Role::Content)
+      .unwrap()
+      .build
+      .release
+  );
+  assert!(!web());
+  p.ok(&["update", "--dest", "app", "--release"]);
+  assert!(web());
+}
+
+#[test]
+fn adding_debug_service_preserves_external_tls_and_adds_only_new_files()
+ {
+  let p = Project::new();
+  let root = p.root().join("external");
+  let a = Layout::new(&root, Role::Authority);
+  let c = Layout::new(&root, Role::Content);
+  p.ok(&[
+    "config",
+    "create",
+    "authority",
+    "--dest",
+    "external",
+    "--defaults",
+  ]);
+  let text = fs::read_to_string(a.config())
+    .unwrap()
+    .replace("tls/", "other/");
+  fs::write(a.config(), &text).unwrap();
+  p.ok(&[
+    "deploy",
+    "authority",
+    "--debug",
+    "--dest",
+    "external",
+  ]);
+  assert!(a.tls().is_dir());
+  assert!(!a.tls().join("authority.pem").exists());
+  let own = a.tls().join("operator.pem");
+  fs::write(&own, "keep").unwrap();
+  p.ok(&["deploy", "content", "--debug", "--dest", "external"]);
+  assert_eq!(fs::read_to_string(a.config()).unwrap(), text);
+  assert_eq!(fs::read_to_string(&own).unwrap(), "keep");
+  assert!(a.tls().join("authority.pem").is_file());
+  assert!(c.tls().join("web.pem").is_file());
+  p.ok(&["verify", "--dest", "external"]);
+}

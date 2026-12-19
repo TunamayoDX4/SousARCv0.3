@@ -116,6 +116,17 @@ impl Output {
     stage: TempDir,
     paths: &[PathBuf],
   ) -> Result<()> {
+    self.publish_with(stage, paths, |from, to| {
+      fs::rename(from, to)
+    })
+  }
+
+  fn publish_with(
+    &self,
+    stage: TempDir,
+    paths: &[PathBuf],
+    rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+  ) -> Result<()> {
     let backup = stage.path().join("previous");
     fs::create_dir(&backup)?;
     for relative in paths {
@@ -143,35 +154,42 @@ impl Output {
         let to = self.root.join(relative);
         let had_previous = to.try_exists()?;
         if had_previous {
-          fs::rename(&to, backup.join(relative))?;
+          rename(&to, &backup.join(relative))?;
         }
         moved.push((relative, had_previous, false));
-        fs::rename(stage.path().join(relative), &to)?;
+        rename(&stage.path().join(relative), &to)?;
         moved.last_mut().unwrap().2 = true;
       }
       Ok(())
     })();
     if let Err(error) = result {
+      let mut failed = Vec::new();
       for (relative, had_previous, installed) in
         moved.into_iter().rev()
       {
         let to = self.root.join(relative);
         let restored = (|| -> Result<()> {
           if installed {
-            fs::rename(&to, stage.path().join(relative))?;
+            rename(&to, &stage.path().join(relative))?;
           }
           if had_previous {
-            fs::rename(backup.join(relative), &to)?;
+            rename(&backup.join(relative), &to)?;
           }
           Ok(())
         })();
         if let Err(restore_error) = restored {
-          let saved = stage.keep();
-          return Err(error.context(format!(
-            "Could not restore previous artifacts ({restore_error}); backups in {}",
-            saved.display()
-          )));
+          failed.push(format!(
+            "{} ({restore_error})",
+            to.display()
+          ));
         }
+      }
+      if !failed.is_empty() {
+        let saved = stage.keep();
+        return Err(error.context(format!(
+          "復元できなかったコンパイル成果物\n{}\n退避先  {}",
+          failed.join("\n"), saved.display()
+        )).context(crate::RollbackFailed));
       }
       return Err(error.context("Publish compile artifacts"));
     }
@@ -194,4 +212,49 @@ fn validate_tree(path: &Path) -> Result<()> {
     );
   }
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn one_failed_restore_does_not_prevent_other_restores()
+  -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("artifacts");
+    let output = Output::open(temp.path(), &root)?;
+    let stage = output.stage()?;
+    let backup = stage.path().join("previous");
+    let files =
+      [PathBuf::from("authority"), PathBuf::from("content")];
+    for file in &files {
+      fs::write(root.join(file), "old")?;
+      fs::write(stage.path().join(file), "new")?;
+    }
+    let error = output
+      .publish_with(stage, &files, |from, to| {
+        if to == root.join("content") {
+          return Err(std::io::Error::other(
+            "simulated publication and recovery errors",
+          ));
+        }
+        fs::rename(from, to)
+      })
+      .unwrap_err();
+    assert!(error.is::<crate::RollbackFailed>());
+    assert!(format!("{error:#}").contains("content"));
+    assert!(format!("{error:#}").contains(
+      &backup.parent().unwrap().display().to_string()
+    ));
+    assert_eq!(
+      fs::read_to_string(root.join("authority"))?,
+      "old"
+    );
+    assert_eq!(
+      fs::read_to_string(backup.join("content"))?,
+      "old"
+    );
+    Ok(())
+  }
 }

@@ -5,7 +5,7 @@ mod systemd;
 use crate::{commands::Check, distribution, settings};
 use anyhow::{Context, Result, ensure};
 use sousarc_config::Inspection;
-use sousarc_layout::{BuildInfo, Layout, Role};
+use sousarc_layout::{BuildInfo, Role};
 use std::path::Path;
 
 pub(crate) fn run(check: &Check) -> Result<()> {
@@ -145,7 +145,7 @@ fn schema_version(
 }
 
 fn ssdf(dest: &Path) -> Result<Report> {
-  distribution::verified(dest, |root, found| {
+  distribution::verified(dest, |_, found| {
     let mut report = Report::default();
     report.pass(
       "配備済み成果物の署名・ハッシュ・ビルド情報・権限・鍵",
@@ -155,7 +155,7 @@ fn ssdf(dest: &Path) -> Result<Report> {
       sousarc_ssdf::SCHEMA_VERSION
     ));
     for role in Role::ALL {
-      match found.get(&role) {
+      match found.roles.get(&role) {
         Some(info) => {
           schema_version(&mut report, role.binary(), info)
         }
@@ -165,18 +165,8 @@ fn ssdf(dest: &Path) -> Result<Report> {
         )),
       }
       if role == Role::Content {
-        if found.contains_key(&role) {
-          match BuildInfo::read(
-            &Layout::new(root, role).web_info(),
-            role,
-          ) {
-            Ok(info) => {
-              schema_version(&mut report, "web", &info)
-            }
-            Err(error) => report.fail(format!(
-              "web のビルド情報を読めません。\n{error:#}"
-            )),
-          }
+        if let Some(web) = &found.web {
+          schema_version(&mut report, "web", web);
         } else {
           report.unchecked("web（このルートには未配備）");
         }

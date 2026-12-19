@@ -20,7 +20,7 @@ pub(super) fn run(dest: &Path) -> Result<Report> {
     report.pass(
       "配備済み成果物の署名・ハッシュ・ビルド情報・権限・鍵",
     );
-    let roles: Vec<_> = found.keys().copied().collect();
+    let roles: Vec<_> = found.roles.keys().copied().collect();
     let policy = Policy::new(root.parent().is_none(), &roles)?;
     let mut configs = BTreeMap::new();
     for role in roles {
@@ -179,23 +179,35 @@ fn dictionary(
       .pass(format!("{role}.search_dictionary（指定なし）"));
     return;
   };
-  let result = (|| -> Result<()> {
-    let dir = layout.dictionary(name)?;
-    // Both loaders can include metadata values in their errors. Only expose
-    // the safe I/O category or a description of the failed validation.
-    let loaded = match layout.role() {
-      Role::Authority => {
-        DictionaryAnalyzer::load(&dir).map(|_| ())
-      }
-      Role::Content => ipadic_fingerprint(&dir).map(|_| ()),
-    };
-    loaded.map_err(|error| {
+  let dir = match layout.dictionary(name) {
+    Ok(dir) => dir,
+    Err(error) => {
+      report.fail(error.to_string());
+      return;
+    }
+  };
+  // Both loaders can include metadata values in their errors. Only expose
+  // the safe I/O category or a description of the failed validation.
+  let loaded = match layout.role() {
+    Role::Authority => {
+      DictionaryAnalyzer::load(&dir).map(|_| ())
+    }
+    Role::Content => ipadic_fingerprint(&dir).map(|_| ()),
+  };
+  let result = loaded.map_err(|error| {
       let cause = error.chain().find_map(|cause| cause.downcast_ref::<std::io::Error>())
         .map(io_cause)
         .unwrap_or_else(|| "辞書のメタデータ、形式または構成ファイルを読み込めません。".to_owned());
       anyhow::anyhow!("{cause}（{}）", safe_path(&dir))
-    })
-  })();
+    });
+  if layout.role() == Role::Content
+    && let Err(error) = &result
+  {
+    report.lines.push(format!(
+      "警告  content.search_dictionary の IPADIC ミラーを読み込めません。権威サーバーへ中継します。{error}"
+    ));
+    return;
+  }
   report.check(
     &format!(
       "{role}.search_dictionary（{}）",

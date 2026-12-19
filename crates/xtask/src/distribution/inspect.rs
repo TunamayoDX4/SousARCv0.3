@@ -9,7 +9,13 @@ use std::{
   path::{Path, PathBuf},
 };
 
-pub(super) type Installed = BTreeMap<Role, BuildInfo>;
+/// Retain the separately signed Web record. A development root can have
+/// different native and Web profiles after partial builds.
+#[derive(Default, PartialEq, Eq)]
+pub(crate) struct Installed {
+  pub roles: BTreeMap<Role, BuildInfo>,
+  pub web: Option<BuildInfo>,
+}
 
 pub(super) fn present(path: &Path) -> Result<bool> {
   check_path(path)?;
@@ -52,7 +58,7 @@ fn metadata(
   root: &Path,
   role: Role,
   complete: bool,
-) -> Result<BuildInfo> {
+) -> Result<(BuildInfo, Option<BuildInfo>)> {
   let layout = Layout::new(root, role);
   signature::verify(root, role, complete).with_context(
     || {
@@ -101,14 +107,15 @@ fn metadata(
       "Content のサーバーまたはフロントエンドがありません。"
     );
   }
-  let info =
-    server.or(web).context("ビルド情報がありません。")?;
+  let info = server
+    .or_else(|| web.clone())
+    .context("ビルド情報がありません。")?;
   ensure!(
     (info.build.mode == Mode::System)
       == (root.parent().is_none()),
     "システム用の配備先を確認してください。"
   );
-  Ok(info)
+  Ok((info, web))
 }
 
 fn require_dir(
@@ -129,7 +136,7 @@ pub(super) fn check_role(
   role: Role,
   policy: &Policy,
   complete: bool,
-) -> Result<BuildInfo> {
+) -> Result<(BuildInfo, Option<BuildInfo>)> {
   let info = metadata(root, role, complete)?;
   let layout = Layout::new(root, role);
   for path in [
@@ -213,19 +220,24 @@ pub(super) fn installed(
       !present(&keys)?,
       "ビルド情報のない署名鍵が残っています。配置を確認してください。"
     );
-    return Ok(Installed::new());
+    return Ok(Installed::default());
   }
   let policy = Policy::new(root.parent().is_none(), &roles)?;
-  let mut found = Installed::new();
+  let mut found = Installed::default();
   for role in roles {
-    let info = check_role(root, role, &policy, complete)?;
+    let (info, web) =
+      check_role(root, role, &policy, complete)?;
+    if role == Role::Content {
+      found.web = web;
+    }
     if found
+      .roles
       .values()
       .any(|other| other.build.mode != info.build.mode)
     {
       bail!("同じルートに異なる種別の配置があります。");
     }
-    found.insert(role, info);
+    found.roles.insert(role, info);
   }
   Ok(found)
 }

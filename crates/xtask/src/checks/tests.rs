@@ -1,4 +1,5 @@
 use super::*;
+use sousarc_layout::Layout;
 use std::fs;
 
 pub(super) const AUTHORITY: &str = r#"
@@ -364,6 +365,27 @@ mod signed {
     )?;
     assert!(run(&check).is_err());
     fs::write(a.config(), &authority)?;
+
+    fs::write(
+      c.config(),
+      CONTENT.replace(
+        "[content]",
+        "[content]\nsearch_dictionary = \"not-installed\"",
+      ),
+    )?;
+    let report = inspect(&check)?;
+    assert_eq!(report.failures, 0);
+    assert!(
+      report.lines.iter().any(|line| line.contains("中継"))
+    );
+    fs::write(
+      c.config(),
+      CONTENT.replace(
+        "[content]",
+        "[content]\nsearch_dictionary = \"../outside\"",
+      ),
+    )?;
+    assert!(run(&check).is_err());
 
     fs::write(
       c.config(),
