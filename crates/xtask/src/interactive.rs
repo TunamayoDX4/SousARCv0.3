@@ -123,7 +123,7 @@ pub(crate) fn configure(
   let Some(driver) = dialog.select(
     "権威サーバーの保存先を選んでください。",
     &[
-      ("Fjall（ローカルディレクトリ）", Database::Fjall),
+      ("Fjall（配備ルート内の DB）", Database::Fjall),
       ("PostgreSQL", Database::Postgres),
     ],
   )?
@@ -131,13 +131,7 @@ pub(crate) fn configure(
     return Ok(None);
   };
   let value = if driver == Database::Fjall {
-    let prompt =
-      "Fjall の保存先（authority.toml を基準に指定）";
-    let Some(path) = dialog.with_default(prompt, "data")?
-    else {
-      return Ok(None);
-    };
-    path
+    String::new()
   } else {
     writeln!(
       dialog.output,
@@ -170,7 +164,7 @@ pub(crate) fn configure(
         Certificates::Existing,
       ),
       (
-        "localhost 用の開発証明書と秘密鍵を certs/ に新規生成",
+        "localhost 用の開発証明書と秘密鍵を各サービスの tls/ に生成",
         Certificates::Generate,
       ),
     ],

@@ -13,10 +13,10 @@ use toml::{Table, Value};
 use tui_input::Input;
 
 const DATABASES: [&str; 2] =
-  ["Fjall（ローカルディレクトリ）", "PostgreSQL"];
+  ["Fjall（配備ルート内の DB）", "PostgreSQL"];
 const TLS_MODES: [&str; 2] = [
   "既存の PEM ファイルを使う",
-  "localhost 用の証明書を certs/ に生成する",
+  "localhost 用の証明書を各サービスの tls/ に生成する",
 ];
 
 pub(crate) struct ConfigForm {
@@ -26,8 +26,8 @@ pub(crate) struct ConfigForm {
 }
 
 impl ConfigForm {
-  pub(crate) fn new(root: &Path, dir: &str) -> Result<Self> {
-    let (mut authority, mut content) = config::tables(root)?;
+  pub(crate) fn new(_root: &Path, dir: &str) -> Result<Self> {
+    let (mut authority, mut content) = config::tables()?;
     let mut tls_paths = Vec::with_capacity(TLS_FIELDS.len());
     for (section, key, _) in TLS_FIELDS {
       let path = config::tls_path_mut(
@@ -106,7 +106,6 @@ struct Wizard {
   history: Vec<Step>,
   directory: Input,
   database: Database,
-  fjall_path: Input,
   database_env: Input,
   certificates: Certificates,
   tls_paths: Vec<Input>,
@@ -119,7 +118,6 @@ impl Wizard {
       history: vec![Step::Directory],
       directory: Input::new(dir.to_owned()),
       database: Database::Fjall,
-      fjall_path: Input::new("data".into()),
       database_env: Input::new(DEFAULT_DB_ENV.into()),
       certificates: Certificates::Existing,
       tls_paths,
@@ -148,17 +146,12 @@ impl Wizard {
         }
         Step::Database
       }
-      Step::Database => Step::DatabaseValue,
+      Step::Database if self.database == Database::Postgres => {
+        Step::DatabaseValue
+      }
+      Step::Database => Step::TlsMode,
       Step::DatabaseValue => {
-        if self.database == Database::Fjall
-          && self.fjall_path.value().is_empty()
-        {
-          return self
-            .invalid("Fjall の保存先を入力してください。");
-        }
-        if self.database == Database::Postgres
-          && !config::valid_env_name(self.database_env.value())
-        {
+        if !config::valid_env_name(self.database_env.value()) {
           return self.invalid("変数名は英字か _ で始め、英数字と _ を使ってください。");
         }
         Step::TlsMode
@@ -249,11 +242,6 @@ impl Wizard {
   fn input_mut(&mut self) -> Option<&mut Input> {
     match self.step() {
       Step::Directory => Some(&mut self.directory),
-      Step::DatabaseValue
-        if self.database == Database::Fjall =>
-      {
-        Some(&mut self.fjall_path)
-      }
       Step::DatabaseValue => Some(&mut self.database_env),
       Step::TlsPath(index) => Some(&mut self.tls_paths[index]),
       _ => None,
@@ -271,13 +259,6 @@ impl Wizard {
     }
   }
 
-  fn database_value(&self) -> &Input {
-    match self.database {
-      Database::Fjall => &self.fjall_path,
-      Database::Postgres => &self.database_env,
-    }
-  }
-
   fn apply(
     &self,
     authority: &mut Table,
@@ -287,7 +268,7 @@ impl Wizard {
       "storage".into(),
       self
         .database
-        .table(self.database_value().value().to_owned()),
+        .table(self.database_env.value().to_owned()),
     );
     if self.certificates == Certificates::Existing {
       for ((section, key, _), path) in
@@ -305,19 +286,11 @@ impl Wizard {
     let step = self.step();
     let (title, hint) = match step {
       Step::Directory => (
-        "設定の出力先",
-        "authority.toml と content.toml の保存先を指定します。",
+        "配備ルート",
+        "各サービスの設定は etc/sousarc/<role>/ に保存します。",
       ),
       Step::Database => {
         ("データベース", "権威サーバーの保存先を選びます。")
-      }
-      Step::DatabaseValue
-        if self.database == Database::Fjall =>
-      {
-        (
-          "Fjall のデータディレクトリ",
-          "相対パスの基準は authority.toml の保存先です。",
-        )
       }
       Step::DatabaseValue => (
         "PostgreSQL の接続 URL を渡す環境変数",
@@ -329,7 +302,7 @@ impl Wizard {
       ),
       Step::TlsPath(index) => (
         TLS_FIELDS[index].2,
-        "PEM ファイルを指定します。相対パスの基準は設定の出力先です。",
+        "PEM ファイルを指定します。相対パスの基準は各サービスの TOML の保存先です。",
       ),
       Step::Review => (
         "保存内容を確認",
@@ -358,7 +331,7 @@ impl Wizard {
         "↑ ↓ 選択   Enter 次へ   Esc 戻る"
       }
       Step::DatabaseValue => {
-        draw_input(frame, body, self.database_value());
+        draw_input(frame, body, &self.database_env);
         "Enter 次へ   Ctrl+U 入力を消去   Esc 戻る"
       }
       Step::TlsMode => {
@@ -382,11 +355,16 @@ impl Wizard {
         let tls = TLS_MODES[usize::from(
           self.certificates == Certificates::Generate,
         )];
-        let summary = format!(
-          "出力先  {}\n保存先  {db}\n入力値  {}\nTLS     {tls}",
-          self.directory.value(),
-          self.database_value().value()
+        let mut summary = format!(
+          "出力先  {}\n保存先  {db}\nTLS     {tls}",
+          self.directory.value()
         );
+        if self.database == Database::Postgres {
+          summary.push_str(&format!(
+            "\n環境変数  {}",
+            self.database_env.value()
+          ));
+        }
         frame.render_widget(
           Paragraph::new(summary).wrap(Wrap { trim: false }),
           body,
@@ -408,8 +386,12 @@ mod tests {
   -> Result<()> {
     let scratch = tempfile::tempdir()?;
     let occupied = scratch.path().join("occupied");
-    std::fs::create_dir(&occupied)?;
-    let existing = occupied.join("authority.toml");
+    let existing = sousarc_layout::Layout::new(
+      &occupied,
+      sousarc_layout::Role::Authority,
+    )
+    .config();
+    std::fs::create_dir_all(existing.parent().unwrap())?;
     std::fs::write(&existing, "preserve me")?;
 
     let mut form = ConfigForm::new(
@@ -417,7 +399,9 @@ mod tests {
       occupied.to_str().context("test path")?,
     )?;
     let defaults = form.authority.clone();
-    form.wizard.fjall_path = Input::new("edited data".into());
+    form.wizard.database = Database::Postgres;
+    form.wizard.database_env =
+      Input::new("EDITED_DB_URL".into());
     form.wizard.tls_paths[0] = Input::new("edited.pem".into());
 
     let error = form.save().unwrap_err();
@@ -435,11 +419,15 @@ mod tests {
     form.save()?;
     let authority: Table =
       toml::from_str(&std::fs::read_to_string(
-        available.join("authority.toml"),
+        sousarc_layout::Layout::new(
+          &available,
+          sousarc_layout::Role::Authority,
+        )
+        .config(),
       )?)?;
     assert_eq!(
-      authority["storage"]["path"].as_str(),
-      Some("edited data")
+      authority["storage"]["url_env"].as_str(),
+      Some("EDITED_DB_URL")
     );
     assert_eq!(
       authority["authority"]["cert"].as_str(),
@@ -455,7 +443,7 @@ mod tests {
     let mut wizard = Wizard::new(
       dest.path().to_str().context("test path")?,
       vec![
-        Input::new("certs/authority.pem".into());
+        Input::new("tls/authority.pem".into());
         TLS_FIELDS.len()
       ],
     );
@@ -475,17 +463,12 @@ mod tests {
     assert_eq!(wizard.step(), Step::TlsMode);
 
     wizard.key(esc);
-    assert_eq!(
-      wizard.database_value().value(),
-      "CUSTOM_DB_URL"
-    );
+    assert_eq!(wizard.database_env.value(), "CUSTOM_DB_URL");
     wizard.key(esc);
     wizard.key(up);
     wizard.key(enter);
-    assert_eq!(wizard.database_value().value(), "data");
-    wizard.key(clear);
-    wizard.paste("文書 データ");
-    wizard.key(enter);
+    assert_eq!(wizard.step(), Step::TlsMode);
+    assert_eq!(wizard.database_env.value(), "CUSTOM_DB_URL");
     wizard.key(enter);
 
     assert_eq!(wizard.step(), Step::TlsPath(0));
@@ -504,18 +487,19 @@ mod tests {
     assert_eq!(wizard.key(enter), Navigation::Save);
 
     let mut authority: Table = toml::from_str(
-      "[authority]\ncert = 'certs/authority.pem'",
+      "[authority]\ncert = 'tls/authority.pem'",
     )?;
     let mut content = Table::new();
     wizard.apply(&mut authority, &mut content)?;
     assert!(authority["storage"].get("url_env").is_none());
+    assert!(authority["storage"].get("path").is_none());
     assert_eq!(
-      authority["storage"]["path"].as_str(),
-      Some("文書 データ")
+      authority["storage"]["driver"].as_str(),
+      Some("fjall")
     );
     assert_eq!(
       authority["authority"]["cert"].as_str(),
-      Some("certs/authority.pem")
+      Some("tls/authority.pem")
     );
     Ok(())
   }

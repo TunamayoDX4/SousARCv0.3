@@ -1,19 +1,20 @@
 use crate::{
   RollbackFailed, certs, check_absent, interactive, tui, wizard,
 };
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, ensure};
+use sousarc_layout::{Layout, Role, absolute_root, check_path};
 use std::{
   fs,
-  io::{self, Write},
+  io::{self, ErrorKind, Write},
   path::{Path, PathBuf},
 };
-use tempfile::NamedTempFile;
 use toml::{Table, Value};
 
 const LOCAL_EXAMPLE: &str =
   include_str!("../../../examples/local.toml");
 
-pub(crate) const DEFAULT_DIR: &str = "target/local-config";
+pub(crate) const DEFAULT_DIR: &str =
+  sousarc_layout::DEFAULT_ROOT;
 pub(crate) const DEFAULT_DB_ENV: &str = "SOUSARC_DATABASE_URL";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,14 +31,18 @@ pub(crate) enum Database {
 
 impl Database {
   pub(crate) fn table(self, value: String) -> Value {
-    let (driver, key) = match self {
-      Self::Fjall => ("fjall", "path"),
-      Self::Postgres => ("postgresql", "url_env"),
+    let driver = match self {
+      Self::Fjall => "fjall",
+      Self::Postgres => "postgresql",
     };
-    Value::Table(Table::from_iter([
-      ("driver".into(), Value::String(driver.into())),
-      (key.into(), Value::String(value)),
-    ]))
+    let mut table = Table::from_iter([(
+      "driver".into(),
+      Value::String(driver.into()),
+    )]);
+    if self == Self::Postgres {
+      table.insert("url_env".into(), Value::String(value));
+    }
+    Value::Table(table)
   }
 }
 
@@ -100,12 +105,44 @@ pub(crate) fn valid_env_name(name: &str) -> bool {
     })
 }
 
+// A missing file is acceptable during initial installation. Links and other
+// file types at a managed location are errors, including in its ancestors.
+pub(crate) fn regular_file_exists(path: &Path) -> Result<bool> {
+  check_path(path)?;
+  match fs::symlink_metadata(path) {
+    Ok(metadata) => {
+      ensure!(
+        metadata.is_file(),
+        "Expected a regular file: {}",
+        path.display()
+      );
+      Ok(true)
+    }
+    Err(error) if error.kind() == ErrorKind::NotFound => {
+      Ok(false)
+    }
+    Err(error) => Err(error)
+      .with_context(|| format!("Check {}", path.display())),
+  }
+}
+
+fn standalone_root(dir: &Path) -> Result<PathBuf> {
+  let dir = absolute_root(dir)?;
+  ensure!(
+    dir.parent().is_some(),
+    "gen-config cannot write directly to the system root"
+  );
+  Ok(dir)
+}
+
 pub(crate) fn check_output_paths(
   dir: &Path,
 ) -> Result<[PathBuf; 2]> {
+  let dir = standalone_root(dir)?;
   let paths =
-    [dir.join("authority.toml"), dir.join("content.toml")];
+    Role::ALL.map(|role| Layout::new(&dir, role).config());
   for path in &paths {
+    check_path(path)?;
     check_absent(path)?;
   }
   Ok(paths)
@@ -130,7 +167,7 @@ pub(crate) fn generate(
     );
   }
   check_output_paths(dir)?;
-  let (mut authority, mut content) = tables(root)?;
+  let (mut authority, mut content) = tables()?;
   let certificates = if interactive {
     let Some(choice) = interactive::configure(
       io::stdin().lock(),
@@ -154,66 +191,212 @@ pub(crate) fn write(
   authority: &Table,
   content: &Table,
 ) -> Result<()> {
-  let [authority_path, content_path] = check_output_paths(dir)?;
-  fs::create_dir_all(dir).with_context(|| {
-    format!("Create configuration directory {}", dir.display())
-  })?;
-  let authority = stage(dir, authority)?;
-  let content = stage(dir, content)?;
+  let dir = standalone_root(dir)?;
+  let destinations = check_output_paths(&dir)?;
+  // Stay on the destination filesystem, even when the root itself has
+  // yet to be created. Publish only after every file is prepared.
+  let mut ancestor = dir.as_path();
+  while !ancestor.try_exists()? {
+    ancestor = ancestor
+      .parent()
+      .context("No existing parent directory")?;
+  }
+  let stage = tempfile::Builder::new()
+    .prefix(".gen-config.")
+    .tempdir_in(ancestor)?;
+  certs::restrict_stage(stage.path())?;
+  // Publish the two configuration files first to claim the new settings.
+  // A concurrent generator cannot reuse certificates from a transaction
+  // that subsequently rolls them back on a configuration collision.
+  let mut files = Vec::new();
+  for (role, settings) in
+    [(Role::Authority, authority), (Role::Content, content)]
+  {
+    files.push(stage_config(stage.path(), role, settings)?);
+  }
+  if certificates == Certificates::Generate {
+    files.extend(certs::stage_development(
+      &dir,
+      stage.path(),
+      true,
+    )?);
+  }
+  publish(stage.path(), &dir, &files)?;
+  if certificates == Certificates::Generate {
+    println!(
+      "ブラウザーで信頼する開発用 CA: {}",
+      Layout::new(&dir, Role::Content)
+        .tls()
+        .join("public-ca.pem")
+        .display()
+    );
+  }
+  for path in destinations {
+    println!("Generated {}", path.display());
+  }
+  Ok(())
+}
 
-  authority
-    .persist_noclobber(&authority_path)
-    .with_context(|| {
-      format!("Write {}", authority_path.display())
-    })?;
-  if let Err(error) = content.persist_noclobber(&content_path) {
-    if let Err(restore) = fs::remove_file(&authority_path) {
+/// Populate an installer's private stage with new settings only. Its
+/// transaction owns final placement, permissions and rollback.
+pub(crate) fn stage_defaults(
+  existing: &Path,
+  stage: &Path,
+  roles: &[Role],
+  development: bool,
+) -> Result<()> {
+  let existing = absolute_root(existing)?;
+  let stage = absolute_root(stage)?;
+  ensure!(
+    existing != stage && stage.is_dir(),
+    "Expected a separate staging directory"
+  );
+  let mut pending = Vec::new();
+  for role in Role::ALL {
+    if roles.contains(&role)
+      && !regular_file_exists(
+        &Layout::new(&existing, role).config(),
+      )?
+    {
+      let path = Layout::new(&stage, role).config();
+      check_path(&path)?;
+      check_absent(&path)?;
+      pending.push(role);
+    }
+  }
+  if development && !roles.is_empty() {
+    // Even if a new role has operator-supplied settings, diagnose a
+    // partial managed TLS set. Only issue certificates for new defaults.
+    certs::stage_development(
+      &existing,
+      &stage,
+      !pending.is_empty(),
+    )?;
+  }
+  if pending.is_empty() {
+    return Ok(());
+  }
+  let (authority, content) = tables()?;
+  for role in pending {
+    let settings = match role {
+      Role::Authority => &authority,
+      Role::Content => &content,
+    };
+    stage_config(&stage, role, settings)?;
+  }
+  Ok(())
+}
+
+fn stage_config(
+  stage: &Path,
+  role: Role,
+  settings: &Table,
+) -> Result<PathBuf> {
+  let path = Layout::new(stage, role).config();
+  check_path(&path)?;
+  fs::create_dir_all(
+    path
+      .parent()
+      .context("Missing configuration directory")?,
+  )?;
+  let mut options = fs::OpenOptions::new();
+  options.write(true).create_new(true);
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::OpenOptionsExt;
+    options.mode(0o640);
+  }
+  let text = toml::to_string_pretty(settings)?;
+  let mut file = options
+    .open(&path)
+    .with_context(|| format!("Create {}", path.display()))?;
+  file
+    .write_all(text.as_bytes())
+    .with_context(|| format!("Write {}", path.display()))?;
+  Ok(path)
+}
+
+fn create_dirs(
+  path: &Path,
+  created: &mut Vec<PathBuf>,
+) -> Result<()> {
+  check_path(path)?;
+  if path.try_exists()? {
+    ensure!(
+      path.is_dir(),
+      "Expected a directory: {}",
+      path.display()
+    );
+    return Ok(());
+  }
+  create_dirs(
+    path.parent().context("Missing parent directory")?,
+    created,
+  )?;
+  let mut builder = fs::DirBuilder::new();
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::DirBuilderExt;
+    builder.mode(0o750);
+  }
+  builder
+    .create(path)
+    .with_context(|| format!("Create {}", path.display()))?;
+  created.push(path.to_owned());
+  Ok(())
+}
+
+fn publish(
+  stage: &Path,
+  dir: &Path,
+  files: &[PathBuf],
+) -> Result<()> {
+  let mut created_dirs = Vec::new();
+  let mut published = Vec::new();
+  let result: Result<()> = (|| {
+    for source in files {
+      let dest = dir.join(source.strip_prefix(stage)?);
+      create_dirs(
+        dest
+          .parent()
+          .context("Missing configuration directory")?,
+        &mut created_dirs,
+      )?;
+      check_path(&dest)?;
+      fs::hard_link(source, &dest).with_context(|| {
+        format!("Publish {}", dest.display())
+      })?;
+      published.push(dest);
+    }
+    Ok(())
+  })();
+  if let Err(error) = result {
+    let mut failures = Vec::new();
+    for path in published.iter().rev() {
+      if let Err(cleanup) = fs::remove_file(path) {
+        failures.push(format!("{}: {cleanup}", path.display()));
+      }
+    }
+    for path in created_dirs.iter().rev() {
+      if let Err(cleanup) = fs::remove_dir(path) {
+        failures.push(format!("{}: {cleanup}", path.display()));
+      }
+    }
+    if !failures.is_empty() {
       return Err(
         anyhow!(
-          "Write {}: {}; remove newly generated {}: {restore}",
-          content_path.display(),
-          error.error,
-          authority_path.display()
+          "{error:#}; remove newly generated settings: {}",
+          failures.join(", ")
         )
         .context(RollbackFailed),
       );
     }
-    return Err(error).with_context(|| {
-      format!("Write {}", content_path.display())
-    });
+    return Err(error);
   }
-
-  if certificates == Certificates::Generate {
-    let cert_dir = dir.join("certs");
-    if let Err(error) = certs::generate(&cert_dir) {
-      let mut failures = Vec::new();
-      for path in [&content_path, &authority_path] {
-        if let Err(cleanup) = fs::remove_file(path) {
-          failures
-            .push(format!("{}: {cleanup}", path.display()));
-        }
-      }
-      if !failures.is_empty() {
-        return Err(anyhow!(
-          "Generate development certificates: {error:#}; remove new configuration files: {}",
-          failures.join(", ")
-        ).context(RollbackFailed));
-      }
-      return Err(
-        error.context("Generate development certificates"),
-      );
-    }
-    println!(
-      "ブラウザーで信頼する開発用 CA: {}",
-      cert_dir.join("public-ca.pem").display()
-    );
-  }
-  println!("Generated {}", authority_path.display());
-  println!("Generated {}", content_path.display());
   Ok(())
 }
 
-pub(crate) fn tables(root: &Path) -> Result<(Table, Table)> {
+pub(crate) fn tables() -> Result<(Table, Table)> {
   let mut example: Table = toml::from_str(LOCAL_EXAMPLE)
     .context("Read defaults from examples/local.toml")?;
   let mut authority = Table::new();
@@ -241,41 +424,15 @@ pub(crate) fn tables(root: &Path) -> Result<(Table, Table)> {
     "max_upload_bytes".into(),
     max_upload_bytes.clone(),
   )]);
-  let mut web = example
+  let web = example
     .remove("content")
     .context("Missing [content] in examples/local.toml")?;
-  let ui_dir = root.join("web/dist");
-  let ui_dir = ui_dir.to_str().context(
-    "The Web directory path must be valid UTF-8 for TOML",
-  )?;
-  web
-    .as_table_mut()
-    .context("[content] must be a TOML table")?
-    .insert("ui_dir".into(), Value::String(ui_dir.into()));
   let content = Table::from_iter([
     ("content".into(), web),
     ("authority".into(), Value::Table(limits)),
     ("images".into(), Value::Table(image_limits)),
   ]);
   Ok((authority, content))
-}
-
-fn stage(dir: &Path, config: &Table) -> Result<NamedTempFile> {
-  let mut file =
-    NamedTempFile::new_in(dir).with_context(|| {
-      format!(
-        "Create temporary configuration in {}",
-        dir.display()
-      )
-    })?;
-  let text = toml::to_string_pretty(config)?;
-  file.write_all(text.as_bytes()).with_context(|| {
-    format!(
-      "Write temporary configuration in {}",
-      dir.display()
-    )
-  })?;
-  Ok(file)
 }
 
 #[cfg(test)]
@@ -290,11 +447,12 @@ mod tests {
     let dest = dir.path().join("local config");
     generate(&root, &dest, false)?;
 
-    let authority: Table = toml::from_str(
-      &fs::read_to_string(dest.join("authority.toml"))?,
-    )?;
+    let authority: Table =
+      toml::from_str(&fs::read_to_string(
+        Layout::new(&dest, Role::Authority).config(),
+      )?)?;
     let content: Table = toml::from_str(&fs::read_to_string(
-      dest.join("content.toml"),
+      Layout::new(&dest, Role::Content).config(),
     )?)?;
     assert_eq!(authority.len(), 4);
     assert_eq!(
@@ -311,7 +469,7 @@ mod tests {
     );
     assert_eq!(
       authority["authority"]["cert"].as_str(),
-      Some("certs/authority.pem")
+      Some("tls/authority.pem")
     );
     assert_eq!(
       authority["authority"]["session_idle_seconds"]
@@ -360,10 +518,7 @@ mod tests {
       storages["local"]["kind"].as_str(),
       Some("filesystem")
     );
-    assert_eq!(
-      storages["local"]["root"].as_str(),
-      Some("resources/images")
-    );
+    assert!(storages["local"].get("root").is_none());
     let content_images = content["images"].as_table().unwrap();
     assert_eq!(content_images.len(), 1);
     assert_eq!(
@@ -372,19 +527,22 @@ mod tests {
     );
     assert_eq!(
       content["content"]["cert"].as_str(),
-      Some("certs/web.pem")
+      Some("tls/web.pem")
     );
-    assert_eq!(
-      Path::new(content["content"]["ui_dir"].as_str().unwrap()),
-      root.join("web/dist")
+    assert!(content["content"].get("ui_dir").is_none());
+    assert!(content["content"].get("handle_store").is_none());
+    assert!(authority["storage"].get("path").is_none());
+    assert!(
+      !Layout::new(&dest, Role::Authority).tls().exists()
     );
+    assert!(!Layout::new(&dest, Role::Content).tls().exists());
     Ok(())
   }
 
   #[test]
   fn wizard_maps_postgres_and_each_tls_identity() -> Result<()>
   {
-    let (mut authority, mut content) = tables(Path::new("."))?;
+    let (mut authority, mut content) = tables()?;
     let answers = b"2\npostgresql://localhost/db\nAPP_DATABASE_URL\n1\na.crt\na.key\nclients.ca\nweb.crt\nweb.key\nauth.ca\nmtls.crt\nmtls.key\n";
     let mode = interactive::configure(
       &answers[..],
@@ -431,14 +589,20 @@ mod tests {
   fn leaves_existing_config_and_does_not_generate_a_partial_pair()
   -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let content = dir.path().join("content.toml");
+    let content =
+      Layout::new(dir.path(), Role::Content).config();
+    fs::create_dir_all(content.parent().unwrap())?;
     fs::write(&content, "existing content config")?;
     assert!(generate(dir.path(), dir.path(), false).is_err());
     assert_eq!(
       fs::read_to_string(content)?,
       "existing content config"
     );
-    assert!(!dir.path().join("authority.toml").exists());
+    assert!(
+      !Layout::new(dir.path(), Role::Authority)
+        .config()
+        .exists()
+    );
     Ok(())
   }
 }

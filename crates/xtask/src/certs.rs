@@ -1,6 +1,13 @@
-use crate::{RollbackFailed, check_absent};
+use crate::{
+  RollbackFailed, check_absent, config::regular_file_exists,
+};
 use anyhow::{Context, Result, anyhow, ensure};
-use std::{fs, path::Path, process::Command};
+use sousarc_layout::{Layout, Role, check_path};
+use std::{
+  fs,
+  path::{Path, PathBuf},
+  process::Command,
+};
 
 const OUTPUTS: [&str; 9] = [
   "public-ca.pem",
@@ -15,6 +22,15 @@ const OUTPUTS: [&str; 9] = [
 ];
 
 pub(crate) fn generate(dir: &Path) -> Result<()> {
+  generate_files(dir)?;
+  println!(
+    "Development certificates generated in {}",
+    dir.display()
+  );
+  Ok(())
+}
+
+fn generate_files(dir: &Path) -> Result<()> {
   prepare(dir)?;
   for name in OUTPUTS {
     check_absent(&dir.join(name))?;
@@ -64,11 +80,90 @@ pub(crate) fn generate(dir: &Path) -> Result<()> {
       });
     }
   }
-  println!(
-    "Development certificates generated in {}",
-    dir.display()
-  );
   Ok(())
+}
+
+/// The two TLS directories together hold a single issuance. In particular,
+/// a subsequent installation of the other service must use the original CAs.
+const DEPLOYED: [(Role, &[&str]); 2] = [
+  (
+    Role::Authority,
+    &["authority.pem", "authority.key", "client-ca.pem"],
+  ),
+  (
+    Role::Content,
+    &[
+      "web.pem",
+      "web.key",
+      "authority-ca.pem",
+      "client.pem",
+      "client.key",
+      "public-ca.pem",
+    ],
+  ),
+];
+
+pub(crate) fn stage_development(
+  existing: &Path,
+  stage: &Path,
+  generate_when_absent: bool,
+) -> Result<Vec<PathBuf>> {
+  let mut missing = Vec::new();
+  let mut count = 0;
+  for (role, names) in DEPLOYED {
+    let tls = Layout::new(existing, role).tls();
+    for name in names {
+      let path = tls.join(name);
+      if regular_file_exists(&path)? {
+        count += 1;
+      } else {
+        missing.push(path);
+      }
+    }
+  }
+  if missing.is_empty() {
+    return Ok(Vec::new());
+  }
+  ensure!(
+    count == 0,
+    "Incomplete development TLS set. Restore the original missing files: {}",
+    missing
+      .iter()
+      .map(|path| path.display().to_string())
+      .collect::<Vec<_>>()
+      .join(", ")
+  );
+
+  if !generate_when_absent {
+    return Ok(Vec::new());
+  }
+
+  let mut destinations = Vec::new();
+  for (role, names) in DEPLOYED {
+    let tls = Layout::new(stage, role).tls();
+    for name in names {
+      let dest = tls.join(name);
+      check_path(&dest)?;
+      check_absent(&dest)?;
+      destinations.push(dest);
+    }
+  }
+
+  let scratch = tempfile::Builder::new()
+    .prefix(".tls.")
+    .tempdir_in(stage)?;
+  restrict_stage(scratch.path())?;
+  generate_files(scratch.path())?;
+  for dest in &destinations {
+    fs::create_dir_all(
+      dest.parent().context("Missing TLS directory")?,
+    )?;
+    let name =
+      dest.file_name().context("Missing TLS file name")?;
+    fs::hard_link(scratch.path().join(name), dest)
+      .with_context(|| format!("Stage {}", dest.display()))?;
+  }
+  Ok(destinations)
 }
 
 fn prepare(dir: &Path) -> Result<()> {
@@ -107,14 +202,14 @@ fn prepare(dir: &Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn restrict_stage(path: &Path) -> Result<()> {
+pub(crate) fn restrict_stage(path: &Path) -> Result<()> {
   use std::os::unix::fs::PermissionsExt;
   fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
   Ok(())
 }
 
 #[cfg(windows)]
-fn restrict_stage(path: &Path) -> Result<()> {
+pub(crate) fn restrict_stage(path: &Path) -> Result<()> {
   let identity = Command::new("whoami.exe")
     .args(["/user", "/fo", "csv", "/nh"])
     .output()
