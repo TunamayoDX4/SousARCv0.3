@@ -187,7 +187,7 @@ impl Fixture {
         command: "build".into(),
         mode: Mode::Development,
         target: target.into(),
-        release: false,
+        release: role == Role::Content,
         destination: self.deployment.display().to_string(),
       },
       paths: Paths::for_role(role),
@@ -538,8 +538,10 @@ if [ "$1" = --version ]; then printf 'cargo test\n'; exit 0; fi
 [ "$1" = build ]
 shift
 roles=
+profile=debug
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --release) profile=release ;;
     --target-dir) shift; dest="$1" ;;
     --target) shift; target="$1" ;;
     -p) shift; roles="$roles $1" ;;
@@ -552,8 +554,12 @@ for package in $roles; do
     sousarc-content) info="$SOUSARC_BUILD_INFO_CONTENT" ;;
     *) exit 93 ;;
   esac
-  exe="$dest/$target/debug/$package-server"
-  /bin/mkdir -p "$dest/$target/debug"
+  case "$package/$profile" in
+    sousarc-authority/debug|sousarc-content/release) ;;
+    *) exit 94 ;;
+  esac
+  exe="$dest/$target/$profile/$package-server"
+  /bin/mkdir -p "$dest/$target/$profile"
   /bin/cp /bin/bash "$exe"
   printf '%s' "$info" >> "$exe"
   printf '{"reason":"compiler-artifact","target":{"kind":["bin"],"name":"%s-server"},"executable":"%s"}\n' "$package" "$exe"
@@ -989,6 +995,12 @@ fn successful_deploy_updates_signed_artifacts_and_preserves_config_keys_and_db()
     let info =
       BuildInfo::read(&layout.build_info(), role).unwrap();
     assert_eq!(info.build.command, "preview");
+    assert_eq!(info.build.release, role == Role::Content);
+    if role == Role::Content {
+      let web =
+        BuildInfo::read(&layout.web_info(), role).unwrap();
+      assert!(web.build.release);
+    }
     signature::verify(&fixture.deployment, role, true).unwrap();
   }
   assert_eq!(fs::read(&private).unwrap(), old_key);

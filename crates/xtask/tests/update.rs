@@ -123,6 +123,40 @@ fn separate_roles_preserve_keys_state_and_profile_on_update() {
 }
 
 #[test]
+fn verify_reports_independent_web_changes_and_refuses_concurrent_publication()
+ {
+  let p = Project::new();
+  let root = p.root().join(DEFAULT_ROOT);
+  p.ok(&["build", "servers", "--release"]);
+  p.ok(&["build", "web"]);
+  let verify = &["verify", "--dest", DEFAULT_ROOT];
+  let result = p.run(verify, "verify", true);
+  let output = String::from_utf8(result.stdout).unwrap();
+  for role in Role::ALL {
+    assert!(
+      output
+        .lines()
+        .any(|line| line.starts_with(role.binary())
+          && line.contains("release")
+          && line.ends_with("command=build target=servers")),
+      "{output}"
+    );
+  }
+  assert!(
+    output.lines().any(|line| line.starts_with("web ")
+      && line.contains("debug")
+      && line.ends_with("command=build target=web")),
+    "{output}"
+  );
+  let guard = fs::File::open(root).unwrap();
+  guard.try_lock().unwrap();
+  p.fail(verify);
+  p.fail(&["build", "web"]);
+  drop(guard);
+  p.ok(verify);
+}
+
+#[test]
 fn development_splits_web_and_servers_in_either_order() {
   for (first, second) in
     [("web", "servers"), ("servers", "web"), ("web", "all")]

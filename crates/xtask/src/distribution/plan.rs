@@ -100,8 +100,26 @@ impl Selection {
       (_, true) => existing[&roles[0]].build.mode,
       _ => Mode::Deployment,
     };
+    Ok(Self::full(
+      if update { "update" } else { "deploy" },
+      mode,
+      roles,
+      existing,
+      options.release,
+    ))
+  }
+
+  // A full deployment, including preview, inherits each installed server's
+  // profile independently. Web is built with the Content selection.
+  pub(super) fn full(
+    command: &'static str,
+    mode: Mode,
+    roles: Vec<Role>,
+    existing: &Installed,
+    force_release: bool,
+  ) -> Self {
     let release = |role: &Role| {
-      options.release
+      force_release
         || existing
           .get(role)
           .is_some_and(|info| info.build.release)
@@ -111,8 +129,8 @@ impl Selection {
     } else {
       roles[0].name()
     };
-    Ok(Self {
-      command: if update { "update" } else { "deploy" },
+    Self {
+      command,
       target,
       mode,
       servers: roles
@@ -124,7 +142,7 @@ impl Selection {
         .then(|| release(&Role::Content)),
       roles,
       complete: true,
-    })
+    }
   }
 }
 

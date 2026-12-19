@@ -5,18 +5,17 @@ mod plan;
 mod transaction;
 
 use crate::{build, compile, permissions::Policy};
-#[cfg(unix)]
-use anyhow::Context;
 #[cfg(not(target_os = "linux"))]
 use anyhow::bail;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
 use inspect::installed;
 #[cfg(target_os = "linux")]
 use inspect::managed;
 use plan::{Selection, stage_installation};
 use sousarc_layout::{
-  DEFAULT_ROOT, Layout, Mode, Role, absolute_root, signature,
+  BuildInfo, DEFAULT_ROOT, Layout, Mode, Role, absolute_root,
+  signature,
 };
 use std::{
   fs::{self, File},
@@ -95,6 +94,7 @@ pub(crate) struct Options {
 
 pub(crate) fn verify(dest: &Path) -> Result<()> {
   let root = absolute_root(dest)?;
+  let _guard = Destination::read_lock(&root)?;
   let found = installed(&root, true)?;
   ensure!(
     !found.is_empty(),
@@ -106,21 +106,31 @@ pub(crate) fn verify(dest: &Path) -> Result<()> {
   // Also validate private/public key pair consistency as the installer.
   signature::stage_keys(&root, scratch.path(), &roles)?;
   for (role, info) in found {
-    println!(
-      "{}  {}  {}  {}  {}",
-      role.binary(),
-      info.version,
-      info.git.commit,
-      if info.build.release {
-        "release"
-      } else {
-        "debug"
-      },
-      info.built_at
-    );
+    report(role.binary(), &info);
+    if role == Role::Content {
+      let web = Layout::new(&root, role).web_info();
+      report("web", &BuildInfo::read(&web, role)?);
+    }
   }
   println!("配備の検証に成功しました  {}", root.display());
   Ok(())
+}
+
+fn report(component: &str, info: &BuildInfo) {
+  println!(
+    "{component}  {}  {}{}  {}  {}  command={} target={}",
+    info.version,
+    info.git.commit,
+    if info.git.dirty { "+dirty" } else { "" },
+    if info.build.release {
+      "release"
+    } else {
+      "debug"
+    },
+    info.built_at,
+    info.build.command,
+    info.build.target,
+  );
 }
 
 pub(crate) fn prepare(
@@ -205,6 +215,36 @@ struct Destination {
 }
 
 impl Destination {
+  // Keep inspection read-only while preventing a concurrent publication.
+  fn read_lock(root: &Path) -> Result<Option<File>> {
+    if !root.try_exists()? {
+      return Ok(None);
+    }
+    ensure!(
+      root.is_dir(),
+      "配備先のディレクトリを指定してください。"
+    );
+    #[cfg(unix)]
+    let file = File::open(root)?;
+    #[cfg(not(unix))]
+    let file = {
+      let path = root.join(".sousarc.lock");
+      sousarc_layout::check_path(&path)?;
+      if !path.try_exists()? {
+        return Ok(None);
+      }
+      ensure!(
+        path.is_file(),
+        "配備先のロックファイルが不正です。"
+      );
+      File::open(path)?
+    };
+    file
+      .try_lock_shared()
+      .context("配備先を他の処理が変更しています。")?;
+    Ok(Some(file))
+  }
+
   fn open(root: PathBuf, create: bool) -> Result<Self> {
     let fresh = !root.try_exists()?;
     if fresh {
@@ -419,10 +459,13 @@ pub(crate) fn prepare_preview(
         .all(|info| info.build.mode == Mode::Development),
     "両サーバーが揃った開発用ルートを指定してください。"
   );
-  let selection = Selection {
-    command: "preview",
-    ..Selection::development(Component::All, false)
-  };
+  let selection = Selection::full(
+    "preview",
+    Mode::Development,
+    Role::ALL.to_vec(),
+    &found,
+    false,
+  );
   stage_installation(
     Some(workspace),
     dest,
