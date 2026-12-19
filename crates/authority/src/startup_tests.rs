@@ -381,3 +381,42 @@ fn invalid_runtime_setting_exits_with_a_safe_diagnostic() {
   assert!(stderr.contains("正の整数"), "{stderr}");
   assert!(!stderr.contains("private-value"), "{stderr}");
 }
+
+#[tokio::test]
+async fn static_validation_precedes_environment_and_image_io() {
+  let input = format!(
+    "{}\n[images.storages.archive]\nkind = \"filesystem\"\n[images.storages.invalid]\nkind = \"filesystem\"\nroot = \"private-value\"",
+    settings(
+      "",
+      "driver = \"postgresql\"\nurl_env = \"SOUSARC_AUTHORITY_TEST_DATABASE_URL_PRIVATE\"",
+      "",
+    )
+  );
+  let config = TestConfig::write(&input);
+  let expected = sousarc_config::validate(
+    Role::Authority,
+    &config.layout.config(),
+    &input,
+  )
+  .unwrap_err()
+  .to_string();
+  let actual = run(Command::Serve, config.layout.clone())
+    .await
+    .unwrap_err()
+    .to_string();
+  assert_eq!(actual, expected);
+  assert!(actual.contains("画像の保存先"));
+  assert!(!actual.contains("private-value"));
+  assert!(
+    fs::read_dir(config.layout.images())
+      .unwrap()
+      .next()
+      .is_none()
+  );
+  assert!(
+    fs::read_dir(config.layout.db())
+      .unwrap()
+      .next()
+      .is_none()
+  );
+}

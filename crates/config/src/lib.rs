@@ -11,8 +11,8 @@ pub struct Limits {
   pub max_upload_bytes: usize,
 }
 
-/// Inputs to the installer's read-only checks. TLS paths are relative
-/// to the configuration file unless specified as absolute paths.
+/// Inputs to the installer's read-only checks. Relative TLS paths have
+/// been resolved against the configuration file's directory.
 #[derive(Debug)]
 pub struct Inspection {
   pub limits: Limits,
@@ -27,3 +27,42 @@ pub struct Inspection {
   /// Additional filesystem storages, excluding the implicit local one.
   pub image_directories: Vec<String>,
 }
+
+mod auth;
+mod images;
+mod server;
+
+pub use auth::{
+  AuthConfig, SmtpConfig, VerifierProtocol, normalize_email,
+  smtp_failure,
+};
+pub use images::{
+  IMAGE_REQUEST_OVERHEAD, ImageConfig, StorageConfig,
+  default_max_upload_bytes, image_request_limit,
+};
+pub use server::{
+  Authority, AuthorityFile, ContentFile, Storage,
+  authority_origin, database_failure, image_failure, validate,
+};
+
+/// TLS settings in service order, with fully qualified TOML names.
+pub const TLS_KEYS: [&str; 8] = [
+  "authority.cert",
+  "authority.key",
+  "authority.client_ca",
+  "content.cert",
+  "content.key",
+  "content.authority_ca",
+  "content.client_cert",
+  "content.client_key",
+];
+
+/// Match the operating system environment-variable name requirements.
+pub fn valid_env_name(name: &str) -> bool {
+  !name.is_empty() && !name.contains(['=', '\0'])
+}
+
+pub use sousarc_transport::s3_endpoint;
+
+#[cfg(test)]
+mod tests;

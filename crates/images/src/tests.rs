@@ -53,10 +53,10 @@ async fn db_contract(db: SharedStore) {
   let images_root = dir.path().join("images");
   let owner = Uuid::now_v7();
   let other = Uuid::now_v7();
-  let config = ImageConfig {
+  let config = ImageConfig(sousarc_config::ImageConfig {
     default_user_quota_bytes: 6,
     ..Default::default()
-  };
+  });
   let service =
     config.prepare(&images_root).unwrap().open(db.clone());
   let a = Uuid::now_v7();
@@ -218,10 +218,10 @@ async fn upload_boundaries_and_account_isolation() {
   let dir = tempfile::tempdir().unwrap();
   let db = sousarc_fjall::open(&dir.path().join("db")).unwrap();
   let data = png();
-  let config = ImageConfig {
+  let config = ImageConfig(sousarc_config::ImageConfig {
     max_upload_bytes: data.len(),
     ..Default::default()
-  };
+  });
   let service = ImageService::start(
     db.clone(),
     config,
@@ -304,10 +304,10 @@ async fn document_reads_pin_catalog_and_distinguish_errors() {
   let dir = tempfile::tempdir().unwrap();
   let db = sousarc_fjall::open(&dir.path().join("db")).unwrap();
   let data = Bytes::from(png());
-  let config = ImageConfig {
+  let config = ImageConfig(sousarc_config::ImageConfig {
     max_upload_bytes: data.len(),
     ..Default::default()
-  };
+  });
   let s = config
     .prepare(&dir.path().join("images"))
     .unwrap()

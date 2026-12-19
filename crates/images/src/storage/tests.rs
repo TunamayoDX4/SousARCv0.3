@@ -47,10 +47,14 @@ fn http_endpoints_require_loopback_hosts() {
     "http://[::1]:9000",
     "http://localhost:9000/s3",
   ] {
-    assert!(validate_endpoint(endpoint).unwrap(), "{endpoint}");
+    assert!(
+      sousarc_config::s3_endpoint(endpoint).unwrap(),
+      "{endpoint}"
+    );
   }
   assert!(
-    !validate_endpoint("https://s3.example.com").unwrap()
+    !sousarc_config::s3_endpoint("https://s3.example.com")
+      .unwrap()
   );
 
   for endpoint in [
@@ -66,7 +70,10 @@ fn http_endpoints_require_loopback_hosts() {
     "file:///tmp/images",
     "s3.example.com",
   ] {
-    assert!(validate_endpoint(endpoint).is_err(), "{endpoint}");
+    assert!(
+      sousarc_config::s3_endpoint(endpoint).is_err(),
+      "{endpoint}"
+    );
   }
 }
 

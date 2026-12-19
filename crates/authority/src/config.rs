@@ -1,105 +1,33 @@
 use anyhow::Result;
-use serde::Deserialize;
 use sousarc_auth::AuthConfig;
+use sousarc_config::{
+  Authority, AuthorityFile, Storage, database_failure,
+  image_failure,
+};
 use sousarc_documents::BrowseSessionLimits;
 use sousarc_images::{ImageConfig, PreparedImages};
 use sousarc_layout::Layout;
 use sousarc_lindera::DictionaryAnalyzer;
-use sousarc_model::external::default_max_relation_hops;
 use sousarc_startup::{StartupError, io_cause};
 use sousarc_store::SharedStore;
-use sousarc_transport::{default_document_limit, settings};
 use std::{
   env, io,
-  net::SocketAddr,
-  num::{NonZeroU32, NonZeroU64},
   path::{Path, PathBuf},
   sync::Arc,
 };
 
-#[derive(Deserialize)]
-struct Config {
-  authority: Authority,
+fn prepare_storage(
   storage: Storage,
-  auth: AuthConfig,
-  #[serde(default)]
-  images: ImageConfig,
-}
-#[derive(Deserialize)]
-pub(crate) struct Authority {
-  pub(crate) listen: SocketAddr,
-  pub(crate) cert: PathBuf,
-  pub(crate) key: PathBuf,
-  pub(crate) client_ca: PathBuf,
-  #[serde(default = "default_document_limit")]
-  pub(crate) max_document_bytes: usize,
-  #[serde(default = "default_max_relation_hops")]
-  pub(crate) max_relation_hops: NonZeroU32,
-  session_idle_seconds: Option<NonZeroU64>,
-  session_max_idle_seconds: Option<NonZeroU64>,
-  search_dictionary: Option<PathBuf>,
-}
-
-impl Authority {
-  fn session_limits(
-    &self,
-    file: &Path,
-  ) -> Result<BrowseSessionLimits, StartupError> {
-    BrowseSessionLimits::from_seconds(
-      self.session_idle_seconds,
-      self.session_max_idle_seconds,
-    )
-    .map_err(|_| {
-      StartupError::new(
-        "閲覧セッション期限の設定",
-        "無操作期限が上限を超えています。",
-        "無操作期限が上限以下になるように秒単位で指定してください。例 session_idle_seconds = 86400、session_max_idle_seconds = 604800。",
-      )
-      .with_config(file)
-      .with_setting("authority.session_idle_seconds / authority.session_max_idle_seconds")
-    })
-  }
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "driver", rename_all = "lowercase")]
-enum Storage {
-  Postgresql {
-    #[serde(default = "database_env")]
-    url_env: String,
-    path: Option<serde::de::IgnoredAny>,
-  },
-  Fjall {
-    path: Option<serde::de::IgnoredAny>,
-  },
-}
-fn database_env() -> String {
-  "SOUSARC_DATABASE_URL".to_owned()
-}
-impl Storage {
-  fn prepare(
-    self,
-    layout: &Layout,
-  ) -> Result<Database, StartupError> {
-    let file = layout.config();
-    let path = match &self {
-      Self::Fjall { path } | Self::Postgresql { path, .. } => {
-        path
-      }
-    };
-    if path.is_some() {
-      return Err(StartupError::new(
-        "ストレージの配置",
-        "storage.path は旧配置の設定です。",
-        "既存データをバックアップし、Fjall のデータを配備先の var/lib/sousarc/authority/db に移行してから storage.path を削除してください。",
-      ).with_config(&file).with_setting("storage.path").with_target(layout.db().display()));
+  layout: &Layout,
+) -> Result<Database, StartupError> {
+  match storage {
+    Storage::Postgresql { url_env, .. } => {
+      Ok(Database::Postgresql(database_url(
+        &layout.config(),
+        &url_env,
+      )?))
     }
-    match self {
-      Self::Postgresql { url_env, .. } => {
-        Ok(Database::Postgresql(database_url(&file, &url_env)?))
-      }
-      Self::Fjall { .. } => Ok(Database::Fjall(layout.db())),
-    }
+    Storage::Fjall { .. } => Ok(Database::Fjall(layout.db())),
   }
 }
 
@@ -151,29 +79,19 @@ fn database_url(
   file: &Path,
   name: &str,
 ) -> Result<String, StartupError> {
-  let cause = if name.is_empty() || name.contains(['=', '\0']) {
-    "接続 URL を格納する環境変数の名前が無効です。"
-  } else {
-    match env::var(name) {
-      Ok(url) if url.trim().is_empty() => {
-        "接続 URL を格納する環境変数が空です。"
-      }
-      Ok(url) => return Ok(url),
-      Err(env::VarError::NotPresent) => {
-        "接続 URL を格納する環境変数が設定されていません。"
-      }
-      Err(env::VarError::NotUnicode(_)) => {
-        "接続 URL を格納する環境変数の値が有効な Unicode 文字列ではありません。"
-      }
+  let cause = match env::var(name) {
+    Ok(url) if url.trim().is_empty() => {
+      "接続 URL を格納する環境変数が空です。"
+    }
+    Ok(url) => return Ok(url),
+    Err(env::VarError::NotPresent) => {
+      "接続 URL を格納する環境変数が設定されていません。"
+    }
+    Err(env::VarError::NotUnicode(_)) => {
+      "接続 URL を格納する環境変数の値が有効な Unicode 文字列ではありません。"
     }
   };
-  Err(StartupError::new(
-    "PostgreSQL の接続設定",
-    cause,
-    "storage.url_env に環境変数名を指定し、起動プロセスの環境で有効な接続 URL を設定してください。変数名の例は SOUSARC_DATABASE_URL です。",
-  )
-  .with_config(file)
-  .with_setting("storage.url_env"))
+  Err(database_failure(file, cause))
 }
 
 pub(crate) struct PreparedConfig {
@@ -190,19 +108,13 @@ impl PreparedConfig {
     layout: &Layout,
   ) -> Result<Self, StartupError> {
     let file = layout.config();
-    let config: Config = settings(&file)?;
-    if config.authority.max_document_bytes == 0 {
-      return Err(StartupError::new(
-        "文書サイズ上限の設定",
-        "文書の展開上限がゼロです。",
-        "バイト数を正の整数で指定してください。例 max_document_bytes = 134217728。",
-      )
-      .with_config(&file)
-      .with_setting("authority.max_document_bytes"));
-    }
+    let config = AuthorityFile::read(layout)?;
+    let (idle, max) =
+      config.authority.session_seconds(&file)?;
     let session_limits =
-      config.authority.session_limits(&file)?;
-    let storage = config.storage.prepare(layout)?;
+      BrowseSessionLimits::from_seconds(Some(idle), Some(max))
+        .expect("validated session limits");
+    let storage = prepare_storage(config.storage, layout)?;
     let dictionary = config
       .authority
       .search_dictionary
@@ -215,15 +127,13 @@ impl PreparedConfig {
       })
       .transpose()?
       .map(Arc::new);
-    let images = config.images.prepare(&layout.images()).map_err(|_| StartupError::new(
-        "画像ストレージの設定",
-        "画像の保存先または容量の設定を利用できません。",
-        "local は kind = \"filesystem\" とし、filesystem の root を省略してください。既存の原本を配備先の var/lib/sousarc/authority/images に移行するか、追加の保存先名ごとの .storages/storage-<名前> に移行してください。保存先の名前、ディレクトリ権限、S3接続用環境変数とアップロード上限も確認してください。",
-      ).with_config(&file).with_setting("images"))?;
+    let images = ImageConfig::from(config.images)
+      .prepare(&layout.images())
+      .map_err(|_| image_failure(&file))?;
     Ok(Self {
       authority: config.authority,
       storage,
-      auth: config.auth,
+      auth: config.auth.into(),
       images,
       dictionary,
       session_limits,

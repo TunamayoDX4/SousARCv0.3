@@ -1,47 +1,22 @@
 use std::{
   fs::{self, DirBuilder},
   io::ErrorKind,
-  net::IpAddr,
-  path::{Path, PathBuf},
+  path::Path,
   sync::Arc,
 };
 
-use anyhow::{Context, Result, bail, ensure};
-use axum::{
-  body::{Body, Bytes, to_bytes},
-  http::Uri,
-};
+use anyhow::{Context, Result, ensure};
+use axum::body::{Body, Bytes, to_bytes};
 use object_store::{
   ObjectStore, PutMode,
   aws::{AmazonS3Builder, S3ConditionalPut},
   local::LocalFileSystem,
   path::Path as ObjectPath,
 };
-use serde::Deserialize;
+use sousarc_config::StorageConfig;
 use uuid::Uuid;
 
 use super::ImageReadError;
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(
-  tag = "kind",
-  rename_all = "snake_case",
-  deny_unknown_fields
-)]
-pub enum StorageConfig {
-  Filesystem {
-    root: Option<PathBuf>,
-  },
-  S3 {
-    endpoint: String,
-    region: String,
-    bucket: String,
-    #[serde(default)]
-    prefix: String,
-    access_key_env: String,
-    secret_key_env: String,
-  },
-}
 
 #[derive(Clone)]
 pub struct Storage {
@@ -54,12 +29,9 @@ impl Storage {
     config: &StorageConfig,
     images_root: &Path,
   ) -> Result<Self> {
+    config.validate().map_err(anyhow::Error::msg)?;
     match config {
-      StorageConfig::Filesystem { root } => {
-        ensure!(
-          root.is_none(),
-          "omit filesystem root and migrate originals to the deployed image directory"
-        );
+      StorageConfig::Filesystem { .. } => {
         ensure_directory(images_root)?;
         Ok(Self {
           store: Arc::new(LocalFileSystem::new_with_prefix(
@@ -76,20 +48,8 @@ impl Storage {
         access_key_env,
         secret_key_env,
       } => {
-        let allow_http = validate_endpoint(endpoint)?;
-        ensure!(
-          !region.trim().is_empty(),
-          "image storage S3 region is empty"
-        );
-        ensure!(
-          !bucket.is_empty()
-            && !matches!(bucket.as_str(), "." | "..")
-            && bucket
-              .bytes()
-              .all(|byte| byte.is_ascii_alphanumeric()
-                || b"-_.".contains(&byte)),
-          "invalid image storage S3 bucket"
-        );
+        let allow_http = sousarc_config::s3_endpoint(endpoint)
+          .map_err(anyhow::Error::msg)?;
         let prefix = ObjectPath::parse(prefix)
           .context("invalid image storage S3 prefix")?;
         let access_key = credential(access_key_env)?;
@@ -236,52 +196,6 @@ fn ensure_size(
     )));
   }
   Ok(())
-}
-
-fn validate_endpoint(endpoint: &str) -> Result<bool> {
-  ensure!(
-    !endpoint.contains(['?', '#', '\\']),
-    "invalid image storage S3 endpoint"
-  );
-  let uri: Uri = endpoint
-    .parse()
-    .context("invalid image storage S3 endpoint")?;
-  let authority = uri
-    .authority()
-    .context("image storage S3 endpoint requires a host")?;
-  ensure!(
-    !authority.as_str().contains('@'),
-    "image storage S3 endpoint contains credentials"
-  );
-  let host = authority.host();
-  ensure!(
-    !host.is_empty(),
-    "image storage S3 endpoint requires a host"
-  );
-  ensure!(
-    authority.as_str() == host
-      || authority.port_u16().is_some(),
-    "image storage S3 endpoint has an invalid port"
-  );
-  let address =
-    host.trim_start_matches('[').trim_end_matches(']');
-  match uri.scheme_str() {
-    Some("https") => Ok(false),
-    Some("http")
-      if host.eq_ignore_ascii_case("localhost")
-        || address
-          .parse::<IpAddr>()
-          .is_ok_and(|ip| ip.is_loopback()) =>
-    {
-      Ok(true)
-    }
-    Some("http") => bail!(
-      "HTTP image storage S3 endpoint requires a loopback host"
-    ),
-    _ => bail!(
-      "image storage S3 endpoint requires HTTPS or loopback HTTP"
-    ),
-  }
 }
 
 fn credential(name: &str) -> Result<String> {

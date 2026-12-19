@@ -6,7 +6,7 @@ mod settings;
 mod tls;
 
 pub use runtime::startup_runtime;
-pub use settings::settings;
+pub use settings::{decode, settings};
 pub use tls::{TlsFile, client_tls, server_tls};
 
 use std::path::{Path, PathBuf};
@@ -28,4 +28,57 @@ pub fn relative(file: &Path, value: &Path) -> PathBuf {
     .parent()
     .unwrap_or_else(|| Path::new("."))
     .join(value)
+}
+
+/// Validate the URI used by an S3 client without constructing the client.
+/// Returns whether plain HTTP is permitted for this endpoint.
+pub fn s3_endpoint(
+  endpoint: &str,
+) -> Result<bool, &'static str> {
+  use std::net::IpAddr;
+
+  if endpoint.contains(['?', '#', '\\']) {
+    return Err("invalid image storage S3 endpoint");
+  }
+  let uri: axum::http::Uri = endpoint
+    .parse()
+    .map_err(|_| "invalid image storage S3 endpoint")?;
+  let authority = uri
+    .authority()
+    .ok_or("image storage S3 endpoint requires a host")?;
+  if authority.as_str().contains('@') {
+    return Err(
+      "image storage S3 endpoint contains credentials",
+    );
+  }
+  let host = authority.host();
+  if host.is_empty() {
+    return Err("image storage S3 endpoint requires a host");
+  }
+  if authority.as_str() != host
+    && authority.port_u16().is_none()
+  {
+    return Err(
+      "image storage S3 endpoint has an invalid port",
+    );
+  }
+  let address =
+    host.trim_start_matches('[').trim_end_matches(']');
+  match uri.scheme_str() {
+    Some("https") => Ok(false),
+    Some("http")
+      if host.eq_ignore_ascii_case("localhost")
+        || address
+          .parse::<IpAddr>()
+          .is_ok_and(|ip| ip.is_loopback()) =>
+    {
+      Ok(true)
+    }
+    Some("http") => Err(
+      "HTTP image storage S3 endpoint requires a loopback host",
+    ),
+    _ => Err(
+      "image storage S3 endpoint requires HTTPS or loopback HTTP",
+    ),
+  }
 }

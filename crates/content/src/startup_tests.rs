@@ -27,10 +27,7 @@ fn invalid_authority_url_reports_a_safe_repair() {
       CONTENT.replace("https://localhost:9443", authority_url),
     )
     .unwrap();
-    let cfg = FileConfig::read(&file).unwrap();
-    let error =
-      authority_origin(&file, &cfg.content.authority_url)
-        .unwrap_err();
+    let error = FileConfig::read(&file).err().unwrap();
     let diagnostic = error.to_string();
     assert!(
       diagnostic
@@ -172,5 +169,27 @@ async fn static_routes_expose_only_index_and_frontend_assets() {
       .await
       .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+  }
+}
+
+#[tokio::test]
+async fn content_limits_fail_before_tls_or_database_initialization()
+ {
+  let dir = tempfile::tempdir().unwrap();
+  let layout = Layout::new(dir.path(), Role::Content);
+  fs::create_dir_all(layout.config_dir()).unwrap();
+  let file = layout.config();
+  for input in [
+    format!("{CONTENT}\n[authority]\nmax_document_bytes = 0"),
+    format!("{CONTENT}\n[images]\nmax_upload_bytes = 0"),
+  ] {
+    fs::write(&file, &input).unwrap();
+    let expected =
+      sousarc_config::validate(Role::Content, &file, &input)
+        .unwrap_err()
+        .to_string();
+    let actual = run(&layout).await.unwrap_err().to_string();
+    assert_eq!(actual, expected);
+    assert!(!layout.db().exists());
   }
 }

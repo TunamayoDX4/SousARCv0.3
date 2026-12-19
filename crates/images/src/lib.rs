@@ -10,8 +10,9 @@ mod vision;
 
 pub use reading::{ImageData, ImageReadError};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use sousarc_config::StorageConfig;
 use sousarc_store::{Batch, SharedStore};
 use std::{
   collections::{BTreeMap, BTreeSet},
@@ -19,77 +20,45 @@ use std::{
   sync::Arc,
   time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use storage::{Storage, StorageConfig};
+use storage::Storage;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ImageConfig {
-  active_storage: String,
-  storages: BTreeMap<String, StorageConfig>,
-  default_user_quota_bytes: u64,
-  max_upload_bytes: usize,
-}
+#[derive(Default, Deserialize)]
+#[serde(transparent)]
+pub struct ImageConfig(sousarc_config::ImageConfig);
 
-impl Default for ImageConfig {
-  fn default() -> Self {
-    Self {
-      active_storage: "local".into(),
-      storages: BTreeMap::new(),
-      default_user_quota_bytes: 256 * 1024 * 1024,
-      max_upload_bytes: 32 * 1024 * 1024,
-    }
+impl From<sousarc_config::ImageConfig> for ImageConfig {
+  fn from(config: sousarc_config::ImageConfig) -> Self {
+    Self(config)
   }
 }
 
 /// Backends prepared before opening the catalog database.
 pub struct PreparedImages {
-  config: ImageConfig,
+  config: sousarc_config::ImageConfig,
   storage: BTreeMap<String, Storage>,
 }
 
 impl ImageConfig {
   /// The caller supplies the deployed image directory.
   pub fn prepare(
-    mut self,
+    self,
     images_root: &Path,
   ) -> Result<PreparedImages> {
-    ensure!(
-      self.max_upload_bytes > 0
-        && self
-          .max_upload_bytes
-          .checked_add(api::OVERHEAD)
-          .is_some(),
-      "invalid images.max_upload_bytes"
-    );
-    let local = self
+    let mut config = self.0;
+    config.validate().map_err(anyhow::Error::msg)?;
+    config
       .storages
       .entry("local".into())
       .or_insert(StorageConfig::Filesystem { root: None });
-    ensure!(
-      matches!(local, StorageConfig::Filesystem { root: None }),
-      "local image storage requires kind = filesystem and no root"
-    );
-    ensure!(
-      self.storages.contains_key(&self.active_storage),
-      "unknown images.active_storage"
-    );
     storage::ensure_directory(images_root)?;
     let mut storage = BTreeMap::new();
-    for (name, settings) in &self.storages {
-      ensure!(!name.is_empty(), "empty image storage name");
+    for (name, settings) in &config.storages {
       let root = if name != "local"
         && matches!(settings, StorageConfig::Filesystem { .. })
       {
-        // Keep each additional storage outside local's UUID directories.
-        // Portable names also avoid collisions on case-insensitive filesystems.
-        ensure!(
-          name.bytes().all(|byte| byte.is_ascii_lowercase()
-            || byte.is_ascii_digit()
-            || matches!(byte, b'-' | b'_')),
-          "invalid filesystem storage name"
-        );
+        // Keep additional storages outside local's UUID directories.
         let directory = images_root.join(".storages");
         storage::ensure_directory(&directory)?;
         directory.join(format!("storage-{name}"))
@@ -99,17 +68,14 @@ impl ImageConfig {
       storage
         .insert(name.clone(), Storage::open(settings, &root)?);
     }
-    Ok(PreparedImages {
-      config: self,
-      storage,
-    })
+    Ok(PreparedImages { config, storage })
   }
 }
 
 /// The authority's shared owner-scoped image catalog and storage service.
 pub struct ImageService {
   db: SharedStore,
-  config: ImageConfig,
+  config: sousarc_config::ImageConfig,
   storage: BTreeMap<String, Storage>,
   // Bound the number of uploads, buffered reads and decoded frames at once.
   processing: Arc<Semaphore>,

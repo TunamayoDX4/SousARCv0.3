@@ -21,7 +21,7 @@ pub fn settings<T: DeserializeOwned>(
   decode(file, &input)
 }
 
-fn decode<T: DeserializeOwned>(
+pub fn decode<T: DeserializeOwned>(
   file: &Path,
   input: &str,
 ) -> Result<T, StartupError> {
@@ -63,7 +63,7 @@ fn decode<T: DeserializeOwned>(
       parent.clone()
     };
     let setting = hint(&candidate).map(|repair| (candidate.as_str(), repair))
-      .or_else(|| hint(&parent).map(|repair| (parent.as_str(), repair)));
+      .or_else(|| known_parent_hint(&parent));
     let cause = if missing.is_some() {
       "必須の設定項目がありません。"
     } else if message.starts_with("unknown variant ") {
@@ -128,11 +128,24 @@ fn located(
   diagnostic
 }
 
+// A map key can contain arbitrary operator-provided text. Emit only
+// setting names from the same allowlist used for ordinary diagnostics.
+fn known_parent_hint(
+  mut key: &str,
+) -> Option<(&str, &'static str)> {
+  loop {
+    if let Some(repair) = hint(key) {
+      return Some((key, repair));
+    }
+    key = key.rsplit_once('.')?.0;
+  }
+}
+
 // These are help strings for project settings, not a second source of
 // validation rules. The real configuration types still decide what is valid.
 fn hint(key: &str) -> Option<&'static str> {
   Some(match key {
-    "authority" | "content" | "auth" | "storage" => {
+    "authority" | "content" | "auth" | "storage" | "images" => {
       "設定例に沿って、この名前のテーブルと必須項目を記述してください。"
     }
     "authority.listen" => {
@@ -166,6 +179,12 @@ fn hint(key: &str) -> Option<&'static str> {
     }
     "authority.max_document_bytes" => {
       "バイト数を正の整数で指定してください。例 max_document_bytes = 134217728。"
+    }
+    "images.storages" => {
+      "画像ストレージの保存先名、kind と保存方式ごとの項目を設定例と照合してください。"
+    }
+    "images.max_upload_bytes" => {
+      "バイト数を正の整数で指定してください。例 max_upload_bytes = 33554432。"
     }
     "authority.max_relation_hops" => {
       "1〜4294967295 の整数を指定してください。例 max_relation_hops = 8。"

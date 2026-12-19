@@ -2078,3 +2078,42 @@ async fn search_delegation_revalidates_session_and_account_generation()
     Some(StatusCode::UNAUTHORIZED)
   );
 }
+
+#[test]
+fn static_email_normalization_matches_runtime_address_parser() {
+  use lettre::Address;
+  for input in [
+    "user@example.test",
+    "USER@EXAMPLE.TEST",
+    "user+tag@localhost",
+    "user@[127.0.0.1]",
+    "user@::1",
+    "\"one@two\"@example.test",
+    "user@foo_bar.example",
+    "user@%65xample.test",
+    "user@",
+    "user",
+    "user\n@example.test",
+    "user@例.example",
+    " user@example.test",
+    "user@example.test ",
+    "user@-example.test",
+  ] {
+    let expected = if input.is_ascii()
+      && !input.bytes().any(|b| b.is_ascii_control())
+    {
+      input.rsplit_once('@').and_then(|(local, domain)| {
+        let canonical =
+          format!("{local}@{}", domain.to_ascii_lowercase());
+        canonical.parse::<Address>().ok().map(|_| canonical)
+      })
+    } else {
+      None
+    };
+    assert_eq!(
+      sousarc_config::normalize_email(input),
+      expected,
+      "{input:?}"
+    );
+  }
+}

@@ -16,19 +16,23 @@ use clap::Parser;
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use search_cache::{Key, MAX_SNAPSHOT, SnapshotCache, Version};
 use search_dictionary::DictionaryMirror;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use sousarc_config::{
+  ContentFile as FileConfig, authority_origin,
+};
 use sousarc_layout::{Layout, Role, ServerArgs};
+#[cfg(test)]
 use sousarc_model::external::default_max_relation_hops;
 use sousarc_startup::{StartupError, bind_failure, io_cause};
 use sousarc_transport::{
-  TlsFile, client_tls, default_document_limit,
-  document_request_limit, relative, server_tls, settings,
-  startup_runtime,
+  TlsFile, client_tls, document_request_limit, relative,
+  server_tls, startup_runtime,
 };
+#[cfg(test)]
+use std::net::SocketAddr;
 use std::{
-  net::SocketAddr,
   num::NonZeroU32,
-  path::{Path, PathBuf},
+  path::Path,
   process::ExitCode,
   sync::{
     Arc,
@@ -53,97 +57,6 @@ const SECURITY_POLICY: &str = concat!(
 struct Args {
   #[command(flatten)]
   server: ServerArgs,
-}
-#[derive(Deserialize)]
-struct FileConfig {
-  content: Config,
-  #[serde(default)]
-  authority: DocumentLimits,
-  #[serde(default)]
-  images: ImageLimits,
-}
-
-#[derive(Deserialize)]
-#[serde(default)]
-struct ImageLimits {
-  max_upload_bytes: usize,
-}
-
-impl Default for ImageLimits {
-  fn default() -> Self {
-    Self {
-      max_upload_bytes: 32 * 1024 * 1024,
-    }
-  }
-}
-
-impl ImageLimits {
-  fn request_limit(&self) -> usize {
-    // Allow space for multipart field values, headers, and delimiters.
-    self.max_upload_bytes.saturating_add(128 * 1024)
-  }
-}
-
-#[derive(Deserialize)]
-struct DocumentLimits {
-  #[serde(default = "default_document_limit")]
-  max_document_bytes: usize,
-  #[serde(default = "default_max_relation_hops")]
-  max_relation_hops: NonZeroU32,
-}
-
-impl Default for DocumentLimits {
-  fn default() -> Self {
-    Self {
-      max_document_bytes: default_document_limit(),
-      max_relation_hops: default_max_relation_hops(),
-    }
-  }
-}
-#[derive(Deserialize)]
-struct Config {
-  listen: SocketAddr,
-  cert: PathBuf,
-  key: PathBuf,
-  authority_url: String,
-  authority_ca: PathBuf,
-  client_cert: PathBuf,
-  client_key: PathBuf,
-  // Detect even non-string legacy values so the migration advice is consistent.
-  ui_dir: Option<serde::de::IgnoredAny>,
-  handle_store: Option<serde::de::IgnoredAny>,
-  search_dictionary: Option<PathBuf>,
-}
-
-impl FileConfig {
-  fn read(file: &Path) -> Result<Self, StartupError> {
-    let config = settings::<Self>(file)?;
-    let obsolete = if config.content.ui_dir.is_some() {
-      Some((
-        "content.ui_dir",
-        "ui_dir を削除し、cargo xtask deploy --dest DIR で Web の成果物を usr/share/sousarc/frontend に配置してください。",
-      ))
-    } else if config.content.handle_store.is_some() {
-      Some((
-        "content.handle_store",
-        "handle_store を削除してください。既存のハンドルストアを引き継ぐ場合はサービスを停止し、DB の内容を var/lib/sousarc/content/db に移行してください。",
-      ))
-    } else {
-      None
-    };
-    if let Some((setting, repair)) = obsolete {
-      return Err(
-        StartupError::new(
-          "設定項目の確認",
-          "旧構成の設定項目が指定されています。",
-          repair,
-        )
-        .with_config(file)
-        .with_setting(setting),
-      );
-    }
-    Ok(config)
-  }
 }
 #[derive(Clone)]
 struct Upstream {
@@ -452,37 +365,6 @@ fn main() -> ExitCode {
     Ok(()) => ExitCode::SUCCESS,
     Err(error) => error.report(Role::Content.binary()),
   }
-}
-
-fn authority_origin(
-  file: &Path,
-  authority_url: &str,
-) -> Result<reqwest::Url, StartupError> {
-  let authority_url_error = |cause| {
-    StartupError::new(
-      "権威サーバーの接続先確認",
-      cause,
-      "https://authority.example:8443 のように、HTTPS のホストと必要に応じてポートを指定してください。",
-    )
-    .with_config(file)
-    .with_setting("content.authority_url")
-  };
-  let origin =
-    reqwest::Url::parse(authority_url).map_err(|_| {
-      authority_url_error("URL の形式が正しくありません。")
-    })?;
-  if origin.scheme() != "https"
-    || origin.path() != "/"
-    || origin.query().is_some()
-    || origin.fragment().is_some()
-    || !origin.username().is_empty()
-    || origin.password().is_some()
-  {
-    return Err(authority_url_error(
-      "パス、クエリ、フラグメント、資格情報のない HTTPS オリジンが必要です。",
-    ));
-  }
-  Ok(origin)
 }
 
 async fn run(layout: &Layout) -> Result<(), StartupError> {
