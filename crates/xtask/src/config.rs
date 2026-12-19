@@ -335,14 +335,15 @@ pub(crate) fn write(
   if certificates == Certificates::Generate {
     println!(
       "ブラウザーで信頼する開発用 CA: {}",
-      Layout::new(&dir, Role::Content)
-        .tls()
-        .join("public-ca.pem")
-        .display()
+      crate::display::path(
+        &Layout::new(&dir, Role::Content)
+          .tls()
+          .join("public-ca.pem")
+      )
     );
   }
   for path in destinations {
-    println!("Generated {}", path.display());
+    println!("Generated {}", crate::display::path(&path));
   }
   Ok(())
 }

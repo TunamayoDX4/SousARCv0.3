@@ -167,6 +167,15 @@ fn main() -> Result<ExitCode> {
       {
         verify_external_api::safe_argument_error(error).exit();
       }
+      // Unexpected values are included in clap diagnostics. Test the
+      // original OS arguments before quoting, escaping or normalizing them.
+      if error.use_stderr()
+        && env::args_os().skip(1).any(|arg| display::path(Path::new(&arg)) == display::HIDDEN)
+      {
+        clap::Error::raw(error.kind(),
+          "引数が不正です。入力値は非表示です。cargo xtask help で引数を確認してください。\n"
+        ).exit();
+      }
       error.exit()
     });
     Some(cli.task)
@@ -252,6 +261,69 @@ fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
 }
 
 fn execute_submission(
+  root: &Path,
+  task: &Task,
+  submission: &mut Submission,
+) -> Result<tui::Flow> {
+  // The build writes a destination into metadata and invokes subprocesses
+  // whose progress reports we do not control. Do not forward a credential-
+  // shaped argument to either. Read-only operations retain path semantics.
+  let (path, build) = match task {
+    Task::Build(args) => (Some(args.output(root)), true),
+    Task::DevBuild { dest, .. } => (
+      dest.clone().or_else(|| {
+        Some(root.join(sousarc_layout::DEFAULT_ROOT))
+      }),
+      true,
+    ),
+    Task::Deploy { options, .. } | Task::Update(options) => {
+      if let Some(from) = &options.from {
+        ensure!(
+          !sensitive_path(from),
+          "準備物のパスを確認してください。入力値は非表示です。"
+        );
+      }
+      (Some(options.dest.clone()), true)
+    }
+    Task::Prepare { out, .. } => (Some(out.clone()), true),
+    Task::Verify { dest } => (Some(dest.clone()), false),
+    Task::GenConfig { dir, .. } | Task::DevCerts { dir } => {
+      (Some(dir.clone()), false)
+    }
+    Task::Config(commands::ConfigAction::Create {
+      dest,
+      dir,
+      ..
+    }) => (dest.clone().or_else(|| dir.clone()), false),
+    Task::Config(commands::ConfigAction::Edit {
+      path, ..
+    }) => (Some(path.clone()), false),
+    _ => (None, false),
+  };
+  let mask = path.as_deref().is_some_and(sensitive_path);
+  ensure!(
+    !(mask && build),
+    "出力先に資格情報などを含めないでください。入力値は非表示です。"
+  );
+  let result = execute_action(root, task, submission);
+  if !mask {
+    return result;
+  }
+  result.map_err(|error| {
+    let filtered = anyhow::anyhow!("処理が完了しませんでした。指定先は非表示です。パス、権限、既存ファイルを確認してください。");
+    if error.is::<RollbackFailed>() {
+      filtered.context("自動復元が完了していません。再試行せず退避先を確認してください。").context(RollbackFailed)
+    } else { filtered }
+  })
+}
+
+fn sensitive_path(path: &Path) -> bool {
+  let absolute = std::path::absolute(path);
+  display::path(absolute.as_deref().unwrap_or(path))
+    == display::HIDDEN
+}
+
+fn execute_action(
   root: &Path,
   task: &Task,
   submission: &mut Submission,
@@ -388,14 +460,16 @@ fn lock(path: &Path) -> Result<File> {
     .create(true)
     .truncate(false)
     .open(path)
-    .with_context(|| format!("Open lock {}", path.display()))?;
+    .with_context(|| {
+      format!("Open lock {}", display::path(path))
+    })?;
   match file.try_lock() {
     Ok(()) => Ok(file),
     Err(TryLockError::WouldBlock) => {
-      bail!("An xtask is already using {}", path.display())
+      bail!("An xtask is already using {}", display::path(path))
     }
     Err(error) => Err(error)
-      .with_context(|| format!("Lock {}", path.display())),
+      .with_context(|| format!("Lock {}", display::path(path))),
   }
 }
 
@@ -409,15 +483,19 @@ fn parent(path: &Path) -> &Path {
 fn check_absent(path: &Path) -> Result<()> {
   match path.symlink_metadata() {
     Ok(_) => {
-      bail!("Destination already exists: {}", path.display())
+      bail!(
+        "Destination already exists: {}",
+        display::path(path)
+      )
     }
     Err(error)
       if error.kind() == std::io::ErrorKind::NotFound =>
     {
       Ok(())
     }
-    Err(error) => Err(error)
-      .with_context(|| format!("Check {}", path.display())),
+    Err(error) => Err(error).with_context(|| {
+      format!("Check {}", display::path(path))
+    }),
   }
 }
 

@@ -28,7 +28,7 @@ pub(crate) fn generate(dir: &Path) -> Result<()> {
   generate_files(dir)?;
   println!(
     "Development certificates generated in {}",
-    dir.display()
+    crate::display::path(dir)
   );
   Ok(())
 }
@@ -179,12 +179,13 @@ fn prepare(dir: &Path) -> Result<()> {
   }
   if let Err(error) = dir.symlink_metadata() {
     if error.kind() != std::io::ErrorKind::NotFound {
-      return Err(error)
-        .with_context(|| format!("Read {}", dir.display()));
+      return Err(error).with_context(|| {
+        format!("Read {}", crate::display::path(dir))
+      });
     }
-    builder
-      .create(dir)
-      .with_context(|| format!("Create {}", dir.display()))?;
+    builder.create(dir).with_context(|| {
+      format!("Create {}", crate::display::path(dir))
+    })?;
   }
   let metadata = dir.symlink_metadata()?;
   ensure!(

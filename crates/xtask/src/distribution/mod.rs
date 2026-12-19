@@ -114,7 +114,10 @@ pub(crate) fn verify(dest: &Path) -> Result<()> {
     if let Some(web) = &found.web {
       report("web", web);
     }
-    println!("配備の検証に成功しました  {}", root.display());
+    println!(
+      "配備の検証に成功しました  {}",
+      crate::display::path(root)
+    );
     Ok(())
   })
 }
@@ -375,18 +378,25 @@ impl Pending {
     )?;
     for &role in &self.roles {
       let layout = Layout::new(root, role);
-      println!("{}  {}", role.name(), root.display());
+      println!(
+        "{}  {}",
+        role.name(),
+        crate::display::path(root)
+      );
       for path in [
         layout.executable(),
         layout.build_info(),
         layout.config(),
       ] {
         if path.is_file() {
-          println!("  {}", path.display());
+          println!("  {}", crate::display::path(&path));
         }
       }
       if role == Role::Content && layout.frontend().is_dir() {
-        println!("  {}", layout.frontend().display());
+        println!(
+          "  {}",
+          crate::display::path(&layout.frontend())
+        );
       }
     }
     Ok(())

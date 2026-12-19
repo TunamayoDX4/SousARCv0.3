@@ -168,3 +168,60 @@ fn diagnostics_use_original_text_and_never_print_invalid_values()
     assert_eq!(fs::read_to_string(&path).unwrap(), broken);
   }
 }
+
+#[cfg(unix)]
+#[test]
+fn sensitive_arguments_are_redacted_on_parse_and_file_errors() {
+  let temp = tempfile::tempdir().unwrap();
+  let path = temp
+    .path()
+    .join("demo://user:TRIAL_SECRET@example.invalid/dir");
+  let args = path.to_str().unwrap();
+  for (command, expected) in [
+    (
+      vec![
+        "config",
+        "create",
+        "authority",
+        "--dir",
+        args,
+        "--defaults",
+      ],
+      0,
+    ),
+    (
+      vec![
+        "config",
+        "create",
+        "authority",
+        "--dir",
+        args,
+        "--defaults",
+      ],
+      1,
+    ),
+    (vec!["verify", "--dest", args], 1),
+    (
+      vec![
+        "check",
+        "startup",
+        "https://u:TRIAL_SECRET@example.invalid",
+      ],
+      2,
+    ),
+    (vec!["check", "--help"], 0),
+  ] {
+    let result =
+      std::process::Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(command)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(expected));
+    for bytes in [result.stdout, result.stderr] {
+      assert!(
+        !String::from_utf8_lossy(&bytes)
+          .contains("TRIAL_SECRET")
+      );
+    }
+  }
+}
