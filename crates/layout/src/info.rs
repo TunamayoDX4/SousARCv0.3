@@ -88,11 +88,34 @@ impl BuildInfo {
           .all(|b| b.is_ascii_hexdigit()),
       "Git コミット情報を確認できません。"
     );
+    let env = &self.environment;
     ensure!(
-      !self.version.is_empty()
-        && !self.built_at.is_empty()
-        && !self.build.destination.is_empty(),
+      [
+        &self.version,
+        &self.built_at,
+        &self.build.destination,
+        &env.os,
+        &env.arch,
+        &env.target,
+        &env.rustc,
+        &env.cargo
+      ]
+      .iter()
+      .all(|v| !v.trim().is_empty()),
       "ビルド情報に空の必須値があります。"
+    );
+    ensure!(
+      matches!(
+        self.build.command.as_str(),
+        "build" | "deploy" | "update" | "prepare" | "preview"
+      ) && (self.build.target == role.name()
+        || matches!(
+          self.build.target.as_str(),
+          "all" | "servers"
+        )
+        || (role == Role::Content
+          && self.build.target == "web")),
+      "ビルドのコマンドまたは対象が不正です。"
     );
     Ok(())
   }

@@ -157,10 +157,12 @@ impl Layout {
   ) -> Result<PathBuf, StartupError> {
     let failure = || {
       StartupError::new(
-      "検索辞書の配置",
-      "辞書の指定が不正です。",
-      "usr/share/sousarc/dictionaries 配下のディレクトリ名を指定してください。",
-    ).with_config(&self.config()).with_setting(format!("{}.search_dictionary",self.role().name()))
+        "検索辞書の配置",
+        "辞書の指定が不正です。",
+        "usr/share/sousarc/dictionaries 配下のディレクトリ名を指定してください。",
+      )
+      .with_config(&self.config())
+      .with_setting(format!("{}.search_dictionary", self.role().name()))
     };
     if name.as_os_str().is_empty()
       || !name

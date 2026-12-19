@@ -356,9 +356,8 @@ fn invalid_runtime_setting_exits_with_a_safe_diagnostic() {
   const CHILD: &str =
     "SOUSARC_AUTHORITY_RUNTIME_DIAGNOSTIC_CHILD";
   if std::env::var_os(CHILD).is_some() {
-    let error = startup_runtime()
-      .err()
-      .expect("invalid runtime setting");
+    let error =
+      startup_runtime().expect_err("invalid runtime setting");
     let _ = error.report(Role::Authority.binary());
     std::process::exit(1);
   }

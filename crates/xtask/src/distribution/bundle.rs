@@ -134,9 +134,12 @@ fn check_metadata(root: &Path, roles: &[Role]) -> Result<()> {
   for &role in roles {
     let layout = Layout::new(root, role);
     let info = BuildInfo::read(&layout.build_info(), role)?;
+    let target =
+      if roles.len() == 1 { role.name() } else { "all" };
     ensure!(
       info.build.mode == Mode::System
         && info.build.destination == "/"
+        && info.build.target == target
         && info.build.command == "prepare",
       "invalid system bundle"
     );
@@ -151,7 +154,12 @@ fn check_metadata(root: &Path, roles: &[Role]) -> Result<()> {
       ensure!(
         web.build.target == "web"
           && web.build.mode == Mode::System
+          && web.build.command == "prepare"
+          && web.build.release == info.build.release
           && web.build.destination == "/"
+          && web.version == info.version
+          && web.environment == info.environment
+          && web.built_at == info.built_at
           && web.git == info.git,
         "invalid Web build metadata"
       );

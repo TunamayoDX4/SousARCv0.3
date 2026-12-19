@@ -427,7 +427,7 @@ fn rejects_links_and_special_files() -> Result<()> {
   fs::remove_file(&extra)?;
 
   sign(&missing, stage.path(), Role::Content)?;
-  symlink(&layout.executable(), &extra)?;
+  symlink(layout.executable(), &extra)?;
   assert!(verify(stage.path(), Role::Content, true).is_err());
   fs::remove_file(&extra)?;
   fs::hard_link(layout.executable(), &extra)?;

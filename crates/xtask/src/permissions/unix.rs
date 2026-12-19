@@ -51,6 +51,11 @@ impl Accounts {
           Group::from_name(name)?.with_context(|| {
             format!("サービスグループ {name} が存在しません。")
           })?;
+        ensure!(
+          user.gid == group.gid
+            || group.mem.iter().any(|member| member == name),
+          "サービスユーザー {name} を同名のグループに所属させてください。"
+        );
         let account = Account {
           uid: user.uid,
           gid: group.gid,
@@ -190,9 +195,9 @@ impl<'a> Entry<'a> {
     }
     // chown may clear mode bits. Apply permissions after ownership, which
     // also removes any setgid bit inherited from the parent directory.
-    if stat.st_mode as u32 & 0o7777 != mode {
-      set_mode(&self.fd, Mode::from_bits_truncate(mode as _))
-        .with_context(|| {
+    let mode = Mode::from_bits_truncate(mode as _);
+    if stat.st_mode & 0o7777 != mode.bits() {
+      set_mode(&self.fd, mode).with_context(|| {
         format!("権限を設定できません {}", self.path.display())
       })?;
     }
@@ -216,10 +221,11 @@ impl<'a> Entry<'a> {
       owner.gid
     );
     ensure!(
-      stat.st_mode as u32 & 0o7777 == mode,
+      stat.st_mode & 0o7777
+        == Mode::from_bits_truncate(mode as _).bits(),
       "権限が違います {} ({:04o}, 期待値 {:04o})",
       self.path.display(),
-      stat.st_mode as u32 & 0o7777,
+      stat.st_mode & 0o7777,
       mode
     );
     Ok(())

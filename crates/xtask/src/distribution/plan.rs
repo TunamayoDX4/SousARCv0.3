@@ -153,10 +153,17 @@ pub(super) fn stage_installation(
       );
     }
   }
-  let policy = Policy::new(
-    system,
-    if dev { &Role::ALL } else { &selection.roles },
-  )?;
+  // A second installation must not reuse the first service's UID or GID.
+  // Development TLS issues both halves on the initial installation.
+  let roles: Vec<_> = Role::ALL
+    .into_iter()
+    .filter(|role| {
+      dev
+        || existing.contains_key(role)
+        || selection.roles.contains(role)
+    })
+    .collect();
+  let policy = Policy::new(system, &roles)?;
   let fresh: Vec<_> = selection
     .roles
     .iter()
