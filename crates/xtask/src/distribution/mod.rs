@@ -212,6 +212,12 @@ fn check_destination(
     root != workspace && !workspace.starts_with(root),
     "ワークスペースの上書きはできません。"
   );
+  let target = build::target_dir(workspace)?;
+  ensure!(
+    !root.starts_with(&target) && !target.starts_with(root),
+    "ビルド作業領域と配置先が重複しています {}",
+    target.display()
+  );
   for relative in [
     build::ISOLATED_TARGET,
     "web",

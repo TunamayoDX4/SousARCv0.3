@@ -465,6 +465,19 @@ pub(crate) fn summary(root: &Path, task: &Task) -> String {
   let profile =
     |release| if release { "release" } else { "debug" };
   match task {
+    Task::Build(args) => {
+      let resources = crate::compile::Resource::INDIVIDUAL
+        .into_iter()
+        .filter(|&r| args.selected(r))
+        .map(|r| r.label())
+        .collect::<Vec<_>>()
+        .join("、");
+      format!(
+        "SousARCのコンパイル\n対象  {resources}\nプロファイル  {}\n出力先  {}\n実行環境は展開しません。",
+        profile(!args.debug),
+        args.output(root).display(),
+      )
+    }
     Task::DevBuild {
       component,
       release,
@@ -508,7 +521,10 @@ pub(crate) fn summary(root: &Path, task: &Task) -> String {
         let profile = if update && !options.release {
           "既存のプロファイルを引き継ぐ"
         } else {
-          profile(options.release)
+          profile(!matches!(
+            task,
+            Task::Deploy { debug: true, .. }
+          ))
         };
         summary.push_str(&format!(
           "\n対象  {target}\nプロファイル  {profile}"

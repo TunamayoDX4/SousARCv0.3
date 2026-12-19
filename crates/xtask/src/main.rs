@@ -41,6 +41,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Task {
+  /// Compile artifacts only. Defaults to release servers and WebUI WASM.
+  Build(compile::BuildArgs),
   /// Build into a development root (default: .sousarc/dev).
   ///
   /// The content component includes Web. The servers component builds both
@@ -252,6 +254,7 @@ fn execute(root: &Path, task: &Task) -> Result<()> {
     _ => Some(lock(&root.join("target/xtask/workspace.lock"))?),
   };
   match task {
+    Task::Build(args) => compile::standalone(root, args),
     Task::DevCerts { dir } => certs::generate(dir),
     Task::GenConfig { dir, interactive } => {
       config::generate(root, dir, *interactive)
@@ -382,6 +385,26 @@ mod tests {
   }
 
   #[test]
+  fn standalone_build_defaults_and_resource_groups() {
+    use compile::Resource::*;
+    let Task::Build(args) = parse(&["build"]) else {
+      panic!("expected a standalone build");
+    };
+    assert!(!args.debug);
+    assert!(args.selected(Authority) && args.selected(Content));
+    assert!(args.selected(Wasm) && !args.selected(Tests));
+    let Task::Build(args) = parse(&[
+      "build", "content", "tests", "--debug", "--out",
+      "out dir",
+    ]) else {
+      panic!("expected a standalone build");
+    };
+    assert!(args.debug);
+    assert_eq!(args.resources, [Content, Tests]);
+    assert_eq!(args.out.unwrap(), Path::new("out dir"));
+  }
+
+  #[test]
   fn build_and_prepare_select_supported_targets() {
     assert!(matches!(
       parse(&["dev-build"]),
@@ -431,6 +454,9 @@ mod tests {
   fn old_flags_and_invalid_targets_are_rejected() {
     for args in [
       &["build", "--web-out-dir", "dir"][..],
+      &["build", "--debug", "--release"],
+      &["build", "servers"],
+      &["build", "--dest", "dir"],
       &["update", "--dest", "dir", "--bin-out-dir", "bin"],
       &["update", "--dest", "dir", "--web-out-dir", "web"],
       &["deploy", "web", "--dest", "dir"],
@@ -529,6 +555,7 @@ mod tests {
       );
     }
     for task in [
+      parse(&["build"]),
       parse(&["dev-build"]),
       parse(&["prepare", "--out", dest_arg]),
     ] {

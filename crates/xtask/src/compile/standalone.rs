@@ -233,6 +233,10 @@ fn build_wasm_with(
   crate::run(
     wasm_pack
       .current_dir(workspace)
+      .env(
+        "CARGO_TARGET_DIR",
+        crate::build::target_dir(workspace)?,
+      )
       .arg("build")
       .arg(workspace.join("crates/ssdf"))
       .args(["--target", "web", "--out-dir"])

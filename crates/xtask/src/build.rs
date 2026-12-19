@@ -64,6 +64,7 @@ pub(crate) fn web(
   run(
     Command::new(npm)
       .current_dir(&web)
+      .env("CARGO_TARGET_DIR", target_dir(root)?)
       .env(
         "SOUSARC_WASM_PROFILE",
         if release { "release" } else { "debug" },
