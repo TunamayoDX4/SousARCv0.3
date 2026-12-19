@@ -72,10 +72,22 @@ impl From<RpcError> for DispatchError {
   }
 }
 
+/// A deleted grant target is an absent resource for resource reads. The
+/// document service marks only that failure and identifies its image tool.
+#[derive(Clone, Copy)]
+pub struct MissingResourceTarget(pub &'static str);
+
+pub enum CompletionError {
+  Tool(Value),
+  Http(Box<Response>),
+}
+
 /// Defer a session touch until the SDK has serialized a successful reply
-/// within the wire limit. A failed touch replaces the result with a tool error.
-pub type Completion =
-  Pin<Box<dyn Future<Output = Result<(), Value>> + Send>>;
+/// within the wire limit. A failure replaces the result, including the
+/// bearer challenge if the credential expired while producing the reply.
+pub type Completion = Pin<
+  Box<dyn Future<Output = Result<(), CompletionError>> + Send>,
+>;
 
 pub struct PreparedCall {
   pub result: Value,

@@ -150,7 +150,17 @@ pub async fn respond<S: Service>(
   let bytes = to_bytes(body, MAX_REQUEST_BYTES).await;
   let grant = match service.authenticate(&parts.headers).await {
     Ok(grant) => grant,
-    Err(response) => return response,
+    Err(response) => {
+      if let Some(MissingResourceTarget(tool)) =
+        response.extensions().get::<MissingResourceTarget>()
+        && let Ok(bytes) = &bytes
+        && let Some(missing) =
+          envelope::missing_resource(bytes, tool)
+      {
+        return missing;
+      }
+      return response;
+    }
   };
   let Ok(bytes) = bytes else {
     return StatusCode::PAYLOAD_TOO_LARGE.into_response();

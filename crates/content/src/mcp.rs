@@ -14,8 +14,8 @@ use axum::{
 };
 use serde_json::{Map, Value};
 use sousarc_mcp::{
-  DispatchError, PreparedCall, RpcError, Service, ToolCall,
-  tool_error,
+  CompletionError, DispatchError, MissingResourceTarget,
+  PreparedCall, RpcError, Service, ToolCall, tool_error,
 };
 
 pub(super) async fn rpc(
@@ -87,9 +87,17 @@ impl Service for Upstream {
     &self,
     headers: &HeaderMap,
   ) -> Result<Self::Grant, Response> {
-    external::authenticate_mcp(self, headers)
-      .await
-      .map_err(IntoResponse::into_response)
+    external::authenticate_mcp(self, headers).await.map_err(
+      |failure| {
+        let mut reply = failure.into_response();
+        if reply.status() == axum::http::StatusCode::NOT_FOUND {
+          reply
+            .extensions_mut()
+            .insert(MissingResourceTarget("asset_get"));
+        }
+        reply
+      },
+    )
   }
 
   async fn call(
@@ -108,7 +116,12 @@ impl Service for Upstream {
     if let Some(finish) = call.completion
       && let Err(error) = finish.await
     {
-      return Ok(error);
+      return match error {
+        CompletionError::Tool(value) => Ok(value),
+        CompletionError::Http(_) => {
+          Err(RpcError(-32603, "Authorization failed"))
+        }
+      };
     }
     Ok(call.result)
   }
@@ -162,10 +175,18 @@ impl Service for Upstream {
       call.completion = Some(Box::pin(async move {
         match grant.finish_read(read).await {
           Ok(()) => Ok(()),
-          Err(error) => Err(
-            presentation::domain_error(error.into_response())
-              .await,
-          ),
+          Err(error) => {
+            let response = error.into_response();
+            if response.status()
+              == axum::http::StatusCode::UNAUTHORIZED
+            {
+              Err(CompletionError::Http(Box::new(response)))
+            } else {
+              Err(CompletionError::Tool(
+                presentation::domain_error(response).await,
+              ))
+            }
+          }
         }
       }));
     }

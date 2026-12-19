@@ -28,6 +28,7 @@ async fn private(
   let images =
     req.headers()[header::AUTHORIZATION] == "Bearer images";
   match path {
+    "principal" if req.headers()[header::AUTHORIZATION] == "Bearer deleted-book" => StatusCode::NOT_FOUND.into_response(),
     "principal" => Json(json!({"user_key":KEY,"grant_id":"test","read":true,"write":false,
       "sessions":true,"images":images,"public_origin":"https://reader.example"})).into_response(),
     "resolve" => Json(json!({"key":KEY,"version":"v","revision":"0"})).into_response(),
@@ -35,6 +36,11 @@ async fn private(
       "can_back":false,"can_forward":false})).into_response(),
     "sessions/read:YQ/touch" => {
       state.touches.fetch_add(1, SeqCst);
+      if req.headers()[header::AUTHORIZATION] == "Bearer expires-at-touch" {
+        return (StatusCode::UNAUTHORIZED,
+          [(header::WWW_AUTHENTICATE, "Bearer error=\"invalid_token\"")],
+          Json(json!({"error":"invalid_token"}))).into_response();
+      }
       StatusCode::NO_CONTENT.into_response()
     }
     "search" => {
@@ -303,6 +309,57 @@ async fn bad_params_missing_conflicting_and_oversized_images_are_distinct()
       StatusCode::UNAUTHORIZED
     );
   }
+}
+
+#[tokio::test]
+async fn resource_in_a_deleted_grant_target_is_unavailable() {
+  let f = Fixture::new(SUPPORTED_VERSIONS[0]).await;
+  let uri = f.uri().await;
+  let (result, _) = f
+    .request(
+      "deleted-book",
+      "resources/read",
+      json!({"uri":uri}),
+      json!(u64::MAX),
+    )
+    .await;
+  assert_eq!(result["error"]["code"], -32002);
+  assert!(result.get("result").is_none());
+  let (tool, _) = f
+    .request(
+      "deleted-book",
+      "tools/call",
+      json!({"name":"asset_get","arguments":{"uri":uri}}),
+      json!("asset"),
+    )
+    .await;
+  assert_eq!(tool["result"]["isError"], true);
+  assert_eq!(
+    f.send("deleted-book", "tools/list", json!({}), json!(3))
+      .await
+      .status(),
+    StatusCode::NOT_FOUND
+  );
+}
+
+#[tokio::test]
+async fn expired_session_read_keeps_the_bearer_challenge() {
+  let f = Fixture::new(SUPPORTED_VERSIONS[1]).await;
+  let params = json!({"name":"search","arguments":{"session_code":"read:YQ","scope":"global","query":"example","format":"json"}});
+  let reply = f
+    .send("expires-at-touch", "tools/call", params, json!(1))
+    .await;
+  assert_eq!(f.state.touches.load(SeqCst), 1);
+  assert_eq!(reply.status(), StatusCode::UNAUTHORIZED);
+  assert_eq!(
+    reply.headers()[header::WWW_AUTHENTICATE],
+    "Bearer error=\"invalid_token\""
+  );
+  let body = to_bytes(reply.into_body(), 1024).await.unwrap();
+  assert_eq!(
+    serde_json::from_slice::<Value>(&body).unwrap(),
+    json!({"error":"invalid_token"})
+  );
 }
 
 #[tokio::test]

@@ -1,7 +1,7 @@
 //! Compatibility checks for the existing, bounded SousARC MCP endpoint.
 use crate::{
-  Completion, MAX_SEARCH_RESPONSE_BYTES, SUPPORTED_VERSIONS,
-  VERSION_HEADER,
+  Completion, CompletionError, MAX_SEARCH_RESPONSE_BYTES,
+  SUPPORTED_VERSIONS, VERSION_HEADER,
 };
 use axum::{
   Json,
@@ -205,6 +205,30 @@ pub(super) enum Overflow {
   Rpc(&'static str),
 }
 
+// Only invoked on a verified credential whose document target no longer
+// exists. Ordinary authentication errors and search-only grants bypass it.
+pub(super) fn missing_resource(
+  bytes: &Bytes,
+  tool: &str,
+) -> Option<Response> {
+  let (message, id) = validate(bytes.clone(), true).ok()?;
+  let request: Envelope =
+    serde_json::from_slice(&message).ok()?;
+  let reason = "Resource not found (HTTP 404).";
+  match request.method.as_str() {
+    "resources/read" => Some(
+      rpc_error(StatusCode::OK, id, -32002, reason)
+        .into_response(),
+    ),
+    "tools/call"
+      if request.params?.get("name")?.as_str()? == tool =>
+    {
+      Some(tool_failure(id, crate::tool_error(reason)))
+    }
+    _ => None,
+  }
+}
+
 fn tool_failure(id: Option<Value>, error: Value) -> Response {
   let message = json!({"jsonrpc":"2.0","id":id,"result":error});
   let bytes = serde_json::to_vec(&message).expect("valid JSON");
@@ -269,7 +293,10 @@ pub(super) async fn bounded_response(
     && serde_json::from_slice::<Success>(&bytes).is_ok()
     && let Err(error) = finish.await
   {
-    return tool_failure(id, error);
+    return match error {
+      CompletionError::Tool(value) => tool_failure(id, value),
+      CompletionError::Http(response) => *response,
+    };
   }
   Response::from_parts(parts, Body::from(bytes))
 }
