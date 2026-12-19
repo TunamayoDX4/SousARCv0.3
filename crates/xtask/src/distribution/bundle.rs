@@ -46,12 +46,7 @@ fn copy_hash(
 /// Metadata search is a consistency check, not a trust decision. Verification
 /// at service startup also compares the actual compiled constant byte for byte.
 pub(super) fn check_embedded(layout: &Layout) -> Result<()> {
-  let metadata = layout.build_info();
-  ensure!(
-    fs::metadata(&metadata)?.len() <= 65536,
-    "build-info is too large"
-  );
-  let bytes = fs::read(metadata)?;
+  let bytes = BuildInfo::read_bytes(&layout.build_info())?;
   ensure!(!bytes.is_empty(), "empty build-info");
   let finder = memchr::memmem::Finder::new(&bytes);
   let mut file = File::open(layout.executable())?;

@@ -6,8 +6,10 @@ use crate::{
 use anyhow::Context;
 use anyhow::{Result, ensure};
 use sousarc_startup::StartupError;
+#[cfg(target_os = "linux")]
+use std::fs;
 use std::{
-  env, fs,
+  env,
   path::{Component, Path, PathBuf},
 };
 
@@ -46,10 +48,7 @@ impl ServerArgs {
       .map_err(|_| diagnostic("ルートディレクトリが不正です。リンクと .. は使用できません。"))?;
     let layout = Layout::new(&root, role);
     let file = layout.build_info();
-    check_path(&file).map_err(|_| {
-      diagnostic("ビルド情報のパスを確認できません。")
-    })?;
-    let bytes = fs::read(&file).map_err(|_| {
+    let bytes = BuildInfo::read_bytes(&file).map_err(|_| {
       diagnostic("ビルド情報を読み取れません。")
         .with_target(file.display())
     })?;

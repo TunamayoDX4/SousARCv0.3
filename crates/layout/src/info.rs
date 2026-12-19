@@ -1,7 +1,7 @@
 use crate::{Layout, Paths, Role};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path};
+use std::path::Path;
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -120,11 +120,15 @@ impl BuildInfo {
     Ok(())
   }
 
+  pub fn read_bytes(path: &Path) -> Result<Vec<u8>> {
+    crate::signature::files::read_limited(path, 64 * 1024)
+      .with_context(|| {
+        format!("ビルド情報を読めません {}", path.display())
+      })
+  }
+
   pub fn read(path: &Path, role: Role) -> Result<Self> {
-    let bytes = fs::read(path).with_context(|| {
-      format!("ビルド情報を読めません {}", path.display())
-    })?;
-    Self::decode(&bytes, role)
+    Self::decode(&Self::read_bytes(path)?, role)
   }
 
   pub fn decode(bytes: &[u8], role: Role) -> Result<Self> {
@@ -149,5 +153,33 @@ impl BuildInfo {
       root: root.to_owned(),
       role,
     })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::fs;
+
+  #[test]
+  fn build_info_requires_a_bounded_regular_file() -> Result<()>
+  {
+    let root = tempfile::tempdir()?;
+    assert!(BuildInfo::read_bytes(root.path()).is_err());
+    let path = root.path().join("info.json");
+    fs::write(&path, vec![b'x'; 65536])?;
+    assert_eq!(BuildInfo::read_bytes(&path)?.len(), 65536);
+    fs::write(&path, vec![b'x'; 65537])?;
+    assert!(BuildInfo::read_bytes(&path).is_err());
+    #[cfg(unix)]
+    {
+      fs::write(&path, b"{}")?;
+      let link = root.path().join("info-link.json");
+      std::os::unix::fs::symlink(&path, &link)?;
+      assert!(BuildInfo::read_bytes(&link).is_err());
+      fs::hard_link(&path, root.path().join("other.json"))?;
+      assert!(BuildInfo::read_bytes(&path).is_err());
+    }
+    Ok(())
   }
 }

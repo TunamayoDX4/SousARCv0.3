@@ -81,11 +81,24 @@ pub(super) fn open(path: &Path) -> Result<File> {
   })
 }
 
-pub(super) fn read(path: &Path) -> Result<Vec<u8>> {
+// These files are read before their contents can be authenticated.
+pub(crate) fn read_limited(
+  path: &Path,
+  limit: u64,
+) -> Result<Vec<u8>> {
   use std::io::Read;
   let mut bytes = Vec::new();
-  open(path)?.read_to_end(&mut bytes)?;
+  open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
+  ensure!(
+    bytes.len() as u64 <= limit,
+    "配備情報のサイズが上限を超えています {}",
+    path.display()
+  );
   Ok(bytes)
+}
+
+pub(super) fn read(path: &Path) -> Result<Vec<u8>> {
+  read_limited(path, 64 * 1024)
 }
 
 pub(super) fn write_new(

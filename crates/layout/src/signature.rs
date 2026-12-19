@@ -1,12 +1,14 @@
 //! Sign and verify the managed deployment artifacts for each server.
 mod algorithm;
-mod files;
+pub(crate) mod files;
 mod keys;
 mod manifest;
 
 use crate::{Layout, Role};
 use anyhow::{Result, ensure};
 use std::path::Path;
+
+const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Validate reusable keys and generate only the missing key sets in stage.
 /// The caller owns stage and installs it only after all checks have passed.
@@ -30,6 +32,10 @@ pub fn sign(
   let key = keys::signing_key(existing, stage, role)?;
   let manifest = manifest::Manifest::collect(&layout, false)?;
   let bytes = serde_json::to_vec_pretty(&manifest)?;
+  ensure!(
+    bytes.len() as u64 <= MAX_MANIFEST_BYTES,
+    "マニフェストが大きすぎます。"
+  );
   let signature = key.sign(&bytes)?;
 
   // Do not replace even a partially prepared manifest.
@@ -56,7 +62,10 @@ pub fn verify(
   let root = crate::absolute_root(root)?;
   let layout = Layout::new(&root, role);
   let key = keys::verifying_key(&root, role)?;
-  let bytes = files::read(&layout.manifest())?;
+  let bytes = files::read_limited(
+    &layout.manifest(),
+    MAX_MANIFEST_BYTES,
+  )?;
   let signature = files::read(&layout.manifest_signature())?;
   key.verify(&bytes, &signature)?;
   let signed = manifest::Manifest::decode(&bytes, role)?;
