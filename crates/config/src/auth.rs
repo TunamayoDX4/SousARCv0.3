@@ -23,6 +23,10 @@ pub enum VerifierProtocol {
   Mcp,
 }
 
+impl VerifierProtocol {
+  pub const DEFAULT_ORDER: [Self; 2] = [Self::Http, Self::Mcp];
+}
+
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct ApiVerifierConfig {
@@ -32,10 +36,7 @@ struct ApiVerifierConfig {
 impl Default for ApiVerifierConfig {
   fn default() -> Self {
     Self {
-      enabled: vec![
-        VerifierProtocol::Http,
-        VerifierProtocol::Mcp,
-      ],
+      enabled: VerifierProtocol::DEFAULT_ORDER.to_vec(),
     }
   }
 }

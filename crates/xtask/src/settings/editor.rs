@@ -36,7 +36,7 @@ pub(crate) struct Editor<'a> {
 
 enum Screen {
   List,
-  Edit(EditField),
+  Edit(Box<EditField>),
   Discard(bool),
   Review {
     review: Review,
@@ -171,7 +171,8 @@ impl<'a> Editor<'a> {
         if let Some(field) =
           self.fields().into_iter().nth(self.selected)
         {
-          self.screen = Screen::Edit(EditField::new(field));
+          self.screen =
+            Screen::Edit(Box::new(EditField::new(field)));
         }
       }
       KeyCode::Esc if press => {
@@ -419,13 +420,13 @@ impl View for Editor<'_> {
         key
       }
       Event::Paste(text) if self.notice.is_none() => {
-        if let Screen::Edit(edit) = &mut self.screen {
-          if let Err(message) = edit.paste(&text) {
-            self.error(
-              "貼り付けできませんでした",
-              message.to_owned(),
-            );
-          }
+        if let Screen::Edit(edit) = &mut self.screen
+          && let Err(message) = edit.paste(&text)
+        {
+          self.error(
+            "貼り付けできませんでした",
+            message.to_owned(),
+          );
         }
         return None;
       }
@@ -581,7 +582,7 @@ fn format_value(field: &Field, value: &str) -> String {
       format!("{value} {unit}")
     }
     (Kind::Boolean, Some(value)) => {
-      boolean_label(value).to_owned()
+      format!("[{}]", boolean_label(value))
     }
     (_, Some(value)) => value.to_owned(),
   }
@@ -772,15 +773,14 @@ impl EditField {
     }
     let env = env_field(&self.field);
     if let Some(input) = self.input() {
-      if let KeyCode::Char(ch) = key.code {
-        if env
-          && !tui::control(key)
-          && !(ch.is_ascii_alphanumeric() || ch == '_')
-        {
-          return Err(
-            "環境変数名には英数字と下線を使用してください。",
-          );
-        }
+      if let KeyCode::Char(ch) = key.code
+        && env
+        && !tui::control(key)
+        && !(ch.is_ascii_alphanumeric() || ch == '_')
+      {
+        return Err(
+          "環境変数名には英数字と下線を使用してください。",
+        );
       }
       tui::edit(input, key);
     }

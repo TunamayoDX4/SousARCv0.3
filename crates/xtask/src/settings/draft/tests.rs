@@ -280,9 +280,7 @@ fn type_and_range_errors_require_repair_without_exposing_raw_input()
         .contains("private value")
     );
   }
-  for invalid in
-    ["localhost:80", "127.0.0.1:0", "127.0.0.1:65536"]
-  {
+  for invalid in ["localhost:80", "127.0.0.1:65536"] {
     assert!(
       set(&mut draft, "authority.listen", invalid).is_err()
     );
@@ -728,4 +726,24 @@ fn unknown_storage_keys_removed_with_explicit_storage_removal_are_listed()
       .get("archive")
       .is_none()
   );
+}
+
+#[test]
+fn existing_ephemeral_port_and_zero_user_quota_round_trip() {
+  let text = template(Role::Authority)
+    .replace("127.0.0.1:9443", "127.0.0.1:0")
+    .replace(
+      "default_user_quota_bytes = 268435456",
+      "default_user_quota_bytes = 0",
+    );
+  let draft = existing(Role::Authority, text.clone());
+  let review = draft.review().unwrap();
+  let file = &review.files[0];
+  sousarc_config::validate(
+    Role::Authority,
+    &file.source.path,
+    &file.text,
+  )
+  .unwrap();
+  assert_eq!(file.text, text);
 }

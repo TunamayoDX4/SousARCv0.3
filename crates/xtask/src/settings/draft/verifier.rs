@@ -6,7 +6,16 @@ use anyhow::{Result, ensure};
 use toml_edit::{Array, DocumentMut, Item, Value};
 
 const ENABLED: &str = "auth.api_verifier.enabled";
-const DEFAULT: [&str; 2] = ["http", "mcp"];
+fn defaults() -> Vec<&'static str> {
+  use sousarc_config::VerifierProtocol;
+  VerifierProtocol::DEFAULT_ORDER
+    .into_iter()
+    .map(|protocol| match protocol {
+      VerifierProtocol::Http => "http",
+      VerifierProtocol::Mcp => "mcp",
+    })
+    .collect()
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Edit {
@@ -47,12 +56,12 @@ fn read(doc: &DocumentMut) -> (Status, Vec<&'static str>) {
     Some(values)
   };
   match Path::new(ENABLED).get(doc) {
-    Ok(None) => (Status::Defaulted, DEFAULT.to_vec()),
+    Ok(None) => (Status::Defaulted, defaults()),
     Ok(Some(item)) => match parse(item) {
       Some(values) => (Status::Stored, values),
-      None => (Status::Invalid, DEFAULT.to_vec()),
+      None => (Status::Invalid, defaults()),
     },
-    Err(()) => (Status::Invalid, DEFAULT.to_vec()),
+    Err(()) => (Status::Invalid, defaults()),
   }
 }
 
@@ -146,7 +155,7 @@ pub(super) fn set(
         "検証方式の表示順を選択してください。"
       );
       protocols = if value == "http,mcp" {
-        DEFAULT.to_vec()
+        vec!["http", "mcp"]
       } else {
         vec!["mcp", "http"]
       };
@@ -160,6 +169,6 @@ pub(super) fn set(
 
 pub(super) fn complete(doc: &mut DocumentMut) {
   if matches!(read(doc).0, Status::Defaulted) {
-    write(doc, &DEFAULT);
+    write(doc, &defaults());
   }
 }

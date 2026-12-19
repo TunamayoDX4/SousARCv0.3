@@ -1,15 +1,16 @@
 use super::document::Path;
 use crate::settings::{Field, Kind, State};
 use anyhow::{Result, ensure};
+use sousarc_config::{Authority, ImageConfig, Limits};
 use sousarc_layout::Role;
-use std::net::SocketAddr;
+use std::{net::SocketAddr, ops::RangeInclusive};
 use toml_edit::{DocumentMut, Item, Value};
 
 #[derive(Clone)]
 pub(super) enum Rule {
   Text,
   Environment,
-  Number(&'static str, i64),
+  Number(&'static str, RangeInclusive<i64>),
   Boolean,
   Choice(Vec<String>),
   Socket,
@@ -62,14 +63,14 @@ impl Rule {
       }
       Self::Environment
         if !input.trim().is_empty()
-          && !input.contains(['=', '\0']) =>
+          && sousarc_config::valid_env_name(input) =>
       {
         Some(Value::from(input))
       }
-      Self::Number(_, max) => input
+      Self::Number(_, range) => input
         .parse::<i64>()
         .ok()
-        .filter(|n| (1..=*max).contains(n))
+        .filter(|n| range.contains(n))
         .map(Value::from),
       Self::Boolean => {
         input.parse::<bool>().ok().map(Value::from)
@@ -82,20 +83,23 @@ impl Rule {
       Self::Socket => input
         .parse::<SocketAddr>()
         .ok()
-        .filter(|addr| addr.port() != 0)
         .map(|addr| Value::from(addr.to_string())),
       _ => None,
     }
   }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Presence {
   Required(&'static str),
-  Default(&'static str),
+  Default(String),
   Optional,
 }
 use Presence::{Default, Optional, Required};
+
+fn default_value(value: impl ToString) -> Presence {
+  Default(value.to_string())
+}
 use Rule::{Boolean, Environment, Number, Socket, Text};
 
 #[derive(Clone)]
@@ -127,9 +131,10 @@ impl Spec {
     }
   }
 
-  fn candidate(&self) -> &'static str {
-    match self.presence {
-      Required(value) | Default(value) => value,
+  fn candidate(&self) -> &str {
+    match &self.presence {
+      Required(value) => value,
+      Default(value) => value,
       Optional => "",
     }
   }
@@ -171,7 +176,7 @@ impl Spec {
     // An explicitly stored empty optional path or environment variable is invalid.
     self
       .rule
-      .parse(value, matches!(self.presence, Default("")))
+      .parse(value, matches!(&self.presence, Default(value) if value.is_empty()))
       .is_some()
   }
 
@@ -184,7 +189,7 @@ impl Spec {
     }
     let value = self
       .rule
-      .parse(input, matches!(self.presence, Default("")));
+      .parse(input, matches!(&self.presence, Default(value) if value.is_empty()));
     ensure!(
       value.is_some(),
       "{} の入力形式または範囲が正しくありません。",
@@ -194,7 +199,7 @@ impl Spec {
   }
 
   pub(super) fn default(&self) -> Option<Value> {
-    match self.presence {
+    match &self.presence {
       Default(value) => {
         self.rule.parse(value, value.is_empty())
       }
@@ -211,33 +216,34 @@ const USIZE_MAX: i64 = if usize::BITS >= 64 {
 const MAX_UPLOAD: i64 = if usize::BITS >= 64 {
   i64::MAX
 } else {
-  (usize::MAX - 128 * 1024) as i64
+  (usize::MAX - sousarc_config::IMAGE_REQUEST_OVERHEAD) as i64
 };
 
 pub(super) fn limits() -> Vec<Spec> {
+  let limits = Limits::default();
   vec![
     Spec::new(
       "容量と探索",
       "文書の展開上限",
       "authority.max_document_bytes",
-      Number("バイト", USIZE_MAX),
-      Default("134217728"),
+      Number("バイト", 1..=USIZE_MAX),
+      default_value(limits.max_document_bytes),
       "展開後の文書本体の最大バイト数です。両サーバーで同じ値を使います。",
     ),
     Spec::new(
       "容量と探索",
       "周辺関係の探索上限",
       "authority.max_relation_hops",
-      Number("ホップ", u32::MAX as i64),
-      Default("8"),
+      Number("ホップ", 1..=u32::MAX as i64),
+      default_value(limits.max_relation_hops),
       "外部 API と MCP で探索できる最大距離です。両サーバーで同じ値を使います。",
     ),
     Spec::new(
       "容量と探索",
       "画像のアップロード上限",
       "images.max_upload_bytes",
-      Number("バイト", MAX_UPLOAD),
-      Default("33554432"),
+      Number("バイト", 1..=MAX_UPLOAD),
+      default_value(limits.max_upload_bytes),
       "画像 1 ファイルの最大バイト数です。両サーバーで同じ値を使います。",
     ),
   ]
@@ -300,16 +306,16 @@ pub(super) fn authority(doc: &DocumentMut) -> Vec<Spec> {
       "閲覧セッション",
       "無操作期限の既定値",
       "authority.session_idle_seconds",
-      Number("秒", i64::MAX),
-      Default("86400"),
+      Number("秒", 1..=i64::MAX),
+      default_value(Authority::DEFAULT_IDLE),
       "閲覧セッションの既定の無操作期限です。上限以下にしてください。",
     ),
     Spec::new(
       "閲覧セッション",
       "無操作期限の上限",
       "authority.session_max_idle_seconds",
-      Number("秒", i64::MAX),
-      Default("604800"),
+      Number("秒", 1..=i64::MAX),
+      default_value(Authority::DEFAULT_MAX_IDLE),
       "閲覧セッションの最大の無操作期限です。",
     ),
     Spec::new(
@@ -328,14 +334,14 @@ pub(super) fn authority(doc: &DocumentMut) -> Vec<Spec> {
       "接続 URL の環境変数名",
       "storage.url_env",
       Environment,
-      Default(crate::config::DEFAULT_DB_ENV),
+      default_value(crate::config::DEFAULT_DB_ENV),
       "実際の接続 URL を格納する環境変数の名前です。",
     ));
   }
   specs.extend([
     Spec::new("認証", "公開オリジン", "auth.public_origin", Text, Required("https://localhost:8443"), "ブラウザーからアクセスする HTTPS オリジンです。末尾のスラッシュは省略します。"),
     Spec::new("認証", "RP ID", "auth.rp_id", Text, Required("localhost"), "公開オリジンのホスト名または対応する親ドメインを指定します。"),
-    Spec::new("メール配送", "メール配送", "auth.email_delivery_enabled", Boolean, Default("false"), "メール確認を使用する場合に有効にします。"),
+    Spec::new("メール配送", "メール配送", "auth.email_delivery_enabled", Boolean, default_value(bool::default()), "メール確認を使用する場合に有効にします。"),
   ]);
   if Path::new("auth.email_delivery_enabled")
     .get(doc)
@@ -346,7 +352,7 @@ pub(super) fn authority(doc: &DocumentMut) -> Vec<Spec> {
   {
     specs.extend([
       Spec::new("メール配送", "SMTP ホスト", "auth.smtp_host", Text, Required("localhost"), "SMTP サーバーのホスト名または IP アドレスです。"),
-      Spec::new("メール配送", "SMTP ポート", "auth.smtp_port", Number("", u16::MAX as i64), Required("587"), "1〜65535 のポートを指定します。"),
+      Spec::new("メール配送", "SMTP ポート", "auth.smtp_port", Number("", 1..=u16::MAX as i64), Required("587"), "1〜65535 のポートを指定します。"),
       Spec::new("メール配送", "SMTP の TLS", "auth.smtp_tls", Boolean, Required("true"), "465 番では TLS、それ以外は STARTTLS を使います。無効化はループバックのみ可能です。"),
       Spec::new("メール配送", "送信元メールアドレス", "auth.mail_from", Text, Required("sousarc@example.test"), "配送に使用する送信元メールアドレスです。"),
       Spec::new("メール配送", "ユーザー名の環境変数名", "auth.smtp_username_env", Environment, Optional, "SMTP 認証を使う場合はパスワードの環境変数名と組で指定します。空欄なら省略します。"),
@@ -357,21 +363,22 @@ pub(super) fn authority(doc: &DocumentMut) -> Vec<Spec> {
 }
 
 pub(super) fn images(names: &[String]) -> Vec<Spec> {
+  let images = ImageConfig::default();
   vec![
     Spec::new(
       "画像ストレージ",
       "新規画像の保存先",
       "images.active_storage",
       Rule::Choice(names.to_vec()),
-      Default("local"),
+      Default(images.active_storage),
       "新規登録時に使用する保存先です。旧画像の保存先は登録時の名前を使います。",
     ),
     Spec::new(
       "画像ストレージ",
       "アカウントの画像容量上限",
       "images.default_user_quota_bytes",
-      Number("バイト", i64::MAX),
-      Default("268435456"),
+      Number("バイト", 0..=i64::MAX),
+      default_value(images.default_user_quota_bytes),
       "1 アカウント分の画像容量です。既存の画像は削除されません。",
     ),
   ]
@@ -398,7 +405,7 @@ pub(super) fn storage(
   let presence = if name == "local"
     && path.get(doc).is_ok_and(|item| item.is_none())
   {
-    Default("filesystem")
+    default_value("filesystem")
   } else {
     Required("filesystem")
   };
@@ -441,7 +448,7 @@ pub(super) fn storage(
       "プレフィックス",
       "prefix",
       Text,
-      Default(""),
+      Default(String::new()),
       "バケット内の保存先プレフィックスです。空欄なら省略時と同じです。",
     );
     add(

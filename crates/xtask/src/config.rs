@@ -14,7 +14,7 @@ use toml::{Table, Value};
 const LOCAL_EXAMPLE: &str =
   include_str!("../../../examples/local.toml");
 
-pub(crate) const DEFAULT_DB_ENV: &str = "SOUSARC_DATABASE_URL";
+pub(crate) use sousarc_config::DEFAULT_DB_ENV;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Certificates {

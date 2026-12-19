@@ -363,10 +363,9 @@ impl Form for Draft {
               .path
               .get(&docs[file])
               .is_ok_and(|item| item.is_none())
+              && let Some(value) = spec.default()
             {
-              if let Some(value) = spec.default() {
-                spec.path.set(&mut docs[file], Some(value));
-              }
+              spec.path.set(&mut docs[file], Some(value));
             }
           }
         }

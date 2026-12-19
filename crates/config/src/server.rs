@@ -52,7 +52,7 @@ pub enum Storage {
   },
 }
 fn database_env() -> String {
-  "SOUSARC_DATABASE_URL".to_owned()
+  crate::DEFAULT_DB_ENV.to_owned()
 }
 #[derive(Deserialize)]
 pub struct ContentFile {
@@ -238,17 +238,21 @@ pub fn authority_origin(
 }
 
 impl Authority {
+  pub const DEFAULT_IDLE: NonZeroU64 =
+    NonZeroU64::new(86_400).unwrap();
+  pub const DEFAULT_MAX_IDLE: NonZeroU64 =
+    NonZeroU64::new(604_800).unwrap();
+
   /// The idle limits including the same defaults used by browsing sessions.
   pub fn session_seconds(
     &self,
     file: &Path,
   ) -> Result<(NonZeroU64, NonZeroU64), StartupError> {
-    let idle = self
-      .session_idle_seconds
-      .unwrap_or(NonZeroU64::new(86_400).unwrap());
+    let idle =
+      self.session_idle_seconds.unwrap_or(Self::DEFAULT_IDLE);
     let max = self
       .session_max_idle_seconds
-      .unwrap_or(NonZeroU64::new(604_800).unwrap());
+      .unwrap_or(Self::DEFAULT_MAX_IDLE);
     if idle > max {
       return Err(StartupError::new(
         "閲覧セッション期限の設定",

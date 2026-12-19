@@ -11,6 +11,19 @@ pub struct Limits {
   pub max_upload_bytes: usize,
 }
 
+impl Default for Limits {
+  fn default() -> Self {
+    let documents = server::DocumentLimits::default();
+    Self {
+      max_document_bytes: documents.max_document_bytes,
+      max_relation_hops: documents.max_relation_hops.get(),
+      max_upload_bytes: default_max_upload_bytes(),
+    }
+  }
+}
+
+pub const DEFAULT_DB_ENV: &str = "SOUSARC_DATABASE_URL";
+
 /// Inputs to the installer's read-only checks. Relative TLS paths have
 /// been resolved against the configuration file's directory.
 #[derive(Debug)]
