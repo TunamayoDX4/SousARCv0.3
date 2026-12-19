@@ -317,7 +317,11 @@ mod signed {
       "{AUTHORITY}\n[images.storages.archive]\nkind = \"filesystem\"\n"
     );
     fs::write(a.config(), &authority)?;
+    let draft = root.join("authority-server.toml");
+    fs::write(&draft, "invalid draft")?;
     run(&check)?;
+    assert_eq!(fs::read_to_string(&draft)?, "invalid draft");
+    fs::remove_file(draft)?;
     assert!(!additional.exists());
     assert_eq!(fs::read_dir(a.db())?.count(), 0);
     assert_eq!(fs::read_dir(c.db())?.count(), 0);

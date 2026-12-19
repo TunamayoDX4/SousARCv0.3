@@ -61,6 +61,17 @@ impl Source {
   }
 }
 
+fn config_path(base: &Path, role: Role, flat: bool) -> PathBuf {
+  let path = Layout::new(base, role).config();
+  if flat {
+    base.join(
+      path.file_name().expect("layout has a TOML filename"),
+    )
+  } else {
+    path
+  }
+}
+
 pub(super) fn create(
   base: &Path,
   flat: bool,
@@ -74,14 +85,7 @@ pub(super) fn create(
   roles
     .iter()
     .map(|&role| {
-      let mut path = Layout::new(&root, role).config();
-      if flat {
-        path = root.join(
-          path
-            .file_name()
-            .context("設定ファイル名がありません。")?,
-        );
-      }
+      let path = config_path(&root, role, flat);
       check_path(&path)?;
       check_absent(&path)?;
       Ok(Source {
@@ -137,18 +141,36 @@ pub(crate) fn existing(
 ) -> Result<Vec<Source>> {
   let path = absolute_root(path)?;
   if path.is_dir() {
+    // These are exactly the two layouts offered by config create.
+    // Never merge a deployment and a separate set of drafts.
     let mut files = Vec::new();
-    for r in Role::ALL {
-      if role.is_none_or(|role| role == r) {
-        let file = Source::at_root(&path, r)?;
-        if file.original.is_some() {
-          files.push(file);
+    for flat in [false, true] {
+      let mut batch = Vec::new();
+      for r in Role::ALL {
+        if role.is_some_and(|role| role != r) {
+          continue;
         }
+        let file = config_path(&path, r, flat);
+        if let Some(text) = read(&file)? {
+          batch.push(Source {
+            role: r,
+            path: file,
+            original: Some(text),
+          });
+        }
+      }
+      if !batch.is_empty() {
+        ensure!(
+          files.is_empty(),
+          "配備用とディレクトリ直下の両方に設定があります。TOML ファイルを指定してください {}",
+          path.display()
+        );
+        files = batch;
       }
     }
     ensure!(
       !files.is_empty(),
-      "配備ルートに対象の設定がありません {}",
+      "指定したディレクトリに対象の設定がありません {}",
       path.display()
     );
     Ok(files)

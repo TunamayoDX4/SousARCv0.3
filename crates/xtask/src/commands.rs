@@ -32,7 +32,7 @@ pub(crate) enum ConfigAction {
     #[arg(long)]
     interactive: bool,
   },
-  /// Edit an installed root or an individual TOML file in the TUI.
+  /// Edit a deployment root, settings directory or individual TOML file in the TUI.
   Edit {
     path: PathBuf,
     /// Select one service, or disambiguate a nonstandard file name.
@@ -43,7 +43,7 @@ pub(crate) enum ConfigAction {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Check {
-  /// Validate the unmodified TOML for a file or installed root.
+  /// Validate the original TOML for a file, settings directory or deployment root.
   Config {
     path: PathBuf,
     /// Select one service, or disambiguate a nonstandard file name.

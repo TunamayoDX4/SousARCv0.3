@@ -80,6 +80,50 @@ fn config_cli_respects_layout_roles_and_noninteractive_use() {
 }
 
 #[test]
+fn open_both_creation_layouts_without_combining_unrelated_files()
+ {
+  let temp = tempfile::tempdir().unwrap();
+  let cwd = temp.path();
+  run(
+    cwd,
+    &["config", "create", "--dir", "drafts", "--defaults"],
+    true,
+  );
+  let result = run(cwd, &["check", "config", "drafts"], true);
+  let report = String::from_utf8_lossy(&result.stdout);
+  assert!(report.contains("authority-server.toml"));
+  assert!(report.contains("content-server.toml"));
+  run(
+    cwd,
+    &[
+      "config",
+      "create",
+      "authority",
+      "--dest",
+      "drafts",
+      "--defaults",
+    ],
+    true,
+  );
+  let ambiguous =
+    run(cwd, &["check", "config", "drafts"], false);
+  assert!(
+    String::from_utf8_lossy(&ambiguous.stderr)
+      .contains("両方に設定")
+  );
+  run(
+    cwd,
+    &["check", "config", "drafts/authority-server.toml"],
+    true,
+  );
+  run(
+    cwd,
+    &["check", "config", "drafts", "--role", "content"],
+    true,
+  );
+}
+
+#[test]
 fn diagnostics_use_original_text_and_never_print_invalid_values()
  {
   let temp = tempfile::tempdir().unwrap();

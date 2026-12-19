@@ -30,22 +30,21 @@ pub(super) fn run(dest: &Path) -> Result<Report> {
         role.name(),
         if role == Role::Authority { "・画像" } else { "・Web・素材" }
       ));
-      let sources = settings::existing(root, Some(role));
-      let Some(sources) = report
-        .check(&format!("{} の設定読込", role.name()), sources)
-      else {
+      // Startup always uses the deployed file, even when the operator
+      // keeps draft TOML files at the top of the same directory.
+      let Some(source) = report.check(
+        &format!("{} の設定読込", role.name()),
+        settings::Source::at_root(root, role),
+      ) else {
         continue;
       };
-      for source in sources {
-        let Some(config) =
-          validate_source(&mut report, &source)
-        else {
-          report.unchecked(format!("{} の TLS・辞書・追加保存先・必要な環境変数（設定の検査に失敗）", role.name()));
-          continue;
-        };
-        inspect(&mut report, &layout, &policy, &config);
-        configs.insert(role, config);
-      }
+      let Some(config) = validate_source(&mut report, &source)
+      else {
+        report.unchecked(format!("{} の TLS・辞書・追加保存先・必要な環境変数（設定の検査に失敗）", role.name()));
+        continue;
+      };
+      inspect(&mut report, &layout, &policy, &config);
+      configs.insert(role, config);
     }
     cross_check(&mut report, &configs);
     report.unchecked("実際の起動ユーザーでのファイルアクセス・環境、待受可否、外部サービスとの通信、TLS ハンドシェイク（信頼関係・証明書の期限・ホスト名）、DB の接続・初期化・データの整合性、サービスの稼働状態");
