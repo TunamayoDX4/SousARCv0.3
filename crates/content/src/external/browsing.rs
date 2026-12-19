@@ -102,7 +102,7 @@ fn query_component(raw: &str) -> Result<String> {
   Ok(value)
 }
 
-fn validate_query(uri: &Uri) -> Result<()> {
+pub(super) fn validate_query(uri: &Uri) -> Result<()> {
   let Some(query) = uri.query() else {
     return Ok(());
   };

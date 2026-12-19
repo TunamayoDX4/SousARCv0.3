@@ -37,6 +37,11 @@ struct Authority {
   relation_reply: Mutex<Option<(StatusCode, Value)>>,
   writes: Mutex<Vec<(String, Value)>>,
   legacy_title: Mutex<Option<String>>,
+  annotated_body: Mutex<Option<Value>>,
+  image_links: Mutex<Vec<(String, Value)>>,
+  image_links_conflict: AtomicBool,
+  current: AtomicBool,
+  session_touches: AtomicUsize,
 }
 
 fn entry(key: &str, title: &str) -> Value {
@@ -80,7 +85,9 @@ fn credential<'a>(
     .ok()?
     .strip_prefix("Bearer ")?;
   match grant {
-    "grant1" | "grant2" | "writer" => Some((grant, OWNER)),
+    "grant1" | "grant2" | "writer" | "annotated" => {
+      Some((grant, OWNER))
+    }
     "other" => Some((grant, OTHER)),
     _ => None,
   }
@@ -106,11 +113,30 @@ async fn authority(
   };
   let grant = grant.to_owned();
   if resource == "principal" {
-    return Json(json!({"user_key":owner,"public_origin":"https://test.local","grant_id":if grant == "other" { "grant1" } else { grant.as_str() },"read":grant!="writer","write":grant!="grant2"})).into_response();
+    return Json(json!({"user_key":owner,"public_origin":"https://test.local","grant_id":if grant == "other" { "grant1" } else { grant.as_str() },"read":grant!="writer","write":grant!="grant2","images":grant=="annotated","sessions":grant=="annotated"})).into_response();
   }
   let version = a.generation.load(SeqCst).to_string();
   let v =
     json!({"key":KEY,"version":version,"revision":version});
+  if resource == "sessions/desk:YQ/position" {
+    assert_eq!(grant, "annotated");
+    let current = a.current.load(SeqCst).then(|| json!({
+      "key":KEY,"kind":"page","title":"Current",
+      "heading_id":ssdf::heading_id(KEY.parse().unwrap(), &annotation_key(4)).unwrap(),
+    }));
+    return Json(json!({"session_code":"desk:YQ","revision":7,"idle_seconds":60,
+      "expires_at":600,"current":current,"can_back":false,"can_forward":false})).into_response();
+  }
+  if resource == "sessions/desk:YQ/touch" {
+    assert_eq!(req.method(), Method::PATCH);
+    let body = to_bytes(req.into_body(), SMALL).await.unwrap();
+    assert_eq!(
+      serde_json::from_slice::<Value>(&body).unwrap(),
+      json!({"base_revision":7})
+    );
+    a.session_touches.fetch_add(1, SeqCst);
+    return StatusCode::NO_CONTENT.into_response();
+  }
   if resource == "resolve" {
     let bytes = to_bytes(req.into_body(), SMALL).await.unwrap();
     let locator: Locator =
@@ -153,9 +179,42 @@ async fn authority(
     snapshot["body"] = if a.empty.load(SeqCst) {
       Value::Null
     } else {
-      doc()
+      a.annotated_body
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(doc)
     };
     return Json(snapshot).into_response();
+  }
+  if resource == format!("documents/{KEY}/image-links") {
+    assert_eq!(grant, "annotated");
+    assert_eq!(req.method(), Method::QUERY);
+    let body = to_bytes(req.into_body(), SMALL).await.unwrap();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["revision"], version);
+    a.image_links
+      .lock()
+      .unwrap()
+      .push((channel.to_owned(), body.clone()));
+    if a.image_links_conflict.load(SeqCst) {
+      return (
+        StatusCode::CONFLICT,
+        Json(json!({"error":"revision_conflict"})),
+      )
+        .into_response();
+    }
+    let nodes: Vec<_> = body["nodes"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .filter(|n| {
+        **n == annotation_key(3) || **n == annotation_key(7)
+      })
+      .cloned()
+      .collect();
+    return Json(json!({"revision":version,"nodes":nodes}))
+      .into_response();
   }
   if let Some((key, operation @ ("summary" | "relations"))) =
     resource
@@ -387,6 +446,14 @@ impl Fixture {
   }
   async fn get(&self, grant: &str, path: &str) -> Response {
     self.send(grant, Method::GET, path, Value::Null).await
+  }
+  async fn mcp_grant(&self, grant: &str) -> McpGrant {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+      header::AUTHORIZATION,
+      format!("Bearer {grant}").parse().unwrap(),
+    );
+    authenticate_mcp(&self.up, &headers).await.ok().unwrap()
   }
   async fn tool(&self, name: &str, arguments: Value) -> Value {
     self
@@ -1593,4 +1660,556 @@ async fn edit_reply_allows_large_reserved_key_mappings() {
     receipt["node_keys"].as_object().unwrap().len(),
     2500
   );
+}
+
+fn annotation_key(n: u64) -> String {
+  URL_SAFE_NO_PAD.encode(n.to_be_bytes())
+}
+
+fn annotated_doc() -> Value {
+  let k = annotation_key;
+  let image = |n: u64, alt: &str| {
+    json!({
+      "type":"image", "key":k(n), "image_key":CHILD,
+      "viewer_enabled":true, "thumbnail":{"width":"24px"},
+      "alt":alt, "element_description":"Example image"
+    })
+  };
+  json!({"schema_version":9,"doc-root":{"type":"section","anchor":ROOT,
+  "heading":{"level":1,"title":"Title"},"children":[
+    {"type":"paragraph","key":PARAGRAPH,"children":[
+      {"type":"text_color","key":k(2),"color":"#3366cc","children":[
+        {"type":"text","key":k(11),"text":"Outside section"}
+      ]}
+    ]},
+    image(3,"Visible image"),
+    {"type":"section","anchor":k(4),"heading":{"level":2,"title":"Repeat"},"children":[
+      image(5,"Unavailable image"),
+      {"type":"collapse","key":k(6),"title":"More","default_close":false,"children":[
+        image(7,"Closed image"),
+        {"type":"collapse","key":k(8),"title":"Nested","default_close":true,"children":[
+          image(9,"Nested image")
+        ]}
+      ]}
+    ]},
+    {"type":"section","anchor":k(10),"heading":{"level":2,"title":"Repeat"},"children":[
+      {"type":"paragraph","key":k(12),"children":[{"type":"text","key":k(13),"text":"Second section"}]}
+    ]}
+  ]}})
+}
+
+async fn invoke(
+  grant: &McpGrant,
+  name: &str,
+  arguments: Value,
+) -> std::result::Result<Response, sousarc_mcp::RpcError> {
+  invoke_mcp(
+    grant,
+    name,
+    arguments.as_object().unwrap().clone(),
+  )
+  .await
+}
+
+#[tokio::test]
+async fn annotated_reading_selects_body_and_authorized_image_links_in_both_channels()
+ {
+  let f = Fixture::start().await;
+  *f.a.annotated_body.lock().unwrap() = Some(annotated_doc());
+  let id = f.issue("annotated").await;
+  let base = format!("/documents/{id}");
+  let read = |suffix: &str, token: &'static str| {
+    let path = format!("{base}/{suffix}");
+    let f = &f;
+    async move { success(f.get(token, &path).await).await }
+  };
+  let metadata =
+    read("export?format=annotated", "annotated").await;
+  assert_eq!(metadata.as_object().unwrap().len(), 6);
+  assert_eq!(metadata["handle"], id);
+  assert_eq!(metadata["revision"], "0");
+  assert_eq!(
+    metadata["styles"],
+    json!([{"node_handle":annotation_key(2),"type":"text_color","color":"#3366cc","targets":[annotation_key(11)]}])
+  );
+  assert_eq!(
+    metadata["collapses"],
+    json!([{"node_handle":annotation_key(6),"title":"More","default_close":false,"omitted":true}])
+  );
+  assert_eq!(metadata["images"].as_array().unwrap().len(), 2);
+  assert_eq!(
+    metadata["images"][0],
+    json!({"node_handle":annotation_key(3),"type":"image","image_key":CHILD,"alt":"Visible image","element_description":"Example image"})
+  );
+  assert!(!metadata.to_string().contains("Closed image"));
+  assert!(!metadata.to_string().contains("Nested image"));
+  assert!(f.a.image_links.lock().unwrap().is_empty());
+  assert_eq!(
+    read("export?format=annotated&images=links", "grant1")
+      .await,
+    metadata
+  );
+  assert!(f.a.image_links.lock().unwrap().is_empty());
+  let no_images =
+    read("export?format=annotated&images=none", "annotated")
+      .await;
+  assert_eq!(no_images["images"], json!([]));
+  assert!(
+    no_images["markdown"]
+      .as_str()
+      .unwrap()
+      .contains("Visible image")
+  );
+  assert!(
+    !no_images["markdown"]
+      .as_str()
+      .unwrap()
+      .contains(&annotation_key(3))
+  );
+
+  let links = read(
+    "export?format=annotated&images=links&expected_revision=0",
+    "annotated",
+  )
+  .await;
+  let node = annotation_key(3);
+  assert_eq!(
+    links["images"][0]["uri"],
+    format!(
+      "/api/v1/external/documents/{id}/images/{node}?revision=0&variant=vision"
+    )
+  );
+  assert_eq!(
+    links["images"][0]["stored_uri"],
+    format!(
+      "/api/v1/external/documents/{id}/images/{node}?revision=0&variant=stored"
+    )
+  );
+  assert_eq!(links["images"][1], metadata["images"][1]);
+  assert_eq!(
+    f.a.image_links.lock().unwrap().as_slice(),
+    &[(
+      "rest".into(),
+      json!({"revision":"0","nodes":[annotation_key(3),annotation_key(5)]})
+    )]
+  );
+
+  let grant = f.mcp_grant("annotated").await;
+  let mcp = success(invoke(&grant, "get_document", json!({"handle":id,"format":"annotated","images":"links","expected_revision":"0"})).await.ok().unwrap()).await;
+  let mut expected = links.clone();
+  expected["images"][0]["uri"] = json!(format!(
+    "sousarc://documents/{id}/revisions/0/images/{node}/vision"
+  ));
+  expected["images"][0]["stored_uri"] = json!(format!(
+    "sousarc://documents/{id}/revisions/0/images/{node}/stored"
+  ));
+  assert_eq!(mcp, expected);
+  assert_eq!(f.a.image_links.lock().unwrap()[1].0, "mcp");
+
+  let selected = read(
+    &format!(
+      "export?format=annotated&part=node&node={}&images=links",
+      annotation_key(6)
+    ),
+    "annotated",
+  )
+  .await;
+  assert_eq!(selected["images"].as_array().unwrap().len(), 1);
+  assert_eq!(
+    selected["images"][0]["node_handle"],
+    annotation_key(7)
+  );
+  assert_eq!(selected["collapses"][0]["omitted"], false);
+  assert_eq!(selected["collapses"][1]["omitted"], true);
+  assert_eq!(selected["styles"], json!([]));
+  let mcp_node = success(invoke(&grant, "get_node", json!({"handle":id,"node":annotation_key(6),"format":"annotated","expand_collapses":true})).await.ok().unwrap()).await;
+  assert_eq!(mcp_node["images"].as_array().unwrap().len(), 2);
+  assert!(
+    mcp_node["collapses"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .all(|c| c["omitted"] == false)
+  );
+  assert_eq!(mcp_node, read(&format!("export?format=annotated&part=node&node={}&expand_collapses=true", annotation_key(6)), "annotated").await);
+  let inherited = read(
+    &format!(
+      "export?format=annotated&part=node&node={}",
+      annotation_key(11)
+    ),
+    "annotated",
+  )
+  .await;
+  assert_eq!(inherited["styles"], metadata["styles"]);
+  assert_eq!(inherited["images"], json!([]));
+
+  let first = read(
+    "section?format=annotated&heading=Repeat",
+    "annotated",
+  )
+  .await;
+  assert_eq!(first["images"].as_array().unwrap().len(), 1);
+  assert!(
+    !first["markdown"]
+      .as_str()
+      .unwrap()
+      .contains("Outside section")
+  );
+  let heading_id =
+    ssdf::heading_id(KEY.parse().unwrap(), &annotation_key(4))
+      .unwrap();
+  assert_eq!(
+    first,
+    read(
+      &format!(
+        "section?format=annotated&heading_id={heading_id}"
+      ),
+      "annotated"
+    )
+    .await
+  );
+  assert_eq!(first, success(invoke(&grant,"get_section",json!({"handle":id,"format":"annotated","heading_id":heading_id})).await.ok().unwrap()).await);
+  let second = read(
+    "section?format=annotated&heading=Repeat&occurrence=2",
+    "annotated",
+  )
+  .await;
+  assert!(
+    second["markdown"]
+      .as_str()
+      .unwrap()
+      .contains("Second section")
+  );
+  assert_eq!(second["images"], json!([]));
+  assert_eq!(second, success(invoke(&grant,"get_section",json!({"handle":id,"format":"annotated","heading":"Repeat","occurrence":2})).await.ok().unwrap()).await);
+
+  // Earlier node and export forms still carry the original subtree.
+  let original =
+    read(&format!("nodes/{}", annotation_key(6)), "annotated")
+      .await;
+  assert_eq!(original["type"], "collapse");
+  assert_eq!(original["children"][0]["key"], annotation_key(7));
+  assert_eq!(original, success(invoke(&grant,"get_node",json!({"handle":id,"node":annotation_key(6),"format":"json"})).await.ok().unwrap()).await);
+  assert_eq!(
+    original,
+    read(
+      &format!(
+        "export?part=node&format=json&node={}",
+        annotation_key(6)
+      ),
+      "annotated"
+    )
+    .await
+  );
+}
+
+#[tokio::test]
+async fn annotated_rejects_invalid_arguments_and_checks_revision_only_for_visible_documents()
+ {
+  let f = Fixture::start().await;
+  let owner = OWNER.parse().unwrap();
+  let handle = f
+    .up
+    .handles
+    .issue(owner, KEY.parse().unwrap(), now() - 120)
+    .await
+    .unwrap();
+  let id = &handle.id;
+  let base = format!("/documents/{id}");
+  for suffix in [
+    "export?format=annotated&part=metadata",
+    "export?format=annotated&part=node",
+    "export?format=annotated&part=node&node=invalid",
+    "export?format=annotated&part=node&node=AAAAAAAAAAB",
+    "export?format=annotated&node=AAAAAAAAAAA",
+    "export?format=annotated&part=other",
+    "export?format=annotated&expand_collapses=1",
+    "export?format=annotated&expand_collapses=false&expand_collapses=true",
+    "export?format=annotated&images=other",
+    "export?format=annotated&images=",
+    "export?format=annotated&images=%ff",
+    "export?format=annotated&unknown=0",
+    "export?format=annotated&expected_revision=",
+    "export?format=annotated&expected_revision=%2B1",
+    "export?format=annotated&expected_revision=-1",
+    "export?format=annotated&expected_revision=01",
+    "export?format=annotated&expected_revision=18446744073709551616",
+    "export?format=json&expand_collapses=false",
+    "export?images=metadata",
+    "export?expected_revision=0",
+    "section?format=annotated",
+    "section?format=annotated&heading=Title&occurrence=0",
+    "section?format=annotated&occurrence=1",
+    "section?format=annotated&heading=%ff",
+    "section?format=annotated&heading_id=bad",
+    "section?format=annotated&heading=Title&heading_id=00000000-0000-0000-0000-000000000000",
+    "section?format=annotated&occurrence=1&heading_id=00000000-0000-0000-0000-000000000000",
+    "section?heading=Title&images=none",
+  ] {
+    let reply =
+      f.get("grant1", &format!("{base}/{suffix}")).await;
+    assert_eq!(
+      reply.status(),
+      StatusCode::BAD_REQUEST,
+      "{suffix}"
+    );
+  }
+  let grant = f.mcp_grant("grant1").await;
+  for (name, arguments) in [
+    (
+      "get_document",
+      json!({"format":"annotated","part":"metadata"}),
+    ),
+    (
+      "get_document",
+      json!({"format":"annotated","part":"node","node":ROOT}),
+    ),
+    (
+      "get_document",
+      json!({"format":"annotated","expand_collapses":"true"}),
+    ),
+    (
+      "get_document",
+      json!({"format":"annotated","expand_collapses":null}),
+    ),
+    (
+      "get_document",
+      json!({"format":"annotated","images":true}),
+    ),
+    (
+      "get_document",
+      json!({"format":"annotated","images":null}),
+    ),
+    (
+      "get_document",
+      json!({"format":"annotated","expected_revision":0}),
+    ),
+    (
+      "get_document",
+      json!({"format":"annotated","expected_revision":null}),
+    ),
+    (
+      "get_document",
+      json!({"format":"annotated","expected_revision":"01"}),
+    ),
+    (
+      "get_document",
+      json!({"format":"annotated","expected_revision":"18446744073709551616"}),
+    ),
+    (
+      "get_document",
+      json!({"format":"json","expand_collapses":false}),
+    ),
+    (
+      "get_node",
+      json!({"format":"annotated","node":"AAAAAAAAAAB"}),
+    ),
+    (
+      "get_node",
+      json!({"format":"annotated","node":ROOT,"part":"node"}),
+    ),
+    ("get_node", json!({"format":"annotated"})),
+    (
+      "get_node",
+      json!({"format":"markdown","node":ROOT,"images":"none"}),
+    ),
+    ("get_section", json!({"format":"annotated"})),
+    (
+      "get_section",
+      json!({"format":"annotated","heading":"Title","occurrence":"1"}),
+    ),
+    (
+      "get_section",
+      json!({"format":"annotated","heading":"Title","occurrence":0}),
+    ),
+    (
+      "get_section",
+      json!({"format":"annotated","heading":"Title","heading_id":KEY}),
+    ),
+    (
+      "get_section",
+      json!({"format":"annotated","heading_id":KEY,"occurrence":1}),
+    ),
+    (
+      "get_section",
+      json!({"format":"annotated","heading_id":"bad"}),
+    ),
+    (
+      "get_section",
+      json!({"format":"json","heading":"Title","expected_revision":"0"}),
+    ),
+  ] {
+    let mut arguments = arguments;
+    arguments["handle"] = json!(id);
+    let reply = invoke(&grant, name, arguments.clone()).await;
+    assert_eq!(
+      reply.err().map(|e| e.0),
+      Some(-32602),
+      "{name}: {arguments}"
+    );
+  }
+  assert_eq!(f.a.reads.load(SeqCst), 0);
+  let stale = format!(
+    "{base}/export?format=annotated&expected_revision=1"
+  );
+  let reply = f.get("grant1", &stale).await;
+  assert_eq!(reply.status(), StatusCode::CONFLICT);
+  assert_eq!(
+    serde_json::from_slice::<Value>(&data(reply).await)
+      .unwrap(),
+    json!({"error":"revision_conflict"})
+  );
+  let reply = invoke(&grant, "get_document", json!({"handle":id,"format":"annotated","expected_revision":"1"})).await.ok().unwrap();
+  assert_eq!(reply.status(), StatusCode::CONFLICT);
+  assert_eq!(
+    f.get("other", &stale).await.status(),
+    StatusCode::NOT_FOUND
+  );
+  f.a.hidden.store(true, SeqCst);
+  assert_eq!(
+    f.get("grant1", &stale).await.status(),
+    StatusCode::NOT_FOUND
+  );
+  f.a.hidden.store(false, SeqCst);
+  for suffix in [
+    "section?format=annotated&heading=Missing",
+    "section?format=annotated&heading=Title&occurrence=2",
+    "export?format=annotated&part=node&node=AAAAAAAAAAI",
+  ] {
+    assert_eq!(
+      f.get("grant1", &format!("{base}/{suffix}"))
+        .await
+        .status(),
+      StatusCode::NOT_FOUND
+    );
+  }
+  assert_eq!(
+    f.up
+      .handles
+      .lookup(owner, id, now())
+      .await
+      .unwrap()
+      .unwrap()
+      .expires_at,
+    handle.expires_at
+  );
+  f.a.generation.fetch_add(1, SeqCst);
+  assert_eq!(
+    success(f.get("grant1", &stale).await).await["revision"],
+    "1"
+  );
+  f.a.empty.store(true, SeqCst);
+  f.a.generation.fetch_add(1, SeqCst);
+  let empty = success(
+    f.get(
+      "grant1",
+      &format!(
+        "{base}/export?format=annotated&expected_revision=2"
+      ),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(
+    empty,
+    json!({"handle":id,"revision":"2","markdown":"","styles":[],"collapses":[],"images":[]})
+  );
+  for suffix in [
+    "section?format=annotated&heading=Title",
+    "export?format=annotated&part=node&node=AAAAAAAAAAA",
+  ] {
+    assert_eq!(
+      f.get("grant1", &format!("{base}/{suffix}"))
+        .await
+        .status(),
+      StatusCode::NOT_FOUND
+    );
+  }
+}
+
+#[tokio::test]
+async fn annotated_current_reads_focus_and_only_commit_successful_session_reads()
+ {
+  let f = Fixture::start().await;
+  *f.a.annotated_body.lock().unwrap() = Some(annotated_doc());
+  let grant = f.mcp_grant("annotated").await;
+  let base = "/sessions/desk:YQ/current";
+  let get = |suffix: &str| {
+    let path = format!("{base}/{suffix}");
+    let f = &f;
+    async move { f.get("annotated", &path).await }
+  };
+  assert_eq!(
+    get("section?format=annotated").await.status(),
+    StatusCode::CONFLICT
+  );
+  f.a.current.store(true, SeqCst);
+  for suffix in [
+    "section?format=annotated&occurrence=1",
+    "export?format=annotated&part=metadata",
+    "export?format=annotated&expected_revision=1",
+    "section?format=annotated&heading=Missing",
+  ] {
+    assert!(
+      !get(suffix).await.status().is_success(),
+      "{suffix}"
+    );
+  }
+  f.a.image_links_conflict.store(true, SeqCst);
+  assert_eq!(
+    get("section?format=annotated&images=links")
+      .await
+      .status(),
+    StatusCode::CONFLICT
+  );
+  f.a.image_links_conflict.store(false, SeqCst);
+  assert_eq!(f.a.session_touches.load(SeqCst), 0);
+  let focused =
+    success(get("section?format=annotated").await).await;
+  assert!(
+    !focused["markdown"]
+      .as_str()
+      .unwrap()
+      .contains("Outside section")
+  );
+  assert_eq!(
+    focused["images"][0]["node_handle"],
+    annotation_key(5)
+  );
+  let whole =
+    success(get("export?format=annotated").await).await;
+  assert!(
+    whole["markdown"]
+      .as_str()
+      .unwrap()
+      .contains("Outside section")
+  );
+  assert_eq!(whole["handle"], focused["handle"]);
+  assert_eq!(
+    success(get("section").await).await["anchor"],
+    annotation_key(4)
+  );
+  assert_eq!(
+    success(get(&format!("nodes/{}", annotation_key(6))).await)
+      .await["type"],
+    "collapse"
+  );
+  assert_eq!(f.a.session_touches.load(SeqCst), 4);
+  let stale = invoke(&grant,"get_section",json!({"session_code":"desk:YQ","format":"annotated","expected_revision":"1"})).await.ok().unwrap();
+  assert_eq!(stale.status(), StatusCode::CONFLICT);
+  assert!(
+    stale.extensions().get::<PendingSessionRead>().is_none()
+  );
+  let invalid = invoke(&grant,"get_section",json!({"session_code":"desk:YQ","format":"annotated","occurrence":1})).await;
+  assert_eq!(invalid.err().map(|e| e.0), Some(-32602));
+  let reply = invoke(&grant,"get_section",json!({"session_code":"desk:YQ","format":"annotated","expected_revision":"0"})).await.ok().unwrap();
+  let pending = reply
+    .extensions()
+    .get::<PendingSessionRead>()
+    .unwrap()
+    .clone();
+  assert_eq!(success(reply).await, focused);
+  assert_eq!(f.a.session_touches.load(SeqCst), 4);
+  grant.finish_read(pending).await.ok().unwrap();
+  assert_eq!(f.a.session_touches.load(SeqCst), 5);
 }

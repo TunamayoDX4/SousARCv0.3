@@ -47,6 +47,9 @@ pub(super) fn document_query(
     "section" => Projection::Section(query(uri)?),
     _ => return Err(Failure::missing()),
   };
+  if annotated::validate(&projection, true)? {
+    browsing::validate_query(uri)?;
+  }
   Ok(DocumentRead::Project(projection))
 }
 
@@ -197,6 +200,13 @@ impl Operation {
     {
       return Err(RpcError::INVALID_PARAMS);
     }
+    if matches!(
+      name,
+      "get_document" | "get_node" | "get_section"
+    ) && args.values().any(Value::is_null)
+    {
+      return Err(RpcError::INVALID_PARAMS);
+    }
     let op = match name {
       "get_handle" => {
         let mut q: navigation::SummaryQuery =
@@ -243,18 +253,23 @@ impl Operation {
         let node = take::<String>(&mut args, "node")?
           .filter(|s| handle_id(s))
           .ok_or(RpcError::INVALID_PARAMS)?;
-        let format = take::<String>(&mut args, "format")?;
-        if !args.is_empty() {
+        let mut q: ExportQuery = typed(Value::Object(args))?;
+        if q.part.is_some() || q.node.is_some() {
           return Err(RpcError::INVALID_PARAMS);
         }
-        DocumentRead::Project(Projection::Export(ExportQuery {
-          node: Some(node),
-          format,
-          part: Some("node".into()),
-        }))
+        q.node = Some(node);
+        q.part = Some("node".into());
+        DocumentRead::Project(Projection::Export(q))
       }
       _ => return Err(RpcError(-32602, "Unknown tool")),
     };
+    if let DocumentRead::Project(projection) = &op {
+      annotated::validate(
+        projection,
+        target.handle.is_none() && target.session.is_some(),
+      )
+      .map_err(|_| RpcError::INVALID_PARAMS)?;
+    }
     Ok(Self::Read(target, op))
   }
 

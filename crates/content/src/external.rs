@@ -1,4 +1,5 @@
 //! Public handles are owner-local leases. Only the mTLS authority decides which documents a grant can use.
+mod annotated;
 mod authority;
 mod browsing;
 pub(crate) use browsing::PendingSessionRead;
@@ -242,6 +243,9 @@ struct SectionQuery {
   heading_id: Option<Uuid>,
   format: Option<String>,
   occurrence: Option<std::num::NonZeroUsize>,
+  expand_collapses: Option<bool>,
+  images: Option<annotated::Images>,
+  expected_revision: Option<String>,
 }
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -249,6 +253,9 @@ struct ExportQuery {
   format: Option<String>,
   part: Option<String>,
   node: Option<String>,
+  expand_collapses: Option<bool>,
+  images: Option<annotated::Images>,
+  expected_revision: Option<String>,
 }
 
 enum Projection {
@@ -302,18 +309,24 @@ async fn section(
   Param(id): Param<String>,
   uri: Uri,
 ) -> Result<Response> {
-  let Query(q) = Query::try_from_uri(&uri)
-    .map_err(|_| Failure::invalid())?;
-  read(&call, &id, Projection::Section(q)).await
+  read_operation(
+    &call,
+    &id,
+    document_query("section", None, &uri)?,
+  )
+  .await
 }
 async fn export(
   call: Call,
   Param(id): Param<String>,
   uri: Uri,
 ) -> Result<Response> {
-  let Query(q) = Query::try_from_uri(&uri)
-    .map_err(|_| Failure::invalid())?;
-  read(&call, &id, Projection::Export(q)).await
+  read_operation(
+    &call,
+    &id,
+    document_query("export", None, &uri)?,
+  )
+  .await
 }
 /// Resolved identifiers for a mixed Markdown and structured MCP response.
 #[derive(Clone)]
@@ -330,6 +343,7 @@ async fn read(
   projection: Projection,
 ) -> Result<Response> {
   call.require(call.principal.read)?;
+  let annotated = annotated::validate(&projection, false)?;
   let handle = call.lookup(id).await?;
   let snapshot = call.snapshot(handle.key).await?;
   let reference =
@@ -342,9 +356,13 @@ async fn read(
         _ => None,
       },
     });
-  let mut reply =
+  let mut reply = if annotated {
+    annotated::project(call, &handle, snapshot, projection)
+      .await?
+  } else {
     project(snapshot, projection, call.up.document_limit)
-      .await?;
+      .await?
+  };
   if reply.status().is_success() {
     call.touch(&handle).await?;
     if let Some(reference) = reference {
