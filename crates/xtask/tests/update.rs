@@ -152,7 +152,7 @@ fn verify_reports_independent_web_changes_and_refuses_concurrent_publication()
   guard.try_lock().unwrap();
   p.fail(verify);
   p.fail(&["build", "web"]);
-  drop(guard);
+  guard.unlock().unwrap();
   p.ok(verify);
 }
 

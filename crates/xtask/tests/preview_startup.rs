@@ -641,6 +641,9 @@ fn preflight_reports_the_missing_input_or_invalid_setting() {
       error.contains(&path.display().to_string()),
       "{error}"
     );
+    // A parallel test may briefly inherit the descriptor between fork
+    // and exec. Release the open-file-description lock explicitly.
+    lock.unlock().unwrap();
   }
   let error = diagnostic(
     fixture
