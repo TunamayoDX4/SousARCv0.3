@@ -7,6 +7,8 @@
 
 基点は `1f7804f`。リリース版の更新とブラウザー試験には `2155fa7` の署名済み配備を使用した。既存のサービスの停止、入れ替え、ホストの `/` への適用は行っていない。
 
+実際の分割ビルドでは、まず Authority のみをリリース版で作成した。次に Content と Web をデバッグ版で同じルートに追加し、既存の実行ファイル・JSON・マニフェスト・署名鍵・開発用 TLS が変わらないことを確認した。続けて `807b28c` で対象もプロファイルも指定せずに `update` を実行したところ、3つの成果物のコミットは揃い、各プロファイルが維持された。
+
 | 検証対象 | 結果 |
 | --- | --- |
 | Rust | `cargo test --locked --workspace` は486件成功、通常対象外16件。うち PostgreSQL とローカルの S3 互換ストレージを使う12件、実辞書を使う3件を別途実行して成功。残る1件は通知の実プロセス再開試験から起動する子プロセス用。書式検査と全ターゲットの Clippy（警告をエラーとして扱う）も成功 |
@@ -18,6 +20,10 @@
 | Windows | `x86_64-pc-windows-gnu` 向けに `xtask`、`sousarc-layout`、`sousarc-authority`、`sousarc-content` の `cargo check --all-targets` が成功。Windows 上の実行と ACL は未検証 |
 
 ### ブラウザーによる再確認
+
+**全体試験は605件成功、失敗0件、スキップ5件。** [両 DB のブラウザー試験](run.md#公開httpsのe2eを両方のdbで実行する) で `SOUSARC_TEST_IMAGE_LIMITS=1` を設定し、S3 互換の試験にはローカルの Moto を使用した。スキップは[公開 CIMD](verify-external-api.md#public-cimd) の4件と、[Fjall に限定したリンク操作](../../web/tests/e2e/document-links.spec.ts#L192) の PostgreSQL 分。外部への公開は行っていない。
+
+別途、移設した配備ルートで TLS のホスト名と CA を検証しながら画面とアセットを取得し、`frontend` の全134ファイルとバイト単位で一致することを確認した。以下の再試験と辞書を使った試験は全体試験の件数に含めていない。
 
 - [ログアウト後に文書を開く試験](../../web/tests/e2e/ui.spec.ts#L274) は、画面遷移前にログイン欄が表示されることを確認する。別タブからのログアウト中に文書 API が 401 を返す場合、認証切れ処理が再読み込みを先に行い、通知が失われることも確認した。[下書き消去の完了待ち](../../web/src/auth/Account.tsx#L199) を共有する修正後、[再現試験](../../web/tests/e2e/editor.spec.ts#L2476) と既存の2件を両 DB で5回ずつ実行し、30件成功した。
 - [実辞書を使う検索](verify-external-api.md#辞書を使うmcp検索を確認する) は IPADIC と IPADIC-NEologd を Authority と Content の両方に配置。Fjall と PostgreSQL で MCP・REST の検索結果とブラウザー表示を照合し、4通りで各2件、計8件成功した。
