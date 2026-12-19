@@ -25,7 +25,8 @@ impl Rule {
 
   fn kind(&self) -> Kind {
     match self {
-      Self::Text | Self::Environment => Kind::Text,
+      Self::Text => Kind::Text,
+      Self::Environment => Kind::Environment,
       Self::Number(unit, _) => Kind::Number(unit),
       Self::Boolean => Kind::Boolean,
       Self::Choice(options) => Kind::Choice(options.clone()),
@@ -62,8 +63,7 @@ impl Rule {
         Some(Value::from(input))
       }
       Self::Environment
-        if !input.trim().is_empty()
-          && sousarc_config::valid_env_name(input) =>
+        if sousarc_config::valid_env_name(input) =>
       {
         Some(Value::from(input))
       }

@@ -50,7 +50,7 @@ impl Form for FakeForm {
           "環境変数",
           "storage.url_env",
           "認証設定",
-          Kind::Text,
+          Kind::Environment,
           "APP_DB",
           State::Stored,
         ),
@@ -273,6 +273,38 @@ fn initial_warning_list_group_alignment_and_scroll() {
   key(&mut editor, KeyCode::BackTab);
   key(&mut editor, KeyCode::Char('?'));
   assert!(render(&editor, 40, 12).contains("storage.url_env"));
+}
+
+#[test]
+fn credentials_are_filtered_for_all_environment_fields() {
+  for key in [
+    "storage.url_env",
+    "auth.smtp_password_env",
+    "images.storages.s3.secret_key_env",
+  ] {
+    let field = FakeForm::field(
+      "変数名",
+      key,
+      "認証",
+      Kind::Environment,
+      "DB.Url-prod",
+      State::Stored,
+    );
+    assert_eq!(
+      safe_value(&field, "DB.Url-prod"),
+      Some("DB.Url-prod")
+    );
+    assert_eq!(safe_value(&field, "PASSWORD=private"), None);
+    let mut edit = EditField::new(field);
+    assert!(
+      edit
+        .paste("postgresql://user:password@localhost/database")
+        .is_err()
+    );
+    assert_eq!(edit.input().unwrap().value(), "DB.Url-prod");
+    edit.paste("-1").unwrap();
+    assert_eq!(edit.input().unwrap().value(), "DB.Url-prod-1");
+  }
 }
 
 #[test]

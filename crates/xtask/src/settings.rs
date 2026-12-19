@@ -41,6 +41,8 @@ pub(crate) struct Review {
 pub(crate) enum Kind {
   /// Empty is allowed for optional settings.
   Text,
+  /// The name of an environment variable, never the credential itself.
+  Environment,
   /// Units to display outside the editable digits.
   Number(&'static str),
   /// Canonical true / false values, displayed as ENABLED / DISABLED.

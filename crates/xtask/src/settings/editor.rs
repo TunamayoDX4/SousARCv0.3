@@ -540,8 +540,10 @@ fn boolean_label(value: &str) -> &str {
   }
 }
 
-fn env_field(field: &Field) -> bool {
-  field.key.rsplit('.').next() == Some("url_env")
+// Existing files can contain other OS-supported names. Leave those
+// untouched on unrelated edits, but never echo a pasted URL or assignment.
+fn env_character(ch: char) -> bool {
+  ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.')
 }
 
 // Configuration fields refer to credential files and environment variable
@@ -552,9 +554,8 @@ fn safe_value<'a>(
 ) -> Option<&'a str> {
   (!value.chars().any(char::is_control)
     && !value.trim_start().starts_with("-----BEGIN ")
-    && (!env_field(field)
-      || value.is_empty()
-      || crate::config::valid_env_name(value)))
+    && (!matches!(field.kind, Kind::Environment)
+      || value.chars().all(env_character)))
   .then_some(value)
 }
 
@@ -627,7 +628,7 @@ impl EditField {
   fn ordinary(field: &Field, value: &str) -> Mode {
     let value = safe_value(field, value).unwrap_or_default();
     match &field.kind {
-      Kind::Text | Kind::Number(_) => {
+      Kind::Text | Kind::Environment | Kind::Number(_) => {
         Mode::Input(Input::from(value))
       }
       Kind::Socket => {
@@ -666,7 +667,7 @@ impl EditField {
   }
 
   fn paste(&mut self, text: &str) -> Result<(), &'static str> {
-    let env = env_field(&self.field);
+    let env = matches!(self.field.kind, Kind::Environment);
     let Some(input) = self.input() else {
       return Ok(());
     };
@@ -674,10 +675,10 @@ impl EditField {
       && !text
         .trim_end_matches(['\r', '\n'])
         .chars()
-        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        .all(env_character)
     {
       return Err(
-        "接続 URL を指定する環境変数の名前を貼り付けてください。",
+        "認証情報の代わりに環境変数の名前を貼り付けてください。",
       );
     }
     if !tui::paste(input, text) {
@@ -696,13 +697,6 @@ impl EditField {
     let enter = press && key.code == KeyCode::Enter;
     match &mut self.mode {
       Mode::Input(input) if enter => {
-        if env_field(&self.field)
-          && !crate::config::valid_env_name(input.value())
-        {
-          return Err(
-            "接続 URL を指定する環境変数の名前を入力してください。",
-          );
-        }
         return Ok(Some(input.value().to_owned()));
       }
       Mode::Socket {
@@ -771,15 +765,15 @@ impl EditField {
       }
       _ => {}
     }
-    let env = env_field(&self.field);
+    let env = matches!(self.field.kind, Kind::Environment);
     if let Some(input) = self.input() {
       if let KeyCode::Char(ch) = key.code
         && env
         && !tui::control(key)
-        && !(ch.is_ascii_alphanumeric() || ch == '_')
+        && !env_character(ch)
       {
         return Err(
-          "環境変数名には英数字と下線を使用してください。",
+          "環境変数名には文字、数字、下線、ハイフン、ピリオドを使用してください。",
         );
       }
       tui::edit(input, key);

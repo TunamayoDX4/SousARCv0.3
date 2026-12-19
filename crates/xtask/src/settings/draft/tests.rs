@@ -336,6 +336,28 @@ fn repairs_wrong_parent_type_without_defaulting_it_silently() {
 }
 
 #[test]
+fn existing_os_environment_names_survive_unrelated_edits() {
+  for name in ["DB.Url-prod", "  "] {
+    let input = template(Role::Authority).replace(
+      "driver = \"fjall\"",
+      &format!("driver = 'postgresql'\nurl_env = '{name}'"),
+    );
+    let mut draft = existing(Role::Authority, input);
+    let env = field(&draft, "storage.url_env");
+    assert!(matches!(env.kind, Kind::Environment));
+    assert!(matches!(env.state, State::Stored));
+    set(&mut draft, "authority.listen", "127.0.0.1:0").unwrap();
+    assert_eq!(
+      review_doc(&draft)["storage"]["url_env"].as_str(),
+      Some(name)
+    );
+    assert!(
+      set(&mut draft, "storage.url_env", "DB=secret").is_err()
+    );
+  }
+}
+
+#[test]
 fn database_mail_and_dictionary_optional_fields() {
   let input = template(Role::Authority).replace("email_delivery_enabled = false", "email_delivery_enabled = false\nsmtp_host = 1 # retained while disabled");
   let mut draft = existing(Role::Authority, input);
