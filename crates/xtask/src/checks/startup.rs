@@ -17,7 +17,7 @@ use std::{
   collections::BTreeMap,
   fs,
   io::ErrorKind,
-  net::{IpAddr, SocketAddr},
+  net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
   path::{Component, Path},
 };
 
@@ -338,10 +338,21 @@ fn cross_check(
   report: &mut Report,
   configs: &BTreeMap<Role, Inspection>,
 ) {
-  let (Some(a), Some(c)) = (
-    configs.get(&Role::Authority),
-    configs.get(&Role::Content),
-  ) else {
+  let content = configs.get(&Role::Content);
+  // The validated HTTPS origin has a host and a default port. A zero
+  // destination port is invalid even without a local authority.
+  let target = content.and_then(|c| {
+    let url = c.authority_url.as_ref()?;
+    let port = url.port_or_known_default()?;
+    if port == 0 {
+      report.fail("content.authority_url の接続先ポートに 0 は指定できません。ポートを省略するか、1〜65535 を指定してください。");
+      return None;
+    }
+    Some((url.host_str()?, port))
+  });
+  let (Some(a), Some(c)) =
+    (configs.get(&Role::Authority), content)
+  else {
     report.unchecked("配備両サービスの上限・待受・接続先・公開オリジンの照合（双方の設定が必要）");
     return;
   };
@@ -359,41 +370,30 @@ fn cross_check(
   } else {
     report.pass("authority.listen と content.listen に静的に判定できる競合なし");
   }
-  if let Some(url) = &c.authority_url {
-    let host = url.host_str().unwrap_or_default();
-    let port = url.port_or_known_default();
-    if loopback_host(host) {
-      if a.listen.port() == 0 {
-        report.unchecked("content.authority_url の接続先ポート（authority.listen は起動時割り当て）");
-      } else if port == Some(a.listen.port())
-        && host_ip(host).is_some_and(|ip| ip.is_ipv4())
-        && a.listen.is_ipv6()
-        && a.listen.ip().is_unspecified()
-      {
-        report.unchecked("content.authority_url の IPv4 ループバック接続（authority.listen の IPv6 ワイルドカードが IPv4 を受け付けるかは OS の設定によります）");
-      } else if port != Some(a.listen.port())
-        || !reaches_loopback(host, a.listen.ip())
-      {
-        report.fail(format!("content.authority_url のループバック接続先と authority.listen が直接接続できる設定になっていません（接続先ポート {}, 待受 {}）。中継構成の場合はその設定を確認してください。", port.unwrap_or_default(), a.listen));
-      } else {
-        report.pass("content.authority_url と authority.listen のループバック接続設定");
-      }
-    } else if host_ip(host) == Some(a.listen.ip())
+  if let Some((host, port)) = target {
+    let ip = host_ip(host);
+    if host.eq_ignore_ascii_case("localhost")
+      || ip.is_some_and(|ip| ip.is_loopback())
+    {
+      check_loopback(report, ip, port, a.listen);
+    } else if ip == Some(a.listen.ip())
       && !a.listen.ip().is_unspecified()
-      && port == Some(a.listen.port())
+      && port == a.listen.port()
     {
       report.pass("content.authority_url と authority.listen の IP アドレス・ポートが一致");
     } else {
-      report.unchecked(format!("content.authority_url と authority.listen の接続先整合（接続先ポート {}, 待受 {}。別ホスト・DNS・中継の可能性）", port.unwrap_or_default(), a.listen));
+      report.unchecked(format!("content.authority_url と authority.listen の接続先整合（接続先ポート {port}, 待受 {}。別ホスト・DNS・中継の可能性）", a.listen));
     }
   }
   if let Some(url) = &a.public_origin {
+    // WebAuthn requires a domain name, so only localhost can match locally.
     let host = url.host_str().unwrap_or_default();
-    if loopback_host(host)
+    if c.listen.port() != 0
       && url.port_or_known_default() == Some(c.listen.port())
-      && reaches_loopback(host, c.listen.ip())
+      && host.eq_ignore_ascii_case("localhost")
+      && listens_on_default_loopback(c.listen.ip())
     {
-      report.pass("auth.public_origin と content.listen のループバック接続設定");
+      report.pass("auth.public_origin と content.listen のポートが一致（localhost の名前解決は未確認）");
     } else {
       // The browser-facing origin may be served by a reverse proxy, on a
       // different host or via port forwarding. Do not reject such layouts.
@@ -408,11 +408,6 @@ fn overlap(a: SocketAddr, b: SocketAddr) -> bool {
       && (a.ip().is_unspecified() || b.ip().is_unspecified()))
 }
 
-fn loopback_host(host: &str) -> bool {
-  host.eq_ignore_ascii_case("localhost")
-    || host_ip(host).is_some_and(|ip| ip.is_loopback())
-}
-
 fn host_ip(host: &str) -> Option<IpAddr> {
   host
     .trim_start_matches('[')
@@ -421,16 +416,42 @@ fn host_ip(host: &str) -> Option<IpAddr> {
     .ok()
 }
 
-fn reaches_loopback(host: &str, listen: IpAddr) -> bool {
-  if host.eq_ignore_ascii_case("localhost") {
-    listen.is_loopback() || listen.is_unspecified()
-  } else {
-    host_ip(host).is_some_and(|ip| {
-      ip == listen
-        || (ip.is_ipv4() == listen.is_ipv4()
-          && listen.is_unspecified())
-    })
+fn listens_on_default_loopback(listen: IpAddr) -> bool {
+  listen.is_unspecified()
+    || listen == Ipv4Addr::LOCALHOST
+    || listen == Ipv6Addr::LOCALHOST
+}
+
+fn check_loopback(
+  report: &mut Report,
+  ip: Option<IpAddr>, // None for the name localhost.
+  port: u16,
+  listen: SocketAddr,
+) {
+  if listen.port() == 0 {
+    return report.unchecked("content.authority_url の接続先ポート（authority.listen は起動時割り当て）");
   }
+  if port == listen.port() {
+    if let Some(ip) = ip {
+      if ip == listen.ip()
+        || (ip.is_ipv4() == listen.is_ipv4()
+          && listen.ip().is_unspecified())
+      {
+        return report.pass("content.authority_url と authority.listen のループバック接続設定");
+      }
+      if ip.is_ipv4()
+        && listen.is_ipv6()
+        && listen.ip().is_unspecified()
+      {
+        return report.unchecked("content.authority_url の IPv4 ループバック接続（authority.listen の IPv6 ワイルドカードが IPv4 を受け付けるかは OS の設定によります）");
+      }
+    } else if listens_on_default_loopback(listen.ip()) {
+      return report.pass("content.authority_url と authority.listen のポートが一致（localhost の名前解決は未確認）");
+    } else if listen.ip().is_loopback() {
+      return report.unchecked(format!("content.authority_url と authority.listen のポートは一致しますが、localhost が {} に解決されるかは環境によります。", listen.ip()));
+    }
+  }
+  report.fail(format!("content.authority_url のループバック接続先と authority.listen が直接接続できる設定になっていません（接続先ポート {port}, 待受 {listen}）。中継構成の場合はその設定を確認してください。"));
 }
 
 #[cfg(test)]
@@ -556,31 +577,165 @@ mod tests {
     }
   }
 
+  fn connections(
+    listen: Option<&str>,
+    target: &str,
+    content_listen: &str,
+  ) -> Result<Report> {
+    let mut configs = BTreeMap::new();
+    if let Some(listen) = listen {
+      configs.insert(
+        Role::Authority,
+        sousarc_config::validate(
+          Role::Authority,
+          Path::new("authority.toml"),
+          &AUTHORITY.replace("127.0.0.1:9443", listen),
+        )?,
+      );
+    }
+    configs.insert(
+      Role::Content,
+      sousarc_config::validate(
+        Role::Content,
+        Path::new("content.toml"),
+        &CONTENT
+          .replace("127.0.0.1:8443", content_listen)
+          .replace("localhost:9443", target),
+      )?,
+    );
+    let mut report = Report::default();
+    cross_check(&mut report, &configs);
+    Ok(report)
+  }
+
+  fn connection_line<'a>(
+    report: &'a Report,
+    key: &str,
+  ) -> &'a str {
+    let mut lines =
+      report.lines.iter().filter(|line| line.contains(key));
+    let line = lines.next().unwrap();
+    assert!(
+      lines.next().is_none(),
+      "duplicate result for {key}"
+    );
+    line
+  }
+
+  #[test]
+  fn rejects_zero_destination_even_without_a_fixed_listener()
+  -> Result<()> {
+    for (listen, target) in [
+      (Some("127.0.0.1:0"), "localhost:0"),
+      (Some("127.0.0.1:9443"), "127.0.0.1:0"),
+      (Some("127.0.0.1:9443"), "relay.example.test:0"),
+      (Some("192.0.2.1:0"), "192.0.2.1:0"),
+      (None, "relay.example.test:0"),
+    ] {
+      let report =
+        connections(listen, target, "127.0.0.1:8443")?;
+      assert_eq!(report.failures, 1, "{listen:?} {target}");
+      let error =
+        connection_line(&report, "content.authority_url");
+      assert!(
+        error.starts_with("失敗")
+          && error.contains("ポートに 0")
+      );
+      assert!(!error.contains("relay.example.test"));
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn localhost_checks_ports_without_assuming_name_resolution()
+  -> Result<()> {
+    for (listen, content, status) in [
+      ("127.0.0.2:443", "127.0.0.2:8443", "未確認"),
+      ("127.0.0.1:443", "127.0.0.1:8443", "正常"),
+      ("[::1]:443", "[::1]:8443", "正常"),
+      ("0.0.0.0:443", "[::]:8443", "正常"),
+    ] {
+      let report =
+        connections(Some(listen), "localhost", content)?;
+      assert_eq!(report.failures, 0);
+      for key in ["content.authority_url", "auth.public_origin"]
+      {
+        let line = connection_line(&report, key);
+        assert!(line.starts_with(status), "{listen} {line}");
+        if status == "正常" {
+          assert!(line.contains("ポートが一致"));
+          assert!(line.contains("名前解決は未確認"));
+        }
+      }
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn loopback_port_mismatch_precedes_address_uncertainty()
+  -> Result<()> {
+    for (listen, target) in [
+      ("127.0.0.2:9443", "localhost:9444"),
+      ("[::]:9443", "127.0.0.1:9444"),
+    ] {
+      let report =
+        connections(Some(listen), target, "127.0.0.1:8444")?;
+      assert_eq!(report.failures, 1);
+      let url =
+        connection_line(&report, "content.authority_url");
+      assert!(url.starts_with("失敗") && url.contains("9444"));
+      let origin =
+        connection_line(&report, "auth.public_origin");
+      assert!(
+        origin.starts_with("未確認") && origin.contains("中継")
+      );
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn matches_explicit_ips_and_preserves_relay_uncertainty()
+  -> Result<()> {
+    for (listen, target, status) in [
+      ("127.0.0.1:0", "localhost:9443", "未確認"),
+      ("127.0.0.2:9443", "127.0.0.2:9443", "正常"),
+      ("127.0.0.2:9443", "127.0.0.1:9443", "失敗"),
+      ("0.0.0.0:9443", "127.0.0.2:9443", "正常"),
+      ("0.0.0.0:9443", "[::1]:9443", "失敗"),
+      ("[::1]:9443", "[::1]:9443", "正常"),
+      ("192.0.2.1:9443", "192.0.2.1:9443", "正常"),
+      ("127.0.0.1:9443", "relay.example.test:443", "未確認"),
+    ] {
+      let report =
+        connections(Some(listen), target, "127.0.0.1:8443")?;
+      assert_eq!(
+        report.failures,
+        usize::from(status == "失敗")
+      );
+      let line =
+        connection_line(&report, "content.authority_url");
+      assert!(
+        line.starts_with(status),
+        "{listen} {target} {line}"
+      );
+    }
+    Ok(())
+  }
+
   #[test]
   fn cross_family_wildcard_can_accept_ipv4_loopback()
   -> Result<()> {
-    let authority = sousarc_config::validate(
-      Role::Authority,
-      Path::new("authority.toml"),
-      &AUTHORITY.replace("127.0.0.1:9443", "[::]:9443"),
+    let report = connections(
+      Some("[::]:9443"),
+      "127.0.0.1:9443",
+      "127.0.0.1:8443",
     )?;
-    let content = sousarc_config::validate(
-      Role::Content,
-      Path::new("content.toml"),
-      &CONTENT.replace("localhost:9443", "127.0.0.1:9443"),
-    )?;
-    let configs =
-      [(Role::Authority, authority), (Role::Content, content)]
-        .into();
-    let mut report = Report::default();
-    cross_check(&mut report, &configs);
     assert_eq!(report.failures, 0);
+    let line =
+      connection_line(&report, "content.authority_url");
     assert!(
-      report
-        .lines
-        .iter()
-        .any(|line| line.starts_with("未確認")
-          && line.contains("IPv6 ワイルドカード"))
+      line.starts_with("未確認")
+        && line.contains("IPv6 ワイルドカード")
     );
     Ok(())
   }
