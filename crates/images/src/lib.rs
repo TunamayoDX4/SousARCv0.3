@@ -8,6 +8,9 @@ mod storage;
 mod validate;
 mod vision;
 
+pub use catalog::transfer::{
+  AssetError, AssetPlan, StagedAssets,
+};
 pub use reading::{ImageData, ImageReadError};
 
 use anyhow::{Context, Result};
@@ -79,6 +82,8 @@ pub struct ImageService {
   storage: BTreeMap<String, Storage>,
   // Bound the number of uploads, buffered reads and decoded frames at once.
   processing: Arc<Semaphore>,
+  // Recovery and explicit rollback may observe the same discarded import.
+  import_cleanup: tokio::sync::Mutex<()>,
 }
 
 impl PreparedImages {
@@ -106,6 +111,7 @@ impl PreparedImages {
       config: self.config,
       storage: self.storage,
       processing: Arc::new(Semaphore::new(2)),
+      import_cleanup: Default::default(),
     }
   }
 }

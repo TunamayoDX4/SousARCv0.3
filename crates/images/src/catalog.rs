@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use sousarc_store::Batch;
 use uuid::Uuid;
 
+pub(super) mod transfer;
+
 pub(super) fn items(owner: Uuid) -> String {
   format!("images/{owner}/item/")
 }
@@ -43,14 +45,18 @@ struct Receipt {
 
 // Cleanup is durably scheduled in the same batch as an upload reservation
 // or a removal. A job owns the ID until the corresponding bytes are gone.
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 enum Phase {
   Uploading { request: Uuid, deadline: u64 },
   Cancelled { request: Uuid },
+  // An archive has no browser upload receipt. A fresh attempt fences
+  // an old publication batch even if the same plan is retried.
+  Importing { attempt: Uuid, deadline: u64 },
+  Discarding { attempt: Uuid },
   Deleting,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 struct Job {
   phase: Phase,
   owner: Uuid,
@@ -149,14 +155,7 @@ impl ImageService {
       if duplicate {
         return Err(Error::Duplicate);
       }
-      let total = usage
-        .used
-        .checked_add(usage.reserved)
-        .and_then(|n| n.checked_add(job.size));
-      if total.is_none_or(|n| n > self.quota(owner)) {
-        return Err(Error::Quota);
-      }
-      usage.reserved += job.size;
+      usage.reserve(job.size, self.quota(owner))?;
       batch.checks.extend([
         (name.clone(), None),
         (receipt_key.clone(), None),
@@ -192,11 +191,7 @@ impl ImageService {
         backend.delete(owner, key).await?;
         return Err(Error::Conflict);
       }
-      usage.reserved = usage
-        .reserved
-        .checked_sub(job.size)
-        .context("missing image reservation")?;
-      usage.used += job.size;
+      usage.publish(job.size)?;
       batch.checks.push((job.path(), Some(raw)));
       batch.writes.extend([
         (job.path(), None),
@@ -290,11 +285,16 @@ impl ImageService {
   }
 
   async fn cancel(&self, job: &Job) -> Result<()> {
-    let Phase::Uploading { request, .. } = job.phase else {
-      return Ok(());
-    };
     let mut cancelled = job.clone();
-    cancelled.phase = Phase::Cancelled { request };
+    cancelled.phase = match job.phase {
+      Phase::Uploading { request, .. } => {
+        Phase::Cancelled { request }
+      }
+      Phase::Importing { attempt, .. } => {
+        Phase::Discarding { attempt }
+      }
+      _ => return Ok(()),
+    };
     if self
       .db
       .commit(Batch {
@@ -315,10 +315,25 @@ impl ImageService {
   }
 
   async fn finish_cleanup(&self, job: &Job) -> Result<()> {
+    // A retried plan uses the same image keys. A recovery snapshot
+    // predating rollback must not delete the next attempt's original.
+    let _guard;
+    if matches!(job.phase, Phase::Discarding { .. }) {
+      _guard = self.import_cleanup.lock().await;
+      if self.db.get(&job.path()).await?
+        != Some(serde_json::to_vec(job)?)
+      {
+        return Ok(());
+      }
+    }
     self
       .backend(&job.storage)?
       .delete(job.owner, job.key)
       .await?;
+    self.release(job).await
+  }
+
+  async fn release(&self, job: &Job) -> Result<()> {
     let raw = serde_json::to_vec(job)?;
     loop {
       let mut batch = Batch::default();
@@ -329,6 +344,9 @@ impl ImageService {
       }
       let charged = match job.phase {
         Phase::Deleting => &mut usage.used,
+        Phase::Discarding { .. } | Phase::Importing { .. } => {
+          &mut usage.reserved
+        }
         Phase::Cancelled { request: token } => {
           batch.writes.push((request(job.owner, token), None));
           &mut usage.reserved
@@ -357,11 +375,14 @@ impl ImageService {
       let job: Job = serde_json::from_slice(&raw)?;
       let result = match job.phase {
         Phase::Uploading { deadline, .. }
+        | Phase::Importing { deadline, .. }
           if deadline > now() =>
         {
           continue;
         }
-        Phase::Uploading { .. } => self.cancel(&job).await,
+        Phase::Uploading { .. } | Phase::Importing { .. } => {
+          self.cancel(&job).await
+        }
         _ => self.finish_cleanup(&job).await,
       };
       if let Err(e) = result {
@@ -373,6 +394,34 @@ impl ImageService {
 }
 
 impl Usage {
+  fn reserve(
+    &mut self,
+    size: u64,
+    quota: u64,
+  ) -> Result<(), Error> {
+    let total = self
+      .used
+      .checked_add(self.reserved)
+      .and_then(|n| n.checked_add(size));
+    if total.is_none_or(|n| n > quota) {
+      return Err(Error::Quota);
+    }
+    self.reserved += size;
+    Ok(())
+  }
+
+  fn publish(&mut self, size: u64) -> Result<()> {
+    self.reserved = self
+      .reserved
+      .checked_sub(size)
+      .context("missing image reservation")?;
+    self.used = self
+      .used
+      .checked_add(size)
+      .context("invalid image charge")?;
+    Ok(())
+  }
+
   fn write(
     &self,
     owner: Uuid,
