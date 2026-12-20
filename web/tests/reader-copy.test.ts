@@ -51,7 +51,7 @@ test('the heading action passes its anchor alongside the existing document link 
   const link = mock.fn<(anchor?: string) => void>()
   const noop = () => {}
   const actions: MenuActions = {
-    permissions: null, navigate: noop, split: () => false, create: noop, link, clip: noop, remove: noop, trash: noop,
+    permissions: null, navigate: noop, split: () => false, create: noop, link, clip: noop, remove: noop, transfer: noop, trash: noop,
   }
   const headingItems = documentMenu({ ...target, headingAnchor: innerAnchor }, actions)
   const documentLink = headingItems.find(item => item.kind === 'action' && item.id === 'reader.link')

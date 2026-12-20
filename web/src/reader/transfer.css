@@ -1,0 +1,105 @@
+.reader-transfer {
+  --window-widget-width: 32rem;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.reader-transfer.transfer-wide { --window-widget-width: 80rem; }
+.reader-transfer *, .reader-transfer *::before, .reader-transfer *::after { box-sizing: border-box; }
+.reader-transfer > .window-widget__body { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.reader-transfer :is(button, input, select) { font: inherit; }
+.reader-transfer :is(input, select) { min-width: 0; max-width: 100%; }
+.reader-transfer :is(select, input[type="text"], input[type="file"]) {
+  display: block;
+  width: 100%;
+  margin-top: 0.2rem;
+  padding: 0.28rem;
+  border: 1px solid var(--border);
+  border-radius: 0.2rem;
+  background: var(--input);
+  color: var(--ink);
+}
+.reader-transfer input:is([type="radio"], [type="checkbox"]) { accent-color: var(--green); margin-inline: 0 0.3rem; }
+.reader-transfer :is(button, select, input[type="file"]):enabled { cursor: pointer; }
+.reader-transfer label:has(:is([type="checkbox"], [type="radio"])) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.85rem;
+  cursor: pointer;
+}
+.reader-transfer label:has(:disabled) { color: #616161; cursor: default; }
+.reader-transfer :is(.transfer-index, .transfer-footer) button {
+  padding: 0.28rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.2rem;
+  background: var(--control);
+  color: var(--ink);
+  min-height: 2rem;
+}
+.reader-transfer .transfer-footer > button:last-child:enabled { background: var(--green); color: white; }
+.reader-transfer .transfer-footer > button:disabled { color: #616161; }
+.reader-transfer .transfer-footer > button:enabled:hover { filter: brightness(1.1); }
+.reader-transfer [role="alert"] { color: #941818; }
+.reader-transfer .transfer-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.55rem;
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.reader-transfer .transfer-body { min-height: 0; padding: 0.8rem; overflow: auto; overscroll-behavior: contain; }
+.transfer-body > :not(:first-child) { margin-top: 0.5rem; }
+.transfer-body > :is(label, small) { display: block; }
+.transfer-body > p, .transfer-review > p, .transfer-footer p { margin-block: 0.3rem; }
+.transfer-footer, .transfer-options, .transfer-index {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.65rem;
+}
+.transfer-footer {
+  flex: none;
+  justify-content: flex-end;
+  padding: 0.45rem 0.8rem;
+  border-top: 1px solid var(--border);
+  background: var(--frame);
+  max-height: 36dvh;
+  overflow: auto;
+}
+.transfer-footer :is(p, span) { flex: 1 1 10rem; min-width: 0; font-size: 0.85rem; }
+.transfer-index { padding-top: 0.45rem; border-top: 1px solid var(--border); }
+.transfer-index label { flex: 1 1 15rem; min-width: 0; }
+.transfer-warnings { padding: 0.5rem 0.5rem 0.5rem 1.7rem; background: #fff1cd; }
+.transfer-resolution, .transfer-block {
+  margin: 0;
+  min-width: 0;
+  padding: 0.25rem 0.6rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+}
+.transfer-block { background: #fff8e8; }
+.transfer-diff, .transfer-content > p { white-space: pre-wrap; }
+.transfer-diff { line-height: 1.7; max-height: 14rem; overflow: auto; }
+.transfer-diff ins { background: #cef0d2; color: #174a17; }
+.transfer-diff del { background: #ffdddd; color: #7e1515; }
+.transfer-placement { font-weight: 600; }
+.transfer-comparison { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem; }
+.transfer-version { border: 1px solid var(--border); min-width: 0; }
+.transfer-version > h3 { margin: 0; padding: 0.25rem 0.6rem; font-size: 0.9rem; background: var(--frame); }
+.transfer-version:last-child > h3 { color: white; background: var(--green); }
+.transfer-content { padding: 0.6rem; max-height: 42dvh; overflow: auto; }
+.transfer-content > p { margin: 0.35rem 0; }
+.transfer-content .reader-content { margin-top: 0.55rem; }
+.transfer-content .reader-heading { font-size: 1.05rem; }
+.transfer-image { background: var(--frame); padding: 0.1rem 0.3rem; }
+.transfer-link { color: var(--focus); }
+@media (max-width: 48rem) {
+  .transfer-comparison { grid-template-columns: minmax(0, 1fr); }
+  .transfer-footer :is(p, span) { flex-basis: 100%; }
+  .reader-transfer .transfer-body { padding: 0.55rem; }
+}
+@media (pointer: coarse), (max-width: 48rem) {
+  .reader-transfer .transfer-footer > button, .reader-transfer .transfer-options label { min-height: 2.4rem; }
+}

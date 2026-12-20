@@ -414,6 +414,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bstr"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214"
+dependencies = [
+ "memchr",
+ "regex-automata",
+ "serde_core",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3799,6 +3810,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
+name = "similar"
+version = "3.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bfe70f49889649adf3570fc2c89c7c8a858f05539d5b5befe3707c66483f24e"
+dependencies = [
+ "bstr",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "siphasher"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3951,6 +3972,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "sousarc-document-archive"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "rmp",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "similar",
+ "sousarc-model",
+ "sousarc-ssdf",
+ "tempfile",
+ "uuid",
+ "zstd",
+]
+
+[[package]]
 name = "sousarc-documents"
 version = "0.3.0"
 dependencies = [
@@ -3958,10 +3998,12 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "http-body-util",
  "rmp-serde",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sousarc-document-archive",
  "sousarc-fjall",
  "sousarc-images",
  "sousarc-lindera",
@@ -3973,6 +4015,7 @@ dependencies = [
  "sousarc-transport",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tower",
  "tracing",
  "url",
@@ -4004,6 +4047,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sousarc-config",
+ "sousarc-document-archive",
  "sousarc-fjall",
  "sousarc-model",
  "sousarc-postgres",

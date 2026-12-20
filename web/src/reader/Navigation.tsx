@@ -7,6 +7,10 @@ import type { Entry, Tree, TreeMove } from './types.ts'
 
 const scopeLabels = { global: 'Global', workshop: 'WorkShop Local', book: 'Book Local' } as const
 
+function EntryMenu({ entry }: { entry: Entry }) {
+  return <button type="button" data-reader-menu aria-label={entry.title + 'のメニュー'} aria-haspopup="menu">⋯</button>
+}
+
 function EntryButton({ entry, count, current, pressed, selectionHelp, activation }: {
   entry: Entry
   count?: EntryCount
@@ -148,6 +152,7 @@ export function Navigation({ tree, showTags, current, tab, open, onCopyLink, onO
               <circle cx="3" cy="13" r="1.5" /><circle cx="9" cy="13" r="1.5" />
             </svg>
           </button>
+          <EntryMenu entry={entry} />
           {expanded && children && <ul>{renderBranch(children)}</ul>}
         </li>
       )
@@ -165,6 +170,7 @@ export function Navigation({ tree, showTags, current, tab, open, onCopyLink, onO
             <EntryButton entry={entry} current={current}
               pressed={selection.tags.explicit.has(entry.key)} selectionHelp={selectionHelp}
               activation={activation.entryProps(entry)} />
+            <EntryMenu entry={entry} />
             {entry.scope && <span className="reader-tag-scope">{scopeLabels[entry.scope]}</span>}
           </li>
         ))}

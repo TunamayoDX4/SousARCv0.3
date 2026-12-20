@@ -14,7 +14,7 @@ use unicode_width::UnicodeWidthStr;
 use uuid::Uuid;
 
 mod copy;
-pub use copy::remap_overview_links;
+pub use copy::{redirect_overview, remap_overview_links};
 
 /// v2と同じ幅を使う。結合列を分割せず、改行をまたぐ結合は許さない。
 pub fn summary_units(source: &str) -> usize {

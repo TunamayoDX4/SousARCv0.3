@@ -39,7 +39,7 @@ test('the reader menu exposes read-only details for a table hit', () => {
   const noop = () => {}
   const show = mock.fn<(details: TableDetails) => void>()
   const actions: MenuActions = { permissions: null, navigate: noop, split: () => false, create: noop,
-    link: noop, clip: noop, remove: noop, trash: noop, tableDetails: show }
+    link: noop, clip: noop, remove: noop, transfer: noop, trash: noop, tableDetails: show }
   const target: MenuTarget = { area: 'document', sourceId: 1, workshop: null, book: null, entry: null, tableDetails: details }
   const item = documentMenu(target, actions).find(item => item.kind === 'action' && item.id === 'reader.table-details')
   assert.ok(item?.kind === 'action' && !item.disabled)

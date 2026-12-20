@@ -27,7 +27,9 @@ pub async fn prepare_search_index(
 ) -> anyhow::Result<()> {
   index::ensure_current(store, owner, max_bytes).await
 }
-pub use mutations::{editor_router, external_write_router};
+pub use mutations::{
+  editor_router, external_write_router, transfer_router,
+};
 pub use seed::{seed_sprites, seed_sprites_with_fresh_keys};
 
 #[cfg(test)]

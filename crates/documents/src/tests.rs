@@ -994,6 +994,8 @@ mod entry_moves;
 
 #[path = "tests_library.rs"]
 mod library;
+#[path = "tests_portable.rs"]
+mod portable;
 
 #[path = "tests_search.rs"]
 mod search_api;

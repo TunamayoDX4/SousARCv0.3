@@ -20,8 +20,9 @@ pub use document::{
 };
 pub use overview::{
   Overview, analyze_overview, analyze_overview_with_links,
-  legacy_overview, remap_overview_links, summary_units,
-  try_analyze_overview, visit_overview_link_hrefs,
+  legacy_overview, redirect_overview, remap_overview_links,
+  summary_units, try_analyze_overview,
+  visit_overview_link_hrefs,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use storage::{from_mock, pack, pack_with_limit, unpack};

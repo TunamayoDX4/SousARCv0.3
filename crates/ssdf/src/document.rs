@@ -855,7 +855,25 @@ impl Document {
     &mut self,
     copies: &BTreeMap<Uuid, Uuid>,
   ) -> Result<()> {
-    if copies.is_empty() {
+    self.remap_references(
+      copies,
+      &BTreeMap::new(),
+      &BTreeMap::new(),
+    )
+  }
+
+  /// Redirect document and asset references independently. Reader URLs
+  /// are resolved by the caller against the sender's authorized catalog.
+  pub fn remap_references(
+    &mut self,
+    copies: &BTreeMap<Uuid, Uuid>,
+    images: &BTreeMap<Uuid, Uuid>,
+    reader_urls: &BTreeMap<String, Uuid>,
+  ) -> Result<()> {
+    if copies.is_empty()
+      && images.is_empty()
+      && reader_urls.is_empty()
+    {
       return Ok(());
     }
     if let Some(links) = self
@@ -865,7 +883,9 @@ impl Document {
       .and_then(|metadata| metadata.links.as_mut())
     {
       for link in links {
-        if let Some(href) = remapped_link(&link.href, copies) {
+        if let Some(href) =
+          redirect(&link.href, copies, reader_urls)
+        {
           link.href = href;
         }
       }
@@ -874,6 +894,8 @@ impl Document {
       |_: &mut Option<NodeKey>, _: bool, _: &[u64]| Ok(());
     let mut walk = KeyWalk::new(&mut keep_keys);
     walk.copies = Some(copies);
+    walk.reader_urls = Some(reader_urls);
+    walk.images = Some(images);
     self.0.root.walk_keys(&mut walk)
   }
 
@@ -891,6 +913,18 @@ impl Document {
   }
 }
 
+pub(crate) fn redirect(
+  href: &str,
+  copies: &BTreeMap<Uuid, Uuid>,
+  reader_urls: &BTreeMap<String, Uuid>,
+) -> Option<String> {
+  remapped_link(href, copies).or_else(|| {
+    reader_urls
+      .get(href)
+      .map(|uuid| format!("sarcdoc:{uuid}"))
+  })
+}
+
 type KeyOperation<'a> = dyn FnMut(&mut Option<NodeKey>, bool, &[u64]) -> Result<()>
   + 'a;
 
@@ -898,6 +932,8 @@ struct KeyWalk<'a> {
   inline_formats: Vec<&'static str>,
   validate_text: bool,
   copies: Option<&'a BTreeMap<Uuid, Uuid>>,
+  images: Option<&'a BTreeMap<Uuid, Uuid>>,
+  reader_urls: Option<&'a BTreeMap<String, Uuid>>,
   position: Vec<u64>,
   operation: &'a mut KeyOperation<'a>,
 }
@@ -908,9 +944,25 @@ impl<'a> KeyWalk<'a> {
       inline_formats: Vec::new(),
       validate_text: false,
       copies: None,
+      images: None,
+      reader_urls: None,
       position: Vec::new(),
       operation,
     }
+  }
+
+  fn image(&mut self, image: &mut ImageElement) -> Result<()> {
+    if let Some(key) =
+      self.images.and_then(|m| m.get(&image.image_key))
+    {
+      ensure!(
+        key.get_version_num() == 7
+          && key.get_variant() == uuid::Variant::RFC4122,
+        "invalid replacement image key"
+      );
+      image.image_key = *key;
+    }
+    (self.operation)(&mut image.key, false, &self.position)
   }
 
   fn visit(
@@ -1003,11 +1055,7 @@ impl WalkKeys for Block {
       Self::HorizontalRule { key } => {
         walk.visit(key, false, &mut [] as &mut [Self])
       }
-      Self::Image(image) => walk.visit(
-        &mut image.key,
-        false,
-        &mut [] as &mut [Self],
-      ),
+      Self::Image(image) => walk.image(image),
       Self::Code { key, .. } => {
         walk.visit(key, false, &mut [] as &mut [Self])
       }
@@ -1024,11 +1072,7 @@ impl WalkKeys for Inline {
     walk: &mut KeyWalk<'_>,
   ) -> Result<()> {
     match self {
-      Self::Image(image) => walk.visit(
-        &mut image.key,
-        false,
-        &mut [] as &mut [Self],
-      ),
+      Self::Image(image) => walk.image(image),
       Self::Text { key, .. } | Self::Code { key, .. } => {
         walk.visit(key, false, &mut [] as &mut [Self])
       }
@@ -1049,8 +1093,9 @@ impl WalkKeys for Inline {
         if walk.validate_text {
           validate_link(href)?;
         }
-        if let Some(copies) = walk.copies
-          && let Some(target) = remapped_link(href, copies)
+        if let (Some(copies), Some(urls)) =
+          (walk.copies, walk.reader_urls)
+          && let Some(target) = redirect(href, copies, urls)
         {
           *href = target;
         }

@@ -69,6 +69,7 @@ export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreat
         <span className="reader-document-kind">{kindLabel(entry)}</span>
         <div className="reader-document-actions">
           {collectionSwitch}
+          <button type="button" data-reader-menu aria-label="文書のメニュー" aria-haspopup="menu" title="文書のメニュー">⋯</button>
           {isDocument && <button type="button" data-create-child disabled={!actions.createChild}
             onClick={event => actions.createChild?.(event.currentTarget)}>子ページ作成</button>}
           {(isDocument || entry.scope !== 'global')

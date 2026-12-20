@@ -1,5 +1,6 @@
 import { createContext, Fragment, useContext, type ReactNode } from 'react'
 import { CodeBlock } from '../editor/CodeBlock'
+import type { ImageSettings } from '../images/types.ts'
 import { ImageFigure } from '../images/ImageFigure'
 import { documentLink, type OpenDocumentLink } from './documentLink'
 import { headerAt, isTableHeader, layoutTable } from './tableGrid.ts'
@@ -7,8 +8,17 @@ import { boxLabels, type BlockNode, type DocumentBody, type InlineNode, type Tab
 
 const DocumentNavigation = createContext<OpenDocumentLink | undefined>(undefined)
 
+const ArchivePreview = createContext(false)
+
+function DocumentImage({ settings, inline }: { settings: ImageSettings; inline?: boolean }) {
+  // アーカイブの画像キーは追加先での登録前に画像 API へ渡さない。
+  if (!useContext(ArchivePreview)) return <ImageFigure settings={settings} inline={inline} />
+  return <span className="transfer-image">［画像］{settings.alt || settings.element_description}</span>
+}
+
 function InlineLink({ href, children }: { href: string; children: ReactNode }) {
   const navigate = useContext(DocumentNavigation)
+  if (useContext(ArchivePreview)) return <span className="transfer-link">{children}（{href}）</span>
   const link = documentLink(href)
   if (link?.kind === 'external') return <a href={link.href} target="_blank" rel="noopener noreferrer">{children}</a>
   if (link?.kind === 'document' && navigate) return <a href={href} onClick={event => {
@@ -27,7 +37,7 @@ function renderText(text: string): ReactNode {
 function renderInline(nodes: InlineNode<boolean>[]): ReactNode {
   return nodes.map((node, index) => {
     switch (node.type) {
-      case 'inline_image': return <ImageFigure key={node.key ?? index} settings={node} inline />
+      case 'inline_image': return <DocumentImage key={node.key ?? index} settings={node} inline />
       case 'text': return <Fragment key={index}>{renderText(node.text)}</Fragment>
       case 'code': return <code key={index}>{renderText(node.text)}</code>
       case 'strong': return <strong key={index}>{renderInline(node.children)}</strong>
@@ -102,7 +112,7 @@ function renderBlock(node: BlockNode<boolean>, tabId: number | string): ReactNod
       )
     }
     case 'paragraph': return <p>{renderInline(node.children)}</p>
-    case 'image': return <ImageFigure settings={node} />
+    case 'image': return <DocumentImage settings={node} />
     case 'code_block': return <CodeBlock language={node.language} text={node.text} />
     case 'horizontal_rule': return <hr />
     case 'quote': return <blockquote>{renderBlocks(node.children, tabId)}</blockquote>
@@ -125,10 +135,12 @@ function renderBlock(node: BlockNode<boolean>, tabId: number | string): ReactNod
   }
 }
 
-export function DocumentContent({ body, tabId, onDocumentLink }: {
-  body: DocumentBody<boolean>; tabId: number | string; onDocumentLink?: OpenDocumentLink
+export function DocumentContent({ body, tabId, onDocumentLink, archivePreview = false }: {
+  body: DocumentBody<boolean>; tabId: number | string; onDocumentLink?: OpenDocumentLink; archivePreview?: boolean
 }) {
   return <DocumentNavigation.Provider value={onDocumentLink}>
-    <div className="reader-content">{renderBlock(body['doc-root'], tabId)}</div>
+    <ArchivePreview.Provider value={archivePreview}>
+      <div className="reader-content">{renderBlock(body['doc-root'], tabId)}</div>
+    </ArchivePreview.Provider>
   </DocumentNavigation.Provider>
 }

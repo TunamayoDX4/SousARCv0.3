@@ -1,5 +1,5 @@
 use super::{options, parse};
-use crate::document::remapped_link;
+use crate::document::redirect;
 use comrak::{Arena, Node, Options, nodes::NodeValue as V};
 use std::{collections::BTreeMap, fmt::Write};
 use uuid::Uuid;
@@ -9,7 +9,15 @@ pub fn remap_overview_links(
   source: &str,
   copies: &BTreeMap<Uuid, Uuid>,
 ) -> String {
-  if copies.is_empty() {
+  redirect_overview(source, copies, &BTreeMap::new())
+}
+
+pub fn redirect_overview(
+  source: &str,
+  copies: &BTreeMap<Uuid, Uuid>,
+  reader_urls: &BTreeMap<String, Uuid>,
+) -> String {
+  if copies.is_empty() && reader_urls.is_empty() {
     return source.into();
   }
   let arena = Arena::new();
@@ -24,7 +32,7 @@ pub fn remap_overview_links(
       let V::Link(link) = &data.value else {
         return None;
       };
-      Some((node, remapped_link(&link.url, copies)?))
+      Some((node, redirect(&link.url, copies, reader_urls)?))
     })
     .collect();
   if changes.is_empty() {
@@ -57,10 +65,23 @@ fn patch_destinations<'a>(
 ) -> Option<String> {
   let mut marked = String::with_capacity(source.len());
   let mut end = 0;
-  for (start, _) in source.match_indices("sarcdoc:") {
+  for (colon, _) in source.match_indices(':') {
+    let scheme = &source[end..colon];
+    let width = if scheme.ends_with("sarcdoc") {
+      7
+    } else if scheme.ends_with("https") {
+      5
+    } else {
+      continue;
+    };
+    let start = colon - width;
+    let digits = width - 1;
+    if start >= 1usize << (digits * 4) {
+      return None;
+    }
     marked.push_str(&source[end..start]);
-    write!(marked, "x{start:06x}:").unwrap();
-    end = start + "sarcdoc:".len();
+    write!(marked, "x{start:0digits$x}:").unwrap();
+    end = colon + 1;
   }
   marked.push_str(&source[end..]);
   let arena = Arena::new();
@@ -84,7 +105,7 @@ fn patch_destinations<'a>(
     let offset =
       usize::from_str_radix(marker.strip_prefix('x')?, 16)
         .ok()?;
-    if link.url.strip_prefix("sarcdoc:")? != address
+    if link.url.split_once(':')?.1 != address
       || !source.get(offset..)?.starts_with(&link.url)
     {
       return None;

@@ -345,5 +345,15 @@
 .description-preview > summary { cursor: pointer; }
 .description-preview .document-overview-content { margin-block: 0.2rem; padding: 0.3rem 0.45rem; border: 1px solid var(--border); }
 .reader-nav-body { flex: 1; }
-.reader-library-notice { padding: 0.2rem 0.5rem; font-size: 0.85rem; background: var(--surface); }
+.reader-library-notice { max-height: 22dvh; overflow: auto; overflow-wrap: anywhere; padding: 0.2rem 0.5rem; font-size: 0.85rem; background: var(--surface); }
 .reader-library-notice[role="alert"] { color: #941818; }
+
+.reader-workshop-select > label { display: flex; flex: 1; align-items: center; gap: 0.45rem; min-width: 0; }
+.reader [data-reader-menu] { padding: 0; min-width: 1.7rem; font-weight: bold; }
+.reader-branch > [data-reader-menu] { display: none; }
+@media (pointer: coarse), (max-width: 48rem) {
+  .reader [data-reader-menu] { min-width: 2rem; min-height: 2rem; }
+  .reader-branch > [data-reader-menu] { display: block; grid-column: 3; grid-row: 1; align-self: center; }
+  .reader-branch > .reader-reorder { grid-column: 4; }
+  .reader-branch:has(> .reader-reorder) > ul { grid-column: 2 / span 3; }
+}

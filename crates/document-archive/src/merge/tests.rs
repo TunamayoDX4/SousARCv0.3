@@ -1,0 +1,533 @@
+use super::*;
+use serde_json::{Value, json};
+
+fn empty() -> Content {
+  Content {
+    title: "小説".into(),
+    short_summary: None,
+    overview_markdown: None,
+    body: None,
+  }
+}
+
+fn doc(children: Vec<Value>) -> Content {
+  Content {
+    body: Some(serde_json::from_value(json!({
+      "schema_version": 9,
+      "doc-root": {
+        "type":"section", "anchor":"AAAAAAAAAAE",
+        "heading":{"level":1,"title":"序章"}, "children":children
+      }
+    })).unwrap()),
+    ..empty()
+  }
+}
+
+fn edit(
+  mut content: Content,
+  f: impl FnOnce(&mut Value),
+) -> Content {
+  let mut value = serde_json::to_value(content.body).unwrap();
+  f(&mut value);
+  content.body = Some(serde_json::from_value(value).unwrap());
+  content
+}
+
+fn para(id: char, text: &str) -> Value {
+  json!({
+    "type":"paragraph","key":format!("{id}AAAAAAAAAA"),
+    "children":[{"type":"text","key":format!("{id}AAAAAAAAAE"),"text":text}]
+  })
+}
+
+fn paragraphs(order: &str) -> Content {
+  doc(
+    order
+      .chars()
+      .map(|id| para(id, &id.to_string()))
+      .collect(),
+  )
+}
+
+fn table(a: &str, b: &str) -> Value {
+  json!({
+    "type":"table",
+    "header":{"metadata":{"key":"TAAAAAAAAAA","id":"places"},"settings":{}},
+    "body":{"rows":[{"type":"table_row","key":"TAAAAAAAAAE","cols":[
+      {"type":"table_cell","key":"TAAAAAAAAAI","children":[
+        {"type":"text","key":"TAAAAAAAAAM","text":a}
+      ]},
+      {"type":"table_cell","key":"TAAAAAAAAAQ","children":[
+        {"type":"text","key":"TAAAAAAAAAU","text":b}
+      ]}
+    ]}]}
+  })
+}
+
+fn auto(
+  base: &Content,
+  a: &Content,
+  b: &Content,
+  expected: &Content,
+) {
+  for (l, r) in [(a, b), (b, a)] {
+    let (actual, conflicts) =
+      resolve(&baseline(base).unwrap(), l, r, &BTreeMap::new())
+        .unwrap();
+    assert!(conflicts.is_empty(), "{conflicts:?}");
+    assert_eq!(&actual, expected);
+  }
+}
+
+fn manual(
+  base: &Content,
+  current: &Content,
+  incoming: &Content,
+  key: &str,
+) -> Conflict {
+  let base = baseline(base).unwrap();
+  let (preview, mut conflicts) =
+    resolve(&base, current, incoming, &BTreeMap::new())
+      .unwrap();
+  assert_eq!(&preview, current);
+  assert_eq!(conflicts.len(), 1, "{conflicts:?}");
+  assert_eq!(conflicts[0].key, key);
+  for (side, expected) in
+    [("current", current), ("incoming", incoming)]
+  {
+    let choices =
+      BTreeMap::from([(key.to_owned(), side.to_owned())]);
+    let (actual, again) =
+      resolve(&base, current, incoming, &choices).unwrap();
+    assert_eq!(&actual, expected);
+    assert_eq!(
+      serde_json::to_value(again).unwrap(),
+      serde_json::to_value(&conflicts).unwrap()
+    );
+  }
+  conflicts.pop().unwrap()
+}
+
+#[test]
+fn persisted_base_only_contains_structure_and_hashes() {
+  let mut original =
+    doc(vec![para('b', "非公開本文"), table("秘密", "保護")]);
+  original.short_summary = Some("短文".into());
+  original.overview_markdown = Some("非公開概要".into());
+  let saved =
+    serde_json::to_string(&baseline(&original).unwrap())
+      .unwrap();
+  for private in [
+    "小説",
+    "短文",
+    "非公開",
+    "秘密",
+    "保護",
+    "序章",
+    "places",
+  ] {
+    assert!(!saved.contains(private));
+  }
+  for key in ["AAAAAAAAAAE", "bAAAAAAAAAA", "TAAAAAAAAAA"] {
+    assert!(saved.contains(key));
+  }
+  let base: Base = serde_json::from_str(&saved).unwrap();
+  let (merged, conflicts) =
+    resolve(&base, &original, &empty(), &BTreeMap::new())
+      .unwrap();
+  assert!(conflicts.is_empty());
+  assert_eq!(merged, empty());
+}
+
+#[test]
+fn optional_body_and_metadata_are_independent() {
+  let new = paragraphs("ab");
+  let renamed = Content {
+    title: "改題".into(),
+    short_summary: Some("説明".into()),
+    ..empty()
+  };
+  auto(
+    &empty(),
+    &renamed,
+    &new,
+    &Content {
+      body: new.body.clone(),
+      ..renamed.clone()
+    },
+  );
+  auto(
+    &new,
+    &empty(),
+    &Content {
+      body: new.body.clone(),
+      ..renamed.clone()
+    },
+    &renamed,
+  );
+  manual(&new, &empty(), &paragraphs("ac"), "body");
+  manual(&empty(), &new, &paragraphs("ac"), "body");
+  let other = Content {
+    title: "別題".into(),
+    ..empty()
+  };
+  manual(
+    &empty(),
+    &Content {
+      title: "改題".into(),
+      ..empty()
+    },
+    &other,
+    "title",
+  );
+  manual(
+    &renamed,
+    &Content {
+      short_summary: None,
+      ..renamed.clone()
+    },
+    &Content {
+      short_summary: Some("別".into()),
+      ..renamed.clone()
+    },
+    "short_summary",
+  );
+  manual(
+    &empty(),
+    &Content {
+      overview_markdown: Some("概要".into()),
+      ..empty()
+    },
+    &Content {
+      overview_markdown: Some("別".into()),
+      ..empty()
+    },
+    "overview_markdown",
+  );
+}
+
+#[test]
+fn nested_paragraphs_heading_list_and_links_merge_independently()
+ {
+  let make = |heading: &str,
+              a: &str,
+              b: &str,
+              ordered: bool| {
+    doc(vec![
+      json!({"type":"section","anchor":"SAAAAAAAAAA","heading":{"level":2,"title":heading},"children":[
+        {"type":"quote","key":"QAAAAAAAAAA","children":[
+          {"type":"list","ordered":ordered,"key":"LAAAAAAAAAA","children":[
+            {"type":"list_item","key":"IAAAAAAAAAA","children":[para('a',a),para('b',b)]}
+          ]}
+        ]}
+      ]}),
+    ])
+  };
+  let with_links = |content| {
+    edit(content, |v| {
+      v["metadata"] = json!({"links":[{"href":"sarcdoc:018f30bc-54d8-7354-9b64-0123456789ab"}]});
+    })
+  };
+  let old = make("章", "海", "空", false);
+  let left = make("新章", "湖", "空", false);
+  let right = with_links(make("章", "海", "雲", true));
+  let expected = with_links(make("新章", "湖", "雲", true));
+  auto(&old, &left, &right, &expected);
+  let other =
+    edit(old.clone(), |v| v["metadata"] = json!({"links":[]}));
+  manual(
+    &old,
+    &other,
+    &with_links(old.clone()),
+    "body.metadata",
+  );
+  manual(&old, &left, &doc(vec![]), "block:SAAAAAAAAAA");
+}
+
+#[test]
+fn japanese_graphemes_and_same_paragraph_edits() {
+  let make = |text| doc(vec![para('b', text)]);
+  let c = manual(
+    &make("花が咲く"),
+    &make("花か\u{3099}咲く"),
+    &make("花も咲く"),
+    "block:bAAAAAAAAAA",
+  );
+  assert_eq!(
+    serde_json::to_value(c.diff).unwrap(),
+    json!([
+      {"kind":"equal","text":"花"},
+      {"kind":"delete","text":"か\u{3099}"},
+      {"kind":"insert","text":"も"},
+      {"kind":"equal","text":"咲く"}
+    ])
+  );
+  let split = |a: &str, b: &str| {
+    let mut p = para('b', a);
+    p["children"].as_array_mut().unwrap().push(
+      json!({"type":"text","key":"cAAAAAAAAAE","text":b}),
+    );
+    doc(vec![p])
+  };
+  manual(
+    &split("海", "空"),
+    &split("湖", "空"),
+    &split("海", "雲"),
+    "block:bAAAAAAAAAA",
+  );
+}
+
+#[test]
+fn whole_table_conflicts_even_when_cells_differ() {
+  let base = doc(vec![table("海", "空")]);
+  let left = doc(vec![table("川", "空")]);
+  let right = doc(vec![table("海", "雲")]);
+  let conflict =
+    manual(&base, &left, &right, "block:TAAAAAAAAAA");
+  assert!(conflict.label.contains('表'));
+  auto(
+    &base,
+    &left,
+    &doc(vec![table("海", "空"), para('a', "後")]),
+    &doc(vec![table("川", "空"), para('a', "後")]),
+  );
+}
+
+#[test]
+fn independent_insertions_and_deletions() {
+  for (old, a, b, want) in [
+    ("abc", "axbc", "abcy", "axbcy"),
+    ("abc", "ac", "ab", "a"),
+    ("abc", "ac", "axbc", "axc"),
+    ("abc", "ac", "ac", "ac"),
+    ("abc", "abxc", "abxc", "abxc"),
+    ("abc", "bac", "abcd", "bacd"),
+    ("abc", "abc", "bxac", "bxac"),
+  ] {
+    auto(
+      &paragraphs(old),
+      &paragraphs(a),
+      &paragraphs(b),
+      &paragraphs(want),
+    );
+  }
+  manual(
+    &paragraphs("a"),
+    &doc(vec![]),
+    &doc(vec![para('a', "改訂")]),
+    "block:aAAAAAAAAAA",
+  );
+  manual(
+    &paragraphs("ab"),
+    &paragraphs("ba"),
+    &paragraphs("b"),
+    "block:aAAAAAAAAAA",
+  );
+  manual(
+    &doc(vec![]),
+    &paragraphs("a"),
+    &doc(vec![para('a', "別")]),
+    "block:aAAAAAAAAAA",
+  );
+}
+
+#[test]
+fn separate_order_and_content_choices() {
+  let old = paragraphs("abc");
+  let left =
+    doc(vec![para('b', "左"), para('a', "a"), para('c', "c")]);
+  let right = doc(vec![
+    para('a', "変更"),
+    para('c', "c"),
+    para('b', "右"),
+  ]);
+  let base = baseline(&old).unwrap();
+  let (preview, conflicts) =
+    resolve(&base, &left, &right, &BTreeMap::new()).unwrap();
+  assert_eq!(
+    preview,
+    doc(vec![
+      para('b', "左"),
+      para('a', "変更"),
+      para('c', "c")
+    ])
+  );
+  assert_eq!(conflicts.len(), 2);
+  let choices = BTreeMap::from([
+    ("order:AAAAAAAAAAE".to_owned(), "incoming".to_owned()),
+    ("block:bAAAAAAAAAA".to_owned(), "current".to_owned()),
+  ]);
+  let (selected, again) =
+    resolve(&base, &left, &right, &choices).unwrap();
+  assert_eq!(
+    selected,
+    doc(vec![
+      para('a', "変更"),
+      para('c', "c"),
+      para('b', "左")
+    ])
+  );
+  assert_eq!(
+    serde_json::to_value(conflicts).unwrap(),
+    serde_json::to_value(again).unwrap()
+  );
+  auto(
+    &old,
+    &paragraphs("bac"),
+    &doc(vec![para('a', "改"), para('b', "b"), para('c', "c")]),
+    &doc(vec![para('b', "b"), para('a', "改"), para('c', "c")]),
+  );
+}
+
+#[test]
+fn concurrent_inserts_in_the_same_gap_keep_both() {
+  let base = baseline(&paragraphs("ab")).unwrap();
+  for (side, want) in
+    [("current", "axyb"), ("incoming", "ayxb")]
+  {
+    let choices = BTreeMap::from([(
+      "order:AAAAAAAAAAE".into(),
+      side.into(),
+    )]);
+    let (result, conflicts) = resolve(
+      &base,
+      &paragraphs("axb"),
+      &paragraphs("ayb"),
+      &choices,
+    )
+    .unwrap();
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(result, paragraphs(want));
+  }
+}
+
+#[test]
+fn moving_between_parents_cannot_duplicate_or_lose_a_block() {
+  let make = |target: char, text: &str, tail: &str| {
+    let mut nodes: Vec<_> = "xyz".chars().map(|id| {
+      let parts = if id == target { vec![para('b',text)] } else { vec![] };
+      json!({"type":"quote","key":format!("{id}AAAAAAAAAA"),"children":parts})
+    }).collect();
+    nodes.push(para('c', tail));
+    doc(nodes)
+  };
+  let old = make('x', "前", "末");
+  let moved = make('y', "前", "末");
+  auto(
+    &old,
+    &moved,
+    &make('x', "前", "終"),
+    &make('y', "前", "終"),
+  );
+  manual(&old, &moved, &make('z', "前", "末"), "body.root");
+  manual(&old, &moved, &make('x', "後", "末"), "body.root");
+}
+
+#[test]
+fn reject_duplicate_inline_keys_and_bad_choices() {
+  let old = paragraphs("ab");
+  let change = |index: usize| {
+    edit(old.clone(), |v| {
+      v["doc-root"]["children"][index]["children"][0]["key"] =
+        json!("ZAAAAAAAAAA");
+    })
+  };
+  let base = baseline(&old).unwrap();
+  let error =
+    resolve(&base, &change(0), &change(1), &BTreeMap::new())
+      .unwrap_err();
+  assert!(
+    format!("{error:#}").contains("duplicate SSDF node key")
+  );
+  let invalid =
+    BTreeMap::from([("title".into(), "both".into())]);
+  assert!(resolve(&base, &old, &old, &invalid).is_err());
+}
+
+#[test]
+fn diff_limits_never_truncate_the_chosen_content() {
+  let make = |c: &str| doc(vec![para('a', &c.repeat(4000))]);
+  let conflict = manual(
+    &paragraphs("a"),
+    &make("あ"),
+    &make("い"),
+    "block:aAAAAAAAAAA",
+  );
+  assert!(conflict.diff.is_empty());
+  let mut budget = 4;
+  assert!(!diff::changes("猫", "犬", &mut budget).is_empty());
+  assert!(diff::changes("猫", "犬", &mut budget).is_empty());
+}
+
+#[test]
+fn order_choice_never_reorders_conflict_list_or_diff_budget() {
+  let base = baseline(&paragraphs("abc")).unwrap();
+  let side = |order: &str, s: &str| {
+    doc(
+      order
+        .chars()
+        .map(|id| para(id, &s.repeat(1000)))
+        .collect(),
+    )
+  };
+  let left = side("bca", "山");
+  let right = side("acb", "林");
+  let preview = |choice: &str| {
+    let choices = BTreeMap::from([(
+      "order:AAAAAAAAAAE".into(),
+      choice.into(),
+    )]);
+    let (_, conflicts) =
+      resolve(&base, &left, &right, &choices).unwrap();
+    assert_eq!(conflicts.len(), 4);
+    serde_json::to_value(conflicts).unwrap()
+  };
+  assert_eq!(preview("current"), preview("incoming"));
+}
+
+#[test]
+fn move_and_source_reorder_need_one_coherent_choice() {
+  let layout = |source: &str, dest: &str| {
+    let children = |keys: &str| {
+      keys
+        .chars()
+        .map(|id| para(id, &id.to_string()))
+        .collect::<Vec<_>>()
+    };
+    doc(vec![
+      json!({"type":"quote","key":"xAAAAAAAAAA","children":children(source)}),
+      json!({"type":"quote","key":"yAAAAAAAAAA","children":children(dest)}),
+    ])
+  };
+  let old = layout("ab", "");
+  let moved = layout("a", "b");
+  manual(&old, &layout("ba", ""), &moved, "body.root");
+  let without_target = edit(old.clone(), |value| {
+    value["doc-root"]["children"]
+      .as_array_mut()
+      .unwrap()
+      .pop();
+  });
+  manual(&old, &without_target, &moved, "body.root");
+}
+
+#[test]
+fn changed_root_and_block_grammar_use_complete_subtrees() {
+  let old = paragraphs("ab");
+  let replace_root = edit(old.clone(), |v| {
+    v["doc-root"]["anchor"] = json!("XAAAAAAAAAA")
+  });
+  auto(&old, &old, &replace_root, &replace_root);
+  manual(&old, &replace_root, &paragraphs("ba"), "body.root");
+  let converted = doc(vec![
+    json!({"type":"quote","key":"aAAAAAAAAAA","children":[para('c',"引用")]}),
+    para('b', "b"),
+  ]);
+  auto(&old, &old, &converted, &converted);
+  manual(
+    &old,
+    &converted,
+    &doc(vec![para('a', "変更"), para('b', "b")]),
+    "block:aAAAAAAAAAA",
+  );
+}

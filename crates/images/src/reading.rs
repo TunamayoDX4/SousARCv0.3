@@ -50,7 +50,7 @@ impl AsRef<[u8]> for BufferedImage {
 }
 
 impl ImageService {
-  async fn catalog_snapshot(
+  pub(super) async fn catalog_snapshot(
     &self,
     owner: Uuid,
     key: Uuid,
@@ -62,6 +62,12 @@ impl ImageService {
       .as_deref()
       .map(serde_json::from_slice::<catalog::Record>)
       .transpose()?;
+    if let Some(record) = &record {
+      anyhow::ensure!(
+        record.metadata.key == key,
+        "invalid image catalog key"
+      );
+    }
     batch.checks.push((path, raw));
     Ok(record)
   }
@@ -104,15 +110,7 @@ impl ImageService {
       .catalog_snapshot(owner, key, batch)
       .await?
       .ok_or(ImageReadError::NotFound)?;
-    let size = usize::try_from(record.metadata.size_bytes)
-      .map_err(|_| ImageReadError::TooLarge)?;
-    if size > self.config.max_upload_bytes {
-      return Err(ImageReadError::TooLarge);
-    }
-    let bytes = self
-      .backend(&record.storage)?
-      .get_bytes(owner, key, size)
-      .await?;
+    let bytes = self.original_bytes(owner, &record).await?;
     let mime_type = record.metadata.media_type;
     let (image, permit) = match variant {
       ImageVariant::Stored => {
@@ -135,5 +133,21 @@ impl ImageService {
         _permit: permit,
       }),
     })
+  }
+
+  pub(super) async fn original_bytes(
+    &self,
+    owner: Uuid,
+    record: &catalog::Record,
+  ) -> Result<Bytes, ImageReadError> {
+    let size = usize::try_from(record.metadata.size_bytes)
+      .map_err(|_| ImageReadError::TooLarge)?;
+    if size > self.config.max_upload_bytes {
+      return Err(ImageReadError::TooLarge);
+    }
+    self
+      .backend(&record.storage)?
+      .get_bytes(owner, record.metadata.key, size)
+      .await
   }
 }

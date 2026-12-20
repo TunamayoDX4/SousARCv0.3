@@ -1,5 +1,9 @@
 # SousARC v0.3の実装
 
+## 文書のダウンロード・アップロード
+
+[操作方法・形式・マージの仕様](document-transfer.md)に、Book・Page・Tag をファイルで移す手順と、別の環境で編集した内容を戻すときの競合解決をまとめた。[実ブラウザー試験](../../web/tests/e2e/document-transfer.spec.ts) ・ [確認結果](verification.md#document-transfer)
+
 ## サービス単位のビルドと更新
 
 [初回起動](run.md#ビルドとローカル設定)・[既存環境の移行と更新](deploy.md)・[配備ルートと署名の仕様](deployment-layout.md)・[設定](config.md)・[移行試行](deployment-migration.md)・[検証結果](verification.md#deployment-layout)

@@ -16,7 +16,12 @@ export interface MenuTarget {
 }
 export type LibraryCreateKind = 'WorkShop' | 'Book' | 'Tag'
 export type CreateKind = LibraryCreateKind | 'Page'
+export type TransferRequest =
+  | { kind: 'download'; entry: Entry }
+  | { kind: 'upload'; workshop: Workshop; entry: Entry | null; sourceId: number }
+
 export interface MenuActions {
+  transfer: (request: TransferRequest) => void
   permissions: Pick<DocumentHeader, 'can_create_child_page' | 'can_update_document'> | null
   navigate: (action: DocumentAction, destination: Destination) => void
   split: (edge: 'bottom' | 'right') => boolean
@@ -61,6 +66,14 @@ export function documentMenu(target: MenuTarget, a: MenuActions): MenuItem[] {
   const owned = !!entry && entry.scope !== 'global'
   const editable = owned && a.permissions?.can_update_document === true
   const items: MenuItem[] = []
+  function withTransfers() {
+    const transfers: MenuItem[] = []
+    if (entry) transfers.push(action('download', 'ダウンロード', () => a.transfer({ kind: 'download', entry })))
+    if (workshop && entry?.kind !== 'tag') transfers.push(action('upload', 'アップロード', () =>
+      a.transfer({ kind: 'upload', workshop, entry, sourceId: target.sourceId })))
+    if (transfers.length) items.push({ kind: 'separator' }, ...transfers)
+    return items
+  }
   function destinations(label: string, command: DocumentAction, suffix: string) {
     const prefix = area === 'tree' ? '文書を' : ''
     return submenu(command + '.destinations', label, [
@@ -77,7 +90,7 @@ export function documentMenu(target: MenuTarget, a: MenuActions): MenuItem[] {
     if (entry && anchor) items.push(action('heading-link', '見出しへのリンクをコピー', () => a.link(anchor)))
     const details = target.tableDetails
     if (details && a.tableDetails) items.push(action('table-details', '表の詳細', () => a.tableDetails?.(details)))
-    return items
+    return withTransfers()
   }
   if (entry) {
     items.push(action('open', '文書を開く', () => a.navigate('open', 'replace')), destinations('新しいタブで文書を開く', 'open', 'で開く'))
@@ -104,5 +117,5 @@ export function documentMenu(target: MenuTarget, a: MenuActions): MenuItem[] {
   if (owned) commands.push(action('remove', kinds[entry.kind] + 'の削除', a.remove))
   if (!entry && workshop) commands.push(action('trash', '削除済み文書', a.trash))
   if (commands.length) items.push({ kind: 'separator' }, ...commands)
-  return items
+  return withTransfers()
 }
