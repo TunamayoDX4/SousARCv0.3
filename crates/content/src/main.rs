@@ -48,6 +48,10 @@ use tower_http::{
 
 const IMAGE_COLLECTION: &str = "/api/v1/images";
 const SMALL_REQUEST_LIMIT: usize = 128 * 1024;
+const DOCUMENT_UPLOAD_LIMIT: usize = 512 * 1024 * 1024;
+const DOCUMENT_PREVIEW_LIMIT: usize = 8 * 1024 * 1024;
+const DOCUMENT_TRANSFER_TIMEOUT: Duration =
+  Duration::from_secs(30 * 60);
 const SECURITY_POLICY: &str = concat!(
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; ",
   "style-src 'self' 'unsafe-inline'; img-src 'self' blob:; object-src 'none'; ",
@@ -131,6 +135,51 @@ fn mcp_host(
   header::HeaderValue::from_str(value).ok()
 }
 
+#[derive(PartialEq, Eq)]
+enum DocumentTransferRoute {
+  Upload,
+  Preview,
+  Download,
+  Control,
+}
+
+fn document_transfer_route(
+  method: &Method,
+  path: &str,
+) -> Option<DocumentTransferRoute> {
+  use DocumentTransferRoute::*;
+
+  let mut segments = path.strip_prefix("/api/v1/")?.split('/');
+  let collection = segments.next()?;
+  let id = segments.next();
+  let action = segments.next();
+  if id == Some("") || segments.next().is_some() {
+    return None;
+  }
+  match (method, collection, id, action) {
+    (&Method::POST, "document-uploads", None, None) => {
+      Some(Upload)
+    }
+    (
+      &Method::POST,
+      "document-uploads",
+      Some(_),
+      Some("preview"),
+    ) => Some(Preview),
+    (&Method::GET, "document-downloads", Some(_), None) => {
+      Some(Download)
+    }
+    (&Method::POST, "document-downloads", None, None)
+    | (
+      &Method::POST,
+      "document-uploads",
+      Some(_),
+      Some("apply" | "cancel"),
+    ) => Some(Control),
+    _ => None,
+  }
+}
+
 async fn proxy(
   State(up): State<Upstream>,
   req: Request,
@@ -160,6 +209,15 @@ async fn proxy(
   let oauth = parts.uri.path().starts_with("/oauth/");
   let image_upload = parts.method == Method::POST
     && parts.uri.path() == IMAGE_COLLECTION;
+  let transfer =
+    document_transfer_route(&parts.method, parts.uri.path());
+  let stream_limit = if image_upload {
+    Some(up.image_request_limit)
+  } else if transfer == Some(DocumentTransferRoute::Upload) {
+    Some(DOCUMENT_UPLOAD_LIMIT)
+  } else {
+    None
+  };
   let cache_key = (parts.method == axum::http::Method::GET)
     .then(|| Key::for_snapshot(path, &parts.headers))
     .flatten();
@@ -197,10 +255,11 @@ async fn proxy(
     up.snapshots.remove(key);
   }
   // Record overflow before reqwest translates the body failure to a send error.
-  let image_limit_exceeded =
-    image_upload.then(|| Arc::new(AtomicBool::new(false)));
-  let body = if let Some(exceeded) = &image_limit_exceeded {
-    let limit = up.image_request_limit;
+  let limit_exceeded =
+    stream_limit.map(|_| Arc::new(AtomicBool::new(false)));
+  let body = if let (Some(limit), Some(exceeded)) =
+    (stream_limit, &limit_exceeded)
+  {
     let declared_length = parts
       .headers
       .get(header::CONTENT_LENGTH)
@@ -233,6 +292,9 @@ async fn proxy(
       (&Method::POST, path) if is_editor_path(path) => {
         up.document_limit
       }
+      _ if transfer == Some(DocumentTransferRoute::Preview) => {
+        DOCUMENT_PREVIEW_LIMIT
+      }
       _ => SMALL_REQUEST_LIMIT,
     };
     match to_bytes(body, limit).await {
@@ -254,6 +316,9 @@ async fn proxy(
     return response;
   }
   let mut outgoing = up.client.request(parts.method, target);
+  if transfer.is_some() {
+    outgoing = outgoing.timeout(DOCUMENT_TRANSFER_TIMEOUT);
+  }
   for name in [
     "accept",
     "content-type",
@@ -289,7 +354,7 @@ async fn proxy(
     }
   }
   let response = outgoing.body(body).send().await;
-  if image_limit_exceeded
+  if limit_exceeded
     .is_some_and(|exceeded| exceeded.load(Ordering::Relaxed))
   {
     return api_error(
@@ -309,6 +374,14 @@ async fn proxy(
     }
   };
   let mut builder = upstream_response(&response);
+  if transfer == Some(DocumentTransferRoute::Download) {
+    for value in
+      response.headers().get_all(header::CONTENT_DISPOSITION)
+    {
+      builder =
+        builder.header(header::CONTENT_DISPOSITION, value);
+    }
+  }
   if oauth {
     for name in [
       header::LOCATION,
@@ -610,8 +683,11 @@ mod startup_tests;
 mod tests {
   use super::*;
   use axum::body::Bytes;
-  use std::io;
-  use tokio::{io::AsyncWriteExt, sync::Notify, time::timeout};
+  use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    sync::Notify,
+    time::timeout,
+  };
   use tokio_util::io::ReaderStream;
 
   pub(crate) fn test_upstream(
@@ -671,6 +747,27 @@ mod tests {
 
   #[tokio::test]
   async fn image_upload_and_authority_response_are_streamed() {
+    assert_upload_and_response_are_streamed(
+      IMAGE_COLLECTION,
+      "multipart/form-data; boundary=example",
+    )
+    .await;
+  }
+
+  #[tokio::test]
+  async fn document_upload_and_authority_response_are_streamed()
+  {
+    assert_upload_and_response_are_streamed(
+      "/api/v1/document-uploads",
+      "application/octet-stream",
+    )
+    .await;
+  }
+
+  async fn assert_upload_and_response_are_streamed(
+    path: &'static str,
+    content_type: &'static str,
+  ) {
     let listener =
       tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -683,11 +780,11 @@ mod tests {
       let response_continue = Arc::clone(&response_continue);
       move |req: Request| async move {
         assert_eq!(req.method(), Method::POST);
-        assert_eq!(req.uri().path(), IMAGE_COLLECTION);
+        assert_eq!(req.uri().path(), path);
         assert_eq!(req.uri().query(), Some("example=1"));
         assert_eq!(
           req.headers()[header::CONTENT_TYPE],
-          "multipart/form-data; boundary=example"
+          content_type
         );
         assert_eq!(
           req.headers()[header::COOKIE],
@@ -723,11 +820,8 @@ mod tests {
     let (mut writer, reader) = tokio::io::duplex(64);
     let request = Request::builder()
       .method(Method::POST)
-      .uri("/api/v1/images?example=1")
-      .header(
-        header::CONTENT_TYPE,
-        "multipart/form-data; boundary=example",
-      )
+      .uri(format!("{path}?example=1"))
+      .header(header::CONTENT_TYPE, content_type)
       .header(header::COOKIE, "session=example")
       .header(header::ORIGIN, "https://example.test")
       .header("x-sousarc-csrf", "token")
@@ -768,18 +862,45 @@ mod tests {
   #[tokio::test]
   async fn image_upload_rejects_declared_and_streamed_overflow()
   {
+    assert_upload_limit(
+      IMAGE_COLLECTION,
+      SMALL_REQUEST_LIMIT + 4096,
+    )
+    .await;
+  }
+
+  #[tokio::test]
+  async fn document_upload_rejects_declared_and_streamed_overflow()
+   {
+    assert_upload_limit(
+      "/api/v1/document-uploads",
+      DOCUMENT_UPLOAD_LIMIT,
+    )
+    .await;
+  }
+
+  async fn assert_upload_limit(path: &str, limit: usize) {
     let listener =
       tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap();
     let state = test_upstream(listener.local_addr().unwrap());
-    let limit = state.image_request_limit;
     let app =
       Router::new().fallback(move |req: Request| async move {
-        match to_bytes(req.into_body(), limit + 1).await {
-          Ok(bytes) => bytes.len().to_string().into_response(),
-          Err(_) => StatusCode::BAD_REQUEST.into_response(),
+        let mut body = req.into_body();
+        let mut count = 0;
+        while let Some(frame) = body.frame().await {
+          match frame {
+            Ok(frame) => {
+              count += frame.data_ref().map_or(0, Bytes::len)
+            }
+            Err(_) => {
+              return StatusCode::BAD_REQUEST.into_response();
+            }
+          }
+          assert!(count <= limit);
         }
+        count.to_string().into_response()
       });
     let server = tokio::spawn(async move {
       axum::serve(listener, app).await.unwrap();
@@ -787,7 +908,7 @@ mod tests {
 
     let declared = Request::builder()
       .method(Method::POST)
-      .uri(IMAGE_COLLECTION)
+      .uri(path)
       .header(header::CONTENT_LENGTH, limit + 1)
       .body(Body::empty())
       .unwrap();
@@ -803,16 +924,16 @@ mod tests {
 
     for size in [limit, limit + 1] {
       let stream = ReaderStream::with_capacity(
-        io::Cursor::new(vec![0; size]),
-        8192,
+        tokio::io::repeat(0).take(size as u64),
+        64 * 1024,
       );
       let request = Request::builder()
         .method(Method::POST)
-        .uri(IMAGE_COLLECTION)
+        .uri(path)
         .body(Body::from_stream(stream))
         .unwrap();
       let response = timeout(
-        Duration::from_secs(5),
+        Duration::from_secs(60),
         proxy(state.clone(), request),
       )
       .await
@@ -846,6 +967,84 @@ mod tests {
     let state = test_upstream(target);
     let large = SMALL_REQUEST_LIMIT + 1;
     for (path, method, size, expected) in [
+      (
+        "/api/v1/document-uploads/key/preview",
+        "POST",
+        DOCUMENT_PREVIEW_LIMIT,
+        StatusCode::NO_CONTENT,
+      ),
+      (
+        "/api/v1/document-uploads/key/preview?example=1",
+        "POST",
+        DOCUMENT_PREVIEW_LIMIT + 1,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/document-uploads/key/preview",
+        "GET",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/document-uploads//preview",
+        "POST",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/document-uploads/key/extra/preview",
+        "POST",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/document-uploads/key/preview/",
+        "POST",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/document-uploads/key/apply",
+        "POST",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/document-uploads/key/cancel",
+        "POST",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/document-uploads/key",
+        "POST",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/document-uploads/",
+        "POST",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/document-uploads",
+        "GET",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/document-downloads",
+        "POST",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
+      (
+        "/api/v1/document-downloads/key",
+        "GET",
+        large,
+        StatusCode::PAYLOAD_TOO_LARGE,
+      ),
       (
         IMAGE_COLLECTION,
         "GET",
@@ -946,6 +1145,124 @@ mod tests {
       assert_eq!(
         proxy(state.clone(), request).await.status(),
         expected
+      );
+    }
+    server.abort();
+  }
+
+  #[tokio::test]
+  async fn content_disposition_is_forwarded_only_for_document_downloads()
+   {
+    const ATTACHMENT: &str =
+      "attachment; filename*=UTF-8''%E6%9C%AC.sarcbook";
+    let listener =
+      tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let state = test_upstream(listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+      let app = Router::new().fallback(|| async {
+        ([(header::CONTENT_DISPOSITION, ATTACHMENT)], "file")
+      });
+      axum::serve(listener, app).await.unwrap();
+    });
+    for (method, path, forwarded) in [
+      ("GET", "/api/v1/document-downloads/key?example=1", true),
+      ("GET", "/api/v1/document-downloads", false),
+      ("GET", "/api/v1/document-downloads/", false),
+      ("GET", "/api/v1/document-downloads/key/extra", false),
+      ("POST", "/api/v1/document-downloads/key", false),
+      ("POST", "/api/v1/document-downloads", false),
+      ("POST", "/api/v1/document-uploads", false),
+      ("POST", "/api/v1/document-uploads/key/preview", false),
+      ("GET", "/api/v1/images/key", false),
+      ("GET", "/api/v1/documents/key", false),
+    ] {
+      let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .body(Body::empty())
+        .unwrap();
+      let response = proxy(state.clone(), request).await;
+      assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{method} {path}"
+      );
+      assert_eq!(
+        response
+          .headers()
+          .get(header::CONTENT_DISPOSITION)
+          .map(|value| value.to_str().unwrap()),
+        forwarded.then_some(ATTACHMENT),
+        "{method} {path}"
+      );
+      assert_eq!(
+        to_bytes(response.into_body(), 32).await.unwrap(),
+        "file"
+      );
+    }
+    server.abort();
+  }
+
+  #[tokio::test]
+  async fn only_document_transfer_routes_override_the_client_timeout()
+   {
+    let listener =
+      tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let State(mut up) =
+      test_upstream(listener.local_addr().unwrap());
+    up.client = reqwest::Client::builder()
+      .no_proxy()
+      .timeout(Duration::from_millis(100))
+      .build()
+      .unwrap();
+    let server = tokio::spawn(async move {
+      let app = Router::new().fallback(|| async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        StatusCode::NO_CONTENT
+      });
+      axum::serve(listener, app).await.unwrap();
+    });
+    for (method, path, extended) in [
+      ("POST", "/api/v1/document-uploads", true),
+      ("POST", "/api/v1/document-uploads/key/preview", true),
+      ("POST", "/api/v1/document-uploads/key/apply", true),
+      ("POST", "/api/v1/document-uploads/key/cancel", true),
+      ("POST", "/api/v1/document-downloads", true),
+      ("GET", "/api/v1/document-downloads/key?example=1", true),
+      ("GET", "/api/v1/document-uploads", false),
+      (
+        "POST",
+        "/api/v1/document-uploads/key/preview/extra",
+        false,
+      ),
+      ("GET", "/api/v1/document-downloads/key/", false),
+      ("POST", "/api/v1/images", false),
+      ("POST", "/api/v1/documents/key/edit", false),
+      ("GET", "/api/v1/documents/key", false),
+    ] {
+      let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .body(Body::empty())
+        .unwrap();
+      let response = timeout(
+        Duration::from_secs(5),
+        proxy(State(up.clone()), request),
+      )
+      .await
+      .unwrap();
+      assert_eq!(
+        response.status(),
+        if extended {
+          StatusCode::NO_CONTENT
+        } else {
+          StatusCode::BAD_GATEWAY
+        },
+        "{method} {path}"
       );
     }
     server.abort();
