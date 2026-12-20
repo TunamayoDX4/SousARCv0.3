@@ -1,0 +1,554 @@
+use super::*;
+use sousarc_layout::Role;
+use std::path::Path;
+
+const AUTHORITY: &str = r#"
+[authority]
+listen = "127.0.0.1:9443"
+cert = "tls/authority.pem"
+key = "tls/authority.key"
+client_ca = "tls/client-ca.pem"
+
+[storage]
+driver = "fjall"
+
+[auth]
+public_origin = "https://localhost:8443"
+rp_id = "localhost"
+"#;
+
+const CONTENT: &str = r#"
+[content]
+listen = "[::1]:8443"
+cert = "tls/web.pem"
+key = "tls/web.key"
+authority_url = "https://localhost:9443"
+authority_ca = "tls/authority-ca.pem"
+client_cert = "tls/client.pem"
+client_key = "tls/client.key"
+"#;
+
+const FILE: &str = "no-config-dir/settings.toml";
+
+fn inspect(role: Role, input: &str) -> Inspection {
+  validate(role, Path::new(FILE), input).unwrap()
+}
+
+fn invalid(
+  role: Role,
+  input: &str,
+  setting: &str,
+  cause: &str,
+) {
+  let error = validate(role, Path::new(FILE), input)
+    .unwrap_err()
+    .to_string();
+  assert!(error.contains(FILE), "{error}");
+  assert!(error.contains(setting), "{error}");
+  assert!(error.contains(cause), "{error}");
+  for secret in [
+    "private-value",
+    "private-secret",
+    "private-host",
+    "private-key",
+  ] {
+    assert!(!error.contains(secret), "{error}");
+  }
+}
+
+#[test]
+fn both_roles_use_defaults_and_resolve_every_tls_path_without_io()
+ {
+  let defaults = Limits {
+    max_document_bytes: 134_217_728,
+    max_relation_hops: 8,
+    max_upload_bytes: 33_554_432,
+  };
+  let authority = inspect(Role::Authority, AUTHORITY);
+  let content = inspect(Role::Content, CONTENT);
+  assert_eq!(authority.limits, defaults);
+  assert_eq!(content.limits, defaults);
+  assert_eq!(authority.listen.port(), 9443);
+  assert_eq!(content.listen.port(), 8443);
+  assert_eq!(
+    authority
+      .public_origin
+      .unwrap()
+      .origin()
+      .ascii_serialization(),
+    "https://localhost:8443"
+  );
+  assert!(authority.authority_url.is_none());
+  assert_eq!(
+    content
+      .authority_url
+      .unwrap()
+      .origin()
+      .ascii_serialization(),
+    "https://localhost:9443"
+  );
+  assert!(content.public_origin.is_none());
+  assert!(authority.environment.is_empty());
+  assert!(content.environment.is_empty());
+  assert!(authority.image_directories.is_empty());
+  assert!(content.image_directories.is_empty());
+
+  let tls: BTreeMap<_, _> =
+    authority.tls.into_iter().chain(content.tls).collect();
+  assert_eq!(
+    tls.keys().copied().collect::<BTreeSet<_>>(),
+    TLS_KEYS.into()
+  );
+  for (setting, filename) in [
+    ("authority.cert", "authority.pem"),
+    ("authority.key", "authority.key"),
+    ("authority.client_ca", "client-ca.pem"),
+    ("content.cert", "web.pem"),
+    ("content.key", "web.key"),
+    ("content.authority_ca", "authority-ca.pem"),
+    ("content.client_cert", "client.pem"),
+    ("content.client_key", "client.key"),
+  ] {
+    assert_eq!(
+      tls[setting],
+      Path::new("no-config-dir/tls").join(filename)
+    );
+  }
+  let example = include_str!("../../../examples/local.toml");
+  for role in Role::ALL {
+    assert_eq!(inspect(role, example).limits, defaults);
+  }
+}
+
+#[test]
+fn only_used_environment_names_and_nonlocal_filesystem_names_are_listed()
+ {
+  let input = AUTHORITY
+    .replace("driver = \"fjall\"", "driver = \"postgresql\"");
+  let input = format!(
+    r#"{input}
+email_delivery_enabled = true
+smtp_host = "localhost"
+smtp_port = 1025
+smtp_tls = false
+mail_from = "sender@example.test"
+smtp_username_env = "TEST_CONFIG_SMTP_USER"
+smtp_password_env = "TEST_CONFIG_SMTP_PASSWORD"
+
+[images]
+active_storage = "archive"
+max_upload_bytes = 1024
+[images.storages.archive]
+kind = "filesystem"
+[images.storages.backup]
+kind = "s3"
+endpoint = "http://[::1]:9000/bucket"
+region = "local"
+bucket = "images"
+prefix = "/originals/"
+access_key_env = "TEST_CONFIG_S3_ACCESS"
+secret_key_env = "TEST_CONFIG_S3_SECRET"
+"#
+  );
+  let authority = inspect(Role::Authority, &input);
+  assert_eq!(authority.limits.max_upload_bytes, 1024);
+  assert_eq!(authority.image_directories, ["archive"]);
+  assert_eq!(
+    authority.environment.keys().collect::<Vec<_>>(),
+    [
+      "SOUSARC_DATABASE_URL",
+      "TEST_CONFIG_S3_ACCESS",
+      "TEST_CONFIG_S3_SECRET",
+      "TEST_CONFIG_SMTP_PASSWORD",
+      "TEST_CONFIG_SMTP_USER",
+    ]
+  );
+  let shared = input
+    .replace("TEST_CONFIG_SMTP_PASSWORD", DEFAULT_DB_ENV)
+    .replace("TEST_CONFIG_S3_SECRET", DEFAULT_DB_ENV);
+  let shared = inspect(Role::Authority, &shared);
+  assert_eq!(shared.environment.len(), 3);
+  assert_eq!(
+    shared.environment[DEFAULT_DB_ENV],
+    [
+      "storage.url_env",
+      "auth.smtp_password_env",
+      "images.storages.*.secret_key_env",
+    ]
+    .into()
+  );
+  let input = input
+    .replace(
+      "email_delivery_enabled = true",
+      "email_delivery_enabled = false",
+    )
+    .replace(
+      "smtp_port = 1025",
+      "smtp_port = \"private-value\"",
+    )
+    .replace("smtp_host = \"localhost\"", "smtp_host = 123");
+  let authority = inspect(Role::Authority, &input);
+  assert_eq!(
+    authority.environment.keys().collect::<Vec<_>>(),
+    [
+      "SOUSARC_DATABASE_URL",
+      "TEST_CONFIG_S3_ACCESS",
+      "TEST_CONFIG_S3_SECRET",
+    ]
+  );
+}
+
+#[test]
+fn invalid_required_fields_and_common_limits_are_safe() {
+  for (role, input) in
+    [(Role::Authority, AUTHORITY), (Role::Content, CONTENT)]
+  {
+    let section = role.name();
+    for (setting, replacement, cause) in [
+      ("listen", "\"private-value\"", "形式"),
+      ("cert", "123", "型"),
+      ("key", "\"\"", "パスが無効"),
+    ] {
+      let edited = input
+        .lines()
+        .map(|line| {
+          if line.starts_with(&format!("{setting} = ")) {
+            format!("{setting} = {replacement}")
+          } else {
+            line.to_owned()
+          }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+      invalid(
+        role,
+        &edited,
+        &format!("{section}.{setting}"),
+        cause,
+      );
+    }
+    let missing_key = input
+      .lines()
+      .filter(|line| !line.starts_with("key = "))
+      .collect::<Vec<_>>()
+      .join("\n");
+    invalid(
+      role,
+      &missing_key,
+      &format!("{section}.key"),
+      "必須",
+    );
+    invalid(
+      role,
+      &format!("{input}\n[images]\nmax_upload_bytes = 0"),
+      "images",
+      "容量",
+    );
+    let limits = if role == Role::Authority {
+      input.replace(
+        "[authority]",
+        "[authority]\nmax_document_bytes = 0",
+      )
+    } else {
+      format!("{input}\n[authority]\nmax_document_bytes = 0")
+    };
+    invalid(
+      role,
+      &limits,
+      "authority.max_document_bytes",
+      "上限がゼロ",
+    );
+    invalid(
+      role,
+      &limits.replace(
+        "max_document_bytes = 0",
+        "max_relation_hops = 0",
+      ),
+      "authority.max_relation_hops",
+      "範囲",
+    );
+  }
+}
+
+#[test]
+fn authority_rejects_invalid_auth_and_legacy_storage() {
+  for (original, replacement, key, cause) in [
+    (
+      "rp_id = \"localhost\"",
+      "rp_id = \"private-host\"",
+      "auth.rp_id / auth.public_origin",
+      "対応していません",
+    ),
+    (
+      "https://localhost:8443",
+      "https://private-value:private-secret@localhost",
+      "auth.public_origin",
+      "正規形式",
+    ),
+    (
+      "driver = \"fjall\"",
+      "driver = \"fjall\"\npath = \"private-value\"",
+      "storage.path",
+      "移行",
+    ),
+    (
+      "driver = \"fjall\"",
+      "driver = \"postgresql\"\nurl_env = \"private-value=private-secret\"",
+      "storage.url_env",
+      "名前が無効",
+    ),
+    (
+      "[authority]",
+      "[authority]\nsession_max_idle_seconds = 1",
+      "authority.session_idle_seconds",
+      "上限を超え",
+    ),
+    (
+      "[authority]",
+      "[authority]\nsearch_dictionary = \"../private-value\"",
+      "authority.search_dictionary",
+      "辞書の指定が不正",
+    ),
+  ] {
+    invalid(
+      Role::Authority,
+      &AUTHORITY.replace(original, replacement),
+      key,
+      cause,
+    );
+  }
+
+  for (suffix, key, cause) in [
+    (
+      "email_delivery_enabled = true",
+      "auth.smtp_host",
+      "必須",
+    ),
+    (
+      "email_delivery_enabled = true\nsmtp_host = \"localhost\"\nsmtp_port = \"private-value\"",
+      "auth.smtp_port",
+      "型",
+    ),
+    (
+      "[auth.api_verifier]\nprivate-key = \"private-value\"",
+      "auth.api_verifier",
+      "指定できない",
+    ),
+    (
+      "[images]\nprivate-key = \"private-value\"",
+      "images",
+      "指定できない",
+    ),
+    (
+      "[images.storages.local]\nkind = \"filesystem\"\nprivate-key = \"private-value\"",
+      "images",
+      "指定できない",
+    ),
+  ] {
+    invalid(
+      Role::Authority,
+      &format!("{AUTHORITY}\n{suffix}"),
+      key,
+      cause,
+    );
+  }
+}
+
+#[test]
+fn content_rejects_invalid_upstream_and_obsolete_settings() {
+  for origin in [
+    "http://localhost",
+    "https://localhost/path",
+    "https://private-value:private-secret@localhost",
+    "https://localhost?private-value",
+    "https://localhost#private-value",
+  ] {
+    invalid(
+      Role::Content,
+      &CONTENT.replace("https://localhost:9443", origin),
+      "content.authority_url",
+      "HTTPS",
+    );
+  }
+  for setting in ["ui_dir", "handle_store"] {
+    invalid(
+      Role::Content,
+      &format!(
+        "{CONTENT}\n{setting} = {{ old = \"private-value\" }}"
+      ),
+      &format!("content.{setting}"),
+      "旧構成",
+    );
+  }
+  invalid(
+    Role::Content,
+    &format!(
+      "{CONTENT}\nsearch_dictionary = \"../private-value\""
+    ),
+    "content.search_dictionary",
+    "辞書の指定が不正",
+  );
+}
+
+#[test]
+fn invalid_image_storages_fail_without_reading_credentials_or_creating_directories()
+ {
+  let s3 = r#"[images.storages.archive]
+kind = "s3"
+endpoint = "https://s3.example.test"
+region = "local"
+bucket = "images"
+prefix = "originals"
+access_key_env = "TEST_CONFIG_S3_ACCESS"
+secret_key_env = "TEST_CONFIG_S3_SECRET""#;
+  for (from, to) in [
+    ("https://s3.example.test", "http://private-host"),
+    (
+      "https://s3.example.test",
+      "https://private-value:private-secret@s3.example.test",
+    ),
+    ("region = \"local\"", "region = \"\""),
+    ("bucket = \"images\"", "bucket = \"private-value/evil\""),
+    (
+      "prefix = \"originals\"",
+      "prefix = \"../private-value\"",
+    ),
+    ("TEST_CONFIG_S3_ACCESS", "private-value=private-secret"),
+  ] {
+    invalid(
+      Role::Authority,
+      &format!("{AUTHORITY}\n{}", s3.replace(from, to)),
+      "images",
+      "画像の保存先",
+    );
+  }
+  for suffix in [
+    "[images]\nactive_storage = \"private-value\"",
+    "[images.storages.local]\nkind = \"filesystem\"\nroot = \"private-value\"",
+    "[images.storages.Archive]\nkind = \"filesystem\"",
+    "[images.storages.archive]\nkind = \"filesystem\"\nroot = \"private-value\"",
+  ] {
+    invalid(
+      Role::Authority,
+      &format!("{AUTHORITY}\n{suffix}"),
+      "images",
+      "画像の保存先",
+    );
+  }
+}
+
+#[test]
+fn syntax_errors_and_unknown_keys_never_echo_input() {
+  invalid(
+    Role::Authority,
+    &format!("{AUTHORITY}\nprivate-key = \"private-value"),
+    "TOML の解析",
+    "文字列",
+  );
+  // Arbitrary additional TOML is accepted where the server has always ignored it.
+  for (role, input) in
+    [(Role::Authority, AUTHORITY), (Role::Content, CONTENT)]
+  {
+    let input = format!(
+      "{input}\n[operator_metadata]\nprivate-key = \"private-value\""
+    );
+    assert!(validate(role, Path::new(FILE), &input).is_ok());
+  }
+}
+
+#[test]
+fn enabled_smtp_validation_rejects_invalid_values_and_credential_pairs()
+ {
+  let input = format!(
+    r#"{AUTHORITY}
+email_delivery_enabled = true
+smtp_host = "localhost"
+smtp_port = 1025
+smtp_tls = false
+mail_from = "sender@example.test"
+"#
+  );
+  for (from, to, setting, cause) in [
+    (
+      "smtp_port = 1025",
+      "smtp_port = 0",
+      "auth.smtp_port",
+      "ポートがゼロ",
+    ),
+    (
+      "smtp_host = \"localhost\"",
+      "smtp_host = \"private-host\"",
+      "auth.smtp_tls / auth.smtp_host",
+      "ループバック",
+    ),
+    (
+      "smtp_host = \"localhost\"",
+      "smtp_host = \"smtp://private-host\"",
+      "auth.smtp_host",
+      "ホストの形式",
+    ),
+    (
+      "sender@example.test",
+      "private-value",
+      "auth.mail_from",
+      "メールアドレスの形式",
+    ),
+    (
+      "smtp_tls = false",
+      "smtp_tls = false\nsmtp_username_env = \"private-key\"",
+      "auth.smtp_username_env / auth.smtp_password_env",
+      "片方だけ指定",
+    ),
+    (
+      "smtp_tls = false",
+      "smtp_tls = false\nsmtp_username_env = \"private-key=\"\nsmtp_password_env = \"TEST_CONFIG_PASSWORD\"",
+      "auth.smtp_username_env",
+      "名前が無効",
+    ),
+  ] {
+    invalid(
+      Role::Authority,
+      &input.replace(from, to),
+      setting,
+      cause,
+    );
+  }
+  // The same malformed SMTP fields are unused if delivery is disabled.
+  inspect(
+    Role::Authority,
+    &input
+      .replace(
+        "email_delivery_enabled = true",
+        "email_delivery_enabled = false",
+      )
+      .replace("sender@example.test", "private-value"),
+  );
+}
+
+#[test]
+fn nondefault_limits_and_dictionary_names_are_kept_for_each_role()
+ {
+  let authority = AUTHORITY.replace("[authority]", "[authority]\nmax_document_bytes = 800\nmax_relation_hops = 3\nsearch_dictionary = \"ipadic\"");
+  let authority =
+    format!("{authority}\n[images]\nmax_upload_bytes = 2048");
+  let content = format!(
+    "{CONTENT}\nsearch_dictionary = \"ipadic\"\n[authority]\nmax_document_bytes = 800\nmax_relation_hops = 3\n[images]\nmax_upload_bytes = 2048\nignored = \"retained\""
+  );
+  for (role, input) in
+    [(Role::Authority, authority), (Role::Content, content)]
+  {
+    let inspected = inspect(role, &input);
+    assert_eq!(
+      inspected.limits,
+      Limits {
+        max_document_bytes: 800,
+        max_relation_hops: 3,
+        max_upload_bytes: 2048,
+      }
+    );
+    assert_eq!(
+      inspected.search_dictionary,
+      Some(PathBuf::from("ipadic"))
+    );
+  }
+}

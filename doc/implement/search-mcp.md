@@ -11,7 +11,7 @@ MCPクライアントでBookを検索するには、閲覧権限のあるアカ�
 ```bash
 SOUSARC_ORIGIN='https://localhost:8443'
 SOUSARC_BOOK='01a1cdde-1b0b-7a36-8d65-29143df2e2f1'
-TLS_ARGS=(--cacert examples/certs/public-ca.pem)
+TLS_ARGS=(--cacert .sousarc/dev/etc/sousarc/content/tls/public-ca.pem)
 
 read -r -s -p 'ログイン中の __Host-sousarc-session の値: ' SOUSARC_SESSION
 printf '\n'

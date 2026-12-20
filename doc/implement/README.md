@@ -1,5 +1,9 @@
 # SousARC v0.3の実装
 
+## サービス単位のビルドと更新
+
+[初回起動](run.md#ビルドとローカル設定)・[既存環境の移行と更新](deploy.md)・[配備ルートと署名の仕様](deployment-layout.md)・[設定](config.md)・[移行試行](deployment-migration.md)・[検証結果](verification.md#deployment-layout)
+
 ## 表・装飾・画像の API と MCP（2026年12月19日）
 
 [文書と画像の読み取り契約](document-api-contract.md)では、表や本文に指定した色の確認、折りたたみの部分取得、REST と MCP での原本・縮小版の取得を説明する。[拡張前の調査](document-api-review.md) ・ [v0.2 の画像リソース調査](image-resources-v02.md) ・ [設計と受入条件](document-api-extension.md)
@@ -107,7 +111,7 @@ SSDFは `schema_version: 9` と `doc-root` を持つ。旧v1〜v8は[起動前�
 
 セクションの `anchor` と表の `header.metadata.key` をリンク先にする。ノードに割り当てた64bitキーはBase64URL文字列で渡し、ブラウザの数値変換を避ける。本文保存は名前付きMessagePackをZstd圧縮し、転送は展開したMessagePack。設定の展開後上限は既定128MiBで、投入・取得・保存・再索引で共用する。WASMが共有型で受信値をデコードし、型付きノードをReactが描画する。画面切替・ログアウト後は古い応答を破棄する。[作成・更新API](editor.md#共通契約)
 
-管理CLI `sousarc-authority seed-sprites --owner USER --config FILE` は登録済み利用者を解決してサンプル一式を原子的に投入する。fjall の投入時は権威を停止してからCLIを開く。元のBook・Pageキーと順序を保存し、同一所有者の再実行では二重生成しない。他の所有者とのキー衝突では一式を変更せずにエラーを返す。モックのタグはBook配下のタグ定義として保存する。タグの所属と付与先を個別に記録し、サンプルではBook自身にこのタグを1件付与する。Tagsから関連するBookに移動できる。
+管理CLI `sousarc-authority-server seed-sprites --owner USER --sousarc-root-dir=DIR` は登録済み利用者を解決してサンプル一式を原子的に投入する。fjall の投入時は権威を停止してからCLIを開く。元のBook・Pageキーと順序を保存し、同一所有者の再実行では二重生成しない。他の所有者とのキー衝突では一式を変更せずにエラーを返す。モックのタグはBook配下のタグ定義として保存する。タグの所属と付与先を個別に記録し、サンプルではBook自身にこのタグを1件付与する。Tagsから関連するBookに移動できる。
 
 索引は所有者・WorkShop・正規化文字列をキーに、文書と該当セクションを指す。NFKC・小文字化・前後空白除去を両DBで共通化する。インライン装飾の切れ目を連結し、名前・文字列ID・見出し・段落・リスト項目・表セル・表のID・表示名・説明ごとに前方一致を判定する。同じ文書・セクションの重複をまとめ、安定順で返す。原文と索引を同じ投入で確定させ、既存SSDFからの索引再構築を用意する。
 

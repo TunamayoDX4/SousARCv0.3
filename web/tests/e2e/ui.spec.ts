@@ -272,8 +272,10 @@ test('文書ヘッダから親とタグを開き、コピーしたアドレス�
     expect(link.searchParams.get('read')).toBe(path)
 
     await chooseAccountAction(page, 'ログアウト')
-    await page.goto(copied)
     const login = account(page)
+    // Navigating immediately can cancel the asynchronous logout request.
+    await expect(login.getByLabel('利用者 ID')).toBeVisible()
+    await page.goto(copied)
     await login.getByLabel('利用者 ID').fill(owner)
     await login.getByRole('radio', { name: keyMethod, exact: true }).check()
     await login.getByLabel('鍵ファイル', { exact: true }).setInputFiles(keyPath)

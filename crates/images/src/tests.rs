@@ -50,15 +50,15 @@ fn id_and_display_unit_boundaries() {
 
 async fn db_contract(db: SharedStore) {
   let dir = tempfile::tempdir().unwrap();
-  let file = dir.path().join("authority.toml");
+  let images_root = dir.path().join("images");
   let owner = Uuid::now_v7();
   let other = Uuid::now_v7();
-  let config = ImageConfig {
+  let config = ImageConfig(sousarc_config::ImageConfig {
     default_user_quota_bytes: 6,
     ..Default::default()
-  };
+  });
   let service =
-    ImageService::open(db.clone(), config, &file).unwrap();
+    config.prepare(&images_root).unwrap().open(db.clone());
   let a = Uuid::now_v7();
   let b = Uuid::now_v7();
   let bytes = Bytes::from_static(b"123456");
@@ -218,14 +218,14 @@ async fn upload_boundaries_and_account_isolation() {
   let dir = tempfile::tempdir().unwrap();
   let db = sousarc_fjall::open(&dir.path().join("db")).unwrap();
   let data = png();
-  let config = ImageConfig {
+  let config = ImageConfig(sousarc_config::ImageConfig {
     max_upload_bytes: data.len(),
     ..Default::default()
-  };
+  });
   let service = ImageService::start(
     db.clone(),
     config,
-    &dir.path().join("config.toml"),
+    &dir.path().join("images"),
   )
   .unwrap();
   let app = service.router();
@@ -304,16 +304,14 @@ async fn document_reads_pin_catalog_and_distinguish_errors() {
   let dir = tempfile::tempdir().unwrap();
   let db = sousarc_fjall::open(&dir.path().join("db")).unwrap();
   let data = Bytes::from(png());
-  let config = ImageConfig {
+  let config = ImageConfig(sousarc_config::ImageConfig {
     max_upload_bytes: data.len(),
     ..Default::default()
-  };
-  let s = ImageService::open(
-    db.clone(),
-    config,
-    &dir.path().join("config.toml"),
-  )
-  .unwrap();
+  });
+  let s = config
+    .prepare(&dir.path().join("images"))
+    .unwrap()
+    .open(db.clone());
   let owner = Uuid::now_v7();
   let other = Uuid::now_v7();
   let m = s
@@ -463,13 +461,13 @@ async fn document_reads_pin_catalog_and_distinguish_errors() {
 async fn switching_storage_keeps_originals_readable() {
   let dir = tempfile::tempdir().unwrap();
   let db = sousarc_fjall::open(&dir.path().join("db")).unwrap();
-  let file = dir.path().join("images.toml");
+  let images_root = dir.path().join("images");
   let endpoint =
     std::env::var("SOUSARC_TEST_S3_ENDPOINT").unwrap();
-  let cfg = |active: &str| {
+  let cfg = |active: &str| -> ImageConfig {
     serde_json::from_value(json!({
     "active_storage":active,"storages":{
-      "local":{"kind":"filesystem","root":"resources/images"},
+      "local":{"kind":"filesystem"},
       "remote":{"kind":"s3","endpoint":endpoint,"bucket":"sousarc-test","region":"us-east-1",
         "prefix":"switch-test","access_key_env":"AWS_ACCESS_KEY_ID","secret_key_env":"AWS_SECRET_ACCESS_KEY"}
     }
@@ -479,8 +477,10 @@ async fn switching_storage_keeps_originals_readable() {
   let bytes = Bytes::from(png());
   let mut saved = Vec::new();
   for active in ["local", "remote"] {
-    let s = ImageService::open(db.clone(), cfg(active), &file)
-      .unwrap();
+    let s = cfg(active)
+      .prepare(&images_root)
+      .unwrap()
+      .open(db.clone());
     saved.push(
       s.register(
         owner,
@@ -492,7 +492,7 @@ async fn switching_storage_keeps_originals_readable() {
       .unwrap(),
     );
   }
-  let s = ImageService::open(db, cfg("local"), &file).unwrap();
+  let s = cfg("local").prepare(&images_root).unwrap().open(db);
   for m in saved {
     let record = s.read(owner, m.key).await.unwrap();
     assert_eq!(record.storage, m.fields.id);
@@ -531,4 +531,142 @@ async fn switching_storage_keeps_originals_readable() {
     assert_eq!(vision.mime_type, "image/jpeg");
     s.remove(owner, m.key, m.revision).await.unwrap();
   }
+}
+
+#[tokio::test]
+async fn deployed_filesystem_storages_keep_distinct_originals()
+{
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().join("images");
+  let owner = Uuid::now_v7();
+  let key = Uuid::now_v7();
+
+  // An image created using the omitted [images] table keeps its location
+  // when a named filesystem backend is configured.
+  let original = ImageConfig::default().prepare(&root).unwrap();
+  original.storage["local"]
+    .put(owner, key, Bytes::from_static(b"local"))
+    .await
+    .unwrap();
+  let config: ImageConfig = serde_json::from_value(json!({
+    "active_storage": "archive",
+    "storages": {
+      "archive": {"kind": "filesystem"},
+      "backup": {"kind": "filesystem"}
+    }
+  }))
+  .unwrap();
+  let prepared = config.prepare(&root).unwrap();
+  assert_eq!(prepared.config.active_storage, "archive");
+  for name in ["archive", "backup"] {
+    let store = &prepared.storage[name];
+    store
+      .put(owner, key, Bytes::from_static(name.as_bytes()))
+      .await
+      .unwrap();
+    assert_eq!(
+      std::fs::read(
+        root
+          .join(".storages")
+          .join(format!("storage-{name}"))
+          .join(owner.to_string())
+          .join(key.to_string())
+      )
+      .unwrap(),
+      name.as_bytes()
+    );
+  }
+  assert_eq!(
+    std::fs::read(
+      root.join(owner.to_string()).join(key.to_string())
+    )
+    .unwrap(),
+    b"local"
+  );
+  assert_eq!(
+    to_bytes(
+      prepared.storage["local"].get(owner, key).await.unwrap(),
+      8
+    )
+    .await
+    .unwrap(),
+    Bytes::from_static(b"local")
+  );
+  // The explicit local configuration uses the exact same location.
+  let config: ImageConfig = serde_json::from_value(json!({
+    "storages": {"local": {"kind": "filesystem"}}
+  }))
+  .unwrap();
+  let reopened = config.prepare(&root).unwrap();
+  assert_eq!(
+    to_bytes(
+      reopened.storage["local"].get(owner, key).await.unwrap(),
+      8
+    )
+    .await
+    .unwrap(),
+    Bytes::from_static(b"local")
+  );
+  prepared.storage["archive"]
+    .delete(owner, key)
+    .await
+    .unwrap();
+  assert!(
+    prepared.storage["backup"].get(owner, key).await.is_ok()
+  );
+  assert!(
+    reopened.storage["local"].get(owner, key).await.is_ok()
+  );
+}
+
+#[test]
+fn filesystem_paths_cannot_override_or_alias_deployed_storage()
+{
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().join("images");
+  let outside = dir.path().join("outside");
+  for storage in [
+    json!({"local": {"kind": "filesystem", "root": outside}}),
+    json!({"local": {"kind": "filesystem", "root": "../outside"}}),
+    json!({"archive": {"kind": "filesystem", "root": "../outside"}}),
+    json!({"../outside": {"kind": "filesystem"}}),
+    json!({"Archive": {"kind": "filesystem"}, "archive": {"kind": "filesystem"}}),
+    json!({"local": {
+      "kind": "s3", "endpoint": "https://example.test", "region": "test",
+      "bucket": "images", "access_key_env": "IMAGE_S3_ID", "secret_key_env": "IMAGE_S3_KEY"
+    }}),
+  ] {
+    let config: ImageConfig =
+      serde_json::from_value(json!({"storages": storage}))
+        .unwrap();
+    assert!(config.prepare(&root).is_err());
+    assert!(!outside.exists());
+  }
+}
+
+#[cfg(unix)]
+#[test]
+fn additional_filesystem_storage_rejects_links() {
+  use std::os::unix::fs::symlink;
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().join("images");
+  std::fs::create_dir(&root).unwrap();
+  let outside = dir.path().join("outside");
+  std::fs::create_dir(&outside).unwrap();
+  let extra = root.join(".storages");
+  let config = || -> ImageConfig {
+    serde_json::from_value(json!({
+      "storages": {"archive":{"kind":"filesystem"}}
+    }))
+    .unwrap()
+  };
+  symlink(&outside, &extra).unwrap();
+  assert!(config().prepare(&root).is_err());
+  std::fs::remove_file(&extra).unwrap();
+  std::fs::create_dir(&extra).unwrap();
+  symlink(&root, extra.join("storage-archive")).unwrap();
+  assert!(config().prepare(&root).is_err());
+  assert!(
+    std::fs::read_dir(&outside).unwrap().next().is_none()
+  );
 }

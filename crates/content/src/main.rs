@@ -16,19 +16,23 @@ use clap::Parser;
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use search_cache::{Key, MAX_SNAPSHOT, SnapshotCache, Version};
 use search_dictionary::DictionaryMirror;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use sousarc_config::{
+  ContentFile as FileConfig, authority_origin,
+};
+use sousarc_layout::{Layout, Role, ServerArgs};
+#[cfg(test)]
 use sousarc_model::external::default_max_relation_hops;
 use sousarc_startup::{StartupError, bind_failure, io_cause};
 use sousarc_transport::{
-  TlsFile, client_tls, default_document_limit,
-  document_request_limit, relative, server_tls, settings,
-  startup_runtime,
+  TlsFile, client_tls, document_request_limit, relative,
+  server_tls, startup_runtime,
 };
+#[cfg(test)]
+use std::net::SocketAddr;
 use std::{
-  io,
-  net::SocketAddr,
   num::NonZeroU32,
-  path::{Path, PathBuf},
+  path::Path,
   process::ExitCode,
   sync::{
     Arc,
@@ -51,67 +55,8 @@ const SECURITY_POLICY: &str = concat!(
 
 #[derive(Parser)]
 struct Args {
-  #[arg(long)]
-  config: PathBuf,
-}
-#[derive(Deserialize)]
-struct FileConfig {
-  content: Config,
-  #[serde(default)]
-  authority: DocumentLimits,
-  #[serde(default)]
-  images: ImageLimits,
-}
-
-#[derive(Deserialize)]
-#[serde(default)]
-struct ImageLimits {
-  max_upload_bytes: usize,
-}
-
-impl Default for ImageLimits {
-  fn default() -> Self {
-    Self {
-      max_upload_bytes: 32 * 1024 * 1024,
-    }
-  }
-}
-
-impl ImageLimits {
-  fn request_limit(&self) -> usize {
-    // Allow space for multipart field values, headers, and delimiters.
-    self.max_upload_bytes.saturating_add(128 * 1024)
-  }
-}
-
-#[derive(Deserialize)]
-struct DocumentLimits {
-  #[serde(default = "default_document_limit")]
-  max_document_bytes: usize,
-  #[serde(default = "default_max_relation_hops")]
-  max_relation_hops: NonZeroU32,
-}
-
-impl Default for DocumentLimits {
-  fn default() -> Self {
-    Self {
-      max_document_bytes: default_document_limit(),
-      max_relation_hops: default_max_relation_hops(),
-    }
-  }
-}
-#[derive(Deserialize)]
-struct Config {
-  listen: SocketAddr,
-  cert: PathBuf,
-  key: PathBuf,
-  authority_url: String,
-  authority_ca: PathBuf,
-  client_cert: PathBuf,
-  client_key: PathBuf,
-  ui_dir: PathBuf,
-  handle_store: Option<PathBuf>,
-  search_dictionary: Option<PathBuf>,
+  #[command(flatten)]
+  server: ServerArgs,
 }
 #[derive(Clone)]
 struct Upstream {
@@ -402,50 +347,34 @@ fn is_editor_path(path: &str) -> bool {
     })
 }
 
-const PROGRAM: &str = "sousarc-content";
-
 fn main() -> ExitCode {
   let args = Args::parse();
+  let layout = match args.server.initialize(
+    Role::Content,
+    option_env!("SOUSARC_BUILD_INFO_CONTENT"),
+  ) {
+    Ok(Some(layout)) => layout,
+    Ok(None) => return ExitCode::SUCCESS,
+    Err(error) => return error.report(Role::Content.binary()),
+  };
   let runtime = match startup_runtime() {
     Ok(runtime) => runtime,
-    Err(error) => return error.report(PROGRAM),
+    Err(error) => return error.report(Role::Content.binary()),
   };
-  match runtime.block_on(run(&args.config)) {
+  match runtime.block_on(run(&layout)) {
     Ok(()) => ExitCode::SUCCESS,
-    Err(error) => error.report(PROGRAM),
+    Err(error) => error.report(Role::Content.binary()),
   }
 }
 
-async fn run(file: &Path) -> Result<(), StartupError> {
-  let config = settings::<FileConfig>(file)?;
+async fn run(layout: &Layout) -> Result<(), StartupError> {
+  let file = &layout.config();
+  let config = FileConfig::read(file)?;
   let document_limit =
     document_request_limit(config.authority.max_document_bytes);
   let cfg = config.content;
   let path = |p: &Path| relative(file, p);
-  let authority_url_error = |cause| {
-    StartupError::new(
-      "権威サーバーの接続先確認",
-      cause,
-      "https://authority.example:8443 のように、HTTPS のホストと必要に応じてポートを指定してください。",
-    )
-    .with_config(file)
-    .with_setting("content.authority_url")
-  };
-  let origin = reqwest::Url::parse(&cfg.authority_url)
-    .map_err(|_| {
-      authority_url_error("URL の形式が正しくありません。")
-    })?;
-  if origin.scheme() != "https"
-    || origin.path() != "/"
-    || origin.query().is_some()
-    || origin.fragment().is_some()
-    || !origin.username().is_empty()
-    || origin.password().is_some()
-  {
-    return Err(authority_url_error(
-      "パス、クエリ、フラグメント、資格情報のない HTTPS オリジンが必要です。",
-    ));
-  }
+  let origin = authority_origin(file, &cfg.authority_url)?;
   let client = reqwest::Client::builder()
     .no_proxy()
     .https_only(true)
@@ -478,16 +407,15 @@ async fn run(file: &Path) -> Result<(), StartupError> {
       )
       .with_config(file)
     })?;
-  let dir = path(&cfg.ui_dir);
+  let dir = layout.frontend();
   let index = dir.join("index.html");
   let ui_failure = |cause| {
     StartupError::new(
       "Web UI の確認",
       cause,
-      "ビルド済みの Web UI の index.html があるディレクトリを指定し、起動ユーザーのアクセス権限を確認してください。",
+      "cargo xtask verify --dest DIR で Web UI の配置を検査し、起動ユーザーのアクセス権限を確認してください。",
     )
     .with_config(file)
-    .with_setting("content.ui_dir")
     .with_target(index.display())
   };
   match index.metadata() {
@@ -512,92 +440,14 @@ async fn run(file: &Path) -> Result<(), StartupError> {
     None,
   )
   .map_err(|error| error.with_config(file))?;
-  let dictionary =
-    cfg.search_dictionary.as_deref().and_then(|dir| {
-      let dir = path(dir);
-      match DictionaryMirror::load(&dir) {
-        Ok(dictionary) => Some(dictionary),
-        Err(error) => {
-          let cause = error.downcast_ref::<io::Error>().map_or_else(
-            || "辞書のメタデータまたは形式が正しくありません。".to_owned(),
-            io_cause,
-          );
-          StartupError::new(
-            "検索辞書ミラーの確認",
-            cause,
-            "権威サーバーと同じ IPADIC 一式があるディレクトリを指定するか、この項目を省略してください。",
-          )
-          .with_config(file)
-          .with_setting("content.search_dictionary")
-          .with_target(dir.display())
-          .with_note("辞書配信は権威サーバーに中継します。")
-          .warn(PROGRAM);
-          None
-        }
-      }
-    });
-  let handle_path = path(
-    cfg
-      .handle_store
-      .as_deref()
-      .unwrap_or_else(|| Path::new("content-data/handles")),
-  );
-  let handles = external::HandleStore::open(&handle_path)
-    .map_err(|error| {
-      error
-        .downcast::<StartupError>()
-        .unwrap_or_else(|_| {
-          StartupError::new(
-            "ハンドルストアの初期化",
-            "ハンドルの保存領域を開けません。",
-            "保存先の場所と起動ユーザーの読み書き権限を確認してください。",
-          )
-          .with_target(handle_path.display())
-        })
-        .with_config(file)
-        .with_setting("content.handle_store")
-    })?;
-  let app = Router::new()
-    .nest("/api/v1/external", external::routes())
-    .route(
-      "/api/v1/mcp",
-      axum::routing::post(mcp::rpc).layer(
-        axum::extract::DefaultBodyLimit::max(
-          sousarc_mcp::MAX_REQUEST_BYTES,
-        ),
-      ),
-    )
-    .route(
-      "/api/v1/search",
-      sousarc_transport::query::get_and_json_query(
-        proxy,
-        external::browser_search,
-      ),
-    )
-    .route(
-      "/.well-known/oauth-authorization-server",
-      get(proxy),
-    )
-    .route("/.well-known/oauth-protected-resource", get(proxy))
-    .route(
-      "/.well-known/oauth-protected-resource/api/v1/external",
-      get(proxy),
-    )
-    .route(
-      "/.well-known/oauth-protected-resource/api/v1/mcp",
-      get(proxy),
-    )
-    .route("/oauth/{*path}", get(proxy).post(proxy))
-    .route(
-      "/api/v1/auth/api-tokens/{id}",
-      axum::routing::delete(proxy),
-    )
-    .route(
-      "/api/v1/auth/oauth-grants/{id}",
-      axum::routing::delete(proxy),
-    )
-    .route("/api/v1/{*path}", get(proxy).post(proxy))
-    .with_state(Upstream {
+  let dictionary = DictionaryMirror::from_layout(
+    layout,
+    cfg.search_dictionary.as_deref(),
+  )?;
+  let handles = open_handles(layout)?;
+  let app = router(
+    layout,
+    Upstream {
       origin: origin.origin().ascii_serialization(),
       client,
       document_limit,
@@ -606,25 +456,8 @@ async fn run(file: &Path) -> Result<(), StartupError> {
       snapshots: SnapshotCache::default(),
       handles,
       dictionary,
-    })
-    .layer(SetResponseHeaderLayer::overriding(
-      header::CACHE_CONTROL,
-      HeaderValue::from_static("no-store"),
-    ))
-    .route_service("/", ServeFile::new(index))
-    .nest_service("/assets", ServeDir::new(dir.join("assets")))
-    .layer(SetResponseHeaderLayer::overriding(
-      header::X_CONTENT_TYPE_OPTIONS,
-      HeaderValue::from_static("nosniff"),
-    ))
-    .layer(SetResponseHeaderLayer::overriding(
-      header::REFERRER_POLICY,
-      HeaderValue::from_static("no-referrer"),
-    ))
-    .layer(SetResponseHeaderLayer::if_not_present(
-      HeaderName::from_static("content-security-policy"),
-      HeaderValue::from_static(SECURITY_POLICY),
-    ));
+    },
+  );
   let listener = tokio::net::TcpListener::bind(cfg.listen)
     .await
     .map_err(|error| {
@@ -678,10 +511,97 @@ async fn run(file: &Path) -> Result<(), StartupError> {
   })
 }
 
+fn open_handles(
+  layout: &Layout,
+) -> Result<external::HandleStore, StartupError> {
+  let handle_path = layout.db();
+  external::HandleStore::open(&handle_path)
+    .map_err(|error| {
+      error
+        .downcast::<StartupError>()
+        .unwrap_or_else(|_| {
+          StartupError::new(
+            "ハンドルストアの初期化",
+            "ハンドルの保存領域を開けません。",
+            "保存先の場所と起動ユーザーの読み書き権限を確認してください。",
+          )
+          .with_target(handle_path.display())
+        })
+        .with_config(&layout.config())
+    })
+}
+
+fn router(layout: &Layout, up: Upstream) -> Router {
+  let dir = layout.frontend();
+  Router::new()
+    .nest("/api/v1/external", external::routes())
+    .route(
+      "/api/v1/mcp",
+      axum::routing::post(mcp::rpc).layer(
+        axum::extract::DefaultBodyLimit::max(
+          sousarc_mcp::MAX_REQUEST_BYTES,
+        ),
+      ),
+    )
+    .route(
+      "/api/v1/search",
+      sousarc_transport::query::get_and_json_query(
+        proxy,
+        external::browser_search,
+      ),
+    )
+    .route(
+      "/.well-known/oauth-authorization-server",
+      get(proxy),
+    )
+    .route("/.well-known/oauth-protected-resource", get(proxy))
+    .route(
+      "/.well-known/oauth-protected-resource/api/v1/external",
+      get(proxy),
+    )
+    .route(
+      "/.well-known/oauth-protected-resource/api/v1/mcp",
+      get(proxy),
+    )
+    .route("/oauth/{*path}", get(proxy).post(proxy))
+    .route(
+      "/api/v1/auth/api-tokens/{id}",
+      axum::routing::delete(proxy),
+    )
+    .route(
+      "/api/v1/auth/oauth-grants/{id}",
+      axum::routing::delete(proxy),
+    )
+    .route("/api/v1/{*path}", get(proxy).post(proxy))
+    .with_state(up)
+    .layer(SetResponseHeaderLayer::overriding(
+      header::CACHE_CONTROL,
+      HeaderValue::from_static("no-store"),
+    ))
+    .route_service("/", ServeFile::new(dir.join("index.html")))
+    .nest_service("/assets", ServeDir::new(dir.join("assets")))
+    .layer(SetResponseHeaderLayer::overriding(
+      header::X_CONTENT_TYPE_OPTIONS,
+      HeaderValue::from_static("nosniff"),
+    ))
+    .layer(SetResponseHeaderLayer::overriding(
+      header::REFERRER_POLICY,
+      HeaderValue::from_static("no-referrer"),
+    ))
+    .layer(SetResponseHeaderLayer::if_not_present(
+      HeaderName::from_static("content-security-policy"),
+      HeaderValue::from_static(SECURITY_POLICY),
+    ))
+}
+
+#[cfg(test)]
+mod startup_tests;
+
 #[cfg(test)]
 mod tests {
   use super::*;
   use axum::body::Bytes;
+  use std::io;
   use tokio::{io::AsyncWriteExt, sync::Notify, time::timeout};
   use tokio_util::io::ReaderStream;
 
@@ -721,7 +641,7 @@ mod tests {
       ),
     ] {
       std::fs::write(file.path(), input).unwrap();
-      let config = settings::<FileConfig>(file.path()).unwrap();
+      let config = FileConfig::read(file.path()).unwrap();
       assert_eq!(
         config.images.request_limit(),
         expected + 128 * 1024

@@ -16,7 +16,7 @@
 4. 検証が通ったら v9 のサーバーと Web を一緒に起動する。以前のタブは再読み込みする。旧版のまま送信した未確定の作成・更新要求は元の要求 ID で受領記録を確認する。照合や変換の失敗時は端末の原本を保ったまま再試行できる。
 
 ```sh
-cargo xtask build
+cargo xtask dev-build
 cargo build --locked -p sousarc-ssdf-migrate
 target/debug/sousarc-ssdf-migrate check
 # 書き込み停止、バックアップと復元試験の完了後に適用する
@@ -30,27 +30,27 @@ target/debug/sousarc-ssdf-migrate verify
 
 ## ビルドとローカル設定
 
-サーバー2本とWebクライアントをビルドし、初回起動用の証明書を生成する。
+開発用にビルドすると、両サーバーとWeb、初期設定、開発用のTLS証明書が `.sousarc/dev` に揃う。Gitの作業ツリーのルートで実行する。
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo xtask build
-cargo xtask dev-certs examples/certs
+cargo xtask dev-build
+cargo xtask verify --dest .sousarc/dev
 ```
 
-Cargoの既定の出力先はworktreeの `target/`。Orcaで中間生成物を従来の場所に置く場合は、実行前に `export CARGO_BUILD_BUILD_DIR='/work/rust/targets/sousarc/{workspace-path-hash}'` を設定する。Windowsで証明書を生成する場合は、ハードリンクとアクセス制御リストに対応するNTFS上に出力先を用意する。[Cargoのビルド設定](https://doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir)
+開発用CAは `.sousarc/dev/etc/sousarc/content/tls/public-ca.pem`。ブラウザーの開発用プロファイルでこのCAを信頼する。再ビルド時は同じ鍵と証明書を使う。別の配置先を使う場合は [ビルドと配備](deploy.md) を参照。
 
-最後のコマンドは開発用証明書を初回に作る。以後は同じ証明書を使う。ブラウザの開発用プロファイルで `examples/certs/public-ca.pem` を信頼する。内部接続の証明書は両サーバーが設定から読む。
+[設定のひな型](../../examples/local.toml)から、`etc/sousarc/authority/authority-server.toml` と `etc/sousarc/content/content-server.toml` を配備先に生成する。認証やメール配送を変更するときは前者を編集する。既定のFjallは `var/lib/sousarc/authority/db` と `var/lib/sousarc/content/db` に保存する。権威側をPostgreSQLに変更するには、権威側の `storage.driver` を `"postgresql"` に変更し、接続URLを環境変数 `SOUSARC_DATABASE_URL` に設定する。配信側のFjallも引き続き保全する。[設定の詳細](config.md)
 
-[開発用TOML](../../examples/local.toml) の既定はfjall。データは設定から見て `data/` に置かれる。Unixでは新規DBディレクトリを所有者専用で作成する。既存DBを開くときに権限エラーが出たら、保存先が利用者専用であることを確認して、そのディレクトリの権限を0700にする。PostgreSQLに接続する場合はこのファイルを同じディレクトリにコピーし、storage.driverを `postgresql` に変えて、専用DBの接続URLを環境変数 `SOUSARC_DATABASE_URL` に設定する。各コマンドの `--config` にコピーしたファイルを指定する。新しい保存先を開くとテーブルまたはキースペースが初期化される。
+中間生成物は通常 `target/` に置く。Orcaで中間生成物の保存先を変更する場合は、実行前に `export CARGO_BUILD_BUILD_DIR='/work/rust/targets/sousarc/{workspace-path-hash}'` を設定する。Windowsではハードリンクとアクセス制御リストに対応するNTFSを使う。[Cargoのビルド設定](https://doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir)
 
 ## 起動と登録
 
-既定ではメール配送は無効。次の2プロセスを別々のターミナルで起動する。Windowsでは各実行ファイル名に `.exe` を付ける。
+両サーバーを別々の端末で起動すると、ブラウザーから利用者を登録できる。Windowsでは実行ファイル名に `.exe` を付ける。メール配送の既定は無効。
 
 ```sh
-./target/debug/sousarc-authority serve --config examples/local.toml
-./target/debug/sousarc-content --config examples/local.toml
+.sousarc/dev/usr/bin/sousarc-authority-server serve --sousarc-root-dir=.sousarc/dev
+.sousarc/dev/usr/bin/sousarc-content-server --sousarc-root-dir=.sousarc/dev
 ```
 
 ブラウザで `https://localhost:8443/` を開き、「新規登録」に利用者 ID と表示名を入力する。パスキーまたはML-DSA鍵を登録する。ML-DSAでは暗号化した鍵ファイルを保存して選び直し、ログイン時にファイル用パスフレーズと認証用PINを入力する。登録時に表示される復旧コード8個を安全な場所に保管する。メールなしで登録した利用者は、認証器を紛失しても、未使用のコード1個で新しい認証器を登録できる。
@@ -91,7 +91,7 @@ python3 scripts/test-smtp.py --port 1025 --out "${XDG_RUNTIME_DIR:-/tmp}/sousarc
 `mio` を実際に登録したIDに置き換える。fjallの使用中は権威プロセスをCtrl+Cで停止し、投入後に同じ設定で再起動する。PostgreSQLではサーバーを起動したまま投入できる。入力にはこのリポジトリのモックを使う。
 
 ```sh
-./target/debug/sousarc-authority seed-sprites --owner mio --config examples/local.toml
+.sousarc/dev/usr/bin/sousarc-authority-server seed-sprites --owner mio --sousarc-root-dir=.sousarc/dev
 ```
 
 画面を再読込し、WorkShop「SousARC」から「スプライト設定」を開く。「スプライトの文化」の下に教育・技術・通貨がある。検索語「受け取る」からは、通貨のページにある表のセクションへ移動できる。同じ所有者への再投入は二重登録を防ぐ。索引だけを作り直すときは同じ条件で `reindex --owner mio` を実行する。
@@ -230,7 +230,7 @@ Rustの書式・静的検査と単体・契約試験、Webのビルド、型検�
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
-cargo xtask build web
+cargo xtask dev-build web
 npm --prefix web run typecheck:test
 npm --prefix web test
 ```
@@ -244,7 +244,7 @@ cargo xtask test-wasm
 
 ### Webの型検査
 
-初回と依存関係・SSDFの変更後は `cargo xtask build web` で依存パッケージとWASM・型定義を更新する。`cargo xtask build` でも同じ準備ができる。依存パッケージが導入済みで、`web/src/generated` の型定義が古い場合は `npm --prefix web run build:wasm` で再生成できる。
+初回と依存関係・SSDFの変更後は `cargo xtask dev-build web` で依存パッケージとWASM・型定義を更新する。`cargo xtask dev-build` でも同じ準備ができる。依存パッケージが導入済みで、`web/src/generated` の型定義が古い場合は `npm --prefix web run build:wasm` で再生成できる。
 
 Webの実装やテストを変更したら `npm --prefix web run typecheck:test` を実行する。[テスト用設定](../../web/tsconfig.test.json)はアプリの `strict` と `noEmit` を継承し、ES2024で `src`、`tests`（単体・E2E・ブラウザー試験と補助コード）、Web直下の `*.config.ts`、SSDF移行スクリプト、依存先の型定義を検査する。通常のWebビルドは[アプリ用設定](../../web/tsconfig.json)でES2023の互換性も確認する。
 
@@ -257,13 +257,13 @@ Webの実装やテストを変更したら `npm --prefix web run typecheck:test`
 ブラウザーから公開HTTPS入口を通る試験を一通り実行すると、fjallとPostgreSQLの両プロジェクトを検証できる。初回起動と同じビルド環境に加え、Chromium・Firefox・WebKitの3ブラウザー、メール配送試験用の `python3`、PostgreSQL試験用の `psql` が必要。PostgreSQLは起動済みのUTF-8の試験DBを用意し、接続とスキーマの作成ができる利用者のURLを `SOUSARC_TEST_DATABASE_URL` に設定する。以下のURLは接続先に合わせて置き換える。
 
 ```sh
-cargo xtask build
+cargo xtask dev-build
 (cd web && npx playwright install chromium firefox webkit)
 export SOUSARC_TEST_DATABASE_URL='postgresql://sousarc@localhost/sousarc_test'
 npm --prefix web run test:e2e
 ```
 
-試験は `target/debug` のサーバー実行ファイルと `web/dist` を使う。サーバーの出力先を変更した場合は `SOUSARC_BIN_DIR` を設定する。一時ディレクトリ、ポート、開発用証明書、配送試験で使うSMTP受信箱は試験が用意する。PostgreSQLでは作成した試験専用スキーマを終了時に削除し、fjallでは一時DBを使う。片方だけ実行する場合は `npm --prefix web run test:e2e -- --project=fjall` または `npm --prefix web run test:e2e -- --project=postgresql` を使う。fjallだけならPostgreSQLの準備は不要。[Playwright設定](../../web/playwright.config.ts)・[試験用サーバーの起動処理](../../web/tests/e2e/harness.ts)
+試験は `.sousarc/dev` から署名済みの実行ファイル、Web、ビルド情報と検証用の公開鍵を試験ごとに複製する。別の配備ルートを使う場合は `SOUSARC_ROOT_DIR` に絶対パスを設定する。一時ディレクトリ、ポート、開発用証明書、配送試験で使うSMTP受信箱は試験が用意する。PostgreSQLでは作成した試験専用スキーマを終了時に削除し、fjallでは一時DBを使う。片方だけ実行する場合は `npm --prefix web run test:e2e -- --project=fjall` または `npm --prefix web run test:e2e -- --project=postgresql` を使う。fjallだけならPostgreSQLの準備は不要。[Playwright設定](../../web/playwright.config.ts)・[試験用サーバーの起動処理](../../web/tests/e2e/harness.ts)
 
 [公開CIMDを使うOAuth試験](verify-external-api.md#public-cimd)は、一時URLの自動配信か既存の公開URLを指定した場合に実行する。辞書を使う場合は[MCP検索の準備](verify-external-api.md#辞書を使うmcp検索を確認する)を参照。
 

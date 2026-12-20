@@ -1,5 +1,73 @@
 # Web版の検証結果
 
+<a id="xtask-safety"></a>
+## xtask の設定値の保持と画面遷移（2026年12月20日）
+
+[分担と基点](orca.md#xtask-safety) ・ [編集手順](config.md#エディタで確認して保存する) ・ [メニューと再試行](deploy.md#メニューで操作する)
+
+統合コード `08f23e8` で `cargo test --frozen --workspace --no-fail-fast` は **584件成功、失敗0件、既定の除外16件**。除外は専用PostgreSQL、S3、辞書の実データなどを使う試験で、今回は実施していない。`cargo test --frozen -p xtask -- --test-threads=1` は単体127件、プレビュー10件、設定CLI 3件、更新12件の計152件成功。`cargo fmt --all -- --check`、`cargo clippy --frozen --workspace --all-targets --no-deps -- -D warnings`、`git diff --check` も成功した。
+
+| 確認対象 | 結果 |
+| --- | --- |
+| [表示の判定](../../crates/xtask/src/display.rs#L8)と[起動検査](../../crates/xtask/src/checks.rs#L116) | 署名付きの一時配備に架空の接続URLとSMTP・S3の変数名を設定した。設定検査と起動構成検査で5項目の設定キーと警告を確認し、CLI・TUIに架空の認証情報が出ないことを確認した。設定の構文・型エラー、TLS・辞書のパス、未知キー、動的な保存先名の表示も検査した。 |
+| [エディタ](../../crates/xtask/src/settings/editor.rs#L629) | 疑似端末でSMTPの2項目を開いてEnterで戻り保存。修正前は消失し、修正後は元のTOMLとバイト単位で一致した。単体試験で、非表示の保存先・プレフィックス、入力の取消、拒否した貼り付け、Ctrl+Uによる消去と保存先削除後の選択も確認した。 |
+| [メニュー](../../crates/xtask/src/menu/choices.rs#L14)と[選択処理](../../crates/xtask/src/tui/selection.rs#L5) | 項目の順序を反転しても終了、起動検査、対象、プロファイル、TLS項目の対応が変わらない。疑似端末でAuthorityのReleaseコンパイルと設定の作成を実行し、正常終了画面からホーム復帰、再検査、引数一覧、終了まで操作できた。 |
+| [再試行](../../crates/xtask/src/main.rs#L245) | 保存先を一時的にロックして失敗させ、解放後のEnterで承認済みの設定を保存した。元ファイルを外部で変更した場合は上書きしなかった。署名付きの一時配備の更新では、最初のコンパイルを失敗させ、元の設定の保持、再試行後のポートだけの変更、Releaseの継承と署名の再検証を確認した。 |
+
+試験はLinux上で一時ディレクトリと架空の設定を使用した。運用中の配備と実際のsystemdユニットは操作していない。[コードグラフ](../../graphify-out/GRAPH_REPORT.md)では変更したRustファイル31件を全て確認し、参照先の欠落は0件。既知のルート `Cargo.toml` の0ノード警告は下記のとおり。
+
+<a id="xtask-settings"></a>
+## ビルド・展開・設定編集と起動前検査（2026年12月20日）
+
+基点は `580c257`、統合コードは `9c4e28d`。[操作手順](deploy.md#メニューで操作する)・[設定の扱い](config.md#エディタで確認して保存する)・[分担とレビュー](orca.md#xtask-settings)
+
+**Rust の通常試験は555件成功、失敗0件、既定で除外される試験16件。** このうち xtask は単体98件、プレビュー10件、設定 CLI 3件、更新12件の計123件。xtask は直列でも再実行して全件成功した。コンパイル失敗時の保全試験は、意図的にエラーを起こす一時プロジェクトを使用する。
+
+| 対象 | 実施内容と結果 |
+| --- | --- |
+| 一括試験 | `cargo test --frozen --workspace --no-fail-fast`、`cargo test --frozen -p xtask -- --test-threads=1`、`cargo fmt --all -- --check`、`cargo clippy --frozen --workspace --all-targets --no-deps -- -D warnings` が成功 |
+| 個別試験 | 既定で除外されるうち、専用 PostgreSQL 18 で11件、ローカルの S3 互換ストレージで1件、実辞書を使う3件が成功。残る1件は通知の再起動試験から起動される子プロセス用 |
+| [コンパイル](../../crates/xtask/src/compile/standalone.rs) | 隔離したチェックアウトで `cargo xtask build all --out DIR` を Release と `--debug` で実行。両サーバー、SSDF・Lindera の WASM、テスト・補助実行ファイル39本を各出力先で確認。開発環境、設定、鍵、署名は作成されなかった |
+| Web と SSDF | Web 試験の型検査と単体試験590件が成功。`cargo xtask test-wasm` で Rust、WASM、ProseMirror 間の往復と保存要求の一致を確認 |
+| [設定の編集](../../crates/xtask/src/settings/editor/tests.rs) | 疑似端末で配備用と直下の両形式を作成・編集。共通上限、IPv6 とポート、DB 種別、環境変数名、検証方式の有効・無効、欠落項目の補完、厳格な節の未知キーに対する警告・削除の同意・中止・保存、許容するキーとコメントの保持を確認 |
+| [新規展開と更新](../../crates/xtask/tests/update.rs) | 新規展開の取消時は保存先が作成されず、更新の取消時は元の配備が不変。TUI で Authority だけを Debug 展開し、両サービスのある別の環境では共通上限を更新。Release 展開の更新では鍵・証明書・設定・データのハッシュが一致。両サーバーが Release で Web が Debug のときも個別に引き継ぎ、明示的な `--release` で Web を Release に変更できた |
+| 互換性 | `580c257` から作った署名付きの配備でビルド情報 v1 を検証できた。SSDF の対応版は不明と判定。更新後は v2 の両サーバーと Web が SSDF 9 に一致し、設定・鍵・証明書を保持 |
+| [Linux システム配備](../../scripts/test-system-deployment.sh) | ネットワークなしの使い捨てコンテナで Authority の展開、Content の追加、両サービスの更新を実行。TLS 配置前に起動構成検査が失敗し、配置と更新後に成功。権限、署名、改変拒否、HTTPS で画面 200・未認証 API 401 を確認 |
+| [systemd](../../crates/xtask/src/checks/systemd.rs) | 模擬コマンドでユーザー用・システム用のユニットの状態と、指定対象への `show` だけを実行することを確認。ホストの実ユニットは操作していない |
+| Windows | Linux 上で対象用の OpenSSL を一時ディレクトリに作成し、変更した9クレートで `cargo check --target x86_64-pc-windows-gnu --all-targets` が成功。Windows 実機での動作と ACL は未検証 |
+
+[コードグラフ](../../graphify-out/GRAPH_REPORT.md)を再生成し、変更したコードと各クレートのマニフェストが収録され、辺の参照先に欠落がないことを確認した。ルートの `Cargo.toml` に対する0ノードの警告は、独立した `[package]` を持たない仮想ワークスペースを Graphify がノードにしないため。基点でも同様だった。
+
+これより前の記録で開発配備に使った `cargo xtask build` は、現在の `cargo xtask dev-build` に相当する。
+
+<a id="deployment-layout"></a>
+## サービス別のビルドと配備（2026年12月19日）
+
+[配備と更新の手順](deploy.md) ・ [ディレクトリとビルド情報](deployment-layout.md) ・ [移行試行](deployment-migration.md) ・ [Orca の分担](orca.md#deployment-layout)
+
+基点は `1f7804f`。リリース版の更新とブラウザー試験には `2155fa7` の署名済み配備を使用した。既存のサービスの停止、入れ替え、ホストの `/` への適用は行っていない。
+
+実際の分割ビルドでは、まず Authority のみをリリース版で作成した。次に Content と Web をデバッグ版で同じルートに追加し、既存の実行ファイル・JSON・マニフェスト・署名鍵・開発用 TLS が変わらないことを確認した。続けて `807b28c` で対象もプロファイルも指定せずに `update` を実行したところ、3つの成果物のコミットは揃い、各プロファイルが維持された。
+
+| 検証対象 | 結果 |
+| --- | --- |
+| Rust | `cargo test --locked --workspace` は486件成功、通常対象外16件。うち PostgreSQL とローカルの S3 互換ストレージを使う12件、実辞書を使う3件を別途実行して成功。残る1件は通知の実プロセス再開試験から起動する子プロセス用。書式検査と全ターゲットの Clippy（警告をエラーとして扱う）も成功 |
+| Web・WASM | Node.js 590件成功。テストの型検査、リリース版 Web ビルド、`cargo xtask test-wasm`、WASM 向け Clippy が成功 |
+| [個別・一括ビルドと更新](../../crates/xtask/tests/update.rs) | 両サービスのコンパイル対象、Web とサーバーの分割、共通鍵・初期設定の再利用、プロファイルの保持、同じ配備先への並行操作の拒否を検証。専用ルートの実リリース更新では、設定・鍵・原本領域と共通アセットに置いた確認用ファイルの SHA-256 が更新前後で一致 |
+| 起動時の検証 | 両実行ファイルとも `--build-info` と配備した JSON が完全一致。ルート移設後、環境変数と明示引数の優先順、TLS での通信を検査。JSON、署名、マニフェスト、Web の改変をそれぞれ DB 初期化前に拒否。ビルド情報を名前付きパイプに差し替えた場合も読み込みを拒否 |
+| [Linux のシステム配備](../../scripts/test-system-deployment.sh) | ネットワークなしの使い捨てコンテナで Authority 単独、Content 追加、両方の更新を実施。権限、設定と署名鍵の保持、変更した準備物の拒否、誤った実行ユーザーでの起動拒否を確認。既定の `/` で HTTPS が画面 200、未認証 API 401 を返し、Fjall のディレクトリは 0700、ファイルは 0600 |
+| [プレビュー](../../crates/xtask/tests/preview_startup.rs) | systemd と HTTPS 応答を模した隔離試験10件成功。異なるルートのユニットの保護、プロファイルの維持、起動・応答確認の失敗時の復元を確認。実際の systemd ユニットは操作していない |
+| Windows | `x86_64-pc-windows-gnu` 向けに `xtask`、`sousarc-layout`、`sousarc-authority`、`sousarc-content` の `cargo check --all-targets` が成功。Windows 上の実行と ACL は未検証 |
+
+### ブラウザーによる再確認
+
+**全体試験は605件成功、失敗0件、スキップ5件。** [両 DB のブラウザー試験](run.md#公開httpsのe2eを両方のdbで実行する) で `SOUSARC_TEST_IMAGE_LIMITS=1` を設定し、S3 互換の試験にはローカルの Moto を使用した。スキップは[公開 CIMD](verify-external-api.md#public-cimd) の4件と、[Fjall に限定したリンク操作](../../web/tests/e2e/document-links.spec.ts#L192) の PostgreSQL 分。外部への公開は行っていない。
+
+別途、移設した配備ルートで TLS のホスト名と CA を検証しながら画面とアセットを取得し、`frontend` の全134ファイルとバイト単位で一致することを確認した。以下の再試験と辞書を使った試験は全体試験の件数に含めていない。
+
+- [ログアウト後に文書を開く試験](../../web/tests/e2e/ui.spec.ts#L274) は、画面遷移前にログイン欄が表示されることを確認する。別タブからのログアウト中に文書 API が 401 を返す場合、認証切れ処理が再読み込みを先に行い、通知が失われることも確認した。[下書き消去の完了待ち](../../web/src/auth/Account.tsx#L199) を共有する修正後、[再現試験](../../web/tests/e2e/editor.spec.ts#L2476) と既存の2件を両 DB で5回ずつ実行し、30件成功した。
+- [実辞書を使う検索](verify-external-api.md#辞書を使うmcp検索を確認する) は IPADIC と IPADIC-NEologd を Authority と Content の両方に配置。Fjall と PostgreSQL で MCP・REST の検索結果とブラウザー表示を照合し、4通りで各2件、計8件成功した。
+
 <a id="mcp-warnings-cimd"></a>
 ## API検証画面の分割・試験環境の警告・公開CIMD（2026年12月19日）
 

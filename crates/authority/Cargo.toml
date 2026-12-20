@@ -3,14 +3,20 @@ name = "sousarc-authority"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "sousarc-authority-server"
+path = "src/main.rs"
+
 [dependencies]
+sousarc-config.workspace = true
 sousarc-images = { path = "../images" }
 sousarc-mcp = { path = "../mcp" }
 async-trait.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 axum-server = { version = "0.9", features = ["tls-rustls-no-provider"] }
-clap = { version = "4", features = ["derive"] }
+clap.workspace = true
+sousarc-layout.workspace = true
 serde.workspace = true
 sousarc-auth = { path = "../auth" }
 sousarc-documents = { path = "../documents" }
@@ -28,3 +34,6 @@ serde_json.workspace = true
 tower = { version = "0.5", features = ["util"] }
 uuid.workspace = true
 whoami = { version = "1.6", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"

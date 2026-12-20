@@ -1,94 +1,206 @@
 use crate::{
-  RollbackFailed, certs, check_absent, interactive, tui, wizard,
+  RollbackFailed, certs, check_absent, interactive,
+  settings::Revision, tui, wizard,
 };
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, ensure};
+use sousarc_layout::{Layout, Role, absolute_root, check_path};
 use std::{
   fs,
-  io::{self, Write},
+  io::{self, ErrorKind, Write},
   path::{Path, PathBuf},
 };
-use tempfile::NamedTempFile;
 use toml::{Table, Value};
 
 const LOCAL_EXAMPLE: &str =
   include_str!("../../../examples/local.toml");
 
-pub(crate) const DEFAULT_DIR: &str = "target/local-config";
-pub(crate) const DEFAULT_DB_ENV: &str = "SOUSARC_DATABASE_URL";
+pub(crate) use sousarc_config::DEFAULT_DB_ENV;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Certificates {
+  #[default]
   Existing,
   Generate,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Database {
+  #[default]
   Fjall,
   Postgres,
 }
 
+// The numbers are part of the line-oriented gen-config interface.
+#[derive(Clone, Copy)]
+pub(crate) struct Choice<T> {
+  pub(crate) id: T,
+  pub(crate) number: usize,
+  pub(crate) label: &'static str,
+  pub(crate) line_label: Option<&'static str>,
+}
+
+pub(crate) const DATABASES: [Choice<Database>; 2] = [
+  Choice {
+    id: Database::Fjall,
+    number: 1,
+    label: "Fjall（配備ルート内の DB）",
+    line_label: None,
+  },
+  Choice {
+    id: Database::Postgres,
+    number: 2,
+    label: "PostgreSQL",
+    line_label: None,
+  },
+];
+
+pub(crate) const TLS_MODES: [Choice<Certificates>; 2] = [
+  Choice {
+    id: Certificates::Existing,
+    number: 1,
+    label: "既存の PEM ファイルを使う",
+    line_label: Some("既存の PEM ファイルのパスを指定"),
+  },
+  Choice {
+    id: Certificates::Generate,
+    number: 2,
+    label: "localhost 用の証明書を各サービスの tls/ に生成する",
+    line_label: Some(
+      "localhost 用の開発証明書と秘密鍵を各サービスの tls/ に生成",
+    ),
+  },
+];
+
 impl Database {
   pub(crate) fn table(self, value: String) -> Value {
-    let (driver, key) = match self {
-      Self::Fjall => ("fjall", "path"),
-      Self::Postgres => ("postgresql", "url_env"),
+    let driver = match self {
+      Self::Fjall => "fjall",
+      Self::Postgres => "postgresql",
     };
-    Value::Table(Table::from_iter([
-      ("driver".into(), Value::String(driver.into())),
-      (key.into(), Value::String(value)),
-    ]))
+    let mut table = Table::from_iter([(
+      "driver".into(),
+      Value::String(driver.into()),
+    )]);
+    if self == Self::Postgres {
+      table.insert("url_env".into(), Value::String(value));
+    }
+    Value::Table(table)
   }
 }
 
-pub(crate) const TLS_FIELDS: [(&str, &str, &str); 8] = [
-  ("authority", "cert", "権威サーバーの TLS 証明書"),
-  ("authority", "key", "権威サーバーの秘密鍵"),
-  (
-    "authority",
-    "client_ca",
-    "権威がクライアント証明書を検証する CA",
-  ),
-  (
-    "content",
-    "cert",
-    "ブラウザーに提示するコンテンツサーバーの TLS 証明書",
-  ),
-  ("content", "key", "コンテンツサーバーの HTTPS 用秘密鍵"),
-  (
-    "content",
-    "authority_ca",
-    "コンテンツが権威のサーバー証明書を検証する CA",
-  ),
-  (
-    "content",
-    "client_cert",
-    "コンテンツが権威に提示するクライアント証明書",
-  ),
-  (
-    "content",
-    "client_key",
-    "クライアント証明書に対応する秘密鍵",
-  ),
+#[derive(
+  Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord,
+)]
+pub(crate) enum TlsField {
+  AuthorityCert,
+  AuthorityKey,
+  ClientCa,
+  WebCert,
+  WebKey,
+  AuthorityCa,
+  ClientCert,
+  ClientKey,
+}
+
+// Prompt order only. The settings editor and both generators resolve
+// each field independently of its position.
+pub(crate) const TLS_FIELDS: [TlsField; 8] = [
+  TlsField::AuthorityCert,
+  TlsField::AuthorityKey,
+  TlsField::ClientCa,
+  TlsField::WebCert,
+  TlsField::WebKey,
+  TlsField::AuthorityCa,
+  TlsField::ClientCert,
+  TlsField::ClientKey,
 ];
 
-pub(crate) fn tls_path_mut<'a>(
-  authority: &'a mut Table,
-  content: &'a mut Table,
-  section: &str,
-  key: &str,
-) -> Result<&'a mut Value> {
-  let config = if section == "authority" {
-    authority
-  } else {
-    content
-  };
-  config
-    .get_mut(section)
-    .and_then(|table| table.get_mut(key))
-    .with_context(|| {
-      format!("Missing TLS setting {section}.{key}")
-    })
+pub(crate) struct TlsSpec {
+  pub(crate) role: Role,
+  pub(crate) key: &'static str,
+  pub(crate) label: &'static str,
+  pub(crate) default: &'static str,
+}
+
+impl TlsField {
+  pub(crate) fn spec(self) -> TlsSpec {
+    let (role, key, label, default) = match self {
+      Self::AuthorityCert => (
+        Role::Authority,
+        "cert",
+        "権威サーバーの TLS 証明書",
+        "tls/authority.pem",
+      ),
+      Self::AuthorityKey => (
+        Role::Authority,
+        "key",
+        "権威サーバーの秘密鍵",
+        "tls/authority.key",
+      ),
+      Self::ClientCa => (
+        Role::Authority,
+        "client_ca",
+        "権威がクライアント証明書を検証する CA",
+        "tls/client-ca.pem",
+      ),
+      Self::WebCert => (
+        Role::Content,
+        "cert",
+        "ブラウザーに提示するコンテンツサーバーの TLS 証明書",
+        "tls/web.pem",
+      ),
+      Self::WebKey => (
+        Role::Content,
+        "key",
+        "コンテンツサーバーの HTTPS 用秘密鍵",
+        "tls/web.key",
+      ),
+      Self::AuthorityCa => (
+        Role::Content,
+        "authority_ca",
+        "コンテンツが権威のサーバー証明書を検証する CA",
+        "tls/authority-ca.pem",
+      ),
+      Self::ClientCert => (
+        Role::Content,
+        "client_cert",
+        "コンテンツが権威に提示するクライアント証明書",
+        "tls/client.pem",
+      ),
+      Self::ClientKey => (
+        Role::Content,
+        "client_key",
+        "クライアント証明書に対応する秘密鍵",
+        "tls/client.key",
+      ),
+    };
+    TlsSpec {
+      role,
+      key,
+      label,
+      default,
+    }
+  }
+}
+
+impl TlsSpec {
+  pub(crate) fn path_mut<'a>(
+    &self,
+    authority: &'a mut Table,
+    content: &'a mut Table,
+  ) -> Result<&'a mut Value> {
+    let config = match self.role {
+      Role::Authority => authority,
+      Role::Content => content,
+    };
+    let section = self.role.name();
+    config
+      .get_mut(section)
+      .and_then(|table| table.get_mut(self.key))
+      .with_context(|| {
+        format!("Missing TLS setting {section}.{}", self.key)
+      })
+  }
 }
 
 pub(crate) fn valid_env_name(name: &str) -> bool {
@@ -100,12 +212,45 @@ pub(crate) fn valid_env_name(name: &str) -> bool {
     })
 }
 
+// A missing file is acceptable during initial installation. Links and other
+// file types at a managed location are errors, including in its ancestors.
+pub(crate) fn regular_file_exists(path: &Path) -> Result<bool> {
+  check_path(path)?;
+  match fs::symlink_metadata(path) {
+    Ok(metadata) => {
+      ensure!(
+        metadata.is_file(),
+        "Expected a regular file: {}",
+        path.display()
+      );
+      Ok(true)
+    }
+    Err(error) if error.kind() == ErrorKind::NotFound => {
+      Ok(false)
+    }
+    Err(error) => Err(error)
+      .with_context(|| format!("Check {}", path.display())),
+  }
+}
+
+fn standalone_root(dir: &Path) -> Result<PathBuf> {
+  let dir = absolute_root(dir)?;
+  crate::compile::outside_build_output(&dir)?;
+  ensure!(
+    dir.parent().is_some(),
+    "gen-config cannot write directly to the system root"
+  );
+  Ok(dir)
+}
+
 pub(crate) fn check_output_paths(
   dir: &Path,
 ) -> Result<[PathBuf; 2]> {
+  let dir = standalone_root(dir)?;
   let paths =
-    [dir.join("authority.toml"), dir.join("content.toml")];
+    Role::ALL.map(|role| Layout::new(&dir, role).config());
   for path in &paths {
+    check_path(path)?;
     check_absent(path)?;
   }
   Ok(paths)
@@ -124,13 +269,15 @@ pub(crate) fn generate(
     return tui::run_job(
       &mut form,
       |form, action| match action {
-        wizard::Navigation::Save => form.save(),
-        _ => Ok(()),
+        wizard::Navigation::Save => {
+          form.save().map(|()| tui::Flow::Done)
+        }
+        _ => Ok(tui::Flow::Cancel),
       },
     );
   }
   check_output_paths(dir)?;
-  let (mut authority, mut content) = tables(root)?;
+  let (mut authority, mut content) = tables()?;
   let certificates = if interactive {
     let Some(choice) = interactive::configure(
       io::stdin().lock(),
@@ -143,7 +290,7 @@ pub(crate) fn generate(
     };
     choice
   } else {
-    Certificates::Existing
+    Certificates::default()
   };
   write(dir, certificates, &authority, &content)
 }
@@ -154,66 +301,280 @@ pub(crate) fn write(
   authority: &Table,
   content: &Table,
 ) -> Result<()> {
-  let [authority_path, content_path] = check_output_paths(dir)?;
-  fs::create_dir_all(dir).with_context(|| {
-    format!("Create configuration directory {}", dir.display())
-  })?;
-  let authority = stage(dir, authority)?;
-  let content = stage(dir, content)?;
+  let dir = standalone_root(dir)?;
+  let destinations = check_output_paths(&dir)?;
+  // Stay on the destination filesystem, even when the root itself has
+  // yet to be created. Publish only after every file is prepared.
+  let mut ancestor = dir.as_path();
+  while !ancestor.try_exists()? {
+    ancestor = ancestor
+      .parent()
+      .context("No existing parent directory")?;
+  }
+  let stage = tempfile::Builder::new()
+    .prefix(".gen-config.")
+    .tempdir_in(ancestor)?;
+  certs::restrict_stage(stage.path())?;
+  // Publish the two configuration files first to claim the new settings.
+  // A concurrent generator cannot reuse certificates from a transaction
+  // that subsequently rolls them back on a configuration collision.
+  let mut files = Vec::new();
+  for (role, settings) in
+    [(Role::Authority, authority), (Role::Content, content)]
+  {
+    files.push(stage_config(stage.path(), role, settings)?);
+  }
+  if certificates == Certificates::Generate {
+    files.extend(certs::stage_development(
+      &dir,
+      stage.path(),
+      true,
+    )?);
+  }
+  publish(stage.path(), &dir, &files)?;
+  if certificates == Certificates::Generate {
+    println!(
+      "ブラウザーで信頼する開発用 CA: {}",
+      crate::display::path(
+        &Layout::new(&dir, Role::Content)
+          .tls()
+          .join("public-ca.pem")
+      )
+    );
+  }
+  for path in destinations {
+    println!("Generated {}", crate::display::path(&path));
+  }
+  Ok(())
+}
 
-  authority
-    .persist_noclobber(&authority_path)
-    .with_context(|| {
-      format!("Write {}", authority_path.display())
-    })?;
-  if let Err(error) = content.persist_noclobber(&content_path) {
-    if let Err(restore) = fs::remove_file(&authority_path) {
+/// Populate an installer's private stage with new settings only. Its
+/// transaction owns final placement, permissions and rollback.
+pub(crate) fn stage_defaults(
+  existing: &Path,
+  stage: &Path,
+  roles: &[Role],
+  development: bool,
+) -> Result<()> {
+  let existing = absolute_root(existing)?;
+  let stage = absolute_root(stage)?;
+  ensure!(
+    existing != stage && stage.is_dir(),
+    "Expected a separate staging directory"
+  );
+  let mut pending = Vec::new();
+  for role in Role::ALL {
+    if roles.contains(&role)
+      && !regular_file_exists(
+        &Layout::new(&existing, role).config(),
+      )?
+    {
+      let path = Layout::new(&stage, role).config();
+      check_path(&path)?;
+      check_absent(&path)?;
+      pending.push(role);
+    }
+  }
+  let (authority, content) = tables()?;
+  if development && !roles.is_empty() {
+    // gen-config can precede a build. Issue the paired development
+    // certificates if any new role still uses the managed TLS paths.
+    let mut issue = !pending.is_empty();
+    for &role in roles {
+      if issue {
+        break;
+      }
+      let path = Layout::new(&existing, role).config();
+      let text = fs::read_to_string(path)?;
+      issue = uses_development_tls(&text, role);
+    }
+    certs::stage_development(&existing, &stage, issue)?;
+  }
+  if pending.is_empty() {
+    return Ok(());
+  }
+  for role in pending {
+    let settings = match role {
+      Role::Authority => &authority,
+      Role::Content => &content,
+    };
+    stage_config(&stage, role, settings)?;
+  }
+  Ok(())
+}
+
+fn uses_development_tls(text: &str, role: Role) -> bool {
+  text.parse::<Table>().is_ok_and(|settings| {
+    TLS_FIELDS
+      .into_iter()
+      .map(TlsField::spec)
+      .filter(|spec| spec.role == role)
+      .all(|spec| {
+        settings
+          .get(role.name())
+          .and_then(|t| t.get(spec.key))
+          .and_then(Value::as_str)
+          == Some(spec.default)
+      })
+  })
+}
+
+/// Stage the accepted TOML bytes, including edits to pre-generated
+/// settings. As with development builds, only a new service can
+/// request issuance of the paired development certificates.
+pub(crate) fn stage_revisions(
+  existing: &Path,
+  stage: &Path,
+  revisions: &[Revision],
+  fresh: &[Role],
+  development: bool,
+) -> Result<()> {
+  if development && !fresh.is_empty() {
+    let issue = revisions.iter().any(|revision| {
+      let role = revision.source.role;
+      fresh.contains(&role)
+        && uses_development_tls(&revision.text, role)
+    });
+    certs::stage_development(existing, stage, issue)?;
+  }
+  for revision in revisions.iter().filter(|r| r.changed()) {
+    stage_config_text(
+      stage,
+      revision.source.role,
+      &revision.text,
+    )?;
+  }
+  Ok(())
+}
+
+fn stage_config(
+  stage: &Path,
+  role: Role,
+  settings: &Table,
+) -> Result<PathBuf> {
+  stage_config_text(
+    stage,
+    role,
+    &toml::to_string_pretty(settings)?,
+  )
+}
+
+fn stage_config_text(
+  stage: &Path,
+  role: Role,
+  text: &str,
+) -> Result<PathBuf> {
+  let path = Layout::new(stage, role).config();
+  check_path(&path)?;
+  fs::create_dir_all(
+    path
+      .parent()
+      .context("Missing configuration directory")?,
+  )?;
+  let mut options = fs::OpenOptions::new();
+  options.write(true).create_new(true);
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::OpenOptionsExt;
+    options.mode(0o640);
+  }
+  let mut file = options
+    .open(&path)
+    .with_context(|| format!("Create {}", path.display()))?;
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    // The staged file is private. Set the exact final mode even with umask 077.
+    file.set_permissions(fs::Permissions::from_mode(0o640))?;
+  }
+  file
+    .write_all(text.as_bytes())
+    .with_context(|| format!("Write {}", path.display()))?;
+  Ok(path)
+}
+
+pub(crate) fn create_dirs(
+  path: &Path,
+  created: &mut Vec<PathBuf>,
+) -> Result<()> {
+  check_path(path)?;
+  if path.try_exists()? {
+    ensure!(
+      path.is_dir(),
+      "Expected a directory: {}",
+      path.display()
+    );
+    return Ok(());
+  }
+  create_dirs(
+    path.parent().context("Missing parent directory")?,
+    created,
+  )?;
+  crate::build::create_private_dir(path)
+    .with_context(|| format!("Create {}", path.display()))?;
+  created.push(path.to_owned());
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(
+      path,
+      fs::Permissions::from_mode(0o750),
+    )?;
+  }
+  Ok(())
+}
+
+fn publish(
+  stage: &Path,
+  dir: &Path,
+  files: &[PathBuf],
+) -> Result<()> {
+  let mut created_dirs = Vec::new();
+  let mut published = Vec::new();
+  let result: Result<()> = (|| {
+    for source in files {
+      let dest = dir.join(source.strip_prefix(stage)?);
+      create_dirs(
+        dest
+          .parent()
+          .context("Missing configuration directory")?,
+        &mut created_dirs,
+      )?;
+      check_path(&dest)?;
+      fs::hard_link(source, &dest).with_context(|| {
+        format!("Publish {}", dest.display())
+      })?;
+      published.push(dest);
+    }
+    Ok(())
+  })();
+  if let Err(error) = result {
+    let mut failures = Vec::new();
+    for path in published.iter().rev() {
+      if let Err(cleanup) = fs::remove_file(path) {
+        failures.push(format!("{}: {cleanup}", path.display()));
+      }
+    }
+    for path in created_dirs.iter().rev() {
+      if let Err(cleanup) = fs::remove_dir(path) {
+        failures.push(format!("{}: {cleanup}", path.display()));
+      }
+    }
+    if !failures.is_empty() {
       return Err(
         anyhow!(
-          "Write {}: {}; remove newly generated {}: {restore}",
-          content_path.display(),
-          error.error,
-          authority_path.display()
+          "{error:#}; remove newly generated settings: {}",
+          failures.join(", ")
         )
         .context(RollbackFailed),
       );
     }
-    return Err(error).with_context(|| {
-      format!("Write {}", content_path.display())
-    });
+    return Err(error);
   }
-
-  if certificates == Certificates::Generate {
-    let cert_dir = dir.join("certs");
-    if let Err(error) = certs::generate(&cert_dir) {
-      let mut failures = Vec::new();
-      for path in [&content_path, &authority_path] {
-        if let Err(cleanup) = fs::remove_file(path) {
-          failures
-            .push(format!("{}: {cleanup}", path.display()));
-        }
-      }
-      if !failures.is_empty() {
-        return Err(anyhow!(
-          "Generate development certificates: {error:#}; remove new configuration files: {}",
-          failures.join(", ")
-        ).context(RollbackFailed));
-      }
-      return Err(
-        error.context("Generate development certificates"),
-      );
-    }
-    println!(
-      "ブラウザーで信頼する開発用 CA: {}",
-      cert_dir.join("public-ca.pem").display()
-    );
-  }
-  println!("Generated {}", authority_path.display());
-  println!("Generated {}", content_path.display());
   Ok(())
 }
 
-pub(crate) fn tables(root: &Path) -> Result<(Table, Table)> {
+pub(crate) fn tables() -> Result<(Table, Table)> {
   let mut example: Table = toml::from_str(LOCAL_EXAMPLE)
     .context("Read defaults from examples/local.toml")?;
   let mut authority = Table::new();
@@ -241,41 +602,15 @@ pub(crate) fn tables(root: &Path) -> Result<(Table, Table)> {
     "max_upload_bytes".into(),
     max_upload_bytes.clone(),
   )]);
-  let mut web = example
+  let web = example
     .remove("content")
     .context("Missing [content] in examples/local.toml")?;
-  let ui_dir = root.join("web/dist");
-  let ui_dir = ui_dir.to_str().context(
-    "The Web directory path must be valid UTF-8 for TOML",
-  )?;
-  web
-    .as_table_mut()
-    .context("[content] must be a TOML table")?
-    .insert("ui_dir".into(), Value::String(ui_dir.into()));
   let content = Table::from_iter([
     ("content".into(), web),
     ("authority".into(), Value::Table(limits)),
     ("images".into(), Value::Table(image_limits)),
   ]);
   Ok((authority, content))
-}
-
-fn stage(dir: &Path, config: &Table) -> Result<NamedTempFile> {
-  let mut file =
-    NamedTempFile::new_in(dir).with_context(|| {
-      format!(
-        "Create temporary configuration in {}",
-        dir.display()
-      )
-    })?;
-  let text = toml::to_string_pretty(config)?;
-  file.write_all(text.as_bytes()).with_context(|| {
-    format!(
-      "Write temporary configuration in {}",
-      dir.display()
-    )
-  })?;
-  Ok(file)
 }
 
 #[cfg(test)]
@@ -290,11 +625,12 @@ mod tests {
     let dest = dir.path().join("local config");
     generate(&root, &dest, false)?;
 
-    let authority: Table = toml::from_str(
-      &fs::read_to_string(dest.join("authority.toml"))?,
-    )?;
+    let authority: Table =
+      toml::from_str(&fs::read_to_string(
+        Layout::new(&dest, Role::Authority).config(),
+      )?)?;
     let content: Table = toml::from_str(&fs::read_to_string(
-      dest.join("content.toml"),
+      Layout::new(&dest, Role::Content).config(),
     )?)?;
     assert_eq!(authority.len(), 4);
     assert_eq!(
@@ -311,7 +647,7 @@ mod tests {
     );
     assert_eq!(
       authority["authority"]["cert"].as_str(),
-      Some("certs/authority.pem")
+      Some("tls/authority.pem")
     );
     assert_eq!(
       authority["authority"]["session_idle_seconds"]
@@ -360,10 +696,7 @@ mod tests {
       storages["local"]["kind"].as_str(),
       Some("filesystem")
     );
-    assert_eq!(
-      storages["local"]["root"].as_str(),
-      Some("resources/images")
-    );
+    assert!(storages["local"].get("root").is_none());
     let content_images = content["images"].as_table().unwrap();
     assert_eq!(content_images.len(), 1);
     assert_eq!(
@@ -372,19 +705,22 @@ mod tests {
     );
     assert_eq!(
       content["content"]["cert"].as_str(),
-      Some("certs/web.pem")
+      Some("tls/web.pem")
     );
-    assert_eq!(
-      Path::new(content["content"]["ui_dir"].as_str().unwrap()),
-      root.join("web/dist")
+    assert!(content["content"].get("ui_dir").is_none());
+    assert!(content["content"].get("handle_store").is_none());
+    assert!(authority["storage"].get("path").is_none());
+    assert!(
+      !Layout::new(&dest, Role::Authority).tls().exists()
     );
+    assert!(!Layout::new(&dest, Role::Content).tls().exists());
     Ok(())
   }
 
   #[test]
   fn wizard_maps_postgres_and_each_tls_identity() -> Result<()>
   {
-    let (mut authority, mut content) = tables(Path::new("."))?;
+    let (mut authority, mut content) = tables()?;
     let answers = b"2\npostgresql://localhost/db\nAPP_DATABASE_URL\n1\na.crt\na.key\nclients.ca\nweb.crt\nweb.key\nauth.ca\nmtls.crt\nmtls.key\n";
     let mode = interactive::configure(
       &answers[..],
@@ -431,14 +767,423 @@ mod tests {
   fn leaves_existing_config_and_does_not_generate_a_partial_pair()
   -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let content = dir.path().join("content.toml");
+    let content =
+      Layout::new(dir.path(), Role::Content).config();
+    fs::create_dir_all(content.parent().unwrap())?;
     fs::write(&content, "existing content config")?;
     assert!(generate(dir.path(), dir.path(), false).is_err());
     assert_eq!(
       fs::read_to_string(content)?,
       "existing content config"
     );
-    assert!(!dir.path().join("authority.toml").exists());
+    assert!(
+      !Layout::new(dir.path(), Role::Authority)
+        .config()
+        .exists()
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn production_stage_preserves_existing_config_and_only_adds_selected_roles()
+  -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let existing = scratch.path().join("deployment");
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    stage_defaults(
+      &existing,
+      stage.path(),
+      &[Role::Content],
+      false,
+    )?;
+    let content = Layout::new(stage.path(), Role::Content);
+    assert!(content.config().is_file());
+    assert!(!content.tls().exists());
+    assert!(
+      !Layout::new(stage.path(), Role::Authority)
+        .config_dir()
+        .exists()
+    );
+    assert!(!existing.exists());
+
+    let installed = Layout::new(&existing, Role::Content);
+    fs::create_dir_all(installed.config_dir())?;
+    fs::write(installed.config(), "operator settings")?;
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    stage_defaults(
+      &existing,
+      stage.path(),
+      &[Role::Content],
+      true,
+    )?;
+    assert_eq!(fs::read_dir(stage.path())?.count(), 0);
+    stage_defaults(&existing, stage.path(), &Role::ALL, false)?;
+    assert_eq!(
+      fs::read_to_string(installed.config())?,
+      "operator settings"
+    );
+    assert!(
+      !Layout::new(stage.path(), Role::Content)
+        .config()
+        .exists()
+    );
+    assert!(
+      Layout::new(stage.path(), Role::Authority)
+        .config()
+        .is_file()
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn a_partial_tls_set_is_diagnosed_without_generating_files()
+  -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let existing = scratch.path().join("deployment");
+    let first = Layout::new(&existing, Role::Authority)
+      .tls()
+      .join("authority.pem");
+    fs::create_dir_all(first.parent().unwrap())?;
+    fs::write(&first, "existing certificate")?;
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    let error =
+      stage_defaults(&existing, stage.path(), &Role::ALL, true)
+        .unwrap_err();
+    assert!(
+      error
+        .to_string()
+        .contains("Incomplete development TLS set")
+    );
+    assert!(error.to_string().contains("client.key"));
+    assert_eq!(
+      fs::read_to_string(first)?,
+      "existing certificate"
+    );
+    assert_eq!(fs::read_dir(stage.path())?.count(), 0);
+    let (authority, content) = tables()?;
+    assert!(
+      write(
+        &existing,
+        Certificates::Generate,
+        &authority,
+        &content
+      )
+      .is_err()
+    );
+    assert!(
+      !Layout::new(&existing, Role::Authority)
+        .config()
+        .exists()
+    );
+    assert!(
+      !Layout::new(&existing, Role::Content).config().exists()
+    );
+    // A partial set is also an error when the requested role already
+    // has its configuration.
+    let installed = Layout::new(&existing, Role::Authority);
+    fs::write(installed.config(), "operator settings")?;
+    let error = stage_defaults(
+      &existing,
+      stage.path(),
+      &[Role::Authority],
+      true,
+    )
+    .unwrap_err();
+    assert!(
+      error
+        .to_string()
+        .contains("Incomplete development TLS set")
+    );
+    assert_eq!(fs::read_dir(stage.path())?.count(), 0);
+    Ok(())
+  }
+
+  #[test]
+  fn accepted_development_settings_use_final_tls_paths()
+  -> Result<()> {
+    use crate::settings::Source;
+
+    let scratch = tempfile::tempdir()?;
+    let existing = scratch.path().join("deployment");
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    let (defaults, _) = tables()?;
+    let original = toml::to_string_pretty(&defaults)?;
+    let layout = Layout::new(&existing, Role::Authority);
+    fs::create_dir_all(layout.tls())?;
+    fs::write(layout.config(), &original)?;
+    let custom = layout.tls().join("custom.key");
+    fs::write(&custom, "custom material")?;
+    let mut edited = defaults.clone();
+    edited["authority"]["key"] =
+      Value::String("tls/custom.key".into());
+    let revision = Revision {
+      source: Source::at_root(&existing, Role::Authority)?,
+      text: toml::to_string_pretty(&edited)?,
+    };
+    stage_revisions(
+      &existing,
+      stage.path(),
+      &[revision],
+      &[Role::Authority],
+      true,
+    )?;
+    let staged = Layout::new(stage.path(), Role::Authority);
+    assert_eq!(fs::read_to_string(layout.config())?, original);
+    assert_eq!(fs::read_to_string(&custom)?, "custom material");
+    assert!(!staged.tls().exists());
+    assert_eq!(
+      fs::read_to_string(staged.config())?.parse::<Table>()?,
+      edited
+    );
+
+    // Even accepting custom paths does not replace an incomplete managed
+    // TLS suite. The original revision and certificate survive the failure.
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    let managed = layout.tls().join("authority.pem");
+    fs::write(&managed, "original certificate")?;
+    let revision = Revision {
+      source: Source::at_root(&existing, Role::Authority)?,
+      text: toml::to_string_pretty(&edited)?,
+    };
+    let error = stage_revisions(
+      &existing,
+      stage.path(),
+      &[revision],
+      &[Role::Authority],
+      true,
+    )
+    .unwrap_err();
+    assert!(
+      error
+        .to_string()
+        .contains("Incomplete development TLS set")
+    );
+    assert_eq!(
+      fs::read_to_string(managed)?,
+      "original certificate"
+    );
+    assert_eq!(fs::read_dir(stage.path())?.count(), 0);
+
+    // A new settings document retaining the default TLS paths requests the
+    // paired issuance, even for a single selected service.
+    let new_root = scratch.path().join("new");
+    let revision = Revision {
+      source: Source::at_root(&new_root, Role::Authority)?,
+      text: original,
+    };
+    stage_revisions(
+      &new_root,
+      stage.path(),
+      &[revision],
+      &[Role::Authority],
+      true,
+    )?;
+    assert!(
+      Layout::new(stage.path(), Role::Authority)
+        .tls()
+        .join("authority.key")
+        .is_file()
+    );
+    assert!(
+      Layout::new(stage.path(), Role::Content)
+        .tls()
+        .join("client.key")
+        .is_file()
+    );
+    assert!(!new_root.exists());
+    Ok(())
+  }
+
+  #[test]
+  fn development_stage_issues_one_set_for_both_roles_and_reuses_it()
+  -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let existing = scratch.path().join("deployment");
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    stage_defaults(
+      &existing,
+      stage.path(),
+      &[Role::Authority],
+      true,
+    )?;
+    let authority = Layout::new(stage.path(), Role::Authority);
+    let content = Layout::new(stage.path(), Role::Content);
+    assert!(authority.config().is_file());
+    assert!(!content.config().exists());
+    assert!(!authority.db().exists());
+    assert!(!content.db().exists());
+    assert!(!existing.exists());
+    let mut files = vec![authority.config()];
+    for layout in [&authority, &content] {
+      let tls = layout.tls();
+      for entry in fs::read_dir(tls)? {
+        files.push(entry?.path());
+      }
+    }
+    assert_eq!(files.len(), 10);
+    for (ca, cert, purpose) in [
+      (
+        content.tls().join("authority-ca.pem"),
+        authority.tls().join("authority.pem"),
+        "sslserver",
+      ),
+      (
+        authority.tls().join("client-ca.pem"),
+        content.tls().join("client.pem"),
+        "sslclient",
+      ),
+      (
+        content.tls().join("public-ca.pem"),
+        content.tls().join("web.pem"),
+        "sslserver",
+      ),
+    ] {
+      let output = std::process::Command::new("openssl")
+        .args(["verify", "-purpose", purpose, "-CAfile"])
+        .arg(ca)
+        .arg(cert)
+        .output()?;
+      assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+      );
+    }
+    publish(stage.path(), &existing, &files)?;
+    let installed_authority =
+      Layout::new(&existing, Role::Authority);
+    let installed_content =
+      Layout::new(&existing, Role::Content);
+    let key =
+      fs::read(installed_content.tls().join("client.key"))?;
+    let next = tempfile::tempdir_in(scratch.path())?;
+    stage_defaults(
+      &existing,
+      next.path(),
+      &[Role::Content],
+      true,
+    )?;
+    assert!(
+      Layout::new(next.path(), Role::Content)
+        .config()
+        .is_file()
+    );
+    assert!(
+      !Layout::new(next.path(), Role::Content).tls().exists()
+    );
+    assert!(
+      !Layout::new(next.path(), Role::Authority)
+        .config_dir()
+        .exists()
+    );
+    assert_eq!(
+      fs::read(installed_content.tls().join("client.key"))?,
+      key
+    );
+    assert!(installed_authority.config().exists());
+    let next = tempfile::tempdir_in(scratch.path())?;
+    let (_, content_defaults) = tables()?;
+    let revision = Revision {
+      source: crate::settings::Source::at_root(
+        &existing,
+        Role::Content,
+      )?,
+      text: toml::to_string_pretty(&content_defaults)?,
+    };
+    stage_revisions(
+      &existing,
+      next.path(),
+      &[revision],
+      &[Role::Content],
+      true,
+    )?;
+    assert!(
+      Layout::new(next.path(), Role::Content)
+        .config()
+        .is_file()
+    );
+    assert!(
+      !Layout::new(next.path(), Role::Content).tls().exists()
+    );
+    assert_eq!(
+      fs::read(installed_content.tls().join("client.key"))?,
+      key
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn publish_rolls_back_on_a_late_conflict() -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let existing = scratch.path().join("deployment");
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    stage_defaults(&existing, stage.path(), &Role::ALL, false)?;
+    let occupied =
+      Layout::new(&existing, Role::Content).config();
+    fs::create_dir_all(occupied.parent().unwrap())?;
+    fs::write(&occupied, "operator settings")?;
+    let files = Role::ALL
+      .map(|role| Layout::new(stage.path(), role).config());
+    assert!(publish(stage.path(), &existing, &files).is_err());
+    assert_eq!(
+      fs::read_to_string(occupied)?,
+      "operator settings"
+    );
+    assert!(
+      !Layout::new(&existing, Role::Authority)
+        .config_dir()
+        .exists()
+    );
+    Ok(())
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn standalone_rejects_system_root_and_links_and_uses_restrictive_modes()
+  -> Result<()> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let scratch = tempfile::tempdir()?;
+    assert!(check_output_paths(Path::new("/")).is_err());
+    let dir = scratch.path().join("deployment");
+    let link = scratch.path().join("link");
+    symlink(&dir, &link)?;
+    assert!(generate(scratch.path(), &link, false).is_err());
+    let stage = tempfile::tempdir_in(scratch.path())?;
+    assert!(
+      stage_defaults(&link, stage.path(), &Role::ALL, false)
+        .is_err()
+    );
+    assert!(!dir.exists());
+    generate(scratch.path(), &dir, false)?;
+    let authority = Layout::new(&dir, Role::Authority);
+    for path in [dir.clone(), authority.config_dir()] {
+      assert_eq!(
+        fs::metadata(path)?.permissions().mode() & 0o027,
+        0
+      );
+    }
+    assert_eq!(
+      fs::metadata(authority.config())?.permissions().mode()
+        & 0o137,
+      0
+    );
+
+    // A dangling link in the second role's TLS directory must fail even
+    // when staging just the first role.
+    let separate = scratch.path().join("separate");
+    let tls = Layout::new(&separate, Role::Content).tls();
+    fs::create_dir_all(tls.parent().unwrap())?;
+    symlink(scratch.path().join("missing"), &tls)?;
+    assert!(
+      stage_defaults(
+        &separate,
+        stage.path(),
+        &[Role::Authority],
+        true
+      )
+      .is_err()
+    );
+    assert_eq!(fs::read_dir(stage.path())?.count(), 0);
     Ok(())
   }
 }

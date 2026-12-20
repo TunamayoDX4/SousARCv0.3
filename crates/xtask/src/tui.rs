@@ -1,3 +1,6 @@
+pub(crate) mod scroll;
+mod selection;
+use crate::display;
 use anyhow::{Context, Result};
 use ratatui::{
   Frame, Terminal,
@@ -20,6 +23,8 @@ use ratatui::{
   text::Line,
   widgets::{Block, List, ListState, Paragraph, Wrap},
 };
+use scroll::Scroll;
+pub(crate) use selection::{Selection, moved_index};
 use std::io::{self, IsTerminal, Write};
 use tui_input::{Input, InputRequest};
 
@@ -36,17 +41,41 @@ pub(crate) trait View {
   fn event(&mut self, event: Event) -> Option<Self::Output>;
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Flow {
+  Done,
+  Cancel,
+  Back,
+}
+
 pub(crate) fn run_job<V: View>(
   view: &mut V,
-  mut perform: impl FnMut(&V, &V::Output) -> Result<()>,
+  mut perform: impl FnMut(&mut V, &V::Output) -> Result<Flow>,
+) -> Result<()> {
+  run_job_with_state(view, |view, action, _: &mut ()| {
+    perform(view, action)
+  })
+}
+
+/// Only a retry of this exact submission may reuse its approved data.
+/// Going back, cancelling or completing the operation drops the state.
+pub(crate) fn run_job_with_state<V: View, S: Default>(
+  view: &mut V,
+  mut perform: impl FnMut(
+    &mut V,
+    &V::Output,
+    &mut S,
+  ) -> Result<Flow>,
 ) -> Result<()> {
   'form: loop {
     let action = run(view)?;
+    let mut state = S::default();
     // Keep subprocess output in the ordinary terminal and retain the form
     // across attempts. Returning to the form lets the user change arguments.
     loop {
-      let error = match perform(view, &action) {
-        Ok(()) => return Ok(()),
+      let error = match perform(view, &action, &mut state) {
+        Ok(Flow::Done | Flow::Cancel) => return Ok(()),
+        Ok(Flow::Back) => continue 'form,
         Err(error) if error.is::<crate::RollbackFailed>() => {
           return Err(error);
         }
@@ -54,7 +83,7 @@ pub(crate) fn run_job<V: View>(
       };
       let mut failure = Failure {
         details: format!("{error:#}"),
-        scroll: 0,
+        scroll: Scroll::default(),
       };
       loop {
         let choice = run(&mut failure).with_context(|| {
@@ -73,7 +102,7 @@ pub(crate) fn run_job<V: View>(
   }
 }
 
-fn run<V: View>(view: &mut V) -> Result<V::Output> {
+pub(crate) fn run<V: View>(view: &mut V) -> Result<V::Output> {
   let mut restore = RestoreTerminal(true);
   let result = (|| -> io::Result<_> {
     enable_raw_mode()?;
@@ -141,7 +170,7 @@ enum Recovery {
 
 struct Failure {
   details: String,
-  scroll: u16,
+  scroll: Scroll,
 }
 
 impl Failure {
@@ -170,12 +199,11 @@ impl View for Failure {
       "",
       None,
     );
-    frame.render_widget(
-      Paragraph::new(self.details.as_str())
-        .light_red()
-        .wrap(Wrap { trim: false })
-        .scroll((self.scroll, 0)),
+    self.scroll.draw(
+      frame,
       body,
+      &self.details,
+      Color::LightRed,
     );
     draw_controls(
       frame,
@@ -190,13 +218,12 @@ impl View for Failure {
       return None;
     }
     match key.code {
-      KeyCode::Up => {
-        self.scroll = self.scroll.saturating_sub(1)
-      }
-      KeyCode::Down => {
-        self.scroll = self.scroll.saturating_add(1)
-      }
-      KeyCode::Home => self.scroll = 0,
+      KeyCode::Up
+      | KeyCode::Down
+      | KeyCode::Home
+      | KeyCode::End
+      | KeyCode::PageUp
+      | KeyCode::PageDown => self.scroll.key(key.code),
       _ if key.kind == event::KeyEventKind::Repeat => {}
       KeyCode::Enter => return Some(Recovery::Retry),
       KeyCode::Esc => return Some(Recovery::Back),
@@ -218,13 +245,35 @@ pub(crate) fn control(key: KeyEvent) -> bool {
     && !key.modifiers.contains(KeyModifiers::ALT)
 }
 
-pub(crate) fn edit(input: &mut Input, key: KeyEvent) -> bool {
+pub(crate) const INVALID_INPUT: &str = "認証情報、PEM 本文、制御文字は入力できません。URL のホストとポートも確認してください。";
+
+// Removing a marker in the middle could expose its entire tail.
+// Backspacing from the end (including undoing a replacement) and
+// clearing the line are safe because the tail disappears first.
+fn preserves_mask(before: &str, after: &str) -> bool {
+  if before.starts_with(after) {
+    return true;
+  }
+  if !display::visible_text(before) {
+    return !display::visible_text(after);
+  }
+  display::visible_input(before)
+    || !display::visible_input(after)
+}
+
+pub(crate) fn edit(
+  input: &mut Input,
+  key: KeyEvent,
+) -> Result<bool, &'static str> {
   let control = control(key);
   let request = match key.code {
     KeyCode::Char('u' | 'U') if control => {
       InputRequest::DeleteLine
     }
-    KeyCode::Char(ch) if !control && !ch.is_control() => {
+    KeyCode::Char(ch) if !control => {
+      if ch.is_control() {
+        return Err("制御文字は入力できません。");
+      }
       InputRequest::InsertChar(ch)
     }
     KeyCode::Left => InputRequest::GoToPrevChar,
@@ -233,22 +282,39 @@ pub(crate) fn edit(input: &mut Input, key: KeyEvent) -> bool {
     KeyCode::End => InputRequest::GoToEnd,
     KeyCode::Backspace => InputRequest::DeletePrevChar,
     KeyCode::Delete => InputRequest::DeleteNextChar,
-    _ => return false,
+    _ => return Ok(false),
   };
-  input.handle(request);
-  true
+  if display::visible_input(input.value()) {
+    input.handle(request);
+  } else {
+    let mut next = input.clone();
+    next.handle(request);
+    if !preserves_mask(input.value(), next.value()) {
+      return Err(
+        "非表示の内容は Ctrl+U で消去してから入力し直してください。",
+      );
+    }
+    *input = next;
+  }
+  Ok(true)
 }
 
 pub(crate) fn paste(input: &mut Input, text: &str) -> bool {
   let text = text.trim_end_matches(['\r', '\n']);
-  if text.chars().any(char::is_control)
-    || text.trim_start().starts_with("-----BEGIN ")
+  if !display::visible_text(text) {
+    return false;
+  }
+  let mut next = input.clone();
+  for ch in text.chars() {
+    next.handle(InputRequest::InsertChar(ch));
+  }
+  // A pasted fragment can complete a sensitive value already in the input.
+  if !display::visible_text(next.value())
+    || !preserves_mask(input.value(), next.value())
   {
     return false;
   }
-  for ch in text.chars() {
-    input.handle(InputRequest::InsertChar(ch));
-  }
+  *input = next;
   true
 }
 
@@ -326,14 +392,25 @@ pub(crate) fn draw_input(
   area: Rect,
   input: &Input,
 ) {
-  let [field, _] = Layout::vertical([
-    Constraint::Length(3),
-    Constraint::Min(0),
-  ])
-  .areas(area);
-  let block = Block::bordered()
-    .border_style(Style::new().fg(Color::Cyan));
-  let inside = block.inner(field);
+  let inside = if area.height >= 3 && area.width >= 3 {
+    let field = Rect { height: 3, ..area };
+    let block = Block::bordered()
+      .border_style(Style::new().fg(Color::Cyan));
+    let inside = block.inner(field);
+    frame.render_widget(block, field);
+    inside
+  } else {
+    area
+  };
+  if inside.width == 0 || inside.height == 0 {
+    return;
+  }
+  if !display::visible_input(input.value()) {
+    // Keep the placeholder fixed even for long values and tiny
+    // terminals. Neither scroll nor position the cursor by length.
+    frame.render_widget(display::HIDDEN, inside);
+    return;
+  }
   let width = usize::from(inside.width.saturating_sub(1));
   let scroll = input.visual_scroll(width);
   let scroll_columns =
@@ -342,12 +419,8 @@ pub(crate) fn draw_input(
     input.visual_cursor().saturating_sub(scroll).min(width)
       as u16;
   frame.render_widget(
-    Paragraph::new(input.value())
-      .block(block)
-      .scroll((0, scroll_columns)),
-    field,
+    Paragraph::new(input.value()).scroll((0, scroll_columns)),
+    inside,
   );
-  if inside.width > 0 && inside.height > 0 {
-    frame.set_cursor_position((inside.x + cursor, inside.y));
-  }
+  frame.set_cursor_position((inside.x + cursor, inside.y));
 }

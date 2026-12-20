@@ -4,7 +4,11 @@ SousARC v0.3 は非公開の創作資料をWorkShop・Book・Page・Tagで管理
 
 [ビルド・起動・登録・サンプル投入](doc/implement/run.md)には、「スプライト設定」をブラウザで読むまでの手順があります。GUIモックを中心とした従来のmasterから追加・変更した機能は、実装と試験の参照先をまとめた[実装の概要](doc/implement/README.md#masterからの機能別差分)で確認できます。
 
-稼働中のWeb版の更新やプレビューの起動・停止には、[ビルド・配備・停止・再起動の手順](doc/implement/deploy.md)を参照してください。
+端末で `cargo xtask` を実行すると、ビルド・展開、[設定の作成と編集](doc/implement/config.md)、[起動前の検査](doc/implement/deploy.md#起動前に検査する)をメニューから選べます。開発環境を初めて作る場合は `cargo xtask deploy --debug --dest .sousarc/dev` を実行してください。署名済みの両サーバー、Web、初期設定と開発用証明書が揃います。
+
+**従来のスクリプトを使う場合**　`cargo xtask build` はコンパイル専用に変わりました。開発用の配備や部分ビルドには `cargo xtask dev-build` を使ってください。配備済みの環境は `cargo xtask update --dest .sousarc/dev` で更新できます。
+
+既存環境の移行、更新、プレビューの起動・停止には、[ビルド・配備・停止・再起動の手順](doc/implement/deploy.md)を参照してください。[配置とビルド情報の仕様](doc/implement/deployment-layout.md)で、更新するファイルと保持するデータを確認できます。
 
 外部アプリから文書を検索・取得・編集する手順と、MCPクライアントの接続方法を用意しています。[外部API](doc/implement/external-api.md)・[指定色と折りたたみの読み取り・画像の個別取得](doc/implement/document-api-contract.md)・[公開HTTPS入口の検証](doc/implement/verify-external-api.md)
 

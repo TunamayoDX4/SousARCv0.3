@@ -1,19 +1,39 @@
-use std::{fs, process::Command};
+use std::{
+  env,
+  process::{self, Command, ExitCode},
+};
 
 #[test]
 fn invalid_worker_threads_reports_a_safe_repair_once() {
+  // Test the shared runtime constructor in a separate test process.
+  // The server itself must pass deployment verification before calling it.
+  const CHILD: &str = "SOUSARC_TEST_RUNTIME_CHILD";
+  if env::var_os(CHILD).is_some() {
+    let error =
+      sousarc_transport::startup_runtime().unwrap_err();
+    assert_eq!(
+      error.report("sousarc-content-server"),
+      ExitCode::FAILURE
+    );
+    process::exit(1);
+  }
   for value in ["0", "fixture-runtime-value"] {
-    let output =
-      Command::new(env!("CARGO_BIN_EXE_sousarc-content"))
-        .env("TOKIO_WORKER_THREADS", value)
-        .args(["--config", "unused.toml"])
-        .output()
-        .unwrap();
+    let output = Command::new(env::current_exe().unwrap())
+      .env(CHILD, "1")
+      .env("TOKIO_WORKER_THREADS", value)
+      .args([
+        "--exact",
+        "invalid_worker_threads_reports_a_safe_repair_once",
+      ])
+      .output()
+      .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(
       stderr
-        .matches("sousarc-content の起動に失敗しました。")
+        .matches(
+          "sousarc-content-server の起動に失敗しました。"
+        )
         .count(),
       1
     );
@@ -24,57 +44,71 @@ fn invalid_worker_threads_reports_a_safe_repair_once() {
 }
 
 #[test]
-fn invalid_authority_url_reports_a_safe_repair_once() {
-  let dir = tempfile::tempdir().unwrap();
-  let config = dir.path().join("content.toml");
-  for authority_url in [
-    "https://fixture-user:fixture-password@fixture.invalid:bad-port",
-    "https://fixture-user:fixture-password@fixture.invalid",
-  ] {
-    fs::write(
-      &config,
-      format!(
-        r#"[content]
-listen = "127.0.0.1:0"
-cert = "web.pem"
-key = "web.key"
-authority_url = "{authority_url}"
-authority_ca = "authority-ca.pem"
-client_cert = "client.pem"
-client_key = "client.key"
-ui_dir = "web"
-"#
-      ),
-    )
-    .unwrap();
-    let output =
-      Command::new(env!("CARGO_BIN_EXE_sousarc-content"))
-        .env("TOKIO_WORKER_THREADS", "1")
-        .arg("--config")
-        .arg(&config)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(
-      stderr
-        .matches("sousarc-content の起動に失敗しました。")
-        .count(),
-      1
-    );
-    assert!(stderr.contains(&format!(
-      "設定ファイル　{}",
-      config.display()
-    )));
-    assert!(stderr.contains("設定項目　content.authority_url"));
-    assert!(
-      stderr.contains("修正　https://authority.example:8443")
-    );
-    for secret in
-      ["fixture-user", "fixture-password", "fixture.invalid"]
-    {
-      assert!(!stderr.contains(secret));
+fn deployment_is_verified_before_runtime_initialization() {
+  let root = tempfile::tempdir().unwrap();
+  let output =
+    Command::new(env!("CARGO_BIN_EXE_sousarc-content-server"))
+      .env("TOKIO_WORKER_THREADS", "fixture-runtime-value")
+      .arg("--sousarc-root-dir")
+      .arg(root.path())
+      .output()
+      .unwrap();
+  assert_eq!(output.status.code(), Some(1));
+  assert!(output.stdout.is_empty());
+  let stderr = String::from_utf8(output.stderr).unwrap();
+  assert_eq!(
+    stderr
+      .matches("sousarc-content-server の起動に失敗しました。")
+      .count(),
+    1
+  );
+  if option_env!("SOUSARC_BUILD_INFO_CONTENT").is_none() {
+    assert!(stderr.contains("ビルド情報がありません"));
+  } else {
+    assert!(stderr.contains("ビルド情報を読み取れません"));
+  }
+  assert!(!stderr.contains("TOKIO_WORKER_THREADS"));
+  assert!(!stderr.contains("fixture-runtime-value"));
+}
+
+#[test]
+fn build_info_does_not_require_a_deployment_or_runtime() {
+  let root = tempfile::tempdir().unwrap();
+  let output =
+    Command::new(env!("CARGO_BIN_EXE_sousarc-content-server"))
+      .env("TOKIO_WORKER_THREADS", "fixture-runtime-value")
+      .arg("--sousarc-root-dir")
+      .arg(root.path())
+      .arg("--build-info")
+      .output()
+      .unwrap();
+  match option_env!("SOUSARC_BUILD_INFO_CONTENT") {
+    Some(embedded) => {
+      assert!(output.status.success());
+      assert!(output.stderr.is_empty());
+      assert_eq!(output.stdout, embedded.as_bytes());
+    }
+    None => {
+      assert_eq!(output.status.code(), Some(1));
+      assert!(output.stdout.is_empty());
+      let stderr = String::from_utf8(output.stderr).unwrap();
+      assert!(stderr.contains("ビルド情報がありません"));
+      assert!(!stderr.contains("fixture-runtime-value"));
     }
   }
+}
+
+#[test]
+fn config_option_is_removed() {
+  let output =
+    Command::new(env!("CARGO_BIN_EXE_sousarc-content-server"))
+      .args(["--config", "unused.toml"])
+      .output()
+      .unwrap();
+  assert_eq!(output.status.code(), Some(2));
+  assert!(
+    String::from_utf8(output.stderr)
+      .unwrap()
+      .contains("--config")
+  );
 }

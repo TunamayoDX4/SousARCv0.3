@@ -30,6 +30,30 @@ use webauthn_rs::Webauthn;
 #[derive(Clone)]
 pub struct Auth(Arc<Inner>);
 
+/// Validated authentication settings, ready to attach to a store.
+pub struct PreparedAuth {
+  origin: String,
+  webauthn: Webauthn,
+  mailer: Option<Mailer>,
+  verifier_protocols: Vec<config::VerifierProtocol>,
+}
+
+impl AuthConfig {
+  /// Validate WebAuthn and SMTP before initializing a database.
+  pub fn prepare(
+    self,
+  ) -> Result<PreparedAuth, sousarc_startup::StartupError> {
+    let verifier_protocols = self.verifier_protocols.clone();
+    let (origin, webauthn, mailer) = self.build()?;
+    Ok(PreparedAuth {
+      origin,
+      webauthn,
+      mailer,
+      verifier_protocols,
+    })
+  }
+}
+
 struct Inner {
   store: SharedStore,
   origin: String,
@@ -46,30 +70,28 @@ impl Auth {
     store: SharedStore,
     config: AuthConfig,
   ) -> Result<Self> {
-    Self::with_issuer(
+    Ok(Self::with_issuer(
       store,
-      config,
+      config.prepare()?,
       delegations::Issuer::new(None),
-    )
+    ))
   }
 
   fn with_issuer(
     store: SharedStore,
-    config: AuthConfig,
+    config: PreparedAuth,
     delegation_issuer: delegations::Issuer,
-  ) -> Result<Self> {
-    let verifier_protocols = config.verifier_protocols.clone();
-    let (origin, webauthn, mailer) = config.build()?;
-    Ok(Self(Arc::new(Inner {
+  ) -> Self {
+    Self(Arc::new(Inner {
       store,
-      origin,
-      webauthn,
-      mailer,
-      verifier_protocols,
+      origin: config.origin,
+      webauthn: config.webauthn,
+      mailer: config.mailer,
+      verifier_protocols: config.verifier_protocols,
       secret_work: Arc::new(Semaphore::new(2)),
       delegation_issuer,
       issue_delegation: Default::default(),
-    })))
+    }))
   }
 
   pub fn router(&self) -> Router {

@@ -19,6 +19,11 @@ rmp-serde = "1"
 sousarc-store = { path = "crates/store" }
 sousarc-model = { path = "crates/model" }
 sousarc-startup = { path = "crates/startup" }
+sousarc-layout = { path = "crates/layout" }
+sousarc-config = { path = "crates/config" }
+clap = { version = "4", features = ["derive", "env"] }
+sha2 = "0.10"
+nix = { version = "0.32", features = ["fs", "user"] }
 serde_path_to_error = "0.1"
 
 [profile.dev]
@@ -26,4 +31,8 @@ debug = 1
 
 # 開発ビルドでも登録時の8件の復旧コードを本来の計算コストでハッシュする。
 [profile.dev.package.argon2]
+opt-level = 3
+
+# デバッグ情報を含む大きな実行ファイルも起動時に全体を検証する。
+[profile.dev.package."sha2:0.10"]
 opt-level = 3

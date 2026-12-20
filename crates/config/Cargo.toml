@@ -1,0 +1,18 @@
+[package]
+name = "sousarc-config"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+sousarc-layout.workspace = true
+sousarc-model.workspace = true
+sousarc-startup.workspace = true
+sousarc-transport = { path = "../transport" }
+url = "2"
+email_address = "0.2"
+
+[dev-dependencies]
+toml = "0.9"

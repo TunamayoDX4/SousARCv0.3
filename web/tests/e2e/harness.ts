@@ -1,32 +1,114 @@
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import {
+  constants,
+  copyFile,
+  cp,
+  lstat,
   mkdtemp,
   mkdir,
   writeFile,
   readFile,
   readdir,
+  realpath,
   rm,
+  stat,
 } from 'node:fs/promises'
 import { createConnection, createServer, isIPv4 } from 'node:net'
 import https from 'node:https'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
-const bin = process.env.SOUSARC_BIN_DIR ?? resolve(repo, 'target/debug')
 const suffix = process.platform === 'win32' ? '.exe' : ''
-const authorityBin = join(bin, 'sousarc-authority' + suffix)
-const contentBin = join(bin, 'sousarc-content' + suffix)
+const roles = ['authority', 'content'] as const
+type Role = typeof roles[number]
+const share = 'usr/share/sousarc'
+const binary = (role: Role) => 'usr/bin/sousarc-' + role + '-server' + suffix
+const configDir = (role: Role) => 'etc/sousarc/' + role
+const dataDir = (role: Role) => 'var/lib/sousarc/' + role
 type Backend = 'fjall' | 'postgresql'
 type HarnessOptions = {
   emailDelivery?: boolean
   imageStorage?: 'local' | 's3'
   maxRelationHops?: number
   verifierProtocols?: readonly ('http' | 'mcp')[]
+}
+
+// Copy only the signed deployment artifacts and their public trust chain.
+// Reflinks save disk space on CoW filesystems and still have independent inodes.
+export async function prepareHarnessRoot(
+  source: string,
+  root: string,
+  dictionaries: Partial<Record<Role, string>> = {},
+) {
+  const frontend = share + '/frontend'
+  const artifacts = [
+    ...roles.flatMap(role => [
+      binary(role),
+      share + '/info/build-info-' + role + '.json',
+      share + '/info/manifest-' + role + '.json',
+      share + '/info/manifest-' + role + '.json.sig',
+    ]),
+    share + '/info/build-info-web.json',
+    frontend,
+    share + '/keys/public/signature.pem',
+    share + '/keys/authority/public/as_product.pem',
+    share + '/keys/authority/public/as_product.pem.sig',
+    share + '/keys/content/public/cs_product.pem',
+    share + '/keys/content/public/cs_product.pem.sig',
+  ]
+  for (const artifact of artifacts) {
+    const from = resolve(source, artifact)
+    // Check ancestors as well as the entries walked by cp.
+    if (await realpath(from) !== from)
+      throw Error('配備物にはシンボリックリンクを使用できません: ' + from)
+    await cp(from, join(root, artifact), {
+      recursive: artifact === frontend,
+      force: false,
+      errorOnExist: true,
+      mode: constants.COPYFILE_FICLONE,
+      filter: async (path) => {
+        const meta = await lstat(path)
+        if (!meta.isDirectory() && !(meta.isFile() && meta.nlink === 1))
+          throw Error('配備物にはリンクや特殊ファイルを使用できません: ' + path)
+        return true
+      },
+    })
+  }
+  for (const role of roles) {
+    await mkdir(join(root, configDir(role), 'tls'), { recursive: true, mode: 0o750 })
+    for (const dir of [
+      dataDir(role) + '/db',
+      dataDir(role) + '/connect-keys/private',
+      dataDir(role) + '/connect-keys/public',
+      'var/log/sousarc/' + role,
+      'var/cache/sousarc/' + role,
+    ]) {
+      await mkdir(join(root, dir), { recursive: true, mode: 0o700 })
+    }
+  }
+  await mkdir(join(root, dataDir('authority'), 'images'), { mode: 0o700 })
+  await mkdir(join(root, share, 'dictionaries'))
+  return {
+    authorityDictionary: await dictionarySetting(root, 'authority', dictionaries.authority),
+    contentDictionary: await dictionarySetting(root, 'content', dictionaries.content),
+  }
+}
+
+async function dictionarySetting(root: string, role: Role, path?: string): Promise<string> {
+  if (!path) return ''
+  if (!(await stat(join(path, 'metadata.json'))).isFile())
+    throw Error('テスト用辞書の metadata.json が通常ファイルではありません: ' + path)
+  const name = role + '-' + basename(resolve(path))
+  await cp(path, join(root, share, 'dictionaries', name), {
+    recursive: true,
+    dereference: true,
+    mode: constants.COPYFILE_FICLONE,
+  })
+  return 'search_dictionary=' + JSON.stringify(name)
 }
 
 function imageStorageConfig(storage: HarnessOptions['imageStorage']): string {
@@ -38,7 +120,6 @@ max_upload_bytes=33554432
 `
   if (storage === 'local') return images + `[images.storages.local]
 kind="filesystem"
-root="resources/images"
 `
 
   const endpoint = process.env.SOUSARC_TEST_S3_ENDPOINT
@@ -60,13 +141,13 @@ secret_key_env="AWS_SECRET_ACCESS_KEY"
 `
 }
 
-function editorTagBinary(outputDir: string): string {
+function editorTagBinary(): string {
   const name = 'editor-e2e-tags'
   const output = execFileSync('cargo', [
     'build', '--locked', '-p', 'sousarc-documents', '--example', name,
-    '--target-dir', outputDir, '--message-format=json-render-diagnostics',
+    '--message-format=json-render-diagnostics',
   ], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 16 * 1024 * 1024 })
-  // Cargo が生成した実行ファイルは権威・配信サーバーの SOUSARC_BIN_DIR と別に置ける。
+  // Cargo が生成した実行ファイルは署名済みの配備物と別に置く。
   for (const line of output.trimEnd().split('\n')) {
     const message = JSON.parse(line)
     const executable: unknown = message.executable
@@ -93,8 +174,14 @@ export async function startHarness(
   { emailDelivery = true, imageStorage, maxRelationHops, verifierProtocols }: HarnessOptions = {},
 ) {
   const images = imageStorageConfig(imageStorage)
-  const dir = await mkdtemp(join(tmpdir(), 'sousarc-e2e-'))
-  const file = join(dir, 'config.toml')
+  // Use the worktree filesystem so the default deployment permits reflinks.
+  const scratch = join(repo, '.sousarc')
+  await mkdir(scratch, { recursive: true })
+  const dir = await mkdtemp(join(await realpath(scratch), 'e2e-'))
+  const authorityBin = join(dir, binary('authority'))
+  const contentBin = join(dir, binary('content'))
+  const authorityFile = join(dir, configDir('authority'), 'authority-server.toml')
+  const contentFile = join(dir, configDir('content'), 'content-server.toml')
   const maildir = join(dir, 'mail')
   const certs = join(dir, 'certs')
   const schema = 'qa_' + randomUUID().replaceAll('-', '')
@@ -134,10 +221,18 @@ export async function startHarness(
   }
   async function close() {
     await Promise.all([...children].map(stop))
-    if (pgEnv) sql('DROP SCHEMA "' + schema + '" CASCADE;')
-    await rm(dir, { recursive: true, force: true })
+    try {
+      if (pgEnv) sql('DROP SCHEMA "' + schema + '" CASCADE;')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   }
   try {
+    const { authorityDictionary, contentDictionary } = await prepareHarnessRoot(
+      env.SOUSARC_ROOT_DIR ?? join(repo, '.sousarc/dev'),
+      dir,
+      { authority: env.SOUSARC_TEST_SEARCH_DICTIONARY, content: env.SOUSARC_TEST_CONTENT_DICTIONARY },
+    )
     if (backend === 'postgresql') {
       if (!env.SOUSARC_TEST_DATABASE_URL)
         throw Error(
@@ -165,37 +260,48 @@ export async function startHarness(
       cwd: repo,
       stdio: 'pipe',
     })
+    for (const [role, names] of [
+      ['authority', ['authority.pem', 'authority.key', 'client-ca.pem']],
+      ['content', ['web.pem', 'web.key', 'authority-ca.pem', 'client.pem', 'client.key', 'public-ca.pem']],
+    ] as const) {
+      for (const name of names)
+        await copyFile(join(certs, name), join(dir, configDir(role), 'tls', name))
+    }
     const ports = new Set<number>()
     while (ports.size < 2) ports.add(await availablePort())
     const [authorityPort, webPort] = [...ports]
     const url = 'https://localhost:' + webPort
     const authority = 'https://localhost:' + authorityPort
-    const body = `[authority]
+    const relationLimit = maxRelationHops === undefined ? '' : 'max_relation_hops=' + maxRelationHops
+    const authorityBody = `[authority]
 listen="127.0.0.1:${authorityPort}"
-cert="certs/authority.pem"
-key="certs/authority.key"
-client_ca="certs/client-ca.pem"
-${maxRelationHops === undefined ? '' : 'max_relation_hops=' + maxRelationHops}
-${env.SOUSARC_TEST_SEARCH_DICTIONARY ? 'search_dictionary=' + JSON.stringify(env.SOUSARC_TEST_SEARCH_DICTIONARY) : ''}
-[content]
-listen="127.0.0.1:${webPort}"
-cert="certs/web.pem"
-key="certs/web.key"
-authority_url="${authority}"
-authority_ca="certs/authority-ca.pem"
-client_cert="certs/client.pem"
-client_key="certs/client.key"
-ui_dir=${JSON.stringify(join(repo, 'web/dist'))}
-${env.SOUSARC_TEST_CONTENT_DICTIONARY ? 'search_dictionary=' + JSON.stringify(env.SOUSARC_TEST_CONTENT_DICTIONARY) : ''}
+cert="tls/authority.pem"
+key="tls/authority.key"
+client_ca="tls/client-ca.pem"
+${relationLimit}
+${authorityDictionary}
 [storage]
 driver="${backend}"
-path="data"
-url_env="SOUSARC_QA_URL"
+${backend === 'postgresql' ? 'url_env="SOUSARC_QA_URL"' : ''}
 ${images}[auth]
 public_origin="${url}"
 rp_id="localhost"
 ${verifierProtocols === undefined ? '' : 'api_verifier.enabled=' + JSON.stringify(verifierProtocols)}
 `
+    await writeFile(contentFile, `[content]
+listen="127.0.0.1:${webPort}"
+cert="tls/web.pem"
+key="tls/web.key"
+authority_url="${authority}"
+authority_ca="tls/authority-ca.pem"
+client_cert="tls/client.pem"
+client_key="tls/client.key"
+${contentDictionary}
+[authority]
+${relationLimit}
+[images]
+max_upload_bytes=33554432
+`, { mode: 0o640 })
     let smtp: ChildProcess | undefined
     async function configureEmail(enabled: boolean) {
       if (smtp) {
@@ -203,18 +309,18 @@ ${verifierProtocols === undefined ? '' : 'api_verifier.enabled=' + JSON.stringif
         smtp = undefined
       }
       if (!enabled) {
-        await writeFile(file, body)
+        await writeFile(authorityFile, authorityBody, { mode: 0o640 })
         return
       }
 
       let smtpPort = await availablePort()
       while (ports.has(smtpPort)) smtpPort = await availablePort()
-      await writeFile(file, body + `email_delivery_enabled=true
+      await writeFile(authorityFile, authorityBody + `email_delivery_enabled=true
 smtp_host="127.0.0.1"
 smtp_port=${smtpPort}
 smtp_tls=false
 mail_from="sousarc@localhost.test"
-`)
+`, { mode: 0o640 })
       smtp = run('python3', [
         join(repo, 'scripts/test-smtp.py'),
         '--port', String(smtpPort),
@@ -240,9 +346,9 @@ mail_from="sousarc@localhost.test"
     }
     await configureEmail(emailDelivery)
     const startAuthority = () =>
-      run(authorityBin, ['serve', '--config', file])
+      run(authorityBin, ['serve', '--sousarc-root-dir', dir])
     let auth = startAuthority()
-    const startContent = () => run(contentBin, ['--config', file])
+    const startContent = () => run(contentBin, ['--sousarc-root-dir', dir])
     let content = startContent()
     const webCa = await readFile(join(certs, 'public-ca.pem'))
     const ca = await readFile(join(certs, 'authority-ca.pem'))
@@ -261,7 +367,8 @@ mail_from="sousarc@localhost.test"
       })
     }
     async function ready() {
-      for (let i = 0; i < 160; i++) {
+      // Startup also verifies the signatures and hashes of the deployed artifacts.
+      for (let i = 0; i < 480; i++) {
         if (auth.exitCode !== null || content.exitCode !== null) break
         if (
           (await status(url + '/api/v1/auth/me', webCa).catch(() => 0)) === 401
@@ -305,7 +412,7 @@ mail_from="sousarc@localhost.test"
       try {
         execFileSync(
           authorityBin,
-          [command, '--owner', user, '--config', file],
+          [command, '--owner', user, '--sousarc-root-dir', dir],
           { env, stdio: 'pipe' },
         )
       } finally {
@@ -317,7 +424,8 @@ mail_from="sousarc@localhost.test"
     }
     async function seedEditorTags(ownerKey: string, workshopKey: string, bookKey: string, mode?: 'tree-order') {
       // 依存の中間生成物はワークスペースで共有し、実行するバイナリはこの試験だけが配置する。
-      const fixture = editorTagBinary(join(dir, 'cargo'))
+      const fixture = join(dir, 'editor-e2e-tags' + suffix)
+      await copyFile(editorTagBinary(), fixture, constants.COPYFILE_FICLONE)
       await restart(async () => {
         const args = [backend, ownerKey, workshopKey, bookKey]
         if (mode) args.push('--tree-order')

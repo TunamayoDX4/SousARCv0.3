@@ -1,43 +1,73 @@
 # プロセスと設定の接続
 
-`sousarc-authority serve --config FILE` は保存先・認証設定と、配送有効時のSMTP設定を検証して内部の相互TLSリスナーを開く。`sousarc-content --config FILE` はブラウザ向けHTTPSと静的UIを提供する。設定ファイルはプロセスごとに指定できる。ファイルパスは各設定ファイルのあるディレクトリを基準に解決する。
+両サーバーに同じ配備ルートを指定すると、それぞれが自分の設定ファイルを読み込む。別々に配置した場合は各ホストで対応するルートを指定する。
+
+| 役割 | ルートから見た設定ファイル | 主な設定 |
+| --- | --- | --- |
+| 権威 | `etc/sousarc/authority/authority-server.toml` | 待受先、認証、DBの種類、画像保存先、文書の上限 |
+| コンテンツ提供 | `etc/sousarc/content/content-server.toml` | 公開HTTPSの待受先、権威への接続、文書と画像の上限 |
 
 ## 開発用の設定ファイルを生成する
 
-保存先と証明書を選んで `authority.toml` と `content.toml` を作るには、リポジトリルートで次を実行する。引数なしの `cargo xtask` からは「管理」→「設定ファイルを作成」を選ぶ。
+設定を先に作成すると、展開前にサーバーごとの内容を確認できます。端末で `cargo xtask` を実行し、「管理」→「設定」→「作成」または「編集」を選びます。「ビルド・展開」から新規展開やアップデートを選んでも、同じエディタで設定を確認できます。
 
 ```sh
-cargo xtask gen-config target/local-config --interactive
+cargo xtask config create --dest .sousarc/local
+cargo xtask check config .sousarc/local
+cargo xtask deploy --debug --dest .sousarc/local
+cargo xtask verify --dest .sousarc/local
 ```
 
-端末では矢印キーで項目を選び、Enterで次へ進む。Escで前の項目に戻ると、入力済みの値を編集できる。Ctrl+Uで入力欄を消去し、Ctrl+Cでウィザードを終了する。最後に「保存内容を確認」でEnterを押すとファイルが作成される。保存に失敗してエラー画面が開いたら、Enterで再試行するか、Escで確認画面に戻って保存先や証明書の指定を編集する。
-
-- **Fjall** を選んだらデータディレクトリを入力する。Enterで `data/` を使う。
-- **PostgreSQL** を選んだら、接続URLを格納する環境変数の名前を入力する。既定は `SOUSARC_DATABASE_URL`。権威サーバーを起動する前に、UTF-8 の専用データベースとテーブルを作成できる接続ユーザーを用意し、その環境変数に接続URL（例 `postgresql://sousarc@localhost/sousarc`）を設定する。
-- **既存の PEM ファイル**を選んだら、権威のサーバー証明書・秘密鍵とクライアント認証用CAを指定する。コンテンツ側にはブラウザー向けのサーバー証明書・秘密鍵、権威を検証するCA、権威に提示するクライアント証明書・秘密鍵を指定する。入力するのはファイルのパスで、Enterで表示された既定値を使える。
-- **開発証明書を新規生成**すると、出力先の `certs/` に localhost 用の証明書・秘密鍵が揃う。ブラウザーの開発用プロファイルで `certs/public-ca.pem` を信頼する。
-
-対話を省略してFjallと開発用証明書で起動する場合は、次を実行する。
+`config create` は既定で両方の設定を作ります。対象を `authority` または `content` に絞ることもできます。`--dest` は配備ルート、`--dir` はTOMLを直接保存するディレクトリを指定します。対象ファイルが既にあると中止します。端末ではエディタが開き、`--defaults` または非対話実行では既定のファイルを作成します。`--interactive` を指定すると、対話できない場合に作成を中止します。
 
 ```sh
-cargo xtask gen-config target/local-config
-cargo xtask dev-certs target/local-config/certs
+cargo xtask config create authority --dir ./settings --defaults
+cargo xtask config edit ./settings/authority-server.toml
+cargo xtask config create --dir ./pair --defaults
+cargo xtask config edit ./pair
+cargo xtask check config ./pair
+cargo xtask config edit .sousarc/local
+cargo xtask config edit .sousarc/local --role content
 ```
 
-`authority.toml` と `content.toml` が出力される。どちらかのファイルが出力先にある場合は生成を中止する。既定ではfjallのデータを設定ディレクトリの `data/` に置き、Webは生成時のworktreeの `web/dist` を参照する。
+`config edit` には対話端末が必要です。`config edit` と `check config` は、TOMLファイル、配備ルート、または `--dir` で作成した設定ディレクトリを開けます。ディレクトリを指定すると、そこにある両方の設定が対象になります。配備用とディレクトリ直下の両方に設定があれば、ファイル名まで指定してください。独自のファイル名で種類を判定できない場合は `--role authority` または `--role content` を指定します。
 
-ビルドと証明書生成が済んだら、次の2コマンドを順に別の端末で実行する。Windowsでは実行ファイル名に `.exe` を付ける。
+### エディタで確認して保存する
 
-```sh
-./target/debug/sousarc-authority serve --config target/local-config/authority.toml
-./target/debug/sousarc-content --config target/local-config/content.toml
-```
+各項目を編集し、変更するキーと保存先を確認してからファイルに反映できます。
 
-配備先で使う場合は `content.ui_dir` を配備したWeb成果物のパスに合わせる。文書サイズ上限を変更する場合は、両ファイルの `authority.max_document_bytes` に同じ値を設定する。
+1. TabとShift+Tabで画面を切り替えます。両方を開いた場合は、文書サイズ、関係探索、画像サイズの上限を共通の画面で設定します。値に差があるときは採用する値を確定してください。
+2. ↑↓で項目を選び、Enterで編集します。文字列はカーソル移動や追記、Ctrl+Uでの消去ができます。選択肢は↑↓で変更します。待ち受け先はIPv4またはIPv6アドレスとポートをTabで切り替えて入力します。Enterで確定し、Escで項目の編集を取り消します。操作に迷った場合は一覧でF1を押してください。
+3. Ctrl+Sで検証します。既定値のある不足項目は補完されます。既定値のない必須項目は、候補を使う場合も項目を開いて確定してください。
+4. 「変更と保存先の確認」でEnterを押すと保存します。展開や更新から開いた場合は、設定とビルド成果物を一緒に適用します。Escで編集に戻り、Ctrl+Cで作業を中止できます。
+
+**（元の値を保持）**　元の設定値は下書きに残っています。そのままEnterで戻れば、保存しても元の値が残ります。文字入力や貼り付けで置換を始め、Escで取り消せます。入力した文字をBackspaceやDeleteで全て消すと元の値の保持に戻ります。値を空にする場合はCtrl+Uを押してEnterで確定してください。任意項目は省略され、必須項目には入力を求められます。
+
+**未知の設定がある場合**　権威サーバーが拒否する `auth.api_verifier`、`images`、`images.storages.<名前>` 内の未知キーは読み込み時に警告します。保存時に削除対象を一覧で確認し、同意した後に最終確認へ進みます。取り消した場合は元のファイルが残ります。それ以外の未知キーは保持します。データの移行が必要な旧設定は自動削除しません。
+
+**エディタで開けない形式**　設定の節を項目の順番だけで表す配列や、エディタが扱える範囲を超えた整数を読み込むと、元のファイルを変更せずに編集を中止します。配列で表した節は、各項目の名前を指定するTOMLの表に直してください。`auth.api_verifier.enabled = ["http", "mcp"]` のように値そのものが配列の項目はそのまま編集できます。
+
+**入力中の非表示**　URLは `://` を入力した時点で一時的に伏せます。通常のURLはEnterで確定すると表示されます。認証情報を含むURLや秘密鍵の本文は入力できません。非表示の画像保存先が複数ある場合は、編集を終えるまで同じ番号で識別できます。
+
+DB・SMTP・S3の認証情報は環境変数に設定し、エディタには環境変数の名前だけを入力します。文字、数字、下線、ハイフン、ピリオドを使用できます。既存の名前にそれ以外の文字が含まれる場合は、エディタでは「（元の値を保持）」と表示します。接続URLを誤って設定した場合は、正しい変数名に置き換えてください。
+
+「API 検証」のHTTP・MCPと表示順は、利用者向けの検証画面に表示する方式を指定します。サーバーのAPIやMCPの提供自体は停止しません。
+
+### DBと証明書を選ぶ
+
+初回の展開前にDBとTLSの設定を確認すると、起動時に必要な環境変数やファイルを準備できます。
+
+- 権威側でFjallを選ぶと `var/lib/sousarc/authority/db` を使う。PostgreSQLを選ぶ場合は、接続URLを保持する環境変数の名前を入力する。既定は `SOUSARC_DATABASE_URL`。起動前に権威側で値を設定する。
+- 既存の証明書を選ぶ場合は、下表のTLS設定にPEMファイルのパスを指定する。相対パスの起点は各TOMLの所在。開発用証明書を生成した場合は両者の `tls/` に必要なファイルが入り、ブラウザーの開発用プロファイルではコンテンツ側の `tls/public-ca.pem` を信頼する。
+- `gen-config` は既存の設定ファイルが一つでもあると中止する。対話を省くとFjallと既定のTLSパスで設定ファイルだけを生成する。開発用ビルドは既定パスに証明書一式がなければ初回に発行する。一部だけが欠けた場合は元の一式を復元する。本番用の `deploy` では運用者が証明書を用意する。
+
+設定を変えたら対象のサーバーを再起動する。文書の上限 `authority.max_document_bytes` と画像1枚の上限 `images.max_upload_bytes` は、どちらも1以上の値を両ファイルでそろえる。旧版でコンテンツ側だけ0にしていた場合は更新前に修正する。アカウントごとの画像容量 `images.default_user_quota_bytes` には0も指定できる。
+
+DBやWebの保存先は [配備ルート](deployment-layout.md) から決まる。旧 `storage.path`、`content.ui_dir`、`content.handle_store` とファイルシステム保存先の `root` は、[既存データを移行](deploy.md#旧構成から移行する)してから削除する。
 
 ## 周辺関係の探索距離を変更する
 
-外部APIとMCPで周辺関係をたどるときに指定できる最大距離は、既定で8ホップです。変更する場合は、`authority.toml` と `content.toml` の両方の `[authority]` 節で `max_relation_hops` に同じ値を設定し、両サーバーを再起動します。設定値は1から4,294,967,295までの整数です。既定より大きい値も小さい値も指定できます。
+外部APIとMCPで周辺関係をたどるときに指定できる最大距離は、既定で8ホップです。変更する場合は、`authority-server.toml` と `content-server.toml` の両方の `[authority]` 節で `max_relation_hops` に同じ値を設定し、両サーバーを再起動します。設定値は1から4,294,967,295までの整数です。既定より大きい値も小さい値も指定できます。
 
 たとえば上限を12にするには、両ファイルの既存の `[authority]` 節に次の項目を設定します。
 
@@ -49,7 +79,7 @@ max_relation_hops = 12
 
 ## 閲覧セッションの無操作期限を変更する
 
-APIやMCPで開いた文書の位置を保持する期間は、権威サーバーの `authority.toml` の既存の `[authority]` 節で設定します。次の値は既定の24時間と上限の7日間を秒で表したものです。
+APIやMCPで開いた文書の位置を保持する期間は、権威サーバーの `authority-server.toml` の既存の `[authority]` 節で設定します。次の値は既定の24時間と上限の7日間を秒で表したものです。
 
 ```toml
 session_idle_seconds = 86400
@@ -60,7 +90,7 @@ session_max_idle_seconds = 604800
 
 ## API検証に表示する方式を選ぶ
 
-利用者が「API設定」から試せる方式を選ぶには、権威サーバーの `authority.toml` に次の節を設定し、権威サーバーを再起動します。「API検証」のプルダウンには記載した順に方式が並びます。
+利用者が「API設定」から試せる方式を選ぶには、権威サーバーの `authority-server.toml` に次の節を設定し、権威サーバーを再起動します。「API検証」のプルダウンには記載した順に方式が並びます。
 
 ```toml
 [auth.api_verifier]
@@ -71,9 +101,9 @@ HTTPだけを表示するには `["http"]`、MCPだけなら `["mcp"]` を指定
 
 ## 画像の保存先と上限を変える
 
-[画像管理](images.md)には画像原本と DB 上の台帳の両方が必要。設定を省略した場合は、権威サーバーの設定ファイルから見た `resources/images` に原本を置く。画像の保存先は Fjall と PostgreSQL のどちらからも選べる。配信側の `ui_dir` や公開ディレクトリには置かない。バックアップでは DB と参照中の保存先を合わせて保管する。
+[画像管理](images.md)の保存先を変更する場合は、DB上の台帳と画像原本を一緒に保全する。既定の `local` は `var/lib/sousarc/authority/images` を使う。FjallとPostgreSQLのどちらでも同じ配置になる。
 
-`authority.toml` の生成時の既定値は次のとおり。
+`authority-server.toml` の生成時の既定値は次のとおり。
 
 ```toml
 [images]
@@ -83,19 +113,20 @@ max_upload_bytes = 33554432
 
 [images.storages.local]
 kind = "filesystem"
-root = "resources/images"
 ```
 
-`default_user_quota_bytes` は1アカウント分、`max_upload_bytes` は1ファイル分。いずれもバイト単位。使用量を下回る値に上限を変更しても既存ファイルは消えない。新しい画像を登録できるのは空き容量に収まる場合のみ。`content.toml` には次の設定だけを置き、1枚の上限を両プロセスでそろえる。
+`default_user_quota_bytes` は1アカウント分、`max_upload_bytes` は1ファイル分。いずれもバイト単位。使用量を下回る値に上限を変更しても既存ファイルは消えない。新しい画像を登録できるのは空き容量に収まる場合のみ。`content-server.toml` には次の設定だけを置き、1枚の上限を両プロセスでそろえる。
 
 ```toml
 [images]
 max_upload_bytes = 33554432
 ```
 
+ファイルシステム上の保存先を追加する場合は、英小文字・数字・ハイフン・アンダースコアで名前を付ける。例えば `[images.storages.archive]` に `kind = "filesystem"` を指定すると、`var/lib/sousarc/authority/images/.storages/storage-archive` を使う。どの保存先にも `root` は書かない。
+
 ### S3 互換ストレージを追加する
 
-権威サーバーからアクセスできる非公開のバケットを用意する。認証情報は権威の環境変数に設定し、TOML には変数名を書く。次の例を `authority.toml` に追加して接続先を実際の値に置き換え、上の `[images]` にある `active_storage` を `"archive"` に変更する。設定を反映するには対象のプロセスを再起動する。
+権威サーバーからアクセスできる非公開のバケットを用意する。認証情報は権威の環境変数に設定し、TOML には変数名を書く。次の例を `authority-server.toml` に追加して接続先を実際の値に置き換え、上の `[images]` にある `active_storage` を `"archive"` に変更する。設定を反映するには対象のプロセスを再起動する。
 
 ```toml
 [images.storages.archive]
@@ -112,19 +143,19 @@ secret_key_env = "SOUSARC_IMAGES_SECRET_KEY"
 - **切り替わるのは新規登録分だけ。** 旧画像の読み出しと削除には、登録時に記録した保存先名を使う。`local` の設定も残す。`active_storage` を戻す際も `archive` の設定と認証情報を維持する。
 - 既存の保存先名を別のディレクトリやバケットに割り当てると過去の画像を読めなくなる。場所を変える場合は保存先名を新設する。原本の自動移行は行わない。
 
-[既定値と保存先の選択](../../crates/images/src/lib.rs#L24) ・ [パスと S3 の設定](../../crates/images/src/storage.rs#L50) ・ [設定ファイルの生成](../../crates/xtask/src/config.rs#L220)
+[既定値と保存先の選択](../../crates/images/src/lib.rs#L24) ・ [パスと S3 の設定](../../crates/images/src/storage.rs#L50) ・ [設定ファイルの生成](../../crates/xtask/src/config.rs#L575)
 
 ## 設定項目
 
 | 節 | フィールド（開発例） |
 | --- | --- |
-| authority | listen = "127.0.0.1:9443", cert = "certs/authority.pem", key = "certs/authority.key", client_ca = "certs/client-ca.pem", max_document_bytes = 134217728, max_relation_hops = 8 |
-| content | listen = "127.0.0.1:8443", cert = "certs/web.pem", key = "certs/web.key", authority_url = "https://localhost:9443", authority_ca = "certs/authority-ca.pem", client_cert = "certs/client.pem", client_key = "certs/client.key", ui_dir = "../web/dist", handle_store = "content-data/handles" |
-| storage | driver = "fjall", path = "data", url_env = "SOUSARC_DATABASE_URL" |
+| authority | listen = "127.0.0.1:9443", cert = "tls/authority.pem", key = "tls/authority.key", client_ca = "tls/client-ca.pem", max_document_bytes = 134217728, max_relation_hops = 8 |
+| content | listen = "127.0.0.1:8443", cert = "tls/web.pem", key = "tls/web.key", authority_url = "https://localhost:9443", authority_ca = "tls/authority-ca.pem", client_cert = "tls/client.pem", client_key = "tls/client.key" |
+| storage | driver = "fjall" または driver = "postgresql"。後者の場合は url_env = "SOUSARC_DATABASE_URL" |
 | auth | public_origin = "https://localhost:8443", rp_id = "localhost", email_delivery_enabled = false（省略時も無効） |
 | auth のSMTP設定 | 配送有効時は smtp_host、smtp_port、smtp_tls、mail_from を指定する。SMTP認証を使うときは smtp_username_env と smtp_password_env を組で指定する。 |
 
-コンテンツ提供サーバーは `content.handle_store` に文書ハンドルを保存する。省略時は設定ファイルから見て `content-data/handles` を使う。配備時は各コンテンツ提供プロセス専用の永続ディレクトリを指定する。[開発用TOML](../../examples/local.toml)
+コンテンツ提供サーバーは `var/lib/sousarc/content/db` に文書ハンドルを保存する。複数のプロセスで同じFjallを開かないよう配備ルートを分ける。[設定のひな型](../../examples/local.toml)
 
 平文SMTPを使用するローカル試験はループバックを宛先とする。遠隔SMTPはサーバー証明書を検証するTLSを使う。サーバー間では権威専用CAと配信クライアント専用CAを用い、ブラウザ用CAとは別に検証する。
 

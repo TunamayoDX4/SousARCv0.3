@@ -159,10 +159,24 @@ impl Auth {
     config: crate::AuthConfig,
     listener_identity: &str,
   ) -> anyhow::Result<Self> {
+    Self::from_prepared_authority(
+      store,
+      config.prepare()?,
+      listener_identity,
+    )
+    .await
+  }
+
+  /// Register the issuer only after the settings and listener are ready.
+  pub async fn from_prepared_authority(
+    store: SharedStore,
+    config: crate::PreparedAuth,
+    listener_identity: &str,
+  ) -> anyhow::Result<Self> {
     let slot = hash(listener_identity);
     let issuer = Issuer::new(Some(slot.clone()));
     let process = issuer.process;
-    let auth = Self::with_issuer(store, config, issuer)?;
+    let auth = Self::with_issuer(store, config, issuer);
     let registration_failure = || {
       StartupError::new(
         "認証の発行元の登録",

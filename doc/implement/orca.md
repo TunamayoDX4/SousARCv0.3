@@ -1,5 +1,60 @@
 # Orca Run 台帳
 
+<a id="xtask-safety"></a>
+## 設定値の保持とメニューの遷移（2026年12月20日）
+
+Run `run_babfad6b1676`。前回の正常終了画面と終了メニューを含む `59b9b01494bc475a4603765bfe02d8ac70606e7b` で2担当が調査した。親はSMTP設定の消失を疑似端末で再現し、[修正方針](xtask-design.md#対話操作の安全性)と共通の表示判定を `708966c128c3705ac271ce4b24f7346b5945cfbf` に定めた。この版から3担当が独立して実装した。全件ともローカルの子Worktreeを使用し、起動応答の指定値と実効値はともに `codex`。モデルと推論強度はどちらも指定・実効ともに `null` で、個別の値は未確認。
+
+| 担当 | Task | Dispatch | 子 Worktree | 基点 | 子コミット | 親の取り込み・対応 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 表示と保存の調査 | `task_1846f149f000` | `ctx_14afa59c03a5` | `xs-display-review` | `59b9b01` | 読み取りのみ | `708966c`、`fe77b04` |
+| 画面遷移と再試行の調査 | `task_e95d6544af42` | `ctx_b87c0fddbb65` | `xs-state-review` | `59b9b01` | 読み取りのみ | `fe77b04`、`c0fafa5` |
+| 全階層のメニュー | `task_f066c4fdb367` | `ctx_7351a9e32066` | `xs-menu` | `708966c` | `1f688e11e56469ef452a88734df4250eb6aeeb72` | `57358e5` |
+| 設定生成とTLSの項目 | `task_432286e75764` | `ctx_9ee054a7c8fd` | `xs-wizard` | `708966c` | `55f287893c8ef42f9fd774c287d62076185a0ecf` | `4ae319e` |
+| 設定検査・起動検査の警告 | `task_375c37e0332a` | `ctx_7b6b7d207db4` | `xs-checks` | `708966c` | `5005a0275637d5722ff3d44d7b0664143a741718` | `47e5de3` |
+
+親が設定エディタ、下書き、保存と再試行を担当した。メニューと設定生成の選択を共通化し、設定エディタ・検証・プレビューの診断に同じ表示判定を適用した。子のグラフは取り込まず、[統合版の検証](verification.md#xtask-safety)後に親で更新した。
+
+<a id="xtask-settings"></a>
+## ビルド・展開・設定編集と検証メニュー（2026年12月20日）
+
+Run `run_c6ea08491462`。親は `580c257` の[配置仕様](deployment-layout.md)を調べ、[変更時の約束](xtask-design.md)と、署名付きビルド情報・設定エディタの共通型を定めた。ローカルの子 Worktree 8件のうち6件が実装、2件が統合後の独立レビューを担当した。起動票の指定値・実効値は全件で `codex`。モデルと推論強度は指定・実効とも `null` で、実際の値は未確認。
+
+| 担当 | Task | Dispatch | 子 Worktree | 基点 | 子コミット | 親の取り込み・指摘への対応 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 設定型とサーバーの検証規則 | `task_5b282041859a` | `ctx_0e69f9585789` | `xa-schema-1219` | `102c1d3` | `ae1b3f8b4fc67b3c765c68603920bced00906b1d` | `4324c16` |
+| 単独コンパイルとWASM | `task_e89057536e11` | `ctx_eec0d36c8428` | `xa-compile-1219` | `102c1d3` | `140d042e0b3861a0491ccef30298adc289d7a31c` | `cf40220` |
+| 設定の下書きとTOML保持 | `task_a6f736f73ad2` | `ctx_0bd5faac20fd` | `xa-draft-1219` | `b9df0a4` | `e3ac4d991101a7abf61434f9835683625e62b415` | `32476b6` |
+| 項目の編集と保存確認 | `task_32a3500abc36` | `ctx_28a10683d057` | `xa-editor-1219` | `b9df0a4` | `0157e9e092b06925a9c0bb0213bb71f4fe9f6cc0` | `2fca12f` |
+| 起動前と稼働状況の検査 | `task_2be4fa2b44c5` | `ctx_5c6b7a9a010f` | `xa-checks-1219` | `4324c16` | `0975fbf1eaf5c0da5d411525b451e2eb3e449315` | `a0f5ede` |
+| 設定と配備物の一括適用 | `task_edab4ad237df` | `ctx_970f0a244464` | `xa-publish-1219` | `4324c16` | `4e03801dc23f342e65322f0ef40619d5e2b2638b` | `ce49bd6` |
+| 設定・互換性のレビュー | `task_e8bebde2b681` | `ctx_dc24a699ef71` | `xa-cfgreview-1219` | `43faa4a` | 読み取りのみ | `37bdf79`、`d744793`、`761f014` |
+| コンパイル・配備・検証のレビュー | `task_d586c7c8d77b` | `ctx_67460492e806` | `xa-deployreview-1219` | `43faa4a` | 読み取りのみ | `3db9e19`、`02afb3c` |
+
+親は `43faa4a` でメニューと設定・配備を接続した。レビュー後に、0を許す設定、保守操作の互換性、環境変数名、復元失敗時の処理、Webのプロファイル継承、TLS追加、任意辞書、非対応端末の動作を修正した。子のグラフは取り込まず、親でソースの統合後に更新した。[統合試験の結果](verification.md#xtask-settings)
+
+<a id="deployment-layout"></a>
+## 配備ルートの統一とサービス別ビルド（2026年12月19日）
+
+Run `run_6173456d6fe8`。親は `1f7804f` から[ビルドと配置の仕様](deployment-layout.md)を定め、ローカルの独立した子 Worktree 10件の成果を取り込んだ。起動票は全件で指定と実効値が一致した。エージェントは `codex`、モデルと推論強度は `null` で個別の値は未確認。
+
+- 共有の配置型を定めた `bfe2136` から、コンパイル・設定・署名・権限を並行して実装した。
+- 起動時の共通検証を含む `64d4c79` から両サービスとブラウザー試験、配置と更新を統合した `70cb49d` からメニューとプレビューを分担した。
+- 統合後の `f9fa11e` から[移行試行](deployment-migration.md)を一度実施した。親は専用ディレクトリと隔離コンテナでの[検証](verification.md#deployment-layout)を担当した。
+
+| 担当 | Task | Dispatch | 子 Worktree | 子コミット | 親への取り込み |
+| --- | --- | --- | --- | --- | --- |
+| 個別・一括コンパイルとJSONの埋め込み | `task_7e0c4c99aade` | `ctx_30aee0b89947` | `sousarc-fhs-compile` | `5dd63b0ba1ee92dbe26e34b2f1916255b5b9f37e` | `877cfd7` |
+| 設定と開発用TLSの生成 | `task_f5cb1d9b1eb9` | `ctx_b7e2e280eb82` | `sousarc-fhs-config` | `8d2fc7b17760450262fe9b4fc35a78776726c59f`、`13350fa86148e27a26c4a947c1e86d16125553aa` | `1a7c1e3`、`5c398e9` |
+| 鍵の生成・署名・検証 | `task_e3ec710e04ac` | `ctx_19e1906d2a52` | `sousarc-fhs-sign` | `449f1d3c26906462c19a39fcc58f3ba81b9ed458` | `29f002d` |
+| 所有者とモード | `task_4e47c44882c8` | `ctx_ec7fc4974c6c` | `sousarc-fhs-permissions` | `ab12a936b74cc676a2f3549b171c09b5ce4823c9` | `7509a42` |
+| Authorityと画像の保存先 | `task_ec961ec00183` | `ctx_f6c5c1bc1af5` | `sousarc-fhs-authority` | `b543a78e513d36b9a608bb6f1fecb7c8cfa4fcea`、`bb4a02d18e4e1fa522932cb98b7b05a2886e86c7` | `9e8a22b`、`cb71e44` |
+| Content・Web・ハンドルの保存先 | `task_add061de58d8` | `ctx_2454ee3d8c43` | `sousarc-fhs-content` | `a8bcc009986336ddca97ff6d712fec31113be991` | `fafd973` |
+| ブラウザー試験の隔離配備 | `task_1433e2de654a` | `ctx_ebd4c9857664` | `sousarc-fhs-e2e` | `1e56b81555af44adc271700aa06addf72b78d3d3` | `5123cc7` |
+| コマンドと対話メニュー | `task_1fccbc82cb27` | `ctx_99aaed7b044b` | `sousarc-fhs-ui` | `b76d5e2069e97ff88eac39b75d7a74b6438f0a25` | `ce9c77e` |
+| プレビューの起動・更新・復元 | `task_4167241b9180` | `ctx_5f65ad36aadd` | `sousarc-fhs-preview` | `ed73d98db4bfe6d030be9df9658f5cfdf952209d` | `78a2033` |
+| 隔離コピーでの旧プレビュー移行試行 | `task_ac92e9c4b4f6` | `ctx_3a86ef79756f` | `sousarc-fhs-migration` | `530571030fea60694c96965de135ba895bccc77a` | `67c1218` |
+
 <a id="mcp-warnings-cimd"></a>
 ## 検証時の警告と公開CIMDの試験（2026年12月19日）
 

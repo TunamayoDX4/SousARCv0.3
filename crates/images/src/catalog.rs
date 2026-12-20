@@ -395,12 +395,10 @@ mod tests {
     let temp = tempfile::tempdir().unwrap();
     let db =
       sousarc_fjall::open(&temp.path().join("db")).unwrap();
-    let service = ImageService::open(
-      db.clone(),
-      ImageConfig::default(),
-      &temp.path().join("config.toml"),
-    )
-    .unwrap();
+    let service = ImageConfig::default()
+      .prepare(&temp.path().join("images"))
+      .unwrap()
+      .open(db.clone());
     let owner = Uuid::now_v7();
     let key = Uuid::now_v7();
     let token = Uuid::now_v7();

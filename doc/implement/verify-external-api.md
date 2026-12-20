@@ -9,7 +9,7 @@ IFS= read -r -s -p 'Bearer token: ' token
 printf '\n'
 printf '%s\n' "$token" | cargo xtask verify-external-api \
   --origin https://localhost:8443 --token-stdin \
-  --ca-cert target/local-config/certs/public-ca.pem
+  --ca-cert .sousarc/dev/etc/sousarc/content/tls/public-ca.pem
 unset token
 ```
 
@@ -55,10 +55,8 @@ unset token
 [公開CIMDを使うOAuth試験](#public-cimd)は明示的に有効にします。既定ではトンネルを起動せず、公開CIMDが必要な試験をスキップします。
 
 ```bash
-npm --prefix web ci
+cargo xtask dev-build
 npm --prefix web exec -- playwright install chromium firefox webkit
-npm --prefix web run build
-cargo build --locked -p sousarc-authority -p sousarc-content -p xtask
 npm --prefix web run test:e2e -- document-resources.spec.ts mcp-functional.spec.ts browsing.spec.ts external-api.spec.ts external-api-options.spec.ts \
   account-integrations.spec.ts options.spec.ts oauth-cimd.spec.ts search-connectors.spec.ts reader-actions.spec.ts
 ```
@@ -108,4 +106,14 @@ SOUSARC_TEST_CIMD_IMAGES=1 npm --prefix web run test:e2e -- oauth-cimd.spec.ts
 ```bash
 SOUSARC_TEST_SEARCH_DICTIONARY=/path/to/lindera-ipadic \
   npm --prefix web run test:e2e -- mcp-functional.spec.ts -g '各方式'
+```
+
+Content でも同じ辞書を配信する場合は `SOUSARC_TEST_CONTENT_DICTIONARY` を指定します。試験処理は指定した辞書を試験ごとの `usr/share/sousarc/dictionaries` にコピーし、各 TOML にディレクトリ名を設定します。両 DB を検証する場合は [PostgreSQL 試験用の接続先](run.md#公開httpsのe2eを両方のdbで実行する) も設定します。
+
+```bash
+dictionary=/path/to/lindera-ipadic
+SOUSARC_TEST_SEARCH_DICTIONARY="$dictionary" \
+SOUSARC_TEST_CONTENT_DICTIONARY="$dictionary" \
+  npm --prefix web run test:e2e -- mcp-functional.spec.ts search-connectors.spec.ts \
+  -g 'MCP検索の各方式|Bookの詳細検索は配備中の辞書'
 ```

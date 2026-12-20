@@ -1,0 +1,159 @@
+//! Exercise the real xtask CLI and file transactions in disposable workspaces.
+//! Only the external compilers, git, and TLS issuer are simulated.
+use std::{
+  fs,
+  os::unix::fs::PermissionsExt,
+  path::Path,
+  process::{Command, Output},
+};
+use tempfile::TempDir;
+
+pub struct Project(TempDir);
+
+impl Project {
+  pub fn new() -> Self {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for dir in ["crates/xtask", "web", "tools"] {
+      fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    for path in ["Cargo.toml", "crates/xtask/Cargo.toml"] {
+      fs::write(root.join(path), "").unwrap();
+    }
+    for (name, body) in [
+      (
+        "git",
+        r#"
+case "$1" in
+  rev-parse) printf '%040d\n' 1 ;;
+  symbolic-ref) echo refs/heads/main ;;
+  status) ;;
+  *) exit 1 ;;
+esac
+"#,
+      ),
+      ("rustc", "printf 'rustc 1.90.0\\nhost: test-target\\n'"),
+      (
+        "cargo",
+        r#"
+if [ "$1" = "--version" ]; then echo 'cargo 1.90.0'; exit 0; fi
+case " $* " in
+  *" --target test-target --target-dir $PWD/target/xtask/build "*) ;;
+  *) exit 10 ;;
+esac
+printf '%s\n' "$*" >> "$PWD/compiled"
+for name in sousarc-authority sousarc-content; do
+  case " $* " in *" -p $name "*) ;; *) continue ;; esac
+  case "$name" in
+    sousarc-authority) json=$SOUSARC_BUILD_INFO_AUTHORITY ;;
+    sousarc-content) json=$SOUSARC_BUILD_INFO_CONTENT ;;
+  esac
+  if [ "$MODE" = missing-info ]; then json=missing; fi
+  printf 'native:%s:%s' "$MODE" "$json" > "$name-server"
+  printf '{"reason":"compiler-artifact","target":{"kind":["bin"],"name":"%s-server"},"executable":"%s/%s-server"}\n' "$name" "$PWD" "$name"
+done
+"#,
+      ),
+      (
+        "npm",
+        r#"
+if [ "$1" = ci ]; then exit 0; fi
+for dist do :; done
+/bin/mkdir -p "$dist/assets"
+printf '%s' "$MODE" > "$dist/index.html"
+printf 'new' > "$dist/assets/new.js"
+if [ "$MODE" != missing-wasm ]; then
+  printf 'new' > "$dist/assets/new.wasm"
+fi
+"#,
+      ),
+      (
+        "openssl",
+        r#"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -keyout|-out) shift; printf '%s' "$MODE" > "$1" ;;
+  esac
+  shift
+done
+"#,
+      ),
+    ] {
+      let tool = root.join("tools").join(name);
+      fs::write(&tool, format!("#!/bin/sh\nset -eu\n{body}"))
+        .unwrap();
+      fs::set_permissions(
+        tool,
+        fs::Permissions::from_mode(0o700),
+      )
+      .unwrap();
+    }
+    Project(tmp)
+  }
+
+  pub fn root(&self) -> &Path {
+    self.0.path()
+  }
+
+  pub fn command(&self) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+    command
+      .current_dir(self.root())
+      .env_clear()
+      .env("PATH", self.root().join("tools"))
+      .env("CARGO", "cargo")
+      .env("MODE", "first");
+    command
+  }
+
+  pub fn run(
+    &self,
+    args: &[&str],
+    mode: &str,
+    success: bool,
+  ) -> Output {
+    let output = self
+      .command()
+      .args(args)
+      .env("MODE", mode)
+      .output()
+      .unwrap();
+    assert_eq!(
+      output.status.success(),
+      success,
+      "{args:?}\n{output:?}"
+    );
+    output
+  }
+
+  pub fn ok(&self, args: &[&str]) {
+    self.run(args, "first", true);
+  }
+
+  pub fn fail(&self, args: &[&str]) {
+    self.run(args, "first", false);
+  }
+}
+
+impl Drop for Project {
+  fn drop(&mut self) {
+    // Directories protecting signing keys are deliberately 0500 in a real
+    // installation. Restore owner write access only in our test workspace.
+    fn unlock(path: &Path) {
+      if path.file_name().is_some_and(|n| n == "private") {
+        fs::set_permissions(
+          path,
+          fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+      }
+      for item in fs::read_dir(path).unwrap() {
+        let item = item.unwrap();
+        if item.file_type().unwrap().is_dir() {
+          unlock(&item.path());
+        }
+      }
+    }
+    unlock(self.root());
+  }
+}

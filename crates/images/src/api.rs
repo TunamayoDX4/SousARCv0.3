@@ -19,7 +19,7 @@ use sousarc_store::Batch;
 use std::{collections::BTreeMap, sync::Arc};
 use uuid::Uuid;
 
-pub(super) const OVERHEAD: usize = 128 * 1024;
+use sousarc_config::IMAGE_REQUEST_OVERHEAD as OVERHEAD;
 type App = State<Arc<ImageService>>;
 
 pub(super) fn routes(service: Arc<ImageService>) -> Router {

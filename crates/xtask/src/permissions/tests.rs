@@ -1,0 +1,335 @@
+use super::*;
+use nix::unistd::{Gid, Uid, getegid, geteuid};
+use std::{
+  fs,
+  os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+};
+
+fn temp_root() -> (tempfile::TempDir, std::path::PathBuf) {
+  let dir = tempfile::tempdir().unwrap();
+  let root = dir.path().canonicalize().unwrap();
+  (dir, root)
+}
+
+fn create(
+  root: &Path,
+  relative: &str,
+  directory: bool,
+) -> std::path::PathBuf {
+  let path = root.join(relative);
+  if directory {
+    fs::create_dir_all(&path).unwrap();
+  } else {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, b"fixture").unwrap();
+  }
+  path
+}
+
+fn chmod(path: &Path, mode: u32) {
+  fs::set_permissions(path, fs::Permissions::from_mode(mode))
+    .unwrap();
+}
+
+#[test]
+fn applies_and_checks_every_permission_class() {
+  let (_dir, root) = temp_root();
+  let policy = Policy::new(false, &Role::ALL).unwrap();
+  let fixtures = [
+    ("usr/bin", true, 0o755),
+    ("etc/sousarc", true, 0o755),
+    ("var/cache/sousarc", true, 0o755),
+    ("usr/bin/sousarc-authority-server", false, 0o755),
+    ("usr/bin/sousarc-content-server", false, 0o755),
+    (
+      "usr/share/sousarc/info/build-info-authority.json",
+      false,
+      0o644,
+    ),
+    (
+      "usr/share/sousarc/info/build-info-web.json",
+      false,
+      0o644,
+    ),
+    (
+      "usr/share/sousarc/info/manifest-content.json.sig",
+      false,
+      0o644,
+    ),
+    (
+      "usr/share/sousarc/keys/private/signature-priv.pem",
+      false,
+      0o400,
+    ),
+    (
+      "usr/share/sousarc/keys/authority/private/as_product-priv.pem",
+      false,
+      0o400,
+    ),
+    (
+      "usr/share/sousarc/keys/content/public/cs_product.pem.sig",
+      false,
+      0o644,
+    ),
+    (
+      "usr/share/sousarc/keys/public/signature.pem",
+      false,
+      0o644,
+    ),
+    ("usr/share/sousarc/keys/private", true, 0o500),
+    ("usr/share/sousarc/keys/authority/private", true, 0o500),
+    ("usr/share/sousarc/frontend", true, 0o755),
+    (
+      "usr/share/sousarc/frontend/assets/index.js",
+      false,
+      0o644,
+    ),
+    (
+      "usr/share/sousarc/dictionaries/version/terms",
+      false,
+      0o644,
+    ),
+    ("usr/share/sousarc/assets/default.css", false, 0o644),
+    ("etc/sousarc/authority", true, 0o750),
+    ("etc/sousarc/content/content-server.toml", false, 0o640),
+    ("etc/sousarc/authority/tls", true, 0o750),
+    ("etc/sousarc/authority/tls/authority.key", false, 0o640),
+    ("etc/sousarc/content/tls/custom/ca.pem", false, 0o640),
+    ("var/lib/sousarc/authority", true, 0o700),
+    ("var/lib/sousarc/authority/db", true, 0o700),
+    ("var/lib/sousarc/authority/db/part/data", false, 0o600),
+    (
+      "var/lib/sousarc/authority/images/source.jpg",
+      false,
+      0o600,
+    ),
+    (
+      "var/lib/sousarc/content/connect-keys/private",
+      true,
+      0o700,
+    ),
+    (
+      "var/lib/sousarc/content/connect-keys/private/client.key",
+      false,
+      0o600,
+    ),
+    (
+      "var/lib/sousarc/content/connect-keys/public/client.pem",
+      false,
+      0o600,
+    ),
+    ("var/log/sousarc/authority/2026/log", false, 0o600),
+    ("var/cache/sousarc/content", true, 0o700),
+    ("var/cache/sousarc/content/cache", false, 0o600),
+  ];
+  for (relative, directory, _) in fixtures {
+    create(&root, relative, directory);
+  }
+  // Do the file entries before making their signing key directories read-only.
+  for (relative, directory, expected) in fixtures {
+    let path = root.join(relative);
+    chmod(&path, if directory { 0o777 } else { 0o666 });
+    assert!(policy.check(&root, &path).is_err(), "{relative}");
+    policy.apply(&root, &path).unwrap();
+    policy.check(&root, &path).unwrap();
+    policy.apply(&root, &path).unwrap();
+    let meta = path.metadata().unwrap();
+    assert_eq!(meta.mode() & 0o7777, expected, "{relative}");
+    assert_eq!(meta.uid(), geteuid().as_raw());
+    assert_eq!(meta.gid(), getegid().as_raw());
+  }
+  for (relative, directory, mode) in fixtures {
+    if directory && mode == 0o500 {
+      chmod(&root.join(relative), 0o700);
+    }
+  }
+}
+
+#[test]
+fn clears_inherited_group_and_setgid() {
+  let (_dir, root) = temp_root();
+  let policy = Policy::new(false, &Role::ALL).unwrap();
+  let parent = create(&root, "etc/sousarc", true);
+  // Use a supplementary group when available to exercise an actual GID
+  // change, without making any changes to the user's account.
+  let inherited = nix::unistd::getgroups()
+    .unwrap()
+    .into_iter()
+    .find(|gid| *gid != getegid())
+    .unwrap_or_else(getegid);
+  nix::unistd::chown(&parent, None, Some(inherited)).unwrap();
+  chmod(&parent, 0o2770);
+  let config_dir = create(&root, "etc/sousarc/content", true);
+  let config = create(
+    &root,
+    "etc/sousarc/content/content-server.toml",
+    false,
+  );
+  assert_eq!(
+    config_dir.metadata().unwrap().gid(),
+    inherited.as_raw()
+  );
+  assert_eq!(
+    config_dir.metadata().unwrap().mode() & 0o2000,
+    0o2000
+  );
+  assert!(policy.check(&root, &config_dir).is_err());
+  policy.apply(&root, &config_dir).unwrap();
+  policy.apply(&root, &config).unwrap();
+  assert_eq!(
+    config_dir.metadata().unwrap().mode() & 0o7777,
+    0o750
+  );
+  assert_eq!(
+    config_dir.metadata().unwrap().gid(),
+    getegid().as_raw()
+  );
+  assert_eq!(
+    config.metadata().unwrap().gid(),
+    getegid().as_raw()
+  );
+}
+
+#[test]
+fn rejects_paths_outside_the_selected_layout() {
+  let (_dir, root) = temp_root();
+  let policy = Policy::new(false, &[Role::Authority]).unwrap();
+  let paths = [
+    "usr/bin/other-command",
+    "usr/bin/sousarc-content-server",
+    "usr/share/sousarc/info/build-info-web.json",
+    "usr/share/sousarc/info/extra.json",
+    "usr/share/sousarc/keys/private/extra.pem",
+    "usr/share/sousarc/keys/content/private/cs_product-priv.pem",
+    "var/lib/sousarc/content/db/file",
+    "var/lib/sousarc/authority/extra-file",
+    "etc/sousarc/authority/extra.toml",
+  ];
+  for relative in paths {
+    let path = create(&root, relative, false);
+    chmod(&path, 0o666);
+    assert!(policy.apply(&root, &path).is_err(), "{relative}");
+    assert!(policy.check(&root, &path).is_err(), "{relative}");
+    assert_eq!(path.metadata().unwrap().mode() & 0o7777, 0o666);
+  }
+  let (_other_dir, other_root) = temp_root();
+  let outside = create(
+    &other_root,
+    "usr/bin/sousarc-authority-server",
+    false,
+  );
+  assert!(policy.apply(&root, &outside).is_err());
+  assert!(policy.apply(&root, &root).is_err());
+  assert!(
+    policy.apply(Path::new("relative"), &outside).is_err()
+  );
+  assert!(policy.apply(&root, Path::new("relative")).is_err());
+  assert!(
+    policy
+      .apply(
+        &root,
+        &root.join("usr/bin/../bin/sousarc-authority-server")
+      )
+      .is_err()
+  );
+}
+
+#[test]
+fn rejects_links_and_special_files() {
+  let (_dir, root) = temp_root();
+  let (_other_dir, outside) = temp_root();
+  let target =
+    create(&outside, "usr/bin/sousarc-authority-server", false);
+  chmod(&target, 0o600);
+  let policy = Policy::new(false, &[Role::Authority]).unwrap();
+  let link = root.join("usr");
+  symlink(outside.join("usr"), &link).unwrap();
+  let executable =
+    root.join("usr/bin/sousarc-authority-server");
+  assert!(policy.apply(&root, &executable).is_err());
+  assert!(policy.check(&root, &executable).is_err());
+  fs::remove_file(&link).unwrap();
+  fs::create_dir_all(executable.parent().unwrap()).unwrap();
+  symlink(&target, &executable).unwrap();
+  assert!(policy.apply(&root, &executable).is_err());
+  assert!(policy.check(&root, &executable).is_err());
+  fs::remove_file(&executable).unwrap();
+  fs::hard_link(&target, &executable).unwrap();
+  assert!(policy.apply(&root, &executable).is_err());
+  assert!(policy.check(&root, &executable).is_err());
+  assert_eq!(target.metadata().unwrap().mode() & 0o7777, 0o600);
+  fs::remove_file(&executable).unwrap();
+  nix::unistd::mkfifo(
+    &executable,
+    nix::sys::stat::Mode::S_IRUSR,
+  )
+  .unwrap();
+  assert!(policy.apply(&root, &executable).is_err());
+  assert!(policy.check(&root, &executable).is_err());
+  fs::remove_file(&executable).unwrap();
+  fs::create_dir(&executable).unwrap();
+  assert!(policy.apply(&root, &executable).is_err());
+  assert!(policy.check(&root, &executable).is_err());
+  let bin = root.join("usr/bin");
+  fs::remove_dir_all(&bin).unwrap();
+  fs::write(&bin, "not a directory").unwrap();
+  assert!(policy.apply(&root, &bin).is_err());
+  assert!(policy.check(&root, &bin).is_err());
+  let root_link = outside.join("linked-root");
+  symlink(&root, &root_link).unwrap();
+  assert!(
+    policy
+      .apply(&root_link, &root_link.join("usr/bin"))
+      .is_err()
+  );
+}
+
+#[test]
+fn service_ids_must_be_nonzero_and_distinct() {
+  use super::unix::{Account, validate_account};
+  let account = |uid, gid| Account {
+    uid: Uid::from_raw(uid),
+    gid: Gid::from_raw(gid),
+  };
+  assert!(validate_account(account(1, 1), []).is_ok());
+  assert!(validate_account(account(0, 1), []).is_err());
+  assert!(validate_account(account(1, 0), []).is_err());
+  assert!(
+    validate_account(account(1, 1), [account(1, 2)]).is_err()
+  );
+  assert!(
+    validate_account(account(1, 1), [account(2, 1)]).is_err()
+  );
+  assert!(
+    validate_account(account(1, 1), [account(2, 2)]).is_ok()
+  );
+  if !geteuid().is_root() {
+    assert!(Policy::new(true, &Role::ALL).is_err());
+  }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn permission_change_uses_the_opened_inode() {
+  let (_dir, root) = temp_root();
+  let (_other_dir, outside) = temp_root();
+  let target = create(&outside, "different-file", false);
+  let executable =
+    create(&root, "usr/bin/sousarc-authority-server", false);
+  let policy = Policy::new(false, &[Role::Authority]).unwrap();
+  // O_PATH can operate on an unreadable file and safely retain it when
+  // the original directory entry is replaced.
+  chmod(&executable, 0o000);
+  chmod(&target, 0o600);
+  let rule = policy.rule(&root, &executable).unwrap();
+  let entry = super::unix::Entry::open(&executable).unwrap();
+  let moved = root.join("usr/bin/moved");
+  fs::rename(&executable, &moved).unwrap();
+  symlink(&target, &executable).unwrap();
+  entry
+    .apply(rule, policy.accounts.owner(rule.owner).unwrap())
+    .unwrap();
+  assert_eq!(moved.metadata().unwrap().mode() & 0o7777, 0o755);
+  assert_eq!(target.metadata().unwrap().mode() & 0o7777, 0o600);
+  assert!(policy.apply(&root, &executable).is_err());
+}

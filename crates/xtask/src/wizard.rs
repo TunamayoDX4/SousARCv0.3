@@ -1,23 +1,18 @@
 use crate::config::{
-  self, Certificates, DEFAULT_DB_ENV, Database, TLS_FIELDS,
+  self, Certificates, DATABASES, DEFAULT_DB_ENV, Database,
+  TLS_FIELDS, TLS_MODES, TlsField,
 };
-use crate::tui::{self, View, draw_choices, draw_input};
-use anyhow::{Context, Result};
+use crate::display;
+use crate::tui::{self, Selection, View, draw_input};
+use anyhow::Result;
 use ratatui::{
   Frame,
   crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind},
   widgets::{Paragraph, Wrap},
 };
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 use toml::{Table, Value};
 use tui_input::Input;
-
-const DATABASES: [&str; 2] =
-  ["Fjall（ローカルディレクトリ）", "PostgreSQL"];
-const TLS_MODES: [&str; 2] = [
-  "既存の PEM ファイルを使う",
-  "localhost 用の証明書を certs/ に生成する",
-];
 
 pub(crate) struct ConfigForm {
   wizard: Wizard,
@@ -26,24 +21,10 @@ pub(crate) struct ConfigForm {
 }
 
 impl ConfigForm {
-  pub(crate) fn new(root: &Path, dir: &str) -> Result<Self> {
-    let (mut authority, mut content) = config::tables(root)?;
-    let mut tls_paths = Vec::with_capacity(TLS_FIELDS.len());
-    for (section, key, _) in TLS_FIELDS {
-      let path = config::tls_path_mut(
-        &mut authority,
-        &mut content,
-        section,
-        key,
-      )?
-      .as_str()
-      .with_context(|| {
-        format!("Expected a TLS path for {section}.{key}")
-      })?;
-      tls_paths.push(Input::new(path.to_owned()));
-    }
+  pub(crate) fn new(_root: &Path, dir: &str) -> Result<Self> {
+    let (authority, content) = config::tables()?;
     Ok(Self {
-      wizard: Wizard::new(dir, tls_paths),
+      wizard: Wizard::new(dir),
       authority,
       content,
     })
@@ -55,7 +36,7 @@ impl ConfigForm {
     self.wizard.apply(&mut authority, &mut content)?;
     config::write(
       Path::new(self.wizard.directory.value()),
-      self.wizard.certificates,
+      self.wizard.certificates.selected(),
       &authority,
       &content,
     )
@@ -90,7 +71,7 @@ enum Step {
   Database,
   DatabaseValue,
   TlsMode,
-  TlsPath(usize),
+  TlsPath(TlsField),
   Review,
 }
 
@@ -105,24 +86,35 @@ pub(crate) enum Navigation {
 struct Wizard {
   history: Vec<Step>,
   directory: Input,
-  database: Database,
-  fjall_path: Input,
+  database: Selection<Database>,
   database_env: Input,
-  certificates: Certificates,
-  tls_paths: Vec<Input>,
+  env_blocked: bool,
+  certificates: Selection<Certificates>,
+  tls_order: [TlsField; TLS_FIELDS.len()],
+  tls_paths: BTreeMap<TlsField, Input>,
   error: Option<String>,
 }
 
 impl Wizard {
-  fn new(dir: &str, tls_paths: Vec<Input>) -> Self {
+  fn new(dir: &str) -> Self {
     Self {
       history: vec![Step::Directory],
       directory: Input::new(dir.to_owned()),
-      database: Database::Fjall,
-      fjall_path: Input::new("data".into()),
+      database: Selection::new(
+        Database::default(),
+        DATABASES.map(|row| (row.id, row.label)),
+      ),
       database_env: Input::new(DEFAULT_DB_ENV.into()),
-      certificates: Certificates::Existing,
-      tls_paths,
+      env_blocked: false,
+      certificates: Selection::new(
+        Certificates::default(),
+        TLS_MODES.map(|row| (row.id, row.label)),
+      ),
+      tls_order: TLS_FIELDS,
+      tls_paths: TLS_FIELDS
+        .into_iter()
+        .map(|field| (field, Input::from(field.spec().default)))
+        .collect(),
       error: None,
     }
   }
@@ -137,51 +129,51 @@ impl Wizard {
   fn advance(&mut self) -> Navigation {
     let next = match self.step() {
       Step::Directory => {
-        if self.directory.value().is_empty() {
+        if self.directory.value().is_empty()
+          || !display::confirmable_input(self.directory.value())
+        {
           return self
             .invalid("設定の出力先を入力してください。");
         }
         if let Err(error) = config::check_output_paths(
           Path::new(self.directory.value()),
         ) {
-          return self.invalid(error.to_string());
+          return self
+            .invalid(display::label(&error.to_string()));
         }
         Step::Database
       }
-      Step::Database => Step::DatabaseValue,
+      Step::Database => match self.database.selected() {
+        Database::Postgres => Step::DatabaseValue,
+        Database::Fjall => Step::TlsMode,
+      },
       Step::DatabaseValue => {
-        if self.database == Database::Fjall
-          && self.fjall_path.value().is_empty()
-        {
-          return self
-            .invalid("Fjall の保存先を入力してください。");
+        if self.env_blocked {
+          return Navigation::Continue;
         }
-        if self.database == Database::Postgres
-          && !config::valid_env_name(self.database_env.value())
-        {
+        if !config::valid_env_name(self.database_env.value()) {
           return self.invalid("変数名は英字か _ で始め、英数字と _ を使ってください。");
         }
         Step::TlsMode
       }
-      Step::TlsMode
-        if self.certificates == Certificates::Existing =>
-      {
-        Step::TlsPath(0)
-      }
-      Step::TlsMode => Step::Review,
-      Step::TlsPath(index) => {
-        let path = self.tls_paths[index].value();
-        if path.is_empty()
-          || path.trim_start().starts_with("-----BEGIN ")
+      Step::TlsMode => match self.certificates.selected() {
+        Certificates::Existing => self
+          .tls_order
+          .first()
+          .copied()
+          .map_or(Step::Review, Step::TlsPath),
+        Certificates::Generate => Step::Review,
+      },
+      Step::TlsPath(field) => {
+        let path = self.tls_paths[&field].value();
+        if path.is_empty() || !display::confirmable_input(path)
         {
           return self
             .invalid("PEM ファイルのパスを入力してください。");
         }
-        if index + 1 == self.tls_paths.len() {
-          Step::Review
-        } else {
-          Step::TlsPath(index + 1)
-        }
+        let mut fields = self.tls_order.iter().copied();
+        fields.find(|&id| id == field);
+        fields.next().map_or(Step::Review, Step::TlsPath)
       }
       Step::Review => return Navigation::Save,
     };
@@ -203,6 +195,7 @@ impl Wizard {
       return Navigation::Back;
     }
     self.history.pop();
+    self.env_blocked = false;
     self.error = None;
     Navigation::Continue
   }
@@ -222,26 +215,34 @@ impl Wizard {
         _ => {}
       }
     }
-    let Some(input) = self.input_mut() else {
-      match (self.step(), key.code) {
-        (Step::Database, KeyCode::Up) => {
-          self.database = Database::Fjall
+    match self.step() {
+      Step::Database => self.database.move_cursor(key.code),
+      Step::TlsMode => self.certificates.move_cursor(key.code),
+      Step::DatabaseValue => {
+        // Terminals without bracketed paste may send a URL one key
+        // at a time. Do not append or echo its tail after a separator.
+        if control
+          && matches!(key.code, KeyCode::Char('u' | 'U'))
+        {
+          self.env_blocked = false;
+        } else if self.env_blocked {
+          return Navigation::Continue;
+        } else if let KeyCode::Char(ch) = key.code
+          && !control
+          && !display::env_character(ch)
+        {
+          self.env_blocked = true;
+          return self.invalid("環境変数名のみ入力してください。Ctrl+U で入力を消去できます。");
         }
-        (Step::Database, KeyCode::Down) => {
-          self.database = Database::Postgres
-        }
-        (Step::TlsMode, KeyCode::Up) => {
-          self.certificates = Certificates::Existing
-        }
-        (Step::TlsMode, KeyCode::Down) => {
-          self.certificates = Certificates::Generate
-        }
-        _ => {}
       }
-      return Navigation::Continue;
-    };
-    if tui::edit(input, key) {
-      self.error = None;
+      _ => {}
+    }
+    if let Some(input) = self.input_mut() {
+      match tui::edit(input, key) {
+        Ok(true) => self.error = None,
+        Ok(false) => {}
+        Err(message) => return self.invalid(message),
+      }
     }
     Navigation::Continue
   }
@@ -249,18 +250,24 @@ impl Wizard {
   fn input_mut(&mut self) -> Option<&mut Input> {
     match self.step() {
       Step::Directory => Some(&mut self.directory),
-      Step::DatabaseValue
-        if self.database == Database::Fjall =>
-      {
-        Some(&mut self.fjall_path)
-      }
       Step::DatabaseValue => Some(&mut self.database_env),
-      Step::TlsPath(index) => Some(&mut self.tls_paths[index]),
+      Step::TlsPath(field) => self.tls_paths.get_mut(&field),
       _ => None,
     }
   }
 
   fn paste(&mut self, text: &str) {
+    if self.step() == Step::DatabaseValue {
+      if self.env_blocked {
+        return;
+      }
+      if !display::visible_env(
+        text.trim_end_matches(['\r', '\n']),
+      ) {
+        self.invalid("接続 URL ではなく、環境変数名のみ貼り付けてください。");
+        return;
+      }
+    }
     let Some(input) = self.input_mut() else {
       return;
     };
@@ -268,13 +275,6 @@ impl Wizard {
       self.error = None;
     } else {
       self.invalid("ファイルのパスや環境変数名を 1 行で貼り付けてください。");
-    }
-  }
-
-  fn database_value(&self) -> &Input {
-    match self.database {
-      Database::Fjall => &self.fjall_path,
-      Database::Postgres => &self.database_env,
     }
   }
 
@@ -287,37 +287,33 @@ impl Wizard {
       "storage".into(),
       self
         .database
-        .table(self.database_value().value().to_owned()),
+        .selected()
+        .table(self.database_env.value().to_owned()),
     );
-    if self.certificates == Certificates::Existing {
-      for ((section, key, _), path) in
-        TLS_FIELDS.into_iter().zip(&self.tls_paths)
-      {
-        *config::tls_path_mut(
-          authority, content, section, key,
-        )? = Value::String(path.value().to_owned());
+    if self.certificates.selected() == Certificates::Existing {
+      for (field, path) in &self.tls_paths {
+        *field.spec().path_mut(authority, content)? =
+          Value::String(path.value().to_owned());
       }
     }
     Ok(())
+  }
+
+  fn visible_database_env(&self) -> Option<&str> {
+    let name = self.database_env.value();
+    (!self.env_blocked && display::visible_env(name))
+      .then_some(name)
   }
 
   fn draw(&self, frame: &mut Frame<'_>) {
     let step = self.step();
     let (title, hint) = match step {
       Step::Directory => (
-        "設定の出力先",
-        "authority.toml と content.toml の保存先を指定します。",
+        "配備ルート",
+        "各サービスの設定は etc/sousarc/<role>/ に保存します。",
       ),
       Step::Database => {
         ("データベース", "権威サーバーの保存先を選びます。")
-      }
-      Step::DatabaseValue
-        if self.database == Database::Fjall =>
-      {
-        (
-          "Fjall のデータディレクトリ",
-          "相対パスの基準は authority.toml の保存先です。",
-        )
       }
       Step::DatabaseValue => (
         "PostgreSQL の接続 URL を渡す環境変数",
@@ -327,9 +323,9 @@ impl Wizard {
         "TLS 証明書と秘密鍵",
         "既存の PEM ファイルを指定する方法と、開発用に生成する方法を選べます。",
       ),
-      Step::TlsPath(index) => (
-        TLS_FIELDS[index].2,
-        "PEM ファイルを指定します。相対パスの基準は設定の出力先です。",
+      Step::TlsPath(field) => (
+        field.spec().label,
+        "PEM ファイルを指定します。相対パスの基準は各サービスの TOML の保存先です。",
       ),
       Step::Review => (
         "保存内容を確認",
@@ -349,44 +345,43 @@ impl Wizard {
         "Enter 次へ   Ctrl+U 入力を消去   Esc 戻る"
       }
       Step::Database => {
-        draw_choices(
-          frame,
-          body,
-          &DATABASES,
-          usize::from(self.database == Database::Postgres),
-        );
+        self.database.draw(frame, body);
         "↑ ↓ 選択   Enter 次へ   Esc 戻る"
       }
       Step::DatabaseValue => {
-        draw_input(frame, body, self.database_value());
+        if self.visible_database_env().is_some() {
+          draw_input(frame, body, &self.database_env);
+        } else {
+          frame.render_widget(
+            Paragraph::new(display::HIDDEN),
+            body,
+          );
+        }
         "Enter 次へ   Ctrl+U 入力を消去   Esc 戻る"
       }
       Step::TlsMode => {
-        draw_choices(
-          frame,
-          body,
-          &TLS_MODES,
-          usize::from(
-            self.certificates == Certificates::Generate,
-          ),
-        );
+        self.certificates.draw(frame, body);
         "↑ ↓ 選択   Enter 次へ   Esc 戻る"
       }
-      Step::TlsPath(index) => {
-        draw_input(frame, body, &self.tls_paths[index]);
+      Step::TlsPath(field) => {
+        draw_input(frame, body, &self.tls_paths[&field]);
         "Enter 次へ   Ctrl+U 入力を消去   Esc 戻る"
       }
       Step::Review => {
-        let db = DATABASES
-          [usize::from(self.database == Database::Postgres)];
-        let tls = TLS_MODES[usize::from(
-          self.certificates == Certificates::Generate,
-        )];
-        let summary = format!(
-          "出力先  {}\n保存先  {db}\n入力値  {}\nTLS     {tls}",
-          self.directory.value(),
-          self.database_value().value()
+        let db = self.database.label();
+        let tls = self.certificates.label();
+        let mut summary = format!(
+          "出力先  {}\n保存先  {db}\nTLS     {tls}",
+          display::label(self.directory.value())
         );
+        if self.database.selected() == Database::Postgres {
+          summary.push_str(&format!(
+            "\n環境変数  {}",
+            self
+              .visible_database_env()
+              .unwrap_or(display::HIDDEN)
+          ));
+        }
         frame.render_widget(
           Paragraph::new(summary).wrap(Wrap { trim: false }),
           body,
@@ -401,15 +396,217 @@ impl Wizard {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use ratatui::crossterm::event::KeyModifiers;
+  use anyhow::Context;
+  use ratatui::{
+    Terminal, backend::TestBackend,
+    crossterm::event::KeyModifiers,
+  };
+
+  fn screen(wizard: &Wizard) -> String {
+    let mut terminal =
+      Terminal::new(TestBackend::new(120, 18)).unwrap();
+    terminal.draw(|frame| wizard.draw(frame)).unwrap();
+    terminal
+      .backend()
+      .buffer()
+      .content()
+      .iter()
+      .map(|cell| cell.symbol())
+      .collect::<String>()
+      .replace(' ', "")
+  }
+
+  fn press(wizard: &mut Wizard, code: KeyCode) {
+    assert_eq!(
+      wizard.key(KeyEvent::new(code, KeyModifiers::NONE)),
+      Navigation::Continue
+    );
+  }
+
+  fn clear(wizard: &mut Wizard) {
+    wizard.key(KeyEvent::new(
+      KeyCode::Char('u'),
+      KeyModifiers::CONTROL,
+    ));
+  }
+
+  #[test]
+  fn reordered_choices_keep_defaults_highlights_branches_and_review()
+  -> Result<()> {
+    let dest = tempfile::tempdir()?;
+    let mut wizard =
+      Wizard::new(dest.path().to_str().context("test path")?);
+    wizard.database.rows_mut().reverse();
+    wizard.certificates.rows_mut().reverse();
+    press(&mut wizard, KeyCode::Enter);
+    assert!(screen(&wizard).contains("›Fjall"));
+    press(&mut wizard, KeyCode::Enter);
+    assert_eq!(wizard.step(), Step::TlsMode);
+    assert!(screen(&wizard).contains("›既存のPEM"));
+    press(&mut wizard, KeyCode::Esc);
+    press(&mut wizard, KeyCode::Up);
+    assert!(screen(&wizard).contains("›PostgreSQL"));
+    press(&mut wizard, KeyCode::Enter);
+    assert_eq!(wizard.step(), Step::DatabaseValue);
+    press(&mut wizard, KeyCode::Enter);
+    press(&mut wizard, KeyCode::Up);
+    assert!(screen(&wizard).contains("›localhost"));
+    press(&mut wizard, KeyCode::Enter);
+    assert_eq!(wizard.step(), Step::Review);
+    let review = screen(&wizard);
+    assert!(review.contains("保存先PostgreSQL"));
+    assert!(review.contains(DEFAULT_DB_ENV));
+    assert!(review.contains("TLSlocalhost"));
+    press(&mut wizard, KeyCode::Esc);
+    wizard
+      .certificates
+      .rows_mut()
+      .retain(|row| row.0 != Certificates::Generate);
+    assert!(screen(&wizard).contains("›既存のPEM"));
+    press(&mut wizard, KeyCode::Enter);
+    assert_eq!(
+      wizard.step(),
+      Step::TlsPath(TlsField::AuthorityCert)
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn tls_edits_follow_field_ids_in_reverse_prompt_order()
+  -> Result<()> {
+    let mut wizard = Wizard::new("demo");
+    wizard.tls_order.reverse();
+    wizard.history.push(Step::TlsMode);
+    press(&mut wizard, KeyCode::Enter);
+    for field in TLS_FIELDS.into_iter().rev() {
+      let spec = field.spec();
+      assert_eq!(wizard.step(), Step::TlsPath(field));
+      let page = screen(&wizard);
+      assert!(page.contains(&spec.label.replace(' ', "")));
+      assert!(page.contains(spec.default));
+      clear(&mut wizard);
+      wizard.paste(&format!("demo/{field:?}.pem"));
+      press(&mut wizard, KeyCode::Enter);
+    }
+    assert_eq!(wizard.step(), Step::Review);
+    press(&mut wizard, KeyCode::Esc);
+    assert_eq!(
+      wizard.step(),
+      Step::TlsPath(TlsField::AuthorityCert)
+    );
+    assert!(screen(&wizard).contains("demo/AuthorityCert.pem"));
+
+    let (mut authority, mut content) = config::tables()?;
+    wizard.apply(&mut authority, &mut content)?;
+    for field in TLS_FIELDS {
+      let spec = field.spec();
+      let table = match spec.role {
+        sousarc_layout::Role::Authority => &authority,
+        sousarc_layout::Role::Content => &content,
+      };
+      assert_eq!(
+        table[spec.role.name()][spec.key],
+        Value::String(format!("demo/{field:?}.pem"))
+      );
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn tls_input_masks_partial_urls_and_rejects_credentials() {
+    let mut wizard = Wizard::new("demo");
+    wizard.history.push(Step::TlsMode);
+    press(&mut wizard, KeyCode::Enter);
+    let step = wizard.step();
+    clear(&mut wizard);
+    for ch in "demo://user:FAKE_AUTH".chars() {
+      press(&mut wizard, KeyCode::Char(ch));
+      assert!(!screen(&wizard).contains("FAKE"));
+    }
+    press(&mut wizard, KeyCode::Enter);
+    assert_eq!(wizard.step(), step);
+    assert!(wizard.error.is_some());
+    for ch in "@example.test/k.pem".chars() {
+      press(&mut wizard, KeyCode::Char(ch));
+    }
+    press(&mut wizard, KeyCode::Enter);
+    assert_eq!(wizard.step(), step);
+    assert!(!screen(&wizard).contains("FAKE"));
+    clear(&mut wizard);
+    wizard.paste("証明書/demo.pem");
+    press(&mut wizard, KeyCode::Enter);
+    assert_ne!(wizard.step(), step);
+  }
+
+  #[test]
+  fn unsafe_environment_input_never_reaches_the_screen_or_storage()
+  -> Result<()> {
+    let mut wizard = Wizard::new("demo");
+    wizard.database.move_cursor(KeyCode::Down);
+    wizard.history.push(Step::DatabaseValue);
+    for text in [
+      "postgresql://demo:FAKE_TOKEN@db.invalid/demo",
+      "https://FAKE_HOST.invalid",
+      "-----BEGIN PRIVATE KEY-----FAKE_BODY",
+      "name=FAKE_VALUE",
+      "name\x1b[31mFAKE_COLOR",
+      "line\nFAKE_LINE",
+    ] {
+      wizard.paste(text);
+      assert_eq!(wizard.database_env.value(), DEFAULT_DB_ENV);
+      assert!(wizard.error.is_some());
+      assert!(!screen(&wizard).contains("FAKE"));
+    }
+    clear(&mut wizard);
+    for text in [
+      "postgresql://demo:FAKE_TOKEN@db.invalid/demo",
+      "-----BEGIN PRIVATE KEY-----FAKE_BODY",
+    ] {
+      for ch in text.chars() {
+        press(&mut wizard, KeyCode::Char(ch));
+      }
+      assert!(!wizard.database_env.value().contains("FAKE"));
+      assert!(!screen(&wizard).contains("FAKE"));
+      press(&mut wizard, KeyCode::Enter);
+      assert_eq!(wizard.step(), Step::DatabaseValue);
+      clear(&mut wizard);
+    }
+    wizard.paste("DEMO_DB_\r\n");
+    press(&mut wizard, KeyCode::Char('2'));
+    press(&mut wizard, KeyCode::Enter);
+    assert_eq!(wizard.step(), Step::TlsMode);
+    press(&mut wizard, KeyCode::Down);
+    press(&mut wizard, KeyCode::Enter);
+    let review = screen(&wizard);
+    assert!(review.contains("DEMO_DB_2"));
+    assert!(!review.contains("FAKE"));
+    let (mut authority, mut content) = config::tables()?;
+    wizard.apply(&mut authority, &mut content)?;
+    assert_eq!(
+      authority["storage"]["url_env"].as_str(),
+      Some("DEMO_DB_2")
+    );
+
+    // Both render paths must also guard a value already in the draft.
+    wizard.database_env =
+      Input::from("https://FAKE_HOST.invalid");
+    assert!(!screen(&wizard).contains("FAKE"));
+    wizard.history.push(Step::DatabaseValue);
+    assert!(!screen(&wizard).contains("FAKE"));
+    Ok(())
+  }
 
   #[test]
   fn a_failed_save_can_be_retried_without_changing_the_draft()
   -> Result<()> {
     let scratch = tempfile::tempdir()?;
     let occupied = scratch.path().join("occupied");
-    std::fs::create_dir(&occupied)?;
-    let existing = occupied.join("authority.toml");
+    let existing = sousarc_layout::Layout::new(
+      &occupied,
+      sousarc_layout::Role::Authority,
+    )
+    .config();
+    std::fs::create_dir_all(existing.parent().unwrap())?;
     std::fs::write(&existing, "preserve me")?;
 
     let mut form = ConfigForm::new(
@@ -417,8 +614,13 @@ mod tests {
       occupied.to_str().context("test path")?,
     )?;
     let defaults = form.authority.clone();
-    form.wizard.fjall_path = Input::new("edited data".into());
-    form.wizard.tls_paths[0] = Input::new("edited.pem".into());
+    form.wizard.database.move_cursor(KeyCode::Down);
+    form.wizard.database_env =
+      Input::new("EDITED_DB_URL".into());
+    form.wizard.tls_paths.insert(
+      TlsField::AuthorityCert,
+      Input::from("edited.pem"),
+    );
 
     let error = form.save().unwrap_err();
     assert!(!error.is::<crate::RollbackFailed>());
@@ -435,11 +637,15 @@ mod tests {
     form.save()?;
     let authority: Table =
       toml::from_str(&std::fs::read_to_string(
-        available.join("authority.toml"),
+        sousarc_layout::Layout::new(
+          &available,
+          sousarc_layout::Role::Authority,
+        )
+        .config(),
       )?)?;
     assert_eq!(
-      authority["storage"]["path"].as_str(),
-      Some("edited data")
+      authority["storage"]["url_env"].as_str(),
+      Some("EDITED_DB_URL")
     );
     assert_eq!(
       authority["authority"]["cert"].as_str(),
@@ -452,13 +658,8 @@ mod tests {
   fn revisiting_steps_preserves_input_and_saves_only_the_selected_branches()
   -> Result<()> {
     let dest = tempfile::tempdir()?;
-    let mut wizard = Wizard::new(
-      dest.path().to_str().context("test path")?,
-      vec![
-        Input::new("certs/authority.pem".into());
-        TLS_FIELDS.len()
-      ],
-    );
+    let mut wizard =
+      Wizard::new(dest.path().to_str().context("test path")?);
     let enter =
       KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
     let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
@@ -475,26 +676,24 @@ mod tests {
     assert_eq!(wizard.step(), Step::TlsMode);
 
     wizard.key(esc);
-    assert_eq!(
-      wizard.database_value().value(),
-      "CUSTOM_DB_URL"
-    );
+    assert_eq!(wizard.database_env.value(), "CUSTOM_DB_URL");
     wizard.key(esc);
     wizard.key(up);
     wizard.key(enter);
-    assert_eq!(wizard.database_value().value(), "data");
-    wizard.key(clear);
-    wizard.paste("文書 データ");
-    wizard.key(enter);
+    assert_eq!(wizard.step(), Step::TlsMode);
+    assert_eq!(wizard.database_env.value(), "CUSTOM_DB_URL");
     wizard.key(enter);
 
-    assert_eq!(wizard.step(), Step::TlsPath(0));
+    assert_eq!(
+      wizard.step(),
+      Step::TlsPath(TlsField::AuthorityCert)
+    );
     wizard.key(clear);
     wizard.paste("outside/authority.pem");
     wizard.key(enter);
     wizard.key(esc);
     assert_eq!(
-      wizard.tls_paths[0].value(),
+      wizard.tls_paths[&TlsField::AuthorityCert].value(),
       "outside/authority.pem"
     );
     wizard.key(esc);
@@ -504,18 +703,19 @@ mod tests {
     assert_eq!(wizard.key(enter), Navigation::Save);
 
     let mut authority: Table = toml::from_str(
-      "[authority]\ncert = 'certs/authority.pem'",
+      "[authority]\ncert = 'tls/authority.pem'",
     )?;
     let mut content = Table::new();
     wizard.apply(&mut authority, &mut content)?;
     assert!(authority["storage"].get("url_env").is_none());
+    assert!(authority["storage"].get("path").is_none());
     assert_eq!(
-      authority["storage"]["path"].as_str(),
-      Some("文書 データ")
+      authority["storage"]["driver"].as_str(),
+      Some("fjall")
     );
     assert_eq!(
       authority["authority"]["cert"].as_str(),
-      Some("certs/authority.pem")
+      Some("tls/authority.pem")
     );
     Ok(())
   }

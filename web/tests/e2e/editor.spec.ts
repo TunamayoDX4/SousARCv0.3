@@ -2472,3 +2472,27 @@ test('文末の空コードを削除し、表とコードの後ろに追記し�
   const stored = (await snapshot(page, created.entry.key)).body!['doc-root']
   expect(stored.children).toEqual([{ ...original.children[0], text: '残すコード' }, original.children[2]])
 })
+
+test('ログアウトで下書きを削除中に文書の認証が切れても別のタブに通知する', async ({ page, library }) => {
+  const other = await page.context().newPage()
+  await other.goto(library.url)
+  await expect(tree(other)).toBeVisible()
+  // Reproduce the reader's 401 notification while the IndexedDB transaction
+  // is open, without relying on the relative speed of two HTTPS responses.
+  await other.evaluate(() => {
+    const remove = IDBObjectStore.prototype.delete
+    IDBObjectStore.prototype.delete = function (key) {
+      const request = remove.call(this, key)
+      if (this.name === 'drafts' && key instanceof IDBKeyRange) {
+        IDBObjectStore.prototype.delete = remove
+        sessionStorage.setItem('expiry-during-logout', '1')
+        window.dispatchEvent(new Event('sousarc-session-expired'))
+      }
+      return request
+    }
+  })
+  await chooseAccountAction(other, 'ログアウト')
+  await expect(account(other).getByLabel('利用者 ID')).toBeVisible()
+  expect(await other.evaluate(() => sessionStorage.getItem('expiry-during-logout'))).toBe('1')
+  await expect(account(page).getByLabel('利用者 ID')).toBeVisible()
+})
