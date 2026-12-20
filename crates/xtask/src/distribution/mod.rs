@@ -1,13 +1,11 @@
 //! One deployment path shared by the CLI, both interactive menus and preview.
 mod bundle;
 mod inspect;
-mod mtls;
 mod plan;
+mod tls;
 mod transaction;
 
-use crate::{
-  build, compile, config::Certificates, permissions::Policy,
-};
+use crate::{build, compile, permissions::Policy};
 use crate::{
   settings::{self, Decision, Revision},
   tui::Flow,
@@ -20,7 +18,6 @@ pub(crate) use inspect::Installed;
 use inspect::installed;
 #[cfg(target_os = "linux")]
 use inspect::managed;
-pub(crate) use mtls::issue_internal;
 use plan::{Selection, stage_installation};
 use sousarc_layout::{
   BuildInfo, DEFAULT_ROOT, Layout, Mode, Role, absolute_root,
@@ -30,6 +27,7 @@ use std::{
   fs::{self, File},
   path::{Path, PathBuf},
 };
+pub(crate) use tls::{TlsOptions, issue_internal};
 use transaction::{Entry, Scratch};
 
 #[derive(
@@ -83,11 +81,8 @@ impl Component {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Operation {
-  Install {
-    debug: bool,
-    internal_tls: Option<Certificates>,
-  },
+pub(crate) enum Operation<'a> {
+  Install { debug: bool, tls: &'a TlsOptions },
   Update,
 }
 
@@ -346,7 +341,7 @@ pub(crate) struct Pending {
   policy: Policy,
   complete: bool,
   revisions: Vec<Revision>,
-  internal_tls: Option<mtls::Issuance>,
+  tls: Vec<tls::Issuance>,
 }
 
 impl Pending {
@@ -373,7 +368,7 @@ impl Pending {
       &self.policy,
       &self.revisions,
       || {
-        if let Some(issuance) = &self.internal_tls {
+        for issuance in &self.tls {
           issuance.check_published(root)?;
         }
         for &role in &self.roles {
@@ -387,6 +382,9 @@ impl Pending {
         check()
       },
     )?;
+    for issuance in &self.tls {
+      issuance.report();
+    }
     for &role in &self.roles {
       let layout = Layout::new(root, role);
       println!(
@@ -446,7 +444,7 @@ pub(crate) fn develop(
 pub(crate) fn deploy(
   workspace: &Path,
   options: &Options,
-  operation: Operation,
+  operation: Operation<'_>,
   submission: &mut crate::Submission,
 ) -> Result<Flow> {
   let update = operation == Operation::Update;
@@ -498,17 +496,9 @@ pub(crate) fn deploy(
       .all(|info| info.build.mode == selection.mode),
     "開発用と本番用を同じ配備先に混在できません。"
   );
-  let dual_install = !update
-    && selection.mode != Mode::Development
-    && selection.roles.len() == Role::ALL.len();
-  let requested = match operation {
-    Operation::Install { internal_tls, .. } => internal_tls,
-    Operation::Update => None,
-  };
-  ensure!(
-    dual_install || requested != Some(Certificates::Generate),
-    "相互 TLS の自動生成には Authority と Content の同時展開が必要です。個別に展開する場合は両方の展開後に keys mtls を実行してください。"
-  );
+  if let Operation::Install { tls, .. } = operation {
+    tls.check_target(&selection.roles)?;
+  }
   let mut title = if update {
     String::from("アップデート")
   } else {
@@ -562,26 +552,24 @@ pub(crate) fn deploy(
   if options.interactive {
     submission.installed = Some(found.clone());
   }
-  if dual_install {
-    let method = match requested.or(submission.internal_tls) {
-      Some(method) => method,
-      None if options.interactive => {
-        let origin = mtls::origin(&revisions)?;
-        let choice =
-          match crate::menu::choose_internal_tls(&origin)? {
-            Decision::Back => return Ok(Flow::Back),
-            Decision::Cancel => return Ok(Flow::Cancel),
-            Decision::Accept(method) => method,
-          };
-        submission.internal_tls = Some(choice);
-        choice
+  if let Operation::Install { debug: false, tls } = operation
+    && selection.roles.contains(&Role::Content)
+  {
+    let choices = if options.interactive {
+      if submission.tls.is_none() {
+        match tls.prompt(&revisions)? {
+          Decision::Back => return Ok(Flow::Back),
+          Decision::Cancel => return Ok(Flow::Cancel),
+          Decision::Accept(choice) => {
+            submission.tls = Some(choice)
+          }
+        }
       }
-      None => Certificates::Existing,
+      submission.tls.as_ref().expect("confirmed TLS choices")
+    } else {
+      tls
     };
-    if method == Certificates::Generate {
-      selection.internal_tls =
-        Some(mtls::Issuance::new(&root, &revisions)?);
-    }
+    selection.tls = choices.plan(&root, &revisions)?;
   }
   drop(read);
   let dest = Destination::open(absolute_root(&root)?, !update)?;
@@ -589,7 +577,7 @@ pub(crate) fn deploy(
     found == installed(&dest.root, true)?,
     "設定の確認中に配備が変更されました。最初からやり直してください。"
   );
-  let issued = selection.internal_tls.is_some();
+  let issued = !selection.tls.is_empty();
   let pending = stage_installation(
     (!system).then_some(workspace),
     dest,
@@ -599,13 +587,11 @@ pub(crate) fn deploy(
     Some(revisions),
   )?;
   pending.install(|| Ok(()))?;
-  if issued {
-    mtls::report();
-  } else if update {
+  if update {
     println!(
       "更新が完了しました。稼働中のサーバーには再起動後に反映されます。"
     );
-  } else {
+  } else if !issued {
     println!(
       "TLS 証明書、接続先と認証設定を確認してから起動してください。"
     );

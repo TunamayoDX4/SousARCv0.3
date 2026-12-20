@@ -22,7 +22,7 @@ pub(super) struct Selection {
   pub servers: Vec<(Role, bool)>,
   pub web: Option<bool>,
   pub complete: bool,
-  pub internal_tls: Option<super::mtls::Issuance>,
+  pub tls: Vec<super::tls::Issuance>,
 }
 
 impl Selection {
@@ -54,7 +54,7 @@ impl Selection {
       roles,
       servers,
       web,
-      internal_tls: None,
+      tls: Vec::new(),
       complete: !matches!(
         component,
         Component::Web | Component::Servers
@@ -64,7 +64,7 @@ impl Selection {
 
   pub fn deployment(
     options: &Options,
-    operation: Operation,
+    operation: Operation<'_>,
     existing: &Installed,
     supplied: Option<Vec<Role>>,
   ) -> Result<Self> {
@@ -161,7 +161,7 @@ impl Selection {
       }),
       roles,
       complete: true,
-      internal_tls: None,
+      tls: Vec::new(),
     }
   }
 }
@@ -260,7 +260,7 @@ pub(super) fn stage_installation(
       }
     }
   }
-  if let Some(issuance) = &selection.internal_tls {
+  for issuance in &selection.tls {
     issuance.stage(root, staged)?;
   }
   if !fresh.is_empty() {
@@ -330,7 +330,7 @@ pub(super) fn stage_installation(
     policy,
     complete: selection.complete,
     revisions: revisions.unwrap_or_default(),
-    internal_tls: selection.internal_tls,
+    tls: selection.tls,
   })
 }
 
@@ -397,7 +397,7 @@ fn initial_files(
     }
     add(entries, shared.assets(), false);
   }
-  // A TLS issuance spans both roles. Add only the staged files so an
+  // Internal TLS spans both roles. Add only the staged files so an
   // existing directory can keep independently managed public HTTPS keys.
   for role in Role::ALL {
     let tls = Layout::new("", role).tls();

@@ -151,7 +151,11 @@ fn deploy_chooses_profile_and_target_update_uses_installed_metadata()
   assert!(matches!(
     press(&mut m, Enter),
     Some(Some(Task::Deploy {
-      internal_tls: None,
+      tls: crate::distribution::TlsOptions {
+        internal_tls: None,
+        public_https: None,
+        public_host: None
+      },
       debug: false,
       options: Options {
         interactive: true,
@@ -163,7 +167,7 @@ fn deploy_chooses_profile_and_target_update_uses_installed_metadata()
   navigate(&mut m, &[Esc, Down, Enter, End]);
   assert!(
     matches!(press(&mut m, Enter), Some(Some(Task::Deploy {
-    internal_tls: None, debug: true, options: Options { interactive: true, target: Some(Target::Content), dest, .. }
+    tls: crate::distribution::TlsOptions { internal_tls: None, public_https: None, public_host: None }, debug: true, options: Options { interactive: true, target: Some(Target::Content), dest, .. }
   })) if dest == Path::new("配備 先"))
   );
   let mut m = menu();
@@ -184,7 +188,7 @@ fn system_install_uses_bundle_and_does_not_reuse_previous_choices()
   submit(&mut m, "/");
   submit(&mut m, "bundle");
   assert!(matches!(submit(&mut m, "hex"), Some(Task::Deploy {
-    internal_tls: None, debug: false, options: Options { target: None, interactive: true, from: Some(dir), sha256: Some(digest), .. }
+    tls: crate::distribution::TlsOptions { internal_tls: None, public_https: None, public_host: None }, debug: false, options: Options { target: None, interactive: true, from: Some(dir), sha256: Some(digest), .. }
   }) if dir == Path::new("bundle") && digest == "hex"));
   navigate(&mut m, &[Esc, Esc, Char('p'), Enter, Enter]);
   assert!(matches!(
@@ -301,6 +305,8 @@ fn help_includes_nested_arguments_and_handles_narrow_displays()
   for flag in [
     "--out",
     "--internal-tls",
+    "--public-https",
+    "--public-host",
     "keys ed25519",
     "keys mtls",
     "--debug",
@@ -390,7 +396,11 @@ fn reordered_deploy_and_settings_keep_separate_values()
   assert!(matches!(
     press(&mut m, Enter),
     Some(Some(Task::Deploy {
-      internal_tls: None,
+      tls: crate::distribution::TlsOptions {
+        internal_tls: None,
+        public_https: None,
+        public_host: None
+      },
       debug: true,
       options: Options {
         target: Some(Target::Content),

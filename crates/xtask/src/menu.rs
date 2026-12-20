@@ -4,7 +4,7 @@ mod choices;
 mod pages;
 mod results;
 mod tls;
-pub(crate) use tls::choose_internal_tls;
+pub(crate) use tls::choose_tls;
 
 use crate::{
   Cli, Options, Target, Task,
@@ -185,7 +185,7 @@ impl<'a> Menu<'a> {
     } else {
       Task::Deploy {
         options,
-        internal_tls: None,
+        tls: Default::default(),
         debug: !system
           && self.choices.profile(job) == Profile::Debug,
       }

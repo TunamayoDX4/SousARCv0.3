@@ -142,7 +142,7 @@ impl Default for Choices {
           [
             (
               Release,
-              "Release  実展開（公開 HTTPS は持ち込み）",
+              "Release  実展開（証明書は設定確認後に選択）",
             ),
             (Debug, "Debug    開発用（開発用 TLS を生成）"),
           ],

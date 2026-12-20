@@ -1,10 +1,12 @@
-mod internal;
 mod pair;
+mod server;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use internal::stage_internal;
 pub(crate) use pair::generate_ed25519;
+pub(crate) use server::{
+  stage_https, stage_internal, validate_public_host,
+};
 
 use crate::{
   RollbackFailed, check_absent, config::regular_file_exists,
@@ -115,11 +117,11 @@ const INTERNAL: [(Role, &[&str]); 2] = [
   ),
 ];
 
-const DEPLOYED: [(Role, &[&str]); 3] = [
-  INTERNAL[0],
-  INTERNAL[1],
-  (Role::Content, &["web.pem", "web.key", "public-ca.pem"]),
-];
+const HTTPS: (Role, &[&str]) =
+  (Role::Content, &["web.pem", "web.key", "public-ca.pem"]);
+
+const DEPLOYED: [(Role, &[&str]); 3] =
+  [INTERNAL[0], INTERNAL[1], HTTPS];
 
 pub(crate) fn stage_development(
   existing: &Path,
@@ -139,7 +141,9 @@ pub(crate) fn stage_development(
       }
     }
   }
-  if missing.is_empty() {
+  if missing.is_empty()
+    || (count > 0 && configured_tls_present(existing)?)
+  {
     return Ok(Vec::new());
   }
   ensure!(
@@ -158,6 +162,77 @@ pub(crate) fn stage_development(
 
   stage_tls(stage, &DEPLOYED, |scratch| {
     issue(scratch, Profile::Development)
+  })
+}
+
+// gen-config may supply just one suite and point at operator-managed
+// files for the other. In that case the nine localhost names are not
+// the inventory. Never issue a replacement for an incomplete identity.
+fn configured_tls_present(root: &Path) -> Result<bool> {
+  for role in Role::ALL {
+    let path = Layout::new(root, role).config();
+    if !regular_file_exists(&path)? {
+      return Ok(false);
+    }
+    let text = fs::read_to_string(&path)?;
+    let Ok(settings) =
+      sousarc_config::validate(role, &path, &text)
+    else {
+      return Ok(false);
+    };
+    if !settings.tls.iter().all(|(_, file)| file.is_file()) {
+      return Ok(false);
+    }
+  }
+  Ok(true)
+}
+
+// A path from the other suite may resolve to a new file only after
+// publication, e.g. through a previously dangling symlink.
+pub(crate) fn check_separation(
+  issued: impl Iterator<Item = PathBuf>,
+  external: &[PathBuf],
+) -> Result<()> {
+  let other = external
+    .iter()
+    .filter_map(|path| path.canonicalize().ok())
+    .collect::<Vec<_>>();
+  for path in issued {
+    ensure!(
+      !other.contains(&path.canonicalize()?),
+      "公開 HTTPS と内部 TLS の保存先が重複しています。別のパスを指定してください。"
+    );
+  }
+  Ok(())
+}
+
+pub(crate) fn stage_local_choices(
+  existing: &Path,
+  stage: &Path,
+  choices: crate::config::TlsChoices,
+) -> Result<Vec<PathBuf>> {
+  use crate::config::Certificates::{Existing, Generate};
+  let files = match (choices.internal, choices.https) {
+    (Existing, Existing) => return Ok(Vec::new()),
+    (Generate, Generate) => &DEPLOYED[..],
+    (Generate, Existing) => &INTERNAL[..],
+    (Existing, Generate) => std::slice::from_ref(&HTTPS),
+  };
+  for &(role, names) in files {
+    for name in names {
+      let path = Layout::new(existing, role).tls().join(name);
+      check_path(&path)?;
+      check_absent(&path)?;
+    }
+  }
+  stage_tls(stage, files, |dir| {
+    if choices.https == Generate {
+      issue_web(dir, Profile::Development)?;
+    }
+    if choices.internal == Generate {
+      issue_internal(dir, Profile::Development)?;
+    }
+    Ok(())
   })
 }
 
@@ -285,14 +360,31 @@ fn openssl(
 #[derive(Clone, Copy)]
 enum Profile<'a> {
   Development,
+  Https { san: &'a str },
   Internal { san: &'a str },
 }
 
 fn issue(dir: &Path, profile: Profile<'_>) -> Result<()> {
-  if let Profile::Development = profile {
-    ca_cert(dir, "public", profile)?;
-    leaf(dir, "web", "public", "serverAuth", profile)?;
+  if !matches!(profile, Profile::Internal { .. }) {
+    issue_web(dir, profile)?;
   }
+  if !matches!(profile, Profile::Https { .. }) {
+    issue_internal(dir, profile)?;
+  }
+  Ok(())
+}
+
+fn issue_web(dir: &Path, profile: Profile<'_>) -> Result<()> {
+  ca_cert(dir, "public", profile)?;
+  leaf(dir, "web", "public", "serverAuth", profile)?;
+  fs::remove_file(dir.join("public-ca.key"))
+    .context("Remove temporary HTTPS CA key")
+}
+
+fn issue_internal(
+  dir: &Path,
+  profile: Profile<'_>,
+) -> Result<()> {
   for (name, usage) in
     [("authority", "serverAuth"), ("client", "clientAuth")]
   {
@@ -304,7 +396,7 @@ fn issue(dir: &Path, profile: Profile<'_>) -> Result<()> {
   Ok(())
 }
 
-// Keep the development RSA digest explicit. Ed25519 takes no digest.
+// Keep the RSA digest explicit. Ed25519 takes no digest.
 fn sign(
   dir: &Path,
   profile: Profile<'_>,
@@ -312,7 +404,7 @@ fn sign(
   args: &[&str],
 ) -> Result<()> {
   let mut args = args.to_vec();
-  if let Profile::Development = profile {
+  if !matches!(profile, Profile::Internal { .. }) {
     args.push("-sha256");
   }
   openssl(dir, step, &args)?;
@@ -326,6 +418,7 @@ fn ca_cert(
 ) -> Result<()> {
   let (key, kind) = match profile {
     Profile::Development => ("rsa:3072", "development"),
+    Profile::Https { .. } => ("rsa:3072", "HTTPS"),
     Profile::Internal { .. } => ("ED25519", "internal"),
   };
   sign(
@@ -367,6 +460,12 @@ fn leaf(
       "/CN=localhost".to_owned(),
       "digitalSignature,keyEncipherment",
       "DNS:localhost,IP:127.0.0.1",
+    ),
+    Profile::Https { san } => (
+      "rsa:2048",
+      "/CN=SousARC HTTPS".to_owned(),
+      "digitalSignature,keyEncipherment",
+      san,
     ),
     Profile::Internal { san } => (
       "ED25519",
