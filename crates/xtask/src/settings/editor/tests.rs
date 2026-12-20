@@ -1,5 +1,5 @@
 use super::*;
-use crate::settings::Source;
+use crate::settings::{Source, draft::Draft};
 use anyhow::{Result, bail, ensure};
 use ratatui::{
   Terminal, backend::TestBackend,
@@ -622,10 +622,8 @@ fn unicode_text_preserves_and_edits_existing_value() {
   );
 }
 
-fn authority_draft(
-  text: &str,
-) -> crate::settings::draft::Draft {
-  crate::settings::draft::Draft::new(vec![Source {
+fn authority_draft(text: &str) -> Draft {
+  Draft::new(vec![Source {
     role: Role::Authority,
     path: "authority-server.toml".into(),
     original: Some(text.to_owned()),
@@ -827,27 +825,234 @@ fn safe_text_ports_and_ipv6_can_be_confirmed_after_rejection() {
 
 #[test]
 fn ipv6_origin_can_be_completed_across_keys_and_paste() {
-  let content = crate::config::tables().unwrap().1;
   let mut draft =
-    crate::settings::draft::Draft::new(vec![Source {
-      role: Role::Content,
-      path: "content-server.toml".into(),
-      original: Some(toml::to_string_pretty(&content).unwrap()),
-    }])
-    .unwrap();
+    Draft::new(vec![url_source(Role::Content)]).unwrap();
   let mut editor = Editor::new(&mut draft, "設定", |_| Ok(()));
   open(&mut editor, "content.authority_url");
   ctrl(&mut editor, 'u');
   paste(&mut editor, "https://[2001:");
+  assert!(render(&editor, 80, 14).contains("https://[2001:"));
   for ch in "db8::1]:".chars() {
     key(&mut editor, KeyCode::Char(ch));
   }
-  paste(&mut editor, "9443");
-  assert!(render(&editor, 80, 14).contains(display::HIDDEN));
   key(&mut editor, KeyCode::Enter);
+  assert!(editor.notice.is_some());
+  key(&mut editor, KeyCode::Esc);
+  paste(&mut editor, "9443");
   let url = "https://[2001:db8::1]:9443";
+  assert!(render(&editor, 80, 14).contains(url));
+  key(&mut editor, KeyCode::Enter);
   assert!(render(&editor, 110, 32).contains(url));
   assert!(confirm(&mut editor).contains(url));
+}
+
+const URL_FIELDS: [(Role, &str, &str, &str); 3] = [
+  (
+    Role::Authority,
+    "auth.public_origin",
+    "https://localhost:8443",
+    "https://localhost:10443",
+  ),
+  (
+    Role::Content,
+    "content.authority_url",
+    "https://localhost:9443",
+    "https://[2001:db8::1]:9443",
+  ),
+  (
+    Role::Authority,
+    "images.storages.archive.endpoint",
+    "https://s3.example.test:7443",
+    "http://[::1]:9000/s3/archive",
+  ),
+];
+
+fn url_source(role: Role) -> Source {
+  let original = match role {
+    Role::Authority => {
+      template()
+        + r#"
+[images.storages.archive]
+kind = "s3"
+endpoint = "https://s3.example.test:7443"
+region = "example"
+bucket = "example"
+prefix = ""
+access_key_env = "KEY"
+secret_key_env = "SECRET"
+"#
+    }
+    Role::Content => toml::to_string_pretty(
+      &crate::config::tables().unwrap().1,
+    )
+    .unwrap(),
+  };
+  Source {
+    role,
+    path: format!("{}.toml", role.name()).into(),
+    original: Some(original),
+  }
+}
+
+#[test]
+fn url_fields_support_inline_edits_and_horizontal_scrolling() {
+  for (role, name, original, replacement) in URL_FIELDS {
+    let mut draft = Draft::new(vec![url_source(role)]).unwrap();
+    let mut editor =
+      Editor::new(&mut draft, "設定", |_| Ok(()));
+    editor.selected = Some(name.into());
+    assert!(render(&editor, 100, 20).contains(original));
+    assert!(render(&editor, 18, 20).contains(original));
+    open(&mut editor, name);
+    assert!(render(&editor, 80, 14).contains(original));
+    key(&mut editor, KeyCode::Home);
+    assert!(render(&editor, 16, 14).contains("https://"));
+    for _ in 0.."https://".len() {
+      key(&mut editor, KeyCode::Right);
+    }
+    key(&mut editor, KeyCode::Delete);
+    let host = &original["https://".len()..];
+    assert!(
+      render(&editor, 80, 14)
+        .contains(&format!("https://{}", &host[1..]))
+    );
+    paste(&mut editor, &host[..1]);
+    key(&mut editor, KeyCode::End);
+    assert!(
+      render(&editor, 16, 14)
+        .contains(&original[original.len() - 5..])
+    );
+    key(&mut editor, KeyCode::Left);
+    key(&mut editor, KeyCode::Backspace);
+    key(&mut editor, KeyCode::Char('5'));
+    assert!(
+      render(&editor, 80, 14)
+        .contains(&original.replace("43", "53"))
+    );
+    ctrl(&mut editor, 'u');
+    for (i, ch) in replacement.char_indices() {
+      key(&mut editor, KeyCode::Char(ch));
+      let frame = render(&editor, 80, 14);
+      let prefix = &replacement[..i + ch.len_utf8()];
+      assert!(frame.contains(prefix), "{frame}");
+    }
+    key(&mut editor, KeyCode::Enter);
+    assert!(render(&editor, 100, 20).contains(replacement));
+    assert!(confirm(&mut editor).contains(replacement));
+  }
+}
+
+#[test]
+fn url_fields_reject_sensitive_edits_and_pastes_atomically() {
+  for (role, name, original, _) in URL_FIELDS {
+    let mut draft = Draft::new(vec![url_source(role)]).unwrap();
+    let mut editor =
+      Editor::new(&mut draft, "設定", |_| Ok(()));
+    open(&mut editor, name);
+    key(&mut editor, KeyCode::Left);
+    for text in [
+      "https://demo:FAKE@host",
+      "https://demo:FAKE",
+      "@host",
+      "?token=FAKE",
+      "#FAKE",
+      "-----BEGIN PRIVATE KEY-----FAKE",
+      "\x1bFAKE",
+      "\r\n",
+    ] {
+      paste(&mut editor, text);
+      assert!(editor.notice.is_some(), "{name}");
+      assert!(!render(&editor, 80, 14).contains("FAKE"));
+      key(&mut editor, KeyCode::Esc);
+      assert!(render(&editor, 80, 14).contains(original));
+      assert!(editor.form.set(editor.tab, name, text).is_err());
+    }
+    for ch in ['@', '?', '#', '\t', 'x'] {
+      key(&mut editor, KeyCode::Char(ch));
+      assert!(editor.notice.is_some(), "{name}");
+      key(&mut editor, KeyCode::Esc);
+    }
+    // Rejection must preserve the cursor as well as the text.
+    key(&mut editor, KeyCode::Char('2'));
+    assert!(
+      render(&editor, 80, 14)
+        .contains(&original.replace("43", "423"))
+    );
+    ctrl(&mut editor, 'u');
+    paste(&mut editor, "https://example.test/-----BEGIN");
+    paste(&mut editor, " PRIVATE KEY-----FAKE");
+    assert!(editor.notice.is_some());
+    key(&mut editor, KeyCode::Esc);
+    assert!(render(&editor, 80, 14).contains("-----BEGIN"));
+    key(&mut editor, KeyCode::Esc);
+    assert!(!editor.dirty);
+    assert!(confirm(&mut editor).contains(original));
+  }
+}
+
+#[test]
+fn unsafe_stored_urls_are_retained_until_replaced() {
+  for (role, name, original, replacement) in URL_FIELDS {
+    let mut source = url_source(role);
+    let text = source
+      .original
+      .unwrap()
+      .replace(original, "https://demo:FAKE@host");
+    source.original = Some(text.clone());
+    let mut draft = Draft::new(vec![source]).unwrap();
+    let mut editor =
+      Editor::new(&mut draft, "設定", |_| Ok(()));
+    editor.selected = Some(name.into());
+    let list = render(&editor, 100, 20);
+    assert!(
+      list.contains("元の値を保持") && !list.contains("FAKE")
+    );
+    open(&mut editor, name);
+    paste(&mut editor, "?FAKE");
+    assert!(editor.notice.is_some());
+    key(&mut editor, KeyCode::Esc);
+    assert!(render(&editor, 80, 14).contains("元の値を保持"));
+    key(&mut editor, KeyCode::Char('h'));
+    key(&mut editor, KeyCode::Backspace);
+    let edit = render(&editor, 80, 14);
+    assert!(
+      edit.contains("元の値を保持") && !edit.contains("FAKE")
+    );
+    key(&mut editor, KeyCode::Enter);
+    assert!(!editor.dirty);
+    assert_eq!(
+      editor.form.review().unwrap().files[0].text,
+      text
+    );
+    open(&mut editor, name);
+    paste(&mut editor, replacement);
+    key(&mut editor, KeyCode::Enter);
+    let updated = confirm(&mut editor);
+    assert!(
+      updated.contains(replacement)
+        && !updated.contains("FAKE")
+    );
+  }
+}
+
+#[test]
+fn url_fields_leave_server_rules_to_shared_validation() {
+  for (role, name, _, _) in URL_FIELDS {
+    let mut draft = Draft::new(vec![url_source(role)]).unwrap();
+    draft
+      .set(Tab::Role(role), name, "http://remote.example.test")
+      .unwrap();
+    let review = draft.review().unwrap();
+    let file = &review.files[0];
+    assert!(
+      sousarc_config::validate(
+        role,
+        &file.source.path,
+        &file.text
+      )
+      .is_err()
+    );
+  }
 }
 
 #[test]

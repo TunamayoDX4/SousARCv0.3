@@ -1,4 +1,5 @@
 use super::document::Path;
+use crate::display::InputPolicy;
 use crate::settings::{Field, Kind, State};
 use anyhow::{Result, ensure};
 use sousarc_config::{Authority, ImageConfig, Limits};
@@ -9,6 +10,7 @@ use toml_edit::{DocumentMut, Item, Value};
 #[derive(Clone)]
 pub(super) enum Rule {
   Text,
+  Url,
   FilePath,
   Environment,
   Number(&'static str, RangeInclusive<i64>),
@@ -27,6 +29,7 @@ impl Rule {
   fn kind(&self) -> Kind {
     match self {
       Self::Text | Self::FilePath => Kind::Text,
+      Self::Url => Kind::Url,
       Self::Environment => Kind::Environment,
       Self::Number(unit, _) => Kind::Number(unit),
       Self::Boolean => Kind::Boolean,
@@ -38,6 +41,7 @@ impl Rule {
   fn decode(&self, item: &Item) -> Option<String> {
     match self {
       Self::Text
+      | Self::Url
       | Self::FilePath
       | Self::Environment
       | Self::Choice(_) => item.as_str().map(str::to_owned),
@@ -62,6 +66,9 @@ impl Rule {
   ) -> Option<Value> {
     match self {
       Self::Text if allow_empty || !input.trim().is_empty() => {
+        Some(Value::from(input))
+      }
+      Self::Url if InputPolicy::Url.confirmable(input) => {
         Some(Value::from(input))
       }
       Self::FilePath
@@ -181,6 +188,11 @@ impl Spec {
   }
 
   fn valid(&self, value: &str) -> bool {
+    // Keep unsafe originals behind the editor's retained-value
+    // placeholder. Only replacements go through the input policy.
+    if matches!(self.rule, Rule::Url) {
+      return !value.is_empty();
+    }
     // Whitespace can be a valid existing file name. Keep the stricter
     // blank-input check for newly entered paths.
     if matches!(self.rule, Rule::FilePath) {
@@ -285,7 +297,7 @@ pub(super) fn connection(role: Role) -> Vec<Spec> {
         "接続先",
         "権威サーバーの URL",
         "content.authority_url",
-        Text,
+        Rule::Url,
         Required("https://localhost:9443"),
         "権威サーバーの HTTPS オリジンを指定します。",
       ),
@@ -355,7 +367,7 @@ pub(super) fn authority(doc: &DocumentMut) -> Vec<Spec> {
     ));
   }
   specs.extend([
-    Spec::new("認証", "公開オリジン", "auth.public_origin", Text, Required("https://localhost:8443"), "ブラウザーからアクセスする HTTPS オリジンです。末尾のスラッシュは省略します。"),
+    Spec::new("認証", "公開オリジン", "auth.public_origin", Rule::Url, Required("https://localhost:8443"), "ブラウザーからアクセスする HTTPS オリジンです。末尾のスラッシュは省略します。"),
     Spec::new("認証", "RP ID", "auth.rp_id", Text, Required("localhost"), "公開オリジンのホスト名または対応する親ドメインを指定します。"),
     Spec::new("メール配送", "メール配送", "auth.email_delivery_enabled", Boolean, default_value(bool::default()), "メール確認を使用する場合に有効にします。"),
   ]);
@@ -443,7 +455,7 @@ pub(super) fn storage(
     add(
       "接続先",
       "endpoint",
-      Text,
+      Rule::Url,
       Required("https://s3.example.org"),
       "S3 サービスの HTTPS 接続先です。開発試験ではループバックへの HTTP も使えます。",
     );

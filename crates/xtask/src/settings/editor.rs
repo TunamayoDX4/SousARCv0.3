@@ -1,7 +1,7 @@
 use super::{
   Decision, Field, Form, Kind, Review, Revision, State, Tab,
 };
-use crate::display::{self, env_character};
+use crate::display::{self, InputPolicy, env_character};
 use crate::tui::{
   self, View, moved_index,
   scroll::{Scroll, width, wrap_rows},
@@ -624,6 +624,15 @@ fn boolean_label(value: &str) -> &str {
   }
 }
 
+impl Kind {
+  fn input_policy(&self) -> InputPolicy {
+    match self {
+      Self::Url => InputPolicy::Url,
+      _ => InputPolicy::Text,
+    }
+  }
+}
+
 // A placeholder is never an input string. It borrows the original value,
 // which stays in the field and in the TOML until an explicit replacement.
 enum Presentation<'a> {
@@ -635,7 +644,9 @@ enum Presentation<'a> {
 impl<'a> Presentation<'a> {
   fn new(kind: &Kind, value: &'a str) -> Self {
     let visible = match kind {
-      Kind::Text => display::confirmable_input(value),
+      Kind::Text | Kind::Url => {
+        kind.input_policy().confirmable(value)
+      }
       Kind::Environment => display::visible_env(value),
       _ => display::visible_text(value),
     };
@@ -746,12 +757,13 @@ impl EditField {
   fn ordinary(field: &Field, value: &str) -> Mode {
     let shown = Presentation::new(&field.kind, value);
     match &field.kind {
-      Kind::Text | Kind::Environment | Kind::Number(_) => {
-        match shown {
-          Presentation::Retained(_) => Mode::Retained,
-          _ => Mode::Input(Input::from(value)),
-        }
-      }
+      Kind::Text
+      | Kind::Url
+      | Kind::Environment
+      | Kind::Number(_) => match shown {
+        Presentation::Retained(_) => Mode::Retained,
+        _ => Mode::Input(Input::from(value)),
+      },
       Kind::Socket => {
         let (ip, port) = socket_parts(value);
         Mode::Socket {
@@ -792,7 +804,11 @@ impl EditField {
   }
 
   fn paste(&mut self, text: &str) -> Result<(), &'static str> {
-    let text = text.trim_end_matches(['\r', '\n']);
+    let policy = self.field.kind.input_policy();
+    let text = match policy {
+      InputPolicy::Text => text.trim_end_matches(['\r', '\n']),
+      InputPolicy::Url => text,
+    };
     if text.is_empty() {
       return Ok(());
     }
@@ -812,10 +828,13 @@ impl EditField {
     } else {
       return Ok(());
     };
-    if !tui::paste(input, text) {
-      return Err(
-        "1 行の値を入力してください。認証情報や PEM 本文は貼り付けられません。",
-      );
+    if !tui::paste_with_policy(input, text, policy) {
+      return Err(match policy {
+        InputPolicy::Text => {
+          "1 行の値を入力してください。認証情報や PEM 本文は貼り付けられません。"
+        }
+        InputPolicy::Url => tui::INVALID_URL,
+      });
     }
     if retained {
       self.mode = Mode::Input(replacement);
@@ -829,9 +848,10 @@ impl EditField {
   ) -> Result<Option<String>, &'static str> {
     let press = key.kind == KeyEventKind::Press;
     let enter = press && key.code == KeyCode::Enter;
+    let policy = self.field.kind.input_policy();
     match &mut self.mode {
       Mode::Input(input) if enter => {
-        if !display::confirmable_input(input.value()) {
+        if !policy.confirmable(input.value()) {
           return Err(tui::INVALID_INPUT);
         }
         return Ok(Some(input.value().to_owned()));
@@ -914,14 +934,15 @@ impl EditField {
     if matches!(self.mode, Mode::Retained) {
       if press && matches!(key.code, KeyCode::Char(_)) {
         let mut replacement = Input::default();
-        if tui::edit(&mut replacement, key)? {
+        if tui::edit_with_policy(&mut replacement, key, policy)?
+        {
           self.mode = Mode::Input(replacement);
         }
       }
       return Ok(None);
     }
     if let Some(input) = self.input() {
-      tui::edit(input, key)?;
+      tui::edit_with_policy(input, key, policy)?;
     }
     // Erasing a tentative replacement restores the placeholder. Ctrl+U
     // remains the explicit way to remove a previously hidden value.
@@ -958,7 +979,12 @@ impl EditField {
     match &self.mode {
       Mode::Retained | Mode::Input(_) => {
         if let Mode::Input(input) = &self.mode {
-          tui::draw_input(frame, body, input);
+          tui::draw_input_with_policy(
+            frame,
+            body,
+            input,
+            self.field.kind.input_policy(),
+          );
         } else {
           let shown = Presentation::new(
             &self.field.kind,

@@ -29,9 +29,65 @@ pub(crate) fn visible_text(value: &str) -> bool {
 }
 
 // A user name or a numeric password can look exactly like a host
-// or port before the '@' arrives. Never echo an unfinished URL.
+// or port before the '@' arrives. Keep URLs masked in free text.
 pub(crate) fn visible_input(value: &str) -> bool {
   !value.contains("://") && visible_text(value)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum InputPolicy {
+  Text,
+  Url,
+}
+
+impl InputPolicy {
+  pub(crate) fn visible(self, value: &str) -> bool {
+    match self {
+      Self::Text => visible_input(value),
+      Self::Url => {
+        visible_text(value)
+          && !value.contains(['@', '?', '#'])
+          && value.split("://").all(editable_authority)
+      }
+    }
+  }
+
+  pub(crate) fn confirmable(self, value: &str) -> bool {
+    match self {
+      Self::Text => confirmable_input(value),
+      Self::Url => {
+        self.visible(value)
+          && value.split_once("://").is_some_and(
+            |(scheme, rest)| {
+              !scheme.is_empty()
+                && !rest.is_empty()
+                && !rest.starts_with('/')
+            },
+          )
+          && confirmable_input(value)
+      }
+    }
+  }
+}
+
+// While editing, a numeric password is indistinguishable from a
+// port. Reject the first non-digit after ':' outside an IPv6 literal.
+// Leave complete address and port checks until Enter, and server
+// restrictions (origins, loopback HTTP, paths) until review.
+fn editable_authority(rest: &str) -> bool {
+  let authority = rest.split('/').next().unwrap_or_default();
+  let digits =
+    |port: &str| port.bytes().all(|b| b.is_ascii_digit());
+  if let Some(ip) = authority.strip_prefix('[') {
+    let (ip, tail) = ip.split_once(']').unwrap_or((ip, ""));
+    return ip.bytes().all(|b| {
+      b.is_ascii_hexdigit() || matches!(b, b':' | b'.')
+    }) && (tail.is_empty()
+      || tail.strip_prefix(':').is_some_and(digits));
+  }
+  authority
+    .split_once(':')
+    .is_none_or(|(_, port)| digits(port))
 }
 
 // On Enter, also reject unfinished user:password pairs in free
@@ -101,6 +157,47 @@ pub(crate) fn path_error(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn url_fields_require_complete_ports_only_on_enter() {
+    let policy = InputPolicy::Url;
+    for url in [
+      "https://example.org:9443",
+      "https://[2001:db8::1]:8443",
+      "http://[::1]:9000/s3/archive",
+    ] {
+      for end in 0..=url.len() {
+        assert!(policy.visible(&url[..end]), "{}", &url[..end]);
+      }
+      assert!(policy.confirmable(url));
+      assert!(!InputPolicy::Text.visible(url));
+    }
+    for draft in [
+      "https:",
+      "https://",
+      "https://[::",
+      "https://[::1]:",
+      "https://host:",
+      "https://host:65536",
+    ] {
+      assert!(policy.visible(draft));
+      assert!(!policy.confirmable(draft));
+    }
+    for unsafe_value in [
+      "user:password",
+      "https://user:password",
+      "https://user:1234@host",
+      "https://[::1]:password",
+      "https://host/path@file",
+      "?token=secret",
+      "#fragment",
+      "https://host/-----BEGIN PRIVATE KEY-----",
+      "https://host\r\n",
+    ] {
+      assert!(!policy.visible(unsafe_value));
+      assert!(!policy.confirmable(unsafe_value));
+    }
+  }
 
   #[test]
   fn editing_and_confirmation_have_distinct_url_rules() {

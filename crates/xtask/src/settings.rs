@@ -59,6 +59,8 @@ impl StorageLabels {
 pub(crate) enum Kind {
   /// Empty is allowed for optional settings.
   Text,
+  /// A server origin or S3 endpoint, edited as a single URL.
+  Url,
   /// The name of an environment variable, never the credential itself.
   Environment,
   /// Units to display outside the editable digits.
