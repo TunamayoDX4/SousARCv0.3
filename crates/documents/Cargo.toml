@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+tempfile = "3"
+tokio-util = { version = "0.7", features = ["io"] }
+http-body-util = "0.1"
+sousarc-document-archive = { path = "../document-archive" }
 sousarc-images = { path = "../images" }
 sousarc-transport = { path = "../transport" }
 anyhow.workspace = true
@@ -27,7 +31,6 @@ uuid.workspace = true
 [dev-dependencies]
 sousarc-fjall = { path = "../fjall" }
 sousarc-postgres = { path = "../postgres" }
-tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 
 [[example]]
