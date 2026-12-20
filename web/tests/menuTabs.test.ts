@@ -88,10 +88,10 @@ test('tree and reading menus order their actions and restrict global tags and em
   const noop = () => {}
   const created: string[] = []
   const actions: MenuActions = { permissions: { can_create_child_page: true, can_update_document: true },
-    navigate: noop, split: () => false, create: kind => created.push(kind), link: noop, clip: noop, remove: noop, trash: noop }
+    navigate: noop, split: () => false, create: kind => created.push(kind), link: noop, clip: noop, remove: noop, transfer: noop, trash: noop }
   const labels = (target: MenuTarget, a = actions) => documentMenu(target, a).map(i => i.kind === 'separator' ? '---' : i.label)
   assert.deepEqual(labels(target), ['文書を開く', '新しいタブで文書を開く', '文書を編集', '新しいタブで文書を編集',
-    '新規文書の作成', '---', 'リンクのコピー', 'Pageのコピー', 'Pageの切取り', 'Pageの削除'])
+    '新規文書の作成', '---', 'リンクのコピー', 'Pageのコピー', 'Pageの切取り', 'Pageの削除', '---', 'ダウンロード', 'アップロード'])
   const creation = documentMenu(target, actions).find(item => item.kind === 'submenu' && item.label === '新規文書の作成')
   assert.equal(creation?.kind, 'submenu')
   const createPage = creation.items.find(item => item.kind === 'action' && item.label === '新規Pageの作成')
@@ -99,12 +99,12 @@ test('tree and reading menus order their actions and restrict global tags and em
   createPage.run()
   assert.deepEqual(created, ['Page'])
   assert.deepEqual(labels({ ...target, entry: global }, { ...actions, paste: { kind: 'tag', run: noop } }), [
-    '文書を開く', '新しいタブで文書を開く', '新規文書の作成', '---', 'リンクのコピー', 'Tagのコピー', 'Tagの貼付け',
+    '文書を開く', '新しいタブで文書を開く', '新規文書の作成', '---', 'リンクのコピー', 'Tagのコピー', 'Tagの貼付け', '---', 'ダウンロード',
   ])
-  assert.deepEqual(labels({ ...target, area: 'document' }), ['新しいタブに複製', '編集', '新しいタブで編集', 'リンクのコピー'])
-  assert.deepEqual(labels({ ...target, area: 'document', entry: global }), ['新しいタブに複製', 'リンクのコピー'])
+  assert.deepEqual(labels({ ...target, area: 'document' }), ['新しいタブに複製', '編集', '新しいタブで編集', 'リンクのコピー', '---', 'ダウンロード', 'アップロード'])
+  assert.deepEqual(labels({ ...target, area: 'document', entry: global }), ['新しいタブに複製', 'リンクのコピー', '---', 'ダウンロード'])
   assert.deepEqual(labels({ ...target, area: 'document' }, { ...actions, permissions: null }),
-    ['新しいタブに複製', 'リンクのコピー'])
+    ['新しいタブに複製', 'リンクのコピー', '---', 'ダウンロード', 'アップロード'])
   const background = documentMenu({ ...target, entry: null, workshop: null }, actions)
   assert.equal(background.length, 1)
   assert.equal(background[0].kind, 'submenu')
@@ -115,7 +115,7 @@ test('reader menu IDs stay distinct and independent of labels, permissions and p
   const target: MenuTarget = { area: 'tree', workshop, entry: page, book, sourceId: 1 }
   const noop = () => {}
   const actions: MenuActions = { permissions: { can_create_child_page: true, can_update_document: true },
-    navigate: noop, split: () => false, create: noop, link: noop, clip: noop, remove: noop, trash: noop,
+    navigate: noop, split: () => false, create: noop, link: noop, clip: noop, remove: noop, transfer: noop, trash: noop,
     paste: { kind: 'book', run: noop } }
   function ids(items: MenuItem[]): string[] {
     return items.flatMap(item => {
@@ -127,11 +127,32 @@ test('reader menu IDs stay distinct and independent of labels, permissions and p
   const full = ids(documentMenu(target, actions))
   assert.deepEqual(full, ['reader.open', 'reader.open.destinations', 'reader.open.tab', 'reader.open.bottom', 'reader.open.right',
     'reader.edit', 'reader.edit.destinations', 'reader.edit.tab', 'reader.edit.bottom', 'reader.edit.right',
-    'reader.create', 'reader.create.tag', 'reader.create.page', 'reader.link', 'reader.copy', 'reader.cut', 'reader.paste', 'reader.remove'])
+    'reader.create', 'reader.create.tag', 'reader.create.page', 'reader.link', 'reader.copy', 'reader.cut', 'reader.paste', 'reader.remove',
+    'reader.download', 'reader.upload'])
   assert.deepEqual(ids(documentMenu({ ...target, entry: book }, { ...actions, permissions: null, paste: undefined })),
     full.filter(id => !id.startsWith('reader.edit') && id !== 'reader.paste' && id !== 'reader.create.page'))
   for (const menu of [{ ...target, entry: null }, { ...target, area: 'document' as const }]) {
     const names = ids(documentMenu(menu, actions))
     assert.equal(new Set(names).size, names.length)
+  }
+})
+
+test('transfer actions preserve the clicked pane and destination and do not offer uploads to tags', () => {
+  const noop = () => {}
+  const requests: Parameters<MenuActions['transfer']>[0][] = []
+  const actions: MenuActions = { permissions: null, navigate: noop, split: () => false, create: noop,
+    link: noop, clip: noop, remove: noop, trash: noop, transfer: request => requests.push(request) }
+  for (const area of ['tree', 'document'] as const) {
+    for (const entry of [book, page, local, global, null]) {
+      if (!entry && area === 'document') continue
+      const menu = documentMenu({ area, entry, workshop, sourceId: 7, book }, actions)
+      for (const item of menu) {
+        if (item.kind === 'action' && ['reader.download', 'reader.upload'].includes(item.id ?? '')) item.run()
+      }
+      assert.deepEqual(requests.splice(0), [
+        ...(entry ? [{ kind: 'download', entry }] : []),
+        ...(entry?.kind === 'tag' ? [] : [{ kind: 'upload', workshop, entry, sourceId: 7 }]),
+      ])
+    }
   }
 })

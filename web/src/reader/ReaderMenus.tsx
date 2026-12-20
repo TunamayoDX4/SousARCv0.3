@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { ContextMenu, contextMenuAnchor } from './ContextMenu'
 import type { MenuAnchor, MenuHit, MenuItem } from './contextMenuTypes.ts'
 import { registerMenuLayer, resolveMenu } from './menuStack.ts'
-import { documentMenu, readerHeadingAnchor, readerTableDetails, type MenuTarget } from './documentMenu.ts'
+import { documentMenu, readerHeadingAnchor, readerTableDetails, type MenuTarget, type TransferRequest } from './documentMenu.ts'
 import { LibraryDialog, libraryProblem, type LibraryWrite, type LibraryDialogRequest } from './LibraryDialog'
 import { libraryCommand, type LibraryResult, type TransferTarget } from './libraryApi.ts'
 import { copyDocumentLink } from './linkService.ts'
@@ -52,6 +52,15 @@ function menuHandlers(targetAt: (element: Element) => MenuTarget | null, items: 
       })
     },
     onContextMenu: open, onKeyDown: open,
+    onClick: (event: MouseEvent<HTMLElement>) => {
+      const trigger = event.target instanceof Element && event.target.closest<HTMLElement>('[data-reader-menu]')
+      if (!trigger || !event.currentTarget.contains(trigger)) return
+      const target = targetFor(trigger)
+      if (!target) return
+      const { right, bottom } = trigger.getBoundingClientRect()
+      invoke({ target, anchor: { trigger, placement: 'bottom-end' },
+        hit: { element: trigger, x: right, y: bottom, keyboard: !event.detail } })
+    },
     onMouseDown: (event: MouseEvent<HTMLElement>) => {
       // Secondary mouse down otherwise focuses the reading surface before contextmenu fires.
       if (event.button === 2 && event.target instanceof Element && targetFor(event.target)) event.preventDefault()
@@ -72,7 +81,8 @@ function ReaderMenu({ anchor, resolve, close }: { anchor: MenuAnchor; resolve: (
   return items.length ? <ContextMenu anchor={anchor} items={items} onClose={close} /> : null
 }
 
-export function useReaderMenus({ canSplit, navigate, openLink, applied, createPage }: {
+export function useReaderMenus({ canSplit, navigate, openLink, applied, createPage, transfer }: {
+  transfer: (request: TransferRequest) => void
   canSplit: (id: number, edge: 'bottom' | 'right') => boolean
   navigate: (target: MenuTarget, action: DocumentAction, destination: Destination) => void
   openLink?: (sourceId: number, entry: Entry, anchor: string | null) => void
@@ -143,6 +153,7 @@ export function useReaderMenus({ canSplit, navigate, openLink, applied, createPa
       && menu.target.workshop?.key === target.workshop?.key && menu.target.entry?.key === entry?.key
     const info = target.header ?? (active && loaded?.entry.key === entry?.key ? loaded : undefined)
     return documentMenu(target, {
+      transfer,
       permissions: info ?? null,
       navigate: (action, destination) => navigate(target, action, destination),
       split: edge => canSplit(target.sourceId, edge),
@@ -186,5 +197,5 @@ export function useReaderMenus({ canSplit, navigate, openLink, applied, createPa
         setNotice(message[command.action])
       }} />}
   </>
-  return { region, overlays, copyLink }
+  return { region, overlays, copyLink, setNotice }
 }

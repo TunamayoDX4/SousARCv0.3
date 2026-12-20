@@ -10,7 +10,12 @@ import { readPositions, withPositions, ReadingPane } from './ReadingPane'
 import { ResourceStatus } from './ResourceStatus'
 import { useReaderMenus } from './ReaderMenus'
 import { PageCreationDialog } from './PageCreationDialog'
-import { owningBook, type MenuTarget } from './documentMenu.ts'
+import { WindowWidget } from '../widgets/WindowWidget'
+import type { TransferDialog } from './TransferDialog'
+import type { Applied } from './transferApi.ts'
+import { editProblem } from './transfer.ts'
+import { getEditorSession } from '../editor/session.ts'
+import { owningBook, type MenuTarget, type TransferRequest } from './documentMenu.ts'
 import { followMovedDocuments, navigateFromMenu, type Destination, type DocumentAction } from './menuTabs.ts'
 import type { LibraryWrite } from './LibraryDialog'
 import type { LibraryResult } from './libraryApi.ts'
@@ -32,6 +37,24 @@ import './reader.css'
 
 type PageRequest = { sourceId: number; parent: Entry; trigger: HTMLElement; fromHeader: boolean }
 
+function TransferWindow(props: Parameters<typeof TransferDialog>[0]) {
+  const [Dialog, setDialog] = useState<typeof TransferDialog>()
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let current = true
+    void import('./TransferDialog').then(
+      module => { if (current) setDialog(() => module.TransferDialog) },
+      () => { if (current) setFailed(true) },
+    )
+    return () => { current = false }
+  }, [])
+  if (Dialog) return <Dialog {...props} />
+  return <WindowWidget mode="modal" title="文書の転送" onClose={props.close}>
+    {failed ? <p role="alert">転送画面を読み込めませんでした。もう一度開いてください。</p>
+      : <p role="status">転送画面を読み込み中…</p>}
+  </WindowWidget>
+}
+
 export default function Reader({ owner, accountControls }: {
   owner: string; accountControls: ReactNode
 }) {
@@ -43,6 +66,7 @@ export default function Reader({ owner, accountControls }: {
     return incomingAddress !== null && active?.selection === 'first'
       ? updateTab(restored, active.id, { selection: null }) : restored
   })
+  const [transfer, setTransfer] = useState<TransferRequest | null>(null)
   const [pageRequest, setPageRequest] = useState<PageRequest | null>(null)
   const [geometry, setGeometry] = useState<PaneGeometry>()
   const [visits, setVisits] = useState<Record<number, number>>({})
@@ -370,9 +394,34 @@ export default function Reader({ owner, accountControls }: {
   }
 
   const menus = useReaderMenus({
-    canSplit, navigate: menuNavigate, applied: libraryApplied, createPage: requestPage,
+    canSplit, transfer: setTransfer, navigate: menuNavigate, applied: libraryApplied, createPage: requestPage,
     openLink: (id, linked, anchor) => openEntry(byId.get(id) ?? current, linked, anchor),
   })
+
+  const transferTree = transfer?.entry?.workshop ? trees.results.get(transfer.entry.workshop) : undefined
+  function transferApplied(result: Applied, sourceId: number) {
+    const changed = new Set(result.changed)
+    // 変更された保存済みの編集タブだけを新しいセッションで開き直す。
+    const reload = new Map<string, string>()
+    for (const { editor } of state.tabs) {
+      if (editor?.mode === 'update' && changed.has(editor.entry.key)
+        && !editProblem(getEditorSession(owner, editor).getSnapshot())) {
+        reload.set(editor.sessionId, crypto.randomUUID())
+      }
+    }
+    trees.refreshLibrary(undefined, result.entry)
+    change(previous => {
+      const tabs = previous.tabs.map(tab => {
+        const sessionId = tab.editor && reload.get(tab.editor.sessionId)
+        return sessionId && tab.editor ? { ...tab, editor: { ...tab.editor, sessionId } } : tab
+      })
+      return openEntryTab({ ...previous, tabs }, sourceId, result.entry, result.entry.workshop, null)
+    })
+    setRefresh(value => value + 1)
+    setTransfer(null)
+    showDocumentArea()
+    menus.setNotice('「' + result.entry.title + '」のアップロードを適用しました。変更 ' + result.count + '件')
+  }
 
   function renderPane(pane: Pane, visible: boolean) {
     const tab = byId.get(pane.active)!
@@ -475,15 +524,18 @@ export default function Reader({ owner, accountControls }: {
           })}>
           <ResourceStatus name="WorkShop一覧" phase={list.result.phase} retry={list.retry} />
           {list.result.phase === 'ready' && !workshop && <p className="reader-status">WorkShopはありません。</p>}
-          {workshop && <label className="reader-workshop-select">
-            WorkShop
-            <select value={workshop.key} onChange={event => browse({
-              workshop: event.target.value, selection: current.selection === null ? null : 'first',
-              position: 0, search: null, searchTop: 0, showingSearch: false, collectionView: null,
-            })}>
-              {workshops.map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
-            </select>
-          </label>}
+          {workshop && <div className="reader-workshop-select">
+            <label>
+              WorkShop
+              <select value={workshop.key} onChange={event => browse({
+                workshop: event.target.value, selection: current.selection === null ? null : 'first',
+                position: 0, search: null, searchTop: 0, showingSearch: false, collectionView: null,
+              })}>
+                {workshops.map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
+              </select>
+            </label>
+            <button type="button" data-reader-menu aria-label="WorkShopのメニュー" aria-haspopup="menu" title="WorkShopのメニュー">⋯</button>
+          </div>}
           {workshop && <ResourceStatus name="文書ツリー" phase={refreshFailed ? 'error' : phase} retry={() => trees.retry(workshop.key)} />}
           {tree && <Navigation key={tree.workshop.key} tree={tree} showTags={current.tags} tab={current.id} open={navOpen}
             onCopyLink={menus.copyLink}
@@ -497,6 +549,9 @@ export default function Reader({ owner, accountControls }: {
           surface={(children, allowed) => <TabDragSurface allowed={allowed} move={move}>{children}</TabDragSurface>} />
       </Workspace>
       {menus.overlays}
+      {transfer && <TransferWindow request={transfer} editors={{ owner, tabs: state.tabs }}
+        tree={transferTree?.phase === 'ready' ? transferTree.value : undefined}
+        close={() => setTransfer(null)} notice={menus.setNotice} applied={transferApplied} />}
       {pageRequest && <PageCreationDialog owner={owner} parent={pageRequest.parent} close={() => cancelPage(pageRequest)}
         onCreated={(receipt, sessionId, forget) => onPageCreated(pageRequest, receipt, sessionId, forget)}
         onRestore={target => openPageEditor(pageRequest, target)}
