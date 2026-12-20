@@ -304,6 +304,45 @@ async fn maps_links_and_tag_dependencies_in_both_directions() {
 }
 
 #[tokio::test]
+async fn reused_global_tag_before_pages_preserves_book_id_reservations()
+ {
+  let f = Fixture::new().await;
+  let mut global = entry(Kind::Tag, "共有資料", None);
+  global.scope = Some(Scope::Global);
+  let mut batch = Batch::default();
+  add_entry(&mut batch, Namespace::Global, global.clone(), 0);
+  assert!(f.store.commit(batch).await.unwrap());
+
+  let mut book = entry(Kind::Book, "転送対象", None);
+  book.key = BOOK.into();
+  let mut book = item(book);
+  let tag = item(global);
+  book.tags.push(tag.lineage);
+  // The existing sprites-money is nested under another page in this Book.
+  let mut page = entry(Kind::Page, "新しい直下ページ", None);
+  page.parent = Some(BOOK.into());
+  page.id = Some("sprites-money".into());
+  let url =
+    f.upload(payload(vec![book, tag, item(page)])).await;
+  let plan = f
+    .prepare(
+      &url,
+      None,
+      json!([{"source":BOOK,"action":"keep"}]),
+    )
+    .await;
+  assert_eq!(plan["items"][1]["entry"]["scope"], "global");
+  assert_eq!(
+    plan["items"][2]["entry"]["id"],
+    "sprites-money-2"
+  );
+  let done = f
+    .send(&format!("{url}/apply"), apply(&plan), StatusCode::OK)
+    .await;
+  assert_eq!(done["count"], 1);
+}
+
+#[tokio::test]
 async fn duplicate_without_a_base_needs_a_choice_and_copy_reserves_ids()
  {
   let f = Fixture::new().await;

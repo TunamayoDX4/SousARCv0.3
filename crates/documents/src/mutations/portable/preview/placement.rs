@@ -230,7 +230,12 @@ pub(super) async fn place(
       .workshop_ids(workshop)
       .map(String::from)
       .collect(),
-    ..Default::default()
+    book: tree
+      .book
+      .into_iter()
+      .flat_map(|book| catalog.book_ids(book))
+      .map(String::from)
+      .collect(),
   };
   let mut reserved = BTreeSet::new();
   let mut candidate_count = 0;
@@ -250,14 +255,6 @@ pub(super) async fn place(
         decision: None,
       });
       continue;
-    }
-    if (i == 1 && root.kind == Kind::Book
-      || i == 0 && target.is_some())
-      && let Some(book) = tree.book
-    {
-      names
-        .book
-        .extend(catalog.book_ids(book).map(String::from));
     }
     let parent = if i == 0 {
       request.target_key
@@ -325,6 +322,13 @@ pub(super) async fn place(
       selected.filter(|id| !copy && reserved.insert(*id))
     {
       entry = catalog.entry(id).ok_or(MISSING)?.entry.clone();
+      // A Book archive can list shared tags before any of its children.
+      // Reserve all retained IDs as soon as the existing Book is chosen.
+      if entry.kind == Kind::Book {
+        names
+          .book
+          .extend(catalog.book_ids(id).map(String::from));
+      }
     } else {
       // A second incoming row targeting the same key must be copied.
       entry.key = Uuid::now_v7().to_string();
