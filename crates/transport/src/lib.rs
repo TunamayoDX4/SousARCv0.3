@@ -7,7 +7,10 @@ mod tls;
 
 pub use runtime::startup_runtime;
 pub use settings::{decode, settings};
-pub use tls::{TlsFile, client_tls, server_tls};
+pub use tls::{
+  TlsFile, client_tls, server_tls, verify_client_certificate,
+  verify_server_certificate,
+};
 
 use std::path::{Path, PathBuf};
 
