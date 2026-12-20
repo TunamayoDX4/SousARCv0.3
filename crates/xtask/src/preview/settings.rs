@@ -14,7 +14,8 @@ use std::{
 
 pub(super) struct Settings {
   pub(super) postgres: bool,
-  pub(super) https: String,
+  // With a dynamic port the actual endpoint is unknown until bind.
+  pub(super) https_origin: Option<String>,
 }
 
 pub(super) fn check_managed_file(
@@ -174,7 +175,8 @@ impl Preview {
     }
     Ok(Settings {
       postgres,
-      https: format!("https://{listen}"),
+      https_origin: (listen.port() != 0)
+        .then(|| format!("https://{listen}")),
     })
   }
 
@@ -311,7 +313,10 @@ client_key = "client.key"
       )?;
       let settings = preview.check_paths()?;
       assert!(!settings.postgres);
-      assert_eq!(settings.https, "https://127.0.0.1:8443");
+      assert_eq!(
+        settings.https_origin.as_deref(),
+        Some("https://127.0.0.1:8443")
+      );
     }
     Ok(())
   }

@@ -99,16 +99,15 @@ pub(crate) fn execute(
       let settings = preview.check_paths()?;
       preview.check_unit_environments(&units, &settings)?;
       preview.verify_artifacts()?;
-      let probe_https = preview.probe_tools().is_ok()
-        && !settings.https.ends_with(":0");
+      let origin = preview.probe_origin(&settings).ok();
       let result = (|| -> Result<()> {
         if matches!(action, PreviewAction::Restart) {
           preview.stop_all()?;
         }
         preview.start_selected([true, true], &settings)?;
         preview.wait_for_state([true, true])?;
-        if probe_https {
-          preview.check_https(&settings)?;
+        if let Some(origin) = origin {
+          preview.check_https(origin)?;
         } else {
           preview.observe_processes([true, true])?;
           eprintln!(
@@ -234,7 +233,17 @@ fn probe_result(result: Result<u16, String>) -> String {
 }
 
 impl Preview {
-  fn probe_tools(&self) -> Result<()> {
+  fn probe_origin<'a>(
+    &self,
+    settings: &'a Settings,
+  ) -> Result<&'a str> {
+    let origin = settings.https_origin.as_deref().ok_or_else(|| {
+      StartupError::new(
+        PREFLIGHT,
+        "待受ポートが動的なため、更新後の HTTPS 応答を確認できません。",
+        "preview deploy には Content の固定ポートを指定してください。",
+      ).with_setting("content.listen")
+    })?;
     let ca = self.ca();
     check_managed_file(&ca).map_err(|cause| {
       StartupError::new(
@@ -264,7 +273,7 @@ impl Preview {
         .into(),
       );
     }
-    Ok(())
+    Ok(origin)
   }
 
   fn deploy(
@@ -275,7 +284,7 @@ impl Preview {
     let settings = self.check_paths()?;
     self.check_unit_environments(units, &settings)?;
     self.check_running_binaries(units)?;
-    self.probe_tools()?;
+    self.probe_origin(&settings)?;
     let pending = distribution::prepare_preview(&self.workspace, &self.root)
       .map_err(|error| StartupError::new(
         "プレビュー成果物の配備準備",
@@ -298,6 +307,7 @@ impl Preview {
     let settings = self.check_paths()?;
     self.check_unit_environments(&units, &settings)?;
     self.check_running_binaries(&units)?;
+    let origin = self.probe_origin(&settings)?;
     let backup = self.backup(&pending)?;
     println!(
       "Previous preview artifacts: {}",
@@ -314,7 +324,7 @@ impl Preview {
     let result = pending.install(|| {
       let check = self
         .start_selected([true, true], &settings)
-        .and_then(|()| self.check_https(&settings));
+        .and_then(|()| self.check_https(origin));
       if check.is_err() {
         stop_failed = self.stop_all().is_err();
       }
@@ -352,7 +362,7 @@ impl Preview {
       };
       return report_failure(error, restore);
     }
-    println!("Preview HTTPS is ready at {}/", settings.https);
+    println!("Preview HTTPS is ready at {origin}/");
     Ok(())
   }
 
@@ -392,7 +402,7 @@ impl Preview {
     Ok(backup.keep())
   }
 
-  fn check_https(&self, settings: &Settings) -> Result<()> {
+  fn check_https(&self, origin: &str) -> Result<()> {
     const STAGE: &str = "プレビューの HTTPS 確認";
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -409,9 +419,8 @@ impl Preview {
           .into(),
         );
       }
-      let response = self.response_code(&settings.https, "/");
-      let api =
-        self.response_code(&settings.https, "/api/v1/auth/me");
+      let response = self.response_code(origin, "/");
+      let api = self.response_code(origin, "/api/v1/auth/me");
       match (response, api) {
         (Ok(200), Ok(401)) => {
           let units = self.states()?;

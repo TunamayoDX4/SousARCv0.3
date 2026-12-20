@@ -1042,6 +1042,52 @@ fn successful_deploy_updates_signed_artifacts_and_preserves_config_keys_and_db()
 }
 
 #[test]
+fn dynamic_content_port_allows_start_but_blocks_deploy_before_build()
+ {
+  let fixture = Fixture::new();
+  fixture.content_config(0, "");
+  fixture.script("curl", CURL);
+  let output = fixture.command("start", "").output().unwrap();
+  assert!(output.status.success(), "{output:?}");
+  assert!(
+    String::from_utf8_lossy(&output.stderr)
+      .contains("HTTPS 応答は未確認")
+  );
+  let operations = fixture.root().join("runtime/operations");
+  let before = fs::read(&operations).unwrap();
+  let error =
+    diagnostic(fixture.command("deploy", "").output().unwrap());
+  assert!(
+    error.contains("content.listen")
+      && error.contains("固定ポート"),
+    "{error}"
+  );
+  assert_eq!(fs::read(&operations).unwrap(), before);
+  fixture.assert_state(["active", "active"]);
+  success(&mut fixture.command("stop", ""));
+}
+
+#[test]
+fn deploy_rechecks_https_prerequisites_after_build_before_stop()
+{
+  let fixture = Fixture::new();
+  fixture.fake_build();
+  success(&mut fixture.command("start", ""));
+  let operations = fixture.root().join("runtime/operations");
+  let before = fs::read(&operations).unwrap();
+  fixture.script(
+    "npm",
+    &format!("{NPM}\n/bin/rm \"$PREVIEW_ROOT/fake-bin/curl\""),
+  );
+  let error =
+    diagnostic(fixture.command("deploy", "").output().unwrap());
+  assert!(error.contains("対象　curl"), "{error}");
+  assert_eq!(fs::read(&operations).unwrap(), before);
+  fixture.assert_state(["active", "active"]);
+  success(&mut fixture.command("stop", ""));
+}
+
+#[test]
 fn invalid_deployment_is_rejected_before_service_changes() {
   let fixture = Fixture::new();
   fixture.fake_build();
