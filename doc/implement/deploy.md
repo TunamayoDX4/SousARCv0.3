@@ -29,7 +29,8 @@ cargo xtask build wasm tests --out ./test-output
 - 対象は `authority`、`content`、`wasm`、`tests` から複数選べる。省略時は両サーバーとWASM、`all` はテストを含む全対象。テストと補助プログラムはコンパイルだけで、実行しない。
 - 既定はRelease。Debugは `--debug` で指定する。WASMのうちSSDFは選択したプロファイルでコンパイルし、Linderaはnpmのロックファイルにある配布版を使う。ViteによるWebの生成は配備時に行う。
 - 出力先の既定は `target/xtask/artifacts/release/` または `target/xtask/artifacts/debug/`。その下の `bin/`、`wasm/{ssdf,lindera}/`、`tests/` に選んだものを出力する。配備先に対応するビルド情報や署名、設定、鍵は生成しない。
-- `--out` には新規・空のディレクトリ、またはこのコマンドの出力先を指定する。前回と同じ場所なら選択した対象だけが置き換わる。中間生成物は `target/xtask/build/` に置く。別のディスクを使うときは環境変数 `SOUSARC_XTASK_TARGET_DIR` に専用の絶対パスを指定する。
+- `--out` には新規・空のディレクトリ、またはこのコマンドの出力先を指定する。再ビルドで `wasm` や `tests` を選ぶと、対応するディレクトリを丸ごと置き換える。出力先はコンパイル専用とし、配備先、設定ファイル、手元のデータは外に置く。置換対象に既存の配備構造やTOML、鍵などを検出すると処理を中止する。その場合は別の空の出力先を選ぶ。
+- 中間生成物は `target/xtask/build/` に置く。別のディスクを使うときは環境変数 `SOUSARC_XTASK_TARGET_DIR` に専用の絶対パスを指定する。指定したディレクトリの下に作業ツリーごとの `workspace-<ハッシュ値>/` が作られる。
 
 ### メニューで操作する
 
@@ -228,6 +229,10 @@ cargo xtask preview stop
 ```
 
 初回起動の前に `cargo xtask dev-build` を実行する。別の作業ツリーや別ルートのユニットが既に同名で稼働している場合は操作を中止する。旧形式のプレビューを切り替える際は、元の環境で停止してから新しい環境で起動する。
+
+`start`、`restart`、`deploy` は、起動や停止の前に両サーバーの設定、TLS、辞書、画像の保存先、上限の一致と接続先を確認する。設定に問題があれば `cargo xtask check startup --dest DIR` で詳細を確認する。
+
+`start` と `restart` は、公開CA、curl、Contentの固定ポートがそろうと、画面と認証APIのHTTPS応答も確認する。そろわない場合は約1秒間、同じプロセスが稼働していることを確認し、HTTPS応答は未確認と表示する。`deploy` ではHTTPS確認が必須のため、ビルド前とビルド後の両方でこれらの条件を検査する。`content.listen` のポートが `0` の場合はサービスを停止せずに中止する。
 
 `preview deploy` は既存の各サーバーのプロファイルを引き継いでビルドし、旧成果物を `target/xtask/preview-backups/` に退避してから両サーバーを停止する。新しい成果物で起動後、HTTPS応答を確認する。失敗時は旧成果物を復元し、もとの稼働状態に戻す。バックアップにDB、設定、鍵は含まれない。手動で戻す場合は両サービスを停止して、退避先の `usr/` にある実行ファイル、Web、JSONと署名を相対パスを保って一式で戻し、再検証する。
 
