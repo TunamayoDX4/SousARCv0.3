@@ -16,7 +16,7 @@
 
 ## 候補の比較
 
-2026年12月20日にContext7でRust、winnow、jsep、Luauの資料を調べ、以下の版の一次資料で確認した。依存量は実行用の直接依存とビルド構成で示す。配布サイズ、速度、最大メモリの実測値はない。
+2026年12月20日にContext7でRust、winnow、jsep、Luauの資料を調べ、以下の版の一次資料で確認した。依存量は実行用の直接依存とビルド構成で示す。下表に続いて、隔離した試験で確認した式の挙動と、ブラウザ用の配布ファイルの大きさを示す。実文書での速度・最大メモリは未計測。
 
 | 候補と確認した依存 | 構文・評価・資源制御 | 共有と保守の判断 |
 | --- | --- | --- |
@@ -29,7 +29,20 @@
 
 公式0.751の[リリース手順](https://github.com/luau-lang/luau/blob/0.751/.github/workflows/release.yml#L38)ではEmscriptenを使い、[Luau.Web](https://github.com/luau-lang/luau/blob/0.751/CMakeLists.txt#L364)がCompiler・VM・AnalysisとWASMを含むJSを生成する。[実行部](https://github.com/luau-lang/luau/blob/0.751/CLI/src/Web.cpp#L95)は成功時に値を印字し、[公開関数](https://github.com/luau-lang/luau/blob/0.751/CLI/src/Web.cpp#L183)はエラー文字列またはヌルを返す。インライン列の受け渡しと資源制限には専用の接続処理が要る。
 
-別配布の[luau-web 1.5.1](https://github.com/xNasuni/luau-web/blob/365b3823d3a7cd2e5ed2ac820978bafe102dd4e9/package.json)はMIT、npm 1件、通常依存0。[JSPIとAsyncifyを切り替え](https://github.com/xNasuni/luau-web/blob/365b3823d3a7cd2e5ed2ac820978bafe102dd4e9/src/index.js#L1)、[非同期初期化とソースの読込み](https://github.com/xNasuni/luau-web/blob/365b3823d3a7cd2e5ed2ac820978bafe102dd4e9/src/index.d.ts#L37)を提供する。公開型からはCPU・メモリ上限の設定を確認できない。Context7で該当したのはLuau本体で、このパッケージは配布元のソースを確認した。同梱VMと公式0.751の一致、両経路のブラウザ実行は未確認。
+別配布の[luau-web 1.5.1](https://github.com/xNasuni/luau-web/blob/365b3823d3a7cd2e5ed2ac820978bafe102dd4e9/package.json)はMIT、npm 1件、通常依存0。[JSPIとAsyncifyを切り替え](https://github.com/xNasuni/luau-web/blob/365b3823d3a7cd2e5ed2ac820978bafe102dd4e9/src/index.js#L1)、[非同期初期化とソースの読込み](https://github.com/xNasuni/luau-web/blob/365b3823d3a7cd2e5ed2ac820978bafe102dd4e9/src/index.d.ts#L37)を提供する。公開型からはCPU・メモリ上限の設定を確認できない。Context7で該当したのはLuau本体で、このパッケージは配布元のソースを確認した。同梱VMが公式0.751と同じ版かは確認できていない。
+
+### 代表式を試した結果
+
+製品から切り離し、決めた入力だけを使った。[検証手順と環境](verification.md#ライブラリの小規模な比較)も参照。
+
+| 試したこと | 観測結果 | 判断 |
+| --- | --- | --- |
+| winnow 1.0.5 で `cell_ref(self, 0, 1).inner()` の形を認識 | Rust ネイティブと WASM で空白あり・なしを受理。負の絶対位置、余分な文字や呼び出し、桁あふれ、引数欠落を拒否 | 小さな文法を Rust で共有できる。値の評価や全構文の検証は別途必要 |
+| jsep 1.6.0 の既定の構文木 | 代表式の外側は `CallExpression`。末尾に `a` を足しても `Compound` になり、`["inner"]()` での呼び出しや三項演算も受理 | 字句・構文木ともに検査が必要。許可した名前や数値の書式、メソッドの呼び方まで限定する |
+| Luau 0.751 と luau-web 1.5.1 で `-7 % 3`、`7 % -3` | どちらも 2、−2。仕様案の −1、1 と異なる。公式VMは[商を負の無限大方向に丸める](https://github.com/luau-lang/luau/blob/0.751/VM/src/lnumutils.h#L78) | 剰余をそのまま委譲できない。ゼロ除算とゼロによる剰余でも `inf` と `nan` が出るため、式の診断へ変換する |
+| luau-web の数値とテーブルの受け渡し | 3エンジンで JSPI と Asyncify の両方を確認。複数の数値は読めたが、`return {24,4}` の結果に直接 `JSON.stringify` を適用すると `TypeError` | VM の表は行内要素の配列として直接使えない。明示的な変換、要素の型・長さ・循環の検査が必要 |
+
+配布ファイルの参考値は npm から展開した JS を個別に `gzip -9n` で圧縮して得たバイト数。jsep の `dist/jsep.min.js` は 3,457、luau-web の `src/index.js` は 2,059、さらに実行環境に応じて JSPI 版 298,113 または Asyncify 版 403,035 を読み込む。パーサー単体と VM 込みの差があり、同機能の実装サイズは比較していない。製品に組み込む前に既存の SSDF WASM に追加した差分と、読み込み・初回評価の時間を測る。
 
 ## 共有処理の入出力案
 

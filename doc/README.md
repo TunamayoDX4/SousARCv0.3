@@ -1,6 +1,31 @@
-# SousARC v0.3 フロントエンド実装資料
+# SousARC v0.3 資料案内
 
-Web 本体で指定した文字色・背景色の取得、折りたたみの段階的な表示、文書内の画像の取得は [REST と MCP の読み取り契約](implement/document-api-contract.md) を参照してください。[拡張前の表・装飾の調査](implement/document-api-review.md) ・ [v0.2 の画像取得](implement/image-resources-v02.md) ・ [設計と受入条件](implement/document-api-extension.md)
+現行版でできることは [Web 本体の実装状況](implement/README.md) から、これから取り込む候補は [v0.2 と v0.3 の比較](research/v02-to-v03/README.md) からたどれます。
+
+## 機能の比較と設計案
+
+| 知りたいこと | 調査資料 |
+| --- | --- |
+| v0.2 から何が引き継がれたか | [分野別の比較と難易度](research/v02-to-v03/inventory.md) ・ [着手順と判断理由](research/v02-to-v03/README.md) |
+| セルを関数に切り替えたときの動作と、本文で式を扱う方法 | [旧18種の対応と関数仕様](research/v02-to-v03/functions.md) ・ [単独 HTML モック](research/v02-to-v03/mock.html) |
+| 文書の一部を別の文書に表示する方法 | [輸出・輸入・取寄、スニペット、目次](research/v02-to-v03/references.md) |
+| 保存するデータと、表示時に計算するデータ | [SSDF 拡張案](research/v02-to-v03/ssdf.md) ・ [Rust、TS・JS、Luau の比較](research/v02-to-v03/runtime.md) ・ [検証記録](research/v02-to-v03/verification.md) |
+
+この調査のモックは `mock.html` を保存してブラウザーで開けます。架空の文書を使う試作です。既存の GUI モックと調査画面の起動手順は[下の案内](#モックと調査画面を開く)にあります。
+
+## 分野別の実装資料
+
+| 分野 | 資料 |
+| --- | --- |
+| 文書の作成と管理 | [閲覧と編集](implement/editor.md) ・ [要約と概要](implement/document-descriptions.md) ・ [リンク](implement/document-links.md) ・ [ツリーの選択と移動](implement/tree-selection.md) ・ [ファイル転送とマージ](implement/document-transfer.md) |
+| WYSIWYG と SSDF | [本文編集](implement/wysiwyg-v6.md) ・ [囲み枠と文字装飾](implement/wysiwyg-v7.md) ・ [画像](implement/images.md) ・ [表と v9 移行](implement/table-v9.md) ・ [ウィンドウ](implement/window-widget.md) |
+| 検索と索引 | [検索方式](implement/search.md) ・ [検索辞書](implement/lindera.md) ・ [MCP 検索](implement/search-mcp.md) ・ [文書索引と閲覧セッション](implement/browsing.md) |
+| アカウントと外部連携 | [認証](implement/auth.md) ・ [アカウント設定](implement/account-options.md) ・ [外部 API](implement/external-api.md) ・ [OpenAPI](implement/external-api.openapi.json) ・ [文書と画像の読み取り](implement/document-api-contract.md) ・ [HTTPS 検証](implement/verify-external-api.md) |
+| 起動と配備 | [初回起動](implement/run.md) ・ [設定](implement/config.md) ・ [配備と更新](implement/deploy.md) ・ [配置](implement/deployment-layout.md) ・ [旧環境からの移行](implement/deployment-migration.md) ・ [xtask](implement/xtask-design.md) |
+| 開発の記録 | [事前調査](implement/research.md) ・ [Web 版の検証結果](implement/verification.md) ・ [Orca 作業記録](implement/orca.md) |
+| 外部 API の検討経緯 | [表と装飾の調査](implement/document-api-review.md) ・ [v0.2 の画像取得](implement/image-resources-v02.md) ・ [拡張案と受入条件](implement/document-api-extension.md) ・ [HTTP メソッド移行案](implement/external-api-methods-draft.md) |
+
+## 初期の GUI モックと実装指針
 
 本体実装の出発点は、WorkShopのBookで子Pageを選び、権限のある本文をSSDFから表示する試作です。実装の順序と完了条件は[フロントエンド本体への実装指針](frontend-implementation.md#段階的な実装順と完了条件)、現在の画面で試せる操作は[モックの操作と保守](mockup-guide.md)で確認できます。
 

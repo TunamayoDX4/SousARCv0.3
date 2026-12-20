@@ -100,6 +100,10 @@ tr>*:last-child { border-right:none }
 .pick td button.read { box-shadow:inset 0 0 0 2px #8c6521; background:#fff4cb }
 .caption { margin:20px 0 7px }
 .caption strong { font-size:15px }
+.clipHeader { background:var(--mint); color:#064d42 }
+.check { display:flex; align-items:center; gap:8px; font-size:14px }
+.check input { width:18px; height:18px; accent-color:var(--teal) }
+.plainText { color:var(--ink); font:16px/1.85 var(--serif); white-space:pre-wrap; overflow-wrap:anywhere }
 .tray { padding:16px 20px; background:#f3f9f6; border-top:1px solid var(--line); border-radius:0 0 12px 12px }
 .tray b { color:var(--teal) }
 .tray p { margin-bottom:8px }
@@ -329,8 +333,8 @@ function modal(title, confirm, handler, cancel = "キャンセル") {
 }
 
 // 元文書の名前と地名を独立した要素とみなし、途中の境界が失われたら再選択する。
-const kinds = {line:"行", heading:"見出しのみ", section:"節全体", paragraph:"段落全体", table:"表全体", cell:"セル全体"};
-const labels = {import:"輸入", fetch:"取寄", snippet:"スニペット", toc:"目次", inline:"インライン関数", block:"ブロック関数"};
+const kinds = {line:"行", heading:"見出しのみ", section:"節全体", paragraph:"段落全体", table:"表全体", cell:"セル全体", rect:"表の範囲"};
+const labels = {import:"輸入", retrieve:"取寄", snippet:"スニペット", toc:"目次", inline:"インライン関数", block:"ブロック関数"};
 const places = ["「隊長は」の後","「行き先は」の後","段落の後へ","章の末尾へ"];
 const headers = ["役職","名前","年齢"];
 const pieces = s => ["灯台守の",s.name,"は、夜明けに",s.port,"を出る。",s.repeat ? s.name+"は振り返らない。" : ""];
@@ -340,12 +344,24 @@ const start = (s,i) => pieces(s).slice(0,i).join("").length;
 const part = (s,i) => ({kind:"line",a:start(s,i),b:start(s,i+1),epoch:s.epoch});
 const isBlock = t => !["line","cell"].includes(t.kind);
 function identical(x,y) {
-  return x.kind === y.kind && x.a === y.a && x.b === y.b && x.index === y.index && x.epoch === y.epoch;
+  return x.kind === y.kind && x.a === y.a && x.b === y.b && x.index === y.index && x.epoch === y.epoch && x.head === y.head;
+}
+// この表の構造は固定。始点と終点を左上・右下にそろえる。
+function rectangle(start,end,head) {
+  const w = headers.length;
+  const left = Math.min(start%w,end%w), right = Math.max(start%w,end%w);
+  const top = head ? 0 : Math.floor(Math.min(start,end)/w);
+  const bottom = Math.floor(Math.max(start,end)/w);
+  return {kind:"rect",a:top*w+left,b:bottom*w+right,head};
+}
+function included(t,i) {
+  const w = headers.length;
+  return t.kind==="rect" && i>=t.a && i<=t.b && i%w>=t.a%w && i%w<=t.b%w;
 }
 function fresh() {
   const src = {name:"青葉",port:"北港",age:"24",repeat:false,epoch:0,revision:1,exports:[]};
   return {
-    src, pick:part(src,1), slot:0, items:[],
+    src, pick:part(src,1), slot:0, items:[], memo:"{{index}}　1 + 2",
     cells:[{text:"青葉"},{art:"boat",text:"北港"},{text:"24"},{art:"star",text:"夜番"},
            {text:"澪"},{text:"南港"},{text:"18"},{text:"{{1+2}}"}],
     current:3
@@ -405,6 +421,11 @@ function remap(t, s, next) {
 function describe(t,s) {
   if (t.kind === "line") return paragraph(s).slice(t.a,t.b);
   if (t.kind === "cell") return roster(s)[t.index];
+  if (t.kind === "rect") {
+    const w=headers.length, top=Math.floor(t.a/w)+1, bottom=Math.floor(t.b/w)+1;
+    const cols = headers.slice(t.a%w,t.b%w+1).join("・");
+    return cols+"　"+(top===bottom ? top : top+"〜"+bottom)+"行目"+(t.head ? "（見出し付き）":"");
+  }
   return {heading:"灯台の隊員",section:"灯台の隊員と人物表",paragraph:paragraph(s),table:"人物表"}[t.kind];
 }
 function changeSource(repeat) {
@@ -426,7 +447,7 @@ function changeSource(repeat) {
         return target && !e.lost ? {...e,target} : {...e,lost:true};
       });
       for (const item of state.items) {
-        if (item.type !== "fetch" && !isFormula(item)) continue;
+        if (item.type !== "retrieve" && !isFormula(item)) continue;
         const target = remap(item.target,s,next);
         if (target) item.target = target;
         else item.lost = true;
@@ -471,7 +492,8 @@ function original(t, apply) {
 }
 function selectTarget(t, focus) {
   state.pick = t;
-  render("人物設定で「"+describe(t,state.src)+"」を選択中。輸出または取寄を選びます。");
+  const exported=state.src.exports.some(e=>!e.lost && identical(e.target,t));
+  render("人物設定で「"+describe(t,state.src)+"」を選択中。"+(exported ? "輸出済みです。輸入で使えます。" : "輸出または取寄を選びます。"));
   if (focus) jump(focus);
 }
 function table(headings, values, makeCell) {
@@ -486,6 +508,12 @@ function table(headings, values, makeCell) {
   return node;
 }
 function preview(t,s) {
+  if (t.kind === "rect") {
+    const w = headers.length;
+    const grid = table(headers.slice(t.a%w,t.b%w+1),roster(s).filter((_,i)=>included(t,i)));
+    if (!t.head) grid.tHead.remove();
+    return grid;
+  }
   if (t.kind === "table") return table(headers,roster(s));
   if (t.kind === "section") return el("div","",el("h2","","灯台の隊員"),el("p","",paragraph(s)),table(headers,roster(s)));
   if (t.kind === "heading") return el("h2","",describe(t,s));
@@ -494,12 +522,40 @@ function preview(t,s) {
 function choices(t,apply) {
   const s = state.src;
   const options = [part(s,1),part(s,3),{kind:"line",a:0,b:paragraph(s).length,epoch:s.epoch},
-    {kind:"heading"},{kind:"section"},{kind:"paragraph"},{kind:"table"},
+    {kind:"heading"},{kind:"section"},{kind:"paragraph"},{kind:"table"},rectangle(1,5,true),
     ...roster(s).map((_,index)=>({kind:"cell",index}))];
+  if (state.pick.kind==="rect" && !options.some(x=>identical(x,state.pick))) options.unshift(state.pick);
   if (!options.some(x=>identical(x,t))) options.unshift(t);
   const picker = select(options.map((x,i)=>[i,kinds[x.kind]+"　"+describe(x,s)]),options.findIndex(x=>identical(x,t)));
   picker.onchange = () => apply(options[picker.selectedIndex]);
   return picker;
+}
+function chooseRectangle() {
+  const t=state.pick, s=state.src;
+  const active=t.kind==="rect" ? t : rectangle(1,5,true);
+  const cells=roster(s).map((v,i)=>[i,(Math.floor(i/headers.length)+1)+"行目・"+headers[i%headers.length]+"（"+v+"）"]);
+  const from=select(cells,active.a), to=select(cells,active.b);
+  const check=el("input");
+  check.type="checkbox";
+  check.checked=active.head;
+  const get=()=>rectangle(Number(from.value),Number(to.value),check.checked);
+  const {body}=modal("人物表の範囲を選ぶ","この範囲を選択",()=>{
+    $("modal").close();
+    selectTarget(get(),"rangePick");
+  });
+  const sample=el("div","box");
+  sample.setAttribute("aria-live","polite");
+  function show() {
+    const rect=get();
+    sample.replaceChildren(hint(describe(rect,s)),preview(rect,s));
+  }
+  body.append(hint("矩形の両端を選びます。見出しを含めると、先頭行からの範囲になります。"),
+    el("div","compare",field("始点",from),field("終点",to)),
+    el("label","check",check,"列の見出しも含める"),sample,
+    hint("段落の後または章の末尾へ表として挿入できます。文中に値を1個だけ置くには、人物表でセルを直接選びます。"));
+  body.onchange=show;
+  show();
+  from.focus();
 }
 function exportDialog(target = state.pick, existing) {
   if (denied) return;
@@ -551,12 +607,15 @@ function sourcePage() {
     examples.append(named(toggle(button(label,()=>selectTarget(x,"eg"+i),"compact"),identical(t,x)),"eg"+i));
   }
   const grid = table(headers,roster(s),(value,i)=>{
-    const node = named(toggle(button(value,()=>selectTarget({kind:"cell",index:i},"src"+i)),t.kind==="cell" && t.index===i),"src"+i);
+    const node = named(toggle(button(value,()=>selectTarget({kind:"cell",index:i},"src"+i)),included(t,i) || t.kind==="cell" && t.index===i),"src"+i);
     node.setAttribute("aria-label","セル全体 "+value);
     return node;
   });
   if (t.kind === "table") grid.classList.add("chosen");
-  const cap = between(el("strong","","人物表"),named(toggle(button("表全体を選択",()=>selectTarget({kind:"table"},"whole"),"compact link"),t.kind==="table"),"whole"));
+  if (t.kind==="rect" && t.head) grid.querySelectorAll("th").forEach((th,i)=>th.classList.toggle("clipHeader",included(t,i)));
+  const cap = between(el("strong","","人物表"),row(
+    named(toggle(button("範囲を選択",chooseRectangle,"compact link"),t.kind==="rect"),"rangePick"),
+    named(toggle(button("表全体を選択",()=>selectTarget({kind:"table"},"whole"),"compact link"),t.kind==="table"),"whole")));
   cap.classList.add("caption");
   const section = el("section",t.kind==="section" ? "chosen":"", selection,examples,cap,grid);
   doc.append(el("div","kicker","設 定 資 料"),named(el("h1","","人物設定"),"sourceTitle"),section);
@@ -565,7 +624,7 @@ function sourcePage() {
   tray.append(el("p","",el("b","",kinds[t.kind]+"を選択中"),"　",describe(t,s)));
   const actions = row(button(isBlock(t) ? "ブロックを輸出":"行を輸出",()=>exportDialog(t,exported),"primary","out"),
     button("ブロックを輸出",()=>exportDialog({kind:"table"}),"outline"),
-    button("取寄",()=>insertDialog("fetch"),"outline","get"));
+    button("取寄",()=>insertDialog("retrieve"),"outline","get"));
   if (isBlock(t)) actions.children[1].remove();
   if (exported) actions.firstChild.textContent = "輸出範囲を変更";
   tray.append(actions);
@@ -645,16 +704,16 @@ function saveItem(item,old) {
     else state.items.push(item);
     state.slot = item.slot;
   }, labels[item.type]+(old ? "を変更しました。":"を第一章に挿入しました。")+
-    (item.type==="fetch" ? "元文書の輸出は "+state.src.exports.length+" 件のままです。" : ""),"item"+item.id);
+    (item.type==="retrieve" ? "元文書の輸出は "+state.src.exports.length+" 件のままです。" : ""),"item"+item.id);
 }
 function position(slot,block) {
   return select(places.map((name,i)=>[i,name]).filter(([i])=>(i>=2)===block),
     (slot>=2)===block ? slot : block ? 2 : 0);
 }
-function insertDialog(type,old) {
+function insertDialog(type,old,chosen) {
   const s = state.src;
   const latest = s.exports.at(-1);
-  const item = {type,slot:old?.slot ?? state.slot,exportId:old?.exportId ?? latest?.id,
+  const item = {type,slot:old?.slot ?? state.slot,exportId:chosen ?? old?.exportId ?? latest?.id,
     target:old && !old.lost ? old.target : state.pick,limit:old?.limit ?? 16,
     level:old?.level ?? 2,local:old?.local ?? true};
   const {body,ok} = modal(labels[type]+(old ? "を変更":""),old ? "変更を確定":"第一章に挿入",()=>saveItem(item,old));
@@ -669,9 +728,10 @@ function insertDialog(type,old) {
     item.slot = Number(chooser.value);
     chooser.onchange = ()=>{ item.slot = Number(chooser.value) };
     placement.replaceChildren(field("第一章の挿入位置",chooser));
-    const duplicate = type==="fetch" && s.exports.some(e=>!e.lost && identical(e.target,item.target));
+    const duplicate = type==="retrieve" && s.exports.find(e=>!e.lost && identical(e.target,item.target));
     warning.textContent = duplicate ? "この範囲は輸出済みです。輸入を使うか、別の範囲を選んでください。" : "";
-    ok.disabled = duplicate || !!inspect(item,s).error;
+    if (duplicate && !old) warning.append(button("「"+duplicate.name+"」を輸入",()=>insertDialog("import",null,duplicate.id),"compact link","into"));
+    ok.disabled = !!duplicate || !!inspect(item,s).error;
     view.replaceChildren(content(item,s));
   }
   if (unavailable() && type!=="toc") {
@@ -689,11 +749,7 @@ function insertDialog(type,old) {
     const entries = select(s.exports.map(e=>[e.id,"№"+e.id+"　"+e.name+"（"+kinds[e.target.kind]+"）"]),item.exportId);
     entries.onchange = ()=>{ item.exportId=Number(entries.value);update() };
     options.append(field("人物設定の輸出一覧",entries));
-  } else if (type==="fetch") {
-    if (!old && s.exports.some(e=>!e.lost && identical(e.target,item.target))) {
-      item.target = [part(s,3),part(s,1),{kind:"cell",index:4},{kind:"table"}]
-        .find(x=>!s.exports.some(e=>!e.lost && identical(e.target,x))) || item.target;
-    }
+  } else if (type==="retrieve") {
     function pick(t) {
       const keepFocus = options.contains(document.activeElement);
       item.target = t;
@@ -778,17 +834,34 @@ function slot(i) {
   box.append(named(pick,"pos"+i));
   return box;
 }
+function editMemo() {
+  const text = el("textarea");
+  text.rows=3;
+  text.maxLength=240;
+  text.value=state.memo;
+  const {body,ok}=modal("通常の文章を編集","本文に反映",()=>{
+    commit(()=>{state.memo=text.value},"通常の文章として反映しました。式は実行されません。","editMemo");
+  });
+  function update() {ok.disabled=text.value===state.memo}
+  text.oninput=update;
+  body.append(field("原稿メモ",text),button("式の文字列を入力",()=>{text.value=first;update();text.focus()},"compact outline"),
+    hint("ここは通常の文章です。関数名や二重波括弧を書いても、そのまま表示されます。"));
+  update();
+  text.focus();
+}
 function chapter() {
   const article = el("article","sheet dest");
   const pending = !denied && state.items.some(item=>item.view && item.view.src.revision!==state.src.revision);
   const head = el("div","row head between",row(svg("book"),el("strong","","挿入先")),
     pending ? button("更新あり・再取得",()=>refresh(false),"outline compact","sync") : hint("挿入位置　"+places[state.slot]));
+  const edit=named(button("文章を編集",editMemo,"compact link","pencil"),"editMemo");
+  edit.disabled=!!draft;
   const paper = el("div","paper manuscript",el("div","kicker","本 文"),named(el("h1","","第一章"),"chapter"),
     svg("harbor","夜明けの港と灯台"),named(el("h2","","朝の出航"),"depart"),
     el("p","","霧の向こうで、船の汽笛が響いた。"),
     el("p","","「隊長は",slot(0),"です。行き先は",slot(1),"です」"),
     slot(2),el("p","","桟橋にはもう、潮の香りが満ちていた。"),slot(3),
-    el("div","note","原稿メモ",el("code","","{{index}}　1 + 2"),hint("通常の文章に書いた式は文字のままです。")));
+    el("div","note",between(row("原稿メモ",named(el("span","plainText",state.memo),"memo")),edit),hint("通常の文章に書いた式は文字のままです。")));
   article.append(head,paper);
   return article;
 }
@@ -799,6 +872,8 @@ const first = "cell_ref(self, 0, 1).inner()";
 const samples = [
   ["内容",first],["文字列","cell_ref(self, 0, 1).text()"],["数値","cell_ref(self, 0, 2).number()"],
   ["相対参照","cell_offset(0, -1).number() * 2"],["行数","row_count(self)"],["列数","column_count(self)"],
+  ["行番号","row_index()"],["列番号","column_index()"],["列見出し","column_header(self, column_index()).text()"],
+  ["見出しで指定",'cell_ref(self, row_index(), "年齢").number() + 1'],
   ["四則演算","(24 + 18) / 2 * 3 - 1"],["剰余","2 + 3 * 4 % 5"],["循環の例","cell_offset(0, 0).inner()"]
 ];
 const artNames = {boat:"帆船",star:"北極星"};
@@ -844,14 +919,30 @@ function parse(expr,index,read) {
     if (literal) return number(Number(literal[0]));
     const count = take(/^(row_count|column_count)\s*\(\s*self\s*\)/);
     if (count) return number(count[1]==="row_count" ? state.cells.length/columns.length : columns.length);
-    const abs = take(/^cell_ref\s*\(\s*self\s*,\s*(\d+)\s*,\s*(\d+|"[^"]+")\s*\)/);
+    const width = columns.length;
+    const row = Math.floor(index/width), col = index%width;
+    const position = take(/^(row_index|column_index)\s*\(\s*\)/);
+    if (position) return number(position[1]==="row_index" ? row : col);
+    const heading = take(/^column_header\s*\(\s*self\s*,\s*(\d+|column_index\s*\(\s*\))\s*\)/);
+    if (heading) {
+      const c = heading[1].startsWith("column_index") ? col : Number(heading[1]);
+      if (c>=width) fail("指定した列に見出しがありません");
+      const method = take(/^\.\s*(inner|text|number)\s*\(\s*\)/);
+      if (!method) fail("列見出しに .inner() または .text() を付けてください");
+      if (method[1]==="number") fail("この表の列見出しは数値に変換できません");
+      return {kind:method[1]==="text" ? "文字列":"インライン列",text:columns[c]};
+    }
+    const abs = take(/^cell_ref\s*\(\s*self\s*,\s*(\d+|row_index\s*\(\s*\))\s*,\s*(\d+|column_index\s*\(\s*\)|"[^"]+")\s*\)/);
     const rel = !abs && take(/^cell_offset\s*\(\s*([+-]?\d+)\s*,\s*([+-]?\d+)\s*\)/);
     if (!abs && !rel) fail("この試作では入力例の関数と数値を使えます。先頭の = は不要です");
     const method = take(/^\.\s*(inner|text|number)\s*\(\s*\)/);
     if (!method) fail(".inner()、.text()、.number() のいずれかを付けてください");
-    const width = columns.length;
-    const r = abs ? Number(abs[1]) : Math.floor(index/width)+Number(rel[1]);
-    const c = abs ? (abs[2].startsWith('"') ? columns.indexOf(abs[2].slice(1,-1)) : Number(abs[2])) : index%width+Number(rel[2]);
+    const r = abs ? (abs[1].startsWith("row_index") ? row : Number(abs[1])) : row+Number(rel[1]);
+    let c = abs ? (abs[2].startsWith("column_index") ? col : Number(abs[2])) : col+Number(rel[2]);
+    if (abs && abs[2].startsWith('"')) {
+      c=columns.indexOf(abs[2].slice(1,-1));
+      if (c<0) fail("列見出しが見つかりません");
+    }
     if (r<0 || r>=state.cells.length/width || c<0 || c>=width) fail("参照先が表の範囲外です");
     const v = read(r*width+c);
     if (method[1]==="inner") return {...v,kind:"インライン列"};
@@ -1095,9 +1186,9 @@ function help() {
   body.append(el("h3","","人物設定から第一章へ"),
     el("p","","名前をドラッグするか選択例を使い、「行を輸出」で表示名を保存します。「輸入」で輸出を選び、挿入位置を確認します。表や見出しはブロックとして使えます。"),
     el("h2","","未輸出の部分を使う"),
-    el("p","","「取寄」で港や人物表のセルを選びます。「元文書を変更」の後、再取得または開き直すと更新されます。挿入結果を選ぶと変更や解除ができます。"),
+    el("p","","港や人物表のセルを選び「取寄」を開きます。複数セルは「範囲を選択」から表の形で挿入できます。「元文書を変更」の後、再取得または開き直すと更新されます。挿入結果を選ぶと変更や解除ができます。"),
     el("h2","","関数を試す"),
-    el("p","","「関数」で通常セルを選び「関数セルに切り替え」を開きます。式は入力例の関数と数値計算に限ります。本文の関数は後期案です。挿入したインライン関数から型変更を試せます。"),
+    el("p","","「関数」で通常セルを選び「関数セルに切り替え」を開きます。式は入力例の関数と数値計算に限ります。同じ式を原稿メモの「文章を編集」に書くと文字として残ります。本文の関数は後期案です。挿入したインライン関数から型変更を試せます。"),
     el("h2","","キーボード"),
     el("p","","Tab で移動、Enter で操作、Esc でキャンセル。入力欄の外では Ctrl または ⌘ と Z で取り消し、Shift を加えるとやり直します。"),
     el("p","note","この試作の挿入位置と変更例は固定です。SSDF の保存、実際の取得や権限確認は行いません。"));
@@ -1115,7 +1206,7 @@ function render(message) {
   commands.replaceChildren(el("span","sep"));
   if (refs) {
     commands.append(button("輸出",()=>exportDialog(),"","out"),button("輸入",()=>insertDialog("import"),"","into"),
-      button("取寄",()=>insertDialog("fetch"),"","get"),button("スニペット",()=>insertDialog("snippet"),"","quote"),
+      button("取寄",()=>insertDialog("retrieve"),"","get"),button("スニペット",()=>insertDialog("snippet"),"","quote"),
       button("目次",()=>insertDialog("toc"),"","toc"));
     if (denied) commands.querySelector("button").disabled = true;
   } else {
