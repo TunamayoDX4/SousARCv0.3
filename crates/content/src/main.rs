@@ -1,4 +1,5 @@
 //! ブラウザ向けHTTPSと、固定の権威サーバーへのAPI中継。
+mod auth_gateway;
 mod external;
 mod mcp;
 mod search_cache;
@@ -296,8 +297,16 @@ async fn proxy(
       "too_large",
     );
   }
-  let Ok(response) = response else {
-    return api_error(StatusCode::BAD_GATEWAY, "unavailable");
+  let response = match response {
+    Ok(response) => response,
+    Err(error) => {
+      let mut failure =
+        api_error(StatusCode::BAD_GATEWAY, "unavailable");
+      if parts.uri.path().starts_with("/api/v1/auth/") {
+        auth_gateway::diagnose(&mut failure, &error);
+      }
+      return failure;
+    }
   };
   let mut builder = upstream_response(&response);
   if oauth {

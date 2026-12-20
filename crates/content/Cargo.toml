@@ -23,6 +23,7 @@ clap.workspace = true
 sousarc-layout.workspace = true
 axum-server = {version="0.9", features=["tls-rustls-no-provider"]}
 reqwest = {version="0.12", default-features=false, features=["rustls-tls-manual-roots", "stream"]}
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tower-http = {version="0.6",features=["fs","set-header"]}
 sousarc-transport = {path="../transport"}
 sousarc-startup.workspace = true
