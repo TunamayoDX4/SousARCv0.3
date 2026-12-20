@@ -1,7 +1,7 @@
 import { encodeBase64Url } from '../auth/encoding.ts'
 import { creationDescriptions, emptyDescriptions, type DescriptionInput } from '../descriptions.ts'
 import { ReaderHttpError } from '../reader/api.ts'
-import { needsSsdfV9Upgrade, upgradeSsdfV9 } from '../migration/ssdfV9.ts'
+import { currentBody, needsSsdfV9Upgrade, upgradeSsdfV9 } from '../migration/ssdfV9.ts'
 import { hasAnchor } from '../reader/linkService.ts'
 import type { EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
 import { openDraftStore, type DraftStore } from './draftStore.ts'
@@ -75,7 +75,7 @@ function initialState(): EditorState {
 export function newBody(): EditableBody {
   const key = () => encodeBase64Url(crypto.getRandomValues(new Uint8Array(8)))
   return {
-    schema_version: 9,
+    schema_version: 10,
     'doc-root': {
       type: 'section', anchor: key(), heading: { level: 1, title: '本文' },
       children: [{ type: 'paragraph', key: key(), children: [] }],
@@ -85,7 +85,8 @@ export function newBody(): EditableBody {
 
 function fromSnapshot(snapshot: EditSnapshot): EditorDraft {
   return {
-    mode: 'update', entry: snapshot.entry, title: snapshot.entry.title, id: snapshot.entry.id ?? '', body: snapshot.body,
+    mode: 'update', entry: snapshot.entry, title: snapshot.entry.title, id: snapshot.entry.id ?? '',
+    body: snapshot.body && currentBody(snapshot.body),
     short_summary: snapshot.short_summary ?? '', overview_markdown: snapshot.overview_markdown ?? '',
     tags: normalizedTags(snapshot.tags),
   }
@@ -98,7 +99,7 @@ function targetKey(value: Pick<EditorTarget, 'mode' | 'entry'>) {
 export function createPageCommand(parent_key: string, title: string, id: string, body: EditableBody,
   description: DescriptionInput): Extract<EditorWrite, { mode: 'create' }> {
   return { mode: 'create', payload: {
-    parent_key, request_id: crypto.randomUUID(), id: id.trim() || null, title, body, ...creationDescriptions(description),
+    parent_key, request_id: crypto.randomUUID(), id: id.trim() || null, title, body: currentBody(body), ...creationDescriptions(description),
   } }
 }
 
@@ -185,25 +186,27 @@ async function prepareStored(record: StoredSession, services: Dependencies, sign
   // lookup must never turn an uncertain create into a second create.
   const pending = record.pending
   try {
-    if (![record.base.body, record.draft.body, pending?.submitted.body, pending?.command.payload.body]
-      .some(needsSsdfV9Upgrade)) {
-      return { record, migrated: false, receipt: null, latest: null }
-    }
+    const sent = pending?.command.payload.body
+    const migrated = [record.base.body, record.draft.body, pending?.submitted.body, sent]
+      .some(body => body != null && body.schema_version !== 10)
+    const oldRequest = pending && sent != null && sent.schema_version !== 10
+    const receipt = oldRequest ? await services.api.findReceipt(pending.command, signal) : null
+    const latest = receipt && await services.api.load(receipt.entry.key, signal)
+    signal.throwIfAborted()
     async function upgrade(draft: StoredDraft) {
-      if (!needsSsdfV9Upgrade(draft.body)) return draft
-      const body = await upgradeSsdfV9(draft.body)
-      return { ...draft, body: services.validateDraft ? await services.validateDraft(body) : body }
+      if (draft.body === null) return draft
+      const body = needsSsdfV9Upgrade(draft.body) ? await upgradeSsdfV9(draft.body) : draft.body
+      const validated = services.validateDraft ? await services.validateDraft(body) : body
+      return { ...draft, body: currentBody(validated) }
     }
+    if (sent?.schema_version === 10) await services.validateDraft?.(sent)
     const [base, draft, submitted] = await Promise.all([
       upgrade(record.base), upgrade(record.draft), pending && upgrade(pending.submitted),
     ])
     signal.throwIfAborted()
-    const receipt = pending && await services.api.findReceipt(pending.command, signal)
-    const latest = receipt && await services.api.load(receipt.entry.key, signal)
-    signal.throwIfAborted()
     return {
-      record: { ...record, base, draft, pending: pending && submitted && receipt ? { ...pending, submitted } : null },
-      migrated: true, receipt, latest,
+      record: { ...record, base, draft, pending: pending && submitted && (!oldRequest || receipt) ? { ...pending, submitted } : null },
+      migrated, receipt, latest,
     }
   } catch (error) {
     signal.throwIfAborted()
@@ -468,7 +471,7 @@ export class EditorSession {
   descriptionChanged(field: keyof DescriptionInput) {
     return this.state.draft?.[field] !== this.base?.[field]
   }
-  changeBody = (body: EditableBody) => this.update({ body })
+  changeBody = (body: EditableBody) => this.update({ body: currentBody(body) })
   changeTag = (tag: Entry, assigned: boolean) => {
     const draft = this.state.draft
     if (!draft || draft.mode !== 'update' || draft.entry.kind === 'tag' || tag.kind !== 'tag') return

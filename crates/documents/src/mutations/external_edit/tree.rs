@@ -347,6 +347,7 @@ pub(in crate::mutations) fn edit_body(
 ) -> Result<(Document, NodeKeys), ApiError> {
   let mut body = serde_json::to_value(document)
     .context("project validated SSDF for editing")?;
+  body["schema_version"] = sousarc_ssdf::SCHEMA_VERSION.into();
   let root = &mut body["doc-root"];
   let mut ids = Identities {
     allocated: HashSet::new(),
@@ -417,7 +418,7 @@ mod tests {
   }
 
   #[test]
-  fn image_subtrees_keep_v9_even_after_removal() {
+  fn image_subtrees_keep_v10_even_after_removal() {
     let id = Uuid::now_v7();
     let original = Document::empty_with_title("Root").unwrap();
     let body = serde_json::to_value(&original).unwrap();
@@ -441,7 +442,7 @@ mod tests {
     .expect("insert nested image");
     assert_eq!(
       serde_json::to_value(&illustrated).unwrap()["schema_version"],
-      9
+      10
     );
     let (replaced, _) = edit_body(
       &illustrated,
@@ -455,7 +456,7 @@ mod tests {
     .expect("remove the last image");
     assert_eq!(
       serde_json::to_value(&replaced).unwrap()["schema_version"],
-      9
+      10
     );
     assert!(replaced.image_keys().is_empty());
   }

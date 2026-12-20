@@ -15,7 +15,7 @@ export function cellHasContent(cell: PMNode) {
 /** The cell position is immediately before the cell node. */
 export function cellStartSelection(doc: PMNode, cellPos: number) {
   const cell = doc.nodeAt(cellPos)!
-  return cell.firstChild?.type === n.inline_image
+  return cell.type === n.function_cell || cell.firstChild?.type === n.inline_image
     ? NodeSelection.create(doc, cellPos + 1)
     : TextSelection.create(doc, cellPos + 1)
 }

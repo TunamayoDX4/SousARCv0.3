@@ -161,6 +161,21 @@ pub fn validate_draft_body(
 }
 
 #[wasm_bindgen]
+pub fn evaluate_functions(
+  value: JsValue,
+  preview_key: Option<String>,
+  preview_source: Option<String>,
+) -> Result<JsValue, JsValue> {
+  parse_object::<crate::document::Body>(&value)
+    .and_then(crate::document::Body::validate_draft)
+    .and_then(|body| {
+      body.evaluate_draft(preview_key, preview_source)
+    })
+    .and_then(|results| to_js(&results))
+    .map_err(|error| JsValue::from_str(&format!("{error:#}")))
+}
+
+#[wasm_bindgen]
 pub fn encode_write(
   kind: &str,
   value: JsValue,

@@ -1,8 +1,8 @@
 //! SSDF の文書型と保存・転送形式の変換。
 #![forbid(unsafe_code)]
 
-/// Document schema accepted and emitted by the native and Web codecs.
-pub const SCHEMA_VERSION: u8 = 9;
+/// Latest document schema. Existing v9 bodies remain readable in place.
+pub const SCHEMA_VERSION: u8 = 10;
 
 mod document;
 pub mod external;
@@ -13,6 +13,7 @@ mod storage;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
+pub use document::formula::FormulaResults;
 pub use document::{
   Document, SearchText, WriteDocument, search_fields,
   search_node_fields, searchable_nodes, visit_body_link_hrefs,

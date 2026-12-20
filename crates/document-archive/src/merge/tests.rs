@@ -531,3 +531,40 @@ fn changed_root_and_block_grammar_use_complete_subtrees() {
     "block:aAAAAAAAAAA",
   );
 }
+
+#[test]
+fn formula_edits_merge_with_v9_text_and_keep_conflicting_sources_visible()
+ {
+  let base = doc(vec![table("12", "24")]);
+  let formula = |source: &str| {
+    edit(base.clone(), |value| {
+      value["schema_version"] = json!(10);
+      value["doc-root"]["children"][0]["body"]["rows"][0]["cols"]
+        [1] = json!({
+        "type":"function_cell","key":"TAAAAAAAAAQ",
+        "formula":{"language_version":1,"source":source}
+      });
+    })
+  };
+  let left = formula("cell_offset(0, -1).number() * 2");
+  let right = formula("cell_offset(0, -1).number() * 3");
+  let with_text = |c: Content| {
+    edit(c, |value| {
+      value["doc-root"]["children"]
+        .as_array_mut()
+        .unwrap()
+        .push(para('a', "追記"));
+    })
+  };
+  auto(
+    &base,
+    &left,
+    &with_text(base.clone()),
+    &with_text(left.clone()),
+  );
+  let conflict =
+    manual(&base, &left, &right, "block:TAAAAAAAAAA");
+  let diff = serde_json::to_string(&conflict.diff).unwrap();
+  assert!(diff.contains('2') && diff.contains('3'));
+  assert!(!diff.contains("language_version"));
+}

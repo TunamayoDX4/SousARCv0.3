@@ -5,6 +5,7 @@ import {
   paragraphCommand, quoteCommand, splitTableCell, tableCommand,
 } from './commands.ts'
 import type { Format } from './formatActions.ts'
+import { restoreFunctionText } from './functionCells.ts'
 import { schema } from './schema.ts'
 
 type Pressed = (state: EditorState) => boolean
@@ -15,6 +16,7 @@ export type ToolbarCommand =
   | { kind: 'format'; label: string; format: Format }
   | { kind: 'link'; label: string; internal: boolean }
   | { kind: 'image'; label: string }
+  | { kind: 'formula'; label: string; edit: boolean }
 
 function button(label: string, command: Command, pressed?: Pressed): ToolbarCommand {
   return { kind: 'command', label, command, pressed }
@@ -68,6 +70,9 @@ export const toolbarCommands = {
   'code-block': button('コードブロック', insertCode),
   'horizontal-rule': button('水平線', insertRule),
   image: { kind: 'image', label: '画像' },
+  'formula-insert': { kind: 'formula', label: '関数セルに切り替え', edit: false },
+  'formula-edit': { kind: 'formula', label: '式を編集', edit: true },
+  'formula-restore': button('通常セルに戻す', restoreFunctionText),
   'row-add': tableButton('行を追加', 'row-add'),
   'row-remove': tableButton('行を削除', 'row-remove'),
   'col-add': tableButton('列を追加', 'col-add'),

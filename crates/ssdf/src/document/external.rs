@@ -84,7 +84,7 @@ impl Subtree {
         Self::Item(ListItem::deserialize(body)?)
       }
       Some("table_row") => Self::Row(Row::deserialize(body)?),
-      Some("table_cell") => {
+      Some("table_cell" | "function_cell") => {
         Self::Cell(Cell::deserialize(body)?)
       }
       Some(
@@ -182,8 +182,11 @@ impl<'a> Node<'a> {
       Self::Row(Row::TableRow { key, .. }) => {
         (key, "table_row", None)
       }
-      Self::Cell(Cell::TableCell { key, .. }) => {
+      Self::Cell(Cell::Inline { key, .. }) => {
         (key, "table_cell", None)
+      }
+      Self::Cell(Cell::Function { key, .. }) => {
+        (key, "function_cell", None)
       }
       Self::Cell(Cell::Dummy { .. }) => {
         unreachable!("dummy cells have no node handle")
@@ -217,7 +220,7 @@ impl<'a> Node<'a> {
         Self::Row(Row::TableRow { cols, .. }) => {
           cols.get(index).map(Self::Cell)
         }
-        Self::Cell(Cell::TableCell { children, .. })
+        Self::Cell(Cell::Inline { children, .. })
         | Self::Block(Block::Paragraph { children, .. }) => {
           children.get(index).map(Self::Inline)
         }
@@ -229,7 +232,9 @@ impl<'a> Node<'a> {
           | Block::HorizontalRule { .. }
           | Block::Image(_),
         )
-        | Self::Cell(Cell::Dummy { .. }) => None,
+        | Self::Cell(
+          Cell::Dummy { .. } | Cell::Function { .. },
+        ) => None,
       })
       // Filter after map_while: a covered coordinate does not end a row.
       .filter(|node| {

@@ -98,7 +98,7 @@ fn empty_tables_and_single_span_defaults() {
   let empty = Document::empty_with_title("Example").unwrap();
   assert_eq!(
     serde_json::to_value(empty).unwrap()["schema_version"],
-    9
+    10
   );
 }
 

@@ -85,7 +85,7 @@ async function createPage(page: Page, doc: { title: string; id: string }): Promi
 async function replaceStoredBody(page: Page, entry: Entry, children: BlockNode<true>[]) {
   const original = await snapshot(page, entry.key)
   const body: EditableBody = {
-    schema_version: 9,
+    schema_version: 10,
     'doc-root': { type: 'section', anchor: key(), heading: { level: 1, title: entry.title }, children },
   }
   expect(await postDocument(page, editPath(entry.key), 'update', {

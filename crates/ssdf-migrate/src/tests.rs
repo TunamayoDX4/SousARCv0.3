@@ -90,8 +90,8 @@ async fn convert_both_copies_once_and_keep_unrelated_records()
 }
 
 #[tokio::test]
-async fn preview_and_current_v9_in_the_same_store() -> Result<()>
-{
+async fn preview_current_v9_and_v10_in_the_same_store()
+-> Result<()> {
   let dir = tempfile::tempdir()?;
   let db = sousarc_fjall::open(&dir.path().join("test-db"))?;
   let cfg = args(Mode::Check);
@@ -107,17 +107,24 @@ async fn preview_and_current_v9_in_the_same_store() -> Result<()>
     "children":children.take()
   }]);
   let old = compressed(&preview)?;
+  let functions = "documents/body/test/with-functions";
+  let v10 = compressed(&serde_json::from_str(include_str!(
+    "../../ssdf/tests/fixtures/functions.json"
+  ))?)?;
+  write(&db, functions, v10.clone()).await?;
   write(&db, SAVED, old.clone()).await?;
   write(&db, DRAFT, expected.clone()).await?;
   assert!(run(&db, args(Mode::Verify)).await.is_err());
   let plan = inspect(&db, &cfg).await?;
   assert_eq!(plan.versions.get(&9), Some(&2));
+  assert_eq!(plan.versions.get(&10), Some(&1));
   assert_eq!(
     plan.batch.writes,
     [(SAVED.into(), Some(expected.clone()))]
   );
   assert_eq!(db.get(SAVED).await?, Some(old));
   run(&db, args(Mode::Apply)).await?;
+  assert_eq!(db.get(functions).await?, Some(v10));
   for key in [SAVED, DRAFT] {
     assert_eq!(db.get(key).await?, Some(expected.clone()));
   }

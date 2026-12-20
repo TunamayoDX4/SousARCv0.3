@@ -14,7 +14,7 @@ test('production toolbar configuration preserves the standard tabs and their ava
     ['functions', '関数', undefined],
     ['table', 'テーブル編集', 'table'],
   ])
-  assert.deepEqual(toolbarTabs.find(tab => tab.id === 'functions')?.commands, [])
+  assert.deepEqual(toolbarTabs.find(tab => tab.id === 'functions')?.commands, ['formula-insert', 'formula-edit', 'formula-restore'])
   assert.deepEqual(toolbarOperations, { label: '操作', commands: ['undo', 'redo'] })
   assert.ok(toolbarTabs.every(tab => tab.commands.every(command => command !== 'undo' && command !== 'redo')))
 })

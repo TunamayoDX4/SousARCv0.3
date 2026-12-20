@@ -805,7 +805,7 @@ async function checkImagePreview(page: Page, url: string) {
   const node = 'AAAAAAAAAAc'
   expect(await postDocument(page, editPath(money.key), 'update', {
     request_id: crypto.randomUUID(), base_revision: doc.revision,
-    body: { schema_version: 9, 'doc-root': { ...doc.body!['doc-root'], children: [
+    body: { schema_version: 10, 'doc-root': { ...doc.body!['doc-root'], children: [
       { type: 'image', key: node, image_key: (await uploaded.json()).key, viewer_enabled: true, alt: '検証用', element_description: '' },
     ] } },
   })).toBe(200)

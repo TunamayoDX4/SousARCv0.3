@@ -84,7 +84,7 @@ function wrapper(tag: keyof typeof wrapperSelectors): MarkSpec {
 
 export const schema = new Schema({
   nodes: {
-    doc: { content: 'root_section', attrs: { version: { default: 9 }, metadata: { default: null } } },
+    doc: { content: 'root_section', attrs: { version: { default: 10 }, metadata: { default: null } } },
     paragraph: {
       group: 'block', attrs: keyed, content: 'inline*', createGapCursor: true,
       blockEndCursor: { enabled: false, fallback: 'textEnd' },
@@ -113,7 +113,13 @@ export const schema = new Schema({
     caption: { content: 'text*', marks: '', parseDOM: [{ tag: 'caption' }], toDOM: () => ['caption', 0] },
     table_head: { ...rowGroup, parseDOM: [{ tag: 'thead' }], toDOM: () => ['thead', 0] },
     table_body: { ...rowGroup, parseDOM: [{ tag: 'tbody' }], toDOM: () => ['tbody', 0] },
-    table_row: { attrs: keyed, content: '(table_cell | table_header)*', parseDOM: [{ tag: 'tr' }], toDOM: () => ['tr', 0] },
+    table_row: { attrs: keyed, content: '(table_cell | table_header | function_cell)*', parseDOM: [{ tag: 'tr' }], toDOM: () => ['tr', 0] },
+    // The only child is a selection target. The result is rendered outside the editable tree.
+    // No parseDOM rule can turn clipboard HTML into an executable expression.
+    function_cell: { attrs: { key, ...spans, formula: {} }, content: 'function_value', marks: '', isolating: true,
+      toDOM: node => ['td', { ...domSpans(node.attrs), class: 'function-cell' }, 0] },
+    function_value: { inline: true, atom: true, selectable: true,
+      toDOM: () => ['span', { class: 'function-value', contenteditable: 'false' }] },
     table_cell: { ...cell, parseDOM: [{ tag: 'td', getAttrs: parseSpans }], toDOM: node => ['td', domSpans(node.attrs), 0] },
     table_header: { ...cell, attrs: { key, ...spans, scope: { default: 'row' } },
       parseDOM: [{ tag: 'th', getAttrs: dom => ({ ...parseSpans(dom), scope: dom.closest('thead') ? 'col' : 'row' }) }],

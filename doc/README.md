@@ -18,7 +18,7 @@
 | 分野 | 資料 |
 | --- | --- |
 | 文書の作成と管理 | [閲覧と編集](implement/editor.md) ・ [要約と概要](implement/document-descriptions.md) ・ [リンク](implement/document-links.md) ・ [ツリーの選択と移動](implement/tree-selection.md) ・ [ファイル転送とマージ](implement/document-transfer.md) |
-| WYSIWYG と SSDF | [本文編集](implement/wysiwyg-v6.md) ・ [囲み枠と文字装飾](implement/wysiwyg-v7.md) ・ [画像](implement/images.md) ・ [表と v9 移行](implement/table-v9.md) ・ [ウィンドウ](implement/window-widget.md) |
+| WYSIWYG と SSDF | [本文編集](implement/wysiwyg-v6.md) ・ [囲み枠と文字装飾](implement/wysiwyg-v7.md) ・ [画像](implement/images.md) ・ [表と v9 移行](implement/table-v9.md) ・ [関数セルと v10 保存](implement/function-cells.md) ・ [ウィンドウ](implement/window-widget.md) |
 | 検索と索引 | [検索方式](implement/search.md) ・ [検索辞書](implement/lindera.md) ・ [MCP 検索](implement/search-mcp.md) ・ [文書索引と閲覧セッション](implement/browsing.md) |
 | アカウントと外部連携 | [認証](implement/auth.md) ・ [アカウント設定](implement/account-options.md) ・ [外部 API](implement/external-api.md) ・ [OpenAPI](implement/external-api.openapi.json) ・ [文書と画像の読み取り](implement/document-api-contract.md) ・ [HTTPS 検証](implement/verify-external-api.md) |
 | 起動と配備 | [初回起動](implement/run.md) ・ [設定](implement/config.md) ・ [配備と更新](implement/deploy.md) ・ [配置](implement/deployment-layout.md) ・ [旧環境からの移行](implement/deployment-migration.md) ・ [xtask](implement/xtask-design.md) |

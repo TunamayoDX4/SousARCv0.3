@@ -46,7 +46,7 @@ impl Document {
         ensure!(
           matches!(
             deserialize_object::<_, Cell>(node)?,
-            Cell::TableCell { .. }
+            Cell::Inline { .. } | Cell::Function { .. }
           ),
           "dummy is not an editable node"
         );

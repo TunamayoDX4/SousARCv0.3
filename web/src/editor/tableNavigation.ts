@@ -5,7 +5,7 @@ import { singleCell } from './cellParagraph.ts'
 import { cellStartSelection } from './tableCellContent.ts'
 import { schema } from './schema.ts'
 import { selectedTable, type CellSlot, type SelectedTable } from './tableModel.ts'
-import { TableRangeSelection } from './tableSelection.ts'
+import { cellPointSelection, TableRangeSelection } from './tableSelection.ts'
 
 type Step = -1 | 1
 type Direction = 'up' | 'down' | 'left' | 'right'
@@ -60,7 +60,7 @@ function adjacentSelection(doc: PMNode, table: SelectedTable, step: Step) {
 }
 
 function cellEdge(doc: PMNode, pos: number, cell: PMNode, step: Step) {
-  if (step === 1) return cellStartSelection(doc, pos)
+  if (step === 1 || cell.type === schema.nodes.function_cell) return cellStartSelection(doc, pos)
   const end = pos + cell.nodeSize - 1
   return cell.lastChild?.type === schema.nodes.inline_image
     ? NodeSelection.create(doc, end - cell.lastChild.nodeSize)
@@ -107,15 +107,15 @@ export function moveTableArrow(view: EditorView, direction: Direction) {
   if (!table?.slot) return false
   const cellPos = cellPosition(table, table.slot)
   if (selection instanceof TableRangeSelection) {
-    const head = selection.$head.parent.isTextblock ? TextSelection.create(state.doc, selection.head)
+    const head = selection.$head.parent.isTextblock ? cellPointSelection(selection.$head)
       : cellStartSelection(state.doc, cellPos)
     return select(view, head)
   }
   if (selection instanceof TextSelection) {
     if (!selection.empty) return select(view, TextSelection.create(state.doc, step === 1 ? selection.to : selection.from))
     if (!view.endOfTextblock(direction)) return false
-  } else if (!(selection instanceof NodeSelection && selection.node.type === schema.nodes.inline_image) ||
-      !view.endOfTextblock(direction)) return false
+  } else if (!(selection instanceof NodeSelection && (selection.node.type === schema.nodes.function_value ||
+      (selection.node.type === schema.nodes.inline_image && view.endOfTextblock(direction))))) return false
 
   const vertical = direction === 'up' || direction === 'down'
   const next = vertical ? verticalCell(table, table.slot, step) : table.owners[table.owners.indexOf(table.slot) + step]

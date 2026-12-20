@@ -61,7 +61,7 @@ function editing(original: EditableBody) {
   } }
 }
 
-test('rebasing a v9 rule over a concurrent link edit preserves the rule and the version', async () => {
+test('rebasing a v9 rule over a concurrent link edit preserves the rule in v10', async () => {
   const original: EditableBody = { ...body(), metadata: { links: [{ href: 'https://example.com' }] } }
   const { session, changeLinks } = editing(original)
   await session.open()
@@ -73,11 +73,11 @@ test('rebasing a v9 rule over a concurrent link edit preserves the rule and the 
   await session.save()
   assert.equal(session.getSnapshot().conflict?.revision, '1')
   session.rebaseConflict()
-  assert.deepEqual(session.getSnapshot().draft?.body, { ...draft, metadata })
+  assert.deepEqual(session.getSnapshot().draft?.body, { ...draft, schema_version: 10, metadata })
   await session.whenQuiet()
 })
 
-test('v9 persists when the editor removes the only rule during or after saving it', async () => {
+test('v10 persists when the editor removes the only rule during or after saving it', async () => {
   for (const timing of ['during', 'after'] as const) {
     const original = body()
     const { session } = editing(original)
@@ -88,7 +88,7 @@ test('v9 persists when the editor removes the only rule during or after saving i
     if (timing === 'during') session.changeBody(original)
     assert.ok(await saved)
     if (timing === 'after') session.changeBody(original)
-    assert.deepEqual(session.getSnapshot().draft?.body, original)
+    assert.deepEqual(session.getSnapshot().draft?.body, { ...original, schema_version: 10 })
     await session.whenQuiet()
   }
 })

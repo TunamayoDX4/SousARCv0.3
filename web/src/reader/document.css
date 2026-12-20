@@ -335,3 +335,6 @@ h3.reader-heading {
   padding: 0.65rem 0.8rem;
   text-align: start;
 }
+
+.formula-error { color: #a02a1f; font-size: .9em; overflow-wrap: anywhere; }
+.formula-pending { color: var(--green); }

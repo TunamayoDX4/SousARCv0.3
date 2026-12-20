@@ -174,11 +174,11 @@ export const externalApiOperations = {
   create: {
     label: 'Page を作成', method: 'POST', path: '/pages', submitLabel: '作成を送信',
     body: {
-      hint: '指定した parent_handle の下に Page を作成します。本文の schema_version は 9 を指定します。', rows: 12, refreshExample: true,
+      hint: '指定した parent_handle の下に Page を作成します。本文の schema_version は 10 を指定します。', rows: 12, refreshExample: true,
       example: context => ({
         parent_handle: context.handle, request_id: crypto.randomUUID(), title: '',
         body: {
-          schema_version: 9,
+          schema_version: 10,
           'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title: '本文' }, children: [] },
         },
       }),

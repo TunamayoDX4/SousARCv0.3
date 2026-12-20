@@ -30,6 +30,13 @@ function normalizeTable(node: PMNode) {
 }
 
 export function normalizeTableSlice(slice: Slice): Slice {
+  // Clipboard context attributes must not be able to introduce active formulas.
+  let active = false
+  slice.content.descendants(node => {
+    if (node.type === n.function_cell || node.type === n.function_value) active = true
+    return !active
+  })
+  if (active) return rejectedTableSlice
   // An ordinary text selection inside a cell can carry open table/row wrappers
   // from ProseMirror's clipboard context. Only its inline fragment was copied.
   let path = slice.content

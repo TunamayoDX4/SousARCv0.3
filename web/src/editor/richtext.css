@@ -198,3 +198,24 @@
   top: .15rem;
   border-top: 2px solid currentColor;
 }
+
+.richtext-command-strip > [role="tabpanel"]:not([hidden]):has(.richtext-toolbar-empty) {
+  display: flex;
+  align-items: center;
+}
+.richtext-toolbar-empty { font-size: .85rem; }
+.richtext-body td.function-cell { cursor: default; }
+.richtext-body .function-value { white-space: pre-wrap; overflow-wrap: anywhere; }
+.richtext-body .function-value::before {
+  content: 'ƒx';
+  display: inline-block;
+  padding: 0 .28rem;
+  margin-inline-end: .35rem;
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 10%, var(--surface));
+  border-radius: .2rem;
+  font: italic 600 .75rem/1.5 system-ui, sans-serif;
+  vertical-align: .07rem;
+}
+.richtext-body .function-value.ProseMirror-selectednode { outline: 2px solid var(--focus); }
+.richtext-body .function-value * { pointer-events: none; }

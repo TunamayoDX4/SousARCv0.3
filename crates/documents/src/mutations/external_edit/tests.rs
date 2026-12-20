@@ -219,7 +219,7 @@ async fn concurrent_edit_and_reservation_replays_keep_keys_and_one_event()
   let key = |i: usize| &keys[ids[i].as_str().unwrap()];
   let stored = f.stored().await;
   let children = &stored["doc-root"]["children"];
-  assert_eq!(stored["schema_version"], 9);
+  assert_eq!(stored["schema_version"], 10);
   assert_eq!(stored["doc-root"]["anchor"], root["anchor"]);
   assert_eq!(&children[0], original);
   assert_eq!(children[1]["anchor"], *key(0));
@@ -268,7 +268,7 @@ async fn concurrent_edit_and_reservation_replays_keep_keys_and_one_event()
 }
 
 #[tokio::test]
-async fn rule_edits_keep_v9_keys_and_links() {
+async fn rule_edits_keep_v10_keys_and_links() {
   let f =
     Fixture::new(Arc::new(Memory::default()), user("writer"))
       .await;
@@ -283,7 +283,7 @@ async fn rule_edits_keep_v9_keys_and_links() {
   let key = &receipt["node_keys"][temp.as_str().unwrap()];
   assert_eq!(key.as_str().unwrap().len(), 11);
   let stored = f.stored().await;
-  assert_eq!(stored["schema_version"], 9);
+  assert_eq!(stored["schema_version"], 10);
   assert_eq!(
     stored["doc-root"]["children"][1]["children"][0],
     json!({"type":"horizontal_rule","key":key})
@@ -302,7 +302,7 @@ async fn rule_edits_keep_v9_keys_and_links() {
   let patch = json!({"request_id":"links","base_revision":"1","links":links});
   assert_eq!(f.patch(&patch).await.0, StatusCode::OK);
   let linked = f.stored().await;
-  assert_eq!(linked["schema_version"], 9);
+  assert_eq!(linked["schema_version"], 10);
   assert_eq!(linked["doc-root"], stored["doc-root"]);
 
   let replace = json!({"request_id":"replace-rule","base_revision":"2","operations":[{
@@ -310,7 +310,7 @@ async fn rule_edits_keep_v9_keys_and_links() {
   }]});
   assert_eq!(f.edit(&replace).await.0, StatusCode::OK);
   let replaced = f.stored().await;
-  assert_eq!(replaced["schema_version"], 9);
+  assert_eq!(replaced["schema_version"], 10);
   assert_eq!(replaced["metadata"]["links"], links);
   assert_eq!(
     replaced["doc-root"]["children"][1]["children"][0]["key"],
@@ -320,13 +320,13 @@ async fn rule_edits_keep_v9_keys_and_links() {
   let legacy = json!({"request_id":"legacy","base_revision":"3","body":f.doc});
   assert_eq!(f.patch(&legacy).await.0, StatusCode::OK);
   let saved = f.stored().await;
-  assert_eq!(saved["schema_version"], 9);
+  assert_eq!(saved["schema_version"], 10);
   assert_eq!(saved["metadata"]["links"], links);
   assert_eq!(saved["doc-root"], f.doc["doc-root"]);
 }
 
 #[tokio::test]
-async fn format_edits_keep_v9_after_removal() {
+async fn format_edits_keep_v10_after_removal() {
   let f =
     Fixture::new(Arc::new(Memory::default()), user("writer"))
       .await;
@@ -351,7 +351,7 @@ async fn format_edits_keep_v9_after_removal() {
   assert_eq!(status, StatusCode::OK, "{receipt}");
   let ruby_key = &receipt["node_keys"][ruby.as_str().unwrap()];
   let stored = f.stored().await;
-  assert_eq!(stored["schema_version"], 9);
+  assert_eq!(stored["schema_version"], 10);
   assert_eq!(
     stored["doc-root"]["children"][0]["children"]
       .as_array()
@@ -416,11 +416,11 @@ async fn format_edits_keep_v9_after_removal() {
     {"op":"replace","target":collapse_key,"node":{"type":"paragraph","children":[]}}
   ]});
   assert_eq!(f.edit(&remove).await.0, StatusCode::OK);
-  assert_eq!(f.stored().await["schema_version"], 9);
+  assert_eq!(f.stored().await["schema_version"], 10);
 
   let legacy = json!({"request_id":"legacy-v7","base_revision":"3","body":f.doc});
   assert_eq!(f.patch(&legacy).await.0, StatusCode::OK);
-  assert_eq!(f.stored().await["schema_version"], 9);
+  assert_eq!(f.stored().await["schema_version"], 10);
 }
 
 #[tokio::test]
@@ -598,7 +598,7 @@ async fn link_patch_replays_and_survives_body_and_node_edits() {
   assert_eq!(left, right);
   assert_eq!(left.1["revision"], "1");
   let stored = f.stored().await;
-  assert_eq!(stored["schema_version"], 9);
+  assert_eq!(stored["schema_version"], 10);
   assert_eq!(stored["metadata"]["links"], links);
   assert_eq!(stored["doc-root"], f.doc["doc-root"]);
 
@@ -632,7 +632,7 @@ async fn link_patch_replays_and_survives_body_and_node_edits() {
   }]});
   assert_eq!(f.edit(&node_edit).await.0, StatusCode::OK);
   let stored = f.stored().await;
-  assert_eq!(stored["schema_version"], 9);
+  assert_eq!(stored["schema_version"], 10);
   assert_eq!(stored["metadata"]["links"], links);
   assert_eq!(
     stored["doc-root"]["children"][0]["children"][0]["text"],
@@ -670,7 +670,7 @@ async fn full_body_and_envelope_accept_one_source_of_links() {
   let mut explicit = f.doc.clone();
   let links =
     json!([{"href":format!("sarcdoc:{}",f.book.key)}]);
-  explicit["schema_version"] = json!(9);
+  explicit["schema_version"] = json!(10);
   explicit["metadata"] = json!({"links": links});
   let patch = json!({"request_id":"body-links","base_revision":"0","body":explicit});
   assert_eq!(f.patch(&patch).await.0, StatusCode::OK);
@@ -792,7 +792,7 @@ async fn registering_links_creates_a_body_for_a_bodyless_document()
     .await,
   )
   .await;
-  assert_eq!(saved["body"]["schema_version"], 9);
+  assert_eq!(saved["body"]["schema_version"], 10);
   assert_eq!(saved["body"]["metadata"]["links"], links);
   assert_eq!(
     saved["body"]["doc-root"]["heading"]["title"],
@@ -1076,7 +1076,7 @@ async fn only_browser_can_introduce_owned_images_and_deleted_refs_survive()
     let key = Uuid::now_v7();
     let owner = &f.access.user;
     let mut document = f.doc.clone();
-    document["schema_version"] = json!(9);
+    document["schema_version"] = json!(10);
     let node_key =
       document["doc-root"]["children"][0]["key"].clone();
     let image_type =
@@ -1208,7 +1208,7 @@ async fn table_edits_follow_rows_cols_and_cell_inlines_and_keep_keys()
   assert_eq!(keys.as_object().unwrap().len(), 6);
   let key = |temp: &Value| &keys[temp.as_str().unwrap()];
   let stored = f.stored().await;
-  assert_eq!(stored["schema_version"], 9);
+  assert_eq!(stored["schema_version"], 10);
   let table_node = &stored["doc-root"]["children"][1];
   let rows = &table_node["body"]["rows"];
   assert_eq!(
@@ -1262,7 +1262,7 @@ async fn table_edits_follow_rows_cols_and_cell_inlines_and_keep_keys()
 }
 
 #[tokio::test]
-async fn malformed_tables_and_non_v9_bodies_are_rejected_atomically()
+async fn malformed_tables_and_unsupported_bodies_are_rejected_atomically()
  {
   let f =
     Fixture::new(Arc::new(Memory::default()), user("writer"))
@@ -1362,4 +1362,60 @@ async fn malformed_tables_and_non_v9_bodies_are_rejected_atomically()
     assert_eq!(f.edit(&request).await.0, StatusCode::FORBIDDEN);
     assert_eq!(f.store.scan("").await.unwrap(), before);
   }
+}
+
+#[tokio::test]
+async fn replacing_function_cells_retains_identity_and_rejects_malformed_batches()
+ {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let target = &f.doc["doc-root"]["anchor"];
+  let table = json!({
+    "type":"table","header":{"metadata":{},"settings":{}},
+    "body":{"rows":[{"type":"table_row","cols":[{"type":"table_cell","children":[]}]}]}
+  });
+  let insert = json!({"request_id":"add-table","base_revision":"0","operations":[
+    {"op":"insert","target":target,"position":"last_child","node":table}
+  ]});
+  assert_eq!(f.edit(&insert).await.0, StatusCode::OK);
+  let path = "/doc-root/children/1/body/rows/0/cols/0";
+  let key =
+    f.stored().await.pointer(path).unwrap()["key"].clone();
+  let formula = json!({"type":"function_cell","formula":{"language_version":1,"source":" 1 + 2 "}});
+  let replace = |node: Value, rev: &str| {
+    json!({"request_id":format!("cell-{rev}"),"base_revision":rev,"operations":[
+      {"op":"replace","target":key,"node":node}
+    ]})
+  };
+  let operation = replace(formula.clone(), "1");
+  assert_eq!(f.edit(&operation).await.0, StatusCode::OK);
+  let doc = f.stored().await;
+  assert_eq!(doc["schema_version"], 10);
+  let mut expected = formula.clone();
+  expected["key"] = key.clone();
+  assert_eq!(doc.pointer(path), Some(&expected));
+  let before = f.store.scan("").await.unwrap();
+  let mut invalid = formula.clone();
+  invalid["formula"]["source"] = json!("unknown()");
+  let mut cached = formula.clone();
+  cached["result"] = json!(3);
+  for bad in [invalid, cached] {
+    assert_eq!(
+      f.edit(&replace(bad, "2")).await.0,
+      StatusCode::BAD_REQUEST
+    );
+  }
+  let append = json!({"request_id":"add-child","base_revision":"2","operations":[
+    {"op":"insert","target":key,"position":"last_child","node":{"type":"text","text":"x"}}
+  ]});
+  assert_eq!(f.edit(&append).await.0, StatusCode::BAD_REQUEST);
+  assert_eq!(f.store.scan("").await.unwrap(), before);
+  let clear =
+    replace(json!({"type":"table_cell","children":[]}), "2");
+  assert_eq!(f.edit(&clear).await.0, StatusCode::OK);
+  assert_eq!(
+    f.stored().await.pointer(path).unwrap(),
+    &json!({"type":"table_cell","key":key,"children":[]})
+  );
 }

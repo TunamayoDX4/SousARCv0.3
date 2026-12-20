@@ -180,7 +180,7 @@ fn v9_keys_survive_storage_and_drive_links_headings_and_search()
   let empty = Document::empty_with_title("Root").unwrap();
   assert_eq!(
     serde_json::to_value(empty).unwrap()["schema_version"],
-    9
+    10
   );
 }
 

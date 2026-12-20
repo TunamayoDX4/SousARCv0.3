@@ -3,7 +3,7 @@ const { readdirSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 
 const scratch = process.argv[2]
-const { analyze_overview, decode, encode_write, summary_units, validate_draft_body } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
+const { analyze_overview, decode, encode_write, evaluate_functions, summary_units, validate_draft_body } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
 const fixtures = join(scratch, 'fixtures')
 const wire = (name) => readFileSync(join(fixtures, `${name}.msgpack`))
 const expected = (name) => JSON.parse(readFileSync(join(fixtures, `${name}.json`), 'utf8'))
@@ -327,4 +327,37 @@ for (const mutate of [
   assert.throws(() => validate_draft_body(malformed))
   assert.throws(() => encode_write('update', { ...imageUpdate, body: malformed }))
 }
-console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links and formatted/image nodes')
+
+const functions = expected('writes/functions-body')
+assert.deepStrictEqual(validate_draft_body(functions), functions)
+const values = expected('writes/functions-results')
+assert.deepStrictEqual(evaluate_functions(functions), values)
+assert.deepStrictEqual(evaluate_functions(decode('document', wire('writes/functions-body'))), values)
+assert.equal(evaluate_functions(functions, 'ageCell000A', 'cell_ref(self, 0, 1).number()').ageCell000A.kind, 'error')
+assert.equal(evaluate_functions(functions, 'ageCell000A', '1 + 2').ageCell000A.text, '3')
+assert.equal(evaluate_functions(functions, 'ageCell000A', '"日本語" + 1').ageCell000A.start, 12)
+assert.equal(evaluate_functions(functions, 'heading001A', '1').heading001A.kind, 'error')
+// A candidate may fit by itself but exceed the shared budget after preceding
+// results. Its diagnostic must match a real evaluation of that document.
+{
+  const capped = structuredClone(functions)
+  const cells = capped['doc-root'].children[0].body.rows[1].cols
+  cells[0].children[0].children[0].text = 'x'.repeat(524288)
+  cells[1].formula.source = 'cell_ref(self,0,0).text()'
+  const source = 'cell_ref(self,0,0).inner()'
+  const preview = evaluate_functions(capped, cells[2].key, source)
+  assert.deepStrictEqual(Object.keys(preview), [cells[2].key])
+  assert.match(preview[cells[2].key].message, /1 MiB/)
+  cells[2] = { ...cells[1], key: cells[2].key, formula: { language_version: 1, source } }
+  assert.deepStrictEqual(evaluate_functions(capped)[cells[2].key], preview[cells[2].key])
+}
+assert.throws(() => validate_draft_body({ ...functions, schema_version: 9 }))
+assert.deepStrictEqual(functions, expected('writes/functions-body'))
+assert.throws(() => evaluate_functions(functions, 'ageCell000A'))
+assert.throws(() => evaluate_functions(functions, 'missing000E', '1'))
+for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.repeat(17) + '1' + ')'.repeat(17)]) {
+  const problem = evaluate_functions(functions, 'doubled000A', source).doubled000A
+  assert.equal(problem.kind, 'error')
+  assert.ok(problem.start <= problem.end && problem.end <= Buffer.byteLength(source))
+}
+console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links, images and v10 function evaluation')

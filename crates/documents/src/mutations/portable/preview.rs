@@ -273,6 +273,21 @@ fn remap(
   })
 }
 
+fn same_metadata(a: &Content, b: &Content) -> bool {
+  a.title == b.title
+    && a.short_summary == b.short_summary
+    && a.overview_markdown == b.overview_markdown
+}
+
+// Compare the canonicalized bodies without changing either preview input.
+fn same_body(a: &Content, b: &Content) -> bool {
+  match (&a.body, &b.body) {
+    (Some(left), Some(right)) => left.same_content(right),
+    (None, None) => true,
+    _ => false,
+  }
+}
+
 fn compare(
   source: Uuid,
   placement: Placement,
@@ -310,8 +325,10 @@ fn compare(
     Action::Conflict
   } else if let Some(action) = requested {
     action
-  } else if current.as_ref() == Some(&incoming)
-    && history.lineage == lineage
+  } else if history.lineage == lineage
+    && current.as_ref().is_some_and(|c| {
+      same_metadata(c, &incoming) && same_body(c, &incoming)
+    })
   {
     Action::Keep
   } else if base.is_some() {
@@ -319,6 +336,16 @@ fn compare(
   } else {
     Action::Conflict
   };
+  // A legacy full replacement cannot represent existing function cells.
+  if action == Action::Replace
+    && let Some(stored) =
+      current.as_ref().and_then(|c| c.body.as_ref())
+    && let Some(uploaded) = &incoming.body
+    && stored.schema_version() >= 10
+    && uploaded.schema_version() == 9
+  {
+    return Err(INVALID);
+  }
   let result = match action {
     Action::Add | Action::Replace => Some(incoming.clone()),
     Action::Copy => Some(Content {

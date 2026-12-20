@@ -133,7 +133,7 @@ export const paragraphCommand: Command = (state, dispatch) => {
 export function headingCommand(level: number): Command {
   return (state, dispatch) => {
     const { $from } = state.selection
-    if (ancestor($from, 'table_cell', 'table_header')) return false
+    if (ancestor($from, 'table_cell', 'table_header', 'function_cell')) return false
     const parent = $from.parent
     if (parent.type === n.heading) {
       dispatch?.(state.tr.setNodeAttribute($from.before(), 'level', level))

@@ -1,5 +1,5 @@
 use super::{
-  editor::{header, sample_body, writer_app},
+  editor::{header, post, sample_body, writer_app},
   order::tree,
   *,
 };
@@ -7,6 +7,11 @@ use serde_json::Value;
 use sousarc_document_archive::{Archive, Item, codec};
 use sousarc_model::{EditSnapshot, external::DocumentLink};
 use std::io::{Read, Seek};
+
+#[path = "tests_portable/body.rs"]
+mod body;
+
+const READER_ORIGIN: &str = "https://reader.example.test";
 
 struct Fixture {
   routes: Router,
@@ -35,7 +40,7 @@ impl Fixture {
           MAX_BYTES,
           images,
           Default::default(),
-          "https://localhost:8443".into(),
+          READER_ORIGIN.into(),
         ),
       ));
     seed_sprites(&store, &owner, MAX_BYTES).await.unwrap();
@@ -243,6 +248,68 @@ async fn tickets_are_private_one_shot_and_stale_plans_cannot_commit()
   assert_eq!(a, b);
   assert_eq!(a["entry"]["parent"], MONEY);
   assert_ne!(a["entry"]["key"], MONEY);
+}
+
+#[tokio::test]
+async fn page_archive_keeps_formula_sources_and_local_table_keys()
+ {
+  let f = Fixture::new().await;
+  let original: Document = serde_json::from_value(json!({
+    "schema_version":10, "doc-root":{
+      "type":"section", "anchor":"AAAAAAAAAAE",
+      "heading":{"level":1,"title":"集計"},
+      "children":[
+        {"type":"table","header":{"metadata":{"key":"people0000A"},"settings":{}},
+         "body":{"rows":[{"type":"table_row","key":"dataRow000A","cols":[
+           {"type":"table_cell","key":"ageCell000A","children":[
+             {"type":"text","key":"ageText000A","text":"24"}]}]}]}},
+        {"type":"table","header":{"metadata":{"key":"other00000A"},"settings":{}},
+         "body":{"rows":[{"type":"table_row","key":"tripRow000A","cols":[
+           {"type":"function_cell","key":"doubled000A","formula":{"language_version":1,
+             "source":"  cell_ref(table(\"people0000A\"), 0, 0).number() * 2  "}}]}]}}
+      ]}})).unwrap();
+  let path = format!("/documents/{MONEY}/edit");
+  let data: EditSnapshot<Document> =
+    msgpack(get(&f.routes, &path, Some(&f.owner)).await).await;
+  let update = json!({"request_id":Uuid::now_v7(),"base_revision":data.revision,"body":original});
+  let saved =
+    post(&f.routes, &path, Some(&f.owner), &update).await;
+  assert_eq!(saved.status(), StatusCode::OK);
+  let ticket = f
+    .send(
+      "/document-downloads",
+      json!({"key":MONEY,"format":"ssdf"}),
+      StatusCode::OK,
+    )
+    .await;
+  let download = format!(
+    "/document-downloads/{}",
+    ticket["id"].as_str().unwrap()
+  );
+  let bytes = get(&f.routes, &download, Some(&f.owner)).await;
+  let bytes =
+    to_bytes(bytes.into_body(), MAX_BYTES).await.unwrap();
+  let url = f.upload(bytes.to_vec()).await;
+  let plan = f.prepare(&url, Some(MONEY), json!([])).await;
+  let done = f
+    .send(&format!("{url}/apply"), apply(&plan), StatusCode::OK)
+    .await;
+  let key = done["entry"]["key"].as_str().unwrap();
+  assert_ne!(key, MONEY);
+  let restored: EditSnapshot<Document> = msgpack(
+    get(
+      &f.routes,
+      &format!("/documents/{key}/edit"),
+      Some(&f.owner),
+    )
+    .await,
+  )
+  .await;
+  let body = restored.body.unwrap();
+  assert_eq!(body, original);
+  let values =
+    serde_json::to_value(body.evaluate_functions()).unwrap();
+  assert_eq!(values["doubled000A"]["text"], "48");
 }
 
 #[tokio::test]

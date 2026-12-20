@@ -17,7 +17,7 @@ export function textWithBreaks(text: string, marks: readonly Mark[]): PMNode[] {
   return nodes
 }
 
-function inlineNodes(source: InlineNode<true>[], path: readonly Mark[] = []): PMNode[] {
+export function inlineNodes(source: InlineNode<boolean>[], path: readonly Mark[] = []): PMNode[] {
   return source.flatMap((node): PMNode[] => {
     if (node.type === 'text' || node.type === 'code') {
       const marks = [...path, m.text_key.create({ key: node.key })]
@@ -65,8 +65,12 @@ function blockNode(node: BlockNode<true>): PMNode {
       const caption = metadata.display_name === undefined ? null :
         n.caption.create(null, metadata.display_name ? schema.text(metadata.display_name) : null)
       return makeTable(metadata.key, position, caption,
-        grid.byRow.map((cells, r) => n.table_row.create({ key: node.body.rows[r].key }, cells.map(({ cell }) =>
-          n.table_cell.create({ key: cell.key, rowspan: cell.rowspan, colspan: cell.colspan }, inlineNodes(cell.children))))),
+        grid.byRow.map((cells, r) => n.table_row.create({ key: node.body.rows[r].key }, cells.map(({ cell }) => {
+          const attrs = { key: cell.key, rowspan: cell.rowspan, colspan: cell.colspan }
+          return cell.type === 'function_cell'
+            ? n.function_cell.create({ ...attrs, formula: cell.formula }, n.function_value.create())
+            : n.table_cell.create(attrs, inlineNodes(cell.children))
+        }))),
         { tableId: metadata.id, description: metadata.description })
     }
     case 'code_block': return n.code_block.create({ key: node.key, language: node.language }, node.text ? schema.text(node.text) : null)
@@ -76,8 +80,25 @@ function blockNode(node: BlockNode<true>): PMNode {
 }
 
 export function bodyToDoc(body: EditableBody) {
-  if (body.schema_version !== 9) throw new RangeError('Expected SSDF v9 body')
-  return n.doc.create({ version: 9, metadata: body.metadata }, sectionNode(body['doc-root'], true))
+  if (![9, 10].includes(body.schema_version)) throw new RangeError('Expected SSDF v9 or v10 body')
+  const doc = n.doc.create({ version: body.schema_version, metadata: body.metadata }, sectionNode(body['doc-root'], true))
+  if (body.schema_version === 9 && functionPositions(doc).size) throw new RangeError('Function cells require SSDF v10')
+  return doc
+}
+
+const functionsByDoc = new WeakMap<PMNode, ReadonlyMap<string, number>>()
+
+/** Positions of the result atoms, shared by the view and the deletion guard. */
+export function functionPositions(doc: PMNode): ReadonlyMap<string, number> {
+  const known = functionsByDoc.get(doc)
+  if (known) return known
+  const positions = new Map<string, number>()
+  doc.descendants((node, pos) => {
+    if (node.type === n.function_cell) positions.set(node.attrs.key, pos + 1)
+    return !node.isTextblock
+  })
+  functionsByDoc.set(doc, positions)
+  return positions
 }
 
 type Wrapper = Extract<InlineNode<true>, { children: unknown }>
@@ -94,7 +115,7 @@ function readWrapper(mark: Mark): Wrapper {
   }
 }
 
-function readInline(parent: PMNode): InlineNode<true>[] {
+export function readInline(parent: PMNode): InlineNode<true>[] {
   const result: InlineNode<true>[] = []
   let open: Wrapper[] = []
   parent.forEach(node => {
@@ -156,10 +177,12 @@ function readBlock(node: PMNode): BlockNode<true> {
       const { anchor, tableId, description } = node.attrs
       const tableRows: TableRow<true>[] = rows.map((row, r) => ({
         type: 'table_row', key: row.attrs.key,
-        cols: encodeTableRow<PMNode, true>(grid.byRow[r], grid.width, ({ cell, rowspan, colspan }) => ({
-          type: 'table_cell', key: cell.attrs.key, ...(rowspan > 1 && { rowspan }), ...(colspan > 1 && { colspan }),
-          children: readInline(cell),
-        })),
+        cols: encodeTableRow<PMNode, true>(grid.byRow[r], grid.width, ({ cell, rowspan, colspan }) => {
+          const attrs = { key: cell.attrs.key, ...(rowspan > 1 && { rowspan }), ...(colspan > 1 && { colspan }) }
+          return cell.type === n.function_cell
+            ? { type: 'function_cell', ...attrs, formula: cell.attrs.formula }
+            : { type: 'table_cell', ...attrs, children: readInline(cell) }
+        }),
       }))
       return { type: 'table', header: {
         metadata: { key: anchor, ...(tableId && { id: tableId }),
@@ -176,5 +199,6 @@ function readBlock(node: PMNode): BlockNode<true> {
 
 export function docToBody(doc: PMNode): EditableBody {
   const metadata: EditableBody['metadata'] | null = doc.attrs.metadata
-  return { schema_version: 9, 'doc-root': readSection(doc.child(0)), ...(metadata !== null && { metadata }) }
+  const schema_version = doc.attrs.version === 9 && !functionPositions(doc).size ? 9 : 10
+  return { schema_version, 'doc-root': readSection(doc.child(0)), ...(metadata !== null && { metadata }) }
 }

@@ -43,7 +43,7 @@
           "commandKeys": { "image": ["1"] } }
       ]
     },
-    { "id": "functions", "label": "関数", "commands": [] },
+    { "id": "functions", "label": "関数", "commands": ["formula-insert", "formula-edit", "formula-restore"] },
     {
       "id": "table",
       "label": "テーブル編集",

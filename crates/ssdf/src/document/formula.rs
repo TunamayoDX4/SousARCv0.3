@@ -1,0 +1,657 @@
+//! Version 1 of the cell expression language. The serialized document contains
+//! only a language version and the exact source. Results live for one snapshot.
+use super::{
+  Block, Body, Cell, Document, Inline, ListItem, NodeKey,
+  TableBody, TableHeader, plain_text::inline_text,
+};
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+  collections::{BTreeMap, HashMap},
+  io,
+  rc::Rc,
+};
+
+mod grid;
+mod parser;
+use grid::{Grid, Slot, Tables};
+use parser::{Axis, Kind, Op, Reference, decimal, parse};
+
+const MAX_DEPTH: usize = 16;
+const MAX_STEPS: usize = 100_000;
+const MAX_BYTES: usize = 1024 * 1024;
+const DEPTH: &str = "セル参照は 16 段までです";
+const SIZE: &str = "計算結果の容量が 1 MiB を超えています";
+const FAILED_NUMBER: &str = "数値に変換できません";
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Formula {
+  language_version: u8,
+  pub(super) source: String,
+}
+
+impl Formula {
+  pub(super) fn validate(&self) -> Result<()> {
+    ensure!(
+      self.language_version == 1,
+      "unsupported formula language version"
+    );
+    parse(&self.source).map_err(|e| {
+      anyhow::anyhow!(
+        "invalid formula at {}..{}: {}",
+        e.start,
+        e.end,
+        e.message
+      )
+    })?;
+    Ok(())
+  }
+}
+
+/// Keys are function cell keys. This is display data, never SSDF.
+#[derive(Debug, Serialize, Default)]
+#[serde(transparent)]
+pub struct FormulaResults(BTreeMap<String, Output>);
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Output {
+  Number { text: String },
+  Text { text: String },
+  Inline { children: Vec<Inline> },
+  Error(Issue),
+}
+
+/// UTF-8 byte offsets into the authored expression, with an exclusive end.
+#[derive(Clone, Copy, Debug, Serialize)]
+struct Issue {
+  start: usize,
+  end: usize,
+  message: &'static str,
+}
+
+impl Issue {
+  fn new(
+    start: usize,
+    end: usize,
+    message: &'static str,
+  ) -> Self {
+    Self {
+      start,
+      end,
+      message,
+    }
+  }
+}
+
+type Check<T> = std::result::Result<T, &'static str>;
+
+impl Block {
+  fn formula_tables<'a>(
+    &'a self,
+    output: &mut Vec<(&'a TableHeader, &'a TableBody)>,
+  ) {
+    match self {
+      Self::Table { header, body } => {
+        output.push((header, body))
+      }
+      Self::Section { children, .. }
+      | Self::Quote { children, .. }
+      | Self::Collapse { children, .. }
+      | Self::Box { children, .. } => {
+        for child in children {
+          child.formula_tables(output);
+        }
+      }
+      Self::List { children, .. } => {
+        for ListItem::ListItem { children, .. } in children {
+          for child in children {
+            child.formula_tables(output);
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+}
+
+impl Document {
+  /// Resolve the document's authored cells without network access or mutation.
+  pub fn evaluate_functions(&self) -> FormulaResults {
+    self.0.evaluate(None)
+  }
+}
+
+impl Body {
+  #[cfg(any(target_arch = "wasm32", test))]
+  pub(super) fn has_formulas(&self) -> bool {
+    let mut tables = Vec::new();
+    self.root.formula_tables(&mut tables);
+    tables.iter().any(|(_, body)| {
+      body
+        .cells()
+        .any(|cell| matches!(cell, Cell::Function { .. }))
+    })
+  }
+
+  #[cfg(any(target_arch = "wasm32", test))]
+  pub(crate) fn evaluate_draft(
+    &self,
+    key: Option<String>,
+    source: Option<String>,
+  ) -> Result<FormulaResults> {
+    match (key, source) {
+      (None, None) => Ok(self.evaluate(None)),
+      (Some(key), Some(source)) => {
+        let key = NodeKey::try_from(key)?;
+        let result = self.evaluate(Some((key, &source)));
+        ensure!(!result.0.is_empty(), "missing preview cell");
+        Ok(result)
+      }
+      _ => {
+        anyhow::bail!("expected both preview key and source")
+      }
+    }
+  }
+
+  fn evaluate(
+    &self,
+    preview: Option<(NodeKey, &str)>,
+  ) -> FormulaResults {
+    let mut inputs = Vec::new();
+    self.root.formula_tables(&mut inputs);
+    let mut targets = Vec::new();
+    let mut tables = HashMap::new();
+    let preview_key = preview.map(|(key, _)| key);
+    for (header, body) in inputs {
+      let grid = Grid::new(header, body);
+      targets.extend(grid.slots().filter(|slot| {
+        matches!(slot.cell, Cell::Function { .. })
+          || Some(slot.key) == preview_key
+      }));
+      tables.insert(
+        header.metadata.key.expect("validated table"),
+        grid,
+      );
+    }
+    let mut run = Run {
+      tables,
+      preview,
+      budget: Budget::default(),
+      stack: Vec::new(),
+      cache: HashMap::new(),
+    };
+    let mut results = FormulaResults::default();
+    for slot in targets {
+      // A preview spends the same shared budget in the same order as the
+      // committed document. Only materialize the requested projection.
+      let result = run.read(slot);
+      if preview_key.is_some_and(|key| key != slot.key) {
+        continue;
+      }
+      results.0.insert(
+        slot.key.into(),
+        result.map_or_else(Output::Error, |(value, _)| {
+          value.output()
+        }),
+      );
+      if preview_key.is_some() {
+        break;
+      }
+    }
+    results
+  }
+}
+
+#[derive(Clone)]
+enum Value<'a> {
+  Number(f64),
+  Text(Rc<str>),
+  // Inline results point to the original content until the final, bounded projection.
+  Inline(NodeKey, &'a [Inline]),
+  PlainInline(Rc<str>),
+}
+
+fn display(value: f64) -> String {
+  if value == 0.0 {
+    "0".into()
+  } else {
+    value.to_string()
+  }
+}
+
+impl Value<'_> {
+  fn integer(&self) -> Check<i64> {
+    if let Self::Number(n) = self
+      && n.fract() == 0.0
+      && n.abs() < (1u64 << 53) as f64
+    {
+      Ok(*n as i64)
+    } else {
+      Err("座標と差分には整数が必要です")
+    }
+  }
+
+  fn text(&self, budget: &mut Budget) -> Check<Rc<str>> {
+    match self {
+      Self::Number(n) => Ok(display(*n).into()),
+      Self::Text(s) | Self::PlainInline(s) => Ok(s.clone()),
+      Self::Inline(key, children) => {
+        budget.text(*key, children)
+      }
+    }
+  }
+
+  fn extract(
+    self,
+    kind: Kind,
+    budget: &mut Budget,
+  ) -> Check<Self> {
+    match kind {
+      Kind::Text => Ok(Self::Text(self.text(budget)?)),
+      Kind::Inline => match self {
+        Self::Inline(..) | Self::PlainInline(_) => Ok(self),
+        _ => Ok(Self::PlainInline(self.text(budget)?)),
+      },
+      Kind::Number => {
+        if let Self::Number(_) = self {
+          return Ok(self);
+        }
+        if let Self::Inline(_, nodes) = self {
+          budget.step(nodes.len())?;
+          if nodes.iter().any(|n| matches!(n, Inline::Image(_)))
+          {
+            return Err(FAILED_NUMBER);
+          }
+        }
+        let text = self.text(budget)?;
+        budget.step(text.len() / 64)?;
+        decimal(text.trim())
+          .map(Self::Number)
+          .ok_or(FAILED_NUMBER)
+      }
+    }
+  }
+
+  // Charge exactly once, including for a forward reference. A dependency
+  // that cannot be displayed must not return a usable value to its callers.
+  fn reserve(&self, budget: &mut Budget) -> Check<()> {
+    let size = match self {
+      Self::Number(n) => display(*n).len(),
+      Self::Text(s) | Self::PlainInline(s) => s.len(),
+      Self::Inline(key, children) => {
+        budget.step(children.len())?;
+        budget.size(*key, children)?
+      }
+    };
+    budget.output(size)
+  }
+
+  fn output(self) -> Output {
+    match self {
+      Self::Number(n) => Output::Number { text: display(n) },
+      Self::Text(s) => Output::Text {
+        text: s.to_string(),
+      },
+      Self::Inline(_, children) => Output::Inline {
+        children: children.to_vec(),
+      },
+      Self::PlainInline(s) => {
+        let mut children = Vec::new();
+        if !s.is_empty() {
+          children.push(Inline::Text {
+            key: None,
+            text: s.to_string(),
+          });
+        }
+        Output::Inline { children }
+      }
+    }
+  }
+}
+
+#[derive(Default)]
+struct Budget {
+  steps: usize,
+  bytes: usize,
+  sizes: HashMap<NodeKey, usize>,
+  texts: HashMap<NodeKey, Check<Rc<str>>>,
+}
+
+impl Budget {
+  fn step(&mut self, n: usize) -> Check<()> {
+    self.steps = self.steps.saturating_add(n);
+    if self.steps > MAX_STEPS {
+      Err("計算の処理上限を超えました")
+    } else {
+      Ok(())
+    }
+  }
+
+  fn output(&mut self, n: usize) -> Check<()> {
+    if n > MAX_BYTES - self.bytes {
+      return Err(SIZE);
+    }
+    self.bytes += n;
+    Ok(())
+  }
+
+  // Count before cloning. In particular, many cells may all point at one
+  // richly formatted value with large attributes, images or empty wrappers.
+  fn size(
+    &mut self,
+    key: NodeKey,
+    nodes: &[Inline],
+  ) -> Check<usize> {
+    if let Some(&size) = self.sizes.get(&key) {
+      return if size <= MAX_BYTES {
+        Ok(size)
+      } else {
+        Err(SIZE)
+      };
+    }
+    let mut counter = CountBytes(0);
+    let size =
+      if serde_json::to_writer(&mut counter, nodes).is_ok() {
+        counter.0
+      } else {
+        MAX_BYTES + 1
+      };
+    self.sizes.insert(key, size);
+    self.step(size / 64)?;
+    if size > MAX_BYTES {
+      return Err(SIZE);
+    }
+    Ok(size)
+  }
+
+  fn text(
+    &mut self,
+    key: NodeKey,
+    nodes: &[Inline],
+  ) -> Check<Rc<str>> {
+    if let Some(text) = self.texts.get(&key) {
+      return text.clone();
+    }
+    let text = self.project_text(nodes);
+    self.texts.insert(key, text.clone());
+    text
+  }
+
+  fn project_text(
+    &mut self,
+    nodes: &[Inline],
+  ) -> Check<Rc<str>> {
+    // Bound the allocation before collecting text. Keys, link attributes
+    // and ruby readings are not part of the .text() projection.
+    fn measure(
+      nodes: &[Inline],
+      remaining: &mut usize,
+      budget: &mut Budget,
+    ) -> Check<()> {
+      for node in nodes {
+        budget.step(1)?;
+        let bytes = match node {
+          Inline::Text { text, .. }
+          | Inline::Code { text, .. } => text.len(),
+          Inline::Image(image) => {
+            image.alt.len() + image.element_description.len()
+          }
+          _ => {
+            measure(node.children(), remaining, budget)?;
+            continue;
+          }
+        };
+        *remaining =
+          remaining.checked_sub(bytes).ok_or(SIZE)?;
+        budget.step(bytes / 64)?;
+      }
+      Ok(())
+    }
+    let mut remaining = MAX_BYTES;
+    measure(nodes, &mut remaining, self)?;
+    let text = inline_text(nodes);
+    // Formatting may have added spaces before or after image labels.
+    if text.len() > MAX_BYTES {
+      return Err(SIZE);
+    }
+    Ok(text.into())
+  }
+}
+
+struct CountBytes(usize);
+
+impl io::Write for CountBytes {
+  fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+    if bytes.len() > MAX_BYTES - self.0 {
+      return Err(io::Error::other(SIZE));
+    }
+    self.0 += bytes.len();
+    Ok(bytes.len())
+  }
+  fn flush(&mut self) -> io::Result<()> {
+    Ok(())
+  }
+}
+
+// Store the longest dependency path with each success, so evaluation order
+// cannot allow a previously cached suffix to bypass the depth limit.
+type Evaluated<'a> = (Value<'a>, usize);
+struct Run<'a> {
+  tables: Tables<'a>,
+  preview: Option<(NodeKey, &'a str)>,
+  budget: Budget,
+  stack: Vec<NodeKey>,
+  cache: HashMap<NodeKey, Result<Evaluated<'a>, Issue>>,
+}
+
+impl<'a> Run<'a> {
+  fn read(
+    &mut self,
+    slot: Slot<'a>,
+  ) -> Result<Evaluated<'a>, Issue> {
+    let source = if let Some((key, source)) = self.preview
+      && key == slot.key
+    {
+      let grid = &self.tables[&slot.table];
+      if grid.index(slot, Axis::Row) < 0
+        || grid.index(slot, Axis::Column) < 0
+      {
+        return Err(Issue::new(
+          0,
+          0,
+          "見出しには関数を設定できません",
+        ));
+      }
+      source
+    } else {
+      match slot.cell {
+        Cell::Inline { children, .. } => {
+          return Ok((Value::Inline(slot.key, children), 0));
+        }
+        Cell::Function { formula, .. } => &formula.source,
+        Cell::Dummy { .. } => {
+          unreachable!("slot is a real cell")
+        }
+      }
+    };
+    let issue = |message| Issue::new(0, source.len(), message);
+    if self.stack.contains(&slot.key) {
+      return Err(issue("セル参照が循環しています"));
+    }
+    if let Some(result) = self.cache.get(&slot.key) {
+      let (value, depth) = result.as_ref().map_err(|e| *e)?;
+      if self.stack.len() + depth > MAX_DEPTH {
+        return Err(issue(DEPTH));
+      }
+      return Ok((value.clone(), *depth));
+    }
+    if self.stack.len() >= MAX_DEPTH {
+      return Err(issue(DEPTH));
+    }
+    self.budget.step(1).map_err(issue)?;
+    self.stack.push(slot.key);
+    let result = self.execute(slot, source).and_then(|value| {
+      value.0.reserve(&mut self.budget).map_err(issue)?;
+      Ok(value)
+    });
+    self.stack.pop();
+    // A depth error depends on the caller's stack. Other errors can be
+    // reused so one invalid input doesn't consume the entire sheet budget.
+    if !matches!(result, Err(Issue { message: DEPTH, .. })) {
+      self.cache.insert(slot.key, result.clone());
+    }
+    result
+  }
+
+  fn execute(
+    &mut self,
+    slot: Slot<'a>,
+    source: &str,
+  ) -> Result<Evaluated<'a>, Issue> {
+    let program = parse(source)?;
+    self
+      .budget
+      .step(program.tokens)
+      .map_err(|e| Issue::new(0, source.len(), e))?;
+    let mut operands = Vec::new();
+    let mut depth = 1;
+    for instruction in program.instructions {
+      let at =
+        |e| Issue::new(instruction.start, instruction.end, e);
+      self.budget.step(1).map_err(at)?;
+      let value = match instruction.op {
+        Op::Number(n) => Value::Number(n),
+        Op::Text(s) => Value::Text(s.into()),
+        Op::Sign(negative) => {
+          let n = number(&mut operands);
+          Value::Number(if negative { -n } else { n })
+        }
+        Op::Binary(op) => {
+          let b = number(&mut operands);
+          let a = number(&mut operands);
+          let n = match op {
+            '+' => a + b,
+            '-' => a - b,
+            '*' => a * b,
+            '/' | '%' if b == 0.0 => {
+              return Err(at("0 で割れません"));
+            }
+            '/' => a / b,
+            '%' => a % b,
+            _ => unreachable!("typed operator"),
+          };
+          if !n.is_finite() {
+            return Err(at(
+              "計算結果が有限の数値ではありません",
+            ));
+          }
+          Value::Number(n)
+        }
+        Op::Index(axis) => Value::Number(
+          self.tables[&slot.table].index(slot, axis) as f64,
+        ),
+        Op::Count(table, axis) => {
+          let grid = self
+            .tables
+            .get(&table.unwrap_or(slot.table))
+            .ok_or_else(|| at("参照先の表がありません"))?;
+          Value::Number(grid.count(axis) as f64)
+        }
+        Op::Read(reference, kind) => {
+          let key = match reference {
+            Reference::Absolute(table)
+            | Reference::Header(table, _) => {
+              table.unwrap_or(slot.table)
+            }
+            Reference::Offset => slot.table,
+          };
+          let grid = self
+            .tables
+            .get(&key)
+            .ok_or_else(|| at("参照先の表がありません"))?;
+          let target = grid
+            .resolve(
+              slot,
+              reference,
+              &mut operands,
+              &mut self.budget,
+            )
+            .map_err(at)?;
+          let (value, usage) =
+            self.read(target).map_err(|e| at(e.message))?;
+          depth = depth.max(usage + 1);
+          value.extract(kind, &mut self.budget).map_err(at)?
+        }
+      };
+      operands.push(value);
+    }
+    Ok((operands.pop().expect("one expression"), depth))
+  }
+}
+
+fn number(stack: &mut Vec<Value<'_>>) -> f64 {
+  let Some(Value::Number(n)) = stack.pop() else {
+    unreachable!("typed numeric operand")
+  };
+  n
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use serde_json::json;
+
+  #[test]
+  fn preview_can_replace_an_ordinary_cell_without_mutating_the_draft()
+   {
+    let body = serde_json::from_str::<Body>(include_str!(
+      "../../tests/fixtures/functions.json"
+    ))
+    .unwrap()
+    .validate_draft()
+    .unwrap();
+    let preview = |key: &str, source: &str| {
+      let result = body
+        .evaluate_draft(Some(key.into()), Some(source.into()))
+        .unwrap();
+      let value = serde_json::to_value(result).unwrap();
+      assert_eq!(value.as_object().unwrap().len(), 1);
+      value[key].clone()
+    };
+    assert_eq!(
+      preview("ageCell000A", "1 + 2"),
+      json!({"kind":"number","text":"3"})
+    );
+    assert_eq!(
+      preview("ageCell000A", "cell_ref(self, 0, 1).number()")["message"],
+      "セル参照が循環しています"
+    );
+    assert_eq!(preview("heading001A", "1")["kind"], "error");
+    let issue = preview("doubled000A", r#""日本語" + 1"#);
+    assert_eq!(issue["start"], 12);
+    assert_eq!(issue["end"], 13);
+    assert_eq!(preview("doubled000A", "-1")["text"], "-1");
+    assert!(
+      body
+        .evaluate_draft(Some("ageCell000A".into()), None)
+        .is_err()
+    );
+    assert!(
+      body
+        .evaluate_draft(
+          Some("aaaaaaaaaaA".into()),
+          Some("42".into())
+        )
+        .is_err()
+    );
+    let actual = serde_json::to_value(
+      body.evaluate_draft(None, None).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(actual["doubled000A"]["text"], "48");
+  }
+}

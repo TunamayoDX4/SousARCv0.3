@@ -347,7 +347,7 @@ test('外部APIでPageを作成・更新し、仮ID付きノード編集を再�
   expect(parent.key).toBe(book.key)
   const initial = '外部APIで作成した本文'
   const body: EditableBody = {
-    schema_version: 9,
+    schema_version: 10,
     'doc-root': {
       type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title: '外部API' },
       children: [{ ...paragraph(initial), key: 'AAAAAAAAAAE', children: [{ type: 'text', key: 'AAAAAAAAAAI', text: initial }] }],
@@ -739,7 +739,7 @@ test('公開HTTPSでツリー順、Tagの付与、委任の範囲をたどる', 
 function linkBody(title: string, lead: string, hrefs: string[] = []): EditableBody {
   const key = (index: number) => Buffer.from([0, 0, 0, 0, 0, 0, 0, index]).toString('base64url')
   const body: EditableBody = {
-    schema_version: 9,
+    schema_version: 10,
     'doc-root': {
       type: 'section', anchor: key(0), heading: { level: 1, title },
       children: [{ type: 'paragraph', key: key(1), children: [{ type: 'text', key: key(2), text: lead }] }],
@@ -873,7 +873,7 @@ test('公開RESTとMCPでリンクを双方向にたどり、文書ハンドル�
   }))
   const exportPath = documentPath(handle) + '/export?format=json'
   const exported = await json<{ body: EditableBody }>(await client.get(exportPath, { headers }))
-  expect(exported.body).toMatchObject({ schema_version: 9, metadata: { links } })
+  expect(exported.body).toMatchObject({ schema_version: 10, metadata: { links } })
 
   await library.restartContent()
   expect((await relations(handle, 'outgoing_links')).items.map(item => item.handle)).toEqual(targetHandles)

@@ -98,7 +98,7 @@ fn collects_unique_assets_and_preserves_v9_through_storage_and_replacement()
     Document::empty_with_title("Replacement").unwrap();
   assert_eq!(
     serde_json::to_value(&empty).unwrap()["schema_version"],
-    9
+    10
   );
   assert!(empty.image_keys().is_empty());
 }

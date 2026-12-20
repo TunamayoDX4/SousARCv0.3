@@ -416,6 +416,7 @@ impl Operation {
 struct PreparedBody {
   document: Document,
   packed: Vec<u8>,
+  from_v9: bool,
 }
 
 impl PreparedBody {
@@ -423,11 +424,17 @@ impl PreparedBody {
     document: Document,
     limit: usize,
   ) -> Result<Self, ApiError> {
+    let from_v9 = document.schema_version() == 9;
+    let document = document.into_current();
     if sousarc_ssdf::encode(&document)?.len() > limit {
       return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
     }
     let packed = pack_with_limit(&document, limit)?;
-    Ok(Self { document, packed })
+    Ok(Self {
+      document,
+      packed,
+      from_v9,
+    })
   }
 }
 
@@ -440,6 +447,13 @@ fn patch_body(
   title: &str,
   limit: usize,
 ) -> Result<Option<Arc<PreparedBody>>, ApiError> {
+  // An old client cannot express function cells. Never accept a legacy
+  // whole-body replacement over a v10 document, even at the latest revision.
+  if replacement.as_ref().is_some_and(|b| b.from_v9)
+    && previous.is_some_and(|doc| doc.schema_version() >= 10)
+  {
+    return Err(ApiError(StatusCode::BAD_REQUEST));
+  }
   let links = links.or_else(|| {
     let saved = previous?.explicit_links();
     (inherit_links && !saved.is_empty()).then(|| saved.to_vec())

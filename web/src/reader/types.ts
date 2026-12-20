@@ -129,7 +129,12 @@ export interface TableHeader { metadata: TableMetadata; settings: TableSettings 
 export type TableCell<K extends boolean = false> = Key<K> & {
   type: 'table_cell'; rowspan?: number; colspan?: number; children: InlineNode<K>[]
 }
-export type TableCellHandle<K extends boolean = false> = TableCell<K> | { type: 'dummy'; count: number }
+export interface CellFormula { language_version: 1; source: string }
+export type FunctionCell = {
+  type: 'function_cell'; key: string; rowspan?: number; colspan?: number; formula: CellFormula
+}
+export type RealTableCell<K extends boolean = false> = TableCell<K> | FunctionCell
+export type TableCellHandle<K extends boolean = false> = RealTableCell<K> | { type: 'dummy'; count: number }
 export type TableRow<K extends boolean = false> = Key<K> & { type: 'table_row'; cols: TableCellHandle<K>[] }
 export interface TableBody<K extends boolean = false> { rows: TableRow<K>[] }
 export type TableNode<K extends boolean = false> = { type: 'table'; header: TableHeader; body: TableBody<K> }
@@ -149,7 +154,7 @@ export type BlockNode<K extends boolean = false> =
 export interface DocumentLink { href: string; label?: string }
 
 export interface DocumentBody<K extends boolean = false> {
-  schema_version: 9
+  schema_version: 9 | 10
   'doc-root': SectionNode<K>
   metadata?: { links?: DocumentLink[] }
 }

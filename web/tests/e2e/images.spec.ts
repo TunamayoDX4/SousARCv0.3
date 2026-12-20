@@ -259,7 +259,7 @@ for (const storage of ['local', 's3'] as const) {
         const reader = article(page, title)
         const thumbnail = reader.getByRole('img', { name: alt, exact: true })
 
-        const { entry } = await test.step('画像ブロックを挿入し、保存した v9 の本文を再読み込みする', async () => {
+        const { entry } = await test.step('画像ブロックを挿入し、保存した v10 の本文を再読み込みする', async () => {
           const create = await openChildPageDialog(page)
           await pageTitle(create).fill(title)
           const created = await confirmPage(page, title)
@@ -268,7 +268,7 @@ for (const storage of ['local', 's3'] as const) {
           expect((await postFrom(save, editPath(created.entry.key))).status()).toBe(200)
           await expect(save).toBeDisabled()
           const stored = await snapshot(page, created.entry.key)
-          expect(stored.body?.schema_version).toBe(9)
+          expect(stored.body?.schema_version).toBe(10)
           expect(stored.body?.['doc-root'].children).toContainEqual(
             expect.objectContaining({ type: 'image', key: expect.stringMatching(/^[A-Za-z0-9_-]{11}$/), ...settings }),
           )

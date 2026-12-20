@@ -75,7 +75,7 @@ export function insertImage(settings: ImageSettings, placement: ImagePlacement =
     if (selection instanceof TextSelection && !selection.$anchor.sameParent(selection.$head)) return false
     const pos = selection.head
     const point = state.doc.resolve(pos)
-    if (inRuby(state, pos)) return false
+    if (point.parent.type === n.function_cell || inRuby(state, pos)) return false
     const cell = isCell(point.parent)
     if (cell || point.parent.type === n.paragraph) {
       if (placement === 'block' && cell) return false

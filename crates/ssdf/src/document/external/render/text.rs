@@ -103,8 +103,11 @@ impl Text {
         }
         self.block(&table);
       }
-      Node::Cell(Cell::TableCell { children, .. }) => {
+      Node::Cell(Cell::Inline { children, .. }) => {
         self.block(&export_inline_text(children));
+      }
+      Node::Cell(Cell::Function { formula, .. }) => {
+        self.block(&formula.source);
       }
       Node::Cell(Cell::Dummy { .. }) => {}
       Node::Row(row) => {

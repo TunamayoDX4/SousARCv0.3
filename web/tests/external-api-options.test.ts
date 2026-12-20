@@ -159,19 +159,27 @@ test('login continuation permits only one relative authorize URL', () => {
   assert.equal(oauthReturn(search(authorize) + '&oauth_return=' + encodeURIComponent(authorize)), null)
 })
 
-test('HTTP verifier uses v9 bodies and advertises the table search field', () => {
+test('HTTP verifier uses v10 bodies and advertises the table search field', () => {
   const context = { handle: 'doc', revision: '1', tempId: 'tmp:reserved' }
   const session = { code: 'reader:AQID' }
   const example = externalApiDefinition('create').body!.example(context, fields, session)
   assert.deepEqual((example as { body: object }).body, {
-    schema_version: 9,
+    schema_version: 10,
     'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title: '本文' }, children: [] },
   })
   assert.match(externalApiDefinition('search').body!.hint!, /\["table"\]/)
   assert.match(externalApiDefinition('sessionSearch').body!.hint!, /\["table"\]/)
   assert.match(externalApiDefinition('edit').body!.hint!, /header\.metadata\.key/)
   const { components: { schemas } } = JSON.parse(readFileSync(new URL('../../doc/implement/external-api.openapi.json', import.meta.url), 'utf8'))
-  assert.equal(schemas.SSDF.properties.schema_version.const, 9)
+  assert.deepEqual(schemas.SSDF.properties.schema_version.enum, [9, 10])
+  assert.equal(schemas.SSDF.if.properties.schema_version.const, 9)
+  assert.equal(schemas.LegacyNode.properties.type.not.const, 'function_cell')
+  assert.deepEqual(schemas.EditFunctionCell.required, ['type', 'formula'])
+  assert.equal(schemas.EditFunctionCell.additionalProperties, false)
+  assert.equal(schemas.EditFunctionCell.properties.children, undefined)
+  assert.deepEqual(schemas.CellFormula.required, ['language_version', 'source'])
+  assert.equal(schemas.CellFormula.properties.language_version.const, 1)
+  assert.equal(schemas.CellFormula.additionalProperties, false)
   assert.deepEqual(schemas.EditTable.required, ['type', 'header', 'body'])
   assert.deepEqual(schemas.EditTable.properties.header.required, ['metadata', 'settings'])
   assert.deepEqual(schemas.EditTable.properties.body.required, ['rows'])

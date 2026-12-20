@@ -14,7 +14,7 @@ const page: Entry = { ...parent, key: 'page', id: null, parent: parent.key, kind
 const create: EditorTarget = { mode: 'create', sessionId: 'edit-create', entry: parent }
 const update: EditorTarget = { mode: 'update', sessionId: 'edit-update', entry: page }
 function body(title: string): EditableBody {
-  return { schema_version: 9, 'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title }, children: [] } }
+  return { schema_version: 10, 'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title }, children: [] } }
 }
 
 test('link metadata survives draft recovery and incorporates an external link clear on rebase', async () => {
@@ -24,7 +24,7 @@ test('link metadata survives draft recovery and incorporates an external link cl
   server.latest.body = original
   const editor = session()
   await editor.open()
-  const edited: EditableBody = { ...body('追記'), schema_version: 9, metadata }
+  const edited: EditableBody = { ...body('追記'), metadata }
   editor.changeBody(edited)
   await editor.whenQuiet()
   const resumed = session()
@@ -351,7 +351,7 @@ test('modal creation records the entire request before POST and replays it after
   assert.equal(payload.id, null)
   assert.equal(payload.short_summary, '要約')
   assert.equal(payload.overview_markdown, '# 概要\n')
-  assert.equal(payload.body.schema_version, 9)
+  assert.equal(payload.body.schema_version, 10)
   const root = payload.body['doc-root']
   assert.deepEqual(root.heading, { level: 1, title: '本文' })
   assert.match(root.anchor, /^[A-Za-z0-9_-]{11}$/)
@@ -1057,7 +1057,7 @@ function legacyPending(mode: 'create' | 'update') {
     pending: { command, submitted }, revision: mode === 'create' ? null : '0' }
 }
 
-test('unacknowledged legacy update becomes a v9 draft and needs an explicit fresh request', async () => {
+test('unacknowledged legacy update becomes a v10 draft and needs an explicit fresh request', async () => {
   const { storage, session, api, writes } = fixture()
   const old = legacyPending('update')
   const store = storage.handle('tab')
@@ -1075,7 +1075,7 @@ test('unacknowledged legacy update becomes a v9 draft and needs an explicit fres
   assert.equal(editor.getSnapshot().pending, false)
   assert.equal(editor.getSnapshot().dirty, true)
   const migrated = editor.getSnapshot().draft?.body
-  assert.equal(migrated?.schema_version, 9)
+  assert.equal(migrated?.schema_version, 10)
   const table = migrated!['doc-root'].children[0]
   if (table.type !== 'table') assert.fail()
   assert.deepEqual(table.header.metadata, { key: 'AAAAAAAAAAE', display_name: '月の名前' })
@@ -1195,8 +1195,59 @@ for (const legacy of [{ schema_version: 1 }, previewTable()]) {
       assert.equal(writes.length, completed ? 0 : 1)
       if (!completed) {
         assert.notEqual(writes[0].payload.request_id, original.payload.request_id)
-        assert.equal(writes[0].payload.body?.schema_version, 9)
+        assert.equal(writes[0].payload.body?.schema_version, 10)
       }
     })
   }
 }
+
+test('opening v9 and changing only title or tags keeps the stored body until the first content save', async () => {
+  const { server, session, writes } = fixture()
+  const original: EditableBody = { ...body('既存'), schema_version: 9 }
+  server.latest.body = original
+  const editor = session()
+  await editor.open()
+  assert.equal(editor.getSnapshot().dirty, false)
+  editor.changeTitle('改題')
+  editor.changeTag(tagA, true)
+  await editor.save()
+  assert.equal(Object.hasOwn(writes[0].payload, 'body'), false)
+  assert.equal(server.latest.body, original)
+  editor.changeBody({ ...body('本文を編集'), schema_version: 9 })
+  await editor.save()
+  assert.deepEqual(writes[1].payload.body, body('本文を編集'))
+})
+
+test('a pending inline v9 request is reconciled before promoting the draft and generating a new request ID', async () => {
+  for (const completed of [true, false]) {
+    const { api, server, storage, session, writes } = fixture()
+    const base = { mode: 'update', entry: page, title: page.title, id: '', body: { ...body('旧本文'), schema_version: 9 } }
+    const submitted = { ...base, body: { ...body('送信分'), schema_version: 9 } }
+    const command = { mode: 'update', key: page.key, payload: {
+      request_id: 'version-nine', base_revision: '0', body: submitted.body,
+    } }
+    const draft = { ...submitted, body: { ...body('後から入力'), schema_version: 9 } }
+    const record = { version: 2, origin: 'update:' + page.key, revision: '0', base, draft, pending: { command, submitted } }
+    await storage.handle('tab').write(update.sessionId, record.origin, record)
+    let checked = 0
+    api.findReceipt = async sent => {
+      checked++
+      assert.deepEqual(sent, command)
+      if (!completed) return null
+      server.latest = { entry: page, revision: '1', body: body('送信分') }
+      return { entry: page, revision: '1' }
+    }
+    const editor = session()
+    await editor.open()
+    assert.equal(checked, 1)
+    assert.equal(editor.getSnapshot().pending, false)
+    assert.deepEqual(editor.getSnapshot().draft?.body, body('後から入力'))
+    assert.equal(writes.length, 0)
+    await editor.save()
+    const write = writes[0]
+    assert.equal(write.mode, 'update')
+    assert.equal(write.payload.base_revision, completed ? '1' : '0')
+    assert.notEqual(write.payload.request_id, command.payload.request_id)
+    assert.deepEqual(write.payload.body, body('後から入力'))
+  }
+})

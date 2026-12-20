@@ -43,9 +43,9 @@
 
 外部のWorkshop委任はその工房に所属する文書、Book委任はそのBookに所属する文書を対象にする。Global Tagは工房を持たない。既存のブラウザセッション検索ではログイン利用者の可視集合を使う。読み取り権限を持たない書き込みトークンでも、編集できる対象をURL・UUIDから解決し、ハンドルと編集版を取得できる。
 
-### SSDF v9 の表
+### SSDF v9 と v10 の表
 
-全文の送信・取得は常に `schema_version: 9` です。旧版の本文は移行済みのデータを使用してください。全文の書き込みには全永続キーを指定します。表の仕様は[SSDF v9 の表と移行](table-v9.md)に記載しています。
+全文の取得では `schema_version` が 9 または 10 の本文が返ります。新規作成・本文保存には 10 を使い、全文の書き込みでは全永続キーを指定します。既存の v10 本文を v9 の全文で置換すると 400 を返します。表の構造は[SSDF v9 の表と移行](table-v9.md)を参照してください。
 
 ```json
 {
@@ -94,6 +94,19 @@
 
 最初は折りたたみの中身を省きます。`collapses[].node_handle` を `part=node&node={n}`、応答の `revision` を `expected_revision` に渡すと、その枠を一段開けます。選択範囲をまとめて開く場合は `expand_collapses=true` を指定します。版が変わっていれば409になるので、本文から読み直してください。従来の形式や検索の対象範囲は変わりません。[REST と MCP の要求例・応答項目](document-api-contract.md)
 
+### 関数セル
+
+v10 のデータセルに [関数セル](function-cells.md) を置けます。見出しと本文の配置、結合、式の構文や引数の型は保存時に検証します。部分木編集で通常セルを置換する例を示します。
+
+```json
+{"op":"replace","target":"doubled000A","node":{
+  "type":"function_cell",
+  "formula":{"language_version":1,"source":"cell_offset(0, -1).number() * 2"}
+}}
+```
+
+置換後も対象のキーを維持します。関数セルの子の追加、計算結果の同梱、未対応の言語バージョンは拒否します。文書内の別表には `table("表キー")` を使い、確定済みの `header.metadata.key` を指定してください。本文検索とテキスト・Markdown・HTML 出力には式の原文を使います。
+
 ### 画像を含む本文の編集と出力
 
 [画像](images.md#ssdf-と外部連携)はブロックの `image` と、段落・実セルの直下に置く `inline_image` があります。親が変わる配置変更は共通の祖先の部分木または全文を更新し、画像のノードキーを引き継ぎます。外部 REST と文書 MCP は、同じ文書に既にある `image_key` と表示設定を SSDF の JSON で読み取れます。文書を書き込めるのは外部 REST のみです。画像の登録・管理は本人の Web 画面から行います。書き込み権限があっても、その文書で使っていない画像 UUID を追加すると403になります。削除済みの参照も維持できます。
@@ -104,7 +117,7 @@
 
 ### 枠・ルビ・色の保存と出力
 
-SSDF v9 は `collapse`、`box`、`ruby`、`text_color`、`background_color` に対応します。全文の書き込みでは各要素に文書内で一意の `key` を指定します。例えば段落の `children` に次の要素を入れると「月影」に読みが付きます。
+SSDF v9 と v10 は `collapse`、`box`、`ruby`、`text_color`、`background_color` に対応します。全文の書き込みでは各要素に文書内で一意の `key` を指定します。例えば段落の `children` に次の要素を入れると「月影」に読みが付きます。
 
 ```json
 {
@@ -240,7 +253,7 @@ MCPでは `hops` が不正な場合、JSON-RPCエラー `-32602` が返ります
 
 `GET /handles/{h}` は `{handle,expires_at,document:{key,revision,kind,title,id?,summary?,description?,snippet?}}` を返します。同じ `include` が使えます。`expires_at` は利用後の期限（Unix秒）です。MCPでは `get_handle` を使います。
 
-SSDF v9 では任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
+SSDF v9 と v10 では任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
 
 たとえば、Pageの付与タグから別のPageを開くには、次の順に呼び出します。各要求に同じ読み取り用Bearerトークンを付けます。
 

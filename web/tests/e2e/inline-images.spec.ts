@@ -85,7 +85,7 @@ async function save(page: Page, key: string) {
   expect(response.status()).toBe(200)
   await expect(saveButton).toBeDisabled()
   const { body } = await snapshot(page, key)
-  expect(body?.schema_version).toBe(9)
+  expect(body?.schema_version).toBe(10)
   return body!['doc-root'].children
 }
 

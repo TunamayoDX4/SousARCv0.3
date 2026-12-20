@@ -1,4 +1,5 @@
 pub(crate) mod external;
+pub(crate) mod formula;
 mod image;
 pub(crate) mod plain_text;
 mod table;
@@ -25,7 +26,7 @@ pub struct Document(Body);
 #[cfg(not(target_arch = "wasm32"))]
 mod edit;
 
-/// A validated v9 request body, also used for the write request fingerprint.
+/// Preserve the original version for the write request fingerprint.
 #[derive(Debug, Serialize)]
 #[serde(transparent)]
 pub struct WriteDocument {
@@ -533,7 +534,8 @@ enum Cell {
   Dummy {
     count: NonZeroU32,
   },
-  TableCell {
+  #[serde(rename = "table_cell")]
+  Inline {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
     #[serde(
@@ -550,6 +552,25 @@ enum Cell {
     colspan: Option<NonZeroU32>,
     #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Inline>,
+  },
+  #[serde(rename = "function_cell")]
+  Function {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    #[serde(
+      default,
+      deserialize_with = "deserialize_present",
+      skip_serializing_if = "Option::is_none"
+    )]
+    rowspan: Option<NonZeroU32>,
+    #[serde(
+      default,
+      deserialize_with = "deserialize_present",
+      skip_serializing_if = "Option::is_none"
+    )]
+    colspan: Option<NonZeroU32>,
+    #[serde(deserialize_with = "deserialize_object")]
+    formula: formula::Formula,
   },
 }
 
@@ -721,7 +742,7 @@ impl Body {
 
   fn validate(&mut self, validate_text: bool) -> Result<()> {
     ensure!(
-      self.schema_version == crate::SCHEMA_VERSION,
+      matches!(self.schema_version, 9 | crate::SCHEMA_VERSION),
       "unsupported SSDF version {}",
       self.schema_version
     );
@@ -755,6 +776,7 @@ impl Body {
         header.metadata.validate(&mut ids)?;
       }
       table::validate(
+        self.schema_version,
         header.settings.header_position,
         &mut body.rows,
       )
@@ -764,6 +786,23 @@ impl Body {
 }
 
 impl Document {
+  pub fn schema_version(&self) -> u8 {
+    self.0.schema_version
+  }
+
+  /// Compare the authored content without cloning either body or treating
+  /// the wire version itself as an edit.
+  pub fn same_content(&self, other: &Self) -> bool {
+    self.0.root == other.0.root
+      && self.0.metadata == other.0.metadata
+  }
+
+  /// Promote only at a write boundary, never on a read or before replay checks.
+  pub fn into_current(mut self) -> Self {
+    self.0.schema_version = crate::SCHEMA_VERSION;
+    self
+  }
+
   /// Build a blank document with durable keys for link-only writes.
   #[cfg(not(target_arch = "wasm32"))]
   pub fn empty_with_title(title: &str) -> Result<Self> {
@@ -901,6 +940,11 @@ impl Document {
 
   #[cfg(any(target_arch = "wasm32", test))]
   pub(crate) fn into_render(mut self) -> Result<Body> {
+    // A formula worker needs the validated identities until evaluation finishes.
+    // Keep the compact reader projection for all other bodies.
+    if self.0.schema_version >= 10 && self.0.has_formulas() {
+      return Ok(self.0);
+    }
     self.0.root.walk_keys(&mut KeyWalk::new(
       &mut |key, anchored, _| {
         if !anchored {
@@ -1149,8 +1193,11 @@ impl WalkKeys for Cell {
     walk: &mut KeyWalk<'_>,
   ) -> Result<()> {
     match self {
-      Self::TableCell { key, children, .. } => {
+      Self::Inline { key, children, .. } => {
         walk.visit(key, false, children)
+      }
+      Self::Function { key, .. } => {
+        walk.visit(key, false, &mut [] as &mut [Self])
       }
       Self::Dummy { .. } => Ok(()),
     }

@@ -521,7 +521,7 @@ async fn verify_transfers<F: Future<Output = SharedStore>>(
     .as_str()
     .unwrap()
     .to_owned();
-  let linked = from_mock(&book.key, &serde_json::to_vec(&json!({"schema_version":9,"doc-root":{"type":"section","heading":{"level":1,"title":"saved heading"},"children":[
+  let linked = from_mock(&book.key, &serde_json::to_vec(&json!({"schema_version":10,"doc-root":{"type":"section","heading":{"level":1,"title":"saved heading"},"children":[
     {"type":"paragraph","children":[
       {"type":"link","href":format!("sarcdoc:{}#{anchor}",money.key),"children":[{"type":"text","text":"internal"}]},
       {"type":"link","href":format!("sarcdoc:{}",peer.key),"children":[{"type":"text","text":"outside"}]}

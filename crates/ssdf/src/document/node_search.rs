@@ -230,8 +230,20 @@ impl Block {
           );
         }
         for cell in body.cells() {
-          if let Cell::TableCell { key, children, .. } = cell {
-            search_inline(children, section, *key, visit);
+          match cell {
+            Cell::Inline { key, children, .. } => {
+              search_inline(children, section, *key, visit)
+            }
+            Cell::Function { key, formula, .. } => {
+              visit(
+                "body",
+                section,
+                *key,
+                formula.source.clone(),
+                Vec::new(),
+              );
+            }
+            Cell::Dummy { .. } => {}
           }
         }
       }

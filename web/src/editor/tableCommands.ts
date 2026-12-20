@@ -1,7 +1,7 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import { closeHistory } from 'prosemirror-history'
 import { NodeSelection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
-import { validTableSpan } from '../reader/tableGrid.ts'
+import { isTableHeader, validTableSpan } from '../reader/tableGrid.ts'
 import type { HeaderPosition } from '../reader/types.ts'
 import { newKey, schema } from './schema.ts'
 import type { TableAxisTarget } from './tableAxisActions.ts'
@@ -61,11 +61,20 @@ function warning(state: EditorState, dispatch: Dispatch, table: SelectedTable, c
   return true
 }
 
+export function promotedFunctions(table: SelectedTable, axis: Axis) {
+  if (table[axis] !== 0 || table.headerPosition !== (axis === 'row' ? 'first_row' : 'first_column')) return []
+  return table.owners.filter(slot => slot[axis] === 1 && slot.cell.type === n.function_cell)
+}
+
+export const formulaHeaderMessage = '関数セルはヘッダにできません。先に通常セルに戻してください。'
+
 export function setTableHeader(position: HeaderPosition): Command {
   return (state, dispatch) => {
     const table = selectedTable(state)
     if (!table) return false
     if (!dispatch || table.headerPosition === position) return true
+    const functions = table.owners.filter(s => s.cell.type === n.function_cell && isTableHeader(position, s.row, s.col))
+    if (functions.length) return warning(state, dispatch, table, functions, formulaHeaderMessage)
     const blocked = table.owners.filter(slot => cellBoundary(position, slot) && slot.cell.type === n.table_header)
     if (blocked.length) return warning(state, dispatch, table, blocked, '結合されたヘッダセルが新しいヘッダの境界をまたいでいます。',
       '赤く表示されたセルの結合を解除してから、ヘッダの位置を変更してください。')
@@ -87,21 +96,23 @@ function merge(confirmed: boolean): Command {
     const { top, left, bottom, right, cells, partial } = area.rect
     if (partial.length) return warning(state, dispatch, table, partial, '選択範囲に、すでに結合されたセルの一部が含まれています。',
       '結合済みセル全体を選択してください。')
-    if (cells.some(s => s.cell.type !== cells[0].cell.type))
+    if (cells.some(s => (s.cell.type === n.table_header) !== (cells[0].cell.type === n.table_header)))
       return warning(state, dispatch, table, cells, 'ヘッダセルと本文セルは結合できません。')
     if (!validTableSpan(bottom - top, right - left)) return warning(state, dispatch, table, cells, limitMessage, limitHint)
     if (!dispatch) return true
     const representative = table.grid.at(top, left)!
     const lost = cells.filter(slot => slot !== representative && cellHasContent(slot.cell))
     if (lost.length && !confirmed) {
-      dispatch(showTableFeedback(state.tr, table, { kind: 'confirm', message: '結合すると左上以外のセルの内容が失われます。',
+      const count = lost.filter(slot => slot.cell.type === n.function_cell).length
+      const message = '結合すると左上以外のセルの内容が失われます。' + (count ? `関数セル${count}件の式を含みます。` : '')
+      dispatch(showTableFeedback(state.tr, table, { kind: 'confirm', message,
         hint: '左上のセルの内容を残して結合しますか？' }, lost))
       return true
     }
     const selected = new Set(cells)
     const slots = table.owners.filter(slot => !selected.has(slot))
     slots.push({ ...representative, rowspan: bottom - top, colspan: right - left })
-    replaceTable(state, dispatch, table, makeTable(table.node.attrs.anchor, table.headerPosition, table.caption,
+    replaceTable(state, tr => dispatch(tr.setMeta('ssdfFunctionReplace', confirmed)), table, makeTable(table.node.attrs.anchor, table.headerPosition, table.caption,
       buildRows(table.rows, slots), table.node.attrs), top, left)
     return true
   }
@@ -212,6 +223,8 @@ export function tableCommand(action: TableAction): Command {
       replaceTable(state, dispatch, table, insertLine(table, axis, cursor[axis], breadth), cursor.row, cursor.col)
       return true
     }
+    const functions = promotedFunctions(table, axis)
+    if (functions.length) return warning(state, dispatch, table, functions, formulaHeaderMessage)
     const slots = removeLine(table, axis)
     const rows = [...table.rows]
     if (axis === 'row') rows.splice(table.row, 1)

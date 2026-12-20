@@ -25,7 +25,15 @@ function containsLegacyCell(value: unknown): boolean {
 /** Identify bodies that need conversion, including the experimental v9 cell format. */
 export function needsSsdfV9Upgrade(value: unknown): boolean {
   if (value === null || value === undefined) return false
+  if (isRecord(value) && value.schema_version === 10) return false
   return !isRecord(value) || value.schema_version !== 9 || containsLegacyCell(value['doc-root'])
+}
+
+// v10 only adds a cell variant. A validated v9 document needs no tree rewrite.
+export function currentBody(body: EditableBody): EditableBody {
+  if (body.schema_version === 10) return body
+  if (body.schema_version !== 9) throw new RangeError('Unsupported SSDF version')
+  return { ...body, schema_version: 10 }
 }
 
 function check(condition: unknown, message: string): asserts condition {

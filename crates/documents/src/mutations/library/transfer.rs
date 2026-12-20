@@ -290,7 +290,10 @@ impl Library<'_> {
   ) -> Result<WorkingVersion> {
     let key = plan.keys[&source];
     self.claim(batch, key);
-    let mut body = self.body(source, previous).await?;
+    let mut body = self
+      .body(source, previous)
+      .await?
+      .map(|doc| doc.into_current());
     if let Some(doc) = &mut body {
       doc.remap_links(&plan.keys)?;
     }

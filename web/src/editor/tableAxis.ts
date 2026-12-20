@@ -6,7 +6,7 @@ import { freshSlice } from './identity.ts'
 import { schema } from './schema.ts'
 import type { TableAxis, TableAxisActions, TableAxisTarget } from './tableAxisActions.ts'
 import { normalizeTableSlice } from './tableClipboard.ts'
-import { buildRows, expansionMessage, insertLine, maxNewCells, replaceTable, tableInsertion } from './tableCommands.ts'
+import { buildRows, expansionMessage, formulaHeaderMessage, insertLine, maxNewCells, promotedFunctions, replaceTable, tableInsertion } from './tableCommands.ts'
 import { showTableFeedback } from './tableFeedback.ts'
 import { cellAtPosition, cellBoundary, enclosingTable, makeTable, selectedTable, tableIndex,
   type CellSlot, type SelectedTable } from './tableModel.ts'
@@ -62,6 +62,8 @@ function bandAllowed(view: EditorView, table: SelectedTable, axis: TableAxis, fo
   const crossing = table.owners.filter(s => s[coord] <= line && line < s[coord] + s[span] && s[span] > 1)
   if (crossing.length) return warn(view, table, '対象の行または列をまたぐ結合セルがあります。先に結合を解除してください。', crossing)
   if (forCut && line === 0) {
+    const functions = promotedFunctions(table, coord)
+    if (functions.length) return warn(view, table, formulaHeaderMessage, functions)
     const promoted = table.owners.filter(s => s[coord] === 1 && cellBoundary(table.headerPosition, { ...s, [coord]: 0 }))
     if (promoted.length) return warn(view, table, '切り取り後のヘッダの境界をまたぐ結合セルがあります。', promoted)
   }

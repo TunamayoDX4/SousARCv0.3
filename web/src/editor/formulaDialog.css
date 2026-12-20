@@ -1,0 +1,82 @@
+.formula-window { --window-widget-width: 51rem; }
+.formula-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+  font-size: .9rem;
+}
+.formula-form :is(section, label) { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; align-content: start; }
+.formula-form section { gap: .65rem; }
+.formula-form p { font-size: .82rem; line-height: 1.55; margin: 0; }
+.formula-form :is(textarea, select) {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  padding: .4rem;
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: .25rem;
+  color: var(--ink);
+  background: var(--input);
+}
+.formula-form textarea {
+  font-family: ui-monospace, monospace;
+  line-height: 1.55;
+  min-height: 5rem;
+  resize: vertical;
+}
+.formula-form textarea[aria-invalid="true"] { border-color: #ae2c1c; }
+.formula-form button { padding: .3rem .6rem; font: inherit; }
+.formula-target { color: var(--green); font-weight: 650; }
+.formula-shortcuts, .formula-fields, .formula-page, .formula-reference, .formula-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+}
+.formula-form .formula-shortcuts, .formula-form .formula-problem { font-size: .8rem; }
+.formula-fields label { flex: 1 0 8rem; }
+.formula-reference code { flex: 1 1 10rem; overflow-wrap: anywhere; font-size: .8rem; }
+.formula-picker { border-inline-start: 1px solid var(--border); padding-inline-start: 1rem; }
+.formula-slots { overflow: auto; max-height: 12rem; border: 1px solid var(--border); }
+.formula-slots table { border-collapse: collapse; min-width: 100%; font-size: .85rem; }
+.formula-slots :is(td, th) { padding: .1rem; border: 1px solid var(--border); }
+.formula-slots th { background: var(--frame); }
+.formula-slots button {
+  width: 100%;
+  min-width: 3.8rem;
+  max-width: 11rem;
+  min-height: 1.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+}
+.formula-slots button:disabled { color: #676767; background: var(--frame); }
+.formula-slots button:enabled:hover { border-color: var(--green); }
+.formula-slots button[aria-pressed="true"] { background: var(--green); color: white; }
+.formula-page { justify-content: space-between; }
+.formula-slots-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); }
+.formula-slots-list small { display: block; }
+.formula-previews { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr)); }
+.formula-output {
+  margin-block: .3rem;
+  padding: .45rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-height: 9rem;
+  min-height: 2rem;
+  border: 1px solid var(--border);
+  border-radius: .25rem;
+  background: color-mix(in srgb, var(--green) 4%, var(--surface));
+}
+.formula-actions { grid-column: 1 / -1; justify-content: end; border-top: 1px solid var(--border); padding-top: .75rem; }
+.formula-form button[type="submit"]:enabled { background: var(--green); color: white; border-color: var(--green); }
+
+@media (max-width: 43rem) {
+  .formula-form { grid-template-columns: minmax(0, 1fr); }
+  .formula-picker { border-inline-start: none; padding-inline-start: 0; border-top: 1px solid var(--border); padding-top: .75rem; }
+}

@@ -136,7 +136,7 @@ test('Book と Page の子を発火元のペインに開き、親・階層・検
     expect(initial).toMatchObject({ revision: '1', short_summary: summary, overview_markdown: overview })
     expect(initial.body).not.toBeNull()
     const initialBody = initial.body!
-    expect(initialBody.schema_version).toBe(9)
+    expect(initialBody.schema_version).toBe(10)
     expect(initialBody['doc-root']).toMatchObject({
       type: 'section', heading: { level: 1, title: '本文' },
       children: [{ type: 'paragraph', children: [] }],
@@ -953,7 +953,7 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
   await button(toolbar, '傍点').click()
   await expect(first.locator('em')).toHaveText('生態観察')
   await ribbonTab(editor, '関数').click()
-  await expect(editor.getByText('登録された関数はありません', { exact: true })).toBeVisible()
+  await expect(editor.getByText('表のデータセルを1つ選択してください。', { exact: true })).toBeVisible()
   await ribbonTab(editor, '基本').click()
   await button(toolbar, '斜体').click()
   await button(toolbar, '小字').click()
@@ -1040,7 +1040,7 @@ test('1024×640 と狭幅で日本語 IME・書式・表・リンクを編集し
   await expect(savedTable.getByRole('columnheader', { name: '季節' })).toBeVisible()
   await expect(savedTable.getByRole('cell', { name: '秋' })).toBeVisible()
   await expect(reader.getByRole('link', { name: '観察資料' })).toHaveAttribute('href', external)
-  expect((await snapshot(page, receipt.entry.key)).body?.schema_version).toBe(9)
+  expect((await snapshot(page, receipt.entry.key)).body?.schema_version).toBe(10)
   await edit(page, '基本')
   await expect(bodyEditor(page).locator('p small').first()).toHaveText('生態観察')
   await view(page, title)
@@ -1094,7 +1094,7 @@ for (const { version, processed } of legacyReceipts) {
       ],
     }))
     const header = { metadata: { key: legacyTable.anchor }, settings: { header_position: 'first_row' as const } }
-    const migrated: EditableBody = { schema_version: 9, 'doc-root': {
+    const migrated: EditableBody = { schema_version: 10, 'doc-root': {
       ...root, children: [{ type: 'table', header, body: { rows: migratedRows } }],
     } }
     const previewTable = { type: 'table', header, body: { rows: migratedRows.map(row => ({
@@ -1109,7 +1109,7 @@ for (const { version, processed } of legacyReceipts) {
     const path = editPath(created.entry.key)
     const receiptPath = '/api/v1/documents/' + created.entry.key + '/edit-receipt'
     const receiptQuery = receiptPath + '?mode=update&request_id=' + command.payload.request_id
-    // Reproduce an existing receipt using a valid v9 request. The legacy command lives only in IndexedDB.
+    // Reproduce an existing receipt using a valid v10 request. The legacy command lives only in IndexedDB.
     if (processed) expect(await postDocument(page, path, 'update', { ...command.payload, body: migrated })).toBe(200)
     await page.evaluate(({ command, title }) => new Promise<void>((resolve, reject) => {
       const open = indexedDB.open('sousarc.editor.drafts')
@@ -1165,7 +1165,7 @@ for (const { version, processed } of legacyReceipts) {
     // The old request ID remains unclaimed if the previous save never reached the server.
     expect(await page.evaluate(async url => (await fetch(url)).status, receiptQuery)).toBe(processed ? 200 : 204)
     const saved = await snapshot(page, created.entry.key)
-    expect(saved.body?.schema_version).toBe(9)
+    expect(saved.body?.schema_version).toBe(10)
     expect(saved.body!['doc-root'].anchor).toBe(original.body!['doc-root'].anchor)
     expectNodeKeys(saved.body!['doc-root'], new Set())
     const savedTable = saved.body!['doc-root'].children[0]
@@ -2413,7 +2413,7 @@ test('水平線をボタンと記法で挿入し、保存・閲覧・再編集�
   await expect(body.locator('p')).toHaveText(['中間', '末尾'])
   await save(page, editPath(created.entry.key))
   const stored = (await snapshot(page, created.entry.key)).body!
-  expect(stored.schema_version).toBe(9)
+  expect(stored.schema_version).toBe(10)
   expect(stored['doc-root'].children.map(block => block.type)).toEqual(['horizontal_rule', 'paragraph', 'horizontal_rule', 'paragraph'])
   expectNodeKeys(stored['doc-root'], new Set())
   await view(page, title)

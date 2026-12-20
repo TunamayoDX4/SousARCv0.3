@@ -246,7 +246,7 @@
       "patch": {
         "operationId": "editNodes",
         "summary": "ノード操作を原子的に保存",
-        "description": "SSDF v9 の部分木を順番に編集します。新規ノードの key、節の anchor、表の header.metadata.key は省略するか、予約した仮IDを指定できます。置換では対象のキーを引き継ぎます。表の子配列は body.rows、行の子配列は cols、実セルのインライン配列は children です。dummy はキー・ハンドルを持ちません。バッチ終了時に表の結合座標を含む本文全体を検証します。画像参照は編集前の同じ文書にある画像UUIDを使用できます。",
+        "description": "SSDF v10 の部分木を順番に編集します。新規ノードの key、節の anchor、表の header.metadata.key は省略するか、予約した仮IDを指定できます。置換では対象のキーを引き継ぎます。表の子配列は body.rows、行の子配列は cols、通常セルのインライン配列は children です。関数セルは formula を持つ葉です。dummy はキー・ハンドルを持ちません。バッチ終了時に表の結合座標を含む本文全体を検証します。画像参照は編集前の同じ文書にある画像UUIDを使用できます。",
         "parameters": [
           {
             "name": "h",
@@ -2407,11 +2407,14 @@
       },
       "SSDF": {
         "type": "object",
-        "description": "SSDF v9 の名前付き文書。表や画像の有無にかかわらず schema_version は 9。全文では全永続キーが必須かつ文書内で一意です。",
+        "description": "SSDF v9 と v10 を読み取れます。新規作成と本文の保存は常に v10 です。既存の v10 本文を v9 で置換できません。全文の永続キーは文書内で一意です。関数セルは v10 のデータセル専用です。",
         "properties": {
           "schema_version": {
             "type": "integer",
-            "const": 9
+            "enum": [
+              9,
+              10
+            ]
           },
           "doc-root": {
             "$ref": "#/components/schemas/Node",
@@ -2446,7 +2449,21 @@
           "schema_version",
           "doc-root"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "schema_version": {
+              "const": 9
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "doc-root": {
+              "$ref": "#/components/schemas/LegacyNode"
+            }
+          }
+        }
       },
       "NodeKey": {
         "type": "string",
@@ -2467,7 +2484,7 @@
       },
       "Node": {
         "$ref": "#/components/schemas/EditNode",
-        "description": "SSDF v9 の永続キーを保持するノード。dummy は行の cols に含まれる座標のプレースホルダーで、単独の取得対象にはなりません。",
+        "description": "SSDF v9 / v10 の永続キーを保持するノード。dummy は行の cols に含まれる座標のプレースホルダーで、単独の取得対象にはなりません。",
         "not": {
           "properties": {
             "type": {
@@ -2573,7 +2590,10 @@
                           {
                             "properties": {
                               "type": {
-                                "const": "table_cell"
+                                "enum": [
+                                  "table_cell",
+                                  "function_cell"
+                                ]
                               }
                             }
                           }
@@ -2616,7 +2636,7 @@
       },
       "EditNode": {
         "type": "object",
-        "description": "SSDF v9 の部分木操作の入力。新規ノードの key、節の anchor、表の header.metadata.key は省略するか予約した仮IDを指定できます。dummy にはキーを指定できません。",
+        "description": "SSDF v10 の部分木操作の入力。新規ノードの key、節の anchor、表の header.metadata.key は省略するか予約した仮IDを指定できます。dummy にはキーを指定できません。",
         "properties": {
           "type": {
             "type": "string",
@@ -2631,6 +2651,7 @@
               "table",
               "table_row",
               "table_cell",
+              "function_cell",
               "dummy",
               "code_block",
               "horizontal_rule",
@@ -3029,6 +3050,18 @@
             "if": {
               "properties": {
                 "type": {
+                  "const": "function_cell"
+                }
+              }
+            },
+            "then": {
+              "$ref": "#/components/schemas/EditFunctionCell"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
                   "const": "dummy"
                 }
               }
@@ -3094,7 +3127,7 @@
           "body"
         ],
         "additionalProperties": false,
-        "description": "SSDF v9 の表。表のキーは header.metadata.key に置きます。body.rows の各行は dummy を含む同じ座標幅を持ち、結合が覆う座標を欠落なく表します。幅0・空表も可。"
+        "description": "SSDF v9 / v10 の表。表のキーは header.metadata.key に置きます。body.rows の各行は dummy を含む同じ座標幅を持ち、結合が覆う座標を欠落なく表します。幅0・空表も可。"
       },
       "EditTableMetadata": {
         "type": "object",
@@ -3158,7 +3191,10 @@
                     {
                       "properties": {
                         "type": {
-                          "const": "table_cell"
+                          "enum": [
+                            "table_cell",
+                            "function_cell"
+                          ]
                         }
                       }
                     }
@@ -3176,7 +3212,7 @@
           "cols"
         ],
         "additionalProperties": false,
-        "description": "cols は実セルと dummy の配列。実セルが1座標を占め、dummy の count が結合に覆われた座標数を表す。"
+        "description": "cols は table_cell、function_cell、dummy の配列です。実セルは1座標を占めます。dummy の count は結合に覆われた座標数です。"
       },
       "EditTableCell": {
         "type": "object",
@@ -3235,7 +3271,7 @@
           "children"
         ],
         "additionalProperties": false,
-        "description": "実セル。結合の面積は65,536以内。未指定の rowspan、colspan は1。children は段落と同じインライン配列。空セルは空配列で表し、改行はテキスト内の LF。"
+        "description": "通常セル。結合の面積は65,536以内。未指定の rowspan、colspan は1。children は段落と同じインライン配列。空セルは空配列で表し、改行はテキスト内の LF。"
       },
       "TableDummy": {
         "type": "object",
@@ -3258,7 +3294,7 @@
       },
       "ImageNode": {
         "type": "object",
-        "description": "SSDF v9 の画像。image はブロック専用、inline_image は段落・実セルの直下専用。同じ画像UUIDを複数のノードで参照できます。",
+        "description": "SSDF v9 / v10 の画像。image はブロック専用、inline_image は段落・実セルの直下専用。同じ画像UUIDを複数のノードで参照できます。",
         "properties": {
           "type": {
             "enum": [
@@ -4284,6 +4320,90 @@
         "required": [
           "metadata",
           "body"
+        ],
+        "additionalProperties": false
+      },
+      "LegacyNode": {
+        "description": "v9 本文で関数セルを認めないための追加条件。",
+        "properties": {
+          "type": {
+            "not": {
+              "const": "function_cell"
+            }
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/LegacyNode"
+            }
+          },
+          "body": {
+            "properties": {
+              "rows": {
+                "items": {
+                  "$ref": "#/components/schemas/LegacyNode"
+                }
+              }
+            }
+          },
+          "cols": {
+            "items": {
+              "$ref": "#/components/schemas/LegacyNode"
+            }
+          }
+        }
+      },
+      "EditFunctionCell": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "function_cell"
+          },
+          "key": {
+            "$ref": "#/components/schemas/EditNodeKey"
+          },
+          "rowspan": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65534,
+            "default": 1
+          },
+          "colspan": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 1
+          },
+          "formula": {
+            "$ref": "#/components/schemas/CellFormula"
+          }
+        },
+        "required": [
+          "type",
+          "formula"
+        ],
+        "additionalProperties": false,
+        "description": "v10 のデータセル専用です。見出しには配置できません。通常セルと同じ結合規則を使います。子要素、計算結果や診断は保存しません。"
+      },
+      "CellFormula": {
+        "type": "object",
+        "properties": {
+          "language_version": {
+            "type": "integer",
+            "const": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "UTF-8 で 4096 バイトまでの式原文。表参照は self または同じ文書の table(\"表キー\") です。",
+            "examples": [
+              "cell_offset(0, -1).number() * 2"
+            ]
+          }
+        },
+        "required": [
+          "language_version",
+          "source"
         ],
         "additionalProperties": false
       }

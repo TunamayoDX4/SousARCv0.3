@@ -6,6 +6,11 @@ import { TableSettingsWindow } from '../reader/TableDetailsWindow.tsx'
 import type { EditableBody } from '../reader/types.ts'
 import { dispatchBlockChange } from './blockDeletion.ts'
 import { FormatDialog } from './FormatDialog'
+import { FormulaCells, functionValueView } from './FormulaCells.tsx'
+import { FormulaDialog } from './FormulaDialog.tsx'
+import { functionTarget, type FunctionRequest } from './functionCells.ts'
+import { confirmFunctionLoss } from './functionClipboard.ts'
+import { cellStartSelection } from './tableCellContent.ts'
 import type { FormatRequest } from './formatActions.ts'
 import { sameClipboardTarget } from './editorClipboard.ts'
 import { revealEditorAnchor } from './blockFrames.ts'
@@ -53,9 +58,10 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
   initialBody, onChange, onAddBody, title, children }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const current = useRef({ initialBody, onChange })
-  const [editor, setEditor] = useState<{ state: EditorState; view: EditorView } | null>(null)
+  const [editor, setEditor] = useState<{ state: EditorState; view: EditorView; body: EditableBody } | null>(null)
   const handledAnchor = useRef<Props['anchorRequest']>(undefined)
   const [anchorMissing, setAnchorMissing] = useState(false)
+  const [formula, setFormula] = useState<FunctionRequest | null>(null)
   useLayoutEffect(() => { current.current = { initialBody, onChange } }, [initialBody, onChange])
   const hasBody = !!initialBody
   useLayoutEffect(() => {
@@ -63,28 +69,52 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
       setEditor(null)
       return
     }
-    const state = sessions.get(sessionId) ?? createEditorState(current.current.initialBody)
+    const cached = sessions.get(sessionId)
+    const state = cached ?? createEditorState(current.current.initialBody)
+    let body = cached ? docToBody(state.doc) : current.current.initialBody
     sessions.set(sessionId, state)
     const owner = host.current?.ownerDocument.defaultView
     if (owner) trackDeletedImages(owner)
     const view = new EditorView(host.current, {
-      state, nodeViews: { code_block: codeBlockView, image: imageBlockView, inline_image: inlineImageView },
+      state, nodeViews: { code_block: codeBlockView, image: imageBlockView, inline_image: inlineImageView,
+        function_value: functionValueView },
+      handleDOMEvents: {
+        dblclick(view, event) {
+          const cell = (event.target as Element)?.closest?.('td.function-cell')
+          if (!cell || !view.editable || view.composing) return false
+          event.preventDefault()
+          const selection = cellStartSelection(view.state.doc, view.posAtDOM(cell, 0) - 1)
+          if (!view.state.selection.eq(selection)) view.dispatch(view.state.tr.setSelection(selection))
+          setFormula(functionTarget(view.state))
+          return true
+        },
+      },
+      handleKeyDown(view, event) {
+        if (!view.editable || view.composing || event.isComposing || event.key !== 'Enter' ||
+            event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false
+        const target = functionTarget(view.state)
+        if (target?.source === undefined) return false
+        setFormula(target)
+        return true
+      },
       attributes: {
         class: 'reader-content richtext-body', role: 'textbox', 'aria-label': '本文', 'aria-multiline': 'true',
         'aria-description': '本文から移動するには、Esc の直後に Tab または Shift+Tab を押します。',
       },
       dispatchTransaction(this: EditorView, tr) {
         const view = this
-        if (view.isDestroyed) return
+        if (view.isDestroyed || !confirmFunctionLoss(view, tr)) return
         const previous = view.state
         const next = previous.apply(tr)
         view.updateState(next)
         if (sessions.get(sessionId) === previous) sessions.set(sessionId, next)
-        setEditor({ view, state: next })
-        if (previous.doc !== next.doc) current.current.onChange(docToBody(next.doc))
+        const changed = previous.doc !== next.doc
+        if (changed) body = docToBody(next.doc)
+        setEditor({ view, state: next, body })
+        if (changed) current.current.onChange(body)
       },
     })
-    setEditor({ view, state })
+    setEditor({ view, state, body })
     return () => { view.destroy() }
   }, [sessionId, hasBody])
 
@@ -94,16 +124,18 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
   const [tableSettings, setTableSettings] = useState<TableSettingsRequest | null>(null)
   const currentTableSettings = tableSettings && view && active && sameClipboardTarget(view, tableSettings.state) ? tableSettings : null
   const currentFormat = format && view && active && sameClipboardTarget(view, format.state) ? format : null
+  const currentFormula = formula && view && active && sameClipboardTarget(view, formula.state) ? formula : null
   const currentImage = image && view && active && sameClipboardTarget(view, image.state) ? image : null
   const restoreSelection = useRef(false)
   useLayoutEffect(() => {
     if (format && !currentFormat) setFormat(null)
+    if (formula && !currentFormula) setFormula(null)
     if (image && !currentImage) setImage(null)
     if (tableSettings && !currentTableSettings) setTableSettings(null)
-    const dialogOpen = !!(currentFormat || currentImage || currentTableSettings)
+    const dialogOpen = !!(currentFormat || currentFormula || currentImage || currentTableSettings)
     if (restoreSelection.current && !dialogOpen && active && view && !view.isDestroyed) view.focus()
     restoreSelection.current = dialogOpen
-  }, [active, format, currentFormat, image, currentImage, tableSettings, currentTableSettings, view])
+  }, [active, format, currentFormat, formula, currentFormula, image, currentImage, tableSettings, currentTableSettings, view])
 
   useLayoutEffect(() => {
     const surface = hasBody ? view?.dom : host.current
@@ -130,11 +162,19 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
 
   return <div className="richtext-editor" onKeyDownCapture={clearMissingAnchor} onPointerDownCapture={clearMissingAnchor}>
     <Toolbar state={editor?.state} view={view} title={title} settings={children} active={active}
-      openFormat={setFormat} openImage={setImage} linkContext={linkContext} revealBody={active && !!anchorRequest}>
+      openFormat={setFormat} openImage={setImage} openFormula={setFormula} linkContext={linkContext} revealBody={active && !!anchorRequest}>
       {hasBody ? <div className="richtext-stage" ref={host} />
         : <div className="editor-empty" ref={host}><p>本文はありません。</p>
             <button type="button" onClick={onAddBody}>本文を追加</button></div>}
     </Toolbar>
+    {editor && <FormulaCells {...editor} />}
+    {currentFormula && view && <FormulaDialog request={currentFormula} close={() => setFormula(null)}
+      apply={command => {
+        if (active && sameClipboardTarget(view, currentFormula.state) && view.editable && !view.composing) {
+          command(view.state, view.dispatch, view)
+        }
+        setFormula(null)
+      }} />}
     {currentFormat && view && <FormatDialog request={currentFormat} close={() => setFormat(null)}
       apply={command => {
         if (sameClipboardTarget(view, currentFormat.state)) command(view.state, view.dispatch, view)

@@ -43,7 +43,7 @@ pub(super) async fn post(
 
 pub(super) fn sample_body(text: &str) -> Document {
   from_mock(MONEY, &serde_json::to_vec(&json!({
-    "schema_version":9,"doc-root":{"type":"section","heading":{"level":1,"title":"文書内の題"},
+    "schema_version":10,"doc-root":{"type":"section","heading":{"level":1,"title":"文書内の題"},
       "children":[{"type":"paragraph","children":[{"type":"text","text":text}]}]}
   })).unwrap()).unwrap()
 }
@@ -109,6 +109,7 @@ async fn assert_writer_contract(store: SharedStore) {
   assert_eq!(initial.revision, "0");
   assert_eq!(initial.entry.title, "スプライト設定");
   let initial_doc = initial.body.as_ref().unwrap();
+  assert_eq!(initial_doc.schema_version(), 10);
   assert_eq!(
     serde_json::to_value(initial_doc).unwrap()["doc-root"]["heading"]
       ["title"],
@@ -966,4 +967,98 @@ async fn legacy_receipt_is_read_only_and_scoped_to_owner_and_target()
     StatusCode::BAD_REQUEST
   );
   assert_eq!(store.scan("documents/").await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn v9_promotes_only_on_body_writes_and_old_retries_cannot_erase_functions()
+ {
+  let store: SharedStore = Arc::new(Memory::default());
+  let owner = user("writer");
+  let ns = namespace(&owner);
+  let mut batch = Batch::default();
+  let ws = add_workshop(&mut batch, &owner, "WorkShop");
+  let book = entry(Kind::Book, "書名", Some(&ws));
+  let key = parse_key(&book.key).unwrap();
+  add_entry(&mut batch, ns, book.clone(), 0);
+  let mut original =
+    serde_json::to_value(sample_body("旧本文")).unwrap();
+  original["schema_version"] = json!(9);
+  let legacy: Document =
+    serde_json::from_value(original).unwrap();
+  let bytes = pack(&legacy).unwrap();
+  put(&mut batch, ns.body(key), bytes.clone());
+  assert!(store.commit(batch).await.unwrap());
+  let app = writer_app(&store, MAX_BYTES);
+  let path = format!("/documents/{key}/edit");
+  let title = change("0", Some("改題"), None);
+  let _: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &title).await)
+      .await;
+  let read: EditSnapshot<Document> =
+    msgpack(get(&app, &path, Some(&owner)).await).await;
+  assert_eq!(read.body.as_ref(), Some(&legacy));
+  assert_eq!(
+    store.get(&ns.body(key)).await.unwrap(),
+    Some(bytes)
+  );
+  assert_eq!(
+    store.get(&ns.working_body(key)).await.unwrap(),
+    None
+  );
+
+  let old = change("1", None, Some(legacy.clone()));
+  let receipt: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &old).await).await;
+  let promoted: EditSnapshot<Document> =
+    msgpack(get(&app, &path, Some(&owner)).await).await;
+  assert_eq!(
+    promoted.body,
+    Some(legacy.clone().into_current())
+  );
+  let formula = from_mock(&book.key, &serde_json::to_vec(&json!({
+    "schema_version":10, "doc-root":{"type":"section","heading":{"level":1,"title":"関数"},
+      "children":[{"type":"table","header":{"metadata":{},"settings":{}},
+        "body":{"rows":[{"type":"table_row","cols":[{"type":"function_cell",
+          "formula":{"language_version":1,"source":" 1 + 2 "}}]}]}}]}
+  })).unwrap()).unwrap();
+  let new =
+    change(&promoted.revision, None, Some(formula.clone()));
+  let latest: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &new).await).await;
+  let retry: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &old).await).await;
+  assert_eq!(retry, receipt);
+  let stale =
+    change(&latest.revision, None, Some(legacy.clone()));
+  assert_eq!(
+    post(&app, &path, Some(&owner), &stale).await.status(),
+    StatusCode::BAD_REQUEST
+  );
+  let final_body: EditSnapshot<Document> =
+    msgpack(get(&app, &path, Some(&owner)).await).await;
+  assert_eq!(final_body.body, Some(formula));
+  assert_eq!(final_body.revision, latest.revision);
+
+  let create = CreatePage {
+    short_summary: None,
+    overview_markdown: None,
+    parent_key: book.key.clone(),
+    request_id: Uuid::now_v7().to_string(),
+    id: None,
+    title: "旧端末から新規作成".into(),
+    body: legacy.clone(),
+  };
+  let child: SaveReceipt =
+    msgpack(post(&app, "/pages", Some(&owner), &create).await)
+      .await;
+  let created: EditSnapshot<Document> = msgpack(
+    get(
+      &app,
+      &format!("/documents/{}/edit", child.entry.key),
+      Some(&owner),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(created.body, Some(legacy.into_current()));
 }

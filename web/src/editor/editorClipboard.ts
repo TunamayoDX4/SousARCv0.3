@@ -5,6 +5,7 @@ import { applyLinkPaste, linkPasteHandler, pasteUnlinkedLabel, type LinkPasteHan
 import { tableRange } from './tableSelection.ts'
 import { schema } from './schema.ts'
 import { cellAtPosition } from './tableModel.ts'
+import { canCopyFunctions, copyFunctionValues, handleFunctionDrop, replaceSelectedFunctions } from './functionClipboard.ts'
 import { inlineCellSlice, rejectedTableSlice } from './tableClipboard.ts'
 import type { ClipboardOperation } from './editorMenuConfig.ts'
 import type { TableAxis, TableAxisActions, TableAxisTarget } from './tableAxisActions.ts'
@@ -41,6 +42,21 @@ export const editorClipboardGuard = new Plugin({
     }
   },
   props: {
+    transformCopied: copyFunctionValues,
+    handleDrop: handleFunctionDrop,
+    handleKeyDown(view, event) {
+      if (event.isComposing || !['Backspace', 'Delete'].includes(event.key)) return false
+      const tr = replaceSelectedFunctions(view.state)
+      if (!tr) return false
+      view.dispatch(tr.scrollIntoView())
+      return true
+    },
+    handleTextInput(view) {
+      // The atom itself is read-only. Typing must never splice text into its expression.
+      const { selection } = view.state
+      return selection.$from.parent.type === schema.nodes.function_cell ||
+        !!tableRange(selection)?.area.rect.cells.some(s => s.cell.type === schema.nodes.function_cell)
+    },
     transformPasted(slice, view, plain) {
       plainPastes.set(view, plain)
       return slice
@@ -59,6 +75,11 @@ export const editorClipboardGuard = new Plugin({
       const cellTarget = rectangle || fromCell
       const inline = cellTarget ? inlineCellSlice(slice) : null
       if (inline && (inline === rejectedTableSlice || !inline.size)) return true
+      const overwrite = inline && replaceSelectedFunctions(state, inline)
+      if (overwrite) {
+        view.dispatch(overwrite.setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView())
+        return true
+      }
       // An inline image cannot be fitted into a heading, caption or code block.
       if ($from.sameParent($to) && $from.parent.isTextblock &&
           !$from.parent.type.contentMatch.matchType(schema.nodes.inline_image)) {
@@ -148,7 +169,12 @@ export class EditorClipboard {
     const slice = axis ? this.actions.copy(this.view, axis.target, axis.axis, request.operation === 'cut') :
       state.selection.empty ? null : (tableRange(state.selection) ?? state.selection).content()
     // A rectangle crossing a merged cell deliberately has an empty slice.
-    if (!slice || slice.size <= 0) return null
+    if (!slice || slice.size <= 0) { this.cancel(); return null }
+    if (!canCopyFunctions(slice, this.view)) {
+      this.cancel()
+      this.notice('関数セルの計算結果を表示してから、もう一度お試しください。')
+      return null
+    }
     const { dom, text } = this.view.serializeForClipboard(slice)
     return { html: dom.innerHTML, text }
   }
@@ -160,7 +186,7 @@ export class EditorClipboard {
     if (request.axis) this.actions.remove(this.view, request.axis.target, request.axis.axis)
     else {
       const { state } = this.view
-      const tr = state.tr.setSelection(tableRange(state.selection) ?? state.selection).deleteSelection()
+      const tr = replaceSelectedFunctions(state) ?? state.tr.setSelection(tableRange(state.selection) ?? state.selection).deleteSelection()
       this.view.dispatch(tr.scrollIntoView().setMeta('uiEvent', 'cut'))
     }
   }
@@ -219,7 +245,7 @@ export class EditorClipboard {
     this.pending = request
     if (isWrite(operation)) {
       const data = this.serialize(request)
-      if (!data) { this.cancel(); return }
+      if (!data) return
       try {
         await navigator.clipboard.write([new ClipboardItem({
           'text/html': new Blob([data.html], { type: 'text/html' }),
@@ -268,7 +294,7 @@ export class EditorClipboard {
     const write = request ?? { state: this.view.state, operation: event.type === 'copy' ? 'copy' : 'cut' }
     this.pending = write
     const payload = this.serialize(write)
-    if (!payload) { this.cancel(); return }
+    if (!payload) return
     try {
       data.setData('text/html', payload.html)
       data.setData('text/plain', payload.text)

@@ -8,6 +8,7 @@ import { applyPickedLink } from './editorLinkPaste.ts'
 import { canInsertImage, type OpenImage } from './imageActions.ts'
 import type { LinkPickerContext } from './linkPicker.ts'
 import { formatStatus, type OpenFormat } from './formatActions.ts'
+import { functionTarget, type FunctionRequest } from './functionCells.ts'
 import { schema } from './schema.ts'
 import { clearTableFeedback, tableFeedback } from './tableFeedback.ts'
 import { isTableCellSelection } from './tableNavigation.ts'
@@ -74,9 +75,10 @@ function navigateControls(event: KeyboardEvent, controls: ToolbarControl[]) {
   return next
 }
 
-export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext, openFormat, openImage }: {
+export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext, openFormat, openImage, openFormula }: {
   state?: EditorState; view?: EditorView; title: string; settings: ReactNode; children: ReactNode; revealBody?: boolean
   active: boolean; linkContext?: LinkPickerContext; openFormat: OpenFormat; openImage: OpenImage
+  openFormula?: (request: FunctionRequest) => void
 }) {
   const id = useId()
   const [selectedId, setSelectedId] = useState(basicTab.id)
@@ -393,6 +395,10 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
         case 'link': return !!link?.canApply
         case 'format': return !!formats[index]?.enabled
         case 'image': return canInsertImage(state)
+        case 'formula': {
+          const target = functionTarget(state)
+          return !!openFormula && !!target && (target.source !== undefined) === control.edit
+        }
       }
     })
     const tabStop = available[focusedIndex] ? focusedIndex : available.indexOf(true)
@@ -452,6 +458,10 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
             else if (control.kind === 'link') open(control.internal)
             else if (control.kind === 'image') {
               if (view) openImage({ state: view.state, action: 'insert' })
+            }
+            else if (control.kind === 'formula') {
+              const target = view && functionTarget(view.state)
+              if (target) openFormula?.(target)
             }
             else if (state) openFormat({ state, format: control.format })
           }}>
@@ -534,8 +544,9 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
       {toolbarTabs.filter(tab => !tab.panel).map(tab => <div key={tab.id} role="tabpanel" id={`${id}-panel-${tab.id}`}
         aria-labelledby={`${id}-tab-${tab.id}`} hidden={tab.id !== activeId}
         tabIndex={tab.id === activeId && tabCommands.tabStop === -1 ? 0 : undefined}>
-        {tab.id === activeId && (tabCommands.content ??
-          <div className="richtext-toolbar-empty">{tab.id === 'functions' ? '登録された関数はありません' : null}</div>)}
+        {tab.id === activeId && tabCommands.content}
+        {tab.id === activeId && tab.id === 'functions' && (!state || !functionTarget(state)) &&
+          <span className="richtext-toolbar-empty">表のデータセルを1つ選択してください。</span>}
       </div>)}
     </div>
     {feedback && <div className="richtext-table-feedback">

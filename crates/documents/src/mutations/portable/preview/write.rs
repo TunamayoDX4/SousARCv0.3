@@ -92,8 +92,14 @@ impl<'a> Changes<'a> {
     let new = matches!(item.action, Action::Add | Action::Copy);
     let result = item.result.as_ref().ok_or(INVALID)?;
     let previous = self.catalog.entry(id).cloned();
-    let changed = new
-      || Some(result) != item.current.as_ref()
+    // item.current has the same reader-link normalization as the result.
+    // The original, unnormalized current is only for removing old index rows.
+    let comparable = item.current.as_ref();
+    let write_body = new
+      || comparable.is_none_or(|old| !same_body(old, result));
+    let changed = write_body
+      || comparable
+        .is_none_or(|old| !same_metadata(old, result))
       || !item.added_tags.is_empty();
     for &tag in &item.added_tags {
       let target = self.tags.get(&tag).ok_or(INVALID)?;
@@ -147,15 +153,13 @@ impl<'a> Changes<'a> {
       result.short_summary.as_deref(),
       result.overview_markdown.as_deref(),
     )?;
-    let revision = self
-      .catalog
-      .version(id)
+    let previous_version = self.catalog.version(id);
+    let revision = previous_version
       .revision
       .checked_add(1)
       .context("document version exhausted")?;
     let limit = self.service.max_bytes;
-    let body = result.body.clone();
-    if let Some(body) = &body {
+    if let Some(body) = &result.body {
       self.used.extend(
         body
           .image_keys()
@@ -163,8 +167,14 @@ impl<'a> Changes<'a> {
           .filter(|k| self.images.contains(k)),
       );
     }
+    let body = if write_body {
+      result.body.clone().map(|doc| doc.into_current())
+    } else {
+      None
+    };
     let (working, packed, index_writes) = blocking(move || {
-      let old = current.and_then(|c| c.body);
+      let old =
+        current.filter(|_| write_body).and_then(|c| c.body);
       let writes = index::replacement(
         namespace,
         id,
@@ -182,7 +192,8 @@ impl<'a> Changes<'a> {
       // An explicit removal must hide a baseline body as well.
       let version = WorkingVersion {
         revision,
-        has_working_body: true,
+        has_working_body: write_body
+          || previous_version.has_working_body,
       };
       Ok((
         encode(&WorkingEntry { row, version })?,
@@ -196,10 +207,12 @@ impl<'a> Changes<'a> {
       .batch
       .writes
       .push((namespace.working_entry(id), Some(working)));
-    self
-      .batch
-      .writes
-      .push((namespace.working_body(id), packed));
+    if write_body {
+      self
+        .batch
+        .writes
+        .push((namespace.working_body(id), packed));
+    }
     self.events.push(DocumentEvent {
       event_id: Uuid::now_v7().to_string(),
       request_id: String::new(),

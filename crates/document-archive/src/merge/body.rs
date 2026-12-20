@@ -2,7 +2,7 @@ use super::{Hash, Merge, diff::MAX_BYTES, hash, order};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sousarc_ssdf::{Document, SCHEMA_VERSION};
+use sousarc_ssdf::Document;
 use std::{
   borrow::Cow,
   collections::{BTreeMap, BTreeSet},
@@ -53,8 +53,8 @@ impl Body<Value> {
     })
   }
 
-  fn validate(self) -> Result<Document> {
-    let mut value = json!({"schema_version": SCHEMA_VERSION});
+  fn validate(self, version: u8) -> Result<Document> {
+    let mut value = json!({"schema_version": version});
     value["doc-root"] = self.root.into_value();
     if !self.metadata.is_null() {
       value["metadata"] = self.metadata;
@@ -181,6 +181,8 @@ fn text(fields: &Value) -> Cow<'_, str> {
           "cols",
           "children",
           "text",
+          "formula",
+          "source",
           "alt",
           "element_description",
           "links",
@@ -221,6 +223,8 @@ impl Merge<'_> {
         if take { incoming } else { current }.cloned(),
       );
     };
+    let version =
+      left.schema_version().max(right.schema_version());
     let left = Body::read(left)?;
     let right = Body::read(right)?;
     let metadata = self.field(
@@ -254,7 +258,7 @@ impl Merge<'_> {
     } else {
       self.block(base, left, right)?
     };
-    Body { metadata, root }.validate().map(Some)
+    Body { metadata, root }.validate(version).map(Some)
   }
 
   fn block(

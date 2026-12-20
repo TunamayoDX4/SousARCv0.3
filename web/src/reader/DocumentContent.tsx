@@ -4,7 +4,11 @@ import type { ImageSettings } from '../images/types.ts'
 import { ImageFigure } from '../images/ImageFigure'
 import { documentLink, type OpenDocumentLink } from './documentLink'
 import { headerAt, isTableHeader, layoutTable } from './tableGrid.ts'
-import { boxLabels, type BlockNode, type DocumentBody, type InlineNode, type TableCell } from './types.ts'
+import { boxLabels, type BlockNode, type DocumentBody, type InlineNode, type RealTableCell } from './types.ts'
+import { useFormulaResults } from '../functions/useFormulaResults.ts'
+import { resultInlines, type Evaluation } from '../functions/values.ts'
+
+const Calculated = createContext<Evaluation>({})
 
 const DocumentNavigation = createContext<OpenDocumentLink | undefined>(undefined)
 
@@ -34,7 +38,7 @@ function renderText(text: string): ReactNode {
     <Fragment key={index}>{index > 0 && <br />}{line}</Fragment>)
 }
 
-function renderInline(nodes: InlineNode<boolean>[]): ReactNode {
+export function renderInline(nodes: InlineNode<boolean>[]): ReactNode {
   return nodes.map((node, index) => {
     switch (node.type) {
       case 'inline_image': return <DocumentImage key={node.key ?? index} settings={node} inline />
@@ -57,24 +61,38 @@ function renderInline(nodes: InlineNode<boolean>[]): ReactNode {
   })
 }
 
+export function FormulaContent({ evaluation, cellKey }: { evaluation: Evaluation; cellKey: string }) {
+  const value = evaluation.results?.[cellKey]
+  if (evaluation.failed || (evaluation.results && !value)) return <span className="formula-error">再計算できません</span>
+  if (!value) return <span className="formula-pending" aria-label="計算中">…</span>
+  if (value.kind === 'error') return <span className="formula-error">{value.message}</span>
+  return <>{renderInline(resultInlines(value))}</>
+}
+
+function CalculatedCell({ cellKey }: { cellKey: string }) {
+  return <FormulaContent evaluation={useContext(Calculated)} cellKey={cellKey} />
+}
+
 function renderTable(node: Extract<BlockNode<boolean>, { type: 'table' }>, tabId: string | number) {
   const { metadata, settings } = node.header
   const position = settings.header_position ?? 'none'
   const layout = layoutTable(node.body.rows.map(row =>
-    row.cols.filter((cell): cell is TableCell<boolean> => cell.type === 'table_cell')), cell => cell)
+    row.cols.filter((cell): cell is RealTableCell<boolean> => cell.type !== 'dummy')), cell => cell)
   const id = `reader-anchor-${tabId}-${metadata.key}`
   const headerId = (row: number, col: number) => `${id}-header-${row}-${col}`
   const rows = layout.byRow.map((owners, row) => (
     <tr key={row}>
       {owners.map(({ cell, col, rowspan, colspan }) => {
         const spans = { rowSpan: rowspan, colSpan: colspan }
-        if (isTableHeader(position, row, col)) {
+        if (cell.type === 'table_cell' && isTableHeader(position, row, col)) {
           return <th key={col} id={headerId(row, col)} {...spans} scope={position === 'first_row' ? 'col' : 'row'}>
             {renderInline(cell.children)}
           </th>
         }
         const header = headerAt(layout, position, row, col)
-        return <td key={col} {...spans} headers={header && headerId(header.row, header.col)}>{renderInline(cell.children)}</td>
+        return <td key={col} {...spans} headers={header && headerId(header.row, header.col)}>
+          {cell.type === 'function_cell' ? <CalculatedCell cellKey={cell.key} /> : renderInline(cell.children)}
+        </td>
       })}
     </tr>
   ))
@@ -138,9 +156,12 @@ function renderBlock(node: BlockNode<boolean>, tabId: number | string): ReactNod
 export function DocumentContent({ body, tabId, onDocumentLink, archivePreview = false }: {
   body: DocumentBody<boolean>; tabId: number | string; onDocumentLink?: OpenDocumentLink; archivePreview?: boolean
 }) {
+  const evaluation = useFormulaResults(body)
   return <DocumentNavigation.Provider value={onDocumentLink}>
     <ArchivePreview.Provider value={archivePreview}>
-      <div className="reader-content">{renderBlock(body['doc-root'], tabId)}</div>
+      <Calculated.Provider value={evaluation}>
+        <div className="reader-content">{renderBlock(body['doc-root'], tabId)}</div>
+      </Calculated.Provider>
     </ArchivePreview.Provider>
   </DocumentNavigation.Provider>
 }

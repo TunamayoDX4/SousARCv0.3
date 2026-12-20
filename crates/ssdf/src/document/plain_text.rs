@@ -193,8 +193,11 @@ pub(super) fn row_text(
   cols
     .iter()
     .filter_map(|cell| match cell {
-      Cell::TableCell { children, .. } => {
+      Cell::Inline { children, .. } => {
         Some(cell_text(children, render_inline))
+      }
+      Cell::Function { formula, .. } => {
+        Some(single_line_text(&formula.source))
       }
       Cell::Dummy { .. } => None,
     })

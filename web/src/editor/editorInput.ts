@@ -121,7 +121,7 @@ function enter(view: EditorView, intent: EnterIntent) {
   if (isTableCellSelection(selection)) {
     if (!singleCell(selection)) return true
     if (intent === 'enter' || intent === 'shift-enter') moveTableRow(view, intent === 'shift-enter' ? -1 : 1)
-    else if (selection instanceof TextSelection) {
+    else if (selection instanceof TextSelection && $from.parent.type !== n.function_cell) {
       view.dispatch(hardBreak(state).scrollIntoView())
     } else if (selection instanceof NodeSelection && selection.node.type === n.inline_image) {
       const tr = state.tr.insert(selection.to, n.hard_break.create())
