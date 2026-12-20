@@ -1,5 +1,34 @@
 # Web版の検証結果
 
+<a id="document-transfer"></a>
+## 文書のダウンロード・アップロード（2026年12月20日）
+
+統合コード `f57ede48e8946dcaf7a7d368ec9572dc8ec5f50b`。[操作方法と実装方針](document-transfer.md) ・ [Orca 分担](orca.md#document-transfer)
+
+| 対象 | 実行内容と結果 |
+| --- | --- |
+| ファイル形式、マージ、保存、認証、中継 | `cargo test --locked --workspace --no-fail-fast` で698件成功、失敗0件、既定の除外16件。[形式の11件](../../crates/document-archive/src/codec/tests.rs)と[マージの14件](../../crates/document-archive/src/merge/tests.rs)、[保存と失効の3件](../../crates/documents/src/tests_portable.rs)、[画像転送の8件](../../crates/images/src/catalog/transfer/tests.rs)を含む。 |
+| PostgreSQL 18 | 上記の除外のうち PostgreSQL 用11件を使い捨てデータベースに分離して追加実行し全件成功。通知処理のプロセス再起動、文書の移動や複製、画像容量、保存契約を含む。 |
+| Web と SSDF | `npm --prefix web run typecheck:test`、`npm --prefix web test` の602件、`cargo xtask dev-build` が成功。`cargo xtask test-wasm` で既存7本文、結合表、リンク、装飾と画像の Rust → WASM → ProseMirror → WASM 往復と保存要求のバイト一致を確認した。 |
+| [文書転送 E2E](../../web/tests/e2e/document-transfer.spec.ts) | Chromium で `npm --prefix web run test:e2e -- document-transfer.spec.ts --workers=2` を実行。Fjall 6件と PostgreSQL 6件の計12件成功。 |
+| メニューの回帰試験 | `reader-actions.spec.ts` と `context-menu.spec.ts` の24件、`library-menu.spec.ts` の5件が Fjall プロジェクトで成功。 |
+| 静的検査 | `cargo fmt --all -- --check`、`cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings` と `git diff --check` が成功。 |
+
+### 実ファイルで確認した内容
+
+[試験環境](../../web/tests/e2e/harness.ts#L172)でコンテンツ提供サーバーと権威サーバーを分けて起動し、HTTPS の localhost の空きポートを使用した。既存の8443番の環境は変更していない。
+
+- 別 WorkShop に移した Book を WYSIWYG で編集し、再ダウンロードした。元の Book で別の見出しと同一段落を編集して競合を発生させ、見出しは元の編集、段落はアップロード側を選んだ。再送と再読み込みでも変更が重複しないことを確認した。
+- 子孫 Page と Book タグの維持、Workshop タグの除外・Book タグ化・反映、Global タグの再利用、Page と Tag の単独追加を確認した。
+- 別環境の別所有者へ画像入り Page を移し、表と折りたたみを含む全参照と原本バイト列を比較した。プレビューでは画像取得要求が発生しなかった。
+- 旧 ZIP の拒否、取り消したプランの失効、同名で別の来歴を持つ Book の別名追加と表示 ID の連番化を確認した。
+
+S3 互換ストレージの切替と辞書データを使う既存3件は未実施。通知用の子プロセスは再起動試験から実行し、単独では実行していない。画像の実ブラウザー試験にはローカルストレージを使用した。
+
+### コード地図
+
+`graphify update .` で10,747ノードと29,017辺に更新した。変更した Rust・TypeScript・TSX・クレートのマニフェストを収録し、参照先が欠けた辺は0件。独立した `[package]` がないルートの仮想ワークスペース `Cargo.toml` は既存と同じ0ノードの警告が出た。CSS は解析対象外のため表示と操作をブラウザー試験で確かめた。
+
 <a id="xtask-safety"></a>
 ## xtask の設定値の保持と画面遷移（2026年12月20日）
 

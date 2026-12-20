@@ -1,5 +1,21 @@
 # Orca Run 台帳
 
+<a id="document-transfer"></a>
+## 文書のダウンロード・アップロード（2026年12月20日）
+
+Run `run_b1893bc34901`。親が [転送形式と Rust・Web の共通契約](document-transfer.md)、共通型と依存ロックを `68089a07911ddf4d2426f260e533549d41352d3b` に定めた。全担当の子 Worktree でこの基点からのコミットを確認した。起動時の指定と実効値は全件で一致し、エージェントは Codex、推論強度は high。下表のモデルも指定・実効ともに同じ。
+
+| 担当 | Task | Dispatch | 子 Worktree | モデル | 受入コミット | 親の取り込み |
+| --- | --- | --- | --- | --- | --- | --- |
+| 形式・検証 | `task_607f8d29ed9d` | `ctx_4062c888bd95` | `doc-xfer-codec-b189` | `gpt-6.3-astra` | `33db98339dfff5573db76d37f8bf83851adeb627` | `d5f2ab7` |
+| 構造マージ | `task_664a8b9809e5` | `ctx_447ed35fef2e` | `doc-xfer-merge-b189` | `gpt-6.3-astra` | `dea318f1eb6a90e1896e33fdd4b6db67a6a56456` | `16a0ab2` |
+| 画像転送 | `task_1caf2e41e832` | `ctx_cc528b36b162` | `doc-xfer-images-b189` | `gpt-6.3-astra` | `cfda9e56e7027f4c4097ad27f2ed783947ae8e4f` | `43c1870` |
+| Web 画面 | `task_6051e6128f23` | `ctx_abc4ddd155f3` | `doc-xfer-web-b189` | `gpt-6.3-astra` | `4afd186ebe67e7f27d905bffca891f5a0e6aba3a` | `66ea3ab` |
+| 中継 | `task_e61dea7f9b3f` | `ctx_10e8b806396e` | `doc-xfer-proxy-b189` | `gpt-6.2-sol` | `46676e18877f2b346393c2e1ea863f517f38b816` | `bac09e5` |
+| ブラウザー試験 | `task_c924f931053c` | `ctx_becb0190d096` | `doc-xfer-e2e-b189` | `gpt-6.3-astra` | `46861475013c4b667c98db70679232589918ef2d` | `14afd94` |
+
+親は SSDF の画像・リンク参照の再対応と上限処理を `f3719a2`、収集・候補照合・プレビュー・一括確定を `d6ba405`、Web 連携と試験の調整を `f57ede48e8946dcaf7a7d368ec9572dc8ec5f50b` に統合した。形式とマージの単体試験、画像の予約・回収試験、実ファイルを使った2種類のデータベースでの往復、既存メニューの挙動を [統合した版で検証](verification.md#document-transfer)した。
+
 <a id="xtask-safety"></a>
 ## 設定値の保持とメニューの遷移（2026年12月20日）
 
