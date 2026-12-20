@@ -282,3 +282,22 @@ fn stored_oversized_legacy_overview_is_readable_and_searchable_in_full()
   assert!(read.html.contains("&lt;b&gt;&amp;#32;&lt;/b&gt;"));
   assert!(!read.html.contains("<b>"));
 }
+
+#[test]
+fn archive_links_preserve_markdown_and_literal_urls() {
+  let url = "https://localhost:8443/?read=owner%2Fbook%2Fpage";
+  let tpl = "##  観測 ##\r\n\r\n[直](<TARGET>  '説明') と [資料][ref]\r\n\r\n[ref]: TARGET\r\n\r\n`[例](VERBATIM)`\r\n";
+  let source =
+    tpl.replace("TARGET", url).replace("VERBATIM", url);
+  let expected = tpl
+    .replace("TARGET", &format!("sarcdoc:{NEW}"))
+    .replace("VERBATIM", url);
+  assert_eq!(
+    sousarc_ssdf::redirect_overview(
+      &source,
+      &BTreeMap::new(),
+      &[(url.into(), NEW.parse().unwrap())].into()
+    ),
+    expected
+  );
+}

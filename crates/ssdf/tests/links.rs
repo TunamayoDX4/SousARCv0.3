@@ -211,3 +211,32 @@ fn fresh_and_table_documents_accept_explicit_links_without_rekeying()
     assert_eq!(cleared["metadata"]["links"], json!([]));
   }
 }
+
+#[test]
+fn archive_links_resolve_only_allowlisted_reader_urls() {
+  let other =
+    "https://elsewhere.example/?read=author%2Fbook%2Fpage";
+  let mut source = body(9);
+  source["metadata"] = json!({"links":[{"href":READER_URL,"label":"参照"},{"href":other}]});
+  let mut document: Document =
+    serde_json::from_value(source).unwrap();
+  let urls =
+    [(READER_URL.to_string(), SOURCE.parse().unwrap())].into();
+  document
+    .remap_references(
+      &Default::default(),
+      &Default::default(),
+      &urls,
+    )
+    .unwrap();
+  document
+    .remap_links(
+      &[(SOURCE.parse().unwrap(), COPY.parse().unwrap())]
+        .into(),
+    )
+    .unwrap();
+  let links = document.explicit_links();
+  assert_eq!(links[0].href, format!("sarcdoc:{COPY}"));
+  assert_eq!(links[0].label.as_deref(), Some("参照"));
+  assert_eq!(links[1].href, other);
+}

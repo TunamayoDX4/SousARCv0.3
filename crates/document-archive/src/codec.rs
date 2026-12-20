@@ -36,6 +36,20 @@ use zstd::zstd_safe;
 #[cfg(test)]
 mod tests;
 
+/// Distinguish configured size bounds from malformed input at the HTTP edge.
+#[derive(Debug)]
+pub struct LimitExceeded(&'static str);
+
+impl std::fmt::Display for LimitExceeded {
+  fn fmt(
+    &self,
+    f: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    write!(f, "{} limit exceeded", self.0)
+  }
+}
+impl std::error::Error for LimitExceeded {}
+
 const MAGIC: &[u8; 8] = b"SARCDOC\0";
 const HEADER: usize = MAGIC.len() + 1 + 1 + 4 + 32;
 
@@ -50,7 +64,7 @@ fn kind_code(kind: Kind) -> u8 {
 fn check_count(entries: usize, images: usize) -> Result<()> {
   ensure!(
     entries + images <= MAX_ENTRIES,
-    "archive count limit exceeded"
+    LimitExceeded("archive count")
   );
   Ok(())
 }
@@ -163,7 +177,7 @@ impl Layout {
     ensure!(
       part.length <= MAX_BYTES - self.stored
         && part.expanded <= MAX_BYTES - self.expanded,
-      "archive size limit exceeded"
+      LimitExceeded("archive size")
     );
     self.stored += part.length;
     self.expanded += part.expanded;
@@ -174,7 +188,7 @@ impl Layout {
     ensure!(
       HEADER + manifest_len
         <= MAX_BYTES - self.stored.max(self.expanded),
-      "archive size limit exceeded"
+      LimitExceeded("archive size")
     );
     Ok(HEADER + manifest_len + self.stored)
   }
@@ -332,7 +346,7 @@ pub fn read(
   {
     ensure!(
       part.expanded <= max_document_bytes,
-      "document size limit exceeded"
+      LimitExceeded("document size")
     );
     layout.accept(part)?;
   }
@@ -343,7 +357,7 @@ pub fn read(
     );
     ensure!(
       image.data.length <= max_image_bytes,
-      "image size limit exceeded"
+      LimitExceeded("image size")
     );
     layout.accept(&image.data)?;
   }
