@@ -1,0 +1,217 @@
+# SousARC v0.2 から v0.3 への機能棚卸し
+
+本文を読み書きする基本操作、結合表、画像、文書ツリー、検索は既に利用できる。移行時は、[現行の転送画面](../../../web/src/reader/TransferDialog.tsx#L91) が [旧 ZIP を拒否する](../../../web/tests/e2e/document-transfer.spec.ts#L273) 点に注意したい。脚注、名前付きの値、言語別の本文、Story は、単純に表示文字列へ変換すると往復編集に必要な情報を失う。まず変換できない要素を列挙して原文を残し、参照先の同一性を確かめてから変換するのがよい。
+
+**133 項目の内訳**　実装済み 33、代替済み 17、部分実装 43、未実装 36、移行対象外 1、要確認 3。編集操作を細かく分け、新版で増えた操作も含むため、この件数は旧版との互換率を表さない。
+
+**調査範囲**　v0.2 は `e83d23b56a26c438b2436c1d40a625e4568b19c7`、v0.3 は `6e05b35e3af79247eeaecec891c95d84185220ad`。旧版欄はすべて v0.2 リポジトリ内のパスと行番号。新版欄は v0.3 のソースまたはテストへのリンク。実装とテスト記述の静的照合であり、実機や配備先での動作は未検証。旧版は提供形態や設定で入口が異なる。
+
+**判定の読み方**　実装済みはその操作を確認、部分実装は一部の操作や提供面のみ、代替済みは別の手段で目的を達成できるもの。未実装は該当する型、画面、処理、テストの探索範囲で経路を確認できなかったもの。移行対象外は合意により再現しない動作、要確認は提供条件や互換要件を確定できないもの。管理コマンド、API、変換処理はその提供面で評価し、利用画面の操作と区別した。独立モックは含めない。
+
+**見積もりと順序は提案**　小は局所変更か回帰確認、中は複数画面や保存処理の変更、大はデータ構造や権限、複数実行環境に及ぶ変更。①は保存・復元と識別子、②は日常の編集・参照、③は横断機能や互換変換、④は提供形態の判断後。実装済みの行は残る確認の規模を示す。各行の矢印は前提から次の候補を示し、リリース時期を約束しない。
+
+## 編集の入口、入力支援、保存
+
+| 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
+|---|---|---|---|---|
+| 本文の編集 | WYSIWYG で表や本文を直し再度開く `tests/browser/markdown-editor-visual.spec.js:30` | [本文エディタ](../../../web/src/editor/RichTextEditor.tsx#L52) で編集し、IME 入力から保存・閲覧まで扱う [狭幅試験](../../../web/tests/e2e/editor.spec.ts#L908) | 実装済み | 小、入力環境に依存 → ① IME 回帰 |
+| 原文と表示の切替 | 計算セルからも Markdown 原文に切り替える `tests/browser/markdown-editor-visual.spec.js:68` | 本文は構造化した [SSDF v9](../../../web/src/reader/types.ts#L151) を編集。全文の原文切替は編集画面で未確認 [初期化](../../../web/src/editor/RichTextEditor.tsx#L66) | 部分実装 | 大、往復できない構造がある → ③ 対応要素の定義 |
+| 記法による入力 | 見出し、箇条書き、区切りを Markdown で書く `crates/sousarc-document/src/document/tests.rs:266` `crates/sousarc-document/src/document/parser/block.rs:32` | 行末の Enter で見出し、リスト、水平線を変換し取り消せる [条件](../../../web/src/editor/editorInput.ts#L29) [水平線](../../../web/tests/e2e/editor.spec.ts#L2389) | 代替済み | 小、変換条件に依存 → ② 貼付時との差を案内 |
+| 原文の色分け・折り畳み | ソースを強調し設定を保存 `tests/browser/markdown-editor.spec.js:21` | コードブロックを個別編集。本文全体の構文表示や折り畳み設定は基本リボンにない [操作一覧](../../../web/src/editor/toolbarTabs.json#L6) [言語](../../../web/tests/e2e/code-block.spec.ts#L182) | 部分実装 | 中、原文表示が前提 → ③ 対象を限定 |
+| 記号の自動閉じ・重ね掛け | 選択して記号を重ね、段階的に取り消す `tests/browser/markdown-editor-keyboard.spec.js:32` | 装飾コマンドと Undo を使用。原文での記号補完は未確認 [操作](../../../web/src/editor/toolbarTabs.json#L2) | 代替済み | 小、選択の保持が前提 → ② キー案内 |
+| 補完からの設定 | 入力途中に候補を開き、設定や入れ子の引数を修正 `tests/browser/markdown-directive-completion.spec.js:182` `tests/browser/markdown-directive-completion.spec.js:281` | 基本リボンのキー列は使えるが、関数タブのコマンドは空 [キー列](../../../web/tests/e2e/editor.spec.ts#L1963) [定義](../../../web/src/editor/toolbarTabs.json#L46) | 部分実装 | 中、引数の型に依存 → ② 式エディタ内の候補 |
+| 保存と再送 | 前面の編集を Ctrl+S で保存 `tests/browser/workspace.spec.js:151` | 編集中の Ctrl／Command+S に対応し、作成の二重送信を抑止、保存中の追記を次版に残す [キー](../../../web/src/editor/DocumentEditor.tsx#L143) [再送](../../../web/tests/e2e/editor.spec.ts#L631) [追記](../../../web/tests/e2e/editor.spec.ts#L704) | 実装済み | 小、要求識別子に依存 → ① 再送試験 |
+| タブと下書き | タブ切替で未保存本文と履歴を維持 `tests/browser/tab-split.spec.js:921` | 同一文書の別下書きを復元し、ログアウトで消去 [複数タブ](../../../web/tests/e2e/draft-store.spec.ts#L32) [消去](../../../web/tests/e2e/editor.spec.ts#L520) | 実装済み | 小、認証と保存先に依存 → ① 利用者切替 |
+| 競合と再接続 | 別タブの更新後に破棄または未保存のマージを選ぶ `tests/browser/workspace.spec.js:3208` `tests/browser/workspace.spec.js:3287` | 競合を確認して最新版へ適用。旧版同様の自動通知と差分統合は別途確認 [競合](../../../web/tests/e2e/editor.spec.ts#L602) | 部分実装 | 中、版と草稿に依存 → ① 同一箇所の衝突確認 |
+| 編集と閲覧の位置同期 | 分割した双方の原文位置を連動 `tests/browser/markdown-position-sync.spec.js:13` | ペイン別に読み位置を復元。双方向の連動は未確認 [独立位置](../../../web/tests/e2e/ui.spec.ts#L777) [移動要求](../../../web/src/editor/RichTextEditor.tsx#L57) | 部分実装 | 中、節キーと選択位置に依存 → ② 任意の同期 |
+| 要約と概要 | 補足欄に要約と Markdown 概要を入力 `tests/browser/markdown-metadata.spec.js:293` | 文字量と検索代表文が保存に追従。概要は独自の Markdown 設定で解析 [表示](../../../web/tests/e2e/editor.spec.ts#L2200) [設定](../../../crates/ssdf/src/overview.rs#L44) | 実装済み | 小、概要の許可記法に依存 → ① 上限確認 |
+| メニュー・キー操作 | キーボードでメニューを開き、編集中の Undo 履歴を維持 `tests/browser/responsive-context-menu.spec.js:20` | キーボードとポインターで階層メニューを開き、対象セルを確認して操作 [キー](../../../web/tests/e2e/context-menu.spec.ts#L37) [セル](../../../web/tests/editor-context-menu.test.ts#L131) | 実装済み | 小、フォーカスに依存 → ② 閉じた後の選択復元 |
+| 任意メタデータ | 構造化 GUI と YAML 境界で入出力 `tests/browser/markdown-metadata.spec.js:267` `crates/sousarc-document/src/document/metadata.rs:985` | 本文メタデータの明示リンクと固定の説明欄のみを確認 [保存型](../../../crates/ssdf/src/document.rs#L58) [説明](../../../web/src/reader/types.ts#L19) | 部分実装 | 大、任意の入れ子型に依存 → ③ 原文保全と変換規則 |
+
+## 段落、装飾、Markdown 拡張
+
+| 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
+|---|---|---|---|---|
+| 改行と段落 | 単一改行と空行を区別 `tests/browser/workspace.spec.js:1497` | 段落内改行と段落分割を保存して再読込 [編集](../../../web/tests/e2e/editor.spec.ts#L1607) [表示](../../../web/src/reader/DocumentContent.tsx#L31) | 実装済み | 小、改行表現に依存 → ① 混在確認 |
+| 強調と打消し | 強調、太字、取消線、行内コードを指定 `tests/browser/markdown-editor-keyboard.spec.js:38` | 強調・太字・斜体・小さい文字・打消し・コードを選択 [選択](../../../web/src/editor/toolbarTabs.json#L15) [描画](../../../web/src/reader/DocumentContent.tsx#L42) | 実装済み | 小、装飾の入れ子に依存 → ① 併用確認 |
+| 下線・挿入・ハイライト | 下線、挿入、マークを区別 `crates/sousarc-document/src/document/tests.rs:1281` | 背景色で強調可能。下線、挿入、意味を持つマークは本文型にない [行内型](../../../web/src/reader/types.ts#L100) | 部分実装 | 中、装飾の意味に依存 → ② 変換表 |
+| 上付き・下付き | 指数、化学式、補足行の文字位置を指定 `crates/sousarc-document/src/document/tests.rs:1283` `crates/sousarc-document/src/document/tests.rs:1304` | small は文字サイズの指定。上下位置は描画分岐にない [表示](../../../web/src/reader/DocumentContent.tsx#L46) | 未実装 | 中、行高さに依存 → ② 装飾型 |
+| 伏せ字・絵文字 | 隠した文字を開く、短縮名から絵文字を表示 `crates/sousarc-document/src/document/tests.rs:1286` `tests/browser/markdown-extensions.spec.js:274` | 通常文字は表示できるが、行内の開示や短縮名展開はない [描画](../../../web/src/reader/DocumentContent.tsx#L37) | 未実装 | 中、開示状態と変換に依存 → ③ 分けて検討 |
+| 数式の表記 | 行内・独立数式を識別して出力 `crates/sousarc-document/src/document/tests.rs:1290` `crates/sousarc-document/src/document/tests.rs:1338` | コードとして文字を表示可能。数式専用の区別は未確認 [行内](../../../web/src/reader/types.ts#L100) [ブロック](../../../web/src/reader/types.ts#L137) | 未実装 | 中、出力形式に依存 → ③ 原文保持 |
+| 文字色と背景 | 色指定を選択し再編集 `tests/browser/document-colors.spec.js:128` | 文字色と背景色を選び、表内でリンクやルビと併用。ルビは新版で確認した追加操作 [選色](../../../web/tests/e2e/v7-editor.spec.ts#L359) [保存](../../../web/tests/e2e/v7-editor.spec.ts#L430) | 実装済み | 小、色表現に依存 → ① 変換確認 |
+| 名前付き色・色見本 | Book と利用者の名前付き色を参照し、色見本を挿入 `tests/browser/document-colors.spec.js:95` `crates/sousarc-document/src/document/expression.rs:53` | 色値は保持するが、パレットへの参照や色見本ノードはない [行内形式](../../../crates/ssdf/src/document.rs#L395) [色検証](../../../crates/ssdf/src/document.rs#L585) | 部分実装 | 中、色の所有者に依存 → ③ 固定色と追従の区別 |
+| 箇条書きと番号 | リストを構造化して索引化 `crates/sousarc-document/src/document/tests.rs:655` | 階層の上げ下げ、入れ子の削除、Undo に対応 [階層](../../../web/tests/e2e/editor.spec.ts#L1810) [復元](../../../web/tests/e2e/editor-tab.spec.ts#L270) | 実装済み | 小、項目キーに依存 → ① 多段確認 |
+| タスクリスト | チェック状態を持つ項目を解析 `crates/sousarc-document/src/document/parser/list.rs:43` | 概要の解析設定にはあるが本文のリストには状態がない [概要](../../../crates/ssdf/src/overview.rs#L49) [本文](../../../web/src/reader/types.ts#L143) | 部分実装 | 中、項目の保存型に依存 → ② 本文へ追加 |
+| 定義リスト | 用語と説明を対にして装飾 `crates/sousarc-document/src/document/tests.rs:1318` | 本文のブロック型に用語・説明の対がない [種類](../../../crates/ssdf/src/document.rs#L284) | 未実装 | 中、構造と外部出力に依存 → ③ 対の表現 |
+| 引用・注意枠 | 複数段落の引用と表題付きアラートを使う `crates/sousarc-document/src/document/tests.rs:1308` | 引用と種類別の枠で表示 [描画](../../../web/src/reader/DocumentContent.tsx#L118) [種類](../../../web/src/reader/types.ts#L95) | 代替済み | 小、種類対応に依存 → ① 表題の確認 |
+| 独自ブロックと引用記法 | 警告ブロック内のタスクを表示し、引用と空白なしの大なり記号を区別 `crates/sousarc-document/src/document/tests.rs:609` `crates/sousarc-document/src/document/tests.rs:1500` | 警告枠は挿入できるが、本文の行末変換に旧ブロックや引用の記法はない [種類](../../../web/src/reader/types.ts#L95) [変換](../../../web/src/editor/editorInput.ts#L40) | 部分実装 | 中、記法の境界に依存 → ③ 取込時の判定 |
+| テンプレートの表示 | HEEx の断片をエスケープしてコードで表示 `crates/sousarc-document/src/document/tests.rs:1484` | 一般のコードとして文字を表示できる。専用の自動識別は未確認 [コード](../../../web/src/reader/DocumentContent.tsx#L42) | 代替済み | 小、原文の保持に依存 → ① 実行しないことを確認 |
+| 折り畳み | 表題、初期開閉を補完から指定 `tests/browser/markdown-collapse-completion.spec.js:42` | 挿入した枠の設定を変更して開閉 [編集](../../../web/tests/e2e/v7-editor.spec.ts#L396) [初期値](../../../web/src/reader/DocumentContent.tsx#L119) | 実装済み | 小、入れ子に依存 → ① 再読込 |
+| 演出用パスワード | 平文の合言葉で折り畳みを開示 `crates/sousarc-document/src/document/collapse.rs:19` | 表題と初期状態のみ。旧機能も認可には使えない [折り畳み](../../../web/src/reader/types.ts#L140) | 未実装 | 中、公開時の見せ方に依存 → ④ 演出の要否 |
+| コードブロック | 言語付きフェンスで記載 `crates/sousarc-document/src/document/tests.rs:1313` | 言語選択、字下げ、履歴、IME 中の Tab に対応 [操作](../../../web/tests/e2e/code-block.spec.ts#L165) [履歴](../../../web/tests/e2e/editor.spec.ts#L1547) | 実装済み | 小、言語設定に依存 → ① 空白の維持 |
+| 脚注の定義と参照 | 名前付き注を再参照し、行内注と初出順で番号付け `crates/sousarc-document/src/document/tests.rs:1367` `crates/sousarc-document/src/document/tests.rs:1448` | 本文の行内型に注の参照、ルートに定義一覧がない [本文](../../../crates/ssdf/src/document.rs#L39) [行内](../../../crates/ssdf/src/document.rs#L395) | 未実装 | 大、複数の参照元と採番に依存 → ② 注の識別子 |
+| 脚注の移動・検索 | 注から戻り、注内の表・リストを索引化 `crates/sousarc-document/src/document/render.rs:511` `crates/sousarc-document/src/document/tests.rs:1388` | 通常の節・表の描画と検索のみ。注専用の往復は未確認 [描画](../../../web/src/reader/DocumentContent.tsx#L100) [検索](../../../web/src/reader/types.ts#L85) | 未実装 | 大、注の保存が前提 → ③ 戻り先と検索範囲 |
+
+## 見出し、リンク、表
+
+| 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
+|---|---|---|---|---|
+| 見出し階層 | 論理階層を保って節を移動、開閉 `tests/browser/document-heading-styles.spec.js:42` `crates/sousarc-document/src/document/tests.rs:393` | H1〜H6 を節として保存、本文を開閉。見出し自体は文字列 [構造](../../../web/src/reader/types.ts#L113) [表示](../../../web/src/reader/DocumentContent.tsx#L102) | 実装済み | 小、節キーに依存 → ① 同名の節 |
+| 本棚のアウトライン | 本棚で見出しを開き、編集中の位置へ飛ぶ `tests/browser/bookshelf-heading-outline.spec.js:761` | リンク先選択には見出しツリーがある。本棚の常設アウトラインは未確認 [選択](../../../web/src/editor/LinkOutline.tsx#L111) [本棚](../../../web/src/reader/Navigation.tsx#L155) | 部分実装 | 中、節一覧に依存 → ② 読み書き双方の移動 |
+| 内部リンク | Book・Page・Tag とアンカーをリンク `crates/sousarc-document/src/document/tests.rs:889` `crates/sousarc-document/src/document/tests.rs:939` | 文書と見出しをコピー、貼付、移動。内部形式は sarcdoc と節キー [操作](../../../web/tests/e2e/document-links.spec.ts#L192) [形式](../../../web/src/reader/documentLink.ts#L1) | 代替済み | 中、旧 URI の対応に依存 → ① 変換表 |
+| 検索補完 | 文字抜けでも候補を探し、節を絞る `tests/browser/markdown-directive-completion.spec.js:334` `tests/browser/markdown-link-outline.spec.js:7` | 内部リンク検索で文書・節と検索方式を選ぶ。旧入力中の候補順位は未確認 [挿入](../../../web/tests/e2e/link-picker.spec.ts#L28) [切替](../../../web/tests/e2e/link-picker.spec.ts#L210) | 代替済み | 小、検索設定に依存 → ② 類似候補の確認 |
+| 外部リンクと Wiki 記法 | 通常、参照定義、自動、Wiki 形式を識別 `crates/sousarc-document/src/document/markdown.rs:44` `crates/sousarc-document/src/document/tests.rs:1466` | HTTP(S) と URL 貼付を扱う。旧 Wiki 記法や定義の原形は保持しない [判定](../../../web/src/reader/documentLink.ts#L17) [貼付](../../../web/tests/e2e/link-paste.spec.ts#L18) | 部分実装 | 中、許可 URL に依存 → ① ラベル保存 |
+| リンク先のプレビュー | 参照元の上で Ctrl を押して内容を確認 `tests/browser/document-directives.spec.js:241` `tests/browser/document-languages.spec.js:364` | 通常リンクはそのまま移動し、原稿の概要は別途プレビューできる。Ctrl で参照先を読む経路は未確認 [操作](../../../web/src/reader/DocumentContent.tsx#L19) [概要](../../../web/src/editor/DescriptionFields.tsx#L89) | 未実装 | 中、閲覧権限と版に依存 → ② 遷移前の確認 |
+| リンク切れ修復 | Book 全体を診断し、該当箇所へ移動 `tests/browser/export-relations.spec.js:603` | 削除済み節を通知し個別に修復できる。Book 単位の診断画面は未確認 [通知](../../../web/tests/e2e/link-guards.spec.ts#L94) [修復](../../../web/tests/e2e/link-picker.spec.ts#L210) | 部分実装 | 中、リンク索引に依存 → ② 一括診断 |
+| 表の作成・行列操作 | 右クリックで表作成、行列の挿入・削除・コピー `sousarc-static-doc/portal/visual-editor-menu.js:23` | 挿入と編集タブ、別文書への行の挿入・取消がある [挿入](../../../web/src/editor/toolbarTabs.json#L34) [行コピー](../../../web/tests/e2e/editor.spec.ts#L2013) | 実装済み | 小、列数に依存 → ① 異幅表 |
+| 見出し行と非表示 | ヘッダなしと値を隠す指定を使い分ける `tests/browser/markdown-tables.spec.js:68` | 先頭行・先頭列・なし。値を隠して残す設定はない [設定](../../../web/src/reader/types.ts#L120) [編集](../../../web/tests/e2e/editor.spec.ts#L1192) | 部分実装 | 中、隠した値の扱いに依存 → ① 漏出防止 |
+| 結合と解除 | 縦横に結合し、不正形を診断 `crates/sousarc-document/src/document/table/tests.rs:29` `tests/browser/markdown-tables.spec.js:78` | 結合・解除、警告、HTML 表貼付、代表値保護に対応 [結合](../../../web/tests/e2e/editor.spec.ts#L1192) [貼付](../../../web/tests/e2e/editor.spec.ts#L1272) | 実装済み | 小、代表セルに依存 → ① 不正形の確認 |
+| 幅、高さ、揃え | 列揃え、折返し、縦横のはみ出しを指定 `tests/browser/markdown-tables.spec.js:31` `tests/browser/markdown-tables.spec.js:49` | 表はフォーカス可能な領域に表示。保存設定はヘッダ方向のみ [領域](../../../web/src/reader/DocumentContent.tsx#L82) [設定](../../../crates/ssdf/src/document/table.rs#L70) | 部分実装 | 中、表示幅と保存型に依存 → ③ 表示設定 |
+| 表名と説明 | 先頭セルの設定で表名を付ける `tests/browser/markdown-directive-completion.spec.js:697` | 表の ID、表示名、説明を編集し表題と連動 [保存](../../../web/tests/e2e/table-v9.spec.ts#L87) [保存型](../../../crates/ssdf/src/document/table.rs#L43) | 代替済み | 中、名前重複に依存 → ① ID 割当 |
+| セル内編集 | セルに直接入力し、装飾を保持 `tests/browser/markdown-editor-visual.spec.js:143` `crates/sousarc-document/src/document/table/tests.rs:184` | 範囲の文字にリンクを付け、改行やインライン画像を保存 [範囲](../../../web/tests/e2e/editor.spec.ts#L1302) [画像](../../../web/tests/e2e/table-v9.spec.ts#L208) | 実装済み | 小、行内列に依存 → ① 空セルと複合装飾 |
+| 値だけのコピーと貼付 | 表の切り取り、貼り付け、値のコピーを使い分ける `sousarc-static-doc/portal/visual-editor-menu.js:19` | 書式なし貼り付けと結合を保護する行列の切り取りがある。式の結果だけをコピーする操作は未確認 [貼付](../../../web/tests/e2e/editor.spec.ts#L2100) [結合](../../../web/tests/e2e/editor.spec.ts#L2150) | 部分実装 | 中、式と表示値の分離に依存 → ② 値のコピー |
+| 表のキーボード操作 | 長い表で左右へスクロール `tests/browser/markdown-tables.spec.js:31` | 閲覧領域にフォーカスでき、編集中は Tab で結合セルを一度ずつ通過 [領域](../../../web/src/reader/DocumentContent.tsx#L85) [編集](../../../web/tests/e2e/editor-tab.spec.ts#L59) | 部分実装 | 小、閲覧時のキー動作に依存 → ② 横長表を確認 |
+| 行へのリンク | 表の行をリンクしてプレビュー、移動 `tests/browser/workspace.spec.js:1559` | 節・表のアンカーを保持。閲覧時の行にはリンク用の ID がなく、旧行への移動は未確認 [出力](../../../crates/ssdf/src/document/v9_tests.rs#L51) [行](../../../web/src/reader/DocumentContent.tsx#L68) | 部分実装 | 中、行の同一性に依存 → ② 行キーの公開範囲 |
+
+## 参照、再利用、計算
+
+判定は現行実装を対象とする。移行案では、旧 Markdown の構文をそのまま実行しない。参照の設計は `references.md`、計算の設計は `functions.md` に分ける。
+
+| 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
+|---|---|---|---|---|
+| 本文中の旧式 | 予約した二重波括弧を解析し、コードや予約外は原文表示 `crates/sousarc-document/src/document/tests.rs:52` `crates/sousarc-document/src/document/tests.rs:182` | 行末変換と通常文字の描画に式実行はない [入力](../../../web/src/editor/editorInput.ts#L29) [表示](../../../web/src/reader/DocumentContent.tsx#L41) | 移行対象外 | 小、原文保持に依存 → ① 非実行の試験 |
+| 輸出 | 選択文字に名前を付け取消・再実行 `tests/browser/markdown-directive-completion.spec.js:51` | SSDF に輸出定義は未確認。旧 export 関数は復活させない [メタデータ](../../../crates/ssdf/src/document.rs#L58) | 未実装 | 大、範囲と ID に依存 → ② 参照タブで行・ブロック |
+| 輸入 | reference の候補から輸出を選んで表示 `tests/browser/document-directives.spec.js:11` `crates/sousarc-document/src/document/tests.rs:13` | 通常リンクは移動用。値の追従表示はない [リンク](../../../web/src/reader/DocumentContent.tsx#L19) | 未実装 | 大、輸出 ID と権限に依存 → ② SSDF の輸入 |
+| 取寄に近い操作 | 指定文書をスニペットで掲載。任意の非輸出範囲の同一性維持は旧ディレクティブで未確認 `crates/sousarc-document/src/document/expression.rs:45` | 節やノードを外部 API で読めるが本文に追従挿入する UI はない [節取得](../../../crates/ssdf/src/document/external.rs#L460) [本文](../../../web/src/reader/types.ts#L137) | 未実装 | 大、再識別に依存 → ② 新提案の取寄 |
+| スニペット | 最大行数、改行、見出し表示を選択して独立挿入 `tests/browser/document-directives.spec.js:191` | 本文のブロックに埋込先がない [ブロック](../../../crates/ssdf/src/document.rs#L284) | 未実装 | 大、依存解決と表示制限に依存 → ③ 埋込表示 |
+| 目次の埋込 | 対象と初期展開を指定して再編集 `tests/browser/markdown-directive-completion.spec.js:403` | REST・MCP の見出し索引と選択 UI はあるが、埋込ブロックはない [索引](../../../web/tests/e2e/browsing.spec.ts#L46) [種類](../../../web/src/reader/types.ts#L137) | 部分実装 | 中、節一覧に依存 → ② 参照タブから挿入 |
+| 逆参照 | 輸出を参照した文書を一覧から開く `tests/browser/export-relations.spec.js:64` | 通常リンクの逆方向探索はある。輸出単位の一覧は未確認 [索引](../../../crates/documents/src/index/links.rs#L334) [周辺関係](../../../web/tests/e2e/external-api-options.spec.ts#L369) | 部分実装 | 中、輸出 ID に依存 → ③ 利用箇所の一覧 |
+| 計算セルの編集 | 計算結果と原文を切り替え、未保存の変更を反映 `tests/browser/markdown-editor-visual.spec.js:39` | 通常セルはインライン列で関数タブは空 [セル](../../../crates/ssdf/src/document.rs#L532) [リボン](../../../web/src/editor/toolbarTabs.json#L46) | 未実装 | 大、型検証と履歴に依存 → ① 明示的な関数セル |
+| 現在位置・セル参照 | 行列番号、見出し、相対・絶対位置、見出し名で値を参照 `crates/sousarc-document/src/document/expression.rs:64` `tests/browser/markdown-directive-completion.spec.js:234` | 結合表を展開して描画するが、値を参照する式はない [配置](../../../web/src/reader/DocumentContent.tsx#L60) [セル](../../../web/src/reader/types.ts#L129) | 未実装 | 大、論理座標に依存 → ② セル参照と変換 |
+| 名前付き表・パス | UUID やパスで別文書の表を指定 `tests/browser/markdown-directive-completion.spec.js:589` `tests/browser/document-directives.spec.js:504` | 表検索から移動可能。パスから UUID を得る旧式や動的な表参照はない [検索](../../../web/tests/e2e/table-v9.spec.ts#L357) [セル](../../../crates/ssdf/src/document.rs#L532) | 部分実装 | 大、改名・権限に依存 → ③ 安定 ID の利用 |
+| 表の検索式 | 見出しや方向、前方一致、未一致時の値を指定 `tests/browser/document-directives.spec.js:505` `tests/browser/markdown-directive-completion.spec.js:634` | 詳細検索とセル内の検索式は別機能。後者の処理は未確認 [詳細検索](../../../web/tests/e2e/table-v9.spec.ts#L357) [関数](../../../web/src/editor/toolbarTabs.json#L46) | 未実装 | 大、型と走査上限に依存 → ④ 必要性の再評価 |
+
+**新提案の境界**　先に WYSIWYG の関数セルを対象とし、通常セルの置換は式エディタで確認して確定する。キャンセルまたは一度の Undo で復元する。通常へ戻すと式の原文を残す。関数セルには通常の文章や画像を混在させない。行列数、四則演算、剰余は新しい計算候補で、旧版の現在位置とは区別する。`cell_ref(self, 0, 1).inner()` は現在の表の 1 行目 2 列目を指し、装飾、リンク、画像を含むインライン列を返す。見出しを除くデータ行・列を 0 始まりで数える。相対指定は `cell_offset`、文字列化と数値化は `.text()` と `.number()` を使う。将来のインライン関数とセルは数値、文字列、インライン列に限定し、外部の表や節を返すのはブロック関数のみとする。確定前に分かる型違いを止め、後発エラーは式を残してその場に示す。
+
+**参照の前提**　行は段落内の選択範囲。輸入は輸出 ID から、取寄は元文書を変えずに非輸出範囲や要素から取得する。再取得・開き直しで追従し、同一性が曖昧なら再選択する。通常閲覧は既存 API とブラウザ WASM、外部 REST・MCP・一括出力はサーバーでも解決できるように Rust 処理を共有し、各依存先で権限を確認する。
+
+## 本棚、文書種別、タグ、作業画面
+
+| 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
+|---|---|---|---|---|
+| 作業単位と新規作成 | 本棚やメニューから Book、Page を作成 `tests/browser/workspace.spec.js:234` `tests/browser/workspace.spec.js:69` | 空のツリーで WorkShop、Book、子 Page を順に作れる [初期作成](../../../web/tests/e2e/library-menu.spec.ts#L202) [追加](../../../web/tests/e2e/editor.spec.ts#L114) | 実装済み | 小、親 ID に依存 → ① 初回操作 |
+| 本棚の表示 | 枝の開閉を記憶し、統計・コンパクト表示を利用 `tests/browser/bookshelf-disclosure.spec.js:56` `tests/browser/workspace.spec.js:433` `tests/browser/workspace.spec.js:234` | 枝の開閉と範囲選択はある。旧統計と表示切替はナビで未確認 [操作](../../../web/src/reader/Navigation.tsx#L92) [開閉](../../../web/src/reader/Navigation.tsx#L139) | 部分実装 | 小、集計範囲に依存 → ② 表示項目を選別 |
+| 並べ替え | 本棚や本文の一覧をポインターとキーで移動 `tests/browser/workspace.spec.js:3095` | 複数選択、キー移動、並べ替え保存と競合処理に対応 [複数](../../../web/tests/e2e/tree-move.spec.ts#L133) [競合](../../../web/tests/e2e/editor.spec.ts#L249) | 実装済み | 小、順序の版に依存 → ① 同時操作 |
+| 移動と複製 | 文書を貼り付け、本棚と表示を更新 `tests/browser/workspace.spec.js:4011` | 別 Book へ枝を移し、別 WorkShop へ複製。衝突時は一括中止 [衝突](../../../web/tests/e2e/tree-move.spec.ts#L147) [複製](../../../web/tests/e2e/library-menu.spec.ts#L96) | 実装済み | 小、子孫 ID と付与タグに依存 → ① 再送 |
+| 削除と復元 | 開いている Page や配下の枝を削除 `tests/browser/workspace.spec.js:960` `crates/sousarc-workspace-service/src/tests.rs:992` | 削除対象を確認し削除済み一覧から復元。復元は新版で確認 [確認](../../../web/tests/e2e/reader-actions.spec.ts#L256) [復元](../../../web/tests/e2e/library-menu.spec.ts#L149) | 実装済み | 小、削除印に依存 → ① 子孫の復元 |
+| パンくず、子、関連文書 | 親と子の表示をたどり、一覧から開く `tests/browser/workspace.spec.js:1977` `tests/browser/workspace.spec.js:2308` `tests/browser/tab-split.spec.js:141` | 親・タグへの移動と子ページ・関連文書の 3 形式の一覧 [移動](../../../web/tests/e2e/ui.spec.ts#L233) [子](../../../web/tests/e2e/document-collection.spec.ts#L12) [関連](../../../web/tests/e2e/document-collection.spec.ts#L119) | 実装済み | 小、ペイン表示に依存 → ② 狭幅 |
+| 発見経路の制御 | 本棚、子、タグ一覧から隠し検索には残す `tests/browser/workspace.spec.js:74` | 文書ヘッダーと一覧型に該当フラグなし [項目](../../../web/src/reader/types.ts#L9) [ヘッダー](../../../web/src/reader/types.ts#L24) | 未実装 | 中、検索と表示の分離が前提 → ③ 個別設定 |
+| タグ作成・付与 | Book・Page の選択欄で検索・作成、未保存 Book とまとめて保存 `tests/browser/tag-scopes.spec.js:20` `tests/browser/tag-scopes.spec.js:104` | 付与可能な範囲で検索し作成。未保存 Book と同時確定する導線は未確認 [選択](../../../web/tests/e2e/editor.spec.ts#L2336) [候補](../../../web/tests/e2e/editor-tag-search.spec.ts#L54) | 部分実装 | 中、新規 Book の確定に依存 → ② まとめて作成 |
+| タグ本文・範囲 | Local Tag の本文を編集し範囲を変更、Local Beta は Global 公開を隠す `tests/browser/document-languages.spec.js:313` `tests/browser/tag-scopes.spec.js:206` | Book・WorkShop Local の本文を保存、Global は保護し複製可能。User Local とは範囲が異なる [編集](../../../web/tests/e2e/editor.spec.ts#L391) [保護](../../../web/tests/e2e/editor.spec.ts#L422) [複製](../../../web/tests/e2e/library-menu.spec.ts#L300) | 代替済み | 中、所有者と共有範囲に依存 → ① 変換先の選択 |
+| タグ範囲の変更 | Global の一覧取得と範囲変更の事前確認・適用を API で分ける `sousarc-server/src/web/tag_api.rs:26` | 転送先で範囲を変更し、Global は Local に複製できる。既存タグのその場での昇格は未確認 [転送](../../../web/tests/e2e/document-transfer.spec.ts#L247) [複製](../../../web/tests/e2e/library-menu.spec.ts#L300) | 部分実装 | 中、既存の付与関係に依存 → ③ 変更の影響を表示 |
+| タブ・分割・復元 | タブを分割し、位置と比率を保存 `tests/browser/tab-split.spec.js:410` `tests/browser/tab-split.spec.js:639` | 四辺分割、タッチ移動、同一利用者の復元に対応 [移動](../../../web/tests/e2e/ui.spec.ts#L635) [分割](../../../web/tests/e2e/ui.spec.ts#L687) [復元](../../../web/tests/e2e/ui.spec.ts#L371) | 実装済み | 小、画面幅に依存 → ② 狭幅で復元 |
+| 設定と小窓 | 設定ツリーの下書き、適用、ツールの切離し `tests/browser/settings-tree.spec.js:14` `tests/browser/tab-split.spec.js:956` | 設定項目を移動して入力を保持。背景を編集できる小窓あり、全ツールのタブ化は未確認 [設定](../../../web/tests/e2e/options.spec.ts#L193) [小窓](../../../web/tests/e2e/window-widget.spec.ts#L34) | 部分実装 | 中、フォーカスと保存に依存 → ③ 共通化 |
+| 辞書項目 | Book を選び読みを入力し、頭文字・Book 別に開く `tests/browser/workspace.spec.js:1279` `sousarc-static-doc/portal/renderers/workspace.js:347` `sousarc-static-doc/portal/main.js:14179` | 文書種別は Book・Page・Tag。検索用の形態素辞書に執筆用項目を登録する画面はない [種別](../../../web/src/reader/types.ts#L9) [解析用](../../../crates/lindera/src/lib.rs#L61) | 未実装 | 大、項目 ID と読み順に依存 → ③ 辞書の保存先 |
+| Story・章 | Story と章を作成し章一覧を開く `tests/browser/workspace.spec.js:2863` `tests/browser/workspace.spec.js:2901` | 文書ツリーに専用種別や章の操作はない [種別](../../../web/src/reader/types.ts#L9) [枝](../../../web/src/reader/Navigation.tsx#L155) | 未実装 | 大、親子関係に依存 → ③ 章構造の保全 |
+| Plot・Prod | 章内の Plot と Prod を別々に編集・保存、空の Plot の削除後は章へ戻る `tests/browser/workspace.spec.js:2905` `tests/browser/workspace.spec.js:2923` `tests/browser/workspace.spec.js:1052` | Page は編集可能だが対になる原稿や空稿の遷移は未確認 [種別](../../../web/src/reader/types.ts#L9) [編集対象](../../../web/src/reader/types.ts#L158) | 未実装 | 大、章と対の ID に依存 → ③ 相互移動 |
+| 関係図 | 対象とフィルターを選んで Mermaid 図を描き、描画を中止 `tests/browser/mermaid-diagram.spec.js:419` `tests/browser/mermaid-diagram.spec.js:1407` | リンクの双方向探索は API にある。web の閲覧・編集に図の生成画面なし [探索](../../../web/tests/e2e/external-api.spec.ts#L760) [画面構成](../../../web/src/reader/Reader.tsx#L489) | 部分実装 | 大、関係データと描画上限に依存 → ③ 絞り込みと出力 |
+
+## 画像と検索
+
+| 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
+|---|---|---|---|---|
+| 画像の登録 | 画像管理から登録し、複数ドロップ時に各説明を入力 `sousarc-static-doc/portal/main.js:15151` `tests/browser/private-asset-descriptions.spec.js:285` | 複数選択とドロップ、進捗、中止、再送に対応 [入力](../../../web/src/images/ImageUpload.tsx#L195) [再試行](../../../web/tests/e2e/images.spec.ts#L358) | 実装済み | 小、容量と再送に依存 → ① 二重計上確認 |
+| 画像の管理と権限 | 管理画面で説明を変更し、使用量を見る `tests/browser/private-asset-descriptions.spec.js:225` `tests/browser/private-asset-descriptions.spec.js:318` | 説明、改名、削除、容量上限、他人への配信拒否を確認 [説明](../../../web/src/images/ImageLibraryFields.tsx#L13) [API](../../../web/tests/e2e/image-api.spec.ts#L28) [配信](../../../web/tests/e2e/images.spec.ts#L247) | 実装済み | 小、所有者と版に依存 → ① 競合確認 |
+| 挿入と説明 | 画像リンクに共通説明を使い、縮小版を参照 `tests/browser/private-asset-descriptions.spec.js:24` `crates/sousarc-document/src/document/tests.rs:1228` | 共通説明と要素別の説明・Alt を分離し、行内・ブロック切替とビューワを使用 [形式](../../../web/src/images/types.ts#L2) [操作](../../../web/tests/e2e/inline-images.spec.ts#L142) | 代替済み | 中、旧資産 ID と挿入位置に依存 → ① 共通説明を保持 |
+| 検索の開始 | 選択語を Ctrl+F で検索、入力に追従 `tests/browser/search-shortcut.spec.js:48` `tests/browser/workspace.spec.js:1132` | ペインから条件を送信して復元。旧ショートカットと自動実行は検索フォームで未確認 [条件](../../../web/tests/e2e/reader-actions.spec.ts#L413) [入力](../../../web/src/reader/SearchForm.tsx#L65) | 部分実装 | 小、IME とフォーカスに依存 → ② 選択語の引継ぎ |
+| 方式と対象の指定 | 正規表現、編集距離、BM25、見出し抜粋を使用 `crates/sousarc-search/src/search/tests.rs:406` `crates/sousarc-search/src/search/tests.rs:614` `crates/sousarc-search/src/search/tests.rs:689` `crates/sousarc-search/src/search/tests.rs:153` | 方式・項目・種類を指定。全体検索では方式と前処理を制限 [選択肢](../../../web/src/reader/searchSettings.ts#L5) [制限](../../../web/src/reader/searchSettings.ts#L58) | 部分実装 | 中、範囲別の能力に依存 → ② 条件引継ぎ |
+| 複数方式の順位 | 自動検索で利用可能な方式を組み合わせ、MCP と得点を共有 `sousarc-server/src/web/tests/automatic_search.rs:58` | 重み、論理条件、周辺関係を指定し、API・委任・閲覧で Book 検索を照合。旧順位の再現は未確認 [条件](../../../web/src/reader/searchTypes.ts#L3) [比較](../../../web/tests/e2e/search-connectors.spec.ts#L4) | 代替済み | 中、正規化と重みに依存 → ② 同一原稿で比較 |
+| 形態素解析と除外 | 辞書で分割し、品詞・除外語を設定 `tests/browser/search-settings.spec.js:7` `crates/sousarc-lexicon/src/native.rs:142` | 配備辞書を使いブラウザでも版を確認。利用者ごとの除外設定は検索項目にない [処理](../../../web/src/reader/bookSearch.worker.ts#L32) [項目](../../../web/src/reader/searchSettings.ts#L20) | 部分実装 | 中、辞書の版に依存 → ③ 個人設定 |
+| ベクトル検索 | 提供条件に応じ埋め込み先を設定し、キャッシュで探索 `tests/browser/search-settings.spec.js:93` `crates/sousarc-search/src/vector.rs:104` `sousarc-server/src/web/mcp/tests.rs:2129` | 文字 n-gram の頻度ベクトルで類似度を計算。外部モデル設定と意味検索の互換はない [モデル](../../../crates/search/src/lib.rs#L172) [得点](../../../crates/search/src/matching.rs#L358) | 部分実装 | 大、外部送信と再索引に依存 → ④ 提供方式を判断 |
+| 検索から本文へ | 該当見出しと抜粋を表示、表・リストの範囲を索引化 `crates/sousarc-document/src/document/tests.rs:757` `crates/sousarc-search/src/search/tests.rs:153` | ヒットから閉じた表や見出しに移動 [表](../../../web/tests/e2e/table-v9.spec.ts#L357) [節](../../../web/tests/e2e/v7-editor.spec.ts#L108) | 実装済み | 小、アンカーに依存 → ① 折り畳み内 |
+
+## 言語、外観、アドオン、AI
+
+以下の未実装判定では、[アプリの入口](../../../web/src/App.tsx#L5)、[設定項目](../../../web/src/auth/SettingsNavigation.tsx#L3)、[権威サーバーのルート登録](../../../crates/authority/src/main.rs#L221) を起点に、web/src・web/tests と crates の画面、型、ルートを調べた。設定にない項目も文書エディタや閲覧側に独自の入口があるかを照合した。
+
+| 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
+|---|---|---|---|---|
+| 画面言語 | ログイン画面と Portal で日本語を選択し、開いた画面も再表示 `tests/browser/login-i18n.spec.js:28` `tests/browser/i18n.spec.js:316` | 設定ラベルや復旧画面は日本語の固定文言で切替項目は未確認 [設定](../../../web/src/auth/SettingsNavigation.tsx#L3) [復旧](../../../web/src/auth/Account.tsx#L92) | 未実装 | 大、全画面の文言に依存 → ③ 共通辞書 |
+| 文書言語 | 同一文書を言語ごとに編集し、分割タブの言語と節を維持 `tests/browser/document-languages.spec.js:5` `tests/browser/document-languages.spec.js:236` | 編集スナップショットと転送内容は本文一組。言語プロファイルは未確認 [編集](../../../web/src/reader/types.ts#L158) [転送](../../../web/src/reader/transferApi.ts#L15) | 未実装 | 大、同一性と版管理に依存 → ① 言語別データの保全 |
+| 配色とテーマ | テーマを選択、試写、作成・更新・削除 `tests/browser/theme-preview.spec.js:9` `sousarc-server/src/web/theme_api.rs:76` | 共通の CSS 色変数はある。利用者がテーマを保存・切替する画面は未確認 [変数](../../../web/src/theme.css#L1) [設定](../../../web/src/auth/SettingsNavigation.tsx#L3) | 未実装 | 中、テーマ値の保存に依存 → ③ 切替と試写 |
+| 読書時の体裁 | 段落間隔、インデント、ペイン表示やバー倍率を設定 `tests/browser/document-paragraph-styles.spec.js:32` `tests/browser/pane-visibility.spec.js:157` | ナビの開閉・幅調整を確認。本文の組版設定は未確認 [基本値](../../../web/src/theme.css#L15) [幅](../../../web/tests/e2e/ui.spec.ts#L465) | 部分実装 | 中、端末別設定に依存 → ② 読書設定 |
+| アドオン一覧と説明 | 認証済み一覧から同梱マニュアルを言語別に読む `tests/browser/addon-settings.spec.js:9` | 設定と閲覧画面にアドオン管理は未確認 [設定](../../../web/src/auth/SettingsNavigation.tsx#L3) [閲覧](../../../web/src/reader/Reader.tsx#L489) | 未実装 | 中、言語と台帳に依存 → ④ 読取画面 |
+| アドオン梱包 | 資源を検査して梱包、実行ファイル等は拒否 `crates/sousarc-addon/src/tests.rs:245` `crates/sousarc-addon/src/tests.rs:555` | ビルドと配備の対象に同等のパッケージ検査は未確認 [コマンド](../../../crates/xtask/src/main.rs#L45) | 未実装 | 大、資源制限に依存 → ④ 許可形式 |
+| AI 接続設定 | 提供元の資格情報と既定値を管理、モデルを取得 `tests/browser/ai-settings.spec.js:6` `sousarc-server/src/web/chat_api/routes.rs:20` `sousarc-server/src/web/chat_api/routes.rs:164` | 設定はプロフィール・認証・API が中心。AI 接続先設定なし [画面](../../../web/src/auth/SettingsNavigation.tsx#L16) | 未実装 | 大、資格情報の保管と送信同意に依存 → ④ 接続方針 |
+| 会話と履歴 | スレッドを作成・更新・削除、送信、過去の会話を検索 `tests/browser/ai-settings.spec.js:272` `sousarc-server/src/web/chat_api/routes.rs:269` `sousarc-server/src/web/chat_api/routes.rs:415` | Reader の画面構成と API 登録に会話処理なし [画面](../../../web/src/reader/Reader.tsx#L489) [登録](../../../crates/authority/src/main.rs#L267) | 未実装 | 大、履歴の所有者と接続先に依存 → ④ 会話の保存 |
+| 文脈の選択 | 開いている見出し、画像、関連会話を要求の文脈に使う `sousarc-server/src/web/chat_api/context_builder.rs:154` `sousarc-server/src/web/chat_api/context_builder.rs:370` | 外部利用者向けに節・画像の取得は可能。内蔵チャットへの選択送信は未確認 [構造](../../../web/tests/e2e/document-resources.spec.ts#L90) [権限](../../../web/tests/e2e/document-resources.spec.ts#L232) | 部分実装 | 大、送信範囲と画像権限に依存 → ④ 送信前の確認 |
+
+## 公開、認証、認可
+
+| 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
+|---|---|---|---|---|
+| 公開の切替 | 所有者が公開設定を変更し、文書の再帰適用も扱う `sousarc-server/src/web/visitor/tests.rs:373` `tests/browser/document-settings.spec.js:3` `sousarc-server/src/web/publication_api.rs:42` | 通常の文書は認証を通す。匿名公開へ切り替える設定は未確認 [認証層](../../../crates/authority/src/main.rs#L263) [所有者](../../../web/tests/e2e/editor.spec.ts#L422) | 未実装 | 大、親子と依存先の公開範囲に依存 → ④ 失効を含め設計 |
+| 訪問者の閲覧 | 対象の単一利用者サーバーで公開ツリー、文書、見出しを読む。Local Beta では無効 `sousarc-server/src/web/visitor_composition.rs:17` `sousarc-server/src/web/visitor.rs:32` `tests/browser/route-session.spec.js:15` | アカウントを通して Reader を開く。外部連携用の許可は匿名閲覧と別 [入口](../../../web/src/App.tsx#L7) [失効](../../../web/tests/e2e/external-api.spec.ts#L217) | 未実装 | 大、公開判定に依存 → ④ 訪問者用の読取経路 |
+| 公開画像と撤回 | 公開参照のある画像だけを配信し、更新後に撤回 `sousarc-server/src/web/visitor/tests.rs:540` | 本人と委任画像の再検査はあるが匿名向けの経路なし [本人](../../../web/tests/e2e/images.spec.ts#L247) [再検査](../../../web/tests/e2e/document-resources.spec.ts#L307) | 部分実装 | 大、公開依存関係に依存 → ④ キャッシュ失効 |
+| 公開検索・引用 | 公開 Book の検索や引用解決は旧テスト用ルートのみ。製品の操作には数えない `sousarc-server/src/web/mod.rs:546` `sousarc-server/src/web/public_api.rs:86` `sousarc-server/src/web/tests/public_discovery_languages.rs:9` | 所有文書・権限下の API 検索を確認。匿名横断検索は未確認 [所有者](../../../crates/documents/src/api.rs#L76) [範囲](../../../web/tests/e2e/external-api.spec.ts#L893) | 要確認 | 大、新規提供の可否と開示範囲に依存 → ④ 対象を決定 |
+| 登録とログイン | Server の利用者作成とパスワードログイン、旧自己登録ルートはテスト用 `sousarc-server/src/main.rs:604` `sousarc-server/src/web/auth_api.rs:552` | 画面でパスキーまたは ML-DSA-87 鍵ファイルを登録してログイン [パスキー](../../../web/tests/e2e/ui.spec.ts#L120) [鍵](../../../web/tests/e2e/ui.spec.ts#L158) | 代替済み | 大、旧所有者の照合に依存 → ① 再登録と文書の引継ぎ |
+| Local の所有者 | インストール単位でパスワード不要の所有者を使い、MCP トークンを管理 `sousarc-server/src/web/installation_api.rs:38` `sousarc-server/src/web/installation_api.rs:704` | アカウント単位に文書を分離。旧 Local の自動セッションは未確認 [所有者](../../../web/src/App.tsx#L7) [隔離](../../../web/tests/e2e/private-library.spec.ts#L183) | 要確認 | 大、旧所有者と新アカウントの関係に依存 → ① 引継ぎ方針 |
+| 資格情報の追加と復旧 | 旧ログイン・セッション経路では新版と同じ復旧コード手順を確認できず `sousarc-server/src/web/auth_api.rs:553` | 新版で再認証して鍵を追加、復旧コードと登録時条件に応じたメールで復旧 [追加](../../../web/tests/e2e/options.spec.ts#L124) [条件](../../../web/tests/e2e/email-delivery.spec.ts#L184) [再開](../../../web/tests/e2e/recovery-resume.spec.ts#L64) | 実装済み | 小、メール設定に依存 → ① 復旧経路の確認 |
+| プロフィールとセッション | 表示情報の更新、タブ名の変更、同時数管理、個別失効 `sousarc-server/src/web/auth_api.rs:212` `tests/browser/client-sessions.spec.js:44` `tests/browser/client-sessions.spec.js:66` | 表示名の保存とタブ復帰時の本人確認あり。旧タブ管理一覧の同等機能は未確認 [表示名](../../../web/tests/e2e/options.spec.ts#L29) [復帰](../../../web/tests/e2e/recovery-resume.spec.ts#L109) | 部分実装 | 中、ログインとタブの対応に依存 → ③ 端末管理 |
+
+## 外部 REST と MCP
+
+ここでの「公開 API」は外部クライアント向けの入口を指す。操作には該当する権限が必要で、上表の訪問者向け公開とは分けて扱う。
+
+| 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
+|---|---|---|---|---|
+| 権限とトークン | 共通の既定権限とトークン別の継承を設定 `tests/browser/api-permissions.spec.js:25` `sousarc-server/src/web/api_permissions.rs:136` | 範囲を選び PAT を発行・再発行・失効。旧既定値の継承は未確認 [発行](../../../web/tests/e2e/external-api-options.spec.ts#L20) [再発行](../../../web/tests/e2e/account-integrations.spec.ts#L115) | 部分実装 | 中、対象範囲の対応に依存 → ① 再認可 |
+| OAuth 連携 | 同意、トークン更新、失効、対象の照合を試験 `sousarc-server/src/web/oauth/tests.rs:398` | CIMD の戻り先を検査し、同意・更新・解除を行う [拒否](../../../web/tests/e2e/oauth-cimd.spec.ts#L21) [更新](../../../web/tests/e2e/oauth-cimd.spec.ts#L44) [解除](../../../web/tests/e2e/external-api-options.spec.ts#L489) | 実装済み | 中、クライアント設定に依存 → ① 配備先で再接続 |
+| 外部読取と表現形式 | 検索、項目、文書、一覧、隣接、探索を JSON と MessagePack で呼出 `sousarc-server/src/web/external_api/tests.rs:177` | SSDF の MessagePack、メタデータ JSON、節・セル取得あり。旧 6 操作の同一経路・形式互換は未確認 [形式](../../../crates/content/src/external.rs#L407) [セル](../../../web/tests/e2e/external-api.spec.ts#L217) | 代替済み | 中、呼出側の形式に依存 → ② 変換例 |
+| 周辺関係の追跡 | neighbors、traverse で関係をたどる `sousarc-server/src/web/external_api/tests.rs:189` | REST・MCP で双方向リンクをたどり、距離指定と権限外の中継除外が可能 [探索](../../../web/tests/e2e/external-api.spec.ts#L760) [制限](../../../web/tests/e2e/external-api.spec.ts#L893) | 実装済み | 小、許可範囲に依存 → ① 境界確認 |
+| API の検証画面 | 実リクエストの送信と中止、資格情報の消去 `tests/browser/external-api.spec.js:7` `tests/browser/external-api.spec.js:84` | HTTP と MCP を画面で検証し、発行した PAT を引き継げる [HTTP](../../../web/tests/e2e/external-api-options.spec.ts#L176) [MCP](../../../web/tests/e2e/external-api-options.spec.ts#L324) [再開](../../../web/tests/e2e/external-api-options.spec.ts#L654) | 実装済み | 小、検証方式に依存 → ② 接続例 |
+| 外部からの編集 | 旧外部 API の 6 読取操作に書込は含まれない `sousarc-server/src/web/external_api/tests.rs:177` | 新版の REST で Page 作成、更新、ノード編集と再送。MCP への同じ書込権限は前提にしない [REST](../../../web/tests/e2e/external-api.spec.ts#L342) [ツール](../../../crates/content/src/mcp/schema.rs#L165) | 実装済み | 小、版と再送に依存 → ① 重複適用の確認 |
+| MCP の接続と委任 | セッションを初期化し一覧を取得、失効した資格情報を拒否 `sousarc-server/src/web/mcp/tests.rs:710` `sousarc-server/src/web/mcp/tests.rs:2380` | 2 版で初期化、PAT ごとにツールを限定。従来の Book 検索委任は検索のみ [初期化](../../../web/tests/e2e/mcp-functional.spec.ts#L22) [委任](../../../web/tests/e2e/external-api.spec.ts#L502) | 代替済み | 中、認証方式に依存 → ② ツール再取得 |
+| MCP の文書読取 | 項目・文書・一覧、条件付きの snippet を取得 `crates/sousarc-mcp/src/tool_catalog.rs:161` `sousarc-server/src/web/mcp/tests.rs:1848` | 文書・節・ノードと見出し索引をハンドルで取得。旧ツール名と引数はそのまま使えない [定義](../../../crates/content/src/mcp/schema.rs#L149) [照合](../../../web/tests/e2e/mcp-functional.spec.ts#L181) | 代替済み | 中、呼出規約に依存 → ② 対応表 |
+| MCP の画像 | private asset の原本・縮小版を取得、利用者別に隔離 `sousarc-server/src/web/mcp/tests.rs:1245` `sousarc-server/src/web/mcp/tests.rs:1452` | 画像権限付き PAT で取得。応答上限超過時に縮小版と別認可の REST を案内 [認可](../../../web/tests/e2e/document-resources.spec.ts#L232) [上限](../../../web/tests/e2e/document-resources.spec.ts#L375) | 実装済み | 小、参照位置と容量に依存 → ① 失効確認 |
+| MCP の会話・画像検索 | chat_search で会話を絞り、asset_search で画像を検索 `crates/sousarc-mcp/src/tests.rs:2908` `crates/sousarc-mcp/src/tests/asset_languages.rs:12` `sousarc-server/src/web/mcp/tests.rs:2494` | 文書の search と画像取得を確認。独立した会話・資産の検索ツールは一覧にない [一覧](../../../crates/content/src/mcp/schema.rs#L137) | 未実装 | 大、履歴と資産の索引に依存 → ④ 採用判断 |
+| 外部の閲覧位置 | 旧 MCP で通信セッションを管理 `sousarc-server/src/web/mcp/tests.rs:2241` | 新版ではさらに PAT 内に複数の現在地、履歴、検索範囲を保持し、失効で遮断 [現在地](../../../web/tests/e2e/browsing.spec.ts#L186) [隔離](../../../web/tests/e2e/browsing.spec.ts#L306) | 実装済み | 小、有効期限に依存 → ② 通信セッションとの違いを案内 |
+
+## 転送、統合、外部出力
+
+| 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
+|---|---|---|---|---|
+| Book の持ち出し | SARCBook を書き出し、言語別差分を確認して統合 `tests/browser/material-transfer.spec.js:312` | 同じ拡張子でも中身は SSDF で旧 ZIP は拒否。別 WorkShop の変更を統合 [拡張子](../../../web/src/reader/transfer.ts#L7) [形式](../../../web/src/reader/TransferDialog.tsx#L91) [往復](../../../web/tests/e2e/document-transfer.spec.ts#L159) [拒否](../../../web/tests/e2e/document-transfer.spec.ts#L273) | 代替済み | 大、旧形式と言語に依存 → ① 変換経路を分離 |
+| Page とタグの転送 | Page 配下を一括で Book または Page に取り込む `tests/browser/material-transfer.spec.js:614` | Page と子孫、単独 Tag を扱い、WorkShop タグを除外・変換・反映 [範囲](../../../web/tests/e2e/document-transfer.spec.ts#L205) [単独](../../../web/tests/e2e/document-transfer.spec.ts#L247) | 実装済み | 中、親とタグの範囲に依存 → ① 範囲変更を確認 |
+| 依存先の付替え | 転送時にタグや Story の識別子を付け替える `crates/sousarc-workspace-merge/src/rewrite.rs:211` `crates/sousarc-workspace-merge/src/rewrite.rs:223` | リンク・タグを両方向に対応付け、画像原本を別所有者へ転送。Story の対応なし [リンク](../../../crates/documents/src/tests_portable.rs#L249) [画像](../../../web/tests/e2e/document-transfer.spec.ts#L300) | 部分実装 | 大、未対応種別に依存 → ① 変換不能一覧 |
+| 統合の事前確認 | 重複アンカーの位置を提示し、曖昧なら修復を止める `tests/browser/material-transfer.spec.js:15` `tests/browser/material-transfer.spec.js:226` | 同名時の選択、競合の差分、古いプランの拒否あり。旧アンカー専用修復は未確認 [同名](../../../web/tests/e2e/document-transfer.spec.ts#L346) [差分](../../../web/src/reader/transferApi.ts#L21) [拒否](../../../crates/documents/src/tests_portable.rs#L163) | 部分実装 | 中、来歴とキーに依存 → ① 曖昧な移行の中断 |
+| Markdown 出力 | CommonMark・Comrak・SousARC 拡張を選んで束で出力 `sousarc-server/src/web/transfer_api/export.rs:1378` `crates/sousarc-transfer/src/markdown.rs:44` | 外部 API は Markdown を返す。画面の転送は SSDF で、旧 3 形式の一括選択なし [API](../../../crates/content/src/external.rs#L508) [画面](../../../web/src/reader/TransferDialog.tsx#L91) | 部分実装 | 大、未対応要素の代替表現に依存 → ③ 一括変換 |
+| オフライン HTML | Book をブラウザでたどれる一式に出力 `tests/browser/material-transfer.spec.js:724` `crates/sousarc-transfer/src/html.rs:1495` | 外部 API の HTML 表現はある。画像・ナビを同梱する閲覧一式は未確認 [応答](../../../crates/content/src/external.rs#L512) [画面](../../../web/src/reader/TransferDialog.tsx#L91) | 部分実装 | 大、依存先の権限と同梱に依存 → ③ オフライン出力 |
+
+## 配布、ライセンス、運用、ネイティブ版
+
+未実装の範囲は crates 配下のサーバー、[配備コマンド](../../../crates/xtask/src/main.rs#L45)、[権威サーバーの操作](../../../crates/authority/src/main.rs#L39)、web とそのテスト。リポジトリ外での配布・運用の有無は判定に含めない。
+
+| 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
+|---|---|---|---|---|
+| 構築と配備 | Linux サービス用パッケージを作成し検査 `xtask/src/release/server_package.rs:410` | 権威と配信、Web・WASM のビルド・準備・配備を分ける。旧 deb の配布互換は未確認 [構築](../../../crates/xtask/src/main.rs#L45) [準備](../../../crates/xtask/tests/update.rs#L373) | 代替済み | 中、配備先の構成に依存 → ④ 配布単位 |
+| 署名と更新 | 署名を検証し、検証済み候補を再利用、失敗時に復旧 `xtask/src/release/signing.rs:160` `crates/sousarc-update/src/tests.rs:146` `crates/sousarc-update/src/tests.rs:1536` | 配備物の署名、鍵と状態の保持、失敗時のファイル復元を確認。端末用更新とは別 [署名](../../../crates/layout/src/signature.rs#L25) [更新](../../../crates/xtask/tests/update.rs#L55) [復元](../../../crates/xtask/src/distribution/transaction.rs#L299) | 実装済み | 中、鍵と更新単位に依存 → ① 失敗時の回帰 |
+| 依存物の開示 | サーバー用と Native 用の SBOM を生成 `xtask/src/release/sbom.rs:142` `xtask/src/release/sbom.rs:200` | 辞書 WASM のライセンス同梱確認あり。製品全体の SBOM 生成は未確認 [個別確認](../../../crates/xtask/src/compile/standalone.rs#L279) | 要確認 | 中、製品別の対象に依存 → ④ 配布前検査 |
+| 利用ライセンス | ライセンスの発行・検証、取込、アカウント同期、キー適用 `crates/sousarc-license-issuer/src/tests.rs:62` `sousarc-server/src/main.rs:748` `sousarc-server/src/web/license_account_api.rs:262` `tests/browser/account-menu.spec.js:408` | 配備物の検証はあるが、利用資格の発行・適用画面やコマンドなし [配備検証](../../../crates/xtask/src/main.rs#L95) [設定](../../../web/src/auth/SettingsNavigation.tsx#L3) | 未実装 | 大、契約とアカウントの対応に依存 → ④ 提供方針 |
+| プラン別制限 | Trial の残数や階層、取込可否を判定 `tests/browser/plan-limit.spec.js:5` `tests/browser/plan-limit.spec.js:111` `tests/browser/plan-limit.spec.js:187` | 画像容量や転送の上限はある。プランごとに編集可否を変える設定は未確認 [容量](../../../web/tests/e2e/image-api.spec.ts#L54) [件数](../../../crates/document-archive/src/codec.rs#L64) | 未実装 | 大、契約区分と同時更新に依存 → ④ 制限の要否 |
+| 設定と診断 | 起動設定を検証し、復旧候補と再起動方法を提示 `sousarc-server/src/config.rs:212` `sousarc-server/src/recovery_cli.rs:41` | 役割別に設定を作成・検証し、エラー箇所を表示。内部 TLS と公開 HTTPS を分離 [設定](../../../crates/xtask/tests/settings_cli.rs#L24) [診断](../../../crates/startup/src/lib.rs#L84) [TLS](../../../crates/xtask/tests/keys.rs#L31) | 代替済み | 中、サービス構成に依存 → ① 障害時の手順 |
+| ログと稼働確認 | 時間単位のファイルにログを書き、配布物の HTTP 応答を点検 `sousarc-server/src/logging.rs:15` `xtask/src/release/smoke.rs:374` | 外部文書の応答を標準エラーに記録し、HTTPS の起動を確認。旧ログの保管方式は未確認 [記録](../../../crates/content/src/external.rs#L136) [起動](../../../crates/xtask/tests/preview_startup.rs#L1263) | 部分実装 | 中、配備先の保管設定に依存 → ③ 記録の確認 |
+| データ移行 | データ全体のスキーマ移行を試行、適用 `sousarc-server/src/main.rs:619` `crates/sousarc-store/src/maintenance.rs:304` | 既存 SSDF の下書き変換と少量の PostgreSQL 本文の停止移行を確認。v0.2 一式の取込は未確認 [変換](../../../web/tests/ssdf-migration.test.ts#L131) [停止移行](../../../crates/ssdf-migrate/src/main.rs#L22) | 部分実装 | 大、所有者・言語・参照に依存 → ① 旧版専用の試行と検証 |
+| バックアップと復元 | データルートを退避して戻す `sousarc-server/src/main.rs:659` `sousarc-server/src/main.rs:670` | PostgreSQL と Fjall が保存先。配備の復元とは別に、文書・画像・利用者をまとめて戻すコマンドは未確認 [保存先](../../../crates/config/src/server.rs#L45) [管理](../../../crates/xtask/src/main.rs#L74) | 未実装 | 大、DB と画像の整合に依存 → ① 復元試験 |
+| 索引再構築と保守 | 派生処理の状態を読み再試行、タグの整理を試行・適用 `sousarc-server/src/web/derived_api.rs:15` `sousarc-server/src/main.rs:685` | 所有者別の再索引とイベント配送あり。旧状態画面やタグ整理の同等操作は未確認 [再索引](../../../crates/authority/src/main.rs#L50) [配送](../../../crates/documents/src/hooks.rs#L132) | 部分実装 | 中、再実行の単位に依存 → ③ 失敗の表示 |
+| 初期資料 | 多言語の初期マニュアルを閲覧・編集・再取込 `tests/browser/initial-manual.spec.js:8` `tests/browser/initial-manual.spec.js:129` | 登録所有者へのサンプル投入はある。初期マニュアルの同梱・再取込は未確認 [投入](../../../crates/authority/src/main.rs#L42) | 部分実装 | 中、言語と初期データに依存 → ③ 初回案内 |
+| Native の起動と配布 | インストーラとポータブル版を分け、同じデータへの多重起動を調停 `xtask/src/release/native_package.rs:7571` `sousarc-native/src-tauri/src/instance_coordination.rs:2175` | 配備対象はサーバーと Web。デスクトップ用の起動・常駐・配布経路は未確認 [対象](../../../crates/xtask/src/main.rs#L46) | 未実装 | 大、OS と保存場所に依存 → ④ 対象 OS |
+| Native の接続先 | Local と Remote のセッションを区別し、接続情報を永続化 `sousarc-native/src-tauri/src/product_session.rs:34` `sousarc-native/src-tauri/src/remote_auth.rs:123` | ブラウザから配信サーバー経由で利用。端末側の接続プロファイル管理は未確認 [配信](../../../crates/content/src/main.rs#L616) [入口](../../../web/src/App.tsx#L5) | 未実装 | 大、端末の資格情報に依存 → ④ 接続方式 |
+| Native のサービス設定 | MCP とパスワード付き Web UI を設定、Windows ではループバックに制限 `tests/browser/native-service-settings.spec.js:18` `tests/browser/native-service-settings.spec.js:292` `sousarc-server/src/web/native_service_settings_api.rs:54` | 配信サーバーに MCP 経路はあるが Native 設定画面なし [MCP](../../../crates/content/src/mcp.rs#L21) [設定](../../../web/src/auth/SettingsNavigation.tsx#L3) | 未実装 | 大、端末プロセスと公開範囲に依存 → ④ 待受設定 |
+| Native の更新と切戻し | 実行中の保守を調停し、旧ランチャーと記述子へ戻す `crates/sousarc-native-coordination/src/maintenance_gate.rs:235` `crates/sousarc-update/src/tests.rs:639` | サービス更新と Linux のプレビュー管理を確認。端末の更新は未確認 [更新](../../../crates/xtask/src/main.rs#L74) [プレビュー](../../../crates/xtask/src/main.rs#L100) | 未実装 | 大、配布物と停止手順に依存 → ④ 更新経路 |
+
+## 移行の判断
+
+最初の検証には、重複見出し、結合表、画像、脚注、輸出、別言語を含む小さな Book が適する。元の識別子と転送後の識別子を照合し、未対応箇所と権限で読めない箇所を分けて報告する。本文が見えても、保存し直したときに参照先が変わる場合は変換成功としない。
+
+機能の優先順位は、旧データの読取保証をどこまで求めるかで変わる。匿名公開、外部モデルへの送信、商用ライセンス、Native 配布は提供形態の判断を先に置く。いずれも「未実装」をそのまま移植の承認とみなさない。
