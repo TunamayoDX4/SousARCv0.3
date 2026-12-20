@@ -1,5 +1,18 @@
 # Orca Run 台帳
 
+<a id="function-cells"></a>
+## 関数セルと SSDF v10 の安定性調査（2026年12月21日）
+
+Run `run_358a66606140`。親は実装中の差分を含む共通基点 `5096127b55f42f865326b2d98e6d0d6ceddd88b4` をローカルに用意した。調査は3つの子 Worktree に分け、修正は同じ担当領域の子 Worktree で別の Task として実施した。起動時は全件で Codex の既定設定を指定した。起動応答のエージェントは Codex で、モデルと推論強度の実効値は未報告。
+
+| 担当・子 Worktree | 調査の Task / Dispatch | 修正の Task / Dispatch | 受入内容 |
+| --- | --- | --- | --- |
+| 式の評価 `fx-engine-5096` | `task_cebc5fad4ff7` / `ctx_9a29ba82579e` | 親で修正 | 計算量・出力の上限、参照先のエラーとプレビューの一致 |
+| 保存・復元 `fx-persist-5096` | `task_fcc6be9e191f` / `ctx_cdc45181974a` | `task_cf454d8ae559` / `ctx_b734644c0111` | `9f9373dd60029f4f4ac360c4e4194762dbb22e90` の転送時の版と本文の保持 |
+| 編集操作 `fx-editor-5096` | `task_70a90b929ba6` / `ctx_e876b1eab0b2` | `task_53dc9df9cdcf` / `ctx_28ffb6ecd4a5` | `2b3777d7176094333dd3c2adfd2b223c232e39d6` の表の移動と URL 貼り付け |
+
+親は共通基点からの差分を確認して取り込み、評価器、セル選択、参照先の候補、旧形式の上書きを防ぐ画面を整えた。本体と回帰試験を `3719c4631f7f40a4d77d39dd1fb9e03cde5a87a6`、並行試験時のポート競合への対処を `18e41af744536290dd43eee677668cb8a271a8ba` にまとめた。子の生成物は取り込まず、[統合した版で保存・転送・再計算を検証](verification.md#function-cells)した。
+
 <a id="document-transfer"></a>
 ## 文書のダウンロード・アップロード（2026年12月20日）
 
