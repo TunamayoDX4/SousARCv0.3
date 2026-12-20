@@ -1219,6 +1219,9 @@ fn preview_rechecks_tls_and_cross_service_constraints_before_stop()
   let pem = fs::read(&client).unwrap();
   for invalid in [
     original.replace("localhost:19443", "localhost:0"),
+    // A valid but unrelated CA must fail before either unit is stopped.
+    original
+      .replace("tls/authority-ca.pem", "tls/public-ca.pem"),
     original.replace("127.0.0.1:18443", "127.0.0.1:19443"),
     format!(
       "{original}\n[authority]\nmax_relation_hops = 17\n"
@@ -1238,6 +1241,16 @@ fn preview_rechecks_tls_and_cross_service_constraints_before_stop()
         fixture.command(action, "").output().unwrap(),
       );
       assert!(error.contains("check startup"), "{error}");
+      if invalid.contains("public-ca.pem") {
+        assert!(
+          error.contains("原典サーバー証明書"),
+          "{error}"
+        );
+        assert!(
+          error.contains("content.authority_ca"),
+          "{error}"
+        );
+      }
       assert_eq!(fs::read(&operations).unwrap(), before);
       fixture.assert_state(["active", "active"]);
     }

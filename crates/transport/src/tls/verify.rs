@@ -85,7 +85,7 @@ fn verification_failure(
       StartupError::new(
         STAGE,
         "接続先のホスト名または IP アドレスが原典証明書と一致しません。",
-        "証明書の SAN に含まれる接続先を指定するか、接続先に合う証明書を再発行してください。",
+        "証明書の SAN に含まれる名前または IP アドレスを指定してください。名前を使う場合は、コンテンツサーバーでその名前を解決できるか確認してください。",
       ).with_setting(format!("content.authority_url、{cert}"))
     }
     InvalidCertificate(UnknownIssuer) => {

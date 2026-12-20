@@ -164,7 +164,13 @@ impl Preview {
       failure(classified(&error, "起動構成を確認できません。"))
     })?;
     if report.failures > 0 {
-      return Err(failure(format!("設定・TLS・辞書・保存先の確認で {} 件の問題を検出しました。", report.failures)).into());
+      let details =
+        report.lines.join("\n").replace('\n', "\n　");
+      return Err(failure(format!("設定・TLS・辞書・保存先の確認で {} 件の問題を検出しました。", report.failures))
+        .with_note(details).into());
+    }
+    for warning in report.lines {
+      eprintln!("{warning}");
     }
     if listen.ip().is_unspecified() {
       listen.set_ip(if listen.is_ipv4() {

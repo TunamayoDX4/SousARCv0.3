@@ -384,45 +384,158 @@ mod signed {
   }
 
   #[test]
+  fn startup_checks_the_configured_name_before_connecting()
+  -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let version = Some(sousarc_ssdf::SCHEMA_VERSION);
+    prepare(
+      root,
+      &Role::ALL.map(|role| (role, version)).into(),
+      version,
+    )?;
+    crate::certs::stage_internal(root, "origin.example.test")?;
+    crate::certs::stage_https(root, "localhost")?;
+    let policy = Policy::new(false, &Role::ALL)?;
+    for role in Role::ALL {
+      for entry in fs::read_dir(Layout::new(root, role).tls())?
+      {
+        policy.apply(root, &entry?.path())?;
+      }
+    }
+    let check = Check::Startup {
+      dest: root.to_owned(),
+    };
+    let config = Layout::new(root, Role::Content).config();
+    // Matching loopback ports are not sufficient for TLS.
+    let report = inspect(&check)?;
+    let output = report.lines.join("\n");
+    assert_eq!(report.failures, 1, "{output}");
+    assert!(output.contains("失敗  原典サーバー証明書"));
+    assert!(
+      output.contains("localhost")
+        && output.contains("ホスト名")
+    );
+    assert!(output.contains("正常  クライアント証明書"));
+    assert!(
+      !output.contains("://") && !output.contains("-----BEGIN")
+    );
+
+    // With a DNS destination the actual peer may be on a different host.
+    for (host, status) in [
+      ("origin.example.test", "正常"),
+      ("relay.invalid", "警告"),
+    ] {
+      fs::write(&config, CONTENT.replace("localhost", host))?;
+      let report = inspect(&check)?;
+      let output = report.lines.join("\n");
+      assert_eq!(report.failures, 0, "{output}");
+      assert!(
+        output
+          .contains(&format!("{status}  原典サーバー証明書")),
+        "{output}"
+      );
+      assert!(output.contains("別ホスト"));
+    }
+    Ok(())
+  }
+
+  fn prepare_local_tls(
+    root: &Path,
+    roles: &[Role],
+    cert_dir: &Path,
+  ) -> Result<Policy> {
+    fs::create_dir(root)?;
+    let expected = Some(sousarc_ssdf::SCHEMA_VERSION);
+    prepare(
+      root,
+      &roles.iter().map(|&role| (role, expected)).collect(),
+      expected,
+    )?;
+    let policy = Policy::new(false, roles)?;
+    for &role in roles {
+      let path = Layout::new(root, role).config();
+      let config = sousarc_config::validate(
+        role,
+        &path,
+        &fs::read_to_string(&path)?,
+      )?;
+      for (_, dest) in config.tls {
+        fs::copy(
+          cert_dir.join(dest.file_name().unwrap()),
+          &dest,
+        )?;
+        policy.apply(root, &dest)?;
+      }
+    }
+    Ok(policy)
+  }
+
+  #[test]
+  fn startup_skips_peer_checks_for_single_service_deployments()
+  -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cert_dir = dir.path().join("certs");
+    crate::certs::generate(&cert_dir)?;
+    for role in Role::ALL {
+      let root = dir.path().join(role.name());
+      prepare_local_tls(&root, &[role], &cert_dir)?;
+      let report = inspect(&Check::Startup { dest: root })?;
+      assert_eq!(report.failures, 0);
+      assert!(
+        report
+          .lines
+          .iter()
+          .any(|line| line.starts_with("未確認")
+            && line.contains("内部 TLS 証明書"))
+      );
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn startup_checks_both_trust_stores() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cert_dir = dir.path().join("certs");
+    crate::certs::generate(&cert_dir)?;
+    let root = dir.path().join("deployment");
+    prepare_local_tls(&root, &Role::ALL, &cert_dir)?;
+    let a = Layout::new(&root, Role::Authority);
+    let c = Layout::new(&root, Role::Content);
+    let check = Check::Startup { dest: root.clone() };
+    for (ca, label) in [
+      (c.tls().join("authority-ca.pem"), "原典サーバー証明書"),
+      (a.tls().join("client-ca.pem"), "クライアント証明書"),
+    ] {
+      let original = fs::read(&ca)?;
+      fs::write(
+        &ca,
+        fs::read(cert_dir.join("public-ca.pem"))?,
+      )?;
+      let report = inspect(&check)?;
+      let output = report.lines.join("\n");
+      assert_eq!(report.failures, 1, "{output}");
+      assert!(
+        output.contains(&format!("失敗  {label}")),
+        "{output}"
+      );
+      assert!(output.contains("CA"));
+      fs::write(ca, original)?;
+    }
+    Ok(())
+  }
+
+  #[test]
   fn startup_checks_tls_limits_paths_and_keeps_storage_unchanged()
   -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().join("deployment");
-    fs::create_dir(&root)?;
-    let expected = Some(sousarc_ssdf::SCHEMA_VERSION);
-    prepare(
-      &root,
-      &[(Role::Authority, expected), (Role::Content, expected)]
-        .into(),
-      expected,
-    )?;
     let cert_dir = dir.path().join("certs");
     crate::certs::generate(&cert_dir)?;
-    let policy = Policy::new(false, &Role::ALL)?;
+    let policy =
+      prepare_local_tls(&root, &Role::ALL, &cert_dir)?;
     let a = Layout::new(&root, Role::Authority);
     let c = Layout::new(&root, Role::Content);
-    for (layout, names) in [
-      (
-        &a,
-        &["authority.pem", "authority.key", "client-ca.pem"][..],
-      ),
-      (
-        &c,
-        &[
-          "web.pem",
-          "web.key",
-          "authority-ca.pem",
-          "client.pem",
-          "client.key",
-        ][..],
-      ),
-    ] {
-      for name in names {
-        let dest = layout.tls().join(name);
-        fs::copy(cert_dir.join(name), &dest)?;
-        policy.apply(&root, &dest)?;
-      }
-    }
     let check = Check::Startup { dest: root.clone() };
     let additional = a.images().join(".storages");
     let authority = format!(

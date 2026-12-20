@@ -12,7 +12,10 @@ use sousarc_config::{Inspection, Limits};
 use sousarc_layout::{Layout, Role, check_path};
 use sousarc_lindera::{DictionaryAnalyzer, ipadic_fingerprint};
 use sousarc_startup::{StartupError, io_cause};
-use sousarc_transport::{TlsFile, client_tls, server_tls};
+use sousarc_transport::{
+  TlsFile, client_tls, server_tls, verify_client_certificate,
+  verify_server_certificate,
+};
 use std::{
   collections::BTreeMap,
   fs,
@@ -52,11 +55,10 @@ pub(super) fn run(dest: &Path) -> Result<Report> {
         report.unchecked(format!("{} の TLS・辞書・追加保存先・必要な環境変数（設定の検査に失敗）", role.name()));
         continue;
       };
-      inspect(&mut report, &layout, &policy, &config);
       configs.insert(role, config);
     }
-    cross_check(&mut report, &configs);
-    report.unchecked("実際の起動ユーザーでのファイルアクセス・環境、待受可否、外部サービスとの通信、TLS ハンドシェイク（信頼関係・証明書の期限・ホスト名）、DB の接続・初期化・データの整合性、サービスの稼働状態");
+    inspect(&mut report, root, &policy, &configs);
+    report.unchecked("実際の起動ユーザーでのファイルアクセス・環境、名前解決、待受可否、外部サービスとの通信、接続先との TLS ハンドシェイク、DB の接続・初期化・データの整合性、サービスの稼働状態");
     Ok(report)
   })
 }
@@ -74,46 +76,58 @@ pub(crate) fn preview_preflight(
     (Role::Authority, authority),
     (Role::Content, content),
   ]);
-  let mut report = Report::default();
-  for (&role, config) in &configs {
-    inspect(
-      &mut report,
-      &Layout::new(root, role),
-      &policy,
-      config,
-    );
-  }
-  cross_check(&mut report, &configs);
+  let mut report = Report {
+    problems_only: true,
+    ..Report::default()
+  };
+  inspect(&mut report, root, &policy, &configs);
   Ok(report)
 }
 
 fn inspect(
   report: &mut Report,
-  layout: &Layout,
+  root: &Path,
   policy: &Policy,
-  config: &Inspection,
+  configs: &BTreeMap<Role, Inspection>,
 ) {
-  let role = layout.role().name();
-  report.pass(format!("{role}.listen = {}", config.listen));
-  if config.listen.port() == 0 {
-    report.unchecked(format!(
-      "{role}.listen のポートは起動時に割り当てられます。"
+  let mut peers = BTreeMap::new();
+  for (&role, config) in configs {
+    let layout = Layout::new(root, role);
+    report.pass(format!(
+      "{}.listen = {}",
+      role.name(),
+      config.listen
     ));
+    if config.listen.port() == 0 {
+      report.unchecked(format!(
+        "{}.listen のポートは起動時に割り当てられます。",
+        role.name()
+      ));
+    }
+    if let Some(peer) = tls(report, &layout, policy, config) {
+      peers.insert(role, peer);
+    }
+    dictionary(report, &layout, config);
+    if role == Role::Authority {
+      images(report, &layout, policy, config);
+    }
+    environment(report, role, config, true);
   }
-  tls(report, layout, policy, config);
-  dictionary(report, layout, config);
-  if layout.role() == Role::Authority {
-    images(report, layout, policy, config);
-  }
-  environment(report, layout.role(), config, true);
+  cross_check(report, configs, &peers);
 }
 
-fn tls(
+// Only retain internal identities that passed file, key and TLS setup checks.
+struct PeerTls<'a> {
+  cert: TlsFile<'a>,
+  ca: TlsFile<'a>,
+}
+
+fn tls<'a>(
   report: &mut Report,
   layout: &Layout,
   policy: &Policy,
-  config: &Inspection,
-) {
+  config: &'a Inspection,
+) -> Option<PeerTls<'a>> {
   let mut files = BTreeMap::new();
   for &(setting, ref path) in &config.tls {
     // The server opens the exact configured path, also for certificates
@@ -188,7 +202,7 @@ fn tls(
     }
     Err(error) => error,
   };
-  report.check(
+  let server = report.check(
     &format!(
       "{} サーバー TLS（証明書・秘密鍵{}の読込と構成）",
       layout.role().name(),
@@ -200,7 +214,7 @@ fn tls(
     ),
     result.map_err(with_config),
   );
-  if layout.role() == Role::Content {
+  let (cert, ca) = if layout.role() == Role::Content {
     let result = (|| -> Result<()> {
       client_tls(
         file("content.authority_ca")?,
@@ -209,7 +223,63 @@ fn tls(
       )?;
       Ok(())
     })();
-    report.check("content 権威サーバー向け TLS（CA・クライアント証明書・秘密鍵の読込と構成）", result.map_err(with_config));
+    report.check("content 権威サーバー向け TLS（CA・クライアント証明書・秘密鍵の読込と構成）", result.map_err(with_config))?;
+    ("content.client_cert", "content.authority_ca")
+  } else {
+    server?;
+    ("authority.cert", "authority.client_ca")
+  };
+  Some(PeerTls {
+    cert: *files.get(cert)?,
+    ca: *files.get(ca)?,
+  })
+}
+
+fn check_certificates(
+  report: &mut Report,
+  peers: &BTreeMap<Role, PeerTls<'_>>,
+  host: &str,
+  direct: bool,
+) {
+  let (Some(authority), Some(content)) =
+    (peers.get(&Role::Authority), peers.get(&Role::Content))
+  else {
+    report.unchecked(
+      "内部 TLS 証明書の相互照合（TLS 構成の検査に失敗）",
+    );
+    return;
+  };
+  let target = display::label(host);
+  for (label, result) in [
+    (
+      "原典サーバー証明書",
+      verify_server_certificate(
+        content.ca,
+        authority.cert,
+        host,
+      ),
+    ),
+    (
+      "クライアント証明書",
+      verify_client_certificate(authority.ca, content.cert),
+    ),
+  ] {
+    match result {
+      Ok(()) => report.pass(format!(
+        "{label}（配備済みの内部 TLS、接続先 {target}）"
+      )),
+      Err(error) => {
+        // Never repeat an unchecked path from a transport read error.
+        let error = error.with_target(target);
+        let message =
+          format!("{label}（配備済みの内部 TLS）\n{error}");
+        if direct {
+          report.fail(message);
+        } else {
+          report.warn(format!("{message}\n実際の接続先が別ホスト・中継の場合は、そこで使用する証明書を確認してください。"));
+        }
+      }
+    }
   }
 }
 
@@ -363,6 +433,7 @@ fn limits(report: &mut Report, a: Limits, c: Limits) {
 fn cross_check(
   report: &mut Report,
   configs: &BTreeMap<Role, Inspection>,
+  peers: &BTreeMap<Role, PeerTls<'_>>,
 ) {
   let content = configs.get(&Role::Content);
   // The validated HTTPS origin has a host and a default port. A zero
@@ -374,12 +445,15 @@ fn cross_check(
       report.fail("content.authority_url の接続先ポートに 0 は指定できません。ポートを省略するか、1〜65535 を指定してください。");
       return None;
     }
-    Some((url.host_str()?, port))
+    // URL serialization brackets IPv6 addresses. A TLS server name uses
+    // the literal itself, just like our listener comparison.
+    let host = url.host_str()?.trim_start_matches('[').trim_end_matches(']');
+    Some((host, port))
   });
   let (Some(a), Some(c)) =
     (configs.get(&Role::Authority), content)
   else {
-    report.unchecked("配備両サービスの上限・待受・接続先・公開オリジンの照合（双方の設定が必要）");
+    report.unchecked("配備両サービスの上限・待受・接続先・公開オリジン・内部 TLS 証明書の照合（双方の設定が必要）");
     return;
   };
   limits(report, a.limits, c.limits);
@@ -397,19 +471,22 @@ fn cross_check(
     report.pass("authority.listen と content.listen に静的に判定できる競合なし");
   }
   if let Some((host, port)) = target {
-    let ip = host_ip(host);
-    if host.eq_ignore_ascii_case("localhost")
+    let ip = host.parse::<IpAddr>().ok();
+    let direct = if host.eq_ignore_ascii_case("localhost")
       || ip.is_some_and(|ip| ip.is_loopback())
     {
-      check_loopback(report, ip, port, a.listen);
+      check_loopback(report, ip, port, a.listen)
     } else if ip == Some(a.listen.ip())
       && !a.listen.ip().is_unspecified()
       && port == a.listen.port()
     {
       report.pass("content.authority_url と authority.listen の IP アドレス・ポートが一致");
+      true
     } else {
       report.unchecked(format!("content.authority_url と authority.listen の接続先整合（接続先ポート {port}, 待受 {}。別ホスト・DNS・中継の可能性）", a.listen));
-    }
+      false
+    };
+    check_certificates(report, peers, host, direct);
   }
   if let Some(url) = &a.public_origin {
     // WebAuthn requires a domain name, so only localhost can match locally.
@@ -434,14 +511,6 @@ fn overlap(a: SocketAddr, b: SocketAddr) -> bool {
       && (a.ip().is_unspecified() || b.ip().is_unspecified()))
 }
 
-fn host_ip(host: &str) -> Option<IpAddr> {
-  host
-    .trim_start_matches('[')
-    .trim_end_matches(']')
-    .parse()
-    .ok()
-}
-
 fn listens_on_default_loopback(listen: IpAddr) -> bool {
   listen.is_unspecified()
     || listen == Ipv4Addr::LOCALHOST
@@ -453,9 +522,10 @@ fn check_loopback(
   ip: Option<IpAddr>, // None for the name localhost.
   port: u16,
   listen: SocketAddr,
-) {
+) -> bool {
   if listen.port() == 0 {
-    return report.unchecked("content.authority_url の接続先ポート（authority.listen は起動時割り当て）");
+    report.unchecked("content.authority_url の接続先ポート（authority.listen は起動時割り当て）");
+    return false;
   }
   if port == listen.port() {
     if let Some(ip) = ip {
@@ -463,21 +533,26 @@ fn check_loopback(
         || (ip.is_ipv4() == listen.is_ipv4()
           && listen.ip().is_unspecified())
       {
-        return report.pass("content.authority_url と authority.listen のループバック接続設定");
+        report.pass("content.authority_url と authority.listen のループバック接続設定");
+        return true;
       }
       if ip.is_ipv4()
         && listen.is_ipv6()
         && listen.ip().is_unspecified()
       {
-        return report.unchecked("content.authority_url の IPv4 ループバック接続（authority.listen の IPv6 ワイルドカードが IPv4 を受け付けるかは OS の設定によります）");
+        report.unchecked("content.authority_url の IPv4 ループバック接続（authority.listen の IPv6 ワイルドカードが IPv4 を受け付けるかは OS の設定によります）");
+        return false;
       }
     } else if listens_on_default_loopback(listen.ip()) {
-      return report.pass("content.authority_url と authority.listen のポートが一致（localhost の名前解決は未確認）");
+      report.pass("content.authority_url と authority.listen のポートが一致（localhost の名前解決は未確認）");
+      return true;
     } else if listen.ip().is_loopback() {
-      return report.unchecked(format!("content.authority_url と authority.listen のポートは一致しますが、localhost が {} に解決されるかは環境によります。", listen.ip()));
+      report.unchecked(format!("content.authority_url と authority.listen のポートは一致しますが、localhost が {} に解決されるかは環境によります。", listen.ip()));
+      return false;
     }
   }
   report.fail(format!("content.authority_url のループバック接続先と authority.listen が直接接続できる設定になっていません（接続先ポート {port}, 待受 {listen}）。中継構成の場合はその設定を確認してください。"));
+  false
 }
 
 #[cfg(test)]
@@ -630,7 +705,7 @@ mod tests {
       )?,
     );
     let mut report = Report::default();
-    cross_check(&mut report, &configs);
+    cross_check(&mut report, &configs, &BTreeMap::new());
     Ok(report)
   }
 
