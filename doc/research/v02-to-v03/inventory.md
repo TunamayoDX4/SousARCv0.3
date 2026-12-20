@@ -1,6 +1,6 @@
 # SousARC v0.2 から v0.3 への機能棚卸し
 
-本文を読み書きする基本操作、結合表、画像、文書ツリー、検索は既に利用できる。移行時は、[現行の転送画面](../../../web/src/reader/TransferDialog.tsx#L91) が [旧 ZIP を拒否する](../../../web/tests/e2e/document-transfer.spec.ts#L273) 点に注意したい。脚注、名前付きの値、言語別の本文、Story は、単純に表示文字列へ変換すると往復編集に必要な情報を失う。まず変換できない要素を列挙して原文を残し、参照先の同一性を確かめてから変換するのがよい。
+本文を読み書きする基本操作、結合表、画像、文書ツリー、検索は既に利用できる。移行時は、[現行の転送画面](../../../web/src/reader/TransferDialog.tsx#L91) が [旧 ZIP を取り込めない](../../../crates/document-archive/src/codec.rs#L273) 点に注意したい。脚注、名前付きの値、言語別の本文、Story は、単純に表示文字列へ変換すると往復編集に必要な情報を失う。まず変換できない要素を列挙して原文を残し、参照先の同一性を確かめてから変換するのがよい。
 
 **133 項目の内訳**　実装済み 33、代替済み 17、部分実装 43、未実装 36、移行対象外 1、要確認 3。編集操作を細かく分け、新版で増えた操作も含むため、この件数は旧版との互換率を表さない。
 
@@ -75,7 +75,7 @@
 
 ## 参照、再利用、計算
 
-判定は現行実装を対象とする。移行案では、旧 Markdown の構文をそのまま実行しない。参照の設計は `references.md`、計算の設計は `functions.md` に分ける。
+判定は現行実装を対象とする。移行案では、旧 Markdown の構文をそのまま実行しない。参照の設計は [参照タブと更新の扱い](references.md)、計算の設計は [関数セルと旧構文の移行](functions.md) に分ける。
 
 | 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
 |---|---|---|---|---|
@@ -89,7 +89,7 @@
 | 計算セルの編集 | 計算結果と原文を切り替え、未保存の変更を反映 `tests/browser/markdown-editor-visual.spec.js:39` | 通常セルはインライン列で関数タブは空 [セル](../../../crates/ssdf/src/document.rs#L532) [リボン](../../../web/src/editor/toolbarTabs.json#L46) | 未実装 | 大、型検証と履歴に依存 → ① 明示的な関数セル |
 | 現在位置・セル参照 | 行列番号、見出し、相対・絶対位置、見出し名で値を参照 `crates/sousarc-document/src/document/expression.rs:64` `tests/browser/markdown-directive-completion.spec.js:234` | 結合表を展開して描画するが、値を参照する式はない [配置](../../../web/src/reader/DocumentContent.tsx#L60) [セル](../../../web/src/reader/types.ts#L129) | 未実装 | 大、論理座標に依存 → ② セル参照と変換 |
 | 名前付き表・パス | UUID やパスで別文書の表を指定 `tests/browser/markdown-directive-completion.spec.js:589` `tests/browser/document-directives.spec.js:504` | 表検索から移動可能。パスから UUID を得る旧式や動的な表参照はない [検索](../../../web/tests/e2e/table-v9.spec.ts#L357) [セル](../../../crates/ssdf/src/document.rs#L532) | 部分実装 | 大、改名・権限に依存 → ③ 安定 ID の利用 |
-| 表の検索式 | 見出しや方向、前方一致、未一致時の値を指定 `tests/browser/document-directives.spec.js:505` `tests/browser/markdown-directive-completion.spec.js:634` | 詳細検索とセル内の検索式は別機能。後者の処理は未確認 [詳細検索](../../../web/tests/e2e/table-v9.spec.ts#L357) [関数](../../../web/src/editor/toolbarTabs.json#L46) | 未実装 | 大、型と走査上限に依存 → ④ 必要性の再評価 |
+| 表の検索式 | 見出しや方向、前方一致、未一致時の値を指定 `tests/browser/document-directives.spec.js:505` `tests/browser/markdown-directive-completion.spec.js:634` | 詳細検索とセル内の検索式は別機能。後者の処理は未確認 [詳細検索](../../../web/tests/e2e/table-v9.spec.ts#L357) [関数](../../../web/src/editor/toolbarTabs.json#L46) | 未実装 | 大、型と走査上限に依存 → ③ 完全一致と前方一致、正規表現は別評価 |
 
 **新提案の境界**　先に WYSIWYG の関数セルを対象とし、通常セルの置換は式エディタで確認して確定する。キャンセルまたは一度の Undo で復元する。通常へ戻すと式の原文を残す。関数セルには通常の文章や画像を混在させない。行列数、四則演算、剰余は新しい計算候補で、旧版の現在位置とは区別する。`cell_ref(self, 0, 1).inner()` は現在の表の 1 行目 2 列目を指し、装飾、リンク、画像を含むインライン列を返す。見出しを除くデータ行・列を 0 始まりで数える。相対指定は `cell_offset`、文字列化と数値化は `.text()` と `.number()` を使う。将来のインライン関数とセルは数値、文字列、インライン列に限定し、外部の表や節を返すのはブロック関数のみとする。確定前に分かる型違いを止め、後発エラーは式を残してその場に示す。
 
@@ -181,7 +181,7 @@
 
 | 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
 |---|---|---|---|---|
-| Book の持ち出し | SARCBook を書き出し、言語別差分を確認して統合 `tests/browser/material-transfer.spec.js:312` | 同じ拡張子でも中身は SSDF で旧 ZIP は拒否。別 WorkShop の変更を統合 [拡張子](../../../web/src/reader/transfer.ts#L7) [形式](../../../web/src/reader/TransferDialog.tsx#L91) [往復](../../../web/tests/e2e/document-transfer.spec.ts#L159) [拒否](../../../web/tests/e2e/document-transfer.spec.ts#L273) | 代替済み | 大、旧形式と言語に依存 → ① 変換経路を分離 |
+| Book の持ち出し | SARCBook を書き出し、言語別差分を確認して統合 `tests/browser/material-transfer.spec.js:312` `crates/sousarc-transfer/src/model.rs:70` `crates/sousarc-transfer/src/archive.rs:444` | 同じ拡張子でも [先頭の識別子](../../../crates/document-archive/src/codec.rs#L53) は `SARCDOC` と NUL で、旧 ZIP を拒否。別 WorkShop の変更を統合 [拡張子](../../../web/src/reader/transfer.ts#L7) [形式](../../../web/src/reader/TransferDialog.tsx#L91) [往復](../../../web/tests/e2e/document-transfer.spec.ts#L159) [拒否](../../../web/tests/e2e/document-transfer.spec.ts#L273) | 代替済み | 大、旧形式と言語に依存 → ① 変換経路を分離 |
 | Page とタグの転送 | Page 配下を一括で Book または Page に取り込む `tests/browser/material-transfer.spec.js:614` | Page と子孫、単独 Tag を扱い、WorkShop タグを除外・変換・反映 [範囲](../../../web/tests/e2e/document-transfer.spec.ts#L205) [単独](../../../web/tests/e2e/document-transfer.spec.ts#L247) | 実装済み | 中、親とタグの範囲に依存 → ① 範囲変更を確認 |
 | 依存先の付替え | 転送時にタグや Story の識別子を付け替える `crates/sousarc-workspace-merge/src/rewrite.rs:211` `crates/sousarc-workspace-merge/src/rewrite.rs:223` | リンク・タグを両方向に対応付け、画像原本を別所有者へ転送。Story の対応なし [リンク](../../../crates/documents/src/tests_portable.rs#L249) [画像](../../../web/tests/e2e/document-transfer.spec.ts#L300) | 部分実装 | 大、未対応種別に依存 → ① 変換不能一覧 |
 | 統合の事前確認 | 重複アンカーの位置を提示し、曖昧なら修復を止める `tests/browser/material-transfer.spec.js:15` `tests/browser/material-transfer.spec.js:226` | 同名時の選択、競合の差分、古いプランの拒否あり。旧アンカー専用修復は未確認 [同名](../../../web/tests/e2e/document-transfer.spec.ts#L346) [差分](../../../web/src/reader/transferApi.ts#L21) [拒否](../../../crates/documents/src/tests_portable.rs#L163) | 部分実装 | 中、来歴とキーに依存 → ① 曖昧な移行の中断 |
