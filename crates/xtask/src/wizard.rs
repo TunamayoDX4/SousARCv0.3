@@ -1,6 +1,6 @@
 use crate::config::{
   self, Certificates, DATABASES, DEFAULT_DB_ENV, Database,
-  TLS_FIELDS, TLS_MODES, TlsField,
+  TLS_FIELDS, TLS_MODES, TlsChoices, TlsField,
 };
 use crate::display;
 use crate::tui::{self, Selection, View, draw_input};
@@ -36,7 +36,7 @@ impl ConfigForm {
     self.wizard.apply(&mut authority, &mut content)?;
     config::write(
       Path::new(self.wizard.directory.value()),
-      self.wizard.certificates.selected(),
+      self.wizard.choices(),
       &authority,
       &content,
     )
@@ -71,6 +71,7 @@ enum Step {
   Database,
   DatabaseValue,
   TlsMode,
+  HttpsMode,
   TlsPath(TlsField),
   Review,
 }
@@ -90,6 +91,7 @@ struct Wizard {
   database_env: Input,
   env_blocked: bool,
   certificates: Selection<Certificates>,
+  https: Selection<Certificates>,
   tls_order: [TlsField; TLS_FIELDS.len()],
   tls_paths: BTreeMap<TlsField, Input>,
   error: Option<String>,
@@ -110,6 +112,10 @@ impl Wizard {
         Certificates::default(),
         TLS_MODES.map(|row| (row.id, row.label)),
       ),
+      https: Selection::new(
+        Certificates::Existing,
+        TLS_MODES.map(|row| (row.id, row.label)),
+      ),
       tls_order: TLS_FIELDS,
       tls_paths: TLS_FIELDS
         .into_iter()
@@ -124,6 +130,19 @@ impl Wizard {
       .history
       .last()
       .expect("the wizard starts at Directory")
+  }
+
+  fn choices(&self) -> TlsChoices {
+    TlsChoices {
+      internal: self.certificates.selected(),
+      https: self.https.selected(),
+    }
+  }
+
+  fn paths(&self) -> impl Iterator<Item = TlsField> + '_ {
+    self.tls_order.iter().copied().filter(|&field| {
+      self.choices().mode(field) == Certificates::Existing
+    })
   }
 
   fn advance(&mut self) -> Navigation {
@@ -156,14 +175,10 @@ impl Wizard {
         }
         Step::TlsMode
       }
-      Step::TlsMode => match self.certificates.selected() {
-        Certificates::Existing => self
-          .tls_order
-          .first()
-          .copied()
-          .map_or(Step::Review, Step::TlsPath),
-        Certificates::Generate => Step::Review,
-      },
+      Step::TlsMode => Step::HttpsMode,
+      Step::HttpsMode => {
+        self.paths().next().map_or(Step::Review, Step::TlsPath)
+      }
       Step::TlsPath(field) => {
         let path = self.tls_paths[&field].value();
         if path.is_empty() || !display::confirmable_input(path)
@@ -171,7 +186,7 @@ impl Wizard {
           return self
             .invalid("PEM ファイルのパスを入力してください。");
         }
-        let mut fields = self.tls_order.iter().copied();
+        let mut fields = self.paths();
         fields.find(|&id| id == field);
         fields.next().map_or(Step::Review, Step::TlsPath)
       }
@@ -218,6 +233,7 @@ impl Wizard {
     match self.step() {
       Step::Database => self.database.move_cursor(key.code),
       Step::TlsMode => self.certificates.move_cursor(key.code),
+      Step::HttpsMode => self.https.move_cursor(key.code),
       Step::DatabaseValue => {
         // Terminals without bracketed paste may send a URL one key
         // at a time. Do not append or echo its tail after a separator.
@@ -290,11 +306,11 @@ impl Wizard {
         .selected()
         .table(self.database_env.value().to_owned()),
     );
-    if self.certificates.selected() == Certificates::Existing {
-      for (field, path) in &self.tls_paths {
-        *field.spec().path_mut(authority, content)? =
-          Value::String(path.value().to_owned());
-      }
+    for field in self.paths() {
+      *field.spec().path_mut(authority, content)? =
+        Value::String(
+          self.tls_paths[&field].value().to_owned(),
+        );
     }
     Ok(())
   }
@@ -320,8 +336,12 @@ impl Wizard {
         "ここには変数名を入力します。接続 URL は権威サーバーの起動環境に設定します。",
       ),
       Step::TlsMode => (
-        "TLS 証明書と秘密鍵",
-        "既存の PEM ファイルを指定する方法と、開発用に生成する方法を選べます。",
+        "サーバー間の相互 TLS",
+        "Authority と Content の間で使う証明書と鍵の準備方法を選びます。",
+      ),
+      Step::HttpsMode => (
+        "公開 HTTPS の証明書",
+        "自動生成時は利用端末で public-ca.pem の信頼設定が必要です。",
       ),
       Step::TlsPath(field) => (
         field.spec().label,
@@ -359,6 +379,10 @@ impl Wizard {
         }
         "Enter 次へ   Ctrl+U 入力を消去   Esc 戻る"
       }
+      Step::HttpsMode => {
+        self.https.draw(frame, body);
+        "↑ ↓ 選択   Enter 次へ   Esc 戻る"
+      }
       Step::TlsMode => {
         self.certificates.draw(frame, body);
         "↑ ↓ 選択   Enter 次へ   Esc 戻る"
@@ -370,8 +394,9 @@ impl Wizard {
       Step::Review => {
         let db = self.database.label();
         let tls = self.certificates.label();
+        let https = self.https.label();
         let mut summary = format!(
-          "出力先  {}\n保存先  {db}\nTLS     {tls}",
+          "出力先  {}\n保存先  {db}\n相互 TLS     {tls}\n公開 HTTPS  {https}",
           display::label(self.directory.value())
         );
         if self.database.selected() == Database::Postgres {
@@ -452,17 +477,24 @@ mod tests {
     press(&mut wizard, KeyCode::Up);
     assert!(screen(&wizard).contains("›localhost"));
     press(&mut wizard, KeyCode::Enter);
+    assert_eq!(wizard.step(), Step::HttpsMode);
+    assert!(screen(&wizard).contains("›既存のPEM"));
+    press(&mut wizard, KeyCode::Down);
+    press(&mut wizard, KeyCode::Enter);
     assert_eq!(wizard.step(), Step::Review);
     let review = screen(&wizard);
     assert!(review.contains("保存先PostgreSQL"));
     assert!(review.contains(DEFAULT_DB_ENV));
     assert!(review.contains("TLSlocalhost"));
+    assert!(review.contains("HTTPSlocalhost"));
+    press(&mut wizard, KeyCode::Esc);
     press(&mut wizard, KeyCode::Esc);
     wizard
       .certificates
       .rows_mut()
       .retain(|row| row.0 != Certificates::Generate);
     assert!(screen(&wizard).contains("›既存のPEM"));
+    press(&mut wizard, KeyCode::Enter);
     press(&mut wizard, KeyCode::Enter);
     assert_eq!(
       wizard.step(),
@@ -477,6 +509,7 @@ mod tests {
     let mut wizard = Wizard::new("demo");
     wizard.tls_order.reverse();
     wizard.history.push(Step::TlsMode);
+    press(&mut wizard, KeyCode::Enter);
     press(&mut wizard, KeyCode::Enter);
     for field in TLS_FIELDS.into_iter().rev() {
       let spec = field.spec();
@@ -516,6 +549,7 @@ mod tests {
   fn tls_input_masks_partial_urls_and_rejects_credentials() {
     let mut wizard = Wizard::new("demo");
     wizard.history.push(Step::TlsMode);
+    press(&mut wizard, KeyCode::Enter);
     press(&mut wizard, KeyCode::Enter);
     let step = wizard.step();
     clear(&mut wizard);
@@ -575,6 +609,9 @@ mod tests {
     press(&mut wizard, KeyCode::Char('2'));
     press(&mut wizard, KeyCode::Enter);
     assert_eq!(wizard.step(), Step::TlsMode);
+    press(&mut wizard, KeyCode::Down);
+    press(&mut wizard, KeyCode::Enter);
+    assert_eq!(wizard.step(), Step::HttpsMode);
     press(&mut wizard, KeyCode::Down);
     press(&mut wizard, KeyCode::Enter);
     let review = screen(&wizard);
@@ -683,6 +720,8 @@ mod tests {
     assert_eq!(wizard.step(), Step::TlsMode);
     assert_eq!(wizard.database_env.value(), "CUSTOM_DB_URL");
     wizard.key(enter);
+    assert_eq!(wizard.step(), Step::HttpsMode);
+    wizard.key(enter);
 
     assert_eq!(
       wizard.step(),
@@ -697,6 +736,11 @@ mod tests {
       "outside/authority.pem"
     );
     wizard.key(esc);
+    assert_eq!(wizard.step(), Step::HttpsMode);
+    wizard.key(esc);
+    assert_eq!(wizard.step(), Step::TlsMode);
+    wizard.key(down);
+    wizard.key(enter);
     wizard.key(down);
     wizard.key(enter);
     assert_eq!(wizard.step(), Step::Review);

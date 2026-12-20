@@ -267,3 +267,258 @@ fn standalone_keys_work_without_source_or_deployment() {
   assert!(fs::read(private).unwrap() == bytes);
   assert_eq!(fs::read_dir(&pair).unwrap().count(), 2);
 }
+
+#[test]
+fn browser_https_is_independent_and_uses_the_public_origin() {
+  let p = Project::new();
+  real_issuer(&p);
+  for (name, internal) in
+    [("web_only", "existing"), ("both", "generate")]
+  {
+    let root = p.root().join(name);
+    let a = Layout::new(&root, Role::Authority);
+    let c = Layout::new(&root, Role::Content);
+    p.ok(&["gen-config", name]);
+    let authority = fs::read_to_string(a.config())
+      .unwrap()
+      .replace("localhost", "books.home.arpa");
+    fs::write(a.config(), &authority).unwrap();
+    let mut content = fs::read_to_string(c.config())
+      .unwrap()
+      .replace("localhost:9443", "private.example.test:9443");
+    if internal == "existing" {
+      content =
+        content.replace("tls/client.key", "tls/brought.key");
+      fs::create_dir_all(c.tls()).unwrap();
+      fs::set_permissions(
+        c.tls(),
+        fs::Permissions::from_mode(0o750),
+      )
+      .unwrap();
+      fs::write(c.tls().join("brought.key"), "operator")
+        .unwrap();
+    }
+    fs::write(c.config(), &content).unwrap();
+    p.ok(&[
+      "deploy",
+      "--dest",
+      name,
+      "--internal-tls",
+      internal,
+      "--public-https",
+      "generate",
+    ]);
+    assert_eq!(
+      fs::read_to_string(a.config()).unwrap(),
+      authority
+    );
+    assert_eq!(
+      fs::read_to_string(c.config()).unwrap(),
+      content
+    );
+    if internal == "existing" {
+      assert_eq!(fs::read_dir(a.tls()).unwrap().count(), 0);
+      assert_eq!(fs::read_dir(c.tls()).unwrap().count(), 4);
+      assert_eq!(
+        fs::read_to_string(c.tls().join("brought.key"))
+          .unwrap(),
+        "operator"
+      );
+    } else {
+      assert_eq!(fs::read_dir(a.tls()).unwrap().count(), 3);
+      assert_eq!(fs::read_dir(c.tls()).unwrap().count(), 6);
+    }
+    let web = c.tls();
+    let verify = |host: &str, ca: &str| {
+      std::process::Command::new("openssl")
+        .current_dir(&web)
+        .args([
+          "verify",
+          "-purpose",
+          "sslserver",
+          "-verify_hostname",
+          host,
+          "-trusted",
+          ca,
+          "web.pem",
+        ])
+        .output()
+        .unwrap()
+        .status
+        .success()
+    };
+    assert!(verify("books.home.arpa", "public-ca.pem"));
+    assert!(!verify("private.example.test", "public-ca.pem"));
+    assert!(!verify("localhost", "public-ca.pem"));
+    if internal == "generate" {
+      assert!(!verify("books.home.arpa", "authority-ca.pem"));
+    }
+    let files = ["web.pem", "web.key", "public-ca.pem"]
+      .map(|f| web.join(f));
+    let unchanged = files.each_ref().map(|path| {
+      assert_eq!(mode(path), 0o640);
+      fs::read(path).unwrap()
+    });
+    p.ok(&["update", "--dest", name]);
+    for (path, data) in files.iter().zip(unchanged) {
+      assert!(fs::read(path).unwrap() == data);
+    }
+  }
+}
+
+#[test]
+fn https_preflight_protects_operator_files_and_rejects_custom_paths()
+ {
+  let p = Project::new();
+  let root = p.root().join("app");
+  let a = Layout::new(&root, Role::Authority);
+  let c = Layout::new(&root, Role::Content);
+  let both = [
+    "deploy",
+    "--dest",
+    "app",
+    "--internal-tls",
+    "generate",
+    "--public-https",
+    "generate",
+  ];
+  p.ok(&["gen-config", "app"]);
+  let config = fs::read_to_string(c.config()).unwrap();
+  for invalid in [
+    config.replace("tls/web.pem", "tls/operator.pem"),
+    config.replace("tls/web.key", "tls/operator.key"),
+    config.replace("tls/client.key", "tls/web.key"),
+    config.replace("tls/authority-ca.pem", "tls/public-ca.pem"),
+  ] {
+    fs::write(c.config(), &invalid).unwrap();
+    p.fail(&[
+      "deploy",
+      "--dest",
+      "app",
+      "--public-https",
+      "generate",
+    ]);
+    assert_eq!(
+      fs::read_to_string(c.config()).unwrap(),
+      invalid
+    );
+  }
+  fs::write(c.config(), config).unwrap();
+  fs::create_dir_all(c.tls()).unwrap();
+  for file in ["web.key", "public-ca.pem", "web.pem"] {
+    let path = c.tls().join(file);
+    fs::write(&path, "operator").unwrap();
+    p.fail(&both);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "operator");
+    fs::remove_file(path).unwrap();
+  }
+  symlink("missing", c.tls().join("web.pem")).unwrap();
+  p.fail(&both);
+  assert!(!p.root().join("compiled").exists());
+  assert!(c.tls().join("web.pem").is_symlink());
+  assert!(!a.tls().exists() && !c.executable().exists());
+}
+
+#[test]
+fn https_only_needs_a_known_public_dns_name_and_content() {
+  let p = Project::new();
+  let root = p.root().join("app");
+  for target in ["authority", "content"] {
+    p.fail(&[
+      "deploy",
+      target,
+      "--dest",
+      "app",
+      "--public-https",
+      "generate",
+    ]);
+  }
+  p.fail(&[
+    "deploy",
+    "--debug",
+    "--dest",
+    "app",
+    "--public-https",
+    "generate",
+  ]);
+  p.fail(&[
+    "update",
+    "--dest",
+    "app",
+    "--public-https",
+    "generate",
+  ]);
+  p.fail(&[
+    "deploy",
+    "--dest",
+    "app",
+    "--public-https",
+    "generate",
+    "--public-host",
+    "other.example",
+  ]);
+  let standalone = |host| {
+    [
+      "deploy",
+      "content",
+      "--dest",
+      "app",
+      "--public-https",
+      "generate",
+      "--public-host",
+      host,
+    ]
+  };
+  for name in [
+    "127.0.0.1",
+    "user@domain",
+    "https://a.test",
+    "a,DNS:other",
+    "host:8443",
+    "host\nkeyUsage=keyCertSign",
+  ] {
+    p.fail(&standalone(name));
+  }
+  assert!(!root.exists());
+  assert!(!p.root().join("compiled").exists());
+  p.fail(&standalone("books.example"));
+  assert!(!Layout::new(&root, Role::Content).config().exists());
+  real_issuer(&p);
+  p.ok(&standalone("books.example"));
+  assert!(!Layout::new(&root, Role::Authority).tls().exists());
+  assert_eq!(
+    fs::read_dir(Layout::new(&root, Role::Content).tls())
+      .unwrap()
+      .count(),
+    3
+  );
+}
+
+#[test]
+fn public_issuance_rolls_back_if_an_internal_path_aliases_the_web_key()
+ {
+  let p = Project::new();
+  real_issuer(&p);
+  let root = p.root().join("app");
+  let a = Layout::new(&root, Role::Authority);
+  let c = Layout::new(&root, Role::Content);
+  p.ok(&["gen-config", "app"]);
+  let settings = fs::read_to_string(c.config())
+    .unwrap()
+    .replace("tls/client.key", "tls/../tls/web.key");
+  fs::write(c.config(), &settings).unwrap();
+  let failed = p.run(
+    &["deploy", "--dest", "app", "--public-https", "generate"],
+    "internal-alias",
+    false,
+  );
+  assert!(
+    String::from_utf8_lossy(&failed.stderr).contains("重複")
+  );
+  assert!(
+    !a.tls().exists()
+      && !c.tls().exists()
+      && !c.executable().exists()
+  );
+  assert_eq!(fs::read_to_string(c.config()).unwrap(), settings);
+}

@@ -68,9 +68,8 @@ enum Task {
     /// Install a development root with debug binaries and development TLS.
     #[arg(long, conflicts_with_all = ["release", "from"])]
     debug: bool,
-    /// Internal TLS for a two-service deployment (default: existing). Supply public HTTPS separately.
-    #[arg(long, value_enum, conflicts_with = "debug")]
-    internal_tls: Option<config::Certificates>,
+    #[command(flatten)]
+    tls: distribution::TlsOptions,
   },
   /// Update installed services without restarting them.
   ///
@@ -261,7 +260,7 @@ fn workspace_root(directory: &Path) -> Option<&Path> {
 struct Submission {
   approved: Option<Vec<settings::Revision>>,
   installed: Option<distribution::Installed>,
-  internal_tls: Option<config::Certificates>,
+  tls: Option<distribution::TlsOptions>,
 }
 
 fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
@@ -392,15 +391,12 @@ fn execute_action(
     Task::Deploy {
       options,
       debug,
-      internal_tls,
+      tls,
     } => {
       return distribution::deploy(
         root,
         options,
-        Operation::Install {
-          debug: *debug,
-          internal_tls: *internal_tls,
-        },
+        Operation::Install { debug: *debug, tls },
         submission,
       );
     }
@@ -638,7 +634,11 @@ mod tests {
         "--interactive"
       ]),
       Task::Deploy {
-        internal_tls: None,
+        tls: distribution::TlsOptions {
+          internal_tls: None,
+          public_https: None,
+          public_host: None
+        },
         debug: true,
         options: Options {
           interactive: true,

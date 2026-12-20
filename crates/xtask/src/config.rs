@@ -26,6 +26,22 @@ pub(crate) enum Certificates {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TlsChoices {
+  pub internal: Certificates,
+  pub https: Certificates,
+}
+
+impl TlsChoices {
+  pub fn mode(self, field: TlsField) -> Certificates {
+    if field.is_https() {
+      self.https
+    } else {
+      self.internal
+    }
+  }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Database {
   #[default]
   Fjall,
@@ -125,6 +141,10 @@ pub(crate) struct TlsSpec {
 }
 
 impl TlsField {
+  pub(crate) fn is_https(self) -> bool {
+    matches!(self, Self::WebCert | Self::WebKey)
+  }
+
   pub(crate) fn spec(self) -> TlsSpec {
     let (role, key, label, default) = match self {
       Self::AuthorityCert => (
@@ -292,14 +312,14 @@ pub(crate) fn generate(
     };
     choice
   } else {
-    Certificates::default()
+    TlsChoices::default()
   };
   write(dir, certificates, &authority, &content)
 }
 
 pub(crate) fn write(
   dir: &Path,
-  certificates: Certificates,
+  certificates: TlsChoices,
   authority: &Table,
   content: &Table,
 ) -> Result<()> {
@@ -326,15 +346,38 @@ pub(crate) fn write(
   {
     files.push(stage_config(stage.path(), role, settings)?);
   }
-  if certificates == Certificates::Generate {
-    files.extend(certs::stage_development(
-      &dir,
-      stage.path(),
-      true,
-    )?);
-  }
-  publish(stage.path(), &dir, &files)?;
-  if certificates == Certificates::Generate {
+  let configs = files.len();
+  files.extend(certs::stage_local_choices(
+    &dir,
+    stage.path(),
+    certificates,
+  )?);
+  publish(stage.path(), &dir, &files, |published| {
+    if certificates.https == certificates.internal {
+      return Ok(());
+    }
+    let mut external = Vec::new();
+    for field in TLS_FIELDS {
+      if certificates.mode(field) == Certificates::Existing {
+        let spec = field.spec();
+        let settings = match spec.role {
+          Role::Authority => authority,
+          Role::Content => content,
+        };
+        let path = settings[spec.role.name()][spec.key]
+          .as_str()
+          .context("証明書のパスがありません。")?;
+        external.push(
+          Layout::new(&dir, spec.role).config_dir().join(path),
+        );
+      }
+    }
+    certs::check_separation(
+      published[configs..].iter().cloned(),
+      &external,
+    )
+  })?;
+  if certificates.https == Certificates::Generate {
     println!(
       "ブラウザーで信頼する開発用 CA: {}",
       crate::display::path(
@@ -530,6 +573,7 @@ fn publish(
   stage: &Path,
   dir: &Path,
   files: &[PathBuf],
+  check: impl FnOnce(&[PathBuf]) -> Result<()>,
 ) -> Result<()> {
   let mut created_dirs = Vec::new();
   let mut published = Vec::new();
@@ -548,7 +592,7 @@ fn publish(
       })?;
       published.push(dest);
     }
-    Ok(())
+    check(&published)
   })();
   if let Err(error) = result {
     let mut failures = Vec::new();
@@ -720,17 +764,81 @@ mod tests {
   }
 
   #[test]
+  fn local_wizard_issues_only_the_selected_group() -> Result<()>
+  {
+    use Certificates::{Existing, Generate};
+    for (internal, https, answers) in [
+      (
+        Generate,
+        Existing,
+        "1\n2\n1\nexternal/web.pem\nexternal/web.key\n",
+      ),
+      (Existing, Generate, "1\n1\n2\n\n\n\n\n\n\n"),
+    ] {
+      let temp = tempfile::tempdir()?;
+      let root = temp.path().join("local");
+      let (mut a, mut c) = tables()?;
+      let choices = interactive::configure(
+        answers.as_bytes(),
+        io::sink(),
+        &mut a,
+        &mut c,
+      )?
+      .unwrap();
+      assert_eq!(choices, TlsChoices { internal, https });
+      write(&root, choices, &a, &c)?;
+      let authority = Layout::new(&root, Role::Authority).tls();
+      let content = Layout::new(&root, Role::Content).tls();
+      assert_eq!(
+        authority.join("authority.pem").exists(),
+        internal == Generate
+      );
+      assert_eq!(
+        content.join("client.key").exists(),
+        internal == Generate
+      );
+      for file in ["web.key", "web.pem", "public-ca.pem"] {
+        assert_eq!(
+          content.join(file).exists(),
+          https == Generate
+        );
+      }
+      assert_eq!(fs::read_dir(&content)?.count(), 3);
+      if https == Existing {
+        assert_eq!(
+          c["content"]["cert"].as_str(),
+          Some("external/web.pem")
+        );
+        assert_eq!(
+          c["content"]["key"].as_str(),
+          Some("external/web.key")
+        );
+        let external = Layout::new(&root, Role::Content)
+          .config_dir()
+          .join("external");
+        fs::create_dir_all(&external)?;
+        fs::write(external.join("web.pem"), "operator")?;
+        fs::write(external.join("web.key"), "operator")?;
+        let stage = tempfile::tempdir()?;
+        stage_defaults(&root, stage.path(), &Role::ALL, true)?;
+        assert_eq!(fs::read_dir(stage.path())?.count(), 0);
+      }
+    }
+    Ok(())
+  }
+
+  #[test]
   fn wizard_maps_postgres_and_each_tls_identity() -> Result<()>
   {
     let (mut authority, mut content) = tables()?;
-    let answers = b"2\npostgresql://localhost/db\nAPP_DATABASE_URL\n1\na.crt\na.key\nclients.ca\nweb.crt\nweb.key\nauth.ca\nmtls.crt\nmtls.key\n";
+    let answers = b"2\npostgresql://localhost/db\nAPP_DATABASE_URL\n1\n1\na.crt\na.key\nclients.ca\nweb.crt\nweb.key\nauth.ca\nmtls.crt\nmtls.key\n";
     let mode = interactive::configure(
       &answers[..],
       std::io::sink(),
       &mut authority,
       &mut content,
     )?;
-    assert!(mode == Some(Certificates::Existing));
+    assert_eq!(mode, Some(TlsChoices::default()));
     let db = authority["storage"].as_table().unwrap();
     assert_eq!(db.len(), 2);
     assert_eq!(db["driver"].as_str(), Some("postgresql"));
@@ -866,7 +974,10 @@ mod tests {
     assert!(
       write(
         &existing,
-        Certificates::Generate,
+        TlsChoices {
+          internal: Certificates::Generate,
+          https: Certificates::Generate
+        },
         &authority,
         &content
       )
@@ -1051,7 +1162,7 @@ mod tests {
         String::from_utf8_lossy(&output.stderr)
       );
     }
-    publish(stage.path(), &existing, &files)?;
+    publish(stage.path(), &existing, &files, |_| Ok(()))?;
     let installed_authority =
       Layout::new(&existing, Role::Authority);
     let installed_content =
@@ -1126,7 +1237,10 @@ mod tests {
     fs::write(&occupied, "operator settings")?;
     let files = Role::ALL
       .map(|role| Layout::new(stage.path(), role).config());
-    assert!(publish(stage.path(), &existing, &files).is_err());
+    assert!(
+      publish(stage.path(), &existing, &files, |_| Ok(()))
+        .is_err()
+    );
     assert_eq!(
       fs::read_to_string(occupied)?,
       "operator settings"

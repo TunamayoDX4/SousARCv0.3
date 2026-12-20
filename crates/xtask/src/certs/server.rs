@@ -1,4 +1,6 @@
-use super::{INTERNAL, Profile, issue, openssl, stage_tls};
+use super::{
+  HTTPS, INTERNAL, Profile, issue, openssl, stage_tls,
+};
 use anyhow::{Result, ensure};
 use sousarc_transport::{TlsFile, client_tls, server_tls};
 use std::{net::IpAddr, path::Path};
@@ -11,6 +13,40 @@ pub(crate) fn stage_internal(
   stage_tls(stage, &INTERNAL, |dir| {
     issue(dir, Profile::Internal { san: &host.san })?;
     verify(dir, &host)
+  })?;
+  Ok(())
+}
+
+pub(crate) fn validate_public_host(host: &str) -> Result<()> {
+  ensure!(
+    Host::parse(host).is_ok()
+      && host.parse::<IpAddr>().is_err(),
+    "公開オリジンの DNS ホスト名を指定してください。例 app.example.test"
+  );
+  Ok(())
+}
+
+pub(crate) fn stage_https(
+  stage: &Path,
+  host: &str,
+) -> Result<()> {
+  validate_public_host(host)?;
+  let host = Host::parse(host)?;
+  stage_tls(stage, &[HTTPS], |dir| {
+    issue(dir, Profile::Https { san: &host.san })?;
+    verify_server(dir, &host, "public-ca.pem", "web.pem")?;
+    server_tls(
+      TlsFile {
+        setting: "content.cert",
+        path: &dir.join("web.pem"),
+      },
+      TlsFile {
+        setting: "content.key",
+        path: &dir.join("web.key"),
+      },
+      None,
+    )?;
+    Ok(())
   })?;
   Ok(())
 }
@@ -57,20 +93,35 @@ impl<'a> Host<'a> {
   }
 }
 
-fn verify(dir: &Path, host: &Host<'_>) -> Result<()> {
+fn verify_server(
+  dir: &Path,
+  host: &Host<'_>,
+  ca: &str,
+  leaf: &str,
+) -> Result<()> {
   openssl(
     dir,
-    "Verify authority certificate and host",
+    "Verify TLS server certificate and host",
     &[
       "verify",
       "-trusted",
-      "authority-ca.pem",
+      ca,
       "-purpose",
       "sslserver",
       host.verify_option,
       host.name,
-      "authority.pem",
+      leaf,
     ],
+  )?;
+  Ok(())
+}
+
+fn verify(dir: &Path, host: &Host<'_>) -> Result<()> {
+  verify_server(
+    dir,
+    host,
+    "authority-ca.pem",
+    "authority.pem",
   )?;
   openssl(
     dir,

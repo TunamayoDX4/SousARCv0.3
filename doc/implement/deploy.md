@@ -76,7 +76,7 @@ cargo xtask verify --dest .sousarc/dev
 
 ## 専用ディレクトリに配備する
 
-新規展開には `deploy` を使う。既定は実展開用のReleaseで、公開HTTPSの証明書と秘密鍵は運用者が用意する。`--debug` は開発用のDebugと既定の開発用TLSを選ぶ。対話メニューと同様に設定を確認したい場合は `--interactive` を付ける。省略すると既存の設定を検査し、未作成のサービスには既定の設定を用意する。
+新規展開には `deploy` を使う。既定は実展開用のReleaseで、相互TLSと公開HTTPSの証明書を個別に持ち込みまたは自動生成にできる。`--debug` は開発用のDebugと既定の開発用TLSを選ぶ。対話メニューと同様に設定を確認したい場合は `--interactive` を付ける。省略すると既存の設定を検査し、未作成のサービスには既定の設定を用意する。
 
 既存の設定やデータを参照せずに新しい環境を用意するには、空の専用ディレクトリか未作成のパスを指定する。一般ユーザーで実行でき、配備したユーザーがファイルを所有する。この例は権威を先に配備し、コンテンツ提供を同じルートに追加する。
 
@@ -93,7 +93,30 @@ cargo xtask verify --dest "$root"
 
 「管理」→「鍵・証明書」で種類を選び、保存先と生成内容を確認してEnterを押す。どの操作でも既存のファイルは上書きしない。生成には Ed25519 を扱える OpenSSL CLI を使う。
 
-**実展開でサーバー間の通信を設定する**　同じ配備ルートに両サーバーを新規展開するときは、設定エディタの確認後に「サーバー間の相互 TLS」で自動生成を選べる。既定は持ち込み。CLI では次のように指定する。
+**実展開用の証明書を選ぶ**　両サーバーの新規展開では設定エディタの確認後に次の2つの設問が表示される。それぞれ独立して選択でき、既定はどちらも「自分で用意する」。非対話実行で省略した項目も持ち込みになる。`--interactive` で選択を引数に指定すると、その設問をスキップする。
+
+| 設問 | CLI での選択 | 自動生成する証明書のホスト名 |
+|---|---|---|
+| サーバー間の相互 TLS | `--internal-tls existing` または `generate` | `content.authority_url` のホスト名または IP アドレス |
+| 公開 HTTPS の証明書 | `--public-https existing` または `generate` | `auth.public_origin` の DNS ホスト名 |
+
+両方を自動生成する場合は、先にブラウザーで使う公開オリジンと WebAuthn RP ID を設定しておく。
+
+```sh
+cargo xtask deploy --dest "$HOME/sousarc" --internal-tls generate --public-https generate
+```
+
+**公開 HTTPS の自動生成**　Content の既定の `etc/sousarc/content/tls/` にサーバー証明書 `web.pem`、秘密鍵 `web.key`、専用のローカル CA 証明書 `public-ca.pem` を配置する。既存ファイルが1つでもある場合や `content.cert`、`content.key` が独自パスの場合は生成を中止する。持ち込みの場合は独自パスを使える。
+
+ローカル CA 発行の証明書で接続するには、利用端末で `public-ca.pem` を信頼する設定が必要。秘密鍵は配布しない。一般公開サイトなど、利用端末に CA を登録できない場合は、ブラウザーが信頼する認証局の証明書を自分で用意する。サーバー証明書の有効期間は825日。CA 秘密鍵は残らず、自動更新も行わない。
+
+Content 単独で新規展開するときは公開 HTTPS だけを選択する。自動生成時は Authority 側の公開オリジンに合わせ、ホスト名だけを入力する。CLI では次のように指定する。
+
+```sh
+cargo xtask deploy content --dest "$HOME/sousarc" --public-https generate --public-host books.home.arpa
+```
+
+**相互 TLS のみ自動生成する**　公開 HTTPS を持ち込む場合の例を示す。
 
 ```sh
 cargo xtask deploy --dest "$HOME/sousarc" --internal-tls generate
@@ -112,7 +135,7 @@ cargo xtask keys mtls --dest "$HOME/sousarc"
 | `etc/sousarc/authority/tls/` | `authority.pem`、`authority.key`、`client-ca.pem` |
 | `etc/sousarc/content/tls/` | `authority-ca.pem`、`client.pem`、`client.key` |
 
-6ファイルのうち1つでも存在すると生成を中止する。欠損時は元の一式から復元する。独自の内部 TLS パスを使う場合は、対応するファイルを自分で用意する。**公開 HTTPS 用の `content.cert` と `content.key` は別途用意する**。この2項目は独自のパスを指定できる。起動前に `cargo xtask check startup --dest "$HOME/sousarc"` で確認する。
+6ファイルのうち1つでも存在すると生成を中止する。欠損時は元の一式から復元する。独自の内部 TLS パスを使う場合は、対応するファイルを自分で用意する。公開 HTTPS の選択や保存先には影響しない。起動前に `cargo xtask check startup --dest "$HOME/sousarc"` で確認する。
 
 内部用のサーバー証明書とクライアント証明書はそれぞれ別の CA から発行する。証明書の有効期間は825日、CA は3,650日。CA 秘密鍵は保存しない。`update` は鍵の再発行や期限の延長を行わないので、有効期限までに両側を一緒に交換する。生成時にサービスは再起動しない。
 

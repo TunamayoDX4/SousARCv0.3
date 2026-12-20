@@ -1,7 +1,7 @@
 //! Line-oriented fallback for the legacy `gen-config --interactive` command.
 use crate::config::{
   Certificates, Choice, DATABASES, DEFAULT_DB_ENV, Database,
-  TLS_FIELDS, TLS_MODES, valid_env_name,
+  TLS_FIELDS, TLS_MODES, TlsChoices, valid_env_name,
 };
 use std::io::{self, BufRead, Write};
 
@@ -10,7 +10,7 @@ pub(crate) fn configure(
   output: impl Write,
   authority: &mut toml::Table,
   content: &mut toml::Table,
-) -> anyhow::Result<Option<Certificates>> {
+) -> anyhow::Result<Option<TlsChoices>> {
   use toml::Value;
 
   let mut dialog = Dialog { input, output };
@@ -48,19 +48,30 @@ pub(crate) fn configure(
   };
   authority.insert("storage".into(), driver.table(value));
 
-  let Some(certificates) = dialog.select(
-    "TLS 証明書と秘密鍵を準備する方法を選んでください。",
+  let Some(internal) = dialog.select(
+    "サーバー間の相互 TLS の準備方法を選んでください。",
     &TLS_MODES,
   )?
   else {
     return Ok(None);
   };
-  if certificates == Certificates::Existing {
+  let Some(https) = dialog.select(
+    "公開 HTTPS の準備方法を選んでください。自動生成時は利用端末で public-ca.pem の信頼設定が必要です。",
+    &TLS_MODES,
+  )? else {
+    return Ok(None);
+  };
+  let certificates = TlsChoices { internal, https };
+  if internal == Certificates::Existing
+    || https == Certificates::Existing
+  {
     writeln!(
       dialog.output,
       "公開鍵を含む証明書、秘密鍵、信頼する CA はすべて PEM ファイルのパスで指定します。相対パスの基準は各 TOML の保存先です。"
     )?;
-    for field in TLS_FIELDS {
+    for field in TLS_FIELDS.into_iter().filter(|&field| {
+      certificates.mode(field) == Certificates::Existing
+    }) {
       let spec = field.spec();
       let Some(path) =
         dialog.with_default(spec.label, spec.default)?
@@ -195,28 +206,34 @@ mod tests {
     let (mut authority, mut content) = tables()?;
     let original = (authority.clone(), content.clone());
     let answers =
-      format!("1\n1\n{}", "\n".repeat(TLS_FIELDS.len()));
+      format!("1\n1\n1\n{}", "\n".repeat(TLS_FIELDS.len()));
     let mode = configure(
       answers.as_bytes(),
       io::sink(),
       &mut authority,
       &mut content,
     )?;
-    assert_eq!(mode, Some(Certificates::Existing));
+    assert_eq!(mode, Some(TlsChoices::default()));
     assert_eq!(
       (&authority, &content),
       (&original.0, &original.1)
     );
 
     let mut output = Vec::new();
-    let answers = "2\npostgresql://demo:FAKE_PASSWORD@db.invalid/example\n-----BEGIN FAKE PEM-----\n\n2\n";
+    let answers = "2\npostgresql://demo:FAKE_PASSWORD@db.invalid/example\n-----BEGIN FAKE PEM-----\n\n2\n2\n";
     let mode = configure(
       answers.as_bytes(),
       &mut output,
       &mut authority,
       &mut content,
     )?;
-    assert_eq!(mode, Some(Certificates::Generate));
+    assert_eq!(
+      mode,
+      Some(TlsChoices {
+        internal: Certificates::Generate,
+        https: Certificates::Generate
+      })
+    );
     assert_eq!(
       authority["storage"]["url_env"].as_str(),
       Some(DEFAULT_DB_ENV)
