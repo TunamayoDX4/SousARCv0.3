@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import {
-  AuthError, AuthInputError, ConnectionError, authOptions, currentUser, post,
+  AuthError, AuthInputError, ConnectionError, currentUser, post,
   type AuthenticationPurpose, type CreateChallenge, type CreateProof, type CreationPurpose, type GetChallenge, type GetProof,
-  type RecoveryMethod, type User, type VerifierProtocol,
+  type RecoveryMethod, type User,
 } from './api.ts'
 import {
   AuthenticateForm, CreateAuthenticatorForm, UserIdInput, formFields, validateDisplayName,
   type Authenticator, type NewAuthenticator,
 } from './AuthenticatorForms.tsx'
 import { errorMessage } from './errors.ts'
+import { createOptionsLoader, type OptionsState } from './optionsLoader.ts'
 import { UserOptions } from './UserOptions.tsx'
 import type { OptionsSelection, SettingsTarget } from './SettingsNavigation.tsx'
 import { takeEmailLink, type EmailLink } from './email.ts'
@@ -125,9 +126,9 @@ function UserMenu({ name, busy, trigger, openOptions, openImages, logout }: {
 export default function Account({ children }: { children: (user: User, controls: React.ReactNode) => React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [checked, setChecked] = useState(false)
-  const [emailDeliveryEnabled, setEmailDeliveryEnabled] = useState<boolean>()
-  const [protocols, setProtocols] = useState<VerifierProtocol[]>()
-  const [optionsError, setOptionsError] = useState('')
+  const [{ value: publicOptions, error: optionsError }, setPublicOptions] = useState<OptionsState>({ error: '' })
+  const emailDeliveryEnabled = publicOptions?.email_delivery_enabled
+  const optionsLoader = useRef<ReturnType<typeof createOptionsLoader>>(null)
   const [screen, setScreen] = useState<Screen>('login')
   const [flow, setFlow] = useState(readAuthFlow)
   const [link, setLink] = useState<EmailLink | 'invalid' | null>(null)
@@ -155,19 +156,8 @@ export default function Account({ children }: { children: (user: User, controls:
     setFlow(next)
   }, [])
 
-  const loadOptions = useCallback(async (signal?: AbortSignal) => {
-    setOptionsError('')
-    try {
-      const options = await authOptions(signal)
-      if (signal?.aborted) return
-      setEmailDeliveryEnabled(options.email_delivery_enabled)
-      setProtocols(options.api_verifier_protocols)
-    } catch (error) {
-      if (signal?.aborted) return
-      setEmailDeliveryEnabled(undefined)
-      setProtocols(undefined)
-      setOptionsError(errorMessage(error))
-    }
+  const loadOptions = useCallback(() => {
+    void optionsLoader.current?.loadOptions()
   }, [])
 
   const checkDraftOwner = useCallback(async (owner: string | null, freshLogin = false) => {
@@ -193,6 +183,7 @@ export default function Account({ children }: { children: (user: User, controls:
   }, [])
 
   const resolveSession = useCallback(async (signal?: AbortSignal) => {
+    loadOptions()
     const activeUser = await currentUser(signal)
     if (signal?.aborted) return
     await checkDraftOwner(activeUser?.key ?? null)
@@ -217,7 +208,7 @@ export default function Account({ children }: { children: (user: User, controls:
     }
     setUser(activeUser)
     setChecked(true)
-  }, [rememberFlow, checkDraftOwner])
+  }, [rememberFlow, checkDraftOwner, loadOptions])
 
   useLayoutEffect(() => {
     function captureLink() {
@@ -231,16 +222,16 @@ export default function Account({ children }: { children: (user: User, controls:
 
   useEffect(() => {
     const controller = new AbortController()
-    void loadOptions(controller.signal)
-    return () => controller.abort()
-  }, [loadOptions])
-
-  useEffect(() => {
-    const controller = new AbortController()
+    const loader = createOptionsLoader(setPublicOptions)
+    optionsLoader.current = loader
     void resolveSession(controller.signal).catch(error => {
       if (!controller.signal.aborted) setError(errorMessage(error))
     })
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      loader.cancel()
+      optionsLoader.current = null
+    }
   }, [resolveSession])
 
   useEffect(() => {
@@ -332,7 +323,7 @@ export default function Account({ children }: { children: (user: User, controls:
     }
     void operation().catch(async error => {
       if (reloading.current) return
-      if (error instanceof AuthError && error.code === refreshOptionsOn) await loadOptions()
+      if (error instanceof AuthError && error.code === refreshOptionsOn) loadOptions()
       const message = errorMessage(error)
       if (reportOptionsError) reportOptionsError(message)
       else setError(message)
@@ -485,10 +476,7 @@ export default function Account({ children }: { children: (user: User, controls:
       <AccountPage>
         {feedback}
         {!error && !busy && <p role="status">ログイン状態を確認しています。</p>}
-        {error && <button type="button" disabled={busy} onClick={() => run(async () => {
-          if (optionsError) void loadOptions()
-          await resolveSession()
-        })}>再接続</button>}
+        {error && <button type="button" disabled={busy} onClick={() => run(resolveSession)}>再接続</button>}
       </AccountPage>
     )
   }
@@ -515,7 +503,7 @@ export default function Account({ children }: { children: (user: User, controls:
         {children(user, controls)}
         {imageOwner === user.key && <AccountImages onClose={() => setImageOwner(null)} returnFocusRef={userButton} />}
         {options && <UserOptions key={'options-' + user.key} user={user} selection={options} select={openOptions}
-          protocols={protocols} optionsError={optionsError} retryOptions={() => void loadOptions()}
+          protocols={publicOptions?.api_verifier_protocols} optionsError={optionsError} retryOptions={loadOptions}
           capabilities={capabilities} busy={busy} saving={pending === 'options'}
           runOperation={(operation, reportError) => run(operation, undefined, reportError)}
           onClose={() => setOptions(null)} returnFocusRef={userButton}
@@ -528,10 +516,15 @@ export default function Account({ children }: { children: (user: User, controls:
   const optionsFeedback = optionsError ? (
     <>
       <p role="alert">メール配送の設定を確認できませんでした。{error === optionsError ? '' : optionsError}</p>
-      <button type="button" disabled={busy} onClick={() => run(() => loadOptions())}>設定を再取得</button>
+      <button type="button" disabled={busy} onClick={() => {
+        setError('')
+        loadOptions()
+      }}>設定を再取得</button>
     </>
   ) : <p role="status">メール配送の設定を確認しています。</p>
 
+  // 設定の再取得中も入力欄をマウントしたままにし、手動再試行後も入力を保つ。
+  const deliveryUnknown = emailDeliveryEnabled === undefined
   let form: ReactNode
   let heading: string
   if (flow?.step === 'register-email') {
@@ -552,28 +545,28 @@ export default function Account({ children }: { children: (user: User, controls:
     )
   } else if (flow?.step === 'recovery-email') {
     heading = '復旧メールを送信'
-    form = emailDeliveryEnabled === true ? (
+    form = (
       <form onSubmit={event => {
         const data = formFields(event)
+        if (!emailDeliveryEnabled) return
         run(async () => {
           await post('/recovery/email', { flow_id: flow.id, email: String(data.get('email')) })
           rememberFlow({ ...flow, step: 'recovery-verify' })
         }, 'unavailable')
       }}>
-        <fieldset disabled={busy}>
+        <fieldset hidden={!emailDeliveryEnabled} disabled={busy || !emailDeliveryEnabled}>
           <legend>登録メールアドレスの確認</legend>
           <p>登録先のヒント {flow.hint}</p>
           <EmailAddressInput />
           <button>復旧メールを送信</button>
         </fieldset>
+        {!emailDeliveryEnabled && <>
+          {emailDeliveryEnabled === false ? <p>{recoveryDeliveryNotice}</p> : optionsFeedback}
+          <button type="button" disabled={busy} onClick={() => {
+            rememberFlow({ ...flow, step: 'recovery-verify' })
+          }}>受信済みの確認値を入力</button>
+        </>}
       </form>
-    ) : (
-      <>
-        {emailDeliveryEnabled === false ? <p>{recoveryDeliveryNotice}</p> : optionsFeedback}
-        <button type="button" disabled={busy} onClick={() => {
-          rememberFlow({ ...flow, step: 'recovery-verify' })
-        }}>受信済みの確認値を入力</button>
-      </>
     )
   } else if (flow?.step === 'recovery-verify' || flow?.step === 'recovery-code') {
     heading = '復旧を確認'
@@ -633,9 +626,10 @@ export default function Account({ children }: { children: (user: User, controls:
     )
   } else if (screen === 'register') {
     heading = '新規登録'
-    form = emailDeliveryEnabled === undefined ? optionsFeedback : (
+    form = (
       <form onSubmit={event => {
         const data = formFields(event)
+        if (deliveryUnknown) return
         run(async () => {
           const displayName = String(data.get('display_name'))
           validateDisplayName(displayName)
@@ -643,28 +637,30 @@ export default function Account({ children }: { children: (user: User, controls:
           rememberFlow(await startRegistration(String(data.get('id')), displayName, email))
         }, 'invalid_request')
       }}>
-        <fieldset disabled={busy}>
+        <fieldset hidden={deliveryUnknown} disabled={busy || deliveryUnknown}>
           <legend>登録情報</legend>
           <UserIdInput />
           <p><label>表示名 <input name="display_name" autoComplete="nickname" required /></label></p>
-          {emailDeliveryEnabled ? <EmailAddressInput /> : (
+          {emailDeliveryEnabled !== false ? <EmailAddressInput /> : (
             <p>メールなしで登録します。復旧には、認証器の登録後に表示される復旧コードが必要です。</p>
           )}
           <button>{emailDeliveryEnabled ? '確認メールを送信' : '認証器の登録へ'}</button>
         </fieldset>
+        {deliveryUnknown && optionsFeedback}
       </form>
     )
   } else if (screen === 'recovery') {
     heading = 'アカウントの復旧'
-    form = emailDeliveryEnabled === undefined ? optionsFeedback : (
+    form = (
       <form onSubmit={event => {
         const data = formFields(event)
+        if (deliveryUnknown) return
         run(async () => {
           const method = emailDeliveryEnabled ? recoveryMethod : 'code'
           rememberFlow(await startRecovery(String(data.get('id')), method))
         }, 'unavailable')
       }}>
-        <fieldset disabled={busy}>
+        <fieldset hidden={deliveryUnknown} disabled={busy || deliveryUnknown}>
           <legend>復旧する利用者 ID</legend>
           <UserIdInput />
           {emailDeliveryEnabled ? (
@@ -684,6 +680,7 @@ export default function Account({ children }: { children: (user: User, controls:
           ) : <p>{recoveryDeliveryNotice}</p>}
           <button>復旧を開始</button>
         </fieldset>
+        {deliveryUnknown && optionsFeedback}
       </form>
     )
   } else {
