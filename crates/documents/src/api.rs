@@ -75,7 +75,7 @@ pub(crate) async fn no_store(
 
 pub(crate) struct Owner {
   pub(crate) key: Uuid,
-  id: String,
+  pub(crate) id: String,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Owner {

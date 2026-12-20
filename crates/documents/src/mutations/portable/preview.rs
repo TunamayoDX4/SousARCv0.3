@@ -1,0 +1,369 @@
+mod placement;
+mod write;
+
+use super::*;
+use placement::Placement;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Options {
+  workshop_key: Uuid,
+  target_key: Option<Uuid>,
+  #[serde(default)]
+  reflect_workshop_tags: bool,
+  #[serde(default)]
+  decisions: Vec<Decision>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decision {
+  source: Uuid,
+  target: Option<Uuid>,
+  action: Action,
+  title: Option<String>,
+  #[serde(default)]
+  choices: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Action {
+  Keep,
+  Copy,
+  Replace,
+  Merge,
+  #[serde(skip_deserializing)]
+  Add,
+  #[serde(skip_deserializing)]
+  Conflict,
+}
+
+#[derive(Serialize)]
+pub(super) struct Preview {
+  plan_id: Option<Uuid>,
+  items: Vec<PreviewItem>,
+  warnings: Vec<String>,
+  images: usize,
+}
+
+#[derive(Serialize)]
+struct PreviewItem {
+  added_tags: Vec<Uuid>,
+  source: Uuid,
+  entry: Entry,
+  action: Action,
+  candidates: Vec<Entry>,
+  can_merge: bool,
+  conflicts: Vec<Conflict>,
+  current: Option<Content>,
+  incoming: Option<Content>,
+  result: Option<Content>,
+}
+
+pub(super) async fn preview(
+  owner: Owner,
+  State(state): State<Arc<Service>>,
+  Path(id): Path<Uuid>,
+  Json(args): Json<Options>,
+) -> Result<Json<Preview>> {
+  let handle = state.sessions.upload(owner.key, id)?;
+  let mut slot = handle.lock().await;
+  if slot.closed {
+    return Err(MISSING);
+  }
+  slot.plan = None;
+  let _job = state.jobs.try_acquire().map_err(|_| BUSY)?;
+  let archive = upload::read(&state, slot.file.clone()).await?;
+  let generations =
+    Generations::load(&state.store, owner.key).await?;
+  let catalog = Catalog::load(&state.store, owner.key).await?;
+  let tree = placement::place(
+    &state,
+    owner.key,
+    &catalog,
+    &archive.entries,
+    args,
+  )
+  .await?;
+  let assets = state
+    .images
+    .plan_assets(owner.key, &archive.images)
+    .await?;
+  let image_bytes = archive
+    .images
+    .iter()
+    .map(|a| a.bytes.len())
+    .sum::<usize>();
+  drop(archive.images);
+  let mut warnings = tree.warnings;
+  warnings.extend(assets.warnings.iter().cloned());
+  let mut writes = write::Changes::new(
+    &owner,
+    &state,
+    &catalog,
+    &generations,
+    &tree.rows,
+    tree.book,
+    &assets,
+  )?;
+  let targets =
+    tree.keys.values().copied().collect::<BTreeSet<_>>();
+  let mut items = Vec::with_capacity(tree.rows.len());
+  let mut missing = BTreeSet::new();
+  let mut resolved = true;
+  for (mut input, placement) in
+    archive.entries.into_iter().zip(tree.rows)
+  {
+    if placement.entry.scope == Some(Scope::Global) {
+      items.push(PreviewItem {
+        added_tags: vec![],
+        source: key(&input.entry)?,
+        entry: placement.entry,
+        action: Action::Keep,
+        candidates: vec![],
+        can_merge: false,
+        conflicts: vec![],
+        current: None,
+        incoming: None,
+        result: None,
+      });
+      continue;
+    }
+    let incoming = remap(&mut input, &tree.keys, &assets.keys)?;
+    missing.extend(link_keys(&incoming).into_iter().filter(
+      |id| {
+        !targets.contains(id) && catalog.entry(*id).is_none()
+      },
+    ));
+    let current = if let Some(id) = placement.selected {
+      let row = catalog.entry(id).ok_or(MISSING)?;
+      Some(state.content(owner.key, &catalog, id, row).await?)
+    } else {
+      None
+    };
+    let mut comparable = current.clone();
+    if let Some(content) = &mut comparable {
+      let mut readers = download::reader_links(
+        content,
+        &owner,
+        &catalog,
+        &state.origin,
+      );
+      readers.retain(|_, id| targets.contains(id));
+      download::canonicalize(content, &readers)?;
+    }
+    let history = if let Some(selected) = placement.selected {
+      History::load(
+        &state.store,
+        owner.key,
+        selected,
+        &mut writes.batch,
+      )
+      .await?
+    } else {
+      History::empty(input.lineage)
+    };
+    let ids = input.bases;
+    let lineage = input.lineage;
+    let source = key(&input.entry)?;
+    let keep = placement
+      .decision
+      .as_ref()
+      .is_some_and(|d| d.action == Action::Keep);
+    let (mut item, mut ready, history, ids) =
+      blocking(move || {
+        let (item, ready) = compare(
+          source, placement, comparable, incoming, &history,
+          lineage, &ids,
+        )?;
+        let history = if item.action == Action::Copy {
+          History::empty(lineage)
+        } else {
+          history
+        };
+        Ok((item, ready, history, ids))
+      })
+      .await?;
+    if !keep {
+      let id = key(&item.entry)?;
+      let existing = catalog.entry(id).is_some();
+      let tags = input
+        .tags
+        .into_iter()
+        .map(|tag| tree.keys.get(&tag).copied().ok_or(INVALID))
+        .collect::<Result<BTreeSet<_>>>()?;
+      for tag in tags {
+        let path =
+          Namespace::Owner(owner.key).assignment(tag, id);
+        if !existing || state.store.get(&path).await?.is_none()
+        {
+          item.added_tags.push(tag);
+        }
+      }
+      // A document with identical text can still acquire a new assignment.
+      // Never label such a change as keeping the existing document.
+      if item.action == Action::Keep
+        && !item.added_tags.is_empty()
+      {
+        item.action = if item.can_merge {
+          Action::Merge
+        } else {
+          ready = false;
+          Action::Conflict
+        };
+      }
+    }
+    resolved &= ready;
+    if resolved {
+      writes
+        .record(&item, current, history, lineage, ids)
+        .await?;
+    }
+    items.push(item);
+  }
+  if !missing.is_empty() {
+    warnings.push(format!(
+      "収録範囲外のリンク先 {} 件は追加先にありません。",
+      missing.len()
+    ));
+  }
+  if Generations::load(&state.store, owner.key).await?
+    != generations
+  {
+    return Err(STALE);
+  }
+  let images =
+    assets.keys.values().collect::<BTreeSet<_>>().len();
+  if resolved {
+    let entry = items[0].entry.clone();
+    slot.plan = Some(writes.finish(
+      entry,
+      generations,
+      assets,
+      image_bytes,
+    )?);
+  }
+  Ok(Json(Preview {
+    plan_id: slot.plan.as_ref().map(|p| p.id),
+    items,
+    warnings,
+    images,
+  }))
+}
+
+fn remap(
+  item: &mut Item,
+  docs: &BTreeMap<Uuid, Uuid>,
+  images: &BTreeMap<Uuid, Uuid>,
+) -> Result<Content> {
+  let mut body = item.body.take();
+  if let Some(doc) = &mut body {
+    doc.remap_references(docs, images, &BTreeMap::new())?;
+  }
+  let overview_markdown = item
+    .overview_markdown
+    .take()
+    .map(|s| sousarc_ssdf::remap_overview_links(&s, docs));
+  Ok(Content {
+    title: item.entry.title.clone(),
+    short_summary: item.short_summary.take(),
+    overview_markdown,
+    body,
+  })
+}
+
+fn compare(
+  source: Uuid,
+  placement: Placement,
+  current: Option<Content>,
+  incoming: Content,
+  history: &History,
+  lineage: Uuid,
+  ids: &[Uuid],
+) -> Result<(PreviewItem, bool)> {
+  let Placement {
+    mut entry,
+    candidates,
+    decision,
+    selected,
+  } = placement;
+  let base = (history.lineage == lineage)
+    .then(|| {
+      ids.iter().find_map(|id| {
+        history
+          .snapshots
+          .iter()
+          .find(|(k, _)| k == id)
+          .map(|(_, base)| base)
+      })
+    })
+    .flatten();
+  let mut conflicts = vec![];
+  let mut resolved = true;
+  let requested = decision.as_ref().map(|d| d.action);
+  let action = if candidates.is_empty() {
+    Action::Add
+  } else if requested == Some(Action::Copy) {
+    Action::Copy
+  } else if selected != Some(key(&entry)?) {
+    Action::Conflict
+  } else if let Some(action) = requested {
+    action
+  } else if current.as_ref() == Some(&incoming)
+    && history.lineage == lineage
+  {
+    Action::Keep
+  } else if base.is_some() {
+    Action::Merge
+  } else {
+    Action::Conflict
+  };
+  let result = match action {
+    Action::Add | Action::Replace => Some(incoming.clone()),
+    Action::Copy => Some(Content {
+      title: entry.title.clone(),
+      ..incoming.clone()
+    }),
+    Action::Conflict => {
+      resolved = false;
+      None
+    }
+    Action::Keep => current.clone(),
+    Action::Merge => {
+      let choices =
+        decision.map(|d| d.choices).unwrap_or_default();
+      let (result, blocks) = merge::resolve(
+        base.ok_or(INVALID)?,
+        current.as_ref().ok_or(INVALID)?,
+        &incoming,
+        &choices,
+      )
+      .map_err(|_| INVALID)?;
+      resolved =
+        blocks.iter().all(|b| choices.contains_key(&b.key));
+      conflicts = blocks;
+      Some(result)
+    }
+  };
+  if let Some(content) = &result {
+    entry.title.clone_from(&content.title);
+  }
+  // New rows have no comparison side. Send their content just once.
+  let incoming = (action != Action::Add).then_some(incoming);
+  Ok((
+    PreviewItem {
+      added_tags: vec![],
+      source,
+      entry,
+      action,
+      candidates,
+      can_merge: base.is_some(),
+      conflicts,
+      current,
+      incoming,
+      result,
+    },
+    resolved,
+  ))
+}

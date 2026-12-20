@@ -408,7 +408,7 @@ impl Library<'_> {
   }
 }
 
-fn serial_id(
+pub(in crate::mutations) fn serial_id(
   id: &str,
   free: impl Fn(&str) -> bool,
 ) -> Result<String> {

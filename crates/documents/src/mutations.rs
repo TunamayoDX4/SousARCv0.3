@@ -7,6 +7,8 @@ use external_edit::{
 };
 mod library;
 mod page_move;
+mod portable;
+pub use portable::transfer_router;
 
 use crate::{
   api::{ApiError, ApiResult, Owner, msgpack, no_store},

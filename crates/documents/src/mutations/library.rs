@@ -1,4 +1,5 @@
 mod transfer;
+pub(super) use transfer::serial_id;
 
 use super::{Editor, editable, msgpack_body, valid_id};
 use crate::{

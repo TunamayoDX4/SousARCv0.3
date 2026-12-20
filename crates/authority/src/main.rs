@@ -246,6 +246,13 @@ async fn run(command: Command, layout: Layout) -> Result<()> {
       );
       let docs = read
         .merge(images.router())
+        .merge(sousarc_documents::transfer_router(
+          store.clone(),
+          max_bytes,
+          images.clone(),
+          hooks.clone(),
+          auth.public_origin().to_owned(),
+        ))
         .merge(search_dictionary::router(dictionary))
         .merge(sousarc_documents::editor_router(
           store,

@@ -366,7 +366,7 @@ pub(crate) struct Generations {
 }
 
 impl Generations {
-  async fn load(
+  pub(crate) async fn load(
     store: &SharedStore,
     owner: Uuid,
   ) -> anyhow::Result<Self> {

@@ -1,0 +1,347 @@
+use super::{
+  editor::{header, sample_body, writer_app},
+  order::tree,
+  *,
+};
+use serde_json::Value;
+use sousarc_document_archive::{Archive, Item, codec};
+use sousarc_model::{EditSnapshot, external::DocumentLink};
+use std::io::{Read, Seek};
+
+struct Fixture {
+  routes: Router,
+  owner: User,
+  workshop: String,
+  store: SharedStore,
+  _dir: tempfile::TempDir,
+}
+
+impl Fixture {
+  async fn new() -> Self {
+    let owner = user("owner");
+    let store: SharedStore = Arc::new(Memory::default());
+    let dir = tempfile::tempdir().unwrap();
+    let images = sousarc_images::ImageService::start(
+      store.clone(),
+      Default::default(),
+      dir.path(),
+    )
+    .unwrap();
+    let routes =
+      writer_app(&store, MAX_BYTES).merge(Router::new().nest(
+        "/api/v1",
+        crate::transfer_router(
+          store.clone(),
+          MAX_BYTES,
+          images,
+          Default::default(),
+          "https://localhost:8443".into(),
+        ),
+      ));
+    seed_sprites(&store, &owner, MAX_BYTES).await.unwrap();
+    let workshop =
+      workshops(&routes, &owner).await[0].key.clone();
+    Self {
+      routes,
+      owner,
+      workshop,
+      store,
+      _dir: dir,
+    }
+  }
+
+  async fn request(
+    &self,
+    path: &str,
+    actor: &User,
+    body: Vec<u8>,
+    mime: &str,
+  ) -> Response {
+    let req = Request::post(format!("/api/v1{path}"))
+      .extension(actor.clone())
+      .header(header::CONTENT_TYPE, mime)
+      .body(Body::from(body))
+      .unwrap();
+    let res = self.routes.clone().oneshot(req).await.unwrap();
+    assert_eq!(
+      res.headers()[header::CACHE_CONTROL],
+      "no-store"
+    );
+    res
+  }
+
+  async fn send(
+    &self,
+    path: &str,
+    data: Value,
+    status: StatusCode,
+  ) -> Value {
+    let res = self
+      .request(
+        path,
+        &self.owner,
+        serde_json::to_vec(&data).unwrap(),
+        "application/json",
+      )
+      .await;
+    let code = res.status();
+    let body =
+      to_bytes(res.into_body(), MAX_BYTES).await.unwrap();
+    assert_eq!(
+      code,
+      status,
+      "{path} {}",
+      String::from_utf8_lossy(&body)
+    );
+    serde_json::from_slice(&body).unwrap()
+  }
+
+  async fn upload(&self, bytes: Vec<u8>) -> String {
+    let res = self
+      .request(
+        "/document-uploads",
+        &self.owner,
+        bytes,
+        "application/octet-stream",
+      )
+      .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let data: Value = serde_json::from_slice(
+      &to_bytes(res.into_body(), MAX_BYTES).await.unwrap(),
+    )
+    .unwrap();
+    format!(
+      "/document-uploads/{}",
+      data["id"].as_str().unwrap()
+    )
+  }
+
+  async fn prepare(
+    &self,
+    url: &str,
+    target: Option<&str>,
+    decisions: Value,
+  ) -> Value {
+    self.send(&format!("{url}/preview"),json!({"workshop_key":self.workshop,"target_key":target,"decisions":decisions}),StatusCode::OK).await
+  }
+}
+
+fn payload(entries: Vec<Item>) -> Vec<u8> {
+  let mut file = tempfile::tempfile().unwrap();
+  codec::write(
+    &mut file,
+    &Archive {
+      entries,
+      images: vec![],
+    },
+    MAX_BYTES,
+  )
+  .unwrap();
+  file.rewind().unwrap();
+  let mut data = vec![];
+  file.read_to_end(&mut data).unwrap();
+  data
+}
+
+fn item(entry: Entry) -> Item {
+  Item {
+    lineage: parse_key(&entry.key).unwrap(),
+    entry,
+    bases: vec![Uuid::now_v7()],
+    short_summary: None,
+    overview_markdown: None,
+    tags: vec![],
+    body: None,
+  }
+}
+
+fn apply(plan: &Value) -> Value {
+  json!({"plan_id":plan["plan_id"],"request_id":Uuid::now_v7()})
+}
+
+#[tokio::test]
+async fn tickets_are_private_one_shot_and_stale_plans_cannot_commit()
+ {
+  let f = Fixture::new().await;
+  let stranger = user("other");
+  let params = json!({"key":MONEY,"format":"ssdf"});
+  let res = f
+    .request(
+      "/document-downloads",
+      &stranger,
+      serde_json::to_vec(&params).unwrap(),
+      "application/json",
+    )
+    .await;
+  assert_eq!(res.status(), StatusCode::NOT_FOUND);
+  let ticket = f
+    .send("/document-downloads", params, StatusCode::OK)
+    .await;
+  let path = format!(
+    "/document-downloads/{}",
+    ticket["id"].as_str().unwrap()
+  );
+  assert_eq!(
+    get(&f.routes, &path, Some(&stranger)).await.status(),
+    StatusCode::NOT_FOUND
+  );
+  let res = get(&f.routes, &path, Some(&f.owner)).await;
+  assert!(
+    res.headers()[header::CONTENT_DISPOSITION]
+      .to_str()
+      .unwrap()
+      .contains(".sarcpage")
+  );
+  let bytes =
+    to_bytes(res.into_body(), MAX_BYTES).await.unwrap();
+  assert_eq!(
+    get(&f.routes, &path, Some(&f.owner)).await.status(),
+    StatusCode::NOT_FOUND
+  );
+  let url = f.upload(bytes.to_vec()).await;
+  let preview = format!("{url}/preview");
+  let request =
+    json!({"workshop_key":f.workshop,"target_key":BOOK});
+  let res = f
+    .request(
+      &preview,
+      &stranger,
+      serde_json::to_vec(&request).unwrap(),
+      "application/json",
+    )
+    .await;
+  assert_eq!(res.status(), StatusCode::NOT_FOUND);
+  f.send(
+    &preview,
+    json!({"workshop_key":f.workshop}),
+    StatusCode::BAD_REQUEST,
+  )
+  .await;
+  f.send(
+    &preview,
+    json!({"workshop_key":Uuid::now_v7(),"target_key":BOOK}),
+    StatusCode::NOT_FOUND,
+  )
+  .await;
+  let first = f.prepare(&url, Some(MONEY), json!([])).await;
+  let next = f.prepare(&url, Some(MONEY), json!([])).await;
+  assert_ne!(first["plan_id"], next["plan_id"]);
+  let path = format!("{url}/apply");
+  f.send(&path, apply(&first), StatusCode::CONFLICT).await;
+  let mut batch = Batch::default();
+  crate::catalog::advance(&mut batch, namespace(&f.owner));
+  assert!(f.store.commit(batch).await.unwrap());
+  let before = f.store.scan("documents/").await.unwrap();
+  f.send(&path, apply(&next), StatusCode::CONFLICT).await;
+  assert_eq!(before, f.store.scan("documents/").await.unwrap());
+  let updated = f.prepare(&url, Some(MONEY), json!([])).await;
+  let request = apply(&updated);
+  let (a, b) = tokio::join!(
+    f.send(&path, request.clone(), StatusCode::OK),
+    f.send(&path, request, StatusCode::OK)
+  );
+  assert_eq!(a, b);
+  assert_eq!(a["entry"]["parent"], MONEY);
+  assert_ne!(a["entry"]["key"], MONEY);
+}
+
+#[tokio::test]
+async fn maps_links_and_tag_dependencies_in_both_directions() {
+  let f = Fixture::new().await;
+  let mut page = item(entry(Kind::Page, "資料原稿", None));
+  let mut tag =
+    item(entry(Kind::Tag, "未登録の公開タグ", None));
+  tag.entry.scope = Some(Scope::Global);
+  let key = tag.lineage;
+  page.tags.push(key);
+  let mut body = sample_body("内側");
+  body
+    .set_explicit_links(vec![DocumentLink {
+      href: format!("sarcdoc:{key}#AAAAAAAAAAA"),
+      label: Some("引用".into()),
+    }])
+    .unwrap();
+  page.body = Some(body);
+  page.overview_markdown =
+    Some(format!("[概要](sarcdoc:{key})"));
+  let url = f.upload(payload(vec![page, tag])).await;
+  let plan = f.prepare(&url, Some(BOOK), json!([])).await;
+  assert_eq!(plan["items"][1]["entry"]["scope"], "book");
+  let tag = plan["items"][1]["entry"]["key"].as_str().unwrap();
+  assert_ne!(tag, key.to_string());
+  let done = f
+    .send(&format!("{url}/apply"), apply(&plan), StatusCode::OK)
+    .await;
+  let page = done["entry"]["key"].as_str().unwrap();
+  let data: EditSnapshot<Document> = msgpack(
+    get(
+      &f.routes,
+      &format!("/documents/{page}/edit"),
+      Some(&f.owner),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(
+    data.body.unwrap().explicit_links()[0].href,
+    format!("sarcdoc:{tag}#AAAAAAAAAAA")
+  );
+  assert_eq!(
+    data.overview_markdown,
+    Some(format!("[概要](sarcdoc:{tag})"))
+  );
+  let assigned = header(&f.routes, &f.owner, page).await.tags;
+  assert_eq!(assigned[0].key, tag);
+  assert_eq!(assigned[0].parent.as_deref(), Some(BOOK));
+  let ticket = f
+    .send(
+      "/document-downloads",
+      json!({"key":page,"format":"ssdf"}),
+      StatusCode::OK,
+    )
+    .await;
+  assert_eq!(ticket["tags"], 1);
+}
+
+#[tokio::test]
+async fn duplicate_without_a_base_needs_a_choice_and_copy_reserves_ids()
+ {
+  let f = Fixture::new().await;
+  let original = tree(&f.routes, &f.owner, &f.workshop)
+    .await
+    .entries
+    .into_iter()
+    .find(|e| e.key == BOOK)
+    .unwrap();
+  let mut source = entry(Kind::Book, &original.title, None);
+  source.id = original.id.clone();
+  let key = source.key.clone();
+  let url = f.upload(payload(vec![item(source)])).await;
+  let plan = f.prepare(&url, None, json!([])).await;
+  assert_eq!(plan["items"][0]["action"], "conflict");
+  assert_eq!(plan["items"][0]["can_merge"], false);
+  assert!(plan["plan_id"].is_null());
+  for (action, target) in [("merge", BOOK), ("replace", MONEY)]
+  {
+    f.send(&format!("{url}/preview"),json!({"workshop_key":f.workshop,"decisions":[{"source":key,"action":action,"target":target}]}),StatusCode::BAD_REQUEST).await;
+  }
+  let plan = f
+    .prepare(
+      &url,
+      None,
+      json!([{"source":key,"action":"copy","title":"別冊"}]),
+    )
+    .await;
+  let done = f
+    .send(&format!("{url}/apply"), apply(&plan), StatusCode::OK)
+    .await;
+  assert_eq!(done["entry"]["title"], "別冊");
+  assert_eq!(
+    done["entry"]["id"],
+    format!("{}-2", original.id.as_deref().unwrap())
+  );
+  assert_eq!(
+    header(&f.routes, &f.owner, BOOK).await.entry,
+    original
+  );
+}
