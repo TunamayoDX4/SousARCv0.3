@@ -1,7 +1,9 @@
 use rustls::{
   ClientConfig, InconsistentKeys, RootCertStore, ServerConfig,
+  client::WebPkiServerVerifier,
+  crypto::CryptoProvider,
   pki_types::{CertificateDer, PrivateKeyDer},
-  server::WebPkiClientVerifier,
+  server::{WebPkiClientVerifier, danger::ClientCertVerifier},
 };
 use sousarc_startup::{StartupError, io_cause};
 use std::{
@@ -9,6 +11,11 @@ use std::{
   io::{self, BufReader},
   path::Path,
   sync::Arc,
+};
+
+mod verify;
+pub use verify::{
+  verify_client_certificate, verify_server_certificate,
 };
 
 #[derive(Clone, Copy)]
@@ -124,25 +131,48 @@ fn protocol_failure(_: rustls::Error) -> StartupError {
   )
 }
 
+// Share the same trust stores and verification policy with the offline checks.
+fn provider() -> Arc<CryptoProvider> {
+  Arc::new(rustls::crypto::ring::default_provider())
+}
+
+fn client_verifier(
+  ca: TlsFile<'_>,
+  provider: Arc<CryptoProvider>,
+) -> Result<Arc<dyn ClientCertVerifier>, StartupError> {
+  WebPkiClientVerifier::builder_with_provider(Arc::new(roots(ca)?), provider)
+    .build()
+    .map_err(|_| ca.diagnostic(
+      "クライアント証明書を検証する CA を構成できません。",
+      "クライアント証明書を発行した PEM 形式の CA 証明書を指定してください。",
+    ))
+}
+
+fn server_verifier(
+  ca: TlsFile<'_>,
+  provider: Arc<CryptoProvider>,
+) -> Result<Arc<WebPkiServerVerifier>, StartupError> {
+  WebPkiServerVerifier::builder_with_provider(Arc::new(roots(ca)?), provider)
+    .build()
+    .map_err(|_| ca.diagnostic(
+      "サーバー証明書を検証する CA を構成できません。",
+      "サーバー証明書を発行した PEM 形式の CA 証明書を指定してください。",
+    ))
+}
+
 pub fn server_tls(
   cert: TlsFile<'_>,
   private_key: TlsFile<'_>,
   client_ca: Option<TlsFile<'_>>,
 ) -> Result<ServerConfig, StartupError> {
-  let provider =
-    Arc::new(rustls::crypto::ring::default_provider());
+  let provider = provider();
   let builder =
     ServerConfig::builder_with_provider(provider.clone())
       .with_protocol_versions(&[&rustls::version::TLS13])
       .map_err(protocol_failure)?;
   let auth = match client_ca {
     Some(ca) => builder.with_client_cert_verifier(
-      WebPkiClientVerifier::builder_with_provider(Arc::new(roots(ca)?), provider)
-        .build()
-        .map_err(|_| ca.diagnostic(
-          "クライアント証明書を検証する CA を構成できません。",
-          "クライアント証明書を発行した PEM 形式の CA 証明書を指定してください。",
-        ))?,
+      client_verifier(ca, provider)?,
     ),
     None => builder.with_no_client_auth(),
   };
@@ -156,12 +186,11 @@ pub fn client_tls(
   cert: TlsFile<'_>,
   private_key: TlsFile<'_>,
 ) -> Result<ClientConfig, StartupError> {
-  ClientConfig::builder_with_provider(Arc::new(
-    rustls::crypto::ring::default_provider(),
-  ))
-  .with_protocol_versions(&[&rustls::version::TLS13])
-  .map_err(protocol_failure)?
-  .with_root_certificates(roots(ca)?)
-  .with_client_auth_cert(certs(cert)?, key(private_key)?)
-  .map_err(|error| identity_failure(error, cert, private_key))
+  let provider = provider();
+  ClientConfig::builder_with_provider(provider.clone())
+    .with_protocol_versions(&[&rustls::version::TLS13])
+    .map_err(protocol_failure)?
+    .with_webpki_verifier(server_verifier(ca, provider)?)
+    .with_client_auth_cert(certs(cert)?, key(private_key)?)
+    .map_err(|error| identity_failure(error, cert, private_key))
 }

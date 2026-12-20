@@ -120,6 +120,7 @@ mod tests {
         "失敗  authority.listen".into(),
       ],
       failures: 1,
+      ..Report::default()
     }));
     let mut term = Terminal::new(TestBackend::new(38, 10))?;
     term.draw(|frame| page.draw(frame))?;

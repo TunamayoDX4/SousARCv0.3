@@ -715,6 +715,37 @@ for (const extension of ['js', 'css']) {
   })
 }
 
+test('再接続でログイン状態が先に戻り、PATの入力を保ったまま最新の検証方式を表示する', async ({ page, library }) => {
+  const release = Promise.withResolvers<void>()
+  let requests = 0
+  await page.route(library.url + '/api/v1/auth/me', route => route.fulfill({
+    status: 502, json: { error: 'unavailable' },
+  }), { times: 1 })
+  await page.route(library.url + '/api/v1/auth/options', async route => {
+    const initial = ++requests === 1
+    if (!initial) await release.promise
+    await route.fulfill({ json: { email_delivery_enabled: false, api_verifier_protocols: initial ? ['http'] : ['mcp'] } })
+  })
+  try {
+    await page.reload()
+    await button(account(page), '再接続').click()
+    const options = await openExternalOptions(page)
+    await expect(options.getByText('API検証の設定を取得しています。')).toBeVisible()
+    await expect(button(options, 'API検証')).toHaveCount(0)
+    await button(options, '新規発行').click()
+    const name = options.getByLabel('トークン名', { exact: true })
+    await name.fill('pending-options')
+    release.resolve()
+    const protocols = options.getByLabel('検証方式', { exact: true })
+    await expect(protocols).toHaveValue('mcp')
+    await expect(protocols.getByRole('option')).toHaveText(['MCP'])
+    await expect(name).toHaveValue('pending-options')
+    expect(requests).toBe(2)
+  } finally {
+    release.resolve()
+  }
+})
+
 test('検証方式の取得失敗時にもPATを管理でき、再取得後にAPI検証を開ける', async ({ page, library }) => {
   await page.route(library.url + '/api/v1/auth/options', route => route.fulfill({ json: {
     email_delivery_enabled: false, api_verifier_protocols: ['http'],

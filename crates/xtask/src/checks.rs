@@ -37,11 +37,15 @@ pub(crate) fn inspect(check: &Check) -> Result<Report> {
 pub(crate) struct Report {
   pub(crate) lines: Vec<String>,
   pub(crate) failures: usize,
+  /// Keep the preflight diagnostic short when preview invokes the same checks.
+  pub(crate) problems_only: bool,
 }
 
 impl Report {
   fn pass(&mut self, message: impl AsRef<str>) {
-    self.lines.push(format!("正常  {}", message.as_ref()));
+    if !self.problems_only {
+      self.lines.push(format!("正常  {}", message.as_ref()));
+    }
   }
 
   fn fail(&mut self, message: impl AsRef<str>) {
@@ -50,7 +54,9 @@ impl Report {
   }
 
   fn unchecked(&mut self, message: impl AsRef<str>) {
-    self.lines.push(format!("未確認  {}", message.as_ref()));
+    if !self.problems_only {
+      self.lines.push(format!("未確認  {}", message.as_ref()));
+    }
   }
 
   fn warn(&mut self, message: impl AsRef<str>) {

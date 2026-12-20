@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { AuthError, ConnectionError, authOptions, currentUser, post } from '../src/auth/api.ts'
 import { errorMessage } from '../src/auth/errors.ts'
+import { createOptionsLoader, type OptionsState } from '../src/auth/optionsLoader.ts'
 import { takeEmailLink } from '../src/auth/email.ts'
 import { decodeBase64Url, encodeBase64Url } from '../src/auth/encoding.ts'
 import { confirmedCredentialStep, readAuthFlow, startRecovery, startRegistration, storeAuthFlow, verifyRecovery } from '../src/auth/flow.ts'
@@ -66,6 +67,61 @@ test('failed auth options requests leave the delivery mode unknown', async t => 
   await assert.rejects(authOptions(), (error: unknown) => error instanceof AuthError && error.code === 'unavailable')
   unavailable = false
   await assert.rejects(authOptions(), ConnectionError)
+})
+
+for (const latestSucceeds of [true, false]) {
+  const order = latestSucceeds ? 'late failure after success' : 'late success after failure'
+  test(`only the newest public options update the screen: ${order}`, async t => {
+    const first = Promise.withResolvers<Response>()
+    const second = Promise.withResolvers<Response>()
+    const signals: AbortSignal[] = []
+    // Simulate a response already in progress even though the transport was cancelled.
+    t.mock.method(globalThis, 'fetch', (_url: string, { signal }: { signal: AbortSignal }) => {
+      signals.push(signal)
+      return signals.length === 1 ? first.promise : second.promise
+    })
+    const states: OptionsState[] = []
+    const loader = createOptionsLoader(state => states.push(state))
+    const older = loader.loadOptions()
+    const newer = loader.loadOptions()
+    assert.equal(signals[0].aborted, true)
+    assert.equal(signals[1].aborted, false)
+    const options = { email_delivery_enabled: true, api_verifier_protocols: ['mcp'] }
+    const success = Response.json(options)
+    const failure = Response.json({ error: 'unavailable' }, {
+      status: 502, headers: { 'X-SousARC-Upstream-Error': 'dns' },
+    })
+    second.resolve(latestSucceeds ? success : failure)
+    await newer
+    if (latestSucceeds) assert.deepEqual(states.at(-1), { value: options, error: '' })
+    else {
+      assert.equal(states.at(-1)?.value, undefined)
+      assert.match(states.at(-1)!.error, /HTTP 502.*DNS/s)
+    }
+    const before = states.slice()
+    first.resolve(latestSucceeds ? failure : success)
+    await older
+    assert.deepEqual(states, before)
+  })
+}
+
+test('refresh clears both settings and disposing the screen suppresses abort errors', async t => {
+  const pending = Promise.withResolvers<Response>()
+  const signals: AbortSignal[] = []
+  const options = { email_delivery_enabled: false, api_verifier_protocols: [] }
+  t.mock.method(globalThis, 'fetch', async (_url: string, { signal }: { signal: AbortSignal }) => {
+    signals.push(signal)
+    return signals.length === 1 ? Response.json(options) : pending.promise
+  })
+  const states: OptionsState[] = []
+  const loader = createOptionsLoader(state => states.push(state))
+  await loader.loadOptions()
+  const refresh = loader.loadOptions()
+  loader.cancel()
+  assert.equal(signals[1].aborted, true)
+  pending.reject(signals[1].reason)
+  await refresh
+  assert.deepEqual(states, [{ error: '' }, { value: options, error: '' }, { error: '' }])
 })
 
 test('auth failures show only known upstream reasons and distinguish a 503 from a 502', async t => {
