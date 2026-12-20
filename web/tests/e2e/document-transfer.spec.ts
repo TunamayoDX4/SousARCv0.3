@@ -101,13 +101,12 @@ async function upload(page: Page, path: string, target?: Locator) {
     successfulPost(page, uploads), post(page, /^\/api\/v1\/document-uploads\/[^/]+\/preview$/), input.setInputFiles(path),
   ])
   expect(response.request().headers()['content-type']).toContain('application/octet-stream')
-  const file: { id: string; root: Entry; workshop_tags: number; images: number } = await response.json()
-  const url = uploads + '/' + file.id
-  expect(new URL(first.url()).pathname).toBe(url + '/preview')
+  // Chromium does not keep the response body of a File-backed POST in its inspector cache.
+  const url = new URL(first.url()).pathname.slice(0, -'/preview'.length)
   expect(first.request().postDataJSON().reflect_workshop_tags).toBe(false)
   const plan = await preview(first)
-  await expect(dialog(page)).toContainText(file.root.title)
-  return { file, url, plan }
+  expect(plan.items.length).toBeGreaterThan(0)
+  return { url, plan }
 }
 
 async function apply(page: Page, url: string, plan: Preview) {
@@ -143,8 +142,7 @@ async function editBook(page: Page, key: string, paragraph: string, heading?: st
   const body = form(page).getByRole('textbox', { name: '本文', exact: true })
   async function replace(block: Locator, value: string) {
     await block.click()
-    await page.keyboard.press('Home')
-    await page.keyboard.press('Shift+End')
+    await block.evaluate(element => getSelection()!.selectAllChildren(element))
     await page.keyboard.insertText(value)
     await expect(block).toHaveText(value)
   }
@@ -174,8 +172,7 @@ test('Bookを別WorkShopで編集し、再ダウンロードしたSSDFの競合�
   const inbound = await download(row(page, '観測日誌'), 'book')
   await workshop(page).selectOption(original)
   await editBook(page, key, '新月を観測', '原稿側の見出し')
-  const { url, plan, file } = await upload(page, inbound)
-  expect(file.root.key).toBe(copy.entry.key)
+  const { url, plan } = await upload(page, inbound)
   expect(plan.items).toHaveLength(1)
   expect(plan.items[0]).toMatchObject({ source: copy.entry.key, can_merge: true })
   const merge = plan.items[0].action === 'merge' ? plan : await changePlan(page, url, () => choose(page, 'マージ'))
@@ -215,10 +212,10 @@ test('Bookの全子孫と付与タグを転送し、Workshopタグを除外・Bo
   for (const [mode, id] of [['除外', 'tags-omit'], ['変換', 'tags-convert'], ['反映', 'tags-keep']]) {
     await test.step(mode, async () => {
       const destination = await create(page, 'WorkShop', 'タグ' + mode, id)
-      const { file, url, plan } = await upload(page, mode === '除外' ? plain : bundled)
-      expect(file.workshop_tags).toBe(mode === '除外' ? 0 : 1)
+      const { url, plan } = await upload(page, mode === '除外' ? plain : bundled)
+      await expect(dialog(page)).toContainText('同梱の Workshop タグ（' + (mode === '除外' ? 0 : 1) + '件）')
       const reflect = dialog(page).getByRole('checkbox', { name: 'Workshop タグを反映する', exact: true })
-      if (file.workshop_tags) await expect(reflect).not.toBeChecked()
+      await expect(reflect).not.toBeChecked()
       const chosen = mode === '反映' ? await changePlan(page, url, () => reflect.check()) : plan
       const { result } = await apply(page, url, chosen)
       const root = result.entry.key
@@ -318,8 +315,8 @@ test('別環境の別所有者へ画像入りPageを転送し、表・折りた�
         const path = new URL(request.url()).pathname
         if (path.startsWith('/api/v1/images/')) requests.push(path)
       })
-      const { file, url, plan } = await upload(recipient, path, row(recipient, '星の記録'))
-      expect(file.images).toBe(1)
+      const { url, plan } = await upload(recipient, path, row(recipient, '星の記録'))
+      await expect(dialog(recipient)).toContainText('画像 1件')
       const images = async (): Promise<ImageList> => (await recipient.request.get(other.url + '/api/v1/images')).json()
       expect((await images()).images).toHaveLength(0)
       expect(requests).toEqual([])
@@ -344,4 +341,24 @@ test('別環境の別所有者へ画像入りPageを転送し、表・折りた�
   } finally {
     await other.close()
   }
+})
+
+test('別の来歴で同名のBookは反映方法を選ぶまで確定せず、別名で追加すると既存のBookを保持する', async ({ page, library: _library }) => {
+  await create(page, 'Book', '取材記録', 'interviews')
+  const file = await download(row(page, '取材記録'), 'book')
+  const destination = await create(page, 'WorkShop', '編集室', 'editorial')
+  const original = await create(page, 'Book', '取材記録', 'interviews')
+  const before = await snapshot(page, original)
+  const { url, plan } = await upload(page, file)
+  expect(plan.items[0]).toMatchObject({ action: 'conflict', can_merge: false })
+  expect(plan.plan_id).toBeNull()
+  await expect(button(dialog(page), '適用')).toBeDisabled()
+  await expect(dialog(page).getByRole('radio', { name: 'マージ', exact: true })).toBeDisabled()
+  await changePlan(page, url, () => choose(page, '別名で追加'))
+  const renamed = await changePlan(page, url, () => dialog(page).getByLabel('新しいタイトル').fill('取材記録 第二版'))
+  const { result } = await apply(page, url, renamed)
+  expect(result.entry).toMatchObject({ title: '取材記録 第二版', id: 'interviews-2', workshop: destination })
+  expect(result.entry.key).not.toBe(original)
+  expect(await snapshot(page, original)).toEqual(before)
+  await expect(row(page, '取材記録 第二版')).toBeVisible()
 })

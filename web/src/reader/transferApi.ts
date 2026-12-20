@@ -28,6 +28,7 @@ export type PreviewItem = {
   entry: Entry
   action: Decision['action'] | 'add' | 'conflict'
   candidates: Entry[]
+  added_tags?: string[]
   can_merge: boolean
   conflicts: Conflict[]
   current: Content | null
@@ -66,9 +67,21 @@ export function transferProblem(error: unknown) {
     409: '文書が更新されたか、空き容量が不足しています。',
     413: 'ファイルまたは展開後のデータが上限を超えています。',
     415: '未対応の形式です。旧形式の ZIP や .sarcdoc は使用できません。',
+    429: '文書の転送が混み合っています。少し待ってから再試行してください。',
   }
   const message = messages[error.status] ?? '文書の転送に失敗しました。'
-  return error instanceof TransferError && error.detail ? message + ' ' + error.detail : message
+  if (!(error instanceof TransferError) || !error.detail) return message
+  const reasons = new Map([
+    ['stale_plan', 'プレビュー後に文書や画像が更新されました。'],
+    ['invalid_image', '同梱された画像を読み込めません。元の画像を確認してください。'],
+    ['quota_exceeded', '画像の保存容量が不足しています。'],
+    ['missing_image', '文書が参照する画像の原本が見つかりません。画像を確認してからダウンロードしてください。'],
+    ['invalid_target', 'このファイルを追加できる場所を選んでください。'],
+  ])
+  if (reasons.has(error.detail)) return reasons.get(error.detail)!
+  if (['not_found', 'invalid_document', 'legacy_archive', 'too_large', 'transfer_busy', 'transfer_failed',
+    'expected_binary'].includes(error.detail)) return message
+  return message + ' ' + error.detail
 }
 
 async function request(path: string, signal?: AbortSignal, input?: object) {

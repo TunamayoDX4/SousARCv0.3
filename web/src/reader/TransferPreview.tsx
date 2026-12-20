@@ -47,11 +47,15 @@ function BlockChoice({ block, decision, update }: { block: Conflict; decision: D
   </fieldset>
 }
 
-function Resolution({ item, decision, update }: { item: PreviewItem; decision?: Decision; update: Update }) {
+function Resolution({ item, entries, decision, update }: {
+  item: PreviewItem; entries: Map<string, Entry>; decision?: Decision; update: Update
+}) {
   const name = useId()
   const target = candidateKey(item, decision)
   const action = decision?.action ?? item.action
   const source = item.source
+  const parent = item.entry.parent && entries.get(item.entry.parent)
+  const addedTags = item.added_tags?.map(key => entries.get(key)?.title ?? key)
   const merge = action === 'merge' || (action === 'conflict' && item.can_merge && item.conflicts.length > 0)
   return <>
     {item.candidates.length > 1 && <label>既存の候補
@@ -83,12 +87,15 @@ function Resolution({ item, decision, update }: { item: PreviewItem; decision?: 
       {item.conflicts.map(block => <BlockChoice key={block.key} block={block} update={update}
         decision={{ source, target, action: 'merge', choices: decision?.choices }} />)}
     </>}
-    <p className="transfer-placement">反映先　{description(item.entry)}</p>
-    <div className="transfer-comparison">
+    <p className="transfer-placement">反映先　{parent && parent.title + ' / '}{description(item.entry)}</p>
+    {!!addedTags?.length && <p>追加するタグ　{addedTags.join('、')}</p>}
+    {item.entry.scope === 'global' ? <p>追加先の Global タグをそのまま使います。</p>
+      : item.action === 'add' ? <Version label="追加する内容" content={item.result} />
+      : <div className="transfer-comparison">
       <Version label="現在" content={item.current} />
       <Version label="アップロード" content={item.incoming} />
       <Version label="結果" content={item.result} />
-    </div>
+    </div>}
   </>
 }
 
@@ -113,7 +120,8 @@ export function TransferPreview({ preview, decisions, update, locked }: {
       {next && <button type="button" onClick={() => setSelected(next.source)}>未解決へ（{pending.length}件）</button>}
     </div>
     <fieldset className="transfer-review" disabled={locked} key={item.source}>
-      <Resolution item={item} decision={decisions.get(item.source)}
+      <Resolution item={item} entries={new Map(preview.items.map(row => [row.entry.key, row.entry]))}
+        decision={decisions.get(item.source)}
         update={decision => { setSelected(item.source); update(decision) }} />
     </fieldset>
   </>
