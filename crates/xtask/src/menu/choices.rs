@@ -44,8 +44,8 @@ impl Default for Choices {
     use Job::*;
     use Link::{Exit, Open};
     use Page::{
-      Delivery, Help, Home, Input, Manage, Resources, Roles,
-      Settings, StartupChecks, Verify,
+      Delivery, Help, Home, Input, Keys, Manage, Resources,
+      Roles, Settings, StartupChecks, Verify,
     };
     use Profile::{Debug, Release};
     let link = |page: Page| (Open(page), page.title());
@@ -76,7 +76,21 @@ impl Default for Choices {
       ),
       (
         Manage,
-        Selection::new(Open(Settings), [link(Settings)]),
+        Selection::new(
+          Open(Settings),
+          [link(Settings), link(Keys)],
+        ),
+      ),
+      (
+        Keys,
+        Selection::new(
+          Open(Input(Path(Ed25519))),
+          [
+            link(Input(Path(Ed25519))),
+            link(Input(Path(Mtls))),
+            link(Input(Path(DevCerts))),
+          ],
+        ),
       ),
       (
         Settings,
@@ -126,7 +140,10 @@ impl Default for Choices {
         Selection::new(
           Release,
           [
-            (Release, "Release  実展開（TLS は運用者が用意）"),
+            (
+              Release,
+              "Release  実展開（公開 HTTPS は持ち込み）",
+            ),
             (Debug, "Debug    開発用（開発用 TLS を生成）"),
           ],
         ),

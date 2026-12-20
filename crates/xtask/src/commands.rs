@@ -42,6 +42,22 @@ pub(crate) enum ConfigAction {
 }
 
 #[derive(Debug, Subcommand)]
+pub(crate) enum KeyAction {
+  /// Create an unencrypted PKCS#8 private key and a matching SPKI public key (PEM).
+  Ed25519 {
+    /// New or owner-only directory. Existing keys are never overwritten.
+    #[arg(long, value_name = "DIR")]
+    dir: PathBuf,
+  },
+  /// Issue internal TLS certificates for two installed services. Leaves public HTTPS alone.
+  Mtls {
+    /// Deployment root with both services and default internal TLS paths.
+    #[arg(long, value_name = "DIR")]
+    dest: PathBuf,
+  },
+}
+
+#[derive(Debug, Subcommand)]
 pub(crate) enum Check {
   /// Validate the original TOML for a file, settings directory or deployment root.
   Config {

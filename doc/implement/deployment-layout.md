@@ -73,7 +73,7 @@
 
 各役割の `etc/sousarc/<role>/<role>-server.toml` に動作設定を置く。Fjall の `storage.path`、`content.handle_store`、`content.ui_dir` は省略し、明示された場合は旧構成として修正方法を案内する。PostgreSQL は `storage.url_env` を維持する。ローカル画像は `var/lib/sousarc/authority/images` を基準とし、組み込み local の root は省略する。別の保存先を併用する場合にも S3 の設定を維持する。
 
-TLS は各 TOML に対して相対指定する。既定は `tls/` 配下で、Authority は authority.pem・authority.key・client-ca.pem、Content は web.pem・web.key・authority-ca.pem・client.pem・client.key と開発用の public-ca.pem を使う。相互接続可能な開発用証明書を初回に一組だけ生成する。本番の証明書は管理者が用意する。辞書を使う場合は `search_dictionary` に `usr/share/sousarc/dictionaries` 内の版別ディレクトリ名を指定する。
+TLS は各 TOML に対して相対指定する。既定は `tls/` 配下で、Authority は authority.pem・authority.key・client-ca.pem、Content は web.pem・web.key・authority-ca.pem・client.pem・client.key と開発用の public-ca.pem を使う。相互接続可能な開発用証明書を初回に一組だけ生成する。実展開では公開 HTTPS を管理者が用意し、[内部の相互 TLS](deploy.md#鍵と証明書を生成する) は持ち込みと自動生成を選べる。自動生成ではサーバー用とクライアント用に別の CA を使い、内部用の6ファイルだけを一括配置する。辞書を使う場合は `search_dictionary` に `usr/share/sousarc/dictionaries` 内の版別ディレクトリ名を指定する。
 
 実行ユーザー用の `var/lib/sousarc/<role>` に db と connect-keys/{private,public} を作成する。Authority の画像原本もこの領域に保存する。配信用ハンドルの DB は Content の db を直接使用する。ログ・キャッシュ用ディレクトリを作成し、既存の標準エラー出力、journald、メモリキャッシュを維持する。
 
@@ -89,7 +89,10 @@ TLS は各 TOML に対して相対指定する。既定は `tls/` 配下で、Au
 | --- | --- |
 | `build [authority\|content\|wasm\|tests\|all]... [--out DIR] [--debug\|--release]` | コンパイル専用。既定は両サーバーと WASM の Release。all はテストも含む。 |
 | `dev-build [all\|authority\|content\|servers\|web] [--dest DIR] [--release]` | 既定は開発用の両サービスと Web。content は Web を含み、servers は両サーバーのみ。 |
-| `deploy [all\|authority\|content] --dest DIR [--debug\|--release] [--interactive]` | 既定は本番用の Release、--debug は開発用。別サービスを後から追加できる。 |
+| `deploy [all\|authority\|content] --dest DIR [--debug\|--release] [--interactive] [--internal-tls existing\|generate]` | 既定は本番用の Release、--debug は開発用。別サービスを後から追加できる。 |
+| `keys mtls --dest DIR` | 両サーバーの配備先で、未作成の内部 TLS 一式を生成する。 |
+| `keys ed25519 --dir DIR` | 単独の Ed25519 鍵ペアを PEM 形式で生成する。 |
+| `dev-certs DIR` | localhost 開発用の公開 HTTPS と相互 TLS 一式を生成する。 |
 | `update [all\|authority\|content] --dest DIR [--release] [--interactive]` | 既定は配置済みサービスとそのプロファイルを引き継ぐ。稼働中サービスは再起動しない。 |
 | `prepare [all\|authority\|content] --out DIR [--release]` | 一般ユーザーが OS 直下への配置に使う成果物を準備する。 |
 | `deploy` または `update` に `--dest / --from DIR [--sha256 HEX]` | 信頼できるビルド済み xtask で管理者が適用する。Cargo や npm は起動しない。対象とプロファイルは準備物で決まる。 |

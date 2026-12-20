@@ -1,3 +1,11 @@
+mod internal;
+mod pair;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use internal::stage_internal;
+pub(crate) use pair::generate_ed25519;
+
 use crate::{
   RollbackFailed, check_absent, config::regular_file_exists,
 };
@@ -25,7 +33,11 @@ pub(crate) fn generate(dir: &Path) -> Result<()> {
   crate::compile::outside_build_output(&std::path::absolute(
     dir,
   )?)?;
-  generate_files(dir)?;
+  prepare(dir)?;
+  let destinations = OUTPUTS.map(|name| dir.join(name));
+  generate_files(dir, &destinations, |scratch| {
+    issue(scratch, Profile::Development)
+  })?;
   println!(
     "Development certificates generated in {}",
     crate::display::path(dir)
@@ -33,77 +45,80 @@ pub(crate) fn generate(dir: &Path) -> Result<()> {
   Ok(())
 }
 
-fn generate_files(dir: &Path) -> Result<()> {
-  prepare(dir)?;
-  for name in OUTPUTS {
-    check_absent(&dir.join(name))?;
+// Only the explicitly requested files leave the private scratch
+// directory. Hard links publish without replacing a racing writer.
+fn generate_files(
+  dir: &Path,
+  destinations: &[PathBuf],
+  generate: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+  for dest in destinations {
+    check_absent(dest)?;
   }
-  let stage = tempfile::Builder::new()
-    .prefix(".dev-certs.")
-    .tempdir_in(dir)?;
-  let scratch = stage.path();
-  restrict_stage(scratch)?;
-  for ca in ["public", "authority", "client"] {
-    ca_cert(scratch, ca)?;
+  let stage = crate::build::stage_in(dir)?;
+  generate(stage.path())?;
+  for dest in destinations {
+    fs::create_dir_all(crate::parent(dest))?;
   }
-  leaf(scratch, "web", "public", "serverAuth")?;
-  leaf(scratch, "authority", "authority", "serverAuth")?;
-  leaf(scratch, "client", "client", "clientAuth")?;
-
-  #[cfg(unix)]
-  for name in OUTPUTS {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(
-      scratch.join(name),
-      fs::Permissions::from_mode(0o600),
-    )?;
-  }
-
-  for (index, name) in OUTPUTS.iter().enumerate() {
-    let dest = dir.join(name);
-    if let Err(error) = fs::hard_link(scratch.join(name), &dest)
-    {
+  for (index, dest) in destinations.iter().enumerate() {
+    if let Err(error) = publish(stage.path(), dest) {
       let mut failures = Vec::new();
-      for published in &OUTPUTS[..index] {
-        let path = dir.join(published);
-        if let Err(cleanup) = fs::remove_file(&path) {
-          failures
-            .push(format!("{}: {cleanup}", path.display()));
+      for path in destinations[..index].iter().rev() {
+        if let Err(cleanup) = fs::remove_file(path) {
+          failures.push(format!(
+            "{}: {cleanup}",
+            crate::display::path(path)
+          ));
         }
       }
       if !failures.is_empty() {
         return Err(anyhow!(
-          "Publish certificate file {}: {error}; remove newly generated files: {}",
-          dest.display(),
+          "Publish {}: {error}; remove newly generated files: {}",
+          crate::display::path(dest),
           failures.join(", ")
         ).context(RollbackFailed));
       }
       return Err(error).with_context(|| {
-        format!("Publish certificate file {}", dest.display())
+        format!("Publish {}", crate::display::path(dest))
       });
     }
   }
   Ok(())
 }
 
+fn publish(scratch: &Path, dest: &Path) -> Result<()> {
+  let name = dest.file_name().context("Missing file name")?;
+  let source = scratch.join(name);
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if name == pair::PUBLIC { 0o644 } else { 0o600 };
+    fs::set_permissions(
+      &source,
+      fs::Permissions::from_mode(mode),
+    )?;
+  }
+  fs::hard_link(source, dest)?;
+  Ok(())
+}
+
 /// The two TLS directories together hold a single issuance. In particular,
 /// a subsequent installation of the other service must use the original CAs.
-const DEPLOYED: [(Role, &[&str]); 2] = [
+const INTERNAL: [(Role, &[&str]); 2] = [
   (
     Role::Authority,
     &["authority.pem", "authority.key", "client-ca.pem"],
   ),
   (
     Role::Content,
-    &[
-      "web.pem",
-      "web.key",
-      "authority-ca.pem",
-      "client.pem",
-      "client.key",
-      "public-ca.pem",
-    ],
+    &["authority-ca.pem", "client.pem", "client.key"],
   ),
+];
+
+const DEPLOYED: [(Role, &[&str]); 3] = [
+  INTERNAL[0],
+  INTERNAL[1],
+  (Role::Content, &["web.pem", "web.key", "public-ca.pem"]),
 ];
 
 pub(crate) fn stage_development(
@@ -141,31 +156,27 @@ pub(crate) fn stage_development(
     return Ok(Vec::new());
   }
 
+  stage_tls(stage, &DEPLOYED, |scratch| {
+    issue(scratch, Profile::Development)
+  })
+}
+
+fn stage_tls(
+  stage: &Path,
+  files: &[(Role, &[&str])],
+  generate: impl FnOnce(&Path) -> Result<()>,
+) -> Result<Vec<PathBuf>> {
   let mut destinations = Vec::new();
-  for (role, names) in DEPLOYED {
+  for &(role, names) in files {
     let tls = Layout::new(stage, role).tls();
     for name in names {
       let dest = tls.join(name);
       check_path(&dest)?;
-      check_absent(&dest)?;
       destinations.push(dest);
     }
   }
 
-  let scratch = tempfile::Builder::new()
-    .prefix(".tls.")
-    .tempdir_in(stage)?;
-  restrict_stage(scratch.path())?;
-  generate_files(scratch.path())?;
-  for dest in &destinations {
-    fs::create_dir_all(
-      dest.parent().context("Missing TLS directory")?,
-    )?;
-    let name =
-      dest.file_name().context("Missing TLS file name")?;
-    fs::hard_link(scratch.path().join(name), dest)
-      .with_context(|| format!("Stage {}", dest.display()))?;
-  }
+  generate_files(stage, &destinations, generate)?;
   Ok(destinations)
 }
 
@@ -186,11 +197,13 @@ fn prepare(dir: &Path) -> Result<()> {
     builder.create(dir).with_context(|| {
       format!("Create {}", crate::display::path(dir))
     })?;
+    #[cfg(windows)]
+    restrict_stage(dir)?;
   }
   let metadata = dir.symlink_metadata()?;
   ensure!(
     metadata.is_dir(),
-    "Choose a regular directory for the certificates"
+    "Choose a regular output directory"
   );
   #[cfg(unix)]
   {
@@ -254,36 +267,81 @@ fn openssl(
   dir: &Path,
   step: &str,
   args: &[&str],
-) -> Result<()> {
+) -> Result<Vec<u8>> {
   let output = Command::new("openssl")
     .current_dir(dir)
     .args(args)
     .output()
     .with_context(|| format!("{step}: start OpenSSL"))?;
+  // Key material and input values must never enter diagnostics.
   ensure!(
     output.status.success(),
-    "{step}: {}\n{}",
-    output.status,
-    String::from_utf8_lossy(&output.stderr)
+    "{step}: OpenSSL {}",
+    output.status
   );
+  Ok(output.stdout)
+}
+
+#[derive(Clone, Copy)]
+enum Profile<'a> {
+  Development,
+  Internal { san: &'a str },
+}
+
+fn issue(dir: &Path, profile: Profile<'_>) -> Result<()> {
+  if let Profile::Development = profile {
+    ca_cert(dir, "public", profile)?;
+    leaf(dir, "web", "public", "serverAuth", profile)?;
+  }
+  for (name, usage) in
+    [("authority", "serverAuth"), ("client", "clientAuth")]
+  {
+    ca_cert(dir, name, profile)?;
+    leaf(dir, name, name, usage, profile)?;
+    fs::remove_file(dir.join(format!("{name}-ca.key")))
+      .context("Remove temporary CA key")?;
+  }
   Ok(())
 }
 
-fn ca_cert(dir: &Path, name: &str) -> Result<()> {
-  openssl(
+// Keep the development RSA digest explicit. Ed25519 takes no digest.
+fn sign(
+  dir: &Path,
+  profile: Profile<'_>,
+  step: &str,
+  args: &[&str],
+) -> Result<()> {
+  let mut args = args.to_vec();
+  if let Profile::Development = profile {
+    args.push("-sha256");
+  }
+  openssl(dir, step, &args)?;
+  Ok(())
+}
+
+fn ca_cert(
+  dir: &Path,
+  name: &str,
+  profile: Profile<'_>,
+) -> Result<()> {
+  let (key, kind) = match profile {
+    Profile::Development => ("rsa:3072", "development"),
+    Profile::Internal { .. } => ("ED25519", "internal"),
+  };
+  sign(
     dir,
-    &format!("Generate {name} development CA"),
+    profile,
+    &format!("Generate {name} {kind} CA"),
     &[
       "req",
       "-x509",
       "-newkey",
-      "rsa:3072",
+      key,
       "-nodes",
-      "-sha256",
       "-days",
       "3650",
       "-subj",
-      &format!("/CN=SousARC development {name} CA"),
+      &format!("/CN=SousARC {kind} {name} CA"),
       "-addext",
       "basicConstraints=critical,CA:TRUE",
       "-addext",
@@ -301,19 +359,34 @@ fn leaf(
   name: &str,
   ca: &str,
   usage: &str,
+  profile: Profile<'_>,
 ) -> Result<()> {
-  openssl(
+  let (key, subject, key_usage, san) = match profile {
+    Profile::Development => (
+      "rsa:2048",
+      "/CN=localhost".to_owned(),
+      "digitalSignature,keyEncipherment",
+      "DNS:localhost,IP:127.0.0.1",
+    ),
+    Profile::Internal { san } => (
+      "ED25519",
+      format!("/CN=SousARC internal {name}"),
+      "digitalSignature",
+      san,
+    ),
+  };
+  sign(
     dir,
+    profile,
     &format!("Generate {name} certificate request"),
     &[
       "req",
       "-new",
       "-newkey",
-      "rsa:2048",
+      key,
       "-nodes",
-      "-sha256",
       "-subj",
-      "/CN=localhost",
+      &subject,
       "-keyout",
       &format!("{name}.key"),
       "-out",
@@ -321,20 +394,19 @@ fn leaf(
     ],
   )?;
   let mut extensions = format!(
-    "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage={usage}\n"
+    "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,{key_usage}\nextendedKeyUsage={usage}\n"
   );
   if usage == "serverAuth" {
-    extensions
-      .push_str("subjectAltName=DNS:localhost,IP:127.0.0.1\n");
+    extensions.push_str(&format!("subjectAltName={san}\n"));
   }
   fs::write(dir.join(format!("{name}.ext")), extensions)?;
-  openssl(
+  sign(
     dir,
+    profile,
     &format!("Sign {name} certificate"),
     &[
       "x509",
       "-req",
-      "-sha256",
       "-days",
       "825",
       "-in",

@@ -59,6 +59,8 @@ impl StorageLabels {
 pub(crate) enum Kind {
   /// Empty is allowed for optional settings.
   Text,
+  /// A server origin or S3 endpoint, edited as a single URL.
+  Url,
   /// The name of an environment variable, never the credential itself.
   Environment,
   /// Units to display outside the editable digits.
@@ -138,10 +140,11 @@ pub(crate) trait Form {
   fn review(&self) -> Result<Review>;
 }
 
-pub(crate) enum Decision {
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Decision<T = Vec<Revision>> {
   Back,
   Cancel,
-  Accept(Vec<Revision>),
+  Accept(T),
 }
 
 pub(crate) mod editor;

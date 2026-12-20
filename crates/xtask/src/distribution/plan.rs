@@ -22,6 +22,7 @@ pub(super) struct Selection {
   pub servers: Vec<(Role, bool)>,
   pub web: Option<bool>,
   pub complete: bool,
+  pub internal_tls: Option<super::mtls::Issuance>,
 }
 
 impl Selection {
@@ -53,6 +54,7 @@ impl Selection {
       roles,
       servers,
       web,
+      internal_tls: None,
       complete: !matches!(
         component,
         Component::Web | Component::Servers
@@ -105,10 +107,10 @@ impl Selection {
       (_, Operation::Update) => {
         existing.roles[&roles[0]].build.mode
       }
-      (_, Operation::Install { debug: true }) => {
+      (_, Operation::Install { debug: true, .. }) => {
         Mode::Development
       }
-      (_, Operation::Install { debug: false }) => {
+      (_, Operation::Install { debug: false, .. }) => {
         Mode::Deployment
       }
     };
@@ -159,6 +161,7 @@ impl Selection {
       }),
       roles,
       complete: true,
+      internal_tls: None,
     }
   }
 }
@@ -257,6 +260,9 @@ pub(super) fn stage_installation(
       }
     }
   }
+  if let Some(issuance) = &selection.internal_tls {
+    issuance.stage(root, staged)?;
+  }
   if !fresh.is_empty() {
     initial_files(root, staged, &fresh, &mut entries)?;
   }
@@ -324,6 +330,7 @@ pub(super) fn stage_installation(
     policy,
     complete: selection.complete,
     revisions: revisions.unwrap_or_default(),
+    internal_tls: selection.internal_tls,
   })
 }
 
@@ -390,8 +397,8 @@ fn initial_files(
     }
     add(entries, shared.assets(), false);
   }
-  // Development TLS represents one paired suite, even on the first
-  // single-role build. Only files staged by the generator can be installed.
+  // A TLS issuance spans both roles. Add only the staged files so an
+  // existing directory can keep independently managed public HTTPS keys.
   for role in Role::ALL {
     let tls = Layout::new("", role).tls();
     if stage.join(&tls).is_dir() {

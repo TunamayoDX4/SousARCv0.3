@@ -68,6 +68,9 @@ enum Task {
     /// Install a development root with debug binaries and development TLS.
     #[arg(long, conflicts_with_all = ["release", "from"])]
     debug: bool,
+    /// Internal TLS for a two-service deployment (default: existing). Supply public HTTPS separately.
+    #[arg(long, value_enum, conflicts_with = "debug")]
+    internal_tls: Option<config::Certificates>,
   },
   /// Update installed services without restarting them.
   ///
@@ -100,6 +103,9 @@ enum Task {
     #[command(subcommand)]
     action: PreviewAction,
   },
+  /// Generate standalone keys or internal mutual TLS certificates.
+  #[command(subcommand)]
+  Keys(commands::KeyAction),
   /// Generate development certificates in the given directory.
   DevCerts { dir: PathBuf },
   /// Generate authority-server.toml and content-server.toml in the role directories under DIR/etc/sousarc/.
@@ -123,6 +129,7 @@ impl Task {
           || system_destination(&options.dest)
       }
       Self::Verify { .. }
+      | Self::Keys(_)
       | Self::Config(_)
       | Self::Check(_) => true,
       _ => false,
@@ -254,6 +261,7 @@ fn workspace_root(directory: &Path) -> Option<&Path> {
 struct Submission {
   approved: Option<Vec<settings::Revision>>,
   installed: Option<distribution::Installed>,
+  internal_tls: Option<config::Certificates>,
 }
 
 fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
@@ -287,7 +295,12 @@ fn execute_submission(
     }
     Task::Prepare { out, .. } => (Some(out.clone()), true),
     Task::Verify { dest } => (Some(dest.clone()), false),
-    Task::GenConfig { dir, .. } | Task::DevCerts { dir } => {
+    Task::Keys(commands::KeyAction::Mtls { dest }) => {
+      (Some(dest.clone()), false)
+    }
+    Task::GenConfig { dir, .. }
+    | Task::DevCerts { dir }
+    | Task::Keys(commands::KeyAction::Ed25519 { dir }) => {
       (Some(dir.clone()), false)
     }
     Task::Config(commands::ConfigAction::Create {
@@ -356,6 +369,12 @@ fn execute_action(
       );
     }
     Task::Check(check) => checks::run(check),
+    Task::Keys(commands::KeyAction::Ed25519 { dir }) => {
+      certs::generate_ed25519(dir)
+    }
+    Task::Keys(commands::KeyAction::Mtls { dest }) => {
+      distribution::issue_internal(dest)
+    }
     Task::DevCerts { dir } => certs::generate(dir),
     Task::GenConfig { dir, interactive } => {
       config::generate(root, dir, *interactive)
@@ -370,11 +389,18 @@ fn execute_action(
       *component,
       *release,
     ),
-    Task::Deploy { options, debug } => {
+    Task::Deploy {
+      options,
+      debug,
+      internal_tls,
+    } => {
       return distribution::deploy(
         root,
         options,
-        Operation::Install { debug: *debug },
+        Operation::Install {
+          debug: *debug,
+          internal_tls: *internal_tls,
+        },
         submission,
       );
     }
@@ -612,6 +638,7 @@ mod tests {
         "--interactive"
       ]),
       Task::Deploy {
+        internal_tls: None,
         debug: true,
         options: Options {
           interactive: true,

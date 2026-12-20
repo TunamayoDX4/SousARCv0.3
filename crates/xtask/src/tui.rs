@@ -1,6 +1,6 @@
 pub(crate) mod scroll;
 mod selection;
-use crate::display;
+use crate::display::{self, InputPolicy};
 use anyhow::{Context, Result};
 use ratatui::{
   Frame, Terminal,
@@ -246,11 +246,19 @@ pub(crate) fn control(key: KeyEvent) -> bool {
 }
 
 pub(crate) const INVALID_INPUT: &str = "認証情報、PEM 本文、制御文字は入力できません。URL のホストとポートも確認してください。";
+pub(crate) const INVALID_URL: &str = "URL に @、クエリ、フラグメント、認証情報、PEM 本文、制御文字は使えません。ホストとポートも確認してください。";
 
-// Removing a marker in the middle could expose its entire tail.
-// Backspacing from the end (including undoing a replacement) and
-// clearing the line are safe because the tail disappears first.
-fn preserves_mask(before: &str, after: &str) -> bool {
+fn allows_change(
+  policy: InputPolicy,
+  before: &str,
+  after: &str,
+) -> bool {
+  if matches!(policy, InputPolicy::Url) {
+    return policy.visible(after);
+  }
+  // Removing a marker in the middle of masked text could expose
+  // its entire tail. Backspacing from the end and clearing the
+  // line are safe because the tail disappears first.
   if before.starts_with(after) {
     return true;
   }
@@ -264,6 +272,14 @@ fn preserves_mask(before: &str, after: &str) -> bool {
 pub(crate) fn edit(
   input: &mut Input,
   key: KeyEvent,
+) -> Result<bool, &'static str> {
+  edit_with_policy(input, key, InputPolicy::Text)
+}
+
+pub(crate) fn edit_with_policy(
+  input: &mut Input,
+  key: KeyEvent,
+  policy: InputPolicy,
 ) -> Result<bool, &'static str> {
   let control = control(key);
   let request = match key.code {
@@ -284,15 +300,20 @@ pub(crate) fn edit(
     KeyCode::Delete => InputRequest::DeleteNextChar,
     _ => return Ok(false),
   };
-  if display::visible_input(input.value()) {
+  if matches!(policy, InputPolicy::Text)
+    && policy.visible(input.value())
+  {
     input.handle(request);
   } else {
     let mut next = input.clone();
     next.handle(request);
-    if !preserves_mask(input.value(), next.value()) {
-      return Err(
-        "非表示の内容は Ctrl+U で消去してから入力し直してください。",
-      );
+    if !allows_change(policy, input.value(), next.value()) {
+      return Err(match policy {
+        InputPolicy::Url => INVALID_URL,
+        InputPolicy::Text => {
+          "非表示の内容は Ctrl+U で消去してから入力し直してください。"
+        }
+      });
     }
     *input = next;
   }
@@ -300,7 +321,18 @@ pub(crate) fn edit(
 }
 
 pub(crate) fn paste(input: &mut Input, text: &str) -> bool {
-  let text = text.trim_end_matches(['\r', '\n']);
+  paste_with_policy(
+    input,
+    text.trim_end_matches(['\r', '\n']),
+    InputPolicy::Text,
+  )
+}
+
+pub(crate) fn paste_with_policy(
+  input: &mut Input,
+  text: &str,
+  policy: InputPolicy,
+) -> bool {
   if !display::visible_text(text) {
     return false;
   }
@@ -310,7 +342,7 @@ pub(crate) fn paste(input: &mut Input, text: &str) -> bool {
   }
   // A pasted fragment can complete a sensitive value already in the input.
   if !display::visible_text(next.value())
-    || !preserves_mask(input.value(), next.value())
+    || !allows_change(policy, input.value(), next.value())
   {
     return false;
   }
@@ -392,6 +424,15 @@ pub(crate) fn draw_input(
   area: Rect,
   input: &Input,
 ) {
+  draw_input_with_policy(frame, area, input, InputPolicy::Text);
+}
+
+pub(crate) fn draw_input_with_policy(
+  frame: &mut Frame<'_>,
+  area: Rect,
+  input: &Input,
+  policy: InputPolicy,
+) {
   let inside = if area.height >= 3 && area.width >= 3 {
     let field = Rect { height: 3, ..area };
     let block = Block::bordered()
@@ -405,7 +446,7 @@ pub(crate) fn draw_input(
   if inside.width == 0 || inside.height == 0 {
     return;
   }
-  if !display::visible_input(input.value()) {
+  if !policy.visible(input.value()) {
     // Keep the placeholder fixed even for long values and tiny
     // terminals. Neither scroll nor position the cursor by length.
     frame.render_widget(display::HIDDEN, inside);
