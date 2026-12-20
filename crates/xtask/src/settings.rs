@@ -140,10 +140,11 @@ pub(crate) trait Form {
   fn review(&self) -> Result<Review>;
 }
 
-pub(crate) enum Decision {
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Decision<T = Vec<Revision>> {
   Back,
   Cancel,
-  Accept(Vec<Revision>),
+  Accept(T),
 }
 
 pub(crate) mod editor;

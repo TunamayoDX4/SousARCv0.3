@@ -1,10 +1,13 @@
 //! One deployment path shared by the CLI, both interactive menus and preview.
 mod bundle;
 mod inspect;
+mod mtls;
 mod plan;
 mod transaction;
 
-use crate::{build, compile, permissions::Policy};
+use crate::{
+  build, compile, config::Certificates, permissions::Policy,
+};
 use crate::{
   settings::{self, Decision, Revision},
   tui::Flow,
@@ -17,6 +20,7 @@ pub(crate) use inspect::Installed;
 use inspect::installed;
 #[cfg(target_os = "linux")]
 use inspect::managed;
+pub(crate) use mtls::issue_internal;
 use plan::{Selection, stage_installation};
 use sousarc_layout::{
   BuildInfo, DEFAULT_ROOT, Layout, Mode, Role, absolute_root,
@@ -80,7 +84,10 @@ impl Component {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Operation {
-  Install { debug: bool },
+  Install {
+    debug: bool,
+    internal_tls: Option<Certificates>,
+  },
   Update,
 }
 
@@ -339,6 +346,7 @@ pub(crate) struct Pending {
   policy: Policy,
   complete: bool,
   revisions: Vec<Revision>,
+  internal_tls: Option<mtls::Issuance>,
 }
 
 impl Pending {
@@ -365,6 +373,9 @@ impl Pending {
       &self.policy,
       &self.revisions,
       || {
+        if let Some(issuance) = &self.internal_tls {
+          issuance.check_published(root)?;
+        }
         for &role in &self.roles {
           inspect::check_role(
             root,
@@ -477,7 +488,7 @@ pub(crate) fn deploy(
   } else {
     None
   };
-  let selection = Selection::deployment(
+  let mut selection = Selection::deployment(
     options, operation, &found, supplied,
   )?;
   ensure!(
@@ -486,6 +497,17 @@ pub(crate) fn deploy(
       .values()
       .all(|info| info.build.mode == selection.mode),
     "開発用と本番用を同じ配備先に混在できません。"
+  );
+  let dual_install = !update
+    && selection.mode != Mode::Development
+    && selection.roles.len() == Role::ALL.len();
+  let requested = match operation {
+    Operation::Install { internal_tls, .. } => internal_tls,
+    Operation::Update => None,
+  };
+  ensure!(
+    dual_install || requested != Some(Certificates::Generate),
+    "相互 TLS の自動生成には Authority と Content の同時展開が必要です。個別に展開する場合は両方の展開後に keys mtls を実行してください。"
   );
   let mut title = if update {
     String::from("アップデート")
@@ -540,12 +562,34 @@ pub(crate) fn deploy(
   if options.interactive {
     submission.installed = Some(found.clone());
   }
+  if dual_install {
+    let method = match requested.or(submission.internal_tls) {
+      Some(method) => method,
+      None if options.interactive => {
+        let origin = mtls::origin(&revisions)?;
+        let choice =
+          match crate::menu::choose_internal_tls(&origin)? {
+            Decision::Back => return Ok(Flow::Back),
+            Decision::Cancel => return Ok(Flow::Cancel),
+            Decision::Accept(method) => method,
+          };
+        submission.internal_tls = Some(choice);
+        choice
+      }
+      None => Certificates::Existing,
+    };
+    if method == Certificates::Generate {
+      selection.internal_tls =
+        Some(mtls::Issuance::new(&root, &revisions)?);
+    }
+  }
   drop(read);
   let dest = Destination::open(absolute_root(&root)?, !update)?;
   ensure!(
     found == installed(&dest.root, true)?,
     "設定の確認中に配備が変更されました。最初からやり直してください。"
   );
+  let issued = selection.internal_tls.is_some();
   let pending = stage_installation(
     (!system).then_some(workspace),
     dest,
@@ -555,7 +599,9 @@ pub(crate) fn deploy(
     Some(revisions),
   )?;
   pending.install(|| Ok(()))?;
-  if update {
+  if issued {
+    mtls::report();
+  } else if update {
     println!(
       "更新が完了しました。稼働中のサーバーには再起動後に反映されます。"
     );

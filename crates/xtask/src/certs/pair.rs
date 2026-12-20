@@ -22,7 +22,12 @@ pub(crate) fn generate_ed25519(dir: &Path) -> Result<()> {
       &["pkey", "-in", PRIVATE, "-pubout", "-out", PUBLIC],
     )?;
     verify_pair(scratch)
-  })
+  })?;
+  println!(
+    "Ed25519 鍵ペアを生成しました  {}",
+    crate::display::path(&dir)
+  );
+  Ok(())
 }
 
 fn verify_pair(dir: &Path) -> Result<()> {

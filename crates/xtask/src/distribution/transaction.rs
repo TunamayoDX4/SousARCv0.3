@@ -144,6 +144,14 @@ impl Change {
       )?;
       self.saved = true;
     }
+    // An operator may install a key between the existence check and
+    // publication. Linking a new regular file never replaces a late arrival.
+    if !self.replace && self.new.is_file() {
+      fs::hard_link(&self.new, &self.dest)?;
+      self.installed = true;
+      fs::remove_file(&self.new)?;
+      return Ok(());
+    }
     fs::rename(&self.new, &self.dest)?;
     self.installed = true;
     Ok(())
@@ -151,7 +159,12 @@ impl Change {
 
   fn restore(&self) -> io::Result<()> {
     if self.installed {
-      fs::rename(&self.dest, &self.new)?;
+      if self.new.try_exists()? {
+        // The original link in the private staging area could not be removed.
+        fs::remove_file(&self.dest)?;
+      } else {
+        fs::rename(&self.dest, &self.new)?;
+      }
     }
     if self.saved {
       fs::rename(

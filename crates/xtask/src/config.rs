@@ -16,7 +16,9 @@ const LOCAL_EXAMPLE: &str =
 
 pub(crate) use sousarc_config::DEFAULT_DB_ENV;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(
+  Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum,
+)]
 pub(crate) enum Certificates {
   #[default]
   Existing,

@@ -5,6 +5,9 @@ pub(super) enum Job {
   Update,
   Create,
   Edit,
+  Ed25519,
+  Mtls,
+  DevCerts,
   Config,
   Startup,
   Ssdf,
@@ -19,6 +22,9 @@ impl Job {
       Self::Update => "アップデート",
       Self::Create => "設定の作成",
       Self::Edit => "設定の編集",
+      Self::Ed25519 => "Ed25519 鍵ペアの生成",
+      Self::Mtls => "サーバー間の相互 TLS 証明書の生成",
+      Self::DevCerts => "開発用証明書の生成",
       Self::Config => "コンフィグ起動チェック",
       Self::Startup => "起動構成のチェック",
       Self::Ssdf => "SSDFチェック",
@@ -68,6 +74,12 @@ impl Field {
       Self::Path(Create) => {
         "作成先のディレクトリを入力します。既存の設定は上書きしません。"
       }
+      Self::Path(Ed25519 | DevCerts) => {
+        "出力先を指定してください。新規または所有者専用のディレクトリを使用します。"
+      }
+      Self::Path(Mtls) => {
+        "Authority と Content を展開した配備ルートを指定してください。"
+      }
       Self::Path(Edit | Config) => {
         "配備ルート、設定ディレクトリ、または TOML ファイルのパスを入力します。"
       }
@@ -99,6 +111,8 @@ pub(super) enum Page {
   Home,
   Delivery,
   Manage,
+  Keys,
+  KeyReview(Job),
   Settings,
   Verify,
   StartupChecks,
@@ -119,6 +133,8 @@ impl Page {
       Self::Home => "作業を選んでください",
       Self::Delivery => "ビルド・展開",
       Self::Manage => "管理",
+      Self::Keys => "鍵・証明書",
+      Self::KeyReview(job) => job.title(),
       Self::Settings => "設定",
       Self::Verify => "検証",
       Self::StartupChecks => "起動チェック",

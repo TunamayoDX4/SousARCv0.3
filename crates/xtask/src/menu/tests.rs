@@ -151,6 +151,7 @@ fn deploy_chooses_profile_and_target_update_uses_installed_metadata()
   assert!(matches!(
     press(&mut m, Enter),
     Some(Some(Task::Deploy {
+      internal_tls: None,
       debug: false,
       options: Options {
         interactive: true,
@@ -162,7 +163,7 @@ fn deploy_chooses_profile_and_target_update_uses_installed_metadata()
   navigate(&mut m, &[Esc, Down, Enter, End]);
   assert!(
     matches!(press(&mut m, Enter), Some(Some(Task::Deploy {
-    debug: true, options: Options { interactive: true, target: Some(Target::Content), dest, .. }
+    internal_tls: None, debug: true, options: Options { interactive: true, target: Some(Target::Content), dest, .. }
   })) if dest == Path::new("配備 先"))
   );
   let mut m = menu();
@@ -183,7 +184,7 @@ fn system_install_uses_bundle_and_does_not_reuse_previous_choices()
   submit(&mut m, "/");
   submit(&mut m, "bundle");
   assert!(matches!(submit(&mut m, "hex"), Some(Task::Deploy {
-    debug: false, options: Options { target: None, interactive: true, from: Some(dir), sha256: Some(digest), .. }
+    internal_tls: None, debug: false, options: Options { target: None, interactive: true, from: Some(dir), sha256: Some(digest), .. }
   }) if dir == Path::new("bundle") && digest == "hex"));
   navigate(&mut m, &[Esc, Esc, Char('p'), Enter, Enter]);
   assert!(matches!(
@@ -299,6 +300,9 @@ fn help_includes_nested_arguments_and_handles_narrow_displays()
   }
   for flag in [
     "--out",
+    "--internal-tls",
+    "keys ed25519",
+    "keys mtls",
     "--debug",
     "--authority-unit",
     "--defaults",
@@ -386,6 +390,7 @@ fn reordered_deploy_and_settings_keep_separate_values()
   assert!(matches!(
     press(&mut m, Enter),
     Some(Some(Task::Deploy {
+      internal_tls: None,
       debug: true,
       options: Options {
         target: Some(Target::Content),
@@ -486,5 +491,46 @@ fn output_hint_and_review_hide_sensitive_paths() -> Result<()> {
   assert!(review.contains(display::HIDDEN));
   assert!(!review.contains("fake-output"));
   assert_eq!(m.path(Job::Compile), Path::new(path));
+  Ok(())
+}
+
+#[test]
+fn key_generation_requires_review_and_returns_home()
+-> Result<()> {
+  for (movement, job) in [
+    (Home, Job::Ed25519),
+    (Down, Job::Mtls),
+    (End, Job::DevCerts),
+  ] {
+    let mut m = menu();
+    navigate(
+      &mut m,
+      &[Down, Enter, Down, Enter, movement, Enter],
+    );
+    assert_eq!(m.page(), Page::Input(Field::Path(job)));
+    assert!(submit(&mut m, "鍵の保存先").is_none());
+    assert_eq!(m.page(), Page::KeyReview(job));
+    let summary = screen(&m)?;
+    assert!(
+      summary.contains("鍵の保存先")
+        && summary.contains("上書きしません")
+    );
+    navigate(&mut m, &[Esc, Enter]);
+    let task = press(&mut m, Enter).flatten().unwrap();
+    let path = match (&task, job) {
+      (
+        Task::Keys(KeyAction::Ed25519 { dir }),
+        Job::Ed25519,
+      ) => dir,
+      (Task::Keys(KeyAction::Mtls { dest }), Job::Mtls) => dest,
+      (Task::DevCerts { dir }, Job::DevCerts) => dir,
+      _ => panic!("wrong key action"),
+    };
+    assert_eq!(path, Path::new("鍵の保存先"));
+    assert_eq!(m.finish(&task, Flow::Done), Flow::Back);
+    assert_eq!(m.page(), Page::Complete(job));
+    navigate(&mut m, &[Enter]);
+    assert_eq!(m.page(), Page::Home);
+  }
   Ok(())
 }

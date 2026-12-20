@@ -3,10 +3,12 @@
 mod choices;
 mod pages;
 mod results;
+mod tls;
+pub(crate) use tls::choose_internal_tls;
 
 use crate::{
   Cli, Options, Target, Task,
-  commands::{Check, ConfigAction, Scope, Systemd},
+  commands::{Check, ConfigAction, KeyAction, Scope, Systemd},
   compile::{BuildArgs, Resource},
   display, execute_submission, system_destination,
   tui::{self, Flow, View, scroll::Scroll},
@@ -99,6 +101,9 @@ impl<'a> Menu<'a> {
       Task::Build(_) => Job::Compile,
       Task::Deploy { .. } => Job::Deploy,
       Task::Update(_) => Job::Update,
+      Task::Keys(KeyAction::Ed25519 { .. }) => Job::Ed25519,
+      Task::Keys(KeyAction::Mtls { .. }) => Job::Mtls,
+      Task::DevCerts { .. } => Job::DevCerts,
       Task::Config(ConfigAction::Create { .. }) => Job::Create,
       Task::Config(ConfigAction::Edit { .. }) => Job::Edit,
       _ => unreachable!("not a menu operation"),
@@ -180,6 +185,7 @@ impl<'a> Menu<'a> {
     } else {
       Task::Deploy {
         options,
+        internal_tls: None,
         debug: !system
           && self.choices.profile(job) == Profile::Debug,
       }
@@ -227,7 +233,7 @@ impl<'a> Menu<'a> {
       );
     }
     let next = match page {
-      Home | Delivery | Manage | Settings | Verify
+      Home | Delivery | Manage | Settings | Keys | Verify
       | StartupChecks => {
         return Ok(Navigate(self.choices.link(page)));
       }
@@ -259,6 +265,24 @@ impl<'a> Menu<'a> {
       }
       Input(Digest(job)) => {
         return Ok(Run(self.installation(job)));
+      }
+      Input(Path(job @ (Ed25519 | Mtls | DevCerts))) => {
+        KeyReview(job)
+      }
+      KeyReview(Ed25519) => {
+        return Ok(Run(Task::Keys(KeyAction::Ed25519 {
+          dir: self.path(Ed25519),
+        })));
+      }
+      KeyReview(Mtls) => {
+        return Ok(Run(Task::Keys(KeyAction::Mtls {
+          dest: self.path(Mtls),
+        })));
+      }
+      KeyReview(DevCerts) => {
+        return Ok(Run(Task::DevCerts {
+          dir: self.path(DevCerts),
+        }));
       }
       Roles(Create) => Location,
       Location => Input(Path(Create)),
@@ -389,7 +413,10 @@ impl View for Menu<'_> {
           self.error =
             tui::edit(input, key).err().map(String::from);
         }
-        Page::Help | Page::Review | Page::Complete(_) => {
+        Page::Help
+        | Page::Review
+        | Page::KeyReview(_)
+        | Page::Complete(_) => {
           self.scroll.key(key.code);
         }
         _ => self.choices.move_cursor(page, key.code),
@@ -431,6 +458,31 @@ impl View for Menu<'_> {
           Color::Reset,
         );
         "Enter コンパイル   Esc 戻る   ↑↓ スクロール"
+      }
+      Page::KeyReview(job) => {
+        let details = match job {
+          Job::Ed25519 => {
+            "秘密鍵  ed25519-private.pem（暗号化なし、PKCS#8）\n公開鍵  ed25519-public.pem（SPKI）"
+          }
+          Job::Mtls => {
+            "既定の tls/ に Authority と Content の相互 TLS 用の証明書と鍵を計 6 ファイル生成します。公開 HTTPS は別途用意してください。CA 秘密鍵は保存しません。"
+          }
+          Job::DevCerts => {
+            "localhost 用の開発証明書と秘密鍵を生成します（公開 HTTPS と相互 TLS）。"
+          }
+          _ => unreachable!("not a key task"),
+        };
+        let label = if job == Job::Mtls {
+          "配備ルート"
+        } else {
+          "出力先"
+        };
+        let path = display::path(&self.path(job));
+        let summary = format!(
+          "{label}  {path}\n\n{details}\n\n既存ファイルは上書きしません。"
+        );
+        self.scroll.draw(frame, body, &summary, Color::Reset);
+        "Enter 生成   Esc 戻る   ↑↓ スクロール"
       }
       Page::Complete(job) => {
         self.scroll.draw(
