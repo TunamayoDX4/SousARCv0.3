@@ -306,7 +306,7 @@ curl -sS --cacert "$ca" -o /dev/null -w '%{http_code}\n' https://localhost:8443/
 | 症状 | 確認する箇所 |
 | --- | --- |
 | 接続を拒否される、またはサービスが `failed` になる | サービスのログから、待受アドレスの重複、証明書・設定・バイナリのパス、権威のDB接続を確認する |
-| 画面が表示されるがAPIは `502` | 権威サーバーの稼働状態、`content.authority_url`、相互TLSのCAとクライアント証明書を確認する |
+| 画面が表示されるがAPIは `502` | [認証APIの中継を調べる](#auth-gateway)手順で、コンテンツ側から原典に接続できるか確認する |
 | 新しい画面から呼んだAPIだけが `404` | 起動中の権威サーバーとWebクライアントが同じ版か確認する |
 | 更新直後にJavaScriptやWASMの取得が失敗する | タブを再読み込みし、`usr/share/sousarc/frontend` の `index.html` と `assets/` が同じビルドの成果物か確認する |
 
@@ -315,3 +315,37 @@ systemdで起動した場合は、次のコマンドで直近の起動・停止�
 ```sh
 journalctl --user -u sousarc-v3-preview-authority.service -u sousarc-v3-preview-content.service -n 80 --no-pager
 ```
+
+<a id="auth-gateway"></a>
+### 画面は開くが認証 API が 502 を返す場合
+
+コンテンツサーバーは画面を直接配信し、認証 API を原典（権威）サーバーに中継する。ブラウザーから公開ポートに接続できても、コンテンツサーバーから `content.authority_url` への通信には別の名前解決と相互 TLS が必要になる。メール配送を停止していても、正常時は Cookie なしの `/api/v1/auth/options` が 200、`/api/v1/auth/me` が 401 を返す。
+
+ブラウザーのネットワーク欄で 502 の応答ヘッダー `X-SousARC-Upstream-Error` を確認する。ヘッダーがない旧版でも、下記の接続確認は行える。
+
+| 分類 | 管理者が確認する箇所 |
+| --- | --- |
+| `dns` | コンテンツ側のホスト名解決と `content.authority_url` の綴り |
+| `refused` | 原典の起動状態、`authority.listen` と接続先ポート、IPv4 と IPv6 の違い |
+| `timeout`、`connect` | サービスの通信制限、経路、ファイアウォール、タイムアウト時は原典の負荷も確認 |
+| `server_certificate` | 原典証明書のホスト名と有効期限、`content.authority_ca`、両環境の時刻 |
+| `client_certificate` | `content.client_cert` と `content.client_key` の組、証明書の有効期限、`authority.client_ca` |
+| `tls`、`transport` | 両プロセスのログ、相互 TLS の設定、応答前の切断 |
+
+コンテンツサービスの実行環境で、接続先と証明書を実際の設定に合わせて次のように確認する。例は同一ホスト上で原典が IPv4 のループバックも待ち受け、証明書を標準の相対パスに配置した場合。秘密鍵はサーバーに置いたまま、サービスの実行ユーザーで使う。
+
+```sh
+host=authority.example.test
+port=9443
+tls="${SOUSARC_ROOT_DIR:-/}/etc/sousarc/content/tls"
+getent ahosts "$host"
+check_authority() {
+  curl -q --noproxy '*' --connect-timeout 8 --max-time 15 -sS \
+    --cacert "$tls/authority-ca.pem" --cert "$tls/client.pem" --key "$tls/client.key" \
+    -o /dev/null -w 'HTTP %{http_code}\n' "$@" "https://$host:$port/api/v1/auth/options"
+}
+check_authority
+check_authority --resolve "$host:$port:127.0.0.1"
+```
+
+2 回目は証明書の検証に使う名前を維持し、接続先の IP だけを固定する。2 回目だけが 200 なら、名前解決の結果とそのアドレスへの経路を調べる。両方が TLS エラーなら、上表の証明書と CA を確認する。両方が 200 で公開側が 502 の場合は、稼働中のコンテンツプロセスが読み込んだ設定、証明書の更新時刻とプロセスの起動時刻、サービス固有の通信制限を確認する。

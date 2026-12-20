@@ -8,6 +8,7 @@ import {
   AuthenticateForm, CreateAuthenticatorForm, UserIdInput, formFields, validateDisplayName,
   type Authenticator, type NewAuthenticator,
 } from './AuthenticatorForms.tsx'
+import { errorMessage } from './errors.ts'
 import { UserOptions } from './UserOptions.tsx'
 import type { OptionsSelection, SettingsTarget } from './SettingsNavigation.tsx'
 import { takeEmailLink, type EmailLink } from './email.ts'
@@ -30,24 +31,6 @@ type Screen = 'login' | 'register' | 'recovery'
 const emailTokenPattern = '[A-Za-z0-9_\\-]{43}'
 const recoveryCodePattern = '[A-Za-z0-9_\\-]{32}'
 const recoveryDeliveryNotice = 'メール配送は停止中です。登録時にメールを確認した方は、配送の再開後に登録先のメールと復旧コードで復旧してください。'
-
-const apiMessages: Record<string, string> = {
-  invalid_request: '入力内容を確認してください。',
-  forbidden: '手続きを開始したブラウザで操作してください。必要な場合は手続きを初めからやり直してください。',
-  unauthenticated: 'セッションの有効期限が切れました。ログインしてください。',
-  invalid_proof: '認証を確認できませんでした。入力内容や認証器を確認してください。',
-  invalid_flow: '手続きの期限が切れたか、使用済みです。続行できない場合は手続きを初めからやり直してください。',
-  already_registered: 'この利用者 ID または認証器は登録済みです。',
-  rate_limited: '試行回数の上限に達しました。時間をおいてお試しください。',
-  unavailable: '認証サービスを利用できません。時間をおいてお試しください。',
-}
-
-function errorMessage(error: unknown) {
-  if (error instanceof AuthInputError) return error.message
-  if (error instanceof AuthError && Object.hasOwn(apiMessages, error.code)) return apiMessages[error.code]
-  if (error instanceof ConnectionError) return '通信に失敗しました。接続を確認してもう一度お試しください。'
-  return '認証操作を完了できませんでした。もう一度お試しください。'
-}
 
 async function confirmSession<Result>(request: Promise<Result>, recover: (user: User | null) => Result | undefined) {
   try {
@@ -502,7 +485,10 @@ export default function Account({ children }: { children: (user: User, controls:
       <AccountPage>
         {feedback}
         {!error && !busy && <p role="status">ログイン状態を確認しています。</p>}
-        {error && <button type="button" disabled={busy} onClick={() => run(() => resolveSession())}>再接続</button>}
+        {error && <button type="button" disabled={busy} onClick={() => run(async () => {
+          if (optionsError) void loadOptions()
+          await resolveSession()
+        })}>再接続</button>}
       </AccountPage>
     )
   }

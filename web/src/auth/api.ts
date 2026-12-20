@@ -61,10 +61,17 @@ type Actions = {
 
 export class AuthError extends Error {
   readonly code: string
+  readonly status: number
+  readonly hasErrorCode: boolean
+  readonly upstreamError: string | null
 
-  constructor(code: string) {
-    super(code)
-    this.code = code
+  constructor(code: string | undefined, response: Response) {
+    super(code ?? 'unavailable')
+    this.code = code ?? 'unavailable'
+    this.status = response.status
+    this.hasErrorCode = code !== undefined
+    this.upstreamError = this.status === 502 && code === 'unavailable'
+      ? response.headers.get('X-SousARC-Upstream-Error') : null
   }
 }
 
@@ -91,7 +98,8 @@ async function authResponse(path: string, options: RequestInit): Promise<Respons
   }
   if (!response.ok) {
     const payload = await response.json().catch(() => undefined)
-    throw new AuthError(payload?.error ?? 'unavailable')
+    const code = typeof payload?.error === 'string' && payload.error ? payload.error : undefined
+    throw new AuthError(code, response)
   }
   return response
 }

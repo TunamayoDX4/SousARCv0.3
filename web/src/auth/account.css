@@ -172,6 +172,7 @@
 }
 
 .account-panel [role="alert"] {
+  white-space: pre-line;
   padding: 0.6rem 0.8rem;
   border-inline-start: 3px solid #971a1a;
   background: #fff0ed;

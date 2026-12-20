@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { AuthError, ConnectionError, authOptions, currentUser, post } from '../src/auth/api.ts'
+import { errorMessage } from '../src/auth/errors.ts'
 import { takeEmailLink } from '../src/auth/email.ts'
 import { decodeBase64Url, encodeBase64Url } from '../src/auth/encoding.ts'
 import { confirmedCredentialStep, readAuthFlow, startRecovery, startRegistration, storeAuthFlow, verifyRecovery } from '../src/auth/flow.ts'
@@ -65,6 +66,48 @@ test('failed auth options requests leave the delivery mode unknown', async t => 
   await assert.rejects(authOptions(), (error: unknown) => error instanceof AuthError && error.code === 'unavailable')
   unavailable = false
   await assert.rejects(authOptions(), ConnectionError)
+})
+
+test('auth failures show only known upstream reasons and distinguish a 503 from a 502', async t => {
+  let response: Response
+  t.mock.method(globalThis, 'fetch', async () => response)
+  for (const [status, reason, expected] of [
+    [502, 'dns', '名前を解決できません'],
+    [502, 'refused', '接続が拒否されました'],
+    [502, 'timeout', 'タイムアウト'],
+    [502, 'server_certificate', '原典サーバーの証明書'],
+    [502, 'client_certificate', 'クライアント証明書'],
+    [502, 'tls', 'TLS 通信'],
+    [502, 'connect', '接続できません'],
+    [502, 'transport', '応答を受け取れません'],
+    [502, '', '中継に失敗'],
+    [502, 'secret.invalid', '中継に失敗'],
+    [502, 'constructor', '中継に失敗'],
+    [503, 'dns', '原典サーバーで認証処理を完了できませんでした'],
+  ] as const) {
+    response = Response.json({ error: 'unavailable', detail: 'secret' }, {
+      status, headers: reason ? { 'X-SousARC-Upstream-Error': reason } : {},
+    })
+    await assert.rejects(currentUser(), (error: unknown) => {
+      assert.ok(error instanceof AuthError && error.code === 'unavailable')
+      const message = errorMessage(error)
+      assert.ok(message.includes(`HTTP ${status}`) && message.includes(expected))
+      assert.ok(!message.includes('secret'))
+      return true
+    })
+  }
+})
+
+test('a malformed proxy response does not expose HTML or imply an upstream cause', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('<p>secret</p>', {
+    status: 502, headers: { 'X-SousARC-Upstream-Error': 'dns' },
+  }))
+  await assert.rejects(authOptions(), (error: unknown) => {
+    const message = errorMessage(error)
+    assert.match(message, /HTTP 502.*想定した形式/s)
+    assert.doesNotMatch(message, /secret|DNS/)
+    return true
+  })
 })
 
 test('registration omits email when delivery is disabled and follows the server step', async t => {
