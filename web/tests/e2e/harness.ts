@@ -169,9 +169,28 @@ async function availablePort() {
   await new Promise<void>((r) => s.close(() => r()))
   return address.port
 }
-export async function startHarness(
+// The OS can reuse a port between availablePort() and the server's bind.
+// Only retry the initial HTTPS bind diagnostic from crates/startup. Each
+// failed launch has already closed its processes, schema and temporary root.
+export async function retryListenConflict<T>(launch: () => Promise<T>) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await launch()
+    } catch (error) {
+      if (attempt === 3 || !(error instanceof Error) ||
+          !error.message.startsWith('起動確認に失敗 ') ||
+          !error.message.includes('別のプロセスがアドレスまたはポートを使用中です')) throw error
+    }
+  }
+}
+
+export function startHarness(backend: Backend, options: HarnessOptions = {}) {
+  return retryListenConflict(() => launchHarness(backend, options))
+}
+
+async function launchHarness(
   backend: Backend,
-  { emailDelivery = true, imageStorage, maxRelationHops, verifierProtocols }: HarnessOptions = {},
+  { emailDelivery = true, imageStorage, maxRelationHops, verifierProtocols }: HarnessOptions,
 ) {
   const images = imageStorageConfig(imageStorage)
   // Use the worktree filesystem so the default deployment permits reflinks.
