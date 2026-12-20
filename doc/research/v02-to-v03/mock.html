@@ -1,0 +1,1168 @@
+<!doctype html>
+<html lang="ja">
+<!--
+  設計案の操作試作。製品の SSDF や旧構文の実装は含めない。
+  v0.3 6e05b35 で確認した通常セルの根拠
+  [編集スキーマ](../../../web/src/editor/schema.ts#L54)
+  [セルのインライン列](../../../crates/ssdf/src/document.rs#L532)
+  [太字と画像を含む閲覧試験](../../../web/tests/table-details.test.ts#L54)
+  v0.2 e83d23b の旧輸出・参照例
+  `crates/sousarc-workspace-query/src/directives/expressions/tests.rs:431-451`
+-->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>霧の港を編集する ｜ SousARC 操作試作</title>
+<style>
+:root {
+  --ink:#21383c; --sub:#52676a; --line:#d7e0dc; --soft:#f3f7f5;
+  --teal:#06675e; --mint:#d9f2e8; --blue:#40588d; --ice:#eaf0fe;
+  --error:#9a3620; --serif:"Yu Mincho","Hiragino Mincho ProN","Noto Serif CJK JP",serif;
+  font:15px/1.65 "Hiragino Sans","Yu Gothic UI","Noto Sans CJK JP",sans-serif;
+  color:var(--ink); background:#edf1ef;
+}
+* { box-sizing:border-box }
+body,h1,h2,h3,p { margin:0 }
+button,input,select,textarea { color:inherit; font:inherit }
+button,select { cursor:pointer }
+button {
+  display:inline-flex; justify-content:center; align-items:center; gap:7px;
+  background:transparent; border:1px solid transparent; border-radius:7px;
+  padding:7px 12px; min-height:36px; font-size:14px; font-weight:600; line-height:1.45;
+}
+button:hover:not(:disabled),button[aria-pressed=true] { color:var(--teal); background:var(--mint) }
+button:disabled { opacity:.46; cursor:default }
+:focus-visible,[tabindex="-1"]:focus { outline:3px solid #bf6516; outline-offset:3px }
+[hidden] { display:none!important }
+input,select,textarea { border:1px solid #a7bab4; border-radius:6px; background:white; width:100%; padding:8px 10px; min-width:0 }
+textarea { resize:vertical }
+select { text-overflow:ellipsis }
+a { color:#29598c; text-underline-offset:3px }
+code,textarea { font:14px/1.65 ui-monospace,Consolas,monospace; white-space:pre-wrap }
+svg { flex-shrink:0 }
+.icon { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+.row { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.between { justify-content:space-between }
+.muted,small { color:var(--sub); font-size:13px }
+.primary,.primary:hover:not(:disabled) { background:var(--teal); color:white; padding:9px 18px }
+.primary:hover:not(:disabled) { background:#054d48 }
+.outline { border-color:#b8cbc5; background:white }
+.compact { font-size:13px; min-height:32px; padding:5px 9px }
+.link { color:var(--teal); padding:5px 7px }
+.error { color:var(--error); font:600 14px/1.6 sans-serif }
+.bar { background:white; border-bottom:1px solid var(--line) }
+.width { width:min(1380px,95%); margin:auto }
+.brand { font:bold 23px Georgia,serif; letter-spacing:-.7px; color:#153e40; gap:10px }
+.brand svg { width:32px; height:33px }
+.sep { width:1px; height:23px; background:var(--line); margin:0 6px }
+.top { padding-block:12px }
+.tag { font:600 12px/1.7 sans-serif; border-radius:5px; padding:3px 8px; color:#73521f; background:#fcf0d7; letter-spacing:.04em }
+.tools { display:flex; align-items:stretch; gap:6px; flex-wrap:wrap }
+.tools nav { display:flex; gap:8px }
+.tools nav button { font-size:16px; min-height:55px; border-radius:0; border-bottom:3px solid transparent; padding-inline:16px }
+.tools nav button[aria-pressed=true] { color:var(--teal); border-bottom-color:currentColor; background:transparent }
+#commands { gap:1px }
+#sync { margin-left:auto; gap:0 }
+#notice { flex-wrap:nowrap; overflow-wrap:anywhere; font-size:14px; min-height:48px; padding:10px 2px; color:var(--teal) }
+#notice .icon { width:17px }
+main { display:grid; grid-template-columns:1fr 1.1fr; gap:22px; align-items:start }
+.sheet { border-radius:12px; border:1px solid #d6dfdb; background:white; min-width:0; box-shadow:0 3px 9px #25433709,0 1px 2px #25433708; overflow-wrap:anywhere }
+.head { padding:12px 20px; border-bottom:1px solid var(--line); min-height:60px; color:var(--teal) }
+.head strong { font-size:14px; letter-spacing:.05em }
+.dest .head { color:var(--blue) }
+.paper { padding:24px clamp(20px,3vw,48px) 30px }
+.manuscript { font:17px/2.1 var(--serif); letter-spacing:.035em }
+h1 { font:700 30px/1.5 var(--serif); letter-spacing:.07em; margin:4px 0 16px }
+h2 { font-size:18px; margin:18px 0 6px }
+h3 { font-size:16px }
+.manuscript h2 { font:700 21px/1.6 var(--serif); margin:14px 0 8px }
+.kicker { font:600 13px/1.6 sans-serif; letter-spacing:.14em; color:var(--teal) }
+.dest .kicker { color:var(--blue) }
+.line { cursor:text; user-select:text; white-space:pre-wrap }
+mark,.activeText { background:#b9eddd; color:#064d42; border-bottom:2px solid var(--teal); padding-block:2px }
+::selection { background:#99dace; color:#073c3b }
+.examples { margin-top:12px; gap:6px }
+.examples button { border:1px solid var(--line); border-radius:20px; padding-inline:12px }
+.examples button[aria-pressed=true] { border-color:#73b2a4 }
+table { border-spacing:0; width:100%; table-layout:fixed; border:1px solid #cfdcd8; border-radius:7px; overflow:hidden; font:15px/1.55 sans-serif; letter-spacing:normal }
+th,td { border-bottom:1px solid var(--line); border-right:1px solid var(--line); padding:9px 12px; text-align:left }
+th { background:var(--soft); font-size:13px; color:var(--sub) }
+tr:last-child td { border-bottom:none }
+tr>*:last-child { border-right:none }
+.pick td { padding:0; position:relative }
+.pick td button { padding:10px; width:100%; display:block; border-radius:0; text-align:left; min-height:44px; font-size:15px; font-weight:400; overflow-wrap:anywhere; white-space:pre-wrap }
+.cellContent { position:relative; display:block; pointer-events:none; padding:10px; white-space:pre-wrap }
+.cellContent a { pointer-events:auto }
+.pick td button.cellSelect { position:absolute; inset:0; height:100%; min-height:0 }
+.pick td button:focus-visible { outline-offset:-3px }
+.pick td button[aria-pressed=true],.chosen { box-shadow:inset 0 0 0 2px var(--teal); background:var(--mint); color:#064d42 }
+.pick td button.read { box-shadow:inset 0 0 0 2px #8c6521; background:#fff4cb }
+.caption { margin:20px 0 7px }
+.caption strong { font-size:15px }
+.tray { padding:16px 20px; background:#f3f9f6; border-top:1px solid var(--line); border-radius:0 0 12px 12px }
+.tray b { color:var(--teal) }
+.tray p { margin-bottom:8px }
+.landscape { display:block; width:100%; height:auto; border-radius:5px; margin:4px 0 18px }
+.slot { font:600 13px/1.5 sans-serif; min-height:28px; color:var(--blue); border:1px dashed #879cca; vertical-align:middle; padding:3px 9px; margin:0 4px; background:#f6f8ff }
+.slot[aria-pressed=true],.slot:hover:not(:disabled) { color:#274584; background:var(--ice); border:1px solid #637dae }
+.slot.block { display:flex; width:100%; min-height:38px; margin:14px 0; gap:6px }
+.result { display:inline; font:inherit; color:#244f7b; background:#edf3ff; border-bottom:2px solid #9db4e6; padding:1px 4px; margin:0 2px; border-radius:4px; white-space:pre-wrap }
+.inserted { margin:14px 0; padding:10px 15px 13px; border-left:3px solid #6685bc; background:#f6f8fd; font:15px/1.8 sans-serif }
+.inserted h2 { margin-top:5px }
+.toc { padding-left:18px }
+.toc button { font:inherit; text-decoration:underline; color:var(--blue) }
+details summary { cursor:pointer }
+.note { font:14px/1.75 sans-serif; border-top:1px dashed #cbd7d2; margin:22px 0 0; padding:14px 0 0; letter-spacing:0; color:var(--sub) }
+.note code { margin-left:8px }
+footer { padding:16px 0 28px }
+dialog { color:var(--ink); border:1px solid var(--line); border-radius:14px; width:min(540px,94vw); padding:0; max-height:92dvh; box-shadow:0 16px 60px #132d3240; overflow-wrap:anywhere }
+dialog::backdrop { background:#142e35a1 }
+dialog h2 { margin:0 }
+.dialogBody { padding:20px 24px }
+.actions { padding:14px 22px; border-top:1px solid var(--line); justify-content:flex-end; position:sticky; bottom:0; background:white }
+.field { display:block; margin-bottom:14px }
+.field>span,.label { font-size:14px; font-weight:600; display:block; margin:0 0 6px }
+.box { padding:12px 16px; border-radius:8px; background:var(--soft); margin:10px 0 16px; white-space:pre-wrap }
+.box p { margin:4px 0 }
+.box h2 { margin:6px 0 }
+#exports { margin-top:10px }
+.fx { font:italic bold 16px Georgia,serif; color:var(--teal); margin-right:5px }
+.glyph { vertical-align:middle; width:23px; height:23px; margin-inline:4px }
+.choices { margin:10px 0 18px; gap:5px }
+.choices button { border:1px solid var(--line); padding:5px 9px; font-size:13px; min-height:32px }
+.compare { display:grid; grid-template-columns:1fr 1fr; gap:10px }
+.compare .box:last-child { background:#ecf8f3 }
+.editor { padding:20px 24px }
+.editor .field { margin-top:15px }
+#formula { color:#154c44; font-size:16px; border-color:#538d81 }
+@media(max-width:1050px) {
+  .tools { gap:3px }
+  .tools button { padding-inline:7px }
+  .paper { padding:20px }
+  main { gap:12px; grid-template-columns:1fr 1fr }
+  .head { padding:12px }
+}
+@media(max-width:850px) {
+  main { grid-template-columns:100% }
+  #sync { margin:0 }
+  .tools nav { width:100%; border-bottom:1px solid var(--line) }
+  .tools nav button { min-height:42px }
+  .tools { padding-bottom:6px }
+  .width { width:min(670px,94%) }
+  .tools .sep,.top .sep { display:none }
+  .top { padding-block:8px }
+  .brand { font-size:21px }
+  .head,.tray,.editor,.dialogBody { padding:14px }
+  .paper { padding:18px }
+  .manuscript { font-size:16px }
+  .pick td button,.cellContent,td,th { padding:7px }
+  h1 { font-size:26px }
+  .actions { padding:10px; gap:4px }
+  .compare { grid-template-columns:1fr; gap:0 }
+  .compare .box { margin:5px 0 }
+}
+@media(max-width:500px) {
+  .tools button { font-size:13px; padding-inline:6px }
+  #commands .icon { display:none }
+  .top .row { gap:5px }
+  .top button { padding:5px; gap:4px }
+  #history .icon { width:16px }
+  .tray button { padding:8px; font-size:13px }
+  .tools nav { width:auto; border-bottom:none }
+  .tools nav button { padding-inline:14px }
+  #sync { order:1 }
+  #commands { order:2; width:100%; border-top:1px solid var(--line); padding-top:5px }
+  .pick td button,.cellContent { font-size:14px }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<symbol id="harbor" viewBox="0 0 600 126">
+  <rect width="600" height="126" fill="#f4eede"/>
+  <circle cx="402" cy="45" r="31" fill="#e6a164"/>
+  <path fill="#dbdfce" d="M0 35l62 20 50-17 89 28 96-25 68 23 80-9 80 10 75-24v48H0Z"/>
+  <path fill="#adc6bb" d="M0 40l60 5 48 13 23-2 50 20 92 4 59-9 43 4 97-11 87-22 41-5v59H0Z"/>
+  <path fill="#719e99" d="M0 53l51 9 46-3 33 10 68 4 43 10h222l21-11 43 2 73-21v47H0Z"/>
+  <path fill="#b6d2c9" d="M0 83h600v43H0Z"/>
+  <path stroke="#fff6de" stroke-width="2" d="M207 88h74m95-2h48m-61 6h48m-18 5h44m-63 5h29m-12 5h35m-56 6h39m-21 6h43M270 108h33m-109-8h51m252-9h41m-75 20h58"/>
+  <path fill="#406e70" d="M0 81l40-2 12-7 59-7 56 9 34 15 21 4-43 2-32 11H0ZM600 71l-30 9-26 18-36 4 49 8h43Z"/>
+  <path fill="#214b50" d="M0 86l42 3 32-8 51 4 29 13 35 4 24 12 49 12H0Zm600 6-32 7-20 17-83 10h135Z"/>
+  <path fill="#fff9df" d="M86 76l7-46h14l6 46Z"/>
+  <path fill="#bc6544" d="M92 42h17l2 12H90Z"/>
+  <path fill="#23494b" d="M89 30h22v4H89Zm3-10h16v10H92Zm-3 0 11-9 11 9ZM98 72V62h5v10Z"/>
+  <path fill="#ffd893" d="M95 22h6v6h-6Z"/>
+  <path fill="#fffbee" d="M323 91l-15-1 15-27Zm3-21 11 20h-11Z"/>
+  <path fill="#365557" d="M306 93h34l-5 5h-23Z"/>
+  <path stroke="#3e6563" stroke-width="1.6" fill="none" d="M210 28q7-1 11 4 2-6 11-7m5-7q4 0 6 3 3-5 8-5m20 24q5-1 7 3 2-4 7-5"/>
+</symbol>
+<symbol id="boat" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="12" fill="#cceae7"/><path fill="#146b68" d="M4 16h16l-4 4H8ZM11 3v12H5Z"/><path fill="#d66939" d="M13 5v10h6Z"/>
+</symbol>
+<symbol id="star" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="12" fill="#f9e7c4"/><path fill="#9c5725" d="M12 2l2 8 8 2-8 2-2 8-2-8-8-2 8-2Z"/>
+</symbol>
+</defs>
+</svg>
+<header class="bar">
+  <div class="width row between top">
+    <div class="row">
+      <div class="brand row">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#12685d" d="M2 6q7-1 13 4v19q-5-5-13-4Zm28 0q-7-1-13 4v19q5-5 13-4Z"/><path fill="#cc8344" d="m16 0 1.8 3.2L21 5l-3.2 1.8L16 10l-1.8-3.2L11 5l3.2-1.8Z"/></svg>
+        SousARC
+      </div>
+      <span class="sep"></span><strong>霧の港</strong><span class="tag">試作・架空データ</span>
+    </div>
+    <div class="row" id="history"></div>
+  </div>
+</header>
+<div class="bar">
+  <div class="tools width">
+    <nav aria-label="編集タブ">
+      <button id="refs">参照</button><button id="fx">関数</button>
+    </nav>
+    <div class="row" id="commands"></div>
+    <div class="row" id="sync"></div>
+  </div>
+</div>
+<div class="width">
+  <div class="row" id="notice"><span role="status" id="status"></span></div>
+  <main id="workspace"></main>
+  <footer class="row between">
+    <small>操作の試作です。通信や保存は行いません。ページの再読み込みで初期状態に戻ります。</small>
+    <div id="scenarios" class="row"></div>
+  </footer>
+</div>
+<dialog id="modal" aria-labelledby="title"></dialog>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const paths = {
+  undo:"M8 4 3 9l5 5M3 9h12a6 6 0 0 1 0 12h-4",
+  redo:"m16 4 5 5-5 5m5-5H9a6 6 0 0 0 0 12h4",
+  reset:"M3 5v6h6M4 10a9 9 0 1 1 1 8",
+  help:"M9 9a3 3 0 1 1 4 3q-1 0-1 3m0 2v.5M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0",
+  out:"M4 14v6h16v-6M12 15V3m-5 5 5-5 5 5",
+  into:"M4 14v6h16v-6M12 3v12m-5-5 5 5 5-5",
+  get:"M14 5h5v5M19 5l-9 9m1-9H4v15h15v-7",
+  quote:"M4 6h6v7q0 5-6 5l3-5H4Zm10 0h6v7q0 5-6 5l3-5h-3Z",
+  toc:"M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11",
+  sync:"M20 4v6h-6M4 20v-6h6M4 10a8 8 0 0 1 15-2M5 16a8 8 0 0 0 15-2",
+  doc:"M6 3h8l5 5v13H6Zm8 0v6h5M9 13h7m-7 4h5",
+  pencil:"M4 20l5-1L21 7l-4-4L5 15Zm10-14 4 4",
+  book:"M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1Zm0 0v14",
+  plus:"M5 12h14M12 5v14", close:"M6 6l12 12M6 18 18 6", check:"m4 12 5 5L20 6",
+  cycle:"M5 8a5 5 0 0 1 8-3l5 5m0-5v5h-5M19 16a5 5 0 0 1-8 3l-5-5m0 5v-5h5"
+};
+function el(tag, cls, ...children) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  node.append(...children);
+  return node;
+}
+function svg(name, alt) {
+  const make = tag => document.createElementNS("http://www.w3.org/2000/svg", tag);
+  const root = make("svg");
+  const icon = Object.hasOwn(paths, name);
+  const child = make(icon ? "path" : "use");
+  root.setAttribute("class", icon ? "icon" : name === "harbor" ? "landscape" : "glyph");
+  if (icon) {
+    root.setAttribute("viewBox", "0 0 24 24");
+    child.setAttribute("d", paths[name]);
+  } else {
+    root.setAttribute("viewBox", name === "harbor" ? "0 0 600 126" : "0 0 24 24");
+    child.setAttribute("href", "#" + name);
+  }
+  if (alt) {
+    root.setAttribute("role", "img");
+    root.setAttribute("aria-label", alt);
+  } else root.setAttribute("aria-hidden", "true");
+  root.append(child);
+  return root;
+}
+function button(label, click, cls = "", icon) {
+  const node = el("button", cls, label);
+  if (icon) node.prepend(svg(icon));
+  node.onclick = click;
+  return node;
+}
+function toggle(node, active) {
+  node.setAttribute("aria-pressed", String(active));
+  return node;
+}
+function named(node, id) {
+  node.id = id;
+  return node;
+}
+const row = (...items) => el("div", "row", ...items);
+const between = (...items) => el("div", "row between", ...items);
+const hint = text => el("p", "muted", text);
+const field = (label, input) => el("label", "field", el("span", "", label), input);
+function input(value, limit = 28) {
+  const node = el("input");
+  node.maxLength = limit;
+  node.value = value;
+  node.autocomplete = "off";
+  return node;
+}
+function select(options, value) {
+  const node = el("select");
+  for (const [key,label] of options) node.add(new Option(label,key));
+  if (value != null) node.value = value;
+  return node;
+}
+function modal(title, confirm, handler, cancel = "キャンセル") {
+  const dialog = $("modal");
+  const body = el("div", "dialogBody");
+  const close = () => dialog.close();
+  const ok = button(confirm, handler, "primary");
+  const header = between(named(el("h2","",title),"title"),button("閉じる",close,"compact","close"));
+  header.classList.add("head");
+  const actions = el("div","row actions",button(cancel,close,"outline"));
+  if (confirm) actions.append(ok);
+  dialog.replaceChildren(header,body,actions);
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+  return {body,ok,actions};
+}
+
+// 元文書の名前と地名を独立した要素とみなし、途中の境界が失われたら再選択する。
+const kinds = {line:"行", heading:"見出しのみ", section:"節全体", paragraph:"段落全体", table:"表全体", cell:"セル全体"};
+const labels = {import:"輸入", fetch:"取寄", snippet:"スニペット", toc:"目次", inline:"インライン関数", block:"ブロック関数"};
+const places = ["「隊長は」の後","「行き先は」の後","段落の後へ","章の末尾へ"];
+const headers = ["役職","名前","年齢"];
+const pieces = s => ["灯台守の",s.name,"は、夜明けに",s.port,"を出る。",s.repeat ? s.name+"は振り返らない。" : ""];
+const paragraph = s => pieces(s).join("");
+const roster = s => ["隊長",s.name,s.age,"副隊長","澪","18"];
+const start = (s,i) => pieces(s).slice(0,i).join("").length;
+const part = (s,i) => ({kind:"line",a:start(s,i),b:start(s,i+1),epoch:s.epoch});
+const isBlock = t => !["line","cell"].includes(t.kind);
+function identical(x,y) {
+  return x.kind === y.kind && x.a === y.a && x.b === y.b && x.index === y.index && x.epoch === y.epoch;
+}
+function fresh() {
+  const src = {name:"青葉",port:"北港",age:"24",repeat:false,epoch:0,revision:1,exports:[]};
+  return {
+    src, pick:part(src,1), slot:0, items:[],
+    cells:[{text:"青葉"},{art:"boat",text:"北港"},{text:"24"},{art:"star",text:"夜番"},
+           {text:"澪"},{text:"南港"},{text:"18"},{text:"{{1+2}}"}],
+    current:3
+  };
+}
+let state = fresh(), tab = "refs", mode = "cell", draft = null, serial = 0;
+let denied = false, cycle = false;
+const past = [], future = [];
+const blocked = "参照先を利用できません";
+const ambiguous = "範囲を再選択してください";
+const unavailable = () => denied ? blocked : cycle ? "循環しています。参照を変更してください" : "";
+function jump(id) {
+  const node = $(id);
+  if (!node) return;
+  const target = node.querySelector(".cellSelect") || node;
+  if (!target.matches("button,input,select,textarea")) target.tabIndex = -1;
+  target.focus({preventScroll:true});
+  node.scrollIntoView({block:"nearest"});
+}
+function commit(change, message, focus) {
+  if ($("modal").open) $("modal").close();
+  past.push({state:structuredClone(state),tab,mode});
+  if (past.length > 50) past.shift();
+  future.length = 0;
+  change();
+  draft = null;
+  render(message);
+  if (focus) jump(focus);
+}
+function traverse(from,to,message) {
+  if (!from.length || draft) return;
+  to.push({state,tab,mode});
+  ({state,tab,mode} = from.pop());
+  for (const item of state.items) {
+    if (!denied && !isLocal(item) && !item.view) remember(item);
+  }
+  render(message);
+  jump(tab === "fx" && mode === "cell" ? "c"+state.current : "notice");
+}
+function refresh(reopen) {
+  if (!unavailable()) state.items.forEach(remember);
+  render(unavailable() || (reopen ? "第一章を開き直しました。" : "参照を再取得しました。") + " 元文書の第"+state.src.revision+"版を反映しました。");
+}
+function remap(t, s, next) {
+  if (t.kind !== "line") return t;
+  if (t.epoch !== s.epoch || s.epoch !== next.epoch) return null;
+  function shift(pos) {
+    for (let i=0; i<pieces(s).length; i++) {
+      if (pos === start(s,i)) return start(next,i);
+      if (pos < start(s,i+1)) return pieces(s)[i] === pieces(next)[i] ? pos-start(s,i)+start(next,i) : null;
+    }
+    return paragraph(next).length;
+  }
+  const a = shift(t.a), b = shift(t.b);
+  return a == null || b == null ? null : {...t,a,b};
+}
+function describe(t,s) {
+  if (t.kind === "line") return paragraph(s).slice(t.a,t.b);
+  if (t.kind === "cell") return roster(s)[t.index];
+  return {heading:"灯台の隊員",section:"灯台の隊員と人物表",paragraph:paragraph(s),table:"人物表"}[t.kind];
+}
+function changeSource(repeat) {
+  const s = state.src;
+  const name = input(s.name,12), port = input(s.port,12), age = input(s.age,8);
+  const {body,ok} = modal(repeat ? "範囲が曖昧になる例" : "元文書を変更",repeat ? "段落を複製して書き直す" : "変更を保存",()=>{
+    const next = {...s,revision:s.revision+1};
+    if (repeat) {
+      next.repeat = true;
+      next.epoch++;
+    } else {
+      next.name = name.value.trim();
+      next.port = port.value.trim();
+      next.age = age.value.trim();
+    }
+    commit(()=>{
+      next.exports = s.exports.map(e=>{
+        const target = remap(e.target,s,next);
+        return target && !e.lost ? {...e,target} : {...e,lost:true};
+      });
+      for (const item of state.items) {
+        if (item.type !== "fetch" && !isFormula(item)) continue;
+        const target = remap(item.target,s,next);
+        if (target) item.target = target;
+        else item.lost = true;
+      }
+      state.pick = remap(state.pick,s,next) || part(next,1);
+      state.src = next;
+    },"元文書を変更しました。「再取得」または「開き直す」で第一章に反映します。","reload");
+  });
+  if (repeat) {
+    body.append(el("p","", "名前が二度現れ、段落内の選択境界を追えなくなる例です。再取得後、行の輸出は元文書で、取寄は第一章で範囲を選び直します。"));
+  } else {
+    body.append(field("隊長の名前",name), field("出発する港",port), field("人物表の年齢",age),
+      hint("名前と港は同じ要素を編集します。要素全体の輸出では同じ ID を保ちます。"),
+      button("変更例を入力",()=>{name.value="紅葉";port.value="東港";age.value="25";validate()},"link"));
+    function validate() { ok.disabled = [name,port,age].some(n=>!n.value.trim()) }
+    body.oninput = validate;
+    name.focus();
+  }
+}
+function readRange(node, apply) {
+  const selection = window.getSelection();
+  if (!selection.rangeCount || selection.isCollapsed) return;
+  const r = selection.getRangeAt(0);
+  if (!node.contains(r.startContainer) || !node.contains(r.endContainer)) return;
+  const prefix = r.cloneRange();
+  prefix.selectNodeContents(node);
+  prefix.setEnd(r.startContainer,r.startOffset);
+  const a = prefix.toString().length, b = a+r.toString().length;
+  const edges = [...new Intl.Segmenter("ja").segment(node.textContent)].map(p=>p.index);
+  edges.push(node.textContent.length);
+  if (a < b) apply({kind:"line",a:edges.filter(n=>n<=a).pop(),b:edges.find(n=>n>=b),epoch:state.src.epoch});
+}
+function original(t, apply) {
+  const p = el("p","line");
+  const text = paragraph(state.src);
+  if (t.kind === "line") p.append(text.slice(0,t.a),el("mark","",text.slice(t.a,t.b)),text.slice(t.b));
+  else p.append(text);
+  p.tabIndex = 0;
+  p.onpointerup = () => readRange(p,apply);
+  p.onkeyup = event => { if (event.key === "Enter") readRange(p,apply) };
+  return p;
+}
+function selectTarget(t, focus) {
+  state.pick = t;
+  render("人物設定で「"+describe(t,state.src)+"」を選択中。輸出または取寄を選びます。");
+  if (focus) jump(focus);
+}
+function table(headings, values, makeCell) {
+  const node = el("table",makeCell ? "pick" : "");
+  node.append(el("thead","",el("tr","",...headings.map(h=>el("th","",h)))));
+  const body = el("tbody");
+  values.forEach((value,i)=>{
+    if (i%headings.length === 0) body.append(el("tr"));
+    body.lastChild.append(el("td","",makeCell ? makeCell(value,i) : value));
+  });
+  node.append(body);
+  return node;
+}
+function preview(t,s) {
+  if (t.kind === "table") return table(headers,roster(s));
+  if (t.kind === "section") return el("div","",el("h2","","灯台の隊員"),el("p","",paragraph(s)),table(headers,roster(s)));
+  if (t.kind === "heading") return el("h2","",describe(t,s));
+  return el(t.kind === "paragraph" ? "p":"span","",describe(t,s));
+}
+function choices(t,apply) {
+  const s = state.src;
+  const options = [part(s,1),part(s,3),{kind:"line",a:0,b:paragraph(s).length,epoch:s.epoch},
+    {kind:"heading"},{kind:"section"},{kind:"paragraph"},{kind:"table"},
+    ...roster(s).map((_,index)=>({kind:"cell",index}))];
+  if (!options.some(x=>identical(x,t))) options.unshift(t);
+  const picker = select(options.map((x,i)=>[i,kinds[x.kind]+"　"+describe(x,s)]),options.findIndex(x=>identical(x,t)));
+  picker.onchange = () => apply(options[picker.selectedIndex]);
+  return picker;
+}
+function exportDialog(target = state.pick, existing) {
+  if (denied) return;
+  const s = state.src;
+  const name = input(existing ? existing.name : identical(target,part(s,1)) ? "隊長" : describe(target,s).slice(0,20));
+  const {body,ok} = modal(existing ? "輸出範囲を変更" : "人物設定から輸出","輸出を保存",()=>{
+    const entry = {id:existing?.id || ++serial, name:name.value.trim(), target};
+    commit(()=>{
+      if (existing) s.exports[s.exports.indexOf(existing)] = entry;
+      else s.exports.push(entry);
+      s.revision++;
+      state.pick = target;
+    },existing ? "同じ輸出 ID で保存しました。再取得で更新します。" : "「"+entry.name+"」を保存しました。輸入で挿入位置を確認できます。","importLast");
+  });
+  const box = el("div","box"), warning = el("p","error");
+  function update(next) {
+    target = next;
+    box.replaceChildren(preview(target,s));
+    const duplicate = s.exports.some(e=>e !== existing && !e.lost && identical(e.target,target));
+    warning.textContent = duplicate ? "同じ範囲が輸出済みです。輸出一覧から変更できます。" : "";
+    ok.disabled = !name.value.trim() || duplicate;
+  }
+  body.append(field("輸出する行・ブロック",choices(target,update)),field("表示名",name),hint("プレビュー"),box,warning,
+    hint(existing ? "表示名を変えても輸出 ID は変わりません。" : "元の内容を残し、この範囲に輸出 ID を付けます。"));
+  name.oninput = () => update(target);
+  update(target);
+  name.focus();
+  name.select();
+}
+function sourcePage() {
+  const s = state.src, t = state.pick;
+  const article = el("article","sheet");
+  const header = el("div","row head between",row(svg("doc"),el("strong","","元文書")));
+  article.append(header);
+  if (denied) {
+    article.append(el("div","paper",hint(blocked),button("権限を戻す",permission,"outline")));
+    return article;
+  }
+  header.firstChild.append(hint("第"+s.revision+"版"));
+  header.append(button("元文書を変更",()=>changeSource(false),"compact outline","pencil"));
+  const doc = el("div","paper");
+  const selection = el("div","manuscript",
+    named(el("h2",t.kind==="heading" ? "activeText":"", "灯台の隊員"),"team"),
+    original(t,selectTarget));
+  if (t.kind === "paragraph") selection.lastChild.classList.add("chosen");
+  const examples = el("div","row examples",hint("選択例"));
+  for (const [i,label] of [[1,s.name],[3,s.port],[0,"見出し"]]) {
+    const x = i ? part(s,i) : {kind:"heading"};
+    examples.append(named(toggle(button(label,()=>selectTarget(x,"eg"+i),"compact"),identical(t,x)),"eg"+i));
+  }
+  const grid = table(headers,roster(s),(value,i)=>{
+    const node = named(toggle(button(value,()=>selectTarget({kind:"cell",index:i},"src"+i)),t.kind==="cell" && t.index===i),"src"+i);
+    node.setAttribute("aria-label","セル全体 "+value);
+    return node;
+  });
+  if (t.kind === "table") grid.classList.add("chosen");
+  const cap = between(el("strong","","人物表"),named(toggle(button("表全体を選択",()=>selectTarget({kind:"table"},"whole"),"compact link"),t.kind==="table"),"whole"));
+  cap.classList.add("caption");
+  const section = el("section",t.kind==="section" ? "chosen":"", selection,examples,cap,grid);
+  doc.append(el("div","kicker","設 定 資 料"),named(el("h1","","人物設定"),"sourceTitle"),section);
+  const tray = el("div","tray");
+  const exported = s.exports.find(e=>!e.lost && identical(e.target,t));
+  tray.append(el("p","",el("b","",kinds[t.kind]+"を選択中"),"　",describe(t,s)));
+  const actions = row(button(isBlock(t) ? "ブロックを輸出":"行を輸出",()=>exportDialog(t,exported),"primary","out"),
+    button("ブロックを輸出",()=>exportDialog({kind:"table"}),"outline"),
+    button("取寄",()=>insertDialog("fetch"),"outline","get"));
+  if (isBlock(t)) actions.children[1].remove();
+  if (exported) actions.firstChild.textContent = "輸出範囲を変更";
+  tray.append(actions);
+  const list = named(el("div","",hint("輸出一覧　"+s.exports.length+" 件")),"exports");
+  for (const e of s.exports) {
+    list.append(between(el("span",e.lost ? "error":"","№"+e.id+"　"+e.name+" ・ "+kinds[e.target.kind]),
+      row(button(e.lost ? "範囲を再選択":"変更",()=>exportDialog(e.lost ? t : e.target,e),"compact link"),
+        button("解除",()=>commit(()=>{s.exports.splice(s.exports.indexOf(e),1);s.revision++},"輸出を解除しました。再取得で反映します。"),"compact"))));
+  }
+  if (s.exports.length) list.append(named(button("輸入へ進む",()=>insertDialog("import"),"link","into"),"importLast"));
+  tray.append(list);
+  article.append(doc,tray);
+  return article;
+}
+
+function isLocal(item) { return item.type === "toc" && item.local }
+function isFormula(item) { return item.type === "inline" || item.type === "block" }
+function inspect(item,s) {
+  if (isLocal(item)) return {};
+  if (unavailable()) return {error:unavailable()};
+  if (item.type === "import") {
+    const entry = s.exports.find(e=>e.id===item.exportId);
+    if (!entry) return {error:"輸出を選び直してください"};
+    if (entry.lost) return {error:"元文書で輸出範囲を再選択してください",entry};
+    if (isBlock(entry.target) !== (item.slot>=2)) return {error:"挿入先を変更してください",entry};
+    return {target:entry.target,entry};
+  }
+  if (item.lost) return {error:ambiguous};
+  if (isFormula(item)) {
+    if (item.expr.trim() !== "selected()") return {error:"本文の試作では selected() を入力してください"};
+    const target = item.changed ? {kind:"table"} : item.target;
+    if (item.type === "inline" && isBlock(target)) return {error:"インラインにはブロックを表示できません。ブロック関数に変更してください。"};
+    return {target};
+  }
+  return {target:item.target};
+}
+function openSource(id) {
+  if (tab!=="refs") renderTab("refs");
+  jump(id);
+}
+function toc(item, interactive) {
+  const local = item.local;
+  function link(text,id) {
+    return interactive ? button(text,()=>local ? jump(id):openSource(id),"compact") : el("span","",text);
+  }
+  const branch = el("details","toc",el("summary","","下位の見出し"),link(local ? "朝の出航" : "灯台の隊員",local ? "depart":"team"));
+  branch.open = item.level>=2;
+  const root = el("details","",el("summary","","目次"),link(local ? "第一章":"人物設定",local ? "chapter":"sourceTitle"),branch);
+  root.open = item.level>=1;
+  return root;
+}
+function content(item,s,interactive=false) {
+  const {error,target} = inspect(item,s);
+  if (error) return el("span","error",error);
+  if (item.type === "toc") return toc(item,interactive);
+  if (item.type === "snippet") {
+    const line = Array.from(new Intl.Segmenter("ja").segment(paragraph(s)),part=>part.segment);
+    const box = el("div","",el("strong","","人物設定　／　灯台の隊員"),
+      el("p","",line.slice(0,item.limit).join("")+(line.length>item.limit ? "…" : "")));
+    if (interactive) box.append(button("元を開く",()=>openSource("team"),"link compact","get"));
+    return box;
+  }
+  return preview(target,s);
+}
+// 既存の挿入箇所は再取得まで前の版を表示する。元文書への書き込みは輸出と編集だけ。
+function remember(item) {
+  if (!isLocal(item)) item.view = {src:structuredClone(state.src),target:item.target,lost:item.lost};
+}
+function visible(item) {
+  return item.view ? {...item,target:item.view.target,lost:item.view.lost} : item;
+}
+function saveItem(item,old) {
+  item.id = old?.id || ++serial;
+  remember(item);
+  commit(()=>{
+    if (old) state.items[state.items.indexOf(old)] = item;
+    else state.items.push(item);
+    state.slot = item.slot;
+  }, labels[item.type]+(old ? "を変更しました。":"を第一章に挿入しました。")+
+    (item.type==="fetch" ? "元文書の輸出は "+state.src.exports.length+" 件のままです。" : ""),"item"+item.id);
+}
+function position(slot,block) {
+  return select(places.map((name,i)=>[i,name]).filter(([i])=>(i>=2)===block),
+    (slot>=2)===block ? slot : block ? 2 : 0);
+}
+function insertDialog(type,old) {
+  const s = state.src;
+  const latest = s.exports.at(-1);
+  const item = {type,slot:old?.slot ?? state.slot,exportId:old?.exportId ?? latest?.id,
+    target:old && !old.lost ? old.target : state.pick,limit:old?.limit ?? 16,
+    level:old?.level ?? 2,local:old?.local ?? true};
+  const {body,ok} = modal(labels[type]+(old ? "を変更":""),old ? "変更を確定":"第一章に挿入",()=>saveItem(item,old));
+  const options = el("div"), view = el("div","box"), placement = el("div"), warning = el("p","error");
+  view.setAttribute("aria-live","polite");
+  if (old) body.append(hint("変更前"),el("div","box",content(visible(old),old.view?.src)));
+  body.append(options,placement,hint(old ? "変更後のプレビュー":"プレビュー"),view,warning);
+  function update() {
+    const target = type==="import" ? s.exports.find(e=>e.id===item.exportId)?.target : item.target;
+    const block = type==="snippet" || type==="toc" || !!target && isBlock(target);
+    const chooser = position(item.slot,block);
+    item.slot = Number(chooser.value);
+    chooser.onchange = ()=>{ item.slot = Number(chooser.value) };
+    placement.replaceChildren(field("第一章の挿入位置",chooser));
+    const duplicate = type==="fetch" && s.exports.some(e=>!e.lost && identical(e.target,item.target));
+    warning.textContent = duplicate ? "この範囲は輸出済みです。輸入を使うか、別の範囲を選んでください。" : "";
+    ok.disabled = duplicate || !!inspect(item,s).error;
+    view.replaceChildren(content(item,s));
+  }
+  if (unavailable() && type!=="toc") {
+    body.replaceChildren(el("p","error",unavailable()));
+    ok.disabled = true;
+    return;
+  }
+  if (type==="import") {
+    if (!latest) {
+      body.replaceChildren(el("p","","輸出がありません。人物設定で選択した行やブロックに表示名を付けます。"),
+        button("選択範囲を輸出",()=>exportDialog(),"outline","out"));
+      ok.disabled = true;
+      return;
+    }
+    const entries = select(s.exports.map(e=>[e.id,"№"+e.id+"　"+e.name+"（"+kinds[e.target.kind]+"）"]),item.exportId);
+    entries.onchange = ()=>{ item.exportId=Number(entries.value);update() };
+    options.append(field("人物設定の輸出一覧",entries));
+  } else if (type==="fetch") {
+    if (!old && s.exports.some(e=>!e.lost && identical(e.target,item.target))) {
+      item.target = [part(s,3),part(s,1),{kind:"cell",index:4},{kind:"table"}]
+        .find(x=>!s.exports.some(e=>!e.lost && identical(e.target,x))) || item.target;
+    }
+    function pick(t) {
+      const keepFocus = options.contains(document.activeElement);
+      item.target = t;
+      options.replaceChildren(hint("人物設定から未輸出の範囲を選びます。元文書に輸出は追加しません。"),
+        el("div","manuscript box",original(t,pick)), field("ドラッグまたは一覧から選択",choices(t,pick)));
+      update();
+      if (keepFocus) options.querySelector("select").focus();
+    }
+    pick(item.target);
+  } else if (type==="snippet") {
+    const limit = select([[10,"10 字"],[16,"16 字"],[360,"360 字"]],item.limit);
+    limit.onchange = ()=>{ item.limit=Number(limit.value); update() };
+    options.append(field("人物設定「灯台の隊員」の抜粋上限",limit));
+  } else {
+    const source = select([["yes","第一章（この文書）"],["no","人物設定"]],item.local ? "yes":"no");
+    source.options[1].disabled = denied;
+    source.onchange = ()=>{item.local=source.value==="yes";update()};
+    const level = select([[0,"0　すべて閉じる"],[1,"1　章まで"],[2,"2　節まで"]],item.level);
+    level.onchange = ()=>{item.level=Number(level.value);update()};
+    options.append(field("目次の対象",source),field("初期展開レベル",level));
+  }
+  update();
+}
+function typeChange(item) {
+  return button(item.changed ? "入力の型を戻す":"後発の型変更を試す（表）",()=>{
+    commit(()=>{item.changed=!item.changed},"入力の型を変更しました。式はそのままです。","item"+item.id);
+  },"outline");
+}
+function manage(item) {
+  const {body,actions} = modal(labels[item.type]+"の詳細",null,null,"戻る");
+  const show = visible(item);
+  const s = item.view?.src;
+  const {entry,error} = inspect(show,s);
+  const formula = isFormula(item);
+  if (entry) body.append(hint("人物設定　／　輸出 ID "+entry.id+"　"+entry.name));
+  if (formula) body.append(el("code","",item.expr));
+  body.append(el("div","box",content(show,s)));
+  if (!unavailable() && !isLocal(item) && tab==="refs") {
+    body.append(button("元を開く",()=>{$("modal").close();jump("sourceTitle")},"compact link","get"));
+  }
+  if (!isLocal(item)) body.append(button("再取得",()=>{$("modal").close(); refresh(false);jump("item"+item.id)},"compact link","sync"));
+  if (formula && item.type==="inline" && !unavailable()) {
+    body.append(typeChange(item));
+  }
+  const repair = button(formula ? "式を編集" : error ? "再選択":"変更",()=>{
+    $("modal").close();
+    if (formula) beginBody(item.type,item);
+    else if (entry?.lost) exportDialog(state.pick,state.src.exports.find(e=>e.id===entry.id));
+    else insertDialog(item.type,item);
+  },"primary");
+  repair.disabled = !isLocal(item) && !!unavailable();
+  actions.append(button("解除",()=>commit(()=>{state.items.splice(state.items.indexOf(item),1)},"挿入した要素を解除しました。"),"outline"),repair);
+}
+function result(item) {
+  const s = item.view?.src, show = visible(item);
+  const value = content(show,s,true);
+  const formula = isFormula(item);
+  if (formula && inspect(show,s).error) value.append(" ",el("code","",item.expr));
+  const edit = button(item.slot<2 ? value : labels[item.type]+" ・ 変更",()=>manage(item),item.slot<2 ? "result":"compact link");
+  edit.title = labels[item.type]+"の詳細";
+  named(edit,"item"+item.id);
+  if (item.slot<2) {
+    if (formula) edit.prepend(el("span","fx","ƒx"));
+    return edit;
+  }
+  return el("div","inserted",edit,value);
+}
+function slot(i) {
+  const box = el(i<2 ? "span":"div");
+  const items = state.items.filter(item=>item.slot===i);
+  items.forEach((item,n)=>{ if (i<2 && n) box.append("・"); box.append(result(item)) });
+  const pick = toggle(button(i<2 ? (items.length ? "＋":"挿入") : places[i],()=>{
+    state.slot = i;
+    if (tab==="fx") beginBody(i<2 ? "inline":"block");
+    else {
+      render(places[i]+"を選びました。輸入または取寄で内容を選んでください。");
+      jump("pos"+i);
+    }
+  },i<2 ? "slot":"slot block",i<2 ? null:"plus"),state.slot===i);
+  pick.setAttribute("aria-label","挿入位置 "+places[i]);
+  pick.disabled = !!draft;
+  box.append(named(pick,"pos"+i));
+  return box;
+}
+function chapter() {
+  const article = el("article","sheet dest");
+  const pending = !denied && state.items.some(item=>item.view && item.view.src.revision!==state.src.revision);
+  const head = el("div","row head between",row(svg("book"),el("strong","","挿入先")),
+    pending ? button("更新あり・再取得",()=>refresh(false),"outline compact","sync") : hint("挿入位置　"+places[state.slot]));
+  const paper = el("div","paper manuscript",el("div","kicker","本 文"),named(el("h1","","第一章"),"chapter"),
+    svg("harbor","夜明けの港と灯台"),named(el("h2","","朝の出航"),"depart"),
+    el("p","","霧の向こうで、船の汽笛が響いた。"),
+    el("p","","「隊長は",slot(0),"です。行き先は",slot(1),"です」"),
+    slot(2),el("p","","桟橋にはもう、潮の香りが満ちていた。"),slot(3),
+    el("div","note","原稿メモ",el("code","","{{index}}　1 + 2"),hint("通常の文章に書いた式は文字のままです。")));
+  article.append(head,paper);
+  return article;
+}
+
+// 式エディタだけで使う小さな文法。通常セルは値を直接返し、文字列を再解析しない。
+const columns = ["名前","寄港地","年齢","当番"];
+const first = "cell_ref(self, 0, 1).inner()";
+const samples = [
+  ["内容",first],["文字列","cell_ref(self, 0, 1).text()"],["数値","cell_ref(self, 0, 2).number()"],
+  ["相対参照","cell_offset(0, -1).number() * 2"],["行数","row_count(self)"],["列数","column_count(self)"],
+  ["四則演算","(24 + 18) / 2 * 3 - 1"],["剰余","2 + 3 * 4 % 5"],["循環の例","cell_offset(0, 0).inner()"]
+];
+const artNames = {boat:"帆船",star:"北極星"};
+function raw(cell) {
+  return {kind:cell.art ? "インライン列":"文字列",art:cell.art,text:cell.text};
+}
+function plain(v) { return v.text+(v.art ? " "+artNames[v.art] : "") }
+function showValue(value) {
+  if (value.error) return el("span","error",value.error);
+  if (!value.art) return el("span","",value.text);
+  const link = el("a","",value.art==="boat" ? "港" : "番");
+  link.href = "#logbook";
+  link.title = "航海日誌へ";
+  return el("span","",el("strong","",value.text.slice(0,-1)),link,svg(value.art,artNames[value.art]));
+}
+function fail(message) { throw new Error(message) }
+function number(n) {
+  if (!Number.isFinite(n)) fail("数値が大きすぎます");
+  return {kind:"数値",text:String(n)};
+}
+function numeric(v) {
+  if (v.kind!=="数値") fail("計算には数値が必要です。.number() を使ってください");
+  return Number(v.text);
+}
+function parse(expr,index,read) {
+  let rest = expr.trim();
+  if (!rest || rest.length>240) fail("式を一つ、240 文字以内で入力してください");
+  const take = pattern => {
+    const match = rest.match(pattern);
+    if (match) rest = rest.slice(match[0].length).trimStart();
+    return match;
+  };
+  function atom(depth) {
+    if (depth>16) fail("式の入れ子が深すぎます");
+    if (take(/^\(/)) {
+      const v = sum(depth+1);
+      if (!take(/^\)/)) fail("閉じ括弧が必要です");
+      return v;
+    }
+    const sign = take(/^[+-]/);
+    if (sign) return number((sign[0]==="-" ? -1 : 1)*numeric(atom(depth+1)));
+    const literal = take(/^\d+(?:\.\d+)?/);
+    if (literal) return number(Number(literal[0]));
+    const count = take(/^(row_count|column_count)\s*\(\s*self\s*\)/);
+    if (count) return number(count[1]==="row_count" ? state.cells.length/columns.length : columns.length);
+    const abs = take(/^cell_ref\s*\(\s*self\s*,\s*(\d+)\s*,\s*(\d+|"[^"]+")\s*\)/);
+    const rel = !abs && take(/^cell_offset\s*\(\s*([+-]?\d+)\s*,\s*([+-]?\d+)\s*\)/);
+    if (!abs && !rel) fail("この試作では入力例の関数と数値を使えます。先頭の = は不要です");
+    const method = take(/^\.\s*(inner|text|number)\s*\(\s*\)/);
+    if (!method) fail(".inner()、.text()、.number() のいずれかを付けてください");
+    const width = columns.length;
+    const r = abs ? Number(abs[1]) : Math.floor(index/width)+Number(rel[1]);
+    const c = abs ? (abs[2].startsWith('"') ? columns.indexOf(abs[2].slice(1,-1)) : Number(abs[2])) : index%width+Number(rel[2]);
+    if (r<0 || r>=state.cells.length/width || c<0 || c>=width) fail("参照先が表の範囲外です");
+    const v = read(r*width+c);
+    if (method[1]==="inner") return {...v,kind:"インライン列"};
+    if (method[1]==="text") return {kind:"文字列",text:plain(v)};
+    if (v.kind==="数値") return v;
+    if (v.art || !/^[+-]?\d+(?:\.\d+)?$/.test(v.text.trim())) fail("数値に変換できません。画像を含まない数値を選んでください");
+    return number(Number(v.text));
+  }
+  function product(depth) {
+    let v = atom(depth), op;
+    while ((op = take(/^[*/%]/))) {
+      const a = numeric(v), b = numeric(atom(depth));
+      if (!b && op[0]!=="*") fail("0 で割れません");
+      v = number(op[0]==="*" ? a*b : op[0]==="/" ? a/b : a%b);
+    }
+    return v;
+  }
+  function sum(depth) {
+    let v = product(depth), op;
+    while ((op = take(/^[+-]/))) {
+      const a = numeric(v), b = numeric(product(depth));
+      v = number(op[0]==="+" ? a+b : a-b);
+    }
+    return v;
+  }
+  const value = sum(0);
+  if (rest) fail("式は一つだけ入力してください。末尾の文字を確認してください");
+  return value;
+}
+function calculate(index, expr, reads = new Set()) {
+  const active = new Set(), cache = new Map();
+  function read(i) {
+    if (active.has(i)) fail("循環しています。参照先を変更してください");
+    if (cache.has(i)) return cache.get(i);
+    const cell = state.cells[i];
+    const source = i===index && expr!==undefined ? expr : cell.expr;
+    if (source===undefined) return raw(cell);
+    active.add(i);
+    const value = parse(source,i,next=>{ if (i===index) reads.add(next); return read(next) });
+    active.delete(i);
+    cache.set(i,value);
+    return value;
+  }
+  try { return read(index) } catch (e) { return {error:e.message} }
+}
+function coordinate(i) {
+  const r = Math.floor(i/columns.length), c = i%columns.length;
+  return "データ"+(r+1)+"行目・"+(c+1)+"列目 ("+r+", "+c+")";
+}
+function ledger() {
+  const grid = table(columns,state.cells,(cell,i)=>{
+    const value = calculate(i);
+    const display = el("span","cellContent",showValue(value));
+    const btn = toggle(button("",e=>{
+      if (draft) {
+        if (draft.normal) return;
+        const r = Math.floor(i/columns.length), c = i%columns.length;
+        $("formula").value = "cell_ref(self, "+r+", "+c+").inner()";
+        $("formula").oninput();
+        $("formula").focus();
+      } else {
+        toggle($("c"+state.current).querySelector("button"),false);
+        state.current = i;
+        toggle(btn,true);
+        $("coords").textContent = coordinate(i);
+        $("status").textContent = coordinate(i)+"を選択中。";
+        $("workspace").lastChild.replaceWith(editor());
+      }
+    },"cellSelect"),state.current===i);
+    btn.title = coordinate(i);
+    btn.setAttribute("aria-label",coordinate(i)+" "+(cell.expr ? "関数セル " : "")+(value.error || plain(value)));
+    btn.disabled = !!draft?.normal;
+    if (cell.expr) {
+      display.prepend(el("span","fx","ƒx"));
+      if (value.error) display.append(el("br"),el("code","",cell.expr));
+      btn.ondblclick = ()=>{ if (!draft) beginCell() };
+    }
+    return named(el("div","",btn,display),"c"+i);
+  });
+  const paper = el("div","paper",el("div","kicker","第 一 章　／　記 録"),named(el("h1","","航海日誌"),"logbook"),
+    svg("harbor","港を出る帆船"),el("h2","","乗組員"),hint("先頭行は見出しです。データ行と列を 0 から数えます。"),
+    el("div","caption",grid),
+    row(el("b","","選択中"),named(hint(coordinate(state.current)),"coords")),
+    named(hint(""),"reading"),
+    el("div","note","原稿メモ",el("code","","{{tblhead}}　=1+2"),hint("本文と通常セルの文字は計算しません。")));
+  return el("article","sheet",el("div","row head",svg("book"),el("strong","","第一章の表")),paper);
+}
+function cancelDraft() {
+  const old = draft;
+  if (!old) return;
+  draft = null;
+  tab = old.tab;
+  mode = old.mode;
+  render("編集をキャンセルしました。変更はありません。");
+  jump(tab==="fx" && mode==="cell" ? "c"+state.current : old.item ? "item"+old.item.id : "pos"+state.slot);
+}
+function beginCell(normal=false) {
+  const cell = state.cells[state.current];
+  draft = {tab,mode,normal,expr:normal ? cell.text : cell.expr ?? first};
+  render(normal ? "通常セルの編集です。入力した文字は計算しません。" : "式の編集中です。表のセルを選ぶと、そのセルを参照する式に変わります。");
+  jump("formula");
+}
+function beginBody(type,item) {
+  if (draft) return;
+  draft = {tab,mode,item,target:item?.changed ? {kind:"table"} : item?.lost ? state.pick : item?.target ?? part(state.src,1),
+    expr:item?.expr ?? "selected()",slot:item?.slot ?? state.slot};
+  tab = "fx";
+  mode = type;
+  render("本文の関数は後期案です。入力と挿入位置を指定してください。");
+  jump("formula");
+}
+function cellTools(body) {
+  const i = state.current, cell = state.cells[i], value = calculate(i);
+  body.append(hint(coordinate(i)),el("h2","",cell.expr ? "関数セル":"通常セル"),
+    el("div","box",showValue(value)));
+  if (cell.expr) {
+    body.append(hint("式の原文"),el("code","",cell.expr),el("p","note","通常に戻すと、式の原文だけを文字として残します。"),
+      row(button("式を編集",()=>beginCell(),"primary","pencil"),
+        button("通常に戻す",()=>commit(()=>{state.cells[i]={text:cell.expr}},"式の原文を通常セルに戻しました。","c"+i),"outline")));
+  } else {
+    body.append(row(button("関数セルに切り替え",()=>beginCell(),"primary","pencil"),
+      button("文字を編集",()=>beginCell(true),"outline")),
+      el("p","note","置き換える前に、元の内容と式の結果を確認できます。確定後は 1 回の取り消しで元に戻ります。"));
+  }
+  body.append(el("h2","","本文の関数　",el("span","tag","後期案")),
+    row(button("インライン関数",()=>beginBody("inline"),"outline"),button("ブロック関数",()=>beginBody("block"),"outline")));
+}
+function editor() {
+  const body = el("div","editor");
+  const head = el("div","row head",el("span","fx","ƒx"),el("strong","",draft?.normal ? "文字の編集" : draft ? "式エディタ":"関数セル"));
+  const page = el("aside","sheet",head,body);
+  if (!draft && mode!=="cell") {
+    head.replaceChildren(el("strong","","本文の関数"),el("span","tag","後期案"));
+    body.append(hint("原稿の ƒx やブロックを選ぶと、式を開き直せます。"),
+      row(...["inline","block"].map(type=>button(labels[type],()=>beginBody(type),"outline"))));
+    for (const item of state.items.filter(isFormula)) {
+      const box = el("div","box",hint(labels[item.type]+"　"+places[item.slot]),el("code","",item.expr));
+      box.append(el("div","",content(visible(item),item.view?.src)),button("式を編集",()=>beginBody(item.type,item),"compact link","pencil"));
+      if (!unavailable() && item.type==="inline") box.append(typeChange(item));
+      body.append(box);
+    }
+    body.append(button("関数セルへ戻る",()=>{ mode="cell";render() },"link"));
+    return page;
+  }
+  if (!draft) {
+    cellTools(body);
+    return page;
+  }
+  const d = draft, i = state.current, inCell = mode==="cell";
+  const expr = named(el("textarea"),"formula");
+  expr.rows = 2;
+  expr.maxLength = 240;
+  expr.spellcheck = false;
+  expr.value = d.expr;
+  const confirm = button(inCell ? "内容を置き換えて確定" : d.item ? "変更を確定":"第一章に挿入",()=>{
+    if (inCell) commit(()=>{
+      state.cells[i]=d.normal ? {text:d.expr}:{expr:d.expr};
+    },d.normal ? "通常セルの文字を変更しました。" : "関数セルを確定しました。取り消し 1 回で元の内容に戻せます。","c"+i);
+    else saveItem({type:mode,expr:d.expr,target:d.target,slot:d.slot},d.item);
+  },"primary");
+  const after = el("div"), resultType = hint("");
+  after.setAttribute("aria-live","polite");
+  const before = inCell ? showValue(calculate(i)) : d.item ? content(visible(d.item),d.item.view?.src) : el("span","","新規挿入");
+  const group = el("div","choices row");
+  if (inCell) {
+    body.append(hint(coordinate(i)));
+    if (!d.normal) {
+      for (const [title,sample] of samples) group.append(button(title,()=>{
+        expr.value=sample;
+        expr.oninput();
+      },"compact"));
+    }
+  } else {
+    head.append(el("span","tag","本文・後期案"));
+    const change = type=>{ mode=type; render("配置を変更しました。プレビューを確認してください。"); jump("formula") };
+    body.append(row(...["inline","block"].map(type=>toggle(button(labels[type],()=>change(type),"outline"),type===mode))));
+    const dest = position(d.slot,mode==="block");
+    d.slot = Number(dest.value);
+    dest.onchange = ()=>{ d.slot=Number(dest.value) };
+    if (!denied) {
+      const choice = choices(d.target,t=>{d.target=t; expr.oninput()});
+      body.append(field("入力に使う人物設定の範囲",choice));
+    }
+    body.append(field("第一章の挿入位置",dest));
+    group.append(button("selected()",()=>{expr.value="selected()";expr.oninput()},"compact"),hint("選択した入力を表示します。"));
+  }
+  const changeType = button("ブロック関数に変更",()=>{mode="block";render("ブロック位置で挿入できます。");jump("formula")},"link");
+  body.append(field(d.normal ? "通常の文字（装飾も置き換えます）":"式を一つ入力（先頭の = は不要）",expr),group,
+    el("div","compare",el("div","box",hint("変更前"),before),el("div","box",resultType,after)),changeType,
+    row(button("キャンセル",cancelDraft,"outline"),confirm));
+  if (inCell && !d.normal) body.append(el("p","note","内容は装飾・リンク・画像を保持します。文字列は画像を代替文に変えます。数値は画像のない数値だけです。"));
+  expr.oninput = ()=>{
+    d.expr = expr.value;
+    let error;
+    changeType.hidden = true;
+    if (inCell) {
+      const reads = new Set();
+      const next = d.normal ? {text:d.expr,kind:"通常の文字"} : calculate(i,d.expr,reads);
+      error = next.error;
+      after.replaceChildren(showValue(next));
+      resultType.textContent = error ? "確定できません" : "変更後 ・ "+next.kind;
+      state.cells.forEach((_,index)=>$("c"+index).querySelector("button").classList.toggle("read",reads.has(index) && i!==index));
+      $("reading").textContent = reads.size ? "参照先　"+[...reads].map(coordinate).join("、") : "";
+    } else {
+      const item = {...d,type:mode};
+      error = inspect(item,state.src).error;
+      after.replaceChildren(content(item,state.src));
+      resultType.textContent = error ? "確定できません":"変更後";
+      changeType.hidden = mode!=="inline" || !isBlock(d.target) || !!unavailable();
+    }
+    confirm.disabled = !!error;
+    expr.setAttribute("aria-invalid",String(!!error));
+  };
+  // 表を組み込んでから参照位置を強調する。
+  return page;
+}
+
+function permission() {
+  denied = !denied;
+  if (denied) state.items.forEach(item=>delete item.view);
+  else state.items.forEach(remember);
+  render(denied ? blocked : "閲覧権限を戻し、再取得しました。");
+  jump("notice");
+}
+function reset() {
+  const {body} = modal("初期データに戻す","リセット",()=>{
+    $("modal").close();
+    state = fresh();
+    tab = "refs";
+    mode = "cell";
+    serial = 0;
+    draft = null;
+    denied = cycle = false;
+    past.length = future.length = 0;
+    render();
+  });
+  body.append("試作内で行った変更と取り消し履歴を消去します。");
+}
+function help() {
+  const {body} = modal("操作ガイド",null,null,"閉じる");
+  body.append(el("h3","","人物設定から第一章へ"),
+    el("p","","名前をドラッグするか選択例を使い、「行を輸出」で表示名を保存します。「輸入」で輸出を選び、挿入位置を確認します。表や見出しはブロックとして使えます。"),
+    el("h2","","未輸出の部分を使う"),
+    el("p","","「取寄」で港や人物表のセルを選びます。「元文書を変更」の後、再取得または開き直すと更新されます。挿入結果を選ぶと変更や解除ができます。"),
+    el("h2","","関数を試す"),
+    el("p","","「関数」で通常セルを選び「関数セルに切り替え」を開きます。式は入力例の関数と数値計算に限ります。本文の関数は後期案です。挿入したインライン関数から型変更を試せます。"),
+    el("h2","","キーボード"),
+    el("p","","Tab で移動、Enter で操作、Esc でキャンセル。入力欄の外では Ctrl または ⌘ と Z で取り消し、Shift を加えるとやり直します。"),
+    el("p","note","この試作の挿入位置と変更例は固定です。SSDF の保存、実際の取得や権限確認は行いません。"));
+}
+function render(message) {
+  const refs = tab==="refs";
+  toggle($("refs"),refs);
+  toggle($("fx"),!refs);
+  const undo = button("取り消し",()=>traverse(past,future,"1 操作を取り消しました。"),"compact","undo");
+  const redo = button("やり直し",()=>traverse(future,past,"1 操作をやり直しました。"),"compact","redo");
+  undo.disabled = !past.length || !!draft;
+  redo.disabled = !future.length || !!draft;
+  $("history").replaceChildren(undo,redo,el("span","sep"),button("リセット",reset,"compact","reset"),button("使い方",help,"compact","help"));
+  const commands = $("commands");
+  commands.replaceChildren(el("span","sep"));
+  if (refs) {
+    commands.append(button("輸出",()=>exportDialog(),"","out"),button("輸入",()=>insertDialog("import"),"","into"),
+      button("取寄",()=>insertDialog("fetch"),"","get"),button("スニペット",()=>insertDialog("snippet"),"","quote"),
+      button("目次",()=>insertDialog("toc"),"","toc"));
+    if (denied) commands.querySelector("button").disabled = true;
+  } else {
+    commands.append(toggle(button("関数セル",()=>{mode="cell";render()}),mode==="cell"),
+      ...["inline","block"].map(type=>toggle(button(labels[type],()=>beginBody(type)),mode===type)),el("span","tag","本文は後期案"));
+  }
+  $("sync").replaceChildren(named(button("再取得",()=>refresh(false),"compact link","sync"),"reload"),
+    button("開き直す",()=>refresh(true),"compact","book"));
+  $("scenarios").replaceChildren(
+    button(denied ? "権限を戻す":"権限失効の例",permission,"compact outline"),
+    button(cycle ? "循環を解除":"参照の循環例",()=>{cycle=!cycle;render(unavailable() || "循環を解除しました。")},"compact outline","cycle"));
+  if (!denied && refs) $("scenarios").prepend(button("範囲を曖昧にする",()=>changeSource(true),"compact outline"));
+  document.querySelectorAll(".tools button, #scenarios button").forEach(node=>{
+    if (draft) node.disabled=true;
+  });
+  $("refs").disabled = $("fx").disabled = !!draft;
+  $("status").textContent = message || (refs ?
+    "人物設定の「青葉」を選択中。ドラッグで範囲を変えるか、そのまま「行を輸出」を試せます。" :
+    mode==="cell" ? "表からセルを選び、編集欄で関数セルに切り替えます。" : "本文の関数は後期案です。");
+  $("workspace").replaceChildren(...(refs ? [sourcePage(),chapter()] : [mode==="cell" ? ledger() : chapter(),editor()]));
+  if (draft) {
+    $("formula").oninput();
+    $("workspace").querySelectorAll(".result,.inserted button").forEach(node=>node.disabled=true);
+  }
+}
+$("refs").onclick = ()=>renderTab("refs");
+$("fx").onclick = ()=>renderTab("fx");
+function renderTab(next) {
+  tab = next;
+  mode = "cell";
+  render(tab==="refs" ? "選択した範囲から輸出や取寄を試せます。" : "");
+}
+$("notice").prepend(svg("check"));
+$("modal").addEventListener("close",()=>{
+  if (!$("modal").open) $("modal").replaceChildren();
+});
+document.addEventListener("keydown",event=>{
+  if ($("modal").open || event.isComposing) return;
+  if (event.key==="Escape" && draft) { event.preventDefault();cancelDraft();return }
+  if (draft || event.target.matches("input,textarea,select")) return;
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==="z") {
+    event.preventDefault();
+    if (event.shiftKey) traverse(future,past,"1 操作をやり直しました。");
+    else traverse(past,future,"1 操作を取り消しました。");
+  }
+});
+render();
+</script>
+</body>
+</html>
