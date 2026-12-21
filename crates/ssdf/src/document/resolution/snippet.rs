@@ -256,10 +256,11 @@ impl Render<'_> {
         match part {
           Part::Heading(heading) => excerpt.heading(heading),
           Part::Title(title) => excerpt.body(title, false),
-          Part::Leaf(block @ Block::Paragraph { .. })
-            if !super::has_inline(block) =>
-          {
-            excerpt.block(block, self)
+          Part::Leaf(
+            block @ Block::Paragraph { children, .. },
+          ) if !super::has_inline(block) => {
+            // Authored keys do not identify hidden display markers.
+            excerpt.body(&inline_text(children), false)
           }
           Part::Leaf(
             block @ (Block::Reference { .. }
