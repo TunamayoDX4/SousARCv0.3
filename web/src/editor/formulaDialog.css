@@ -41,6 +41,7 @@
 .formula-modes button { flex: 1 1 auto; }
 .formula-modes button[aria-pressed="true"] { color: white; background: var(--green); border-color: var(--green); }
 .formula-picker { min-width: 0; border-inline-start: 1px solid var(--border); padding-inline-start: 1rem; }
+.formula-term { display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; padding: .5rem; border: 1px solid var(--border); }
 .formula-after-slots, .formula-skip:not(:focus) { position: absolute; clip-path: inset(50%); }
 .formula-slots { overflow: auto; max-height: 12rem; border: 1px solid var(--border); }
 .formula-slots table { border-collapse: collapse; min-width: 100%; font-size: .85rem; }

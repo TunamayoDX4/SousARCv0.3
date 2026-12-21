@@ -10,11 +10,21 @@ import type { FunctionRequest } from './functionCells.ts'
 
 type Table = TableNode<true>
 type Insert = (snippet: string) => void
+type Sources = { tables: Table[]; request: FunctionRequest }
 type PickerProps = { table: PickerTable; insert: Insert }
 type SlotTest = (slot: SourceSlot) => boolean
 
-function tableName({ header: { metadata: { display_name, id, key } } }: Table, index: number, current: string) {
-  return [key === current ? '現在の表' : '', display_name || `表 ${index + 1}`, id && `#${id}`, key].filter(Boolean).join('  ')
+function TableSelect({ tables, request, label, value, change }: Sources & {
+  label: string; value: string; change: (key: string) => void
+}) {
+  return <label>{label}
+    <select value={value} onChange={e => change(e.target.value)}>
+      {tables.map(({ header: { metadata: { display_name, id, key } } }, i) =>
+        <option key={key} value={key}>
+          {[key === request.tableKey ? '現在の表' : '', display_name || `表 ${i + 1}`, id && `#${id}`, key].filter(Boolean).join('  ')}
+        </option>)}
+    </select>
+  </label>
 }
 
 function Slots({ table, selected, disabled, pick }: {
@@ -146,7 +156,35 @@ function ArgumentField({ label, value, change, access = 'text', clear }: {
   </div>
 }
 
-function LookupPicker({ table, insert }: PickerProps) {
+// The search term can come from a different table than the search line.
+// Keep its selector independent, and insert a live .text() reference.
+function TermReference({ tables, request, change }: Sources & { change: (term: Argument) => void }) {
+  const [open, setOpen] = useState(false)
+  const [key, setKey] = useState(request.tableKey)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const table = useMemo(() => open ? pickerTable(tables.find(t => t.header.metadata.key === key)!, request) : null,
+    [open, tables, key, request])
+  return <>
+    <div className="formula-shortcuts">
+      <button type="button" aria-expanded={open} ref={trigger} onClick={() => setOpen(!open)}>
+        {open ? '検索語のセル選択を閉じる' : '検索語をセルから選ぶ'}
+      </button>
+    </div>
+    {table && <div className="formula-term" role="group" aria-label="検索語の参照先">
+      <TableSelect label="検索語を読む表" tables={tables} request={request} value={key} change={setKey} />
+      <Slots key={key} table={table} disabled={slot => slot.cell.key === request.cell.attrs.key}
+        selected={() => false} pick={slot => {
+          const value = referenceExpression(table.header, table.grid, slot, request, 'index', 'text')
+          if (!value) return
+          change({ kind: 'expression', value })
+          setOpen(false)
+          trigger.current?.focus()
+        }} />
+    </div>}
+  </>
+}
+
+function LookupPicker({ table, insert, tables, request }: PickerProps & Sources) {
   const [options, setOptions] = useState<Lookup>({
     direction: 'row', search: '', result: '', searchBy: 'index', resultBy: 'index',
     term: { kind: 'text', value: '' }, match: 'exact', duplicates: 'first', access: 'text',
@@ -200,6 +238,7 @@ function LookupPicker({ table, insert }: PickerProps) {
       </label>
     </div>
     <ArgumentField label="検索語" value={term} change={term => update({ term })} />
+    <TermReference tables={tables} request={request} change={term => update({ term })} />
     <div className="formula-fields">
       <label>照合方法
         <select value={match} onChange={e => update({ match: e.target.value as Lookup['match'] })}>
@@ -292,7 +331,7 @@ function AggregatePicker({ table, insert }: PickerProps) {
 
 const modes = ['セル参照', '条件検索', '集計'] as const
 
-export function FormulaPicker({ tables, request, insert }: { tables: Table[]; request: FunctionRequest; insert: Insert }) {
+export function FormulaPicker({ tables, request, insert }: Sources & { insert: Insert }) {
   const [key, setKey] = useState(request.tableKey)
   const [mode, setMode] = useState<typeof modes[number]>('セル参照')
   const table = useMemo(() => pickerTable(tables.find(t => t.header.metadata.key === key)!, request), [tables, key, request])
@@ -301,15 +340,9 @@ export function FormulaPicker({ tables, request, insert }: { tables: Table[]; re
       {modes.map(name => <button key={name} type="button" aria-pressed={mode === name}
         onClick={() => setMode(name)}>{name}</button>)}
     </div>
-    <label>参照する表
-      <select value={key} onChange={e => setKey(e.target.value)}>
-        {tables.map((t, i) => <option key={t.header.metadata.key} value={t.header.metadata.key}>
-          {tableName(t, i, request.tableKey)}
-        </option>)}
-      </select>
-    </label>
+    <TableSelect label="参照する表" tables={tables} request={request} value={key} change={setKey} />
     {mode === 'セル参照' ? <CellPicker key={key} table={table} insert={insert} request={request} /> :
-      mode === '条件検索' ? <LookupPicker key={key} table={table} insert={insert} /> :
+      mode === '条件検索' ? <LookupPicker key={key} table={table} insert={insert} tables={tables} request={request} /> :
         <AggregatePicker key={key} table={table} insert={insert} />}
   </section>
 }
