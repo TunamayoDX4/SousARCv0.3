@@ -16,7 +16,9 @@ export function FormulaDialog({ request, close, apply }: {
   const body = useMemo(() => docToBody(request.state.doc), [request])
   const tables = useMemo(() => tablesIn(body), [body])
   const owner = tables.find(t => t.header.metadata.key === request.tableKey)!
-  const [source, setSource] = useState(request.source ?? '')
+  // Textarea selections use LF offsets even if a saved formula uses CRLF.
+  const original = request.source?.replace(/\r\n?/g, '\n')
+  const [source, setSource] = useState(original ?? '')
   const input = useRef<HTMLTextAreaElement>(null)
   const composing = useRef(false)
   const key: string = request.cell.attrs.key
@@ -24,7 +26,7 @@ export function FormulaDialog({ request, close, apply }: {
   const result = preview.results?.[key]
   const error = result?.kind === 'error' ? problemRange(source, result) : null
   const version = preview.languageVersion
-  const invalid = (version !== 1 && version !== 2) || !result || !!error || request.source === source
+  const invalid = (version !== 1 && version !== 2) || !result || !!error || original === source
   const replacing = request.source === undefined && request.cell.content.size > 0
 
   // Update the controlled value before moving the caret. A DOM-only setRangeText

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { dataPoint, locationLabel, referenceExpression, type Access, type Address, type SourceSlot } from '../functions/references.ts'
 import { aggregateExpression, coordinate, hasNames, intersects, lookupExpression, pickerTable,
   type Aggregate, type Argument, type Axis, type By, type Corners, type Draft, type Lookup,
@@ -11,7 +11,7 @@ import type { FunctionRequest } from './functionCells.ts'
 type Table = TableNode<true>
 type Insert = (snippet: string) => void
 type Sources = { tables: Table[]; request: FunctionRequest }
-type PickerProps = { table: PickerTable; insert: Insert }
+type PickerProps = { table: PickerTable; insert: Insert; tableSelect: (reset: () => void) => ReactNode }
 type SlotTest = (slot: SourceSlot) => boolean
 
 function TableSelect({ tables, request, label, value, change }: Sources & {
@@ -86,7 +86,7 @@ function AccessSelect({ value, change }: { value: Access; change: (access: Acces
   </label>
 }
 
-function CellPicker({ table, request, insert }: PickerProps & { request: FunctionRequest }) {
+function CellPicker({ table, request, insert, tableSelect }: PickerProps & { request: FunctionRequest }) {
   const { header, grid, ref, target } = table
   const position = header.settings.header_position ?? 'none'
   const [selected, select] = useState<SourceSlot>()
@@ -95,7 +95,8 @@ function CellPicker({ table, request, insert }: PickerProps & { request: Functio
   const expression = selected && referenceExpression(header, grid, selected, request, address, access)
   const isHeader = selected && isTableHeader(position, selected.row, selected.col)
   return <>
-    <Slots table={table} selected={slot => slot === selected} pick={select}
+    {tableSelect(() => { select(undefined); setAddress('index') })}
+    <Slots key={ref} table={table} selected={slot => slot === selected} pick={select}
       disabled={slot => slot.cell.key === request.cell.attrs.key} />
     <p>{selected ? locationLabel(dataPoint(header, selected)) : '表から参照するセルを選択してください。'}</p>
     <div className="formula-fields">
@@ -149,7 +150,7 @@ function ArgumentField({ label, value, change, access = 'text', clear }: {
       </select>
     </label>
     {value && value.kind !== 'empty' && <label>{label}
-      <input value={value.value} placeholder={value.kind === 'text' ? '引用符は不要' :
+      <textarea rows={value.value.includes('\n') ? 2 : 1} value={value.value} placeholder={value.kind === 'text' ? '引用符は不要' :
         access === 'number' ? '例　0' : `例　cell_offset(0, -1).${access}()`}
         onChange={e => change({ ...value, value: e.target.value })} />
     </label>}
@@ -184,9 +185,11 @@ function TermReference({ tables, request, change }: Sources & { change: (term: A
   </>
 }
 
-function LookupPicker({ table, insert, tables, request }: PickerProps & Sources) {
+const blankPositions = { search: '', result: '', searchBy: 'index', resultBy: 'index' } as const
+
+function LookupPicker({ table, insert, tables, request, tableSelect }: PickerProps & Sources) {
   const [options, setOptions] = useState<Lookup>({
-    direction: 'row', search: '', result: '', searchBy: 'index', resultBy: 'index',
+    direction: 'row', ...blankPositions,
     term: { kind: 'text', value: '' }, match: 'exact', duplicates: 'first', access: 'text',
   })
   function update(change: Partial<Lookup>) { setOptions({ ...options, ...change }) }
@@ -205,16 +208,16 @@ function LookupPicker({ table, insert, tables, request }: PickerProps & Sources)
     update(from === undefined || to !== undefined ? { search: value, result: '' } : { result: value })
   }
   return <>
+    {tableSelect(() => update(blankPositions))}
     <label>検索方向
-      <select value={direction} onChange={e => update({ direction: e.target.value as Axis, search: '', result: '',
-        searchBy: 'index', resultBy: 'index' })}>
+      <select value={direction} onChange={e => update({ direction: e.target.value as Axis, ...blankPositions })}>
         <option value="row">行を探す（上から下）</option><option value="column">列を探す（左から右）</option>
       </select>
     </label>
     <PickPrompt reset={() => update({ search: '', result: '' })}
       message={from === undefined ? `検索する${label}を選択してください。` : to === undefined ?
         `結果を取り出す${label}を選択してください。` : `検索${label} ${from} → 結果${label} ${to}`} />
-    <Slots table={table} pick={pick} disabled={slot => index(slot) < 0}
+    <Slots key={table.ref} table={table} pick={pick} disabled={slot => index(slot) < 0}
       selected={slot => {
         const start = index(slot)
         const end = start + (axis === 'column' ? slot.colspan : slot.rowspan)
@@ -263,7 +266,7 @@ const operations: Record<Aggregate, string> = {
 }
 const blank: Corners = { row: '', col: '', endRow: '', endCol: '' }
 
-function AggregatePicker({ table, insert }: PickerProps) {
+function AggregatePicker({ table, insert, tableSelect }: PickerProps) {
   const [operation, setOperation] = useState<Aggregate>('sum')
   const [scope, setScope] = useState<Scope>('column')
   const [corners, setCorners] = useState(blank)
@@ -286,7 +289,13 @@ function AggregatePicker({ table, insert }: PickerProps) {
     return <IndexField label={label} value={corners[key]} limit={limit}
       change={value => setCorners({ ...corners, [key]: value })} />
   }
+  function changeScope(next: Scope) {
+    setScope(next)
+    setCorners(blank)
+    setBy('index')
+  }
   return <>
+    {tableSelect(() => changeScope(dynamic ? 'column' : scope))}
     <div className="formula-fields">
       <label>集計方法
         <select value={operation} onChange={e => setOperation(e.target.value as Aggregate)}>
@@ -294,11 +303,7 @@ function AggregatePicker({ table, insert }: PickerProps) {
         </select>
       </label>
       <label>集計範囲
-        <select value={scope} onChange={e => {
-          setScope(e.target.value as Scope)
-          setCorners(blank)
-          setBy('index')
-        }}>
+        <select value={scope} onChange={e => changeScope(e.target.value as Scope)}>
           <option value="column">列全体</option><option value="row">行全体</option><option value="range">矩形</option>
           {target && <><option value="above">同じ列の先頭からこのセルの直前まで</option>
             <option value="left">同じ行の先頭からこのセルの直前まで</option></>}
@@ -308,7 +313,7 @@ function AggregatePicker({ table, insert }: PickerProps) {
     {!dynamic && <PickPrompt message={area ? '表から新しい範囲を選べます。' : scope === 'range' ?
       (second ? '反対の角を選択してください。' : '矩形の角を1つ選択してください。') :
       `集計する${scope === 'column' ? '列' : '行'}のセルを選択してください。`} reset={() => setCorners(blank)} />}
-    <Slots table={table} pick={pick} disabled={slot => dynamic ||
+    <Slots key={table.ref} table={table} pick={pick} disabled={slot => dynamic ||
       isTableHeader(header.settings.header_position ?? 'none', slot.row, slot.col)}
       selected={slot => !!highlight && intersects(highlight, { ...slot, ...dataPoint(header, slot) })} />
     {!dynamic && <div className="formula-fields">
@@ -335,14 +340,19 @@ export function FormulaPicker({ tables, request, insert }: Sources & { insert: I
   const [key, setKey] = useState(request.tableKey)
   const [mode, setMode] = useState<typeof modes[number]>('セル参照')
   const table = useMemo(() => pickerTable(tables.find(t => t.header.metadata.key === key)!, request), [tables, key, request])
+  // Only positions and paging belong to the previous table. Keep the independent arguments.
+  function tableSelect(reset: () => void) {
+    return <TableSelect label="参照する表" tables={tables} request={request} value={key}
+      change={next => { setKey(next); reset() }} />
+  }
+  const picker = { table, insert, tableSelect }
   return <section className="formula-picker" aria-label={mode}>
     <div className="formula-modes" role="group" aria-label="入力支援">
       {modes.map(name => <button key={name} type="button" aria-pressed={mode === name}
         onClick={() => setMode(name)}>{name}</button>)}
     </div>
-    <TableSelect label="参照する表" tables={tables} request={request} value={key} change={setKey} />
-    {mode === 'セル参照' ? <CellPicker key={key} table={table} insert={insert} request={request} /> :
-      mode === '条件検索' ? <LookupPicker key={key} table={table} insert={insert} tables={tables} request={request} /> :
-        <AggregatePicker key={key} table={table} insert={insert} />}
+    {mode === 'セル参照' ? <CellPicker {...picker} request={request} /> :
+      mode === '条件検索' ? <LookupPicker {...picker} tables={tables} request={request} /> :
+        <AggregatePicker {...picker} />}
   </section>
 }

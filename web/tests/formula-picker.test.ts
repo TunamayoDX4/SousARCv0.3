@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { chromium } from '@playwright/test'
+import { build } from 'vite'
+import { tablesIn } from '../src/functions/values.ts'
+import type { EditableBody } from '../src/reader/types.ts'
+
+const body: EditableBody = JSON.parse(readFileSync(
+  new URL('../../crates/ssdf/tests/fixtures/table-functions.json', import.meta.url), 'utf8'))
+const legacy = tablesIn(body)[1].body.rows[1].cols[2]
+assert.equal(legacy.type, 'function_cell')
+legacy.formula.source = '1\r\n+2'
+
+// Mount the dialog, without a document session, server or calculation worker.
+test('formula dialog insertion and picker state', {
+  skip: existsSync(chromium.executablePath()) ? false : 'Chromium is not installed',
+}, async t => {
+  const entry = 'formula-picker-fixture'
+  const bundle = await build({
+    root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, logLevel: 'error',
+    define: { 'process.env.NODE_ENV': '"production"' },
+    build: { write: false, lib: { entry, name: 'Picker', formats: ['iife'] } },
+    plugins: [{
+      name: entry,
+      resolveId(id) { return id.endsWith('/' + entry) ? '\0' + entry : undefined },
+      load(id) {
+        if (id.endsWith('/functions/useFormulaResults.ts')) return `
+          export const useFormulaResults = (_, key) => ({
+            languageVersion: 1, results: { [key]: { kind: 'number', text: '3' } }
+          })
+        `
+        if (id.endsWith('/reader/DocumentContent.tsx')) return 'export const FormulaContent = () => null, renderInline = () => null'
+        if (id !== '\0' + entry) return
+        return `
+          import { createElement } from 'react'
+          import { createRoot } from 'react-dom/client'
+          import { EditorState } from 'prosemirror-state'
+          import { FormulaDialog } from '/src/editor/FormulaDialog.tsx'
+          import { bodyToDoc } from '/src/editor/adapter.ts'
+          import { functionTarget } from '/src/editor/functionCells.ts'
+          import { cellStartSelection } from '/src/editor/tableCellContent.ts'
+          const doc = bodyToDoc(${JSON.stringify(body)})
+          let selection
+          doc.descendants((node, pos) => {
+            if (node.attrs.key === 'legacyRef0A') selection = cellStartSelection(doc, pos)
+          })
+          const request = functionTarget(EditorState.create({ doc, selection }))
+          createRoot(document.querySelector('main')).render(createElement(FormulaDialog,
+            { request, close() {}, apply() {} }))
+        `
+      },
+    }],
+  })
+  const result = Array.isArray(bundle) ? bundle[0] : bundle
+  assert.ok('output' in result)
+  const browser = await chromium.launch({ executablePath: chromium.executablePath() })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.on('pageerror', error => t.diagnostic(error.message))
+  t.beforeEach(async () => {
+    await page.goto('about:blank')
+    await page.setContent('<main></main>')
+    await page.addScriptTag({ content: result.output[0].code })
+  })
+  const select = (name: string) => page.getByRole('combobox', { name, exact: true })
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  const field = page.getByRole('textbox', { name: '式', exact: true })
+  const source = select('参照する表')
+  const term = page.getByRole('textbox', { name: '検索語', exact: true })
+
+  await t.test('selecting a token after CRLF replaces exactly that token', async () => {
+    assert.equal(await field.inputValue(), '1\n+2')
+    const confirm = page.getByRole('button', { name: '確定', exact: true })
+    assert.ok(await confirm.isDisabled())
+    await field.evaluate(el => (el as HTMLTextAreaElement).setSelectionRange(3, 4))
+    await click('行番号')
+    assert.equal(await field.inputValue(), '1\n+row_index()')
+    assert.ok(await confirm.isEnabled())
+  })
+
+  await t.test('legacy cell references keep numeric access but drop relative addressing', async () => {
+    await select('指定方法').selectOption('offset')
+    await select('取り出し方').selectOption('number')
+    await source.selectOption('people0000A')
+    await click('データ1行目・2列目 (0, 1) 24')
+    await field.selectText()
+    await click('式に挿入')
+    assert.equal(await field.inputValue(), 'cell_ref(table("people0000A"), 0, 1).number()')
+  })
+
+  await t.test('a literal search term preserves line breaks', async () => {
+    await click('条件検索')
+    await term.fill('Be\nryl')
+    assert.equal(await term.inputValue(), 'Be\nryl')
+    await source.selectOption('people0000A')
+    assert.equal(await term.inputValue(), 'Be\nryl')
+    await click('列見出し 1 名前')
+    await click('列見出し 2 年齢')
+    await select('検索列の指定').selectOption('name')
+    await select('結果列の指定').selectOption('name')
+    await field.selectText()
+    await click('式に挿入')
+    assert.equal(await field.inputValue(), 'lookup_row(table("people0000A"), "名前", "Be\\nryl", "年齢").text()')
+    await select('検索方向').selectOption('column')
+    assert.equal(await term.inputValue(), 'Be\nryl')
+    assert.equal(await page.getByRole('textbox', { name: '検索行番号' }).inputValue(), '')
+  })
+
+  await t.test('a cell chosen as the term survives a change of search table', async () => {
+    await click('条件検索')
+    await select('検索方向').selectOption('column')
+    await select('取り出し方').selectOption('number')
+    await select('未一致時の代替の指定').selectOption('expression')
+    await page.getByRole('textbox', { name: '未一致時の代替', exact: true }).fill('42')
+    const row = page.getByRole('textbox', { name: '検索行番号' })
+    await row.fill('2')
+    await click('検索語をセルから選ぶ')
+    await select('検索語を読む表').selectOption('people0000A')
+    await click('データ1行目・2列目 (0, 1) 24')
+    const needle = 'cell_ref(table("people0000A"), 0, 1).text()'
+    assert.equal(await term.inputValue(), needle)
+    assert.equal(await source.inputValue(), 'report0000A')
+    assert.equal(await row.inputValue(), '2')
+    await source.selectOption('people0000A')
+    assert.equal(await term.inputValue(), needle)
+    assert.equal(await select('検索方向').inputValue(), 'column')
+    assert.equal(await row.inputValue(), '')
+    await click('データ1行目・2列目 (0, 1) 24')
+    await click('データ2行目・2列目 (1, 1) 18')
+    await field.selectText()
+    await click('式に挿入')
+    assert.equal(await field.inputValue(),
+      'if_missing(lookup_column(table("people0000A"), 0, ' + needle + ', 1).number(), 42)')
+  })
+
+  await t.test('changing tables clears the old range without changing the statistic', async () => {
+    await click('集計')
+    await select('集計方法').selectOption('average')
+    await select('集計範囲').selectOption('row')
+    await page.getByRole('textbox', { name: '行番号' }).fill('3')
+    await source.selectOption('people0000A')
+    assert.equal(await select('集計方法').inputValue(), 'average')
+    assert.equal(await select('集計範囲').inputValue(), 'row')
+    assert.equal(await page.getByRole('textbox', { name: '行番号' }).inputValue(), '')
+    await click('データ2行目・2列目 (1, 1) 18')
+    await field.selectText()
+    await click('式に挿入')
+    assert.equal(await field.inputValue(), 'average(row(table("people0000A"), 1))')
+  })
+})

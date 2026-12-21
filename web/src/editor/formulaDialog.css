@@ -19,11 +19,11 @@
   color: var(--ink);
   background: var(--input);
 }
-.formula-form textarea {
+.formula-form textarea { resize: vertical; }
+.formula-entry textarea {
   font-family: ui-monospace, monospace;
   line-height: 1.55;
   min-height: 5rem;
-  resize: vertical;
 }
 .formula-form :is(textarea, input)[aria-invalid="true"] { border-color: #ae2c1c; }
 .formula-form button { padding: .3rem .6rem; font: inherit; }
