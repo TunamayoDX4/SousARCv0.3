@@ -2425,7 +2425,7 @@
       },
       "SSDF": {
         "type": "object",
-        "description": "v9〜v12 を読み取れます。通常の保存は v10、輸出・参照は v11 以上、式言語2は v12 が必要です。既存本文の降版はできません。永続キーは文書内で一意です。関数セルは v10 以降のデータセルに限ります。",
+        "description": "v9〜v13 を読み取れます。通常の保存は v10、輸出・参照は v11 以上、式言語2は v12 以上、部分範囲と文中参照は v13 以上が必要です。既存本文の降版はできません。永続キーは文書内で一意です。関数セルは v10 以降のデータセルに限ります。",
         "properties": {
           "schema_version": {
             "type": "integer",
@@ -2433,7 +2433,8 @@
               9,
               10,
               11,
-              12
+              12,
+              13
             ]
           },
           "doc-root": {
@@ -2531,6 +2532,44 @@
                 }
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "schema_version": {
+                  "maximum": 12
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "doc-root": {
+                  "$ref": "#/components/schemas/PrePartialNode"
+                },
+                "metadata": {
+                  "properties": {
+                    "exports": {
+                      "items": {
+                        "properties": {
+                          "target": {
+                            "properties": {
+                              "kind": {
+                                "enum": [
+                                  "heading",
+                                  "section",
+                                  "table",
+                                  "blocks"
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         ]
       },
@@ -2553,7 +2592,7 @@
       },
       "Node": {
         "$ref": "#/components/schemas/EditNode",
-        "description": "SSDF v9〜v12 の永続キーを保持するノード。dummy は行の cols に含まれる座標のプレースホルダーで、単独の取得対象にはなりません。",
+        "description": "SSDF v9〜v13 の永続キーを保持するノード。dummy は行の cols に含まれる座標のプレースホルダーで、単独の取得対象にはなりません。",
         "not": {
           "properties": {
             "type": {
@@ -2737,7 +2776,8 @@
               "text_color",
               "background_color",
               "link",
-              "block_reference"
+              "block_reference",
+              "inline_reference"
             ]
           },
           "key": {
@@ -2855,7 +2895,8 @@
                           "ruby",
                           "text_color",
                           "background_color",
-                          "link"
+                          "link",
+                          "inline_reference"
                         ]
                       }
                     }
@@ -3152,6 +3193,18 @@
             "then": {
               "$ref": "#/components/schemas/EditReference"
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "inline_reference"
+                }
+              }
+            },
+            "then": {
+              "$ref": "#/components/schemas/EditInlineReference"
+            }
           }
         ]
       },
@@ -3210,7 +3263,7 @@
           "body"
         ],
         "additionalProperties": false,
-        "description": "SSDF v9〜v12 の表。表のキーは header.metadata.key に置きます。body.rows の各行は dummy を含む同じ座標幅を持ち、結合が覆う座標を欠落なく表します。幅0・空表も可。"
+        "description": "SSDF v9〜v13 の表。表のキーは header.metadata.key に置きます。body.rows の各行は dummy を含む同じ座標幅を持ち、結合が覆う座標を欠落なく表します。幅0・空表も可。"
       },
       "EditTableMetadata": {
         "type": "object",
@@ -3340,7 +3393,8 @@
                         "ruby",
                         "text_color",
                         "background_color",
-                        "link"
+                        "link",
+                        "inline_reference"
                       ]
                     }
                   }
@@ -3377,7 +3431,7 @@
       },
       "ImageNode": {
         "type": "object",
-        "description": "SSDF v9〜v12 の画像。image はブロック専用、inline_image は段落・実セルの直下専用。同じ画像UUIDを複数のノードで参照できます。",
+        "description": "SSDF v9〜v13 の画像。image はブロック専用、inline_image は段落・実セルの直下専用。同じ画像UUIDを複数のノードで参照できます。",
         "properties": {
           "type": {
             "enum": [
@@ -4506,7 +4560,7 @@
               1,
               2
             ],
-            "description": "既存の式は 1 のまま保存できます。lookup_row、lookup_column、if_missing と範囲集計（sum、average、min、max、count、counta）は 2 が必要です。v12 では 1 と 2 を併用できます。"
+            "description": "既存の式は 1 のまま保存できます。lookup_row、lookup_column、if_missing と範囲集計（sum、average、min、max、count、counta）は 2 が必要です。v12 以降では 1 と 2 を併用できます。"
           },
           "source": {
             "type": "string",
@@ -4547,7 +4601,7 @@
         "description": "文書と輸出の ID に用いる小文字の UUIDv7。"
       },
       "ReferenceTarget": {
-        "description": "節は見出しの anchor、表は header.metadata.key で指定します。blocks は同じ親の直下にある連続したブロックを原文の順に指定します。",
+        "description": "節は見出しの anchor、表は header.metadata.key で指定します。blocks は同じ親の直下にある連続したブロックを原文の順に指定します。 row は列の増減に追従します。rect は相対位置と結合を固定し、所有セルの並びと全マスの被覆を検査します。cell は実セル、range は同一の段落または通常セル内の範囲です。",
         "oneOf": [
           {
             "type": "object",
@@ -4593,6 +4647,114 @@
               "kind",
               "parent",
               "keys"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "row"
+              },
+              "table": {
+                "$ref": "#/components/schemas/NodeKey"
+              },
+              "keys": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/NodeKey"
+                },
+                "minItems": 1,
+                "maxItems": 65536,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "kind",
+              "table",
+              "keys"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "rect"
+              },
+              "table": {
+                "$ref": "#/components/schemas/NodeKey"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65536
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65536
+              },
+              "owners": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RectangleOwner"
+                },
+                "minItems": 1,
+                "maxItems": 65536,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "kind",
+              "table",
+              "width",
+              "height",
+              "owners"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "cell"
+              },
+              "table": {
+                "$ref": "#/components/schemas/NodeKey"
+              },
+              "key": {
+                "$ref": "#/components/schemas/NodeKey"
+              }
+            },
+            "required": [
+              "kind",
+              "table",
+              "key"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "range"
+              },
+              "parent": {
+                "$ref": "#/components/schemas/NodeKey"
+              },
+              "start": {
+                "$ref": "#/components/schemas/RangeEndpoint"
+              },
+              "end": {
+                "$ref": "#/components/schemas/RangeEndpoint"
+              }
+            },
+            "required": [
+              "kind",
+              "parent",
+              "start",
+              "end"
             ],
             "additionalProperties": false
           }
@@ -4658,6 +4820,11 @@
               },
               "target": {
                 "$ref": "#/components/schemas/ReferenceTarget"
+              },
+              "basis": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$",
+                "description": "range の取寄に限り、選択時に SSDF の range_basis で得た照合値を指定します。"
               }
             },
             "required": [
@@ -4665,7 +4832,28 @@
               "document",
               "target"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "if": {
+              "properties": {
+                "target": {
+                  "properties": {
+                    "kind": {
+                      "const": "range"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "basis"
+              ]
+            },
+            "else": {
+              "properties": {
+                "basis": false
+              }
+            }
           },
           {
             "type": "object",
@@ -4818,7 +5006,10 @@
                       "target": {
                         "properties": {
                           "kind": {
-                            "const": "table"
+                            "enum": [
+                              "table",
+                              "row"
+                            ]
                           }
                         }
                       }
@@ -4829,7 +5020,7 @@
             ]
           }
         ],
-        "description": "輸入、取寄、目次、スニペットのいずれか。目次の document を省略すると自文書を使います。スニペットの query は見出し経路を空白区切りで全語検索します。個別に target を指定する場合、full は表、headings と sections は見出しを使い、query と depth は省きます。"
+        "description": "輸入、取寄、目次、スニペットのいずれか。目次の document を省略すると自文書を使います。スニペットの query は見出し経路を空白区切りで全語検索します。個別に target を指定する場合、full は表または表の行、headings と sections は見出しを使い、query と depth は省きます。"
       },
       "EditReference": {
         "type": "object",
@@ -4841,7 +5032,23 @@
             "$ref": "#/components/schemas/EditNodeKey"
           },
           "ref": {
-            "$ref": "#/components/schemas/DocumentReference"
+            "$ref": "#/components/schemas/DocumentReference",
+            "properties": {
+              "target": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "heading",
+                      "section",
+                      "table",
+                      "blocks",
+                      "row",
+                      "rect"
+                    ]
+                  }
+                }
+              }
+            }
           }
         },
         "required": [
@@ -4914,7 +5121,9 @@
               "cycle",
               "limit",
               "empty",
-              "formula"
+              "formula",
+              "reselect",
+              "incompatible"
             ]
           }
         },
@@ -4951,6 +5160,144 @@
           "cols": {
             "items": {
               "$ref": "#/components/schemas/PreLanguage2Node"
+            }
+          }
+        }
+      },
+      "RangeEndpoint": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/NodeKey"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          }
+        },
+        "required": [
+          "key",
+          "offset"
+        ],
+        "additionalProperties": false,
+        "description": "原文の葉と0始まりの書記素位置。開始を含み終了を含みません。改行、画像、ルビ、文中参照はそれぞれ1単位です。"
+      },
+      "RectangleOwner": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/NodeKey"
+          },
+          "row": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "col": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "rowspan": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65534
+          },
+          "colspan": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "key",
+          "row",
+          "col",
+          "rowspan",
+          "colspan"
+        ],
+        "additionalProperties": false,
+        "description": "矩形の左上を基準にした0始まりの位置と実セルの結合幅。面積は矩形全体で65,536マスまでです。"
+      },
+      "EditInlineReference": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "inline_reference"
+          },
+          "key": {
+            "$ref": "#/components/schemas/EditNodeKey"
+          },
+          "ref": {
+            "$ref": "#/components/schemas/DocumentReference",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "import",
+                  "retrieve"
+                ]
+              },
+              "target": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "cell",
+                      "range"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "type",
+          "ref"
+        ],
+        "additionalProperties": false,
+        "description": "v13 以降の段落・通常セル直下に置く葉です。ブロック参照と合計512件まで。表示値は保存しません。"
+      },
+      "PrePartialNode": {
+        "properties": {
+          "type": {
+            "not": {
+              "const": "inline_reference"
+            }
+          },
+          "ref": {
+            "properties": {
+              "target": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "heading",
+                      "section",
+                      "table",
+                      "blocks"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/PrePartialNode"
+            }
+          },
+          "body": {
+            "properties": {
+              "rows": {
+                "items": {
+                  "$ref": "#/components/schemas/PrePartialNode"
+                }
+              }
+            }
+          },
+          "cols": {
+            "items": {
+              "$ref": "#/components/schemas/PrePartialNode"
             }
           }
         }
