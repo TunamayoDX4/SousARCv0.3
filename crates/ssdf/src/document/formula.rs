@@ -76,6 +76,16 @@ impl Formula {
 pub struct FormulaResults(BTreeMap<String, Output>);
 
 impl FormulaResults {
+  pub(super) fn error_message(
+    &self,
+    key: NodeKey,
+  ) -> Option<&'static str> {
+    match self.0.get(&String::from(key))? {
+      Output::Error(error) => Some(error.message),
+      _ => None,
+    }
+  }
+
   /// Keep rich cell results (including ruby and images) in their
   /// source document. The projection assigns new display keys.
   pub(super) fn displayed(
@@ -184,7 +194,7 @@ impl Document {
 /// Neither the version hint nor the projection is an authored field.
 #[derive(Serialize)]
 pub(crate) struct Evaluation {
-  results: FormulaResults,
+  pub(super) results: FormulaResults,
   #[serde(
     rename = "languageVersion",
     skip_serializing_if = "Option::is_none"
@@ -234,6 +244,19 @@ impl Body {
       "missing preview cell"
     );
     Ok(value)
+  }
+
+  // Entry point for linked input cells. The resolver owns the callback.
+  pub(super) fn evaluate_linked(
+    &self,
+    preview: Option<(NodeKey, &str)>,
+    _wanted: Option<&HashSet<NodeKey>>,
+    _input: &mut dyn FnMut(
+      NodeKey,
+      &[Inline],
+    ) -> Check<Vec<Inline>>,
+  ) -> Evaluation {
+    self.evaluate(preview)
   }
 
   fn evaluate(
