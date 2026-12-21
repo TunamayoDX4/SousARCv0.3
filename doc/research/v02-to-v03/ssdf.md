@@ -2,37 +2,39 @@
 
 **決定**　関数セルには式を、輸入・取寄には対象の指定を保存する。閲覧者ごとに変わる展開結果は保存しない。例えば「隊長は青葉です」という段落を含む節を輸入した場合、利用側には文書 UUID と輸出 ID が残る。元文書を読めない人には挿入位置に「参照先を利用できません」と表示する。
 
-**実装済みと提案の区別**　[SSDF v10](../../implement/function-cells.md#保存復元)で関数セル、[SSDF v11](../../implement/document-references.md#ssdf)で `metadata.exports` と `block_reference` に対応した。現行の本文指定はブロック単位で、式言語は引き続き1。以下は実装前の設計案。特にインライン参照、本文関数、式言語2の例は現行の保存形式には含まれない。[残作業の整理](remaining.md#文書参照実装後の状況)から対象を確認できる。
+**2026年12月21日、作業ブランチ `253aa66` を確認。** [関数セル](../../implement/function-cells.md#保存復元)は v10 から、[文書参照](../../implement/document-references.md#ssdf)は v11 から利用できる。[下の2文書](#v11-で往復できる2文書)は v11 で読み書きできる例。後半のセル単位・矩形・段落の一部・本文関数は[次の実装案](remaining.md#次の実装単位)で、保存形式の版と新しい式言語の版は未定。
 
-## 現行の v9 読取と v10 保存
+## v9 から v11 までの読み書き
 
-以下は v0.3 `848e872` 時点の記録。当時の保存形式は v10 だった。[本文の検証](../../../crates/ssdf/src/document.rs#L743)は9と10を受理し、[関数セルは v10 の見出し以外](../../../crates/ssdf/src/document/table.rs#L225)に限る。正常な v9 を開くだけでは本文は変わらない。[新規作成](../../../web/src/editor/session.ts#L75)と[本文の保存](../../../crates/documents/src/mutations.rs#L423)は式の有無にかかわらず v10。タイトルやタグだけの変更とは扱いが異なる。
+[本文検証](../../../crates/ssdf/src/document.rs#L798)は v9〜v11 に対応する。読み取っただけでは保存形式を変えない。本文を書き込むときに[少なくとも v10 にする](../../../crates/ssdf/src/document.rs#L864)。新しい形を推測して既存の文字列を変換する処理はない。
 
-| 対象 | 現在の読み書き |
-| --- | --- |
-| 文書 | [Body](../../../crates/ssdf/src/document.rs#L39) は `schema_version`、H1 の `doc-root`、任意の `metadata` を持つ。現行の文書メタデータは任意の `links` のみ。[DocumentLink](../../../crates/model/src/external.rs#L104) は `href` と任意の `label`。[本文の保存形式](../../../crates/ssdf/src/storage.rs#L14)は名前付き MessagePack を圧縮したもの。 |
-| 識別 | [NodeKey](../../../crates/ssdf/src/document.rs#L102) は8バイトをパディングなしの Base64URL で表す11文字で、保存時に文書内で一意。[節は anchor、表は header.metadata.key](../../../crates/ssdf/src/document.rs#L1055)、[段落](../../../crates/ssdf/src/document.rs#L294)・[インライン](../../../crates/ssdf/src/document.rs#L396)・[行と実セル](../../../crates/ssdf/src/document.rs#L1180)は `key`。見出しの文字列、表題、改行、`dummy` に独立した永続キーはない。[画像の image_key](../../../crates/ssdf/src/document/image.rs#L16) は素材の正規形 UUIDv7 で、配置のキーとは別。 |
-| 表 | [TableHeader と TableBody](../../../crates/ssdf/src/document/table.rs#L83) の `header.metadata`、`header.settings`、`body.rows` は必須。`id`・`display_name`・`description` は任意。`header_position` は `first_row`・`first_column`・省略（見出しなし）。[Cell](../../../crates/ssdf/src/document.rs#L533) は `table_cell`（必須の `children`）、`function_cell`（必須の `formula`）、結合で覆う `dummy`（正整数 `count`）を区別。[Web の型](../../../web/src/reader/types.ts#L129)も同じ。 |
-| 結合 | [格子検証](../../../crates/ssdf/src/document/table.rs#L240)では `rowspan`・`colspan` の省略は1、1は保存時に省く。行幅の不一致、被覆の抜け・重複、見出し境界越えを拒む。[省略の試験](../../../crates/ssdf/tests/tables.rs#L73)と[不正な形の試験](../../../crates/ssdf/tests/tables.rs#L230)がある。 |
-| 明示リンク | 本文の全置換で `metadata.links` を省略すると[既存の明示リンクを継承](../../../crates/documents/src/mutations.rs#L441)し、[空配列で解除](../../../crates/documents/src/mutations/external_edit/tests.rs#L729)する。更新要求の外側の `links` との[二重指定は拒否](../../../crates/documents/src/mutations.rs#L364)する。 |
+| 入力 | 読める内容 | 保存・表示で守ること |
+| --- | --- | --- |
+| v9 | 通常の表、インライン列、画像、明示リンクなど | [関数セルを禁止](../../../crates/ssdf/src/document/table.rs#L226)。旧試作の表と正常な v9 を区別。タイトル変更だけで本文を作り直さない |
+| v10 | 上記に加え `function_cell`。式は `language_version: 1` | データ部分の実セルだけ。輸出・参照がなければ通常の本文保存は v10。明示的な `exports: []` も v11 の欄 |
+| v11 | 上記に加え `metadata.exports` と `block_reference`。式言語は1のまま | [エディタ](../../../web/src/editor/adapter.ts#L219)は初回の輸出・参照で v11 とし、最後の1件を消して再保存しても降版しない。編集中の Undo で初回利用前に戻す場合とは区別する |
+
+- [Body と Metadata](../../../crates/ssdf/src/document.rs#L44) は `schema_version`、H1 の `doc-root` と任意の `metadata`。本文は[名前付き MessagePack を圧縮](../../../crates/ssdf/src/storage.rs#L14)して保存する。[明示リンク](../../../crates/model/src/external.rs#L104)と輸出は[別々に継承・解除](../../../crates/documents/src/mutations.rs#L441)する。片方を省略しても、もう片方の空配列で消えない。
+- [要素のキー](../../../crates/ssdf/src/document.rs#L105)は8バイトをパディングなしの Base64URL で表す11文字。文書内で一意。節は `anchor`、表は `header.metadata.key`、段落・インライン・行・実セルは `key`。見出し文字列・表題・明示改行・結合の `dummy` に独立したキーはない。[画像素材の UUIDv7](../../../crates/ssdf/src/document/image.rs#L16)と配置のキーも分ける。
+- [表の設定](../../../crates/ssdf/src/document/table.rs#L83)は見出しなし・先頭行・先頭列のいずれか。[格子検証](../../../crates/ssdf/src/document/table.rs#L241)は幅の不一致、被覆の抜け・重複、見出し境界越えを拒む。[実セルとダミー](../../../crates/ssdf/src/document.rs#L553)の扱いは v11 でも維持する。
+- [輸出の検査](../../../crates/ssdf/src/document.rs#L762)は ID の重複や形式違反を常に拒否する。編集途中に範囲が消えた状態は下書きとして残せる。[原文への保存](../../../crates/ssdf/src/document.rs#L834)には範囲の修復か解除が必要。[利用側の検証](../../../crates/ssdf/src/document/reference.rs#L229)は他文書を読まず、正しい形の指定なら参照先の変更後も原文を保持する。
 
 v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` を式として認識し、`{{e:pipes|A|B}}` の参照結果は `A|B` になる（`crates/sousarc-document/src/document/expression.rs:81-86`、`crates/sousarc-workspace-query/src/directives/expressions/tests.rs:431-473`）。移行時は旧構文を文字として保つ。対応付けを利用者が確認してから輸出と輸入を作る。旧関数を再導入せず、Markdown の二重波括弧、通常セルや本文に書いた式を実行しない。
 
-## 保存例の提案
-
-**この2文書は現行の保存要求には使えない。** v10 で使える実例は[関数セルの試験本文](../../../crates/ssdf/tests/fixtures/functions.json#L1)。以下では現行と混同しないよう、新しい要素を持つ文書を仮に `schema_version: 11`、本文の `selected()` を仮に `language_version: 2` とする。番号の採用は未決。実装済みのセルの式は言語1を維持する。文書 UUID は本文の外で決まり、新しい文書指定と輸出 ID は小文字・ハイフン付き UUIDv7 文字列とする。
+<a id="保存例の提案"></a>
+## v11 で往復できる2文書
 
 ### 元文書「人物設定」
 
-文書 UUID は `01900123-4567-7000-8000-000000000001`。「隊長」はルビ全体を行として、「注意」は段落と区切り線をブロックとして輸出する。表には見出しが1行あり、最後の2列を結合した関数セルが、同じ行の「24」と画像を装飾ごと読む。
+文書 UUID は `01900123-4567-7000-8000-000000000001`。ルビ付きの隊長名を含む**段落全体**と、次の段落から区切り線までを別々に輸出する。表は未輸出。見出しが1行あり、最後の2列を結合した関数セルが、同じ行の「24」と画像を装飾ごと読む。架空の画像 ID を使っているので、実際の保存先では別途素材が必要になる。
 
 ```json
 {
   "schema_version": 11,
   "metadata": {
     "exports": [
-      {"id":"01900123-4567-7000-8000-000000000011","name":"隊長",
-       "target":{"kind":"range","parent":"QQAAAAAAAAI","start":{"key":"QQAAAAAAAAQ","offset":0},"end":{"key":"QQAAAAAAAAQ","offset":1}}},
+      {"id":"01900123-4567-7000-8000-000000000011","name":"隊長の紹介",
+       "target":{"kind":"blocks","parent":"QQAAAAAAAAE","keys":["QQAAAAAAAAI"]}},
       {"id":"01900123-4567-7000-8000-000000000012","name":"注意",
        "target":{"kind":"blocks","parent":"QQAAAAAAAAE","keys":["QQAAAAAAAAc","QQAAAAAAAAk"]}}
     ]
@@ -72,7 +74,7 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 
 ### 利用側「第一章」
 
-最初の段落と次のブロックが輸入。続く段落は未輸出のセル全体を取寄し、その後に表の矩形を取寄する。表を開くための明示リンクは作者が別に登録したもの。末尾の段落内とその次のブロックは後期の関数例で、同じ参照指定を入力として使う。
+文書 UUID は `01900123-4567-7000-8000-000000000002`。「隊長の紹介」と「注意」を輸入し、表全体を取寄する。最後の2件は、見出しに「人物」を含む節のスニペットと自文書の目次。表への明示リンクは作者が別に登録したもの。文書 UUID はどちらも本文の外で割り当てる。
 
 ```json
 {
@@ -81,29 +83,17 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
   "doc-root":{
     "type":"section","anchor":"QgAAAAAAAAE","heading":{"level":1,"title":"第一章"},
     "children":[
-      {"type":"paragraph","key":"QgAAAAAAAAI","children":[
-        {"type":"text","key":"QgAAAAAAAAM","text":"隊長は"},
-        {"type":"inline_reference","key":"QgAAAAAAAAQ","ref":{"kind":"import","document":"01900123-4567-7000-8000-000000000001","export_id":"01900123-4567-7000-8000-000000000011"}},
-        {"type":"text","key":"QgAAAAAAAAU","text":"です"}
-      ]},
+      {"type":"block_reference","key":"QgAAAAAAAAQ","ref":{"kind":"import","document":"01900123-4567-7000-8000-000000000001","export_id":"01900123-4567-7000-8000-000000000011"}},
       {"type":"block_reference","key":"QgAAAAAAAAY","ref":{"kind":"import","document":"01900123-4567-7000-8000-000000000001","export_id":"01900123-4567-7000-8000-000000000012"}},
-      {"type":"paragraph","key":"QgAAAAAAAAc","children":[
-        {"type":"inline_reference","key":"QgAAAAAAAAg","ref":{"kind":"retrieve","document":"01900123-4567-7000-8000-000000000001","target":{"kind":"cell","table":"QQAAAAAAAAo","key":"QQAAAAAAABM"}}}
-      ]},
-      {"type":"block_reference","key":"QgAAAAAAAAk","ref":{"kind":"retrieve","document":"01900123-4567-7000-8000-000000000001",
-       "target":{"kind":"rect","table":"QQAAAAAAAAo","owners":[["QQAAAAAAAAw","QQAAAAAAAA4"],["QQAAAAAAABM","QQAAAAAAABU"]]}}},
+      {"type":"block_reference","key":"QgAAAAAAAAk","ref":{"kind":"retrieve","document":"01900123-4567-7000-8000-000000000001","target":{"kind":"table","key":"QQAAAAAAAAo"}}},
       {"type":"block_reference","key":"QgAAAAAAAAo","ref":{"kind":"snippet","document":"01900123-4567-7000-8000-000000000001","mode":"sections","query":"人物"}},
-      {"type":"block_reference","key":"QgAAAAAAAAs","ref":{"kind":"index","open":2}},
-      {"type":"paragraph","key":"QgAAAAAAAAw","children":[
-        {"type":"inline_function","key":"QgAAAAAAAA0","formula":{"language_version":2,"source":"selected()"},
-         "input":{"kind":"import","document":"01900123-4567-7000-8000-000000000001","export_id":"01900123-4567-7000-8000-000000000011"}}
-      ]},
-      {"type":"block_function","key":"QgAAAAAAAA4","formula":{"language_version":2,"source":"selected()"},
-       "input":{"kind":"retrieve","document":"01900123-4567-7000-8000-000000000001","target":{"kind":"table","key":"QQAAAAAAAAo"}}}
+      {"type":"block_reference","key":"QgAAAAAAAAs","ref":{"kind":"index","open":2}}
     ]
   }
 }
 ```
+
+[Rust・WASM での照合](verification.md#文書参照実装後の再検証)では、原文に5個の指定を保存する場合と、表示のために解決した場合を比べた。以下の追加案は上の本文に混ぜない。
 
 ## 新しい型と検証の提案
 
@@ -114,8 +104,9 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 | `table_cell`（実装済み） | 従来どおり `children` のみを内容とする。通常セル直下の行の参照は追加案。 |
 | `function_cell`（実装済み） | データ部分の実セル。必須の `key` と `formula`、任意の `rowspan`・`colspan` のみを `type` に加える。`children: []` でも併記を拒む。 |
 | `dummy`（実装済み） | `type` と正整数の `count` だけ。式もキーも持たず、照合は左上の実セルに戻る。 |
-| `inline_function`・`block_function` | それぞれ `Inline`・`Block` に追加。`key` と `formula` を持つ。前者は本文段落直下、後者はブロックを置ける位置。関数セルも含め、結果は数値・文字列・インライン列。ブロック関数ではこれらを1段落に包み、外部の表や節も返せる。 |
-| `inline_reference`・`block_reference` | `key` と `ref` を持つ独立した要素。前者は段落・通常セル直下でインライン列を、後者はブロック位置でブロック列を表示する。関数の式や通常の子を持たない。 |
+| `inline_function`・`block_function`（案） | それぞれ `Inline`・`Block` に追加。`key` と `formula` を持つ。前者は本文段落直下、後者はブロックを置ける位置。関数セルも含め、結果は数値・文字列・インライン列。ブロック関数ではこれらを1段落に包み、外部の表や節も返せる。 |
+| `block_reference`（実装済み） | 本文の葉。`key` と `ref` を持ち、式・子・取得結果を持たない。`ref.kind` は `import`、`retrieve`、`snippet`、`index`。 |
+| `inline_reference`（案） | 段落に挿入する葉。インライン列に限る。通常セル内の扱いは計算との依存関係を決めてから追加する。 |
 
 **式**　保存する `formula` は整数の言語版と原文文字列だけ。原文の空白・引用符を保つ。保存時と読込み時に同じ Rust で全体を解析し、[型付きの命令列](../../../crates/ssdf/src/document/formula/parser.rs#L46)を作り、名前・引数・型・配置・上限を検査する。渡された命令列や構文木、計算済みの値、診断を受け付けない。[本文の関数](functions.md#本文の関数を後から追加するとき)で `selected()` を使う場合だけ、関数要素に `input` を1個要求する。`import` か `retrieve` の指定で、式内の呼出しはすべてその入力を読む。未使用の入力、複数入力、セルでの使用、本文での `self`、`cell_offset`、`row_index()`、`column_index()` は拒む。
 
@@ -125,16 +116,16 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 
 `metadata.exports` は元文書の定義の配列で、各項目に重複しない `id`、空白だけでない1行の `name`、自文書内の `target` を必須とする。新規文書で省略すれば空。全置換時の省略は既存定義を継承して再検証し、明示した配列で全置換、`[]` で全解除する。定義を保持できない編集は範囲変更か解除を確認するまで保存を止める。リンクだけの更新で輸出を消さない。
 
-- 改名・同じ文書内での移動・確認済みの範囲変更では ID を保つ。削除済み ID の再使用を防ぐため、保存側で文書ごとに発行済み ID を記録し、本文と同時に更新する。削除後の同名作成・複製は新規 ID。保存前の Undo は同じ定義に戻し、削除を保存した後の再作成には再接続を求める。
-- `ref.kind = import` は `document` と `export_id` で毎回定義を引く。`retrieve`（取寄）は `document` と `target` を利用側だけに記録し、元文書を更新しない。両指定の混在や表示名による代替探索を禁じる。いずれも対象の種類を挿入先と照合し、取寄で後から同じ範囲が輸出されても自動で輸入に変えない。
+- **実装済み**　編集時の改名・範囲変更では[元の ID を保ち、新規作成時だけ発行](../../../web/src/editor/ReferenceTargetPicker.tsx#L66)する。文書 UUID と輸出 ID は[小文字・ハイフン付き UUIDv7](../../../crates/ssdf/src/document/reference.rs#L179)。同名でも異なる ID なら別の定義。[輸入は ID で引き、取寄は指定した範囲を引く](../../../crates/ssdf/src/document/resolution.rs#L339)。後から同じ範囲を輸出しても既存の取寄は変えない。
+- **要判断**　[現行の ID 検査](../../../crates/ssdf/src/document.rs#L771)は同じ本文内の重複を拒む。過去に削除した ID の永続的な再使用防止は別の要件。外部の全文置換や復元でも禁止するなら、履歴の保存期間、正当な復元との区別、コピー先文書の扱いを先に決める。
 
 | `target.kind` | 位置と更新の判定 |
 | --- | --- |
-| `range`（行） | 同一の段落または通常セルの `parent` と、内部の両端 `start`・`end`。各端は対象の `key` と、その中の0始まりの非負整数 `offset`。開始を含み終了を含まない。装飾とリンクは該当部分の祖先を再現し、段落越え、空、逆順、存在しない端を拒む。 |
-| `cell`（行） | `table` と実セルの `key` で全内容を追う。関数セルなら評価した値をインライン列にする。行移動に追従し、結合でキーを失った場合は再選択する。 |
-| `blocks` | 同じ `parent` に属する連続した兄弟ブロックの `keys` を文書順に1個以上。途中の追加、欠落、順序や親の変更で再選択する。 |
-| `heading`・`section`・`table` | `key` に節のアンカーまたは表キーを入れる。順に見出しだけ、本文・下位節を含む節全体、設定と全行を含む表全体。例の節全体なら `{"kind":"section","key":"QQAAAAAAAAE"}`。同じ種類・キーなら改題や内容変更に追従する。 |
-| `rect` | `table` と、見出しを含め実際に選んだ論理格子の各位置に実セルキーを並べた `owners`。空・不揃いを拒み、結合の被覆位置は左上と同じキーを反復する。全実セルの範囲が収まる連続した矩形に限り、一部だけの選択は拡大して再確認する。選択外の行挿入に追従し、内側の列挿入や結合変更で一致しなければ再選択する。 |
+| `heading`・`section`・`table`（v11） | `key` は節アンカーまたは表キー。順に見出しだけ、本文・下位節を含む節全体、設定と全行を含む表全体。該当する種別とキーで照合する |
+| `blocks`（v11） | 同じ `parent` の直下に連続する1〜128個の `keys` を文書順に指定。[順序・連続性が変われば無効](../../../crates/ssdf/src/document/target.rs#L99)。元文書の輸出は保存前に修復し、利用側の取寄は指定を保って再選択 |
+| `rect`（D1 案） | `table` と、見出しを含め実際に選んだ論理格子の実セルキーの並び `owners`。結合部分は左上と同じキー。例の左上2行2列は `[["QQAAAAAAAAw","QQAAAAAAAA4"],["QQAAAAAAABM","QQAAAAAAABU"]]`。結合全体が収まる矩形に限り、不揃い・空・分断を拒む。大きな結合で展開量が膨らむため、面積と保存量の上限や連続部分の圧縮方法を先に決める |
+| `cell`（D2 案） | `table` と実セルの `key`。例の「Beryl」は `{"kind":"cell","table":"QQAAAAAAAAo","key":"QQAAAAAAABM"}`。元の表で関数セルを評価し、結果をインラインで表示。行移動に追従し、結合でキーを失えば再選択 |
+| `range`（D3・D4 案） | 1段落の `parent` と `start`・`end`。各端は `key` とその中の0始まりの `offset`。開始を含み終了を含まない。装飾とリンクの祖先を再現し、段落越え・空・逆順・端の欠落を拒む |
 
 [移動・改題後の保存試験](../../../crates/ssdf/tests/contract.rs#L336)は節のキー保持を確認している。ただし、[分割や複製でキーが変わる](../../../web/src/editor/identity.ts#L83)場合がある。保存されたキーだけを使い、同一性を証明できないときは再選択する。
 
@@ -147,76 +138,60 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 
 - 輸出側は編集中の変更に両端を対応付け、範囲内の加筆を含め、両端の外への挿入は除く。分割で対応を失う、選択全体を置換する場合は同じ ID で範囲を再指定する。外部からの全置換でも数値が範囲内というだけで続行せず、境界を変える編集には定義の明示的な更新を求める。
 - 部分取寄は `basis` と受信本文の版が一致すれば境界を検査する。版が変われば独立した画像・ルビ全体など同じ両端と連続性を確認できる範囲だけ追う。文字途中の端は編集履歴などで移動先が一意の場合だけ移す。同じ語や同じキーが残っていても、途中に加筆され対応が不明なら指定を保って再選択する。
-- **現状の制約**　[通常の本文 GET](../../../crates/documents/src/api.rs#L182) は可視性を検査し、本文なしなら 204、あれば SSDF を返す。応答本文には確定した文書改訂番号がない。[編集用の revision](../../../web/src/reader/types.ts#L163) や別時点のヘッダーから推定しない。本文と一緒に版を保証する仕組みが必要で、履歴の提供も未確認。版が得られない間、文字途中の新規取寄は確定を保留し、既存指定を証明できなければ再選択とする。元文書の抜粋や照合用の前後文は保存しない。
 
 ### 本文を取寄するために必要な版の情報
 
-**段階案**　通常閲覧の取得・照合・展開はブラウザに置いたままにする。まず、今の読取応答だけで照合できる節・表・セル・連続ブロック・矩形と、作者が指定を維持する輸出 ID を扱う。文字途中の取寄も扱う段階で、本文と同時に返す不透明な版識別子を加える。取寄操作によって元文書の書換えや編集権限の要求は発生しない。
+**取得応答の `version` は読取り時の再照合に使う。** [ブラウザー向け原文取得](../../../crates/documents/src/api/reference_sources.rs#L287)は文書キー・題名・本文と一緒に不透明な `version` を返す。[生成時の入力](../../../crates/documents/src/api/reference_sources.rs#L189)は所有者、許可 ID、文書キー、改訂、所有者と全体の世代、容量設定。[別ログイン](../../../crates/documents/src/api/reference_sources/tests.rs#L537)や[全体の世代変更](../../../crates/documents/src/api/reference_sources/tests.rs#L308)でも不一致になり得る。同一本文を別の閲覧者が再取得しても同じ値になる保証がなく、部分範囲の保存には適さない。[Rust が受け取る原文](../../../crates/ssdf/src/document/resolution.rs#L94)には題名と本文があり、[WASM の境界](../../../crates/ssdf/src/wasm/references.rs#L91)でも `version` は受渡し時の検査にだけ使う。
 
-- **候補**　通常の本文 GET の成功応答に `SousARC-Body-Version` ヘッダーを追加し、本文と識別子を1組で WASM に渡す。形式例の `v-A7` は架空の値。識別子は文書ごとに有効な本文の世代を指し、内容を変えた書込みごとに更新する。複製や別内容への復元でも使い回さない。認可に使わず、他文書や他利用者の更新回数・原文・前後の文字を含めない。ヘッダー名と配布方法は案である。
-- **読取の整合**　[編集用の読取](../../../crates/documents/src/mutations.rs#L101)は本文の前後で世代を確認し、[外部読取](../../../crates/documents/src/external.rs#L473)は世代がずれた応答を捨てる。通常閲覧でも同様に、認可、有効な本文、版を一度の整合した読取りで取得する。[題名だけ変わる場合](../../../crates/documents/src/catalog.rs#L201)や[作業中の本文の選択](../../../crates/documents/src/catalog.rs#L371)もあるので、個別に取った改訂番号や受信時刻は流用しない。外部のサーバー側解決でも同じ版識別子を照合する。
-- **履歴がない最初の実装**　再取得した版が同じなら上の例は「👩🏽‍🚀は」を示す。異なる版で文字の途中から始まるなら、同じ段落・同じオフセットで同じ語が見えてもいったん「範囲を再選択」とする。履歴を提供できる段階で、その両端が途切れず同じ区間へ写る場合だけ自動追従を広げる。再選択時だけ取寄側の `basis` と境界を保存し直す。読取りだけで利用側に編集履歴を作らない。
-- **画面での代替手段**　版が得られないときは、部分取寄を選ぶ前に「この文書では段落全体またはセル全体を選べます」と案内する。元の作者が範囲を指定できる場合は「行を輸出」と「輸入」でも、段落の一部を追従させられる。
+| 操作 | 必要な情報と方針案 |
+| --- | --- |
+| 既存のブロック、今後のセル全体 | 文書 UUID と要素キーで再取得する。取得時の版は要求内で管理。利用側に保存しない。元文書の編集権も不要 |
+| 作者が指定する部分輸出 | 変更と一緒に元文書で端点を直す。輸入側は文書 UUID と輸出 ID を追う。範囲の消失は元文書の保存前に修復 |
+| 未輸出の部分取寄 | 既存の原文取得経路とサーバーの依存読取・検索で、本文の同じ版を示す利用者に依存しない識別子を返す案。上例の `basis` は仮名。範囲の対象文書と結び付け、閲覧権限の判定と分ける。本文と同時に照合し、原文や前後文を保存しない |
+| 版変更・別文書への複製 | 文字途中の端点は、変更履歴などで同じ範囲へ一意に対応する場合だけ動かす。証拠がなければ旧表示を隠して再選択。確定時にだけ利用側の指定を更新し、読取りやキャンセルでどちらの原文も変更しない |
+
+現在の `retrieve` は `document` と `target` のみ。[追加欄が拒否されること](verification.md#文書参照実装後の再検証)を確認した。版の発行・照合が整うまでは段落全体を選べる。変更履歴を提供すること自体は、既存の輸出・輸入やブロック取寄の前提にしない。
 
 ### スニペットと目次
 
-どちらも `block_reference.ref` に表示条件を保存する。`snippet` は `document` 必須、`mode` は `full`（省略時）・`headings`・`sections`。文書指定の見出し・節では `query` で祖先を含む見出し経路を全語検索し、`depth` は既定6。`full` と検索語、個別の `target` と検索語・深さの併記は拒む。個別指定は `heading` なら `headings` で見出しのみ、`sections` で直下本文付き。`table` と行全体の `rect` は `full` のみとする。`lines` は既定24、`chars` は各節360、`keep_breaks` は真、`small_heading` は偽。抜粋内のスニペットは展開しない。
+どちらも `block_reference.ref` に表示条件を保存する。`snippet` は `document` 必須、`mode` は `full`（省略時）・`headings`・`sections`。文書指定の見出し・節では `query` で祖先を含む見出し経路を全語検索し、`depth` は既定6。`full` と検索語、個別の `target` と検索語・深さの併記は拒む。個別指定は `heading` なら `headings` で見出しのみ、`sections` で直下本文付き。[v11 の個別指定](../../../crates/ssdf/src/document/reference.rs#L286)で表を使えるのは `table` と `full` の組だけ。`section` や `blocks` は指定できない。表の行全体に限定した `rect` を `full` で扱うのは D1 案。`lines` は既定24、`chars` は各節360、`keep_breaks` は真、`small_heading` は偽。抜粋内のスニペットは展開しない。
 
 `index` は `document` 省略で自文書、`open` は0〜6で既定2。原文の H1 から階層を読み、初期開閉だけを変える。取り込んだ節や生成した目次を再収集しない。[現行の一覧用抜粋](../../../crates/ssdf/src/document/plain_text.rs#L4)は最大5行・400字で、本文用の設定とは独立させる。
 
-## 編集から再取得までの提案
+<a id="編集から再取得までの提案"></a>
+## 編集から再取得まで
 
-1. **編集と確定**　現行の[関数セルの編集ノード](../../../web/src/editor/schema.ts#L119)は表示用の `function_value` を子にする。[読込](../../../web/src/editor/adapter.ts#L70)で作り、[書出し](../../../web/src/editor/adapter.ts#L182)では式だけを内容にする。[通常セルへ復帰](../../../web/src/editor/functionCells.ts#L39)すると式を改行も含め通常の文字に戻す。本文の関数と参照にも同じく、結果を保存せず、確定まで本文を変更せずに Undo 1回で戻せる操作を用意する。
-2. **下書きと復旧**　[下書き検証](../../../crates/ssdf/src/document/v9_tests.rs#L5)と同様、未完成の表題などは許してもキー、格子、排他は崩さない。確定済みの式と指定だけを本文に入れる。[復旧処理](../../../web/src/editor/session.ts#L185)で基点・作業中・送信時の本文と保留要求の版を確認し、旧要求の受領記録を先に照合する。変換後の内容を同じ要求 ID で再送しない。照合失敗時は原記録を残す（[復旧試験](../../../web/tests/editor-session.test.ts#L1106)）。
-3. **保存**　[WASM の書込み](../../../crates/ssdf/src/wasm.rs#L179)とサーバー、転送取込みで同じ構造検証を行う。未知の型・版・欄、重複欄、必須項目の欠落、新設欄の `null`、不正なキー・UUID・配置は拒否する。全体の深さ・容量、式の長さと命令数、範囲の要素数・矩形面積を確保前に制限する。継承・再キー化後の本文を再検証し、基点の改訂と要求 ID を確認して保存する。式原文・入力・輸出を要求の[同一性判定](../../../crates/documents/src/mutations.rs#L654)に含め、派生値は含めない。
-4. **確定時と後日の違い**　[評価手順](functions.md#評価手順の提案)に従い、新規・変更時は分かっている型違い・範囲外・循環・計算失敗を止め、対象未取得なら確定を保留する。他文書に依存する値の検査は読取権のあるプレビューで行い、保存要求を使って他文書の存在や権限を探れないようにする。構造が正しい既存の式や参照は、後から対象が消えても保持して別の編集を保存できる。その場に診断と再取得・修復手段を示し、失敗を空や0に置き換えない。
-5. **通常閲覧**　ブラウザが[既存の文書取得経路](../../../web/src/reader/api.ts#L36)で依存先を個別に取得する。[WASM の閲覧用変換](../../../crates/ssdf/src/wasm.rs#L139)は[関数セルのない文書で実セル・文字のキーを省く](../../../crates/ssdf/src/document.rs#L941)ため、変換前の検証済み SSDF で共有 Rust が対象を照合する。編集中の自文書は下書き、他文書は読める保存版を使う。定義元の文脈で式と参照を解決し、取り込んだ結果を式や Markdown として再解析しない。表示用の結果は挿入位置ごとに区別し、元のキーを利用側の編集キーとして発行しない。
-6. **再取得と失効**　同じ解決中は文書ごとに入力を固定し、文書と実セルまたは正規化した範囲への再入で循環を止める。[外部の原文キャッシュ](../../../crates/content/src/external/snapshot.rs#L102)と同様に利用者・許可 ID・経路・版を区別し、許可範囲と全依存の版が一致する間だけ使う。完了値の再利用は同じ要求・指定内に限る。版未保証の通常閲覧では同じ取得内のメモリに限る。再取得・開き直しでは再認可して取り直し、失敗・失効・利用者変更で旧表示、画像、キャッシュを破棄し、遅れた応答を採用しない。即時失効通知や複数文書の同時点性は未確認。
+| 操作 | v11 で確認できる処理 | 拡張時に守ること |
+| --- | --- | --- |
+| 編集・確定 | [選択と置換](../../../web/src/editor/referenceActions.ts#L56)はブロック境界で行い、変更時には挿入キーを保つ。[確定前のプレビュー](../../../web/src/editor/ReferenceDialog.tsx#L199)は原文に含めない | インラインはカーソル位置と置換範囲を区別し、操作1回を Undo 1回にする。取得結果や式らしい通常文字から実行要素を作らない |
+| 下書き・保存 | [下書き](../../../crates/ssdf/src/document/v11_tests.rs#L127)は修復待ちの輸出範囲を保持。[書込みと再送](../../../crates/documents/src/tests_editor.rs#L1091)は明示リンク、輸出、対象とキーを検査する | 部分範囲の構造違反と編集中の消失を分ける。他文書の閲覧可否を原文保存の条件にしない。再取得や診断だけでは更新要求を作らない |
+| 同時編集 | [エディタ](../../../web/src/editor/session.ts#L142)と[転送マージ](../../../crates/document-archive/src/merge/body.rs#L321)は輸出を ID ごとに比較。エディタは[本文を変更した場合は下書きの本文全体を適用](../../../web/src/editor/session.ts#L168)する | 片側の基準位置が消える変更と、もう片側の範囲変更が同時に起きたときも、[最終本文との整合](../../../crates/document-archive/src/merge/tests.rs#L657)を検査する |
+| 複製・転送 | [同梱先のある文書 UUID だけを置換](../../../crates/ssdf/src/document/reference.rs#L249)。輸出 ID・表キー・節アンカーは維持。同梱外の文書 UUID は残し、利用時に認可。[プレビュー中は参照を取得しない](../../../web/tests/e2e/document-transfer.spec.ts#L367) | [エディタ内の複製](../../../web/src/editor/identity.ts#L131)でキーを新しくする場合と区別。新型の `target`・式の入力は対応関係の確定後に付け替える。複製前の部分取寄の版を流用しない |
+| 閲覧・再取得 | [通常の閲覧用変換](../../../crates/ssdf/src/document.rs#L1025)は v11 と関数セル入りの v10 で全キーを保持。参照先は[原文取得](../../../crates/documents/src/api/reference_sources.rs#L147)で v9・v10 もキー付きで読める | 本文自体を v11 に上げるための編集権を取寄先に要求しない。表示用キー、出典名、画像 URL、診断、版照合用の値を挿入先に書き込まない |
+| 検索・出力 | [検索の表示位置](../../../crates/ssdf/src/document/resolution/project.rs#L49)と[画像の出所](../../../crates/ssdf/src/document/resolution.rs#L180)は別。外部では[文書全体の明示展開](runtime.md#明示解決を指定する場合の例)が使える | 検索の一致は利用側の原文位置に戻し、画像は出所で認可する。展開結果の永続索引を作らない。参照元一覧では[原文から直接の利用箇所を抽出](remaining.md#c-の一覧と一括検査)する |
+
+**原文に残る情報**　識別子、検索語、作者が付けた名前・リンクのラベル、式のリテラルはその文書の読者にも見える。元文書から取得した題名・抜粋・周囲の本文や認証情報を自動で式やリンクに補わない。取得を拒まれた依存先では、以前の値や名前を表示しない。
 
 ## 保存と配布に伴う変更案
 
-| 境界と現行の根拠 | 変更と受入条件 |
-| --- | --- |
-| [複製時のキー再発行](../../../web/src/editor/identity.ts#L131)、[表複製の試験](../../../web/tests/editor-tables.test.ts#L689) | 同じ表の移動はキーを保ち、複製は全ノードを再キー化する。`self`・相対指定は複製先を起点とし、明示した表は元を指す。別文書への式貼付けでは省略された文書を補って確認する。輸出定義の複製は範囲を写せる場合だけ新 ID で行う。 |
-| [文書のコピー](../../../crates/documents/src/mutations/library/transfer.rs#L291)、[転送の参照変換](../../../crates/documents/src/mutations/portable/preview.rs#L255)、[既存のリンク・画像の置換](../../../crates/ssdf/src/document.rs#L904) | 先に旧文書ごとの文書・輸出・ノード・素材の新旧対応を確定する。同梱した対象だけ、輸出範囲、`ref`、`input`、本文・明示リンクのアンカーと式内の該当キーを付け替える。式はパーサーでキーを表す文字列リテラルの位置を特定し、その箇所だけを書き換えて再解析する。複製元の版を転用しない。対応不明・同梱外は未解決としてプレビューし、誤接続を防げる保存形式がなければ再指定か解除まで適用を止める。 |
-| [編集の再統合](../../../web/src/editor/session.ts#L127)、[転送マージ](../../../crates/document-archive/src/merge/body.rs#L230)、[表全体の競合試験](../../../crates/document-archive/src/merge/tests.rs#L281) | 現状はメタデータ一式が比較単位。明示リンクと輸出を分け、輸出は ID ごとに照合する。段落内・表全体はそれぞれ一体で扱い、両側が別セルを変えた場合も選択を求める。範囲削除と定義変更の競合を見逃さず、選択後に全定義と本文を再検証する。 |
-| [リンク索引](../../../crates/documents/src/index/links.rs#L146)、[出現位置の試験](../../../crates/documents/src/index/tests.rs#L57)、[検索本文の抽出](../../../crates/ssdf/src/document/node_search.rs#L18) | 本文・明示・概要に加え、参照指定と式の静的な表指定から依存リンクを導く。利用文書、挿入キー、種別、対象文書と輸出 ID または対象キーを対応付ける。`metadata.links` に自動登録しない。検索や一覧に取得結果を混ぜず、参照元の件数も権限で絞ってから集計する。 |
-| [画像を含む表の試験](../../../crates/ssdf/tests/tables.rs#L482)、[画像追加の制約](../../../crates/documents/src/mutations.rs#L778)、[外部の画像許可](../../../crates/content/src/external/images.rs#L79) | 利用側の素材一覧と転送には利用側が配置した画像だけを数える。展開中の画像・リンクは定義元の文脈で扱い、画像ごとに許可を確認する。不許可なら画像や取得 URL を渡さない。外部更新で新規素材を持ち込めない制約も保つ。 |
-| [外部の部分木判定](../../../crates/ssdf/src/document/external.rs#L75)、[子の文法](../../../crates/ssdf/src/document/edit.rs#L13)、[キー割当て](../../../crates/documents/src/mutations/external_edit/tree.rs#L148) | 新型を列挙し、式と参照は葉として扱う。外部から関数セルへの子追加、`dummy` の直接編集、展開結果を指定した書込みを拒む。一括編集の最終状態でキー、格子と輸出境界を検査する。 |
-
-**原文の公開範囲**　利用側に書いた式のリテラル、識別子、リンクのラベル、検索語はその文書の読者に見えると確定前に知らせる。選択時に取得した文書名、見出し名、周辺の本文、画像、認証情報を自動で式やリンクに補わない。別文書の列名を式に入れる場合も原文に残ることを確認する。診断・ログ・索引・下書きに依存先の内容を複製しない。
-
-**外部への出力**　[REST](../../../crates/content/src/external/operations.rs#L40)・[MCP](../../../crates/content/src/external/operations.rs#L241)・[一括出力](../../../crates/documents/src/mutations/portable/download.rs#L119)は既定で依存先の取得を行わない。復元用 SSDF は原文のみ。表示用の原文出力では式をエスケープし、参照は種類と挿入位置で示す。[明示解決](runtime.md#明示解決を指定する場合の例)のときだけサーバーでも共有 Rust を使い、結果・診断を別に返す。当初は REST・MCP の明示解決を文書全体の `annotated` に限り、装飾位置は展開後に算出する。各依存先で[読取権と範囲](../../../crates/documents/src/external.rs#L562)を確認し、応答前、一括出力は受取時にも権限と版を照合する。[読取中の失効](../../../crates/documents/src/external/tests.rs#L815)や[許可・版の変更](../../../crates/content/src/external/tests.rs#L578)があれば結果全体を破棄する。
-
 ### 次の形式を読み書きする前の確認
 
-**版定数だけを11に変えると、既存の v10 が読めなくなる。** 現在の Rust は「9 または現行版」のみを許す。正常な v10 を残す条件を追加する。仮の番号だけを変えた[再現結果](verification.md#現行の保存評価の境界)と併せて、次の箇所を確認する。
+v11 では `range`、`cell`、`rect`、`inline_reference`、本文関数を保存できない。[検査結果](verification.md#文書参照実装後の再検証)を参照。次の文書版・式言語版の番号は未決。以下は書込みを有効にする前の確認箇所。
 
-| 見直す箇所 | 現在の条件 | 変更後も確認する操作 |
+| 変更箇所 | 現在の条件 | 次の確認 |
 | --- | --- | --- |
-| [Rust 本文検証](../../../crates/ssdf/src/document.rs#L745)と[表の検証](../../../crates/ssdf/src/document/table.rs#L225) | 本文は9か現行版。関数セルは10以上 | 正常な v9、v10 の通常表と関数表、新形式の参照を個別に再読込。v9 の関数セルや未知の版は拒否 |
-| [Web の型](../../../web/src/reader/types.ts#L156)、[読込](../../../web/src/editor/adapter.ts#L83)と[書出し](../../../web/src/editor/adapter.ts#L202) | 読込は9・10、書出しも9か10に決める | 参照要素を編集・Undo・再保存しても v10 に戻らず、定義・式原文・キーを保つ |
-| [式の検出](../../../web/src/functions/values.ts#L24) | 版が10と一致する本文だけを探索 | 関数セルと目次だけが同居する新形式の本文も再計算し、式のない本文で不要な評価を始めない |
-| [旧本文の判定](../../../web/src/migration/ssdfV9.ts#L26)、[下書きの復旧](../../../web/src/editor/session.ts#L187)、[保存データ検査](../../../crates/ssdf-migrate/src/main.rs#L120) | 特別扱いする版は10。送信済み本文が10以外なら旧要求とみなす | 旧形式・現行形式・未対応の新形式を分ける。送信済みの受領確認と[未送信の編集の保持](../../../web/tests/editor-session.test.ts#L1221)を各対応版で確認する |
-| [本文置換](../../../crates/documents/src/mutations.rs#L450)、転送の[画面](../../../web/src/reader/TransferPreview.tsx#L60)と[サーバー](../../../crates/documents/src/mutations/portable/preview.rs#L344) | v9 による v10 の全文上書きを防ぐ | 新形式へ旧 v10 を上書きして輸出定義が失われる操作も、画面と API で同じく止める。別名追加、タイトルだけの変更、[部分更新](../../../crates/documents/src/mutations/external_edit/tree.rs#L350)と区別 |
+| [Rust 本文](../../../crates/ssdf/src/document.rs#L798)、[対象型](../../../crates/ssdf/src/document/reference.rs#L33)、[式言語](../../../crates/ssdf/src/document/formula.rs#L36) | v9〜[上限の11](../../../crates/ssdf/src/lib.rs#L5)。参照と輸出は11以上、言語は1のみ | 新しい要素を旧版に混ぜた文書を拒否する。WASM・サーバー・移行・転送の往復でキーと原文を保持し、範囲の面積・境界・配置・処理量を検査 |
+| [Web の型](../../../web/src/reader/types.ts#L158)、[読込](../../../web/src/editor/adapter.ts#L84)、[書出し](../../../web/src/editor/adapter.ts#L219)、[初回挿入](../../../web/src/editor/referenceActions.ts#L73) | 版の列挙や `=== 11` の判定がある。[式の検出](../../../web/src/functions/values.ts#L24)は10以上。[格子の読込](../../../web/src/reader/tableGrid.ts#L140)は言語1を検査 | 新版の参照と式を同時に読み、Undo・全削除・再保存で意図せず降版しない。新しい言語を採用するときは格子検証も同時に更新 |
+| [位置の検出](../../../web/src/editor/adapter.ts#L95)、[表示結果の型](../../../web/src/references/types.ts#L46)、[Rust の選択結果](../../../crates/ssdf/src/document/resolution.rs#L333) | 編集側の探索は表・テキストブロックの中に入らず、結果はブロック列 | インラインの探索・描画・選択・再取得を追加。ブロック専用の出力をインラインで確定させない。後発の型変更では原文と修復手段を保つ |
+| [下書きの版判定](../../../web/src/migration/bodyVersion.ts#L3)、[復旧と再送](../../../web/src/editor/session.ts#L225)、[移行検査](../../../crates/ssdf-migrate/src/main.rs#L120) | v10・v11 は旧変換器を経由しない | 旧・対応済み・未知の版を区別。受領記録を先に確認し、変更後の内容を同じ要求 ID で送り直さない。未知の版は未送信の原記録を保持 |
+| [本文置換](../../../crates/documents/src/mutations.rs#L451)、[外部の部分更新](../../../crates/documents/src/mutations/external_edit/tree.rs#L368)、転送の[画面](../../../web/src/reader/TransferPreview.tsx#L61)・[サーバー](../../../crates/documents/src/mutations/portable/preview.rs#L374) | 旧版による全文上書きを防止。部分更新は既存の版を下限にする | 旧クライアント、別名追加、題名だけの変更、外部の部分木、再送を区別。[葉の配置制約](../../../crates/ssdf/src/document/v11_tests.rs#L209)と[輸出を継承した後の範囲検査](../../../crates/documents/src/tests_portable/body.rs#L394)も保つ |
 
 ### 配布順序と後方互換
 
-1. [現行の保存データ検査](../../../crates/ssdf-migrate/src/main.rs#L120)は v10 を検証して旧表変換を通さず、正常な v9 と試作のブロック入り v9 を区別する。v0.2 の固有形式は[別の変換手順](inventory.md#旧版の持ち出しファイルを読む場合)を要する。バックアップと変換前後の件数・キー・画像・リンク・格子の往復確認を行う。既存の有効な v9 に式や輸出を推定追加しない。
-2. 新版の書込みを無効にしたまま、v9・v10 と新版を区別して読めるサーバー、移行・索引・転送・外部処理、Web と WASM を配布する。[配布物の版検査](../../../crates/xtask/src/checks.rs#L165)に加え、各経路の対応型と式言語版を確認する。未対応のクライアントには更新を案内し、新版を v9・v10 で上書きさせない。
-3. 旧形式の読取と復旧を維持したまま、対応済みの機能から書込みを有効にする。現行の本文保存は v10。次の形式への移行時期は別途決める。新型の削除や計算結果への固定で降版しない。新版の障害時は新版書込みを止め、全対応版を読める構成で復旧する。
+1. v9・v10・v11 の実例と次の試料を分け、バックアップと読込試験を先に用意する。v0.2 の固有形式には[旧ファイル専用の手順](inventory.md#旧版の持ち出しファイルを読む場合)が必要。通常文から式や輸出を推測しない。
+2. 対応するサーバー、移行・索引・転送、外部読取、Web と WASM を先に配布する。[配布物の版検査](../../../crates/xtask/src/checks.rs#L165)に加え、各経路が同じ型と式言語を受理することを確認する。
+3. 書込みは対応済みの機能から開放する。旧版へ戻す必要が生じたら新規書込みを止め、既存の全形式を読める構成で復旧する。新型の削除や計算結果への固定で降版しない。
 
 ## 受入例と未確認事項
 
-以下は次の形式での受入条件。当時の v10 に通る部分と拒否される部分は[実測結果](verification.md#関数セル実装後の再検証)を参照。
-
-| 入力・操作 | 期待結果 |
-| --- | --- |
-| 例を JSON → 名前付き MessagePack → 保存 → 編集 → 再読込 | 式原文、キー、結合、輸出と明示リンクが残る。利用側の本文に「青葉」や画像を追加しない。 |
-| 例の版だけを9または10に変更、関数セルに `children` を追加、または `dummy.count` を2に変更 | いずれも拒否。新型を知らない読込処理は原データを維持し編集を開始しない。 |
-| `cell_offset(0, -1).inner() * 2`、入力なしの `selected()`、表全体を返すインライン関数 | 型・入力・配置の違反を確定前に示す。保存後の変更で表になったときは式と入力を残し、配置変更を案内する。 |
-| 「隊長」を改名し、次に解除後に同名で作成 | 改名時は追従し、再作成時は旧輸入を接続しない。旧 ID を再利用する書込みも拒否する。 |
-| 取寄した名前セルの前へ列を追加、または矩形の内側に列を追加 | セル全体はキーで追従する。元の並びを失った矩形は再選択する。 |
-| A が B を輸入し、B の取寄先 C を読めなくする | C の題名・有無・旧結果を表示しない。A と B が互いの同じ範囲を展開すれば循環を示す。 |
-
-**未決**　次の形式の版番号、本文と一緒に返す版識別子の発行方法、書記素境界の規則の版、削除済み ID の保管期間と復元手順、転送先で未解決の指定を安全に保つ方法は要検討。これらを要する操作は、同一性を確認できる範囲に限る。
+v11 の[再現結果](verification.md#文書参照実装後の再検証)と[次に追加する試験](verification.md#統合後に通す試験の案)を分けた。未決事項は、部分範囲の版の発行方法、書記素境界の規則、矩形の保存量、削除済み ID の扱い、既存の参照とセル計算が相互に依存するときの処理上限。出力の型や呼出し名が決まるまで、[モック](mock.html)の試作を保存仕様として扱わない。
