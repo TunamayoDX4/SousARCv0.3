@@ -159,7 +159,12 @@ test('同時に取得する文書の一つが残量を超えても小さい輸�
     expect(query.bytes).toBeGreaterThanOrEqual(4096)
     return route.continue({ postData: JSON.stringify({ ...query, bytes: 4096 }) })
   })
+  // The worker publishes both results only after checking the version of
+  // the smaller document. Verify that response separately from rendering.
+  const checked = page.waitForResponse(r => new URL(r.url()).pathname === endpoint &&
+    r.request().method() === 'QUERY' && !!r.request().postDataJSON().check)
   await entry(tree(page), money.title).dblclick()
+  expect((await checked).status()).toBe(200)
   await expect(view(page, 'index')).toContainText('参照の展開上限を超えました')
   await expect(view(page, 'import')).toContainText(sourceText)
   await expect(view(page, 'import').getByRole('cell')).toHaveText(displayNumber)
