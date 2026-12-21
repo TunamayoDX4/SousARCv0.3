@@ -71,6 +71,74 @@ fn run(value: Value) -> Value {
 }
 
 #[test]
+fn lookup_uses_authored_order_and_can_require_a_unique_first_data_column()
+ {
+  let mut value = fixture();
+  let children = &mut value["doc-root"]["children"];
+  let report = &mut children[1]["body"]["rows"][0]["cols"];
+  report[1]["formula"]["source"] = json!(
+    r#"lookup_row(table("people0000A"),0,"Beryl",column_index(),"exact","unique").number()"#
+  );
+  let read = |body: &Value| {
+    let doc: Document =
+      serde_json::from_value(body.clone()).unwrap();
+    let out =
+      serde_json::to_value(doc.evaluate_functions()).unwrap();
+    (out["lookupRow0A"].clone(), out["lookupCol0A"].clone())
+  };
+  let (prefix, unique) = read(&value);
+  assert_eq!(prefix["text"], "24");
+  assert_eq!(unique["text"], "24");
+  const ROWS: &str = "/doc-root/children/0/body/rows";
+  value
+    .pointer_mut(ROWS)
+    .unwrap()
+    .as_array_mut()
+    .unwrap()
+    .swap(1, 3);
+  let (prefix, unique) = read(&value);
+  assert_eq!(prefix["text"], "30");
+  assert_eq!(unique["text"], "24");
+  value.pointer_mut(ROWS).unwrap()[1]["cols"][0]["children"]
+    [0]["text"] = json!("Beryl");
+  let (prefix, unique) = read(&value);
+  assert_eq!(prefix["text"], "30");
+  assert_eq!(
+    unique["message"],
+    "検索に一致する位置が複数あります"
+  );
+}
+
+#[test]
+fn first_column_names_work_on_both_axes_and_with_a_signed_result_offset()
+ {
+  for (source, expected) in [
+    (
+      r#"lookup_column(table("people0000A"),"Mica","18",offset(-1)).number()"#,
+      "24",
+    ),
+    (
+      r#"lookup_column(table("people0000A"),"Beryl","Leader","Beryllium").text()"#,
+      "Other",
+    ),
+    (r#"sum(row(table("people0000A"),"Mica"))"#, "18"),
+    (
+      r#"average(range(table("people0000A"),"Beryl",0,"Mica",0))"#,
+      "21",
+    ),
+    (
+      r#"counta(range(table("people0000A"),"Beryl",0,"Beryllium",1))"#,
+      "5",
+    ),
+  ] {
+    let mut body = formula(source);
+    body["doc-root"]["children"][0]["header"]["settings"]["header_position"] =
+      json!("first_column");
+    assert_eq!(run(body)["text"], expected, "{source}");
+  }
+}
+
+#[test]
 fn table_syntax_checks_even_branches_that_will_not_be_taken() {
   for bad in [
     r#"lookup_row(self, 1, 24, 0).text()"#,
