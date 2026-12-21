@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use sousarc_search::Resolution;
 use sousarc_ssdf::{
   Document, SearchText,
-  resolution::{Resolver, Source},
+  resolution::{Purpose, Resolver, Source},
 };
 use std::{collections::HashMap, sync::Arc};
 use tokio::task::spawn_blocking;
@@ -178,8 +178,12 @@ impl<'a> Bodies<'a> {
     };
     let (mut resolver, mut needed) =
       spawn_blocking(move || {
-        let mut resolver =
-          Resolver::new(key, source.title, root);
+        let mut resolver = Resolver::for_output(
+          key,
+          source.title,
+          root,
+          Purpose::Search,
+        );
         let needed = resolver.needed();
         (resolver, needed)
       })

@@ -178,6 +178,91 @@ async fn book_filter_allows_other_readable_sources_but_book_grant_does_not()
   }
 }
 
+fn retrieve_chapter(document: &str) -> Document {
+  serde_json::from_value(json!({
+    "schema_version": 11,
+    "doc-root": {
+      "type": "section", "anchor": "AAAAAAAAAAE",
+      "heading": {"level": 1, "title": "利用先"},
+      "children": [{
+        "type": "block_reference", "key": "Q000000005A",
+        "ref": {
+          "kind": "retrieve", "document": document,
+          "target": {"kind": "section", "key": "Q000000000A"}
+        }
+      }]
+    }
+  }))
+  .unwrap()
+}
+
+#[tokio::test]
+async fn direct_and_nested_indexes_skip_oversized_sources() {
+  let gate = Arc::new(BodyGate::default());
+  let store: SharedStore = gate.clone();
+  let f = SearchFixture::write(&store).await;
+  let ns = namespace(&f.owner);
+  let destination =
+    ns.body(parse_key(&f.destination.key).unwrap());
+  *gate.key.lock().unwrap() = Some(destination.clone());
+  let mut batch = Batch::default();
+  put(
+    &mut batch,
+    destination,
+    pack(&sample_body(&"x".repeat(1024 * 1024 + 1))).unwrap(),
+  );
+  // The Book matches directly. Its child Page retrieves the same
+  // section, so it encounters the index one level deeper.
+  let book: Document = serde_json::from_value(json!({
+    "schema_version": 11,
+    "doc-root": {
+      "type": "section", "anchor": "Q000000000A",
+      "heading": {"level": 1, "title": "第一章"},
+      "children": [{
+        "type": "block_reference", "key": "Q000000001A",
+        "ref": {"kind": "index", "document": f.destination.key}
+      }]
+    }
+  }))
+  .unwrap();
+  let page = retrieve_chapter(&f.book.key);
+  put(
+    &mut batch,
+    ns.body(parse_key(&f.book.key).unwrap()),
+    pack(&book).unwrap(),
+  );
+  put(
+    &mut batch,
+    ns.working_body(parse_key(&f.page.key).unwrap()),
+    pack(&page).unwrap(),
+  );
+  advance(&mut batch, ns);
+  assert!(store.commit(batch).await.unwrap());
+
+  let result: Value = json_response(
+    external_search_at(
+      &external_search_app(&store),
+      Some(&session(&f)),
+      &format!("?scope=subtree&root={}", f.book.key),
+      json!({"query":"第一章","resolution":"resolved"}),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(gate.reads.load(Ordering::SeqCst), 0, "{result}");
+  assert_eq!(result["incomplete"], false);
+  let hits = result["hits"].as_array().unwrap();
+  assert_eq!(hits.len(), 2);
+  assert!(
+    hits.iter().any(|hit| hit["entry"]["key"] == f.book.key
+      && hit.get("reference_key").is_none())
+  );
+  assert!(
+    hits.iter().any(|hit| hit["entry"]["key"] == f.page.key
+      && hit["reference_key"] == "Q000000005A")
+  );
+}
+
 #[tokio::test]
 async fn resolved_search_uses_formula_values_and_omits_diagnostics()
  {
@@ -222,6 +307,37 @@ async fn resolved_search_uses_formula_values_and_omits_diagnostics()
         result["node_hits"][0]["node_handle"],
         "doubled000A"
       );
+    }
+  }
+
+  // The .inner() copy is navigable via its formula cell in the source.
+  for term in ["帆船", "白"] {
+    let request = json!({
+      "query": term, "resolution": "resolved", "book": f.book.key
+    });
+    let result: Value = json_response(
+      external_post_search(&app, Some(&session(&f)), request)
+        .await,
+    )
+    .await;
+    assert_eq!(result["incomplete"], false);
+    assert_eq!(result["hits"][0]["entry"]["key"], f.page.key);
+    assert!(result["hits"][0].get("reference_key").is_none());
+    let nodes = result["node_hits"].as_array().unwrap();
+    assert_eq!(nodes.len(), 3, "{term} {result}");
+    for (hit, (key, kind, snippet)) in nodes.iter().zip([
+      ("placeIcon0A", "inline_image", term),
+      ("copied0000A", "function_cell", term),
+      ("display000A", "function_cell", "北港 帆船 白"),
+    ]) {
+      assert_eq!(hit["document_key"], f.page.key);
+      assert_eq!(hit["snippet"], snippet);
+      let handle = hit["node_handle"].as_str().unwrap();
+      assert_eq!(handle, key, "{term}");
+      let source = sousarc_ssdf::external::node(&doc, handle)
+        .unwrap()
+        .unwrap();
+      assert_eq!(source["type"], kind);
     }
   }
 }
@@ -341,21 +457,7 @@ async fn every_hop_must_be_inside_the_delegated_book() {
   let ns = namespace(&f.owner);
   let mut batch = Batch::default();
   // Book A retrieves its own Page. That Page imports from Book B.
-  let doc: Document = serde_json::from_value(json!({
-    "schema_version": 11,
-    "doc-root": {
-      "type": "section", "anchor": "AAAAAAAAAAE",
-      "heading": {"level": 1, "title": "利用先"},
-      "children": [{
-        "type": "block_reference", "key": "Q000000005A",
-        "ref": {
-          "kind": "retrieve", "document": f.page.key,
-          "target": {"kind": "section", "key": "Q000000000A"}
-        }
-      }]
-    }
-  }))
-  .unwrap();
+  let doc = retrieve_chapter(&f.page.key);
   put(
     &mut batch,
     ns.body(parse_key(&f.book.key).unwrap()),
