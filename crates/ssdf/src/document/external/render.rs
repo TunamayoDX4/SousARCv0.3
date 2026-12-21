@@ -133,6 +133,33 @@ fn multiline(inlines: &[Inline]) -> bool {
   })
 }
 
+// Expansion can put a mark starting with punctuation directly after a
+// word, or join two runs of delimiters (e.g. ~~a~~~~b~~). In either case
+// Markdown can display the delimiters literally. Keep native syntax when
+// the mark has clear boundaries, otherwise use the existing HTML fallback.
+fn markdown_mark(siblings: &[Inline], index: usize) -> bool {
+  let children = siblings[index].children();
+  let left = match siblings[..index].last() {
+    None => true,
+    Some(Inline::Text { text, .. }) => {
+      text.ends_with(char::is_whitespace)
+        || matches!(children.first(), Some(Inline::Text { text, .. })
+          if text.starts_with(char::is_alphanumeric))
+    }
+    _ => false,
+  };
+  let right = match siblings.get(index + 1) {
+    None => true,
+    Some(Inline::Text { text, .. }) => {
+      text.starts_with(char::is_whitespace)
+        || matches!(children.last(), Some(Inline::Text { text, .. })
+          if text.ends_with(char::is_alphanumeric))
+    }
+    _ => false,
+  };
+  left && right && !multiline(children)
+}
+
 impl<'a> Renderer<'a, '_> {
   fn append(&self, parent: Node<'a>, value: V) -> Node<'a> {
     let node = self.arena.alloc(value.into());
@@ -509,6 +536,15 @@ impl<'a> Renderer<'a, '_> {
         }
         continue;
       }
+      // Annotated colors are flattened, so these siblings do not include
+      // the text outside the color or the annotation after each leaf.
+      let delimiters = || {
+        !self
+          .annotations
+          .as_deref()
+          .is_some_and(Annotations::in_style)
+          && markdown_mark(children, index)
+      };
       match node {
         Inline::Reference { key, spec } => {
           self.inline_text(parent, &spec.marker(*key))
@@ -568,7 +604,7 @@ impl<'a> Renderer<'a, '_> {
           }
         }
         Inline::Strong { children, .. }
-          if self.markdown && multiline(children) =>
+          if self.markdown && !delimiters() =>
         {
           self.mark(parent, "<strong>", "</strong>", children)
         }
@@ -578,7 +614,7 @@ impl<'a> Renderer<'a, '_> {
           self.inlines(strong, children);
         }
         Inline::Emphasis { children, .. }
-          if self.markdown && !multiline(children) =>
+          if self.markdown && delimiters() =>
         {
           let emphasis =
             self.append(parent, V::Emph(Default::default()));
@@ -597,7 +633,7 @@ impl<'a> Renderer<'a, '_> {
           self.mark(parent, "<small>", "</small>", children)
         }
         Inline::Strike { children, .. }
-          if self.markdown && !multiline(children) =>
+          if self.markdown && delimiters() =>
         {
           let strike = self.append(
             parent,

@@ -68,6 +68,10 @@ pub(super) struct Annotations {
 }
 
 impl Annotations {
+  pub(super) fn in_style(&self) -> bool {
+    !self.active.is_empty()
+  }
+
   pub(super) fn enter_style(
     &mut self,
     inline: &Inline,
