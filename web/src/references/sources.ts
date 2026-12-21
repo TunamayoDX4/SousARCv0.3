@@ -1,5 +1,4 @@
-import { ReaderHttpError } from '../reader/api.ts'
-import { readLimited } from '../reader/bookSearchHttp.ts'
+import { ReaderHttpError, readLimited } from '../reader/http.ts'
 import type { EditableBody } from '../reader/types.ts'
 import type { ReferenceSource, ReferenceStep } from './types.ts'
 

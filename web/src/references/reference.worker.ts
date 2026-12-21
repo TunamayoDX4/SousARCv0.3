@@ -1,4 +1,4 @@
-import { ReaderHttpError } from '../reader/api.ts'
+import { ReaderHttpError } from '../reader/http.ts'
 import type { EditableBody } from '../reader/types.ts'
 import { createReferenceSession } from '../wasm.ts'
 import { ReferenceSources } from './sources.ts'
