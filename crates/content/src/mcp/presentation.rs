@@ -51,6 +51,7 @@ impl Format {
 
 pub(super) struct Output {
   format: Format,
+  resolved: bool,
   identifiers: Map<String, Value>,
 }
 
@@ -88,6 +89,11 @@ impl Output {
       tool.arguments.insert("format".into(), json!(upstream));
     }
     Ok(Self {
+      resolved: tool.name == "get_document"
+        && tool
+          .arguments
+          .get("resolution")
+          .is_some_and(|v| v == "resolved"),
       format,
       identifiers,
     })
@@ -138,8 +144,26 @@ impl Output {
       Ok(bytes) => bytes,
       Err(_) => return Ok(oversized()),
     };
+    if self.resolved || self.format == Format::Annotated {
+      let name = name.to_owned();
+      return tokio::task::spawn_blocking(move || {
+        self.present(&name, bytes, closed, no_content)
+      })
+      .await
+      .map_err(|_| invalid_response())?;
+    }
+    self.present(name, bytes, closed, no_content)
+  }
+
+  fn present(
+    self,
+    name: &str,
+    bytes: axum::body::Bytes,
+    closed: bool,
+    no_content: bool,
+  ) -> Result<Value, RpcError> {
     if self.format == Format::Annotated {
-      return annotated(&bytes).map(bounded);
+      return annotated(&bytes, self.resolved).map(bounded);
     }
     let (text, structured) = if prose(name)
       && self.format != Format::Json
@@ -187,7 +211,36 @@ impl Output {
   }
 }
 
-fn annotated(bytes: &[u8]) -> Result<Value, RpcError> {
+// Diagnostics name only insertion points. In particular, an unavailable
+// source must never add a document identifier or title to a diagnostic.
+fn valid_provenance(fields: &Map<String, Value>) -> bool {
+  let (
+    Some(Value::Array(sources)),
+    Some(Value::Array(diagnostics)),
+  ) = (fields.get("sources"), fields.get("diagnostics"))
+  else {
+    return false;
+  };
+  sources.iter().all(|s| {
+    s.as_object().is_some_and(|o| {
+      o.len() == 3 + usize::from(o.contains_key("anchor"))
+    }) && s["node_handle"].is_string()
+      && s["title"].is_string()
+      && s["document"]
+        .as_str()
+        .is_some_and(|key| uuid::Uuid::parse_str(key).is_ok())
+      && s.get("anchor").is_none_or(Value::is_string)
+  }) && diagnostics.iter().all(|d| {
+    d.as_object().is_some_and(|o| o.len() == 2)
+      && d["node_handle"].is_string()
+      && d["issue"].is_string()
+  })
+}
+
+fn annotated(
+  bytes: &[u8],
+  resolved: bool,
+) -> Result<Value, RpcError> {
   use std::fmt::Write;
   let mut fields: Map<String, Value> =
     serde_json::from_slice(bytes)
@@ -196,7 +249,8 @@ fn annotated(bytes: &[u8]) -> Result<Value, RpcError> {
   else {
     return Err(invalid_response());
   };
-  if fields.len() != 5
+  if fields.len() != (if resolved { 7 } else { 5 })
+    || resolved && !valid_provenance(&fields)
     || !fields.get("handle").is_some_and(Value::is_string)
     || !fields.get("revision").is_some_and(Value::is_string)
     || !fields.get("collapses").is_some_and(Value::is_array)

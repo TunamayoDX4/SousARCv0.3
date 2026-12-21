@@ -95,10 +95,10 @@ pub(super) fn document_key(raw: &str) -> Result<Uuid> {
 }
 
 impl Call {
-  pub(super) async fn snapshot(
+  pub(super) async fn version(
     &self,
     key: Uuid,
-  ) -> Result<Arc<Snapshot>> {
+  ) -> Result<DocumentVersion> {
     self.require(self.principal.read)?;
     let base = format!("/documents/{key}");
     let (_, bytes) = self
@@ -115,6 +115,14 @@ impl Call {
     {
       return Err(Failure::upstream());
     }
+    Ok(version)
+  }
+
+  pub(super) async fn snapshot(
+    &self,
+    key: Uuid,
+  ) -> Result<Arc<Snapshot>> {
+    let version = self.version(key).await?;
     let mut cache_key = CacheKey {
       owner: self.principal.user_key,
       grant: self.principal.grant_id.clone(),
@@ -132,7 +140,7 @@ impl Call {
     let (_, bytes) = self
       .request(
         Method::GET,
-        &format!("{base}/snapshot"),
+        &format!("/documents/{key}/snapshot"),
         None,
         transfer_limit(self.up.document_limit),
       )

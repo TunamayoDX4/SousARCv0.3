@@ -30,6 +30,12 @@ impl Failure {
       challenge: None,
     }
   }
+  pub(super) fn inaccessible(&self) -> bool {
+    matches!(
+      self.status,
+      StatusCode::NOT_FOUND | StatusCode::FORBIDDEN
+    )
+  }
   pub(super) fn invalid() -> Self {
     Self::new(StatusCode::BAD_REQUEST, "invalid_request")
   }

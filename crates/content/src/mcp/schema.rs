@@ -58,6 +58,16 @@ fn document_tool(
       json!({"properties":{"part":{"const":"document"}}});
     s["else"] = json!({"properties":{"expand_collapses":false,"images":false,"expected_revision":false}});
   }
+  if name == "get_document" {
+    s["properties"]["resolution"] = json!({
+      "type":"string","enum":["source","resolved"],"default":"source",
+      "description":"Expand authorized references for whole-document markdown or annotated output. Resolved annotated output includes sources and diagnostics."
+    });
+    s["allOf"] = json!([{
+      "if":{"required":["resolution"],"properties":{"resolution":{"const":"resolved"}}},
+      "then":{"properties":{"part":{"const":"document"},"format":{"enum":["markdown","annotated"]}}}
+    }]);
+  }
   if sessions {
     s["properties"]["session_code"] = code();
     s["anyOf"] = json!([{"required":["handle"]},{"required":["session_code"]}]);
@@ -233,6 +243,24 @@ pub(super) fn validate(
   let a = &tool.arguments;
   let has = |key: &str| a.contains_key(key);
   let invalid = sousarc_mcp::RpcError::INVALID_PARAMS;
+  // Validate before json_markdown is mapped to its underlying Markdown read.
+  if let Some(resolution) = a.get("resolution")
+    && (!matches!(
+      tool.name.as_str(),
+      "get_document" | "search"
+    ) || !matches!(
+      resolution.as_str(),
+      Some("source" | "resolved")
+    ) || tool.name == "get_document"
+      && resolution == "resolved"
+      && (a
+        .get("format")
+        .is_some_and(|v| v != "markdown" && v != "annotated")
+        || a.get("part").is_some_and(|v| v != "document")
+        || has("node")))
+  {
+    return Err(invalid);
+  }
   if a.get("format").is_some_and(|v| v == "annotated") {
     if !prose(&tool.name)
       || a.get("part").is_some_and(|v| {

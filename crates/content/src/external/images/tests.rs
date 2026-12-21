@@ -222,7 +222,7 @@ async fn links_are_batched_and_validated_against_the_requested_nodes()
   ids.push(NODE.into());
   let available = call
     .available_images(
-      &handle,
+      handle.key,
       "0",
       ids.iter().map(String::as_str),
     )
@@ -233,7 +233,11 @@ async fn links_are_batched_and_validated_against_the_requested_nodes()
   for rev in ["1", "2"] {
     assert!(
       call
-        .available_images(&handle, rev, std::iter::once(NODE))
+        .available_images(
+          handle.key,
+          rev,
+          std::iter::once(NODE)
+        )
         .await
         .is_err()
     );

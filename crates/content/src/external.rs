@@ -14,6 +14,8 @@ use operations::{
 mod handles;
 mod images;
 pub(super) mod navigation;
+mod resolution;
+use resolution::Versions;
 mod search;
 mod snapshot;
 #[cfg(test)]
@@ -250,6 +252,8 @@ struct SectionQuery {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExportQuery {
+  #[serde(default)]
+  resolution: resolution::Resolution,
   format: Option<String>,
   part: Option<String>,
   node: Option<String>,
@@ -268,16 +272,33 @@ enum Projection {
   Export(ExportQuery),
 }
 
+// These routes otherwise ignore query parameters. Never silently pass
+// a request for projected content through to a binary read or mutation.
+fn reject_resolution(uri: &Uri) -> Result<()> {
+  if url::form_urlencoded::parse(
+    uri.query().unwrap_or_default().as_bytes(),
+  )
+  .any(|(key, _)| key == "resolution")
+  {
+    return Err(Failure::invalid());
+  }
+  Ok(())
+}
+
 async fn handle_ssdf(
   call: Call,
   Param(id): Param<String>,
+  uri: Uri,
 ) -> Result<Response> {
+  reject_resolution(&uri)?;
   read(&call, &id, Projection::Ssdf).await
 }
 async fn metadata(
   call: Call,
   Param(id): Param<String>,
+  uri: Uri,
 ) -> Result<Response> {
+  reject_resolution(&uri)?;
   read(&call, &id, Projection::Metadata).await
 }
 async fn nodes(
@@ -292,7 +313,9 @@ async fn nodes(
 async fn node(
   call: Call,
   Param((id, key)): Param<(String, String)>,
+  uri: Uri,
 ) -> Result<Response> {
+  reject_resolution(&uri)?;
   read(&call, &id, Projection::Node(key)).await
 }
 async fn index(
@@ -337,6 +360,13 @@ pub(crate) struct ReadReference {
   pub heading_id: Option<Uuid>,
 }
 
+/// Hold the handle renewal until MCP has a complete response to release.
+#[derive(Clone)]
+pub(crate) struct PendingResolvedRead {
+  versions: Versions,
+  handle: Handle,
+}
+
 async fn read(
   call: &Call,
   id: &str,
@@ -356,15 +386,48 @@ async fn read(
         _ => None,
       },
     });
-  let mut reply = if annotated {
-    annotated::project(call, &handle, snapshot, projection)
+  if annotated {
+    annotated::check_revision(
+      &projection,
+      &snapshot.version.revision,
+    )?;
+  }
+  let mut versions = Versions::default();
+  let expanded = if resolution::requested(&projection) {
+    versions
+      .expand(call, handle.key, snapshot.clone())
       .await?
+  } else {
+    None
+  };
+  let mut reply = if annotated {
+    annotated::project(
+      call, &handle, snapshot, projection, expanded, &versions,
+    )
+    .await?
+  } else if let Some(display) = expanded {
+    let limit =
+      snapshot::transfer_limit(call.up.document_limit);
+    resolution::blocking(move || {
+      let body = display
+        .markdown(&header(&snapshot)?)
+        .map_err(Failure::internal)?;
+      Ok(response(StatusCode::OK, MARKDOWN, body.into(), limit))
+    })
+    .await?
   } else {
     project(snapshot, projection, call.up.document_limit)
       .await?
   };
   if reply.status().is_success() {
-    call.touch(&handle).await?;
+    if call.channel == "mcp" && !versions.is_empty() {
+      reply
+        .extensions_mut()
+        .insert(PendingResolvedRead { versions, handle });
+    } else {
+      versions.recheck(call).await?;
+      call.touch(&handle).await?;
+    }
     if let Some(reference) = reference {
       reply.extensions_mut().insert(reference);
     }

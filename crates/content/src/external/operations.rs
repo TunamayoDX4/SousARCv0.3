@@ -250,6 +250,9 @@ impl Operation {
         DocumentRead::Project(Projection::Export(q))
       }
       "get_node" => {
+        if args.contains_key("resolution") {
+          return Err(RpcError::INVALID_PARAMS);
+        }
         let node = take::<String>(&mut args, "node")?
           .filter(|s| handle_id(s))
           .ok_or(RpcError::INVALID_PARAMS)?;
@@ -339,10 +342,22 @@ pub(crate) struct McpGrant(pub(super) Call);
 impl McpGrant {
   pub(crate) async fn finish_read(
     &self,
-    pending: super::PendingSessionRead,
+    resolved: Option<PendingResolvedRead>,
+    pending: Option<super::PendingSessionRead>,
   ) -> Result<()> {
-    browsing::finish(&self.0, &pending.code, pending.revision)
-      .await
+    if let Some(resolved) = resolved {
+      resolved.versions.recheck(&self.0).await?;
+      self.0.touch(&resolved.handle).await?;
+    }
+    if let Some(pending) = pending {
+      browsing::finish(
+        &self.0,
+        &pending.code,
+        pending.revision,
+      )
+      .await?;
+    }
+    Ok(())
   }
 
   pub(crate) fn sessions(&self) -> bool {

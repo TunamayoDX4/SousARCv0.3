@@ -103,7 +103,7 @@ impl Call {
   /// loading originals. The authority checks the grant on each batch.
   pub(super) async fn available_images<'a>(
     &self,
-    handle: &Handle,
+    document: Uuid,
     revision: &str,
     mut nodes: impl Iterator<Item = &'a str> + Send,
   ) -> Result<HashSet<String>> {
@@ -114,7 +114,7 @@ impl Call {
     if !valid_revision(revision) {
       return Err(Failure::upstream());
     }
-    let path = format!("/documents/{}/image-links", handle.key);
+    let path = format!("/documents/{document}/image-links");
     loop {
       let batch = ImageNodes {
         revision: revision.to_owned(),

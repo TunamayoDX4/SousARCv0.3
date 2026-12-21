@@ -8,7 +8,9 @@ use serde::Serialize;
 use sousarc_model::external::images::{
   ImageVariant, valid_revision,
 };
+use sousarc_ssdf::resolution::{Diagnostic, Origin, Resolved};
 use ssdf::{AnnotatedOptions, Selection};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -55,6 +57,18 @@ pub(super) fn validate(
   let Some(p) = parameters(projection) else {
     return Ok(false);
   };
+  if let Projection::Export(q) = projection
+    && resolution::requested(projection)
+    && (!matches!(
+      p.format,
+      None | Some("markdown" | "annotated")
+    ) || !matches!(
+      q.part.as_deref(),
+      None | Some("document")
+    ) || q.node.is_some())
+  {
+    return Err(Failure::invalid());
+  }
   if p.format != Some("annotated") {
     if p.expand_collapses.is_some()
       || p.images.is_some()
@@ -128,16 +142,13 @@ fn selection(
   }
 }
 
-pub(super) async fn project(
-  call: &Call,
-  handle: &Handle,
-  snapshot: Arc<Snapshot>,
-  projection: Projection,
-) -> Result<Response> {
+pub(super) fn check_revision(
+  projection: &Projection,
+  revision: &str,
+) -> Result<()> {
   let p =
-    parameters(&projection).ok_or_else(Failure::invalid)?;
-  let revision = snapshot.version.revision.clone();
-  if !valid_revision(&revision) {
+    parameters(projection).ok_or_else(Failure::invalid)?;
+  if !valid_revision(revision) {
     return Err(Failure::upstream());
   }
   if p
@@ -149,77 +160,137 @@ pub(super) async fn project(
       "revision_conflict",
     ));
   }
+  Ok(())
+}
+
+pub(super) async fn project(
+  call: &Call,
+  handle: &Handle,
+  snapshot: Arc<Snapshot>,
+  projection: Projection,
+  expanded: Option<Resolved>,
+  versions: &Versions,
+) -> Result<Response> {
+  let p =
+    parameters(&projection).ok_or_else(Failure::invalid)?;
+  let revision = snapshot.version.revision.clone();
   let images = p.images.unwrap_or_default();
   let options = AnnotatedOptions {
     expand_collapses: p.expand_collapses.unwrap_or_default(),
     include_images: images != Images::None,
   };
   let key = handle.key;
-  let view = tokio::task::spawn_blocking(move || {
-    ssdf::annotated(
-      snapshot.body.as_ref(),
-      selection(&projection, key)?,
-      options,
-    )
-    .map_err(Failure::internal)?
-    .ok_or_else(Failure::missing)
-  })
-  .await
-  .map_err(|_| Failure::upstream())??;
-
-  let available = if images == Images::Links {
-    call
-      .available_images(
-        handle,
-        &revision,
-        view.images.iter().map(|i| i.node_handle.as_str()),
+  let id = handle.id.clone();
+  let links = images == Images::Links && call.principal.images;
+  let (mut view, groups) = resolution::blocking(move || {
+    let view = if let Some(display) = &expanded {
+      display.annotated(options).map_err(Failure::internal)?
+    } else {
+      ssdf::annotated(
+        snapshot.body.as_ref(),
+        selection(&projection, key)?,
+        options,
       )
-      .await?
-  } else {
-    Default::default()
-  };
-  let images = view
-    .images
-    .into_iter()
-    .map(|image| {
-      let (uri, stored_uri) =
-        if available.contains(&image.node_handle) {
-          (
-            Some(call.image_uri(
-              &handle.id,
-              &revision,
-              &image.node_handle,
-              ImageVariant::Vision,
-            )),
-            Some(call.image_uri(
-              &handle.id,
-              &revision,
-              &image.node_handle,
-              ImageVariant::Stored,
-            )),
-          )
-        } else {
-          (None, None)
-        };
-      LinkedImage {
-        image,
-        uri,
-        stored_uri,
+      .map_err(Failure::internal)?
+      .ok_or_else(Failure::missing)?
+    };
+    // A display key is local to the rendering. Only the real insertion
+    // key may reach the image authority, including for repeated imports.
+    let mut groups: HashMap<Uuid, Vec<(usize, String)>> =
+      HashMap::new();
+    let images = view
+      .images
+      .into_iter()
+      .enumerate()
+      .map(|(index, image)| {
+        if links {
+          let origin = match &expanded {
+            Some(display) => {
+              display.image_origin(&image.node_handle)
+            }
+            None => Some((key, image.node_handle.clone())),
+          };
+          if let Some((source, node)) = origin {
+            groups
+              .entry(source)
+              .or_default()
+              .push((index, node));
+          }
+        }
+        LinkedImage {
+          image,
+          uri: None,
+          stored_uri: None,
+        }
+      })
+      .collect();
+    let provenance =
+      resolution::requested(&projection).then(|| {
+        expanded
+          .map(|display| Provenance {
+            sources: display.sources,
+            diagnostics: display.diagnostics,
+          })
+          .unwrap_or_default()
+      });
+    Ok((
+      View {
+        handle: id,
+        revision,
+        markdown: view.markdown,
+        styles: view.styles,
+        collapses: view.collapses,
+        images,
+        provenance,
+      },
+      groups,
+    ))
+  })
+  .await?;
+
+  for (source, nodes) in groups {
+    let revision = if source == key {
+      &view.revision
+    } else {
+      versions
+        .revision(source)
+        .ok_or_else(Failure::upstream)?
+    };
+    let mut seen = HashSet::new();
+    let unique = nodes
+      .iter()
+      .map(|(_, node)| node.as_str())
+      .filter(|node| seen.insert(*node));
+    let available =
+      call.available_images(source, revision, unique).await?;
+    if available.is_empty() {
+      continue;
+    }
+    let id = if source == key {
+      handle.id.clone()
+    } else {
+      call.issue(source).await?.id
+    };
+    for (index, node) in nodes {
+      if available.contains(&node) {
+        let image = &mut view.images[index];
+        image.uri = Some(call.image_uri(
+          &id,
+          revision,
+          &node,
+          ImageVariant::Vision,
+        ));
+        image.stored_uri = Some(call.image_uri(
+          &id,
+          revision,
+          &node,
+          ImageVariant::Stored,
+        ));
       }
-    })
-    .collect();
-  let view = View {
-    handle: handle.id.clone(),
-    revision,
-    markdown: view.markdown,
-    styles: view.styles,
-    collapses: view.collapses,
-    images,
-  };
+    }
+  }
   let bytes =
-    tokio::task::spawn_blocking(move || encode(&view))
-      .await
-      .map_err(|_| Failure::upstream())??;
+    resolution::blocking(move || encode(&view)).await?;
   Ok(response(
     StatusCode::OK,
     JSON,
@@ -246,4 +317,12 @@ struct View {
   styles: Vec<ssdf::Style>,
   collapses: Vec<ssdf::Collapse>,
   images: Vec<LinkedImage>,
+  #[serde(flatten)]
+  provenance: Option<Provenance>,
+}
+
+#[derive(Default, Serialize)]
+struct Provenance {
+  sources: Vec<Origin>,
+  diagnostics: Vec<Diagnostic>,
 }

@@ -1,3 +1,4 @@
+mod resolution;
 use super::*;
 use crate::search_cache::SnapshotCache;
 use axum::{
@@ -29,6 +30,7 @@ const PARAGRAPH: &str = "AAAAAAAAAAE";
 #[derive(Default)]
 struct Authority {
   reads: AtomicUsize,
+  references: resolution::Dependencies,
   generation: AtomicUsize,
   hidden: AtomicBool,
   empty: AtomicBool,
@@ -152,6 +154,18 @@ async fn authority(
       Json(json!({"error":"not_found"})),
     )
       .into_response();
+  }
+  if resource
+    .starts_with(&format!("documents/{}/", resolution::SOURCE))
+    || resource.starts_with(&format!(
+      "documents/{}/",
+      resolution::MISSING
+    ))
+  {
+    return a
+      .references
+      .read(&a, resource, &grant, channel, req)
+      .await;
   }
   if resource == format!("documents/{KEY}/version") {
     return Json(v).into_response();
@@ -2210,6 +2224,10 @@ async fn annotated_current_reads_focus_and_only_commit_successful_session_reads(
     .clone();
   assert_eq!(success(reply).await, focused);
   assert_eq!(f.a.session_touches.load(SeqCst), 4);
-  grant.finish_read(pending).await.ok().unwrap();
+  grant
+    .finish_read(None, Some(pending))
+    .await
+    .ok()
+    .unwrap();
   assert_eq!(f.a.session_touches.load(SeqCst), 5);
 }

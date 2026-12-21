@@ -162,6 +162,9 @@ impl Service for Upstream {
     {
       return Err(DispatchError::Http(Box::new(response)));
     }
+    let resolved = response
+      .extensions_mut()
+      .remove::<external::PendingResolvedRead>();
     let pending = response
       .extensions_mut()
       .remove::<external::PendingSessionRead>();
@@ -170,10 +173,10 @@ impl Service for Upstream {
     );
     call.overflow = Some(presentation::SIZE_ERROR);
     if call.result["isError"] != true
-      && let Some(read) = pending
+      && (pending.is_some() || resolved.is_some())
     {
       call.completion = Some(Box::pin(async move {
-        match grant.finish_read(read).await {
+        match grant.finish_read(resolved, pending).await {
           Ok(()) => Ok(()),
           Err(error) => {
             let response = error.into_response();
