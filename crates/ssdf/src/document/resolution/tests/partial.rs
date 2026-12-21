@@ -570,3 +570,46 @@ fn snippet_formula_error_cannot_hide_unrelated_authored_text() {
       .any(|n| n.is_reference && n.text == "独立した段落")
   );
 }
+
+#[test]
+fn linked_formulas_keep_each_input_error_cause() {
+  let mut table = calculation_table(cell_read(15, 2, 13));
+  let cols =
+    table["body"]["rows"][0]["cols"].as_array_mut().unwrap();
+  cols[2]["formula"] = json!({"language_version":2,
+    "source":r#"if_missing(lookup_row(self, 3, "x", 0).number(), -1)"#});
+  cols.push(json!({"type":"table_cell","key":key(16),"children":[cell_read(17, 2, 14)]}));
+  let root = body(vec![table]);
+  let mut other = calculation_table(
+    json!({"type":"text","key":key(15),"text":"x"}),
+  );
+  other["body"]["rows"][0]["cols"][2]["formula"]["source"] =
+    json!("1 / 0");
+  let source = body(vec![other]);
+  let view = read(root.clone(), source.clone());
+  let mut session =
+    Resolver::calculation(id(1), root.0.clone(), None).unwrap();
+  assert_eq!(session.needed(), [id(2)]);
+  provide(&mut session, 2, source);
+  let result =
+    serde_json::to_value(session.step().unwrap()).unwrap();
+  for (cell, cause) in
+    [(13, "数値に変換できません"), (14, "0 で割れません")]
+  {
+    assert_eq!(
+      result["evaluation"]["results"][key(cell)]["message"],
+      cause
+    );
+    for doc in [1, 2] {
+      assert!(view.formula_failures.iter().any(|f| f.document
+        == id(doc)
+        && f.cell == key(cell)
+        && f.issue == Issue::Formula
+        && f.message == cause));
+    }
+    // Detailed evaluator errors are not injected into external prose.
+    assert!(
+      !view.markdown(&Value::Null).unwrap().contains(cause)
+    );
+  }
+}
