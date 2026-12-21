@@ -221,3 +221,83 @@ fn aggregate_cycle_keeps_independent_row_results() {
     .collect();
   assert_eq!(hits, ["計算結果", "30"]);
 }
+
+fn rendered_paragraphs(
+  block: Value,
+  data: &Value,
+) -> [String; 2] {
+  let view = read(block, data, Purpose::Full).finish().unwrap();
+  assert!(view.diagnostics.is_empty());
+  let mut options = comrak::Options::default();
+  options.extension.strikethrough = true;
+  options.render.r#unsafe = true;
+  [
+    view.markdown(&json!({})).unwrap(),
+    view.annotated(Default::default()).unwrap().markdown,
+  ]
+  .map(|md| comrak::markdown_to_html(&md, &options))
+}
+
+#[test]
+fn quoted_range_keeps_its_style_between_host_words() {
+  let mut data = report();
+  let export = &mut data["metadata"]["exports"][0];
+  export["target"] = json!({"kind":"range","parent":"Cell000012A",
+    "start":{"key":"Cell000010A","offset":1},
+    "end":{"key":"Cell000010A","offset":5}});
+  let block = json!({"type":"paragraph","key":"line000000A","children":[
+    {"type":"text","key":"left000000A","text":"年齢は"},
+    {"type":"inline_reference","key":"inline0000A","ref":{
+      "kind":"import","document":REPORT,"export_id":export["id"]}},
+    {"type":"text","key":"right00000A","text":"です。"}
+  ]});
+  for (kind, tag) in [
+    ("strong", "strong"),
+    ("emphasis", "em"),
+    ("strike", "s"),
+  ] {
+    let mark = person_leaf(&mut data, 1, 1);
+    mark["type"] = json!(kind);
+    mark["children"][0]["text"] = json!("前「24」後");
+    let view = read(block.clone(), &data, Purpose::Search)
+      .finish()
+      .unwrap();
+    let hit = view
+      .searchable_nodes()
+      .into_iter()
+      .find(|hit| hit.is_reference)
+      .unwrap();
+    assert_eq!(hit.text, "「24」");
+    assert_eq!(hit.key, "inline0000A");
+    assert_eq!(hit.anchor, "reader0000A");
+    assert_eq!(view.sources[0].node_handle, hit.key);
+    assert_eq!(view.sources[0].document, REPORT);
+    assert_eq!(
+      view.sources[0].anchor.as_deref(),
+      Some("AAAAAAAAAAE")
+    );
+    for html in rendered_paragraphs(block.clone(), &data) {
+      assert!(
+        html.contains(&format!("年齢は<{tag}"))
+          && html.contains(&format!(">「24」</{tag}>です。")),
+        "{html}"
+      );
+    }
+  }
+}
+
+#[test]
+fn adjacent_struck_cells_have_no_literal_delimiters() {
+  let mut data = report();
+  person_leaf(&mut data, 1, 1)["type"] = json!("strike");
+  let first = cell(REPORT, "people0000A", "Cell000012A");
+  let mut second = first.clone();
+  second["key"] = json!("inline0000A");
+  let block = json!({"type":"paragraph","key":"line000000A","children":[first, second]});
+  for html in rendered_paragraphs(block, &data) {
+    assert!(
+      html.contains("<p><s>24</s><s>24</s></p>"),
+      "{html}"
+    );
+  }
+}
