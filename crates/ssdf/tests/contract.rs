@@ -1480,6 +1480,24 @@ fn write_wasm_fixtures() {
   );
   write_fixture(&writes, "functions-snapshot", &fn_snapshot);
   write_fixture(&writes, "functions-update", &fn_update);
+  let references: Value = serde_json::from_str(include_str!(
+    "fixtures/references.json"
+  ))
+  .unwrap();
+  for (name, body) in [
+    ("references", &references["body"]),
+    ("exports", &references["sources"][0]["body"]),
+  ] {
+    let (snapshot, _, update) = write_envelopes(
+      serde_json::from_value::<Document>(body.clone()).unwrap(),
+    );
+    write_fixture(
+      &writes,
+      &format!("{name}-snapshot"),
+      &snapshot,
+    );
+    write_fixture(&writes, &format!("{name}-update"), &update);
+  }
   let mut linked = merged_snapshot.body.unwrap();
   linked
     .set_explicit_links(vec![

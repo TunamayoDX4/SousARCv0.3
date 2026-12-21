@@ -90,6 +90,13 @@ assert.equal(documents, 7)
   draft.free()
   assert.deepEqual(validate_draft_body(body), body)
   assert.throws(() => new ReferenceSession(key, body, [refs[0], refs[0]]))
+  for (const [name, original] of [['references', body], ['exports', sources[0].body]]) {
+    const snapshot = decode('editSnapshot', wire('writes/' + name + '-snapshot'))
+    assert.deepStrictEqual(snapshot.body, original)
+    const update = expected('writes/' + name + '-update')
+    assert.deepStrictEqual(Buffer.from(encode_write('update', { ...update, body: snapshot.body })),
+      wire('writes/' + name + '-update'))
+  }
 }
 
 const money = decode('document', wire('sprites-money'))
@@ -383,4 +390,4 @@ for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.re
   assert.equal(problem.kind, 'error')
   assert.ok(problem.start <= problem.end && problem.end <= Buffer.byteLength(source))
 }
-console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links, images and v10 function evaluation')
+console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links, images, v10 functions and v11 references')
