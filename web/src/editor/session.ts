@@ -141,6 +141,18 @@ function afterSave(body: EditableBody, saved?: EditableBody | null): EditableBod
   return saved && saved.schema_version > body.schema_version ? { ...body, schema_version: saved.schema_version } : body
 }
 
+// The in-flight version is a floor for a potential follow-up write, not
+// the version to put in the undo history when re-opening the editor.
+function authoredBody(body: EditableBody, pending: PendingSave<StoredDraft> | null): EditableBody {
+  const version = pending?.undoVersion
+  if (version === undefined) return body
+  if (!writableVersion(version) || version >= body.schema_version ||
+      body.schema_version !== pending?.submitted.body?.schema_version) {
+    throw new RangeError('Invalid pending draft version')
+  }
+  return { ...body, schema_version: version }
+}
+
 // Apply only local changes to the server's ordered list. An absent ID means removal.
 function mergeExports(draft: EditableBody | null, base: EditableBody | null, latest: EditableBody | null,
   previous: ExportConflict[]) {
@@ -244,15 +256,15 @@ async function prepareStored(record: StoredSession, services: Dependencies, sign
     const receipt = oldRequest ? await services.api.findReceipt(pending.command, signal) : null
     const latest = receipt && await services.api.load(receipt.entry.key, signal)
     signal.throwIfAborted()
-    async function upgrade(draft: StoredDraft) {
+    async function upgrade(draft: StoredDraft, inFlight: StoredSession['pending'] = null) {
       if (draft.body === null) return draft
-      const body = await restoreStoredBody(draft.body)
+      const body = await restoreStoredBody(authoredBody(draft.body, inFlight))
       const validated = services.validateDraft ? await services.validateDraft(body) : body
-      return { ...draft, body: currentBody(validated) }
+      return { ...draft, body: afterSave(currentBody(validated), inFlight?.undoVersion ? draft.body : null) }
     }
     if (sent && writableVersion(sent.schema_version)) await services.validateDraft?.(sent)
     const [base, draft, submitted] = await Promise.all([
-      upgrade(record.base), upgrade(record.draft), pending && upgrade(pending.submitted),
+      upgrade(record.base), upgrade(record.draft, pending), pending && upgrade(pending.submitted),
     ])
     signal.throwIfAborted()
     return {
@@ -316,6 +328,11 @@ export class EditorSession {
     return () => { this.listeners.delete(listener) }
   }
   getSnapshot = () => this.state
+
+  bodyForEditing() {
+    const body = this.state.draft?.body
+    return body ? authoredBody(body, this.pendingSave) : null
+  }
 
   savedHeadingEntry(anchor: string): Entry | null {
     const draft = this.state.draft
@@ -697,10 +714,10 @@ export class EditorSession {
       this.publish({ problem: pendingMessage })
       return
     }
-    const undoVersion = this.pendingSave?.undoVersion
+    const authored = this.bodyForEditing()
     this.pendingSave = null
-    if (undoVersion && draft.body && this.base) {
-      const body = afterSave({ ...draft.body, schema_version: undoVersion }, this.base.body)
+    if (authored && authored !== draft.body && this.base) {
+      const body = afterSave(authored, this.base.body)
       const restored = { ...draft, body }
       this.publish({ pending: false, draft: restored, dirty: changed(restored, this.base) })
     } else this.publish({ pending: false })

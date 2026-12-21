@@ -1570,6 +1570,7 @@ test('undo during a v12 save keeps the version after recovery and replays exactl
   editor.changeBody(exported)
   const undone = { ...exported, schema_version: 12 }
   assert.deepEqual(editor.getSnapshot().draft?.body, undone)
+  assert.deepEqual(editor.bodyForEditing(), exported)
   lost.reject(new Error('offline'))
   await saving
   await editor.whenQuiet()
@@ -1578,9 +1579,11 @@ test('undo during a v12 save keeps the version after recovery and replays exactl
   const resumed = session()
   await resumed.open()
   assert.equal(resumed.getSnapshot().pending, true)
+  assert.deepEqual(resumed.bodyForEditing(), exported)
   await resumed.save()
   assert.deepEqual(writes[0], request)
   assert.deepEqual(resumed.getSnapshot().draft?.body, undone)
+  assert.deepEqual(resumed.bodyForEditing(), undone)
   await resumed.save()
   assert.deepEqual(writes[1].payload.body, undone)
   resumed.changeBody(body('追記'))
@@ -1686,6 +1689,33 @@ test('undo to the saved v11 body stays clean when the first v12 write is rejecte
   await editor.save()
   assert.deepEqual(editor.getSnapshot().draft?.body, exported)
   assert.equal(editor.getSnapshot().dirty, false)
+})
+
+test('a corrupt undo version never reaches the editor or replaces a pending request', async () => {
+  const { session, server, storage, api, writes } = fixture()
+  server.latest.body = exported
+  const editor = session()
+  await editor.open()
+  editor.changeBody(report)
+  api.write = async () => {
+    editor.changeBody(exported)
+    throw new Error('offline')
+  }
+  await editor.save()
+  await editor.whenQuiet()
+  const store = storage.handle('tab')
+  const record = await store.read<{ origin: string; pending: { undoVersion: number } }>(update.sessionId)
+  assert.equal(record?.pending.undoVersion, 11)
+  for (const version of [9, 12, 13]) {
+    record.pending.undoVersion = version
+    await store.write(update.sessionId, record.origin, record)
+    const restored = session()
+    await restored.open()
+    assert.equal(restored.getSnapshot().phase, 'error')
+    assert.equal(restored.bodyForEditing(), null)
+    assert.deepEqual(await store.read(update.sessionId), record)
+  }
+  assert.deepEqual(writes, [])
 })
 
 test('redoing the formulas while saving cancels the provisional undo version', async () => {

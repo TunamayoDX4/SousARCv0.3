@@ -219,7 +219,7 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
       輸出「{broken[0].name}」{broken.length > 1 && 'ほか' + (broken.length - 1) + '件'}の範囲が見つかりません。
       「参照」→「輸出一覧」で範囲を再指定するか、輸出を解除してください。
     </div>}
-    {draft && <RichTextEditor active={active} key={historyId} sessionId={historyId} initialBody={draft.body}
+    {draft && <RichTextEditor active={active} key={historyId} sessionId={historyId} initialBody={session.bodyForEditing()}
       linkContext={{ entry: draft.entry, tree }} onDocumentLink={link.follow}
       documentKey={!creating && /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(draft.entry.key)
         ? draft.entry.key : undefined}

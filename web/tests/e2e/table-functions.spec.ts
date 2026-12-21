@@ -6,6 +6,7 @@ import type { EditableBody } from '../../src/reader/types.ts'
 import { button } from './auth-helpers.ts'
 import { article, book, edit, editPath, entry, form, money, postDocument, snapshot, test, tree } from './editor-library.ts'
 import { body, dialog, expression, replace, save, start, tableTab } from './formula-helpers.ts'
+import { replaceBody } from './reference-library.ts'
 
 test.use({ browserName: 'chromium', trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1024, height: 640 } })
 
@@ -52,7 +53,7 @@ test('未保存の別表で先頭一致・一意・未一致時の代替を試�
   await modal.getByLabel('結果列の指定').selectOption('offset')
   await modal.getByLabel('照合方法').selectOption('prefix')
   await modal.getByLabel('取り出し方').selectOption('number')
-  const term = modal.getByLabel('検索語', { exact: true })
+  const term = modal.getByRole('textbox', { name: '検索語', exact: true })
   await term.fill('Ber')
   await insert.click()
   await expect(field).toHaveValue('lookup_row(table("people0000A"), "名前", "Ber", offset(1), "prefix").number()')
@@ -63,11 +64,13 @@ test('未保存の別表で先頭一致・一意・未一致時の代替を試�
   await field.dispatchEvent('compositionend')
   await expect(modal).toBeVisible()
   await term.press('Enter')
+  await expect(term).toHaveValue('Ber\n')
   await term.press('Control+Enter')
   await expect(modal).toBeVisible()
+  await term.fill('Ber')
   await modal.getByLabel('複数一致時').selectOption('unique')
   await modal.getByLabel('未一致時の代替の指定').selectOption('expression')
-  await modal.getByLabel('未一致時の代替', { exact: true }).fill('0')
+  await modal.getByRole('textbox', { name: '未一致時の代替', exact: true }).fill('0')
   await field.selectText()
   await insert.click()
   await expect(output.locator('.formula-error')).toBeVisible()
@@ -101,6 +104,54 @@ test('未保存の別表で先頭一致・一意・未一致時の代替を試�
   await expect(cells.first()).toHaveText('25')
   await cells.first().dblclick()
   await expect(field).toHaveValue(source)
+})
+
+test('初回の表関数保存中に取り消し、再読込後に編集を続けても競合先の式を消さない', async ({ page, library }) => {
+  const { data, cells, field, output } = await setup(page)
+  await replace(data.nth(1), '25')
+  await start(page, cells.first())
+  await field.fill('sum(column(table("people0000A"), 1))')
+  await expect(output).toHaveText('73')
+  await field.press('Control+Enter')
+  await expect(cells.first()).toHaveText('73')
+
+  const other: EditableBody = JSON.parse(readFileSync(
+    new URL('../../../crates/ssdf/tests/fixtures/table-functions.json', import.meta.url), 'utf8'))
+  await replaceBody(page, money.key, other)
+  const path = editPath(money.key)
+  const sent = Promise.withResolvers<void>()
+  const disconnect = Promise.withResolvers<void>()
+  await page.route(library.url + path, async route => {
+    sent.resolve()
+    await disconnect.promise
+    await route.abort()
+  }, { times: 1 })
+  try {
+    await button(form(page), '保存').click()
+    await sent.promise
+    await button(form(page), '取り消し').click()
+    await expect(cells.first()).toHaveText('')
+  } finally {
+    disconnect.resolve()
+  }
+  const retry = button(form(page), '保存を再試行')
+  await expect(retry).toBeEnabled()
+  await expect(form(page)).toContainText('端末に下書き保存済み')
+  await page.reload()
+  await expect(retry).toBeEnabled()
+  await expect(data.nth(1)).toHaveText('25')
+  await replace(data.nth(1), '26')
+  const response = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === path)
+  await retry.click()
+  expect((await response).status()).toBe(409)
+  await button(form(page), '自分の変更を最新版に適用').click()
+  await expect(form(page).getByRole('alert')).toContainText('v12 の本文を上書きできません')
+  await expect(data.nth(1)).toHaveText('26')
+  await expect(button(form(page), '保存')).toBeDisabled()
+  await button(form(page), 'サーバーの最新版を使用').click()
+  await expect(cells.first()).toHaveText('24')
+  await expect(cells.nth(6)).toHaveText('72')
+  expect((await snapshot(page, money.key)).body).toEqual(other)
 })
 
 test('集計6種と逆順の矩形を確認し、現在列・現在行の直前までを動的に参照する', async ({ page, library: _library }) => {
@@ -159,7 +210,7 @@ test('検索語を別のセルから選び、その文字を変更すると結�
   await expect(picker.getByRole('button', { name: /編集中/ })).toBeDisabled()
   await picker.getByRole('button', { name: /データ1行目・1列目.*Beryl/ }).click()
   await expect(picker).toBeHidden()
-  await expect(modal.getByLabel('検索語', { exact: true })).toHaveValue('cell_ref(self, 0, 0).text()')
+  await expect(modal.getByRole('textbox', { name: '検索語', exact: true })).toHaveValue('cell_ref(self, 0, 0).text()')
   await expect(modal.getByLabel('参照する表')).toHaveValue(people)
   await insert.click()
   await expect(field).toHaveValue('lookup_row(table("people0000A"), 0, cell_ref(self, 0, 0).text(), 1).text()')
@@ -227,7 +278,7 @@ for (const engine of ['firefox', 'webkit'] as const) {
       await modal.getByLabel('検索方向').selectOption('column')
       await modal.getByRole('button', { name: /データ1行目・1列目/ }).click()
       await modal.getByRole('button', { name: /データ2行目・1列目/ }).click()
-      await modal.getByLabel('検索語', { exact: true }).fill('24')
+      await modal.getByRole('textbox', { name: '検索語', exact: true }).fill('24')
       await modal.getByLabel('取り出し方').selectOption('number')
       await insert.click()
       await expect(output).toHaveText('18')
