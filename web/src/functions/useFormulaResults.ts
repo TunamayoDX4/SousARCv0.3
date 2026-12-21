@@ -55,7 +55,8 @@ export function useFormulaResults(body?: DocumentBody<boolean>, key?: string, so
     const timer = window.setTimeout(() => {
       if (!client) return local()
       cancel = client.calculate({ key: request.key, source: request.source }, response => {
-        if (!response.failed) return setLast({ request, response })
+        // A single trial expression has no independent results to recover.
+        if (request.key || !response.failed) return setLast({ request, response })
         // Discard the entire linked snapshot. The local evaluator only sees
         // authored inputs and reports errors on reads of unresolved references.
         setLast(undefined)
