@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs'
 import { tablesIn } from '../../src/functions/values.ts'
 import type { EditableBody } from '../../src/reader/types.ts'
 import { button } from './auth-helpers.ts'
-import { article, edit, editPath, entry, form, money, postDocument, snapshot, test, tree } from './editor-library.ts'
-import { body, dialog, expression, replace, save, start } from './formula-helpers.ts'
+import { article, book, edit, editPath, entry, form, money, postDocument, snapshot, test, tree } from './editor-library.ts'
+import { body, dialog, expression, replace, save, start, tableTab } from './formula-helpers.ts'
 
 test.use({ browserName: 'chromium', trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1024, height: 640 } })
 
@@ -145,6 +145,84 @@ test('集計6種と逆順の矩形を確認し、現在列・現在行の直前�
   await field.press('Control+Enter')
   await expect(cells.nth(4)).toHaveText('5')
 })
+
+test('行列を挿入すると番号は固定し、見出し名・列全体・直前までを再計算する', async ({ page, library: _library }) => {
+  const { cells, data, field, output } = await setup(page)
+  await replace(cells.first(), '7')
+  await replace(cells.nth(3), '3')
+  async function setFormula(n: number, source: string, value: string) {
+    await start(page, cells.nth(n))
+    await field.fill(source)
+    await expect(output).toHaveText(value)
+    await field.press('Control+Enter')
+    await expect(cells.nth(n)).toHaveText(value)
+  }
+  await setFormula(1, 'sum(column(table("people0000A"), "年齢"))', '72')
+  await setFormula(2, 'sum(range(table("people0000A"), 0, 1, 1, 1))', '42')
+  await setFormula(6, 'sum(range(self, 0, column_index(), row_index() - 1, column_index()))', '10')
+  await data.first().click()
+  await tableTab(page, 'テーブル編集').click()
+  await button(form(page), '行を追加').click()
+  await expect(data).toHaveCount(12)
+  await replace(data.nth(4), '8')
+  await expect(cells.nth(1)).toHaveText('80')
+  await expect(cells.nth(2)).toHaveText('32')
+  await data.first().click()
+  await tableTab(page, 'テーブル編集').click()
+  await button(form(page), '列を追加').click()
+  await expect(data).toHaveCount(16)
+  await replace(data.nth(1), '9')
+  await expect(cells.nth(1)).toHaveText('80')
+  await expect(cells.nth(2)).toHaveText('9')
+  await cells.first().click()
+  await tableTab(page, 'テーブル編集').click()
+  await button(form(page), '行を追加').click()
+  await expect(cells).toHaveCount(15)
+  await replace(cells.nth(3), '17')
+  await expect(cells.nth(9)).toHaveText('27')
+  await save(page)
+  await page.reload()
+  await expect(cells.nth(9)).toHaveText('27')
+  await expect(cells.nth(1)).toHaveText('80')
+  await expect(cells.nth(2)).toHaveText('9')
+})
+
+for (const engine of ['firefox', 'webkit'] as const) {
+  test(`${engine} で列検索と集計を組み合わせ、プレビューと保存した結果を照合する`, async ({ page, library, playwright }) => {
+    const browser = await playwright[engine].launch()
+    try {
+      const context = await browser.newContext({ ignoreHTTPSErrors: true })
+      await context.addCookies(await page.context().cookies())
+      const tab = await context.newPage()
+      await tab.goto(library.url)
+      await expect(article(tab, book.title)).toHaveAttribute('aria-busy', 'false')
+      const { people, cells, modal, field, insert, output } = await setup(tab)
+      await start(tab, cells.first())
+      await button(modal, '条件検索').click()
+      await modal.getByLabel('参照する表').selectOption(people)
+      await modal.getByLabel('検索方向').selectOption('column')
+      await modal.getByRole('button', { name: /データ1行目・1列目/ }).click()
+      await modal.getByRole('button', { name: /データ2行目・1列目/ }).click()
+      await modal.getByLabel('検索語', { exact: true }).fill('24')
+      await modal.getByLabel('取り出し方').selectOption('number')
+      await insert.click()
+      await expect(output).toHaveText('18')
+      await field.press('End')
+      await field.pressSequentially(' + ')
+      await button(modal, '集計').click()
+      await modal.getByRole('button', { name: /データ1行目・2列目/ }).click()
+      await insert.click()
+      await expect(output).toHaveText('90')
+      await field.press('Control+Enter')
+      await expect(cells.first()).toHaveText('90')
+      await save(tab)
+      await button(form(tab), '閲覧に戻る').click()
+      await expect(article(tab, money.title).getByRole('table').nth(1).locator('td').first()).toHaveText('90')
+    } finally {
+      await browser.close()
+    }
+  })
+}
 
 test('狭い画面でページをまたいで範囲を選び、番号を修正し、選び直す', async ({ page, library: _library }) => {
   const { people, cells, modal, field, insert } = await setup(page, true)
