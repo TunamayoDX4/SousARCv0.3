@@ -65,6 +65,7 @@ async function loadWire() {
     initSync(options: { module: Uint8Array }): unknown
     decode(kind: string, bytes: Uint8Array): unknown
     encode_write(kind: string, value: unknown): Uint8Array
+    range_basis(document: string, body: unknown, target: unknown): string
   }
   bindings.initSync({ module: await readFile(new URL('sousarc_ssdf_bg.wasm', moduleUrl)) })
   return bindings

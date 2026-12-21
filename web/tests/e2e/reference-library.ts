@@ -66,3 +66,16 @@ export async function seedReferences(page: Page, sourceKey = life.key, writeDest
   if (writeDestination) await replaceBody(page, money.key, destination)
   return { source, destination, imported, retrieved, snippet, anchor, table, index }
 }
+
+export async function seedLinkedInputs(page: Page) {
+  const load = (name: string): EditableBody => JSON.parse(readFileSync(
+    new URL('../../../crates/ssdf/tests/fixtures/' + name + '.json', import.meta.url), 'utf8'))
+  const source = load('table-functions')
+  source.schema_version = 13
+  source.metadata!.exports![0].target = { kind: 'cell', table: 'report0000A', key: 'totalCell0A' }
+  const reader: EditableBody = JSON.parse(JSON.stringify(load('linked-inputs'))
+    .replaceAll('01900123-4567-7000-8000-000000000002', life.key))
+  await replaceBody(page, life.key, source)
+  await replaceBody(page, money.key, reader)
+  return { source, reader }
+}

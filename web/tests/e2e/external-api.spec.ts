@@ -7,7 +7,7 @@ import type { LibraryCommand, LibraryResult } from '../../src/reader/libraryApi.
 import type { DocumentDescriptions, DocumentHeader, EditableBody, Entry, Hit, SaveReceipt, TableCell } from '../../src/reader/types.ts'
 import { account, button, chooseAccountAction, heading, userMenuButton, userOptions } from './auth-helpers.ts'
 import { book, life, money, owner, read, snapshot, test as libraryTest, wire } from './editor-library.ts'
-import { displayNumber, expression, replaceBody, seedReferences, seedTableImport, sourceText } from './reference-library.ts'
+import { displayNumber, expression, replaceBody, seedLinkedInputs, seedReferences, seedTableImport, sourceText } from './reference-library.ts'
 
 const api = '/api/v1'
 const external = api + '/external'
@@ -1146,4 +1146,38 @@ test('展開指定でだけ別の本の語と関数の表示値を利用し、�
     expect(narrowResult.structuredContent.diagnostics).toEqual(denied.diagnostics)
     expect(JSON.stringify(narrowResult)).not.toContain(sourceText)
   })
+})
+
+test('v13 の文中参照と依存式を REST と MCP の展開と検索で照合する', async ({ page, client, library }) => {
+  await seedLinkedInputs(page)
+  const { token } = await issue(page, library.url, 'inline-references', bookTarget, true)
+  const headers = bearer(token)
+  const { handle } = await resolve(client, headers, { key: money.key })
+  const path = documentPath(handle)
+  const original = await client.get(path + '/export', { headers })
+  expect(await original.text()).not.toContain('合計は72です。')
+  const params = { resolution: 'resolved' }
+  const rest = await client.get(path + '/export', { headers, params })
+  expectStatus(rest, 200)
+  const md = await rest.text()
+  expect(md).toContain('合計は72です。')
+  expect(md).toContain('>73<')
+  expect(md).not.toMatch(/cell_ref|Beryl/)
+  const { rpc, call } = mcpCalls(client)
+  const reply = await rpc<{ content: { text: string }[] }>(token, 'tools/call', {
+    name: 'get_document', arguments: { ...params, handle },
+  })
+  expect(reply.result!.content[0].text).toBe(md)
+  const annotated = await json<{ sources: { node_handle: string }[] }>(await client.get(path + '/export',
+    { headers, params: { ...params, format: 'annotated' } }))
+  expect(annotated.sources.map(s => s.node_handle)).toEqual(['inline0000A', 'lookup0000A'])
+  for (const [query, keys] of [['72', ['inline0000A', 'lookup0000A']], ['73', ['result0000A']]] as const) {
+    const data = { ...cellSearch, ...params, book: book.key, query }
+    const result = await json<SearchResult>(await client.fetch(external + '/search', { method: 'QUERY', headers, data }))
+    const viaMcp = await call<SearchResult>(token, 'search', data)
+    for (const response of [result, viaMcp]) {
+      const matches = response.node_hits.filter(hit => hit.document_key === money.key && hit.snippet === query)
+      expect(matches.map(hit => hit.node_handle)).toEqual(expect.arrayContaining([...keys]))
+    }
+  }
 })
