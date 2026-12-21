@@ -77,7 +77,14 @@ function TextRange({ index, parent, children, target, change }: {
   }
   return <>
     <label>原文（文字を選択）
-      <textarea ref={field} readOnly rows={7} value={display.display} onSelect={event => {
+      <textarea ref={field} readOnly rows={7} value={display.display} onKeyDown={event => {
+        // Some browsers select the whole dialog from a read-only text area.
+        if (!event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
+          event.key.toLowerCase() === 'a') {
+          event.preventDefault()
+          event.currentTarget.select()
+        }
+      }} onSelect={event => {
         const { selectionStart: from, selectionEnd: to } = event.currentTarget
         setSelection({ from, to })
         if (initial && from !== to && (from !== initial.from || to !== initial.to)) change()
