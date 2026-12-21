@@ -20,3 +20,10 @@ Web の参照元と Book 健全性は保存済みの原文を対象とし、ブ�
 - 編集側の `selectionTarget(state)` は段落・通常セルの選択文字列を range、複数セルを rect、セル内のカーソルを cell、表ノードを table とする。第2引数に `line`（この行）、`row`、`rect`、`cell`、`table`、`blocks`、`range` も指定できる。`selectionGridProposal(state, "row" | "rect")` が返す `expanded` が真なら、拡大した `area`（0始まり、両端を含む）を人向けの行・列番号で示し、確認後だけ target を採用する。未確認の拡大は selectionTarget から返さない。
 - `selectedReference` は AnyReferenceNode。挿入可能性の判定とトランザクション生成は `referenceDestination(state,replace,inline)` と `authorReference(state,ref,replace,inline)` を使う。第三・第四引数の inline は省略時 false。表と文の選択の共通処理は [gridTarget](../../web/src/references/gridTarget.ts) と [rangeTarget](../../web/src/references/rangeTarget.ts) にある。
 - [Web の WASM 呼出](../../web/src/wasm.ts)の `rangeBasis(documentKey,body,target)` が取寄の照合値を返す。`createReferenceSession(documentKey,body,refs)` は挿入位置別の結果、`createCalculationSession(documentKey,body,key?,source?)` は式の評価と試算を担当する。同じ版の依存文書を使う。step の needed が空になれば、それぞれ results と evaluation から値を取得できる。表示用のキーは毎回作り、原文の選択や保存に使わない。
+
+## 参照元と Book 健全性の照会
+
+どちらも Web のログイン中に行う QUERY。型と取得処理は [inspection.ts](../../web/src/references/inspection.ts)。初回は offset を 0、limit を 50 とし、1〜100件に変更できる。次は offset に items の件数を足し、前の応答の version も送る。409 では古い行を破棄して先頭から読み直す。利用箇所への移動時にも版と権限を再確認する。閲覧を拒否されたら直前の一覧も隠す。
+
+- `/api/v1/reference-usages` の document は輸出や取寄の対象文書。kind で import と retrieve を切り替える。export_id の指定時は該当する輸入に絞る。documents は利用文書の数、total は挿入箇所の数。items の anchor は利用文書側の節、key は参照ノード。
+- `/api/v1/reference-health` の book は対象 Book。documents は対象文書数、unchecked は処理上限などで検査を終えられなかった文書数、total は未確認を含む検出項目数。category を broken（参照切れなど）、formula（計算エラー）、empty（空）、unchecked（未確認）に分ける。items の anchor と key は利用側。読める式が問題なら source に元文書と節・セルのキーが入る。

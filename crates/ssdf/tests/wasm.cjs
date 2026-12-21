@@ -3,7 +3,7 @@ const { readdirSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 
 const scratch = process.argv[2]
-const { analyze_overview, decode, encode_write, evaluate_functions, preview_function, ReferenceSession, summary_units, validate_draft_body } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
+const { range_basis, analyze_overview, decode, encode_write, evaluate_functions, preview_function, ReferenceSession, summary_units, validate_draft_body } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
 const fixtures = join(scratch, 'fixtures')
 const wire = (name) => readFileSync(join(fixtures, `${name}.msgpack`))
 const expected = (name) => JSON.parse(readFileSync(join(fixtures, `${name}.json`), 'utf8'))
@@ -481,4 +481,61 @@ for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.re
     assert.throws(() => encode_write('update', { ...expected('writes/table-functions-update'), body: invalid }))
   }
 }
-console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links, images, v10 functions, v11 references and v12 lookups and aggregates')
+
+{
+  const key = '01900123-4567-7000-8000-000000000001'
+  const body = JSON.parse(readFileSync(join(__dirname, 'fixtures/linked-inputs.json'), 'utf8'))
+  const inline = body['doc-root'].children[0].children[1]
+  const source = { key: inline.ref.document, title: '集計元', version: '1', body: expected('writes/table-functions-body') }
+  source.body.schema_version = 13
+  source.body.metadata.exports[0].target = { kind: 'cell', table: 'report0000A', key: 'totalCell0A' }
+  const snapshot = structuredClone(body)
+  assert.deepEqual(validate_draft_body(body), body)
+  assert.equal(evaluate_functions(body).result0000A.kind, 'error')
+  for (const [age, sum, plusOne] of [['24', '72', '73'], ['25', '73', '74']]) {
+    source.body['doc-root'].children[0].body.rows[1].cols[1].children[0].children[0].text = age
+    const display = new ReferenceSession(key, body, [inline])
+    assert.deepEqual(display.step([]).needed, [source.key])
+    const result = display.step([source]).results[inline.key]
+    assert.equal(result.inlines[0].text, sum)
+    assert.deepEqual(result.blocks, [])
+    display.free()
+    const calc = ReferenceSession.calculation(key, body)
+    assert.deepEqual(calc.step([]).needed, [source.key])
+    assert.equal(calc.step([source]).evaluation.results.result0000A.text, plusOne)
+    calc.free()
+  }
+  const preview = ReferenceSession.calculation(key, body, 'result0000A', 'sum(column(self, 0))')
+  assert.deepEqual(preview.step([]).needed, [source.key])
+  const evaluation = preview.step([source]).evaluation
+  assert.equal(evaluation.languageVersion, 2)
+  assert.equal(evaluation.results.result0000A.text, '73')
+  preview.free()
+  const denied = ReferenceSession.calculation(key, body)
+  assert.deepEqual(denied.step([]).needed, [source.key])
+  assert.match(denied.step([{ key: source.key }]).evaluation.results.result0000A.message, /参照先を利用できません/)
+  denied.free()
+  assert.deepEqual(body, snapshot)
+  const target = { kind: 'range', parent: 'Cell000009A',
+    start: { key: 'Cell000008A', offset: 1 }, end: { key: 'Cell000008A', offset: 4 } }
+  const basis = range_basis(source.key, source.body, target)
+  assert.match(basis, /^[0-9a-f]{64}$/)
+  inline.ref = { kind: 'retrieve', document: source.key, target, basis }
+  const read = () => {
+    const session = new ReferenceSession(key, body, [inline])
+    assert.deepEqual(session.step([]).needed, [source.key])
+    const result = session.step([source]).results[inline.key]
+    session.free()
+    return result
+  }
+  assert.equal(read().inlines[0].text, 'ery')
+  source.body['doc-root'].children[0].body.rows[1].cols[0].children[0].text = 'BerylBeryl'
+  assert.equal(read().issue, 'reselect')
+  assert.equal(read().title, undefined)
+  const write = () => encode_write('update', { ...expected('writes/table-functions-update'), body })
+  assert.ok(write().length)
+  delete inline.ref.basis
+  assert.throws(write)
+  assert.throws(() => validate_draft_body(body))
+}
+console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links, images and SSDF v10–v13 calculations and references')

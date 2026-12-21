@@ -1,0 +1,35 @@
+{
+  "schema_version": 13,
+  "doc-root": {
+    "type": "section",
+    "anchor": "reader0000A",
+    "heading": { "level": 1, "title": "遠征の記録" },
+    "children": [
+      {
+        "type": "paragraph",
+        "key": "line000000A",
+        "children": [
+          { "type": "text", "key": "label00000A", "text": "合計は" },
+          { "type": "inline_reference", "key": "inline0000A", "ref": {
+            "kind": "import", "document": "01900123-4567-7000-8000-000000000002", "export_id": "01900123-4567-7000-8000-000000000003"
+          } },
+          { "type": "text", "key": "unit000000A", "text": "です。" }
+        ]
+      },
+      {
+        "type": "table",
+        "header": { "metadata": { "key": "scores0000A", "display_name": "加算後" }, "settings": {} },
+        "body": { "rows": [
+          { "type": "table_row", "key": "inputs0000A", "cols": [
+            { "type": "table_cell", "key": "source0000A", "children": [
+              { "type": "inline_reference", "key": "lookup0000A", "ref": {
+                "kind": "import", "document": "01900123-4567-7000-8000-000000000002", "export_id": "01900123-4567-7000-8000-000000000003"
+              } }
+            ] },
+            { "type": "function_cell", "key": "result0000A", "formula": { "language_version": 1, "source": "cell_ref(self, 0, 0).number() + 1" } }
+          ] }
+        ] }
+      }
+    ]
+  }
+}
