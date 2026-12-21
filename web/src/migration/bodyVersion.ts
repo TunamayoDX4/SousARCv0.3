@@ -1,7 +1,7 @@
 import type { EditableBody } from '../reader/types.ts'
 
 export function writableVersion(version: unknown) {
-  return version === 10 || version === 11 || version === 12
+  return version === 10 || version === 11 || version === 12 || version === 13
 }
 
 // Unknown requests must stay on disk. Only the old 1–9 formats may be

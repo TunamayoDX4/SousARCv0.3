@@ -70,6 +70,7 @@ export interface ReferenceResult {
 }
 
 export interface ReferenceStep {
+  evaluation?: import('../functions/values.ts').Evaluation
   needed: string[]
   results: Record<string, ReferenceResult>
 }

@@ -266,6 +266,7 @@ impl Target {
       || matches!(self, Self::Row { .. } | Self::Rect { .. })
   }
   fn validate(&self) -> Result<()> {
+    super::grid_target::validate(self)?;
     match self {
       Self::Cell { table, key } => {
         NodeKey::try_from(table.as_str())?;

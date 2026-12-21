@@ -1,0 +1,271 @@
+//! Resolve a value in its original document. This is also the input path for
+//! ordinary cells read by a formula. No host I/O is performed by the evaluator.
+use super::super::{
+  Cell, formula::Evaluation, grid_target, range_target, target,
+};
+use super::*;
+
+pub(super) struct Content {
+  pub nodes: Vec<Inline>,
+  pub document: Uuid,
+  pub anchor: String,
+}
+
+pub(super) struct Values<'a> {
+  session: &'a Resolver,
+  path: Vec<(Uuid, NodeKey)>,
+  pub visits: usize,
+  pub uses_root: bool,
+  copies: Budget,
+  pub images: HashMap<NodeKey, (Uuid, NodeKey)>,
+  serial: u64,
+  reserved: Option<HashSet<NodeKey>>,
+  pub failure: Option<(Uuid, NodeKey, Issue)>,
+}
+
+impl<'a> Values<'a> {
+  pub fn new(session: &'a Resolver) -> Self {
+    Self {
+      session,
+      path: Vec::new(),
+      visits: 0,
+      uses_root: false,
+      copies: Budget(MAX_BYTES * 2),
+      images: HashMap::new(),
+      serial: u64::MAX,
+      reserved: None,
+      failure: None,
+    }
+  }
+
+  fn source(&self, id: Uuid) -> Result<&'a Snapshot, Issue> {
+    match self.session.sources.get(&id) {
+      Some(Ok(source)) => Ok(source),
+      Some(Err(issue)) => Err(*issue),
+      None => {
+        self.session.request_inline(id);
+        Err(Issue::Limit)
+      }
+    }
+  }
+
+  pub fn evaluate(
+    &mut self,
+    id: Uuid,
+    preview: Option<(NodeKey, &str)>,
+    wanted: Option<&HashSet<NodeKey>>,
+  ) -> Result<Evaluation, Issue> {
+    let doc = self.source(id)?.document()?;
+    Ok(doc.0.evaluate_linked(
+      preview,
+      wanted,
+      &mut |_, nodes| {
+        self.expand(id, nodes).map_err(|e| e.message())
+      },
+    ))
+  }
+
+  pub fn formula(
+    &mut self,
+    id: Uuid,
+    key: NodeKey,
+  ) -> Result<Vec<Inline>, Issue> {
+    let source = self.source(id)?;
+    let result = if source.has_inputs() {
+      let evaluated =
+        self.evaluate(id, None, Some(&HashSet::from([key])))?;
+      formula_value(&evaluated.results, key)
+    } else {
+      formula_value(source.formulas(), key)
+    };
+    if let Err(issue) = result {
+      self.failure.get_or_insert((id, key, issue));
+    }
+    result
+  }
+
+  // An image that travels through .inner() must still resolve to its
+  // original document and node. The transient ids never enter SSDF.
+  fn annotate(&mut self, id: Uuid, nodes: &mut [Inline]) {
+    for node in nodes {
+      if let Inline::Image(image) = node
+        && let Some(key) = image.key
+      {
+        let reserved = self.reserved.get_or_insert_with(|| {
+          let mut handles = HashSet::new();
+          for source in self
+            .session
+            .sources
+            .values()
+            .filter_map(|s| s.as_ref().ok())
+          {
+            if let Ok(doc) = source.document() {
+              doc.reserve_image_handles(&mut handles);
+            }
+          }
+          handles
+        });
+        let marker = loop {
+          let marker = NodeKey(self.serial.to_be_bytes());
+          self.serial -= 1;
+          if !reserved.contains(&marker) {
+            break marker;
+          }
+        };
+        self.images.insert(marker, (id, key));
+        image.key = Some(marker);
+      }
+    }
+  }
+
+  fn expand(
+    &mut self,
+    id: Uuid,
+    nodes: &[Inline],
+  ) -> Result<Vec<Inline>, Issue> {
+    if !self.copies.charge(nodes) {
+      return Err(Issue::Limit);
+    }
+    let mut out = Vec::with_capacity(nodes.len());
+    for node in nodes {
+      if let Inline::Reference {
+        key: Some(key),
+        spec,
+      } = node
+      {
+        let result = self.reference(id, *key, spec, 0)?;
+        out.extend(result.nodes);
+      } else {
+        let mut node = node.clone();
+        self.annotate(id, std::slice::from_mut(&mut node));
+        out.push(node);
+      }
+    }
+    Ok(out)
+  }
+
+  pub fn reference(
+    &mut self,
+    owner: Uuid,
+    key: NodeKey,
+    spec: &Reference,
+    depth: usize,
+  ) -> Result<Content, Issue> {
+    if self.path.contains(&(owner, key)) {
+      return Err(Issue::Cycle);
+    }
+    self.visits += 1;
+    if self.visits > MAX_VISITS
+      || self.path.len() + depth >= MAX_DEPTH
+    {
+      return Err(Issue::Limit);
+    }
+    self.path.push((owner, key));
+    let result = self.resolve(owner, spec);
+    self.path.pop();
+    result
+  }
+
+  fn resolve(
+    &mut self,
+    owner: Uuid,
+    spec: &Reference,
+  ) -> Result<Content, Issue> {
+    let document = destination(owner, spec);
+    self.uses_root |= document == self.session.root;
+    let doc =
+      self.source(document)?.document().map_err(|_| {
+        if matches!(spec, Reference::Import { .. }) {
+          Issue::MissingExport
+        } else {
+          Issue::MissingTarget
+        }
+      })?;
+    let (target, basis) = match spec {
+      Reference::Import { export_id, .. } => (
+        doc
+          .export_target(export_id)
+          .ok_or(Issue::MissingExport)?,
+        None,
+      ),
+      Reference::Retrieve { target, basis, .. } => {
+        (target, basis.as_ref())
+      }
+      _ => return Err(Issue::Incompatible),
+    };
+    let (nodes, anchor) = match target {
+      Target::Range { .. } => {
+        if let Some(expected) = basis
+          && doc.range_basis(document, target).as_ref()
+            != Some(expected)
+        {
+          return Err(Issue::Reselect);
+        }
+        let (nodes, anchor) =
+          range_target::select(&doc.0.root, target)
+            .ok_or(Issue::Reselect)?;
+        (self.expand(document, &nodes)?, anchor.into())
+      }
+      Target::Cell { table, .. } => {
+        let blocks = target::table(&doc.0.root, table)
+          .ok_or(Issue::MissingTarget)?;
+        let cell = grid_target::cell(&blocks[0], target)
+          .ok_or(Issue::MissingTarget)?;
+        let nodes = match cell {
+          Cell::Inline { children, .. } => {
+            self.expand(document, children)?
+          }
+          Cell::Function { key: Some(key), .. } => {
+            let mut nodes = self.formula(document, *key)?;
+            if !self.copies.charge(&nodes) {
+              return Err(Issue::Limit);
+            }
+            // Rich formula results can have both local and remote origins.
+            for node in &mut nodes {
+              if let Inline::Image(image) = node
+                && !image
+                  .key
+                  .is_some_and(|k| self.images.contains_key(&k))
+              {
+                self.annotate(
+                  document,
+                  std::slice::from_mut(node),
+                );
+              }
+            }
+            nodes
+          }
+          _ => return Err(Issue::MissingTarget),
+        };
+        (nodes, table.clone())
+      }
+      _ => return Err(Issue::Incompatible),
+    };
+    Ok(Content {
+      nodes,
+      document,
+      anchor,
+    })
+  }
+}
+
+pub(super) fn formula_value(
+  values: &FormulaResults,
+  key: NodeKey,
+) -> Result<Vec<Inline>, Issue> {
+  values.displayed(key).ok_or_else(|| {
+    let msg = values.error_message(key);
+    [
+      Issue::Unavailable,
+      Issue::Cycle,
+      Issue::MissingExport,
+      Issue::MissingTarget,
+      Issue::Incompatible,
+      Issue::Reselect,
+      Issue::Limit,
+    ]
+    .into_iter()
+    .find(|i| Some(i.message()) == msg)
+    .unwrap_or(Issue::Formula)
+  })
+}

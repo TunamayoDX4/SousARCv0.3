@@ -22,6 +22,7 @@ use std::{
   num::NonZeroU32,
 };
 use table::{TableBody, TableHeader};
+#[cfg(test)]
 use target::target_blocks;
 use uuid::Uuid;
 
@@ -790,8 +791,7 @@ impl Body {
       );
       ensure!(
         !check_targets
-          || target_blocks(&self.root, &export.target)
-            .is_some(),
+          || target::valid(&self.root, &export.target),
         "invalid SSDF export target"
       );
     }
@@ -854,9 +854,6 @@ impl Body {
             .any(|e| e.target.partial())),
       "partial references require SSDF v13"
     );
-    if let Some(exports) = self.exports() {
-      self.validate_exports(exports, validate_text)?;
-    }
     let mut ids = HashSet::new();
     self.root.visit_tables(&mut |header, body| {
       if validate_text {
@@ -868,6 +865,10 @@ impl Body {
         &mut body.rows,
       )
     })?;
+    // A subset selector may rely on validated spans and identities.
+    if let Some(exports) = self.exports() {
+      self.validate_exports(exports, validate_text)?;
+    }
     Ok(())
   }
 }

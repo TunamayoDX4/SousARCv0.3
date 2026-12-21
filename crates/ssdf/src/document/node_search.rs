@@ -20,9 +20,18 @@ pub struct SearchText {
 pub fn searchable_nodes(
   document: &Document,
 ) -> Vec<SearchText> {
+  with_groups(document, &Groups::default())
+}
+
+type Groups = std::collections::HashMap<NodeKey, NodeKey>;
+pub(super) fn with_groups(
+  document: &Document,
+  groups: &Groups,
+) -> Vec<SearchText> {
   let mut nodes = Vec::new();
   document.0.root.search(
     "",
+    groups,
     &mut |field, anchor, key, text, readings| {
       nodes.push(SearchText {
         field,
@@ -82,22 +91,47 @@ fn search_inline(
   children: &[Inline],
   section: &str,
   key: Option<NodeKey>,
+  groups: &Groups,
   visit: &mut Visitor<'_>,
 ) {
   let mut start = 0;
+  let mut current = key;
   for (index, child) in children.iter().enumerate() {
-    if let Inline::Image(image) = child {
+    let boundary = matches!(
+      child,
+      Inline::Image(_) | Inline::Reference { .. }
+    );
+    let group = if groups.is_empty() {
+      key
+    } else {
+      groups
+        .get(&super::external::inline_key(child))
+        .copied()
+        .or(key)
+    };
+    if boundary || group != current {
       search_inline_text(
         &children[start..index],
         section,
-        key,
+        current,
         visit,
       );
-      search_image(image, section, visit);
-      start = index + 1;
+      start = index;
+      current = group;
+    }
+    if boundary {
+      if let Inline::Image(image) = child {
+        search_image(image, section, visit);
+      }
+      start += 1;
     }
   }
-  search_inline_text(&children[start..], section, key, visit);
+  search_inline_text(
+    &children[start..],
+    section,
+    current,
+    visit,
+  );
 }
 
 fn search_inline_text(
@@ -135,7 +169,12 @@ fn search_image(
 }
 
 impl Block {
-  fn search(&self, section: &str, visit: &mut Visitor<'_>) {
+  fn search(
+    &self,
+    section: &str,
+    groups: &Groups,
+    visit: &mut Visitor<'_>,
+  ) {
     match self {
       Self::Section {
         anchor,
@@ -153,11 +192,11 @@ impl Block {
           Vec::new(),
         );
         for block in children {
-          block.search(&section, visit);
+          block.search(&section, groups, visit);
         }
       }
       Self::Paragraph { key, children } => {
-        search_inline(children, section, *key, visit);
+        search_inline(children, section, *key, groups, visit);
       }
       Self::Reference { .. } | Self::HorizontalRule { .. } => {}
       Self::Image(image) => search_image(image, section, visit),
@@ -176,7 +215,7 @@ impl Block {
       }
       Self::Quote { children, .. } => {
         for block in children {
-          block.search(section, visit);
+          block.search(section, groups, visit);
         }
       }
       Self::Collapse {
@@ -201,13 +240,13 @@ impl Block {
           );
         }
         for block in children {
-          block.search(section, visit);
+          block.search(section, groups, visit);
         }
       }
       Self::List { children, .. } => {
         for ListItem::ListItem { children, .. } in children {
           for block in children {
-            block.search(section, visit);
+            block.search(section, groups, visit);
           }
         }
       }
@@ -235,7 +274,9 @@ impl Block {
         for cell in body.cells() {
           match cell {
             Cell::Inline { key, children, .. } => {
-              search_inline(children, section, *key, visit)
+              search_inline(
+                children, section, *key, groups, visit,
+              )
             }
             Cell::Function { key, formula, .. } => {
               visit(

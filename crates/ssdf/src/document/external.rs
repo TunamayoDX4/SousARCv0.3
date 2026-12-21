@@ -514,3 +514,63 @@ pub(crate) fn section(
     },
   )
 }
+
+pub(super) fn inline_key(node: &Inline) -> NodeKey {
+  Node::Inline(node).descriptor().0
+}
+
+impl Document {
+  /// Visit the authored formula cells, including closed and unreferenced tables.
+  pub fn visit_formulas(
+    &self,
+    mut visit: impl FnMut(String, String),
+  ) {
+    fn walk(
+      n: Node<'_>,
+      anchor: Option<NodeKey>,
+      visit: &mut impl FnMut(String, String),
+    ) {
+      let anchor = match n {
+        Node::Block(Block::Section { anchor, .. }) => *anchor,
+        Node::Cell(Cell::Function {
+          key: Some(key), ..
+        }) => {
+          visit(
+            anchor.expect("root is a section").into(),
+            (*key).into(),
+          );
+          return;
+        }
+        Node::Inline(_)
+        | Node::Cell(_)
+        | Node::Block(Block::Paragraph { .. }) => return,
+        _ => anchor,
+      };
+      for child in n.children() {
+        walk(child, anchor, visit);
+      }
+    }
+    walk(Node::Block(&self.0.root), None, &mut visit)
+  }
+
+  pub(super) fn reserve_image_handles(
+    &self,
+    reserved: &mut HashSet<NodeKey>,
+  ) {
+    fn walk(n: Node<'_>, reserved: &mut HashSet<NodeKey>) {
+      match n {
+        Node::Block(Block::Image(_))
+        | Node::Inline(Inline::Image(_)) => {
+          reserved.insert(n.descriptor().0);
+        }
+        Node::Inline(_) => {}
+        _ => {
+          for child in n.children() {
+            walk(child, reserved);
+          }
+        }
+      }
+    }
+    walk(Node::Block(&self.0.root), reserved)
+  }
+}

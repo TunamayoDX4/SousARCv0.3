@@ -1,7 +1,7 @@
 import type { DocumentBody, EditableBody } from './reader/types.ts'
 import type { Evaluation } from './functions/values.ts'
-import type { ReferenceNode } from './references/types.ts'
-import init, { ReferenceSession, analyze_overview, decode as decodeWasm, encode_write, evaluate_functions, preview_function, summary_units, validate_draft_body } from './generated/sousarc_ssdf.js'
+import type { AnyReferenceNode, RangeTarget } from './references/types.ts'
+import init, { range_basis, ReferenceSession, analyze_overview, decode as decodeWasm, encode_write, evaluate_functions, preview_function, summary_units, validate_draft_body } from './generated/sousarc_ssdf.js'
 import { overviewProblem, summaryProblem } from './descriptions.ts'
 
 export interface OverviewAnalysis {
@@ -30,9 +30,14 @@ export async function validateDraftBody(body: EditableBody): Promise<EditableBod
   return validate_draft_body(body)
 }
 
-export async function createReferenceSession(documentKey: string, body: EditableBody, refs: ReferenceNode[]) {
+export async function createReferenceSession(documentKey: string, body: EditableBody, refs: AnyReferenceNode[]) {
   await load()
   return new ReferenceSession(documentKey, body, refs)
+}
+
+export async function createCalculationSession(documentKey: string, body: EditableBody, key?: string, source?: string) {
+  await load()
+  return ReferenceSession.calculation(documentKey, body, key, source)
 }
 
 export async function evaluateFunctions(body: DocumentBody<boolean>, key?: string, source?: string): Promise<Evaluation> {
@@ -70,4 +75,9 @@ export async function measureDescription(kind: DescriptionKind, source: string):
   if (kind === 'summary') return { units: summary_units(source), html: '' }
   const { html, units }: OverviewAnalysis = analyze_overview(source)
   return { html, units }
+}
+
+export async function rangeBasis(documentKey: string, body: EditableBody, target: RangeTarget): Promise<string> {
+  await load()
+  return range_basis(documentKey, body, target)
 }

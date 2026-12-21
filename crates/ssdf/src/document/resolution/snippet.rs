@@ -71,6 +71,12 @@ pub(super) fn dependencies(
         follow(block);
         uncertain = true;
       }
+      Part::Leaf(
+        block @ (Block::Paragraph { .. } | Block::Table { .. }),
+      ) if space.section > 0 && super::has_inline(block) => {
+        follow(block);
+        uncertain = true;
+      }
       _ if uncertain || space.section == 0 => {}
       Part::Title(title) => space.body(title, false),
       Part::Leaf(block) => match block {
@@ -178,43 +184,49 @@ impl Render<'_> {
   ) -> Result<Result<Vec<Block>, Issue>> {
     let mut excerpt = Excerpt::new(opts, &source.title);
     let mut error = None;
-    visit(selected.blocks, opts, self.purpose(), &mut |part| {
-      if excerpt.full() {
-        excerpt.truncated = true;
-        return false;
-      }
-      match part {
-        Part::Heading(heading) => excerpt.heading(heading),
-        Part::Title(title) => excerpt.body(title, false),
-        Part::Leaf(
-          block @ (Block::Reference { .. }
-          | Block::Table { .. }),
-        ) => {
-          if excerpt.section == 0 {
-            excerpt.truncated = true;
-            return true;
-          }
-          let copies = match self.copy(
-            std::slice::from_ref(block),
-            document,
-            site,
-            true,
-            nesting,
-          ) {
-            Ok(Ok(copies)) => copies,
-            failed => {
-              error = Some(failed);
-              return false;
-            }
-          };
-          for block in copies {
-            excerpt.block(&block, self);
-          }
+    visit(
+      selected.selected(),
+      opts,
+      self.purpose(),
+      &mut |part| {
+        if excerpt.full() {
+          excerpt.truncated = true;
+          return false;
         }
-        Part::Leaf(block) => excerpt.block(block, self),
-      }
-      true
-    });
+        match part {
+          Part::Heading(heading) => excerpt.heading(heading),
+          Part::Title(title) => excerpt.body(title, false),
+          Part::Leaf(
+            block @ (Block::Reference { .. }
+            | Block::Table { .. }
+            | Block::Paragraph { .. }),
+          ) => {
+            if excerpt.section == 0 {
+              excerpt.truncated = true;
+              return true;
+            }
+            let copies = match self.copy(
+              std::slice::from_ref(block),
+              document,
+              site,
+              true,
+              nesting,
+            ) {
+              Ok(Ok(copies)) => copies,
+              failed => {
+                error = Some(failed);
+                return false;
+              }
+            };
+            for block in copies {
+              excerpt.block(&block, self);
+            }
+          }
+          Part::Leaf(block) => excerpt.block(block, self),
+        }
+        true
+      },
+    );
     if let Some(error) = error {
       return error;
     }

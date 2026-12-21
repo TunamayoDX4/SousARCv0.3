@@ -21,6 +21,7 @@ use std::{
 };
 use uuid::Uuid;
 
+mod inline;
 mod project;
 mod snippet;
 #[cfg(test)]
@@ -75,6 +76,8 @@ pub enum Issue {
   Limit,
   Empty,
   Formula,
+  Incompatible,
+  Reselect,
 }
 
 impl Issue {
@@ -87,6 +90,8 @@ impl Issue {
       Self::Limit => "参照の展開上限を超えました",
       Self::Empty => "表示する内容がありません",
       Self::Formula => "セルを計算できません",
+      Self::Incompatible => "参照の種類が挿入先と一致しません",
+      Self::Reselect => "範囲を再選択してください",
     }
   }
 }
@@ -103,6 +108,7 @@ struct Snapshot {
   title: String,
   body: Option<Arc<Document>>,
   values: OnceLock<FormulaResults>,
+  inputs: OnceLock<bool>,
 }
 
 impl From<Source> for Snapshot {
@@ -111,6 +117,7 @@ impl From<Source> for Snapshot {
       title: source.title,
       body: source.body,
       values: OnceLock::new(),
+      inputs: OnceLock::new(),
     }
   }
 }
@@ -118,6 +125,15 @@ impl From<Source> for Snapshot {
 impl Snapshot {
   fn document(&self) -> Result<&Document, Issue> {
     self.body.as_deref().ok_or(Issue::Empty)
+  }
+
+  fn has_inputs(&self) -> bool {
+    *self.inputs.get_or_init(|| {
+      self.body.as_deref().is_some_and(|doc| {
+        doc.schema_version() >= 13
+          && contains_inputs(&doc.0.root)
+      })
+    })
   }
 
   fn formulas(&self) -> &FormulaResults {
@@ -128,6 +144,36 @@ impl Snapshot {
         .expect("nonempty source")
         .evaluate_functions()
     })
+  }
+}
+
+fn has_inline(block: &Block) -> bool {
+  let is_ref =
+    |node: &Inline| matches!(node, Inline::Reference { .. });
+  match block {
+    Block::Paragraph { children, .. } => {
+      children.iter().any(is_ref)
+    }
+    Block::Table { body, .. } => body.inlines().any(is_ref),
+    _ => false,
+  }
+}
+
+fn contains_inputs(block: &Block) -> bool {
+  match block {
+    Block::Table { .. } => has_inline(block),
+    Block::Section { children, .. }
+    | Block::Collapse { children, .. }
+    | Block::Box { children, .. }
+    | Block::Quote { children, .. } => {
+      children.iter().any(contains_inputs)
+    }
+    Block::List { children, .. } => children.iter().any(
+      |ListItem::ListItem { children, .. }| {
+        children.iter().any(contains_inputs)
+      },
+    ),
+    _ => false,
   }
 }
 
@@ -149,6 +195,17 @@ pub struct Diagnostic {
   pub issue: Issue,
 }
 
+/// Location of a failed expression in an authorized snapshot. The public
+/// document and search formats continue to expose only the insertion issue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormulaFailure {
+  pub node_handle: String,
+  pub document: Uuid,
+  pub cell: String,
+  pub issue: Issue,
+  pub message: &'static str,
+}
+
 /// Display only. The generated body cannot be passed to a write or cached as SSDF.
 pub struct Resolved {
   root: Uuid,
@@ -156,6 +213,7 @@ pub struct Resolved {
   projection: project::Projection,
   pub sources: Vec<Origin>,
   pub diagnostics: Vec<Diagnostic>,
+  pub formula_failures: Vec<FormulaFailure>,
 }
 
 impl Resolved {
@@ -187,10 +245,13 @@ impl Resolved {
   }
 
   pub fn searchable_nodes(&self) -> Vec<SearchText> {
-    super::searchable_nodes(&self.display)
-      .into_iter()
-      .filter_map(|node| self.projection.search(node))
-      .collect()
+    super::node_search::with_groups(
+      &self.display,
+      &self.projection.inline_groups,
+    )
+    .into_iter()
+    .filter_map(|node| self.projection.search(node))
+    .collect()
   }
 
   pub fn limited(&self) -> bool {
@@ -264,6 +325,16 @@ impl Discovery {
       } => {
         self.schedule(owner, *key, spec, depth, in_snippet);
       }
+      Block::Paragraph { children, .. } => {
+        for node in children {
+          self.scan_inline(owner, node, depth, in_snippet);
+        }
+      }
+      Block::Table { body, .. } => {
+        for node in body.inlines() {
+          self.scan_inline(owner, node, depth, in_snippet);
+        }
+      }
       Block::Section { children, .. }
       | Block::Quote { children, .. }
       | Block::Collapse { children, .. }
@@ -283,6 +354,22 @@ impl Discovery {
     }
   }
 
+  fn scan_inline(
+    &mut self,
+    owner: Uuid,
+    node: &Inline,
+    depth: usize,
+    in_snippet: bool,
+  ) {
+    if let Inline::Reference {
+      key: Some(key),
+      spec,
+    } = node
+    {
+      self.schedule(owner, *key, spec, depth, in_snippet);
+    }
+  }
+
   fn follow(&mut self, edge: &Request, source: &Snapshot) {
     if edge.depth >= MAX_DEPTH {
       return;
@@ -294,7 +381,7 @@ impl Discovery {
       Reference::Index { .. } => {}
       Reference::Snippet(opts) => {
         snippet::dependencies(
-          selection.blocks,
+          selection.selected(),
           opts,
           &source.title,
           self.purpose,
@@ -309,7 +396,7 @@ impl Discovery {
         );
       }
       _ if !selection.heading_only => {
-        for block in selection.blocks {
+        for block in selection.selected() {
           self.scan(
             edge.document,
             block,
@@ -332,8 +419,19 @@ fn destination(owner: Uuid, spec: &Reference) -> Uuid {
 
 struct Selection<'a> {
   blocks: &'a [Block],
+  subset: Option<Box<Block>>,
   anchor: Option<String>,
   heading_only: bool,
+}
+
+impl Selection<'_> {
+  fn selected(&self) -> &[Block] {
+    self
+      .subset
+      .as_deref()
+      .map(std::slice::from_ref)
+      .unwrap_or(self.blocks)
+  }
 }
 
 fn select<'a>(
@@ -356,7 +454,21 @@ fn select<'a>(
     Reference::Index { .. } => None,
   };
   let root = &doc.0.root;
+  let mut subset = None;
   let (blocks, anchor) = match target {
+    Some(t) if t.inline() => return Err(Issue::Incompatible),
+    Some(
+      t @ (Target::Row { table, .. }
+      | Target::Rect { table, .. }),
+    ) => {
+      let blocks = super::target::table(root, table)
+        .ok_or(Issue::MissingTarget)?;
+      subset = Some(Box::new(
+        super::grid_target::select(&blocks[0], t)
+          .ok_or(Issue::Reselect)?,
+      ));
+      (blocks, Some(table.clone()))
+    }
     Some(target) => {
       let (blocks, anchor) = locate_target(root, target)
         .ok_or(Issue::MissingTarget)?;
@@ -374,6 +486,7 @@ fn select<'a>(
   };
   Ok(Selection {
     blocks,
+    subset,
     anchor,
     heading_only,
   })
@@ -387,6 +500,14 @@ pub struct Resolver {
   bytes: Budget,
   discovery: Discovery,
   pending: BTreeSet<Uuid>,
+  late: std::cell::RefCell<BTreeSet<Uuid>>,
+  ready: Option<Result<Resolved>>,
+  #[cfg(any(target_arch = "wasm32", test))]
+  preview_ready: Option<Result<BTreeMap<String, Display>>>,
+  #[cfg(any(target_arch = "wasm32", test))]
+  calculation: Option<Option<(NodeKey, String)>>,
+  #[cfg(any(target_arch = "wasm32", test))]
+  calculated: Option<Result<super::formula::Evaluation>>,
   #[cfg(any(target_arch = "wasm32", test))]
   previews: Vec<Preview>,
 }
@@ -430,6 +551,14 @@ impl Resolver {
       discovery,
       bytes: Budget(MAX_BYTES),
       pending: BTreeSet::new(),
+      late: Default::default(),
+      ready: None,
+      #[cfg(any(target_arch = "wasm32", test))]
+      preview_ready: None,
+      #[cfg(any(target_arch = "wasm32", test))]
+      calculation: None,
+      #[cfg(any(target_arch = "wasm32", test))]
+      calculated: None,
       #[cfg(any(target_arch = "wasm32", test))]
       previews: Vec::new(),
     }
@@ -446,7 +575,10 @@ impl Resolver {
     let mut keys = HashSet::new();
     for node in &refs {
       ensure!(
-        node.kind == "block_reference" && keys.insert(node.key),
+        matches!(
+          node.kind.as_str(),
+          "block_reference" | "inline_reference"
+        ) && keys.insert(node.key),
         "invalid reference preview"
       );
       node.spec.validate()?;
@@ -463,6 +595,70 @@ impl Resolver {
     );
     session.previews = refs;
     Ok(session)
+  }
+
+  #[cfg(any(target_arch = "wasm32", test))]
+  pub(crate) fn calculation(
+    key: Uuid,
+    body: super::Body,
+    preview: Option<(String, String)>,
+  ) -> Result<Self> {
+    let mut session = Self::preview(key, body, vec![])?;
+    session.calculation = Some(
+      preview
+        .map(|(key, text)| {
+          NodeKey::try_from(key).map(|key| (key, text))
+        })
+        .transpose()?,
+    );
+    Ok(session)
+  }
+
+  // A selected formula can read a cell beyond the selected table or range.
+  // First discover structural references as before. Then ask for any extra
+  // sources needed by actual reads (including conditional expressions).
+  fn request_inline(&self, key: Uuid) {
+    let mut late = self.late.borrow_mut();
+    if self.sources.len() + late.len() <= MAX_DOCUMENTS
+      && self.bytes.0 > 0
+    {
+      late.insert(key);
+    }
+  }
+
+  fn project(&mut self) {
+    #[cfg(any(target_arch = "wasm32", test))]
+    if let Some(preview) = &self.calculation {
+      if self.calculated.is_none() {
+        let value = inline::Values::new(self)
+          .evaluate(
+            self.root,
+            preview.as_ref().map(|(k, s)| (*k, s.as_str())),
+            None,
+          )
+          .map_err(|e| anyhow::anyhow!(e.message()));
+        if self.late.borrow().is_empty() {
+          self.calculated = Some(value);
+        }
+      }
+      return;
+    }
+    #[cfg(any(target_arch = "wasm32", test))]
+    if !self.previews.is_empty() {
+      if self.preview_ready.is_none() {
+        let value = project::Render::new(self).previews();
+        if self.late.borrow().is_empty() {
+          self.preview_ready = Some(value);
+        }
+      }
+      return;
+    }
+    if self.ready.is_none() {
+      let value = project::Render::new(self).document();
+      if self.late.borrow().is_empty() {
+        self.ready = Some(value);
+      }
+    }
   }
 
   /// Return the next batch of distinct document IDs. No reads for unrelated
@@ -495,6 +691,10 @@ impl Resolver {
         }
       }
       self.discovery.queue = waiting;
+    }
+    if self.pending.is_empty() {
+      self.project();
+      self.pending = std::mem::take(self.late.get_mut());
     }
     self.pending.iter().copied().collect()
   }
@@ -548,18 +748,29 @@ impl Resolver {
       self.needed().is_empty(),
       "missing reference sources"
     );
-    project::Render::new(&self).document()
+    self
+      .ready
+      .take()
+      .unwrap_or_else(|| project::Render::new(&self).document())
   }
 
   #[cfg(any(target_arch = "wasm32", test))]
   pub(crate) fn step(&mut self) -> Result<PreviewStep> {
     let needed = self.needed();
     let results = if needed.is_empty() {
-      project::Render::new(self).previews()?
+      self
+        .preview_ready
+        .take()
+        .transpose()?
+        .unwrap_or_default()
     } else {
       BTreeMap::new()
     };
-    Ok(PreviewStep { needed, results })
+    Ok(PreviewStep {
+      needed,
+      results,
+      evaluation: self.calculated.take().transpose()?,
+    })
   }
 }
 
@@ -568,11 +779,15 @@ impl Resolver {
 pub(crate) struct PreviewStep {
   needed: Vec<Uuid>,
   results: BTreeMap<String, Display>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  evaluation: Option<super::formula::Evaluation>,
 }
 
 #[derive(Serialize)]
 struct Display {
   blocks: Vec<Block>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  inlines: Option<Vec<Inline>>,
   /// Includes indirect references back into an edited root.
   #[serde(
     rename = "usesRoot",

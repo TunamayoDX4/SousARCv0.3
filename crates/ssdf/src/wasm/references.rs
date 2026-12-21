@@ -39,6 +39,31 @@ impl ReferenceSession {
       .map_err(search_error)
   }
 
+  #[wasm_bindgen(js_name=calculation)]
+  pub fn calculation(
+    document_key: &str,
+    body: JsValue,
+    key: Option<String>,
+    source: Option<String>,
+  ) -> Result<ReferenceSession, JsValue> {
+    let document = if document_key.is_empty() {
+      Uuid::nil()
+    } else {
+      Uuid::parse_str(document_key).map_err(search_error)?
+    };
+    let draft = parse_object::<Body>(&body)
+      .and_then(Body::validate_draft)
+      .map_err(search_error)?;
+    let preview = match (key, source) {
+      (Some(k), Some(s)) => Some((k, s)),
+      (None, None) => None,
+      _ => return Err(search_error("incomplete preview")),
+    };
+    Resolver::calculation(document, draft, preview)
+      .map(ReferenceSession)
+      .map_err(search_error)
+  }
+
   /// Each input record answers one pending request. Only the worker
   /// manages opaque versions, fetches and session invalidation.
   pub fn step(
@@ -105,4 +130,24 @@ impl BrowserSource {
       .map(Arc::new);
     resolver.provide(self.key, Some(Source { title, body }))
   }
+}
+
+/// Both the selection dialog and the resolver use SSDF grapheme boundaries.
+#[wasm_bindgen]
+pub fn range_basis(
+  document: &str,
+  body: JsValue,
+  target: JsValue,
+) -> Result<String, JsValue> {
+  let document =
+    Uuid::parse_str(document).map_err(search_error)?;
+  let body = parse_object::<Body>(&body)
+    .and_then(Body::validate_draft)
+    .map_err(search_error)?;
+  let target =
+    parse_object::<crate::reference::Target>(&target)
+      .map_err(search_error)?;
+  Document(body)
+    .range_basis(document, &target)
+    .ok_or_else(|| search_error("範囲を再選択してください"))
 }

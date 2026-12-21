@@ -134,3 +134,37 @@ fn block_key(block: &Block) -> Option<NodeKey> {
     | Block::List { key, .. } => *key,
   }
 }
+
+pub(super) fn table<'a>(
+  root: &'a Block,
+  key: &str,
+) -> Option<&'a [Block]> {
+  target_blocks(root, &Target::Table { key: key.into() })
+}
+
+pub(super) fn valid(root: &Block, target: &Target) -> bool {
+  match target {
+    Target::Cell { table: key, .. } => table(root, key)
+      .and_then(|t| super::grid_target::cell(&t[0], target))
+      .is_some(),
+    Target::Row { table: key, .. }
+    | Target::Rect { table: key, .. } => table(root, key)
+      .and_then(|t| super::grid_target::select(&t[0], target))
+      .is_some(),
+    Target::Range { .. } => {
+      super::range_target::select(root, target).is_some()
+    }
+    _ => target_blocks(root, target).is_some(),
+  }
+}
+
+impl super::Document {
+  /// Verify a consumer's partial selection without consulting its access token.
+  pub fn range_basis(
+    &self,
+    document: uuid::Uuid,
+    target: &Target,
+  ) -> Option<String> {
+    super::range_target::basis(document, &self.0.root, target)
+  }
+}

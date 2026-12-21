@@ -1,4 +1,4 @@
-use crate::reference::{MAX_BLOCK_KEYS, MAX_EXPORTS};
+use crate::reference::MAX_EXPORTS;
 use anyhow::{Context, Result, bail, ensure};
 use rmp::{Marker, decode};
 use serde::de::DeserializeOwned;
@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 const MAX_DEPTH: usize = 128;
 const ARRAY_FIELDS: &[&str] = &[
   "children", "rows", "cols", "entries", "tags", "links",
-  "exports", "keys",
+  "exports", "keys", "owners",
 ];
 
 pub(crate) fn object<T: DeserializeOwned>(
@@ -91,7 +91,8 @@ fn check_value(
         let field = read_string(bytes)?;
         let value = marker(bytes)?;
         if array_fields.contains(&field) {
-          // Only a block range has an array of strings. Keep the map
+          // Block and row keys share this field. The typed target enforces
+          // the smaller block limit after decoding. Keep the map
           // requirement for every node and metadata item.
           if field == "keys" {
             ensure!(
@@ -100,7 +101,7 @@ fn check_value(
             );
             let len = decode::read_array_len(bytes)? as usize;
             ensure!(
-              (1..=MAX_BLOCK_KEYS).contains(&len),
+              (1..=65_536).contains(&len),
               "invalid SSDF block range length"
             );
             for _ in 0..len {

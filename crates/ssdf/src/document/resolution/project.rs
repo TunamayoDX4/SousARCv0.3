@@ -29,6 +29,7 @@ pub(super) struct Projection {
   root_keys: HashSet<NodeKey>,
   generated: HashMap<NodeKey, CopyOf>,
   hidden: HashSet<NodeKey>,
+  pub(super) inline_groups: HashMap<NodeKey, NodeKey>,
   counter: u64,
 }
 
@@ -75,6 +76,7 @@ impl Projection {
       let key = NodeKey(n.to_be_bytes());
       if self.generated.remove(&key).is_some() {
         self.hidden.remove(&key);
+        self.inline_groups.remove(&key);
       }
     }
   }
@@ -133,6 +135,8 @@ fn omit_contents(block: &mut Block) {
 pub(super) struct Render<'a> {
   session: &'a Resolver,
   projection: Projection,
+  values: inline::Values<'a>,
+  formula_failures: Vec<FormulaFailure>,
   origins: Vec<Origin>,
   diagnostics: Vec<Diagnostic>,
   // The slices point into the immutable snapshots held by the session.
@@ -159,6 +163,8 @@ impl<'a> Render<'a> {
     Self {
       session,
       projection: Projection::default(),
+      values: inline::Values::new(session),
+      formula_failures: Vec::new(),
       origins: Vec::new(),
       diagnostics: Vec::new(),
       active: Vec::new(),
@@ -206,7 +212,15 @@ impl<'a> Render<'a> {
       false,
       0,
     )?;
+    for copy in self.projection.generated.values_mut() {
+      if let Some((_, key)) = copy.source
+        && let Some(original) = self.values.images.get(&key)
+      {
+        copy.source = Some(*original);
+      }
+    }
     Ok(Resolved {
+      formula_failures: self.formula_failures,
       root,
       display,
       projection: self.projection,
@@ -227,14 +241,26 @@ impl<'a> Render<'a> {
         section: node.key,
       };
       self.uses_root = false;
-      let mut view = self.reference(
-        self.session.root,
-        &node.spec,
-        site,
-        false,
-        1, // Same as a reference directly under the document root.
-      )?;
-      view.uses_root = self.uses_root.then_some(true);
+      self.values.uses_root = false;
+      let mut view = if node.kind == "inline_reference" {
+        self.inline(
+          self.session.root,
+          node.key,
+          &node.spec,
+          site,
+        )?
+      } else {
+        self.reference(
+          self.session.root,
+          &node.spec,
+          site,
+          false,
+          1, // Same as a reference directly under the document root.
+        )?
+      };
+      view.uses_root = (self.uses_root
+        || self.values.uses_root)
+        .then_some(true);
       views.insert(node.key.into(), view);
     }
     Ok(views)
@@ -255,6 +281,28 @@ impl<'a> Render<'a> {
       .as_ref()
       .expect("visible source");
     let mut failed = HashSet::new();
+    let mut wanted = HashSet::new();
+    if source.has_inputs() {
+      block.visit_tables(&mut |_, body| {
+        for cell in body.cells() {
+          if let Cell::Function { key: Some(key), .. } = cell {
+            wanted.insert(*key);
+          }
+        }
+        Ok(())
+      })?;
+    }
+    let evaluated = if !wanted.is_empty() {
+      Some(
+        self
+          .values
+          .evaluate(owner, None, Some(&wanted))
+          .expect("visible body"),
+      )
+    } else {
+      None
+    };
+    self.values.failure = None;
     block.visit_tables(&mut |_, body| {
       for Row::TableRow { cols, .. } in &mut body.rows {
         for cell in cols {
@@ -268,20 +316,30 @@ impl<'a> Render<'a> {
             continue;
           };
           let key = *key;
+          let results = evaluated
+            .as_ref()
+            .map_or_else(|| source.formulas(), |v| &v.results);
           let mut children =
-            match source.formulas().displayed(key) {
-              Some(children)
+            match inline::formula_value(results, key) {
+              Ok(children)
                 if site.is_none()
                   || self.copies.charge(&children) =>
               {
                 children
               }
               value => {
-                let issue = if value.is_some() {
-                  Issue::Limit
-                } else {
-                  Issue::Formula
-                };
+                let issue = value.err().unwrap_or(Issue::Limit);
+                self.formula_failures.push(FormulaFailure {
+                  node_handle: site
+                    .map_or(key, |s| s.key)
+                    .into(),
+                  document: owner,
+                  cell: key.into(),
+                  issue,
+                  message: results
+                    .error_message(key)
+                    .unwrap_or(issue.message()),
+                });
                 self.record(
                   site.map_or(key, |site| site.key),
                   issue,
@@ -359,14 +417,171 @@ impl<'a> Render<'a> {
           )?;
         }
       }
-      Block::Table { header, .. } if site.is_some() => {
-        // Local table identifiers are not part of the imported prose.
-        // Formula lookup has already run against the original snapshot.
-        header.metadata.id = None;
+      Block::Paragraph { children, .. } => {
+        self.expand_inline(children, owner, site, section)?
+      }
+      Block::Table { header, body } => {
+        if site.is_some() {
+          header.metadata.id = None;
+        }
+        for Row::TableRow { cols, .. } in &mut body.rows {
+          for cell in cols {
+            if let Cell::Inline { children, .. } = cell {
+              self.expand_inline(
+                children, owner, site, section,
+              )?;
+            }
+          }
+        }
       }
       _ => {}
     }
     Ok(())
+  }
+
+  fn expand_inline(
+    &mut self,
+    nodes: &mut Vec<Inline>,
+    owner: Uuid,
+    site: Option<Site>,
+    section: Option<NodeKey>,
+  ) -> Result<()> {
+    if !nodes
+      .iter()
+      .any(|n| matches!(n, Inline::Reference { .. }))
+    {
+      return Ok(());
+    }
+    for node in mem::take(nodes) {
+      if let Inline::Reference {
+        key: Some(key),
+        spec,
+      } = node
+      {
+        let site = site.unwrap_or_else(|| Site {
+          key,
+          section: section.expect("root is a section"),
+        });
+        nodes.extend(
+          self
+            .inline(owner, key, &spec, site)?
+            .inlines
+            .unwrap_or_default(),
+        );
+      } else {
+        nodes.push(node);
+      }
+    }
+    Ok(())
+  }
+
+  fn inline(
+    &mut self,
+    owner: Uuid,
+    key: NodeKey,
+    spec: &Reference,
+    site: Site,
+  ) -> Result<Display> {
+    self.values.failure = None;
+    let result = self.values.reference(
+      owner,
+      key,
+      spec,
+      self.active.len(),
+    );
+    let mut view = Display {
+      blocks: Vec::new(),
+      inlines: None,
+      uses_root: None,
+      issue: None,
+      document: None,
+      title: None,
+      anchor: None,
+      headings: None,
+    };
+    let before = self.projection.counter;
+    let issue = match result {
+      Ok(content) => {
+        let source = self.session.sources[&content.document]
+          .as_ref()
+          .expect("authorized");
+        let mut remaining = self.remaining;
+        if source.title.len() <= remaining.0 {
+          let mut nodes = content.nodes;
+          for node in &mut nodes {
+            self.projection.assign(
+              node,
+              Some(content.document),
+              Destination::Insertion(site),
+              |_| false,
+            )?;
+          }
+          let origin = Origin {
+            node_handle: site.key.into(),
+            document: content.document,
+            title: source.title.clone(),
+            anchor: Some(content.anchor.clone()),
+          };
+          view.document = Some(content.document);
+          view.anchor = Some(content.anchor);
+          if let Some(first) = nodes.first() {
+            let first =
+              super::super::external::inline_key(first);
+            for node in &nodes {
+              self.projection.inline_groups.insert(
+                super::super::external::inline_key(node),
+                first,
+              );
+            }
+          }
+          view.inlines = Some(nodes);
+          if self.preview && self.active.is_empty() {
+            view.title = Some(source.title.clone());
+          }
+          if remaining.charge(&view)
+            && (self.preview || remaining.charge(&origin))
+          {
+            if !self.preview {
+              self.origins.push(origin);
+            }
+            self.remaining = remaining;
+            return Ok(view);
+          }
+        }
+        Issue::Limit
+      }
+      Err(issue) => issue,
+    };
+    self.projection.discard_after(before);
+    if let Some((document, cell, cause)) =
+      self.values.failure.take()
+    {
+      self.formula_failures.push(FormulaFailure {
+        node_handle: site.key.into(),
+        document,
+        cell: cell.into(),
+        issue: cause,
+        message: cause.message(),
+      });
+    }
+    self.record(site.key, issue);
+    let mut marker = text(issue.message());
+    self.projection.assign(
+      &mut marker,
+      None,
+      Destination::Insertion(site),
+      |_| true,
+    )?;
+    let key = super::super::external::inline_key(&marker);
+    self.projection.inline_groups.insert(key, key);
+    Ok(Display {
+      inlines: Some(vec![marker]),
+      document: None,
+      title: None,
+      anchor: None,
+      issue: Some(issue),
+      ..view
+    })
   }
 
   fn children(
@@ -432,6 +647,7 @@ impl<'a> Render<'a> {
       |_| true,
     )?;
     Ok(Display {
+      inlines: None,
       blocks: vec![placeholder],
       uses_root: None,
       issue: Some(issue),
@@ -451,7 +667,7 @@ impl<'a> Render<'a> {
     nesting: usize,
   ) -> Result<Display> {
     self.visits += 1;
-    if self.visits > MAX_VISITS
+    if self.visits + self.values.visits > MAX_VISITS
       || self.active.len() >= MAX_DEPTH
       || nesting > MAX_NESTING
     {
@@ -490,6 +706,7 @@ impl<'a> Render<'a> {
       return self.failure(site, Issue::Limit);
     }
     let mut display = Display {
+      inlines: None,
       uses_root: self.uses_root.then_some(true),
       document: Some(document),
       title: top_preview.then(|| source.title.clone()),
@@ -542,7 +759,7 @@ impl<'a> Render<'a> {
         )?
       }
       _ => self.copy(
-        selection.blocks,
+        selection.selected(),
         document,
         site,
         excerpt,
