@@ -1,5 +1,36 @@
 # Web版の検証結果
 
+<a id="reference-v13"></a>
+## 部分参照、参照元と Book 一括検査（2026年12月21日）
+
+[操作ガイド](document-references.md) ・ [保存と照会の仕様](reference-v13.md) ・ [Orca の分担と統合順](orca.md#reference-v13)
+
+基点 `461a56a` から、C1・C2 と D1〜D4 を統合。試験用の専用ディレクトリで `cargo xtask dev-build` を実行し、`xtask verify` で両サーバー・Web の署名とビルド情報が `634e26b6da44c8ff8b552fa2de08554f9b006470` に揃うことを確認した。既存の配備先には適用していない。
+
+### 実際に確かめた動作
+
+- [段落と表で同じ合計を利用](reference-v13/reader.png)。入力を 24 から 25 に変更して保存し再取得すると、段落と通常セルの表示が 72 から 73 に変わり、隣の式の値も 73 から 74 に変わった。輸出を解除すると旧値は消え、同じ ID の復旧後に再計算できた。
+- [参照元](reference-v13/usages.png)では段落と通常セルへの挿入を「1文書・2か所」と数え、2番目の利用箇所を直接開けた。[健全性](reference-v13/health.png)では他から参照されていないゼロ除算も検出し、直接編集と再検査ができた。別文書での計算失敗では利用箇所と元の式の両方へ移動できる。
+- 行は列追加に追従し、矩形は実セルの順序と結合を維持する。[格子試験](../../crates/ssdf/src/document/grid_target/tests.rs)で範囲の内外への挿入と分割を検証。画面では[個別行スニペットの範囲拡大の確認](../../web/tests/e2e/reference-picker.spec.ts)と[元表で計算した結果の行・矩形の保存](../../web/tests/e2e/reference-partial.spec.ts)を確認した。
+- 本文の範囲は、端の外側の加筆を除外し、書記素・ルビ・画像を途中で切らない。取寄の照合が失敗したときは旧表示を消し、作者が再選択するまで確定できない。段落とセルの間の貼り付け、Undo・Redo、輸出の修復は[編集履歴の試験](../../web/tests/reference-roundtrip.test.ts)で確認した。
+- [展開検索から折りたたみ内の参照への移動](../../web/tests/e2e/reference-partial.spec.ts#L294)、[REST と MCP での Markdown・出典・検索結果](../../web/tests/e2e/external-api.spec.ts#L1151)、[文中取寄を含む Book の転送](../../web/tests/e2e/document-transfer.spec.ts#L448)を照合した。転送前に参照先の取得は発生せず、コピー後は新しい文書の照合値を使った。
+
+### 統合後の試験
+
+| 試験 | 成功 | 確認方法 |
+| --- | ---: | --- |
+| Rust ワークスペース | 885 | `cargo test --locked --offline --workspace --no-fail-fast -- --test-threads=1` |
+| PostgreSQL 専用の Rust 試験 | 11 | 既定で除外される試験のうち、個別の空の DB を用意して実行したもの |
+| Web | 733 | `web` で `node --test --test-concurrency=1 tests/*.test.ts` |
+| ブラウザー内での検索 Worker | 1 | `web` で `node --test tests/book-search.browser.ts` |
+| 参照選択ダイアログ | 4 | ブラウザー上の独立した画面試験。両ストレージに共通 |
+| Fjall | 59 | 部分参照と転送 17、参照・競合・外部取得など 23、関数セル・表関数・貼り付け 19 |
+| PostgreSQL | 59 | 同じシナリオを専用のローカル DB で検証 |
+
+合計 **1,752件**。再実行、画面記録用の実行、子担当の個別試験は重複計上していない。関連するブラウザー試験を選び、Rust の既定除外16件のうち実辞書3件と S3 互換ストレージ1件は実行していない。残る1件は再起動試験が起動する子プロセス用。並行試験中に Firefox の画像ビューアを開くボタンの表示待ちがタイムアウトしたため、Web 全体は直列で再検証した。並行していた画面試験のプロセスが途中終了したため、両構成で対象を3組に分けて実行し、PostgreSQL の参照・外部取得などの23件は最後に単一ワーカーで再実行した。
+
+件数の外で `cargo fmt --all --check`、全機能を有効にしたワークスペースと WASM の Clippy、SSDF の全機能試験191件、Web の本体とテストの型検査を通した。Rust → WASM → ProseMirror → WASM の往復で v13 の保存要求もバイト単位で一致した。コード地図は `5450285` で 12,687 ノード、34,958 辺。変更した Rust・TypeScript のソースと試験をすべて収録した。ルートの仮想ワークスペース用 `Cargo.toml` は基点と同じく抽出ノードが0件だった。
+
 <a id="table-function-review"></a>
 ## 表関数の不具合調査と配備後の再検証（2026年12月21日）
 
