@@ -106,6 +106,18 @@ test('this line uses explicit breaks only and rejects empty lines and invalid ca
   assert.equal(lineTarget(paragraph([]), parent, 0), undefined)
 })
 
+test('this line stops at explicit CR, CRLF and Unicode separators across styled leaves', () => {
+  const body = paragraph([text(2, '前\r'), { type: 'strong', key: key(3), children: [
+    text(4, '中\r'), text(5, '\n後\u2028次\u2029末'),
+  ] }])
+  assert.deepEqual(lineTarget(body, parent, 1), range(2, 0, 2, 1))
+  assert.deepEqual(lineTarget(body, parent, 2), range(4, 0, 4, 1))
+  assert.equal(lineTarget(body, parent, 4), undefined)
+  assert.deepEqual(lineTarget(body, parent, 5), range(5, 1, 5, 2))
+  assert.deepEqual(lineTarget(body, parent, 7), range(5, 3, 5, 4))
+  assert.deepEqual(lineTarget(body, parent, 10), range(5, 5, 5, 6))
+})
+
 test('only regular cells or paragraphs can be parents and the nearest section supplies the anchor', () => {
   const body = paragraph([text(2, '別段落')])
   body['doc-root'].children.push({
