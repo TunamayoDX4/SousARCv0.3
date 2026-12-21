@@ -300,3 +300,98 @@ fn remote_formula_reads_just_its_dependencies_and_stops_mixed_cycles()
     }
   }
 }
+
+#[test]
+fn a_visible_formula_requests_inputs_outside_the_selection_only_when_read()
+ {
+  let root = body(vec![line(cell_read(3, 2, 13))]);
+  let middle =
+    body(vec![calculation_table(cell_read(15, 3, 14))]);
+  let mut reader = Resolver::new(id(1), "A".into(), root);
+  assert_eq!(reader.needed(), [id(2)]);
+  provide(&mut reader, 2, middle.clone());
+  assert_eq!(reader.needed(), [id(3)]);
+  provide(
+    &mut reader,
+    3,
+    body(vec![calculation_table(cell_read(15, 4, 14))]),
+  );
+  assert!(reader.needed().is_empty());
+  let view = reader.finish().unwrap();
+  assert!(
+    view
+      .markdown(&json!({}))
+      .unwrap()
+      .contains("開始16末尾")
+  );
+  let independent = body(vec![line(cell_read(3, 2, 14))]);
+  let view = read(independent, middle);
+  assert!(
+    view
+      .markdown(&json!({}))
+      .unwrap()
+      .contains("開始15末尾")
+  );
+}
+
+#[test]
+fn nested_preview_uses_the_unsaved_formula_in_the_root() {
+  let document =
+    body(vec![calculation_table(cell_read(15, 2, 12))]);
+  let other =
+    body(vec![calculation_table(cell_read(15, 1, 13))]);
+  let mut session = Resolver::calculation(
+    id(1),
+    document.0.clone(),
+    Some((key(13), "7".into())),
+  )
+  .unwrap();
+  let step =
+    serde_json::to_value(session.step().unwrap()).unwrap();
+  assert_eq!(
+    step["evaluation"]["results"][key(13)]["text"],
+    "7"
+  );
+  let mut session = Resolver::calculation(
+    id(1),
+    document.0.clone(),
+    Some((key(13), "cell_ref(self, 0, 0).number()".into())),
+  )
+  .unwrap();
+  assert_eq!(session.needed(), [id(2)]);
+  provide(&mut session, 2, other);
+  let step =
+    serde_json::to_value(session.step().unwrap()).unwrap();
+  assert_eq!(
+    step["evaluation"]["results"][key(13)]["message"],
+    Issue::Cycle.message()
+  );
+}
+
+#[test]
+fn an_inner_copy_of_a_remote_image_keeps_the_authorized_handle()
+{
+  let doc: Value = serde_json::from_str(include_str!(
+    "../../../../tests/fixtures/functions.json"
+  ))
+  .unwrap();
+  let mut table = calculation_table(inline(
+    15,
+    json!({"kind":"retrieve","document":id(2),"target":{"kind":"cell","table":"other00000A","key":"copied0000A"}}),
+  ));
+  table["body"]["rows"][0]["cols"][1]["formula"]["source"] =
+    json!("cell_ref(self, 0, 0).inner()");
+  let view = read(
+    body(vec![table]),
+    Arc::new(serde_json::from_value(doc).unwrap()),
+  );
+  let annotation =
+    view.annotated(AnnotatedOptions::default()).unwrap();
+  assert_eq!(annotation.images.len(), 2);
+  for image in annotation.images {
+    assert_eq!(
+      view.image_origin(&image.node_handle),
+      Some((id(2), "placeIcon0A".into()))
+    );
+  }
+}
