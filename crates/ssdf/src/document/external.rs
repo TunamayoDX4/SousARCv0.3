@@ -78,7 +78,7 @@ impl Subtree {
       Some(
         "section" | "paragraph" | "code_block" | "quote"
         | "list" | "table" | "horizontal_rule" | "collapse"
-        | "box" | "image",
+        | "box" | "image" | "block_reference",
       ) => Self::Block(Block::deserialize(body)?),
       Some("list_item") => {
         Self::Item(ListItem::deserialize(body)?)
@@ -120,6 +120,9 @@ impl<'a> Node<'a> {
       }
       Self::Block(Block::Paragraph { key, .. }) => {
         (key, "paragraph", None)
+      }
+      Self::Block(Block::Reference { key, .. }) => {
+        (key, "block_reference", None)
       }
       Self::Block(Block::HorizontalRule { key }) => {
         (key, "horizontal_rule", None)
@@ -229,6 +232,7 @@ impl<'a> Node<'a> {
         }
         Self::Block(
           Block::Code { .. }
+          | Block::Reference { .. }
           | Block::HorizontalRule { .. }
           | Block::Image(_),
         )

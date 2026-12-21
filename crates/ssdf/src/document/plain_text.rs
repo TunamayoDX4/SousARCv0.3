@@ -83,7 +83,8 @@ impl Snippet {
       Block::Paragraph { children, .. } => {
         self.push(&inline_text(children))
       }
-      Block::HorizontalRule { .. } => Continue(()),
+      Block::Reference { .. }
+      | Block::HorizontalRule { .. } => Continue(()),
       Block::Image(image) => {
         self.push(&image.alt)?;
         self.push(&image.element_description)

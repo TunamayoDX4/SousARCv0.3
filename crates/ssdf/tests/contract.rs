@@ -372,7 +372,7 @@ fn rejects_invalid_mock_nodes() {
     .is_err()
   );
   for (pointer, invalid) in [
-    ("/schema_version", json!(11)),
+    ("/schema_version", json!(12)),
     ("/doc-root/type", json!("paragraph")),
     ("/doc-root/heading", json!([1, "見出し"])),
     ("/doc-root/heading/level", json!(2)),

@@ -1,8 +1,8 @@
 //! SSDF の文書型と保存・転送形式の変換。
 #![forbid(unsafe_code)]
 
-/// Latest document schema. Existing v9 bodies remain readable in place.
-pub const SCHEMA_VERSION: u8 = 10;
+/// Latest document schema. Existing v9 and v10 bodies remain readable in place.
+pub const SCHEMA_VERSION: u8 = 11;
 
 mod document;
 pub mod external;

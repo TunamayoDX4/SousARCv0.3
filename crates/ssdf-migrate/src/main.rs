@@ -121,8 +121,8 @@ async fn inspect(
             .contains(&version),
           "unsupported version {version}"
         );
-        if version == 10 {
-          // Never pass a v10 document to the legacy table converter.
+        if version >= 10 {
+          // Never pass a v10 or later document to the legacy table converter.
           unpack(&bytes, args.max_bytes)?;
           return Ok(None);
         }
@@ -189,7 +189,10 @@ async fn run(db: &SharedStore, mut args: Args) -> Result<()> {
     let actual = inspect(db, &args).await?;
     ensure!(
       actual.versions.values().sum::<usize>() == count
-        && actual.versions.get(&10) == plan.versions.get(&10),
+        && actual
+          .versions
+          .range(10..)
+          .eq(plan.versions.range(10..)),
       "body count changed"
     );
     for owner in plan.owners {
@@ -200,7 +203,7 @@ async fn run(db: &SharedStore, mut args: Args) -> Result<()> {
       )
       .await?;
     }
-    println!("v9/v10 verified, search indexes ready");
+    println!("v9/v10/v11 verified, search indexes ready");
   }
   Ok(())
 }

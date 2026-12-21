@@ -90,7 +90,7 @@ async fn convert_both_copies_once_and_keep_unrelated_records()
 }
 
 #[tokio::test]
-async fn preview_current_v9_and_v10_in_the_same_store()
+async fn preview_and_v9_through_v11_in_the_same_store()
 -> Result<()> {
   let dir = tempfile::tempdir()?;
   let db = sousarc_fjall::open(&dir.path().join("test-db"))?;
@@ -111,6 +111,14 @@ async fn preview_current_v9_and_v10_in_the_same_store()
   let v10 = compressed(&serde_json::from_str(include_str!(
     "../../ssdf/tests/fixtures/functions.json"
   ))?)?;
+  let references = "documents/body/test/with-references";
+  let mut body = decode(&v10, cfg.max_bytes)?;
+  body["schema_version"] = json!(11);
+  body["doc-root"]["children"].as_array_mut().unwrap().push(json!({
+    "type":"block_reference","key":"index00000A","ref":{"kind":"index"}
+  }));
+  let v11 = compressed(&body)?;
+  write(&db, references, v11.clone()).await?;
   write(&db, functions, v10.clone()).await?;
   write(&db, SAVED, old.clone()).await?;
   write(&db, DRAFT, expected.clone()).await?;
@@ -118,6 +126,7 @@ async fn preview_current_v9_and_v10_in_the_same_store()
   let plan = inspect(&db, &cfg).await?;
   assert_eq!(plan.versions.get(&9), Some(&2));
   assert_eq!(plan.versions.get(&10), Some(&1));
+  assert_eq!(plan.versions.get(&11), Some(&1));
   assert_eq!(
     plan.batch.writes,
     [(SAVED.into(), Some(expected.clone()))]
@@ -125,6 +134,7 @@ async fn preview_current_v9_and_v10_in_the_same_store()
   assert_eq!(db.get(SAVED).await?, Some(old));
   run(&db, args(Mode::Apply)).await?;
   assert_eq!(db.get(functions).await?, Some(v10));
+  assert_eq!(db.get(references).await?, Some(v11));
   for key in [SAVED, DRAFT] {
     assert_eq!(db.get(key).await?, Some(expected.clone()));
   }

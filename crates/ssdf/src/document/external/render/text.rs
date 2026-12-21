@@ -75,6 +75,9 @@ impl Text {
       Node::Block(Block::Paragraph { children, .. }) => {
         self.block(&export_inline_text(children));
       }
+      Node::Block(Block::Reference { key, spec }) => {
+        self.block(&spec.marker(*key))
+      }
       Node::Block(Block::HorizontalRule { .. }) => {
         self.block("---")
       }

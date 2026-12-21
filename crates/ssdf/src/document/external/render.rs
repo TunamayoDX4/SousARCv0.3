@@ -228,6 +228,10 @@ impl<'a> Renderer<'a, '_> {
         let paragraph = self.append(parent, V::Paragraph);
         self.inlines(paragraph, children);
       }
+      Block::Reference { key, spec } => {
+        let paragraph = self.append(parent, V::Paragraph);
+        self.text(paragraph, &spec.marker(*key));
+      }
       Block::HorizontalRule { .. } => {
         // A literal block keeps Comrak's blank lines and container
         // prefixes without its five-dash thematic break spelling.

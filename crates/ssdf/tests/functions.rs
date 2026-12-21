@@ -77,8 +77,8 @@ fn formula_wire_round_trip_keeps_only_source_keys_and_spans() {
 }
 
 #[test]
-fn only_v10_data_cells_accept_a_single_typed_formula() {
-  for version in [9, 11] {
+fn data_cells_since_v10_accept_a_single_typed_formula() {
+  for version in [9, 12] {
     let mut input = example();
     input["schema_version"] = json!(version);
     reject(input);

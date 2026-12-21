@@ -156,7 +156,7 @@ impl Block {
       Self::Paragraph { key, children } => {
         search_inline(children, section, *key, visit);
       }
-      Self::HorizontalRule { .. } => {}
+      Self::Reference { .. } | Self::HorizontalRule { .. } => {}
       Self::Image(image) => search_image(image, section, visit),
       Self::Code { key, text, .. } => {
         for line in

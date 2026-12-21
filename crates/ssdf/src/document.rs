@@ -4,6 +4,7 @@ mod image;
 pub(crate) mod plain_text;
 pub mod reference;
 mod table;
+mod target;
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::{
@@ -17,6 +18,7 @@ use std::{
   num::NonZeroU32,
 };
 use table::{TableBody, TableHeader};
+use target::target_blocks;
 use uuid::Uuid;
 
 /// 各ノードに永続キーを付けた検証済みの文書。
@@ -60,10 +62,16 @@ pub(crate) struct Body {
 struct Metadata {
   #[serde(
     default,
-    deserialize_with = "deserialize_document_links",
+    deserialize_with = "deserialize_metadata_items",
     skip_serializing_if = "Option::is_none"
   )]
   links: Option<Vec<DocumentLink>>,
+  #[serde(
+    default,
+    deserialize_with = "deserialize_metadata_items",
+    skip_serializing_if = "Option::is_none"
+  )]
+  exports: Option<Vec<reference::Export>>,
 }
 
 fn deserialize_metadata<'de, D: Deserializer<'de>>(
@@ -72,22 +80,14 @@ fn deserialize_metadata<'de, D: Deserializer<'de>>(
   deserialize_object(input).map(Some)
 }
 
-fn deserialize_document_links<'de, D: Deserializer<'de>>(
+fn deserialize_metadata_items<
+  'de,
+  D: Deserializer<'de>,
+  T: Deserialize<'de>,
+>(
   input: D,
-) -> Result<Option<Vec<DocumentLink>>, D::Error> {
-  #[derive(Deserialize)]
-  #[serde(transparent)]
-  struct NamedLink(
-    #[serde(deserialize_with = "deserialize_object")]
-    DocumentLink,
-  );
-
-  Ok(Some(
-    Vec::<NamedLink>::deserialize(input)?
-      .into_iter()
-      .map(|link| link.0)
-      .collect(),
-  ))
+) -> Result<Option<Vec<T>>, D::Error> {
+  deserialize_nodes(input).map(Some)
 }
 
 #[derive(
@@ -107,6 +107,14 @@ impl TryFrom<String> for NodeKey {
   type Error = anyhow::Error;
 
   fn try_from(text: String) -> Result<Self> {
+    Self::try_from(text.as_str())
+  }
+}
+
+impl TryFrom<&str> for NodeKey {
+  type Error = anyhow::Error;
+
+  fn try_from(text: &str) -> Result<Self> {
     ensure!(
       text.len() == 11,
       "expected a 64-bit Base64URL node key"
@@ -223,7 +231,7 @@ fn internal_address(address: &str) -> Result<(Uuid, &str)> {
   let (id, suffix) = address
     .split_at(address.find('#').unwrap_or(address.len()));
   if let Some(anchor) = suffix.strip_prefix('#') {
-    NodeKey::try_from(anchor.to_owned())?;
+    NodeKey::try_from(anchor)?;
   }
   let key =
     Uuid::parse_str(id).context("invalid sarcdoc UUID")?;
@@ -297,6 +305,16 @@ enum Block {
     key: Option<NodeKey>,
     #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Inline>,
+  },
+  #[serde(rename = "block_reference")]
+  Reference {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    #[serde(
+      rename = "ref",
+      deserialize_with = "deserialize_object"
+    )]
+    spec: reference::Reference,
   },
   HorizontalRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -725,12 +743,47 @@ impl WriteDocument {
     self.body.explicit_links().is_some()
   }
 
+  /// An explicit empty export list clears the previous definitions.
+  pub fn has_exports(&self) -> bool {
+    self.body.exports().is_some()
+  }
+
   pub fn into_document(self) -> Result<Document> {
     Ok(Document(self.body))
   }
 }
 
 impl Body {
+  fn exports(&self) -> Option<&[reference::Export]> {
+    self.metadata.as_ref()?.exports.as_deref()
+  }
+
+  fn validate_exports(
+    &self,
+    exports: &[reference::Export],
+    check_targets: bool,
+  ) -> Result<()> {
+    ensure!(
+      exports.len() <= reference::MAX_EXPORTS,
+      "too many SSDF exports"
+    );
+    let mut ids = HashSet::new();
+    for export in exports {
+      export.validate()?;
+      ensure!(
+        ids.insert(&export.id),
+        "duplicate SSDF export ID"
+      );
+      ensure!(
+        !check_targets
+          || target_blocks(&self.root, &export.target)
+            .is_some(),
+        "invalid SSDF export target"
+      );
+    }
+    Ok(())
+  }
+
   fn explicit_links(&self) -> Option<&[DocumentLink]> {
     self.metadata.as_ref()?.links.as_deref()
   }
@@ -743,7 +796,8 @@ impl Body {
 
   fn validate(&mut self, validate_text: bool) -> Result<()> {
     ensure!(
-      matches!(self.schema_version, 9 | crate::SCHEMA_VERSION),
+      (9..=crate::SCHEMA_VERSION)
+        .contains(&self.schema_version),
       "unsupported SSDF version {}",
       self.schema_version
     );
@@ -771,6 +825,14 @@ impl Body {
     let mut walk = KeyWalk::new(&mut collect);
     walk.validate_text = validate_text;
     self.root.walk_keys(&mut walk)?;
+    ensure!(
+      self.schema_version >= 11
+        || (walk.references == 0 && self.exports().is_none()),
+      "SSDF references and exports require v11"
+    );
+    if let Some(exports) = self.exports() {
+      self.validate_exports(exports, validate_text)?;
+    }
     let mut ids = HashSet::new();
     self.root.visit_tables(&mut |header, body| {
       if validate_text {
@@ -800,7 +862,7 @@ impl Document {
 
   /// Promote only at a write boundary, never on a read or before replay checks.
   pub fn into_current(mut self) -> Self {
-    self.0.schema_version = crate::SCHEMA_VERSION;
+    self.0.schema_version = self.0.schema_version.max(10);
     self
   }
 
@@ -815,7 +877,7 @@ impl Document {
     }
 
     let body = Body {
-      schema_version: crate::SCHEMA_VERSION,
+      schema_version: 10,
       root: Block::Section {
         anchor: Some(key()),
         heading: Heading {
@@ -830,6 +892,25 @@ impl Document {
       metadata: None,
     };
     WriteDocument::validate(body)?.into_document()
+  }
+
+  pub fn exports(&self) -> &[reference::Export] {
+    self.0.exports().unwrap_or_default()
+  }
+
+  /// Validate against this document before replacing any definitions.
+  pub fn set_exports(
+    &mut self,
+    exports: Vec<reference::Export>,
+  ) -> Result<()> {
+    self.0.validate_exports(&exports, true)?;
+    self.0.schema_version = 11;
+    self
+      .0
+      .metadata
+      .get_or_insert_with(Metadata::default)
+      .exports = Some(exports);
+    Ok(())
   }
 
   /// Authored references stored in the SSDF metadata, in their original order.
@@ -941,9 +1022,10 @@ impl Document {
 
   #[cfg(any(target_arch = "wasm32", test))]
   pub(crate) fn into_render(mut self) -> Result<Body> {
-    // A formula worker needs the validated identities until evaluation finishes.
-    // Keep the compact reader projection for all other bodies.
-    if self.0.schema_version >= 10 && self.0.has_formulas() {
+    // Reference targets and formula evaluation need durable node identities.
+    if self.0.schema_version >= 11
+      || (self.0.schema_version == 10 && self.0.has_formulas())
+    {
       return Ok(self.0);
     }
     self.0.root.walk_keys(&mut KeyWalk::new(
@@ -974,6 +1056,7 @@ type KeyOperation<'a> = dyn FnMut(&mut Option<NodeKey>, bool, &[u64]) -> Result<
   + 'a;
 
 struct KeyWalk<'a> {
+  references: usize,
   inline_formats: Vec<&'static str>,
   validate_text: bool,
   copies: Option<&'a BTreeMap<Uuid, Uuid>>,
@@ -986,6 +1069,7 @@ struct KeyWalk<'a> {
 impl<'a> KeyWalk<'a> {
   fn new(operation: &'a mut KeyOperation<'a>) -> Self {
     Self {
+      references: 0,
       inline_formats: Vec::new(),
       validate_text: false,
       copies: None,
@@ -1096,6 +1180,18 @@ impl WalkKeys for Block {
       }
       Self::Paragraph { key, children } => {
         walk.visit(key, false, children)
+      }
+      Self::Reference { key, spec } => {
+        walk.references += 1;
+        ensure!(
+          walk.references <= 512,
+          "too many SSDF references"
+        );
+        spec.validate()?;
+        if let Some(copies) = walk.copies {
+          spec.remap(copies)?;
+        }
+        (walk.operation)(key, false, &walk.position)
       }
       Self::HorizontalRule { key } => {
         walk.visit(key, false, &mut [] as &mut [Self])
@@ -1254,7 +1350,9 @@ impl Block {
       Self::Paragraph { children, .. } => {
         collect_inline_image_keys(children, keys);
       }
-      Self::Code { .. } | Self::HorizontalRule { .. } => {}
+      Self::Code { .. }
+      | Self::HorizontalRule { .. }
+      | Self::Reference { .. } => {}
     }
   }
 
@@ -1286,6 +1384,7 @@ impl Block {
       }
       Self::Code { .. }
       | Self::HorizontalRule { .. }
+      | Self::Reference { .. }
       | Self::Image(_) => {}
     }
   }
@@ -1322,3 +1421,6 @@ pub use node_search::{
 
 #[cfg(test)]
 mod v9_tests;
+
+#[cfg(test)]
+mod v11_tests;
