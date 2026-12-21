@@ -407,3 +407,86 @@ fn snippets_filter_original_paths_before_fetching_and_keep_sections_separate()
       .any(|n| n.text.contains("出典"))
   );
 }
+
+#[test]
+fn ranges_inside_frames_use_a_navigable_origin_and_keep_site_ownership()
+ {
+  let target = json!({"kind":"blocks", "parent":key(20), "keys":[key(21),key(23)]});
+  let mut reader = Resolver::new(
+    id(1),
+    String::new(),
+    doc(vec![
+      node(
+        1,
+        json!({"kind":"retrieve","document":id(2),"target":target}),
+      ),
+      node(
+        2,
+        json!({"kind":"retrieve","document":id(2),"target":{
+      "kind":"blocks","parent":key(20),"keys":[key(23),key(21)]}}),
+      ),
+    ]),
+  );
+  assert_eq!(reader.needed(), [id(2)]);
+  provide(
+    &mut reader,
+    2,
+    doc(vec![section(
+      10,
+      vec![
+        json!({"type":"quote","key":key(20),"children":[paragraph(21,"一行目"),
+      paragraph(23,"二行目"),paragraph(25,"範囲外")]}),
+      ],
+    )]),
+  );
+  let view = reader.finish().unwrap();
+  assert_eq!(view.sources.len(), 1);
+  assert_eq!(view.sources[0].anchor, Some(key(10)));
+  assert_eq!(
+    view.diagnostics,
+    [Diagnostic {
+      node_handle: key(2),
+      issue: Issue::MissingTarget
+    }]
+  );
+  let nodes = view.searchable_nodes();
+  assert_eq!(
+    nodes
+      .iter()
+      .filter(|n| n.key == key(1) && n.anchor == key(0))
+      .count(),
+    2
+  );
+  assert!(!nodes.iter().any(|n| n.text.contains("範囲外")));
+}
+
+#[test]
+fn imported_tables_keep_the_caption_without_indexing_the_local_id_as_prose()
+ {
+  let tables = doc(vec![
+    json!({"type":"table","header":{"metadata":{"key":key(20),"id":"source_only","display_name":"支度金"},"settings":{}},
+    "body":{"rows":[]}}),
+  ]);
+  let mut reader = Resolver::new(
+    id(1),
+    String::new(),
+    doc(vec![retrieve(1, 2, "table", 20)]),
+  );
+  assert_eq!(reader.needed(), [id(2)]);
+  provide(&mut reader, 2, tables.clone());
+  let view = reader.finish().unwrap();
+  let nodes = view.searchable_nodes();
+  assert!(nodes.iter().any(|n| n.text == "支度金"
+    && n.key == key(1)
+    && n.field == "body"));
+  assert!(!nodes.iter().any(|n| n.text == "source_only"));
+  let local = Resolver::new(id(2), String::new(), tables)
+    .finish()
+    .unwrap();
+  assert!(
+    local
+      .searchable_nodes()
+      .iter()
+      .any(|n| n.text == "source_only" && n.field == "table")
+  );
+}

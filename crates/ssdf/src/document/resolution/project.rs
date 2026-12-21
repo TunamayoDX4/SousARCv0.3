@@ -293,6 +293,11 @@ impl<'a> Render<'a> {
           )?;
         }
       }
+      Block::Table { header, .. } if site.is_some() => {
+        // Local table identifiers are not part of the imported prose.
+        // Formula lookup has already run against the original snapshot.
+        header.metadata.id = None;
+      }
       _ => {}
     }
     Ok(())

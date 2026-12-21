@@ -7,28 +7,47 @@ pub(super) fn target_blocks<'a>(
   root: &'a Block,
   target: &Target,
 ) -> Option<&'a [Block]> {
+  locate_target(root, target).map(|(blocks, _)| blocks)
+}
+
+/// The reader exposes stable anchors on sections and tables. A range
+/// inside a quote, box or list item links back to its enclosing section.
+pub(super) fn locate_target<'a>(
+  root: &'a Block,
+  target: &Target,
+) -> Option<(&'a [Block], NodeKey)> {
   let key = match target {
     Target::Heading { key }
     | Target::Section { key }
     | Target::Table { key } => key,
     Target::Blocks { parent, .. } => parent,
   };
-  find(root, NodeKey::try_from(key.as_str()).ok()?, target)
+  find(
+    root,
+    NodeKey::try_from(key.as_str()).ok()?,
+    target,
+    None,
+  )
 }
 
 fn find<'a>(
   block: &'a Block,
   key: NodeKey,
   target: &Target,
-) -> Option<&'a [Block]> {
+  section: Option<NodeKey>,
+) -> Option<(&'a [Block], NodeKey)> {
+  let section = match block {
+    Block::Section { anchor, .. } => *anchor,
+    _ => section,
+  };
   let children = |parent: Option<NodeKey>,
                   children: &'a [Block]| {
     if parent == Some(key) {
-      return siblings(children, target);
+      return Some((siblings(children, target)?, section?));
     }
     children
       .iter()
-      .find_map(|child| find(child, key, target))
+      .find_map(|child| find(child, key, target, section))
   };
   match block {
     Block::Section { anchor, .. }
@@ -38,13 +57,13 @@ fn find<'a>(
           Target::Heading { .. } | Target::Section { .. }
         ) =>
     {
-      Some(std::slice::from_ref(block))
+      Some((std::slice::from_ref(block), key))
     }
     Block::Table { header, .. }
       if header.metadata.key == Some(key)
         && matches!(target, Target::Table { .. }) =>
     {
-      Some(std::slice::from_ref(block))
+      Some((std::slice::from_ref(block), key))
     }
     Block::Section {
       anchor: parent,

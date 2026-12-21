@@ -3,7 +3,7 @@
 use super::{
   Block, Document, Inline, ListItem, NodeKey, SearchText,
   reference::{Reference, Target},
-  target_blocks,
+  target::locate_target,
 };
 use crate::{
   FormulaResults,
@@ -324,16 +324,11 @@ fn select<'a>(
   };
   let root = &doc.0.root;
   let (blocks, anchor) = match target {
-    Some(target) => (
-      target_blocks(root, target)
-        .ok_or(Issue::MissingTarget)?,
-      Some(match target {
-        Target::Heading { key }
-        | Target::Section { key }
-        | Target::Table { key } => key.clone(),
-        Target::Blocks { parent, .. } => parent.clone(),
-      }),
-    ),
+    Some(target) => {
+      let (blocks, anchor) = locate_target(root, target)
+        .ok_or(Issue::MissingTarget)?;
+      (blocks, Some(anchor.into()))
+    }
     None => (std::slice::from_ref(root), None),
   };
   Ok(Selection {
