@@ -382,3 +382,38 @@ test('参照の版照合に失敗しても独立した式を計算し、再取�
   await expect(cells.nth(1)).toHaveText('73')
   await expect(cells.last()).toHaveText('42')
 })
+
+test('太字の途中への輸入を保存し、参照タブから折りたたみ内の元セルを開く', async ({ page, library: _ }) => {
+  const { source, reader: body } = await seedLinkedInputs(page)
+  const people = source['doc-root'].children[0]
+  source['doc-root'].children[0] = {
+    type: 'collapse', key: nodeKey(), title: 'プロフィール一覧', default_close: true, children: [people],
+  }
+  const definition = source.metadata!.exports![0]
+  definition.target = { kind: 'range', parent: 'Cell000009A',
+    start: { key: 'Cell000008A', offset: 1 }, end: { key: 'Cell000008A', offset: 4 } }
+  const first = body['doc-root'].children[0]
+  if (first.type !== 'paragraph') throw new Error('paragraph')
+  first.children = [{ type: 'strong', key: nodeKey(), children: [{ type: 'text', key: nodeKey(), text: '左右' }] }]
+  body['doc-root'].children = [first]
+  await replaceBody(page, life.key, source)
+  await replaceBody(page, money.key, body)
+  await open(page)
+  await edit(page, '基本')
+  await editor(page).getByText('左右', { exact: true }).click()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowRight')
+  const modal = await fromLife(page, '輸入')
+  await modal.getByLabel('輸出定義').selectOption(definition.id)
+  await expect(modal.locator('.reference-preview').last()).toContainText('ery')
+  await button(modal, '挿入').click()
+  const saved = (await save(page))['doc-root'].children[0]
+  expect(saved).toMatchObject({ type: 'paragraph', children: [
+    { type: 'strong', children: [{ text: '左' }] }, { type: 'inline_reference', ref: { export_id: definition.id } },
+    { type: 'strong', children: [{ text: '右' }] },
+  ] })
+  await expect(editor(page).locator('[data-reference="import"]')).toContainText('ery')
+  await button(editor(page), '輸入を選択').click()
+  await command(page, '元を開く')
+  await expect(article(page, life.title).getByText('Beryl', { exact: true })).toBeInViewport()
+})

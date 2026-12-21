@@ -162,7 +162,15 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
     }
     if (!view || view.isDestroyed || !active || !view.editable || view.composing || view.state !== editor?.state) return
     if (action === 'open') {
-      if (selected && sourceKey) onDocumentLink?.(sourceKey, sourceAnchor(selected.ref), selected.key)
+      if (selected && sourceKey) {
+        // Imports carry only an export ID. Use the same checked destination as
+        // the displayed link, falling back to the authored spec while offline.
+        const host = view.nodeDOM(view.state.selection.from)
+        const rendered = host instanceof HTMLElement
+          ? host.querySelector<HTMLElement>(':scope > .reference-view')?.dataset : undefined
+        const anchor = rendered?.referenceKey === selected.key ? rendered.sourceAnchor : undefined
+        onDocumentLink?.(sourceKey, anchor ?? sourceAnchor(selected.ref), selected.key)
+      }
     } else if (action === 'refresh') {
       setRefresh(n => n + 1)
       view.focus()

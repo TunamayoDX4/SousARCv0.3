@@ -166,6 +166,7 @@ function Reference({ node, preview, onStatus }: Props) {
 
   return <Container ref={el => { element.current = el }} className={inline ? 'reference-view reference-inline' : 'reference-view'}
     data-anchor={preview ? undefined : node.key} data-reference-key={preview ? undefined : node.key}
+    data-source-anchor={!preview && status === 'ready' ? result?.anchor : undefined}
     data-reference={ref.kind} aria-busy={status === 'pending'} contentEditable={false}>
     <Container className={preview ? 'reference-content reader-content' : 'reference-content'} role={status === 'error' ? 'status' : undefined}>{content}</Container>
     {!preview && status !== 'pending' && (inline || !local || status === 'error') && <Container className="reference-actions">
