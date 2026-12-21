@@ -1,5 +1,49 @@
 # Orca Run 台帳
 
+<a id="reference-audit"></a>
+## 部分参照の再検査と修正（2026年12月21日）
+
+Run `run_6a4e746f8c38`。1巡目は `300369d78434e3db3379667c208ad67610061462` から3件、2巡目は1巡目の統合版 `00138f5263a236f1bccbc043b45ca1c9bdfe784f` から2件を並行して調査した。全件ともローカルの別スレッド、別 Worktree で完了。起動記録の指定・実効ともに `codex`、`gpt-6.3-astra`、`high`。Worktree ID は `ad7a6911-a6fc-4ba9-bcdf-7c045e2e8410::/work/orca/workspaces/sousarc-v0.3/` に表の名前を続ける。
+
+| 巡 | 担当 | 子 Worktree | Task | Dispatch | 親で再現した失敗 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Book 検査 | `qa-inspect-6a4e` | `task_9c72d9a8f009` | `ctx_4e417b708c18` | 1件 |
+| 1 | 挿入、端点と改行 | `qa-editor-6a4e` | `task_e47fcb9aa78c` | `ctx_4d4acbdb4b8e` | 6件 |
+| 1 | 参照の解決と式 | `qa-resolve-6a4e` | `task_b81d7a22b621` | `ctx_68f5d4c281a4` | 6件 |
+| 2 | 外部出力と展開検索 | `qa-export-6a4e` | `task_3f3a27078221` | `ctx_99c31b2508eb` | 3件 |
+| 2 | 転送とマージ | `qa-transfer-6a4e` | `task_6f85f1d950de` | `ctx_82f78c23a23e` | 2件 |
+
+<details>
+<summary>子の受入版と親への取込版（親での取込順）</summary>
+
+各担当の再現試験を先に取り込み、親で修正前の失敗を確認した。子の生成したコード地図は取り込まず、各巡の統合後に親で再生成した。
+
+| 担当 | 子のコミット | 親のコミット |
+| --- | --- | --- |
+| Book 検査 | `7ecf540543be52c1909e5096645618b41ca1874c` | `64495e1e63dbae0599b6d779c789a2c09065fbcb` |
+| Book 検査 | `b30ade960c25471d05f388189d5df08a6d8b9a1e` | `508025b77f0518f9511c6873510b6537aa1a6d9a` |
+| 挿入、端点と改行 | `2aa949d80c3c6d8f490d59c89ca2611c631c15ec` | `745794132691ab7f2c4b99902665665588076b15` |
+| 挿入、端点と改行 | `cbe6c949f3d0972a75168f93364caa6713be5de5` | `2f5f876331b3c70cb9010f990354c3ed11a6e1a2` |
+| 挿入、端点と改行 | `560ff5cc6ad63896e4884933fc443e0a0eb12e1f` | `ae0d94270bf1f7f9c4fa87a8dc311c3c09395493` |
+| 挿入、端点と改行 | `848cdc10ca48fe0b062df1009ebecb583f972fd1` | `17ccff1c962a01096372a7d06deb02f81521e41a` |
+| 参照の解決と式 | `d885474c2b3cf2c97a01bb436f493724b2bb4ad7` | `2d0859d7626a07ab433601d7145a43eacc988865` |
+| 参照の解決と式 | `bead7b8391fcc9b60d2dc90a0ca7a44cdf777cea` | `fe0b5cd7c532199407f0a95b865cd5b20345147d` |
+| 参照の解決と式 | `e9ae5294ad3e77c22caeb23f709ae1e92d9c157d` | `ed589d7c166c6d54ced2e29dc8fbd4abad7a1ce9` |
+| 参照の解決と式 | `aef8457e089bba733a9941646986ebe47d0b58fa` | `685c216728c64dee453c74208096908ac3471a5b` |
+| 参照の解決と式 | `8e67dc0c09834deedea4e02c9df202d0f596d68f` | `e6dade28c6fd71cb3c9f7b7b2a2af143db655c50` |
+| 参照の解決と式 | `20e16d31e1d6e5d355cdde802a4d1160e7365dfc` | `34d93bf24ba7ec2706abce6824c41ddf9052b21f` |
+| 参照の解決と式 | `aced17a9341bed2857f975d005aede12e3604553` | `084e5b1232464e9472666cbbccfaf61fd99a8258` |
+| 参照の解決と式 | `e5ce26228e009521dd05a2fef6cc718b22097238` | `362471ec09bf9c39db12e0eea84a497266ff8b25` |
+| 外部出力と展開検索 | `aa212a3c61ebbf810eac5b25c278a9f2622bc7ec` | `cdba0db2b61c2fb15f83cc85e5d5705fd2840d78` |
+| 外部出力と展開検索 | `144542a18508535b1cc2470c0cd5229d847c197c` | `367feb45469a4b81d54dfa980875f572f6dde090` |
+| 外部出力と展開検索 | `5de77293a3d79773875e9aa502ff0f08bce30958` | `06250485d809d4744b2fac987d51c8a94cd612c4` |
+| 転送とマージ | `385e06cc99a0ccb92d2272f5ef7851aa989eb4f0` | `12dc508ca4606ab2d2d394c6cb78ad17769a4743` |
+| 転送とマージ | `e0545a448f4af46f2859eae47fb7d90ae4c41eb2` | `d27b3ebcbea5fdea7528fc9664fbe85408b7ed77` |
+
+</details>
+
+親は画面操作、外部取得失敗時の式、出典への移動、抜粋の改行、転送時の SSDF 走査、署名・配備と全体検証を担当した。試験の待ち合わせも親で調整した。[統合版 `ba93ab7fd96523f6e920b6d64d1e473e757d3191` の結果と再検証手順](verification.md#reference-audit)。
+
 <a id="reference-v13"></a>
 ## 部分参照、参照元と Book 一括検査（2026年12月21日）
 

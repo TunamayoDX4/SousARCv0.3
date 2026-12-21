@@ -47,7 +47,7 @@ v0.2 の参照版は `e83d23b56a26c438b2436c1d40a625e4568b19c7`。同リポジ�
 
 [文書参照](document-references.md)では輸出定義と参照の指定だけを転送する。展開した他文書の本文や画像を同梱しない。コピー対象に含まれる文書への参照は[新しい文書 UUID に付け替える](../../crates/ssdf/src/document/reference.rs#L249)。同じ文書内の輸出 ID・節アンカー・表キーは保つ。対象外の文書の UUID はそのまま残し、転送先でも閲覧権限があるときだけ表示する。取り込み前のプレビューから参照先を取得しない。
 
-文中の範囲を取寄するときの照合値は文書 UUID に依存する。転送前に同梱した原文と範囲の一致を確かめられたときだけ、[転送先の UUID と本文から照合値を作り直す](../../crates/documents/src/mutations/portable/preview.rs#L269)。元から失効していた取寄は再選択が必要なまま残る。[転送と再計算の試験](../../web/tests/e2e/document-transfer.spec.ts#L448)
+文中の範囲を取寄するときの照合値は文書 UUID に依存する。転送前に同梱した原文と範囲の一致を確かめられたときだけ、[転送先の UUID と本文から照合値を作り直す](../../crates/documents/src/mutations/portable/preview.rs#L298)。元から失効していた取寄は、転送先で以前の原文を残したときや、コピーした文書を元の UUID に戻したときも再選択が必要になる。反映前に[マージ後の本文と転送元の指定を照合](../../crates/documents/src/mutations/portable/preview/ranges.rs#L57)する。転送先で別の範囲を選び直していた場合、その指定は上書きしない。[転送と再計算の試験](../../web/tests/e2e/document-transfer.spec.ts#L448) ・ [失効した範囲の試験](../../crates/documents/src/tests_portable/body.rs#L501)
 
 ### ライブラリと形式の選定
 

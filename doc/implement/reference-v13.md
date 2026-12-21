@@ -15,6 +15,10 @@
 通常セルの参照も解決してから .inner()・.text()・.number()・見出し名・検索・集計に使う。元表で計算し、式の文法は変更しない。自己参照と相互参照はセルと参照の両方を追う。失効・上限・循環は if_missing の未一致にしない。文書の原文・復元用 SSDF・転送プレビューは外部取得なし。
 Web の参照元と Book 健全性は保存済みの原文を対象とし、ブラウザー専用 QUERY /api/v1/reference-usages と QUERY /api/v1/reference-health を使う。直接の輸入は元文書 UUID と輸出 ID ごとに集計。取寄は区別する。検査は Book 内の全式を対象にし、利用側の問題箇所と元の式の場所を分ける。読めない文書の題名・存在・件数は開示しない。
 
+表示時に参照先の版照合に失敗した場合、[取得済みの値を捨てて原文だけで再計算する](../../web/src/functions/useFormulaResults.ts#L58)。未解決の参照を読む式はエラーになる。単一セルの試算では失敗をそのまま返す。
+
+表のスニペットでは、[先頭8列、本文4行まで](../../crates/ssdf/src/document/resolution/snippet.rs#L19)を表示できる。先頭行が見出しの場合はその行も表示する。指定した行数には見出しも含む。抜粋に含まれる式が必要とする入力は、抜粋の外側も元表で読む。参照を展開するまで残りの文字数が分からないときは、[後続の参照候補も取得対象に含める](../../crates/ssdf/src/document/resolution/snippet.rs#L113)。本文では CRLF を1つの改行として数え、改行を残さない設定では1つの空白にする。
+
 ## 編集と表示の接続
 
 - 編集側の `selectionTarget(state)` は段落・通常セルの選択文字列を range、複数セルを rect、セル内のカーソルを cell、表ノードを table とする。第2引数に `line`（この行）、`row`、`rect`、`cell`、`table`、`blocks`、`range` も指定できる。`selectionGridProposal(state, "row" | "rect")` が返す `expanded` が真なら、拡大した `area`（0始まり、両端を含む）を人向けの行・列番号で示し、確認後だけ target を採用する。未確認の拡大は selectionTarget から返さない。
@@ -28,4 +32,4 @@ Web の参照元と Book 健全性は保存済みの原文を対象とし、ブ�
 - `/api/v1/reference-usages` の document は輸出や取寄の対象文書。kind で import と retrieve を切り替える。export_id の指定時は該当する輸入に絞る。documents は利用文書の数、total は挿入箇所の数。items の anchor は利用文書側の節、key は参照ノード。
 - `/api/v1/reference-health` の book は対象 Book。documents は対象文書数、unchecked は処理上限などで検査を終えられなかった文書数、total は未確認を含む検出項目数。category を broken（参照切れなど）、formula（計算エラー）、empty（空）、unchecked（未確認）に分ける。items の anchor と key は利用側。読める式が問題なら source に元文書と節・セルのキーが入る。
 
-対象は [Book 自身とその配下の Page、Book に属する Tag](../../crates/documents/src/api/reference_health.rs#L266)。参照先が別の Book にあっても、挿入箇所の検査に必要な範囲で閲覧権限を確認して読む。[1回の検査](../../crates/documents/src/api/reference_health/scan.rs#L22)では、依存先を含めた延べ訪問数を 2,048 回、タイトル・保存本文・展開した原文に使う合計を 32 MiB に制限する。健全性の応答は最大 512 KiB。検査できなかった文書があるときは、検出項目が0件でも「検査済みの範囲」と表示する。
+対象は [Book 自身とその配下の Page、Book に属する Tag](../../crates/documents/src/api/reference_health.rs#L266)。参照先が別の Book にあっても、挿入箇所の検査に必要な範囲で閲覧権限を確認して読む。[1回の検査](../../crates/documents/src/api/reference_health/scan.rs#L24)では、依存先を含めた延べ訪問数を 2,048 回、タイトル・保存本文・展開した原文に使う合計を 32 MiB に制限する。各文書を[直接検査する場合](../../crates/documents/src/api/reference_health/scan.rs#L141)は設定した本文上限と残り容量を適用する。[依存先として読み込む場合](../../crates/documents/src/api/reference_health/scan.rs#L167)はさらに 16 MiB の展開上限を適用する。健全性の応答は最大 512 KiB。検査できなかった文書があるときは、検出項目が0件でも「検査済みの範囲」と表示する。

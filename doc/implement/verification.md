@@ -1,5 +1,54 @@
 # Web版の検証結果
 
+<a id="reference-audit"></a>
+## 部分参照の再検査と配備（2026年12月21日）
+
+[操作ガイド](document-references.md) ・ [保存と照会の仕様](reference-v13.md) ・ [Orca の分担と取込版](orca.md#reference-audit)
+
+`300369d` から2巡に分けて調査した。親で修正前の失敗を確認した回帰試験は **22件**。各担当の18件に、親が追加した画面試験3件と改行の試験1件を合わせた数。途中で一度通った試験も、変更を統合してから再実行した。
+
+### 再現した問題と修正
+
+| 入力や操作 | 修正前に確認した現象 | 修正後の確認 |
+| --- | --- | --- |
+| Book 内に、展開後 16 MiB を超え、ほかから参照されない式を持つ文書を保存 | 一括検査で計算エラーを見落とし、未確認が2文書になった | [直接検査と依存先の制限を分離](../../crates/documents/src/api/reference_health/scan.rs#L141)。[同じ入力](../../crates/documents/src/api/reference_health/tests.rs#L584)で計算エラー1件、未確認1文書。別の Book からの展開には上限が残る |
+| 段落・通常セルの太字の途中に挿入、または輸出の端にある参照を変更 | プレビューで原文キーが重複したり、輸出範囲の端点を失ったりした | [挿入前の状態からプレビューを作成](../../web/src/editor/referenceActions.ts#L137)。確定後も両側の装飾と輸出範囲を保持。変更と削除を区別 |
+| 空のテキスト、ルビ、異なる改行を含む範囲を選択 | 「この行」が隣の行まで広がり、CRLF では抜粋と検索から次の行が消えた | [選択](../../web/src/references/rangeTarget.ts#L117)と[抜粋](../../crates/ssdf/src/document/resolution/snippet.rs#L455)で CR、LF、CRLF、行・段落区切りを照合。CRLF は改行保持の有無にかかわらず1文字分 |
+| 表の行や一部の列を抜粋 | 表示用のキーと原文のキーが一致すると循環扱いになった。9列目のエラーが出たり、別の段落が欠けたりした | [原文のキーで循環を判定](../../crates/ssdf/src/document/resolution/project.rs#L464)。[表示対象の行と列](../../crates/ssdf/src/document/resolution/snippet.rs#L19)を参照探索と表示で共用。表示する式が範囲外の入力を読む場合も確認 |
+| 輸出種別の変更、複数の入力の計算失敗 | 挿入できない種類に変更した先の依存文書まで取得し、異なる計算エラーが同じ理由になった | [挿入先と輸出の種類を照合](../../crates/ssdf/src/document/resolution.rs#L386)。[入力ごとに元のエラーを保持](../../crates/ssdf/src/document/resolution/inline.rs#L78) |
+| [版照合に HTTP 409 を返す](../../web/tests/e2e/reference-partial.spec.ts#L367) | 無関係な `6 * 7` まで計算エラーになった | [古い値を破棄して原文で再計算](../../web/src/functions/useFormulaResults.ts#L58)。独立した式は42を表示し、参照に依存する式は再取得後に73へ復帰。単一セルの試算では失敗を表示 |
+| [再起動後の閲覧](../../web/tests/e2e/reference-partial.spec.ts#L340)と[編集画面の参照タブ](../../web/tests/e2e/reference-partial.spec.ts#L386)から「元を開く」 | 折りたたみ内の元段落や通常セルが画面に入らなかった | [範囲の親キー](../../crates/ssdf/src/document/resolution/inline.rs#L284)を閲覧と[編集](../../web/src/editor/RichTextEditor.tsx#L165)で利用。セル全体は表、旧形式は節や表への移動を維持 |
+| 日本語の間に装飾した「24」を輸入、取消線のセルを連続挿入、色付き太字を出力 | Markdown や annotated で装飾記号が露出した | [記号が衝突する境界だけ既存の HTML 表現を使用](../../crates/ssdf/src/document/external/render.rs#L140)。[再描画した装飾、検索の挿入キーと出典](../../crates/ssdf/tests/linked_projection.rs#L242)を確認 |
+| 転送時に手元の原文を保持、または複製した文書を元の UUID に戻す | 同梱元で失効していた取寄が以前の原文に再接続した | [同梱元と反映予定の本文を照合](../../crates/documents/src/mutations/portable/preview/ranges.rs#L57)し、[該当する取寄だけを再選択に戻す](../../crates/ssdf/src/document.rs#L1109)。[置換・マージ・複製](../../crates/documents/src/tests_portable/body.rs#L501)でプレビューと保存結果が一致 |
+
+### コードと配備の照合
+
+- 統合版は `ba93ab7fd96523f6e920b6d64d1e473e757d3191`。`graphify update .` 後は12,726ノード、35,093辺。変更した Rust・TypeScript の30ファイルを収録し、基点に収録されていたファイルの欠落も、接続先のない辺も0件。ルートの仮想ワークスペース用 `Cargo.toml` は従来どおり0ノード。
+- `graphify explain 'prepareReference()'` と `graphify explain 'markdown_mark()'` は [プレビュー作成](../../web/src/editor/referenceActions.ts#L146)と [Markdown 描画](../../crates/ssdf/src/document/external/render.rs#L546)の呼出関係を EXTRACTED として示した。`prevent_revival()` から `parse_key()` への辺は INFERRED のため[呼出箇所](../../crates/documents/src/mutations/portable/preview/ranges.rs#L89)を照合した。画面からの移動はグラフだけで経路を確定できず、DOM と画面試験でも確認した。
+- 既存の `https://localhost:8443` は `253aa66` で、再起動だけでは参照元・健全性の QUERY がどちらも HTTP 405 のままだった。旧版、設定とデータを退避し、`xtask update` で原典・配信サーバーと Web を更新。初回は DB 比較コマンドの出力先指定漏れで旧版に復帰した。`pg_restore -f -` で比較し直し、再適用した。停止中の設定・鍵・データと PostgreSQL ダンプの内容は更新前後で一致した。
+- `xtask verify`、`xtask check startup`、`xtask preview start` と `restart` を実行。8443 と 9443 の両プロセスが入れ替わり、起動時と再起動後ともトップと認証設定は HTTP 200、未ログインの利用者情報・参照元・健全性は HTTP 401。ローカル CA で HTTPS を検証し、全143ファイル（32,018,987バイト）が配備物および独立ビルドと一致。WASM 2件は `application/wasm`。Chromium・Firefox・WebKit でログイン画面を確認した。
+- 既存の利用者データには試験文書を追加していない。ログイン後の操作は、8443 の署名済み配備物と公開検証鍵を[試験ごとの専用環境へコピー](../../web/tests/e2e/harness.ts#L40)し、別のユーザーとストレージで実施した。
+
+### 統合版の試験
+
+| 対象 | 成功 | 確認方法 |
+| --- | ---: | --- |
+| Rust ワークスペース | 898 | `cargo test --offline --locked --workspace --no-fail-fast -- --test-threads=1` |
+| PostgreSQL 専用 | 11 | 一時クラスタに試験ごとに空の DB を作成 |
+| 辞書・検索 | 3 | IPADIC と NEologd の実辞書。検索順位と応答時間の比較は release ビルド |
+| 画像ストレージ | 1 | ローカルの Moto で S3 互換ストレージに切り替え、原本の読み出しを確認 |
+| Web | 739 | `web` で `node --test --test-concurrency=1 tests/*.test.ts` |
+| ブラウザー内の検索 Worker | 1 | `node --test tests/book-search.browser.ts` |
+| 参照選択ダイアログ | 4 | `reference-picker.spec.ts`。ストレージ共通 |
+| Fjall | 68 | 部分参照17、文書転送9、参照・競合・外部取得など23、関数セル・表関数・貼り付け19 |
+| PostgreSQL | 68 | Fjall と同じ画面試験を専用の一時 DB で実行 |
+
+合計 **1,793件**。個別の再実行、子 Worktree での試験は加算していない。Rust の既定除外16件のうち15件を上表で個別実行し、残る1件は通知の再起動試験が起動する子プロセス用。画面試験のうち外部 API は [表関数の部分編集以降の4件](../../web/tests/e2e/external-api.spec.ts#L980)を選択し、REST と MCP の展開、出典と検索を確認した。
+
+件数の外で `cargo fmt --all --check`、`cargo check --offline --locked --workspace --all-targets --all-features`、同じ対象の Clippy と `wasm32-unknown-unknown` 向け SSDF の Clippy（ともに `-D warnings`）、SSDF の全機能試験201件、Web の本体とテストの型検査に合格した。`cargo xtask test-wasm` で Rust → WASM → ProseMirror → WASM の保存要求がバイト単位で一致した。
+
+1巡目の Fjall では、容量を超えた参照と小さな参照を同時に開く試験が、取得中のまま5秒の表示待ちを超えた。変更前の単独実行では2回とも成功した。[版照合の HTTP 200 を確認してから画面を検査](../../web/tests/e2e/document-references.spec.ts#L162)するように分け、2並列の再試験と両ストレージの統合試験で確認した。表示待ちの上限は変更していない。
+
 <a id="reference-v13"></a>
 ## 部分参照、参照元と Book 一括検査（2026年12月21日）
 
