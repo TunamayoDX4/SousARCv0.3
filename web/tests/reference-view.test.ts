@@ -53,6 +53,7 @@ test('shared reference rendering, lazy batches, archive isolation and snapshot i
             import { createElement as h } from 'react'
             import { createRoot } from 'react-dom/client'
             import { DocumentContent } from '/src/reader/DocumentContent.tsx'
+            import { reportSource } from '/src/references/observations.ts'
             import { ReferenceProvider, ReferenceView } from '/src/references/ReferenceView.tsx'
             const body = ${JSON.stringify(body)}
             const root = createRoot(document.querySelector('main'))
@@ -60,11 +61,16 @@ test('shared reference rendering, lazy batches, archive isolation and snapshot i
             window.Worker = class {
               postMessage({ refs }) {
                 const reply = this.onmessage
-                jobs.push({ keys: refs.map(r => r.key).sort(), reply: data => reply({ data }) })
+                jobs.push({ keys: refs.map(r => r.key).sort(), reply: data => reply({ data: {
+                  versions: { '${source}': 'v1' },
+                  dependencies: Object.fromEntries(refs.map(r => [r.key, r.ref.document ? [r.ref.document] : []])),
+                  ...data,
+                } }) })
                 document.body.dataset.jobs = JSON.stringify(jobs.map(job => job.keys))
               }
               terminate() {}
             }
+            window.reportSource = reportSource
             window.reply = (index, data) => jobs[index].reply(data)
             const onDocumentLink = (...args) => { document.body.dataset.link = JSON.stringify(args) }
             window.mount = (archivePreview, refresh) => root.render(h(DocumentContent, { body, tabId: 4, onDocumentLink, archivePreview, refresh }))
@@ -116,6 +122,10 @@ test('shared reference rendering, lazy batches, archive isolation and snapshot i
   await reply(1, { results })
   await page.locator(`[data-anchor="${other.key}"]`).getByRole('button', { name: '同名', exact: true }).last().click()
   await expect(report).toHaveAttribute('data-link', JSON.stringify([source, target, other.key]))
+  await page.evaluate(`window.reportSource('${source}', 'v2')`)
+  await expect(page.getByText('参照先を利用できません')).toHaveCount(2)
+  await expect(page.getByText('出典')).toHaveCount(0)
+  await expect(index.locator('details')).toHaveAttribute('open')
   await page.getByRole('button', { name: '再取得' }).first().click()
   await expect(page.getByText('出典')).toHaveCount(0)
   await expect(report).toHaveAttribute('data-jobs', /\],\[.*\],\[/)
@@ -125,7 +135,19 @@ test('shared reference rendering, lazy batches, archive isolation and snapshot i
   await expect(page.getByText('出典')).toHaveCount(0)
   await page.evaluate('window.preview()')
   await expect(report).toHaveAttribute('data-jobs', /temporary/)
-  await reply(3, { results: { temporary: results[other.key] } })
+  // The dependency was discovered inside another document, after the
+  // worker started. A successful but late final check cannot restore it.
+  const nested = '01900123-4567-7000-8000-000000000003'
+  await page.evaluate(`window.reportSource('${nested}')`)
+  await reply(3, { versions: { [source]: 'v1', [nested]: 'v2' }, dependencies: { temporary: [source, nested] },
+    results: { temporary: results[other.key] } })
+  await expect(report).toHaveAttribute('data-status', 'error')
+  await expect(page.locator('.reference-view')).toContainText('参照先を利用できません')
+  await page.evaluate('window.mount(true, 0)')
+  await expect(page.locator('.reference-view')).toHaveCount(0)
+  await page.evaluate('window.preview()')
+  await expect(report).toHaveAttribute('data-jobs', /temporary.*temporary/)
+  await reply(4, { results: { temporary: results[other.key] } })
   await expect(report).toHaveAttribute('data-status', 'ready')
   await page.evaluate(() => { window.dispatchEvent(new Event('sousarc-session-expired')) })
   await expect(report).toHaveAttribute('data-status', 'error')

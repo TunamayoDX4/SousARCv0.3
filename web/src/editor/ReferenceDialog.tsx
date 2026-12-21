@@ -24,28 +24,30 @@ type Props = {
 }
 type Status = 'pending' | 'ready' | 'error'
 
-function useSource(key: string | undefined, previewFailed: boolean) {
+function useSource(key: string | undefined) {
   const [attempt, retry] = useState(0)
   const request = useMemo(() => key && { key, attempt }, [key, attempt])
   const [result, setResult] = useState<{ request: typeof request; body?: EditableBody | null }>()
   const settled = request && request === result?.request ? result : undefined
-  // Preview and picker have separate authorization checks. Recheck the
-  // original choices when a later preview fails, including on revocation.
-  const read = !settled || previewFailed
   useEffect(() => {
-    if (!request || !read) return
+    setResult(undefined)
+    if (!request) return
     const controller = new AbortController()
     const { signal } = controller
-    void readReferenceSource(request.key, signal).then(
+    void readReferenceSource(request.key, signal, () => {
+      controller.abort()
+      setResult({ request })
+    }).then(
       body => { if (!signal.aborted) setResult({ request, body }) },
       () => { if (!signal.aborted) setResult({ request }) },
     )
     return () => controller.abort()
-  }, [request, read])
+  }, [request])
   return { body: settled?.body, failed: !!settled && settled.body === undefined, retry: () => retry(n => n + 1) }
 }
 
-function SnippetOptions({ value, update, index }: {
+function SnippetOptions({ value, update, index, setComposing }: {
+  setComposing: (composing: boolean) => void
   value: SnippetReference; update: (next: SnippetReference) => void; index: TargetIndex
 }) {
   const { target, mode = 'full', query = '', depth = 6, lines = 24, chars = 360, keep_breaks = true, small_heading } = value
@@ -76,7 +78,13 @@ function SnippetOptions({ value, update, index }: {
       </>}
     </select></label>
     {!target && mode !== 'full' && <label>見出しの検索語
-      <input aria-label="見出しの検索語" value={query} onChange={event => update({ ...value, query: event.target.value })} placeholder="例　北部 港" />
+      <input aria-label="見出しの検索語" value={query} placeholder="例　北部 港"
+        onCompositionStart={() => setComposing(true)}
+        onCompositionEnd={event => {
+          update({ ...value, query: event.currentTarget.value })
+          setComposing(false)
+        }}
+        onChange={event => update({ ...value, query: event.target.value })} />
       <small>祖先を含めて全語が一致する見出しを抜粋します。256文字まで</small>
     </label>}
     <div className="reference-numbers">
@@ -117,7 +125,8 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
     return selection && targetBlocks(targetIndex(body), selection)
   }, [state, replace, body, previous?.key])
   const [status, setStatus] = useState<Status>('pending')
-  const source = useSource(local ? undefined : document, status === 'error')
+  const [composing, setComposing] = useState(false)
+  const source = useSource(local ? undefined : document)
   const index = useMemo(() => source.body && targetIndex(source.body), [source.body])
   const definitions = source.body?.metadata?.exports ?? []
   const searching = !local && !document
@@ -128,7 +137,7 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
     if (kind === 'index') ref = { kind, document, open }
     if (kind === 'import' && exportId && !missing) ref = { kind, document, export_id: exportId }
     if (kind === 'retrieve' && target && targetBlocks(index, target)) ref = { kind, document, target }
-    if (kind === 'snippet' && snippetValid(snippet, index)) ref = { ...snippet, document }
+    if (kind === 'snippet' && !composing && snippetValid(snippet, index)) ref = { ...snippet, document }
   }
   const count = referencePositions(state.doc)
   const limit = count.size >= 512 && ![...count.values()].some(pos => destination && pos >= destination.from && pos < destination.to)
@@ -163,7 +172,7 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
         </select>
       </label> : <p>輸出がありません。原文から直接選ぶには「取寄」を使います。</p>)}
       {index && kind === 'retrieve' && <ReferenceTargetPicker target={target} change={setTarget} index={index} />}
-      {index && kind === 'snippet' && <SnippetOptions value={snippet} update={setSnippet} index={index} />}
+      {index && kind === 'snippet' && <SnippetOptions value={snippet} update={setSnippet} index={index} setComposing={setComposing} />}
       {kind === 'index' && !searching && <label>初期展開レベル
         <select value={open} onChange={event => setOpen(Number(event.target.value))}>
           {[0, 1, 2, 3, 4, 5, 6].map(level => <option key={level} value={level}>{level || '0（すべて閉じる）'}</option>)}
@@ -185,9 +194,10 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
       </>}
       <strong>プレビュー</strong>
       <div className="reference-preview" aria-live="polite">
-        {ref ? <ReferenceProvider body={body} documentKey={documentKey}>
-          <ReferenceView node={{ type: 'block_reference', key, ref }} preview onStatus={setStatus} />
-        </ReferenceProvider> : searching ? '文書を選択してください。' : '対象と条件を確認してください。'}
+        <ReferenceProvider key={local ? 'local' : document} body={body} documentKey={documentKey} disabled={!local && !index}>
+          {ref ? <ReferenceView node={{ type: 'block_reference', key, ref }} preview onStatus={setStatus} />
+            : searching ? '文書を選択してください。' : '対象と条件を確認してください。'}
+        </ReferenceProvider>
       </div>
     </div>
     <div className="reference-dialog-actions">

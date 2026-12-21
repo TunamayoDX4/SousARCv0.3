@@ -1,6 +1,7 @@
 import { ReaderHttpError, readLimited } from '../reader/http.ts'
-import type { EditableBody } from '../reader/types.ts'
-import type { ReferenceSource, ReferenceStep } from './types.ts'
+import type { BlockNode, EditableBody } from '../reader/types.ts'
+import { reportSource, SourceChanges, watchSources } from './observations.ts'
+import type { ReferenceNode, ReferenceSource, ReferenceStep } from './types.ts'
 
 const path = '/api/v1/reference-sources'
 const maxDocuments = 32
@@ -41,7 +42,31 @@ async function query(keys: string[], signal: AbortSignal, check?: Record<string,
 /** One immutable root and one worker. A failed check invalidates the whole set. */
 export class ReferenceSources {
   private readonly saved = new Map<string, ReferenceSource>()
+  private readonly deny: (keys: string[]) => void
   private bytes = 0
+
+  constructor(deny: (keys: string[]) => void = keys => keys.forEach(key => reportSource(key))) {
+    this.deny = deny
+  }
+
+  private async request(keys: string[], signal: AbortSignal, check?: Record<string, string>) {
+    try {
+      const sources = await query(keys, signal, check)
+      const denied = sources.filter(source => !source.version).map(source => source.key)
+      if (denied.length) this.deny(denied)
+      return sources
+    } catch (error) {
+      if (!signal.aborted && error instanceof ReaderHttpError && [403, 404, 409].includes(error.status)) {
+        // A failed batch check does not say which version was rejected.
+        if (check) {
+          this.saved.clear()
+          this.bytes = 0
+        }
+        this.deny(check ? Object.keys(check) : keys)
+      }
+      throw error
+    }
+  }
 
   async read(keys: string[], signal: AbortSignal) {
     const unique = [...new Set(keys)]
@@ -52,7 +77,7 @@ export class ReferenceSources {
     if (missing.length) {
       let fetched: ReferenceSource[]
       try {
-        fetched = await query(missing, signal)
+        fetched = await this.request(missing, signal)
       } catch (error) {
         if (!(error instanceof ReaderHttpError && error.status === 413)) throw error
         // Do not retry the oversized batch as many costly single requests.
@@ -77,11 +102,12 @@ export class ReferenceSources {
     for (const source of this.saved.values()) {
       if (source.version) versions[source.key] = source.version
     }
-    if (Object.keys(versions).length) await query([], signal, versions)
+    if (Object.keys(versions).length) await this.request([], signal, versions)
     signal.throwIfAborted()
   }
 
-  async resolve(session: { step(sources: ReferenceSource[]): ReferenceStep; free(): void }, signal: AbortSignal) {
+  async resolve(session: { step(sources: ReferenceSource[]): ReferenceStep; free(): void },
+    signal: AbortSignal, versions: Record<string, string> = {}) {
     try {
       let step = session.step([])
       const supplied = new Set<string>()
@@ -93,6 +119,9 @@ export class ReferenceSources {
         }
         const sources = await this.read(keys, signal)
         signal.throwIfAborted()
+        for (const source of sources) {
+          if (source.version) versions[source.key] = source.version
+        }
         step = session.step(sources)
       }
       if (supplied.size) await this.check(signal)
@@ -101,9 +130,55 @@ export class ReferenceSources {
       session.free()
     }
   }
+
+  // WASM requests a union of dependencies for the whole batch. Bound each
+  // result to the reachable subset, conservatively including unselected
+  // branches within a source, without resolving the selection a second time.
+  dependencies(refs: ReferenceNode[], versions: Record<string, string>, root: { documentKey: string; body: EditableBody }) {
+    const edges = new Map<string, Set<string>>()
+    function scan(block: BlockNode<true>, keys: Set<string>) {
+      if (block.type === 'block_reference') {
+        if (block.ref.document) keys.add(block.ref.document)
+      } else if (block.type === 'list') {
+        for (const item of block.children) for (const child of item.children) scan(child, keys)
+      } else if ('children' in block && block.type !== 'paragraph') {
+        for (const child of block.children) scan(child, keys)
+      }
+    }
+    const dependencies: Record<string, string[]> = {}
+    const count = Object.keys(versions).length
+    for (const { key, ref } of refs) {
+      const start = ref.document ?? root.documentKey
+      const reachable = new Set([start])
+      if (ref.kind !== 'index' && (count > 1 || start === root.documentKey)) {
+        for (const id of reachable) {
+          const body = id === root.documentKey ? root.body : this.saved.get(id)?.body
+          if (!body) continue
+          if (!edges.has(id)) {
+            const keys = new Set<string>()
+            scan(body['doc-root'], keys)
+            edges.set(id, keys)
+          }
+          for (const child of edges.get(id)!) {
+            if (child === root.documentKey || versions[child]) reachable.add(child)
+          }
+        }
+      }
+      dependencies[key] = [...reachable].filter(id => versions[id])
+    }
+    return dependencies
+  }
 }
 
-export async function readReferenceSource(key: string, signal: AbortSignal): Promise<EditableBody | null> {
+export async function readReferenceSource(key: string, signal: AbortSignal, invalidate?: () => void): Promise<EditableBody | null> {
+  signal.throwIfAborted()
+  const changes = new SourceChanges()
+  let version: string | undefined
+  const stop = watchSources((id, next) => {
+    if (id !== key || signal.aborted) return
+    changes.record(key, next)
+    if (!next || (version && version !== next)) invalidate?.()
+  })
   try {
     const sources = new ReferenceSources()
     const [source] = await sources.read([key], signal)
@@ -111,11 +186,17 @@ export async function readReferenceSource(key: string, signal: AbortSignal): Pro
     if (!source.version) throw new Error('参照先を利用できません')
     await sources.check(signal)
     signal.throwIfAborted()
+    if (changes.rejects(key, source.version)) throw new Error('参照先を利用できません')
+    version = source.version
+    reportSource(key, version)
     return source.body
   } catch (error) {
     if (!signal.aborted && error instanceof ReaderHttpError && error.status === 401) {
       globalThis.window?.dispatchEvent(new Event('sousarc-session-expired'))
     }
     throw error
+  } finally {
+    if (version && invalidate && !signal.aborted) signal.addEventListener('abort', stop, { once: true })
+    else stop()
   }
 }

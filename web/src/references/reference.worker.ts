@@ -6,17 +6,22 @@ import type { ReferenceNode, ReferenceStep } from './types.ts'
 
 type Root = { documentKey: string; body: EditableBody }
 export type ReferenceRequest = { root?: Root; refs: ReferenceNode[] }
-export type ReferenceReply = { results: ReferenceStep['results'] } | { status: number }
+export type ReferenceReply =
+  | { results: ReferenceStep['results']; versions: Record<string, string>; dependencies: Record<string, string[]> }
+  | { denied: string[] }
+  | { status: number }
 
 // A single session owns the browser cache. Draft changes only replace the root.
 let root: Root
-const sources = new ReferenceSources()
+const sources = new ReferenceSources(denied => self.postMessage({ denied } satisfies ReferenceReply))
 self.onmessage = async ({ data }: MessageEvent<ReferenceRequest>) => {
   let reply: ReferenceReply
   try {
     if (data.root) root = data.root
     const session = await createReferenceSession(root.documentKey, root.body, data.refs)
-    reply = { results: await sources.resolve(session, AbortSignal.timeout(30_000)) }
+    const versions: Record<string, string> = {}
+    const results = await sources.resolve(session, AbortSignal.timeout(30_000), versions)
+    reply = { results, versions, dependencies: sources.dependencies(data.refs, versions, root) }
   } catch (error) {
     reply = { status: error instanceof ReaderHttpError ? error.status : error instanceof RangeError ? 413 : 0 }
   }

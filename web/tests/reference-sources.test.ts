@@ -56,6 +56,8 @@ test('a local index needs no dependency requests and a failed final check reject
   assert.equal(fetcher.mock.callCount(), 0)
   await assert.rejects(sources.resolve({ step: values => values.length ? done : { needed: [a], results: {} }, free }, signal),
     (error: unknown) => error instanceof ReaderHttpError && error.status === 409)
+  await sources.read([a], signal)
+  assert.equal(fetcher.mock.callCount(), 3, 'a failed check evicts the old body before the next read')
   assert.equal(free.mock.callCount(), 2)
 })
 
@@ -115,4 +117,53 @@ test('the 33rd lazy source and oversized batches preserve earlier authorized res
 test('only the worker can signal a local reference limit', async t => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ sources: [{ ...first, limited: true }] }))
   await assert.rejects(new ReferenceSources().read([a], signal), /Unexpected source/)
+})
+
+test('picker drops its choices on denial or version change, and rejects a concurrent stale response', async t => {
+  let row: ReferenceSource = first
+  let status = 200
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const request = JSON.parse(String(init.body))
+    if (!request.check) return Response.json({ sources: [row] })
+    return status === 200 ? Response.json({ sources: [] }) : new Response(null, { status })
+  })
+  const watcher = new AbortController()
+  const invalidate = t.mock.fn()
+  await readReferenceSource(a, watcher.signal, invalidate)
+  await readReferenceSource(a, signal)
+  row = { key: b }
+  await assert.rejects(readReferenceSource(b, signal))
+  assert.equal(invalidate.mock.callCount(), 0)
+  row = { ...first, version: 'v3' }
+  await readReferenceSource(a, signal)
+  assert.equal(invalidate.mock.callCount(), 1)
+  watcher.abort()
+  for (const rejection of [403, 404, 409]) {
+    const controller = new AbortController()
+    const drop = t.mock.fn()
+    await readReferenceSource(a, controller.signal, drop)
+    status = rejection
+    await assert.rejects(readReferenceSource(a, signal), { status })
+    status = 200
+    assert.equal(drop.mock.callCount(), 1)
+    controller.abort()
+  }
+  const pending = readReferenceSource(a, signal)
+  row = { key: a }
+  await assert.rejects(readReferenceSource(a, signal))
+  await assert.rejects(pending, /参照先を利用できません/)
+  assert.equal(invalidate.mock.callCount(), 1)
+})
+
+test('a batch tracks indirect sources without attaching them to an unrelated table of contents', async t => {
+  const child = { type: 'block_reference', key: 'QgAAAAAAAAQ', ref: { kind: 'index', document: b } } as const
+  const parent = { type: 'block_reference', key: 'QgAAAAAAAAg', ref: { kind: 'snippet', document: a } } as const
+  const separate = { ...child, key: 'QgAAAAAAAAM', ref: { kind: 'index', document: a } } as const
+  const nested = { ...body, 'doc-root': { ...body['doc-root'], children: [child] } }
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ sources: [{ ...first, body: nested }, second] }))
+  const sources = new ReferenceSources()
+  await sources.read([a, b], signal)
+  assert.deepEqual(sources.dependencies([parent, separate], { [a]: 'v1', [b]: 'v2' }, { documentKey: '', body }), {
+    [parent.key]: [a, b], [separate.key]: [a],
+  })
 })
