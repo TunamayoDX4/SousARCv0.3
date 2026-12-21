@@ -1112,3 +1112,56 @@ fn library_receipt_inputs_keep_the_pre_description_wire_encoding()
     assert_eq!(encode(&decoded).unwrap(), bytes);
   }
 }
+
+#[tokio::test]
+async fn subtree_copy_verifies_ranges_before_changing_document_ids()
+ {
+  let store: SharedStore = Arc::new(Memory::default());
+  let owner = user("writer");
+  seed_sprites(&store, &owner, MAX_BYTES).await.unwrap();
+  let app = writer_app(&store, MAX_BYTES);
+  let ws = &workshops(&app, &owner).await[0].key;
+  let initial = tree(&app, &owner, ws).await;
+  let original = |key| {
+    initial.entries.iter().find(|e| e.key == key).unwrap()
+  };
+  let (consumer, source) = editor::range_bodies(CULTURE, MONEY);
+  for (key, body) in [(CULTURE, &consumer), (MONEY, &source)] {
+    let response = post(&app, &format!("/documents/{key}/edit"), Some(&owner),
+      &json!({"request_id":key,"base_revision":"0","body":body})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+  }
+  let copied = paste(
+    &app,
+    &owner,
+    target("copy", original(CULTURE), ws, Some(original(BOOK))),
+  )
+  .await
+  .entry
+  .unwrap();
+  let after = tree(&app, &owner, ws).await;
+  let money = after
+    .entries
+    .iter()
+    .find(|e| {
+      e.parent.as_ref() == Some(&copied.key)
+        && e.title == original(MONEY).title
+    })
+    .unwrap();
+  let (expected, _) =
+    editor::range_bodies(&copied.key, &money.key);
+  for (key, body) in
+    [(CULTURE, consumer), (copied.key.as_str(), expected)]
+  {
+    let snapshot: EditSnapshot<Document> = msgpack(
+      get(
+        &app,
+        &format!("/documents/{key}/edit"),
+        Some(&owner),
+      )
+      .await,
+    )
+    .await;
+    assert_eq!(json!(snapshot.body), body);
+  }
+}

@@ -203,7 +203,10 @@ async fn run(db: &SharedStore, mut args: Args) -> Result<()> {
       )
       .await?;
     }
-    println!("v9/v10/v11/v12 verified, search indexes ready");
+    println!(
+      "v9 through v{} verified, search indexes ready",
+      sousarc_ssdf::SCHEMA_VERSION
+    );
   }
   Ok(())
 }

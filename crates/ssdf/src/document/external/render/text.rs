@@ -3,14 +3,33 @@ use super::metadata::{self, Item};
 use crate::{
   Document,
   document::{
-    Block, Cell,
-    plain_text::{export_inline_text, row_text},
+    Block, Cell, Inline,
+    plain_text::{export_inline_text as plain_text, row_text},
   },
   overview::analyze_overview,
 };
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
+
+// The search projection omits references. Source exports retain a local
+// marker even when the caller requested only this inline node.
+fn export_inline_text(nodes: &[Inline]) -> String {
+  let mut output = String::new();
+  let mut start = 0;
+  for (i, node) in nodes.iter().enumerate() {
+    if let Inline::Reference { key, spec } = node {
+      output.push_str(&plain_text(&nodes[start..i]));
+      output.push_str(&spec.marker(*key));
+      start = i + 1;
+    }
+  }
+  if start == 0 {
+    return plain_text(nodes);
+  }
+  output.push_str(&plain_text(&nodes[start..]));
+  output
+}
 
 pub(crate) fn render_text(
   metadata: &Value,

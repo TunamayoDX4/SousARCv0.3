@@ -761,3 +761,40 @@ fn paragraph_inline_and_block_images_have_distinct_exports() {
     "Root\n\nBefore <moon> Description & details after\n\n<moon>\n\nDescription & details\n\n<moon> Description & details"
   );
 }
+
+#[test]
+fn inline_reference_subtree_exports_only_the_authored_marker() {
+  let leaf = json!({"type":"inline_reference","key":"AAAAAAAAAAI","ref":{
+    "kind":"import","document":DOC,"export_id":"01900123-4567-7000-8000-000000000001"
+  }});
+  let body = json!({"schema_version":13,"doc-root":{
+    "type":"section","anchor":"AAAAAAAAAAA","heading":{"level":1,"title":"Root"},
+    "children":[{"type":"paragraph","key":"AAAAAAAAAAE","children":[
+      {"type":"text","key":"AAAAAAAAAAM","text":"前"},leaf,
+      {"type":"text","key":"AAAAAAAAAAQ","text":"後"}
+    ]}]
+  }});
+  let doc: Document =
+    serde_json::from_value(body.clone()).unwrap();
+  let part =
+    subtree(&doc, &body, "/doc-root/children/0/children/1");
+  assert_eq!(part, leaf);
+  assert_eq!(
+    nodes(&doc, None).unwrap()[3]["type"],
+    "inline_reference"
+  );
+  for format in ["text", "html", "markdown"] {
+    let output =
+      render(&Value::Null, Some(&part), "node", format)
+        .unwrap();
+    assert!(
+      output.contains("〔輸入 AAAAAAAAAAI〕"),
+      "{output}"
+    );
+    assert!(!output.contains(DOC));
+  }
+  let text =
+    render(&Value::Null, Some(&body), "document", "text")
+      .unwrap();
+  assert!(text.contains("前〔輸入 AAAAAAAAAAI〕後"));
+}

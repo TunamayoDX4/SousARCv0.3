@@ -722,7 +722,7 @@ fn deserialize_nested_inlines<'de, D: Deserializer<'de>>(
     matches!(child, Inline::Image(_) | Inline::Reference { .. })
   }) {
     return Err(serde::de::Error::custom(
-      "inline_image requires a paragraph or table_cell parent",
+      "inline_image and inline_reference require a paragraph or table_cell parent",
     ));
   }
   Ok(children)
@@ -873,6 +873,69 @@ impl Body {
   }
 }
 
+/// One consumer's range retrievals. Verify them against bundled originals
+/// before remapping any IDs, including forward and self references.
+#[derive(Default)]
+pub struct RangeCopies {
+  pending: BTreeMap<Uuid, Vec<(String, reference::Reference)>>,
+  verified:
+    BTreeMap<String, (reference::Reference, Uuid, String)>,
+}
+
+impl RangeCopies {
+  pub fn sources(&self) -> Vec<Uuid> {
+    self.pending.keys().copied().collect()
+  }
+
+  /// Process one source at a time so a library copy need not keep a
+  /// subtree's decompressed documents alive together.
+  pub fn verify(
+    &mut self,
+    old: Uuid,
+    new: Uuid,
+    source: &Document,
+  ) {
+    for (key, spec) in
+      self.pending.remove(&old).unwrap_or_default()
+    {
+      if let reference::Reference::Retrieve {
+        target,
+        basis: Some(basis),
+        ..
+      } = &spec
+        && source.range_basis(old, target).as_ref()
+          == Some(basis)
+        && let Some(next) = source.range_basis(new, target)
+      {
+        self.verified.insert(key, (spec, new, next));
+      }
+    }
+  }
+
+  fn remap(
+    &self,
+    key: Option<NodeKey>,
+    spec: &mut reference::Reference,
+    copies: &BTreeMap<Uuid, Uuid>,
+  ) -> Result<()> {
+    let verified = key
+      .and_then(|key| self.verified.get(&String::from(key)))
+      .filter(|(original, _, _)| original == spec);
+    spec.remap(copies)?;
+    if let Some((_, new, next)) = verified
+      && let reference::Reference::Retrieve {
+        document,
+        basis,
+        ..
+      } = spec
+      && *document == new.to_string()
+    {
+      *basis = Some(next.clone());
+    }
+    Ok(())
+  }
+}
+
 impl Document {
   pub fn schema_version(&self) -> u8 {
     self.0.schema_version
@@ -1015,6 +1078,32 @@ impl Document {
     WriteDocument::validate(body)?.into_document()
   }
 
+  pub fn copied_ranges(
+    &self,
+    copies: &BTreeMap<Uuid, Uuid>,
+  ) -> RangeCopies {
+    let mut ranges = RangeCopies::default();
+    if self.schema_version() >= 13 {
+      self.visit_references(|_, key, spec| {
+        if let reference::Reference::Retrieve {
+          document,
+          target: reference::Target::Range { .. },
+          ..
+        } = spec
+          && let Ok(old) = Uuid::parse_str(document)
+          && copies.get(&old).is_some_and(|new| *new != old)
+        {
+          ranges
+            .pending
+            .entry(old)
+            .or_default()
+            .push((key, spec.clone()));
+        }
+      });
+    }
+    ranges
+  }
+
   /// Redirect references within a copied subtree, preserving document-local anchors.
   pub fn remap_links(
     &mut self,
@@ -1034,6 +1123,23 @@ impl Document {
     copies: &BTreeMap<Uuid, Uuid>,
     images: &BTreeMap<Uuid, Uuid>,
     reader_urls: &BTreeMap<String, Uuid>,
+  ) -> Result<()> {
+    self.remap_with_ranges(
+      copies,
+      images,
+      reader_urls,
+      &RangeCopies::default(),
+    )
+  }
+
+  /// Redirect the same document's range bases only for proven matches.
+  /// Missing or stale selections keep their original basis and stay broken.
+  pub fn remap_with_ranges(
+    &mut self,
+    copies: &BTreeMap<Uuid, Uuid>,
+    images: &BTreeMap<Uuid, Uuid>,
+    reader_urls: &BTreeMap<String, Uuid>,
+    ranges: &RangeCopies,
   ) -> Result<()> {
     if copies.is_empty()
       && images.is_empty()
@@ -1058,7 +1164,7 @@ impl Document {
     let mut keep_keys =
       |_: &mut Option<NodeKey>, _: bool, _: &[u64]| Ok(());
     let mut walk = KeyWalk::new(&mut keep_keys);
-    walk.copies = Some(copies);
+    walk.copies = Some((copies, ranges));
     walk.reader_urls = Some(reader_urls);
     walk.images = Some(images);
     self.0.root.walk_keys(&mut walk)
@@ -1104,7 +1210,7 @@ struct KeyWalk<'a> {
   partial: bool,
   inline_formats: Vec<&'static str>,
   validate_text: bool,
-  copies: Option<&'a BTreeMap<Uuid, Uuid>>,
+  copies: Option<(&'a BTreeMap<Uuid, Uuid>, &'a RangeCopies)>,
   images: Option<&'a BTreeMap<Uuid, Uuid>>,
   reader_urls: Option<&'a BTreeMap<String, Uuid>>,
   position: Vec<u64>,
@@ -1239,7 +1345,7 @@ impl WalkKeys for Block {
           "expected block target"
         );
         walk.partial |= spec.partial();
-        if let Some(copies) = walk.copies {
+        if let Some((copies, _)) = walk.copies {
           spec.remap(copies)?;
         }
         (walk.operation)(key, false, &walk.position)
@@ -1283,8 +1389,8 @@ impl WalkKeys for Inline {
           },
           "expected inline target"
         );
-        if let Some(copies) = walk.copies {
-          spec.remap(copies)?;
+        if let Some((copies, ranges)) = walk.copies {
+          ranges.remap(*key, spec, copies)?;
         }
         (walk.operation)(key, false, &walk.position)
       }
@@ -1308,7 +1414,7 @@ impl WalkKeys for Inline {
         if walk.validate_text {
           validate_link(href)?;
         }
-        if let (Some(copies), Some(urls)) =
+        if let (Some((copies, _)), Some(urls)) =
           (walk.copies, walk.reader_urls)
           && let Some(target) = redirect(href, copies, urls)
         {
@@ -1498,3 +1604,6 @@ mod v9_tests;
 
 #[cfg(test)]
 mod v11_tests;
+
+#[cfg(test)]
+mod v13_tests;

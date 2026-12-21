@@ -46,7 +46,7 @@ export interface EditorState {
 interface PendingSave<Draft = EditorDraft> {
   command: EditorWrite
   submitted: Draft
-  // An undo can predate the first v12 write. Keep its original version
+  // An undo can predate a schema upgrade. Keep its original version
   // alongside the pending request in case the server rejects that write.
   undoVersion?: EditableBody['schema_version']
 }
@@ -558,11 +558,10 @@ export class EditorSession {
     const links = body.metadata?.links ?? previous?.links
     const exports = undoFirstExport ? (saved?.metadata?.exports ? [] : undefined)
       : body.metadata?.exports ?? previous?.exports
-    let next = afterSave(currentBody(body), this.base?.body)
-    if (links || exports) {
-      next = { ...next, schema_version: exports && next.schema_version < 11 ? 11 : next.schema_version,
-        metadata: { ...(links && { links }), ...(exports && { exports }) } }
-    }
+    const merged = links || exports
+      ? { ...body, metadata: { ...(links && { links }), ...(exports && { exports }) } }
+      : body
+    const next = afterSave(currentBody(merged), this.base?.body)
     // Two history entries may have the same contents and only differ in
     // version. The in-flight floor hides that difference from changed().
     const previousUndo = this.pendingSave?.undoVersion

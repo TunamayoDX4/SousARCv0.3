@@ -1537,7 +1537,7 @@ async fn completed_tree_promotes_nested_formulas_and_preserves_v12_on_removal()
   assert_eq!(f.edit(&clear).await.0, StatusCode::OK);
   let cleared = f.stored().await;
   assert_eq!(cleared["schema_version"], 12);
-  for version in [9, 10, 11, 13] {
+  for version in [9, 10, 11, 14] {
     let mut body = cleared.clone();
     body["schema_version"] = json!(version);
     let patch = json!({"request_id":"older","base_revision":"3","body":body});
@@ -1547,4 +1547,54 @@ async fn completed_tree_promotes_nested_formulas_and_preserves_v12_on_removal()
     );
   }
   assert_eq!(f.stored().await, cleared);
+}
+
+#[tokio::test]
+async fn partial_reference_edits_promote_only_the_completed_tree()
+ {
+  let row = json!({"kind":"row","table":"AAAAAAAAAAE","keys":["AAAAAAAAAAI"]});
+  let rect = json!({"kind":"rect","table":"AAAAAAAAAAE","height":1,"width":1,
+    "owners":[{"key":"AAAAAAAAAAM","row":0,"col":0,"rowspan":1,"colspan":1}]});
+  for node in [
+    json!({"type":"block_reference","ref":{"kind":"retrieve","document":MONEY,"target":row}}),
+    json!({"type":"block_reference","ref":{"kind":"snippet","document":MONEY,"target":row}}),
+    json!({"type":"block_reference","ref":{"kind":"retrieve","document":MONEY,"target":rect}}),
+    json!({"type":"paragraph","children":[{"type":"inline_reference","ref":{
+      "kind":"retrieve","document":MONEY,"basis":"a".repeat(64),"target":{
+        "kind":"range","parent":"AAAAAAAAAAE","start":{"key":"AAAAAAAAAAI","offset":0},
+        "end":{"key":"AAAAAAAAAAI","offset":1}
+      }
+    }}]}),
+    json!({"type":"table","header":{"metadata":{},"settings":{}},
+    "body":{"rows":[{"type":"table_row","cols":[
+      {"type":"table_cell","children":[{"type":"inline_reference","ref":{
+        "kind":"import","document":MONEY,"export_id":BOOK
+      }}]}
+    ]}]}}),
+  ] {
+    let f =
+      Fixture::new(Arc::new(Memory::default()), user("writer"))
+        .await;
+    let target = &f.doc["doc-root"]["children"][0]["key"];
+    let replace = |node: &Value| json!({"op":"replace","target":target,"node":node});
+    let empty = json!({"type":"paragraph","children":[]});
+    let batch = json!({"request_id":"batch","base_revision":"0","operations":[replace(&node),replace(&empty)]});
+    assert_eq!(f.edit(&batch).await.0, StatusCode::OK);
+    assert_eq!(f.stored().await["schema_version"], 10);
+    let save = json!({"request_id":"new","base_revision":"1","operations":[replace(&node)]});
+    let result = f.edit(&save).await;
+    assert_eq!(result.0, StatusCode::OK, "{node}");
+    assert_eq!(f.edit(&save).await, result);
+    assert_eq!(f.stored().await["schema_version"], 13);
+    let clear = json!({"request_id":"clear","base_revision":"2","operations":[replace(&empty)]});
+    assert_eq!(f.edit(&clear).await.0, StatusCode::OK);
+    let mut body = f.stored().await;
+    assert_eq!(body["schema_version"], 13);
+    body["schema_version"] = json!(12);
+    let downgrade = json!({"request_id":"downgrade","base_revision":"3","body":body});
+    assert_eq!(
+      f.patch(&downgrade).await.0,
+      StatusCode::BAD_REQUEST
+    );
+  }
 }

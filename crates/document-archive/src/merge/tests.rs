@@ -700,3 +700,33 @@ fn merging_a_new_export_with_deleted_target_fails_validation() {
   );
   assert!(result.is_err());
 }
+
+#[test]
+fn v13_conflicts_distinguish_inline_imports_without_resolving_them()
+ {
+  let base = edit(exported(), |v| {
+    v["schema_version"] = json!(13);
+    v["metadata"]["exports"][0]["target"] = json!({
+      "kind":"range","parent":"aAAAAAAAAAA",
+      "start":{"key":"aAAAAAAAAAE","offset":0},
+      "end":{"key":"aAAAAAAAAAE","offset":1}
+    });
+    v["doc-root"]["children"][1]["children"] = json!([{
+      "type":"inline_reference","key":"bAAAAAAAAAE",
+      "ref":{"kind":"import","document":EXPORT_B,"export_id":EXPORT_A}
+    }]);
+  });
+  let change = |id| {
+    edit(base.clone(), |v| {
+      v["doc-root"]["children"][1]["children"][0]["ref"]["export_id"] =
+        json!(id);
+    })
+  };
+  let conflict = manual(
+    &base,
+    &change(EXPORT_B),
+    &change("01900123-4567-7000-8000-000000000003"),
+    "block:bAAAAAAAAAA",
+  );
+  assert!(!conflict.diff.is_empty());
+}

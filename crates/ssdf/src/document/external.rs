@@ -92,7 +92,8 @@ impl Subtree {
       Some(
         "text" | "code" | "strong" | "emphasis" | "italic"
         | "small" | "strike" | "link" | "ruby" | "text_color"
-        | "background_color" | "inline_image",
+        | "background_color" | "inline_image"
+        | "inline_reference",
       ) => Self::Inline(Inline::deserialize(body)?),
       _ => bail!("unknown SSDF subtree type"),
     })

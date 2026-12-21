@@ -17,9 +17,9 @@ pub use document::formula::FormulaResults;
 pub use document::reference;
 pub use document::resolution;
 pub use document::{
-  Document, SearchText, WriteDocument, search_fields,
-  search_node_fields, searchable_nodes, visit_body_link_hrefs,
-  visit_internal_links,
+  Document, RangeCopies, SearchText, WriteDocument,
+  search_fields, search_node_fields, searchable_nodes,
+  visit_body_link_hrefs, visit_internal_links,
 };
 pub use overview::{
   Overview, analyze_overview, analyze_overview_with_links,

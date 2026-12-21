@@ -358,6 +358,7 @@ async fn older_archives_can_merge_but_cannot_replace_newer_bodies()
  {
   check_older_archive(10, 11).await;
   check_older_archive(11, 12).await;
+  check_older_archive(12, 13).await;
 }
 
 async fn check_older_archive(from: u8, to: u8) {
@@ -367,6 +368,12 @@ async fn check_older_archive(from: u8, to: u8) {
   let mut old = original.clone();
   old["schema_version"] = json!(from);
   original["schema_version"] = json!(to);
+  if to == 13 {
+    original["doc-root"]["children"][0]["children"] = json!([{
+      "type":"inline_reference","key":"AAAAAAAAAAQ",
+      "ref":{"kind":"import","document":BOOK,"export_id":MONEY}
+    }]);
+  }
   if to == 12 {
     original["doc-root"]["children"].as_array_mut().unwrap().push(json!({
       "type":"table","header":{"metadata":{"key":"report0000A"},"settings":{}},
@@ -444,4 +451,48 @@ async fn v11_archive_replace_validates_inherited_exports_before_apply()
   body["metadata"]["links"] =
     original["metadata"]["links"].clone();
   assert_eq!(json!(f.snapshot(MONEY).await.body), body);
+}
+
+#[tokio::test]
+async fn archive_reissues_only_verified_ranges_from_the_bundle()
+{
+  for root in [CULTURE, MONEY] {
+    let f = Fixture::new().await;
+    let (body, source) = editor::range_bodies(CULTURE, MONEY);
+    f.save_money("0", &source).await;
+    let res = post(&f.routes, &format!("/documents/{CULTURE}/edit"), Some(&f.owner),
+      &json!({"request_id":"consumer","base_revision":"0","body":body})).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    // For a standalone export swap the direction so the target is outside
+    // the archive, even though it exists in the recipient's catalog.
+    if root == MONEY {
+      let (standalone, _) =
+        editor::range_bodies(MONEY, CULTURE);
+      f.save_money("1", &standalone).await;
+    }
+    let archive = f.download(root).await;
+    let url = f.upload(payload(archive.entries)).await;
+    let plan = f.prepare(&url, Some(MONEY), json!([])).await;
+    let copied = |source| {
+      plan["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["source"] == source)
+        .unwrap()["entry"]["key"]
+        .as_str()
+        .unwrap()
+    };
+    let new = copied(root);
+    let peer = if root == CULTURE {
+      copied(MONEY)
+    } else {
+      CULTURE
+    };
+    let (expected, _) = editor::range_bodies(new, peer);
+    assert_eq!(plan["items"][0]["result"]["body"], expected);
+    f.publish(&url, &plan).await;
+    assert_eq!(json!(f.snapshot(new).await.body), expected);
+    assert_eq!(json!(f.snapshot(CULTURE).await.body), body);
+  }
 }

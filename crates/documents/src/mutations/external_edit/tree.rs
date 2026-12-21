@@ -76,6 +76,15 @@ fn children_mut(node: &mut Value) -> Option<&mut Vec<Value>> {
 
 fn required_version(node: &Value) -> u8 {
   match node["type"].as_str() {
+    Some("inline_reference") => 13,
+    Some("block_reference")
+      if matches!(
+        node["ref"]["target"]["kind"].as_str(),
+        Some("row" | "rect")
+      ) =>
+    {
+      13
+    }
     Some("block_reference") => 11,
     Some("function_cell")
       if node["formula"]["language_version"] == 2 =>

@@ -1088,9 +1088,9 @@ pub(super) fn reference_body(
 }
 
 #[tokio::test]
-async fn v11_and_v12_writes_inherit_lists_independently_and_revalidate_ranges()
+async fn reference_writes_inherit_lists_independently_and_revalidate_ranges()
  {
-  for schema in [11, 12] {
+  for schema in [11, 12, 13] {
     check_reference_writes(schema).await;
   }
 }
@@ -1105,6 +1105,9 @@ async fn check_reference_writes(schema: u8) {
   };
   let mut original =
     reference_body(&Uuid::now_v7().to_string(), Uuid::now_v7());
+  if schema == 13 {
+    original = range_bodies(CULTURE, MONEY).0;
+  }
   original["schema_version"] = json!(schema);
   let create = json!({"request_id":"create","parent_key":BOOK,"title":"新規","body":original});
   let created: SaveReceipt =
@@ -1136,7 +1139,7 @@ async fn check_reference_writes(schema: u8) {
 
   let mut invalid = body.clone();
   invalid["doc-root"]["children"][0]["key"] =
-    json!("AAAAAAAAAAQ");
+    json!("AAAAAAAAAAo");
   invalid["metadata"] = json!({"links":[]});
   assert_eq!(
     save("missing", &saved.revision, &invalid)
@@ -1197,4 +1200,54 @@ async fn check_reference_writes(schema: u8) {
     msgpack(post(&app, &path, Some(&owner), &title).await)
       .await;
   assert_eq!(snapshot().await, expected);
+}
+
+/// A source and a consumer with forward, self, expired and external retrievals.
+pub(super) fn range_bodies(
+  consumer: &str,
+  source: &str,
+) -> (serde_json::Value, serde_json::Value) {
+  let target = json!({"kind":"range","parent":"AAAAAAAAAAE",
+    "start":{"key":"AAAAAAAAAAQ","offset":1},"end":{"key":"AAAAAAAAAAQ","offset":2}});
+  let mut original =
+    reference_body(source, parse_key(BOOK).unwrap());
+  original["schema_version"] = json!(13);
+  original["metadata"]["exports"][0]["target"] = target.clone();
+  original["doc-root"]["children"][0]["children"] = json!([{"type":"text","key":"AAAAAAAAAAQ","text":"甲乙丙"}]);
+  let source_body: Document =
+    serde_json::from_value(original.clone()).unwrap();
+  let range = serde_json::from_value(target.clone()).unwrap();
+  let mut body = original.clone();
+  // Same keys and offsets, different partial-leaf text. Checking a
+  // forward reference against the consumer itself must fail.
+  body["doc-root"]["children"][0]["children"][0]["text"] =
+    json!("別の文");
+  let consumer_body: Document =
+    serde_json::from_value(body.clone()).unwrap();
+  let basis = |key| {
+    let doc = if key == consumer {
+      &consumer_body
+    } else {
+      &source_body
+    };
+    doc
+      .range_basis(parse_key(key).unwrap(), &range)
+      .unwrap()
+  };
+  let children = body["doc-root"]["children"][0]["children"]
+    .as_array_mut()
+    .unwrap();
+  for (key, document, proof) in [
+    ("AAAAAAAAAAU", source, basis(source)),
+    ("AAAAAAAAAAY", consumer, basis(consumer)),
+    ("AAAAAAAAAAc", source, "0".repeat(64)),
+    ("AAAAAAAAAAg", BOOK, basis(BOOK)),
+  ] {
+    children.push(json!({"type":"inline_reference","key":key,"ref":{
+      "kind":"retrieve","document":document,"target":target,"basis":proof
+    }}));
+  }
+  children.push(json!({"type":"inline_reference","key":"AAAAAAAAAAk",
+    "ref":{"kind":"import","document":source,"export_id":BOOK}}));
+  (body, original)
 }

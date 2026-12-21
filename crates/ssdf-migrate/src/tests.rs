@@ -90,7 +90,7 @@ async fn convert_both_copies_once_and_keep_unrelated_records()
 }
 
 #[tokio::test]
-async fn preview_and_v9_through_v12_in_the_same_store()
+async fn preview_and_v9_through_v13_in_the_same_store()
 -> Result<()> {
   let dir = tempfile::tempdir()?;
   let db = sousarc_fjall::open(&dir.path().join("test-db"))?;
@@ -124,6 +124,18 @@ async fn preview_and_v9_through_v12_in_the_same_store()
     [1]["formula"] =
     json!({"language_version":2,"source":"1 + 2"});
   let v12 = compressed(&body)?;
+  let partial = "documents/body/test/with-inline";
+  body["schema_version"] = json!(13);
+  body["doc-root"]["children"].as_array_mut().unwrap().push(json!({
+    "type":"paragraph","key":"partial000A","children":[{
+      "type":"inline_reference","key":"partial001A","ref":{
+        "kind":"import","document":"01900123-4567-7000-8000-000000000001",
+        "export_id":"01900123-4567-7000-8000-000000000002"
+      }
+    }]
+  }));
+  let v13 = compressed(&body)?;
+  write(&db, partial, v13.clone()).await?;
   write(&db, report, v12.clone()).await?;
   write(&db, references, v11.clone()).await?;
   write(&db, functions, v10.clone()).await?;
@@ -135,6 +147,7 @@ async fn preview_and_v9_through_v12_in_the_same_store()
   assert_eq!(plan.versions.get(&10), Some(&1));
   assert_eq!(plan.versions.get(&11), Some(&1));
   assert_eq!(plan.versions.get(&12), Some(&1));
+  assert_eq!(plan.versions.get(&13), Some(&1));
   assert_eq!(
     plan.batch.writes,
     [(SAVED.into(), Some(expected.clone()))]
@@ -144,13 +157,14 @@ async fn preview_and_v9_through_v12_in_the_same_store()
   assert_eq!(db.get(functions).await?, Some(v10));
   assert_eq!(db.get(references).await?, Some(v11));
   assert_eq!(db.get(report).await?, Some(v12.clone()));
+  assert_eq!(db.get(partial).await?, Some(v13));
   for key in [SAVED, DRAFT] {
     assert_eq!(db.get(key).await?, Some(expected.clone()));
   }
   run(&db, args(Mode::Verify)).await?;
   assert!(inspect(&db, &cfg).await?.batch.writes.is_empty());
 
-  body["schema_version"] = json!(13);
+  body["schema_version"] = json!(14);
   write(&db, report, compressed(&body)?).await?;
   assert!(inspect(&db, &cfg).await.is_err());
   write(&db, report, v12).await?;

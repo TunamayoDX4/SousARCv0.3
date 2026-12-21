@@ -97,6 +97,12 @@ pub(super) async fn preview(
     .map(|a| a.bytes.len())
     .sum::<usize>();
   drop(archive.images);
+  let (entries, tree, assets) = blocking(move || {
+    let mut entries = archive.entries;
+    remap_bodies(&mut entries, &tree.keys, &assets.keys)?;
+    Ok((entries, tree, assets))
+  })
+  .await?;
   let mut warnings = tree.warnings;
   warnings.extend(assets.warnings.iter().cloned());
   let mut writes = write::Changes::new(
@@ -113,9 +119,7 @@ pub(super) async fn preview(
   let mut items = Vec::with_capacity(tree.rows.len());
   let mut missing = BTreeSet::new();
   let mut resolved = true;
-  for (mut input, placement) in
-    archive.entries.into_iter().zip(tree.rows)
-  {
+  for (input, placement) in entries.into_iter().zip(tree.rows) {
     if placement.entry.scope == Some(Scope::Global) {
       items.push(PreviewItem {
         added_tags: vec![],
@@ -131,7 +135,15 @@ pub(super) async fn preview(
       });
       continue;
     }
-    let incoming = remap(&mut input, &tree.keys, &assets.keys)?;
+    let source = key(&input.entry)?;
+    let incoming = Content {
+      title: input.entry.title,
+      short_summary: input.short_summary,
+      overview_markdown: input.overview_markdown.map(|s| {
+        sousarc_ssdf::remap_overview_links(&s, &tree.keys)
+      }),
+      body: input.body,
+    };
     missing.extend(link_keys(&incoming).into_iter().filter(
       |id| {
         !targets.contains(id) && catalog.entry(*id).is_none()
@@ -167,7 +179,6 @@ pub(super) async fn preview(
     };
     let ids = input.bases;
     let lineage = input.lineage;
-    let source = key(&input.entry)?;
     let keep = placement
       .decision
       .as_ref()
@@ -253,25 +264,40 @@ pub(super) async fn preview(
   }))
 }
 
-fn remap(
-  item: &mut Item,
+// Check every selection against the unmodified bundle first. Sources can
+// precede or follow their consumers, and self references are allowed.
+fn remap_bodies(
+  entries: &mut [Item],
   docs: &BTreeMap<Uuid, Uuid>,
   images: &BTreeMap<Uuid, Uuid>,
-) -> Result<Content> {
-  let mut body = item.body.take();
-  if let Some(doc) = &mut body {
-    doc.remap_references(docs, images, &BTreeMap::new())?;
+) -> Result<()> {
+  let mut sources = BTreeMap::new();
+  for item in entries.iter() {
+    if let Some(doc) = &item.body {
+      sources.insert(key(&item.entry)?, doc);
+    }
   }
-  let overview_markdown = item
-    .overview_markdown
-    .take()
-    .map(|s| sousarc_ssdf::remap_overview_links(&s, docs));
-  Ok(Content {
-    title: item.entry.title.clone(),
-    short_summary: item.short_summary.take(),
-    overview_markdown,
-    body,
-  })
+  let mut plans = BTreeMap::new();
+  for (&id, doc) in &sources {
+    let mut plan = doc.copied_ranges(docs);
+    for old in plan.sources() {
+      if let Some(source) = sources.get(&old) {
+        plan.verify(old, docs[&old], source);
+      }
+    }
+    plans.insert(id, plan);
+  }
+  for item in entries {
+    if let Some(doc) = &mut item.body {
+      doc.remap_with_ranges(
+        docs,
+        images,
+        &BTreeMap::new(),
+        &plans[&key(&item.entry)?],
+      )?;
+    }
+  }
+  Ok(())
 }
 
 fn same_metadata(a: &Content, b: &Content) -> bool {

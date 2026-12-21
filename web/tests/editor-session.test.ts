@@ -1340,7 +1340,7 @@ test('a broken local export remains recoverable but cannot be submitted until re
   assert.deepEqual(writes[0].payload.body?.metadata, { links: exported.metadata?.links, exports: [] })
 })
 
-for (const schema_version of [11, 12] as const) test(`v${schema_version} page creation retains the request ID`, async () => {
+for (const schema_version of [11, 12, 13] as const) test(`v${schema_version} page creation retains the request ID`, async () => {
   const { storage, api, writes } = fixture()
   const creation = preparePageCreation(parent.key, { title: '参照', id: '', short_summary: '', overview_markdown: '' })
   creation.command.payload.body = { ...exported, schema_version }
@@ -1625,7 +1625,7 @@ test('unknown pending versions are preserved without receipt lookup, migration o
   let checks = 0
   api.findReceipt = async () => { checks++; return null }
   const old = legacyPending('update')
-  const future = { ...body('新しい形式'), schema_version: 13 }
+  const future = { ...body('新しい形式'), schema_version: 14 }
   Object.assign(old.pending.command.payload, { body: future })
   await store.write(update.sessionId, old.origin, old)
   const editor = session()
@@ -1814,4 +1814,78 @@ test('redoing the formulas while saving cancels the provisional undo version', a
   assert.deepEqual(writes[0].payload.body, report)
   editor.changeBody(exported)
   assert.equal(editor.getSnapshot().draft?.body?.schema_version, 12)
+})
+
+const retrieval: EditableBody = {
+  ...exported, schema_version: 13,
+  'doc-root': { ...exported['doc-root'], children: [{
+    type: 'paragraph', key: 'AAAAAAAAAAE', children: [{
+      type: 'inline_reference', key: 'AAAAAAAAAAI', ref: {
+        kind: 'retrieve', document: exportB.id, basis: 'a'.repeat(64), target: {
+          kind: 'range', parent: 'AAAAAAAAAAM', start: { key: 'AAAAAAAAAAQ', offset: 0 },
+          end: { key: 'AAAAAAAAAAQ', offset: 1 },
+        },
+      },
+    }],
+  }] },
+}
+
+test('a pending v13 retrieval replays its exact basis and request ID after undo and recovery', async () => {
+  const { session, server, api, writes } = fixture()
+  server.latest.body = report
+  const editor = session()
+  await editor.open()
+  const write = api.write
+  let lost: EditorWrite | undefined
+  api.write = async command => { lost = structuredClone(command); throw new Error('offline') }
+  editor.changeBody(retrieval)
+  await editor.save()
+  assert.deepEqual(lost?.payload.body, retrieval)
+  editor.changeBody(report)
+  await editor.whenQuiet()
+  api.findReceipt = async () => { throw new Error('unexpected migration') }
+  api.write = write
+  const resumed = session()
+  await resumed.open()
+  assert.deepEqual(resumed.bodyForEditing(), report)
+  assert.equal(resumed.getSnapshot().draft?.body?.schema_version, 13)
+  await resumed.save()
+  assert.deepEqual(writes[0], lost)
+  await resumed.save()
+  assert.deepEqual(writes[1].payload.body, { ...report, schema_version: 13 })
+})
+
+test('a lost partial export survives inherited metadata, recovery and repair without downgrading', async () => {
+  const { session, server, writes } = fixture()
+  server.latest.body = exported
+  const editor = session()
+  await editor.open()
+  const partial = { ...exportA, target: { kind: 'range' as const, parent: 'AAAAAAAAAAE',
+    start: { key: 'AAAAAAAAAAI', offset: 0 }, end: { key: 'AAAAAAAAAAI', offset: 1 } } }
+  editor.changeBody({ ...retrieval, metadata: { exports: [partial] } })
+  editor.changeBody(body('範囲を削除'))
+  await editor.whenQuiet()
+  const resumed = session()
+  await resumed.open()
+  const broken: EditableBody = { ...body('範囲を削除'), schema_version: 13, metadata: { ...exported.metadata, exports: [partial] } }
+  assert.deepEqual(resumed.getSnapshot().draft?.body, broken)
+  assert.equal(await resumed.save(), null)
+  assert.match(resumed.getSnapshot().problem, /輸出一覧/)
+  assert.equal(writes.length, 0)
+  resumed.changeBody({ ...broken, metadata: { exports: [] } })
+  await resumed.save()
+  assert.deepEqual(writes[0].payload.body, { ...broken, metadata: { ...exported.metadata, exports: [] } })
+})
+
+test('older prose cannot replace v13 references, but independent export changes can merge', async () => {
+  const old = { ...report, 'doc-root': body('変更')['doc-root'] }
+  const { editor } = await exportConflict(report, old, retrieval)
+  editor.rebaseConflict()
+  assert.match(editor.getSnapshot().problem, /v13/)
+  assert.deepEqual(editor.getSnapshot().conflict?.body, retrieval)
+  const rename = { ...report, metadata: withExports(renamedA).metadata }
+  const merged = await exportConflict(report, rename, retrieval)
+  merged.editor.rebaseConflict()
+  await merged.editor.save()
+  assert.deepEqual(merged.writes[0].payload.body, { ...retrieval, metadata: rename.metadata })
 })

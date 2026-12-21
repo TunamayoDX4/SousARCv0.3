@@ -14,7 +14,14 @@ export function legacyRequest(version: unknown) {
 
 // Keep ordinary writes on v10 unless the document needs a later version.
 export function currentBody(body: EditableBody): EditableBody {
-  if (writableVersion(body.schema_version)) return body
-  if (body.schema_version !== 9) throw new RangeError('Unsupported SSDF version')
-  return { ...body, schema_version: 10 }
+  if (body.schema_version !== 9 && !writableVersion(body.schema_version)) throw new RangeError('Unsupported SSDF version')
+  if (body.schema_version === 13) return body
+  // History entries may inherit definitions added after the original edit.
+  const exports = body.metadata?.exports
+  if (exports?.some(({ target }) =>
+    target.kind === 'row' || target.kind === 'rect' || target.kind === 'cell' || target.kind === 'range')) {
+    return { ...body, schema_version: 13 }
+  }
+  const minimum = exports ? 11 : 10
+  return body.schema_version >= minimum ? body : { ...body, schema_version: minimum }
 }

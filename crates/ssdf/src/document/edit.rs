@@ -30,7 +30,7 @@ impl Document {
             deserialize_object::<_, Inline>(node)?,
             Inline::Image(_) | Inline::Reference { .. }
           ),
-          "inline_image requires a paragraph or table_cell parent"
+          "inline_image and inline_reference require a paragraph or table_cell parent"
         );
       }
       Some("paragraph" | "table_cell") => {

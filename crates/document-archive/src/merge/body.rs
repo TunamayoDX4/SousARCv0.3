@@ -208,6 +208,11 @@ fn text(fields: &Value) -> Cow<'_, str> {
         }
       }
       Value::Object(map) => {
+        // Block and inline references carry only the authored spec.
+        // Include it even when the surrounding paragraph is unchanged.
+        if let Some(spec) = map.get("ref") {
+          append(&Value::String(spec.to_string()), output);
+        }
         for name in [
           "heading",
           "title",
@@ -234,10 +239,6 @@ fn text(fields: &Value) -> Cow<'_, str> {
       }
       _ => {}
     }
-  }
-  if let Some(spec) = fields.get("ref") {
-    // Only the authored specification is available in an archive.
-    return Cow::Owned(spec.to_string());
   }
   let mut output = String::new();
   append(fields, &mut output);
