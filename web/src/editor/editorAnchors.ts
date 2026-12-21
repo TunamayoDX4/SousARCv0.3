@@ -1,3 +1,8 @@
+import { NodeSelection, type EditorState } from 'prosemirror-state'
+import type { EditorView } from 'prosemirror-view'
+import type { AnchorRequest } from '../reader/tabs.ts'
+import { revealEditorAnchor } from './blockFrames.ts'
+import { cellStartSelection } from './tableCellContent.ts'
 import { readAnchor } from '../reader/documentLink.ts'
 
 export function editorHeadingAnchor(root: HTMLElement, element: Element): string | null {
@@ -14,5 +19,49 @@ export function scrollEditorAnchor(surface: HTMLElement, anchor: string): 'hidde
   if (!target) return 'missing'
   if (target.getClientRects?.().length === 0) return 'hidden'
   target.scrollIntoView({ block: 'start', inline: 'nearest' })
+  return 'scrolled'
+}
+
+// Select the original authored reference or function cell. Rendered reference
+// results can have generated keys, so locating nodes in the view DOM alone
+// cannot identify an editable position.
+type Inspection = NonNullable<AnchorRequest['inspection']>
+
+export function inspectionPosition(state: EditorState, anchor: string, target: Inspection) {
+  if (!readAnchor('#' + anchor) || !readAnchor('#' + target.key)) return
+  let position: number | undefined
+  state.doc.descendants((node, pos) => {
+    if (position !== undefined) return false
+    if (node.attrs.key !== target.key) return true
+    const matches = target.kind === 'formula' ? node.type.name === 'function_cell'
+      : ['block_reference', 'inline_reference'].includes(node.type.name) && node.attrs.ref?.kind === target.kind
+    if (!matches) return false
+    const resolved = state.doc.resolve(pos)
+    for (let depth = resolved.depth; depth > 0; depth--) {
+      const parent = resolved.node(depth)
+      if (parent.type.name === 'section' || parent.type.name === 'root_section') {
+        if (parent.attrs.anchor === anchor) position = pos
+        break
+      }
+    }
+    return false
+  })
+  return position
+}
+
+export function selectInspectionAnchor(view: EditorView, anchor: string, target: Inspection): ReturnType<typeof scrollEditorAnchor> {
+  if (!view.dom.isConnected || !view.dom.getClientRects().length) return 'hidden'
+  const position = inspectionPosition(view.state, anchor, target)
+  if (position === undefined) return 'missing'
+  // Opening the containing section also reveals frames within it, including
+  // those enclosing a table with the target function cell.
+  revealEditorAnchor(view, anchor, true)
+  const element = view.nodeDOM(position)
+  if (!(element instanceof HTMLElement)) return 'missing'
+  if (!element.getClientRects().length) return 'hidden'
+  const selection = target.kind === 'formula' ? cellStartSelection(view.state.doc, position) : NodeSelection.create(view.state.doc, position)
+  view.dispatch(view.state.tr.setSelection(selection).setMeta('addToHistory', false))
+  view.focus()
+  element.scrollIntoView({ block: 'center', inline: 'nearest' })
   return 'scrolled'
 }

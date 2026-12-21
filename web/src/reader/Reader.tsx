@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import type { InspectionLocation } from '../references/inspection.ts'
 import { EditorTab } from '../editor/EditorTab'
 import { releaseClosedEditorTabs } from '../editor/tabLifetime.ts'
 import { readerRoutes } from './api.ts'
@@ -23,7 +24,7 @@ import { PaneLayout, type PaneGeometry } from './PaneLayout'
 import { TabDragSurface } from './TabDragSurface'
 import { canSplitPane, moveLayout, paneFor, resizeLayout, type DropTarget, type Pane } from './layout.ts'
 import { TabBar } from './TabBar'
-import { addTab, closeTab, consumeAnchorRequest, exitEditor, openAddressTab, openEntryTab, openPageEditorTab, readingTab, reconcileTab, reference,
+import { addTab, closeTab, consumeAnchorRequest, exitEditor, openAddressTab, openEntryTab, openInspectionTab, openPageEditorTab, readingTab, reconcileTab, reference,
   savedEditor, selectTab, restoreTabs, saveTabs, selectedEntry, updateTab,
   type AnchorRequest, type CollectionOrigin, type ReaderTab, type Search, type Tabs } from './tabs.ts'
 import type { EditorTarget, Entry, TreeMove, SaveReceipt } from './types.ts'
@@ -324,6 +325,11 @@ export default function Reader({ owner, accountControls }: {
     if (anchor === null && !tab.editor && typeof tab.selection === 'object' && tab.selection?.key === target.key) visit(tab.id)
     else showDocumentArea()
   }
+  function openInspection(source: ReaderTab, entry: Entry, location: InspectionLocation, edit: boolean) {
+    const editor: EditorTarget | undefined = edit ? { mode: 'update', entry, sessionId: crypto.randomUUID() } : undefined
+    change(previous => openInspectionTab(previous, source.id, entry, location, editor))
+    showDocumentArea()
+  }
   function browse(patch: Partial<ReaderTab>) {
     change(previous => {
       const next = readingTab(previous, current.id, workshop?.key ?? null)
@@ -463,6 +469,7 @@ export default function Reader({ owner, accountControls }: {
                   setRefresh(value => value + 1)
                 }}
                 onOpenLink={(entry, anchor) => openEntry(source, entry, anchor)}
+                onInspectionOpen={(entry, location, edit) => openInspection(source, entry, location, edit)}
                 onExit={() => change(previous => exitEditor(previous, id, target.sessionId))} />
             </LibraryRefresh.Provider>
           </div>
@@ -478,6 +485,7 @@ export default function Reader({ owner, accountControls }: {
           onCreateChild={(source, parent, trigger) => requestPage(source.id, parent, trigger, true)} onUpdate={updateDocument}
           openNav={() => { select(tab.id); toggleNav(true) }}
           onOpen={(target, anchor, bodySearch, referenceKey) => openEntry(tab, target, anchor, bodySearch, referenceKey)}
+          onInspectionOpen={(entry, location, edit) => openInspection(tab, entry, location, edit)}
           onReturn={() => patchTab(tab.id, { showingSearch: true })} onMissing={missing} metadataPhase={info.phase}
           onAnchorHandled={anchorHandled}
           onCollectionView={origin => switchCollection(tab, origin)}

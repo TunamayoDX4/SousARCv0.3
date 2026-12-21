@@ -1,5 +1,6 @@
 import { paneFor, panes, removeFromLayout, replaceNode, type Layout, type Pane } from './layout.ts'
 import { defaultCollectionDisplay, readCollectionDisplay, validCollectionDisplay, type CollectionDisplay } from './collectionSettings.ts'
+import type { InspectionLocation } from '../references/inspection.ts'
 import type { EditorTarget, Entry, Tree, Workshop } from './types.ts'
 import { validDraft, validSearch, type Search, type SearchDraft } from './searchSettings.ts'
 
@@ -7,7 +8,11 @@ export type { Search } from './searchSettings.ts'
 type DocumentRef = { key: string; globalTag?: string }
 export type CollectionOrigin = 'header' | 'footer'
 type CollectionView = { open: boolean; top: number; origin: CollectionOrigin }
-export type AnchorRequest = { anchor: string; bodySearch?: true }
+export type AnchorRequest = {
+  anchor: string
+  bodySearch?: true
+  inspection?: Pick<InspectionLocation, 'key' | 'kind' | 'revision'>
+}
 export type ReaderTab = {
   id: number
   workshop: string | null
@@ -176,6 +181,20 @@ export function openEntryTab(state: Tabs, sourceId: number, entry: Entry, worksh
     position: anchor !== null && sameDocument ? source.position : 0,
     anchorRequest: anchor === null ? undefined : { anchor, ...(bodySearch && { bodySearch: true }) },
     showingSearch: false, collectionView: null, tags: entry.kind === 'tag' && source.tags })
+}
+
+// Inspection keeps the launching Book or document tab available for a later recheck.
+export function openInspectionTab(state: Tabs, sourceId: number, entry: Entry,
+  location: InspectionLocation, editor?: EditorTarget): Tabs {
+  if (!state.tabs.some(tab => tab.id === sourceId) || entry.key !== location.document) return state
+  const { anchor, key, revision, kind } = location
+  const anchorRequest: AnchorRequest = { anchor, inspection: { key, revision, kind } }
+  if (editor) {
+    const existing = editingDocument(state, entry.key)
+    if (existing) return updateTab(selectTab(state, existing.id), existing.id, { anchorRequest })
+  }
+  const next = addTab(state, entry.workshop, sourceId)
+  return updateTab(next, next.active, { selection: reference(entry), anchorRequest, editor })
 }
 
 export function openAddressTab(state: Tabs, entry: Entry, anchor: string | null = null): Tabs {

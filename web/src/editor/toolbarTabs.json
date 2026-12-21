@@ -49,8 +49,8 @@
       "label": "参照",
       "keys": ["r", "4"],
       "groups": [
-        { "label": "自文書", "keys": ["1"], "commands": ["reference-export", "reference-exports"],
-          "commandKeys": { "reference-export": ["1"], "reference-exports": ["2"] } },
+        { "label": "自文書", "keys": ["1"], "commands": ["reference-export", "reference-exports", "reference-usages"],
+          "commandKeys": { "reference-export": ["1"], "reference-exports": ["2"], "reference-usages": ["3"] } },
         { "label": "取り込み", "keys": ["2"], "commands": ["reference-import", "reference-retrieve"],
           "commandKeys": { "reference-import": ["1"], "reference-retrieve": ["2"] } },
         { "label": "挿入", "keys": ["3"], "commands": ["reference-index", "reference-snippet"],

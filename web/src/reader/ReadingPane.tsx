@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { InspectionDialog } from '../references/InspectionDialog.tsx'
+import type { OpenInspection } from '../references/inspection.ts'
 import { readerRoutes } from './api.ts'
 import { defaultCollectionDefinitions } from './collectionConfig.ts'
 import { defaultCollectionDisplay, type CollectionDisplay } from './collectionSettings.ts'
@@ -66,6 +68,7 @@ type PaneProps = {
   metadataPhase: 'idle' | 'loading' | 'ready' | 'error' | 'missing'
   retryMetadata: () => void
   onOpen: OpenEntry
+  onInspectionOpen: OpenInspection
   menuRegion: MenuRegion
   workshop: Workshop | null
   onCreateChild: (tab: ReaderTab, entry: Entry, trigger: HTMLButtonElement) => void
@@ -79,8 +82,12 @@ type PaneProps = {
 }
 
 export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh, orderRefresh, syncAddress, visible, navOpen, openNav,
-  metadataPhase, retryMetadata, onOpen, menuRegion, workshop, onCreateChild, onUpdate, onReturn, onMissing,
+  metadataPhase, retryMetadata, onOpen, onInspectionOpen, menuRegion, workshop, onCreateChild, onUpdate, onReturn, onMissing,
   onCollectionView, onCollectionDisplay, onReorder, onAnchorHandled }: PaneProps) {
+  const [healthOpen, setHealthOpen] = useState(false)
+  const [inspectionMissing, setInspectionMissing] = useState(false)
+  useEffect(() => { if (!visible || entry?.kind !== 'book' || tab.showingSearch || tab.collectionView?.open) setHealthOpen(false) },
+    [visible, entry?.kind, tab.showingSearch, tab.collectionView?.open])
   const paneRef = useRef<HTMLDivElement>(null)
   const positioned = useRef<HTMLDivElement>(null)
   const handledAnchor = useRef<AnchorRequest>(null)
@@ -126,7 +133,20 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
     let observer: ResizeObserver | undefined
     if (pendingAnchor ? ready : canPosition && positioned.current !== pane) {
       const anchor = pendingAnchor?.anchor ?? (typeof position === 'string' ? position : null)
-      const destination = anchor === null ? null : revealReaderAnchor(pane, anchor, pendingAnchor?.bodySearch)
+      const inspection = pendingAnchor?.inspection
+      const exact = inspection ? revealReaderAnchor(pane, inspection.key) : null
+      const matches = !!exact && exact.closest('.reader-section[data-anchor]')?.getAttribute('data-anchor') === anchor
+        && (inspection?.kind === 'formula' ? exact.matches('td') : exact.dataset.reference === inspection?.kind)
+      const destination = inspection && matches ? exact
+        : anchor === null ? null : revealReaderAnchor(pane, anchor, pendingAnchor?.bodySearch)
+      if (inspection) {
+        setInspectionMissing(!matches)
+        if (exact && matches) {
+          exact.setAttribute('tabindex', '-1')
+          exact.setAttribute('data-inspection-focus', '')
+          exact.focus({ preventScroll: true })
+        }
+      }
       if (destination) {
         destination.scrollIntoView({ block: 'start', inline: 'nearest' })
       } else if (typeof position === 'number' && positioned.current !== pane) {
@@ -200,7 +220,13 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
         info={info}
         failed={header.result.phase === 'error' || header.result.phase === 'missing'} retry={header.retry} onOpen={onOpen}
         onCreateChild={(target, trigger) => onCreateChild(tab, target, trigger)} onUpdate={target => onUpdate(tab, target)}
-        collectionSwitch={showCollectionButton('header')} />}
+        collectionSwitch={showCollectionButton('header')} onHealth={() => setHealthOpen(true)} />}
+      {healthOpen && visible && entry?.kind === 'book' && !search && !showingCollection &&
+        <InspectionDialog book={entry.key} close={() => setHealthOpen(false)} open={onInspectionOpen} />}
+      {inspectionMissing && <div className="reader-document-link-status" role="status">
+        保存版の問題箇所が見つかりません。参照の一覧を再取得してください。
+        <button type="button" onClick={() => setInspectionMissing(false)}>閉じる</button>
+      </div>}
       {back && !search && !showingCollection && <div className="reader-document-link-status">
         <button type="button" onClick={() => link.follow?.(back.key, back.anchor)}>参照の挿入位置へ戻る</button>
       </div>}

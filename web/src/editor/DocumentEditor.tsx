@@ -1,3 +1,4 @@
+import type { OpenInspection } from '../references/inspection.ts'
 import { invalidExports, rowLabel, targetIndex, targetLabels, type TargetIndex } from './referenceTargets.ts'
 import type { DocumentExport } from '../references/types.ts'
 import type { AnchorRequest } from '../reader/tabs.ts'
@@ -87,10 +88,11 @@ export interface EditorProps {
   anchorRequest?: AnchorRequest
   onAnchorHandled?: () => void
   onOpenLink?: OpenLinkedEntry
+  onInspectionOpen?: OpenInspection
 }
 
 export function DocumentEditor({ owner, target, active = true, anchorRequest, onAnchorHandled,
-  tree, onTagCreated, onSaved, onExit, onOpenLink }: EditorProps) {
+  tree, onTagCreated, onSaved, onExit, onOpenLink, onInspectionOpen }: EditorProps) {
   const session = useMemo(() => getEditorSession(owner, target), [owner, target])
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
   const { draft, conflict, exportConflicts } = state
@@ -233,6 +235,7 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
       documentKey={!creating && /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(draft.entry.key)
         ? draft.entry.key : undefined}
       anchorRequest={state.phase === 'ready' ? anchorRequest : undefined} onAnchorHandled={onAnchorHandled}
+      savedRevision={state.revision} onInspectionOpen={onInspectionOpen}
       headingLinks={{ canCopy: anchor => !!session.savedHeadingEntry(anchor), copy: copyHeading }}
       title={draft.title} onChange={session.changeBody} onAddBody={session.addBody}>
       <label className="editor-title-field"><span>タイトル</span>

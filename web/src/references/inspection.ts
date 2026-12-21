@@ -1,5 +1,6 @@
 import { ReaderHttpError, readLimited } from '../reader/http.ts'
 import type { Reference, ReferenceIssue, ReferenceTarget } from './types.ts'
+import type { DocumentHeader, Entry } from '../reader/types.ts'
 
 type Location = { document: string; title: string; revision: string; anchor: string }
 type Listing<Item> = {
@@ -29,7 +30,37 @@ export type HealthItem = Location & {
   message: string
   source?: Location & { cell: string }
 }
+export type InspectionLocation = Location & { key: string; kind: HealthItem['kind'] }
+export type OpenInspection = (entry: Entry, location: InspectionLocation, edit: boolean) => void
+
+export function sameInspectionLocation(left: InspectionLocation, right: InspectionLocation) {
+  return left.document === right.document && left.revision === right.revision &&
+    left.anchor === right.anchor && left.key === right.key && left.kind === right.kind
+}
+
+export function formulaLocation(item: HealthItem): InspectionLocation | undefined {
+  if (!item.source) return
+  const { cell, ...location } = item.source
+  return { ...location, key: cell, kind: 'formula' }
+}
+
 export type HealthPage = Listing<HealthItem> & { book: string; unchecked: number }
+
+// The header is obtained before rechecking the inspected page so that
+// navigation cannot use a header from a now-obsolete list.
+export async function confirmInspectionLocation(location: InspectionLocation, edit: boolean,
+  header: () => Promise<DocumentHeader>, recheck: () => Promise<UsagePage | HealthPage>, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const info = await header()
+  signal.throwIfAborted()
+  if (info.entry.key !== location.document || (edit && !info.can_update_document)) throw new ReaderHttpError(403)
+  const fresh = await recheck()
+  const found = fresh.items.some(item => sameInspectionLocation(item, location)
+    || ('category' in item && !!item.source && sameInspectionLocation(formulaLocation(item)!, location)))
+  if (!found) throw new ReaderHttpError(409)
+  signal.throwIfAborted()
+  return info.entry
+}
 type Window = { offset?: number; limit?: number; version?: string }
 export type UsageQuery = Window & { document: string; export_id?: string; kind?: UsageItem['kind'] }
 export type HealthQuery = Window & { book: string }
@@ -42,7 +73,9 @@ async function query<T extends UsagePage | HealthPage>(name: 'usages' | 'health'
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-SousARC-CSRF': '1' },
     body: JSON.stringify(request), signal,
   })
+  signal.throwIfAborted()
   if (response.status !== 200) {
+    if (response.status === 401) globalThis.window?.dispatchEvent(new Event('sousarc-session-expired'))
     void response.body?.cancel().catch(() => {})
     throw new ReaderHttpError(response.status)
   }

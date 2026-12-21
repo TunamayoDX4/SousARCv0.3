@@ -27,6 +27,7 @@ const hints = {
   image: '登録済みの画像を挿入',
   'reference-export': '自文書の範囲に名前を付ける',
   'reference-exports': '輸出の名前や範囲を変更・解除',
+  'reference-usages': '保存済みの自文書を輸入・取寄している箇所を確認',
   'reference-import': '別文書の輸出を挿入',
   'reference-retrieve': '別文書の原文から範囲を選んで挿入',
   'reference-index': '自文書または別文書の見出しから目次を作成',

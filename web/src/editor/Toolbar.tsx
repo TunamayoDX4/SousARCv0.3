@@ -77,11 +77,12 @@ function navigateControls(event: KeyboardEvent, controls: ToolbarControl[]) {
   return next
 }
 
-export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext, openFormat, openImage, openFormula, onReference, canOpenSource }: {
+export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext, openFormat, openImage, openFormula, onReference, canOpenSource, canInspect }: {
   state?: EditorState; view?: EditorView; title: string; settings: ReactNode; children: ReactNode; revealBody?: boolean
   active: boolean; linkContext?: LinkPickerContext; openFormat: OpenFormat; openImage: OpenImage
   onReference?: (action: ReferenceAction) => void
   canOpenSource?: boolean
+  canInspect?: boolean
   openFormula?: (request: FunctionRequest) => void
 }) {
   const id = useId()
@@ -392,6 +393,7 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
     const formats = controls.map(control => control.kind === 'format' && state && !documentTab
       ? formatStatus(state, control.format) : undefined)
     const available = controls.map((control, index) => {
+      if (control.kind === 'reference' && control.action === 'usages') return !!canInspect && !!onReference && !documentTab
       if (!state || documentTab) return false
       switch (control.kind) {
         case 'command': return control.command(state)

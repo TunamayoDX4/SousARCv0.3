@@ -1,3 +1,5 @@
+import { InspectionDialog } from '../references/InspectionDialog.tsx'
+import type { OpenInspection } from '../references/inspection.ts'
 import type { OpenDocumentLink } from '../reader/documentLink.ts'
 import { referenceBlockView, ReferenceBlocks } from './ReferenceBlocks.tsx'
 import { ReferenceDialog } from './ReferenceDialog.tsx'
@@ -23,7 +25,7 @@ import { codeBlockView } from './codeBlock'
 import { docToBody } from './adapter.ts'
 import { applyTableDetails, otherTableIds, readTableDetails, type TableSettingsRequest } from './editorMenuTarget.ts'
 import { EditorContextMenu, type HeadingLinkActions } from './EditorContextMenu'
-import { scrollEditorAnchor } from './editorAnchors.ts'
+import { scrollEditorAnchor, selectInspectionAnchor } from './editorAnchors.ts'
 import { ImageEditDialog } from './ImageEditDialog.tsx'
 import type { ImageRequest } from './imageActions.ts'
 import { imageBlockView, inlineImageView, trackDeletedImages } from './imageBlock.ts'
@@ -53,6 +55,8 @@ interface Props {
   linkContext?: LinkPickerContext
   documentKey?: string
   onDocumentLink?: OpenDocumentLink
+  onInspectionOpen?: OpenInspection
+  savedRevision?: string | null
   sessionId: string
   title: string
   children: ReactNode
@@ -62,12 +66,13 @@ interface Props {
 }
 
 export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnchorHandled, headingLinks, linkContext,
-  initialBody, onChange, onAddBody, title, children, documentKey, onDocumentLink }: Props) {
+  initialBody, onChange, onAddBody, title, children, documentKey, onDocumentLink, onInspectionOpen, savedRevision }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const current = useRef({ initialBody, onChange })
   const [editor, setEditor] = useState<{ state: EditorState; view: EditorView; body: EditableBody } | null>(null)
   const handledAnchor = useRef<Props['anchorRequest']>(undefined)
-  const [anchorMissing, setAnchorMissing] = useState(false)
+  const [anchorMissing, setAnchorMissing] = useState<'link' | 'inspection' | false>(false)
+  const [usagesOpen, setUsagesOpen] = useState(false)
   const [reference, setReference] = useState<ReferenceRequest | null>(null)
   const [refresh, setRefresh] = useState(0)
   const [formula, setFormula] = useState<FunctionRequest | null>(null)
@@ -141,6 +146,10 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
   const selected = editor && selectedReference(editor.state)
   const sourceKey = selected?.ref.document ?? documentKey
   function onReference(action: ReferenceAction) {
+    if (action === 'usages') {
+      if (active && documentKey && onInspectionOpen && !view?.composing) setUsagesOpen(true)
+      return
+    }
     if (!view || view.isDestroyed || !active || !view.editable || view.composing || view.state !== editor?.state) return
     if (action === 'open') {
       if (selected && sourceKey) onDocumentLink?.(sourceKey, sourceAnchor(selected.ref))
@@ -153,25 +162,37 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
   const currentImage = image && view && active && sameClipboardTarget(view, image.state) ? image : null
   const restoreSelection = useRef(false)
   useLayoutEffect(() => {
+    if (!active && usagesOpen) setUsagesOpen(false)
     if (reference && !currentReference) setReference(null)
     if (format && !currentFormat) setFormat(null)
     if (formula && !currentFormula) setFormula(null)
     if (image && !currentImage) setImage(null)
     if (tableSettings && !currentTableSettings) setTableSettings(null)
-    const dialogOpen = !!(currentReference || currentFormat || currentFormula || currentImage || currentTableSettings)
+    const dialogOpen = !!(usagesOpen || currentReference || currentFormat || currentFormula || currentImage || currentTableSettings)
     if (restoreSelection.current && !dialogOpen && active && view && !view.isDestroyed) view.focus()
     restoreSelection.current = dialogOpen
-  }, [active, reference, currentReference, format, currentFormat, formula, currentFormula, image, currentImage, tableSettings, currentTableSettings, view])
+  }, [active, reference, currentReference, format, currentFormat, formula, currentFormula, image, currentImage, tableSettings, currentTableSettings, view, usagesOpen])
 
   useLayoutEffect(() => {
     const surface = hasBody ? view?.dom : host.current
     if (!active || !anchorRequest || handledAnchor.current === anchorRequest || !surface || view?.isDestroyed) return
     const follow = () => {
-      if (view) revealEditorAnchor(view, anchorRequest.anchor, anchorRequest.bodySearch)
-      const result = scrollEditorAnchor(surface, anchorRequest.anchor)
+      const inspection = anchorRequest.inspection
+      let result: ReturnType<typeof scrollEditorAnchor>
+      if (inspection) {
+        result = !view || inspection.revision !== savedRevision ? 'missing'
+          : selectInspectionAnchor(view, anchorRequest.anchor, inspection)
+      } else {
+        if (view) revealEditorAnchor(view, anchorRequest.anchor, anchorRequest.bodySearch)
+        result = scrollEditorAnchor(surface, anchorRequest.anchor)
+      }
       if (result === 'hidden') return false
       handledAnchor.current = anchorRequest
-      setAnchorMissing(result === 'missing')
+      setAnchorMissing(result === 'missing' && (inspection ? 'inspection' : 'link'))
+      if (result === 'scrolled' && inspection && view && view.editable && !view.composing) {
+        if (inspection.kind === 'formula') setFormula(functionTarget(view.state))
+        else setReference({ state: view.state, action: 'edit' })
+      }
       onAnchorHandled?.()
       return true
     }
@@ -180,7 +201,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
     const observer = new ResizeObserver(() => { if (follow()) observer.disconnect() })
     observer.observe(surface)
     return () => observer.disconnect()
-  }, [active, anchorRequest, hasBody, onAnchorHandled, view])
+  }, [active, anchorRequest, hasBody, onAnchorHandled, view, savedRevision])
 
   function clearMissingAnchor() {
     if (anchorMissing) setAnchorMissing(false)
@@ -188,13 +209,15 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
 
   return <div className="richtext-editor" onKeyDownCapture={clearMissingAnchor} onPointerDownCapture={clearMissingAnchor}>
     <Toolbar state={editor?.state} view={view} title={title} settings={children} active={active}
-      onReference={onReference} canOpenSource={!!sourceKey && !!onDocumentLink}
+      onReference={onReference} canOpenSource={!!sourceKey && !!onDocumentLink} canInspect={!!documentKey && !!onInspectionOpen}
       openFormat={setFormat} openImage={setImage} openFormula={setFormula} linkContext={linkContext} revealBody={active && !!anchorRequest}>
       {hasBody ? <div className="richtext-stage" ref={host} />
         : <div className="editor-empty" ref={host}><p>本文はありません。</p>
             <button type="button" onClick={onAddBody}>本文を追加</button></div>}
     </Toolbar>
     {editor && <ReferenceBlocks {...editor} documentKey={documentKey} refresh={refresh} onDocumentLink={onDocumentLink} />}
+    {active && usagesOpen && documentKey && onInspectionOpen &&
+      <InspectionDialog document={documentKey} close={() => setUsagesOpen(false)} open={onInspectionOpen} />}
     {currentReference && editor && view && <ReferenceDialog request={currentReference} body={editor.body}
       documentKey={documentKey} context={linkContext} close={() => setReference(null)}
       apply={tr => {
@@ -233,6 +256,8 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
       }} />}
     <EditorContextMenu openFormat={setFormat} openImage={setImage} openTableSettings={setTableSettings} active={active} view={view}
       axisActions={tableAxisActions} headingLinks={headingLinks} />
-    {active && anchorMissing && <div className="editor-clipboard-notice" role="status">リンク先の見出し・表・参照が編集中の本文に見つかりません。</div>}
+    {active && anchorMissing && <div className="editor-clipboard-notice" role="status">{anchorMissing === 'inspection'
+      ? '保存版の問題箇所が編集中の本文に見つからないか、版が一致しません。最新版と下書きを確認してください。'
+      : 'リンク先の見出し・表・参照が編集中の本文に見つかりません。'}</div>}
   </div>
 }

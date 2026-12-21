@@ -11,8 +11,8 @@ import { selectedTable } from './tableModel.ts'
 import { selectedCellArea } from './tableSelection.ts'
 
 const n = schema.nodes
-export type ReferenceAction = Reference['kind'] | 'export' | 'exports' | 'edit' | 'remove' | 'refresh' | 'open'
-export type ReferenceRequest = { action: Exclude<ReferenceAction, 'refresh' | 'open'>; state: EditorState }
+export type ReferenceAction = Reference['kind'] | 'export' | 'exports' | 'usages' | 'edit' | 'remove' | 'refresh' | 'open'
+export type ReferenceRequest = { action: Exclude<ReferenceAction, 'refresh' | 'open' | 'usages'>; state: EditorState }
 
 export function newExportId() {
   // UUIDv7 uses a 48-bit millisecond timestamp, random low bits and the RFC variant.

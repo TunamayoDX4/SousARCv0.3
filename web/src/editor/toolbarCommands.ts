@@ -74,6 +74,7 @@ export const toolbarCommands = {
   image: { kind: 'image', label: '画像' },
   'reference-export': { kind: 'reference', label: '輸出', action: 'export' },
   'reference-exports': { kind: 'reference', label: '輸出一覧', action: 'exports' },
+  'reference-usages': { kind: 'reference', label: '参照元', action: 'usages' },
   'reference-import': { kind: 'reference', label: '輸入', action: 'import' },
   'reference-retrieve': { kind: 'reference', label: '取寄', action: 'retrieve' },
   'reference-index': { kind: 'reference', label: '目次', action: 'index' },
