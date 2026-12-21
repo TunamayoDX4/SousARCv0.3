@@ -545,3 +545,28 @@ fn snippet_does_not_report_a_ninth_column_formula_failure() {
   );
   assert!(view.diagnostics.is_empty());
 }
+
+#[test]
+fn snippet_formula_error_cannot_hide_unrelated_authored_text() {
+  let mut table = calculation_table(
+    json!({"type":"text","key":key(15),"text":"4"}),
+  );
+  table["body"]["rows"][0]["cols"][1]["formula"]["source"] =
+    json!("1 / 0");
+  // The failure is hidden at display key 6, which also happens to
+  // be the original key of the text in the next paragraph.
+  let source = body(vec![table, paragraph(5, "独立した段落")]);
+  let snippet =
+    node(1, json!({"kind":"snippet","document":id(2)}));
+  let view = read(body(vec![snippet]), source);
+  assert_eq!(view.formula_failures.len(), 1);
+  assert_eq!(view.formula_failures[0].cell, key(13));
+  let md = view.markdown(&Value::Null).unwrap();
+  assert!(md.contains("独立した段落"), "{md}");
+  assert!(
+    view
+      .searchable_nodes()
+      .iter()
+      .any(|n| n.is_reference && n.text == "独立した段落")
+  );
+}
