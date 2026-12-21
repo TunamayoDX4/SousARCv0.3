@@ -34,9 +34,17 @@ async function save(page: Page) {
   return (await snapshot(page, money.key)).body!
 }
 
-async function selectSource(page: Page, action: string) {
+async function selectSource(page: Page, action: string, after?: string) {
   await tab(page).click()
-  await button(toolbar(page), action).click()
+  const command = button(toolbar(page), action)
+  if (after) {
+    // Give Chromium a separate pointer move before the click opens the modal.
+    // A single click can hide a selectionchange until focus leaves the editor.
+    await command.hover()
+    await expect(editor(page)).toBeFocused()
+    await expect(toolbar(page).getByRole('group', { name: after + 'を選択中' })).toBeVisible()
+  }
+  await command.click()
   const modal = dialog(page)
   await modal.getByRole('searchbox', { name: 'リンク先を検索' }).fill(life.title)
   await modal.getByRole('button', { name: new RegExp(life.title) }).click()
@@ -99,12 +107,12 @@ test('輸入・取寄・スニペットを原文から選び、保存後に変�
   await expect(modal.locator('.reference-preview')).toContainText(sourceText)
   await button(modal, '挿入').click()
   await expect(editor(page).locator('[data-reference="import"]')).toContainText(sourceText)
-  await selectSource(page, '取寄')
+  await selectSource(page, '取寄', '輸入')
   await modal.getByLabel('対象の種類').selectOption('table')
   await modal.getByRole('combobox', { name: '表', exact: true }).selectOption(table)
   await expect(modal.locator('.reference-preview')).toContainText(displayNumber)
   await button(modal, '挿入').click()
-  await selectSource(page, 'スニペット')
+  await selectSource(page, 'スニペット', '取寄')
   await modal.getByLabel('抜粋方法').selectOption('sections')
   await modal.getByLabel('見出しの検索語').fill('該当なし')
   await expect(modal).toContainText('条件に合う見出しがありません')
@@ -122,6 +130,7 @@ test('輸入・取寄・スニペットを原文から選び、保存後に変�
   const key = section.children[3]
   await button(editor(page), 'スニペットを選択').click()
   await tab(page).click()
+  await expect(toolbar(page).getByRole('group', { name: 'スニペットを選択中' })).toBeVisible()
   await button(toolbar(page), '変更').click()
   await modal.getByLabel('行数').fill('5')
   await button(modal, '変更を確定').click()
@@ -136,4 +145,33 @@ test('輸入・取寄・スニペットを原文から選び、保存後に変�
   const removed = await save(page)
   expect(JSON.stringify(removed)).not.toContain(exportId)
   expect(JSON.stringify(removed)).not.toContain(sourceText)
+})
+
+test('連続した参照の描画後も選択を保ち、見出しを選び直すとその直下に挿入する', async ({ page, library: _ }) => {
+  await start(page)
+  const modal = dialog(page)
+  const index = button(toolbar(page), '目次')
+  const blocks = editor(page).locator('[data-reference="index"]')
+  for (let i = 0; i < 2; i++) {
+    await index.click()
+    await button(modal, '挿入').click()
+    await blocks.nth(i).scrollIntoViewIfNeeded()
+    await expect(blocks.nth(i)).toContainText('草稿の見出し')
+  }
+  await tab(page).click()
+  await index.hover()
+  await expect(editor(page)).toBeFocused()
+  expect(await blocks.nth(1).evaluate(node => document.getSelection()?.containsNode(node))).toBe(true)
+  await expect(toolbar(page).getByRole('group', { name: '目次を選択中' })).toBeVisible()
+
+  await editor(page).getByRole('heading', { name: '原稿', exact: true }).click()
+  await page.keyboard.press('Home')
+  await index.click()
+  await expect(modal).toContainText('…原稿')
+  await button(modal, '挿入').click()
+  const saved = await save(page)
+  expect(saved['doc-root'].children).toMatchObject([
+    { type: 'block_reference', ref: { kind: 'index' } },
+    { type: 'section', children: [{ type: 'paragraph' }, { type: 'block_reference' }, { type: 'block_reference' }] },
+  ])
 })

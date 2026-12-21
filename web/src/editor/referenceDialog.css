@@ -1,5 +1,11 @@
 .editor-reference {
-  margin-block: .6rem;
+  /* With adjacent non-editable blocks, Chromium can move the selection to
+     the editor start on mousemove. Inline boxes keep the node boundaries
+     selectable while each reference still occupies a full line. */
+  display: inline-block;
+  inline-size: 100%;
+  vertical-align: top;
+  margin-block-start: .6rem;
   padding: .35rem;
   border: 1px dashed var(--border);
   border-radius: .3rem;
