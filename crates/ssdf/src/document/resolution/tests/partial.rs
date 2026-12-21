@@ -437,6 +437,12 @@ fn copied_row_uses_authored_reference_keys_for_cycles() {
     json!({"kind":"retrieve","document":id(2),
     "target":{"kind":"row","table":key(10),"keys":[key(11)]}}),
   );
+  let mut preview = Resolver::preview(
+    id(1),
+    body(vec![]).0.clone(),
+    serde_json::from_value(json!([row])).unwrap(),
+  )
+  .unwrap();
   let view = read(body(vec![row]), body(vec![table.clone()]));
   assert!(
     view.diagnostics.is_empty(),
@@ -445,6 +451,18 @@ fn copied_row_uses_authored_reference_keys_for_cycles() {
   );
   let md = view.markdown(&Value::Null).unwrap();
   assert_eq!(md.matches(">16<").count(), 2, "{md}");
+
+  // Preview does not reserve the insertion key, so the copy gets 4.
+  table["body"]["rows"][0]["cols"][3]["children"][0] =
+    cell_read(4, 2, 14);
+  assert_eq!(preview.needed(), [id(2)]);
+  provide(&mut preview, 2, body(vec![table.clone()]));
+  let views =
+    serde_json::to_value(preview.step().unwrap().results)
+      .unwrap();
+  let first =
+    &views[key(1)]["blocks"][0]["body"]["rows"][0]["cols"][0];
+  assert_eq!(first["children"][0]["text"], "16");
 
   table["body"]["rows"][0]["cols"][3]["children"][0] =
     cell_read(5, 2, 12);
@@ -527,9 +545,9 @@ fn snippet_does_not_report_a_ninth_column_formula_failure() {
   );
   let cols =
     table["body"]["rows"][0]["cols"].as_array_mut().unwrap();
-  for i in 0..5 {
-    cols.push(json!({"type":"table_cell","key":key(20+i),"children":[]}));
-  }
+  // A single merged owner and its dummy run occupy columns 3–8.
+  cols[2]["colspan"] = json!(6);
+  cols.push(json!({"type":"dummy","count":5}));
   cols.push(json!({"type":"function_cell","key":key(25),
     "formula":{"language_version":1,"source":"1 / 0"}}));
   let snippet = node(
