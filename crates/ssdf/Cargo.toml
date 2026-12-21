@@ -6,6 +6,10 @@ edition.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# The reference scan and instrumentation are not part of shipped bindings.
+formula-metrics = []
+
 [dependencies]
 anyhow.workspace = true
 base64 = "0.22"

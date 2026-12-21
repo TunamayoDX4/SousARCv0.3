@@ -163,6 +163,17 @@ pub fn validate_draft_body(
 }
 
 #[wasm_bindgen]
+#[cfg(feature = "formula-metrics")]
+pub fn measure_functions(
+  value: JsValue,
+  direct: bool,
+) -> Result<JsValue, JsValue> {
+  parse_object::<Document>(&value)
+    .and_then(|doc| to_js(&doc.measure_functions(direct)))
+    .map_err(|error| JsValue::from_str(&format!("{error:#}")))
+}
+
+#[wasm_bindgen]
 pub fn preview_function(
   value: JsValue,
   key: String,

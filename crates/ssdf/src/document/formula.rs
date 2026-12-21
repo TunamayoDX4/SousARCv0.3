@@ -13,6 +13,8 @@ use std::{
 };
 
 mod aggregate;
+#[cfg(any(test, feature = "formula-metrics"))]
+mod direct;
 mod grid;
 mod lookup;
 mod parser;
@@ -155,6 +157,22 @@ impl Document {
   pub fn evaluate_functions(&self) -> FormulaResults {
     self.0.evaluate(None).results
   }
+
+  /// Benchmark the normal path or its reference scan under the same limits.
+  #[cfg(any(test, feature = "formula-metrics"))]
+  pub fn measure_functions(
+    &self,
+    direct: bool,
+  ) -> (FormulaResults, impl Serialize) {
+    let (mut run, targets) = Run::new(&self.0, None);
+    if direct {
+      run.strategy = Strategy::Direct;
+    }
+    let values = run.calculate(targets);
+    run.metrics.steps = run.budget.steps;
+    run.metrics.output_bytes = run.budget.bytes;
+    (values.results, run.metrics)
+  }
 }
 
 /// Match the preview with its exact source before the editor commits it.
@@ -217,8 +235,20 @@ impl Body {
     &self,
     preview: Option<(NodeKey, &str)>,
   ) -> Evaluation {
+    let (mut run, targets) = Run::new(self, preview);
+    run.calculate(targets)
+  }
+}
+
+impl<'a> Run<'a> {
+  /// Each run owns all cell identities, projections and indexes for
+  /// exactly one unexpanded source document.
+  fn new(
+    body: &'a Body,
+    preview: Option<(NodeKey, &'a str)>,
+  ) -> (Self, Vec<Slot<'a>>) {
     let mut inputs = Vec::new();
-    self.root.formula_tables(&mut inputs);
+    body.root.formula_tables(&mut inputs);
     let mut targets = Vec::new();
     let mut tables = HashMap::new();
     let preview_key = preview.map(|(key, _)| key);
@@ -233,7 +263,7 @@ impl Body {
         grid,
       );
     }
-    let mut run = Run {
+    let run = Run {
       tables,
       preview,
       language_version: None,
@@ -243,12 +273,21 @@ impl Body {
       lookups: lookup::Indexes::default(),
       aggregates: aggregate::Summaries::default(),
       metrics: Metrics::default(),
+      strategy: Strategy::Indexed,
     };
+    (run, targets)
+  }
+
+  fn calculate(
+    &mut self,
+    targets: Vec<Slot<'a>>,
+  ) -> Evaluation {
+    let preview_key = self.preview.map(|(key, _)| key);
     let mut results = FormulaResults::default();
     for slot in targets {
       // A preview spends the same shared budget in the same order as the
       // committed document. Only materialize the requested projection.
-      let result = run.read(slot);
+      let result = self.read(slot);
       if preview_key.is_some_and(|key| key != slot.key) {
         continue;
       }
@@ -264,7 +303,7 @@ impl Body {
     }
     Evaluation {
       results,
-      language_version: run.language_version,
+      language_version: self.language_version,
     }
   }
 }
@@ -524,14 +563,25 @@ struct Run<'a> {
   lookups: lookup::Indexes,
   aggregates: aggregate::Summaries,
   metrics: Metrics,
+  strategy: Strategy,
 }
 
-#[derive(Default)]
+enum Strategy {
+  Indexed,
+  #[cfg(any(test, feature = "formula-metrics"))]
+  Direct,
+}
+
+#[derive(Default, Serialize)]
 struct Metrics {
   candidates: usize,
   aggregate_cells: usize,
   lookup_hits: usize,
   aggregate_hits: usize,
+  #[cfg(any(test, feature = "formula-metrics"))]
+  steps: usize,
+  #[cfg(any(test, feature = "formula-metrics"))]
+  output_bytes: usize,
 }
 
 impl<'a> Run<'a> {
@@ -705,9 +755,14 @@ impl<'a> Run<'a> {
               grid.search(spec, &mut operands, &mut self.budget)
             })
             .map_err(at)?;
-          let Some(target) =
-            self.lookup(query, &mut depth).map_err(at)?
-          else {
+          let found = match self.strategy {
+            Strategy::Indexed => self.lookup(query, &mut depth),
+            #[cfg(any(test, feature = "formula-metrics"))]
+            Strategy::Direct => {
+              self.direct_lookup(query, &mut depth)
+            }
+          };
+          let Some(target) = found.map_err(at)? else {
             if fallback == 0 {
               return Err(at("検索に一致するセルがありません"));
             }
@@ -726,11 +781,16 @@ impl<'a> Run<'a> {
               grid.bounds(area, &mut operands, &mut self.budget)
             })
             .map_err(at)?;
-          Value::Number(
-            self
-              .aggregate(bounds, stat, &mut depth)
-              .map_err(at)?,
-          )
+          let value = match self.strategy {
+            Strategy::Indexed => {
+              self.aggregate(bounds, stat, &mut depth)
+            }
+            #[cfg(any(test, feature = "formula-metrics"))]
+            Strategy::Direct => {
+              self.direct_aggregate(bounds, stat, &mut depth)
+            }
+          };
+          Value::Number(value.map_err(at)?)
         }
       };
       operands.push(value);
