@@ -1105,3 +1105,5 @@ fn native_generated_blocks_fit_exactly_after_rekeying_and_clipping()
     assert!(short.sources.is_empty());
   }
 }
+
+mod partial;

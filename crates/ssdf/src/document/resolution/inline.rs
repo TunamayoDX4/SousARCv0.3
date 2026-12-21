@@ -15,6 +15,7 @@ pub(super) struct Values<'a> {
   session: &'a Resolver,
   path: Vec<(Uuid, NodeKey)>,
   pub visits: usize,
+  pub depth: usize,
   pub uses_root: bool,
   copies: Budget,
   pub images: HashMap<NodeKey, (Uuid, NodeKey)>,
@@ -29,6 +30,7 @@ impl<'a> Values<'a> {
       session,
       path: Vec::new(),
       visits: 0,
+      depth: 0,
       uses_root: false,
       copies: Budget(MAX_BYTES * 2),
       images: HashMap::new(),
@@ -49,6 +51,19 @@ impl<'a> Values<'a> {
     }
   }
 
+  fn override_for(
+    &self,
+    _id: Uuid,
+  ) -> Option<(NodeKey, &'a str)> {
+    #[cfg(any(target_arch = "wasm32", test))]
+    if _id == self.session.root
+      && let Some(Some((key, text))) = &self.session.calculation
+    {
+      return Some((*key, text.as_str()));
+    }
+    None
+  }
+
   pub fn evaluate(
     &mut self,
     id: Uuid,
@@ -57,7 +72,7 @@ impl<'a> Values<'a> {
   ) -> Result<Evaluation, Issue> {
     let doc = self.source(id)?.document()?;
     Ok(doc.0.evaluate_linked(
-      preview,
+      preview.or_else(|| self.override_for(id)),
       wanted,
       &mut |_, nodes| {
         self.expand(id, nodes).map_err(|e| e.message())
@@ -71,7 +86,9 @@ impl<'a> Values<'a> {
     key: NodeKey,
   ) -> Result<Vec<Inline>, Issue> {
     let source = self.source(id)?;
-    let result = if source.has_inputs() {
+    let result = if source.has_inputs()
+      || self.override_for(id).is_some()
+    {
       let evaluated =
         self.evaluate(id, None, Some(&HashSet::from([key])))?;
       formula_value(&evaluated.results, key)
@@ -156,7 +173,7 @@ impl<'a> Values<'a> {
     }
     self.visits += 1;
     if self.visits > MAX_VISITS
-      || self.path.len() + depth >= MAX_DEPTH
+      || self.path.len() + self.depth.max(depth) >= MAX_DEPTH
     {
       return Err(Issue::Limit);
     }
@@ -212,10 +229,15 @@ impl<'a> Values<'a> {
         let cell = grid_target::cell(&blocks[0], target)
           .ok_or(Issue::MissingTarget)?;
         let nodes = match cell {
-          Cell::Inline { children, .. } => {
+          Cell::Inline { children, key, .. }
+            if !self
+              .override_for(document)
+              .is_some_and(|(k, _)| Some(k) == *key) =>
+          {
             self.expand(document, children)?
           }
-          Cell::Function { key: Some(key), .. } => {
+          Cell::Function { key: Some(key), .. }
+          | Cell::Inline { key: Some(key), .. } => {
             let mut nodes = self.formula(document, *key)?;
             if !self.copies.charge(&nodes) {
               return Err(Issue::Limit);

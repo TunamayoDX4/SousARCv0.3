@@ -151,7 +151,6 @@ pub(super) struct Render<'a> {
   copies: Budget,
   preview: bool,
   uses_root: bool,
-  visits: usize,
 }
 
 impl<'a> Render<'a> {
@@ -173,7 +172,6 @@ impl<'a> Render<'a> {
       copies: Budget(2 * MAX_BYTES),
       preview: false,
       uses_root: false,
-      visits: 0,
     }
   }
 
@@ -666,8 +664,8 @@ impl<'a> Render<'a> {
     excerpt: bool,
     nesting: usize,
   ) -> Result<Display> {
-    self.visits += 1;
-    if self.visits + self.values.visits > MAX_VISITS
+    self.values.visits += 1;
+    if self.values.visits > MAX_VISITS
       || self.active.len() >= MAX_DEPTH
       || nesting > MAX_NESTING
     {
@@ -728,6 +726,7 @@ impl<'a> Render<'a> {
       self.origins.push(origin);
     }
     self.active.push(selection.blocks);
+    self.values.depth = self.active.len();
     let result = match spec {
       Reference::Index { .. } => self.index(
         document,
@@ -767,6 +766,7 @@ impl<'a> Render<'a> {
       )?,
     };
     self.active.pop();
+    self.values.depth = self.active.len();
     let issue = match result {
       Ok(blocks) if !blocks.is_empty() => {
         display.blocks = blocks;

@@ -196,6 +196,11 @@ impl Render<'_> {
         match part {
           Part::Heading(heading) => excerpt.heading(heading),
           Part::Title(title) => excerpt.body(title, false),
+          Part::Leaf(block @ Block::Paragraph { .. })
+            if !super::has_inline(block) =>
+          {
+            excerpt.block(block, self)
+          }
           Part::Leaf(
             block @ (Block::Reference { .. }
             | Block::Table { .. }
@@ -450,9 +455,10 @@ impl<'a> Excerpt<'a> {
           }
         }
       }
-      Block::Paragraph { key, children } => {
-        self.body(&inline_text(children), render.hidden(*key))
-      }
+      Block::Paragraph { key, children } => self.body(
+        &excerpt_text(children, render),
+        render.hidden(*key),
+      ),
       Block::Image(image) => self.body(&image.alt, false),
       Block::Code { text, .. } => self.body(text, false),
       Block::Table { header, body } => {
@@ -504,7 +510,7 @@ impl<'a> Excerpt<'a> {
             let value = if render.hidden(*key) {
               String::new()
             } else {
-              inline_text(children)
+              excerpt_text(children, render)
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ")
@@ -561,6 +567,29 @@ impl<'a> Excerpt<'a> {
     ));
     self.mark_omission();
   }
+}
+
+// Failed insertions must not become searchable prose in a flattened excerpt.
+fn excerpt_text(
+  nodes: &[Inline],
+  render: &Render<'_>,
+) -> String {
+  let visible = |n: &Inline| {
+    !render.hidden(Some(super::super::external::inline_key(n)))
+  };
+  if nodes.iter().all(visible) {
+    return inline_text(nodes);
+  }
+  let mut out = String::new();
+  for run in nodes.split(|n| !visible(n)) {
+    if !run.is_empty() {
+      if !out.is_empty() {
+        out.push(' ');
+      }
+      out.push_str(&inline_text(run));
+    }
+  }
+  out
 }
 
 fn shorten(value: &str, max: usize) -> String {
