@@ -12,7 +12,7 @@ export function DocumentContent({ body, tabId, documentKey, refresh, onDocumentL
 }) {
   const evaluation = useFormulaResults(body)
   return <ReferenceProvider body={body} documentKey={documentKey} onDocumentLink={onDocumentLink}
-    refresh={refresh} disabled={archivePreview}>
+    refresh={refresh} disabled={archivePreview || body.schema_version !== 11}>
     <div className="reader-content">
       <DocumentBlocks blocks={[body['doc-root']]} root={{ tabId, reference: node => <ReferenceView node={node} /> }}
         evaluation={evaluation} onDocumentLink={onDocumentLink} archivePreview={archivePreview} />

@@ -2,7 +2,7 @@ import { invalidExports } from './referenceTargets.ts'
 import { encodeBase64Url } from '../auth/encoding.ts'
 import { creationDescriptions, emptyDescriptions, type DescriptionInput } from '../descriptions.ts'
 import { ReaderHttpError } from '../reader/api.ts'
-import { currentBody, needsSsdfV9Upgrade, upgradeSsdfV9, writableVersion } from '../migration/ssdfV9.ts'
+import { currentBody, writableVersion } from '../migration/bodyVersion.ts'
 import { hasAnchor } from '../reader/linkService.ts'
 import type { EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
 import { openDraftStore, type DraftStore } from './draftStore.ts'
@@ -186,6 +186,13 @@ function replayCommand(command: EditorWrite, version: StoredSession['version']):
 
 class DraftRecoveryError extends Error {}
 
+// Current bodies, including v11 references, never need the legacy table converter.
+export async function restoreStoredBody(body: EditableBody) {
+  if (writableVersion(body.schema_version)) return body
+  const { needsSsdfV9Upgrade, upgradeSsdfV9 } = await import('../migration/ssdfV9.ts')
+  return needsSsdfV9Upgrade(body) ? upgradeSsdfV9(body) : body
+}
+
 async function prepareStored(record: StoredSession, services: Dependencies, signal: AbortSignal) {
   // Inspect the durable record before modifying storage. A failed receipt
   // lookup must never turn an uncertain create into a second create.
@@ -200,7 +207,7 @@ async function prepareStored(record: StoredSession, services: Dependencies, sign
     signal.throwIfAborted()
     async function upgrade(draft: StoredDraft) {
       if (draft.body === null) return draft
-      const body = needsSsdfV9Upgrade(draft.body) ? await upgradeSsdfV9(draft.body) : draft.body
+      const body = await restoreStoredBody(draft.body)
       const validated = services.validateDraft ? await services.validateDraft(body) : body
       return { ...draft, body: currentBody(validated) }
     }

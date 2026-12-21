@@ -1,9 +1,9 @@
 import type { DescriptionInput } from '../descriptions.ts'
-import { currentBody, needsSsdfV9Upgrade, upgradeSsdfV9, writableVersion } from '../migration/ssdfV9.ts'
+import { currentBody, writableVersion } from '../migration/bodyVersion.ts'
 import type { SaveReceipt } from '../reader/types.ts'
 import type { DraftStore } from './draftStore.ts'
 import type { EditorApi, EditorWrite } from './editorApi.ts'
-import { createPageCommand, editorApi, newBody } from './session.ts'
+import { createPageCommand, editorApi, newBody, restoreStoredBody } from './session.ts'
 
 export interface PageCreation {
   version: 1
@@ -40,7 +40,7 @@ export async function submitPageCreation(store: DraftStore, creation: PageCreati
         return completed
       }
       const payload = creation.command.payload
-      const body = currentBody(needsSsdfV9Upgrade(payload.body) ? await upgradeSsdfV9(payload.body) : payload.body)
+      const body = currentBody(await restoreStoredBody(payload.body))
       signal.throwIfAborted()
       creation.command = { mode: 'create', payload: { ...payload, body, request_id: crypto.randomUUID() } }
     } catch (error) {
