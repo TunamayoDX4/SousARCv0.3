@@ -2,6 +2,7 @@ pub(crate) mod external;
 pub(crate) mod formula;
 mod image;
 pub(crate) mod plain_text;
+pub mod reference;
 mod table;
 
 use anyhow::{Context, Result, bail, ensure};

@@ -1,4 +1,5 @@
 import type { ImageSettings } from '../images/types.ts'
+import type { DocumentExport, ReferenceNode } from '../references/types.ts'
 
 export interface Workshop {
   key: string
@@ -141,6 +142,7 @@ export type TableNode<K extends boolean = false> = { type: 'table'; header: Tabl
 
 export type BlockNode<K extends boolean = false> =
   | SectionNode<K>
+  | ReferenceNode
   | (Key<K> & { type: 'paragraph'; children: InlineNode<K>[] })
   | (Key<K> & { type: 'collapse'; title?: string; default_close: boolean; children: BlockNode<K>[] })
   | (Key<K> & { type: 'box'; title?: string; kind: BoxKind; children: BlockNode<K>[] })
@@ -154,9 +156,9 @@ export type BlockNode<K extends boolean = false> =
 export interface DocumentLink { href: string; label?: string }
 
 export interface DocumentBody<K extends boolean = false> {
-  schema_version: 9 | 10
+  schema_version: 9 | 10 | 11
   'doc-root': SectionNode<K>
-  metadata?: { links?: DocumentLink[] }
+  metadata?: { links?: DocumentLink[]; exports?: DocumentExport[] }
 }
 
 export type EditableBody = DocumentBody<true>
