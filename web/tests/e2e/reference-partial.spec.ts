@@ -212,3 +212,79 @@ test('編集中の文字選択を輸出し、左端に加筆しても選択し�
   const saved = await save(page)
   expect(saved.metadata!.exports![0].target).toMatchObject({ kind: 'range', start: { offset: 2 }, end: { offset: 5 } })
 })
+
+for (const editIssue of [false, true]) {
+  test('健全性から関数セルを直接' + (editIssue ? '編集する' : '開く'), async ({ page, library: _ }) => {
+    const { reader: body } = await seedLinkedInputs(page)
+    const table = body['doc-root'].children[1]
+    if (table.type !== 'table') throw new Error('table')
+    table.body.rows[0].cols.push({ type: 'function_cell', key: 'broken0000A', formula: { language_version: 1, source: '1 / 0' } })
+    await replaceBody(page, money.key, body)
+    await button(page, '参照の健全性').click()
+    const modal = page.getByRole('dialog', { name: '参照の健全性' })
+    const item = modal.getByRole('listitem').filter({ hasText: 'broken0000A' })
+    await button(item, editIssue ? '問題箇所を編集' : '問題箇所を開く').click()
+    await expect(modal).toBeHidden()
+    if (editIssue) {
+      await expect(page.locator('dialog.formula-window').getByRole('textbox', { name: '式', exact: true })).toHaveValue('1 / 0')
+    } else {
+      const cell = ref(page, 'broken0000A')
+      await expect(cell).toBeFocused()
+      await expect(cell).toBeInViewport()
+    }
+  })
+}
+
+test('輸出された実セルを空の通常セルに挿入し、保存前の式に反映する', async ({ page, library: _ }) => {
+  const { source, reader: body } = await seedLinkedInputs(page)
+  const table = body['doc-root'].children[1]
+  if (table.type !== 'table') throw new Error('table')
+  const cell = table.body.rows[0].cols[0]
+  if (cell.type !== 'table_cell') throw new Error('cell')
+  cell.children = []
+  await replaceBody(page, money.key, body)
+  await open(page)
+  await edit(page, '基本')
+  await editor(page).locator('td').first().click()
+  const modal = await fromLife(page, '輸入')
+  const id = source.metadata!.exports![0].id
+  await modal.getByLabel('輸出定義').selectOption(id)
+  await expect(modal).toContainText('セル内に挿入')
+  await button(modal, '挿入').click()
+  const cells = editor(page).locator('td')
+  await expect(cells.first().locator('[data-reference="import"]')).toContainText('72')
+  await expect(cells.last()).toContainText('73')
+  const saved = (await save(page))['doc-root'].children[1]
+  if (saved.type !== 'table') throw new Error('saved table')
+  expect(saved.body.rows[0].cols[0]).toMatchObject({ children: [
+    { type: 'inline_reference', ref: { kind: 'import', export_id: id, document: life.key } },
+  ] })
+})
+
+for (const row of [false, true]) {
+  test((row ? '行スニペット' : '矩形の取寄') + 'で元の表の計算結果を選んで保存する', async ({ page, library: _ }) => {
+    const { reader: body } = await seedLinkedInputs(page)
+    body['doc-root'].children = [{ type: 'paragraph', key: nodeKey(), children: [{ type: 'text', key: nodeKey(), text: '集計' }] }]
+    await replaceBody(page, money.key, body)
+    await open(page)
+    await edit(page, '基本')
+    await editor(page).getByText('集計', { exact: true }).click()
+    await page.keyboard.press('End')
+    const modal = await fromLife(page, row ? 'スニペット' : '取寄')
+    if (row) await modal.getByLabel('抜粋元').selectOption('rows')
+    else await modal.getByLabel('対象の種類').selectOption('rect')
+    await modal.getByRole('combobox', { name: '表', exact: true }).selectOption('report0000A')
+    await modal.getByRole('button', { name: /^3行 1列/ }).click()
+    if (!row) await modal.getByRole('button', { name: /^3行 2列/ }).click()
+    await expect(modal.locator('.reference-preview').last()).toContainText('72')
+    await button(modal, '挿入').click()
+    const target = row ? { kind: 'row', keys: ['Cell000031A'] } : {
+      kind: 'rect', width: 2, height: 1, owners: [{ key: 'totalCell0A' }, { key: 'meanValue0A' }],
+    }
+    const saved = await save(page)
+    expect(saved['doc-root'].children[1]).toMatchObject({ type: 'block_reference', ref: {
+      kind: row ? 'snippet' : 'retrieve', target: { ...target, table: 'report0000A' },
+    } })
+    expect(JSON.stringify(saved)).not.toContain('total(')
+  })
+}
