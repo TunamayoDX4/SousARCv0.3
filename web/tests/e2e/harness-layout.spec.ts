@@ -1,5 +1,5 @@
 import { expect, test as base } from '@playwright/test'
-import { link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { prepareHarnessRoot } from './harness.ts'
@@ -48,7 +48,10 @@ const test = base.extend<{ deployment: { source: string; root: string } }>({
       for (const path of [...artifacts, ...excluded]) {
         const file = join(source, path)
         await mkdir(dirname(file), { recursive: true })
-        await writeFile(file, path, { mode: path.startsWith('usr/bin/') ? 0o755 : 0o644 })
+        await writeFile(file, path, { mode: 0o644 })
+        // Creation mode is masked by the runner's umask. Give the synthetic
+        // source all three execute bits before checking that copying keeps them.
+        if (process.platform !== 'win32' && path.startsWith('usr/bin/')) await chmod(file, 0o755)
       }
       await mkdir(root)
       await use({ source, root })
