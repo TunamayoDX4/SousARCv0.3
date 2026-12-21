@@ -3,7 +3,7 @@ const { readdirSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 
 const scratch = process.argv[2]
-const { analyze_overview, decode, encode_write, evaluate_functions, ReferenceSession, summary_units, validate_draft_body } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
+const { analyze_overview, decode, encode_write, evaluate_functions, preview_function, ReferenceSession, summary_units, validate_draft_body } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
 const fixtures = join(scratch, 'fixtures')
 const wire = (name) => readFileSync(join(fixtures, `${name}.msgpack`))
 const expected = (name) => JSON.parse(readFileSync(join(fixtures, `${name}.json`), 'utf8'))
@@ -441,4 +441,44 @@ for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.re
   assert.equal(problem.kind, 'error')
   assert.ok(problem.start <= problem.end && problem.end <= Buffer.byteLength(source))
 }
-console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links, images, v10 functions and v11 references')
+{
+  const body = expected('writes/table-functions-body')
+  const values = expected('writes/table-functions-results')
+  assert.deepStrictEqual(validate_draft_body(body), body)
+  assert.deepStrictEqual(evaluate_functions(body), values)
+  assert.deepStrictEqual(evaluate_functions(decode('document', wire('writes/table-functions-body'))), values)
+  const rows = body['doc-root'].children[1].body.rows
+  for (const { cols } of rows) {
+    for (const { key, formula } of cols) {
+      assert.deepStrictEqual(preview_function(body, key, formula.source), {
+        results: { [key]: values[key] }, languageVersion: formula.language_version,
+      })
+    }
+  }
+  // The draft stays at v10 until the exact previewed source is committed.
+  const key = 'doubled000A'
+  assert.deepStrictEqual(preview_function(functions, key, 'sum(column(self, "年齢"))'), {
+    languageVersion: 2, results: { [key]: { kind: 'number', text: '24' } },
+  })
+  assert.equal(preview_function(functions, key, '"lookup_row("').languageVersion, 1)
+  assert.equal(preview_function(functions, key, 'min(').languageVersion, undefined)
+  assert.deepStrictEqual(functions, expected('writes/functions-body'))
+  const read = source => preview_function(body, 'lookupRow0A', source).results.lookupRow0A
+  const table = 'table("people0000A")'
+  assert.match(read(`lookup_row(${table}, 0, "Ber", 1, "prefix", "unique").text()`).message, /複数/)
+  assert.equal(read(`if_missing(lookup_row(${table}, 0, "Beryl", 1).number(), 1 / 0) + 1`).text, '25')
+  assert.equal(read(`lookup_row(${table}, 0, "名前", 1).text()`).kind, 'error')
+  assert.equal(read(`lookup_row(${table}, 0, "Beryl", 1, "regex").text()`).kind, 'error')
+  for (const mutate of [
+    b => { b.schema_version = 11 },
+    b => { b.schema_version = 13 },
+    b => { b['doc-root'].children[1].body.rows[0].cols[0].formula.language_version = 1 },
+    b => { b['doc-root'].children[1].body.rows[0].cols[0].formula.language_version = 3 },
+  ]) {
+    const invalid = structuredClone(body)
+    mutate(invalid)
+    assert.throws(() => validate_draft_body(invalid))
+    assert.throws(() => encode_write('update', { ...expected('writes/table-functions-update'), body: invalid }))
+  }
+}
+console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links, images, v10 functions, v11 references and v12 lookups and aggregates')

@@ -1469,20 +1469,30 @@ fn write_wasm_fixtures() {
     "merged-body",
     merged_snapshot.body.as_ref().unwrap(),
   );
-  let functions: Document = serde_json::from_str(include_str!(
-    "fixtures/functions.json"
-  ))
-  .unwrap();
-  let (fn_snapshot, _, fn_update) =
-    write_envelopes(functions.clone());
-  write_fixture(&writes, "functions-body", &functions);
-  write_fixture(
-    &writes,
-    "functions-results",
-    &functions.evaluate_functions(),
-  );
-  write_fixture(&writes, "functions-snapshot", &fn_snapshot);
-  write_fixture(&writes, "functions-update", &fn_update);
+  for (name, data) in [
+    ("functions", include_str!("fixtures/functions.json")),
+    (
+      "table-functions",
+      include_str!("fixtures/table-functions.json"),
+    ),
+  ] {
+    let functions: Document =
+      serde_json::from_str(data).unwrap();
+    let (snapshot, _, update) =
+      write_envelopes(functions.clone());
+    write_fixture(&writes, &format!("{name}-body"), &functions);
+    write_fixture(
+      &writes,
+      &format!("{name}-results"),
+      &functions.evaluate_functions(),
+    );
+    write_fixture(
+      &writes,
+      &format!("{name}-snapshot"),
+      &snapshot,
+    );
+    write_fixture(&writes, &format!("{name}-update"), &update);
+  }
   let references: Value = serde_json::from_str(include_str!(
     "fixtures/references.json"
   ))

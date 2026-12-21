@@ -153,8 +153,20 @@ impl Block {
 impl Document {
   /// Resolve the document's authored cells without network access or mutation.
   pub fn evaluate_functions(&self) -> FormulaResults {
-    self.0.evaluate(None)
+    self.0.evaluate(None).results
   }
+}
+
+/// Match the preview with its exact source before the editor commits it.
+/// Neither the version hint nor the projection is an authored field.
+#[derive(Serialize)]
+pub(crate) struct Evaluation {
+  results: FormulaResults,
+  #[serde(
+    rename = "languageVersion",
+    skip_serializing_if = "Option::is_none"
+  )]
+  language_version: Option<u8>,
 }
 
 impl Body {
@@ -176,12 +188,9 @@ impl Body {
     source: Option<String>,
   ) -> Result<FormulaResults> {
     match (key, source) {
-      (None, None) => Ok(self.evaluate(None)),
+      (None, None) => Ok(self.evaluate(None).results),
       (Some(key), Some(source)) => {
-        let key = NodeKey::try_from(key)?;
-        let result = self.evaluate(Some((key, &source)));
-        ensure!(!result.0.is_empty(), "missing preview cell");
-        Ok(result)
+        Ok(self.preview(key, &source)?.results)
       }
       _ => {
         anyhow::bail!("expected both preview key and source")
@@ -189,10 +198,25 @@ impl Body {
     }
   }
 
+  #[cfg(any(target_arch = "wasm32", test))]
+  pub(crate) fn preview(
+    &self,
+    key: String,
+    source: &str,
+  ) -> Result<Evaluation> {
+    let key = NodeKey::try_from(key)?;
+    let value = self.evaluate(Some((key, source)));
+    ensure!(
+      !value.results.0.is_empty(),
+      "missing preview cell"
+    );
+    Ok(value)
+  }
+
   fn evaluate(
     &self,
     preview: Option<(NodeKey, &str)>,
-  ) -> FormulaResults {
+  ) -> Evaluation {
     let mut inputs = Vec::new();
     self.root.formula_tables(&mut inputs);
     let mut targets = Vec::new();
@@ -212,6 +236,7 @@ impl Body {
     let mut run = Run {
       tables,
       preview,
+      language_version: None,
       budget: Budget::default(),
       stack: Vec::new(),
       cache: HashMap::new(),
@@ -237,7 +262,10 @@ impl Body {
         break;
       }
     }
-    results
+    Evaluation {
+      results,
+      language_version: run.language_version,
+    }
   }
 }
 
@@ -489,6 +517,7 @@ type Evaluated<'a> = (Value<'a>, usize);
 struct Run<'a> {
   tables: Tables<'a>,
   preview: Option<(NodeKey, &'a str)>,
+  language_version: Option<u8>,
   budget: Budget,
   stack: Vec<NodeKey>,
   cache: HashMap<NodeKey, Result<Evaluated<'a>, Issue>>,
@@ -595,6 +624,9 @@ impl<'a> Run<'a> {
     source: &str,
   ) -> Result<Evaluated<'a>, Issue> {
     let program = parse(source)?;
+    if self.preview.is_some_and(|(key, _)| key == slot.key) {
+      self.language_version = Some(program.language_version());
+    }
     self
       .budget
       .step(program.tokens)

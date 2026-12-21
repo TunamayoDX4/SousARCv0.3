@@ -29,7 +29,7 @@ for (const file of messages) {
   const bytes = encode_write('update', { request_id, base_revision: snapshot.revision, body })
   assert.deepStrictEqual(Buffer.from(bytes), readFileSync(join(edit, name + '.update')), name + ' の保存要求')
 }
-for (const name of ['merged', 'linked', 'image', 'functions', 'references', 'exports']) {
+for (const name of ['merged', 'linked', 'image', 'functions', 'references', 'exports', 'table-functions']) {
   const snapshot: EditSnapshot = decode('editSnapshot', readFileSync(join(fixtures, `writes/${name}-snapshot.msgpack`)))
   assert.ok(snapshot.body)
   const doc = bodyToDoc(snapshot.body)
@@ -40,4 +40,4 @@ for (const name of ['merged', 'linked', 'image', 'functions', 'references', 'exp
   assert.deepStrictEqual(Buffer.from(encode_write('update', { ...update, body })),
     readFileSync(join(fixtures, `writes/${name}-update.msgpack`)))
 }
-console.log('既存7本文、結合表、v5リンク、本文・セルのインライン画像、ブロック画像、v10関数セル、v11参照・輸出で Rust → WASM → ProseMirror → WASM の往復と保存要求のバイト一致を確認')
+console.log('既存7本文、結合表、v5リンク、本文・セルのインライン画像、ブロック画像、v10関数セル、v11参照・輸出、v12検索・集計で Rust → WASM → ProseMirror → WASM の往復と保存要求のバイト一致を確認')

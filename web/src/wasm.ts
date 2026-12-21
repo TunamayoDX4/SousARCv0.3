@@ -1,7 +1,7 @@
 import type { DocumentBody, EditableBody } from './reader/types.ts'
-import type { FormulaResults } from './functions/values.ts'
+import type { Evaluation } from './functions/values.ts'
 import type { ReferenceNode } from './references/types.ts'
-import init, { ReferenceSession, analyze_overview, decode as decodeWasm, encode_write, evaluate_functions, summary_units, validate_draft_body } from './generated/sousarc_ssdf.js'
+import init, { ReferenceSession, analyze_overview, decode as decodeWasm, encode_write, evaluate_functions, preview_function, summary_units, validate_draft_body } from './generated/sousarc_ssdf.js'
 import { overviewProblem, summaryProblem } from './descriptions.ts'
 
 export interface OverviewAnalysis {
@@ -35,9 +35,10 @@ export async function createReferenceSession(documentKey: string, body: Editable
   return new ReferenceSession(documentKey, body, refs)
 }
 
-export async function evaluateFunctions(body: DocumentBody<boolean>, key?: string, source?: string): Promise<FormulaResults> {
+export async function evaluateFunctions(body: DocumentBody<boolean>, key?: string, source?: string): Promise<Evaluation> {
   await load()
-  return evaluate_functions(body, key, source)
+  if (key !== undefined && source !== undefined) return preview_function(body, key, source)
+  return { results: evaluate_functions(body, key, source) }
 }
 
 export async function encodeWrite(kind: 'create' | 'update' | 'reorder' | 'movePage' | 'moveEntries' | 'library', value: unknown): Promise<Uint8Array> {

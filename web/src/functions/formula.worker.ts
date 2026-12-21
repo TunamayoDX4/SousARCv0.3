@@ -10,7 +10,7 @@ export type CalculationReply = Evaluation & { id: number }
 self.onmessage = async ({ data: { id, body, key, source } }: MessageEvent<CalculationRequest>) => {
   let reply: CalculationReply
   try {
-    reply = { id, results: await evaluateFunctions(body, key, source) }
+    reply = { id, ...await evaluateFunctions(body, key, source) }
   } catch {
     reply = { id, failed: true }
   }

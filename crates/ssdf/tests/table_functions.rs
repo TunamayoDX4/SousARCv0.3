@@ -55,3 +55,145 @@ fn language_two_is_opt_in_and_mixes_with_old_expressions() {
     assert!(serde_json::from_value::<Document>(bad).is_err());
   }
 }
+
+const SOURCE: &str =
+  "/doc-root/children/1/body/rows/0/cols/0/formula/source";
+
+fn formula(source: &str) -> Value {
+  let mut value = fixture();
+  *value.pointer_mut(SOURCE).unwrap() = json!(source);
+  value
+}
+
+fn run(value: Value) -> Value {
+  let doc: Document = serde_json::from_value(value).unwrap();
+  serde_json::to_value(doc.evaluate_functions()).unwrap()["lookupRow0A"].take()
+}
+
+#[test]
+fn table_syntax_checks_even_branches_that_will_not_be_taken() {
+  for bad in [
+    r#"lookup_row(self, 1, 24, 0).text()"#,
+    r#"lookup_column(self, 0, "x", 1)"#,
+    r#"lookup_row(self, 0, "x", 1, "regex").number()"#,
+    r#"lookup_row(self, 0, "x", 1, "exact", "last").inner()"#,
+    r#"lookup_row(self, offset(1), "x", 1).number()"#,
+    r#"lookup_row(self, 1, "x", offset("年齢")).text()"#,
+    r#"lookup_column(self, 0, "x", 1, cell_ref(self, 0, 0).text()).text()"#,
+    r#"lookup_row(table("other", "people0000A"), 0, "x", 1).text()"#,
+    r#"lookup_row(export("x","y"), 0, "x", 1).text()"#,
+    r#"if_missing(cell_ref(self, 0, 1).number(), 4)"#,
+    r#"if_missing(lookup_row(self, 0, "x", 1).number() + 3, 4)"#,
+    r#"if_missing(lookup_row(self, 0, "x", 1).inner(), "空")"#,
+    r#"if_missing(lookup_row(self, 0, "x", 1).number(), "0")"#,
+    r#"if_missing(lookup_row(self, 0, "x", 1).number(), unknown())"#,
+    "column(self, 1)",
+    "sum(1)",
+    "min(row(self, 1), row(self, 2))",
+    "average(range(self, 1, 2, 3))",
+    "max(column(self, cell_offset(-1, 0).inner()))",
+    "counta(range(self, 1, 2, 3, 4)).text()",
+    &format!(
+      "{}1{}",
+      "sum(column(self,".repeat(9),
+      "))".repeat(9)
+    ),
+  ] {
+    assert!(
+      serde_json::from_value::<Document>(formula(bad)).is_err(),
+      "{bad}"
+    );
+  }
+  for body in [
+    r#""lookup_row()""#,
+    r#"cell_ref(self, 1, "sum(").text()"#,
+  ] {
+    let mut value = formula(body);
+    value
+      .pointer_mut(SOURCE.trim_end_matches("/source"))
+      .unwrap()["language_version"] = json!(1);
+    assert!(serde_json::from_value::<Document>(value).is_ok());
+  }
+}
+
+#[test]
+fn typed_fallback_is_lazy_and_keeps_the_surrounding_operand_stack()
+ {
+  let hit = r#"lookup_row(table("people0000A"), 0, "Beryl", 1).number()"#;
+  let miss =
+    r#"lookup_row(table("people0000A"), 0, "Kai", 1).number()"#;
+  for (expr, expected) in [
+    (format!("1 + if_missing({hit}, 1 / 0) * 2"), "49"),
+    (format!("1 + if_missing({miss}, 2 + 3) * 4"), "21"),
+    (
+      format!("if_missing({hit}, cell_offset(0, 0).number())"),
+      "24",
+    ),
+    (
+      format!(
+        "if_missing({miss}, if_missing({hit}, 1 / 0) + 3) / 3"
+      ),
+      "9",
+    ),
+    (
+      format!(
+        "if_missing({hit}, if_missing({miss}, 1 / 0)) + if_missing({miss}, 3)"
+      ),
+      "27",
+    ),
+    (
+      format!(
+        "sum(range(table(\"people0000A\"),0,1,if_missing({miss},1),1))"
+      ),
+      "42",
+    ),
+  ] {
+    assert_eq!(
+      run(formula(&expr)),
+      json!({"kind":"number","text":expected}),
+      "{expr}"
+    );
+  }
+  let rich = run(formula(
+    r#"if_missing(lookup_row(table("people0000A"),0,"Kai",1).inner(), cell_ref(table("people0000A"),0,1).inner())"#,
+  ));
+  assert_eq!(rich["children"][0]["type"], "strong");
+  let blank = run(formula(
+    r#"if_missing(lookup_row(table("people0000A"),0,"Kai",1).text(), "")"#,
+  ));
+  assert_eq!(blank, json!({"kind":"text","text":""}));
+}
+
+#[test]
+fn missing_is_not_a_generic_error_handler() {
+  let missing =
+    r#"lookup_row(table("people0000A"), 0, "Kai", 1).text()"#;
+  for (expr, fragment) in [
+    (r#"if_missing(lookup_row(table("people0000A"), 0, "Beryl", 2).number(), 9)"#.to_owned(), "数値"),
+    (r#"if_missing(lookup_row(table("people0000A"), 0, "Ber", 1, "prefix", "unique").text(), "?")"#.to_owned(), "複数"),
+    (r#"if_missing(lookup_row(table("people0000A"), 0, "Kai", offset(-1)).text(), "?")"#.to_owned(), "範囲外"),
+    (r#"if_missing(lookup_row(table("people0000A"), 0, "Kai", "不明").text(), "?")"#.to_owned(), "見出し"),
+    (r#"if_missing(lookup_column(self, 0, "Kai", 1).text(), "?")"#.to_owned(), "循環"),
+    (format!(r#"if_missing(lookup_row(table("people0000A"), 0, {missing}, 1).text(), "?")"#), "一致するセルがありません"),
+  ] {
+    let error = run(formula(&expr));
+    assert_eq!(error["kind"], "error", "{expr}");
+    assert!(error["message"].as_str().unwrap().contains(fragment), "{expr}: {error}");
+    let (start, end) = (error["start"].as_u64().unwrap() as usize, error["end"].as_u64().unwrap() as usize);
+    assert!(expr[start..end].starts_with("lookup_"));
+  }
+  // Both a candidate and the selected value can fail with their own no-match.
+  for col in [0, 1] {
+    let mut data = formula(
+      r#"if_missing(lookup_row(table("people0000A"), 0, "Beryl", 1).text(), "?")"#,
+    );
+    let cell = &mut data["doc-root"]["children"][0]["body"]["rows"]
+      [1]["cols"][col];
+    *cell = json!({"type":"function_cell","key":cell["key"],"formula":{"language_version":2,"source":missing.replace(", 0,", ", 2,")}});
+    let error = run(data);
+    assert_eq!(
+      error["message"], "検索に一致するセルがありません",
+      "{col}: {error}"
+    );
+  }
+}
