@@ -7,7 +7,7 @@ use super::{
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-  collections::{BTreeMap, HashMap},
+  collections::{BTreeMap, HashMap, HashSet},
   io,
   rc::Rc,
 };
@@ -274,6 +274,7 @@ impl<'a> Run<'a> {
       language_version: None,
       budget: Budget::default(),
       stack: Vec::new(),
+      cyclic: HashSet::new(),
       cache: HashMap::new(),
       lookups: lookup::Indexes::default(),
       aggregates: aggregate::Summaries::default(),
@@ -293,15 +294,13 @@ impl<'a> Run<'a> {
     for slot in targets {
       // A preview spends the same shared budget in the same order as the
       // committed document. Only materialize the requested projection.
-      let result = self.read(slot);
+      let result = self.read(slot, &mut 0);
       if preview_key.is_some_and(|key| key != slot.key) {
         continue;
       }
       results.0.insert(
         slot.key.into(),
-        result.map_or_else(Output::Error, |(value, _)| {
-          value.output()
-        }),
+        result.map_or_else(Output::Error, Value::output),
       );
       if preview_key.is_some() {
         break;
@@ -576,18 +575,19 @@ impl io::Write for CountBytes {
   }
 }
 
-// Store the longest dependency path with each success, so evaluation order
+// Store the longest dependency path even on failure, so evaluation order
 // cannot allow a previously cached suffix to bypass the depth limit.
-type Evaluated<'a> = (Value<'a>, usize);
+type Evaluated<'a> = (Result<Value<'a>, Issue>, usize);
 struct Run<'a> {
   tables: Tables<'a>,
   preview: Option<(NodeKey, &'a str)>,
   language_version: Option<u8>,
   budget: Budget,
   stack: Vec<NodeKey>,
-  cache: HashMap<NodeKey, Result<Evaluated<'a>, Issue>>,
+  cyclic: HashSet<NodeKey>,
+  cache: HashMap<NodeKey, Evaluated<'a>>,
   lookups: lookup::Indexes,
-  aggregates: aggregate::Summaries,
+  aggregates: aggregate::Summaries<'a>,
   #[cfg(any(test, feature = "formula-metrics"))]
   metrics: Metrics,
   strategy: Strategy,
@@ -616,10 +616,10 @@ impl<'a> Run<'a> {
     target: Slot<'a>,
     depth: &mut usize,
   ) -> Check<Value<'a>> {
-    let (value, usage) =
-      self.read(target).map_err(|e| e.message)?;
+    let mut usage = 0;
+    let result = self.read(target, &mut usage);
     *depth = (*depth).max(usage + 1);
-    Ok(value)
+    result.map_err(|e| e.message)
   }
 
   /// Cached scans store the maximum depth of the cells they consumed,
@@ -636,10 +636,26 @@ impl<'a> Run<'a> {
     Ok(())
   }
 
+  // The depth to the back edge depends on which member we enter
+  // first. Only reuse a cycle after unwinding its entire loop.
+  fn reusable(
+    &self,
+    result: &Result<Value<'a>, Issue>,
+  ) -> bool {
+    match result {
+      Err(Issue { message: DEPTH, .. }) => false,
+      Err(Issue { message: CYCLE, .. }) => {
+        !self.stack.iter().any(|k| self.cyclic.contains(k))
+      }
+      _ => true,
+    }
+  }
+
   fn read(
     &mut self,
     slot: Slot<'a>,
-  ) -> Result<Evaluated<'a>, Issue> {
+    usage: &mut usize,
+  ) -> Result<Value<'a>, Issue> {
     let source = if let Some((key, source)) = self.preview
       && key == slot.key
     {
@@ -657,7 +673,7 @@ impl<'a> Run<'a> {
     } else {
       match slot.cell {
         Cell::Inline { children, .. } => {
-          return Ok((Value::Inline(slot.key, children), 0));
+          return Ok(Value::Inline(slot.key, children));
         }
         Cell::Function { formula, .. } => &formula.source,
         Cell::Dummy { .. } => {
@@ -666,30 +682,37 @@ impl<'a> Run<'a> {
       }
     };
     let issue = |message| Issue::new(0, source.len(), message);
-    if self.stack.contains(&slot.key) {
+    if let Some(i) =
+      self.stack.iter().position(|k| *k == slot.key)
+    {
+      self.cyclic.extend(&self.stack[i..]);
       return Err(issue(CYCLE));
     }
-    if let Some(result) = self.cache.get(&slot.key) {
-      let (value, depth) = result.as_ref().map_err(|e| *e)?;
+    if let Some((result, depth)) = self.cache.get(&slot.key)
+      && self.reusable(result)
+    {
       if self.stack.len() + depth > MAX_DEPTH {
         return Err(issue(DEPTH));
       }
-      return Ok((value.clone(), *depth));
+      *usage = (*usage).max(*depth);
+      return result.clone();
     }
     if self.stack.len() >= MAX_DEPTH {
       return Err(issue(DEPTH));
     }
     self.budget.step(1).map_err(issue)?;
     self.stack.push(slot.key);
-    let result = self.execute(slot, source).and_then(|value| {
-      value.0.reserve(&mut self.budget).map_err(issue)?;
-      Ok(value)
-    });
+    let mut depth = 1;
+    let result = self
+      .execute(slot, source, &mut depth)
+      .and_then(|value| {
+        value.reserve(&mut self.budget).map_err(issue)?;
+        Ok(value)
+      });
     self.stack.pop();
-    // A depth error depends on the caller's stack. Other errors can be
-    // reused so one invalid input doesn't consume the entire sheet budget.
-    if !matches!(result, Err(Issue { message: DEPTH, .. })) {
-      self.cache.insert(slot.key, result.clone());
+    *usage = (*usage).max(depth);
+    if self.reusable(&result) {
+      self.cache.insert(slot.key, (result.clone(), depth));
     }
     result
   }
@@ -698,7 +721,8 @@ impl<'a> Run<'a> {
     &mut self,
     slot: Slot<'a>,
     source: &str,
-  ) -> Result<Evaluated<'a>, Issue> {
+    depth: &mut usize,
+  ) -> Result<Value<'a>, Issue> {
     let program = parse(source)?;
     if self.preview.is_some_and(|(key, _)| key == slot.key) {
       self.language_version = Some(program.language_version());
@@ -708,7 +732,6 @@ impl<'a> Run<'a> {
       .step(program.tokens)
       .map_err(|e| Issue::new(0, source.len(), e))?;
     let mut operands = Vec::new();
-    let mut depth = 1;
     let mut instructions = program.instructions.into_iter();
     while let Some(instruction) = instructions.next() {
       let at =
@@ -767,7 +790,7 @@ impl<'a> Run<'a> {
             )
             .map_err(at)?;
           let value =
-            self.dependency(target, &mut depth).map_err(at)?;
+            self.dependency(target, depth).map_err(at)?;
           value.extract(kind, &mut self.budget).map_err(at)?
         }
         Op::Lookup {
@@ -782,10 +805,10 @@ impl<'a> Run<'a> {
             })
             .map_err(at)?;
           let found = match self.strategy {
-            Strategy::Indexed => self.lookup(query, &mut depth),
+            Strategy::Indexed => self.lookup(query, depth),
             #[cfg(any(test, feature = "formula-metrics"))]
             Strategy::Direct => {
-              self.direct_lookup(query, &mut depth)
+              self.direct_lookup(query, depth)
             }
           };
           let Some(target) = found.map_err(at)? else {
@@ -795,7 +818,7 @@ impl<'a> Run<'a> {
             continue;
           };
           let value =
-            self.dependency(target, &mut depth).map_err(at)?;
+            self.dependency(target, depth).map_err(at)?;
           if fallback > 0 {
             instructions.nth(fallback - 1);
           }
@@ -809,11 +832,11 @@ impl<'a> Run<'a> {
             .map_err(at)?;
           let value = match self.strategy {
             Strategy::Indexed => {
-              self.aggregate(bounds, stat, &mut depth)
+              self.aggregate(bounds, stat, depth)
             }
             #[cfg(any(test, feature = "formula-metrics"))]
             Strategy::Direct => {
-              self.direct_aggregate(bounds, stat, &mut depth)
+              self.direct_aggregate(bounds, stat, depth)
             }
           };
           Value::Number(value.map_err(at)?)
@@ -821,7 +844,7 @@ impl<'a> Run<'a> {
       };
       operands.push(value);
     }
-    Ok((operands.pop().expect("one expression"), depth))
+    Ok(operands.pop().expect("one expression"))
   }
 }
 

@@ -306,3 +306,55 @@ fn oversized_text_and_repeated_decimal_parsing_are_bounded() {
     "計算の処理上限を超えました"
   );
 }
+
+#[test]
+fn cached_failure_keeps_the_failing_cells_depth() {
+  for warm in [false, true] {
+    let mut cells = vec![formula(if warm {
+      "sum(range(self,0,15,0,15))"
+    } else {
+      "0"
+    })];
+    cells
+      .extend(vec![formula("cell_offset(0,1).number()"); 13]);
+    cells.extend([
+      formula("count(range(self,0,15,0,15))"),
+      formula("cell_offset(0,1).number()"),
+      formula("cell_offset(0,1).number()"),
+      formula("1/0"),
+    ]);
+    let results = evaluate(vec![cells]);
+    assert_eq!(
+      results[1]["message"], "セル参照は 16 段までです",
+      "warm={warm}"
+    );
+    assert_eq!(results[2]["message"], "0 で割れません");
+  }
+}
+
+#[test]
+fn repeated_stack_errors_leave_budget_for_unrelated_cells() {
+  let mut cycle = vec![text("1"); 399];
+  cycle.push(formula("sum(row(self,0))"));
+  let mut deep = vec![text("1"); 384];
+  deep.extend(vec![formula("cell_offset(0,1).number()"); 15]);
+  deep.push(formula("1"));
+
+  for (data, message) in [
+    (cycle, "セル参照が循環しています"),
+    (deep, "セル参照は 16 段までです"),
+  ] {
+    let mut reports: Vec<_> = (0..399)
+      .map(|i| {
+        formula(&format!("{}(row(self,0))", STATS[i % 6]))
+      })
+      .collect();
+    reports.push(formula("1+2"));
+    let results = evaluate(vec![data, reports]);
+    let reports = &results[results.len() - 400..];
+    assert_eq!(reports[399]["text"], "3", "{}", reports[399]);
+    for v in &reports[..399] {
+      assert_eq!(v["message"], message);
+    }
+  }
+}

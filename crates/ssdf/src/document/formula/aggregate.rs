@@ -1,14 +1,18 @@
 //! Numeric statistics over distinct owners in a data rectangle.
 use super::{
-  Axis, Bounds, CYCLE, Check, DEPTH, Run, Slot, Stat,
+  Axis, Bounds, CYCLE, Cell, Check, DEPTH, Run, Slot, Stat,
 };
-use std::collections::{HashMap, hash_map::Entry};
+use std::collections::HashMap;
 
 #[derive(Default)]
-pub(super) struct Summaries {
-  // None marks a scan on the current dependency path. A formula
-  // read by that scan cannot itself depend on the same rectangle.
-  ranges: HashMap<Bounds, Option<Summary>>,
+pub(super) struct Summaries<'a> {
+  ranges: HashMap<Bounds, Scan<'a>>,
+}
+
+#[derive(Clone, Copy)]
+enum Scan<'a> {
+  Reading { slot: Slot<'a>, usage: usize },
+  Done(Summary),
 }
 
 #[derive(Clone, Copy)]
@@ -55,42 +59,47 @@ impl<'a> Run<'a> {
     depth: &mut usize,
   ) -> Check<f64> {
     self.budget.step(1)?;
-    let summary = match self.aggregates.ranges.entry(bounds) {
-      Entry::Occupied(entry) => {
-        let summary = entry.get().ok_or(CYCLE)?;
+    match self.aggregates.ranges.get(&bounds).copied() {
+      Some(Scan::Done(summary)) => {
         #[cfg(any(test, feature = "formula-metrics"))]
         {
           self.metrics.aggregate_hits += 1;
         }
-        summary
+        self.reuse_depth(summary.usage, depth)?;
+        return summary.result(stat);
       }
-      Entry::Vacant(entry) => {
-        self.budget.step(1)?;
-        entry.insert(None);
-        let mut summary = Summary {
-          sum: 0.0,
-          count: 0,
-          filled: 0,
-          min: f64::INFINITY,
-          max: f64::NEG_INFINITY,
-          usage: 0,
-          failure: None,
-        };
-        if let Err(message) =
-          self.summarize(bounds, &mut summary)
-        {
-          // Retry stack-dependent failures. A fixed cell error applies
-          // to all statistics, after rechecking the prefix's depth.
-          if matches!(message, DEPTH | CYCLE) {
-            self.aggregates.ranges.remove(&bounds);
-            return Err(message);
-          }
-          summary.failure = Some(message);
-        }
-        self.aggregates.ranges.insert(bounds, Some(summary));
-        summary
+      Some(Scan::Reading { slot, usage }) => {
+        // Recheck the successful prefix before the active or failed
+        // owner. Only a shallower caller can get past a depth failure.
+        self.reuse_depth(usage, depth)?;
+        self.dependency(slot, depth)?;
       }
+      None => {}
+    }
+
+    self.budget.step(1)?;
+    let mut summary = Summary {
+      sum: 0.0,
+      count: 0,
+      filled: 0,
+      min: f64::INFINITY,
+      max: f64::NEG_INFINITY,
+      usage: 0,
+      failure: None,
     };
+    if let Err(message) = self.summarize(bounds, &mut summary) {
+      // Keep the cursor for stack-dependent failures. A fixed cell
+      // error applies to all statistics, including its dependency depth.
+      if matches!(message, DEPTH | CYCLE) {
+        *depth = (*depth).max(summary.usage + 1);
+        return Err(message);
+      }
+      summary.failure = Some(message);
+    }
+    self
+      .aggregates
+      .ranges
+      .insert(bounds, Scan::Done(summary));
     self.reuse_depth(summary.usage, depth)?;
     summary.result(stat)
   }
@@ -117,7 +126,7 @@ impl<'a> Run<'a> {
       col = grid.index(slot, Axis::Column) + slot.width;
       next_row =
         next_row.min(grid.index(slot, Axis::Row) + slot.height);
-      self.accumulate(slot, summary)?;
+      self.accumulate(bounds, slot, summary)?;
     }
 
     // Below that, every owner from a previous row is already
@@ -135,7 +144,7 @@ impl<'a> Run<'a> {
       for i in start..end {
         let slot =
           self.tables[&bounds.table].starting_on(row)[i];
-        self.accumulate(slot, summary)?;
+        self.accumulate(bounds, slot, summary)?;
       }
     }
     Ok(())
@@ -143,6 +152,7 @@ impl<'a> Run<'a> {
 
   fn accumulate(
     &mut self,
+    bounds: Bounds,
     slot: Slot<'a>,
     summary: &mut Summary,
   ) -> Check<()> {
@@ -151,9 +161,20 @@ impl<'a> Run<'a> {
     {
       self.metrics.aggregate_cells += 1;
     }
-    let (value, usage) =
-      self.read(slot).map_err(|e| e.message)?;
-    summary.usage = summary.usage.max(usage);
+    if matches!(slot.cell, Cell::Function { .. })
+      || self.preview.is_some_and(|(key, _)| key == slot.key)
+    {
+      self.aggregates.ranges.insert(
+        bounds,
+        Scan::Reading {
+          slot,
+          usage: summary.usage,
+        },
+      );
+    }
+    let value = self
+      .read(slot, &mut summary.usage)
+      .map_err(|e| e.message)?;
     if let Some(n) = value.numeric(&mut self.budget)? {
       summary.sum += n;
       summary.count += 1;

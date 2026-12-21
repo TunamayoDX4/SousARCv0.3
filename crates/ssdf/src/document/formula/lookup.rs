@@ -91,15 +91,14 @@ impl<'a> Run<'a> {
       // Leave next at this owner across read. A nested search can finish
       // from earlier hits, but trying to extend this line must read the
       // same active cell and trigger Run's cycle check before insertion.
-      let (value, used) =
-        self.read(slot).map_err(|e| e.message)?;
+      let value = self.read(slot, &mut usage);
+      *depth = (*depth).max(usage + 1);
+      let value = value.map_err(|e| e.message)?;
       #[cfg(any(test, feature = "formula-metrics"))]
       {
         self.metrics.candidates += 1;
       }
       let text = value.text(&mut self.budget)?;
-      usage = usage.max(used);
-      *depth = (*depth).max(used + 1);
       let hit = Hit { pos, usage };
       self
         .budget

@@ -366,3 +366,40 @@ fn nested_prefixes_can_be_split_and_followed_iteratively() {
   assert_eq!(values[0]["message"], MISSING);
   assert_eq!(values[1]["text"], "ok");
 }
+
+#[test]
+fn failed_search_retains_dependency_depth_when_reused() {
+  for warm in [false, true] {
+    let mut cells = vec![formula(if warm {
+      r#"lookup_column(self,1,"absent",1).text()"#
+    } else {
+      "0"
+    })];
+    cells.extend(vec![formula("cell_offset(0,1).text()"); 15]);
+    cells.push(formula(
+      r#"lookup_column(self,1,"absent",1).text()"#,
+    ));
+    let mut data = vec![text("x"); 16];
+    data.push(formula("1/0"));
+    let results = evaluate(vec![cells, data]);
+    assert_eq!(results[1]["message"], DEPTH, "warm={warm}");
+    assert_eq!(results[2]["message"], "0 で割れません");
+  }
+}
+
+#[test]
+fn a_cached_cycle_counts_both_cells_from_either_entry() {
+  for entry in [0, 1] {
+    let mut cells = vec![
+      formula("cell_ref(self,0,1).text()"),
+      formula(r#"lookup_column(self,0,"x",0).text()"#),
+    ];
+    cells.extend(vec![formula("cell_offset(0,1).text()"); 14]);
+    cells.push(formula(&format!(
+      "cell_ref(self,0,{entry}).text()"
+    )));
+    let results = evaluate(vec![cells]);
+    assert_eq!(results[2]["message"], DEPTH);
+    assert_eq!(results[3]["message"], CYCLE);
+  }
+}

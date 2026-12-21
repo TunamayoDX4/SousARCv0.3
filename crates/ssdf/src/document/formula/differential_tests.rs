@@ -158,3 +158,47 @@ fn each_search_line_agrees_before_and_after_finishing_the_index()
     }
   }
 }
+
+#[test]
+fn reentering_an_aggregate_checks_the_prefix_before_the_cycle()
+{
+  let mut sources = vec![
+    "sum(range(self,0,1,0,2))",
+    "cell_ref(self,0,3).number()",
+    "max(range(self,0,1,0,2))",
+  ];
+  // The first owner needs 15 frames. The next can only re-read
+  // that prefix when it is the root of the evaluation.
+  sources.extend(["cell_offset(0,1).number()"; 13]);
+  sources.push("1");
+  let cells: Vec<_> = sources.iter().map(|source|
+    json!({"type":"function_cell","formula":{"language_version":2,"source":source}})
+  ).collect();
+  let value = json!({"schema_version":12,"doc-root":{
+    "type":"section","heading":{"title":"対照","level":1},
+    "children":[{"type":"table","header":{"metadata":{},"settings":{}},
+    "body":{"rows":[{"type":"table_row","cols":cells}]}}]
+  }});
+  let doc = Document::from_mock_json(
+    [3; 16],
+    &serde_json::to_vec(&value).unwrap(),
+  )
+  .unwrap();
+  let keyed = serde_json::to_value(&doc).unwrap();
+  let cols = &keyed["doc-root"]["children"][0]["body"]["rows"]
+    [0]["cols"];
+  for direct in [true, false] {
+    let result =
+      serde_json::to_value(doc.measure_functions(direct).0)
+        .unwrap();
+    assert_eq!(
+      result[cols[0]["key"].as_str().unwrap()]["message"],
+      DEPTH,
+      "direct={direct}"
+    );
+    assert_eq!(
+      result[cols[2]["key"].as_str().unwrap()]["message"],
+      CYCLE
+    );
+  }
+}
