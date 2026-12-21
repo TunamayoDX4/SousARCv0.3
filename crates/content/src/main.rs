@@ -630,6 +630,10 @@ fn router(layout: &Layout, up: Upstream) -> Router {
       sousarc_transport::query::json_query(proxy),
     )
     .route(
+      "/api/v1/reference-health",
+      sousarc_transport::query::json_query(proxy),
+    )
+    .route(
       "/api/v1/reference-usages",
       sousarc_transport::query::json_query(proxy),
     )
@@ -721,6 +725,15 @@ mod tests {
     forwards_query_only(
       "/api/v1/reference-sources",
       r#"{"keys":[],"check":{}}"#,
+    )
+    .await;
+  }
+
+  #[tokio::test]
+  async fn reference_health_forwards_browser_query_only() {
+    forwards_query_only(
+      "/api/v1/reference-health",
+      r#"{"book":"01900123-4567-7000-8000-000000000001"}"#,
     )
     .await;
   }

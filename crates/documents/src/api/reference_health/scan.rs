@@ -1,0 +1,311 @@
+//! The work budget and all authorized snapshots live for one stable read.
+use super::{
+  Catalog, Category, DocumentState, Formula, Item, Location,
+  Page,
+};
+use anyhow::{Context, Result};
+use sha2::{Digest, Sha256};
+use sousarc_ssdf::{
+  Document,
+  reference::Reference,
+  resolution::{
+    self, Issue, Purpose, Resolved, Resolver, Source,
+  },
+};
+use std::{
+  collections::{HashMap, HashSet},
+  sync::Arc,
+};
+use tokio::task::spawn_blocking;
+use uuid::Uuid;
+
+// Count shared inputs again for each root that evaluates them. In addition,
+// Resolver enforces its own depth, dependency, output and visit limits.
+pub(super) const MAX_VISITS: usize = 2048;
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+
+pub(super) struct Scan<'a> {
+  state: &'a DocumentState,
+  owner: Uuid,
+  catalog: &'a Catalog,
+  visits: usize,
+  bytes: usize,
+  version: &'a mut Sha256,
+}
+
+enum Input {
+  Visible(Source),
+  Unavailable,
+  Limited,
+}
+
+impl<'a> Scan<'a> {
+  pub(super) fn new(
+    state: &'a DocumentState,
+    owner: Uuid,
+    catalog: &'a Catalog,
+    version: &'a mut Sha256,
+  ) -> Self {
+    Self {
+      state,
+      owner,
+      catalog,
+      visits: MAX_VISITS,
+      bytes: MAX_BYTES,
+      version,
+    }
+  }
+
+  async fn input(&mut self, key: Uuid) -> Result<Input> {
+    if self.visits == 0 || self.bytes == 0 {
+      return Ok(Input::Limited);
+    }
+    self.visits -= 1;
+    // Book membership restricts roots only. Each structural or late
+    // dependency must itself be visible before even reading a body.
+    let Some(row) = self.catalog.entry(key) else {
+      return Ok(Input::Unavailable);
+    };
+    let Some(left) =
+      self.bytes.checked_sub(row.entry.title.len())
+    else {
+      return Ok(Input::Limited);
+    };
+    self.bytes = left;
+    let path =
+      self.catalog.body_key(row.namespace(self.owner), key);
+    let stored = match self.state.store.get(&path).await {
+      Ok(bytes) => bytes,
+      Err(_) => {
+        // A transient failure can change the page without a catalog write.
+        self.version.update(self.visits.to_le_bytes());
+        return Ok(Input::Unavailable);
+      }
+    };
+    let body = if let Some(bytes) = stored {
+      let Some(left) = self.bytes.checked_sub(bytes.len())
+      else {
+        self.bytes = 0;
+        return Ok(Input::Limited);
+      };
+      let limit = self
+        .state
+        .max_bytes
+        .min(resolution::MAX_BYTES)
+        .min(left);
+      let decoded =
+        spawn_blocking(move || -> Result<InputBody> {
+          match sousarc_ssdf::unpack(&bytes, limit) {
+            Ok(doc) => {
+              let size = sousarc_ssdf::encode(&doc)?.len();
+              Ok(InputBody::Decoded(Arc::new(doc), size))
+            }
+            Err(e)
+              if e.to_string()
+                == "SSDF expanded byte limit exceeded" =>
+            {
+              Ok(InputBody::Limited)
+            }
+            Err(_) => Ok(InputBody::Unreadable),
+          }
+        })
+        .await
+        .context("join health decode")??;
+      // A failed decode may also have consumed the entire allowance.
+      self.bytes = left - limit;
+      match decoded {
+        InputBody::Decoded(body, size) if size <= limit => {
+          self.bytes = left - size;
+          Some(body)
+        }
+        InputBody::Unreadable => return Ok(Input::Unavailable),
+        _ => return Ok(Input::Limited),
+      }
+    } else {
+      None
+    };
+    Ok(Input::Visible(Source {
+      title: row.entry.title.clone(),
+      body,
+    }))
+  }
+
+  pub(super) async fn inspect(
+    &mut self,
+    root: Uuid,
+    page: &mut Page,
+  ) -> Result<bool> {
+    let Input::Visible(source) = self.input(root).await? else {
+      return Ok(false);
+    };
+    let Some(body) = source.body else {
+      return Ok(true);
+    };
+    let (mut resolver, mut sites, mut needed) =
+      spawn_blocking(move || {
+        let sites = Sites::new(root, &body);
+        let mut resolver = Resolver::for_output(
+          root,
+          source.title,
+          body,
+          Purpose::Full,
+        );
+        let needed = resolver.needed();
+        (resolver, sites, needed)
+      })
+      .await
+      .context("start health resolution")?;
+    while !needed.is_empty() {
+      let mut batch = Vec::with_capacity(needed.len());
+      for key in needed {
+        batch.push((key, self.input(key).await?));
+      }
+      (resolver, sites, needed) = spawn_blocking(move || {
+        for (key, input) in batch {
+          match input {
+            Input::Visible(source) => {
+              if let Some(body) = &source.body {
+                sites.formulas(key, body);
+              }
+              resolver.provide(key, Some(source))?;
+            }
+            Input::Unavailable => {
+              resolver.provide(key, None)?
+            }
+            Input::Limited => resolver.limit(key)?,
+          }
+        }
+        let needed = resolver.needed();
+        Ok::<_, anyhow::Error>((resolver, sites, needed))
+      })
+      .await
+      .context("supply health references")??;
+    }
+    let resolved = resolver.finish()?;
+    Ok(sites.report(root, self.catalog, resolved, page))
+  }
+}
+
+enum InputBody {
+  Decoded(Arc<Document>, usize),
+  Unreadable,
+  Limited,
+}
+
+#[derive(Default)]
+struct Sites {
+  insertions: HashMap<String, (String, &'static str)>,
+  cells: HashMap<(Uuid, String), String>,
+}
+
+impl Sites {
+  fn new(root: Uuid, body: &Document) -> Self {
+    let mut sites = Self::default();
+    body.visit_references(|anchor, key, spec| {
+      let kind = match spec {
+        Reference::Import { .. } => "import",
+        Reference::Retrieve { .. } => "retrieve",
+        Reference::Index { .. } => "index",
+        Reference::Snippet(_) => "snippet",
+      };
+      sites.insertions.insert(key, (anchor, kind));
+    });
+    sites.formulas(root, body);
+    sites
+  }
+
+  fn formulas(&mut self, key: Uuid, body: &Document) {
+    body.visit_formulas(|anchor, cell| {
+      self.cells.insert((key, cell), anchor);
+    });
+  }
+
+  fn report(
+    &self,
+    root: Uuid,
+    catalog: &Catalog,
+    resolved: Resolved,
+    page: &mut Page,
+  ) -> bool {
+    let mut complete = true;
+    let mut emit =
+      |key: String,
+       issue: Issue,
+       message,
+       source: Option<(Uuid, String)>| {
+        let (anchor, kind) = if let Some((anchor, kind)) =
+          self.insertions.get(&key)
+        {
+          (anchor, *kind)
+        } else if let Some(anchor) =
+          self.cells.get(&(root, key.clone()))
+        {
+          (anchor, "formula")
+        } else {
+          // Never return a generated display key as an editing destination.
+          complete = false;
+          return;
+        };
+        let category = match issue {
+          Issue::Unavailable | Issue::Limit => {
+            complete = false;
+            Category::Unchecked
+          }
+          Issue::Empty => Category::Empty,
+          Issue::Formula => Category::Formula,
+          _ if source.is_some() => Category::Formula,
+          _ => Category::Broken,
+        };
+        page.total += 1;
+        if page.total <= page.offset
+          || page.items.len() >= page.limit
+        {
+          return;
+        }
+        let source = source.and_then(|id| {
+          let anchor = self.cells.get(&id)?;
+          Some(Formula {
+            location: Location::new(
+              catalog,
+              id.0,
+              anchor.clone(),
+            ),
+            cell: id.1,
+          })
+        });
+        page.items.push(Item {
+          location: Location::new(
+            catalog,
+            root,
+            anchor.clone(),
+          ),
+          key,
+          kind,
+          category,
+          issue,
+          message,
+          source,
+        });
+      };
+
+    // Prefer the details of each failed cell to its matching generic
+    // diagnostic. Repeated projections can report the same cell more than
+    // once, but two insertions of one export are distinct repair sites.
+    let mut seen = HashSet::new();
+    let mut cells = HashSet::new();
+    for f in resolved.formula_failures {
+      let id = (f.document, f.cell);
+      let site = (f.node_handle.clone(), f.issue as u8);
+      if cells.insert((site.clone(), id.clone())) {
+        seen.insert(site);
+        emit(f.node_handle, f.issue, f.message, Some(id));
+      }
+    }
+    for d in resolved.diagnostics {
+      if seen.insert((d.node_handle.clone(), d.issue as u8)) {
+        emit(d.node_handle, d.issue, d.issue.message(), None);
+      }
+    }
+    complete
+  }
+}
