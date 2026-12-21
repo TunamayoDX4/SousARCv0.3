@@ -181,7 +181,7 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
         <strong>置き換える内容</strong>
         <div className="reference-preview">{previous ?
           <ReferenceProvider body={body} documentKey={documentKey}><ReferenceView node={previous} preview /></ReferenceProvider>
-          : replaced ? <TargetPreview blocks={replaced} body={body} title="選択範囲" /> : destination.previous}</div>
+          : replaced ? <TargetPreview blocks={replaced} body={body} documentKey={documentKey} title="選択範囲" /> : destination.previous}</div>
       </>}
       <strong>プレビュー</strong>
       <div className="reference-preview" aria-live="polite">
@@ -226,7 +226,7 @@ export function ReferenceDialog(props: Props) {
         }
       }}>
       {action === 'export' || action === 'exports' ?
-        <ExportEditor list={action === 'exports'} body={body} state={state} close={close} apply={guarded} /> :
+        <ExportEditor list={action === 'exports'} body={body} documentKey={documentKey} state={state} close={close} apply={guarded} /> :
         action === 'remove' ? <>
           <p>選択した参照を解除しますか？ 取得した内容は本文に残りません。</p>
           <div className="reference-preview"><ReferenceProvider body={body} documentKey={documentKey}>

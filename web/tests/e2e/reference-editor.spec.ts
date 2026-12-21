@@ -1,4 +1,6 @@
 import { expect, type Page } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+import type { EditableBody } from '../../src/reader/types.ts'
 import { button } from './auth-helpers.ts'
 import { edit, editPath, entry, form, life, money, snapshot, test, tree } from './editor-library.ts'
 import { displayNumber, exportId, nodeKey, replaceBody, seedReferences, sourceText } from './reference-library.ts'
@@ -77,6 +79,33 @@ test('輸出の追加・改名・解除と本文の保持を保存ごとに確�
   expect(removed.metadata?.exports ?? []).toEqual([])
   expect(removed['doc-root']).toEqual(saved['doc-root'])
   expect(removed.schema_version).toBe(11)
+})
+
+test('輸出のプレビューで範囲外の表を使う式と節内の輸入を表示する', async ({ page, library: _ }) => {
+  await seedReferences(page, life.key, false)
+  const fixture = new URL('../../../crates/ssdf/tests/fixtures/reference-cost.json', import.meta.url)
+  const body: EditableBody = JSON.parse(await readFile(fixture, 'utf8'))
+  const port = body['doc-root'].children[0]
+  if (port.type !== 'section') throw new Error('expected a section')
+  port.children.push({ type: 'block_reference', key: nodeKey(),
+    ref: { kind: 'import', document: life.key, export_id: exportId } })
+  await replaceBody(page, money.key, body)
+  await entry(tree(page), money.title).dblclick()
+  await edit(page, '基本')
+  await editor(page).getByText('隊長は青葉').click()
+  await tab(page).click()
+  await button(toolbar(page), '輸出').click()
+  const modal = dialog(page)
+  const preview = modal.locator('.reference-preview')
+  await modal.getByLabel('対象の種類').selectOption('table')
+  await modal.getByRole('combobox', { name: '表', exact: true }).selectOption('total00000A')
+  await expect(preview.getByRole('cell')).toHaveText('49')
+  await expect(preview).not.toContainText('隊長は青葉')
+  await modal.getByLabel('対象の種類').selectOption('section')
+  await modal.getByRole('combobox', { name: '見出し', exact: true }).selectOption(port.anchor)
+  await expect(preview.locator('[data-reference="import"]')).toContainText(sourceText)
+  await button(modal, 'キャンセル').click()
+  await expect(button(form(page), '保存')).toBeDisabled()
 })
 
 test('未保存の見出しで目次をプレビューし、キャンセルと1回の取り消しを試す', async ({ page, library: _ }) => {

@@ -5,7 +5,6 @@ import type { BlockNode, EditableBody } from '../reader/types.ts'
 import type { DocumentExport, ReferenceTarget } from '../references/types.ts'
 import { defineExport, newExportId, selectionTarget, validExportName } from './referenceActions.ts'
 import { rangeTarget, rowLabel, targetBlocks, targetIndex, targetLabels, type TargetIndex } from './referenceTargets.ts'
-import { newKey } from './schema.ts'
 
 type Kind = ReferenceTarget['kind']
 export function ReferenceTargetPicker({ index, target, change }: {
@@ -50,21 +49,21 @@ export function ReferenceTargetPicker({ index, target, change }: {
   </>
 }
 
-export function TargetPreview({ blocks, body, title }: { blocks: BlockNode<true>[]; body: EditableBody; title: string }) {
+export function TargetPreview({ blocks, body, title, documentKey }: {
+  blocks: BlockNode<true>[]; body: EditableBody; title: string; documentKey?: string
+}) {
   const tabId = useId()
-  const [anchor] = useState(newKey)
-  const preview = useMemo<EditableBody>(() => ({
-    schema_version: body.schema_version,
-    'doc-root': { type: 'section', anchor, heading: { level: 1, title }, children: blocks },
-  }), [body, anchor, title, blocks])
-  return <DocumentContent body={preview} tabId={tabId} archivePreview />
+  return <>
+    <strong>{title}</strong>
+    <DocumentContent body={body} documentKey={documentKey} tabId={tabId} previewBlocks={blocks} />
+  </>
 }
 
 type ExportProps = {
-  body: EditableBody; state: EditorState; close: () => void; apply: (tr: Transaction) => void
+  body: EditableBody; documentKey?: string; state: EditorState; close: () => void; apply: (tr: Transaction) => void
 }
 
-function ExportForm({ body, state, index, item, apply, close }: ExportProps & { index: TargetIndex; item?: DocumentExport }) {
+function ExportForm({ body, documentKey, state, index, item, apply, close }: ExportProps & { index: TargetIndex; item?: DocumentExport }) {
   const initial = selectionTarget(state)
   const [id] = useState(() => item?.id ?? newExportId())
   const [name, setName] = useState(item?.name ?? '')
@@ -86,7 +85,9 @@ function ExportForm({ body, state, index, item, apply, close }: ExportProps & { 
       </>}
       {remove && <p role="alert">「{item?.name}」の輸出を解除しますか？ 原文は残り、この輸出を使う輸入は参照できなくなります。</p>}
     </div>
-    {preview && <div className="reference-preview"><TargetPreview blocks={preview} body={body} title="プレビュー" /></div>}
+    {preview && <div className="reference-preview">
+      <TargetPreview blocks={preview} body={body} documentKey={documentKey} title="プレビュー" />
+    </div>}
     <div className="reference-dialog-actions">
       {item && !remove && <button type="button" onClick={() => setRemove(true)}>輸出を解除</button>}
       <button type="button" onClick={close}>キャンセル</button>
