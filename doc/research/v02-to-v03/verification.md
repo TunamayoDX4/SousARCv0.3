@@ -2,6 +2,104 @@
 
 [調査の入口](README.md) ・ [分野別の差分](inventory.md) ・ [製品向けの受入例](functions.md#受入例の提案)
 
+## 部分参照の追加後
+
+2026年12月21日、v0.3 `02f038906b079ab05d17bd7718a2d6b02fb8da36` と v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` を照合した。[C1・C2 と D1〜D4](remaining.md#部分参照実装後の状況)を確認した一方、**見出しを段落に戻した後の通常リンクで、既存の画面試験が失敗した**。実装時の[再検査・配備記録](../../implement/verification.md#reference-audit)とは試験の選び方が異なる。今回は稼働中の環境や利用者の文書を使わず、専用のローカル環境で検査した。
+
+| 今回実行した既存試験 | 成功 | 失敗 | 対象 |
+| --- | ---: | ---: | --- |
+| v0.3 Rust | 510 | 0 | SSDF 全機能201、文書サービス188、転送形式31、配信側82。別途 PostgreSQL 専用7件・辞書1件を加算。[通知の子プロセス](../../../crates/documents/src/hooks/tests/process.rs#L17)は独立に数えない |
+| Web 単体 | 739 | 0 | `tests/*.test.ts`。除外0件。文字範囲・結合・下書き・復旧・挿入位置を含む |
+| 画面・外部経路 | 88 | 2 | Fjall と一時 PostgreSQL 18 で各45件中44件成功。同じ [link-guards の1例](../../../web/tests/e2e/link-guards.spec.ts#L94)が両構成で失敗 |
+| v0.2 Rust | 15 | 0 | `sousarc-workspace-query` の `export_relations`。通常リンク・輸出・言語別の検査を含む。旧版の画面試験はソース照合のみ |
+
+v0.3 の既存試験は延べ1,339件中1,337件成功。別枠で、下記の追加観察5例を Chromium で両構成とも確認した。追加観察には問題の再現も含む。比較用の過去版・再試行・試作中の確認と WASM 往復は合計に含めない。画面確認には一時コピーで[既存の試験文書と保存処理](../../../web/tests/e2e/reference-library.ts#L70)を利用し、製品や試験には変更を残していない。
+
+### 通常リンクと参照の点検範囲
+
+旧版の `tests/browser/export-relations.spec.js:603-665` は本文の `前😀 [Missing](sousarc:page:…)` を対象に、Book の検査から欠落リンクの記述全体を選び、修正後に検出が消えることを確認する。同 `:667` は言語と概要欄を区別。`crates/sousarc-workspace-query/src/export_relations/book_health.rs:814` でも通常リンクと輸出の欠落を検査する。
+
+v0.3 では同じ Book の読める2文書を使う。利用文書には「前😀 」に続けて存在しない文書への `sarcdoc:018f1f4a-3c3b-7c8f-9e2a-222222222222`、読める元文書の存在しない節 `#absent0000A`、さらに `metadata.links` に最初と同じ宛先を保存した。保存内容と再読込結果が一致することを確認した。
+
+| 保存して「参照の健全性」を開く、または再検査する | 検出 | 未検査文書 |
+| --- | ---: | ---: |
+| 上の通常リンクと明示リンクのみ | 0 | 0 |
+| 同じ段落に存在しない輸出 ID の `inline_reference` を追加 | 1（輸入の `missing_export`） | 0 |
+| その輸入だけを解除し、リンクは残す | 0 | 0 |
+
+[検査が列挙する対象](../../../crates/documents/src/api/reference_health/scan.rs#L209)は参照と式。編集画面の[「リンク先を確認」](../../../web/src/editor/Toolbar.tsx#L552)は[形式が不正なリンク](../../../web/src/editor/ToolbarLinkOverlay.tsx#L18)があるときに出る。この例では両方のリンクが[形式の検査](../../../web/src/editor/schema.ts#L26)を通るためボタンも出ない。初回はボタンを押す想定で待ち時間を超えたため、表示条件を確認して両構成で非表示を検証した。対照の [`sarcdoc:broken` の修復試験](../../../web/tests/e2e/link-picker.spec.ts#L210)は両方で成功した。従って通常リンク切れの修復は部分実装に残した。
+
+### 消した見出しへの移動
+
+1. [既存試験](../../../web/tests/e2e/link-guards.spec.ts#L94)で「スプライトの通貨」を編集し、節 `_FbFaMe64-c` の見出し「交換札の仕組み」を選んで Backspace。空の見出しでもう一度 Backspace を押して段落に戻す。
+2. 同じ URL のハッシュを一度外してから元のキーへ移動する。期待は見出し消失の通知。[128行目](../../../web/tests/e2e/link-guards.spec.ts#L128)で5秒以内に通知が現れない。Fjall の単独再試行2回でも再現した。
+3. 別の一時試験でスクロール先を記録すると、旧キーは空の `P` へ、未使用の `absent0000A` は消失通知へ、Undo 後の旧キーは `SECTION` へ進んだ。別に v13 の段落にその旧キーを持たせて閲覧画面で通常の URL を開くと、同じキーの節がなくても `P` に移動した。いずれも両構成で同じだった。
+
+| 同じ試験を独立ビルドで比較 | 結果 |
+| --- | --- |
+| `938b813d102f19ab31fea6629af0682f00ddf315`（変更直前） | Fjall で成功 |
+| `55586cfdebbf24123bbaf04efa6f3d1e7a9a3c79`（部分参照から段落・通常セルへ移動する変更） | Fjall で通知の検査に失敗 |
+| `02f0389`（今回の調査版） | Fjall と PostgreSQL で同じ失敗。部分参照から[元段落](../../../web/tests/e2e/reference-partial.spec.ts#L340)と[元セル](../../../web/tests/e2e/reference-partial.spec.ts#L386)を開く試験は成功 |
+
+[空の見出しからの変換](../../../web/src/editor/editorInput.ts#L94)では、[節アンカーを段落キーに引き継ぐ](../../../web/src/editor/commands.ts#L122)。[編集時の探索](../../../web/src/editor/blockFrames.ts#L263)がその段落の位置を返し、[通常のリンク移動](../../../web/src/editor/RichTextEditor.tsx#L204)も[該当する要素へスクロール](../../../web/src/editor/editorAnchors.ts#L15)する。閲覧側でも[節や表のほかに原文キーを探索](../../../web/src/reader/readerAnchors.ts#L3)する。Graphify の `backspace → paragraphCommand` と `RichTextEditor → revealEditorAnchor` は EXTRACTED。画面でどの要素へ移動するかは上の試験で確認した。[両方を保つ修正案](remaining.md#通常リンクの移動と一括点検)
+
+### 別文書の値を検索条件にする
+
+[既存の2文書](../../../web/tests/e2e/reference-library.ts#L70)を使う。元文書の[人物表と集計表](../../../crates/ssdf/tests/fixtures/table-functions.json)を v13 にして合計セル `totalCell0A` を輸出。利用側は[文中・通常セルの2か所に輸入](../../../crates/ssdf/tests/fixtures/linked-inputs.json)し、同じセルの取寄と合計行 `Cell000031A` のスニペットを追加した。直接の利用は1文書の輸入2・取寄1、輸出 ID で絞ると輸入2。スニペットは[索引](../../../crates/documents/src/index/usages.rs#L48)の対象外。
+
+利用側に対応表 `maptable00A` と[検索式](functions.md#評価と参照機能の境界)を置き、元文書の Beryllium の年齢だけを変えて保存、利用側で再取得した。次に同じ輸出 ID で対象を実セルから表全体に変え、元に戻した。
+
+| 年齢・輸出対象 | 文中の輸入 | 利用側の検索結果 | Book の検出 |
+| --- | --- | --- | --- |
+| 30・合計セル | 72 | 出発前 | 0件 |
+| 31・合計セル | 73 | 出発後 | 個別照会なし |
+| 32・合計セル | 74 | 範囲外（未一致） | 0件 |
+| 31・表全体 | 種類の不一致 | 同じ理由のエラー。取寄は73を表示 | `incompatible` が輸入2件と式1件 |
+| 30・合計セルに復旧 | 72 | 出発前 | 0件 |
+
+輸出の種類が変わっても輸出 ID 別の参照元は2か所。検査側は `inline0000A` と `lookup0000A` が `broken`、`result0000A` が `formula`。元の1件を直すと3件とも消えた。利用側の原文とリビジョンは試験の前後で同じだった。
+
+### 同じ文字要素を全体と部分で取寄する
+
+上の元文書の通常セル `Cell000009A` にある `Beryl`（原文キー `Cell000008A`）から、利用文書の段落に2つの取寄を置いた。元の人物表を残し、取寄に使わない集計表とその輸出を外して名前を `Keryl` に変えた。
+
+| 0始まりの端点 | 初回 | 再取得 | 元の原文に戻した後 |
+| --- | --- | --- | --- |
+| `[1, 4)` | ery | 再選択。`broken` の `reselect` が1件 | ery |
+| `[0, 5)` | Beryl | Keryl | Beryl |
+
+[取寄の一覧用キー](../../../crates/documents/src/index/usages.rs#L35)は両方とも開始側の `Cell000008A`。利用側の挿入キーで区別できる。復旧後の検出は0件、利用文書は不変。**同じ語が1か所だけ残っていても追従は保証されない。** 文字途中を指定した葉の全文が照合に含まれるため。[照合する情報](ssdf.md#本文を取寄するために必要な版の情報)
+
+### 文書版と範囲の照合
+
+[資料内の v11 の2文書](ssdf.md#v11-で往復できる2文書)から一時的に複製を作り、現行の Web 用 WASM で `validate_draft_body`、`encode_write` と [`ReferenceSession`](../../../crates/ssdf/src/wasm/references.rs#L22) を確認した。
+
+- **元 v11 → 利用 v13**　[掲載した文中取寄の JSON](ssdf.md#本文を取寄するために必要な版の情報)の `basis` と [`range_basis` の戻り値](../../../crates/ssdf/src/wasm/references.rs#L137)が一致。「👩🏽‍🚀は」とルビ付きの「青葉」（読み「あおば」）を表示した。元の「集合」を「合流」に変えると `reselect`。展開前後で利用側の更新要求のバイト列は一致した。文中参照を v11 に残した場合と、v13 で `basis` が欠落または仮値 `v-A7` の場合は拒否された。
+- **元 v13 → 利用 v11**　「人物設定」だけを v13 とし、最初の輸出 ID を保ったまま対象をデータ行 `QQAAAAAAABI` に変更。「第一章」の既存のブロック輸入が1行の表を返した。いずれもローカルの更新要求作成まで。画像を含むこの例をサーバーに保存していない。
+
+### 部分参照の再確認手順
+
+旧版は別のビルド先で `cargo test --offline --locked -p sousarc-workspace-query --lib -- export_relations` を実行。v0.3 は次の既存試験を実行した。[専用 PostgreSQL の試験と辞書試験](#表関数の再確認手順)は既定の除外から個別に実行。画面ではテスト専用の `SOUSARC_TEST_DATABASE_URL` を設定し、プロジェクト別に実行する。節リンクの再現だけなら末尾のファイル指定を `link-guards.spec.ts:94` に絞る。
+
+```sh
+cargo test --offline --locked -p sousarc-ssdf --all-features
+cargo test --offline --locked -p sousarc-documents -p sousarc-document-archive -p sousarc-content -- --test-threads=2
+(cd web && node --test --test-concurrency=3 tests/*.test.ts)
+cargo xtask test-wasm
+d="$(mktemp -d)"
+cargo xtask dev-build --dest "$d/dev"
+for project in fjall postgresql; do
+  SOUSARC_ROOT_DIR="$d/dev" npm --prefix web run test:e2e -- \
+    --project="$project" --workers=2 --output="$d/out-$project" \
+    reference-partial.spec.ts reference-editor.spec.ts reference-lifecycle.spec.ts \
+    reference-picker.spec.ts document-references.spec.ts reference-conflict.spec.ts \
+    document-transfer.spec.ts:448 external-api.spec.ts:1151 external-api.spec.ts:1053 \
+    link-guards.spec.ts:94 link-picker.spec.ts:210
+done
+```
+
+`cargo xtask test-wasm` は [v13 試料を含む編集往復](../../../web/tests/editor-wire.ts#L32)と更新要求のバイト比較に成功した。以下は以前の版ごとの検証記録。本文の版や当時の未実装項目は[最新の残作業](remaining.md)と区別する。
+
 ## 表関数の追加後
 
 [初回実装](../../implement/verification.md#table-functions) ・ [修正と配備試験](../../implement/verification.md#table-function-review) ・ [使い方](../../implement/table-functions.md) ・ [索引の比較](../../implement/table-function-cost.md) ・ [SSDF v12 の保存例](../../../crates/ssdf/tests/fixtures/table-functions.json)
@@ -11,7 +109,7 @@
 | 今回実行した既存試験 | 成功 | 内訳 |
 | --- | ---: | --- |
 | v0.3 Rust | 439 | SSDF 156、文書サービス165、外部取得を含む配信側80、転送形式30。専用 PostgreSQL 18 の7件と辞書の1件を別実行して加算。再起動試験の子プロセスは単独集計から除外 |
-| Web 単体 | 687 | `web/tests/*.test.ts`。除外0件。[式入力と改行](../../../web/tests/formula-picker.test.ts#L73)、[v12 下書きの復旧と競合](../../../web/tests/editor-session.test.ts#L1557)を含む |
+| Web 単体 | 687 | `web/tests/*.test.ts`。除外0件。[式入力と改行](../../../web/tests/formula-picker.test.ts#L74)、[v12 下書きの復旧と競合](../../../web/tests/editor-session.test.ts#L1557)を含む |
 | 画面・外部経路 | 48 | Fjall と PostgreSQL 18 で各24件。表関数8、関数セルとコピー11、輸出の競合2、Book 転送1、REST・MCP 2。一部の表操作は Firefox・WebKit でも確認 |
 | v0.2 Rust | 8 | `sousarc-workspace-query` の旧表検索・代替値の2試験と `table_context_tests` の6試験。検索12例はこのうち1試験内の例 |
 
@@ -56,7 +154,7 @@ v0.2 の `crates/sousarc-workspace-query/src/directives/expressions/tests.rs:5,2
 | 同名で輸出 ID を変更 | 取寄とスニペットだけが合計72を表示 | `missing_export` が輸入の2か所 |
 | A を提供できない | 古い結果を表示せず、合計も検索に出ない | `unavailable` 4か所 |
 
-**点検に使う情報**　計算失敗の2例では、輸入2か所と取寄に「セルを計算できません」と出て、[スニペットは該当セルが空欄](../../../crates/ssdf/src/document/resolution/snippet.rs#L491)。失敗した式の文言は展開検索に含まれない。WASM の参照プレビューでは表の取得に成功し、各結果の最上位の `issue` は省略された。[C1 の利用一覧は原文、C2 の点検は挿入位置別の診断](remaining.md#c-の一覧と一括検査)を使う根拠になる。
+**点検に使う情報**　計算失敗の2例では、輸入2か所と取寄に「セルを計算できません」と出て、[スニペットは該当セルが空欄](../../../crates/ssdf/src/document/resolution/snippet.rs#L571)。失敗した式の文言は展開検索に含まれない。WASM の参照プレビューでは表の取得に成功し、各結果の最上位の `issue` は省略された。[C1 の利用一覧は原文、C2 の点検は挿入位置別の診断](remaining.md#c-の一覧と一括検査)を使う根拠になる。
 
 **追加の画面確認**　実装版の一時コピーで、[保存の補助処理](../../../web/tests/e2e/reference-library.ts#L13)から試料を入れ、Chromium で「再取得」した。Fjall・PostgreSQL 18 のそれぞれで次の2例が成功。利用側の原文とリビジョンは不変、画面の例外は0件。これらの一時試験はリポジトリに追加していない。
 
@@ -100,12 +198,12 @@ done
 | --- | --- |
 | Rust の SSDF・転送形式・文書サービス・外部取得・検索・移行 | 通常421件。既定で除外される9件のうち、専用 PostgreSQL の7件と辞書2種を使う1件を別実行し、計429件。残る1件は[再起動試験が呼ぶ子プロセス](../../../crates/documents/src/hooks/tests/process.rs#L17)で、単独の件数に含めない |
 | Web の単体試験 | 659件。スキップ0件。例として[表内の選択から表全体を指定](../../../web/tests/editor-references.test.ts#L153) |
-| ブラウザーと外部経路 | Fjall・一時 PostgreSQL で各33件。参照の表示・編集・競合・再取得19件、REST・MCP 2件、転送1件、関数セル・コピー11件。別文書の目次と抜粋は[複数のブラウザー](../../../web/tests/e2e/document-references.spec.ts#L197)でも確認 |
+| ブラウザーと外部経路 | Fjall・一時 PostgreSQL で各33件。参照の表示・編集・競合・再取得19件、REST・MCP 2件、転送1件、関数セル・コピー11件。別文書の目次と抜粋は[複数のブラウザー](../../../web/tests/e2e/document-references.spec.ts#L202)でも確認 |
 | 別枠の往復・照合 | [既存の WASM 試験](../../../crates/ssdf/tests/wasm.cjs)と[エディタ往復](../../../web/tests/editor-wire.ts#L32)が成功。下の2文書の照合、11分野133項目と旧構文18種の集計も上記の件数に加えていない |
 
 ### v11 の2文書を使った確認
 
-[保存例](ssdf.md#v11-で往復できる2文書)の「人物設定」を A、「第一章」を B とする。B には A からの輸入2件、表の取寄1件、スニペット1件と、自文書の目次1件がある。Rust の [Resolver](../../../crates/ssdf/src/document/resolution.rs#L403) には原文を直接、WASM の [ReferenceSession](../../../crates/ssdf/src/wasm/references.rs#L18) には取得 API と同じ形の架空の応答を渡した。この段階では画像の要素と属性を確認し、実体の読込みは別に画面で試した。
+[保存例](ssdf.md#v11-で往復できる2文書)の「人物設定」を A、「第一章」を B とする。B には A からの輸入2件、表の取寄1件、スニペット1件と、自文書の目次1件がある。Rust の [Resolver](../../../crates/ssdf/src/document/resolution.rs#L536) には原文を直接、WASM の [ReferenceSession](../../../crates/ssdf/src/wasm/references.rs#L18) には取得 API と同じ形の架空の応答を渡した。この段階では画像の要素と属性を確認し、実体の読込みは別に画面で試した。
 
 | 操作 | 確認結果 |
 | --- | --- |
@@ -116,7 +214,7 @@ done
 | 連続する輸出の途中に区切り線を追加 | A は修復待ち1件。下書きは通り、更新要求は拒否。該当の輸出定義を外し、B が分断前の並びを直接取寄すると、B の指定の保存は通り、表示時は `missing_target` |
 | 既存の結合表をキー付きの参照元として渡す | 関数のない表も v9・v10・v11 で取寄できた。通常の閲覧用に一部のキーを省く処理と、[参照先の取得](../../../crates/documents/src/api/reference_sources/tests.rs#L224)を区別する |
 | B の原文と検索用の展開結果を比較 | 原文で「青葉」は0か所。展開すると同じ節 `QgAAAAAAAAE` 内の輸入 `QgAAAAAAAAQ` と抜粋 `QgAAAAAAAAo` の2か所。輸出 ID が変わっても抜粋は残る。2文書へのヒットとは数えない |
-| 通常リンクと比較 | B の明示リンクは1件、[本文のリンク走査](../../../crates/ssdf/src/document.rs#L1401)は0件、原文の輸入は2件。通常リンク数や展開した語の一致数から[輸出別の利用箇所](remaining.md#c-の一覧と一括検査)を復元できない |
+| 通常リンクと比較 | B の明示リンクは1件、[本文のリンク走査](../../../crates/ssdf/src/document.rs#L1592)は0件、原文の輸入は2件。通常リンク数や展開した語の一致数から[輸出別の利用箇所](remaining.md#c-の一覧と一括検査)を復元できない |
 
 **画像を含む保存例の画面試験**　Fjall と PostgreSQL 18 の一時環境で、Chromium を使い各1件成功。調査用コピーで[テスト用の2文書](../../../web/tests/e2e/editor-library.ts#L10)、[画像登録](../../../web/tests/e2e/inline-images.spec.ts#L23)、[本文の保存](../../../web/tests/e2e/reference-library.ts#L13)、[再取得の試験](../../../web/tests/e2e/document-references.spec.ts#L59)を利用した。再現手順は次のとおり。追加の試験コードは本体に組み込んでいない。
 
@@ -220,7 +318,7 @@ SOUSARC_ROOT_DIR="$d/dev" npm --prefix web run test:e2e -- --project=fjall \
 | [標準の2表](../../../crates/ssdf/tests/fixtures/functions.json#L1)を `document` として復号 | Rust が生成した `functions-results.json` と WASM が全5セルで一致。数値48と51、リンク・ルビ・画像の列、文字列「北港 帆船 白」、範囲外の診断 |
 | 「航海」の `nested0000A` で式をプレビュー | 行・列の数は1と5、現在位置は0と3。別表の「年齢」は24、2列目の数値は48。行見出し「朝」と列見出し「港」を取得。`-7 % 3` は −1 |
 | 2引数の `table`、`lookup_row`、`lookup_column`、`if_missing`、`selected()`、`export()`、`reference()`、`{{index}}` | 言語1の式として受理されず、プレビューで診断。通常文字の `{{…}}` は実行対象外 |
-| 先頭行見出しの表で行名「24」を指定。ほかに画像の数値化、自己参照、ゼロ剰余、範囲外を試す | 各式の構文は有効で、下書き検証・更新要求の符号化が通る。実際の評価では個別にエラー。新規入力の[確定を止める処理](../../../web/src/editor/FormulaDialog.tsx#L29)と、壊れた既存式を残す保存時の検証を混同しない |
+| 先頭行見出しの表で行名「24」を指定。ほかに画像の数値化、自己参照、ゼロ剰余、範囲外を試す | 各式の構文は有効で、下書き検証・更新要求の符号化が通る。実際の評価では個別にエラー。新規入力の[確定を止める処理](../../../web/src/editor/FormulaDialog.tsx#L30)と、壊れた既存式を残す保存時の検証を混同しない |
 | 当時の元文書の提案例の文書版を10にし、試験用の複製から `metadata.exports` だけを外す | 結合セルで太字・リンク付きの 24 と星の画像を返す。エディタ往復と更新要求のバイト比較に成功。v9 の関数セル、言語2の式、`children: []` の併記は拒否 |
 | 文書版を10にして輸出定義を残す。利用側の8ブロックも1つずつ個別に検査 | 輸出定義は `exports`、各要素は `inline_reference`・`block_reference`・`inline_function`・`block_function` で拒否。下書き検証と更新要求生成の両方を確認 |
 | `merged-body.msgpack` の v9 と、版の値だけを10にした同じ結合表、関数セルを含む `functions-body.msgpack` を閲覧用に復号 | 前2例では実セルのキーが省かれ、最後の例は通常セルのキーも保持。当時は閲覧用の変換しかなかった。現在は[参照元をキー付きで読む経路](../../../crates/documents/src/api/reference_sources.rs#L147)もある |
@@ -245,17 +343,17 @@ SOUSARC_ROOT_DIR="$d/dev" npm --prefix web run test:e2e -- --project=fjall \
 | 入力・操作 | 実際に観測した結果 | 設計への影響 |
 | --- | --- | --- |
 | 通常セル、リンク内の太字、コードブロックをそれぞれ `cell_ref(self, 0, 1).inner()` という文字に変更 | 下書き検証、エディタの往復とノード検査に成功。往復前後で更新要求のバイト列が一致 | 専用の関数要素にだけ式の解析を適用できる。通常文字の自動変換は不要 |
-| 実セルを空にして仮の `formula` 属性を追加。または `metadata.exports` を追加 | どちらも下書き検証と更新要求の符号化で `unknown field` | [本文・メタデータの型](../../../crates/ssdf/src/document.rs#L43)と[セルの型](../../../crates/ssdf/src/document.rs#L553)を変更し、言語版と排他を検証する |
-| インライン側に `inline_function`、ブロック側に `function_block` を個別に挿入 | どちらも両経路で `unknown variant` | [行内](../../../crates/ssdf/src/document.rs#L416)と[ブロック](../../../crates/ssdf/src/document.rs#L295)に受け口が要る |
-| 比較用に上の仮のセル属性を検証に通さずエディタへ直渡し | [読込](../../../web/src/editor/adapter.ts#L68)と[書戻し](../../../web/src/editor/adapter.ts#L208)の往復で仮の属性が消失。`cellHasContent` は偽 | 通常の利用経路では入力時に拒否される。拡張時は[空判定](../../../web/src/editor/tableCellContent.ts#L11)と[結合確認](../../../web/src/editor/tableCommands.ts#L104)も合わせて更新する |
-| 同じ結合表を `editSnapshot` と閲覧用 `document` で復号 | 節アンカー・表キーは一致。実セルと内部テキストのキーは閲覧用から消える | [閲覧用変換](../../../crates/ssdf/src/document.rs#L1038)の[保持対象](../../../crates/ssdf/src/document.rs#L1045)に注意。許可された本文をまず共有 Rust で解決し、その後に表示用に変換する |
+| 実セルを空にして仮の `formula` 属性を追加。または `metadata.exports` を追加 | どちらも下書き検証と更新要求の符号化で `unknown field` | [本文・メタデータの型](../../../crates/ssdf/src/document.rs#L47)と[セルの型](../../../crates/ssdf/src/document.rs#L568)を変更し、言語版と排他を検証する |
+| インライン側に `inline_function`、ブロック側に `function_block` を個別に挿入 | どちらも両経路で `unknown variant` | [行内](../../../crates/ssdf/src/document.rs#L420)と[ブロック](../../../crates/ssdf/src/document.rs#L299)に受け口が要る |
+| 比較用に上の仮のセル属性を検証に通さずエディタへ直渡し | [読込](../../../web/src/editor/adapter.ts#L74)と[書戻し](../../../web/src/editor/adapter.ts#L241)の往復で仮の属性が消失。`cellHasContent` は偽 | 通常の利用経路では入力時に拒否される。拡張時は[空判定](../../../web/src/editor/tableCellContent.ts#L11)と[結合確認](../../../web/src/editor/tableCommands.ts#L104)も合わせて更新する |
+| 同じ結合表を `editSnapshot` と閲覧用 `document` で復号 | 節アンカー・表キーは一致。実セルと内部テキストのキーは閲覧用から消える | [閲覧用変換](../../../crates/ssdf/src/document.rs#L1187)の[保持対象](../../../crates/ssdf/src/document.rs#L1194)に注意。許可された本文をまず共有 Rust で解決し、その後に表示用に変換する |
 | 先頭列見出しの結合表で、表全体の (0, 2) と (1, 1) を引く | どちらも同じ `Merged body` の実セルを指した | 提案のデータ (0, 1) から見出し列の1列分だけずらし、[実セルを引く](../../../web/src/reader/tableGrid.ts#L127)。配列の添字ではダミーを読む恐れがある |
 
 ### 再現方法
 
 1. v0.3 の [既存試験データの生成](../../../crates/ssdf/tests/contract.rs#L1253)に空の作業ディレクトリを指定し、次のコマンドを実行する。Web の依存導入済みで、Node.js が TypeScript を直接読める環境を使った。
 2. [既存の往復試験](../../../web/tests/editor-wire.ts#L10)と同じく `bindings/sousarc_ssdf.js` を読み、`fixtures/writes/merged-update.json` の表の最初の行の2番目の実セルを使う。装飾・コードは `update.json` を使う。
-3. 正常例は [validate_draft_body](../../../crates/ssdf/src/wasm.rs#L155) → [bodyToDoc](../../../web/src/editor/adapter.ts#L84) → `doc.check()` → [docToBody](../../../web/src/editor/adapter.ts#L236) の前後の値と、[encode_write](../../../crates/ssdf/src/wasm.rs#L205) に同じ要求ID・版を渡した結果を比較する。仮の変更は元の試料を複製して1種類ずつ加え、下書き・書き込みの両関数で例外を確認する。
+3. 正常例は [validate_draft_body](../../../crates/ssdf/src/wasm.rs#L155) → [bodyToDoc](../../../web/src/editor/adapter.ts#L92) → `doc.check()` → [docToBody](../../../web/src/editor/adapter.ts#L269) の前後の値と、[encode_write](../../../crates/ssdf/src/wasm.rs#L205) に同じ要求ID・版を渡した結果を比較する。仮の変更は元の試料を複製して1種類ずつ加え、下書き・書き込みの両関数で例外を確認する。
 4. `merged-snapshot.msgpack` と `merged-body.msgpack` をそれぞれ復号し、キーと結合の対応を比べる。表は2行3列で、左列が行見出し、残り4マスを1個の実セルが占める。
 
 ```sh
@@ -344,17 +442,19 @@ v0.2 の大規模マージのメモリ計測と v0.3 の実辞書2種を必要�
 
 ## 統合後に通す試験の案
 
-以下は[次の実装単位](remaining.md#次の実装単位)の受入条件案。既存の2文書を基準に、試験ごとに必要な変更だけを加える。A は「人物設定」、B は「第一章」。いずれも新機能の試験なので上の成功件数には含めない。
+以下は[次の実装単位](remaining.md#次の実装単位)の受入条件案。既存の2文書を基準に、試験ごとに必要な変更だけを加える。A は「人物設定」、B は「第一章」。C1・C2 と D1〜D4 は回帰確認、ほかは後続案。上の実行件数に加算しない。
 
 | 対象 | 加える変更と確認方法 | 期待する結果 |
 | --- | --- | --- |
+| 通常の節リンク | 節を段落化し、同じ URL と未使用のキーを開く。Undo で戻す | [既存の失敗](#消した見出しへの移動)を解消し、部分参照からは引き続き元の段落を開ける |
+| C3　通常リンクの一括点検 | 同じ宛先のアンカー切れを2か所に置く。片方だけ修復し、別の対象の閲覧権を外す | 編集先を取り違えず、読める範囲の検出は1件に減る。読めない宛先は未確認 |
 | A3　正規表現 | 旧パターンを集め、構文不一致、空文字、長い共通部分、処理上限を試す | 利用できる条件を明記し、対応範囲では Rust と WASM の結果と制限をそろえる |
 | A4　行名を指定する列検索 | 旧例の行順を入れ替え、重複名、存在しない名前、先頭列での一致も試す | 先頭行見出しのまま通常は18。重複・消失は代替式へ進めない。補助列を作らず既存の集計結果も保つ |
 | C1　利用箇所 | B に同じ輸出の輸入をもう1個置く。ほかに読めない文書にも1個置く。B の抜粋、目次、明示リンクも残す | 1文書・2か所で、2件の挿入位置を開ける。改名、複製、解除、削除、復元、同梱転送後の一覧と原文を照合する |
 | C2　Book の検査 | 同名の輸出を作り直す。取寄範囲を分断する。読めない依存先と取得上限を加える | 読める範囲だけで輸出消失と対象消失を区別。後二者は未確認。[表の計算失敗](#表関数を使った参照の照合)を参照切れと区別し、修復後は再検査で消える |
 | D1　矩形と行 | A の表の結合をまたいで一部を選び、外側と内側に列を追加。完全な行をスニペットにも指定 | 中途半端な結合は拡大を確認。外側への追加は追従、同じ被覆を確認できない変更は再選択。抜粋の行数・文字数を維持 |
 | D2　実セル | 関数セルを B の文中に挿入し、A の行順、結合、参照先の画像権限を変更 | 元の表で評価した装飾・リンクだけを許可範囲内で表示。キーを失ったら隣の値に接続しない。式と参照が相互に依存する場合の循環も検査 |
-| D3・D4　段落の一部 | 絵文字・ルビを含む範囲を輸入・取寄。別の位置に同じ語を追加し、選び直す | 輸入は修復した同じ ID を追う。取寄で一意に特定できなければ前回の値を隠し再選択。取寄先の編集・解除で A の本文や輸出を変更しない |
+| D3・D4　段落の一部 | 絵文字・ルビを含む範囲を輸入・取寄。別の位置に同じ語を追加し、選び直す | 輸入は修復した同じ ID を追う。取寄の照合値が一致しなければ前回の値を隠し再選択。取寄先の編集・解除で A の本文や輸出を変更しない |
 | E　本文の関数 | 通常文字として入力した後、専用の要素でも試す。表が返ることが確定前に分かる場合と後で変わる場合を分ける | 通常文字は実行しない。既知のブロック結果はインラインの確定を止める。後発の不一致は式をその場に残し修正可能にする |
 | F　一括出力 | B を含む複数の文書で同じ依存先を使う。原文と展開を比較し、生成後・受取前に権限を外す | 原文の追加取得は0件。展開では同じ版で読み、[処理全体の制限](runtime.md#一括出力で残る判断)を超えたときや失効時に古い生成物を渡さない |
 
