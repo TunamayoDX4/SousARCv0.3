@@ -614,6 +614,41 @@ fn export_changes_merge_by_id_independently_of_links() {
 }
 
 #[test]
+fn v12_table_changes_survive_export_conflicts() {
+  let base = exported();
+  let local = edit(base.clone(), |v| {
+    v["schema_version"] = json!(12);
+    let mut report = table("12", "24");
+    report["body"]["rows"][0]["cols"][1] = json!({
+      "type":"function_cell","key":"TAAAAAAAAAQ",
+      "formula":{"language_version":2,"source":" 1 + 2 "}
+    });
+    v["doc-root"]["children"]
+      .as_array_mut()
+      .unwrap()
+      .push(report);
+    v["metadata"]["exports"][0]["name"] = json!("手元");
+  });
+  let rename = |v: &mut Value| {
+    v["metadata"]["exports"][0]["name"] = json!("転送")
+  };
+  let incoming = edit(base.clone(), rename);
+  let key = format!("export:{EXPORT_A}");
+  let choices =
+    BTreeMap::from([(key.clone(), "incoming".to_owned())]);
+  let (merged, conflicts) = resolve(
+    &baseline(&base).unwrap(),
+    &local,
+    &incoming,
+    &choices,
+  )
+  .unwrap();
+  assert_eq!(conflicts.len(), 1);
+  assert_eq!(conflicts[0].key, key);
+  assert_eq!(merged, edit(local, rename));
+}
+
+#[test]
 fn replacing_an_export_by_name_cannot_redirect_an_import() {
   let base = edit(exported(), |v| {
     v["doc-root"]["children"].as_array_mut().unwrap().push(json!({

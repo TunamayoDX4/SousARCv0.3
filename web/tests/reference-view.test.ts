@@ -38,7 +38,7 @@ const results: ReferenceStep['results'] = {
   ] },
 }
 
-test('shared reference rendering, lazy batches, archive isolation and snapshot invalidation', {
+for (const schema_version of [11, 12]) test(`v${schema_version} shared reference rendering, lazy batches, archive isolation and snapshot invalidation`, {
   skip: existsSync(chromium.executablePath()) ? false : 'Playwright Chromium is not installed',
 }, async t => {
   const server = await createServer({
@@ -55,7 +55,7 @@ test('shared reference rendering, lazy batches, archive isolation and snapshot i
             import { DocumentContent } from '/src/reader/DocumentContent.tsx'
             import { reportSource } from '/src/references/observations.ts'
             import { ReferenceProvider, ReferenceView } from '/src/references/ReferenceView.tsx'
-            const body = ${JSON.stringify(body)}
+            const body = ${JSON.stringify({ ...body, schema_version })}
             const root = createRoot(document.querySelector('main'))
             const jobs = []
             window.Worker = class {

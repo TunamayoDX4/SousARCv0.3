@@ -203,7 +203,7 @@ async fn run(db: &SharedStore, mut args: Args) -> Result<()> {
       )
       .await?;
     }
-    println!("v9/v10/v11 verified, search indexes ready");
+    println!("v9/v10/v11/v12 verified, search indexes ready");
   }
   Ok(())
 }

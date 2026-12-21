@@ -176,7 +176,7 @@ export const externalApiOperations = {
   create: {
     label: 'Page を作成', method: 'POST', path: '/pages', submitLabel: '作成を送信',
     body: {
-      hint: '指定した parent_handle の下に Page を作成します。本文の schema_version は通常 10、輸出や参照を使う場合は 11 を指定します。', rows: 12, refreshExample: true,
+      hint: '指定した parent_handle の下に Page を作成します。本文の schema_version は通常 10、輸出・参照は 11 以上、式言語2（language_version が 2）は 12 を指定します。', rows: 12, refreshExample: true,
       example: context => ({
         parent_handle: context.handle, request_id: crypto.randomUUID(), title: '',
         body: {
@@ -190,7 +190,7 @@ export const externalApiOperations = {
   update: {
     label: '文書を更新', method: 'PATCH', path: '/documents/{h}', fields: [handle], submitLabel: '更新を送信',
     body: {
-      hint: '更新は実際の文書に保存されます。対象ハンドルと変更内容を確認して送信してください。', refreshExample: true,
+      hint: '更新は実際の文書に保存されます。本文の schema_version は保存済みの版以上を指定してください。12 では式言語1と2を併用できます。', refreshExample: true,
       example: context => ({ request_id: crypto.randomUUID(), base_revision: context.revision ?? '', title: '' }),
     },
     onSuccess: (context, data) => readRevision(context, data.revision),
@@ -206,12 +206,18 @@ export const externalApiOperations = {
   edit: {
     label: 'ノード編集', method: 'PATCH', path: '/documents/{h}/nodes', fields: [handle], submitLabel: '編集を送信',
     body: {
-      hint: '編集は実際の文書に適用されます。対象ノードと更新内容を確認して送信してください。表のキーは header.metadata.key、行は body.rows、セルは cols にあります。', rows: 12, refreshExample: true,
+      hint: '編集は実際の文書に適用されます。入力例は指定ブロックの後に表を追加し、先頭列を合計します。表のキーは header.metadata.key、行は body.rows、セルは cols にあります。式言語2を含む編集結果は自動で v12 になります。', rows: 12, refreshExample: true,
       example: (context, fields) => ({
         request_id: crypto.randomUUID(), base_revision: context.revision ?? '',
         operations: [{
           op: 'insert', target: fields.node || '対象のノードキー', position: 'after',
-          node: { type: 'paragraph', key: context.tempId, children: [{ type: 'text', text: '追記するテキスト' }] },
+          node: {
+            type: 'table', header: { metadata: { key: context.tempId }, settings: {} },
+            body: { rows: [{ type: 'table_row', cols: [
+              { type: 'table_cell', children: [{ type: 'text', text: '24' }] },
+              { type: 'function_cell', formula: { language_version: 2, source: 'sum(column(self, 0))' } },
+            ] }] },
+          },
         }],
       }),
     },

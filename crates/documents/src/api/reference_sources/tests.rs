@@ -228,7 +228,7 @@ async fn returns_original_keys_and_does_not_follow_refs() {
     f.add("other", Some(&body(10, "private excerpt"))).await;
   for schema in 9..=sousarc_ssdf::SCHEMA_VERSION {
     let mut source = body(schema, "原文");
-    if schema == 11 {
+    if schema >= 11 {
       source["doc-root"]["children"]
         .as_array_mut()
         .unwrap()

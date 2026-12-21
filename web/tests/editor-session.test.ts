@@ -1340,10 +1340,10 @@ test('a broken local export remains recoverable but cannot be submitted until re
   assert.deepEqual(writes[0].payload.body?.metadata, { links: exported.metadata?.links, exports: [] })
 })
 
-test('page creation retries an existing v11 command with the original request ID', async () => {
+for (const schema_version of [11, 12] as const) test(`v${schema_version} page creation retains the request ID`, async () => {
   const { storage, api, writes } = fixture()
   const creation = preparePageCreation(parent.key, { title: '参照', id: '', short_summary: '', overview_markdown: '' })
-  creation.command.payload.body = exported
+  creation.command.payload.body = { ...exported, schema_version }
   const expected = structuredClone(creation.command)
   api.findReceipt = async () => { throw new Error('unexpected migration') }
   await submitPageCreation(storage.handle('tab'), creation, new AbortController().signal, api)
@@ -1541,4 +1541,99 @@ test('independent additions cannot produce an over-limit draft that cannot be re
   editor.rebaseConflict()
   assert.equal(editor.getSnapshot().dirty, false)
   assert.deepEqual(editor.getSnapshot().draft?.body, withExports(...full))
+})
+
+const report: EditableBody = {
+  ...exported, schema_version: 12,
+  'doc-root': { ...exported['doc-root'], children: [{
+    type: 'table', header: { metadata: { key: 'report0000A' }, settings: {} },
+    body: { rows: [{ type: 'table_row', key: 'Cell000029A', cols: [
+      { type: 'function_cell', key: 'lookupRow0A', formula: { language_version: 2, source: 'sum(column(self, 1))' } },
+      { type: 'function_cell', key: 'legacyRef0A', formula: { language_version: 1, source: '1 + 2' } },
+    ] }] },
+  }] },
+}
+
+test('undo during a v12 save keeps the version after recovery and replays exactly the submitted formulas', async () => {
+  const { session, server, api, writes } = fixture()
+  server.latest.body = exported
+  const editor = session()
+  await editor.open()
+  const write = api.write
+  const sent = Promise.withResolvers<EditorWrite>()
+  const lost = Promise.withResolvers<SaveReceipt>()
+  api.write = command => { sent.resolve(command); return lost.promise }
+  editor.changeBody(report)
+  const saving = editor.save()
+  const request = await sent.promise
+  assert.deepEqual(request.payload.body, report)
+  editor.changeBody(exported)
+  const undone = { ...exported, schema_version: 12 }
+  assert.deepEqual(editor.getSnapshot().draft?.body, undone)
+  lost.reject(new Error('offline'))
+  await saving
+  await editor.whenQuiet()
+  api.findReceipt = async () => { throw new Error('unexpected migration') }
+  api.write = write
+  const resumed = session()
+  await resumed.open()
+  assert.equal(resumed.getSnapshot().pending, true)
+  await resumed.save()
+  assert.deepEqual(writes[0], request)
+  assert.deepEqual(resumed.getSnapshot().draft?.body, undone)
+  await resumed.save()
+  assert.deepEqual(writes[1].payload.body, undone)
+  resumed.changeBody(body('追記'))
+  assert.deepEqual(resumed.getSnapshot().draft?.body, { ...body('追記'), schema_version: 12, metadata: exported.metadata })
+})
+
+test('v12 protects remote formulas from older prose but merges independent export edits in either direction', async () => {
+  const old = { ...exported, 'doc-root': body('手元')['doc-root'] }
+  const { editor, session } = await exportConflict(exported, old, report)
+  await editor.whenQuiet()
+  const recovered = session()
+  await recovered.open()
+  recovered.rebaseConflict()
+  assert.match(recovered.getSnapshot().problem, /v12/)
+  assert.deepEqual(recovered.getSnapshot().draft?.body, old)
+  assert.deepEqual(recovered.getSnapshot().conflict?.body, report)
+  for (const [local, remote] of [[withExports(renamedA), report], [report, withExports(renamedA)]]) {
+    const { editor, writes } = await exportConflict(exported, local, remote)
+    editor.rebaseConflict()
+    await editor.save()
+    assert.deepEqual(writes[0].payload.body, { ...report, metadata: withExports(renamedA).metadata })
+  }
+})
+
+test('v12 rebase keeps formulas and the chosen conflicting export', async () => {
+  const latest = withExports({ ...exportA, name: '最新' })
+  const mine = { ...report, metadata: withExports(renamedA).metadata }
+  const { editor, writes } = await exportConflict(exported, mine, latest)
+  assert.equal(editor.getSnapshot().exportConflicts.length, 1)
+  editor.chooseExport(exportA.id, 'latest')
+  editor.rebaseConflict()
+  await editor.save()
+  assert.deepEqual(writes[0].payload.body, { ...report, metadata: latest.metadata })
+})
+
+test('unknown pending versions are preserved without receipt lookup, migration or replay', async () => {
+  const { api, session, storage, writes } = fixture()
+  const store = storage.handle('tab')
+  let checks = 0
+  api.findReceipt = async () => { checks++; return null }
+  const old = legacyPending('update')
+  const future = { ...body('新しい形式'), schema_version: 13 }
+  Object.assign(old.pending.command.payload, { body: future })
+  await store.write(update.sessionId, old.origin, old)
+  const editor = session()
+  await editor.open()
+  assert.equal(editor.getSnapshot().phase, 'error')
+  assert.deepEqual(await store.read(update.sessionId), old)
+  const creation = preparePageCreation(parent.key, { title: '新規', id: '', short_summary: '', overview_markdown: '' })
+  Object.assign(creation.command.payload, { body: future })
+  const original = structuredClone(creation)
+  await assert.rejects(submitPageCreation(store, creation, new AbortController().signal, api), PageCreationStorageError)
+  assert.deepEqual(creation, original)
+  assert.equal(checks, 0)
+  assert.equal(writes.length, 0)
 })

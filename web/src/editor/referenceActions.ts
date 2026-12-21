@@ -76,7 +76,7 @@ export function authorReference(state: EditorState, ref: Reference, replace: boo
   const key = (replace && selectedReference(state)?.key) || newKey()
   const tr = state.tr.replaceWith(at.from, at.to, n.block_reference.create({ key, ref }))
   if (referencePositions(tr.doc).size > 512) return
-  if (tr.doc.attrs.version !== 11) tr.setDocAttribute('version', 11)
+  if (tr.doc.attrs.version < 11) tr.setDocAttribute('version', 11)
   return tr.setSelection(NodeSelection.create(tr.doc, at.from))
 }
 
@@ -97,6 +97,6 @@ export function defineExport(state: EditorState, id: string, change: Omit<Docume
   const exports = !change ? definitions.filter(item => item.id !== id)
     : exists ? definitions.map(item => item.id === id ? { id, ...change } : item) : [...definitions, { id, ...change }]
   const tr = state.tr.setDocAttribute('metadata', { ...metadata, exports })
-  if (tr.doc.attrs.version !== 11) tr.setDocAttribute('version', 11)
+  if (tr.doc.attrs.version < 11) tr.setDocAttribute('version', 11)
   return tr
 }

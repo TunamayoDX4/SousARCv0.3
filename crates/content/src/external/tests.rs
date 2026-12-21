@@ -716,6 +716,45 @@ async fn handles_refresh_only_after_successful_use_and_replies_are_bounded()
 }
 
 #[tokio::test]
+async fn v12_external_reads_keep_both_languages_and_only_authored_data()
+ {
+  let f = Fixture::start().await;
+  let mut body = doc();
+  body["schema_version"] = json!(12);
+  body["doc-root"]["children"] = json!([{
+    "type":"table","header":{"metadata":{"key":"report0000A"},"settings":{}},
+    "body":{"rows":[{"type":"table_row","key":"Cell000029A","cols":[
+      {"type":"function_cell","key":"legacyRef0A","formula":{"language_version":1,"source":"1 + 2"}},
+      {"type":"function_cell","key":"lookupRow0A","formula":{"language_version":2,"source":" 1 + 2 "}}
+    ]}]}
+  }]);
+  *f.a.annotated_body.lock().unwrap() = Some(body.clone());
+  let id = f.issue("grant1").await;
+  let base = format!("/documents/{id}");
+  let bytes =
+    data(f.get("grant1", &format!("{base}/ssdf")).await).await;
+  let ssdf: sousarc_ssdf::Document =
+    sousarc_ssdf::decode_named(&bytes).unwrap();
+  assert_eq!(json!(ssdf), body);
+  let cell = success(
+    f.get("grant1", &format!("{base}/nodes/lookupRow0A"))
+      .await,
+  )
+  .await;
+  assert_eq!(
+    cell,
+    body["doc-root"]["children"][0]["body"]["rows"][0]["cols"]
+      [1]
+  );
+  let export = success(
+    f.get("grant1", &format!("{base}/export?format=json"))
+      .await,
+  )
+  .await;
+  assert_eq!(export["body"], body);
+}
+
+#[tokio::test]
 async fn ssdf_nodes_exports_and_bodyless_document_use_one_snapshot()
  {
   let f = Fixture::start().await;

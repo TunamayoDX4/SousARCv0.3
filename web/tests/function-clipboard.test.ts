@@ -13,8 +13,8 @@ import { normalizeTableSlice, rejectedTableSlice } from '../src/editor/tableClip
 import { tablesIn } from '../src/functions/values.ts'
 import type { EditableBody } from '../src/reader/types.ts'
 
-function drag(second: boolean, ready: boolean) {
-  const body: EditableBody = JSON.parse(readFileSync(new URL('../../crates/ssdf/tests/fixtures/functions.json', import.meta.url), 'utf8'))
+function drag(second: boolean, ready: boolean, fixture = 'functions') {
+  const body: EditableBody = JSON.parse(readFileSync(new URL(`../../crates/ssdf/tests/fixtures/${fixture}.json`, import.meta.url), 'utf8'))
   let state = createEditorState(body)
   const root = state.doc.firstChild!
   const start = 1 + root.firstChild!.nodeSize
@@ -88,4 +88,15 @@ test('dragging cannot delete a changed selection or restore an obsolete formula'
     assert.equal(drop(true), true)
     assert.equal(view.state, before)
   }
+})
+
+test('moving the exported v12 table keeps its key, both formula languages and export across undo and redo', () => {
+  const { body, view, drop } = drag(true, false, 'table-functions')
+  assert.equal(drop(true), true)
+  const moved = { ...body, 'doc-root': { ...body['doc-root'], children: tablesIn(body).reverse() } }
+  assert.deepEqual(docToBody(view.state.doc), moved)
+  assert.ok(undo(view.state, view.dispatch))
+  assert.deepEqual(docToBody(view.state.doc), body)
+  assert.ok(redo(view.state, view.dispatch))
+  assert.deepEqual(docToBody(view.state.doc), moved)
 })

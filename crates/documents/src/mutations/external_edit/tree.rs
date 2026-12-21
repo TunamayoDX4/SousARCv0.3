@@ -74,10 +74,20 @@ fn children_mut(node: &mut Value) -> Option<&mut Vec<Value>> {
   node.pointer_mut(pointer)?.as_array_mut()
 }
 
-fn has_reference(node: &Value) -> bool {
-  node["type"] == "block_reference"
-    || children(node)
-      .is_some_and(|nodes| nodes.iter().any(has_reference))
+fn required_version(node: &Value) -> u8 {
+  match node["type"].as_str() {
+    Some("block_reference") => 11,
+    Some("function_cell")
+      if node["formula"]["language_version"] == 2 =>
+    {
+      12
+    }
+    _ => children(node)
+      .and_then(|nodes| {
+        nodes.iter().map(required_version).max()
+      })
+      .unwrap_or(10),
+  }
 }
 
 fn visit_keys(node: &Value, keys: &mut HashSet<String>) {
@@ -365,9 +375,9 @@ pub(in crate::mutations) fn edit_body(
   let mut live = HashSet::new();
   visit_keys(root, &mut live);
   ids.resolve_links(root, key, &live)?;
-  // Promote legacy bodies on edit, and use v11 for the first reference.
-  // Removing the last reference must never downgrade an existing v11 body.
-  let version = if has_reference(root) { 11 } else { 10 };
+  // Only the completed tree determines promotion. A later step in the
+  // same batch may have replaced a newly inserted reference or formula.
+  let version = required_version(root);
   body["schema_version"] =
     document.schema_version().max(version).into();
   let document =

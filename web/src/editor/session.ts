@@ -2,7 +2,7 @@ import { invalidExports } from './referenceTargets.ts'
 import { encodeBase64Url } from '../auth/encoding.ts'
 import { creationDescriptions, emptyDescriptions, type DescriptionInput } from '../descriptions.ts'
 import { ReaderHttpError } from '../reader/api.ts'
-import { currentBody, writableVersion } from '../migration/bodyVersion.ts'
+import { currentBody, legacyRequest, writableVersion } from '../migration/bodyVersion.ts'
 import { hasAnchor } from '../reader/linkService.ts'
 import type { EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
 import type { DocumentExport } from '../references/types.ts'
@@ -135,7 +135,7 @@ function changed(draft: StoredDraft, base: StoredDraft, includeDescriptions = tr
 }
 
 function afterSave(body: EditableBody, saved?: EditableBody | null): EditableBody {
-  return saved?.schema_version === 11 && body.schema_version !== 11 ? { ...body, schema_version: 11 } : body
+  return saved && saved.schema_version > body.schema_version ? { ...body, schema_version: saved.schema_version } : body
 }
 
 // Apply only local changes to the server's ordered list. An absent ID means removal.
@@ -171,7 +171,7 @@ function rebaseBody(draft: EditableBody | null, base: EditableBody | null, lates
   const root = equal(draft['doc-root'], base?.['doc-root']) && latest ? latest['doc-root'] : draft['doc-root']
   const links = equal(draft.metadata?.links, base?.metadata?.links) ? latest?.metadata?.links : draft.metadata?.links
   const metadata = { ...(links && { links }), ...(exports && { exports }) }
-  return { schema_version: latest?.schema_version === 11 ? 11 : draft.schema_version, 'doc-root': root,
+  return { schema_version: afterSave(draft, latest).schema_version, 'doc-root': root,
     ...(Object.keys(metadata).length > 0 && { metadata }) }
 }
 
@@ -222,7 +222,7 @@ function replayCommand(command: EditorWrite, version: StoredSession['version']):
 
 class DraftRecoveryError extends Error {}
 
-// Current bodies, including v11 references, never need the legacy table converter.
+// Current bodies never need the legacy table converter.
 export async function restoreStoredBody(body: EditableBody) {
   if (writableVersion(body.schema_version)) return body
   const { needsSsdfV9Upgrade, upgradeSsdfV9 } = await import('../migration/ssdfV9.ts')
@@ -237,7 +237,7 @@ async function prepareStored(record: StoredSession, services: Dependencies, sign
     const sent = pending?.command.payload.body
     const migrated = [record.base.body, record.draft.body, pending?.submitted.body, sent]
       .some(body => body != null && !writableVersion(body.schema_version))
-    const oldRequest = pending && sent != null && !writableVersion(sent.schema_version)
+    const oldRequest = pending && sent != null && legacyRequest(sent.schema_version)
     const receipt = oldRequest ? await services.api.findReceipt(pending.command, signal) : null
     const latest = receipt && await services.api.load(receipt.entry.key, signal)
     signal.throwIfAborted()
@@ -537,7 +537,7 @@ export class EditorSession {
       : body.metadata?.exports ?? previous?.exports
     const next = afterSave(currentBody(body), saved)
     if (links || exports) {
-      this.update({ body: { ...next, schema_version: exports ? 11 : next.schema_version,
+      this.update({ body: { ...next, schema_version: exports && next.schema_version < 11 ? 11 : next.schema_version,
         metadata: { ...(links && { links }), ...(exports && { exports }) } } })
     } else this.update({ body: next })
   }
@@ -586,8 +586,8 @@ export class EditorSession {
     if (draft.body && invalidExports(draft.body).length) {
       throw new EditorInputError('「参照」→「輸出一覧」で消えた範囲を再指定するか、輸出を解除してください。')
     }
-    if (draft.body && this.base?.body?.schema_version === 11 && draft.body.schema_version !== 11) {
-      throw new EditorInputError('以前の形式の本文で v11 の本文を上書きできません。')
+    if (draft.body && this.base?.body && draft.body.schema_version < this.base.body.schema_version) {
+      throw new EditorInputError(`以前の形式の本文で v${this.base.body.schema_version} の本文を上書きできません。`)
     }
     if (!draft.title.trim()) throw new EditorInputError('タイトルを入力してください。')
     if (draft.mode === 'create') {
@@ -732,9 +732,9 @@ export class EditorSession {
   rebaseConflict = () => {
     const { draft, conflict, saving } = this.state
     if (!conflict || !draft || !this.base || saving) return
-    if (conflict.body?.schema_version === 11 && draft.body?.schema_version !== 11 &&
+    if (conflict.body && draft.body && draft.body.schema_version < conflict.body.schema_version &&
         !equal(draft.body?.['doc-root'], this.base.body?.['doc-root'])) {
-      this.publish({ problem: '以前の形式の下書きで v11 の本文を上書きできません。必要な箇所をコピーしてから最新版を使用してください。' })
+      this.publish({ problem: `以前の形式の下書きで v${conflict.body.schema_version} の本文を上書きできません。必要な箇所をコピーしてから最新版を使用してください。` })
       return
     }
     const latest = fromSnapshot(conflict)

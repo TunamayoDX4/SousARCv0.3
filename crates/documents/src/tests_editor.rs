@@ -1088,8 +1088,14 @@ pub(super) fn reference_body(
 }
 
 #[tokio::test]
-async fn v11_writes_inherit_lists_independently_and_revalidate_ranges()
+async fn v11_and_v12_writes_inherit_lists_independently_and_revalidate_ranges()
  {
+  for schema in [11, 12] {
+    check_reference_writes(schema).await;
+  }
+}
+
+async fn check_reference_writes(schema: u8) {
   let store: SharedStore = Arc::new(Memory::default());
   let owner = user("writer");
   seed_sprites(&store, &owner, MAX_BYTES).await.unwrap();
@@ -1097,8 +1103,9 @@ async fn v11_writes_inherit_lists_independently_and_revalidate_ranges()
   let create_page = async |data: &serde_json::Value| {
     post(&app, "/pages", Some(&owner), data).await
   };
-  let original =
+  let mut original =
     reference_body(&Uuid::now_v7().to_string(), Uuid::now_v7());
+  original["schema_version"] = json!(schema);
   let create = json!({"request_id":"create","parent_key":BOOK,"title":"新規","body":original});
   let created: SaveReceipt =
     msgpack(create_page(&create).await).await;
@@ -1177,7 +1184,7 @@ async fn v11_writes_inherit_lists_independently_and_revalidate_ranges()
       StatusCode::CONFLICT
     );
   }
-  for version in [9, 10] {
+  for version in 9..schema {
     let mut old = json!(sample_body("旧版"));
     old["schema_version"] = json!(version);
     assert_eq!(

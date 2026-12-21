@@ -1492,3 +1492,59 @@ async fn external_link_patch_keeps_exports_and_invalid_subtree_is_atomic()
   body["metadata"]["links"] = links;
   assert_eq!(f.stored().await, body);
 }
+
+#[tokio::test]
+async fn completed_tree_promotes_nested_formulas_and_preserves_v12_on_removal()
+ {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let target = &f.doc["doc-root"]["children"][0]["key"];
+  let formula = |language| {
+    json!({
+      "type":"function_cell","formula":{"language_version":language,"source":" 1 + 2 "}
+    })
+  };
+  let nested = json!({"type":"quote","children":[
+    {"type":"block_reference","ref":{"kind":"index"}},
+    {"type":"table","header":{"metadata":{},"settings":{}},
+     "body":{"rows":[{"type":"table_row","cols":[formula(1),formula(2)]}]}}
+  ]});
+  let replace = |node: &Value| json!({"op":"replace","target":target,"node":node});
+  let paragraph = json!({"type":"paragraph","children":[]});
+  let batch = json!({"request_id":"batch","base_revision":"0",
+    "operations":[replace(&nested),replace(&paragraph)]});
+  assert_eq!(f.edit(&batch).await.0, StatusCode::OK);
+  assert_eq!(f.stored().await["schema_version"], 10);
+
+  let insert = json!({"request_id":"table","base_revision":"1","operations":[replace(&nested)]});
+  let saved = f.edit(&insert).await;
+  assert_eq!(saved.0, StatusCode::OK);
+  let stored = f.stored().await;
+  assert_eq!(stored["schema_version"], 12);
+  let cols = &stored["doc-root"]["children"][0]["children"][1]
+    ["body"]["rows"][0]["cols"];
+  assert_eq!(cols[0]["formula"], formula(1)["formula"]);
+  assert_eq!(cols[1]["formula"], formula(2)["formula"]);
+  assert_eq!(f.edit(&insert).await, saved);
+
+  let invalid = json!({"request_id":"bad","base_revision":"2","operations":[
+    {"op":"replace","target":cols[1]["key"],"node":formula(3)}
+  ]});
+  assert_eq!(f.edit(&invalid).await.0, StatusCode::BAD_REQUEST);
+  assert_eq!(f.stored().await, stored);
+  let clear = json!({"request_id":"clear","base_revision":"2","operations":[replace(&paragraph)]});
+  assert_eq!(f.edit(&clear).await.0, StatusCode::OK);
+  let cleared = f.stored().await;
+  assert_eq!(cleared["schema_version"], 12);
+  for version in [9, 10, 11, 13] {
+    let mut body = cleared.clone();
+    body["schema_version"] = json!(version);
+    let patch = json!({"request_id":"older","base_revision":"3","body":body});
+    assert_eq!(
+      f.patch(&patch).await.0,
+      StatusCode::BAD_REQUEST
+    );
+  }
+  assert_eq!(f.stored().await, cleared);
+}

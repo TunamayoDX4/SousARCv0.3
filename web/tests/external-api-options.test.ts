@@ -159,7 +159,7 @@ test('login continuation permits only one relative authorize URL', () => {
   assert.equal(oauthReturn(search(authorize) + '&oauth_return=' + encodeURIComponent(authorize)), null)
 })
 
-test('HTTP verifier keeps the v10 default and describes v11 references and explicit resolution', () => {
+test('HTTP verifier keeps the v10 default and describes v11 references, v12 formulas and explicit resolution', () => {
   const context = { handle: 'doc', revision: '1', tempId: 'tmp:reserved' }
   const session = { code: 'reader:AQID' }
   const example = externalApiDefinition('create').body!.example(context, fields, session)
@@ -171,7 +171,12 @@ test('HTTP verifier keeps the v10 default and describes v11 references and expli
   assert.match(externalApiDefinition('sessionSearch').body!.hint!, /\["table"\]/)
   assert.match(externalApiDefinition('edit').body!.hint!, /header\.metadata\.key/)
   const { paths, components: { schemas } } = JSON.parse(readFileSync(new URL('../../doc/implement/external-api.openapi.json', import.meta.url), 'utf8'))
-  assert.deepEqual(schemas.SSDF.properties.schema_version.enum, [9, 10, 11])
+  assert.deepEqual(schemas.SSDF.properties.schema_version.enum, [9, 10, 11, 12])
+  assert.match(externalApiDefinition('create').body!.hint!, /language_version.*12/)
+  const edit = externalApiOperations.edit.body.example(context, fields)
+  const table = edit.operations[0].node
+  assert.equal(table.header.metadata.key, context.tempId)
+  assert.deepEqual(table.body.rows[0].cols[1].formula, { language_version: 2, source: 'sum(column(self, 0))' })
   assert.equal(schemas.SSDF.properties.metadata.properties.exports.maxItems, 256)
   assert.equal(schemas.PreReferenceNode.properties.type.not.const, 'block_reference')
   assert.ok(schemas.EditNode.properties.type.enum.includes('block_reference'))
@@ -195,7 +200,14 @@ test('HTTP verifier keeps the v10 default and describes v11 references and expli
   assert.equal(schemas.EditFunctionCell.additionalProperties, false)
   assert.equal(schemas.EditFunctionCell.properties.children, undefined)
   assert.deepEqual(schemas.CellFormula.required, ['language_version', 'source'])
-  assert.equal(schemas.CellFormula.properties.language_version.const, 1)
+  assert.deepEqual(schemas.CellFormula.properties.language_version.enum, [1, 2])
+  const guard = schemas.SSDF.allOf[1]
+  assert.equal(guard.if.properties.schema_version.maximum, 11)
+  const ref = '#/components/schemas/PreLanguage2Node'
+  assert.equal(guard.then.properties['doc-root'].$ref, ref)
+  const nested = schemas.PreLanguage2Node.properties
+  assert.equal(nested.formula.properties.language_version.const, 1)
+  for (const list of [nested.children, nested.body.properties.rows, nested.cols]) assert.equal(list.items.$ref, ref)
   assert.equal(schemas.CellFormula.additionalProperties, false)
   assert.deepEqual(schemas.EditTable.required, ['type', 'header', 'body'])
   assert.deepEqual(schemas.EditTable.properties.header.required, ['metadata', 'settings'])

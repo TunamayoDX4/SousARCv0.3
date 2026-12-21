@@ -246,7 +246,7 @@
       "patch": {
         "operationId": "editNodes",
         "summary": "ノード操作を原子的に保存",
-        "description": "SSDF の部分木を順番に編集します。新規ノードの key、節の anchor、表の header.metadata.key は省略するか、予約した仮IDを指定できます。置換では対象のキーを引き継ぎます。表の子配列は body.rows、行の子配列は cols、通常セルのインライン配列は children です。関数セルは formula を持つ葉です。dummy はキー・ハンドルを持ちません。バッチ終了時に表の結合座標を含む本文全体を検証します。画像参照は編集前の同じ文書にある画像UUIDを使用できます。",
+        "description": "SSDF の部分木を順番に編集します。新規ノードの key、節の anchor、表の header.metadata.key は省略するか、予約した仮IDを指定できます。置換では対象のキーを引き継ぎます。表の子配列は body.rows、行の子配列は cols、通常セルのインライン配列は children です。関数セルは formula を持つ葉です。dummy はキー・ハンドルを持ちません。バッチ終了時に完成した本文に合わせて版を引き上げ（通常 v10、参照 v11、式言語2 v12）、表の結合座標を含む本文全体を検証します。保存済みの版は下げません。画像参照は編集前の同じ文書にある画像UUIDを使用できます。",
         "parameters": [
           {
             "name": "h",
@@ -2425,14 +2425,15 @@
       },
       "SSDF": {
         "type": "object",
-        "description": "v9・v10・v11 を読み取れます。従来の本文を保存すると v10、輸出・参照を使う本文は v11 です。既存本文の降版はできません。永続キーは文書内で一意です。関数セルは v10 以降のデータセルに限ります。",
+        "description": "v9〜v12 を読み取れます。通常の保存は v10、輸出・参照は v11 以上、式言語2は v12 が必要です。既存本文の降版はできません。永続キーは文書内で一意です。関数セルは v10 以降のデータセルに限ります。",
         "properties": {
           "schema_version": {
             "type": "integer",
             "enum": [
               9,
               10,
-              11
+              11,
+              12
             ]
           },
           "doc-root": {
@@ -2514,6 +2515,22 @@
                 }
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "schema_version": {
+                  "maximum": 11
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "doc-root": {
+                  "$ref": "#/components/schemas/PreLanguage2Node"
+                }
+              }
+            }
           }
         ]
       },
@@ -2536,7 +2553,7 @@
       },
       "Node": {
         "$ref": "#/components/schemas/EditNode",
-        "description": "SSDF v9・v10・v11 の永続キーを保持するノード。dummy は行の cols に含まれる座標のプレースホルダーで、単独の取得対象にはなりません。",
+        "description": "SSDF v9〜v12 の永続キーを保持するノード。dummy は行の cols に含まれる座標のプレースホルダーで、単独の取得対象にはなりません。",
         "not": {
           "properties": {
             "type": {
@@ -3193,7 +3210,7 @@
           "body"
         ],
         "additionalProperties": false,
-        "description": "SSDF v9・v10・v11 の表。表のキーは header.metadata.key に置きます。body.rows の各行は dummy を含む同じ座標幅を持ち、結合が覆う座標を欠落なく表します。幅0・空表も可。"
+        "description": "SSDF v9〜v12 の表。表のキーは header.metadata.key に置きます。body.rows の各行は dummy を含む同じ座標幅を持ち、結合が覆う座標を欠落なく表します。幅0・空表も可。"
       },
       "EditTableMetadata": {
         "type": "object",
@@ -3360,7 +3377,7 @@
       },
       "ImageNode": {
         "type": "object",
-        "description": "SSDF v9・v10・v11 の画像。image はブロック専用、inline_image は段落・実セルの直下専用。同じ画像UUIDを複数のノードで参照できます。",
+        "description": "SSDF v9〜v12 の画像。image はブロック専用、inline_image は段落・実セルの直下専用。同じ画像UUIDを複数のノードで参照できます。",
         "properties": {
           "type": {
             "enum": [
@@ -4485,7 +4502,11 @@
         "properties": {
           "language_version": {
             "type": "integer",
-            "const": 1
+            "enum": [
+              1,
+              2
+            ],
+            "description": "既存の式は 1 のまま保存できます。lookup_row、lookup_column、if_missing と範囲集計（sum、average、min、max、count、counta）は 2 が必要です。v12 では 1 と 2 を併用できます。"
           },
           "source": {
             "type": "string",
@@ -4493,7 +4514,9 @@
             "maxLength": 4096,
             "description": "UTF-8 で 4096 バイトまでの式原文。表参照は self または同じ文書の table(\"表キー\") です。",
             "examples": [
-              "cell_offset(0, -1).number() * 2"
+              "cell_offset(0, -1).number() * 2",
+              "lookup_row(self, \"名前\", \"Beryl\", \"年齢\").number()",
+              "sum(column(self, 0))"
             ]
           }
         },
@@ -4501,7 +4524,21 @@
           "language_version",
           "source"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "examples": [
+          {
+            "language_version": 1,
+            "source": "cell_offset(0, -1).number() * 2"
+          },
+          {
+            "language_version": 2,
+            "source": "lookup_row(self, \"名前\", \"Beryl\", \"年齢\").number()"
+          },
+          {
+            "language_version": 2,
+            "source": "sum(column(self, 0))"
+          }
+        ]
       },
       "ReferenceId": {
         "type": "string",
@@ -4812,7 +4849,7 @@
           "ref"
         ],
         "additionalProperties": false,
-        "description": "SSDF v11 のブロック専用の葉です。挿入位置の永続キーと指定だけを保存します。文書内で最大512件です。"
+        "description": "SSDF v11 以降のブロック専用の葉です。挿入位置の永続キーと指定だけを保存します。文書内で最大512件です。"
       },
       "PreReferenceNode": {
         "description": "v9・v10 のブロックに参照を許可しないための追加条件。",
@@ -4886,6 +4923,37 @@
           "issue"
         ],
         "additionalProperties": false
+      },
+      "PreLanguage2Node": {
+        "description": "v11 以前の本文で式言語2を認めないための追加条件。",
+        "properties": {
+          "formula": {
+            "properties": {
+              "language_version": {
+                "const": 1
+              }
+            }
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/PreLanguage2Node"
+            }
+          },
+          "body": {
+            "properties": {
+              "rows": {
+                "items": {
+                  "$ref": "#/components/schemas/PreLanguage2Node"
+                }
+              }
+            }
+          },
+          "cols": {
+            "items": {
+              "$ref": "#/components/schemas/PreLanguage2Node"
+            }
+          }
+        }
       }
     }
   }

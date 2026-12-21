@@ -354,13 +354,27 @@ async fn standalone_and_subtree_archives_redirect_only_included_documents()
 }
 
 #[tokio::test]
-async fn v10_archive_can_merge_with_v11_but_cannot_replace_it()
-{
+async fn older_archives_can_merge_but_cannot_replace_newer_bodies()
+ {
+  check_older_archive(10, 11).await;
+  check_older_archive(11, 12).await;
+}
+
+async fn check_older_archive(from: u8, to: u8) {
   let f = Fixture::new().await;
   let mut original =
     editor::reference_body(MONEY, Uuid::now_v7());
   let mut old = original.clone();
-  old["schema_version"] = json!(10);
+  old["schema_version"] = json!(from);
+  original["schema_version"] = json!(to);
+  if to == 12 {
+    original["doc-root"]["children"].as_array_mut().unwrap().push(json!({
+      "type":"table","header":{"metadata":{"key":"report0000A"},"settings":{}},
+      "body":{"rows":[{"type":"table_row","key":"Cell000029A","cols":[
+        {"type":"function_cell","key":"lookupRow0A","formula":{"language_version":2,"source":"1 + 2"}}
+      ]}]}
+    }));
+  }
   old["metadata"]
     .as_object_mut()
     .unwrap()

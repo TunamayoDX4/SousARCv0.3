@@ -90,7 +90,7 @@ async fn convert_both_copies_once_and_keep_unrelated_records()
 }
 
 #[tokio::test]
-async fn preview_and_v9_through_v11_in_the_same_store()
+async fn preview_and_v9_through_v12_in_the_same_store()
 -> Result<()> {
   let dir = tempfile::tempdir()?;
   let db = sousarc_fjall::open(&dir.path().join("test-db"))?;
@@ -118,6 +118,13 @@ async fn preview_and_v9_through_v11_in_the_same_store()
     "type":"block_reference","key":"index00000A","ref":{"kind":"index"}
   }));
   let v11 = compressed(&body)?;
+  let report = "documents/working-body/test/with-report";
+  body["schema_version"] = json!(12);
+  body["doc-root"]["children"][0]["body"]["rows"][1]["cols"]
+    [1]["formula"] =
+    json!({"language_version":2,"source":"1 + 2"});
+  let v12 = compressed(&body)?;
+  write(&db, report, v12.clone()).await?;
   write(&db, references, v11.clone()).await?;
   write(&db, functions, v10.clone()).await?;
   write(&db, SAVED, old.clone()).await?;
@@ -127,6 +134,7 @@ async fn preview_and_v9_through_v11_in_the_same_store()
   assert_eq!(plan.versions.get(&9), Some(&2));
   assert_eq!(plan.versions.get(&10), Some(&1));
   assert_eq!(plan.versions.get(&11), Some(&1));
+  assert_eq!(plan.versions.get(&12), Some(&1));
   assert_eq!(
     plan.batch.writes,
     [(SAVED.into(), Some(expected.clone()))]
@@ -135,11 +143,17 @@ async fn preview_and_v9_through_v11_in_the_same_store()
   run(&db, args(Mode::Apply)).await?;
   assert_eq!(db.get(functions).await?, Some(v10));
   assert_eq!(db.get(references).await?, Some(v11));
+  assert_eq!(db.get(report).await?, Some(v12.clone()));
   for key in [SAVED, DRAFT] {
     assert_eq!(db.get(key).await?, Some(expected.clone()));
   }
   run(&db, args(Mode::Verify)).await?;
   assert!(inspect(&db, &cfg).await?.batch.writes.is_empty());
+
+  body["schema_version"] = json!(13);
+  write(&db, report, compressed(&body)?).await?;
+  assert!(inspect(&db, &cfg).await.is_err());
+  write(&db, report, v12).await?;
 
   // Don't treat an arbitrary failure to parse v9 as a preview document.
   let mut broken = decode(&expected, cfg.max_bytes)?;

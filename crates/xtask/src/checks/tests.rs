@@ -313,6 +313,12 @@ mod signed {
     let expected = sousarc_ssdf::SCHEMA_VERSION;
     for (a, c, web, success) in [
       (Some(expected), Some(expected), Some(expected), true),
+      (
+        Some(expected),
+        Some(expected),
+        Some(expected - 1),
+        false,
+      ),
       (None, Some(expected), Some(expected + 1), false),
       (
         Some(expected + 1),

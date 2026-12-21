@@ -1,5 +1,6 @@
 import { type Mark, type Node as PMNode } from 'prosemirror-model'
 import type { BlockNode, EditableBody, HeadingLevel, InlineNode, SectionNode, TableRow } from '../reader/types.ts'
+import { writableVersion } from '../migration/bodyVersion.ts'
 import { schema, wrappers } from './schema.ts'
 import { readImageSettings } from './imageBlock.ts'
 import { checkTableStructure, makeTable, tableIndex } from './tableModel.ts'
@@ -81,10 +82,11 @@ function blockNode(node: BlockNode<true>): PMNode {
 }
 
 export function bodyToDoc(body: EditableBody) {
-  if (![9, 10, 11].includes(body.schema_version)) throw new RangeError('Expected SSDF v9, v10 or v11 body')
+  if (body.schema_version !== 9 && !writableVersion(body.schema_version)) throw new RangeError('Unsupported SSDF version')
   const doc = n.doc.create({ version: body.schema_version, metadata: body.metadata }, sectionNode(body['doc-root'], true))
-  if (body.schema_version === 9 && functionPositions(doc).size) throw new RangeError('Function cells require SSDF v10')
-  if (body.schema_version !== 11 && (body.metadata?.exports || referencePositions(doc).size)) {
+  const minimum = functionInfo(doc).minimum
+  if (body.schema_version < minimum) throw new RangeError(`Function cells require SSDF v${minimum}`)
+  if (body.schema_version < 11 && (body.metadata?.exports || referencePositions(doc).size)) {
     throw new RangeError('Document references require SSDF v11')
   }
   return doc
@@ -104,19 +106,34 @@ export function referencePositions(doc: PMNode): ReadonlyMap<string, number> {
   return positions
 }
 
-const functionsByDoc = new WeakMap<PMNode, ReadonlyMap<string, number>>()
+interface FunctionInfo {
+  positions: ReadonlyMap<string, number>
+  minimum: 9 | 10 | 12
+}
+const functionsByDoc = new WeakMap<PMNode, FunctionInfo>()
 
-/** Positions of the result atoms, shared by the view and the deletion guard. */
-export function functionPositions(doc: PMNode): ReadonlyMap<string, number> {
+function functionInfo(doc: PMNode): FunctionInfo {
   const known = functionsByDoc.get(doc)
   if (known) return known
   const positions = new Map<string, number>()
+  const info: FunctionInfo = { positions, minimum: 9 }
   doc.descendants((node, pos) => {
-    if (node.type === n.function_cell) positions.set(node.attrs.key, pos + 1)
+    if (node.type === n.function_cell) {
+      positions.set(node.attrs.key, pos + 1)
+      const language = node.attrs.formula?.language_version
+      if (language !== 1 && language !== 2) throw new RangeError('Unsupported formula language')
+      if (language === 2) info.minimum = 12
+      else if (info.minimum === 9) info.minimum = 10
+    }
     return !node.isTextblock
   })
-  functionsByDoc.set(doc, positions)
-  return positions
+  functionsByDoc.set(doc, info)
+  return info
+}
+
+/** Positions of the result atoms, shared by the view and the deletion guard. */
+export function functionPositions(doc: PMNode): ReadonlyMap<string, number> {
+  return functionInfo(doc).positions
 }
 
 type Wrapper = Extract<InlineNode<true>, { children: unknown }>
@@ -218,7 +235,10 @@ function readBlock(node: PMNode): BlockNode<true> {
 
 export function docToBody(doc: PMNode): EditableBody {
   const metadata: EditableBody['metadata'] | null = doc.attrs.metadata
-  const schema_version = doc.attrs.version === 11 || metadata?.exports || referencePositions(doc).size ? 11
-    : doc.attrs.version === 9 && !functionPositions(doc).size ? 9 : 10
+  const version: EditableBody['schema_version'] = doc.attrs.version
+  if (version !== 9 && !writableVersion(version)) throw new RangeError('Unsupported SSDF version')
+  const minimum = functionInfo(doc).minimum
+  let schema_version = version < minimum ? minimum : version
+  if (schema_version < 11 && (metadata?.exports || referencePositions(doc).size)) schema_version = 11
   return { schema_version, 'doc-root': readSection(doc.child(0)), ...(metadata !== null && { metadata }) }
 }

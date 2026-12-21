@@ -185,3 +185,29 @@ test('limits bound sibling ranges and insertions but still permit edits at capac
   const selected = start.apply(start.tr.setSelection(NodeSelection.create(start.doc, at)))
   assert.ok(authorReference(selected, { kind: 'index', open: 1 }, true))
 })
+
+test('v12 keeps mixed formulas through reference and export edits and checks versions independently of source', () => {
+  const source: EditableBody = JSON.parse(readFileSync(new URL('../../crates/ssdf/tests/fixtures/table-functions.json', import.meta.url), 'utf8'))
+  const start = createEditorState(source)
+  assert.deepEqual(docToBody(start.doc), source)
+  assert.ok(containsFormulas(source))
+  assert.throws(() => bodyToDoc({ ...source, schema_version: 11 }), /v12/)
+  assert.throws(() => bodyToDoc({ ...source, schema_version: 13 } as unknown as EditableBody), /Unsupported SSDF/)
+  const staleVersion = start.tr.setDocAttribute('version', 10).doc
+  assert.deepEqual(docToBody(staleVersion), source)
+
+  const id = source.metadata!.exports![0].id
+  const cleared = apply(start, defineExport(start, id, null))
+  assert.equal(cleared.doc.attrs.version, 12)
+  const inserted = apply(cleared, authorReference(cleared, ref, false))
+  assert.equal(inserted.doc.attrs.version, 12)
+  assert.equal(docToBody(inserted.doc).schema_version, 12)
+  assert.deepEqual(docToBody(run(run(inserted, undo), undo).doc), source)
+
+  const report = source['doc-root'].children[1]
+  assert.equal(report.type, 'table')
+  const cell = report.body.rows[0].cols[0]
+  assert.equal(cell.type, 'function_cell')
+  Object.assign(cell.formula, { language_version: 3 })
+  assert.throws(() => bodyToDoc(source), /Invalid function cell/)
+})
