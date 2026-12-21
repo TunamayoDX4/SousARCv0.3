@@ -5,9 +5,10 @@ import type { Entry, SaveReceipt } from '../../src/reader/types.ts'
 import { button } from './auth-helpers.ts'
 import { seedImageDocument } from './document-resource-fixture.ts'
 import {
-  article, book, edit, editPath, entry, form, header, life, read, register, seedTags, snapshot, test, wire,
+  article, book, edit, editPath, entry, form, header, life, money, read, register, seedTags, snapshot, test, wire,
 } from './editor-library.ts'
 import { startHarness } from './harness.ts'
+import { displayNumber, seedReferences, sourceText } from './reference-library.ts'
 
 const viewport = { width: 1720, height: 1100 }
 test.use({ viewport })
@@ -361,4 +362,50 @@ test('別の来歴で同名のBookは反映方法を選ぶまで確定せず、�
   expect(result.entry.key).not.toBe(original)
   expect(await snapshot(page, original)).toEqual(before)
   await expect(row(page, '取材記録 第二版')).toBeVisible()
+})
+
+test('参照を含むBookを転送し、プレビューでは取得せず、適用後はコピーした文書から読み直す', async ({ page, library: _ }) => {
+  const { source, destination } = await seedReferences(page)
+  const archive = await download(row(page, book.title), 'book')
+  const target = await create(page, 'WorkShop', '複製先', 'copy-references')
+  const queried: string[][] = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/v1/reference-sources' && request.method() === 'QUERY') {
+      queried.push(request.postDataJSON().keys)
+    }
+  })
+  const { url, plan } = await upload(page, archive)
+  const select = dialog(page).getByRole('combobox', { name: /反映する文書/ })
+  await select.selectOption(life.key)
+  await expect(dialog(page)).toContainText('輸出　隊員の資料')
+  await select.selectOption(money.key)
+  const preview = dialog(page).getByRole('region', { name: '追加する内容' })
+  for (const label of ['目次', '輸入', '取寄', 'スニペット']) {
+    await expect(preview).toContainText('［' + label + '］')
+  }
+  await expect(preview).not.toContainText(sourceText)
+  await expect(preview).not.toContainText(displayNumber)
+  await apply(page, url, plan)
+  expect(queried).toEqual([])
+
+  const { entries } = await catalog(page, target)
+  const copied = entries.find(item => item.title === life.title)!
+  const chapter = entries.find(item => item.title === money.title)!
+  expect(copied.key).not.toBe(life.key)
+  expect(chapter.key).not.toBe(money.key)
+  expect((await snapshot(page, copied.key)).body).toEqual(source)
+  // Each destination must point into the new Book. Export IDs and block keys remain stable.
+  const expected = structuredClone(destination)
+  const section = expected['doc-root'].children[1]
+  if (section.type !== 'section') throw new Error('expected a section')
+  for (const node of section.children) {
+    if (node.type === 'block_reference') node.ref.document = copied.key
+  }
+  expect((await snapshot(page, chapter.key)).body).toEqual(expected)
+  await row(page, money.title).dblclick()
+  const body = article(page, money.title)
+  await expect(body.locator('[data-reference="import"]')).toContainText(sourceText)
+  await expect(body.locator('[data-reference="retrieve"]').getByRole('cell')).toHaveText(displayNumber)
+  await expect(body.locator('[data-reference="snippet"]').getByRole('link')).toHaveAttribute('href', 'sarcdoc:' + copied.key)
+  expect(queried.flat()).toEqual([copied.key])
 })
