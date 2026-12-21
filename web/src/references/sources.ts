@@ -76,7 +76,7 @@ export class ReferenceSources {
         signal.throwIfAborted()
         step = session.step(sources)
       }
-      await this.check(signal)
+      if (supplied.size) await this.check(signal)
       return step.results
     } finally {
       session.free()

@@ -43,7 +43,7 @@ export function ReferenceBlocks({ state: { doc }, view, body, documentKey, refre
   if (view.isDestroyed || view.state.doc !== doc) return null
   const positions = referencePositions(doc)
   if (!positions.size) return null
-  return <ReferenceProvider body={body} documentKey={documentKey} refresh={refresh} onDocumentLink={onDocumentLink}>
+  return <ReferenceProvider draft body={body} documentKey={documentKey} refresh={refresh} onDocumentLink={onDocumentLink}>
     {Array.from(positions, ([key, pos]) => {
       const dom = view.nodeDOM(pos)
       return dom instanceof HTMLElement && dom.classList.contains('editor-reference')

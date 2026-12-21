@@ -3,7 +3,7 @@ import type { ReferenceReply, ReferenceRequest } from './reference.worker.ts'
 import type { ReferenceNode, ReferenceResult } from './types.ts'
 
 export type Outcome = ReferenceResult | 'failed'
-type Subscription = { node: ReferenceNode; publish: (value: Outcome) => void }
+type Subscription = { node: ReferenceNode; publish: (value: Outcome) => void; usesRoot?: boolean }
 
 /** One provider, one snapshot. Only newly visible nodes need a new WASM session. */
 export class ReferenceClient {
@@ -14,11 +14,23 @@ export class ReferenceClient {
   private worker?: Worker
   private timer?: number
   private busy = false
-  private readonly root: Required<ReferenceRequest>['root']
+  private root: Required<ReferenceRequest>['root']
+  private changed = false
 
   constructor(documentKey: string, body: DocumentBody<boolean>) {
     // v11 is decoded with all keys, as are editable snapshots used for previews.
     this.root = { documentKey, body: body as EditableBody }
+  }
+
+  // Keep the worker and its authorized sources while typing. Only local
+  // results and paths returning to this draft depend on the edited root.
+  updateDraft(body: DocumentBody<boolean>) {
+    if (this.root.body === body) return
+    this.root = { ...this.root, body: body as EditableBody }
+    this.changed = true
+    for (const item of this.listeners) {
+      if (item.usesRoot) this.enqueue(item)
+    }
   }
 
   subscribe(element: Element, node: ReferenceNode, immediate: boolean, publish: Subscription['publish']) {
@@ -61,7 +73,9 @@ export class ReferenceClient {
     this.queued.clear()
     this.busy = true
     try {
-      const root = this.worker ? undefined : this.root
+      const snapshot = this.root
+      const root = this.worker && !this.changed ? undefined : snapshot
+      this.changed = false
       const worker = this.worker ??= new Worker(new URL('./reference.worker.ts', import.meta.url), { type: 'module' })
       worker.onmessage = ({ data }: MessageEvent<ReferenceReply>) => {
         if (worker !== this.worker) return
@@ -69,7 +83,11 @@ export class ReferenceClient {
         window.clearTimeout(this.timer)
         this.busy = false
         for (const item of batch) {
-          if (this.listeners.has(item)) item.publish(data.results[item.node.key] ?? 'failed')
+          if (!this.listeners.has(item)) continue
+          const result = data.results[item.node.key]
+          item.usesRoot = result?.usesRoot
+          if (item.usesRoot && snapshot !== this.root) this.queued.add(item)
+          else item.publish(result ?? 'failed')
         }
         this.flush()
       }

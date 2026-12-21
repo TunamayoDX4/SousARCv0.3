@@ -97,6 +97,7 @@ pub(super) struct Render<'a> {
   // reference each other as long as the path does not re-enter a range.
   active: Vec<&'a [Block]>,
   remaining: Budget,
+  uses_root: bool,
   visits: usize,
 }
 
@@ -109,6 +110,7 @@ impl<'a> Render<'a> {
       diagnostics: Vec::new(),
       active: Vec::new(),
       remaining: Budget(MAX_BYTES),
+      uses_root: false,
       visits: 0,
     }
   }
@@ -161,13 +163,15 @@ impl<'a> Render<'a> {
         key: node.key,
         section: node.key,
       };
-      let view = self.reference(
+      self.uses_root = false;
+      let mut view = self.reference(
         self.session.root,
         &node.spec,
         site,
         false,
         0,
       )?;
+      view.uses_root = self.uses_root.then_some(true);
       views.insert(node.key.into(), view);
     }
     Ok(views)
@@ -363,6 +367,7 @@ impl<'a> Render<'a> {
     )?;
     Ok(Display {
       blocks: vec![placeholder],
+      uses_root: None,
       issue: Some(issue),
       document: None,
       title: None,
@@ -387,6 +392,7 @@ impl<'a> Render<'a> {
       return self.failure(site, Issue::Limit);
     }
     let document = destination(owner, spec);
+    self.uses_root |= document == self.session.root;
     let Some(read) = self.session.sources.get(&document) else {
       return self.failure(site, Issue::Limit);
     };
@@ -409,6 +415,7 @@ impl<'a> Render<'a> {
       return self.failure(site, Issue::Cycle);
     }
     let mut display = Display {
+      uses_root: None,
       document: Some(document),
       title: Some(source.title.clone()),
       anchor: selection.anchor.clone(),

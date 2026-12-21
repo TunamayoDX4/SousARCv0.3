@@ -8,7 +8,7 @@ type Root = { documentKey: string; body: EditableBody }
 export type ReferenceRequest = { root?: Root; refs: ReferenceNode[] }
 export type ReferenceReply = { results: ReferenceStep['results'] } | { status: number }
 
-// The provider serializes batches and terminates this worker on any snapshot change.
+// A single session owns the browser cache. Draft changes only replace the root.
 let root: Root
 const sources = new ReferenceSources()
 self.onmessage = async ({ data }: MessageEvent<ReferenceRequest>) => {

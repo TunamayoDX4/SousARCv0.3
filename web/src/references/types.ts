@@ -45,6 +45,8 @@ export type ReferenceIssue = 'unavailable' | 'missing_export' | 'missing_target'
 
 export interface ReferenceResult {
   blocks: BlockNode<true>[]
+  /** Re-evaluate on draft edits only when this result reads the root, even indirectly. */
+  usesRoot?: boolean
   issue?: ReferenceIssue
   document?: string
   anchor?: string

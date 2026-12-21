@@ -17,14 +17,18 @@ type Context = {
 }
 const References = createContext<Context | null>(null)
 
-export function ReferenceProvider({ body, documentKey, onDocumentLink, refresh, disabled, children }: {
+export function ReferenceProvider({ body, documentKey, onDocumentLink, refresh, disabled, draft, children }: {
   body: DocumentBody<boolean>; documentKey?: string; onDocumentLink?: OpenDocumentLink
-  refresh?: number; disabled?: boolean; children: ReactNode
+  refresh?: number; disabled?: boolean; draft?: boolean; children: ReactNode
 }) {
   const [attempt, setAttempt] = useState(0)
   const [expired, setExpired] = useState(false)
+  const snapshot = draft ? undefined : body
   const client = useMemo(() => disabled || expired ? undefined : new ReferenceClient(documentKey ?? '', body),
-    [body, documentKey, refresh, disabled, attempt, expired])
+    [snapshot, documentKey, refresh, disabled, attempt, expired])
+  useLayoutEffect(() => {
+    if (draft) client?.updateDraft(body)
+  }, [client, draft, body])
   useLayoutEffect(() => {
     if (!client) return
     function expire() {

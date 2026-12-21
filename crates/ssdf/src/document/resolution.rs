@@ -503,6 +503,12 @@ pub(crate) struct PreviewStep {
 #[derive(Serialize)]
 struct Display {
   blocks: Vec<Block>,
+  /// Includes indirect references back into an edited root.
+  #[serde(
+    rename = "usesRoot",
+    skip_serializing_if = "Option::is_none"
+  )]
+  uses_root: Option<bool>,
   #[serde(skip_serializing_if = "Option::is_none")]
   issue: Option<Issue>,
   #[serde(skip_serializing_if = "Option::is_none")]

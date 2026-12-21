@@ -129,3 +129,281 @@ fn same_snapshot_for_web_and_server() {
       .contains("隊長は青葉")
   );
 }
+
+fn key(n: usize) -> String {
+  NodeKey((n as u64).to_be_bytes()).into()
+}
+
+fn node(n: usize, spec: Value) -> Value {
+  json!({"type":"block_reference","key":key(n),"ref":spec})
+}
+
+fn retrieve(
+  n: usize,
+  doc: usize,
+  kind: &str,
+  target: usize,
+) -> Value {
+  node(
+    n,
+    json!({"kind":"retrieve","document":id(doc),"target":{"kind":kind,"key":key(target)}}),
+  )
+}
+
+fn section(n: usize, children: Vec<Value>) -> Value {
+  json!({"type":"section","anchor":key(n),"heading":{"level": if n==0 {1} else {2},
+    "title":format!("見出し{n}")},"children":children})
+}
+
+fn paragraph(n: usize, value: &str) -> Value {
+  json!({"type":"paragraph","key":key(n),"children":[{"type":"text","key":key(n+1),"text":value}]})
+}
+
+fn doc(children: Vec<Value>) -> Arc<Document> {
+  Arc::new(serde_json::from_value(json!({"schema_version":11, "doc-root":section(0,children)})).unwrap())
+}
+
+fn provide(
+  session: &mut Resolver,
+  n: usize,
+  body: Arc<Document>,
+) {
+  session
+    .provide(
+      id(n),
+      Some(Source {
+        title: format!("文書{n}"),
+        body: Some(body),
+      }),
+    )
+    .unwrap();
+}
+
+#[test]
+fn repeated_ranges_are_independent_and_a_cycle_stops_only_that_branch()
+ {
+  let start = doc(vec![
+    retrieve(1, 2, "section", 10),
+    retrieve(2, 2, "section", 10),
+    section(3, vec![paragraph(4, "戻ってきた節")]),
+  ]);
+  let second = doc(vec![
+    section(
+      10,
+      vec![
+        retrieve(11, 1, "section", 3),
+        retrieve(12, 2, "section", 13),
+        paragraph(15, "循環の後"),
+      ],
+    ),
+    section(13, vec![retrieve(14, 2, "section", 10)]),
+    retrieve(17, 3, "section", 10),
+  ]);
+  let mut reader =
+    Resolver::new(id(1), "原稿".into(), start.clone());
+  assert_eq!(reader.needed(), [id(2)]);
+  provide(&mut reader, 2, second);
+  assert!(reader.needed().is_empty());
+  let view = reader.finish().unwrap();
+  assert_eq!(
+    view
+      .diagnostics
+      .iter()
+      .map(|d| (&d.issue, d.node_handle.clone()))
+      .collect::<Vec<_>>(),
+    vec![(&Issue::Cycle, key(1)), (&Issue::Cycle, key(2))]
+  );
+  let md = view.markdown(&Value::Null).unwrap();
+  assert_eq!(md.matches("戻ってきた節").count(), 3);
+  assert_eq!(md.matches("循環の後").count(), 2);
+  assert_eq!(md.matches("参照が循環しています").count(), 2);
+  assert!(
+    !view
+      .searchable_nodes()
+      .iter()
+      .any(|n| n.text == Issue::Cycle.message())
+  );
+  assert_eq!(
+    super::super::searchable_nodes(&start)
+      .iter()
+      .filter(|n| n.text == "戻ってきた節")
+      .count(),
+    1
+  );
+}
+
+#[test]
+fn preserve_rich_formula_images_from_the_original_table_and_rekey_each_copy()
+ {
+  let functions: Arc<Document> = Arc::new(
+    serde_json::from_str(include_str!(
+      "../../../tests/fixtures/functions.json"
+    ))
+    .unwrap(),
+  );
+  let copy = |n| {
+    node(
+      n,
+      json!({"kind":"retrieve", "document":id(2),
+    "target":{"kind":"table","key":"other00000A"}}),
+    )
+  };
+  let mut reader = Resolver::new(
+    id(1),
+    String::new(),
+    doc(vec![copy(1), copy(2)]),
+  );
+  assert_eq!(reader.needed(), [id(2)]);
+  provide(&mut reader, 2, functions.clone());
+  let view = reader.finish().unwrap();
+  let annotation =
+    view.annotated(AnnotatedOptions::default()).unwrap();
+  assert_eq!(annotation.images.len(), 2);
+  assert_ne!(
+    annotation.images[0].node_handle,
+    annotation.images[1].node_handle
+  );
+  for image in &annotation.images {
+    assert_eq!(
+      view.image_origin(&image.node_handle),
+      Some((id(2), "placeIcon0A".into()))
+    );
+  }
+  let md = view.markdown(&json!({})).unwrap();
+  assert_eq!(md.matches(">51<").count(), 2, "{md}");
+  assert!(!md.contains("cell_ref("));
+  assert_eq!(view.diagnostics.len(), 2);
+  let nodes = view.searchable_nodes();
+  assert_eq!(
+    nodes.iter().filter(|n| n.text == "51").count(),
+    2
+  );
+  assert!(
+    !nodes.iter().any(|n| n.text.contains("計算できません")
+      || n.text.contains("cell_ref"))
+  );
+  assert!(
+    nodes
+      .iter()
+      .any(|n| n.readings.iter().any(|(_, r)| r == "ほくこう"))
+  );
+  assert!(
+    super::super::searchable_nodes(&functions)
+      .iter()
+      .any(|n| n.text.contains("cell_ref"))
+  );
+  let root = Resolver::new(id(2), String::new(), functions)
+    .finish()
+    .unwrap();
+  let images = root
+    .annotated(AnnotatedOptions::default())
+    .unwrap()
+    .images;
+  assert_eq!(images.len(), 2);
+  assert!(
+    images.iter().all(|i| root.image_origin(&i.node_handle)
+      == Some((id(2), "placeIcon0A".into())))
+  );
+}
+
+#[test]
+fn batch_supply_is_strict_and_document_limit_is_shared_across_levels()
+ {
+  let refs = (2..=MAX_DOCUMENTS + 2)
+    .map(|n| retrieve(n, n, "section", 0))
+    .collect();
+  let mut session =
+    Resolver::new(id(1), String::new(), doc(refs));
+  assert!(session.provide(id(5), None).is_err());
+  let keys = session.needed();
+  assert_eq!(keys.len(), MAX_DOCUMENTS);
+  assert_eq!(keys, session.needed());
+  for key in keys {
+    session.provide(key, None).unwrap();
+  }
+  assert!(session.provide(id(2), None).is_err());
+  let view = session.finish().unwrap();
+  assert!(view.limited());
+  assert_eq!(
+    view.diagnostics.last().unwrap().issue,
+    Issue::Limit
+  );
+  assert!(view.sources.is_empty());
+  assert_eq!(view.searchable_nodes().len(), 1);
+}
+
+#[test]
+fn chain_ends_at_sixteen_documents_without_requesting_the_seventeenth()
+ {
+  let chain = |n| {
+    doc(vec![
+      retrieve(1, n + 1, "section", 0),
+      paragraph(2, "末尾"),
+    ])
+  };
+  let mut reader =
+    Resolver::new(id(1), String::new(), chain(1));
+  for n in 2..=MAX_DEPTH + 1 {
+    assert_eq!(reader.needed(), [id(n)]);
+    provide(&mut reader, n, chain(n));
+  }
+  assert!(reader.needed().is_empty());
+  let view = reader.finish().unwrap();
+  assert!(view.limited());
+  assert_eq!(
+    view
+      .searchable_nodes()
+      .iter()
+      .filter(|n| n.text == "末尾")
+      .count(),
+    MAX_DEPTH + 1
+  );
+}
+
+#[test]
+fn snippets_filter_original_paths_before_fetching_and_keep_sections_separate()
+ {
+  let opts = json!({"kind":"snippet","document":id(2),"mode":"sections","query":"見出し0 先","depth":2,
+    "chars":6,"lines":3,"keep_breaks":false});
+  let mut reader = Resolver::new(
+    id(1),
+    String::new(),
+    doc(vec![node(1, opts)]),
+  );
+  let mut selected = section(
+    10,
+    vec![
+      node(20, json!({"kind":"snippet","document":id(5)})),
+      retrieve(21, 3, "section", 0),
+      section(11, vec![retrieve(12, 4, "section", 0)]),
+    ],
+  );
+  selected["heading"]["title"] = json!("選択先");
+  assert_eq!(reader.needed(), [id(2)]);
+  provide(
+    &mut reader,
+    2,
+    doc(vec![
+      selected,
+      section(13, vec![retrieve(14, 6, "section", 0)]),
+    ]),
+  );
+  assert_eq!(reader.needed(), [id(3)]);
+  provide(
+    &mut reader,
+    3,
+    doc(vec![paragraph(8, "AB\nCDEFGHI")]),
+  );
+  assert!(reader.needed().is_empty());
+  let view = reader.finish().unwrap();
+  let md = view.markdown(&Value::Null).unwrap();
+  assert!(md.contains("AB CD…"), "{md}");
+  assert!(md.contains("出典"));
+  assert!(!md.contains("見出し11"));
+  assert!(
+    !view
+      .searchable_nodes()
+      .iter()
+      .any(|n| n.text.contains("出典"))
+  );
+}
