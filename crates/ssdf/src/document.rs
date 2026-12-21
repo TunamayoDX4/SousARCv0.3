@@ -4,6 +4,7 @@ mod grid_target;
 mod image;
 mod occurrences;
 pub(crate) mod plain_text;
+mod range_target;
 pub mod reference;
 pub mod resolution;
 mod table;
