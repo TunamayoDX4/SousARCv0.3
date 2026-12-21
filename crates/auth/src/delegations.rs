@@ -10,7 +10,9 @@ use crate::{
 };
 use axum::http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize};
-use sousarc_model::external::{GrantTarget, TargetKind};
+use sousarc_model::external::{
+  ExternalAccess, GrantTarget, TargetKind,
+};
 use sousarc_startup::StartupError;
 use sousarc_store::{Batch, SharedStore};
 use uuid::Uuid;
@@ -378,7 +380,7 @@ impl Auth {
   pub async fn delegated_search_user(
     &self,
     headers: &HeaderMap,
-  ) -> Result<(User, Uuid), StatusCode> {
+  ) -> Result<(ExternalAccess, Uuid), StatusCode> {
     let unauthorized = StatusCode::UNAUTHORIZED;
     let unavailable = |_| StatusCode::SERVICE_UNAVAILABLE;
     let token = only_header(headers, header::AUTHORIZATION)
@@ -410,7 +412,10 @@ impl Auth {
     .ok_or(unauthorized)?;
     let binding =
       owner.delegation.as_ref().ok_or(unauthorized)?;
-    if binding.digest != digest
+    if owner.item.kind != Kind::McpDelegation
+      || owner.item.target.kind != TargetKind::Book
+      || !owner.item.read
+      || binding.digest != digest
       || binding.issuer.process != process
       || binding.session_hash != lookup.session_hash
     {
@@ -437,16 +442,19 @@ impl Auth {
     {
       return Err(unauthorized);
     }
+    lookup.check(&mut batch);
     owner.check(&mut batch);
     session.check(&mut batch);
     account.check(&mut batch);
+    let expires_at = owner
+      .item
+      .expires_at
+      .min(lookup.expires)
+      .min(session.expires());
     if !self
       .0
       .store
-      .commit_before(
-        batch,
-        Some(owner.item.expires_at.min(session.expires())),
-      )
+      .commit_before(batch.clone(), Some(expires_at))
       .await
       .map_err(unavailable)?
     {
@@ -454,6 +462,20 @@ impl Auth {
     }
     let book = Uuid::parse_str(&owner.item.target.key)
       .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    Ok((account.value.user, book))
+    // Keep the complete credential comparison for the search's final
+    // generation check, including revocation and the issuing process.
+    let access = ExternalAccess {
+      user: account.value.user,
+      grant_id: owner.value.item.id,
+      session_name: None,
+      target: Some(owner.value.item.target),
+      read: true,
+      write: false,
+      images: false,
+      expires_at,
+      public_origin: self.public_origin().into(),
+      checks: batch.checks,
+    };
+    Ok((access, book))
   }
 }

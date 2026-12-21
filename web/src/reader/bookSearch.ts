@@ -39,7 +39,7 @@ export class BookSearchClient {
       signal.throwIfAborted()
       const methods = request.methods instanceof Map ? Object.fromEntries(request.methods) : request.methods
       const json = JSON.stringify({ ...request, methods })
-      if (book && uuid.test(book) && (workshop == null || uuid.test(workshop))
+      if (request.resolution !== 'resolved' && book && uuid.test(book) && (workshop == null || uuid.test(workshop))
           && json.length <= localRequestLimit
           && new TextEncoder().encode(json).byteLength <= localRequestLimit
           && typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined') {

@@ -135,7 +135,16 @@ fn stub(visible: Arc<AtomicBool>) -> Router {
     )
     .route(
       "/search",
-      sousarc_transport::query::json_query(async |Extension(user): Extension<User>, Json(input): Json<Value>| {
+      sousarc_transport::query::json_query(async |
+        Extension(user): Extension<User>,
+        Extension(access): Extension<ExternalAccess>,
+        Json(input): Json<Value>
+      | {
+        assert_eq!(access.user, user);
+        assert!(access.read && !access.checks.is_empty());
+        let target = access.target.unwrap();
+        assert_eq!(target.kind, sousarc_model::external::TargetKind::Book);
+        assert_eq!(target.key, input["book"]);
         Json(json!({"hits": [{"user": user.id, "input": input}], "incomplete": false}))
       }),
     )
@@ -382,6 +391,10 @@ async fn rpc_lifecycle_shapes_and_scope_errors() {
   assert_eq!(reply["result"], search_tools());
   let tool = &reply["result"]["tools"][0];
   assert_eq!(tool["name"], "search");
+  assert_eq!(
+    tool["inputSchema"]["properties"]["resolution"]["enum"],
+    json!(["source", "resolved"])
+  );
   assert!(
     tool["inputSchema"]["properties"].get("book").is_none()
   );
@@ -471,7 +484,7 @@ async fn rpc_lifecycle_shapes_and_scope_errors() {
       &app,
       mcp_post(&token),
       search_call(
-        json!({"query": "sprite", "context": context}),
+        json!({"query": "sprite", "context": context, "resolution": "resolved"}),
       ),
     )
     .await,
@@ -480,7 +493,7 @@ async fn rpc_lifecycle_shapes_and_scope_errors() {
   assert_eq!(
     reply["result"]["structuredContent"]["hits"][0],
     json!({
-      "user": "alice", "input": {"book": BOOK, "query": "sprite", "context": context}
+      "user": "alice", "input": {"book": BOOK, "query": "sprite", "context": context, "resolution": "resolved"}
     })
   );
 }
@@ -543,6 +556,39 @@ async fn mcp_matches_document_search_for_the_delegated_book() {
   )
   .await;
   assert_eq!(inaccessible.status(), StatusCode::NOT_FOUND);
+
+  // Revoke after the transport has authenticated the bearer. The final
+  // stable read must reject the captured grant even for a visible Book.
+  let service = Mcp {
+    auth: fixture.auth.clone(),
+    read,
+  };
+  let request = mcp_post(&token).body(Body::empty()).unwrap();
+  let grant =
+    service.authenticate(request.headers()).await.unwrap();
+  let revoke = browser(
+    post_json("/api/v1/auth/integrations/revoke"),
+    ALICE_TOKEN,
+  );
+  let item =
+    json!({"kind":"mcp_delegation", "id":grant.0.grant_id});
+  assert_eq!(
+    body(
+      send(&app, revoke, json!({"items":[item]}).to_string())
+        .await
+    )
+    .await,
+    json!({"revoked":1})
+  );
+  let params = json!({
+    "name":"search",
+    "arguments":{"query":"スプライト","resolution":"resolved"}
+  });
+  let error = service
+    .call(grant, serde_json::from_value(params).unwrap())
+    .await
+    .unwrap_err();
+  assert_eq!(error.0, RpcError::SEARCH_FAILED.0);
 }
 
 #[tokio::test]

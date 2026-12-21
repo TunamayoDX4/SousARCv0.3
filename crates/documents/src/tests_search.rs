@@ -9,7 +9,10 @@ use sousarc_model::{MovePage, MovePageReceipt, PagePlacement};
 use sousarc_search::{
   SearchDocument, SearchRequest, SearchResponse, VECTOR_MODEL,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+#[path = "tests_search_resolved.rs"]
+mod resolved;
 
 async fn post_search(
   app: &Router,
@@ -677,7 +680,9 @@ async fn search_budget_returns_complete_documents_before_the_cutoff()
   );
 }
 
+#[derive(Default)]
 struct BodyGate {
+  reads: AtomicUsize,
   store: Memory,
   key: Mutex<Option<String>>,
   reached: tokio::sync::Notify,
@@ -689,11 +694,12 @@ struct BodyGate {
 impl Store for BodyGate {
   async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
     let value = self.store.get(key).await?;
-    if self.key.lock().unwrap().as_deref() == Some(key)
-      && self.armed.swap(false, Ordering::SeqCst)
-    {
-      self.reached.notify_one();
-      self.resume.notified().await;
+    if self.key.lock().unwrap().as_deref() == Some(key) {
+      self.reads.fetch_add(1, Ordering::SeqCst);
+      if self.armed.swap(false, Ordering::SeqCst) {
+        self.reached.notify_one();
+        self.resume.notified().await;
+      }
     }
     Ok(value)
   }
@@ -715,11 +721,8 @@ impl Store for BodyGate {
 async fn snapshot_retries_if_a_book_is_hidden_during_body_extraction()
  {
   let gate = Arc::new(BodyGate {
-    store: Memory::default(),
-    key: Default::default(),
-    reached: Default::default(),
-    resume: Default::default(),
     armed: true.into(),
+    ..Default::default()
   });
   let store: SharedStore = gate.clone();
   let f = SearchFixture::write(&store).await;

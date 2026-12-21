@@ -124,6 +124,7 @@ pub fn search_tools() -> Value {
       "additionalProperties": false,
       "properties": {
         "query": {"type": "string"},
+        "resolution": {"enum": ["source", "resolved"], "default": "source", "description": "Use resolved to search displayed formula values and references readable within the grant. Matches belong to the document containing the reference."},
         "condition": {"anyOf": [{"$ref": "#/$defs/condition"}, {"type": "null"}]},
         "preprocess": {"enum": [null, "whitespace", "identity", "raw", "lines", "lindera"]},
         "methods": {"type": ["object", "null"], "additionalProperties": {"type": "number"}},

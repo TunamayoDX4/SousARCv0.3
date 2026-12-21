@@ -5,6 +5,7 @@ export type SearchCondition = { term: string } | { and: SearchCondition[] } | { 
 export type RelationWeights = Partial<Record<'parent' | 'child' | 'tag' | 'link', number>>
 
 export interface SearchInput {
+  resolution?: 'source' | 'resolved'
   context?: { active_documents?: string[]; anchor_page?: string | null; weights?: RelationWeights }
   query?: string
   condition?: SearchCondition

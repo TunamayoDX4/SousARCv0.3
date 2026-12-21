@@ -1,12 +1,12 @@
 use crate::{
   api::{ApiError, ApiResult, DocumentState, Owner, msgpack},
-  catalog::{Catalog, parse_key},
+  catalog::{Catalog, owner_key, parse_key},
   external::{AuthorityAccess, Generations, stable_read},
   index,
 };
 use anyhow::{Context, Result};
 use axum::{
-  Json, Router,
+  Extension, Json, Router,
   extract::{
     DefaultBodyLimit, Path, Query, State,
     rejection::{JsonRejection, QueryRejection},
@@ -25,8 +25,8 @@ use sousarc_model::{
   },
 };
 use sousarc_search::{
-  Analyzer, SearchProfile, SearchRequest, VECTOR_MODEL,
-  validate_request,
+  Analyzer, Resolution, SearchProfile, SearchRequest,
+  VECTOR_MODEL, validate_request,
 };
 use uuid::Uuid;
 
@@ -228,8 +228,9 @@ async fn compat(
 }
 
 async fn search(
-  Owner { key: owner, .. }: Owner,
+  owner: Owner,
   State(state): State<DocumentState>,
+  access: Option<Extension<ExternalAccess>>,
   request: Result<Json<SearchRequest>, JsonRejection>,
 ) -> ApiResult {
   let Json(request) = match request {
@@ -238,7 +239,20 @@ async fn search(
       return Ok(json_error(error.status(), error.body_text()));
     }
   };
-  query_search(&state, owner, request, None, None).await
+  let access = access.as_ref().map(|Extension(value)| value);
+  if let Some(access) = access {
+    if !access.read
+      || owner_key(&access.user).ok() != Some(owner.key)
+      || access.user.id != owner.id
+    {
+      return Err(ApiError(StatusCode::FORBIDDEN));
+    }
+  } else if request.resolution == Resolution::Resolved {
+    // Only legacy source callers may lack a recheckable session.
+    return Err(ApiError(StatusCode::UNAUTHORIZED));
+  }
+  query_search(&state, owner.key, request, access, None, false)
+    .await
 }
 
 #[derive(Deserialize)]
@@ -301,6 +315,7 @@ async fn external_search(
       request,
       Some(&access.grant),
       query.selection()?,
+      true,
     )
     .await
   }
@@ -332,12 +347,12 @@ async fn query_search(
   mut request: SearchRequest,
   access: Option<&ExternalAccess>,
   browse: Option<BrowseSelection>,
+  include_nodes: bool,
 ) -> ApiResult {
   let grant = access
     .and_then(|access| access.target.as_ref())
     .map(GrantScope::parse)
     .transpose()?;
-  let include_nodes = access.is_some();
   let selection = Selection::parse(
     request.workshop.as_deref(),
     request.book.as_deref(),
@@ -375,12 +390,19 @@ async fn query_search(
           owner,
           &catalog,
           rows,
-          search_bytes(state),
-          request.context.as_ref().is_some_and(|context| {
-            context.anchor_page.is_some()
-              || !context.active_documents.is_empty()
-          }),
-          include_nodes,
+          projection::Options {
+            transfer: search_bytes(state),
+            include_relations: request
+              .context
+              .as_ref()
+              .is_some_and(|context| {
+                context.anchor_page.is_some()
+                  || !context.active_documents.is_empty()
+              }),
+            include_nodes,
+            resolution: request.resolution,
+            grant,
+          },
         )
         .await?
       };
@@ -591,9 +613,13 @@ async fn book_view(
         owner,
         &catalog,
         projection::rows(&catalog, selection),
-        budget,
-        true,
-        false,
+        projection::Options {
+          transfer: budget,
+          include_relations: true,
+          include_nodes: false,
+          resolution: Resolution::Source,
+          grant: None,
+        },
       )
       .await?;
       if projection.incomplete {

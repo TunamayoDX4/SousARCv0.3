@@ -872,3 +872,26 @@ fn ruby_matches_keep_base_excerpt_and_node_identity() {
     assert_eq!(found.node_hits[0].node_handle, "line");
   }
 }
+
+#[test]
+fn resolution_defaults_to_source_and_requires_a_string() {
+  use serde_json::{from_value, json, to_value};
+  use sousarc_search::Resolution;
+  let source: SearchRequest = from_value(json!({})).unwrap();
+  assert_eq!(source.resolution, Resolution::Source);
+  for mode in ["source", "resolved"] {
+    let request: SearchRequest =
+      from_value(json!({"resolution":mode})).unwrap();
+    assert_eq!(to_value(request).unwrap()["resolution"], mode);
+  }
+  for invalid in
+    [json!(null), json!("expanded"), json!({"resolved":null})]
+  {
+    assert!(
+      from_value::<SearchRequest>(
+        json!({"resolution":invalid})
+      )
+      .is_err()
+    );
+  }
+}

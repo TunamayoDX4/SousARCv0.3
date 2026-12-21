@@ -2014,10 +2014,13 @@ async fn search_delegation_revalidates_session_and_account_generation()
     header::AUTHORIZATION,
     format!("Bearer {}", grant.token).parse().unwrap(),
   );
-  assert_eq!(
-    auth.delegated_search_user(&mcp).await.unwrap(),
-    (user.clone(), book)
-  );
+  let (access, delegated) =
+    auth.delegated_search_user(&mcp).await.unwrap();
+  assert_eq!(access.user, user);
+  assert_eq!(delegated, book);
+  assert_eq!(access.target.unwrap().key, book.to_string());
+  assert_eq!(access.expires_at, session.expires);
+  assert!(access.read && !access.write && !access.images);
   assert_eq!(
     auth.delegated_search_user(&browser).await.unwrap_err(),
     StatusCode::UNAUTHORIZED

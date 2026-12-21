@@ -21,6 +21,38 @@ pub struct SearchRequest {
   pub explain: bool,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub context: Option<SearchContext>,
+  pub resolution: Resolution,
+}
+
+/// Select the server projection before matching. Local snapshots always
+/// contain the source projection.
+#[derive(
+  Clone,
+  Copy,
+  Debug,
+  Default,
+  PartialEq,
+  Eq,
+  Serialize,
+  Deserialize,
+)]
+#[serde(rename_all = "lowercase", try_from = "String")]
+pub enum Resolution {
+  #[default]
+  Source,
+  Resolved,
+}
+
+impl TryFrom<String> for Resolution {
+  type Error = &'static str;
+
+  fn try_from(value: String) -> Result<Self, Self::Error> {
+    match value.as_str() {
+      "source" => Ok(Self::Source),
+      "resolved" => Ok(Self::Resolved),
+      _ => Err("unknown search resolution"),
+    }
+  }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
