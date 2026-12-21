@@ -416,7 +416,7 @@ impl Operation {
 struct PreparedBody {
   document: Document,
   packed: Vec<u8>,
-  from_v9: bool,
+  input_version: u8,
 }
 
 impl PreparedBody {
@@ -424,7 +424,7 @@ impl PreparedBody {
     document: Document,
     limit: usize,
   ) -> Result<Self, ApiError> {
-    let from_v9 = document.schema_version() == 9;
+    let input_version = document.schema_version();
     let document = document.into_current();
     if sousarc_ssdf::encode(&document)?.len() > limit {
       return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
@@ -433,24 +433,24 @@ impl PreparedBody {
     Ok(Self {
       document,
       packed,
-      from_v9,
+      input_version,
     })
   }
 }
 
-// A full replacement may omit links to inherit authored references.
+// Omission inherits each list independently. An explicit [] clears it.
 fn patch_body(
   replacement: Option<Arc<PreparedBody>>,
   previous: Option<&Document>,
   links: Option<Vec<DocumentLink>>,
   inherit_links: bool,
+  inherit_exports: bool,
   title: &str,
   limit: usize,
 ) -> Result<Option<Arc<PreparedBody>>, ApiError> {
-  // An old client cannot express function cells. Never accept a legacy
-  // whole-body replacement over a v10 document, even at the latest revision.
-  if replacement.as_ref().is_some_and(|b| b.from_v9)
-    && previous.is_some_and(|doc| doc.schema_version() >= 10)
+  // Compare the submitted version before v9 promotion, after replay checks.
+  if let (Some(input), Some(saved)) = (&replacement, previous)
+    && input.input_version < saved.schema_version()
   {
     return Err(ApiError(StatusCode::BAD_REQUEST));
   }
@@ -458,21 +458,35 @@ fn patch_body(
     let saved = previous?.explicit_links();
     (inherit_links && !saved.is_empty()).then(|| saved.to_vec())
   });
-  let Some(links) = links else {
+  let exports = previous
+    .filter(|_| inherit_exports)
+    .map(Document::exports)
+    .filter(|items| !items.is_empty());
+  if links.is_none() && exports.is_none() {
     return Ok(replacement);
-  };
+  }
   let mut document = match replacement
     .as_ref()
     .map(|body| &body.document)
     .or(previous)
   {
     Some(body) => body.clone(),
-    None if links.is_empty() => return Ok(None),
+    None if links.as_ref().is_none_or(Vec::is_empty) => {
+      return Ok(None);
+    }
     None => Document::empty_with_title(title)?,
   };
-  document
-    .set_explicit_links(links)
-    .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
+  if let Some(links) = links {
+    document
+      .set_explicit_links(links)
+      .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
+  }
+  if let Some(exports) = exports {
+    // The replacement may have deleted or split an exported range.
+    document
+      .set_exports(exports.to_vec())
+      .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
+  }
   Ok(Some(Arc::new(PreparedBody::new(document, limit)?)))
 }
 
@@ -633,6 +647,8 @@ impl Editor {
       .body
       .as_ref()
       .is_some_and(|b| !b.has_explicit_links());
+    let inherit_exports =
+      change.body.as_ref().is_some_and(|b| !b.has_exports());
     let mut replacement = None;
     loop {
       let mut attempt = WriteAttempt::load(
@@ -745,6 +761,7 @@ impl Editor {
                   previous.as_ref(),
                   links,
                   inherit_links,
+                  inherit_exports,
                   &next_row.entry.title,
                   limit,
                 )?,

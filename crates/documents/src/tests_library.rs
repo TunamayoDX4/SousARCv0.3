@@ -521,11 +521,15 @@ async fn verify_transfers<F: Future<Output = SharedStore>>(
     .as_str()
     .unwrap()
     .to_owned();
-  let linked = from_mock(&book.key, &serde_json::to_vec(&json!({"schema_version":10,"doc-root":{"type":"section","heading":{"level":1,"title":"saved heading"},"children":[
+  let export = Uuid::now_v7();
+  let linked = from_mock(&book.key, &serde_json::to_vec(&json!({"schema_version":11,"doc-root":{"type":"section","heading":{"level":1,"title":"saved heading"},"children":[
     {"type":"paragraph","children":[
       {"type":"link","href":format!("sarcdoc:{}#{anchor}",money.key),"children":[{"type":"text","text":"internal"}]},
       {"type":"link","href":format!("sarcdoc:{}",peer.key),"children":[{"type":"text","text":"outside"}]}
-    ]}
+    ]},
+    {"type":"block_reference","ref":{"kind":"import","document":money.key,"export_id":export}},
+    {"type":"block_reference","ref":{"kind":"snippet","document":peer.key}},
+    {"type":"block_reference","ref":{"kind":"index","document":book.key}}
   ]}})).unwrap()).unwrap();
   let overview = |key: &str| {
     format!(
@@ -600,6 +604,10 @@ async fn verify_transfers<F: Future<Output = SharedStore>>(
   );
   expected["doc-root"]["children"][0]["children"][0]["href"] =
     json!(format!("sarcdoc:{}#{anchor}", copy_money.key));
+  expected["doc-root"]["children"][1]["ref"]["document"] =
+    json!(copy_money.key);
+  expected["doc-root"]["children"][3]["ref"]["document"] =
+    json!(copied.key);
   assert_eq!(
     serde_json::to_value(copy_snapshot.body).unwrap(),
     expected

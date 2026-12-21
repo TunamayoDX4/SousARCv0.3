@@ -1062,3 +1062,132 @@ async fn v9_promotes_only_on_body_writes_and_old_retries_cannot_erase_functions(
   .await;
   assert_eq!(created.body, Some(legacy.into_current()));
 }
+
+pub(super) fn reference_body(
+  source: &str,
+  export: Uuid,
+) -> serde_json::Value {
+  json!({
+    "schema_version":11,
+    "metadata":{
+      "links":[{"href":format!("sarcdoc:{source}")}],
+      "exports":[{"id":export,"name":"範囲","target":{
+        "kind":"blocks","parent":"AAAAAAAAAAA","keys":["AAAAAAAAAAE"]
+      }}]
+    },
+    "doc-root":{
+      "type":"section","anchor":"AAAAAAAAAAA","heading":{"level":1,"title":"原文"},
+      "children":[
+        {"type":"paragraph","key":"AAAAAAAAAAE","children":[]},
+        {"type":"block_reference","key":"AAAAAAAAAAI",
+         "ref":{"kind":"import","document":source,"export_id":export}},
+        {"type":"block_reference","key":"AAAAAAAAAAM","ref":{"kind":"index"}}
+      ]
+    }
+  })
+}
+
+#[tokio::test]
+async fn v11_writes_inherit_lists_independently_and_revalidate_ranges()
+ {
+  let store: SharedStore = Arc::new(Memory::default());
+  let owner = user("writer");
+  seed_sprites(&store, &owner, MAX_BYTES).await.unwrap();
+  let app = writer_app(&store, MAX_BYTES);
+  let create_page = async |data: &serde_json::Value| {
+    post(&app, "/pages", Some(&owner), data).await
+  };
+  let original =
+    reference_body(&Uuid::now_v7().to_string(), Uuid::now_v7());
+  let create = json!({"request_id":"create","parent_key":BOOK,"title":"新規","body":original});
+  let created: SaveReceipt =
+    msgpack(create_page(&create).await).await;
+  let path = format!("/documents/{}/edit", created.entry.key);
+  let save = async |id: &str,
+                    base: &str,
+                    body: &serde_json::Value| {
+    let data =
+      json!({"request_id":id,"base_revision":base,"body":body});
+    post(&app, &path, Some(&owner), &data).await
+  };
+  let snapshot = || async {
+    let data: EditSnapshot<Document> =
+      msgpack(get(&app, &path, Some(&owner)).await).await;
+    json!(data.body)
+  };
+  assert_eq!(snapshot().await, original);
+  let mut body = original.clone();
+  body.as_object_mut().unwrap().remove("metadata");
+  body["doc-root"]["heading"]["title"] = json!("改題");
+  let saved: SaveReceipt =
+    msgpack(save("inherit", &created.revision, &body).await)
+      .await;
+  assert_eq!(
+    snapshot().await["metadata"],
+    original["metadata"]
+  );
+
+  let mut invalid = body.clone();
+  invalid["doc-root"]["children"][0]["key"] =
+    json!("AAAAAAAAAAQ");
+  invalid["metadata"] = json!({"links":[]});
+  assert_eq!(
+    save("missing", &saved.revision, &invalid)
+      .await
+      .status(),
+    StatusCode::BAD_REQUEST
+  );
+  let mut clear_links = body.clone();
+  clear_links["metadata"] = json!({"links":[]});
+  let cleared: SaveReceipt =
+    msgpack(save("links", &saved.revision, &clear_links).await)
+      .await;
+  assert_eq!(
+    snapshot().await["metadata"],
+    json!({"links":[],"exports":original["metadata"]["exports"]})
+  );
+
+  body["metadata"] =
+    json!({"links":original["metadata"]["links"]});
+  let restored: SaveReceipt =
+    msgpack(save("restore", &cleared.revision, &body).await)
+      .await;
+  invalid["metadata"] = json!({"exports":[]});
+  let done: SaveReceipt =
+    msgpack(save("clear", &restored.revision, &invalid).await)
+      .await;
+  let mut expected = invalid.clone();
+  expected["metadata"]["links"] =
+    original["metadata"]["links"].clone();
+  assert_eq!(snapshot().await, expected);
+  let retry: SaveReceipt =
+    msgpack(create_page(&create).await).await;
+  assert_eq!(retry, created);
+  for field in ["exports", "reference"] {
+    let mut changed = create.clone();
+    if field == "exports" {
+      changed["body"]["metadata"]["exports"][0]["name"] =
+        json!("変更");
+    } else {
+      changed["body"]["doc-root"]["children"][1]["ref"]["export_id"] =
+        json!(Uuid::now_v7());
+    }
+    assert_eq!(
+      create_page(&changed).await.status(),
+      StatusCode::CONFLICT
+    );
+  }
+  for version in [9, 10] {
+    let mut old = json!(sample_body("旧版"));
+    old["schema_version"] = json!(version);
+    assert_eq!(
+      save("older", &done.revision, &old).await.status(),
+      StatusCode::BAD_REQUEST
+    );
+  }
+  let title = change(&done.revision, Some("表題"), None);
+  let _: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &title).await)
+      .await;
+  assert_eq!(snapshot().await, expected);
+}

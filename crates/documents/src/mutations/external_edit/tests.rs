@@ -1419,3 +1419,76 @@ async fn replacing_function_cells_retains_identity_and_rejects_malformed_batches
     &json!({"type":"table_cell","key":key,"children":[]})
   );
 }
+
+#[tokio::test]
+async fn node_edits_promote_on_first_reference_and_keep_v11_after_removal()
+ {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let old = json!({"request_id":"old","base_revision":"0","body":f.doc});
+  let receipt = f.patch(&old).await;
+  assert_eq!(receipt.0, StatusCode::OK);
+  let anchor = &f.doc["doc-root"]["anchor"];
+  let reference =
+    json!({"kind":"snippet","document":f.other.key});
+  let insert = json!({"request_id":"insert","base_revision":"1","operations":[{
+    "op":"insert","target":anchor,"position":"last_child",
+    "node":{"type":"quote","children":[{"type":"block_reference","ref":reference}]}
+  }]});
+  let edited = f.edit(&insert).await;
+  assert_eq!(edited.0, StatusCode::OK, "{edited:?}");
+  let stored = f.stored().await;
+  let node = &stored["doc-root"]["children"][1]["children"][0];
+  assert_eq!(stored["schema_version"], 11);
+  assert_eq!(node["ref"], reference);
+  assert_eq!(f.patch(&old).await, receipt);
+  assert_eq!(f.edit(&insert).await, edited);
+  let downgrade = json!({"request_id":"downgrade","base_revision":"2","body":f.doc});
+  assert_eq!(
+    f.patch(&downgrade).await.0,
+    StatusCode::BAD_REQUEST
+  );
+  assert_eq!(f.stored().await, stored);
+
+  let replace = json!({"request_id":"replace","base_revision":"2","operations":[{
+    "op":"replace","target":node["key"],"node":{"type":"paragraph","children":[]}
+  }]});
+  assert_eq!(f.edit(&replace).await.0, StatusCode::OK);
+  let replaced = f.stored().await;
+  assert_eq!(replaced["schema_version"], 11);
+  assert_eq!(
+    replaced["doc-root"]["children"][1]["children"][0]["key"],
+    node["key"]
+  );
+}
+
+#[tokio::test]
+async fn external_link_patch_keeps_exports_and_invalid_subtree_is_atomic()
+ {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let mut body =
+    editor::reference_body(&f.other.key, Uuid::now_v7());
+  let save = json!({"request_id":"save","base_revision":"0","body":body});
+  assert_eq!(f.patch(&save).await.0, StatusCode::OK);
+  let clear = json!({"request_id":"clear","base_revision":"1","links":[]});
+  assert_eq!(f.patch(&clear).await.0, StatusCode::OK);
+  body["metadata"]["links"] = json!([]);
+  assert_eq!(f.stored().await, body);
+  let mut root = body["doc-root"].clone();
+  root["children"] = json!([]);
+  let replace = json!({"request_id":"bad","base_revision":"2","operations":[{
+    "op":"replace","target":root["anchor"],"node":root
+  }]});
+  assert_eq!(f.edit(&replace).await.0, StatusCode::BAD_REQUEST);
+  assert_eq!(f.stored().await, body);
+  let links = json!([{"href":format!("sarcdoc:{}",f.tag.key)}]);
+  let mut omitted = body.clone();
+  omitted.as_object_mut().unwrap().remove("metadata");
+  let patch = json!({"request_id":"both","base_revision":"2","links":links,"body":omitted});
+  assert_eq!(f.patch(&patch).await.0, StatusCode::OK);
+  body["metadata"]["links"] = links;
+  assert_eq!(f.stored().await, body);
+}

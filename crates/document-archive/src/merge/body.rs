@@ -17,6 +17,10 @@ use std::{
 pub(super) struct Body<T> {
   metadata: T,
   root: Block<T>,
+  // Pre-v11 comparison bases have only the original metadata digest.
+  // Preserve its encoding and track exports separately by document-local ID.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  exports: Option<Vec<(String, T)>>,
 }
 
 #[derive(
@@ -37,12 +41,31 @@ pub(super) fn snapshot(
 impl Body<Value> {
   fn read(doc: &Document) -> Result<Self> {
     let mut value = serde_json::to_value(doc)?;
+    let mut metadata = value
+      .get_mut("metadata")
+      .map(Value::take)
+      .unwrap_or_default();
+    let exports = if let Some(map) = metadata.as_object_mut()
+      && let Some(Value::Array(items)) = map.remove("exports")
+    {
+      if map.is_empty() {
+        metadata = Value::Null;
+      }
+      Some(
+        doc
+          .exports()
+          .iter()
+          .zip(items)
+          .map(|(export, item)| (export.id.clone(), item))
+          .collect(),
+      )
+    } else {
+      None
+    };
     Ok(Self {
-      metadata: value
-        .get_mut("metadata")
-        .map(Value::take)
-        .unwrap_or_default(),
+      metadata,
       root: Block::read(value["doc-root"].take())?,
+      exports,
     })
   }
 
@@ -50,6 +73,16 @@ impl Body<Value> {
     Ok(Body {
       metadata: hash(&self.metadata)?,
       root: self.root.snapshot()?,
+      exports: self
+        .exports
+        .as_ref()
+        .map(|items| {
+          items
+            .iter()
+            .map(|(id, item)| Ok((id.clone(), hash(item)?)))
+            .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?,
     })
   }
 
@@ -58,6 +91,11 @@ impl Body<Value> {
     value["doc-root"] = self.root.into_value();
     if !self.metadata.is_null() {
       value["metadata"] = self.metadata;
+    }
+    if let Some(items) = self.exports {
+      value["metadata"]["exports"] = Value::Array(
+        items.into_iter().map(|(_, item)| item).collect(),
+      );
     }
     // Recheck document-wide invariants such as unique inline keys
     // and table identifiers, even when every input block was valid.
@@ -138,6 +176,7 @@ impl Block<Value> {
       Some("section") => "見出し",
       Some("paragraph") => "段落",
       Some("table") => "表",
+      Some("block_reference") => "参照",
       Some("image") => "画像",
       Some("code_block") => "コード",
       Some("quote") => "引用",
@@ -196,6 +235,10 @@ fn text(fields: &Value) -> Cow<'_, str> {
       _ => {}
     }
   }
+  if let Some(spec) = fields.get("ref") {
+    // Only the authored specification is available in an archive.
+    return Cow::Owned(spec.to_string());
+  }
   let mut output = String::new();
   append(fields, &mut output);
   Cow::Owned(output)
@@ -227,14 +270,22 @@ impl Merge<'_> {
       left.schema_version().max(right.schema_version());
     let left = Body::read(left)?;
     let right = Body::read(right)?;
-    let metadata = self.field(
-      "body.metadata",
-      "本文のリンク",
-      old.metadata,
-      &left.metadata,
-      &right.metadata,
-      text,
-    )?;
+    let exports = self.exports(old, &left, &right)?;
+    let metadata = if version >= 11
+      && right.metadata.get("links").is_none()
+      && left.metadata.get("links").is_some()
+    {
+      left.metadata.clone()
+    } else {
+      self.field(
+        "body.metadata",
+        "本文のリンク",
+        old.metadata,
+        &left.metadata,
+        &right.metadata,
+        text,
+      )?
+    };
     let (base, left, right) =
       (&old.root, &left.root, &right.root);
     let root = if base.key != left.key
@@ -258,7 +309,78 @@ impl Merge<'_> {
     } else {
       self.block(base, left, right)?
     };
-    Body { metadata, root }.validate(version).map(Some)
+    Body {
+      metadata,
+      root,
+      exports,
+    }
+    .validate(version)
+    .map(Some)
+  }
+
+  fn exports(
+    &mut self,
+    base: &Body<Hash>,
+    left: &Body<Value>,
+    right: &Body<Value>,
+  ) -> Result<Option<Vec<(String, Value)>>> {
+    let Some(incoming) = &right.exports else {
+      return Ok(left.exports.clone());
+    };
+    let current = left.exports.as_deref().unwrap_or_default();
+    fn keys<T>(items: &[(String, T)]) -> Vec<&str> {
+      items.iter().map(|(id, _)| id.as_str()).collect()
+    }
+    let old = base.exports.as_deref().unwrap_or_default();
+    let order = order::merge(
+      &keys(old),
+      &keys(current),
+      &keys(incoming),
+      || {
+        self.conflict(
+          "exports.order".into(),
+          "輸出の並び順".into(),
+          "",
+          "",
+        )
+      },
+    );
+    fn index<T>(items: &[(String, T)]) -> BTreeMap<&str, &T> {
+      items
+        .iter()
+        .map(|(id, item)| (id.as_str(), item))
+        .collect()
+    }
+    let old = index(old);
+    let current = index(current);
+    let incoming = index(incoming);
+    let absent = hash(&Value::Null)?;
+    // Keep conflict order and the diff budget independent of order choices.
+    let mut result = BTreeMap::new();
+    for &id in current.keys().chain(
+      incoming.keys().filter(|id| !current.contains_key(*id)),
+    ) {
+      let item = self.field(
+        &format!("export:{id}"),
+        &format!("輸出（{id}）"),
+        old.get(id).map_or(absent, |&&digest| digest),
+        current.get(id).copied().unwrap_or(&Value::Null),
+        incoming.get(id).copied().unwrap_or(&Value::Null),
+        |value| Cow::Owned(value.to_string()),
+      )?;
+      if !item.is_null() {
+        result.insert(id, item);
+      }
+    }
+    Ok(Some(
+      order
+        .keys
+        .into_iter()
+        .filter_map(|id| {
+          result.remove(id).map(|item| (id.to_owned(), item))
+        })
+        .collect(),
+    ))
   }
 
   fn block(

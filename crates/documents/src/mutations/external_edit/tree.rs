@@ -74,6 +74,12 @@ fn children_mut(node: &mut Value) -> Option<&mut Vec<Value>> {
   node.pointer_mut(pointer)?.as_array_mut()
 }
 
+fn has_reference(node: &Value) -> bool {
+  node["type"] == "block_reference"
+    || children(node)
+      .is_some_and(|nodes| nodes.iter().any(has_reference))
+}
+
 fn visit_keys(node: &Value, keys: &mut HashSet<String>) {
   if let Some(key) = identity(node) {
     keys.insert(key.to_owned());
@@ -347,7 +353,6 @@ pub(in crate::mutations) fn edit_body(
 ) -> Result<(Document, NodeKeys), ApiError> {
   let mut body = serde_json::to_value(document)
     .context("project validated SSDF for editing")?;
-  body["schema_version"] = sousarc_ssdf::SCHEMA_VERSION.into();
   let root = &mut body["doc-root"];
   let mut ids = Identities {
     allocated: HashSet::new(),
@@ -360,6 +365,11 @@ pub(in crate::mutations) fn edit_body(
   let mut live = HashSet::new();
   visit_keys(root, &mut live);
   ids.resolve_links(root, key, &live)?;
+  // Promote legacy bodies on edit, and use v11 for the first reference.
+  // Removing the last reference must never downgrade an existing v11 body.
+  let version = if has_reference(root) { 11 } else { 10 };
+  body["schema_version"] =
+    document.schema_version().max(version).into();
   let document =
     serde_json::from_value(body).map_err(|_| invalid())?;
   Ok((document, ids.temps))

@@ -63,10 +63,32 @@ impl Fixture {
       .await
       .unwrap();
 
+    let mut archive = self.download(MONEY).await;
+    let page = archive.entries.remove(0);
+    assert_eq!(
+      page.body.as_ref().unwrap().explicit_links()[0].href,
+      format!("sarcdoc:{MONEY}")
+    );
+    page
+  }
+
+  async fn save_money(&self, revision: &str, body: &Value) {
+    let data = json!({"request_id":revision,"base_revision":revision,"body":body});
+    let res = post(
+      &self.routes,
+      &format!("/documents/{MONEY}/edit"),
+      Some(&self.owner),
+      &data,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+  }
+
+  async fn download(&self, key: &str) -> Archive {
     let ticket = self
       .send(
         "/document-downloads",
-        json!({"key": MONEY, "format":"ssdf"}),
+        json!({"key": key, "format":"ssdf"}),
         StatusCode::OK,
       )
       .await;
@@ -79,14 +101,7 @@ impl Fixture {
       to_bytes(res.into_body(), MAX_BYTES).await.unwrap();
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(&bytes).unwrap();
-    let mut archive =
-      codec::read(&mut file, MAX_BYTES, MAX_BYTES).unwrap();
-    let page = archive.entries.remove(0);
-    assert_eq!(
-      page.body.as_ref().unwrap().explicit_links()[0].href,
-      format!("sarcdoc:{MONEY}")
-    );
-    page
+    codec::read(&mut file, MAX_BYTES, MAX_BYTES).unwrap()
   }
 
   async fn publish(&self, url: &str, plan: &Value) -> Value {
@@ -282,4 +297,137 @@ async fn tag_only_merge_keeps_v9_and_content_changes_promote_or_remove_it()
       body.map(Document::into_current)
     );
   }
+}
+
+#[tokio::test]
+async fn standalone_and_subtree_archives_redirect_only_included_documents()
+ {
+  let export = Uuid::now_v7();
+  for root in [MONEY, CULTURE] {
+    let f = Fixture::new().await;
+    let mut body = editor::reference_body(MONEY, export);
+    let children =
+      body["doc-root"]["children"].as_array_mut().unwrap();
+    children.push(json!({"type":"block_reference","key":"AAAAAAAAAAQ",
+      "ref":{"kind":"retrieve","document":CULTURE,"target":{"kind":"section","key":SECTION}}}));
+    children.push(
+      json!({"type":"block_reference","key":"AAAAAAAAAAU",
+      "ref":{"kind":"snippet","document":BOOK}}),
+    );
+    f.save_money("0", &body).await;
+    let archive = f.download(root).await;
+    let find = |key: &str| {
+      archive.entries.iter().find(|row| row.entry.key == key)
+    };
+    assert_eq!(json!(find(MONEY).unwrap().body), body);
+    assert_eq!(find(CULTURE).is_some(), root == CULTURE);
+    assert!(find(BOOK).is_none());
+    assert!(archive.images.is_empty());
+
+    let url = f.upload(payload(archive.entries)).await;
+    let plan = f.prepare(&url, Some(MONEY), json!([])).await;
+    let items = plan["items"].as_array().unwrap();
+    let copied = |source: &str| {
+      items
+        .iter()
+        .find(|row| row["source"] == source)
+        .unwrap()
+    };
+    let key = copied(MONEY)["entry"]["key"].as_str().unwrap();
+    assert_ne!(key, MONEY);
+    let mut expected = editor::reference_body(key, export);
+    let mut retrieve = body["doc-root"]["children"][3].clone();
+    if root == CULTURE {
+      let parent = &copied(CULTURE)["entry"]["key"];
+      assert_ne!(parent, CULTURE);
+      retrieve["ref"]["document"] = parent.clone();
+    }
+    let children =
+      expected["doc-root"]["children"].as_array_mut().unwrap();
+    children.push(retrieve);
+    children.push(body["doc-root"]["children"][4].clone());
+    assert_eq!(copied(MONEY)["result"]["body"], expected);
+    f.publish(&url, &plan).await;
+    assert_eq!(json!(f.snapshot(key).await.body), expected);
+    assert_eq!(json!(f.snapshot(MONEY).await.body), body);
+  }
+}
+
+#[tokio::test]
+async fn v10_archive_can_merge_with_v11_but_cannot_replace_it()
+{
+  let f = Fixture::new().await;
+  let mut original =
+    editor::reference_body(MONEY, Uuid::now_v7());
+  let mut old = original.clone();
+  old["schema_version"] = json!(10);
+  old["metadata"]
+    .as_object_mut()
+    .unwrap()
+    .remove("exports");
+  old["doc-root"]["children"]
+    .as_array_mut()
+    .unwrap()
+    .truncate(1);
+  f.save_money("0", &old).await;
+  let mut page = f.download(MONEY).await.entries.remove(0);
+  f.save_money("1", &original).await;
+  old["doc-root"]["heading"]["title"] = json!("旧版からの改題");
+  page.body = Some(serde_json::from_value(old).unwrap());
+  let url = f.upload(payload(vec![page])).await;
+  f.send(
+    &format!("{url}/preview"),
+    json!({"workshop_key":f.workshop,"target_key":CULTURE,
+      "decisions":[{"source":MONEY,"action":"replace"}]}),
+    StatusCode::BAD_REQUEST,
+  )
+  .await;
+  let plan = f.prepare(&url, Some(CULTURE), json!([])).await;
+  original["doc-root"]["heading"]["title"] =
+    json!("旧版からの改題");
+  assert_eq!(plan["items"][0]["result"]["body"], original);
+  f.publish(&url, &plan).await;
+  assert_eq!(json!(f.snapshot(MONEY).await.body), original);
+}
+
+#[tokio::test]
+async fn v11_archive_replace_validates_inherited_exports_before_apply()
+ {
+  let f = Fixture::new().await;
+  let original = editor::reference_body(MONEY, Uuid::now_v7());
+  f.save_money("0", &original).await;
+  let page = f.download(MONEY).await.entries.remove(0);
+  let upload = async |body: &Value| {
+    let mut input = page.clone();
+    input.body =
+      Some(serde_json::from_value(body.clone()).unwrap());
+    f.upload(payload(vec![input])).await
+  };
+  let replace = json!([{"source":MONEY,"action":"replace"}]);
+  let mut body = original.clone();
+  body["metadata"] = json!({"links":[]});
+  let url = upload(&body).await;
+  let plan =
+    f.prepare(&url, Some(CULTURE), replace.clone()).await;
+  assert_eq!(plan["items"][0]["incoming"]["body"], body);
+  assert_eq!(
+    plan["items"][0]["result"]["body"]["metadata"],
+    json!({"links":[],"exports":original["metadata"]["exports"]})
+  );
+
+  body["doc-root"]["children"][0]["key"] = json!("AAAAAAAAAAQ");
+  let url = upload(&body).await;
+  f.send(
+    &format!("{url}/preview"),
+    json!({"workshop_key":f.workshop,"target_key":CULTURE,"decisions":replace}),
+    StatusCode::BAD_REQUEST
+  ).await;
+  assert_eq!(json!(f.snapshot(MONEY).await.body), original);
+  body["metadata"] = json!({"exports":[]});
+  let url = upload(&body).await;
+  let plan = f.prepare(&url, Some(CULTURE), replace).await;
+  f.publish(&url, &plan).await;
+  body["metadata"]["links"] =
+    original["metadata"]["links"].clone();
+  assert_eq!(json!(f.snapshot(MONEY).await.body), body);
 }

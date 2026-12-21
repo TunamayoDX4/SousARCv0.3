@@ -295,7 +295,11 @@ impl Library<'_> {
       .await?
       .map(|doc| doc.into_current());
     if let Some(doc) = &mut body {
-      doc.remap_links(&plan.keys)?;
+      doc.remap_references(
+        &plan.keys,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+      )?;
     }
     let limit = self.editor.max_bytes;
     let ns = self.ns;

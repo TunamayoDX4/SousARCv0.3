@@ -568,3 +568,100 @@ fn formula_edits_merge_with_v9_text_and_keep_conflicting_sources_visible()
   assert!(diff.contains('2') && diff.contains('3'));
   assert!(!diff.contains("language_version"));
 }
+
+const EXPORT_A: &str = "01900123-4567-7000-8000-000000000001";
+const EXPORT_B: &str = "01900123-4567-7000-8000-000000000002";
+
+fn exported() -> Content {
+  edit(paragraphs("ab"), |v| {
+    v["schema_version"] = json!(11);
+    v["metadata"] = json!({"exports":[
+      {"id":EXPORT_A,"name":"甲","target":{"kind":"heading","key":"AAAAAAAAAAE"}},
+      {"id":EXPORT_B,"name":"乙","target":{"kind":"blocks","parent":"AAAAAAAAAAE","keys":["bAAAAAAAAAA"]}}
+    ]});
+  })
+}
+
+#[test]
+fn export_changes_merge_by_id_independently_of_links() {
+  let base = exported();
+  let left = |v: &mut Value| {
+    v["metadata"]["links"] =
+      json!([{"href":format!("sarcdoc:{EXPORT_A}")}]);
+    v["metadata"]["exports"][0]["name"] = json!("改名");
+  };
+  let right = |v: &mut Value| {
+    v["metadata"]["exports"][1]["target"]["keys"] =
+      json!(["aAAAAAAAAAA", "bAAAAAAAAAA"]);
+  };
+  auto(
+    &base,
+    &edit(base.clone(), left),
+    &edit(base.clone(), right),
+    &edit(base.clone(), |v| {
+      left(v);
+      right(v);
+    }),
+  );
+  let saved =
+    serde_json::to_string(&baseline(&base).unwrap()).unwrap();
+  assert!(!saved.contains('甲'));
+  let old =
+    serde_json::to_value(baseline(&paragraphs("ab")).unwrap())
+      .unwrap();
+  assert!(old["body"].get("exports").is_none());
+  let _: Base = serde_json::from_value(old).unwrap();
+}
+
+#[test]
+fn replacing_an_export_by_name_cannot_redirect_an_import() {
+  let base = edit(exported(), |v| {
+    v["doc-root"]["children"].as_array_mut().unwrap().push(json!({
+      "type":"block_reference","key":"RAAAAAAAAAA",
+      "ref":{"kind":"import","document":EXPORT_B,"export_id":EXPORT_A}
+    }));
+  });
+  let incoming = edit(base.clone(), |v| {
+    v["metadata"]["exports"][0]["id"] =
+      json!("01900123-4567-7000-8000-000000000003");
+  });
+  auto(&base, &base, &incoming, &incoming);
+  let change = |name: &str| {
+    edit(base.clone(), |v| {
+      v["metadata"]["exports"][0]["name"] = json!(name)
+    })
+  };
+  let conflict = manual(
+    &base,
+    &change("空"),
+    &change("海"),
+    &format!("export:{EXPORT_A}"),
+  );
+  assert!(!conflict.diff.is_empty());
+  let reference = |id: &str| {
+    edit(base.clone(), |v| {
+      v["doc-root"]["children"][2]["ref"]["export_id"] =
+        json!(id)
+    })
+  };
+  let conflict = manual(
+    &base,
+    &reference(EXPORT_B),
+    &reference("01900123-4567-7000-8000-000000000003"),
+    "block:RAAAAAAAAAA",
+  );
+  assert!(!conflict.diff.is_empty());
+}
+
+#[test]
+fn merging_a_new_export_with_deleted_target_fails_validation() {
+  let base = paragraphs("ab");
+  let current = paragraphs("a");
+  let result = resolve(
+    &baseline(&base).unwrap(),
+    &current,
+    &exported(),
+    &BTreeMap::new(),
+  );
+  assert!(result.is_err());
+}

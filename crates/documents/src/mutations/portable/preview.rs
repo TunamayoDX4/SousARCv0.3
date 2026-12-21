@@ -3,6 +3,7 @@ mod write;
 
 use super::*;
 use placement::Placement;
+use sousarc_ssdf::Document;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -336,17 +337,7 @@ fn compare(
   } else {
     Action::Conflict
   };
-  // A legacy full replacement cannot represent existing function cells.
-  if action == Action::Replace
-    && let Some(stored) =
-      current.as_ref().and_then(|c| c.body.as_ref())
-    && let Some(uploaded) = &incoming.body
-    && stored.schema_version() >= 10
-    && uploaded.schema_version() == 9
-  {
-    return Err(INVALID);
-  }
-  let result = match action {
+  let mut result = match action {
     Action::Add | Action::Replace => Some(incoming.clone()),
     Action::Copy => Some(Content {
       title: entry.title.clone(),
@@ -373,6 +364,20 @@ fn compare(
       Some(result)
     }
   };
+  if matches!(action, Action::Replace | Action::Merge)
+    && let Some(stored) =
+      current.as_ref().and_then(|c| c.body.as_ref())
+    && let Some(next) =
+      result.as_mut().and_then(|c| c.body.as_mut())
+  {
+    // A merge with no common body can also select an entire older body.
+    if next.schema_version() < stored.schema_version() {
+      return Err(INVALID);
+    }
+    if next.schema_version() >= 11 {
+      inherit_metadata(stored, next)?;
+    }
+  }
   if let Some(content) = &result {
     entry.title.clone_from(&content.title);
   }
@@ -393,4 +398,33 @@ fn compare(
     },
     resolved,
   ))
+}
+
+// Document's slice accessors treat [] and omission alike. Check the wire
+// fields only for a potential omission, keeping the incoming preview intact.
+fn inherit_metadata(
+  stored: &Document,
+  next: &mut Document,
+) -> Result<()> {
+  let links = next.explicit_links().is_empty()
+    && !stored.explicit_links().is_empty();
+  let exports =
+    next.exports().is_empty() && !stored.exports().is_empty();
+  if !links && !exports {
+    return Ok(());
+  }
+  let value =
+    serde_json::to_value(&*next).map_err(|_| INVALID)?;
+  let metadata = &value["metadata"];
+  if links && metadata.get("links").is_none() {
+    next
+      .set_explicit_links(stored.explicit_links().to_vec())
+      .map_err(|_| INVALID)?;
+  }
+  if exports && metadata.get("exports").is_none() {
+    next
+      .set_exports(stored.exports().to_vec())
+      .map_err(|_| INVALID)?;
+  }
+  Ok(())
 }
