@@ -9,6 +9,7 @@ pub(super) struct Content {
   pub nodes: Vec<Inline>,
   pub document: Uuid,
   pub anchor: String,
+  pub range_parent: Option<String>,
 }
 
 pub(super) struct Values<'a> {
@@ -267,6 +268,15 @@ impl<'a> Values<'a> {
       nodes,
       document,
       anchor,
+      // The legacy reader can omit keys other than sections and tables.
+      range_parent: match target {
+        Target::Range { parent, .. }
+          if doc.schema_version() >= 11 =>
+        {
+          Some(parent.clone())
+        }
+        _ => None,
+      },
     })
   }
 }

@@ -12,10 +12,11 @@ export function editorHeadingAnchor(root: HTMLElement, element: Element): string
   return readAnchor('#' + section.getAttribute('data-anchor'))
 }
 
-export function scrollEditorAnchor(surface: HTMLElement, anchor: string): 'hidden' | 'missing' | 'scrolled' {
+export function scrollEditorAnchor(surface: HTMLElement, anchor: string, original?: Node | null): 'hidden' | 'missing' | 'scrolled' {
   if (!surface.isConnected || !surface.getClientRects().length) return 'hidden'
   const value = readAnchor('#' + anchor)
-  const target = value && surface.querySelector(`:is(section.reader-section, .reader-table, .editor-reference > .reference-view)[data-anchor="${value}"]`)
+  const target = value && (surface.querySelector(`:is(section.reader-section, .reader-table, .editor-reference > .reference-view)[data-anchor="${value}"]`)
+    ?? (original && original instanceof HTMLElement && surface.contains(original) ? original : null))
   if (!target) return 'missing'
   if (target.getClientRects?.().length === 0) return 'hidden'
   target.scrollIntoView({ block: 'start', inline: 'nearest' })

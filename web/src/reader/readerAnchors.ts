@@ -1,7 +1,9 @@
 const disclosure = 'details:is(.reader-section-content, .reader-collapse)'
 
 export function revealReaderAnchor(pane: HTMLElement, anchor: string, bodySearch = false) {
-  const destination = pane.querySelector<HTMLElement>(`.reader-content [data-anchor="${CSS.escape(anchor)}"]`)
+  const key = CSS.escape(anchor)
+  const destination = pane.querySelector<HTMLElement>(`.reader-content [data-anchor="${key}"]`)
+    ?? pane.querySelector<HTMLElement>(`.reader-content [data-source-key="${key}"]`)
   if (!destination) return null
 
   for (let parent = destination.parentElement; parent && parent !== pane; parent = parent.parentElement) {

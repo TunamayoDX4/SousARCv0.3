@@ -88,12 +88,14 @@ function Table({ node, root }: { node: Extract<BlockNode<boolean>, { type: 'tabl
       {owners.map(({ cell, col, rowspan, colspan }) => {
         const spans = { rowSpan: rowspan, colSpan: colspan }
         if (cell.type === 'table_cell' && isTableHeader(position, row, col)) {
-          return <th key={col} id={headerId(row, col)} {...spans} scope={position === 'first_row' ? 'col' : 'row'}>
+          return <th key={col} id={headerId(row, col)} {...spans} scope={position === 'first_row' ? 'col' : 'row'}
+            data-source-key={root?.inspectable ? cell.key : undefined}>
             {renderInline(cell.children, root?.reference)}
           </th>
         }
         const header = headerAt(layout, position, row, col)
         return <td key={col} {...spans} headers={header && headerId(header.row, header.col)}
+          data-source-key={root?.inspectable && cell.type === 'table_cell' ? cell.key : undefined}
           data-anchor={root?.inspectable && cell.type === 'function_cell' ? cell.key : undefined}>
           {cell.type === 'function_cell' ? <CalculatedCell cellKey={cell.key} /> : renderInline(cell.children, root?.reference)}
         </td>
@@ -138,7 +140,7 @@ function renderBlock(node: BlockNode<boolean>, root?: Root): ReactNode {
         </section>
       )
     }
-    case 'paragraph': return <p>{renderInline(node.children, root?.reference)}</p>
+    case 'paragraph': return <p data-source-key={root?.inspectable ? node.key : undefined}>{renderInline(node.children, root?.reference)}</p>
     case 'image': return <DocumentImage settings={node} />
     case 'code_block': return <CodeBlock language={node.language} text={node.text} />
     case 'horizontal_rule': return <hr />

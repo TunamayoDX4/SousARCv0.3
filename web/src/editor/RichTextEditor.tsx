@@ -193,8 +193,8 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
         result = !view || inspection.revision !== savedRevision ? 'missing'
           : selectInspectionAnchor(view, anchorRequest.anchor, inspection)
       } else {
-        if (view) revealEditorAnchor(view, anchorRequest.anchor, anchorRequest.bodySearch)
-        result = scrollEditorAnchor(surface, anchorRequest.anchor)
+        const pos = view && revealEditorAnchor(view, anchorRequest.anchor, anchorRequest.bodySearch)
+        result = scrollEditorAnchor(surface, anchorRequest.anchor, pos === undefined ? null : view?.nodeDOM(pos))
       }
       if (result === 'hidden') return false
       handledAnchor.current = anchorRequest

@@ -260,23 +260,22 @@ export function atFoldedHeadingEnd(state: EditorState) {
     frameKey.getState(state)?.closed.has(cursor.before(-1)) === true
 }
 
-export function revealEditorAnchor(view: EditorView, anchor: string, bodySearch = false): void {
+export function revealEditorAnchor(view: EditorView, anchor: string, bodySearch = false) {
   if (!readAnchor('#' + anchor) || view.isDestroyed) return
   const { state } = view
   const folded = frameKey.getState(state)?.closed
-  if (!folded?.size) return
   let target: number | undefined
   state.doc.descendants((node, pos) => {
     if (target !== undefined) return false
-    const reference = node.type.name === 'block_reference' || node.type.name === 'inline_reference'
-    if (reference ? node.attrs.key === anchor
+    const keyed = ['block_reference', 'inline_reference', 'paragraph', 'table_header', 'table_cell', 'function_cell'].includes(node.type.name)
+    if (keyed ? node.attrs.key === anchor
       : (isSection(node) || node.type.name === 'table') && node.attrs.anchor === anchor) {
       target = pos
       return false
     }
     return true
   })
-  if (target === undefined) return
+  if (target === undefined || !folded?.size) return target
   const $pos = state.doc.resolve(target)
   const closed = new Set(folded)
   for (let depth = 1; depth <= $pos.depth; depth++) closed.delete($pos.before(depth))
@@ -293,4 +292,5 @@ export function revealEditorAnchor(view: EditorView, anchor: string, bodySearch 
     }
   }
   if (closed.size !== folded.size) view.dispatch(state.tr.setMeta(frameKey, closed).setMeta('addToHistory', false))
+  return target
 }

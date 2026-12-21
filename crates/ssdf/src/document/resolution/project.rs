@@ -521,7 +521,11 @@ impl<'a> Render<'a> {
             anchor: Some(content.anchor.clone()),
           };
           view.document = Some(content.document);
-          view.anchor = Some(content.anchor);
+          // A browser can reveal the exact source inside a closed frame.
+          // Public provenance keeps the section or table anchor above.
+          view.anchor = Some(
+            content.range_parent.unwrap_or(content.anchor),
+          );
           if let Some(first) = nodes.first() {
             let first =
               super::super::external::inline_key(first);

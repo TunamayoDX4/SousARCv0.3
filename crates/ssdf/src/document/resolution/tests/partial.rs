@@ -85,6 +85,7 @@ fn selection_matches_in_native_and_web_and_stale_text_disappears()
     serde_json::to_value(preview.step().unwrap().results)
       .unwrap();
   assert_eq!(results[key(3)]["inlines"][0]["text"], "👨‍👩‍👦風");
+  assert_eq!(results[key(3)]["anchor"], key(5));
   for replacement in
     ["東👨‍👩‍👦風の町", "北👨‍👩‍👦風の町北👨‍👩‍👦風の町", "北"]
   {
