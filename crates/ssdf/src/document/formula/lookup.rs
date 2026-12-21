@@ -1,8 +1,55 @@
-//! Locate matching coordinates before evaluating the result cell.
-use super::{Check, Run, Search, Slot};
+//! Incremental indexes over the successfully read prefix of each search line.
+use super::{Axis, Check, NodeKey, Run, Search, Slot};
+use std::collections::HashMap;
+
+mod trie;
 
 #[derive(Default)]
-pub(super) struct Indexes {}
+pub(super) struct Indexes {
+  lines: HashMap<(NodeKey, Axis, i64), Line>,
+}
+
+#[derive(Default)]
+struct Line {
+  trie: trie::Trie,
+  next: i64,
+  usage: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Hit {
+  pos: i64,
+  // Maximum dependency depth through this position, excluding the caller.
+  usage: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Matches {
+  first: Option<Hit>,
+  second: Option<Hit>,
+}
+
+impl Matches {
+  // A merged owner consumes [hit.pos, end). Two coordinates suffice even
+  // when its value is shared by thousands of positions.
+  fn record(&mut self, hit: Hit, end: i64) {
+    if self.first.is_none() {
+      self.first = Some(hit);
+      if hit.pos + 1 < end {
+        self.second = Some(Hit {
+          pos: hit.pos + 1,
+          ..hit
+        });
+      }
+    } else if self.second.is_none() {
+      self.second = Some(hit);
+    }
+  }
+
+  fn stop(self, unique: bool) -> Option<Hit> {
+    if unique { self.second } else { self.first }
+  }
+}
 
 impl<'a> Run<'a> {
   pub(super) fn lookup(
@@ -10,38 +57,74 @@ impl<'a> Run<'a> {
     q: Search,
     depth: &mut usize,
   ) -> Check<Option<Slot<'a>>> {
-    let mut found = None;
-    for pos in 0..self.tables[&q.table].count(q.axis) {
-      let slot = self.tables[&q.table].along(
-        q.axis,
-        pos,
-        q.find,
-        &mut self.budget,
-      )?;
+    let key = (q.table, q.axis, q.find);
+    let count = self.tables[&q.table].count(q.axis);
+    self.budget.step(1)?;
+    let line = self.lookups.lines.entry(key).or_default();
+    let mut found =
+      line.trie.find(&q.term, q.prefix, &mut self.budget)?;
+    let mut pos = line.next;
+    let mut usage = line.usage;
+
+    // A previous query may have gone further than this one needs.
+    let stop = found.stop(q.unique);
+    self.reuse_depth(
+      stop.map_or(usage, |hit| hit.usage),
+      depth,
+    )?;
+    if stop.is_some() || pos == count {
+      self.metrics.lookup_hits += 1;
+    }
+
+    while pos < count && found.stop(q.unique).is_none() {
+      self.budget.step(1)?;
+      let grid = &self.tables[&q.table];
+      let slot =
+        grid.along(q.axis, pos, q.find, &mut self.budget)?;
+      let end = grid.index(slot, q.axis)
+        + match q.axis {
+          Axis::Row => slot.height,
+          Axis::Column => slot.width,
+        };
+
+      // Leave next at this owner across read. A nested search can finish
+      // from earlier hits, but trying to extend this line must read the
+      // same active cell and trigger Run's cycle check before insertion.
+      let (value, used) =
+        self.read(slot).map_err(|e| e.message)?;
       self.metrics.candidates += 1;
-      let text =
-        self.dependency(slot, depth)?.text(&mut self.budget)?;
+      let text = value.text(&mut self.budget)?;
+      usage = usage.max(used);
+      *depth = (*depth).max(used + 1);
+      let hit = Hit { pos, usage };
       self
         .budget
         .step(1 + text.len().min(q.term.len()) / 64)?;
-      if if q.prefix {
+      let matches = if q.prefix {
         text.starts_with(q.term.as_ref())
       } else {
         text == q.term
-      } {
-        if found.replace(pos).is_some() {
-          return Err("検索に一致する位置が複数あります");
-        }
-        if !q.unique {
-          break;
-        }
+      };
+      if matches {
+        found.record(hit, end);
       }
+      let line = self.lookups.lines.get_mut(&key).unwrap();
+      debug_assert_eq!(line.next, pos);
+      line.trie.insert(text, hit, end, &mut self.budget)?;
+      line.next = end;
+      line.usage = usage;
+      pos = end;
+    }
+
+    if q.unique && found.second.is_some() {
+      return Err("検索に一致する位置が複数あります");
     }
     found
-      .map(|pos| {
+      .first
+      .map(|hit| {
         self.tables[&q.table].along(
           q.axis,
-          pos,
+          hit.pos,
           q.result,
           &mut self.budget,
         )
