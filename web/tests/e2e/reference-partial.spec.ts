@@ -33,7 +33,8 @@ test('段落とセルで同じ合計を読み、再取得と輸出解除に応�
   const paragraph = ref(page, 'inline0000A')
   const linkedCell = ref(page, 'lookup0000A')
   const result = reader(page).getByRole('cell').last()
-  await expect(paragraph).toContainText('72')
+  await expect(paragraph).toHaveText('72')
+  await expect(reader(page).getByText('合計は72です。', { exact: true })).toBeVisible()
   await expect(linkedCell).toContainText('72')
   await expect(result).toHaveText('73')
   const updated: EditableBody = JSON.parse(JSON.stringify(source).replace('"text":"24"', '"text":"25"'))
@@ -151,6 +152,7 @@ test('Book の健全性で未参照の式を検出し、修復後に再検査す
   const item = modal.getByRole('listitem').filter({ hasText: 'broken0000A' })
   await expect(item).toContainText('計算エラー')
   await expect(item).toContainText(money.title)
+  await expect(item.getByRole('button', { name: '元の式を開く' })).toHaveCount(0)
   table.body.rows[0].cols.pop()
   await replaceBody(page, money.key, body)
   await button(modal, '再検査').click()
@@ -288,3 +290,49 @@ for (const row of [false, true]) {
     expect(JSON.stringify(saved)).not.toContain('total(')
   })
 }
+
+test('展開検索から折りたたみ内の文中参照を開き、元表から挿入位置に戻る', async ({ page, library: _ }) => {
+  const { source, reader: body } = await seedLinkedInputs(page)
+  source.metadata!.exports![0].target = { kind: 'cell', table: 'people0000A', key: 'Cell000014A' }
+  const first = body['doc-root'].children[0]
+  if (first.type !== 'paragraph') throw new Error('paragraph')
+  first.children = [first.children[1]]
+  body['doc-root'].children = [{ type: 'collapse', key: nodeKey(), title: '役職', default_close: true, children: [first] }]
+  await replaceBody(page, life.key, source)
+  await replaceBody(page, money.key, body)
+  await page.getByRole('button', { name: /^詳細検索/ }).click()
+  const search = page.getByRole('dialog', { name: '詳細検索' })
+  await search.getByRole('radio', { name: /現在のBook/ }).check()
+  await search.getByRole('searchbox').fill('Leader')
+  await search.getByRole('checkbox', { name: '参照を展開して検索' }).check()
+  await button(search, '検索する').click()
+  const hits = page.getByRole('region', { name: '検索結果' })
+  await hits.getByRole('button', { name: new RegExp(money.title) }).click()
+  const value = ref(page, 'inline0000A')
+  await expect(value).toBeInViewport()
+  await expect(value).toContainText('Leader')
+  await button(value, '元を開く').click()
+  await expect(article(page, life.title).locator('[data-anchor="people0000A"]')).toBeInViewport()
+  await button(page, '参照の挿入位置へ戻る').click()
+  await expect(value).toBeInViewport()
+  await expect(value).toContainText('Leader')
+})
+
+test('文中参照の計算エラーから別文書の元の式へ移動する', async ({ page, library: _ }) => {
+  const { source } = await seedLinkedInputs(page)
+  const report = source['doc-root'].children[1]
+  if (report.type !== 'table') throw new Error('table')
+  const total = report.body.rows[2].cols[0]
+  if (total.type !== 'function_cell') throw new Error('formula')
+  total.formula.source = '1 / 0'
+  await replaceBody(page, life.key, source)
+  await button(page, '参照の健全性').click()
+  const modal = page.getByRole('dialog', { name: '参照の健全性' })
+  const item = modal.getByRole('listitem').filter({ hasText: 'inline0000A' })
+  await expect(item).toContainText(money.title)
+  await expect(item).toContainText(life.title)
+  await button(item, '元の式を開く').click()
+  const cell = article(page, life.title).locator('[data-anchor="totalCell0A"]')
+  await expect(cell).toBeFocused()
+  await expect(cell).toBeInViewport()
+})

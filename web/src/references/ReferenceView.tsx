@@ -170,10 +170,20 @@ function Reference({ node, preview, onStatus }: Props) {
     <Container className={preview ? 'reference-content reader-content' : 'reference-content'} role={status === 'error' ? 'status' : undefined}>{content}</Container>
     {!preview && status !== 'pending' && (inline || !local || status === 'error') && <Container className="reference-actions">
       {status === 'ready' && source && context.onDocumentLink && ref.kind !== 'snippet' &&
-        <button type="button" className="reference-link" title={result?.title} onClick={() => follow(source, result?.anchor ?? null)}>
-          元を開く{!inline && result?.title && `（${result.title}）`}
+        <button type="button" className="reference-link" aria-label={inline ? '元を開く' : undefined}
+          title={inline ? '元を開く' + (result?.title ? `（${result.title}）` : '') : result?.title}
+          onClick={() => follow(source, result?.anchor ?? null)}>
+          {inline ? <svg aria-hidden="true" viewBox="0 0 20 20">
+            <path d="M9 4H4v12h12v-5M10 10l7-7m-6 0h6v6" />
+          </svg> : <>元を開く{result?.title && `（${result.title}）`}</>}
         </button>}
-      <button type="button" onClick={context.retry}>再取得</button>
+      {inline && status === 'ready'
+        ? <button type="button" title="再取得" aria-label="再取得" onClick={context.retry}>
+            <svg aria-hidden="true" viewBox="0 0 20 20">
+              <path d="M16 8a6.5 6.5 0 1 0 .1 4M16 3v5h-5" />
+            </svg>
+          </button>
+        : <button type="button" onClick={context.retry}>再取得</button>}
     </Container>}
   </Container>
 }

@@ -27,13 +27,37 @@
   display: inline-flex;
   max-inline-size: 100%;
   user-select: none;
-  gap: .4em;
+  gap: .1em;
   margin: 0;
-  margin-inline-start: .45em;
+  margin-inline-start: .2em;
   font-size: .78em;
-  vertical-align: baseline;
+  vertical-align: middle;
 }
 .reference-inline .reference-actions button { font: inherit; }
+.reference-inline .reference-actions button[aria-label] {
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: .2rem;
+  padding: 0;
+  inline-size: 1.35rem;
+  block-size: 1.35rem;
+  background: transparent;
+  color: var(--green);
+  cursor: pointer;
+}
+.reference-inline .reference-actions button[aria-label]:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--green) 14%, var(--surface));
+}
+.reference-inline .reference-actions svg {
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
 .editor-reference.editor-reference-inline {
   display: inline;
   inline-size: auto;

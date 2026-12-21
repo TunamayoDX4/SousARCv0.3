@@ -225,7 +225,7 @@ export function InspectionDialog(props: Props) {
             <strong className="inspection-category" data-category={item.category}>{categoryLabels[item.category]} ・ {kindLabels[item.kind]}</strong>
             <p>{item.message}</p>
             <LocationActions location={item} open={navigate} label="問題箇所" />
-            {item.source && <div className="inspection-source">
+            {item.source && (item.source.document !== item.document || item.source.cell !== item.key) && <div className="inspection-source">
               <span>計算の修正先（元の式）</span>
               <LocationActions location={formulaLocation(item)!} open={navigate} label="元の式" />
             </div>}
