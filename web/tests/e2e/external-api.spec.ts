@@ -7,7 +7,7 @@ import type { LibraryCommand, LibraryResult } from '../../src/reader/libraryApi.
 import type { DocumentDescriptions, DocumentHeader, EditableBody, Entry, Hit, SaveReceipt, TableCell } from '../../src/reader/types.ts'
 import { account, button, chooseAccountAction, heading, userMenuButton, userOptions } from './auth-helpers.ts'
 import { book, life, money, owner, read, snapshot, test as libraryTest, wire } from './editor-library.ts'
-import { displayNumber, expression, seedReferences, sourceText } from './reference-library.ts'
+import { displayNumber, expression, replaceBody, seedReferences, sourceText } from './reference-library.ts'
 
 const api = '/api/v1'
 const external = api + '/external'
@@ -976,6 +976,39 @@ for (const maximum of [2, 12]) {
     })
   })
 }
+
+test('折りたたみの外に表示する出典だけを展開した annotated に含める', async ({ page, client, library }) => {
+  const { imported, retrieved, destination } = await seedReferences(page, life.key, false)
+  const host = destination['doc-root'].children[1]
+  if (host.type !== 'section') throw new Error('expected a section')
+  const [visible, hidden] = host.children
+  const missing = 'Q000000009A'
+  destination['doc-root'].children = [visible, {
+    type: 'collapse', key: 'Q000000008A', default_close: false, title: '追記',
+    children: [hidden, { type: 'block_reference', key: missing, ref: {
+      kind: 'index', document: '01900123-4567-7000-8000-000000000099',
+    } }],
+  }]
+  await replaceBody(page, money.key, destination)
+  const grant = await issue(page, library.url, 'folded', bookTarget)
+  const headers = bearer(grant.token)
+  const { handle } = await resolve(client, headers, { key: money.key })
+  const { rpc } = mcpCalls(client)
+  type View = { sources: { node_handle: string }[]; diagnostics: { node_handle: string; issue: string }[]
+    collapses: { omitted: boolean }[] }
+  for (const expanded of [false, true]) {
+    const params = { resolution: 'resolved', format: 'annotated', ...(expanded && { expand_collapses: true }) }
+    const view = await json<View>(await client.get(documentPath(handle) + '/export', { headers, params }))
+    expect(view.collapses[0].omitted).toBe(!expanded)
+    expect(view.sources.map(source => source.node_handle)).toEqual(expanded ? [imported, retrieved] : [imported])
+    expect(view.diagnostics).toEqual(expanded ? [{ node_handle: missing, issue: 'unavailable' }] : [])
+    const { result } = await rpc<ToolReply<View>>(grant.token, 'tools/call', {
+      name: 'get_document', arguments: { ...params, handle },
+    })
+    expect(result!.structuredContent.sources).toEqual(view.sources)
+    expect(result!.structuredContent.diagnostics).toEqual(view.diagnostics)
+  }
+})
 
 test('展開指定でだけ別の本の語と関数の表示値を利用し、文書取得と検索で委任範囲を守る', async ({ page, client, library }) => {
   const origin = library.url
