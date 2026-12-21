@@ -41,6 +41,7 @@ Web版では、ログインした利用者が自分のWorkShopで文書を閲覧
 | [関数セルとSSDF v10](function-cells.md) | 同じ文書の表を参照して計算する。式の原文を保存し、編集中の下書きや閲覧中の文書から再計算する。[検証結果](verification.md#function-cells) |
 | [文書参照と目次・SSDF v11](document-references.md) | 参照タブの輸出・輸入・取寄・目次・スニペット。閲覧画面は WASM、明示した検索・REST・MCP はサーバーで展開する。[負荷の計測](reference-cost.md) ・ [検証結果](verification.md#document-references) |
 | [表の検索・集計とSSDF v12](table-functions.md) | 一致した行・列の値を取得し、行・列・矩形を集計する。検索語や範囲を表から選んで挿入できる。[負荷の比較](table-function-cost.md) ・ [配備と回帰試験](verification.md#table-function-review) |
+| [表と本文の部分参照・SSDF v13](reference-v13.md) | [行・矩形・実セル・文字範囲の選択](document-references.md#表と本文の一部を使う)、通常セルからの再計算、参照元と Book の健全性。[統合試験](verification.md#reference-v13) |
 | [表の編集とSSDF v9](table-v9.md) | 表のID・表示名・説明と見出し位置を設定できる。結合・行列操作に対応し、セル内に文字とインライン画像を配置できる。詳細検索で「表」を選ぶと表のメタデータを検索できる。 |
 | 閲覧タブ | 「＋」で空のタブを開き、それぞれのタブで文書や検索結果を読み比べられる。タブ名をドラッグして順番を変え、本文の四辺に落とすと左右・上下に分割できる。再読み込みすると配置と読み位置を復元する。左ナビは開閉でき、デスクトップでは幅も調整できる。[操作手順](run.md#文書をタブで読み比べる) |
 | 検索 | 検索窓とMCPで文書と節を検索できる。開いている文書や指定した起点に近い候補を、親子・タグ・内部リンクの重みに応じて上位に出せる。[検索APIと辞書](search.md) |
@@ -114,7 +115,7 @@ Pageの親の変更と末尾への移動には `POST /api/v1/workshops/{key}/tre
 
 移動先のBook内でIDが重複する場合は、子孫を含む移動全体を取り消し、409の `conflicts` に重複したIDを返す。画面で移動に失敗したときはJavaScriptコンソールで原因を確認できる。IDの重複とBook Local Tagの一時停止は、ブラウザの `sousarc-tree-move-notice` イベントでも通知する。
 
-SSDFは `schema_version` と `doc-root` を持つ。v9〜v12 を読み取り、新規作成と本文保存は [v10](function-cells.md#保存復元) を基本とする。[輸出・参照](document-references.md)には v11 以上、[式言語2](table-functions.md)には v12 を使い、保存済みの本文版を下げない。旧v1〜v8は[起動前に変換](run.md#ssdf-v9-への移行)する。表では[属性・設定と行列データ](table-v9.md)を分ける。文書の[明示リンク](external-api.md#周辺関係の取得)は引き続き `metadata.links` に保存する。
+SSDFは `schema_version` と `doc-root` を持つ。v9〜v13 を読み取り、新規作成と本文保存は [v10](function-cells.md#保存復元) を基本とする。[輸出・参照](document-references.md)には v11 以上、[式言語2](table-functions.md)には v12 以上、[部分参照](reference-v13.md)には v13 を使い、保存済みの本文版を下げない。旧v1〜v8は[起動前に変換](run.md#ssdf-v9-への移行)する。表では[属性・設定と行列データ](table-v9.md)を分ける。文書の[明示リンク](external-api.md#周辺関係の取得)は引き続き `metadata.links` に保存する。
 
 セクションの `anchor` と表の `header.metadata.key` をリンク先にする。ノードに割り当てた64bitキーはBase64URL文字列で渡し、ブラウザの数値変換を避ける。本文保存は名前付きMessagePackをZstd圧縮し、転送は展開したMessagePack。設定の展開後上限は既定128MiBで、投入・取得・保存・再索引で共用する。WASMが共有型で受信値をデコードし、型付きノードをReactが描画する。画面切替・ログアウト後は古い応答を破棄する。[作成・更新API](editor.md#共通契約)
 

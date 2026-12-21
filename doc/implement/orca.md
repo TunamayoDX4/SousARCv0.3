@@ -1,5 +1,29 @@
 # Orca Run 台帳
 
+<a id="reference-v13"></a>
+## 部分参照、参照元と Book 一括検査（2026年12月21日）
+
+Run `run_e56116d99d82`。親の基点は `461a56a90f325c14caf50c70f8f04bcf43bd06ad`。全12件ともローカルの独立したスレッドと子 Worktree を使用。起動記録の指定値と実効値はすべて一致し、エージェントは `codex`、モデルと推論強度は表のとおり。Worktree ID は `ad7a6911-a6fc-4ba9-bcdf-7c045e2e8410::/work/orca/workspaces/sousarc-v0.3/` に各行の名前を続ける。
+
+親は[保存と表示の契約](reference-v13.md)と共通型、式の入力インターフェースを先に確定した。表と文字範囲を取り込んだ後、親で原文の展開、表関数、検索と WASM の共通経路をつないだ。保存・検査・編集の各担当にその版を渡し、画面と独立した回帰試験を順に統合した。
+
+| 担当・子 Worktree | Task / Dispatch | 指定・実効モデルと推論強度 | 基点 | 子の受入版 | 親への取込版 |
+| --- | --- | --- | --- | --- | --- |
+| 表の行・矩形と実セル `ref-grid-e561` | `task_b90ffe75e1e1` / `ctx_a8d4a533a8be` | `gpt-6.3-astra` / high | `3e08e5da7de20a3de8a727bf25c4e13668c24fe1` | `513cf1c1936dc2240d912394be3923350363b019` | `38348b07921647e6a6910fb7045e9dd04ba17ff9` |
+| 参照元照会 `ref-usages-e561` | `task_63a6d97712c8` / `ctx_2a5fce93c0c8` | `gpt-6.3-astra` / high | `3e08e5da7de20a3de8a727bf25c4e13668c24fe1` | `94d826b18277326eb4afc3c5566ae093f7bd3a50` | `f0b288e28f486db8847ba83aa0d54543d7f6c2d3` |
+| 本文範囲の照合と抽出 `ref-range-e561` | `task_dd852613ebd4` / `ctx_54ff7302c97c` | `gpt-6.3-astra` / xhigh | `3e08e5da7de20a3de8a727bf25c4e13668c24fe1` | `96400f09c7da1c2f09b12addd27d667332272a45` | `4a2b0c57a18ff4ef7d5ba010f885756cbb62c137` |
+| 式の入力と見出し検索 `ref-formula-e561` | `task_bb9dbc5fa51d` / `ctx_9ce457774070` | `gpt-6.3-astra` / xhigh | `45418d31fab8b3e1a9f5ab922cf0c2e42e177e49` | `c4031eedd9e66cf6a87990424d7641a4486d2e87` | `24ef81274cda96edbd99b59d3c033f8ca92631bd` |
+| 保存・複製・転送 `ref-storage-e561` | `task_b104084590d7` / `ctx_d4c3fd350116` | `gpt-6.3-astra` / high | `9c52c71f6edd2ed9af798d306c561f63010cb031` | `e2c980ca3801aaaf2abeb61365ab8ff742cdf331` | `6dd87d208a5fbd6d6471602dd3bb1e5c6c123931` |
+| Book 一括検査 `ref-health-e561` | `task_b2e2d4070f46` / `ctx_ac4727af550a` | `gpt-6.3-astra` / high | `8631df40eefa44f2248862b13ad959a794a04f80` | `8fea199f0b2ea9713bd41640005c6d2f6d835326` | `d0887a73c9fae3a96e18ebaf5010aea686460ab6` |
+| 編集と範囲の追従 `ref-editor-e561` | `task_58609619bbdf` / `ctx_5fc3e2198f42` | `gpt-6.3-astra` / xhigh | `9c52c71f6edd2ed9af798d306c561f63010cb031` | `9e95d7bfaea7e91e99924205fdfe4794a60aef9e` | `12c1363916ffc4018b1628602215a1fc97a56e10` |
+| 照会・検査の表示と移動 `ref-inspector-e561` | `task_c69ffdd4a979` / `ctx_f8f4c65b92e6` | `gpt-6.2-sol` / high | `12c1363916ffc4018b1628602215a1fc97a56e10` | `65958d83bfccb708d6ca6631ca9b153f16828f39` | `19f56c98706c8643fd820a5e52b674a2d263dcc7` |
+| 原文と表の範囲選択 `ref-picker-e561` | `task_240dfd33e0ab` / `ctx_666ec77e3a91` | `gpt-6.2-sol` / high | `12c1363916ffc4018b1628602215a1fc97a56e10` | `6ad287b764b4b9c5420c285ab0e8f9dd19f3de98` | `118ece4bb7993530b2c8329ed47bc704f2628134` |
+| 表示・試算・取得版の共有 `ref-viewer-e561` | `task_d26ec38abfdf` / `ctx_e431bbaf94a6` | `gpt-6.3-astra` / xhigh | `6dd87d208a5fbd6d6471602dd3bb1e5c6c123931` | `d2b8b0731aa8a6d56fb278d1a6572eac6a6fbbd0` | `b63cdc45805d29cf2a60bc80d5837ddc0ed85773` |
+| 式を使う展開と検索の検証 `ref-audit-e561` | `task_213b91e80898` / `ctx_02166f62d6b1` | `gpt-6.3-astra` / high | `19f56c98706c8643fd820a5e52b674a2d263dcc7` | `1faed209df85fc5ca7d65c1b91c7895d1722cfa8` | `d1b8cdfaf1fd98add311d764b909b9091714f035` |
+| 貼り付け・履歴の検証 `ref-roundtrip-e561` | `task_e8d332f49b8e` / `ctx_6b2a4b37b377` | `gpt-6.2-sol` / high | `118ece4bb7993530b2c8329ed47bc704f2628134` | `5e82d83ca7aef2385c743936b44856d76cc9fb53` | `05f5af402d15642c29905d6cf66bdac97f985500` |
+
+親では編集画面の参照元と文中表示を組み合わせ、原文の関数セルへの移動と、読み取り専用の原文だけを全選択する操作を修正した。子の地図は取り込まず、統合したソースと試験から親の地図を生成。[保存・表示・転送・両ストレージでの検証記録](verification.md#reference-v13)
+
 <a id="table-function-review"></a>
 ## 表関数の不具合調査と配備試験（2026年12月21日）
 

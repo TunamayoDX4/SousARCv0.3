@@ -1,6 +1,6 @@
 # 文書の参照と目次
 
-[使用例](#人物設定を第一章で使う) ・ [実装の分担](#実装の分担) ・ [処理時間と転送量](reference-cost.md) ・ [修正と検証結果](verification.md#reference-review) ・ [v0.2 との比較](../research/v02-to-v03/references.md#v02-から採用した範囲)
+[使用例](#人物設定を第一章で使う) ・ [実装の分担](#実装の分担) ・ [処理時間と転送量](reference-cost.md) ・ [部分参照の検証](verification.md#reference-v13) ・ [従来の参照の検証](verification.md#reference-review) ・ [v0.2 との比較](../research/v02-to-v03/references.md#v02-から採用した範囲)
 
 ## 対象とする操作
 
