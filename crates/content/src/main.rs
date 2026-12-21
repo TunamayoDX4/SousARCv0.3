@@ -630,6 +630,10 @@ fn router(layout: &Layout, up: Upstream) -> Router {
       sousarc_transport::query::json_query(proxy),
     )
     .route(
+      "/api/v1/reference-usages",
+      sousarc_transport::query::json_query(proxy),
+    )
+    .route(
       "/api/v1/search",
       sousarc_transport::query::get_and_json_query(
         proxy,
@@ -714,19 +718,37 @@ mod tests {
 
   #[tokio::test]
   async fn reference_sources_forwards_browser_query_only() {
+    forwards_query_only(
+      "/api/v1/reference-sources",
+      r#"{"keys":[],"check":{}}"#,
+    )
+    .await;
+  }
+
+  #[tokio::test]
+  async fn reference_usages_forwards_browser_query_only() {
+    forwards_query_only(
+      "/api/v1/reference-usages",
+      r#"{"document":"01900123-4567-7000-8000-000000000001"}"#,
+    )
+    .await;
+  }
+
+  async fn forwards_query_only(
+    path: &'static str,
+    data: &'static str,
+  ) {
     use tower::ServiceExt;
-    const PATH: &str = "/api/v1/reference-sources";
-    const DATA: &str = r#"{"keys":[],"check":{}}"#;
     let listener =
       tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap();
     let up = test_upstream(listener.local_addr().unwrap()).0;
     let server = tokio::spawn(async move {
-      let app =
-        Router::new().fallback(|req: Request| async move {
+      let app = Router::new().fallback(
+        move |req: Request| async move {
           assert_eq!(req.method(), Method::QUERY);
-          assert_eq!(req.uri().path(), PATH);
+          assert_eq!(req.uri().path(), path);
           assert_eq!(
             req.headers()[header::COOKIE],
             "session=test"
@@ -745,13 +767,14 @@ mod tests {
           );
           assert_eq!(
             to_bytes(req.into_body(), 1024).await.unwrap(),
-            DATA
+            data
           );
           (
             StatusCode::CONFLICT,
             axum::Json(serde_json::json!({})),
           )
-        });
+        },
+      );
       axum::serve(listener, app).await.unwrap();
     });
     let dir = tempfile::tempdir().unwrap();
@@ -764,14 +787,14 @@ mod tests {
       (Method::QUERY, StatusCode::CONFLICT),
     ] {
       let req = Request::builder()
-        .uri(PATH)
+        .uri(path)
         .method(method)
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::COOKIE, "session=test")
         .header(header::ORIGIN, "https://example.test")
         .header("x-sousarc-csrf", "1")
         .header(header::AUTHORIZATION, "Bearer unused")
-        .body(Body::from(DATA))
+        .body(Body::from(data))
         .unwrap();
       let response = app.clone().oneshot(req).await.unwrap();
       assert_eq!(response.status(), status);

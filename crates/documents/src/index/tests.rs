@@ -207,12 +207,12 @@ async fn backfill_and_reader_resolution_follow_the_current_catalog()
         })?,
       ),
       (ns.working_body(source), pack(&body)?),
-      (stamp.clone(), b"4".to_vec()),
+      (stamp.clone(), b"5".to_vec()),
     ],
   )
   .await?;
   ensure_current(&store, owner, 100_000).await?;
-  assert_eq!(store.get(&stamp).await?, Some(b"5".to_vec()));
+  assert_eq!(store.get(&stamp).await?, Some(b"6".to_vec()));
   let mut grant = ExternalAccess {
     images: false,
     session_name: None,

@@ -2,6 +2,7 @@ pub(crate) mod external;
 pub(crate) mod formula;
 mod grid_target;
 mod image;
+mod occurrences;
 pub(crate) mod plain_text;
 pub mod reference;
 pub mod resolution;

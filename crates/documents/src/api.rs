@@ -1,5 +1,6 @@
 mod collection;
 mod reference_sources;
+mod reference_usages;
 
 use crate::{
   catalog::{
@@ -54,6 +55,7 @@ pub fn router_with_dictionary(
     .route("/document-header", get(document_header))
     .route("/tags/{key}/documents", get(tag_documents))
     .merge(reference_sources::routes())
+    .merge(reference_usages::routes())
     .merge(search::routes())
     .layer(middleware::map_response(no_store))
     .with_state(DocumentState {

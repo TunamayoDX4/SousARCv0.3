@@ -1,6 +1,7 @@
 mod links;
 #[cfg(test)]
 mod tests;
+pub(crate) mod usages;
 
 pub(crate) use links::{LinkTraversal, linked_documents};
 
@@ -210,6 +211,9 @@ pub(crate) fn records(
     row,
     body,
   )?;
+  if let Some(body) = body {
+    usages::append_records(&mut records, namespace, key, body)?;
+  }
   Ok(records)
 }
 
@@ -395,7 +399,7 @@ async fn rebuild(
     format!("{}/index-format", local.revision());
   let global_format =
     format!("{}/index-format", global.revision());
-  const FORMAT: &[u8] = b"5";
+  const FORMAT: &[u8] = b"6";
   loop {
     let (local_stamp, global_stamp) = tokio::try_join!(
       store.get(&local_format),
