@@ -2,7 +2,7 @@
 
 **決定**　関数セルには式を、輸入・取寄には対象の指定を保存する。閲覧者ごとに変わる展開結果は保存しない。例えば「隊長は青葉です」という段落を含む節を輸入した場合、利用側には文書 UUID と輸出 ID が残る。元文書を読めない人には挿入位置に「参照先を利用できません」と表示する。
 
-**2026年12月21日、作業ブランチ `f278153` を確認。** [関数セル](../../implement/function-cells.md#保存復元)は v10 から、[文書参照](../../implement/document-references.md#ssdf)は v11 から、[検索と集計](../../implement/table-functions.md)は v12 から利用できる。[v11 の2文書](#v11-で往復できる2文書)もそのまま読める。セル単位・矩形の輸出、段落の部分参照と本文関数は[次の実装案](remaining.md#次の実装単位)。
+**2026年12月21日、作業ブランチ `edb982e` を確認。** [関数セル](../../implement/function-cells.md#保存復元)は v10 から、[文書参照](../../implement/document-references.md#ssdf)は v11 から、[検索と集計](../../implement/table-functions.md)は v12 から利用できる。[v11 の2文書](#v11-で往復できる2文書)もそのまま読める。セル単位・矩形の輸出、段落の部分参照と本文関数は[次の実装案](remaining.md#次の実装単位)。
 
 ## v9 から v12 までの読み書き
 
@@ -17,7 +17,7 @@
 
 - [Body と Metadata](../../../crates/ssdf/src/document.rs#L44) は `schema_version`、H1 の `doc-root` と任意の `metadata`。本文は[名前付き MessagePack を圧縮](../../../crates/ssdf/src/storage.rs#L14)して保存する。[明示リンク](../../../crates/model/src/external.rs#L104)と輸出は[別々に継承・解除](../../../crates/documents/src/mutations.rs#L441)する。片方を省略しても、もう片方の空配列で消えない。
 - [要素のキー](../../../crates/ssdf/src/document.rs#L105)は8バイトをパディングなしの Base64URL で表す11文字。文書内で一意。節は `anchor`、表は `header.metadata.key`、段落・インライン・行・実セルは `key`。見出し文字列・表題・明示改行・結合の `dummy` に独立したキーはない。[画像素材の UUIDv7](../../../crates/ssdf/src/document/image.rs#L16)と配置のキーも分ける。
-- [表の設定](../../../crates/ssdf/src/document/table.rs#L83)は見出しなし・先頭行・先頭列のいずれか。[格子検証](../../../crates/ssdf/src/document/table.rs#L241)は幅の不一致、被覆の抜け・重複、見出し境界越えを拒む。[実セルとダミー](../../../crates/ssdf/src/document.rs#L553)の扱いは v12 でも維持する。
+- [表の設定](../../../crates/ssdf/src/document/table.rs#L70)は見出しなし・先頭行・先頭列のいずれか。[格子検証](../../../crates/ssdf/src/document/table.rs#L193)は幅の不一致、被覆の抜け・重複、見出し境界越えを拒む。[実セルとダミー](../../../crates/ssdf/src/document.rs#L553)の扱いは v12 でも維持する。
 - [輸出の検査](../../../crates/ssdf/src/document.rs#L762)は ID の重複や形式違反を常に拒否する。編集途中に範囲が消えた状態は下書きとして残せる。[原文への保存](../../../crates/ssdf/src/document.rs#L834)には範囲の修復か解除が必要。[利用側の検証](../../../crates/ssdf/src/document/reference.rs#L229)は他文書を読まず、正しい形の指定なら参照先の変更後も原文を保持する。
 
 v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` を式として認識し、`{{e:pipes|A|B}}` の参照結果は `A|B` になる（`crates/sousarc-document/src/document/expression.rs:81-86`、`crates/sousarc-workspace-query/src/directives/expressions/tests.rs:431-473`）。移行時は旧構文を文字として保つ。対応付けを利用者が確認してから輸出と輸入を作る。旧関数を再導入せず、Markdown の二重波括弧、通常セルや本文に書いた式を実行しない。
@@ -30,13 +30,26 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 | 表が持つ情報 | 検索・集計での使い方 | 注意点 |
 | --- | --- | --- |
 | 表・実セルのキー | [同じ文書内で表を選択](../../../crates/ssdf/src/document/formula/grid.rs#L43)し、計算済みの実セルを再利用 | 複製先や別文書では同じキーがあり得る。再利用する単位は1文書の1回の計算 |
-| 先頭行または先頭列の見出し | [見出し名の索引](../../../crates/ssdf/src/document/formula/grid.rs#L245)を必要時に作り、データ座標に変換 | 2方向を同時には指定できない。空・重複・結合は番号で指定。旧 `tblasrowhead` は先頭データ列の一意検索として扱える |
+| 先頭行または先頭列の見出し | [見出し名の索引](../../../crates/ssdf/src/document/formula/grid.rs#L245)を必要時に作り、データ座標に変換 | 2方向を同時には指定できない。空・重複・結合は番号で指定。旧 `tblasrowhead` は先頭データ列の一意検索で扱える。[行名を使う列検索](functions.md#旧版の列検索で行名を使う場合)は別途判定 |
 | `dummy.count` と実セルの `rowspan`・`colspan` | [疎な格子](../../../crates/ssdf/src/document/formula/grid.rs#L80)で被覆をたどる。検索は行・列の位置ごと、集計は範囲と交差する実セルごとに判定 | 左上が矩形の外にあっても1回だけ集計。結合された検索候補が2行を覆えば2件の一致 |
-| 式の原文と版 | 端点の番号は固定し、見出し名・行列全体・現在位置からの差は毎回解決する。[挿入後の動作](../../../web/tests/e2e/table-functions.spec.ts#L173) | `range` は式内の引数。参照で表の一部分を輸出する対象型は増やしていない |
+| 式の原文と版 | 端点の番号は固定し、見出し名・行列全体・現在位置からの差は毎回解決する。[挿入後の動作](../../../web/tests/e2e/table-functions.spec.ts#L224) | `range` は式内の引数。参照で表の一部分を輸出する対象型は増やしていない |
 
 [保存検証](../../../crates/ssdf/src/document/formula.rs#L48)は式の宣言と言語の構文を照合する。旧読取側は新しい呼び出しを解釈できないため、表関数を使った本文で初めて v12 を要求する。格子、照合用の文字列、[検索と集計の索引](../../implement/table-function-cost.md)は未保存の変更も含んだ本文から作る。保持する情報を原文に限ることで、永続索引の再構築・同期と転送先での無効化を省ける。
 
 別文書から輸入した表の式は[元の文書全体で評価](../../../crates/ssdf/src/document/resolution/tests.rs#L236)する。将来、外部を計算の入力にする場合も、呼び出し元で展開した表示表を検索しない。閲覧可能な文書の UUID と輸出 ID から[対象を解決](../../../crates/ssdf/src/document.rs#L904)し、明示的な表の輸出に限って元文書の格子を使えることを[接続試験](../../../crates/ssdf/src/document/formula/exported_table_tests.rs#L13)で確認した。実際の接続には通信、閲覧権・版の再照合、文書間循環、全体の処理上限の設計が残る。
+
+### 保存する版と参照先の版
+
+[必要な言語の判定](../../../crates/ssdf/src/document/formula/parser.rs#L102)は命令列を調べる。従来の命令だけなら必要な言語は1。`"lookup_row("` という文字列があっても2には上がらない。保存済みの宣言は必要な版以上であることを確認する。本文の版は自文書の保存内容と既存の版で決まり、取り込む表の式に合わせて利用文書を書き換えない。
+
+| 場面 | 現行の処理と再確認する条件 |
+| --- | --- |
+| v10・v11 の下書きで初めて表関数を使う | [プレビュー](../../../crates/ssdf/tests/wasm.cjs#L460)は本文を維持。[確定](../../../web/src/editor/functionCells.ts#L24)時に式と本文版を一緒に変更する。保存済みの v12 は最後の言語2の式を外しても維持する。[外部の部分更新](../../../crates/documents/src/mutations/external_edit/tests.rs#L1497)も同じ |
+| 初回の v12 保存中に取り消し、再起動する | [保留記録](../../../web/src/editor/session.ts#L147)で再送対象と取り消し時の本文版を区別する。受理時は v12 を維持し、拒否時は元の版へ戻す。[版だけの変更](../../../web/tests/editor-session.test.ts#L1752)も復元する |
+| 旧アプリの仮の v12 と最新版が競合する | [本文の上書き判定](../../../web/src/editor/session.ts#L768)では、編集開始時が v12 より前、手元に言語2の式がなく、最新版にある場合も保護する。すでに v12 で編集を始めた場合の[意図した削除](../../../web/tests/editor-session.test.ts#L1741)を一律に止めない |
+| v11 の利用文書が v12 の結果表を輸入する | [元文書にだけある入力表を使って計算](../../../crates/ssdf/src/document/resolution/tests.rs#L236)。元を編集して再取得しても[利用側は v11 のまま](verification.md#表関数を使った参照の照合)。複製後は[転送先の文書を使う](../../../web/tests/e2e/document-transfer.spec.ts#L378) |
+
+**D1・D2 への引継ぎ**　範囲や実セルを指す新しい `target` は、式の中の `range` や `cell_ref` と独立に版を決める。位置と実セルキーの対応を確認し、元文書で計算した後に切り取る。ブロック参照だけを保存する利用側にも、未対応の対象型を誤って上書きしない仕組みが要る。
 
 ## v11 で往復できる2文書
 
@@ -181,8 +194,8 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 | --- | --- | --- |
 | 編集・確定 | [選択と置換](../../../web/src/editor/referenceActions.ts#L56)はブロック境界で行い、変更時には挿入キーを保つ。[確定前のプレビュー](../../../web/src/editor/ReferenceDialog.tsx#L199)は原文に含めない | インラインはカーソル位置と置換範囲を区別し、操作1回を Undo 1回にする。取得結果や式らしい通常文字から実行要素を作らない |
 | 下書き・保存 | [下書き](../../../crates/ssdf/src/document/v11_tests.rs#L127)は修復待ちの輸出範囲を保持。[書込みと再送](../../../crates/documents/src/tests_editor.rs#L1091)は明示リンク、輸出、対象とキーを検査する | 部分範囲の構造違反と編集中の消失を分ける。他文書の閲覧可否を原文保存の条件にしない。再取得や診断だけでは更新要求を作らない |
-| 同時編集 | [エディタ](../../../web/src/editor/session.ts#L142)と[転送マージ](../../../crates/document-archive/src/merge/body.rs#L321)は輸出を ID ごとに比較。エディタは[本文を変更した場合は下書きの本文全体を適用](../../../web/src/editor/session.ts#L168)する | 片側の基準位置が消える変更と、もう片側の範囲変更が同時に起きたときも、[最終本文との整合](../../../crates/document-archive/src/merge/tests.rs#L657)を検査する |
-| 複製・転送 | [同梱先のある文書 UUID だけを置換](../../../crates/ssdf/src/document/reference.rs#L249)。輸出 ID・表キー・節アンカーは維持。同梱外の文書 UUID は残し、利用時に認可。[プレビュー中は参照を取得しない](../../../web/tests/e2e/document-transfer.spec.ts#L367) | [エディタ内の複製](../../../web/src/editor/identity.ts#L131)でキーを新しくする場合と区別。新型の `target`・式の入力は対応関係の確定後に付け替える。複製前の部分取寄の版を流用しない |
+| 同時編集 | [エディタ](../../../web/src/editor/session.ts#L158)と[転送マージ](../../../crates/document-archive/src/merge/body.rs#L321)は輸出を ID ごとに比較。エディタは[競合の適用を許した場合、編集した本文は下書きの本文全体を採用](../../../web/src/editor/session.ts#L184)する | 片側の基準位置が消える変更と、もう片側の範囲変更が同時に起きたときも、[最終本文との整合](../../../crates/document-archive/src/merge/tests.rs#L692)と[表関数の維持](../../../crates/document-archive/src/merge/tests.rs#L617)を検査する |
+| 複製・転送 | [同梱先のある文書 UUID だけを置換](../../../crates/ssdf/src/document/reference.rs#L249)。輸出 ID・表キー・節アンカーは維持。同梱外の文書 UUID は残し、利用時に認可。[プレビュー中は参照を取得しない](../../../web/tests/e2e/document-transfer.spec.ts#L403) | [エディタ内の複製](../../../web/src/editor/identity.ts#L131)でキーを新しくする場合と区別。新型の `target`・式の入力は対応関係の確定後に付け替える。複製前の部分取寄の版を流用しない |
 | 閲覧・再取得 | [通常の閲覧用変換](../../../crates/ssdf/src/document.rs#L1040)は v11 以上と関数セル入りの v10 で全キーを保持。参照先は[原文取得](../../../crates/documents/src/api/reference_sources.rs#L147)で v9・v10 もキー付きで読める | 本文自体を v11 に上げるための編集権を取寄先に要求しない。表示用キー、出典名、画像 URL、診断、版照合用の値を挿入先に書き込まない |
 | 検索・出力 | [検索の表示位置](../../../crates/ssdf/src/document/resolution/project.rs#L49)と[画像の出所](../../../crates/ssdf/src/document/resolution.rs#L180)は別。外部では[文書全体の明示展開](runtime.md#明示解決を指定する場合の例)が使える | 検索の一致は利用側の原文位置に戻し、画像は出所で認可する。展開結果の永続索引を作らない。参照元一覧では[原文から直接の利用箇所を抽出](remaining.md#c-の一覧と一括検査)する |
 
@@ -198,9 +211,9 @@ v12 でも参照の対象に `range`、`cell`、`rect` は指定できず、`inl
 | --- | --- | --- |
 | [Rust 本文](../../../crates/ssdf/src/document.rs#L798)、[対象型](../../../crates/ssdf/src/document/reference.rs#L33)、[式言語](../../../crates/ssdf/src/document/formula.rs#L48) | v9〜[上限の12](../../../crates/ssdf/src/lib.rs#L5)。参照と輸出は11以上、式言語2は12以上 | 新しい要素を旧版に混ぜた文書を拒否する。WASM・サーバー・移行・転送の往復でキーと原文を保持し、範囲の面積・境界・配置・処理量を検査 |
 | [式の型](../../../web/src/reader/types.ts#L133)、[読込](../../../web/src/editor/adapter.ts#L84)、[書出し](../../../web/src/editor/adapter.ts#L238)、[初回挿入](../../../web/src/editor/referenceActions.ts#L73) | [読取範囲](../../../web/src/reader/types.ts#L159)は v9〜v12。[式の検出](../../../web/src/functions/values.ts#L24)は10以上。[格子の読込](../../../web/src/reader/tableGrid.ts#L140)は言語1・2を検査 | 新版の参照と式を同時に読み、Undo・全削除・再保存で意図せず降版しない。新しい言語を採用するときは格子検証も同時に更新 |
-| [位置の検出](../../../web/src/editor/adapter.ts#L95)、[表示結果の型](../../../web/src/references/types.ts#L46)、[Rust の選択結果](../../../crates/ssdf/src/document/resolution.rs#L333) | 編集側の探索は表・テキストブロックの中に入らず、結果はブロック列 | インラインの探索・描画・選択・再取得を追加。ブロック専用の出力をインラインで確定させない。後発の型変更では原文と修復手段を保つ |
-| [下書きの版判定](../../../web/src/migration/bodyVersion.ts#L3)、[復旧と再送](../../../web/src/editor/session.ts#L225)、[移行検査](../../../crates/ssdf-migrate/src/main.rs#L120) | v10〜v12 は旧変換器を経由しない | 旧・対応済み・未知の版を区別。受領記録を先に確認し、変更後の内容を同じ要求 ID で送り直さない。未知の版は未送信の原記録を保持 |
-| [本文置換](../../../crates/documents/src/mutations.rs#L451)、[外部の部分更新](../../../crates/documents/src/mutations/external_edit/tree.rs#L381)、転送の[画面](../../../web/src/reader/TransferPreview.tsx#L61)・[サーバー](../../../crates/documents/src/mutations/portable/preview.rs#L374) | 旧版による全文上書きを防止。部分更新は既存の版を下限にし、新しい式に必要な版に上げる | 旧クライアント、別名追加、題名だけの変更、外部の部分木、再送を区別。[葉の配置制約](../../../crates/ssdf/src/document/v11_tests.rs#L209)と[輸出を継承した後の範囲検査](../../../crates/documents/src/tests_portable/body.rs#L394)も保つ |
+| [位置の検出](../../../web/src/editor/adapter.ts#L97)、[表示結果の型](../../../web/src/references/types.ts#L46)、[Rust の選択結果](../../../crates/ssdf/src/document/resolution.rs#L333) | 編集側の探索は表・テキストブロックの中に入らず、結果はブロック列 | インラインの探索・描画・選択・再取得を追加。ブロック専用の出力をインラインで確定させない。後発の型変更では原文と修復手段を保つ |
+| [下書きの版判定](../../../web/src/migration/bodyVersion.ts#L3)、[復旧と再送](../../../web/src/editor/session.ts#L217)、[移行検査](../../../crates/ssdf-migrate/src/main.rs#L120) | v10〜v12 は旧変換器を経由しない | 旧・対応済み・未知の版を区別。受領記録を先に確認し、変更後の内容を同じ要求 ID で送り直さない。未知の版は未送信の原記録を保持 |
+| [本文置換](../../../crates/documents/src/mutations.rs#L451)、[外部の部分更新](../../../crates/documents/src/mutations/external_edit/tree.rs#L381)、転送の[画面](../../../web/src/reader/TransferPreview.tsx#L61)・[サーバー](../../../crates/documents/src/mutations/portable/preview.rs#L374) | 旧版による全文上書きを防止。部分更新は既存の版を下限にし、新しい式に必要な版に上げる | 旧クライアント、別名追加、題名だけの変更、外部の部分木、再送を区別。[葉の配置制約](../../../crates/ssdf/src/document/v11_tests.rs#L209)と[輸出を継承した後の範囲検査](../../../crates/documents/src/tests_portable/body.rs#L408)も保つ |
 
 ### 配布順序と後方互換
 
