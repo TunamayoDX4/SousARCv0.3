@@ -7,6 +7,7 @@ import type { LibraryCommand, LibraryResult } from '../../src/reader/libraryApi.
 import type { DocumentDescriptions, DocumentHeader, EditableBody, Entry, Hit, SaveReceipt, TableCell } from '../../src/reader/types.ts'
 import { account, button, chooseAccountAction, heading, userMenuButton, userOptions } from './auth-helpers.ts'
 import { book, life, money, owner, read, snapshot, test as libraryTest, wire } from './editor-library.ts'
+import { displayNumber, expression, seedReferences, sourceText } from './reference-library.ts'
 
 const api = '/api/v1'
 const external = api + '/external'
@@ -975,3 +976,98 @@ for (const maximum of [2, 12]) {
     })
   })
 }
+
+test('展開指定でだけ別の本の語と関数の表示値を利用し、文書取得と検索で委任範囲を守る', async ({ page, client, library }) => {
+  const origin = library.url
+  const workshop = (await snapshot(page, book.key)).entry.workshop!
+  const other = await createEmptyBook(page, origin, workshop)
+  const { anchor, imported, snippet, retrieved } = await seedReferences(page, other)
+  const wide = await issue(page, origin, 'reference-workshop', { kind: 'workshop', key: workshop })
+  const narrow = await issue(page, origin, 'reference-book', bookTarget)
+  const wideHeaders = bearer(wide.token), narrowHeaders = bearer(narrow.token)
+  const { handle, revision } = await resolve(client, wideHeaders, { key: money.key })
+  const path = documentPath(handle) + '/export'
+  const projected = { resolution: 'resolved' }
+  const { rpc, call } = mcpCalls(client)
+  type Annotation = { markdown: string; sources: { node_handle: string; document: string; title: string }[]
+    diagnostics: { node_handle: string; issue: string }[] }
+  type MarkdownReply = ToolReply<Omit<Annotation, 'markdown'>> & { content: { type: string; text: string }[] }
+  const get = (token: string, args: object) => rpc<MarkdownReply>(token, 'tools/call', {
+    name: 'get_document', arguments: { handle, ...args },
+  })
+
+  await test.step('原文を既定とし、Markdown と annotated をともに指定できる', async () => {
+    const raw = await client.get(path, { headers: wideHeaders })
+    expectStatus(raw, 200)
+    const source = await raw.text()
+    expect(source).toContain('輸入')
+    expect(source).not.toContain(sourceText)
+    expect((await get(wide.token, {})).result!.content[0].text).toEqual(source)
+    const response = await client.get(path, { headers: wideHeaders, params: projected })
+    expectStatus(response, 200)
+    expect(response.headers()['content-type']).toContain('text/markdown')
+    expect(response.headers()['cache-control']).toContain('no-store')
+    const markdown = await response.text()
+    expect(markdown).toContain(sourceText)
+    expect(markdown).toContain(displayNumber)
+    expect(markdown).not.toContain(expression)
+    expect(markdown.match(/出典/g)).toHaveLength(1)
+    expect(markdown).toContain('sarcdoc:' + money.key + '#' + anchor)
+    expect((await get(wide.token, projected)).result!.content[0].text).toEqual(markdown)
+    const params = { ...projected, format: 'annotated', expected_revision: revision }
+    const result = await json<Annotation>(await client.get(path, { headers: wideHeaders, params }))
+    expect(result.markdown).toContain(sourceText)
+    expect(result.diagnostics).toEqual([])
+    expect(result.sources.filter(s => s.document === other).map(s => s.node_handle)).toEqual([imported, retrieved, snippet])
+    const mcpView = (await get(wide.token, params)).result!
+    expect(mcpView.content[0].text).toContain(sourceText)
+    expect(mcpView.structuredContent.sources).toEqual(result.sources)
+    expect(mcpView.structuredContent.diagnostics).toEqual(result.diagnostics)
+    expectStatus(await client.get(path, { headers: wideHeaders, params: { ...projected, format: 'json' } }), 400)
+    expectStatus(await client.get(path, { headers: wideHeaders, params: { ...projected, part: 'node', node: imported } }), 400)
+    expect((await get(wide.token, { ...projected, format: 'json_markdown' })).error?.code).toBe(-32602)
+  })
+
+  await test.step('検索対象の本と参照元の閲覧範囲を区別する', async () => {
+    const request = { ...cellSearch, book: book.key, query: sourceText }
+    const rest = (headers: Record<string, string>, input: object) => client.fetch(external + '/search', {
+      method: 'QUERY', headers, data: { ...request, ...input },
+    }).then(r => json<SearchResult>(r))
+    expect((await rest(wideHeaders, {})).hits).toEqual([])
+    const result = await rest(wideHeaders, projected)
+    expect(result.incomplete).toBe(false)
+    expect(result.hits.map(hit => hit.entry.key)).toEqual([money.key])
+    expect(result.hits[0].anchor).toBe(anchor)
+    expect(result.node_hits.map(hit => hit.node_handle)).toEqual(expect.arrayContaining([imported, snippet]))
+    const rpcResult = await call<SearchResult>(wide.token, 'search', { ...request, ...projected })
+    expect(rpcResult.hits.map(hit => hit.entry.key)).toEqual([money.key])
+    expect((await rest(wideHeaders, { query: displayNumber })).hits).toEqual([])
+    const number = await rest(wideHeaders, { ...projected, query: displayNumber })
+    expect(number.node_hits.map(hit => hit.node_handle)).toContain(retrieved)
+    // Keep the spaces in the authored expression in a single exact term.
+    const formula = { book: other, query: '', condition: { term: expression } }
+    expect((await rest(wideHeaders, formula)).hits.map(hit => hit.entry.key)).toEqual([other])
+    expect((await rest(wideHeaders, { ...formula, ...projected })).hits).toEqual([])
+    expect((await rest(narrowHeaders, projected)).hits).toEqual([])
+    const delegated = await page.request.post(origin + api + '/search/delegations', {
+      headers: mutationHeaders(origin), data: { book: book.key },
+    })
+    expect(delegated.ok()).toBe(true)
+    const { token } = await delegated.json()
+    const legacy = await call<SearchResult>(token, 'search', { ...cellSearch, query: sourceText, ...projected })
+    expect(legacy.hits).toEqual([])
+  })
+
+  await test.step('同じ利用者の狭い委任に、直前の展開結果や別の本の識別子を渡さない', async () => {
+    const params = { ...projected, format: 'annotated' }
+    const denied = await json<Annotation>(await client.get(path, { headers: narrowHeaders, params }))
+    expect(denied.markdown).toContain('参照先を利用できません')
+    expect(denied.diagnostics).toEqual([imported, retrieved, snippet].map(node_handle => ({ node_handle, issue: 'unavailable' })))
+    for (const hidden of [sourceText, other, '別の本', displayNumber]) {
+      expect(JSON.stringify(denied)).not.toContain(hidden)
+    }
+    const narrowResult = (await get(narrow.token, params)).result!
+    expect(narrowResult.structuredContent.diagnostics).toEqual(denied.diagnostics)
+    expect(JSON.stringify(narrowResult)).not.toContain(sourceText)
+  })
+})

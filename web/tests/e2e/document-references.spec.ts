@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import { button } from './auth-helpers.ts'
-import { article, edit, entry, form, life, money, snapshot, test, tree } from './editor-library.ts'
+import { article, book, edit, entry, form, life, money, snapshot, test, tree } from './editor-library.ts'
 import { displayNumber, exportId, nodeKey, replaceBody, seedReferences, sourceText } from './reference-library.ts'
 
 test.use({ browserName: 'chromium', trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1160, height: 960 } })
@@ -91,4 +91,29 @@ test('拒否と失効では以前の値を残さず、閲覧不能の箇所を�
   await page.evaluate(() => window.dispatchEvent(new Event('sousarc-session-expired')))
   await expect(page.locator('.reference-view')).toHaveCount(0)
   await expect(page.locator('body')).not.toContainText(sourceText)
+})
+
+test('詳細検索で展開を選ぶと利用側にヒットし、元の節と挿入位置の間を移動できる', async ({ page, library: _ }) => {
+  const { anchor } = await seedReferences(page)
+  await page.getByRole('button', { name: /^詳細検索/ }).click()
+  const dialog = page.getByRole('dialog', { name: '詳細検索' })
+  await dialog.getByRole('radio', { name: /現在のBook/ }).check()
+  await dialog.getByRole('searchbox').fill(sourceText)
+  const expand = dialog.getByRole('checkbox', { name: '参照を展開して検索' })
+  await expect(expand).not.toBeChecked()
+  await expand.check()
+  const pending = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/search' && r.request().method() === 'QUERY')
+  await button(dialog, '検索する').click()
+  const response = await pending
+  expect(response.request().postDataJSON()).toMatchObject({ resolution: 'resolved', book: book.key })
+  expect((await response.json()).hits).toEqual(expect.arrayContaining([expect.objectContaining({ anchor })]))
+  const results = page.getByRole('region', { name: '検索結果' })
+  await results.getByRole('button', { name: new RegExp(money.title) }).click()
+  const imported = view(page, 'import')
+  await expect(imported).toContainText(sourceText)
+  await imported.getByRole('button', { name: /元を開く/ }).click()
+  await expect(article(page, life.title).getByRole('heading', { name: '北の港' })).toBeInViewport()
+  await button(page, '参照の挿入位置へ戻る').click()
+  await expect(imported).toBeInViewport()
+  await expect(imported).toContainText(sourceText)
 })
