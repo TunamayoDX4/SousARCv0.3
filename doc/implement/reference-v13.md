@@ -27,3 +27,5 @@ Web の参照元と Book 健全性は保存済みの原文を対象とし、ブ�
 
 - `/api/v1/reference-usages` の document は輸出や取寄の対象文書。kind で import と retrieve を切り替える。export_id の指定時は該当する輸入に絞る。documents は利用文書の数、total は挿入箇所の数。items の anchor は利用文書側の節、key は参照ノード。
 - `/api/v1/reference-health` の book は対象 Book。documents は対象文書数、unchecked は処理上限などで検査を終えられなかった文書数、total は未確認を含む検出項目数。category を broken（参照切れなど）、formula（計算エラー）、empty（空）、unchecked（未確認）に分ける。items の anchor と key は利用側。読める式が問題なら source に元文書と節・セルのキーが入る。
+
+対象は [Book 自身とその配下の Page、Book に属する Tag](../../crates/documents/src/api/reference_health.rs#L266)。参照先が別の Book にあっても、挿入箇所の検査に必要な範囲で閲覧権限を確認して読む。[1回の検査](../../crates/documents/src/api/reference_health/scan.rs#L22)では、依存先を含めた延べ訪問数を 2,048 回、タイトル・保存本文・展開した原文に使う合計を 32 MiB に制限する。健全性の応答は最大 512 KiB。検査できなかった文書があるときは、検出項目が0件でも「検査済みの範囲」と表示する。
