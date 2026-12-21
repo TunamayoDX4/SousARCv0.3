@@ -452,7 +452,11 @@ impl<'a> Excerpt<'a> {
     let mut used = 0;
     let mut lines = 1;
     let keep = self.options.keep_breaks.unwrap_or(true);
-    for mut ch in value.trim().chars() {
+    let mut chars = value.trim().chars().peekable();
+    while let Some(mut ch) = chars.next() {
+      if ch == '\r' {
+        chars.next_if_eq(&'\n');
+      }
       if matches!(ch, '\r' | '\n' | '\u{2028}' | '\u{2029}') {
         ch = if keep { '\n' } else { ' ' };
       }

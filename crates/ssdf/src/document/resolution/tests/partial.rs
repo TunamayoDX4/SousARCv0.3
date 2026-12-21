@@ -565,6 +565,35 @@ fn snippet_does_not_report_a_ninth_column_formula_failure() {
 }
 
 #[test]
+fn snippet_treats_crlf_as_one_line_break_in_text_and_search() {
+  for keep in [true, false] {
+    let excerpt = |breaks: &str| {
+      let source =
+        body(vec![paragraph(5, &format!("甲{breaks}乙"))]);
+      let snippet = node(
+        1,
+        json!({
+          "kind":"snippet","document":id(2),"lines":3,"keep_breaks":keep
+        }),
+      );
+      let view = read(body(vec![snippet]), source);
+      let text: Vec<_> = view
+        .searchable_nodes()
+        .into_iter()
+        .filter(|n| n.is_reference)
+        .map(|n| n.text)
+        .collect();
+      (view.markdown(&Value::Null).unwrap(), text)
+    };
+    let expected = excerpt("\n");
+    assert!(expected.0.contains('乙'));
+    for breaks in ["\r\n", "\r", "\u{2028}", "\u{2029}"] {
+      assert_eq!(excerpt(breaks), expected);
+    }
+  }
+}
+
+#[test]
 fn snippet_formula_error_cannot_hide_unrelated_authored_text() {
   let mut table = calculation_table(
     json!({"type":"text","key":key(15),"text":"4"}),
