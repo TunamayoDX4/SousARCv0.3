@@ -5,6 +5,7 @@ import { ReaderHttpError } from '../reader/api.ts'
 import { currentBody, writableVersion } from '../migration/bodyVersion.ts'
 import { hasAnchor } from '../reader/linkService.ts'
 import type { EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
+import type { DocumentExport } from '../references/types.ts'
 import { openDraftStore, type DraftStore } from './draftStore.ts'
 import { createEditorApi, EditorInputError, type EditorApi, type EditorWrite } from './editorApi.ts'
 import { onEditorTabClosed } from './tabLifetime.ts'
@@ -18,6 +19,13 @@ export interface EditorDraft extends DescriptionInput {
   tags?: Entry[]
 }
 
+interface ExportConflict {
+  id: string
+  draft: DocumentExport | undefined
+  latest: DocumentExport | undefined
+  choice?: 'draft' | 'latest'
+}
+
 export interface EditorState {
   draft: EditorDraft | null
   phase: 'loading' | 'ready' | 'error'
@@ -26,6 +34,7 @@ export interface EditorState {
   problem: string
   local: 'idle' | 'writing' | 'saved' | 'unavailable'
   conflict: EditSnapshot | null
+  exportConflicts: ExportConflict[]
   candidates: { candidateId: string; sessionId: string; updatedAt: number }[]
   generation: number
   dirty: boolean
@@ -69,7 +78,7 @@ const conflictMessage = '他の編集で文書が更新されました。最新�
 function initialState(): EditorState {
   return {
     draft: null, phase: 'loading', saving: false, pending: false, problem: '', local: 'idle',
-    conflict: null, candidates: [], generation: 0, dirty: false, revision: null, recoveredReceipt: null,
+    conflict: null, exportConflicts: [], candidates: [], generation: 0, dirty: false, revision: null, recoveredReceipt: null,
   }
 }
 
@@ -129,11 +138,38 @@ function afterSave(body: EditableBody, saved?: EditableBody | null): EditableBod
   return saved?.schema_version === 11 && body.schema_version !== 11 ? { ...body, schema_version: 11 } : body
 }
 
-function rebaseBody(draft: EditableBody | null, base: EditableBody | null, latest: EditableBody | null): EditableBody | null {
+// Apply only local changes to the server's ordered list. An absent ID means removal.
+function mergeExports(draft: EditableBody | null, base: EditableBody | null, latest: EditableBody | null,
+  previous: ExportConflict[]) {
+  const conflicts: ExportConflict[] = []
+  // Omission inherits the saved definitions. Only an explicit list can remove an ID.
+  if (!draft?.metadata?.exports) return { exports: latest?.metadata?.exports, conflicts }
+  const original = new Map(base?.metadata?.exports?.map(item => [item.id, item]))
+  const local = new Map(draft.metadata.exports.map(item => [item.id, item]))
+  const merged = new Map(latest?.metadata?.exports?.map(item => [item.id, item]))
+  const choices = new Map(previous.map(item => [item.id, item]))
+  for (const id of new Set([...original.keys(), ...local.keys()])) {
+    const before = original.get(id), mine = local.get(id), theirs = merged.get(id)
+    if (equal(mine, before) || equal(mine, theirs)) continue
+    if (!equal(theirs, before)) {
+      const prior = choices.get(id)
+      const choice = prior && equal(prior.draft, mine) && equal(prior.latest, theirs) ? prior.choice : undefined
+      conflicts.push({ id, draft: mine, latest: theirs, choice })
+      if (choice !== 'draft') continue
+    }
+    if (mine) merged.set(id, mine)
+    else merged.delete(id)
+  }
+  // A cleared list must stay explicit when the server still has definitions.
+  const exports = merged.size || latest?.metadata?.exports ? [...merged.values()] : undefined
+  return { exports, conflicts }
+}
+
+function rebaseBody(draft: EditableBody | null, base: EditableBody | null, latest: EditableBody | null,
+  exports: DocumentExport[] | undefined): EditableBody | null {
   if (!draft || equal(draft, base)) return latest
   const root = equal(draft['doc-root'], base?.['doc-root']) && latest ? latest['doc-root'] : draft['doc-root']
   const links = equal(draft.metadata?.links, base?.metadata?.links) ? latest?.metadata?.links : draft.metadata?.links
-  const exports = equal(draft.metadata?.exports, base?.metadata?.exports) ? latest?.metadata?.exports : draft.metadata?.exports
   const metadata = { ...(links && { links }), ...(exports && { exports }) }
   return { schema_version: latest?.schema_version === 11 ? 11 : draft.schema_version, 'doc-root': root,
     ...(Object.keys(metadata).length > 0 && { metadata }) }
@@ -303,7 +339,15 @@ export class EditorSession {
 
   private publish(fields: Partial<EditorState>) {
     if (this.abort.signal.aborted) return
-    this.state = { ...this.state, ...fields }
+    const next = { ...this.state, ...fields }
+    const exportsChanged = next.draft?.body?.metadata?.exports !== this.state.draft?.body?.metadata?.exports
+    if ('conflict' in fields || (next.conflict && exportsChanged)) {
+      const previous = 'conflict' in fields ? [] : this.state.exportConflicts
+      next.exportConflicts = next.conflict && next.draft && this.base
+        ? mergeExports(next.draft.body, this.base.body, next.conflict.body, previous).conflicts
+        : []
+    }
+    this.state = next
     for (const notify of this.listeners) notify()
   }
 
@@ -680,6 +724,11 @@ export class EditorSession {
     })
   }
 
+  chooseExport(id: string, choice: 'draft' | 'latest') {
+    if (!this.state.conflict || this.state.saving) return
+    this.publish({ exportConflicts: this.state.exportConflicts.map(item => item.id === id ? { ...item, choice } : item) })
+  }
+
   rebaseConflict = () => {
     const { draft, conflict, saving } = this.state
     if (!conflict || !draft || !this.base || saving) return
@@ -689,10 +738,16 @@ export class EditorSession {
       return
     }
     const latest = fromSnapshot(conflict)
+    const merged = mergeExports(draft.body, this.base.body, latest.body, this.state.exportConflicts)
+    if (merged.conflicts.some(item => !item.choice)) return
+    if (merged.exports && merged.exports.length > 256) {
+      this.publish({ problem: '適用後の輸出が上限の256件を超えます。「参照」→「輸出一覧」で不要な輸出を解除してから適用してください。' })
+      return
+    }
     const rebased = {
       ...latest,
       title: draft.title === this.base.title ? latest.title : draft.title,
-      body: rebaseBody(draft.body, this.base.body, latest.body),
+      body: rebaseBody(draft.body, this.base.body, latest.body, merged.exports),
       short_summary: draft.short_summary === this.base.short_summary ? latest.short_summary : draft.short_summary,
       overview_markdown: draft.overview_markdown === this.base.overview_markdown ? latest.overview_markdown : draft.overview_markdown,
       tags: mergeTags(draft.tags, this.base.tags, latest.tags),

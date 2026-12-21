@@ -1,4 +1,5 @@
-import { invalidExports } from './referenceTargets.ts'
+import { invalidExports, rowLabel, targetIndex, targetLabels, type TargetIndex } from './referenceTargets.ts'
+import type { DocumentExport } from '../references/types.ts'
 import type { AnchorRequest } from '../reader/tabs.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { emptyDescriptions } from '../descriptions.ts'
@@ -56,6 +57,16 @@ function DocumentInformation({ entry, header, creating, id, idLocked, onId, onRe
   </section>
 }
 
+function exportDescription(item: DocumentExport | undefined, index?: TargetIndex) {
+  if (!item) return '解除'
+  const { name, target } = item
+  const row = index?.rows.get(target.kind === 'blocks' ? target.keys[0] : target.key)
+  const range = target.kind === 'blocks'
+    ? `${row ? rowLabel(row) + ' から ' : ''}${target.keys.length}件（親 ${target.parent}、${target.keys.join('、')}）`
+    : row ? rowLabel(row) : target.key
+  return `「${name}」 · ${targetLabels[target.kind]} · ${range}`
+}
+
 export interface EditorProps {
   owner: string
   target: EditorTarget
@@ -73,7 +84,7 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
   tree, onTagCreated, onSaved, onExit, onOpenLink }: EditorProps) {
   const session = useMemo(() => getEditorSession(owner, target), [owner, target])
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
-  const { draft, conflict } = state
+  const { draft, conflict, exportConflicts } = state
   const info = useResource('documentHeader', draft ? readerRoutes.documentHeader(draft.entry.key) : null)
   const header = info.result.phase === 'ready' && info.result.value.entry.key === draft?.entry.key ? info.result.value : undefined
   const historyId = JSON.stringify([owner, target.sessionId, state.generation])
@@ -83,6 +94,10 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [showLatest, setShowLatest] = useState(false)
   const latestOverview = useOverview(showLatest ? conflict?.overview_markdown ?? '' : '')
+  const draftTargets = useMemo(() => exportConflicts.length && draft?.body ? targetIndex(draft.body) : undefined,
+    [exportConflicts.length, draft?.body])
+  const latestTargets = useMemo(() => conflict?.body?.metadata?.exports?.length ? targetIndex(conflict.body) : undefined,
+    [conflict?.body])
   const notified = useRef('')
   const saveCallback = useRef(onSaved)
   useEffect(() => { saveCallback.current = onSaved }, [onSaved])
@@ -164,10 +179,22 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
       {state.phase === 'error' && <button type="button" onClick={() => void session.open()}>再試行</button>}
       {conflict && <>
         <p>サーバーに新しい版があります（作業版 {conflict.revision}）。</p>
-        <p>「自分の変更を最新版に適用」を選ぶと、変更した項目には下書きの値を使います。本文を変更した場合は、下書きの本文全体を使います。</p>
+        <p>「自分の変更を最新版に適用」を選ぶと、変更した項目には下書きの値を使います。本文を変更した場合は、下書きの本文全体を使います。輸出は ID ごとに変更をまとめます。</p>
+        {exportConflicts.length > 0 && <>
+          <p>同じ輸出に異なる変更があります。適用する内容を輸出ごとに選んでください。</p>
+          {exportConflicts.map(item => <fieldset key={item.id} className="editor-export-conflict" disabled={state.saving}>
+            <legend>輸出 ID {item.id}</legend>
+            <label><input type="radio" name={historyId + item.id} checked={item.choice === 'draft'}
+              onChange={() => session.chooseExport(item.id, 'draft')} />下書き　{exportDescription(item.draft, draftTargets)}</label>
+            <label><input type="radio" name={historyId + item.id} checked={item.choice === 'latest'}
+              onChange={() => session.chooseExport(item.id, 'latest')} />最新版　{exportDescription(item.latest, latestTargets)}</label>
+          </fieldset>)}
+        </>}
         <button type="button" aria-expanded={showLatest} onClick={() => setShowLatest(!showLatest)}>最新版を確認</button>
-        <button type="button" onClick={() => { session.rebaseConflict(); setShowLatest(false) }}>自分の変更を最新版に適用</button>
-        <button type="button" onClick={() => { session.useLatest(); setShowLatest(false) }}>サーバーの最新版を使用</button>
+        <button type="button" disabled={state.saving || exportConflicts.some(item => !item.choice)}
+          onClick={() => { session.rebaseConflict(); setShowLatest(false) }}>自分の変更を最新版に適用</button>
+        <button type="button" disabled={state.saving}
+          onClick={() => { session.useLatest(); setShowLatest(false) }}>サーバーの最新版を使用</button>
         {showLatest && <section className="editor-compare" aria-label="サーバーの最新版">
           <strong>{conflict.entry.title}</strong>
           <dl className="editor-compare-descriptions">
@@ -177,6 +204,10 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
             <dt>一言要約</dt><dd>{conflict.short_summary || 'なし'}</dd>
             <dt>概要</dt><dd>{conflict.overview_markdown
               ? <DocumentOverview overview={latestOverview} onDocumentLink={link.follow} /> : 'なし'}</dd>
+            <dt>輸出一覧</dt><dd>{conflict.body?.metadata?.exports?.length
+              ? <ul>{conflict.body.metadata.exports.map(item => <li key={item.id}>
+                {exportDescription(item, latestTargets)} · {item.id}
+              </li>)}</ul> : 'なし'}</dd>
           </dl>
           {conflict.body ? <DocumentContent body={conflict.body} tabId={'compare-' + target.sessionId}
             onDocumentLink={link.follow} /> : <p>本文はありません。</p>}

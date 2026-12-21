@@ -1362,3 +1362,183 @@ test('metadata omission and explicit clearing are independent for links and expo
   await editor.save()
   assert.deepEqual(writes[1].payload.body?.metadata, { links: [], exports: [] })
 })
+
+const exportA = exported.metadata!.exports![0]
+const exportB = { ...exportA, id: '01900123-4567-7000-8000-000000000002', name: '別の定義' }
+const renamedA = { ...exportA, name: '改名後' }
+function withExports(...exports: typeof exportA[]): EditableBody {
+  return { ...exported, metadata: { ...exported.metadata, exports } }
+}
+
+async function exportConflict(base: EditableBody, draft: EditableBody, latest: EditableBody) {
+  const setup = fixture()
+  const { server, session, api } = setup
+  server.latest.body = base
+  const editor = session()
+  await editor.open()
+  editor.changeBody(draft)
+  const submit = api.write
+  api.write = async () => { throw new ReaderHttpError(409) }
+  server.latest = { ...server.latest, revision: '1', body: latest }
+  await editor.save()
+  assert.equal(editor.getSnapshot().conflict?.revision, '1')
+  api.write = submit
+  return { ...setup, editor }
+}
+
+test('rebasing a rename preserves a different export added on the server through save and reload', async () => {
+  const { editor, session, writes } = await exportConflict(exported, withExports(renamedA), withExports(exportA, exportB))
+  editor.rebaseConflict()
+  await editor.save()
+  assert.deepEqual(writes[0].payload.body, withExports(renamedA, exportB))
+  const reopened = session()
+  await reopened.open()
+  assert.deepEqual(reopened.getSnapshot().draft?.body, withExports(renamedA, exportB))
+  assert.equal(reopened.getSnapshot().revision, '2')
+})
+
+test('adding an export never resurrects a remotely removed ID, even with the same name', async () => {
+  const added = { ...exportB, name: exportA.name }
+  const { editor, writes } = await exportConflict(exported, withExports(exportA, added), withExports())
+  editor.rebaseConflict()
+  await editor.save()
+  assert.deepEqual(writes[0].payload.body, withExports(added))
+})
+
+test('a local removal keeps an independent remote rename', async () => {
+  const { editor, writes } = await exportConflict(withExports(exportA, exportB), exported, withExports(renamedA, exportB))
+  editor.rebaseConflict()
+  await editor.save()
+  assert.deepEqual(writes[0].payload.body, withExports(renamedA))
+})
+
+test('each divergent export needs a choice, and changing one draft definition resets only that choice', async () => {
+  const remoteA = { ...exportA, name: 'サーバー側' }
+  const remoteB = { ...exportB, target: { kind: 'section' as const, key: 'AAAAAAAAAAA' } }
+  const { editor, session, writes } = await exportConflict(withExports(exportA, exportB),
+    withExports(renamedA), withExports(remoteA, remoteB))
+  const conflicts = () => editor.getSnapshot().exportConflicts
+  assert.deepEqual(conflicts().map(item => [item.id, item.draft, item.latest]), [
+    [exportA.id, renamedA, remoteA], [exportB.id, undefined, remoteB],
+  ])
+  editor.chooseExport(exportB.id, 'latest')
+  editor.rebaseConflict()
+  assert.equal(editor.getSnapshot().revision, '0')
+  assert.equal(await editor.save(), null)
+  editor.chooseExport(exportA.id, 'draft')
+  editor.changeTitle('手元の題名')
+  assert.deepEqual(conflicts().map(item => item.choice), ['draft', 'latest'])
+  const revised = { ...renamedA, name: '再改名' }
+  editor.changeBody(withExports(revised))
+  assert.deepEqual(conflicts().map(item => item.choice), [undefined, 'latest'])
+  editor.rebaseConflict()
+  assert.equal(editor.getSnapshot().conflict?.revision, '1')
+  editor.chooseExport(exportA.id, 'draft')
+  editor.rebaseConflict()
+  assert.deepEqual(conflicts(), [])
+  await editor.whenQuiet()
+  const resumed = session()
+  await resumed.open()
+  await resumed.save()
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].mode, 'update')
+  assert.equal(writes[0].payload.base_revision, '1')
+  assert.equal(writes[0].payload.title, '手元の題名')
+  assert.deepEqual(writes[0].payload.body, withExports(revised, remoteB))
+})
+
+test('choosing a local removal clears the last server export explicitly', async () => {
+  const { editor, writes } = await exportConflict(exported, withExports(), withExports(renamedA))
+  editor.chooseExport(exportA.id, 'draft')
+  editor.rebaseConflict()
+  await editor.save()
+  assert.deepEqual(writes[0].payload.body, withExports())
+})
+
+test('choosing a remote removal keeps independent local additions after conflict recovery', async () => {
+  const removed = { ...exported, metadata: { links: exported.metadata?.links } }
+  const { editor, session, writes } = await exportConflict(exported, withExports(renamedA, exportB), removed)
+  editor.chooseExport(exportA.id, 'draft')
+  await editor.whenQuiet()
+  const resumed = session()
+  await resumed.open()
+  assert.equal(resumed.getSnapshot().exportConflicts.length, 1)
+  assert.equal(resumed.getSnapshot().exportConflicts[0].choice, undefined)
+  resumed.chooseExport(exportA.id, 'latest')
+  resumed.rebaseConflict()
+  await resumed.save()
+  assert.deepEqual(writes[0].payload.body, withExports(exportB))
+})
+
+test('identical edits merge without choices or redundant writes, including remote omission after removal', async () => {
+  const { editor } = await exportConflict(withExports(exportA, exportB), withExports(renamedA),
+    withExports({ target: renamedA.target, name: renamedA.name, id: renamedA.id }))
+  assert.deepEqual(editor.getSnapshot().exportConflicts, [])
+  editor.rebaseConflict()
+  assert.equal(editor.getSnapshot().dirty, false)
+  const removed = { ...exported, metadata: { links: exported.metadata?.links } }
+  const { editor: cleared } = await exportConflict(exported, withExports(), removed)
+  cleared.rebaseConflict()
+  assert.equal(cleared.getSnapshot().dirty, false)
+})
+
+test('concurrent creation with the same ID and name but different targets requires a choice', async () => {
+  const section = { ...exportA, target: { kind: 'section' as const, key: 'AAAAAAAAAAA' } }
+  const { editor } = await exportConflict(withExports(), exported, withExports(section))
+  editor.rebaseConflict()
+  assert.equal(editor.getSnapshot().exportConflicts[0].id, exportA.id)
+  editor.chooseExport(exportA.id, 'latest')
+  editor.rebaseConflict()
+  assert.equal(editor.getSnapshot().dirty, false)
+  assert.deepEqual(editor.getSnapshot().draft?.body, withExports(section))
+})
+
+test('a merged server export whose target is missing in the local prose still requires repair', async () => {
+  const draft = { ...withExports(), 'doc-root': { ...exported['doc-root'], anchor: 'BBBBBBBBBBA' } }
+  const { editor, writes } = await exportConflict(withExports(), draft, exported)
+  editor.rebaseConflict()
+  assert.deepEqual(editor.getSnapshot().draft?.body?.metadata, exported.metadata)
+  assert.equal(await editor.save(), null)
+  assert.match(editor.getSnapshot().problem, /輸出一覧/)
+  assert.equal(writes.length, 0)
+})
+
+test('another conflict uses the draft as edited during refresh and requires a fresh choice', async () => {
+  const { editor, api } = await exportConflict(exported, withExports(renamedA), withExports())
+  editor.chooseExport(exportA.id, 'draft')
+  editor.rebaseConflict()
+  const next = { ...exportA, name: '更新中の編集' }
+  api.write = async () => { throw new ReaderHttpError(409) }
+  api.load = async () => {
+    assert.equal(editor.getSnapshot().saving, true)
+    editor.changeBody(withExports(next, exportB))
+    return { entry: page, revision: '2', body: exported }
+  }
+  await editor.save()
+  const state = editor.getSnapshot()
+  assert.equal(state.saving, false)
+  assert.equal(state.pending, false)
+  assert.equal(state.exportConflicts.length, 1)
+  assert.deepEqual(state.exportConflicts[0].draft, next)
+  assert.equal(state.exportConflicts[0].choice, undefined)
+  editor.rebaseConflict()
+  assert.equal(editor.getSnapshot().conflict?.revision, '2')
+  editor.chooseExport(exportA.id, 'latest')
+  editor.rebaseConflict()
+  assert.deepEqual(editor.getSnapshot().draft?.body, withExports(exportA, exportB))
+})
+
+test('independent additions cannot produce an over-limit draft that cannot be reopened', async () => {
+  const full = Array.from({ length: 256 }, (_, index) => ({
+    ...exportA, id: '01900123-4567-7000-8000-' + String(index + 100).padStart(12, '0'),
+  }))
+  const { editor } = await exportConflict(withExports(), exported, withExports(...full))
+  editor.rebaseConflict()
+  assert.match(editor.getSnapshot().problem, /256件/)
+  assert.equal(editor.getSnapshot().conflict?.revision, '1')
+  assert.deepEqual(editor.getSnapshot().draft?.body, exported)
+  editor.changeBody(withExports())
+  editor.rebaseConflict()
+  assert.equal(editor.getSnapshot().dirty, false)
+  assert.deepEqual(editor.getSnapshot().draft?.body, withExports(...full))
+})
