@@ -129,3 +129,64 @@ test('詳細検索で展開を選ぶと利用側にヒットし、元の節と�
   await expect(imported).toBeInViewport()
   await expect(imported).toContainText(sourceText)
 })
+
+test('外部取得の容量超過と照合時の版変更で古い本文を出さず再取得できる', async ({ page, library: _ }) => {
+  const { source } = await seedReferences(page)
+  await page.route('**' + endpoint, route => route.fulfill({ status: 413 }), { times: 1 })
+  await entry(tree(page), money.title).dblclick()
+  const imported = view(page, 'import')
+  await expect(imported).toContainText('参照の展開上限を超えました')
+  await expect(view(page, 'index').getByRole('button', { name: '出発' })).toBeVisible()
+  let changed = false
+  await page.route('**' + endpoint, async route => {
+    if (!changed && route.request().postDataJSON().check) {
+      changed = true
+      await replaceBody(page, life.key, JSON.parse(JSON.stringify(source).replace(sourceText, '新版の隊長')))
+    }
+    await route.continue()
+  })
+  const conflict = page.waitForResponse(r => new URL(r.url()).pathname === endpoint && r.status() === 409)
+  await button(imported, '再取得').click()
+  await conflict
+  await expect(imported).toContainText('参照先を利用できません')
+  await expect(reader(page)).not.toContainText(sourceText)
+  await expect(reader(page)).not.toContainText(life.title)
+  await button(imported, '再取得').click()
+  await expect(imported).toContainText('新版の隊長')
+  await expect(reader(page)).not.toContainText(sourceText)
+})
+
+for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
+  test(`${engine} で別文書の目次とスニペットの出典をたどる`, async ({ page, library, playwright }) => {
+    const { destination } = await seedReferences(page, life.key, false)
+    const index = destination['doc-root'].children[0]
+    if (index.type !== 'block_reference') throw new Error('expected an index')
+    index.ref = { kind: 'index', document: life.key, open: 0 }
+    await replaceBody(page, money.key, destination)
+    const browser = await playwright[engine].launch()
+    try {
+      const tab = await browser.newPage({ ignoreHTTPSErrors: true, storageState: await page.context().storageState(),
+        viewport: { width: 1160, height: 960 } })
+      await tab.goto(library.url)
+      await entry(tree(tab), money.title).dblclick()
+      const contents = view(tab, 'index')
+      const title = contents.getByRole('button', { name: '人物設定', exact: true })
+      await expect(contents.locator('summary')).toHaveText('目次')
+      await expect(title).toBeHidden()
+      await contents.locator('summary').click()
+      await expect(title).toBeVisible()
+      await contents.getByRole('button', { name: /下位の見出し/ }).click()
+      await contents.getByRole('button', { name: '北の港' }).click()
+      await expect(article(tab, life.title).getByRole('heading', { name: '北の港' })).toBeInViewport()
+      await button(tab, '参照の挿入位置へ戻る').click()
+      const snippet = view(tab, 'snippet')
+      await snippet.scrollIntoViewIfNeeded()
+      await snippet.getByRole('link', { name: /出典/ }).click()
+      await expect(article(tab, life.title).getByRole('heading', { name: '人物設定' })).toBeVisible()
+      await button(tab, '参照の挿入位置へ戻る').click()
+      await expect(snippet).toBeInViewport()
+    } finally {
+      await browser.close()
+    }
+  })
+}
