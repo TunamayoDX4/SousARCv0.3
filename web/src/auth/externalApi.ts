@@ -99,6 +99,8 @@ const indexFields = [
 const exportFields = [
   { name: 'format', label: '形式', kind: 'select', choices: { ...documentFormats, json: 'JSON' }, query: true, remember: true },
   { name: 'part', label: '出力範囲', kind: 'select', choices: { document: '文書', metadata: 'メタデータ', node: 'ノード' }, query: true, remember: true },
+  { name: 'resolution', label: '文書の参照', kind: 'select', choices: { '': '原文（既定）', resolved: '参照を展開（Markdown・注釈付き Markdown）' },
+    query: true, when: { field: 'part', value: 'document' } },
   { ...node, query: true, when: { field: 'part', value: 'node' } },
   ...annotatedFields('format'),
 ] as const satisfies readonly Field[]
@@ -117,7 +119,7 @@ function readRevision(context: DocumentContext, revision: unknown, clearTempId =
 
 export const externalApiOperations = {
   search: {
-    label: '検索', method: 'QUERY', path: '/search', body: { example: () => ({ query: '' }), hint: '表の ID・表示名・説明を検索するには fields に ["table"] を指定します。' },
+    label: '検索', method: 'QUERY', path: '/search', body: { example: () => ({ query: '' }), hint: '表の ID・表示名・説明を検索するには fields に ["table"] を指定します。参照と関数セルの表示値を検索するには "resolution": "resolved" を追加します。' },
   },
   searchOptions: { label: '検索の対応メソッドと本文形式', method: 'OPTIONS', path: '/search' },
   resolve: {
@@ -174,7 +176,7 @@ export const externalApiOperations = {
   create: {
     label: 'Page を作成', method: 'POST', path: '/pages', submitLabel: '作成を送信',
     body: {
-      hint: '指定した parent_handle の下に Page を作成します。本文の schema_version は 10 を指定します。', rows: 12, refreshExample: true,
+      hint: '指定した parent_handle の下に Page を作成します。本文の schema_version は通常 10、輸出や参照を使う場合は 11 を指定します。', rows: 12, refreshExample: true,
       example: context => ({
         parent_handle: context.handle, request_id: crypto.randomUUID(), title: '',
         body: {
@@ -263,7 +265,7 @@ export const externalApiOperations = {
     label: '閲覧セッション内の検索', method: 'QUERY', path: '/sessions/{code}/search', fields: [sessionCode],
     body: {
       example: () => ({ query: '', scope: 'subtree' }),
-      hint: 'scope は document（現在の文書）、subtree（現在の文書と配下の Page、既定）、global（PAT の許可範囲全体）から選べます。表の ID・表示名・説明は fields に ["table"] を指定して検索できます。',
+      hint: 'scope は document（現在の文書）、subtree（現在の文書と配下の Page、既定）、global（PAT の許可範囲全体）から選べます。表の ID・表示名・説明は fields に ["table"] を指定して検索できます。参照と関数セルの表示値を検索するには "resolution": "resolved" を追加します。',
     },
   },
   sessionSearchOptions: {
@@ -299,6 +301,10 @@ export function externalApiRequest(operation: ExternalApiOperation, values: Fiel
   const definition = externalApiDefinition(operation)
   if (!preview && (operation === 'export' || operation === 'sessionExport') && values.format === 'annotated' && values.part === 'metadata') {
     throw new AuthInputError('注釈付き Markdown の出力範囲には文書かノードを選択してください。')
+  }
+  if (!preview && (operation === 'export' || operation === 'sessionExport') && values.resolution === 'resolved'
+    && (!values.part || values.part === 'document') && values.format && values.format !== 'markdown' && values.format !== 'annotated') {
+    throw new AuthInputError('参照を展開するには Markdown か注釈付き Markdown を選択してください。')
   }
   let path = '/api/v1/external' + definition.path
   const query = new URLSearchParams()

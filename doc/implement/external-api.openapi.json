@@ -246,7 +246,7 @@
       "patch": {
         "operationId": "editNodes",
         "summary": "ノード操作を原子的に保存",
-        "description": "SSDF v10 の部分木を順番に編集します。新規ノードの key、節の anchor、表の header.metadata.key は省略するか、予約した仮IDを指定できます。置換では対象のキーを引き継ぎます。表の子配列は body.rows、行の子配列は cols、通常セルのインライン配列は children です。関数セルは formula を持つ葉です。dummy はキー・ハンドルを持ちません。バッチ終了時に表の結合座標を含む本文全体を検証します。画像参照は編集前の同じ文書にある画像UUIDを使用できます。",
+        "description": "SSDF の部分木を順番に編集します。新規ノードの key、節の anchor、表の header.metadata.key は省略するか、予約した仮IDを指定できます。置換では対象のキーを引き継ぎます。表の子配列は body.rows、行の子配列は cols、通常セルのインライン配列は children です。関数セルは formula を持つ葉です。dummy はキー・ハンドルを持ちません。バッチ終了時に表の結合座標を含む本文全体を検証します。画像参照は編集前の同じ文書にある画像UUIDを使用できます。",
         "parameters": [
           {
             "name": "h",
@@ -426,7 +426,7 @@
       "get": {
         "operationId": "exportDocument",
         "summary": "全文・ノード・メタデータを変換",
-        "description": "annotated は文書・ノード専用です。part=metadata との併用はできません。Markdown・HTML・平文では画像の代替テキストと要素説明を出力します。annotated では折りたたみの子を既定で省き、色と位置、折りたたみ、画像情報を本文に添えます。",
+        "description": "annotated は文書・ノード専用です。part=metadata との併用はできません。Markdown・HTML・平文では画像の代替テキストと要素説明を出力します。annotated では折りたたみの子を既定で省き、色と位置、折りたたみ、画像情報を本文に添えます。 原文が既定です。resolution=resolved は文書全体の Markdown と annotated に対応します。輸入と取寄は本文に展開し、スニペットには出典を付けます。annotated には出典一覧と診断も加わります。",
         "parameters": [
           {
             "name": "h",
@@ -466,6 +466,15 @@
               ],
               "default": "document"
             }
+          },
+          {
+            "name": "resolution",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Resolution"
+            },
+            "description": "resolved は part=document かつ format=markdown または annotated の場合だけ指定できます。",
+            "in": "query"
           },
           {
             "name": "node",
@@ -1640,6 +1649,15 @@
             }
           },
           {
+            "name": "resolution",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Resolution"
+            },
+            "description": "resolved は part=document かつ format=markdown または annotated の場合だけ指定できます。",
+            "in": "query"
+          },
+          {
             "name": "node",
             "in": "query",
             "required": false,
@@ -1729,7 +1747,7 @@
             "description": "版の不一致または閲覧位置の競合。"
           }
         },
-        "description": "annotated は文書・ノード専用です。part=metadata との併用はできません。Markdown・HTML・平文では画像の代替テキストと要素説明を出力します。annotated では折りたたみの子を既定で省き、色と位置、折りたたみ、画像情報を本文に添えます。"
+        "description": "annotated は文書・ノード専用です。part=metadata との併用はできません。Markdown・HTML・平文では画像の代替テキストと要素説明を出力します。annotated では折りたたみの子を既定で省き、色と位置、折りたたみ、画像情報を本文に添えます。 原文が既定です。resolution=resolved は文書全体の Markdown と annotated に対応します。輸入と取寄は本文に展開し、スニペットには出典を付けます。annotated には出典一覧と診断も加わります。"
       }
     },
     "/sessions/{code}/current/index": {
@@ -2407,13 +2425,14 @@
       },
       "SSDF": {
         "type": "object",
-        "description": "SSDF v9 と v10 を読み取れます。新規作成と本文の保存は常に v10 です。既存の v10 本文を v9 で置換できません。全文の永続キーは文書内で一意です。関数セルは v10 のデータセル専用です。",
+        "description": "v9・v10・v11 を読み取れます。従来の本文を保存すると v10、輸出・参照を使う本文は v11 です。既存本文の降版はできません。永続キーは文書内で一意です。関数セルは v10 以降のデータセルに限ります。",
         "properties": {
           "schema_version": {
             "type": "integer",
             "enum": [
               9,
-              10
+              10,
+              11
             ]
           },
           "doc-root": {
@@ -2439,9 +2458,16 @@
                 "items": {
                   "$ref": "#/components/schemas/DocumentLink"
                 }
+              },
+              "exports": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReferenceExport"
+                },
+                "maxItems": 256
               }
             },
-            "description": "著者が登録した明示リンク",
+            "description": "明示リンクと輸出定義。本文更新時に各配列を省略すると元の定義を引き継ぎ、空配列を指定すると解除します。",
             "additionalProperties": false
           }
         },
@@ -2463,7 +2489,33 @@
               "$ref": "#/components/schemas/LegacyNode"
             }
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "schema_version": {
+                  "enum": [
+                    9,
+                    10
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "doc-root": {
+                  "$ref": "#/components/schemas/PreReferenceNode"
+                },
+                "metadata": {
+                  "properties": {
+                    "exports": false
+                  }
+                }
+              }
+            }
+          }
+        ]
       },
       "NodeKey": {
         "type": "string",
@@ -2484,7 +2536,7 @@
       },
       "Node": {
         "$ref": "#/components/schemas/EditNode",
-        "description": "SSDF v9 / v10 の永続キーを保持するノード。dummy は行の cols に含まれる座標のプレースホルダーで、単独の取得対象にはなりません。",
+        "description": "SSDF v9・v10・v11 の永続キーを保持するノード。dummy は行の cols に含まれる座標のプレースホルダーで、単独の取得対象にはなりません。",
         "not": {
           "properties": {
             "type": {
@@ -2636,7 +2688,7 @@
       },
       "EditNode": {
         "type": "object",
-        "description": "SSDF v10 の部分木操作の入力。新規ノードの key、節の anchor、表の header.metadata.key は省略するか予約した仮IDを指定できます。dummy にはキーを指定できません。",
+        "description": "SSDF の部分木操作の入力。新規ノードの key、節の anchor、表の header.metadata.key は省略するか予約した仮IDを指定できます。dummy にはキーを指定できません。",
         "properties": {
           "type": {
             "type": "string",
@@ -2667,7 +2719,8 @@
               "ruby",
               "text_color",
               "background_color",
-              "link"
+              "link",
+              "block_reference"
             ]
           },
           "key": {
@@ -2746,7 +2799,8 @@
                           "table",
                           "code_block",
                           "horizontal_rule",
-                          "image"
+                          "image",
+                          "block_reference"
                         ]
                       }
                     }
@@ -3069,6 +3123,18 @@
             "then": {
               "$ref": "#/components/schemas/TableDummy"
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "block_reference"
+                }
+              }
+            },
+            "then": {
+              "$ref": "#/components/schemas/EditReference"
+            }
           }
         ]
       },
@@ -3127,7 +3193,7 @@
           "body"
         ],
         "additionalProperties": false,
-        "description": "SSDF v9 / v10 の表。表のキーは header.metadata.key に置きます。body.rows の各行は dummy を含む同じ座標幅を持ち、結合が覆う座標を欠落なく表します。幅0・空表も可。"
+        "description": "SSDF v9・v10・v11 の表。表のキーは header.metadata.key に置きます。body.rows の各行は dummy を含む同じ座標幅を持ち、結合が覆う座標を欠落なく表します。幅0・空表も可。"
       },
       "EditTableMetadata": {
         "type": "object",
@@ -3294,7 +3360,7 @@
       },
       "ImageNode": {
         "type": "object",
-        "description": "SSDF v9 / v10 の画像。image はブロック専用、inline_image は段落・実セルの直下専用。同じ画像UUIDを複数のノードで参照できます。",
+        "description": "SSDF v9・v10・v11 の画像。image はブロック専用、inline_image は段落・実セルの直下専用。同じ画像UUIDを複数のノードで参照できます。",
         "properties": {
           "type": {
             "enum": [
@@ -3395,7 +3461,7 @@
       },
       "SearchRequest": {
         "type": "object",
-        "description": "汎用検索のSearchRequest。queryまたはconditionと任意の検索条件を指定。fields が table のみの場合は各表内で条件式を評価し、表ごとに1件返す。混合検索は文書単位。",
+        "description": "汎用検索のSearchRequest。queryまたはconditionと任意の検索条件を指定。fields が table のみの場合は各表内で条件式を評価し、表ごとに1件返す。混合検索は文書単位。 resolved の場合、見える参照本文と関数セルの表示値を対象にします。目次とエラーは検索対象から除き、ヒットは指定範囲内の利用側に返します。",
         "properties": {
           "query": {
             "type": "string"
@@ -3452,6 +3518,9 @@
           },
           "context": {
             "type": "object"
+          },
+          "resolution": {
+            "$ref": "#/components/schemas/Resolution"
           }
         }
       },
@@ -3532,7 +3601,8 @@
                 "snippet",
                 "score"
               ]
-            }
+            },
+            "description": "展開した参照の一致は利用側の文書と挿入位置を返します。"
           },
           "incomplete": {
             "type": "boolean"
@@ -4169,6 +4239,20 @@
             "items": {
               "$ref": "#/components/schemas/ImageAnnotation"
             }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReferenceOrigin"
+            },
+            "description": "resolved のときだけ返す、読める出典と利用側の挿入位置。"
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReferenceDiagnostic"
+            },
+            "description": "resolved のときだけ返す、挿入位置または関数セルごとの診断。閲覧不能と存在しない文書は同じ unavailable です。"
           }
         },
         "required": [
@@ -4179,7 +4263,15 @@
           "collapses",
           "images"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "dependentRequired": {
+          "sources": [
+            "diagnostics"
+          ],
+          "diagnostics": [
+            "sources"
+          ]
+        }
       },
       "StyleAnnotation": {
         "type": "object",
@@ -4382,7 +4474,7 @@
           "formula"
         ],
         "additionalProperties": false,
-        "description": "v10 のデータセル専用です。見出しには配置できません。通常セルと同じ結合規則を使います。子要素、計算結果や診断は保存しません。"
+        "description": "v10 以降のデータセル専用です。見出しには配置できません。通常セルと同じ結合規則を使います。子要素、計算結果や診断は保存しません。"
       },
       "CellFormula": {
         "type": "object",
@@ -4404,6 +4496,390 @@
         "required": [
           "language_version",
           "source"
+        ],
+        "additionalProperties": false
+      },
+      "ReferenceId": {
+        "type": "string",
+        "format": "uuid",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "description": "文書と輸出の ID に用いる小文字の UUIDv7。"
+      },
+      "ReferenceTarget": {
+        "description": "節は見出しの anchor、表は header.metadata.key で指定します。blocks は同じ親の直下にある連続したブロックを原文の順に指定します。",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "heading",
+                  "section",
+                  "table"
+                ]
+              },
+              "key": {
+                "$ref": "#/components/schemas/NodeKey"
+              }
+            },
+            "required": [
+              "kind",
+              "key"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "blocks"
+              },
+              "parent": {
+                "$ref": "#/components/schemas/NodeKey"
+              },
+              "keys": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/NodeKey"
+                },
+                "minItems": 1,
+                "maxItems": 128,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "kind",
+              "parent",
+              "keys"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ReferenceExport": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ReferenceId"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "\\S",
+            "not": {
+              "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]"
+            }
+          },
+          "target": {
+            "$ref": "#/components/schemas/ReferenceTarget"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "target"
+        ],
+        "additionalProperties": false,
+        "description": "現文書の範囲に名前を付けます。id は文書内で一意にします。閲覧権限は変わりません。"
+      },
+      "DocumentReference": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "import"
+              },
+              "document": {
+                "$ref": "#/components/schemas/ReferenceId"
+              },
+              "export_id": {
+                "$ref": "#/components/schemas/ReferenceId"
+              }
+            },
+            "required": [
+              "kind",
+              "document",
+              "export_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "retrieve"
+              },
+              "document": {
+                "$ref": "#/components/schemas/ReferenceId"
+              },
+              "target": {
+                "$ref": "#/components/schemas/ReferenceTarget"
+              }
+            },
+            "required": [
+              "kind",
+              "document",
+              "target"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "index"
+              },
+              "document": {
+                "$ref": "#/components/schemas/ReferenceId"
+              },
+              "open": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 6,
+                "default": 2
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "snippet"
+              },
+              "document": {
+                "$ref": "#/components/schemas/ReferenceId"
+              },
+              "target": {
+                "$ref": "#/components/schemas/ReferenceTarget"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "headings",
+                  "sections"
+                ],
+                "default": "full"
+              },
+              "query": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "depth": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 6,
+                "default": 6
+              },
+              "lines": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60,
+                "default": 24
+              },
+              "chars": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 480,
+                "default": 360
+              },
+              "keep_breaks": {
+                "type": "boolean",
+                "default": true
+              },
+              "small_heading": {
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "required": [
+              "kind",
+              "document"
+            ],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "required": [
+                    "query"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "mode"
+                  ],
+                  "properties": {
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "headings",
+                        "sections"
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "target"
+                  ]
+                },
+                "then": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "query"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "depth"
+                        ]
+                      }
+                    ]
+                  },
+                  "if": {
+                    "required": [
+                      "mode"
+                    ],
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "headings",
+                          "sections"
+                        ]
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "target": {
+                        "properties": {
+                          "kind": {
+                            "const": "heading"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "target": {
+                        "properties": {
+                          "kind": {
+                            "const": "table"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "description": "輸入、取寄、目次、スニペットのいずれか。目次の document を省略すると自文書を使います。スニペットの query は見出し経路を空白区切りで全語検索します。個別に target を指定する場合、full は表、headings と sections は見出しを使い、query と depth は省きます。"
+      },
+      "EditReference": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "block_reference"
+          },
+          "key": {
+            "$ref": "#/components/schemas/EditNodeKey"
+          },
+          "ref": {
+            "$ref": "#/components/schemas/DocumentReference"
+          }
+        },
+        "required": [
+          "type",
+          "ref"
+        ],
+        "additionalProperties": false,
+        "description": "SSDF v11 のブロック専用の葉です。挿入位置の永続キーと指定だけを保存します。文書内で最大512件です。"
+      },
+      "PreReferenceNode": {
+        "description": "v9・v10 のブロックに参照を許可しないための追加条件。",
+        "properties": {
+          "type": {
+            "not": {
+              "const": "block_reference"
+            }
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreReferenceNode"
+            }
+          }
+        }
+      },
+      "Resolution": {
+        "type": "string",
+        "enum": [
+          "source",
+          "resolved"
+        ],
+        "default": "source",
+        "description": "source は原文。resolved は利用者と委任の両方で読める範囲の参照と関数セルをサーバーで展開します。"
+      },
+      "ReferenceOrigin": {
+        "type": "object",
+        "properties": {
+          "node_handle": {
+            "$ref": "#/components/schemas/NodeKey"
+          },
+          "document": {
+            "$ref": "#/components/schemas/ReferenceId"
+          },
+          "title": {
+            "type": "string"
+          },
+          "anchor": {
+            "$ref": "#/components/schemas/NodeKey"
+          }
+        },
+        "required": [
+          "node_handle",
+          "document",
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "ReferenceDiagnostic": {
+        "type": "object",
+        "properties": {
+          "node_handle": {
+            "$ref": "#/components/schemas/NodeKey"
+          },
+          "issue": {
+            "type": "string",
+            "enum": [
+              "unavailable",
+              "missing_export",
+              "missing_target",
+              "cycle",
+              "limit",
+              "empty",
+              "formula"
+            ]
+          }
+        },
+        "required": [
+          "node_handle",
+          "issue"
         ],
         "additionalProperties": false
       }

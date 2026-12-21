@@ -159,7 +159,7 @@ test('login continuation permits only one relative authorize URL', () => {
   assert.equal(oauthReturn(search(authorize) + '&oauth_return=' + encodeURIComponent(authorize)), null)
 })
 
-test('HTTP verifier uses v10 bodies and advertises the table search field', () => {
+test('HTTP verifier keeps the v10 default and describes v11 references and explicit resolution', () => {
   const context = { handle: 'doc', revision: '1', tempId: 'tmp:reserved' }
   const session = { code: 'reader:AQID' }
   const example = externalApiDefinition('create').body!.example(context, fields, session)
@@ -170,8 +170,25 @@ test('HTTP verifier uses v10 bodies and advertises the table search field', () =
   assert.match(externalApiDefinition('search').body!.hint!, /\["table"\]/)
   assert.match(externalApiDefinition('sessionSearch').body!.hint!, /\["table"\]/)
   assert.match(externalApiDefinition('edit').body!.hint!, /header\.metadata\.key/)
-  const { components: { schemas } } = JSON.parse(readFileSync(new URL('../../doc/implement/external-api.openapi.json', import.meta.url), 'utf8'))
-  assert.deepEqual(schemas.SSDF.properties.schema_version.enum, [9, 10])
+  const { paths, components: { schemas } } = JSON.parse(readFileSync(new URL('../../doc/implement/external-api.openapi.json', import.meta.url), 'utf8'))
+  assert.deepEqual(schemas.SSDF.properties.schema_version.enum, [9, 10, 11])
+  assert.equal(schemas.SSDF.properties.metadata.properties.exports.maxItems, 256)
+  assert.equal(schemas.PreReferenceNode.properties.type.not.const, 'block_reference')
+  assert.ok(schemas.EditNode.properties.type.enum.includes('block_reference'))
+  assert.deepEqual(schemas.EditReference.required, ['type', 'ref'])
+  assert.equal(schemas.EditReference.additionalProperties, false)
+  assert.equal(schemas.SearchRequest.properties.resolution.$ref, '#/components/schemas/Resolution')
+  assert.deepEqual(schemas.Resolution.enum, ['source', 'resolved'])
+  assert.equal(schemas.Resolution.default, 'source')
+  assert.deepEqual(schemas.AnnotatedDocument.dependentRequired, { sources: ['diagnostics'], diagnostics: ['sources'] })
+  for (const path of ['/documents/{h}/export', '/sessions/{code}/current/export']) {
+    const param = paths[path].get.parameters.find((param: { name: string }) => param.name === 'resolution')
+    assert.equal(param.schema.$ref, '#/components/schemas/Resolution')
+    assert.equal(param.in, 'query')
+  }
+  for (const operation of ['search', 'sessionSearch'] as const) {
+    assert.match(externalApiDefinition(operation).body!.hint!, /"resolution": "resolved"/)
+  }
   assert.equal(schemas.SSDF.if.properties.schema_version.const, 9)
   assert.equal(schemas.LegacyNode.properties.type.not.const, 'function_cell')
   assert.deepEqual(schemas.EditFunctionCell.required, ['type', 'formula'])
@@ -209,6 +226,22 @@ test('PAT and OAuth grants accept missing images and reject invalid or write-onl
       await assert.rejects(list(signal), ConnectionError)
     }
   }
+})
+
+test('only whole-document Markdown and annotated exports opt into reference resolution', () => {
+  const values = { handle: 'doc', sessionCode: 'reader:AQID', node: 'node' }
+  for (const operation of ['export', 'sessionExport'] as const) {
+    assert.doesNotMatch(externalApiRequest(operation, values).path, /resolution/)
+    const resolved = { ...values, resolution: 'resolved' }
+    for (const format of ['markdown', 'annotated']) {
+      assert.match(externalApiRequest(operation, { ...resolved, format }).path, /resolution=resolved/)
+      assert.doesNotMatch(externalApiRequest(operation, { ...resolved, format, part: 'node' }).path, /resolution/)
+    }
+    for (const format of ['json', 'html', 'text']) {
+      assert.throws(() => externalApiRequest(operation, { ...resolved, format }), /参照を展開/)
+    }
+  }
+  assert.doesNotMatch(externalApiRequest('ssdf', { ...values, resolution: 'resolved' }).path, /resolution/)
 })
 
 test('annotated options are scoped to exports and sections including the browsing cursor', () => {
