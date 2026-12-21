@@ -168,3 +168,14 @@ impl super::Document {
     super::range_target::basis(document, &self.0.root, target)
   }
 }
+
+#[cfg(target_arch = "wasm32")]
+impl super::Body {
+  pub(crate) fn range_basis(
+    &self,
+    document: uuid::Uuid,
+    target: &Target,
+  ) -> Option<String> {
+    super::range_target::basis(document, &self.root, target)
+  }
+}

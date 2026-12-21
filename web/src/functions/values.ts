@@ -38,6 +38,7 @@ export function inlineLabel(nodes: InlineNode<boolean>[]): string {
   let result = ''
   let afterImage = false
   for (const node of nodes) {
+    if (node.type === 'inline_reference') { result += '［参照］'; afterImage = false; continue }
     const image = node.type === 'inline_image'
     const text = image ? [node.alt, node.element_description].filter(Boolean).join(' ') :
       'children' in node ? inlineLabel(node.children) : node.text

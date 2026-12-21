@@ -147,7 +147,7 @@ pub fn range_basis(
   let target =
     parse_object::<crate::reference::Target>(&target)
       .map_err(search_error)?;
-  Document(body)
+  body
     .range_basis(document, &target)
     .ok_or_else(|| search_error("範囲を再選択してください"))
 }

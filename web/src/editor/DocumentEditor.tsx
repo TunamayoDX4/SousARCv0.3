@@ -60,11 +60,20 @@ function DocumentInformation({ entry, header, creating, id, idLocked, onId, onRe
 function exportDescription(item: DocumentExport | undefined, index?: TargetIndex) {
   if (!item) return '解除'
   const { name, target } = item
+  const label = `「${name}」 · ${targetLabels[target.kind]} · `
+  if (target.kind === 'range') return label + `${target.parent} 内の ${target.start.key}（${target.start.offset}）から ${target.end.key}（${target.end.offset}）まで`
+  if ('table' in target) {
+    const row = index?.rows.get(target.table)
+    const place = row ? rowLabel(row) : target.table
+    if (target.kind === 'cell') return label + `${place} のセル ${target.key}`
+    if (target.kind === 'row') return label + `${place} の ${target.keys.length} 行（先頭 ${target.keys[0]}）`
+    return label + `${place} の ${target.height} 行 × ${target.width} 列（左上 ${target.owners[0].key}）`
+  }
   const row = index?.rows.get(target.kind === 'blocks' ? target.keys[0] : target.key)
   const range = target.kind === 'blocks'
     ? `${row ? rowLabel(row) + ' から ' : ''}${target.keys.length}件（親 ${target.parent}、${target.keys.join('、')}）`
     : row ? rowLabel(row) : target.key
-  return `「${name}」 · ${targetLabels[target.kind]} · ${range}`
+  return label + range
 }
 
 export interface EditorProps {

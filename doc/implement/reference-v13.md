@@ -14,3 +14,9 @@
 
 通常セルの参照も解決してから .inner()・.text()・.number()・見出し名・検索・集計に使う。元表で計算し、式の文法は変更しない。自己参照と相互参照はセルと参照の両方を追う。失効・上限・循環は if_missing の未一致にしない。文書の原文・復元用 SSDF・転送プレビューは外部取得なし。
 Web の参照元と Book 健全性は保存済みの原文を対象とし、ブラウザー専用 QUERY /api/v1/reference-usages と QUERY /api/v1/reference-health を使う。直接の輸入は元文書 UUID と輸出 ID ごとに集計。取寄は区別する。検査は Book 内の全式を対象にし、利用側の問題箇所と元の式の場所を分ける。読めない文書の題名・存在・件数は開示しない。
+
+## 編集と表示の接続
+
+- 編集側の `selectionTarget(state)` は段落・通常セルの選択文字列を range、複数セルを rect、セル内のカーソルを cell、表ノードを table とする。第2引数に `line`（この行）、`row`、`rect`、`cell`、`table`、`blocks`、`range` も指定できる。`selectionGridProposal(state, "row" | "rect")` が返す `expanded` が真なら、拡大した `area`（0始まり、両端を含む）を人向けの行・列番号で示し、確認後だけ target を採用する。未確認の拡大は selectionTarget から返さない。
+- `selectedReference` は AnyReferenceNode。挿入可能性の判定とトランザクション生成は `referenceDestination(state,replace,inline)` と `authorReference(state,ref,replace,inline)` を使う。第三・第四引数の inline は省略時 false。表と文の選択の共通処理は [gridTarget](../../web/src/references/gridTarget.ts) と [rangeTarget](../../web/src/references/rangeTarget.ts) にある。
+- [Web の WASM 呼出](../../web/src/wasm.ts)の `rangeBasis(documentKey,body,target)` が取寄の照合値を返す。`createReferenceSession(documentKey,body,refs)` は挿入位置別の結果、`createCalculationSession(documentKey,body,key?,source?)` は式の評価と試算を担当する。同じ版の依存文書を使う。step の needed が空になれば、それぞれ results と evaluation から値を取得できる。表示用のキーは毎回作り、原文の選択や保存に使わない。

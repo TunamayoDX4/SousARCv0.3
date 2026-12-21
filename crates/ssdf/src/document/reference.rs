@@ -266,42 +266,10 @@ impl Target {
       || matches!(self, Self::Row { .. } | Self::Rect { .. })
   }
   fn validate(&self) -> Result<()> {
-    super::grid_target::validate(self)?;
     match self {
-      Self::Cell { table, key } => {
-        NodeKey::try_from(table.as_str())?;
-        NodeKey::try_from(key.as_str())?;
-        ensure!(key != table, "invalid cell key");
-      }
-      Self::Rect {
-        table,
-        width,
-        height,
-        owners,
-      } => {
-        NodeKey::try_from(table.as_str())?;
-        let area = u64::from(*width) * u64::from(*height);
-        ensure!(
-          (1..=65536).contains(&area)
-            && !owners.is_empty()
-            && owners.len() as u64 <= area,
-          "invalid rectangle dimensions"
-        );
-      }
-      Self::Row { table, keys } => {
-        let mut seen =
-          HashSet::from([NodeKey::try_from(table.as_str())?]);
-        ensure!(
-          (1..=65536).contains(&keys.len()),
-          "invalid row range"
-        );
-        for k in keys {
-          ensure!(
-            seen.insert(NodeKey::try_from(k.as_str())?),
-            "duplicate row"
-          );
-        }
-      }
+      Self::Cell { .. }
+      | Self::Rect { .. }
+      | Self::Row { .. } => super::grid_target::validate(self)?,
       Self::Range { parent, start, end } => {
         for k in [parent, &start.key, &end.key] {
           NodeKey::try_from(k.as_str())?;
