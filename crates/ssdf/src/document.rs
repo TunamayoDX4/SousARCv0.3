@@ -899,6 +899,19 @@ impl Document {
     self.0.exports().unwrap_or_default()
   }
 
+  /// Resolve an export ID only inside the authorized source snapshot.
+  /// The consumer checks the target kind before opening a table.
+  fn export_target(
+    &self,
+    id: &str,
+  ) -> Option<&reference::Target> {
+    self
+      .exports()
+      .iter()
+      .find(|e| e.id == id)
+      .map(|e| &e.target)
+  }
+
   /// Validate against this document before replacing any definitions.
   pub fn set_exports(
     &mut self,

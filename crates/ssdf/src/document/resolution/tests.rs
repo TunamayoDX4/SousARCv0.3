@@ -233,6 +233,46 @@ fn repeated_ranges_are_independent_and_a_cycle_stops_only_that_branch()
 }
 
 #[test]
+fn a_v11_import_uses_the_v12_sources_own_private_input_table() {
+  let input: Value = serde_json::from_str(include_str!(
+    "../../../tests/fixtures/table-functions.json"
+  ))
+  .unwrap();
+  // Reuse the table and cell keys in the consumer with different data.
+  let mut local = input["doc-root"]["children"][0].clone();
+  *local
+    .pointer_mut(
+      "/body/rows/1/cols/1/children/0/children/0/text",
+    )
+    .unwrap() = json!("97");
+  let import = node(
+    2,
+    json!({"kind":"import", "document":id(2), "export_id":id(3)}),
+  );
+  let mut reader = Resolver::new(
+    id(1),
+    String::new(),
+    doc(vec![local, import]),
+  );
+  assert_eq!(reader.needed(), [id(2)]);
+  provide(
+    &mut reader,
+    2,
+    Arc::new(serde_json::from_value(input).unwrap()),
+  );
+  let view = reader.finish().unwrap();
+  assert!(view.diagnostics.is_empty());
+  let md = view.markdown(&json!({})).unwrap();
+  assert!(md.contains(">72<") && md.contains(">24<"), "{md}");
+  assert!(!md.contains("lookup_") && !md.contains("sum("));
+  assert_eq!(md.matches("Beryl</").count(), 1, "{md}");
+  let nodes = view.searchable_nodes();
+  for text in ["72", "24", "97", "未登録"] {
+    assert!(nodes.iter().any(|n| n.text == text), "{text}");
+  }
+}
+
+#[test]
 fn preserve_rich_formula_images_from_the_original_table_and_rekey_each_copy()
  {
   let functions: Arc<Document> = Arc::new(

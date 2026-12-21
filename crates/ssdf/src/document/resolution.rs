@@ -347,12 +347,9 @@ fn select<'a>(
   })?;
   let target = match spec {
     Reference::Import { export_id, .. } => Some(
-      &doc
-        .exports()
-        .iter()
-        .find(|item| item.id == *export_id)
-        .ok_or(Issue::MissingExport)?
-        .target,
+      doc
+        .export_target(export_id)
+        .ok_or(Issue::MissingExport)?,
     ),
     Reference::Retrieve { target, .. } => Some(target),
     Reference::Snippet(opts) => opts.target.as_ref(),

@@ -15,6 +15,8 @@ use std::{
 mod aggregate;
 #[cfg(any(test, feature = "formula-metrics"))]
 mod direct;
+#[cfg(test)]
+mod exported_table_tests;
 mod grid;
 mod lookup;
 mod parser;
