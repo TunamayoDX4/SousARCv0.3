@@ -29,6 +29,7 @@ const MAX_DEPTH: usize = 16;
 const MAX_STEPS: usize = 100_000;
 const MAX_BYTES: usize = 1024 * 1024;
 const DEPTH: &str = "セル参照は 16 段までです";
+const CYCLE: &str = "セル参照が循環しています";
 const SIZE: &str = "計算結果の容量が 1 MiB を超えています";
 const FAILED_NUMBER: &str = "数値に変換できません";
 
@@ -396,7 +397,24 @@ impl Value<'_> {
   fn reserve(&self, budget: &mut Budget) -> Check<()> {
     let size = match self {
       Self::Number(n) => display(*n).len(),
-      Self::Text(s) | Self::PlainInline(s) => s.len(),
+      Self::Text(s) => s.len(),
+      Self::PlainInline(s) => {
+        // Measure the JSON projection, including string escaping. Borrow
+        // the text here so a failed reservation never clones it.
+        #[derive(Serialize)]
+        struct Text<'a> {
+          r#type: &'static str,
+          text: &'a str,
+        }
+        let node = [Text {
+          r#type: "text",
+          text: s,
+        }];
+        let size =
+          encoded_size(&node[..usize::from(!s.is_empty())]);
+        budget.step(size / 64)?;
+        size
+      }
       Self::Inline(key, children) => {
         budget.step(children.len())?;
         budget.size(*key, children)?
@@ -468,13 +486,7 @@ impl Budget {
         Err(SIZE)
       };
     }
-    let mut counter = CountBytes(0);
-    let size =
-      if serde_json::to_writer(&mut counter, nodes).is_ok() {
-        counter.0
-      } else {
-        MAX_BYTES + 1
-      };
+    let size = encoded_size(nodes);
     self.sizes.insert(key, size);
     self.step(size / 64)?;
     if size > MAX_BYTES {
@@ -534,6 +546,15 @@ impl Budget {
       return Err(SIZE);
     }
     Ok(text.into())
+  }
+}
+
+fn encoded_size<T: Serialize + ?Sized>(nodes: &T) -> usize {
+  let mut counter = CountBytes(0);
+  if serde_json::to_writer(&mut counter, nodes).is_ok() {
+    counter.0
+  } else {
+    MAX_BYTES + 1
   }
 }
 
@@ -643,7 +664,7 @@ impl<'a> Run<'a> {
     };
     let issue = |message| Issue::new(0, source.len(), message);
     if self.stack.contains(&slot.key) {
-      return Err(issue("セル参照が循環しています"));
+      return Err(issue(CYCLE));
     }
     if let Some(result) = self.cache.get(&slot.key) {
       let (value, depth) = result.as_ref().map_err(|e| *e)?;

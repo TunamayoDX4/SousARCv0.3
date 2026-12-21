@@ -162,8 +162,8 @@ pub fn validate_draft_body(
     .map_err(|error| JsValue::from_str(&format!("{error:#}")))
 }
 
-#[wasm_bindgen]
 #[cfg(feature = "formula-metrics")]
+#[wasm_bindgen]
 pub fn measure_functions(
   value: JsValue,
   direct: bool,

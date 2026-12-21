@@ -269,6 +269,22 @@ fn cached_depth_is_rechecked_and_failed_scans_are_retryable() {
 }
 
 #[test]
+fn repeated_errors_do_not_exhaust_the_budget_for_unrelated_formulas()
+ {
+  let mut data = vec![text("1"); 399];
+  data.push(formula("1/0"));
+  let mut reports: Vec<_> = (0..399)
+    .map(|i| formula(&format!("{}(row(self,0))", STATS[i % 6])))
+    .collect();
+  reports.push(formula("1+2"));
+  let results = evaluate(vec![data, reports]);
+  for v in &results[..400] {
+    assert_eq!(v["message"], "0 で割れません");
+  }
+  assert_eq!(results[400]["text"], "3");
+}
+
+#[test]
 fn oversized_text_and_repeated_decimal_parsing_are_bounded() {
   let result = evaluate(vec![vec![
     text(&"0".repeat((1 << 20) + 1)),

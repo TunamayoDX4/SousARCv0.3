@@ -1,5 +1,7 @@
 //! Numeric statistics over distinct owners in a data rectangle.
-use super::{Axis, Bounds, Check, Run, Slot, Stat};
+use super::{
+  Axis, Bounds, CYCLE, Check, DEPTH, Run, Slot, Stat,
+};
 use std::collections::{HashMap, hash_map::Entry};
 
 #[derive(Default)]
@@ -17,10 +19,14 @@ struct Summary {
   min: f64,
   max: f64,
   usage: usize,
+  failure: Option<&'static str>,
 }
 
 impl Summary {
   fn result(&self, stat: Stat) -> Check<f64> {
+    if let Some(message) = self.failure {
+      return Err(message);
+    }
     // An overflowing sum does not invalidate the other statistics.
     let n = match stat {
       Stat::Count => self.count as f64,
@@ -51,19 +57,33 @@ impl<'a> Run<'a> {
     self.budget.step(1)?;
     let summary = match self.aggregates.ranges.entry(bounds) {
       Entry::Occupied(entry) => {
-        let summary =
-          entry.get().ok_or("セル参照が循環しています")?;
+        let summary = entry.get().ok_or(CYCLE)?;
         self.metrics.aggregate_hits += 1;
         summary
       }
       Entry::Vacant(entry) => {
         self.budget.step(1)?;
         entry.insert(None);
-        let summary =
-          self.summarize(bounds).inspect_err(|_| {
-            // A shallower caller can retry a depth failure.
+        let mut summary = Summary {
+          sum: 0.0,
+          count: 0,
+          filled: 0,
+          min: f64::INFINITY,
+          max: f64::NEG_INFINITY,
+          usage: 0,
+          failure: None,
+        };
+        if let Err(message) =
+          self.summarize(bounds, &mut summary)
+        {
+          // Retry stack-dependent failures. A fixed cell error applies
+          // to all statistics, after rechecking the prefix's depth.
+          if matches!(message, DEPTH | CYCLE) {
             self.aggregates.ranges.remove(&bounds);
-          })?;
+            return Err(message);
+          }
+          summary.failure = Some(message);
+        }
         self.aggregates.ranges.insert(bounds, Some(summary));
         summary
       }
@@ -72,19 +92,15 @@ impl<'a> Run<'a> {
     summary.result(stat)
   }
 
-  fn summarize(&mut self, bounds: Bounds) -> Check<Summary> {
-    let mut summary = Summary {
-      sum: 0.0,
-      count: 0,
-      filled: 0,
-      min: f64::INFINITY,
-      max: f64::NEG_INFINITY,
-      usage: 0,
-    };
+  fn summarize(
+    &mut self,
+    bounds: Bounds,
+    summary: &mut Summary,
+  ) -> Check<()> {
     if bounds.left == bounds.right
       || bounds.top == bounds.bottom
     {
-      return Ok(summary);
+      return Ok(());
     }
 
     // The first row can be covered from above or from the left.
@@ -98,7 +114,7 @@ impl<'a> Run<'a> {
       col = grid.index(slot, Axis::Column) + slot.width;
       next_row =
         next_row.min(grid.index(slot, Axis::Row) + slot.height);
-      self.accumulate(slot, &mut summary)?;
+      self.accumulate(slot, summary)?;
     }
 
     // Below that, every owner from a previous row is already
@@ -116,10 +132,10 @@ impl<'a> Run<'a> {
       for i in start..end {
         let slot =
           self.tables[&bounds.table].starting_on(row)[i];
-        self.accumulate(slot, &mut summary)?;
+        self.accumulate(slot, summary)?;
       }
     }
-    Ok(summary)
+    Ok(())
   }
 
   fn accumulate(

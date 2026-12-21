@@ -301,6 +301,27 @@ fn cached_depth_is_checked_at_first_second_or_end_as_needed() {
 }
 
 #[test]
+fn inline_from_a_text_result_pays_for_escaped_bytes_and_the_wrapper()
+ {
+  let values = evaluate(vec![vec![
+    text("A"),
+    text(&"\"".repeat(524287)),
+    formula("cell_ref(self,0,1).text()"),
+    formula(r#"lookup_row(self,0,"A",2).inner()"#),
+    formula("counta(range(self,0,3,0,3))"),
+    formula("2 + 1"),
+  ]]);
+  assert_eq!(values[0]["kind"], "text");
+  for v in &values[1..3] {
+    assert_eq!(
+      v["message"],
+      "計算結果の容量が 1 MiB を超えています"
+    );
+  }
+  assert_eq!(values[3]["text"], "3");
+}
+
+#[test]
 fn large_terms_pay_for_cached_reads_and_obey_size_limits() {
   let query = formula(
     "lookup_column(self,0,cell_ref(self,0,0).text(),1).text()",
