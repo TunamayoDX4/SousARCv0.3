@@ -8,6 +8,27 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub struct OwnerCell {
+  pub key: String,
+  pub row: u32,
+  pub col: u32,
+  pub rowspan: u32,
+  pub colspan: u32,
+}
+
+#[derive(
+  Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Endpoint {
+  pub key: String,
+  pub offset: u32,
+}
+
 pub(crate) const MAX_EXPORTS: usize = 256;
 pub(crate) const MAX_BLOCK_KEYS: usize = 128;
 
@@ -31,10 +52,41 @@ pub struct Export {
   deny_unknown_fields
 )]
 pub enum Target {
-  Heading { key: String },
-  Section { key: String },
-  Table { key: String },
-  Blocks { parent: String, keys: Vec<String> },
+  Heading {
+    key: String,
+  },
+  Section {
+    key: String,
+  },
+  Table {
+    key: String,
+  },
+  Blocks {
+    parent: String,
+    keys: Vec<String>,
+  },
+  Row {
+    table: String,
+    keys: Vec<String>,
+  },
+  Rect {
+    table: String,
+    width: u32,
+    height: u32,
+    #[serde(deserialize_with = "super::deserialize_nodes")]
+    owners: Vec<OwnerCell>,
+  },
+  Cell {
+    table: String,
+    key: String,
+  },
+  Range {
+    parent: String,
+    #[serde(deserialize_with = "deserialize_object")]
+    start: Endpoint,
+    #[serde(deserialize_with = "deserialize_object")]
+    end: Endpoint,
+  },
 }
 
 #[derive(
@@ -52,6 +104,12 @@ pub enum Reference {
   },
   Retrieve {
     document: String,
+    #[serde(
+      default,
+      deserialize_with = "deserialize_present",
+      skip_serializing_if = "Option::is_none"
+    )]
+    basis: Option<String>,
     #[serde(deserialize_with = "deserialize_object")]
     target: Target,
   },
@@ -200,8 +258,61 @@ impl Export {
 }
 
 impl Target {
+  pub fn inline(&self) -> bool {
+    matches!(self, Self::Cell { .. } | Self::Range { .. })
+  }
+  pub fn partial(&self) -> bool {
+    self.inline()
+      || matches!(self, Self::Row { .. } | Self::Rect { .. })
+  }
   fn validate(&self) -> Result<()> {
     match self {
+      Self::Cell { table, key } => {
+        NodeKey::try_from(table.as_str())?;
+        NodeKey::try_from(key.as_str())?;
+        ensure!(key != table, "invalid cell key");
+      }
+      Self::Rect {
+        table,
+        width,
+        height,
+        owners,
+      } => {
+        NodeKey::try_from(table.as_str())?;
+        let area = u64::from(*width) * u64::from(*height);
+        ensure!(
+          (1..=65536).contains(&area)
+            && !owners.is_empty()
+            && owners.len() as u64 <= area,
+          "invalid rectangle dimensions"
+        );
+      }
+      Self::Row { table, keys } => {
+        let mut seen =
+          HashSet::from([NodeKey::try_from(table.as_str())?]);
+        ensure!(
+          (1..=65536).contains(&keys.len()),
+          "invalid row range"
+        );
+        for k in keys {
+          ensure!(
+            seen.insert(NodeKey::try_from(k.as_str())?),
+            "duplicate row"
+          );
+        }
+      }
+      Self::Range { parent, start, end } => {
+        for k in [parent, &start.key, &end.key] {
+          NodeKey::try_from(k.as_str())?;
+        }
+        ensure!(
+          parent != &start.key
+            && parent != &end.key
+            && (start.key != end.key
+              || start.offset < end.offset),
+          "invalid text range"
+        );
+      }
       Self::Heading { key }
       | Self::Section { key }
       | Self::Table { key } => {
@@ -227,6 +338,16 @@ impl Target {
 }
 
 impl Reference {
+  pub fn partial(&self) -> bool {
+    match self {
+      Self::Retrieve { target, .. }
+      | Self::Snippet(Snippet {
+        target: Some(target),
+        ..
+      }) => target.partial(),
+      _ => false,
+    }
+  }
   /// Check the authored selection without looking up another document.
   pub(crate) fn validate(&self) -> Result<()> {
     if let Some(document) = self.document() {
@@ -234,7 +355,21 @@ impl Reference {
     }
     match self {
       Self::Import { export_id, .. } => validate_id(export_id)?,
-      Self::Retrieve { target, .. } => target.validate()?,
+      Self::Retrieve { target, basis, .. } => {
+        target.validate()?;
+        ensure!(
+          match (target, basis) {
+            (Target::Range { .. }, Some(s)) =>
+              s.len() == 64
+                && s.bytes().all(|b| b.is_ascii_digit()
+                  || (b'a'..=b'f').contains(&b)),
+            (Target::Range { .. }, None) | (_, Some(_)) =>
+              false,
+            _ => true,
+          },
+          "invalid retrieval basis"
+        );
+      }
       Self::Index { open, .. } => {
         ensure!(
           open.is_none_or(|n| n <= 6),
@@ -296,7 +431,10 @@ impl Snippet {
             (
               Target::Heading { .. },
               Mode::Headings | Mode::Sections
-            ) | (Target::Table { .. }, Mode::Full)
+            ) | (
+              Target::Table { .. } | Target::Row { .. },
+              Mode::Full
+            )
           ),
         "invalid SSDF snippet target or options"
       );

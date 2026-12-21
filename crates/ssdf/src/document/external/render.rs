@@ -510,6 +510,9 @@ impl<'a> Renderer<'a, '_> {
         continue;
       }
       match node {
+        Inline::Reference { key, spec } => {
+          self.inline_text(parent, &spec.marker(*key))
+        }
         Inline::Image(image) => {
           if let Some(marker) =
             self.annotations.as_mut().and_then(|notes| {

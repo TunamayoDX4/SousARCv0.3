@@ -414,6 +414,16 @@ impl<'de> Deserialize<'de> for BoxKind {
   deny_unknown_fields
 )]
 enum Inline {
+  #[serde(rename = "inline_reference")]
+  Reference {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    #[serde(
+      rename = "ref",
+      deserialize_with = "deserialize_object"
+    )]
+    spec: reference::Reference,
+  },
   #[serde(rename = "inline_image")]
   Image(ImageElement),
   Text {
@@ -503,6 +513,7 @@ impl Inline {
       | Self::BackgroundColor { children, .. } => children,
       Self::Text { .. }
       | Self::Code { .. }
+      | Self::Reference { .. }
       | Self::Image(_) => &[],
     }
   }
@@ -703,10 +714,9 @@ fn deserialize_nested_inlines<'de, D: Deserializer<'de>>(
   input: D,
 ) -> Result<Vec<Inline>, D::Error> {
   let children = deserialize_nodes(input)?;
-  if children
-    .iter()
-    .any(|child| matches!(child, Inline::Image(_)))
-  {
+  if children.iter().any(|child| {
+    matches!(child, Inline::Image(_) | Inline::Reference { .. })
+  }) {
     return Err(serde::de::Error::custom(
       "inline_image requires a paragraph or table_cell parent",
     ));
@@ -831,6 +841,16 @@ impl Body {
         || (walk.references == 0 && self.exports().is_none()),
       "SSDF references and exports require v11"
     );
+    ensure!(
+      self.schema_version >= 13
+        || (!walk.partial
+          && !self
+            .exports()
+            .unwrap_or_default()
+            .iter()
+            .any(|e| e.target.partial())),
+      "partial references require SSDF v13"
+    );
     if let Some(exports) = self.exports() {
       self.validate_exports(exports, validate_text)?;
     }
@@ -918,7 +938,13 @@ impl Document {
     exports: Vec<reference::Export>,
   ) -> Result<()> {
     self.0.validate_exports(&exports, true)?;
-    self.0.schema_version = self.0.schema_version.max(11);
+    self.0.schema_version = self.0.schema_version.max(
+      if exports.iter().any(|e| e.target.partial()) {
+        13
+      } else {
+        11
+      },
+    );
     self
       .0
       .metadata
@@ -1071,6 +1097,7 @@ type KeyOperation<'a> = dyn FnMut(&mut Option<NodeKey>, bool, &[u64]) -> Result<
 
 struct KeyWalk<'a> {
   references: usize,
+  partial: bool,
   inline_formats: Vec<&'static str>,
   validate_text: bool,
   copies: Option<&'a BTreeMap<Uuid, Uuid>>,
@@ -1084,6 +1111,7 @@ impl<'a> KeyWalk<'a> {
   fn new(operation: &'a mut KeyOperation<'a>) -> Self {
     Self {
       references: 0,
+      partial: false,
       inline_formats: Vec::new(),
       validate_text: false,
       copies: None,
@@ -1202,6 +1230,11 @@ impl WalkKeys for Block {
           "too many SSDF references"
         );
         spec.validate()?;
+        ensure!(
+          !matches!(spec, reference::Reference::Retrieve{target,..} if target.inline()),
+          "expected block target"
+        );
+        walk.partial |= spec.partial();
         if let Some(copies) = walk.copies {
           spec.remap(copies)?;
         }
@@ -1228,6 +1261,29 @@ impl WalkKeys for Inline {
   ) -> Result<()> {
     match self {
       Self::Image(image) => walk.image(image),
+      Self::Reference { key, spec } => {
+        walk.references += 1;
+        walk.partial = true;
+        ensure!(
+          walk.references <= 512,
+          "too many SSDF references"
+        );
+        spec.validate()?;
+        ensure!(
+          match spec {
+            reference::Reference::Import { .. } => true,
+            reference::Reference::Retrieve {
+              target, ..
+            } => target.inline(),
+            _ => false,
+          },
+          "expected inline target"
+        );
+        if let Some(copies) = walk.copies {
+          spec.remap(copies)?;
+        }
+        (walk.operation)(key, false, &walk.position)
+      }
       Self::Text { key, .. } | Self::Code { key, .. } => {
         walk.visit(key, false, &mut [] as &mut [Self])
       }

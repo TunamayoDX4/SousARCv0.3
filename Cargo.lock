@@ -4153,6 +4153,7 @@ dependencies = [
  "sha2 0.10.9",
  "sousarc-model",
  "sousarc-search",
+ "unicode-segmentation",
  "unicode-width",
  "url",
  "uuid",

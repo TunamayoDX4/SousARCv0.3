@@ -148,6 +148,9 @@ impl<'a> Node<'a> {
       Self::Inline(Inline::Image(image)) => {
         (&image.key, "inline_image", None)
       }
+      Self::Inline(Inline::Reference { key, .. }) => {
+        (key, "inline_reference", None)
+      }
       Self::Inline(Inline::Text { key, .. }) => {
         (key, "text", None)
       }

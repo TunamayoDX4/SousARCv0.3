@@ -1,5 +1,5 @@
 import type { ImageSettings } from '../images/types.ts'
-import type { DocumentExport, ReferenceNode } from '../references/types.ts'
+import type { DocumentExport, ReferenceNode, InlineReferenceNode } from '../references/types.ts'
 
 export interface Workshop {
   key: string
@@ -109,6 +109,7 @@ export type TextInlineNode<K extends boolean = false> = Key<K> & (
 // Only a paragraph or a table cell can contain an inline image.
 export type InlineNode<K extends boolean = false> =
   | TextInlineNode<K>
+  | InlineReferenceNode
   | (Key<K> & { type: 'inline_image' } & ImageSettings)
 
 export type SectionNode<K extends boolean = false> = {
@@ -156,7 +157,7 @@ export type BlockNode<K extends boolean = false> =
 export interface DocumentLink { href: string; label?: string }
 
 export interface DocumentBody<K extends boolean = false> {
-  schema_version: 9 | 10 | 11 | 12
+  schema_version: 9 | 10 | 11 | 12 | 13
   'doc-root': SectionNode<K>
   metadata?: { links?: DocumentLink[]; exports?: DocumentExport[] }
 }

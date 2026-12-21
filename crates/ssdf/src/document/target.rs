@@ -21,6 +21,7 @@ pub(super) fn locate_target<'a>(
     | Target::Section { key }
     | Target::Table { key } => key,
     Target::Blocks { parent, .. } => parent,
+    _ => return None,
   };
   find(
     root,
