@@ -150,7 +150,7 @@ test('keys must match a contiguous sibling sequence including nested list items,
   assert.deepEqual(invalidExports(source), source.metadata.exports)
 })
 
-test('selection inside a table targets the whole table and inserts outside the cells', () => {
+test('selection inside a table targets the owner and can still select or insert after the whole table', () => {
   const source: EditableBody = JSON.parse(readFileSync(new URL('../../crates/ssdf/tests/fixtures/functions.json', import.meta.url), 'utf8'))
   const start = createEditorState(source)
   let at: number | undefined
@@ -165,7 +165,8 @@ test('selection inside a table targets the whole table and inserts outside the c
   })
   assert.ok(cell)
   const inside = start.apply(start.tr.setSelection(TextSelection.create(start.doc, cell)))
-  assert.deepEqual(selectionTarget(inside), { kind: 'table', key: table.attrs.anchor })
+  assert.deepEqual(selectionTarget(inside), { kind: 'cell', table: table.attrs.anchor, key: inside.selection.$from.parent.attrs.key })
+  assert.deepEqual(selectionTarget(inside, 'table'), { kind: 'table', key: table.attrs.anchor })
   assert.equal(referenceDestination(inside, false)?.from, at + table.nodeSize)
   assert.equal(authorReference(inside, ref, true), undefined)
   assert.ok(apply(inside, authorReference(inside, ref, false)).doc.nodeAt(at)?.eq(table))
@@ -192,7 +193,7 @@ test('v12 keeps mixed formulas through reference and export edits and checks ver
   assert.deepEqual(docToBody(start.doc), source)
   assert.ok(containsFormulas(source))
   assert.throws(() => bodyToDoc({ ...source, schema_version: 11 }), /v12/)
-  assert.throws(() => bodyToDoc({ ...source, schema_version: 13 } as unknown as EditableBody), /Unsupported SSDF/)
+  assert.throws(() => bodyToDoc({ ...source, schema_version: 14 } as unknown as EditableBody), /Unsupported SSDF/)
   const staleVersion = start.tr.setDocAttribute('version', 10).doc
   assert.deepEqual(docToBody(staleVersion), source)
 

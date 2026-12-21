@@ -1,6 +1,6 @@
 import { Fragment, Slice, type Node as PMNode } from 'prosemirror-model'
 import { isCell, makeTable, tableIndex } from './tableModel.ts'
-import { schema } from './schema.ts'
+import { schema, unmarkedInline } from './schema.ts'
 
 const n = schema.nodes
 
@@ -89,7 +89,7 @@ export function inlineCellSlice(slice: Slice): Slice {
   }
   if (content.content.every(node => node.isInline)) {
     return new Slice(Fragment.fromArray(content.content.map(node =>
-      node.type === n.inline_image ? node.mark([]) : node)), 0, 0)
+      unmarkedInline(node) ? node.mark([]) : node)), 0, 0)
   }
   if (content.childCount === 1 && content.firstChild!.type === n.image) {
     return new Slice(Fragment.from(n.inline_image.create(content.firstChild!.attrs)), 0, 0)
@@ -98,7 +98,7 @@ export function inlineCellSlice(slice: Slice): Slice {
   const nodes: PMNode[] = []
   content.forEach((paragraph, _offset, index) => {
     if (index) nodes.push(n.hard_break.create())
-    nodes.push(...paragraph.children.map(node => node.type === n.inline_image ? node.mark([]) : node))
+    nodes.push(...paragraph.children.map(node => unmarkedInline(node) ? node.mark([]) : node))
   })
   return new Slice(Fragment.fromArray(nodes), 0, 0)
 }

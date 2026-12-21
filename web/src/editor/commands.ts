@@ -6,7 +6,7 @@ import { toggleMark, wrapIn } from 'prosemirror-commands'
 import { liftListItem, wrapInList } from 'prosemirror-schema-list'
 import { NodeSelection, Selection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
 import { liftTarget } from 'prosemirror-transform'
-import { newKey, schema } from './schema.ts'
+import { newKey, schema, unmarkedInline } from './schema.ts'
 import { blankRow, makeTable } from './tableModel.ts'
 import { tableRange, TableRangeSelection } from './tableSelection.ts'
 import { markRanges, type MarkRange } from './markRanges.ts'
@@ -40,8 +40,8 @@ export function inlineCommand(name: InlineMark): Command {
     const ranges = markRanges(selection, type)
     if (!ranges.length) return false
     const rectangle = tableRange(selection)
-    // Keep the native toggle semantics for text ranges without images.
-    if (!rectangle && !state.doc.slice(selection.from, selection.to).content.content.some(hasInlineImage)) {
+    // Keep the native toggle semantics for text ranges without unmarked atoms.
+    if (!rectangle && !state.doc.slice(selection.from, selection.to).content.content.some(hasUnmarkedInline)) {
       return toggle(state, dispatch)
     }
     if (dispatch) {
@@ -57,8 +57,8 @@ export function inlineCommand(name: InlineMark): Command {
   }
 }
 
-function hasInlineImage(node: PMNode): boolean {
-  return node.type === n.inline_image || node.children.some(hasInlineImage)
+function hasUnmarkedInline(node: PMNode): boolean {
+  return unmarkedInline(node) || node.children.some(hasUnmarkedInline)
 }
 
 export function listCommand(ordered: boolean): Command {
@@ -140,7 +140,7 @@ export function headingCommand(level: number): Command {
       return true
     }
     const replace = parent.type === n.paragraph
-    if (replace && hasInlineImage(parent)) return false
+    if (replace && hasUnmarkedInline(parent)) return false
     const heading = n.heading.create({ level }, replace && parent.textContent ? schema.text(parent.textContent) : null)
     const section = n.section.create({ anchor: replace ? parent.attrs.key : null }, heading)
     if (!replace) return insertBlock(section)(state, dispatch)
@@ -263,7 +263,7 @@ export function linkCommand(href: string | null, label?: string): Command {
     if (!selection.empty) {
       const ranges = linkRanges(selection)
       if (!ranges.length) return false
-      if (state.doc.slice(selection.from, selection.to).content.content.some(hasInlineImage)) {
+      if (state.doc.slice(selection.from, selection.to).content.content.some(hasUnmarkedInline)) {
         return editRangeLinks(state, ranges, href, dispatch)
       }
     }

@@ -1,4 +1,4 @@
-import { Schema, type DOMOutputSpec, type Mark, type MarkSpec, type NodeSpec } from 'prosemirror-model'
+import { Schema, type DOMOutputSpec, type Mark, type MarkSpec, type Node as PMNode, type NodeSpec } from 'prosemirror-model'
 import { encodeBase64Url } from '../auth/encoding.ts'
 import { parseSpans, tableDOMAttrs, tableDOMContent } from './tableDOM.ts'
 import { frameSpecs } from './frameSpecs.ts'
@@ -6,6 +6,7 @@ import { formatSpecs } from './inlineSpecs.ts'
 import { documentLink } from '../reader/documentLink.ts'
 import { imageSpec, readImageSettings } from './imageBlock.ts'
 import { parseClipboardImage } from './imageSettings.ts'
+import { clipboardReference } from './referenceSpec.ts'
 
 export type BlockEndCursor =
   | { enabled: true }
@@ -137,6 +138,12 @@ export const schema = new Schema({
       blockEndCursor: { enabled: true },
       parseDOM: [{ tag: 'hr' }], toDOM: () => ['hr'] },
     image: imageSpec,
+    inline_reference: {
+      attrs: { key, ref: {} }, inline: true, group: 'inline', atom: true, selectable: true,
+      parseDOM: [{ tag: 'span[data-ssdf-reference]', getAttrs: dom => clipboardReference(dom.dataset.ssdfReference) }],
+      toDOM: node => ['span', { 'data-ssdf-reference': JSON.stringify(node.attrs.ref), contenteditable: 'false' }, '［参照］'],
+      leafText: () => '［参照］',
+    },
     inline_image: {
       attrs: imageSpec.attrs, leafText: imageSpec.leafText,
       inline: true, group: 'inline', atom: true, selectable: true,
@@ -165,6 +172,11 @@ export const schema = new Schema({
       toDOM: (mark): DOMOutputSpec => ['span', { 'data-ssdf-text': mark.attrs.key }, 0] },
   },
 })
+
+/** SSDF leaves that interrupt every text wrapper, including ruby and links. */
+export function unmarkedInline(node: PMNode) {
+  return node.type === schema.nodes.inline_image || node.type === schema.nodes.inline_reference
+}
 
 export function wrappers(marks: readonly Mark[]) {
   return marks.filter(mark => 'depth' in mark.attrs)

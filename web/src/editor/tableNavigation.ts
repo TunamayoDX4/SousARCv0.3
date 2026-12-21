@@ -3,7 +3,7 @@ import { NodeSelection, Selection, TextSelection } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { singleCell } from './cellParagraph.ts'
 import { cellStartSelection } from './tableCellContent.ts'
-import { schema } from './schema.ts'
+import { schema, unmarkedInline } from './schema.ts'
 import { selectedTable, type CellSlot, type SelectedTable } from './tableModel.ts'
 import { cellPointSelection, TableRangeSelection } from './tableSelection.ts'
 
@@ -62,23 +62,23 @@ function adjacentSelection(doc: PMNode, table: SelectedTable, step: Step) {
 function cellEdge(doc: PMNode, pos: number, cell: PMNode, step: Step) {
   if (step === 1 || cell.type === schema.nodes.function_cell) return cellStartSelection(doc, pos)
   const end = pos + cell.nodeSize - 1
-  return cell.lastChild?.type === schema.nodes.inline_image
+  return cell.lastChild && unmarkedInline(cell.lastChild)
     ? NodeSelection.create(doc, end - cell.lastChild.nodeSize)
     : TextSelection.create(doc, end)
 }
 
-// Allow caret positions on both sides of an inline image in a cell or paragraph.
+// Allow caret positions on both sides of an inline atom in a cell or paragraph.
 export function moveInlineImageArrow(view: EditorView, direction: Direction) {
   if (direction !== 'left' && direction !== 'right') return false
   const { doc, selection } = view.state
   const right = direction === 'right'
-  if (selection instanceof NodeSelection && selection.node.type === schema.nodes.inline_image) {
+  if (selection instanceof NodeSelection && unmarkedInline(selection.node)) {
     return select(view, TextSelection.create(doc, right ? selection.to : selection.from))
   }
   const cursor = selection instanceof TextSelection && selection.$cursor
   if (!cursor || cursor.textOffset) return false
   const node = right ? cursor.nodeAfter : cursor.nodeBefore
-  if (node?.type !== schema.nodes.inline_image) return false
+  if (!node || !unmarkedInline(node)) return false
   return select(view, NodeSelection.create(doc, right ? cursor.pos : cursor.pos - node.nodeSize))
 }
 
@@ -115,7 +115,7 @@ export function moveTableArrow(view: EditorView, direction: Direction) {
     if (!selection.empty) return select(view, TextSelection.create(state.doc, step === 1 ? selection.to : selection.from))
     if (!view.endOfTextblock(direction)) return false
   } else if (!(selection instanceof NodeSelection && (selection.node.type === schema.nodes.function_value ||
-      (selection.node.type === schema.nodes.inline_image && view.endOfTextblock(direction))))) return false
+      (unmarkedInline(selection.node) && view.endOfTextblock(direction))))) return false
 
   const vertical = direction === 'up' || direction === 'down'
   const next = vertical ? verticalCell(table, table.slot, step) : table.owners[table.owners.indexOf(table.slot) + step]

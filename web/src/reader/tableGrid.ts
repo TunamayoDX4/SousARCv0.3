@@ -120,7 +120,7 @@ export function encodeTableRow<T, K extends boolean>(slots: readonly TableSlot<T
 
 const cellContent = new Set<InlineNode['type']>([
   'text', 'code', 'strong', 'emphasis', 'italic', 'small', 'strike',
-  'ruby', 'text_color', 'background_color', 'link', 'inline_image',
+  'ruby', 'text_color', 'background_color', 'link', 'inline_image', 'inline_reference',
 ])
 
 /** Validate compressed rows and return an owner-only grid. */

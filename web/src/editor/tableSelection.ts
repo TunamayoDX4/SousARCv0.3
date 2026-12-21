@@ -4,7 +4,7 @@ import { NodeSelection, Plugin, Selection, SelectionRange, TextSelection, type C
 import { ReplaceStep, type Mappable } from 'prosemirror-transform'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 import { cellAtPosition, makeTable, selectedTable, tableIndex, type CellSlot } from './tableModel.ts'
-import { schema } from './schema.ts'
+import { schema, unmarkedInline } from './schema.ts'
 import { cellStartSelection } from './tableCellContent.ts'
 import { inlineCellSlice, rejectedTableSlice } from './tableClipboard.ts'
 
@@ -136,14 +136,13 @@ export function tableRange(selection: Selection) {
     ? TableRangeSelection.between(selection.$anchor, selection.$head) : null
 }
 
-// An image-only cell has no text to place a caret in. For mixed cells the
-// caret must remain reachable on either side of an inline image.
+// An atom-only cell has no text to place a caret in. For mixed cells the
+// caret must remain reachable on either side of an inline atom.
 export function cellPointSelection(point: ResolvedPos): Selection {
   if (point.parent.type === schema.nodes.function_cell) return NodeSelection.create(point.doc, point.start())
-  const image = schema.nodes.inline_image
-  if (cellAtPosition(point) && point.parent.childCount && point.parent.children.every(node => node.type === image)) {
-    if (point.nodeAfter?.type === image) return NodeSelection.create(point.doc, point.pos)
-    if (point.nodeBefore?.type === image) return NodeSelection.create(point.doc, point.pos - point.nodeBefore.nodeSize)
+  if (cellAtPosition(point) && point.parent.childCount && point.parent.children.every(unmarkedInline)) {
+    if (point.nodeAfter && unmarkedInline(point.nodeAfter)) return NodeSelection.create(point.doc, point.pos)
+    if (point.nodeBefore && unmarkedInline(point.nodeBefore)) return NodeSelection.create(point.doc, point.pos - point.nodeBefore.nodeSize)
   }
   return point.parent.isTextblock ? new TextSelection(point) : Selection.near(point)
 }

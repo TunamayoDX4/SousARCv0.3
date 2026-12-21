@@ -5,6 +5,8 @@ import { schema, wrappers } from './schema.ts'
 import { readImageSettings } from './imageBlock.ts'
 import { checkTableStructure, makeTable, tableIndex } from './tableModel.ts'
 import { encodeTableRow, layoutTableRows } from '../reader/tableGrid.ts'
+import type { DocumentExport, Reference } from '../references/types.ts'
+import { partialTarget, validBlockReference, validInlineReference } from './referenceSpec.ts'
 
 const n = schema.nodes
 const m = schema.marks
@@ -28,6 +30,10 @@ export function inlineNodes(source: InlineNode<boolean>[], path: readonly Mark[]
     if (node.type === 'inline_image') {
       if (path.length) throw new RangeError('SSDF inline images cannot have marks')
       return [n.inline_image.create(node)]
+    }
+    if (node.type === 'inline_reference') {
+      if (path.length || !validInlineReference(node.ref)) throw new RangeError('Invalid SSDF inline reference')
+      return [n.inline_reference.create({ key: node.key, ref: node.ref })]
     }
     if ('children' in node) {
       const { type, children, ...attrs } = node
@@ -75,7 +81,9 @@ function blockNode(node: BlockNode<true>): PMNode {
         { tableId: metadata.id, description: metadata.description })
     }
     case 'code_block': return n.code_block.create({ key: node.key, language: node.language }, node.text ? schema.text(node.text) : null)
-    case 'block_reference': return n.block_reference.create({ key: node.key, ref: node.ref })
+    case 'block_reference':
+      if (!validBlockReference(node.ref)) throw new RangeError('Invalid SSDF block reference')
+      return n.block_reference.create({ key: node.key, ref: node.ref })
     case 'horizontal_rule': return n.horizontal_rule.create({ key: node.key })
     case 'image': return n.image.create(node)
   }
@@ -86,24 +94,43 @@ export function bodyToDoc(body: EditableBody) {
   const doc = n.doc.create({ version: body.schema_version, metadata: body.metadata }, sectionNode(body['doc-root'], true))
   const minimum = functionInfo(doc).minimum
   if (body.schema_version < minimum) throw new RangeError(`Function cells require SSDF v${minimum}`)
-  if (body.schema_version < 11 && (body.metadata?.exports || referencePositions(doc).size)) {
-    throw new RangeError('Document references require SSDF v11')
-  }
+  const refs = referenceInfo(doc)
+  if (body.schema_version < refs.minimum) throw new RangeError(`Document references require SSDF v${refs.minimum}`)
+  if (refs.count > 512) throw new RangeError('Too many SSDF references')
+  if ((body.metadata?.exports?.length ?? 0) > 256) throw new RangeError('Too many SSDF exports')
   return doc
 }
 
-const referencesByDoc = new WeakMap<PMNode, ReadonlyMap<string, number>>()
+interface ReferenceInfo {
+  positions: ReadonlyMap<string, number>
+  count: number
+  minimum: 9 | 11 | 13
+}
+const referencesByDoc = new WeakMap<PMNode, ReferenceInfo>()
 
-export function referencePositions(doc: PMNode): ReadonlyMap<string, number> {
+/** Count atoms before key repair, including duplicates in pasted slices. */
+export function referenceInfo(doc: PMNode): ReferenceInfo {
   const known = referencesByDoc.get(doc)
   if (known) return known
   const positions = new Map<string, number>()
+  const exports: DocumentExport[] | undefined = doc.attrs.metadata?.exports
+  const info: ReferenceInfo = { positions, count: 0,
+    minimum: exports?.some(item => partialTarget(item.target)) ? 13 : exports ? 11 : 9 }
   doc.descendants((node, pos) => {
-    if (node.type === n.block_reference) positions.set(node.attrs.key, pos)
-    return !node.isTextblock && node.type !== n.table
+    if (node.type !== n.block_reference && node.type !== n.inline_reference) return
+    positions.set(node.attrs.key, pos)
+    info.count++
+    const ref: Reference = node.attrs.ref
+    if (node.type === n.inline_reference ||
+        ((ref.kind === 'retrieve' || ref.kind === 'snippet') && partialTarget(ref.target))) info.minimum = 13
+    else if (info.minimum === 9) info.minimum = 11
   })
-  referencesByDoc.set(doc, positions)
-  return positions
+  referencesByDoc.set(doc, info)
+  return info
+}
+
+export function referencePositions(doc: PMNode): ReadonlyMap<string, number> {
+  return referenceInfo(doc).positions
 }
 
 interface FunctionInfo {
@@ -154,6 +181,12 @@ export function readInline(parent: PMNode): InlineNode<true>[] {
   const result: InlineNode<true>[] = []
   let open: Wrapper[] = []
   parent.forEach(node => {
+    if (node.type === n.inline_reference) {
+      if (node.marks.length || !validInlineReference(node.attrs.ref)) throw new RangeError('Invalid SSDF inline reference')
+      open = []
+      result.push({ type: 'inline_reference', key: node.attrs.key, ref: node.attrs.ref })
+      return
+    }
     if (node.type === n.inline_image) {
       if (node.marks.length) throw new RangeError('SSDF inline images cannot have marks')
       open = []
@@ -239,6 +272,8 @@ export function docToBody(doc: PMNode): EditableBody {
   if (version !== 9 && !writableVersion(version)) throw new RangeError('Unsupported SSDF version')
   const minimum = functionInfo(doc).minimum
   let schema_version = version < minimum ? minimum : version
-  if (schema_version < 11 && (metadata?.exports || referencePositions(doc).size)) schema_version = 11
+  const refs = referenceInfo(doc)
+  if (refs.count > 512) throw new RangeError('Too many SSDF references')
+  if (schema_version < refs.minimum) schema_version = refs.minimum
   return { schema_version, 'doc-root': readSection(doc.child(0)), ...(metadata !== null && { metadata }) }
 }

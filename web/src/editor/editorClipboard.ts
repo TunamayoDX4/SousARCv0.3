@@ -3,7 +3,7 @@ import type { EditorView } from 'prosemirror-view'
 import { parseLinkSource, resolveLink, type LinkSource, type ResolvedLink } from '../reader/linkService.ts'
 import { applyLinkPaste, linkPasteHandler, pasteUnlinkedLabel, type LinkPasteHandler } from './editorLinkPaste.ts'
 import { tableRange } from './tableSelection.ts'
-import { schema } from './schema.ts'
+import { schema, unmarkedInline } from './schema.ts'
 import { cellAtPosition } from './tableModel.ts'
 import { canCopyFunctions, copyFunctionValues, handleFunctionDrop, replaceSelectedFunctions } from './functionClipboard.ts'
 import { inlineCellSlice, rejectedTableSlice } from './tableClipboard.ts'
@@ -80,12 +80,12 @@ export const editorClipboardGuard = new Plugin({
         view.dispatch(overwrite.setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView())
         return true
       }
-      // An inline image cannot be fitted into a heading, caption or code block.
+      // An inline image or reference cannot be fitted into a heading, caption or code block.
       if ($from.sameParent($to) && $from.parent.isTextblock &&
           !$from.parent.type.contentMatch.matchType(schema.nodes.inline_image)) {
-        let image = false
-        slice.content.descendants(node => { if (node.type === schema.nodes.inline_image) image = true })
-        if (image) return true
+        let atom = false
+        slice.content.descendants(node => { if (unmarkedInline(node)) atom = true })
+        if (atom) return true
       }
       const data = event.clipboardData
       if (plain === false && data && !data.getData('text/html') &&

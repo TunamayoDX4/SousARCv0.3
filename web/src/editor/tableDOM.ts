@@ -27,7 +27,7 @@ export function tableDOMAttrs(dom: HTMLElement) {
     if (el.matches('figure')) return !el.parentElement?.matches('td,th,p,div')
     return el.matches('p,div') && !el.parentElement?.matches('td,th,p,div,figure')
   })
-  const unsupportedCaption = Array.from(table.querySelectorAll('caption *')).some(el => !el.matches(inline) || el.hasAttribute('data-ssdf-image'))
+  const unsupportedCaption = Array.from(table.querySelectorAll('caption *')).some(el => !el.matches(inline) || el.matches('[data-ssdf-image],[data-ssdf-reference]'))
   if (unsupported || unsupportedCaption || table.querySelector('table') ||
       table.querySelectorAll('caption').length > 1 ||
       Array.from(table.querySelectorAll('figure, [data-ssdf-image]')).some(image =>
@@ -92,7 +92,7 @@ export function tableDOMContent(dom: globalThis.Node, schema: Schema) {
     const content = cellLines(td).flatMap((line, index) => [
       ...(index ? [n.hard_break.create()] : []),
       ...parser.parse(line, { topNode: target, preserveWhitespace }).children.map(node =>
-        node.type === n.inline_image ? node.mark([]) : node),
+        node.type === n.inline_image || node.type === n.inline_reference ? node.mark([]) : node),
     ])
     return target.copy(Fragment.fromArray(content))
   })))

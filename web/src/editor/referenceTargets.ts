@@ -1,9 +1,14 @@
 import { inlineLabel } from '../functions/values.ts'
 import type { BlockNode, EditableBody } from '../reader/types.ts'
 import type { Reference, ReferenceTarget } from '../references/types.ts'
+import { selectCell, selectGrid } from '../references/gridTarget.ts'
+import { selectRange } from '../references/rangeTarget.ts'
 
 export const referenceLabels = { import: '輸入', retrieve: '取寄', index: '目次', snippet: 'スニペット' } as const
-export const targetLabels = { heading: '見出しのみ', section: '節全体', table: '表全体', blocks: '連続ブロック' } as const
+export const targetLabels = {
+  heading: '見出しのみ', section: '節全体', table: '表全体', blocks: '連続ブロック',
+  row: '表の行', rect: '表の矩形', cell: 'セル', range: '文中の範囲',
+} as const
 
 type Block = BlockNode<true>
 type Row = { block: Block; key: string; parent?: string; index: number; depth: number }
@@ -30,7 +35,7 @@ export function targetIndex(body: EditableBody) {
     }
   }
   visit(body['doc-root'], 0, 0)
-  return { rows, groups }
+  return { body, rows, groups }
 }
 
 export function rangeTarget(index: TargetIndex, first: string, last = first): ReferenceTarget | undefined {
@@ -41,6 +46,26 @@ export function rangeTarget(index: TargetIndex, first: string, last = first): Re
 }
 
 export function targetBlocks(index: TargetIndex, target: ReferenceTarget): Block[] | null {
+  if (target.kind === 'range') {
+    const selected = selectRange(index.body, target)
+    return selected ? [{ type: 'paragraph', key: target.parent, children: selected.inlines }] : null
+  }
+  if ('table' in target) {
+    const table = index.rows.get(target.table)?.block
+    if (table?.type !== 'table') return null
+    if (target.kind !== 'cell') {
+      const selected = selectGrid(table, target)
+      return selected && [selected]
+    }
+    const cell = selectCell(table, target)
+    if (!cell) return null
+    // A projected formula is still evaluated against the original table and
+    // identified by its owner key. A single cell needs no surrounding dummies.
+    const row = table.body.rows.find(row => row.cols.includes(cell))!
+    const { rowspan: _rows, colspan: _cols, ...owner } = cell
+    return [{ type: 'table', header: { metadata: table.header.metadata, settings: {} },
+      body: { rows: [{ ...row, cols: [owner] }] } }]
+  }
   if (target.kind === 'blocks') {
     const start = index.rows.get(target.keys[0])
     if (!start || start.parent !== target.parent || !target.keys.length || target.keys.length > 128) return null
@@ -83,5 +108,7 @@ export function rowLabel({ block, depth, key }: Row) {
 
 export function sourceAnchor(ref: Reference): string | null {
   if (ref.kind !== 'retrieve' && ref.kind !== 'snippet') return null
-  return ref.target && ref.target.kind !== 'blocks' ? ref.target.key : null
+  const { target } = ref
+  if (!target || target.kind === 'blocks' || target.kind === 'range') return null
+  return 'table' in target ? target.table : target.key
 }

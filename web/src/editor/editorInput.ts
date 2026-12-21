@@ -11,7 +11,7 @@ import { paragraphCommand } from './commands.ts'
 import { deleteInline } from './inlineDeletion.ts'
 import { backspaceEmptyItem, deleteListBoundary, enterListItem } from './listInput.ts'
 import { isList } from './listTree.ts'
-import { schema } from './schema.ts'
+import { schema, unmarkedInline } from './schema.ts'
 import { isTableCellSelection, moveInlineImageArrow, moveTableArrow, moveTableRow, tableArrowDirection } from './tableNavigation.ts'
 
 const n = schema.nodes
@@ -123,7 +123,7 @@ function enter(view: EditorView, intent: EnterIntent) {
     if (intent === 'enter' || intent === 'shift-enter') moveTableRow(view, intent === 'shift-enter' ? -1 : 1)
     else if (selection instanceof TextSelection && $from.parent.type !== n.function_cell) {
       view.dispatch(hardBreak(state).scrollIntoView())
-    } else if (selection instanceof NodeSelection && selection.node.type === n.inline_image) {
+    } else if (selection instanceof NodeSelection && unmarkedInline(selection.node)) {
       const tr = state.tr.insert(selection.to, n.hard_break.create())
       view.dispatch(tr.setSelection(TextSelection.create(tr.doc, selection.to + 1)).scrollIntoView())
     }
@@ -191,7 +191,7 @@ function deleteInput(view: EditorView, key: 'Backspace' | 'Delete', shift: boole
   if (key === 'Backspace') return backspace(view) || deleteListBoundary(view, true)
   const { state } = view
   const { selection } = state
-  if (selection instanceof NodeSelection && (selection.node.type === n.image || selection.node.type === n.inline_image)) return deleteBlock(view, selection.from)
+  if (selection instanceof NodeSelection && (selection.node.type === n.image || unmarkedInline(selection.node))) return deleteBlock(view, selection.from)
   // The base keymap would join the first hidden paragraph into the visible heading.
   if (atFoldedHeadingEnd(view.state)) return true
   if (deleteListBoundary(view, false)) return true
