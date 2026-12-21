@@ -1,16 +1,15 @@
 import { createPortal } from 'react-dom'
 import { NodeSelection, type EditorState } from 'prosemirror-state'
 import type { EditorView, NodeViewConstructor } from 'prosemirror-view'
-import type { OpenDocumentLink } from '../reader/documentLink.ts'
-import type { EditableBody } from '../reader/types.ts'
-import { ReferenceProvider, ReferenceView } from '../references/ReferenceView.tsx'
+import { ReferenceView } from '../references/ReferenceView.tsx'
 import { referencePositions } from './adapter.ts'
 import { referenceLabels } from './referenceTargets.ts'
 
 export const referenceBlockView: NodeViewConstructor = (node, view, getPos) => {
-  const dom = view.dom.ownerDocument.createElement('div')
-  dom.className = 'editor-reference'
+  const dom = view.dom.ownerDocument.createElement(node.isInline ? 'span' : 'div')
+  dom.className = node.isInline ? 'editor-reference editor-reference-inline' : 'editor-reference'
   dom.contentEditable = 'false'
+  dom.title = 'ダブルクリックで参照を変更'
   function select() {
     const pos = getPos()
     if (pos == null || view.isDestroyed || view.composing || !view.state.doc.nodeAt(pos)?.eq(node)) return
@@ -37,18 +36,14 @@ export const referenceBlockView: NodeViewConstructor = (node, view, getPos) => {
   }
 }
 
-export function ReferenceBlocks({ state: { doc }, view, body, documentKey, refresh, onDocumentLink }: {
-  state: EditorState; view: EditorView; body: EditableBody; documentKey?: string; refresh: number; onDocumentLink?: OpenDocumentLink
-}) {
+export function ReferenceBlocks({ state: { doc }, view }: { state: EditorState; view: EditorView }) {
   if (view.isDestroyed || view.state.doc !== doc) return null
   const positions = referencePositions(doc)
-  if (!positions.size) return null
-  return <ReferenceProvider draft body={body} documentKey={documentKey} refresh={refresh} onDocumentLink={onDocumentLink}>
-    {Array.from(positions, ([key, pos]) => {
-      const dom = view.nodeDOM(pos)
-      return dom instanceof HTMLElement && dom.classList.contains('editor-reference')
-        ? createPortal(<ReferenceView node={{ type: 'block_reference', key, ref: doc.nodeAt(pos)!.attrs.ref }} />, dom, key)
-        : null
-    })}
-  </ReferenceProvider>
+  return Array.from(positions, ([key, pos]) => {
+    const dom = view.nodeDOM(pos)
+    if (!(dom instanceof HTMLElement && dom.classList.contains('editor-reference'))) return null
+    const node = doc.nodeAt(pos)!
+    const type = node.isInline ? 'inline_reference' : 'block_reference'
+    return createPortal(<ReferenceView node={{ type, key, ref: node.attrs.ref }} />, dom, key)
+  })
 }

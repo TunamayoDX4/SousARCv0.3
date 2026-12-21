@@ -4,6 +4,7 @@ import { dataPoint, locationLabel } from '../functions/references.ts'
 import { useFormulaResults } from '../functions/useFormulaResults.ts'
 import { problemRange, tablesIn } from '../functions/values.ts'
 import { FormulaContent, renderInline } from '../reader/DocumentContent.tsx'
+import { ReferenceView } from '../references/ReferenceView.tsx'
 import { FormulaPicker } from './FormulaPicker.tsx'
 import { WindowWidget } from '../widgets/WindowWidget.tsx'
 import { docToBody, readInline } from './adapter.ts'
@@ -82,7 +83,9 @@ export function FormulaDialog({ request, close, apply }: {
         </div>
         <p>見出しを除いて0から数えます。計算には「数値」を選び、先頭の = は省きます。</p>
         <div className="formula-previews">
-          {replacing && <div>置き換える内容<div className="formula-output">{renderInline(readInline(request.cell))}</div></div>}
+          {replacing && <div>置き換える内容<div className="formula-output">
+            {renderInline(readInline(request.cell), node => <ReferenceView node={node} preview />)}
+          </div></div>}
           <div aria-live="polite">プレビュー
             <div className="formula-output">{source.trim() ? <FormulaContent cellKey={key} evaluation={preview} /> : '式を入力してください。'}</div>
             {error && <button type="button" className="formula-problem" onClick={() => {

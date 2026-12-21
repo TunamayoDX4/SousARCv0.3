@@ -16,6 +16,36 @@
   margin-block-start: 0.4rem;
   font-size: 0.85rem;
 }
+.reference-view.reference-inline {
+  display: inline;
+  padding: .1em .25em;
+  border-inline-start-width: 2px;
+  box-decoration-break: clone;
+}
+.reference-inline > .reference-content { display: inline; }
+.reference-inline > .reference-actions {
+  display: inline-flex;
+  max-inline-size: 100%;
+  user-select: none;
+  gap: .4em;
+  margin: 0;
+  margin-inline-start: .45em;
+  font-size: .78em;
+  vertical-align: baseline;
+}
+.reference-inline .reference-actions button { font: inherit; }
+.editor-reference.editor-reference-inline {
+  display: inline;
+  inline-size: auto;
+  vertical-align: baseline;
+  margin: 0;
+  padding: .1em;
+}
+.editor-reference-inline > .editor-reference-select {
+  margin: 0;
+  margin-inline-end: .25em;
+  font-size: .75em;
+}
 .reference-view .reference-link {
   border: 0;
   padding: 0;

@@ -6,19 +6,26 @@ import type { BlockNode, DocumentBody } from './types.ts'
 
 export { FormulaContent, renderInline } from './DocumentBlocks.tsx'
 
-export function DocumentContent({ body, tabId, documentKey, refresh, onDocumentLink, archivePreview = false, previewBlocks }: {
+type Props = {
   body: DocumentBody<boolean>; tabId: number | string; documentKey?: string; refresh?: number
   onDocumentLink?: OpenDocumentLink; archivePreview?: boolean
   /** Limit rendering, but evaluate formula cells and references against the entire draft. */
   previewBlocks?: BlockNode<boolean>[]
-}) {
-  const evaluation = useFormulaResults(body)
+}
+
+export function DocumentContent(props: Props) {
+  const { body, documentKey, onDocumentLink, refresh, archivePreview } = props
   return <ReferenceProvider body={body} documentKey={documentKey} onDocumentLink={onDocumentLink}
     refresh={refresh} disabled={archivePreview || body.schema_version < 11}>
-    <div className="reader-content">
-      <DocumentBlocks blocks={previewBlocks ?? [body['doc-root']]}
-        root={{ tabId, reference: node => <ReferenceView node={node} preview={!!previewBlocks} /> }}
-        evaluation={evaluation} onDocumentLink={onDocumentLink} archivePreview={archivePreview} />
-    </div>
+    <Content {...props} />
   </ReferenceProvider>
+}
+
+function Content({ body, tabId, previewBlocks, onDocumentLink, archivePreview }: Props) {
+  const evaluation = useFormulaResults(body)
+  return <div className="reader-content">
+    <DocumentBlocks blocks={previewBlocks ?? [body['doc-root']]}
+      root={{ tabId, reference: node => <ReferenceView node={node} preview={!!previewBlocks} /> }}
+      evaluation={evaluation} onDocumentLink={onDocumentLink} archivePreview={archivePreview} />
+  </div>
 }

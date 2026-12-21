@@ -1,18 +1,18 @@
+import type { Evaluation } from '../functions/values.ts'
 import type { DocumentBody, EditableBody } from '../reader/types.ts'
 import { reportSource, SourceChanges, watchSources } from './observations.ts'
-import type { ReferenceReply, ReferenceRequest } from './reference.worker.ts'
-import type { ReferenceNode, ReferenceResult } from './types.ts'
+import type { Calculation, ReferenceReply, ReferenceRequest } from './reference.worker.ts'
+import type { AnyReferenceNode, ReferenceResult } from './types.ts'
 
-export type Outcome = ReferenceResult | 'failed'
+export type Outcome = ReferenceResult | 'failed' | undefined
 const unavailable: ReferenceResult = { blocks: [], issue: 'unavailable' }
-type Subscription = {
-  node: ReferenceNode
-  publish: (value: Outcome) => void
-  usesRoot?: boolean
+type Display = { node: AnyReferenceNode; publish: (value: Outcome) => void; usesRoot?: boolean }
+type Formula = { calculation: Calculation; publish: (value: Evaluation) => void }
+type Subscription = (Display | Formula) & {
   dependencies?: Map<string, string>
 }
 
-/** One provider, one snapshot. Only newly visible nodes need a new WASM session. */
+/** Visible references, calculations and previews share a single worker and source budget. */
 export class ReferenceClient {
   private observer?: IntersectionObserver
   private readonly waiting = new Map<Element, Subscription>()
@@ -38,16 +38,19 @@ export class ReferenceClient {
     this.root = { ...this.root, body: body as EditableBody }
     this.changed = true
     for (const item of this.listeners) {
-      if (item.usesRoot) this.enqueue(item)
+      if ('node' in item && item.usesRoot) {
+        // Keep an open local outline mounted while updating its headings.
+        if (item.node.ref.kind !== 'index') item.publish(undefined)
+        this.enqueue(item)
+      }
     }
   }
 
-  subscribe(element: Element, node: ReferenceNode, immediate: boolean, publish: Subscription['publish']) {
+  subscribe(element: Element | null, node: AnyReferenceNode, immediate: boolean, publish: Display['publish']) {
     // The provider owns the worker. A keyed preview can briefly have no
     // subscribers, e.g. during IME composition or a numeric field edit.
-    this.stopWatching ??= watchSources((key, version) => this.observe(key, version))
     const subscription = { node, publish }
-    if (immediate || typeof IntersectionObserver === 'undefined') {
+    if (!element || immediate || typeof IntersectionObserver === 'undefined') {
       this.enqueue(subscription)
     } else {
       this.observer ??= new IntersectionObserver(entries => {
@@ -64,30 +67,45 @@ export class ReferenceClient {
       this.observer.observe(element)
     }
     return () => {
-      this.observer?.unobserve(element)
-      this.waiting.delete(element)
-      this.listeners.delete(subscription)
-      this.queued.delete(subscription)
+      if (element) {
+        this.observer?.unobserve(element)
+        this.waiting.delete(element)
+      }
+      this.unsubscribe(subscription)
     }
+  }
+
+  calculate(calculation: Calculation, publish: Formula['publish']) {
+    const item = { calculation, publish }
+    this.enqueue(item)
+    return () => this.unsubscribe(item)
+  }
+
+  private unsubscribe(item: Subscription) {
+    this.listeners.delete(item)
+    this.queued.delete(item)
   }
 
   private observe(key: string, version?: string) {
     this.pending?.record(key, version)
     for (const item of this.listeners) {
-      const revoked = !version && item.node.ref.document === key && this.queued.has(item)
+      const revoked = !version && 'node' in item && item.node.ref.document === key && this.queued.has(item)
       if (revoked || (item.dependencies?.has(key) && item.dependencies.get(key) !== version)) this.invalidate(item)
     }
     if (!this.pending && this.cached.has(key) && this.cached.get(key) !== version) this.dropWorker()
   }
 
-  private invalidate(item: Subscription) {
-    item.usesRoot = false
+  private invalidate(item: Subscription, failure: Outcome = unavailable) {
     item.dependencies = undefined
     this.queued.delete(item)
-    item.publish(unavailable)
+    if ('node' in item) {
+      item.usesRoot = false
+      item.publish(failure)
+    } else item.publish({ failed: true })
   }
 
   private enqueue(subscription: Subscription) {
+    this.stopWatching ??= watchSources((key, version) => this.observe(key, version))
     this.listeners.add(subscription)
     this.queued.add(subscription)
     if (!this.pending && this.timer === undefined) this.timer = window.setTimeout(() => this.flush(), 32)
@@ -96,8 +114,17 @@ export class ReferenceClient {
   private flush() {
     this.timer = undefined
     if (!this.queued.size) return
-    const batch = [...this.queued]
-    this.queued.clear()
+    // A calculation has one optional override and its own set of inputs. Serialize
+    // sessions so a check always covers a consistent snapshot of the shared cache.
+    const [first] = this.queued
+    const calculation = 'calculation' in first ? first.calculation : undefined
+    const batch = calculation ? [first] : [...this.queued].filter(item => 'node' in item)
+    const refs = new Map<string, AnyReferenceNode>()
+    for (const item of batch) {
+      this.queued.delete(item)
+      // The editor and the formula picker can subscribe to the same insertion.
+      if ('node' in item) refs.set(item.node.key, item.node)
+    }
     const changes = this.pending = new SourceChanges()
     try {
       const snapshot = this.root
@@ -117,12 +144,17 @@ export class ReferenceClient {
         if ([...this.cached].some(([key, version]) => changes.rejects(key, version))) this.dropWorker()
         for (const item of batch) {
           if (!this.listeners.has(item)) continue
-          const keys = data.dependencies[item.node.key]
+          const keys = 'node' in item ? data.dependencies[item.node.key] : Object.keys(data.versions)
           if (keys.some(key => changes.rejects(key, data.versions[key]))) {
             this.invalidate(item)
             continue
           }
           item.dependencies = new Map(keys.map(key => [key, data.versions[key]]))
+          if ('calculation' in item) {
+            // The hook subscribes again for each draft and each trial expression.
+            if (snapshot === this.root) item.publish(data.evaluation ?? { failed: true })
+            continue
+          }
           const result = data.results[item.node.key]
           item.usesRoot = result?.usesRoot
           if (item.usesRoot && snapshot !== this.root) this.queued.add(item)
@@ -132,7 +164,7 @@ export class ReferenceClient {
       }
       worker.onerror = worker.onmessageerror = () => this.fail(0, batch)
       this.timer = window.setTimeout(() => this.fail(0, batch), 30_000)
-      worker.postMessage({ root, refs: batch.map(item => item.node) } satisfies ReferenceRequest)
+      worker.postMessage({ root, refs: [...refs.values()], calculation } satisfies ReferenceRequest)
     } catch {
       this.fail(0, batch)
     }
@@ -151,8 +183,8 @@ export class ReferenceClient {
     }
     const failure: Outcome = status === 413 ? { blocks: [], issue: 'limit' }
       : status === 401 ? unavailable : 'failed'
-    for (const item of this.listeners) item.publish(failure)
-    for (const item of this.waiting.values()) item.publish(failure)
+    for (const item of this.listeners) this.invalidate(item, failure)
+    for (const item of this.waiting.values()) this.invalidate(item, failure)
     this.dispose()
     if (status === 401) window.dispatchEvent(new Event('sousarc-session-expired'))
   }

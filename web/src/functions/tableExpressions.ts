@@ -1,6 +1,6 @@
 import { layoutTableRows } from '../reader/tableGrid.ts'
 import type { TableNode } from '../reader/types.ts'
-import { dataPoint, headerLiteral, stringLiteral, tableExpression, type Access, type Address } from './references.ts'
+import { dataPoint, headerLiteral, stringLiteral, tableExpression, type Access, type Address, type Inputs } from './references.ts'
 
 type Point = { row: number; col: number }
 type Span = { rowspan: number; colspan: number }
@@ -19,7 +19,7 @@ export function pickerTable({ header, body }: TableNode<true>, current: { tableK
     rowspan: current.slot.rowspan, colspan: current.slot.colspan } : undefined
   return { header, grid, ref, rows, cols, target }
 }
-export type PickerTable = ReturnType<typeof pickerTable>
+export type PickerTable = ReturnType<typeof pickerTable> & { inputs?: Inputs }
 
 export function hasNames(table: PickerTable, axis: Axis) {
   return table.header.settings.header_position === (axis === 'row' ? 'first_column' : 'first_row')
@@ -28,10 +28,10 @@ export function hasNames(table: PickerTable, axis: Axis) {
 function position(table: PickerTable, axis: Axis, index: number, by: By) {
   if (by === 'index') return String(index)
   if (!hasNames(table, axis)) return null
-  return headerLiteral(table.grid, axis === 'row' ? 'first_column' : 'first_row', index)
+  return headerLiteral(table.grid, axis === 'row' ? 'first_column' : 'first_row', index, table.inputs)
 }
 
-const invalidName = '空欄・重複・結合した見出しは番号で指定してください。'
+const invalidName = '見出し名を確認できません。空欄・重複・結合した見出しは番号で指定してください。'
 const outOfBounds = '見出しを除き、表の範囲内の番号を0から指定してください。'
 
 export function coordinate(value: string, limit: number) {

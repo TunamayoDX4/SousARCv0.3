@@ -1,11 +1,11 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
-import { dataPoint, locationLabel, referenceExpression, type Access, type Address, type SourceSlot } from '../functions/references.ts'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { cellLabel, dataPoint, locationLabel, referenceExpression, type Access, type Address, type Inputs, type SourceSlot } from '../functions/references.ts'
 import { aggregateExpression, coordinate, hasNames, intersects, lookupExpression, pickerTable,
   type Aggregate, type Argument, type Axis, type By, type Corners, type Draft, type Lookup,
   type PickerTable, type Scope } from '../functions/tableExpressions.ts'
-import { inlineLabel } from '../functions/values.ts'
 import { isTableHeader } from '../reader/tableGrid.ts'
 import type { TableNode } from '../reader/types.ts'
+import { useReferences } from '../references/ReferenceView.tsx'
 import type { FunctionRequest } from './functionCells.ts'
 
 type Table = TableNode<true>
@@ -13,6 +13,47 @@ type Insert = (snippet: string) => void
 type Sources = { tables: Table[]; request: FunctionRequest }
 type PickerProps = { table: PickerTable; insert: Insert; tableSelect: (reset: () => void) => ReactNode }
 type SlotTest = (slot: SourceSlot) => boolean
+
+// Keep the original slots stable as input values arrive.
+function useInputs(slots: SourceSlot[]) {
+  const client = useReferences()?.client
+  const [last, setLast] = useState<{ client: typeof client; slots: SourceSlot[]; inputs: Inputs }>()
+  useEffect(() => {
+    setLast(undefined)
+    if (!client) return
+    const stops: (() => void)[] = []
+    for (const { cell } of slots) {
+      if (cell.type !== 'table_cell') continue
+      for (const node of cell.children) {
+        if (node.type !== 'inline_reference') continue
+        stops.push(client.subscribe(null, node, true, value => {
+          setLast(previous => {
+            const inputs = new Map(previous?.inputs)
+            if (value && value !== 'failed' && !value.issue && value.inlines) inputs.set(node.key, value.inlines)
+            else inputs.delete(node.key)
+            return { client, slots, inputs }
+          })
+        }))
+      }
+    }
+    return () => { for (const stop of stops) stop() }
+  }, [client, slots])
+  return last && last.client === client && last.slots === slots ? last.inputs : undefined
+}
+
+function usePickerTable(source: Table | undefined, request: FunctionRequest) {
+  const table = useMemo(() => source && pickerTable(source, request), [source, request])
+  // Check uniqueness across the entire header axis, even on other picker pages.
+  const headers = useMemo(() => {
+    if (!table) return []
+    const position = table.header.settings.header_position
+    if (position === 'first_row') return table.grid.byRow[0] ?? []
+    if (position === 'first_column') return table.grid.byRow.flatMap(([cell]) => cell?.col === 0 ? [cell] : [])
+    return []
+  }, [table])
+  const inputs = useInputs(headers)
+  return table && { ...table, inputs }
+}
 
 function TableSelect({ tables, request, label, value, change }: Sources & {
   label: string; value: string; change: (key: string) => void
@@ -36,13 +77,17 @@ function Slots({ table, selected, disabled, pick }: {
   const afterSlots = useRef<HTMLDivElement>(null)
   const pages = useMemo(() => grid.width * grid.height > 800 ? grid.byRow.flat() : null, [grid])
   const size = 80
+  const visible = useMemo(() => pages ? pages.slice(page * size, (page + 1) * size) : grid.byRow.flat(), [grid, pages, page])
+  const data = useMemo(() => visible.filter(slot => !isTableHeader(position, slot.row, slot.col)), [visible, position])
+  const inputs = useInputs(data)
   function button(slot: SourceSlot) {
     const { cell } = slot
     const point = dataPoint(header, slot)
     const label = locationLabel(point)
     const editing = target && target.row === point.row && target.col === point.col
+    const values = isTableHeader(position, slot.row, slot.col) ? table.inputs : inputs
     const value = editing ? '編集中' : cell.type === 'function_cell' ? 'ƒx ' + cell.formula.source :
-      inlineLabel(cell.children) || '空欄'
+      (cellLabel(cell.children, values) ?? '［参照］') || '空欄'
     const sample = value.length > 80 ? value.slice(0, 80) + '…' : value
     return <button type="button" key={cell.key} aria-pressed={selected(slot)} disabled={disabled(slot)}
       aria-label={label + ' ' + sample} onClick={() => pick(slot)} title={label + '　' + sample}>
@@ -58,7 +103,7 @@ function Slots({ table, selected, disabled, pick }: {
         <span aria-live="polite">{page * size + 1}〜{Math.min(pages.length, (page + 1) * size)} / {pages.length}</span>
         <button type="button" disabled={(page + 1) * size >= pages.length} onClick={() => setPage(page + 1)}>次へ</button>
       </div>
-      <div key={page} className="formula-slots formula-slots-list">{pages.slice(page * size, (page + 1) * size).map(button)}</div>
+      <div key={page} className="formula-slots formula-slots-list">{visible.map(button)}</div>
     </> : <div className="formula-slots">
       <table aria-label="参照するセル"><tbody>{grid.byRow.map((row, index) => <tr key={index}>
         {row.map(slot => {
@@ -92,7 +137,7 @@ function CellPicker({ table, request, insert, tableSelect }: PickerProps & { req
   const [selected, select] = useState<SourceSlot>()
   const [address, setAddress] = useState<Address>('index')
   const [access, setAccess] = useState<Access>('inner')
-  const expression = selected && referenceExpression(header, grid, selected, request, address, access)
+  const expression = selected && referenceExpression(header, grid, selected, request, address, access, table.inputs)
   const isHeader = selected && isTableHeader(position, selected.row, selected.col)
   return <>
     {tableSelect(() => { select(undefined); setAddress('index') })}
@@ -163,8 +208,7 @@ function TermReference({ tables, request, change }: Sources & { change: (term: A
   const [open, setOpen] = useState(false)
   const [key, setKey] = useState(request.tableKey)
   const trigger = useRef<HTMLButtonElement>(null)
-  const table = useMemo(() => open ? pickerTable(tables.find(t => t.header.metadata.key === key)!, request) : null,
-    [open, tables, key, request])
+  const table = usePickerTable(open ? tables.find(t => t.header.metadata.key === key) : undefined, request)
   return <>
     <div className="formula-shortcuts">
       <button type="button" aria-expanded={open} ref={trigger} onClick={() => setOpen(!open)}>
@@ -339,7 +383,7 @@ const modes = ['セル参照', '条件検索', '集計'] as const
 export function FormulaPicker({ tables, request, insert }: Sources & { insert: Insert }) {
   const [key, setKey] = useState(request.tableKey)
   const [mode, setMode] = useState<typeof modes[number]>('セル参照')
-  const table = useMemo(() => pickerTable(tables.find(t => t.header.metadata.key === key)!, request), [tables, key, request])
+  const table = usePickerTable(tables.find(t => t.header.metadata.key === key), request)!
   // Only positions and paging belong to the previous table. Keep the independent arguments.
   function tableSelect(reset: () => void) {
     return <TableSelect label="参照する表" tables={tables} request={request} value={key}

@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { aggregateExpression, coordinate, intersects, lookupExpression, pickerTable,
   type Aggregate, type Lookup, type Scope } from '../src/functions/tableExpressions.ts'
 import { tablesIn } from '../src/functions/values.ts'
+import { cellLabel, referenceExpression, type Inputs } from '../src/functions/references.ts'
 import type { EditableBody } from '../src/reader/types.ts'
 
 function fixture() {
@@ -72,6 +73,30 @@ test('row names follow first-column headers and only unambiguous headers can nam
   assert.equal(source(), undefined)
   assert.equal(lookupExpression(pickerTable(copy, current), { ...lookup, direction: 'column' }).expression,
     'lookup_column(table("people0000A"), 0, "Beryl", 1).text()')
+})
+
+test('a linked header needs a checked and unique label for cell, lookup and aggregate expressions', () => {
+  const picker = pickerTable(fixture()[0], current)
+  const cell = picker.grid.at(0, 1)!.cell
+  assert.equal(cell.type, 'table_cell')
+  cell.children = [{ type: 'inline_reference', key: 'name', ref: { kind: 'import', document: 'source', export_id: 'field' } }]
+  const inputs = (text: string): Inputs => new Map([['name', [
+    { type: 'strong', key: 'strong', children: [{ type: 'text', key: 'text', text }] },
+  ]]])
+  const names = (inputs?: Inputs) => [
+    referenceExpression(picker.header, picker.grid, picker.grid.at(1, 1)!, current, 'name', 'number', inputs),
+    lookupExpression({ ...picker, inputs }, { ...lookup, resultBy: 'name' }).expression,
+    aggregateExpression({ ...picker, inputs }, 'sum', 'column', { row: '', col: '1', endRow: '', endCol: '' }, 'name').expression,
+  ]
+  assert.equal(cellLabel(cell.children), undefined)
+  assert.deepEqual(names(), [null, undefined, undefined])
+  assert.deepEqual(names(inputs('名前')), [null, undefined, undefined])
+  assert.deepEqual(names(inputs('年齢')), [
+    'cell_ref(table("people0000A"), 0, "年齢").number()',
+    'lookup_row(table("people0000A"), 0, "Beryl", "年齢").text()',
+    'sum(column(table("people0000A"), "年齢"))',
+  ])
+  assert.equal(cell.children[0].type, 'inline_reference')
 })
 
 const corners = { row: '2', col: '1', endRow: '0', endCol: '1' }

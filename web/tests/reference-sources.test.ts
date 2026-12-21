@@ -40,7 +40,7 @@ test('one visible batch shares sources, resolves transitively and verifies all v
   const result = await sources.resolve({
     step(values) { inputs.push(values); return steps.shift()! }, free,
   }, signal)
-  assert.deepEqual(result, done.results)
+  assert.deepEqual(result, done)
   assert.deepEqual(inputs, [[], [first], [second]])
   // Another reference scrolled into view in the same document.
   await sources.resolve({ step: values => values.length ? done : { needed: [a], results: {} }, free }, signal)
@@ -189,5 +189,30 @@ test('a batch tracks indirect sources without attaching them to an unrelated tab
   await sources.read([a, b], signal)
   assert.deepEqual(sources.dependencies([parent, separate], { [a]: 'v1', [b]: 'v2' }, { documentKey: '', body }), {
     [parent.key]: [a, b], [separate.key]: [a],
+  })
+})
+
+test('inline dependencies include paragraphs and ordinary cells read by formulas in another table', async t => {
+  const c = '01900123-4567-7000-8000-000000000003'
+  const input = (key: string, document: string) => ({
+    type: 'inline_reference', key, ref: { kind: 'import', document, export_id: 'export' },
+  } as const)
+  const saved: EditableBody = {
+    schema_version: 13,
+    'doc-root': { ...body['doc-root'], children: [
+      { type: 'paragraph', key: 'paragraph', children: [input('in-text', b)] },
+      { type: 'table', header: { metadata: { key: 'inputs' }, settings: {} }, body: { rows: [
+        { type: 'table_row', key: 'row', cols: [
+          { type: 'table_cell', key: 'cell', children: [input('in-cell', c)] },
+        ] },
+      ] } },
+    ] },
+  }
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ sources: [{ ...first, body: saved }] }))
+  const sources = new ReferenceSources()
+  await sources.read([a], signal)
+  const refs = [input('total', a), input('other', b)]
+  assert.deepEqual(sources.dependencies(refs, { [a]: '1', [b]: '2', [c]: '3' }, { documentKey: '', body }), {
+    total: [a, b, c], other: [b],
   })
 })

@@ -5,12 +5,12 @@ import { ImageFigure } from '../images/ImageFigure'
 import { documentLink, type OpenDocumentLink } from './documentLink'
 import { headerAt, isTableHeader, layoutTable } from './tableGrid.ts'
 import { boxLabels, type BlockNode, type InlineNode, type RealTableCell } from './types.ts'
-import type { ReferenceNode } from '../references/types.ts'
+import type { AnyReferenceNode, InlineReferenceNode } from '../references/types.ts'
 import { resultInlines, type Evaluation } from '../functions/values.ts'
 
 const Calculated = createContext<Evaluation>({})
 
-const DocumentNavigation = createContext<OpenDocumentLink | undefined>(undefined)
+export const DocumentNavigation = createContext<OpenDocumentLink | undefined>(undefined)
 
 const ArchivePreview = createContext(false)
 
@@ -38,9 +38,10 @@ function renderText(text: string): ReactNode {
     <Fragment key={index}>{index > 0 && <br />}{line}</Fragment>)
 }
 
-export function renderInline(nodes: InlineNode<boolean>[]): ReactNode {
+export function renderInline(nodes: InlineNode<boolean>[], reference?: (node: InlineReferenceNode) => ReactNode): ReactNode {
   return nodes.map((node, index) => {
     switch (node.type) {
+      case 'inline_reference': return <Fragment key={node.key}>{reference?.(node)}</Fragment>
       case 'inline_image': return <DocumentImage key={node.key ?? index} settings={node} inline />
       case 'text': return <Fragment key={index}>{renderText(node.text)}</Fragment>
       case 'code': return <code key={index}>{renderText(node.text)}</code>
@@ -73,8 +74,9 @@ function CalculatedCell({ cellKey }: { cellKey: string }) {
   return <FormulaContent evaluation={useContext(Calculated)} cellKey={cellKey} />
 }
 
-function Table({ node, tabId }: { node: Extract<BlockNode<boolean>, { type: 'table' }>; tabId?: string | number }) {
+function Table({ node, root }: { node: Extract<BlockNode<boolean>, { type: 'table' }>; root?: Root }) {
   const instance = useId()
+  const tabId = root?.tabId
   const { metadata, settings } = node.header
   const position = settings.header_position ?? 'none'
   const layout = layoutTable(node.body.rows.map(row =>
@@ -87,12 +89,12 @@ function Table({ node, tabId }: { node: Extract<BlockNode<boolean>, { type: 'tab
         const spans = { rowSpan: rowspan, colSpan: colspan }
         if (cell.type === 'table_cell' && isTableHeader(position, row, col)) {
           return <th key={col} id={headerId(row, col)} {...spans} scope={position === 'first_row' ? 'col' : 'row'}>
-            {renderInline(cell.children)}
+            {renderInline(cell.children, root?.reference)}
           </th>
         }
         const header = headerAt(layout, position, row, col)
         return <td key={col} {...spans} headers={header && headerId(header.row, header.col)}>
-          {cell.type === 'function_cell' ? <CalculatedCell cellKey={cell.key} /> : renderInline(cell.children)}
+          {cell.type === 'function_cell' ? <CalculatedCell cellKey={cell.key} /> : renderInline(cell.children, root?.reference)}
         </td>
       })}
     </tr>
@@ -110,7 +112,7 @@ function Table({ node, tabId }: { node: Extract<BlockNode<boolean>, { type: 'tab
   </div>
 }
 
-type Root = { tabId: number | string; reference: (node: ReferenceNode) => ReactNode }
+type Root = { tabId: number | string; reference: (node: AnyReferenceNode) => ReactNode }
 
 function renderBlocks(nodes: BlockNode<boolean>[], root?: Root): ReactNode {
   return nodes.map((node, index) => {
@@ -135,7 +137,7 @@ function renderBlock(node: BlockNode<boolean>, root?: Root): ReactNode {
         </section>
       )
     }
-    case 'paragraph': return <p>{renderInline(node.children)}</p>
+    case 'paragraph': return <p>{renderInline(node.children, root?.reference)}</p>
     case 'image': return <DocumentImage settings={node} />
     case 'code_block': return <CodeBlock language={node.language} text={node.text} />
     case 'horizontal_rule': return <hr />
@@ -155,7 +157,7 @@ function renderBlock(node: BlockNode<boolean>, root?: Root): ReactNode {
       const List = node.ordered ? 'ol' : 'ul'
       return <List>{node.children.map((item, index) => <li key={index}>{renderBlocks(item.children, root)}</li>)}</List>
     }
-    case 'table': return <Table node={node} tabId={root?.tabId} />
+    case 'table': return <Table node={node} root={root} />
   }
 }
 

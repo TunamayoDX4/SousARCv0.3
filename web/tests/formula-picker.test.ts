@@ -32,6 +32,7 @@ test('formula dialog insertion and picker state', {
           })
         `
         if (id.endsWith('/reader/DocumentContent.tsx')) return 'export const FormulaContent = () => null, renderInline = () => null'
+        if (id.endsWith('/references/ReferenceView.tsx')) return 'export const ReferenceView = () => null, useReferences = () => null'
         if (id !== '\0' + entry) return
         return `
           import { createElement } from 'react'

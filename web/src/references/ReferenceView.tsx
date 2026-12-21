@@ -1,10 +1,11 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { DocumentBlocks } from '../reader/DocumentBlocks.tsx'
+import { DocumentBlocks, DocumentNavigation, renderInline } from '../reader/DocumentBlocks.tsx'
 import type { OpenDocumentLink } from '../reader/documentLink.ts'
 import { revealReaderAnchor } from '../reader/readerAnchors.ts'
 import type { DocumentBody } from '../reader/types.ts'
+import { LibraryRefresh } from '../reader/useResource.ts'
 import { ReferenceClient, type Outcome } from './client.ts'
-import type { ReferenceIssue, ReferenceNode, ReferenceResult } from './types.ts'
+import type { AnyReferenceNode, ReferenceIssue, ReferenceResult } from './types.ts'
 import './reference.css'
 
 type Status = 'pending' | 'ready' | 'error'
@@ -17,15 +18,20 @@ type Context = {
 }
 const References = createContext<Context | null>(null)
 
+export function useReferences() {
+  return useContext(References)
+}
+
 export function ReferenceProvider({ body, documentKey, onDocumentLink, refresh, disabled, draft, children }: {
   body: DocumentBody<boolean>; documentKey?: string; onDocumentLink?: OpenDocumentLink
   refresh?: number; disabled?: boolean; draft?: boolean; children: ReactNode
 }) {
   const [attempt, setAttempt] = useState(0)
   const [expired, setExpired] = useState(false)
+  const saved = useContext(LibraryRefresh)
   const snapshot = draft ? undefined : body
   const client = useMemo(() => disabled || expired ? undefined : new ReferenceClient(documentKey ?? '', body),
-    [snapshot, documentKey, refresh, disabled, attempt, expired])
+    [snapshot, documentKey, refresh, saved, disabled, attempt, expired])
   useLayoutEffect(() => {
     if (draft) client?.updateDraft(body)
   }, [client, draft, body])
@@ -42,7 +48,7 @@ export function ReferenceProvider({ body, documentKey, onDocumentLink, refresh, 
     }
   }, [client])
   return <References.Provider value={{ client, documentKey, onDocumentLink, expired, retry: () => setAttempt(n => n + 1) }}>
-    {children}
+    <DocumentNavigation.Provider value={onDocumentLink}>{children}</DocumentNavigation.Provider>
   </References.Provider>
 }
 
@@ -55,6 +61,8 @@ const issues: Record<ReferenceIssue, string> = {
   limit: '参照の展開上限を超えました',
   empty: '表示する内容がありません',
   formula: 'セルを計算できません',
+  incompatible: '参照の種類が挿入先と一致しません',
+  reselect: '範囲を再選択してください',
 }
 
 type Heading = NonNullable<ReferenceResult['headings']>[number]
@@ -108,7 +116,7 @@ function jumpLocal(element: HTMLElement | null, anchor: string) {
   return true
 }
 
-type Props = { node: ReferenceNode; preview?: boolean; onStatus?: (status: Status) => void }
+type Props = { node: AnyReferenceNode; preview?: boolean; onStatus?: (status: Status) => void }
 
 export function ReferenceView(props: Props) {
   // A preview can reuse its temporary key when the author selects another target.
@@ -116,9 +124,9 @@ export function ReferenceView(props: Props) {
 }
 
 function Reference({ node, preview, onStatus }: Props) {
-  const context = useContext(References)
+  const context = useReferences()
   const client = context?.client
-  const element = useRef<HTMLDivElement>(null)
+  const element = useRef<HTMLElement | null>(null)
   const [last, setLast] = useState<{ client: ReferenceClient; value: Outcome }>()
   useEffect(() => {
     setLast(undefined)
@@ -133,6 +141,8 @@ function Reference({ node, preview, onStatus }: Props) {
   const { ref } = node
   if (!context || !client) return <span>{context?.expired ? issues.unavailable : `［${labels[ref.kind]}］`}</span>
 
+  const inline = node.type === 'inline_reference'
+  const Container = inline ? 'span' : 'div'
   const local = !ref.document || ref.document === context.documentKey
   const source = ref.document ?? context.documentKey
   function follow(key: string, anchor: string | null) {
@@ -148,18 +158,22 @@ function Reference({ node, preview, onStatus }: Props) {
   else if (result.issue === 'empty' && ref.kind === 'index') content = '見出しがありません'
   else if (result.issue === 'empty' && ref.kind === 'snippet' && ref.query) content = '条件に合う見出しがありません'
   else if (result.issue) content = issues[result.issue]
+  else if (inline) content = <DocumentNavigation.Provider value={context.onDocumentLink && follow}>
+    {renderInline(result.inlines ?? [])}
+  </DocumentNavigation.Provider>
   else if (ref.kind === 'index') content = <Contents headings={result.headings ?? []} open={ref.open} jump={jump} />
   else content = <DocumentBlocks blocks={result.blocks} onDocumentLink={context.onDocumentLink && follow} />
 
-  return <div ref={element} className="reference-view" data-anchor={preview ? undefined : node.key}
+  return <Container ref={el => { element.current = el }} className={inline ? 'reference-view reference-inline' : 'reference-view'}
+    data-anchor={preview ? undefined : node.key} data-reference-key={preview ? undefined : node.key}
     data-reference={ref.kind} aria-busy={status === 'pending'} contentEditable={false}>
-    <div className={preview ? 'reference-content reader-content' : 'reference-content'} role={status === 'error' ? 'status' : undefined}>{content}</div>
-    {!preview && status !== 'pending' && (!local || status === 'error') && <div className="reference-actions">
+    <Container className={preview ? 'reference-content reader-content' : 'reference-content'} role={status === 'error' ? 'status' : undefined}>{content}</Container>
+    {!preview && status !== 'pending' && (inline || !local || status === 'error') && <Container className="reference-actions">
       {status === 'ready' && source && context.onDocumentLink && ref.kind !== 'snippet' &&
-        <button type="button" className="reference-link" onClick={() => follow(source, result?.anchor ?? null)}>
-          元を開く{result?.title && `（${result.title}）`}
+        <button type="button" className="reference-link" title={result?.title} onClick={() => follow(source, result?.anchor ?? null)}>
+          元を開く{!inline && result?.title && `（${result.title}）`}
         </button>}
       <button type="button" onClick={context.retry}>再取得</button>
-    </div>}
-  </div>
+    </Container>}
+  </Container>
 }

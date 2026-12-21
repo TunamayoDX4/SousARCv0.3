@@ -1,6 +1,7 @@
 import { InspectionDialog } from '../references/InspectionDialog.tsx'
 import type { OpenInspection } from '../references/inspection.ts'
 import type { OpenDocumentLink } from '../reader/documentLink.ts'
+import { ReferenceProvider } from '../references/ReferenceView.tsx'
 import { referenceBlockView, ReferenceBlocks } from './ReferenceBlocks.tsx'
 import { ReferenceDialog } from './ReferenceDialog.tsx'
 import { selectedReference, type ReferenceAction, type ReferenceRequest } from './referenceActions.ts'
@@ -91,11 +92,20 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
     if (owner) trackDeletedImages(owner)
     const view = new EditorView(host.current, {
       state, nodeViews: { code_block: codeBlockView, image: imageBlockView, inline_image: inlineImageView,
-        block_reference: referenceBlockView, function_value: functionValueView },
+        block_reference: referenceBlockView, inline_reference: referenceBlockView, function_value: functionValueView },
       handleDOMEvents: {
         dblclick(view, event) {
-          const cell = (event.target as Element)?.closest?.('td.function-cell')
-          if (!cell || !view.editable || view.composing) return false
+          const target = event.target
+          if (!view.editable || view.composing || !(target instanceof Element) ||
+              target.closest('button, a, summary, input, select, textarea')) return false
+          const reference = target.closest('.editor-reference')
+          if (reference && selectedReference(view.state) && view.nodeDOM(view.state.selection.from) === reference) {
+            event.preventDefault()
+            setReference({ state: view.state, action: 'edit' })
+            return true
+          }
+          const cell = target.closest('td.function-cell')
+          if (!cell) return false
           event.preventDefault()
           const selection = cellStartSelection(view.state.doc, view.posAtDOM(cell, 0) - 1)
           if (!view.state.selection.eq(selection)) view.dispatch(view.state.tr.setSelection(selection))
@@ -152,7 +162,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
     }
     if (!view || view.isDestroyed || !active || !view.editable || view.composing || view.state !== editor?.state) return
     if (action === 'open') {
-      if (selected && sourceKey) onDocumentLink?.(sourceKey, sourceAnchor(selected.ref))
+      if (selected && sourceKey) onDocumentLink?.(sourceKey, sourceAnchor(selected.ref), selected.key)
     } else if (action === 'refresh') {
       setRefresh(n => n + 1)
       view.focus()
@@ -215,9 +225,19 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
         : <div className="editor-empty" ref={host}><p>本文はありません。</p>
             <button type="button" onClick={onAddBody}>本文を追加</button></div>}
     </Toolbar>
-    {editor && <ReferenceBlocks {...editor} documentKey={documentKey} refresh={refresh} onDocumentLink={onDocumentLink} />}
     {active && usagesOpen && documentKey && onInspectionOpen &&
       <InspectionDialog document={documentKey} close={() => setUsagesOpen(false)} open={onInspectionOpen} />}
+    {editor && <ReferenceProvider draft body={editor.body} documentKey={documentKey} refresh={refresh} onDocumentLink={onDocumentLink}>
+      <ReferenceBlocks {...editor} />
+      <FormulaCells {...editor} />
+      {currentFormula && view && <FormulaDialog request={currentFormula} close={() => setFormula(null)}
+        apply={command => {
+          if (active && sameClipboardTarget(view, currentFormula.state) && view.editable && !view.composing) {
+            command(view.state, view.dispatch, view)
+          }
+          setFormula(null)
+        }} />}
+    </ReferenceProvider>}
     {currentReference && editor && view && <ReferenceDialog request={currentReference} body={editor.body}
       documentKey={documentKey} context={linkContext} close={() => setReference(null)}
       apply={tr => {
@@ -225,14 +245,6 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
           dispatchBlockChange(view, tr)
         }
         setReference(null)
-      }} />}
-    {editor && <FormulaCells {...editor} />}
-    {currentFormula && view && <FormulaDialog request={currentFormula} close={() => setFormula(null)}
-      apply={command => {
-        if (active && sameClipboardTarget(view, currentFormula.state) && view.editable && !view.composing) {
-          command(view.state, view.dispatch, view)
-        }
-        setFormula(null)
       }} />}
     {currentFormat && view && <FormatDialog request={currentFormat} close={() => setFormat(null)}
       apply={command => {

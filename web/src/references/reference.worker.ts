@@ -1,13 +1,14 @@
 import { ReaderHttpError } from '../reader/http.ts'
 import type { EditableBody } from '../reader/types.ts'
-import { createReferenceSession } from '../wasm.ts'
+import { createCalculationSession, createReferenceSession } from '../wasm.ts'
 import { ReferenceSources } from './sources.ts'
-import type { ReferenceNode, ReferenceStep } from './types.ts'
+import type { AnyReferenceNode, ReferenceStep } from './types.ts'
 
 type Root = { documentKey: string; body: EditableBody }
-export type ReferenceRequest = { root?: Root; refs: ReferenceNode[] }
+export type Calculation = { key?: string; source?: string }
+export type ReferenceRequest = { root?: Root; refs: AnyReferenceNode[]; calculation?: Calculation }
 export type ReferenceReply =
-  | { results: ReferenceStep['results']; versions: Record<string, string>; dependencies: Record<string, string[]> }
+  | (Pick<ReferenceStep, 'results' | 'evaluation'> & { versions: Record<string, string>; dependencies: Record<string, string[]> })
   | { denied: string[] }
   | { status: number }
 
@@ -18,10 +19,13 @@ self.onmessage = async ({ data }: MessageEvent<ReferenceRequest>) => {
   let reply: ReferenceReply
   try {
     if (data.root) root = data.root
-    const session = await createReferenceSession(root.documentKey, root.body, data.refs)
+    const { calculation, refs } = data
+    const session = calculation
+      ? await createCalculationSession(root.documentKey, root.body, calculation.key, calculation.source)
+      : await createReferenceSession(root.documentKey, root.body, refs)
     const versions: Record<string, string> = {}
-    const results = await sources.resolve(session, AbortSignal.timeout(30_000), versions)
-    reply = { results, versions, dependencies: sources.dependencies(data.refs, versions, root) }
+    const { results, evaluation } = await sources.resolve(session, AbortSignal.timeout(30_000), versions)
+    reply = { results, evaluation, versions, dependencies: sources.dependencies(refs, versions, root) }
   } catch (error) {
     reply = { status: error instanceof ReaderHttpError ? error.status : error instanceof RangeError ? 413 : 0 }
   }
