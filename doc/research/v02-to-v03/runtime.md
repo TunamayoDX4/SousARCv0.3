@@ -13,7 +13,7 @@
 ## 既存実装から分かること
 
 - v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` の `crates/sousarc-document/src/document/expression.rs:33-51` は式を既定8階層、最大64階層、4,096文字に制限し、輸出・参照を関数に含める。`crates/sousarc-workspace-query/src/directives/evaluation.rs:585-598` は評価中の出所と範囲を照合する。`crates/sousarc-workspace-query/src/directives/expressions/tests.rs:364-396` は定義元の文脈と表の自己参照を検査する。上限と循環検出の考え方を引き継ぐ。
-- v0.3 では [SSDF v10 の関数セル](../../../crates/ssdf/src/document.rs#L576)と[検証](../../../crates/ssdf/src/document/table.rs#L226)が加わり、式と通常の子要素の併存を拒む。[Rust の直接評価](../../../crates/ssdf/src/document/formula.rs#L143)と[WASM 経由](../../../crates/ssdf/src/wasm.rs#L166)で同じ処理を使う。
+- v0.3 では [SSDF v10 の関数セル](../../../crates/ssdf/src/document.rs#L576)と[検証](../../../crates/ssdf/src/document/table.rs#L226)が加わり、式と通常の子要素の併存を拒む。v12 では[表の検索・集計](../../implement/table-functions.md)にも対応する。[Rust の直接評価](../../../crates/ssdf/src/document/formula.rs#L162)と[WASM 経由](../../../crates/ssdf/src/wasm.rs#L190)で同じ処理を使う。
 - v0.3の検索は[ブラウザのWorker](../../../web/src/reader/bookSearch.worker.ts#L81)から[SSDFのWASM境界](../../../crates/ssdf/src/wasm.rs#L49)を経て、[サーバー](../../../crates/documents/src/search.rs#L433)と同じ `sousarc_search::run` を呼ぶ。[ネイティブの入力と出力](../../../web/tests/book-search-native.rs#L13)を[実際のWorkerと比較する試験](../../../web/tests/book-search.browser.ts#L170)がある。[展開検索](../../../web/src/reader/bookSearch.ts#L42)はサーバーで実施する。
 
 ## 候補の比較
@@ -57,12 +57,12 @@
 | 文書 B の輸入が文書 A の輸出 ID を指し、A が未取得 | A の取得要求を返す。許可済みの A を渡すと A の中で解決したブロック列を返す。行をインライン列で返すのは将来案 |
 | 将来のインライン関数で外部の節を結果に指定 | 配置と型が合わないため確定を止める。保存後に入力先が節へ変わった場合は式を保ち、その場に診断を出す |
 
-`self` は定義元の表。見出し行または見出し列を除いたデータの行・列を0から数え、相対移動だけに `cell_offset` を使う。計算は行数・列数、四則演算と剰余に限る。許可した関数、引数の型と個数、戻り値に対する `.inner()`・`.text()`・`.number()` の適否を検査する。演算のためにインライン列を暗黙に数値化しない。
+`self` は定義元の表。見出し行または見出し列を除いたデータの行・列を0から数え、相対移動だけに `cell_offset` を使う。行数・列数、四則演算と剰余に加え、言語2では行・列検索、検索で未一致だったときだけ使う代替式と6種の範囲集計を扱う。許可した関数、引数の型と個数、戻り値に対する `.inner()`・`.text()`・`.number()` の適否を検査する。演算のためにインライン列を暗黙に数値化しない。
 
 <a id="解決の順序と上限案"></a>
 ### 解決の順序と上限
 
-**同じ Rust を二つの用途で使う。** [関数セルの評価器](../../../crates/ssdf/src/document/formula.rs#L180)は1文書内の表を集める。[参照解決器](../../../crates/ssdf/src/document/resolution.rs#L406)は挿入先と出力の用途から必要な文書を選び、呼出元が認可して渡した原文を使う。取り込む表に式があれば[その元文書内で評価](../../../crates/ssdf/src/document/resolution.rs#L123)する。これで参照先を連鎖して読める。式から別の文書の表を直接引く機能は未実装。
+**同じ Rust を二つの用途で使う。** [関数セルの評価器](../../../crates/ssdf/src/document/formula.rs#L251)は1文書内の表を集める。[検索と集計の索引](../../implement/table-function-cost.md)はその計算中だけ保持する。[参照解決器](../../../crates/ssdf/src/document/resolution.rs#L406)は挿入先と出力の用途から必要な文書を選び、呼出元が認可して渡した原文を使う。取り込む表に式があれば[その元文書内で評価](../../../crates/ssdf/src/document/resolution.rs#L123)する。これで参照先を連鎖して読める。式から別の文書の表を直接引く機能は未実装。
 
 | 範囲 | 実装値と上限に達した場合 |
 | --- | --- |
@@ -70,7 +70,7 @@
 | 文書参照 | [依存32文書・参照16段・構造48段・訪問4,096回](../../../crates/ssdf/src/document/resolution.rs#L29)。依存入力と生成する表示にそれぞれ16 MiB。収まらない枝は `limit` とし、[同じ要求内の小さな参照を残す](../../../web/tests/e2e/document-references.spec.ts#L133) |
 | 展開検索 | [検索全体の上限](../../../crates/documents/src/search/projection.rs#L20)も適用。2,048訪問、16,384断片、本文ごとに1 MiB、全体8 MiB。打切りは `incomplete`。不完全な結果を[否定条件の一致にしない](../../../crates/documents/src/tests_search_resolved.rs#L346) |
 
-次の範囲を追加したときは、再取得のたびに制限を回避できないようにする。特に矩形の実セル照合、同じ表の複数回表示、表検索の候補セル走査を測る。現在の[計測手順と上限付近の結果](../../implement/reference-cost.md)を比較基準にする。
+次の範囲を追加したときは、再取得のたびに制限を回避できないようにする。特に矩形の実セル照合と同じ表の複数回表示を測る。現在の[参照の展開](../../implement/reference-cost.md)と[検索・集計で読むセル数と時間](../../implement/table-function-cost.md)を比較基準にする。
 
 ## 取得と認可の分担
 

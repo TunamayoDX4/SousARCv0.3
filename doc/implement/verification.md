@@ -1,5 +1,54 @@
 # Web版の検証結果
 
+<a id="table-functions"></a>
+## 表の検索と集計（2026年12月21日）
+
+[操作と式の例](table-functions.md) ・ [SSDF の版と格子の調査](../research/v02-to-v03/ssdf.md#表関数と表構造) ・ [並行作業と受入版](orca.md#table-functions) ・ [索引の比較](table-function-cost.md)
+
+本体と入力画面は `f278153`、Book 転送の試験は `efddaa3`、参照表示試験のキャッシュを分けた版は `977903c601a9cbc6b11fa5cfb187e2f2d5db8165`。テスト用のローカル環境を使い、以下の合計は **1,643件成功**。再試行、重複した部分試験、旧版調査、負荷計測とビルドは件数から除いた。
+
+| 範囲 | 成功 | 確認した内容 |
+| --- | ---: | --- |
+| Rust ワークスペース | 822 | SSDF、保存、転送、検索、外部編集、移行を含む。既定で除外される16件は次の行と注記を参照 |
+| 追加の Rust 試験 | 13 | 専用の一時 PostgreSQL で11件、実辞書で2件。PostgreSQL のストア契約には個別の空のデータベースを使用 |
+| Web 単体とブラウザー内の検索 Worker | 674 | 673件と本番ビルドの Worker 1件。[共通試料から式を生成](../../web/tests/table-expressions.test.ts#L26)し、旧下書きの復旧、競合、コピー、参照の破棄を含めて確認 |
+| ブラウザーの結合試験 | 134 | Fjall・PostgreSQL 各67件。各構成で表関数7、従来の関数とコピー11、文書参照19、Book などの転送8、外部 API 操作19、REST・MCP の取得・検索3。Chromium に加えて一部を Firefox・WebKit で実施 |
+
+既定で除外される試験のうち、ローカル S3 互換ストレージの切替、辞書の順位・速度比較、再起動試験から呼ぶ子プロセスの3件は単独実行していない。通常の並行実行時に `xtask` の試験用実行ファイルが使用中となり、ワークスペース全体を直列で再確認した。Web の参照表示と画像表示で初期描画の待機が切れたため、[参照表示の Vite キャッシュ](../../web/tests/reference-view.test.ts#L47)を分離した。標準の並行実行に加え、関係する3ファイルの同時実行40件も成功。Book 転送の試験では[参照元の取得応答](../../web/tests/e2e/document-transfer.spec.ts#L38)を待って文書キーと HTTP 状態を確認してから表示値を検査する。
+
+### 結果と境界
+
+- 使い方に載せた検索と集計の10例、および外部 API の式の例を、配布用の評価器と同じ WASM のプレビューに渡した。現在行の左側を表す範囲は `sum` の引数に使った。11例すべてで式言語2と期待した値が返り、計測用の関数が通常ビルドに含まれないことも確認した。
+- [共通の v12 文書](../../crates/ssdf/tests/fixtures/table-functions.json)には言語1と2が混在する。[式を含む本文](../../crates/ssdf/tests/table_functions.rs#L12)と[プレビュー](../../crates/ssdf/tests/wasm.cjs#L463)で、文字列中の関数名、未対応の言語版、未一致と一致先が空の場合、未使用の代替式、循環を区別した。`cargo xtask test-wasm` で Rust → WASM → ProseMirror → WASM の[保存要求のバイト一致](../../web/tests/editor-wire.ts#L31)を確認した。
+- [疎な格子の直接走査との照合](../../crates/ssdf/src/document/formula/differential_tests.rs#L88)で、4 × 5 の全150矩形を6種の集計で比較。検索は2方向・12語・完全一致と前方一致・先頭と一意・実行順を変えて3,936式を比較した。異なる検索語の結果や診断、出力量が一致した。
+- 独立レビューで、文字列を `.inner()` にした際のエスケープ後の出力が1 MiB を越える例と、同じ集計範囲のエラーが無関係な式の処理量を使い切る例を再現した。`6bb9bf0` で[表示用インライン列の実サイズ](../../crates/ssdf/tests/table_lookup.rs#L304)と[入力エラーを再利用するときの依存深度](../../crates/ssdf/tests/table_aggregate.rs#L272)を検査するよう修正した。
+- [下書きの別表と未一致](../../web/tests/e2e/table-functions.spec.ts#L43)、[検索語セルの変更](../../web/tests/e2e/table-functions.spec.ts#L149)、[挿入後の番号・見出し名・直前まで](../../web/tests/e2e/table-functions.spec.ts#L173)、[狭い画面での選択](../../web/tests/e2e/table-functions.spec.ts#L251)を確認。行・列を入れた後、番号は固定され、名前と現在位置による式は新しい格子を使った。
+- [v11 から v12 の表を輸入](../../crates/ssdf/src/document/resolution/tests.rs#L236)し、元文書の未輸出の入力表を使った計算結果を確認した。[転送後](../../web/tests/e2e/document-transfer.spec.ts#L378)、複製先だけで18を40に変えると、輸入結果は24、40、合計94に変わり、元の本文は維持された。別文書を式から指定する機能は[明示的な表の輸出に絞る試験](../../crates/ssdf/src/document/formula/exported_table_tests.rs#L53)まで。
+- [外部の部分編集](../../crates/documents/src/mutations/external_edit/tests.rs#L1497)で v12 へ昇版し、言語2の式を除いた後も本文版を保つ。[REST と MCP](../../web/tests/e2e/external-api.spec.ts#L980)では v11 での上書きを拒否し、展開結果の Markdown と「未登録」の検索位置が両経路で一致した。
+- Graphify 0.9.61 で再抽出し、追加した Rust・TypeScript の17ファイルを確認。ノードの参照先に欠落なし。ルート `Cargo.toml` は既存グラフと再実行の両方で0ノードだった。ワークスペース定義、SSDF の試料と OpenAPI の JSON、スタイルはソースと試験で確認した。
+
+### 実行手順
+
+下のブラウザー試験には専用の `SOUSARC_TEST_DATABASE_URL` と、インストール済みの3ブラウザーを使う。通常の単体試験とは別に、既定で除外される PostgreSQL 試験は使い捨ての `SOUSARC_TEST_POSTGRES_URL` で個別に、実辞書の試験は `SOUSARC_TEST_SEARCH_DICTIONARIES` と `SOUSARC_LINDERA_FIXTURES` を用意して実行した。
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked -p sousarc-ssdf --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --no-fail-fast -- --test-threads=1
+cargo xtask test-wasm
+npm --prefix web run typecheck:test
+npm --prefix web test
+d=$(mktemp -d)
+cargo xtask dev-build --dest "$d/staged"
+(cd web && node --test tests/book-search.browser.ts)
+export SOUSARC_ROOT_DIR="$d/staged"
+npm --prefix web run test:e2e -- --workers=3 \
+  table-functions.spec.ts function-cells.spec.ts function-clipboard.spec.ts document-references.spec.ts reference-conflict.spec.ts reference-editor.spec.ts reference-lifecycle.spec.ts
+npm --prefix web run test:e2e -- --workers=2 document-transfer.spec.ts external-api-options.spec.ts
+npm --prefix web run test:e2e -- --workers=2 external-api.spec.ts \
+  -g '表関数|展開指定でだけ|折りたたみの外'
+```
+
 <a id="reference-review"></a>
 ## 文書参照のレビューと再検証（2026年12月21日）
 

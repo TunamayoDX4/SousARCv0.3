@@ -2,9 +2,9 @@
 
 本文を読み書きする基本操作、結合表、画像、文書ツリー、検索は既に利用できる。移行時は、[現行の転送画面](../../../web/src/reader/TransferDialog.tsx#L91) が [旧 ZIP を取り込めない](../../../crates/document-archive/src/codec.rs#L273) 点に注意したい。脚注、名前付きの値、言語別の本文、Story は、単純に表示文字列へ変換すると往復編集に必要な情報を失う。まず変換できない要素を列挙して原文を残し、参照先の同一性を確かめてから変換するのがよい。
 
-**133 項目の内訳**　実装済み 36、代替済み 17、部分実装 46、[未実装 30](README.md#旧版にあった未実装の操作)、移行対象外 1、要確認 3。編集操作を細かく分け、新版で増えた操作も含むため、この件数は旧版との互換率を表さない。
+**133 項目の内訳**　実装済み 37、代替済み 17、部分実装 46、[未実装 29](README.md#旧版にあった未実装の操作)、移行対象外 1、要確認 3。編集操作を細かく分け、新版で増えた操作も含むため、この件数は旧版との互換率を表さない。
 
-**調査範囲**　v0.2 は `e83d23b56a26c438b2436c1d40a625e4568b19c7`、v0.3 初回は `6e05b35e3af79247eeaecec891c95d84185220ad`。2026年12月21日に `848e87286fa1fc5140f3c7384cc675ce72888a04` で[関数セルと関連操作](remaining.md)を見直し、計算セルの編集と現在位置・セル参照の2項目を再分類した。続いて `1b261e9` の[文書参照](../../implement/document-references.md)を基に、`090637e` で5項目の判定を変更した。さらに `253aa66` で参照と式、検索・出力・転送への影響を[再検証](verification.md#文書参照実装後の再検証)した。操作の単位は維持し、スニペットの表の行指定などは下の残件に明記した。ほかの分野は初回の判定を維持。旧版欄はすべて v0.2 リポジトリ内のパスと行番号。新版欄は v0.3 のソースまたはテストへのリンク。判定の基本は実装とテスト記述の静的照合。実際の配備先での動作は未検証。旧版は提供形態や設定で入口が異なる。
+**調査範囲**　v0.2 は `e83d23b56a26c438b2436c1d40a625e4568b19c7`、v0.3 初回は `6e05b35e3af79247eeaecec891c95d84185220ad`。2026年12月21日に `848e87286fa1fc5140f3c7384cc675ce72888a04` で[関数セルと関連操作](remaining.md)を見直し、計算セルの編集と現在位置・セル参照の2項目を再分類した。続いて `1b261e9` の[文書参照](../../implement/document-references.md)を基に、`090637e` で5項目の判定を変更した。さらに `253aa66` で参照と式、検索・出力・転送への影響を[再検証](verification.md#文書参照実装後の再検証)した。`f278153` の[検索・集計](../../implement/table-functions.md)で「現在位置・セル参照」と「表の検索式」の判定を更新した。操作の単位は維持し、スニペットの表の行指定などは下の残件に明記した。ほかの分野は初回の判定を維持。旧版欄はすべて v0.2 リポジトリ内のパスと行番号。新版欄は v0.3 のソースまたはテストへのリンク。判定の基本は実装とテスト記述の静的照合。実際の配備先での動作は未検証。旧版は提供形態や設定で入口が異なる。
 
 **判定の読み方**　実装済みはその操作を確認、部分実装は一部の操作や提供面のみ、代替済みは別の手段で目的を達成できるもの。未実装は該当する型、画面、処理、テストの探索範囲で経路を確認できなかったもの。移行対象外は合意により再現しない動作、要確認は提供条件や互換要件を確定できないもの。管理コマンド、API、変換処理はその提供面で評価し、利用画面の操作と区別した。独立モックは含めない。
 
@@ -15,7 +15,7 @@
 | 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
 |---|---|---|---|---|
 | 本文の編集 | WYSIWYG で表や本文を直し再度開く `tests/browser/markdown-editor-visual.spec.js:30` | [本文エディタ](../../../web/src/editor/RichTextEditor.tsx#L64) で編集し、IME 入力から保存・閲覧まで扱う [狭幅試験](../../../web/tests/e2e/editor.spec.ts#L908) | 実装済み | 小、入力環境に依存 → ① IME 回帰 |
-| 原文と表示の切替 | 計算セルからも Markdown 原文に切り替える `tests/browser/markdown-editor-visual.spec.js:68` | 本文は構造化した [SSDF v9〜v11](../../../web/src/reader/types.ts#L158) を編集。関数セルの[式の再編集](../../../web/src/editor/FormulaDialog.tsx#L109)は可能。全文の Markdown 切替は未確認 | 部分実装 | 大、往復できない構造がある → ③ 対応要素の定義 |
+| 原文と表示の切替 | 計算セルからも Markdown 原文に切り替える `tests/browser/markdown-editor-visual.spec.js:68` | 本文は構造化した [SSDF v9〜v12](../../../web/src/reader/types.ts#L158) を編集。関数セルの[式の再編集](../../../web/src/editor/FormulaDialog.tsx#L72)は可能。全文の Markdown 切替は未確認 | 部分実装 | 大、往復できない構造がある → ③ 対応要素の定義 |
 | 記法による入力 | 見出し、箇条書き、区切りを Markdown で書く `crates/sousarc-document/src/document/tests.rs:266` `crates/sousarc-document/src/document/parser/block.rs:32` | 行末の Enter で見出し、リスト、水平線を変換し取り消せる [条件](../../../web/src/editor/editorInput.ts#L29) [水平線](../../../web/tests/e2e/editor.spec.ts#L2389) | 代替済み | 小、変換条件に依存 → ② 貼付時との差を案内 |
 | 原文の色分け・折り畳み | ソースを強調し設定を保存 `tests/browser/markdown-editor.spec.js:21` | コードブロックを個別編集。本文全体の構文表示や折り畳み設定は基本リボンにない [操作一覧](../../../web/src/editor/toolbarTabs.json#L6) [言語](../../../web/tests/e2e/code-block.spec.ts#L182) | 部分実装 | 中、原文表示が前提 → ③ 対象を限定 |
 | 記号の自動閉じ・重ね掛け | 選択して記号を重ね、段階的に取り消す `tests/browser/markdown-editor-keyboard.spec.js:32` | 装飾コマンドと Undo を使用。原文での記号補完は未確認 [操作](../../../web/src/editor/toolbarTabs.json#L2) | 代替済み | 小、選択の保持が前提 → ② キー案内 |
@@ -87,9 +87,9 @@
 | 目次の埋込 | 対象と初期展開を指定して再編集 `tests/browser/markdown-directive-completion.spec.js:403` | [編集中の自文書](../../../web/tests/e2e/reference-editor.spec.ts#L111)・[別文書](../../../web/tests/e2e/document-references.spec.ts#L197)の目次を初期展開レベル付きで挿入・再編集 | 実装済み | 旧形式の自動変換は別途検討 |
 | 逆参照 | 輸出を参照した文書を一覧から開く `tests/browser/export-relations.spec.js:64` | [通常リンクの逆方向探索](../../../crates/documents/src/index/links.rs#L334)はある。[本文リンクの走査](../../../crates/ssdf/src/document.rs#L1388)は参照ブロックを除く。輸出一覧は定義の管理のみ | 部分実装 | 中、文書と輸出の ID に依存 → ③ [利用箇所の一覧と一括検査](remaining.md#c-の一覧と一括検査) |
 | 計算セルの編集 | 計算結果と原文を切り替え、未保存の変更を反映 `tests/browser/markdown-editor-visual.spec.js:39` | [通常・関数の切替と原文復帰](../../../web/src/editor/functionCells.ts#L24)、[下書き・保存・再表示](../../../web/tests/e2e/function-cells.spec.ts#L159)が可能 | 実装済み | 小、式の保持に依存 → ① 置換・履歴・再表示の回帰確認 |
-| 現在位置・セル参照 | 行列番号、見出し、相対・絶対位置、見出し名で値を参照 `crates/sousarc-document/src/document/expression.rs:64` `tests/browser/markdown-directive-completion.spec.js:234` | [位置・行列数・絶対・相対・見出し](../../../crates/ssdf/src/document/formula/parser.rs#L343)に対応。旧 `tblasrowhead` の先頭データ列検索は[先頭列見出しによる行指定](../../../crates/ssdf/src/document/formula/grid.rs#L178)だけでは代替できない | 部分実装 | 中、一意性判定に依存 → ② 重複を拒むデータ列検索 |
+| 現在位置・セル参照 | 行列番号、見出し、相対・絶対位置、見出し名で値を参照 `crates/sousarc-document/src/document/expression.rs:64` `tests/browser/markdown-directive-completion.spec.js:234` | [位置・行列数・絶対・相対・見出し](../../../crates/ssdf/src/document/formula/parser.rs#L412)と [`tblasrowhead` 相当の先頭データ列の一意検索](../../../crates/ssdf/tests/table_functions.rs#L74)に対応 | 実装済み | 見出しの向きとデータ番号を確かめて移す |
 | 名前付き表・パス | UUID やパスで別文書の表を指定 `tests/browser/markdown-directive-completion.spec.js:589` `tests/browser/document-directives.spec.js:504` | [文書内の別表](../../../web/tests/e2e/function-cells.spec.ts#L159)はキーで指定し改名に追従。別文書から表全体の輸入・取寄も可能。[表指定](../../../crates/ssdf/src/document/formula/parser.rs#L299)に別文書 ID は渡せず、パスを UUID に変換する式もない | 部分実装 | 大、元文書の認可・版・循環に依存 → ③ 別文書の表を式の入力にする判断 |
-| 表の検索式 | 見出しや方向、前方一致、未一致時の値を指定 `tests/browser/document-directives.spec.js:505` `tests/browser/markdown-directive-completion.spec.js:634` | [表の詳細検索](../../../web/tests/e2e/table-v9.spec.ts#L357)と[見出しの完全一致](../../../crates/ssdf/src/document/formula/grid.rs#L185)はある。[データを走査する式](remaining.md#a-を切り出すとき)は未対応 | 未実装 | 中、走査と上限の検証 → ② 完全一致と前方一致。正規表現は別途検討 |
+| 表の検索式 | 見出しや方向、前方一致、未一致時の値を指定 `tests/browser/document-directives.spec.js:505` `tests/browser/markdown-directive-completion.spec.js:634` | [行・列の検索](../../../web/tests/e2e/table-functions.spec.ts#L43)、完全一致と前方一致、先頭と一意、差分と未一致時の代替式。新版は[範囲集計6種](../../../web/tests/e2e/table-functions.spec.ts#L106)も使える | 部分実装 | 中、旧正規表現の互換性と計算量 → ② [未対応の条件を区別](functions.md#条件でセルを探す場合の移行案) |
 
 **実装済みの境界**　WYSIWYG で切り替えたデータセルだけが計算対象。`cell_ref(self, 0, 1).inner()` は見出しを除いた1行目2列目のインライン列を装飾・リンク・画像ごと返す。位置は0始まり。相対指定、文字列化・数値化、行列数、四則・剰余も[式言語1](../../implement/function-cells.md#言語バージョン1)で利用できる。本文の関数は[後期案](functions.md#本文の関数を後から追加するとき)。
 

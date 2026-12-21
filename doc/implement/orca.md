@@ -1,5 +1,25 @@
 # Orca Run 台帳
 
+<a id="table-functions"></a>
+## 表関数の調査、実装と検証（2026年12月21日）
+
+Run `run_db7273c5cbef`。各子は別のローカルスレッドと Worktree を使用。起動応答6件の指定値・実効値はともに `codex`。モデル・推論強度はそれぞれ `null` で具体名の報告なし。Worktree ID は `ad7a6911-a6fc-4ba9-bcdf-7c045e2e8410::/work/orca/workspaces/sousarc-v0.3/` に表の名前を続ける。
+
+1. 旧版の [`tbllookup` と先頭列の一意検索](../research/v02-to-v03/functions.md#条件でセルを探す場合の移行案)、[SSDF と結合表](../research/v02-to-v03/ssdf.md#表関数と表構造)、入力画面の制約を調査。表と式の指定、保存例、言語版の契約を固定した `7f02cad0093338e1d5a4e902ed6c6a92fe8c97f4`
+2. 親が型検査、未一致時の分岐、表と座標の選択、直接走査の実装を用意した `0a2d11eef2923a03bd2f773b4fc0856a8935c038`
+3. 互換性、集計、検索、入力支援の順に取り込んだ `7ccbe67b552e821411ad4ef2247602b419416fe0`
+
+| 担当・子 Worktree | Task / Dispatch | 基点 | 子の受入版 | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| 保存・復旧・外部更新 `fx2-compat-db72` | `task_0a79d95caec0` / `ctx_2358227c8c90` | 1 | `b92d99a492fdd65bf2d009a5aa41d7cc8bbcac8c` | `f199d13bfaf5f6ba12e282e8a27b4f1a991d52db` |
+| 範囲集計 `fx2-summary-db72` | `task_950a4104e63e` / `ctx_e58db42cd22d` | 2 | `bc5778930b64a9ee0f55a2b4bd3577c8f924556c` | `08beab009b9e57f0d3a4c0259a8c4c883106c078` |
+| 行・列の索引 `fx2-lookup-db72` | `task_d7344b72be7b` / `ctx_75b4b374fa0d` | 2 | `f4df240a0d434139d59b82ec2fdb385bbe177e78` | `535fe500cc35cf49f96bd316fa945000afbd06f7` |
+| 入力支援 `fx2-picker-db72` | `task_ac5e0003cbea` / `ctx_3eb90162bcc6` | 1 | `c6646b8245c17e743930daa2aa4cf6c75d66abbb` | `7ccbe67b552e821411ad4ef2247602b419416fe0` |
+| 評価と上限の独立検証 `fx2-audit-db72` | `task_745dc44ffa65` / `ctx_505ac36b9f27` | 3 | 読取専用 | 親で再現、`6bb9bf0ff26255573cd647743db05cfc4ba5fb8b` で修正 |
+| 版・転送の独立検証 `fx2-wire-db72` | `task_e896721eeff0` / `ctx_d7e59ab7db74` | 3 | 読取専用 | 追加の修正指摘なし |
+
+親は WASM プレビュー、明示的な表の輸出だけを受け取る試験、[直接走査との照合と測定](table-function-cost.md)、検索語のセル選択、REST・MCP と Book 転送を統合した。評価と上限の指摘は `.inner()` のエスケープ後の出力量と同一範囲のエラー反復の2件。[検証記録](verification.md#table-functions)に再現条件と結果を記載。
+
 <a id="reference-review"></a>
 ## 文書参照の並行レビューと修正（2026年12月21日）
 

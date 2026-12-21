@@ -2,7 +2,7 @@
 
 **2026年12月21日更新**　[本体で使える式と操作](../../implement/function-cells.md) ・ [旧表関数9種の対応状況](remaining.md#旧表関数の移行判定) ・ [残作業](remaining.md#次の実装単位)
 
-**実装済み**　SSDF v10 以降では実データセル全体を一つの式に切り替え、同じ文書内の別表も読める。通常の文章やセルに書いた `{{…}}`、`=1+2`、関数名は文字のまま残す。v11 の[ブロック参照](references.md)では別文書の表も表示できる。別文書の値を**式の入力**にすること、条件検索、本文のインライン関数とブロック関数は未実装。以下の旧名は移行時の照合用である。
+**実装済み**　SSDF v10 以降では実データセル全体を一つの式に切り替え、同じ文書内の別表も読める。通常の文章やセルに書いた `{{…}}`、`=1+2`、関数名は文字のまま残す。v11 の[ブロック参照](references.md)では別文書の表も表示できる。v12 では[行と列の条件検索、未一致時の代替式、6種の集計](../../implement/table-functions.md)を追加した。別文書の値を**式の入力**にすること、正規表現、本文のインライン関数とブロック関数は未実装。以下の旧名は移行時の照合用である。
 
 ## 使い方の提案
 
@@ -28,9 +28,9 @@
 
 ### 表を選び、セルの値を取り出す
 
-**現行**　[表とセルの選択](../../../web/src/editor/FormulaDialog.tsx#L92)で現在の表や同じ文書内の別表を選べる。式欄には `self` または表のキーを入れる。表示名、ID、出現順で再検索しない。
+**現行**　[表とセルの選択](../../../web/src/editor/FormulaPicker.tsx#L334)で現在の表や同じ文書内の別表を選べる。式欄には `self` または表のキーを入れる。表示名、ID、出現順で再検索しない。
 
-**拡張案**　閲覧可能な別文書を文書階層から選び、文書 UUID と表キーを指定できるようにする。例えば `cell_ref(table("文書UUID", "表キー"), 0, 1).text()`。この2引数形は[現在の言語1](../../../crates/ssdf/src/document/formula/parser.rs#L299)では受理されない。
+**拡張案**　別文書は閲覧可能な原文の UUID と輸出 ID で指定し、明示的に表を輸出した対象に絞る。[試験用の接続](../../../crates/ssdf/src/document/formula/exported_table_tests.rs#L53)で非公開、解除、同じ表キーを持つ別文書、節・見出し・連続ブロックを区別した。[現在の表指定](../../../crates/ssdf/src/document/formula/parser.rs#L368)は自文書の範囲に限る。
 
 | 式 | 受け取る値と返す型 |
 | --- | --- |
@@ -67,7 +67,7 @@
 
 - 優先順位は括弧・呼び出しと値の取得、単項の `+` `-`、乗除と剰余 `* / %`、加減 `+ -` の順。同順位の二項演算は左から。数値だけが対象で、暗黙の変換・文字列連結・代入は扱わない。
 - 数値は有限の倍精度浮動小数点数とし、表示は同じ値に戻る最短十進表記、負のゼロは 0。剰余は商をゼロ方向へ切り捨てた余りで、`-7 % 3` は -1。ゼロ除算、ゼロでの剰余、非有限値はエラー。座標と差分は整数であることを検査し、切り捨てない。
-- 入れ子は内側の結果を型の合う位置で使う。冒頭の元の表なら `cell_ref(self, row_count(self) - 1, 1).number()` は 18、`(24 + 18) / 2` は 21。式を新しい行に置くとその行も件数に含む。範囲集計、条件分岐、任意の検索式は初期対象外。
+- 入れ子は内側の結果を型の合う位置で使う。冒頭の元の表なら `cell_ref(self, row_count(self) - 1, 1).number()` は 18、`(24 + 18) / 2` は 21。式を新しい行に置くとその行も件数に含む。式言語2では `average(column(self, "年齢"))` でも平均を計算できる。式自身を含む範囲は循環。条件による分岐は検索が未一致のときの `if_missing` に限る。
 
 ## 評価と参照機能の境界
 
@@ -97,7 +97,7 @@
 
 ### 評価手順の提案
 
-1. 専用の関数要素に限り、式の原文を言語の版に従って解析し、関数名、引数の個数・型、配置、最終結果の型を検査する。保存する式は原文と言語の版で一意に定める。現行の言語1では保存時・読込時に[型付きの命令列](../../../crates/ssdf/src/document/formula/parser.rs#L46)を構築して検証する。評価器は命令列を実行し、通常セルの文字や取得結果を式や Markdown として再解釈しない。
+1. 専用の関数要素に限り、式の原文を言語の版に従って解析し、関数名、引数の個数・型、配置、最終結果の型を検査する。保存する式は原文と言語の版で一意に定める。現行の言語1・2では保存時・読込時に[型付きの命令列](../../../crates/ssdf/src/document/formula/parser.rs#L115)を構築して検証する。評価器は命令列を実行し、通常セルの文字や取得結果を式や Markdown として再解釈しない。
 2. 編集時の自文書は現在の下書き、他文書は閲覧可能な保存版を使う。文書・表・画像の取得中はその旨を示し、取得失敗や権限喪失後に以前の結果を見せない。
 3. 引数を左から評価し、参照した関数セルはその定義位置で評価する。評価中の文書・表・実セルの組に戻れば循環とする。解決済みの値は同じ評価内で再利用し、同じセルを2回読むだけでは循環にしない。編集・再取得時は依存元も再評価し、古い版への応答を破棄する。
 4. 確定前に分かる構文・型違い、無効な位置、循環、計算エラーは該当箇所を示して確定を止める。確定後の失敗は式を残し、セル内に短い原因と修正手段を表示する。依存元へエラーを伝え、空や 0 で計算を続けない。新規入力で対象や型を確認できないときはプレビューを保留し、再取得を案内する。保存済みの式は参照先が読めなくても消去しない。権限と不存在は画面では「参照先を利用できません」にまとめる。
@@ -119,7 +119,7 @@
 
 ## v0.3 で確認した実装
 
-**現在のセル**　[実セルとダミー](../../../web/src/reader/types.ts#L130)、[関数用の編集ノード](../../../web/src/editor/schema.ts#L119)、[プレビューと確定](../../../web/src/editor/FormulaDialog.tsx#L109)が加わった。[通常のコピー](../../../web/tests/function-cells.test.ts#L156)は結果を渡し、同じ画面での表全体のドラッグ移動は式も保つ。
+**現在のセル**　[実セルとダミー](../../../web/src/reader/types.ts#L130)、[関数用の編集ノード](../../../web/src/editor/schema.ts#L119)、[プレビューと確定](../../../web/src/editor/FormulaDialog.tsx#L23)が加わった。[通常のコピー](../../../web/tests/function-cells.test.ts#L156)は結果を渡し、同じ画面での表全体のドラッグ移動は式も保つ。
 
 **初回調査との違い**　当初の `6e05b35` は通常セルとダミーのみ。次の格子・表設定は引き続き利用する。
 
@@ -143,28 +143,28 @@
 | `getuuid` | 本文・セルや他の式の引数で絶対・相対パスを UUID に変換 | 表や取寄先を選び、キーで指定 | 高。同名経路は選び直す。UUID 自体を表示する用途には固定文字列しか残らない。 |
 | `tblinfo` | 表左上セルの冒頭で名前、寸法、はみ出し、折り返し、見出しを設定。`{{name=表}}` 等の省略形もある | 表の詳細設定で表示名と見出しを指定 | 中。`noheader=true` は見出しなし。`hidden` は旧先頭行をデータに含めない。非表示行や寸法設定の保持は別途必要。 |
 | `tblref` | 本文・セルから自文書または `pageid` の名前付き表を行・列番号で読む | 同じ文書なら `cell_ref(t, r, c).text()`、装飾も必要なら `.inner()` | 中。重複表名はキーで選び直す。別文書の1セルを文中に表示するのは D2、計算は E の追加検討。 |
-| `tbllookup` | 名前付き表の行・列を完全一致、前方一致、正規表現で走査し、最初の一致から指定位置か差分で値を得る | 固定の交点は `cell_ref`、検索は[次段階の案](#条件でセルを探す場合の移行案) | 高。`mode=col` は `column` の別記。動的な検索、未一致時だけ評価する `ifnotfound` は初期対象外。 |
+| `tbllookup` | 名前付き表の行・列を完全一致、前方一致、正規表現で走査し、最初の一致から指定位置か差分で値を得る | [`lookup_row` または `lookup_column`](#条件でセルを探す場合の移行案)、`if_missing` | 中。旧 `mode=col` は `column` と同じ。別文書、旧正規表現、本文への配置は保留。 |
 | `tblhead` | セルから現在列の可視見出しを読む | `column_header(self, column_index()).text()` | 低。先頭行見出しが必要。 |
 | `tblrownumb` | データセルの行番号を0から文字で返す | `row_index()` | 低。新しい戻り値は数値。見出し行には置けない。 |
 | `tblcolnumb` | セルの列番号を0から文字で返す | `column_index()` | 中。新しい戻り値は数値。先頭列を見出しにするとデータ列の番号が変わる。 |
 | `tblrefrow` | 同じ列の行を相対差または `absolute` で指定 | `cell_offset(d, 0).text()` または `cell_ref(self, r, column_index()).text()` | 中。絶対と相対の 0 を取り違えると自己参照になる。 |
 | `tblrefcol` | 同じ行の列を相対差または `absolute` で指定 | `cell_offset(0, d).text()` または `cell_ref(self, row_index(), c).text()` | 中。見出し行に式を置く使い方は現行でも未対応。 |
 | `tblascolhead` | 同じ行の値を先頭行の見出し名で指定 | `cell_ref(self, row_index(), "備考").text()` | 低。重複見出しでは列番号を選ぶ。 |
-| `tblasrowhead` | 通常の見出し行がある表で、先頭データ列の値から行を探し現在列を読む | 先頭列が見出しなら `cell_ref(self, "2024", column_index()).text()` | 高。先頭行を見出しにしたままでは行名を使えない。行番号を選ぶと並べ替えには追従しない。 |
+| `tblasrowhead` | 通常の見出し行がある表で、先頭データ列の値から行を探し現在列を読む | `lookup_row(self, 0, "2024", column_index(), "exact", "unique").text()` | 低。先頭行の見出しを保ち、先頭データ列で同名を拒む。 |
 
 ### 条件でセルを探す場合の移行案
 
-**未実装**　旧 `tbllookup` を固定座標に変えてしまうと行を並べ替えたときに別人の値を返す。[参照を展開して検索](../../implement/search.md#参照を展開して検索)しても、式にセルは返らない。[A1・A2](remaining.md#a-を切り出すとき)で、次の検索と未一致時の処理を分けて扱う。検索中に読むセルも循環と処理量の検査対象とする。
+**同一文書内は式言語2で利用可能**　旧 `tbllookup` の検索は、固定座標に変えると並べ替え時に別人の値を返す。[検索する軸と条件を残す](../../../crates/ssdf/tests/table_functions.rs#L74)。旧式の表名は移行先で表キーに対応付ける。次の例では式が対象の表にある。別表を引くには `self` を `table("表キー")` に置き換える。
 
-| 旧版の指定 | 次段階の式の例 | 冒頭の表での結果 |
+| 旧版の指定 | 式言語2の例 | 冒頭の表での結果 |
 | --- | --- | --- |
 | 行ごとに先頭列で前方一致、右隣を読む | `lookup_row(self, 0, "Ber", offset(1), "prefix").text()` | 文字列「24」 |
 | 列ごとに先頭データ行で完全一致、2行目を読む | `lookup_column(self, 0, "24", 1, "exact").number()` | 数値 18 |
 | 未一致のときだけ「未登録」を返す | `if_missing(lookup_row(self, "名前", "Kai", "年齢", "exact").text(), "未登録")` | 文字列「未登録」 |
 
-- 引数は表、検索軸内の位置、検索文字列、結果の位置、照合方法。`lookup_row` は指定列を上から、`lookup_column` は指定行を左から `.text()` で調べ、最初に一致した行・列の結果セルを返す。検索と結果の位置はデータ番号または対応する見出し名。`offset` は結果位置専用で検索位置からの整数差。通常の相対セル参照とは起点が異なる。
-- 範囲外・見出し重複・照合方法の誤りは検索前に検出する。検索は一致した時点で終え、結果が空でも未一致とは扱わない。`if_missing` の第2引数は同じ出力型の式に限り、未一致時だけ評価する。循環、権限や数値変換の失敗を代替値で隠さない。
-- `exact` と `prefix` を先に扱う。旧 `regex` はパターンの構文・長さ、コンパイルと全候補の走査費用、WASM とネイティブの結果の一致を別途確認するまで変換保留とし、勝手に完全一致に替えない。旧 `tblasrowhead` は同名を拒むため、最初の一致を取る検索に機械的に置換しない。
+- 引数は表、検索軸内の位置、検索文字列、結果の位置、照合方法、重複時の扱い。`lookup_row` は指定列を上から、`lookup_column` は指定行を左から `.text()` で調べ、最初に一致した行・列の結果セルを返す。検索と結果の位置はデータ番号または対応する見出し名。`offset` は結果位置専用で検索位置からの整数差。通常の相対セル参照とは起点が異なる。
+- 範囲外・見出し重複・照合方法の誤りは検索前に検出する。`"first"` は最初の一致で止まり、`"unique"` は2件目の一致をエラーとする。結果が空でも未一致とは扱わない。`if_missing` の第2引数は同じ出力型の式に限り、未一致時だけ評価する。循環、権限や数値変換の失敗を代替値で隠さない。
+- `exact` と `prefix` に対応。旧 `regex` はパターンの構文・長さ、コンパイルと全候補の走査費用、WASM とネイティブの結果の一致を別途確認するまで変換保留とし、勝手に完全一致に替えない。旧 `tblasrowhead` には `"unique"` を付ける。
 
 ### 旧版の根拠
 
@@ -173,7 +173,7 @@
 - 18候補と補完条件は `sousarc-static-doc/portal/markdown-editor/directive-registry.js:6-52`、16種の関数名・別名は `crates/sousarc-document/src/document/expression.rs:45-148`。文書種別の扱いは `crates/sousarc-workspace-query/src/directives.rs:62-80` で、本・ページ・タグは全機能、物語系は参照限定。
 - 輸出・参照・パスは `crates/sousarc-workspace-query/src/directives/evaluation/calls.rs:38-98`。名前付き引数と引用符内の文字列は `crates/sousarc-document/src/document/expression/quote_tests.rs:122-148`。抜粋設定は `crates/sousarc-document/src/document/directive.rs:281-363`。目次は `crates/sousarc-document/src/document/directive.rs:698-705` から `crates/sousarc-document/src/document/outline_directive.rs:16-103` に分岐する。折りたたみの専用処理は `crates/sousarc-document/src/document/collapse.rs:160-205` と `crates/sousarc-document/src/document/collapse.rs:225-292`。
 - 色は `crates/sousarc-document/src/document/color.rs:231-302`、名前付き色は `crates/sousarc-workspace-query/src/directives/colors.rs:1-8`。表設定は `crates/sousarc-document/src/document/table/settings.rs:73-145`。
-- 表の引数と検索方法は `crates/sousarc-workspace-query/src/directives/table_query/authored.rs:7-93`。見出し座標と相対・絶対の区別は `crates/sousarc-workspace-query/src/directives/table_lookup.rs:69-78` と `crates/sousarc-workspace-query/src/directives/table_lookup.rs:152-193`。セル内の評価は `crates/sousarc-workspace-query/src/directives/evaluation/local_tables.rs:13-80`、見出し重複と検索は `crates/sousarc-workspace-query/src/directives/evaluation/tables.rs:39-165`。
+- 表の引数と検索方法は `crates/sousarc-workspace-query/src/directives/table_query/authored.rs:7-93`。見出し座標と相対・絶対の区別は `crates/sousarc-workspace-query/src/directives/table_lookup.rs:69-78` と `crates/sousarc-workspace-query/src/directives/table_lookup.rs:152-193`。セル内の評価は `crates/sousarc-workspace-query/src/directives/evaluation/local_tables.rs:13-80`、見出し重複と検索は `crates/sousarc-workspace-query/src/directives/evaluation/tables.rs:39-165`、走査方向・符号付き差分は `crates/sousarc-workspace-query/src/directives/table_lookup.rs:69-91,197-234`。旧テスト `crates/sousarc-workspace-query/src/directives/expressions/tests.rs:213-307` で未一致時の代替と前方一致・正規表現の差を確認した。
 
 ### 旧テストの入力と期待値
 
@@ -204,4 +204,4 @@
 | 別文書の年齢を更新して再取得し、次に閲覧権限を外して開き直す | 当初は更新値、権限喪失後は診断のみ。ブラウザとサーバーで同じ入力・権限なら値と診断が一致する。 |
 | 輸入と取寄の対象を更新し、取寄の選択範囲を一意に追えなくする | 輸入は輸出 ID を追い、取寄は再選択を求める。取寄元に輸出を追加しない。 |
 
-**未確認・要判断**　旧文書での各構文の使用頻度と変換可能な件数は未調査。式の一括貼付、別文書の表を入力にする式、条件検索、本文関数は候補であり、[実装済みの機能と前提の違い](remaining.md)を参照。
+**未確認・要判断**　旧文書での各構文の使用頻度と変換可能な件数は未調査。式の一括貼付、別文書の表を入力にする式、正規表現検索、本文関数は候補であり、[実装済みの機能と前提の違い](remaining.md)を参照。
