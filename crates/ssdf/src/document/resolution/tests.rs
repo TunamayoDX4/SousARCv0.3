@@ -361,6 +361,53 @@ fn chain_ends_at_sixteen_documents_without_requesting_the_seventeenth()
 }
 
 #[test]
+fn a_short_path_to_the_same_section_still_loads_its_dependencies()
+ {
+  // Two routes to section 24. The first can reach section 25 in the
+  // cached document but has no depth left to follow its last reference.
+  // The second needs a network round trip before reaching the same range.
+  let root = doc(vec![
+    retrieve(1, 2, "section", 10),
+    retrieve(2, 3, "section", 0),
+  ]);
+  let mut chain = (10..25)
+    .map(|n| {
+      section(n, vec![retrieve(n + 100, 2, "section", n + 1)])
+    })
+    .collect::<Vec<_>>();
+  chain.push(section(25, vec![retrieve(125, 5, "section", 0)]));
+  let mut reader = Resolver::new(id(1), String::new(), root);
+  assert_eq!(reader.needed(), [id(2), id(3)]);
+  provide(&mut reader, 2, doc(chain));
+  provide(
+    &mut reader,
+    3,
+    doc(vec![retrieve(1, 4, "section", 0)]),
+  );
+  assert_eq!(reader.needed(), [id(4)]);
+  provide(
+    &mut reader,
+    4,
+    doc(vec![retrieve(1, 2, "section", 24)]),
+  );
+  assert_eq!(reader.needed(), [id(5)]);
+  provide(
+    &mut reader,
+    5,
+    doc(vec![paragraph(1, "短い経路の末尾")]),
+  );
+  let view = reader.finish().unwrap();
+  assert!(view.limited());
+  let matches = view
+    .searchable_nodes()
+    .into_iter()
+    .filter(|part| part.text == "短い経路の末尾")
+    .collect::<Vec<_>>();
+  assert_eq!(matches.len(), 1);
+  assert_eq!(matches[0].key, key(2));
+}
+
+#[test]
 fn snippets_filter_original_paths_before_fetching_and_keep_sections_separate()
  {
   let opts = json!({"kind":"snippet","document":id(2),"mode":"sections","query":"見出し0 先","depth":2,

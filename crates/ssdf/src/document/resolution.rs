@@ -421,8 +421,17 @@ impl Resolver {
   /// blocks, original headings in an index, or nested snippet directives.
   pub fn needed(&mut self) -> Vec<Uuid> {
     if self.pending.is_empty() {
-      let mut waiting = VecDeque::new();
+      let mut waiting = VecDeque::<Request>::new();
       while let Some(edge) = self.discovery.queue.pop_front() {
+        // Finish this level before walking deeper cached paths. The first
+        // visit to a reference must be its shortest path, since discovery
+        // deduplicates visits and has a depth limit.
+        if waiting.front().is_some_and(|p| p.depth < edge.depth)
+        {
+          waiting.push_back(edge);
+          waiting.append(&mut self.discovery.queue);
+          break;
+        }
         let key = edge.document;
         if let Some(source) = self.sources.get(&key) {
           if let Ok(source) = source {
