@@ -622,6 +622,31 @@ fn excerpt_stops_before_hidden_dependencies_and_uses_one_line_for_a_short_previe
 }
 
 #[test]
+fn an_omitted_paragraph_marks_its_own_section_and_not_the_next_one()
+ {
+  let snippet = node(
+    1,
+    json!({"kind":"snippet","document":id(2),"chars":3}),
+  );
+  let mut reader =
+    Resolver::new(id(1), String::new(), doc(vec![snippet]));
+  assert_eq!(reader.needed(), [id(2)]);
+  provide(
+    &mut reader,
+    2,
+    doc(vec![
+      paragraph(1, "甲乙丙"),
+      paragraph(3, "省略する段落"),
+      section(5, vec![paragraph(6, "末尾")]),
+    ]),
+  );
+  let md =
+    reader.finish().unwrap().markdown(&Value::Null).unwrap();
+  assert!(md.contains("甲乙…") && md.contains("末尾"), "{md}");
+  assert_eq!(md.matches('…').count(), 1, "{md}");
+}
+
+#[test]
 fn excerpt_table_limits_preserve_a_header_and_clip_cells_and_coordinates()
  {
   let rows: Vec<_> = (0..7).map(|row| {

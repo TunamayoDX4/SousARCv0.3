@@ -260,7 +260,7 @@ impl<'a> Excerpt<'a> {
   // Keep the ellipsis on the last visible line. The attribution has its
   // own line and its length has already been reserved from MAX_CHARS.
   fn mark_omission(&mut self) {
-    if !self.truncated {
+    if !std::mem::take(&mut self.truncated) {
       return;
     }
     let Some((block, false)) = self.content.last_mut() else {
@@ -298,14 +298,21 @@ impl<'a> Excerpt<'a> {
       if text.ends_with('…') {
         return;
       }
-      if (full || self.remaining == 0) && text.pop().is_none() {
-        return;
+      if full || self.remaining == 0 {
+        if text.pop().is_none() {
+          return;
+        }
+      } else {
+        self.remaining -= 1;
+        self.section = self.section.saturating_sub(1);
       }
       text.push('…');
     }
   }
 
   fn heading(&mut self, heading: &Heading) {
+    // A cut in this section should never mark an unrelated later section.
+    self.mark_omission();
     self.section =
       usize::from(self.options.chars.unwrap_or(360));
     let Some(title) = self.take(&heading.title, true) else {
@@ -482,7 +489,8 @@ impl<'a> Excerpt<'a> {
               MAX_CELL.min(self.remaining).min(self.section);
             let clipped = shorten(&value, limit);
             let used = clipped.chars().count();
-            self.truncated |= clipped != value;
+            // A clipped value already ends in its own ellipsis.
+            self.truncated |= limit == 0 && !value.is_empty();
             self.remaining -= used;
             self.section -= used;
             values.push(clipped);
@@ -527,6 +535,7 @@ impl<'a> Excerpt<'a> {
       },
       false,
     ));
+    self.mark_omission();
   }
 }
 
