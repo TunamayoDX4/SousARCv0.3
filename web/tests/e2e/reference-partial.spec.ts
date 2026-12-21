@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import { button } from './auth-helpers.ts'
-import { article, book, edit, entry, form, life, money, snapshot, test, tree, wire } from './editor-library.ts'
+import { article, book, edit, editPath, entry, form, life, money, snapshot, test, tree, wire } from './editor-library.ts'
 import { nodeKey, replaceBody, seedLinkedInputs } from './reference-library.ts'
 import type { EditableBody } from '../../src/reader/types.ts'
 import type { UsagePage, HealthPage } from '../../src/references/inspection.ts'
@@ -117,7 +117,10 @@ async function fromLife(page: Page, label: string) {
   return modal
 }
 async function save(page: Page) {
+  const committed = page.waitForResponse(response =>
+    new URL(response.url()).pathname === editPath(money.key) && response.request().method() === 'POST')
   await button(form(page), '保存').click()
+  expect((await committed).status()).toBe(200)
   await expect(button(form(page), '保存')).toBeDisabled()
   return (await snapshot(page, money.key)).body!
 }
