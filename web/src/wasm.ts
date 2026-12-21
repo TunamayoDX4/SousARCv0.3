@@ -1,6 +1,7 @@
 import type { DocumentBody, EditableBody } from './reader/types.ts'
 import type { FormulaResults } from './functions/values.ts'
-import init, { analyze_overview, decode as decodeWasm, encode_write, evaluate_functions, summary_units, validate_draft_body } from './generated/sousarc_ssdf.js'
+import type { ReferenceNode } from './references/types.ts'
+import init, { ReferenceSession, analyze_overview, decode as decodeWasm, encode_write, evaluate_functions, summary_units, validate_draft_body } from './generated/sousarc_ssdf.js'
 import { overviewProblem, summaryProblem } from './descriptions.ts'
 
 export interface OverviewAnalysis {
@@ -27,6 +28,11 @@ export async function decode(kind: string, bytes: Uint8Array) {
 export async function validateDraftBody(body: EditableBody): Promise<EditableBody> {
   await load()
   return validate_draft_body(body)
+}
+
+export async function createReferenceSession(documentKey: string, body: EditableBody, refs: ReferenceNode[]) {
+  await load()
+  return new ReferenceSession(documentKey, body, refs)
 }
 
 export async function evaluateFunctions(body: DocumentBody<boolean>, key?: string, source?: string): Promise<FormulaResults> {

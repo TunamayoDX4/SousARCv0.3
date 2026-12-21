@@ -319,8 +319,8 @@ export default function Reader({ owner, accountControls }: {
     setVisits(previous => ({ ...previous, [id]: (previous[id] ?? 0) + 1 }))
     showDocumentArea()
   }
-  function openEntry(tab: ReaderTab, target: Entry, anchor: string | null = null, bodySearch = false) {
-    change(previous => openEntryTab(previous, tab.id, target, workshopFor(tab)?.key ?? null, anchor, bodySearch))
+  function openEntry(tab: ReaderTab, target: Entry, anchor: string | null = null, bodySearch = false, referenceKey?: string) {
+    change(previous => openEntryTab(previous, tab.id, target, workshopFor(tab)?.key ?? null, anchor, bodySearch, referenceKey))
     if (anchor === null && !tab.editor && typeof tab.selection === 'object' && tab.selection?.key === target.key) visit(tab.id)
     else showDocumentArea()
   }
@@ -476,7 +476,8 @@ export default function Reader({ owner, accountControls }: {
           syncAddress={tab.id === current.id && incomingAddress === null && addressTarget !== null && addressTarget === info.entry?.key}
           menuRegion={menus.region} workshop={info.workshop ?? null}
           onCreateChild={(source, parent, trigger) => requestPage(source.id, parent, trigger, true)} onUpdate={updateDocument}
-          openNav={() => { select(tab.id); toggleNav(true) }} onOpen={(target, anchor, bodySearch) => openEntry(tab, target, anchor, bodySearch)}
+          openNav={() => { select(tab.id); toggleNav(true) }}
+          onOpen={(target, anchor, bodySearch, referenceKey) => openEntry(tab, target, anchor, bodySearch, referenceKey)}
           onReturn={() => patchTab(tab.id, { showingSearch: true })} onMissing={missing} metadataPhase={info.phase}
           onAnchorHandled={anchorHandled}
           onCollectionView={origin => switchCollection(tab, origin)}

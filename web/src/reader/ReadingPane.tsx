@@ -17,7 +17,7 @@ import { useSearchResults } from './PaneSearch'
 import { SearchHits } from './SearchHits'
 import { useResource } from './useResource'
 
-type OpenEntry = (entry: Entry, anchor?: string | null, bodySearch?: boolean) => void
+type OpenEntry = (entry: Entry, anchor?: string | null, bodySearch?: boolean, referenceKey?: string) => void
 
 type ViewPosition = { id: number; entry?: string; search?: string; collection: boolean; top: number }
 
@@ -108,12 +108,13 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
       updateReadAddress(header.result.value.breadcrumbs.map(crumb => crumb.segment).join('/'))
     }
   }, [syncAddress, header.result])
-  const link = useDocumentLinkNavigation(onOpen)
+  const link = useDocumentLinkNavigation((target, anchor, referenceKey) => onOpen(target, anchor, false, referenceKey))
   const ready = search ? hits.result.phase === 'ready'
     : showingCollection ? collection.result.phase === 'ready' && header.result.phase !== 'loading'
     : document.result.phase === 'ready'
       && collection.result.phase !== 'loading' && header.result.phase !== 'loading' && overview.phase !== 'loading'
   const position = search ? tab.searchTop : showingCollection ? tab.collectionView!.top : tab.position
+  const back = tab.referenceReturn
   const anchorRequest = !search && !showingCollection ? tab.anchorRequest : undefined
   // 文頭から開くときは、末尾の一覧を読み込み中でも本文の読み位置を記録する。
   const canPosition = ready || (!!parent && !showingCollection && position === 0)
@@ -200,6 +201,9 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
         failed={header.result.phase === 'error' || header.result.phase === 'missing'} retry={header.retry} onOpen={onOpen}
         onCreateChild={(target, trigger) => onCreateChild(tab, target, trigger)} onUpdate={target => onUpdate(tab, target)}
         collectionSwitch={showCollectionButton('header')} />}
+      {back && !search && !showingCollection && <div className="reader-document-link-status">
+        <button type="button" onClick={() => link.follow?.(back.key, back.anchor)}>参照の挿入位置へ戻る</button>
+      </div>}
       {link.phase !== 'idle' && <div className="reader-document-link-status">
         <ResourceStatus name="リンク先の文書" phase={link.phase} retry={link.retry} />
       </div>}
@@ -232,7 +236,8 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
             </section>}
             <article aria-label={entry.title} aria-busy={document.result.phase === 'loading'}>
               {document.result.phase === 'ready' && document.result.value
-                ? <DocumentContent body={document.result.value} tabId={tab.id} onDocumentLink={link.follow} />
+                ? <DocumentContent body={document.result.value} tabId={tab.id} documentKey={entry.key}
+                  refresh={refresh} onDocumentLink={link.follow} />
                 : <div className="reader-results">
                   <ResourceStatus name="本文" phase={document.result.phase} retry={document.retry} />
                   {document.result.phase === 'ready' && <p>本文はありません。</p>}

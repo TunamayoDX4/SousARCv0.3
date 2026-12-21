@@ -1,6 +1,6 @@
 const internal = /^sarcdoc:([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(#.*)?$/
 
-export type OpenDocumentLink = (key: string, anchor: string | null) => void
+export type OpenDocumentLink = (key: string, anchor: string | null, referenceKey?: string) => void
 
 // SSDF anchors encode eight bytes as unpadded base64url, with two zero bits at the end.
 export function readAnchor(hash: string): string | null {

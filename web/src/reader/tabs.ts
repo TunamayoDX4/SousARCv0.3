@@ -15,6 +15,7 @@ export type ReaderTab = {
   // 旧形式のスナップショットには、スクロール量の代わりに節アンカーが入っていることがある。
   position: number | string
   anchorRequest?: AnchorRequest
+  referenceReturn?: { key: string; anchor: string }
   search: Search | null
   searchDraft?: SearchDraft
   searchTop: number
@@ -85,6 +86,9 @@ export function updateTab(state: Tabs, id: number, patch: Partial<ReaderTab>): T
   return { ...state, tabs: state.tabs.map(tab => {
     if (tab.id !== id) return tab
     const next = { ...tab, ...patch }
+    if (next.referenceReturn === tab.referenceReturn && (next.selection !== tab.selection || next.editor || next.showingSearch)) {
+      delete next.referenceReturn
+    }
     if (!next.anchorRequest || (next.anchorRequest === tab.anchorRequest && (
       next.showingSearch || next.collectionView?.open || next.editor?.sessionId !== tab.editor?.sessionId
       || (!next.editor && next.selection !== tab.selection)
@@ -159,7 +163,7 @@ export function readingTab(state: Tabs, sourceId: number, workshop: string | nul
 }
 
 export function openEntryTab(state: Tabs, sourceId: number, entry: Entry, workshop: string | null,
-  anchor: string | null, bodySearch = false): Tabs {
+  anchor: string | null, bodySearch = false, referenceKey?: string): Tabs {
   const source = state.tabs.find(tab => tab.id === sourceId)
   if (!source) return state
   const editor = editingDocument(state, entry.key)
@@ -167,6 +171,8 @@ export function openEntryTab(state: Tabs, sourceId: number, entry: Entry, worksh
   const next = readingTab(state, sourceId, workshop)
   const sameDocument = !source.editor && source.selection !== 'first' && source.selection?.key === entry.key
   return updateTab(next, next.active, { selection: reference(entry), workshop: entry.workshop ?? workshop,
+    referenceReturn: referenceKey && !source.editor && source.selection && source.selection !== 'first'
+      ? { key: source.selection.key, anchor: referenceKey } : undefined,
     position: anchor !== null && sameDocument ? source.position : 0,
     anchorRequest: anchor === null ? undefined : { anchor, ...(bodySearch && { bodySearch: true }) },
     showingSearch: false, collectionView: null, tags: entry.kind === 'tag' && source.tags })
@@ -316,7 +322,7 @@ export function restoreTabs(owner: string): Tabs {
       if (new Set(sessions).size !== sessions.length) return initialTabs(display)
       const layout = current === null ? { kind: 'pane', id: 1, tabs: ids, active: saved.active } satisfies Pane : saved.layout
       if (validLayout(layout, new Set(ids), saved.active)) {
-        const tabs = saved.tabs.map(({ anchorRequest: _request, ...tab }) => ({
+        const tabs = saved.tabs.map(({ anchorRequest: _request, referenceReturn: _return, ...tab }) => ({
           ...tab, collectionDisplay: tab.collectionDisplay ?? display ?? defaultCollectionDisplay,
         }))
         return { ...(display && { collectionDefaults: display }), active: saved.active, tabs, layout }
@@ -330,7 +336,7 @@ export function saveTabs(owner: string, state: Tabs) {
   // ログアウト後に届く pagehide で、破棄した記録を書き戻さない。
   if (owner !== writingOwner) return false
   try {
-    const tabs = state.tabs.map(({ anchorRequest: _request, ...tab }) => tab)
+    const tabs = state.tabs.map(({ anchorRequest: _request, referenceReturn: _return, ...tab }) => tab)
     sessionStorage.setItem(storageKey, JSON.stringify({ owner, ...state, tabs }))
     sessionStorage.removeItem(legacyKey)
     return true

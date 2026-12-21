@@ -1,0 +1,161 @@
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { DocumentBlocks } from '../reader/DocumentBlocks.tsx'
+import type { OpenDocumentLink } from '../reader/documentLink.ts'
+import { revealReaderAnchor } from '../reader/readerAnchors.ts'
+import type { DocumentBody } from '../reader/types.ts'
+import { ReferenceClient, type Outcome } from './client.ts'
+import type { ReferenceIssue, ReferenceNode, ReferenceResult } from './types.ts'
+import './reference.css'
+
+type Status = 'pending' | 'ready' | 'error'
+type Context = {
+  client?: ReferenceClient
+  documentKey?: string
+  onDocumentLink?: OpenDocumentLink
+  retry: () => void
+  expired: boolean
+}
+const References = createContext<Context | null>(null)
+
+export function ReferenceProvider({ body, documentKey, onDocumentLink, refresh, disabled, children }: {
+  body: DocumentBody<boolean>; documentKey?: string; onDocumentLink?: OpenDocumentLink
+  refresh?: number; disabled?: boolean; children: ReactNode
+}) {
+  const [attempt, setAttempt] = useState(0)
+  const [expired, setExpired] = useState(false)
+  const client = useMemo(() => disabled || expired ? undefined : new ReferenceClient(documentKey ?? '', body),
+    [body, documentKey, refresh, disabled, attempt, expired])
+  useLayoutEffect(() => {
+    if (!client) return
+    function expire() {
+      client?.dispose()
+      setExpired(true)
+    }
+    window.addEventListener('sousarc-session-expired', expire)
+    return () => {
+      window.removeEventListener('sousarc-session-expired', expire)
+      client.dispose()
+    }
+  }, [client])
+  return <References.Provider value={{ client, documentKey, onDocumentLink, expired, retry: () => setAttempt(n => n + 1) }}>
+    {children}
+  </References.Provider>
+}
+
+const labels = { index: '目次', snippet: 'スニペット', import: '輸入', retrieve: '取寄' }
+const issues: Record<ReferenceIssue, string> = {
+  unavailable: '参照先を利用できません',
+  missing_export: '輸出が見つかりません',
+  missing_target: '参照範囲が見つかりません',
+  cycle: '参照が循環しています',
+  limit: '参照の上限を超えました',
+  empty: '表示する内容がありません',
+  formula: '再計算できません',
+}
+
+type Heading = NonNullable<ReferenceResult['headings']>[number]
+type Branch = Heading & { children: Branch[] }
+
+function outline(headings: Heading[]) {
+  const roots: Branch[] = []
+  const parents: Branch[] = []
+  for (const heading of headings) {
+    while (parents.length && parents.at(-1)!.depth >= heading.depth) parents.pop()
+    const branch = { ...heading, children: [] }
+    const siblings = parents.at(-1)?.children ?? roots
+    siblings.push(branch)
+    parents.push(branch)
+  }
+  return roots
+}
+
+function HeadingLink({ branch, open, jump }: { branch: Branch; open: number; jump: (anchor: string) => void }) {
+  const [expanded, setExpanded] = useState(branch.level < open)
+  const title = branch.title || '（無題）'
+  return <li>
+    <div className="reference-heading">
+      {branch.children.length > 0 && <button type="button" aria-expanded={expanded}
+        aria-label={`「${title}」の下位の見出し`} onClick={() => setExpanded(!expanded)}>{expanded ? '▾' : '▸'}</button>}
+      <button type="button" className="reference-link" onClick={() => jump(branch.anchor)}>{title}</button>
+    </div>
+    {branch.children.length > 0 && <ul hidden={!expanded}>{branch.children.map(child =>
+      <HeadingLink key={child.anchor} branch={child} open={open} jump={jump} />)}</ul>}
+  </li>
+}
+
+function Contents({ headings, open = 2, jump }: { headings: Heading[]; open?: number; jump: (anchor: string) => void }) {
+  if (!headings.length) return <>見出しがありません</>
+  return <details className="reference-index" open={open > 0}>
+    <summary>目次</summary>
+    <ul>{outline(headings).map(branch => <HeadingLink key={branch.anchor} branch={branch} open={open} jump={jump} />)}</ul>
+  </details>
+}
+
+function jumpLocal(element: HTMLElement | null, anchor: string) {
+  const root = element?.closest<HTMLElement>('.reader-content')
+  if (!root) return false
+  const destination = revealReaderAnchor(root, anchor)
+  if (!destination) return false
+  // Editor folds use independent controls instead of the reader's native details.
+  for (let parent = destination.parentElement; parent && parent !== root; parent = parent.parentElement) {
+    parent.querySelector<HTMLButtonElement>(':scope > .editor-frame-toggle[aria-expanded="false"]')?.click()
+  }
+  destination.scrollIntoView({ block: 'start', inline: 'nearest' })
+  return true
+}
+
+type Props = { node: ReferenceNode; preview?: boolean; onStatus?: (status: Status) => void }
+
+export function ReferenceView(props: Props) {
+  // A preview can reuse its temporary key when the author selects another target.
+  return <Reference key={JSON.stringify(props.node)} {...props} />
+}
+
+function Reference({ node, preview, onStatus }: Props) {
+  const context = useContext(References)
+  const client = context?.client
+  const element = useRef<HTMLDivElement>(null)
+  const [last, setLast] = useState<{ client: ReferenceClient; value: Outcome }>()
+  useEffect(() => {
+    setLast(undefined)
+    if (!client || !element.current) return
+    return client.subscribe(element.current, node, !!preview, value => setLast({ client, value }))
+  }, [client, preview])
+
+  const value = client && last?.client === client ? last.value : undefined
+  const result = value === 'failed' ? undefined : value
+  const status = !client || value === 'failed' || result?.issue ? 'error' : result ? 'ready' : 'pending'
+  useLayoutEffect(() => { onStatus?.(status) }, [onStatus, status])
+  const { ref } = node
+  if (!context || !client) return <span>{context?.expired ? issues.unavailable : `［${labels[ref.kind]}］`}</span>
+
+  const local = !ref.document || ref.document === context.documentKey
+  const source = ref.document ?? context.documentKey
+  function follow(key: string, anchor: string | null) {
+    context?.onDocumentLink?.(key, anchor, node.key)
+  }
+  function jump(anchor: string) {
+    if (local && jumpLocal(element.current, anchor)) return
+    if (source) follow(source, anchor)
+  }
+  let content: ReactNode
+  if (!value) content = '取得中…'
+  else if (!result) content = '取得できませんでした'
+  else if (result.issue === 'empty' && ref.kind === 'index') content = '見出しがありません'
+  else if (result.issue === 'empty' && ref.kind === 'snippet' && ref.query) content = '条件に合う見出しがありません'
+  else if (result.issue) content = issues[result.issue]
+  else if (ref.kind === 'index') content = <Contents headings={result.headings ?? []} open={ref.open} jump={jump} />
+  else content = <DocumentBlocks blocks={result.blocks} onDocumentLink={context.onDocumentLink && follow} />
+
+  return <div ref={element} className="reference-view" data-anchor={preview ? undefined : node.key}
+    data-reference={ref.kind} aria-busy={status === 'pending'} contentEditable={false}>
+    <div className={preview ? 'reference-content reader-content' : 'reference-content'} role={status === 'error' ? 'status' : undefined}>{content}</div>
+    {!preview && status !== 'pending' && (!local || status === 'error') && <div className="reference-actions">
+      {status === 'ready' && source && context.onDocumentLink && ref.kind !== 'snippet' &&
+        <button type="button" className="reference-link" onClick={() => follow(source, result?.anchor ?? null)}>
+          元を開く{result?.title && `（${result.title}）`}
+        </button>}
+      <button type="button" onClick={context.retry}>再取得</button>
+    </div>}
+  </div>
+}

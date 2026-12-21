@@ -1,0 +1,35 @@
+.reference-view {
+  min-inline-size: 0;
+  padding: 0.45rem 0.75rem;
+  border-inline-start: 3px solid var(--green);
+  background: color-mix(in srgb, var(--green) 5%, var(--surface));
+  overflow-wrap: anywhere;
+}
+.reference-content { display: flow-root; }
+.reference-content > * + * { margin-block-start: 0.6rem; }
+.reference-content[role="status"] { color: #971a1a; }
+.reference-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin-block-start: 0.4rem;
+  font-size: 0.85rem;
+}
+.reference-view .reference-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  color: var(--green);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.reference-index > summary { cursor: pointer; font-weight: 650; }
+.reference-index ul { list-style: none; margin: 0; padding-inline-start: 1.25rem; }
+.reference-view .reference-index > ul { padding: 0; }
+.reference-index li + li, .reference-index li > ul { margin-block-start: 0.15rem; }
+.reference-heading { display: flex; align-items: baseline; gap: 0.25rem; }
+.reference-heading button[aria-expanded] { border: 0; padding: 0; background: transparent; inline-size: 1.5rem; flex: none; }
+.reference-heading .reference-link:only-child { margin-inline-start: 1.75rem; }

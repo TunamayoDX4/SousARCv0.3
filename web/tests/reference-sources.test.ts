@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { ReaderHttpError } from '../src/reader/api.ts'
+import { initialTabs, openEntryTab } from '../src/reader/tabs.ts'
+import type { EditableBody, Entry } from '../src/reader/types.ts'
+import { readReferenceSource, ReferenceSources } from '../src/references/sources.ts'
+import type { ReferenceSource, ReferenceStep } from '../src/references/types.ts'
+
+const a = '01900123-4567-7000-8000-000000000001'
+const b = '01900123-4567-7000-8000-000000000002'
+const body: EditableBody = {
+  schema_version: 11,
+  'doc-root': { type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title: '本文' }, children: [] },
+}
+const first = { key: a, version: 'v1', title: '一', body }
+const second = { key: b, version: 'v2', title: '二', body: null }
+const signal = new AbortController().signal
+const done: ReferenceStep = { results: { ref: { blocks: [body['doc-root']] } }, needed: [] }
+
+test('one visible batch shares sources, resolves transitively and verifies all versions before returning', async t => {
+  const requests: unknown[] = []
+  const replies = [[first], [second], [], []]
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(url, '/api/v1/reference-sources')
+    assert.equal(init.method, 'QUERY')
+    assert.equal(init.cache, 'no-store')
+    assert.equal(init.credentials, 'same-origin')
+    assert.equal(init.redirect, 'error')
+    assert.equal(new Headers(init.headers).get('X-SousARC-CSRF'), '1')
+    assert.equal(init.signal, signal)
+    requests.push(JSON.parse(String(init.body)))
+    return Response.json({ sources: replies.shift() })
+  })
+  const sources = new ReferenceSources()
+  const free = t.mock.fn()
+  const inputs: ReferenceSource[][] = []
+  const steps = [{ needed: [a, a], results: {} }, { needed: [b], results: {} }, done]
+  const result = await sources.resolve({
+    step(values) { inputs.push(values); return steps.shift()! }, free,
+  }, signal)
+  assert.deepEqual(result, done.results)
+  assert.deepEqual(inputs, [[], [first], [second]])
+  // Another reference scrolled into view in the same document.
+  await sources.resolve({ step: values => values.length ? done : { needed: [a], results: {} }, free }, signal)
+  const check = { keys: [], check: { [a]: 'v1', [b]: 'v2' } }
+  assert.deepEqual(requests, [{ keys: [a] }, { keys: [b] }, check, check])
+  assert.equal(free.mock.callCount(), 2)
+})
+
+test('a local index needs no dependency requests and a failed final check rejects the entire projection', async t => {
+  const fetcher = t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) =>
+    JSON.parse(String(init.body)).check ? new Response(null, { status: 409 }) : Response.json({ sources: [first] }))
+  const free = t.mock.fn()
+  const sources = new ReferenceSources()
+  await sources.resolve({ step: () => done, free }, signal)
+  assert.equal(fetcher.mock.callCount(), 0)
+  await assert.rejects(sources.resolve({ step: values => values.length ? done : { needed: [a], results: {} }, free }, signal),
+    (error: unknown) => error instanceof ReaderHttpError && error.status === 409)
+  assert.equal(free.mock.callCount(), 2)
+})
+
+test('the picker distinguishes authorized empty bodies from inaccessible or mismatched sources and ignores late responses', async t => {
+  const responses = [[second], [], [{ key: b }], [first], [second]]
+  const fetcher = t.mock.method(globalThis, 'fetch', async () => Response.json({ sources: responses.shift() }))
+  assert.equal(await readReferenceSource(b, signal), null)
+  await assert.rejects(readReferenceSource(b, signal), /参照先を利用できません/)
+  await assert.rejects(readReferenceSource(b, signal), /Unexpected source/)
+  const controller = new AbortController()
+  const request = readReferenceSource(b, controller.signal)
+  controller.abort()
+  await assert.rejects(request, { name: 'AbortError' })
+  assert.equal(fetcher.mock.callCount(), 5)
+})
+
+test('a worker stops before exceeding the dependency limit', async t => {
+  const fetcher = t.mock.method(globalThis, 'fetch')
+  const free = t.mock.fn()
+  await assert.rejects(new ReferenceSources().resolve({
+    step: () => ({ needed: Array.from({ length: 33 }, (_, i) => String(i)), results: {} }), free,
+  }, signal), RangeError)
+  assert.equal(fetcher.mock.callCount(), 0)
+  assert.equal(free.mock.callCount(), 1)
+})
+
+test('only a link inside a reference carries a return anchor through the reader tab', () => {
+  const page: Entry = { key: a, kind: 'page', title: '章', workshop: 'w', parent: null, id: null, scope: null }
+  const start = openEntryTab(initialTabs(), 1, page, 'w', null)
+  const linked = openEntryTab(start, 1, { ...page, key: b }, 'w', 'AAAAAAAAAAA', false, 'QgAAAAAAAAQ')
+  assert.deepEqual(linked.tabs[0].referenceReturn, { key: a, anchor: 'QgAAAAAAAAQ' })
+  const back = openEntryTab(linked, 1, page, 'w', linked.tabs[0].referenceReturn!.anchor)
+  assert.deepEqual(back.tabs[0].anchorRequest, { anchor: 'QgAAAAAAAAQ' })
+  assert.equal(back.tabs[0].referenceReturn, undefined)
+})
