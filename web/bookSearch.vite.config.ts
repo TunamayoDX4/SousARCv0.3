@@ -9,7 +9,10 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
-          groups: [{ name: 'react-runtime', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ }],
+          groups: [
+            { name: 'react-runtime', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+            { name: 'prosemirror', test: /[\\/]node_modules[\\/]prosemirror-[^\\/]+[\\/]/ },
+          ],
         },
       },
     },

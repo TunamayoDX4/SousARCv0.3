@@ -25,7 +25,8 @@ function Content({ body, tabId, previewBlocks, onDocumentLink, archivePreview }:
   const evaluation = useFormulaResults(body)
   return <div className="reader-content">
     <DocumentBlocks blocks={previewBlocks ?? [body['doc-root']]}
-      root={{ tabId, reference: node => <ReferenceView node={node} preview={!!previewBlocks} /> }}
+      root={{ tabId, inspectable: !previewBlocks && !archivePreview,
+        reference: node => <ReferenceView node={node} preview={!!previewBlocks} /> }}
       evaluation={evaluation} onDocumentLink={onDocumentLink} archivePreview={archivePreview} />
   </div>
 }

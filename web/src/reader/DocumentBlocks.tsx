@@ -93,7 +93,8 @@ function Table({ node, root }: { node: Extract<BlockNode<boolean>, { type: 'tabl
           </th>
         }
         const header = headerAt(layout, position, row, col)
-        return <td key={col} {...spans} headers={header && headerId(header.row, header.col)}>
+        return <td key={col} {...spans} headers={header && headerId(header.row, header.col)}
+          data-anchor={root?.inspectable && cell.type === 'function_cell' ? cell.key : undefined}>
           {cell.type === 'function_cell' ? <CalculatedCell cellKey={cell.key} /> : renderInline(cell.children, root?.reference)}
         </td>
       })}
@@ -112,7 +113,7 @@ function Table({ node, root }: { node: Extract<BlockNode<boolean>, { type: 'tabl
   </div>
 }
 
-type Root = { tabId: number | string; reference: (node: AnyReferenceNode) => ReactNode }
+type Root = { tabId: number | string; inspectable?: boolean; reference: (node: AnyReferenceNode) => ReactNode }
 
 function renderBlocks(nodes: BlockNode<boolean>[], root?: Root): ReactNode {
   return nodes.map((node, index) => {
