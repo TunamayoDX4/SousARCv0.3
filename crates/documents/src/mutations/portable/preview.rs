@@ -1,4 +1,5 @@
 mod placement;
+mod ranges;
 mod write;
 
 use super::*;
@@ -97,10 +98,11 @@ pub(super) async fn preview(
     .map(|a| a.bytes.len())
     .sum::<usize>();
   drop(archive.images);
-  let (entries, tree, assets) = blocking(move || {
+  let (entries, tree, assets, expired) = blocking(move || {
     let mut entries = archive.entries;
-    remap_bodies(&mut entries, &tree.keys, &assets.keys)?;
-    Ok((entries, tree, assets))
+    let expired =
+      remap_bodies(&mut entries, &tree, &assets.keys)?;
+    Ok((entries, tree, assets, expired))
   })
   .await?;
   let mut warnings = tree.warnings;
@@ -117,6 +119,7 @@ pub(super) async fn preview(
   let targets =
     tree.keys.values().copied().collect::<BTreeSet<_>>();
   let mut items = Vec::with_capacity(tree.rows.len());
+  let mut pending = Vec::new();
   let mut missing = BTreeSet::new();
   let mut resolved = true;
   for (input, placement) in entries.into_iter().zip(tree.rows) {
@@ -227,12 +230,38 @@ pub(super) async fn preview(
       }
     }
     resolved &= ready;
-    if resolved {
-      writes
-        .record(&item, current, history, lineage, ids)
-        .await?;
+    if resolved && item.action != Action::Keep {
+      if pending.is_empty() && !expired.contains_key(&source) {
+        writes
+          .record(&item, current, history, lineage, ids)
+          .await?;
+      } else {
+        pending.push((
+          items.len(),
+          current,
+          history,
+          lineage,
+          ids,
+        ));
+      }
     }
     items.push(item);
+  }
+  // A source later in the archive may be kept or merged. Finalize bases
+  // before building immutable writes, in the original sibling order.
+  if !expired.is_empty() {
+    items = blocking(move || {
+      ranges::prevent_revival(&mut items, expired)?;
+      Ok(items)
+    })
+    .await?;
+  }
+  if resolved {
+    for (i, current, history, lineage, ids) in pending {
+      writes
+        .record(&items[i], current, history, lineage, ids)
+        .await?;
+    }
   }
   if !missing.is_empty() {
     warnings.push(format!(
@@ -268,15 +297,17 @@ pub(super) async fn preview(
 // precede or follow their consumers, and self references are allowed.
 fn remap_bodies(
   entries: &mut [Item],
-  docs: &BTreeMap<Uuid, Uuid>,
+  tree: &placement::Tree,
   images: &BTreeMap<Uuid, Uuid>,
-) -> Result<()> {
+) -> Result<ranges::Expired> {
+  let docs = &tree.keys;
   let mut sources = BTreeMap::new();
   for item in entries.iter() {
     if let Some(doc) = &item.body {
       sources.insert(key(&item.entry)?, doc);
     }
   }
+  let expired = ranges::expired(&sources, tree)?;
   let mut plans = BTreeMap::new();
   for (&id, doc) in &sources {
     let mut plan = doc.copied_ranges(docs);
@@ -297,7 +328,7 @@ fn remap_bodies(
       )?;
     }
   }
-  Ok(())
+  Ok(expired)
 }
 
 fn same_metadata(a: &Content, b: &Content) -> bool {

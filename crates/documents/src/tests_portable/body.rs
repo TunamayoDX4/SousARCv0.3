@@ -500,19 +500,25 @@ async fn archive_reissues_only_verified_ranges_from_the_bundle()
 #[tokio::test]
 async fn keeping_a_local_source_does_not_revive_an_expired_range()
  {
-  check_expired_range(false).await;
+  check_expired_range(false, "replace").await;
+  check_expired_range(false, "merge").await;
 }
 
 #[tokio::test]
 async fn returning_a_copy_to_its_original_uuid_does_not_revive_an_expired_range()
  {
-  check_expired_range(true).await;
+  check_expired_range(true, "replace").await;
 }
 
-async fn check_expired_range(round_trip: bool) {
+async fn check_expired_range(round_trip: bool, action: &str) {
   let f = Fixture::new().await;
-  let (consumer, mut source) =
+  let (mut consumer, mut source) =
     editor::range_bodies(CULTURE, MONEY);
+  consumer["doc-root"]["children"].as_array_mut().unwrap().push(json!({
+    "type":"block_reference","key":"rowSnippetA",
+    "ref":{"kind":"snippet","document":MONEY,
+      "target":{"kind":"row","table":"people0000A","keys":["dataRow000A"]}}
+  }));
   f.save_money("0", &source).await;
   // The same offsets still exist in the bundle, but the partial leaf changed.
   source["doc-root"]["children"][0]["children"][0]["text"] =
@@ -530,6 +536,22 @@ async fn check_expired_range(round_trip: bool) {
   if round_trip {
     let url = f.upload(payload(archive.entries)).await;
     let copy = f.prepare(&url, Some(MONEY), json!([])).await;
+    let money = copy["items"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .find(|item| item["source"] == MONEY)
+      .unwrap();
+    let copied = &copy["items"][0]["result"]["body"]["doc-root"]
+      ["children"];
+    assert_eq!(
+      copied[3]["ref"]["document"],
+      money["entry"]["key"]
+    );
+    assert_eq!(
+      copied[3]["ref"]["target"],
+      consumer["doc-root"]["children"][3]["ref"]["target"]
+    );
     f.publish(&url, &copy).await;
     archive = f
       .download(
@@ -537,24 +559,29 @@ async fn check_expired_range(round_trip: bool) {
       )
       .await;
   }
-  let choices = archive.entries.iter().map(|i| {
-    json!({"source":i.entry.key, "action": if i.lineage == parse_key(CULTURE).unwrap() {"replace"} else {"keep"}})
-  }).collect::<Vec<_>>();
+  let choices = archive
+    .entries
+    .iter()
+    .map(|i| {
+      let chosen = if i.lineage == parse_key(CULTURE).unwrap() {
+        action
+      } else {
+        "keep"
+      };
+      json!({"source": i.entry.key, "action": chosen})
+    })
+    .collect::<Vec<_>>();
   let url = f.upload(payload(archive.entries)).await;
   let plan = f.prepare(&url, Some(BOOK), json!(choices)).await;
+  assert_eq!(plan["items"][0]["action"], action);
   let result = &plan["items"][0]["result"]["body"];
-  let refs = |doc: &Value| {
-    doc["doc-root"]["children"][0]["children"].clone()
-  };
-  assert_eq!(refs(result)[1]["ref"]["document"], MONEY);
-  assert_ne!(
-    refs(result)[1]["ref"]["basis"],
-    refs(&consumer)[1]["ref"]["basis"]
-  );
-  assert_eq!(
-    &refs(result).as_array().unwrap()[2..],
-    &refs(&consumer).as_array().unwrap()[2..]
-  );
+  // Only the expired retrieval may change. A proof for the locally
+  // retained text would silently bring the original selection back.
+  let path = "/doc-root/children/0/children/1/ref/basis";
+  assert_ne!(result.pointer(path), consumer.pointer(path));
+  *consumer.pointer_mut(path).unwrap() =
+    result.pointer(path).unwrap().clone();
+  assert_eq!(*result, consumer);
   f.publish(&url, &plan).await;
   assert_eq!(json!(f.snapshot(CULTURE).await.body), *result);
 }
