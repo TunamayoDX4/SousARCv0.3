@@ -102,3 +102,110 @@ test('同じ輸出の段落と通常セルを別々に数え、未参照の式�
   await replaceBody(page, life.key, source)
   expect((await check()).items.filter(i => i.document === money.key)).toEqual([])
 })
+
+const editor = (page: Page) => form(page).getByRole('textbox', { name: '本文', exact: true })
+const tab = (page: Page) => form(page).getByRole('tab', { name: '参照', exact: true })
+async function command(page: Page, label: string) {
+  await tab(page).click()
+  await button(form(page).getByRole('toolbar', { name: '本文の書式' }), label).click()
+}
+async function fromLife(page: Page, label: string) {
+  await command(page, label)
+  const modal = page.locator('dialog.reference-dialog')
+  await modal.getByRole('searchbox', { name: 'リンク先を検索' }).fill(life.title)
+  await modal.getByRole('button', { name: new RegExp(life.title) }).click()
+  return modal
+}
+async function save(page: Page) {
+  await button(form(page), '保存').click()
+  await expect(button(form(page), '保存')).toBeDisabled()
+  return (await snapshot(page, money.key)).body!
+}
+
+test('参照元から同じ文書内の2番目の利用箇所を開く', async ({ page, library: _ }) => {
+  const { source } = await seedLinkedInputs(page)
+  await entry(tree(page), life.title).dblclick()
+  await edit(page, '基本')
+  await command(page, '参照元')
+  const modal = page.getByRole('dialog', { name: '参照元' })
+  await expect(modal).toContainText('1文書・2か所')
+  await modal.getByLabel('絞り込み').selectOption(source.metadata!.exports![0].id)
+  const item = modal.getByRole('listitem').filter({ hasText: 'lookup0000A' })
+  await button(item, '利用箇所を開く').click()
+  await expect(modal).toBeHidden()
+  await expect(ref(page, 'lookup0000A')).toBeInViewport()
+  await expect(ref(page, 'lookup0000A')).toContainText('72')
+})
+
+test('Book の健全性で未参照の式を検出し、修復後に再検査する', async ({ page, library: _ }) => {
+  const { reader: body } = await seedLinkedInputs(page)
+  const table = body['doc-root'].children[1]
+  if (table.type !== 'table') throw new Error('table')
+  table.body.rows[0].cols.push({ type: 'function_cell', key: 'broken0000A', formula: { language_version: 1, source: '1 / 0' } })
+  await replaceBody(page, money.key, body)
+  await button(page, '参照の健全性').click()
+  const modal = page.getByRole('dialog', { name: '参照の健全性' })
+  const item = modal.getByRole('listitem').filter({ hasText: 'broken0000A' })
+  await expect(item).toContainText('計算エラー')
+  await expect(item).toContainText(money.title)
+  table.body.rows[0].cols.pop()
+  await replaceBody(page, money.key, body)
+  await button(modal, '再検査').click()
+  await expect(modal).toContainText('検出項目はありません')
+  await expect(item).toHaveCount(0)
+})
+
+test('他文書の通常セルから文字の一部を取寄し、下書きを保存し直す', async ({ page, library: _ }) => {
+  const { reader: body } = await seedLinkedInputs(page)
+  const paragraph = body['doc-root'].children[0]
+  if (paragraph.type !== 'paragraph') throw new Error('paragraph')
+  paragraph.children = [{ type: 'text', key: nodeKey(), text: '符号は' }]
+  await replaceBody(page, money.key, body)
+  await open(page)
+  await edit(page, '基本')
+  await editor(page).getByText('符号は', { exact: true }).click()
+  await page.keyboard.press('End')
+  const modal = await fromLife(page, '取寄')
+  await modal.getByLabel('対象の種類').selectOption('range')
+  await modal.getByLabel('段落・通常セル').selectOption('Cell000009A')
+  const input = modal.getByRole('textbox', { name: /原文（文字を選択）/ })
+  await input.focus()
+  await input.press('Home')
+  await input.press('ArrowRight')
+  for (let i = 0; i < 3; i++) await input.press('Shift+ArrowRight')
+  await button(modal, '選択した文字範囲を採用').click()
+  await expect(modal.locator('.reference-preview').last()).toContainText('ery')
+  await button(modal, '挿入').click()
+  await expect(editor(page).locator('[data-reference="retrieve"]')).toContainText('ery')
+  const saved = await save(page)
+  expect(saved['doc-root'].children[0]).toMatchObject({ type: 'paragraph', children: [
+    { text: '符号は' },
+    { type: 'inline_reference', ref: { kind: 'retrieve', target: {
+      parent: 'Cell000009A', start: { key: 'Cell000008A', offset: 1 }, end: { key: 'Cell000008A', offset: 4 },
+    }, basis: expect.stringMatching(/^[a-f0-9]{64}$/) } },
+  ] })
+  expect(JSON.stringify(saved)).not.toContain('ery')
+})
+
+test('編集中の文字選択を輸出し、左端に加筆しても選択した文字だけを保つ', async ({ page, library: _ }) => {
+  const { reader: body } = await seedLinkedInputs(page)
+  const paragraph = body['doc-root'].children[0]
+  if (paragraph.type !== 'paragraph') throw new Error('paragraph')
+  paragraph.children = [{ type: 'text', key: nodeKey(), text: '東の港から' }]
+  await replaceBody(page, money.key, body)
+  await open(page)
+  await edit(page, '基本')
+  await editor(page).getByText('東の港から', { exact: true }).click()
+  await page.keyboard.press('Home')
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowRight')
+  await command(page, '輸出')
+  const modal = page.locator('dialog.reference-dialog')
+  await modal.getByLabel('表示名').fill('出発地')
+  await expect(modal.locator('.reference-preview')).toContainText('東の港')
+  await button(modal, '輸出を保存').click()
+  await editor(page).getByText('東の港から', { exact: true }).click()
+  await page.keyboard.press('Home')
+  await page.keyboard.insertText('朝、')
+  const saved = await save(page)
+  expect(saved.metadata!.exports![0].target).toMatchObject({ kind: 'range', start: { offset: 2 }, end: { offset: 5 } })
+})
