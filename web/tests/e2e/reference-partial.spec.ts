@@ -336,3 +336,49 @@ test('文中参照の計算エラーから別文書の元の式へ移動する',
   await expect(cell).toBeFocused()
   await expect(cell).toBeInViewport()
 })
+
+test('両サーバーの再起動後も文中の「元を開く」で折りたたみ内の段落へ移動する', async ({ page, library }) => {
+  const { source } = await seedLinkedInputs(page)
+  const parent = nodeKey(), key = nodeKey()
+  source['doc-root'].children.push(
+    { type: 'collapse', key: nodeKey(), title: '無関係', default_close: true, children: [
+      { type: 'paragraph', key: nodeKey(), children: [{ type: 'text', key: nodeKey(), text: '別の段落' }] },
+    ] },
+    { type: 'collapse', key: nodeKey(), title: '出典', default_close: true, children: [
+      { type: 'paragraph', key: parent, children: [{ type: 'text', key, text: '合計は72です。' }] },
+    ] })
+  source.metadata!.exports![0].target = { kind: 'range', parent, start: { key, offset: 3 }, end: { key, offset: 5 } }
+  await replaceBody(page, life.key, source)
+  await library.restart()
+  await library.restartContent()
+  await open(page)
+  const value = ref(page, 'inline0000A')
+  await expect(value).toHaveText('72')
+  await expect(reader(page).getByRole('cell').last()).toHaveText('73')
+  await button(value, '元を開く').click()
+  const original = article(page, life.title)
+  await expect(original.getByText('合計は72です。', { exact: true })).toBeInViewport()
+  await expect(original.getByText('別の段落', { exact: true })).toBeHidden()
+  await button(page, '参照の挿入位置へ戻る').click()
+  await expect(value).toBeInViewport()
+  await expect(value).toHaveText('72')
+})
+
+test('参照の版照合に失敗しても独立した式を計算し、再取得後に依存する式を復元する', async ({ page, library: _ }) => {
+  const { reader: body } = await seedLinkedInputs(page)
+  const table = body['doc-root'].children[1]
+  if (table.type !== 'table') throw new Error('table')
+  table.body.rows[0].cols.push({ type: 'function_cell', key: nodeKey(), formula: { language_version: 1, source: '6 * 7' } })
+  await replaceBody(page, money.key, body)
+  const path = '**/api/v1/reference-sources'
+  await page.route(path, route => route.request().postDataJSON().check ? route.fulfill({ status: 409 }) : route.continue())
+  await open(page)
+  const cells = reader(page).getByRole('cell')
+  await expect(ref(page, 'inline0000A')).toContainText('参照先を利用できません')
+  await expect(cells.nth(1).locator('.formula-error')).toBeVisible()
+  await expect(cells.last()).toHaveText('42')
+  await page.unroute(path)
+  await button(ref(page, 'inline0000A'), '再取得').click()
+  await expect(cells.nth(1)).toHaveText('73')
+  await expect(cells.last()).toHaveText('42')
+})
