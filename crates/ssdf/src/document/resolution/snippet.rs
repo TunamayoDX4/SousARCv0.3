@@ -23,6 +23,7 @@ enum Part<'a> {
 fn visit<'a>(
   blocks: &'a [Block],
   opts: &Snippet,
+  purpose: Purpose,
   emit: &mut impl FnMut(Part<'a>) -> bool,
 ) {
   let terms: Vec<_> = opts
@@ -33,6 +34,7 @@ fn visit<'a>(
     .map(str::to_lowercase)
     .collect();
   let mut filter = Filter {
+    purpose,
     mode: opts.mode.unwrap_or_default(),
     depth: if opts.target.is_some() {
       1
@@ -52,11 +54,12 @@ pub(super) fn dependencies(
   blocks: &[Block],
   opts: &Snippet,
   title: &str,
+  purpose: Purpose,
   mut follow: impl FnMut(&Block),
 ) {
   let mut space = Excerpt::new(opts, title);
   let mut uncertain = false;
-  visit(blocks, opts, &mut |item| {
+  visit(blocks, opts, purpose, &mut |item| {
     match item {
       Part::Heading(heading) => {
         uncertain = false;
@@ -85,6 +88,7 @@ pub(super) fn dependencies(
 }
 
 struct Filter<'a> {
+  purpose: Purpose,
   mode: Mode,
   depth: usize,
   terms: Vec<String>,
@@ -127,6 +131,14 @@ impl<'a> Filter<'a> {
       Block::Quote { children, .. } => {
         self.walk(children, include, emit)
       }
+      Block::Collapse { title, .. }
+        if self.purpose.omit_collapses() =>
+      {
+        !include
+          || title
+            .as_deref()
+            .is_none_or(|s| emit(Part::Title(s)))
+      }
       Block::Box {
         title, children, ..
       }
@@ -166,7 +178,7 @@ impl Render<'_> {
   ) -> Result<Result<Vec<Block>, Issue>> {
     let mut excerpt = Excerpt::new(opts, &source.title);
     let mut error = None;
-    visit(selected.blocks, opts, &mut |part| {
+    visit(selected.blocks, opts, self.purpose(), &mut |part| {
       if excerpt.full() {
         excerpt.truncated = true;
         return false;

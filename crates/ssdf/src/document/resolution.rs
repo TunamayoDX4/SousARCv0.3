@@ -31,6 +31,39 @@ pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 16;
 const MAX_VISITS: usize = 4096;
 
+/// Select the output before discovering dependencies. An unused branch
+/// must not consume the caller's read budget or contribute diagnostics.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+  #[default]
+  Full,
+  Search,
+  Annotated {
+    expand_collapses: bool,
+  },
+}
+
+impl Purpose {
+  fn omit_collapses(self) -> bool {
+    matches!(
+      self,
+      Self::Annotated {
+        expand_collapses: false
+      }
+    )
+  }
+
+  fn skip(self, spec: &Reference, excerpt: bool) -> bool {
+    match spec {
+      Reference::Index { .. } => {
+        excerpt || self == Self::Search
+      }
+      Reference::Snippet(_) => excerpt,
+      _ => false,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Issue {
@@ -185,6 +218,7 @@ struct Request {
 
 #[derive(Default)]
 struct Discovery {
+  purpose: Purpose,
   queue: VecDeque<Request>,
   seen: HashSet<(Uuid, NodeKey, bool)>,
 }
@@ -200,11 +234,7 @@ impl Discovery {
   ) {
     if depth > MAX_DEPTH
       || self.seen.len() >= MAX_VISITS
-      || (in_snippet
-        && matches!(
-          spec,
-          Reference::Snippet(_) | Reference::Index { .. }
-        ))
+      || self.purpose.skip(spec, in_snippet)
       || !self.seen.insert((owner, key, in_snippet))
     {
       return;
@@ -225,6 +255,8 @@ impl Discovery {
     in_snippet: bool,
   ) {
     match block {
+      Block::Collapse { .. }
+        if self.purpose.omit_collapses() => {}
       Block::Reference {
         key: Some(key),
         spec,
@@ -264,6 +296,7 @@ impl Discovery {
           selection.blocks,
           opts,
           &source.title,
+          self.purpose,
           |block| {
             self.scan(
               edge.document,
@@ -361,7 +394,19 @@ impl Resolver {
     title: String,
     body: Arc<Document>,
   ) -> Self {
-    let mut discovery = Discovery::default();
+    Self::for_output(key, title, body, Purpose::Full)
+  }
+
+  pub fn for_output(
+    key: Uuid,
+    title: String,
+    body: Arc<Document>,
+    purpose: Purpose,
+  ) -> Self {
+    let mut discovery = Discovery {
+      purpose,
+      ..Discovery::default()
+    };
     discovery.scan(key, &body.0.root, 1, false);
     Self::start(key, title, body, discovery)
   }
@@ -459,8 +504,13 @@ impl Resolver {
     self.answer(key, source.ok_or(Issue::Unavailable))
   }
 
-  #[cfg(target_arch = "wasm32")]
-  pub(crate) fn limit(&mut self, key: Uuid) -> Result<()> {
+  /// Remaining decoded dependency budget, excluding the original root.
+  pub fn remaining_bytes(&self) -> usize {
+    self.bytes.0
+  }
+
+  /// The host rejected an oversized dependency before receiving its body.
+  pub fn limit(&mut self, key: Uuid) -> Result<()> {
     self.answer(key, Err(Issue::Limit))
   }
 

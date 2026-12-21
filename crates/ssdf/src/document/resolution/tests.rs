@@ -295,6 +295,18 @@ fn preserve_rich_formula_images_from_the_original_table_and_rekey_each_copy()
   let root = Resolver::new(id(2), String::new(), functions)
     .finish()
     .unwrap();
+  for term in ["帆船", "白"] {
+    let hits = root.searchable_nodes();
+    let handles: Vec<_> = hits
+      .iter()
+      .filter(|node| node.text == term)
+      .map(|node| (node.key.as_str(), node.is_reference))
+      .collect();
+    assert_eq!(
+      handles,
+      [("placeIcon0A", false), ("copied0000A", false)]
+    );
+  }
   let images = root
     .annotated(AnnotatedOptions::default())
     .unwrap()
@@ -304,6 +316,97 @@ fn preserve_rich_formula_images_from_the_original_table_and_rekey_each_copy()
     images.iter().all(|i| root.image_origin(&i.node_handle)
       == Some((id(2), "placeIcon0A".into())))
   );
+}
+
+#[test]
+fn output_search_never_requests_an_index_even_inside_imports() {
+  let index =
+    |n| node(n, json!({"kind":"index","document":id(3)}));
+  let mut search = Resolver::for_output(
+    id(1),
+    "原稿".into(),
+    doc(vec![index(1), retrieve(2, 2, "section", 0)]),
+    Purpose::Search,
+  );
+  assert_eq!(search.needed(), [id(2)]);
+  provide(
+    &mut search,
+    2,
+    doc(vec![index(4), paragraph(5, "港")]),
+  );
+  assert!(search.needed().is_empty());
+  let display = search.finish().unwrap();
+  assert!(display.diagnostics.is_empty());
+  assert_eq!(display.sources.len(), 1);
+  assert!(
+    display
+      .searchable_nodes()
+      .iter()
+      .any(|n| n.text == "港")
+  );
+}
+
+#[test]
+fn output_annotated_omits_hidden_dependencies_including_excerpts()
+ {
+  let frame = |n, child| {
+    json!({"type":"collapse","key":key(n),
+    "title":"詳細","default_close":false,"children":[child]})
+  };
+  let root = doc(vec![
+    frame(1, retrieve(2, 3, "section", 0)),
+    retrieve(3, 2, "section", 0),
+    node(4, json!({"kind":"snippet","document":id(2)})),
+  ]);
+  let other = doc(vec![
+    paragraph(10, "目印"),
+    frame(12, retrieve(13, 4, "section", 0)),
+  ]);
+  for expand_collapses in [false, true] {
+    let mut session = Resolver::for_output(
+      id(1),
+      "原稿".into(),
+      root.clone(),
+      Purpose::Annotated { expand_collapses },
+    );
+    if expand_collapses {
+      assert_eq!(session.needed(), [id(2), id(3)]);
+      session.provide(id(3), None).unwrap();
+    } else {
+      assert_eq!(session.needed(), [id(2)]);
+    }
+    provide(&mut session, 2, other.clone());
+    if expand_collapses {
+      assert_eq!(session.needed(), [id(4)]);
+      provide(
+        &mut session,
+        4,
+        doc(vec![paragraph(20, "折りたたみ内部")]),
+      );
+    }
+    assert!(session.needed().is_empty());
+    let resolved = session.finish().unwrap();
+    assert_eq!(
+      resolved.diagnostics.len(),
+      usize::from(expand_collapses)
+    );
+    assert_eq!(
+      resolved.sources.iter().any(|o| o.document == id(4)),
+      expand_collapses
+    );
+    let view = resolved
+      .annotated(AnnotatedOptions {
+        expand_collapses,
+        ..Default::default()
+      })
+      .unwrap();
+    assert_eq!(view.markdown.matches("目印").count(), 2);
+    assert_eq!(
+      view.markdown.contains("折りたたみ内部"),
+      expand_collapses
+    );
+    assert_eq!(view.collapses.len(), 2);
+  }
 }
 
 #[test]

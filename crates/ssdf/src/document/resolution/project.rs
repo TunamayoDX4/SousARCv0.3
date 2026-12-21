@@ -12,7 +12,16 @@ pub(super) struct Site {
 
 struct CopyOf {
   source: Option<(Uuid, NodeKey)>,
-  site: Option<Site>,
+  destination: Destination,
+}
+
+// Display keys have no meaning in the stored document. A generated
+// inline image belongs to the real cell or the outer import for search,
+// but its image URL must still be authorized against its original key.
+#[derive(Clone, Copy)]
+enum Destination {
+  Cell(NodeKey),
+  Insertion(Site),
 }
 
 #[derive(Default)]
@@ -45,13 +54,16 @@ impl Projection {
     if self.hidden.contains(&key) {
       return None;
     }
-    if let Some(site) =
-      self.generated.get(&key).and_then(|copy| copy.site)
-    {
-      node.key = site.key.into();
-      node.anchor = site.section.into();
-      node.field = "body";
-      node.is_reference = true;
+    if let Some(copy) = self.generated.get(&key) {
+      match copy.destination {
+        Destination::Cell(cell) => node.key = cell.into(),
+        Destination::Insertion(site) => {
+          node.key = site.key.into();
+          node.anchor = site.section.into();
+          node.field = "body";
+          node.is_reference = true;
+        }
+      }
     }
     Some(node)
   }
@@ -60,7 +72,7 @@ impl Projection {
     &mut self,
     node: &mut impl WalkKeys,
     owner: Option<Uuid>,
-    site: Option<Site>,
+    destination: Destination,
     hide: impl Fn(NodeKey) -> bool,
   ) -> Result<()> {
     node.walk_keys(&mut KeyWalk::new(&mut |key, _, _| {
@@ -76,7 +88,7 @@ impl Projection {
         generated,
         CopyOf {
           source: owner.zip(old),
-          site,
+          destination,
         },
       );
       if hide(old.unwrap_or(generated)) {
@@ -85,6 +97,25 @@ impl Projection {
       *key = Some(generated);
       Ok(())
     }))
+  }
+}
+
+// Only prune the display copy. A formula outside a closed frame can
+// still read its owner's original tables.
+fn omit_contents(block: &mut Block) {
+  match block {
+    Block::Collapse { children, .. } => children.clear(),
+    Block::Section { children, .. }
+    | Block::Box { children, .. }
+    | Block::Quote { children, .. } => {
+      children.iter_mut().for_each(omit_contents)
+    }
+    Block::List { children, .. } => {
+      for ListItem::ListItem { children, .. } in children {
+        children.iter_mut().for_each(omit_contents);
+      }
+    }
+    _ => {}
   }
 }
 
@@ -104,6 +135,10 @@ pub(super) struct Render<'a> {
 }
 
 impl<'a> Render<'a> {
+  pub(super) fn purpose(&self) -> Purpose {
+    self.session.discovery.purpose
+  }
+
   pub(super) fn new(session: &'a Resolver) -> Self {
     Self {
       session,
@@ -194,6 +229,9 @@ impl<'a> Render<'a> {
     owner: Uuid,
     site: Option<Site>,
   ) -> Result<()> {
+    if self.purpose().omit_collapses() {
+      omit_contents(block);
+    }
     let source = self.session.sources[&owner]
       .as_ref()
       .expect("visible source");
@@ -238,7 +276,7 @@ impl<'a> Render<'a> {
               self.projection.assign(
                 child,
                 Some(owner),
-                None,
+                Destination::Cell(key),
                 |_| false,
               )?;
             }
@@ -257,7 +295,7 @@ impl<'a> Render<'a> {
       self.projection.assign(
         block,
         Some(owner),
-        Some(site),
+        Destination::Insertion(site),
         |key| failed.contains(&key),
       )?;
     } else {
@@ -323,12 +361,7 @@ impl<'a> Render<'a> {
   ) -> Result<()> {
     for mut block in mem::take(blocks) {
       if let Block::Reference { key, spec } = &block {
-        if excerpt
-          && matches!(
-            spec,
-            Reference::Snippet(_) | Reference::Index { .. }
-          )
-        {
+        if self.purpose().skip(spec, excerpt) {
           continue;
         }
         let site = site.unwrap_or_else(|| Site {
@@ -376,7 +409,7 @@ impl<'a> Render<'a> {
     self.projection.assign(
       &mut placeholder,
       None,
-      Some(site),
+      Destination::Insertion(site),
       |_| true,
     )?;
     Ok(Display {
@@ -528,9 +561,12 @@ impl<'a> Render<'a> {
     site: Site,
     hide: bool,
   ) -> Result<()> {
-    self
-      .projection
-      .assign(block, None, Some(site), |_| hide)
+    self.projection.assign(
+      block,
+      None,
+      Destination::Insertion(site),
+      |_| hide,
+    )
   }
 
   fn index(
