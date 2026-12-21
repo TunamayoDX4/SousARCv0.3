@@ -273,7 +273,9 @@ pub(crate) struct Preview {
 
 struct Request {
   document: Uuid,
-  spec: Reference,
+  // Only block insertions can lead to structural dependencies.
+  // Inline targets are followed by Values when their contents are read.
+  block: Option<Reference>,
   depth: usize,
   in_snippet: bool,
 }
@@ -291,6 +293,7 @@ impl Discovery {
     owner: Uuid,
     key: NodeKey,
     spec: &Reference,
+    inline: bool,
     depth: usize,
     in_snippet: bool,
   ) {
@@ -303,7 +306,7 @@ impl Discovery {
     }
     self.queue.push_back(Request {
       document: destination(owner, spec),
-      spec: spec.clone(),
+      block: (!inline).then(|| spec.clone()),
       depth,
       in_snippet,
     });
@@ -323,7 +326,9 @@ impl Discovery {
         key: Some(key),
         spec,
       } => {
-        self.schedule(owner, *key, spec, depth, in_snippet);
+        self.schedule(
+          owner, *key, spec, false, depth, in_snippet,
+        );
       }
       Block::Paragraph { children, .. } => {
         for node in children {
@@ -366,7 +371,7 @@ impl Discovery {
       spec,
     } = node
     {
-      self.schedule(owner, *key, spec, depth, in_snippet);
+      self.schedule(owner, *key, spec, true, depth, in_snippet);
     }
   }
 
@@ -374,10 +379,13 @@ impl Discovery {
     if edge.depth >= MAX_DEPTH {
       return;
     }
-    let Ok(selection) = select(source, &edge.spec) else {
+    let Some(spec) = &edge.block else {
       return;
     };
-    match &edge.spec {
+    let Ok(selection) = select(source, spec) else {
+      return;
+    };
+    match spec {
       Reference::Index { .. } => {}
       Reference::Snippet(opts) => {
         snippet::dependencies(
@@ -582,7 +590,14 @@ impl Resolver {
         "invalid reference preview"
       );
       node.spec.validate()?;
-      discovery.schedule(key, node.key, &node.spec, 1, false);
+      discovery.schedule(
+        key,
+        node.key,
+        &node.spec,
+        node.kind == "inline_reference",
+        1,
+        false,
+      );
     }
     let Block::Section { heading, .. } = &body.root else {
       unreachable!()

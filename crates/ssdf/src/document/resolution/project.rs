@@ -456,6 +456,16 @@ impl<'a> Render<'a> {
         spec,
       } = node
       {
+        // A copied reference has a display key, which can coincide with
+        // another leaf in the source. Track cycles by authored identity.
+        let key = if site.is_some() {
+          self.projection.generated[&key]
+            .source
+            .expect("copied inline reference")
+            .1
+        } else {
+          key
+        };
         let site = site.unwrap_or_else(|| Site {
           key,
           section: section.expect("root is a section"),
