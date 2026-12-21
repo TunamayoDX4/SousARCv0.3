@@ -72,6 +72,7 @@ impl<'a> Run<'a> {
       stop.map_or(usage, |hit| hit.usage),
       depth,
     )?;
+    #[cfg(any(test, feature = "formula-metrics"))]
     if stop.is_some() || pos == count {
       self.metrics.lookup_hits += 1;
     }
@@ -92,7 +93,10 @@ impl<'a> Run<'a> {
       // same active cell and trigger Run's cycle check before insertion.
       let (value, used) =
         self.read(slot).map_err(|e| e.message)?;
-      self.metrics.candidates += 1;
+      #[cfg(any(test, feature = "formula-metrics"))]
+      {
+        self.metrics.candidates += 1;
+      }
       let text = value.text(&mut self.budget)?;
       usage = usage.max(used);
       *depth = (*depth).max(used + 1);

@@ -13,6 +13,8 @@ use std::{
 };
 
 mod aggregate;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod differential_tests;
 #[cfg(any(test, feature = "formula-metrics"))]
 mod direct;
 #[cfg(test)]
@@ -275,6 +277,7 @@ impl<'a> Run<'a> {
       cache: HashMap::new(),
       lookups: lookup::Indexes::default(),
       aggregates: aggregate::Summaries::default(),
+      #[cfg(any(test, feature = "formula-metrics"))]
       metrics: Metrics::default(),
       strategy: Strategy::Indexed,
     };
@@ -585,6 +588,7 @@ struct Run<'a> {
   cache: HashMap<NodeKey, Result<Evaluated<'a>, Issue>>,
   lookups: lookup::Indexes,
   aggregates: aggregate::Summaries,
+  #[cfg(any(test, feature = "formula-metrics"))]
   metrics: Metrics,
   strategy: Strategy,
 }
@@ -595,15 +599,14 @@ enum Strategy {
   Direct,
 }
 
+#[cfg(any(test, feature = "formula-metrics"))]
 #[derive(Default, Serialize)]
 struct Metrics {
   candidates: usize,
   aggregate_cells: usize,
   lookup_hits: usize,
   aggregate_hits: usize,
-  #[cfg(any(test, feature = "formula-metrics"))]
   steps: usize,
-  #[cfg(any(test, feature = "formula-metrics"))]
   output_bytes: usize,
 }
 

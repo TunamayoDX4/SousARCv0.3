@@ -58,7 +58,10 @@ impl<'a> Run<'a> {
     let summary = match self.aggregates.ranges.entry(bounds) {
       Entry::Occupied(entry) => {
         let summary = entry.get().ok_or(CYCLE)?;
-        self.metrics.aggregate_hits += 1;
+        #[cfg(any(test, feature = "formula-metrics"))]
+        {
+          self.metrics.aggregate_hits += 1;
+        }
         summary
       }
       Entry::Vacant(entry) => {
@@ -144,7 +147,10 @@ impl<'a> Run<'a> {
     summary: &mut Summary,
   ) -> Check<()> {
     self.budget.step(1)?;
-    self.metrics.aggregate_cells += 1;
+    #[cfg(any(test, feature = "formula-metrics"))]
+    {
+      self.metrics.aggregate_cells += 1;
+    }
     let (value, usage) =
       self.read(slot).map_err(|e| e.message)?;
     summary.usage = summary.usage.max(usage);

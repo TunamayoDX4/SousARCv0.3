@@ -10,6 +10,10 @@ crate-type = ["cdylib", "rlib"]
 # The reference scan and instrumentation are not part of shipped bindings.
 formula-metrics = []
 
+[[example]]
+name = "table_function_cost"
+required-features = ["formula-metrics"]
+
 [dependencies]
 anyhow.workspace = true
 base64 = "0.22"
