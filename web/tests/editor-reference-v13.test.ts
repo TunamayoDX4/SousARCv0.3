@@ -9,7 +9,7 @@ import { editorInputPlugin } from '../src/editor/editorInput.ts'
 import { freshSlice, identityPlugin } from '../src/editor/identity.ts'
 import { applyRuby } from '../src/editor/inlineFormats.ts'
 import {
-  authorReference, defineExport, newExportId, referenceDestination, removeReference, selectedReference,
+  authorReference, defineExport, newExportId, prepareReference, referenceDestination, removeReference, selectedReference,
   selectionGridProposal, selectionTarget,
 } from '../src/editor/referenceActions.ts'
 import { clipboardReference } from '../src/editor/referenceSpec.ts'
@@ -97,6 +97,52 @@ function editor(input: EditableBody) {
 
 for (const inCell of [false, true]) {
   const place = inCell ? 'cell' : 'paragraph'
+  test(place + ' previews a mid-text insertion or replacement with unique keys and mapped exports before committing', () => {
+    for (const replace of [false, true]) {
+      const e = editor(example([{ type: 'strong', key: newKey(), children: [text('左中右')] }], inCell))
+      e.select(0, 3)
+      e.define()
+      e.select(1, replace ? 2 : 1)
+      const before = e.state
+      const prepared = prepareReference(before, replace ? retrieved : imported, replace, true)
+      assert.ok(prepared)
+      const { transaction, body } = prepared
+      assert.equal(e.state, before)
+      const block = body['doc-root'].children[0]
+      const parent = block.type === 'table' ? block.body.rows[0].cols[0] : block
+      assert.ok(parent.type === 'table_cell' || parent.type === 'paragraph')
+      const [left, atom, right] = parent.children
+      assert.equal(left.type, 'strong')
+      assert.equal(atom.type, 'inline_reference')
+      assert.equal(right.type, 'strong')
+      assert.notEqual(left.key, right.key)
+      assert.notEqual(left.children[0].key, right.children[0].key)
+      const target = body.metadata!.exports![0].target
+      assert.equal(target.kind, 'range')
+      assert.deepEqual(selectRange(body, target)?.inlines, parent.children)
+      e.change(transaction)
+      assert.deepEqual(selectedReference(e.state), atom)
+      assert.deepEqual(e.selected?.map(n => n.type), ['strong', 'inline_reference', 'strong'])
+    }
+  })
+
+  test(place + ' editing a reference at an export endpoint retains its key and range until deletion', () => {
+    const atom = inline()
+    const e = editor({ ...example([text('前'), atom, text('後')], inCell), schema_version: 13 })
+    e.select(0, 2)
+    e.define()
+    e.select(1, 3)
+    e.define()
+    e.dispatch(e.state.tr.setSelection(NodeSelection.create(e.state.doc, e.start + 1)))
+    const original = e.body.metadata!.exports!
+    e.change(authorReference(e.state, retrieved, true, true))
+    assert.deepEqual(selectedReference(e.state), { ...atom, ref: retrieved })
+    assert.deepEqual(e.body.metadata!.exports, original)
+    assert.deepEqual(e.selected?.at(-1), { ...atom, ref: retrieved })
+    e.change(removeReference(e.state))
+    assert.deepEqual(invalidExports(e.body).map(item => item.id), original.map(item => item.id))
+  })
+
   test(place + ' inline references edit as unmarked leaves with stable keys and separate undo events', () => {
     const e = editor(example([{ type: 'strong', key: newKey(), children: [text('左右')] }], inCell))
     e.select(1)
@@ -194,6 +240,23 @@ for (const inCell of [false, true]) {
     }
   })
 }
+
+test('inline insertion respects graphemes across empty leaves and CRLF, with a whole ruby as one atom', () => {
+  for (const [nodes, at] of [
+    [[text('か'), text(''), text('\u3099')], 1],
+    [[text('か'), text(''), text('\u3099')], 2],
+    [[text('前\r\n後')], 2],
+  ] as const) {
+    const e = editor(example([...nodes]))
+    e.select(at)
+    assert.equal(referenceDestination(e.state, false, true), undefined)
+    assert.equal(authorReference(e.state, imported, false, true), undefined)
+  }
+  const e = editor(example([ruby, text('\u3099後')]))
+  e.select(2)
+  e.change(authorReference(e.state, imported, false, true))
+  assert.equal(selectedReference(e.state)?.type, 'inline_reference')
+})
 
 test('selection and line use graphemes, whole ruby runs, hard breaks and one slot per authored atom', () => {
   const emoji = '👩🏽‍🚀'

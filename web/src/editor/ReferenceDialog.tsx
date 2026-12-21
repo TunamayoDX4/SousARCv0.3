@@ -6,10 +6,10 @@ import { readReferenceSource } from '../references/sources.ts'
 import type { AnyReferenceNode, Reference, ReferenceTarget, SnippetReference } from '../references/types.ts'
 import { rangeBasis } from '../wasm.ts'
 import { WindowWidget } from '../widgets/WindowWidget.tsx'
-import { docToBody, referencePositions } from './adapter.ts'
+import { referencePositions } from './adapter.ts'
 import { LinkSearch } from './LinkSearch.tsx'
 import type { LinkPickerContext } from './linkPicker.ts'
-import { authorReference, referenceDestination, removeReference, selectedReference, selectionTarget, type ReferenceRequest } from './referenceActions.ts'
+import { prepareReference, referenceDestination, removeReference, selectedReference, selectionTarget, type ReferenceRequest } from './referenceActions.ts'
 import { referenceLabels, rowLabel, targetBlocks, targetIndex, targetLabels, type TargetIndex } from './referenceTargets.ts'
 import { ExportEditor, ReferenceTargetPicker, TargetPreview } from './ReferenceTargetPicker.tsx'
 import { inlineTarget, usableRangeBasis } from './referencePickerModel.ts'
@@ -215,11 +215,12 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
   const count = referencePositions(state.doc)
   const limit = count.size >= 512 && ![...count.values()].some(pos => destination && pos >= destination.from && pos < destination.to)
   const signature = JSON.stringify(ref)
-  const transaction = useMemo(() => ref && !formMismatch && !limit ?
-    authorReference(state, ref, replace, inline) : undefined, [state, signature, formMismatch, limit, replace, inline])
   // Preview the actual prospective document, including the reference at its
   // intended position. The provider retains the authorized source cache.
-  const prospective = useMemo(() => transaction ? docToBody(transaction.doc) : body, [transaction, body])
+  const prepared = useMemo(() => ref && !formMismatch && !limit ?
+    prepareReference(state, ref, replace, inline) : undefined, [state, signature, formMismatch, limit, replace, inline])
+  const transaction = prepared?.transaction
+  const prospective = prepared?.body ?? body
   const previewKey = transaction && destination ? transaction.doc.nodeAt(destination.from)?.attrs.key ?? key : key
   const spec: AnyReferenceNode | undefined = ref && (inline && (ref.kind === 'import' || ref.kind === 'retrieve') ?
     { type: 'inline_reference', key: previewKey, ref } : { type: 'block_reference', key: previewKey, ref })

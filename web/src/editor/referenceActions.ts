@@ -147,6 +147,12 @@ export function authorReference(state: EditorState, ref: Reference, replace: boo
   return tr.setSelection(NodeSelection.create(tr.doc, at.from))
 }
 
+export function prepareReference(state: EditorState, ref: Reference, replace: boolean, inline: boolean) {
+  const transaction = authorReference(state, ref, replace, inline)
+  if (!transaction) return
+  return { transaction, body: docToBody(transaction.doc) }
+}
+
 export function removeReference(state: EditorState) {
   return selectedReference(state) ? state.tr.deleteSelection() : undefined
 }
