@@ -8,7 +8,7 @@ import {
   article, book, edit, editPath, entry, form, header, life, money, read, register, seedTags, snapshot, test, wire,
 } from './editor-library.ts'
 import { startHarness } from './harness.ts'
-import { displayNumber, replaceBody, seedReferences, seedTableImport, sourceText } from './reference-library.ts'
+import { displayNumber, replaceBody, seedLinkedInputs, seedReferences, seedTableImport, sourceText } from './reference-library.ts'
 
 const viewport = { width: 1720, height: 1100 }
 test.use({ viewport })
@@ -443,4 +443,44 @@ test('参照を含むBookを転送し、プレビューでは取得せず、適�
   await expect(body.locator('[data-reference="retrieve"]').getByRole('cell')).toHaveText(displayNumber)
   await expect(body.locator('[data-reference="snippet"]').getByRole('link')).toHaveAttribute('href', 'sarcdoc:' + copied.key)
   expect(queried.flat()).toEqual([copied.key])
+})
+
+test('v13 の文中取寄とセルの輸入を一緒に転送し、同梱した原文で照合し直す', async ({ page, library: _ }) => {
+  const { source, reader } = await seedLinkedInputs(page)
+  const paragraph = reader['doc-root'].children[0]
+  if (paragraph.type !== 'paragraph') throw new Error('paragraph')
+  const target = { kind: 'range', parent: 'Cell000009A',
+    start: { key: 'Cell000008A', offset: 1 }, end: { key: 'Cell000008A', offset: 4 } } as const
+  const ssdf = await wire()
+  const basis = ssdf.range_basis(life.key, source, target)
+  paragraph.children[1] = { type: 'inline_reference', key: 'inline0000A', ref: { kind: 'retrieve', document: life.key, target, basis } }
+  await replaceBody(page, money.key, reader)
+  const archive = await download(row(page, book.title), 'book')
+  const destination = await create(page, 'WorkShop', '部分参照の複製先', 'copy-partial')
+  const queried: string[] = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/v1/reference-sources' && request.method() === 'QUERY') {
+      queried.push(...request.postDataJSON().keys)
+    }
+  })
+  const { url, plan } = await upload(page, archive)
+  await dialog(page).getByRole('combobox', { name: /反映する文書/ }).selectOption(money.key)
+  const preview = dialog(page).getByRole('region', { name: '追加する内容' })
+  await expect(preview).toContainText('［取寄］')
+  await expect(preview).toContainText('［輸入］')
+  await expect(preview).not.toContainText('ery')
+  await apply(page, url, plan)
+  expect(queried).toEqual([])
+  const { entries } = await catalog(page, destination)
+  const copied = entries.find(item => item.title === life.title)!
+  const chapter = entries.find(item => item.title === money.title)!
+  const fresh = ssdf.range_basis(copied.key, source, target)
+  expect(fresh).not.toBe(basis)
+  const expected = JSON.parse(JSON.stringify(reader).replaceAll(life.key, copied.key).replace(basis, fresh))
+  expect((await snapshot(page, chapter.key)).body).toEqual(expected)
+  const body = await openTransferredImport(page, copied.key)
+  await expect(body.locator('[data-reference="retrieve"]')).toContainText('ery')
+  await expect(body.locator('[data-reference="import"]')).toContainText('72')
+  await expect(body.getByRole('cell').last()).toHaveText('73')
+  expect([...new Set(queried)]).toEqual([copied.key])
 })
