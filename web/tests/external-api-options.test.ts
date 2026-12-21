@@ -174,9 +174,11 @@ test('HTTP verifier keeps the v10 default and describes v11 references, v12 form
   assert.deepEqual(schemas.SSDF.properties.schema_version.enum, [9, 10, 11, 12])
   assert.match(externalApiDefinition('create').body!.hint!, /language_version.*12/)
   const edit = externalApiOperations.edit.body.example(context, fields)
-  const table = edit.operations[0].node
-  assert.equal(table.header.metadata.key, context.tempId)
-  assert.deepEqual(table.body.rows[0].cols[1].formula, { language_version: 2, source: 'sum(column(self, 0))' })
+  assert.equal(edit.operations[0].node.key, context.tempId)
+  assert.match(externalApiOperations.edit.body.hint, /式言語2.*v12/)
+  assert.deepEqual(schemas.CellFormula.properties.language_version.enum, [1, 2])
+  assert.ok(schemas.CellFormula.examples.some((example: { language_version: number; source: string }) =>
+    example.language_version === 2 && example.source === 'sum(column(self, 0))'))
   assert.equal(schemas.SSDF.properties.metadata.properties.exports.maxItems, 256)
   assert.equal(schemas.PreReferenceNode.properties.type.not.const, 'block_reference')
   assert.ok(schemas.EditNode.properties.type.enum.includes('block_reference'))
