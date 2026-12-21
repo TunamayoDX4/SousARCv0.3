@@ -1104,6 +1104,19 @@ impl Document {
     ranges
   }
 
+  /// Keep an expired selection from binding to a retained source after
+  /// transfer. Keys identify the surviving incoming insertions only.
+  pub fn invalidate_range_bases(
+    &mut self,
+    keys: &BTreeSet<String>,
+  ) -> Result<()> {
+    let mut keep_keys =
+      |_: &mut Option<NodeKey>, _: bool, _: &[u64]| Ok(());
+    let mut walk = KeyWalk::new(&mut keep_keys);
+    walk.expired = Some(keys);
+    self.0.root.walk_keys(&mut walk)
+  }
+
   /// Redirect references within a copied subtree, preserving document-local anchors.
   pub fn remap_links(
     &mut self,
@@ -1211,6 +1224,7 @@ struct KeyWalk<'a> {
   inline_formats: Vec<&'static str>,
   validate_text: bool,
   copies: Option<(&'a BTreeMap<Uuid, Uuid>, &'a RangeCopies)>,
+  expired: Option<&'a BTreeSet<String>>,
   images: Option<&'a BTreeMap<Uuid, Uuid>>,
   reader_urls: Option<&'a BTreeMap<String, Uuid>>,
   position: Vec<u64>,
@@ -1225,6 +1239,7 @@ impl<'a> KeyWalk<'a> {
       inline_formats: Vec::new(),
       validate_text: false,
       copies: None,
+      expired: None,
       images: None,
       reader_urls: None,
       position: Vec::new(),
@@ -1391,6 +1406,16 @@ impl WalkKeys for Inline {
         );
         if let Some((copies, ranges)) = walk.copies {
           ranges.remap(*key, spec, copies)?;
+        }
+        if let (Some(keys), Some(key)) = (walk.expired, *key)
+          && let reference::Reference::Retrieve {
+            basis: Some(basis),
+            ..
+          } = spec
+          && keys.contains(&String::from(key))
+        {
+          // Range retrievals require a syntactically valid 64-digit basis.
+          *basis = "0".repeat(64);
         }
         (walk.operation)(key, false, &walk.position)
       }

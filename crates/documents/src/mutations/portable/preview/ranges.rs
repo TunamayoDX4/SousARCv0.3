@@ -1,7 +1,6 @@
 //! A stale proof can match again when a copy returns to an earlier UUID,
 //! or when the recipient retains an earlier version of a bundled source.
 use super::*;
-use serde_json::Value;
 use sousarc_ssdf::reference::Reference;
 
 // Consumer UUID in the archive -> insertion key -> stale spec after redirection.
@@ -108,36 +107,8 @@ pub(super) fn prevent_revival(
       && let Some(doc) =
         item.result.as_mut().and_then(|c| c.body.as_mut())
     {
-      let mut value =
-        serde_json::to_value(&*doc).map_err(|_| INVALID)?;
-      clear_basis(&mut value["doc-root"], keys);
-      *doc =
-        serde_json::from_value(value).map_err(|_| INVALID)?;
+      doc.invalidate_range_bases(keys)?;
     }
   }
   Ok(())
-}
-
-// Range retrievals require a 64-digit field. Leave a non-matching proof
-// so the reader requires reselection without exposing any source text.
-fn clear_basis(value: &mut Value, keys: &BTreeSet<String>) {
-  match value {
-    Value::Object(map)
-      if map.get("type").and_then(Value::as_str)
-        == Some("inline_reference")
-        && map
-          .get("key")
-          .and_then(Value::as_str)
-          .is_some_and(|k| keys.contains(k)) =>
-    {
-      value["ref"]["basis"] = Value::String("0".repeat(64));
-    }
-    Value::Object(map) => {
-      map.values_mut().for_each(|v| clear_basis(v, keys))
-    }
-    Value::Array(items) => {
-      items.iter_mut().for_each(|v| clear_basis(v, keys))
-    }
-    _ => {}
-  }
 }
