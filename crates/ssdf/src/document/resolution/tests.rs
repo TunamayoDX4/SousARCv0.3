@@ -490,3 +490,44 @@ fn imported_tables_keep_the_caption_without_indexing_the_local_id_as_prose()
       .any(|n| n.text == "source_only" && n.field == "table")
   );
 }
+
+#[test]
+fn repeated_indexes_share_the_outline_but_pay_for_every_copy() {
+  let index = |n| node(n, json!({"kind":"index"}));
+  let mut source = section(31, vec![]);
+  source["heading"]["title"] = json!("先".repeat(500));
+  let one = doc(vec![index(1), source.clone()]);
+  let all = doc(vec![index(1), index(2), index(3), source]);
+  let single = Resolver::new(id(1), String::new(), one);
+  let repeated = Resolver::new(id(1), String::new(), all);
+  let regular = project::Render::new(&single)
+    .with_budget(3000)
+    .document()
+    .unwrap();
+  assert!(regular.diagnostics.is_empty());
+  let view = project::Render::new(&repeated)
+    .with_budget(3000)
+    .document()
+    .unwrap();
+  assert_eq!(
+    view.diagnostics,
+    [2, 3].map(|i| Diagnostic {
+      node_handle: key(i),
+      issue: Issue::Limit
+    })
+  );
+  assert_eq!(
+    view.searchable_nodes().len(),
+    regular.searchable_nodes().len()
+  );
+  let view = repeated.finish().unwrap();
+  assert!(!view.limited());
+  assert_eq!(
+    view
+      .markdown(&Value::Null)
+      .unwrap()
+      .matches("sarcdoc:")
+      .count(),
+    6
+  );
+}

@@ -96,6 +96,7 @@ pub(super) struct Render<'a> {
   // Identity is a range, so two different parts of one document can
   // reference each other as long as the path does not re-enter a range.
   active: Vec<&'a [Block]>,
+  indexes: HashMap<Uuid, Result<Contents, Issue>>,
   remaining: Budget,
   uses_root: bool,
   visits: usize,
@@ -109,10 +110,17 @@ impl<'a> Render<'a> {
       origins: Vec::new(),
       diagnostics: Vec::new(),
       active: Vec::new(),
+      indexes: HashMap::new(),
       remaining: Budget(MAX_BYTES),
       uses_root: false,
       visits: 0,
     }
+  }
+
+  #[cfg(test)]
+  pub(super) fn with_budget(mut self, bytes: usize) -> Self {
+    self.remaining = Budget(bytes);
+    self
   }
 
   fn root(&self) -> &'a Snapshot {
@@ -529,32 +537,88 @@ impl<'a> Render<'a> {
     document: Uuid,
     source: &Snapshot,
     site: Site,
-    display: &mut Display,
+    _display: &mut Display,
   ) -> Result<Result<Vec<Block>, Issue>> {
-    let headings = external::heading_index(
-      document,
-      source.document().expect("selected body"),
-    )?;
-    if headings.is_empty() {
-      return Ok(Err(Issue::Empty));
-    }
-    let mut list = outline_list(&headings, &mut 0, 1);
-    if !self.remaining.charge(&list) {
+    // A document can include the same long outline many times. Discover
+    // the headings and measure their projection once per request. Cache a
+    // failed size check too, since the remaining budget only decreases.
+    let cached =
+      self.indexes.entry(document).or_insert_with(|| {
+        Contents::read(document, source, self.remaining.0)
+      });
+    let index = match cached {
+      Ok(index) => index,
+      Err(issue) => return Ok(Err(*issue)),
+    };
+    if index
+      .bytes
+      .is_some_and(|bytes| bytes > self.remaining.0)
+    {
       return Ok(Err(Issue::Limit));
     }
+    let mut list = outline_list(&index.headings, &mut 0, 1);
+    if let Some(bytes) = index.bytes {
+      self.remaining.0 -= bytes;
+    } else {
+      let before = self.remaining.0;
+      if !self.remaining.charge(&list) {
+        *cached = Err(Issue::Limit);
+        return Ok(Err(Issue::Limit));
+      }
+      index.bytes = Some(before - self.remaining.0);
+    }
+    #[cfg(any(target_arch = "wasm32", test))]
+    if !self.session.previews.is_empty()
+      && self.active.len() == 1
+    {
+      _display.headings = Some(
+        index
+          .headings
+          .iter()
+          .map(|heading| Outline {
+            anchor: heading.node_handle.clone(),
+            level: heading.level,
+            depth: heading.depth,
+            title: heading.title.clone(),
+          })
+          .collect(),
+      );
+    }
     self.generated(&mut list, site, true)?;
-    display.headings = Some(
-      headings
-        .into_iter()
-        .map(|heading| Outline {
-          anchor: heading.node_handle,
-          level: heading.level,
-          depth: heading.depth,
-          title: heading.title,
-        })
-        .collect(),
-    );
     Ok(Ok(vec![list]))
+  }
+}
+
+struct Contents {
+  headings: Vec<external::HeadingEntry>,
+  bytes: Option<usize>,
+}
+
+impl Contents {
+  fn read(
+    document: Uuid,
+    source: &Snapshot,
+    limit: usize,
+  ) -> Result<Self, Issue> {
+    // Even an empty title requires a list item, paragraph, link to a
+    // document + anchor and a text node. Bound allocations before building.
+    let (headings, count) = external::heading_page(
+      document,
+      source.document()?,
+      1..=6,
+      0,
+      limit / 128,
+    );
+    if count == 0 {
+      return Err(Issue::Empty);
+    }
+    if headings.len() != count {
+      return Err(Issue::Limit);
+    }
+    Ok(Self {
+      headings,
+      bytes: None,
+    })
   }
 }
 
