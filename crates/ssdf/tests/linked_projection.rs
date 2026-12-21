@@ -301,3 +301,23 @@ fn adjacent_struck_cells_have_no_literal_delimiters() {
     );
   }
 }
+
+#[test]
+fn annotated_color_does_not_hide_the_host_text_boundary() {
+  let mut data = report();
+  let mark = person_leaf(&mut data, 1, 1);
+  mark["children"][0]["text"] = json!("「24」");
+  *mark = json!({"type":"text_color","key":"color00000A","color":"#112233","children":[mark]});
+  let block = json!({"type":"paragraph","key":"line000000A","children":[
+    {"type":"text","key":"left000000A","text":"年齢は"},
+    cell(REPORT, "people0000A", "Cell000012A"),
+    {"type":"text","key":"right00000A","text":"です。"}
+  ]});
+  let [md, annotated] = rendered_paragraphs(block, &data);
+  assert!(md.contains("<strong>「24」</strong>"), "{md}");
+  assert!(
+    annotated.contains("年齢は<strong>「24」〔文字 ")
+      && annotated.contains("〕</strong>です。"),
+    "{annotated}"
+  );
+}
