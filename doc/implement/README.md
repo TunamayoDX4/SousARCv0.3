@@ -40,7 +40,7 @@ Web版では、ログインした利用者が自分のWorkShopで文書を閲覧
 | 編集 | Book・Pageから子Pageを作成し、Book・Page・2種のLocal Tagのタイトル・一言要約・概要・本文を更新できる。本文は閲覧画面と同じ書式で編集し、コードブロックの言語を選べる。 |
 | [関数セルとSSDF v10](function-cells.md) | 同じ文書の表を参照して計算する。式の原文を保存し、編集中の下書きや閲覧中の文書から再計算する。[検証結果](verification.md#function-cells) |
 | [文書参照と目次・SSDF v11](document-references.md) | 参照タブの輸出・輸入・取寄・目次・スニペット。閲覧画面は WASM、明示した検索・REST・MCP はサーバーで展開する。[負荷の計測](reference-cost.md) ・ [検証結果](verification.md#document-references) |
-| [表の検索・集計とSSDF v12](table-functions.md) | 一致した行・列の値を取得し、行・列・矩形を集計する。検索語や範囲を表から選んで挿入できる。[負荷の比較](table-function-cost.md) ・ [検証結果](verification.md#table-functions) |
+| [表の検索・集計とSSDF v12](table-functions.md) | 一致した行・列の値を取得し、行・列・矩形を集計する。検索語や範囲を表から選んで挿入できる。[負荷の比較](table-function-cost.md) ・ [配備と回帰試験](verification.md#table-function-review) |
 | [表の編集とSSDF v9](table-v9.md) | 表のID・表示名・説明と見出し位置を設定できる。結合・行列操作に対応し、セル内に文字とインライン画像を配置できる。詳細検索で「表」を選ぶと表のメタデータを検索できる。 |
 | 閲覧タブ | 「＋」で空のタブを開き、それぞれのタブで文書や検索結果を読み比べられる。タブ名をドラッグして順番を変え、本文の四辺に落とすと左右・上下に分割できる。再読み込みすると配置と読み位置を復元する。左ナビは開閉でき、デスクトップでは幅も調整できる。[操作手順](run.md#文書をタブで読み比べる) |
 | 検索 | 検索窓とMCPで文書と節を検索できる。開いている文書や指定した起点に近い候補を、親子・タグ・内部リンクの重みに応じて上位に出せる。[検索APIと辞書](search.md) |

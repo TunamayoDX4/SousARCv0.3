@@ -1,5 +1,18 @@
 # Orca Run 台帳
 
+<a id="table-function-review"></a>
+## 表関数の不具合調査と配備試験（2026年12月21日）
+
+Run `run_a87f95c73e22`。共通の基点は `0a4758161ebe58a3dd1d1e00fec46f5b37331ca8`。調査・再現・修正案と回帰試験を次の3つのローカルスレッドに分けた。起動応答は全件で指定値・実効値とも `codex`。モデル・推論強度の欄はともに `null` で具体名の報告なし。Worktree ID は `ad7a6911-a6fc-4ba9-bcdf-7c045e2e8410::/work/orca/workspaces/sousarc-v0.3/` に各行の名前を続ける。
+
+| 担当・子 Worktree | Task / Dispatch | 子の受入版 | 親への取込版 |
+| --- | --- | --- | --- |
+| Rust の評価順・エラー・処理量 `fxcheck-eval-a87f` | `task_de614672c543` / `ctx_03956daf148c` | `31f7fba52cc5bdfe0609d7c9b5a5a31227d4d99c` | `67cb6f14c6dc3bf8fb1583579faa4064bd3daa34` |
+| 保存・取り消し・競合 `fxcheck-store-a87f` | `task_0775c44c66b6` / `ctx_a780f7ac6eb5` | `599b1697d2155fc8c152b864133b1155888cbd73` | `7904ed46e468595b40cc6ffb3167bc761c1b372d` |
+| 式の編集・表の切替 `fxcheck-ui-a87f` | `task_d312233300c5` / `ctx_7b8836bc6598` | `f68823b035e9fecc9fda4ef63abbf531cb937013` | `fef5866bda3d8ba4dc2f0108b7c557a7d15dc67b` |
+
+親ではまず試験だけを基点で実行し、13例を再現した。統合後、再読込した下書きでの編集継続（`a5cac5e`）、旧アプリからの復旧と本文版だけが変わる取り消し（`6c6c539`）を修正。試験用ファイルの実行権限を統一し（`4753c5a`）、統合後のソースから地図を再生成した（`fceb38b`）。さらに Web の配布ファイルを分割し（`7aa64a1`）、両構成で署名済みの配備物を更新した。親が担当した HTTPS 配備、テストユーザーでの文書作成、旧版からの更新、独立計算との照合と回帰試験の結果は[検証記録](verification.md#table-function-review)を参照。
+
 <a id="table-functions"></a>
 ## 表関数の調査、実装と検証（2026年12月21日）
 

@@ -1,5 +1,102 @@
 # Web版の検証結果
 
+<a id="table-function-review"></a>
+## 表関数の不具合調査と配備後の再検証（2026年12月21日）
+
+[操作と式の例](table-functions.md) ・ [実際の検索画面](table-functions/lookup.png) ・ [入港明細と13個の結果](table-functions/reader.png) ・ [並行作業の内訳](orca.md#table-function-review) ・ [初回実装時の試験](#table-functions)
+
+基点 `0a47581` に回帰試験だけを適用して、評価器5例、入力支援5例、保存3例の失敗を確認した。入力支援の親テストは重複計上していない。統合後には、再起動後の編集と修正前のアプリからの更新も試した。機能の修正とコード地図を含む `fceb38b` に続き、Web の配布ファイルを分割した `7aa64a13476d8a600c6120a5051cf3137f964735` を配備した。
+
+**2,247件成功、失敗0件**。初回実装時の結果、同じ試験の再実行、ビルドと下記の追加照合は合計に含めていない。
+
+| 試験 | 成功 | 範囲 |
+| --- | ---: | --- |
+| Rust ワークスペース | 827 | 全20パッケージ。既定で除外される16件は次の行と注記を参照 |
+| 環境を用意して追加した Rust 試験 | 15 | PostgreSQL の専用 DB で11件、ローカル S3 互換ストレージで1件、実辞書で3件（リリース版の順位・速度比較を含む） |
+| Web | 688 | Node の試験687件と、ブラウザー内の本番用検索 Worker の試験1件 |
+| Fjall でのブラウザー試験 | 359 | 全361件中、公開 CIMD の2件を除く。表関数8件を含む |
+| PostgreSQL でのブラウザー試験 | 358 | 全361件中、公開 CIMD の2件と Fjall 専用の1件を除く。表関数8件を含む |
+
+Rust の残り1件は[再起動試験の子プロセス](../../crates/documents/src/hooks/tests/process.rs#L66)として実行した。ブラウザー試験では外部公開する URL やトンネルを設けず、[公開 CIMD](../../web/tests/e2e/oauth-cimd.spec.ts#L11)を省いた。[文書リンクと鍵ファイル](../../web/tests/e2e/document-links.spec.ts#L192)は指定構成の Chromium と Fjall で成功した。配備試験で使う[模擬実行ファイル](../../web/tests/e2e/harness-layout.spec.ts#L51)の初期権限を明示し、`umask 077` と `022` の両方で各10件成功した。
+
+### Rust と Web の確認手順
+
+リポジトリ直下で実行した。既定で除外される PostgreSQL の Rust 試験には各々別の空の DB を渡した。
+
+```sh
+cargo fmt --all --check
+cargo check --locked --offline --workspace --all-targets --all-features
+cargo clippy --locked --offline --workspace --all-targets --all-features -- -D warnings
+cargo clippy --locked --offline -p sousarc-ssdf --target wasm32-unknown-unknown --lib --all-features -- -D warnings
+cargo test --locked --offline --workspace --no-fail-fast -- --test-threads=1
+cargo test --locked --offline --workspace --release --all-features --no-fail-fast -- --test-threads=1
+cargo test --locked --offline --release -p sousarc-ssdf --all-features --no-fail-fast -- --test-threads=1
+cargo xtask test-wasm
+npm --prefix web run typecheck:test
+(cd web && node --test --test-concurrency=4 tests/*.test.ts)
+(cd web && node --test tests/book-search.browser.ts)
+```
+
+全機能を有効にしたリリース構成でもワークスペースは827件成功、16件除外。配備ツールの試験でログに出る `error: test failure` は、[ビルド失敗時に前の配備を守れるか確認するための模擬コード](../../crates/xtask/src/distribution/plan.rs#L774)によるもの。この試験も両構成で成功した。SSDF 単体のリリース試験は156件成功。Rust → WASM → ProseMirror → WASM で保存要求のバイト列が一致した。`cargo metadata` と `cargo tree -e features` でワークスペース構成と配布版の依存を確認した。両環境の WASM で `evaluate_functions` と `preview_function` を確認し、`measure_functions` は計測用ビルドにだけ存在した。
+
+Web の配布ファイルを分割する前（`fceb38b`）は各構成3ワーカーで全件実行した。分割後（`7aa64a1`）の一括試験ではブラウザーと Rust のプロセスが途中終了したため、その記録を集計から外した。Rust は先頭から、ブラウザーは各構成を6組に分けて全件実行し直した。 両構成とも `--list` の361件と照合し、漏れ・重複は0件。分割前後で試験名と成否・除外の内訳は一致した。
+
+ブラウザー試験は[試験用サービスの準備](run.md#公開httpsのe2eを両方のdbで実行する)に従い、構成ごとに別のシェルで実行した。`project` に `fjall` または `postgresql` を、`SOUSARC_ROOT_DIR` にそれぞれの[配備済みルート](../../web/tests/e2e/harness.ts#L250)を指定した。出力先の `results` は試験専用の一時ディレクトリとする。
+
+```sh
+npm --prefix web run test:e2e -- --project="$project" --list
+for part in 1 2 3 4 5 6; do
+  npm --prefix web run test:e2e -- --project="$project" --workers=2 \
+    --shard="$part/6" --output "$results/$project-$part"
+done
+```
+
+### 再現した症状と修正
+
+| 症状 | 修正と確認方法 |
+| --- | --- |
+| 検索・集計が失敗した後、同じ参照先を深い位置から読むと、16段の上限より手前のエラーを返す場合がある | [依存先の深さ](../../crates/ssdf/src/document/formula.rs#L614)を失敗時も保持し、循環の再利用はそのループを抜けてから行う。[検索の失敗と循環の両端](../../crates/ssdf/tests/table_lookup.rs#L371)、[集計の失敗](../../crates/ssdf/tests/table_aggregate.rs#L311)を確認。 |
+| 同じ範囲の循環や深さ超過を繰り返すと、無関係な式まで処理上限に達する | [読んだ範囲と次に確認する実セル](../../crates/ssdf/src/document/formula/aggregate.rs#L55)を評価中だけ記録する。[同じエラーを399回](../../crates/ssdf/tests/table_aggregate.rs#L336)出しても最後の `1 + 2` は `3`。[集計の再入](../../crates/ssdf/src/document/formula/differential_tests.rs#L163)では先に読んだ部分の深さも検査する。 |
+| 表の切替で取り出し方・検索語の参照先・集計方法が消え、文字列の改行が空白になる。CRLF の後ろでは選択位置がずれる | [表に依存する位置だけを初期化](../../web/src/editor/FormulaPicker.tsx#L344)。文字列に[複数行の入力欄](../../web/src/editor/FormulaPicker.tsx#L153)を使い、[式の編集開始時](../../web/src/editor/FormulaDialog.tsx#L20)に改行を LF にそろえた。[5例の画面試験](../../web/tests/formula-picker.test.ts#L73)と実際に保存した式で照合した。 |
+| 初めて v12 を保存中に取り消し、保存が拒否されると、旧形式の下書きで競合先の式を消せる | 取り消した時点の版を端末の保留記録に残す。[拒否時](../../web/src/editor/session.ts#L715)はその版に戻し、[受理時](../../web/tests/editor-session.test.ts#L1557)は v12 を保つ。[再読込後に数字を再編集してから再試行](../../web/tests/e2e/table-functions.spec.ts#L109)しても、HTTP 409 後の上書きを防ぎ、最新版の 24 と合計 72 が残る。 |
+| 修正前のアプリで作った保留記録には元の版がなく、再送が拒否された後に新しい表関数が消える | [競合時の判定](../../web/src/editor/session.ts#L768)で編集開始時の版と双方の言語2の式を確認する。基点が v12 より前で、変更した本文に言語2がなく、最新版に言語2があるときは全文の適用を止める。[既存 v12 の編集とローカルの新しい式](../../web/tests/editor-session.test.ts#L1741)は適用できる。 |
+| 保存中に本文版だけを取り消すと、端末では保存予定の版が同じため、再読込後に取り消しが消える | [版の差だけでも保留記録を更新](../../web/src/editor/session.ts#L566)し、[取り消しとやり直しのたびに再読込](../../web/tests/editor-session.test.ts#L1752)して確認した。 |
+
+### HTTPS での操作と更新
+
+8443 は既存のサーバーが使用中だった。ループバック上に Fjall（`https://localhost:18443`）と PostgreSQL（`https://localhost:28443`）を分けた。原典サーバーとの通信に相互 TLS を使い、両方で `cargo xtask verify` と `cargo xtask check startup` を実行。検証用 CA のルート証明書を使って HTTPS のサーバー証明書を検証し、配信された各141ファイルと配備物の全バイトを照合した。2個の WASM の Content-Type は各環境で `application/wasm`。
+
+1. Chromium の仮想認証器でテストユーザーのパスキーを登録した。ログアウトと再ログインを経て、画面から WorkShop「灯台日誌」、Book「冬の港」、Page「入港記録と集計」を作った。「確認表」と「入港明細」を追加して一度 v10 で保存した。
+2. 「青波」「青波丸」「白帆」「かもめ」「千鳥」の個数を順に `12`、`8`、`未定`、`-2`、空欄とした。前方一致で「青波」を一意指定すると重複、結果列全体に自身を含めると循環で確定できない。完全一致、前方一致の先頭、未一致時の代替、6種の集計、横方向の検索、矩形、行、直前までの計13式を確定。保存本文は v12、各式は言語2だった。
+3. 青波の個数を `12` から `15` に変更すると、未保存の合計は 18 → 21、平均は 6 → 7、矩形合計は 20 → 23、直前までは 97 → 116。数値3件と空欄以外4件は変わらない。取り消し、やり直し、保存、再読込、閲覧、再ログインの各段階で全13件を照合した。
+4. 「白」と「帆」の間にセル内改行を入れ、検索語にも同じ改行を入力すると「未定」が返った。船名に「丸」を足すと、未一致時の代替「欠航」「未確認」が2行で表示された。保存された式の `\n`、プレビュー、閲覧画面で確認した。両構成の閲覧画面の画像も一致した。
+5. Fjall では基点で作成した文書を `cargo xtask update` で `a5cac5e` に更新し、同じユーザーで再ログインして保存本文と13件の表示を照合した。両構成を最終版に更新した際も、停止中に設定とデータディレクトリを比較し、PostgreSQL はデータのダンプも比較した。
+6. 別の一時環境で旧アプリの初回保存を中断し、取り消した下書きを残したまま Web 版を切り替えた。別の更新でサーバーに追加した式が `a5cac5e` では競合の適用と保存後に0個になった。最後に `0a47581` のサーバーを停止し、`cargo xtask update --release` で `7aa64a1` へ更新して再起動した。再送の HTTP 409 後、手元の値 16 を保って上書きを止め、最新版を選ぶとサーバーの本文が元のまま読めた。
+
+Fjall では途中で一度、検証用サーバーが終了してプレビューが「再計算できません」になった。両構成ともサーバーの起動からブラウザー操作後の HTTPS 応答確認までを一緒に管理してやり直し、全手順が成功した。検証後は一時サーバーと専用の PostgreSQL を停止し、テストユーザー、文書、証明書を含む検証用の一時環境を削除した。既存の 8443・9443 のプロセスは維持した。
+
+### Web 更新時の転送量
+
+機能修正後の初期 JavaScript が 500.95 kB になったため、[ビルド設定](../../web/bookSearch.vite.config.ts#L7)で React 関連のモジュールを分けた。500 kB の警告しきい値は維持した。分割前後のアプリをそれぞれ同一オリジンで続けて開き、Chromium、Firefox、WebKit のログイン画面で JavaScript の `transferSize` を合計した。3ブラウザーの結果が一致した。
+
+| 対象 | 分割前 | 分割後 |
+| --- | ---: | ---: |
+| キャッシュのない初回 | 501,252 バイト（1ファイル） | 501,583 バイト（3ファイル） |
+| 前の版のキャッシュが有効なまま更新 | 501,252 バイト | 282,454 バイト |
+
+分割後は初回に2リクエストと331バイトが増える。更新時の比較では、基点にも同じ分割を適用してから機能修正版を開いた。React と共通の実行コードのファイル名・内容が変わらず、両方とも転送量が0だった。分割を初めて導入する更新や、キャッシュが失効した場合は初回相当になる。どの構成でもログイン画面では文書エディターを読み込まなかった。
+
+### 計算結果とコード地図の照合
+
+- 配布用 WASM に対して、固定シード `0x57556191` で作った 180 個の 3 × 3 表に各80式を適用した。JavaScript で別に求めた14,400個の値との差は0件。さらに7,200個の変形入力のうち6,383個が構文エラーになった。通常入力から抽出した1,108式と解釈できた変形817式で、プレビューと確定評価の結果が一致した。
+- 計測用 WASM では、固定シード `0x07840256` で36セルの依存関係を2,000通り作り、正順・逆順・並べ替えの3通りで評価した。セル参照、検索、1セルの矩形集計を組み合わせ、独立した再帰計算・直接走査・索引利用の結果が全216,000件で一致した。正常値68,148件、循環90,633件、深さ超過9,864件、ゼロ除算47,355件。これらの一時検査は通常の試験数に含めない。
+- 検索対象にも式を置き、集計範囲が重なるときの評価順を追加で調べた。固定シード `0x34cc8902` で作った 6 × 6 の式と、ランダムな順にそれらを参照する36式を組み合わせ、1,200通りを縦方向・横方向で試した。独立計算・直接走査・索引利用は172,800件で一致した。正常値51,642件、循環97,141件、ゼロ除算16,662件、深さ超過5,992件、重複1,337件、未一致26件。
+- 両環境で配備した SSDF の WASM は同一だった（SHA-256 `c3a8ef2d5997d35ead7d76267ca82258fbd620e4498d9004eb188ab90700d5c1`）。そのファイルの `evaluate_functions` で直前の2組を再計算し、全388,800件の戻り値とエラー情報が計測用 WASM の結果と一致した。
+- [9条件の比較](table-function-cost.md#再現方法)も再実行した。Rust と WASM で同じ方式の結果と処理量が一致した。50行の末尾の検索と同じ列の集計を各400式で試すと、どちらも走査数が20,000から50になった。400行を1回だけ検索する条件では両方式とも400件を調べ、索引の構築時間が加わった。
+- Graphify 0.9.61 の `update`、`query`、`path`、`explain` と [graph.json](../../graphify-out/graph.json) を照合した。11,985ノード、32,829辺のうち `EXTRACTED` 31,141、`INFERRED` 1,688、`AMBIGUOUS` 0。ノード ID の重複・辺の参照先欠落は0件。
+- `EXTRACTED` の [式ダイアログ](../../web/src/editor/FormulaDialog.tsx#L7) → [入力支援](../../web/src/editor/FormulaPicker.tsx#L3) → [式の生成](../../web/src/functions/tableExpressions.ts) は import 関係。[通常評価](../../crates/ssdf/src/document/formula.rs#L163)と[プレビュー](../../crates/ssdf/src/document/formula.rs#L231)が同じ評価器を呼び、[競合判定](../../web/src/editor/session.ts#L777)が[言語別の式の有無](../../web/src/functions/values.ts#L24)を調べることをソースで確認した。
+- 変更した Rust・TypeScript 16ファイルは地図に含まれた。`7aa64a1` で再度 `graphify update .` を実行した。Vite 設定はファイルを示す1ノードのみで、ノードと辺に変更がなく地図の基点は `4753c5a` のまま。ルートの [Cargo.toml](../../Cargo.toml) は再抽出しても0ノード。CSS など54ファイルは分類対象外。[CSS](../../web/src/editor/formulaDialog.css)、[WASM の入口](../../crates/ssdf/src/wasm.rs#L177)、[エディターの復元](../../web/src/editor/DocumentEditor.tsx#L222)はソースと動作で確認した。
+
 <a id="table-functions"></a>
 ## 表の検索と集計（2026年12月21日）
 
@@ -22,7 +119,7 @@
 - [共通の v12 文書](../../crates/ssdf/tests/fixtures/table-functions.json)には言語1と2が混在する。[式を含む本文](../../crates/ssdf/tests/table_functions.rs#L12)と[プレビュー](../../crates/ssdf/tests/wasm.cjs#L463)で、文字列中の関数名、未対応の言語版、未一致と一致先が空の場合、未使用の代替式、循環を区別した。`cargo xtask test-wasm` で Rust → WASM → ProseMirror → WASM の[保存要求のバイト一致](../../web/tests/editor-wire.ts#L31)を確認した。
 - [疎な格子の直接走査との照合](../../crates/ssdf/src/document/formula/differential_tests.rs#L88)で、4 × 5 の全150矩形を6種の集計で比較。検索は2方向・12語・完全一致と前方一致・先頭と一意・実行順を変えて3,936式を比較した。異なる検索語の結果や診断、出力量が一致した。
 - 独立レビューで、文字列を `.inner()` にした際のエスケープ後の出力が1 MiB を越える例と、同じ集計範囲のエラーが無関係な式の処理量を使い切る例を再現した。`6bb9bf0` で[表示用インライン列の実サイズ](../../crates/ssdf/tests/table_lookup.rs#L304)と[入力エラーを再利用するときの依存深度](../../crates/ssdf/tests/table_aggregate.rs#L272)を検査するよう修正した。
-- [下書きの別表と未一致](../../web/tests/e2e/table-functions.spec.ts#L43)、[検索語セルの変更](../../web/tests/e2e/table-functions.spec.ts#L149)、[挿入後の番号・見出し名・直前まで](../../web/tests/e2e/table-functions.spec.ts#L173)、[狭い画面での選択](../../web/tests/e2e/table-functions.spec.ts#L251)を確認。行・列を入れた後、番号は固定され、名前と現在位置による式は新しい格子を使った。
+- [下書きの別表と未一致](../../web/tests/e2e/table-functions.spec.ts#L44)、[検索語セルの変更](../../web/tests/e2e/table-functions.spec.ts#L200)、[挿入後の番号・見出し名・直前まで](../../web/tests/e2e/table-functions.spec.ts#L224)、[狭い画面での選択](../../web/tests/e2e/table-functions.spec.ts#L302)を確認。行・列を入れた後、番号は固定され、名前と現在位置による式は新しい格子を使った。
 - [v11 から v12 の表を輸入](../../crates/ssdf/src/document/resolution/tests.rs#L236)し、元文書の未輸出の入力表を使った計算結果を確認した。[転送後](../../web/tests/e2e/document-transfer.spec.ts#L378)、複製先だけで18を40に変えると、輸入結果は24、40、合計94に変わり、元の本文は維持された。別文書を式から指定する機能は[明示的な表の輸出に絞る試験](../../crates/ssdf/src/document/formula/exported_table_tests.rs#L53)まで。
 - [外部の部分編集](../../crates/documents/src/mutations/external_edit/tests.rs#L1497)で v12 へ昇版し、言語2の式を除いた後も本文版を保つ。[REST と MCP](../../web/tests/e2e/external-api.spec.ts#L980)では v11 での上書きを拒否し、展開結果の Markdown と「未登録」の検索位置が両経路で一致した。
 - Graphify 0.9.61 で再抽出し、追加した Rust・TypeScript の17ファイルを確認。ノードの参照先に欠落なし。ルート `Cargo.toml` は既存グラフと再実行の両方で0ノードだった。ワークスペース定義、SSDF の試料と OpenAPI の JSON、スタイルはソースと試験で確認した。
@@ -58,7 +155,7 @@ npm --prefix web run test:e2e -- --workers=2 external-api.spec.ts \
 
 | 問題と再現条件 | 修正と確認 |
 | --- | --- |
-| 同時編集で別の輸出の追加・改名が消える、または解除が取り消される | [輸出 ID ごとに三者比較](../../web/src/editor/session.ts#L142)し、異なる変更がぶつかった ID だけ選択を求める。[競合後に再保存・再読込](../../web/tests/e2e/reference-conflict.spec.ts#L59)して結果を確認。 |
+| 同時編集で別の輸出の追加・改名が消える、または解除が取り消される | [輸出 ID ごとに三者比較](../../web/src/editor/session.ts#L158)し、異なる変更がぶつかった ID だけ選択を求める。[競合後に再保存・再読込](../../web/tests/e2e/reference-conflict.spec.ts#L59)して結果を確認。 |
 | 輸出のプレビューで、範囲外の表を使う式に「参照先の表がありません」と出る。節の中の輸入も見えない | [文書全体で評価して選択範囲だけを描く](../../web/src/reader/DocumentContent.tsx#L9)。[表の計算結果 49 と節内の輸入](../../web/tests/e2e/reference-editor.spec.ts#L84)を確認。 |
 | 変更ダイアログで閲覧を拒否されても、背後の参照に題名や本文が残る | [版の変更・閲覧拒否を同じ画面内で伝達](../../web/src/references/client.ts#L75)。[依存する表示と候補の破棄](../../web/tests/e2e/reference-lifecycle.spec.ts#L99)、後着応答の拒否、再取得を確認。 |
 | スニペットの検索語を 1 文字変更すると、原文の取得回数が増える | 同じ文書を選択中は Worker を保持する。[変換確定と行数変更](../../web/tests/e2e/reference-lifecycle.spec.ts#L114)では版を照合し、本文を取り直さない。 |
