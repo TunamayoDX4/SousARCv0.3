@@ -496,3 +496,65 @@ async fn archive_reissues_only_verified_ranges_from_the_bundle()
     assert_eq!(json!(f.snapshot(CULTURE).await.body), body);
   }
 }
+
+#[tokio::test]
+async fn keeping_a_local_source_does_not_revive_an_expired_range()
+ {
+  check_expired_range(false).await;
+}
+
+#[tokio::test]
+async fn returning_a_copy_to_its_original_uuid_does_not_revive_an_expired_range()
+ {
+  check_expired_range(true).await;
+}
+
+async fn check_expired_range(round_trip: bool) {
+  let f = Fixture::new().await;
+  let (consumer, mut source) =
+    editor::range_bodies(CULTURE, MONEY);
+  f.save_money("0", &source).await;
+  // The same offsets still exist in the bundle, but the partial leaf changed.
+  source["doc-root"]["children"][0]["children"][0]["text"] =
+    json!("壱弐参");
+  let mut archive = f.download(CULTURE).await;
+  for entry in &mut archive.entries {
+    let body = match entry.entry.key.as_str() {
+      CULTURE => &consumer,
+      MONEY => &source,
+      _ => continue,
+    };
+    entry.body =
+      Some(serde_json::from_value(body.clone()).unwrap());
+  }
+  if round_trip {
+    let url = f.upload(payload(archive.entries)).await;
+    let copy = f.prepare(&url, Some(MONEY), json!([])).await;
+    f.publish(&url, &copy).await;
+    archive = f
+      .download(
+        copy["items"][0]["entry"]["key"].as_str().unwrap(),
+      )
+      .await;
+  }
+  let choices = archive.entries.iter().map(|i| {
+    json!({"source":i.entry.key, "action": if i.lineage == parse_key(CULTURE).unwrap() {"replace"} else {"keep"}})
+  }).collect::<Vec<_>>();
+  let url = f.upload(payload(archive.entries)).await;
+  let plan = f.prepare(&url, Some(BOOK), json!(choices)).await;
+  let result = &plan["items"][0]["result"]["body"];
+  let refs = |doc: &Value| {
+    doc["doc-root"]["children"][0]["children"].clone()
+  };
+  assert_eq!(refs(result)[1]["ref"]["document"], MONEY);
+  assert_ne!(
+    refs(result)[1]["ref"]["basis"],
+    refs(&consumer)[1]["ref"]["basis"]
+  );
+  assert_eq!(
+    &refs(result).as_array().unwrap()[2..],
+    &refs(&consumer).as_array().unwrap()[2..]
+  );
+  f.publish(&url, &plan).await;
+  assert_eq!(json!(f.snapshot(CULTURE).await.body), *result);
+}
