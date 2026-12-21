@@ -127,6 +127,29 @@ assert.equal(documents, 7)
   session.free()
 }
 
+// The same outline is read once, but each successful insertion has its
+// own keyed blocks and preview headings in the serialized result.
+{
+  const key = n => 'Q' + String(n).padStart(9, '0') + 'A'
+  const refs = Array.from({ length: 512 }, (_, n) => ({
+    type: 'block_reference', key: key(n + 1), ref: { kind: 'index' },
+  }))
+  const headings = Array.from({ length: 160 }, (_, n) => ({
+    type: 'section', anchor: key(n + 513), heading: { title: '章' + n, level: 2 }, children: [],
+  }))
+  const body = { schema_version: 11, 'doc-root': { type: 'section', anchor: key(0),
+    heading: { title: '原稿', level: 1 }, children: [...refs, ...headings] } }
+  const session = new ReferenceSession('', body, refs)
+  const views = Object.values(session.step([]).results)
+  session.free()
+  const ok = views.filter(view => !view.issue)
+  const bytes = ok.reduce((sum, view) => sum + Buffer.byteLength(JSON.stringify(view)), 0)
+  assert.ok(bytes <= 16 * 1024 * 1024, `successful indexes used ${bytes} bytes`)
+  assert.ok(ok.length > 0 && ok.length < refs.length)
+  assert.ok(ok.every(view => view.headings.length === headings.length + 1))
+  assert.ok(views.every(view => !view.issue || view.issue === 'limit'))
+}
+
 const money = decode('document', wire('sprites-money'))
 const section = money['doc-root'].children[1]
 assert.equal(section.anchor, decode('hits', wire('hits'))[0].anchor)

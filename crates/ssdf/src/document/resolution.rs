@@ -2,7 +2,7 @@
 //! batches. This module never reads a store, follows URLs or writes a document.
 use super::{
   Block, Document, Inline, ListItem, NodeKey, SearchText,
-  reference::{Reference, Target},
+  reference::{Mode, Reference, Target},
   target::locate_target,
 };
 use crate::{
@@ -29,6 +29,7 @@ mod tests;
 pub const MAX_DOCUMENTS: usize = 32;
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 16;
+const MAX_NESTING: usize = 48;
 const MAX_VISITS: usize = 4096;
 
 /// Select the output before discovering dependencies. An unused branch
@@ -366,13 +367,18 @@ fn select<'a>(
     }
     None => (std::slice::from_ref(root), None),
   };
+  // A sections snippet with a heading target still visits that section's
+  // body. Only a headings snippet is non-recursive, with or without a target.
+  let heading_only = match spec {
+    Reference::Snippet(opts) => {
+      opts.mode == Some(Mode::Headings)
+    }
+    _ => matches!(target, Some(Target::Heading { .. })),
+  };
   Ok(Selection {
     blocks,
     anchor,
-    heading_only: matches!(
-      target,
-      Some(Target::Heading { .. })
-    ),
+    heading_only,
   })
 }
 
@@ -598,6 +604,7 @@ struct Outline {
 
 // Count the actual encoded size without allocating a second copy of an
 // entire source. A failed charge leaves the budget for smaller siblings.
+#[derive(Clone, Copy)]
 struct Budget(usize);
 
 impl Budget {
@@ -605,12 +612,20 @@ impl Budget {
     &mut self,
     value: &(impl Serialize + ?Sized),
   ) -> bool {
-    let mut next = Self(self.0);
-    if serde_json::to_writer(&mut next, value).is_err() {
+    let Some(bytes) = self.size(value) else {
       return false;
-    }
-    self.0 = next.0;
+    };
+    self.0 -= bytes;
     true
+  }
+
+  fn size(
+    self,
+    value: &(impl Serialize + ?Sized),
+  ) -> Option<usize> {
+    let mut left = self;
+    serde_json::to_writer(&mut left, value).ok()?;
+    Some(self.0 - left.0)
   }
 }
 

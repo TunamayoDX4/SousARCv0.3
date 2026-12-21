@@ -68,6 +68,17 @@ impl Projection {
     Some(node)
   }
 
+  // Keys increase across the whole request. Discard the projection of
+  // a rejected branch without touching keys reserved by the author.
+  fn discard_after(&mut self, start: u64) {
+    for n in start + 1..=self.counter {
+      let key = NodeKey(n.to_be_bytes());
+      if self.generated.remove(&key).is_some() {
+        self.hidden.remove(&key);
+      }
+    }
+  }
+
   fn assign(
     &mut self,
     node: &mut impl WalkKeys,
@@ -130,6 +141,11 @@ pub(super) struct Render<'a> {
   active: Vec<&'a [Block]>,
   indexes: HashMap<Uuid, Result<Contents, Issue>>,
   remaining: Budget,
+  // Copy work is monotonic even if an enclosing branch fails. Allow
+  // one output's worth of temporary data (e.g. imports inside excerpts)
+  // in addition to the copies that survive in the result.
+  copies: Budget,
+  preview: bool,
   uses_root: bool,
   visits: usize,
 }
@@ -148,6 +164,8 @@ impl<'a> Render<'a> {
       active: Vec::new(),
       indexes: HashMap::new(),
       remaining: Budget(MAX_BYTES),
+      copies: Budget(2 * MAX_BYTES),
+      preview: false,
       uses_root: false,
       visits: 0,
     }
@@ -201,6 +219,7 @@ impl<'a> Render<'a> {
   pub(super) fn previews(
     mut self,
   ) -> Result<BTreeMap<String, Display>> {
+    self.preview = true;
     let mut views = BTreeMap::new();
     for node in &self.session.previews {
       let site = Site {
@@ -213,7 +232,7 @@ impl<'a> Render<'a> {
         &node.spec,
         site,
         false,
-        0,
+        1, // Same as a reference directly under the document root.
       )?;
       view.uses_root = self.uses_root.then_some(true);
       views.insert(node.key.into(), view);
@@ -253,7 +272,7 @@ impl<'a> Render<'a> {
             match source.formulas().displayed(key) {
               Some(children)
                 if site.is_none()
-                  || self.remaining.charge(&children) =>
+                  || self.copies.charge(&children) =>
               {
                 children
               }
@@ -434,7 +453,7 @@ impl<'a> Render<'a> {
     self.visits += 1;
     if self.visits > MAX_VISITS
       || self.active.len() >= MAX_DEPTH
-      || nesting > 48
+      || nesting > MAX_NESTING
     {
       return self.failure(site, Issue::Limit);
     }
@@ -461,29 +480,45 @@ impl<'a> Render<'a> {
     {
       return self.failure(site, Issue::Cycle);
     }
+    let top_preview = self.preview && self.active.is_empty();
+    let before = self.remaining;
+    let origin_start = self.origins.len();
+    let key_start = self.projection.counter;
+    if (!self.preview || top_preview)
+      && source.title.len() > before.0
+    {
+      return self.failure(site, Issue::Limit);
+    }
     let mut display = Display {
-      uses_root: None,
+      uses_root: self.uses_root.then_some(true),
       document: Some(document),
-      title: Some(source.title.clone()),
+      title: top_preview.then(|| source.title.clone()),
       anchor: selection.anchor.clone(),
       blocks: Vec::new(),
       issue: None,
       headings: None,
     };
-    if !self.remaining.charge(&source.title) {
-      return self.failure(site, Issue::Limit);
+    if !self.preview {
+      let origin = Origin {
+        node_handle: site.key.into(),
+        document,
+        title: source.title.clone(),
+        anchor: selection.anchor.clone(),
+      };
+      if !self.remaining.charge(&origin) {
+        return self.failure(site, Issue::Limit);
+      }
+      self.origins.push(origin);
     }
-    self.origins.push(Origin {
-      node_handle: site.key.into(),
-      document,
-      title: source.title.clone(),
-      anchor: selection.anchor.clone(),
-    });
     self.active.push(selection.blocks);
     let result = match spec {
-      Reference::Index { .. } => {
-        self.index(document, source, site, &mut display)?
-      }
+      Reference::Index { .. } => self.index(
+        document,
+        source,
+        site,
+        &mut display,
+        top_preview,
+      )?,
       Reference::Snippet(opts) => self.snippet(
         document, source, site, &selection, opts, nesting,
       )?,
@@ -515,14 +550,40 @@ impl<'a> Render<'a> {
       )?,
     };
     self.active.pop();
-    match result {
+    let issue = match result {
       Ok(blocks) if !blocks.is_empty() => {
         display.blocks = blocks;
-        Ok(display)
+        display.uses_root = self.uses_root.then_some(true);
+        // The parent consumes its children's blocks, never their Display
+        // envelopes. Settle the complete insertion against the starting
+        // balance, replacing all provisional charges for nested branches.
+        // Indexes already paid their cached, keyed cost. Excerpt input
+        // only counts against the temporary copy limit.
+        if is_index || excerpt {
+          return Ok(display);
+        }
+        let mut left = before;
+        let fits = if top_preview {
+          left.charge(&display)
+        } else {
+          self.origins[origin_start..]
+            .iter()
+            .all(|origin| left.charge(origin))
+            && left.charge(&display.blocks)
+        };
+        if fits {
+          self.remaining = left;
+          return Ok(display);
+        }
+        Issue::Limit
       }
-      Ok(_) => self.failure(site, Issue::Empty),
-      Err(issue) => self.failure(site, issue),
-    }
+      Ok(_) => Issue::Empty,
+      Err(issue) => issue,
+    };
+    self.remaining = before;
+    self.origins.truncate(origin_start);
+    self.projection.discard_after(key_start);
+    self.failure(site, issue)
   }
 
   pub(super) fn copy(
@@ -533,9 +594,16 @@ impl<'a> Render<'a> {
     excerpt: bool,
     nesting: usize,
   ) -> Result<Result<Vec<Block>, Issue>> {
-    if !self.remaining.charge(selection) {
+    // Do not allocate a whole oversized range just to reject it later.
+    // In an excerpt the range can be much larger than its clipped text.
+    let limit =
+      if excerpt { MAX_BYTES } else { self.remaining.0 };
+    let Some(bytes) =
+      Budget(limit.min(self.copies.0)).size(selection)
+    else {
       return Ok(Err(Issue::Limit));
-    }
+    };
+    self.copies.0 -= bytes;
     let mut blocks = selection.to_vec();
     for block in &mut blocks {
       self.prepare(block, owner, Some(site))?;
@@ -574,41 +642,48 @@ impl<'a> Render<'a> {
     document: Uuid,
     source: &Snapshot,
     site: Site,
-    _display: &mut Display,
+    display: &mut Display,
+    top_preview: bool,
   ) -> Result<Result<Vec<Block>, Issue>> {
-    // A document can include the same long outline many times. Discover
-    // the headings and measure their projection once per request. Cache a
-    // failed size check too, since the remaining budget only decreases.
+    // Share the authored outline across direct previews and nested lists.
+    // Their serialized shapes differ, but every generated key has the
+    // same encoded width, so each shape needs measuring only once.
+    let limit = self.remaining.0.min(self.copies.0);
+    // A nested branch's remaining output can be restored if its parent
+    // fails. Only cache a rejected outline against a permanent limit.
+    let ceiling = if self.active.len() == 1 {
+      limit
+    } else {
+      MAX_BYTES.min(self.copies.0)
+    };
     let cached =
       self.indexes.entry(document).or_insert_with(|| {
-        Contents::read(document, source, self.remaining.0)
+        Contents::read(document, source, ceiling)
       });
     let index = match cached {
       Ok(index) => index,
       Err(issue) => return Ok(Err(*issue)),
     };
-    if index
-      .bytes
-      .is_some_and(|bytes| bytes > self.remaining.0)
+    let cost = if top_preview {
+      &mut index.preview_bytes
+    } else {
+      &mut index.block_bytes
+    };
+    if index.headings.len() > limit / 128
+      || cost.is_some_and(|bytes| bytes > limit)
     {
       return Ok(Err(Issue::Limit));
     }
     let mut list = outline_list(&index.headings, &mut 0, 1);
-    if let Some(bytes) = index.bytes {
-      self.remaining.0 -= bytes;
-    } else {
-      let before = self.remaining.0;
-      if !self.remaining.charge(&list) {
-        *cached = Err(Issue::Limit);
-        return Ok(Err(Issue::Limit));
-      }
-      index.bytes = Some(before - self.remaining.0);
-    }
-    #[cfg(any(target_arch = "wasm32", test))]
-    if !self.session.previews.is_empty()
-      && self.active.len() == 1
-    {
-      _display.headings = Some(
+    self.projection.assign(
+      &mut list,
+      None,
+      Destination::Insertion(site),
+      |_| true,
+    )?;
+    display.blocks.push(list);
+    if top_preview {
+      display.headings = Some(
         index
           .headings
           .iter()
@@ -621,14 +696,28 @@ impl<'a> Render<'a> {
           .collect(),
       );
     }
-    self.generated(&mut list, site, true)?;
-    Ok(Ok(vec![list]))
+    let bytes = *cost.get_or_insert_with(|| {
+      let budget = Budget(MAX_BYTES);
+      if top_preview {
+        budget.size(display)
+      } else {
+        budget.size(&display.blocks)
+      }
+      .unwrap_or(usize::MAX)
+    });
+    if bytes > limit {
+      return Ok(Err(Issue::Limit));
+    }
+    self.copies.0 -= bytes;
+    self.remaining.0 -= bytes;
+    Ok(Ok(mem::take(&mut display.blocks)))
   }
 }
 
 struct Contents {
   headings: Vec<external::HeadingEntry>,
-  bytes: Option<usize>,
+  block_bytes: Option<usize>,
+  preview_bytes: Option<usize>,
 }
 
 impl Contents {
@@ -654,7 +743,8 @@ impl Contents {
     }
     Ok(Self {
       headings,
-      bytes: None,
+      block_bytes: None,
+      preview_bytes: None,
     })
   }
 }

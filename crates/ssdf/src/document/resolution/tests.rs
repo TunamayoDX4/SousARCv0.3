@@ -835,3 +835,233 @@ fn excerpt_reserves_room_for_the_linked_source_in_the_unicode_budget()
   assert_eq!(content.chars().count(), 1200);
   assert!(content.ends_with("…出典　文書2"));
 }
+
+fn preview(refs: Vec<Value>) -> Resolver {
+  Resolver::preview(
+    id(1),
+    doc(refs.clone()).0.clone(),
+    serde_json::from_value(json!(refs)).unwrap(),
+  )
+  .unwrap()
+}
+
+#[test]
+fn a_headings_snippet_can_read_an_active_root_but_recursion_cannot()
+ {
+  let refs = vec![retrieve(1, 2, "section", 0)];
+  let mut session = preview(refs);
+  assert_eq!(session.needed(), [id(2)]);
+  provide(
+    &mut session,
+    2,
+    doc(vec![retrieve(1, 3, "section", 0)]),
+  );
+  assert_eq!(session.needed(), [id(3)]);
+  provide(
+    &mut session,
+    3,
+    doc(vec![
+      node(
+        1,
+        json!({"kind":"snippet","document":id(2),"mode":"headings"}),
+      ),
+      retrieve(2, 2, "section", 0),
+    ]),
+  );
+  let web = session.step().unwrap();
+  let blocks = &web.results[&key(1)].blocks;
+  let result = session.finish().unwrap();
+  let text = serde_json::to_string(blocks).unwrap();
+  assert!(text.contains("出典　文書2"), "{text}");
+  assert_eq!(text.matches(Issue::Cycle.message()).count(), 1);
+  assert_eq!(
+    result.diagnostics,
+    [Diagnostic {
+      node_handle: key(1),
+      issue: Issue::Cycle
+    }]
+  );
+  assert_eq!(result.sources.len(), 3);
+  assert!(
+    result.markdown(&Value::Null).unwrap().contains("出典")
+  );
+}
+
+#[test]
+fn preview_and_native_start_at_depth_one_and_include_depth_48()
+{
+  let wrap = |n, child| json!({"type":"quote","key":key(n),"children":[child]});
+  for last_depth in [48, 49] {
+    let mut session =
+      preview(vec![retrieve(1, 2, "section", 0)]);
+    for n in 2..=13 {
+      assert_eq!(session.needed(), [id(n)]);
+      let next = wrap(2, retrieve(1, n + 1, "section", 0));
+      let child = if n == 13 && last_depth == 48 {
+        next
+      } else {
+        wrap(3, next)
+      };
+      provide(&mut session, n, doc(vec![child]));
+    }
+    assert_eq!(session.needed(), [id(14)]);
+    provide(
+      &mut session,
+      14,
+      doc(vec![paragraph(4, "深さの境界")]),
+    );
+    let web = session.step().unwrap();
+    let text =
+      serde_json::to_string(&web.results[&key(1)].blocks)
+        .unwrap();
+    let result = session.finish().unwrap();
+    assert_eq!(result.limited(), last_depth > 48);
+    assert_eq!(
+      text.contains(Issue::Limit.message()),
+      result.limited()
+    );
+    assert_eq!(text.contains("深さの境界"), last_depth == 48);
+  }
+}
+
+#[test]
+fn keyed_indexes_and_excerpts_pay_once_and_leave_room_for_a_small_sibling()
+ {
+  for kind in ["index", "snippet"] {
+    let large =
+      |n| node(n, json!({"kind": kind, "document":id(2)}));
+    let mut session = preview(vec![
+      large(1),
+      large(2),
+      large(3),
+      retrieve(4, 2, "heading", 0),
+    ]);
+    assert_eq!(session.needed(), [id(2)]);
+    provide(
+      &mut session,
+      2,
+      doc(vec![
+        section(10, vec![paragraph(11, "組版の抜粋")]),
+        section(20, vec![paragraph(21, "小さな兄弟")]),
+      ]),
+    );
+    let full = session.step().unwrap().results;
+    let bytes =
+      |n| serde_json::to_vec(&full[&key(n)]).unwrap().len();
+    assert!(bytes(1) > bytes(4));
+    let budget = bytes(1) + bytes(2) + bytes(4);
+    let views = project::Render::new(&session)
+      .with_budget(budget)
+      .previews()
+      .unwrap();
+    for n in [1, 2, 4] {
+      assert_eq!(views[&key(n)].issue, None, "{kind} {n}");
+    }
+    assert_eq!(
+      views[&key(3)].issue,
+      Some(Issue::Limit),
+      "{kind}"
+    );
+    let tight = project::Render::new(&session)
+      .with_budget(bytes(1) - 1)
+      .previews()
+      .unwrap();
+    assert_eq!(
+      tight[&key(1)].issue,
+      Some(Issue::Limit),
+      "{kind}"
+    );
+    assert_eq!(tight[&key(4)].issue, None, "{kind}");
+  }
+}
+
+#[test]
+fn nested_index_uses_blocks_without_preview_headings_or_duplicate_charges()
+ {
+  let mut reader = preview(vec![
+    node(1, json!({"kind":"index", "document":id(2)})),
+    retrieve(2, 2, "section", 0),
+  ]);
+  assert_eq!(reader.needed(), [id(2)]);
+  provide(
+    &mut reader,
+    2,
+    doc(vec![
+      node(1, json!({"kind":"index"})),
+      section(2, vec![paragraph(3, "後続")]),
+    ]),
+  );
+  let full = reader.step().unwrap().results;
+  let budget = full
+    .values()
+    .map(|view| serde_json::to_vec(view).unwrap().len())
+    .sum();
+  let tight = project::Render::new(&reader)
+    .with_budget(budget)
+    .previews()
+    .unwrap();
+  assert_eq!(
+    tight[&key(1)].headings.as_ref().unwrap().len(),
+    2
+  );
+  let nested = &tight[&key(2)];
+  assert!(nested.headings.is_none());
+  let Block::Section { children, .. } = &nested.blocks[0]
+  else {
+    panic!()
+  };
+  assert!(matches!(children[0], Block::List { .. }));
+  assert_eq!(children.len(), 2);
+}
+
+#[test]
+fn native_generated_blocks_fit_exactly_after_rekeying_and_clipping()
+ {
+  for spec in [
+    json!({"kind":"index","document":id(2)}),
+    json!({"kind":"snippet","document":id(2),"chars":3}),
+  ] {
+    let mut reader = Resolver::new(
+      id(1),
+      String::new(),
+      doc(vec![node(1, spec)]),
+    );
+    assert_eq!(reader.needed(), [id(2)]);
+    provide(
+      &mut reader,
+      2,
+      doc(vec![retrieve(1, 3, "section", 0)]),
+    );
+    if !reader.needed().is_empty() {
+      provide(
+        &mut reader,
+        3,
+        doc(vec![paragraph(1, &"海".repeat(3000))]),
+      );
+    }
+    let full =
+      project::Render::new(&reader).document().unwrap();
+    let Block::Section { children, .. } = &full.display.0.root
+    else {
+      panic!()
+    };
+    let bytes = serde_json::to_vec(children).unwrap().len()
+      + full
+        .sources
+        .iter()
+        .map(|origin| serde_json::to_vec(origin).unwrap().len())
+        .sum::<usize>();
+    let exact = project::Render::new(&reader)
+      .with_budget(bytes)
+      .document()
+      .unwrap();
+    assert_eq!(exact.diagnostics, []);
+    assert_eq!(exact.display, full.display);
+    let short = project::Render::new(&reader)
+      .with_budget(bytes - 1)
+      .document()
+      .unwrap();
+    assert!(short.limited());
+    assert!(short.sources.is_empty());
+  }
+}
