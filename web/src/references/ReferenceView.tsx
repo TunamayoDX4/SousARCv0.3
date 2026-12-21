@@ -52,9 +52,9 @@ const issues: Record<ReferenceIssue, string> = {
   missing_export: '輸出が見つかりません',
   missing_target: '参照範囲が見つかりません',
   cycle: '参照が循環しています',
-  limit: '参照の上限を超えました',
+  limit: '参照の展開上限を超えました',
   empty: '表示する内容がありません',
-  formula: '再計算できません',
+  formula: 'セルを計算できません',
 }
 
 type Heading = NonNullable<ReferenceResult['headings']>[number]

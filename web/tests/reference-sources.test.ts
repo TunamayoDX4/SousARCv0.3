@@ -91,3 +91,28 @@ test('only a link inside a reference carries a return anchor through the reader 
   assert.deepEqual(back.tabs[0].anchorRequest, { anchor: 'QgAAAAAAAAQ' })
   assert.equal(back.tabs[0].referenceReturn, undefined)
 })
+
+test('the 33rd lazy source and oversized batches preserve earlier authorized results and their final check', async t => {
+  const saved = [first, ...Array.from({ length: 30 }, (_, i) => ({ key: 'inaccessible' + i }))]
+  const requests: unknown[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    requests.push(body)
+    if (body.check) return Response.json({ sources: [] })
+    if (body.keys.includes(b)) return new Response(null, { status: 413 })
+    return Response.json({ sources: saved })
+  })
+  const sources = new ReferenceSources()
+  const keys = saved.map(row => row.key)
+  await sources.read(keys, signal)
+  const rows = await sources.read([a, b, 'excess'], signal)
+  assert.deepEqual(rows, [first, { key: b, limited: true }, { key: 'excess', limited: true }])
+  assert.deepEqual(await sources.read([a, b], signal), rows.slice(0, 2))
+  await sources.check(signal)
+  assert.deepEqual(requests, [{ keys }, { keys: [b] }, { keys: [], check: { [a]: 'v1' } }])
+})
+
+test('only the worker can signal a local reference limit', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ sources: [{ ...first, limited: true }] }))
+  await assert.rejects(new ReferenceSources().read([a], signal), /Unexpected source/)
+})

@@ -36,10 +36,10 @@ export interface ReferenceNode {
   ref: Reference
 }
 
-/** A failed read has only a key. An authorized empty document has body: null. */
+/** A failed read has only a key. Only the worker adds limited for an exhausted budget. */
 export type ReferenceSource =
-  | { key: string; version: string; title: string; body: EditableBody | null }
-  | { key: string; version?: never; title?: never; body?: never }
+  | { key: string; version: string; title: string; body: EditableBody | null; limited?: never }
+  | { key: string; version?: never; title?: never; body?: never; limited?: true }
 
 export type ReferenceIssue = 'unavailable' | 'missing_export' | 'missing_target' | 'cycle' | 'limit' | 'empty' | 'formula'
 

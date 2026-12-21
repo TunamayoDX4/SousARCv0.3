@@ -48,8 +48,7 @@ impl ReferenceSession {
     for row in parse_list::<BrowserSource>(&sources)
       .map_err(search_error)?
     {
-      let (key, source) = row.read().map_err(search_error)?;
-      self.0.provide(key, source).map_err(search_error)?;
+      row.provide(&mut self.0).map_err(search_error)?;
     }
     self
       .0
@@ -73,22 +72,29 @@ fn parse_list<T: DeserializeOwned>(
 #[serde(deny_unknown_fields)]
 struct BrowserSource {
   key: Uuid,
+  #[serde(default)]
+  limited: bool,
   title: Option<String>,
   version: Option<String>,
   body: Option<Box<RawValue>>,
 }
 
 impl BrowserSource {
-  fn read(self) -> Result<(Uuid, Option<Source>)> {
+  fn provide(self, resolver: &mut Resolver) -> Result<()> {
     let Some(title) = self.title else {
       ensure!(
         self.version.is_none() && self.body.is_none(),
         "unexpected source fields"
       );
-      return Ok((self.key, None));
+      return if self.limited {
+        resolver.limit(self.key)
+      } else {
+        resolver.provide(self.key, None)
+      };
     };
     ensure!(
-      self.version.is_some_and(|v| !v.is_empty()),
+      !self.limited
+        && self.version.is_some_and(|v| !v.is_empty()),
       "missing source version"
     );
     // Decode each document independently, at the full SSDF depth limit.
@@ -97,6 +103,6 @@ impl BrowserSource {
       .map(|raw| serde_json::from_str::<Document>(raw.get()))
       .transpose()?
       .map(Arc::new);
-    Ok((self.key, Some(Source { title, body })))
+    resolver.provide(self.key, Some(Source { title, body }))
   }
 }

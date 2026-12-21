@@ -90,6 +90,13 @@ assert.equal(documents, 7)
   draft.free()
   assert.deepEqual(validate_draft_body(body), body)
   assert.throws(() => new ReferenceSession(key, body, [refs[0], refs[0]]))
+  const bounded = new ReferenceSession(key, body, refs)
+  bounded.step([])
+  const limited = bounded.step(sources.map(source => ({key: source.key, limited: true}))).results
+  assert.equal(limited[refs[0].key].headings.length, 1)
+  assert.equal(limited[refs[1].key].issue, 'limit')
+  assert.equal(limited[refs[1].key].title, undefined)
+  bounded.free()
   for (const [name, original] of [['references', body], ['exports', sources[0].body]]) {
     const snapshot = decode('editSnapshot', wire('writes/' + name + '-snapshot'))
     assert.deepStrictEqual(snapshot.body, original)
@@ -97,6 +104,27 @@ assert.equal(documents, 7)
     assert.deepStrictEqual(Buffer.from(encode_write('update', { ...update, body: snapshot.body })),
       wire('writes/' + name + '-update'))
   }
+}
+
+// A 16-level acyclic chain must fit on the browser's WASM stack. Stop
+// before asking the host to fetch the next document and retain its siblings.
+{
+  const key = n => '01900123-4567-7000-8000-' + String(n).padStart(12, '0')
+  const next = n => ({ type: 'block_reference', key: 'Q000000001A',
+    ref: { kind: 'retrieve', document: key(n + 1), target: { kind: 'section', key: 'Q000000000A' } } })
+  const body = n => ({ schema_version: 11, 'doc-root': { type: 'section', anchor: 'Q000000000A',
+    heading: { title: '章' + n, level: 1 }, children: [next(n)] } })
+  const session = new ReferenceSession(key(1), body(1), [next(1)])
+  let step = session.step([])
+  for (let n = 2; n <= 17; n++) {
+    assert.deepStrictEqual(step.needed, [key(n)])
+    step = session.step([{ key: key(n), body: body(n), title: '文書' + n, version: '1' }])
+  }
+  assert.deepStrictEqual(step.needed, [])
+  const result = step.results[next(1).key]
+  assert.equal(result.issue, undefined)
+  assert.match(JSON.stringify(result.blocks), /参照の展開上限を超えました/)
+  session.free()
 }
 
 const money = decode('document', wire('sprites-money'))

@@ -4,6 +4,7 @@ import type { EditableBody } from '../reader/types.ts'
 import type { ReferenceSource, ReferenceStep } from './types.ts'
 
 const path = '/api/v1/reference-sources'
+const maxDocuments = 32
 const maxBytes = 16 * 1024 * 1024
 const text = new TextEncoder()
 
@@ -15,7 +16,10 @@ async function query(keys: string[], signal: AbortSignal, check?: Record<string,
     body: JSON.stringify({ keys, check }), signal,
   })
   signal.throwIfAborted()
-  if (response.status !== 200) throw new ReaderHttpError(response.status)
+  if (response.status !== 200) {
+    void response.body?.cancel().catch(() => {})
+    throw new ReaderHttpError(response.status)
+  }
   if (response.headers.get('Content-Type')?.split(';', 1)[0].trim() !== 'application/json') {
     throw new Error('Expected reference JSON')
   }
@@ -26,7 +30,7 @@ async function query(keys: string[], signal: AbortSignal, check?: Record<string,
   const expected = new Set(keys)
   if (!Array.isArray(sources) || sources.length !== expected.size) throw new Error('Incomplete source response')
   for (const source of sources) {
-    if (!expected.delete(source.key) || (Object.keys(source).length !== 1 &&
+    if (!expected.delete(source.key) || 'limited' in source || (Object.keys(source).length !== 1 &&
       (!source.version || typeof source.version !== 'string' || typeof source.title !== 'string' ||
         !(source.body === null || source.body?.['doc-root']?.type === 'section')))) {
       throw new Error('Unexpected source')
@@ -41,16 +45,32 @@ export class ReferenceSources {
   private bytes = 0
 
   async read(keys: string[], signal: AbortSignal) {
-    const missing = [...new Set(keys)].filter(key => !this.saved.has(key))
-    if (this.saved.size + missing.length > 32) throw new RangeError('Too many sources')
+    const unique = [...new Set(keys)]
+    if (unique.length > maxDocuments) throw new RangeError('Too many sources')
+    // Lazy batches share a single budget. A late excess must not erase
+    // already visible content or break a local table of contents.
+    const missing = unique.filter(key => !this.saved.has(key)).slice(0, maxDocuments - this.saved.size)
     if (missing.length) {
-      for (const source of await query(missing, signal)) {
-        if (source.body) this.bytes += text.encode(JSON.stringify(source.body)).length
-        if (this.bytes > maxBytes) throw new RangeError('Source bodies too large')
-        this.saved.set(source.key, source)
+      let fetched: ReferenceSource[]
+      try {
+        fetched = await query(missing, signal)
+      } catch (error) {
+        if (!(error instanceof ReaderHttpError && error.status === 413)) throw error
+        // Do not retry the oversized batch as many costly single requests.
+        fetched = missing.map(key => ({ key, limited: true }))
+      }
+      for (const source of fetched) {
+        const size = (source.version ? text.encode(JSON.stringify(source.title)).length : 0)
+          + (source.body ? text.encode(JSON.stringify(source.body)).length : 0)
+        if (this.bytes + size > maxBytes) {
+          this.saved.set(source.key, { key: source.key, limited: true })
+        } else {
+          this.bytes += size
+          this.saved.set(source.key, source)
+        }
       }
     }
-    return keys.map(key => this.saved.get(key)!)
+    return keys.map((key): ReferenceSource => this.saved.get(key) ?? { key, limited: true })
   }
 
   async check(signal: AbortSignal) {
@@ -88,6 +108,7 @@ export async function readReferenceSource(key: string, signal: AbortSignal): Pro
   try {
     const sources = new ReferenceSources()
     const [source] = await sources.read([key], signal)
+    if (source.limited) throw new RangeError('参照の展開上限を超えました')
     if (!source.version) throw new Error('参照先を利用できません')
     await sources.check(signal)
     signal.throwIfAborted()

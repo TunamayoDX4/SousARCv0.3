@@ -445,25 +445,36 @@ impl Resolver {
     key: Uuid,
     source: Option<Source>,
   ) -> Result<()> {
+    self.answer(key, source.ok_or(Issue::Unavailable))
+  }
+
+  #[cfg(target_arch = "wasm32")]
+  pub(crate) fn limit(&mut self, key: Uuid) -> Result<()> {
+    self.answer(key, Err(Issue::Limit))
+  }
+
+  fn answer(
+    &mut self,
+    key: Uuid,
+    source: Result<Source, Issue>,
+  ) -> Result<()> {
     ensure!(
       self.pending.remove(&key),
       "unexpected reference source"
     );
-    let read = match source {
-      Some(source) => {
-        let fits = self.bytes.charge(&source.title)
-          && source
-            .body
-            .as_deref()
-            .is_none_or(|doc| self.bytes.charge(doc));
-        if fits {
-          Ok(source.into())
-        } else {
-          Err(Issue::Limit)
-        }
+    let read = source.and_then(|source| {
+      let mut left = Budget(self.bytes.0);
+      if !left.charge(&source.title)
+        || source
+          .body
+          .as_deref()
+          .is_some_and(|doc| !left.charge(doc))
+      {
+        return Err(Issue::Limit);
       }
-      None => Err(Issue::Unavailable),
-    };
+      self.bytes = left;
+      Ok(source.into())
+    });
     self.sources.insert(key, read);
     Ok(())
   }
