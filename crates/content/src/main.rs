@@ -626,6 +626,10 @@ fn router(layout: &Layout, up: Upstream) -> Router {
       ),
     )
     .route(
+      "/api/v1/reference-sources",
+      sousarc_transport::query::json_query(proxy),
+    )
+    .route(
       "/api/v1/search",
       sousarc_transport::query::get_and_json_query(
         proxy,
@@ -706,6 +710,92 @@ mod tests {
       dictionary: None,
       handles: external::HandleStore::temporary(),
     })
+  }
+
+  #[tokio::test]
+  async fn reference_sources_forwards_browser_query_only() {
+    use tower::ServiceExt;
+    const PATH: &str = "/api/v1/reference-sources";
+    const DATA: &str = r#"{"keys":[],"check":{}}"#;
+    let listener =
+      tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let up = test_upstream(listener.local_addr().unwrap()).0;
+    let server = tokio::spawn(async move {
+      let app =
+        Router::new().fallback(|req: Request| async move {
+          assert_eq!(req.method(), Method::QUERY);
+          assert_eq!(req.uri().path(), PATH);
+          assert_eq!(
+            req.headers()[header::COOKIE],
+            "session=test"
+          );
+          assert_eq!(
+            req.headers()[header::ORIGIN],
+            "https://example.test"
+          );
+          assert_eq!(req.headers()["x-sousarc-csrf"], "1");
+          assert_eq!(
+            req.headers()[header::CONTENT_TYPE],
+            "application/json"
+          );
+          assert!(
+            !req.headers().contains_key(header::AUTHORIZATION)
+          );
+          assert_eq!(
+            to_bytes(req.into_body(), 1024).await.unwrap(),
+            DATA
+          );
+          (
+            StatusCode::CONFLICT,
+            axum::Json(serde_json::json!({})),
+          )
+        });
+      axum::serve(listener, app).await.unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let app =
+      router(&Layout::new(dir.path(), Role::Content), up);
+    for (method, status) in [
+      (Method::GET, StatusCode::METHOD_NOT_ALLOWED),
+      (Method::POST, StatusCode::METHOD_NOT_ALLOWED),
+      (Method::OPTIONS, StatusCode::NO_CONTENT),
+      (Method::QUERY, StatusCode::CONFLICT),
+    ] {
+      let req = Request::builder()
+        .uri(PATH)
+        .method(method)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::COOKIE, "session=test")
+        .header(header::ORIGIN, "https://example.test")
+        .header("x-sousarc-csrf", "1")
+        .header(header::AUTHORIZATION, "Bearer unused")
+        .body(Body::from(DATA))
+        .unwrap();
+      let response = app.clone().oneshot(req).await.unwrap();
+      assert_eq!(response.status(), status);
+      assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "no-store"
+      );
+      if status == StatusCode::CONFLICT {
+        assert_eq!(
+          response.headers()[header::CONTENT_TYPE],
+          "application/json"
+        );
+        assert_eq!(
+          to_bytes(response.into_body(), 1024).await.unwrap(),
+          "{}"
+        );
+      } else {
+        assert_eq!(
+          response.headers()[header::ALLOW],
+          "QUERY, OPTIONS"
+        );
+      }
+    }
+    server.abort();
   }
 
   #[test]
