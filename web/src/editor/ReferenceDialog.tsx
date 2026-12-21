@@ -1,16 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Transaction } from 'prosemirror-state'
 import type { EditableBody } from '../reader/types.ts'
 import { ReferenceProvider, ReferenceView } from '../references/ReferenceView.tsx'
 import { readReferenceSource } from '../references/sources.ts'
-import type { Reference, ReferenceTarget, SnippetReference } from '../references/types.ts'
+import type { AnyReferenceNode, Reference, ReferenceTarget, SnippetReference } from '../references/types.ts'
+import { rangeBasis } from '../wasm.ts'
 import { WindowWidget } from '../widgets/WindowWidget.tsx'
-import { referencePositions } from './adapter.ts'
+import { docToBody, referencePositions } from './adapter.ts'
 import { LinkSearch } from './LinkSearch.tsx'
 import type { LinkPickerContext } from './linkPicker.ts'
 import { authorReference, referenceDestination, removeReference, selectedReference, selectionTarget, type ReferenceRequest } from './referenceActions.ts'
 import { referenceLabels, rowLabel, targetBlocks, targetIndex, targetLabels, type TargetIndex } from './referenceTargets.ts'
 import { ExportEditor, ReferenceTargetPicker, TargetPreview } from './ReferenceTargetPicker.tsx'
+import { inlineTarget, usableRangeBasis } from './referencePickerModel.ts'
 import { newKey } from './schema.ts'
 import './referenceDialog.css'
 
@@ -29,10 +31,12 @@ function useSource(key: string | undefined) {
   const request = useMemo(() => key && { key, attempt }, [key, attempt])
   const [result, setResult] = useState<{ request: typeof request; body?: EditableBody | null; limited?: boolean }>()
   const settled = request && request === result?.request ? result : undefined
+  const active = useRef<{ request: typeof request; controller: AbortController }>(undefined)
   useEffect(() => {
     setResult(undefined)
     if (!request) return
     const controller = new AbortController()
+    active.current = { request, controller }
     const { signal } = controller
     void readReferenceSource(request.key, signal, () => {
       controller.abort()
@@ -46,41 +50,67 @@ function useSource(key: string | undefined) {
   const problem = settled && settled.body === undefined
     ? settled.limited ? '参照の展開上限を超えました' : '参照先を利用できません'
     : undefined
-  return { body: settled?.body, problem, retry: () => retry(n => n + 1) }
+  async function verify() {
+    const current = active.current
+    if (!request || !settled?.body || current?.request !== request || current.controller.signal.aborted) return false
+    const { controller } = current
+    try {
+      const fresh = await readReferenceSource(request.key, controller.signal)
+      if (controller.signal.aborted) return false
+      if (JSON.stringify(fresh) === JSON.stringify(settled.body)) return true
+    } catch {
+      if (controller.signal.aborted) return false
+    }
+    controller.abort()
+    setResult({ request })
+    return false
+  }
+  return { body: settled?.body, problem, retry: () => retry(n => n + 1), verify }
 }
 
-function SnippetOptions({ value, update, index, setComposing }: {
+function SnippetOptions({ value, update, index, setComposing, rowMode, setRowMode }: {
+  rowMode: boolean; setRowMode: (value: boolean) => void
   setComposing: (composing: boolean) => void
   value: SnippetReference; update: (next: SnippetReference) => void; index: TargetIndex
 }) {
   const { target, mode = 'full', query = '', depth = 6, lines = 24, chars = 360, keep_breaks = true, small_heading } = value
   const options = [...index.rows.values()].filter(row => row.block.type === 'table' || row.block.type === 'section')
+  const fixed = rowMode || !!target
   const missing = target && !targetBlocks(index, target)
+  const sourceKey = rowMode ? 'rows' : target && 'key' in target ? target.key : ''
   return <>
-    <label>抜粋元<select value={target?.key ?? ''} onChange={event => {
+    <label>抜粋元<select value={sourceKey} onChange={event => {
       const block = index.rows.get(event.target.value)?.block
       const { query, depth, target, ...rest } = value
-      if (block?.type === 'table') update({ ...rest, mode: 'full', target: { kind: 'table', key: block.header.metadata.key } })
+      setRowMode(event.target.value === 'rows')
+      if (event.target.value === 'rows') update({ ...rest, mode: 'full' })
+      else if (block?.type === 'table') update({ ...rest, mode: 'full', target: { kind: 'table', key: block.header.metadata.key } })
       else if (block?.type === 'section') update({ ...rest, mode: mode === 'full' ? 'headings' : mode,
         target: { kind: 'heading', key: block.anchor } })
       else update(rest)
     }}>
       <option value="">文書全体</option>
-      {missing && <option disabled value={target.key}>対象が見つかりません</option>}
+      <option value="rows">表の行</option>
+      {missing && !rowMode && <option disabled value={sourceKey}>対象が見つかりません</option>}
       {options.map(row => <option key={row.key} value={row.key}>{rowLabel(row)}</option>)}
     </select></label>
+    {rowMode && <ReferenceTargetPicker index={index} target={target?.kind === 'row' ? target : undefined}
+      kinds={['row']} documentKey={value.document} change={next => {
+        const { target, query, depth, ...rest } = value
+        update({ ...rest, mode: 'full', ...(next?.kind === 'row' ? { target: next } : {}) })
+      }} />}
     <label>抜粋方法<select value={mode} onChange={event => {
       const next = event.target.value as SnippetReference['mode']
       const { query, ...rest } = value
       update({ ...(next === 'full' ? rest : value), mode: next })
     }}>
       {target?.kind !== 'heading' && <option value="full">全体</option>}
-      {target?.kind !== 'table' && <>
+      {!rowMode && target?.kind !== 'table' && <>
         <option value="headings">見出しのみ</option>
         <option value="sections">節（直下の本文を含む）</option>
       </>}
     </select></label>
-    {!target && mode !== 'full' && <label>見出しの検索語
+    {!fixed && mode !== 'full' && <label>見出しの検索語
       <input aria-label="見出しの検索語" value={query} placeholder="例　北部 港"
         onCompositionStart={() => setComposing(true)}
         onCompositionEnd={event => {
@@ -91,7 +121,7 @@ function SnippetOptions({ value, update, index, setComposing }: {
       <small>祖先を含めて全語が一致する見出しを抜粋します。256文字まで</small>
     </label>}
     <div className="reference-numbers">
-      {!target && <label>深さ<input type="number" min={1} max={6} value={depth || ''}
+      {!fixed && <label>深さ<input type="number" min={1} max={6} value={depth || ''}
         onChange={event => update({ ...value, depth: Number(event.target.value) })} /></label>}
       <label>行数<input type="number" min={1} max={60} value={lines || ''}
         onChange={event => update({ ...value, lines: Number(event.target.value) })} /></label>
@@ -120,31 +150,98 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
   const [exportId, setExportId] = useState(original?.kind === 'import' ? original.export_id : '')
   const [target, setTarget] = useState<ReferenceTarget | undefined>(original?.kind === 'retrieve' ? original.target : undefined)
   const [snippet, setSnippet] = useState<SnippetReference>(original?.kind === 'snippet' ? original : { kind: 'snippet', document: '' })
+  const [rowMode, setRowMode] = useState(original?.kind === 'snippet' && original.target?.kind === 'row')
   const [key] = useState(newKey)
-  const [replace, setReplace] = useState(!!original)
-  const destination = referenceDestination(state, replace)
-  const replaced = useMemo(() => {
-    const selection = replace && !previous && selectionTarget(state)
-    return selection && targetBlocks(targetIndex(body), selection)
-  }, [state, replace, body, previous?.key])
-  const [status, setStatus] = useState<Status>('pending')
+  const [replaceRequested, setReplace] = useState(false)
   const [composing, setComposing] = useState(false)
   const source = useSource(local ? undefined : document)
   const index = useMemo(() => source.body && targetIndex(source.body), [source.body])
   const definitions = source.body?.metadata?.exports ?? []
+  const definition = definitions.find(item => item.id === exportId)
   const searching = !local && !document
-  const missing = exportId && !definitions.some(item => item.id === exportId)
+  const missing = exportId && !definition
+  const resolvedTarget = kind === 'import' ? definition?.target : kind === 'retrieve' ? target : undefined
+  const targetValid = !!(index && resolvedTarget && targetBlocks(index, resolvedTarget))
+  const inline = resolvedTarget ? inlineTarget(resolvedTarget) : !!original && previous?.type === 'inline_reference'
+  const canReplace = !!referenceDestination(state, true, inline)
+  const replace = !!original || (replaceRequested && canReplace)
+  const destination = referenceDestination(state, replace, inline)
+  const formMismatch = !!original && inline !== (previous?.type === 'inline_reference')
+  const replaced = useMemo(() => {
+    const selection = replace && !original && selectionTarget(state, inline ? 'range' : 'blocks')
+    return selection && targetBlocks(targetIndex(body), selection)
+  }, [state, replace, body, original, inline])
+
+  // An old basis remains bound to its original selection. Only an explicit
+  // choice from the currently authorized source may mint a new basis.
+  const [chosenSource, setChosenSource] = useState<EditableBody>()
+  const range = kind === 'retrieve' && target?.kind === 'range' && targetValid ? target : undefined
+  const basisRequest = useMemo(() => range && document && source.body ? { range, document, body: source.body } : undefined,
+    [range, document, source.body])
+  const [basisResult, setBasisResult] = useState<{ request: typeof basisRequest; value?: string }>()
+  useEffect(() => {
+    if (!basisRequest) return
+    let active = true
+    const request = basisRequest
+    async function check() {
+      try {
+        const value = await rangeBasis(request.document, request.body, request.range)
+        if (active) setBasisResult({ request, value })
+      } catch {
+        if (active) setBasisResult({ request })
+      }
+    }
+    void check()
+    return () => { active = false }
+  }, [basisRequest])
+  const checkedBasis = basisRequest && basisResult?.request === basisRequest ? basisResult : undefined
+  const explicitChoice = !!source.body && chosenSource === source.body
+  const originalBasis = original?.kind === 'retrieve' && original.document === document && target === original.target
+    ? original.basis : undefined
+  const basis = usableRangeBasis(checkedBasis?.value, originalBasis, explicitChoice)
+
   let ref: Reference | undefined
   if (local) ref = { kind: 'index', open }
   else if (document && index) {
     if (kind === 'index') ref = { kind, document, open }
-    if (kind === 'import' && exportId && !missing) ref = { kind, document, export_id: exportId }
-    if (kind === 'retrieve' && target && targetBlocks(index, target)) ref = { kind, document, target }
-    if (kind === 'snippet' && !composing && snippetValid(snippet, index)) ref = { ...snippet, document }
+    if (kind === 'import' && definition && targetValid) ref = { kind, document, export_id: exportId }
+    if (kind === 'retrieve' && target && targetValid && (target.kind !== 'range' || basis)) {
+      ref = target.kind === 'range' ? { kind, document, target, basis } : { kind, document, target }
+    }
+    if (kind === 'snippet' && !composing && (!rowMode || snippet.target?.kind === 'row') && snippetValid(snippet, index)) {
+      ref = { ...snippet, document }
+    }
   }
   const count = referencePositions(state.doc)
   const limit = count.size >= 512 && ![...count.values()].some(pos => destination && pos >= destination.from && pos < destination.to)
-  const ready = ref && destination && !limit && status === 'ready'
+  const signature = JSON.stringify(ref)
+  const transaction = useMemo(() => ref && !formMismatch && !limit ?
+    authorReference(state, ref, replace, inline) : undefined, [state, signature, formMismatch, limit, replace, inline])
+  // Preview the actual prospective document, including the reference at its
+  // intended position. The provider retains the authorized source cache.
+  const prospective = useMemo(() => transaction ? docToBody(transaction.doc) : body, [transaction, body])
+  const previewKey = transaction && destination ? transaction.doc.nodeAt(destination.from)?.attrs.key ?? key : key
+  const spec: AnyReferenceNode | undefined = ref && (inline && (ref.kind === 'import' || ref.kind === 'retrieve') ?
+    { type: 'inline_reference', key: previewKey, ref } : { type: 'block_reference', key: previewKey, ref })
+  const previewToken = useMemo(() => ({ signature, prospective, source: source.body, replace, inline }),
+    [signature, prospective, source.body, replace, inline])
+  const [previewStatus, setPreviewStatus] = useState<{ token: typeof previewToken; status: Status }>()
+  const onStatus = useCallback((status: Status) => setPreviewStatus({ token: previewToken, status }), [previewToken])
+  const ready = !!transaction && previewStatus?.token === previewToken && previewStatus.status === 'ready'
+  const [saving, setSaving] = useState(false)
+  const live = useRef<typeof previewToken | undefined>(previewToken)
+  useLayoutEffect(() => {
+    live.current = ready ? previewToken : undefined
+    return () => { live.current = undefined }
+  }, [previewToken, ready])
+  async function confirm() {
+    if (!ready || !transaction || saving) return
+    setSaving(true)
+    const verified = local || await source.verify()
+    if (live.current !== previewToken) { setSaving(false); return }
+    setSaving(false)
+    if (verified) apply(transaction)
+  }
   return <>
     <div className="reference-fields">
       {kind === 'index' && <label>目次の文書<select value={local ? 'local' : 'other'}
@@ -152,9 +249,10 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
         <option value="local">この文書</option><option value="other">別の文書</option>
       </select></label>}
       {searching && <LinkSearch context={context} hidden={false} excludeKey={documentKey} onSelect={entry => {
-        setStatus('pending')
         setExportId('')
         setTarget(undefined)
+        setChosenSource(undefined)
+        setRowMode(false)
         setSnippet({ kind: 'snippet', document: entry.key })
         choose(entry.key)
       }} />}
@@ -170,12 +268,18 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
           <option value="" disabled>輸出を選択</option>
           {missing && <option value={exportId} disabled>輸出が見つかりません</option>}
           {definitions.map(item => <option key={item.id} value={item.id}>
-            {item.name} · {targetLabels[item.target.kind]} · {item.id}
+            {!targetBlocks(index, item.target) && '【要修復】'}{item.name} · {targetLabels[item.target.kind]} · {item.id}
           </option>)}
         </select>
       </label> : <p>輸出がありません。原文から直接選ぶには「取寄」を使います。</p>)}
-      {index && kind === 'retrieve' && <ReferenceTargetPicker target={target} change={setTarget} index={index} />}
-      {index && kind === 'snippet' && <SnippetOptions value={snippet} update={setSnippet} index={index} setComposing={setComposing} />}
+      {definition && !targetValid && <p role="alert">輸出の範囲が見つかりません。別の輸出を選ぶか、元文書で修復してください。</p>}
+      {index && kind === 'retrieve' && <ReferenceTargetPicker target={target} change={next => {
+        setTarget(next)
+        setChosenSource(source.body ?? undefined)
+      }} index={index} documentKey={document} />}
+      {range && (checkedBasis ? !basis && <p role="alert">文中の範囲を確認できません。原文を読んで範囲を選び直してください。</p>
+        : <p role="status">範囲を照合中…</p>)}
+      {index && kind === 'snippet' && <SnippetOptions value={snippet} update={setSnippet} index={index} setComposing={setComposing} rowMode={rowMode} setRowMode={setRowMode} />}
       {kind === 'index' && !searching && <label>初期展開レベル
         <select value={open} onChange={event => setOpen(Number(event.target.value))}>
           {[0, 1, 2, 3, 4, 5, 6].map(level => <option key={level} value={level}>{level || '0（すべて閉じる）'}</option>)}
@@ -184,31 +288,34 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
     </div>
     <div className="reference-fields">
       <strong>挿入位置</strong>
-      {!original && referenceDestination(state, true) && <label><input type="checkbox" checked={replace}
-        onChange={event => setReplace(event.target.checked)} />選択ブロックを置き換える</label>}
-      {destination ? <p>{destination.label}{!replace && destination.context && '　…' + destination.context}</p>
-        : <p role="alert">挿入できる段落かブロックを選択してください。</p>}
+      <p>{inline ? '文中の参照' : 'ブロック参照'}</p>
+      {!original && canReplace && <label><input type="checkbox" checked={replace}
+        onChange={event => setReplace(event.target.checked)} />{inline ? '選択文字範囲を置き換える' : '選択ブロックを置き換える'}</label>}
+      {formMismatch ? <p role="alert">現在の参照と同じ挿入形式の対象を選んでください。</p>
+        : destination ? <p>{destination.label}{!replace && destination.context && '　…' + destination.context}</p>
+          : <p role="alert">{inline ? '段落または通常セルの挿入位置・置換範囲を選んでください。' : '挿入できる段落かブロックを選択してください。'}</p>}
       {limit && <p role="alert">参照は1文書512個までです。</p>}
-      {replace && destination && <>
+      {replace && destination && !formMismatch && <>
         <strong>置き換える内容</strong>
-        <div className="reference-preview">{previous ?
-          <ReferenceProvider body={body} documentKey={documentKey}><ReferenceView node={previous} preview /></ReferenceProvider>
+        <div className="reference-preview">{original && previous ?
+          previous.ref.document === document && !local && !index ? '参照先を利用できません' :
+            <ReferenceProvider body={body} documentKey={documentKey}><ReferenceView node={previous} preview /></ReferenceProvider>
           : replaced ? <TargetPreview blocks={replaced} body={body} documentKey={documentKey} title="選択範囲" /> : destination.previous}</div>
       </>}
       <strong>プレビュー</strong>
       <div className="reference-preview" aria-live="polite">
-        <ReferenceProvider key={local ? 'local' : document} body={body} documentKey={documentKey} disabled={!local && !index}>
-          {ref ? <ReferenceView node={{ type: 'block_reference', key, ref }} preview onStatus={setStatus} />
+        <ReferenceProvider key={local ? 'local' : document} body={prospective} documentKey={documentKey} disabled={!local && !index} draft>
+          {spec ? <ReferenceView node={spec} preview onStatus={onStatus} />
             : searching ? '文書を選択してください。' : '対象と条件を確認してください。'}
         </ReferenceProvider>
       </div>
+      {spec && <details><summary>保存する参照指定</summary>
+        <pre className="reference-saved-spec">{JSON.stringify(spec, null, 2)}</pre>
+      </details>}
     </div>
     <div className="reference-dialog-actions">
       <button type="button" onClick={close}>キャンセル</button>
-      <button type="button" disabled={!ready} onClick={() => {
-        const tr = ready && ref && authorReference(state, ref, replace)
-        if (tr) apply(tr)
-      }}>{original ? '変更を確定' : replace ? '置き換えて挿入' : '挿入'}</button>
+      <button type="button" disabled={!ready || saving} onClick={() => void confirm()}>{original ? '変更を確定' : replace ? '置き換えて挿入' : '挿入'}</button>
     </div>
   </>
 }
