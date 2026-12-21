@@ -8,14 +8,11 @@ import {
   article, book, confirmPage, edit, editPath, entry, form, money, openChildPageDialog, pageTitle,
   postDocument, snapshot, test, tree,
 } from './editor-library.ts'
+import { body, dialog, expression, replace, save, start, tableTab } from './formula-helpers.ts'
 
 test.use({ browserName: 'chromium', trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1024, height: 640 } })
 
 const key = () => randomBytes(8).toString('base64url')
-const tableTab = (page: Page, name: string) => form(page).getByRole('tab', { name, exact: true })
-const body = (page: Page) => form(page).getByRole('textbox', { name: '本文', exact: true })
-const dialog = (page: Page) => page.locator('dialog.formula-window')
-const expression = (page: Page) => dialog(page).getByRole('textbox', { name: '式', exact: true })
 const target = (page: Page) => body(page).getByRole('table').nth(1).locator('td').first()
 
 function cell(text: string, bold = false): TableCell<true> {
@@ -42,35 +39,6 @@ async function setup(page: Page) {
   await edit(page, '基本')
   await expect(target(page).locator('strong')).toHaveText('置換前')
   return { people: people.header.metadata.key, totals: totals.header.metadata.key, old }
-}
-
-async function save(page: Page, key = money.key) {
-  const [response] = await Promise.all([
-    page.waitForResponse(r => new URL(r.url()).pathname === editPath(key) && r.request().method() === 'POST'),
-    button(form(page), '保存').click(),
-  ])
-  expect(response.status()).toBe(200)
-  await expect(button(form(page), '保存')).toBeDisabled()
-}
-
-async function start(page: Page, cell: Locator) {
-  await cell.click()
-  await tableTab(page, '関数').click()
-  await button(form(page), '関数セルに切り替え').click()
-  await expect(expression(page)).toBeFocused()
-}
-
-async function replace(cell: Locator, text: string) {
-  await cell.click()
-  await cell.evaluate(element => {
-    const range = document.createRange()
-    range.selectNodeContents(element)
-    const selection = getSelection()!
-    selection.removeAllRanges()
-    selection.addRange(range)
-  })
-  await cell.page().keyboard.insertText(text)
-  await expect(cell).toHaveText(text)
 }
 
 test('新規ページで左隣を参照し、結合を取り消して式を保存する', async ({ page, library: _library }) => {

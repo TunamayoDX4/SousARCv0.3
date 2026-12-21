@@ -1,10 +1,29 @@
-import { headerAt, isTableHeader, type TableLayout, type TableSlot } from '../reader/tableGrid.ts'
+import { isTableHeader, type TableLayout, type TableSlot } from '../reader/tableGrid.ts'
 import type { RealTableCell, TableHeader } from '../reader/types.ts'
 import { inlineLabel } from './values.ts'
 
 export type Access = 'inner' | 'text' | 'number'
 export type Address = 'index' | 'name' | 'offset'
+export type SourceGrid = TableLayout<RealTableCell<true>>
 export type SourceSlot = TableSlot<RealTableCell<true>>
+
+export function stringLiteral(value: string) {
+  return /[\p{Cc}]/u.test(value.replaceAll('\n', '')) ? null : JSON.stringify(value)
+}
+
+export function headerLiteral(grid: SourceGrid, position: 'first_row' | 'first_column', index: number) {
+  const owner = position === 'first_row' ? grid.at(0, index) : grid.at(index, 0)
+  // A merged header names more than one coordinate, even if its label
+  // occurs only once. Match the evaluator's exact, per-axis comparison.
+  if (!owner || owner.rowspan > 1 || owner.colspan > 1 || owner.cell.type !== 'table_cell') return null
+  const name = inlineLabel(owner.cell.children)
+  if (!name) return null
+  const duplicate = (other: SourceSlot) => other !== owner && other.cell.type === 'table_cell' &&
+    inlineLabel(other.cell.children) === name
+  if (position === 'first_row' ? grid.byRow[0].some(duplicate) :
+    grid.byRow.some(([first]) => first?.col === 0 && duplicate(first))) return null
+  return stringLiteral(name)
+}
 
 export function tableExpression(key: string, current: string) {
   return key === current ? 'self' : `table("${key}")`
@@ -22,7 +41,7 @@ export function locationLabel({ row, col }: { row: number; col: number }) {
 }
 
 /** Build references only from the selected SSDF table and its real owner slots. */
-export function referenceExpression(header: TableHeader, grid: TableLayout<RealTableCell<true>>, slot: SourceSlot,
+export function referenceExpression(header: TableHeader, grid: SourceGrid, slot: SourceSlot,
   current: { tableKey: string; slot: { row: number; col: number } }, address: Address, access: Access) {
   const table = tableExpression(header.metadata.key, current.tableKey)
   const position = header.settings.header_position ?? 'none'
@@ -35,17 +54,8 @@ export function referenceExpression(header: TableHeader, grid: TableLayout<RealT
     return `cell_offset(${slot.row - current.slot.row}, ${slot.col - current.slot.col})` + method
   }
   if (address === 'name' && position !== 'none') {
-    const owner = headerAt(grid, position, slot.row, slot.col)
-    // A merged header names more than one coordinate, even if its label
-    // occurs only once. Match the evaluator's exact, per-axis comparison.
-    if (!owner || owner.rowspan > 1 || owner.colspan > 1 || owner.cell.type !== 'table_cell') return null
-    const name = inlineLabel(owner.cell.children)
-    if (!name || /[\p{Cc}]/u.test(name.replaceAll('\n', ''))) return null
-    const duplicate = (other: SourceSlot) => other !== owner && other.cell.type === 'table_cell' &&
-      inlineLabel(other.cell.children) === name
-    if (position === 'first_row' ? grid.byRow[0].some(duplicate) :
-      grid.byRow.some(([first]) => first?.col === 0 && duplicate(first))) return null
-    const literal = JSON.stringify(name)
+    const literal = headerLiteral(grid, position, position === 'first_row' ? col : row)
+    if (!literal) return null
     return `cell_ref(${table}, ${position === 'first_column' ? literal : row}, ${position === 'first_row' ? literal : col})` + method
   }
   return `cell_ref(${table}, ${row}, ${col})` + method
