@@ -1251,3 +1251,114 @@ test('a pending inline v9 request is reconciled before promoting the draft and g
     assert.deepEqual(write.payload.body, body('後から入力'))
   }
 })
+
+const exported: EditableBody = {
+  ...body('本文'), schema_version: 11,
+  metadata: {
+    links: [{ href: 'https://example.com' }],
+    exports: [{ id: '01900123-4567-7000-8000-000000000001', name: '最初', target: { kind: 'heading', key: 'AAAAAAAAAAA' } }],
+  },
+}
+
+test('pending v11 writes reopen and retry exactly, even when the author undoes the first export while saving', async () => {
+  const { session, server, api, writes } = fixture()
+  server.latest.body = body('本文')
+  const editor = session()
+  await editor.open()
+  const write = api.write
+  let lost: EditorWrite | undefined
+  api.write = async command => { lost = command; throw new Error('offline') }
+  editor.changeBody(exported)
+  await editor.save()
+  assert.equal(editor.getSnapshot().pending, true)
+  editor.changeBody(body('本文'), true)
+  await editor.whenQuiet()
+  api.findReceipt = async () => { throw new Error('must not migrate a v11 request') }
+  api.write = write
+  const resumed = session()
+  await resumed.open()
+  assert.equal(resumed.getSnapshot().pending, true)
+  await resumed.save()
+  assert.deepEqual(writes[0], lost)
+  assert.deepEqual(resumed.getSnapshot().draft?.body, { ...body('本文'), schema_version: 11, metadata: { links: exported.metadata?.links, exports: [] } })
+  await resumed.save()
+  assert.deepEqual(writes[1].payload.body?.metadata?.exports, [])
+  assert.equal(writes[1].payload.body?.schema_version, 11)
+})
+
+test('rebase merges an export-only change with remote links and prose, without downgrading later edits', async () => {
+  const { session, server, api, writes } = fixture()
+  server.latest.body = exported
+  const editor = session()
+  await editor.open()
+  editor.changeBody({ ...exported, metadata: { ...exported.metadata, exports: [] } })
+  const write = api.write
+  api.write = async () => { throw new ReaderHttpError(409) }
+  server.latest = { ...server.latest, revision: '1', body: {
+    ...body('別の本文'), schema_version: 11, metadata: { ...exported.metadata, links: [] },
+  } }
+  await editor.save()
+  editor.rebaseConflict()
+  api.write = write
+  await editor.save()
+  assert.deepEqual(writes[0].payload.body, { ...body('別の本文'), schema_version: 11, metadata: { links: [], exports: [] } })
+  editor.changeBody(body('次'))
+  assert.equal(editor.getSnapshot().draft?.body?.schema_version, 11)
+})
+
+test('a conflicting older draft cannot overwrite new v11 prose via rebase', async () => {
+  const { session, server, api } = fixture()
+  server.latest.body = body('旧本文')
+  const editor = session()
+  await editor.open()
+  editor.changeBody(body('編集中'))
+  api.write = async () => { throw new ReaderHttpError(409) }
+  server.latest = { ...server.latest, revision: '1', body: exported }
+  await editor.save()
+  editor.rebaseConflict()
+  assert.ok(editor.getSnapshot().conflict)
+  assert.match(editor.getSnapshot().problem, /v11/)
+  assert.deepEqual(editor.getSnapshot().draft?.body, body('編集中'))
+})
+
+test('a broken local export remains recoverable but cannot be submitted until repaired or removed', async () => {
+  const { session, server, writes } = fixture()
+  server.latest.body = exported
+  const editor = session()
+  await editor.open()
+  const broken: EditableBody = { ...exported, 'doc-root': { ...exported['doc-root'], anchor: 'BBBBBBBBBBA' } }
+  editor.changeBody(broken)
+  await editor.whenQuiet()
+  const restored = session()
+  await restored.open()
+  assert.deepEqual(restored.getSnapshot().draft?.body, broken)
+  assert.equal(await restored.save(), null)
+  assert.match(restored.getSnapshot().problem, /輸出一覧/)
+  assert.equal(writes.length, 0)
+  restored.changeBody({ ...broken, metadata: { ...broken.metadata, exports: [] } })
+  assert.ok(await restored.save())
+  assert.deepEqual(writes[0].payload.body?.metadata, { links: exported.metadata?.links, exports: [] })
+})
+
+test('page creation retries an existing v11 command with the original request ID', async () => {
+  const { storage, api, writes } = fixture()
+  const creation = preparePageCreation(parent.key, { title: '参照', id: '', short_summary: '', overview_markdown: '' })
+  creation.command.payload.body = exported
+  const expected = structuredClone(creation.command)
+  api.findReceipt = async () => { throw new Error('unexpected migration') }
+  await submitPageCreation(storage.handle('tab'), creation, new AbortController().signal, api)
+  assert.deepEqual(writes, [expected])
+})
+
+test('metadata omission and explicit clearing are independent for links and exports', async () => {
+  const { session, server, writes } = fixture()
+  server.latest.body = exported
+  const editor = session()
+  await editor.open()
+  editor.changeBody({ ...exported, metadata: { links: [] } })
+  await editor.save()
+  assert.deepEqual(writes[0].payload.body?.metadata, { links: [], exports: exported.metadata?.exports })
+  editor.changeBody({ ...exported, metadata: { exports: [] } })
+  await editor.save()
+  assert.deepEqual(writes[1].payload.body?.metadata, { links: [], exports: [] })
+})

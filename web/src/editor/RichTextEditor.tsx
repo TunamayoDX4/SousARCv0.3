@@ -1,3 +1,8 @@
+import type { OpenDocumentLink } from '../reader/documentLink.ts'
+import { referenceBlockView, ReferenceBlocks } from './ReferenceBlocks.tsx'
+import { ReferenceDialog } from './ReferenceDialog.tsx'
+import { selectedReference, type ReferenceAction, type ReferenceRequest } from './referenceActions.ts'
+import { sourceAnchor } from './referenceTargets.ts'
 import type { AnchorRequest } from '../reader/tabs.ts'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { EditorState } from 'prosemirror-state'
@@ -46,21 +51,25 @@ interface Props {
   onAnchorHandled?: () => void
   headingLinks?: HeadingLinkActions
   linkContext?: LinkPickerContext
+  documentKey?: string
+  onDocumentLink?: OpenDocumentLink
   sessionId: string
   title: string
   children: ReactNode
   onAddBody: () => void
   initialBody: EditableBody | null
-  onChange: (body: EditableBody) => void
+  onChange: (body: EditableBody, undoFirstExport: boolean) => void
 }
 
 export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnchorHandled, headingLinks, linkContext,
-  initialBody, onChange, onAddBody, title, children }: Props) {
+  initialBody, onChange, onAddBody, title, children, documentKey, onDocumentLink }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const current = useRef({ initialBody, onChange })
   const [editor, setEditor] = useState<{ state: EditorState; view: EditorView; body: EditableBody } | null>(null)
   const handledAnchor = useRef<Props['anchorRequest']>(undefined)
   const [anchorMissing, setAnchorMissing] = useState(false)
+  const [reference, setReference] = useState<ReferenceRequest | null>(null)
+  const [refresh, setRefresh] = useState(0)
   const [formula, setFormula] = useState<FunctionRequest | null>(null)
   useLayoutEffect(() => { current.current = { initialBody, onChange } }, [initialBody, onChange])
   const hasBody = !!initialBody
@@ -77,7 +86,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
     if (owner) trackDeletedImages(owner)
     const view = new EditorView(host.current, {
       state, nodeViews: { code_block: codeBlockView, image: imageBlockView, inline_image: inlineImageView,
-        function_value: functionValueView },
+        block_reference: referenceBlockView, function_value: functionValueView },
       handleDOMEvents: {
         dblclick(view, event) {
           const cell = (event.target as Element)?.closest?.('td.function-cell')
@@ -90,8 +99,12 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
         },
       },
       handleKeyDown(view, event) {
-        if (!view.editable || view.composing || event.isComposing || event.key !== 'Enter' ||
+        if (!view.editable || view.composing || event.isComposing || event.keyCode === 229 || event.key !== 'Enter' ||
             event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false
+        if (selectedReference(view.state)) {
+          setReference({ state: view.state, action: 'edit' })
+          return true
+        }
         const target = functionTarget(view.state)
         if (target?.source === undefined) return false
         setFormula(target)
@@ -111,7 +124,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
         const changed = previous.doc !== next.doc
         if (changed) body = docToBody(next.doc)
         setEditor({ view, state: next, body })
-        if (changed) current.current.onChange(body)
+        if (changed) current.current.onChange(body, !!previous.doc.attrs.metadata?.exports && !body.metadata?.exports)
       },
     })
     setEditor({ view, state, body })
@@ -124,18 +137,31 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
   const [tableSettings, setTableSettings] = useState<TableSettingsRequest | null>(null)
   const currentTableSettings = tableSettings && view && active && sameClipboardTarget(view, tableSettings.state) ? tableSettings : null
   const currentFormat = format && view && active && sameClipboardTarget(view, format.state) ? format : null
+  const currentReference = reference && view && active && sameClipboardTarget(view, reference.state) ? reference : null
+  const selected = editor && selectedReference(editor.state)
+  const sourceKey = selected?.ref.document ?? documentKey
+  function onReference(action: ReferenceAction) {
+    if (!view || view.isDestroyed || !active || !view.editable || view.composing || view.state !== editor?.state) return
+    if (action === 'open') {
+      if (selected && sourceKey) onDocumentLink?.(sourceKey, sourceAnchor(selected.ref))
+    } else if (action === 'refresh') {
+      setRefresh(n => n + 1)
+      view.focus()
+    } else setReference({ state: view.state, action })
+  }
   const currentFormula = formula && view && active && sameClipboardTarget(view, formula.state) ? formula : null
   const currentImage = image && view && active && sameClipboardTarget(view, image.state) ? image : null
   const restoreSelection = useRef(false)
   useLayoutEffect(() => {
+    if (reference && !currentReference) setReference(null)
     if (format && !currentFormat) setFormat(null)
     if (formula && !currentFormula) setFormula(null)
     if (image && !currentImage) setImage(null)
     if (tableSettings && !currentTableSettings) setTableSettings(null)
-    const dialogOpen = !!(currentFormat || currentFormula || currentImage || currentTableSettings)
+    const dialogOpen = !!(currentReference || currentFormat || currentFormula || currentImage || currentTableSettings)
     if (restoreSelection.current && !dialogOpen && active && view && !view.isDestroyed) view.focus()
     restoreSelection.current = dialogOpen
-  }, [active, format, currentFormat, formula, currentFormula, image, currentImage, tableSettings, currentTableSettings, view])
+  }, [active, reference, currentReference, format, currentFormat, formula, currentFormula, image, currentImage, tableSettings, currentTableSettings, view])
 
   useLayoutEffect(() => {
     const surface = hasBody ? view?.dom : host.current
@@ -162,11 +188,21 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
 
   return <div className="richtext-editor" onKeyDownCapture={clearMissingAnchor} onPointerDownCapture={clearMissingAnchor}>
     <Toolbar state={editor?.state} view={view} title={title} settings={children} active={active}
+      onReference={onReference} canOpenSource={!!sourceKey && !!onDocumentLink}
       openFormat={setFormat} openImage={setImage} openFormula={setFormula} linkContext={linkContext} revealBody={active && !!anchorRequest}>
       {hasBody ? <div className="richtext-stage" ref={host} />
         : <div className="editor-empty" ref={host}><p>本文はありません。</p>
             <button type="button" onClick={onAddBody}>本文を追加</button></div>}
     </Toolbar>
+    {editor && <ReferenceBlocks {...editor} documentKey={documentKey} refresh={refresh} onDocumentLink={onDocumentLink} />}
+    {currentReference && editor && view && <ReferenceDialog request={currentReference} body={editor.body}
+      documentKey={documentKey} context={linkContext} close={() => setReference(null)}
+      apply={tr => {
+        if (active && sameClipboardTarget(view, currentReference.state) && view.editable && !view.composing) {
+          dispatchBlockChange(view, tr)
+        }
+        setReference(null)
+      }} />}
     {editor && <FormulaCells {...editor} />}
     {currentFormula && view && <FormulaDialog request={currentFormula} close={() => setFormula(null)}
       apply={command => {

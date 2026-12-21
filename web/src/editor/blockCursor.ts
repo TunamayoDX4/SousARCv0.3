@@ -6,7 +6,7 @@ import type { EditorView } from 'prosemirror-view'
 import { afterBlock, blockEndFallback } from './blockPosition.ts'
 
 const containers = 'section, blockquote, ul, ol, li, .reader-frame, .reader-frame-body'
-const blocks = '.sousarc-code, pre, .reader-table, .editor-image, hr, blockquote, ul, ol, .reader-frame'
+const blocks = '.editor-reference, .sousarc-code, pre, .reader-table, .editor-image, hr, blockquote, ul, ol, .reader-frame'
 
 type BlockBounds = { child: Element; rect: DOMRect }
 
@@ -184,7 +184,8 @@ export const blockCursorPlugin = new Plugin({
       if (!view.editable || event.defaultPrevented || view.composing || event.isComposing || event.keyCode === 229 ||
           event.metaKey || event.altKey || event.ctrlKey) return false
       const { selection } = state
-      if (selection instanceof NodeSelection && selection.node.type === state.schema.nodes.image &&
+      if (selection instanceof NodeSelection && (selection.node.type === state.schema.nodes.image ||
+          selection.node.type === state.schema.nodes.block_reference) &&
           !event.shiftKey && (event.key === 'ArrowRight' || event.key === 'ArrowDown')) {
         const next = afterBlock(state.doc, selection.to)
         if (next) view.dispatch(state.tr.setSelection(next).scrollIntoView())

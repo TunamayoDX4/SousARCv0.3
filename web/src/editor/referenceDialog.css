@@ -1,0 +1,73 @@
+.editor-reference {
+  margin-block: .6rem;
+  padding: .35rem;
+  border: 1px dashed var(--border);
+  border-radius: .3rem;
+  white-space: normal;
+  cursor: default;
+}
+.editor-reference.ProseMirror-selectednode { outline: 2px solid var(--focus); }
+.editor-reference-select {
+  margin-block-end: .3rem;
+  color: var(--green);
+  background: var(--surface);
+  font: inherit;
+  font-size: .8rem;
+}
+.reference-dialog { --window-widget-width: 50rem; }
+.reference-dialog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+  gap: 1rem;
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+.reference-fields, .reference-dialog-grid label:not(:has(input[type=checkbox])) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: .4rem;
+}
+.reference-fields { gap: .65rem; }
+.reference-fields strong { color: var(--green); }
+.reference-dialog-grid p { margin: 0; }
+.reference-dialog-grid [role=alert] { color: #971a1a; }
+.reference-dialog-grid :is(select, input:not([type=checkbox])) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: .25rem;
+  padding: .4rem;
+  color: var(--ink);
+  background: var(--input);
+  font: inherit;
+}
+.reference-numbers { display: flex; gap: .45rem; }
+.reference-numbers label { flex: 1; min-width: 0; }
+.reference-wide, .reference-dialog-actions { grid-column: 1 / -1; }
+.reference-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  justify-content: flex-end;
+  border-block-start: 1px solid var(--border);
+  padding-block-start: .6rem;
+}
+.reference-dialog-actions button, .reference-fields > button { font: inherit; padding: .3rem .6rem; }
+.reference-dialog-actions button:last-child:enabled { background: var(--green); color: white; }
+.reference-dialog-grid .link-search__results { flex-basis: 12rem; }
+.reference-dialog-grid .reference-preview {
+  box-sizing: border-box;
+  min-width: 0;
+  max-height: min(22rem, 40dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: .6rem;
+  border: 1px solid var(--border);
+  border-radius: .25rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.reference-preview .reader-content { padding: 0; }
+.reference-preview .reader-heading { font-size: 1.05em; }

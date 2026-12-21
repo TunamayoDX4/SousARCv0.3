@@ -138,6 +138,10 @@ export function freshSlice(slice: Slice, inherited: readonly Mark[] = []): Slice
     return keys.get(key)!
   }
   function copy(node: PMNode): PMNode {
+    // An in-memory drag copy bypasses HTML parsing. Do not duplicate a reference.
+    if (node.type === schema.nodes.block_reference) {
+      return schema.nodes.paragraph.create({ key: newKey() }, textWithBreaks(node.textContent, []))
+    }
     const marks = node.type === schema.nodes.inline_image ? [] : node.marks.map(mark => 'key' in mark.attrs && !inherited.includes(mark)
       ? mark.type.create({ ...mark.attrs, key: fresh(mark.attrs.key) }) : mark)
     if (node.isText) return node.mark(marks)

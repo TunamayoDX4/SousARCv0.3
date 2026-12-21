@@ -8,6 +8,7 @@ export interface LinkPickerContext {
 export interface LinkSearchProps {
   context?: LinkPickerContext
   hidden: boolean
+  excludeKey?: string
   onSelect: (entry: Entry) => void
 }
 

@@ -1,3 +1,4 @@
+import { invalidExports } from './referenceTargets.ts'
 import type { AnchorRequest } from '../reader/tabs.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { emptyDescriptions } from '../descriptions.ts'
@@ -119,8 +120,9 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
   }
   const descriptionsValid = (!session.descriptionChanged('short_summary') || descriptions.summaryValid)
     && (!session.descriptionChanged('overview_markdown') || descriptions.overviewValid)
+  const broken = useMemo(() => draft?.body ? invalidExports(draft.body) : [], [draft?.body])
   const canSave = !!draft && !state.saving && !conflict &&
-    (state.pending || ((creating || state.dirty) && !!draft.title.trim() && descriptionsValid))
+    (state.pending || (!broken.length && (creating || state.dirty) && !!draft.title.trim() && descriptionsValid))
   async function save() {
     if (!canSave || composing.current) return
     const receipt = await session.save()
@@ -182,11 +184,17 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
       </>}
     </div>}
     {state.phase === 'loading' && <p className="editor-empty" role="status">読み込み中…</p>}
+    {broken.length > 0 && <div className="editor-message" role="alert">
+      輸出「{broken[0].name}」{broken.length > 1 && 'ほか' + (broken.length - 1) + '件'}の範囲が見つかりません。
+      「参照」→「輸出一覧」で範囲を再指定するか、輸出を解除してください。
+    </div>}
     {draft && <RichTextEditor active={active} key={historyId} sessionId={historyId} initialBody={draft.body}
-      linkContext={{ entry: draft.entry, tree }}
+      linkContext={{ entry: draft.entry, tree }} onDocumentLink={link.follow}
+      documentKey={!creating && /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(draft.entry.key)
+        ? draft.entry.key : undefined}
       anchorRequest={state.phase === 'ready' ? anchorRequest : undefined} onAnchorHandled={onAnchorHandled}
       headingLinks={{ canCopy: anchor => !!session.savedHeadingEntry(anchor), copy: copyHeading }}
-      title={draft.title} onChange={body => session.changeBody(body)} onAddBody={session.addBody}>
+      title={draft.title} onChange={session.changeBody} onAddBody={session.addBody}>
       <label className="editor-title-field"><span>タイトル</span>
         <input type="text" aria-label="文書タイトル" value={draft.title}
           onChange={event => session.changeTitle(event.target.value)} />

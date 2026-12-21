@@ -129,6 +129,10 @@ export const schema = new Schema({
       blockEndCursor: { enabled: true },
       parseDOM: [{ tag: 'pre', preserveWhitespace: 'full', getAttrs: dom => ({ language: dom.dataset.language ?? 'markdown' }) }],
       toDOM: node => ['pre', { 'data-language': node.attrs.language }, ['code', 0]] },
+    // A clipboard fragment has neither a parse rule nor a source identifier.
+    block_reference: { group: 'block', attrs: { key, ref: {} }, atom: true, selectable: true,
+      blockEndCursor: { enabled: true }, createGapCursor: true,
+      toDOM: () => ['div', { contenteditable: 'false' }, '［参照］'], leafText: () => '［参照］' },
     horizontal_rule: { attrs: keyed, group: 'block', selectable: true, leafText: () => '---',
       blockEndCursor: { enabled: true },
       parseDOM: [{ tag: 'hr' }], toDOM: () => ['hr'] },

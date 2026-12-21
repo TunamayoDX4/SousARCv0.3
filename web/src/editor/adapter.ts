@@ -74,16 +74,34 @@ function blockNode(node: BlockNode<true>): PMNode {
         { tableId: metadata.id, description: metadata.description })
     }
     case 'code_block': return n.code_block.create({ key: node.key, language: node.language }, node.text ? schema.text(node.text) : null)
+    case 'block_reference': return n.block_reference.create({ key: node.key, ref: node.ref })
     case 'horizontal_rule': return n.horizontal_rule.create({ key: node.key })
     case 'image': return n.image.create(node)
   }
 }
 
 export function bodyToDoc(body: EditableBody) {
-  if (![9, 10].includes(body.schema_version)) throw new RangeError('Expected SSDF v9 or v10 body')
+  if (![9, 10, 11].includes(body.schema_version)) throw new RangeError('Expected SSDF v9, v10 or v11 body')
   const doc = n.doc.create({ version: body.schema_version, metadata: body.metadata }, sectionNode(body['doc-root'], true))
   if (body.schema_version === 9 && functionPositions(doc).size) throw new RangeError('Function cells require SSDF v10')
+  if (body.schema_version !== 11 && (body.metadata?.exports || referencePositions(doc).size)) {
+    throw new RangeError('Document references require SSDF v11')
+  }
   return doc
+}
+
+const referencesByDoc = new WeakMap<PMNode, ReadonlyMap<string, number>>()
+
+export function referencePositions(doc: PMNode): ReadonlyMap<string, number> {
+  const known = referencesByDoc.get(doc)
+  if (known) return known
+  const positions = new Map<string, number>()
+  doc.descendants((node, pos) => {
+    if (node.type === n.block_reference) positions.set(node.attrs.key, pos)
+    return !node.isTextblock && node.type !== n.table
+  })
+  referencesByDoc.set(doc, positions)
+  return positions
 }
 
 const functionsByDoc = new WeakMap<PMNode, ReadonlyMap<string, number>>()
@@ -191,6 +209,7 @@ function readBlock(node: PMNode): BlockNode<true> {
       }, body: { rows: tableRows } }
     }
     case n.code_block: return { type: 'code_block', key, language: node.attrs.language, text: node.textContent }
+    case n.block_reference: return { type: 'block_reference', key, ref: node.attrs.ref }
     case n.horizontal_rule: return { type: 'horizontal_rule', key }
     case n.image: return { type: 'image', key, ...readImageSettings(node.attrs) }
     default: throw new RangeError('Unexpected SSDF block ' + node.type.name)
@@ -199,6 +218,7 @@ function readBlock(node: PMNode): BlockNode<true> {
 
 export function docToBody(doc: PMNode): EditableBody {
   const metadata: EditableBody['metadata'] | null = doc.attrs.metadata
-  const schema_version = doc.attrs.version === 9 && !functionPositions(doc).size ? 9 : 10
+  const schema_version = doc.attrs.version === 11 || metadata?.exports || referencePositions(doc).size ? 11
+    : doc.attrs.version === 9 && !functionPositions(doc).size ? 9 : 10
   return { schema_version, 'doc-root': readSection(doc.child(0)), ...(metadata !== null && { metadata }) }
 }

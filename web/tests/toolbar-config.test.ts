@@ -45,7 +45,7 @@ test('production basic and table tabs preserve group labels and expose commands 
 
 test('production keytips are tied to tab and command IDs at each level', () => {
   assert.deepEqual(toolbarTabs.flatMap(tab => tab.keys ? [[tab.id, tab.keys]] : []), [
-    ['document', ['d', '0']], ['basic', ['b', '1']], ['insert', ['i', '2']], ['table', ['t', '3']],
+    ['document', ['d', '0']], ['basic', ['b', '1']], ['insert', ['i', '2']], ['references', ['r', '4']], ['table', ['t', '3']],
   ])
   const groups = toolbarTabs.find(tab => tab.id === 'basic')?.groups
   assert.deepEqual(groups?.map(({ keys, commandKeys }) => [keys, commandKeys]), [

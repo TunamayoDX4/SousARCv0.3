@@ -1,7 +1,8 @@
+import { invalidExports } from './referenceTargets.ts'
 import { encodeBase64Url } from '../auth/encoding.ts'
 import { creationDescriptions, emptyDescriptions, type DescriptionInput } from '../descriptions.ts'
 import { ReaderHttpError } from '../reader/api.ts'
-import { currentBody, needsSsdfV9Upgrade, upgradeSsdfV9 } from '../migration/ssdfV9.ts'
+import { currentBody, needsSsdfV9Upgrade, upgradeSsdfV9, writableVersion } from '../migration/ssdfV9.ts'
 import { hasAnchor } from '../reader/linkService.ts'
 import type { EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
 import { openDraftStore, type DraftStore } from './draftStore.ts'
@@ -124,14 +125,18 @@ function changed(draft: StoredDraft, base: StoredDraft, includeDescriptions = tr
       || (draft.overview_markdown ?? '') !== (base.overview_markdown ?? '')))
 }
 
-function rebaseBody(draft: EditableBody | null, base: EditableBody | null, latest: EditableBody | null) {
-  const content = equal(draft, base) ? latest : draft
-  if (!content) return null
-  // A prose edit can conflict with an independent change to authored links.
-  const metadata = equal(content.metadata, base?.metadata) ? latest?.metadata : content.metadata
-  if (equal(metadata, content.metadata)) return content
-  const { metadata: _previous, ...body } = content
-  return { ...body, ...(metadata !== undefined && { metadata }) }
+function afterSave(body: EditableBody, saved?: EditableBody | null): EditableBody {
+  return saved?.schema_version === 11 && body.schema_version !== 11 ? { ...body, schema_version: 11 } : body
+}
+
+function rebaseBody(draft: EditableBody | null, base: EditableBody | null, latest: EditableBody | null): EditableBody | null {
+  if (!draft || equal(draft, base)) return latest
+  const root = equal(draft['doc-root'], base?.['doc-root']) && latest ? latest['doc-root'] : draft['doc-root']
+  const links = equal(draft.metadata?.links, base?.metadata?.links) ? latest?.metadata?.links : draft.metadata?.links
+  const exports = equal(draft.metadata?.exports, base?.metadata?.exports) ? latest?.metadata?.exports : draft.metadata?.exports
+  const metadata = { ...(links && { links }), ...(exports && { exports }) }
+  return { schema_version: latest?.schema_version === 11 ? 11 : draft.schema_version, 'doc-root': root,
+    ...(Object.keys(metadata).length > 0 && { metadata }) }
 }
 
 function normalizedTags(tags: Entry[] = []): Entry[] {
@@ -188,8 +193,8 @@ async function prepareStored(record: StoredSession, services: Dependencies, sign
   try {
     const sent = pending?.command.payload.body
     const migrated = [record.base.body, record.draft.body, pending?.submitted.body, sent]
-      .some(body => body != null && body.schema_version !== 10)
-    const oldRequest = pending && sent != null && sent.schema_version !== 10
+      .some(body => body != null && !writableVersion(body.schema_version))
+    const oldRequest = pending && sent != null && !writableVersion(sent.schema_version)
     const receipt = oldRequest ? await services.api.findReceipt(pending.command, signal) : null
     const latest = receipt && await services.api.load(receipt.entry.key, signal)
     signal.throwIfAborted()
@@ -199,7 +204,7 @@ async function prepareStored(record: StoredSession, services: Dependencies, sign
       const validated = services.validateDraft ? await services.validateDraft(body) : body
       return { ...draft, body: currentBody(validated) }
     }
-    if (sent?.schema_version === 10) await services.validateDraft?.(sent)
+    if (sent && writableVersion(sent.schema_version)) await services.validateDraft?.(sent)
     const [base, draft, submitted] = await Promise.all([
       upgrade(record.base), upgrade(record.draft), pending && upgrade(pending.submitted),
     ])
@@ -471,7 +476,20 @@ export class EditorSession {
   descriptionChanged(field: keyof DescriptionInput) {
     return this.state.draft?.[field] !== this.base?.[field]
   }
-  changeBody = (body: EditableBody) => this.update({ body: currentBody(body) })
+  changeBody = (body: EditableBody, undoFirstExport = false) => {
+    // Omission inherits each field independently. A history step can predate
+    // the first export, even while the request containing it is in flight.
+    const saved = this.pendingSave?.submitted.body ?? this.base?.body
+    const previous = this.state.draft?.body?.metadata
+    const links = body.metadata?.links ?? previous?.links
+    const exports = undoFirstExport ? (saved?.metadata?.exports ? [] : undefined)
+      : body.metadata?.exports ?? previous?.exports
+    const next = afterSave(currentBody(body), saved)
+    if (links || exports) {
+      this.update({ body: { ...next, schema_version: exports ? 11 : next.schema_version,
+        metadata: { ...(links && { links }), ...(exports && { exports }) } } })
+    } else this.update({ body: next })
+  }
   changeTag = (tag: Entry, assigned: boolean) => {
     const draft = this.state.draft
     if (!draft || draft.mode !== 'update' || draft.entry.kind === 'tag' || tag.kind !== 'tag') return
@@ -514,6 +532,12 @@ export class EditorSession {
   }
 
   private prepare(draft: EditorDraft): PendingSave {
+    if (draft.body && invalidExports(draft.body).length) {
+      throw new EditorInputError('「参照」→「輸出一覧」で消えた範囲を再指定するか、輸出を解除してください。')
+    }
+    if (draft.body && this.base?.body?.schema_version === 11 && draft.body.schema_version !== 11) {
+      throw new EditorInputError('以前の形式の本文で v11 の本文を上書きできません。')
+    }
     if (!draft.title.trim()) throw new EditorInputError('タイトルを入力してください。')
     if (draft.mode === 'create') {
       if (!draft.body) throw new EditorInputError('本文を追加してください。')
@@ -590,7 +614,7 @@ export class EditorSession {
     const draft = {
       ...this.base,
       title: current.title === submitted.title ? this.base.title : current.title,
-      body: equal(current.body, submitted.body) ? this.base.body : current.body,
+      body: equal(current.body, submitted.body) ? this.base.body : current.body && afterSave(current.body, this.base.body),
       short_summary: current.short_summary === submitted.short_summary ? this.base.short_summary : current.short_summary,
       overview_markdown: current.overview_markdown === submitted.overview_markdown ? this.base.overview_markdown : current.overview_markdown,
       tags: mergeTags(current.tags, submitted.tags, this.base.tags),
@@ -652,6 +676,11 @@ export class EditorSession {
   rebaseConflict = () => {
     const { draft, conflict, saving } = this.state
     if (!conflict || !draft || !this.base || saving) return
+    if (conflict.body?.schema_version === 11 && draft.body?.schema_version !== 11 &&
+        !equal(draft.body?.['doc-root'], this.base.body?.['doc-root'])) {
+      this.publish({ problem: '以前の形式の下書きで v11 の本文を上書きできません。必要な箇所をコピーしてから最新版を使用してください。' })
+      return
+    }
     const latest = fromSnapshot(conflict)
     const rebased = {
       ...latest,

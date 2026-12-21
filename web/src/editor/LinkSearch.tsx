@@ -53,7 +53,7 @@ function useLinkSearchResults(input: SearchInput | undefined, hidden: boolean) {
   return { result: current?.result, error: current?.error, pending: !!request && !current, retry: () => setAttempt(value => value + 1) }
 }
 
-export function LinkSearch({ context, hidden, onSelect }: LinkSearchProps) {
+export function LinkSearch({ context, hidden, onSelect, excludeKey }: LinkSearchProps) {
   const [scopeChoice, setScopeChoice] = useState<SearchDraft['scope']>()
   const [browseWorkshop, setBrowseWorkshop] = useState('')
   const [query, setQuery] = useState('')
@@ -104,10 +104,10 @@ export function LinkSearch({ context, hidden, onSelect }: LinkSearchProps) {
   const search = useLinkSearchResults(prepared.input, hidden)
   const rows = useMemo(() => {
     if (composing || !kinds.length) return []
-    if (term) return search.result ? searchLinkCandidates(search.result.hits) : []
-    if (scopeReady && browsingTree && tree) return browseLinkCandidates(tree, kinds, scope === 'book' ? book ?? undefined : undefined)
-    return []
-  }, [composing, kinds, term, search.result, scopeReady, browsingTree, tree, scope, book])
+    const candidates = term ? (search.result ? searchLinkCandidates(search.result.hits) : [])
+      : scopeReady && browsingTree && tree ? browseLinkCandidates(tree, kinds, scope === 'book' ? book ?? undefined : undefined) : []
+    return excludeKey ? candidates.filter(row => row.entry.key !== excludeKey) : candidates
+  }, [composing, kinds, term, search.result, scopeReady, browsingTree, tree, scope, book, excludeKey])
 
   useLayoutEffect(() => {
     if (hidden) return

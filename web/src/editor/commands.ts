@@ -84,7 +84,7 @@ export const quoteCommand: Command = (state, dispatch) => {
   return true
 }
 
-function insertionPoint(state: EditorState) {
+export function insertionPoint(state: EditorState) {
   const { $from } = state.selection
   const table = ancestor($from, 'table')
   if (table) return { from: table.pos + table.node.nodeSize, to: table.pos + table.node.nodeSize }

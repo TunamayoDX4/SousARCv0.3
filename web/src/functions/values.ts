@@ -22,7 +22,7 @@ export function tablesIn<K extends boolean>(body: DocumentBody<K>) {
 }
 
 export function containsFormulas(body: DocumentBody<boolean>) {
-  return body.schema_version === 10 && tablesIn(body).some(table =>
+  return body.schema_version >= 10 && tablesIn(body).some(table =>
     table.body.rows.some(row => row.cols.some(cell => cell.type === 'function_cell')))
 }
 

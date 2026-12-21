@@ -1,3 +1,5 @@
+import { selectedReference, type ReferenceAction } from './referenceActions.ts'
+import { referenceLabels } from './referenceTargets.ts'
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { TextSelection, type Command, type EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
@@ -75,9 +77,11 @@ function navigateControls(event: KeyboardEvent, controls: ToolbarControl[]) {
   return next
 }
 
-export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext, openFormat, openImage, openFormula }: {
+export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext, openFormat, openImage, openFormula, onReference, canOpenSource }: {
   state?: EditorState; view?: EditorView; title: string; settings: ReactNode; children: ReactNode; revealBody?: boolean
   active: boolean; linkContext?: LinkPickerContext; openFormat: OpenFormat; openImage: OpenImage
+  onReference?: (action: ReferenceAction) => void
+  canOpenSource?: boolean
   openFormula?: (request: FunctionRequest) => void
 }) {
   const id = useId()
@@ -98,6 +102,7 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
   const commandStrip = useRef<HTMLDivElement>(null)
   const issues = useMemo(() => state ? invalidToolbarLinks(state.doc) : [], [state?.doc])
 
+  const reference = state && selectedReference(state)
   const table = state && selectedTable(state)
   const enabled = (tab: ToolbarTab) => !tab.when || !!table
   const selectedTab = toolbarTabs.find(tab => tab.id === selectedId && enabled(tab)) ?? lastOrdinary.current
@@ -395,6 +400,11 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
         case 'link': return !!link?.canApply
         case 'format': return !!formats[index]?.enabled
         case 'image': return canInsertImage(state)
+        case 'reference':
+          if (!onReference) return false
+          if (control.action === 'open') return !!reference && canOpenSource
+          if (['edit', 'refresh', 'remove'].includes(control.action)) return !!reference
+          return true
         case 'formula': {
           const target = functionTarget(state)
           return !!openFormula && !!target && (target.source !== undefined) === control.edit
@@ -451,7 +461,8 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
       return <ToolbarHint key={key} hint={hint} keys={keytips}>
         <button {...props} type="button" aria-pressed={pressed}
           className={control.kind === 'command' && control.symbol ? 'richtext-command-symbol' : undefined}
-          aria-haspopup={control.kind !== 'command' ? 'dialog' : undefined}
+          aria-haspopup={control.kind === 'command' ||
+            (control.kind === 'reference' && ['open', 'refresh'].includes(control.action)) ? undefined : 'dialog'}
           onMouseDown={event => event.preventDefault()}
           onClick={() => {
             if (control.kind === 'command') run(control.command)
@@ -459,6 +470,7 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
             else if (control.kind === 'image') {
               if (view) openImage({ state: view.state, action: 'insert' })
             }
+            else if (control.kind === 'reference') onReference?.(control.action)
             else if (control.kind === 'formula') {
               const target = view && functionTarget(view.state)
               if (target) openFormula?.(target)
@@ -488,7 +500,9 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
           <div className="richtext-toolbar-group-controls">
             {group.commands.map((_, index) => renderControl(start + index, group))}
           </div>
-          <span id={labelId} className="richtext-toolbar-group-label">{group.label}</span>
+          <span id={labelId} className="richtext-toolbar-group-label">
+            {reference && group.commands.includes('reference-edit') ? referenceLabels[reference.ref.kind] + 'を選択中' : group.label}
+          </span>
           {keytipMode?.kind === 'groups' && keytipMode.tab === tab && <ToolbarKeytip keys={group.keys} />}
         </div>
       }) : controls.map((_, index) => renderControl(index))}

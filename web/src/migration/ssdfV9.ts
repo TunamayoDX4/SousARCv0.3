@@ -25,13 +25,17 @@ function containsLegacyCell(value: unknown): boolean {
 /** Identify bodies that need conversion, including the experimental v9 cell format. */
 export function needsSsdfV9Upgrade(value: unknown): boolean {
   if (value === null || value === undefined) return false
-  if (isRecord(value) && value.schema_version === 10) return false
+  if (isRecord(value) && writableVersion(value.schema_version)) return false
   return !isRecord(value) || value.schema_version !== 9 || containsLegacyCell(value['doc-root'])
 }
 
-// v10 only adds a cell variant. A validated v9 document needs no tree rewrite.
+export function writableVersion(version: unknown) {
+  return version === 10 || version === 11
+}
+
+// Keep ordinary writes on v10 until references are used.
 export function currentBody(body: EditableBody): EditableBody {
-  if (body.schema_version === 10) return body
+  if (writableVersion(body.schema_version)) return body
   if (body.schema_version !== 9) throw new RangeError('Unsupported SSDF version')
   return { ...body, schema_version: 10 }
 }
