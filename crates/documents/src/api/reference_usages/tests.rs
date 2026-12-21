@@ -513,7 +513,9 @@ async fn pages_span_books_and_store_scan_boundaries() {
       )
     })
     .collect();
-  for (pair, book) in actual.chunks_exact(2).zip(books) {
+  let (pairs, rest) = actual.as_chunks::<2>();
+  assert!(rest.is_empty());
+  for (&pair, book) in pairs.iter().zip(books) {
     let key = book.to_string();
     assert_eq!(
       pair,

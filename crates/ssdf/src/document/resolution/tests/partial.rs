@@ -395,3 +395,28 @@ fn an_inner_copy_of_a_remote_image_keeps_the_authorized_handle()
     );
   }
 }
+
+#[test]
+fn nested_formula_dependencies_use_one_bounded_path() {
+  let make = |n| {
+    let mut table = calculation_table(cell_read(15, n + 1, 35));
+    let cols =
+      table["body"]["rows"][0]["cols"].as_array_mut().unwrap();
+    cols.truncate(2);
+    for i in 1..16 {
+      cols.push(json!({"type":"function_cell","key":key(20+i),"formula":{"language_version":1,
+        "source":format!("cell_ref(self, 0, {i}).number() + 1")}}));
+    }
+    body(vec![table])
+  };
+  let mut reader = Resolver::new(id(1), "A".into(), make(1));
+  let mut supplied = 1;
+  while let Some(dep) = reader.needed().first() {
+    supplied += 1;
+    assert_eq!(*dep, id(supplied));
+    assert!(supplied <= 17);
+    provide(&mut reader, supplied, make(supplied));
+  }
+  let view = reader.finish().unwrap();
+  assert!(view.limited());
+}
