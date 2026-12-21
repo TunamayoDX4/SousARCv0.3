@@ -1,5 +1,23 @@
 # Orca Run 台帳
 
+<a id="reference-review"></a>
+## 文書参照の並行レビューと修正（2026年12月21日）
+
+Run `run_79257b96ab51`。親が再現条件を整理し、共通の解決器に出力の種類と残量を指定する API を先に追加した。子の起動応答 5 件は指定値・実効値とも `codex`、モデル・推論強度の欄はどちらも `null`（既定値、具体名は未報告）。各子はローカルの別スレッド、別 Worktree で作業した。Worktree ID は `ad7a6911-a6fc-4ba9-bcdf-7c045e2e8410::/work/orca/workspaces/sousarc-v0.3/` に表の名前を続けたもの。
+
+1. 前回の実装と検証記録の統合後 `090637e37024eb1ebe078288f9a18cd85e2bb10f`
+2. 出力ごとに必要な依存先を選び、検索位置と表示用の画像キーを分離した後 `de17ff3c17764cf31bf7fe20ea798f90895ed267`
+
+| 担当・子 Worktree | Task / Dispatch | 基点 | 子の受入版 | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| 輸出の競合解決 `rev-editor-7925` | `task_faf84da21372` / `ctx_6189afbb5d98` | 1 | `3f81de7c6f166fe35b2842884c10e43302ab1bc3` | `455c4deebcba10a19cf9da620e9522ef66e5757e` |
+| 目次の除外と原文セルの検索 `rev-search-7925` | `task_74ce8adb0ab9` / `ctx_3a49e9cbac98` | 2 | `b039072d9f0317a9a03c7310d745cb031b4455ae` | `3ab3834cbb9cc9b27f2d475117acddec9fc4bbe4` |
+| 参照失効と原文の再利用 `rev-web-7925` | `task_4cde92e34204` / `ctx_dff3a745039e` | 1 | `73e100c01b6c4486a994601d84b00c92543bcef8` | `0bd02ed4282e9a469a0b2875d017a9c52fb88555` |
+| 生成サイズ・深さ・循環の判定 `rev-engine-7925` | `task_3bcffb1d360e` / `ctx_f9b7c71f99ba` | 2 | `c7c9e275e37493210f5f2096c204defe152a8132` | `f5bc831d08b78f25ff62ff28733313d821ab9cc9` |
+| REST・MCP の取得上限と折りたたみ `rev-server-7925` | `task_e450894a8ba6` / `ctx_fae328b4f314` | 2 | `3edba19a0007f2f59598c66540300e4bbd702f31` | `41bfe760b272062433026d060603c5403d9dae77` |
+
+親は[プレビュー](../../web/src/reader/DocumentContent.tsx#L9)の評価範囲（`3c08ebc`）、[REST・MCP の比較試験](../../web/tests/e2e/external-api.spec.ts#L980)（`6ed40bf`）、[閲覧時の一括取得](../../crates/documents/src/api/reference_sources.rs#L217)（`aff1c0b`）を担当した。子の地図のコミットは取り込まず、親で統合後のソースから再生成した（`907ed35`）。[発見した問題と統合検証](verification.md#reference-review)
+
 <a id="document-references"></a>
 ## 文書参照・目次・スニペット（2026年12月21日）
 

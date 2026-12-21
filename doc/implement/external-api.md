@@ -59,6 +59,7 @@ MCP では `tools/call` の `params` を次のように指定します。`handle
 ```
 
 - Markdown では輸入・取寄の本文を挿入位置にそのまま差し込みます。目次は見出しへの階層リンク、スニペットは出典付きの抜粋、関数セルは計算結果になります。
+- 展開した `annotated` では、既定で折りたたみの中身を省きます。その中だけにある参照は取得せず、出典や診断にも含めません。文書全体で `expand_collapses=true` を指定すると、折りたたみ内も展開します。[REST と MCP の比較試験](../../web/tests/e2e/external-api.spec.ts#L980)
 - `annotated` では展開した本文に加え、`sources` に `node_handle`、`document`、`title`、任意の `anchor`、`diagnostics` に `node_handle` と `issue` が入ります。取得不能な文書の題名や ID は出典に含まれません。画像リンクの発行には元文書と画像の権限が必要です。`images=links` で返る `uri`・`stored_uri` は元文書のハンドル、版、画像位置を含みます。展開先の `node_handle` は表示用なので、取得には応答内の URI をそのまま使います。
 - 元文書は利用者とトークンの両方が読める範囲に限ります。途中で版が変わると HTTP 409（`revision_conflict`）になります。古い結果を捨て、文書全体を取得し直してください。
 - 節、ノード、メタデータ、HTML、平文、JSON、SSDF、書き込みへの展開指定は HTTP 400 になります。展開後の一時的なキーは編集に使えません。編集には原文のキーを使ってください。

@@ -22,7 +22,9 @@
 
 範囲はヒットする文書を絞る。利用者と委任の両方が読める元文書は、範囲の外にあっても展開できる。上の例で検索範囲を A にすると、結果には A 内の文書だけが並ぶ。トークン自体が A 限定なら B の語は使わない。
 
-参照内の一致は[利用側の本文に対応付ける](../../crates/ssdf/src/document/resolution/project.rs#L40)。`anchor` は利用側の節、`reference_key` は参照ブロックのキー、`snippet` は一致した部分の抜粋。閲覧画面と編集画面で結果を開くと、折りたたまれた祖先を開いて挿入位置へ移動する。`table` だけの検索は利用側の表のメタデータが対象になる。
+参照内の一致は[利用側の本文に対応付ける](../../crates/ssdf/src/document/resolution/project.rs#L49)。`anchor` は利用側の節、`reference_key` は参照ブロックのキー、`snippet` は一致した部分の抜粋。閲覧画面と編集画面で結果を開くと、折りたたまれた祖先を開いて挿入位置へ移動する。`table` だけの検索は利用側の表のメタデータが対象になる。
+
+[目次を作るためだけに必要な別文書](../../crates/documents/src/tests_search_resolved.rs#L200)は、展開検索で読み込まない。輸入した節に目次が含まれていても同じ扱いになる。関数セルが `.inner()` で画像を含む内容を複製し、その画像の代替テキストなどが一致した場合、[原文で取得できる関数セルのキー](../../crates/documents/src/tests_search_resolved.rs#L313)を返す。画像を表示するための権限は画像の出所で確認する。
 
 [検索用本文の組み立て](../../crates/documents/src/search/projection/bodies.rs#L144)では、同一要求の中で参照先の原文を共有する。[上限](../../crates/documents/src/search/projection.rs#L20)は 2,048 件の訪問、16,384 断片、本文ごとに 1 MiB、全体で最大 8 MiB。参照の展開上限や検索予算に達したときは `incomplete: true` で打ち切る。部分的に読めた文書を否定条件の一致にしない。範囲を狭めて再検索できる。
 

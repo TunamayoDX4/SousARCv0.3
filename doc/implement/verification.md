@@ -1,5 +1,47 @@
 # Web版の検証結果
 
+<a id="reference-review"></a>
+## 文書参照のレビューと再検証（2026年12月21日）
+
+調査開始時点は `090637e`。修正後の製品コードは `aff1c0b`、コード地図を含めて両サーバーと Web をビルドした版は `907ed35`。[使い方](document-references.md) ・ [並行作業の記録](orca.md#reference-review) ・ [転送量と上限](reference-cost.md#レビュー後の再計測)
+
+### 発見した問題と対応
+
+| 問題と再現条件 | 修正と確認 |
+| --- | --- |
+| 同時編集で別の輸出の追加・改名が消える、または解除が取り消される | [輸出 ID ごとに三者比較](../../web/src/editor/session.ts#L142)し、異なる変更がぶつかった ID だけ選択を求める。[競合後に再保存・再読込](../../web/tests/e2e/reference-conflict.spec.ts#L59)して結果を確認。 |
+| 輸出のプレビューで、範囲外の表を使う式に「参照先の表がありません」と出る。節の中の輸入も見えない | [文書全体で評価して選択範囲だけを描く](../../web/src/reader/DocumentContent.tsx#L9)。[表の計算結果 49 と節内の輸入](../../web/tests/e2e/reference-editor.spec.ts#L84)を確認。 |
+| 変更ダイアログで閲覧を拒否されても、背後の参照に題名や本文が残る | [版の変更・閲覧拒否を同じ画面内で伝達](../../web/src/references/client.ts#L75)。[依存する表示と候補の破棄](../../web/tests/e2e/reference-lifecycle.spec.ts#L99)、後着応答の拒否、再取得を確認。 |
+| スニペットの検索語を 1 文字変更すると、原文の取得回数が増える | 同じ文書を選択中は Worker を保持する。[変換確定と行数変更](../../web/tests/e2e/reference-lifecycle.spec.ts#L114)では版を照合し、本文を取り直さない。 |
+| 多数の目次・抜粋で表示キー、見出し一覧や出典が出力量に入らない | [生成後のサイズで計量](../../crates/ssdf/src/document/resolution/project.rs#L553)。[16 MiB の上限](reference-cost.md#上限付近での確認)と、失敗した枝の後にも小さな参照を表示できることを確認。 |
+| A → B → C の参照で、C が B の見出しだけを抜粋しても循環と判定する | [本文をたどるかを区別](../../crates/ssdf/src/document/resolution.rs#L370)。[見出しは成功し、本文を再帰する枝は停止](../../crates/ssdf/src/document/resolution/tests.rs#L849)。 |
+| 同じ引用の入れ子でも WASM とサーバーで深さの判定が 1 段ずれる | ルート節直下を 1 段目にそろえ、[構造の深さ 48 で成功、49 で制限](../../crates/ssdf/src/document/resolution/tests.rs#L891)。 |
+| 展開検索で目次のためだけに 1 MiB 超の文書を取得し、利用側の一致を失う | [検索専用の出力指定](../../crates/documents/src/search/projection/bodies.rs#L181)で目次を探索から外す。[直下・入れ子とも取得 0 回、検索完了](../../crates/documents/src/tests_search_resolved.rs#L200)。 |
+| 関数セルが複製した画像の検索結果に、原文から取得できない表示用キーが入る | [検索位置と画像の出所を分離](../../crates/ssdf/src/document/resolution/project.rs#L49)。[検索結果のキーで原文のセルを取得](../../crates/documents/src/tests_search_resolved.rs#L313)できることを確認。 |
+| 展開した annotated で折りたたみ内の本文を省いても、出典・診断が残る | [出力条件を依存探索の前に指定](../../crates/content/src/external/resolution.rs#L14)。[REST・MCP で開閉の両条件](../../web/tests/e2e/external-api.spec.ts#L980)を比較した。 |
+| サーバー側の外部取得で、残量を超えた文書も転送してから破棄していた | [版と残量を指定する依存先専用の読み取り](../../crates/content/src/external/snapshot.rs#L145)を追加。[9 MiB の文書 4 件を含む試験](../../crates/content/src/external/tests/resolution/budget.rs#L89)で、キャッシュの有無によらず後続の小さな文書を取得できた。 |
+| ブラウザーの一括取得が 413 になると、小さな文書まで表示できない | [残量指定時は文書ごとに超過を返す](../../crates/documents/src/api/reference_sources.rs#L215)。[容量超過と閲覧拒否の区別](../../web/tests/e2e/reference-lifecycle.spec.ts#L87)と、[同じ要求の他の文書の表示](../../web/tests/e2e/document-references.spec.ts#L133)を確認。 |
+
+### 二冊の本で試す
+
+1. 「設定資料集」の「人物設定」に水先案内人の名前を記し、節を「案内人の紹介」として輸出する。「物語本編」の第一章に自文書の目次とその輸入を挿入する。
+2. 第二章に「港の地図帳」の目次、別の表を使って計算する点検表の取寄、見出し検索語「岬 白灯台」のスニペットを挿入する。灯油缶は 24 本、荷札は 49 枚。本文には参照の指定だけが残る。
+3. 原文の人名を一時的に変えて「再取得」を押す。第一章の保存内容は同一で、画面の名前が変わる。原文を戻してもう一度「再取得」を押す。目次・元文書・出典からの移動と挿入位置への復帰も確認する。
+4. 「物語本編」で「青葉」を部分一致で検索する。通常は 0 件、展開時は第一章だけ。「設定資料集」では原文の式 `12 * 2` が通常検索で、表示値 `24` が展開検索で見つかる。「物語本編」の `24` は展開時に第二章だけが該当する。
+5. REST と MCP で原文、展開した Markdown、出典と診断を伴う annotated を比較する。「物語本編」限定の読取権限では設定資料の本文・題名・識別子を出さない。確認用トークンを失効し、再要求が 401 になることを確かめる。
+
+### 統合後の確認
+
+| 対象 | 実行結果 |
+| --- | --- |
+| Rust | `cargo test --workspace --locked --offline --no-fail-fast` で 789 件成功。既定で除外される 16 件のうち、PostgreSQL 11 件、S3 互換ストレージ 1 件、実辞書 3 件を個別に実行して全件成功。残る [通知の子プロセス](../../crates/documents/src/hooks/tests/process.rs) は再起動試験から起動した。整形と全ターゲットの Clippy も成功。 |
+| Web・WASM | `npm --prefix web test` で 659 件成功。型検査と、実辞書の有無を変えた [Book 内検索](../../web/tests/book-search.browser.ts) も成功した。`cargo xtask test-wasm` で SSDF v11 の輸出・参照を含む Rust → WASM → ProseMirror → WASM の往復と保存要求のバイト一致を確認した。 |
+| ブラウザー | `npm --prefix web run test:e2e` を保存先ごとに 3 ワーカーで実行。PostgreSQL 348 件、Fjall は再試行を含め 349 件の成功を試験名で照合した。公開 URL が必要な [OAuth CIMD](../../web/tests/e2e/oauth-cimd.spec.ts#L11) 4 件と、[Fjall 専用の文書リンク試験](../../web/tests/e2e/document-links.spec.ts#L194)の PostgreSQL 側 1 件を除外した。 |
+| 配備用成果物 | 両サーバーと Web の署名・ハッシュ・権限、SSDF v11 の一致を確認した。原文の一括取得、版照合、REST の展開、展開検索を [同じデータで計測](reference-cost.md#レビュー後の再計測)した。 |
+| 二冊の本 | 上の手順を隔離した PostgreSQL と Chromium で実行。保存した鍵で再ログインし、本文の表示・再取得、通常検索と展開検索、REST と MCP の結果を照合した。幅 390px と 768px では目次・取寄した表・抜粋までスクロールし、参照タブからスニペットの条件変更、プレビューとキャンセルを確認した。 |
+
+Fjall の初回は [タグ付き Book の転送](../../web/tests/e2e/document-transfer.spec.ts#L206)で、転送先の作成画面が「処理中」のまま 5 秒を超えた。原因は特定できなかった。判定を変えずに単独で 3 回と、全件の再実行で成功した。再実行中にローカルの S3 互換サービスが停止し、[画像の登録試験](../../web/tests/e2e/images.spec.ts#L247) 1 件が失敗した。サービスと試験用バケットを作り直して同じ試験の成功を確認した。
+
 <a id="document-references"></a>
 ## 文書参照・目次・スニペットと SSDF v11（2026年12月21日）
 
