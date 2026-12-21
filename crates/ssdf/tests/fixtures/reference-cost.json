@@ -1,0 +1,35 @@
+{
+  "schema_version": 11,
+  "metadata": { "exports": [
+    { "id": "01900123-4567-7000-8000-000000000099", "name": "拠点", "target": { "kind": "section", "key": "Q000000011A" } }
+  ] },
+  "doc-root": {
+    "type": "section", "anchor": "Q000000010A", "heading": { "level": 1, "title": "北部" },
+    "children": [
+      {
+        "type": "section", "anchor": "Q000000011A", "heading": { "level": 2, "title": "港" },
+        "children": [
+          { "type": "paragraph", "key": "Q000000012A", "children": [{ "type": "text", "key": "Q000000013A", "text": "隊長は青葉" }] }
+        ]
+      },
+      {
+        "type": "table",
+        "header": { "metadata": { "key": "cargo00000A" }, "settings": {} },
+        "body": { "rows": [
+          { "type": "table_row", "key": "cargoRow00A", "cols": [
+            { "type": "table_cell", "key": "cargoCell0A", "children": [{ "type": "text", "key": "cargoText0A", "text": "24" }] }
+          ] }
+        ] }
+      },
+      {
+        "type": "table",
+        "header": { "metadata": { "key": "total00000A" }, "settings": {} },
+        "body": { "rows": [
+          { "type": "table_row", "key": "totalRow00A", "cols": [
+            { "type": "function_cell", "key": "totalCell0A", "formula": { "language_version": 1, "source": "cell_ref(table(\"cargo00000A\"), 0, 0).number() * 2 + 1" } }
+          ] }
+        ] }
+      }
+    ]
+  }
+}
