@@ -118,9 +118,11 @@ export function lineTarget(body: EditableBody, parent: string, at: number): Rang
   const source = layout(body, parent)
   if (!source || !boundary(source.text, at)) return
   const { text } = source
-  const from = at === 0 ? 0 : text.lastIndexOf('\n', at - 1) + 1
-  const next = text.indexOf('\n', at)
-  const to = next < 0 ? text.length : text[next - 1] === '\r' ? next - 1 : next
+  // A caret inside CRLF already failed the grapheme check above.
+  const breaks = '\r\n\u2028\u2029'
+  let from = at, to = at
+  while (from > 0 && !breaks.includes(text[from - 1])) from--
+  while (to < text.length && !breaks.includes(text[to])) to++
   return targetAt(source, parent, from, to)
 }
 
