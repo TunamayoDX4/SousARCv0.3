@@ -43,6 +43,8 @@ for (const schema_version of [11, 12]) test(`v${schema_version} shared reference
 }, async t => {
   const server = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, appType: 'custom', logLevel: 'error',
+    // This virtual entry runs for both schema versions alongside other reader fixtures.
+    cacheDir: 'node_modules/.vite-reference-view',
     server: { host: '127.0.0.1', port: 0, ws: false },
     plugins: [{
       name: 'reference-view-fixture',
