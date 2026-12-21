@@ -421,3 +421,127 @@ fn nested_formula_dependencies_use_one_bounded_path() {
   let view = reader.finish().unwrap();
   assert!(view.limited());
 }
+
+#[test]
+fn copied_row_uses_authored_reference_keys_for_cycles() {
+  // The first reference gets display key 5 in the copy. Key 5 in
+  // the source is a different reference, read through the formula.
+  let mut table = calculation_table(cell_read(15, 2, 13));
+  let cols =
+    table["body"]["rows"][0]["cols"].as_array_mut().unwrap();
+  cols[1]["formula"]["source"] =
+    json!("cell_ref(self, 0, 3).number() + 1");
+  cols.push(json!({"type":"table_cell","key":key(16),"children":[cell_read(5, 2, 14)]}));
+  let row = node(
+    1,
+    json!({"kind":"retrieve","document":id(2),
+    "target":{"kind":"row","table":key(10),"keys":[key(11)]}}),
+  );
+  let view = read(body(vec![row]), body(vec![table.clone()]));
+  assert!(
+    view.diagnostics.is_empty(),
+    "{:?}",
+    view.diagnostics
+  );
+  let md = view.markdown(&Value::Null).unwrap();
+  assert_eq!(md.matches(">16<").count(), 2, "{md}");
+
+  table["body"]["rows"][0]["cols"][3]["children"][0] =
+    cell_read(5, 2, 12);
+  let view = read(
+    body(vec![retrieve(1, 2, "table", 10)]),
+    body(vec![table]),
+  );
+  assert_eq!(view.diagnostics[0].issue, Issue::Cycle);
+}
+
+#[test]
+fn incompatible_inline_import_does_not_follow_the_replacement_block()
+ {
+  let mut data = dataset("24");
+  data["schema_version"] = json!(13);
+  data["doc-root"]["children"][1] =
+    calculation_table(cell_read(15, 3, 14));
+  data["metadata"]["exports"][0]["target"] =
+    json!({"kind":"table","key":key(10)});
+  let mut session = Resolver::new(
+    id(1),
+    String::new(),
+    body(vec![line(import(3))]),
+  );
+  assert_eq!(session.needed(), [id(2)]);
+  provide(
+    &mut session,
+    2,
+    Arc::new(serde_json::from_value(data).unwrap()),
+  );
+  assert_eq!(session.needed(), Vec::<Uuid>::new());
+  let view = session.finish().unwrap();
+  assert_eq!(view.diagnostics[0].issue, Issue::Incompatible);
+}
+
+#[test]
+fn row_snippet_reads_only_visible_cells_and_their_dependencies()
+{
+  let row = node(
+    1,
+    json!({"kind":"snippet","document":id(2),"lines":1,
+    "target":{"kind":"row","table":key(10),"keys":[key(11),key(21)]}}),
+  );
+  let mut table = calculation_table(
+    json!({"type":"text","key":key(15),"text":"4"}),
+  );
+  let rows = table["body"]["rows"].as_array_mut().unwrap();
+  rows[0]["cols"][1]["formula"]["source"] =
+    json!("cell_ref(self, 1, 0).number() + 1");
+  rows.push(json!({"type":"table_row","key":key(21),"cols":[
+    {"type":"table_cell","key":key(22),"children":[cell_read(25, 3, 14)]},
+    {"type":"function_cell","key":key(23),"formula":{"language_version":1,"source":"1 / 0"}},
+    {"type":"table_cell","key":key(24),"children":[cell_read(26, 4, 14)]}
+  ]}));
+  let mut reader =
+    Resolver::new(id(1), String::new(), body(vec![row]));
+  assert_eq!(reader.needed(), [id(2)]);
+  provide(&mut reader, 2, body(vec![table]));
+  assert_eq!(reader.needed(), [id(3)]);
+  provide(
+    &mut reader,
+    3,
+    body(vec![calculation_table(cell_read(15, 5, 14))]),
+  );
+  let view = reader.finish().unwrap();
+  assert!(
+    view.diagnostics.is_empty(),
+    "{:?}",
+    view.diagnostics
+  );
+  assert!(view.formula_failures.is_empty());
+  let md = view.markdown(&Value::Null).unwrap();
+  assert!(md.contains(">16<") && md.contains(">15…<"), "{md}");
+}
+
+#[test]
+fn snippet_does_not_report_a_ninth_column_formula_failure() {
+  let mut table = calculation_table(
+    json!({"type":"text","key":key(15),"text":"4"}),
+  );
+  let cols =
+    table["body"]["rows"][0]["cols"].as_array_mut().unwrap();
+  for i in 0..5 {
+    cols.push(json!({"type":"table_cell","key":key(20+i),"children":[]}));
+  }
+  cols.push(json!({"type":"function_cell","key":key(25),
+    "formula":{"language_version":1,"source":"1 / 0"}}));
+  let snippet = node(
+    1,
+    json!({"kind":"snippet","document":id(2),
+    "target":{"kind":"table","key":key(10)}}),
+  );
+  let view = read(body(vec![snippet]), body(vec![table]));
+  assert!(
+    view.formula_failures.is_empty(),
+    "{:?}",
+    view.formula_failures
+  );
+  assert!(view.diagnostics.is_empty());
+}
