@@ -1,64 +1,148 @@
 //! Numeric statistics over distinct owners in a data rectangle.
-use super::{Bounds, Check, Run, Stat};
-use std::collections::HashSet;
+use super::{Axis, Bounds, Check, Run, Slot, Stat};
+use std::collections::{HashMap, hash_map::Entry};
 
 #[derive(Default)]
-pub(super) struct Summaries {}
+pub(super) struct Summaries {
+  // None marks a scan on the current dependency path. A formula
+  // read by that scan cannot itself depend on the same rectangle.
+  ranges: HashMap<Bounds, Option<Summary>>,
+}
 
-impl Run<'_> {
-  pub(super) fn aggregate(
-    &mut self,
-    bounds: Bounds,
-    stat: Stat,
-    depth: &mut usize,
-  ) -> Check<f64> {
-    let mut seen = HashSet::new();
-    let mut sum = 0.0f64;
-    let mut count = 0usize;
-    let mut filled = 0usize;
-    let mut min = f64::INFINITY;
-    let mut max = f64::NEG_INFINITY;
-    for row in bounds.top..bounds.bottom {
-      self.budget.step(1)?;
-      for col in bounds.left..bounds.right {
-        let slot = self.tables[&bounds.table].data(
-          row,
-          col,
-          &mut self.budget,
-        )?;
-        if !seen.insert(slot.key) {
-          continue;
-        }
-        self.metrics.aggregate_cells += 1;
-        let value = self.dependency(slot, depth)?;
-        if value.has_image(&mut self.budget)?
-          || !value.text(&mut self.budget)?.is_empty()
-        {
-          filled += 1;
-        }
-        if let Some(n) = value.numeric(&mut self.budget)? {
-          sum += n;
-          count += 1;
-          min = min.min(n);
-          max = max.max(n);
-        }
-      }
-    }
+#[derive(Clone, Copy)]
+struct Summary {
+  sum: f64,
+  count: usize,
+  filled: usize,
+  min: f64,
+  max: f64,
+  usage: usize,
+}
+
+impl Summary {
+  fn result(&self, stat: Stat) -> Check<f64> {
+    // An overflowing sum does not invalidate the other statistics.
     let n = match stat {
-      Stat::Count => count as f64,
-      Stat::CountA => filled as f64,
-      Stat::Sum => sum,
-      _ if count == 0 => {
+      Stat::Count => self.count as f64,
+      Stat::CountA => self.filled as f64,
+      Stat::Sum => self.sum,
+      _ if self.count == 0 => {
         return Err("集計できる数値がありません");
       }
-      Stat::Min => min,
-      Stat::Max => max,
-      Stat::Average => sum / count as f64,
+      Stat::Min => self.min,
+      Stat::Max => self.max,
+      Stat::Average => self.sum / self.count as f64,
     };
     if n.is_finite() {
       Ok(n)
     } else {
       Err("計算結果が有限の数値ではありません")
     }
+  }
+}
+
+impl<'a> Run<'a> {
+  pub(super) fn aggregate(
+    &mut self,
+    bounds: Bounds,
+    stat: Stat,
+    depth: &mut usize,
+  ) -> Check<f64> {
+    self.budget.step(1)?;
+    let summary = match self.aggregates.ranges.entry(bounds) {
+      Entry::Occupied(entry) => {
+        let summary =
+          entry.get().ok_or("セル参照が循環しています")?;
+        self.metrics.aggregate_hits += 1;
+        summary
+      }
+      Entry::Vacant(entry) => {
+        self.budget.step(1)?;
+        entry.insert(None);
+        let summary =
+          self.summarize(bounds).inspect_err(|_| {
+            // A shallower caller can retry a depth failure.
+            self.aggregates.ranges.remove(&bounds);
+          })?;
+        self.aggregates.ranges.insert(bounds, Some(summary));
+        summary
+      }
+    };
+    self.reuse_depth(summary.usage, depth)?;
+    summary.result(stat)
+  }
+
+  fn summarize(&mut self, bounds: Bounds) -> Check<Summary> {
+    let mut summary = Summary {
+      sum: 0.0,
+      count: 0,
+      filled: 0,
+      min: f64::INFINITY,
+      max: f64::NEG_INFINITY,
+      usage: 0,
+    };
+    if bounds.left == bounds.right
+      || bounds.top == bounds.bottom
+    {
+      return Ok(summary);
+    }
+
+    // The first row can be covered from above or from the left.
+    // Jump to each owner's right edge, then skip fully covered rows.
+    let mut col = bounds.left;
+    let mut next_row = bounds.bottom;
+    while col < bounds.right {
+      let grid = &self.tables[&bounds.table];
+      let slot =
+        grid.data(bounds.top, col, &mut self.budget)?;
+      col = grid.index(slot, Axis::Column) + slot.width;
+      next_row =
+        next_row.min(grid.index(slot, Axis::Row) + slot.height);
+      self.accumulate(slot, &mut summary)?;
+    }
+
+    // Below that, every owner from a previous row is already
+    // counted. Disjoint spans have sorted left and right edges.
+    for row in next_row..bounds.bottom {
+      self.budget.step(1)?;
+      let grid = &self.tables[&bounds.table];
+      let line = grid.starting_on(row);
+      let start = line.partition_point(|&s| {
+        grid.index(s, Axis::Column) + s.width <= bounds.left
+      });
+      let end = line.partition_point(|&s| {
+        grid.index(s, Axis::Column) < bounds.right
+      });
+      for i in start..end {
+        let slot =
+          self.tables[&bounds.table].starting_on(row)[i];
+        self.accumulate(slot, &mut summary)?;
+      }
+    }
+    Ok(summary)
+  }
+
+  fn accumulate(
+    &mut self,
+    slot: Slot<'a>,
+    summary: &mut Summary,
+  ) -> Check<()> {
+    self.budget.step(1)?;
+    self.metrics.aggregate_cells += 1;
+    let (value, usage) =
+      self.read(slot).map_err(|e| e.message)?;
+    summary.usage = summary.usage.max(usage);
+    if let Some(n) = value.numeric(&mut self.budget)? {
+      summary.sum += n;
+      summary.count += 1;
+      summary.filled += 1;
+      summary.min = summary.min.min(n);
+      summary.max = summary.max.max(n);
+    } else if value.has_image(&mut self.budget)?
+      || !value.text(&mut self.budget)?.is_empty()
+    {
+      summary.filled += 1;
+    }
+    Ok(())
   }
 }
