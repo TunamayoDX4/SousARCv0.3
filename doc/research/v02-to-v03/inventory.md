@@ -2,9 +2,9 @@
 
 本文を読み書きする基本操作、結合表、画像、文書ツリー、検索は既に利用できる。移行時は、[現行の転送画面](../../../web/src/reader/TransferDialog.tsx#L91) が [旧 ZIP を取り込めない](../../../crates/document-archive/src/codec.rs#L273) 点に注意したい。脚注、名前付きの値、言語別の本文、Story は、単純に表示文字列へ変換すると往復編集に必要な情報を失う。まず変換できない要素を列挙して原文を残し、参照先の同一性を確かめてから変換するのがよい。
 
-**133 項目の内訳**　実装済み 34、代替済み 17、部分実装 44、未実装 34（[旧版にあった33項目](README.md#旧版にあった未実装の操作)と新提案の取寄1項目）、移行対象外 1、要確認 3。編集操作を細かく分け、新版で増えた操作も含むため、この件数は旧版との互換率を表さない。
+**133 項目の内訳**　実装済み 36、代替済み 17、部分実装 46、[未実装 30](README.md#旧版にあった未実装の操作)、移行対象外 1、要確認 3。編集操作を細かく分け、新版で増えた操作も含むため、この件数は旧版との互換率を表さない。
 
-**調査範囲**　v0.2 は `e83d23b56a26c438b2436c1d40a625e4568b19c7`、v0.3 初回は `6e05b35e3af79247eeaecec891c95d84185220ad`。2026年12月21日に `848e87286fa1fc5140f3c7384cc675ce72888a04` で[関数セルと関連操作](remaining.md)を見直し、計算セルの編集と現在位置・セル参照の2項目を再分類した。ほかの分野は初回の判定を維持。旧版欄はすべて v0.2 リポジトリ内のパスと行番号。新版欄は v0.3 のソースまたはテストへのリンク。判定の基本は実装とテスト記述の静的照合。[初回と今回の検証記録](verification.md)を別に示す。実際の配備先での動作は未検証。旧版は提供形態や設定で入口が異なる。
+**調査範囲**　v0.2 は `e83d23b56a26c438b2436c1d40a625e4568b19c7`、v0.3 初回は `6e05b35e3af79247eeaecec891c95d84185220ad`。2026年12月21日に `848e87286fa1fc5140f3c7384cc675ce72888a04` で[関数セルと関連操作](remaining.md)を見直し、計算セルの編集と現在位置・セル参照の2項目を再分類した。続いて `1b261e9` で[文書参照](../../implement/document-references.md)の5項目を再判定した。ほかの分野は初回の判定を維持。旧版欄はすべて v0.2 リポジトリ内のパスと行番号。新版欄は v0.3 のソースまたはテストへのリンク。判定の基本は実装とテスト記述の静的照合。[初回と今回の検証記録](verification.md)を別に示す。実際の配備先での動作は未検証。旧版は提供形態や設定で入口が異なる。
 
 **判定の読み方**　実装済みはその操作を確認、部分実装は一部の操作や提供面のみ、代替済みは別の手段で目的を達成できるもの。未実装は該当する型、画面、処理、テストの探索範囲で経路を確認できなかったもの。移行対象外は合意により再現しない動作、要確認は提供条件や互換要件を確定できないもの。管理コマンド、API、変換処理はその提供面で評価し、利用画面の操作と区別した。独立モックは含めない。
 
@@ -80,11 +80,11 @@
 | 操作 | v0.2 の使い方と根拠 | v0.3 の到達点と差 | 判定 | 残りの難易度・依存 → 候補順 |
 |---|---|---|---|---|
 | 本文中の旧式 | 予約した二重波括弧を解析し、コードや予約外は原文表示 `crates/sousarc-document/src/document/tests.rs:52` `crates/sousarc-document/src/document/tests.rs:182` | 行末変換と通常文字の描画に式実行はない [入力](../../../web/src/editor/editorInput.ts#L29) [表示](../../../web/src/reader/DocumentContent.tsx#L45) | 移行対象外 | 小、原文保持に依存 → ① 非実行の試験 |
-| 輸出 | 選択文字に名前を付け取消・再実行 `tests/browser/markdown-directive-completion.spec.js:51` | SSDF に輸出定義は未確認。旧 export 関数は復活させない [メタデータ](../../../crates/ssdf/src/document.rs#L59) | 未実装 | 大、範囲と ID に依存 → ② 参照タブで行・ブロック |
-| 輸入 | reference の候補から輸出を選んで表示 `tests/browser/document-directives.spec.js:11` `crates/sousarc-document/src/document/tests.rs:13` | 通常リンクは移動用。値の追従表示はない [リンク](../../../web/src/reader/DocumentContent.tsx#L23) | 未実装 | 大、輸出 ID と権限に依存 → ② SSDF の輸入 |
-| 取寄に近い操作 | 指定文書をスニペットで掲載。任意の非輸出範囲の同一性維持は旧ディレクティブで未確認 `crates/sousarc-document/src/document/expression.rs:45` | 節やノードを外部 API で読めるが本文に追従挿入する UI はない [節取得](../../../crates/ssdf/src/document/external.rs#L465) [本文](../../../web/src/reader/types.ts#L142) | 未実装 | 大、再識別に依存 → ② 新提案の取寄 |
-| スニペット | 最大行数、改行、見出し表示を選択して独立挿入 `tests/browser/document-directives.spec.js:191` | 本文のブロックに埋込先がない [ブロック](../../../crates/ssdf/src/document.rs#L285) | 未実装 | 大、依存解決と表示制限に依存 → ③ 埋込表示 |
-| 目次の埋込 | 対象と初期展開を指定して再編集 `tests/browser/markdown-directive-completion.spec.js:403` | REST・MCP の見出し索引と選択 UI はあるが、埋込ブロックはない [索引](../../../web/tests/e2e/browsing.spec.ts#L46) [種類](../../../web/src/reader/types.ts#L142) | 部分実装 | 中、節一覧に依存 → ② 参照タブから挿入 |
+| 輸出 | 選択文字に名前を付け取消・再実行 `tests/browser/markdown-directive-completion.spec.js:51` | [参照タブで輸出を追加・改名・解除](../../../web/tests/e2e/reference-editor.spec.ts#L54)。見出し・節・表・連続ブロックに対応 | 部分実装 | 大、文字境界と範囲の再識別 → 行・部分選択 |
+| 輸入 | reference の候補から輸出を選んで表示 `tests/browser/document-directives.spec.js:11` `crates/sousarc-document/src/document/tests.rs:13` | [文書と輸出 ID で追従](../../../web/tests/e2e/document-references.spec.ts#L59)。元を削除すると同名の別定義には接続しない | 部分実装 | 大、部分輸出に依存 → 本文中の選択範囲 |
+| 取寄に近い操作 | 指定文書をスニペットで掲載。任意の非輸出範囲の同一性維持は旧ディレクティブで未確認 `crates/sousarc-document/src/document/expression.rs:45` | [輸出されていないブロックを選択して挿入](../../../web/tests/e2e/reference-editor.spec.ts#L102)。節・表などをキーで追従 | 部分実装 | 大、再識別に依存 → 行・セル・矩形 |
+| スニペット | 最大行数、改行、見出し表示を選択して独立挿入 `tests/browser/document-directives.spec.js:191` | [抜粋条件](../../../web/src/editor/ReferenceDialog.tsx#L48)と[出典付きの表示](../../../crates/ssdf/src/document/resolution/snippet.rs#L158)。文書、見出し、節、表に対応 | 実装済み | 旧式の自動変換は別途検討 |
+| 目次の埋込 | 対象と初期展開を指定して再編集 `tests/browser/markdown-directive-completion.spec.js:403` | [編集中の自文書](../../../web/tests/e2e/reference-editor.spec.ts#L82)・[別文書](../../../web/tests/e2e/document-references.spec.ts#L160)の目次を初期展開レベル付きで挿入・再編集 | 実装済み | 旧形式の自動変換は別途検討 |
 | 逆参照 | 輸出を参照した文書を一覧から開く `tests/browser/export-relations.spec.js:64` | 通常リンクの逆方向探索はある。輸出単位の一覧は未確認 [索引](../../../crates/documents/src/index/links.rs#L334) [周辺関係](../../../web/tests/e2e/external-api-options.spec.ts#L369) | 部分実装 | 中、輸出 ID に依存 → ③ 利用箇所の一覧 |
 | 計算セルの編集 | 計算結果と原文を切り替え、未保存の変更を反映 `tests/browser/markdown-editor-visual.spec.js:39` | [通常・関数の切替と原文復帰](../../../web/src/editor/functionCells.ts#L24)、[下書き・保存・再表示](../../../web/tests/e2e/function-cells.spec.ts#L159)が可能 | 実装済み | 小、式の保持に依存 → ① 置換・履歴・再表示の回帰確認 |
 | 現在位置・セル参照 | 行列番号、見出し、相対・絶対位置、見出し名で値を参照 `crates/sousarc-document/src/document/expression.rs:64` `tests/browser/markdown-directive-completion.spec.js:234` | [位置・行列数・絶対・相対・見出し](../../../crates/ssdf/src/document/formula/parser.rs#L343)に対応。旧 `tblasrowhead` の先頭データ列検索は[先頭列見出しによる行指定](../../../crates/ssdf/src/document/formula/grid.rs#L178)だけでは代替できない | 部分実装 | 中、一意性判定に依存 → ② 重複を拒むデータ列検索 |

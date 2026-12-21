@@ -1,6 +1,18 @@
 # 「参照」タブで文書の一部を再利用する
 
-**現在地**　[実装済みの関数セル](../../implement/function-cells.md)から、同じ文書内の別表を読める。「参照」タブと本文の埋め込みは[単独モック](mock.html)で試せる提案。着手順は[目次・別文書・部分選択](remaining.md#次の実装単位)を参照。
+**現在地**　[本体の「参照」タブ](../../implement/document-references.md)で、見出し・節・表・連続ブロックの輸出・輸入・取寄、目次、スニペットが使える。以下は[単独モック](mock.html)を使った当初案。行・文字・セル単位の指定や参照元の一覧は[後続の作業](remaining.md#文書参照実装後の状況)。
+
+## v0.2 から採用した範囲
+
+v0.2 の参照版は `e83d23b`。下の表の旧版パスはそのリポジトリの `crates/` 以下。v0.3 は実装後の[保存仕様](../../implement/document-references.md#ssdf)と[確認結果](../../implement/verification.md#document-references)に対応する。
+
+| 観点 | v0.2 の根拠 | v0.3 での扱い |
+| --- | --- | --- |
+| 輸出と参照 | `sousarc-document/src/document/expression.rs:84` に `export`・`reference` と短縮形 | [輸出 ID](../../../crates/ssdf/src/document/reference.rs#L18)を文書内で維持する。未輸出のブロックは取寄で指定する。旧式を文字列から自動実行しない。 |
+| 目次 | `sousarc-document/src/document/outline_directive.rs:37` と同 `:312` | 既定の開き方、原文の見出し、Markdown の階層リンクを採用。WYSIWYG で対象と初期展開を変更できる。 |
+| スニペット | `sousarc-document/src/document/snippet.rs:12`、同 `:52`・`:457` | [原文の見出し経路に対する条件](../../../crates/ssdf/src/document/resolution/snippet.rs#L95)と表の表示上限を採用。行アンカーは後続の作業。 |
+| 文書取得 | `sousarc-mcp/src/tests.rs:3072` では省略時に展開し、原文を明示指定 | [通常は原文](../../../crates/content/src/external/tests/resolution.rs#L108)。REST・MCP は要求に応じて文書全体の Markdown・annotated を展開する。 |
+| 検索 | `sousarc-workspace-query/src/search.rs:40` と同 `:71` に解決結果と診断 | [展開指定時](../../../crates/documents/src/search.rs#L377)に限り、表示された語と関数の表示値で利用側を検索する。 |
 
 ## 操作案
 
@@ -64,7 +76,7 @@
 
 ## v0.3 の現状と拡張する箇所
 
-初回調査は `6e05b35`。2026年12月21日に `848e872` の関数セル、閲覧用のキー保持と転送を再確認した。各項の「案」以降は今後の設計。
+初回調査は `6e05b35`。2026年12月21日に `848e872` の関数セル、閲覧用のキー保持と転送を再確認した。この節では当時の「案」を残す。確定した範囲は[冒頭の対応表](#v02-から採用した範囲)を参照。
 
 - **リンクと見出し**　[リンク解決](../../../web/src/reader/linkService.ts#L39)は文書と必要な節・表アンカーを確認し、リンク先とラベルを返す。[見出し選択](../../../web/src/editor/linkOutlineTree.ts#L31)は検索・開閉用で、[同じ見出し名も区別する](../../../web/tests/link-outline.test.ts#L46)。[リンク索引](../../../crates/documents/src/index/links.rs#L146)は本文・明示リンク・概要を別々に記録する。[出現位置のテスト](../../../crates/documents/src/index/tests.rs#L57)と[外部の文書単位の集約](../../../crates/documents/src/external/tests/navigation.rs#L463)では粒度が違う。**案**　依存リンクは参照ノードから導出し、挿入位置と対象を対応づける。明示リンク欄への二重登録や、展開結果の再索引はしない。
 - **範囲**　[節と段落](../../../crates/ssdf/src/document.rs#L285)、[インライン列](../../../crates/ssdf/src/document.rs#L396)、[実セルと結合の空き位置](../../../crates/ssdf/src/document.rs#L533)には構造上の区別がある。[キー検証](../../../crates/ssdf/src/document.rs#L758)と[移動・改題の保存テスト](../../../crates/ssdf/tests/contract.rs#L336)は要素識別の根拠になる。[明示改行](../../../web/src/editor/adapter.ts#L11)はテキストの改行から復元し、[複製](../../../web/src/editor/identity.ts#L133)では新しいキーを付ける。**案**　範囲と結果の種類を SSDF で検証する。要素キーだけで部分文字列の同一性まで保証しない。

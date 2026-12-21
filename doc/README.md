@@ -6,20 +6,20 @@
 
 | 知りたいこと | 調査資料 |
 | --- | --- |
-| 関数セルが入った後、次は何を実装するか | [完了範囲・残作業・依存関係](research/v02-to-v03/remaining.md) ・ [本体で使える関数セル](implement/function-cells.md) ・ [実装後の確認](research/v02-to-v03/verification.md#関数セル実装後の再検証) |
+| 関数セル・文書参照の後、次は何を実装するか | [完了範囲・残作業・依存関係](research/v02-to-v03/remaining.md) ・ [本体で使える関数セル](implement/function-cells.md) ・ [実装後の確認](research/v02-to-v03/verification.md#文書参照実装後の再検証) |
 | v0.2 から何が引き継がれたか | [分野別の比較と難易度](research/v02-to-v03/inventory.md) ・ [着手順と判断理由](research/v02-to-v03/README.md) |
 | セルを関数に切り替えたときの動作と、本文で式を扱う方法 | [旧18種の対応と関数仕様](research/v02-to-v03/functions.md) ・ [単独 HTML モック](research/v02-to-v03/mock.html) |
-| 文書の一部を別の文書に表示する方法 | [輸出・輸入・取寄、スニペット、目次](research/v02-to-v03/references.md) |
+| 文書の一部を別の文書に表示する方法 | [本体での輸出・輸入・取寄、スニペット、目次](implement/document-references.md) ・ [旧版の調査と拡張案](research/v02-to-v03/references.md) |
 | 保存するデータと、表示時に計算するデータ | [SSDF 拡張案](research/v02-to-v03/ssdf.md) ・ [Rust、TS・JS、Luau の比較](research/v02-to-v03/runtime.md) ・ [検証記録](research/v02-to-v03/verification.md) |
 
-この調査のモックは `mock.html` を保存してブラウザーで開けます。架空の文書を使う試作で、未実装の「参照」タブや本文の関数も含みます。既存の GUI モックと調査画面の起動手順は[下の案内](#モックと調査画面を開く)にあります。
+この調査のモックは `mock.html` を保存してブラウザーで開けます。架空の文書を使う試作で、本体で未対応の段落内の部分選択や本文の関数も含みます。既存の GUI モックと調査画面の起動手順は[下の案内](#モックと調査画面を開く)にあります。
 
 ## 分野別の実装資料
 
 | 分野 | 資料 |
 | --- | --- |
 | 文書の作成と管理 | [閲覧と編集](implement/editor.md) ・ [要約と概要](implement/document-descriptions.md) ・ [リンク](implement/document-links.md) ・ [ツリーの選択と移動](implement/tree-selection.md) ・ [ファイル転送とマージ](implement/document-transfer.md) |
-| WYSIWYG と SSDF | [本文編集](implement/wysiwyg-v6.md) ・ [囲み枠と文字装飾](implement/wysiwyg-v7.md) ・ [画像](implement/images.md) ・ [表と v9 移行](implement/table-v9.md) ・ [関数セルと v10 保存](implement/function-cells.md) ・ [ウィンドウ](implement/window-widget.md) |
+| WYSIWYG と SSDF | [本文編集](implement/wysiwyg-v6.md) ・ [囲み枠と文字装飾](implement/wysiwyg-v7.md) ・ [画像](implement/images.md) ・ [表と v9 移行](implement/table-v9.md) ・ [関数セルと v10 保存](implement/function-cells.md) ・ [文書参照と目次](implement/document-references.md) ・ [参照展開の負荷](implement/reference-cost.md) ・ [ウィンドウ](implement/window-widget.md) |
 | 検索と索引 | [検索方式](implement/search.md) ・ [検索辞書](implement/lindera.md) ・ [MCP 検索](implement/search-mcp.md) ・ [文書索引と閲覧セッション](implement/browsing.md) |
 | アカウントと外部連携 | [認証](implement/auth.md) ・ [アカウント設定](implement/account-options.md) ・ [外部 API](implement/external-api.md) ・ [OpenAPI](implement/external-api.openapi.json) ・ [文書と画像の読み取り](implement/document-api-contract.md) ・ [HTTPS 検証](implement/verify-external-api.md) |
 | 起動と配備 | [初回起動](implement/run.md) ・ [設定](implement/config.md) ・ [配備と更新](implement/deploy.md) ・ [配置](implement/deployment-layout.md) ・ [旧環境からの移行](implement/deployment-migration.md) ・ [xtask](implement/xtask-design.md) |

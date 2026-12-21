@@ -23,7 +23,7 @@
 
 版は文書ごとの連番を10進文字列で返す。既存の原本は「0」、最初の作業版は「1」。同一所有者・要求ID・内容の再送には同じ結果を返す。競合はHTTP 409。元の本文を持たない文書のタイトルのみの変更では本文を未登録のまま保つ。読み取りヘッダに can_create_child_page と can_update_document を加える。未対応の古い応答からは書き込み権限を得ない。
 
-既存の SSDF v9 と v10 を読み取る。新規作成と本文保存には関数の有無にかかわらず `schema_version: 10` を使う。タイトルやタグだけの更新では本文を維持する。コードブロックは {type: "code_block", key, language, text}、本文リンクは {type: "link", key, href, children} とする。文字列キーは全ノードで8バイトのBase64URLを使い、節は `anchor`、表は `header.metadata.key` をリンク先として使う。リンク先はHTTP(S)または sarcdoc:<文書UUID>[#<節・表のアンカー>]。既存の表示用WASMと編集用のすべてのキーを保持する変換を用意する。JSのWASM境界は decode("editSnapshot" または "saveReceipt", bytes) と encode_write("create" または "update", value)。サーバーは sousarc_ssdf::decode_named::<T>(bytes) で厳密な名前付き入力を検査する。
+既存の SSDF v9・v10・v11 を読み取る。新規作成と本文保存は `schema_version: 10` を基本とし、[参照ブロックや輸出定義](document-references.md)を使うと v11 に上がる。保存済みの v11 は維持する。タイトルやタグだけの更新では本文を維持する。コードブロックは {type: "code_block", key, language, text}、本文リンクは {type: "link", key, href, children} とする。文字列キーは全ノードで8バイトのBase64URLを使い、節は `anchor`、表は `header.metadata.key` をリンク先として使う。リンク先はHTTP(S)または sarcdoc:<文書UUID>[#<節・表のアンカー>]。既存の表示用WASMと編集用のすべてのキーを保持する変換を用意する。JSのWASM境界は decode("editSnapshot" または "saveReceipt", bytes) と encode_write("create" または "update", value)。サーバーは sousarc_ssdf::decode_named::<T>(bytes) で厳密な名前付き入力を検査する。
 
 インライン書式 `italic`（斜体）、`small`（小字）、`strike`（取り消し線）は `{type, key, children}` でインラインを包む。`emphasis` は傍点、`Mod-i` は斜体の切り替え。
 
@@ -72,7 +72,7 @@ v1〜v3の表はセルの `header` から位置を決める。見出しがなけ
 
 ## 本文編集のリボン
 
-最上段には操作グループと、その右の残り幅の中央に下書きのタイトルを表示する。「文書」「基本」「挿入」「関数」「テーブル編集」はこの順に並び、初期選択は「基本」とする。本文の選択が表内に入ると「テーブル編集」が有効になり、利用者が選ぶまで現在のタブを保つ。表外では「テーブル編集」を無効にし、表を出たときに「テーブル編集」を選んでいた場合だけ直前の通常タブに戻る。
+最上段には操作グループと、その右の残り幅の中央に下書きのタイトルを表示する。「文書」「基本」「挿入」「関数」「参照」「テーブル編集」はこの順に並び、初期選択は「基本」とする。本文の選択が表内に入ると「テーブル編集」が有効になり、利用者が選ぶまで現在のタブを保つ。表外では「テーブル編集」を無効にし、表を出たときに「テーブル編集」を選んでいた場合だけ直前の通常タブに戻る。
 
 `web/src/editor/toolbarTabs.json` の `operations` に操作グループの名前 `label` と、表示順に並べたコマンドIDの配列 `commands` を指定する。既定では `["undo", "redo"]` を指定し、取り消し（←）とやり直し（→）を本文の各タブで使える。「文書」では本文操作が無効になる。配列を空にするとタイトルだけを表示する。
 
@@ -85,7 +85,8 @@ v1〜v3の表はセルの `header` から位置を決める。見出しがなけ
 | `document` | タイトル、タグ、一言要約、概要を表示する設定画面 |
 | `basic` | 「段落」`heading`, `paragraph`／「強調」`italic`, `bold`, `emphasis`／「打消」`small`, `strike`／「リスト」`bullet-list`, `ordered-list`／「引用・リンク」`quote`, `external-link`, `internal-link`／「コード」`inline-code`／「文字装飾」`ruby`, `text_color`, `background_color` |
 | `insert` | 「テーブル」表 `insert-table`／「コード」コードブロック `code-block`／「分割線」水平線 `horizontal-rule`／「枠」`collapse`, `box`／「画像」`image` |
-| `functions` | `commands: []`（空配列） |
+| `functions` | `formula-insert`, `formula-edit`, `formula-restore` |
+| `references` | 「自文書」`reference-export`, `reference-exports`／「取り込み」`reference-import`, `reference-retrieve`／「挿入」`reference-index`, `reference-snippet`／「選択中の参照」`reference-open`, `reference-refresh`, `reference-edit`, `reference-remove` |
 | `table` | 「行」`row-add`, `row-remove`／「列」`col-add`, `col-remove`／「ヘッダ」`header-position`／「セル」`cell-merge`, `cell-split`／「表題」`caption`, `caption-remove` |
 
 よく使うコマンドをまとめるには、`tabs` に次のタブを追加する。コマンドIDは既存のタブや操作グループと重複してもよい。
@@ -230,7 +231,7 @@ Altを押して離すとリボンのキーを表示する。表セルではAlt�
 
 本文コンポーネントRichTextEditorはsessionId、initialBody、onChange(body)を受け、文書ごとのProseMirror状態を持つ。forgetEditorSession(sessionId)で解放する。本文の見かけとCSSは閲覧と共用。CodeMirrorのコードブロックは単一のProseMirror履歴に参加し、language属性の初期値はmarkdown。Markの文字区間とキー付きSSDFの入れ子を往復させ、分割時は前半が元のキーを継承する。編集可能な一時状態も端末下書きに保持し、確定時に検証する。下書きはIndexedDBに利用者・セッション別に保存し、ログアウト時に消去する。
 
-v10で保存結果を確認できない場合は、要求IDと送信内容を保存し、同じ要求を再送する。更新時の送信内容には基準版も含まれる。以前の作成下書きは閉じたタブの候補も含めて親ごとに再開できる。編集中に保存要求を送った後で入力した箇所は次の保存に残す。別のタブで先に更新されていた場合はサーバーの最新版を表示できる。自分が変更した項目をその版に適用して再度保存するか、サーバーの版を採用するかを利用者が選ぶ。本文のない文書は「本文を追加」で初めて本文を持つ。
+v10・v11 で保存結果を確認できない場合は、要求IDと送信内容を保存し、同じ要求を再送する。更新時の送信内容には基準版も含まれる。以前の作成下書きは閉じたタブの候補も含めて親ごとに再開できる。編集中に保存要求を送った後で入力した箇所は次の保存に残す。別のタブで先に更新されていた場合はサーバーの最新版を表示できる。自分が変更した項目をその版に適用して再度保存するか、サーバーの版を採用するかを利用者が選ぶ。本文のない文書は「本文を追加」で初めて本文を持つ。
 
 v1〜v9の本文を含む未確定要求は所有者・対象・要求IDで照合する。確認済みなら作成済みの文書や更新後の内容を読み、後から入力した変更を残す。未受領なら変換した下書きを保持し、再度の保存操作で新しい要求IDを発行する。変換・照合に失敗した場合は元の記録を維持する。
 

@@ -1,5 +1,37 @@
 # Web版の検証結果
 
+<a id="document-references"></a>
+## 文書参照・目次・スニペットと SSDF v11（2026年12月21日）
+
+製品コード `7c50be64d1c4b72966cb111a292863853524ea2c`、転送試験の追加 `86309c717272f7d18689290be975bd4634beb884`。[使い方と仕様](document-references.md) ・ [Orca 分担](orca.md#document-references) ・ [Rust・WASM・HTTPS の負荷](reference-cost.md)
+
+| 対象 | 確認したこと |
+| --- | --- |
+| [保存形式](../../crates/ssdf/src/document/v11_tests.rs)と[編集](../../web/tests/editor-references.test.ts#L50) | v9・v10 の読み取り、v11 の往復、永続キー・明示リンク・輸出の保持、上限、不正な参照、降版拒否。[保存中の取り消しと再送](../../web/tests/editor-session.test.ts#L1263)でも元の要求を維持した。 |
+| [共通の解決器](../../crates/ssdf/src/document/resolution/tests.rs#L50) | 同じ入力で表示用データとサーバー出力を照合。元の表の計算結果、画像の出所、同じ範囲の複数回利用、循環、上限、見出し経路、表と抜粋の省略を確認。長い経路が深さの上限に達しても短い経路では末尾まで読めた。 |
+| [参照タブ](../../web/tests/e2e/reference-editor.spec.ts#L54)と[閲覧画面](../../web/tests/e2e/document-references.spec.ts#L12) | 輸出の追加・変更・解除、輸入・取寄・目次・スニペットの挿入・再編集、キャンセル、取り消し、隣接する参照の選択、元文書の更新・再取得、削除後の同名再作成を確認した。Chromium、Firefox、WebKit で別文書の目次と出典をたどった。 |
+| [原文の取得](../../crates/documents/src/api/reference_sources/tests.rs#L224) | 同じ参照先の読み取りを集約。自文書の見出し変更時に外部取得は増えなかった。閲覧不能と削除は同じ応答。版・権限の変化を検知して古い取得結果を破棄した。 |
+| [転送](../../web/tests/e2e/document-transfer.spec.ts#L367) | Book を別 WorkShop に取り込んだ。プレビュー中の参照 API 呼び出しは 0 件。文書 ID をコピー先に付け替え、輸出 ID・本文キー・関数の式を維持し、取り込み後に新しい参照先から読み直した。 |
+| [検索](../../crates/documents/src/tests_search_resolved.rs#L59)・[REST と MCP](../../web/tests/e2e/external-api.spec.ts#L972) | 別の Book の語は明示展開時に利用側の節と挿入位置でヒットし、委任範囲外の語はヒットしなかった。関数セルは原文検索と表示値検索を区別。Markdown と annotated の本文・出典・診断、[元文書ごとの画像リンクと版の再照合](../../crates/content/src/external/tests/resolution.rs#L235)を確認した。 |
+
+### 実行結果
+
+- `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings` に成功。`cargo test --workspace --locked --offline --no-fail-fast` は **774 件成功**。途中の並列試験では一時実行ファイルの使用中エラーが出たため、`RUST_TEST_THREADS=3` で再実行した。既定の除外 16 件のうち PostgreSQL 11 件、ローカル S3 互換サーバー 1 件、実辞書 3 件を別途実行し、15 件すべて成功した。残る 1 件は[再起動試験から呼ばれる子プロセス](../../crates/documents/src/hooks/tests/process.rs#L17)。
+- `npm --prefix web run typecheck:test` と `npm --prefix web test` で **645 件成功**。Book 検索の Worker は IPADIC あり・なしの 2 条件でネイティブの結果と一致した。`cargo xtask test-wasm` で Rust → WASM → ProseMirror → WASM の往復と保存要求のバイト一致を確認した。
+- `cargo xtask dev-build --release` と `cargo xtask verify` で両サーバーと Web の署名および SSDF 対応版 11 を確認。旧形式の変換処理は必要な下書きの復旧時に読み込む。初期 JavaScript は 506.56 kB から 496.92 kB（gzip 155.81 kB）になった。[OpenAPI](external-api.openapi.json)の 54 スキーマと SSDF の入力例・拒否例を JSON Schema 2020-12 で検証した。
+- Playwright は release 版で、Fjall と PostgreSQL の各構成で 342 件を対象にした。追加の [Book 転送試験](../../web/tests/e2e/document-transfer.spec.ts#L367)を各構成で 1 件ずつ実行し、合計 **681 件成功、失敗 0 件**。ローカルの S3 互換サーバーを使う試験と、[32 MiB の画像 8 件で合計 256 MiB に達する試験](../../web/tests/e2e/image-api.spec.ts#L54)も含む。
+
+| 保存先 | 一式で成功 | 追加の転送試験で成功 | 成功の合計 | スキップ |
+| --- | ---: | ---: | ---: | ---: |
+| Fjall | 340 | 1 | **341** | 2 |
+| PostgreSQL | 339 | 1 | **340** | 3 |
+
+[公開 URL または一時トンネルが必要な OAuth CIMD 試験](../../web/tests/e2e/oauth-cimd.spec.ts#L11)を各構成で 2 件ずつスキップした。PostgreSQL の残り 1 件は [Chromium と Fjall 専用の文書リンク試験](../../web/tests/e2e/document-links.spec.ts#L194)で、Fjall では成功した。
+
+### コード地図
+
+Graphify 0.9.61 で転送試験まで含めて `graphify update .` を実行し、[レポート](../../graphify-out/GRAPH_REPORT.md#summary)とコードを照合した。11,604 ノード、31,801 辺（EXTRACTED 30,155、INFERRED 1,646、AMBIGUOUS 0）、374 コミュニティ。接続先が欠けた辺はない。変更前の `660cfc7` と比べてノードの出所が 36 ファイル増えた。ルートの [Cargo.toml](../../Cargo.toml#L1) は仮想ワークスペースのため抽出ノードが 0 件。CSS など分類外の 54 ファイルは地図から追えない。画面の動作は上記のブラウザー試験で確認した。
+
 <a id="function-cells"></a>
 ## 関数セルと SSDF v10（2026年12月21日）
 

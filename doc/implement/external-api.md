@@ -30,10 +30,10 @@
 | GET /documents/{h}/nodes、GET /documents/{h}/nodes/{n} | JSONの一覧 `{nodes:[…]}`、またはキーを保持したSSDF部分木。一覧で `heading` を指定すると、名前が完全に一致するすべての節と配下のノードを文書順に返す。 |
 | GET /documents/{h}/section | `heading` の完全一致と出現順 `occurrence`（既定1）、または索引が返す `heading_id` で節全体を取得。既定はJSONで、Markdown・HTML・平文・annotatedも指定できる。 |
 | GET /documents/{h}/index | 見出しを文書順に50件ずつ取得。[索引と出力形式](browsing.md#索引と出力形式) |
-| GET /documents/{h}/export | format=markdown（既定）/html/json/text/annotated、part=document（既定）/metadata/node。part=nodeではnodeにキーを指定。annotatedではmetadataを指定できない |
+| GET /documents/{h}/export | format=markdown（既定）/html/json/text/annotated、part=document（既定）/metadata/node。part=nodeではnodeにキーを指定。annotatedではmetadataを指定できない。文書全体の markdown・annotated に `resolution=source`（既定）または `resolved` |
 | GET /documents/{h}/images/{n} | 画像を挿入したノードのキーと文書の版 `revision` を指定。応答は画像本体。`variant=vision`（既定）または `stored`。文書と画像の読み取り権限が必要 |
 | OPTIONS /search | 認証不要。204。Allow: QUERY, OPTIONS と Accept-Query: application/json を返す。 |
-| QUERY /search | 既存SearchRequest。hits[].document_handle、node_hits[].{document_key,document_handle,node_handle,field,snippet,score}、incomplete |
+| QUERY /search | SearchRequest に任意の `resolution` を指定。hits[].document_handle、node_hits[].{document_key,document_handle,node_handle,field,snippet,score}、incomplete |
 | POST /pages | {parent_handle,request_id,id,title,body,…}。CreatePageと同じデータを親のハンドルで指定し、成功時は200でSaveReceiptとdocument_handleを返す。 |
 | PATCH /documents/{h} | 既存UpdateDocumentと同じJSON。request_id、base_revision。戻りはSaveReceipt |
 | POST /documents/{h}/node-reservations | {request_id,count} → {temp_ids:[…],expires_at}。仮IDの期限は15分 |
@@ -43,9 +43,31 @@
 
 外部のWorkshop委任はその工房に所属する文書、Book委任はそのBookに所属する文書を対象にする。Global Tagは工房を持たない。既存のブラウザセッション検索ではログイン利用者の可視集合を使う。読み取り権限を持たない書き込みトークンでも、編集できる対象をURL・UUIDから解決し、ハンドルと編集版を取得できる。
 
-### SSDF v9 と v10 の表
+### 参照と関数セルを展開して読む
 
-全文の取得では `schema_version` が 9 または 10 の本文が返ります。新規作成・本文保存には 10 を使い、全文の書き込みでは全永続キーを指定します。既存の v10 本文を v9 の全文で置換すると 400 を返します。表の構造は[SSDF v9 の表と移行](table-v9.md)を参照してください。
+通常の取得は `resolution=source` です。保存済みの式と参照位置を返し、他の文書は取得しません。`resolution=resolved` は[文書参照](document-references.md)を含む文書全体の `markdown`（既定）と `annotated` に使えます。
+
+```http
+GET /api/v1/external/documents/{h}/export?resolution=resolved&format=markdown
+GET /api/v1/external/sessions/{code}/current/export?resolution=resolved&format=annotated
+```
+
+MCP では `tools/call` の `params` を次のように指定します。`handle` には検索などで得た利用側の文書ハンドルを入れます。
+
+```json
+{"name":"get_document","arguments":{"handle":"…","resolution":"resolved","format":"annotated"}}
+```
+
+- Markdown では輸入・取寄の本文を挿入位置にそのまま差し込みます。目次は見出しへの階層リンク、スニペットは出典付きの抜粋、関数セルは計算結果になります。
+- `annotated` では展開した本文に加え、`sources` に `node_handle`、`document`、`title`、任意の `anchor`、`diagnostics` に `node_handle` と `issue` が入ります。取得不能な文書の題名や ID は出典に含まれません。画像リンクの発行には元文書と画像の権限が必要です。`images=links` で返る `uri`・`stored_uri` は元文書のハンドル、版、画像位置を含みます。展開先の `node_handle` は表示用なので、取得には応答内の URI をそのまま使います。
+- 元文書は利用者とトークンの両方が読める範囲に限ります。途中で版が変わると HTTP 409（`revision_conflict`）になります。古い結果を捨て、文書全体を取得し直してください。
+- 節、ノード、メタデータ、HTML、平文、JSON、SSDF、書き込みへの展開指定は HTTP 400 になります。展開後の一時的なキーは編集に使えません。編集には原文のキーを使ってください。
+
+[検索](search.md#参照を展開して検索)では `QUERY /api/v1/external/search` の JSON 本文または MCP `search` の引数で `"resolution":"resolved"` を指定します。参照内の一致には `hits[].reference_key` が付き、`node_hits[].node_handle` も利用側の挿入位置を指します。
+
+### SSDF v9・v10・v11 の表
+
+全文の取得では `schema_version` が 9・10・11 の本文が返ります。新規作成・本文保存は 10 を基本とし、`metadata.exports` や `block_reference` を使う文書と既存の v11 には 11 を使います。全文の書き込みでは全永続キーを指定します。既存の本文より古い形式の全文で置換すると 400 を返します。表の構造は[SSDF v9 の表と移行](table-v9.md)を参照してください。
 
 ```json
 {
@@ -96,7 +118,7 @@
 
 ### 関数セル
 
-v10 のデータセルに [関数セル](function-cells.md) を置けます。見出しと本文の配置、結合、式の構文や引数の型は保存時に検証します。部分木編集で通常セルを置換する例を示します。
+v10 以降のデータセルに [関数セル](function-cells.md) を置けます。見出しと本文の配置、結合、式の構文や引数の型は保存時に検証します。部分木編集で通常セルを置換する例を示します。
 
 ```json
 {"op":"replace","target":"doubled000A","node":{
@@ -105,7 +127,7 @@ v10 のデータセルに [関数セル](function-cells.md) を置けます。�
 }}
 ```
 
-置換後も対象のキーを維持します。関数セルの子の追加、計算結果の同梱、未対応の言語バージョンは拒否します。文書内の別表には `table("表キー")` を使い、確定済みの `header.metadata.key` を指定してください。本文検索とテキスト・Markdown・HTML 出力には式の原文を使います。
+置換後も対象のキーを維持します。関数セルの子の追加、計算結果の同梱、未対応の言語バージョンは拒否します。文書内の別表には `table("表キー")` を使い、確定済みの `header.metadata.key` を指定してください。既定の本文検索とテキスト・Markdown・HTML 出力には式の原文を使います。
 
 ### 画像を含む本文の編集と出力
 
@@ -117,7 +139,7 @@ v10 のデータセルに [関数セル](function-cells.md) を置けます。�
 
 ### 枠・ルビ・色の保存と出力
 
-SSDF v9 と v10 は `collapse`、`box`、`ruby`、`text_color`、`background_color` に対応します。全文の書き込みでは各要素に文書内で一意の `key` を指定します。例えば段落の `children` に次の要素を入れると「月影」に読みが付きます。
+SSDF v9・v10・v11 は `collapse`、`box`、`ruby`、`text_color`、`background_color` に対応します。全文の書き込みでは各要素に文書内で一意の `key` を指定します。例えば段落の `children` に次の要素を入れると「月影」に読みが付きます。
 
 ```json
 {
@@ -253,7 +275,7 @@ MCPでは `hops` が不正な場合、JSON-RPCエラー `-32602` が返ります
 
 `GET /handles/{h}` は `{handle,expires_at,document:{key,revision,kind,title,id?,summary?,description?,snippet?}}` を返します。同じ `include` が使えます。`expires_at` は利用後の期限（Unix秒）です。MCPでは `get_handle` を使います。
 
-SSDF v9 と v10 では任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
+SSDF v9・v10・v11 では任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
 
 たとえば、Pageの付与タグから別のPageを開くには、次の順に呼び出します。各要求に同じ読み取り用Bearerトークンを付けます。
 

@@ -1,5 +1,29 @@
 # Orca Run 台帳
 
+<a id="document-references"></a>
+## 文書参照・目次・スニペット（2026年12月21日）
+
+Run `run_50c3b5a7a07d`。親が[表示・原文・権限の契約](document-references.md)と Rust / WASM の共通解決器、統合試験を担当した。子の起動応答で全9件の指定値と実効値を照合した。双方ともエージェントは `codex`、モデルと推論強度は既定のまま（どちらの欄も `null`）。具体的なモデル名・推論強度は未報告。
+
+1. SSDF と Web の共有型 `99cfdb663568a633d65cc473654bba482465ad5f`
+2. 原文の検証と権限付き取得の統合後 `a7455aacc54e73fd8e7cde75de067ecef0c1149f`
+3. Rust 解決器と WASM の統合後 `117d7406e62e4352450307a2a6b059605b7b41d5`
+4. 保存・検索・出力を合わせたブラウザー検証後 `66b02b8c7c8ebf7ffd5bb727b7e7ce907460a9e7`
+
+| 担当・子 Worktree | Task / Dispatch | 基点 | 子の受入版 | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| SSDF v11、輸出先の検証、本文の原文往復 `ref-schema-50c3` | `task_4790d714a790` / `ctx_20013f27d083` | 1 | `e1821ca66c65460f5e5eb3ee123ada3f2aef287e` | `51c9a35640d47bfcf1e18cf681c4f8d31c924259` |
+| セッション専用一括取得と版の照合 `ref-sources-50c3` | `task_7098083dbfd5` / `ctx_335f971a01b9` | 1 | `1435a354ee2af36df68bd854304336be38f8dadf` | `a7455aacc54e73fd8e7cde75de067ecef0c1149f` |
+| ビューワの Worker と原文保持 `ref-viewer-50c3` | `task_22905dfc0325` / `ctx_0334526dc25b` | 1 | `ac8ba4fe6c15227c6030d2144af387cdf1d90989` | `b4a1ba651c8a4465edd4c3d712205b03618110a2` |
+| 参照タブとプレビュー、保存・再編集 `ref-editor-50c3` | `task_91629d53c13b` / `ctx_42ba5044dc55` | 1 | `56e15b500261d5801c8c71153a2d2a32d5d52156` | `da5e771afe2da78d1fe134e0df26fac4e8337a06` |
+| 保存・転送・複製と降版の防止 `ref-persist-50c3` | `task_1a760fd569c8` / `ctx_e078af4572e5` | 2 | `a96d7303cdf75d2683882d10356dcbafda81cfed` | `4679414d6dae142427e9c75f28cd90a021eb0966` |
+| 展開検索、Book と委任の境界 `ref-search-50c3` | `task_cda1efc183ea` / `ctx_f681ad8dcf87` | 3 | `0be960168eaf41264789973dfd3d29459a8c9c10` | `9129d8e82e869b984d929f35d203b815b432b0b3` |
+| REST・MCP の読み取りと画像の出所 `ref-external-50c3` | `task_98d07a3b7f7a` / `ctx_3be7c7990baa` | 3 | `18a284cb31b3e927a908bf91c3084869bd7a7a6e` | `34223b4c951605ce4abd9dc381a71a3eb3075e27` |
+| 連続挿入時の選択保持と見出しへの再移動 `ref-interaction-50c3` | `task_f6b57c799006` / `ctx_2e15c529abc7` | 4 | `80880ff86f7b0d18213ec9f009faa9e301176de7` | `769fa8ce8e4f3075be6d81e8fa9d2dddfe054232` |
+| Rust・WASM 両方の処理時間とサイズ `ref-measure-50c3` | `task_b452977b7f3a` / `ctx_f18c77216499` | 4 | `ea4895132488893923602ebff359acf02482c56f` | `983688978e6fbf17bc3e2f2277687c3d858bf464` |
+
+親では各基点からのコード差分を照合し、子ごとの Graphify 出力は除外した。統合後に下書き依存の再計算、上限到達時の部分表示、参照元の節への移動、展開検索の挿入キーと抜粋、公開仕様を整えた。[統合試験の結果](verification.md#document-references) ・ [処理時間と転送量](reference-cost.md)
+
 <a id="function-cells"></a>
 ## 関数セルと SSDF v10 の安定性調査（2026年12月21日）
 

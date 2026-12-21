@@ -2,7 +2,7 @@
 
 **実装済み**　2026年12月21日現在、関数セルは [Rust の専用パーサー](../../../crates/ssdf/src/document/formula/parser.rs#L53)と[型付きの評価器](../../../crates/ssdf/src/document/formula.rs#L510)を使う。[ブラウザの Worker](../../../web/src/functions/formula.worker.ts#L10)が WASM で1文書を評価する。winnow、jsep、Luau は当初の比較候補。ここに記録した試験用の処理を製品の評価器には取り込んでいない。
 
-**残る設計**　別文書の取得・認可と、外部 REST・MCP・一括出力でサーバー側の明示解決を選ぶ仕組み。[現行の評価器を拡張する箇所](remaining.md#c-と-d-で共用する処理)を参照。
+**文書参照の実装後**　[共通の解決器](../../../crates/ssdf/src/document/resolution.rs#L422)に、認可した原文をブラウザーの Worker またはサーバーから渡す。[実装と上限](../../implement/document-references.md) ・ [Rust・WASM・HTTP の実測](../../implement/reference-cost.md)。以下の比較は実装前のもので、現在の REST・MCP の文書取得は `resolution=resolved` が指定された場合に限り、Markdown・annotated で展開する。一括出力は後続の検討対象。
 
 ## 操作と実行対象
 

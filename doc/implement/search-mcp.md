@@ -63,6 +63,8 @@ sousarc_mcp --header "$MCP_VERSION_HEADER" \
 
 表の ID・表示名・説明だけを検索するには `fields: ["table"]` を指定します。たとえば `condition: {"and":[{"term":"月影"},{"not":{"term":"廃止"}}]}` は同じ表の中で判定され、一致する表ごとに1件返ります。結果の `anchor` は表キー、`snippet` は一致した属性の抜粋です。複数フィールドの検索では文書ごとに結果を返します。
 
+文書に表示される参照先の語や計算結果を含めるには、`search` の `arguments` に `"resolution":"resolved"` を加え、`fields` に `body` を含めます。省略時は原文を検索します。検索専用トークンは委任された Book の文書だけを展開できます。`reference_key` は利用側の挿入位置を示します。[参照を展開して検索](search.md#参照を展開して検索)
+
 ## 認証エラーを確認する
 
 - 発行時のHTTP 401はブラウザーセッション、HTTP 403は`Origin`と`X-Sousarc-CSRF: 1`を確認してください。
