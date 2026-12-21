@@ -238,7 +238,7 @@ async fn read(
     .filter(|row| row.entry.kind == Kind::Book)
     .ok_or(ApiError::NOT_FOUND)?;
   let mut hash = Sha256::new();
-  hash.update(b"sousarc-reference-health-v1");
+  hash.update(b"sousarc-reference-health-v2");
   hash.update(
     serde_json::to_vec(&(
       access.owner,

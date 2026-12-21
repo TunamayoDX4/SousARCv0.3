@@ -56,7 +56,11 @@ impl<'a> Scan<'a> {
     }
   }
 
-  async fn input(&mut self, key: Uuid) -> Result<Input> {
+  async fn input(
+    &mut self,
+    key: Uuid,
+    body_limit: usize,
+  ) -> Result<Input> {
     if self.visits == 0 || self.bytes == 0 {
       return Ok(Input::Limited);
     }
@@ -88,11 +92,8 @@ impl<'a> Scan<'a> {
         self.bytes = 0;
         return Ok(Input::Limited);
       };
-      let limit = self
-        .state
-        .max_bytes
-        .min(resolution::MAX_BYTES)
-        .min(left);
+      let limit =
+        self.state.max_bytes.min(body_limit).min(left);
       let decoded =
         spawn_blocking(move || -> Result<InputBody> {
           match sousarc_ssdf::unpack(&bytes, limit) {
@@ -135,7 +136,10 @@ impl<'a> Scan<'a> {
     root: Uuid,
     page: &mut Page,
   ) -> Result<bool> {
-    let Input::Visible(source) = self.input(root).await? else {
+    // The resolver's dependency allowance excludes the authored root.
+    let Input::Visible(source) =
+      self.input(root, MAX_BYTES).await?
+    else {
       return Ok(false);
     };
     let Some(body) = source.body else {
@@ -158,7 +162,10 @@ impl<'a> Scan<'a> {
     while !needed.is_empty() {
       let mut batch = Vec::with_capacity(needed.len());
       for key in needed {
-        batch.push((key, self.input(key).await?));
+        batch.push((
+          key,
+          self.input(key, resolution::MAX_BYTES).await?,
+        ));
       }
       (resolver, sites, needed) = spawn_blocking(move || {
         for (key, input) in batch {
