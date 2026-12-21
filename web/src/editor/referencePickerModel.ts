@@ -11,7 +11,7 @@ export function inlineTarget(target?: ReferenceTarget) {
 
 /** A mismatch in the stored basis can only be repaired by a fresh user choice. */
 export function usableRangeBasis(checked: string | undefined, original: string | undefined, explicitlySelected: boolean) {
-  if (checked && /^[0-9a-f]{64}$/.test(checked) && (explicitlySelected || checked === original)) return checked
+  return checked && /^[0-9a-f]{64}$/.test(checked) && (explicitlySelected || checked === original) ? checked : undefined
 }
 
 export function pickerGrid(table: TableNode<true>) {
@@ -100,14 +100,15 @@ export function rangePickerText(children: InlineNode<true>[]) {
     if (!span) return
     if (at === span[first]) return span[otherFirst]
     if (at === span[last]) return span[otherLast]
-    if (span[last] - span[first] === span[otherLast] - span[otherFirst]) return span[otherFirst] + at - span[first]
+    if (span[last] - span[first] !== span[otherLast] - span[otherFirst]) return
+    return span[otherFirst] + at - span[first]
   }
   function toSource(at: number) {
     const offset = convert(at, 'display')
-    if (offset !== undefined && boundary(offset)) return offset
+    return offset !== undefined && boundary(offset) ? offset : undefined
   }
   function toDisplay(at: number) {
-    if (boundary(at)) return convert(at, 'source')
+    return boundary(at) ? convert(at, 'source') : undefined
   }
   return { display, toSource, toDisplay }
 }
