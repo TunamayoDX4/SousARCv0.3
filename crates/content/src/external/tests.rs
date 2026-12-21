@@ -155,6 +155,10 @@ async fn authority(
     )
       .into_response();
   }
+  if resource.starts_with("documents/01900123-4567-7000-8001-")
+  {
+    return a.references.large(resource, req.uri());
+  }
   if resource
     .starts_with(&format!("documents/{}/", resolution::SOURCE))
     || resource.starts_with(&format!(

@@ -36,6 +36,11 @@ impl Failure {
       StatusCode::NOT_FOUND | StatusCode::FORBIDDEN
     )
   }
+  pub(super) fn dependency_too_large(&self) -> bool {
+    self.status == StatusCode::PAYLOAD_TOO_LARGE
+      || (self.status == StatusCode::BAD_GATEWAY
+        && self.code == "response_too_large")
+  }
   pub(super) fn invalid() -> Self {
     Self::new(StatusCode::BAD_REQUEST, "invalid_request")
   }

@@ -393,13 +393,14 @@ async fn read(
     )?;
   }
   let mut versions = Versions::default();
-  let expanded = if resolution::requested(&projection) {
-    versions
-      .expand(call, handle.key, snapshot.clone())
-      .await?
-  } else {
-    None
-  };
+  let expanded =
+    if let Some(purpose) = resolution::purpose(&projection) {
+      versions
+        .expand(call, handle.key, snapshot.clone(), purpose)
+        .await?
+    } else {
+      None
+    };
   let mut reply = if annotated {
     annotated::project(
       call, &handle, snapshot, projection, expanded, &versions,

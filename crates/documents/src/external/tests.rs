@@ -12,12 +12,13 @@ use serde_json::{Value, json};
 use sousarc_model::Workshop;
 use sousarc_store::{Batch, Record, Store};
 use std::{
-  sync::atomic::{AtomicBool, Ordering},
+  sync::atomic::{AtomicBool, AtomicUsize, Ordering},
   time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::Notify;
 use tower::ServiceExt;
 
+mod dependency;
 mod images;
 mod navigation;
 
@@ -598,6 +599,7 @@ async fn version_tracks_owner_and_global_generations_and_body_reads_are_bounded(
 struct BodyGate {
   inner: SharedStore,
   body_key: String,
+  reads: AtomicUsize,
   armed: AtomicBool,
   reached: Notify,
   release: Notify,
@@ -608,6 +610,7 @@ impl BodyGate {
     Arc::new(Self {
       inner: f.store.clone(),
       body_key: f.ns().body(id(&f.page)),
+      reads: AtomicUsize::new(0),
       armed: true.into(),
       reached: Notify::new(),
       release: Notify::new(),
@@ -630,11 +633,12 @@ impl Store for BodyGate {
     &self,
     key: &str,
   ) -> anyhow::Result<Option<Vec<u8>>> {
-    if key == self.body_key
-      && self.armed.swap(false, Ordering::SeqCst)
-    {
-      self.reached.notify_one();
-      self.release.notified().await;
+    if key == self.body_key {
+      self.reads.fetch_add(1, Ordering::SeqCst);
+      if self.armed.swap(false, Ordering::SeqCst) {
+        self.reached.notify_one();
+        self.release.notified().await;
+      }
     }
     self.inner.get(key).await
   }

@@ -58,7 +58,7 @@ pub(super) fn validate(
     return Ok(false);
   };
   if let Projection::Export(q) = projection
-    && resolution::requested(projection)
+    && resolution::purpose(projection).is_some()
     && (!matches!(
       p.format,
       None | Some("markdown" | "annotated")
@@ -225,7 +225,7 @@ pub(super) async fn project(
       })
       .collect();
     let provenance =
-      resolution::requested(&projection).then(|| {
+      resolution::purpose(&projection).map(|_| {
         expanded
           .map(|display| Provenance {
             sources: display.sources,

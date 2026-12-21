@@ -1,7 +1,7 @@
 //! Request-local display only. The authority checks the caller and the grant
 //! on every version probe, including cache hits and the final verification.
 use super::*;
-use sousarc_ssdf::resolution::{Resolved, Resolver, Source};
+use sousarc_ssdf::resolution::{Purpose, Resolved, Resolver};
 
 #[derive(Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -11,8 +11,23 @@ pub(super) enum Resolution {
   Resolved,
 }
 
-pub(super) fn requested(projection: &Projection) -> bool {
-  matches!(projection, Projection::Export(q) if q.resolution == Resolution::Resolved)
+pub(super) fn purpose(
+  projection: &Projection,
+) -> Option<Purpose> {
+  let Projection::Export(q) = projection else {
+    return None;
+  };
+  (q.resolution == Resolution::Resolved).then(|| {
+    if q.format.as_deref() == Some("annotated") {
+      Purpose::Annotated {
+        expand_collapses: q
+          .expand_collapses
+          .unwrap_or_default(),
+      }
+    } else {
+      Purpose::Full
+    }
+  })
 }
 
 pub(super) async fn blocking<T: Send + 'static>(
@@ -34,11 +49,11 @@ struct Stamp {
 pub(super) struct Versions(Vec<Stamp>);
 
 impl Versions {
-  fn track(&mut self, key: Uuid, snapshot: &Snapshot) {
+  fn track(&mut self, key: Uuid, version: &DocumentVersion) {
     self.0.push(Stamp {
       key,
-      version: snapshot.version.version.clone(),
-      revision: snapshot.version.revision.clone(),
+      version: version.version.clone(),
+      revision: version.revision.clone(),
     });
   }
 
@@ -79,16 +94,18 @@ impl Versions {
     call: &Call,
     root: Uuid,
     snapshot: Arc<Snapshot>,
+    purpose: Purpose,
   ) -> Result<Option<Resolved>> {
-    self.track(root, &snapshot);
+    self.track(root, &snapshot.version);
     if snapshot.body.is_none() {
       return Ok(None);
     }
     let mut resolver = blocking(move || {
-      Ok(Resolver::new(
+      Ok(Resolver::for_output(
         root,
         snapshot.metadata.entry.title.clone(),
         Arc::new(snapshot.body.clone().expect("saved root")),
+        purpose,
       ))
     })
     .await?;
@@ -108,19 +125,25 @@ impl Versions {
       // Feed one snapshot at a time. Resolver bounds distinct keys, nesting,
       // input bytes and projected content. Never retain a batch of large bodies.
       for key in keys {
-        let snapshot = match call.snapshot(key).await {
-          Ok(snapshot) => {
-            self.track(key, &snapshot);
-            Some(snapshot)
+        let remaining = resolver.remaining_bytes();
+        if remaining == 0 {
+          resolver.limit(key).map_err(Failure::internal)?;
+          continue;
+        }
+        let source = match call.dependency(key, remaining).await
+        {
+          Ok((version, source)) => {
+            self.track(key, &version);
+            if source.is_none() {
+              resolver.limit(key).map_err(Failure::internal)?;
+              continue;
+            }
+            source
           }
           Err(e) if e.inaccessible() => None,
           Err(e) => return Err(e),
         };
         resolver = blocking(move || {
-          let source = snapshot.map(|s| Source {
-            title: s.metadata.entry.title.clone(),
-            body: s.body.clone().map(Arc::new),
-          });
           resolver
             .provide(key, source)
             .map_err(Failure::internal)?;

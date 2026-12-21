@@ -1,4 +1,5 @@
 use super::*;
+mod budget;
 
 pub(super) const SOURCE: &str =
   "01900123-4567-7000-8000-000000000002";
@@ -24,6 +25,8 @@ enum Change {
 #[derive(Default)]
 pub(super) struct Dependencies {
   probes: AtomicUsize,
+  missing: AtomicUsize,
+  reads: Mutex<Vec<(usize, usize, usize)>>,
   change: Mutex<Option<Change>>,
 }
 
@@ -37,6 +40,7 @@ impl Dependencies {
     req: Request,
   ) -> Response {
     if resource == format!("documents/{MISSING}/version") {
+      self.missing.fetch_add(1, SeqCst);
       return StatusCode::NOT_FOUND.into_response();
     }
     let mut v =
@@ -63,7 +67,7 @@ impl Dependencies {
       return Json(v).into_response();
     }
     assert_ne!(grant, "grant2");
-    if resource == format!("documents/{SOURCE}/snapshot") {
+    if resource == format!("documents/{SOURCE}/dependency") {
       let mut source = example()["sources"][0].take();
       let children = source["body"]["doc-root"]["children"][0]
         ["children"]
@@ -73,9 +77,8 @@ impl Dependencies {
         annotated_doc()["doc-root"]["children"][1].take();
       image["key"] = json!(IMAGE);
       children.insert(1, image);
-      v["metadata"] = json!({"entry":entry(SOURCE,source["title"].as_str().unwrap()),"breadcrumbs":[],"tags":[]});
-      v["body"] = source["body"].take();
-      return Json(v).into_response();
+      return Json((&source["title"], &source["body"]))
+        .into_response();
     }
     assert_eq!(
       resource,
@@ -435,4 +438,57 @@ async fn resolution_discovery_and_unsaved_documents() {
     .await
   );
   assert_eq!(f.a.references.probes.load(SeqCst), 0);
+}
+
+#[tokio::test]
+async fn collapsed_references_only_read_and_report_visible_sources()
+ {
+  let (f, id) = fixture().await;
+  let mut root = example()["body"].take();
+  let children = root["doc-root"]["children"].take();
+  root["doc-root"]["children"] = json!([{
+    "type":"collapse","key":annotation_key(9),"title":"詳細",
+    "default_close":false,"children":children
+  }]);
+  *f.a.annotated_body.lock().unwrap() = Some(root);
+  let base =
+    format!("/documents/{id}/export?resolution=resolved");
+  for open in [false, true] {
+    let path = format!(
+      "{base}&format=annotated&expand_collapses={open}"
+    );
+    let view = success(f.get("grant1", &path).await).await;
+    let rpc = f.tool("get_document",json!({
+      "handle":id,"resolution":"resolved","format":"annotated","expand_collapses":open
+    })).await;
+    for field in ["sources", "diagnostics"] {
+      assert_eq!(
+        rpc["result"]["structuredContent"][field],
+        view[field]
+      );
+      assert_eq!(
+        view[field].as_array().unwrap().is_empty(),
+        !open
+      );
+    }
+    for text in
+      [SOURCE, "設定資料", "隊長は青葉", "unavailable"]
+    {
+      assert_eq!(view.to_string().contains(text), open);
+      assert_eq!(rpc.to_string().contains(text), open);
+    }
+    assert_eq!(
+      f.a.references.probes.load(SeqCst),
+      if open { 4 } else { 0 }
+    );
+    assert_eq!(
+      f.a.references.missing.load(SeqCst),
+      if open { 2 } else { 0 }
+    );
+  }
+  let md = data(f.get("grant1", &base).await).await;
+  assert!(
+    std::str::from_utf8(&md).unwrap().contains("隊長は青葉")
+  );
+  assert_eq!(f.a.references.probes.load(SeqCst), 6);
 }
