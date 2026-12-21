@@ -8,12 +8,12 @@ const maxDocuments = 32
 const maxBytes = 16 * 1024 * 1024
 const text = new TextEncoder()
 
-async function query(keys: string[], signal: AbortSignal, check?: Record<string, string>): Promise<ReferenceSource[]> {
+async function query(keys: string[], signal: AbortSignal, budget: number, check?: Record<string, string>): Promise<ReferenceSource[]> {
   signal.throwIfAborted()
   const response = await fetch(path, {
     method: 'QUERY', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-SousARC-CSRF': '1' },
-    body: JSON.stringify({ keys, check }), signal,
+    body: JSON.stringify(check ? { keys, check } : { keys, bytes: budget }), signal,
   })
   signal.throwIfAborted()
   if (response.status !== 200) {
@@ -23,16 +23,19 @@ async function query(keys: string[], signal: AbortSignal, check?: Record<string,
   if (response.headers.get('Content-Type')?.split(';', 1)[0].trim() !== 'application/json') {
     throw new Error('Expected reference JSON')
   }
-  // Leave room for the envelope, titles and opaque version tokens.
-  const bytes = await readLimited(response, maxBytes + 1024 * 1024)
+  // Titles and bodies count against the budget. The UUID, version and
+  // delimiters have a separate allowance shared with the authority.
+  const bytes = await readLimited(response, budget + 256 * maxDocuments)
   signal.throwIfAborted()
   const { sources } = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
   const expected = new Set(keys)
   if (!Array.isArray(sources) || sources.length !== expected.size) throw new Error('Incomplete source response')
   for (const source of sources) {
-    if (!expected.delete(source.key) || 'limited' in source || (Object.keys(source).length !== 1 &&
-      (!source.version || typeof source.version !== 'string' || typeof source.title !== 'string' ||
-        !(source.body === null || source.body?.['doc-root']?.type === 'section')))) {
+    if (!source || !expected.delete(source.key)) throw new Error('Unexpected source')
+    const fields = Object.keys(source).length
+    if (fields === 1 || (fields === 2 && source.limited === true)) continue
+    if (fields !== 4 || !source.version || typeof source.version !== 'string' || typeof source.title !== 'string' ||
+        !(source.body === null || source.body?.['doc-root']?.type === 'section')) {
       throw new Error('Unexpected source')
     }
   }
@@ -51,8 +54,8 @@ export class ReferenceSources {
 
   private async request(keys: string[], signal: AbortSignal, check?: Record<string, string>) {
     try {
-      const sources = await query(keys, signal, check)
-      const denied = sources.filter(source => !source.version).map(source => source.key)
+      const sources = await query(keys, signal, maxBytes - this.bytes, check)
+      const denied = sources.filter(source => !source.version && !source.limited).map(source => source.key)
       if (denied.length) this.deny(denied)
       return sources
     } catch (error) {

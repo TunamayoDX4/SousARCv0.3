@@ -27,7 +27,7 @@ type Status = 'pending' | 'ready' | 'error'
 function useSource(key: string | undefined) {
   const [attempt, retry] = useState(0)
   const request = useMemo(() => key && { key, attempt }, [key, attempt])
-  const [result, setResult] = useState<{ request: typeof request; body?: EditableBody | null }>()
+  const [result, setResult] = useState<{ request: typeof request; body?: EditableBody | null; limited?: boolean }>()
   const settled = request && request === result?.request ? result : undefined
   useEffect(() => {
     setResult(undefined)
@@ -39,11 +39,14 @@ function useSource(key: string | undefined) {
       setResult({ request })
     }).then(
       body => { if (!signal.aborted) setResult({ request, body }) },
-      () => { if (!signal.aborted) setResult({ request }) },
+      error => { if (!signal.aborted) setResult({ request, limited: error instanceof RangeError }) },
     )
     return () => controller.abort()
   }, [request])
-  return { body: settled?.body, failed: !!settled && settled.body === undefined, retry: () => retry(n => n + 1) }
+  const problem = settled && settled.body === undefined
+    ? settled.limited ? '参照の展開上限を超えました' : '参照先を利用できません'
+    : undefined
+  return { body: settled?.body, problem, retry: () => retry(n => n + 1) }
 }
 
 function SnippetOptions({ value, update, index, setComposing }: {
@@ -157,7 +160,7 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
       }} />}
       {!local && document && <>
         <button type="button" onClick={() => choose(undefined)}>文書を選び直す</button>
-        {source.failed ? <p role="alert">参照先を利用できません <button type="button" onClick={source.retry}>再試行</button></p>
+        {source.problem ? <p role="alert">{source.problem} <button type="button" onClick={source.retry}>再試行</button></p>
           : source.body === null ? <p>本文がありません。</p>
           : !source.body ? <p role="status">原文を取得中…</p>
           : <small>保存済みの原文　{source.body['doc-root'].heading.title} · {document}</small>}

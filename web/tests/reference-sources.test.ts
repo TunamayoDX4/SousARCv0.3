@@ -15,6 +15,8 @@ const body: EditableBody = {
 const first = { key: a, version: 'v1', title: '一', body }
 const second = { key: b, version: 'v2', title: '二', body: null }
 const signal = new AbortController().signal
+const capacity = 16 * 1024 * 1024
+const afterFirst = capacity - Buffer.byteLength(JSON.stringify(first.title)) - Buffer.byteLength(JSON.stringify(first.body))
 const done: ReferenceStep = { results: { ref: { blocks: [body['doc-root']] } }, needed: [] }
 
 test('one visible batch shares sources, resolves transitively and verifies all versions before returning', async t => {
@@ -43,7 +45,7 @@ test('one visible batch shares sources, resolves transitively and verifies all v
   // Another reference scrolled into view in the same document.
   await sources.resolve({ step: values => values.length ? done : { needed: [a], results: {} }, free }, signal)
   const check = { keys: [], check: { [a]: 'v1', [b]: 'v2' } }
-  assert.deepEqual(requests, [{ keys: [a] }, { keys: [b] }, check, check])
+  assert.deepEqual(requests, [{ keys: [a], bytes: capacity }, { keys: [b], bytes: afterFirst }, check, check])
   assert.equal(free.mock.callCount(), 2)
 })
 
@@ -111,12 +113,34 @@ test('the 33rd lazy source and oversized batches preserve earlier authorized res
   assert.deepEqual(rows, [first, { key: b, limited: true }, { key: 'excess', limited: true }])
   assert.deepEqual(await sources.read([a, b], signal), rows.slice(0, 2))
   await sources.check(signal)
-  assert.deepEqual(requests, [{ keys }, { keys: [b] }, { keys: [], check: { [a]: 'v1' } }])
+  assert.deepEqual(requests, [{ keys, bytes: capacity }, { keys: [b], bytes: afterFirst }, { keys: [], check: { [a]: 'v1' } }])
 })
 
-test('only the worker can signal a local reference limit', async t => {
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ sources: [{ ...first, limited: true }] }))
-  await assert.rejects(new ReferenceSources().read([a], signal), /Unexpected source/)
+test('an oversized sibling does not discard smaller sources or report them revoked', async t => {
+  const limited = { key: b, limited: true }
+  const denied = t.mock.fn()
+  const requests: unknown[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const query = JSON.parse(String(init.body))
+    requests.push(query)
+    return Response.json({ sources: query.check ? [] : [limited, first] })
+  })
+  const sources = new ReferenceSources(denied)
+  assert.deepEqual(await sources.read([b, a], signal), [limited, first])
+  assert.deepEqual(await sources.read([b, a], signal), [limited, first])
+  await sources.check(signal)
+  assert.equal(denied.mock.callCount(), 0)
+  assert.deepEqual(requests, [{ keys: [b, a], bytes: capacity }, { keys: [], check: { [a]: 'v1' } }])
+})
+
+test('a size marker never carries text, a version or a body', async t => {
+  let row: unknown
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ sources: [row] }))
+  for (row of [{ ...first, limited: true }, { key: a, title: 'private', limited: true }, { key: a, limited: false }]) {
+    await assert.rejects(new ReferenceSources().read([a], signal), /Unexpected source/)
+  }
+  row = { key: a, limited: true }
+  await assert.rejects(readReferenceSource(a, signal), RangeError)
 })
 
 test('picker drops its choices on denial or version change, and rejects a concurrent stale response', async t => {

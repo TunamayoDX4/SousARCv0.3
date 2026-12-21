@@ -759,7 +759,7 @@ async fn scoped_tag_rows<'a>(
   Ok(tags)
 }
 
-fn unpack_body(
+pub(crate) fn unpack_body(
   bytes: &[u8],
   max_bytes: usize,
 ) -> Result<Document, ReadError> {

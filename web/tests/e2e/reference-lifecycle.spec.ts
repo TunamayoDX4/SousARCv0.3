@@ -53,7 +53,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await server?.close() })
 
 async function mount(page: Page) {
-  const requests = { reads: 0, checks: 0, deny: false, conflict: false }
+  const requests = { reads: 0, checks: 0, deny: false, conflict: false, limited: false }
   await page.route('**/api/v1/reference-sources', async route => {
     const query = route.request().postDataJSON()
     if (query.check) {
@@ -63,6 +63,7 @@ async function mount(page: Page) {
     }
     requests.reads++
     expect(query.keys).toEqual([key])
+    if (requests.limited) return route.fulfill({ json: { sources: [{ key, limited: true }] } })
     const record = requests.deny ? { key } : { key, version: 'v1', title: '原文の題名', body: source }
     await route.fulfill({ json: { sources: [record] } })
   })
@@ -82,6 +83,18 @@ async function mount(page: Page) {
   }
   return { requests, editor, dialog, imported, change }
 }
+
+test('原文の容量超過を権限の失効と区別し、変更候補だけ再取得できる', async ({ page }) => {
+  const { requests, dialog, imported, change } = await mount(page)
+  requests.limited = true
+  await change('輸入')
+  await expect(dialog.getByRole('alert')).toContainText('参照の展開上限を超えました')
+  await expect(dialog.getByRole('button', { name: '変更を確定' })).toBeDisabled()
+  await expect(imported).toContainText(sourceText)
+  requests.limited = false
+  await dialog.getByRole('button', { name: '再試行' }).click()
+  await expect(dialog.getByRole('button', { name: '変更を確定' })).toBeEnabled()
+})
 
 test('変更時の閲覧拒否で背後の本文と選択候補を破棄し、明示的な再取得で復帰する', async ({ page }) => {
   const { requests, editor, dialog, imported, change } = await mount(page)

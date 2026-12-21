@@ -130,6 +130,43 @@ test('詳細検索で展開を選ぶと利用側にヒットし、元の節と�
   await expect(imported).toContainText(sourceText)
 })
 
+test('同時に取得する文書の一つが残量を超えても小さい輸入を表示する', async ({ page, library: _ }) => {
+  const { destination } = await seedReferences(page, life.key, false)
+  await replaceBody(page, book.key, {
+    schema_version: 11,
+    'doc-root': { type: 'section', anchor: nodeKey(), heading: { level: 1, title: '大きな設定資料' }, children: [
+      { type: 'paragraph', key: nodeKey(), children: [{ type: 'text', key: nodeKey(), text: '資料'.repeat(2048) }] },
+    ] },
+  })
+  const section = destination['doc-root'].children[1]
+  if (section.type !== 'section') throw new Error('expected a section')
+  destination['doc-root'].children = [
+    { type: 'block_reference', key: nodeKey(), ref: { kind: 'index', document: book.key } },
+    section.children[0],
+  ]
+  await replaceBody(page, money.key, destination)
+  // Keep the fixture small. Ask the real authority for the same result
+  // a reader would receive with 4 KiB left in the current document.
+  const reads: string[] = []
+  const checks: string[] = []
+  await page.route('**' + endpoint, async route => {
+    const query = route.request().postDataJSON()
+    if (query.check) {
+      checks.push(...Object.keys(query.check))
+      return route.continue()
+    }
+    reads.push(...query.keys)
+    expect(query.bytes).toBeGreaterThanOrEqual(4096)
+    return route.continue({ postData: JSON.stringify({ ...query, bytes: 4096 }) })
+  })
+  await entry(tree(page), money.title).dblclick()
+  await expect(view(page, 'index')).toContainText('参照の展開上限を超えました')
+  await expect(view(page, 'import')).toContainText(sourceText)
+  await expect(view(page, 'import').getByRole('cell')).toHaveText(displayNumber)
+  expect(reads.sort()).toEqual([book.key, life.key].sort())
+  expect(new Set(checks)).toEqual(new Set([life.key]))
+})
+
 test('外部取得の容量超過と照合時の版変更で古い本文を出さず再取得できる', async ({ page, library: _ }) => {
   const { source } = await seedReferences(page)
   await page.route('**' + endpoint, route => route.fulfill({ status: 413 }), { times: 1 })

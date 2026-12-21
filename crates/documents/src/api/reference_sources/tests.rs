@@ -396,6 +396,9 @@ async fn strict_input_and_one_limit_for_both_lists() {
     json!([[]]).to_string(),
     json!({"check":check}).to_string(),
     json!({"keys":[],"extra":true}).to_string(),
+    json!({"keys":[key],"bytes":MAX_RESPONSE + 1}).to_string(),
+    json!({"keys":[key],"bytes":-1}).to_string(),
+    json!({"keys":[key],"bytes":null}).to_string(),
     json!({"keys":[],"check":null}).to_string(),
     json!({"keys":[],"check":[]}).to_string(),
     json!({"keys":[key,key]}).to_string(),
@@ -449,6 +452,65 @@ async fn response_cap_counts_escaped_json_across_documents() {
   assert!(
     to_bytes(res.into_body(), 0).await.unwrap().is_empty()
   );
+  // With an explicit budget the same batch keeps its first document
+  // and a smaller sibling after the oversized item.
+  let last = f.add("小", Some(&body(10, "ok"))).await;
+  let result = f
+    .fetch(json!({
+      "keys":[first,second,last], "bytes":MAX_RESPONSE
+    }))
+    .await;
+  assert_eq!(result["sources"][0]["body"], large);
+  assert_eq!(
+    result["sources"][1],
+    json!({"key":second,"limited":true})
+  );
+  assert_eq!(result["sources"][2]["body"], body(10, "ok"));
+}
+
+#[tokio::test]
+async fn budget_charges_only_visible_titles_and_bodies() {
+  let f = Fixture::new().await;
+  let title = "題名\"";
+  let example = body(11, &"\"".repeat(120));
+  let big = f.add(title, Some(&example)).await;
+  let small = f.add("小", None).await;
+  let absent = Uuid::now_v7();
+  let size = serde_json::to_vec(title).unwrap().len()
+    + serde_json::to_vec(&example).unwrap().len();
+  let last = serde_json::to_vec("小").unwrap().len();
+  for (bytes, first_ok, second_ok) in [
+    (size + last, true, true),
+    (size + last - 1, true, false),
+    (size - 1, false, true),
+    (last, false, true),
+    (0, false, false),
+  ] {
+    f.store.bodies.lock().unwrap().clear();
+    let reply = f
+      .fetch(json!({
+        "keys":[big, absent, small], "bytes":bytes
+      }))
+      .await;
+    let rows = &reply["sources"];
+    assert_eq!(rows[1], json!({"key":absent}));
+    if first_ok {
+      assert_eq!(rows[0]["body"], example);
+      assert_eq!(rows[0]["title"], title);
+    } else {
+      assert_eq!(rows[0], json!({"key":big,"limited":true}));
+    }
+    if second_ok {
+      assert!(rows[2]["body"].is_null());
+      assert_eq!(rows[2]["title"], "小");
+      assert!(rows[2]["version"].is_string());
+    } else {
+      assert_eq!(rows[2], json!({"key":small,"limited":true}));
+    }
+    if bytes == 0 {
+      assert!(f.store.bodies.lock().unwrap().is_empty());
+    }
+  }
 }
 
 #[tokio::test]

@@ -36,7 +36,7 @@ export interface ReferenceNode {
   ref: Reference
 }
 
-/** A failed read has only a key. Only the worker adds limited for an exhausted budget. */
+/** Denials have only a key. Budget failures have a key and limited, never content. */
 export type ReferenceSource =
   | { key: string; version: string; title: string; body: EditableBody | null; limited?: never }
   | { key: string; version?: never; title?: never; body?: never; limited?: true }

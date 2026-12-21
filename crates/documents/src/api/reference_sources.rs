@@ -4,6 +4,7 @@ use crate::{
   catalog::Catalog,
   external::{
     AuthorityAccess, Generations, canonical_key, stable_read,
+    unpack_body,
   },
 };
 use anyhow::Context;
@@ -22,16 +23,16 @@ use serde::{
   },
 };
 use sha2::{Digest, Sha256};
-use sousarc_ssdf::Document;
+use sousarc_ssdf::resolution;
 use std::{collections::HashSet, fmt, io};
 use uuid::Uuid;
 
 #[cfg(test)]
 mod tests;
 
-const MAX_KEYS: usize = 32;
+const MAX_KEYS: usize = resolution::MAX_DOCUMENTS;
 const MAX_REQUEST: usize = 8 * 1024;
-const MAX_RESPONSE: usize = 16 * 1024 * 1024;
+const MAX_RESPONSE: usize = resolution::MAX_BYTES;
 
 pub(super) fn routes() -> Router<DocumentState> {
   Router::new().route(
@@ -44,6 +45,17 @@ pub(super) fn routes() -> Router<DocumentState> {
 struct Request {
   keys: Vec<Uuid>,
   check: Vec<(Uuid, String)>,
+  bytes: Option<usize>,
+}
+
+fn budget<'de, D: Deserializer<'de>>(
+  input: D,
+) -> Result<Option<usize>, D::Error> {
+  let n = usize::deserialize(input)?;
+  if n > MAX_RESPONSE {
+    return Err(D::Error::custom("invalid reference budget"));
+  }
+  Ok(Some(n))
 }
 
 impl<'de> Deserialize<'de> for Request {
@@ -56,6 +68,8 @@ impl<'de> Deserialize<'de> for Request {
       keys: Vec<String>,
       #[serde(default, deserialize_with = "checks")]
       check: Vec<(String, String)>,
+      #[serde(default, deserialize_with = "budget")]
+      bytes: Option<usize>,
     }
 
     // Require a named JSON object, excluding positional struct arrays.
@@ -74,7 +88,7 @@ impl<'de> Deserialize<'de> for Request {
         self,
         map: M,
       ) -> Result<Request, M::Error> {
-        let Fields { keys, check } =
+        let Fields { keys, check, bytes } =
           Fields::deserialize(MapAccessDeserializer::new(map))?;
         if keys.len() + check.len() > MAX_KEYS {
           return Err(M::Error::custom("too many references"));
@@ -88,6 +102,7 @@ impl<'de> Deserialize<'de> for Request {
             })
         };
         Ok(Request {
+          bytes,
           keys: keys
             .into_iter()
             .map(&mut parse)
@@ -195,8 +210,16 @@ async fn read(
     }
   }
 
-  // Encode one document at a time, including the envelope in the limit.
-  let mut out = Output(br#"{"sources":["#.to_vec());
+  // Legacy requests cap the entire response. Budget-aware readers charge
+  // just the JSON title and body, like Resolver::provide. Allow space for
+  // the fixed UUID, version and delimiters of each row.
+  let mut remaining = request.bytes;
+  let limit =
+    remaining.map_or(MAX_RESPONSE, |n| n + 256 * MAX_KEYS);
+  let mut out = Output {
+    bytes: br#"{"sources":["#.to_vec(),
+    limit,
+  };
   for (index, &key) in request.keys.iter().enumerate() {
     if index != 0 {
       out.append(b",")?;
@@ -205,69 +228,105 @@ async fn read(
       out.json(&serde_json::json!({"key": key}))?;
       continue;
     };
+    let title = serde_json::to_vec(&row.entry.title)
+      .context("encode source title")?;
+    if remaining.is_some_and(|left| title.len() > left) {
+      out.limited(key)?;
+      continue;
+    }
+    let version = version(key)?;
     let path =
       catalog.body_key(row.namespace(access.owner), key);
     let stored = state.store.get(&path).await?;
-    let title = row.entry.title.clone();
-    let version = version(key)?;
-    let limit = state.max_bytes.min(MAX_RESPONSE - out.0.len());
-    out = tokio::task::spawn_blocking(move || {
-      let body = stored
-        .as_deref()
-        .map(|bytes| unpack(bytes, limit))
-        .transpose()?;
-      out.json(&Source {
+    let max = state.max_bytes;
+    (out, remaining) = tokio::task::spawn_blocking(move || {
+      let start = out.bytes.len();
+      let available = remaining
+        .map_or(limit - start, |left| left - title.len());
+      let written = out.source(
         key,
-        title,
-        version,
-        body,
-      })?;
-      Ok::<_, ApiError>(out)
+        &version,
+        &title,
+        stored.as_deref(),
+        available,
+        max,
+      );
+      match (written, remaining) {
+        (Ok(size), Some(_)) => {
+          remaining = Some(available - size)
+        }
+        (Ok(_), None) => {}
+        (
+          Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE)),
+          Some(_),
+        ) => {
+          out.bytes.truncate(start);
+          out.limited(key)?;
+        }
+        (Err(error), _) => return Err(error),
+      }
+      Ok::<_, ApiError>((out, remaining))
     })
     .await
     .context("encode reference source")??;
   }
   out.append(b"]}")?;
   Ok(
-    ([(header::CONTENT_TYPE, "application/json")], out.0)
+    ([(header::CONTENT_TYPE, "application/json")], out.bytes)
       .into_response(),
   )
 }
 
-fn unpack(
-  bytes: &[u8],
+struct Output {
+  bytes: Vec<u8>,
   limit: usize,
-) -> Result<Document, ApiError> {
-  // Bound compressed input too, allowing for Zstd frame overhead.
-  if bytes.len() > limit + limit / 128 + 256 {
-    return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
-  }
-  sousarc_ssdf::unpack(bytes, limit).map_err(|error| {
-    if error.to_string() == "SSDF expanded byte limit exceeded"
-    {
-      ApiError(StatusCode::PAYLOAD_TOO_LARGE)
-    } else {
-      error.into()
-    }
-  })
 }
-
-#[derive(Serialize)]
-struct Source {
-  key: Uuid,
-  title: String,
-  version: String,
-  body: Option<Document>,
-}
-
-struct Output(Vec<u8>);
 
 impl Output {
+  fn limited(&mut self, key: Uuid) -> Result<(), ApiError> {
+    self.json(&serde_json::json!({"key":key,"limited":true}))
+  }
+
+  // Stream the body directly into the response so an oversized JSON
+  // representation can be discarded without allocating a second one.
+  fn source(
+    &mut self,
+    key: Uuid,
+    version: &str,
+    title: &[u8],
+    stored: Option<&[u8]>,
+    available: usize,
+    max: usize,
+  ) -> Result<usize, ApiError> {
+    self.append(br#"{"key":"#)?;
+    self.json(&key)?;
+    self.append(br#","title":"#)?;
+    self.append(title)?;
+    self.append(br#","version":"#)?;
+    self.json(&version)?;
+    self.append(br#","body":"#)?;
+    let size = if let Some(stored) = stored {
+      let body = unpack_body(stored, max.min(available))?;
+      let start = self.bytes.len();
+      let limit = self.limit;
+      self.limit = limit.min(start + available);
+      let result = self.json(&body);
+      self.limit = limit;
+      result?;
+      self.bytes.len() - start
+    } else {
+      self.append(b"null")?;
+      0
+    };
+    self.append(b"}")?;
+    Ok(size)
+  }
+
   fn append(&mut self, bytes: &[u8]) -> Result<(), ApiError> {
-    if bytes.len() > MAX_RESPONSE - self.0.len() {
+    if bytes.len() > self.limit - self.bytes.len() {
       return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
     }
-    self.0.extend_from_slice(bytes);
+    self.bytes.extend_from_slice(bytes);
     Ok(())
   }
 
