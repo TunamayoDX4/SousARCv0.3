@@ -29,17 +29,8 @@ export function useFormulaResults(body?: DocumentBody<boolean>, key?: string, so
       setLast(undefined)
       return
     }
-    if (client) {
-      let cancel: (() => void) | undefined
-      const timer = window.setTimeout(() => {
-        cancel = client.calculate({ key: request.key, source: request.source }, response => setLast({ request, response }))
-      }, 65)
-      return () => {
-        window.clearTimeout(timer)
-        cancel?.()
-      }
-    }
     const id = ++serial.current
+    let cancel: (() => void) | undefined
     let deadline: number | undefined
     function fail() {
       worker.current?.terminate()
@@ -47,7 +38,7 @@ export function useFormulaResults(body?: DocumentBody<boolean>, key?: string, so
       window.clearTimeout(deadline)
       setLast({ request, response: failed })
     }
-    const timer = window.setTimeout(() => {
+    const local = () => {
       try {
         const instance = worker.current ??= new Worker(new URL('./formula.worker.ts', import.meta.url), { type: 'module' })
         instance.onmessage = ({ data }: MessageEvent<CalculationReply>) => {
@@ -60,8 +51,19 @@ export function useFormulaResults(body?: DocumentBody<boolean>, key?: string, so
         deadline = window.setTimeout(fail, 10_000)
         instance.postMessage({ ...request, id } satisfies CalculationRequest)
       } catch { fail() }
+    }
+    const timer = window.setTimeout(() => {
+      if (!client) return local()
+      cancel = client.calculate({ key: request.key, source: request.source }, response => {
+        if (!response.failed) return setLast({ request, response })
+        // Discard the entire linked snapshot. The local evaluator only sees
+        // authored inputs and reports errors on reads of unresolved references.
+        setLast(undefined)
+        local()
+      })
     }, 65)
     return () => {
+      cancel?.()
       window.clearTimeout(timer)
       window.clearTimeout(deadline)
       if (worker.current) worker.current.onmessage = worker.current.onerror = worker.current.onmessageerror = null
