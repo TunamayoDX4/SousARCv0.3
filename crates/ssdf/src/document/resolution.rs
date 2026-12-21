@@ -1,0 +1,555 @@
+//! Request-local SSDF expansion. The host supplies authorized snapshots in
+//! batches. This module never reads a store, follows URLs or writes a document.
+use super::{
+  Block, Document, Inline, ListItem, NodeKey, SearchText,
+  reference::{Reference, Target},
+  target_blocks,
+};
+use crate::{
+  FormulaResults,
+  external::{self, Annotated, AnnotatedOptions},
+};
+use anyhow::{Result, ensure};
+use serde::Serialize;
+use serde_json::Value;
+#[cfg(any(target_arch = "wasm32", test))]
+use std::collections::BTreeMap;
+use std::{
+  collections::{BTreeSet, HashMap, HashSet, VecDeque},
+  io,
+  sync::{Arc, OnceLock},
+};
+use uuid::Uuid;
+
+mod project;
+mod snippet;
+#[cfg(test)]
+mod tests;
+
+pub const MAX_DOCUMENTS: usize = 32;
+pub const MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_DEPTH: usize = 16;
+const MAX_VISITS: usize = 4096;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Issue {
+  Unavailable,
+  MissingExport,
+  MissingTarget,
+  Cycle,
+  Limit,
+  Empty,
+  Formula,
+}
+
+impl Issue {
+  pub fn message(self) -> &'static str {
+    match self {
+      Self::Unavailable => "参照先を利用できません",
+      Self::MissingExport => "輸出が見つかりません",
+      Self::MissingTarget => "参照範囲が見つかりません",
+      Self::Cycle => "参照が循環しています",
+      Self::Limit => "参照の展開上限を超えました",
+      Self::Empty => "表示する内容がありません",
+      Self::Formula => "セルを計算できません",
+    }
+  }
+}
+
+/// None for the body means the document is visible but has no saved body.
+/// Use `provide(key, None)` for every other unavailable source.
+#[derive(Clone)]
+pub struct Source {
+  pub title: String,
+  pub body: Option<Arc<Document>>,
+}
+
+struct Snapshot {
+  title: String,
+  body: Option<Arc<Document>>,
+  values: OnceLock<FormulaResults>,
+}
+
+impl From<Source> for Snapshot {
+  fn from(source: Source) -> Self {
+    Self {
+      title: source.title,
+      body: source.body,
+      values: OnceLock::new(),
+    }
+  }
+}
+
+impl Snapshot {
+  fn document(&self) -> Result<&Document, Issue> {
+    self.body.as_deref().ok_or(Issue::Empty)
+  }
+
+  fn formulas(&self) -> &FormulaResults {
+    self.values.get_or_init(|| {
+      self
+        .body
+        .as_ref()
+        .expect("nonempty source")
+        .evaluate_functions()
+    })
+  }
+}
+
+type Sources = HashMap<Uuid, Result<Snapshot, Issue>>;
+
+/// The root owns the insertion. Readable origins can be nested.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Origin {
+  pub node_handle: String,
+  pub document: Uuid,
+  pub title: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub anchor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Diagnostic {
+  pub node_handle: String,
+  pub issue: Issue,
+}
+
+/// Display only. The generated body cannot be passed to a write or cached as SSDF.
+pub struct Resolved {
+  root: Uuid,
+  display: Document,
+  projection: project::Projection,
+  pub sources: Vec<Origin>,
+  pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Resolved {
+  pub fn markdown(&self, metadata: &Value) -> Result<String> {
+    super::external::resolved_markdown(metadata, &self.display)
+  }
+
+  pub fn annotated(
+    &self,
+    options: AnnotatedOptions,
+  ) -> Result<Annotated> {
+    external::annotated(
+      Some(&self.display),
+      external::Selection::Document,
+      options,
+    )?
+    .ok_or_else(|| {
+      anyhow::anyhow!("missing projected document")
+    })
+  }
+
+  /// Resolve an image insertion in annotated output to its real source.
+  /// The caller must authorize a link against that document and revision.
+  pub fn image_origin(
+    &self,
+    node_handle: &str,
+  ) -> Option<(Uuid, String)> {
+    self.projection.origin(self.root, node_handle)
+  }
+
+  pub fn searchable_nodes(&self) -> Vec<SearchText> {
+    super::searchable_nodes(&self.display)
+      .into_iter()
+      .filter_map(|node| self.projection.search(node))
+      .collect()
+  }
+
+  pub fn limited(&self) -> bool {
+    self.diagnostics.iter().any(|d| d.issue == Issue::Limit)
+  }
+}
+
+/// A preview can refer to an insertion that is not in the draft yet.
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Preview {
+  #[serde(rename = "type")]
+  kind: String,
+  key: NodeKey,
+  #[serde(rename = "ref")]
+  spec: Reference,
+}
+
+struct Request {
+  document: Uuid,
+  spec: Reference,
+  depth: usize,
+  in_snippet: bool,
+}
+
+#[derive(Default)]
+struct Discovery {
+  queue: VecDeque<Request>,
+  seen: HashSet<(Uuid, NodeKey, bool)>,
+}
+
+impl Discovery {
+  fn schedule(
+    &mut self,
+    owner: Uuid,
+    key: NodeKey,
+    spec: &Reference,
+    depth: usize,
+    in_snippet: bool,
+  ) {
+    if depth > MAX_DEPTH
+      || self.seen.len() >= MAX_VISITS
+      || (in_snippet
+        && matches!(
+          spec,
+          Reference::Snippet(_) | Reference::Index { .. }
+        ))
+      || !self.seen.insert((owner, key, in_snippet))
+    {
+      return;
+    }
+    self.queue.push_back(Request {
+      document: destination(owner, spec),
+      spec: spec.clone(),
+      depth,
+      in_snippet,
+    });
+  }
+
+  fn scan(
+    &mut self,
+    owner: Uuid,
+    block: &Block,
+    depth: usize,
+    in_snippet: bool,
+  ) {
+    match block {
+      Block::Reference {
+        key: Some(key),
+        spec,
+      } => {
+        self.schedule(owner, *key, spec, depth, in_snippet);
+      }
+      Block::Section { children, .. }
+      | Block::Quote { children, .. }
+      | Block::Collapse { children, .. }
+      | Block::Box { children, .. } => {
+        for child in children {
+          self.scan(owner, child, depth, in_snippet);
+        }
+      }
+      Block::List { children, .. } => {
+        for ListItem::ListItem { children, .. } in children {
+          for child in children {
+            self.scan(owner, child, depth, in_snippet);
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+
+  fn follow(&mut self, edge: &Request, source: &Snapshot) {
+    if edge.depth >= MAX_DEPTH {
+      return;
+    }
+    let Ok(selection) = select(source, &edge.spec) else {
+      return;
+    };
+    match &edge.spec {
+      Reference::Index { .. } => {}
+      Reference::Snippet(opts) => {
+        snippet::visit(selection.blocks, opts, &mut |item| {
+          if let snippet::Part::Leaf(block) = item {
+            self.scan(
+              edge.document,
+              block,
+              edge.depth + 1,
+              true,
+            );
+          }
+          true
+        });
+      }
+      _ if !selection.heading_only => {
+        for block in selection.blocks {
+          self.scan(
+            edge.document,
+            block,
+            edge.depth + 1,
+            edge.in_snippet,
+          );
+        }
+      }
+      _ => {}
+    }
+  }
+}
+
+fn destination(owner: Uuid, spec: &Reference) -> Uuid {
+  spec
+    .document()
+    .map(|s| Uuid::parse_str(s).expect("validated reference"))
+    .unwrap_or(owner)
+}
+
+struct Selection<'a> {
+  blocks: &'a [Block],
+  anchor: Option<String>,
+  heading_only: bool,
+}
+
+fn select<'a>(
+  source: &'a Snapshot,
+  spec: &Reference,
+) -> Result<Selection<'a>, Issue> {
+  let doc = source.document().map_err(|_| match spec {
+    Reference::Import { .. } => Issue::MissingExport,
+    Reference::Retrieve { .. } => Issue::MissingTarget,
+    _ => Issue::Empty,
+  })?;
+  let target = match spec {
+    Reference::Import { export_id, .. } => Some(
+      &doc
+        .exports()
+        .iter()
+        .find(|item| item.id == *export_id)
+        .ok_or(Issue::MissingExport)?
+        .target,
+    ),
+    Reference::Retrieve { target, .. } => Some(target),
+    Reference::Snippet(opts) => opts.target.as_ref(),
+    Reference::Index { .. } => None,
+  };
+  let root = &doc.0.root;
+  let (blocks, anchor) = match target {
+    Some(target) => (
+      target_blocks(root, target)
+        .ok_or(Issue::MissingTarget)?,
+      Some(match target {
+        Target::Heading { key }
+        | Target::Section { key }
+        | Target::Table { key } => key.clone(),
+        Target::Blocks { parent, .. } => parent.clone(),
+      }),
+    ),
+    None => (std::slice::from_ref(root), None),
+  };
+  Ok(Selection {
+    blocks,
+    anchor,
+    heading_only: matches!(
+      target,
+      Some(Target::Heading { .. })
+    ),
+  })
+}
+
+/// Use one resolver per root, request and access scope. Always recheck the
+/// collected source versions and permissions before returning the result.
+pub struct Resolver {
+  root: Uuid,
+  sources: Sources,
+  bytes: Budget,
+  discovery: Discovery,
+  pending: BTreeSet<Uuid>,
+  #[cfg(any(target_arch = "wasm32", test))]
+  previews: Vec<Preview>,
+}
+
+impl Resolver {
+  pub fn new(
+    key: Uuid,
+    title: String,
+    body: Arc<Document>,
+  ) -> Self {
+    let mut discovery = Discovery::default();
+    discovery.scan(key, &body.0.root, 1, false);
+    Self::start(key, title, body, discovery)
+  }
+
+  fn start(
+    key: Uuid,
+    title: String,
+    body: Arc<Document>,
+    discovery: Discovery,
+  ) -> Self {
+    let source = Source {
+      title,
+      body: Some(body),
+    };
+    Self {
+      root: key,
+      sources: HashMap::from([(key, Ok(source.into()))]),
+      discovery,
+      bytes: Budget(MAX_BYTES),
+      pending: BTreeSet::new(),
+      #[cfg(any(target_arch = "wasm32", test))]
+      previews: Vec::new(),
+    }
+  }
+
+  #[cfg(any(target_arch = "wasm32", test))]
+  pub(crate) fn preview(
+    key: Uuid,
+    body: super::Body,
+    refs: Vec<Preview>,
+  ) -> Result<Self> {
+    ensure!(refs.len() <= 512, "too many reference previews");
+    let mut discovery = Discovery::default();
+    let mut keys = HashSet::new();
+    for node in &refs {
+      ensure!(
+        node.kind == "block_reference" && keys.insert(node.key),
+        "invalid reference preview"
+      );
+      node.spec.validate()?;
+      discovery.schedule(key, node.key, &node.spec, 1, false);
+    }
+    let Block::Section { heading, .. } = &body.root else {
+      unreachable!()
+    };
+    let mut session = Self::start(
+      key,
+      heading.title.clone(),
+      Arc::new(Document(body)),
+      discovery,
+    );
+    session.previews = refs;
+    Ok(session)
+  }
+
+  /// Return the next batch of distinct document IDs. No reads for unrelated
+  /// blocks, original headings in an index, or nested snippet directives.
+  pub fn needed(&mut self) -> Vec<Uuid> {
+    if self.pending.is_empty() {
+      let mut waiting = VecDeque::new();
+      while let Some(edge) = self.discovery.queue.pop_front() {
+        let key = edge.document;
+        if let Some(source) = self.sources.get(&key) {
+          if let Ok(source) = source {
+            self.discovery.follow(&edge, source);
+          }
+        } else if self.pending.contains(&key)
+          || self.sources.len() + self.pending.len()
+            <= MAX_DOCUMENTS
+            && self.bytes.0 > 0
+        {
+          self.pending.insert(key);
+          waiting.push_back(edge);
+        }
+      }
+      self.discovery.queue = waiting;
+    }
+    self.pending.iter().copied().collect()
+  }
+
+  pub fn provide(
+    &mut self,
+    key: Uuid,
+    source: Option<Source>,
+  ) -> Result<()> {
+    ensure!(
+      self.pending.remove(&key),
+      "unexpected reference source"
+    );
+    let read = match source {
+      Some(source) => {
+        let fits = self.bytes.charge(&source.title)
+          && source
+            .body
+            .as_deref()
+            .is_none_or(|doc| self.bytes.charge(doc));
+        if fits {
+          Ok(source.into())
+        } else {
+          Err(Issue::Limit)
+        }
+      }
+      None => Err(Issue::Unavailable),
+    };
+    self.sources.insert(key, read);
+    Ok(())
+  }
+
+  pub fn finish(mut self) -> Result<Resolved> {
+    ensure!(
+      self.needed().is_empty(),
+      "missing reference sources"
+    );
+    project::Render::new(&self).document()
+  }
+
+  #[cfg(any(target_arch = "wasm32", test))]
+  pub(crate) fn step(&mut self) -> Result<PreviewStep> {
+    let needed = self.needed();
+    let results = if needed.is_empty() {
+      project::Render::new(self).previews()?
+    } else {
+      BTreeMap::new()
+    };
+    Ok(PreviewStep { needed, results })
+  }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Serialize)]
+pub(crate) struct PreviewStep {
+  needed: Vec<Uuid>,
+  results: BTreeMap<String, Display>,
+}
+
+#[derive(Serialize)]
+struct Display {
+  blocks: Vec<Block>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  issue: Option<Issue>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  document: Option<Uuid>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  title: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  anchor: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  headings: Option<Vec<Outline>>,
+}
+
+#[derive(Serialize)]
+struct Outline {
+  anchor: String,
+  title: String,
+  level: u8,
+  depth: usize,
+}
+
+// Count the actual encoded size without allocating a second copy of an
+// entire source. A failed charge leaves the budget for smaller siblings.
+struct Budget(usize);
+
+impl Budget {
+  fn charge(
+    &mut self,
+    value: &(impl Serialize + ?Sized),
+  ) -> bool {
+    let mut next = Self(self.0);
+    if serde_json::to_writer(&mut next, value).is_err() {
+      return false;
+    }
+    self.0 = next.0;
+    true
+  }
+}
+
+impl io::Write for Budget {
+  fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+    self.0 =
+      self.0.checked_sub(bytes.len()).ok_or_else(|| {
+        io::Error::other("reference size limit")
+      })?;
+    Ok(bytes.len())
+  }
+  fn flush(&mut self) -> io::Result<()> {
+    Ok(())
+  }
+}

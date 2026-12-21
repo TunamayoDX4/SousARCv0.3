@@ -3,7 +3,7 @@ const { readdirSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 
 const scratch = process.argv[2]
-const { analyze_overview, decode, encode_write, evaluate_functions, summary_units, validate_draft_body } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
+const { analyze_overview, decode, encode_write, evaluate_functions, ReferenceSession, summary_units, validate_draft_body } = require(join(scratch, 'bindings/sousarc_ssdf.js'))
 const fixtures = join(scratch, 'fixtures')
 const wire = (name) => readFileSync(join(fixtures, `${name}.msgpack`))
 const expected = (name) => JSON.parse(readFileSync(join(fixtures, `${name}.json`), 'utf8'))
@@ -68,6 +68,27 @@ for (const file of readdirSync(fixtures)) {
   documents++
 }
 assert.equal(documents, 7)
+
+{
+  const { key, body, sources } = JSON.parse(readFileSync(join(__dirname, 'fixtures/references.json'), 'utf8'))
+  const refs = body['doc-root'].children
+  const session = new ReferenceSession(key, body, refs)
+  assert.deepEqual(session.step([]), { needed: sources.map(s => s.key), results: {} })
+  const { needed, results } = session.step(sources)
+  assert.deepEqual(needed, [])
+  assert.deepEqual(results[refs[0].key].headings, [{ anchor: body['doc-root'].anchor, title: '第一章', level: 1, depth: 1 }])
+  assert.equal(results[refs[1].key].blocks[0].children[0].children[0].text, '隊長は青葉')
+  assert.deepEqual(results[refs[2].key].blocks[0].children, [])
+  assert.equal(results[refs[3].key].blocks[0].children[0].type, 'small')
+  assert.equal(results[refs[4].key].issue, 'unavailable')
+  assert.equal(results[refs[4].key].document, undefined)
+  session.free()
+  const draft = new ReferenceSession('', body, [refs[0]])
+  assert.equal(draft.step([]).results[refs[0].key].headings.length, 1)
+  draft.free()
+  assert.deepEqual(validate_draft_body(body), body)
+  assert.throws(() => new ReferenceSession(key, body, [refs[0], refs[0]]))
+}
 
 const money = decode('document', wire('sprites-money'))
 const section = money['doc-root'].children[1]

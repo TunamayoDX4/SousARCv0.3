@@ -56,6 +56,26 @@ impl Formula {
 #[serde(transparent)]
 pub struct FormulaResults(BTreeMap<String, Output>);
 
+impl FormulaResults {
+  /// Keep rich cell results (including ruby and images) in their
+  /// source document. The projection assigns new display keys.
+  pub(super) fn displayed(
+    &self,
+    key: NodeKey,
+  ) -> Option<Vec<Inline>> {
+    match self.0.get(&String::from(key))? {
+      Output::Number { text } | Output::Text { text } => {
+        Some(vec![Inline::Text {
+          key: None,
+          text: text.clone(),
+        }])
+      }
+      Output::Inline { children } => Some(children.clone()),
+      Output::Error(_) => None,
+    }
+  }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Output {

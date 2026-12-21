@@ -3,6 +3,7 @@ pub(crate) mod formula;
 mod image;
 pub(crate) mod plain_text;
 pub mod reference;
+pub mod resolution;
 mod table;
 mod target;
 

@@ -1,0 +1,102 @@
+use super::{parse_object, search_error, to_js};
+use crate::{
+  Document,
+  document::Body,
+  resolution::{Preview, Resolver, Source},
+};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::value::RawValue;
+use std::sync::Arc;
+use uuid::Uuid;
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+pub struct ReferenceSession(Resolver);
+
+#[wasm_bindgen]
+impl ReferenceSession {
+  /// The root can be an unsaved draft. Its index always uses its own
+  /// current headings and does not require a network lookup.
+  #[wasm_bindgen(constructor)]
+  pub fn new(
+    document_key: &str,
+    body: JsValue,
+    refs: JsValue,
+  ) -> Result<ReferenceSession, JsValue> {
+    let key = if document_key.is_empty() {
+      Uuid::nil()
+    } else {
+      Uuid::parse_str(document_key).map_err(search_error)?
+    };
+    let draft = parse_object::<Body>(&body)
+      .and_then(Body::validate_draft)
+      .map_err(search_error)?;
+    let nodes =
+      parse_list::<Preview>(&refs).map_err(search_error)?;
+    Resolver::preview(key, draft, nodes)
+      .map(ReferenceSession)
+      .map_err(search_error)
+  }
+
+  /// Each input record answers one pending request. Only the worker
+  /// manages opaque versions, fetches and session invalidation.
+  pub fn step(
+    &mut self,
+    sources: JsValue,
+  ) -> Result<JsValue, JsValue> {
+    for row in parse_list::<BrowserSource>(&sources)
+      .map_err(search_error)?
+    {
+      let (key, source) = row.read().map_err(search_error)?;
+      self.0.provide(key, source).map_err(search_error)?;
+    }
+    self
+      .0
+      .step()
+      .and_then(|step| to_js(&step))
+      .map_err(search_error)
+  }
+}
+
+fn parse_list<T: DeserializeOwned>(
+  input: &JsValue,
+) -> Result<Vec<T>> {
+  let text = js_sys::JSON::stringify(input)
+    .map_err(|_| anyhow::anyhow!("invalid reference input"))?
+    .as_string()
+    .context("expected an array")?;
+  Ok(serde_json::from_str(&text)?)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BrowserSource {
+  key: Uuid,
+  title: Option<String>,
+  version: Option<String>,
+  body: Option<Box<RawValue>>,
+}
+
+impl BrowserSource {
+  fn read(self) -> Result<(Uuid, Option<Source>)> {
+    let Some(title) = self.title else {
+      ensure!(
+        self.version.is_none() && self.body.is_none(),
+        "unexpected source fields"
+      );
+      return Ok((self.key, None));
+    };
+    ensure!(
+      self.version.is_some_and(|v| !v.is_empty()),
+      "missing source version"
+    );
+    // Decode each document independently, at the full SSDF depth limit.
+    let body = self
+      .body
+      .map(|raw| serde_json::from_str::<Document>(raw.get()))
+      .transpose()?
+      .map(Arc::new);
+    Ok((self.key, Some(Source { title, body })))
+  }
+}

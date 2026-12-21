@@ -28,6 +28,26 @@ use annotated::Annotations;
 pub(crate) use annotated::annotated;
 pub(crate) use text::render_text;
 
+// A projection is a display tree. It may contain repeated table names
+// and nested H1s, so never round-trip it through the SSDF write validator.
+pub(crate) fn resolved_markdown(
+  metadata: &Value,
+  document: &Document,
+) -> Result<String> {
+  let arena = Arena::new();
+  let mut renderer = Renderer {
+    arena: &arena,
+    markdown: true,
+    annotations: None,
+  };
+  let root = arena.alloc(V::Document.into());
+  renderer.metadata(root, metadata);
+  renderer.block(root, &document.0.root);
+  let mut output = String::new();
+  format_commonmark(root, &render_options(), &mut output)?;
+  Ok(output)
+}
+
 pub(crate) fn render(
   metadata: &Value,
   include_metadata: bool,

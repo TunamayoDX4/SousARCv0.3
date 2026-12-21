@@ -18,6 +18,8 @@ use sousarc_search::{
 };
 use wasm_bindgen::prelude::*;
 
+mod references;
+
 #[derive(Deserialize)]
 #[wasm_bindgen]
 pub struct BookSearchSnapshot {

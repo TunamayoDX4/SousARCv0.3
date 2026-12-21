@@ -13,7 +13,9 @@ use std::{
 use uuid::Uuid;
 
 mod render;
-pub(crate) use render::{annotated, render, render_text};
+pub(crate) use render::{
+  annotated, render, render_text, resolved_markdown,
+};
 
 pub(crate) fn preserve_markdown_link<'a>(
   arena: &'a Arena<'a>,
