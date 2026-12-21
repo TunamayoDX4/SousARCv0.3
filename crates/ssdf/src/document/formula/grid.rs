@@ -2,7 +2,7 @@
 //! coordinate without allocating an entry for each covered position.
 use super::{
   Budget, Check, Value,
-  parser::{Axis, Reference},
+  parser::{Area, Axis, Lookup, Reference, TableRef},
 };
 use crate::document::{
   Cell, NodeKey, Row, TableBody, TableHeader,
@@ -22,8 +22,8 @@ pub(super) struct Slot<'a> {
   pub table: NodeKey,
   row: i64,
   col: i64,
-  height: i64,
-  width: i64,
+  pub height: i64,
+  pub width: i64,
 }
 
 pub(super) struct Grid<'a> {
@@ -37,6 +37,41 @@ pub(super) struct Grid<'a> {
 }
 
 pub(super) type Tables<'a> = HashMap<NodeKey, Grid<'a>>;
+
+/// Only tables belonging to this snapshot are visible. A host providing
+/// another snapshot must resolve its exports in that snapshot's namespace.
+pub(super) fn select<'g, 'a>(
+  tables: &'g Tables<'a>,
+  current: NodeKey,
+  table: TableRef,
+) -> Check<&'g Grid<'a>> {
+  let key = match table {
+    TableRef::Current => current,
+    TableRef::Local(key) => key,
+  };
+  tables.get(&key).ok_or("参照先の表がありません")
+}
+
+/// Half-open bounds, after removing the optional header axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Bounds {
+  pub table: NodeKey,
+  pub top: i64,
+  pub left: i64,
+  pub bottom: i64,
+  pub right: i64,
+}
+
+/// All axes and offsets are checked before the first candidate is read.
+pub(super) struct Search {
+  pub table: NodeKey,
+  pub axis: Axis,
+  pub find: i64,
+  pub result: i64,
+  pub term: Rc<str>,
+  pub prefix: bool,
+  pub unique: bool,
+}
 
 const RANGE: &str = "参照先が範囲外です";
 const NO_HEADER: &str = "この方向に見出しがありません";
@@ -256,7 +291,7 @@ impl<'a> Grid<'a> {
     }
   }
 
-  fn data(
+  pub fn data(
     &self,
     row: i64,
     col: i64,
@@ -266,6 +301,119 @@ impl<'a> Grid<'a> {
       return Err(RANGE);
     }
     self.at(row + self.skip_rows, col + self.skip_cols, budget)
+  }
+
+  /// Only owners whose top edge starts on this data row. A row header,
+  /// when present, has data column -1.
+  pub fn starting_on(&self, row: i64) -> &[Slot<'a>] {
+    &self.rows[(row + self.skip_rows) as usize]
+  }
+
+  pub fn along(
+    &self,
+    axis: Axis,
+    pos: i64,
+    selector: i64,
+    budget: &mut Budget,
+  ) -> Check<Slot<'a>> {
+    match axis {
+      Axis::Row => self.data(pos, selector, budget),
+      Axis::Column => self.data(selector, pos, budget),
+    }
+  }
+
+  fn checked(&self, axis: Axis, i: i64) -> Check<i64> {
+    (0..self.count(axis))
+      .contains(&i)
+      .then_some(i)
+      .ok_or(RANGE)
+  }
+
+  fn position(
+    &self,
+    axis: Axis,
+    value: Value<'_>,
+    budget: &mut Budget,
+  ) -> Check<i64> {
+    self.checked(axis, self.coordinate(axis, value, budget)?)
+  }
+
+  pub fn search(
+    &self,
+    spec: Lookup,
+    operands: &mut Vec<Value<'a>>,
+    budget: &mut Budget,
+  ) -> Check<Search> {
+    let result = operands.pop().expect("result selector");
+    let Some(Value::Text(term)) = operands.pop() else {
+      unreachable!("typed search term");
+    };
+    let axis = spec.axis.other();
+    let find = self.position(
+      axis,
+      operands.pop().expect("search selector"),
+      budget,
+    )?;
+    let result = if spec.relative {
+      self.checked(axis, find + result.integer()?)?
+    } else {
+      self.position(axis, result, budget)?
+    };
+    Ok(Search {
+      table: self.key,
+      axis: spec.axis,
+      find,
+      result,
+      term,
+      prefix: spec.prefix,
+      unique: spec.unique,
+    })
+  }
+
+  pub fn bounds(
+    &self,
+    area: Area,
+    operands: &mut Vec<Value<'a>>,
+    budget: &mut Budget,
+  ) -> Check<Bounds> {
+    let mut bounds = Bounds {
+      table: self.key,
+      top: 0,
+      left: 0,
+      bottom: self.count(Axis::Row),
+      right: self.count(Axis::Column),
+    };
+    let mut take = |axis| {
+      self.position(
+        axis,
+        operands.pop().expect("range coordinate"),
+        budget,
+      )
+    };
+    match area {
+      Area::Line(Axis::Row) => {
+        bounds.top = take(Axis::Row)?;
+        bounds.bottom = bounds.top + 1;
+      }
+      Area::Line(Axis::Column) => {
+        bounds.left = take(Axis::Column)?;
+        bounds.right = bounds.left + 1;
+      }
+      Area::Rectangle => {
+        bounds.right = take(Axis::Column)? + 1;
+        bounds.bottom = take(Axis::Row)? + 1;
+        bounds.left = take(Axis::Column)?;
+        bounds.top = take(Axis::Row)?;
+        if bounds.top >= bounds.bottom
+          || bounds.left >= bounds.right
+        {
+          return Err(
+            "集計範囲の開始位置が終了位置を超えています",
+          );
+        }
+      }
+    }
+    Ok(bounds)
   }
 
   pub fn resolve(

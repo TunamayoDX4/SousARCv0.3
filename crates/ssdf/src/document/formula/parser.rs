@@ -3,14 +3,56 @@
 //! operations uses the operand stack, not the native or WebAssembly stack.
 use super::{Issue, NodeKey};
 
+mod tables;
+
 const MAX_SOURCE: usize = 4096;
 const MAX_NODES: usize = 256;
 const MAX_DEPTH: usize = 16;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Axis {
   Row,
   Column,
+}
+
+impl Axis {
+  pub fn other(self) -> Self {
+    match self {
+      Self::Row => Self::Column,
+      Self::Column => Self::Row,
+    }
+  }
+}
+
+/// The syntax does not grant access to a table. The snapshot resolves it.
+#[derive(Clone, Copy)]
+pub(super) enum TableRef {
+  Current,
+  Local(NodeKey),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Area {
+  Line(Axis),
+  Rectangle,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Stat {
+  Sum,
+  Average,
+  Min,
+  Max,
+  Count,
+  CountA,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Lookup {
+  pub axis: Axis,
+  pub relative: bool,
+  pub prefix: bool,
+  pub unique: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -22,17 +64,25 @@ pub(super) enum Kind {
 
 #[derive(Clone, Copy)]
 pub(super) enum Reference {
-  Absolute(Option<NodeKey>),
+  Absolute(TableRef),
   Offset,
-  Header(Option<NodeKey>, Axis),
+  Header(TableRef, Axis),
 }
 
 pub(super) enum Op {
   Number(f64),
   Text(String),
   Index(Axis),
-  Count(Option<NodeKey>, Axis),
+  Count(TableRef, Axis),
   Read(Reference, Kind),
+  Lookup {
+    table: TableRef,
+    spec: Lookup,
+    kind: Kind,
+    // On success skip this many instructions. Zero means no fallback.
+    fallback: usize,
+  },
+  Aggregate(TableRef, Area, Stat),
   Sign(bool),
   Binary(char),
 }
@@ -46,6 +96,18 @@ pub(super) struct Instruction {
 pub(super) struct Program {
   pub instructions: Vec<Instruction>,
   pub tokens: usize,
+}
+
+impl Program {
+  pub fn language_version(&self) -> u8 {
+    if self.instructions.iter().any(|i| {
+      matches!(i.op, Op::Lookup { .. } | Op::Aggregate(..))
+    }) {
+      2
+    } else {
+      1
+    }
+  }
 }
 
 type Result<T> = std::result::Result<T, Issue>;
@@ -215,11 +277,18 @@ impl<'s> Parser<'s> {
   }
 
   fn nested(&mut self, min: u8) -> Result<Kind> {
+    self.nested_call(|p| p.expression(min))
+  }
+
+  fn nested_call<T>(
+    &mut self,
+    f: impl FnOnce(&mut Self) -> Result<T>,
+  ) -> Result<T> {
     if self.depth >= MAX_DEPTH {
       return Err(self.issue("式の入れ子は 16 段までです"));
     }
     self.depth += 1;
-    let kind = self.expression(min)?;
+    let kind = f(self)?;
     self.depth -= 1;
     Ok(kind)
   }
@@ -296,11 +365,11 @@ impl<'s> Parser<'s> {
     Ok(kind)
   }
 
-  fn table(&mut self) -> Result<Option<NodeKey>> {
+  fn table(&mut self) -> Result<TableRef> {
     self.peek();
     let start = self.pos;
     match self.name()? {
-      "self" => Ok(None),
+      "self" => Ok(TableRef::Current),
       "table" => {
         self.expect('(')?;
         let text = self.string()?;
@@ -312,7 +381,7 @@ impl<'s> Parser<'s> {
             "表キーが不正です。表を選び直してください",
           )
         })?;
-        Ok(Some(key))
+        Ok(TableRef::Local(key))
       }
       _ => Err(Issue::new(
         start,
@@ -348,6 +417,14 @@ impl<'s> Parser<'s> {
       Axis::Column
     };
     let reference = match name {
+      "lookup_row" | "lookup_column" => {
+        return self.lookup(start, name);
+      }
+      "if_missing" => return self.if_missing(),
+      "sum" | "average" | "min" | "max" | "count"
+      | "counta" => {
+        return self.aggregate(start, name);
+      }
       "row_index" | "column_index" => {
         self.expect('(')?;
         self.expect(')')?;
@@ -399,6 +476,12 @@ impl<'s> Parser<'s> {
         ));
       }
     };
+    let kind = self.extraction()?;
+    self.emit(start, Op::Read(reference, kind))?;
+    Ok(kind)
+  }
+
+  fn extraction(&mut self) -> Result<Kind> {
     self.expect(')')?;
     self.expect('.')?;
     let method = self.pos;
@@ -416,7 +499,6 @@ impl<'s> Parser<'s> {
     };
     self.expect('(')?;
     self.expect(')')?;
-    self.emit(start, Op::Read(reference, kind))?;
     Ok(kind)
   }
 }

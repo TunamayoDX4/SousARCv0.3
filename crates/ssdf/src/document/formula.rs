@@ -12,10 +12,14 @@ use std::{
   rc::Rc,
 };
 
+mod aggregate;
 mod grid;
+mod lookup;
 mod parser;
-use grid::{Grid, Slot, Tables};
-use parser::{Axis, Kind, Op, Reference, decimal, parse};
+use grid::{Bounds, Grid, Search, Slot, Tables, select};
+use parser::{
+  Axis, Kind, Op, Reference, Stat, TableRef, decimal, parse,
+};
 
 const MAX_DEPTH: usize = 16;
 const MAX_STEPS: usize = 100_000;
@@ -43,7 +47,7 @@ impl Formula {
       self.language_version == 1 || schema >= 12,
       "formula language version 2 requires SSDF v12"
     );
-    parse(&self.source).map_err(|e| {
+    let program = parse(&self.source).map_err(|e| {
       anyhow::anyhow!(
         "invalid formula at {}..{}: {}",
         e.start,
@@ -51,6 +55,10 @@ impl Formula {
         e.message
       )
     })?;
+    ensure!(
+      program.language_version() <= self.language_version,
+      "formula requires language version 2"
+    );
     Ok(())
   }
 }
@@ -207,6 +215,9 @@ impl Body {
       budget: Budget::default(),
       stack: Vec::new(),
       cache: HashMap::new(),
+      lookups: lookup::Indexes::default(),
+      aggregates: aggregate::Summaries::default(),
+      metrics: Metrics::default(),
     };
     let mut results = FormulaResults::default();
     for slot in targets {
@@ -280,24 +291,35 @@ impl Value<'_> {
         Self::Inline(..) | Self::PlainInline(_) => Ok(self),
         _ => Ok(Self::PlainInline(self.text(budget)?)),
       },
-      Kind::Number => {
-        if let Self::Number(_) = self {
-          return Ok(self);
-        }
-        if let Self::Inline(_, nodes) = self {
-          budget.step(nodes.len())?;
-          if nodes.iter().any(|n| matches!(n, Inline::Image(_)))
-          {
-            return Err(FAILED_NUMBER);
-          }
-        }
-        let text = self.text(budget)?;
-        budget.step(text.len() / 64)?;
-        decimal(text.trim())
-          .map(Self::Number)
-          .ok_or(FAILED_NUMBER)
-      }
+      Kind::Number => self
+        .numeric(budget)?
+        .map(Self::Number)
+        .ok_or(FAILED_NUMBER),
     }
+  }
+
+  /// A nonnumeric cell is not a failure during aggregation. Do not
+  /// swallow budget or projection errors with the conversion failure.
+  fn numeric(&self, budget: &mut Budget) -> Check<Option<f64>> {
+    if let Self::Number(n) = self {
+      return Ok(Some(*n));
+    }
+    if self.has_image(budget)? {
+      return Ok(None);
+    }
+    let text = self.text(budget)?;
+    budget.step(text.len() / 64)?;
+    Ok(decimal(text.trim()))
+  }
+
+  fn has_image(&self, budget: &mut Budget) -> Check<bool> {
+    if let Self::Inline(_, nodes) = self {
+      budget.step(nodes.len())?;
+      return Ok(
+        nodes.iter().any(|n| matches!(n, Inline::Image(_))),
+      );
+    }
+    Ok(false)
   }
 
   // Charge exactly once, including for a forward reference. A dependency
@@ -470,9 +492,45 @@ struct Run<'a> {
   budget: Budget,
   stack: Vec<NodeKey>,
   cache: HashMap<NodeKey, Result<Evaluated<'a>, Issue>>,
+  lookups: lookup::Indexes,
+  aggregates: aggregate::Summaries,
+  metrics: Metrics,
+}
+
+#[derive(Default)]
+struct Metrics {
+  candidates: usize,
+  aggregate_cells: usize,
+  lookup_hits: usize,
+  aggregate_hits: usize,
 }
 
 impl<'a> Run<'a> {
+  fn dependency(
+    &mut self,
+    target: Slot<'a>,
+    depth: &mut usize,
+  ) -> Check<Value<'a>> {
+    let (value, usage) =
+      self.read(target).map_err(|e| e.message)?;
+    *depth = (*depth).max(usage + 1);
+    Ok(value)
+  }
+
+  /// Cached scans store the maximum depth of the cells they consumed,
+  /// excluding the calling expression. Their cost in stack frames persists.
+  fn reuse_depth(
+    &self,
+    usage: usize,
+    depth: &mut usize,
+  ) -> Check<()> {
+    if self.stack.len() + usage > MAX_DEPTH {
+      return Err(DEPTH);
+    }
+    *depth = (*depth).max(usage + 1);
+    Ok(())
+  }
+
   fn read(
     &mut self,
     slot: Slot<'a>,
@@ -543,7 +601,8 @@ impl<'a> Run<'a> {
       .map_err(|e| Issue::new(0, source.len(), e))?;
     let mut operands = Vec::new();
     let mut depth = 1;
-    for instruction in program.instructions {
+    let mut instructions = program.instructions.into_iter();
+    while let Some(instruction) = instructions.next() {
       let at =
         |e| Issue::new(instruction.start, instruction.end, e);
       self.budget.step(1).map_err(at)?;
@@ -579,24 +638,18 @@ impl<'a> Run<'a> {
           self.tables[&slot.table].index(slot, axis) as f64,
         ),
         Op::Count(table, axis) => {
-          let grid = self
-            .tables
-            .get(&table.unwrap_or(slot.table))
-            .ok_or_else(|| at("参照先の表がありません"))?;
+          let grid = select(&self.tables, slot.table, table)
+            .map_err(at)?;
           Value::Number(grid.count(axis) as f64)
         }
         Op::Read(reference, kind) => {
-          let key = match reference {
+          let table = match reference {
             Reference::Absolute(table)
-            | Reference::Header(table, _) => {
-              table.unwrap_or(slot.table)
-            }
-            Reference::Offset => slot.table,
+            | Reference::Header(table, _) => table,
+            Reference::Offset => TableRef::Current,
           };
-          let grid = self
-            .tables
-            .get(&key)
-            .ok_or_else(|| at("参照先の表がありません"))?;
+          let grid = select(&self.tables, slot.table, table)
+            .map_err(at)?;
           let target = grid
             .resolve(
               slot,
@@ -605,10 +658,47 @@ impl<'a> Run<'a> {
               &mut self.budget,
             )
             .map_err(at)?;
-          let (value, usage) =
-            self.read(target).map_err(|e| at(e.message))?;
-          depth = depth.max(usage + 1);
+          let value =
+            self.dependency(target, &mut depth).map_err(at)?;
           value.extract(kind, &mut self.budget).map_err(at)?
+        }
+        Op::Lookup {
+          table,
+          spec,
+          kind,
+          fallback,
+        } => {
+          let query = select(&self.tables, slot.table, table)
+            .and_then(|grid| {
+              grid.search(spec, &mut operands, &mut self.budget)
+            })
+            .map_err(at)?;
+          let Some(target) =
+            self.lookup(query, &mut depth).map_err(at)?
+          else {
+            if fallback == 0 {
+              return Err(at("検索に一致するセルがありません"));
+            }
+            continue;
+          };
+          let value =
+            self.dependency(target, &mut depth).map_err(at)?;
+          if fallback > 0 {
+            instructions.nth(fallback - 1);
+          }
+          value.extract(kind, &mut self.budget).map_err(at)?
+        }
+        Op::Aggregate(table, area, stat) => {
+          let bounds = select(&self.tables, slot.table, table)
+            .and_then(|grid| {
+              grid.bounds(area, &mut operands, &mut self.budget)
+            })
+            .map_err(at)?;
+          Value::Number(
+            self
+              .aggregate(bounds, stat, &mut depth)
+              .map_err(at)?,
+          )
         }
       };
       operands.push(value);
