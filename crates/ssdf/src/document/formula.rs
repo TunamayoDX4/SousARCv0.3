@@ -20,6 +20,8 @@ mod direct;
 #[cfg(test)]
 mod exported_table_tests;
 mod grid;
+#[cfg(test)]
+mod linked_tests;
 mod lookup;
 mod parser;
 use grid::{Bounds, Grid, Search, Slot, Tables, select};
@@ -34,6 +36,7 @@ const DEPTH: &str = "セル参照は 16 段までです";
 const CYCLE: &str = "セル参照が循環しています";
 const SIZE: &str = "計算結果の容量が 1 MiB を超えています";
 const FAILED_NUMBER: &str = "数値に変換できません";
+const UNRESOLVED: &str = "文中参照が未解決です";
 
 #[derive(
   Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
@@ -137,6 +140,8 @@ impl Issue {
 }
 
 type Check<T> = std::result::Result<T, &'static str>;
+type Input<'a> =
+  dyn FnMut(NodeKey, &[Inline]) -> Check<Vec<Inline>> + 'a;
 
 impl Block {
   fn formula_tables<'a>(
@@ -183,7 +188,7 @@ impl Document {
     if direct {
       run.strategy = Strategy::Direct;
     }
-    let values = run.calculate(targets);
+    let values = run.calculate(targets, None);
     run.metrics.steps = run.budget.steps;
     run.metrics.output_bytes = run.budget.bytes;
     (values.results, run.metrics)
@@ -246,25 +251,26 @@ impl Body {
     Ok(value)
   }
 
-  // Entry point for linked input cells. The resolver owns the callback.
+  // Restrict only the roots. Dependencies still see every table and
+  // coordinate of the original document, including other formula cells.
   pub(super) fn evaluate_linked(
     &self,
     preview: Option<(NodeKey, &str)>,
-    _wanted: Option<&HashSet<NodeKey>>,
-    _input: &mut dyn FnMut(
-      NodeKey,
-      &[Inline],
-    ) -> Check<Vec<Inline>>,
+    wanted: Option<&HashSet<NodeKey>>,
+    input: &mut Input<'_>,
   ) -> Evaluation {
-    self.evaluate(preview)
+    let (mut run, targets) = Run::new(self, preview);
+    run.inputs.resolve = Some(input);
+    run.calculate(targets, wanted)
   }
 
   fn evaluate(
     &self,
     preview: Option<(NodeKey, &str)>,
   ) -> Evaluation {
-    let (mut run, targets) = Run::new(self, preview);
-    run.calculate(targets)
+    self.evaluate_linked(preview, None, &mut |_, _| {
+      Err(UNRESOLVED)
+    })
   }
 }
 
@@ -295,6 +301,7 @@ impl<'a> Run<'a> {
       tables,
       preview,
       language_version: None,
+      inputs: Inputs::default(),
       budget: Budget::default(),
       stack: Vec::new(),
       cyclic: HashSet::new(),
@@ -311,12 +318,20 @@ impl<'a> Run<'a> {
   fn calculate(
     &mut self,
     targets: Vec<Slot<'a>>,
+    wanted: Option<&HashSet<NodeKey>>,
   ) -> Evaluation {
-    let preview_key = self.preview.map(|(key, _)| key);
+    // A full preview spends the normal budget up to the preview cell.
+    // When resolving specific roots the draft override still applies,
+    // including when the preview cell is only a dependency.
+    let preview_key = self
+      .preview
+      .filter(|_| wanted.is_none())
+      .map(|(key, _)| key);
     let mut results = FormulaResults::default();
     for slot in targets {
-      // A preview spends the same shared budget in the same order as the
-      // committed document. Only materialize the requested projection.
+      if wanted.is_some_and(|keys| !keys.contains(&slot.key)) {
+        continue;
+      }
       let result = self.read(slot, &mut 0);
       if preview_key.is_some_and(|key| key != slot.key) {
         continue;
@@ -336,12 +351,57 @@ impl<'a> Run<'a> {
   }
 }
 
+// Keep authored nodes borrowed and share resolved nodes across reads.
+// Only the final, budgeted output copies the rich content.
+#[derive(Clone)]
+enum Inlines<'a> {
+  Source(&'a [Inline]),
+  Expanded(Rc<[Inline]>),
+}
+
+impl AsRef<[Inline]> for Inlines<'_> {
+  fn as_ref(&self) -> &[Inline] {
+    match self {
+      Self::Source(nodes) => nodes,
+      Self::Expanded(nodes) => nodes,
+    }
+  }
+}
+
+#[derive(Default)]
+struct Inputs<'a> {
+  resolve: Option<&'a mut Input<'a>>,
+  cache: HashMap<NodeKey, Check<Inlines<'a>>>,
+}
+
+impl<'a> Inputs<'a> {
+  // Inspect the direct children on first read only. Header names and
+  // other reads share both successful expansions and failures.
+  fn read(
+    &mut self,
+    key: NodeKey,
+    children: &'a [Inline],
+  ) -> Check<Value<'a>> {
+    let result = self.cache.entry(key).or_insert_with(|| {
+      if children
+        .iter()
+        .any(|node| matches!(node, Inline::Reference { .. }))
+      {
+        let input = self.resolve.as_mut().ok_or(UNRESOLVED)?;
+        Ok(Inlines::Expanded(input(key, children)?.into()))
+      } else {
+        Ok(Inlines::Source(children))
+      }
+    });
+    Ok(Value::Inline(key, result.clone()?))
+  }
+}
+
 #[derive(Clone)]
 enum Value<'a> {
   Number(f64),
   Text(Rc<str>),
-  // Inline results point to the original content until the final, bounded projection.
-  Inline(NodeKey, &'a [Inline]),
+  Inline(NodeKey, Inlines<'a>),
   PlainInline(Rc<str>),
 }
 
@@ -370,7 +430,7 @@ impl Value<'_> {
       Self::Number(n) => Ok(display(*n).into()),
       Self::Text(s) | Self::PlainInline(s) => Ok(s.clone()),
       Self::Inline(key, children) => {
-        budget.text(*key, children)
+        budget.text(*key, children.as_ref())
       }
     }
   }
@@ -409,6 +469,7 @@ impl Value<'_> {
 
   fn has_image(&self, budget: &mut Budget) -> Check<bool> {
     if let Self::Inline(_, nodes) = self {
+      let nodes = nodes.as_ref();
       budget.step(nodes.len())?;
       return Ok(
         nodes.iter().any(|n| matches!(n, Inline::Image(_))),
@@ -441,6 +502,7 @@ impl Value<'_> {
         size
       }
       Self::Inline(key, children) => {
+        let children = children.as_ref();
         budget.step(children.len())?;
         budget.size(*key, children)?
       }
@@ -455,7 +517,7 @@ impl Value<'_> {
         text: s.to_string(),
       },
       Self::Inline(_, children) => Output::Inline {
-        children: children.to_vec(),
+        children: children.as_ref().to_vec(),
       },
       Self::PlainInline(s) => {
         let mut children = Vec::new();
@@ -605,6 +667,7 @@ struct Run<'a> {
   tables: Tables<'a>,
   preview: Option<(NodeKey, &'a str)>,
   language_version: Option<u8>,
+  inputs: Inputs<'a>,
   budget: Budget,
   stack: Vec<NodeKey>,
   cyclic: HashSet<NodeKey>,
@@ -696,7 +759,10 @@ impl<'a> Run<'a> {
     } else {
       match slot.cell {
         Cell::Inline { children, .. } => {
-          return Ok(Value::Inline(slot.key, children));
+          return self
+            .inputs
+            .read(slot.key, children)
+            .map_err(|message| Issue::new(0, 0, message));
         }
         Cell::Function { formula, .. } => &formula.source,
         Cell::Dummy { .. } => {
@@ -810,6 +876,7 @@ impl<'a> Run<'a> {
               reference,
               &mut operands,
               &mut self.budget,
+              &mut self.inputs,
             )
             .map_err(at)?;
           let value =
@@ -824,7 +891,12 @@ impl<'a> Run<'a> {
         } => {
           let query = select(&self.tables, slot.table, table)
             .and_then(|grid| {
-              grid.search(spec, &mut operands, &mut self.budget)
+              grid.search(
+                spec,
+                &mut operands,
+                &mut self.budget,
+                &mut self.inputs,
+              )
             })
             .map_err(at)?;
           let found = match self.strategy {
@@ -850,7 +922,12 @@ impl<'a> Run<'a> {
         Op::Aggregate(table, area, stat) => {
           let bounds = select(&self.tables, slot.table, table)
             .and_then(|grid| {
-              grid.bounds(area, &mut operands, &mut self.budget)
+              grid.bounds(
+                area,
+                &mut operands,
+                &mut self.budget,
+                &mut self.inputs,
+              )
             })
             .map_err(at)?;
           let value = match self.strategy {

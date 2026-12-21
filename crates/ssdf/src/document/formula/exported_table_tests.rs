@@ -38,7 +38,7 @@ fn age((run, key): &mut (Run<'_>, NodeKey)) -> Rc<str> {
     unique: true,
   };
   let query = run.tables[key]
-    .search(spec, &mut args, &mut run.budget)
+    .search(spec, &mut args, &mut run.budget, &mut run.inputs)
     .unwrap();
   let mut depth = 1;
   let slot = run.lookup(query, &mut depth).unwrap().unwrap();

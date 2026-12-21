@@ -1,7 +1,7 @@
 //! Sparse lookup over the validated SSDF grid. A dummy run advances the
 //! coordinate without allocating an entry for each covered position.
 use super::{
-  Budget, Check, Value,
+  Budget, Check, Inputs, Value,
   parser::{Area, Axis, Lookup, Reference, TableRef},
 };
 use crate::document::{
@@ -222,6 +222,7 @@ impl<'a> Grid<'a> {
     axis: Axis,
     name: &str,
     budget: &mut Budget,
+    inputs: &mut Inputs<'a>,
   ) -> Check<i64> {
     if name.is_empty() {
       return Err("空の見出し名は使えません");
@@ -232,7 +233,7 @@ impl<'a> Grid<'a> {
     budget.step(1 + name.len() / 64)?;
     let names = self
       .names
-      .get_or_init(|| self.header_names(axis, budget));
+      .get_or_init(|| self.header_names(axis, budget, inputs));
     match names.as_ref().map_err(|e| *e)?.get(name) {
       Some(Some(index)) => Ok(*index),
       Some(None) => {
@@ -246,6 +247,7 @@ impl<'a> Grid<'a> {
     &self,
     axis: Axis,
     budget: &mut Budget,
+    inputs: &mut Inputs<'a>,
   ) -> Check<HeaderNames> {
     let mut names = HeaderNames::new();
     // Only the first row or the first column can contribute names. Count
@@ -264,7 +266,8 @@ impl<'a> Grid<'a> {
         let Cell::Inline { children, .. } = slot.cell else {
           return Err(NO_HEADER);
         };
-        let name = budget.text(slot.key, children)?;
+        let name =
+          inputs.read(slot.key, children)?.text(budget)?;
         if !name.is_empty() {
           let single = slot.height == 1 && slot.width == 1;
           names
@@ -284,9 +287,12 @@ impl<'a> Grid<'a> {
     axis: Axis,
     value: Value<'_>,
     budget: &mut Budget,
+    inputs: &mut Inputs<'a>,
   ) -> Check<i64> {
     match value {
-      Value::Text(name) => self.named(axis, &name, budget),
+      Value::Text(name) => {
+        self.named(axis, &name, budget, inputs)
+      }
       _ => value.integer(),
     }
   }
@@ -334,8 +340,12 @@ impl<'a> Grid<'a> {
     axis: Axis,
     value: Value<'_>,
     budget: &mut Budget,
+    inputs: &mut Inputs<'a>,
   ) -> Check<i64> {
-    self.checked(axis, self.coordinate(axis, value, budget)?)
+    self.checked(
+      axis,
+      self.coordinate(axis, value, budget, inputs)?,
+    )
   }
 
   pub fn search(
@@ -343,6 +353,7 @@ impl<'a> Grid<'a> {
     spec: Lookup,
     operands: &mut Vec<Value<'a>>,
     budget: &mut Budget,
+    inputs: &mut Inputs<'a>,
   ) -> Check<Search> {
     let result = operands.pop().expect("result selector");
     let Some(Value::Text(term)) = operands.pop() else {
@@ -353,11 +364,12 @@ impl<'a> Grid<'a> {
       axis,
       operands.pop().expect("search selector"),
       budget,
+      inputs,
     )?;
     let result = if spec.relative {
       self.checked(axis, find + result.integer()?)?
     } else {
-      self.position(axis, result, budget)?
+      self.position(axis, result, budget, inputs)?
     };
     Ok(Search {
       table: self.key,
@@ -375,6 +387,7 @@ impl<'a> Grid<'a> {
     area: Area,
     operands: &mut Vec<Value<'a>>,
     budget: &mut Budget,
+    inputs: &mut Inputs<'a>,
   ) -> Check<Bounds> {
     let mut bounds = Bounds {
       table: self.key,
@@ -388,6 +401,7 @@ impl<'a> Grid<'a> {
         axis,
         operands.pop().expect("range coordinate"),
         budget,
+        inputs,
       )
     };
     match area {
@@ -422,6 +436,7 @@ impl<'a> Grid<'a> {
     reference: Reference,
     operands: &mut Vec<Value<'a>>,
     budget: &mut Budget,
+    inputs: &mut Inputs<'a>,
   ) -> Check<Slot<'a>> {
     let last = operands.pop().expect("typed coordinate");
     match reference {
@@ -437,9 +452,14 @@ impl<'a> Grid<'a> {
       }
       Reference::Absolute(_) => {
         let first = operands.pop().expect("typed coordinate");
-        let row = self.coordinate(Axis::Row, first, budget)?;
-        let col =
-          self.coordinate(Axis::Column, last, budget)?;
+        let row =
+          self.coordinate(Axis::Row, first, budget, inputs)?;
+        let col = self.coordinate(
+          Axis::Column,
+          last,
+          budget,
+          inputs,
+        )?;
         self.data(row, col, budget)
       }
       Reference::Offset => {
