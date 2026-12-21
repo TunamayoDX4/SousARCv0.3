@@ -42,9 +42,12 @@ export interface EditorState {
   recoveredReceipt: SaveReceipt | null
 }
 
-interface PendingSave {
+interface PendingSave<Draft = EditorDraft> {
   command: EditorWrite
-  submitted: EditorDraft
+  submitted: Draft
+  // An undo can predate the first v12 write. Keep its original version
+  // alongside the pending request in case the server rejects that write.
+  undoVersion?: EditableBody['schema_version']
 }
 
 type StoredDraft = Omit<EditorDraft, keyof DescriptionInput> & Partial<DescriptionInput>
@@ -55,7 +58,7 @@ interface StoredSession {
   base: StoredDraft
   revision: string | null
   draft: StoredDraft
-  pending: { command: EditorWrite; submitted: StoredDraft } | null
+  pending: PendingSave<StoredDraft> | null
 }
 
 /** タブの作成先がまだ親を指す場合にだけ、確定済みの子のキーを残す。 */
@@ -451,6 +454,7 @@ export class EditorSession {
     this.base = restoreDraft(record.base)
     this.pendingSave = record.pending && {
       command: replayCommand(record.pending.command, record.version), submitted: restoreDraft(record.pending.submitted),
+      undoVersion: record.pending.undoVersion,
     }
     const dirty = changed(draft, this.base)
     const newer = this.latest && this.latest.revision !== record.revision ? this.latest : null
@@ -535,11 +539,16 @@ export class EditorSession {
     const links = body.metadata?.links ?? previous?.links
     const exports = undoFirstExport ? (saved?.metadata?.exports ? [] : undefined)
       : body.metadata?.exports ?? previous?.exports
-    const next = afterSave(currentBody(body), saved)
+    let next = afterSave(currentBody(body), this.base?.body)
     if (links || exports) {
-      this.update({ body: { ...next, schema_version: exports && next.schema_version < 11 ? 11 : next.schema_version,
-        metadata: { ...(links && { links }), ...(exports && { exports }) } } })
-    } else this.update({ body: next })
+      next = { ...next, schema_version: exports && next.schema_version < 11 ? 11 : next.schema_version,
+        metadata: { ...(links && { links }), ...(exports && { exports }) } }
+    }
+    if (this.pendingSave) {
+      const undoVersion = saved && next.schema_version < saved.schema_version ? next.schema_version : undefined
+      this.pendingSave = { ...this.pendingSave, undoVersion }
+    }
+    this.update({ body: afterSave(next, saved) })
   }
   changeTag = (tag: Entry, assigned: boolean) => {
     const draft = this.state.draft
@@ -688,8 +697,13 @@ export class EditorSession {
       this.publish({ problem: pendingMessage })
       return
     }
+    const undoVersion = this.pendingSave?.undoVersion
     this.pendingSave = null
-    this.publish({ pending: false })
+    if (undoVersion && draft.body && this.base) {
+      const body = afterSave({ ...draft.body, schema_version: undoVersion }, this.base.body)
+      const restored = { ...draft, body }
+      this.publish({ pending: false, draft: restored, dirty: changed(restored, this.base) })
+    } else this.publish({ pending: false })
     if (status === 409 && draft.mode === 'update') {
       try {
         await this.refreshConflict(draft.entry.key)

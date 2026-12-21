@@ -1637,3 +1637,74 @@ test('unknown pending versions are preserved without receipt lookup, migration o
   assert.equal(checks, 0)
   assert.equal(writes.length, 0)
 })
+
+for (const reopen of [false, true]) {
+  test(`a rejected v12 save cannot promote an undone v11 draft past conflict protection (reopen=${reopen})`, async () => {
+    const { session, server, api, writes } = fixture()
+    server.latest.body = exported
+    let editor = session()
+    await editor.open()
+    const write = api.write
+    const local = { ...exported, 'doc-root': body('手元')['doc-root'] }
+    editor.changeBody(local)
+    editor.changeBody(report)
+    api.write = async () => {
+      editor.changeBody(local)
+      server.latest = { ...server.latest, revision: '1', body: report }
+      if (reopen) throw new Error('offline')
+      throw new ReaderHttpError(409)
+    }
+    await editor.save()
+    if (reopen) {
+      await editor.whenQuiet()
+      editor = session()
+      await editor.open()
+      assert.equal(editor.getSnapshot().draft?.body?.schema_version, 12)
+      api.write = async () => { throw new ReaderHttpError(409) }
+      await editor.save()
+    }
+    api.write = write
+    editor.rebaseConflict()
+    await editor.save()
+    assert.deepEqual(writes, [])
+    assert.deepEqual(editor.getSnapshot().draft?.body, local)
+    assert.deepEqual(editor.getSnapshot().conflict?.body, report)
+    assert.match(editor.getSnapshot().problem, /v12/)
+  })
+}
+
+test('undo to the saved v11 body stays clean when the first v12 write is rejected', async () => {
+  const { session, server, api } = fixture()
+  server.latest.body = exported
+  const editor = session()
+  await editor.open()
+  editor.changeBody(report)
+  api.write = async () => {
+    editor.changeBody(exported)
+    throw new ReaderHttpError(413)
+  }
+  await editor.save()
+  assert.deepEqual(editor.getSnapshot().draft?.body, exported)
+  assert.equal(editor.getSnapshot().dirty, false)
+})
+
+test('redoing the formulas while saving cancels the provisional undo version', async () => {
+  const { session, server, api, writes } = fixture()
+  server.latest.body = exported
+  const editor = session()
+  await editor.open()
+  const write = api.write
+  editor.changeBody(report)
+  api.write = async () => {
+    editor.changeBody(exported)
+    editor.changeBody(report)
+    throw new ReaderHttpError(413)
+  }
+  await editor.save()
+  assert.deepEqual(editor.getSnapshot().draft?.body, report)
+  api.write = write
+  await editor.save()
+  assert.deepEqual(writes[0].payload.body, report)
+  editor.changeBody(exported)
+  assert.equal(editor.getSnapshot().draft?.body?.schema_version, 12)
+})
