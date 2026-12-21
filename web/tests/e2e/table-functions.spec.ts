@@ -79,7 +79,12 @@ test('未保存の別表で先頭一致・一意・未一致時の代替を試�
   await term.fill('Beryl')
   await field.selectText()
   await insert.click()
-  const source = 'if_missing(lookup_row(table("people0000A"), "名前", "Beryl", offset(1), "prefix", "unique").number(), 0)'
+  // Beryllium also starts with Beryl. Only the exact match is unique.
+  await expect(output).toHaveText('検索に一致する位置が複数あります')
+  await modal.getByLabel('照合方法').selectOption('exact')
+  await field.selectText()
+  await insert.click()
+  const source = 'if_missing(lookup_row(table("people0000A"), "名前", "Beryl", offset(1), "exact", "unique").number(), 0)'
   await expect(field).toHaveValue(source)
   await expect(output).toHaveText('25')
   await button(modal, '確定').click()

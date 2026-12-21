@@ -1,6 +1,7 @@
 import { expect, type APIRequestContext, type APIResponse, type Page } from '@playwright/test'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import type { LibraryCommand, LibraryResult } from '../../src/reader/libraryApi.ts'
@@ -976,6 +977,58 @@ for (const maximum of [2, 12]) {
     })
   })
 }
+
+test('表関数の部分編集は v12 へ昇版し、輸入された結果を REST と MCP で同じように取得・検索できる', async ({ page, client, library }) => {
+  const source: EditableBody = JSON.parse(readFileSync(
+    new URL('../../../crates/ssdf/tests/fixtures/table-functions.json', import.meta.url), 'utf8'))
+  await replaceBody(page, life.key, source)
+  const imported = 'Q000000004A'
+  const reader: EditableBody = {
+    schema_version: 11,
+    'doc-root': { type: 'section', anchor: 'Q000000000A', heading: { level: 1, title: '成績表' }, children: [
+      { type: 'block_reference', key: imported, ref: {
+        kind: 'import', document: life.key, export_id: source.metadata!.exports![0].id,
+      } },
+    ] },
+  }
+  await replaceBody(page, money.key, reader)
+  const { token } = await issue(page, library.url, 'table-functions', bookTarget, true)
+  const headers = bearer(token)
+  const { handle, revision } = await resolve(client, headers, { key: money.key })
+  const path = documentPath(handle)
+  const local = { type: 'table', header: { metadata: {}, settings: {} }, body: {
+    rows: [{ type: 'table_row', cols: [
+      { type: 'table_cell', children: [{ type: 'text', text: '21' }] },
+      { type: 'function_cell', formula: { language_version: 2, source: 'sum(column(self, 0)) * 2' } },
+    ] }],
+  } }
+  const edit = { request_id: randomUUID(), base_revision: revision,
+    operations: [{ op: 'insert', target: imported, position: 'after', node: local }] }
+  const saved = await json<SaveReceipt>(await client.patch(path + '/nodes', { headers, data: edit }))
+  const stored = (await snapshot(page, money.key)).body!
+  expect(stored.schema_version).toBe(12)
+  expect(stored['doc-root'].children).toMatchObject([reader['doc-root'].children[0], local])
+  expectStatus(await client.patch(path, { headers, data: {
+    request_id: randomUUID(), base_revision: saved.revision, body: reader,
+  } }), 400)
+  const params = { resolution: 'resolved' }
+  const rest = await client.get(path + '/export', { headers, params })
+  expectStatus(rest, 200)
+  const md = await rest.text()
+  for (const value of ['24', '未登録', '72', '42']) expect(md).toContain('>' + value + '<')
+  expect(md).not.toMatch(/lookup_row|sum\(|Beryllium/)
+  const { rpc, call } = mcpCalls(client)
+  const reply = await rpc<{ content: { text: string }[] }>(token, 'tools/call', {
+    name: 'get_document', arguments: { ...params, handle },
+  })
+  expect(reply.result!.content[0].text).toBe(md)
+  const query = { ...cellSearch, ...params, book: book.key, query: '未登録' }
+  const result = await json<SearchResult>(await client.fetch(external + '/search', { method: 'QUERY', headers, data: query }))
+  const viaMcp = await call<SearchResult>(token, 'search', query)
+  for (const found of [result, viaMcp]) {
+    expect(found.node_hits).toContainEqual(expect.objectContaining({ document_key: money.key, node_handle: imported, snippet: '未登録' }))
+  }
+})
 
 test('折りたたみの外に表示する出典だけを展開した annotated に含める', async ({ page, client, library }) => {
   const { imported, retrieved, destination } = await seedReferences(page, life.key, false)

@@ -11,7 +11,7 @@ async function formulas(page: Page, pending = false) {
     body: `self.onmessage = ({ data: { id, key } }) => {
       if (!key && ${pending}) return
       const value = { kind: 'number', text: '42' }
-      self.postMessage({ id, results: key ? { [key]: value } : { A2: value, B2: value } })
+      self.postMessage({ id, languageVersion: key ? 1 : undefined, results: key ? { [key]: value } : { A2: value, B2: value } })
     }`,
   }))
   for (const name of ['A2', 'B2']) {
