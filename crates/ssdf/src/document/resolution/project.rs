@@ -51,6 +51,7 @@ impl Projection {
       node.key = site.key.into();
       node.anchor = site.section.into();
       node.field = "body";
+      node.is_reference = true;
     }
     Some(node)
   }

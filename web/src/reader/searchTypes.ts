@@ -34,6 +34,7 @@ export interface SearchEvidence {
 }
 
 export interface SearchHit extends Hit {
+  reference_key?: string
   proximity?: {
     anchor_distance: number | null
     active_distance: number | null

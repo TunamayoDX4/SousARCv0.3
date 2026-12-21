@@ -295,3 +295,16 @@ test('body search opens matching section content but preserves folds in subordin
   assert.equal(e.expanded('collapse', 1), 'false')
   assert.equal(undoDepth(e.state), 0)
 })
+
+test('a search hit in an import opens only the folds enclosing that reference block', () => {
+  const reference = n.block_reference.create({ key: key(3), ref: { kind: 'index' } })
+  const e = editor(section(key(2), n.collapse.create(null, reference), n.collapse.create(null, p('別の本文'))))
+  e.toggle('collapse', 1)
+  e.toggle('collapse')
+  e.toggle('heading')
+  revealEditorAnchor(e.view, key(3), true)
+  assert.equal(e.expanded('heading'), 'true')
+  assert.equal(e.expanded('collapse'), 'true')
+  assert.equal(e.expanded('collapse', 1), 'false')
+  assert.equal(undoDepth(e.state), 0)
+})

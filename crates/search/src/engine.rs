@@ -336,7 +336,9 @@ fn hit_excerpt(
 impl Ranked<'_> {
   fn hit(self, terms: &[Term], explain: bool) -> SearchHit {
     let fragment = &self.doc.fragments[self.field];
-    let snippet = if fragment.field == "table" {
+    let snippet = if fragment.field == "table"
+      || fragment.reference_key.is_some()
+    {
       hit_excerpt(self.doc, self.field, self.start)
     } else if !self.doc.snippet.is_empty() {
       self.doc.snippet.chars().take(SNIPPET_CHARS).collect()
@@ -381,6 +383,7 @@ impl Ranked<'_> {
       entry: self.doc.entry.clone(),
       field: fragment.field.clone(),
       anchor: fragment.anchor.clone(),
+      reference_key: fragment.reference_key.clone(),
       snippet,
       score: self.score,
       evidence,

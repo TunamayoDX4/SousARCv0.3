@@ -175,15 +175,17 @@ test('a retried receipt does not make anchors from a superseded revision copyabl
   assert.equal(editor.savedHeadingEntry(key(4)), page)
 })
 
-test('scrolling waits for displayed editor DOM and only scrolls a matching section or table', () => {
+test('scrolling waits for displayed editor DOM and targets a matching section, table or reference', () => {
   const sectionScroll = mock.fn()
   const tableScroll = mock.fn()
+  const referenceScroll = mock.fn()
   const options = { block: 'start', inline: 'nearest' }
   let visible = false
   const querySelector = mock.fn((selector: string) => {
-    const allowed = ':is(section.reader-section, .reader-table)'
+    const allowed = ':is(section.reader-section, .reader-table, .editor-reference > .reference-view)'
     if (selector === `${allowed}[data-anchor="${key(1)}"]`) return { scrollIntoView: sectionScroll }
     if (selector === `${allowed}[data-anchor="${key(2)}"]`) return { scrollIntoView: tableScroll }
+    if (selector === `${allowed}[data-anchor="${key(4)}"]`) return { scrollIntoView: referenceScroll }
     return null
   })
   const surface = { isConnected: true, getClientRects: () => visible ? [{}] : [], querySelector } as unknown as HTMLElement
@@ -194,8 +196,10 @@ test('scrolling waits for displayed editor DOM and only scrolls a matching secti
   assert.equal(scrollEditorAnchor(surface, key(1)), 'scrolled')
   assert.equal(scrollEditorAnchor(surface, key(2)), 'scrolled')
   assert.equal(scrollEditorAnchor(surface, key(3)), 'missing')
+  assert.equal(scrollEditorAnchor(surface, key(4)), 'scrolled')
   assert.equal(scrollEditorAnchor(surface, '"] *'), 'missing')
-  assert.equal(querySelector.mock.callCount(), 3)
+  assert.equal(querySelector.mock.callCount(), 4)
   assert.deepEqual(sectionScroll.mock.calls.map(call => call.arguments), [[options]])
   assert.deepEqual(tableScroll.mock.calls.map(call => call.arguments), [[options]])
+  assert.deepEqual(referenceScroll.mock.calls.map(call => call.arguments), [[options]])
 })

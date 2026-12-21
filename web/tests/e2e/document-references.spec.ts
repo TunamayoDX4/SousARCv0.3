@@ -94,7 +94,14 @@ test('拒否と失効では以前の値を残さず、閲覧不能の箇所を�
 })
 
 test('詳細検索で展開を選ぶと利用側にヒットし、元の節と挿入位置の間を移動できる', async ({ page, library: _ }) => {
-  const { anchor } = await seedReferences(page)
+  const { anchor, destination, imported: insertion } = await seedReferences(page, life.key, false)
+  const section = destination['doc-root'].children[1]
+  if (section.type !== 'section') throw new Error('expected a section')
+  section.children = [
+    { type: 'paragraph', key: nodeKey(), children: [{ type: 'text', key: nodeKey(), text: '出発の準備を続ける。'.repeat(320) }] },
+    { type: 'collapse', key: nodeKey(), title: '隊員', default_close: true, children: [section.children[0]] },
+  ]
+  await replaceBody(page, money.key, destination)
   await page.getByRole('button', { name: /^詳細検索/ }).click()
   const dialog = page.getByRole('dialog', { name: '詳細検索' })
   await dialog.getByRole('radio', { name: /現在のBook/ }).check()
@@ -106,10 +113,15 @@ test('詳細検索で展開を選ぶと利用側にヒットし、元の節と�
   await button(dialog, '検索する').click()
   const response = await pending
   expect(response.request().postDataJSON()).toMatchObject({ resolution: 'resolved', book: book.key })
-  expect((await response.json()).hits).toEqual(expect.arrayContaining([expect.objectContaining({ anchor })]))
+  expect((await response.json()).hits).toEqual(expect.arrayContaining([
+    expect.objectContaining({ anchor, reference_key: insertion, snippet: sourceText }),
+  ]))
   const results = page.getByRole('region', { name: '検索結果' })
-  await results.getByRole('button', { name: new RegExp(money.title) }).click()
+  const hit = results.getByRole('button', { name: new RegExp(money.title) })
+  await expect(hit).toContainText(sourceText)
+  await hit.click()
   const imported = view(page, 'import')
+  await expect(imported).toBeInViewport()
   await expect(imported).toContainText(sourceText)
   await imported.getByRole('button', { name: /元を開く/ }).click()
   await expect(article(page, life.title).getByRole('heading', { name: '北の港' })).toBeInViewport()

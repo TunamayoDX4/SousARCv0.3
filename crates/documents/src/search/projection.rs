@@ -314,6 +314,7 @@ fn project(
   let mut add = |field: &str, text: &str| {
     fragments.push(Fragment {
       reading_of: None,
+      reference_key: None,
       field: field.into(),
       anchor: None,
       text: text.into(),
@@ -368,6 +369,9 @@ fn project(
     }
     fragments.push(Fragment {
       field: node.field.into(),
+      reference_key: node
+        .is_reference
+        .then(|| node.key.clone()),
       anchor: Some(node.anchor.clone()),
       text: node.text,
       reading_of: None,
@@ -375,6 +379,9 @@ fn project(
     for (offset, reading) in node.readings {
       fragments.push(Fragment {
         field: node.field.into(),
+        reference_key: node
+          .is_reference
+          .then(|| node.key.clone()),
         anchor: Some(node.anchor.clone()),
         text: reading,
         reading_of: Some((base, offset)),

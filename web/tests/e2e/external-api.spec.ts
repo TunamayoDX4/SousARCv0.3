@@ -31,7 +31,7 @@ type Metadata = DocumentHeader & { revision: string }
 type DocumentExport = { metadata: Metadata; body: EditableBody | null }
 type NodeList = { nodes: { node_handle: string; type: string; parent: string | null; heading?: string }[] }
 type SearchResult = {
-  hits: (Hit & { document_handle: string })[]
+  hits: (Hit & { document_handle: string; reference_key?: string })[]
   node_hits: { document_key: string; document_handle: string; node_handle: string; field: string; snippet: string; score: number }[]
   incomplete: boolean
 }
@@ -1038,9 +1038,12 @@ test('展開指定でだけ別の本の語と関数の表示値を利用し、�
     expect(result.incomplete).toBe(false)
     expect(result.hits.map(hit => hit.entry.key)).toEqual([money.key])
     expect(result.hits[0].anchor).toBe(anchor)
+    expect(result.hits[0].snippet).toBe(sourceText)
+    expect([imported, snippet]).toContain(result.hits[0].reference_key)
     expect(result.node_hits.map(hit => hit.node_handle)).toEqual(expect.arrayContaining([imported, snippet]))
     const rpcResult = await call<SearchResult>(wide.token, 'search', { ...request, ...projected })
     expect(rpcResult.hits.map(hit => hit.entry.key)).toEqual([money.key])
+    expect(rpcResult.hits[0].reference_key).toBe(result.hits[0].reference_key)
     expect((await rest(wideHeaders, { query: displayNumber })).hits).toEqual([])
     const number = await rest(wideHeaders, { ...projected, query: displayNumber })
     expect(number.node_hits.map(hit => hit.node_handle)).toContain(retrieved)

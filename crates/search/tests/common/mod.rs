@@ -19,6 +19,7 @@ pub fn doc(
       .iter()
       .map(|&(field, anchor, text)| Fragment {
         reading_of: None,
+        reference_key: None,
         field: field.into(),
         anchor: anchor.map(str::to_owned),
         text: text.into(),

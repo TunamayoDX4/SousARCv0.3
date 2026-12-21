@@ -117,6 +117,8 @@ async fn book_filter_allows_other_readable_sources_but_book_grant_does_not()
   assert_eq!(reader["hits"].as_array().unwrap().len(), 1);
   assert_eq!(reader["hits"][0]["entry"]["key"], f.page.key);
   assert_eq!(reader["hits"][0]["anchor"], "Q000000000A");
+  assert_eq!(reader["hits"][0]["reference_key"], "Q000000002A");
+  assert_eq!(reader["hits"][0]["snippet"], "隊長は青葉");
   assert_eq!(gate.reads.load(Ordering::SeqCst), 1);
   grant.target = Some(GrantTarget {
     kind: TargetKind::Workshop,
@@ -137,6 +139,8 @@ async fn book_filter_allows_other_readable_sources_but_book_grant_does_not()
   assert_eq!(hit["entry"]["key"], f.page.key);
   assert_eq!(hit["entry"]["parent"], Value::Null);
   assert_eq!(hit["anchor"], "Q000000000A");
+  assert_eq!(hit["reference_key"], "Q000000002A");
+  assert_eq!(hit["snippet"], "隊長は青葉");
   assert_eq!(result["node_hits"][0]["snippet"], "隊長は青葉");
   assert_eq!(result["node_hits"].as_array().unwrap().len(), 1);
   assert_eq!(

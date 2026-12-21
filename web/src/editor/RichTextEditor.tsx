@@ -233,6 +233,6 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
       }} />}
     <EditorContextMenu openFormat={setFormat} openImage={setImage} openTableSettings={setTableSettings} active={active} view={view}
       axisActions={tableAxisActions} headingLinks={headingLinks} />
-    {active && anchorMissing && <div className="editor-clipboard-notice" role="status">リンク先の見出しや表が編集中の本文に見つかりません。</div>}
+    {active && anchorMissing && <div className="editor-clipboard-notice" role="status">リンク先の見出し・表・参照が編集中の本文に見つかりません。</div>}
   </div>
 }

@@ -3544,6 +3544,10 @@
                     "null"
                   ]
                 },
+                "reference_key": {
+                  "$ref": "#/components/schemas/NodeKey",
+                  "description": "展開した参照に一致したときの利用側の挿入キー。anchor はその節のキーです。"
+                },
                 "snippet": {
                   "type": "string"
                 },

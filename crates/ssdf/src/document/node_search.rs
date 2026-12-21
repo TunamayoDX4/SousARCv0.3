@@ -11,6 +11,8 @@ pub struct SearchText {
   pub field: &'static str,
   pub anchor: String,
   pub key: String,
+  /// In a resolved projection this key identifies the host insertion.
+  pub is_reference: bool,
   pub text: String,
   pub readings: Vec<(usize, String)>,
 }
@@ -24,6 +26,7 @@ pub fn searchable_nodes(
     &mut |field, anchor, key, text, readings| {
       nodes.push(SearchText {
         field,
+        is_reference: false,
         anchor: anchor.into(),
         key: key
           .expect("validated search node has a key")

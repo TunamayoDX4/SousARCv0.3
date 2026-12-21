@@ -13,11 +13,11 @@ export function SearchHits({ hits, incomplete, workshops, across, onOpen }: {
   return <>
     <p role="status">{hits.length || incomplete ? hits.length + '件の検索結果' : '一致する文書はありません。'}
       {incomplete && '　検索の上限に達したため、一部の結果のみ表示しています。'}</p>
-    <ul className="reader-links">{hits.map(({ entry, field, anchor, snippet, score, evidence, proximity }, index) =>
+    <ul className="reader-links">{hits.map(({ entry, field, anchor, reference_key, snippet, score, evidence, proximity }, index) =>
       <li key={entry.key + ':' + index}>
-        <button type="button" className="reader-link" onClick={() => onOpen(entry, anchor, field === 'body')}>
+        <button type="button" className="reader-link" onClick={() => onOpen(entry, reference_key ?? anchor, field === 'body')}>
           <strong>{entry.title}</strong>
-          <small>{[kindNames[entry.kind], entry.id, across && entry.workshop && names.get(entry.workshop), fieldNames[field],
+          <small>{[kindNames[entry.kind], entry.id, across && entry.workshop && names.get(entry.workshop), reference_key ? '参照本文' : fieldNames[field],
             anchor && (field === 'table' ? anchor : '§ ' + anchor), score !== undefined && 'スコア ' + decimal.format(score)].filter(Boolean).join(' · ')}</small>
           {snippet && snippet !== entry.title && <span>{snippet}</span>}
         </button>

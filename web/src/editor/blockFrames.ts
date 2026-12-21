@@ -268,7 +268,8 @@ export function revealEditorAnchor(view: EditorView, anchor: string, bodySearch 
   let target: number | undefined
   state.doc.descendants((node, pos) => {
     if (target !== undefined) return false
-    if ((isSection(node) || node.type.name === 'table') && node.attrs.anchor === anchor) {
+    if (node.type.name === 'block_reference' ? node.attrs.key === anchor
+      : (isSection(node) || node.type.name === 'table') && node.attrs.anchor === anchor) {
       target = pos
       return false
     }
