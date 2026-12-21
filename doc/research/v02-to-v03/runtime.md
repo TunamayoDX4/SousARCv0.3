@@ -1,17 +1,19 @@
 # 関数セルと参照の実行基盤
 
-**推奨案**　関数セルの初期実装には、Rustの専用パーサーと型付きの評価器を使う。対象の文法が小さく、解析から結果の展開まで処理量を制限しやすい。通常閲覧はブラウザのWorker内のWASM、外部REST・MCPと一括出力の明示的な解決はサーバーのネイティブ版で同じ処理を使う。取得と認可は呼び出し側に残す。以下は設計案で、製品APIや依存関係の変更は含まない。
+**実装済み**　2026年12月21日現在、関数セルは [Rust の専用パーサー](../../../crates/ssdf/src/document/formula/parser.rs#L53)と[型付きの評価器](../../../crates/ssdf/src/document/formula.rs#L510)を使う。[ブラウザの Worker](../../../web/src/functions/formula.worker.ts#L10)が WASM で1文書を評価する。winnow、jsep、Luau は当初の比較候補。ここに記録した試験用の処理を製品の評価器には取り込んでいない。
+
+**残る設計**　別文書の取得・認可と、外部 REST・MCP・一括出力でサーバー側の明示解決を選ぶ仕組み。[現行の評価器を拡張する箇所](remaining.md#c-と-d-で共用する処理)を参照。
 
 ## 操作と実行対象
 
-- WYSIWYGで通常セルを選び、式エディタで置き換わる内容と結果を確認して確定する。関数セルには式だけを保存する。キャンセルなら変更せず、確定後も1回のUndoで元の装飾・リンク・画像ごと戻す。「通常に戻す」では式の原文をテキストにする。
+- WYSIWYGで通常セルを選び、式エディタで置き換わる内容と結果を確認して確定する。関数セルには式だけを保存する。キャンセルなら変更せず、確定後も1回のUndoで元の装飾・リンク・画像ごと戻す。「通常セルに戻す」では式の原文をテキストにする。
 - Markdownの `{{…}}`、本文や通常セルに書いた式、貼り付けた文字列は実行しない。明示した関数セルと、将来のインライン関数は数値・文字列・インライン列を返せる。外部の表や節を返せるのは将来のブロック関数だけとする。構文違反や既知の型違いは確定前に止め、参照先の変化などで後から失敗したら式を残し、その位置に理由を示す。
 - 「参照」タブで行（段落内の選択範囲）またはブロックを輸出する。輸入は輸出IDをたどり、取寄は非輸出の範囲や要素を取寄側の文書に記録し、元文書を変更しない。どちらも再取得・開き直しで更新し、範囲を一意に特定できなければ再選択を促す。スニペット・目次もSSDFで扱う。旧 `export`・`reference` を式から呼ぶ経路は設けない。
 
 ## 既存実装から分かること
 
 - v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` の `crates/sousarc-document/src/document/expression.rs:33-51` は式を既定8階層、最大64階層、4,096文字に制限し、輸出・参照を関数に含める。`crates/sousarc-workspace-query/src/directives/evaluation.rs:585-598` は評価中の出所と範囲を照合する。`crates/sousarc-workspace-query/src/directives/expressions/tests.rs:364-396` は定義元の文脈と表の自己参照を検査する。上限と循環検出の考え方を引き継ぐ。
-- v0.3 `6e05b35e3af79247eeaecec891c95d84185220ad` の[セル](../../../crates/ssdf/src/document.rs#L532)にはインライン列と結合用のダミーがあり、[画像もインラインの一種](../../../crates/ssdf/src/document.rs#L395)である。[下書きの検証試験](../../../crates/ssdf/src/document/v9_tests.rs#L5)はキーと表の構造を確認する。関数セルの追加時には既存SSDFの型と検証を拡張し、式と通常の子要素の併存を拒む。
+- v0.3 では [SSDF v10 の関数セル](../../../crates/ssdf/src/document.rs#L556)と[検証](../../../crates/ssdf/src/document/table.rs#L225)が加わり、式と通常の子要素の併存を拒む。[Rust の直接評価](../../../crates/ssdf/src/document/formula.rs#L123)と[WASM 経由](../../../crates/ssdf/src/wasm.rs#L164)で同じ処理を使う。
 - v0.3の検索は[ブラウザのWorker](../../../web/src/reader/bookSearch.worker.ts#L81)から[SSDFのWASM境界](../../../crates/ssdf/src/wasm.rs#L47)を経て、[サーバー](../../../crates/documents/src/search.rs#L411)と同じ `sousarc_search::run` を呼ぶ。[ネイティブの入力と出力](../../../web/tests/book-search-native.rs#L13)を[実際のWorkerと比較する試験](../../../web/tests/book-search.browser.ts#L170)がある。この分け方を式と参照にも使える。
 
 ## 候補の比較
@@ -20,7 +22,7 @@
 
 | 候補と確認した依存 | 構文・評価・資源制御 | 共有と保守の判断 |
 | --- | --- | --- |
-| Rust専用パーサー。自作部分は未実装で独立した版・ライセンスなし、追加crateは0。調査環境の[Rust 1.100.0](https://github.com/rust-lang/rust/tree/1.100.0#license)は主にMIT・Apache-2.0 | 許可した字句だけを読み、演算子と値のスタックで優先順位を処理する。評価器は自作。スタックを伸ばす前に[桁あふれを検出する加算](https://doc.rust-lang.org/std/primitive.usize.html#method.checked_add)と上限検査を行える | WASMとネイティブで共有。初期推奨。字句境界、エラー位置、優先順位の試験を自前で維持する |
+| Rust専用パーサー。本体に実装済み、追加crateは0。調査環境の[Rust 1.100.0](https://github.com/rust-lang/rust/tree/1.100.0#license)は主にMIT・Apache-2.0 | 許可した字句だけを読み、優先順位を処理して型付きの後置命令を作る。評価は値のスタックを使う。スタックを伸ばす前に[桁あふれを検出する加算](https://doc.rust-lang.org/std/primitive.usize.html#method.checked_add)と上限検査を行える | WASMとネイティブで共有。採用済み。字句境界、エラー位置、優先順位の試験を自前で維持する |
 | [winnow 1.0.5](https://github.com/winnow-rs/winnow/blob/v1.0.5/Cargo.toml#L143)、MIT、直接1 crate。単体の既定機能で追加の通常依存は0。[現行ロック](../../../Cargo.lock#L5465)には0.7.15と1.0.5があり後者にmemchrが付く | 字句や文法を組み合わせ、[入力末尾まで検査](https://github.com/winnow-rs/winnow/blob/v1.0.5/src/parser.rs#L62)できる。評価器は別途必要。分岐の再試行、再帰、構文木の確保を呼び出し側で制限する | Rustの両経路で共有可能。文字列の構文や分岐が増え、手書きのエラー処理が重複する時に再考。ロック済みでも直接依存の宣言と機能の確認が要る |
 | [jsep 1.6.0](https://github.com/EricSmekens/jsep/blob/v1.6.0/package.json)、MIT、npm 1件、通常依存0、TS型定義あり | [演算子の削除と構文木の生成](https://github.com/EricSmekens/jsep/blob/v1.6.0/src/jsep.js#L114)が可能。評価器は別途必要。解析前に長さと入れ子を制限し、解析後に複数式、任意のプロパティ参照や呼び出しを拒む。Workerの停止も用意する | ブラウザで導入しやすい。ネイティブRustと共有するにはJS実行環境か別実装が要る。TS限定の試作、または両側がJSを使う場合に再考 |
 | [Luau 0.751](https://github.com/luau-lang/luau/blob/0.751/README.md#L76)、MIT。[C++のCompilerとVM](https://github.com/luau-lang/luau/blob/0.751/CMakeLists.txt#L117)にAst・Bytecode・Commonなども伴う | コンパイラと評価用VMを含み、ループや関数も書ける。構文の絞り込みと公開機能の制限が要る。[割り込み](https://github.com/luau-lang/luau/blob/0.751/VM/include/lua.h#L623)と[専用アロケータ](https://github.com/luau-lang/luau/blob/0.751/VM/include/lua.h#L132)を組み込み、コンパイルやホスト処理も別に制限する。[サンドボックス](https://luau.org/sandbox/)だけでは時間・メモリを制限できない | 同じVMのソースを使えても、Rustとの接続とWeb用ビルドの保守が必要。利用者がスクリプトを書く要件と隔離環境が整う時に再考 |
@@ -62,7 +64,7 @@ Rustには検証済みのSSDF、対象の文書・表・セルのキー、配置
 1. 式全体を解析し、型と配置を検査する。乗除と剰余を加減より優先し、同順位は左から処理する案とする。参照用のSSDF要素は種類に応じて対象を特定する。目次は見出しの構造を読み、リンクの表示だけでリンク先の本文を展開しない。
 2. 不足する文書のキーを呼び出し側へ返し、取得後に同じ評価を再開する。輸出IDと取寄の選択範囲は、取得した文書の要素キーと範囲に正規化する。曖昧な一致を近い別の文字列で補わない。
 3. 1回の解決中は各文書の内容を固定する。文書キーと対象（表と実セルのキー、または要素キーと範囲）を明示的なスタックに積む。評価中の同じ対象へ戻れば循環とし、セルから自分への参照も、Aの輸入からBの取寄を経てAの同じ輸入に戻る場合も止める。完了済みの同じ対象は同じ文脈・権限で再利用できる。結合セルは実セルにそろえて比較する。
-4. 式ごとにUTF-8で4 KiB、構文木256ノード、入れ子16段を仮の上限とする。1回の解決全体で依存の深さ16、文書32件、処理10万ステップ、取得本文合計16 MiB、結果1 MiBを仮置きする。字句の読取り、ノードの評価、展開先ごとのノード複製を各1ステップとし、再開や再試行でも累計する。
+4. **単一文書の実装値**　[式は UTF-8 で4 KiB・命令256個・入れ子16段](../../../crates/ssdf/src/document/formula/parser.rs#L6)、[セル依存16段・処理10万ステップ・結果合計1 MiB](../../../crates/ssdf/src/document/formula.rs#L20)。[プレビュー](../../../crates/ssdf/src/document/formula.rs#L188)も先頭から同じ順序で処理量を計上する。**複数文書の案**　依存の深さ16、文書32件、取得本文合計16 MiBを仮置きし、文書単位で予算をリセットせず、再開・再試行・複製の分も累計する。
 5. 受信中にバイト数を制限し、復号時のノード・文字列・一時領域も確保前に合計を検査する。上限超過時は以後の取得と展開を止め、途中の値を成功扱いしない。呼び出し側にも期限、同時実行枠と中断手段を置く。ブラウザはWorkerを破棄でき、サーバーは処理の区切りで中止を検査する。具体値は実文書での計測後に決める。
 
 ## 取得と認可の分担案
@@ -72,7 +74,7 @@ Rustには検証済みのSSDF、対象の文書・表・セルのキー、配置
 | 通常閲覧 | [読取API](../../../web/src/reader/api.ts#L36)は同一オリジンの資格情報で `GET /api/v1/documents/{key}` を使う。[サーバー](../../../crates/documents/src/api.rs#L182)は可視性を検査し本文をMessagePackで返す | ブラウザが依存ごとに既存APIで取得し、WASMに渡す。任意のURLは取得しない。再取得・開き直しで取り直し、画面やセッションが変われば古い応答と結果を破棄する。本文の応答だけで複数文書の同時点の版は保証できない |
 | 権威サーバー | [経路別の認可](../../../crates/authority/src/external.rs#L46)、[許可範囲](../../../crates/documents/src/external.rs#L145)、[本文読取り](../../../crates/documents/src/external.rs#L562)、[期限と世代の照合](../../../crates/documents/src/external.rs#L391)を行う | 元の利用者と付与された権限で依存先ごとに読取り、範囲、失効、版を再検査する。輸出IDや取寄の指定自体に読取権を与えない。書込権限だけで読ませない |
 | コンテンツ提供サーバー | [RESTの読取りと表示変換](../../../crates/content/src/external.rs#L340)、[MCPの呼出し](../../../crates/content/src/mcp.rs#L157)、[版照合後のキャッシュ利用](../../../crates/content/src/external/snapshot.rs#L102)がある | 外部REST・MCPで明示された場合だけ、元の経路の資格で権威サーバーから必要な文書を集め、共有Rustで解決し、要求形式へ変換する。応答前に全依存の権限と版を再照合し、変更時は結果を捨てる |
-| 一括出力 | [SSDF書出しの準備](../../../crates/documents/src/mutations/portable/download.rs#L119)と[利用者に結びついた受け渡しの試験](../../../crates/documents/src/tests_portable.rs#L163)がある | 復元用のSSDFは原文を維持する。解決済みの出力を明示した場合だけ、出力ジョブが依頼者の権限で共有Rustを使う。依存文書全体を同梱しない。生成完了時と受取時に権限・版を再検査し、失効や変更があれば破棄する |
+| 一括出力 | [SSDF書出しの準備](../../../crates/documents/src/mutations/portable/download.rs#L119)と[利用者に結びついた受け渡しの試験](../../../crates/documents/src/tests_portable.rs#L168)がある | 復元用のSSDFは原文を維持する。解決済みの出力を明示した場合だけ、出力ジョブが依頼者の権限で共有Rustを使う。依存文書全体を同梱しない。生成完了時と受取時に権限・版を再検査し、失効や変更があれば破棄する |
 
 **原文と結果**　外部読取り・出力の既定では式と参照指定を原文のまま扱い、依存先を取りに行かない。明示解決時も原文を上書きせず、結果と診断を表示・出力用に分ける。検索索引や保存済みSSDFへ閲覧者ごとの値を混ぜない。
 

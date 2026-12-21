@@ -6,12 +6,13 @@
 
 | 知りたいこと | 調査資料 |
 | --- | --- |
+| 関数セルが入った後、次は何を実装するか | [完了範囲・残作業・依存関係](research/v02-to-v03/remaining.md) ・ [本体で使える関数セル](implement/function-cells.md) ・ [実装後の確認](research/v02-to-v03/verification.md#関数セル実装後の再検証) |
 | v0.2 から何が引き継がれたか | [分野別の比較と難易度](research/v02-to-v03/inventory.md) ・ [着手順と判断理由](research/v02-to-v03/README.md) |
 | セルを関数に切り替えたときの動作と、本文で式を扱う方法 | [旧18種の対応と関数仕様](research/v02-to-v03/functions.md) ・ [単独 HTML モック](research/v02-to-v03/mock.html) |
 | 文書の一部を別の文書に表示する方法 | [輸出・輸入・取寄、スニペット、目次](research/v02-to-v03/references.md) |
 | 保存するデータと、表示時に計算するデータ | [SSDF 拡張案](research/v02-to-v03/ssdf.md) ・ [Rust、TS・JS、Luau の比較](research/v02-to-v03/runtime.md) ・ [検証記録](research/v02-to-v03/verification.md) |
 
-この調査のモックは `mock.html` を保存してブラウザーで開けます。架空の文書を使う試作です。既存の GUI モックと調査画面の起動手順は[下の案内](#モックと調査画面を開く)にあります。
+この調査のモックは `mock.html` を保存してブラウザーで開けます。架空の文書を使う試作で、未実装の「参照」タブや本文の関数も含みます。既存の GUI モックと調査画面の起動手順は[下の案内](#モックと調査画面を開く)にあります。
 
 ## 分野別の実装資料
 

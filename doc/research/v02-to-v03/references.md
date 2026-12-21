@@ -1,5 +1,7 @@
 # 「参照」タブで文書の一部を再利用する
 
+**現在地**　[実装済みの関数セル](../../implement/function-cells.md)から、同じ文書内の別表を読める。「参照」タブと本文の埋め込みは[単独モック](mock.html)で試せる提案。着手順は[目次・別文書・部分選択](remaining.md#次の実装単位)を参照。
+
 ## 操作案
 
 「人物設定」にある隊長の名前「青葉」を「第一章」に表示する例で考える。設定の作者が更新範囲を決めるなら**輸出と輸入**、章の作者だけで選ぶなら**取寄**を使う。どちらも元文書を読む権限が必要で、再取得時と開き直したときに更新する。以下は WYSIWYG と SSDF の拡張案である。
@@ -62,14 +64,14 @@
 
 ## v0.3 の現状と拡張する箇所
 
-調査対象は `6e05b35e3af79247eeaecec891c95d84185220ad`。各項の「案」以降は未実装の設計である。
+初回調査は `6e05b35`。2026年12月21日に `848e872` の関数セル、閲覧用のキー保持と転送を再確認した。各項の「案」以降は今後の設計。
 
 - **リンクと見出し**　[リンク解決](../../../web/src/reader/linkService.ts#L39)は文書と必要な節・表アンカーを確認し、リンク先とラベルを返す。[見出し選択](../../../web/src/editor/linkOutlineTree.ts#L31)は検索・開閉用で、[同じ見出し名も区別する](../../../web/tests/link-outline.test.ts#L46)。[リンク索引](../../../crates/documents/src/index/links.rs#L146)は本文・明示リンク・概要を別々に記録する。[出現位置のテスト](../../../crates/documents/src/index/tests.rs#L57)と[外部の文書単位の集約](../../../crates/documents/src/external/tests/navigation.rs#L463)では粒度が違う。**案**　依存リンクは参照ノードから導出し、挿入位置と対象を対応づける。明示リンク欄への二重登録や、展開結果の再索引はしない。
-- **範囲**　[節と段落](../../../crates/ssdf/src/document.rs#L284)、[インライン列](../../../crates/ssdf/src/document.rs#L395)、[実セルと結合の空き位置](../../../crates/ssdf/src/document.rs#L532)には構造上の区別がある。[キー検証](../../../crates/ssdf/src/document.rs#L737)と[移動・改題の保存テスト](../../../crates/ssdf/tests/contract.rs#L336)は要素識別の根拠になる。[明示改行](../../../web/src/editor/adapter.ts#L11)はテキストの改行から復元し、[複製](../../../web/src/editor/identity.ts#L133)では新しいキーを付ける。**案**　範囲と結果の種類を SSDF で検証する。要素キーだけで部分文字列の同一性まで保証しない。
-- **通常閲覧**　[文書取得](../../../crates/documents/src/api.rs#L182)は可視性を確認して SSDF を返す。[WASM の閲覧用変換](../../../crates/ssdf/src/wasm.rs#L139)は[節・表以外のキーを落とす](../../../crates/ssdf/src/document.rs#L903)。[セルのテスト](../../../crates/ssdf/src/document/v9_tests.rs#L51)でも確認できる。**案**　ブラウザは既存 API から依存先を取得し、キーを落とす前に WASM 内の共通 Rust 処理で照合・展開する。編集権限を必要とする取得経路に切り替えない。
+- **範囲**　[節と段落](../../../crates/ssdf/src/document.rs#L285)、[インライン列](../../../crates/ssdf/src/document.rs#L396)、[実セルと結合の空き位置](../../../crates/ssdf/src/document.rs#L533)には構造上の区別がある。[キー検証](../../../crates/ssdf/src/document.rs#L758)と[移動・改題の保存テスト](../../../crates/ssdf/tests/contract.rs#L336)は要素識別の根拠になる。[明示改行](../../../web/src/editor/adapter.ts#L11)はテキストの改行から復元し、[複製](../../../web/src/editor/identity.ts#L133)では新しいキーを付ける。**案**　範囲と結果の種類を SSDF で検証する。要素キーだけで部分文字列の同一性まで保証しない。
+- **通常閲覧**　[文書取得](../../../crates/documents/src/api.rs#L182)は可視性を確認して SSDF を返す。[閲覧用変換](../../../crates/ssdf/src/document.rs#L941)は関数セルがある v10 に限り全キーを残す。関数のない表から実セルを取寄する場合もキーが要る。[同じ表を v9 と v10 で試した結果](verification.md#関数セル実装後の再検証)を参照。**案**　閲覧権で得た本文のキーを省く前に、共有 Rust で対象を照合する。
 - **一覧の抜粋**　[collection 用処理](../../../crates/ssdf/src/document/plain_text.rs#L4)は文書名と同じ先頭見出しを省き、空行を除いて最大5行・400字のテキストを作る。[順序・省略のテスト](../../../crates/ssdf/tests/contract.rs#L195)もある。**案**　この一覧表示は維持し、本文に置く条件付きスニペットは別に解決する。一覧から他文書の本文を連鎖取得しない。
-- **外部 API**　[REST](../../../crates/content/src/external.rs#L75)と[MCP](../../../crates/content/src/external/operations.rs#L219)は関係・見出し一覧・節・ノードなどを取得できる。[見出し一覧](../../../crates/content/src/external/outline.rs#L45)は版に応じてカーソルを検証し、[見出しIDとリンク](../../../crates/ssdf/src/document/external.rs#L308)を返す。**案**　原文の取得と展開済みの出力を区別する。外部 REST・MCP・一括出力では必要に応じてサーバー上で同じ Rust 処理を使う。見出し一覧のレベル絞り込みと目次の初期開閉は独立させる。
-- **転送**　[転送プレビュー](../../../crates/documents/src/mutations/portable/preview.rs#L255)は[文書・画像の参照を書き換える](../../../crates/ssdf/src/document.rs#L865)。[明示リンクと概要のテスト](../../../crates/documents/src/tests_portable.rs#L249)もある。**案**　転送に含めた文書間だけ、対応が確定した文書ID・輸出ID・要素キーに付け替える。対象外や対応不明は未解決と表示し、転送先の同名文書に接続したり、値を埋め込んだりしない。
+- **外部 API**　[REST](../../../crates/content/src/external.rs#L75)と[MCP](../../../crates/content/src/external/operations.rs#L219)は関係・見出し一覧・節・ノードなどを取得できる。[見出し一覧](../../../crates/content/src/external/outline.rs#L45)は版に応じてカーソルを検証し、[見出しIDとリンク](../../../crates/ssdf/src/document/external.rs#L313)を返す。**案**　原文の取得と展開済みの出力を区別する。外部 REST・MCP・一括出力では必要に応じてサーバー上で同じ Rust 処理を使う。見出し一覧のレベル絞り込みと目次の初期開閉は独立させる。
+- **転送**　[転送プレビュー](../../../crates/documents/src/mutations/portable/preview.rs#L255)は[文書・画像の参照を書き換える](../../../crates/ssdf/src/document.rs#L904)。[明示リンクと概要のテスト](../../../crates/documents/src/tests_portable.rs#L316)もある。[同一文書の式と表キーの維持](../../../crates/documents/src/tests_portable.rs#L254)は確認済み。**案**　転送に含めた文書間だけ、対応が確定した文書ID・輸出ID・要素キーに付け替える。対象外や対応不明は未解決と表示し、転送先の同名文書に接続したり、値を埋め込んだりしない。
 
 ### 権限と一時保存の提案
 
