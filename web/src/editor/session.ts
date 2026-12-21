@@ -1,6 +1,7 @@
 import { invalidExports } from './referenceTargets.ts'
 import { encodeBase64Url } from '../auth/encoding.ts'
 import { creationDescriptions, emptyDescriptions, type DescriptionInput } from '../descriptions.ts'
+import { containsFormulas } from '../functions/values.ts'
 import { ReaderHttpError } from '../reader/api.ts'
 import { currentBody, legacyRequest, writableVersion } from '../migration/bodyVersion.ts'
 import { hasAnchor } from '../reader/linkService.ts'
@@ -533,10 +534,11 @@ export class EditorSession {
     }
   }
 
-  private update(fields: Partial<Pick<EditorDraft, 'title' | 'body' | 'id' | 'tags'> & DescriptionInput>) {
+  private update(fields: Partial<Pick<EditorDraft, 'title' | 'body' | 'id' | 'tags'> & DescriptionInput>,
+    pendingChanged = false) {
     if (!this.state.draft || !this.base || this.abort.signal.aborted) return
     const draft = { ...this.state.draft, ...fields }
-    if (!changed(draft, this.state.draft)) return
+    if (!pendingChanged && !changed(draft, this.state.draft)) return
     const preserveProblem = this.pendingSave || this.state.conflict || this.state.phase === 'error'
     this.publish({ draft, dirty: changed(draft, this.base), problem: preserveProblem ? this.state.problem : '' })
     void this.persist()
@@ -561,11 +563,14 @@ export class EditorSession {
       next = { ...next, schema_version: exports && next.schema_version < 11 ? 11 : next.schema_version,
         metadata: { ...(links && { links }), ...(exports && { exports }) } }
     }
+    // Two history entries may have the same contents and only differ in
+    // version. The in-flight floor hides that difference from changed().
+    const previousUndo = this.pendingSave?.undoVersion
     if (this.pendingSave) {
       const undoVersion = saved && next.schema_version < saved.schema_version ? next.schema_version : undefined
-      this.pendingSave = { ...this.pendingSave, undoVersion }
+      if (undoVersion !== previousUndo) this.pendingSave = { ...this.pendingSave, undoVersion }
     }
-    this.update({ body: afterSave(next, saved) })
+    this.update({ body: afterSave(next, saved) }, previousUndo !== this.pendingSave?.undoVersion)
   }
   changeTag = (tag: Entry, assigned: boolean) => {
     const draft = this.state.draft
@@ -763,10 +768,18 @@ export class EditorSession {
   rebaseConflict = () => {
     const { draft, conflict, saving } = this.state
     if (!conflict || !draft || !this.base || saving) return
-    if (conflict.body && draft.body && draft.body.schema_version < conflict.body.schema_version &&
-        !equal(draft.body?.['doc-root'], this.base.body?.['doc-root'])) {
-      this.publish({ problem: `以前の形式の下書きで v${conflict.body.schema_version} の本文を上書きできません。必要な箇所をコピーしてから最新版を使用してください。` })
-      return
+    if (conflict.body && draft.body && !equal(draft.body['doc-root'], this.base.body?.['doc-root'])) {
+      const older = draft.body.schema_version < conflict.body.schema_version
+      // Older clients persisted a provisional v12 without undoVersion.
+      // Protect formulas introduced since the base without guessing the
+      // original version or changing an outstanding write.
+      const losesNewFormulas = this.base.body?.schema_version !== 12 && draft.body.schema_version === 12 &&
+        conflict.body.schema_version === 12 && !containsFormulas(draft.body, 2) && containsFormulas(conflict.body, 2)
+      if (older || losesNewFormulas) {
+        const reason = older ? '以前の形式の下書きで' : '最新版に追加された表関数が失われるため、'
+        this.publish({ problem: `${reason} v${conflict.body.schema_version} の本文を上書きできません。必要な箇所をコピーしてから最新版を使用してください。` })
+        return
+      }
     }
     const latest = fromSnapshot(conflict)
     const merged = mergeExports(draft.body, this.base.body, latest.body, this.state.exportConflicts)

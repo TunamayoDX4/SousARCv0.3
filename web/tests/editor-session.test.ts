@@ -1691,6 +1691,83 @@ test('undo to the saved v11 body stays clean when the first v12 write is rejecte
   assert.equal(editor.getSnapshot().dirty, false)
 })
 
+test('a pre-upgrade pending draft without undo history cannot erase newly introduced language 2 formulas', async () => {
+  const { session, server, api, storage, writes } = fixture()
+  server.latest.body = exported
+  const editor = session()
+  await editor.open()
+  const local = structuredClone(report)
+  local.schema_version = 11
+  const table = local['doc-root'].children[0]
+  assert.ok(table.type === 'table')
+  table.body.rows[0].cols.shift() // The older, language 1 cell survives the undo.
+  editor.changeBody(local)
+  editor.changeBody(report)
+  const write = api.write
+  let sent: EditorWrite | undefined
+  api.write = async request => {
+    sent = request
+    editor.changeBody(local)
+    throw new Error('offline')
+  }
+  await editor.save()
+  await editor.whenQuiet()
+  const store = storage.handle('tab')
+  const record = await store.read<{ origin: string; pending: { undoVersion?: number } }>(update.sessionId)
+  assert.ok(record)
+  delete record.pending.undoVersion // Stored by the web app before the fix.
+  await store.write(update.sessionId, record.origin, record)
+  server.latest = { ...server.latest, revision: '1', body: report }
+  const recovered = session()
+  await recovered.open()
+  assert.equal(recovered.bodyForEditing()?.schema_version, 12)
+  api.write = async request => {
+    assert.deepEqual(request, sent)
+    throw new ReaderHttpError(409)
+  }
+  await recovered.save()
+  await recovered.whenQuiet()
+  api.write = write
+  const reopened = session()
+  await reopened.open()
+  reopened.rebaseConflict()
+  await reopened.save()
+  assert.deepEqual(writes, [])
+  assert.match(reopened.getSnapshot().problem, /表関数.*v12/)
+  assert.deepEqual(reopened.getSnapshot().draft?.body, { ...local, schema_version: 12 })
+  assert.deepEqual(reopened.getSnapshot().conflict?.body, report)
+})
+
+test('a saved v12 base still allows intentionally replacing formulas, and a new local formula can be rebased', async () => {
+  const plain = { ...exported, schema_version: 12 as const, 'doc-root': body('手元')['doc-root'] }
+  const updated = { ...report, 'doc-root': { ...report['doc-root'], heading: body('更新')['doc-root'].heading } }
+  for (const [base, draft] of [[report, plain], [exported, report]]) {
+    const { editor, writes } = await exportConflict(base, draft, updated)
+    editor.rebaseConflict()
+    await editor.save()
+    assert.deepEqual(writes[0].payload.body, draft)
+  }
+})
+
+test('undo and redo of just the provisional version are durable even with identical cell contents', async () => {
+  const { session, server, api } = fixture()
+  server.latest.body = exported
+  const editor = session()
+  await editor.open()
+  editor.changeBody(report)
+  api.write = async () => { throw new Error('offline') }
+  await editor.save()
+  const promoted = { ...exported, schema_version: 12 as const }
+  for (const value of [promoted, exported, promoted]) {
+    editor.changeBody(value)
+    await editor.whenQuiet()
+    const recovered = session()
+    await recovered.open()
+    assert.deepEqual(recovered.bodyForEditing(), value)
+    assert.deepEqual(recovered.getSnapshot().draft?.body, promoted)
+  }
+})
+
 test('a corrupt undo version never reaches the editor or replaces a pending request', async () => {
   const { session, server, storage, api, writes } = fixture()
   server.latest.body = exported

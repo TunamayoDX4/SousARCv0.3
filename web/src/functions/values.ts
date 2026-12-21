@@ -21,9 +21,10 @@ export function tablesIn<K extends boolean>(body: DocumentBody<K>) {
   return tables
 }
 
-export function containsFormulas(body: DocumentBody<boolean>) {
+export function containsFormulas(body: DocumentBody<boolean>, language?: 1 | 2) {
   return body.schema_version >= 10 && tablesIn(body).some(table =>
-    table.body.rows.some(row => row.cols.some(cell => cell.type === 'function_cell')))
+    table.body.rows.some(row => row.cols.some(cell => cell.type === 'function_cell'
+      && (language === undefined || cell.formula.language_version === language))))
 }
 
 export function resultInlines(value?: FormulaResult): InlineNode<boolean>[] {
