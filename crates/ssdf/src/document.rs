@@ -905,7 +905,7 @@ impl Document {
     exports: Vec<reference::Export>,
   ) -> Result<()> {
     self.0.validate_exports(&exports, true)?;
-    self.0.schema_version = 11;
+    self.0.schema_version = self.0.schema_version.max(11);
     self
       .0
       .metadata

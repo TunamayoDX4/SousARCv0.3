@@ -6,7 +6,7 @@ export type FormulaResult =
   | { kind: 'inline'; children: InlineNode<boolean>[] }
   | { kind: 'error'; start: number; end: number; message: string }
 export type FormulaResults = Readonly<Record<string, FormulaResult>>
-export type Evaluation = { results?: FormulaResults; failed?: boolean }
+export type Evaluation = { results?: FormulaResults; failed?: boolean; languageVersion?: 1 | 2 }
 
 export function tablesIn<K extends boolean>(body: DocumentBody<K>) {
   const tables: TableNode<K>[] = []

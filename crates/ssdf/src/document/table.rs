@@ -235,7 +235,7 @@ pub(super) fn validate(
               && cursor == 0),
           "a table header cannot be a function_cell"
         );
-        formula.validate()?;
+        formula.validate(version)?;
       }
       match cell {
         Cell::Dummy { count } => {

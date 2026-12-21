@@ -77,7 +77,7 @@ fn reject(value: Value) {
 
 #[test]
 fn versions_explicit_exports_and_atomic_replacement() {
-  assert_eq!(crate::SCHEMA_VERSION, 11);
+  assert!(crate::SCHEMA_VERSION >= 11);
   assert_eq!(
     Document::empty_with_title("新規")
       .unwrap()

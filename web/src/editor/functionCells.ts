@@ -21,15 +21,16 @@ export function functionTarget(state: EditorState) {
 export type FunctionRequest = NonNullable<ReturnType<typeof functionTarget>>
 
 /** Called only after previewing the exact source against this document in the worker. */
-export function applyFunction(source: string): Command {
+export function applyFunction(source: string, languageVersion: 1 | 2 = 1): Command {
   return (state, dispatch) => {
     const target = functionTarget(state)
     if (!target || !source.trim() || source === target.source) return false
     if (dispatch) {
       const { cell, at } = target
-      const updated = n.function_cell.create({ ...cell.attrs, formula: { language_version: 1, source } },
+      const updated = n.function_cell.create({ ...cell.attrs, formula: { language_version: languageVersion, source } },
         n.function_value.create())
       const tr = closeHistory(state.tr).replaceWith(at, at + cell.nodeSize, updated)
+      if (languageVersion === 2 && tr.doc.attrs.version < 12) tr.setDocAttribute('version', 12)
       dispatch(tr.setSelection(cellStartSelection(tr.doc, at)).setMeta('ssdfTableEdit', true).scrollIntoView())
     }
     return true

@@ -1,0 +1,61 @@
+{
+  "schema_version": 12,
+  "metadata": { "exports": [{ "id": "01900123-4567-7000-8000-000000000003", "name": "計算", "target": { "kind": "table", "key": "report0000A" } }] },
+  "doc-root": {
+    "type": "section", "anchor": "AAAAAAAAAAE", "heading": { "level": 1, "title": "プロフィールと集計" },
+    "children": [
+      {
+        "type": "table",
+        "header": { "metadata": { "key": "people0000A", "display_name": "プロフィール" }, "settings": { "header_position": "first_row" } },
+        "body": { "rows": [
+          { "type": "table_row", "key": "Cell000007A", "cols": [
+            {"type":"table_cell","key":"Cell000002A","children":[{"type":"text","key":"Cell000001A","text":"名前"}]},
+            {"type":"table_cell","key":"Cell000004A","children":[{"type":"text","key":"Cell000003A","text":"年齢"}]},
+            {"type":"table_cell","key":"Cell000006A","children":[{"type":"text","key":"Cell000005A","text":"役割"}]}
+          ] },
+          { "type": "table_row", "key": "Cell000015A", "cols": [
+            {"type":"table_cell","key":"Cell000009A","children":[{"type":"text","key":"Cell000008A","text":"Beryl"}]},
+            {"type":"table_cell","key":"Cell000012A","children":[{"type":"strong","key":"Cell000011A","children":[{"type":"text","key":"Cell000010A","text":"24"}]}]},
+            {"type":"table_cell","key":"Cell000014A","children":[{"type":"text","key":"Cell000013A","text":"Leader"}]}
+          ] },
+          { "type": "table_row", "key": "Cell000021A", "cols": [
+            {"type":"table_cell","key":"Cell000017A","children":[{"type":"text","key":"Cell000016A","text":"Mica"}]},
+            {"type":"table_cell","key":"Cell000019A","children":[{"type":"text","key":"Cell000018A","text":"18"}]},
+            {"type":"table_cell","key":"Cell000020A","children":[]}
+          ] },
+          { "type": "table_row", "key": "Cell000028A", "cols": [
+            {"type":"table_cell","key":"Cell000023A","children":[{"type":"text","key":"Cell000022A","text":"Beryllium"}]},
+            {"type":"table_cell","key":"Cell000025A","children":[{"type":"text","key":"Cell000024A","text":"30"}]},
+            {"type":"table_cell","key":"Cell000027A","children":[{"type":"text","key":"Cell000026A","text":"Other"}]}
+          ] }
+        ] }
+      },
+      {
+        "type": "table",
+        "header": { "metadata": { "key": "report0000A", "display_name": "計算結果" }, "settings": {} },
+        "body": { "rows": [
+          { "type": "table_row", "key": "Cell000029A", "cols": [
+            {"type":"function_cell","key":"lookupRow0A","formula":{"language_version":2,"source":"lookup_row(table(\"people0000A\"), \"名前\", \"Ber\", offset(1), \"prefix\").number()"}},
+            {"type":"function_cell","key":"lookupCol0A","formula":{"language_version":2,"source":"lookup_column(table(\"people0000A\"), 0, \"24\", 1).text()"}},
+            {"type":"function_cell","key":"lookupOne0A","formula":{"language_version":2,"source":"lookup_row(table(\"people0000A\"), 0, \"Beryl\", \"年齢\", \"exact\", \"unique\").inner()"}}
+          ] },
+          { "type": "table_row", "key": "Cell000030A", "cols": [
+            {"type":"function_cell","key":"alternate0A","formula":{"language_version":2,"source":"if_missing(lookup_row(table(\"people0000A\"), 0, \"Kai\", \"役割\").text(), \"未登録\")"}},
+            {"type":"function_cell","key":"emptyText0A","formula":{"language_version":2,"source":"if_missing(lookup_row(table(\"people0000A\"), 0, \"Mica\", 2).text(), \"未登録\")"}},
+            {"type":"function_cell","key":"legacyRef0A","formula":{"language_version":1,"source":"cell_ref(self, 0, 0).number() + 1"}}
+          ] },
+          { "type": "table_row", "key": "Cell000031A", "cols": [
+            {"type":"function_cell","key":"totalCell0A","formula":{"language_version":2,"source":"sum(column(table(\"people0000A\"), \"年齢\"))"}},
+            {"type":"function_cell","key":"meanValue0A","formula":{"language_version":2,"source":"average(range(table(\"people0000A\"), 0, 1, 1, 1))"}},
+            {"type":"function_cell","key":"highValue0A","formula":{"language_version":2,"source":"max(row(table(\"people0000A\"), 2))"}}
+          ] },
+          { "type": "table_row", "key": "Cell000032A", "cols": [
+            {"type":"function_cell","key":"lowValue00A","formula":{"language_version":2,"source":"min(column(table(\"people0000A\"), 1))"}},
+            {"type":"function_cell","key":"numCount00A","formula":{"language_version":2,"source":"count(column(table(\"people0000A\"), 1))"}},
+            {"type":"function_cell","key":"allCount00A","formula":{"language_version":2,"source":"counta(range(table(\"people0000A\"), 0, 0, 2, 2))"}}
+          ] }
+        ] }
+      }
+    ]
+  }
+}

@@ -78,7 +78,7 @@ fn formula_wire_round_trip_keeps_only_source_keys_and_spans() {
 
 #[test]
 fn data_cells_since_v10_accept_a_single_typed_formula() {
-  for version in [9, 12] {
+  for version in [9, sousarc_ssdf::SCHEMA_VERSION + 1] {
     let mut input = example();
     input["schema_version"] = json!(version);
     reject(input);

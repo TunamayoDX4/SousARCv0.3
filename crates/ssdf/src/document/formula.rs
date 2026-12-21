@@ -1,4 +1,4 @@
-//! Version 1 of the cell expression language. The serialized document contains
+//! The cell expression language. The serialized document contains
 //! only a language version and the exact source. Results live for one snapshot.
 use super::{
   Block, Body, Cell, Document, Inline, ListItem, NodeKey,
@@ -34,10 +34,14 @@ pub(super) struct Formula {
 }
 
 impl Formula {
-  pub(super) fn validate(&self) -> Result<()> {
+  pub(super) fn validate(&self, schema: u8) -> Result<()> {
     ensure!(
-      self.language_version == 1,
+      matches!(self.language_version, 1 | 2),
       "unsupported formula language version"
+    );
+    ensure!(
+      self.language_version == 1 || schema >= 12,
+      "formula language version 2 requires SSDF v12"
     );
     parse(&self.source).map_err(|e| {
       anyhow::anyhow!(
