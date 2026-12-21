@@ -260,17 +260,19 @@ impl Discovery {
     match &edge.spec {
       Reference::Index { .. } => {}
       Reference::Snippet(opts) => {
-        snippet::visit(selection.blocks, opts, &mut |item| {
-          if let snippet::Part::Leaf(block) = item {
+        snippet::dependencies(
+          selection.blocks,
+          opts,
+          &source.title,
+          |block| {
             self.scan(
               edge.document,
               block,
               edge.depth + 1,
               true,
             );
-          }
-          true
-        });
+          },
+        );
       }
       _ if !selection.heading_only => {
         for block in selection.blocks {

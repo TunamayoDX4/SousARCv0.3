@@ -531,3 +531,132 @@ fn repeated_indexes_share_the_outline_but_pay_for_every_copy() {
     6
   );
 }
+
+#[test]
+fn excerpt_stops_before_hidden_dependencies_and_uses_one_line_for_a_short_preview()
+ {
+  let snippet = |n, lines| {
+    node(
+      n,
+      json!({"kind":"snippet", "document":id(2), "lines":lines,"small_heading":true}),
+    )
+  };
+  let mut reader = Resolver::new(
+    id(1),
+    String::new(),
+    doc(vec![snippet(1, 1), snippet(2, 2)]),
+  );
+  assert_eq!(reader.needed(), [id(2)]);
+  provide(
+    &mut reader,
+    2,
+    doc(vec![
+      paragraph(3, "甲乙\n丙丁"),
+      retrieve(6, 3, "section", 0),
+    ]),
+  );
+  assert!(reader.needed().is_empty());
+  let view = reader.finish().unwrap();
+  assert!(!view.limited());
+  let Block::Section { children, .. } = &view.display.0.root
+  else {
+    panic!()
+  };
+  // One and two lines of content, plus one attribution apiece.
+  assert_eq!(children.len(), 5);
+  let md = view.markdown(&Value::Null).unwrap();
+  assert_eq!(md.matches("…").count(), 2, "{md}");
+  assert!(
+    md.contains("見出し0…") && md.contains("甲乙…"),
+    "{md}"
+  );
+  assert_eq!(md.matches("出典").count(), 2);
+  assert!(!md.contains("丙丁"));
+}
+
+#[test]
+fn excerpt_table_limits_preserve_a_header_and_clip_cells_and_coordinates()
+ {
+  let rows: Vec<_> = (0..7).map(|row| {
+    let cols: Vec<_>=(0..9).map(|col| {
+      let index=100+row*20+col*2;
+      let label = if row == 0 && col == 0 { "港".repeat(125) } else {format!("{row}-{col}")};
+      json!({"type":"table_cell","key":key(index),"children":[{"type":"text","key":key(index+1),"text":label}]})
+    }).collect();
+    json!({"type":"table_row","key":key(10+row),"cols": cols})
+  }).collect();
+  let mut reader = Resolver::new(
+    id(1),
+    String::new(),
+    doc(vec![node(
+      1,
+      json!({"kind":"snippet","document":id(2),
+    "target":{"kind":"table","key":key(8)},"chars":480,"lines":5}),
+    )]),
+  );
+  assert_eq!(reader.needed(), [id(2)]);
+  provide(
+    &mut reader,
+    2,
+    doc(vec![
+      json!({"type":"table","header":{"metadata":{"key":key(8)},"settings":{"header_position":"first_row"}},"body":{"rows":rows}}),
+    ]),
+  );
+  let view = reader.finish().unwrap();
+  let Block::Section { children, .. } = &view.display.0.root
+  else {
+    panic!()
+  };
+  assert_eq!(children.len(), 2);
+  let Block::Table { body, .. } = &children[0] else {
+    panic!()
+  };
+  assert_eq!(body.rows.len(), 5);
+  for super::super::Row::TableRow { cols, .. } in &body.rows {
+    assert_eq!(cols.len(), 8);
+  }
+  let md = view.markdown(&Value::Null).unwrap();
+  assert_eq!(md.matches('港').count(), 119);
+  assert!(
+    md.contains(">4-7")
+      && !md.contains(">5-0")
+      && !md.contains(">0-8"),
+    "{md}"
+  );
+}
+
+#[test]
+fn excerpt_reserves_room_for_the_linked_source_in_the_unicode_budget()
+ {
+  let mut reader = Resolver::new(
+    id(1),
+    String::new(),
+    doc(vec![node(
+      1,
+      json!({"kind":"snippet","document":id(2),"chars":480}),
+    )]),
+  );
+  assert_eq!(reader.needed(), [id(2)]);
+  let paragraphs = (1..=5)
+    .map(|n| {
+      section(n, vec![paragraph(n * 10, &"海".repeat(500))])
+    })
+    .collect();
+  provide(&mut reader, 2, doc(paragraphs));
+  let view = reader.finish().unwrap();
+  let Block::Section { children, .. } = &view.display.0.root
+  else {
+    panic!()
+  };
+  let content = children
+    .iter()
+    .map(|block| {
+      let Block::Paragraph { children, .. } = block else {
+        panic!()
+      };
+      super::super::plain_text::inline_text(children)
+    })
+    .collect::<String>();
+  assert_eq!(content.chars().count(), 1200);
+  assert!(content.ends_with("…出典　文書2"));
+}

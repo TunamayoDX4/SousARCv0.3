@@ -14,13 +14,13 @@ const MAX_COLUMNS: usize = 8;
 const MAX_ROWS: usize = 4;
 const MAX_CELL: usize = 120;
 
-pub(super) enum Part<'a> {
+enum Part<'a> {
   Heading(&'a Heading),
   Title(&'a str),
   Leaf(&'a Block),
 }
 
-pub(super) fn visit<'a>(
+fn visit<'a>(
   blocks: &'a [Block],
   opts: &Snippet,
   emit: &mut impl FnMut(Part<'a>) -> bool,
@@ -43,6 +43,45 @@ pub(super) fn visit<'a>(
     path: Vec::new(),
   };
   filter.walk(blocks, true, emit);
+}
+
+// Count exact prose until a table or another reference makes the remaining
+// section allowance unknown. Keep following potential dependencies until
+// the next heading resets it. This must never exclude a visible reference.
+pub(super) fn dependencies(
+  blocks: &[Block],
+  opts: &Snippet,
+  title: &str,
+  mut follow: impl FnMut(&Block),
+) {
+  let mut space = Excerpt::new(opts, title);
+  let mut uncertain = false;
+  visit(blocks, opts, &mut |item| {
+    match item {
+      Part::Heading(heading) => {
+        uncertain = false;
+        space.heading(heading);
+      }
+      Part::Leaf(block @ Block::Reference { .. })
+        if space.section > 0 =>
+      {
+        follow(block);
+        uncertain = true;
+      }
+      _ if uncertain || space.section == 0 => {}
+      Part::Title(title) => space.body(title, false),
+      Part::Leaf(block) => match block {
+        Block::Table { .. } => uncertain = true,
+        Block::Paragraph { children, .. } => {
+          space.body(&inline_text(children), false)
+        }
+        Block::Image(image) => space.body(&image.alt, false),
+        Block::Code { text, .. } => space.body(text, false),
+        _ => {}
+      },
+    }
+    !space.full()
+  });
 }
 
 struct Filter<'a> {
@@ -126,15 +165,11 @@ impl Render<'_> {
     nesting: usize,
   ) -> Result<Result<Vec<Block>, Issue>> {
     let mut excerpt = Excerpt::new(opts, &source.title);
-    let mut parts = Vec::new();
+    let mut error = None;
     visit(selected.blocks, opts, &mut |part| {
-      parts.push(part);
-      true
-    });
-    for part in parts {
       if excerpt.full() {
         excerpt.truncated = true;
-        break;
+        return false;
       }
       match part {
         Part::Heading(heading) => excerpt.heading(heading),
@@ -145,7 +180,7 @@ impl Render<'_> {
         ) => {
           if excerpt.section == 0 {
             excerpt.truncated = true;
-            continue;
+            return true;
           }
           let copies = match self.copy(
             std::slice::from_ref(block),
@@ -153,9 +188,12 @@ impl Render<'_> {
             site,
             true,
             nesting,
-          )? {
-            Ok(copies) => copies,
-            Err(issue) => return Ok(Err(issue)),
+          ) {
+            Ok(Ok(copies)) => copies,
+            failed => {
+              error = Some(failed);
+              return false;
+            }
           };
           for block in copies {
             excerpt.block(&block, self);
@@ -163,19 +201,19 @@ impl Render<'_> {
         }
         Part::Leaf(block) => excerpt.block(block, self),
       }
+      true
+    });
+    if let Some(error) = error {
+      return error;
     }
     if excerpt.content.is_empty() {
       return Ok(Err(Issue::Empty));
     }
+    excerpt.mark_omission();
     let mut blocks = Vec::new();
     for (mut block, hidden) in excerpt.content {
       self.generated(&mut block, site, hidden)?;
       blocks.push(block);
-    }
-    if excerpt.truncated && excerpt.remaining > 0 {
-      let mut ellipsis = paragraph(vec![text("…")]);
-      self.generated(&mut ellipsis, site, true)?;
-      blocks.push(ellipsis);
     }
     let mut href = format!("sarcdoc:{document}");
     if let Some(anchor) = &selected.anchor {
@@ -217,6 +255,54 @@ impl<'a> Excerpt<'a> {
 
   fn full(&self) -> bool {
     self.lines == 0 || self.remaining == 0
+  }
+
+  // Keep the ellipsis on the last visible line. The attribution has its
+  // own line and its length has already been reserved from MAX_CHARS.
+  fn mark_omission(&mut self) {
+    if !self.truncated {
+      return;
+    }
+    let Some((block, false)) = self.content.last_mut() else {
+      return;
+    };
+    let (end, full) = match block {
+      Block::Paragraph { children, .. } => {
+        match children.last_mut() {
+          Some(
+            Inline::Small { children, .. }
+            | Inline::Strong { children, .. },
+          ) => (children.last_mut(), false),
+          leaf => (leaf, self.section == 0),
+        }
+      }
+      Block::Table { body, .. } => {
+        let Some(Row::TableRow { cols, .. }) =
+          body.rows.last_mut()
+        else {
+          return;
+        };
+        let Some(Cell::Inline { children, .. }) =
+          cols.last_mut()
+        else {
+          return;
+        };
+        let full = self.section == 0
+          || matches!(children.last(),
+          Some(Inline::Text { text, .. }) if text.chars().count() >= MAX_CELL);
+        (children.last_mut(), full)
+      }
+      _ => return,
+    };
+    if let Some(Inline::Text { text, .. }) = end {
+      if text.ends_with('…') {
+        return;
+      }
+      if (full || self.remaining == 0) && text.pop().is_none() {
+        return;
+      }
+      text.push('…');
+    }
   }
 
   fn heading(&mut self, heading: &Heading) {
