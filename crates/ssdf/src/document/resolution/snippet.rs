@@ -14,6 +14,66 @@ const MAX_COLUMNS: usize = 8;
 const MAX_ROWS: usize = 4;
 const MAX_CELL: usize = 120;
 
+// Discovery and projection must use the same logical coordinates as
+// the excerpt. A visible formula still reads the complete source table.
+pub(super) struct Window {
+  rows: usize,
+  clipped: bool,
+}
+
+impl Window {
+  pub fn new(
+    header: &TableHeader,
+    lines: Option<usize>,
+  ) -> Self {
+    let header_row = header.settings.header_position
+      == Some(HeaderPosition::FirstRow);
+    Self {
+      rows: lines.map_or(usize::MAX, |n| {
+        n.min(MAX_ROWS + usize::from(header_row))
+      }),
+      clipped: lines.is_some(),
+    }
+  }
+
+  fn columns(&self, cols: &[Cell]) -> usize {
+    if self.clipped {
+      let mut width = 0;
+      for (i, cell) in cols.iter().enumerate() {
+        if width >= MAX_COLUMNS {
+          return i;
+        }
+        width = width.saturating_add(match cell {
+          Cell::Dummy { count } => count.get() as usize,
+          _ => 1,
+        });
+      }
+    }
+    cols.len()
+  }
+
+  pub fn rows_mut<'a>(
+    &self,
+    body: &'a mut TableBody,
+  ) -> impl Iterator<Item = &'a mut [Cell]> {
+    body.rows.iter_mut().take(self.rows).map(
+      |Row::TableRow { cols, .. }| {
+        let end = self.columns(cols);
+        &mut cols[..end]
+      },
+    )
+  }
+
+  pub fn cells<'a>(
+    &self,
+    body: &'a TableBody,
+  ) -> impl Iterator<Item = &'a Cell> {
+    body.rows.iter().take(self.rows).flat_map(
+      |Row::TableRow { cols, .. }| &cols[..self.columns(cols)],
+    )
+  }
+}
+
 enum Part<'a> {
   Heading(&'a Heading),
   Title(&'a str),
@@ -55,7 +115,7 @@ pub(super) fn dependencies(
   opts: &Snippet,
   title: &str,
   purpose: Purpose,
-  mut follow: impl FnMut(&Block),
+  mut follow: impl FnMut(&Block, usize),
 ) {
   let mut space = Excerpt::new(opts, title);
   let mut uncertain = false;
@@ -68,13 +128,13 @@ pub(super) fn dependencies(
       Part::Leaf(block @ Block::Reference { .. })
         if space.section > 0 =>
       {
-        follow(block);
+        follow(block, space.lines);
         uncertain = true;
       }
       Part::Leaf(
         block @ (Block::Paragraph { .. } | Block::Table { .. }),
       ) if space.section > 0 && super::has_inline(block) => {
-        follow(block);
+        follow(block, space.lines);
         uncertain = true;
       }
       _ if uncertain || space.section == 0 => {}
@@ -214,7 +274,7 @@ impl Render<'_> {
               std::slice::from_ref(block),
               document,
               site,
-              true,
+              Some(excerpt.lines),
               nesting,
             ) {
               Ok(Ok(copies)) => copies,
@@ -477,10 +537,7 @@ impl<'a> Excerpt<'a> {
     body: &TableBody,
     render: &Render<'_>,
   ) {
-    let header_row = header.settings.header_position
-      == Some(HeaderPosition::FirstRow);
-    let limit =
-      (MAX_ROWS + usize::from(header_row)).min(self.lines);
+    let limit = Window::new(header, Some(self.lines)).rows;
     let mut rows = Vec::new();
     let mut width = 0;
     for Row::TableRow { cols, .. } in &body.rows {

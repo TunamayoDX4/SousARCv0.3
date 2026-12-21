@@ -1,4 +1,4 @@
-use super::super::{Cell, KeyWalk, Row, WalkKeys};
+use super::super::{Cell, KeyWalk, WalkKeys};
 use super::*;
 use std::mem;
 
@@ -201,13 +201,13 @@ impl<'a> Render<'a> {
         Ok(())
       },
     ))?;
-    self.prepare(&mut display.0.root, root, None)?;
+    self.prepare(&mut display.0.root, root, None, None)?;
     self.expand(
       &mut display.0.root,
       root,
       None,
       None,
-      false,
+      None,
       0,
     )?;
     for copy in self.projection.generated.values_mut() {
@@ -252,7 +252,7 @@ impl<'a> Render<'a> {
           self.session.root,
           &node.spec,
           site,
-          false,
+          None,
           1, // Same as a reference directly under the document root.
         )?
       };
@@ -271,6 +271,7 @@ impl<'a> Render<'a> {
     block: &mut Block,
     owner: Uuid,
     site: Option<Site>,
+    excerpt: Option<usize>,
   ) -> Result<()> {
     if self.purpose().omit_collapses() {
       omit_contents(block);
@@ -281,8 +282,9 @@ impl<'a> Render<'a> {
     let mut failed = HashSet::new();
     let mut wanted = HashSet::new();
     if source.has_inputs() {
-      block.visit_tables(&mut |_, body| {
-        for cell in body.cells() {
+      block.visit_tables(&mut |header, body| {
+        let window = snippet::Window::new(header, excerpt);
+        for cell in window.cells(body) {
           if let Cell::Function { key: Some(key), .. } = cell {
             wanted.insert(*key);
           }
@@ -301,8 +303,9 @@ impl<'a> Render<'a> {
       None
     };
     self.values.failure = None;
-    block.visit_tables(&mut |_, body| {
-      for Row::TableRow { cols, .. } in &mut body.rows {
+    block.visit_tables(&mut |header, body| {
+      let window = snippet::Window::new(header, excerpt);
+      for cols in window.rows_mut(body) {
         for cell in cols {
           let Cell::Function {
             key: Some(key),
@@ -385,7 +388,7 @@ impl<'a> Render<'a> {
     owner: Uuid,
     site: Option<Site>,
     section: Option<NodeKey>,
-    excerpt: bool,
+    excerpt: Option<usize>,
     nesting: usize,
   ) -> Result<()> {
     match block {
@@ -422,7 +425,8 @@ impl<'a> Render<'a> {
         if site.is_some() {
           header.metadata.id = None;
         }
-        for Row::TableRow { cols, .. } in &mut body.rows {
+        let window = snippet::Window::new(header, excerpt);
+        for cols in window.rows_mut(body) {
           for cell in cols {
             if let Cell::Inline { children, .. } = cell {
               self.expand_inline(
@@ -602,12 +606,12 @@ impl<'a> Render<'a> {
     owner: Uuid,
     site: Option<Site>,
     section: Option<NodeKey>,
-    excerpt: bool,
+    excerpt: Option<usize>,
     nesting: usize,
   ) -> Result<()> {
     for mut block in mem::take(blocks) {
       if let Block::Reference { key, spec } = &block {
-        if self.purpose().skip(spec, excerpt) {
+        if self.purpose().skip(spec, excerpt.is_some()) {
           continue;
         }
         let site = site.unwrap_or_else(|| Site {
@@ -675,7 +679,7 @@ impl<'a> Render<'a> {
     owner: Uuid,
     spec: &Reference,
     site: Site,
-    excerpt: bool,
+    excerpt: Option<usize>,
     nesting: usize,
   ) -> Result<Display> {
     self.values.visits += 1;
@@ -790,7 +794,7 @@ impl<'a> Render<'a> {
         // balance, replacing all provisional charges for nested branches.
         // Indexes already paid their cached, keyed cost. Excerpt input
         // only counts against the temporary copy limit.
-        if is_index || excerpt {
+        if is_index || excerpt.is_some() {
           return Ok(display);
         }
         let mut left = before;
@@ -822,13 +826,16 @@ impl<'a> Render<'a> {
     selection: &[Block],
     owner: Uuid,
     site: Site,
-    excerpt: bool,
+    excerpt: Option<usize>,
     nesting: usize,
   ) -> Result<Result<Vec<Block>, Issue>> {
     // Do not allocate a whole oversized range just to reject it later.
     // In an excerpt the range can be much larger than its clipped text.
-    let limit =
-      if excerpt { MAX_BYTES } else { self.remaining.0 };
+    let limit = if excerpt.is_some() {
+      MAX_BYTES
+    } else {
+      self.remaining.0
+    };
     let Some(bytes) =
       Budget(limit.min(self.copies.0)).size(selection)
     else {
@@ -837,7 +844,7 @@ impl<'a> Render<'a> {
     self.copies.0 -= bytes;
     let mut blocks = selection.to_vec();
     for block in &mut blocks {
-      self.prepare(block, owner, Some(site))?;
+      self.prepare(block, owner, Some(site), excerpt)?;
     }
     self.children(
       &mut blocks,

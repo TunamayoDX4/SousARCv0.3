@@ -277,7 +277,8 @@ struct Request {
   // Inline targets are followed by Values when their contents are read.
   block: Option<Reference>,
   depth: usize,
-  in_snippet: bool,
+  // Remaining lines at the start of an excerpt leaf.
+  lines: Option<usize>,
 }
 
 #[derive(Default)]
@@ -295,12 +296,12 @@ impl Discovery {
     spec: &Reference,
     inline: bool,
     depth: usize,
-    in_snippet: bool,
+    lines: Option<usize>,
   ) {
     if depth > MAX_DEPTH
       || self.seen.len() >= MAX_VISITS
-      || self.purpose.skip(spec, in_snippet)
-      || !self.seen.insert((owner, key, in_snippet))
+      || self.purpose.skip(spec, lines.is_some())
+      || !self.seen.insert((owner, key, lines.is_some()))
     {
       return;
     }
@@ -308,7 +309,7 @@ impl Discovery {
       document: destination(owner, spec),
       block: (!inline).then(|| spec.clone()),
       depth,
-      in_snippet,
+      lines,
     });
   }
 
@@ -317,7 +318,7 @@ impl Discovery {
     owner: Uuid,
     block: &Block,
     depth: usize,
-    in_snippet: bool,
+    lines: Option<usize>,
   ) {
     match block {
       Block::Collapse { .. }
@@ -326,18 +327,21 @@ impl Discovery {
         key: Some(key),
         spec,
       } => {
-        self.schedule(
-          owner, *key, spec, false, depth, in_snippet,
-        );
+        self.schedule(owner, *key, spec, false, depth, lines);
       }
       Block::Paragraph { children, .. } => {
         for node in children {
-          self.scan_inline(owner, node, depth, in_snippet);
+          self.scan_inline(owner, node, depth, lines);
         }
       }
-      Block::Table { body, .. } => {
-        for node in body.inlines() {
-          self.scan_inline(owner, node, depth, in_snippet);
+      Block::Table { header, body } => {
+        let window = snippet::Window::new(header, lines);
+        for cell in window.cells(body) {
+          if let super::Cell::Inline { children, .. } = cell {
+            for node in children {
+              self.scan_inline(owner, node, depth, lines);
+            }
+          }
         }
       }
       Block::Section { children, .. }
@@ -345,13 +349,13 @@ impl Discovery {
       | Block::Collapse { children, .. }
       | Block::Box { children, .. } => {
         for child in children {
-          self.scan(owner, child, depth, in_snippet);
+          self.scan(owner, child, depth, lines);
         }
       }
       Block::List { children, .. } => {
         for ListItem::ListItem { children, .. } in children {
           for child in children {
-            self.scan(owner, child, depth, in_snippet);
+            self.scan(owner, child, depth, lines);
           }
         }
       }
@@ -364,14 +368,14 @@ impl Discovery {
     owner: Uuid,
     node: &Inline,
     depth: usize,
-    in_snippet: bool,
+    lines: Option<usize>,
   ) {
     if let Inline::Reference {
       key: Some(key),
       spec,
     } = node
     {
-      self.schedule(owner, *key, spec, true, depth, in_snippet);
+      self.schedule(owner, *key, spec, true, depth, lines);
     }
   }
 
@@ -393,12 +397,12 @@ impl Discovery {
           opts,
           &source.title,
           self.purpose,
-          |block| {
+          |block, lines| {
             self.scan(
               edge.document,
               block,
               edge.depth + 1,
-              true,
+              Some(lines),
             );
           },
         );
@@ -409,7 +413,7 @@ impl Discovery {
             edge.document,
             block,
             edge.depth + 1,
-            edge.in_snippet,
+            edge.lines,
           );
         }
       }
@@ -539,7 +543,7 @@ impl Resolver {
       purpose,
       ..Discovery::default()
     };
-    discovery.scan(key, &body.0.root, 1, false);
+    discovery.scan(key, &body.0.root, 1, None);
     Self::start(key, title, body, discovery)
   }
 
@@ -596,7 +600,7 @@ impl Resolver {
         &node.spec,
         node.kind == "inline_reference",
         1,
-        false,
+        None,
       );
     }
     let Block::Section { heading, .. } = &body.root else {
