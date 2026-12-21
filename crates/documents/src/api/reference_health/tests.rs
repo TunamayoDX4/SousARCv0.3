@@ -581,6 +581,65 @@ async fn marks_transient_failures_as_unchecked_and_invalidates_the_page_on_recov
 }
 
 #[tokio::test]
+async fn large_root_uses_the_book_budget_and_keeps_the_dependency_limit()
+ {
+  let f = Fixture::new().await;
+  let mut data = dataset("25");
+  // A compressible paragraph puts this saved body just above the
+  // dependency limit. Its unreferenced formula still fits the Book scan.
+  data["doc-root"]["children"].as_array_mut().unwrap().push(json!({
+    "type":"paragraph","key":"Q000000001A","children":[
+      {"type":"text","key":"Q000000002A","text":"x".repeat(sousarc_ssdf::resolution::MAX_BYTES)}
+    ]
+  }));
+  let book = f.add("large", Some(&data)).await;
+  let consumer = f
+    .add("consumer", Some(&body(vec![block(1, import(book))])))
+    .await;
+  // The same body a second time exceeds the total 32 MiB allowance.
+  let page = Uuid::now_v7();
+  let mut row = f.row(page, "page");
+  row.entry.kind = Kind::Page;
+  row.entry.parent = Some(book.to_string());
+  let mut batch = Batch::default();
+  batch.writes.extend([
+    (f.ns.entry(page), Some(encode(&row).unwrap())),
+    (f.ns.body(page), Some(pack(&data))),
+  ]);
+  advance(&mut batch, f.ns);
+  assert!(f.store.commit(batch).await.unwrap());
+  drop(data);
+  for key in [book, consumer] {
+    let response = f
+      .send_with_limit(
+        json!({"book":key}).to_string(),
+        32 * 1024 * 1024,
+      )
+      .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let result: Value = serde_json::from_slice(
+      &to_bytes(response.into_body(), MAX_RESPONSE)
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(result["total"], 1, "{result}");
+    assert_eq!(result["unchecked"], 1);
+    let item = &result["items"][0];
+    assert_eq!(item["document"], key.to_string());
+    if key == book {
+      assert_eq!(result["documents"], 2);
+      assert_eq!(item["issue"], "formula");
+      assert_eq!(item["source"]["cell"], "lookupCol0A");
+    } else {
+      assert_eq!(result["documents"], 1);
+      assert_eq!(item["issue"], "limit");
+      assert_eq!(item["category"], "unchecked");
+    }
+  }
+}
+
+#[tokio::test]
 async fn limits_dependency_bytes_and_reports_uninspected_roots()
 {
   let f = Fixture::new().await;
