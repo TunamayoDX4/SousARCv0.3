@@ -3,7 +3,7 @@ import type { AnyReferenceNode, DocumentExport, RectTarget, Reference, Reference
 import { cellTarget, rectTarget, rowTarget, type GridProposal } from '../references/gridTarget.ts'
 import { docToBody, referenceInfo } from './adapter.ts'
 import { insertionPoint } from './commands.ts'
-import { rangeParent, selectedRange } from './referenceRanges.ts'
+import { inlineBoundary, rangeParent, selectedRange } from './referenceRanges.ts'
 import { partialTarget, validBlockReference, validInlineReference } from './referenceSpec.ts'
 import { targetIndex } from './referenceTargets.ts'
 import { newKey, schema } from './schema.ts'
@@ -97,19 +97,13 @@ export function selectionTarget(state: EditorState, kind?: SelectionKind): Refer
   return { kind: 'blocks', parent: key ?? anchor, keys: range.nodes.map(node => node.attrs.key ?? node.attrs.anchor) }
 }
 
-const graphemes = new Intl.Segmenter('ja', { granularity: 'grapheme' })
-
 function inlineDestination(state: EditorState, replace: boolean) {
   const { selection, doc } = state
   const { $from, $to, to } = selection
   if (!$from.sameParent($to) || !rangeParent($from.parent)) return
-  if (replace && !selectedRange(state)) return
+  const { parent, parentOffset } = $to
+  if (replace ? !selectedRange(state) : !inlineBoundary(parent, parentOffset)) return
   const from = replace ? selection.from : to
-  const { nodeBefore, nodeAfter, parent, parentOffset } = $to
-  const ruby = nodeBefore && schema.marks.ruby.isInSet(nodeBefore.marks)
-  if (ruby && nodeAfter && ruby.isInSet(nodeAfter.marks)) return
-  const text = parent.textBetween(0, parent.content.size, '', '\0')
-  if (parentOffset < text.length && graphemes.segment(text).containing(parentOffset)?.index !== parentOffset) return
   const previous = doc.textBetween(from, to)
   const context = doc.textBetween($from.start(), from).trim().slice(-40)
   const label = replace ? '選択範囲を置換' : parent.type === n.paragraph ? '段落内に挿入' : 'セル内に挿入'
@@ -138,9 +132,11 @@ export function authorReference(state: EditorState, ref: Reference, replace: boo
   if (inline ? !validInlineReference(ref) : !validBlockReference(ref)) return
   const at = referenceDestination(state, replace, inline)
   if (!at) return
-  const key = (replace && selectedReference(state)?.key) || newKey()
   const type = inline ? n.inline_reference : n.block_reference
-  const tr = state.tr.replaceWith(at.from, at.to, type.create({ key, ref }))
+  // Editing the spec preserves the atom itself, including any exported endpoint.
+  const tr = replace && selectedReference(state)
+    ? state.tr.setNodeAttribute(at.from, 'ref', ref)
+    : state.tr.replaceWith(at.from, at.to, type.create({ key: newKey(), ref }))
   const { count, minimum } = referenceInfo(tr.doc)
   if (count > 512) return
   if (tr.doc.attrs.version < minimum) tr.setDocAttribute('version', minimum)
@@ -150,7 +146,9 @@ export function authorReference(state: EditorState, ref: Reference, replace: boo
 export function prepareReference(state: EditorState, ref: Reference, replace: boolean, inline: boolean) {
   const transaction = authorReference(state, ref, replace, inline)
   if (!transaction) return
-  return { transaction, body: docToBody(transaction.doc) }
+  // Splitting a styled leaf duplicates its keys until the identity plugin runs.
+  // Apply to an isolated state so the preview also sees the mapped exports.
+  return { transaction, body: docToBody(state.apply(transaction).doc) }
 }
 
 export function removeReference(state: EditorState) {

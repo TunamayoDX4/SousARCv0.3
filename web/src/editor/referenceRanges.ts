@@ -13,12 +13,14 @@ export function rangeParent(node: PMNode) {
   return node.type === n.paragraph || node.type === n.table_cell || node.type === n.table_header
 }
 
+const graphemes = new Intl.Segmenter('ja', { granularity: 'grapheme' })
+
 // PM represents ruby by a mark over the whole base, and empty SSDF leaves by
-// placeholders. All other children already have the right UTF-16 width.
+// placeholders. Match the authored text in rangeTarget, including LF and atoms.
 function coordinates(parent: PMNode) {
   type Span = { from: number; to: number; start: number; end: number; ruby?: Mark }
   const spans: Span[] = []
-  let offset = 0
+  let text = ''
   parent.forEach((node, from) => {
     const ruby = schema.marks.ruby.isInSet(node.marks)
     const last = spans.at(-1)
@@ -26,13 +28,16 @@ function coordinates(parent: PMNode) {
       last.to += node.nodeSize
       return
     }
-    const start = offset
-    offset += ruby ? 1 : node.type === schema.nodes.empty_inline ? 0 : node.nodeSize
-    spans.push({ from, to: from + node.nodeSize, start, end: offset, ruby })
+    const start = text.length
+    if (ruby) text += '\0'
+    else if (node.type === schema.nodes.hard_break) text += '\n'
+    else if (node.type !== schema.nodes.empty_inline) text += node.text ?? '\0'
+    spans.push({ from, to: from + node.nodeSize, start, end: text.length, ruby })
   })
   return {
+    text,
     authored(pos: number, line = false) {
-      if (pos === parent.content.size) return offset
+      if (pos === parent.content.size) return text.length
       const span = spans.find(s => s.from <= pos && pos < s.to)
       if (!span) return
       if (span.ruby && pos > span.from) return line ? span.start : undefined
@@ -44,6 +49,12 @@ function coordinates(parent: PMNode) {
       return at === span.end ? span.to : span.from + at - span.start
     },
   }
+}
+
+export function inlineBoundary(parent: PMNode, pos: number) {
+  const coords = coordinates(parent)
+  const at = coords.authored(pos)
+  return at !== undefined && (at === coords.text.length || graphemes.segment(coords.text).containing(at)?.index === at)
 }
 
 function targetBetween(body: EditableBody, parent: PMNode, from: number, to: number) {
