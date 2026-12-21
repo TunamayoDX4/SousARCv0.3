@@ -8,7 +8,7 @@ import {
   article, book, edit, editPath, entry, form, header, life, money, read, register, seedTags, snapshot, test, wire,
 } from './editor-library.ts'
 import { startHarness } from './harness.ts'
-import { displayNumber, seedReferences, sourceText } from './reference-library.ts'
+import { displayNumber, replaceBody, seedReferences, seedTableImport, sourceText } from './reference-library.ts'
 
 const viewport = { width: 1720, height: 1100 }
 test.use({ viewport })
@@ -33,6 +33,17 @@ async function successfulPost(page: Page, path: string) {
   const response = await post(page, path)
   expect(response.ok(), path + ' HTTP ' + response.status()).toBe(true)
   return response
+}
+
+async function openTransferredImport(page: Page, expectedSource: string) {
+  const [response] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/reference-sources'
+      && r.request().method() === 'QUERY', { timeout: 30_000 }),
+    row(page, money.title).dblclick(),
+  ])
+  expect(response.status()).toBe(200)
+  expect(response.request().postDataJSON().keys).toEqual([expectedSource])
+  return article(page, money.title)
 }
 
 async function background(page: Page) {
@@ -364,6 +375,31 @@ test('別の来歴で同名のBookは反映方法を選ぶまで確定せず、�
   await expect(row(page, '取材記録 第二版')).toBeVisible()
 })
 
+test('表関数のあるBookを転送し、輸入した表は転送先の入力を使って再計算する', async ({ page, library: _ }) => {
+  const { source } = await seedTableImport(page)
+  const archive = await download(row(page, book.title), 'book')
+  const target = await create(page, 'WorkShop', '計算の複製先', 'copy-formulas')
+  const { url, plan } = await upload(page, archive)
+  await apply(page, url, plan)
+  const { entries } = await catalog(page, target)
+  const copied = entries.find(item => item.title === life.title)!
+  expect(copied.key).not.toBe(life.key)
+  expect((await snapshot(page, copied.key)).body).toEqual(source)
+  const changed = structuredClone(source)
+  const table = changed['doc-root'].children[0]
+  if (table.type !== 'table') throw new Error('expected the input table')
+  const age = table.body.rows[2].cols[1]
+  if (age.type !== 'table_cell' || age.children[0].type !== 'text') throw new Error('expected the age of Mica')
+  age.children[0].text = '40'
+  await replaceBody(page, copied.key, changed)
+  const body = await openTransferredImport(page, copied.key)
+  const cells = body.locator('[data-reference="import"]').getByRole('cell')
+  await expect(cells.nth(0)).toHaveText('24')
+  await expect(cells.nth(1)).toHaveText('40')
+  await expect(cells.nth(6)).toHaveText('94')
+  expect((await snapshot(page, life.key)).body).toEqual(source)
+})
+
 test('参照を含むBookを転送し、プレビューでは取得せず、適用後はコピーした文書から読み直す', async ({ page, library: _ }) => {
   const { source, destination } = await seedReferences(page)
   const archive = await download(row(page, book.title), 'book')
@@ -402,8 +438,7 @@ test('参照を含むBookを転送し、プレビューでは取得せず、適�
     if (node.type === 'block_reference') node.ref.document = copied.key
   }
   expect((await snapshot(page, chapter.key)).body).toEqual(expected)
-  await row(page, money.title).dblclick()
-  const body = article(page, money.title)
+  const body = await openTransferredImport(page, copied.key)
   await expect(body.locator('[data-reference="import"]')).toContainText(sourceText)
   await expect(body.locator('[data-reference="retrieve"]').getByRole('cell')).toHaveText(displayNumber)
   await expect(body.locator('[data-reference="snippet"]').getByRole('link')).toHaveAttribute('href', 'sarcdoc:' + copied.key)

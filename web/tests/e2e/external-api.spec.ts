@@ -1,14 +1,13 @@
 import { expect, type APIRequestContext, type APIResponse, type Page } from '@playwright/test'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import type { LibraryCommand, LibraryResult } from '../../src/reader/libraryApi.ts'
 import type { DocumentDescriptions, DocumentHeader, EditableBody, Entry, Hit, SaveReceipt, TableCell } from '../../src/reader/types.ts'
 import { account, button, chooseAccountAction, heading, userMenuButton, userOptions } from './auth-helpers.ts'
 import { book, life, money, owner, read, snapshot, test as libraryTest, wire } from './editor-library.ts'
-import { displayNumber, expression, replaceBody, seedReferences, sourceText } from './reference-library.ts'
+import { displayNumber, expression, replaceBody, seedReferences, seedTableImport, sourceText } from './reference-library.ts'
 
 const api = '/api/v1'
 const external = api + '/external'
@@ -979,19 +978,7 @@ for (const maximum of [2, 12]) {
 }
 
 test('表関数の部分編集は v12 へ昇版し、輸入された結果を REST と MCP で同じように取得・検索できる', async ({ page, client, library }) => {
-  const source: EditableBody = JSON.parse(readFileSync(
-    new URL('../../../crates/ssdf/tests/fixtures/table-functions.json', import.meta.url), 'utf8'))
-  await replaceBody(page, life.key, source)
-  const imported = 'Q000000004A'
-  const reader: EditableBody = {
-    schema_version: 11,
-    'doc-root': { type: 'section', anchor: 'Q000000000A', heading: { level: 1, title: '成績表' }, children: [
-      { type: 'block_reference', key: imported, ref: {
-        kind: 'import', document: life.key, export_id: source.metadata!.exports![0].id,
-      } },
-    ] },
-  }
-  await replaceBody(page, money.key, reader)
+  const { reader, imported } = await seedTableImport(page)
   const { token } = await issue(page, library.url, 'table-functions', bookTarget, true)
   const headers = bearer(token)
   const { handle, revision } = await resolve(client, headers, { key: money.key })

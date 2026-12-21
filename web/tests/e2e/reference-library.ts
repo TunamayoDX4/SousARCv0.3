@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import { randomBytes, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import type { EditableBody, SectionNode } from '../../src/reader/types.ts'
 import { editPath, life, money, postDocument, snapshot } from './editor-library.ts'
 
@@ -14,6 +15,23 @@ export async function replaceBody(page: Page, key: string, body: EditableBody) {
   expect(await postDocument(page, editPath(key), 'update', {
     request_id: randomUUID(), base_revision: revision, body,
   })).toBe(200)
+}
+
+export async function seedTableImport(page: Page) {
+  const source: EditableBody = JSON.parse(readFileSync(
+    new URL('../../../crates/ssdf/tests/fixtures/table-functions.json', import.meta.url), 'utf8'))
+  const imported = nodeKey()
+  const reader: EditableBody = {
+    schema_version: 11,
+    'doc-root': { type: 'section', anchor: nodeKey(), heading: { level: 1, title: '成績表' }, children: [
+      { type: 'block_reference', key: imported, ref: {
+        kind: 'import', document: life.key, export_id: source.metadata!.exports![0].id,
+      } },
+    ] },
+  }
+  await replaceBody(page, life.key, source)
+  await replaceBody(page, money.key, reader)
+  return { source, reader, imported }
 }
 
 export async function seedReferences(page: Page, sourceKey = life.key, writeDestination = true) {
