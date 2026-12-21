@@ -569,15 +569,15 @@ impl<'a> Render<'a> {
       Err(issue) => issue,
     };
     self.projection.discard_after(before);
-    if let Some((document, cell, cause)) =
+    if let Some((document, cell, message)) =
       self.values.failure.take()
     {
       self.formula_failures.push(FormulaFailure {
         node_handle: site.key.into(),
         document,
         cell: cell.into(),
-        issue: cause,
-        message: cause.message(),
+        issue,
+        message,
       });
     }
     self.record(site.key, issue);

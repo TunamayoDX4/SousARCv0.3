@@ -22,7 +22,7 @@ pub(super) struct Values<'a> {
   pub images: HashMap<NodeKey, (Uuid, NodeKey)>,
   serial: u64,
   reserved: Option<HashSet<NodeKey>>,
-  pub failure: Option<(Uuid, NodeKey, Issue)>,
+  pub failure: Option<(Uuid, NodeKey, &'static str)>,
 }
 
 impl<'a> Values<'a> {
@@ -76,7 +76,14 @@ impl<'a> Values<'a> {
       preview.or_else(|| self.override_for(id)),
       wanted,
       &mut |_, nodes| {
-        self.expand(id, nodes).map_err(|e| e.message())
+        // Different inputs in one run can fail for different reasons.
+        // Keep the innermost formula's message for this read only.
+        self.failure = None;
+        self.expand(id, nodes).map_err(|issue| {
+          self
+            .failure
+            .map_or(issue.message(), |(_, _, msg)| msg)
+        })
       },
     ))
   }
@@ -87,17 +94,21 @@ impl<'a> Values<'a> {
     key: NodeKey,
   ) -> Result<Vec<Inline>, Issue> {
     let source = self.source(id)?;
-    let result = if source.has_inputs()
+    let evaluated;
+    let results = if source.has_inputs()
       || self.override_for(id).is_some()
     {
-      let evaluated =
+      evaluated =
         self.evaluate(id, None, Some(&HashSet::from([key])))?;
-      formula_value(&evaluated.results, key)
+      &evaluated.results
     } else {
-      formula_value(source.formulas(), key)
+      source.formulas()
     };
+    let result = formula_value(results, key);
     if let Err(issue) = result {
-      self.failure.get_or_insert((id, key, issue));
+      let message =
+        results.error_message(key).unwrap_or(issue.message());
+      self.failure.get_or_insert((id, key, message));
     }
     result
   }
