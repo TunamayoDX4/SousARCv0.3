@@ -5,6 +5,7 @@ import type { EditableBody, FunctionOutput } from '../reader/types.ts'
 import { calculatedOutput, canInsertFunction, placeholderOutput, prepareBodyFunction, type BodyRequest } from './bodyFunctions.ts'
 import { dispatchBlockChange } from './blockDeletion.ts'
 import { FormulaForm, type FormulaActions } from './FormulaForm.tsx'
+import { outputUsages } from './functionClipboard.ts'
 import { regionIssue, type BodyFunction } from './functionRegion.ts'
 import { invalidExports } from './referenceTargets.ts'
 import { newKey, schema } from './schema.ts'
@@ -40,6 +41,8 @@ export function BodyFormulaDialog({ request, body, close, apply }: FormulaAction
   const { outputs } = region
   const index = outputs.findIndex(output => output.key === key)
   const output = outputs[index]
+  const usages = useMemo(() => original ? outputUsages(state.doc, new Map([[key, original.key]])) : [],
+    [original, state.doc, key])
   const [source, setSource] = useState(original ? output.formula.source : '')
   const block = region.type === 'block_function'
   const multiple = outputs.length > 1
@@ -97,6 +100,10 @@ export function BodyFormulaDialog({ request, body, close, apply }: FormulaAction
     current={key} block={block} preview={preview} source={source} setSource={setSource}
     replacing={replacing && (state.doc.textBetween(state.selection.from, state.selection.to) || '選択範囲')}
     submit={submit} close={close} issue={issue} warning={<>
+      {usages.length > 0 && <details>
+        <summary>この出力の利用箇所（{usages.length}件）</summary>
+        <ul>{usages.map((usage, i) => <li key={i}>{usage}</li>)}</ul>
+      </details>}
       {multiple && ready && <div aria-live="polite">
         {checked.failed ? '出力を再計算できません。' : !checked.results ? 'すべての出力を確認中…' :
           failed ? `「${failed.name}」の式を確認してください。` : 'すべての出力を確認しました。'}

@@ -11,17 +11,26 @@ export type Evaluation = { results?: FormulaResults; failed?: boolean; languageV
 
 // Only inspect authored nodes. Tables and lists returned from a calculation
 // never become new sources or definitions for another expression.
-function* sources<K extends boolean>(block: BlockNode<K>): Generator<TableNode<K> | BlockFunction | InlineFunction> {
+function* sources<K extends boolean>(block: BlockNode<K>, paths?: Map<string, string>, section = ''):
+  Generator<TableNode<K> | BlockFunction | InlineFunction> {
   switch (block.type) {
-    case 'table': case 'block_function': yield block; break
+    case 'table': yield block; break
+    case 'block_function':
+      paths?.set(block.key, section)
+      yield block
+      break
     case 'paragraph':
-      for (const node of block.children) if (node.type === 'inline_function') yield node
+      for (const node of block.children) if (node.type === 'inline_function') {
+        paths?.set(node.key, section)
+        yield node
+      }
       break
     case 'list':
-      for (const item of block.children) for (const child of item.children) yield* sources(child)
+      for (const item of block.children) for (const child of item.children) yield* sources(child, paths, section)
       break
     case 'section': case 'collapse': case 'quote': case 'box':
-      for (const child of block.children) yield* sources(child)
+      if (paths && block.type === 'section') section = section ? section + ' › ' + block.heading.title : block.heading.title
+      for (const child of block.children) yield* sources(child, paths, section)
   }
 }
 
@@ -31,10 +40,24 @@ export function tablesIn<K extends boolean>(body: DocumentBody<K>) {
   return tables
 }
 
-export function functionRegions(body: DocumentBody<boolean>) {
+export function functionRegions(body: DocumentBody<boolean>, paths?: Map<string, string>) {
   const regions: (InlineFunction | BlockFunction)[] = []
-  for (const node of sources(body['doc-root'])) if (node.type !== 'table') regions.push(node)
+  for (const node of sources(body['doc-root'], paths)) if (node.type !== 'table') regions.push(node)
   return regions
+}
+
+/** A short display label for the picker only. This text never enters a formula. */
+export function outputSample(result?: FormulaResult) {
+  if (!result) return '計算中…'
+  if (result.kind === 'error') return '計算エラー'
+  if (result.kind === 'blocks') {
+    const [first] = result.children
+    return first?.type === 'list' && result.children.length === 1
+      ? first.children.length + '項目' : result.children.length + 'ブロック'
+  }
+  const text = result.kind === 'inline' ? inlineLabel(result.children) : result.text
+  const short = Array.from(text.trim().replace(/\s+/gu, ' ').slice(0, 82))
+  return short.length > 40 ? short.slice(0, 40).join('') + '…' : short.join('') || '空欄'
 }
 
 export function containsFormulas(body: DocumentBody<boolean>, language?: 1 | 2 | 3) {

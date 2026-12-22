@@ -122,9 +122,9 @@ test('anchor destinations and disclosure expansion depend on the requested targe
   // The same key can survive a heading-to-paragraph conversion. Only an explicit
   // source request should reveal that paragraph and its enclosing disclosure.
   const sectionOrTable = `.reader-content :is(.reader-section, .reader-table)[data-anchor="${nested}"]`
-  const source = `.reader-content :is(p, td, th)[data-source-key="${nested}"]`
+  const source = `.reader-content :is(p, td, th, .reader-function)[data-source-key="${nested}"]`
   const insertion = `.reader-content .reference-view[data-anchor="${nested}"]`
-  const formula = `.reader-content td[data-anchor="${nested}"]`
+  const formula = `.reader-content :is(td, .reader-function-output)[data-anchor="${nested}"]`
   for (const selector of [sectionOrTable, source, insertion, formula]) {
     const pane = { querySelector: (query: string) => query === selector ? destination : null }
     const disclosure = { parentElement: pane, open: false, matches: () => true }

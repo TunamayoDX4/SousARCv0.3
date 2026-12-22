@@ -18,7 +18,10 @@ export function FormulaForm({ title, request, body, current, preview, source, se
   replacing?: ReactNode; block?: boolean; children: ReactNode; warning?: ReactNode; issue?: string
 }) {
   const tables = useMemo(() => tablesIn(body), [body])
-  const regions = useMemo(() => functionRegions(body), [body])
+  const { regions, paths } = useMemo(() => {
+    const paths = new Map<string, string>()
+    return { regions: functionRegions(body, paths), paths }
+  }, [body])
   const names = useMemo(() => referencedNames(source, regions), [source, regions])
   const result = preview.results?.[current]
   const error = result?.kind === 'error' ? problemRange(source, result) : null
@@ -94,7 +97,8 @@ export function FormulaForm({ title, request, body, current, preview, source, se
         </div>
         {warning}
       </section>
-      <FormulaPicker key={String(block)} tables={tables} regions={regions} block={block} current={current} request={request} insert={insert} />
+      <FormulaPicker key={String(block)} body={body} paths={paths} tables={tables} regions={regions}
+        block={block} current={current} request={request} insert={insert} />
       <div className="formula-actions">
         <button type="button" onClick={close}>キャンセル</button>
         <button type="submit" disabled={!submit}>{replacing ? '内容を置き換えて確定' : '確定'}</button>

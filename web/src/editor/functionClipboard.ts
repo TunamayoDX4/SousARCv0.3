@@ -151,11 +151,12 @@ export function confirmFunctionLoss(view: EditorView, tr: Transaction) {
   if (!before.size) return true
   const after = functionPositions(tr.doc)
   let cells = 0
-  const lost = new Set<string>()
+  const lost = new Map<string, string>()
   for (const [key, pos] of before) {
     if (after.has(key)) continue
-    if (tr.before.nodeAt(pos)?.type === n.function_value) cells++
-    else lost.add(key)
+    const node = tr.before.nodeAt(pos)
+    if (node?.type === n.function_value) cells++
+    else if (node && isRegion(node)) lost.set(key, node.attrs.key)
   }
   if (!cells && !lost.size) return true
   const action = !lost.size && tr.getMeta('uiEvent') === 'paste' ? '通常セルに置き換えて貼り付けますか？' : '操作を続けますか？'
@@ -165,12 +166,12 @@ export function confirmFunctionLoss(view: EditorView, tr: Transaction) {
   return view.dom.ownerDocument.defaultView?.confirm(`${what}の式が失われます。${action}${warning}`) ?? false
 }
 
-// Only report direct uses of literal output keys. Quoted text in a formula is inert.
-export function outputUsages(doc: PMNode, keys: ReadonlySet<string>) {
+// Both keys identify an output, even if the consumer's expected type has changed.
+export function outputUsages(doc: PMNode, owners: ReadonlyMap<string, string>) {
   const usages: string[] = []
   function check(source: string, label: string) {
-    for (const { output } of resultReferences(source)) {
-      if (keys.has(output)) {
+    for (const { region, output } of resultReferences(source)) {
+      if (owners.get(output) === region) {
         usages.push(label)
         break
       }
@@ -185,5 +186,9 @@ export function outputUsages(doc: PMNode, keys: ReadonlySet<string>) {
     }
     return !node.isTextblock || node.type === n.paragraph
   })
+  const exports = doc.attrs.metadata?.exports as import('../references/types.ts').DocumentExport[] | undefined
+  for (const { name, target } of exports ?? []) {
+    if (target.kind === 'result' && owners.get(target.output) === target.region) usages.push('輸出「' + name + '」')
+  }
   return usages
 }

@@ -278,7 +278,8 @@ test('deletion warns about actual consumers only, and Undo restores keys without
   c.outputs[0].formula = { language_version: 1, source: JSON.stringify(ref) }
   c.outputs[0].kind = 'text'
   let state = createEditorState(body(paragraph(a, b, c)))
-  assert.deepEqual(outputUsages(state.doc, new Set([key])), ['利用 › ' + b.outputs[0].key])
+  assert.deepEqual(outputUsages(state.doc, new Map([[key, a.key]])), ['利用 › ' + b.outputs[0].key])
+  assert.deepEqual(outputUsages(state.doc, new Map([[key, c.key]])), [])
   state = state.apply(state.tr.setSelection(NodeSelection.create(state.doc, position(state, a.key))))
   let prompt = ''
   const view = { state, dom: { ownerDocument: { defaultView: { confirm(message: string) { prompt = message; return false } } } } } as unknown as EditorView
@@ -318,6 +319,7 @@ test('輸出は指定した出力だけを表示し、履歴復元の際も同�
   const state = createEditorState(body(region))
   const exported = docToBody(state.apply(defineExport(state, newExportId(), { target, name: '統計' })!).doc)
   const index = targetIndex(exported)
+  assert.deepEqual(outputUsages(bodyToDoc(exported), new Map([[total.key, region.key]])), ['輸出「統計」'])
   assert.deepEqual(selectedOutput(index, target), total)
   assert.deepEqual(targetBlocks(index, target), [{ ...region, outputs: [total] }])
   assert.equal(targetBlocks(index, { ...target, region: newKey() }), null)

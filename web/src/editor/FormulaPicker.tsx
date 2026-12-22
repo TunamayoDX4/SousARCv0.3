@@ -4,7 +4,9 @@ import { aggregateExpression, coordinate, hasNames, intersects, lookupExpression
   type Aggregate, type Argument, type Axis, type By, type Corners, type Draft, type Lookup,
   type PickerTable, type Scope } from '../functions/tableExpressions.ts'
 import { isTableHeader } from '../reader/tableGrid.ts'
-import type { TableNode } from '../reader/types.ts'
+import type { EditableBody, TableNode } from '../reader/types.ts'
+import { useFormulaResults } from '../functions/useFormulaResults.ts'
+import { outputSample } from '../functions/values.ts'
 import { useReferences } from '../references/ReferenceView.tsx'
 import { outputLabels, resultExpression, type BodyFunction } from './functionRegion.ts'
 import type { FunctionRequest } from './functionCells.ts'
@@ -386,21 +388,23 @@ function AggregatePicker({ table, insert, tableSelect, list }: PickerProps & { l
   </>
 }
 
-function OutputPicker({ regions, current, block, insert }: {
-  regions: BodyFunction[]; current: string; block: boolean; insert: Insert
-}) {
+type Outputs = { body: EditableBody; paths: ReadonlyMap<string, string>; regions: BodyFunction[]; current: string; block: boolean }
+
+function OutputPicker({ body, paths, regions, current, block, insert }: Outputs & { insert: Insert }) {
   const [key, setKey] = useState('')
   const options = regions.flatMap((region, index) => region.outputs.filter(output => output.key !== current)
     .map(output => ({ region, output, index })))
   const selected = options.find(item => item.output.key === key)
   const allowed = selected && (block || selected.output.kind !== 'blocks')
+  const values = useFormulaResults(options.length ? body : undefined)
   return options.length ? <>
     <label>使う出力
       <select value={key} onChange={event => setKey(event.target.value)}>
         <option value="">出力を選択してください</option>
         {options.map(({ region, output, index }) => <option key={output.key} value={output.key}
           disabled={!block && output.kind === 'blocks'}>
-          {region.name || `領域 ${index + 1}`} › {output.name || '結果'}　{outputLabels[output.kind]} · {region.key}
+          {region.name || `領域 ${index + 1}`} › {output.name || '結果'}　{outputLabels[output.kind]}　
+          {values.failed ? '計算不可' : outputSample(values.results?.[output.key])} · {paths.get(region.key)} · {region.key}
         </option>)}
       </select>
     </label>
@@ -412,8 +416,8 @@ function OutputPicker({ regions, current, block, insert }: {
 
 const modes = ['セル参照', '条件検索', '集計', '箇条書き', '出力を使う'] as const
 
-export function FormulaPicker({ tables, request = bodyTarget, insert, regions, current, block }: {
-  tables: Table[]; request?: PickerTarget; insert: Insert; regions: BodyFunction[]; current: string; block: boolean
+export function FormulaPicker({ tables, request = bodyTarget, insert, regions, current, block, body, paths }: Outputs & {
+  tables: Table[]; request?: PickerTarget; insert: Insert
 }) {
   const [key, setKey] = useState(request.tableKey || tables[0]?.header.metadata.key)
   const [mode, setMode] = useState<typeof modes[number]>(tables.length ? 'セル参照' : '出力を使う')
@@ -428,7 +432,7 @@ export function FormulaPicker({ tables, request = bodyTarget, insert, regions, c
       {modes.map(name => (name !== '箇条書き' || block) && <button key={name} type="button" aria-pressed={mode === name}
         disabled={!tables.length && name !== '出力を使う'} onClick={() => setMode(name)}>{name}</button>)}
     </div>
-    {mode === '出力を使う' ? <OutputPicker regions={regions} current={current} block={block} insert={insert} /> :
+    {mode === '出力を使う' ? <OutputPicker regions={regions} current={current} block={block} insert={insert} body={body} paths={paths} /> :
       !picker ? <p>この文書には表がありません。</p> :
       mode === 'セル参照' ? <CellPicker {...picker} request={request} /> :
       mode === '条件検索' ? <LookupPicker {...picker} tables={tables} request={request} /> :

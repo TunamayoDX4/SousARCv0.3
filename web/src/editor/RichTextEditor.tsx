@@ -108,7 +108,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
           const atom = target.closest('.body-function')
           if (atom && view.nodeDOM(view.state.selection.from) === atom) {
             event.preventDefault()
-            setFormula(editBodyFunction(view.state))
+            setFormula(editBodyFunction(view.state, target.closest<HTMLElement>('[data-output-key]')?.dataset.outputKey))
             return true
           }
           const reference = target.closest('.editor-reference')
