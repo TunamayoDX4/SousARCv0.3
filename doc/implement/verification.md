@@ -1,18 +1,46 @@
 # Web版の検証結果
 
+<a id="document-export-audit"></a>
+## 文書の一括出力の再検証と修正（2026年12月22日）
+
+[使い方と許可設定](document-export.md) ・ [Orca の分担](orca.md#document-export-audit) ・ [初回の統合試験](#document-export)
+
+### 修正した2件
+
+| 症状 | 修正と確認 |
+| --- | --- |
+| 文字列を指定する `resolution` に `{"source":null}` を渡すと Web・REST が HTTP 200 を返し、MCP も受理した | [共通の解決指定](../../crates/model/src/external/batch.rs#L18)で文字列だけを読み、`source` と `resolved` に限定。[Web と内部処理](../../crates/documents/src/external/tests/exports.rs#L51)で配列・数値・真偽値・null・不明な文字列も拒否。省略時の解決済みと単独読取りのクエリー指定を維持した |
+| 個別指定が257件のとき REST が HTTP 400 を返し、Web と OpenAPI の 413 に一致しなかった | [対象の検査](../../crates/content/src/external/batch.rs#L25)を修正。[256件はハンドル照会に進み、257件は照会前に拒否](../../crates/content/src/external/tests/batch.rs#L118)。[Web と REST で型違いは 400、件数超過は 413、MCP はいずれも引数エラー -32602](../../web/tests/e2e/external-api.spec.ts#L1313)を確認した |
+
+### 統合試験
+
+- [SSDF の各ノード](../../crates/ssdf/tests/external.rs#L819)を選択し、式や参照のない複合原稿では平文・注釈付き出力が原文と解決済みで一致した。[委任範囲を変える試験](../../web/tests/e2e/external-api.spec.ts#L1272)では同じ利用者の広い範囲で展開した直後でも、狭い範囲の出力に対象外の情報が混ざらなかった。許可範囲外の文書を含む要求では、原文、解決済みのどちらも文書を一部だけ返すことはなかった。
+- `cargo test --workspace --locked --no-fail-fast -- --test-threads=3` で967件成功。通常対象外の16件のうち PostgreSQL 専用11件は個別の空 DB で実行してすべて成功。残る5件は辞書・性能測定3件、S3 互換環境1件、別試験から起動する補助プロセス1件。SSDF 全機能有効時の246件、書式、変更対象の Clippy、`cargo xtask test-wasm` の保存往復も成功した。
+- Web の単体779件と型検査が成功。Playwright は最初の23件が成功した後、ディスク待ちを減らすため中断。試験コードを変更せずに作業ツリー内へ複製し、仮サーバーの一時データをメモリー上に配置して全件を再実行した。Fjall と PostgreSQL で各77件、計154件成功。各 DB の内訳は ZIP 6件、PAT の切替1件、外部 API 20件、API 検証画面19件、MCP 4件、閲覧5件、画像6件、連携7件、復元用転送9件。ZIP は Chromium・Firefox・WebKit で保存して確認した。
+- `graphify update .` 後は13,381ノード、37,039辺。変更したコードと試験の6ファイルを収録。前回収録したファイルの欠落と接続先のない辺は0件。ルートの `Cargo.toml` は前回と同じく0ノードの警告が出た。
+
+### 開発プレビューでの確認
+
+1. `https://localhost:8443/` の更新前の稼働版は `85d361b`。両サービスを停止して配備ルートと PostgreSQL を非公開の領域に退避し、停止時点のダンプを隔離した PostgreSQL 18 に復元できた。既存の配備先を `cargo xtask update --dest "$root"` で更新し、元の作業ツリーからプレビューを起動した。権威・配信・Web とも `a483e675e7e02599bfd017e0ddcb71fdd8388ba8` の未コミット差分なし、SSDF 14。既存の文書は移行していない。
+2. サーバーの一括出力を一時的に有効化。Chromium の仮想パスキーで専用利用者を新規登録し、ログアウト後に再ログインした。専用の Workshop・Book に[本文関数の原稿](../../crates/ssdf/tests/fixtures/body-functions.json)と[利用側の原稿](../../crates/ssdf/tests/fixtures/linked-inputs.json)を保存した。本文関数の数値出力を輸出し、別ページの本文と表で輸入すると合計72と加算後73になった。
+3. 同じ PAT で一括出力を許可・解除・再許可した。REST と MCP の単独読取り・一括読取りの Markdown、重複しない題名、節とノード、指定順、原文 SSDF を照合。Web で保存した解決済み ZIP 4ファイルと原文 ZIP 7ファイルは CRC が正常で、全3文書の Markdown と原文 JSON が REST と一致した。解決指定の型違いと257件の拒否も再確認した。
+4. 試験文書の輸出を外すと通常は `missing_export`、厳格指定は HTTP 422 と MCP のツールエラーになった。輸出を戻すと厳格指定でも正常に読めた。
+5. 設定を元に戻して再起動した。許可済み PAT でも一括取得は HTTP 403、MCP の一覧と Web メニューから一括出力が消え、単独取得は解決済みのまま。試験用 PAT を失効させ、REST と MCP の HTTP 401、有効な PAT が0件、ログアウト後の未認証を確認した。専用利用者と試験文書は開発用 DB に残した。
+6. 両サービスの稼働プロセスと配備した実行ファイルを照合した。設定・証明書・鍵は退避時と一致。開発用 CA で HTTPS を確認し、配信中の Web 全142ファイルが検証済みの配備物とバイト単位で一致した。
+
 <a id="document-export"></a>
 ## 文書の一括出力と閲覧形式の既定値（2026年12月22日）
 
 [操作と出力形式](document-export.md) ・ [Orca の分担と取込版](orca.md#document-export) ・ [REST と MCP の例](external-api.md#文書の一括取得)
 
-統合版 `525f9364563bfbba8da5b04d42429262d9f9519a` を専用ディレクトリに `cargo xtask dev-build --dest` で作成し、両サーバーと Web の署名・版を `cargo xtask verify --dest` で確認した。既存の開発環境は更新していない。
+統合版 `525f9364563bfbba8da5b04d42429262d9f9519a` を専用ディレクトリに `cargo xtask dev-build --dest` で作成し、両サーバーと Web の署名・版を `cargo xtask verify --dest` で確認した。この時点では既存の開発環境を更新していない。[再検証後の配備結果](#document-export-audit)を参照。
 
 | 確認したこと | 結果 |
 | --- | --- |
 | [閲覧と構造取得](../../crates/content/src/external/resolution.rs#L8) | 文書・節・ノードに解決済みの既定を適用。原文指定と存在しない選択は依存文書の取得0件。[節外の計算入力・画像の出所・現在地の更新条件](../../crates/content/src/external/tests/resolution/selection.rs#L44)も照合した |
 | [Web の ZIP](../../web/tests/e2e/document-export.spec.ts#L59) | Chromium・Firefox・WebKit で保存した ZIP を開き、CRC・ファイル名・順序・版・本文・原文 JSON を確認。未保存の子ページ、キャンセル、参照切れ、設定無効時のメニューも試験した |
 | [REST と MCP](../../web/tests/e2e/external-api.spec.ts#L1252) | 同じ PAT の許可を切り替え、単独取得と一括取得の Markdown が一致。文中に72、依存セルに73。輸出を外すと通常は診断、厳格指定は文書を返さず HTTP 422 または MCP のツールエラーになった |
-| [権限と再照合](../../crates/documents/src/external/tests/exports.rs#L423) | 権限外の対象、処理中の改版・失効、同一利用者の重複実行を検査。配信側の応答準備後にも世代を再確認。サーバー全体の無効化と [PAT ごとの許可・解除](../../web/tests/e2e/batch-export-permissions.spec.ts#L8)はどちらも単独読取りを維持した |
+| [権限と再照合](../../crates/documents/src/external/tests/exports.rs#L464) | 権限外の対象、処理中の改版・失効、同一利用者の重複実行を検査。配信側の応答準備後にも世代を再確認。サーバー全体の無効化と [PAT ごとの許可・解除](../../web/tests/e2e/batch-export-permissions.spec.ts#L8)はどちらも単独読取りを維持した |
 
 - `cargo test --workspace --locked --no-fail-fast -- --test-threads=3` は **964件成功**。通常対象外の16件のうち、PostgreSQL 専用11件は各試験に空の DB を用意して全件成功。残りは辞書・性能測定3件、S3 互換環境1件、ほかの試験から起動する補助プロセス1件。SSDF の全機能有効時も245件成功。整形検査、変更対象の Clippy、`cargo xtask test-wasm` での保存往復も成功した。
 - Web は型検査と **単体779件成功**。通し試験は Fjall と PostgreSQL で各77件、**合計154件成功**。各 DB で一括出力画面6件、PAT 権限画面1件、外部 API 18件、API 検証画面19件、MCP 4件、閲覧5件、画像6件、連携7件、メール設定2件、復元用転送9件を確認した。

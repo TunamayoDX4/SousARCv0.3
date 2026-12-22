@@ -1,5 +1,18 @@
 # Orca Run 台帳
 
+<a id="document-export-audit"></a>
+## 一括出力の再検証と開発プレビューへの配備（2026年12月22日）
+
+Run `run_750b248e8f13` の3件はすべて `7b88d3739fad0201cf4a0c48c8dbcc6776d88b5f` を基点とした。各子 Worktree で [出力契約](document-export.md) と前回の変更を照合し、部分試験を実施した。起動時の指定・実効値は全件とも `codex`、`gpt-6-astra`、`high`。全件で `input_accepted` と完了報告を確認した。
+
+| 担当 | 子 Worktree | Task ／ Dispatch | 受入コミット | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| SSDF の選択と原文・解決後の比較 | `verify-750b-a` | `task_3c53c808d4ed` ／ `ctx_9234e3dd9514` | `50c883f3e82f6dc485c4bdc087367a991ddbc7d9` | `5b4cf7268f794657d02a9aa4a215ee8b8ca944f5` |
+| 権威側の許可・上限と解決指定 | `verify-750b-b` | `task_972719d16f88` ／ `ctx_ba2ac6cfd799` | `7af8540fe12fa0cfd78ae3d42bf7a35e1b245bad` | `32ac689076640d3b91e328b09ede788b3b6565cf` |
+| Web の選択・未保存・キャンセルと PAT 画面 | `verify-750b-c` | `task_7fa536b619d0` ／ `ctx_c36f45a62799` | 変更なし | 関連単体62件と型検査の結果を受入 |
+
+親は REST と MCP を担当し、解決指定がオブジェクトでも通ることを再現した。共通型の修正を担当 B に渡し、親で文書数上限の応答を修正した。子の2件は取込前後の差分が一致。複数の入口を照合する回帰試験を含む `1352cfdfd1d3526b639fc31b9da110e0ac7dd8a7` で[統合試験](verification.md#document-export-audit)を行い、グラフだけを更新した `a483e675e7e02599bfd017e0ddcb71fdd8388ba8` を配備対象にした。
+
 <a id="document-export"></a>
 ## 文書の一括出力（2026年12月22日）
 

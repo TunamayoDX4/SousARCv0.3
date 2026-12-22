@@ -34,7 +34,7 @@ Markdown は表示と配布に使う。結合や見出しを保持する表に�
 ## 一括取得
 
 - Web の「Markdown 一括出力」は `QUERY /api/v1/document-exports` に `root`（Book または Page の UUID）か `keys`（選択した文書の UUID 配列）を渡す。応答は ZIP。連番と安全な題名を使った文書別の .md、出力順・版・診断を示す manifest.json、原文指定時は対応する .json を格納する。画像は代替文と説明で表す。
-- REST は `QUERY /api/v1/external/document-exports`、MCP は `get_documents`。要求は `{"root_handle":"xxxxxxxxxxx"}` または `{"handles":["xxxxxxxxxxx","yyyyyyyyyyy"],"resolution":"source"}`。どちらも `resolution` と `strict` は任意。
+- REST は `QUERY /api/v1/external/document-exports`、MCP は `get_documents`。要求は `{"root_handle":"xxxxxxxxxxx"}` または `{"handles":["xxxxxxxxxxx","yyyyyyyyyyy"],"resolution":"source"}`。どちらも `resolution` と `strict` は任意。指定するときは `resolution` に文字列 `"resolved"` または `"source"`、`strict` に真偽値を渡す。既定値を使う項目は省略する。明示的な `null` は受け付けない。
 - 起点自身と配下の Page をツリー順で返す。個別指定はタグを含められ、指定順を保つ。空配列、重複、対象省略、両方式の併用はエラー。対象外の参照先を独立した文書として追加しない。
 - REST は `{resolution,documents:[{key,title,revision,markdown,diagnostics,source?}]}`。版は文字列。`source` は原文指定のときだけ SSDF 本文の JSON（未作成なら null）。MCP は同じ順で1文書1テキストの `content` に Markdown、`structuredContent` に本文を除く同じ情報を返す。
 - 診断は利用側の `node_handle` と `issue`。参照切れや計算失敗は既定で診断とともに出力する。`strict: true` では最初の診断で中止し、修正位置を通知する。原文では解決を行わない。
@@ -47,12 +47,15 @@ Markdown は表示と配布に使う。結合や見出しを保持する表に�
 
 |HTTP|対処|
 |---|---|
+|400|対象の指定方法、重複、`resolution` と `strict` の型を確認する|
 |403|サーバーと PAT・OAuth の許可を確認する|
 |404|選択対象とハンドルの有効期限、閲覧範囲を確認する|
 |409|出力中に変更があったので選択を更新して読み直す|
 |413・504|対象を絞るか複数回に分ける|
 |422|診断にある文書とノードを修正するか、厳格指定を外す|
 |429|実行中の出力が終了してから再試行する|
+
+MCP では `handles` が257件以上の場合や `resolution` の型が違う場合は引数エラー `-32602` になる。対象を分けるか、指定を修正して再試行する。
 
 ## 利用を許可する
 
