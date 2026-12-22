@@ -1,5 +1,43 @@
 # Web版の検証結果
 
+<a id="body-functions"></a>
+## 本文関数と名前付き出力（2026年12月22日）
+
+[操作と保存形式](body-functions.md) ・ [Orca の分担と取込版](orca.md#body-functions) ・ [当初の計画と残件](../research/v02-to-v03/remaining.md#本文関数と別文書の計算入力)
+
+統合版 `8a5cc5f1742f7b19023fb5821e5845c1c683108d` を一時ディレクトリに `cargo xtask dev-build --dest` で作成し、`cargo xtask verify --dest` で両サーバーと Web の版、署名、配備物を照合。既存の稼働環境は更新していない。試験用 PostgreSQL はローカルに独立して作成し、終了後に停止した。
+
+| 確認した操作 | 結果 |
+| --- | --- |
+| [本文に合計を挿入](../../web/tests/e2e/body-functions.spec.ts#L34)し、取消・再適用・保存・再読込 | 通常の `1 + 2` は文字のまま。年齢24を25に変えると72から73に更新。箇条書きと基準セルが必要な式のインライン挿入は確定できない |
+| [本文 → セル → 本文](../../web/tests/e2e/body-functions.spec.ts#L76)と[複数出力の並べ替え](../../web/tests/e2e/body-functions.spec.ts#L112) | 72、73、74が改名・配置変更後も維持され、表の更新で73、74、75に変化。循環を検出し、セルで箇条書きの選択を抑止 |
+| [複数出力を個別に輸出](../../web/tests/e2e/body-functions.spec.ts#L162)し、[外部入力を試算](../../web/tests/e2e/body-functions.spec.ts#L187) | 指定した一覧だけを表示。輸出解除後は古い結果を表示せず、同じ定義を復旧すると再計算。出力単位の[型違い・閲覧拒否・消失](../../crates/ssdf/tests/body_function_contract.rs)も確認 |
+| [健全性検査から編集](../../web/tests/e2e/body-functions.spec.ts#L220)し、[数値と一覧を別文書へ輸入](../../web/tests/e2e/body-functions.spec.ts#L238) | 壊れた出力を直接開いて修正し、他の出力は保持。ブロックの数値は文中、一覧はブロックとして挿入。利用側は v13 のまま |
+| [文書の複製](../../crates/documents/src/tests_library.rs#L1123)と[転送のマージ](../../crates/document-archive/src/merge/tests.rs#L735) | 同梱原稿への輸入を複製先に向け、関数領域・出力・輸出の識別子を保持。並べ替えと別箇所の改名は統合し、同じブロックの競合には原文を表示 |
+
+### 実行した試験
+
+- Rust は `cargo test --locked --workspace --no-fail-fast -- --test-threads=1` で928件成功、通常は対象外の16件のうち PostgreSQL 用11件も別々の空 DB で成功。残る5件は辞書 ZIP を要する3件、S3 互換ストレージ1件、別の試験から起動する補助プロセス1件。SSDF の全機能有効時は227件成功し、通常試験との重複がある。変更した Rust パッケージの整形と SSDF・文書・文書アーカイブの Clippy が成功。
+- [WASM](../../crates/ssdf/tests/wasm.cjs) と [エディタ](../../web/tests/editor-wire.ts) の往復で v14 原稿と保存要求のバイト列が一致。外部文書の合計を入力として再計算した。Web 本体とテストの型検査が成功し、単体試験は756件成功。
+- 画面試験は **136件成功**。各設定で新規7件、既存の関数セル・表計算・参照51件、Vite を使うクリップボードと参照の試験10件。新規は Chromium を使用。既存の試験には Firefox と WebKit の操作も含む。配備物を使う試験は作業用コピーの一時ファイル出力先をメモリ上の領域に変更。Vite の試験は作業用コピーからの WASM 読込が許可範囲外になったため元の作業ディレクトリから再実行した。途中で中断した回や再実行は件数に含めない。
+
+```sh
+npm --prefix web run typecheck:test
+(cd web && node --test --test-concurrency=3 tests/*.test.ts)
+npm --prefix web run test:e2e -- --fully-parallel --workers=4 \
+  body-functions.spec.ts function-cells.spec.ts table-functions.spec.ts \
+  reference-partial.spec.ts reference-editor.spec.ts document-references.spec.ts reference-conflict.spec.ts
+npm --prefix web run test:e2e -- --workers=2 function-clipboard.spec.ts reference-lifecycle.spec.ts reference-picker.spec.ts
+```
+
+再実行時は検証済みビルドのディレクトリを `SOUSARC_ROOT_DIR`、試験専用 PostgreSQL の URL を `SOUSARC_TEST_DATABASE_URL` に設定する。
+
+### ソースとの照合
+
+`graphify update .` 後は13,028ノード、36,042辺。変更した Rust・TypeScript・JavaScript の92ファイルをすべて収録。実装前の `0b940ca` から失われた収録ファイルと接続先のない辺はいずれも0件。ルートの仮想ワークスペース用 `Cargo.toml` は従来どおり0ノードで、CSS は収録対象外。
+
+`graphify explain` で [仮原稿の構築と試算](../../web/src/editor/BodyFormulaDialog.tsx#L54)、[式の評価から名前付き出力を読む呼出し](../../crates/ssdf/src/document/formula.rs#L1121)が EXTRACTED として確認できた。[検査の走査](../../crates/ssdf/src/document/external.rs#L534)から内部の `walk` への辺は INFERRED なので、関数セルと本文出力をそれぞれ列挙する箇所をソースとブラウザーで確認した。
+
 <a id="anchor-navigation"></a>
 ## 見出しリンクと参照元への移動（2026年12月22日）
 

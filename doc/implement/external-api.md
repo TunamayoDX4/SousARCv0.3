@@ -45,6 +45,8 @@
 
 ### 参照と関数セルを展開して読む
 
+[インライン関数とブロック関数](body-functions.md#共通の契約)にも同じ解決指定が使えます。原文の取得と置換には領域キーを指定します。個々の出力キーは `result` と出力単位の輸出で使います。出力内容や計算時の診断は書き込めません。
+
 通常の取得は `resolution=source` です。保存済みの式と参照位置を返し、他の文書は取得しません。`resolution=resolved` は[文書参照](document-references.md)を含む文書全体の `markdown`（既定）と `annotated` に使えます。
 
 ```http
@@ -68,9 +70,10 @@ MCP では `tools/call` の `params` を次のように指定します。`handle
 
 [検索](search.md#参照を展開して検索)では `QUERY /api/v1/external/search` の JSON 本文または MCP `search` の引数で `"resolution":"resolved"` を指定します。参照内の一致には `hits[].reference_key` が付き、`node_hits[].node_handle` も利用側の挿入位置を指します。
 
-### SSDF v9〜v13 の表
+<a id="ssdf-v9v13-の表"></a>
+### SSDF v9〜v14 の表
 
-全文の取得では `schema_version` が 9〜13 の本文が返ります。新規作成・本文保存は 10 を基本とし、`metadata.exports` や `block_reference` には 11 以上、[式言語2](table-functions.md)には 12 以上、[表と本文の部分参照](reference-v13.md)や `inline_reference` には 13 を使います。全文の書き込みでは全永続キーを指定します。既存の本文より古い形式の全文で置換すると 400 を返します。表の構造は[SSDF v9 の表と移行](table-v9.md)を参照してください。
+全文の取得では `schema_version` が 9〜14 の本文が返ります。新規作成・本文保存は 10 を基本とし、`metadata.exports` や `block_reference` には 11 以上、[式言語2](table-functions.md)には 12 以上、[表と本文の部分参照](reference-v13.md)や `inline_reference` には 13 以上、[本文関数](body-functions.md)や式言語3、出力ごとの輸出には 14 を使います。全文の書き込みでは全永続キーを指定します。既存の本文より古い形式の全文で置換すると 400 を返します。表の構造は[SSDF v9 の表と移行](table-v9.md)を参照してください。
 
 ```json
 {
@@ -150,7 +153,7 @@ v10 以降のデータセルに [関数セル](function-cells.md) を置けま�
 
 ### 枠・ルビ・色の保存と出力
 
-SSDF v9〜v13 は `collapse`、`box`、`ruby`、`text_color`、`background_color` に対応します。全文の書き込みでは各要素に文書内で一意の `key` を指定します。例えば段落の `children` に次の要素を入れると「月影」に読みが付きます。
+SSDF v9〜v14 は `collapse`、`box`、`ruby`、`text_color`、`background_color` に対応します。全文の書き込みでは各要素に文書内で一意の `key` を指定します。例えば段落の `children` に次の要素を入れると「月影」に読みが付きます。
 
 ```json
 {
@@ -286,7 +289,7 @@ MCPでは `hops` が不正な場合、JSON-RPCエラー `-32602` が返ります
 
 `GET /handles/{h}` は `{handle,expires_at,document:{key,revision,kind,title,id?,summary?,description?,snippet?}}` を返します。同じ `include` が使えます。`expires_at` は利用後の期限（Unix秒）です。MCPでは `get_handle` を使います。
 
-SSDF v9〜v13 では任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
+SSDF v9〜v14 では任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
 
 たとえば、Pageの付与タグから別のPageを開くには、次の順に呼び出します。各要求に同じ読み取り用Bearerトークンを付けます。
 

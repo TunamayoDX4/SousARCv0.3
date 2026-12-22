@@ -1,6 +1,8 @@
 # 関数と参照を SSDF に保存する
 
-**決定**　関数セルには式を、輸入・取寄には対象の指定を保存する。閲覧者ごとに変わる展開結果は保存しない。例えば「隊長は青葉です」という段落を含む節を輸入した場合、利用側には文書 UUID と輸出 ID が残る。元文書を読めない人には挿入位置に「参照先を利用できません」と表示する。
+**決定**　関数セルと[本文関数](../../implement/body-functions.md)には式を、輸入・取寄には対象の指定を保存する。閲覧者ごとに変わる展開結果は保存しない。例えば「隊長は青葉です」という段落を含む節を輸入した場合、利用側には文書 UUID と輸出 ID が残る。元文書を読めない人には挿入位置に「参照先を利用できません」と表示する。
+
+**2026年12月22日**　[SSDF v14 の保存例](../../implement/body-functions.md#共通の契約)と[検証結果](../../implement/verification.md#body-functions)を追加した。以下の v13 までの例は既存形式の比較に使える。
 
 **2026年12月21日、`02f0389` を確認。** [関数セル](../../implement/function-cells.md#保存復元)は v10、[ブロック参照](../../implement/document-references.md#ssdf)は v11、[検索と集計](../../implement/table-functions.md)は v12、[部分参照](../../implement/reference-v13.md#保存)は v13 から。本文に置く関数の型は後続案。
 
@@ -127,7 +129,8 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 [Rust・WASM での照合](verification.md#文書参照実装後の再検証)では、原文に5個の指定を保存する場合と、表示のために解決した場合を比べた。[文中に取寄する例](#本文を取寄するために必要な版の情報)では利用側の複製にだけ新しい要素を加える。
 
 <a id="新しい型と検証の提案"></a>
-## 現行の型と本文関数の提案
+<a id="現行の型と本文関数の提案"></a>
+## 現行の型と外部入力の提案
 
 ### セルと本文
 
@@ -136,9 +139,9 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 | `table_cell`（実装済み） | 内容は `children` のみ。v13 は直下に文中参照を挿入できる。 |
 | `function_cell`（実装済み） | データ部分の実セル。必須の `key` と `formula`、任意の `rowspan`・`colspan` のみを `type` に加える。`children: []` でも併記を拒む。 |
 | `dummy`（実装済み） | `type` と正整数の `count` だけ。式もキーも持たず、照合は左上の実セルに戻る。 |
-| `inline_function`・`block_function`（案） | それぞれ `Inline`・`Block` に追加。`key` と `formula` を持つ。前者は本文段落直下、後者はブロックを置ける位置。関数セルも含め、結果は数値・文字列・インライン列。ブロック関数ではこれらを1段落に包み、外部の表や節も返せる。 |
+| `inline_function`・`block_function`（v14） | [領域](../../implement/body-functions.md#共通の契約)は `key`、任意の `name`、`outputs` を持つ。出力ごとに原文キー、名前、宣言型、式を保存。段落直下で1件、ブロックでは1〜32件。箇条書きはブロックのみ。 |
 | `block_reference`（実装済み） | 本文の葉。`key` と `ref` を持ち、式・子・取得結果を持たない。`ref.kind` は `import`、`retrieve`、`snippet`、`index`。 |
-| `inline_reference`（v13） | 段落・通常セル直下。`import`・`retrieve` で `cell`・`range` を表示。取得結果は保存しない。[型の制約](../../../web/src/references/types.ts#L40)と[挿入先の不一致](../../../crates/ssdf/src/document/resolution/tests/partial.rs#L477)を参照。 |
+| `inline_reference`（v13） | 段落・通常セル直下。`import`・`retrieve` で `cell`・`range` を表示。v14 の輸出のうち数値・文字列・インライン列を `import` でも表示できる。取得結果は保存しない。[型の制約](../../../web/src/references/types.ts#L40)と[挿入先の不一致](../../../crates/ssdf/src/document/resolution/tests/partial.rs#L477)を参照。 |
 
 **式**　保存する `formula` は整数の言語版と原文文字列だけ。原文の空白・引用符を保つ。保存時と読込み時に同じ Rust で全体を解析し、[型付きの命令列](../../../crates/ssdf/src/document/formula/parser.rs#L115)を作り、名前・引数・型・配置・上限を検査する。渡された命令列や構文木、計算済みの値、診断を受け付けない。[本文の関数](functions.md#本文の関数を後から追加するとき)の案で `selected()` を使う場合だけ、関数要素に `input` を1個要求する。`import` か `retrieve` の指定で、式内の呼出しはすべてその入力を読む。未使用の入力、複数入力、セルでの使用、本文での `self`、`cell_offset`、`row_index()`、`column_index()` は拒む。
 
@@ -217,7 +220,7 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 
 ### 次の形式を読み書きする前の確認
 
-v13 では文中参照を保存できる。次の本文関数を導入する場合は配置・出力型と評価の起点を追加し、既存の文字や参照に式を推定しない。以下は書込みを有効にする前の確認箇所。
+v14 では本文関数を明示して配置できる。通常の文章や参照に式を推定しない。以下は v13 から拡張する際の確認箇所。
 
 | 変更箇所 | 現在の条件 | 次の確認 |
 | --- | --- | --- |
@@ -235,4 +238,4 @@ v13 では文中参照を保存できる。次の本文関数を導入する場�
 
 ## 受入例と未確認事項
 
-v13 の[文書版と範囲の照合](verification.md#文書版と範囲の照合)、v12 の[表関数の検証](verification.md#表関数の追加後)、v11 の[再現結果](verification.md#文書参照実装後の再検証)を参照。本文関数の型名・入力指定と、削除した輸出 ID の再使用を履歴で制限するかは未決定。[モック](mock.html)の式や仮の名前は現行の保存形式に加えない。
+v13 の[文書版と範囲の照合](verification.md#文書版と範囲の照合)、v12 の[表関数の検証](verification.md#表関数の追加後)、v11 の[再現結果](verification.md#文書参照実装後の再検証)を参照。本文関数の外部入力指定と、削除した輸出 ID の再使用を履歴で制限するかは未決定。[モック](mock.html)の式や仮の名前は現行の保存形式に加えない。

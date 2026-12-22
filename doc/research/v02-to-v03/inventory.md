@@ -91,7 +91,7 @@
 | 名前付き表・パス | UUID やパスで別文書の表を指定 `tests/browser/markdown-directive-completion.spec.js:589` `tests/browser/document-directives.spec.js:504` | [文書内の別表](../../../web/tests/e2e/function-cells.spec.ts#L127)はキーで指定し改名に追従。別文書の表全体も輸入・取寄でき、[元の文書で計算](../../../crates/ssdf/src/document/resolution/tests.rs#L236)する。[表指定](../../../crates/ssdf/src/document/formula/parser.rs#L368)に別文書 ID は渡せず、パスを UUID に変換する式もない | 部分実装 | 大、元文書の認可・版・循環に依存 → ③ [通常セルを経由](verification.md#別文書の値を検索条件にする)できない表の直接指定の採否 |
 | 表の検索式 | 見出しや方向、前方一致、未一致時の値を指定 `tests/browser/document-directives.spec.js:505` `tests/browser/markdown-directive-completion.spec.js:634` | [行・列の検索](../../../web/tests/e2e/table-functions.spec.ts#L44)、完全一致と前方一致、先頭と一意、差分と未一致時の代替式。新版は[範囲集計6種](../../../web/tests/e2e/table-functions.spec.ts#L157)も使える | 部分実装 | 中、旧正規表現（A3）と先頭行見出しを保って行名で列を探す指定（A4） → ② [12例の判定](verification.md#旧表検索の照合) |
 
-**実装済みの境界**　WYSIWYG で切り替えたデータセルだけが計算対象。`cell_ref(self, 0, 1).inner()` は見出しを除いた1行目2列目のインライン列を装飾・リンク・画像ごと返す。位置は0始まり。相対指定、文字列化・数値化、行列数、四則・剰余も[式言語1](../../implement/function-cells.md#言語バージョン1)で利用できる。本文の関数は[後期案](functions.md#本文の関数を後から追加するとき)。
+**実装済みの境界**　WYSIWYG で明示した関数セルと本文関数が計算対象。`cell_ref(self, 0, 1).inner()` は見出しを除いた1行目2列目のインライン列を装飾・リンク・画像ごと返す。位置は0始まり。相対指定、文字列化・数値化、行列数、四則・剰余も[式言語1](../../implement/function-cells.md#言語バージョン1)で利用できる。v14 では[本文の出力を関数セルで再利用](../../implement/body-functions.md)できる。
 
 **表関数の追加による判定**　[式言語2](../../implement/table-functions.md)の追加で「現在位置・セル参照」は部分実装から実装済み、「表の検索式」は未実装から部分実装に移った。旧版のセル内で現在列の値を返す `tblasrowhead` と、2行を名前で指定して列を探す `tbllookup` は[異なる操作](functions.md#旧版の列検索で行名を使う場合)。新しい範囲集計は旧版の比較項目に加算していない。
 
