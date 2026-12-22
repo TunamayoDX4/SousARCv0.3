@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test'
 import { button } from './auth-helpers.ts'
-import { article, book, edit, editPath, entry, form, life, money, snapshot, test, tree, wire } from './editor-library.ts'
-import { nodeKey, replaceBody, seedLinkedInputs } from './reference-library.ts'
+import { article, book, edit, editPath, entry, form, life, money, readerTabList, snapshot, test, tree, wire } from './editor-library.ts'
+import { exportId, nodeKey, replaceBody, seedLinkedInputs } from './reference-library.ts'
 import type { EditableBody } from '../../src/reader/types.ts'
 import type { UsagePage, HealthPage } from '../../src/references/inspection.ts'
 
@@ -416,4 +416,84 @@ test('太字の途中への輸入を保存し、参照タブから折りたた�
   await button(editor(page), '輸入を選択').click()
   await command(page, '元を開く')
   await expect(article(page, life.title).getByText('Beryl', { exact: true })).toBeInViewport()
+})
+
+// The link and the range have the same address after a heading became a paragraph.
+// Opening the range must still work, including when its text is itself a link.
+async function seedFormerHeading(page: Page) {
+  const anchor = nodeKey(), key = nodeKey()
+  const parent = money.anchor
+  await replaceBody(page, money.key, {
+    schema_version: 13,
+    'doc-root': { type: 'section', anchor, heading: { level: 1, title: '原文' }, children: [
+      { type: 'collapse', key: nodeKey(), title: '出典', default_close: true, children: [
+        { type: 'paragraph', key: parent, children: [
+          { type: 'link', key: nodeKey(), href: 'sarcdoc:' + money.key + '#' + parent,
+            children: [{ type: 'text', key, text: '旧見出し' }] },
+        ] },
+      ] },
+    ] },
+    metadata: { exports: [{ id: exportId, name: '引用', target: {
+      kind: 'range', parent, start: { key, offset: 0 }, end: { key, offset: 4 },
+    } }] },
+  })
+  await replaceBody(page, life.key, {
+    schema_version: 13,
+    'doc-root': { type: 'section', anchor: nodeKey(), heading: { level: 1, title: '利用側' }, children: [
+      { type: 'paragraph', key: nodeKey(), children: [
+        { type: 'inline_reference', key: nodeKey(), ref: { kind: 'import', document: money.key, export_id: exportId } },
+      ] },
+    ] },
+  })
+  return anchor
+}
+
+test('旧見出しの URL と輸入したリンクでは段落を開かず、「元を開く」では同じ段落へ戻る', async ({ page, library }) => {
+  const root = await seedFormerHeading(page)
+  const address = new URL('/', library.url)
+  address.searchParams.set('read', 'sprite-owner/sousarc/sprites-ideas/sprites-culture/sprites-money')
+  address.hash = money.anchor
+  await page.goto(address.href)
+  const missing = page.getByRole('status').filter({ hasText: '見つかりません' })
+  const original = reader(page).locator('p', { hasText: '旧見出し' })
+  await expect(missing).toBeVisible()
+  await expect(original).toHaveCount(1)
+  await expect(original).toBeHidden()
+  await page.evaluate(anchor => { location.hash = anchor }, root)
+  await expect(missing).toHaveCount(0)
+  await expect(reader(page).getByRole('heading', { name: '原文' })).toBeInViewport()
+
+  await entry(tree(page), life.title).dblclick()
+  const imported = article(page, life.title).locator('[data-reference="import"]')
+  await imported.getByRole('link', { name: '旧見出し' }).click()
+  await expect(missing).toBeVisible()
+  await expect(original).toBeHidden()
+  await button(missing, '閉じる').click()
+  await expect(missing).toHaveCount(0)
+  await button(page, '参照の挿入位置へ戻る').click()
+  await button(imported, '元を開く').click()
+  await expect(original).toBeInViewport()
+  await expect(missing).toHaveCount(0)
+})
+
+test('既存の編集タブで旧見出しへのリンク切れを通知し、参照元への移動だけで段落を展開する', async ({ page, library: _ }) => {
+  await seedFormerHeading(page)
+  await open(page)
+  await edit(page, '基本')
+  const original = editor(page).locator('p', { hasText: '旧見出し' })
+  await expect(original).toHaveCount(1)
+  await button(editor(page), '出典').click()
+  await expect(original).toBeHidden()
+  await button(page, '新しいタブを開く').click()
+  await entry(tree(page), life.title).dblclick()
+  const imported = article(page, life.title).locator('[data-reference="import"]')
+  await imported.getByRole('link', { name: '旧見出し' }).click()
+  const missing = form(page).getByRole('status').filter({ hasText: '見つかりません' })
+  await expect(missing).toBeVisible()
+  await expect(original).toBeHidden()
+  await readerTabList(page).getByRole('tab', { name: life.title }).click()
+  await button(imported, '元を開く').click()
+  await expect(original).toBeInViewport()
+  await expect(missing).toHaveCount(0)
+  await expect(readerTabList(page).getByRole('tab', { name: money.title })).toHaveCount(1)
 })
