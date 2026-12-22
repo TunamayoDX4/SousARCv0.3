@@ -469,7 +469,7 @@ test('v13 の文中取寄とセルの輸入を一緒に転送し、同梱した�
   await expect(preview).toContainText('［取寄］')
   await expect(preview).toContainText('［輸入］')
   await expect(preview).not.toContainText('ery')
-  await expect(preview.getByRole('cell').last()).toContainText('［関数］')
+  await expect(preview.getByRole('cell').last()).toContainText('未解決')
   await apply(page, url, plan)
   expect(queried).toEqual([])
   const { entries } = await catalog(page, destination)

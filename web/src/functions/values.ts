@@ -71,23 +71,6 @@ export function containsFormulas(body: DocumentBody<boolean>, language?: 1 | 2 |
   return false
 }
 
-// Without the referenced documents even a local formula may depend on
-// an unresolved cell or another output, including via a fallback branch.
-export function hasExternalFormulaInputs(body: DocumentBody<boolean>) {
-  if (body.schema_version < 13) return false
-  for (const node of sources(body['doc-root'])) {
-    if (node.type !== 'table') {
-      if (node.outputs.some(output => output.formula.input)) return true
-      continue
-    }
-    for (const row of node.body.rows) for (const cell of row.cols) {
-      if (cell.type === 'function_cell' && cell.formula.input) return true
-      if (cell.type === 'table_cell' && cell.children.some(child => child.type === 'inline_reference')) return true
-    }
-  }
-  return false
-}
-
 export function resultInlines(value?: FormulaResult): InlineNode<boolean>[] {
   if (!value || value.kind === 'error' || value.kind === 'blocks') return []
   if (value.kind === 'inline') return value.children

@@ -93,6 +93,20 @@ test('v13 inline displays, dependent formulas and trial expressions share checke
   const result = page.locator('td').last()
   await expect(page.getByText('［輸入］', { exact: true })).toHaveCount(2)
   await expect(result).toContainText('未解決')
+  // A direct input can be inspected before applying the archive. It must
+  // neither fetch the source nor suppress an unrelated local result.
+  const transfer = fixture('direct-inputs')
+  const block = transfer['doc-root'].children[2]
+  assert.equal(block.type, 'block_function')
+  block.outputs[0].name = '元データ'
+  block.outputs.push({ key: 'output0002A', name: '別計算', kind: 'number',
+    formula: { language_version: 1, source: '1 + 2' } })
+  await page.evaluate(`window.read(true, ${JSON.stringify(transfer)})`)
+  await expect(page.locator('[data-anchor="output0002A"]')).toHaveText('3')
+  await expect(result).toHaveText('［取寄］selected().inner()')
+  await result.getByRole('button', { name: '取寄の指定' }).click()
+  await expect(result).toContainText('Cell000012A')
+  await expect(page.locator('.formula-error')).toHaveCount(0)
   assert.equal(reads, 0)
   await page.evaluate('window.read(false)')
   const paragraph = page.locator('p span[data-anchor="inline0000A"][data-reference="import"]')

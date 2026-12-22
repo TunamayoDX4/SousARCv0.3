@@ -8,7 +8,7 @@ import { boxLabels, type BlockNode, type CellFormula, type FunctionRegion, type 
 import type { AnyReferenceNode, InlineReferenceNode } from '../references/types.ts'
 import { resultInlines, type Evaluation } from '../functions/values.ts'
 
-const Calculated = createContext<Evaluation | 'source'>({})
+const Calculated = createContext<Evaluation>({})
 
 export const DocumentNavigation = createContext<OpenDocumentLink | undefined>(undefined)
 
@@ -87,20 +87,23 @@ function BodyFunction({ region, block = false }: { region: FunctionRegion; block
   </Wrapper>
 }
 
-function TransferFormula({ formula: { source, input } }: { formula: CellFormula }) {
+function TransferFormula({ source, input }: { source: string; input: NonNullable<CellFormula['input']> }) {
   const [open, setOpen] = useState(false)
-  if (!input) return <code className="transfer-formula">［関数］{source}</code>
   const label = input.kind === 'import' ? '輸入' : '取寄'
   return <span className="transfer-formula">
     <button type="button" aria-expanded={open} aria-label={label + 'の指定'}
       onClick={() => setOpen(!open)}>［{label}］</button><code>{source}</code>
-    {open && <code className="transfer-input">{JSON.stringify(input, null, 2)}</code>}
+    {open && <span className="transfer-input">適用後に参照先を確認して計算します。
+      <code>{JSON.stringify(input, null, 2)}</code>
+    </span>}
   </span>
 }
 
 function CalculatedFormula({ cellKey, formula, block }: { cellKey: string; formula: CellFormula; block?: boolean }) {
   const evaluation = useContext(Calculated)
-  if (evaluation === 'source') return <TransferFormula formula={formula} />
+  if (useContext(ArchivePreview) && formula.input) {
+    return <TransferFormula source={formula.source} input={formula.input} />
+  }
   return <FormulaContent evaluation={evaluation} cellKey={cellKey} block={block} />
 }
 
@@ -196,7 +199,7 @@ function renderBlock(node: BlockNode<boolean>, root?: Root): ReactNode {
 }
 
 export function DocumentBlocks({ blocks, root, evaluation, onDocumentLink, archivePreview = false }: {
-  blocks: BlockNode<boolean>[]; root?: Root; evaluation?: Evaluation | 'source'; onDocumentLink?: OpenDocumentLink; archivePreview?: boolean
+  blocks: BlockNode<boolean>[]; root?: Root; evaluation?: Evaluation; onDocumentLink?: OpenDocumentLink; archivePreview?: boolean
 }) {
   return <DocumentNavigation.Provider value={onDocumentLink}>
     <ArchivePreview.Provider value={archivePreview}>
