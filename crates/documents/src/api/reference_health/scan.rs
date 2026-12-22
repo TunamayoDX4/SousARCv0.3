@@ -31,6 +31,8 @@ pub(super) struct Scan<'a> {
   owner: Uuid,
   catalog: &'a Catalog,
   visits: usize,
+  // Catalog checks paid for by body reads in this root only.
+  visited: HashSet<Uuid>,
   bytes: usize,
   version: &'a mut Sha256,
 }
@@ -54,6 +56,7 @@ impl<'a> Scan<'a> {
       owner,
       catalog,
       visits: MAX_VISITS,
+      visited: HashSet::new(),
       bytes: MAX_BYTES,
       version,
     }
@@ -75,6 +78,7 @@ impl<'a> Scan<'a> {
     if !self.visit() {
       return Ok(Input::Limited);
     }
+    self.visited.insert(key);
     // Book membership restricts roots only. Each structural or late
     // dependency must itself be visible before even reading a body.
     let Some(row) = self.catalog.entry(key) else {
@@ -107,14 +111,19 @@ impl<'a> Scan<'a> {
       let decoded =
         spawn_blocking(move || -> Result<InputBody> {
           let mut malformed = Vec::new();
-          match Document::unpack_for_inspection(
-            &bytes,
-            limit,
-            |anchor, key| malformed.push((anchor, key)),
-          ) {
+          let (result, expanded) =
+            Document::unpack_for_inspection_sized(
+              &bytes,
+              limit,
+              |anchor, key| malformed.push((anchor, key)),
+            );
+          match result {
             Ok(doc) => {
               let size = sousarc_ssdf::encode(&doc)?.len();
-              Ok(InputBody::Decoded(Arc::new(doc), size))
+              Ok(InputBody::Decoded(
+                Arc::new(doc),
+                size.max(expanded),
+              ))
             }
             Err(e)
               if e.to_string()
@@ -122,25 +131,30 @@ impl<'a> Scan<'a> {
             {
               Ok(InputBody::Limited)
             }
-            Err(_) => Ok(InputBody::Unreadable(malformed)),
+            Err(_) => {
+              Ok(InputBody::Unreadable(malformed, expanded))
+            }
           }
         })
         .await
         .context("join health decode")??;
-      // A failed decode may also have consumed the entire allowance.
-      self.bytes = left - limit;
       match decoded {
         InputBody::Decoded(body, size) if size <= limit => {
           self.bytes = left - size;
           Some(body)
         }
-        InputBody::Unreadable(sites) if !sites.is_empty() => {
-          return Ok(Input::Malformed(sites));
+        InputBody::Unreadable(sites, expanded) => {
+          self.bytes = left - expanded;
+          return Ok(if sites.is_empty() {
+            Input::Unavailable
+          } else {
+            Input::Malformed(sites)
+          });
         }
-        InputBody::Unreadable(_) => {
-          return Ok(Input::Unavailable);
+        _ => {
+          self.bytes = left - limit;
+          return Ok(Input::Limited);
         }
-        _ => return Ok(Input::Limited),
       }
     } else {
       None
@@ -156,6 +170,7 @@ impl<'a> Scan<'a> {
     root: Uuid,
     page: &mut Page,
   ) -> Result<bool> {
+    self.visited.clear();
     // The resolver's dependency allowance excludes the authored root.
     let source = match self.input(root, MAX_BYTES).await? {
       Input::Visible(source) => source,
@@ -231,7 +246,7 @@ impl<'a> Scan<'a> {
 
 enum InputBody {
   Decoded(Arc<Document>, usize),
-  Unreadable(Vec<(String, String)>),
+  Unreadable(Vec<(String, String)>, usize),
   Limited,
 }
 

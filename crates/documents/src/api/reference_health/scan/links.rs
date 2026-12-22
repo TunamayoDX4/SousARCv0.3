@@ -57,7 +57,7 @@ impl Links {
     page: &mut Page,
   ) -> Result<bool> {
     let mut complete = true;
-    let mut documents = HashMap::from([(root, None)]);
+    let mut documents = HashMap::new();
     for Link {
       anchor,
       key,
@@ -98,10 +98,8 @@ impl Links {
         // visit even when the target is unavailable, without fetching it.
         let issue =
           documents.entry(document).or_insert_with(|| {
-            if !matches!(
-              self.anchors.get(&document),
-              Some(Ok(_) | Err(Issue::Unavailable))
-            ) && !scan.visit()
+            if !scan.visited.contains(&document)
+              && !scan.visit()
             {
               Some(Issue::Limit)
             } else if scan.catalog.entry(document).is_none() {

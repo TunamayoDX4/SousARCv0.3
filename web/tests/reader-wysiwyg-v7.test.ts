@@ -125,7 +125,8 @@ test('anchor destinations and disclosure expansion depend on the requested targe
   const source = `.reader-content :is(p, td, th, .reader-function)[data-source-key="${nested}"]`
   const insertion = `.reader-content .reference-view[data-anchor="${nested}"]`
   const formula = `.reader-content :is(td, .reader-function-output)[data-anchor="${nested}"]`
-  for (const selector of [sectionOrTable, source, insertion, formula]) {
+  const link = `.reader-content a[data-link-key="${nested}"]`
+  for (const selector of [sectionOrTable, source, insertion, formula, link]) {
     const pane = { querySelector: (query: string) => query === selector ? destination : null }
     const disclosure = { parentElement: pane, open: false, matches: () => true }
     const destination = {
@@ -160,6 +161,11 @@ test('anchor destinations and disclosure expansion depend on the requested targe
     assert.equal(disclosure.open, selector === formula)
     disclosure.open = false
 
+    const inspectedLink = { ...inspection, kind: 'link' } as const
+    assert.equal(revealReaderInspection(element, root, inspectedLink), selector === link ? destination : null)
+    assert.equal(disclosure.open, selector === link)
+    disclosure.open = false
+    assert.equal(revealReaderInspection(element, 'other-section', inspectedLink), null)
     assert.equal(revealReaderInspection(element, 'other-section', inspection), null)
     assert.equal(revealReaderInspection(element, root, { ...inspection, kind: 'retrieve' }), null)
     assert.equal(disclosure.open, false)

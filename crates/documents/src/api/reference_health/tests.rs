@@ -1002,3 +1002,92 @@ async fn document_only_links_share_the_book_visit_budget_without_loading_bodies(
     [f.ns.body(book)]
   );
 }
+
+#[tokio::test]
+async fn malformed_link_does_not_consume_the_remaining_book_budget()
+ {
+  let f = Fixture::new().await;
+  let book = f.add("book", None).await;
+  let page = Uuid::now_v7();
+  let mut row = f.row(page, "page");
+  row.entry.kind = Kind::Page;
+  row.entry.parent = Some(book.to_string());
+
+  // A single raw Zstd block lets the fixture bypass normal write validation.
+  let paragraph = |sites: Vec<Value>| {
+    body(vec![json!({
+      "type":"paragraph","key":"P000000001A","children":sites
+    })])
+  };
+  let raw = rmp_serde::to_vec_named(&paragraph(vec![link(
+    1,
+    "sarcdoc:broken".into(),
+  )]))
+  .unwrap();
+  let size = raw.len() as u32;
+  let mut packed = vec![0x28, 0xb5, 0x2f, 0xfd, 0xa0];
+  packed.extend(size.to_le_bytes());
+  packed.extend(&((size << 3) | 1).to_le_bytes()[..3]);
+  packed.extend(raw);
+  let missing = link(2, format!("sarcdoc:{page}#P000000001A"));
+  let mut batch = Batch::default();
+  batch.writes.extend([
+    (f.ns.body(book), Some(packed)),
+    (f.ns.entry(page), Some(encode(&row).unwrap())),
+    (f.ns.body(page), Some(pack(&paragraph(vec![missing])))),
+  ]);
+  advance(&mut batch, f.ns);
+  assert!(f.store.commit(batch).await.unwrap());
+  let response = f
+    .send_with_limit(
+      json!({"book":book}).to_string(),
+      128 * 1024 * 1024,
+    )
+    .await;
+  let result: Value = serde_json::from_slice(
+    &to_bytes(response.into_body(), MAX_RESPONSE)
+      .await
+      .unwrap(),
+  )
+  .unwrap();
+  assert_eq!(result["items"][0]["issue"], "invalid_link");
+  assert_eq!(result["unchecked"], 1, "{result}");
+  assert_eq!(result["total"], 2);
+  assert_eq!(result["items"][1]["issue"], "missing_target");
+  assert_eq!(result["items"][1]["document"], page.to_string());
+}
+
+#[tokio::test]
+async fn whole_link_reuses_a_document_already_read_for_a_reference()
+ {
+  let f = Fixture::new().await;
+  let source = f.add("source", Some(&dataset("24"))).await;
+  // The Book and its import use two visits. Spend every other
+  // visit on a visible document before linking back to the import.
+  let mut batch = Batch::default();
+  let mut sites = Vec::new();
+  for n in 0..scan::MAX_VISITS - 2 {
+    let key = Uuid::now_v7();
+    batch.writes.push((
+      f.ns.entry(key),
+      Some(encode(&f.row(key, "other")).unwrap()),
+    ));
+    sites.push(link(n, format!("sarcdoc:{key}")));
+  }
+  advance(&mut batch, f.ns);
+  assert!(f.store.commit(batch).await.unwrap());
+  sites
+    .push(link(scan::MAX_VISITS, format!("sarcdoc:{source}")));
+  let payload = body(vec![
+    block(1, import(source)),
+    json!({"type":"paragraph","key":"P000000001A","children":sites}),
+  ]);
+  let book = f.add("book", Some(&payload)).await;
+  let page = f.fetch(json!({"book":book})).await;
+  assert_eq!(page["total"], 0, "{page}");
+  assert_eq!(page["unchecked"], 0);
+  assert_eq!(
+    *f.store.bodies.lock().unwrap(),
+    [f.ns.body(book), f.ns.body(source)]
+  );
+}

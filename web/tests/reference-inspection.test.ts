@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
+import { undo, undoDepth } from 'prosemirror-history'
 import type { EditorView } from 'prosemirror-view'
 import { docToBody } from '../src/editor/adapter.ts'
 import { linkCommand } from '../src/editor/commands.ts'
+import { applyPickedLink } from '../src/editor/editorLinkPaste.ts'
 import type { EditorState, Transaction } from 'prosemirror-state'
 import { functionTarget } from '../src/editor/functionCells.ts'
 import { selectedReference } from '../src/editor/referenceActions.ts'
@@ -218,4 +220,43 @@ test('link inspection handles empty labels and nested formatting in a table with
   assert.ok(cell.type === 'table_cell')
   assert.deepEqual(cell.children[0], { type: 'link', key: empty, href: 'sarcdoc:' + document, children: [] })
   assert.ok(cell.children[1].type === 'strong' && cell.children[1].children[0].type === 'text')
+})
+
+test('repair in an existing draft preserves unsaved edits and never falls back to an identical neighbour', t => {
+  const href = 'sarcdoc:' + book + '#' + newKey()
+  const target = { key: newKey(), revision: '2', kind: 'link' } as const
+  const text = (text: string) => ({ type: 'text' as const, key: newKey(), text })
+  const body: EditableBody = { schema_version: 10, 'doc-root': { type: 'section', anchor,
+    heading: { level: 1, title: '本' }, children: [
+      { type: 'paragraph', key: newKey(), children: [
+        text('前文'), { type: 'link', key: newKey(), href, children: [text('同じ')] },
+        { type: 'link', key: target.key, href, children: [
+          text('同'), { type: 'strong', key: newKey(), children: [text('じ')] },
+        ] },
+      ] },
+    ],
+  } }
+  let state = createEditorState(body)
+  const view = inspectionView(t, () => state, tr => { state = state.apply(tr) }, true)
+  const before = inspectionPosition(state, anchor, target)!
+  const draftText = '下書き'
+  view.dispatch(state.tr.insertText(draftText, before - '同じ'.length - 1))
+  const dirty = state.doc
+  assert.equal(selectInspectionAnchor(view, anchor, target), 'scrolled')
+  assert.equal(state.doc, dirty)
+  assert.equal(state.selection.from, before + draftText.length)
+  assert.equal(undoDepth(state), 1)
+  const next = 'sarcdoc:' + document
+  assert.ok(applyPickedLink(view, { href: next, label: '別の題名' }))
+  const expected = docToBody(dirty)
+  const paragraph = expected['doc-root'].children[0]
+  assert.ok(paragraph.type === 'paragraph' && paragraph.children[2].type === 'link')
+  paragraph.children[2].href = next
+  assert.deepEqual(docToBody(state.doc), expected)
+  assert.ok(undo(state, view.dispatch))
+  assert.ok(state.doc.eq(dirty))
+  assert.ok(linkCommand('https://example.test/')(state, view.dispatch))
+  const retargeted = state
+  assert.equal(selectInspectionAnchor(view, anchor, target), 'missing')
+  assert.equal(state, retargeted)
 })

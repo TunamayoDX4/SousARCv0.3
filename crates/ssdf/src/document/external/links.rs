@@ -12,18 +12,47 @@ impl Document {
   pub fn unpack_for_inspection(
     bytes: &[u8],
     limit: usize,
+    malformed: impl FnMut(String, String),
+  ) -> Result<Self> {
+    Self::unpack_for_inspection_sized(bytes, limit, malformed).0
+  }
+
+  /// Account for the actual expansion even if validation fails. Only
+  /// charge the full allowance when expansion itself could not finish.
+  pub fn unpack_for_inspection_sized(
+    bytes: &[u8],
+    limit: usize,
+    malformed: impl FnMut(String, String),
+  ) -> (Result<Self>, usize) {
+    let expanded = match crate::storage::expand(bytes, limit) {
+      Ok(bytes) => bytes,
+      Err(error) => return (Err(error), limit),
+    };
+    (
+      Self::inspect_expanded(&expanded, malformed),
+      expanded.len(),
+    )
+  }
+
+  fn inspect_expanded(
+    bytes: &[u8],
     mut malformed: impl FnMut(String, String),
   ) -> Result<Self> {
-    let mut body: Body = crate::msgpack::object(
-      &crate::storage::expand(bytes, limit)?,
-    )?;
+    let mut body: Body = crate::msgpack::object(bytes)?;
     if let Err(error) = body.validate(true) {
       if body.validate(false).is_ok() {
         walk(
           Node::Block(&body.root),
           None,
           &mut |section, key, address| {
-            if internal_address(address).is_err() {
+            // Match the health scan's UUIDv7 check even when a
+            // different malformed link prevented normal decoding.
+            if !internal_address(address).is_ok_and(
+              |(id, _)| {
+                id.get_version_num() == 7
+                  && id.get_variant() == uuid::Variant::RFC4122
+              },
+            ) {
               malformed(section.into(), key.into());
             }
           },
@@ -118,7 +147,9 @@ mod tests {
     "heading":{"level":1,"title":"Old"},"children":[
       {"type":"paragraph","key":"AAAAAAAAAAI","children":[
         {"type":"link","key":"AAAAAAAAAAM","href":"sarcdoc:broken","children":[]},
-        {"type":"link","key":"AAAAAAAAAAQ","href":"sarcdoc:01900123-4567-7000-8000-000000000001#bad","children":[]}
+        {"type":"link","key":"AAAAAAAAAAQ","href":"sarcdoc:01900123-4567-7000-8000-000000000001#bad","children":[]},
+        {"type":"link","key":"AAAAAAAAAAU","href":"sarcdoc:00000000-0000-0000-0000-000000000000","children":[]},
+        {"type":"link","key":"AAAAAAAAAAY","href":"sarcdoc:01900123-4567-7000-8000-000000000001","children":[]}
       ]}
     ]}});
     let bytes = rmp_serde::to_vec_named(&bad).unwrap();
@@ -142,7 +173,8 @@ mod tests {
       found,
       [
         ("AAAAAAAAAAE".into(), "AAAAAAAAAAM".into()),
-        ("AAAAAAAAAAE".into(), "AAAAAAAAAAQ".into())
+        ("AAAAAAAAAAE".into(), "AAAAAAAAAAQ".into()),
+        ("AAAAAAAAAAE".into(), "AAAAAAAAAAU".into())
       ]
     );
   }
