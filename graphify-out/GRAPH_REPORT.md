@@ -1,17 +1,17 @@
 # Graph Report - SousARC-v0.2の文書機能の取り込み-関数の実装  (2026-12-22)
 
 ## Corpus Check
-- 839 files · ~717,109 words
+- 839 files · ~717,247 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 55 file(s) not represented in the graph (top: .css 47, (none) 4, .toml 3)
 
 ## Summary
-- 13073 nodes · 36177 edges · 428 communities (400 shown, 15 thin omitted)
+- 13073 nodes · 36178 edges · 420 communities (393 shown, 15 thin omitted)
 - Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 1769 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `87fa7883`
+- Built from commit: `16356c4b`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -21,15 +21,15 @@
 - sousarc-v3-mock/package.json
 - compilerOptions
 - StartupError
-- editor-reference-v13.test.ts
+- adapter.ts
 - user
 - .oxlintrc.json
 - ReferenceView.tsx
 - sousarc-v3-mock/tsconfig.json
 - Result
-- DocumentCollection.tsx
+- Entry
 - ReviewPage.tsx
-- bookSearch.worker.ts
+- commands.ts
 - form
 - content/src/external/browsing.rs
 - reorderRows.test.ts
@@ -42,7 +42,7 @@
 - oauth/tests.rs
 - parse_key
 - documents/src/external.rs
-- linkService.ts
+- reader.test.ts
 - external/operations.rs
 - Reader.tsx
 - .body
@@ -58,45 +58,45 @@
 - compilerOptions
 - documents/DocumentContent.tsx
 - sousarc-authority
-- ReaderHttpError
+- InspectionDialog.tsx
 - test-smtp.py
 - merge/tests.rs
 - dev-certs.sh
 - sousarc-v3-mock/playwright.config.ts
 - wasm.sh script
 - .execute
-- reader/types.ts
+- searchSettings.ts
 - src/overview.rs
-- tableCommands.ts
-- Result
+- prosemirror-state
+- records.rs
 - Parser<'s>
 - .new
 - Mcp
 - owner_key
 - Grid<'a>
-- Result
+- HeadingLevel
 - mutations.rs
 - SearchRequest
 - RpcError
 - String
-- editorMenuTarget.ts
+- ContextMenu.tsx
 - delegations.rs
 - Account.tsx
 - Uuid
-- TableRangeSelection
+- rangeTarget.ts
 - TlsFile
-- editor/schema.ts
+- editorInput.ts
 - verify/tests.rs
 - DocumentHooks
-- src/search.rs
+- DocumentState
 - harness.ts
 - tests_move_entries.rs
 - auth/src/tests.rs
 - index.rs
 - AuthorityAccess
-- RichTextEditor.tsx
+- body-functions-editor.test.ts
 - auth-unit.test.ts
-- DocumentBlocks.tsx
+- .apply
 - Group
 - writer_app
 - wasm.rs
@@ -104,24 +104,24 @@
 - backends.rs
 - Wizard
 - Result
-- ReaderMenus.tsx
+- reader/types.ts
 - Term
 - ssdfV9.ts
-- records.rs
+- insert
 - content/src/external/navigation.rs
 - NotificationWidget.tsx
 - move_page
 - documents/src/external/tests.rs
 - document-transfer.spec.ts
-- Result
+- stage_internal
 - Spec
 - .new
 - certs.rs
-- checks/startup.rs
+- Report
 - SearchDocument
 - tests/tables.rs
 - tests/search.rs
-- delivery.rs
+- revoke
 - ImageUpload.tsx
 - context-menu.spec.ts
 - Resolver
@@ -141,9 +141,9 @@
 - xtask/src/main.rs
 - authority/src/config.rs
 - content/src/main.rs
-- encode
+- authority.rs
 - image
-- DocumentState
+- DictionaryAnalyzer
 - document.ts
 - .inlines
 - tokens.rs
@@ -160,7 +160,7 @@
 - main
 - content/src/external.rs
 - tests/images.rs
-- Render<'a>
+- NodeKey
 - .new
 - bind_failure
 - .new
@@ -169,16 +169,16 @@
 - tree.rs
 - verify_external_api.rs
 - external-api.spec.ts
-- Result
-- oauth.rs
+- codec.rs
+- decide
 - Toolbar.tsx
-- wasm.ts
+- src/editor/DocumentEditor.tsx
 - authority/src/external.rs
 - Check
 - tests_library.rs
 - document/external.rs
 - decode
-- image-block-editor.test.ts
+- RichTextEditor.tsx
 - dispatch
 - document-resources.spec.ts
 - images/tests.rs
@@ -187,7 +187,7 @@
 - mutate
 - fjall/src/lib.rs
 - newKey
-- BrowseSession
+- move_cursor
 - editor-library.ts
 - Catalog
 - session.ts
@@ -201,7 +201,7 @@
 - lindera/src/lib.rs
 - authority/src/mcp/tests.rs
 - query
-- Context
+- Command
 - externalApi.ts
 - ImageService
 - src/document.rs
@@ -209,7 +209,7 @@
 - AssetPlan
 - auth/src/lib.rs
 - Result
-- .project
+- Context
 - project
 - ExternalApiVerifier.tsx
 - formula.rs
@@ -221,7 +221,7 @@
 - Policy
 - TabDragSurface
 - compilerOptions
-- NodeKey
+- .resolve
 - transport/src/settings.rs
 - node_search.rs
 - ImageLibrary.tsx
@@ -230,7 +230,7 @@
 - table_aggregate.rs
 - tui.rs
 - editor-tab.spec.ts
-- GrantTarget
+- integrations.rs
 - payload
 - cimd.rs
 - portable.rs
@@ -244,7 +244,7 @@
 - code-block.spec.ts
 - dependencies
 - Mailer
-- Upstream
+- mcp/src/lib.rs
 - menu/tests.rs
 - StorageConfig
 - Uuid
@@ -259,7 +259,7 @@
 - Handler
 - ColorPickerWidget.tsx
 - Preview
-- reading.rs
+- ImageReadError
 - bundle.rs
 - auth/src/external.rs
 - setup
@@ -267,10 +267,10 @@
 - UserOptions.tsx
 - codec/tests.rs
 - Issuance
-- verify_external_api/tests.rs
+- reference_cost.rs
 - tests_portable.rs
 - document/resolution.rs
-- key
+- place
 - Layout
 - stage_installation
 - authority/src/startup_tests.rs
@@ -283,7 +283,7 @@
 - ElementStub
 - process.rs
 - layout/src/runtime.rs
-- Report
+- checks.rs
 - provide
 - Choices
 - represent
@@ -300,7 +300,7 @@
 - editor/tests.rs
 - redirect_overview
 - IntegrationOptions
-- grid_target/tests.rs
+- FakeForm
 - update.rs
 - vision.rs
 - Value
@@ -314,16 +314,16 @@
 - BrowserTest
 - Transfer
 - signature/files.rs
-- Command
+- build_servers
 - Installed
 - Results
 - Bodies
 - words
-- stage_with
+- build.rs
 - checks/systemd.rs
 - checks/tests.rs
 - compile/tests.rs
-- codec.rs
+- run
 - query
 - BuildArgs
 - receive
@@ -342,33 +342,31 @@
 - postgres_store_contract
 - run
 - merge
-- NoDns
+- auth_gateway.rs
 - draftStore.ts
 - values.ts
 - standalone
 - build-wasm.mjs
 - Memory
 - postgres/src/lib.rs
-- unpack
+- body_function_contract.rs
 - linked_projection.rs
 - FormulaPicker.tsx
 - .lookup
-- Drop
+- BrowseSession
 - Field
-- asset
+- fs.rs
 - Store
-- Probe
+- DuringRead
 - Authority
-- visit
+- reading.rs
 - Scroll
-- limited_vec
+- generate_ed25519
 - .call
-- DuringScan
+- item
 - basis
 - diff.rs
-- .new
 - range_target/tests.rs
-- validate/tests.rs
 - v14_refs.rs
 - differential_tests.rs
 - content/src/mcp/tests.rs
@@ -380,7 +378,6 @@
 - source
 - Annotations
 - tests/overview.rs
-- .new
 - FunctionOutput
 - tempdir
 - Parser<'_>
@@ -393,25 +390,23 @@
 - reader-actions.spec.ts
 - inline-image-view.test.ts
 - linked_tests.rs
-- ImageReadError
+- Storage
 - Fixture
 - select
 - Budget
 - errors.ts
-- editor
+- editor/schema.ts
 - inline-images.spec.ts
 - walk
 - scripts
 - editor-wire.ts
 - plain_text.rs
 - devDependencies
-- .response
 - preserve_markdown_link
 - Project
 - images.spec.ts
 - .deserialize
 - FileDraft
-- LibraryResult
 - FakeUpload
 - ReadLog
 - image-viewer.test.ts
@@ -423,11 +418,9 @@
 - Action
 - Role
 - Pinned
-- rangePickerText
+- storage/tests.rs
 - .analyze
 - path
-- BOOK
-- cellLines
 - Q: # 残りの未実装機能について
 - Q: 残りの要点についてまとめてみてほしい。
 - Q: 本文関数の追加に当たっての調査。インライン・ブロックそれぞれでの機能的な違い、実装するべき関数、関数領域とその出力に名前をつける機能、構造化出力などについての検討。
@@ -447,19 +440,19 @@
 ## Surprising Connections (you probably didn't know these)
 - `Harness` --implements--> `Drop`  [EXTRACTED]
   crates/auth/src/tests.rs → web/src/reader/TabDragSurface.tsx
+- `TestDir` --implements--> `Drop`  [EXTRACTED]
+  crates/authority/src/mcp/tests.rs → web/src/reader/TabDragSurface.tsx
 - `Fixture` --implements--> `Drop`  [EXTRACTED]
   crates/content/src/external/browsing/tests.rs → web/src/reader/TabDragSurface.tsx
 - `Fixture` --implements--> `Drop`  [EXTRACTED]
   crates/content/src/external/tests.rs → web/src/reader/TabDragSurface.tsx
 - `Fixture` --implements--> `Drop`  [EXTRACTED]
   crates/content/src/mcp/tests/resources.rs → web/src/reader/TabDragSurface.tsx
-- `create()` --calls--> `random_token()`  [INFERRED]
-  crates/documents/src/external/browsing.rs → crates/documents/src/external/browsing/storage.rs
 
 ## Import Cycles
 - 2-file cycle: `crates/search/src/lib.rs -> crates/search/src/profile.rs -> crates/search/src/lib.rs`
 
-## Communities (428 total, 15 thin omitted)
+## Communities (420 total, 15 thin omitted)
 
 ### Community 0 - "documents/types.ts"
 Cohesion: 0.11
@@ -481,9 +474,9 @@ Nodes (16): compilerOptions, allowImportingTsExtensions, erasableSyntaxOnly, lib
 Cohesion: 0.09
 Nodes (40): Authority, .DEFAULT_IDLE, .DEFAULT_MAX_IDLE, authority_origin(), AuthorityFile, Content, ContentFile, database_env() (+32 more)
 
-### Community 5 - "editor-reference-v13.test.ts"
+### Community 5 - "adapter.ts"
 Cohesion: 0.02
-Nodes (194): referenceInfo, referencePositions(), OutlineHeading, OutlineRow, authorReference(), defineExport(), inlineDestination(), prepareReference() (+186 more)
+Nodes (204): blockNode(), functionsByDoc, readBlock(), readInline(), readSection(), readWrapper(), referenceInfo, referencePositions() (+196 more)
 
 ### Community 6 - "user"
 Cohesion: 0.07
@@ -495,43 +488,43 @@ Nodes (5): plugins, rules, react/only-export-components, react/rules-of-hooks, $
 
 ### Community 8 - "ReferenceView.tsx"
 Cohesion: 0.04
-Nodes (53): check(), confirm(), verify(), CalculationReply, CalculationRequest, failed, pending, Evaluation (+45 more)
+Nodes (55): check(), confirm(), verify(), CalculationReply, CalculationRequest, failed, pending, Evaluation (+47 more)
 
 ### Community 10 - "Result"
 Cohesion: 0.21
 Nodes (14): Option, Settings, journal(), Preview, Into, PathBuf, Result, safe_state() (+6 more)
 
-### Community 11 - "DocumentCollection.tsx"
-Cohesion: 0.09
-Nodes (40): actions, collectionFieldLabels, defaultCollectionDefinitions, readCollectionDefinition(), readOptions(), collectionDropPosition(), collectionMove(), collectionOrder() (+32 more)
+### Community 11 - "Entry"
+Cohesion: 0.06
+Nodes (63): actions, collectionFieldLabels, defaultCollectionDefinitions, readCollectionDefinition(), readOptions(), collectionDropPosition(), collectionMove(), collectionOrder() (+55 more)
 
 ### Community 12 - "ReviewPage.tsx"
 Cohesion: 0.09
 Nodes (41): previousAnchors, reviews, FindingDetail(), SourceEvidence(), sourceKindLabels, countKinds(), entriesOf(), filterEntries() (+33 more)
 
-### Community 13 - "bookSearch.worker.ts"
-Cohesion: 0.08
-Nodes (32): useLinkSearchResults(), BookSearchClient, BookSearchReply, BookSearchRequest, LinderaAnalyzer, readRevision(), Revision, search() (+24 more)
+### Community 13 - "commands.ts"
+Cohesion: 0.04
+Nodes (79): ancestor(), canInsertLinkLabel(), editRangeLinks(), hasUnmarkedInline(), headingCommand(), inlineCommand(), InlineMark, insertBlock() (+71 more)
 
 ### Community 14 - "form"
 Cohesion: 0.14
 Nodes (42): confirm(), insert(), open(), output(), preview(), replaceStoredBody(), row(), save() (+34 more)
 
 ### Community 15 - "content/src/external/browsing.rs"
-Cohesion: 0.16
-Nodes (44): attach(), bodyless_uri(), close(), create(), current(), current_node(), current_operation(), cursor() (+36 more)
+Cohesion: 0.19
+Nodes (40): encode(), attach(), bodyless_uri(), close(), create(), current(), current_node(), current_operation() (+32 more)
 
 ### Community 16 - "reorderRows.test.ts"
-Cohesion: 0.05
-Nodes (63): Navigation(), copySelected(), renderBranch(), toggle(), scopeLabels, dropTreeMove(), hasOrderGroup(), inBranch() (+55 more)
+Cohesion: 0.06
+Nodes (58): Navigation(), copySelected(), renderBranch(), toggle(), scopeLabels, dropTreeMove(), hasOrderGroup(), inBranch() (+50 more)
 
 ### Community 17 - "configure"
-Cohesion: 0.18
-Nodes (15): Choice, valid_env_name(), answers_follow_the_printed_numbers_after_reordering(), configure(), Dialog, Dialog<R, W>, line_mode_keeps_defaults_and_never_echoes_invalid_names(), BufRead (+7 more)
+Cohesion: 0.17
+Nodes (16): Choice, TlsChoices, valid_env_name(), answers_follow_the_printed_numbers_after_reordering(), configure(), Dialog, Dialog<R, W>, line_mode_keeps_defaults_and_never_echoes_invalid_names() (+8 more)
 
 ### Community 18 - "blockFrames.ts"
 Cohesion: 0.06
-Nodes (63): applyFoldState(), canFold(), finishEdit(), foldState(), frameAttrs(), frameEdit, frameKey, framePlugin (+55 more)
+Nodes (48): applyFoldState(), atFoldedHeadingEnd(), canFold(), finishEdit(), foldState(), frameAttrs(), frameEdit, frameKey (+40 more)
 
 ### Community 19 - "relations"
 Cohesion: 0.11
@@ -542,8 +535,8 @@ Cohesion: 0.08
 Nodes (52): Algorithm, PrivateKey, PublicKey, Path, Result, Self, Vec, Signed (+44 more)
 
 ### Community 21 - "router.rs"
-Cohesion: 0.06
-Nodes (62): Active, Auth, ensure_flow_live(), issue_session(), IssuedPre, IssuedSession, Limit, new_email_token() (+54 more)
+Cohesion: 0.05
+Nodes (72): AsHeaderName, Active, Auth, ensure_flow_live(), issue_session(), IssuedPre, IssuedSession, Limit (+64 more)
 
 ### Community 22 - "button"
 Cohesion: 0.05
@@ -561,17 +554,17 @@ Nodes (56): BodyGate, advance(), parse_key(), Batch, collection_wire_uses_curren
 Cohesion: 0.07
 Nodes (69): Address, ApiError, canonical_key(), Dependency, encode_dependency(), encode_snapshot(), EncodingBudget, external_read_router_with_hop_limit() (+61 more)
 
-### Community 26 - "linkService.ts"
-Cohesion: 0.14
-Nodes (24): linkIssue(), invalidToolbarLinks(), ToolbarLinkOverlay(), apply(), pick(), createReaderApi(), clearReadAddress(), documentUrl() (+16 more)
+### Community 26 - "reader.test.ts"
+Cohesion: 0.13
+Nodes (24): createReaderApi(), readerRoutes, clearReadAddress(), documentUrl(), readAddress(), readDocumentAddress(), updateReadAddress(), documentLink() (+16 more)
 
 ### Community 27 - "external/operations.rs"
 Cohesion: 0.13
 Nodes (29): PendingSessionRead, authenticate_mcp(), document_query(), DocumentRead, focus_section(), handle_id(), invoke_mcp(), McpGrant (+21 more)
 
 ### Community 28 - "Reader.tsx"
-Cohesion: 0.04
-Nodes (130): releaseClosedEditorTabs(), CollectionDisplay, collectionLayouts, collectionPreferenceKey(), collectionSorts, defaultCollectionDisplay, isCollectionLayout(), isCollectionSort() (+122 more)
+Cohesion: 0.05
+Nodes (119): releaseClosedEditorTabs(), collectionPreferenceKey(), defaultCollectionDisplay, readCollectionDisplay(), saveCollectionDisplay(), ReferenceNavigation, canDrop(), canSplitPane() (+111 more)
 
 ### Community 29 - ".body"
 Cohesion: 0.18
@@ -586,8 +579,8 @@ Cohesion: 0.09
 Nodes (56): check_receipt(), Completed, consume(), create_page(), edit(), EditRequest, fingerprint(), invalid() (+48 more)
 
 ### Community 32 - "ssdf/tests/contract.rs"
-Cohesion: 0.07
-Nodes (61): decode_named(), encode(), Document, Result, T, Vec, SCHEMA_VERSION, all_seven_documents_match_their_mock_and_keep_every_key() (+53 more)
+Cohesion: 0.06
+Nodes (68): decode_named(), encode(), Document, Result, T, Vec, SCHEMA_VERSION, pack() (+60 more)
 
 ### Community 33 - "content/src/external/tests.rs"
 Cohesion: 0.12
@@ -607,7 +600,7 @@ Nodes (52): Actions, ApiToken, ApiTokenInput, apiTokenName, apiTokenNamePattern,
 
 ### Community 37 - "TransferDialog.tsx"
 Cohesion: 0.07
-Nodes (63): getEditorSession(), TransferWindow(), actions, affectedDocuments(), candidateKey(), destinationProblem(), downloadDocuments(), editProblem() (+55 more)
+Nodes (62): TransferWindow(), actions, affectedDocuments(), candidateKey(), destinationProblem(), downloadDocuments(), editProblem(), extensions (+54 more)
 
 ### Community 38 - "wasm.cjs"
 Cohesion: 0.04
@@ -625,9 +618,9 @@ Nodes (22): DocumentContent(), renderBlock(), renderInline(), renderRow(), Docum
 Cohesion: 0.37
 Nodes (20): sousarc-auth, sousarc-authority, sousarc-config, sousarc-content, sousarc-document-archive, sousarc-documents, sousarc-fjall, sousarc-images (+12 more)
 
-### Community 42 - "ReaderHttpError"
-Cohesion: 0.06
-Nodes (49): moveTreeEntry(), PageIdConflict, ReaderHttpError, onReorder(), applyTreeMove(), MoveNotice, notify(), WindowEventMap (+41 more)
+### Community 42 - "InspectionDialog.tsx"
+Cohesion: 0.08
+Nodes (38): confirmInspectionLocation(), formulaLocation(), HealthItem, HealthPage, HealthQuery, Listing, Location, query() (+30 more)
 
 ### Community 43 - "test-smtp.py"
 Cohesion: 0.39
@@ -639,23 +632,23 @@ Nodes (54): Base, baseline(), Change, Conflict, Content, hash(), Merge, resolve(
 
 ### Community 50 - ".execute"
 Cohesion: 0.10
-Nodes (23): Block, Body, Document, Evaluation, FormulaResults, Issue, number(), preview_can_replace_an_ordinary_cell_without_mutating_the_draft() (+15 more)
+Nodes (24): Block, Body, Document, Evaluation, FormulaResults, Issue, number(), preview_can_replace_an_ordinary_cell_without_mutating_the_draft() (+16 more)
 
-### Community 51 - "reader/types.ts"
+### Community 51 - "searchSettings.ts"
 Cohesion: 0.04
-Nodes (114): DocumentEditor(), copyHeading(), notify(), save(), EditorProps, exportDescription(), histories, EditorTab() (+106 more)
+Nodes (89): LinkSearchProps, browseLinkCandidates(), kindsList, LinkCandidate, LinkSearch(), linkSearchInput(), linkSearchLimit, LinkSearchMethod (+81 more)
 
 ### Community 52 - "src/overview.rs"
 Cohesion: 0.15
 Nodes (28): ChildRendering, code_language(), code_requires_html(), analyze_overview(), analyze_overview_with_links(), DisplayText, export_overview(), image_alt() (+20 more)
 
-### Community 53 - "tableCommands.ts"
-Cohesion: 0.07
-Nodes (68): readBlock(), bandAllowed(), clipboardTable(), copy(), directions, insertTableBand(), remove(), resolveTarget() (+60 more)
+### Community 53 - "prosemirror-state"
+Cohesion: 0.04
+Nodes (128): prosemirror-model, prosemirror-state, prosemirror-view, deleteCellBoundary(), cellAtPoint(), DomPoint, hitsTextRange(), pointInCell() (+120 more)
 
-### Community 54 - "Result"
-Cohesion: 0.08
-Nodes (48): AuthenticationResult, Auth, creation_purpose(), credential_indexes(), mldsa_challenge(), mldsa_ids(), passkeys(), Account (+40 more)
+### Community 54 - "records.rs"
+Cohesion: 0.05
+Nodes (70): AuthenticationResult, Auth, creation_purpose(), credential_indexes(), mldsa_challenge(), mldsa_ids(), passkeys(), Account (+62 more)
 
 ### Community 55 - "Parser<'s>"
 Cohesion: 0.26
@@ -677,33 +670,33 @@ Nodes (34): owner_key(), User, entry(), entry_row(), id(), changed_revision_and_
 Cohesion: 0.11
 Nodes (27): Grid, Grid<'a>, index_span(), NO_HEADER, RANGE, Area, Axis, Budget (+19 more)
 
-### Community 60 - "Result"
-Cohesion: 0.09
-Nodes (31): Body, BoxKind, deserialize_color(), deserialize_metadata(), deserialize_metadata_items(), deserialize_nested_inlines(), deserialize_nodes(), deserialize_object() (+23 more)
+### Community 60 - "HeadingLevel"
+Cohesion: 0.50
+Nodes (4): HeadingLevel, From, TryFrom, u8
 
 ### Community 61 - "mutations.rs"
-Cohesion: 0.06
-Nodes (78): Action, base_revision(), Change, Completed, create(), edit_receipt(), editable(), Editor (+70 more)
+Cohesion: 0.09
+Nodes (52): Action, base_revision(), Change, Completed, create(), edit_receipt(), editable(), Editor (+44 more)
 
 ### Community 62 - "SearchRequest"
 Cohesion: 0.08
 Nodes (33): Condition, Evidence, Fragment, NodeHit, Proximity, RelationWeights, Resolution, Box (+25 more)
 
 ### Community 63 - "RpcError"
-Cohesion: 0.05
-Nodes (58): failure(), read(), McpGrant, Option, Response, Result, array(), Listing (+50 more)
+Cohesion: 0.09
+Nodes (31): array(), Listing, render(), Result, Vec, annotated(), bounded(), Budget (+23 more)
 
 ### Community 64 - "String"
-Cohesion: 0.08
+Cohesion: 0.09
 Nodes (42): CreateProof, GetProof, Namespace, CollectionItem, CollectionResponse, ConflictingPageId, CreatePage, document_links() (+34 more)
 
-### Community 65 - "editorMenuTarget.ts"
-Cohesion: 0.03
-Nodes (122): codeMenuContext, editorHeadingAnchor(), AxisClipboardTarget, clipboards, EditorClipboard, fallbackHint(), isWrite(), nativeEvent() (+114 more)
+### Community 65 - "ContextMenu.tsx"
+Cohesion: 0.08
+Nodes (48): Invocation, contextMenuAt(), Window, clamp(), ContextMenu(), cancelHover(), dismiss(), hover() (+40 more)
 
 ### Community 66 - "delegations.rs"
-Cohesion: 0.07
-Nodes (38): AsHeaderName, Auth, Binding, DelegationSession, ExpiredKeys, EXPIRY, expiry_key(), IssuedDelegation (+30 more)
+Cohesion: 0.09
+Nodes (29): Auth, Binding, DelegationSession, ExpiredKeys, EXPIRY, expiry_key(), IssuedDelegation, Issuer (+21 more)
 
 ### Community 67 - "Account.tsx"
 Cohesion: 0.09
@@ -711,19 +704,19 @@ Nodes (40): App(), Account(), addAuthenticator(), captureLink(), enroll(), login
 
 ### Community 68 - "Uuid"
 Cohesion: 0.11
-Nodes (30): Catalog, claim(), decode(), encode(), entry_segment(), EntryRow, read_row(), read_rows() (+22 more)
+Nodes (28): Catalog, claim(), decode(), encode(), entry_segment(), EntryRow, read_row(), read_rows() (+20 more)
 
-### Community 69 - "TableRangeSelection"
-Cohesion: 0.09
-Nodes (24): cellAtPoint(), DomPoint, hitsTextRange(), pointInCell(), selectedTextAt(), highlight(), cellAtPosition(), createTablePointerPlugin() (+16 more)
+### Community 69 - "rangeTarget.ts"
+Cohesion: 0.11
+Nodes (37): inlineDestination(), coordinates(), graphemes, inlineBoundary(), mapRangeExports(), mapped(), parents(), rangeParent() (+29 more)
 
 ### Community 70 - "TlsFile"
 Cohesion: 0.11
 Nodes (37): BufReader, CertificateDer, ClientCertVerifier, ClientConfig, certs(), client_tls(), client_verifier(), identity_failure() (+29 more)
 
-### Community 71 - "editor/schema.ts"
-Cohesion: 0.03
-Nodes (160): prosemirror-commands, prosemirror-gapcursor, prosemirror-history, prosemirror-model, prosemirror-schema-list, prosemirror-state, prosemirror-transform, prosemirror-view (+152 more)
+### Community 71 - "editorInput.ts"
+Cohesion: 0.05
+Nodes (70): prosemirror-gapcursor, prosemirror-schema-list, prosemirror-transform, blockAt(), BlockBounds, blockBox(), blockCursorPlugin, exteriorClicks() (+62 more)
 
 ### Community 72 - "verify/tests.rs"
 Cohesion: 0.20
@@ -733,9 +726,9 @@ Nodes (17): check(), checks_validity_boundaries_in_both_directions(), CLIENT, DN
 Cohesion: 0.08
 Nodes (36): DocumentEvent, DocumentHooks, EventType, queued_prefix(), Batch, BTreeMap, F, Into (+28 more)
 
-### Community 74 - "src/search.rs"
-Cohesion: 0.13
-Nodes (38): book_revision(), book_view(), BrowseQuery, BrowseSelection, Capabilities, compat(), CompatQuery, dictionary_identity() (+30 more)
+### Community 74 - "DocumentState"
+Cohesion: 0.12
+Nodes (44): DocumentState, NonZeroU32, book_revision(), book_view(), BrowseQuery, BrowseSelection, Capabilities, compat() (+36 more)
 
 ### Community 75 - "harness.ts"
 Cohesion: 0.09
@@ -751,23 +744,23 @@ Nodes (83): bearer(), BOOK, browser(), browsing_pat_requires_read_and_an_unreser
 
 ### Community 78 - "index.rs"
 Cohesion: 0.10
-Nodes (45): body_lead(), encoded_head(), ensure_current(), excerpt(), INDEXED_BYTES, IndexRow, prefix(), read_excerpt() (+37 more)
+Nodes (46): WorkingEntry, body_lead(), encoded_head(), ensure_current(), excerpt(), INDEXED_BYTES, IndexRow, prefix() (+38 more)
 
 ### Community 79 - "AuthorityAccess"
 Cohesion: 0.11
 Nodes (51): AuthorityAccess, BrowseSessionLimits, BUSY, close(), ConfiguredLimits, create(), credential(), EMPTY (+43 more)
 
-### Community 80 - "RichTextEditor.tsx"
-Cohesion: 0.05
-Nodes (85): docToBody(), FunctionInfo, functionPositions(), inlineNodes(), readSection(), replaceBlockWithInline(), BodyFormulaDialog(), add() (+77 more)
+### Community 80 - "body-functions-editor.test.ts"
+Cohesion: 0.07
+Nodes (68): docToBody(), FunctionInfo, functionPositions(), inlineNodes(), BodyFormulaDialog(), add(), move(), remove() (+60 more)
 
 ### Community 81 - "auth-unit.test.ts"
 Cohesion: 0.08
 Nodes (44): makeCreationProof(), makeProof(), AuthenticationPurpose, AuthInputError, CreationPurpose, KeyChallenge, AuthenticateForm(), submit() (+36 more)
 
-### Community 82 - "DocumentBlocks.tsx"
-Cohesion: 0.09
-Nodes (26): blockNode(), sectionNode(), ImageFigure(), ArchivePreview, Calculated, DocumentBlocks(), FormulaContent(), InlineLink() (+18 more)
+### Community 82 - ".apply"
+Cohesion: 0.15
+Nodes (26): command(), Completed, CONFLICT, INVALID, Library, NewDocument, request_id(), revision() (+18 more)
 
 ### Community 83 - "Group"
 Cohesion: 0.14
@@ -790,16 +783,16 @@ Cohesion: 0.52
 Nodes (6): fjall_consumers(), fjall_process_restart(), fjall_restart(), fjall_stalled_renewal(), postgres(), Result
 
 ### Community 88 - "Wizard"
-Cohesion: 0.10
-Nodes (34): TLS_FIELDS, TlsField, a_failed_save_can_be_retried_without_changing_the_draft(), clear(), ConfigForm, Navigation, press(), reordered_choices_keep_defaults_highlights_branches_and_review() (+26 more)
+Cohesion: 0.11
+Nodes (32): a_failed_save_can_be_retried_without_changing_the_draft(), clear(), ConfigForm, Navigation, press(), reordered_choices_keep_defaults_highlights_branches_and_review(), revisiting_steps_preserves_input_and_saves_only_the_selected_branches(), BTreeMap (+24 more)
 
 ### Community 89 - "Result"
 Cohesion: 0.12
 Nodes (25): Account, Accounts, Entry, Entry<'a>, entry_flags(), open_last(), BTreeMap, IntoIterator (+17 more)
 
-### Community 90 - "ReaderMenus.tsx"
-Cohesion: 0.09
-Nodes (42): action(), CreateKind, documentMenu(), destinations(), withTransfers(), kinds, MenuActions, MenuTarget (+34 more)
+### Community 90 - "reader/types.ts"
+Cohesion: 0.04
+Nodes (95): creationDescriptions(), CreateTagCommand, EditorTagCreation(), create(), write(), Decoder, Kind, moveTreeEntry() (+87 more)
 
 ### Community 91 - "Term"
 Cohesion: 0.14
@@ -809,13 +802,13 @@ Nodes (19): Candidate, distance(), Field, Lexicon, BTreeMap, Field, Item, Iterat
 Cohesion: 0.10
 Nodes (41): array(), boolean(), canonicalGrid(), covered(), dummy(), check(), containsLegacyCell(), encodeKey() (+33 more)
 
-### Community 93 - "records.rs"
-Cohesion: 0.08
-Nodes (32): Account, Binding, CAS_RETRIES, Challenge, CHALLENGE_TTL, ChallengeState, EMAIL_TTL, EmailToken (+24 more)
+### Community 93 - "insert"
+Cohesion: 0.29
+Nodes (7): insert(), Batch, Deref, Result, Serialize, T, Stored<T>
 
 ### Community 94 - "content/src/external/navigation.rs"
-Cohesion: 0.08
-Nodes (52): csv_include(), DEFAULT_LIMIT, Description, DocumentFields, HandleDetails, HandleSummary, Include, include_query() (+44 more)
+Cohesion: 0.11
+Nodes (42): csv_include(), DEFAULT_LIMIT, Description, DocumentFields, HandleDetails, HandleSummary, Include, include_query() (+34 more)
 
 ### Community 95 - "NotificationWidget.tsx"
 Cohesion: 0.17
@@ -833,9 +826,9 @@ Nodes (38): ACCOUNT_RECORD, assert_unauthorized(), body(), BodyGate, Fixture, gr
 Cohesion: 0.18
 Nodes (20): apply(), background(), catalog(), changePlan(), choose(), create(), dialog(), download() (+12 more)
 
-### Community 99 - "Result"
-Cohesion: 0.19
-Nodes (18): Api, check_annotated(), check_export(), check_inserted_node(), check_status(), json_response(), Options, Client (+10 more)
+### Community 99 - "stage_internal"
+Cohesion: 0.18
+Nodes (22): Host, Host<'a>, Path, Result, Self, stage_https(), stage_internal(), validate_public_host() (+14 more)
 
 ### Community 100 - "Spec"
 Cohesion: 0.13
@@ -846,12 +839,12 @@ Cohesion: 0.18
 Nodes (17): can_remove(), check_sections(), Draft, Entry, Action, BTreeMap, DocumentMut, Field (+9 more)
 
 ### Community 102 - "certs.rs"
-Cohesion: 0.09
-Nodes (59): ca_cert(), check_separation(), configured_tls_present(), DEPLOYED, generate(), generate_files(), HTTPS, INTERNAL (+51 more)
+Cohesion: 0.21
+Nodes (30): ca_cert(), check_separation(), configured_tls_present(), DEPLOYED, generate(), generate_files(), HTTPS, INTERNAL (+22 more)
 
-### Community 104 - "checks/startup.rs"
-Cohesion: 0.17
-Nodes (33): check_certificates(), check_loopback(), connection_line(), connections(), cross_check(), cross_family_wildcard_can_accept_ipv4_loopback(), dictionary(), image_directory() (+25 more)
+### Community 104 - "Report"
+Cohesion: 0.15
+Nodes (39): Report, Vec, check_certificates(), check_loopback(), connection_line(), connections(), cross_check(), cross_family_wildcard_can_accept_ipv4_loopback() (+31 more)
 
 ### Community 105 - "SearchDocument"
 Cohesion: 0.10
@@ -865,9 +858,9 @@ Nodes (22): cell(), DOC, dummy(), empty_tables_and_single_span_defaults(), grid_
 Cohesion: 0.17
 Nodes (26): doc(), request(), Option, an_expensive_scan_preserves_only_whole_documents(), anchored_regex_can_match_a_preprocessed_token_and_empty_boundaries(), bm25_keeps_inverse_frequency_across_plain_query_leaves(), bm25_uses_filtered_corpus_stats_length_and_token_frequency(), check() (+18 more)
 
-### Community 108 - "delivery.rs"
-Cohesion: 0.19
-Nodes (18): deliver(), drain(), EFFECT_WINDOW, lane(), LEASE_SECONDS, now_ms(), Pending, POLL (+10 more)
+### Community 108 - "revoke"
+Cohesion: 0.18
+Nodes (19): ensure_owner_index(), GrantPage, INDEX_READY, list(), PAGE_SIZE, revoke(), router(), Account (+11 more)
 
 ### Community 109 - "ImageUpload.tsx"
 Cohesion: 0.12
@@ -878,8 +871,8 @@ Cohesion: 0.13
 Nodes (14): PreviewStep, Resolved, Resolver, Annotated, BTreeMap, BTreeSet, Budget, Display (+6 more)
 
 ### Community 112 - "content/src/search_dictionary.rs"
-Cohesion: 0.13
-Nodes (24): AUTHORITY, COOKIES, dictionary(), dictionary_mirror_resolves_the_deployed_collection(), DictionaryMirror, get(), LOCAL, mirror_misses_forward_the_original_get() (+16 more)
+Cohesion: 0.11
+Nodes (27): AUTHORITY, COOKIES, dictionary(), dictionary_mirror_resolves_the_deployed_collection(), DictionaryMirror, get(), LOCAL, mirror_misses_forward_the_original_get() (+19 more)
 
 ### Community 113 - "absolute_root"
 Cohesion: 0.12
@@ -895,7 +888,7 @@ Nodes (30): a_concurrent_reorder_of_either_group_rejects_the_move_atomically(), 
 
 ### Community 118 - "codeBlock.ts"
 Cohesion: 0.05
-Nodes (46): @codemirror/commands, @codemirror/lang-markdown, @codemirror/language, @codemirror/language-data, @codemirror/state, @codemirror/view, @lezer/highlight, lindera-wasm (+38 more)
+Nodes (47): @codemirror/commands, @codemirror/lang-markdown, @codemirror/language, @codemirror/language-data, @codemirror/state, @codemirror/view, @lezer/highlight, lindera-wasm (+39 more)
 
 ### Community 119 - "draft/tests.rs"
 Cohesion: 0.22
@@ -914,12 +907,12 @@ Cohesion: 0.19
 Nodes (19): ASSETS, compare_mode(), compare_rank_and_latency(), ITERATIONS, legacy_top5(), LegacyRow, LIMIT, measure() (+11 more)
 
 ### Community 123 - "xtask/src/config.rs"
-Cohesion: 0.14
-Nodes (41): check_path(), a_partial_tls_set_is_diagnosed_without_generating_files(), accepted_development_settings_use_final_tls_paths(), check_output_paths(), Choice, create_dirs(), Database, DATABASES (+33 more)
+Cohesion: 0.13
+Nodes (42): check_path(), a_partial_tls_set_is_diagnosed_without_generating_files(), accepted_development_settings_use_final_tls_paths(), check_output_paths(), Choice, create_dirs(), Database, DATABASES (+34 more)
 
 ### Community 124 - "validate.rs"
-Cohesion: 0.19
-Nodes (28): check_animation(), check_jpeg_end(), check_webp_lossy_size(), decode(), decode_frames(), decode_still(), first_frame(), gif_frames() (+20 more)
+Cohesion: 0.08
+Nodes (49): Cursor, direct_query_round_trips_a_v1_cursor(), Include, Option, ReadError, Relation, Result, Self (+41 more)
 
 ### Community 125 - "search_cache.rs"
 Cohesion: 0.11
@@ -927,27 +920,27 @@ Nodes (27): Authority, CACHE_BYTES, each_cache_hit_requires_current_authority_ve
 
 ### Community 126 - "xtask/src/main.rs"
 Cohesion: 0.10
-Nodes (40): check_absent(), checks_and_interactive_installation_arguments(), Cli, deployment_commands_preserve_defaults_and_explicit_options(), execute(), execute_action(), execute_submission(), FileLock (+32 more)
+Nodes (39): check_absent(), checks_and_interactive_installation_arguments(), Cli, deployment_commands_preserve_defaults_and_explicit_options(), execute(), execute_action(), execute_submission(), FileLock (+31 more)
 
 ### Community 127 - "authority/src/config.rs"
 Cohesion: 0.16
 Nodes (18): Database, database_url(), dictionary_failure(), prepare_storage(), PreparedConfig, Arc, AuthConfig, Authority (+10 more)
 
 ### Community 128 - "content/src/main.rs"
-Cohesion: 0.06
-Nodes (49): classify(), diagnose(), dns_failure_only_exposes_a_fixed_auth_header(), HEADER, Error, Response, timeout_and_upstream_responses_are_distinct(), ApiError (+41 more)
+Cohesion: 0.07
+Nodes (49): dns_failure_only_exposes_a_fixed_auth_header(), timeout_and_upstream_responses_are_distinct(), api_error(), ApiError, Args, assert_upload_and_response_are_streamed(), assert_upload_limit(), content_disposition_is_forwarded_only_for_document_downloads() (+41 more)
 
-### Community 129 - "encode"
+### Community 129 - "authority.rs"
 Cohesion: 0.12
-Nodes (27): Call, encode(), Failure, input(), Param<T>, Principal, receive(), request() (+19 more)
+Nodes (26): Call, Failure, input(), Param<T>, Principal, receive(), request(), response() (+18 more)
 
 ### Community 130 - "image"
 Cohesion: 0.11
 Nodes (34): document_key(), image(), INVALID, links(), read(), ReadError, Request, resolve_nodes() (+26 more)
 
-### Community 131 - "DocumentState"
+### Community 131 - "DictionaryAnalyzer"
 Cohesion: 0.07
-Nodes (53): ApiError, .NOT_FOUND, document(), document_header(), DocumentState, HeaderQuery, list_workshops(), msgpack() (+45 more)
+Nodes (48): ApiError, .NOT_FOUND, document(), document_header(), HeaderQuery, list_workshops(), msgpack(), msgpack_bytes() (+40 more)
 
 ### Community 132 - "document.ts"
 Cohesion: 0.26
@@ -958,12 +951,12 @@ Cohesion: 0.18
 Nodes (18): markdown_mark(), multiline(), render(), render_options(), Renderer, Renderer<'a, '_>, resolved_markdown(), Arena (+10 more)
 
 ### Community 134 - "tokens.rs"
-Cohesion: 0.08
-Nodes (52): matches_hash(), EXPIRY_INDEX, expiry_key(), Grant, grant_key(), GRANT_PREFIX, index_grant(), OWNER_PREFIX (+44 more)
+Cohesion: 0.04
+Nodes (88): matches_hash(), audit(), Auth, build(), commit(), Error, form_media(), EXPIRY_INDEX (+80 more)
 
 ### Community 135 - "functions.rs"
-Cohesion: 0.18
-Nodes (23): budgets_cover_both_cached_and_uncached_dependency_chains(), data_cells_since_v10_accept_a_single_typed_formula(), dynamic_errors_are_local_survive_storage_and_clear_after_repair(), evaluate(), every_covered_column_finds_the_correct_vertical_owner(), example(), exports_escape_formula_text_without_interpreting_it(), expression() (+15 more)
+Cohesion: 0.10
+Nodes (42): clips_shared_dummy_runs_and_keeps_original_keys_and_formulas(), dummy(), enforces_area_limit_even_for_compressed_rows(), follows_moves_and_whole_rows_but_rejects_interior_edits(), formula(), id(), merged(), plain() (+34 more)
 
 ### Community 136 - "editor-context-coordinates.spec.ts"
 Cohesion: 0.11
@@ -974,8 +967,8 @@ Cohesion: 0.15
 Nodes (28): heading_id(), heading_index(), heading_page(), heading_uuid(), HeadingEntry, index_markdown(), index_text(), node() (+20 more)
 
 ### Community 138 - "projection.rs"
-Cohesion: 0.14
-Nodes (32): AssignedTags, assigned_tags(), browse_rows(), candidates(), collect(), json_space_left(), MAX_BODY_BYTES, MAX_BYTES (+24 more)
+Cohesion: 0.15
+Nodes (31): AssignedTags, assigned_tags(), browse_rows(), candidates(), collect(), json_space_left(), MAX_BODY_BYTES, MAX_BYTES (+23 more)
 
 ### Community 139 - "move_entries"
 Cohesion: 0.12
@@ -1006,12 +999,12 @@ Cohesion: 0.11
 Nodes (52): audit_result(), Channel, Param, browser_search(), BrowserQuery, create_handle(), export(), export_mime() (+44 more)
 
 ### Community 149 - "tests/images.rs"
-Cohesion: 0.14
-Nodes (20): a_move_out_of_scope_invalidates_the_image(), BLOCK, catalog_changes_invalidate_hits_and_misses(), FOREIGN, GIF, image_nodes_serve_only_the_requested_representation(), Images, INLINE (+12 more)
+Cohesion: 0.10
+Nodes (29): a_move_out_of_scope_invalidates_the_image(), BLOCK, catalog_changes_invalidate_hits_and_misses(), FOREIGN, GIF, image_nodes_serve_only_the_requested_representation(), Images, INLINE (+21 more)
 
-### Community 150 - "Render<'a>"
+### Community 150 - "NodeKey"
 Cohesion: 0.11
-Nodes (35): collect(), Contents, Context, CopyOf, Destination, link(), outline_list(), paragraph() (+27 more)
+Nodes (37): inline_key(), NodeKey, collect(), Contents, Context, CopyOf, Destination, link() (+29 more)
 
 ### Community 151 - ".new"
 Cohesion: 0.12
@@ -1038,36 +1031,36 @@ Cohesion: 0.17
 Nodes (27): at(), child_depth(), children(), children_mut(), children_pointer(), edit_body(), Identities, identity() (+19 more)
 
 ### Community 157 - "verify_external_api.rs"
-Cohesion: 0.08
-Nodes (26): CreatedPage, find_node(), HandleResponse, INSERTED_TEXT, JSON, JsonExport, MAX_RESPONSE_BYTES, MAX_TOKEN_BYTES (+18 more)
+Cohesion: 0.05
+Nodes (67): Api, bearer(), check_annotated(), check_export(), check_inserted_node(), check_status(), CreatedPage, find_node() (+59 more)
 
 ### Community 158 - "external-api.spec.ts"
 Cohesion: 0.07
 Nodes (36): Annotation, bookTarget, cellSearch, create(), Created, createEmptyBook(), createLibraryEntry(), createPage() (+28 more)
 
-### Community 159 - "Result"
-Cohesion: 0.24
-Nodes (12): check_count(), frame_size(), kind_code(), Layout, Part, read(), read_manifest(), Document (+4 more)
+### Community 159 - "codec.rs"
+Cohesion: 0.09
+Nodes (37): check_count(), frame_size(), HEADER, Image, kind_code(), Layout, limited_vec(), LimitExceeded (+29 more)
 
-### Community 160 - "oauth.rs"
-Cohesion: 0.05
-Nodes (59): audit(), Auth, build(), commit(), Authorization, authorize(), Browser, CONSENT_TTL (+51 more)
+### Community 160 - "decide"
+Cohesion: 0.11
+Nodes (27): Authorization, authorize(), Browser, CONSENT_TTL, Consents, decide(), Decision, escape() (+19 more)
 
 ### Community 161 - "Toolbar.tsx"
-Cohesion: 0.05
-Nodes (85): canInsertLinkLabel(), editRangeLinks(), hasUnmarkedInline(), headingCommand(), inlineCommand(), insertCode, insertLinkLabel(), insertTable (+77 more)
-
-### Community 162 - "wasm.ts"
 Cohesion: 0.06
-Nodes (60): creationDescriptions(), DescriptionInput, emptyDescriptions, hasSummaryLineBreak(), meterState(), overviewLimit, overviewProblem(), summaryLimit (+52 more)
+Nodes (61): FunctionRequest, ReferenceAction, linkIssue(), headerPositions, headings, KeytipMode, KeytipOrigin, navigateControls() (+53 more)
+
+### Community 162 - "src/editor/DocumentEditor.tsx"
+Cohesion: 0.05
+Nodes (71): emptyDescriptions, hasSummaryLineBreak(), meterState(), overviewLimit, overviewProblem(), summaryLimit, summaryLineProblem, summaryProblem() (+63 more)
 
 ### Community 163 - "authority/src/external.rs"
 Cohesion: 0.21
 Nodes (18): access(), AccessFailure, authorize(), Channel, failure_response(), principal(), router(), Auth (+10 more)
 
 ### Community 164 - "Check"
-Cohesion: 0.12
-Nodes (19): Budget, display(), encoded_size(), Inlines, blocks(), item(), Block, Inline (+11 more)
+Cohesion: 0.14
+Nodes (15): Budget, display(), encoded_size(), Inlines, Inputs<'a>, Run<'a>, Output, AsRef (+7 more)
 
 ### Community 165 - "tests_library.rs"
 Cohesion: 0.15
@@ -1081,9 +1074,9 @@ Nodes (28): heading_page(), HeadingPage, image_keys_for_nodes(), Node, Node<'a>,
 Cohesion: 0.20
 Nodes (18): decode(), T, Cached, CacheKey, Call, document_key(), Entry, Representation (+10 more)
 
-### Community 168 - "image-block-editor.test.ts"
-Cohesion: 0.10
-Nodes (40): splitForBlock(), canInsertImage(), changeImagePlacement(), changeSelectedImage(), ImageAction, imagePlacement, ImageRequest, inRuby() (+32 more)
+### Community 168 - "RichTextEditor.tsx"
+Cohesion: 0.04
+Nodes (92): deletableBlock(), deleteBlock(), dispatchBlockChange(), replaceBlockWithInline(), splitForBlock(), codeMenuContext, editorHeadingAnchor(), sameClipboardTarget() (+84 more)
 
 ### Community 169 - "dispatch"
 Cohesion: 0.54
@@ -1094,8 +1087,8 @@ Cohesion: 0.04
 Nodes (53): browsingClient(), json(), Pat, Permissions, Reply, test, ToolResult, childcare (+45 more)
 
 ### Community 171 - "images/tests.rs"
-Cohesion: 0.23
-Nodes (12): DOC, fixture(), links_are_batched_and_validated_against_the_requested_nodes(), media_reads_validate_grants_versions_and_content(), NODE, OWNER, private(), rest() (+4 more)
+Cohesion: 0.17
+Nodes (15): routes(), Router, Upstream, DOC, fixture(), links_are_batched_and_validated_against_the_requested_nodes(), media_reads_validate_grants_versions_and_content(), NODE (+7 more)
 
 ### Community 172 - "query"
 Cohesion: 0.21
@@ -1115,11 +1108,11 @@ Nodes (26): directory_failure(), encode_key(), FjallStore, format_failure(), FOR
 
 ### Community 176 - "newKey"
 Cohesion: 0.02
-Nodes (144): bodyToDoc(), freshSlice(), copy(), fresh(), separateInlineCopies(), newExportId(), newKey(), wrapper() (+136 more)
+Nodes (120): bodyToDoc(), newExportId(), newKey(), createEditorState(), createTableRangeDragGuard(), dragstart(), finish(), LinkSource (+112 more)
 
-### Community 177 - "BrowseSession"
-Cohesion: 0.18
-Nodes (24): destination(), last_visible(), move_cursor(), position(), relative(), Catalog, Option, ReadError (+16 more)
+### Community 177 - "move_cursor"
+Cohesion: 0.40
+Nodes (13): destination(), last_visible(), move_cursor(), position(), relative(), Catalog, Option, ReadError (+5 more)
 
 ### Community 178 - "editor-library.ts"
 Cohesion: 0.06
@@ -1130,12 +1123,12 @@ Cohesion: 0.13
 Nodes (14): Catalog, encoded_tool_response_fits_the_response_budget(), independent_posts_use_the_authenticated_grant_and_preserve_ids(), ORIGIN, request(), rpc(), HeaderMap, Map (+6 more)
 
 ### Community 180 - "session.ts"
-Cohesion: 0.03
-Nodes (95): DraftCandidate, DraftStore, createEditorApi(), request(), Decode, EditorApi, EditorInputError, EditorWrite (+87 more)
+Cohesion: 0.04
+Nodes (89): DescriptionInput, DraftCandidate, DraftStore, createEditorApi(), request(), Decode, EditorApi, EditorInputError (+81 more)
 
 ### Community 181 - "seed.rs"
 Cohesion: 0.18
-Nodes (18): prepare_search_index(), Result, SharedStore, Uuid, asset(), BookFixture, PageFixture, BTreeSet (+10 more)
+Nodes (19): StoredDescriptions, prepare_search_index(), Result, SharedStore, Uuid, asset(), BookFixture, PageFixture (+11 more)
 
 ### Community 182 - "document/table.rs"
 Cohesion: 0.10
@@ -1166,16 +1159,16 @@ Cohesion: 0.16
 Nodes (16): detail(), DICTIONARY_FILES, fingerprint(), fingerprints_binary_contents_and_ignores_unrelated_files(), ipadic_fingerprint(), load_error(), metadata(), open_component() (+8 more)
 
 ### Community 189 - "authority/src/mcp/tests.rs"
-Cohesion: 0.20
-Nodes (29): ALICE_HASH, ALICE_TOKEN, BOB_HASH, BOB_TOKEN, body(), browser(), COOKIE, delegation_requires_browser_session_and_rechecks_book_and_logout() (+21 more)
+Cohesion: 0.12
+Nodes (41): ALICE_HASH, ALICE_TOKEN, BOB_HASH, BOB_TOKEN, body(), BOOK, browser(), COOKIE (+33 more)
 
 ### Community 190 - "query"
 Cohesion: 0.12
 Nodes (28): budget(), checks(), MAX_KEYS, MAX_REQUEST, MAX_RESPONSE, Output, query(), read() (+20 more)
 
-### Community 191 - "Context"
+### Community 191 - "Command"
 Cohesion: 0.18
-Nodes (18): Context, ASSIGNMENT_BATCH, collect_members(), BTreeMap, Budget, Catalog, Entry, FnMut (+10 more)
+Nodes (16): Command, a_subcommand_is_required_and_old_config_argument_is_removed(), binary(), build_info_does_not_require_a_subcommand_or_runtime(), every_command_requires_a_valid_deployment_before_starting_runtime(), Plan, Fn, Mode (+8 more)
 
 ### Community 192 - "externalApi.ts"
 Cohesion: 0.06
@@ -1186,8 +1179,8 @@ Cohesion: 0.15
 Nodes (19): check_references(), Error, ImageConfig, ImageService, PreparedImages, router(), Arc, Batch (+11 more)
 
 ### Community 194 - "src/document.rs"
-Cohesion: 0.10
-Nodes (40): BoxKind, Block, Cell, collect_inline_image_keys(), Heading, ImageElement, Inline, internal_address() (+32 more)
+Cohesion: 0.06
+Nodes (67): BoxKind, Block, Body, BoxKind, Cell, collect_inline_image_keys(), deserialize_color(), deserialize_metadata() (+59 more)
 
 ### Community 195 - "browsing/storage.rs"
 Cohesion: 0.16
@@ -1205,9 +1198,9 @@ Nodes (22): Auth, AuthConfig, Inner, lookup_user(), PreparedAuth, Arc, FnOnce, H
 Cohesion: 0.18
 Nodes (25): both_paths_conflicts_and_restoration(), changes(), commit(), config_path(), create(), detect_role(), edit_preserves_permissions_and_refuses_links(), existing() (+17 more)
 
-### Community 199 - ".project"
-Cohesion: 0.17
-Nodes (17): Budget, HopItem, Page, Reach, Catalog, Include, Item, Option (+9 more)
+### Community 199 - "Context"
+Cohesion: 0.09
+Nodes (35): Context, ASSIGNMENT_BATCH, collect_members(), BTreeMap, Budget, Catalog, Entry, FnMut (+27 more)
 
 ### Community 200 - "project"
 Cohesion: 0.13
@@ -1219,7 +1212,7 @@ Nodes (56): externalApiDefinition(), externalApiRequest(), fieldValue(), verifyE
 
 ### Community 202 - "formula.rs"
 Cohesion: 0.07
-Nodes (30): CountBytes, CYCLE, DEPTH, FAILED_NUMBER, Formula, Inputs, MAX_BYTES, MAX_DEPTH (+22 more)
+Nodes (29): CountBytes, CYCLE, DEPTH, FAILED_NUMBER, Formula, Inputs, MAX_BYTES, MAX_DEPTH (+21 more)
 
 ### Community 203 - "v8.rs"
 Cohesion: 0.21
@@ -1234,8 +1227,8 @@ Cohesion: 0.14
 Nodes (39): a_process_that_dies_after_exec_is_not_ready_without_https(), AUTHORITY, CARGO, command_errors_discard_child_output_and_preserve_the_original_failure(), CONTENT, CURL, deploy_rechecks_https_prerequisites_after_build_before_stop(), deployment_restores_a_previously_running_service_after_start_failure() (+31 more)
 
 ### Community 206 - "BuildInfo"
-Cohesion: 0.14
-Nodes (18): Build, build_info_requires_a_bounded_regular_file(), BuildInfo, Environment, GitInfo, Mode, only_current_builds_advertise_the_document_schema(), Layout (+10 more)
+Cohesion: 0.21
+Nodes (14): Build, build_info_requires_a_bounded_regular_file(), BuildInfo, Environment, Mode, only_current_builds_advertise_the_document_schema(), Layout, Option (+6 more)
 
 ### Community 207 - "TooltipLayer.tsx"
 Cohesion: 0.25
@@ -1253,16 +1246,16 @@ Nodes (13): Edge, Drag, dropAt(), edgeAt(), TabDragSurface(), cancel(), clear(),
 Cohesion: 0.15
 Nodes (12): ./tsconfig.json, compilerOptions, lib, noFallthroughCasesInSwitch, noImplicitOverride, noImplicitReturns, noUnusedLocals, noUnusedParameters (+4 more)
 
-### Community 211 - "NodeKey"
-Cohesion: 0.19
-Nodes (22): inline_key(), NodeKey, Batch, Content, Failure, formula_value(), Budget, Evaluation (+14 more)
+### Community 211 - ".resolve"
+Cohesion: 0.20
+Nodes (20): Batch, Content, Failure, formula_value(), Budget, Evaluation, FormulaResults, HashMap (+12 more)
 
 ### Community 212 - "transport/src/settings.rs"
 Cohesion: 0.17
 Nodes (16): Authority, Config, decode(), hint(), known_parent_hint(), located(), map_path(), Authority (+8 more)
 
 ### Community 213 - "node_search.rs"
-Cohesion: 0.19
+Cohesion: 0.18
 Nodes (21): Block, images_split_text_and_keep_node_keys_and_ruby_offsets(), Document, FnMut, FunctionRegion, Inline, Option, Vec (+13 more)
 
 ### Community 214 - "ImageLibrary.tsx"
@@ -1283,15 +1276,15 @@ Nodes (20): cached_depth_is_rechecked_and_failed_scans_are_retryable(), cached_f
 
 ### Community 218 - "tui.rs"
 Cohesion: 0.11
-Nodes (33): InputPolicy, allows_change(), bracketed_paste(), control(), draw_choices(), draw_controls(), draw_input(), draw_input_with_policy() (+25 more)
+Nodes (34): InputPolicy, allows_change(), bracketed_paste(), control(), draw_choices(), draw_controls(), draw_input(), draw_input_with_policy() (+26 more)
 
 ### Community 219 - "editor-tab.spec.ts"
 Cohesion: 0.31
 Nodes (7): editor(), hoverColors, mount(), previous(), selection(), selectText(), tab()
 
-### Community 220 - "GrantTarget"
-Cohesion: 0.06
-Nodes (68): audit(), CreateToken, is_token_id(), issue(), list(), list_revision_key(), ListTokens, not_found() (+60 more)
+### Community 220 - "integrations.rs"
+Cohesion: 0.10
+Nodes (39): is_token_id(), change_key(), Integration, Kind, detail(), list(), migrate(), Page (+31 more)
 
 ### Community 221 - "payload"
 Cohesion: 0.21
@@ -1303,15 +1296,15 @@ Nodes (33): absolute_url(), cache_age(), CALLBACK, Client, DEADLINE, decode_resp
 
 ### Community 223 - "portable.rs"
 Cohesion: 0.08
-Nodes (35): blocking(), BUSY, checked_batch(), Error, History, INVALID, LARGE, LEGACY (+27 more)
+Nodes (37): blocking(), BUSY, checked_batch(), Error, History, INVALID, key(), LARGE (+29 more)
 
 ### Community 224 - "resources.rs"
 Cohesion: 0.15
 Nodes (20): Authority, bad_params_missing_conflicting_and_oversized_images_are_distinct(), base64_budget_includes_the_restored_unsigned_id_and_wrapper(), expired_session_read_keeps_the_bearer_challenge(), Fixture, KEY, LIMIT, NODE (+12 more)
 
 ### Community 225 - "run"
-Cohesion: 0.06
-Nodes (33): Args, authorize(), listener_failure(), main(), Auth, Error, ExitCode, Layout (+25 more)
+Cohesion: 0.09
+Nodes (23): Args, authorize(), listener_failure(), main(), Auth, Error, ExitCode, Layout (+15 more)
 
 ### Community 226 - "document-links.spec.ts"
 Cohesion: 0.09
@@ -1322,8 +1315,8 @@ Cohesion: 0.20
 Nodes (13): apply_changes(), list_paths(), Path, DocumentMut, Item, Option, Result, Self (+5 more)
 
 ### Community 228 - "Fixture"
-Cohesion: 0.19
-Nodes (19): a_shared_source_does_not_expose_another_owner(), ACCOUNT, backfill_counts_only_visible_direct_uses(), body(), EXPORT, Fixture, pages_span_books_and_store_scan_boundaries(), rechecks_source_session_scope_and_version() (+11 more)
+Cohesion: 0.12
+Nodes (27): a_shared_source_does_not_expose_another_owner(), ACCOUNT, backfill_counts_only_visible_direct_uses(), body(), DuringScan, EXPORT, Fixture, pages_span_books_and_store_scan_boundaries() (+19 more)
 
 ### Community 229 - "images/src/tests.rs"
 Cohesion: 0.16
@@ -1341,9 +1334,9 @@ Nodes (20): dependencies, @codemirror/commands, @codemirror/lang-markdown, @code
 Cohesion: 0.13
 Nodes (17): Address, AsyncSmtpTransport, AuthConfig, build_smtp(), email_hint(), Mailer, Deref, From (+9 more)
 
-### Community 235 - "Upstream"
-Cohesion: 0.14
-Nodes (12): rpc(), Grant, HeaderMap, Map, Option, Request, Response, Result (+4 more)
+### Community 235 - "mcp/src/lib.rs"
+Cohesion: 0.05
+Nodes (39): failure(), read(), McpGrant, Option, Response, Result, rpc(), Grant (+31 more)
 
 ### Community 236 - "menu/tests.rs"
 Cohesion: 0.30
@@ -1358,16 +1351,16 @@ Cohesion: 0.16
 Nodes (18): Input, InputBody, MAX_BYTES, MAX_VISITS, Arc, Catalog, Document, HashMap (+10 more)
 
 ### Community 240 - "reference.rs"
-Cohesion: 0.12
-Nodes (20): Endpoint, MAX_BLOCK_KEYS, MAX_EXPORTS, Mode, optional_target(), OwnerCell, Reference, BTreeMap (+12 more)
+Cohesion: 0.07
+Nodes (35): append_records(), locator(), Occurrence, Catalog, Document, FnMut, Record, Result (+27 more)
 
 ### Community 241 - "Menu"
 Cohesion: 0.11
-Nodes (23): system_destination(), arguments(), Menu, Menu<'a>, Event, Field, Flow, Frame (+15 more)
+Nodes (24): system_destination(), arguments(), Menu, Menu<'a>, Event, Field, Flow, Frame (+16 more)
 
 ### Community 242 - "editor.rs"
 Cohesion: 0.10
-Nodes (35): boolean_label(), Confirmation, .OPTIONS, display_value(), draw_options(), draw_selection(), EditField, format_value() (+27 more)
+Nodes (34): boolean_label(), Confirmation, .OPTIONS, display_value(), draw_options(), draw_selection(), EditField, format_value() (+26 more)
 
 ### Community 243 - "proximity.rs"
 Cohesion: 0.14
@@ -1386,32 +1379,32 @@ Cohesion: 0.18
 Nodes (19): a_cached_cycle_counts_both_cells_from_either_entry(), cached_depth_is_checked_at_first_second_or_end_as_needed(), CYCLE, DEPTH, DUPLICATE, evaluate(), failed_search_retains_dependency_depth_when_reused(), formula() (+11 more)
 
 ### Community 247 - "Selection<T>"
-Cohesion: 0.18
-Nodes (9): moved_index(), Frame, Into, KeyCode, Self, T, Vec, Selection (+1 more)
+Cohesion: 0.14
+Nodes (13): move_choice(), KeyCode, T, reordering_actions_never_changes_the_selected_meaning(), moved_index(), Frame, Into, KeyCode (+5 more)
 
 ### Community 248 - "Handler"
-Cohesion: 0.08
-Nodes (30): CallToolRequestParams, CallToolResponse, Handler, http_config(), Operation, PROTOCOLS, respond(), Cow (+22 more)
+Cohesion: 0.06
+Nodes (48): CallToolRequestParams, CallToolResponse, deliver(), drain(), EFFECT_WINDOW, lane(), LEASE_SECONDS, now_ms() (+40 more)
 
 ### Community 249 - "ColorPickerWidget.tsx"
 Cohesion: 0.33
 Nodes (6): colorCandidate(), standardColorPalette, ColorPalette, ColorPickerProps, ColorPickerWidget(), swatchMoves
 
 ### Community 250 - "Preview"
-Cohesion: 0.12
-Nodes (29): Action, compare(), Decision, inherit_metadata(), Options, Preview, PreviewItem, remap_bodies() (+21 more)
+Cohesion: 0.11
+Nodes (32): Action, compare(), Decision, inherit_metadata(), Options, Preview, PreviewItem, remap_bodies() (+24 more)
 
-### Community 251 - "reading.rs"
-Cohesion: 0.20
-Nodes (13): BufferedImage, ImageData, ImageService, AsRef, Batch, Bytes, Debug, Formatter (+5 more)
+### Community 251 - "ImageReadError"
+Cohesion: 0.30
+Nodes (9): Self, ImageReadError, ImageService, Batch, Error, Option, Record, Result (+1 more)
 
 ### Community 252 - "bundle.rs"
 Cohesion: 0.18
 Nodes (22): add_files(), allowed(), BUFFER, check_embedded(), check_metadata(), copy_hash(), finds_embedded_data_crossing_a_chunk_boundary(), import() (+14 more)
 
 ### Community 253 - "auth/src/external.rs"
-Cohesion: 0.09
-Nodes (40): Auth, cookies(), Grant, grant_key(), Lookup, lookup_key(), migrate_owner(), owned_grant() (+32 more)
+Cohesion: 0.08
+Nodes (48): Auth, cookies(), Grant, grant_key(), Lookup, lookup_key(), audit(), CreateToken (+40 more)
 
 ### Community 254 - "setup"
 Cohesion: 0.60
@@ -1433,9 +1426,9 @@ Nodes (24): decode(), decoded_parents_scopes_and_tag_assignments(), edit(), enco
 Cohesion: 0.19
 Nodes (14): inspect(), Issuance, issue_internal(), Purpose, Decision, Inspection, Option, Path (+6 more)
 
-### Community 259 - "verify_external_api/tests.rs"
-Cohesion: 0.14
-Nodes (14): Error, safe_argument_error(), body(), checks_annotated_revision_and_content_without_echoing_it(), checks_named_ssdf_and_compares_exports_to_the_document(), cli_and_remote_errors_omit_untrusted_values(), DOCUMENT_KEY, entry() (+6 more)
+### Community 259 - "reference_cost.rs"
+Cohesion: 0.21
+Nodes (15): expand(), id(), main(), median(), originals(), ROOT, Row, Arc (+7 more)
 
 ### Community 260 - "tests_portable.rs"
 Cohesion: 0.19
@@ -1445,9 +1438,9 @@ Nodes (19): apply(), duplicate_without_a_base_needs_a_choice_and_copy_reserves_i
 Cohesion: 0.10
 Nodes (32): Provenance, contains_inputs(), destination(), Diagnostic, Discovery, Display, FormulaFailure, has_inline() (+24 more)
 
-### Community 262 - "key"
-Cohesion: 0.18
-Nodes (20): key(), Matches, Names, place(), Placement, BTreeMap, BTreeSet, Catalog (+12 more)
+### Community 262 - "place"
+Cohesion: 0.20
+Nodes (18): Matches, Names, place(), Placement, BTreeMap, BTreeSet, Catalog, Decision (+10 more)
 
 ### Community 263 - "Layout"
 Cohesion: 0.19
@@ -1493,9 +1486,9 @@ Nodes (7): CRASH_AFTER_EFFECT, delivery_worker(), restart(), Path, Result, run_w
 Cohesion: 0.15
 Nodes (16): check_identity(), check_trust_path(), dedicated_roots_skip_system_trust_permissions(), Layout, Fn, Layout, Mode, Option (+8 more)
 
-### Community 275 - "Report"
-Cohesion: 0.22
-Nodes (17): config(), environment(), inspect(), Report, AsRef, Inspection, Option, Path (+9 more)
+### Community 275 - "checks.rs"
+Cohesion: 0.21
+Nodes (15): config(), environment(), inspect(), AsRef, Inspection, Option, Path, Result (+7 more)
 
 ### Community 277 - "provide"
 Cohesion: 0.05
@@ -1522,8 +1515,8 @@ Cohesion: 0.13
 Nodes (18): Decision, review_text(), Field, Form, Kind, Review, Revision, BTreeMap (+10 more)
 
 ### Community 283 - ".record"
-Cohesion: 0.13
-Nodes (21): Content, same_body(), same_metadata(), Changes, Changes<'a>, Batch, BTreeMap, BTreeSet (+13 more)
+Cohesion: 0.16
+Nodes (18): Changes, Changes<'a>, Batch, BTreeMap, BTreeSet, Catalog, Content, Entry (+10 more)
 
 ### Community 284 - "Manifest"
 Cohesion: 0.28
@@ -1534,8 +1527,8 @@ Cohesion: 0.18
 Nodes (12): HashMap, Option, Slot, Run<'a>, Scan, Summaries, Summary, Run<'_> (+4 more)
 
 ### Community 286 - "display.rs"
-Cohesion: 0.17
-Nodes (10): config_error(), confirmable_input(), env_character(), HIDDEN, label(), path(), path_error(), Error (+2 more)
+Cohesion: 0.20
+Nodes (6): confirmable_input(), env_character(), HIDDEN, label(), visible_input(), visible_text()
 
 ### Community 289 - "tests/resolution.rs"
 Cohesion: 0.09
@@ -1546,8 +1539,8 @@ Cohesion: 0.37
 Nodes (11): applies_and_checks_every_permission_class(), chmod(), clears_inherited_group_and_setgid(), create(), permission_change_uses_the_opened_inode(), rejects_links_and_special_files(), rejects_paths_outside_the_selected_layout(), Path (+3 more)
 
 ### Community 291 - "editor/tests.rs"
-Cohesion: 0.11
-Nodes (49): authority_draft(), boolean_choice_socket_removal(), confirm(), conflict_can_choose_either_value_or_input(), credentials_are_filtered_for_all_environment_fields(), ctrl(), dynamic_rows_follow_keys_and_do_not_chain_deletions(), editing_a_marker_cannot_unmask_the_rest_of_a_secret() (+41 more)
+Cohesion: 0.17
+Nodes (39): authority_draft(), boolean_choice_socket_removal(), confirm(), conflict_can_choose_either_value_or_input(), credentials_are_filtered_for_all_environment_fields(), ctrl(), dynamic_rows_follow_keys_and_do_not_chain_deletions(), editing_a_marker_cannot_unmask_the_rest_of_a_secret() (+31 more)
 
 ### Community 292 - "redirect_overview"
 Cohesion: 0.31
@@ -1557,9 +1550,9 @@ Nodes (9): patch_destinations(), redirect_overview(), remap_overview_links(), BT
 Cohesion: 0.21
 Nodes (9): IntegrationOptions(), disconnect(), refresh(), revoke(), toggle(), refKey(), marginPoint(), outside() (+1 more)
 
-### Community 294 - "grid_target/tests.rs"
-Cohesion: 0.22
-Nodes (19): clips_shared_dummy_runs_and_keeps_original_keys_and_formulas(), dummy(), enforces_area_limit_even_for_compressed_rows(), follows_moves_and_whole_rows_but_rejects_interior_edits(), formula(), id(), merged(), plain() (+11 more)
+### Community 294 - "FakeForm"
+Cohesion: 0.19
+Nodes (10): FakeForm, rejected_paste_does_not_change_visible_or_retained_input(), Field, Kind, Result, Revision, State, Tab (+2 more)
 
 ### Community 295 - "update.rs"
 Cohesion: 0.12
@@ -1586,8 +1579,8 @@ Cohesion: 0.24
 Nodes (14): keep_nested_installations_and_settings_on_rebuild(), MARKER, MARKER_TEXT, one_failed_restore_does_not_prevent_other_restores(), Output, outside_build_output(), overlaps(), Fn (+6 more)
 
 ### Community 301 - ".add"
-Cohesion: 0.13
-Nodes (28): ACCOUNT, body(), budget_charges_only_visible_titles_and_bodies(), checks_skip_bodies_and_bind_to_the_session(), deletion_and_foreign_keys_look_like_misses(), DuringRead, expired_and_write_only_credentials_are_rejected(), Fixture (+20 more)
+Cohesion: 0.21
+Nodes (20): ACCOUNT, body(), budget_charges_only_visible_titles_and_bodies(), checks_skip_bodies_and_bind_to_the_session(), deletion_and_foreign_keys_look_like_misses(), expired_and_write_only_credentials_are_rejected(), Fixture, pack() (+12 more)
 
 ### Community 302 - "config/src/tests.rs"
 Cohesion: 0.21
@@ -1606,16 +1599,16 @@ Cohesion: 0.18
 Nodes (17): check_migrated_family_revocation(), disconnect(), LIST, manage(), migrated_integration_revocation_wins_over_refresh_and_redeemed_code(), owner_can_reach_every_connection_across_pages(), owner_disconnect_requires_a_live_session_origin_and_csrf(), postgres_migrated_oauth_family_revocation() (+9 more)
 
 ### Community 306 - "Transfer"
-Cohesion: 0.16
-Nodes (18): WorkingVersion, Ids, Library<'_>, ApiError, Batch, BTreeMap, Entry, EntryRow (+10 more)
+Cohesion: 0.11
+Nodes (27): WorkingVersion, Ids, Library<'_>, ApiError, Batch, BTreeMap, Entry, EntryRow (+19 more)
 
 ### Community 307 - "signature/files.rs"
 Cohesion: 0.34
 Nodes (14): check_roots(), is_dir(), is_file(), metadata(), open(), read(), read_limited(), require_file() (+6 more)
 
-### Community 308 - "Command"
-Cohesion: 0.22
-Nodes (18): Command, a_subcommand_is_required_and_old_config_argument_is_removed(), binary(), build_info_does_not_require_a_subcommand_or_runtime(), every_command_requires_a_valid_deployment_before_starting_runtime(), build_servers(), native_options(), read_artifacts() (+10 more)
+### Community 308 - "build_servers"
+Cohesion: 0.33
+Nodes (13): build_servers(), native_options(), read_artifacts(), BTreeMap, BufRead, Path, PathBuf, Result (+5 more)
 
 ### Community 309 - "Installed"
 Cohesion: 0.35
@@ -1633,9 +1626,9 @@ Nodes (16): Bodies, Bodies<'a>, Body, Arc, Catalog, Document, EntryRow, HashMap 
 Cohesion: 0.20
 Nodes (11): Mapped, normalize(), Item, Iterator, Option, Result, Self, Vec (+3 more)
 
-### Community 313 - "stage_with"
-Cohesion: 0.16
-Nodes (25): check_dist(), copy_tree(), create_private_dir(), ISOLATED_TARGET, PROTECTED_WORKSPACE_DIRS, Path, PathBuf, Result (+17 more)
+### Community 313 - "build.rs"
+Cohesion: 0.32
+Nodes (14): check_dist(), copy_tree(), create_private_dir(), ISOLATED_TARGET, PROTECTED_WORKSPACE_DIRS, Path, PathBuf, Result (+6 more)
 
 ### Community 314 - "checks/systemd.rs"
 Cohesion: 0.18
@@ -1649,9 +1642,9 @@ Nodes (22): assert_env_warnings(), AUTHORITY, config_checks_both_original_files_
 Cohesion: 0.31
 Nodes (13): fake_web(), fixture(), git(), Path, Result, Role, TempDir, run() (+5 more)
 
-### Community 317 - "codec.rs"
-Cohesion: 0.22
-Nodes (14): HEADER, Image, MAGIC, mark_linked_tags(), Record, Entry, HashSet, Item (+6 more)
+### Community 317 - "run"
+Cohesion: 0.17
+Nodes (10): main(), open_handles(), router(), ExitCode, Layout, Result, run(), CONTENT (+2 more)
 
 ### Community 318 - "query"
 Cohesion: 0.11
@@ -1666,8 +1659,8 @@ Cohesion: 0.18
 Nodes (17): cancel(), read(), receive(), Received, Arc, Entry, Json, Owner (+9 more)
 
 ### Community 321 - "table_function_cost.rs"
-Cohesion: 0.22
-Nodes (14): formula(), input(), main(), median(), merged(), queries(), Document, Fn (+6 more)
+Cohesion: 0.26
+Nodes (13): formula(), input(), main(), median(), merged(), queries(), Document, Fn (+5 more)
 
 ### Community 322 - "v11_tests.rs"
 Cohesion: 0.23
@@ -1678,24 +1671,24 @@ Cohesion: 0.16
 Nodes (10): App(), DocNav(), DocNavProps, workshopAssetUrls, WorkshopDocuments, useWorkshopSource(), PageFooter(), PageFooterProps (+2 more)
 
 ### Community 324 - ".collect"
-Cohesion: 0.35
-Nodes (10): command_output(), git_info(), host_target(), Provenance, Path, Plan, Result, Role (+2 more)
+Cohesion: 0.32
+Nodes (11): GitInfo, command_output(), git_info(), host_target(), Provenance, Path, Plan, Result (+3 more)
 
 ### Community 325 - ".check_paths"
 Cohesion: 0.29
 Nodes (10): check_file(), check_managed_file(), fixture(), preflight_hides_the_root_in_parser_and_artifact_errors(), preflight_masks_only_the_display_of_tls_paths(), Preview, Layout, Path (+2 more)
 
 ### Community 326 - "Editor"
-Cohesion: 0.20
-Nodes (11): Editor, Editor<'a>, Notice, Decision, Event, KeyEvent, Option, Tab (+3 more)
+Cohesion: 0.22
+Nodes (10): Editor, Editor<'a>, Decision, Event, KeyEvent, Option, Tab, View (+2 more)
 
 ### Community 327 - "transport/src/lib.rs"
 Cohesion: 0.40
 Nodes (5): relative(), Path, PathBuf, Result, s3_endpoint()
 
 ### Community 328 - "WindowWidget.tsx"
-Cohesion: 0.10
-Nodes (24): EditorTagField(), editorTagOptions(), scopeLabels, searchTags(), TagPicker(), TagSearchRequest, TagSearchResult, floatingWindows (+16 more)
+Cohesion: 0.15
+Nodes (17): floatingWindows, moves, place(), Point, raise(), removeFloating(), WindowFrame(), activate() (+9 more)
 
 ### Community 329 - ".new"
 Cohesion: 0.29
@@ -1725,9 +1718,9 @@ Nodes (6): config_cli_respects_layout_roles_and_noninteractive_use(), diagnostic
 Cohesion: 0.26
 Nodes (10): merge(), Order, BTreeMap, BTreeSet, FnOnce, Self, Vec, Sequence (+2 more)
 
-### Community 336 - "NoDns"
-Cohesion: 0.40
-Nodes (4): NoDns, Name, Resolve, Resolving
+### Community 336 - "auth_gateway.rs"
+Cohesion: 0.20
+Nodes (9): classify(), diagnose(), HEADER, NoDns, Error, Name, Resolve, Resolving (+1 more)
 
 ### Community 337 - "draftStore.ts"
 Cohesion: 0.19
@@ -1749,9 +1742,9 @@ Nodes (11): competing_consumers(), Memory, restart(), Batch, BTreeMap, Mutex, Op
 Cohesion: 0.13
 Nodes (29): CHECK_CONNECTION, CONNECT, decode_key(), encode_key(), format_failure(), FORMAT_VERSION, GET, initialization_failure() (+21 more)
 
-### Community 343 - "unpack"
-Cohesion: 0.07
-Nodes (47): expand(), id(), main(), median(), originals(), ROOT, Row, Arc (+39 more)
+### Community 343 - "body_function_contract.rs"
+Cohesion: 0.13
+Nodes (25): body_function_wire_rejects_invalid_locations_and_durable_keys(), consumer(), definitions_survive_reorder_rename_edit_and_reopen(), explicit_exports_materialize_only_one_typed_result(), EXPORT, export_identity_is_not_rebound_by_name_or_reader_request(), fixture(), function_is_one_leaf_and_a_real_node_in_source_search_and_export() (+17 more)
 
 ### Community 344 - "linked_projection.rs"
 Cohesion: 0.24
@@ -1765,49 +1758,49 @@ Nodes (71): CellFormulaDialog(), AggregatePicker(), pick(), blank, blankPosition
 Cohesion: 0.23
 Nodes (10): Hit, Indexes, Line, Matches, Axis, HashMap, Option, Search (+2 more)
 
-### Community 347 - "Drop"
-Cohesion: 0.21
-Nodes (10): Fixture, postgres_delegation_management_across_issuers(), Auth, Option, PathBuf, Self, SharedStore, User (+2 more)
+### Community 347 - "BrowseSession"
+Cohesion: 0.24
+Nodes (13): Vec, SessionList, Vec, SessionList, BrowsePosition, BrowseSession, BrowseSnippet, CursorAction (+5 more)
 
 ### Community 348 - "Field"
 Cohesion: 0.31
 Nodes (3): Field, Job, Page
 
-### Community 349 - "asset"
-Cohesion: 0.24
-Nodes (10): asset(), router(), Arc, Method, Option, Path, Response, Result (+2 more)
+### Community 349 - "fs.rs"
+Cohesion: 0.13
+Nodes (14): asset(), router(), Arc, Method, Option, Path, Response, Result (+6 more)
 
 ### Community 350 - "Store"
 Cohesion: 0.23
 Nodes (13): Batch, Future, Option, Output, Record, Result, Send, SharedStore (+5 more)
 
-### Community 351 - "Probe"
-Cohesion: 0.26
-Nodes (9): Probe, AtomicUsize, Batch, Mutex, Option, Record, Result, SharedStore (+1 more)
+### Community 351 - "DuringRead"
+Cohesion: 0.31
+Nodes (8): DuringRead, Batch, Mutex, Option, Record, Result, SharedStore, Vec
 
 ### Community 352 - "Authority"
 Cohesion: 0.15
 Nodes (14): Authority, credential(), Arc, AtomicBool, AtomicUsize, HeaderMap, Mutex, Option (+6 more)
 
-### Community 353 - "visit"
-Cohesion: 0.17
-Nodes (15): append_records(), locator(), Occurrence, Catalog, Document, FnMut, Record, Result (+7 more)
+### Community 353 - "reading.rs"
+Cohesion: 0.27
+Nodes (7): BufferedImage, ImageData, AsRef, Bytes, Debug, Formatter, OwnedSemaphorePermit
 
 ### Community 354 - "Scroll"
-Cohesion: 0.24
-Nodes (8): Color, Cell, Frame, KeyCode, Vec, Scroll, width(), wrap_rows()
+Cohesion: 0.25
+Nodes (6): Color, Notice, Cell, Frame, KeyCode, Scroll
 
-### Community 355 - "limited_vec"
-Cohesion: 0.17
-Nodes (11): limited_vec(), LimitExceeded, Manifest, D, Display, Error, Formatter, Image (+3 more)
+### Community 355 - "generate_ed25519"
+Cohesion: 0.46
+Nodes (7): generate_ed25519(), mismatched_pair_is_rejected(), PRIVATE, PUBLIC, Path, Result, verify_pair()
 
 ### Community 356 - ".call"
 Cohesion: 0.31
 Nodes (8): between(), decision(), image_scope_requires_document_read_and_is_audience_bound(), legacy_oauth_code_and_indexed_grant_cannot_gain_image_scope(), mcp_grants_are_read_only_and_audience_bound(), metadata_login_consent_and_session_binding(), Option, StatusCode
 
-### Community 357 - "DuringScan"
-Cohesion: 0.29
-Nodes (8): DuringScan, Batch, Mutex, Option, Record, Result, SharedStore, Vec
+### Community 357 - "item"
+Cohesion: 0.40
+Nodes (5): blocks(), item(), Block, Inline, Vec
 
 ### Community 358 - "basis"
 Cohesion: 0.35
@@ -1817,17 +1810,9 @@ Nodes (14): basis(), clip(), find_parent(), flatten(), Leaf, resolve(), Block, I
 Cohesion: 0.33
 Nodes (6): BUDGET, changes(), MAX_BYTES, MAX_CHARS, Change, Vec
 
-### Community 360 - ".new"
-Cohesion: 0.21
-Nodes (9): Cursor, direct_query_round_trips_a_v1_cursor(), Include, Option, ReadError, Relation, Result, Self (+1 more)
-
 ### Community 361 - "range_target/tests.rs"
 Cohesion: 0.28
 Nodes (15): basis_tracks_keys_and_only_partial_text(), DOC, key(), paragraph(), persisted_basis_for_a_cut_within_one_leaf(), range(), regular_cell_in_nested_section(), reject() (+7 more)
-
-### Community 362 - "validate/tests.rs"
-Cohesion: 0.28
-Nodes (12): accepted_formats_require_matching_signatures_and_a_complete_decode(), apng(), apng_decodes_later_frames(), apng_vision_uses_animation_frame_instead_of_poster(), dimension_limits_apply_before_decoding(), gif_animation(), gif_checks_frame_count_and_canvas_work(), ImageFormat (+4 more)
 
 ### Community 363 - "v14_refs.rs"
 Cohesion: 0.31
@@ -1838,8 +1823,8 @@ Cohesion: 0.33
 Nodes (8): all_rectangles_in_a_sparse_table_agree_for_every_stat(), cell(), compare(), dummy(), each_search_line_agrees_before_and_after_finishing_the_index(), inputs(), Json, Vec
 
 ### Community 365 - "content/src/mcp/tests.rs"
-Cohesion: 0.20
-Nodes (15): annotated_inputs_are_exclusive_to_body_reads(), annotated_provenance_is_exclusive_to_resolved_documents(), annotated_result_preserves_metadata_and_links_each_available_insertion_once(), capabilities_and_target_schemas_follow_the_grant(), domain_failures_and_encoded_output_limit_are_tool_errors(), index_contains_navigable_markdown_and_the_full_machine_page(), mixed_listings_keep_machine_json_and_escape_authored_text(), mixed_prose_has_the_requested_identifiers_and_markdown() (+7 more)
+Cohesion: 0.11
+Nodes (25): annotated_inputs_are_exclusive_to_body_reads(), annotated_provenance_is_exclusive_to_resolved_documents(), annotated_result_preserves_metadata_and_links_each_available_insertion_once(), capabilities_and_target_schemas_follow_the_grant(), domain_failures_and_encoded_output_limit_are_tool_errors(), index_contains_navigable_markdown_and_the_full_machine_page(), mixed_listings_keep_machine_json_and_escape_authored_text(), mixed_prose_has_the_requested_identifiers_and_markdown() (+17 more)
 
 ### Community 366 - "target.rs"
 Cohesion: 0.27
@@ -1872,10 +1857,6 @@ Nodes (11): annotated(), Annotations, Document, Inline, Option, Result, Selectio
 ### Community 373 - "tests/overview.rs"
 Cohesion: 0.15
 Nodes (8): legacy_overview(), href_visitor_includes_rendered_reader_urls_and_autolinks(), legacy_text_is_readable_and_remains_literal(), long_destinations_count_only_the_label_up_to_the_source_byte_limit(), NEW, OLD, only_rendered_internal_links_are_visited(), stored_oversized_legacy_overview_is_readable_and_searchable_in_full()
-
-### Community 374 - ".new"
-Cohesion: 0.22
-Nodes (9): bearer(), public_base(), read_token(), HeaderValue, Path, Self, Url, credentials_are_accepted_only_as_sensitive_headers() (+1 more)
 
 ### Community 375 - "FunctionOutput"
 Cohesion: 0.15
@@ -1921,9 +1902,9 @@ Nodes (3): body, images, small
 Cohesion: 0.34
 Nodes (14): failed_inputs_are_cached_and_never_become_lookup_misses(), fixture(), formula(), key(), named_rows_and_covered_positions_share_the_merged_owner(), preview_keeps_the_original_version_and_output_budget(), projections_search_and_statistics_use_expanded_values(), reentering_the_document_follows_only_the_referenced_formula() (+6 more)
 
-### Community 389 - "ImageReadError"
-Cohesion: 0.17
-Nodes (17): Self, ImageReadError, Error, credential(), ensure_directory(), ensure_size(), Arc, Body (+9 more)
+### Community 389 - "Storage"
+Cohesion: 0.23
+Nodes (13): credential(), ensure_directory(), ensure_size(), Arc, Body, Bytes, Path, Result (+5 more)
 
 ### Community 390 - "Fixture"
 Cohesion: 0.29
@@ -1941,9 +1922,9 @@ Nodes (4): Budget, Serialize, Write, Sized
 Cohesion: 0.31
 Nodes (9): authOptions(), apiMessages, errorMessage(), unavailableMessage(), upstreamMessages, createOptionsLoader(), cancel(), loadOptions() (+1 more)
 
-### Community 394 - "editor"
-Cohesion: 0.33
-Nodes (6): editor(), key(), position(), select(), enterEvent(), txt()
+### Community 394 - "editor/schema.ts"
+Cohesion: 0.04
+Nodes (78): prosemirror-history, textWithBreaks(), editorClipboardGuard, editorInputPlugin, FormatRequest, FormatDialog(), Props, RubyForm() (+70 more)
 
 ### Community 395 - "inline-images.spec.ts"
 Cohesion: 0.25
@@ -1969,10 +1950,6 @@ Nodes (24): ControlFlow, export_inline_text(), render_text(), Inline, Node, Opti
 Cohesion: 0.29
 Nodes (7): devDependencies, @playwright/test, @types/node, @types/react, @types/react-dom, typescript, vite
 
-### Community 401 - ".response"
-Cohesion: 0.22
-Nodes (9): api_error(), Builder, Response, StatusCode, upstream_response(), HeaderMap, Option, Uri (+1 more)
-
 ### Community 402 - "preserve_markdown_link"
 Cohesion: 0.67
 Nodes (3): preserve_markdown_link(), Arena, Node
@@ -1992,10 +1969,6 @@ Nodes (5): D, Deserialize, Error, Self, WriteBody
 ### Community 406 - "FileDraft"
 Cohesion: 0.33
 Nodes (5): FileDraft, Option, Path, Source, StorageLabels
-
-### Community 407 - "LibraryResult"
-Cohesion: 0.33
-Nodes (9): DeletedItem, LibraryCommand, LibraryResult, Entry, Option, Vec, Workshop, TransferMode (+1 more)
 
 ### Community 409 - "ReadLog"
 Cohesion: 0.24
@@ -2018,8 +1991,8 @@ Cohesion: 0.70
 Nodes (5): findParent(), match(), visit(), Layout, append()
 
 ### Community 415 - "reader-wysiwyg-v7.test.ts"
-Cohesion: 0.13
-Nodes (22): LinkOutline(), focusRow(), handleKey(), rowId(), select(), toggle(), collectHeading(), linkOutlineHeadings() (+14 more)
+Cohesion: 0.12
+Nodes (25): LinkOutline(), focusRow(), handleKey(), rowId(), select(), toggle(), collectHeading(), linkOutlineHeadings() (+17 more)
 
 ### Community 416 - "Action"
 Cohesion: 0.67
@@ -2033,10 +2006,6 @@ Nodes (3): Role, .ALL, Self
 Cohesion: 0.25
 Nodes (7): Pinned, pinned_dns_never_falls_back_to_a_second_lookup(), Name, Resolve, Resolving, SocketAddr, Vec
 
-### Community 420 - "rangePickerText"
-Cohesion: 0.47
-Nodes (9): rangePickerText(), add(), append(), atom(), boundary(), convert(), flushText(), toDisplay() (+1 more)
-
 ### Community 421 - ".analyze"
 Cohesion: 0.50
 Nodes (3): BadAnalyzer, Result, Vec
@@ -2044,10 +2013,6 @@ Nodes (3): BadAnalyzer, Result, Vec
 ### Community 422 - "path"
 Cohesion: 0.43
 Nodes (6): corrupt_dependency_is_an_internal_failure(), dependency_charges_json_and_expansion_before_sending_any_body(), dependency_checks_scope_and_does_not_refetch_after_drift(), path(), Entry, Router
-
-### Community 423 - "BOOK"
-Cohesion: 0.67
-Nodes (3): BOOK, OTHER_BOOK, Uuid
 
 ### Community 426 - "Q: # 残りの未実装機能について"
 Cohesion: 0.40
@@ -2076,11 +2041,11 @@ Nodes (4): Answer, Outcome, Q: 本文関数の追加に当たっての調査。�
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `String` connect `String` to `StartupError`, `user`, `Result`, `content/src/external/browsing.rs`, `configure`, `relations`, `signature/tests.rs`, `router.rs`, `oauth/tests.rs`, `parse_key`, `documents/src/external.rs`, `external/operations.rs`, `.body`, `ExternalAccess`, `ssdf/tests/contract.rs`, `content/src/external/tests.rs`, `read`, `merge/tests.rs`, `.execute`, `src/overview.rs`, `Result`, `Parser<'s>`, `.new`, `Mcp`, `owner_key`, `Result`, `mutations.rs`, `SearchRequest`, `RpcError`, `delegations.rs`, `Uuid`, `TlsFile`, `DocumentHooks`, `src/search.rs`, `tests_move_entries.rs`, `auth/src/tests.rs`, `index.rs`, `AuthorityAccess`, `Group`, `writer_app`, `wasm.rs`, `Wizard`, `Term`, `records.rs`, `content/src/external/navigation.rs`, `move_page`, `documents/src/external/tests.rs`, `Result`, `Spec`, `.new`, `certs.rs`, `SearchDocument`, `tests/search.rs`, `delivery.rs`, `Resolver`, `content/src/search_dictionary.rs`, `absolute_root`, `member`, `draft/tests.rs`, `HandleStore`, `src/plan.rs`, `relevance.rs`, `xtask/src/config.rs`, `validate.rs`, `search_cache.rs`, `authority/src/config.rs`, `content/src/main.rs`, `encode`, `image`, `DocumentState`, `.inlines`, `tokens.rs`, `ssdf/src/external.rs`, `projection.rs`, `move_entries`, `ssdf/src/external/annotated.rs`, `external_read_router`, `envelope.rs`, `ImageVariant`, `content/src/external.rs`, `Render<'a>`, `.new`, `bind_failure`, `.new`, `images/src/api.rs`, `tests/external.rs`, `tree.rs`, `verify_external_api.rs`, `Result`, `oauth.rs`, `Check`, `document/external.rs`, `decode`, `query`, `reference_health/tests.rs`, `mutate`, `BrowseSession`, `Catalog`, `seed.rs`, `document/table.rs`, `.snippet`, `auth.rs`, `lindera/src/lib.rs`, `authority/src/mcp/tests.rs`, `query`, `ImageService`, `src/document.rs`, `browsing/storage.rs`, `AssetPlan`, `auth/src/lib.rs`, `Result`, `.project`, `project`, `formula.rs`, `src/preview.rs`, `preview_startup.rs`, `BuildInfo`, `NodeKey`, `transport/src/settings.rs`, `node_search.rs`, `reference_health.rs`, `content/src/external/browsing/tests.rs`, `tui.rs`, `GrantTarget`, `cimd.rs`, `portable.rs`, `resources.rs`, `Path`, `Fixture`, `collect`, `Mailer`, `Upstream`, `menu/tests.rs`, `StorageConfig`, `Uuid`, `reference.rs`, `Menu`, `editor.rs`, `proximity.rs`, `Sessions`, `Handler`, `Preview`, `reading.rs`, `bundle.rs`, `auth/src/external.rs`, `Issuance`, `tests_portable.rs`, `document/resolution.rs`, `key`, `Layout`, `authority/src/startup_tests.rs`, `Apply`, `TlsOptions`, `Report`, `provide`, `Choices`, `represent`, `parser.rs`, `BrowserSource`, `Form`, `Manifest`, `display.rs`, `tests/resolution.rs`, `editor/tests.rs`, `redirect_overview`, `grid_target/tests.rs`, `.expand`, `.register`, `.add`, `BrowserTest`, `Transfer`, `Command`, `Results`, `words`, `checks/systemd.rs`, `checks/tests.rs`, `compile/tests.rs`, `codec.rs`, `query`, `receive`, `table_function_cost.rs`, `v11_tests.rs`, `.collect`, `.check_paths`, `Editor`, `.new`, `image.rs`, `Archive`, `standalone`, `Memory`, `postgres/src/lib.rs`, `linked_projection.rs`, `asset`, `Store`, `Probe`, `Authority`, `visit`, `Scroll`, `.call`, `basis`, `.new`, `range_target/tests.rs`, `v14_refs.rs`, `differential_tests.rs`, `target.rs`, `Inspection`, `source`, `Annotations`, `tests/overview.rs`, `.new`, `FunctionOutput`, `Recorded`, `.table`, `ImageReadError`, `walk`, `plain_text.rs`, `FileDraft`, `LibraryResult`, `ReadLog`, `Clients`, `Action`, `Role`, `.analyze`, `path`?**
+- **Why does `String` connect `String` to `StartupError`, `user`, `Result`, `content/src/external/browsing.rs`, `configure`, `relations`, `signature/tests.rs`, `router.rs`, `oauth/tests.rs`, `parse_key`, `documents/src/external.rs`, `external/operations.rs`, `.body`, `ExternalAccess`, `ssdf/tests/contract.rs`, `content/src/external/tests.rs`, `read`, `merge/tests.rs`, `.execute`, `src/overview.rs`, `records.rs`, `Parser<'s>`, `.new`, `Mcp`, `owner_key`, `HeadingLevel`, `mutations.rs`, `SearchRequest`, `RpcError`, `delegations.rs`, `Uuid`, `TlsFile`, `DocumentHooks`, `DocumentState`, `tests_move_entries.rs`, `auth/src/tests.rs`, `index.rs`, `AuthorityAccess`, `.apply`, `Group`, `writer_app`, `wasm.rs`, `Wizard`, `Term`, `insert`, `content/src/external/navigation.rs`, `move_page`, `documents/src/external/tests.rs`, `stage_internal`, `Spec`, `.new`, `Report`, `SearchDocument`, `tests/search.rs`, `revoke`, `Resolver`, `content/src/search_dictionary.rs`, `absolute_root`, `member`, `draft/tests.rs`, `HandleStore`, `src/plan.rs`, `relevance.rs`, `xtask/src/config.rs`, `validate.rs`, `search_cache.rs`, `authority/src/config.rs`, `content/src/main.rs`, `authority.rs`, `image`, `DictionaryAnalyzer`, `.inlines`, `tokens.rs`, `functions.rs`, `ssdf/src/external.rs`, `projection.rs`, `move_entries`, `ssdf/src/external/annotated.rs`, `external_read_router`, `envelope.rs`, `ImageVariant`, `content/src/external.rs`, `tests/images.rs`, `NodeKey`, `.new`, `bind_failure`, `.new`, `images/src/api.rs`, `tests/external.rs`, `tree.rs`, `verify_external_api.rs`, `codec.rs`, `decide`, `Check`, `document/external.rs`, `decode`, `query`, `reference_health/tests.rs`, `mutate`, `move_cursor`, `Catalog`, `seed.rs`, `document/table.rs`, `.snippet`, `auth.rs`, `lindera/src/lib.rs`, `authority/src/mcp/tests.rs`, `query`, `Command`, `ImageService`, `src/document.rs`, `browsing/storage.rs`, `AssetPlan`, `auth/src/lib.rs`, `Result`, `Context`, `project`, `formula.rs`, `src/preview.rs`, `preview_startup.rs`, `BuildInfo`, `.resolve`, `transport/src/settings.rs`, `node_search.rs`, `reference_health.rs`, `content/src/external/browsing/tests.rs`, `tui.rs`, `integrations.rs`, `cimd.rs`, `portable.rs`, `resources.rs`, `Path`, `Fixture`, `collect`, `Mailer`, `mcp/src/lib.rs`, `menu/tests.rs`, `StorageConfig`, `Uuid`, `reference.rs`, `Menu`, `editor.rs`, `proximity.rs`, `Sessions`, `Handler`, `Preview`, `bundle.rs`, `auth/src/external.rs`, `Issuance`, `tests_portable.rs`, `document/resolution.rs`, `place`, `Layout`, `authority/src/startup_tests.rs`, `Apply`, `TlsOptions`, `provide`, `Choices`, `represent`, `parser.rs`, `BrowserSource`, `Form`, `Manifest`, `tests/resolution.rs`, `editor/tests.rs`, `redirect_overview`, `FakeForm`, `.expand`, `.register`, `.add`, `BrowserTest`, `Transfer`, `Results`, `words`, `checks/systemd.rs`, `checks/tests.rs`, `compile/tests.rs`, `query`, `receive`, `table_function_cost.rs`, `v11_tests.rs`, `.collect`, `.check_paths`, `Editor`, `.new`, `image.rs`, `Archive`, `standalone`, `Memory`, `postgres/src/lib.rs`, `linked_projection.rs`, `BrowseSession`, `fs.rs`, `Store`, `DuringRead`, `Authority`, `reading.rs`, `Scroll`, `.call`, `basis`, `range_target/tests.rs`, `v14_refs.rs`, `differential_tests.rs`, `target.rs`, `Inspection`, `source`, `Annotations`, `tests/overview.rs`, `FunctionOutput`, `Recorded`, `.table`, `Storage`, `walk`, `plain_text.rs`, `FileDraft`, `ReadLog`, `Clients`, `Action`, `Role`, `.analyze`, `path`?**
   _High betweenness centrality (0.707) - this node is a cross-community bridge._
-- **Why does `createCalculationSession()` connect `wasm.ts` to `ReferenceView.tsx`, `BrowserSource`?**
+- **Why does `createCalculationSession()` connect `src/editor/DocumentEditor.tsx` to `ReferenceView.tsx`, `BrowserSource`?**
   _High betweenness centrality (0.330) - this node is a cross-community bridge._
-- **Why does `Value` connect `Value` to `router.rs`, `oauth/tests.rs`, `parse_key`, `external/operations.rs`, `.body`, `ssdf/tests/contract.rs`, `content/src/external/tests.rs`, `merge/tests.rs`, `.execute`, `Result`, `Mcp`, `owner_key`, `Grid<'a>`, `RpcError`, `String`, `auth/src/tests.rs`, `writer_app`, `documents/src/external/tests.rs`, `Result`, `Spec`, `tests/tables.rs`, `Resolver`, `xtask/src/config.rs`, `.inlines`, `tokens.rs`, `functions.rs`, `ssdf/src/external.rs`, `external_read_router`, `envelope.rs`, `content/src/external.rs`, `tests/images.rs`, `.new`, `tests/external.rs`, `tree.rs`, `verify_external_api.rs`, `oauth.rs`, `authority/src/external.rs`, `Check`, `tests_library.rs`, `document/external.rs`, `reference_health/tests.rs`, `Catalog`, `.snippet`, `auth.rs`, `authority/src/mcp/tests.rs`, `formula.rs`, `v8.rs`, `NodeKey`, `content/src/external/browsing/tests.rs`, `table_aggregate.rs`, `payload`, `cimd.rs`, `resources.rs`, `Path`, `Fixture`, `Upstream`, `inspect`, `table_lookup.rs`, `Handler`, `verify_external_api/tests.rs`, `tests_portable.rs`, `document/resolution.rs`, `provide`, `tests/resolution.rs`, `grid_target/tests.rs`, `.add`, `BrowserTest`, `Command`, `table_function_cost.rs`, `v11_tests.rs`, `unpack`, `linked_projection.rs`, `Authority`, `.call`, `range_target/tests.rs`, `v14_refs.rs`, `content/src/mcp/tests.rs`, `plain_text.rs`?**
+- **Why does `Value` connect `Value` to `tests_portable.rs`, `.inlines`, `tokens.rs`, `functions.rs`, `document/resolution.rs`, `ssdf/src/external.rs`, `external_read_router`, `envelope.rs`, `plain_text.rs`, `content/src/external.rs`, `router.rs`, `tests/images.rs`, `oauth/tests.rs`, `parse_key`, `.new`, `NodeKey`, `external/operations.rs`, `tree.rs`, `.body`, `provide`, `tests/external.rs`, `ssdf/tests/contract.rs`, `content/src/external/tests.rs`, `tests/resolution.rs`, `authority/src/external.rs`, `Check`, `tests_library.rs`, `document/external.rs`, `merge/tests.rs`, `reference_health/tests.rs`, `.add`, `BrowserTest`, `.execute`, `Catalog`, `build_servers`, `records.rs`, `.snippet`, `auth.rs`, `Mcp`, `owner_key`, `Grid<'a>`, `authority/src/mcp/tests.rs`, `RpcError`, `String`, `table_function_cost.rs`, `v11_tests.rs`, `formula.rs`, `v8.rs`, `auth/src/tests.rs`, `writer_app`, `body_function_contract.rs`, `content/src/external/browsing/tests.rs`, `linked_projection.rs`, `table_aggregate.rs`, `payload`, `cimd.rs`, `Authority`, `resources.rs`, `documents/src/external/tests.rs`, `Path`, `.call`, `Fixture`, `item`, `Spec`, `range_target/tests.rs`, `tests/tables.rs`, `mcp/src/lib.rs`, `v14_refs.rs`, `content/src/mcp/tests.rs`, `Resolver`, `verify_external_api.rs`, `inspect`, `table_lookup.rs`, `Handler`, `xtask/src/config.rs`?**
   _High betweenness centrality (0.082) - this node is a cross-community bridge._
 - **Are the 4 inferred relationships involving `NodeKey` (e.g. with `id()` and `key()`) actually correct?**
   _`NodeKey` has 4 INFERRED edges - model-reasoned connections that need verification._
