@@ -143,7 +143,7 @@ export function referencePositions(doc: PMNode): ReadonlyMap<string, number> {
 
 interface FunctionInfo {
   positions: ReadonlyMap<string, number>
-  minimum: 9 | 10 | 12 | 14
+  minimum: 9 | 10 | 12 | 14 | 15
 }
 const functionsByDoc = new WeakMap<PMNode, FunctionInfo>()
 
@@ -158,12 +158,14 @@ function functionInfo(doc: PMNode): FunctionInfo {
       const issue = regionIssue(region)
       if (issue) throw new RangeError(issue)
       for (const output of region.outputs) positions.set(output.key, pos)
-      info.minimum = 14
+      if (region.outputs.some(output => output.formula.language_version === 4)) info.minimum = 15
+      else if (info.minimum < 14) info.minimum = 14
     } else if (node.type === n.function_cell) {
       positions.set(node.attrs.key, pos + 1)
       const language = node.attrs.formula?.language_version
-      if (language !== 1 && language !== 2 && language !== 3) throw new RangeError('Unsupported formula language')
-      if (language === 3) info.minimum = 14
+      if (language !== 1 && language !== 2 && language !== 3 && language !== 4) throw new RangeError('Unsupported formula language')
+      if (language === 4) info.minimum = 15
+      else if (language === 3 && info.minimum < 14) info.minimum = 14
       else if (language === 2 && info.minimum < 12) info.minimum = 12
       else if (info.minimum === 9) info.minimum = 10
     }

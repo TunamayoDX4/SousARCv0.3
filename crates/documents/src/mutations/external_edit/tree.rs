@@ -76,7 +76,22 @@ fn children_mut(node: &mut Value) -> Option<&mut Vec<Value>> {
 
 fn required_version(node: &Value) -> u8 {
   match node["type"].as_str() {
-    Some("inline_function" | "block_function") => 14,
+    Some("inline_function" | "block_function") => {
+      if node["outputs"].as_array().is_some_and(|outputs| {
+        outputs
+          .iter()
+          .any(|o| o["formula"]["language_version"] == 4)
+      }) {
+        15
+      } else {
+        14
+      }
+    }
+    Some("function_cell")
+      if node["formula"]["language_version"] == 4 =>
+    {
+      15
+    }
     Some("function_cell")
       if node["formula"]["language_version"] == 3 =>
     {

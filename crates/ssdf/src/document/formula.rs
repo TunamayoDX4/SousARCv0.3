@@ -65,9 +65,11 @@ impl Formula {
     &self,
     inline: bool,
     kind: Kind,
+    schema: u8,
   ) -> Result<()> {
     ensure!(
-      self.checked_kind(14, Placement::body(inline))? == kind,
+      self.checked_kind(schema, Placement::body(inline))?
+        == kind,
       "function output kind does not match formula"
     );
     Ok(())
@@ -79,7 +81,7 @@ impl Formula {
     placement: Placement,
   ) -> Result<Kind> {
     ensure!(
-      matches!(self.language_version, 1..=3),
+      matches!(self.language_version, 1..=4),
       "unsupported formula language version"
     );
     ensure!(
@@ -89,6 +91,10 @@ impl Formula {
     ensure!(
       self.language_version < 3 || schema >= 14,
       "formula language version 3 requires SSDF v14"
+    );
+    ensure!(
+      self.language_version < 4 || schema >= 15,
+      "formula language version 4 requires SSDF v15"
     );
     let program =
       parse(&self.source, placement).map_err(|e| {

@@ -73,7 +73,11 @@ fn validate_name(name: &str) -> Result<()> {
 }
 
 impl FunctionRegion {
-  pub(super) fn validate(&self, inline: bool) -> Result<()> {
+  pub(super) fn validate(
+    &self,
+    inline: bool,
+    schema: u8,
+  ) -> Result<()> {
     ensure!(
       (1..=if inline { 1 } else { 32 })
         .contains(&self.outputs.len()),
@@ -100,7 +104,11 @@ impl FunctionRegion {
         !inline || output.kind != OutputKind::Blocks,
         "inline function cannot return blocks"
       );
-      output.formula.validate_output(inline, output.kind)?;
+      output.formula.validate_output(
+        inline,
+        output.kind,
+        schema,
+      )?;
     }
     Ok(())
   }

@@ -7,7 +7,7 @@ export type FormulaResult =
   | { kind: 'blocks'; children: BlockNode<boolean>[] }
   | { kind: 'error'; start: number; end: number; message: string }
 export type FormulaResults = Readonly<Record<string, FormulaResult>>
-export type Evaluation = { results?: FormulaResults; failed?: boolean; languageVersion?: 1 | 2 | 3 }
+export type Evaluation = { results?: FormulaResults; failed?: boolean; languageVersion?: 1 | 2 | 3 | 4 }
 
 // Only inspect authored nodes. Tables and lists returned from a calculation
 // never become new sources or definitions for another expression.
@@ -60,7 +60,7 @@ export function outputSample(result?: FormulaResult) {
   return short.length > 40 ? short.slice(0, 40).join('') + '…' : short.join('') || '空欄'
 }
 
-export function containsFormulas(body: DocumentBody<boolean>, language?: 1 | 2 | 3) {
+export function containsFormulas(body: DocumentBody<boolean>, language?: 1 | 2 | 3 | 4) {
   if (body.schema_version < 10) return false
   for (const node of sources(body['doc-root'])) {
     if (node.type === 'table') {

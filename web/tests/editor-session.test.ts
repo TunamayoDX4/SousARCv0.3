@@ -1341,7 +1341,7 @@ test('a broken local export remains recoverable but cannot be submitted until re
   assert.deepEqual(writes[0].payload.body?.metadata, { links: exported.metadata?.links, exports: [] })
 })
 
-for (const schema_version of [11, 12, 13, 14] as const) test(`v${schema_version} page creation retains the request ID`, async () => {
+for (const schema_version of [11, 12, 13, 14, 15] as const) test(`v${schema_version} page creation retains the request ID`, async () => {
   const { storage, api, writes } = fixture()
   const creation = preparePageCreation(parent.key, { title: '参照', id: '', short_summary: '', overview_markdown: '' })
   creation.command.payload.body = { ...exported, schema_version }
@@ -1626,7 +1626,7 @@ test('unknown pending versions are preserved without receipt lookup, migration o
   let checks = 0
   api.findReceipt = async () => { checks++; return null }
   const old = legacyPending('update')
-  const future = { ...body('新しい形式'), schema_version: 15 }
+  const future = { ...body('新しい形式'), schema_version: 16 }
   Object.assign(old.pending.command.payload, { body: future })
   await store.write(update.sessionId, old.origin, old)
   const editor = session()

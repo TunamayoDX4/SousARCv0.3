@@ -2514,7 +2514,7 @@
       },
       "SSDF": {
         "type": "object",
-        "description": "v9〜v14 を読み取れます。通常の保存は v10、輸出・参照は v11 以上、式言語2は v12 以上、部分範囲と文中参照は v13 以上、本文関数と式言語3は v14 以上が必要です。既存本文の降版はできません。永続キーは文書内で一意です。関数セルは v10 以降のデータセルに限ります。",
+        "description": "v9〜v15 を読み取れます。通常の保存は v10、輸出・参照は v11 以上、式言語2は v12 以上、部分範囲と文中参照は v13 以上、本文関数と式言語3は v14 以上、式言語4は v15 が必要です。既存本文の降版はできません。永続キーは文書内で一意です。関数セルは v10 以降のデータセルに限ります。",
         "properties": {
           "schema_version": {
             "type": "integer",
@@ -2524,7 +2524,8 @@
               11,
               12,
               13,
-              14
+              14,
+              15
             ]
           },
           "doc-root": {
@@ -2717,7 +2718,7 @@
       },
       "Node": {
         "$ref": "#/components/schemas/EditNode",
-        "description": "SSDF v9〜v14 の永続キーを保持するノード。dummy は行の cols に含まれる座標のプレースホルダーで、単独の取得対象にはなりません。",
+        "description": "SSDF v9〜v15 の永続キーを保持するノード。dummy は行の cols に含まれる座標のプレースホルダーで、単独の取得対象にはなりません。",
         "not": {
           "properties": {
             "type": {
@@ -3468,7 +3469,7 @@
           "body"
         ],
         "additionalProperties": false,
-        "description": "SSDF v9〜v14 の表。表のキーは header.metadata.key に置きます。body.rows の各行は dummy を含む同じ座標幅を持ち、結合が覆う座標を欠落なく表します。幅0・空表も可。"
+        "description": "SSDF v9〜v15 の表。表のキーは header.metadata.key に置きます。body.rows の各行は dummy を含む同じ座標幅を持ち、結合が覆う座標を欠落なく表します。幅0・空表も可。"
       },
       "EditTableMetadata": {
         "type": "object",
@@ -3636,7 +3637,7 @@
       },
       "ImageNode": {
         "type": "object",
-        "description": "SSDF v9〜v14 の画像。image はブロック専用、inline_image は段落・実セルの直下専用。同じ画像UUIDを複数のノードで参照できます。",
+        "description": "SSDF v9〜v15 の画像。image はブロック専用、inline_image は段落・実セルの直下専用。同じ画像UUIDを複数のノードで参照できます。",
         "properties": {
           "type": {
             "enum": [
@@ -4764,7 +4765,8 @@
             "enum": [
               1,
               2,
-              3
+              3,
+              4
             ],
             "description": "既存の式は 1 のまま保存できます。lookup_row、lookup_column、if_missing と範囲集計（sum、average、min、max、count、counta）は 2 が必要です。v12 以降では 1 と 2 を併用できます。 result と list_of は言語3、v14 以上が必要です。list_of はブロック専用です。"
           },

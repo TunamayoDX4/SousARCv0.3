@@ -1337,7 +1337,7 @@ impl WalkKeys for Block {
             version >= 14,
             "body functions require SSDF v14"
           );
-          region.validate(false)?;
+          region.validate(false, version)?;
         }
         walk.visit(&mut region.key, false, &mut region.outputs)
       }
@@ -1428,7 +1428,7 @@ impl WalkKeys for Inline {
             version >= 14,
             "body functions require SSDF v14"
           );
-          region.validate(true)?;
+          region.validate(true, version)?;
         }
         walk.visit(&mut region.key, false, &mut region.outputs)
       }

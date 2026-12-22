@@ -197,7 +197,7 @@ export const externalApiOperations = {
   create: {
     label: 'Page を作成', method: 'POST', path: '/pages', submitLabel: '作成を送信',
     body: {
-      hint: '指定した parent_handle の下に Page を作成します。本文の schema_version は通常 10、輸出・参照は 11 以上、式言語2（language_version が 2）は 12 以上、部分範囲や文中参照は 13 以上、本文関数・式言語3は 14 を指定します。', rows: 12, refreshExample: true,
+      hint: '指定した parent_handle の下に Page を作成します。本文の schema_version は通常 10、輸出・参照は 11 以上、式言語2（language_version が 2）は 12 以上、部分範囲や文中参照は 13 以上、本文関数・式言語3は 14 以上、式言語4は 15 を指定します。', rows: 12, refreshExample: true,
       example: context => ({
         parent_handle: context.handle, request_id: crypto.randomUUID(), title: '',
         body: {
@@ -211,7 +211,7 @@ export const externalApiOperations = {
   update: {
     label: '文書を更新', method: 'PATCH', path: '/documents/{h}', fields: [handle], submitLabel: '更新を送信',
     body: {
-      hint: '更新は実際の文書に保存されます。本文の schema_version は保存済みの版以上を指定してください。12 以上で式言語2、13 以上で部分範囲と文中参照、14 で本文関数と式言語3、出力ごとの輸出が使えます。', refreshExample: true,
+      hint: '更新は実際の文書に保存されます。本文の schema_version は保存済みの版以上を指定してください。12 以上で式言語2、13 以上で部分範囲と文中参照、14 以上で本文関数と式言語3、出力ごとの輸出、15 で式言語4が使えます。', refreshExample: true,
       example: context => ({ request_id: crypto.randomUUID(), base_revision: context.revision ?? '', title: '' }),
     },
     onSuccess: (context, data) => readRevision(context, data.revision),

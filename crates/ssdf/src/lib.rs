@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 /// Latest document schema. Existing v9–13 bodies remain readable in place.
-pub const SCHEMA_VERSION: u8 = 14;
+pub const SCHEMA_VERSION: u8 = 15;
 
 mod document;
 pub mod external;

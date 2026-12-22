@@ -139,7 +139,7 @@ export function layoutTableRows<K extends boolean>(rows: readonly TableRow<K>[],
       }
       if (handle.type === 'function_cell') {
         const language = handle.formula?.language_version
-        if (!handle.key || (language !== 1 && language !== 2 && language !== 3) || typeof handle.formula.source !== 'string' ||
+        if (!handle.key || (language !== 1 && language !== 2 && language !== 3 && language !== 4) || typeof handle.formula.source !== 'string' ||
           Object.keys(handle.formula).some(key => !['language_version', 'source'].includes(key)) ||
           Object.keys(handle).some(key => !['type', 'key', 'rowspan', 'colspan', 'formula'].includes(key))) {
           throw new RangeError('Invalid function cell')

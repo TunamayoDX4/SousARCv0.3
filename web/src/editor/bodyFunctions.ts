@@ -66,7 +66,8 @@ export function prepareBodyFunction(request: BodyRequest, region: BodyFunction) 
   } else if (node.isInline && original?.type === 'block_function') {
     at = replaceBlockWithInline(tr, from, to, node)
   } else tr.replaceWith(from, to, node)
-  if (tr.doc.attrs.version < 14) tr.setDocAttribute('version', 14)
+  const minimum = region.outputs.some(o => o.formula.language_version === 4) ? 15 : 14
+  if (tr.doc.attrs.version < minimum) tr.setDocAttribute('version', minimum)
   tr.setSelection(NodeSelection.create(tr.doc, at))
   return { tr, body: docToBody(state.apply(tr).doc) }
 }

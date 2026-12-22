@@ -132,7 +132,7 @@ export interface TableHeader { metadata: TableMetadata; settings: TableSettings 
 export type TableCell<K extends boolean = false> = Key<K> & {
   type: 'table_cell'; rowspan?: number; colspan?: number; children: InlineNode<K>[]
 }
-export interface CellFormula { language_version: 1 | 2 | 3; source: string }
+export interface CellFormula { language_version: 1 | 2 | 3 | 4; source: string }
 export type OutputKind = 'number' | 'text' | 'inline' | 'blocks'
 export type FunctionOutput = { key: string; name?: string; kind: OutputKind; formula: CellFormula }
 export type FunctionRegion = { key: string; name?: string; outputs: FunctionOutput[] }
@@ -164,7 +164,7 @@ export type BlockNode<K extends boolean = false> =
 export interface DocumentLink { href: string; label?: string }
 
 export interface DocumentBody<K extends boolean = false> {
-  schema_version: 9 | 10 | 11 | 12 | 13 | 14
+  schema_version: 9 | 10 | 11 | 12 | 13 | 14 | 15
   'doc-root': SectionNode<K>
   metadata?: { links?: DocumentLink[]; exports?: DocumentExport[] }
 }

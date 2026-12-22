@@ -46,7 +46,7 @@ export function regionIssue(region: BodyFunction) {
       if (names.has(normalized)) return '同じ領域の出力名が重複しています。'
       names.add(normalized)
     }
-    if (!Object.hasOwn(outputLabels, output.kind) || ![1, 2, 3].includes(output.formula?.language_version) ||
+    if (!Object.hasOwn(outputLabels, output.kind) || ![1, 2, 3, 4].includes(output.formula?.language_version) ||
         typeof output.formula.source !== 'string' || !output.formula.source.trim() ||
         Object.keys(output).some(field => !['name', 'key', 'kind', 'formula'].includes(field)) ||
         Object.keys(output.formula).some(field => !['language_version', 'source'].includes(field))) return '出力の式を確認してください。'

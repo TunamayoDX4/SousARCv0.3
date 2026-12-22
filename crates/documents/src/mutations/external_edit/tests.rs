@@ -1606,7 +1606,7 @@ async fn completed_tree_promotes_nested_formulas_and_preserves_v12_on_removal()
   assert_eq!(f.edit(&insert).await, saved);
 
   let invalid = json!({"request_id":"bad","base_revision":"2","operations":[
-    {"op":"replace","target":cols[1]["key"],"node":formula(4)}
+    {"op":"replace","target":cols[1]["key"],"node":formula(5)}
   ]});
   assert_eq!(f.edit(&invalid).await.0, StatusCode::BAD_REQUEST);
   assert_eq!(f.stored().await, stored);
@@ -1614,7 +1614,7 @@ async fn completed_tree_promotes_nested_formulas_and_preserves_v12_on_removal()
   assert_eq!(f.edit(&clear).await.0, StatusCode::OK);
   let cleared = f.stored().await;
   assert_eq!(cleared["schema_version"], 12);
-  for version in [9, 10, 11, 15] {
+  for version in [9, 10, 11, 16] {
     let mut body = cleared.clone();
     body["schema_version"] = json!(version);
     let patch = json!({"request_id":"older","base_revision":"3","body":body});

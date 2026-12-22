@@ -179,7 +179,7 @@ async fn preview_and_v9_through_v14_in_the_same_store()
   run(&db, args(Mode::Verify)).await?;
   assert!(inspect(&db, &cfg).await?.batch.writes.is_empty());
 
-  body["schema_version"] = json!(15);
+  body["schema_version"] = json!(16);
   write(&db, report, compressed(&body)?).await?;
   assert!(inspect(&db, &cfg).await.is_err());
   write(&db, report, v12).await?;

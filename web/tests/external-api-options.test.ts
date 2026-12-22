@@ -171,12 +171,12 @@ test('HTTP verifier keeps the v10 default and describes v11 references, v12 form
   assert.match(externalApiDefinition('sessionSearch').body!.hint!, /\["table"\]/)
   assert.match(externalApiDefinition('edit').body!.hint!, /header\.metadata\.key/)
   const { paths, components: { schemas } } = JSON.parse(readFileSync(new URL('../../doc/implement/external-api.openapi.json', import.meta.url), 'utf8'))
-  assert.deepEqual(schemas.SSDF.properties.schema_version.enum, [9, 10, 11, 12, 13, 14])
+  assert.deepEqual(schemas.SSDF.properties.schema_version.enum, [9, 10, 11, 12, 13, 14, 15])
   assert.match(externalApiDefinition('create').body!.hint!, /language_version.*12/)
   const edit = externalApiOperations.edit.body.example(context, fields)
   assert.equal(edit.operations[0].node.key, context.tempId)
   assert.match(externalApiOperations.edit.body.hint, /式言語2.*v12/)
-  assert.deepEqual(schemas.CellFormula.properties.language_version.enum, [1, 2, 3])
+  assert.deepEqual(schemas.CellFormula.properties.language_version.enum, [1, 2, 3, 4])
   assert.ok(schemas.CellFormula.examples.some((example: { language_version: number; source: string }) =>
     example.language_version === 2 && example.source === 'sum(column(self, 0))'))
   assert.equal(schemas.SSDF.properties.metadata.properties.exports.maxItems, 256)
@@ -221,7 +221,7 @@ test('HTTP verifier keeps the v10 default and describes v11 references, v12 form
   assert.equal(schemas.EditFunctionCell.additionalProperties, false)
   assert.equal(schemas.EditFunctionCell.properties.children, undefined)
   assert.deepEqual(schemas.CellFormula.required, ['language_version', 'source'])
-  assert.deepEqual(schemas.CellFormula.properties.language_version.enum, [1, 2, 3])
+  assert.deepEqual(schemas.CellFormula.properties.language_version.enum, [1, 2, 3, 4])
   const guard = schemas.SSDF.allOf[1]
   assert.equal(guard.if.properties.schema_version.maximum, 11)
   const ref = '#/components/schemas/PreLanguage2Node'

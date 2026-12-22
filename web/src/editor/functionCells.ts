@@ -21,7 +21,7 @@ export function functionTarget(state: EditorState) {
 export type FunctionRequest = NonNullable<ReturnType<typeof functionTarget>>
 
 /** Called only after previewing the exact source against this document in the worker. */
-export function applyFunction(source: string, languageVersion: 1 | 2 | 3 = 1): Command {
+export function applyFunction(source: string, languageVersion: 1 | 2 | 3 | 4 = 1): Command {
   return (state, dispatch) => {
     const target = functionTarget(state)
     if (!target || !source.trim() || source === target.source) return false
@@ -30,7 +30,7 @@ export function applyFunction(source: string, languageVersion: 1 | 2 | 3 = 1): C
       const updated = n.function_cell.create({ ...cell.attrs, formula: { language_version: languageVersion, source } },
         n.function_value.create())
       const tr = closeHistory(state.tr).replaceWith(at, at + cell.nodeSize, updated)
-      const minimum = languageVersion === 3 ? 14 : languageVersion === 2 ? 12 : 10
+      const minimum = languageVersion === 4 ? 15 : languageVersion === 3 ? 14 : languageVersion === 2 ? 12 : 10
       if (tr.doc.attrs.version < minimum) tr.setDocAttribute('version', minimum)
       dispatch(tr.setSelection(cellStartSelection(tr.doc, at)).setMeta('ssdfTableEdit', true).scrollIntoView())
     }

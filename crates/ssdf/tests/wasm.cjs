@@ -471,7 +471,7 @@ for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.re
   assert.equal(read(`lookup_row(${table}, 0, "Beryl", 1, "regex").text()`).kind, 'error')
   for (const mutate of [
     b => { b.schema_version = 11 },
-    b => { b.schema_version = 15 },
+    b => { b.schema_version = 16 },
     b => { b['doc-root'].children[1].body.rows[0].cols[0].formula.language_version = 1 },
     b => { b['doc-root'].children[1].body.rows[0].cols[0].formula.language_version = 3 },
   ]) {
