@@ -4,7 +4,7 @@ import type { EditableBody } from '../../src/reader/types.ts'
 import { button } from './auth-helpers.ts'
 import { edit, entry, form, life, money, snapshot, test, tree } from './editor-library.ts'
 import { body, dialog, expression, save, start, tableTab } from './formula-helpers.ts'
-import { bodyFunctionFixture, exportId, nodeKey, replaceBody } from './reference-library.ts'
+import { bodyFunctionFixture, exportId, nodeKey, replaceBody, seedDirectInputs } from './reference-library.ts'
 
 test.use({ browserName: 'chromium', trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1160, height: 920 } })
 
@@ -51,6 +51,34 @@ async function insert(page: Page, block: boolean) {
   await tableTab(page, '関数').click()
   await button(form(page), block ? 'ブロック関数を挿入' : 'インライン関数を挿入').click()
 }
+
+test('外部入力のある関数セルと本文関数から再取得し、式や保存状態を変えずに再計算する', async ({ page, library: _ }) => {
+  const { source, reader } = await seedDirectInputs(page)
+  await entry(tree(page), money.title).dblclick()
+  await edit(page, '基本')
+  const total = body(page).locator('[data-output-key="output0000A"]')
+  const refresh = button(form(page), '再取得')
+  await expect(total).toHaveText('73')
+  await expect(cell(page)).toHaveText('24')
+  const table = source['doc-root'].children[2]
+  if (table.type !== 'table') throw new Error('人物表')
+  const age = table.body.rows[1].cols[1]
+  if (age.type !== 'table_cell' || age.children[0].type !== 'strong' ||
+    age.children[0].children[0].type !== 'text') throw new Error('年齢')
+  const value = age.children[0].children[0]
+  for (const [target, next] of [[cell(page), 25], [total, 26]] as const) {
+    await target.click()
+    await tableTab(page, '参照').click()
+    await expect(refresh).toBeEnabled()
+    value.text = String(next)
+    await replaceBody(page, life.key, source)
+    await refresh.click()
+    await expect(cell(page)).toHaveText(String(next))
+    await expect(total).toHaveText(String(next + 49))
+    await expect(button(form(page), '保存')).toBeDisabled()
+  }
+  expect((await snapshot(page, money.key)).body).toEqual(reader)
+})
 
 test('輸出された合計を関数セルで計算し、式を保って実セルに変更・取り消し・解除する', async ({ page, library: _ }) => {
   await open(page)
