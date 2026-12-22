@@ -20,7 +20,10 @@ export type TransferRequest =
   | { kind: 'download'; entry: Entry }
   | { kind: 'upload'; workshop: Workshop; entry: Entry | null; sourceId: number }
 
+export type ExportTarget = { workshop: Workshop; entry: Entry | null }
+
 export interface MenuActions {
+  batchExport?: (target: ExportTarget) => void
   transfer: (request: TransferRequest) => void
   permissions: Pick<DocumentHeader, 'can_create_child_page' | 'can_update_document'> | null
   navigate: (action: DocumentAction, destination: Destination) => void
@@ -69,6 +72,7 @@ export function documentMenu(target: MenuTarget, a: MenuActions): MenuItem[] {
   function withTransfers() {
     const transfers: MenuItem[] = []
     if (entry) transfers.push(action('download', 'ダウンロード', () => a.transfer({ kind: 'download', entry })))
+    if (workshop && a.batchExport) transfers.push(action('batch-export', 'Markdown 一括出力', () => a.batchExport?.({ workshop, entry })))
     if (workshop && entry?.kind !== 'tag') transfers.push(action('upload', 'アップロード', () =>
       a.transfer({ kind: 'upload', workshop, entry, sourceId: target.sourceId })))
     if (transfers.length) items.push({ kind: 'separator' }, ...transfers)

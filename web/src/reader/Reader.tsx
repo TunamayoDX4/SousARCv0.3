@@ -11,13 +11,14 @@ import { Navigation } from './Navigation'
 import { readPositions, withPositions, ReadingPane } from './ReadingPane'
 import { ResourceStatus } from './ResourceStatus'
 import { useReaderMenus } from './ReaderMenus'
+import { DocumentExportDialog } from './DocumentExportDialog'
 import { PageCreationDialog } from './PageCreationDialog'
 import { WindowWidget } from '../widgets/WindowWidget'
 import type { TransferDialog } from './TransferDialog'
 import type { Applied } from './transferApi.ts'
 import { editProblem } from './transfer.ts'
 import { getEditorSession } from '../editor/session.ts'
-import { owningBook, type MenuTarget, type TransferRequest } from './documentMenu.ts'
+import { owningBook, type ExportTarget, type MenuTarget, type TransferRequest } from './documentMenu.ts'
 import { followMovedDocuments, navigateFromMenu, type Destination, type DocumentAction } from './menuTabs.ts'
 import type { LibraryWrite } from './LibraryDialog'
 import type { LibraryResult } from './libraryApi.ts'
@@ -57,8 +58,8 @@ function TransferWindow(props: Parameters<typeof TransferDialog>[0]) {
   </WindowWidget>
 }
 
-export default function Reader({ owner, accountControls }: {
-  owner: string; accountControls: ReactNode
+export default function Reader({ owner, accountControls, batchExportEnabled = false }: {
+  owner: string; accountControls: ReactNode; batchExportEnabled?: boolean
 }) {
   const [incomingAddress, setIncomingAddress] = useState(() => readDocumentAddress(location.search, location.hash))
   const [addressTarget, setAddressTarget] = useState<string | null>(null)
@@ -68,6 +69,7 @@ export default function Reader({ owner, accountControls }: {
     return incomingAddress !== null && active?.selection === 'first'
       ? updateTab(restored, active.id, { selection: null }) : restored
   })
+  const [exportTarget, setExportTarget] = useState<ExportTarget | null>(null)
   const [transfer, setTransfer] = useState<TransferRequest | null>(null)
   const [pageRequest, setPageRequest] = useState<PageRequest | null>(null)
   const [geometry, setGeometry] = useState<PaneGeometry>()
@@ -401,6 +403,7 @@ export default function Reader({ owner, accountControls }: {
   }
 
   const menus = useReaderMenus({
+    batchExport: batchExportEnabled ? setExportTarget : undefined,
     canSplit, transfer: setTransfer, navigate: menuNavigate, applied: libraryApplied, createPage: requestPage,
     openLink: (id, linked, anchor) => openEntry(byId.get(id) ?? current, linked, anchor),
   })
@@ -559,6 +562,8 @@ export default function Reader({ owner, accountControls }: {
           surface={(children, allowed) => <TabDragSurface allowed={allowed} move={move}>{children}</TabDragSurface>} />
       </Workspace>
       {menus.overlays}
+      {batchExportEnabled && exportTarget && <DocumentExportDialog target={exportTarget} editors={{ owner, tabs: state.tabs }}
+        close={() => setExportTarget(null)} notice={menus.setNotice} />}
       {transfer && <TransferWindow request={transfer} editors={{ owner, tabs: state.tabs }}
         tree={transferTree?.phase === 'ready' ? transferTree.value : undefined}
         close={() => setTransfer(null)} notice={menus.setNotice} applied={transferApplied} />}

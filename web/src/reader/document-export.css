@@ -1,0 +1,30 @@
+.reader-transfer.document-export { --window-widget-width: 48rem; }
+.document-export legend { font-weight: 600; }
+.export-lists {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+}
+.export-lists section { border: 1px solid var(--border); border-radius: 0.2rem; }
+.export-lists h3 { margin: 0; padding: 0.25rem 0.5rem; background: var(--frame); font-size: inherit; }
+.export-lists :is(.export-choices, ol) { max-height: min(28dvh, 16rem); overflow: auto; margin: 0; padding: 0 0.4rem; }
+.export-lists ol { padding-inline-start: 2.6rem; }
+.export-lists p { margin: 0.5rem; }
+.document-export .export-choices label { display: flex; padding: 0.15rem; }
+.export-choices label:has(:checked) { background: color-mix(in srgb, var(--green) 12%, transparent); }
+.export-lists li > div { display: flex; align-items: center; gap: 0.2rem; min-height: 1.85rem; padding-block: 0.12rem; }
+.export-lists li span { flex: 1; }
+.export-lists button {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--border);
+  border-radius: 0.2rem;
+  background: var(--control);
+  color: var(--ink);
+}
+.export-lists button:disabled { opacity: 0.45; }
+@media (max-width: 40rem) {
+  .export-lists { grid-auto-flow: row; }
+}

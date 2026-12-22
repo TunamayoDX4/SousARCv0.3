@@ -57,7 +57,8 @@ export function downloadDocuments(root: Entry, tree: Tree | undefined, include: 
 export function editProblem(state: Pick<EditorState, 'phase' | 'dirty' | 'pending' | 'saving' | 'conflict'>) {
   if (state.saving) return '保存中です。完了までお待ちください。'
   if (state.pending) return '保存結果が未確認です。編集タブで保存を再試行してください。'
-  if (state.dirty || state.conflict) return '未保存の変更があります。編集タブで内容を確認して保存してください。'
+  if (state.conflict) return '保存内容が競合しています。編集タブで競合を解決してください。'
+  if (state.dirty) return '未保存の変更があります。編集タブで内容を確認して保存してください。'
   if (state.phase !== 'ready') return '編集状態を確認できません。編集タブの読み込みを確認してください。'
   return ''
 }

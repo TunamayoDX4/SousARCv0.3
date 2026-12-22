@@ -1,47 +1,16 @@
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { getEditorSession } from '../editor/session.ts'
+import { useMemo, useRef, useState } from 'react'
+import { saveDownload, useEditGuard, useOperation, type Editors } from './useTransfer.ts'
 import { WindowWidget } from '../widgets/WindowWidget'
 import { ReaderHttpError } from './api.ts'
 import type { TransferRequest } from './documentMenu.ts'
-import type { ReaderTab } from './tabs.ts'
-import { affectedDocuments, destinationProblem, downloadDocuments, editProblem, extensions, kinds } from './transfer.ts'
+import { affectedDocuments, destinationProblem, downloadDocuments, extensions, kinds } from './transfer.ts'
 import { applyUpload, cancelUpload, downloadFile, prepareDownload, previewUpload, transferProblem, uploadFile,
   type Applied, type ApplyRequest, type Decision, type Preview, type Upload } from './transferApi.ts'
 import { TransferPreview } from './TransferPreview'
 import type { Entry, Tree } from './types.ts'
 import './transfer.css'
 
-type Editors = { owner: string; tabs: ReaderTab[] }
 type Destination = Extract<TransferRequest, { kind: 'upload' }>
-
-function useEditGuard({ owner, tabs }: Editors, keys: ReadonlySet<string>) {
-  const sessions = useMemo(() => tabs.flatMap(({ editor }) => editor
-    ? [{ entry: editor.entry, session: getEditorSession(owner, editor) }] : []), [owner, tabs])
-  function subscribe(notify: () => void) {
-    const subscriptions = sessions.map(({ session }) => session.subscribe(notify))
-    return () => subscriptions.forEach(unsubscribe => unsubscribe())
-  }
-  function check() {
-    for (const { entry, session } of sessions) {
-      if (!keys.has(entry.key)) continue
-      const problem = editProblem(session.getSnapshot())
-      if (problem) return '「' + entry.title + '」　' + problem
-    }
-    return ''
-  }
-  return { problem: useSyncExternalStore(subscribe, check), check }
-}
-
-function useOperation() {
-  const current = useRef<AbortController | null>(null)
-  useLayoutEffect(() => () => current.current?.abort(), [])
-  function start() {
-    current.current?.abort()
-    current.current = new AbortController()
-    return current.current.signal
-  }
-  return { controller: current, start }
-}
 
 function DownloadDialog({ entry, tree, editors, close, notice }: {
   entry: Entry; tree?: Tree; editors: Editors; close: () => void; notice: (text: string) => void
@@ -61,12 +30,7 @@ function DownloadDialog({ entry, tree, editors, close, notice }: {
       const data = await prepareDownload(entry.key, include, signal)
       const file = await downloadFile(data.id, signal)
       signal.throwIfAborted()
-      const link = document.createElement('a')
-      const url = URL.createObjectURL(file)
-      link.href = url
-      link.download = data.filename
-      link.click()
-      window.setTimeout(() => URL.revokeObjectURL(url), 30000)
+      saveDownload(file, data.filename)
       notice([data.filename + ' のダウンロードを開始しました。', 'Page ' + data.pages + '件・Tag ' + data.tags +
         '件・画像 ' + data.images + '件', ...data.warnings].join(' '))
       close()

@@ -6,7 +6,7 @@ export class ReaderHttpError extends Error {
   }
 }
 
-export async function readLimited(response: Response, limit: number): Promise<Uint8Array> {
+export async function readLimited(response: Response, limit: number): Promise<Uint8Array<ArrayBuffer>> {
   if (Number(response.headers.get('Content-Length')) > limit) {
     void response.body?.cancel().catch(() => {})
     throw new RangeError('Download exceeds the local byte limit')
