@@ -146,7 +146,7 @@ function Reference({ node, preview, onStatus }: Props) {
   const local = !ref.document || ref.document === context.documentKey
   const source = ref.document ?? context.documentKey
   function follow(key: string, anchor: string | null) {
-    context?.onDocumentLink?.(key, anchor, node.key)
+    context?.onDocumentLink?.(key, anchor, { returnTo: node.key })
   }
   function jump(anchor: string) {
     if (local && jumpLocal(element.current, anchor)) return
@@ -173,7 +173,7 @@ function Reference({ node, preview, onStatus }: Props) {
       {status === 'ready' && source && context.onDocumentLink && ref.kind !== 'snippet' &&
         <button type="button" className="reference-link" aria-label={inline ? '元を開く' : undefined}
           title={inline ? '元を開く' + (result?.title ? `（${result.title}）` : '') : result?.title}
-          onClick={() => follow(source, result?.anchor ?? null)}>
+          onClick={() => context.onDocumentLink?.(source, result?.anchor ?? null, { target: 'source', returnTo: node.key })}>
           {inline ? <svg aria-hidden="true" viewBox="0 0 20 20">
             <path d="M9 4H4v12h12v-5M10 10l7-7m-6 0h6v6" />
           </svg> : <>元を開く{result?.title && `（${result.title}）`}</>}

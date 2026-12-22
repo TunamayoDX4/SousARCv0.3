@@ -5,6 +5,7 @@ import { readerRoutes } from './api.ts'
 import { defaultCollectionDefinitions } from './collectionConfig.ts'
 import { defaultCollectionDisplay, type CollectionDisplay } from './collectionSettings.ts'
 import { updateReadAddress } from './documentAddress.ts'
+import type { ReferenceNavigation } from './documentLink.ts'
 import { DocumentCollection } from './DocumentCollection'
 import { DocumentContent } from './DocumentContent'
 import { CollectionViewHeader, DocumentViewHeader } from './DocumentViewHeader'
@@ -19,7 +20,7 @@ import { useSearchResults } from './PaneSearch'
 import { SearchHits } from './SearchHits'
 import { useResource } from './useResource'
 
-type OpenEntry = (entry: Entry, anchor?: string | null, bodySearch?: boolean, referenceKey?: string) => void
+type OpenEntry = (entry: Entry, anchor?: string | null, bodySearch?: boolean, navigation?: ReferenceNavigation) => void
 
 type ViewPosition = { id: number; entry?: string; search?: string; collection: boolean; top: number }
 
@@ -115,7 +116,7 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
       updateReadAddress(header.result.value.breadcrumbs.map(crumb => crumb.segment).join('/'))
     }
   }, [syncAddress, header.result])
-  const link = useDocumentLinkNavigation((target, anchor, referenceKey) => onOpen(target, anchor, false, referenceKey))
+  const link = useDocumentLinkNavigation((target, anchor, navigation) => onOpen(target, anchor, false, navigation))
   const ready = search ? hits.result.phase === 'ready'
     : showingCollection ? collection.result.phase === 'ready' && header.result.phase !== 'loading'
     : document.result.phase === 'ready'
@@ -228,7 +229,7 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
         <button type="button" onClick={() => setInspectionMissing(false)}>閉じる</button>
       </div>}
       {back && !search && !showingCollection && <div className="reader-document-link-status">
-        <button type="button" onClick={() => link.follow?.(back.key, back.anchor)}>参照の挿入位置へ戻る</button>
+        <button type="button" onClick={() => link.follow?.(back.key, back.anchor, { target: 'insertion' })}>参照の挿入位置へ戻る</button>
       </div>}
       {link.phase !== 'idle' && <div className="reader-document-link-status">
         <ResourceStatus name="リンク先の文書" phase={link.phase} retry={link.retry} />

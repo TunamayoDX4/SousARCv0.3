@@ -1,4 +1,5 @@
 import type { VisibleHit } from './PaneSearch'
+import type { ReferenceNavigation } from './documentLink.ts'
 import { fieldNames, kindNames, methodNames } from './searchSettings.ts'
 import type { Entry, Workshop } from './types.ts'
 
@@ -7,7 +8,7 @@ const method = (key: string) => methodNames[key as keyof typeof methodNames] ?? 
 
 export function SearchHits({ hits, incomplete, workshops, across, onOpen }: {
   hits: VisibleHit[]; incomplete: boolean; workshops: Workshop[]; across: boolean
-  onOpen: (entry: Entry, anchor: string | null, bodySearch: boolean) => void
+  onOpen: (entry: Entry, anchor: string | null, bodySearch: boolean, navigation?: ReferenceNavigation) => void
 }) {
   const names = new Map(workshops.map(workshop => [workshop.key, workshop.title]))
   return <>
@@ -15,7 +16,8 @@ export function SearchHits({ hits, incomplete, workshops, across, onOpen }: {
       {incomplete && '　検索の上限に達したため、一部の結果のみ表示しています。'}</p>
     <ul className="reader-links">{hits.map(({ entry, field, anchor, reference_key, snippet, score, evidence, proximity }, index) =>
       <li key={entry.key + ':' + index}>
-        <button type="button" className="reader-link" onClick={() => onOpen(entry, reference_key ?? anchor, field === 'body')}>
+        <button type="button" className="reader-link" onClick={() => onOpen(entry, reference_key ?? anchor, field === 'body',
+          reference_key ? { target: 'insertion' } : undefined)}>
           <strong>{entry.title}</strong>
           <small>{[kindNames[entry.kind], entry.id, across && entry.workshop && names.get(entry.workshop), reference_key ? '参照本文' : fieldNames[field],
             anchor && (field === 'table' ? anchor : '§ ' + anchor), score !== undefined && 'スコア ' + decimal.format(score)].filter(Boolean).join(' · ')}</small>

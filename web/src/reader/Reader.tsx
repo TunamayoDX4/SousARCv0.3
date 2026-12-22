@@ -5,6 +5,7 @@ import { releaseClosedEditorTabs } from '../editor/tabLifetime.ts'
 import { readerRoutes } from './api.ts'
 import { collectionPreferenceKey, readCollectionDisplay, saveCollectionDisplay, type CollectionDisplay } from './collectionSettings.ts'
 import { clearReadAddress, readDocumentAddress } from './documentAddress.ts'
+import type { ReferenceNavigation } from './documentLink.ts'
 import { applyTreeMove } from './treeMove.ts'
 import { Navigation } from './Navigation'
 import { readPositions, withPositions, ReadingPane } from './ReadingPane'
@@ -320,8 +321,8 @@ export default function Reader({ owner, accountControls }: {
     setVisits(previous => ({ ...previous, [id]: (previous[id] ?? 0) + 1 }))
     showDocumentArea()
   }
-  function openEntry(tab: ReaderTab, target: Entry, anchor: string | null = null, bodySearch = false, referenceKey?: string) {
-    change(previous => openEntryTab(previous, tab.id, target, workshopFor(tab)?.key ?? null, anchor, bodySearch, referenceKey))
+  function openEntry(tab: ReaderTab, target: Entry, anchor: string | null = null, bodySearch = false, navigation?: ReferenceNavigation) {
+    change(previous => openEntryTab(previous, tab.id, target, workshopFor(tab)?.key ?? null, anchor, bodySearch, navigation))
     if (anchor === null && !tab.editor && typeof tab.selection === 'object' && tab.selection?.key === target.key) visit(tab.id)
     else showDocumentArea()
   }
@@ -468,7 +469,7 @@ export default function Reader({ owner, accountControls }: {
                   trees.refreshAfterSave(tag)
                   setRefresh(value => value + 1)
                 }}
-                onOpenLink={(entry, anchor) => openEntry(source, entry, anchor)}
+                onOpenLink={(entry, anchor, navigation) => openEntry(source, entry, anchor, false, navigation)}
                 onInspectionOpen={(entry, location, edit) => openInspection(source, entry, location, edit)}
                 onExit={() => change(previous => exitEditor(previous, id, target.sessionId))} />
             </LibraryRefresh.Provider>
@@ -484,7 +485,7 @@ export default function Reader({ owner, accountControls }: {
           menuRegion={menus.region} workshop={info.workshop ?? null}
           onCreateChild={(source, parent, trigger) => requestPage(source.id, parent, trigger, true)} onUpdate={updateDocument}
           openNav={() => { select(tab.id); toggleNav(true) }}
-          onOpen={(target, anchor, bodySearch, referenceKey) => openEntry(tab, target, anchor, bodySearch, referenceKey)}
+          onOpen={(target, anchor, bodySearch, navigation) => openEntry(tab, target, anchor, bodySearch, navigation)}
           onInspectionOpen={(entry, location, edit) => openInspection(tab, entry, location, edit)}
           onReturn={() => patchTab(tab.id, { showingSearch: true })} onMissing={missing} metadataPhase={info.phase}
           onAnchorHandled={anchorHandled}

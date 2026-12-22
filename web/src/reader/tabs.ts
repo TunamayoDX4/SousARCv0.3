@@ -1,6 +1,7 @@
 import { paneFor, panes, removeFromLayout, replaceNode, type Layout, type Pane } from './layout.ts'
 import { defaultCollectionDisplay, readCollectionDisplay, validCollectionDisplay, type CollectionDisplay } from './collectionSettings.ts'
 import type { InspectionLocation } from '../references/inspection.ts'
+import type { ReferenceNavigation } from './documentLink.ts'
 import type { EditorTarget, Entry, Tree, Workshop } from './types.ts'
 import { validDraft, validSearch, type Search, type SearchDraft } from './searchSettings.ts'
 
@@ -10,6 +11,7 @@ export type CollectionOrigin = 'header' | 'footer'
 type CollectionView = { open: boolean; top: number; origin: CollectionOrigin }
 export type AnchorRequest = {
   anchor: string
+  target?: ReferenceNavigation['target']
   bodySearch?: true
   inspection?: Pick<InspectionLocation, 'key' | 'kind' | 'revision'>
 }
@@ -116,11 +118,9 @@ function editingDocument(state: Tabs, key: string) {
   return state.tabs.find(tab => tab.editor?.mode === 'update' && tab.editor.entry.key === key)
 }
 
-function openEditedDocument(state: Tabs, editor: ReaderTab, anchor: string | null, bodySearch = false) {
+function openEditedDocument(state: Tabs, editor: ReaderTab, anchorRequest?: AnchorRequest) {
   const next = selectTab(state, editor.id)
-  return anchor === null && !editor.anchorRequest ? next : updateTab(next, editor.id, {
-    anchorRequest: anchor === null ? undefined : { anchor, ...(bodySearch && { bodySearch: true }) },
-  })
+  return !anchorRequest && !editor.anchorRequest ? next : updateTab(next, editor.id, { anchorRequest })
 }
 
 export function beginEditing(state: Tabs, sourceId: number, editor: EditorTarget): Tabs {
@@ -168,18 +168,21 @@ export function readingTab(state: Tabs, sourceId: number, workshop: string | nul
 }
 
 export function openEntryTab(state: Tabs, sourceId: number, entry: Entry, workshop: string | null,
-  anchor: string | null, bodySearch = false, referenceKey?: string): Tabs {
+  anchor: string | null, bodySearch = false, navigation?: ReferenceNavigation): Tabs {
   const source = state.tabs.find(tab => tab.id === sourceId)
   if (!source) return state
+  const anchorRequest: AnchorRequest | undefined = anchor === null ? undefined : {
+    anchor, ...(bodySearch && { bodySearch: true }), ...(navigation?.target && { target: navigation.target }),
+  }
   const editor = editingDocument(state, entry.key)
-  if (editor) return openEditedDocument(state, editor, anchor, bodySearch)
+  if (editor) return openEditedDocument(state, editor, anchorRequest)
   const next = readingTab(state, sourceId, workshop)
   const sameDocument = !source.editor && source.selection !== 'first' && source.selection?.key === entry.key
   return updateTab(next, next.active, { selection: reference(entry), workshop: entry.workshop ?? workshop,
-    referenceReturn: referenceKey && !source.editor && source.selection && source.selection !== 'first'
-      ? { key: source.selection.key, anchor: referenceKey } : undefined,
+    referenceReturn: navigation?.returnTo && !source.editor && source.selection && source.selection !== 'first'
+      ? { key: source.selection.key, anchor: navigation.returnTo } : undefined,
     position: anchor !== null && sameDocument ? source.position : 0,
-    anchorRequest: anchor === null ? undefined : { anchor, ...(bodySearch && { bodySearch: true }) },
+    anchorRequest,
     showingSearch: false, collectionView: null, tags: entry.kind === 'tag' && source.tags })
 }
 
@@ -199,8 +202,8 @@ export function openInspectionTab(state: Tabs, sourceId: number, entry: Entry,
 
 export function openAddressTab(state: Tabs, entry: Entry, anchor: string | null = null): Tabs {
   const editor = editingDocument(state, entry.key)
-  if (editor) return openEditedDocument(state, editor, anchor)
   const anchorRequest = anchor === null ? undefined : { anchor }
+  if (editor) return openEditedDocument(state, editor, anchorRequest)
   const opened = state.tabs.find(tab => !tab.editor && tab.id === state.active && typeof tab.selection === 'object'
     && tab.selection?.key === entry.key)
     ?? state.tabs.find(tab => !tab.editor && typeof tab.selection === 'object' && tab.selection?.key === entry.key)

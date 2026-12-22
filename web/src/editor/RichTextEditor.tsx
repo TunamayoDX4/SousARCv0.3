@@ -169,7 +169,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
         const rendered = host instanceof HTMLElement
           ? host.querySelector<HTMLElement>(':scope > .reference-view')?.dataset : undefined
         const anchor = rendered?.referenceKey === selected.key ? rendered.sourceAnchor : undefined
-        onDocumentLink?.(sourceKey, anchor ?? sourceAnchor(selected.ref), selected.key)
+        onDocumentLink?.(sourceKey, anchor ?? sourceAnchor(selected.ref), { target: 'source', returnTo: selected.key })
       }
     } else if (action === 'refresh') {
       setRefresh(n => n + 1)

@@ -14,6 +14,17 @@ const creating = { mode: 'create', sessionId: 'create-session', entry: book } as
 const child: Entry = { ...book, kind: 'page', key: 'child', parent: book.key, title: 'Child' }
 const heading = 'AAAAAAAAAAA'
 
+test('source and search requests keep their target in an existing editor, a new address clears it', () => {
+  const editing = beginEditing(addTab(parentTab, shop.key), 1, { mode: 'update', sessionId: 'edit', entry: book })
+  const source = openEntryTab(editing, 2, book, shop.key, heading, false, { target: 'source', returnTo: 'QgAAAAAAAAQ' })
+  assert.deepEqual(source.tabs[0].anchorRequest, { anchor: heading, target: 'source' })
+  const hit = openEntryTab(source, 2, book, shop.key, heading, true, { target: 'insertion' })
+  assert.deepEqual(hit.tabs[0].anchorRequest, { anchor: heading, bodySearch: true, target: 'insertion' })
+  const address = openAddressTab(hit, book, heading)
+  assert.deepEqual(address.tabs[0].anchorRequest, { anchor: heading })
+  assert.equal(address.tabs[0].referenceReturn, undefined)
+})
+
 test('a created page opens exactly one update tab in the source pane and survives missing tree metadata', () => {
   const other = addTab(parentTab, shop.key)
   const split = { ...other, layout: moveLayout(other.layout, 2, { kind: 'split', pane: 1, edge: 'right' }) }

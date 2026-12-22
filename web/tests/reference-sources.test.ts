@@ -86,13 +86,18 @@ test('a worker stops before exceeding the dependency limit', async t => {
   assert.equal(free.mock.callCount(), 1)
 })
 
-test('only a link inside a reference carries a return anchor through the reader tab', () => {
+test('the return point of a link in imported text is independent of its destination', () => {
   const page: Entry = { key: a, kind: 'page', title: '章', workshop: 'w', parent: null, id: null, scope: null }
   const start = openEntryTab(initialTabs(), 1, page, 'w', null)
-  const linked = openEntryTab(start, 1, { ...page, key: b }, 'w', 'AAAAAAAAAAA', false, 'QgAAAAAAAAQ')
-  assert.deepEqual(linked.tabs[0].referenceReturn, { key: a, anchor: 'QgAAAAAAAAQ' })
-  const back = openEntryTab(linked, 1, page, 'w', linked.tabs[0].referenceReturn!.anchor)
-  assert.deepEqual(back.tabs[0].anchorRequest, { anchor: 'QgAAAAAAAAQ' })
+  const anchor = 'AAAAAAAAAAA', returnTo = 'QgAAAAAAAAQ'
+  const linked = openEntryTab(start, 1, { ...page, key: b }, 'w', anchor, false, { returnTo })
+  assert.deepEqual(linked.tabs[0].referenceReturn, { key: a, anchor: returnTo })
+  assert.deepEqual(linked.tabs[0].anchorRequest, { anchor })
+  const source = openEntryTab(start, 1, { ...page, key: b }, 'w', anchor, false, { returnTo, target: 'source' })
+  assert.deepEqual(source.tabs[0].referenceReturn, linked.tabs[0].referenceReturn)
+  assert.deepEqual(source.tabs[0].anchorRequest, { anchor, target: 'source' })
+  const back = openEntryTab(linked, 1, page, 'w', linked.tabs[0].referenceReturn!.anchor, false, { target: 'insertion' })
+  assert.deepEqual(back.tabs[0].anchorRequest, { anchor: returnTo, target: 'insertion' })
   assert.equal(back.tabs[0].referenceReturn, undefined)
 })
 
