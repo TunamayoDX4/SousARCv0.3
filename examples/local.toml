@@ -7,6 +7,7 @@ key = "tls/authority.key"
 client_ca = "tls/client-ca.pem"
 max_document_bytes = 134217728
 max_relation_hops = 8
+batch_export_enabled = false
 session_idle_seconds = 86400
 session_max_idle_seconds = 604800
 # usr/share/sousarc/dictionaries 内の版別ディレクトリ名。metadata.json をここに置く。

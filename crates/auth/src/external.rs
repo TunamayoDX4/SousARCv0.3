@@ -36,6 +36,8 @@ struct TokenInfo {
   #[serde(default)]
   images: bool,
   #[serde(default)]
+  batch_export: bool,
+  #[serde(default)]
   sessions: bool,
   #[serde(skip_serializing_if = "Option::is_none")]
   replaces_id: Option<Uuid>,
@@ -48,6 +50,9 @@ struct Grant {
   info: TokenInfo,
   user_key: String,
   generation: u64,
+  // Grant bytes guard in-flight reads, including a disable/re-enable cycle.
+  #[serde(default)]
+  batch_export_generation: u64,
   digest: String,
 }
 
@@ -82,6 +87,7 @@ impl Grant {
         read: info.read,
         write: info.write,
         images: info.images,
+        batch_export: info.batch_export,
         sessions: info.sessions,
         expires_at: info.expires_at,
         replaces_id: info.replaces_id,
@@ -252,7 +258,9 @@ impl Auth {
     account.check(&mut batch);
     let info = grant.value.info;
     Ok(ExternalAccess {
-      batch_export: false,
+      batch_export: self.0.batch_export_enabled
+        && info.read
+        && info.batch_export,
       images: info.images && info.read,
       session_name: (info.sessions && info.read)
         .then_some(info.name),
@@ -267,7 +275,7 @@ impl Auth {
     })
   }
 
-  /// An authenticated, same-origin browser may request search handles.
+  /// Authenticate same-origin browser queries, including document exports.
   pub async fn external_session(
     &self,
     headers: &HeaderMap,
@@ -291,7 +299,7 @@ impl Auth {
     session.check(&mut batch);
     account.check(&mut batch);
     Ok(ExternalAccess {
-      batch_export: false,
+      batch_export: self.0.batch_export_enabled,
       images: false,
       session_name: None,
       user: account.value.user,

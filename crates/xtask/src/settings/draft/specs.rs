@@ -331,6 +331,14 @@ fn add_tls(
 pub(super) fn authority(doc: &DocumentMut) -> Vec<Spec> {
   let mut specs = vec![
     Spec::new(
+      "文書",
+      "文書の一括取得",
+      "authority.batch_export_enabled",
+      Boolean,
+      default_value(false),
+      "Web と外部 API で一括取得を許可します。外部 API では読取り権限と一括取得の許可も必要です。",
+    ),
+    Spec::new(
       "閲覧セッション",
       "無操作期限の既定値",
       "authority.session_idle_seconds",

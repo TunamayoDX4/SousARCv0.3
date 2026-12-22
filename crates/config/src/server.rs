@@ -35,6 +35,8 @@ pub struct Authority {
   pub max_document_bytes: usize,
   #[serde(default = "default_max_relation_hops")]
   pub max_relation_hops: NonZeroU32,
+  #[serde(default)]
+  pub batch_export_enabled: bool,
   pub session_idle_seconds: Option<NonZeroU64>,
   pub session_max_idle_seconds: Option<NonZeroU64>,
   pub search_dictionary: Option<PathBuf>,

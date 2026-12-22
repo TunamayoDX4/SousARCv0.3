@@ -354,6 +354,7 @@ impl Auth {
           read: true,
           write: false,
           images: false,
+          batch_export: false,
           sessions: false,
           expires_at,
           client_id: None,

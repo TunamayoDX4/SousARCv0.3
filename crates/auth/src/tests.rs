@@ -384,6 +384,17 @@ fn config_without_smtp() -> AuthConfig {
   .unwrap()
 }
 
+fn batch_enabled_auth(store: SharedStore) -> Auth {
+  Auth::with_issuer(
+    store,
+    config_without_smtp()
+      .prepare()
+      .unwrap()
+      .with_batch_export(true),
+    delegations::Issuer::new(None),
+  )
+}
+
 async fn smtp_connection(
   socket: TcpStream,
   send: mpsc::UnboundedSender<(String, String)>,
@@ -502,7 +513,7 @@ async fn delivery_defaults_off_and_only_enabled_delivery_requires_smtp()
     result.expect(200);
     assert_eq!(
       result.json,
-      json!({ "email_delivery_enabled": expected, "api_verifier_protocols": ["http", "mcp"] })
+      json!({ "batch_export_enabled": false, "email_delivery_enabled": expected, "api_verifier_protocols": ["http", "mcp"] })
     );
     assert!(!result.headers.contains_key(header::SET_COOKIE));
   }
@@ -1958,8 +1969,7 @@ async fn concurrent_registration_reserves_the_key_and_keeps_the_user_id_unique()
 async fn search_delegation_revalidates_session_and_account_generation()
  {
   let store = Arc::new(MemoryStore::default());
-  let auth =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let auth = batch_enabled_auth(store.clone());
   let user = User {
     id: "reader".into(),
     key: Uuid::now_v7().to_string(),
@@ -2008,6 +2018,7 @@ async fn search_delegation_revalidates_session_and_account_generation()
   let row: Value =
     serde_json::from_slice(&integration[0].1).unwrap();
   assert_eq!(row["item"]["images"], false);
+  assert_eq!(row["item"]["batch_export"], false);
 
   let mut mcp = HeaderMap::new();
   mcp.insert(
@@ -2021,6 +2032,7 @@ async fn search_delegation_revalidates_session_and_account_generation()
   assert_eq!(access.target.unwrap().key, book.to_string());
   assert_eq!(access.expires_at, session.expires);
   assert!(access.read && !access.write && !access.images);
+  assert!(!access.batch_export);
   assert_eq!(
     auth.delegated_search_user(&browser).await.unwrap_err(),
     StatusCode::UNAUTHORIZED

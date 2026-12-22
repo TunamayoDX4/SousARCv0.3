@@ -123,7 +123,6 @@ impl Client {
     if let Some(ceiling) = &self.scope
       && !scopes
         .names()
-        .split(' ')
         .all(|name| ceiling.split(' ').any(|s| s == name))
     {
       return Err(Error::Scope);

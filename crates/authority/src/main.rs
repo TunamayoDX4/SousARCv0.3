@@ -135,7 +135,8 @@ async fn run(command: Command, layout: Layout) -> Result<()> {
     Command::Serve => {
       let auth_config = auth_config
         .prepare()
-        .map_err(|error| error.with_config(&file))?;
+        .map_err(|error| error.with_config(&file))?
+        .with_batch_export(cfg.batch_export_enabled);
       let tls = server_tls(
         TlsFile {
           setting: "authority.cert",

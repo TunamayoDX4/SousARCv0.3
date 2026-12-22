@@ -189,6 +189,9 @@ fn hint(key: &str) -> Option<&'static str> {
     "authority.max_relation_hops" => {
       "1〜4294967295 の整数を指定してください。例 max_relation_hops = 8。"
     }
+    "authority.batch_export_enabled" => {
+      "文書の一括取得の有効・無効を真偽値で指定してください。例 batch_export_enabled = false。"
+    }
     "authority.session_idle_seconds" => {
       "無操作期限を秒単位の正の整数で指定してください。例 session_idle_seconds = 86400。"
     }

@@ -54,7 +54,11 @@ impl BrowserTest {
       json!({"public_origin":ORIGIN,"rp_id":"localhost"}),
     )
     .unwrap();
-    let auth = Auth::new(store.clone(), config).unwrap();
+    let auth = Auth::with_issuer(
+      store.clone(),
+      config.prepare().unwrap().with_batch_export(true),
+      crate::delegations::Issuer::new(None),
+    );
     let account = Account {
       user: User {
         key: Uuid::now_v7().to_string(),
@@ -301,6 +305,18 @@ fn refresh(token: &str) -> Vec<(&'static str, &str)> {
     ("refresh_token", token),
   ]
 }
+fn for_resource<'a>(
+  mut params: Vec<(&'static str, &'a str)>,
+  resource: &'a str,
+) -> Vec<(&'static str, &'a str)> {
+  params
+    .iter_mut()
+    .find(|(key, _)| *key == "resource")
+    .unwrap()
+    .1 = resource;
+  params
+}
+
 fn bearer(v: &str) -> HeaderMap {
   let mut h = HeaderMap::new();
   h.insert(
@@ -326,7 +342,7 @@ async fn metadata_login_consent_and_session_binding() {
   assert_eq!(meta["issuer"], ORIGIN);
   assert_eq!(
     meta["scopes_supported"],
-    json!([READ, WRITE, IMAGES])
+    json!([READ, WRITE, IMAGES, BATCH_READ])
   );
   assert_eq!(
     meta["token_endpoint_auth_methods_supported"],
@@ -350,9 +366,9 @@ async fn metadata_login_consent_and_session_binding() {
     assert_eq!(
       resource["scopes_supported"],
       if path == REST {
-        json!([READ, WRITE, IMAGES])
+        json!([READ, WRITE, IMAGES, BATCH_READ])
       } else {
-        json!([READ, IMAGES])
+        json!([READ, IMAGES, BATCH_READ])
       }
     );
   }
@@ -961,7 +977,9 @@ async fn image_scope_requires_document_read_and_is_audience_bound()
     assert_eq!(pair["scope"], scope);
     let h = bearer(pair["access_token"].as_str().unwrap());
     let access = f.auth.oauth_access(&h, path).await.unwrap();
-    assert!(access.read && access.images);
+    assert!(
+      access.read && access.images && !access.batch_export
+    );
     assert_eq!(access.write, path == REST);
     assert!(f.auth.oauth_access(&h, other).await.is_err());
     let id = access.grant_id.strip_prefix("oauth:").unwrap();
@@ -1200,7 +1218,7 @@ async fn image_scope_obeys_client_ceiling_at_consent_exchange_and_refresh()
 }
 
 #[tokio::test]
-async fn legacy_oauth_code_and_indexed_grant_cannot_gain_image_scope()
+async fn legacy_oauth_code_and_indexed_grant_cannot_gain_image_or_batch_scope()
  {
   let f = BrowserTest::new().await;
   let uri = f.authorize_uri_for(RESOURCE, None);
@@ -1208,6 +1226,7 @@ async fn legacy_oauth_code_and_indexed_grant_cannot_gain_image_scope()
     f.call(&uri, None, Some(&f.cookie), None).await;
   assert_eq!(status, 200);
   assert!(!page.contains("画像の読み取り"));
+  assert!(!page.contains("文書の一括取得"));
   let code = f
     .approve(between(&page, "name=\"consent\" value=\"", "\""))
     .await;
@@ -1218,10 +1237,10 @@ async fn legacy_oauth_code_and_indexed_grant_cannot_gain_image_scope()
   {
     let mut legacy: Value =
       serde_json::from_slice(&raw).unwrap();
-    legacy["auth"]["scopes"]
-      .as_object_mut()
-      .unwrap()
-      .remove("images");
+    let scopes =
+      legacy["auth"]["scopes"].as_object_mut().unwrap();
+    scopes.remove("images");
+    scopes.remove("batch_export");
     batch
       .writes
       .push((key, Some(serde_json::to_vec(&legacy).unwrap())));
@@ -1251,6 +1270,7 @@ async fn legacy_oauth_code_and_indexed_grant_cannot_gain_image_scope()
         _ => &mut legacy["item"],
       };
       scope.as_object_mut().unwrap().remove("images");
+      scope.as_object_mut().unwrap().remove("batch_export");
       batch.writes.push((
         key,
         Some(serde_json::to_vec(&legacy).unwrap()),
@@ -1260,7 +1280,9 @@ async fn legacy_oauth_code_and_indexed_grant_cannot_gain_image_scope()
   assert!(store.commit(batch).await.unwrap());
   let h = bearer(pair["access_token"].as_str().unwrap());
   let access = f.auth.oauth_access(&h, REST).await.unwrap();
-  assert!(access.read && !access.images);
+  assert!(
+    access.read && !access.images && !access.batch_export
+  );
   let id = access.grant_id.strip_prefix("oauth:").unwrap();
   for (endpoint, list_key) in
     [("/oauth-grants", "grants"), ("/integrations", "items")]
@@ -1272,6 +1294,7 @@ async fn legacy_oauth_code_and_indexed_grant_cannot_gain_image_scope()
     )
     .await;
     assert_eq!(rows[list_key][0]["images"], false);
+    assert_eq!(rows[list_key][0]["batch_export"], false);
   }
   let (_, detail) = management_tests::manage(
     &f,
@@ -1287,10 +1310,155 @@ async fn legacy_oauth_code_and_indexed_grant_cannot_gain_image_scope()
     f.exchange(&rotate).await.1["error"],
     "invalid_scope"
   );
+  rotate.last_mut().unwrap().1 =
+    "documents:read documents:batch-read";
+  assert_eq!(
+    f.exchange(&rotate).await.1["error"],
+    "invalid_scope"
+  );
   rotate.pop();
   let (status, next) = f.exchange(&rotate).await;
   assert_eq!(status, 200);
   assert_eq!(next["scope"], READ);
   let h = bearer(next["access_token"].as_str().unwrap());
   assert!(!f.auth.oauth_access(&h, REST).await.unwrap().images);
+}
+
+#[tokio::test]
+async fn batch_scope_requires_consent_read_and_client_support()
+{
+  let f = BrowserTest::new().await;
+  let off = Auth::new(
+    f.auth.0.store.clone(),
+    serde_json::from_value(
+      json!({"public_origin":ORIGIN,"rp_id":"localhost"}),
+    )
+    .unwrap(),
+  )
+  .unwrap();
+  let mcp = format!("{ORIGIN}{MCP}");
+  for (resource, path, scope) in [
+    (
+      RESOURCE,
+      REST,
+      "documents:read documents:write images:read documents:batch-read",
+    ),
+    (mcp.as_str(), MCP, "documents:read documents:batch-read"),
+  ] {
+    let mut allowed = metadata();
+    allowed["scope"] = json!(scope);
+    f.remember(allowed.clone());
+    for invalid in
+      [BATCH_READ, "documents:write documents:batch-read"]
+    {
+      let uri = f.authorize_uri_for(resource, Some(invalid));
+      let (status, body) =
+        f.call(&uri, None, Some(&f.cookie), None).await;
+      assert_eq!(status, 400);
+      assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"],
+        "invalid_scope"
+      );
+    }
+    let uri = f.authorize_uri_for(resource, Some(scope));
+    let (status, page) =
+      f.call(&uri, None, Some(&f.cookie), None).await;
+    assert_eq!(status, 200);
+    assert!(page.contains("文書の一括取得"));
+    let code = f
+      .approve(between(
+        &page,
+        "name=\"consent\" value=\"",
+        "\"",
+      ))
+      .await;
+    let params = for_resource(exchange(&code), resource);
+
+    let mut restricted = metadata();
+    restricted["scope"] = json!(
+      scope.strip_suffix(" documents:batch-read").unwrap()
+    );
+    f.remember(restricted.clone());
+    let (status, body) =
+      f.call(&uri, None, Some(&f.cookie), None).await;
+    assert_eq!(status, 400);
+    assert_eq!(
+      serde_json::from_str::<Value>(&body).unwrap()["error"],
+      "invalid_scope"
+    );
+    assert_eq!(
+      f.exchange(&params).await.1["error"],
+      "invalid_scope"
+    );
+    f.remember(allowed.clone());
+    let (status, pair) = f.exchange(&params).await;
+    assert_eq!(status, 200);
+    assert_eq!(pair["scope"], scope);
+    let headers =
+      bearer(pair["access_token"].as_str().unwrap());
+    let access =
+      f.auth.oauth_access(&headers, path).await.unwrap();
+    assert!(access.batch_export && access.read);
+    assert_eq!(access.images, path == REST);
+    let disabled =
+      off.oauth_access(&headers, path).await.unwrap();
+    assert!(disabled.read && !disabled.batch_export);
+    let id = access.grant_id.strip_prefix("oauth:").unwrap();
+    let detail_path = format!("/integrations/oauth/{id}");
+    let (_, detail) = management_tests::manage(
+      &f,
+      Request::get(&detail_path),
+      Some(&f.cookie),
+    )
+    .await;
+    assert_eq!(detail["batch_export"], true);
+
+    let rotate = for_resource(
+      refresh(pair["refresh_token"].as_str().unwrap()),
+      resource,
+    );
+    let (status, retained) = f.exchange(&rotate).await;
+    assert_eq!(status, 200);
+    assert_eq!(retained["scope"], scope);
+    let mut rotate = for_resource(
+      refresh(retained["refresh_token"].as_str().unwrap()),
+      resource,
+    );
+    f.remember(restricted);
+    assert_eq!(
+      f.exchange(&rotate).await.1["error"],
+      "invalid_scope"
+    );
+    rotate.push(("scope", READ));
+    let (status, narrowed) = f.exchange(&rotate).await;
+    assert_eq!(status, 200);
+    assert_eq!(narrowed["scope"], READ);
+    let headers =
+      bearer(narrowed["access_token"].as_str().unwrap());
+    assert!(
+      !f.auth
+        .oauth_access(&headers, path)
+        .await
+        .unwrap()
+        .batch_export
+    );
+    let (_, detail) = management_tests::manage(
+      &f,
+      Request::get(&detail_path),
+      Some(&f.cookie),
+    )
+    .await;
+    assert_eq!(detail["batch_export"], false);
+    f.remember(allowed);
+    let mut rotate = for_resource(
+      refresh(narrowed["refresh_token"].as_str().unwrap()),
+      resource,
+    );
+    rotate
+      .push(("scope", "documents:read documents:batch-read"));
+    assert_eq!(
+      f.exchange(&rotate).await.1["error"],
+      "invalid_scope"
+    );
+  }
 }
