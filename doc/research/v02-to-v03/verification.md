@@ -2,6 +2,48 @@
 
 [調査の入口](README.md) ・ [分野別の差分](inventory.md) ・ [製品向けの受入例](functions.md#受入例の提案)
 
+## 見出しリンク修正後の再調査
+
+2026年12月22日、[残る機能](remaining.md#当初の計画で残る機能)を v0.3 `818f9cbef987b7480a09b251474d9513bc2f9f60` で確認した。計画の基点は `e774e25` の6段階。旧表検索は v0.2 `e83d23b` の例を使用した。製品と既存試験には手を加えず、追加の確認には一時コピーと架空の文書を使った。
+
+### 本文に置けるものと式の互換性
+
+| 試した操作 | 観測した結果 |
+| --- | --- |
+| [文中参照と関数セルがある文書](../../../crates/ssdf/tests/fixtures/linked-inputs.json)を Web の編集状態に読み込み、段落先頭に `cell_ref(table("scores0000A"), 0, 1).inner()` を入力 | 段落では [`functionTarget`](../../../web/src/editor/functionCells.ts#L12) が `null`、`applyFunction` が `false`。書き出した段落には文字として残り、式は元からある1セルだけ。通常のデータセルでは切替可能 |
+| [人物表と計算表](../../../crates/ssdf/tests/fixtures/table-functions.json)を v13 にし、`sum(column(table("people0000A"), "年齢"))` を試算。同じ式を段落の文字にも追加 | 関数セルでは `72`。段落追加後も計算対象は12セル。仮の `inline_function` を段落直下、`block_function` を節直下に置くと、どちらも WASM の `validate_draft_body` と `encode_write("update", …)` が未知の型として拒否 |
+| 同じ輸出 ID の対象を合計セル → 表全体 → 合計セルに替え、利用側の文中参照を毎回解決 | `72` → `incompatible` → `72`。この追従は現行の[文中参照の機能](../../../crates/ssdf/tests/wasm.cjs#L485)。関数セルで試した `selected()` は「未対応の関数です」 |
+| [旧検索12例](#旧表検索の照合)と同じ条件で Mica の役割を Support にして、同一文書の表キーで再試算 | 9例は期待値と一致。6・7の `"regex"` は[照合方法の検査](../../../crates/ssdf/src/document/formula/parser/tables.rs#L106)で拒否。9の行名指定は式言語2として下書き検査・更新要求の生成を通るが、評価は[「この方向に見出しがありません」](../../../crates/ssdf/src/document/formula/grid.rs#L213)。[式の編集画面](../../../web/src/editor/FormulaDialog.tsx#L26)は試算エラーで確定を止める |
+| 表だけを式の結果にする。別文書 UUID と表キーを `table` の2引数にする | 前者は「表は関数の引数に指定してください」、後者は引数エラー。[本体の表指定](../../../crates/ssdf/src/document/formula/parser.rs#L368)は `self` と自文書の表キー。[外部の輸出表を指定する試作](../../../crates/ssdf/src/document/formula.rs#L20)はテスト時だけ組み込まれる |
+
+### 通常リンクの検査と一括出力
+
+**C3**　[Book 検査の試験環境](../../../crates/documents/src/api/reference_health/tests.rs#L157)で、元文書の段落に旧見出しのキーを持たせた。利用側の同じ段落にそのキーを指す通常の内部リンクを2個置き、元段落を正しく取寄するブロックも置いた。[原文の走査](../../../crates/ssdf/src/document.rs#L1522)は異なるキーのリンクを2個返した。
+
+| 利用文書の変更 | 「参照の健全性」の検出数 | 未検査文書数 |
+| --- | ---: | ---: |
+| 通常リンク2個と有効な取寄 | 0 | 0 |
+| 存在しない輸出 ID の輸入を追加 | 1（`missing_export`） | 0 |
+| その輸入だけを削除 | 0 | 0 |
+
+[検査対象の列挙](../../../crates/documents/src/api/reference_health/scan.rs#L209)には、輸入・取寄・目次・スニペットと関数セルが入る。この検出数が0でも通常リンクの有効性は判断できない。リンクを開いたときの通知は[修正済みの画面試験](../../implement/verification.md#anchor-navigation)を参照。
+
+**F**　[転送の試験環境](../../../crates/documents/src/tests_portable.rs#L24)で同じ Book を指定し、`POST /api/v1/document-downloads` を比較した。[Web が送る `format: "ssdf"`](../../../web/src/reader/transferApi.ts#L108) では HTTP 200、6ページ・1タグの `.sarcbook` 用の受取情報が返った。`format: "markdown"` は HTTP 422。`resolution: "resolved"` を追加すると SSDF、Markdown ともに 422 だった。[受取形式](../../../crates/documents/src/mutations/portable/download.rs#L6)は SSDF のみ。別経路の[単一文書の REST・MCP](../../../crates/content/src/external/tests/resolution.rs#L111)では明示した展開が使える。
+
+### 今回実行した既存試験
+
+Rust 233件（SSDF 201、参照元と健全性18、展開検索6、外部解決8）、Web 単体106件が成功。別に [WASM の検証](../../../crates/ssdf/tests/wasm.cjs#L445)と[編集状態の往復](../../../web/tests/editor-wire.ts)も成功した。追加観察と試料生成は件数に含めていない。今回はブラウザーの E2E と配備環境の確認は行っていない。
+
+```bash
+cargo test --locked -p sousarc-ssdf --all-features
+cargo test --locked -p sousarc-documents --lib -- api::reference_health:: api::reference_usages::
+cargo test --locked -p sousarc-documents --lib -- search_api::resolved::
+cargo test --locked -p sousarc-content --bin sousarc-content-server -- external::tests::resolution::
+(cd web && node --test --test-concurrency=3 tests/{editor-heading-links,editor-link-paste,editor-picked-link,editor-reference-v13,editor-references,formula-picker,function-cells,function-clipboard,linked-inputs,reference-inspection,reference-picker,reference-roundtrip,reference-sources,reference-view,reader-wysiwyg-v7}.test.ts)
+```
+
+WASM は [xtask の手順](../../../crates/xtask/src/build.rs#L187)でビルドだけ `--release` に変更し、Node.js 向けの生成物と試料を一時ディレクトリに置いた。
+
 ## 部分参照の追加後
 
 **追記（2026年12月22日）**　以下の節リンクの失敗は[閲覧と編集の移動先を区別して解消](../../implement/verification.md#anchor-navigation)した。下表の試験件数と結果は12月21日時点の記録。
