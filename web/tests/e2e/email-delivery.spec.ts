@@ -32,7 +32,7 @@ async function expectInvalidProof(response: Response) {
 async function expectDelivery(page: Page, enabled: boolean) {
   const response = await page.request.get(authUrl(page, 'options'))
   expect(response.status()).toBe(200)
-  expect(await response.json()).toEqual({ email_delivery_enabled: enabled, api_verifier_protocols: ['http', 'mcp'] })
+  expect(await response.json()).toEqual({ batch_export_enabled: false, email_delivery_enabled: enabled, api_verifier_protocols: ['http', 'mcp'] })
 }
 
 async function signedInUser(page: Page, id: string): Promise<User> {

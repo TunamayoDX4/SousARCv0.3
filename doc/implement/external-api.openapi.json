@@ -426,7 +426,7 @@
       "get": {
         "operationId": "exportDocument",
         "summary": "全文・ノード・メタデータを変換",
-        "description": "annotated は文書・ノード専用です。part=metadata との併用はできません。Markdown・HTML・平文では画像の代替テキストと要素説明を出力します。annotated では折りたたみの子を既定で省き、色と位置、折りたたみ、画像情報を本文に添えます。 原文が既定です。resolution=resolved は文書全体の Markdown と annotated に対応します。輸入と取寄は本文に展開し、スニペットには出典を付けます。annotated には出典一覧と診断も加わります。",
+        "description": "annotated は文書・ノード専用です。part=metadata との併用はできません。Markdown・HTML・平文では画像の代替テキストと要素説明を出力します。annotated では折りたたみの子を既定で省き、色と位置、折りたたみ、画像情報を本文に添えます。 文書とノードの閲覧用形式は参照・関数を展開します。全文 Markdown は題名と本文を返します。",
         "parameters": [
           {
             "name": "h",
@@ -471,9 +471,9 @@
             "name": "resolution",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Resolution"
+              "$ref": "#/components/schemas/ReadResolution"
             },
-            "description": "resolved は part=document かつ format=markdown または annotated の場合だけ指定できます。",
+            "description": "Markdown・HTML・平文・annotated の本文は resolved が既定です。",
             "in": "query"
           },
           {
@@ -959,7 +959,7 @@
       "get": {
         "operationId": "getSection",
         "summary": "見出し名・出現順、または見出しUUIDで節を取得",
-        "description": "heading と任意の occurrence、または索引で取得した heading_id を指定する。heading を指定した場合の occurrence の既定値は1。annotated では折りたたみの子を既定で省き、色と位置、折りたたみ、画像情報を本文に添えます。",
+        "description": "heading と任意の occurrence、または索引で取得した heading_id を指定する。heading を指定した場合の occurrence の既定値は1。annotated では折りたたみの子を既定で省き、色と位置、折りたたみ、画像情報を本文に添えます。 形式省略時は原文 JSON、閲覧用形式では節内の参照・関数を展開します。",
         "parameters": [
           {
             "name": "h",
@@ -1044,6 +1044,15 @@
             "schema": {
               "$ref": "#/components/schemas/DocumentRevision"
             }
+          },
+          {
+            "name": "resolution",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ReadResolution"
+            },
+            "description": "Markdown・HTML・平文・annotated の本文は resolved が既定です。",
+            "in": "query"
           }
         ],
         "responses": {
@@ -1652,9 +1661,9 @@
             "name": "resolution",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Resolution"
+              "$ref": "#/components/schemas/ReadResolution"
             },
-            "description": "resolved は part=document かつ format=markdown または annotated の場合だけ指定できます。",
+            "description": "Markdown・HTML・平文・annotated の本文は resolved が既定です。",
             "in": "query"
           },
           {
@@ -1747,7 +1756,7 @@
             "description": "版の不一致または閲覧位置の競合。"
           }
         },
-        "description": "annotated は文書・ノード専用です。part=metadata との併用はできません。Markdown・HTML・平文では画像の代替テキストと要素説明を出力します。annotated では折りたたみの子を既定で省き、色と位置、折りたたみ、画像情報を本文に添えます。 原文が既定です。resolution=resolved は文書全体の Markdown と annotated に対応します。輸入と取寄は本文に展開し、スニペットには出典を付けます。annotated には出典一覧と診断も加わります。"
+        "description": "annotated は文書・ノード専用です。part=metadata との併用はできません。Markdown・HTML・平文では画像の代替テキストと要素説明を出力します。annotated では折りたたみの子を既定で省き、色と位置、折りたたみ、画像情報を本文に添えます。 文書とノードの閲覧用形式は参照・関数を展開します。全文 Markdown は題名と本文を返します。"
       }
     },
     "/sessions/{code}/current/index": {
@@ -2093,7 +2102,7 @@
       "get": {
         "operationId": "currentGetSection",
         "summary": "見出し名・出現順、または見出しUUIDで節を取得",
-        "description": "heading と任意の occurrence、または索引で取得した heading_id を指定する。heading を指定した場合の occurrence の既定値は1。heading、heading_id、occurrence をすべて省略すると、現在地に設定した見出しを使う。annotated では折りたたみの子を既定で省き、色と位置、折りたたみ、画像情報を本文に添えます。",
+        "description": "heading と任意の occurrence、または索引で取得した heading_id を指定する。heading を指定した場合の occurrence の既定値は1。heading、heading_id、occurrence をすべて省略すると、現在地に設定した見出しを使う。annotated では折りたたみの子を既定で省き、色と位置、折りたたみ、画像情報を本文に添えます。 形式省略時は原文 JSON、閲覧用形式では節内の参照・関数を展開します。",
         "parameters": [
           {
             "name": "code",
@@ -2178,6 +2187,15 @@
             "schema": {
               "$ref": "#/components/schemas/DocumentRevision"
             }
+          },
+          {
+            "name": "resolution",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ReadResolution"
+            },
+            "description": "Markdown・HTML・平文・annotated の本文は resolved が既定です。",
+            "in": "query"
           }
         ],
         "responses": {
@@ -2315,6 +2333,77 @@
             }
           }
         ]
+      }
+    },
+    "/document-exports": {
+      "query": {
+        "operationId": "exportDocuments",
+        "summary": "複数文書を Markdown で取得する",
+        "description": "サーバーの一括出力設定と、読取り・一括取得の両権限が必要です。依存先は出力対象に追加しません。上限は256文書、32 MiB。",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchExportResult"
+                }
+              }
+            },
+            "description": "指定順の文書と診断。"
+          },
+          "403": {
+            "description": "一括取得の権限がないか、サーバー設定が無効です。"
+          },
+          "409": {
+            "description": "処理中に版が変わりました。"
+          },
+          "413": {
+            "description": "件数または容量の制限を超えています。"
+          },
+          "422": {
+            "description": "厳格指定で解決できない箇所がありました。diagnostics に key、node_handle、issue を返します。"
+          },
+          "429": {
+            "description": "一括処理の同時実行数が上限に達しました。"
+          },
+          "default": {
+            "description": "認証・入力・対象範囲・競合・サービスのエラー。HTTPステータスを参照する。"
+          }
+        }
+      },
+      "options": {
+        "operationId": "getExportOptions",
+        "summary": "一括取得の対応メソッドとリクエスト形式を取得",
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "対応メソッドと検索条件の形式をヘッダーで返す。",
+            "headers": {
+              "Allow": {
+                "schema": {
+                  "type": "string",
+                  "const": "QUERY, OPTIONS"
+                }
+              },
+              "Accept-Query": {
+                "schema": {
+                  "type": "string",
+                  "const": "application/json"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -5209,7 +5298,7 @@
           "resolved"
         ],
         "default": "source",
-        "description": "source は原文。resolved は利用者と委任の両方で読める範囲の参照と関数セルをサーバーで展開します。"
+        "description": "検索の既定は原文。resolved では権限内の参照・式を展開して検索する。"
       },
       "ReferenceOrigin": {
         "type": "object",
@@ -5593,6 +5682,116 @@
           "output"
         ],
         "additionalProperties": false
+      },
+      "ReadResolution": {
+        "type": "string",
+        "enum": [
+          "resolved",
+          "source"
+        ],
+        "description": "閲覧用の本文は解決済みが既定。source では依存先を取得しない。JSON・メタデータは原文のみ。"
+      },
+      "BatchExportRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "root_handle": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{11}$",
+            "description": "起点の Book または Page 自身と配下の Page をツリー順に返す。"
+          },
+          "handles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{11}$"
+            },
+            "minItems": 1,
+            "maxItems": 256,
+            "uniqueItems": true,
+            "description": "選んだ文書を指定順に返す。"
+          },
+          "resolution": {
+            "$ref": "#/components/schemas/ReadResolution",
+            "default": "resolved"
+          },
+          "strict": {
+            "type": "boolean",
+            "default": false,
+            "description": "診断があれば出力を中止する。"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "root_handle"
+            ]
+          },
+          {
+            "required": [
+              "handles"
+            ]
+          }
+        ]
+      },
+      "BatchExportResult": {
+        "type": "object",
+        "required": [
+          "resolution",
+          "documents"
+        ],
+        "properties": {
+          "resolution": {
+            "$ref": "#/components/schemas/ReadResolution"
+          },
+          "documents": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "title",
+                "revision",
+                "markdown",
+                "diagnostics"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "revision": {
+                  "$ref": "#/components/schemas/DocumentRevision"
+                },
+                "markdown": {
+                  "type": "string"
+                },
+                "diagnostics": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReferenceDiagnostic"
+                  }
+                },
+                "source": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SSDF"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "source 指定時のみ。本文未作成は null。"
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

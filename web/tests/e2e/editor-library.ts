@@ -41,11 +41,12 @@ export async function register(page: Page, url: string, id: string) {
 }
 
 type Harness = Awaited<ReturnType<typeof startHarness>>
-export const test = base.extend<{ library: Harness; maxRelationHops: number | undefined; verifierProtocols: VerifierProtocol[] | undefined }>({
+export const test = base.extend<{ library: Harness; batchExport: boolean | undefined; maxRelationHops: number | undefined; verifierProtocols: VerifierProtocol[] | undefined }>({
+  batchExport: [undefined, { option: true }],
   maxRelationHops: [undefined, { option: true }],
   verifierProtocols: [undefined, { option: true }],
-  library: async ({ page, maxRelationHops, verifierProtocols }, use, info) => {
-    const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0], { emailDelivery: false, maxRelationHops, verifierProtocols })
+  library: async ({ page, batchExport, maxRelationHops, verifierProtocols }, use, info) => {
+    const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0], { emailDelivery: false, batchExport, maxRelationHops, verifierProtocols })
     try {
       await register(page, harness.url, owner)
       await harness.seed(owner)

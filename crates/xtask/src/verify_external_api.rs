@@ -661,6 +661,7 @@ impl Api {
         &["documents", handle, "export"],
         &[
           ("format", "annotated"),
+          ("resolution", "source"),
           ("expected_revision", &metadata.revision),
         ],
         JSON,

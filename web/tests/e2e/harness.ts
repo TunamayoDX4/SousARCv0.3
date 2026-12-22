@@ -33,6 +33,7 @@ type Backend = 'fjall' | 'postgresql'
 type HarnessOptions = {
   emailDelivery?: boolean
   imageStorage?: 'local' | 's3'
+  batchExport?: boolean
   maxRelationHops?: number
   verifierProtocols?: readonly ('http' | 'mcp')[]
 }
@@ -190,7 +191,7 @@ export function startHarness(backend: Backend, options: HarnessOptions = {}) {
 
 async function launchHarness(
   backend: Backend,
-  { emailDelivery = true, imageStorage, maxRelationHops, verifierProtocols }: HarnessOptions,
+  { emailDelivery = true, imageStorage, maxRelationHops, verifierProtocols, batchExport }: HarnessOptions,
 ) {
   const images = imageStorageConfig(imageStorage)
   // Use the worktree filesystem so the default deployment permits reflinks.
@@ -298,6 +299,7 @@ cert="tls/authority.pem"
 key="tls/authority.key"
 client_ca="tls/client-ca.pem"
 ${relationLimit}
+${batchExport === undefined ? '' : 'batch_export_enabled=' + batchExport}
 ${authorityDictionary}
 [storage]
 driver="${backend}"

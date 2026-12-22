@@ -55,13 +55,13 @@ test('OAuthの公開メタデータと認可開始を配信サーバー経由で
   expect(metadata).toMatchObject({
     issuer, authorization_endpoint: issuer + '/oauth/authorize', token_endpoint: issuer + '/oauth/token',
     client_id_metadata_document_supported: true, code_challenge_methods_supported: ['S256'],
-    scopes_supported: ['documents:read', 'documents:write', 'images:read'],
+    scopes_supported: ['documents:read', 'documents:write', 'images:read', 'documents:batch-read'],
   })
   for (const resource of [external, mcp]) {
     const discovery = '/.well-known/oauth-protected-resource' + resource
     expect(await json(await client.get(discovery))).toMatchObject({
       resource: issuer + resource, authorization_servers: [issuer], bearer_methods_supported: ['header'],
-      scopes_supported: resource === mcp ? ['documents:read', 'images:read'] : ['documents:read', 'documents:write', 'images:read'],
+      scopes_supported: resource === mcp ? ['documents:read', 'images:read', 'documents:batch-read'] : ['documents:read', 'documents:write', 'images:read', 'documents:batch-read'],
     })
     const path = resource === external ? external + '/search' : mcp
     const method = resource === external ? 'QUERY' : 'POST'
@@ -1050,7 +1050,7 @@ test('折りたたみの外に表示する出典だけを展開した annotated 
   }
 })
 
-test('展開指定でだけ別の本の語と関数の表示値を利用し、文書取得と検索で委任範囲を守る', async ({ page, client, library }) => {
+test('読取りでは既定で別の本の語と関数の表示値を利用し、文書取得と検索で委任範囲を守る', async ({ page, client, library }) => {
   const origin = library.url
   const workshop = (await snapshot(page, book.key)).entry.workshop!
   const other = await createEmptyBook(page, origin, workshop)
@@ -1069,14 +1069,14 @@ test('展開指定でだけ別の本の語と関数の表示値を利用し、�
     name: 'get_document', arguments: { handle, ...args },
   })
 
-  await test.step('原文を既定とし、Markdown と annotated をともに指定できる', async () => {
-    const raw = await client.get(path, { headers: wideHeaders })
+  await test.step('解決済みを既定とし、原文にも切り替えられる', async () => {
+    const raw = await client.get(path, { headers: wideHeaders, params: { resolution: 'source' } })
     expectStatus(raw, 200)
     const source = await raw.text()
     expect(source).toContain('輸入')
     expect(source).not.toContain(sourceText)
-    expect((await get(wide.token, {})).result!.content[0].text).toEqual(source)
-    const response = await client.get(path, { headers: wideHeaders, params: projected })
+    expect((await get(wide.token, { resolution: 'source' })).result!.content[0].text).toEqual(source)
+    const response = await client.get(path, { headers: wideHeaders })
     expectStatus(response, 200)
     expect(response.headers()['content-type']).toContain('text/markdown')
     expect(response.headers()['cache-control']).toContain('no-store')
@@ -1097,8 +1097,24 @@ test('展開指定でだけ別の本の語と関数の表示値を利用し、�
     expect(mcpView.structuredContent.sources).toEqual(result.sources)
     expect(mcpView.structuredContent.diagnostics).toEqual(result.diagnostics)
     expectStatus(await client.get(path, { headers: wideHeaders, params: { ...projected, format: 'json' } }), 400)
-    expectStatus(await client.get(path, { headers: wideHeaders, params: { ...projected, part: 'node', node: imported } }), 400)
-    expect((await get(wide.token, { ...projected, format: 'json_markdown' })).error?.code).toBe(-32602)
+    expect((await get(wide.token, {})).result!.content[0].text).toEqual(markdown)
+    for (const format of ['markdown', 'html', 'text']) {
+      const partial = await client.get(path, { headers: wideHeaders, params: { format, part: 'node', node: imported } })
+      expectStatus(partial, 200)
+      expect(await partial.text()).toContain(sourceText)
+      const section = await client.get(documentPath(handle) + '/section', { headers: wideHeaders, params: { format, heading: '出発' } })
+      expectStatus(section, 200)
+      expect(await section.text()).toContain(sourceText)
+    }
+    for (const [name, target] of [['get_section', { heading: '出発' }], ['get_node', { node: imported }]] as const) {
+      const reply = await rpc<MarkdownReply>(wide.token, 'tools/call', { name, arguments: { handle, ...target } })
+      expect(reply.result!.content[0].text).toContain(sourceText)
+      const sourceReply = await rpc<MarkdownReply>(wide.token, 'tools/call', {
+        name, arguments: { handle, ...target, resolution: 'source' },
+      })
+      expect(sourceReply.result!.content[0].text).toContain('輸入')
+    }
+    expect((await get(wide.token, { ...projected, format: 'json_markdown' })).result!.content[0].text).toEqual(markdown)
   })
 
   await test.step('検索対象の本と参照元の閲覧範囲を区別する', async () => {
