@@ -57,15 +57,13 @@ fn document_tool(
     s["then"] =
       json!({"properties":{"part":{"const":"document"}}});
     s["else"] = json!({"properties":{"expand_collapses":false,"images":false,"expected_revision":false}});
-  }
-  if name == "get_document" {
     s["properties"]["resolution"] = json!({
-      "type":"string","enum":["source","resolved"],"default":"source",
-      "description":"Expand authorized references for whole-document markdown or annotated output. Resolved annotated output includes sources and diagnostics."
+      "type":"string","enum":["source","resolved"],"default":"resolved",
+      "description":"Reading formats evaluate formulas and expand authorized references by default. Use source for formulas and reference markers. JSON and metadata always use source. Resolved annotations include sources and diagnostics."
     });
     s["allOf"] = json!([{
       "if":{"required":["resolution"],"properties":{"resolution":{"const":"resolved"}}},
-      "then":{"properties":{"part":{"const":"document"},"format":{"enum":["markdown","annotated"]}}}
+      "then":{"properties":{"part":{"const":"document"},"format":{"enum":["markdown","text","html","annotated","json_markdown"]}}}
     }]);
   }
   if sessions {
@@ -176,17 +174,17 @@ pub(super) fn tools(
   });
   let mut section = document_tool(
     "get_section",
-    "Read a complete section by heading_id or by exact heading and 1-based occurrence. With only a session_code, read its current heading.",
+    "Read a complete section as resolved Markdown by default. Select by heading_id or by exact heading and 1-based occurrence. With only a session_code, read its current heading.",
     json!({"heading_id":uuid(),"heading":string(),"occurrence":{"type":"integer","minimum":1,"default":1}}),
     &[],
     sessions,
   );
-  section["inputSchema"]["allOf"] = json!([{"oneOf":[
+  section["inputSchema"]["oneOf"] = json!([
     {"required":["heading"],"properties":{"heading_id":false}},
     {"required":["heading_id"],"properties":{"heading":false,"occurrence":false}}
-  ]}]);
+  ]);
   if sessions {
-    section["inputSchema"]["allOf"][0]["oneOf"].as_array_mut().unwrap().push(json!({
+    section["inputSchema"]["oneOf"].as_array_mut().unwrap().push(json!({
       "required":["session_code"],"properties":{"handle":false,"heading":false,"heading_id":false,"occurrence":false}
     }));
   }
@@ -195,7 +193,7 @@ pub(super) fn tools(
     resolve(),
     document_tool(
       "get_document",
-      "Read the document and its metadata, or metadata alone.",
+      "Read the document as resolved Markdown by default. Use JSON for metadata and original SSDF, or part metadata for metadata alone.",
       json!({"part":{"enum":["document","metadata"],"default":"document"}}),
       &[],
       sessions,
@@ -210,7 +208,7 @@ pub(super) fn tools(
     section,
     document_tool(
       "get_node",
-      "Read the SSDF subtree addressed by a node handle.",
+      "Read a node as resolved Markdown by default. Use JSON for its original SSDF subtree.",
       json!({"node":handle()}),
       &["node"],
       sessions,
@@ -269,21 +267,19 @@ pub(super) fn validate(
       Ok(())
     };
   }
-  // Validate before json_markdown is mapped to its underlying Markdown read.
-  if let Some(resolution) = a.get("resolution")
-    && (!matches!(
-      tool.name.as_str(),
-      "get_document" | "search"
-    ) || !matches!(
-      resolution.as_str(),
-      Some("source" | "resolved")
-    ) || tool.name == "get_document"
-      && resolution == "resolved"
-      && (a
-        .get("format")
-        .is_some_and(|v| v != "markdown" && v != "annotated")
-        || a.get("part").is_some_and(|v| v != "document")
-        || has("node")))
+  if prose(&tool.name) {
+    if has("node") && tool.name != "get_node"
+      || has("part") && tool.name != "get_document"
+    {
+      return Err(invalid);
+    }
+    super::presentation::resolved(tool)?;
+  } else if let Some(resolution) = a.get("resolution")
+    && (tool.name != "search"
+      || !matches!(
+        resolution.as_str(),
+        Some("source" | "resolved")
+      ))
   {
     return Err(invalid);
   }

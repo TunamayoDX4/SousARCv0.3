@@ -47,8 +47,12 @@ pub(super) fn document_query(
     "section" => Projection::Section(query(uri)?),
     _ => return Err(Failure::missing()),
   };
-  if annotated::validate(&projection, true)? {
+  if matches!(
+    projection,
+    Projection::Export(_) | Projection::Section(_)
+  ) {
     browsing::validate_query(uri)?;
+    annotated::validate(&projection, true)?;
   }
   Ok(DocumentRead::Project(projection))
 }
@@ -244,9 +248,11 @@ impl Operation {
       "list_nodes" => DocumentRead::Project(Projection::Nodes(
         typed(Value::Object(args))?,
       )),
-      "get_section" => DocumentRead::Project(
-        Projection::Section(typed(Value::Object(args))?),
-      ),
+      "get_section" => {
+        let mut q: SectionQuery = typed(Value::Object(args))?;
+        q.format.get_or_insert_with(|| "markdown".into());
+        DocumentRead::Project(Projection::Section(q))
+      }
       "get_document" => {
         let q: ExportQuery = typed(Value::Object(args))?;
         if !matches!(
@@ -259,9 +265,6 @@ impl Operation {
         DocumentRead::Project(Projection::Export(q))
       }
       "get_node" => {
-        if args.contains_key("resolution") {
-          return Err(RpcError::INVALID_PARAMS);
-        }
         let node = take::<String>(&mut args, "node")?
           .filter(|s| handle_id(s))
           .ok_or(RpcError::INVALID_PARAMS)?;
@@ -365,12 +368,11 @@ impl McpGrant {
 
   pub(crate) async fn finish_read(
     &self,
-    resolved: Option<PendingResolvedRead>,
+    read: Option<PendingRead>,
     pending: Option<super::PendingSessionRead>,
   ) -> Result<()> {
-    if let Some(resolved) = resolved {
-      resolved.versions.recheck(&self.0).await?;
-      self.0.touch(&resolved.handle).await?;
+    if let Some(read) = read {
+      read.finish(&self.0).await?;
     }
     if let Some(pending) = pending {
       browsing::finish(

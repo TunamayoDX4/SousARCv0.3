@@ -22,7 +22,6 @@ pub(super) enum Images {
 }
 
 struct Parameters<'a> {
-  format: Option<&'a str>,
   expand_collapses: Option<bool>,
   images: Option<Images>,
   expected_revision: Option<&'a str>,
@@ -33,13 +32,11 @@ fn parameters(
 ) -> Option<Parameters<'_>> {
   Some(match projection {
     Projection::Section(q) => Parameters {
-      format: q.format.as_deref(),
       expand_collapses: q.expand_collapses,
       images: q.images,
       expected_revision: q.expected_revision.as_deref(),
     },
     Projection::Export(q) => Parameters {
-      format: q.format.as_deref(),
       expand_collapses: q.expand_collapses,
       images: q.images,
       expected_revision: q.expected_revision.as_deref(),
@@ -57,26 +54,17 @@ pub(super) fn validate(
   let Some(p) = parameters(projection) else {
     return Ok(false);
   };
-  if let Projection::Export(q) = projection
-    && resolution::purpose(projection).is_some()
-    && (!matches!(
-      p.format,
-      None | Some("markdown" | "annotated")
-    ) || !matches!(
-      q.part.as_deref(),
-      None | Some("document")
-    ) || q.node.is_some())
-  {
-    return Err(Failure::invalid());
-  }
-  if p.format != Some("annotated") {
+  resolution::purpose(projection)?;
+  let format = projection.format()?;
+  let annotated = format == "annotated";
+  if !annotated {
+    export_mime(format)?;
     if p.expand_collapses.is_some()
       || p.images.is_some()
       || p.expected_revision.is_some()
     {
       return Err(Failure::invalid());
     }
-    return Ok(false);
   }
   if p.expected_revision.is_some_and(|r| !valid_revision(r)) {
     return Err(Failure::invalid());
@@ -87,6 +75,7 @@ pub(super) fn validate(
       q.node.as_deref(),
     ) {
       ("document", None) => true,
+      ("metadata", None) => !annotated,
       ("node", Some(node)) => {
         node.len() == 11 && URL_SAFE_NO_PAD.decode(node).is_ok()
       }
@@ -108,10 +97,10 @@ pub(super) fn validate(
   if !valid {
     return Err(Failure::invalid());
   }
-  Ok(true)
+  Ok(annotated)
 }
 
-fn selection(
+pub(super) fn selection(
   projection: &Projection,
   key: Uuid,
 ) -> Result<Selection<'_>> {
@@ -225,7 +214,7 @@ pub(super) async fn project(
       })
       .collect();
     let provenance =
-      resolution::purpose(&projection).map(|_| {
+      resolution::purpose(&projection)?.map(|_| {
         expanded
           .map(|display| Provenance {
             sources: display.sources,

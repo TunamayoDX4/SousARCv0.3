@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use sousarc_mcp::{
   MAX_SEARCH_RESPONSE_BYTES, RpcError, ToolCall, tool_error,
 };
+use sousarc_model::external::batch::Resolution;
 use std::io::{self, Write};
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -47,6 +48,37 @@ impl Format {
       Self::Annotated => "annotated",
     })
   }
+}
+
+pub(super) fn resolved(
+  tool: &ToolCall,
+) -> Result<bool, RpcError> {
+  if !prose(&tool.name) {
+    return Ok(false);
+  }
+  let args = &tool.arguments;
+  let requested = match args.get("resolution") {
+    Some(v) if v == "resolved" => Some(Resolution::Resolved),
+    Some(v) if v == "source" => Some(Resolution::Source),
+    Some(_) => return Err(RpcError::INVALID_PARAMS),
+    None => None,
+  };
+  let format = match args.get("format").and_then(Value::as_str)
+  {
+    None | Some("json_markdown") => "markdown",
+    Some(format) => format,
+  };
+  let part = match tool.name.as_str() {
+    "get_section" => "section",
+    "get_node" => "node",
+    _ => args
+      .get("part")
+      .and_then(Value::as_str)
+      .unwrap_or("document"),
+  };
+  crate::external::read_resolution(format, part, requested)
+    .map(|mode| mode == Resolution::Resolved)
+    .ok_or(RpcError::INVALID_PARAMS)
 }
 
 pub(super) struct Output {
@@ -89,11 +121,7 @@ impl Output {
       tool.arguments.insert("format".into(), json!(upstream));
     }
     Ok(Self {
-      resolved: tool.name == "get_document"
-        && tool
-          .arguments
-          .get("resolution")
-          .is_some_and(|v| v == "resolved"),
+      resolved: resolved(tool)?,
       format,
       identifiers,
     })

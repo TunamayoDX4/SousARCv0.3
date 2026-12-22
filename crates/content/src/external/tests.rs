@@ -1787,7 +1787,9 @@ async fn annotated_reading_selects_body_and_authorized_image_links_in_both_chann
   };
   let metadata =
     read("export?format=annotated", "annotated").await;
-  assert_eq!(metadata.as_object().unwrap().len(), 6);
+  assert_eq!(metadata.as_object().unwrap().len(), 8);
+  assert_eq!(metadata["sources"], json!([]));
+  assert_eq!(metadata["diagnostics"], json!([]));
   assert_eq!(metadata["handle"], id);
   assert_eq!(metadata["revision"], "0");
   assert_eq!(
@@ -2174,7 +2176,7 @@ async fn annotated_rejects_invalid_arguments_and_checks_revision_only_for_visibl
   .await;
   assert_eq!(
     empty,
-    json!({"handle":id,"revision":"2","markdown":"","styles":[],"collapses":[],"images":[]})
+    json!({"handle":id,"revision":"2","markdown":"","styles":[],"collapses":[],"images":[],"sources":[],"diagnostics":[]})
   );
   for suffix in [
     "section?format=annotated&heading=Title",
@@ -2265,6 +2267,8 @@ async fn annotated_current_reads_focus_and_only_commit_successful_session_reads(
   let invalid = invoke(&grant,"get_section",json!({"session_code":"desk:YQ","format":"annotated","occurrence":1})).await;
   assert_eq!(invalid.err().map(|e| e.0), Some(-32602));
   let reply = invoke(&grant,"get_section",json!({"session_code":"desk:YQ","format":"annotated","expected_revision":"0"})).await.ok().unwrap();
+  let read =
+    reply.extensions().get::<PendingRead>().unwrap().clone();
   let pending = reply
     .extensions()
     .get::<PendingSessionRead>()
@@ -2273,7 +2277,7 @@ async fn annotated_current_reads_focus_and_only_commit_successful_session_reads(
   assert_eq!(success(reply).await, focused);
   assert_eq!(f.a.session_touches.load(SeqCst), 4);
   grant
-    .finish_read(None, Some(pending))
+    .finish_read(Some(read), Some(pending))
     .await
     .ok()
     .unwrap();

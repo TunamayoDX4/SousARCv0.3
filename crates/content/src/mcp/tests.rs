@@ -495,7 +495,7 @@ async fn annotated_result_preserves_metadata_and_links_each_available_insertion_
   let mut data = json!({"handle":"AAAAAAAAAAA","revision":"7","markdown":"## One unique heading",
     "styles":[{"type":"text_color","node_handle":"AAAAAAAAAAE","color":"#0066cc","targets":["AAAAAAAAAAI","AAAAAAAAAAM"]}],
     "collapses":[{"node_handle":"AAAAAAAAAAQ","title":"Details","default_close":true,"omitted":true}],
-    "images":[]});
+    "images":[], "sources":[], "diagnostics":[]});
   for node in ["AAAAAAAAAAU", "AAAAAAAAAAY", "AAAAAAAAAAc"] {
     let mut image = json!({"node_handle":node,"type":"image","alt":"same image","element_description":"",
       "image_key":"0193dea2-2bf5-7404-bc1e-d95f336cf09d"});

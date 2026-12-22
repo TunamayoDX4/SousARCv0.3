@@ -1,5 +1,6 @@
 use super::*;
 mod budget;
+mod selection;
 
 pub(super) const SOURCE: &str =
   "01900123-4567-7000-8000-000000000002";
@@ -108,19 +109,15 @@ async fn fixture() -> (Fixture, String) {
 }
 
 #[tokio::test]
-async fn source_does_not_follow_references_and_resolved_is_opt_in()
+async fn resolved_is_default_and_source_does_not_follow_references()
  {
   let (f, id) = fixture().await;
   let base = format!("/documents/{id}/export");
-  let source = data(f.get("grant1", &base).await).await;
-  assert_eq!(
-    source,
-    data(
-      f.get("grant1", &format!("{base}?resolution=source"))
-        .await
-    )
-    .await
-  );
+  let source = data(
+    f.get("grant1", &format!("{base}?resolution=source"))
+      .await,
+  )
+  .await;
   let source = std::str::from_utf8(&source).unwrap();
   assert!(
     source.contains("輸入") && !source.contains("隊長は青葉")
@@ -145,12 +142,10 @@ async fn source_does_not_follow_references_and_resolved_is_opt_in()
     f.up.clone(),
   )
   .oneshot(
-    Request::get(format!(
-      "/api/v1/external{base}?resolution=resolved"
-    ))
-    .header(header::AUTHORIZATION, "Bearer grant1")
-    .body(Body::empty())
-    .unwrap(),
+    Request::get(format!("/api/v1/external{base}"))
+      .header(header::AUTHORIZATION, "Bearer grant1")
+      .body(Body::empty())
+      .unwrap(),
   )
   .await
   .unwrap();
@@ -327,18 +322,17 @@ async fn final_checks_discard_stale_or_revoked_content() {
 }
 
 #[tokio::test]
-async fn resolution_rejects_partial_binary_write_and_other_formats_before_reading()
+async fn resolution_rejects_structural_binary_and_write_requests_before_reading()
  {
   let (f, id) = fixture().await;
   for query in [
     "resolution=unknown",
     "resolution=source&resolution=resolved",
     "resolution=resolved&part=metadata",
-    "resolution=resolved&part=node&node=Q000000001A&format=annotated",
+    "resolution=resolved&part=node&node=Q000000001A&format=json",
     "resolution=resolved&node=Q000000001A",
     "resolution=resolved&format=json",
-    "resolution=resolved&format=text",
-    "resolution=resolved&format=html",
+    "resolution=resolved&format=json_markdown",
     "resolution=resolved&format=ssdf",
     "resolution=resolved&images=links",
   ] {
@@ -352,6 +346,10 @@ async fn resolution_rejects_partial_binary_write_and_other_formats_before_readin
   for path in [
     format!("/ssdf?key={KEY}&resolution=resolved"),
     format!("/documents/{id}/ssdf?resolution=resolved"),
+    format!("/documents/{id}/metadata?resolution=resolved"),
+    format!(
+      "/documents/{id}/section?heading=Title&format=json&resolution=resolved"
+    ),
     format!("/documents/{id}/nodes/{ROOT}?resolution=resolved"),
     format!(
       "/documents/{id}/section?heading=Title&resolution=resolved"
@@ -361,6 +359,17 @@ async fn resolution_rejects_partial_binary_write_and_other_formats_before_readin
       f.get("grant1", &path).await.status(),
       StatusCode::BAD_REQUEST,
       "{path}"
+    );
+  }
+  for suffix in [
+    "section?resolution=resolved",
+    "export?part=metadata&resolution=resolved",
+    "export?part=node&node=Q000000002A&format=json&resolution=resolved",
+  ] {
+    let path = format!("/sessions/desk:YQ/current/{suffix}");
+    assert_eq!(
+      f.get("annotated", &path).await.status(),
+      StatusCode::BAD_REQUEST
     );
   }
   for suffix in ["", "/nodes"] {
@@ -377,10 +386,8 @@ async fn resolution_rejects_partial_binary_write_and_other_formats_before_readin
   for extra in [
     json!({"part":"metadata"}),
     json!({"node":ROOT}),
-    json!({"format":"json_markdown"}),
-    json!({"format":"html"}),
+    json!({"format":"ssdf"}),
     json!({"format":"json"}),
-    json!({"format":"text"}),
     json!({"resolution":null}),
     json!({"resolution":{"resolved":null}}),
   ] {
@@ -400,24 +407,34 @@ async fn resolution_rejects_partial_binary_write_and_other_formats_before_readin
 async fn resolution_discovery_and_unsaved_documents() {
   let (f, id) = fixture().await;
   let tools = f.rpc("tools/list", json!({})).await;
-  let doc = tools["result"]["tools"]
-    .as_array()
-    .unwrap()
-    .iter()
-    .find(|t| t["name"] == "get_document")
-    .unwrap();
-  let schema = &doc["inputSchema"];
+  let tools = tools["result"]["tools"].as_array().unwrap();
+  let schema = |name: &str| {
+    &tools.iter().find(|t| t["name"] == name).unwrap()["inputSchema"]
+  };
+  for name in ["get_document", "get_section", "get_node"] {
+    let schema = schema(name);
+    assert_eq!(
+      schema["properties"]["resolution"]["enum"],
+      json!(["source", "resolved"])
+    );
+    assert_eq!(
+      schema["properties"]["resolution"]["default"],
+      "resolved"
+    );
+    assert_eq!(
+      schema["allOf"][0]["then"]["properties"]["format"]["enum"],
+      json!([
+        "markdown",
+        "text",
+        "html",
+        "annotated",
+        "json_markdown"
+      ])
+    );
+  }
   assert_eq!(
-    schema["properties"]["resolution"]["enum"],
-    json!(["source", "resolved"])
-  );
-  assert_eq!(
-    schema["properties"]["resolution"]["default"],
+    schema("search")["properties"]["resolution"]["default"],
     "source"
-  );
-  assert_eq!(
-    schema["allOf"][0]["then"]["properties"]["format"]["enum"],
-    json!(["markdown", "annotated"])
   );
   f.a.empty.store(true, SeqCst);
   let body = f.tool("get_document",json!({"handle":id,"resolution":"resolved","format":"annotated"})).await;

@@ -3,31 +3,52 @@
 use super::*;
 use sousarc_ssdf::resolution::{Purpose, Resolved, Resolver};
 
-#[derive(Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum Resolution {
-  #[default]
-  Source,
-  Resolved,
+/// A missing mode follows the representation. Explicitly asking to
+/// resolve a structural or metadata read is invalid.
+pub(crate) fn read_resolution(
+  format: &str,
+  part: &str,
+  requested: Option<Resolution>,
+) -> Option<Resolution> {
+  if matches!(part, "document" | "node" | "section")
+    && matches!(
+      format,
+      "markdown" | "html" | "text" | "annotated"
+    )
+  {
+    Some(requested.unwrap_or_default())
+  } else {
+    (requested != Some(Resolution::Resolved))
+      .then_some(Resolution::Source)
+  }
 }
 
 pub(super) fn purpose(
   projection: &Projection,
-) -> Option<Purpose> {
-  let Projection::Export(q) = projection else {
-    return None;
+) -> Result<Option<Purpose>> {
+  let (part, requested, expand) = match projection {
+    Projection::Export(q) => (
+      q.part.as_deref().unwrap_or("document"),
+      q.resolution,
+      q.expand_collapses,
+    ),
+    Projection::Section(q) => {
+      ("section", q.resolution, q.expand_collapses)
+    }
+    _ => return Ok(None),
   };
-  (q.resolution == Resolution::Resolved).then(|| {
-    if q.format.as_deref() == Some("annotated") {
+  let format = projection.format()?;
+  let mode = read_resolution(format, part, requested)
+    .ok_or_else(Failure::invalid)?;
+  Ok((mode == Resolution::Resolved).then(|| {
+    if format == "annotated" {
       Purpose::Annotated {
-        expand_collapses: q
-          .expand_collapses
-          .unwrap_or_default(),
+        expand_collapses: expand.unwrap_or_default(),
       }
     } else {
       Purpose::Full
     }
-  })
+  }))
 }
 
 pub(super) async fn blocking<T: Send + 'static>(
@@ -55,10 +76,6 @@ impl Versions {
       version: version.version.clone(),
       revision: version.revision.clone(),
     });
-  }
-
-  pub(super) fn is_empty(&self) -> bool {
-    self.0.is_empty()
   }
 
   pub(super) fn revision(&self, key: Uuid) -> Option<&str> {
@@ -95,18 +112,23 @@ impl Versions {
     root: Uuid,
     snapshot: Arc<Snapshot>,
     purpose: Purpose,
-  ) -> Result<Option<Resolved>> {
+    projection: Projection,
+  ) -> Result<(Projection, Option<Resolved>)> {
     self.track(root, &snapshot.version);
     if snapshot.body.is_none() {
-      return Ok(None);
+      return Ok((projection, None));
     }
-    let mut resolver = blocking(move || {
-      Ok(Resolver::for_output(
+    let (projection, mut resolver) = blocking(move || {
+      let resolver = Resolver::for_selection(
         root,
         snapshot.metadata.entry.title.clone(),
         Arc::new(snapshot.body.clone().expect("saved root")),
         purpose,
-      ))
+        annotated::selection(&projection, root)?,
+      )
+      .map_err(Failure::internal)?
+      .ok_or_else(Failure::missing)?;
+      Ok((projection, resolver))
     })
     .await?;
     loop {
@@ -118,7 +140,9 @@ impl Versions {
       resolver = next;
       if keys.is_empty() {
         return blocking(move || {
-          resolver.finish().map(Some).map_err(Failure::internal)
+          let display =
+            resolver.finish().map_err(Failure::internal)?;
+          Ok((projection, Some(display)))
         })
         .await;
       }
