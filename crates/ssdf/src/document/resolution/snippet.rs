@@ -226,6 +226,7 @@ impl<'a> Filter<'a> {
         spec: Reference::Snippet(_) | Reference::Index { .. },
         ..
       }
+      | Block::Function(_)
       | Block::HorizontalRule { .. } => true,
       _ => !include || emit(Part::Leaf(block)),
     })
@@ -529,7 +530,8 @@ impl<'a> Excerpt<'a> {
       Block::Table { header, body } => {
         self.table(header, body, render)
       }
-      Block::HorizontalRule { .. }
+      Block::Function(_)
+      | Block::HorizontalRule { .. }
       | Block::Reference { .. } => {}
     }
   }

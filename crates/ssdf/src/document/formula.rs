@@ -89,6 +89,13 @@ impl FormulaResults {
     }
   }
 
+  pub(super) fn displayed_blocks(
+    &self,
+    _key: NodeKey,
+  ) -> Option<Vec<Block>> {
+    None
+  }
+
   /// Keep rich cell results (including ruby and images) in their
   /// source document. The projection assigns new display keys.
   pub(super) fn displayed(

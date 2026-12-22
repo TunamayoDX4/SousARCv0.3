@@ -124,6 +124,12 @@ impl<'a> Node<'a> {
       Self::Block(Block::Paragraph { key, .. }) => {
         (key, "paragraph", None)
       }
+      Self::Block(Block::Function(region)) => {
+        (&region.key, "block_function", None)
+      }
+      Self::Inline(Inline::Function(region)) => {
+        (&region.key, "inline_function", None)
+      }
       Self::Block(Block::Reference { key, .. }) => {
         (key, "block_reference", None)
       }
@@ -238,6 +244,7 @@ impl<'a> Node<'a> {
         }
         Self::Block(
           Block::Code { .. }
+          | Block::Function(_)
           | Block::Reference { .. }
           | Block::HorizontalRule { .. }
           | Block::Image(_),

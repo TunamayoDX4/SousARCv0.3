@@ -124,6 +124,7 @@ fn block_key(block: &Block) -> Option<NodeKey> {
     Block::Section { anchor, .. } => *anchor,
     Block::Table { header, .. } => header.metadata.key,
     Block::Image(image) => image.key,
+    Block::Function(region) => region.key,
     Block::Paragraph { key, .. }
     | Block::HorizontalRule { key }
     | Block::Reference { key, .. }

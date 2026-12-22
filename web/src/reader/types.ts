@@ -110,6 +110,7 @@ export type TextInlineNode<K extends boolean = false> = Key<K> & (
 export type InlineNode<K extends boolean = false> =
   | TextInlineNode<K>
   | InlineReferenceNode
+  | InlineFunction
   | (Key<K> & { type: 'inline_image' } & ImageSettings)
 
 export type SectionNode<K extends boolean = false> = {
@@ -131,7 +132,12 @@ export interface TableHeader { metadata: TableMetadata; settings: TableSettings 
 export type TableCell<K extends boolean = false> = Key<K> & {
   type: 'table_cell'; rowspan?: number; colspan?: number; children: InlineNode<K>[]
 }
-export interface CellFormula { language_version: 1 | 2; source: string }
+export interface CellFormula { language_version: 1 | 2 | 3; source: string }
+export type OutputKind = 'number' | 'text' | 'inline' | 'blocks'
+export type FunctionOutput = { key: string; name?: string; kind: OutputKind; formula: CellFormula }
+export type FunctionRegion = { key: string; name?: string; outputs: FunctionOutput[] }
+export type InlineFunction = FunctionRegion & { type: 'inline_function' }
+export type BlockFunction = FunctionRegion & { type: 'block_function' }
 export type FunctionCell = {
   type: 'function_cell'; key: string; rowspan?: number; colspan?: number; formula: CellFormula
 }
@@ -144,6 +150,7 @@ export type TableNode<K extends boolean = false> = { type: 'table'; header: Tabl
 export type BlockNode<K extends boolean = false> =
   | SectionNode<K>
   | ReferenceNode
+  | BlockFunction
   | (Key<K> & { type: 'paragraph'; children: InlineNode<K>[] })
   | (Key<K> & { type: 'collapse'; title?: string; default_close: boolean; children: BlockNode<K>[] })
   | (Key<K> & { type: 'box'; title?: string; kind: BoxKind; children: BlockNode<K>[] })
@@ -157,7 +164,7 @@ export type BlockNode<K extends boolean = false> =
 export interface DocumentLink { href: string; label?: string }
 
 export interface DocumentBody<K extends boolean = false> {
-  schema_version: 9 | 10 | 11 | 12 | 13
+  schema_version: 9 | 10 | 11 | 12 | 13 | 14
   'doc-root': SectionNode<K>
   metadata?: { links?: DocumentLink[]; exports?: DocumentExport[] }
 }

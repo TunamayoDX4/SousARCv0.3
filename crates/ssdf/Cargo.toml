@@ -23,6 +23,7 @@ rmp-serde.workspace = true
 serde.workspace = true
 sousarc-model.workspace = true
 sha2.workspace = true
+unicode-normalization = "0.1"
 unicode-segmentation = "1.13"
 unicode-width = { version = "=0.2.2", default-features = false }
 url = "2"

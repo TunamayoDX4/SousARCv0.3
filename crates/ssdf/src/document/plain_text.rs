@@ -84,6 +84,7 @@ impl Snippet {
         self.push(&inline_text(children))
       }
       Block::Reference { .. }
+      | Block::Function(_)
       | Block::HorizontalRule { .. } => Continue(()),
       Block::Image(image) => {
         self.push(&image.alt)?;

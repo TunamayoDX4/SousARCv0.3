@@ -18,11 +18,16 @@ fn export_inline_text(nodes: &[Inline]) -> String {
   let mut output = String::new();
   let mut start = 0;
   for (i, node) in nodes.iter().enumerate() {
-    if let Inline::Reference { key, spec } = node {
-      output.push_str(&plain_text(&nodes[start..i]));
-      output.push_str(&spec.marker(*key));
-      start = i + 1;
-    }
+    let marker = match node {
+      Inline::Reference { key, spec } => spec.marker(*key),
+      Inline::Function(region) => {
+        region.outputs[0].formula.source.clone()
+      }
+      _ => continue,
+    };
+    output.push_str(&plain_text(&nodes[start..i]));
+    output.push_str(&marker);
+    start = i + 1;
   }
   if start == 0 {
     return plain_text(nodes);
@@ -93,6 +98,11 @@ impl Text {
       }
       Node::Block(Block::Paragraph { children, .. }) => {
         self.block(&export_inline_text(children));
+      }
+      Node::Block(Block::Function(region)) => {
+        for output in &region.outputs {
+          self.block(&output.formula.source);
+        }
       }
       Node::Block(Block::Reference { key, spec }) => {
         self.block(&spec.marker(*key))

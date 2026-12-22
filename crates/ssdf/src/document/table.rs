@@ -142,6 +142,7 @@ impl Block {
       }
       Self::Paragraph { .. }
       | Self::Code { .. }
+      | Self::Function(_)
       | Self::Reference { .. }
       | Self::HorizontalRule { .. }
       | Self::Image(_) => {}

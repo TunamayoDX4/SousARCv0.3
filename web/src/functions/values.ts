@@ -4,9 +4,10 @@ import type { BlockNode, DocumentBody, InlineNode, TableNode } from '../reader/t
 export type FormulaResult =
   | { kind: 'number' | 'text'; text: string }
   | { kind: 'inline'; children: InlineNode<boolean>[] }
+  | { kind: 'blocks'; children: BlockNode<boolean>[] }
   | { kind: 'error'; start: number; end: number; message: string }
 export type FormulaResults = Readonly<Record<string, FormulaResult>>
-export type Evaluation = { results?: FormulaResults; failed?: boolean; languageVersion?: 1 | 2 }
+export type Evaluation = { results?: FormulaResults; failed?: boolean; languageVersion?: 1 | 2 | 3 }
 
 export function tablesIn<K extends boolean>(body: DocumentBody<K>) {
   const tables: TableNode<K>[] = []
@@ -21,14 +22,14 @@ export function tablesIn<K extends boolean>(body: DocumentBody<K>) {
   return tables
 }
 
-export function containsFormulas(body: DocumentBody<boolean>, language?: 1 | 2) {
+export function containsFormulas(body: DocumentBody<boolean>, language?: 1 | 2 | 3) {
   return body.schema_version >= 10 && tablesIn(body).some(table =>
     table.body.rows.some(row => row.cols.some(cell => cell.type === 'function_cell'
       && (language === undefined || cell.formula.language_version === language))))
 }
 
 export function resultInlines(value?: FormulaResult): InlineNode<boolean>[] {
-  if (!value || value.kind === 'error') return []
+  if (!value || value.kind === 'error' || value.kind === 'blocks') return []
   if (value.kind === 'inline') return value.children
   return value.text ? [{ type: 'text', text: value.text }] : []
 }
@@ -38,6 +39,7 @@ export function inlineLabel(nodes: InlineNode<boolean>[]): string {
   let result = ''
   let afterImage = false
   for (const node of nodes) {
+    if (node.type === 'inline_function') { result += '［関数］'; afterImage = false; continue }
     if (node.type === 'inline_reference') { result += '［参照］'; afterImage = false; continue }
     const image = node.type === 'inline_image'
     const text = image ? [node.alt, node.element_description].filter(Boolean).join(' ') :

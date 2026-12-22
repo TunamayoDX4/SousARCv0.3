@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 const MAX_DEPTH: usize = 128;
 const ARRAY_FIELDS: &[&str] = &[
   "children", "rows", "cols", "entries", "tags", "links",
-  "exports", "keys", "owners",
+  "exports", "keys", "owners", "outputs",
 ];
 
 pub(crate) fn object<T: DeserializeOwned>(

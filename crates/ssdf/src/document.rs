@@ -1,3 +1,5 @@
+mod body_function;
+use body_function::FunctionRegion;
 pub(crate) mod external;
 pub(crate) mod formula;
 mod grid_target;
@@ -297,6 +299,8 @@ struct ImageElement {
   deny_unknown_fields
 )]
 enum Block {
+  #[serde(rename = "block_function")]
+  Function(FunctionRegion),
   Section {
     #[serde(default)]
     anchor: Option<NodeKey>,
@@ -418,6 +422,8 @@ impl<'de> Deserialize<'de> for BoxKind {
   deny_unknown_fields
 )]
 enum Inline {
+  #[serde(rename = "inline_function")]
+  Function(FunctionRegion),
   #[serde(rename = "inline_reference")]
   Reference {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -518,6 +524,7 @@ impl Inline {
       Self::Text { .. }
       | Self::Code { .. }
       | Self::Reference { .. }
+      | Self::Function(_)
       | Self::Image(_) => &[],
     }
   }
@@ -719,7 +726,12 @@ fn deserialize_nested_inlines<'de, D: Deserializer<'de>>(
 ) -> Result<Vec<Inline>, D::Error> {
   let children = deserialize_nodes(input)?;
   if children.iter().any(|child| {
-    matches!(child, Inline::Image(_) | Inline::Reference { .. })
+    matches!(
+      child,
+      Inline::Image(_)
+        | Inline::Reference { .. }
+        | Inline::Function(_)
+    )
   }) {
     return Err(serde::de::Error::custom(
       "inline_image and inline_reference require a paragraph or table_cell parent",
@@ -838,6 +850,7 @@ impl Body {
       };
     let mut walk = KeyWalk::new(&mut collect);
     walk.validate_text = validate_text;
+    walk.schema = Some(self.schema_version);
     self.root.walk_keys(&mut walk)?;
     ensure!(
       self.schema_version >= 11
@@ -1219,6 +1232,7 @@ type KeyOperation<'a> = dyn FnMut(&mut Option<NodeKey>, bool, &[u64]) -> Result<
   + 'a;
 
 struct KeyWalk<'a> {
+  schema: Option<u8>,
   references: usize,
   partial: bool,
   inline_formats: Vec<&'static str>,
@@ -1234,6 +1248,7 @@ struct KeyWalk<'a> {
 impl<'a> KeyWalk<'a> {
   fn new(operation: &'a mut KeyOperation<'a>) -> Self {
     Self {
+      schema: None,
       references: 0,
       partial: false,
       inline_formats: Vec::new(),
@@ -1304,6 +1319,16 @@ impl WalkKeys for Block {
     walk: &mut KeyWalk<'_>,
   ) -> Result<()> {
     match self {
+      Self::Function(region) => {
+        if let Some(version) = walk.schema {
+          ensure!(
+            version >= 14,
+            "body functions require SSDF v14"
+          );
+          region.validate(false)?;
+        }
+        walk.visit(&mut region.key, false, &mut region.outputs)
+      }
       Self::Section {
         anchor,
         heading,
@@ -1385,6 +1410,16 @@ impl WalkKeys for Inline {
     walk: &mut KeyWalk<'_>,
   ) -> Result<()> {
     match self {
+      Self::Function(region) => {
+        if let Some(version) = walk.schema {
+          ensure!(
+            version >= 14,
+            "body functions require SSDF v14"
+          );
+          region.validate(true)?;
+        }
+        walk.visit(&mut region.key, false, &mut region.outputs)
+      }
       Self::Image(image) => walk.image(image),
       Self::Reference { key, spec } => {
         walk.references += 1;
@@ -1496,6 +1531,12 @@ impl WalkKeys for Cell {
   ) -> Result<()> {
     match self {
       Self::Inline { key, children, .. } => {
+        ensure!(
+          !children
+            .iter()
+            .any(|node| matches!(node, Inline::Function(_))),
+          "inline_function requires a paragraph"
+        );
         walk.visit(key, false, children)
       }
       Self::Function { key, .. } => {
@@ -1556,6 +1597,7 @@ impl Block {
         collect_inline_image_keys(children, keys);
       }
       Self::Code { .. }
+      | Self::Function(_)
       | Self::HorizontalRule { .. }
       | Self::Reference { .. } => {}
     }
@@ -1588,6 +1630,7 @@ impl Block {
         visit_inline_links(children, visit);
       }
       Self::Code { .. }
+      | Self::Function(_)
       | Self::HorizontalRule { .. }
       | Self::Reference { .. }
       | Self::Image(_) => {}

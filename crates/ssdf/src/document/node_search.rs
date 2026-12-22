@@ -198,7 +198,9 @@ impl Block {
       Self::Paragraph { key, children } => {
         search_inline(children, section, *key, groups, visit);
       }
-      Self::Reference { .. } | Self::HorizontalRule { .. } => {}
+      Self::Function(_)
+      | Self::Reference { .. }
+      | Self::HorizontalRule { .. } => {}
       Self::Image(image) => search_image(image, section, visit),
       Self::Code { key, text, .. } => {
         for line in

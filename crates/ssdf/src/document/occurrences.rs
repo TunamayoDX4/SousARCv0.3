@@ -69,6 +69,7 @@ fn walk(
       body.inlines().for_each(inline)
     }
     Block::Image(_)
+    | Block::Function(_)
     | Block::HorizontalRule { .. }
     | Block::Code { .. } => {}
   }

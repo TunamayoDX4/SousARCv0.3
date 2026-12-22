@@ -275,6 +275,12 @@ impl<'a> Renderer<'a, '_> {
         let paragraph = self.append(parent, V::Paragraph);
         self.inlines(paragraph, children);
       }
+      Block::Function(region) => {
+        for output in &region.outputs {
+          let paragraph = self.append(parent, V::Paragraph);
+          self.text(paragraph, &output.formula.source);
+        }
+      }
       Block::Reference { key, spec } => {
         let paragraph = self.append(parent, V::Paragraph);
         self.text(paragraph, &spec.marker(*key));
@@ -546,6 +552,10 @@ impl<'a> Renderer<'a, '_> {
           && markdown_mark(children, index)
       };
       match node {
+        Inline::Function(region) => self.inline_text(
+          parent,
+          &region.outputs[0].formula.source,
+        ),
         Inline::Reference { key, spec } => {
           self.inline_text(parent, &spec.marker(*key))
         }
