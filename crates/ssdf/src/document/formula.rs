@@ -17,6 +17,8 @@ use std::{
 };
 
 mod aggregate;
+#[cfg(test)]
+mod body_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod differential_tests;
 #[cfg(any(test, feature = "formula-metrics"))]
