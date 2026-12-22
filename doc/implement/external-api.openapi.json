@@ -2425,7 +2425,7 @@
       },
       "SSDF": {
         "type": "object",
-        "description": "v9〜v13 を読み取れます。通常の保存は v10、輸出・参照は v11 以上、式言語2は v12 以上、部分範囲と文中参照は v13 以上が必要です。既存本文の降版はできません。永続キーは文書内で一意です。関数セルは v10 以降のデータセルに限ります。",
+        "description": "v9〜v14 を読み取れます。通常の保存は v10、輸出・参照は v11 以上、式言語2は v12 以上、部分範囲と文中参照は v13 以上、本文関数と式言語3は v14 以上が必要です。既存本文の降版はできません。永続キーは文書内で一意です。関数セルは v10 以降のデータセルに限ります。",
         "properties": {
           "schema_version": {
             "type": "integer",
@@ -2434,7 +2434,8 @@
               10,
               11,
               12,
-              13
+              13,
+              14
             ]
           },
           "doc-root": {
@@ -2570,6 +2571,22 @@
                 }
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "schema_version": {
+                  "maximum": 13
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "doc-root": {
+                  "$ref": "#/components/schemas/PreBodyFunctionNode"
+                }
+              }
+            }
           }
         ]
       },
@@ -2592,7 +2609,7 @@
       },
       "Node": {
         "$ref": "#/components/schemas/EditNode",
-        "description": "SSDF v9〜v13 の永続キーを保持するノード。dummy は行の cols に含まれる座標のプレースホルダーで、単独の取得対象にはなりません。",
+        "description": "SSDF v9〜v14 の永続キーを保持するノード。dummy は行の cols に含まれる座標のプレースホルダーで、単独の取得対象にはなりません。",
         "not": {
           "properties": {
             "type": {
@@ -2739,12 +2756,40 @@
                 }
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "inline_function",
+                    "block_function"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "outputs": {
+                  "items": {
+                    "required": [
+                      "key"
+                    ],
+                    "properties": {
+                      "key": {
+                        "$ref": "#/components/schemas/NodeKey"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         ]
       },
       "EditNode": {
         "type": "object",
-        "description": "SSDF の部分木操作の入力。新規ノードの key、節の anchor、表の header.metadata.key は省略するか予約した仮IDを指定できます。dummy にはキーを指定できません。",
+        "description": "SSDF の部分木操作の入力。新規ノードの key、節の anchor、表の header.metadata.key は省略するか予約した仮IDを指定できます。dummy にはキーを指定できません。 本文関数の出力にも同じキー規則を使います。改名時は出力キーを保持し、式には確定済みのキーを使います。",
         "properties": {
           "type": {
             "type": "string",
@@ -2777,7 +2822,9 @@
               "background_color",
               "link",
               "block_reference",
-              "inline_reference"
+              "inline_reference",
+              "inline_function",
+              "block_function"
             ]
           },
           "key": {
@@ -2857,7 +2904,8 @@
                           "code_block",
                           "horizontal_rule",
                           "image",
-                          "block_reference"
+                          "block_reference",
+                          "block_function"
                         ]
                       }
                     }
@@ -2870,10 +2918,44 @@
             "if": {
               "properties": {
                 "type": {
-                  "enum": [
-                    "paragraph",
-                    "table_cell"
-                  ]
+                  "const": "paragraph"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "children": {
+                  "items": {
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "inline_image",
+                          "text",
+                          "code",
+                          "strong",
+                          "emphasis",
+                          "italic",
+                          "small",
+                          "strike",
+                          "ruby",
+                          "text_color",
+                          "background_color",
+                          "link",
+                          "inline_reference",
+                          "inline_function"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "table_cell"
                 }
               }
             },
@@ -3205,6 +3287,21 @@
             "then": {
               "$ref": "#/components/schemas/EditInlineReference"
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "inline_function",
+                    "block_function"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "$ref": "#/components/schemas/EditBodyFunction"
+            }
           }
         ]
       },
@@ -3263,7 +3360,7 @@
           "body"
         ],
         "additionalProperties": false,
-        "description": "SSDF v9〜v13 の表。表のキーは header.metadata.key に置きます。body.rows の各行は dummy を含む同じ座標幅を持ち、結合が覆う座標を欠落なく表します。幅0・空表も可。"
+        "description": "SSDF v9〜v14 の表。表のキーは header.metadata.key に置きます。body.rows の各行は dummy を含む同じ座標幅を持ち、結合が覆う座標を欠落なく表します。幅0・空表も可。"
       },
       "EditTableMetadata": {
         "type": "object",
@@ -4558,15 +4655,16 @@
             "type": "integer",
             "enum": [
               1,
-              2
+              2,
+              3
             ],
-            "description": "既存の式は 1 のまま保存できます。lookup_row、lookup_column、if_missing と範囲集計（sum、average、min、max、count、counta）は 2 が必要です。v12 以降では 1 と 2 を併用できます。"
+            "description": "既存の式は 1 のまま保存できます。lookup_row、lookup_column、if_missing と範囲集計（sum、average、min、max、count、counta）は 2 が必要です。v12 以降では 1 と 2 を併用できます。 result と list_of は言語3、v14 以上が必要です。list_of はブロック専用です。"
           },
           "source": {
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "UTF-8 で 4096 バイトまでの式原文。表参照は self または同じ文書の table(\"表キー\") です。",
+            "description": "UTF-8 で 4096 バイトまでの式原文。表参照は self または同じ文書の table(\"表キー\") です。 本文関数は self と基準セルの座標を使えません。",
             "examples": [
               "cell_offset(0, -1).number() * 2",
               "lookup_row(self, \"名前\", \"Beryl\", \"年齢\").number()",
@@ -4591,6 +4689,10 @@
           {
             "language_version": 2,
             "source": "sum(column(self, 0))"
+          },
+          {
+            "language_version": 3,
+            "source": "result(\"region0000A\", \"output0000A\", \"number\") + 1"
           }
         ]
       },
@@ -5181,7 +5283,7 @@
           "offset"
         ],
         "additionalProperties": false,
-        "description": "原文の葉と0始まりの書記素位置。開始を含み終了を含みません。改行、画像、ルビ、文中参照はそれぞれ1単位です。"
+        "description": "原文の葉と0始まりの書記素位置。開始を含み終了を含みません。改行、画像、ルビ、文中参照、インライン関数はそれぞれ1単位です。"
       },
       "RectangleOwner": {
         "type": "object",
@@ -5298,6 +5400,148 @@
           "cols": {
             "items": {
               "$ref": "#/components/schemas/PrePartialNode"
+            }
+          }
+        }
+      },
+      "PreBodyFunctionNode": {
+        "description": "v13 以前の文書は本文関数と式言語3を含めません。",
+        "properties": {
+          "formula": {
+            "properties": {
+              "language_version": {
+                "enum": [
+                  1,
+                  2
+                ]
+              }
+            }
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/PreBodyFunctionNode"
+            }
+          },
+          "body": {
+            "properties": {
+              "rows": {
+                "items": {
+                  "$ref": "#/components/schemas/PreBodyFunctionNode"
+                }
+              }
+            }
+          },
+          "cols": {
+            "items": {
+              "$ref": "#/components/schemas/PreBodyFunctionNode"
+            }
+          },
+          "type": {
+            "not": {
+              "enum": [
+                "inline_function",
+                "block_function"
+              ]
+            }
+          }
+        }
+      },
+      "FunctionLabel": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+$",
+        "description": "1行で空白のみは不可。"
+      },
+      "EditFunctionOutput": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/EditNodeKey"
+          },
+          "name": {
+            "$ref": "#/components/schemas/FunctionLabel"
+          },
+          "kind": {
+            "enum": [
+              "number",
+              "text",
+              "inline",
+              "blocks"
+            ]
+          },
+          "formula": {
+            "$ref": "#/components/schemas/CellFormula"
+          }
+        },
+        "required": [
+          "kind",
+          "formula"
+        ],
+        "additionalProperties": false
+      },
+      "EditBodyFunction": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "inline_function",
+              "block_function"
+            ]
+          },
+          "key": {
+            "$ref": "#/components/schemas/EditNodeKey"
+          },
+          "name": {
+            "$ref": "#/components/schemas/FunctionLabel"
+          },
+          "outputs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/EditFunctionOutput"
+            },
+            "if": {
+              "minItems": 2
+            },
+            "then": {
+              "items": {
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "type",
+          "outputs"
+        ],
+        "additionalProperties": false,
+        "description": "v14 以降の本文関数。段落の直下では出力は1件です。複数出力では領域内で出力名を前後の空白除去と NFC 正規化後に比較して一意にします。式と宣言型の一致は保存時に検査します。",
+        "if": {
+          "properties": {
+            "type": {
+              "const": "inline_function"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "outputs": {
+              "maxItems": 1,
+              "items": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "number",
+                      "text",
+                      "inline"
+                    ]
+                  }
+                }
+              }
             }
           }
         }

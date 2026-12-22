@@ -18,7 +18,7 @@ type Filter = { kind?: UsageItem['kind']; export_id?: string }
 type Options = { definitions: DocumentExport[]; exports: UsagePage['exports'] }
 type Ready = { page: UsagePage | HealthPage; filter: Filter; options?: Options }
 
-const kindLabels = { import: '輸入', retrieve: '取寄', index: '目次', snippet: 'スニペット', formula: '関数セル' }
+const kindLabels = { import: '輸入', retrieve: '取寄', index: '目次', snippet: 'スニペット', formula: '関数' }
 const categoryLabels = { broken: '参照切れなど', formula: '計算エラー', empty: '空', unchecked: '未確認' }
 const targetLabels = { heading: '見出し', section: '節全体', table: '表', blocks: '連続ブロック',
   row: '行', rect: '矩形', cell: 'セル', range: '文中の範囲' }
@@ -45,7 +45,7 @@ function LocationActions({ location, open, label }: {
   const description = useId()
   return <div className="inspection-location">
     <strong id={description + '-title'}>{location.title || '無題'}</strong>
-    <small id={description}>保存版 {location.revision} ・ 節 {location.anchor} ・ {location.kind === 'formula' ? 'セル' : '参照'} {location.key}</small>
+    <small id={description}>保存版 {location.revision} ・ 節 {location.anchor} ・ {location.kind === 'formula' ? '出力' : '参照'} {location.key}</small>
     <div className="inspection-actions">
       <button type="button" aria-describedby={description + '-title ' + description} onClick={() => open(location, false)}>{label}を開く</button>
       <button type="button" aria-describedby={description + '-title ' + description} onClick={() => open(location, true)}>{label}を編集</button>

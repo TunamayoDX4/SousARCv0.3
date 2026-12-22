@@ -110,6 +110,15 @@ fn check_value(
             continue;
           }
           // Reject excess definitions before buffering their targets.
+          if field == "outputs" {
+            let mut header = *bytes;
+            ensure!(
+              (1..=32).contains(&decode::read_array_len(
+                &mut header
+              )?),
+              "invalid function output count"
+            );
+          }
           if field == "exports" {
             let mut header = *bytes;
             ensure!(

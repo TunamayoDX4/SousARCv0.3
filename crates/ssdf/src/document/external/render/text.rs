@@ -20,9 +20,11 @@ fn export_inline_text(nodes: &[Inline]) -> String {
   for (i, node) in nodes.iter().enumerate() {
     let marker = match node {
       Inline::Reference { key, spec } => spec.marker(*key),
-      Inline::Function(region) => {
-        region.outputs[0].formula.source.clone()
-      }
+      Inline::Function(region) => region
+        .outputs
+        .first()
+        .map(|o| o.formula.source.clone())
+        .unwrap_or_default(),
       _ => continue,
     };
     output.push_str(&plain_text(&nodes[start..i]));

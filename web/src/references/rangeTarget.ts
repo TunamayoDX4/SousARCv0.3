@@ -107,7 +107,7 @@ function targetAt(source: Layout, parent: string, from: number, to: number): Ran
   return start && end ? { kind: 'range', parent, start, end } : undefined
 }
 
-/** Parent-relative UTF-16 offsets. LF, whole ruby, image and reference each occupy one unit. */
+/** Parent-relative UTF-16 offsets. LF, whole ruby, image, function and reference each occupy one unit. */
 export function rangeFromOffsets(body: EditableBody, parent: string, from: number, to: number): RangeTarget | undefined {
   const source = layout(body, parent)
   return source && targetAt(source, parent, from, to)

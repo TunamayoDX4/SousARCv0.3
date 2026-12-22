@@ -193,7 +193,7 @@ test('v12 keeps mixed formulas through reference and export edits and checks ver
   assert.deepEqual(docToBody(start.doc), source)
   assert.ok(containsFormulas(source))
   assert.throws(() => bodyToDoc({ ...source, schema_version: 11 }), /v12/)
-  assert.throws(() => bodyToDoc({ ...source, schema_version: 14 } as unknown as EditableBody), /Unsupported SSDF/)
+  assert.throws(() => bodyToDoc({ ...source, schema_version: 15 } as unknown as EditableBody), /Unsupported SSDF/)
   const staleVersion = start.tr.setDocAttribute('version', 10).doc
   assert.deepEqual(docToBody(staleVersion), source)
 
@@ -209,6 +209,6 @@ test('v12 keeps mixed formulas through reference and export edits and checks ver
   assert.equal(report.type, 'table')
   const cell = report.body.rows[0].cols[0]
   assert.equal(cell.type, 'function_cell')
-  Object.assign(cell.formula, { language_version: 3 })
+  Object.assign(cell.formula, { language_version: 4 })
   assert.throws(() => bodyToDoc(source), /Invalid function cell/)
 })

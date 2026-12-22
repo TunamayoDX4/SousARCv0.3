@@ -80,7 +80,8 @@ impl Subtree {
       Some(
         "section" | "paragraph" | "code_block" | "quote"
         | "list" | "table" | "horizontal_rule" | "collapse"
-        | "box" | "image" | "block_reference",
+        | "box" | "image" | "block_reference"
+        | "block_function",
       ) => Self::Block(Block::deserialize(body)?),
       Some("list_item") => {
         Self::Item(ListItem::deserialize(body)?)
@@ -93,7 +94,7 @@ impl Subtree {
         "text" | "code" | "strong" | "emphasis" | "italic"
         | "small" | "strike" | "link" | "ruby" | "text_color"
         | "background_color" | "inline_image"
-        | "inline_reference",
+        | "inline_reference" | "inline_function",
       ) => Self::Inline(Inline::deserialize(body)?),
       _ => bail!("unknown SSDF subtree type"),
     })
@@ -528,7 +529,8 @@ pub(super) fn inline_key(node: &Inline) -> NodeKey {
 }
 
 impl Document {
-  /// Visit the authored formula cells, including closed and unreferenced tables.
+  /// Visit authored expression identities, including outputs in closed frames.
+  /// The key is a function cell or an individual body output for diagnostics.
   pub fn visit_formulas(
     &self,
     mut visit: impl FnMut(String, String),
@@ -549,9 +551,20 @@ impl Document {
           );
           return;
         }
-        Node::Inline(_)
-        | Node::Cell(_)
-        | Node::Block(Block::Paragraph { .. }) => return,
+        Node::Inline(Inline::Function(region))
+        | Node::Block(Block::Function(region)) => {
+          for output in &region.outputs {
+            visit(
+              anchor.expect("root is a section").into(),
+              output
+                .key
+                .expect("validated function output")
+                .into(),
+            );
+          }
+          return;
+        }
+        Node::Inline(_) | Node::Cell(_) => return,
         _ => anchor,
       };
       for child in n.children() {

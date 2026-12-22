@@ -99,7 +99,9 @@ fn search_inline(
   for (index, child) in children.iter().enumerate() {
     let boundary = matches!(
       child,
-      Inline::Image(_) | Inline::Reference { .. }
+      Inline::Image(_)
+        | Inline::Reference { .. }
+        | Inline::Function(_)
     );
     let group = if groups.is_empty() {
       key
@@ -122,6 +124,8 @@ fn search_inline(
     if boundary {
       if let Inline::Image(image) = child {
         search_image(image, section, visit);
+      } else if let Inline::Function(region) = child {
+        search_function(region, section, visit);
       }
       start += 1;
     }
@@ -132,6 +136,33 @@ fn search_inline(
     current,
     visit,
   );
+}
+
+// Source search can find a definition by either label or the exact expression.
+// Every hit points to the enclosing authored node, never a generated child.
+fn search_function(
+  region: &super::FunctionRegion,
+  section: &str,
+  visit: &mut Visitor<'_>,
+) {
+  let mut emit = |text: &str| {
+    visit(
+      "body",
+      section,
+      region.key,
+      text.to_owned(),
+      Vec::new(),
+    )
+  };
+  if let Some(name) = &region.name {
+    emit(name);
+  }
+  for output in &region.outputs {
+    if let Some(name) = &output.name {
+      emit(name);
+    }
+    emit(&output.formula.source);
+  }
 }
 
 fn search_inline_text(
@@ -198,9 +229,10 @@ impl Block {
       Self::Paragraph { key, children } => {
         search_inline(children, section, *key, groups, visit);
       }
-      Self::Function(_)
-      | Self::Reference { .. }
-      | Self::HorizontalRule { .. } => {}
+      Self::Function(region) => {
+        search_function(region, section, visit)
+      }
+      Self::Reference { .. } | Self::HorizontalRule { .. } => {}
       Self::Image(image) => search_image(image, section, visit),
       Self::Code { key, text, .. } => {
         for line in

@@ -1,7 +1,7 @@
 import type { EditableBody } from '../reader/types.ts'
 
 export function writableVersion(version: unknown) {
-  return version === 10 || version === 11 || version === 12 || version === 13
+  return version === 10 || version === 11 || version === 12 || version === 13 || version === 14
 }
 
 // Unknown requests must stay on disk. Only the old 1–9 formats may be
@@ -15,7 +15,7 @@ export function legacyRequest(version: unknown) {
 // Keep ordinary writes on v10 unless the document needs a later version.
 export function currentBody(body: EditableBody): EditableBody {
   if (body.schema_version !== 9 && !writableVersion(body.schema_version)) throw new RangeError('Unsupported SSDF version')
-  if (body.schema_version === 13) return body
+  if (body.schema_version >= 13) return body
   // History entries may inherit definitions added after the original edit.
   const exports = body.metadata?.exports
   if (exports?.some(({ target }) =>

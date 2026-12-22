@@ -75,7 +75,10 @@ export class ReferenceClient {
     }
   }
 
-  calculate(calculation: Calculation, publish: Formula['publish']) {
+  calculate({ draft, ...trial }: Calculation, publish: Formula['publish']) {
+    // A new region exists only in the temporary draft. Never replace the
+    // worker's shared root with it, or resend an identical saved document.
+    const calculation = draft && draft !== this.root.body ? { ...trial, draft } : trial
     const item = { calculation, publish }
     this.enqueue(item)
     return () => this.unsubscribe(item)

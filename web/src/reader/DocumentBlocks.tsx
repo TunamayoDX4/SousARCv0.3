@@ -4,7 +4,7 @@ import type { ImageSettings } from '../images/types.ts'
 import { ImageFigure } from '../images/ImageFigure'
 import { documentLink, type OpenDocumentLink } from './documentLink'
 import { headerAt, isTableHeader, layoutTable } from './tableGrid.ts'
-import { boxLabels, type BlockNode, type InlineNode, type RealTableCell } from './types.ts'
+import { boxLabels, type BlockNode, type FunctionRegion, type InlineNode, type RealTableCell } from './types.ts'
 import type { AnyReferenceNode, InlineReferenceNode } from '../references/types.ts'
 import { resultInlines, type Evaluation } from '../functions/values.ts'
 
@@ -41,6 +41,7 @@ function renderText(text: string): ReactNode {
 export function renderInline(nodes: InlineNode<boolean>[], reference?: (node: InlineReferenceNode) => ReactNode): ReactNode {
   return nodes.map((node, index) => {
     switch (node.type) {
+      case 'inline_function': return <BodyFunction key={node.key} region={node} />
       case 'inline_reference': return <Fragment key={node.key}>{reference?.(node)}</Fragment>
       case 'inline_image': return <DocumentImage key={node.key ?? index} settings={node} inline />
       case 'text': return <Fragment key={index}>{renderText(node.text)}</Fragment>
@@ -62,12 +63,27 @@ export function renderInline(nodes: InlineNode<boolean>[], reference?: (node: In
   })
 }
 
-export function FormulaContent({ evaluation, cellKey }: { evaluation: Evaluation; cellKey: string }) {
+export function FormulaContent({ evaluation, cellKey, block = false }: { evaluation: Evaluation; cellKey: string; block?: boolean }) {
   const value = evaluation.results?.[cellKey]
   if (evaluation.failed || (evaluation.results && !value)) return <span className="formula-error">再計算できません</span>
   if (!value) return <span className="formula-pending" aria-label="計算中">…</span>
   if (value.kind === 'error') return <span className="formula-error">{value.message}</span>
-  return <>{renderInline(resultInlines(value))}</>
+  if (value.kind === 'blocks') {
+    return block ? <>{renderBlocks(value.children)}</> : <span className="formula-error">ブロック関数で表示してください</span>
+  }
+  const content = renderInline(resultInlines(value))
+  return block ? <p>{content}</p> : <>{content}</>
+}
+
+function BodyFunction({ region, block = false }: { region: FunctionRegion; block?: boolean }) {
+  const evaluation = useContext(Calculated)
+  const Wrapper = block ? 'div' : 'span'
+  return <Wrapper className="reader-function" data-source-key={region.key}>
+    {region.outputs.map(output =>
+      <Wrapper key={output.key} className="reader-function-output" data-anchor={output.key}>
+        <FormulaContent evaluation={evaluation} cellKey={output.key} block={block} />
+      </Wrapper>)}
+  </Wrapper>
 }
 
 function CalculatedCell({ cellKey }: { cellKey: string }) {
@@ -127,6 +143,7 @@ function renderBlocks(nodes: BlockNode<boolean>[], root?: Root): ReactNode {
 
 function renderBlock(node: BlockNode<boolean>, root?: Root): ReactNode {
   switch (node.type) {
+    case 'block_function': return <BodyFunction region={node} block />
     case 'block_reference': return root?.reference(node)
     case 'section': {
       const Heading = `h${node.heading.level}` as const

@@ -176,7 +176,7 @@ export const externalApiOperations = {
   create: {
     label: 'Page を作成', method: 'POST', path: '/pages', submitLabel: '作成を送信',
     body: {
-      hint: '指定した parent_handle の下に Page を作成します。本文の schema_version は通常 10、輸出・参照は 11 以上、式言語2（language_version が 2）は 12 以上、部分範囲や文中参照は 13 を指定します。', rows: 12, refreshExample: true,
+      hint: '指定した parent_handle の下に Page を作成します。本文の schema_version は通常 10、輸出・参照は 11 以上、式言語2（language_version が 2）は 12 以上、部分範囲や文中参照は 13 以上、本文関数・式言語3は 14 を指定します。', rows: 12, refreshExample: true,
       example: context => ({
         parent_handle: context.handle, request_id: crypto.randomUUID(), title: '',
         body: {
@@ -206,7 +206,7 @@ export const externalApiOperations = {
   edit: {
     label: 'ノード編集', method: 'PATCH', path: '/documents/{h}/nodes', fields: [handle], submitLabel: '編集を送信',
     body: {
-      hint: '編集は実際の文書に適用されます。対象ノードと更新内容を確認して送信してください。表のキーは header.metadata.key、行は body.rows、セルは cols にあります。式言語2を含む編集結果は v12 以上、部分範囲・文中参照は v13 以上になります。', rows: 12, refreshExample: true,
+      hint: '編集は実際の文書に適用されます。対象ノードと更新内容を確認して送信してください。表のキーは header.metadata.key、行は body.rows、セルは cols にあります。式言語2を含む編集結果は v12 以上、部分範囲・文中参照は v13 以上、本文関数・式言語3は v14 になります。', rows: 12, refreshExample: true,
       example: (context, fields) => ({
         request_id: crypto.randomUUID(), base_revision: context.revision ?? '',
         operations: [{

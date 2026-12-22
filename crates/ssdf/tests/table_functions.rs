@@ -11,7 +11,7 @@ fn fixture() -> Value {
 #[test]
 fn language_two_is_opt_in_and_mixes_with_old_expressions() {
   let input = fixture();
-  assert_eq!(sousarc_ssdf::SCHEMA_VERSION, 13);
+  assert_eq!(sousarc_ssdf::SCHEMA_VERSION, 14);
   let mut doc: Document =
     serde_json::from_value(input.clone()).unwrap();
   let recovered =

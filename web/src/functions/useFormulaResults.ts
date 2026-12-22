@@ -7,12 +7,12 @@ import { containsFormulas, type Evaluation } from './values.ts'
 const pending: Evaluation = {}
 const failed: Evaluation = { failed: true }
 
-/** The preview overrides a single cell without mutating the editor or its history. */
+/** Trial expressions apply to one cell or output of this draft only. */
 export function useFormulaResults(body?: DocumentBody<boolean>, key?: string, source?: string): Evaluation {
   const references = useReferences()
   // Before v13 a formula cannot read a reference. Transfer previews have
   // no client and always stay on the local-only evaluator.
-  const client = body?.schema_version === 13 ? references?.client : undefined
+  const client = body && body.schema_version >= 13 ? references?.client : undefined
   const expired = references?.expired
   const request = useMemo(() => !expired && body && (key || containsFormulas(body)) ? { body, key, source } : null,
     [body, key, source, client, expired])
@@ -54,7 +54,7 @@ export function useFormulaResults(body?: DocumentBody<boolean>, key?: string, so
     }
     const timer = window.setTimeout(() => {
       if (!client) return local()
-      cancel = client.calculate({ key: request.key, source: request.source }, response => {
+      cancel = client.calculate({ key: request.key, source: request.source, draft: request.body }, response => {
         // A single trial expression has no independent results to recover.
         if (request.key || !response.failed) return setLast({ request, response })
         // Discard the entire linked snapshot. The local evaluator only sees

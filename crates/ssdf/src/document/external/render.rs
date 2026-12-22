@@ -552,10 +552,11 @@ impl<'a> Renderer<'a, '_> {
           && markdown_mark(children, index)
       };
       match node {
-        Inline::Function(region) => self.inline_text(
-          parent,
-          &region.outputs[0].formula.source,
-        ),
+        Inline::Function(region) => {
+          if let Some(output) = region.outputs.first() {
+            self.inline_text(parent, &output.formula.source)
+          }
+        }
         Inline::Reference { key, spec } => {
           self.inline_text(parent, &spec.marker(*key))
         }

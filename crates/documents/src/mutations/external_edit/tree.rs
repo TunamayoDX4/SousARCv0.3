@@ -76,6 +76,12 @@ fn children_mut(node: &mut Value) -> Option<&mut Vec<Value>> {
 
 fn required_version(node: &Value) -> u8 {
   match node["type"].as_str() {
+    Some("inline_function" | "block_function") => 14,
+    Some("function_cell")
+      if node["formula"]["language_version"] == 3 =>
+    {
+      14
+    }
     Some("inline_reference") => 13,
     Some("block_reference")
       if matches!(
@@ -102,6 +108,15 @@ fn required_version(node: &Value) -> u8 {
 fn visit_keys(node: &Value, keys: &mut HashSet<String>) {
   if let Some(key) = identity(node) {
     keys.insert(key.to_owned());
+  }
+  // Outputs own durable keys but are edited as part of their region.
+  // They are not independently addressable SSDF child nodes.
+  if let Some(outputs) = node["outputs"].as_array() {
+    for output in outputs {
+      if let Some(key) = output["key"].as_str() {
+        keys.insert(key.to_owned());
+      }
+    }
   }
   if let Some(children) = children(node) {
     for child in children {
@@ -170,33 +185,13 @@ impl Identities {
     }
   }
 
-  fn assign(
+  fn assign_key(
     &mut self,
-    node: &mut Value,
+    object: &mut serde_json::Map<String, Value>,
+    field: &str,
     inherited: Option<&str>,
     reusable: &mut HashSet<String>,
-    depth: usize,
   ) -> Result<(), ApiError> {
-    // Keep the combined path within the MessagePack nesting limit.
-    // Table body/rows adds an extra map to the usual child-array path.
-    let max_depth =
-      if node["type"] == "table" { 123 } else { 124 };
-    if depth > max_depth {
-      return Err(invalid());
-    }
-    if node["type"] == "dummy" {
-      // Dummy runs are coordinate placeholders, never keyed nodes.
-      if inherited.is_some() || node.get("key").is_some() {
-        return Err(invalid());
-      }
-      return Ok(());
-    }
-    let pointer = key_pointer(node).ok_or_else(invalid)?;
-    let (container, field) = pointer.rsplit_once('/').unwrap();
-    let object = node
-      .pointer_mut(container)
-      .and_then(Value::as_object_mut)
-      .ok_or_else(invalid)?;
     let supplied = object
       .get(field)
       .map(|v| v.as_str().ok_or_else(invalid))
@@ -227,6 +222,54 @@ impl Identities {
       self.temps.insert(temp.to_owned(), key.clone());
     }
     object.insert(field.to_owned(), Value::String(key));
+    Ok(())
+  }
+
+  fn assign(
+    &mut self,
+    node: &mut Value,
+    inherited: Option<&str>,
+    reusable: &mut HashSet<String>,
+    depth: usize,
+  ) -> Result<(), ApiError> {
+    // Keep the combined path within the MessagePack nesting limit.
+    // Table body/rows adds an extra map to the usual child-array path.
+    let max_depth =
+      if node["type"] == "table" { 123 } else { 124 };
+    if depth > max_depth {
+      return Err(invalid());
+    }
+    if node["type"] == "dummy" {
+      // Dummy runs are coordinate placeholders, never keyed nodes.
+      if inherited.is_some() || node.get("key").is_some() {
+        return Err(invalid());
+      }
+      return Ok(());
+    }
+    let pointer = key_pointer(node).ok_or_else(invalid)?;
+    let (container, field) = pointer.rsplit_once('/').unwrap();
+    let object = node
+      .pointer_mut(container)
+      .and_then(Value::as_object_mut)
+      .ok_or_else(invalid)?;
+    self.assign_key(object, field, inherited, reusable)?;
+    if matches!(
+      node["type"].as_str(),
+      Some("inline_function" | "block_function")
+    ) {
+      let outputs = node
+        .get_mut("outputs")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(invalid)?;
+      for output in outputs {
+        self.assign_key(
+          output.as_object_mut().ok_or_else(invalid)?,
+          "key",
+          None,
+          reusable,
+        )?;
+      }
+    }
     let array = children_pointer(node);
     if let Some(children) = node.pointer_mut(array) {
       for child in

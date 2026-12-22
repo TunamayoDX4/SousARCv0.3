@@ -1,4 +1,4 @@
-import type { BlockNode, DocumentBody, InlineNode, TableNode } from '../reader/types.ts'
+import type { BlockFunction, BlockNode, DocumentBody, InlineFunction, InlineNode, TableNode } from '../reader/types.ts'
 
 /** A projection for one immutable snapshot, never part of the editable body. */
 export type FormulaResult =
@@ -9,23 +9,43 @@ export type FormulaResult =
 export type FormulaResults = Readonly<Record<string, FormulaResult>>
 export type Evaluation = { results?: FormulaResults; failed?: boolean; languageVersion?: 1 | 2 | 3 }
 
+// Only inspect authored nodes. Tables and lists returned from a calculation
+// never become new sources or definitions for another expression.
+function* sources<K extends boolean>(block: BlockNode<K>): Generator<TableNode<K> | BlockFunction | InlineFunction> {
+  switch (block.type) {
+    case 'table': case 'block_function': yield block; break
+    case 'paragraph':
+      for (const node of block.children) if (node.type === 'inline_function') yield node
+      break
+    case 'list':
+      for (const item of block.children) for (const child of item.children) yield* sources(child)
+      break
+    case 'section': case 'collapse': case 'quote': case 'box':
+      for (const child of block.children) yield* sources(child)
+  }
+}
+
 export function tablesIn<K extends boolean>(body: DocumentBody<K>) {
   const tables: TableNode<K>[] = []
-  function collect(block: BlockNode<K>) {
-    switch (block.type) {
-      case 'table': tables.push(block); break
-      case 'list': for (const item of block.children) item.children.forEach(collect); break
-      case 'section': case 'collapse': case 'quote': case 'box': block.children.forEach(collect)
-    }
-  }
-  collect(body['doc-root'])
+  for (const node of sources(body['doc-root'])) if (node.type === 'table') tables.push(node)
   return tables
 }
 
+export function functionRegions(body: DocumentBody<boolean>) {
+  const regions: (InlineFunction | BlockFunction)[] = []
+  for (const node of sources(body['doc-root'])) if (node.type !== 'table') regions.push(node)
+  return regions
+}
+
 export function containsFormulas(body: DocumentBody<boolean>, language?: 1 | 2 | 3) {
-  return body.schema_version >= 10 && tablesIn(body).some(table =>
-    table.body.rows.some(row => row.cols.some(cell => cell.type === 'function_cell'
-      && (language === undefined || cell.formula.language_version === language))))
+  if (body.schema_version < 10) return false
+  for (const node of sources(body['doc-root'])) {
+    if (node.type === 'table') {
+      if (node.body.rows.some(row => row.cols.some(cell => cell.type === 'function_cell'
+        && (language === undefined || cell.formula.language_version === language)))) return true
+    } else if (node.outputs.some(output => language === undefined || output.formula.language_version === language)) return true
+  }
+  return false
 }
 
 export function resultInlines(value?: FormulaResult): InlineNode<boolean>[] {

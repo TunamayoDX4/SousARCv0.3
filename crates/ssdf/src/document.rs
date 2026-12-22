@@ -734,7 +734,7 @@ fn deserialize_nested_inlines<'de, D: Deserializer<'de>>(
     )
   }) {
     return Err(serde::de::Error::custom(
-      "inline_image and inline_reference require a paragraph or table_cell parent",
+      "invalid child of SSDF inline formatting",
     ));
   }
   Ok(children)

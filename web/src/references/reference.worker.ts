@@ -1,11 +1,11 @@
 import { ReaderHttpError } from '../reader/http.ts'
-import type { EditableBody } from '../reader/types.ts'
+import type { DocumentBody, EditableBody } from '../reader/types.ts'
 import { createCalculationSession, createReferenceSession } from '../wasm.ts'
 import { ReferenceSources } from './sources.ts'
 import type { AnyReferenceNode, ReferenceStep } from './types.ts'
 
 type Root = { documentKey: string; body: EditableBody }
-export type Calculation = { key?: string; source?: string }
+export type Calculation = { key?: string; source?: string; draft?: DocumentBody<boolean> }
 export type ReferenceRequest = { root?: Root; refs: AnyReferenceNode[]; calculation?: Calculation }
 export type ReferenceReply =
   | (Pick<ReferenceStep, 'results' | 'evaluation'> & { versions: Record<string, string>; dependencies: Record<string, string[]> })
@@ -21,7 +21,7 @@ self.onmessage = async ({ data }: MessageEvent<ReferenceRequest>) => {
     if (data.root) root = data.root
     const { calculation, refs } = data
     const session = calculation
-      ? await createCalculationSession(root.documentKey, root.body, calculation.key, calculation.source)
+      ? await createCalculationSession(root.documentKey, calculation.draft ?? root.body, calculation.key, calculation.source)
       : await createReferenceSession(root.documentKey, root.body, refs)
     const versions: Record<string, string> = {}
     const { results, evaluation } = await sources.resolve(session, AbortSignal.timeout(30_000), versions)

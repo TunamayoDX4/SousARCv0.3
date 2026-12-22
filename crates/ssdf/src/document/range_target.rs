@@ -124,6 +124,7 @@ fn flatten<'a>(
       | Inline::Code { key, text } => (*key, text.as_str()),
       // Control characters force breaks even beside combining marks.
       Inline::Image(image) => (image.key, "\0"),
+      Inline::Function(region) => (region.key, "\0"),
       Inline::Reference { key, .. }
       | Inline::Ruby { key, .. } => (*key, "\0"),
       _ => {
@@ -222,6 +223,7 @@ fn clip(
         }
       }
       Inline::Ruby { .. }
+      | Inline::Function(_)
       | Inline::Image(_)
       | Inline::Reference { .. } => {
         *cursor += 1;

@@ -28,13 +28,24 @@ impl Document {
         ensure!(
           !matches!(
             deserialize_object::<_, Inline>(node)?,
-            Inline::Image(_) | Inline::Reference { .. }
+            Inline::Image(_)
+              | Inline::Reference { .. }
+              | Inline::Function(_)
           ),
-          "inline_image and inline_reference require a paragraph or table_cell parent"
+          "invalid child of SSDF inline formatting"
         );
       }
-      Some("paragraph" | "table_cell") => {
+      Some("paragraph") => {
         deserialize_object::<_, Inline>(node)?;
+      }
+      Some("table_cell") => {
+        ensure!(
+          !matches!(
+            deserialize_object::<_, Inline>(node)?,
+            Inline::Function(_)
+          ),
+          "inline_function requires a paragraph"
+        );
       }
       Some("list") => {
         deserialize_object::<_, ListItem>(node)?;

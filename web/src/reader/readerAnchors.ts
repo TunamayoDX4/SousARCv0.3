@@ -7,7 +7,7 @@ export function revealReaderAnchor(pane: HTMLElement, anchor: string, bodySearch
   const destination = target === 'insertion'
     ? pane.querySelector<HTMLElement>(`.reader-content .reference-view[data-anchor="${key}"]`)
     : pane.querySelector<HTMLElement>(`.reader-content :is(.reader-section, .reader-table)[data-anchor="${key}"]`)
-      ?? (target === 'source' ? pane.querySelector<HTMLElement>(`.reader-content :is(p, td, th)[data-source-key="${key}"]`) : null)
+      ?? (target === 'source' ? pane.querySelector<HTMLElement>(`.reader-content :is(p, td, th, .reader-function)[data-source-key="${key}"]`) : null)
   if (!destination) return null
 
   return revealDestination(pane, destination, bodySearch)
@@ -15,7 +15,7 @@ export function revealReaderAnchor(pane: HTMLElement, anchor: string, bodySearch
 
 export function revealReaderInspection(pane: HTMLElement, anchor: string, inspection: NonNullable<AnchorRequest['inspection']>) {
   const key = CSS.escape(inspection.key)
-  const selector = inspection.kind === 'formula' ? 'td' : '.reference-view'
+  const selector = inspection.kind === 'formula' ? ':is(td, .reader-function-output)' : '.reference-view'
   const destination = pane.querySelector<HTMLElement>(`.reader-content ${selector}[data-anchor="${key}"]`)
   if (!destination || destination.closest('.reader-section[data-anchor]')?.getAttribute('data-anchor') !== anchor
     || (inspection.kind !== 'formula' && destination.dataset.reference !== inspection.kind)) return null
