@@ -168,7 +168,7 @@ export function defineExport(state: EditorState, id: string, change: Omit<Docume
   const exports = !change ? definitions.filter(item => item.id !== id)
     : exists ? definitions.map(item => item.id === id ? { id, ...change } : item) : [...definitions, { id, ...change }]
   const tr = state.tr.setDocAttribute('metadata', { ...metadata, exports })
-  const minimum = partialTarget(change?.target) ? 13 : 11
+  const minimum = change?.target.kind === 'result' ? 14 : partialTarget(change?.target) ? 13 : 11
   if (tr.doc.attrs.version < minimum) tr.setDocAttribute('version', minimum)
   return tr
 }

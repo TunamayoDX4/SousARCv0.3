@@ -1,6 +1,7 @@
-import { inlineLabel } from '../functions/values.ts'
-import type { BlockNode, EditableBody } from '../reader/types.ts'
-import type { Reference, ReferenceTarget } from '../references/types.ts'
+import { functionRegions, inlineLabel } from '../functions/values.ts'
+import type { BlockNode, EditableBody, FunctionOutput } from '../reader/types.ts'
+import type { ExportTarget, Reference, ReferenceTarget, ResultTarget } from '../references/types.ts'
+import type { BodyFunction } from './functionRegion.ts'
 import { selectCell, selectGrid } from '../references/gridTarget.ts'
 import { selectRange } from '../references/rangeTarget.ts'
 
@@ -8,6 +9,7 @@ export const referenceLabels = { import: '輸入', retrieve: '取寄', index: '�
 export const targetLabels = {
   heading: '見出しのみ', section: '節全体', table: '表全体', blocks: '連続ブロック',
   row: '表の行', rect: '表の矩形', cell: 'セル', range: '文中の範囲',
+  result: '関数の出力',
 } as const
 
 type Block = BlockNode<true>
@@ -35,7 +37,11 @@ export function targetIndex(body: EditableBody) {
     }
   }
   visit(body['doc-root'], 0, 0)
-  return { body, rows, groups }
+  const outputs = new Map<string, { region: BodyFunction; output: FunctionOutput }>()
+  for (const region of functionRegions(body)) {
+    for (const output of region.outputs) outputs.set(output.key, { region, output })
+  }
+  return { body, rows, groups, outputs }
 }
 
 export function rangeTarget(index: TargetIndex, first: string, last = first): ReferenceTarget | undefined {
@@ -45,7 +51,16 @@ export function rangeTarget(index: TargetIndex, first: string, last = first): Re
   return { kind: 'blocks', parent: start.parent, keys }
 }
 
-export function targetBlocks(index: TargetIndex, target: ReferenceTarget): Block[] | null {
+export function selectedOutput(index: TargetIndex, target: ResultTarget) {
+  const pair = index.outputs.get(target.output)
+  return pair?.region.key === target.region ? pair.output : undefined
+}
+
+export function targetBlocks(index: TargetIndex, target: ExportTarget): Block[] | null {
+  if (target.kind === 'result') {
+    const output = selectedOutput(index, target)
+    return output ? [{ type: 'block_function', key: target.region, outputs: [output] }] : null
+  }
   if (target.kind === 'range') {
     const selected = selectRange(index.body, target)
     return selected ? [{ type: 'paragraph', key: target.parent, children: selected.inlines }] : null

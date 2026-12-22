@@ -110,7 +110,7 @@ export function bodyToDoc(body: EditableBody) {
 interface ReferenceInfo {
   positions: ReadonlyMap<string, number>
   count: number
-  minimum: 9 | 11 | 13
+  minimum: 9 | 11 | 13 | 14
 }
 const referencesByDoc = new WeakMap<PMNode, ReferenceInfo>()
 
@@ -121,11 +121,13 @@ export function referenceInfo(doc: PMNode): ReferenceInfo {
   const positions = new Map<string, number>()
   const exports: DocumentExport[] | undefined = doc.attrs.metadata?.exports
   const info: ReferenceInfo = { positions, count: 0,
-    minimum: exports?.some(item => partialTarget(item.target)) ? 13 : exports ? 11 : 9 }
+    minimum: exports?.some(item => item.target.kind === 'result') ? 14 :
+      exports?.some(item => partialTarget(item.target)) ? 13 : exports ? 11 : 9 }
   doc.descendants((node, pos) => {
     if (node.type !== n.block_reference && node.type !== n.inline_reference) return
     positions.set(node.attrs.key, pos)
     info.count++
+    if (info.minimum === 14) return
     const ref: Reference = node.attrs.ref
     if (node.type === n.inline_reference ||
         ((ref.kind === 'retrieve' || ref.kind === 'snippet') && partialTarget(ref.target))) info.minimum = 13

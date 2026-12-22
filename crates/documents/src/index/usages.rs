@@ -42,6 +42,7 @@ fn locator(target: &Target) -> (&'static str, &str) {
     Target::Row { keys, .. } => ("row", &keys[0]),
     Target::Rect { owners, .. } => ("rect", &owners[0].key),
     Target::Range { start, .. } => ("range", &start.key),
+    Target::Result { output, .. } => ("result", output),
   }
 }
 

@@ -10,7 +10,7 @@ import { referencePositions } from './adapter.ts'
 import { LinkSearch } from './LinkSearch.tsx'
 import type { LinkPickerContext } from './linkPicker.ts'
 import { prepareReference, referenceDestination, removeReference, selectedReference, selectionTarget, type ReferenceRequest } from './referenceActions.ts'
-import { referenceLabels, rowLabel, targetBlocks, targetIndex, targetLabels, type TargetIndex } from './referenceTargets.ts'
+import { referenceLabels, rowLabel, selectedOutput, targetBlocks, targetIndex, targetLabels, type TargetIndex } from './referenceTargets.ts'
 import { ExportEditor, ReferenceTargetPicker, TargetPreview } from './ReferenceTargetPicker.tsx'
 import { inlineTarget, usableRangeBasis } from './referencePickerModel.ts'
 import { newKey } from './schema.ts'
@@ -162,7 +162,9 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
   const missing = exportId && !definition
   const resolvedTarget = kind === 'import' ? definition?.target : kind === 'retrieve' ? target : undefined
   const targetValid = !!(index && resolvedTarget && targetBlocks(index, resolvedTarget))
-  const inline = resolvedTarget ? inlineTarget(resolvedTarget) : !!original && previous?.type === 'inline_reference'
+  const inline = resolvedTarget?.kind === 'result'
+    ? !!index && targetValid && selectedOutput(index, resolvedTarget)?.kind !== 'blocks'
+    : resolvedTarget ? inlineTarget(resolvedTarget) : !!original && previous?.type === 'inline_reference'
   const canReplace = !!referenceDestination(state, true, inline)
   const replace = !!original || (replaceRequested && canReplace)
   const destination = referenceDestination(state, replace, inline)

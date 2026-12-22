@@ -229,3 +229,162 @@ fn body_function_wire_rejects_invalid_locations_and_durable_keys()
     assert!(serde_json::from_value::<Document>(data).is_err());
   }
 }
+
+const ORIGIN: &str = "01900123-4567-7000-8000-000000000002";
+const EXPORT: &str = "01900123-4567-7000-8000-000000000011";
+
+fn published(region: &str, output: &str) -> Value {
+  let mut source = fixture();
+  source["metadata"] = json!({"exports":[{
+    "id":EXPORT,"name":"公開する結果",
+    "target":{"kind":"result","region":region,"output":output}
+  }]});
+  source
+}
+
+fn consumer(block: bool) -> Value {
+  let mut consumer = fixture();
+  consumer["schema_version"] = json!(13);
+  let import = json!({"kind":"import","document":ORIGIN,"export_id":EXPORT});
+  consumer["doc-root"]["children"] = if block {
+    json!([{"type":"block_reference","key":"import0000A","ref":import}])
+  } else {
+    json!([{"type":"paragraph","key":"summary000A","children":[
+      {"type":"inline_reference","key":"import0000A","ref":import}
+    ]}])
+  };
+  consumer
+}
+
+fn imported(
+  block: bool,
+  source: Option<Value>,
+) -> sousarc_ssdf::resolution::Resolved {
+  let root =
+    Uuid::parse_str("01900123-4567-7000-8000-000000000001")
+      .unwrap();
+  let source_id = Uuid::parse_str(ORIGIN).unwrap();
+  let mut resolver = Resolver::new(
+    root,
+    "利用先".into(),
+    load(&consumer(block)).into(),
+  );
+  assert_eq!(resolver.needed(), [source_id]);
+  resolver
+    .provide(
+      source_id,
+      source.map(|data| sousarc_ssdf::resolution::Source {
+        title: "人物の統計".into(),
+        body: Some(load(&data).into()),
+      }),
+    )
+    .unwrap();
+  assert!(resolver.needed().is_empty());
+  resolver.finish().unwrap()
+}
+
+#[test]
+fn explicit_exports_materialize_only_one_typed_result() {
+  use sousarc_ssdf::resolution::Issue;
+  for (region, output, expected, block) in [
+    ("region0000A", "output0000A", "72", false),
+    ("region0001A", "output0001A", "74", false),
+    ("region0001A", "output0002A", "Beryllium", true),
+  ] {
+    let mut data = published(region, output);
+    if block {
+      // A failed sibling must not be included or turn the list into an error.
+      data["doc-root"]["children"][1]["outputs"][0]["formula"] =
+        json!({"language_version":1,"source":"1 / 0"});
+      data["doc-root"]["children"][1]["outputs"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    }
+    let resolved = imported(block, Some(data.clone()));
+    assert!(
+      resolved.diagnostics.is_empty(),
+      "{:?}",
+      resolved.diagnostics
+    );
+    assert!(resolved.formula_failures.is_empty());
+    let display = resolved.markdown(&json!({})).unwrap();
+    assert!(display.contains(expected), "{display}");
+    for other in
+      ["合計は", "72", "74", "Beryllium", "list_of", "result("]
+    {
+      if other != expected {
+        assert!(!display.contains(other), "{display}");
+      }
+    }
+    let mismatch = imported(!block, Some(data));
+    assert_eq!(
+      mismatch.diagnostics[0].issue,
+      Issue::Incompatible
+    );
+  }
+}
+
+#[test]
+fn export_identity_is_not_rebound_by_name_or_reader_request() {
+  use sousarc_ssdf::resolution::Issue;
+  let mut source = published("region0001A", "output0002A");
+  let output =
+    &mut source["doc-root"]["children"][1]["outputs"][1];
+  output["name"] = json!("改名");
+  assert!(
+    imported(true, Some(source.clone()))
+      .diagnostics
+      .is_empty()
+  );
+  source["doc-root"]["children"][1]["outputs"][1]["key"] =
+    json!("detached00A");
+  assert!(
+    serde_json::from_value::<Document>(source.clone())
+      .unwrap_err()
+      .to_string()
+      .contains("invalid SSDF export target")
+  );
+  source["metadata"]["exports"][0]["target"]["region"] =
+    json!("region0000A");
+  source["metadata"]["exports"][0]["target"]["output"] =
+    json!("output0001A");
+  assert!(
+    serde_json::from_value::<Document>(source.clone())
+      .unwrap_err()
+      .to_string()
+      .contains("invalid SSDF export target")
+  );
+  assert_eq!(
+    imported(false, Some(fixture())).diagnostics[0].issue,
+    Issue::MissingExport
+  );
+  assert_eq!(
+    imported(false, None).diagnostics[0].issue,
+    Issue::Unavailable
+  );
+
+  let mut legacy = consumer(true);
+  legacy["metadata"] = source["metadata"].clone();
+  assert!(
+    serde_json::from_value::<Document>(legacy)
+      .unwrap_err()
+      .to_string()
+      .contains("require SSDF v14")
+  );
+  for block in [true, false] {
+    let mut request = consumer(block);
+    request["schema_version"] = json!(14);
+    let parent = &mut request["doc-root"]["children"][0];
+    let node = if block {
+      parent
+    } else {
+      &mut parent["children"][0]
+    };
+    node["ref"] = json!({"kind":"retrieve","document":ORIGIN,
+      "target":source["metadata"]["exports"][0]["target"]});
+    assert!(
+      serde_json::from_value::<Document>(request).is_err()
+    );
+  }
+}

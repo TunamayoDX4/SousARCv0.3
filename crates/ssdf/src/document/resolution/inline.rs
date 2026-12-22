@@ -288,6 +288,23 @@ impl<'a> Values<'a> {
       _ => return Err(Issue::Incompatible),
     };
     let (nodes, anchor) = match target {
+      Target::Result { .. } => {
+        let selected = target::result(&doc.0.root, target)
+          .ok_or(Issue::MissingTarget)?;
+        if selected.output.kind
+          == super::super::body_function::OutputKind::Blocks
+        {
+          return Err(Issue::Incompatible);
+        }
+        let key =
+          selected.output.key.expect("validated output");
+        let batch =
+          self.batch(document, &HashSet::from([key]))?;
+        (
+          self.formula(document, key, batch.results(), true)?,
+          selected.anchor.into(),
+        )
+      }
       Target::Range { .. } => {
         if let Some(expected) = basis
           && doc.range_basis(document, target).as_ref()

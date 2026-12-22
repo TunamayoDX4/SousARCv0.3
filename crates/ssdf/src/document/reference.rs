@@ -80,6 +80,12 @@ pub enum Target {
     table: String,
     key: String,
   },
+  /// A single result exposed by an export. Its presentation depends on
+  /// the declared output type in the currently authorized source.
+  Result {
+    region: String,
+    output: String,
+  },
   Range {
     parent: String,
     #[serde(deserialize_with = "deserialize_object")]
@@ -258,6 +264,7 @@ impl Export {
 }
 
 impl Target {
+  /// Only for targets whose presentation is known without reading a source.
   pub fn inline(&self) -> bool {
     matches!(self, Self::Cell { .. } | Self::Range { .. })
   }
@@ -267,6 +274,14 @@ impl Target {
   }
   fn validate(&self) -> Result<()> {
     match self {
+      Self::Result { region, output } => {
+        NodeKey::try_from(region.as_str())?;
+        NodeKey::try_from(output.as_str())?;
+        ensure!(
+          region != output,
+          "expected distinct region and output keys"
+        );
+      }
       Self::Cell { .. }
       | Self::Rect { .. }
       | Self::Row { .. } => super::grid_target::validate(self)?,
@@ -325,6 +340,10 @@ impl Reference {
     match self {
       Self::Import { export_id, .. } => validate_id(export_id)?,
       Self::Retrieve { target, basis, .. } => {
+        ensure!(
+          !matches!(target, Target::Result { .. }),
+          "function results require an export"
+        );
         target.validate()?;
         ensure!(
           match (target, basis) {

@@ -481,6 +481,23 @@ fn select<'a>(
   let root = &doc.0.root;
   let mut subset = None;
   let (blocks, anchor) = match target {
+    Some(t @ Target::Result { .. }) => {
+      let selected = super::target::result(root, t)
+        .ok_or(Issue::MissingTarget)?;
+      if selected.output.kind
+        != super::body_function::OutputKind::Blocks
+      {
+        return Err(Issue::Incompatible);
+      }
+      subset = Some(Box::new(Block::Function(
+        super::FunctionRegion {
+          key: selected.region.key,
+          name: None,
+          outputs: vec![selected.output.clone()],
+        },
+      )));
+      (selected.block, Some(selected.anchor.into()))
+    }
     Some(t) if t.inline() => return Err(Issue::Incompatible),
     Some(
       t @ (Target::Row { table, .. }

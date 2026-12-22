@@ -1,12 +1,13 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { EditorState, Transaction } from 'prosemirror-state'
+import { NodeSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import { inlineLabel } from '../functions/values.ts'
 import { DocumentContent } from '../reader/DocumentContent.tsx'
 import type { TableSlot } from '../reader/tableGrid.ts'
 import type { BlockNode, EditableBody, RealTableCell, TableNode } from '../reader/types.ts'
 import { cellTarget, rectTarget, rowTarget, type GridArea, type GridProposal } from '../references/gridTarget.ts'
 import { lineTarget, rangeFromOffsets, rangeOffsets } from '../references/rangeTarget.ts'
-import type { DocumentExport, RectTarget, ReferenceTarget, RowTarget } from '../references/types.ts'
+import type { DocumentExport, ExportTarget, RectTarget, ReferenceTarget, RowTarget } from '../references/types.ts'
+import { isRegion, outputLabels, readRegion } from './functionRegion.ts'
 import { defineExport, newExportId, selectionGridProposal, selectionTarget, validExportName } from './referenceActions.ts'
 import { gridAreaLabel, gridCoordinates, pickerGrid, rangeParents, rangePickerText } from './referencePickerModel.ts'
 import { rangeTarget, rowLabel, targetBlocks, targetIndex, targetLabels, type TargetIndex } from './referenceTargets.ts'
@@ -207,15 +208,21 @@ function GridPicker({ index, table, kind, target, change, documentKey }: {
   </>
 }
 
-export function ReferenceTargetPicker({ index, target, change, kinds, documentKey }: {
-  documentKey?: string; index: TargetIndex; target?: ReferenceTarget; change: Change; kinds?: readonly Kind[]
-}) {
-  const [choice, setChoice] = useState<Kind>(target?.kind ?? kinds?.[0] ?? 'blocks')
-  const kind = target?.kind ?? choice
+type PickerProps = { documentKey?: string; index: TargetIndex; kinds?: readonly Kind[] } & (
+  | { forExport: true; target?: ExportTarget; change: (target?: ExportTarget) => void }
+  | { forExport?: false; target?: ReferenceTarget; change: Change }
+)
+
+export function ReferenceTargetPicker(props: PickerProps) {
+  const { index, change, kinds, documentKey } = props
+  const result = props.target?.kind === 'result' ? props.target : undefined
+  const target = props.target?.kind === 'result' ? undefined : props.target
+  const [choice, setChoice] = useState<ExportTarget['kind']>(props.target?.kind ?? kinds?.[0] ?? 'blocks')
+  const kind = props.target?.kind ?? choice
   const gridKind = kind === 'row' || kind === 'rect' || kind === 'cell'
   const rows = [...index.rows.values()].filter(row => kind === 'blocks' ? !!row.parent
     : row.block.type === (kind === 'table' || gridKind ? 'table' : 'section'))
-  const valid = target && targetBlocks(index, target)
+  const valid = props.target && targetBlocks(index, props.target)
   const first = target?.kind === 'blocks' ? target.keys[0] : target?.kind === 'range' ? target.parent
     : target && 'table' in target ? target.table : target?.key
   const [tableKey, setTableKey] = useState(first ?? '')
@@ -225,7 +232,7 @@ export function ReferenceTargetPicker({ index, target, change, kinds, documentKe
   return <>
     {(!kinds || kinds.length > 1) && <label>対象の種類
       <select value={kind} onChange={event => {
-        const next = event.target.value as Kind
+        const next = event.target.value as ExportTarget['kind']
         setChoice(next)
         if (start && next === 'blocks') change(rangeTarget(index, start.key))
         else if (start && (next === 'heading' || next === 'section') && start.block.type === 'section') change({ kind: next, key: start.key })
@@ -234,11 +241,21 @@ export function ReferenceTargetPicker({ index, target, change, kinds, documentKe
           change()
         }
       }}>
-        {Object.entries(targetLabels).filter(([value]) => !kinds || kinds.includes(value as Kind))
+        {Object.entries(targetLabels).filter(([value]) => value === 'result' ? props.forExport : !kinds || kinds.includes(value as Kind))
           .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
     </label>}
-    {kind === 'range' ? <RangePicker index={index} target={target} change={change} /> :
+    {kind === 'result' ? <label>関数の出力
+      <select value={valid && result ? result.output : ''} onChange={event => {
+        const pair = index.outputs.get(event.target.value)
+        if (props.forExport && pair) props.change({ kind: 'result', region: pair.region.key, output: pair.output.key })
+      }}>
+        <option value="" disabled>{index.outputs.size ? '出力を選択' : '本文関数がありません'}</option>
+        {[...index.outputs.values()].map(({ region, output }) => <option key={output.key} value={output.key}>
+          {region.name || '無名の領域'} › {output.name || '結果'}（{outputLabels[output.kind]}） · {region.key}
+        </option>)}
+      </select>
+    </label> : kind === 'range' ? <RangePicker index={index} target={target} change={change} /> :
       <label>{kind === 'blocks' ? '開始ブロック' : kind === 'table' || gridKind ? '表' : '見出し'}
         <select value={gridKind ? table?.type === 'table' ? table.header.metadata.key : '' : valid ? first : ''} onChange={event => {
           const key = event.target.value
@@ -250,7 +267,7 @@ export function ReferenceTargetPicker({ index, target, change, kinds, documentKe
           {rows.map(row => <option key={row.key} value={row.key}>{rowLabel(row)}</option>)}
         </select>
       </label>}
-    {target && !valid && <p role="alert">範囲が見つかりません。対象を選び直してください。</p>}
+    {props.target && !valid && <p role="alert">範囲が見つかりません。対象を選び直してください。</p>}
     {gridKind && table?.type === 'table' && <GridPicker key={kind + table.header.metadata.key} index={index}
       table={table} kind={kind} target={target} change={change} documentKey={documentKey} />}
     {valid && target?.kind === 'blocks' && <label>終了ブロック
@@ -276,10 +293,17 @@ type ExportProps = {
 }
 
 function ExportForm({ body, documentKey, state, index, item, apply, close }: ExportProps & { index: TargetIndex; item?: DocumentExport }) {
-  const initial = selectionTarget(state)
   const [id] = useState(() => item?.id ?? newExportId())
   const [name, setName] = useState(item?.name ?? '')
-  const [target, setTarget] = useState(item?.target ?? initial)
+  const [target, setTarget] = useState<ExportTarget | undefined>(() => {
+    if (item) return item.target
+    const { selection } = state
+    if (selection instanceof NodeSelection && isRegion(selection.node)) {
+      const region = readRegion(selection.node)
+      return { kind: 'result', region: region.key, output: region.outputs[0].key }
+    }
+    return selectionTarget(state)
+  })
   const [remove, setRemove] = useState(false)
   const [pickerVersion, resetPicker] = useState(0)
   const preview = useMemo(() => target && targetBlocks(index, target), [index, target])
@@ -292,7 +316,7 @@ function ExportForm({ body, documentKey, state, index, item, apply, close }: Exp
           <small>空白以外を含む1行、128文字まで</small></label>
         {full && <p role="alert">輸出は1文書256件までです。</p>}
         <CurrentSelection state={state} change={next => { setTarget(next); resetPicker(n => n + 1) }} />
-        <ReferenceTargetPicker key={pickerVersion} index={index} target={target} documentKey={documentKey}
+        <ReferenceTargetPicker forExport key={pickerVersion} index={index} target={target} documentKey={documentKey}
           change={setTarget} />
         <small>{item ? '変更後も輸出 ID を維持します。' : '文書の保存後に輸入できます。閲覧権限は変わりません。'}</small>
       </>}

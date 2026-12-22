@@ -2584,6 +2584,25 @@
               "properties": {
                 "doc-root": {
                   "$ref": "#/components/schemas/PreBodyFunctionNode"
+                },
+                "metadata": {
+                  "properties": {
+                    "exports": {
+                      "items": {
+                        "properties": {
+                          "target": {
+                            "properties": {
+                              "kind": {
+                                "not": {
+                                  "const": "result"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -4878,7 +4897,14 @@
             }
           },
           "target": {
-            "$ref": "#/components/schemas/ReferenceTarget"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReferenceTarget"
+              },
+              {
+                "$ref": "#/components/schemas/ResultTarget"
+              }
+            ]
           }
         },
         "required": [
@@ -5545,6 +5571,28 @@
             }
           }
         }
+      },
+      "ResultTarget": {
+        "description": "v14 以降の輸出定義で関数領域の出力を1件指定します。輸入時は出力が blocks ならブロック参照、それ以外はインライン参照を使います。",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "result"
+          },
+          "region": {
+            "$ref": "#/components/schemas/NodeKey"
+          },
+          "output": {
+            "$ref": "#/components/schemas/NodeKey"
+          }
+        },
+        "required": [
+          "kind",
+          "region",
+          "output"
+        ],
+        "additionalProperties": false
       }
     }
   }

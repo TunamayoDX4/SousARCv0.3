@@ -12,10 +12,14 @@ export type ReferenceTarget =
   | { kind: 'heading' | 'section' | 'table'; key: string }
   | { kind: 'blocks'; parent: string; keys: string[] }
 
+/** Only the author can publish one result. A reader uses the export ID. */
+export type ResultTarget = { kind: 'result'; region: string; output: string }
+export type ExportTarget = ReferenceTarget | ResultTarget
+
 export interface DocumentExport {
   id: string
   name: string
-  target: ReferenceTarget
+  target: ExportTarget
 }
 
 export type SnippetReference = {

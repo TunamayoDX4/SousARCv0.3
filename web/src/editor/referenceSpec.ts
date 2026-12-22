@@ -1,8 +1,8 @@
 import { readAnchor } from '../reader/documentLink.ts'
 import { validGridTarget } from '../references/gridTarget.ts'
-import type { Endpoint, InlineReferenceNode, RangeTarget, Reference, ReferenceTarget } from '../references/types.ts'
+import type { Endpoint, ExportTarget, InlineReferenceNode, RangeTarget, Reference } from '../references/types.ts'
 
-export function partialTarget(target: ReferenceTarget | undefined) {
+export function partialTarget(target: ExportTarget | undefined) {
   return target?.kind === 'row' || target?.kind === 'rect' || target?.kind === 'cell' || target?.kind === 'range'
 }
 
@@ -48,7 +48,7 @@ export function clipboardReference(value: string | undefined) {
 export function validBlockReference(ref: Reference) {
   if (ref.kind === 'retrieve') {
     const { target } = ref
-    return ref.basis === undefined && target.kind !== 'cell' && target.kind !== 'range' &&
+    return ref.basis === undefined && ['heading', 'section', 'table', 'blocks', 'row', 'rect'].includes(target.kind) &&
       (!partialTarget(target) || validGridTarget(target))
   }
   if (ref.kind === 'snippet' && ref.target) {

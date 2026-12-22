@@ -14,7 +14,8 @@ import { canCopyFunctions, confirmFunctionLoss, copyFunctionValues, displayedFun
 import { readRegion, referencedNames, regionIssue, resultExpression, type BodyFunction } from '../src/editor/functionRegion.ts'
 import { defineExport, newExportId, selectionTarget } from '../src/editor/referenceActions.ts'
 import { rangePickerText } from '../src/editor/referencePickerModel.ts'
-import { invalidExports } from '../src/editor/referenceTargets.ts'
+import { invalidExports, selectedOutput, targetBlocks, targetIndex } from '../src/editor/referenceTargets.ts'
+import { currentBody } from '../src/migration/bodyVersion.ts'
 import { newKey, schema } from '../src/editor/schema.ts'
 import { createEditorState } from '../src/editor/state.ts'
 import { normalizeTableSlice, rejectedTableSlice } from '../src/editor/tableClipboard.ts'
@@ -308,4 +309,22 @@ test('block insertion over a text range preserves both remaining sides and rejec
     assert.equal(prepareBodyFunction(edit, { ...region, outputs: [computed] }), undefined)
     assert.ok(regionIssue({ ...region, outputs: [{ ...placeholderOutput(), key: region.key }] }))
   }
+})
+
+test('輸出は指定した出力だけを表示し、履歴復元の際も同名の別の出力で置き換えない', () => {
+  const total = { ...placeholderOutput(), name: '合計' }
+  const region = { type: 'block_function' as const, key: newKey(), outputs: [total, list()] }
+  const target = { kind: 'result' as const, region: region.key, output: total.key }
+  const state = createEditorState(body(region))
+  const exported = docToBody(state.apply(defineExport(state, newExportId(), { target, name: '統計' })!).doc)
+  const index = targetIndex(exported)
+  assert.deepEqual(selectedOutput(index, target), total)
+  assert.deepEqual(targetBlocks(index, target), [{ ...region, outputs: [total] }])
+  assert.equal(targetBlocks(index, { ...target, region: newKey() }), null)
+  assert.deepEqual(invalidExports(exported), [])
+  const lost = currentBody({ ...body(), schema_version: 13, metadata: exported.metadata })
+  assert.equal(lost.schema_version, 14)
+  assert.deepEqual(invalidExports(lost), exported.metadata!.exports)
+  const other = { ...region, outputs: [{ ...total, key: newKey() }] }
+  assert.deepEqual(invalidExports({ ...body(other), metadata: exported.metadata }), exported.metadata!.exports)
 })

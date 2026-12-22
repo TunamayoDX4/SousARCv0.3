@@ -62,6 +62,7 @@ function exportDescription(item: DocumentExport | undefined, index?: TargetIndex
   if (!item) return '解除'
   const { name, target } = item
   const label = `「${name}」 · ${targetLabels[target.kind]} · `
+  if (target.kind === 'result') return label + `${target.region} の出力 ${target.output}`
   if (target.kind === 'range') return label + `${target.parent} 内の ${target.start.key}（${target.start.offset}）から ${target.end.key}（${target.end.offset}）まで`
   if ('table' in target) {
     const row = index?.rows.get(target.table)

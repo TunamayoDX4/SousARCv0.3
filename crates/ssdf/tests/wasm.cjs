@@ -591,4 +591,29 @@ for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.re
   assert.equal(preview.languageVersion, 1)
 }
 
+{
+  const key = '01900123-4567-7000-8000-000000000001'
+  const root = JSON.parse(readFileSync(join(__dirname, 'fixtures/linked-inputs.json'), 'utf8'))
+  const inline = root['doc-root'].children[0].children[1]
+  const body = expected('writes/body-functions-body')
+  const source = { key: inline.ref.document, version: '1', title: '人物の統計', body }
+  const target = { kind: 'result', region: 'region0001A', output: 'output0001A' }
+  body.metadata = { exports: [{ id: inline.ref.export_id, name: '加算後', target }] }
+  assert.deepEqual(validate_draft_body(body), body)
+  const calc = ReferenceSession.calculation(key, root)
+  assert.deepEqual(calc.step([]).needed, [source.key])
+  assert.equal(calc.step([source]).evaluation.results.result0000A.text, '75')
+  calc.free()
+  target.output = 'output0002A'
+  const block = { ...inline, type: 'block_reference' }
+  root['doc-root'].children = [block]
+  const display = new ReferenceSession(key, root, [block])
+  assert.deepEqual(display.step([]).needed, [source.key])
+  const list = display.step([source]).results[block.key].blocks
+  display.free()
+  assert.deepEqual(list.map(node => node.type), ['list'])
+  assert.equal(list[0].children.length, 3)
+  assert.doesNotMatch(JSON.stringify(list), /output0001A|list_of|Beryl.*74/)
+}
+
 console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links, images and SSDF v10–v14 calculations and references')

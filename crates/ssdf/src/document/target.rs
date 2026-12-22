@@ -1,5 +1,8 @@
 //! Resolve an authored target against one keyed, unexpanded body.
-use super::{Block, ListItem, NodeKey, reference::Target};
+use super::{
+  Block, FunctionRegion, Inline, ListItem, NodeKey,
+  body_function::FunctionOutput, reference::Target,
+};
 
 /// Heading and section both yield the section. The caller decides
 /// whether to include its children in the rendered result.
@@ -51,6 +54,11 @@ fn find<'a>(
       .find_map(|child| find(child, key, target, section))
   };
   match block {
+    _ if matches!(target, Target::Result { .. })
+      && region_at(block, key).is_some() =>
+    {
+      Some((std::slice::from_ref(block), section?))
+    }
     Block::Section { anchor, .. }
       if *anchor == Some(key)
         && matches!(
@@ -143,8 +151,59 @@ pub(super) fn table<'a>(
   target_blocks(root, &Target::Table { key: key.into() })
 }
 
+fn region_at(
+  block: &Block,
+  key: NodeKey,
+) -> Option<&FunctionRegion> {
+  match block {
+    Block::Function(region) if region.key == Some(key) => {
+      Some(region)
+    }
+    Block::Paragraph { children, .. } => {
+      children.iter().find_map(|node| match node {
+        Inline::Function(region) if region.key == Some(key) => {
+          Some(region)
+        }
+        _ => None,
+      })
+    }
+    _ => None,
+  }
+}
+
+/// Keep the block identity for cycle detection. Only the selected expression
+/// may be materialized, including for a multi-output block.
+pub(super) struct SelectedOutput<'a> {
+  pub block: &'a [Block],
+  pub anchor: NodeKey,
+  pub region: &'a FunctionRegion,
+  pub output: &'a FunctionOutput,
+}
+
+pub(super) fn result<'a>(
+  root: &'a Block,
+  target: &Target,
+) -> Option<SelectedOutput<'a>> {
+  let Target::Result { region, output } = target else {
+    return None;
+  };
+  let key = NodeKey::try_from(region.as_str()).ok()?;
+  let output = NodeKey::try_from(output.as_str()).ok()?;
+  let (block, anchor) = find(root, key, target, None)?;
+  let region = region_at(&block[0], key)?;
+  let output =
+    region.outputs.iter().find(|o| o.key == Some(output))?;
+  Some(SelectedOutput {
+    block,
+    anchor,
+    region,
+    output,
+  })
+}
+
 pub(super) fn valid(root: &Block, target: &Target) -> bool {
   match target {
+    Target::Result { .. } => result(root, target).is_some(),
     Target::Cell { table: key, .. } => table(root, key)
       .and_then(|t| super::grid_target::cell(&t[0], target))
       .is_some(),

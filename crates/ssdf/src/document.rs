@@ -880,6 +880,14 @@ impl Body {
     })?;
     // A subset selector may rely on validated spans and identities.
     if let Some(exports) = self.exports() {
+      ensure!(
+        self.schema_version >= 14
+          || !exports.iter().any(|e| matches!(
+            e.target,
+            reference::Target::Result { .. }
+          )),
+        "function result exports require SSDF v14"
+      );
       self.validate_exports(exports, validate_text)?;
     }
     Ok(())
@@ -1019,7 +1027,11 @@ impl Document {
   ) -> Result<()> {
     self.0.validate_exports(&exports, true)?;
     self.0.schema_version = self.0.schema_version.max(
-      if exports.iter().any(|e| e.target.partial()) {
+      if exports.iter().any(|e| {
+        matches!(e.target, reference::Target::Result { .. })
+      }) {
+        14
+      } else if exports.iter().any(|e| e.target.partial()) {
         13
       } else {
         11
