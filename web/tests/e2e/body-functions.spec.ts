@@ -1,16 +1,13 @@
 import { expect, type Page } from '@playwright/test'
-import { readFileSync } from 'node:fs'
 import { functionRegions, tablesIn } from '../../src/functions/values.ts'
 import type { EditableBody } from '../../src/reader/types.ts'
 import { button } from './auth-helpers.ts'
 import { article, edit, entry, form, life, money, snapshot, test, tree } from './editor-library.ts'
 import { body, dialog, expression, replace, save, start, tableTab } from './formula-helpers.ts'
-import { exportId, nodeKey, replaceBody, seedLinkedInputs } from './reference-library.ts'
+import { bodyFunctionFixture as fixture, exportId, nodeKey, replaceBody, seedLinkedInputs } from './reference-library.ts'
 
 test.use({ browserName: 'chromium', trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1160, height: 920 } })
 
-const fixture = (): EditableBody => JSON.parse(readFileSync(
-  new URL('../../../crates/ssdf/tests/fixtures/body-functions.json', import.meta.url), 'utf8'))
 const sum = 'sum(column(table("people0000A"), "年齢"))'
 const list = 'list_of(column(table("people0000A"), "名前"))'
 const reused = 'result("region0000A", "output0000A", "number")'
@@ -94,6 +91,10 @@ test('本文からセル、セルから本文へ依存し、改名・配置変�
   await expect(preview(page)).toHaveText('72')
   await confirm(page).click()
   await expect(body(page).locator('div.body-function')).toHaveCount(2)
+  await button(form(page), '取り消し').click()
+  await expect(body(page).locator('span.body-function')).toHaveText('72')
+  await button(form(page), 'やり直し').click()
+  await expect(body(page).locator('div.body-function.ProseMirror-selectednode')).toHaveText('72')
   await expect(cell).toHaveText('73')
   await replace(body(page).getByRole('table').first().locator('td').nth(1), '25')
   await expect(output(page, 'output0000A')).toHaveText('73')
@@ -238,9 +239,16 @@ test('健全性検査から壊れた出力へ直接移動し、ほかの出力�
 test('別文書の関数から数値を文中に、箇条書きをブロックに輸入し、原稿には輸出IDのみを残す', async ({ page, library: _ }) => {
   const source = fixture()
   const otherId = '01900123-4567-7000-8000-000000000012'
+  const brokenId = '01900123-4567-7000-8000-000000000013'
+  const block = functionRegions(source)[1]
+  block.outputs.push({
+    key: 'output0003A', kind: 'blocks', name: '旧一覧',
+    formula: { language_version: 3, source: 'list_of(column(table("people0000A"), "旧列名"))' },
+  })
   source.metadata = { exports: [
     { id: exportId, name: '加算後', target: { kind: 'result', region: 'region0001A', output: 'output0001A' } },
     { id: otherId, name: '一覧', target: { kind: 'result', region: 'region0001A', output: 'output0002A' } },
+    { id: brokenId, name: '旧一覧', target: { kind: 'result', region: block.key, output: 'output0003A' } },
   ] }
   await replaceBody(page, life.key, source)
   const root = fixture()['doc-root']
@@ -255,6 +263,13 @@ test('別文書の関数から数値を文中に、箇条書きをブロック�
     await button(form(page).getByRole('toolbar', { name: '本文の書式' }), '輸入').click()
     await modal.getByRole('searchbox', { name: 'リンク先を検索' }).fill(life.title)
     await modal.getByRole('button', { name: new RegExp(life.title) }).click()
+    if (key === otherId) {
+      await modal.getByLabel('輸出定義').selectOption(brokenId)
+      const preview = modal.locator('.reference-preview[aria-live] .reference-content')
+      await expect(preview).toContainText('計算できません')
+      await expect(button(modal, '挿入')).toBeDisabled()
+      await expect(preview).toHaveText('参照先の関数を計算できません')
+    }
     await modal.getByLabel('輸出定義').selectOption(key)
     await expect(modal).toContainText(formName)
     await button(modal, '挿入').click()
@@ -270,4 +285,81 @@ test('別文書の関数から数値を文中に、箇条書きをブロック�
     { type: 'block_reference', ref: { kind: 'import', export_id: otherId } },
   ])
   expect(JSON.stringify(stored)).not.toMatch(/output000|region000|Beryl|cell_ref/)
+})
+
+test('数値出力を文字列に変える試算で型違いと循環を区別し、保存後も利用側の式を保つ', async ({ page, library: _ }) => {
+  await open(page, fixture())
+  await edit(page, '基本')
+  await output(page, 'output0000A').dblclick()
+  const mismatch = '参照先の出力の型が一致しません'
+  await expression(page).fill('cell_ref(table("report0000A"), 0, 0).text()')
+  await expect(preview(page).locator('.formula-error')).toHaveText(mismatch)
+  await expect(confirm(page)).toBeDisabled()
+  await expression(page).fill('cell_ref(table("people0000A"), 0, 0).text()')
+  await expect(preview(page)).toHaveText('Beryl')
+  await confirm(page).click()
+  const cell = body(page).getByRole('table').last().locator('td').first()
+  await expect(cell).toContainText(mismatch)
+  await expect(output(page, 'output0001A')).toContainText(mismatch)
+  await save(page)
+  await page.reload()
+  await expect(output(page, 'output0000A')).toHaveText('Beryl')
+  await expect(cell).toContainText(mismatch)
+  await cell.dblclick()
+  await expect(expression(page)).toHaveValue(reused + ' + 1')
+  await button(dialog(page), 'キャンセル').click()
+  await output(page, 'output0000A').dblclick()
+  await expression(page).fill(sum)
+  await expect(preview(page)).toHaveText('72')
+  await confirm(page).click()
+  await expect(cell).toHaveText('73')
+  await expect(output(page, 'output0001A')).toHaveText('74')
+})
+
+test('未確定の式を残して別の出力を修正し、出力の削除を断っても再編集できる', async ({ page, library: _ }) => {
+  await open(page, fixture())
+  await edit(page, '基本')
+  const first = output(page, 'output0001A'), second = output(page, 'output0002A')
+  await second.dblclick()
+  const modal = dialog(page)
+  const select = modal.getByLabel('編集する出力')
+  const readText = 'result("region0001A", "output0001A", "text")'
+  await expression(page).fill(readText)
+  await expect(preview(page).locator('.formula-error')).toContainText('型が一致しません')
+  await select.selectOption('output0001A')
+  await expression(page).fill('"試算"')
+  await expect(preview(page)).toHaveText('試算')
+  await expect(modal).toContainText('「対象者一覧」を選んで式を確認してください')
+  await expect(confirm(page)).toBeDisabled()
+  await select.selectOption('output0002A')
+  await expect(expression(page)).toHaveValue(readText)
+  await expect(preview(page)).toHaveText('試算')
+  await confirm(page).click()
+  await expect(first).toHaveText('試算')
+  await expect(second).toHaveText('試算')
+
+  await second.dblclick()
+  await button(modal, '出力を削除').click()
+  await expression(page).fill('40 + 2')
+  await expect(preview(page)).toHaveText('42')
+  const messages: string[] = []
+  for (const accept of [false, true]) {
+    page.once('dialog', async prompt => {
+      messages.push(prompt.message())
+      if (accept) await prompt.accept()
+      else await prompt.dismiss()
+    })
+    await confirm(page).click()
+    if (!accept) {
+      await expect(expression(page)).toHaveValue('40 + 2')
+      await expect(second).toHaveText('試算')
+    }
+  }
+  expect(messages).toEqual([expect.stringContaining('本文関数の出力1件'), expect.stringContaining('本文関数の出力1件')])
+  await expect(first).toHaveText('42')
+  await expect(second).toHaveCount(0)
+  await save(page)
+  expect(functionRegions((await snapshot(page, money.key)).body!)[1].outputs).toMatchObject([
+    { key: 'output0001A', kind: 'number', formula: { source: '40 + 2' } },
+  ])
 })

@@ -60,7 +60,7 @@ const issues: Record<ReferenceIssue, string> = {
   cycle: '参照が循環しています',
   limit: '参照の展開上限を超えました',
   empty: '表示する内容がありません',
-  formula: 'セルを計算できません',
+  formula: '参照先の関数を計算できません',
   incompatible: '参照の種類が挿入先と一致しません',
   reselect: '範囲を再選択してください',
 }

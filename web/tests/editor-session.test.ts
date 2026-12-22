@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { EditorSession, getEditorSession, listCreateDrafts, releaseEditorSession, reopenCreateDraft } from '../src/editor/session.ts'
 import { PageCreationStorageError, preparePageCreation, readPageCreation, submitPageCreation } from '../src/editor/pageCreation.ts'
@@ -1888,4 +1889,62 @@ test('older prose cannot replace v13 references, but independent export changes 
   merged.editor.rebaseConflict()
   await merged.editor.save()
   assert.deepEqual(merged.writes[0].payload.body, { ...retrieval, metadata: rename.metadata })
+})
+
+function namedOutputs(): EditableBody {
+  const saved: EditableBody = JSON.parse(readFileSync(
+    new URL('../../crates/ssdf/tests/fixtures/body-functions.json', import.meta.url), 'utf8'))
+  saved.metadata = { exports: [
+    { ...exportB, target: { kind: 'result', region: 'region0001A', output: 'output0002A' } },
+  ] }
+  return saved
+}
+
+test('a reopened v13 draft cannot overwrite new v14 functions, a metadata-only edit preserves the new result export', async () => {
+  const latest = namedOutputs()
+  const heading = { ...exportA, target: { kind: 'heading' as const, key: retrieval['doc-root'].anchor } }
+  const base = { ...retrieval, metadata: { exports: [heading] } }
+  const withBoth = { ...latest, metadata: { exports: [heading, ...latest.metadata!.exports!] } }
+  const draft = { ...base, 'doc-root': body('編集中')['doc-root'] }
+  const { editor, session } = await exportConflict(base, draft, withBoth)
+  await editor.whenQuiet()
+  const resumed = session()
+  await resumed.open()
+  resumed.rebaseConflict()
+  assert.match(resumed.getSnapshot().problem, /v14/)
+  assert.deepEqual(resumed.getSnapshot().conflict?.body, withBoth)
+  assert.deepEqual(resumed.getSnapshot().draft?.body, draft)
+
+  const merged = await exportConflict(base, { ...base, metadata: { exports: [] } }, withBoth)
+  merged.editor.rebaseConflict()
+  assert.deepEqual(merged.editor.getSnapshot().draft?.body, latest)
+  assert.equal(merged.editor.getSnapshot().conflict, null)
+  await merged.editor.save()
+  assert.deepEqual(merged.writes[0].payload.body, latest)
+})
+
+test('undo during an interrupted v14 write replays the named outputs once and keeps the version for the next save', async () => {
+  const { session, server, api, writes } = fixture()
+  server.latest.body = retrieval
+  const editor = session()
+  await editor.open()
+  const write = api.write
+  let sent: EditorWrite | undefined
+  api.write = async command => { sent = structuredClone(command); throw new Error('offline') }
+  const saved = namedOutputs()
+  editor.changeBody(saved)
+  await editor.save()
+  assert.deepEqual(sent?.payload.body, {
+    ...saved, metadata: { ...saved.metadata, links: retrieval.metadata!.links },
+  })
+  editor.changeBody(retrieval)
+  await editor.whenQuiet()
+  api.write = write
+  const resumed = session()
+  await resumed.open()
+  assert.deepEqual(resumed.bodyForEditing(), retrieval)
+  await resumed.save()
+  assert.deepEqual(writes[0], sent)
+  await resumed.save()
+  assert.deepEqual(writes[1].payload.body, { ...retrieval, schema_version: 14 })
 })

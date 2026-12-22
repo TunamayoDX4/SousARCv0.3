@@ -10,6 +10,9 @@ export const sourceText = '北窓隊の青葉'
 export const displayNumber = '24690'
 export const expression = '12345 * 2'
 
+export const bodyFunctionFixture = (): EditableBody => JSON.parse(readFileSync(
+  new URL('../../../crates/ssdf/tests/fixtures/body-functions.json', import.meta.url), 'utf8'))
+
 export async function replaceBody(page: Page, key: string, body: EditableBody) {
   const { revision } = await snapshot(page, key)
   expect(await postDocument(page, editPath(key), 'update', {

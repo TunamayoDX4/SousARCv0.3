@@ -7,7 +7,7 @@ import type { LibraryCommand, LibraryResult } from '../../src/reader/libraryApi.
 import type { DocumentDescriptions, DocumentHeader, EditableBody, Entry, Hit, SaveReceipt, TableCell } from '../../src/reader/types.ts'
 import { account, button, chooseAccountAction, heading, userMenuButton, userOptions } from './auth-helpers.ts'
 import { book, life, money, owner, read, snapshot, test as libraryTest, wire } from './editor-library.ts'
-import { displayNumber, expression, replaceBody, seedLinkedInputs, seedReferences, seedTableImport, sourceText } from './reference-library.ts'
+import { bodyFunctionFixture, displayNumber, expression, replaceBody, seedLinkedInputs, seedReferences, seedTableImport, sourceText } from './reference-library.ts'
 
 const api = '/api/v1'
 const external = api + '/external'
@@ -1178,6 +1178,55 @@ test('v13 の文中参照と依存式を REST と MCP の展開と検索で照�
     for (const response of [result, viaMcp]) {
       const matches = response.node_hits.filter(hit => hit.document_key === money.key && hit.snippet === query)
       expect(matches.map(hit => hit.node_handle)).toEqual(expect.arrayContaining([...keys]))
+    }
+  }
+})
+
+test('v14 本文関数の改名・入力変更後も REST と MCP が原稿の領域と再計算した値を返す', async ({ page, client, library }) => {
+  await replaceBody(page, money.key, bodyFunctionFixture())
+  const { token } = await issue(page, library.url, 'body-functions', bookTarget, true)
+  const headers = bearer(token)
+  const { handle, revision } = await resolve(client, headers, { key: money.key })
+  const path = documentPath(handle)
+  const { rpc, call } = mcpCalls(client)
+  const region = 'region0000A'
+  const node = await json<{ outputs: { key: string; name: string }[] }>(await client.get(nodePath(path, region), { headers }))
+  expect(node).toMatchObject({ type: 'inline_function', outputs: [{ key: 'output0000A', name: '合計年齢' }] })
+  const params = { resolution: 'resolved' }
+  const markdown = async () => {
+    const rest = await client.get(path + '/export', { headers, params })
+    expectStatus(rest, 200)
+    const md = await rest.text()
+    const reply = await rpc<{ content: { text: string }[] }>(token, 'tools/call', {
+      name: 'get_document', arguments: { ...params, handle },
+    })
+    expect(reply.result!.content[0].text).toBe(md)
+    expect(md).not.toMatch(/result\(|list_of|sum\(/)
+    return md
+  }
+  expect(await markdown()).toContain('合計は72です。')
+  node.outputs[0].name = '更新した合計'
+  const change = { request_id: randomUUID(), base_revision: revision, operations: [
+    { op: 'replace', target: region, node },
+    { op: 'replace', target: 'Cell000010A', node: { type: 'text', text: '25' } },
+  ] }
+  const edit = async () => json<SaveReceipt>(await client.patch(path + '/nodes', { headers, data: change }))
+  const saved = await edit()
+  expect(await edit()).toEqual(saved)
+  await library.restartContent()
+  expect(await call(token, 'get_node', { handle, node: region, format: 'json' })).toEqual(node)
+  const md = await markdown()
+  for (const value of ['合計は73です。', '>74<', '75', 'Beryllium']) expect(md).toContain(value)
+  for (const [query, target] of [
+    ['更新した合計', region], ['73', region], ['74', 'totalCell0A'], ['75', 'region0001A'], ['Beryllium', 'region0001A'],
+  ]) {
+    const data = { ...cellSearch, book: book.key, query, ...(query === '更新した合計' ? {} : params) }
+    const rest = await json<SearchResult>(await client.fetch(external + '/search', { method: 'QUERY', headers, data }))
+    const mcp = await call<SearchResult>(token, 'search', data)
+    for (const response of [rest, mcp]) {
+      expect(response.node_hits).toContainEqual(expect.objectContaining({
+        document_key: money.key, node_handle: target, snippet: query,
+      }))
     }
   }
 })
