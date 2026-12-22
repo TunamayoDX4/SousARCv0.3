@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+zip = { version = "4", default-features = false }
 tempfile = "3"
 tokio-util = { version = "0.7", features = ["io"] }
 http-body-util = "0.1"

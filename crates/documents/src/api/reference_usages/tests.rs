@@ -95,6 +95,7 @@ impl Fixture {
         target: None,
         read: true,
         write: false,
+        batch_export: false,
         images: false,
         expires_at: u64::MAX,
         public_origin: "https://example.test".into(),

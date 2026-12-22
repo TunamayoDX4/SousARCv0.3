@@ -576,6 +576,7 @@ impl Auth {
     account.check(&mut guards);
     grant.check(&mut guards);
     Ok(ExternalAccess {
+      batch_export: false,
       images: grant.scopes.images && grant.scopes.read,
       session_name: None,
       user: account.value.user,

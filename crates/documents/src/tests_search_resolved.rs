@@ -10,6 +10,7 @@ fn session(f: &SearchFixture) -> ExternalAccess {
     target: None,
     read: true,
     write: false,
+    batch_export: false,
     images: false,
     session_name: None,
     expires_at: u64::MAX,

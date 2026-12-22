@@ -934,6 +934,7 @@ async fn external_search_returns_exact_nodes_and_keeps_the_legacy_representative
   assert!(store.commit(batch).await.unwrap());
 
   let access = ExternalAccess {
+    batch_export: false,
     images: false,
     session_name: None,
     user: f.owner.clone(),
@@ -1167,6 +1168,7 @@ async fn external_search_intersects_scope_and_requires_read_permission()
   assert!(store.commit(batch).await.unwrap());
   let app = external_search_app(&store);
   let mut access = ExternalAccess {
+    batch_export: false,
     images: false,
     session_name: None,
     user: f.owner.clone(),
@@ -1313,6 +1315,7 @@ async fn external_scoped_search_uses_visible_page_branches_and_authorizes_root()
 
   let app = external_search_app(&store);
   let access = ExternalAccess {
+    batch_export: false,
     images: false,
     session_name: None,
     user: owner,
@@ -1439,6 +1442,7 @@ async fn external_scoped_search_filters_before_candidate_and_result_limits()
   assert!(store.commit(batch).await.unwrap());
 
   let access = ExternalAccess {
+    batch_export: false,
     images: false,
     session_name: None,
     user: owner,

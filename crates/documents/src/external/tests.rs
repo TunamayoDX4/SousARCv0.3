@@ -155,6 +155,7 @@ impl Fixture {
       TargetKind::Workshop => self.workshop.clone(),
     };
     ExternalAccess {
+      batch_export: false,
       images: false,
       session_name: None,
       user: self.owner.clone(),

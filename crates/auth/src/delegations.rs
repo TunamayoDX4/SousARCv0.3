@@ -471,6 +471,7 @@ impl Auth {
       target: Some(owner.value.item.target),
       read: true,
       write: false,
+      batch_export: false,
       images: false,
       expires_at,
       public_origin: self.public_origin().into(),
