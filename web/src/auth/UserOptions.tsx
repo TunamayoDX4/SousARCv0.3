@@ -13,6 +13,7 @@ type Props = {
   user: User
   selection: OptionsSelection
   select: (target: SettingsTarget) => void
+  batchExportEnabled?: boolean
   protocols?: readonly VerifierProtocol[]
   optionsError: string
   retryOptions: () => void
@@ -28,7 +29,7 @@ type Props = {
 }
 
 export function UserOptions({
-  user, selection, select, protocols, optionsError, retryOptions, capabilities, busy, saving, runOperation, onClose, returnFocusRef, onProfileSaved,
+  user, selection, select, protocols, batchExportEnabled, optionsError, retryOptions, capabilities, busy, saving, runOperation, onClose, returnFocusRef, onProfileSaved,
   reauthenticate, addAuthenticator,
 }: Props) {
   const category = pageFor(selection.target)
@@ -137,11 +138,11 @@ export function UserOptions({
                   run={run} submitLabel="新しい認証器を追加" create={authenticator => add(flowId, authenticator)} />
                 <button type="button" disabled={busy} onClick={restartAuthenticator}>再認証からやり直す</button>
               </>}
-              {category === 'authentication' && <IntegrationOptions id={id} busy={busy} run={run} openPat={openPat} />}
+              {category === 'authentication' && <IntegrationOptions id={id} busy={busy} run={run} openPat={openPat} batchExportEnabled={batchExportEnabled} />}
             </section>
             {category === 'api' && <section aria-labelledby={headingId(id, 'api')}>
               <SettingsHeading id={id} target="api" level={3} />
-              <ApiTokenOptions id={id} busy={busy} run={run} protocols={protocols ?? []}
+              <ApiTokenOptions id={id} busy={busy} run={run} protocols={protocols ?? []} batchExportEnabled={batchExportEnabled}
                 patId={patId} openPat={openPat} clearPat={() => setPatId(undefined)} openVerifier={() => select('verifier')} />
               {!protocols && (optionsError
                 ? <p role="alert">API検証の設定を取得できませんでした。{optionsError} <button type="button" onClick={retryOptions}>設定を再取得</button></p>

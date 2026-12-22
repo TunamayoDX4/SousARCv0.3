@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { AuthError, ConnectionError, authOptions, currentUser, post } from '../src/auth/api.ts'
+import { AuthError, ConnectionError, authOptions, currentUser, post, setApiTokenBatchExport } from '../src/auth/api.ts'
 import { errorMessage } from '../src/auth/errors.ts'
 import { createOptionsLoader, type OptionsState } from '../src/auth/optionsLoader.ts'
 import { takeEmailLink } from '../src/auth/email.ts'
@@ -48,14 +48,37 @@ test('public auth options require an explicit boolean and use a same-origin GET'
     assert.deepEqual(options, { signal, credentials: 'same-origin', cache: 'no-store' })
     return Response.json(payload)
   })
-  assert.deepEqual(await authOptions(signal), { email_delivery_enabled: false, api_verifier_protocols: ['http'] })
+  assert.deepEqual(await authOptions(signal), { email_delivery_enabled: false, batch_export_enabled: false, api_verifier_protocols: ['http'] })
   for (const protocols of [[], ['mcp'], ['http'], ['mcp', 'http']]) {
-    payload = { email_delivery_enabled: true, api_verifier_protocols: protocols }
+    payload = { email_delivery_enabled: true, batch_export_enabled: true, api_verifier_protocols: protocols }
     assert.deepEqual(await authOptions(signal), payload)
   }
-  for (payload of [{}, { email_delivery_enabled: 'false' }, { email_delivery_enabled: false, api_verifier_protocols: ['unknown'] }, null]) {
+  for (payload of [{}, { email_delivery_enabled: 'false' }, { email_delivery_enabled: false, api_verifier_protocols: ['unknown'] },
+    { email_delivery_enabled: true, batch_export_enabled: 'true' }, { email_delivery_enabled: true, batch_export_enabled: null }, null]) {
     await assert.rejects(authOptions(signal), ConnectionError)
   }
+})
+
+test('changing only batch export uses the owner session, CSRF and a 204 response', async t => {
+  const signal = new AbortController().signal
+  let status = 204
+  let enabled = true
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    assert.equal(url, '/api/v1/auth/api-tokens/a%2Fb')
+    assert.deepEqual(options, {
+      method: 'PATCH', credentials: 'same-origin', cache: 'no-store', signal,
+      headers: { 'Content-Type': 'application/json', 'X-SousARC-CSRF': '1' },
+      body: JSON.stringify({ batch_export: enabled }),
+    })
+    return status === 404 ? Response.json({ error: 'not_found' }, { status }) : new Response(null, { status })
+  })
+  await setApiTokenBatchExport('a/b', enabled, signal)
+  enabled = false
+  await setApiTokenBatchExport('a/b', enabled, signal)
+  status = 404
+  await assert.rejects(setApiTokenBatchExport('a/b', enabled, signal), (error: unknown) => error instanceof AuthError && error.code === 'not_found')
+  status = 200
+  await assert.rejects(setApiTokenBatchExport('a/b', enabled, signal), ConnectionError)
 })
 
 test('failed auth options requests leave the delivery mode unknown', async t => {
@@ -86,7 +109,7 @@ for (const latestSucceeds of [true, false]) {
     const newer = loader.loadOptions()
     assert.equal(signals[0].aborted, true)
     assert.equal(signals[1].aborted, false)
-    const options = { email_delivery_enabled: true, api_verifier_protocols: ['mcp'] }
+    const options = { email_delivery_enabled: true, batch_export_enabled: true, api_verifier_protocols: ['mcp'] }
     const success = Response.json(options)
     const failure = Response.json({ error: 'unavailable' }, {
       status: 502, headers: { 'X-SousARC-Upstream-Error': 'dns' },
@@ -108,7 +131,7 @@ for (const latestSucceeds of [true, false]) {
 test('refresh clears both settings and disposing the screen suppresses abort errors', async t => {
   const pending = Promise.withResolvers<Response>()
   const signals: AbortSignal[] = []
-  const options = { email_delivery_enabled: false, api_verifier_protocols: [] }
+  const options = { email_delivery_enabled: false, batch_export_enabled: false, api_verifier_protocols: [] }
   t.mock.method(globalThis, 'fetch', async (_url: string, { signal }: { signal: AbortSignal }) => {
     signals.push(signal)
     return signals.length === 1 ? Response.json(options) : pending.promise

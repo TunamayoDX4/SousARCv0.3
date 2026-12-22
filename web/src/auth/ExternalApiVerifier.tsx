@@ -1,7 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { AuthInputError, type VerifierProtocol } from './api.ts'
-import { externalApiDefinition, externalApiOperations, externalApiRequest, fieldValue, verifyExternalApi, visibleFields, type DocumentContext, type ExternalApiOperation, type FieldValues } from './externalApi.ts'
-import { callMcpTool, listMcpTools, mcpAnnotatedExample, mcpSessionChange, mcpSessionExample, requestMcpResource, type McpTool, type ResourceMethod } from './mcpVerifier.ts'
+import {
+  batchExportExample, batchExportHint, externalApiDefinition, externalApiOperations, externalApiRequest,
+  fieldValue, verifyExternalApi, visibleFields, type DocumentContext, type ExternalApiOperation, type FieldValues,
+} from './externalApi.ts'
+import { callMcpTool, listMcpTools, mcpReadExample, mcpSessionChange, mcpSessionExample, requestMcpResource, type McpTool, type ResourceMethod } from './mcpVerifier.ts'
 import { isObject, parseJson, readVerifierSession, redactBearer, responseStatus, type VerifierSession } from './verifierTransport.ts'
 import './external-api-verifier.css'
 
@@ -137,7 +140,9 @@ function HttpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
       const next = { ...values, [name]: value }
       if (name === 'format' && value === 'annotated' && next.part === 'metadata') next.part = 'document'
       for (const field of definition.fields ?? []) {
-        if (field.when?.field === name && field.when.value !== value && !field.remember) delete next[field.name]
+        if (field.remember) continue
+        if (field.when?.field === name && field.when.value !== value) delete next[field.name]
+        if (field.visible && !field.visible(next)) delete next[field.name]
       }
       setValues(next)
     }
@@ -255,10 +260,13 @@ function McpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
   const { pending, error, run, clearError } = useVerifierRequest(disabled)
   const tool = connection?.tools[selected]
   const sessionExample = tool && mcpSessionExample(tool, session)
-  const annotated = tool && mcpAnnotatedExample(tool, session)
+  const annotated = tool && mcpReadExample(tool, session, 'annotated')
+  const jsonMarkdown = tool && mcpReadExample(tool, session, 'json_markdown')
 
   function toolExample(tool: McpTool, uri: string) {
-    const args = tool.name === 'asset_get' ? { uri, variant: 'vision' } : mcpSessionExample(tool, session) ?? {}
+    const args = tool.name === 'asset_get' ? { uri, variant: 'vision' }
+      : tool.name === 'get_documents' ? batchExportExample()
+      : mcpReadExample(tool, session) ?? mcpSessionExample(tool, session) ?? {}
     return JSON.stringify(args, null, 2)
   }
 
@@ -318,6 +326,10 @@ function McpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
           </select>
         </div>
         {tool.description && <p>{redactBearer(tool.description, bearer)}</p>}
+        {tool.name === 'get_documents' && <p>{batchExportHint}</p>}
+        {tool.name === 'search' && <p>既定では原文を検索します。計算と参照を反映するには <code>"resolution": "resolved"</code> を追加します。</p>}
+        {annotated && <p>Markdown・HTML・平文・annotated・json_markdown は既定で計算と参照を反映します。
+          原文を読むには <code>"resolution": "source"</code> を追加します。JSON は原文の構造を返します。</p>}
         <details className="external-api-result" open>
           <summary>入力スキーマ</summary>
           <pre tabIndex={0}>{redactBearer(JSON.stringify(tool.inputSchema, null, 2), bearer)}</pre>
@@ -331,6 +343,8 @@ function McpVerifier({ bearer, disabled, session, setSession }: SessionProps) {
           <textarea id={`${id}-arguments`} rows={6} spellCheck={false} value={source} required
             onChange={event => setSource(event.currentTarget.value)} />
         </div>
+        {jsonMarkdown && <button type="button" className="external-api-secondary"
+          onClick={() => setSource(JSON.stringify(jsonMarkdown, null, 2))}>json_markdown の入力例を作成</button>}
         {annotated && <button type="button" className="external-api-secondary"
           onClick={() => setSource(JSON.stringify(annotated, null, 2))}>annotated の入力例を作成</button>}
         {sessionExample && <button type="button" className="external-api-secondary"

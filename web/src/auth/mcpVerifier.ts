@@ -158,16 +158,18 @@ function toolText(content: unknown) {
     : []
 }
 
-export function mcpAnnotatedExample(tool: McpTool, session: VerifierSession) {
+export function mcpReadExample(tool: McpTool, session: VerifierSession, format: 'markdown' | 'annotated' | 'json_markdown' = 'markdown') {
+  if (!['get_document', 'get_section', 'get_node'].includes(tool.name)) return
   const { properties } = tool.inputSchema
   if (!isObject(properties) || !isObject(properties.format) || !Array.isArray(properties.format.enum)
-    || !properties.format.enum.includes('annotated')) return
+    || !properties.format.enum.includes(format)) return
   const current = session.code && properties.session_code
   return {
     ...(current ? { session_code: session.code } : { handle: '' }),
     ...(tool.name === 'get_node' && { node: '' }),
     ...(tool.name === 'get_section' && !current && { heading: '' }),
-    format: 'annotated', expand_collapses: false, images: 'links',
+    format,
+    ...(format === 'annotated' && { expand_collapses: false, images: 'links' }),
   }
 }
 

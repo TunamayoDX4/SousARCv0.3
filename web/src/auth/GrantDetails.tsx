@@ -46,9 +46,12 @@ export const integrationKinds = {
   mcp_delegation: '検索専用の短期MCP委任',
 }
 
-export function permissions(grant: Pick<Integration, 'read' | 'write' | 'sessions' | 'images'>) {
-  return [grant.read && '読み取り', grant.write && '書き込み', grant.sessions && '閲覧セッション', grant.images && '画像（原本・縮小版）']
-    .filter(Boolean).join('・') || '権限なし'
+export function permissions(grant: Pick<Integration, 'read' | 'write' | 'sessions' | 'images' | 'batch_export'>,
+  batchExportEnabled: boolean | undefined) {
+  const batch = batchExportEnabled === undefined ? '一括出力（サーバー設定未確認）'
+    : batchExportEnabled ? '一括出力' : '一括出力（サーバーで無効）'
+  return [grant.read && '読み取り', grant.write && '書き込み', grant.sessions && '閲覧セッション',
+    grant.images && '画像（原本・縮小版）', grant.batch_export && batch].filter(Boolean).join('・') || '権限なし'
 }
 
 function fragmentId(kind: IntegrationKind, id: string) {
@@ -70,10 +73,11 @@ export function DetailLink({ kind, grantId, open, children, label, busy }: {
     }}>{children}</a>
 }
 
-export function GrantDetails({ kind, grantId, workshops, openPat, busy = false, children }: {
+export function GrantDetails({ kind, grantId, workshops, batchExportEnabled, openPat, busy = false, children }: {
   kind: IntegrationKind
   grantId: string
   workshops: Workshop[]
+  batchExportEnabled?: boolean
   openPat?: (id: string) => void
   busy?: boolean
   children?: (grant: Integration) => ReactNode
@@ -104,11 +108,12 @@ export function GrantDetails({ kind, grantId, workshops, openPat, busy = false, 
       <dt>種類</dt><dd>{integrationKinds[result.kind]}</dd>
       <dt>ID</dt><dd><code>{result.id}</code></dd>
       <dt>対象</dt><dd><TargetName target={result.target} workshops={workshops} bookTitles={titles} /></dd>
-      <dt>権限</dt><dd>{permissions(result)}</dd>
+      <dt>権限</dt><dd>{permissions(result, batchExportEnabled)}</dd>
       <dt>有効期限</dt><dd><Expiry seconds={result.expires_at} />{result.expires_at * 1000 <= Date.now() && '（期限切れ）'}</dd>
       {result.kind === 'oauth' && <>
         <dt>クライアントID</dt><dd>{result.client_id}</dd>
         <dt>リソース</dt><dd>{result.resource}</dd>
+        {result.batch_export && <><dt>一括出力の同意</dt><dd>documents:read と documents:batch-read</dd></>}
         {result.images && <><dt>画像の取得</dt><dd>images:read で対象文書の画像の原本と縮小版を取得できます。</dd></>}
       </>}
       {result.replaces_id && <><dt>再発行元ID</dt><dd>{openPat

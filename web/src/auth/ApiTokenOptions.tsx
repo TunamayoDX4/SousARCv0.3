@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react'
 import { readerRoutes } from '../reader/api.ts'
 import { useResource } from '../reader/useResource.ts'
-import { AuthError, getIntegration, listApiTokens, revokeApiToken, type ApiToken, type ApiTokenPage, type IssuedApiToken, type VerifierProtocol } from './api.ts'
+import {
+  AuthError, getIntegration, listApiTokens, revokeApiToken, setApiTokenBatchExport,
+  type ApiToken, type ApiTokenPage, type IssuedApiToken, type VerifierProtocol,
+} from './api.ts'
 import { DetailLink, Expiry, GrantDetails, permissions, TargetName, useBookTitles } from './GrantDetails.tsx'
 import { headingId, scrollToHeading, SettingsHeading } from './SettingsNavigation.tsx'
 import { TokenIssueForm } from './TokenIssueForm.tsx'
@@ -9,6 +12,7 @@ import type { ExternalApiVerifier } from './ExternalApiVerifier.tsx'
 
 type Props = {
   id: string
+  batchExportEnabled?: boolean
   protocols: readonly VerifierProtocol[]
   patId?: string
   openPat: (id: string) => void
@@ -18,7 +22,7 @@ type Props = {
   run: (operation: (signal: AbortSignal) => Promise<void>) => void
 }
 
-export function ApiTokenOptions({ id, busy, run, protocols, patId, openPat, clearPat, openVerifier }: Props) {
+export function ApiTokenOptions({ id, busy, run, protocols, batchExportEnabled, patId, openPat, clearPat, openVerifier }: Props) {
   const [form, setForm] = useState<{ source?: ApiToken }>()
   const [retired, setRetired] = useState(() => new Set<string>())
   const receipt = useRef<HTMLDivElement>(null)
@@ -69,6 +73,14 @@ export function ApiTokenOptions({ id, busy, run, protocols, patId, openPat, clea
     reloadFromFirst()
   }
 
+  function forgetToken(id: string) {
+    setRetired(previous => new Set(previous).add(id))
+    if (patId === id) clearPat()
+    if (form?.source?.id === id) setForm(undefined)
+    if (issued?.id === id) setIssued(undefined)
+    if (bearer.issuedId === id) setBearer({ value: '' })
+  }
+
   function revoke(id: string, known?: ApiToken) {
     if (busy) return
     run(async signal => {
@@ -84,12 +96,28 @@ export function ApiTokenOptions({ id, busy, run, protocols, patId, openPat, clea
         if (!(error instanceof AuthError && error.code === 'not_found')) throw error
         setNotice('このトークンはすでに失効しています。')
       }
-      setRetired(previous => new Set(previous).add(id))
-      if (patId === id) clearPat()
-      if (form?.source?.id === id) setForm(undefined)
-      if (issued?.id === id) setIssued(undefined)
-      if (bearer.issuedId === id) setBearer({ value: '' })
+      forgetToken(id)
       setAttempt(attempt => attempt + 1)
+    })
+  }
+
+  function toggleBatchExport(token: ApiToken) {
+    const enabled = !token.batch_export
+    if (busy || (enabled && (!token.read || !batchExportEnabled))) return
+    run(async signal => {
+      setNotice('')
+      try {
+        await setApiTokenBatchExport(token.id, enabled, signal)
+        if (signal.aborted) return
+        const message = enabled ? '一括出力を許可しました。' : '一括出力の許可を解除しました。'
+        setNotice(message + (protocols.includes('mcp') ? 'MCP で検証する場合はツール一覧を再取得してください。' : ''))
+      } catch (error) {
+        if (signal.aborted) return
+        if (!(error instanceof AuthError && error.code === 'not_found')) throw error
+        setNotice('このトークンはすでに失効しているか、期限が切れています。')
+        forgetToken(token.id)
+      }
+      reloadFromFirst()
     })
   }
 
@@ -105,11 +133,12 @@ export function ApiTokenOptions({ id, busy, run, protocols, patId, openPat, clea
   return <div className="external-api-options">
     <section aria-labelledby={headingId(id, 'tokens')}>
       <SettingsHeading id={id} target="tokens" level={4} />
+      {batchExportEnabled === false && <p>サーバーで一括出力が無効になっています。許可済みのトークンでも一括出力は利用できません。</p>}
       <button type="button" aria-expanded={!!form} aria-controls={id + '-issue'} disabled={busy || !!issued}
         onClick={() => { setNotice(''); setForm(form ? undefined : {}) }}>{form ? '発行フォームを閉じる' : '新規発行'}</button>
       <div id={id + '-issue'} hidden={!form}>
         {form && <TokenIssueForm key={form.source?.id ?? 'new'} id={id} source={form.source} busy={busy || !!issued}
-          workshops={workshops} catalogPhase={catalog.result.phase} retryCatalog={catalog.retry}
+          batchExportEnabled={batchExportEnabled} workshops={workshops} catalogPhase={catalog.result.phase} retryCatalog={catalog.retry}
           bookTitles={bookTitles} run={run} onIssued={issuedToken} />}
       </div>
       {issued && <div ref={receipt} tabIndex={-1} className="external-api-issued" role="group" aria-label="発行したトークン">
@@ -143,7 +172,7 @@ export function ApiTokenOptions({ id, busy, run, protocols, patId, openPat, clea
             {token.replaces_id && <p>再発行元ID <DetailLink kind="pat" grantId={token.replaces_id} busy={busy} open={openPat}>
               {token.replaces_id}</DetailLink></p>}
             <p><TargetName target={token.target} workshops={workshops} bookTitles={bookTitles} /></p>
-            <p>{permissions(token)}</p>
+            <p>{permissions(token, batchExportEnabled)}</p>
             <p>有効期限 <Expiry seconds={token.expires_at} />{expired && '（期限切れ）'}</p>
             <div className="external-api-actions">
               <DetailLink kind="pat" grantId={token.id} busy={busy} open={openPat} label={token.name + 'の設定を開く'}>設定を開く</DetailLink>
@@ -164,13 +193,24 @@ export function ApiTokenOptions({ id, busy, run, protocols, patId, openPat, clea
       </nav>}
       <section className="token-permissions" aria-labelledby={headingId(id, 'permissions')}>
         <SettingsHeading id={id} target="permissions" level={5} />
-        {patId ? <GrantDetails key={patId} kind="pat" grantId={patId} workshops={workshops} openPat={openPat} busy={busy}>{token =>
-          <div className="external-api-actions">
-            <button type="button" disabled={busy || !!issued} onClick={() => { setNotice(''); setForm({ source: token }) }}>同じ条件で再発行</button>
-            <button type="button" disabled={busy} onClick={() => revoke(token.id, token)}>このトークンを失効</button>
-            {token.replaces_id && (retired.has(token.replaces_id) ? <p>旧トークンは失効済みです。</p>
-              : <button type="button" disabled={busy} onClick={() => revoke(token.replaces_id!)}>旧トークンを失効</button>)}
-          </div>
+        {patId ? <GrantDetails key={patId + ':' + attempt} kind="pat" grantId={patId} workshops={workshops}
+          batchExportEnabled={batchExportEnabled} openPat={openPat} busy={busy}>{token =>
+          <>
+            <p>{!token.read ? '一括出力には読み取り権限が必要です。'
+              : batchExportEnabled === false ? 'サーバー設定が無効のため、一括出力は利用できません。'
+              : batchExportEnabled === undefined ? '一括出力のサーバー設定を確認できていません。'
+              : '一括出力の許可はトークンを再発行せずに変更できます。'}</p>
+            <div className="external-api-actions">
+              <button type="button" disabled={busy || token.expires_at * 1000 <= Date.now() || !token.read
+                || (!token.batch_export && !batchExportEnabled)} onClick={() => toggleBatchExport(token)}>
+                {token.batch_export ? '一括出力の許可を解除' : '一括出力を許可'}
+              </button>
+              <button type="button" disabled={busy || !!issued} onClick={() => { setNotice(''); setForm({ source: token }) }}>同じ条件で再発行</button>
+              <button type="button" disabled={busy} onClick={() => revoke(token.id, token)}>このトークンを失効</button>
+              {token.replaces_id && (retired.has(token.replaces_id) ? <p>旧トークンは失効済みです。</p>
+                : <button type="button" disabled={busy} onClick={() => revoke(token.replaces_id!)}>旧トークンを失効</button>)}
+            </div>
+          </>
         }</GrantDetails> : <p>発行済APIトークン一覧からトークンを選択してください。</p>}
       </section>
     </section>

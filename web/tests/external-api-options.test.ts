@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { ConnectionError, listApiTokens, listIntegrations, listOAuthGrants, validApiTokenName } from '../src/auth/api.ts'
+import { ConnectionError, getIntegration, listApiTokens, listIntegrations, listOAuthGrants, validApiTokenName } from '../src/auth/api.ts'
 import { externalApiDefinition, externalApiOperations, externalApiRelations, externalApiRequest, verifyExternalApi } from '../src/auth/externalApi.ts'
 import { oauthReturn } from '../src/auth/oauthReturn.ts'
 
@@ -202,13 +202,18 @@ test('HTTP verifier keeps the v10 default and describes v11 references, v12 form
   assert.deepEqual(schemas.Resolution.enum, ['source', 'resolved'])
   assert.equal(schemas.Resolution.default, 'source')
   assert.deepEqual(schemas.AnnotatedDocument.dependentRequired, { sources: ['diagnostics'], diagnostics: ['sources'] })
-  for (const path of ['/documents/{h}/export', '/sessions/{code}/current/export']) {
+  assert.deepEqual(schemas.ReadResolution.enum, ['resolved', 'source'])
+  assert.equal(schemas.BatchExportRequest.properties.resolution.default, 'resolved')
+  assert.equal(schemas.BatchExportRequest.properties.strict.default, false)
+  assert.equal(schemas.BatchExportRequest.properties.handles.maxItems, 256)
+  for (const path of ['/documents/{h}/export', '/sessions/{code}/current/export', '/documents/{h}/section', '/sessions/{code}/current/section']) {
     const param = paths[path].get.parameters.find((param: { name: string }) => param.name === 'resolution')
-    assert.equal(param.schema.$ref, '#/components/schemas/Resolution')
+    assert.equal(param.schema.$ref, '#/components/schemas/ReadResolution')
     assert.equal(param.in, 'query')
   }
   for (const operation of ['search', 'sessionSearch'] as const) {
     assert.match(externalApiDefinition(operation).body!.hint!, /"resolution": "resolved"/)
+    assert.ok(!('resolution' in externalApiDefinition(operation).body!.example(context, {}, session)))
   }
   assert.equal(schemas.SSDF.if.properties.schema_version.const, 9)
   assert.equal(schemas.LegacyNode.properties.type.not.const, 'function_cell')
@@ -239,37 +244,80 @@ test('HTTP verifier keeps the v10 default and describes v11 references, v12 form
   assert.ok(schemas.SearchField.enum.includes('table'))
 })
 
-test('PAT and OAuth grants accept missing images and reject invalid or write-only image permissions', async t => {
+test('PAT and OAuth grants allow omitted image and batch permissions but require read access when granted', async t => {
   const id = '019a8123-82bf-71a6-b604-eee850612a22'
   const grant = { id, name: 'client', kind: 'oauth', client_id: 'tool', resource: 'https://sousarc.test/api/v1/mcp',
     target: { kind: 'book', key: id }, expires_at: 2_000_000_000, write: true, read: true }
   let row: object = grant
-  t.mock.method(globalThis, 'fetch', async () => Response.json({
+  t.mock.method(globalThis, 'fetch', async (path: string) => Response.json(path.endsWith(id) ? row : {
     tokens: [row], grants: [row], items: [row], revision: '1', total: 1,
   }))
   const signal = new AbortController().signal
-  for (const list of [listApiTokens, listOAuthGrants, listIntegrations]) {
-    for (row of [grant, { ...grant, images: true }, { ...grant, read: false, images: false }]) await list(signal)
-    for (row of [{ ...grant, images: 'true' }, { ...grant, read: false, images: true }]) {
-      await assert.rejects(list(signal), ConnectionError)
+  const detail = (signal: AbortSignal) => getIntegration({ kind: 'oauth', id }, signal)
+  for (const list of [listApiTokens, listOAuthGrants, listIntegrations, detail]) {
+    for (const permission of ['images', 'batch_export']) {
+      for (row of [grant, { ...grant, [permission]: true }, { ...grant, read: false, [permission]: false }]) await list(signal)
+      for (row of [{ ...grant, [permission]: 'true' }, { ...grant, read: false, [permission]: true }]) {
+        await assert.rejects(list(signal), ConnectionError)
+      }
     }
   }
 })
 
-test('only whole-document Markdown and annotated exports opt into reference resolution', () => {
-  const values = { handle: 'doc', sessionCode: 'reader:AQID', node: 'node' }
-  for (const operation of ['export', 'sessionExport'] as const) {
-    assert.doesNotMatch(externalApiRequest(operation, values).path, /resolution/)
-    const resolved = { ...values, resolution: 'resolved' }
-    for (const format of ['markdown', 'annotated']) {
-      assert.match(externalApiRequest(operation, { ...resolved, format }).path, /resolution=resolved/)
-      assert.doesNotMatch(externalApiRequest(operation, { ...resolved, format, part: 'node' }).path, /resolution/)
+test('HTTP batch export uses QUERY with JSON and bearer, OPTIONS with neither', async t => {
+  const path = '/api/v1/external/document-exports'
+  const handle = 'abcdefghijk'
+  const body = externalApiDefinition('batchExport').body!
+  const example = body.example({ handle }, {}, { code: '' })
+  assert.deepEqual(example, { root_handle: handle, resolution: 'resolved', strict: false })
+  assert.match(body.hint!, /handles/)
+  const signal = new AbortController().signal
+  const payload = { resolution: 'source', documents: [{ markdown: '# 本文', revision: '2', diagnostics: [], source: null }] }
+  const source = JSON.stringify({ handles: [handle], resolution: 'source' })
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    assert.equal(url, path)
+    assert.equal(options.credentials, 'omit')
+    const headers = new Headers(options.headers)
+    if (options.method === 'OPTIONS') {
+      assert.equal(options.body, undefined)
+      assert.equal(headers.has('Authorization'), false)
+      return new Response(null, { status: 204, headers: { Allow: 'QUERY, OPTIONS', 'Accept-Query': 'application/json' } })
     }
-    for (const format of ['json', 'html', 'text']) {
-      assert.throws(() => externalApiRequest(operation, { ...resolved, format }), /参照を展開/)
+    assert.equal(options.method, 'QUERY')
+    assert.equal(headers.get('Authorization'), 'Bearer batch-token')
+    assert.equal(headers.get('Content-Type'), 'application/json')
+    assert.equal(options.body, source)
+    return Response.json(payload)
+  })
+  const options = await verifyExternalApi(externalApiRequest('batchExportOptions', {}), '', undefined, signal)
+  assert.equal(options.body, 'Allow: QUERY, OPTIONS\nAccept-Query: application/json')
+  const response = await verifyExternalApi(externalApiRequest('batchExport', {}), 'batch-token', source, signal)
+  assert.deepEqual(response.data, payload)
+})
+
+test('readable documents, nodes and sections default to resolved and allow source without changing structural reads', () => {
+  const values = { handle: 'doc', sessionCode: 'reader:AQID', node: 'node', heading: '本文' }
+  const source = { ...values, resolution: 'source' }
+  for (const operation of ['export', 'sessionExport', 'section', 'sessionSection'] as const) {
+    const section = operation === 'section' || operation === 'sessionSection'
+    for (const part of section ? ['section'] : ['document', 'node']) {
+      for (const format of ['markdown', 'html', 'text', 'annotated']) {
+        const input = { ...values, part, format, sectionFormat: format }
+        assert.doesNotMatch(externalApiRequest(operation, input).path, /resolution/)
+        for (const resolution of ['resolved', 'source']) {
+          const request = externalApiRequest(operation, { ...input, resolution })
+          assert.equal(new URL(request.path, 'https://sousarc.test').searchParams.get('resolution'), resolution)
+        }
+      }
+      assert.doesNotMatch(externalApiRequest(operation, { ...source, part, format: 'json' }).path, /resolution/)
     }
   }
-  assert.doesNotMatch(externalApiRequest('ssdf', { ...values, resolution: 'resolved' }).path, /resolution/)
+  for (const operation of ['export', 'sessionExport'] as const) {
+    assert.doesNotMatch(externalApiRequest(operation, { ...source, part: 'metadata' }).path, /resolution/)
+  }
+  for (const operation of ['ssdf', 'node', 'sessionNode'] as const) {
+    assert.doesNotMatch(externalApiRequest(operation, source).path, /resolution/)
+  }
 })
 
 test('annotated options are scoped to exports and sections including the browsing cursor', () => {
