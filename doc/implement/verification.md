@@ -1,5 +1,36 @@
 # Web版の検証結果
 
+<a id="body-functions-audit"></a>
+## 本文関数の実機検証と修正（2026年12月22日）
+
+[操作と保存形式](body-functions.md) ・ [Orca の分担と取込版](orca.md#body-functions-audit) ・ [初回実装の検証](#body-functions)
+
+**`https://localhost:8443/` に SSDF 14 を適用した。** 配備版は `85d361bc41e32184beb7913200ddc8d0b0051d9b`。原典サーバー、配信サーバー、Web の3点で同じコミット、作業ツリーの未反映差分なし。8443 から取得した WASM に[試験原稿](../../crates/ssdf/tests/fixtures/body-functions.json)を渡し、本文の合計72、再利用セル73、ブロック74と一覧3件を確認。領域と出力を改名し、出力順を入れ替え、表の24を25にすると73、74、75と一覧3件になった。変更前の保存要求は Rust が生成した MessagePack とバイト単位で一致した。
+
+### 再現した問題と確認結果
+
+| 見つけた問題 | 修正後の確認 |
+| --- | --- |
+| 数値の出力を文字列に変える試算で、型の不一致が循環と表示された。試算と確定で出力のサイズ上限の判定も違った | [試算中の型](../../crates/ssdf/src/document/formula.rs#L395)を依存先の評価前に検査。[上限と誤循環](../../crates/ssdf/src/document/formula/body_tests.rs#L305)と[画面での型変更](../../web/tests/e2e/body-functions.spec.ts#L290)を確認。利用側の式は保存後も残り、数値に戻すと再計算できた |
+| 出力の型名にオブジェクトを渡しても受理された | [型名の読取](../../crates/ssdf/src/document/body_function.rs#L56)を式と共通化し、[JSON と MessagePack](../../crates/ssdf/tests/v14_names.rs#L12)で不正なオブジェクトと数値を拒否 |
+| 型違いの式や空欄から別の出力へ移れず、名前を入力する前には候補が古い型のままだった | [入力中の式を出力キーごとに保持](../../web/src/editor/bodyFunctionDraft.ts#L13)。元の出力を修正してから未確定の式に戻れる。仮の値を確定させず、[入力候補](../../web/tests/v14-audit-editor.test.ts#L62)には編集した型を使用 |
+| 出力の削除を断ると編集中のダイアログが閉じた。配置変更をやり直すと別の場所が選択された | [変更が適用されたかを確認](../../web/src/editor/bodyFunctions.ts#L74)し、[削除を断って再編集・再確定](../../web/tests/e2e/body-functions.spec.ts#L319)。[やり直し](../../web/src/editor/identity.ts#L231)では[対象の関数を再選択](../../web/tests/e2e/body-functions.spec.ts#L73) |
+| 輸入する一覧の計算に失敗しても「挿入」が押せた。抜粋の表示範囲外の出力からも文書を取得した | [単独出力の失敗をプレビューに返し](../../crates/ssdf/src/document/resolution/project.rs#L862)、[参照エラーの表示](../../web/src/references/ReferenceView.tsx#L63)をセルと本文関数に共通化。[正常な一覧に切り替えると挿入可能](../../web/tests/e2e/body-functions.spec.ts#L239)。[抜粋の上限](../../crates/ssdf/src/document/resolution/snippet.rs#L235)は出力ごとに確認し、[不要な依存先を要求しない](../../crates/ssdf/src/document/resolution/tests/partial/body_functions.rs#L483) |
+| Firefox でキャンセルを押しても編集画面が残った。試算完了時に確定・キャンセルが約73〜83ピクセル移動していた | [2列表示時の高さ](../../web/src/editor/formulaDialog.css#L85)を画面内に収め、結果は内部でスクロール。[ボタンの位置](../../web/tests/e2e/body-functions.spec.ts#L368)は Chromium、Firefox、WebKit のいずれも変化なし。Firefox ではキャンセル後に一覧を輸出する操作を8回連続で確認 |
+
+[下書き復旧](../../web/tests/editor-session.test.ts#L1903)では、旧版から新しい本文を上書きする操作を止め、輸出だけの変更は統合できた。保存要求の応答を受け取れず、その後に取り消した場合も、同じ要求を再送し、次の保存で v14 を維持した。[REST と MCP](../../web/tests/e2e/external-api.spec.ts#L1185)では入力変更・改名を部分編集し、再送と配信サーバー再起動を挟んで原稿のキー、展開結果、検索で返る領域を照合した。
+
+### 適用と試験の範囲
+
+- 既存の開発用配備 `ba93ab7` は SSDF 13。稼働中の2サービスの実行ファイルと作業ディレクトリを確認し、別ディレクトリでビルド・署名検証と主要30件を終了してから停止した。配備ルート全体と PostgreSQL のダンプを非公開ディレクトリに退避。復元用の SQL を出力できることも検査した。
+- `xtask update --dest` の前後に、停止状態で設定・鍵・保存領域の内容と権限、PostgreSQL ダンプから復元したスキーマとデータを比較し、差分なし。`verify`、`check startup`、`check ssdf` が成功。18時02分56秒に停止し、18時03分12秒までに両サービスの起動を確認した。
+- ローカル CA で HTTPS を検証した。トップと認証設定は HTTP 200、未ログインでの本人情報・健全性・参照元は HTTP 401。配信された143ファイル、32,583,556バイトが配備物と独立ビルドの双方に一致。WASM 2件の Content-Type は `application/wasm`。3ブラウザでログイン画面を確認した。
+- 稼働中の利用者の文書は操作していない。`check ssdf` が調べるのは配備物の版で、既存文書の全件検査は行っていない。ログイン後の操作には[配備物と公開検証鍵だけをコピー](../../web/tests/e2e/harness.ts#L40)し、試験ごとに別の利用者・保存領域を用意した。
+- Rust はワークスペース935件成功。通常対象外の16件中、PostgreSQL 専用11件を個別の空 DB で実行して成功した。残る5件は辞書 ZIP 用3件、S3 互換環境用1件、他の試験から起動する補助プロセス1件。SSDF の全機能を有効にした234件、WASM とエディタの往復、ワークスペースの書式、SSDF・文書・転送の Clippy、Web 本体と試験の型検査、Web 単体767件も成功。
+- 配備物を使う試験は **158件成功**。Fjall と PostgreSQL で各79件。内訳は本文関数24件、関数セルと表計算32件、文書間参照70件、外部 API 32件。試験用コピーで一時領域をメモリ上に置いたため、Cargo の設定を必要とする[公開 HTTPS の CLI 試験](../../web/tests/e2e/external-api.spec.ts#L130)だけは初回に `xtask` が見つからず、元の作業ツリーから両方の保存方式で再実行して成功した。再実行は重複計上していない。
+- これに加え、Vite を使うクリップボードと参照の操作が20件成功。Firefox と WebKit では、Chromium で登録した試験用アカウントを使って本文関数の9操作をそれぞれ再実行し、Fjall で18件成功した。
+- `graphify update .` 後は13,073ノード、36,178辺。変更した Rust・TypeScript 23ファイルを収録し、基点から収録漏れになったファイルと接続先のない辺はともに0件。仮想ワークスペースの `Cargo.toml` は従来どおり0ノード。`graphify explain` は [switchOutput の呼出し](../../web/src/editor/BodyFormulaDialog.tsx#L77)と[単独出力の抽出](../../crates/ssdf/src/document/resolution.rs#L503)を EXTRACTED とした。CSS は抽出対象外なので、ボタンの移動はブラウザで実測した。
+
 <a id="body-functions"></a>
 ## 本文関数と名前付き出力（2026年12月22日）
 
@@ -9,10 +40,10 @@
 
 | 確認した操作 | 結果 |
 | --- | --- |
-| [本文に合計を挿入](../../web/tests/e2e/body-functions.spec.ts#L34)し、取消・再適用・保存・再読込 | 通常の `1 + 2` は文字のまま。年齢24を25に変えると72から73に更新。箇条書きと基準セルが必要な式のインライン挿入は確定できない |
-| [本文 → セル → 本文](../../web/tests/e2e/body-functions.spec.ts#L76)と[複数出力の並べ替え](../../web/tests/e2e/body-functions.spec.ts#L112) | 72、73、74が改名・配置変更後も維持され、表の更新で73、74、75に変化。循環を検出し、セルで箇条書きの選択を抑止 |
-| [複数出力を個別に輸出](../../web/tests/e2e/body-functions.spec.ts#L162)し、[外部入力を試算](../../web/tests/e2e/body-functions.spec.ts#L187) | 指定した一覧だけを表示。輸出解除後は古い結果を表示せず、同じ定義を復旧すると再計算。出力単位の[型違い・閲覧拒否・消失](../../crates/ssdf/tests/body_function_contract.rs)も確認 |
-| [健全性検査から編集](../../web/tests/e2e/body-functions.spec.ts#L220)し、[数値と一覧を別文書へ輸入](../../web/tests/e2e/body-functions.spec.ts#L238) | 壊れた出力を直接開いて修正し、他の出力は保持。ブロックの数値は文中、一覧はブロックとして挿入。利用側は v13 のまま |
+| [本文に合計を挿入](../../web/tests/e2e/body-functions.spec.ts#L31)し、取消・再適用・保存・再読込 | 通常の `1 + 2` は文字のまま。年齢24を25に変えると72から73に更新。箇条書きと基準セルが必要な式のインライン挿入は確定できない |
+| [本文 → セル → 本文](../../web/tests/e2e/body-functions.spec.ts#L73)と[複数出力の並べ替え](../../web/tests/e2e/body-functions.spec.ts#L113) | 72、73、74が改名・配置変更後も維持され、表の更新で73、74、75に変化。循環を検出し、セルで箇条書きの選択を抑止 |
+| [複数出力を個別に輸出](../../web/tests/e2e/body-functions.spec.ts#L163)し、[外部入力を試算](../../web/tests/e2e/body-functions.spec.ts#L188) | 指定した一覧だけを表示。輸出解除後は古い結果を表示せず、同じ定義を復旧すると再計算。出力単位の[型違い・閲覧拒否・消失](../../crates/ssdf/tests/body_function_contract.rs)も確認 |
+| [健全性検査から編集](../../web/tests/e2e/body-functions.spec.ts#L221)し、[数値と一覧を別文書へ輸入](../../web/tests/e2e/body-functions.spec.ts#L239) | 壊れた出力を直接開いて修正し、他の出力は保持。ブロックの数値は文中、一覧はブロックとして挿入。利用側は v13 のまま |
 | [文書の複製](../../crates/documents/src/tests_library.rs#L1123)と[転送のマージ](../../crates/document-archive/src/merge/tests.rs#L735) | 同梱原稿への輸入を複製先に向け、関数領域・出力・輸出の識別子を保持。並べ替えと別箇所の改名は統合し、同じブロックの競合には原文を表示 |
 
 ### 実行した試験
@@ -220,9 +251,9 @@ done
 | 検索・集計が失敗した後、同じ参照先を深い位置から読むと、16段の上限より手前のエラーを返す場合がある | [依存先の深さ](../../crates/ssdf/src/document/formula.rs#L614)を失敗時も保持し、循環の再利用はそのループを抜けてから行う。[検索の失敗と循環の両端](../../crates/ssdf/tests/table_lookup.rs#L371)、[集計の失敗](../../crates/ssdf/tests/table_aggregate.rs#L311)を確認。 |
 | 同じ範囲の循環や深さ超過を繰り返すと、無関係な式まで処理上限に達する | [読んだ範囲と次に確認する実セル](../../crates/ssdf/src/document/formula/aggregate.rs#L55)を評価中だけ記録する。[同じエラーを399回](../../crates/ssdf/tests/table_aggregate.rs#L336)出しても最後の `1 + 2` は `3`。[集計の再入](../../crates/ssdf/src/document/formula/differential_tests.rs#L163)では先に読んだ部分の深さも検査する。 |
 | 表の切替で取り出し方・検索語の参照先・集計方法が消え、文字列の改行が空白になる。CRLF の後ろでは選択位置がずれる | [表に依存する位置だけを初期化](../../web/src/editor/FormulaPicker.tsx#L344)。文字列に[複数行の入力欄](../../web/src/editor/FormulaPicker.tsx#L153)を使い、[式の編集開始時](../../web/src/editor/FormulaDialog.tsx#L20)に改行を LF にそろえた。[5例の画面試験](../../web/tests/formula-picker.test.ts#L73)と実際に保存した式で照合した。 |
-| 初めて v12 を保存中に取り消し、保存が拒否されると、旧形式の下書きで競合先の式を消せる | 取り消した時点の版を端末の保留記録に残す。[拒否時](../../web/src/editor/session.ts#L715)はその版に戻し、[受理時](../../web/tests/editor-session.test.ts#L1557)は v12 を保つ。[再読込後に数字を再編集してから再試行](../../web/tests/e2e/table-functions.spec.ts#L109)しても、HTTP 409 後の上書きを防ぎ、最新版の 24 と合計 72 が残る。 |
-| 修正前のアプリで作った保留記録には元の版がなく、再送が拒否された後に新しい表関数が消える | [競合時の判定](../../web/src/editor/session.ts#L768)で編集開始時の版と双方の言語2の式を確認する。基点が v12 より前で、変更した本文に言語2がなく、最新版に言語2があるときは全文の適用を止める。[既存 v12 の編集とローカルの新しい式](../../web/tests/editor-session.test.ts#L1741)は適用できる。 |
-| 保存中に本文版だけを取り消すと、端末では保存予定の版が同じため、再読込後に取り消しが消える | [版の差だけでも保留記録を更新](../../web/src/editor/session.ts#L566)し、[取り消しとやり直しのたびに再読込](../../web/tests/editor-session.test.ts#L1752)して確認した。 |
+| 初めて v12 を保存中に取り消し、保存が拒否されると、旧形式の下書きで競合先の式を消せる | 取り消した時点の版を端末の保留記録に残す。[拒否時](../../web/src/editor/session.ts#L715)はその版に戻し、[受理時](../../web/tests/editor-session.test.ts#L1558)は v12 を保つ。[再読込後に数字を再編集してから再試行](../../web/tests/e2e/table-functions.spec.ts#L109)しても、HTTP 409 後の上書きを防ぎ、最新版の 24 と合計 72 が残る。 |
+| 修正前のアプリで作った保留記録には元の版がなく、再送が拒否された後に新しい表関数が消える | [競合時の判定](../../web/src/editor/session.ts#L768)で編集開始時の版と双方の言語2の式を確認する。基点が v12 より前で、変更した本文に言語2がなく、最新版に言語2があるときは全文の適用を止める。[既存 v12 の編集とローカルの新しい式](../../web/tests/editor-session.test.ts#L1742)は適用できる。 |
+| 保存中に本文版だけを取り消すと、端末では保存予定の版が同じため、再読込後に取り消しが消える | [版の差だけでも保留記録を更新](../../web/src/editor/session.ts#L566)し、[取り消しとやり直しのたびに再読込](../../web/tests/editor-session.test.ts#L1753)して確認した。 |
 
 ### HTTPS での操作と更新
 
@@ -357,7 +388,7 @@ Fjall の初回は [タグ付き Book の転送](../../web/tests/e2e/document-tr
 
 | 対象 | 確認したこと |
 | --- | --- |
-| [保存形式](../../crates/ssdf/src/document/v11_tests.rs)と[編集](../../web/tests/editor-references.test.ts#L50) | v9・v10 の読み取り、v11 の往復、永続キー・明示リンク・輸出の保持、上限、不正な参照、降版拒否。[保存中の取り消しと再送](../../web/tests/editor-session.test.ts#L1263)でも元の要求を維持した。 |
+| [保存形式](../../crates/ssdf/src/document/v11_tests.rs)と[編集](../../web/tests/editor-references.test.ts#L50) | v9・v10 の読み取り、v11 の往復、永続キー・明示リンク・輸出の保持、上限、不正な参照、降版拒否。[保存中の取り消しと再送](../../web/tests/editor-session.test.ts#L1264)でも元の要求を維持した。 |
 | [共通の解決器](../../crates/ssdf/src/document/resolution/tests.rs#L50) | 同じ入力で表示用データとサーバー出力を照合。元の表の計算結果、画像の出所、同じ範囲の複数回利用、循環、上限、見出し経路、表と抜粋の省略を確認。長い経路が深さの上限に達しても短い経路では末尾まで読めた。 |
 | [参照タブ](../../web/tests/e2e/reference-editor.spec.ts#L54)と[閲覧画面](../../web/tests/e2e/document-references.spec.ts#L12) | 輸出の追加・変更・解除、輸入・取寄・目次・スニペットの挿入・再編集、キャンセル、取り消し、隣接する参照の選択、元文書の更新・再取得、削除後の同名再作成を確認した。Chromium、Firefox、WebKit で別文書の目次と出典をたどった。 |
 | [原文の取得](../../crates/documents/src/api/reference_sources/tests.rs#L224) | 同じ参照先の読み取りを集約。自文書の見出し変更時に外部取得は増えなかった。閲覧不能と削除は同じ応答。版・権限の変化を検知して古い取得結果を破棄した。 |
