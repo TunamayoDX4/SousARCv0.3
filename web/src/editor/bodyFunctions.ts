@@ -1,9 +1,10 @@
 import { GapCursor } from 'prosemirror-gapcursor'
 import { closeHistory } from 'prosemirror-history'
-import { NodeSelection, TextSelection, type EditorState } from 'prosemirror-state'
+import { NodeSelection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
 import type { Evaluation } from '../functions/values.ts'
 import type { FunctionOutput } from '../reader/types.ts'
 import { docToBody } from './adapter.ts'
+import { dispatchBlockChange } from './blockDeletion.ts'
 import { splitForBlock, replaceBlockWithInline } from './blockPosition.ts'
 import { isRegion, readRegion, regionIssue, type BodyFunction } from './functionRegion.ts'
 import { inlineBoundary } from './referenceRanges.ts'
@@ -68,4 +69,17 @@ export function prepareBodyFunction(request: BodyRequest, region: BodyFunction) 
   if (tr.doc.attrs.version < 14) tr.setDocAttribute('version', 14)
   tr.setSelection(NodeSelection.create(tr.doc, at))
   return { tr, body: docToBody(state.apply(tr).doc) }
+}
+
+export function applyBodyFunction(state: EditorState, tr: Transaction): Command {
+  return (current, dispatch, view) => {
+    if (current.doc !== state.doc || !current.selection.eq(state.selection)) return false
+    if (view) {
+      dispatchBlockChange(view, tr)
+      // The user may have declined the loss of an existing output.
+      return view.state.doc !== current.doc
+    }
+    dispatch?.(tr)
+    return true
+  }
 }

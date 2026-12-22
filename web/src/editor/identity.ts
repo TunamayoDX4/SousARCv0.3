@@ -222,17 +222,23 @@ export const identityPlugin = new Plugin({
     mapRangeExports(tr, before.doc, mapping, transactions)
     const { minimum } = referenceInfo(tr.doc)
     if (tr.doc.attrs.version < minimum) tr.setDocAttribute('version', minimum)
-    // History derives the redo caret from the last change, which can be a
-    // repaired text mark after the atom. Restore the single authored atom.
+    // Redo can land in the repaired text or on the next block. A placement
+    // change can delete and split before inserting the function, or wrap
+    // the inline atom in a new paragraph when there is no adjacent one.
     const history = transactions.find(isHistoryTransaction)
     if (history && redoDepth(after) < redoDepth(before)) {
       const replacements = history.steps.filter(step => step instanceof ReplaceStep)
-      const step = replacements[0]
-      if (replacements.length === 1 && step.slice.size === 1 &&
-          (step.slice.content.firstChild?.type === schema.nodes.inline_reference ||
-            step.slice.content.firstChild?.type === schema.nodes.inline_function) &&
-          tr.doc.nodeAt(step.from)?.type === step.slice.content.firstChild.type) {
-        tr.setSelection(NodeSelection.create(tr.doc, step.from))
+      const step = replacements.at(-1)
+      if (step && !step.slice.openStart && !step.slice.openEnd && step.slice.content.childCount === 1) {
+        const first = step.slice.content.firstChild!
+        const wrapped = first.type === schema.nodes.paragraph && first.childCount === 1 &&
+          first.firstChild!.type === schema.nodes.inline_function
+        const atom = wrapped ? first.firstChild! : first
+        const pos = step.from + (wrapped ? 1 : 0)
+        const target = tr.doc.nodeAt(pos)
+        const reference = replacements.length === 1 && atom.type === schema.nodes.inline_reference &&
+          target?.type === atom.type
+        if (reference || (isRegion(atom) && target?.eq(atom))) tr.setSelection(NodeSelection.create(tr.doc, pos))
       }
     }
     if (after.storedMarks) {

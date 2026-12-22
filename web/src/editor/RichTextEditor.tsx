@@ -258,7 +258,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
       {currentFormula && view && <FormulaDialog request={currentFormula} close={() => setFormula(null)}
         apply={command => {
           if (active && sameClipboardTarget(view, currentFormula.state) && view.editable && !view.composing) {
-            command(view.state, view.dispatch, view)
+            if (!command(view.state, view.dispatch, view)) return
           }
           setFormula(null)
         }} />}
