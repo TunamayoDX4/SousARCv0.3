@@ -90,7 +90,7 @@ async fn convert_both_copies_once_and_keep_unrelated_records()
 }
 
 #[tokio::test]
-async fn preview_and_v9_through_v14_in_the_same_store()
+async fn preview_and_v9_through_v15_in_the_same_store()
 -> Result<()> {
   let dir = tempfile::tempdir()?;
   let db = sousarc_fjall::open(&dir.path().join("test-db"))?;
@@ -147,6 +147,11 @@ async fn preview_and_v9_through_v14_in_the_same_store()
       }]
     }));
   let v14 = compressed(&body)?;
+  let selected = "documents/body/test/with-formula-inputs";
+  let v15 = compressed(&serde_json::from_str(include_str!(
+    "../../ssdf/tests/fixtures/direct-inputs.json"
+  ))?)?;
+  write(&db, selected, v15.clone()).await?;
   write(&db, named, v14.clone()).await?;
   write(&db, partial, v13.clone()).await?;
   write(&db, report, v12.clone()).await?;
@@ -162,6 +167,7 @@ async fn preview_and_v9_through_v14_in_the_same_store()
   assert_eq!(plan.versions.get(&12), Some(&1));
   assert_eq!(plan.versions.get(&13), Some(&1));
   assert_eq!(plan.versions.get(&14), Some(&1));
+  assert_eq!(plan.versions.get(&15), Some(&1));
   assert_eq!(
     plan.batch.writes,
     [(SAVED.into(), Some(expected.clone()))]
@@ -173,6 +179,7 @@ async fn preview_and_v9_through_v14_in_the_same_store()
   assert_eq!(db.get(report).await?, Some(v12.clone()));
   assert_eq!(db.get(partial).await?, Some(v13));
   assert_eq!(db.get(named).await?, Some(v14));
+  assert_eq!(db.get(selected).await?, Some(v15));
   for key in [SAVED, DRAFT] {
     assert_eq!(db.get(key).await?, Some(expected.clone()));
   }

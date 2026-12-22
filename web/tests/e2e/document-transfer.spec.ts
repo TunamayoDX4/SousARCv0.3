@@ -8,7 +8,7 @@ import {
   article, book, edit, editPath, entry, form, header, life, money, read, register, seedTags, snapshot, test, wire,
 } from './editor-library.ts'
 import { startHarness } from './harness.ts'
-import { displayNumber, replaceBody, seedLinkedInputs, seedReferences, seedTableImport, sourceText } from './reference-library.ts'
+import { displayNumber, replaceBody, seedDirectInputs, seedLinkedInputs, seedReferences, seedTableImport, sourceText } from './reference-library.ts'
 
 const viewport = { width: 1720, height: 1100 }
 test.use({ viewport })
@@ -483,4 +483,52 @@ test('v13 の文中取寄とセルの輸入を一緒に転送し、同梱した�
   await expect(body.locator('[data-reference="import"]')).toContainText('72')
   await expect(body.getByRole('cell').last()).toHaveText('73')
   expect([...new Set(queried)]).toEqual([copied.key])
+})
+
+test('v15 の式に結び付けた輸入と取寄を転送し、複製した原文だけで再計算する', async ({ page, library: _ }) => {
+  const { source, reader } = await seedDirectInputs(page)
+  const paragraph = reader['doc-root'].children[0]
+  if (paragraph.type !== 'paragraph') throw new Error('paragraph')
+  const target = { kind: 'range', parent: 'Cell000009A',
+    start: { key: 'Cell000008A', offset: 1 }, end: { key: 'Cell000008A', offset: 4 } } as const
+  const ssdf = await wire()
+  const basis = ssdf.range_basis(life.key, source, target)
+  paragraph.children.push({ type: 'inline_function', key: 'region0002A', outputs: [
+    { key: 'output0002A', kind: 'text', formula: { language_version: 4, source: 'selected().text()',
+      input: { kind: 'retrieve', document: life.key, target, basis } } },
+  ] })
+  await replaceBody(page, money.key, reader)
+  const archive = await download(row(page, book.title), 'book')
+  const destination = await create(page, 'WorkShop', '式と入力の複製先', 'copy-direct')
+  const queried: string[] = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/v1/reference-sources' && request.method() === 'QUERY') {
+      queried.push(...request.postDataJSON().keys)
+    }
+  })
+  const { url, plan } = await upload(page, archive)
+  await apply(page, url, plan)
+  expect(queried).toEqual([])
+  const { entries } = await catalog(page, destination)
+  const copied = entries.find(item => item.title === life.title)!
+  const chapter = entries.find(item => item.title === money.title)!
+  const fresh = ssdf.range_basis(copied.key, source, target)
+  expect(fresh).not.toBe(basis)
+  const expected = JSON.parse(JSON.stringify(reader).replaceAll(life.key, copied.key).replace(basis, fresh))
+  expect((await snapshot(page, chapter.key)).body).toEqual(expected)
+  const changed = structuredClone(source)
+  const table = changed['doc-root'].children[2]
+  if (table.type !== 'table') throw new Error('table')
+  const age = table.body.rows[1].cols[1]
+  if (age.type !== 'table_cell' || age.children[0].type !== 'strong' ||
+      age.children[0].children[0].type !== 'text') throw new Error('age')
+  age.children[0].children[0].text = '25'
+  await replaceBody(page, copied.key, changed)
+  const body = await openTransferredImport(page, copied.key)
+  await expect(body.locator('[data-anchor="output0000A"]')).toHaveText('74')
+  await expect(body.locator('[data-anchor="output0001A"]')).toContainText('Beryllium')
+  await expect(body.locator('[data-anchor="output0002A"]')).toHaveText('ery')
+  await expect(body.locator('[data-anchor="result0000A"] strong')).toHaveText('25')
+  expect([...new Set(queried)]).toEqual([copied.key])
+  expect((await snapshot(page, life.key)).body).toEqual(source)
 })
