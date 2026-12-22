@@ -16,9 +16,11 @@ export function revealReaderAnchor(pane: HTMLElement, anchor: string, bodySearch
 export function revealReaderInspection(pane: HTMLElement, anchor: string, inspection: NonNullable<AnchorRequest['inspection']>) {
   const key = CSS.escape(inspection.key)
   const selector = inspection.kind === 'formula' ? ':is(td, .reader-function-output)' : '.reference-view'
-  const destination = pane.querySelector<HTMLElement>(`.reader-content ${selector}[data-anchor="${key}"]`)
+  const destination = inspection.kind === 'link'
+    ? pane.querySelector<HTMLElement>(`.reader-content a[data-link-key="${key}"]`)
+    : pane.querySelector<HTMLElement>(`.reader-content ${selector}[data-anchor="${key}"]`)
   if (!destination || destination.closest('.reader-section[data-anchor]')?.getAttribute('data-anchor') !== anchor
-    || (inspection.kind !== 'formula' && destination.dataset.reference !== inspection.kind)) return null
+    || (inspection.kind !== 'formula' && inspection.kind !== 'link' && destination.dataset.reference !== inspection.kind)) return null
 
   return revealDestination(pane, destination, false)
 }

@@ -1,9 +1,11 @@
 //! The work budget and all authorized snapshots live for one stable read.
+mod links;
 use super::{
-  Catalog, Category, DocumentState, Formula, Item, Location,
-  Page,
+  Catalog, Category, DocumentState, Formula, HealthIssue, Item,
+  Location, Page,
 };
 use anyhow::{Context, Result};
+use links::Links;
 use sha2::{Digest, Sha256};
 use sousarc_ssdf::{
   Document,
@@ -36,6 +38,7 @@ pub(super) struct Scan<'a> {
 enum Input {
   Visible(Source),
   Unavailable,
+  Malformed(Vec<(String, String)>),
   Limited,
 }
 
@@ -56,15 +59,22 @@ impl<'a> Scan<'a> {
     }
   }
 
+  fn visit(&mut self) -> bool {
+    if self.visits == 0 || self.bytes == 0 {
+      return false;
+    }
+    self.visits -= 1;
+    true
+  }
+
   async fn input(
     &mut self,
     key: Uuid,
     body_limit: usize,
   ) -> Result<Input> {
-    if self.visits == 0 || self.bytes == 0 {
+    if !self.visit() {
       return Ok(Input::Limited);
     }
-    self.visits -= 1;
     // Book membership restricts roots only. Each structural or late
     // dependency must itself be visible before even reading a body.
     let Some(row) = self.catalog.entry(key) else {
@@ -96,7 +106,12 @@ impl<'a> Scan<'a> {
         self.state.max_bytes.min(body_limit).min(left);
       let decoded =
         spawn_blocking(move || -> Result<InputBody> {
-          match sousarc_ssdf::unpack(&bytes, limit) {
+          let mut malformed = Vec::new();
+          match Document::unpack_for_inspection(
+            &bytes,
+            limit,
+            |anchor, key| malformed.push((anchor, key)),
+          ) {
             Ok(doc) => {
               let size = sousarc_ssdf::encode(&doc)?.len();
               Ok(InputBody::Decoded(Arc::new(doc), size))
@@ -107,7 +122,7 @@ impl<'a> Scan<'a> {
             {
               Ok(InputBody::Limited)
             }
-            Err(_) => Ok(InputBody::Unreadable),
+            Err(_) => Ok(InputBody::Unreadable(malformed)),
           }
         })
         .await
@@ -119,7 +134,12 @@ impl<'a> Scan<'a> {
           self.bytes = left - size;
           Some(body)
         }
-        InputBody::Unreadable => return Ok(Input::Unavailable),
+        InputBody::Unreadable(sites) if !sites.is_empty() => {
+          return Ok(Input::Malformed(sites));
+        }
+        InputBody::Unreadable(_) => {
+          return Ok(Input::Unavailable);
+        }
         _ => return Ok(Input::Limited),
       }
     } else {
@@ -137,10 +157,21 @@ impl<'a> Scan<'a> {
     page: &mut Page,
   ) -> Result<bool> {
     // The resolver's dependency allowance excludes the authored root.
-    let Input::Visible(source) =
-      self.input(root, MAX_BYTES).await?
-    else {
-      return Ok(false);
+    let source = match self.input(root, MAX_BYTES).await? {
+      Input::Visible(source) => source,
+      Input::Malformed(sites) => {
+        for (anchor, key) in sites {
+          links::report_invalid(
+            page,
+            self.catalog,
+            root,
+            anchor,
+            key,
+          );
+        }
+        return Ok(false);
+      }
+      _ => return Ok(false),
     };
     let Some(body) = source.body else {
       return Ok(true);
@@ -169,6 +200,7 @@ impl<'a> Scan<'a> {
       }
       (resolver, sites, needed) = spawn_blocking(move || {
         for (key, input) in batch {
+          sites.links.remember(key, &input);
           match input {
             Input::Visible(source) => {
               if let Some(body) = &source.body {
@@ -176,7 +208,7 @@ impl<'a> Scan<'a> {
               }
               resolver.provide(key, Some(source))?;
             }
-            Input::Unavailable => {
+            Input::Unavailable | Input::Malformed(_) => {
               resolver.provide(key, None)?
             }
             Input::Limited => resolver.limit(key)?,
@@ -189,25 +221,33 @@ impl<'a> Scan<'a> {
       .context("supply health references")??;
     }
     let resolved = resolver.finish()?;
-    Ok(sites.report(root, self.catalog, resolved, page))
+    let complete =
+      sites.report(root, self.catalog, resolved, page);
+    let links_complete =
+      sites.links.inspect(self, root, page).await?;
+    Ok(complete && links_complete)
   }
 }
 
 enum InputBody {
   Decoded(Arc<Document>, usize),
-  Unreadable,
+  Unreadable(Vec<(String, String)>),
   Limited,
 }
 
 #[derive(Default)]
 struct Sites {
+  links: Links,
   insertions: HashMap<String, (String, &'static str)>,
   cells: HashMap<(Uuid, String), String>,
 }
 
 impl Sites {
   fn new(root: Uuid, body: &Document) -> Self {
-    let mut sites = Self::default();
+    let mut sites = Self {
+      links: Links::new(root, body),
+      ..Self::default()
+    };
     body.visit_references(|anchor, key, spec| {
       let kind = match spec {
         Reference::Import { .. } => "import",
@@ -268,35 +308,31 @@ impl Sites {
           _ if source.is_some() => Category::Formula,
           _ => Category::Broken,
         };
-        page.total += 1;
-        if page.total <= page.offset
-          || page.items.len() >= page.limit
-        {
-          return;
-        }
-        let source = source.and_then(|id| {
-          let anchor = self.cells.get(&id)?;
-          Some(Formula {
+        page.push(|| {
+          let source = source.and_then(|id| {
+            let anchor = self.cells.get(&id)?;
+            Some(Formula {
+              location: Location::new(
+                catalog,
+                id.0,
+                anchor.clone(),
+              ),
+              cell: id.1,
+            })
+          });
+          Item {
             location: Location::new(
               catalog,
-              id.0,
+              root,
               anchor.clone(),
             ),
-            cell: id.1,
-          })
-        });
-        page.items.push(Item {
-          location: Location::new(
-            catalog,
-            root,
-            anchor.clone(),
-          ),
-          key,
-          kind,
-          category,
-          issue,
-          message,
-          source,
+            key,
+            kind,
+            category,
+            issue: HealthIssue::Reference(issue),
+            message,
+            source,
+          }
         });
       };
 

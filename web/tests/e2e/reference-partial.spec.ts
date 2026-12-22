@@ -3,7 +3,7 @@ import { expect, type Page } from '@playwright/test'
 import { button } from './auth-helpers.ts'
 import { article, book, edit, editPath, entry, form, life, money, readerTabList, snapshot, test, tree, wire } from './editor-library.ts'
 import { exportId, nodeKey, replaceBody, seedDirectInputs, seedLinkedInputs } from './reference-library.ts'
-import type { EditableBody } from '../../src/reader/types.ts'
+import type { BlockNode, EditableBody } from '../../src/reader/types.ts'
 import type { UsagePage, HealthPage } from '../../src/references/inspection.ts'
 
 test.use({ browserName: 'chromium', trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1160, height: 920 } })
@@ -524,4 +524,69 @@ test('直接入力の輸出解除後に健全性から式を開き、元の指�
   await expect(item).toContainText('輸出が見つかりません')
   await button(item, '問題箇所を編集').click()
   await expect(expression(page)).toHaveValue('selected().number() + 1')
+})
+
+test('Book で同じ旧見出しへの本文リンクを個別に修正し、検出を2→1→0件にして取寄を維持する', async ({ page, library: _ }) => {
+  const anchor = nodeKey(), parent = nodeKey(), text = nodeKey()
+  const source: EditableBody = { schema_version: 13,
+    'doc-root': { type: 'section', anchor, heading: { level: 1, title: '原文' }, children: [
+      { type: 'collapse', key: nodeKey(), default_close: true, children: [
+        { type: 'paragraph', key: parent, children: [{ type: 'text', key: text, text: '旧見出し' }] },
+      ] },
+    ] },
+  }
+  const target = { kind: 'range', parent, start: { key: text, offset: 0 }, end: { key: text, offset: 4 } } as const
+  const basis = (await wire()).range_basis(life.key, source, target)
+  const whole = 'sarcdoc:' + life.key, href = whole + '#' + parent
+  const first = nodeKey(), second = nodeKey(), retrieved = nodeKey()
+  const paragraph: Extract<BlockNode<true>, { type: 'paragraph' }> = { type: 'paragraph', key: nodeKey(), children: [
+    { type: 'text', key: nodeKey(), text: '前😀 ' },
+    { type: 'link', key: first, href, children: [{ type: 'text', key: nodeKey(), text: '一つ目' }] },
+    { type: 'link', key: second, href, children: [
+      { type: 'strong', key: nodeKey(), children: [{ type: 'text', key: nodeKey(), text: '二つ' }] },
+      { type: 'text', key: nodeKey(), text: '目' },
+    ] },
+    { type: 'inline_reference', key: retrieved, ref: { kind: 'retrieve', document: life.key, target, basis } },
+  ] }
+  await replaceBody(page, life.key, source)
+  await replaceBody(page, money.key, { schema_version: 13, 'doc-root': {
+    type: 'section', anchor: nodeKey(), heading: { level: 1, title: '利用側' }, children: [paragraph],
+  } })
+  const modal = page.getByRole('dialog', { name: '参照の健全性' })
+  const item = (key: string) => modal.getByRole('listitem').filter({ hasText: key })
+  const check = async (count: number) => {
+    await readerTabList(page).getByRole('tab', { name: book.title }).click()
+    await button(page, '参照の健全性').click()
+    await expect(modal).toContainText('検出 ' + count + '件 ・ 未検査 0文書')
+  }
+  await check(2)
+  await expect(item(second)).toContainText('本文リンク')
+  await button(item(second), '問題箇所を開く').click()
+  await expect(reader(page).getByRole('link', { name: '二つ目' })).toBeFocused()
+  await expect(ref(page, retrieved)).toContainText('旧見出し')
+  await button(ref(page, retrieved), '元を開く').click()
+  await expect(article(page, life.title).getByText('旧見出し', { exact: true })).toBeInViewport()
+
+  await check(2)
+  for (const [key, index, replacement, remaining] of [
+    [second, 2, whole + '#' + anchor, 1], [first, 1, whole, 0],
+  ] as const) {
+    await button(item(key), '問題箇所を編集').click()
+    const dialog = page.getByRole('dialog', { name: 'リンクの編集' })
+    await dialog.getByText('リンク先を直接入力', { exact: true }).click()
+    const input = dialog.getByLabel('内部リンク先')
+    await expect(input).toHaveValue(href)
+    await input.fill(replacement)
+    await button(dialog, 'リンクを適用').click()
+    await expect(dialog).toBeHidden()
+    const saved = await save(page)
+    const expected = paragraph.children[index]
+    if (expected.type !== 'link') throw new Error('expected link')
+    expected.href = replacement
+    expect(saved['doc-root'].children).toEqual([paragraph])
+    await check(remaining)
+    await expect(item(key)).toHaveCount(0)
+  }
+  await button(modal, '再検査').click()
+  await expect(modal).toContainText('検出項目はありません')
 })

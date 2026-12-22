@@ -156,18 +156,21 @@ export function headingCommand(level: number): Command {
 export function selectedLink(state: EditorState): { mark: Mark; from: number; to: number } | null {
   const { selection } = state
   if (!(selection instanceof TextSelection)) return null
-  const { $from } = selection
+  return linkAt(selection.$from)
+}
+
+export function linkAt($from: ResolvedPos) {
   const nearby = [$from.nodeAfter, $from.nodeBefore]
   const mark = nearby.map(node => node && m.link.isInSet(node.marks)).find(value => value)
   if (!mark || !$from.parent.inlineContent) return null
   let from = $from.pos, to = from
   while (from > $from.start()) {
-    const before = state.doc.resolve(from).nodeBefore
+    const before = $from.doc.resolve(from).nodeBefore
     if (!before || !mark.isInSet(before.marks)) break
     from -= before.nodeSize
   }
   while (to < $from.end()) {
-    const after = state.doc.resolve(to).nodeAfter
+    const after = $from.doc.resolve(to).nodeAfter
     if (!after || !mark.isInSet(after.marks)) break
     to += after.nodeSize
   }

@@ -5,7 +5,7 @@ import type { DocumentBody, DocumentHeader, Entry, Hit, MovePageConflict, MovePa
 export type ReaderPayload = {
   workshops: Workshop[]
   tree: Tree
-  document: DocumentBody | null
+  document: DocumentBody<boolean> | null
   documentHeader: DocumentHeader
   collection: CollectionResponse
   entries: Entry[]

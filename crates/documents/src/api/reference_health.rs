@@ -153,13 +153,21 @@ enum Category {
 }
 
 #[derive(Serialize)]
+enum HealthIssue {
+  #[serde(rename = "invalid_link")]
+  InvalidLink,
+  #[serde(untagged)]
+  Reference(Issue),
+}
+
+#[derive(Serialize)]
 struct Item {
   #[serde(flatten)]
   location: Location,
   key: String,
   kind: &'static str,
   category: Category,
-  issue: Issue,
+  issue: HealthIssue,
   message: &'static str,
   #[serde(skip_serializing_if = "Option::is_none")]
   source: Option<Formula>,
@@ -175,6 +183,16 @@ struct Page {
   documents: usize,
   unchecked: usize,
   items: Vec<Item>,
+}
+
+impl Page {
+  fn push(&mut self, item: impl FnOnce() -> Item) {
+    self.total += 1;
+    if self.total > self.offset && self.items.len() < self.limit
+    {
+      self.items.push(item());
+    }
+  }
 }
 
 async fn query(
@@ -238,7 +256,7 @@ async fn read(
     .filter(|row| row.entry.kind == Kind::Book)
     .ok_or(ApiError::NOT_FOUND)?;
   let mut hash = Sha256::new();
-  hash.update(b"sousarc-reference-health-v2");
+  hash.update(b"sousarc-reference-health-v3");
   hash.update(
     serde_json::to_vec(&(
       access.owner,

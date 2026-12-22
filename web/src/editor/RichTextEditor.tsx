@@ -33,6 +33,8 @@ import { imageBlockView, inlineImageView, trackDeletedImages } from './imageBloc
 import type { LinkPickerContext } from './linkPicker.ts'
 import { createEditorState } from './state.ts'
 import { tableAxisActions } from './tableAxis.ts'
+import { selectedLink } from './commands.ts'
+import type { LinkOverlayRequest } from './ToolbarLinkOverlay.tsx'
 import { Toolbar } from './Toolbar.tsx'
 import 'prosemirror-view/style/prosemirror.css'
 import 'prosemirror-gapcursor/style/gapcursor.css'
@@ -79,6 +81,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
   const [editor, setEditor] = useState<{ state: EditorState; view: EditorView; body: EditableBody } | null>(null)
   const handledAnchor = useRef<Props['anchorRequest']>(undefined)
   const [anchorMissing, setAnchorMissing] = useState<keyof typeof missingAnchorMessages | false>(false)
+  const [overlay, setOverlay] = useState<LinkOverlayRequest | null>(null)
   const [usagesOpen, setUsagesOpen] = useState(false)
   const [reference, setReference] = useState<ReferenceRequest | null>(null)
   const [refresh, setRefresh] = useState(0)
@@ -226,7 +229,12 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
       setAnchorMissing(result === 'missing' && (inspection ? 'inspection' : anchorRequest.target ?? 'link'))
       if (result === 'scrolled' && inspection && view && view.editable && !view.composing) {
         if (inspection.kind === 'formula') setFormula(editBodyFunction(view.state, inspection.key) ?? functionTarget(view.state))
-        else setReference({ state: view.state, action: 'edit' })
+        else if (inspection.kind === 'link') {
+          const link = selectedLink(view.state)
+          if (link?.mark.attrs.key === inspection.key) {
+            setOverlay({ kind: 'link', internal: true, state: view.state, href: link.mark.attrs.href })
+          }
+        } else setReference({ state: view.state, action: 'edit' })
       }
       onAnchorHandled?.()
       return true
@@ -243,7 +251,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
   }
 
   return <div className="richtext-editor" onKeyDownCapture={clearMissingAnchor} onPointerDownCapture={clearMissingAnchor}>
-    <Toolbar state={editor?.state} view={view} title={title} settings={children} active={active}
+    <Toolbar overlay={overlay} setOverlay={setOverlay} state={editor?.state} view={view} title={title} settings={children} active={active}
       onReference={onReference} canOpenSource={!!sourceKey && !!onDocumentLink} canInspect={!!documentKey && !!onInspectionOpen}
       openFormat={setFormat} openImage={setImage} openFormula={setFormula} linkContext={linkContext} revealBody={active && !!anchorRequest}>
       {hasBody ? <div className="richtext-stage" ref={host} />

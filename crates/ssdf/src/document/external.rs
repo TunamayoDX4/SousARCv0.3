@@ -13,6 +13,8 @@ use std::{
 use uuid::Uuid;
 
 mod fragment;
+#[cfg(not(target_arch = "wasm32"))]
+mod links;
 mod render;
 pub(super) use fragment::{Focus, Fragment};
 pub(crate) use render::{annotated, render};

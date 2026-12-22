@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import type { EditorView } from 'prosemirror-view'
-import type { Transaction } from 'prosemirror-state'
+import { docToBody } from '../src/editor/adapter.ts'
+import { linkCommand } from '../src/editor/commands.ts'
+import type { EditorState, Transaction } from 'prosemirror-state'
 import { functionTarget } from '../src/editor/functionCells.ts'
 import { selectedReference } from '../src/editor/referenceActions.ts'
 import { inspectionPosition, selectInspectionAnchor } from '../src/editor/editorAnchors.ts'
@@ -98,6 +100,27 @@ test('inspection navigation preserves the launch tab and reuses an existing edit
   assert.equal(again.tabs[1].editor, editor)
 })
 
+function inspectionView(t: TestContext, state: () => EditorState, dispatch: (tr: Transaction) => void, text = false) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'HTMLElement')
+  class Element {
+    isConnected = true
+    getClientRects() { return [1] }
+    scrollIntoView() {}
+  }
+  Object.defineProperty(globalThis, 'HTMLElement', { value: Element, configurable: true })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'HTMLElement', previous)
+    else Reflect.deleteProperty(globalThis, 'HTMLElement')
+  })
+  return {
+    get state() { return state() },
+    dom: new Element(),
+    nodeDOM: () => text ? { parentElement: new Element() } : new Element(),
+    dispatch,
+    focus() {},
+  } as unknown as EditorView
+}
+
 test('exact editor positions distinguish block references, inline references and formula cells', t => {
   const inline = newKey()
   const cell = newKey()
@@ -117,24 +140,7 @@ test('exact editor positions distinguish block references, inline references and
     ],
   } }
   let state = createEditorState(body)
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'HTMLElement')
-  class Element {
-    isConnected = true
-    getClientRects() { return [1] }
-    scrollIntoView() {}
-  }
-  Object.defineProperty(globalThis, 'HTMLElement', { value: Element, configurable: true })
-  t.after(() => {
-    if (previous) Object.defineProperty(globalThis, 'HTMLElement', previous)
-    else Reflect.deleteProperty(globalThis, 'HTMLElement')
-  })
-  const view = {
-    get state() { return state },
-    dom: new Element(),
-    nodeDOM: () => new Element(),
-    dispatch: (tr: Transaction) => { state = state.apply(tr) },
-    focus() {},
-  } as unknown as EditorView
+  const view = inspectionView(t, () => state, tr => { state = state.apply(tr) })
   for (const [key, kind, type] of [
     [location.key, 'import', 'block_reference'], [inline, 'import', 'inline_reference'], [cell, 'formula', 'function_cell'],
   ] as const) {
@@ -148,4 +154,68 @@ test('exact editor positions distinguish block references, inline references and
     if (kind === 'formula') assert.equal(functionTarget(state)?.cell.attrs.key, key)
     else assert.equal(selectedReference(state)?.key, key)
   }
+})
+
+test('a link inspection selects one complete mark across styled runs even beside an identical target', t => {
+  const href = 'sarcdoc:' + book + '#' + newKey()
+  const first = newKey(), second = newKey()
+  const text = (text: string) => ({ type: 'text' as const, key: newKey(), text })
+  const body: EditableBody = { schema_version: 13, 'doc-root': { type: 'section', anchor,
+    heading: { level: 1, title: '本' }, children: [
+      { type: 'paragraph', key: newKey(), children: [
+        text('前😀 '),
+        { type: 'link', key: first, href, children: [text('一')] },
+        { type: 'link', key: second, href, children: [
+          { type: 'strong', key: newKey(), children: [text('二😀')] }, text('番目'),
+        ] },
+      ] },
+    ],
+  } }
+  let state = createEditorState(body)
+  const view = inspectionView(t, () => state, tr => { state = state.apply(tr) }, true)
+  const target = { key: second, kind: 'link', revision: '2' } as const
+  assert.equal(selectInspectionAnchor(view, newKey(), target), 'missing')
+  assert.equal(selectInspectionAnchor(view, anchor, { ...target, key: newKey() }), 'missing')
+  assert.equal(selectInspectionAnchor(view, anchor, target), 'scrolled')
+  assert.equal(state.doc.textBetween(state.selection.from, state.selection.to), '二😀番目')
+  const replacement = 'sarcdoc:' + book
+  assert.equal(linkCommand(replacement)(state, view.dispatch), true)
+  const expected = structuredClone(body)
+  const paragraph = expected['doc-root'].children[0]
+  assert.ok(paragraph.type === 'paragraph' && paragraph.children[2].type === 'link')
+  paragraph.children[2].href = replacement
+  assert.deepEqual(docToBody(state.doc)['doc-root'], expected['doc-root'])
+  assert.equal(selectInspectionAnchor(view, anchor, { ...target, key: first }), 'scrolled')
+  assert.equal(state.doc.textBetween(state.selection.from, state.selection.to), '一')
+})
+
+test('link inspection handles empty labels and nested formatting in a table without editing its neighbours', t => {
+  const href = 'sarcdoc:' + book
+  const empty = newKey(), nested = newKey()
+  const body: EditableBody = { schema_version: 10, 'doc-root': { type: 'section', anchor,
+    heading: { level: 1, title: '本' }, children: [
+      { type: 'table', header: { metadata: { key: newKey() }, settings: {} }, body: {
+        rows: [{ type: 'table_row', key: newKey(), cols: [{ type: 'table_cell', key: newKey(), children: [
+          { type: 'link', key: empty, href, children: [] },
+          { type: 'strong', key: newKey(), children: [
+            { type: 'link', key: nested, href, children: [{ type: 'text', key: newKey(), text: '内\n部' }] },
+          ] },
+        ] }] }],
+      } },
+    ],
+  } }
+  let state = createEditorState(body)
+  const view = inspectionView(t, () => state, tr => { state = state.apply(tr) })
+  const target = { kind: 'link', revision: '2' } as const
+  assert.equal(selectInspectionAnchor(view, anchor, { ...target, key: empty }), 'scrolled')
+  assert.equal(linkCommand('sarcdoc:' + document)(state, view.dispatch), true)
+  assert.equal(selectInspectionAnchor(view, anchor, { ...target, key: nested }), 'scrolled')
+  assert.equal(state.doc.textBetween(state.selection.from, state.selection.to), '内\n部')
+  assert.equal(linkCommand(null)(state, view.dispatch), true)
+  const table = docToBody(state.doc)['doc-root'].children[0]
+  assert.ok(table.type === 'table')
+  const cell = table.body.rows[0].cols[0]
+  assert.ok(cell.type === 'table_cell')
+  assert.deepEqual(cell.children[0], { type: 'link', key: empty, href: 'sarcdoc:' + document, children: [] })
+  assert.ok(cell.children[1].type === 'strong' && cell.children[1].children[0].type === 'text')
 })

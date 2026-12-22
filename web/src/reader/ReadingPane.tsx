@@ -18,7 +18,8 @@ import type { Entry, ReorderEntries, Workshop } from './types.ts'
 import { useDocumentLinkNavigation } from './useDocumentLinkNavigation.ts'
 import { useSearchResults } from './PaneSearch'
 import { SearchHits } from './SearchHits'
-import { useResource } from './useResource'
+import { readResource, useResource } from './useResource'
+import { readReferenceSource } from '../references/sources.ts'
 
 type OpenEntry = (entry: Entry, anchor?: string | null, bodySearch?: boolean, navigation?: ReferenceNavigation) => void
 
@@ -99,7 +100,19 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
   const search = tab.showingSearch ? tab.search : null
   const parent = load && !search ? entry : null
   const header = useResource('documentHeader', parent ? readerRoutes.documentHeader(parent.key) : null, refresh, orderRefresh)
-  const document = useResource('document', parent ? readerRoutes.document(parent.key) : null, refresh)
+  // Link inspection always starts in a new reader tab. Keep its initial
+  // loader stable when the one-shot focus request is consumed. The legacy
+  // v9/v10 render projection can omit link keys, so request the keyed source.
+  const [loadDocument] = useState(() => {
+    const key = tab.anchorRequest?.inspection?.kind === 'link' && tab.selection !== 'first' && tab.selection?.key
+    if (!key) return readResource
+    return async (kind: 'document', path: string, signal: AbortSignal) => {
+      const body = await readResource(kind, path, signal)
+      return path === readerRoutes.document(key) && body && body.schema_version < 11
+        ? readReferenceSource(key, signal) : body
+    }
+  })
+  const document = useResource('document', parent ? readerRoutes.document(parent.key) : null, refresh, 0, loadDocument)
   const display = tab.collectionDisplay ?? defaultCollectionDisplay
   const showingCollection = !!entry && !search && !!tab.collectionView?.open
   const layout = showingCollection ? display.layout : 'list'

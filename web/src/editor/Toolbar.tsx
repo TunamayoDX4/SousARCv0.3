@@ -78,9 +78,11 @@ function navigateControls(event: KeyboardEvent, controls: ToolbarControl[]) {
   return next
 }
 
-export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext, openFormat, openImage, openFormula, onReference, canOpenSource, canInspect }: {
+export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext, overlay, setOverlay, openFormat, openImage, openFormula, onReference, canOpenSource, canInspect }: {
   state?: EditorState; view?: EditorView; title: string; settings: ReactNode; children: ReactNode; revealBody?: boolean
   active: boolean; linkContext?: LinkPickerContext; openFormat: OpenFormat; openImage: OpenImage
+  overlay: LinkOverlayRequest | null
+  setOverlay: (request: LinkOverlayRequest | null) => void
   onReference?: (action: ReferenceAction) => void
   canOpenSource?: boolean
   canInspect?: boolean
@@ -90,7 +92,6 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
   const [selectedId, setSelectedId] = useState(basicTab.id)
   const [operationIndex, setOperationIndex] = useState(-1)
   const [commandIndex, setCommandIndex] = useState(-1)
-  const [overlay, setOverlay] = useState<LinkOverlayRequest | null>(null)
   const overlayWasOpen = useRef(false)
   const [keytipMode, setKeytipMode] = useState<KeytipMode | null>(null)
   const currentMode = useRef<KeytipMode | null>(null)

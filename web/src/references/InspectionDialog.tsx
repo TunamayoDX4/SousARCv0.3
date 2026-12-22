@@ -18,7 +18,7 @@ type Filter = { kind?: UsageItem['kind']; export_id?: string }
 type Options = { definitions: DocumentExport[]; exports: UsagePage['exports'] }
 type Ready = { page: UsagePage | HealthPage; filter: Filter; options?: Options }
 
-const kindLabels = { import: '輸入', retrieve: '取寄', index: '目次', snippet: 'スニペット', formula: '関数' }
+const kindLabels = { import: '輸入', retrieve: '取寄', index: '目次', snippet: 'スニペット', formula: '関数', link: '本文リンク' }
 const categoryLabels = { broken: '参照切れなど', formula: '計算エラー', empty: '空', unchecked: '未確認' }
 const targetLabels = { heading: '見出し', section: '節全体', table: '表', blocks: '連続ブロック',
   row: '行', rect: '矩形', cell: 'セル', range: '文中の範囲' }
@@ -45,7 +45,7 @@ function LocationActions({ location, open, label }: {
   const description = useId()
   return <div className="inspection-location">
     <strong id={description + '-title'}>{location.title || '無題'}</strong>
-    <small id={description}>保存版 {location.revision} ・ 節 {location.anchor} ・ {location.kind === 'formula' ? '出力' : '参照'} {location.key}</small>
+    <small id={description}>保存版 {location.revision} ・ 節 {location.anchor} ・ {location.kind === 'formula' ? '出力' : location.kind === 'link' ? 'リンク' : '参照'} {location.key}</small>
     <div className="inspection-actions">
       <button type="button" aria-describedby={description + '-title ' + description} onClick={() => open(location, false)}>{label}を開く</button>
       <button type="button" aria-describedby={description + '-title ' + description} onClick={() => open(location, true)}>{label}を編集</button>
@@ -176,6 +176,7 @@ export function InspectionDialog(props: Props) {
   const ids = options ? [...new Set([...options.definitions.map(item => item.id), ...options.exports.map(item => item.export_id)])] : []
   return <WindowWidget mode="modal" title={title} className="inspection-dialog" onClose={close}>
     <p>サーバーに保存済みの原文を対象にします。未保存の下書きは反映されません。</p>
+    {book !== undefined && <p>本文の内部リンク、参照、関数を検査します。問題箇所を編集し、保存後に再検査してください。</p>}
     <div className="inspection-actions">
       <button type="button" disabled={pending || expired.current} onClick={() => void load(0, limit, ready?.filter)}>
         {book !== undefined ? '再検査' : '再取得'}

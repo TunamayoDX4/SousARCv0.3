@@ -24,9 +24,9 @@ export type UsagePage = Listing<UsageItem> & {
 }
 export type HealthItem = Location & {
   key: string
-  kind: Reference['kind'] | 'formula'
+  kind: Reference['kind'] | 'formula' | 'link'
   category: 'broken' | 'formula' | 'empty' | 'unchecked'
-  issue: ReferenceIssue
+  issue: ReferenceIssue | 'invalid_link'
   message: string
   source?: Location & { cell: string }
 }

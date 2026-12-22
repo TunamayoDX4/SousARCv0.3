@@ -802,3 +802,203 @@ async fn late_inline_formula_dependency_is_authorized_even_outside_the_selected_
     [f.ns.body(book), f.ns.body(source)]
   );
 }
+
+fn link(n: usize, href: String) -> Value {
+  json!({"type":"link","key":format!("L{n:09}A"),"href":href,
+    "children":[{"type":"text","key":format!("T{n:09}A"),"text":"参照先"}]})
+}
+
+#[tokio::test]
+async fn inspects_each_authored_link_in_order_and_rechecks_its_revision()
+ {
+  let f = Fixture::new().await;
+  let source = f.add("source", Some(&body(vec![
+    json!({"type":"paragraph","key":"former0000A","children":[]}),
+    json!({"type":"table","header":{"metadata":{"key":"people0000A"},"settings":{}},
+      "body":{"rows":[{"type":"table_row","key":"row0000000A","cols":[
+        {"type":"table_cell","key":"cell000000A","children":[]}
+      ]}]}}),
+  ]))).await;
+  let whole = format!("sarcdoc:{source}");
+  let missing = format!("{whole}#former0000A");
+  let book = f.add("book", None).await;
+  let mut draft = body(vec![
+    json!({"type":"section","anchor":"Q000000001A","heading":{"level":2,"title":"Links"},"children":[
+      {"type":"paragraph","key":"P000000001A","children":[
+        {"type":"strong","key":"S000000001A","children":[link(1,missing.clone())]},
+        link(2,missing.clone()), link(3,whole.clone()), link(4,format!("{whole}#people0000A")),
+        link(5,format!("sarcdoc:{book}#Q000000001A")),link(6,"https://example.test/".into())
+      ]},
+      {"type":"table","header":{"metadata":{"key":"table00000A"},"settings":{}},
+        "body":{"rows":[{"type":"table_row","key":"row0000000A","cols":[
+          {"type":"table_cell","key":"cell000000A","children":[link(7,format!("{whole}#cell000000A"))]}
+        ]}]}}
+    ]}),
+    block(
+      8,
+      json!({"kind":"retrieve","document":source,"target":{"kind":"blocks","parent":"Q000000000A","keys":["former0000A"]}}),
+    ),
+  ]);
+  draft["metadata"] = json!({"links":[{"href":missing}]});
+  f.save(book, "book", draft.clone(), 1).await;
+  let query = json!({"book":book});
+  let page = f.fetch(query.clone()).await;
+  assert_eq!(page["total"], 3, "{page}");
+  assert_eq!(page["unchecked"], 0);
+  assert_eq!(
+    *f.store.bodies.lock().unwrap(),
+    [f.ns.working_body(book), f.ns.body(source)]
+  );
+  for (i, n) in [1, 2, 7].into_iter().enumerate() {
+    let item = &page["items"][i];
+    assert_eq!(item["kind"], "link");
+    assert_eq!(item["category"], "broken");
+    assert_eq!(item["issue"], "missing_target");
+    assert_eq!(item["revision"], "1");
+    assert_eq!(item["anchor"], "Q000000001A");
+    assert_eq!(item["key"], format!("L{n:09}A"));
+    assert!(item.get("source").is_none());
+  }
+  let next = f.fetch(json!({"book":book,"limit":1,"offset":1,"version":page["version"]})).await;
+  assert_eq!(next["items"], json!([page["items"][1]]));
+  draft["doc-root"]["children"][0]["children"][1]["body"]["rows"]
+    [0]["cols"][0]["children"][0]["href"] = json!(whole);
+  for (revision, path, count) in [
+    (2, "/doc-root/children/0/children/0/children/1/href", 1),
+    (
+      3,
+      "/doc-root/children/0/children/0/children/0/children/0/href",
+      0,
+    ),
+  ] {
+    *draft.pointer_mut(path).unwrap() =
+      json!(format!("{whole}#Q000000000A"));
+    f.save(book, "book", draft.clone(), revision).await;
+    let result = f.fetch(query.clone()).await;
+    assert_eq!(result["total"], count);
+    assert_eq!(result["unchecked"], 0);
+    if count == 1 {
+      assert_eq!(result["items"][0]["key"], "L000000001A");
+    }
+  }
+  f.reject(
+    json!({"book":book,"version":page["version"]}),
+    StatusCode::CONFLICT,
+  )
+  .await;
+}
+
+#[tokio::test]
+async fn links_hide_unreadable_destinations_and_separate_invalid_addresses()
+ {
+  let f = Fixture::new().await;
+  let hidden = f.add("private", Some(&dataset("24"))).await;
+  let absent = Uuid::now_v7();
+  let empty = f.add("empty", None).await;
+  let payload = body(vec![
+    json!({"type":"paragraph","key":"P000000001A","children":[
+      link(1,format!("sarcdoc:{hidden}")),link(2,format!("sarcdoc:{absent}")),
+      link(3,format!("sarcdoc:{hidden}#AAAAAAAAAAE")),link(4,format!("sarcdoc:{absent}#AAAAAAAAAAE")),
+      link(5,format!("sarcdoc:{empty}")),link(6,format!("sarcdoc:{empty}#AAAAAAAAAAE")),
+      link(7,format!("sarcdoc:{}",Uuid::nil()))
+    ]}),
+  ]);
+  let book = f.add("book", Some(&payload)).await;
+  let mut hide = Batch::default();
+  hide.writes.push((f.ns.deletion(hidden), Some(vec![])));
+  advance(&mut hide, f.ns);
+  *f.store.pending.lock().unwrap() = Some(hide);
+  let query = json!({"book":book});
+  let page = f.fetch(query.clone()).await;
+  assert_eq!(page["total"], 6, "{page}");
+  assert_eq!(page["unchecked"], 1);
+  assert_eq!(page["documents"], 1);
+  for value in [
+    "private".to_owned(),
+    hidden.to_string(),
+    absent.to_string(),
+  ] {
+    assert!(!page.to_string().contains(&value));
+  }
+  for item in &page["items"].as_array().unwrap()[..4] {
+    assert_eq!(item["issue"], "unavailable");
+    assert_eq!(item["category"], "unchecked");
+    assert_eq!(item["message"], page["items"][0]["message"]);
+  }
+  assert_eq!(page["items"][4]["issue"], "missing_target");
+  assert_eq!(page["items"][5]["issue"], "invalid_link");
+  f.store.bodies.lock().unwrap().clear();
+  assert_eq!(f.fetch(query).await, page);
+  assert_eq!(
+    *f.store.bodies.lock().unwrap(),
+    [f.ns.body(book), f.ns.body(empty)]
+  );
+}
+
+#[tokio::test]
+async fn link_checks_share_limits_and_invalidate_transient_results()
+ {
+  let f = Fixture::new().await;
+  let source = f.add("large", Some(&dataset("24"))).await;
+  let href = format!("sarcdoc:{source}#people0000A");
+  let mut payload = body(vec![
+    json!({"type":"paragraph","key":"P000000001A","children":[
+      link(1,href.clone()),link(2,href),link(3,format!("sarcdoc:{source}"))
+    ]}),
+  ]);
+  payload["schema_version"] = json!(9);
+  let book = f.add("book", Some(&payload)).await;
+  let query = json!({"book":book});
+  let response =
+    f.send_with_limit(query.to_string(), 1024).await;
+  let limited: Value = serde_json::from_slice(
+    &to_bytes(response.into_body(), MAX_RESPONSE)
+      .await
+      .unwrap(),
+  )
+  .unwrap();
+  assert_eq!(limited["unchecked"], 1);
+  assert_eq!(limited["total"], 2);
+  for item in limited["items"].as_array().unwrap() {
+    assert_eq!(item["category"], "unchecked");
+    assert_eq!(item["issue"], "limit");
+  }
+  *f.store.fail.lock().unwrap() = Some(f.ns.body(source));
+  let page = f.fetch(query.clone()).await;
+  assert_eq!(page["total"], 2);
+  assert_eq!(page["items"][0]["issue"], "unavailable");
+  *f.store.fail.lock().unwrap() = None;
+  f.reject(
+    json!({"book":book,"version":page["version"]}),
+    StatusCode::CONFLICT,
+  )
+  .await;
+  assert_eq!(f.fetch(query).await["total"], 0);
+}
+
+#[tokio::test]
+async fn document_only_links_share_the_book_visit_budget_without_loading_bodies()
+ {
+  let f = Fixture::new().await;
+  let mut sites: Vec<_> = (0..scan::MAX_VISITS - 1)
+    .map(|n| link(n, format!("sarcdoc:{}", Uuid::now_v7())))
+    .collect();
+  let target = f.add("target", Some(&dataset("24"))).await;
+  sites
+    .push(link(scan::MAX_VISITS, format!("sarcdoc:{target}")));
+  let payload = body(vec![
+    json!({"type":"paragraph","key":"P000000001A","children":sites}),
+  ]);
+  let book = f.add("book", Some(&payload)).await;
+  let page = f
+    .fetch(json!({"book":book,"offset":scan::MAX_VISITS - 2}))
+    .await;
+  assert_eq!(page["total"], scan::MAX_VISITS);
+  assert_eq!(page["items"][0]["issue"], "unavailable");
+  assert_eq!(page["items"][1]["issue"], "limit");
+  assert_eq!(page["unchecked"], 1);
+  assert_eq!(
+    *f.store.bodies.lock().unwrap(),
+    [f.ns.body(book)]
+  );
+}

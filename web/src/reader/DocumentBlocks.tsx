@@ -20,12 +20,12 @@ function DocumentImage({ settings, inline }: { settings: ImageSettings; inline?:
   return <span className="transfer-image">［画像］{settings.alt || settings.element_description}</span>
 }
 
-function InlineLink({ href, children }: { href: string; children: ReactNode }) {
+function InlineLink({ href, children, linkKey }: { href: string; children: ReactNode; linkKey?: string }) {
   const navigate = useContext(DocumentNavigation)
   if (useContext(ArchivePreview)) return <span className="transfer-link">{children}（{href}）</span>
   const link = documentLink(href)
   if (link?.kind === 'external') return <a href={link.href} target="_blank" rel="noopener noreferrer">{children}</a>
-  if (link?.kind === 'document' && navigate) return <a href={href} onClick={event => {
+  if (link?.kind === 'document' && navigate) return <a href={href} data-link-key={linkKey} onClick={event => {
     event.preventDefault()
     navigate(link.key, link.anchor)
   }} onAuxClick={event => event.preventDefault()}>{children}</a>
@@ -38,7 +38,9 @@ function renderText(text: string): ReactNode {
     <Fragment key={index}>{index > 0 && <br />}{line}</Fragment>)
 }
 
-export function renderInline(nodes: InlineNode<boolean>[], reference?: (node: InlineReferenceNode) => ReactNode): ReactNode {
+export function renderInline(nodes: InlineNode<boolean>[], reference?: (node: InlineReferenceNode) => ReactNode,
+  inspectable = false): ReactNode {
+  const nested = (children: InlineNode<boolean>[]) => renderInline(children, undefined, inspectable)
   return nodes.map((node, index) => {
     switch (node.type) {
       case 'inline_function': return <BodyFunction key={node.key} region={node} />
@@ -46,19 +48,19 @@ export function renderInline(nodes: InlineNode<boolean>[], reference?: (node: In
       case 'inline_image': return <DocumentImage key={node.key ?? index} settings={node} inline />
       case 'text': return <Fragment key={index}>{renderText(node.text)}</Fragment>
       case 'code': return <code key={index}>{renderText(node.text)}</code>
-      case 'strong': return <strong key={index}>{renderInline(node.children)}</strong>
-      case 'emphasis': return <em key={index}>{renderInline(node.children)}</em>
-      case 'italic': return <i key={index}>{renderInline(node.children)}</i>
-      case 'small': return <small key={index}>{renderInline(node.children)}</small>
-      case 'strike': return <s key={index}>{renderInline(node.children)}</s>
-      case 'ruby': return <ruby key={index}>{renderInline(node.children)}<rt>{node.reading}</rt></ruby>
+      case 'strong': return <strong key={index}>{nested(node.children)}</strong>
+      case 'emphasis': return <em key={index}>{nested(node.children)}</em>
+      case 'italic': return <i key={index}>{nested(node.children)}</i>
+      case 'small': return <small key={index}>{nested(node.children)}</small>
+      case 'strike': return <s key={index}>{nested(node.children)}</s>
+      case 'ruby': return <ruby key={index}>{nested(node.children)}<rt>{node.reading}</rt></ruby>
       case 'text_color': return <span key={index} data-text-color={node.color} style={{ color: node.color }}>
-        {renderInline(node.children)}
+        {nested(node.children)}
       </span>
       case 'background_color': return <span key={index} data-background-color={node.color} style={{ backgroundColor: node.color }}>
-        {renderInline(node.children)}
+        {nested(node.children)}
       </span>
-      case 'link': return <InlineLink key={index} href={node.href}>{renderInline(node.children)}</InlineLink>
+      case 'link': return <InlineLink key={index} href={node.href} linkKey={inspectable ? node.key : undefined}>{nested(node.children)}</InlineLink>
     }
   })
 }
@@ -106,14 +108,14 @@ function Table({ node, root }: { node: Extract<BlockNode<boolean>, { type: 'tabl
         if (cell.type === 'table_cell' && isTableHeader(position, row, col)) {
           return <th key={col} id={headerId(row, col)} {...spans} scope={position === 'first_row' ? 'col' : 'row'}
             data-source-key={root?.inspectable ? cell.key : undefined}>
-            {renderInline(cell.children, root?.reference)}
+            {renderInline(cell.children, root?.reference, root?.inspectable)}
           </th>
         }
         const header = headerAt(layout, position, row, col)
         return <td key={col} {...spans} headers={header && headerId(header.row, header.col)}
           data-source-key={root?.inspectable && cell.type === 'table_cell' ? cell.key : undefined}
           data-anchor={root?.inspectable && cell.type === 'function_cell' ? cell.key : undefined}>
-          {cell.type === 'function_cell' ? <CalculatedCell cellKey={cell.key} /> : renderInline(cell.children, root?.reference)}
+          {cell.type === 'function_cell' ? <CalculatedCell cellKey={cell.key} /> : renderInline(cell.children, root?.reference, root?.inspectable)}
         </td>
       })}
     </tr>
@@ -157,7 +159,7 @@ function renderBlock(node: BlockNode<boolean>, root?: Root): ReactNode {
         </section>
       )
     }
-    case 'paragraph': return <p data-source-key={root?.inspectable ? node.key : undefined}>{renderInline(node.children, root?.reference)}</p>
+    case 'paragraph': return <p data-source-key={root?.inspectable ? node.key : undefined}>{renderInline(node.children, root?.reference, root?.inspectable)}</p>
     case 'image': return <DocumentImage settings={node} />
     case 'code_block': return <CodeBlock language={node.language} text={node.text} />
     case 'horizontal_rule': return <hr />
