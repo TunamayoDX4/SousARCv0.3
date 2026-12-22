@@ -209,9 +209,11 @@ fn text(fields: &Value) -> Cow<'_, str> {
         }
       }
       Value::Object(map) => {
-        // Block and inline references carry only the authored spec.
+        // Both reference nodes and formula inputs carry the authored spec.
         // Include it even when the surrounding paragraph is unchanged.
-        if let Some(spec) = map.get("ref") {
+        if let Some(spec) =
+          map.get("ref").or_else(|| map.get("input"))
+        {
           append(&Value::String(spec.to_string()), output);
         }
         for name in [

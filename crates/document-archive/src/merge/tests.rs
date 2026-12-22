@@ -778,3 +778,56 @@ fn merge_named_results_as_source_and_keep_export_identity() {
   );
   assert!(!summary.contains("Beryl"));
 }
+
+#[test]
+fn changing_only_a_formula_input_shows_both_choices() {
+  let base = edit(empty(), |v| {
+    *v = serde_json::from_str(include_str!(
+      "../../../ssdf/tests/fixtures/direct-inputs.json"
+    ))
+    .unwrap();
+  });
+  for (key, pointer, left, right) in [
+    (
+      "line000000A",
+      "/0/children/1/outputs/0/formula/input/export_id",
+      EXPORT_A,
+      EXPORT_B,
+    ),
+    (
+      "scores0000A",
+      "/1/body/rows/0/cols/0/formula/input/target/key",
+      "Cell000013A",
+      "Cell000014A",
+    ),
+    (
+      "region0001A",
+      "/2/outputs/0/formula/input/target/key",
+      "people0001A",
+      "people0002A",
+    ),
+  ] {
+    let change = |id: &str| {
+      edit(base.clone(), |v| {
+        *v["doc-root"]["children"]
+          .pointer_mut(pointer)
+          .unwrap() = json!(id);
+      })
+    };
+    let conflict = manual(
+      &base,
+      &change(left),
+      &change(right),
+      &format!("block:{key}"),
+    );
+    for (exclude, id) in [("insert", left), ("delete", right)] {
+      let side: String = conflict
+        .diff
+        .iter()
+        .filter(|part| part.kind != exclude)
+        .map(|part| part.text.as_str())
+        .collect();
+      assert!(side.contains(id), "{key}: {side}");
+    }
+  }
+}

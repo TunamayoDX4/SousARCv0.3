@@ -1,3 +1,4 @@
+import { hasExternalFormulaInputs } from '../functions/values.ts'
 import { useFormulaResults } from '../functions/useFormulaResults.ts'
 import { ReferenceProvider, ReferenceView } from '../references/ReferenceView.tsx'
 import { DocumentBlocks } from './DocumentBlocks.tsx'
@@ -22,11 +23,13 @@ export function DocumentContent(props: Props) {
 }
 
 function Content({ body, tabId, previewBlocks, onDocumentLink, archivePreview }: Props) {
-  const evaluation = useFormulaResults(body)
+  const showSources = archivePreview && hasExternalFormulaInputs(body)
+  const evaluation = useFormulaResults(showSources ? undefined : body)
   return <div className="reader-content">
+    {showSources && <p>外部入力を含むため、式を表示しています。適用後に参照先を確認して計算します。</p>}
     <DocumentBlocks blocks={previewBlocks ?? [body['doc-root']]}
       root={{ tabId, inspectable: !previewBlocks && !archivePreview,
         reference: node => <ReferenceView node={node} preview={!!previewBlocks} /> }}
-      evaluation={evaluation} onDocumentLink={onDocumentLink} archivePreview={archivePreview} />
+      evaluation={showSources ? 'source' : evaluation} onDocumentLink={onDocumentLink} archivePreview={archivePreview} />
   </div>
 }
