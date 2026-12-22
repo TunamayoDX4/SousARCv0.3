@@ -42,11 +42,13 @@ pub(super) type Tables<'a> = HashMap<NodeKey, Grid<'a>>;
 /// another snapshot must resolve its exports in that snapshot's namespace.
 pub(super) fn select<'g, 'a>(
   tables: &'g Tables<'a>,
-  current: NodeKey,
+  current: Option<Slot<'_>>,
   table: TableRef,
 ) -> Check<&'g Grid<'a>> {
   let key = match table {
-    TableRef::Current => current,
+    TableRef::Current => {
+      current.expect("typed cell context").table
+    }
     TableRef::Local(key) => key,
   };
   tables.get(&key).ok_or("参照先の表がありません")
@@ -432,7 +434,7 @@ impl<'a> Grid<'a> {
 
   pub fn resolve(
     &self,
-    from: Slot<'a>,
+    from: Option<Slot<'a>>,
     reference: Reference,
     operands: &mut Vec<Value<'a>>,
     budget: &mut Budget,
@@ -463,6 +465,7 @@ impl<'a> Grid<'a> {
         self.data(row, col, budget)
       }
       Reference::Offset => {
+        let from = from.expect("typed cell context");
         debug_assert_eq!(self.key, from.table);
         let dr =
           operands.pop().expect("typed offset").integer()?;

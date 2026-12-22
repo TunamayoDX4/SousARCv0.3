@@ -1,5 +1,6 @@
 //! Persist authored identities and expressions, never their computed values.
 use super::*;
+use unicode_normalization::UnicodeNormalization;
 
 #[derive(
   Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
@@ -47,6 +48,14 @@ pub(super) enum OutputKind {
   Blocks,
 }
 
+fn validate_name(name: &str) -> Result<()> {
+  ensure!(
+    nonblank_line(name) && name.chars().count() <= 128,
+    "invalid function name"
+  );
+  Ok(())
+}
+
 impl FunctionRegion {
   pub(super) fn validate(&self, inline: bool) -> Result<()> {
     ensure!(
@@ -54,12 +63,28 @@ impl FunctionRegion {
         .contains(&self.outputs.len()),
       "invalid function output count"
     );
+    if let Some(name) = &self.name {
+      validate_name(name)?;
+    }
+    let mut names = HashSet::new();
     for output in &self.outputs {
+      if let Some(name) = &output.name {
+        validate_name(name)?;
+        ensure!(
+          names.insert(name.trim().nfc().collect::<String>()),
+          "duplicate function output name"
+        );
+      } else {
+        ensure!(
+          self.outputs.len() == 1,
+          "multiple function outputs require names"
+        );
+      }
       ensure!(
         !inline || output.kind != OutputKind::Blocks,
         "inline function cannot return blocks"
       );
-      output.formula.validate(14)?;
+      output.formula.validate_output(inline, output.kind)?;
     }
     Ok(())
   }

@@ -1,7 +1,7 @@
 //! Compile a single closed expression to a small, typed, postfix program.
-//! Only cell dependencies recurse at run time. A long chain of arithmetic
+//! Only formula dependencies recurse at run time. A long chain of arithmetic
 //! operations uses the operand stack, not the native or WebAssembly stack.
-use super::{Issue, NodeKey};
+use super::{Issue, Kind, NodeKey};
 
 mod tables;
 
@@ -56,10 +56,16 @@ pub(super) struct Lookup {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Kind {
-  Number,
-  Text,
+pub(super) enum Placement {
+  Cell,
   Inline,
+  Block,
+}
+
+impl Placement {
+  pub fn body(inline: bool) -> Self {
+    if inline { Self::Inline } else { Self::Block }
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -83,6 +89,8 @@ pub(super) enum Op {
     fallback: usize,
   },
   Aggregate(TableRef, Area, Stat),
+  Result(NodeKey, NodeKey, Kind),
+  List(TableRef),
   Sign(bool),
   Binary(char),
 }
@@ -96,23 +104,30 @@ pub(super) struct Instruction {
 pub(super) struct Program {
   pub instructions: Vec<Instruction>,
   pub tokens: usize,
+  pub kind: Kind,
 }
 
 impl Program {
   pub fn language_version(&self) -> u8 {
-    if self.instructions.iter().any(|i| {
-      matches!(i.op, Op::Lookup { .. } | Op::Aggregate(..))
-    }) {
-      2
-    } else {
-      1
-    }
+    self
+      .instructions
+      .iter()
+      .map(|i| match i.op {
+        Op::Result(..) | Op::List(_) => 3,
+        Op::Lookup { .. } | Op::Aggregate(..) => 2,
+        _ => 1,
+      })
+      .max()
+      .unwrap_or(1)
   }
 }
 
 type Result<T> = std::result::Result<T, Issue>;
 
-pub(super) fn parse(source: &str) -> Result<Program> {
+pub(super) fn parse(
+  source: &str,
+  placement: Placement,
+) -> Result<Program> {
   if source.len() > MAX_SOURCE {
     return Err(Issue::new(
       0,
@@ -121,6 +136,7 @@ pub(super) fn parse(source: &str) -> Result<Program> {
     ));
   }
   let mut p = Parser {
+    placement,
     source,
     pos: 0,
     depth: 0,
@@ -130,11 +146,19 @@ pub(super) fn parse(source: &str) -> Result<Program> {
   if p.peek() == Some('=') {
     return Err(p.issue("先頭の = は不要です"));
   }
-  p.expression(0)?;
+  let kind = p.expression(0)?;
   if p.peek().is_some() {
     return Err(p.issue("式の末尾に余分な文字があります"));
   }
+  if kind == Kind::Blocks && placement != Placement::Block {
+    return Err(Issue::new(
+      0,
+      source.len(),
+      "ブロック列はブロック関数でのみ使えます",
+    ));
+  }
   Ok(Program {
+    kind,
     instructions: p.instructions,
     tokens: p.tokens,
   })
@@ -158,6 +182,7 @@ pub(super) fn decimal(text: &str) -> Option<f64> {
 }
 
 struct Parser<'s> {
+  placement: Placement,
   source: &'s str,
   pos: usize,
   depth: usize,
@@ -365,11 +390,25 @@ impl<'s> Parser<'s> {
     Ok(kind)
   }
 
+  fn require_cell(&self, start: usize) -> Result<()> {
+    if self.placement != Placement::Cell {
+      return Err(Issue::new(
+        start,
+        self.pos,
+        "本文関数では基準セルを使えません",
+      ));
+    }
+    Ok(())
+  }
+
   fn table(&mut self) -> Result<TableRef> {
     self.peek();
     let start = self.pos;
     match self.name()? {
-      "self" => Ok(TableRef::Current),
+      "self" => {
+        self.require_cell(start)?;
+        Ok(TableRef::Current)
+      }
       "table" => {
         self.expect('(')?;
         let text = self.string()?;
@@ -417,6 +456,8 @@ impl<'s> Parser<'s> {
       Axis::Column
     };
     let reference = match name {
+      "result" => return self.result(start),
+      "list_of" => return self.list_of(start),
       "lookup_row" | "lookup_column" => {
         return self.lookup(start, name);
       }
@@ -426,6 +467,7 @@ impl<'s> Parser<'s> {
         return self.aggregate(start, name);
       }
       "row_index" | "column_index" => {
+        self.require_cell(start)?;
         self.expect('(')?;
         self.expect(')')?;
         self.emit(start, Op::Index(axis))?;
@@ -455,6 +497,7 @@ impl<'s> Parser<'s> {
         Reference::Absolute(table)
       }
       "cell_offset" => {
+        self.require_cell(start)?;
         self.expect('(')?;
         self.coordinate(false)?;
         self.expect(',')?;
@@ -478,6 +521,44 @@ impl<'s> Parser<'s> {
     };
     let kind = self.extraction()?;
     self.emit(start, Op::Read(reference, kind))?;
+    Ok(kind)
+  }
+
+  fn result_key(&mut self) -> Result<NodeKey> {
+    self.peek();
+    let start = self.pos;
+    NodeKey::try_from(self.string()?).map_err(|_| {
+      Issue::new(
+        start,
+        self.pos,
+        "領域または出力のキーが不正です",
+      )
+    })
+  }
+
+  fn result(&mut self, start: usize) -> Result<Kind> {
+    self.expect('(')?;
+    let region = self.result_key()?;
+    self.expect(',')?;
+    let output = self.result_key()?;
+    self.expect(',')?;
+    self.peek();
+    let at = self.pos;
+    let kind = match self.string()?.as_str() {
+      "number" => Kind::Number,
+      "text" => Kind::Text,
+      "inline" => Kind::Inline,
+      "blocks" => Kind::Blocks,
+      _ => {
+        return Err(Issue::new(
+          at,
+          self.pos,
+          "出力の型が不正です",
+        ));
+      }
+    };
+    self.expect(')')?;
+    self.emit(start, Op::Result(region, output, kind))?;
     Ok(kind)
   }
 

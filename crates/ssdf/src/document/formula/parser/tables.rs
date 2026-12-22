@@ -53,6 +53,33 @@ impl Parser<'_> {
     Ok(Kind::Number)
   }
 
+  pub(super) fn list_of(
+    &mut self,
+    start: usize,
+  ) -> Result<Kind> {
+    self.expect('(')?;
+    let table = self.nested_call(|p| {
+      p.peek();
+      let at = p.pos;
+      if p.name()? != "column" {
+        return Err(Issue::new(
+          at,
+          p.pos,
+          "箇条書きには column で列を指定してください",
+        ));
+      }
+      p.expect('(')?;
+      let table = p.table()?;
+      p.expect(',')?;
+      p.coordinate(true)?;
+      p.expect(')')?;
+      Ok(table)
+    })?;
+    self.expect(')')?;
+    self.emit(start, Op::List(table))?;
+    Ok(Kind::Blocks)
+  }
+
   pub(super) fn lookup(
     &mut self,
     start: usize,
