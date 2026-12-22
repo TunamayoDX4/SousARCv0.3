@@ -1,5 +1,17 @@
 # Orca Run 台帳
 
+<a id="anchor-navigation"></a>
+## 見出しリンクと部分参照の移動（2026年12月22日）
+
+Run `run_be48c1547671`。親で[通常リンク、原文、挿入位置の区別](document-links.md#移動)とタブへの受け渡しを決め、両担当を共通の基点 `1203b56a5b12987744ad55697343466e55e3061d` から起動した。ローカルの別 Worktree・別スレッドで実行し、両方とも指定と実効は `codex`、`gpt-6.2-sol`、`high` で一致した。
+
+| 担当と受入条件 | 子 Worktree | Task ／ Dispatch | 受入コミット | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| 編集中の原文と表示位置の照合。通常リンクで段落を開かず、選択・履歴を維持 | `anchor-editor-be48` | `task_ec879f00038b` ／ `ctx_5c08dfaf4d3b` | `5d68832419ddcda65c2072f0dc0808a565f632bd` | `df49451492f79f31c3c870541954d408002790d5` |
+| 閲覧中の要素の探索。該当する節・表が消えていれば通知し、検査の位置を別に照合 | `anchor-reader-be48` | `task_b0b1433de698` ／ `ctx_8f890d0789c4` | `ce45b8d7025864962e7861682d92f5d4ef24aee4` | `cb7b1ab422b39ebb96ba8affff7fb6b66d7ddae3` |
+
+閲覧担当からの照会を受け、見出し・表の検索は通常リンクと同じ移動先として扱い、本文検索・参照挿入位置・検査には通常リンクの消失通知を出さない方針を確認した。親は同じキーへの[画面試験](../../web/tests/e2e/reference-partial.spec.ts#L451)、通知文と既存試験の照合、コード地図の再生成を担当。[統合版の検証結果](verification.md#anchor-navigation)。
+
 <a id="reference-audit"></a>
 ## 部分参照の再検査と修正（2026年12月21日）
 

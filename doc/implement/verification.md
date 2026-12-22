@@ -1,5 +1,49 @@
 # Web版の検証結果
 
+<a id="anchor-navigation"></a>
+## 見出しリンクと参照元への移動（2026年12月22日）
+
+[操作ガイド](document-links.md#移動) ・ [修正前の再現手順](../research/v02-to-v03/verification.md#消した見出しへの移動) ・ [Orca の分担と取込版](orca.md#anchor-navigation)
+
+見出しを段落に戻すと、元のキーが段落に残る。部分参照のために段落やセルも探索していたため、古い見出しリンクがその段落に一致し、見出しの消失を通知できなかった。[移動の目的と戻り先](../../web/src/reader/documentLink.ts#L4)を分け、[閲覧](../../web/src/reader/readerAnchors.ts#L5)と[編集中の下書き](../../web/src/editor/blockFrames.ts#L264)で目的に合う要素を照合する。SSDF、保存済みのキー、URL 形式は変更していない。
+
+### 同じキーを使った回帰試験
+
+移動要求の受け渡しだけを変更した `1203b56` で、以下の3件とも Fjall で消失通知が出ないことを確認した。修正後は Fjall と PostgreSQL の両方で成功した。
+
+| 操作 | 修正後の結果 |
+| --- | --- |
+| [編集中に見出しを消し、同じ URL を開く](../../web/tests/e2e/link-guards.spec.ts#L94) | 見出しや表が見つからないことを通知する。元に戻すと通知が消え、再読み込み後も見出しに移動できる |
+| [旧 URL と輸入した文中のリンクを閲覧する](../../web/tests/e2e/reference-partial.spec.ts#L451) | どちらも通知を出し、段落の折りたたみを閉じたままにする。挿入位置に戻り、「元を開く」を選ぶと同じキーの段落を表示する |
+| [参照元の編集タブがすでに開いている状態で移動する](../../web/tests/e2e/reference-partial.spec.ts#L479) | 通常リンクは下書きで見出しの消失を通知し、「元を開く」では該当する段落を展開する |
+
+### 検証範囲と再実行
+
+一時ディレクトリで `dev-build` と `verify` が成功し、Web と両サーバーの版はすべて `45b4cea25e98b4cb4fa9fa00d6bcb008eda31ecc` と一致した。稼働環境への配備は行っていない。
+
+- Web の型検査と試験コードの型検査が成功し、単体試験は **744件** 成功、スキップなし。
+- リンク、目次、部分参照、検索、健全性検査などの画面試験は **78件** 成功（Fjall 39件、PostgreSQL 39件）。
+- 追加の画面試験は Fjall 設定で **32件** 成功。下書き復元とタグ検索では、修正前の `9a6db68` から試験用の WASM 代替処理に `rangeBasis` がなく編集画面を読み込めなかった。`f5ab444` で[通信データの変換だけを差し替える](../../web/tests/e2e/reader-fixture.ts)ようにし、同じ製品ビルドを使用して再確認した。画面試験の計 **110件** に途中中断分や個別の再実行は含めていない。
+
+リポジトリのルートで実行する。試験専用の PostgreSQL 接続先を `SOUSARC_TEST_DATABASE_URL` に設定し、Chromium、Firefox、WebKit を用意する。
+
+```sh
+export SOUSARC_ROOT_DIR="$(mktemp -d)/build"
+cargo xtask dev-build --dest "$SOUSARC_ROOT_DIR"
+cargo xtask verify --dest "$SOUSARC_ROOT_DIR"
+npm --prefix web run typecheck:test
+(cd web && node --test --test-concurrency=3 tests/*.test.ts)
+npm --prefix web run test:e2e -- --fully-parallel --workers=4 \
+  link-guards.spec.ts link-picker.spec.ts reference-partial.spec.ts \
+  document-references.spec.ts reference-editor.spec.ts v7-editor.spec.ts:108
+npm --prefix web run test:e2e -- --project=fjall --workers=1 --timeout=65000 \
+  document-links.spec.ts editor-tag-search.spec.ts reader-actions.spec.ts \
+  link-window.spec.ts link-paste.spec.ts reference-lifecycle.spec.ts \
+  reference-picker.spec.ts reference-conflict.spec.ts
+```
+
+`graphify update .` 後に変更した Web の22ファイルすべてが地図に含まれ、参照先のない辺は0件。ルートの `Cargo.toml` は仮想ワークスペースのため、引き続きノードが抽出されない。画面でどの要素が開くかは上記の操作試験で確認した。
+
 <a id="reference-audit"></a>
 ## 部分参照の再検査と配備（2026年12月21日）
 
@@ -17,7 +61,7 @@
 | 表の行や一部の列を抜粋 | 表示用のキーと原文のキーが一致すると循環扱いになった。9列目のエラーが出たり、別の段落が欠けたりした | [原文のキーで循環を判定](../../crates/ssdf/src/document/resolution/project.rs#L464)。[表示対象の行と列](../../crates/ssdf/src/document/resolution/snippet.rs#L19)を参照探索と表示で共用。表示する式が範囲外の入力を読む場合も確認 |
 | 輸出種別の変更、複数の入力の計算失敗 | 挿入できない種類に変更した先の依存文書まで取得し、異なる計算エラーが同じ理由になった | [挿入先と輸出の種類を照合](../../crates/ssdf/src/document/resolution.rs#L386)。[入力ごとに元のエラーを保持](../../crates/ssdf/src/document/resolution/inline.rs#L78) |
 | [版照合に HTTP 409 を返す](../../web/tests/e2e/reference-partial.spec.ts#L367) | 無関係な `6 * 7` まで計算エラーになった | [古い値を破棄して原文で再計算](../../web/src/functions/useFormulaResults.ts#L58)。独立した式は42を表示し、参照に依存する式は再取得後に73へ復帰。単一セルの試算では失敗を表示 |
-| [再起動後の閲覧](../../web/tests/e2e/reference-partial.spec.ts#L340)と[編集画面の参照タブ](../../web/tests/e2e/reference-partial.spec.ts#L386)から「元を開く」 | 折りたたみ内の元段落や通常セルが画面に入らなかった | [範囲の親キー](../../crates/ssdf/src/document/resolution/inline.rs#L284)を閲覧と[編集](../../web/src/editor/RichTextEditor.tsx#L165)で利用。セル全体は表、旧形式は節や表への移動を維持 |
+| [再起動後の閲覧](../../web/tests/e2e/reference-partial.spec.ts#L340)と[編集画面の参照タブ](../../web/tests/e2e/reference-partial.spec.ts#L386)から「元を開く」 | 折りたたみ内の元段落や通常セルが画面に入らなかった | [範囲の親キー](../../crates/ssdf/src/document/resolution/inline.rs#L284)を閲覧と[編集](../../web/src/editor/RichTextEditor.tsx#L170)で利用。セル全体は表、旧形式は節や表への移動を維持 |
 | 日本語の間に装飾した「24」を輸入、取消線のセルを連続挿入、色付き太字を出力 | Markdown や annotated で装飾記号が露出した | [記号が衝突する境界だけ既存の HTML 表現を使用](../../crates/ssdf/src/document/external/render.rs#L140)。[再描画した装飾、検索の挿入キーと出典](../../crates/ssdf/tests/linked_projection.rs#L242)を確認 |
 | 転送時に手元の原文を保持、または複製した文書を元の UUID に戻す | 同梱元で失効していた取寄が以前の原文に再接続した | [同梱元と反映予定の本文を照合](../../crates/documents/src/mutations/portable/preview/ranges.rs#L57)し、[該当する取寄だけを再選択に戻す](../../crates/ssdf/src/document.rs#L1109)。[置換・マージ・複製](../../crates/documents/src/tests_portable/body.rs#L501)でプレビューと保存結果が一致 |
 

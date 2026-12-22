@@ -4,6 +4,8 @@
 
 ## 部分参照の追加後
 
+**追記（2026年12月22日）**　以下の節リンクの失敗は[閲覧と編集の移動先を区別して解消](../../implement/verification.md#anchor-navigation)した。下表の試験件数と結果は12月21日時点の記録。
+
 2026年12月21日、v0.3 `02f038906b079ab05d17bd7718a2d6b02fb8da36` と v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` を照合した。[C1・C2 と D1〜D4](remaining.md#部分参照実装後の状況)を確認した一方、**見出しを段落に戻した後の通常リンクで、既存の画面試験が失敗した**。実装時の[再検査・配備記録](../../implement/verification.md#reference-audit)とは試験の選び方が異なる。今回は稼働中の環境や利用者の文書を使わず、専用のローカル環境で検査した。
 
 | 今回実行した既存試験 | 成功 | 失敗 | 対象 |
@@ -41,7 +43,7 @@ v0.3 では同じ Book の読める2文書を使う。利用文書には「前�
 | `55586cfdebbf24123bbaf04efa6f3d1e7a9a3c79`（部分参照から段落・通常セルへ移動する変更） | Fjall で通知の検査に失敗 |
 | `02f0389`（今回の調査版） | Fjall と PostgreSQL で同じ失敗。部分参照から[元段落](../../../web/tests/e2e/reference-partial.spec.ts#L340)と[元セル](../../../web/tests/e2e/reference-partial.spec.ts#L386)を開く試験は成功 |
 
-[空の見出しからの変換](../../../web/src/editor/editorInput.ts#L94)では、[節アンカーを段落キーに引き継ぐ](../../../web/src/editor/commands.ts#L122)。[編集時の探索](../../../web/src/editor/blockFrames.ts#L263)がその段落の位置を返し、[通常のリンク移動](../../../web/src/editor/RichTextEditor.tsx#L204)も[該当する要素へスクロール](../../../web/src/editor/editorAnchors.ts#L15)する。閲覧側でも[節や表のほかに原文キーを探索](../../../web/src/reader/readerAnchors.ts#L3)する。Graphify の `backspace → paragraphCommand` と `RichTextEditor → revealEditorAnchor` は EXTRACTED。画面でどの要素へ移動するかは上の試験で確認した。[両方を保つ修正案](remaining.md#通常リンクの移動と一括点検)
+[空の見出しからの変換](../../../web/src/editor/editorInput.ts#L94)では、[節アンカーを段落キーに引き継ぐ](../../../web/src/editor/commands.ts#L122)。`02f0389` の編集画面は通常のリンク移動でもその段落の位置を返し、閲覧画面も節や表のほかに原文キーを探索した。当時の Graphify の `backspace → paragraphCommand` と `RichTextEditor → revealEditorAnchor` は EXTRACTED。画面でどの要素へ移動するかは上の試験で確認した。[現在の移動先と残る一括点検](remaining.md#通常リンクの移動と一括点検)
 
 ### 別文書の値を検索条件にする
 
@@ -446,7 +448,7 @@ v0.2 の大規模マージのメモリ計測と v0.3 の実辞書2種を必要�
 
 | 対象 | 加える変更と確認方法 | 期待する結果 |
 | --- | --- | --- |
-| 通常の節リンク | 節を段落化し、同じ URL と未使用のキーを開く。Undo で戻す | [既存の失敗](#消した見出しへの移動)を解消し、部分参照からは引き続き元の段落を開ける |
+| 通常の節リンク | 節を段落化し、同じ URL と未使用のキーを開く。Undo で戻す | [修正後の試験](../../implement/verification.md#anchor-navigation)で消失通知と復帰を確認。部分参照からは引き続き元の段落を開ける |
 | C3　通常リンクの一括点検 | 同じ宛先のアンカー切れを2か所に置く。片方だけ修復し、別の対象の閲覧権を外す | 編集先を取り違えず、読める範囲の検出は1件に減る。読めない宛先は未確認 |
 | A3　正規表現 | 旧パターンを集め、構文不一致、空文字、長い共通部分、処理上限を試す | 利用できる条件を明記し、対応範囲では Rust と WASM の結果と制限をそろえる |
 | A4　行名を指定する列検索 | 旧例の行順を入れ替え、重複名、存在しない名前、先頭列での一致も試す | 先頭行見出しのまま通常は18。重複・消失は代替式へ進めない。補助列を作らず既存の集計結果も保つ |
