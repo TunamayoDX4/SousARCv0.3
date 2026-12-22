@@ -1116,6 +1116,34 @@ fn library_receipt_inputs_keep_the_pre_description_wire_encoding()
 #[tokio::test]
 async fn subtree_copy_verifies_ranges_before_changing_document_ids()
  {
+  check_subtree_copy(editor::range_bodies).await
+}
+
+#[tokio::test]
+async fn subtree_copy_keeps_result_keys_and_retargets_only_the_import()
+ {
+  check_subtree_copy(|_, source_key| {
+    let mut source: Value = serde_json::from_str(include_str!(
+      "../../ssdf/tests/fixtures/body-functions.json"
+    )).unwrap();
+    let mut consumer: Value = serde_json::from_str(include_str!(
+      "../../ssdf/tests/fixtures/linked-inputs.json"
+    )).unwrap();
+    let blocks = &mut consumer["doc-root"]["children"];
+    for path in ["/0/children/1/ref", "/1/body/rows/0/cols/0/children/0/ref"] {
+      blocks.pointer_mut(path).unwrap()["document"] = json!(source_key);
+    }
+    source["metadata"] = json!({"exports":[{
+      "id":blocks[0]["children"][1]["ref"]["export_id"],"name":"合計",
+      "target":{"kind":"result","region":"region0001A","output":"output0001A"}
+    }]});
+    (consumer,source)
+  }).await;
+}
+
+async fn check_subtree_copy(
+  bodies: impl Fn(&str, &str) -> (Value, Value),
+) {
   let store: SharedStore = Arc::new(Memory::default());
   let owner = user("writer");
   seed_sprites(&store, &owner, MAX_BYTES).await.unwrap();
@@ -1125,7 +1153,7 @@ async fn subtree_copy_verifies_ranges_before_changing_document_ids()
   let original = |key| {
     initial.entries.iter().find(|e| e.key == key).unwrap()
   };
-  let (consumer, source) = editor::range_bodies(CULTURE, MONEY);
+  let (consumer, source) = bodies(CULTURE, MONEY);
   for (key, body) in [(CULTURE, &consumer), (MONEY, &source)] {
     let response = post(&app, &format!("/documents/{key}/edit"), Some(&owner),
       &json!({"request_id":key,"base_revision":"0","body":body})).await;
@@ -1148,11 +1176,14 @@ async fn subtree_copy_verifies_ranges_before_changing_document_ids()
         && e.title == original(MONEY).title
     })
     .unwrap();
-  let (expected, _) =
-    editor::range_bodies(&copied.key, &money.key);
-  for (key, body) in
-    [(CULTURE, consumer), (copied.key.as_str(), expected)]
-  {
+  let (expected, copied_source) =
+    bodies(&copied.key, &money.key);
+  for (key, body) in [
+    (CULTURE, consumer),
+    (copied.key.as_str(), expected),
+    (MONEY, source),
+    (money.key.as_str(), copied_source),
+  ] {
     let snapshot: EditSnapshot<Document> = msgpack(
       get(
         &app,

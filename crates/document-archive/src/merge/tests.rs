@@ -730,3 +730,51 @@ fn v13_conflicts_distinguish_inline_imports_without_resolving_them()
   );
   assert!(!conflict.diff.is_empty());
 }
+
+#[test]
+fn merge_named_results_as_source_and_keep_export_identity() {
+  let base = edit(empty(), |v| {
+    *v = serde_json::from_str(include_str!(
+      "../../../ssdf/tests/fixtures/body-functions.json"
+    ))
+    .unwrap();
+    v["metadata"] = json!({"exports":[{
+      "id": EXPORT_A, "name": "人物",
+      "target":{"kind":"result","region":"region0001A","output":"output0002A"}
+    }]});
+  });
+  let reorder = |v: &mut Value| {
+    let items = v["doc-root"]["children"][1]["outputs"]
+      .as_array_mut()
+      .unwrap();
+    items.reverse();
+    items[0]["name"] = json!("一覧");
+  };
+  let local = edit(base.clone(), reorder);
+  let incoming = edit(base.clone(), |v| {
+    v["doc-root"]["children"][0]["children"][1]["name"] =
+      json!("統計");
+    v["metadata"]["exports"][0]["name"] = json!("登場人物");
+  });
+  let (merged, conflicts) = resolve(
+    &baseline(&base).unwrap(),
+    &local,
+    &incoming,
+    &BTreeMap::new(),
+  )
+  .unwrap();
+  assert!(conflicts.is_empty());
+  assert_eq!(merged, edit(incoming, reorder));
+  let other = edit(base.clone(), |v| {
+    v["doc-root"]["children"][1]["outputs"][1]["formula"]["source"] =
+      json!("list_of(column(table(\"people0000A\"), \"年齢\"))");
+  });
+  let conflict =
+    manual(&base, &local, &other, "block:region0001A");
+  assert!(!conflict.diff.is_empty());
+  let summary = json!(conflict.diff).to_string();
+  assert!(
+    summary.contains("list_of") && summary.contains("一覧")
+  );
+  assert!(!summary.contains("Beryl"));
+}
