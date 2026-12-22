@@ -513,6 +513,7 @@ test('式に直接結び付けた入力を参照元から選び、関数セル�
 
 test('直接入力の輸出解除後に健全性から式を開き、元の指定を確認できる', async ({ page, library: _ }) => {
   const { source } = await seedDirectInputs(page)
+  await button(page, '新しいタブを開く').click()
   await open(page)
   await expect(ref(page, 'output0000A')).toHaveText('73')
   await expect(ref(page, 'result0000A').locator('strong')).toHaveText('24')

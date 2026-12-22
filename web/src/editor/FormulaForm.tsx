@@ -74,7 +74,7 @@ export function FormulaForm({ title, request, body, current, preview, source, se
             aria-invalid={!!error} placeholder={request ? '例　cell_offset(0, -1).number() * 2' : '例　1 + 2'}
             onChange={event => setSource(event.target.value)} />
         </label>
-        <FormulaInput key={current} {...external} block={block} blank={!source.trim()} insert={insert} />
+        <FormulaInput key={current} {...external} cell={!!request} block={block} blank={!source.trim()} insert={insert} />
         {names.length > 0 && <p className="formula-sample">使用中の出力　{names.join('、')}</p>}
         {request && <div className="formula-shortcuts">
           <span>このセル</span>

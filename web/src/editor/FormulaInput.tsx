@@ -17,8 +17,8 @@ export type InputProps = {
 const methods = { inner: '装飾付きの内容', text: '文字列', number: '数値', blocks: 'ブロック' }
 const expression = (method: string) => `selected().${method}()`
 
-function InputPicker({ external, context, block, blank, close, setExternal }: InputProps & {
-  block: boolean; blank: boolean; close: () => void
+function InputPicker({ external, context, cell, block, blank, close, setExternal }: InputProps & {
+  cell: boolean; block: boolean; blank: boolean; close: () => void
 }) {
   const references = useReferences()
   const [kind, setKind] = useState<Input['kind']>(external?.kind ?? 'import')
@@ -37,7 +37,7 @@ function InputPicker({ external, context, block, blank, close, setExternal }: In
     return () => { current.current = undefined }
   }, [token])
   async function confirm() {
-    if (!selected || checking || composing.current) return
+    if (!selected || checking || composing.current || (cell && !inline)) return
     setChecking(true)
     const verified = await source.verify()
     setChecking(false)
@@ -81,14 +81,14 @@ function InputPicker({ external, context, block, blank, close, setExternal }: In
       </div>
       <div className="reference-dialog-actions">
         <button type="button" onClick={close}>キャンセル</button>
-        <button type="button" disabled={!blocks || checking} onClick={() => void confirm()}>この入力を使う</button>
+        <button type="button" disabled={!blocks || checking || (cell && !inline)} onClick={() => void confirm()}>この入力を使う</button>
       </div>
     </div>
   </WindowWidget>
 }
 
 export function FormulaInput({ insert, block, blank, ...props }: InputProps & {
-  insert: (snippet: string) => void; block: boolean; blank: boolean
+  insert: (snippet: string) => void; cell: boolean; block: boolean; blank: boolean
 }) {
   const { external, setExternal } = props
   const [open, setOpen] = useState(false)

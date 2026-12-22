@@ -1,6 +1,7 @@
 import type { CellFormula, FunctionOutput } from '../reader/types.ts'
 import { prepareBodyFunction, type BodyRequest } from './bodyFunctions.ts'
 import { trialFormula } from './functionCells.ts'
+import { inlineTarget } from './referencePickerModel.ts'
 import { regionIssue, type BodyFunction } from './functionRegion.ts'
 
 export type BodyDraft = {
@@ -13,6 +14,10 @@ export type BodyDraft = {
 // The editable source stays in draft.source. Only the trial definition
 // changes when a selection is attached, replaced or removed.
 export function withTrialInput(output: FunctionOutput, input: CellFormula['input']): FunctionOutput {
+  // A retrieval's target constrains the trial before any source is read.
+  if (input?.kind === 'retrieve' && !inlineTarget(input.target)) {
+    return { ...output, kind: 'blocks', formula: { language_version: 4, source: 'selected().blocks()', input } }
+  }
   return { ...output, kind: input ? 'inline' : 'number', formula: trialFormula(input) }
 }
 

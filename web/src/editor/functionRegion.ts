@@ -32,7 +32,7 @@ export function regionIssue(region: BodyFunction) {
   if (name !== undefined && !validName(name)) return '領域名は空白以外を含む1行、128文字以内で入力してください。'
   if (!Array.isArray(outputs) || !outputs.length || outputs.length > 32) return '出力は1〜32件にしてください。'
   if (region.type === 'inline_function' && (outputs.length !== 1 || outputs[0].kind === 'blocks')) {
-    return '複数の出力や箇条書きにはブロック関数を選んでください。'
+    return '複数の出力、箇条書き、表や節などの表示にはブロック関数を選んでください。'
   }
   const names = new Set<string>()
   const keys = new Set([region.key])

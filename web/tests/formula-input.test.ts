@@ -117,6 +117,8 @@ test('output switch, failed preview and block-to-inline conversion keep input an
   const [a, b] = request.original!.outputs
   const left = withTrialInput(a, imported)
   const right = withTrialInput(b, table)
+  assert.equal(right.kind, 'blocks')
+  assert.equal(right.formula.source, 'selected().blocks()')
   const region = { ...request.original!, outputs: [left, right] }
   const draft = { region, key: a.key, source, pending: new Map() }
   assert.equal(calculatedOutput(left, source, { failed: true }), undefined)
@@ -139,7 +141,8 @@ test('output switch, failed preview and block-to-inline conversion keep input an
   assert.deepEqual(functionRegions(docToBody(next.doc))[1].outputs.map(o => o.formula.input), [table, imported])
   assert.ok(run(next, undo).doc.eq(state.doc))
   const inline = prepareDraft(request, { ...region, type: 'inline_function', outputs: [list] }, list.key, new Map())
-  assert.deepEqual(functionRegions(inline.trial!.body).find(r => r.key === region.key)?.outputs, [right])
+  assert.equal(inline.trial, undefined)
+  assert.match(inline.issue!, /ブロック関数/)
   assert.equal(withTrialInput(list, undefined).formula.input, undefined)
 })
 
