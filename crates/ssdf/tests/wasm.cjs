@@ -471,7 +471,7 @@ for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.re
   assert.equal(read(`lookup_row(${table}, 0, "Beryl", 1, "regex").text()`).kind, 'error')
   for (const mutate of [
     b => { b.schema_version = 11 },
-    b => { b.schema_version = 14 },
+    b => { b.schema_version = 15 },
     b => { b['doc-root'].children[1].body.rows[0].cols[0].formula.language_version = 1 },
     b => { b['doc-root'].children[1].body.rows[0].cols[0].formula.language_version = 3 },
   ]) {
@@ -538,4 +538,57 @@ for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.re
   assert.throws(write)
   assert.throws(() => validate_draft_body(body))
 }
-console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links, images and SSDF v10–v13 calculations and references')
+{
+  const body = expected('writes/body-functions-body')
+  const values = expected('writes/body-functions-results')
+  assert.deepEqual(decode('document', wire('writes/body-functions-body')), body)
+  assert.deepEqual(validate_draft_body(body), body)
+  assert.deepEqual(evaluate_functions(body), values)
+  assert.equal(values.output0000A.text, '72')
+  assert.equal(values.totalCell0A.text, '73')
+  assert.equal(values.output0001A.text, '74')
+  assert.equal(values.output0002A.children[0].children.length, 3)
+  const write = () => encode_write('update', { ...expected('writes/body-functions-update'), body })
+  assert.deepEqual(Buffer.from(write()), wire('writes/body-functions-update'))
+  const [line, block, people, report] = body['doc-root'].children
+  const region = line.children[1]
+  const [output] = region.outputs
+  const reference = report.body.rows[0].cols[0].formula.source
+  assert.equal(preview_function(body, output.key, reference).results[output.key].kind, 'error')
+  assert.equal(preview_function(body, output.key, 'row_index()').results[output.key].kind, 'error')
+  assert.equal(preview_function(body, output.key, block.outputs[1].formula.source).results[output.key].kind, 'error')
+  const preview = preview_function(body, block.outputs[0].key, reference)
+  assert.equal(preview.languageVersion, 3)
+  assert.equal(preview.results.output0001A.text, '73')
+  assert.deepEqual(body, expected('writes/body-functions-body'))
+  region.name = '年齢統計'
+  output.name = '総和'
+  block.outputs.reverse()
+  people.body.rows[1].cols[1].children[0].children[0].text = '25'
+  assert.equal(evaluate_functions(body).output0001A.text, '75')
+  assert.ok(write().length)
+  output.key = 'newValue00A'
+  assert.equal(evaluate_functions(body).totalCell0A.kind, 'error')
+  output.key = 'output0000A'
+  assert.equal(evaluate_functions(body).totalCell0A.text, '74')
+  output.value = '73'
+  assert.throws(write)
+}
+
+{
+  // Only a paragraph, with no cell or table to trigger calculation.
+  const body = expected('writes/body-functions-body')
+  const [line] = body['doc-root'].children.splice(0)
+  body['doc-root'].children.push(line)
+  const [output] = line.children[1].outputs
+  output.formula = { language_version: 1, source: '1 + 2' }
+  assert.deepEqual(evaluate_functions(body), { [output.key]: { kind: 'number', text: '3' } })
+  const key = '01900123-4567-7000-8000-000000000001'
+  const session = ReferenceSession.calculation(key, body, output.key, '"太字"')
+  const preview = session.step([]).evaluation
+  session.free()
+  assert.deepEqual(preview.results[output.key], { kind: 'text', text: '太字' })
+  assert.equal(preview.languageVersion, 1)
+}
+
+console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links, images and SSDF v10–v14 calculations and references')

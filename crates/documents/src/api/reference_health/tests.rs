@@ -694,6 +694,41 @@ async fn limits_work_across_roots_and_counts_the_remaining_visible_documents()
 }
 
 #[tokio::test]
+async fn tracks_body_outputs_and_function_cells_individually_across_repairs()
+ {
+  let f = Fixture::new().await;
+  let mut data: Value = serde_json::from_str(include_str!(
+    "../../../../ssdf/tests/fixtures/body-functions.json"
+  ))
+  .unwrap();
+  let book = f.add("統計", Some(&data)).await;
+  let query = json!({"book":book});
+  assert_eq!(f.fetch(query.clone()).await["total"], 0);
+  let heading =
+    "/doc-root/children/2/body/rows/0/cols/1/children/0/text";
+  *data.pointer_mut(heading).unwrap() = json!("年齢（歳）");
+  f.save(book, "統計", data.clone(), 1).await;
+  let failed = f.fetch(query.clone()).await;
+  assert_eq!(failed["total"], 3, "{failed}");
+  assert_eq!(failed["unchecked"], 0);
+  for key in ["output0000A", "totalCell0A", "output0001A"] {
+    let item = failed["items"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .find(|item| item["key"] == key)
+      .unwrap();
+    assert_eq!(item["kind"], "formula");
+    assert_eq!(item["category"], "formula");
+    assert_eq!(item["anchor"], "AAAAAAAAAAE");
+    assert_eq!(item["source"]["cell"], key);
+  }
+  *data.pointer_mut(heading).unwrap() = json!("年齢");
+  f.save(book, "統計", data, 2).await;
+  assert_eq!(f.fetch(query).await["total"], 0);
+}
+
+#[tokio::test]
 async fn keeps_distinct_cells_at_one_insertion_and_caps_large_pages()
  {
   let f = Fixture::new().await;

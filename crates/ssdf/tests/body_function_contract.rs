@@ -1,0 +1,231 @@
+//! Cross-layer checks for persisted source, addressing, and calculated projections.
+use serde_json::{Value, json};
+use sousarc_ssdf::{
+  Document, external, pack,
+  reference::{Endpoint, Target},
+  resolution::Resolver,
+  searchable_nodes, unpack,
+};
+use uuid::Uuid;
+
+fn fixture() -> Value {
+  serde_json::from_str(include_str!(
+    "fixtures/body-functions.json"
+  ))
+  .unwrap()
+}
+
+fn load(body: &Value) -> Document {
+  let document: Document =
+    serde_json::from_value(body.clone()).unwrap();
+  let saved = pack(&document).unwrap();
+  let restored = unpack(&saved, 1 << 20).unwrap();
+  assert_eq!(serde_json::to_value(&restored).unwrap(), *body);
+  restored
+}
+
+#[test]
+fn definitions_survive_reorder_rename_edit_and_reopen() {
+  let mut data = fixture();
+  for age in ["24", "25"] {
+    let nodes = &mut data["doc-root"]["children"];
+    if age == "25" {
+      let owner = &mut nodes[0]["children"][1];
+      owner["name"] = json!("年齢統計");
+      owner["outputs"][0]["name"] = json!("総和");
+      nodes[1]["outputs"].as_array_mut().unwrap().reverse();
+    }
+    nodes[2]["body"]["rows"][1]["cols"][1]["children"][0]["children"]
+      [0]["text"] = json!(age);
+    let document = load(&data);
+    let values =
+      serde_json::to_value(document.evaluate_functions())
+        .unwrap();
+    let sum = age.parse::<u32>().unwrap() + 18 + 30;
+    for (key, value) in [
+      ("output0000A", sum),
+      ("totalCell0A", sum + 1),
+      ("output0001A", sum + 2),
+    ] {
+      assert_eq!(
+        values[key],
+        json!({"kind":"number","text":value.to_string()}),
+        "{key}"
+      );
+    }
+    assert_eq!(values["output0002A"]["kind"], "blocks");
+    let list = &values["output0002A"]["children"][0];
+    assert_eq!(list["type"], "list");
+    let names: Vec<_> = list["children"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|item| {
+        item["children"][0]["children"][0]["text"]
+          .as_str()
+          .unwrap()
+      })
+      .collect();
+    assert_eq!(names, ["Beryl", "Mica", "Beryllium"]);
+    assert_eq!(serde_json::to_value(document).unwrap(), data);
+  }
+}
+
+#[test]
+fn function_is_one_leaf_and_a_real_node_in_source_search_and_export()
+ {
+  let data = fixture();
+  let doc = load(&data);
+  let key =
+    Uuid::parse_str("01900123-4567-7000-8000-000000000001")
+      .unwrap();
+  let range = |offset| Target::Range {
+    parent: "summary000A".into(),
+    start: Endpoint {
+      key: "region0000A".into(),
+      offset: 0,
+    },
+    end: Endpoint {
+      key: "region0000A".into(),
+      offset,
+    },
+  };
+  assert!(doc.range_basis(key, &range(1)).is_some());
+  assert!(doc.range_basis(key, &range(2)).is_none());
+  let mut visited = Vec::new();
+  doc.visit_formulas(|section, output| {
+    assert_eq!(section, "AAAAAAAAAAE");
+    visited.push(output);
+  });
+  assert_eq!(
+    visited,
+    [
+      "output0000A",
+      "output0001A",
+      "output0002A",
+      "totalCell0A"
+    ]
+  );
+
+  let nodes = searchable_nodes(&doc);
+  for (handle, label, syntax) in [
+    ("region0000A", "合計年齢", "sum"),
+    ("region0001A", "対象者一覧", "list_of"),
+  ] {
+    assert!(
+      nodes.iter().any(|n| n.key == handle && n.text == label)
+    );
+    let definition =
+      external::node(&doc, handle).unwrap().unwrap();
+    let source = external::render(
+      &json!({}),
+      Some(&definition),
+      "node",
+      "text",
+    )
+    .unwrap();
+    assert!(source.contains(syntax));
+    assert!(!source.contains("72"));
+    for format in ["markdown", "html"] {
+      let output = external::render(
+        &json!({}),
+        Some(&definition),
+        "node",
+        format,
+      )
+      .unwrap();
+      assert!(output.replace("\\_", "_").contains(syntax));
+    }
+  }
+  assert!(
+    external::node(&doc, "output0000A").unwrap().is_none()
+  );
+  let mut resolver =
+    Resolver::new(key, "統計".into(), doc.into());
+  assert!(resolver.needed().is_empty());
+  let resolved = resolver.finish().unwrap();
+  assert!(resolved.diagnostics.is_empty());
+  let markdown = resolved.markdown(&json!({})).unwrap();
+  assert!(markdown.contains("合計は72です。"), "{markdown}");
+  assert!(
+    !markdown.contains("list_of")
+      && !markdown.contains("result(")
+  );
+  let nodes = resolved.searchable_nodes();
+  for (handle, term) in [
+    ("region0000A", "72"),
+    ("region0001A", "74"),
+    ("region0001A", "Beryllium"),
+    ("totalCell0A", "73"),
+  ] {
+    assert!(
+      nodes.iter().any(|n| n.key == handle
+        && n.text == term
+        && !n.is_reference),
+      "{handle} {term}"
+    );
+  }
+}
+
+#[test]
+fn body_function_wire_rejects_invalid_locations_and_durable_keys()
+ {
+  let original = fixture();
+  let inline =
+    &original["doc-root"]["children"][0]["children"][1];
+  let block = &original["doc-root"]["children"][1];
+  let mut detached = inline.clone();
+  detached["key"] = json!("function00A");
+  detached["outputs"][0]["key"] = json!("detached00A");
+  let mut blocks = block["outputs"][1].clone();
+  blocks["key"] = json!("detached00A");
+  assert!(
+    Document::validate_edit_child(Some("paragraph"), inline)
+      .is_ok()
+  );
+  assert!(
+    Document::validate_edit_child(Some("list_item"), block)
+      .is_ok()
+  );
+  for parent in ["strong", "table_cell", "link", "ruby"] {
+    assert!(
+      Document::validate_edit_child(Some(parent), inline)
+        .is_err()
+    );
+  }
+  for (pointer, value) in [
+    ("/schema_version", json!(13)),
+    (
+      "/doc-root/children/0/children/1/outputs/0/key",
+      json!("Cell000001A"),
+    ),
+    (
+      "/doc-root/children/1/outputs/0/key",
+      json!("output0000A"),
+    ),
+    ("/doc-root/children/1/outputs", json!([])),
+    ("/doc-root/children/1/outputs/0/name", Value::Null),
+    ("/doc-root/children/1/outputs/0/kind", json!("text")),
+    (
+      "/doc-root/children/2/body/rows/1/cols/0/children",
+      json!([detached]),
+    ),
+    (
+      "/doc-root/children/0/children/1/outputs",
+      json!([blocks]),
+    ),
+  ] {
+    let mut data = original.clone();
+    *data.pointer_mut(pointer).unwrap() = value;
+    assert!(
+      serde_json::from_value::<Document>(data).is_err(),
+      "{pointer}"
+    );
+  }
+  for field in ["value", "result", "diagnostic"] {
+    let mut data = original.clone();
+    data["doc-root"]["children"][1]["outputs"][0][field] =
+      json!("74");
+    assert!(serde_json::from_value::<Document>(data).is_err());
+  }
+}

@@ -1494,6 +1494,82 @@ async fn external_link_patch_keeps_exports_and_invalid_subtree_is_atomic()
 }
 
 #[tokio::test]
+async fn named_outputs_receive_keys_and_rename_without_rewriting_consumers()
+ {
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let ids = f.ids("reserve-result", 2).await;
+  let ids = &ids["temp_ids"];
+  let paragraph = &f.doc["doc-root"]["children"][0]["key"];
+  let insert = json!({"request_id":"insert-expression","base_revision":"0","operations":[{
+    "op":"insert","target":paragraph,"position":"last_child","node":{
+      "type":"inline_function","key":ids[0],"name":"統計","outputs":[{
+        "key":ids[1],"name":"合計","kind":"number","formula":{"language_version":1,"source":"24 + 18 + 30"}
+      }]
+    }
+  }]});
+  let (status, receipt) = f.edit(&insert).await;
+  assert_eq!(status, StatusCode::OK, "{receipt}");
+  assert_eq!(f.edit(&insert).await.1, receipt);
+  let key = |i: usize| {
+    receipt["node_keys"][ids[i].as_str().unwrap()]
+      .as_str()
+      .unwrap()
+  };
+  assert_ne!(key(0), key(1));
+  let stored = f.stored().await;
+  assert_eq!(stored["schema_version"], 14);
+  let mut owner = stored["doc-root"]["children"][0]["children"]
+    .as_array()
+    .unwrap()
+    .last()
+    .unwrap()
+    .clone();
+  assert_eq!(owner["key"], key(0));
+  assert_eq!(owner["outputs"][0]["key"], key(1));
+  let source = format!(
+    r#"result("{}", "{}", "number") + 1"#,
+    key(0),
+    key(1)
+  );
+  owner["outputs"][0]["name"] = json!("総和");
+  let update = json!({"request_id":"rename-reuse","base_revision":"1","operations":[
+    {"op":"replace","target":key(0),"node":owner},
+    {"op":"insert","target":paragraph,"position":"after","node":{
+      "type":"block_function","outputs":[{"kind":"number","formula":{"language_version":3,"source":source}}]
+    }}
+  ]});
+  let (status, receipt) = f.edit(&update).await;
+  assert_eq!(status, StatusCode::OK, "{receipt}");
+  let current = f.stored().await;
+  let nodes = &current["doc-root"]["children"];
+  assert_eq!(
+    nodes[0]["children"].as_array().unwrap().last().unwrap(),
+    &owner
+  );
+  let inserted = &nodes[1]["outputs"][0];
+  assert_eq!(inserted["formula"]["source"], source);
+  let document: sousarc_ssdf::Document =
+    serde_json::from_value(current.clone()).unwrap();
+  let values =
+    serde_json::to_value(document.evaluate_functions())
+      .unwrap();
+  assert_eq!(
+    values[inserted["key"].as_str().unwrap()]["text"],
+    "73"
+  );
+
+  let mut duplicate = nodes[1].clone();
+  duplicate["outputs"][0]["key"] = json!(key(1));
+  let invalid = json!({"request_id":"steal-output","base_revision":"2","operations":[
+    {"op":"replace","target":nodes[1]["key"],"node":duplicate}
+  ]});
+  assert_eq!(f.edit(&invalid).await.0, StatusCode::BAD_REQUEST);
+  assert_eq!(f.stored().await, current);
+}
+
+#[tokio::test]
 async fn completed_tree_promotes_nested_formulas_and_preserves_v12_on_removal()
  {
   let f =

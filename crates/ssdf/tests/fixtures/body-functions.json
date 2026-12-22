@@ -1,0 +1,64 @@
+{
+  "schema_version": 14,
+  "doc-root": {
+    "type": "section", "anchor": "AAAAAAAAAAE", "heading": { "level": 1, "title": "人物の統計" },
+    "children": [
+      {
+        "type": "paragraph", "key": "summary000A", "children": [
+          { "type": "text", "key": "before0000A", "text": "合計は" },
+          {
+            "type": "inline_function", "key": "region0000A", "name": "人物統計",
+            "outputs": [
+              { "key": "output0000A", "name": "合計年齢", "kind": "number", "formula": {
+                "language_version": 2, "source": "sum(column(table(\"people0000A\"), \"年齢\"))"
+              } }
+            ]
+          },
+          { "type": "text", "key": "after00000A", "text": "です。" }
+        ]
+      },
+      {
+        "type": "block_function", "key": "region0001A", "name": "人物統計",
+        "outputs": [
+          { "key": "output0001A", "name": "関数セルから再利用", "kind": "number", "formula": {
+            "language_version": 1, "source": "cell_ref(table(\"report0000A\"), 0, 0).number() + 1"
+          } },
+          { "key": "output0002A", "name": "対象者一覧", "kind": "blocks", "formula": {
+            "language_version": 3, "source": "list_of(column(table(\"people0000A\"), \"名前\"))"
+          } }
+        ]
+      },
+      {
+        "type": "table",
+        "header": { "metadata": { "key": "people0000A", "display_name": "プロフィール" }, "settings": { "header_position": "first_row" } },
+        "body": { "rows": [
+          { "type": "table_row", "key": "Cell000007A", "cols": [
+            {"type":"table_cell","key":"Cell000002A","children":[{"type":"text","key":"Cell000001A","text":"名前"}]},
+            {"type":"table_cell","key":"Cell000004A","children":[{"type":"text","key":"Cell000003A","text":"年齢"}]}
+          ] },
+          { "type": "table_row", "key": "Cell000015A", "cols": [
+            {"type":"table_cell","key":"Cell000009A","children":[{"type":"text","key":"Cell000008A","text":"Beryl"}]},
+            {"type":"table_cell","key":"Cell000012A","children":[{"type":"strong","key":"Cell000011A","children":[{"type":"text","key":"Cell000010A","text":"24"}]}]}
+          ] },
+          { "type": "table_row", "key": "Cell000021A", "cols": [
+            {"type":"table_cell","key":"Cell000017A","children":[{"type":"text","key":"Cell000016A","text":"Mica"}]},
+            {"type":"table_cell","key":"Cell000019A","children":[{"type":"text","key":"Cell000018A","text":"18"}]}
+          ] },
+          { "type": "table_row", "key": "Cell000028A", "cols": [
+            {"type":"table_cell","key":"Cell000023A","children":[{"type":"text","key":"Cell000022A","text":"Beryllium"}]},
+            {"type":"table_cell","key":"Cell000025A","children":[{"type":"text","key":"Cell000024A","text":"30"}]}
+          ] }
+        ] }
+      },
+      {
+        "type": "table",
+        "header": { "metadata": { "key": "report0000A", "display_name": "再利用" }, "settings": {} },
+        "body": { "rows": [
+          { "type": "table_row", "key": "Cell000029A", "cols": [
+            {"type":"function_cell","key":"totalCell0A","formula":{"language_version":3,"source":"result(\"region0000A\", \"output0000A\", \"number\") + 1"}}
+          ] }
+        ] }
+      }
+    ]
+  }
+}
