@@ -2,6 +2,48 @@
 
 [調査の入口](README.md) ・ [分野別の差分](inventory.md) ・ [製品向けの受入例](functions.md#受入例の提案)
 
+## 本文関数実装後の再照合
+
+2026年12月22日、v0.3 `82f232a` で[6段階の計画](remaining.md#ここまでの実装状況)を再確認した。前回の「段落に関数を置けない」という結果は v13 時点の記録。現在は [WYSIWYG での挿入](../../../web/src/editor/bodyFunctions.ts#L29)と [v14 の保存検査](../../../crates/ssdf/src/document/body_function.rs#L75)があり、本文で直接計算できる。
+
+### 文書内の型と別文書への輸入
+
+手元の Web 用 WASM に架空の2文書を渡した。[元文書 A](../../../crates/ssdf/tests/fixtures/body-functions.json) は段落で年齢を合計し、関数セルで `result("region0000A", "output0000A", "number") + 1`、ブロックでそのセルにさらに1を足す。別の出力に名前3件の一覧がある。段落の合計だけを輸出した。
+
+[利用文書 B](../../../crates/ssdf/tests/fixtures/linked-inputs.json) は A の合計を文中と通常セルに輸入する。試験用に B を v14 にし、既存の関数セルの「通常セルの値 + 1」に加え、段落に本文関数 `cell_ref(table("scores0000A"), 0, 0).number() + 2` を挿入した。各行で新しい [ReferenceSession](../../../web/src/wasm.ts#L33) を使い、B の保存要求が変化しないことも確認した。
+
+| A に加えた変更 | A の合計 → セル → ブロック | B の文中への輸入 → セル → 本文関数 |
+| --- | --- | --- |
+| 初期状態 | 72 → 73 → 74 | 72 → 73 → 74 |
+| 領域と出力を改名、ブロックの出力順を反転、年齢24を25に変更 | 73 → 74 → 75 | 73 → 74 → 75 |
+| 合計の式を文字列 `"73"` に変更 | 文字列73 → 型不一致 → 型不一致 | 73 → 74 → 75 |
+| 合計の式を戻し、同じ輸出 ID で一覧を指定 | 73 → 74 → 75 | `incompatible`。依存する2式も配置エラー |
+| 輸出を解除 | 73 → 74 → 75 | `missing_export`。依存する2式も輸出なし |
+| 元の ID と合計への指定を復元 | 73 → 74 → 75 | 73 → 74 → 75 |
+
+**型変更の影響**　同一文書の [`result`](../../../crates/ssdf/src/document/formula/body_tests.rs#L351) は指定した型を要求する。通常セルへの輸入では表示できるインライン列を受け取り、式で明示的に `.number()` に変換できる。将来の外部入力でどちらの動作を求めるかは未決定。
+
+### 部分参照と式の対応範囲
+
+| 確認した操作 | 結果 |
+| --- | --- |
+| 輸出なしの A から、段落中の関数1要素を `range` と `basis` で、ブロック関数全体を `blocks` で取寄 | 年齢の変更で前者は72→73、後者は74→75と一覧3件。[文中では関数全体が1要素](../../../crates/ssdf/src/document/range_target.rs#L127) |
+| `retrieve` に `target.kind = result` を指定 | 下書き検査・更新要求の生成がともに拒否。[1件の出力をキーで指定するには輸出が必要](../../../crates/ssdf/src/document/reference.rs#L342) |
+| インラインとブロックで `selected()`、`table_view(range(…))`、`row_count(table("文書UUID", "表キー"))` を試算 | [前2つは未対応](../../../crates/ssdf/src/document/formula/parser.rs#L451)。最後は引数エラー。[表の指定](../../../crates/ssdf/src/document/formula/parser.rs#L404)は同じ文書に限る。`list_of` はブロックで成功、インラインでは拒否 |
+| [旧表検索12例](#旧表検索の照合)と同じ条件の表を A に置き、同じ式をインラインと関数セルで試算 | 両方とも9例で旧版の値に一致。6・7は[正規表現が指定できず](../../../crates/ssdf/src/document/formula/parser/tables.rs#L133)、9は[先頭行見出しの表で行名を解決できない](../../../crates/ssdf/src/document/formula/grid.rs#L215)。旧版の文書間指定は比較外 |
+
+**実装経路の確認**　Book の[検査対象](../../../crates/documents/src/api/reference_health/scan.rs#L209)には、参照と[関数セル・本文の各出力](../../../crates/ssdf/src/document/external.rs#L534)が入る。通常リンクの[原文走査](../../../crates/ssdf/src/document.rs#L1575)はこの検査に含まれない。外部の[明示解決](../../../crates/content/src/external/resolution.rs#L92)は1文書単位。[Web のダウンロード](../../../web/src/reader/transferApi.ts#L108)と[受け側](../../../crates/documents/src/mutations/portable/download.rs#L55)は復元用 SSDF に限る。C3 と F の以前の[再現試験](#通常リンクの検査と一括出力)は今回再実行していない。
+
+### 今回実行した試験
+
+| 試験 | 結果 |
+| --- | --- |
+| Rust | SSDF 全機能234件、文書の参照元・健全性・複製・外部編集21件、転送形式32件、外部の解決8件の計295件成功。[出力単位の修復](../../../crates/documents/src/api/reference_health/tests.rs#L697)、[複製先の参照](../../../crates/documents/src/tests_library.rs#L1123)、[転送時の競合](../../../crates/document-archive/src/merge/tests.rs#L735)を含む |
+| Web 単体 | `web/` で `npm test`。767件成功。配置、通常コピー、Undo・Redo、出力切替中の未確定の式、下書き復旧を含む |
+| WASM | `cargo xtask test-wasm` 成功。Rust → WASM → エディタ → WASM で [v14 の試料](../../../crates/ssdf/tests/wasm.cjs#L542)を含む原稿と保存要求を照合。上記の追加例はローカルで別に実施 |
+
+ブラウザーの通し試験と配備は今回実施していない。[実装時の実機検証・修正と配備結果](../../implement/verification.md#body-functions-audit)を参照。
+
 ## 見出しリンク修正後の再調査
 
 2026年12月22日、[残る機能](remaining.md#当初の計画で残る機能)を v0.3 `818f9cbef987b7480a09b251474d9513bc2f9f60` で確認した。計画の基点は `e774e25` の6段階。旧表検索は v0.2 `e83d23b` の例を使用した。製品と既存試験には手を加えず、追加の確認には一時コピーと架空の文書を使った。

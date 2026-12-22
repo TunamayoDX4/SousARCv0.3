@@ -7,13 +7,13 @@
 | 知りたいこと | 調査資料 |
 | --- | --- |
 | 本文で式を使い、結果に名前を付けて再利用するには | [本体の操作と保存例](implement/body-functions.md) ・ [インライン・ブロックの違いと関数候補](research/v02-to-v03/body-functions.md) ・ [領域名と出力名](research/v02-to-v03/body-functions.md#names) ・ [構造化出力](research/v02-to-v03/body-functions.md#structure) ・ [実測と出典](research/v02-to-v03/body-functions-evidence.md) |
-| 関数・参照の計画で何が残っているか | [本文関数と一括出力、旧版との差](research/v02-to-v03/remaining.md#当初の計画で残る機能) ・ [見出しリンク修正後の再調査](research/v02-to-v03/verification.md#見出しリンク修正後の再調査) ・ [次の実装単位と完了例](research/v02-to-v03/remaining.md#次の実装単位) |
+| 文書・関数・参照について、ここまでの実装状況と残りを知りたい | [6段階の実装状況](research/v02-to-v03/remaining.md#ここまでの実装状況) ・ [残る作業と優先度](research/v02-to-v03/remaining.md#当初の計画で残る機能) ・ [本文関数の実装後に試したこと](research/v02-to-v03/verification.md#本文関数実装後の再照合) |
 | v0.2 から何が引き継がれたか | [分野別の比較と難易度](research/v02-to-v03/inventory.md) ・ [着手順と判断理由](research/v02-to-v03/README.md) |
 | セルを関数に切り替えたときの動作と、本文で式を扱う方法 | [本体で使える関数セル](implement/function-cells.md) ・ [条件検索と6種の集計](implement/table-functions.md) ・ [旧18種の対応と関数仕様](research/v02-to-v03/functions.md) ・ [単独 HTML モック](research/v02-to-v03/mock.html) |
 | 参照元や参照切れを調べたいとき | [参照元と Book の健全性](implement/document-references.md#利用箇所と問題を調べる) ・ [リンクと参照の移動先](implement/document-links.md#移動) ・ [通常リンクの点検範囲](research/v02-to-v03/verification.md#通常リンクと参照の点検範囲) |
 | 合計を別の文書に表示し、検索条件にも使いたいとき | [現在使える方法と残作業](research/v02-to-v03/remaining.md#表の値を別文書で使いたいとき) ・ [通常セルを介した検索例](research/v02-to-v03/verification.md#別文書の値を検索条件にする) |
 | 文書の一部を別の文書に表示する方法 | [本体での輸出・輸入・取寄、スニペット、目次](implement/document-references.md) ・ [旧版の調査と拡張案](research/v02-to-v03/references.md) |
-| 保存するデータと、表示時に計算するデータ | [SSDF v11〜v13 の保存例と拡張案](research/v02-to-v03/ssdf.md) ・ [Rust、TS・JS、Luau の比較](research/v02-to-v03/runtime.md) ・ [検索・外部出力・一括出力](research/v02-to-v03/runtime.md#明示解決を指定する場合の例) ・ [検証記録](research/v02-to-v03/verification.md) |
+| 保存するデータと、表示時に計算するデータ | [SSDF v11〜v14 の保存例と拡張案](research/v02-to-v03/ssdf.md) ・ [Rust、TS・JS、Luau の比較](research/v02-to-v03/runtime.md) ・ [検索・外部出力・一括出力](research/v02-to-v03/runtime.md#明示解決を指定する場合の例) ・ [検証記録](research/v02-to-v03/verification.md) |
 
 この調査のモックは `mock.html` を保存してブラウザーで開けます。架空の文書を使う試作で、本体の部分選択と本文関数の設計例を試せます。既存の GUI モックと調査画面の起動手順は[下の案内](#モックと調査画面を開く)にあります。
 
