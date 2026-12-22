@@ -209,7 +209,7 @@ function GridPicker({ index, table, kind, target, change, documentKey }: {
 }
 
 type PickerProps = { documentKey?: string; index: TargetIndex; kinds?: readonly Kind[] } & (
-  | { forExport: true; target?: ExportTarget; change: (target?: ExportTarget) => void }
+  | { forExport: true; preferResult: boolean; target?: ExportTarget; change: (target?: ExportTarget) => void }
   | { forExport?: false; target?: ReferenceTarget; change: Change }
 )
 
@@ -217,7 +217,8 @@ export function ReferenceTargetPicker(props: PickerProps) {
   const { index, change, kinds, documentKey } = props
   const result = props.target?.kind === 'result' ? props.target : undefined
   const target = props.target?.kind === 'result' ? undefined : props.target
-  const [choice, setChoice] = useState<ExportTarget['kind']>(props.target?.kind ?? kinds?.[0] ?? 'blocks')
+  const [choice, setChoice] = useState<ExportTarget['kind']>(props.target?.kind ??
+    (props.forExport && props.preferResult ? 'result' : kinds?.[0] ?? 'blocks'))
   const kind = props.target?.kind ?? choice
   const gridKind = kind === 'row' || kind === 'rect' || kind === 'cell'
   const rows = [...index.rows.values()].filter(row => kind === 'blocks' ? !!row.parent
@@ -295,14 +296,15 @@ type ExportProps = {
 function ExportForm({ body, documentKey, state, index, item, apply, close }: ExportProps & { index: TargetIndex; item?: DocumentExport }) {
   const [id] = useState(() => item?.id ?? newExportId())
   const [name, setName] = useState(item?.name ?? '')
+  const { selection } = state
+  const region = selection instanceof NodeSelection && isRegion(selection.node) ? readRegion(selection.node) : undefined
   const [target, setTarget] = useState<ExportTarget | undefined>(() => {
     if (item) return item.target
-    const { selection } = state
-    if (selection instanceof NodeSelection && isRegion(selection.node)) {
-      const region = readRegion(selection.node)
-      return { kind: 'result', region: region.key, output: region.outputs[0].key }
-    }
-    return selectionTarget(state)
+    if (!region) return selectionTarget(state)
+    // A node selection identifies the entire region. Let the author choose
+    // the result explicitly when the region has several expressions.
+    if (region.outputs.length === 1) return { kind: 'result', region: region.key, output: region.outputs[0].key }
+    return undefined
   })
   const [remove, setRemove] = useState(false)
   const [pickerVersion, resetPicker] = useState(0)
@@ -316,7 +318,7 @@ function ExportForm({ body, documentKey, state, index, item, apply, close }: Exp
           <small>空白以外を含む1行、128文字まで</small></label>
         {full && <p role="alert">輸出は1文書256件までです。</p>}
         <CurrentSelection state={state} change={next => { setTarget(next); resetPicker(n => n + 1) }} />
-        <ReferenceTargetPicker forExport key={pickerVersion} index={index} target={target} documentKey={documentKey}
+        <ReferenceTargetPicker forExport preferResult={!!region} key={pickerVersion} index={index} target={target} documentKey={documentKey}
           change={setTarget} />
         <small>{item ? '変更後も輸出 ID を維持します。' : '文書の保存後に輸入できます。閲覧権限は変わりません。'}</small>
       </>}

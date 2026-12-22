@@ -3547,7 +3547,7 @@
       },
       "ImageNode": {
         "type": "object",
-        "description": "SSDF v9〜v13 の画像。image はブロック専用、inline_image は段落・実セルの直下専用。同じ画像UUIDを複数のノードで参照できます。",
+        "description": "SSDF v9〜v14 の画像。image はブロック専用、inline_image は段落・実セルの直下専用。同じ画像UUIDを複数のノードで参照できます。",
         "properties": {
           "type": {
             "enum": [

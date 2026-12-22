@@ -354,13 +354,17 @@ fn cells_keep_their_coordinates_and_share_cycles_with_body_outputs()
   wire["doc-root"]["children"][1]["body"]["rows"][1]["cols"]
     [1] = cell("Cell000012A", 2, "sum(row(self,2))");
   let v = results(&wire);
-  for k in [TOTAL, "Cell000012A", "Cell000025A"] {
+  assert_eq!(v[TOTAL]["message"], "式の参照が循環しています");
+  for k in ["Cell000012A", "Cell000025A"] {
     assert_eq!(v[k]["message"], CYCLE);
   }
   assert_eq!(v[NEXT]["text"], "7");
   let direct =
     people(vec![block(vec![output(TOTAL, "number", 3, ADD)])]);
-  assert_eq!(results(&direct)[TOTAL]["message"], CYCLE);
+  assert_eq!(
+    results(&direct)[TOTAL]["message"],
+    "式の参照が循環しています"
+  );
 }
 
 #[test]
@@ -390,7 +394,7 @@ fn a_cached_named_chain_still_counts_towards_the_callers_depth()
     output(TOTAL, "number", 1, READ);
   let v = results(&wire);
   assert_eq!(v["output0014A"]["text"], "15");
-  assert_eq!(v[last]["message"], DEPTH);
+  assert_eq!(v[last]["message"], "式の参照は 16 段までです");
 }
 
 #[test]

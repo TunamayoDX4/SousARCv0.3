@@ -440,10 +440,22 @@ impl<'a> Run<'a> {
       if preview_key.is_some_and(|preview| preview != key) {
         continue;
       }
-      results.0.insert(
-        key.into(),
-        result.map_or_else(Output::Error, Value::output),
-      );
+      // The dependency cache and the older cell API share the original
+      // diagnostics. Only an authored body output changes their wording.
+      let output = match result {
+        Ok(value) => value.output(),
+        Err(mut issue) => {
+          if matches!(target, Target::Body(..)) {
+            issue.message = match issue.message {
+              CYCLE => "式の参照が循環しています",
+              DEPTH => "式の参照は 16 段までです",
+              message => message,
+            };
+          }
+          Output::Error(issue)
+        }
+      };
+      results.0.insert(key.into(), output);
       if preview_key.is_some() {
         break;
       }

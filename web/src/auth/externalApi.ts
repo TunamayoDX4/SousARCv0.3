@@ -190,7 +190,7 @@ export const externalApiOperations = {
   update: {
     label: '文書を更新', method: 'PATCH', path: '/documents/{h}', fields: [handle], submitLabel: '更新を送信',
     body: {
-      hint: '更新は実際の文書に保存されます。本文の schema_version は保存済みの版以上を指定してください。12 以降で式言語1と2を併用でき、13 では部分範囲と文中参照も使えます。', refreshExample: true,
+      hint: '更新は実際の文書に保存されます。本文の schema_version は保存済みの版以上を指定してください。12 以上で式言語2、13 以上で部分範囲と文中参照、14 で本文関数と式言語3、出力ごとの輸出が使えます。', refreshExample: true,
       example: context => ({ request_id: crypto.randomUUID(), base_revision: context.revision ?? '', title: '' }),
     },
     onSuccess: (context, data) => readRevision(context, data.revision),
