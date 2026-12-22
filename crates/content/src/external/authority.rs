@@ -85,6 +85,8 @@ pub(super) struct Principal {
   #[serde(default)]
   pub images: bool,
   #[serde(default)]
+  pub batch_export: bool,
+  #[serde(default)]
   pub sessions: bool,
   #[serde(default)]
   pub public_origin: String,
@@ -133,12 +135,23 @@ async fn send(
   }
   let reply =
     req.send().await.map_err(|_| Failure::upstream())?;
-  receive(reply, limit).await
+  // Strict exports return a bounded, typed list of repair locations.
+  let strict_error = path == "/document-exports"
+    && reply.status() == StatusCode::UNPROCESSABLE_ENTITY;
+  receive_inner(reply, limit, strict_error).await
 }
 
 pub(super) async fn receive(
+  reply: reqwest::Response,
+  limit: usize,
+) -> Result<(StatusCode, Bytes)> {
+  receive_inner(reply, limit, false).await
+}
+
+async fn receive_inner(
   mut reply: reqwest::Response,
   limit: usize,
+  strict_error: bool,
 ) -> Result<(StatusCode, Bytes)> {
   let status = reply.status();
   let limit = if status.is_success() { limit } else { 4096 };
@@ -156,7 +169,7 @@ pub(super) async fn receive(
     }
     out.extend_from_slice(&chunk);
   }
-  if status.is_success() {
+  if status.is_success() || strict_error {
     return Ok((status, Bytes::from(out)));
   }
   if !(status.is_client_error() || status.is_server_error()) {

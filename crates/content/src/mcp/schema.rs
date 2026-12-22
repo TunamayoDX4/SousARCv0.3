@@ -80,6 +80,24 @@ fn document_tool(
   t
 }
 
+pub(super) fn batch() -> Value {
+  json!({
+    "name": "get_documents",
+    "description": "Read a Book or Page and descendant Pages in tree order, or a list of documents in the given order. Returns one Markdown text block per document. Request source for formulas and original SSDF bodies.",
+    "inputSchema": {
+      "type": "object", "additionalProperties":false,
+      "properties": {
+        "root_handle":handle(),
+        "handles":{"type":"array","minItems":1,"maxItems":sousarc_model::external::batch::MAX_DOCUMENTS,"uniqueItems":true,"items":handle()},
+        "resolution":{"type":"string","enum":["resolved","source"],"default":"resolved"},
+        "strict":{"type":"boolean","default":false,"description":"Fail on any unresolved insertion."}
+      },
+      "oneOf":[{"required":["root_handle"]},{"required":["handles"]}]
+    },
+    "annotations":{"readOnlyHint":true,"openWorldHint":false}
+  })
+}
+
 fn search(sessions: bool) -> Value {
   let mut t = search_tools()["tools"][0].take();
   t["description"] = json!(
@@ -243,6 +261,14 @@ pub(super) fn validate(
   let a = &tool.arguments;
   let has = |key: &str| a.contains_key(key);
   let invalid = sousarc_mcp::RpcError::INVALID_PARAMS;
+  if tool.name == "get_documents" {
+    // The typed operation validates all other fields before resolving handles.
+    return if has("format") || has("session_code") {
+      Err(invalid)
+    } else {
+      Ok(())
+    };
+  }
   // Validate before json_markdown is mapped to its underlying Markdown read.
   if let Some(resolution) = a.get("resolution")
     && (!matches!(

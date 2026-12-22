@@ -315,7 +315,8 @@ async fn proxy(
   {
     return response;
   }
-  let mut outgoing = up.client.request(parts.method, target);
+  let mut outgoing =
+    up.client.request(parts.method.clone(), target);
   if transfer.is_some() {
     outgoing = outgoing.timeout(DOCUMENT_TRANSFER_TIMEOUT);
   }
@@ -374,6 +375,13 @@ async fn proxy(
     }
   };
   let mut builder = upstream_response(&response);
+  if parts.uri.path() == "/api/v1/document-exports"
+    && parts.method == Method::QUERY
+    && let Some(count) =
+      response.headers().get("x-sousarc-diagnostics")
+  {
+    builder = builder.header("x-sousarc-diagnostics", count);
+  }
   if transfer == Some(DocumentTransferRoute::Download) {
     for value in
       response.headers().get_all(header::CONTENT_DISPOSITION)
@@ -626,6 +634,10 @@ fn router(layout: &Layout, up: Upstream) -> Router {
       ),
     )
     .route(
+      "/api/v1/document-exports",
+      sousarc_transport::query::json_query(proxy),
+    )
+    .route(
       "/api/v1/reference-sources",
       sousarc_transport::query::json_query(proxy),
     )
@@ -660,7 +672,7 @@ fn router(layout: &Layout, up: Upstream) -> Router {
     .route("/oauth/{*path}", get(proxy).post(proxy))
     .route(
       "/api/v1/auth/api-tokens/{id}",
-      axum::routing::delete(proxy),
+      axum::routing::delete(proxy).patch(proxy),
     )
     .route(
       "/api/v1/auth/oauth-grants/{id}",
@@ -718,6 +730,15 @@ mod tests {
       dictionary: None,
       handles: external::HandleStore::temporary(),
     })
+  }
+
+  #[tokio::test]
+  async fn document_exports_forward_browser_query_only() {
+    forwards_query_only(
+      "/api/v1/document-exports",
+      r#"{"keys":[]}"#,
+    )
+    .await;
   }
 
   #[tokio::test]

@@ -1,3 +1,4 @@
+mod batch;
 mod resolution;
 use super::*;
 use crate::search_cache::SnapshotCache;
@@ -31,6 +32,7 @@ const PARAGRAPH: &str = "AAAAAAAAAAE";
 struct Authority {
   reads: AtomicUsize,
   references: resolution::Dependencies,
+  batch: batch::Export,
   generation: AtomicUsize,
   hidden: AtomicBool,
   empty: AtomicBool,
@@ -115,7 +117,10 @@ async fn authority(
   };
   let grant = grant.to_owned();
   if resource == "principal" {
-    return Json(json!({"user_key":owner,"public_origin":"https://test.local","grant_id":if grant == "other" { "grant1" } else { grant.as_str() },"read":grant!="writer","write":grant!="grant2","images":grant=="annotated","sessions":grant=="annotated"})).into_response();
+    return Json(json!({"user_key":owner,"public_origin":"https://test.local","grant_id":if grant == "other" { "grant1" } else { grant.as_str() },"read":grant!="writer","write":grant!="grant2","images":grant=="annotated","sessions":grant=="annotated","batch_export":a.batch.allowed.load(SeqCst)})).into_response();
+  }
+  if resource.starts_with("document-exports") {
+    return a.batch.respond(resource, req).await;
   }
   let version = a.generation.load(SeqCst).to_string();
   let v =

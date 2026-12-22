@@ -1,6 +1,8 @@
 //! Public handles are owner-local leases. Only the mTLS authority decides which documents a grant can use.
 mod annotated;
 mod authority;
+mod batch;
+pub(crate) use batch::PendingBatch;
 mod browsing;
 pub(crate) use browsing::PendingSessionRead;
 mod operations;
@@ -93,6 +95,10 @@ pub(super) fn routes_for(
     .route("/documents/{h}/images/{n}", get(images::get))
     .route("/documents/{h}/nodes/{n}", get(node))
     .route("/documents/{h}/export", get(export))
+    .route(
+      "/document-exports",
+      sousarc_transport::query::json_query(batch::export),
+    )
     .route(
       "/search",
       sousarc_transport::query::json_query(

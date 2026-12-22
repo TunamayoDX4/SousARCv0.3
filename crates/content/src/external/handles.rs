@@ -240,6 +240,45 @@ impl HandleStore {
     )
   }
 
+  /// Extend the caller's leases together, after checking the final reply.
+  pub(super) async fn touch_batch(
+    &self,
+    owner: Uuid,
+    handles: &[Handle],
+    time: u64,
+  ) -> Result<Option<Vec<Handle>>> {
+    loop {
+      let mut batch = Batch::default();
+      let mut renewed = Vec::with_capacity(handles.len());
+      for handle in handles {
+        let Some(bytes) =
+          self.db.get(&reverse(&handle.id)).await?
+        else {
+          return Ok(None);
+        };
+        let mut binding: Binding =
+          serde_json::from_slice(&bytes)?;
+        if binding.owner != owner
+          || binding.key != handle.key
+          || binding.expires_at <= time
+        {
+          return Ok(None);
+        }
+        if binding.expires_at < time + LIFETIME {
+          binding.remove(&mut batch, &bytes);
+          binding.expires_at = time + LIFETIME;
+          binding.insert(&mut batch)?;
+        }
+        renewed.push(binding.handle());
+      }
+      if batch.writes.is_empty()
+        || self.db.commit(batch).await?
+      {
+        return Ok(Some(renewed));
+      }
+    }
+  }
+
   /// Return the persisted lease if this handle is still usable.
   pub(super) async fn touch(
     &self,
@@ -247,29 +286,11 @@ impl HandleStore {
     handle: &Handle,
     time: u64,
   ) -> Result<Option<Handle>> {
-    let index = reverse(&handle.id);
-    loop {
-      let Some(bytes) = self.db.get(&index).await? else {
-        return Ok(None);
-      };
-      let mut binding: Binding =
-        serde_json::from_slice(&bytes)?;
-      if binding.owner != owner
-        || binding.key != handle.key
-        || binding.expires_at <= time
-      {
-        return Ok(None);
-      }
-      if binding.expires_at >= time + LIFETIME {
-        return Ok(Some(binding.handle()));
-      }
-      let mut batch = Batch::default();
-      binding.remove(&mut batch, &bytes);
-      binding.expires_at = time + LIFETIME;
-      binding.insert(&mut batch)?;
-      if self.db.commit(batch).await? {
-        return Ok(Some(binding.handle()));
-      }
-    }
+    Ok(
+      self
+        .touch_batch(owner, std::slice::from_ref(handle), time)
+        .await?
+        .and_then(|mut items| items.pop()),
+    )
   }
 }

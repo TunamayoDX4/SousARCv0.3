@@ -92,6 +92,7 @@ struct Target {
 }
 
 enum Operation {
+  Batch(batch::Selection),
   Locate(Locator),
   Search {
     body: axum::body::Bytes,
@@ -122,7 +123,7 @@ fn take<T: DeserializeOwned>(
   args.remove(key).map(typed).transpose()
 }
 
-fn handle_id(value: &str) -> bool {
+pub(super) fn handle_id(value: &str) -> bool {
   value.len() == 11
     && value.bytes().all(|b| {
       b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
@@ -137,6 +138,14 @@ impl Operation {
   ) -> RpcResult<Self> {
     if name == "resolve_document" {
       return Ok(Self::Locate(typed(Value::Object(args))?));
+    }
+    if name == "get_documents" {
+      let selection: batch::Selection =
+        typed(Value::Object(args))?;
+      selection
+        .validate()
+        .map_err(|_| RpcError::INVALID_PARAMS)?;
+      return Ok(Self::Batch(selection));
     }
     let session = take::<String>(&mut args, "session_code")?;
     match name {
@@ -278,6 +287,9 @@ impl Operation {
 
   async fn run(self, call: &Call) -> Result<Response> {
     match self {
+      Self::Batch(selection) => {
+        batch::run(call, selection).await
+      }
       Self::Locate(locator) => {
         resolve_handle(call, &locator).await
       }
@@ -340,6 +352,17 @@ impl Operation {
 pub(crate) struct McpGrant(pub(super) Call);
 
 impl McpGrant {
+  pub(crate) fn batch_export(&self) -> bool {
+    self.0.principal.batch_export && self.0.principal.read
+  }
+
+  pub(crate) async fn finish_batch(
+    &self,
+    batch: PendingBatch,
+  ) -> Result<()> {
+    batch.finish(&self.0).await
+  }
+
   pub(crate) async fn finish_read(
     &self,
     resolved: Option<PendingResolvedRead>,

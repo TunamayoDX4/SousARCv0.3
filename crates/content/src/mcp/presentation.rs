@@ -144,7 +144,10 @@ impl Output {
       Ok(bytes) => bytes,
       Err(_) => return Ok(oversized()),
     };
-    if self.resolved || self.format == Format::Annotated {
+    if self.resolved
+      || self.format == Format::Annotated
+      || name == "get_documents"
+    {
       let name = name.to_owned();
       return tokio::task::spawn_blocking(move || {
         self.present(&name, bytes, closed, no_content)
@@ -162,6 +165,26 @@ impl Output {
     closed: bool,
     no_content: bool,
   ) -> Result<Value, RpcError> {
+    if name == "get_documents" {
+      let mut data: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| invalid_response())?;
+      let mut content = Vec::new();
+      for document in data["documents"]
+        .as_array_mut()
+        .ok_or_else(invalid_response)?
+      {
+        let text = document
+          .as_object_mut()
+          .and_then(|d| d.remove("markdown"))
+          .filter(Value::is_string)
+          .ok_or_else(invalid_response)?;
+        content.push(json!({"type":"text","text":text}));
+      }
+      let mut result = json!({});
+      result["content"] = Value::Array(content);
+      result["structuredContent"] = data;
+      return Ok(bounded(result));
+    }
     if self.format == Format::Annotated {
       return annotated(&bytes, self.resolved).map(bounded);
     }
@@ -362,6 +385,12 @@ pub(super) async fn domain_error(response: Response) -> Value {
         })
     });
   match code {
+    Some("unresolved") if status == 422 => {
+      let locations = &body.as_ref().unwrap()["diagnostics"];
+      tool_error(&format!(
+        "Unresolved document insertions: {locations}"
+      ))
+    }
     Some("response_too_large") => oversized(),
     Some("revision_conflict") => tool_error(&format!(
       "Document API returned HTTP {status} (revision_conflict). Reload the document and retry with the current revision."
