@@ -1,5 +1,18 @@
 # Orca Run 台帳
 
+<a id="v15-audit"></a>
+## 関数・参照・本文リンクの再検証（2026年12月22日）
+
+Run `run_2bce9564f097`。`1305dbc06804259eac003ea6dd6621b237122ab5` から3つの子 Worktree を作成した。各担当は別スレッドでソースを精査し、失敗の再現、修正、再試験を実施した。全件の `input_accepted` と `worker_done` を確認した。指定値、実効値はいずれも `codex`、`gpt-6.3-astra`、`high`。
+
+| 担当 | 子 Worktree | Task ／ Dispatch | 受入コミット | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| Web の関数編集・試算・再取得 | `check-web-2bce` | `task_66891f93cbff` ／ `ctx_4723d1f41fe5` | `301b78e48fb6f764a16b4219269f37494b954385` | `6e58ea5b2ecb5432dc5b6296264b2f72d292234b` |
+| Book の本文リンク検査・個別修復 | `check-links-2bce` | `task_552afddc7560` ／ `ctx_175feac28fd3` | `b325412deaf073aaf810d97306902cdbf4d5838f` | `49fe95e87340e18b2a683a200115246eb4d8c77d` |
+| Rust の式評価・表検索・参照解決 | `check-calc-2bce` | `task_f799b5b94b6d` ／ `ctx_a03f76037648` | `7c032fe3a23e4ac6019d474eefe5351a339b6d96` | `5c9df50f42ad592ab8c884237e4f682ea1d8eae4` |
+
+親は転送・競合差分、外部 API、HTTPS 画面試験を担当した。統合時に再取得の実操作、リンクの出現順、WASM の多段参照、転送時に外部入力と独立した式が混在する場合を追加検証した。[検証記録](verification.md#v15-audit)の対象版は `0606fcd3343a6d43e313add94c5cf3745213ad70`。子のグラフは取り込まず、統合後に `a14798c967ae89dcf6287f9498309b6c46fc5c80` で再生成した。
+
 <a id="v15"></a>
 ## 直接入力・本文リンク点検・表検索（2026年12月22日）
 

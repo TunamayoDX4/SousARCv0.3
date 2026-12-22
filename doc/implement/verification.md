@@ -1,5 +1,33 @@
 # Web版の検証結果
 
+<a id="v15-audit"></a>
+## 関数・参照・本文リンクの再検証（2026年12月22日）
+
+[初回実装](#v15)後の `1305dbc` から、[Orca の3担当](orca.md#v15-audit)と親でソース確認、再現、修正、再検査を行った。対象は E5・C3・A3・A4 と、これらを使う編集・転送・外部 API。修正後の製品コードと試験は `0606fcd3343a6d43e313add94c5cf3745213ad70`。
+
+### 見つけた問題と回帰試験
+
+| 対象 | 再現と修正後の確認 |
+| --- | --- |
+| 外部入力の選択 | 入力だけを変更しても改行が CRLF から LF に変わる、同一の式を挿入するとフォーカスが外れる、保存後に項目順だけの違いが変更扱いになる問題を修正。[式原文](../../web/src/editor/FormulaDialog.tsx#L24)と[入力の比較](../../web/src/editor/equal.ts#L2)を確認した。範囲を照合できないときは[入力の確定](../../web/src/editor/FormulaInput.tsx#L84)を無効にする。[ダイアログの試験](../../web/tests/formula-picker.test.ts#L26)と[保存中の入力変更](../../web/tests/editor-session.test.ts#L1952)を追加した。 |
+| 再取得 | 外部入力付きの関数を選んでも「再取得」を押せなかった。[ツールバーの判定](../../web/src/editor/Toolbar.tsx#L410)を直し、[セルと文中関数からの操作](../../web/tests/e2e/formula-input.spec.ts#L55)で元の値が24→25→26、合計に1を加えた表示が73→74→75と追従した。保存ボタンは無効のまま、保存済み本文も同一。 |
+| 参照の深さと検索 | [選択したブロック](../../crates/ssdf/src/document/resolution/project.rs#L475)を介すと49段目まで表示された。入れ子の深さと検索除外を引き継ぎ、[48段まで成功し49段で制限](../../crates/ssdf/src/document/resolution/tests/partial/inputs.rs#L451)される。`result()` でも[出典を表示しながら検索からは除外](../../crates/ssdf/src/document/resolution/tests/partial/inputs.rs#L405)した。 |
+| 正規表現・集計と外部セルの連鎖 | Rust 開発版のスタック不足を[式の解析・評価の分離](../../crates/ssdf/src/document/formula.rs#L1247)などで解消した。[多段の検索と集計](../../crates/ssdf/src/document/resolution/tests/partial/inputs.rs#L498)と[参照を拒否された表の隣の出力](../../crates/ssdf/src/document/resolution/tests/partial/inputs.rs#L534)を検証。別途、非最適化 WASM では1文書に16式を連ねると15文書目で異常終了した。[SSDF の非最適化 WASM に限りスタックを2 MiB](../../crates/ssdf/build.rs#L1)とした。[17文書の試験](../../crates/ssdf/tests/wasm.cjs#L726)で展開上限を診断し、独立した式は3を返した。 |
+| 本文リンク | 小さな不正リンクのある本文で検査枠を使い切り、後続ページのリンク切れを見逃した。[実際の展開量](../../crates/ssdf/src/document/external/links.rs#L22)を数え、[検出は1→2件、未検査は2→1文書](../../crates/documents/src/api/reference_health/tests.rs#L1007)。複数の不正指定に非 v7 の UUID が混在するときも検出する。 |
+| 訪問上限と個別修復 | 参照先とリンク先が同じ場合と、文書全体のリンクがアンカー付きのリンクに先行する場合で上限判定が変わった。[同じ利用文書から同じ宛先への訪問を1回にまとめ](../../crates/documents/src/api/reference_health/scan.rs#L65)、[2,048回の境界](../../crates/documents/src/api/reference_health/tests.rs#L1061)で未確認0件。[未保存の編集を含む下書き](../../web/tests/reference-inspection.test.ts#L225)で同じ URL の2個目だけを修正し、Undo も確認した。 |
+| 転送・競合 | 競合する式の入力先だけを変えると差分が空だった。[入力の指定も差分に含め](../../crates/document-archive/src/merge/body.rs#L215)、[3配置で両側の選択](../../crates/document-archive/src/merge/tests.rs#L783)を照合。プレビューで直接入力の4か所が未解決と表示されたため、[式と入力の指定を確認できるようにした](../../web/src/reader/DocumentBlocks.tsx#L90)。初回修正で独立した式まで隠れたので、直接入力のある式だけに限定。[同じ文書内の独立した計算](../../web/tests/linked-inputs.test.ts#L95)と[適用前の取得0件、複製後の参照先](../../web/tests/e2e/document-transfer.spec.ts#L489)を再検証した。 |
+
+### 実行環境と結果
+
+- `https://localhost:8443` の稼働版は SSDF v14。ログイン画面から登録画面への遷移だけを確認し、登録・更新は行わなかった。v15 は専用のディレクトリに `cargo xtask dev-build --dest` で構築し、`cargo xtask verify --dest` で両サーバーと Web の版と署名を検証した。画面試験はローカル HTTPS で一時ユーザーと試験用データを使用した。
+- Rust ワークスペース992件成功。通常対象外16件のうち、空の PostgreSQL データベースを個別に使う11件、Lindera 辞書・検索・計測3件、ローカルの Moto による S3 互換試験1件も成功。残る [delivery_worker](../../crates/documents/src/hooks/tests/process.rs#L17) は再起動試験が子プロセスとして実行した。手動の計測は実行を確認し、速度の比較評価は行っていない。
+- SSDF、documents、document-archive、ssdf-migrate の全機能有効時に502件成功。書式、4クレートの Clippy、WASM 向け Clippy、`cargo xtask test-wasm` が成功。多段の式を Chromium・Firefox・WebKit で開発版とリリース版の WASM に渡し、全6通りで同じ診断と独立した計算結果を確認した。
+- Web の型検査2種と単体798件が成功。転送の確認画面を幅720pxで開き、入力先の詳細を開閉して横にはみ出さないことを確認した。
+- 画面試験は Fjall・PostgreSQL 各112件、計224件成功。実サーバーを使う10ファイルは一時領域に複製し、元の試験との一致を確認した。`5c9df50` で204件成功後、WASM と転送表示の再修正を含む `0606fcd` で再実行した。この版では150件成功の時点でプロセスが終了シグナルを受けたため、PostgreSQL の残り4ファイル62件を再実行した。元の `web` から実行した Vite の3ファイル20件を合わせ、`--list` とプロジェクト名・ファイル名・試験名を照合した。重複8件、漏れ0件、失敗0件。
+- `graphify update .` で13,571ノード、37,744辺。重複 ID、接続先のない辺、以前の収録ファイルの欠落は各0件。ルートの `Cargo.toml` はワークスペース定義のみのため従来と同じ0ノードの警告が出た。CSS はソースと画面で確認した。
+
+[初回と共通の実行手順](#再実行)を使い、全機能有効時の検査には `-p sousarc-document-archive` を加える。通常対象外の試験には[試験用サービス](run.md)と[辞書2種](lindera.md#検索比較の再現)を用いる。
+
 <a id="v15"></a>
 ## 式への直接入力・本文リンク検査・旧表検索（2026年12月22日）
 
@@ -9,9 +37,9 @@
 
 | 対象 | 結果 |
 | --- | --- |
-| E5　外部入力 | [輸出した合計を関数セルに渡す](../../web/tests/e2e/formula-input.spec.ts#L55)と72＋1で73。式を変えず実セルに切り替えると24＋1で25。取り消し、やり直し、解除、取寄の文字範囲の照合、表の配置制約、同一領域の出力ごとに別の入力を保存する操作を確認 |
+| E5　外部入力 | [輸出した合計を関数セルに渡す](../../web/tests/e2e/formula-input.spec.ts#L83)と72＋1で73。式を変えず実セルに切り替えると24＋1で25。取り消し、やり直し、解除、取寄の文字範囲の照合、表の配置制約、同一領域の出力ごとに別の入力を保存する操作を確認 |
 | E5　参照と再計算 | [参照元と健全性](../../web/tests/e2e/reference-partial.spec.ts#L502)から式を開ける。[REST・MCP](../../web/tests/e2e/external-api.spec.ts#L1399)では元の値を更新し、単独・一括の閲覧と展開検索で73→74を照合。輸出解除後は診断を返し、独立した表を表示。読み取り拒否、型の明示変換、循環、画像の出所も[Rust で検査](../../crates/ssdf/src/document/resolution/tests/partial/inputs.rs#L57) |
-| E5　転送と移行 | [Book 転送](../../web/tests/e2e/document-transfer.spec.ts#L488)のプレビューで追加取得0件。輸入先と取寄先を複製先に付け替え、文中範囲を再照合した。複製先だけの変更で数値と装飾付き実セルが更新される。[v9〜v15 の混在](../../crates/ssdf-migrate/src/tests.rs#L93)では旧試作の v9 を変換し、v15 の保存バイトを維持。[部分編集](../../crates/documents/src/mutations/external_edit/tests.rs#L1680)でも必要なときに v15 に更新 |
+| E5　転送と移行 | [Book 転送](../../web/tests/e2e/document-transfer.spec.ts#L489)のプレビューで追加取得0件。輸入先と取寄先を複製先に付け替え、文中範囲を再照合した。複製先だけの変更で数値と装飾付き実セルが更新される。[v9〜v15 の混在](../../crates/ssdf-migrate/src/tests.rs#L93)では旧試作の v9 を変換し、v15 の保存バイトを維持。[部分編集](../../crates/documents/src/mutations/external_edit/tests.rs#L1680)でも必要なときに v15 に更新 |
 | C3　本文リンク | [同じ段落の切れたリンク2個](../../web/tests/e2e/reference-partial.spec.ts#L531)を2個目から修正し、保存後に再検査すると2→1→0件。同じキーを使う正当な取寄を維持。[対象と未確認の扱い](document-links.md#book-で本文リンクを点検する) |
 | A3・A4　検索 | [v0.2 の12例](../../crates/ssdf/tests/wasm.cjs#L541)が関数セル、インライン関数、ブロック関数ですべて一致。[入力画面](../../web/tests/e2e/table-functions.spec.ts#L328)で不正な正規表現は確定できず、`row_name` と正規表現を組み合わせると18。保存・再読込後も先頭行は見出し。[直接入力を検索語にした試験](../../crates/ssdf/tests/wasm.cjs#L711)でも一致 |
 
