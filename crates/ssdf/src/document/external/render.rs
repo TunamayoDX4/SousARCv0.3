@@ -3,8 +3,9 @@ use super::super::{
   plain_text::append_image_text, validate_link,
 };
 use super::{
-  Node as Source, Subtree, code_language, code_requires_html,
-  markdown_code_html, preserve_markdown_link, single_line_html,
+  Focus, Node as Source, Subtree, code_language,
+  code_requires_html, markdown_code_html,
+  preserve_markdown_link, single_line_html,
 };
 use crate::external::ImageKind;
 use anyhow::{Context, Result};
@@ -26,34 +27,146 @@ mod text;
 
 use annotated::Annotations;
 pub(crate) use annotated::annotated;
-pub(crate) use text::render_text;
+pub(super) use table::header_position;
 
-// A projection is a display tree. It may contain repeated table names
-// and nested H1s, so never round-trip it through the SSDF write validator.
-pub(crate) fn resolved_markdown(
+enum View<'a> {
+  Metadata,
+  Document(Option<&'a Block>),
+  Subtree(Source<'a>, Vec<Source<'a>>),
+  Blocks(&'a [Block]),
+}
+
+impl<'a> View<'a> {
+  fn projected(
+    document: &'a Document,
+    focus: Focus,
+  ) -> Result<Self> {
+    let root = &document.0.root;
+    Ok(match focus {
+      Focus::Document => Self::Document(Some(root)),
+      Focus::Section => {
+        Self::Subtree(Source::Block(root), vec![])
+      }
+      Focus::Open(key) | Focus::TablePart(key) => {
+        let mut ancestors = Vec::new();
+        let node = Source::Block(root)
+          .find(
+            &mut |n| n.descriptor().0 == key,
+            &mut ancestors,
+          )
+          .context("missing projected selection")?;
+        Self::Subtree(node, ancestors)
+      }
+      Focus::Children | Focus::Inline => {
+        let Block::Section { children, .. } = root else {
+          unreachable!()
+        };
+        // A synthetic paragraph must disappear with an empty inline result.
+        if matches!(focus, Focus::Inline)
+          && matches!(children.as_slice(), [Block::Paragraph {children,..}] if children.is_empty())
+        {
+          Self::Blocks(&[])
+        } else {
+          Self::Blocks(children)
+        }
+      }
+    })
+  }
+
+  fn title(&self, metadata: &'a Value) -> Option<&'a str> {
+    match self {
+      Self::Metadata | Self::Document(_) => {
+        metadata::title(metadata)
+      }
+      Self::Subtree(
+        Source::Block(Block::Section { heading, .. }),
+        _,
+      ) => Some(&heading.title),
+      _ => None,
+    }
+  }
+
+  fn write<'b>(
+    &self,
+    renderer: &mut Renderer<'b, '_>,
+    root: Node<'b>,
+  ) -> Result<()> {
+    match self {
+      Self::Subtree(node, path) => {
+        renderer.subtree(root, *node, path)?
+      }
+      Self::Blocks(blocks) => renderer.blocks(root, blocks),
+      Self::Document(Some(block)) => {
+        renderer.block(root, block)
+      }
+      Self::Document(None) | Self::Metadata => {}
+    }
+    Ok(())
+  }
+}
+
+// A projection can contain repeated table names and nested H1s. Render
+// the display tree directly without passing it through SSDF validation.
+pub(in crate::document) fn resolved(
   metadata: &Value,
   document: &Document,
+  focus: Focus,
+  format: &str,
 ) -> Result<String> {
-  let arena = Arena::new();
-  let mut renderer = Renderer {
-    arena: &arena,
-    markdown: true,
-    annotations: None,
-  };
-  let root = arena.alloc(V::Document.into());
-  renderer.metadata(root, metadata);
-  renderer.block(root, &document.0.root);
-  let mut output = String::new();
-  format_commonmark(root, &render_options(), &mut output)?;
-  Ok(output)
+  export(metadata, View::projected(document, focus)?, format)
+}
+
+pub(in crate::document) fn resolved_annotated(
+  document: &Document,
+  focus: Focus,
+  options: crate::external::AnnotatedOptions,
+) -> Result<crate::external::Annotated> {
+  annotated::present(View::projected(document, focus)?, options)
 }
 
 pub(crate) fn render(
   metadata: &Value,
-  include_metadata: bool,
+  part: &str,
   body: Option<&Value>,
-  markdown: bool,
+  format: &str,
 ) -> Result<String> {
+  match part {
+    "document" => {
+      let document = body
+        .map(Document::deserialize)
+        .transpose()
+        .context("decode export document")?;
+      export(
+        metadata,
+        View::Document(document.as_ref().map(|d| &d.0.root)),
+        format,
+      )
+    }
+    "metadata" => export(metadata, View::Metadata, format),
+    "node" => {
+      let subtree =
+        Subtree::parse(body.context("missing SSDF subtree")?)?;
+      export(
+        metadata,
+        View::Subtree(subtree.as_node(), vec![]),
+        format,
+      )
+    }
+    _ => anyhow::bail!("unsupported export part"),
+  }
+}
+
+fn export(
+  metadata: &Value,
+  view: View<'_>,
+  format: &str,
+) -> Result<String> {
+  let markdown = match format {
+    "text" => return Ok(text::render_text(metadata, view)),
+    "markdown" => true,
+    "html" => false,
+    _ => anyhow::bail!("unsupported export format"),
+  };
   let arena = Arena::new();
   let mut renderer = Renderer {
     arena: &arena,
@@ -61,27 +174,22 @@ pub(crate) fn render(
     annotations: None,
   };
   let root = arena.alloc(V::Document.into());
-  let title = if include_metadata {
-    metadata::title(metadata)
-  } else {
-    body
-      .and_then(|node| node.pointer("/heading/title"))
-      .and_then(Value::as_str)
-  };
-  if include_metadata {
-    renderer.metadata(root, metadata);
-    if let Some(body) = body {
-      let document = Document::deserialize(body)
-        .context("decode export document")?;
-      renderer.block(root, &document.0.root);
+  let title = view.title(metadata);
+  match view {
+    View::Document(body) if markdown => {
+      if let Some(title) = title
+        && !matches!(body, Some(Block::Section { heading, .. })
+          if heading.level.0 == 1 && heading.title == title)
+      {
+        renderer.heading(root, 1, title);
+      }
     }
-  } else if let Some(body) = body {
-    renderer.subtree(
-      root,
-      Subtree::parse(body)?.as_node(),
-      &[],
-    )?;
+    View::Document(_) | View::Metadata => {
+      renderer.metadata(root, metadata)
+    }
+    _ => {}
   }
+  view.write(&mut renderer, root)?;
 
   let options = render_options();
   if markdown {

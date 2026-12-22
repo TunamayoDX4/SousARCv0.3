@@ -12,8 +12,9 @@ pub(super) struct Content {
   pub range_parent: Option<String>,
 }
 
-// A selection shares one linked evaluation. Without reference inputs the
-// complete source can be evaluated lazily and reused across selections.
+// A partial reading must spend its formula budget only on selected roots
+// and their dependencies. Whole-document reads without linked inputs can
+// share a lazy evaluation of the complete source.
 pub(super) struct Batch<'a> {
   source: &'a Snapshot,
   linked: Option<FormulaResults>,
@@ -119,7 +120,8 @@ impl<'a> Values<'a> {
   ) -> Result<Batch<'a>, Issue> {
     let source = self.source(id)?;
     let linked = if !wanted.is_empty()
-      && (source.has_inputs()
+      && (self.session.fragment.is_some()
+        || source.has_inputs()
         || self.override_for(id).is_some())
     {
       Some(self.evaluate(id, None, Some(wanted))?.results)

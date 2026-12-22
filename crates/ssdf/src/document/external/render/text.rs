@@ -1,15 +1,13 @@
-use super::super::{Node, Subtree};
+use super::super::Node;
+use super::View;
 use super::metadata::{self, Item};
 use crate::{
-  Document,
   document::{
     Block, Cell, Inline,
     plain_text::{export_inline_text as plain_text, row_text},
   },
   overview::analyze_overview,
 };
-use anyhow::{Context, Result};
-use serde::Deserialize;
 use serde_json::Value;
 
 // The search projection omits references. Source exports retain a local
@@ -38,13 +36,12 @@ fn export_inline_text(nodes: &[Inline]) -> String {
   output
 }
 
-pub(crate) fn render_text(
+pub(super) fn render_text(
   metadata: &Value,
-  include_metadata: bool,
-  body: Option<&Value>,
-) -> Result<String> {
+  view: View<'_>,
+) -> String {
   let mut text = Text::default();
-  if include_metadata {
+  if matches!(view, View::Metadata | View::Document(_)) {
     metadata::visit(metadata, |item| match item {
       Item::Title(title) | Item::Paragraph(title) => {
         text.block(title)
@@ -56,15 +53,20 @@ pub(crate) fn render_text(
         text.block(&analyze_overview(overview).text)
       }
     });
-    if let Some(body) = body {
-      let document = Document::deserialize(body)
-        .context("decode export document")?;
-      text.node(Node::Block(&document.0.root));
-    }
-  } else if let Some(body) = body {
-    text.node(Subtree::parse(body)?.as_node());
   }
-  Ok(text.0)
+  match view {
+    View::Document(Some(block)) => {
+      text.node(Node::Block(block))
+    }
+    View::Subtree(node, _) => text.node(node),
+    View::Blocks(blocks) => {
+      for block in blocks {
+        text.node(Node::Block(block));
+      }
+    }
+    _ => {}
+  }
+  text.0
 }
 
 #[derive(Default)]

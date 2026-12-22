@@ -151,33 +151,19 @@ pub fn render(
     body: Option<&'a Value>,
   }
 
-  let (include_metadata, body) = match part {
-    "document" => (true, body),
-    "metadata" => (true, None),
-    "node" => {
-      (false, Some(body.context("missing SSDF subtree")?))
-    }
-    _ => bail!("unsupported export part"),
-  };
-  match format {
-    "json" => Ok(match part {
-      "document" => {
-        serde_json::to_string(&FullDocument { metadata, body })?
-      }
-      "metadata" => serde_json::to_string(metadata)?,
-      _ => serde_json::to_string(&body)?,
-    }),
-    "markdown" | "html" => external::render(
-      metadata,
-      include_metadata,
-      body,
-      format == "markdown",
-    ),
-    "text" => {
-      external::render_text(metadata, include_metadata, body)
-    }
-    _ => bail!("unsupported export format"),
+  if format != "json" {
+    return external::render(metadata, part, body, format);
   }
+  Ok(match part {
+    "document" => {
+      serde_json::to_string(&FullDocument { metadata, body })?
+    }
+    "metadata" => serde_json::to_string(metadata)?,
+    "node" => serde_json::to_string(
+      body.context("missing SSDF subtree")?,
+    )?,
+    _ => bail!("unsupported export part"),
+  })
 }
 
 /// Portable heading identity, derived from the stored eight-byte SSDF anchor.

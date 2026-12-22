@@ -388,3 +388,130 @@ fn export_identity_is_not_rebound_by_name_or_reader_request() {
     );
   }
 }
+
+#[test]
+fn whole_reading_formats_keep_the_title_and_deduplicate_only_an_equal_h1()
+ {
+  use sousarc_ssdf::resolution::Purpose;
+  let data = fixture();
+  let body = std::sync::Arc::new(load(&data));
+  let view = Resolver::for_selection(
+    Uuid::nil(),
+    "人物の統計".into(),
+    body,
+    Purpose::Full,
+    external::Selection::Document,
+  )
+  .unwrap()
+  .unwrap()
+  .finish()
+  .unwrap();
+  for title in ["人物の統計", "集計"] {
+    let metadata = json!({"entry":{"title":title,"key":"key-field"},
+      "short_summary":"概要","revision":"7","overview_markdown":"説明"});
+    let source = |format| {
+      external::render(
+        &metadata,
+        Some(&data),
+        "document",
+        format,
+      )
+      .unwrap()
+    };
+    let resolved =
+      |format| view.render(&metadata, format).unwrap();
+    assert_eq!(
+      view.markdown(&metadata).unwrap(),
+      resolved("markdown")
+    );
+    for md in [source("markdown"), resolved("markdown")] {
+      assert!(md.starts_with(&format!("# {title}\n")));
+      assert_eq!(md.matches("# 人物の統計\n").count(), 1);
+      for excluded in ["概要", "key-field", "Revision", "説明"]
+      {
+        assert!(!md.contains(excluded), "{md}");
+      }
+    }
+    for format in ["html", "text"] {
+      for output in [source(format), resolved(format)] {
+        for expected in [
+          title,
+          "人物の統計",
+          "概要",
+          "key-field",
+          "Revision",
+          "説明",
+        ] {
+          assert!(output.contains(expected), "{output}");
+        }
+      }
+    }
+    for format in ["html", "markdown", "text"] {
+      assert!(source(format).contains("sum("));
+      let output = resolved(format);
+      assert!(
+        output.contains("合計は72です。")
+          && !output.contains("sum("),
+        "{output}"
+      );
+    }
+    assert!(view.render(&metadata, "json").is_err());
+  }
+}
+
+#[test]
+fn selected_regions_and_function_cells_keep_their_complete_formula_environment()
+ {
+  use sousarc_ssdf::resolution::Purpose;
+  let data = fixture();
+  let body = std::sync::Arc::new(load(&data));
+  for (handle, expected) in [
+    ("region0000A", "72"),
+    ("summary000A", "合計は72です。"),
+    ("region0001A", "74\n\nBeryl\n\nMica\n\nBeryllium"),
+    ("totalCell0A", "73"),
+    ("Cell000029A", "73"),
+  ] {
+    let mut reader = Resolver::for_selection(
+      Uuid::nil(),
+      "題名".into(),
+      body.clone(),
+      Purpose::Full,
+      external::Selection::Node(handle),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(reader.needed().is_empty());
+    let view = reader.finish().unwrap();
+    let metadata = json!({"title":"題名","summary":"概要"});
+    assert!(view.diagnostics.is_empty());
+    assert_eq!(
+      view.render(&metadata, "text").unwrap(),
+      expected
+    );
+    let markdown = view.markdown(&metadata).unwrap();
+    assert_eq!(
+      view.annotated(Default::default()).unwrap().markdown,
+      markdown
+    );
+    for output in
+      [markdown, view.render(&metadata, "html").unwrap()]
+    {
+      for term in expected.split("\n\n") {
+        assert!(output.contains(term), "{output}");
+      }
+      for excluded in [
+        "題名",
+        "概要",
+        "人物の統計",
+        "プロフィール",
+        "再利用",
+        "list_of",
+        "sum(",
+      ] {
+        assert!(!output.contains(excluded), "{output}");
+      }
+    }
+  }
+  assert_eq!(json!(&*body), data);
+}

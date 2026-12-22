@@ -2,6 +2,7 @@
 //! batches. This module never reads a store, follows URLs or writes a document.
 use super::{
   Block, Document, Inline, ListItem, NodeKey, SearchText,
+  external::{Focus, Fragment},
   reference::{Mode, Reference, Target},
   target::locate_target,
 };
@@ -223,6 +224,7 @@ pub struct FormulaFailure {
 pub struct Resolved {
   root: Uuid,
   display: Document,
+  focus: Focus,
   projection: project::Projection,
   pub sources: Vec<Origin>,
   pub diagnostics: Vec<Diagnostic>,
@@ -231,21 +233,33 @@ pub struct Resolved {
 
 impl Resolved {
   pub fn markdown(&self, metadata: &Value) -> Result<String> {
-    super::external::resolved_markdown(metadata, &self.display)
+    self.render(metadata, "markdown")
+  }
+
+  /// Render a display projection as Markdown, standalone HTML or plain text.
+  /// Metadata belongs only to whole-document exports.
+  pub fn render(
+    &self,
+    metadata: &Value,
+    format: &str,
+  ) -> Result<String> {
+    super::external::resolved(
+      metadata,
+      &self.display,
+      self.focus,
+      format,
+    )
   }
 
   pub fn annotated(
     &self,
     options: AnnotatedOptions,
   ) -> Result<Annotated> {
-    external::annotated(
-      Some(&self.display),
-      external::Selection::Document,
+    super::external::resolved_annotated(
+      &self.display,
+      self.focus,
       options,
-    )?
-    .ok_or_else(|| {
-      anyhow::anyhow!("missing projected document")
-    })
+    )
   }
 
   /// Resolve an image insertion in annotated output to its real source.
@@ -546,6 +560,7 @@ fn select<'a>(
 /// collected source versions and permissions before returning the result.
 pub struct Resolver {
   root: Uuid,
+  fragment: Option<Box<Fragment>>,
   sources: Sources,
   bytes: Budget,
   discovery: Discovery,
@@ -585,6 +600,37 @@ impl Resolver {
     Self::start(key, title, body, discovery)
   }
 
+  /// Select in the original manuscript, before resolving any insertion.
+  /// Keep the complete snapshot for table coordinates, results and local
+  /// references even when their definitions lie outside the display copy.
+  pub fn for_selection(
+    key: Uuid,
+    title: String,
+    body: Arc<Document>,
+    purpose: Purpose,
+    selection: external::Selection<'_>,
+  ) -> Result<Option<Self>> {
+    if matches!(selection, external::Selection::Document) {
+      return Ok(Some(Self::for_output(
+        key, title, body, purpose,
+      )));
+    }
+    let Some(mut fragment) = Fragment::select(&body, selection)
+    else {
+      return Ok(None);
+    };
+    let mut discovery = Discovery {
+      purpose,
+      ..Discovery::default()
+    };
+    for block in fragment.focus.inputs(&mut fragment.root) {
+      discovery.scan(key, block, 1, None);
+    }
+    let mut session = Self::start(key, title, body, discovery);
+    session.fragment = Some(Box::new(fragment));
+    Ok(Some(session))
+  }
+
   fn start(
     key: Uuid,
     title: String,
@@ -597,6 +643,7 @@ impl Resolver {
     };
     Self {
       root: key,
+      fragment: None,
       sources: HashMap::from([(key, Ok(source.into()))]),
       discovery,
       bytes: Budget(MAX_BYTES),

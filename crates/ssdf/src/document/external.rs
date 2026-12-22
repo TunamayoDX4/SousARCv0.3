@@ -12,10 +12,11 @@ use std::{
 };
 use uuid::Uuid;
 
+mod fragment;
 mod render;
-pub(crate) use render::{
-  annotated, render, render_text, resolved_markdown,
-};
+pub(super) use fragment::{Focus, Fragment};
+pub(crate) use render::{annotated, render};
+pub(super) use render::{resolved, resolved_annotated};
 
 pub(crate) fn preserve_markdown_link<'a>(
   arena: &'a Arena<'a>,

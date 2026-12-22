@@ -398,25 +398,34 @@ fn standalone_formats_preserve_structure_and_only_emit_allowed_active_markup()
     render(&metadata, Some(&body), "document", "markdown")
       .unwrap();
   assert!(markdown.starts_with("# "));
-  assert!(markdown.contains("**bold overview**"));
+  let metadata_markdown =
+    render(&metadata, None, "metadata", "markdown").unwrap();
+  assert!(metadata_markdown.contains("**bold overview**"));
   assert!(markdown.contains("````rust"));
   let roundtrip = markdown_html(&markdown);
   assert!(roundtrip.contains("<em>emphasis</em>"));
   assert!(roundtrip.contains("<del>old</del>"));
 
+  let fields = markdown_html(&metadata_markdown);
+  for field in [
+    "Summary &lt;script&gt;tag&lt;/script&gt;",
+    "Overview",
+    "bold overview",
+    "alt label",
+    "href=\"https://example.org\"",
+    "Revision",
+    "path / Book",
+    "Tag",
+  ] {
+    assert!(html.contains(field), "{field}");
+    assert!(fields.contains(field), "{field}");
+    assert!(!roundtrip.contains(field), "{field}");
+  }
   for html in [&html, &roundtrip] {
     let compact =
       html.replace(['\n', '\r'], "").replace("&#10;", "");
     for present in [
       "&lt;Title&gt;",
-      "Summary &lt;script&gt;tag&lt;/script&gt;",
-      "Overview",
-      "bold overview",
-      "alt label",
-      "href=\"https://example.org\"",
-      "Revision",
-      "path / Book",
-      "Tag",
       "<blockquote>",
       "<ol>",
       "<li>",
@@ -440,6 +449,8 @@ fn standalone_formats_preserve_structure_and_only_emit_allowed_active_markup()
         "missing {present}: {html}"
       );
     }
+  }
+  for html in [&html, &roundtrip, &fields] {
     for forbidden in [
       "<script",
       "<img",
@@ -557,14 +568,19 @@ fn v9_document_and_absent_body_render_through_the_same_api() {
   );
   let markdown =
     render(&metadata, None, "document", "markdown").unwrap();
-  assert!(
-    markdown_html(&markdown).contains("Old *literal* summary")
-  );
-  assert_eq!(
+  assert_eq!(markdown, "# Metadata\n");
+  let fields =
     render(&metadata, Some(&body), "metadata", "markdown")
-      .unwrap(),
-    markdown
+      .unwrap();
+  assert!(
+    markdown_html(&fields).contains("Old *literal* summary")
   );
+  for format in ["html", "text"] {
+    let empty =
+      render(&metadata, None, "document", format).unwrap();
+    assert!(empty.contains("Old *literal* summary"));
+    assert!(empty.contains("Revision"));
+  }
   assert!(render(&metadata, None, "node", "json").is_err());
   assert!(render(&metadata, None, "invalid", "json").is_err());
   assert!(

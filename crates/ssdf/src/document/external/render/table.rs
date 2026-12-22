@@ -8,7 +8,7 @@ use std::fmt::Write;
 
 // A row or cell exported on its own has no caption, but can still be a
 // header. A leading dummy occupies column zero even in a partial selection.
-pub(super) fn header_position(
+pub(in crate::document::external) fn header_position(
   node: Source<'_>,
   ancestors: &[Source<'_>],
 ) -> Option<HeaderPosition> {

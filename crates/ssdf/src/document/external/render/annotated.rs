@@ -1,6 +1,6 @@
 use super::{
   super::{Node, select},
-  Renderer, render_options,
+  Renderer, View, render_options,
 };
 use crate::{
   Document,
@@ -24,29 +24,42 @@ pub(crate) fn annotated(
     return Ok(None);
   };
 
+  present(View::Subtree(node, ancestors), options).map(Some)
+}
+
+pub(super) fn present(
+  view: View<'_>,
+  options: AnnotatedOptions,
+) -> Result<Annotated> {
   let mut annotations = Annotations {
     options,
-    open: match node {
-      Node::Block(Block::Collapse { key, .. }) => *key,
+    open: match &view {
+      View::Subtree(
+        Node::Block(Block::Collapse { key, .. }),
+        _,
+      ) => *key,
       _ => None,
     },
     active: Vec::new(),
     output: Annotated::default(),
   };
-  for ancestor in &ancestors {
-    if let Node::Inline(inline) = ancestor {
-      annotations.enter_style(inline);
+  if let View::Subtree(_, ancestors) = &view {
+    for ancestor in ancestors {
+      if let Node::Inline(inline) = ancestor {
+        annotations.enter_style(inline);
+      }
     }
   }
-
   let arena = Arena::new();
   let root = arena.alloc(V::Document.into());
-  Renderer {
-    arena: &arena,
-    markdown: true,
-    annotations: Some(&mut annotations),
-  }
-  .subtree(root, node, &ancestors)?;
+  view.write(
+    &mut Renderer {
+      arena: &arena,
+      markdown: true,
+      annotations: Some(&mut annotations),
+    },
+    root,
+  )?;
 
   let mut output = annotations.output;
   output.styles.retain(|style| !style.targets.is_empty());
@@ -55,7 +68,7 @@ pub(crate) fn annotated(
     &render_options(),
     &mut output.markdown,
   )?;
-  Ok(Some(output))
+  Ok(output)
 }
 
 // Shared across the main renderer and nested HTML renderers. Only nodes

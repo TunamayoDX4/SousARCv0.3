@@ -247,9 +247,27 @@ impl<'a> Render<'a> {
 
   pub(super) fn document(mut self) -> Result<Resolved> {
     let root = self.session.root;
-    let mut display =
-      self.root().document().expect("root has a body").clone();
-    display.0.metadata = None;
+    let original =
+      self.root().document().expect("root has a body");
+    let (block, focus) = match self.session.fragment.as_deref()
+    {
+      Some(fragment) => (&fragment.root, fragment.focus),
+      None => (&original.0.root, Focus::Document),
+    };
+    let mut display = Document(super::super::Body {
+      schema_version: original.schema_version(),
+      root: block.clone(),
+      metadata: None,
+    });
+    // The enclosing section supplies a search anchor, not a heading hit.
+    if !matches!(focus, Focus::Document | Focus::Section)
+      && let Block::Section {
+        anchor: Some(anchor),
+        ..
+      } = block
+    {
+      self.projection.hidden.insert(*anchor);
+    }
     display.0.root.walk_keys(&mut KeyWalk::new(
       &mut |key, _, _| {
         self
@@ -260,7 +278,7 @@ impl<'a> Render<'a> {
       },
     ))?;
     let context = self.prepare(
-      std::slice::from_mut(&mut display.0.root),
+      focus.inputs(&mut display.0.root),
       root,
       None,
       None,
@@ -277,6 +295,7 @@ impl<'a> Render<'a> {
       formula_failures: self.formula_failures,
       root,
       display,
+      focus,
       projection: self.projection,
       sources: self.origins,
       diagnostics: self.diagnostics,
@@ -335,7 +354,10 @@ impl<'a> Render<'a> {
     let omit = self.purpose().omit_collapses();
     let mut wanted = HashSet::new();
     for block in blocks {
-      if omit || source.has_inputs() {
+      if omit
+        || self.session.fragment.is_some()
+        || source.has_inputs()
+      {
         collect(block, omit, excerpt, &mut wanted);
       }
       if let Some(site) = site {
