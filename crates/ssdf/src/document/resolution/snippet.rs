@@ -80,11 +80,11 @@ enum Part<'a> {
   Leaf(&'a Block),
 }
 
-fn visit<'a>(
-  blocks: &'a [Block],
+fn visit(
+  blocks: &[Block],
   opts: &Snippet,
   purpose: Purpose,
-  emit: &mut impl FnMut(Part<'a>) -> bool,
+  emit: &mut impl FnMut(Part<'_>) -> bool,
 ) {
   let terms: Vec<_> = opts
     .query
@@ -176,7 +176,7 @@ impl<'a> Filter<'a> {
     &mut self,
     blocks: &'a [Block],
     include: bool,
-    emit: &mut impl FnMut(Part<'a>) -> bool,
+    emit: &mut impl FnMut(Part<'_>) -> bool,
   ) -> bool {
     blocks.iter().all(|block| match block {
       Block::Section {
@@ -229,6 +229,15 @@ impl<'a> Filter<'a> {
         ..
       }
       | Block::HorizontalRule { .. } => true,
+      // A list can fill several lines and an empty value none. Check
+      // the excerpt bounds between outputs, before following more inputs.
+      Block::Function(region)
+        if include && region.outputs.len() > 1 =>
+      {
+        region.outputs.iter().all(|output| {
+          emit(Part::Leaf(&output_block(region, output)))
+        })
+      }
       _ => !include || emit(Part::Leaf(block)),
     })
   }

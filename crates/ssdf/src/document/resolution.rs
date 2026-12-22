@@ -459,6 +459,17 @@ impl Selection<'_> {
   }
 }
 
+fn output_block(
+  region: &super::FunctionRegion,
+  output: &super::body_function::FunctionOutput,
+) -> Block {
+  Block::Function(super::FunctionRegion {
+    key: region.key,
+    name: None,
+    outputs: vec![output.clone()],
+  })
+}
+
 fn select<'a>(
   source: &'a Snapshot,
   spec: &Reference,
@@ -489,12 +500,9 @@ fn select<'a>(
       {
         return Err(Issue::Incompatible);
       }
-      subset = Some(Box::new(Block::Function(
-        super::FunctionRegion {
-          key: selected.region.key,
-          name: None,
-          outputs: vec![selected.output.clone()],
-        },
+      subset = Some(Box::new(output_block(
+        selected.region,
+        selected.output,
       )));
       (selected.block, Some(selected.anchor.into()))
     }

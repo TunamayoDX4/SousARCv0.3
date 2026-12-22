@@ -784,6 +784,7 @@ impl<'a> Render<'a> {
     let top_preview = self.preview && self.active.is_empty();
     let before = self.remaining;
     let origin_start = self.origins.len();
+    let failure_start = self.formula_failures.len();
     let key_start = self.projection.counter;
     if (!self.preview || top_preview)
       && source.title.len() > before.0
@@ -858,6 +859,20 @@ impl<'a> Render<'a> {
       Ok(blocks) if !blocks.is_empty() => {
         display.blocks = blocks;
         display.uses_root = self.uses_root.then_some(true);
+        // A failed list leaves a nonempty placeholder. For a single
+        // exported result this is a failed preview, just as for an
+        // inline import. Larger selections can still show valid siblings.
+        if top_preview
+          && matches!(
+            selection.subset.as_deref(),
+            Some(Block::Function(_))
+          )
+        {
+          display.issue = self
+            .formula_failures
+            .get(failure_start)
+            .map(|failure| failure.issue);
+        }
         // The parent consumes its children's blocks, never their Display
         // envelopes. Settle the complete insertion against the starting
         // balance, replacing all provisional charges for nested branches.

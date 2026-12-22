@@ -418,3 +418,101 @@ fn draft_body_output_reads_a_range_and_propagates_its_error() {
     }
   }
 }
+
+#[test]
+fn preview_reports_failure_only_for_the_selected_list_export() {
+  let list = |output_key, column| {
+    output(
+      output_key,
+      "blocks",
+      3,
+      &format!(
+        r#"list_of(column(table("{}"), {column}))"#,
+        key(10)
+      ),
+    )
+  };
+  let export = |n| {
+    json!({
+      "id": id(n), "name": format!("一覧{n}"),
+      "target": {"kind":"result", "region":key(6), "output":key(n)}
+    })
+  };
+  let source = Arc::new(
+    serde_json::from_value(json!({
+      "schema_version":14,
+      "metadata":{"exports":[export(7),export(8),export(9)]},
+      "doc-root":section(0, vec![
+        block(vec![list(7,0), list(8,2), list(9,3)]),
+        calculation_table(cell_read(15,3,14)),
+      ])
+    }))
+    .unwrap(),
+  );
+  let import = |n| {
+    node(
+      n,
+      json!({
+        "kind":"import", "document":id(2), "export_id":id(n)
+      }),
+    )
+  };
+  let mut session = preview(vec![
+    import(7),
+    import(8),
+    import(9),
+    retrieve(10, 2, "section", 0),
+  ]);
+  assert_eq!(session.needed(), [id(2)]);
+  provide(&mut session, 2, source);
+  assert_eq!(session.needed(), [id(3)]);
+  session.provide(id(3), None).unwrap();
+  let views = session.step().unwrap().results;
+  assert_eq!(views[&key(7)].issue, Some(Issue::Unavailable));
+  assert_eq!(views[&key(9)].issue, Some(Issue::Formula));
+  assert_eq!(views[&key(8)].issue, None);
+  assert!(matches!(
+    views[&key(8)].blocks.as_slice(),
+    [Block::List { .. }]
+  ));
+  // The section still contains readable content alongside the failures.
+  assert_eq!(views[&key(10)].issue, None);
+}
+
+#[test]
+fn excerpt_stops_before_unseen_output_dependencies() {
+  let mut snippet = sections();
+  snippet["ref"]["lines"] = json!(2);
+  let visible = format!(
+    r#"result("{}", "{}", "number") + 1"#,
+    key(6),
+    key(19)
+  );
+  let source = manuscript(vec![
+    section(
+      20,
+      vec![block(vec![
+        output(5, "text", 1, r#""""#),
+        output(7, "number", 3, &visible),
+        output(8, "number", 1, &input("number")),
+        output(9, "number", 1, "1 / 0"),
+        output(19, "number", 1, "15"),
+      ])],
+    ),
+    calculation_table(cell_read(15, 3, 14)),
+  ]);
+  let mut reader =
+    Resolver::new(id(1), String::new(), body(vec![snippet]));
+  assert_eq!(reader.needed(), [id(2)]);
+  provide(&mut reader, 2, source);
+  // The first nonempty output needs a later sibling, but not document 3.
+  assert!(reader.needed().is_empty());
+  let view = reader.finish().unwrap();
+  assert!(view.diagnostics.is_empty());
+  assert!(view.formula_failures.is_empty());
+  assert!(
+    view.searchable_nodes().iter().any(|n| n.key == key(23)
+      && n.is_reference
+      && n.text == "16…")
+  );
+}
