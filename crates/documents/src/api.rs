@@ -55,6 +55,7 @@ pub fn router_with_dictionary(
     .route("/documents/{key}/collection", get(collection::read))
     .route("/document-header", get(document_header))
     .route("/tags/{key}/documents", get(tag_documents))
+    .merge(crate::external::batch::web_routes())
     .merge(reference_health::routes())
     .merge(reference_sources::routes())
     .merge(reference_usages::routes())

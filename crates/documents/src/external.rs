@@ -32,6 +32,7 @@ use std::{future::Future, io, sync::Arc};
 use url::Url;
 use uuid::{Uuid, Variant};
 
+pub(crate) mod batch;
 mod browsing;
 pub use browsing::{
   BrowseSessionLimits, start_browse_session_cleanup,
@@ -93,6 +94,7 @@ pub fn external_read_router_with_limits(
     .route("/documents/{key}/version", get(version))
     .route("/documents/{key}/snapshot", get(snapshot))
     .route("/documents/{key}/dependency", get(dependency))
+    .merge(batch::internal_routes())
     .merge(images::routes())
     .merge(navigation::routes())
     .merge(search::external_routes())
@@ -763,6 +765,13 @@ pub(crate) fn unpack_body(
   bytes: &[u8],
   max_bytes: usize,
 ) -> Result<Document, ReadError> {
+  unpack_sized(bytes, max_bytes).map(|(body, _)| body)
+}
+
+fn unpack_sized(
+  bytes: &[u8],
+  max_bytes: usize,
+) -> Result<(Document, usize), ReadError> {
   // A valid compressed frame can be slightly larger than its source.
   if bytes.len()
     > max_bytes
@@ -792,7 +801,8 @@ pub(crate) fn unpack_body(
       anyhow::Error::from(error).into()
     });
   }
-  Ok(document)
+  let left = budget.0.ok_or(ReadError::TOO_LARGE)?;
+  Ok((document, max_bytes - left))
 }
 
 struct EncodingBudget(Option<usize>);
