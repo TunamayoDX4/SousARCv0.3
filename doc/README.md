@@ -7,15 +7,15 @@
 | 知りたいこと | 調査資料 |
 | --- | --- |
 | 本文で式を使い、結果に名前を付けて再利用するには | [本体の操作と保存例](implement/body-functions.md) ・ [インライン・ブロックの違いと関数候補](research/v02-to-v03/body-functions.md) ・ [領域名と出力名](research/v02-to-v03/body-functions.md#names) ・ [構造化出力](research/v02-to-v03/body-functions.md#structure) ・ [実測と出典](research/v02-to-v03/body-functions-evidence.md) |
-| 文書・関数・参照を別の作業スレッドに引き継ぐ | [対応済みの範囲・残件と依頼例](research/v02-to-v03/handoff.md) ・ [引き継ぎ時の再確認](research/v02-to-v03/verification.md#引き継ぎ時の再確認) |
-| 文書・関数・参照について、ここまでの実装状況と残りを知りたい | [6段階の実装状況](research/v02-to-v03/remaining.md#ここまでの実装状況) ・ [残る作業と優先度](research/v02-to-v03/remaining.md#当初の計画で残る機能) ・ [一括取得後の再検証](research/v02-to-v03/verification.md#文書の一括出力の実装後) |
+| 文書・関数・参照を別の作業スレッドに引き継ぐ | [対応済みの範囲と別途検討する機能](research/v02-to-v03/handoff.md) ・ [4件の統合試験](implement/verification.md#v15) |
+| 文書・関数・参照について、ここまでの実装状況と残りを知りたい | [6段階の実装状況](research/v02-to-v03/remaining.md#ここまでの実装状況) ・ [当初の計画と追加候補](research/v02-to-v03/remaining.md#当初の計画で残る機能) ・ [一括取得後の再検証](research/v02-to-v03/verification.md#文書の一括出力の実装後) |
 | v0.2 から何が引き継がれたか | [分野別の比較と難易度](research/v02-to-v03/inventory.md) ・ [着手順と判断理由](research/v02-to-v03/README.md) |
 | セルを関数に切り替えたときの動作と、本文で式を扱う方法 | [本体で使える関数セル](implement/function-cells.md) ・ [条件検索と6種の集計](implement/table-functions.md) ・ [旧18種の対応と関数仕様](research/v02-to-v03/functions.md) ・ [単独 HTML モック](research/v02-to-v03/mock.html) |
-| 参照元や参照切れを調べたいとき | [参照元と Book の健全性](implement/document-references.md#利用箇所と問題を調べる) ・ [リンクと参照の移動先](implement/document-links.md#移動) ・ [通常リンクの点検範囲](research/v02-to-v03/verification.md#通常リンクと参照の点検範囲) |
-| 合計を別の文書に表示し、検索条件にも使いたいとき | [現在使える方法と残作業](research/v02-to-v03/remaining.md#表の値を別文書で使いたいとき) ・ [通常セルを介した検索例](research/v02-to-v03/verification.md#別文書の値を検索条件にする) |
+| 参照元や参照切れを調べたいとき | [参照元と Book の健全性](implement/document-references.md#利用箇所と問題を調べる) ・ [リンクと参照の移動先](implement/document-links.md#移動) ・ [本文リンクの点検と修正](implement/document-links.md#book-で本文リンクを点検する) |
+| 合計を別の文書に表示し、検索条件にも使いたいとき | [式への直接入力と通常セルを介す方法](research/v02-to-v03/remaining.md#表の値を別文書で使いたいとき) ・ [通常セルを介した検索例](research/v02-to-v03/verification.md#別文書の値を検索条件にする) |
 | 文書をまとめて読む・配る | [目的別の取得方法](research/v02-to-v03/remaining.md#一括取得の使い分け) ・ [Markdown 一括出力と原文の使い分け](implement/document-export.md) ・ [サーバーで有効にする](implement/config.md#文書の一括出力を許可する) |
 | 文書の一部を別の文書に表示する方法 | [本体での輸出・輸入・取寄、スニペット、目次](implement/document-references.md) ・ [旧版の調査と拡張案](research/v02-to-v03/references.md) |
-| 保存するデータと、表示時に計算するデータ | [SSDF v11〜v14 の保存例と拡張案](research/v02-to-v03/ssdf.md) ・ [Rust、TS・JS、Luau の比較](research/v02-to-v03/runtime.md) ・ [閲覧と検索の既定値](research/v02-to-v03/runtime.md#閲覧と検索の既定値) ・ [検証記録](research/v02-to-v03/verification.md) |
+| 保存するデータと、表示時に計算するデータ | [SSDF v11〜v15 の保存例と拡張案](research/v02-to-v03/ssdf.md) ・ [Rust、TS・JS、Luau の比較](research/v02-to-v03/runtime.md) ・ [閲覧と検索の既定値](research/v02-to-v03/runtime.md#閲覧と検索の既定値) ・ [検証記録](research/v02-to-v03/verification.md) |
 
 この調査のモックは `mock.html` を保存してブラウザーで開けます。架空の文書を使う試作で、本体の部分選択と本文関数の設計例を試せます。既存の GUI モックと調査画面の起動手順は[下の案内](#モックと調査画面を開く)にあります。
 
@@ -24,7 +24,7 @@
 | 分野 | 資料 |
 | --- | --- |
 | 文書の作成と管理 | [閲覧と編集](implement/editor.md) ・ [要約と概要](implement/document-descriptions.md) ・ [リンク](implement/document-links.md) ・ [ツリーの選択と移動](implement/tree-selection.md) ・ [Markdown 一括出力](implement/document-export.md) ・ [ファイル転送とマージ](implement/document-transfer.md) |
-| WYSIWYG と SSDF | [本文編集](implement/wysiwyg-v6.md) ・ [囲み枠と文字装飾](implement/wysiwyg-v7.md) ・ [画像](implement/images.md) ・ [表と v9 移行](implement/table-v9.md) ・ [本文関数と v14](implement/body-functions.md) ・ [関数セルと v10 保存](implement/function-cells.md) ・ [表の検索・集計と v12 保存](implement/table-functions.md) ・ [文書参照と目次](implement/document-references.md) ・ [部分参照と v13 保存](implement/reference-v13.md) ・ [参照展開の負荷](implement/reference-cost.md) ・ [ウィンドウ](implement/window-widget.md) |
+| WYSIWYG と SSDF | [本文編集](implement/wysiwyg-v6.md) ・ [囲み枠と文字装飾](implement/wysiwyg-v7.md) ・ [画像](implement/images.md) ・ [表と v9 移行](implement/table-v9.md) ・ [本文関数と v14](implement/body-functions.md) ・ [式言語4と v15](research/v02-to-v03/v15.md) ・ [関数セルと v10 保存](implement/function-cells.md) ・ [表の検索・集計と v12 保存](implement/table-functions.md) ・ [文書参照と目次](implement/document-references.md) ・ [部分参照と v13 保存](implement/reference-v13.md) ・ [参照展開の負荷](implement/reference-cost.md) ・ [ウィンドウ](implement/window-widget.md) |
 | 検索と索引 | [検索方式](implement/search.md) ・ [検索辞書](implement/lindera.md) ・ [MCP 検索](implement/search-mcp.md) ・ [文書索引と閲覧セッション](implement/browsing.md) |
 | アカウントと外部連携 | [認証](implement/auth.md) ・ [アカウント設定](implement/account-options.md) ・ [外部 API](implement/external-api.md) ・ [OpenAPI](implement/external-api.openapi.json) ・ [文書と画像の読み取り](implement/document-api-contract.md) ・ [HTTPS 検証](implement/verify-external-api.md) |
 | 起動と配備 | [初回起動](implement/run.md) ・ [設定](implement/config.md) ・ [配備と更新](implement/deploy.md) ・ [配置](implement/deployment-layout.md) ・ [旧環境からの移行](implement/deployment-migration.md) ・ [xtask](implement/xtask-design.md) |

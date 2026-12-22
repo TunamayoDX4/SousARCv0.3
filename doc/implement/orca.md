@@ -1,5 +1,18 @@
 # Orca Run 台帳
 
+<a id="v15"></a>
+## 直接入力・本文リンク点検・表検索（2026年12月22日）
+
+Run `run_962a81706161`。3件を別スレッド・別の子 Worktree に分け、起動時の `input_accepted` と完了報告を確認した。指定・実効値は全件 `codex`、`gpt-6.3-astra`、`high`。C3 は前回の引き継ぎ `971469a86f7bfb1f5e29b52ffad4cc6d960b6370` が基点。親で [SSDF v15 と式言語4](../research/v02-to-v03/v15.md)の共通仕様・保存版を確定し、A3・A4 と E5 の画面は `ad50cf40fa0b8f135996443773496e6ae1945175` から開始した。
+
+| 担当 | 子 Worktree | Task ／ Dispatch | 受入コミット | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| C3　内部リンク列挙、Book 検査、閲覧・修正位置 | `sa-links-962a` | `task_2022b7f5b837` ／ `ctx_3083e373b7bc` | `4ea9fc84b62f41b711c55b89583aad1e945b90a5` | `339f998330d022914813f172f53f09d69a2a49b1` |
+| A3・A4　表の構文、照合と上限、入力支援、旧12例 | `sa-tables-962a` | `task_8feee03ac683` ／ `ctx_89784c90efc2` | `c7cdca2b175b2225dd7ecbf8994da02172da9ce2` | `a36b1372df5bfe6c45db7d1ac61d52eec3891fd0` |
+| E5　Web での入力選択、試算、反映、解除、コピー | `sa-input-962a` | `task_fdccaba18e46` ／ `ctx_2acbf197d644` | `bbdddd4110c33c10582600a39037e53964726cd8` | `d5e5e85fb601498fd6f0d52fbda098da9704af07` |
+
+親は E5 の式評価、参照解決、索引・外部編集・転送、外部 API と配置をまたぐ試験を担当した。統合後に参照の深さと再取得、ブロック取寄時の仮式を修正した。子のグラフは取り込まず、[統合試験](verification.md#v15)の版に転送・移行試験を加えて親で再生成した。
+
 <a id="document-export-audit"></a>
 ## 一括出力の再検証と開発プレビューへの配備（2026年12月22日）
 

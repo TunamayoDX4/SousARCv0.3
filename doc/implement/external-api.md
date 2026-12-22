@@ -91,9 +91,10 @@ MCP では `tools/call` の `params` を次のように指定します。`handle
 起点を指定した場合は Book または Page 自身と配下の Page を順に返します。個別に指定した場合はその順に返します。省略による全件取得はできません。参照先は利用側の本文にだけ現れます。出力対象は256件以内です。診断があっても通常は成功し、厳格に失敗させる場合だけ `"strict":true` を追加します。HTTP では 422 と修正箇所、MCP ではツールエラーが返ります。版が変わったら最初から読み直し、容量の上限を超えた場合は対象を絞ります。
 
 <a id="ssdf-v9v13-の表"></a>
-### SSDF v9〜v14 の表
+<a id="ssdf-v9v14-の表"></a>
+### SSDF v9〜v15 の表
 
-全文の取得では `schema_version` が 9〜14 の本文が返ります。新規作成・本文保存は 10 を基本とし、`metadata.exports` や `block_reference` には 11 以上、[式言語2](table-functions.md)には 12 以上、[表と本文の部分参照](reference-v13.md)や `inline_reference` には 13 以上、[本文関数](body-functions.md)や式言語3、出力ごとの輸出には 14 を使います。全文の書き込みでは全永続キーを指定します。既存の本文より古い形式の全文で置換すると 400 を返します。表の構造は[SSDF v9 の表と移行](table-v9.md)を参照してください。
+全文の取得では `schema_version` が 9〜15 の本文が返ります。新規作成・本文保存は 10 を基本とし、`metadata.exports` や `block_reference` には 11 以上、[式言語2](table-functions.md)には 12 以上、[表と本文の部分参照](reference-v13.md)や `inline_reference` には 13 以上、[本文関数](body-functions.md)や式言語3、出力ごとの輸出には 14 以上、式言語4には 15 を使います。全文の書き込みでは全永続キーを指定します。既存の本文より古い形式の全文で置換すると 400 を返します。表の構造は[SSDF v9 の表と移行](table-v9.md)を参照してください。
 
 ```json
 {
@@ -159,9 +160,15 @@ v10 以降のデータセルに [関数セル](function-cells.md) を置けま�
 {"language_version":2,"source":"lookup_row(table(\"people0000A\"), \"名前\", \"Beryl\", \"年齢\").number()"}
 ```
 
-表の行・列検索、`if_missing`、`sum` などの範囲集計には `language_version: 2` が必要です。全文書き込みでは `schema_version` に 12 以上を指定します。部分編集では[全操作を適用した結果](../../crates/documents/src/mutations/external_edit/tree.rs#L381)に言語2があれば v12 以上になり、式を取り除いても保存済みの版を保ちます。`resolution=resolved` で展開した結果を保存用の入力には使えません。
+表の行・列検索、`if_missing`、`sum` などの範囲集計には `language_version: 2` 以上が必要です。全文書き込みでは `schema_version` に 12 以上を指定します。部分編集では[全操作を適用した結果](../../crates/documents/src/mutations/external_edit/tree.rs#L381)に言語2があれば v12 以上になり、式を取り除いても保存済みの版を保ちます。`resolution=resolved` で展開した結果を保存用の入力には使えません。
 
-置換後も対象のキーを維持します。関数セルの子の追加、計算結果の同梱、未対応の言語バージョンは拒否します。文書内の別表には `table("表キー")` を使い、確定済みの `header.metadata.key` を指定してください。既定の本文検索とテキスト・Markdown・HTML 出力には式の原文を使います。
+[正規表現・行名による表検索](table-functions.md)と[式への直接入力](body-functions.md#別文書の内容を式に渡す)は `language_version: 4` を使います。部分編集では最終的な本文に式言語4があれば v15 になります。次の `formula` は指定した輸出の表示を数値に変換して 1 を足します。`document` と `export_id` は実際の元文書と輸出の UUID に置き換えてください。
+
+```json
+{"language_version":4,"source":"selected().number() + 1","input":{"kind":"import","document":"01900123-4567-7000-8000-000000000001","export_id":"01900123-4567-7000-8000-000000000002"}}
+```
+
+置換後も対象のキーを維持します。関数セルの子の追加、計算結果の同梱、未対応の言語バージョンは拒否します。文書内の別表には `table("表キー")` を使い、確定済みの `header.metadata.key` を指定してください。既定の本文検索は原文を使います。テキスト・Markdown・HTML の閲覧では既定で計算結果を返し、`resolution=source` で原文を返します。
 
 ### 画像を含む本文の編集と出力
 
@@ -173,7 +180,7 @@ v10 以降のデータセルに [関数セル](function-cells.md) を置けま�
 
 ### 枠・ルビ・色の保存と出力
 
-SSDF v9〜v14 は `collapse`、`box`、`ruby`、`text_color`、`background_color` に対応します。全文の書き込みでは各要素に文書内で一意の `key` を指定します。例えば段落の `children` に次の要素を入れると「月影」に読みが付きます。
+SSDF v9〜v15 は `collapse`、`box`、`ruby`、`text_color`、`background_color` に対応します。全文の書き込みでは各要素に文書内で一意の `key` を指定します。例えば段落の `children` に次の要素を入れると「月影」に読みが付きます。
 
 ```json
 {
@@ -311,7 +318,7 @@ MCPでは `hops` が不正な場合、JSON-RPCエラー `-32602` が返ります
 
 `GET /handles/{h}` は `{handle,expires_at,document:{key,revision,kind,title,id?,summary?,description?,snippet?}}` を返します。同じ `include` が使えます。`expires_at` は利用後の期限（Unix秒）です。MCPでは `get_handle` を使います。
 
-SSDF v9〜v14 では任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
+SSDF v9〜v15 では任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
 
 たとえば、Pageの付与タグから別のPageを開くには、次の順に呼び出します。各要求に同じ読み取り用Bearerトークンを付けます。
 

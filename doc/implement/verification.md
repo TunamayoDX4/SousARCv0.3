@@ -1,5 +1,45 @@
 # Web版の検証結果
 
+<a id="v15"></a>
+## 式への直接入力・本文リンク検査・旧表検索（2026年12月22日）
+
+[前回の引き継ぎ](../research/v02-to-v03/handoff.md)で挙げた4件を[3担当と親](orca.md#v15)で実装した。`44137d74880614ec3414a9ba4b498d7f575a0fa0` を専用の一時ディレクトリへ `cargo xtask dev-build --dest` で構築し、`cargo xtask verify --dest` で両サーバーと Web の版・署名を照合した。既存の開発環境には配備していない。`dbc49e7` で転送・移行試験と版のコメントを追加した。
+
+### 確認した動作
+
+| 対象 | 結果 |
+| --- | --- |
+| E5　外部入力 | [輸出した合計を関数セルに渡す](../../web/tests/e2e/formula-input.spec.ts#L55)と72＋1で73。式を変えず実セルに切り替えると24＋1で25。取り消し、やり直し、解除、取寄の文字範囲の照合、表の配置制約、同一領域の出力ごとに別の入力を保存する操作を確認 |
+| E5　参照と再計算 | [参照元と健全性](../../web/tests/e2e/reference-partial.spec.ts#L502)から式を開ける。[REST・MCP](../../web/tests/e2e/external-api.spec.ts#L1399)では元の値を更新し、単独・一括の閲覧と展開検索で73→74を照合。輸出解除後は診断を返し、独立した表を表示。読み取り拒否、型の明示変換、循環、画像の出所も[Rust で検査](../../crates/ssdf/src/document/resolution/tests/partial/inputs.rs#L57) |
+| E5　転送と移行 | [Book 転送](../../web/tests/e2e/document-transfer.spec.ts#L488)のプレビューで追加取得0件。輸入先と取寄先を複製先に付け替え、文中範囲を再照合した。複製先だけの変更で数値と装飾付き実セルが更新される。[v9〜v15 の混在](../../crates/ssdf-migrate/src/tests.rs#L93)では旧試作の v9 を変換し、v15 の保存バイトを維持。[部分編集](../../crates/documents/src/mutations/external_edit/tests.rs#L1680)でも必要なときに v15 に更新 |
+| C3　本文リンク | [同じ段落の切れたリンク2個](../../web/tests/e2e/reference-partial.spec.ts#L531)を2個目から修正し、保存後に再検査すると2→1→0件。同じキーを使う正当な取寄を維持。[対象と未確認の扱い](document-links.md#book-で本文リンクを点検する) |
+| A3・A4　検索 | [v0.2 の12例](../../crates/ssdf/tests/wasm.cjs#L541)が関数セル、インライン関数、ブロック関数ですべて一致。[入力画面](../../web/tests/e2e/table-functions.spec.ts#L328)で不正な正規表現は確定できず、`row_name` と正規表現を組み合わせると18。保存・再読込後も先頭行は見出し。[直接入力を検索語にした試験](../../crates/ssdf/tests/wasm.cjs#L711)でも一致 |
+
+### 統合時の修正と検証範囲
+
+- 深い参照でデバッグ版のスタックがあふれたため、[外部入力と行名検索](../../crates/ssdf/src/document/formula.rs#L1139)の処理を分けた。上限を変えず、[式の依存が連なる試験](../../crates/ssdf/src/document/resolution/tests/partial.rs#L405)と[ブロックを16段まで読み、17段目で止める試験](../../crates/ssdf/src/document/resolution/tests/partial/inputs.rs#L372)が成功。表や節の取寄を試算するときは [`selected().blocks()` を使う](../../web/src/editor/bodyFunctionDraft.ts#L16)ように修正した。
+- Rust ワークスペースは985件成功、通常対象外16件。うち PostgreSQL 専用11件は試験ごとに空の DB を作り全件成功。残る5件は辞書・性能測定3件、S3 互換環境1件、他試験が起動する補助プロセス1件。SSDF、documents、ssdf-migrate の全機能有効時は463件成功。移行試験を拡張後に同パッケージの3件を再実行。書式検査、3パッケージの Clippy、Rust → WASM → ProseMirror → WASM の往復と保存要求のバイト一致も確認した。
+- Web の型検査と単体793件が成功。画面試験は Fjall と PostgreSQL の構成で重複を除き各111件、計222件成功。仮サーバーの一時データをメモリー上に置くためテストを作業ツリー内に複製した。複製先で Vite を起動した3ファイルの20件中18件が失敗したため、同じ3ファイルを元のディレクトリで再実行し20件すべての成功を確認した。失敗した18件はすべてこの中に含む。試験用 PostgreSQL は終了時に停止した。
+- `graphify update .` 後は13,550ノード、37,645辺。変更した Rust、TypeScript、CJS とクレートの Cargo.toml を収録した。更新前に収録されたファイルの欠落と接続先のない辺は0件。ルートの Cargo.toml はワークスペース定義のみで、従来と同じ0ノードの警告が出る。
+
+### 再実行
+
+リポジトリのルートで実行する。画面試験は[試験用サービスの準備](run.md#公開httpsのe2eを両方のdbで実行する)に従い、`SOUSARC_ROOT_DIR` に検証済みのビルド先、`SOUSARC_TEST_DATABASE_URL` に試験用の空の PostgreSQL を指定する。Vite を起動する試験も元の `web` から実行できる。
+
+```sh
+cargo test --workspace --locked --no-fail-fast -- --test-threads=3
+cargo test --locked -p sousarc-ssdf -p sousarc-documents -p sousarc-ssdf-migrate --all-features -- --test-threads=3
+cargo xtask test-wasm
+npm --prefix web run typecheck:test
+npm --prefix web test
+npm --prefix web run test:e2e -- --project=fjall --project=postgresql --fully-parallel --workers=3 \
+  body-functions.spec.ts function-cells.spec.ts formula-input.spec.ts table-functions.spec.ts \
+  document-references.spec.ts document-transfer.spec.ts reference-editor.spec.ts reference-conflict.spec.ts \
+  reference-partial.spec.ts external-api.spec.ts
+npm --prefix web run test:e2e -- --project=fjall --project=postgresql --workers=2 \
+  function-clipboard.spec.ts reference-picker.spec.ts reference-lifecycle.spec.ts
+```
+
 <a id="document-export-audit"></a>
 ## 文書の一括出力の再検証と修正（2026年12月22日）
 

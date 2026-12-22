@@ -2,15 +2,16 @@
 
 **決定**　関数セルと[本文関数](../../implement/body-functions.md)には式を、輸入・取寄には対象の指定を保存する。閲覧者ごとに変わる展開結果は保存しない。例えば「隊長は青葉です」という段落を含む節を輸入した場合、利用側には文書 UUID と輸出 ID が残る。元文書を読めない人には挿入位置に「参照先を利用できません」と表示する。
 
-**2026年12月22日**　[SSDF v14 の保存例](../../implement/body-functions.md#共通の契約) ・ [原稿と保存要求の照合](verification.md#今回実行した試験) ・ [v14 の本文関数を旧版から輸入する場合](#保存する版と参照先の版)
+**2026年12月22日**　[v15 の保存契約](v15.md) ・ [SSDF v14 の保存例](../../implement/body-functions.md#共通の契約) ・ [原稿と保存要求の照合](verification.md#今回実行した試験) ・ [v14 の本文関数を旧版から輸入する場合](#保存する版と参照先の版)
 
-[関数セル](../../implement/function-cells.md#保存復元)は v10、[ブロック参照](../../implement/document-references.md#ssdf)は v11、[検索と集計](../../implement/table-functions.md)は v12、[部分参照](../../implement/reference-v13.md#保存)は v13、[本文関数と出力単位の輸出](../../implement/body-functions.md#別文書に1件だけ渡す)は v14 から。
+[関数セル](../../implement/function-cells.md#保存復元)は v10、[ブロック参照](../../implement/document-references.md#ssdf)は v11、[検索と集計](../../implement/table-functions.md)は v12、[部分参照](../../implement/reference-v13.md#保存)は v13、[本文関数と出力単位の輸出](../../implement/body-functions.md#別文書に1件だけ渡す)は v14、[正規表現、行名指定、式への外部入力](v15.md)は v15 から。
 
 <a id="v9-から-v12-までの読み書き"></a>
 <a id="v9-から-v13-までの読み書き"></a>
-## v9 から v14 までの読み書き
+<a id="v9-から-v14-までの読み書き"></a>
+## v9 から v15 までの読み書き
 
-[本文検証](../../../crates/ssdf/src/document.rs#L825)は v9〜[v14](../../../crates/ssdf/src/lib.rs#L5) に対応する。読み取っただけでは保存形式を変えない。本文を書き込むときに[少なくとも v10 にする](../../../crates/ssdf/src/document.rs#L974)。新しい形を推測して既存の文字列を変換する処理はない。
+[本文検証](../../../crates/ssdf/src/document.rs#L825)は v9〜[v15](../../../crates/ssdf/src/lib.rs#L5) に対応する。読み取っただけでは保存形式を変えない。本文を書き込むときに[少なくとも v10 にする](../../../crates/ssdf/src/document.rs#L974)。新しい形を推測して既存の文字列を変換する処理はない。
 
 | 入力 | 読める内容 | 保存・表示で守ること |
 | --- | --- | --- |
@@ -20,6 +21,7 @@
 | v12 | `function_cell.formula.language_version` に 2 を追加。言語1も併用できる | [保存と再読込](../../../crates/ssdf/tests/table_functions.rs#L12)で言語版を維持する。新しい命令を言語1に書いた場合と、言語2を v11 以下に入れた場合は拒否 |
 | v13 | `row`・`rect`・`cell`・`range` の輸出と取寄、行スニペット、`inline_reference` | [必要な版の判定](../../../web/src/editor/adapter.ts#L118)は自文書の保存内容による。参照は文中とブロックの[合計512個](../../../crates/ssdf/src/document/v13_tests.rs#L64)、輸出は256件まで |
 | v14 | `inline_function`・`block_function`、出力単位の輸出、式言語3の `result`・`list_of` | [式言語1・2](../../../crates/ssdf/src/document/formula.rs#L76)も併用できる。出力型と配置を検査し、領域・出力のキー、名前、型、式を保持。計算結果は書き込まない |
+| v15 | `language_version: 4` の `regex`、`row_name`、`selected()` | `formula.input` に輸入・取寄を1件指定できる。式の外部入力も1文書512件の参照上限に含める。既存の式は共存できる |
 
 - [Body と Metadata](../../../crates/ssdf/src/document.rs#L48) は `schema_version`、H1 の `doc-root` と任意の `metadata`。本文は[名前付き MessagePack を圧縮](../../../crates/ssdf/src/storage.rs#L14)して保存する。[明示リンク](../../../crates/model/src/external.rs#L104)と輸出は[別々に継承・解除](../../../crates/documents/src/mutations.rs#L441)する。片方を省略しても、もう片方の空配列で消えない。
 - [要素のキー](../../../crates/ssdf/src/document.rs#L109)は8バイトをパディングなしの Base64URL で表す11文字。文書内で一意。節は `anchor`、表は `header.metadata.key`、段落・インライン・行・実セルは `key`。見出し文字列・表題・明示改行・結合の `dummy` に独立したキーはない。[画像素材の UUIDv7](../../../crates/ssdf/src/document/image.rs#L16)と配置のキーも分ける。
@@ -40,7 +42,7 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 | `dummy.count` と実セルの `rowspan`・`colspan` | [疎な格子](../../../crates/ssdf/src/document/formula/grid.rs#L80)で被覆をたどる。検索は行・列の位置ごと、集計は範囲と交差する実セルごとに判定 | 左上が矩形の外にあっても1回だけ集計。結合された検索候補が2行を覆えば2件の一致 |
 | 式の原文と版 | 端点の番号は固定し、見出し名・行列全体・現在位置からの差は毎回解決する。[挿入後の動作](../../../web/tests/e2e/table-functions.spec.ts#L224) | `range` は式内の引数。参照の `range` は文中の範囲。表の矩形を輸出する指定は `rect` |
 
-[保存検証](../../../crates/ssdf/src/document/formula.rs#L76)は式の宣言と言語の構文を照合する。式言語2には v12 以上、式言語3には v14 以上を要求する。格子、照合用の文字列、[検索と集計の索引](../../implement/table-function-cost.md)は未保存の変更も含んだ本文から作る。保持する情報を原文に限ることで、永続索引の再構築・同期と転送先での無効化を省ける。
+[保存検証](../../../crates/ssdf/src/document/formula.rs#L76)は式の宣言と言語の構文を照合する。式言語2には v12 以上、式言語3には v14 以上、式言語4には v15 を要求する。格子、照合用の文字列、[検索と集計の索引](../../implement/table-function-cost.md)は未保存の変更も含んだ本文から作る。保持する情報を原文に限ることで、永続索引の再構築・同期と転送先での無効化を省ける。
 
 別文書から輸入した表の式は[元の文書全体で評価](../../../crates/ssdf/src/document/resolution/tests.rs#L236)する。通常セルの `inline_reference` を経由すれば、[利用側の式から外部の値を読める](verification.md#別文書の値を検索条件にする)。別文書の表そのものを式に渡す場合は別の拡張が要る。閲覧可能な文書の UUID と輸出 ID から[対象を解決](../../../crates/ssdf/src/document.rs#L1012)し、明示的な表の輸出に限って元文書の格子を使えることを[接続試験](../../../crates/ssdf/src/document/formula/exported_table_tests.rs#L13)で確認した。直接指定の構文を採用するときは、既存の認可・版照合・文書間循環・処理上限へ組み込む。
 
@@ -133,7 +135,8 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 
 <a id="新しい型と検証の提案"></a>
 <a id="現行の型と本文関数の提案"></a>
-## 現行の型と外部入力の提案
+<a id="現行の型と外部入力の提案"></a>
+## 現行の型と外部入力
 
 ### セルと本文
 
@@ -146,9 +149,9 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 | `block_reference`（実装済み） | 本文の葉。`key` と `ref` を持ち、式・子・取得結果を持たない。`ref.kind` は `import`、`retrieve`、`snippet`、`index`。 |
 | `inline_reference`（v13） | 段落・通常セル直下。`import`・`retrieve` で `cell`・`range` を表示。v14 の輸出のうち数値・文字列・インライン列を `import` でも表示できる。取得結果は保存しない。[型の制約](../../../web/src/references/types.ts#L40)と[挿入先の不一致](../../../crates/ssdf/src/document/resolution/tests/partial.rs#L477)を参照。 |
 
-**式**　保存する `formula` は整数の言語版と原文文字列だけ。原文の空白・引用符を保つ。保存時と読込み時に同じ Rust で全体を解析し、[型付きの命令列](../../../crates/ssdf/src/document/formula/parser.rs#L115)を作り、名前・引数・型・配置・上限を検査する。渡された命令列や構文木、計算済みの値、診断を受け付けない。本文では `self`、`cell_offset`、`row_index()`、`column_index()` を使えない。
+**式**　保存する `formula` は整数の言語版と原文文字列に加え、v15 で外部入力の指定を持てる。原文の空白・引用符を保つ。保存時と読込み時に同じ Rust で全体を解析し、[型付きの命令列](../../../crates/ssdf/src/document/formula/parser.rs#L115)を作り、名前・引数・型・配置・上限を検査する。渡された命令列や構文木、計算済みの値、診断を受け付けない。本文では `self`、`cell_offset`、`row_index()`、`column_index()` を使えない。
 
-**外部入力の案**　現行の v14 に `input` 欄はない。[`selected()` を追加する案](functions.md#本文の関数と外部入力の拡張案)では、輸入・取寄を指定した1件の入力を式に結び付ける。複数出力を持つ領域で指定を共有するか、出力ごとに持つかも検討する。
+**外部入力**　[`selected()` を含む式](../../implement/body-functions.md#別文書の内容を式に渡す)に `formula.input` を指定する。入力は関数セルまたは本文の各出力に1件。輸入は文書と輸出の ID、取寄は文書 ID と対象・必要な照合値を保存する。内容・結果・診断を保存しない。[往復用の試料](../../../crates/ssdf/tests/fixtures/direct-inputs.json)を参照。
 
 **座標**　例の `cell_ref(self, 0, 1).inner()` は定義元の表で見出しを除く0始まりのデータ1行目・2列目を指す。`.inner()` は太字、リンク、画像を順に保ち、`.text()` は表示文字と画像の代替文・説明を使う。`.number()` は画像があるため失敗する。`cell_offset(dr, dc)` は関数セルの左上から行差・列差で移動し、例の `cell_offset(0, -1)` は左隣を指す。`row_count(self)` は1、`column_count(self)` は4。結合で件数を減らさない。この保存例は言語1。言語2では検索と集計もできる。どちらも表指定は `self` と `table("表キー")` に限る。
 
@@ -220,7 +223,7 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 | 複製・転送 | [同梱先のある文書 UUID だけを置換](../../../crates/ssdf/src/document/reference.rs#L353)。輸出 ID・表キー・節アンカーは維持。同梱外の文書 UUID は残し、利用時に認可。[プレビュー中は参照を取得しない](../../../web/tests/e2e/document-transfer.spec.ts#L403) | [エディタ内の複製](../../../web/src/editor/identity.ts#L133)でキーを新しくする場合と区別。同梱元と反映予定の原文で照合できる範囲だけ `basis` を再発行。[既に失効した範囲を復活させない](../../../crates/documents/src/mutations/portable/preview/ranges.rs#L57) |
 | 閲覧・再取得 | [通常の閲覧用変換](../../../crates/ssdf/src/document.rs#L1189)は v11 以上と関数セル入りの v10 で全キーを保持。参照先は[原文取得](../../../crates/documents/src/api/reference_sources.rs#L147)で v9・v10 もキー付きで読める | 本文自体を v11 に上げるための編集権を取寄先に要求しない。表示用キー、出典名、画像 URL、診断、版照合用の値を挿入先に書き込まない |
 | 検索・出力 | [検索の表示位置](../../../crates/ssdf/src/document/resolution/project.rs#L50)と[画像の出所](../../../crates/ssdf/src/document/resolution.rs#L267)は別。[外部の閲覧形式は解決済み、検索は原文が既定](runtime.md#閲覧と検索の既定値) | 検索の一致は利用側の原文位置に戻し、画像は出所で認可する。展開結果の永続索引を作らない。参照元一覧では[原文から直接の利用箇所を抽出](remaining.md#c-の一覧と一括検査)する |
-| 一括出力 | [保存済みの原稿から Markdown を生成](../../../crates/documents/src/external/batch/output.rs#L60)。原文指定なら SSDF 本文の JSON も渡す。保存形式は v9〜v14 のまま | 生成した本文や診断を SSDF に書き戻さない。画像原本を含めて編集を再開するときは[復元用の転送](../../implement/document-transfer.md)を使う |
+| 一括出力 | [保存済みの原稿から Markdown を生成](../../../crates/documents/src/external/batch/output.rs#L60)。原文指定なら SSDF 本文の JSON も渡す。保存形式は v9〜v15 のまま | 生成した本文や診断を SSDF に書き戻さない。画像原本を含めて編集を再開するときは[復元用の転送](../../implement/document-transfer.md)を使う |
 
 **原文に残る情報**　識別子、検索語、作者が付けた名前・リンクのラベル、式のリテラルはその文書の読者にも見える。元文書から取得した題名・抜粋・周囲の本文や認証情報を自動で式やリンクに補わない。取得を拒まれた依存先では、以前の値や名前を表示しない。
 
@@ -232,18 +235,18 @@ v14 では本文関数を明示して配置できる。通常の文章や参照�
 
 | 変更箇所 | 現在の条件 | 次の確認 |
 | --- | --- | --- |
-| [Rust 本文](../../../crates/ssdf/src/document.rs#L825)、[輸出対象](../../../crates/ssdf/src/document.rs#L882)、[式言語](../../../crates/ssdf/src/document/formula.rs#L76) | v9〜v14。本文関数・出力単位の輸出・式言語3は v14 から | 下位版に新版の要素を混在させた原稿を拒否。読み書きの往復で式とキーを保持し、配置と処理量を検査 |
-| [式の型](../../../web/src/reader/types.ts#L135)、[読込](../../../web/src/editor/adapter.ts#L99)、[書出し](../../../web/src/editor/adapter.ts#L291)、[初回挿入](../../../web/src/editor/bodyFunctions.ts#L52) | [読取範囲](../../../web/src/reader/types.ts#L167)は v9〜v14。[必要な版](../../../web/src/editor/adapter.ts#L150)を出力とセルの式から判定し、[表](../../../web/src/reader/tableGrid.ts#L141)も言語1〜3を検査 | 本文と参照を同時に読み、取消・全削除・再保存で意図せず降版しない |
+| [Rust 本文](../../../crates/ssdf/src/document.rs#L825)、[輸出対象](../../../crates/ssdf/src/document.rs#L882)、[式言語](../../../crates/ssdf/src/document/formula.rs#L76) | v9〜v15。本文関数・出力単位の輸出・式言語3は v14、式言語4は v15 から | 下位版に新版の要素を混在させた原稿を拒否。読み書きの往復で式とキーを保持し、配置と処理量を検査 |
+| [式の型](../../../web/src/reader/types.ts#L135)、[読込](../../../web/src/editor/adapter.ts#L99)、[書出し](../../../web/src/editor/adapter.ts#L291)、[初回挿入](../../../web/src/editor/bodyFunctions.ts#L52) | [読取範囲](../../../web/src/reader/types.ts#L167)は v9〜v15。[必要な版](../../../web/src/editor/adapter.ts#L150)を出力とセルの式から判定し、[表](../../../web/src/reader/tableGrid.ts#L141)も言語1〜4を検査 | 本文と参照を同時に読み、取消・全削除・再保存で意図せず降版しない |
 | [位置の検出](../../../web/src/editor/adapter.ts#L155)、[型と配置](../../../crates/ssdf/src/document/body_function.rs#L75) | 出力キーから関数の位置を特定。文中は1出力、ブロックは1〜32出力 | 確定前に型を検査し、後発の型変更では原文と修復手段を保つ。生成したキーを修復先に使わない |
-| [下書きの版判定](../../../web/src/migration/bodyVersion.ts#L3)、[復旧と再送](../../../web/src/editor/session.ts#L217)、[移行検査](../../../crates/ssdf-migrate/src/main.rs#L120) | v10〜v14 は旧変換器を経由しない。[v14 の復旧と再送](../../../web/tests/editor-session.test.ts#L1903)も確認済み | 旧・対応済み・未知の版を区別。受領記録を先に確認し、変更後の内容を同じ要求 ID で送り直さない。未知の版は未送信の原記録を保持 |
+| [下書きの版判定](../../../web/src/migration/bodyVersion.ts#L3)、[復旧と再送](../../../web/src/editor/session.ts#L217)、[移行検査](../../../crates/ssdf-migrate/src/main.rs#L120) | v10〜v15 は旧変換器を経由しない。[v14 の復旧と再送](../../../web/tests/editor-session.test.ts#L1903)も確認済み | 旧・対応済み・未知の版を区別。受領記録を先に確認し、変更後の内容を同じ要求 ID で送り直さない。未知の版は未送信の原記録を保持 |
 | [本文置換](../../../crates/documents/src/mutations.rs#L451)、[外部の部分更新](../../../crates/documents/src/mutations/external_edit/tree.rs#L390)、転送の[画面](../../../web/src/reader/TransferPreview.tsx#L61)・[サーバー](../../../crates/documents/src/mutations/portable/preview.rs#L431) | 旧版による全文上書きを防止。部分更新は既存の版を下限にし、新しい式に必要な版に上げる | 旧クライアント、別名追加、題名だけの変更、外部の部分木、再送を区別。[葉の配置制約](../../../crates/ssdf/src/document/v11_tests.rs#L209)と[輸出を継承した後の範囲検査](../../../crates/documents/src/tests_portable/body.rs#L415)も保つ |
 
 ### 配布順序と後方互換
 
-1. v9〜v14 の実例と次の試料を分け、バックアップと読込試験を先に用意する。v0.2 の固有形式には[旧ファイル専用の手順](inventory.md#旧版の持ち出しファイルを読む場合)が必要。通常文から式や輸出を推測しない。
+1. v9〜v15 の実例と次の試料を分け、バックアップと読込試験を先に用意する。v0.2 の固有形式には[旧ファイル専用の手順](inventory.md#旧版の持ち出しファイルを読む場合)が必要。通常文から式や輸出を推測しない。
 2. 対応するサーバー、移行・索引・転送、外部読取、Web と WASM を先に配布する。[配布物の版検査](../../../crates/xtask/src/checks.rs#L165)に加え、各経路が同じ型と式言語を受理することを確認する。
 3. 書込みは対応済みの機能から開放する。旧版へ戻す必要が生じたら新規書込みを止め、既存の全形式を読める構成で復旧する。新型の削除や計算結果への固定で降版しない。
 
 ## 受入例と未確認事項
 
-v14 の[本文・セル・別文書の計算](verification.md#本文関数実装後の再照合)、v13 の[文書版と範囲の照合](verification.md#文書版と範囲の照合)、v12 の[表関数の検証](verification.md#表関数の追加後)、v11 の[再現結果](verification.md#文書参照実装後の再検証)を参照。本文関数の外部入力指定と、削除した輸出 ID の再使用を履歴で制限するかは未決定。[モック](mock.html)の式や仮の名前は現行の保存形式に加えない。
+v15 の[式への直接入力と旧表検索](verification.md#v15)、v14 の[本文・セル・別文書の計算](verification.md#本文関数実装後の再照合)、v13 の[文書版と範囲の照合](verification.md#文書版と範囲の照合)、v12 の[表関数の検証](verification.md#表関数の追加後)、v11 の[再現結果](verification.md#文書参照実装後の再検証)を参照。削除した輸出 ID の再使用を履歴で制限するかは未決定。[モック](mock.html)の式や仮の名前は現行の保存形式に加えない。

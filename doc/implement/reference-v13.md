@@ -29,7 +29,7 @@ Web の参照元と Book 健全性は保存済みの原文を対象とし、ブ�
 
 どちらも Web のログイン中に行う QUERY。型と取得処理は [inspection.ts](../../web/src/references/inspection.ts)。初回は offset を 0、limit を 50 とし、1〜100件に変更できる。次は offset に items の件数を足し、前の応答の version も送る。409 では古い行を破棄して先頭から読み直す。利用箇所への移動時にも版と権限を再確認する。閲覧を拒否されたら直前の一覧も隠す。
 
-- `/api/v1/reference-usages` の document は輸出や取寄の対象文書。kind で import と retrieve を切り替える。export_id の指定時は該当する輸入に絞る。documents は利用文書の数、total は挿入箇所の数。items の anchor は利用文書側の節、key は参照ノード。
-- `/api/v1/reference-health` の book は対象 Book。documents は対象文書数、unchecked は処理上限などで検査を終えられなかった文書数、total は未確認を含む検出項目数。category を broken（参照切れなど）、formula（計算エラー）、empty（空）、unchecked（未確認）に分ける。items の anchor と key は利用側。読める式が問題なら source に元文書と節・セルのキーが入る。
+- `/api/v1/reference-usages` の document は輸出や取寄の対象文書。kind で import と retrieve を切り替える。export_id の指定時は該当する輸入に絞る。documents は利用文書の数、total は挿入箇所の数。items の anchor は利用文書側の節、key は参照ノード。v15 で[式の外部入力](body-functions.md#別文書の内容を式に渡す)を使う場合は `formula: true` を付け、key に関数セルまたは本文出力のキーを返す。
+- `/api/v1/reference-health` の book は対象 Book。documents は対象文書数、unchecked は処理上限などで検査を終えられなかった文書数、total は未確認を含む検出項目数。category を broken（参照切れなど）、formula（計算エラー）、empty（空）、unchecked（未確認）に分ける。items の anchor と key は利用側。本文の [`sarcdoc:` リンク](document-links.md#book-で本文リンクを点検する)も `kind: "link"` として検査し、key は該当リンクを示す。読める式が問題なら source に元文書と節・セルのキーが入る。
 
 対象は [Book 自身とその配下の Page、Book に属する Tag](../../crates/documents/src/api/reference_health.rs#L266)。参照先が別の Book にあっても、挿入箇所の検査に必要な範囲で閲覧権限を確認して読む。[1回の検査](../../crates/documents/src/api/reference_health/scan.rs#L24)では、依存先を含めた延べ訪問数を 2,048 回、タイトル・保存本文・展開した原文に使う合計を 32 MiB に制限する。各文書を[直接検査する場合](../../crates/documents/src/api/reference_health/scan.rs#L141)は設定した本文上限と残り容量を適用する。[依存先として読み込む場合](../../crates/documents/src/api/reference_health/scan.rs#L167)はさらに 16 MiB の展開上限を適用する。健全性の応答は最大 512 KiB。検査できなかった文書があるときは、検出項目が0件でも「検査済みの範囲」と表示する。
