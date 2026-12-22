@@ -544,19 +544,8 @@ impl<'s> Parser<'s> {
     self.expect(',')?;
     self.peek();
     let at = self.pos;
-    let kind = match self.string()?.as_str() {
-      "number" => Kind::Number,
-      "text" => Kind::Text,
-      "inline" => Kind::Inline,
-      "blocks" => Kind::Blocks,
-      _ => {
-        return Err(Issue::new(
-          at,
-          self.pos,
-          "出力の型が不正です",
-        ));
-      }
-    };
+    let kind = Kind::try_from(self.string()?)
+      .map_err(|message| Issue::new(at, self.pos, message))?;
     self.expect(')')?;
     self.emit(start, Op::Result(region, output, kind))?;
     Ok(kind)

@@ -392,9 +392,18 @@ impl<'a> Run<'a> {
       let region_key = region.key.expect("validated region");
       for output in &region.outputs {
         let target = Target::Body(output, placement);
+        // A preview can change type. Check the new static kind before
+        // following dependencies, just as we will after committing it.
+        // Leave invalid expressions to execute() for source diagnostics.
+        let kind = match preview {
+          Some((key, source)) if key == target.key() => {
+            parse(source, placement).ok().map(|p| p.kind)
+          }
+          _ => Some(output.kind),
+        };
         outputs.insert(
           (region_key, target.key()),
-          (output, placement),
+          (output, placement, kind),
         );
         targets.push(target);
       }
@@ -814,7 +823,7 @@ struct Run<'a> {
   tables: Tables<'a>,
   outputs: HashMap<
     (NodeKey, NodeKey),
-    (&'a FunctionOutput, Placement),
+    (&'a FunctionOutput, Placement, Option<Kind>),
   >,
   preview: Option<(NodeKey, &'a str)>,
   language_version: Option<u8>,
@@ -971,14 +980,11 @@ impl<'a> Run<'a> {
     kind: Kind,
     depth: &mut usize,
   ) -> Check<Value<'a>> {
-    let &(output, placement) = self
+    let &(output, placement, declared) = self
       .outputs
       .get(&(region, key))
       .ok_or("参照先の出力がありません")?;
-    // Only the preview target can change its declared type. Check its
-    // actual value before handing it to a statically typed instruction.
-    let preview = self.preview.is_some_and(|(k, _)| k == key);
-    if !preview && output.kind != kind {
+    if declared.is_some_and(|actual| actual != kind) {
       return Err(TYPE_CHANGED);
     }
     let value = self

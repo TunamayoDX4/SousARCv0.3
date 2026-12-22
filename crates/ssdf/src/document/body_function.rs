@@ -40,12 +40,28 @@ pub(super) struct FunctionOutput {
 #[derive(
   Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize,
 )]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", try_from = "String")]
 pub(super) enum OutputKind {
   Number,
   Text,
   Inline,
   Blocks,
+}
+
+// The wire field and result() both require a literal type name.
+// Serde's default enum decoder would also accept {"number": null}.
+impl TryFrom<String> for OutputKind {
+  type Error = &'static str;
+
+  fn try_from(name: String) -> Result<Self, Self::Error> {
+    match name.as_str() {
+      "number" => Ok(Self::Number),
+      "text" => Ok(Self::Text),
+      "inline" => Ok(Self::Inline),
+      "blocks" => Ok(Self::Blocks),
+      _ => Err("出力の型が不正です"),
+    }
+  }
 }
 
 fn validate_name(name: &str) -> Result<()> {

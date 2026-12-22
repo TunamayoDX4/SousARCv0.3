@@ -302,6 +302,52 @@ fn preview_uses_actual_type_and_minimum_language_and_retains_placement()
 }
 
 #[test]
+fn preview_type_change_skips_incompatible_readers_before_evaluation()
+ {
+  let source = r#"cell_ref(table("people0000A"), 0, 0).text()"#;
+  let mut wire = people(vec![
+    inline(output(NEXT, "text", 1, source)),
+    block(vec![output(TOTAL, "number", 1, "1")]),
+  ]);
+  let rows =
+    &mut wire["doc-root"]["children"][2]["body"]["rows"];
+  // Exactly one of the two text results fits. The former numeric
+  // consumer must not bring TOTAL ahead of NEXT during preview.
+  rows[1]["cols"][0]["children"][0]["text"] =
+    json!("x".repeat(MAX_BYTES / 2 + 1));
+  rows[1]["cols"][1] = cell("Cell000012A", 3, ADD);
+  let trial =
+    document(&wire).0.preview(TOTAL.into(), source).unwrap();
+  wire["doc-root"]["children"][1]["outputs"][0] =
+    output(TOTAL, "text", 1, source);
+  let saved = document(&wire).evaluate_functions();
+  assert_eq!(
+    saved.error_message(key("Cell000012A")),
+    Some(TYPE_CHANGED)
+  );
+  assert_eq!(saved.error_message(key(TOTAL)), Some(SIZE));
+  assert_eq!(
+    trial.results.error_message(key(TOTAL)),
+    saved.error_message(key(TOTAL))
+  );
+}
+
+#[test]
+fn preview_type_mismatch_does_not_introduce_a_false_cycle() {
+  let source = r#"cell_ref(table("people0000A"), 0, 1).text()"#;
+  let mut wire =
+    people(vec![block(vec![output(TOTAL, "number", 1, "1")])]);
+  wire["doc-root"]["children"][1]["body"]["rows"][1]["cols"]
+    [1] = cell("Cell000012A", 3, ADD);
+  let trial =
+    document(&wire).0.preview(TOTAL.into(), source).unwrap();
+  assert_eq!(
+    trial.results.error_message(key(TOTAL)),
+    Some(TYPE_CHANGED)
+  );
+}
+
+#[test]
 fn result_uses_both_keys_and_exact_type_even_after_reordering()
 {
   let original = output(TOTAL, "number", 1, "5");
