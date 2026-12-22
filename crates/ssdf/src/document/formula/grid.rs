@@ -43,7 +43,7 @@ pub(super) type Tables<'a> = HashMap<NodeKey, Grid<'a>>;
 /// another snapshot must resolve its exports in that snapshot's namespace.
 pub(super) fn select<'g, 'a>(
   tables: &'g Tables<'a>,
-  current: Option<Slot<'_>>,
+  current: Option<&Slot<'_>>,
   table: TableRef,
 ) -> Check<&'g Grid<'a>> {
   let key = match table {
@@ -455,7 +455,7 @@ impl<'a> Grid<'a> {
 
   pub fn resolve(
     &self,
-    from: Option<Slot<'a>>,
+    from: Option<&Slot<'a>>,
     reference: Reference,
     operands: &mut Vec<Value<'a>>,
     budget: &mut Budget,
@@ -492,8 +492,8 @@ impl<'a> Grid<'a> {
           operands.pop().expect("typed offset").integer()?;
         let dc = last.integer()?;
         self.data(
-          self.index(from, Axis::Row) + dr,
-          self.index(from, Axis::Column) + dc,
+          self.index(*from, Axis::Row) + dr,
+          self.index(*from, Axis::Column) + dc,
           budget,
         )
       }

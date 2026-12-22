@@ -1,4 +1,4 @@
-use super::super::{Cell, KeyWalk, WalkKeys};
+use super::super::{Cell, KeyWalk, WalkKeys, formula};
 use super::*;
 use std::mem;
 
@@ -114,6 +114,17 @@ impl Projection {
     destination: Destination,
     hide: bool,
   ) -> Result<()> {
+    self.assign_output(node, owner, destination, hide, None)
+  }
+
+  fn assign_output(
+    &mut self,
+    node: &mut impl WalkKeys,
+    owner: Option<Uuid>,
+    destination: Destination,
+    hide: bool,
+    blocks: Option<&formula::Blocks>,
+  ) -> Result<()> {
     node.walk_keys(&mut KeyWalk::new(&mut |key, _, _| {
       let old = *key;
       let generated = loop {
@@ -130,7 +141,11 @@ impl Projection {
           destination,
         },
       );
-      if hide {
+      if hide
+        || blocks
+          .zip(old)
+          .is_some_and(|(b, k)| b.hidden.contains(&k))
+      {
         self.hidden.insert(generated);
       }
       *key = Some(generated);
@@ -209,6 +224,7 @@ pub(super) struct Render<'a> {
   // Identity is a range, so two different parts of one document can
   // reference each other as long as the path does not re-enter a range.
   active: Vec<&'a [Block]>,
+  max_nesting: usize,
   indexes: HashMap<Uuid, Result<Contents, Issue>>,
   remaining: Budget,
   preview: bool,
@@ -229,6 +245,7 @@ impl<'a> Render<'a> {
       origins: Vec::new(),
       diagnostics: Vec::new(),
       active: Vec::new(),
+      max_nesting: 0,
       indexes: HashMap::new(),
       remaining: Budget(MAX_BYTES),
       preview: false,
@@ -244,7 +261,7 @@ impl<'a> Render<'a> {
     owner: Uuid,
     key: NodeKey,
     spec: &Reference,
-  ) -> Result<Vec<Block>, Issue> {
+  ) -> Result<Box<formula::Blocks>, Issue> {
     let mut render = Self::new(session);
     mem::swap(&mut render.values, values);
     let site = Site { key, section: key };
@@ -282,7 +299,11 @@ impl<'a> Render<'a> {
         }))
         .map_err(|_| Issue::Limit)?;
     }
-    Ok(display.blocks)
+    Ok(Box::new(formula::Blocks {
+      nodes: display.blocks,
+      nesting: render.max_nesting,
+      hidden: render.projection.hidden,
+    }))
   }
 
   #[cfg(test)]
@@ -439,6 +460,7 @@ impl<'a> Render<'a> {
     context: &Context<'_>,
     display_key: NodeKey,
     region: Option<(NodeKey, Option<NodeKey>)>,
+    block_nesting: Option<usize>,
     read: impl FnOnce(
       &FormulaResults,
       NodeKey,
@@ -447,7 +469,23 @@ impl<'a> Render<'a> {
   ) -> Result<Vec<T>> {
     let key = self.projection.authored(display_key);
     let results = context.batch.results();
-    let value = read(results, key).and_then(|nodes| {
+    // Count a cached selection at its actual insertion site. A list
+    // assembled from cells has no nested block references.
+    let blocks =
+      block_nesting.and_then(|_| results.displayed_blocks(key));
+    let nesting = match (block_nesting, blocks) {
+      (Some(base), Some(b)) if b.nesting > 0 => {
+        base + b.nesting
+      }
+      _ => 0,
+    };
+    let value = if nesting > MAX_NESTING {
+      Err(Issue::Limit)
+    } else {
+      self.max_nesting = self.max_nesting.max(nesting);
+      read(results, key)
+    };
+    let value = value.and_then(|nodes| {
       if context.site.is_none()
         || self.values.block_copies.charge(&nodes)
       {
@@ -482,11 +520,12 @@ impl<'a> Render<'a> {
       Destination::Insertion,
     );
     for node in &mut nodes {
-      self.projection.assign(
+      self.projection.assign_output(
         node,
         Some(context.owner),
         destination,
         failed,
+        blocks,
       )?;
     }
     Ok(nodes)
@@ -550,6 +589,7 @@ impl<'a> Render<'a> {
                     context,
                     *key,
                     None,
+                    None,
                     inline::formula_value,
                     std::convert::identity,
                   )?,
@@ -602,6 +642,7 @@ impl<'a> Render<'a> {
             context,
             region.outputs[0].key.expect("validated output"),
             region.key.map(|k| (k, section)),
+            None,
             inline::formula_value,
             std::convert::identity,
           )?;
@@ -730,11 +771,12 @@ impl<'a> Render<'a> {
               context,
               output.key.expect("validated output"),
               region.key.map(|k| (k, section)),
+              Some(nesting),
               |results, key| {
                 if let Some(blocks) =
                   results.displayed_blocks(key)
                 {
-                  Ok(blocks)
+                  Ok(blocks.nodes.clone())
                 } else {
                   inline::formula_value(results, key)
                     .map(|nodes| vec![paragraph(nodes)])
@@ -832,6 +874,7 @@ impl<'a> Render<'a> {
     {
       return self.failure(site, Issue::Limit);
     }
+    self.max_nesting = self.max_nesting.max(nesting);
     let document = destination(owner, spec);
     self.uses_root |= document == self.session.root;
     let Some(read) = self.session.sources.get(&document) else {

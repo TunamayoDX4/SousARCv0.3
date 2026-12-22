@@ -400,3 +400,205 @@ fn selected_blocks_charge_each_document_hop_once() {
     );
   }
 }
+
+#[test]
+fn selected_sections_keep_snippet_attribution_out_of_search() {
+  let root = manuscript(vec![block(vec![
+    output(
+      7,
+      "blocks",
+      "selected().blocks()",
+      retrieve(21, 2, "section", 0)["ref"].clone(),
+    ),
+    json!({"key":key(8),"name":"再掲","kind":"blocks",
+      "formula":{"language_version":3,
+        "source":format!(r#"result("{}", "{}", "blocks")"#,key(6),key(7))}}),
+  ])]);
+  let mut session = Resolver::new(id(1), String::new(), root);
+  assert_eq!(session.needed(), [id(2)]);
+  provide(
+    &mut session,
+    2,
+    body(vec![node(
+      20,
+      json!({"kind":"snippet","document":id(3)}),
+    )]),
+  );
+  assert_eq!(session.needed(), [id(3)]);
+  provide(&mut session, 3, body(vec![paragraph(4, "朝焼け")]));
+  let view = session.finish().unwrap();
+  assert!(view.diagnostics.is_empty());
+  assert_eq!(
+    view
+      .markdown(&Value::Null)
+      .unwrap()
+      .matches("出典")
+      .count(),
+    2
+  );
+  let hits = view.searchable_nodes();
+  assert_eq!(
+    hits
+      .iter()
+      .filter(|n| n.text == "朝焼け" && n.key == key(6))
+      .count(),
+    2
+  );
+  assert!(!hits.iter().any(|n| n.text.contains("出典")));
+}
+
+#[test]
+fn selected_blocks_share_the_structural_limit_with_references()
+{
+  let wrap = |n, child| json!({"type":"quote","key":key(n),"children":[child]});
+  for depth in [48, 49] {
+    let mut session = Resolver::new(
+      id(1),
+      String::new(),
+      manuscript(vec![retrieve(1, 2, "section", 0)]),
+    );
+    for n in 2..=13 {
+      assert_eq!(session.needed(), [id(n)]);
+      let next = if n == 8 {
+        block(vec![output(
+          7,
+          "blocks",
+          "selected().blocks()",
+          retrieve(1, n + 1, "section", 0)["ref"].clone(),
+        )])
+      } else {
+        retrieve(1, n + 1, "section", 0)
+      };
+      let mut child = wrap(2, next);
+      if n != 13 || depth == 49 {
+        child = wrap(3, child);
+      }
+      provide(&mut session, n, manuscript(vec![child]));
+    }
+    if !session.needed().is_empty() {
+      provide(
+        &mut session,
+        14,
+        doc(vec![paragraph(4, "深さの境界")]),
+      );
+    }
+    let view = session.finish().unwrap();
+    assert_eq!(view.limited(), depth > 48);
+    assert_eq!(
+      view
+        .markdown(&Value::Null)
+        .unwrap()
+        .contains("深さの境界"),
+      depth == 48
+    );
+  }
+}
+
+#[test]
+fn selected_cell_chains_stop_at_the_limit_during_scans() {
+  for regex in [false, true] {
+    let make = |n| {
+      let mut table = using_cell();
+      let cols = table["body"]["rows"][0]["cols"]
+        .as_array_mut()
+        .unwrap();
+      cols.truncate(2);
+      cols[1]["formula"]["input"] =
+        cell_read(15, n + 1, 35)["ref"].clone();
+      // Read forward even in the root so no shorter suffix is cached.
+      for i in 1..16 {
+        let next = 17 - i;
+        let source = if regex {
+          format!(
+            r#"lookup_row(self, {next}, "[0-9]", {next}, "regex").number() + 1"#
+          )
+        } else {
+          format!("sum(column(self, {next})) + 1")
+        };
+        cols.push(json!({"type":"function_cell","key":key(20+i),"formula":{"language_version":4,"source":source}}));
+      }
+      cols[1..].reverse();
+      manuscript(vec![table])
+    };
+    let mut reader = Resolver::new(id(1), "A".into(), make(1));
+    for n in 2..=MAX_DEPTH + 1 {
+      assert_eq!(reader.needed(), [id(n)]);
+      provide(&mut reader, n, make(n));
+    }
+    let view = reader.finish().unwrap();
+    assert!(view.limited());
+  }
+}
+
+#[test]
+fn a_broken_selected_table_preserves_sibling_lookups_and_lazy_inputs()
+ {
+  let fallback = format!(
+    r#"if_missing(lookup_row(table("{}"), 0, selected().text(), 0, "regex").number(), selected().number() + 1)"#,
+    key(10)
+  );
+  let hit = format!(
+    r#"if_missing(lookup_row(table("{}"), 0, "^5$", 0, "regex").number(), selected().number())"#,
+    key(10)
+  );
+  let root = manuscript(vec![
+    calculation_table(
+      json!({"type":"text","key":key(15),"text":"5"}),
+    ),
+    block(vec![
+      output(
+        7,
+        "blocks",
+        "selected().blocks()",
+        retrieve(21, 2, "table", 10)["ref"].clone(),
+      ),
+      output(
+        8,
+        "number",
+        &fallback,
+        cell_read(15, 2, 14)["ref"].clone(),
+      ),
+      output(
+        9,
+        "number",
+        &hit,
+        cell_read(15, 4, 14)["ref"].clone(),
+      ),
+    ]),
+  ]);
+  let other =
+    body(vec![calculation_table(cell_read(15, 3, 14))]);
+  let mut reader =
+    Resolver::new(id(1), String::new(), root.clone());
+  let mut trial = Resolver::calculation(
+    id(1),
+    root.0.clone(),
+    Some((key(8), fallback)),
+  )
+  .unwrap();
+  for session in [&mut reader, &mut trial] {
+    assert_eq!(session.needed(), [id(2)]);
+    provide(session, 2, other.clone());
+    assert_eq!(session.needed(), [id(3)]);
+    session.provide(id(3), None).unwrap();
+    assert!(session.needed().is_empty());
+  }
+  let view = reader.finish().unwrap();
+  assert_eq!(
+    view.diagnostics,
+    [Diagnostic {
+      node_handle: key(7),
+      issue: Issue::Unavailable
+    }]
+  );
+  let hits = view.searchable_nodes();
+  for value in ["16", "5"] {
+    assert!(
+      hits.iter().any(|n| n.key == key(6) && n.text == value)
+    );
+  }
+  let evaluation =
+    serde_json::to_value(trial.step().unwrap().evaluation)
+      .unwrap();
+  assert_eq!(evaluation["results"][key(8)]["text"], "16");
+}

@@ -143,9 +143,9 @@ impl FormulaResults {
   pub(super) fn displayed_blocks(
     &self,
     key: NodeKey,
-  ) -> Option<Vec<Block>> {
+  ) -> Option<&Blocks> {
     match self.0.get(&String::from(key))? {
-      Output::Blocks { children } => Some(children.clone()),
+      Output::Blocks { children } => Some(children),
       _ => None,
     }
   }
@@ -175,7 +175,7 @@ enum Output {
   Number { text: String },
   Text { text: String },
   Inline { children: Vec<Inline> },
-  Blocks { children: Vec<Block> },
+  Blocks { children: Blocks },
   Error(Issue),
 }
 
@@ -223,7 +223,20 @@ pub(super) trait Input {
 
 pub(super) enum Content {
   Inline(Vec<Inline>),
-  Blocks(Vec<Block>),
+  Blocks(Box<Blocks>),
+}
+
+// A selected block can be reused via result() at a different insertion
+// depth. Keep its relative reference depth and hidden search nodes through
+// that copy, without changing the serialized formula result.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub(super) struct Blocks {
+  pub nodes: Vec<Block>,
+  #[serde(skip)]
+  pub nesting: usize,
+  #[serde(skip)]
+  pub hidden: HashSet<NodeKey>,
 }
 
 impl parser::Program {
@@ -444,7 +457,7 @@ impl<'a> From<Slot<'a>> for Target<'a> {
 }
 
 impl Target<'_> {
-  fn key(self) -> NodeKey {
+  fn key(&self) -> NodeKey {
     match self {
       Self::Cell(slot) => slot.key,
       Self::Body(output, _) => {
@@ -627,7 +640,7 @@ enum Value<'a> {
   Text(Rc<str>),
   Inline(NodeKey, Inlines<'a>),
   PlainInline(Rc<str>),
-  Blocks(Rc<[Block]>),
+  Blocks(Rc<Blocks>),
   List { items: Rc<[Self]>, bytes: usize },
 }
 
@@ -784,10 +797,13 @@ impl Value<'_> {
         }
       }
       Self::Blocks(blocks) => Output::Blocks {
-        children: blocks.to_vec(),
+        children: (*blocks).clone(),
       },
       Self::List { items, .. } => Output::Blocks {
-        children: list::blocks(&items),
+        children: Blocks {
+          nodes: list::blocks(&items),
+          ..Blocks::default()
+        },
       },
     }
   }
@@ -1103,7 +1119,7 @@ impl<'a> Run<'a> {
 
   fn bounds(
     &mut self,
-    slot: Option<Slot<'a>>,
+    slot: Option<&Slot<'a>>,
     table: TableRef,
     area: Area,
     operands: &mut Vec<Value<'a>>,
@@ -1118,7 +1134,7 @@ impl<'a> Run<'a> {
 
   fn resolve_cell(
     &mut self,
-    slot: Option<Slot<'a>>,
+    slot: Option<&Slot<'a>>,
     reference: Reference,
     operands: &mut Vec<Value<'a>>,
   ) -> Check<Slot<'a>> {
@@ -1170,7 +1186,7 @@ impl<'a> Run<'a> {
 
   fn find_row_name(
     &mut self,
-    slot: Option<Slot<'a>>,
+    slot: Option<&Slot<'a>>,
     table: TableRef,
     operands: &mut Vec<Value<'a>>,
     depth: &mut usize,
@@ -1190,7 +1206,7 @@ impl<'a> Run<'a> {
 
   fn find_cell(
     &mut self,
-    slot: Option<Slot<'a>>,
+    slot: Option<&Slot<'a>>,
     table: TableRef,
     spec: Lookup,
     operands: &mut Vec<Value<'a>>,
@@ -1228,17 +1244,15 @@ impl<'a> Run<'a> {
       .extract(kind, &mut self.budget)
   }
 
-  // Keep recursive frames small: a linked input can evaluate another
-  // document while a full chain of formula dependencies is active.
-  fn execute(
+  fn program(
     &mut self,
     target: Target<'a>,
     source: &str,
-    depth: &mut usize,
-  ) -> Result<Value<'a>, Issue> {
-    let (slot, placement) = match target {
-      Target::Cell(slot) => (Some(slot), Placement::Cell),
-      Target::Body(_, placement) => (None, placement),
+  ) -> Result<(parser::Program, Option<&'a Selection>), Issue>
+  {
+    let placement = match target {
+      Target::Cell(_) => Placement::Cell,
+      Target::Body(_, placement) => placement,
     };
     let program = parse(source, placement)?;
     let input = match target {
@@ -1253,7 +1267,6 @@ impl<'a> Run<'a> {
       },
     };
     program.check_input(input)?;
-    let mut selected = None;
     if self.preview.is_some_and(|(key, _)| key == target.key())
     {
       self.language_version = Some(program.language_version());
@@ -1262,6 +1275,23 @@ impl<'a> Run<'a> {
       .budget
       .step(program.tokens)
       .map_err(|e| Issue::new(0, source.len(), e))?;
+    Ok((program, input))
+  }
+
+  // Keep recursive frames small: a linked input can evaluate another
+  // document while a full chain of formula dependencies is active.
+  fn execute(
+    &mut self,
+    target: Target<'a>,
+    source: &str,
+    depth: &mut usize,
+  ) -> Result<Value<'a>, Issue> {
+    let (program, input) = self.program(target, source)?;
+    let slot = match &target {
+      Target::Cell(slot) => Some(slot),
+      Target::Body(..) => None,
+    };
+    let mut selected = None;
     let mut operands = Vec::new();
     let mut instructions = program.instructions.into_iter();
     while let Some(instruction) = instructions.next() {
@@ -1275,31 +1305,11 @@ impl<'a> Run<'a> {
           let n = number(&mut operands);
           Ok(Value::Number(if negative { -n } else { n }))
         }
-        Op::Binary(op) => {
-          let b = number(&mut operands);
-          let a = number(&mut operands);
-          let n = match op {
-            '+' => a + b,
-            '-' => a - b,
-            '*' => a * b,
-            '/' | '%' if b == 0.0 => {
-              return Err(at("0 で割れません"));
-            }
-            '/' => a / b,
-            '%' => a % b,
-            _ => unreachable!("typed operator"),
-          };
-          if !n.is_finite() {
-            return Err(at(
-              "計算結果が有限の数値ではありません",
-            ));
-          }
-          Ok(Value::Number(n))
-        }
+        Op::Binary(op) => binary(op, &mut operands),
         Op::Index(axis) => {
           let slot = slot.expect("typed cell context");
           Ok(Value::Number(
-            self.tables[&slot.table].index(slot, axis) as f64,
+            self.tables[&slot.table].index(*slot, axis) as f64,
           ))
         }
         Op::Selected(kind) => self.read_selected(
@@ -1369,6 +1379,29 @@ impl<'a> Run<'a> {
     }
     Ok(operands.pop().expect("one expression"))
   }
+}
+
+fn binary<'a>(
+  op: char,
+  operands: &mut Vec<Value<'a>>,
+) -> Check<Value<'a>> {
+  let b = number(operands);
+  let a = number(operands);
+  let n = match op {
+    '+' => a + b,
+    '-' => a - b,
+    '*' => a * b,
+    '/' | '%' if b == 0.0 => {
+      return Err("0 で割れません");
+    }
+    '/' => a / b,
+    '%' => a % b,
+    _ => unreachable!("typed operator"),
+  };
+  if !n.is_finite() {
+    return Err("計算結果が有限の数値ではありません");
+  }
+  Ok(Value::Number(n))
 }
 
 fn number(stack: &mut Vec<Value<'_>>) -> f64 {
