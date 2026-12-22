@@ -1675,3 +1675,34 @@ async fn partial_reference_edits_promote_only_the_completed_tree()
     );
   }
 }
+
+#[tokio::test]
+async fn partial_edits_promote_direct_formula_inputs_to_v15() {
+  let formula = json!({"language_version":4,"source":"selected().number() + 1",
+    "input":{"kind":"import","document":MONEY,"export_id":BOOK}});
+  for node in [
+    json!({"type":"block_function","outputs":[{"kind":"number","formula":formula}]}),
+    json!({"type":"table","header":{"metadata":{},"settings":{}},"body":{"rows":[
+      {"type":"table_row","cols":[{"type":"function_cell","formula":formula}]}
+    ]}}),
+  ] {
+    let f =
+      Fixture::new(Arc::new(Memory::default()), user("writer"))
+        .await;
+    let target = &f.doc["doc-root"]["children"][0]["key"];
+    let edit = json!({"request_id":"input","base_revision":"0","operations":[
+      {"op":"replace","target":target,"node":node}
+    ]});
+    let result = f.edit(&edit).await;
+    assert_eq!(result.0, StatusCode::OK, "{result:?}");
+    let stored = f.stored().await;
+    assert_eq!(stored["schema_version"], 15);
+    let saved = &stored["doc-root"]["children"][0];
+    let output = if saved["type"] == "table" {
+      &saved["body"]["rows"][0]["cols"][0]
+    } else {
+      &saved["outputs"][0]
+    };
+    assert_eq!(output["formula"], formula);
+  }
+}

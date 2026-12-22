@@ -622,12 +622,7 @@ impl<'a> Render<'a> {
     site: Site,
   ) -> Result<Display> {
     self.values.failure = None;
-    let result = self.values.reference(
-      owner,
-      key,
-      spec,
-      self.active.len(),
-    );
+    let result = self.values.reference(owner, key, spec);
     let mut view = Display {
       blocks: Vec::new(),
       inlines: None,

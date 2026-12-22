@@ -1136,6 +1136,58 @@ impl<'a> Run<'a> {
     )
   }
 
+  fn read_selected(
+    &mut self,
+    key: NodeKey,
+    input: &Selection,
+    kind: Kind,
+    selected: &mut Option<Value<'a>>,
+  ) -> Check<Value<'a>> {
+    let content = if let Some(value) = selected {
+      value.clone()
+    } else {
+      let resolver =
+        self.inputs.resolve.as_mut().ok_or(UNRESOLVED)?;
+      let value = match resolver.selected(
+        key,
+        input,
+        kind == Kind::Blocks,
+      )? {
+        Content::Inline(nodes) => {
+          Value::Inline(key, Inlines::Expanded(nodes.into()))
+        }
+        Content::Blocks(blocks) => Value::Blocks(blocks.into()),
+      };
+      *selected = Some(value.clone());
+      value
+    };
+    if kind == Kind::Blocks {
+      Ok(content)
+    } else {
+      content.extract(kind, &mut self.budget)
+    }
+  }
+
+  fn find_row_name(
+    &mut self,
+    slot: Option<Slot<'a>>,
+    table: TableRef,
+    operands: &mut Vec<Value<'a>>,
+    depth: &mut usize,
+  ) -> Check<Value<'a>> {
+    let Some(Value::Text(name)) = operands.pop() else {
+      unreachable!("typed row name");
+    };
+    let query =
+      select(&self.tables, slot, table)?.row_name(name)?;
+    let row = self
+      .search(query, depth)?
+      .ok_or("一致する行名がありません")?;
+    Ok(Value::Number(
+      self.tables[&row.table].index(row, Axis::Row) as f64,
+    ))
+  }
+
   fn find_cell(
     &mut self,
     slot: Option<Slot<'a>>,
@@ -1250,41 +1302,12 @@ impl<'a> Run<'a> {
             self.tables[&slot.table].index(slot, axis) as f64,
           ))
         }
-        Op::Selected(kind) => {
-          let key = target.key();
-          let content = if let Some(value) = &selected {
-            Value::clone(value)
-          } else {
-            let resolver = self
-              .inputs
-              .resolve
-              .as_mut()
-              .ok_or_else(|| at(UNRESOLVED))?;
-            let value = match resolver
-              .selected(
-                key,
-                input.expect("checked input"),
-                kind == Kind::Blocks,
-              )
-              .map_err(at)?
-            {
-              Content::Inline(nodes) => Value::Inline(
-                key,
-                Inlines::Expanded(nodes.into()),
-              ),
-              Content::Blocks(blocks) => {
-                Value::Blocks(blocks.into())
-              }
-            };
-            selected = Some(value.clone());
-            value
-          };
-          if kind == Kind::Blocks {
-            Ok(content)
-          } else {
-            content.extract(kind, &mut self.budget)
-          }
-        }
+        Op::Selected(kind) => self.read_selected(
+          target.key(),
+          input.expect("checked input"),
+          kind,
+          &mut selected,
+        ),
         Op::Result(region, key, kind) => {
           self.named_result(region, key, kind, depth)
         }
@@ -1306,20 +1329,7 @@ impl<'a> Run<'a> {
             self.extract_cell(cell, kind, depth)
           }),
         Op::RowName(table) => {
-          let Some(Value::Text(name)) = operands.pop() else {
-            unreachable!("typed row name");
-          };
-          let query = select(&self.tables, slot, table)
-            .and_then(|grid| grid.row_name(name))
-            .map_err(at)?;
-          let row = self
-            .search(query, depth)
-            .map_err(at)?
-            .ok_or_else(|| at("一致する行名がありません"))?;
-          Ok(Value::Number(
-            self.tables[&row.table].index(row, Axis::Row)
-              as f64,
-          ))
+          self.find_row_name(slot, table, &mut operands, depth)
         }
         Op::Lookup {
           table,

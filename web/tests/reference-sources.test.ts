@@ -221,3 +221,29 @@ test('inline dependencies include paragraphs and ordinary cells read by formulas
     total: [a, b, c], other: [b],
   })
 })
+
+test('indirect formula inputs follow each output and cell without invalidating a separate result', async t => {
+  const [c, d, e] = ['3', '4', '5'].map(n => b.slice(0, -1) + n)
+  const input = (document: string) => ({ kind: 'import', document, export_id: a } as const)
+  const formula = (key: string) => ({
+    key, kind: 'number', formula: { language_version: 4, source: 'selected().number()', input: input(key) },
+  } as const)
+  const saved: EditableBody = {
+    schema_version: 15,
+    'doc-root': { ...body['doc-root'], children: [
+      { type: 'block_function', key: 'block', outputs: [formula(b), formula(c)] },
+      { type: 'paragraph', key: 'paragraph', children: [{ type: 'inline_function', key: 'inline', outputs: [formula(d)] }] },
+      { type: 'table', header: { metadata: { key: 'table' }, settings: {} }, body: { rows: [
+        { type: 'table_row', key: 'row', cols: [{ type: 'function_cell', key: 'cell', formula: formula(e).formula }] },
+      ] } },
+    ] },
+  }
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ sources: [{ ...first, body: saved }] }))
+  const sources = new ReferenceSources()
+  await sources.read([a], signal)
+  const refs = [a, b].map(key => ({ type: 'inline_reference', key, ref: input(key) } as const))
+  const versions = Object.fromEntries([a, b, c, d, e].map(key => [key, '1']))
+  assert.deepEqual(sources.dependencies(refs, versions, { documentKey: '', body }), {
+    [a]: [a, b, c, d, e], [b]: [b],
+  })
+})

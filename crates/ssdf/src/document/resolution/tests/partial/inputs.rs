@@ -367,3 +367,36 @@ fn self_referential_blocks_and_direct_cells_report_cycles() {
     view.diagnostics
   );
 }
+
+#[test]
+fn selected_blocks_charge_each_document_hop_once() {
+  let next = |n| {
+    manuscript(vec![block(vec![output(
+      7,
+      "blocks",
+      "selected().blocks()",
+      json!({"kind":"retrieve","document":id(n+1),
+      "target":{"kind":"blocks","parent":key(0),"keys":[key(6)]}}),
+    )])])
+  };
+  for more in [false, true] {
+    let mut session =
+      Resolver::new(id(1), String::new(), next(1));
+    for n in 2..=MAX_DEPTH + 1 {
+      assert_eq!(session.needed(), [id(n)]);
+      let source = if !more && n == MAX_DEPTH + 1 {
+        manuscript(vec![paragraph(6, "終点")])
+      } else {
+        next(n)
+      };
+      provide(&mut session, n, source);
+    }
+    assert!(session.needed().is_empty());
+    let view = session.finish().unwrap();
+    assert_eq!(view.limited(), more, "{:?}", view.diagnostics);
+    assert_eq!(
+      view.markdown(&json!({})).unwrap().contains("終点"),
+      !more
+    );
+  }
+}

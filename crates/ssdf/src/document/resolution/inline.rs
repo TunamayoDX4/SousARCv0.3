@@ -41,6 +41,8 @@ pub(super) struct Failure {
 
 pub(super) struct Values<'a> {
   session: &'a Resolver,
+  // Track authored keys for cycles. Depth counts each traversed reference
+  // once, including ordinary block references that do not have a path entry.
   path: Vec<(Uuid, NodeKey)>,
   pub visits: usize,
   pub depth: usize,
@@ -90,7 +92,7 @@ impl formula::Input for Inputs<'_, '_> {
     if !blocks {
       return self
         .values
-        .reference(self.owner, key, spec, 0)
+        .reference(self.owner, key, spec)
         .map(|content| formula::Content::Inline(content.nodes))
         .map_err(|e| self.message(e));
     }
@@ -99,7 +101,7 @@ impl formula::Input for Inputs<'_, '_> {
     if self.values.path.contains(&(self.owner, key)) {
       return Err(Issue::Cycle.message());
     }
-    if self.values.path.len() + self.values.depth >= MAX_DEPTH {
+    if self.values.depth >= MAX_DEPTH {
       return Err(Issue::Limit.message());
     }
     self.values.path.push((self.owner, key));
@@ -293,7 +295,7 @@ impl<'a> Values<'a> {
         spec,
       } = node
       {
-        let result = self.reference(id, *key, spec, 0)?;
+        let result = self.reference(id, *key, spec)?;
         out.extend(result.nodes);
       } else if let Inline::Function(region) = node {
         let key =
@@ -318,19 +320,18 @@ impl<'a> Values<'a> {
     owner: Uuid,
     key: NodeKey,
     spec: &Reference,
-    depth: usize,
   ) -> Result<Content, Issue> {
     if self.path.contains(&(owner, key)) {
       return Err(Issue::Cycle);
     }
     self.visits += 1;
-    if self.visits > MAX_VISITS
-      || self.path.len() + self.depth.max(depth) >= MAX_DEPTH
-    {
+    if self.visits > MAX_VISITS || self.depth >= MAX_DEPTH {
       return Err(Issue::Limit);
     }
     self.path.push((owner, key));
+    self.depth += 1;
     let result = self.resolve(owner, spec);
+    self.depth -= 1;
     self.path.pop();
     result
   }

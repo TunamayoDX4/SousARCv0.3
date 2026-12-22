@@ -518,6 +518,7 @@ test('直接入力の輸出解除後に健全性から式を開き、元の指�
   await expect(ref(page, 'result0000A').locator('strong')).toHaveText('24')
   await expect(ref(page, 'output0001A')).toContainText('Beryllium')
   await replaceBody(page, life.key, { ...source, metadata: { exports: [] } })
+  await readerTabList(page).getByRole('tab', { name: book.title }).click()
   await button(page, '参照の健全性').click()
   const modal = page.getByRole('dialog', { name: '参照の健全性' })
   const item = modal.getByRole('listitem').filter({ hasText: 'output0000A' })

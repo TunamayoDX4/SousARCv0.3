@@ -1,5 +1,5 @@
 import { ReaderHttpError, readLimited } from '../reader/http.ts'
-import type { BlockNode, EditableBody, InlineNode } from '../reader/types.ts'
+import type { BlockNode, EditableBody, FunctionRegion, InlineNode } from '../reader/types.ts'
 import { reportSource, SourceChanges, watchSources } from './observations.ts'
 import type { AnyReferenceNode, ReferenceSource, ReferenceStep } from './types.ts'
 
@@ -139,20 +139,27 @@ export class ReferenceSources {
   // branches within a source, without resolving the selection a second time.
   dependencies(refs: AnyReferenceNode[], versions: Record<string, string>, root: { documentKey: string; body: EditableBody }) {
     const edges = new Map<string, Set<string>>()
+    function outputs(region: FunctionRegion, keys: Set<string>) {
+      for (const { formula } of region.outputs) if (formula.input) keys.add(formula.input.document)
+    }
     function inlines(nodes: InlineNode<true>[], keys: Set<string>) {
       for (const node of nodes) {
         if (node.type === 'inline_reference') keys.add(node.ref.document)
+        if (node.type === 'inline_function') outputs(node, keys)
       }
     }
     function scan(block: BlockNode<true>, keys: Set<string>) {
       if (block.type === 'block_reference') {
         if (block.ref.document) keys.add(block.ref.document)
+      } else if (block.type === 'block_function') {
+        outputs(block, keys)
       } else if (block.type === 'paragraph') {
         inlines(block.children, keys)
       } else if (block.type === 'table') {
         // A projected formula can read an ordinary cell outside the selected range.
         for (const row of block.body.rows) for (const cell of row.cols) {
           if (cell.type === 'table_cell') inlines(cell.children, keys)
+          if (cell.type === 'function_cell' && cell.formula.input) keys.add(cell.formula.input.document)
         }
       } else if (block.type === 'list') {
         for (const item of block.children) for (const child of item.children) scan(child, keys)
