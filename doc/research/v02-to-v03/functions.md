@@ -81,7 +81,7 @@
 
 **「参照」タブ**　[見出し・節・表・連続ブロックと各種の部分範囲](../../../crates/ssdf/src/document/reference.rs#L54)を輸出し、元文書と輸出の ID で輸入できる。[本文関数の出力1件](../../implement/body-functions.md#別文書に1件だけ渡す)も輸出できる。未輸出の範囲・ブロックは取寄で直接指定できる。再取得・開き直しで更新し、元文書の表で計算した結果を表示する。スニペットと目次も SSDF のブロックであり、`export`・`reference` を式に加えない。本文への1セルの差し込みや行の指定は[範囲ごとの追従条件](remaining.md#d-の範囲ごとの判断)を参照。
 
-**実行場所**　v13 以降は[参照クライアントを利用できるとき](../../../web/src/functions/useFormulaResults.ts#L15)、[参照の Worker](../../../web/src/references/reference.worker.ts#L18)で計算時の依存先も取得する。認可済みの原文を同じ Rust 処理に渡す。[REST・MCP の明示解決](../../../web/tests/e2e/external-api.spec.ts#L1185)でも同じ値を取得・検索できる。輸入した表を利用側に登録し直す処理はない。
+**実行場所**　v13 以降は[参照クライアントを利用できるとき](../../../web/src/functions/useFormulaResults.ts#L15)、[参照の Worker](../../../web/src/references/reference.worker.ts#L18)で計算時の依存先も取得する。認可済みの原文を同じ Rust 処理に渡す。[REST・MCP の閲覧と展開検索](../../../web/tests/e2e/external-api.spec.ts#L1185)でも同じ値を取得・検索できる。輸入した表を利用側に登録し直す処理はない。
 
 **別文書の値で表を検索する例**　見出しなしの表で左上の通常セルに合計を輸入し、隣の関数セルに次の式を置く。`maptable00A` は利用側にある別表のキー。先頭列に72と73、2列目に対応する「出発前」と「出発後」を入れる。
 

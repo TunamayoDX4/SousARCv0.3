@@ -4,7 +4,7 @@
 
 [検証画面で試す](verify-external-api.md#文書内の画像を検証する) ・ [OpenAPI](external-api.openapi.json) ・ [統合試験](verification.md#document-resource-checks)
 
-2026年12月19日に定めた画像と装飾の読み取り契約。12月21日に[参照・関数セルの展開](external-api.md#参照と関数セルを展開して読む)と[展開検索](search.md#参照を展開して検索)を追加した。既定は引き続き原文。文書全体の Markdown・annotated で `resolution=resolved` を指定できる。
+2026年12月19日に定めた画像と装飾の読み取り契約。12月21日に[参照・関数セルの展開](external-api.md#参照と関数セルを展開して読む)と[展開検索](search.md#参照を展開して検索)を追加した。[文書の一括出力](document-export.md)に合わせ、文書・節・ノードの閲覧形式は既定で展開する。`resolution=source` で原文表示に切り替える。SSDF と構造取得用の JSON、検索の既定は原文。
 
 ## 文書から画像までを段階的に読む
 

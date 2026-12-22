@@ -1170,7 +1170,7 @@ test('v13 の文中参照と依存式を REST と MCP の展開と検索で照�
   const headers = bearer(token)
   const { handle } = await resolve(client, headers, { key: money.key })
   const path = documentPath(handle)
-  const original = await client.get(path + '/export', { headers })
+  const original = await client.get(path + '/export', { headers, params: { resolution: 'source' } })
   expect(await original.text()).not.toContain('合計は72です。')
   const params = { resolution: 'resolved' }
   const rest = await client.get(path + '/export', { headers, params })
@@ -1245,4 +1245,85 @@ test('v14 本文関数の改名・入力変更後も REST と MCP が原稿の�
       }))
     }
   }
+})
+
+const batchPath = external + '/document-exports'
+
+test('サーバー既定OFFでは一括出力だけを拒否する', async ({ page, library, client }) => {
+  const origin = library.url
+  const pat = await json<IssuedToken>(await page.request.post(origin + tokens, {
+    headers: mutationHeaders(origin),
+    data: { name: 'off', target: bookTarget, read: true, write: false, batch_export: true },
+  }), 201)
+  const headers = bearer(pat.token)
+  const { handle } = await resolve(client, headers, { key: book.key })
+  expectStatus(await client.get(documentPath(handle) + '/export', { headers }), 200)
+  expectStatus(await client.fetch(batchPath, { method: 'QUERY', headers, data: { root_handle: handle } }), 403)
+  expectStatus(await page.request.fetch(origin + api + '/document-exports', {
+    method: 'QUERY', headers: mutationHeaders(origin), data: { root: book.key },
+  }), 403)
+  const list = await mcpCalls(client).rpc<{ tools: { name: string }[] }>(pat.token, 'tools/list')
+  expect(list.result!.tools.map(t => t.name)).not.toContain('get_documents')
+})
+
+test.describe('文書の一括取得', () => {
+  test.use({ batchExport: true })
+
+  test('PATの切替、順序、単独との一致、原文、診断をRESTとMCPで照合する', async ({ page, library, client }) => {
+    const origin = library.url
+    const { source } = await seedLinkedInputs(page)
+    const pat = await issue(page, origin, 'batch-read', bookTarget)
+    const headers = bearer(pat.token)
+    const find = async (key: string) => (await resolve(client, headers, { key })).handle
+    const first = await find(money.key), second = await find(life.key), root = await find(book.key)
+    const change = async (enabled: boolean) => {
+      expectStatus(await page.request.patch(origin + tokens + '/' + pat.id, {
+        headers: mutationHeaders(origin), data: { batch_export: enabled },
+      }), 204)
+    }
+    type Row = { key: string; markdown: string; source?: EditableBody; diagnostics: { issue: string }[] }
+    type Result = { documents: Row[]; resolution: string }
+    type Reply = ToolReply<Result> & { content: { text: string }[] }
+    const { rpc } = mcpCalls(client)
+    const read = (data: object) => client.fetch(batchPath, { method: 'QUERY', headers, data })
+    const mcpRead = (data: object) => rpc<Reply>(pat.token, 'tools/call', { name: 'get_documents', arguments: data })
+    const selection = { handles: [first, second] }
+    expectStatus(await read(selection), 403)
+    await change(true)
+    const tree = await json<Result>(await read({ root_handle: root }))
+    expect(tree.documents[0].key).toBe(book.key)
+    expect(tree.documents.map(d => d.key)).toEqual(expect.arrayContaining([money.key, life.key]))
+    const batch = await json<Result>(await read(selection))
+    expect(batch.resolution).toBe('resolved')
+    expect(batch.documents.map(d => d.key)).toEqual([money.key, life.key])
+    expect(batch.documents[0].markdown).toContain('合計は72です。')
+    expect(batch.documents[0].markdown).toContain('>73<')
+    const reply = (await mcpRead(selection)).result!
+    for (const [i, handle] of selection.handles.entries()) {
+      const one = await client.get(documentPath(handle) + '/export', { headers })
+      expectStatus(one, 200)
+      expect(batch.documents[i].markdown).toBe(await one.text())
+      expect(reply.content[i].text).toBe(batch.documents[i].markdown)
+      expect(reply.structuredContent.documents[i].key).toBe(batch.documents[i].key)
+      expect(batch.documents[i]).not.toHaveProperty('source')
+      expect(reply.structuredContent.documents[i]).not.toHaveProperty('markdown')
+    }
+    const raw = { ...selection, resolution: 'source' }
+    const original = await json<Result>(await read(raw))
+    expect(original.documents[0].markdown).toContain('輸入')
+    expect(original.documents[0].markdown).toContain('cell')
+    expect(original.documents[1].source).toMatchObject({ ...source })
+    expect((await mcpRead(raw)).result!.structuredContent.documents[0].source).toEqual(original.documents[0].source)
+    await replaceBody(page, life.key, { ...source, metadata: { exports: [] } })
+    const warning = await json<Result>(await read(selection))
+    expect(warning.documents[0].diagnostics.map(d => d.issue)).toContain('missing_export')
+    const strict = { ...selection, strict: true }
+    const error = await json<{ diagnostics: { key: string }[] }>(await read(strict), 422)
+    expect(error.diagnostics[0].key).toBe(money.key)
+    expect((await mcpRead(strict)).result!.isError).toBe(true)
+    await change(false)
+    expectStatus(await read(raw), 403)
+    expect((await mcpRead(selection)).result!.isError).toBe(true)
+    expectStatus(await client.get(documentPath(first) + '/export', { headers }), 200)
+  })
 })

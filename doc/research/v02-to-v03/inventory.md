@@ -95,7 +95,7 @@
 
 **表関数の追加による判定**　[式言語2](../../implement/table-functions.md)の追加で「現在位置・セル参照」は部分実装から実装済み、「表の検索式」は未実装から部分実装に移った。旧版のセル内で現在列の値を返す `tblasrowhead` と、2行を名前で指定して列を探す `tbllookup` は[異なる操作](functions.md#旧版の列検索で行名を使う場合)。新しい範囲集計は旧版の比較項目に加算していない。
 
-**参照の境界**　[部分参照](remaining.md#d-の範囲ごとの判断)を含めて、通常閲覧はブラウザーの WASM、明示した[検索・REST・MCP](runtime.md#明示解決を指定する場合の例)はサーバーの Rust が解決する。参照元と健全性の照会は Web 専用。逆参照は輸出を使う位置への移動で判定し、[通常リンクの点検](verification.md#通常リンクと参照の点検範囲)や旧版の言語別の修復は含めない。表の行を抜粋できるようになったが、スニペットの判定は従来から実装済み。
+**参照の境界**　[部分参照](remaining.md#d-の範囲ごとの判断)を含めて、通常閲覧はブラウザーの WASM、[展開検索・REST・MCP の閲覧形式](runtime.md#明示解決を指定する場合の例)はサーバーの Rust が解決する。参照元と健全性の照会は Web 専用。逆参照は輸出を使う位置への移動で判定し、[通常リンクの点検](verification.md#通常リンクと参照の点検範囲)や旧版の言語別の修復は含めない。表の行を抜粋できるようになったが、スニペットの判定は従来から実装済み。
 
 ## 本棚、文書種別、タグ、作業画面
 
@@ -187,7 +187,7 @@
 | Page とタグの転送 | Page 配下を一括で Book または Page に取り込む `tests/browser/material-transfer.spec.js:614` | Page と子孫、単独 Tag を扱い、WorkShop タグを除外・変換・反映 [範囲](../../../web/tests/e2e/document-transfer.spec.ts#L217) [単独](../../../web/tests/e2e/document-transfer.spec.ts#L259) | 実装済み | 中、親とタグの範囲に依存 → ① 範囲変更を確認 |
 | 依存先の付替え | 転送時にタグや Story の識別子を付け替える `crates/sousarc-workspace-merge/src/rewrite.rs:211` `crates/sousarc-workspace-merge/src/rewrite.rs:223` | リンク・タグを両方向に対応付け、画像原本を別所有者へ転送。[同梱した参照先の文書 ID を変更](../../../crates/ssdf/src/document/reference.rs#L353)し、[適用後に再取得](../../../web/tests/e2e/document-transfer.spec.ts#L403)。Story の対応なし [リンク](../../../crates/documents/src/tests_portable.rs#L316) [画像](../../../web/tests/e2e/document-transfer.spec.ts#L312) | 部分実装 | 大、未対応種別に依存 → ① 変換不能一覧 |
 | 統合の事前確認 | 重複アンカーの位置を提示し、曖昧なら修復を止める `tests/browser/material-transfer.spec.js:15` `tests/browser/material-transfer.spec.js:226` | 同名時の選択、競合の差分、古いプランの拒否あり。[輸出定義と範囲の検査](../../../crates/documents/src/tests_portable/body.rs#L415)もある。旧アンカー専用修復は未確認 [同名](../../../web/tests/e2e/document-transfer.spec.ts#L358) [差分](../../../web/src/reader/transferApi.ts#L21) [拒否](../../../crates/documents/src/tests_portable.rs#L168) | 部分実装 | 中、来歴とキーに依存 → ① 曖昧な移行の中断 |
-| Markdown 出力 | CommonMark・Comrak・SousARC 拡張を選んで束で出力 `sousarc-server/src/web/transfer_api/export.rs:1378` `crates/sousarc-transfer/src/markdown.rs:44` | 外部 API は[単一文書の原文と展開](runtime.md#明示解決を指定する場合の例)を選べる。画面の転送は SSDF で、旧 3 形式の一括選択なし [API](../../../crates/content/src/external.rs#L572) [画面](../../../web/src/reader/TransferDialog.tsx#L91) | 部分実装 | 大、未対応要素の代替表現に依存 → ③ [一括変換](runtime.md#一括出力で残る判断) |
+| Markdown 出力 | CommonMark・Comrak・SousARC 拡張を選んで束で出力 `sousarc-server/src/web/transfer_api/export.rs:1378` `crates/sousarc-transfer/src/markdown.rs:44` | [Web・REST・MCP の一括出力](../../implement/document-export.md)で解決済み・原文を選べる。旧 3 形式の切り替えは未対応。復元用の転送は SSDF | 部分実装 | 大、未対応要素の代替表現に依存 → ③ [一括変換](runtime.md#一括出力で残る判断) |
 | オフライン HTML | Book をブラウザでたどれる一式に出力 `tests/browser/material-transfer.spec.js:724` `crates/sousarc-transfer/src/html.rs:1495` | 外部 API の HTML は原文のみ。画像・ナビを同梱する閲覧一式は未確認 [応答](../../../crates/content/src/external.rs#L576) [画面](../../../web/src/reader/TransferDialog.tsx#L91) | 部分実装 | 大、依存先の権限と同梱に依存 → ③ オフライン出力 |
 
 ## 配布、ライセンス、運用、ネイティブ版

@@ -18,6 +18,12 @@
 2. 発行したトークンをコピーしてアプリに設定します。「検証に使う」を選ぶと、その場でリクエストも試せます。トークンの秘密値は発行直後に一度だけ表示されます。
 3. アプリでアクセスできたら、新しいトークンの詳細を開き、「旧トークンを失効」を選びます。
 
+## 文書の一括取得を切り替える
+
+「API設定」の発行済APIトークン一覧から、対象のトークンを開きます。読み取りを許可した PAT では、[文書の一括取得](document-export.md)を個別に許可・停止できます。発行時の既定は無効です。後から切り替えても秘密値と期限は変わらず、アプリへの登録をやり直す必要はありません。サーバー全体で無効な間は、個別の許可があっても利用できません。
+
+OAuth は `documents:read` と `documents:batch-read` をアプリが要求し、利用者が許可した場合に使えます。既存の接続の更新では権限を増やせません。検索専用の短期委任からの一括取得には対応していません。
+
 ## HTTPリクエストやMCPツールを試す
 
 「API設定」の「API検証」を開くと、トークンを使って実際のリクエストを送信できます。発行直後のトークンを引き渡すか、手元のBearerトークンを入力します。
@@ -38,10 +44,11 @@
 | `GET /integrations?cursor=…` | `{items, next_cursor?, total, revision}`。有効な連携を1ページ25件で返す。totalは全ページの有効件数。revisionは確認した集合に結び付く不透明な文字列。 |
 | `GET /integrations/{kind}/{id}` | 本人の連携詳細を1件返す。現アカウント世代の期限切れPATも発行済一覧から確認できる。終了した接続や他の所有者には404を返す。 |
 | `POST /integrations/revoke` | `{"items":[{"kind":"pat","id":"…"}]}` または `{"all":true,"revision":"…"}` を受け、`{"revoked":件数}` を返す。全件操作はその版の有効集合のみを対象にする。確認後に集合が変わった場合は409 `stale_cursor` を返す。 |
-| `POST /api-tokens` | 任意の `sessions`、`images`、`replaces_id` を受け取る。`sessions` または `images` を有効にするときは `read: true` が必要。再発行元は本人のPATであることを確認する。旧PATは手動で失効でき、新PAT詳細と発行済一覧には再発行元のIDを含める。 |
-| `GET /options` | `api_verifier_protocols` に `http`・`mcp` の有効な方式を設定順で返す。 |
+| `POST /api-tokens` | 任意の `sessions`、`images`、`batch_export`、`replaces_id` を受け取る。`sessions`、`images` または `batch_export` を有効にするときは `read: true` が必要。再発行元は本人のPATであることを確認する。旧PATは手動で失効でき、新PAT詳細と発行済一覧には再発行元のIDを含める。 |
+| `PATCH /api-tokens/{id}` | `{"batch_export":true}` または `{"batch_export":false}` を受け取る。成功すると204。 |
+| `GET /options` | `batch_export_enabled` にサーバーでの一括出力の可否、 `api_verifier_protocols` に `http`・`mcp` の有効な方式を設定順で返す。 |
 
-連携の参照は `{kind, id}`。kindは `pat`、`oauth`、`mcp_delegation`。idは公開用のUUIDv7。各項目はこの参照に `name, target, read, write, expires_at` を加える。`sessions` は閲覧セッションを許可されたPATを示す。`images` は画像本体の読み取り許可を示し、許可するには `read` が必要。targetは既存のBook・Workshop型、期限はUnix秒。OAuthには `client_id, resource` を、再発行したPATには `replaces_id` を含める。資格情報を複数の用途で使えても1行とする。
+連携の参照は `{kind, id}`。kindは `pat`、`oauth`、`mcp_delegation`。idは公開用のUUIDv7。各項目はこの参照に `name, target, read, write, expires_at` を加える。`sessions` は閲覧セッションを許可されたPATを示す。`batch_export` は一括取得の許可、`images` は画像本体の読み取り許可を示し、許可するには `read` が必要。targetは既存のBook・Workshop型、期限はUnix秒。OAuthには `client_id, resource` を、再発行したPATには `replaces_id` を含める。資格情報を複数の用途で使えても1行とする。
 
 ### アカウントと連携の保存
 

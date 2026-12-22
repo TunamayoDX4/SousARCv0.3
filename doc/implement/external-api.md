@@ -30,7 +30,8 @@
 | GET /documents/{h}/nodes、GET /documents/{h}/nodes/{n} | JSONの一覧 `{nodes:[…]}`、またはキーを保持したSSDF部分木。一覧で `heading` を指定すると、名前が完全に一致するすべての節と配下のノードを文書順に返す。 |
 | GET /documents/{h}/section | `heading` の完全一致と出現順 `occurrence`（既定1）、または索引が返す `heading_id` で節全体を取得。既定はJSONで、Markdown・HTML・平文・annotatedも指定できる。 |
 | GET /documents/{h}/index | 見出しを文書順に50件ずつ取得。[索引と出力形式](browsing.md#索引と出力形式) |
-| GET /documents/{h}/export | format=markdown（既定）/html/json/text/annotated、part=document（既定）/metadata/node。part=nodeではnodeにキーを指定。annotatedではmetadataを指定できない。文書全体の markdown・annotated に `resolution=source`（既定）または `resolved` |
+| GET /documents/{h}/export | format=markdown（既定）/html/json/text/annotated、part=document（既定）/metadata/node。part=nodeではnodeにキーを指定。annotatedではmetadataを指定できない。閲覧形式で文書・ノードを読むときは `resolution=resolved`（既定）または `source`。 |
+| QUERY /document-exports | 起点または複数のハンドルを指定して、順序付きの Markdown と診断を取得。サーバーと認証情報の両方で許可が必要。[利用例](#文書の一括取得) |
 | GET /documents/{h}/images/{n} | 画像を挿入したノードのキーと文書の版 `revision` を指定。応答は画像本体。`variant=vision`（既定）または `stored`。文書と画像の読み取り権限が必要 |
 | OPTIONS /search | 認証不要。204。Allow: QUERY, OPTIONS と Accept-Query: application/json を返す。 |
 | QUERY /search | SearchRequest に任意の `resolution` を指定。hits[].document_handle、node_hits[].{document_key,document_handle,node_handle,field,snippet,score}、incomplete |
@@ -47,10 +48,15 @@
 
 [インライン関数とブロック関数](body-functions.md#共通の契約)にも同じ解決指定が使えます。原文の取得と置換には領域キーを指定します。個々の出力キーは `result` と出力単位の輸出で使います。出力内容や計算時の診断は書き込めません。
 
-通常の取得は `resolution=source` です。保存済みの式と参照位置を返し、他の文書は取得しません。`resolution=resolved` は[文書参照](document-references.md)を含む文書全体の `markdown`（既定）と `annotated` に使えます。
+閲覧用の文書・節・ノードは、通常の取得で[文書参照](document-references.md)と式を展開します。対象は Markdown、HTML、平文、annotated、MCP の json_markdown です。全文の Markdown は題名と本文で構成し、題名と同じ先頭の大見出しを重ねません。概要などはメタデータから取得してください。
+
+以前の既定のように式と参照位置を読みたい場合は `resolution=source` を指定します。依存する文書を取りに行かず、式と参照位置の印を表示します。正確な出力キー・型・範囲は JSON または SSDF で読みます。REST の節は形式省略時に構造を表す JSON、MCP の節は Markdown です。閲覧セッションの現在地でも同じ規則です。
 
 ```http
-GET /api/v1/external/documents/{h}/export?resolution=resolved&format=markdown
+GET /api/v1/external/documents/{h}/export
+GET /api/v1/external/documents/{h}/export?resolution=source
+GET /api/v1/external/documents/{h}/section?heading_id={id}&format=markdown
+GET /api/v1/external/documents/{h}/export?part=node&node={n}&format=text
 GET /api/v1/external/sessions/{code}/current/export?resolution=resolved&format=annotated
 ```
 
@@ -63,12 +69,26 @@ MCP では `tools/call` の `params` を次のように指定します。`handle
 - Markdown では輸入・取寄の本文を挿入位置にそのまま差し込みます。目次は見出しへの階層リンク、スニペットは出典付きの抜粋、関数セルは計算結果になります。
 - [部分参照](reference-v13.md)も展開します。行や矩形は元の表で計算して切り出し、実セルや文字範囲は段落・通常セルの挿入位置に表示します。通常セルの値を使う式も展開後の値で評価します。[REST と MCP での比較](../../web/tests/e2e/external-api.spec.ts#L1151)
 - 「参照元」と「参照の健全性」の照会は Web のログイン中に限ります。
-- 展開した `annotated` では、既定で折りたたみの中身を省きます。その中だけにある参照は取得せず、出典や診断にも含めません。文書全体で `expand_collapses=true` を指定すると、折りたたみ内も展開します。[REST と MCP の比較試験](../../web/tests/e2e/external-api.spec.ts#L980)
+- 展開した `annotated` では、既定で折りたたみの中身を省きます。その中だけにある参照は取得せず、出典や診断にも含めません。`expand_collapses=true` を指定すると、折りたたみ内も展開します。[REST と MCP の比較試験](../../web/tests/e2e/external-api.spec.ts#L980)
 - `annotated` では展開した本文に加え、`sources` に `node_handle`、`document`、`title`、任意の `anchor`、`diagnostics` に `node_handle` と `issue` が入ります。取得不能な文書の題名や ID は出典に含まれません。画像リンクの発行には元文書と画像の権限が必要です。`images=links` で返る `uri`・`stored_uri` は元文書のハンドル、版、画像位置を含みます。展開先の `node_handle` は表示用なので、取得には応答内の URI をそのまま使います。
 - 元文書は利用者とトークンの両方が読める範囲に限ります。途中で版が変わると HTTP 409（`revision_conflict`）になります。古い結果を捨て、文書全体を取得し直してください。
-- 節、ノード、メタデータ、HTML、平文、JSON、SSDF、書き込みへの展開指定は HTTP 400 になります。展開後の一時的なキーは編集に使えません。編集には原文のキーを使ってください。
+- 構造取得の JSON・メタデータに `resolution=resolved` を指定すると HTTP 400 になります。SSDF と編集には原文を使います。展開後の一時的なキーは編集に使えません。編集には原文のキーを使ってください。
 
-[検索](search.md#参照を展開して検索)では `QUERY /api/v1/external/search` の JSON 本文または MCP `search` の引数で `"resolution":"resolved"` を指定します。参照内の一致には `hits[].reference_key` が付き、`node_hits[].node_handle` も利用側の挿入位置を指します。
+[検索](search.md#参照を展開して検索)の既定は原文です。展開結果を検索するには `QUERY /api/v1/external/search` の JSON 本文または MCP `search` の引数で `"resolution":"resolved"` を指定します。参照内の一致には `hits[].reference_key` が付き、`node_hits[].node_handle` も利用側の挿入位置を指します。
+
+### 文書の一括取得
+
+[利用条件と出力形式](document-export.md)を確認してから、HTTP は `QUERY /api/v1/external/document-exports`、MCP は `get_documents` に次のいずれかの JSON を渡します。検索やハンドル解決で取得した値に置き換えます。
+
+```json
+{"root_handle":"AAAAAAAAAAE"}
+```
+
+```json
+{"handles":["AAAAAAAAAAE","AAAAAAAAAAI"],"resolution":"source"}
+```
+
+起点を指定した場合は Book または Page 自身と配下の Page を順に返します。個別に指定した場合はその順に返します。省略による全件取得はできません。参照先は利用側の本文にだけ現れます。出力対象は256件以内です。診断があっても通常は成功し、厳格に失敗させる場合だけ `"strict":true` を追加します。HTTP では 422 と修正箇所、MCP ではツールエラーが返ります。版が変わったら最初から読み直し、容量の上限を超えた場合は対象を絞ります。
 
 <a id="ssdf-v9v13-の表"></a>
 ### SSDF v9〜v14 の表
@@ -180,13 +200,13 @@ SSDF v9〜v14 は `collapse`、`box`、`ruby`、`text_color`、`background_color
 
 ## 認証
 
-管理はブラウザセッションで `GET/POST /api/v1/auth/api-tokens`、失効は `DELETE /api/v1/auth/api-tokens/{id}`。発行要求は `{name,target:{kind:"book"/"workshop",key},read,write}` と、任意の `sessions`・`images`・`replaces_id`。画像本体を読むには `read: true` と `images: true` が必要。既存のトークンに画像権限は追加されない。閲覧セッションを許可するには `read: true` と `sessions: true` を指定する。発行に成功すると201で `{id,token,expires_at}` が返る。一覧は `{tokens:[{id,name,target,read,write,sessions,images,expires_at,…}]}`。秘密値を表示するのは発行時だけで、有効期間は30日。変更系の管理要求には同一Originと `X-SousARC-CSRF: 1` を付ける。[PATの再発行と管理API](account-options.md#ブラウザーセッション用管理api)
+管理はブラウザセッションで `GET/POST /api/v1/auth/api-tokens`、失効は `DELETE /api/v1/auth/api-tokens/{id}`。発行要求は `{name,target:{kind:"book"/"workshop",key},read,write}` と、任意の `sessions`・`images`・`batch_export`・`replaces_id`。一括取得は既定で無効。`read: true` がある本人の PAT は `PATCH /api/v1/auth/api-tokens/{id}` で `batch_export` だけを変更できる。画像本体を読むには `read: true` と `images: true` が必要。既存のトークンに画像権限は追加されない。閲覧セッションを許可するには `read: true` と `sessions: true` を指定する。発行に成功すると201で `{id,token,expires_at}` が返る。一覧は `{tokens:[{id,name,target,read,write,sessions,images,batch_export,expires_at,…}]}`。秘密値を表示するのは発行時だけで、有効期間は30日。変更系の管理要求には同一Originと `X-SousARC-CSRF: 1` を付ける。[PATの再発行と管理API](account-options.md#ブラウザーセッション用管理api)
 
 発行済みトークンとOAuth接続の一覧は1ページ最大25件です。続きがある場合、応答の `next_cursor` を次のGETの `cursor` に指定します。トークンの発行などで `409 stale_cursor` が返ったら先頭から読み直してください。
 
 利用者は「オプション」→「認証設定」→「各種トークン・連携一覧」で接続を選び、解除できます。OAuth接続を個別に管理するAPIは `GET /api/v1/auth/oauth-grants` と `DELETE /api/v1/auth/oauth-grants/{id}` です。解除後はその接続のアクセストークンと更新トークンが失効します。[複数の接続をまとめて失効する](account-options.md)
 
-OAuth は公開オリジンの /oauth/authorize、/oauth/token、/oauth/revoke とRFC 8414・9728のメタデータを使う。scope は documents:read、documents:write、images:read、resource は /api/v1/external または /api/v1/mcp の完全な公開URL。利用者が同意時にBookまたはWorkshopを選ぶ。CIMDの公開HTTPS、PKCE S256、単回利用コード、更新トークンのローテーションを利用する。旧sarc_mcp_委任は検索専用。
+OAuth は公開オリジンの /oauth/authorize、/oauth/token、/oauth/revoke とRFC 8414・9728のメタデータを使う。scope は documents:read、documents:write、documents:batch-read、images:read、resource は /api/v1/external または /api/v1/mcp の完全な公開URL。利用者が同意時にBookまたはWorkshopを選ぶ。CIMDの公開HTTPS、PKCE S256、単回利用コード、更新トークンのローテーションを利用する。旧sarc_mcp_委任は検索専用。
 
 ### OAuthクライアントを接続する
 
@@ -210,7 +230,7 @@ OAuth は公開オリジンの /oauth/authorize、/oauth/token、/oauth/revoke �
 
 ネイティブアプリまたはクライアントのバックエンドでトークン交換とAPI呼び出しを行います。ブラウザの同一オリジン検証はSousARC自身の画面を対象にしています。
 
-MCPでは `documents:read` を使います。RESTでは `documents:read` と `documents:write` を個別に指定できます。どちらも画像本体を読むには `documents:read images:read` の同意が必要です。既存のOAuth接続を更新しても同意の範囲は広がりません。CIMDで `scope` を宣言した場合、その範囲内で利用者が同意した権限を使います。更新にはCIMDの `grant_types` に `refresh_token` が必要です。数値ループバックアドレスを登録したネイティブアプリは、OSが割り当てたポートを指定できます。
+MCPでは `documents:read` を使います。RESTでは `documents:read` と `documents:write` を個別に指定できます。どちらも一括取得には `documents:read documents:batch-read`、画像本体を読むには `documents:read images:read` の同意が必要です。既存のOAuth接続を更新しても同意の範囲は広がりません。CIMDで `scope` を宣言した場合、その範囲内で利用者が同意した権限を使います。更新にはCIMDの `grant_types` に `refresh_token` が必要です。数値ループバックアドレスを登録したネイティブアプリは、OSが割り当てたポートを指定できます。
 
 ### MCPツール
 
@@ -218,13 +238,15 @@ MCPでは `documents:read` を使います。RESTでは `documents:read` と `do
 
 個人トークンまたはMCPリソース向けのOAuthトークンで `POST /api/v1/mcp` を呼びます。`tools/list` から `search`、`resolve_document`、`get_document`、`list_nodes`、`get_node`、`get_section`、`list_document_relations`、`get_handle`、`get_index` の入力スキーマを取得できます。たとえば `search` のノード一致を `get_node` に渡す引数は `{"handle":"<document_handle>","node":"<node_handle>"}` です。JSONは `structuredContent` でも返します。編集にはHTTPの書き込み操作を使ってください。
 
+[一括取得](#文書の一括取得)が許可されていれば `tools/list` に `get_documents` が加わります。1文書につき1件のテキストを `content` に、文書識別情報と診断、原文指定時は SSDF の構造も `structuredContent` に返します。
+
 セッションを有効にした読み取り可能な個人トークンでは、さらに `manage_session` と `move_cursor` が使えます。本文・節・ノードは既定でMarkdownです。従来のキー付きJSONを使うクライアントは `format: "json"` を指定してください。検索・一覧はMarkdownサマリを `content`、機械処理用の結果を `structuredContent` に返します。[索引・セッションの操作手順](browsing.md)
 
 `get_document`、`get_node`、`get_section` は `format: "annotated"` を指定すると本文と補足情報を返します。画像権限があるときは `images: "links"` で受け取った `resource_link` の URI を `resources/read` またはツール `asset_get` に渡せます。`resources/list` の一覧は空です。画像は委任範囲の文書を起点に探します。
 
 ## サーバー間の契約
 
-mTLS専用の `/internal/external/{rest|mcp|session}` 以下に GET /principal（利用者、委任とその権限）、QUERY /resolve（Locator → DocumentVersion）、GET /documents/{uuid}/version、GET /documents/{uuid}/snapshot（DocumentSnapshot）、QUERY /search を配置する。session入口は既存Cookie検索のアダプタ用で、権威が同一Origin・CSRF検証を行う。公開ルーターからinternalへの汎用中継は行わない。SSDFと派生表現は配信側の同じスナップショットを読む。版照合は資格情報を伴って毎回行う。REST・MCP向けの画像参照確認と本体取得は[文書単位の認可](document-api-contract.md#画像)を通す。権威の書き込み先は同じ内部基点の POST /pages（parent_key）、PATCH /documents/{uuid}、POST /documents/{uuid}/node-reservations と PATCH /documents/{uuid}/nodes。
+mTLS専用の `/internal/external/{rest|mcp|session}` 以下に GET /principal（利用者、委任とその権限）、QUERY /resolve（Locator → DocumentVersion）、GET /documents/{uuid}/version、GET /documents/{uuid}/snapshot（DocumentSnapshot）、QUERY /search を配置する。session入口は既存Cookie検索のアダプタ用で、権威が同一Origin・CSRF検証を行う。公開ルーターからinternalへの汎用中継は行わない。単独のSSDFと派生表現は配信側の同じスナップショットを読む。複数文書は権威側の QUERY /document-exports で一括生成する。配信側は応答を準備してから QUERY /document-exports/check で世代と許可を照合する。内部照合値は公開しない。版照合は資格情報を伴って毎回行う。REST・MCP向けの画像参照確認と本体取得は[文書単位の認可](document-api-contract.md#画像)を通す。権威の書き込み先は同じ内部基点の POST /pages（parent_key）、PATCH /documents/{uuid}、POST /documents/{uuid}/node-reservations と PATCH /documents/{uuid}/nodes。
 
 権威ミドルウェアはsousarc_model::external::ExternalAccessをExtensionに入れる。target=Noneは検証済みブラウザセッション専用。権威は対象範囲を変更確定時にも照合し、checksとexpires_atを同じ永続化バッチに適用する。APIの失敗はHTTP状態と短いコードで表し、本文・秘密値は監査記録に含めない。
 

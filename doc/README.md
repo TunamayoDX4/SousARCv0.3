@@ -12,6 +12,7 @@
 | セルを関数に切り替えたときの動作と、本文で式を扱う方法 | [本体で使える関数セル](implement/function-cells.md) ・ [条件検索と6種の集計](implement/table-functions.md) ・ [旧18種の対応と関数仕様](research/v02-to-v03/functions.md) ・ [単独 HTML モック](research/v02-to-v03/mock.html) |
 | 参照元や参照切れを調べたいとき | [参照元と Book の健全性](implement/document-references.md#利用箇所と問題を調べる) ・ [リンクと参照の移動先](implement/document-links.md#移動) ・ [通常リンクの点検範囲](research/v02-to-v03/verification.md#通常リンクと参照の点検範囲) |
 | 合計を別の文書に表示し、検索条件にも使いたいとき | [現在使える方法と残作業](research/v02-to-v03/remaining.md#表の値を別文書で使いたいとき) ・ [通常セルを介した検索例](research/v02-to-v03/verification.md#別文書の値を検索条件にする) |
+| 文書をまとめて読む・配る | [Markdown 一括出力と原文の使い分け](implement/document-export.md) ・ [サーバーで有効にする](implement/config.md#文書の一括出力を許可する) |
 | 文書の一部を別の文書に表示する方法 | [本体での輸出・輸入・取寄、スニペット、目次](implement/document-references.md) ・ [旧版の調査と拡張案](research/v02-to-v03/references.md) |
 | 保存するデータと、表示時に計算するデータ | [SSDF v11〜v14 の保存例と拡張案](research/v02-to-v03/ssdf.md) ・ [Rust、TS・JS、Luau の比較](research/v02-to-v03/runtime.md) ・ [検索・外部出力・一括出力](research/v02-to-v03/runtime.md#明示解決を指定する場合の例) ・ [検証記録](research/v02-to-v03/verification.md) |
 
