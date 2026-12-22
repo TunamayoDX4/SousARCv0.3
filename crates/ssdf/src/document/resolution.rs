@@ -81,6 +81,14 @@ pub enum Issue {
 }
 
 impl Issue {
+  fn placeholder(self, body_function: bool) -> &'static str {
+    if self == Self::Formula && body_function {
+      "本文関数を計算できません"
+    } else {
+      self.message()
+    }
+  }
+
   pub fn message(self) -> &'static str {
     match self {
       Self::Unavailable => "参照先を利用できません",
@@ -148,13 +156,17 @@ impl Snapshot {
 }
 
 fn has_inline(block: &Block) -> bool {
-  let is_ref =
-    |node: &Inline| matches!(node, Inline::Reference { .. });
+  let dynamic = |node: &Inline| {
+    matches!(
+      node,
+      Inline::Reference { .. } | Inline::Function(_)
+    )
+  };
   match block {
     Block::Paragraph { children, .. } => {
-      children.iter().any(is_ref)
+      children.iter().any(dynamic)
     }
-    Block::Table { body, .. } => body.inlines().any(is_ref),
+    Block::Table { body, .. } => body.inlines().any(dynamic),
     _ => false,
   }
 }
@@ -201,6 +213,7 @@ pub struct Diagnostic {
 pub struct FormulaFailure {
   pub node_handle: String,
   pub document: Uuid,
+  /// Authored function cell key or individual body output key.
   pub cell: String,
   pub issue: Issue,
   pub message: &'static str,

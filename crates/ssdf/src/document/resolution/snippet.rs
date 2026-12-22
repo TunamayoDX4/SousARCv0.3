@@ -140,7 +140,9 @@ pub(super) fn dependencies(
       _ if uncertain || space.section == 0 => {}
       Part::Title(title) => space.body(title, false),
       Part::Leaf(block) => match block {
-        Block::Table { .. } => uncertain = true,
+        Block::Table { .. } | Block::Function(_) => {
+          uncertain = true
+        }
         Block::Paragraph { children, .. } => {
           space.body(&inline_text(children), false)
         }
@@ -226,7 +228,6 @@ impl<'a> Filter<'a> {
         spec: Reference::Snippet(_) | Reference::Index { .. },
         ..
       }
-      | Block::Function(_)
       | Block::HorizontalRule { .. } => true,
       _ => !include || emit(Part::Leaf(block)),
     })
@@ -266,6 +267,7 @@ impl Render<'_> {
           Part::Leaf(
             block @ (Block::Reference { .. }
             | Block::Table { .. }
+            | Block::Function(_)
             | Block::Paragraph { .. }),
           ) => {
             if excerpt.section == 0 {

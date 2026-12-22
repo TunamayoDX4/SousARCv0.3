@@ -12,6 +12,30 @@ pub(super) struct Content {
   pub range_parent: Option<String>,
 }
 
+// A selection shares one linked evaluation. Without reference inputs the
+// complete source can be evaluated lazily and reused across selections.
+pub(super) struct Batch<'a> {
+  source: &'a Snapshot,
+  linked: Option<FormulaResults>,
+}
+
+impl Batch<'_> {
+  pub fn results(&self) -> &FormulaResults {
+    self
+      .linked
+      .as_ref()
+      .unwrap_or_else(|| self.source.formulas())
+  }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Failure {
+  pub document: Uuid,
+  pub key: NodeKey,
+  pub message: &'static str,
+  pub body_function: bool,
+}
+
 pub(super) struct Values<'a> {
   session: &'a Resolver,
   path: Vec<(Uuid, NodeKey)>,
@@ -22,7 +46,7 @@ pub(super) struct Values<'a> {
   pub images: HashMap<NodeKey, (Uuid, NodeKey)>,
   serial: u64,
   reserved: Option<HashSet<NodeKey>>,
-  pub failure: Option<(Uuid, NodeKey, &'static str)>,
+  pub failure: Option<Failure>,
 }
 
 impl<'a> Values<'a> {
@@ -82,35 +106,53 @@ impl<'a> Values<'a> {
         self.expand(id, nodes).map_err(|issue| {
           self
             .failure
-            .map_or(issue.message(), |(_, _, msg)| msg)
+            .map_or(issue.message(), |failure| failure.message)
         })
       },
     ))
   }
 
-  pub fn formula(
+  pub fn batch(
+    &mut self,
+    id: Uuid,
+    wanted: &HashSet<NodeKey>,
+  ) -> Result<Batch<'a>, Issue> {
+    let source = self.source(id)?;
+    let linked = if !wanted.is_empty()
+      && (source.has_inputs()
+        || self.override_for(id).is_some())
+    {
+      Some(self.evaluate(id, None, Some(wanted))?.results)
+    } else {
+      None
+    };
+    Ok(Batch { source, linked })
+  }
+
+  fn formula(
     &mut self,
     id: Uuid,
     key: NodeKey,
+    results: &FormulaResults,
+    body_function: bool,
   ) -> Result<Vec<Inline>, Issue> {
-    let source = self.source(id)?;
-    let evaluated;
-    let results = if source.has_inputs()
-      || self.override_for(id).is_some()
-    {
-      evaluated =
-        self.evaluate(id, None, Some(&HashSet::from([key])))?;
-      &evaluated.results
-    } else {
-      source.formulas()
-    };
-    let result = formula_value(results, key);
-    if let Err(issue) = result {
-      let message =
-        results.error_message(key).unwrap_or(issue.message());
-      self.failure.get_or_insert((id, key, message));
+    let mut nodes =
+      formula_value(results, key).inspect_err(|issue| {
+        let message =
+          results.error_message(key).unwrap_or(issue.message());
+        self.failure.get_or_insert(Failure {
+          document: id,
+          key,
+          message,
+          body_function,
+        });
+      })?;
+    if !self.copies.charge(&nodes) {
+      return Err(Issue::Limit);
     }
-    result
+    // Both local and already marked remote images can occur in a result.
+    self.annotate(id, &mut nodes);
+    Ok(nodes)
   }
 
   // An image that travels through .inner() must still resolve to its
@@ -119,6 +161,7 @@ impl<'a> Values<'a> {
     for node in nodes {
       if let Inline::Image(image) = node
         && let Some(key) = image.key
+        && !self.images.contains_key(&key)
       {
         let reserved = self.reserved.get_or_insert_with(|| {
           let mut handles = HashSet::new();
@@ -155,6 +198,19 @@ impl<'a> Values<'a> {
     if !self.copies.charge(nodes) {
       return Err(Issue::Limit);
     }
+    // Only a selected paragraph range can contain body functions.
+    // Evaluate its outputs together, without reading unselected siblings.
+    let wanted = nodes
+      .iter()
+      .filter_map(|node| match node {
+        Inline::Function(region) => region.outputs[0].key,
+        _ => None,
+      })
+      .collect();
+    let batch = self.batch(id, &wanted)?;
+    // A failed dependency in a later output must not be attributed to
+    // an earlier reference in the same range.
+    self.failure = None;
     let mut out = Vec::with_capacity(nodes.len());
     for node in nodes {
       if let Inline::Reference {
@@ -164,6 +220,15 @@ impl<'a> Values<'a> {
       {
         let result = self.reference(id, *key, spec, 0)?;
         out.extend(result.nodes);
+      } else if let Inline::Function(region) = node {
+        let key =
+          region.outputs[0].key.expect("validated output");
+        out.extend(self.formula(
+          id,
+          key,
+          batch.results(),
+          true,
+        )?);
       } else {
         let mut node = node.clone();
         self.annotate(id, std::slice::from_mut(&mut node));
@@ -250,24 +315,14 @@ impl<'a> Values<'a> {
           }
           Cell::Function { key: Some(key), .. }
           | Cell::Inline { key: Some(key), .. } => {
-            let mut nodes = self.formula(document, *key)?;
-            if !self.copies.charge(&nodes) {
-              return Err(Issue::Limit);
-            }
-            // Rich formula results can have both local and remote origins.
-            for node in &mut nodes {
-              if let Inline::Image(image) = node
-                && !image
-                  .key
-                  .is_some_and(|k| self.images.contains_key(&k))
-              {
-                self.annotate(
-                  document,
-                  std::slice::from_mut(node),
-                );
-              }
-            }
-            nodes
+            let batch =
+              self.batch(document, &HashSet::from([*key]))?;
+            self.formula(
+              document,
+              *key,
+              batch.results(),
+              false,
+            )?
           }
           _ => return Err(Issue::MissingTarget),
         };
