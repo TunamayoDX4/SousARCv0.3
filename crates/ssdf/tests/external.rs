@@ -814,3 +814,52 @@ fn inline_reference_subtree_exports_only_the_authored_marker() {
       .unwrap();
   assert!(text.contains("前〔輸入 AAAAAAAAAAI〕後"));
 }
+
+#[test]
+fn selected_resolved_output_preserves_each_authored_subtree() {
+  use sousarc_ssdf::{
+    external::{Selection, annotated},
+    resolution::{Purpose, Resolver},
+  };
+  use std::sync::Arc;
+  let doc = Arc::new(complex_document());
+  for item in nodes(&doc, None).unwrap() {
+    let handle = item["node_handle"].as_str().unwrap();
+    let selection = Selection::Node(handle);
+    let expected =
+      annotated(Some(&doc), selection, Default::default())
+        .unwrap()
+        .unwrap();
+    let mut resolver = Resolver::for_selection(
+      uuid::Uuid::parse_str(DOC).unwrap(),
+      "Root".into(),
+      doc.clone(),
+      Purpose::Annotated {
+        expand_collapses: false,
+      },
+      selection,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(resolver.needed().is_empty());
+    let resolved = resolver.finish().unwrap();
+    assert!(resolved.diagnostics.is_empty());
+    assert!(resolved.sources.is_empty());
+    let source = node(&doc, handle).unwrap().unwrap();
+    assert_eq!(
+      resolved.render(&Value::Null, "text").unwrap(),
+      render(&Value::Null, Some(&source), "node", "text")
+        .unwrap(),
+      "{handle}: {}",
+      item["type"]
+    );
+    let actual =
+      resolved.annotated(Default::default()).unwrap();
+    assert_eq!(
+      serde_json::to_value(actual).unwrap(),
+      serde_json::to_value(expected).unwrap(),
+      "{handle}: {}",
+      item["type"]
+    );
+  }
+}
