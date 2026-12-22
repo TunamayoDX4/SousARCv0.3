@@ -15,11 +15,25 @@ pub const MAX_BYTES: usize = 32 * 1024 * 1024;
   Eq,
   PartialEq,
 )]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "lowercase", try_from = "String")]
 pub enum Resolution {
   Source,
   #[default]
   Resolved,
+}
+
+// A derived unit enum also accepts objects such as {"source": null}.
+// Export bodies and URL queries both require the named string value.
+impl TryFrom<String> for Resolution {
+  type Error = &'static str;
+
+  fn try_from(value: String) -> Result<Self, Self::Error> {
+    match value.as_str() {
+      "source" => Ok(Self::Source),
+      "resolved" => Ok(Self::Resolved),
+      _ => Err("resolution must be source or resolved"),
+    }
+  }
 }
 
 /// Wire contract shared by browser and authenticated internal requests.
@@ -94,4 +108,26 @@ where
   T: Deserialize<'de>,
 {
   T::deserialize(d).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use serde::de::value::{Error, StrDeserializer};
+
+  #[test]
+  fn resolution_accepts_string_deserializers() {
+    for (text, expected) in [
+      ("source", Resolution::Source),
+      ("resolved", Resolution::Resolved),
+    ] {
+      assert_eq!(
+        Resolution::deserialize(StrDeserializer::<Error>::new(
+          text
+        ))
+        .unwrap(),
+        expected
+      );
+    }
+  }
 }

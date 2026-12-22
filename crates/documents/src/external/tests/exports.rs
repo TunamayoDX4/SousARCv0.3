@@ -48,10 +48,50 @@ async fn commit(f: &Fixture, mut changes: Batch) {
   assert!(f.store.commit(changes).await.unwrap());
 }
 
+async fn assert_resolution_requires_strings(f: &Fixture) {
+  let (web, session) = browser(f);
+  for (app, grant) in [(f.app(), enabled(f)), (web, session)] {
+    for resolution in [
+      json!({"source":null}),
+      json!({"resolved":null}),
+      json!(["source"]),
+      Value::Null,
+      json!(true),
+      json!(0),
+      json!("other"),
+    ] {
+      assert_eq!(
+        export(
+          &app,
+          &grant,
+          json!({"root":f.page.key,"resolution":resolution})
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST,
+        "resolution: {resolution}"
+      );
+    }
+    for resolution in ["source", "resolved"] {
+      assert_eq!(
+        export(
+          &app,
+          &grant,
+          json!({"root":f.page.key,"resolution":resolution})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+      );
+    }
+  }
+}
+
 #[tokio::test]
 async fn tree_and_explicit_order_are_distinct_and_grants_cover_every_root()
  {
   let f = Fixture::new().await;
+  assert_resolution_requires_strings(&f).await;
   let app = f.app();
   let grant = enabled(&f);
   let gate = BodyGate::new(&f);
