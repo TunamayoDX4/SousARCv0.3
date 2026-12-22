@@ -1058,15 +1058,17 @@ async fn malformed_link_does_not_consume_the_remaining_book_budget()
 }
 
 #[tokio::test]
-async fn whole_link_reuses_a_document_already_read_for_a_reference()
- {
+async fn links_and_references_count_each_target_once_per_root()
+{
   let f = Fixture::new().await;
   let source = f.add("source", Some(&dataset("24"))).await;
-  // The Book and its import use two visits. Spend every other
-  // visit on a visible document before linking back to the import.
+  // Leave one slot after the Book, its import and unrelated documents.
+  // A whole-document link followed by an anchor in the same document
+  // must fit, as must a link back to the import.
+  let target = f.add("target", Some(&dataset("25"))).await;
   let mut batch = Batch::default();
   let mut sites = Vec::new();
-  for n in 0..scan::MAX_VISITS - 2 {
+  for n in 0..scan::MAX_VISITS - 3 {
     let key = Uuid::now_v7();
     batch.writes.push((
       f.ns.entry(key),
@@ -1076,6 +1078,14 @@ async fn whole_link_reuses_a_document_already_read_for_a_reference()
   }
   advance(&mut batch, f.ns);
   assert!(f.store.commit(batch).await.unwrap());
+  sites.push(link(
+    scan::MAX_VISITS - 2,
+    format!("sarcdoc:{target}"),
+  ));
+  sites.push(link(
+    scan::MAX_VISITS - 1,
+    format!("sarcdoc:{target}#people0000A"),
+  ));
   sites
     .push(link(scan::MAX_VISITS, format!("sarcdoc:{source}")));
   let payload = body(vec![
@@ -1088,6 +1098,6 @@ async fn whole_link_reuses_a_document_already_read_for_a_reference()
   assert_eq!(page["unchecked"], 0);
   assert_eq!(
     *f.store.bodies.lock().unwrap(),
-    [f.ns.body(book), f.ns.body(source)]
+    [f.ns.body(book), f.ns.body(source), f.ns.body(target)]
   );
 }

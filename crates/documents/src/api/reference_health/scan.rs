@@ -31,7 +31,7 @@ pub(super) struct Scan<'a> {
   owner: Uuid,
   catalog: &'a Catalog,
   visits: usize,
-  // Catalog checks paid for by body reads in this root only.
+  // One visit per target in this root, regardless of link order.
   visited: HashSet<Uuid>,
   bytes: usize,
   version: &'a mut Sha256,
@@ -62,11 +62,15 @@ impl<'a> Scan<'a> {
     }
   }
 
-  fn visit(&mut self) -> bool {
+  fn visit(&mut self, key: Uuid) -> bool {
+    if self.visited.contains(&key) {
+      return true;
+    }
     if self.visits == 0 || self.bytes == 0 {
       return false;
     }
     self.visits -= 1;
+    self.visited.insert(key);
     true
   }
 
@@ -75,10 +79,9 @@ impl<'a> Scan<'a> {
     key: Uuid,
     body_limit: usize,
   ) -> Result<Input> {
-    if !self.visit() {
+    if !self.visit(key) || self.bytes == 0 {
       return Ok(Input::Limited);
     }
-    self.visited.insert(key);
     // Book membership restricts roots only. Each structural or late
     // dependency must itself be visible before even reading a body.
     let Some(row) = self.catalog.entry(key) else {
@@ -97,6 +100,7 @@ impl<'a> Scan<'a> {
       Err(_) => {
         // A transient failure can change the page without a catalog write.
         self.version.update(self.visits.to_le_bytes());
+        self.version.update(key.as_bytes());
         return Ok(Input::Unavailable);
       }
     };

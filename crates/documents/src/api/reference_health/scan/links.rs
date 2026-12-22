@@ -98,9 +98,7 @@ impl Links {
         // visit even when the target is unavailable, without fetching it.
         let issue =
           documents.entry(document).or_insert_with(|| {
-            if !scan.visited.contains(&document)
-              && !scan.visit()
-            {
+            if !scan.visit(document) {
               Some(Issue::Limit)
             } else if scan.catalog.entry(document).is_none() {
               Some(Issue::Unavailable)
