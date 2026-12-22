@@ -2,6 +2,7 @@ import { NodeSelection, type EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import type { AnchorRequest } from '../reader/tabs.ts'
 import { revealEditorAnchor } from './blockFrames.ts'
+import { ownsOutput } from './functionRegion.ts'
 import { cellStartSelection } from './tableCellContent.ts'
 import { readAnchor } from '../reader/documentLink.ts'
 
@@ -48,10 +49,11 @@ export function inspectionPosition(state: EditorState, anchor: string, target: I
   let position: number | undefined
   state.doc.descendants((node, pos) => {
     if (position !== undefined) return false
-    if (node.attrs.key !== target.key) return true
-    const matches = target.kind === 'formula' ? node.type.name === 'function_cell'
-      : ['block_reference', 'inline_reference'].includes(node.type.name) && node.attrs.ref?.kind === target.kind
-    if (!matches) return false
+    const sameKey = node.attrs.key === target.key
+    const matches = target.kind === 'formula'
+      ? (sameKey && node.type.name === 'function_cell') || ownsOutput(node, target.key)
+      : sameKey && ['block_reference', 'inline_reference'].includes(node.type.name) && node.attrs.ref?.kind === target.kind
+    if (!matches) return true
     const resolved = state.doc.resolve(pos)
     for (let depth = resolved.depth; depth > 0; depth--) {
       const parent = resolved.node(depth)
@@ -75,7 +77,8 @@ export function selectInspectionAnchor(view: EditorView, anchor: string, target:
   const element = view.nodeDOM(position)
   if (!(element instanceof HTMLElement)) return 'missing'
   if (!element.getClientRects().length) return 'hidden'
-  const selection = target.kind === 'formula' ? cellStartSelection(view.state.doc, position) : NodeSelection.create(view.state.doc, position)
+  const selection = view.state.doc.nodeAt(position)?.type.name === 'function_cell'
+    ? cellStartSelection(view.state.doc, position) : NodeSelection.create(view.state.doc, position)
   view.dispatch(view.state.tr.setSelection(selection).setMeta('addToHistory', false))
   view.focus()
   element.scrollIntoView({ block: 'center', inline: 'nearest' })

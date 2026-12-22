@@ -191,7 +191,7 @@ function deleteInput(view: EditorView, key: 'Backspace' | 'Delete', shift: boole
   if (key === 'Backspace') return backspace(view) || deleteListBoundary(view, true)
   const { state } = view
   const { selection } = state
-  if (selection instanceof NodeSelection && (selection.node.type === n.image || unmarkedInline(selection.node))) return deleteBlock(view, selection.from)
+  if (selection instanceof NodeSelection && (selection.node.type === n.image || selection.node.type === n.block_function || unmarkedInline(selection.node))) return deleteBlock(view, selection.from)
   // The base keymap would join the first hidden paragraph into the visible heading.
   if (atFoldedHeadingEnd(view.state)) return true
   if (deleteListBoundary(view, false)) return true

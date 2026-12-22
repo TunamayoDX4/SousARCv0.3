@@ -1,3 +1,4 @@
+import type { BodyFunction } from './functionRegion.ts'
 import type { ReferenceAction } from './referenceActions.ts'
 import { redo, undo } from 'prosemirror-history'
 import type { Command, EditorState } from 'prosemirror-state'
@@ -18,6 +19,7 @@ export type ToolbarCommand =
   | { kind: 'link'; label: string; internal: boolean }
   | { kind: 'image'; label: string }
   | { kind: 'reference'; label: string; action: ReferenceAction }
+  | { kind: 'body-formula'; label: string; type: BodyFunction['type'] }
   | { kind: 'formula'; label: string; edit: boolean }
 
 function button(label: string, command: Command, pressed?: Pressed): ToolbarCommand {
@@ -83,6 +85,8 @@ export const toolbarCommands = {
   'reference-refresh': { kind: 'reference', label: '再取得', action: 'refresh' },
   'reference-edit': { kind: 'reference', label: '変更', action: 'edit' },
   'reference-remove': { kind: 'reference', label: '解除', action: 'remove' },
+  'inline-function': { kind: 'body-formula', label: 'インライン関数を挿入', type: 'inline_function' },
+  'block-function': { kind: 'body-formula', label: 'ブロック関数を挿入', type: 'block_function' },
   'formula-insert': { kind: 'formula', label: '関数セルに切り替え', edit: false },
   'formula-edit': { kind: 'formula', label: '式を編集', edit: true },
   'formula-restore': button('通常セルに戻す', restoreFunctionText),

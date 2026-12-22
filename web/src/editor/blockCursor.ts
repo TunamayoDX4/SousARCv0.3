@@ -185,7 +185,7 @@ export const blockCursorPlugin = new Plugin({
           event.metaKey || event.altKey || event.ctrlKey) return false
       const { selection } = state
       if (selection instanceof NodeSelection && (selection.node.type === state.schema.nodes.image ||
-          selection.node.type === state.schema.nodes.block_reference) &&
+          selection.node.type === state.schema.nodes.block_reference || selection.node.type === state.schema.nodes.block_function) &&
           !event.shiftKey && (event.key === 'ArrowRight' || event.key === 'ArrowDown')) {
         const next = afterBlock(state.doc, selection.to)
         if (next) view.dispatch(state.tr.setSelection(next).scrollIntoView())

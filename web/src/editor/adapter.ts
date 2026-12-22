@@ -1,5 +1,6 @@
 import { type Mark, type Node as PMNode } from 'prosemirror-model'
 import type { BlockNode, EditableBody, HeadingLevel, InlineNode, SectionNode, TableRow } from '../reader/types.ts'
+import { isRegion, readRegion, regionIssue } from './functionRegion.ts'
 import { writableVersion } from '../migration/bodyVersion.ts'
 import { schema, wrappers } from './schema.ts'
 import { readImageSettings } from './imageBlock.ts'
@@ -26,6 +27,10 @@ export function inlineNodes(source: InlineNode<boolean>[], path: readonly Mark[]
       const marks = [...path, m.text_key.create({ key: node.key })]
       if (node.type === 'code') marks.push(m.code.create())
       return node.text ? textWithBreaks(node.text, marks) : [n.empty_inline.create({ leaf: true }, null, marks)]
+    }
+    if (node.type === 'inline_function') {
+      if (path.length) throw new RangeError('SSDF inline functions cannot have marks')
+      return [n.inline_function.create(node)]
     }
     if (node.type === 'inline_image') {
       if (path.length) throw new RangeError('SSDF inline images cannot have marks')
@@ -81,6 +86,7 @@ function blockNode(node: BlockNode<true>): PMNode {
         { tableId: metadata.id, description: metadata.description })
     }
     case 'code_block': return n.code_block.create({ key: node.key, language: node.language }, node.text ? schema.text(node.text) : null)
+    case 'block_function': return n.block_function.create(node)
     case 'block_reference':
       if (!validBlockReference(node.ref)) throw new RangeError('Invalid SSDF block reference')
       return n.block_reference.create({ key: node.key, ref: node.ref })
@@ -93,7 +99,7 @@ export function bodyToDoc(body: EditableBody) {
   if (body.schema_version !== 9 && !writableVersion(body.schema_version)) throw new RangeError('Unsupported SSDF version')
   const doc = n.doc.create({ version: body.schema_version, metadata: body.metadata }, sectionNode(body['doc-root'], true))
   const minimum = functionInfo(doc).minimum
-  if (body.schema_version < minimum) throw new RangeError(`Function cells require SSDF v${minimum}`)
+  if (body.schema_version < minimum) throw new RangeError(`Functions require SSDF v${minimum}`)
   const refs = referenceInfo(doc)
   if (body.schema_version < refs.minimum) throw new RangeError(`Document references require SSDF v${refs.minimum}`)
   if (refs.count > 512) throw new RangeError('Too many SSDF references')
@@ -135,7 +141,7 @@ export function referencePositions(doc: PMNode): ReadonlyMap<string, number> {
 
 interface FunctionInfo {
   positions: ReadonlyMap<string, number>
-  minimum: 9 | 10 | 12
+  minimum: 9 | 10 | 12 | 14
 }
 const functionsByDoc = new WeakMap<PMNode, FunctionInfo>()
 
@@ -145,14 +151,21 @@ function functionInfo(doc: PMNode): FunctionInfo {
   const positions = new Map<string, number>()
   const info: FunctionInfo = { positions, minimum: 9 }
   doc.descendants((node, pos) => {
-    if (node.type === n.function_cell) {
+    if (isRegion(node)) {
+      const region = readRegion(node)
+      const issue = regionIssue(region)
+      if (issue) throw new RangeError(issue)
+      for (const output of region.outputs) positions.set(output.key, pos)
+      info.minimum = 14
+    } else if (node.type === n.function_cell) {
       positions.set(node.attrs.key, pos + 1)
       const language = node.attrs.formula?.language_version
-      if (language !== 1 && language !== 2) throw new RangeError('Unsupported formula language')
-      if (language === 2) info.minimum = 12
+      if (language !== 1 && language !== 2 && language !== 3) throw new RangeError('Unsupported formula language')
+      if (language === 3) info.minimum = 14
+      else if (language === 2 && info.minimum < 12) info.minimum = 12
       else if (info.minimum === 9) info.minimum = 10
     }
-    return !node.isTextblock
+    return !node.isTextblock || node.type === n.paragraph
   })
   functionsByDoc.set(doc, info)
   return info
@@ -181,6 +194,12 @@ export function readInline(parent: PMNode): InlineNode<true>[] {
   const result: InlineNode<true>[] = []
   let open: Wrapper[] = []
   parent.forEach(node => {
+    if (node.type === n.inline_function) {
+      if (parent.type !== n.paragraph || node.marks.length) throw new RangeError('Invalid inline function placement')
+      open = []
+      result.push({ ...readRegion(node), type: 'inline_function' })
+      return
+    }
     if (node.type === n.inline_reference) {
       if (node.marks.length || !validInlineReference(node.attrs.ref)) throw new RangeError('Invalid SSDF inline reference')
       open = []
@@ -259,6 +278,7 @@ function readBlock(node: PMNode): BlockNode<true> {
       }, body: { rows: tableRows } }
     }
     case n.code_block: return { type: 'code_block', key, language: node.attrs.language, text: node.textContent }
+    case n.block_function: return { ...readRegion(node), type: 'block_function' }
     case n.block_reference: return { type: 'block_reference', key, ref: node.attrs.ref }
     case n.horizontal_rule: return { type: 'horizontal_rule', key }
     case n.image: return { type: 'image', key, ...readImageSettings(node.attrs) }

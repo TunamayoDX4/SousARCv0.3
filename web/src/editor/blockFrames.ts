@@ -1,3 +1,4 @@
+import { isRegion, ownsOutput } from './functionRegion.ts'
 import { closeHistory } from 'prosemirror-history'
 import { Slice, type Node as PMNode, type NodeType, type ResolvedPos } from 'prosemirror-model'
 import { Plugin, PluginKey, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
@@ -263,6 +264,7 @@ export function atFoldedHeadingEnd(state: EditorState) {
 
 function matchesAnchor(node: PMNode, anchor: string, kind: AnchorRequest['target']) {
   const type = node.type.name
+  if (kind === 'source' && (ownsOutput(node, anchor) || (isRegion(node) && node.attrs.key === anchor))) return true
   if (kind === 'insertion') {
     return (type === 'block_reference' || type === 'inline_reference') && node.attrs.key === anchor
   }

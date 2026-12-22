@@ -1,9 +1,9 @@
 import { GapCursor } from 'prosemirror-gapcursor'
 import { closeHistory } from 'prosemirror-history'
 import type { Node as PMNode } from 'prosemirror-model'
-import { NodeSelection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
+import { NodeSelection, TextSelection, type Command, type EditorState } from 'prosemirror-state'
 import type { ImageSettings } from '../images/types.ts'
-import { afterBlock } from './blockPosition.ts'
+import { afterBlock, splitForBlock, replaceBlockWithInline } from './blockPosition.ts'
 import { insertBlock } from './commands.ts'
 import { readImageSettings } from './imageBlock.ts'
 import { schema } from './schema.ts'
@@ -38,33 +38,6 @@ function inRuby(state: EditorState, pos: number) {
   const before = nodeBefore && schema.marks.ruby.isInSet(nodeBefore.marks)
   const after = nodeAfter && schema.marks.ruby.isInSet(nodeAfter.marks)
   return !!before && !!after && before.eq(after)
-}
-
-// The first surviving paragraph keeps its identity, including when the image
-// occupies the start of the paragraph. Only split when both sides have content.
-function splitForBlock(tr: Transaction, from: number, to: number, node: PMNode) {
-  const start = tr.doc.resolve(from)
-  const { parent, parentOffset } = start
-  const hasLeft = parentOffset > 0
-  const hasRight = tr.doc.resolve(to).parentOffset < parent.content.size
-  const before = start.before(), after = start.after()
-  if (!hasLeft && !hasRight) {
-    tr.replaceWith(before, after, node)
-    return before
-  }
-  if (from !== to) tr.delete(from, to)
-  if (!hasLeft) {
-    tr.insert(before, node)
-    return before
-  }
-  if (!hasRight) {
-    const pos = tr.doc.resolve(from).after()
-    tr.insert(pos, node)
-    return pos
-  }
-  tr.split(from, 1, [{ type: n.paragraph }])
-  tr.insert(from + 1, node)
-  return from + 1
 }
 
 export function insertImage(settings: ImageSettings, placement: ImagePlacement = 'inline'): Command {
@@ -117,17 +90,7 @@ export function changeSelectedImage(settings: ImageSettings, placement?: ImagePl
       if (targetPlacement === 'block') {
         pos = splitForBlock(tr, from, to, next)
       } else {
-        const before = $from.nodeBefore, after = selection.$to.nodeAfter
-        if (before?.type === n.paragraph) {
-          tr.delete(from, to).insert(from - 1, next)
-          pos = from - 1
-        } else if (after?.type === n.paragraph) {
-          tr.delete(from, to).insert(from + 1, next)
-          pos = from + 1
-        } else {
-          tr.replaceWith(from, to, n.paragraph.create(null, next))
-          pos = from + 1
-        }
+        pos = replaceBlockWithInline(tr, from, to, next)
       }
       dispatch(closeHistory(tr.setSelection(NodeSelection.create(tr.doc, pos))).scrollIntoView())
     } else if (dispatch && !node.sameMarkup(next)) {

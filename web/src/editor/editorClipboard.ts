@@ -172,7 +172,7 @@ export class EditorClipboard {
     if (!slice || slice.size <= 0) { this.cancel(); return null }
     if (!canCopyFunctions(slice, this.view)) {
       this.cancel()
-      this.notice('関数セルの計算結果を表示してから、もう一度お試しください。')
+      this.notice('関数の計算結果を表示してから、もう一度お試しください。')
       return null
     }
     const { dom, text } = this.view.serializeForClipboard(slice)

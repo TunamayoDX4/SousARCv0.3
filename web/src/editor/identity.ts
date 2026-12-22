@@ -11,12 +11,14 @@ import { isList } from './listTree.ts'
 import { cellAtPosition } from './tableModel.ts'
 import { newKey, schema, unmarkedInline, wrappers } from './schema.ts'
 import { repairRuby } from './rubyIdentity.ts'
+import { isRegion, readRegion } from './functionRegion.ts'
 import { mapRangeExports } from './referenceRanges.ts'
 
 type Occurrence = {
   from: number
   to: number
   key: string | null
+  outputIndex?: number
   attr?: 'anchor' | 'key'
   mark?: Mark
   depth?: number
@@ -26,7 +28,12 @@ type Occurrence = {
 // A disjoint continuation (after a split or partial mark change) is a new SSDF node.
 function occurrences(doc: PMNode): Occurrence[] {
   const result: Occurrence[] = []
+  function outputs(node: PMNode, from: number) {
+    if (!isRegion(node)) return
+    readRegion(node).outputs.forEach(({ key }, outputIndex) => result.push({ from, to: from + 1, key, outputIndex }))
+  }
   doc.descendants((node, pos) => {
+    outputs(node, pos)
     const attr = 'anchor' in node.attrs ? 'anchor' : 'key' in node.attrs ? 'key' : undefined
     if (attr) result.push({ from: pos, to: pos + 1, key: node.attrs[attr], attr })
     if (!node.isTextblock) return
@@ -36,6 +43,7 @@ function occurrences(doc: PMNode): Occurrence[] {
     node.forEach((child, offset, index) => {
       const from = pos + 1 + offset, to = from + child.nodeSize
       if (unmarkedInline(child)) {
+        outputs(child, from)
         result.push({ from, to, key: child.attrs.key, attr: 'key' })
         open = []
         leaf = undefined
@@ -102,7 +110,11 @@ function repair(tr: Transaction, before: PMNode, mapping: Mapping) {
     }
     if (key === item.key && (item.depth === undefined || item.mark?.attrs.depth === item.depth)) continue
     if (item.attr) tr.setNodeAttribute(item.from, item.attr, key)
-    else {
+    else if (item.outputIndex !== undefined) {
+      const outputs = readRegion(tr.doc.nodeAt(item.from)!).outputs.slice()
+      outputs[item.outputIndex] = { ...outputs[item.outputIndex], key }
+      tr.setNodeAttribute(item.from, 'outputs', outputs)
+    } else {
       const mark = item.mark
       if (mark) tr.removeMark(item.from, item.to, mark)
       const type = mark?.type ?? schema.marks.text_key
@@ -199,7 +211,7 @@ export const identityPlugin = new Plugin({
     transactions.forEach(tr => mapping.appendMapping(tr.mapping))
     const tr = after.tr
     separateInlineCopies(transactions, mapping, tr)
-    // Strip marks from SSDF image and reference atoms
+    // Strip marks from SSDF image, function and reference atoms
     // even when a generic mark transaction or a DOM parse applies them to a range.
     tr.doc.descendants((node, pos) => {
       if (unmarkedInline(node) && node.marks.length) tr.removeMark(pos, pos + node.nodeSize)
@@ -217,8 +229,9 @@ export const identityPlugin = new Plugin({
       const replacements = history.steps.filter(step => step instanceof ReplaceStep)
       const step = replacements[0]
       if (replacements.length === 1 && step.slice.size === 1 &&
-          step.slice.content.firstChild?.type === schema.nodes.inline_reference &&
-          tr.doc.nodeAt(step.from)?.type === schema.nodes.inline_reference) {
+          (step.slice.content.firstChild?.type === schema.nodes.inline_reference ||
+            step.slice.content.firstChild?.type === schema.nodes.inline_function) &&
+          tr.doc.nodeAt(step.from)?.type === step.slice.content.firstChild.type) {
         tr.setSelection(NodeSelection.create(tr.doc, step.from))
       }
     }

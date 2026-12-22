@@ -4,6 +4,8 @@ import { NodeSelection, TextSelection, type EditorState, type Transaction } from
 import { dropPoint } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
 import { resultInlines, type FormulaResults } from '../functions/values.ts'
+import { isRegion, readRegion, resultReferences } from './functionRegion.ts'
+import type { BlockNode } from '../reader/types.ts'
 import { functionPositions, inlineNodes } from './adapter.ts'
 import { singleCell } from './cellParagraph.ts'
 import { schema } from './schema.ts'
@@ -20,26 +22,26 @@ export function canCopyFunctions(slice: Slice, view: EditorView) {
   if (displayed?.doc === view.state.doc) return true
   let ready = true
   slice.content.descendants(node => {
-    if (node.type === n.function_cell || node.type === n.function_value) ready = false
-    return ready && !node.isTextblock
+    if (isRegion(node) || node.type === n.function_cell || node.type === n.function_value) ready = false
+    return ready && (!node.isTextblock || node.type === n.paragraph)
   })
   return ready
 }
 
 // ProseMirror uses the transformed clipboard slice for its internal drag too.
 // Only the exact in-memory projection can identify a move. No marker travels in HTML.
-const projections = new WeakMap<Slice, { view: EditorView; table?: NodeSelection; ready: boolean }>()
+const projections = new WeakMap<Slice, { view: EditorView; selection?: NodeSelection; ready: boolean }>()
 
 export function copyFunctionValues(slice: Slice, view: EditorView) {
   const projected = projectValues(slice, view)
   if (projected === slice) return slice
   const { selection } = view.state
-  const table = selection instanceof NodeSelection && selection.node.type === n.table &&
+  const owner = selection instanceof NodeSelection && (selection.node.type === n.table || isRegion(selection.node)) &&
     slice.content.childCount === 1 && slice.content.firstChild === selection.node ? selection : undefined
   const ready = displayedFunctions.get(view)?.doc === view.state.doc
   // Pending drags can still move locally, but must not export a table with blank results.
   const transfer = ready ? projected : new Slice(Fragment.empty, 0, 0)
-  projections.set(transfer, { view, table, ready })
+  projections.set(transfer, { view, selection: owner, ready })
   return transfer
 }
 
@@ -47,25 +49,26 @@ export function handleFunctionDrop(view: EditorView, event: DragEvent, _slice: S
   const source = view.dragging && projections.get(view.dragging.slice)
   if (!source) return false
   if (!moved) return !source.ready // Ready copies follow the ordinary rekeying path.
-  const { table } = source
+  const { selection } = source
   const { state } = view
-  if (source.view !== view || !table || table.$from.doc !== state.doc || !table.eq(state.selection)) return true
+  if (source.view !== view || !selection || selection.$from.doc !== state.doc || !selection.eq(state.selection)) return true
   const hit = view.posAtCoords({ left: event.clientX, top: event.clientY })
   if (!hit) return true
-  const target = dropPoint(state.doc, hit.pos, table.content())
-  if (target == null || (target >= table.from && target <= table.to)) return true
+  const target = dropPoint(state.doc, hit.pos, selection.content())
+  if (target == null || (target >= selection.from && target <= selection.to)) return true
 
-  // Require an exact block insertion, without schema fitting or partial deletion.
-  const { $from } = table
+  // Require an exact insertion, without schema fitting or partial deletion.
+  const { $from, node } = selection
   if (!$from.parent.canReplace($from.index(), $from.index() + 1)) return true
-  const tr = closeHistory(state.tr).delete(table.from, table.to)
+  const tr = closeHistory(state.tr).delete(selection.from, selection.to)
   const at = tr.mapping.map(target)
   const point = tr.doc.resolve(at)
-  if (!point.parent.canReplaceWith(point.index(), point.index(), n.table)) return true
-  tr.insert(at, table.node)
+  if (!point.parent.canReplaceWith(point.index(), point.index(), node.type)) return true
+  tr.insert(at, node)
   tr.setSelection(NodeSelection.create(tr.doc, at))
   view.focus()
-  view.dispatch(tr.setMeta('uiEvent', 'drop').setMeta('ssdfTableEdit', true).scrollIntoView())
+  if (node.type === n.table) tr.setMeta('ssdfTableEdit', true)
+  view.dispatch(tr.setMeta('uiEvent', 'drop').scrollIntoView())
   return true
 }
 
@@ -73,24 +76,47 @@ export function handleFunctionDrop(view: EditorView, event: DragEvent, _slice: S
 function projectValues(slice: Slice, view: EditorView) {
   const displayed = displayedFunctions.get(view)
   const results = displayed?.doc === view.state.doc ? displayed?.results : undefined
-  function value(cell?: PMNode) {
-    const result = cell && results?.[cell.attrs.key]
+  function value(key?: string) {
+    const result = key ? results?.[key] : undefined
     return result?.kind === 'error' ? [schema.text(result.message)] : inlineNodes(resultInlines(result))
   }
   if (slice.content.childCount === 1 && slice.content.firstChild?.type === n.function_value) {
-    return new Slice(Fragment.fromArray(value(singleCell(view.state.selection)?.slot.cell)), 0, 0)
+    return new Slice(Fragment.fromArray(value(singleCell(view.state.selection)?.slot.cell.attrs.key)), 0, 0)
   }
-  function project(fragment: Fragment) {
-    let next = fragment
-    fragment.forEach((child, _offset, index) => {
-      if (child.type === n.function_cell) {
-        next = next.replaceChild(index, n.table_cell.create(child.attrs, value(child)))
-      } else if (!child.isLeaf && !child.isTextblock) {
-        const content = project(child.content)
-        if (content !== child.content) next = next.replaceChild(index, child.copy(content))
-      }
+  // list_of produces ordinary list items and paragraphs. Do not import display keys.
+  function blocks(children: BlockNode<boolean>[]): PMNode[] {
+    return children.flatMap((block): PMNode[] => {
+      if (block.type === 'paragraph') return [n.paragraph.create(null, inlineNodes(block.children))]
+      if (block.type !== 'list') return []
+      return [(block.ordered ? n.ordered_list : n.bullet_list).create(null,
+        block.children.map(item => n.list_item.create(null, blocks(item.children))))]
     })
-    return next
+  }
+  function project(fragment: Fragment): Fragment {
+    let changed = false
+    const children = fragment.content.flatMap((child): PMNode[] => {
+      if (isRegion(child)) {
+        changed = true
+        return readRegion(child).outputs.flatMap(({ key }) => {
+          if (child.isInline) return value(key)
+          const result = results?.[key]
+          return result?.kind === 'blocks' ? blocks(result.children) : [n.paragraph.create(null, value(key))]
+        })
+      }
+      if (child.type === n.function_cell) {
+        changed = true
+        return [n.table_cell.create(child.attrs, value(child.attrs.key))]
+      }
+      if (!child.isLeaf && (!child.isTextblock || child.type === n.paragraph)) {
+        const content = project(child.content)
+        if (content !== child.content) {
+          changed = true
+          return [child.copy(content)]
+        }
+      }
+      return [child]
+    })
+    return changed ? Fragment.fromArray(children) : fragment
   }
   const content = project(slice.content)
   return content === slice.content ? slice : new Slice(content, slice.openStart, slice.openEnd)
@@ -124,9 +150,40 @@ export function confirmFunctionLoss(view: EditorView, tr: Transaction) {
   const before = functionPositions(tr.before)
   if (!before.size) return true
   const after = functionPositions(tr.doc)
-  let lost = 0
-  for (const key of before.keys()) if (!after.has(key)) lost++
-  if (!lost) return true
-  const action = tr.getMeta('uiEvent') === 'paste' ? '通常セルに置き換えて貼り付けますか？' : '操作を続けますか？'
-  return view.dom.ownerDocument.defaultView?.confirm(`関数セル${lost}件の式が失われます。${action}`) ?? false
+  let cells = 0
+  const lost = new Set<string>()
+  for (const [key, pos] of before) {
+    if (after.has(key)) continue
+    if (tr.before.nodeAt(pos)?.type === n.function_value) cells++
+    else lost.add(key)
+  }
+  if (!cells && !lost.size) return true
+  const action = !lost.size && tr.getMeta('uiEvent') === 'paste' ? '通常セルに置き換えて貼り付けますか？' : '操作を続けますか？'
+  const what = [cells && `関数セル${cells}件`, lost.size && `本文関数の出力${lost.size}件`].filter(Boolean).join('と')
+  const usages = lost.size ? outputUsages(tr.doc, lost) : []
+  const warning = usages.length ? '\n参照している式　' + usages.join('、') : ''
+  return view.dom.ownerDocument.defaultView?.confirm(`${what}の式が失われます。${action}${warning}`) ?? false
+}
+
+// Only report direct uses of literal output keys. Quoted text in a formula is inert.
+export function outputUsages(doc: PMNode, keys: ReadonlySet<string>) {
+  const usages: string[] = []
+  function check(source: string, label: string) {
+    for (const { output } of resultReferences(source)) {
+      if (keys.has(output)) {
+        usages.push(label)
+        break
+      }
+    }
+  }
+  doc.descendants(node => {
+    if (node.type === n.function_cell) check(node.attrs.formula.source, '関数セル ' + node.attrs.key)
+    if (isRegion(node)) {
+      const region = readRegion(node)
+      for (const output of region.outputs) check(output.formula.source,
+        (region.name ?? region.key) + ' › ' + (output.name ?? output.key))
+    }
+    return !node.isTextblock || node.type === n.paragraph
+  })
+  return usages
 }

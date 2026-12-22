@@ -33,7 +33,8 @@ export function normalizeTableSlice(slice: Slice): Slice {
   // Clipboard context attributes must not be able to introduce active formulas.
   let active = false
   slice.content.descendants(node => {
-    if (node.type === n.function_cell || node.type === n.function_value) active = true
+    if (node.type === n.function_cell || node.type === n.function_value ||
+        node.type === n.inline_function || node.type === n.block_function) active = true
     return !active
   })
   if (active) return rejectedTableSlice

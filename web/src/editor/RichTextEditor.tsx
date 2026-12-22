@@ -14,7 +14,8 @@ import { TableSettingsWindow } from '../reader/TableDetailsWindow.tsx'
 import type { EditableBody } from '../reader/types.ts'
 import { dispatchBlockChange } from './blockDeletion.ts'
 import { FormatDialog } from './FormatDialog'
-import { FormulaCells, functionValueView } from './FormulaCells.tsx'
+import { FormulaCells, bodyFunctionView, functionValueView } from './FormulaCells.tsx'
+import { editBodyFunction, type BodyRequest } from './bodyFunctions.ts'
 import { FormulaDialog } from './FormulaDialog.tsx'
 import { functionTarget, type FunctionRequest } from './functionCells.ts'
 import { confirmFunctionLoss } from './functionClipboard.ts'
@@ -81,7 +82,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
   const [usagesOpen, setUsagesOpen] = useState(false)
   const [reference, setReference] = useState<ReferenceRequest | null>(null)
   const [refresh, setRefresh] = useState(0)
-  const [formula, setFormula] = useState<FunctionRequest | null>(null)
+  const [formula, setFormula] = useState<FunctionRequest | BodyRequest | null>(null)
   useLayoutEffect(() => { current.current = { initialBody, onChange } }, [initialBody, onChange])
   const hasBody = !!initialBody
   useLayoutEffect(() => {
@@ -97,12 +98,19 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
     if (owner) trackDeletedImages(owner)
     const view = new EditorView(host.current, {
       state, nodeViews: { code_block: codeBlockView, image: imageBlockView, inline_image: inlineImageView,
+        inline_function: bodyFunctionView, block_function: bodyFunctionView,
         block_reference: referenceBlockView, inline_reference: referenceBlockView, function_value: functionValueView },
       handleDOMEvents: {
         dblclick(view, event) {
           const target = event.target
           if (!view.editable || view.composing || !(target instanceof Element) ||
               target.closest('button, a, summary, input, select, textarea')) return false
+          const atom = target.closest('.body-function')
+          if (atom && view.nodeDOM(view.state.selection.from) === atom) {
+            event.preventDefault()
+            setFormula(editBodyFunction(view.state))
+            return true
+          }
           const reference = target.closest('.editor-reference')
           if (reference && selectedReference(view.state) && view.nodeDOM(view.state.selection.from) === reference) {
             event.preventDefault()
@@ -123,6 +131,11 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
             event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false
         if (selectedReference(view.state)) {
           setReference({ state: view.state, action: 'edit' })
+          return true
+        }
+        const region = editBodyFunction(view.state)
+        if (region) {
+          setFormula(region)
           return true
         }
         const target = functionTarget(view.state)
@@ -212,7 +225,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
       handledAnchor.current = anchorRequest
       setAnchorMissing(result === 'missing' && (inspection ? 'inspection' : anchorRequest.target ?? 'link'))
       if (result === 'scrolled' && inspection && view && view.editable && !view.composing) {
-        if (inspection.kind === 'formula') setFormula(functionTarget(view.state))
+        if (inspection.kind === 'formula') setFormula(editBodyFunction(view.state, inspection.key) ?? functionTarget(view.state))
         else setReference({ state: view.state, action: 'edit' })
       }
       onAnchorHandled?.()

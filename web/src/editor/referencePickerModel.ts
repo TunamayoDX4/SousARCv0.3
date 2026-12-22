@@ -77,6 +77,7 @@ export function rangePickerText(children: InlineNode<true>[]) {
     for (const node of nodes) {
       if (node.type === 'ruby') atom('［' + inlineLabel(node.children) + '（' + node.reading + '）］')
       else if (node.type === 'inline_image') atom('［画像 ' + (node.alt || '') + '］')
+      else if (node.type === 'inline_function') atom('［関数］')
       else if (node.type === 'inline_reference') atom('［参照］')
       else if ('children' in node) append(node.children)
       else text.push(node.text)

@@ -219,3 +219,15 @@
 }
 .richtext-body .function-value.ProseMirror-selectednode { outline: 2px solid var(--focus); }
 .richtext-body .function-value * { pointer-events: none; }
+.richtext-body .body-function {
+  cursor: pointer;
+  border-radius: .23rem;
+  background: color-mix(in srgb, var(--green) 6%, transparent);
+}
+.richtext-body div.body-function {
+  margin-block: .6rem;
+  padding: .45rem .7rem;
+  border-inline-start: .2rem solid var(--green);
+}
+.richtext-body div.body-function::before { float: inline-end; }
+.richtext-body div.body-function p { margin-block: .2rem; }

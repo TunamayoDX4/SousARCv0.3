@@ -87,7 +87,7 @@ export const schema = new Schema({
   nodes: {
     doc: { content: 'root_section', attrs: { version: { default: 10 }, metadata: { default: null } } },
     paragraph: {
-      group: 'block', attrs: keyed, content: 'inline*', createGapCursor: true,
+      group: 'block', attrs: keyed, content: '(inline | inline_function)*', createGapCursor: true,
       blockEndCursor: { enabled: false, fallback: 'textEnd' },
       parseDOM: [{ tag: 'p' }], toDOM: () => ['p', 0],
     },
@@ -131,6 +131,15 @@ export const schema = new Schema({
       parseDOM: [{ tag: 'pre', preserveWhitespace: 'full', getAttrs: dom => ({ language: dom.dataset.language ?? 'markdown' }) }],
       toDOM: node => ['pre', { 'data-language': node.attrs.language }, ['code', 0]] },
     // A clipboard fragment has neither a parse rule nor a source identifier.
+    inline_function: {
+      attrs: { key, name: key, outputs: {} }, inline: true, atom: true, selectable: true,
+      toDOM: () => ['span', { contenteditable: 'false' }, '［関数］'], leafText: () => '［関数］',
+    },
+    block_function: {
+      attrs: { key, name: key, outputs: {} }, group: 'block', atom: true, selectable: true,
+      blockEndCursor: { enabled: true }, createGapCursor: true,
+      toDOM: () => ['div', { contenteditable: 'false' }, '［関数］'], leafText: () => '［関数］',
+    },
     block_reference: { group: 'block', attrs: { key, ref: {} }, atom: true, selectable: true,
       blockEndCursor: { enabled: true }, createGapCursor: true,
       toDOM: () => ['div', { contenteditable: 'false' }, '［参照］'], leafText: () => '［参照］' },
@@ -175,7 +184,7 @@ export const schema = new Schema({
 
 /** SSDF leaves that interrupt every text wrapper, including ruby and links. */
 export function unmarkedInline(node: PMNode) {
-  return node.type === schema.nodes.inline_image || node.type === schema.nodes.inline_reference
+  return node.type === schema.nodes.inline_image || node.type === schema.nodes.inline_reference || node.type === schema.nodes.inline_function
 }
 
 export function wrappers(marks: readonly Mark[]) {

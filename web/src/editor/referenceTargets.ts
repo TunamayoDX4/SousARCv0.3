@@ -97,6 +97,7 @@ function blockTitle(block: Block): string {
     case 'code_block': return 'コード　' + block.text
     case 'horizontal_rule': return '水平線'
     case 'list': return 'リスト'
+    case 'block_function': return block.name || 'ブロック関数'
     case 'block_reference': return referenceLabels[block.ref.kind]
   }
 }

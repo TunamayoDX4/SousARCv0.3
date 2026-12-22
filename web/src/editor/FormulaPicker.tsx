@@ -6,11 +6,16 @@ import { aggregateExpression, coordinate, hasNames, intersects, lookupExpression
 import { isTableHeader } from '../reader/tableGrid.ts'
 import type { TableNode } from '../reader/types.ts'
 import { useReferences } from '../references/ReferenceView.tsx'
+import { outputLabels, resultExpression, type BodyFunction } from './functionRegion.ts'
 import type { FunctionRequest } from './functionCells.ts'
 
 type Table = TableNode<true>
 type Insert = (snippet: string) => void
-type Sources = { tables: Table[]; request: FunctionRequest }
+// An empty table key cannot match an authored table, so the shared cell helpers
+// always emit absolute table references and never offer relative coordinates.
+const bodyTarget = { tableKey: '', slot: { row: 0, col: 0, rowspan: 1, colspan: 1 } }
+type PickerTarget = FunctionRequest | typeof bodyTarget
+type Sources = { tables: Table[]; request: PickerTarget }
 type PickerProps = { table: PickerTable; insert: Insert; tableSelect: (reset: () => void) => ReactNode }
 type SlotTest = (slot: SourceSlot) => boolean
 
@@ -41,7 +46,7 @@ function useInputs(slots: SourceSlot[]) {
   return last && last.client === client && last.slots === slots ? last.inputs : undefined
 }
 
-function usePickerTable(source: Table | undefined, request: FunctionRequest) {
+function usePickerTable(source: Table | undefined, request: PickerTarget) {
   const table = useMemo(() => source && pickerTable(source, request), [source, request])
   // Check uniqueness across the entire header axis, even on other picker pages.
   const headers = useMemo(() => {
@@ -131,7 +136,7 @@ function AccessSelect({ value, change }: { value: Access; change: (access: Acces
   </label>
 }
 
-function CellPicker({ table, request, insert, tableSelect }: PickerProps & { request: FunctionRequest }) {
+function CellPicker({ table, request, insert, tableSelect }: PickerProps & { request: PickerTarget }) {
   const { header, grid, ref, target } = table
   const position = header.settings.header_position ?? 'none'
   const [selected, select] = useState<SourceSlot>()
@@ -142,7 +147,7 @@ function CellPicker({ table, request, insert, tableSelect }: PickerProps & { req
   return <>
     {tableSelect(() => { select(undefined); setAddress('index') })}
     <Slots key={ref} table={table} selected={slot => slot === selected} pick={select}
-      disabled={slot => slot.cell.key === request.cell.attrs.key} />
+      disabled={slot => 'cell' in request && slot.cell.key === request.cell.attrs.key} />
     <p>{selected ? locationLabel(dataPoint(header, selected)) : '表から参照するセルを選択してください。'}</p>
     <div className="formula-fields">
       <label>指定方法
@@ -206,7 +211,7 @@ function ArgumentField({ label, value, change, access = 'text', clear }: {
 // Keep its selector independent, and insert a live .text() reference.
 function TermReference({ tables, request, change }: Sources & { change: (term: Argument) => void }) {
   const [open, setOpen] = useState(false)
-  const [key, setKey] = useState(request.tableKey)
+  const [key, setKey] = useState(request.tableKey || tables[0]?.header.metadata.key)
   const trigger = useRef<HTMLButtonElement>(null)
   const table = usePickerTable(open ? tables.find(t => t.header.metadata.key === key) : undefined, request)
   return <>
@@ -217,7 +222,7 @@ function TermReference({ tables, request, change }: Sources & { change: (term: A
     </div>
     {table && <div className="formula-term" role="group" aria-label="検索語の参照先">
       <TableSelect label="検索語を読む表" tables={tables} request={request} value={key} change={setKey} />
-      <Slots key={key} table={table} disabled={slot => slot.cell.key === request.cell.attrs.key}
+      <Slots key={key} table={table} disabled={slot => 'cell' in request && slot.cell.key === request.cell.attrs.key}
         selected={() => false} pick={slot => {
           const value = referenceExpression(table.header, table.grid, slot, request, 'index', 'text')
           if (!value) return
@@ -310,7 +315,7 @@ const operations: Record<Aggregate, string> = {
 }
 const blank: Corners = { row: '', col: '', endRow: '', endCol: '' }
 
-function AggregatePicker({ table, insert, tableSelect }: PickerProps) {
+function AggregatePicker({ table, insert, tableSelect, list }: PickerProps & { list: boolean }) {
   const [operation, setOperation] = useState<Aggregate>('sum')
   const [scope, setScope] = useState<Scope>('column')
   const [corners, setCorners] = useState(blank)
@@ -318,6 +323,8 @@ function AggregatePicker({ table, insert, tableSelect }: PickerProps) {
   const { header, rows, cols, target } = table
   const dynamic = scope === 'above' || scope === 'left'
   const draft = aggregateExpression(table, operation, scope, corners, by)
+  // The validated column argument is identical for sum and list_of.
+  if (list && draft.expression) draft.expression = draft.expression.replace(/^sum\(/, 'list_of(')
   const { area } = draft
   const row = coordinate(corners.row, rows), col = coordinate(corners.col, cols)
   const second = scope === 'range' && row !== undefined && col !== undefined &&
@@ -340,7 +347,7 @@ function AggregatePicker({ table, insert, tableSelect }: PickerProps) {
   }
   return <>
     {tableSelect(() => changeScope(dynamic ? 'column' : scope))}
-    <div className="formula-fields">
+    {!list && <div className="formula-fields">
       <label>集計方法
         <select value={operation} onChange={e => setOperation(e.target.value as Aggregate)}>
           {Object.entries(operations).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -353,8 +360,8 @@ function AggregatePicker({ table, insert, tableSelect }: PickerProps) {
             <option value="left">同じ行の先頭からこのセルの直前まで</option></>}
         </select>
       </label>
-    </div>
-    {!dynamic && <PickPrompt message={area ? '表から新しい範囲を選べます。' : scope === 'range' ?
+    </div>}
+    {!dynamic && <PickPrompt message={area ? '表から新しい範囲を選べます。' : list ? '一覧にする列のセルを選択してください。' : scope === 'range' ?
       (second ? '反対の角を選択してください。' : '矩形の角を1つ選択してください。') :
       `集計する${scope === 'column' ? '列' : '行'}のセルを選択してください。`} reset={() => setCorners(blank)} />}
     <Slots key={table.ref} table={table} pick={pick} disabled={slot => dynamic ||
@@ -373,30 +380,58 @@ function AggregatePicker({ table, insert, tableSelect }: PickerProps) {
       {field('endRow', '終点の行番号', rows)}{field('endCol', '終点の列番号', cols)}
     </div>}
     {area && <p aria-live="polite">範囲　({area.top}, {area.left}) 〜 ({area.bottom}, {area.right})</p>}
-    <p>見出しは除きます。結合セルは一部でも範囲に入れば1回だけ集計します。</p>
+    {list ? <p>見出しを除き、列の上から順に箇条書きにします。空欄も1項目になります。</p> :
+      <p>見出しは除きます。結合セルは一部でも範囲に入れば1回だけ集計します。</p>}
     <Snippet insert={insert} {...draft} />
   </>
 }
 
-const modes = ['セル参照', '条件検索', '集計'] as const
+function OutputPicker({ regions, current, block, insert }: {
+  regions: BodyFunction[]; current: string; block: boolean; insert: Insert
+}) {
+  const [key, setKey] = useState('')
+  const options = regions.flatMap((region, index) => region.outputs.filter(output => output.key !== current)
+    .map(output => ({ region, output, index })))
+  const selected = options.find(item => item.output.key === key)
+  const allowed = selected && (block || selected.output.kind !== 'blocks')
+  return options.length ? <>
+    <label>使う出力
+      <select value={key} onChange={event => setKey(event.target.value)}>
+        <option value="">出力を選択してください</option>
+        {options.map(({ region, output, index }) => <option key={output.key} value={output.key}
+          disabled={!block && output.kind === 'blocks'}>
+          {region.name || `領域 ${index + 1}`} › {output.name || '結果'}　{outputLabels[output.kind]} · {region.key}
+        </option>)}
+      </select>
+    </label>
+    {selected && <p className="formula-sample">{selected.output.formula.source.slice(0, 120)}</p>}
+    <Snippet insert={insert} expression={allowed ? resultExpression(selected.region, selected.output) : undefined} />
+    <p>名前を変えても同じ出力を使います。ブロック列はブロック関数でのみ使用できます。</p>
+  </> : <p>この文書にほかの出力がありません。</p>
+}
 
-export function FormulaPicker({ tables, request, insert }: Sources & { insert: Insert }) {
-  const [key, setKey] = useState(request.tableKey)
-  const [mode, setMode] = useState<typeof modes[number]>('セル参照')
-  const table = usePickerTable(tables.find(t => t.header.metadata.key === key), request)!
-  // Only positions and paging belong to the previous table. Keep the independent arguments.
+const modes = ['セル参照', '条件検索', '集計', '箇条書き', '出力を使う'] as const
+
+export function FormulaPicker({ tables, request = bodyTarget, insert, regions, current, block }: {
+  tables: Table[]; request?: PickerTarget; insert: Insert; regions: BodyFunction[]; current: string; block: boolean
+}) {
+  const [key, setKey] = useState(request.tableKey || tables[0]?.header.metadata.key)
+  const [mode, setMode] = useState<typeof modes[number]>(tables.length ? 'セル参照' : '出力を使う')
+  const table = usePickerTable(tables.find(t => t.header.metadata.key === key), request)
   function tableSelect(reset: () => void) {
     return <TableSelect label="参照する表" tables={tables} request={request} value={key}
       change={next => { setKey(next); reset() }} />
   }
-  const picker = { table, insert, tableSelect }
+  const picker = table && { table, insert, tableSelect }
   return <section className="formula-picker" aria-label={mode}>
     <div className="formula-modes" role="group" aria-label="入力支援">
-      {modes.map(name => <button key={name} type="button" aria-pressed={mode === name}
-        onClick={() => setMode(name)}>{name}</button>)}
+      {modes.map(name => (name !== '箇条書き' || block) && <button key={name} type="button" aria-pressed={mode === name}
+        disabled={!tables.length && name !== '出力を使う'} onClick={() => setMode(name)}>{name}</button>)}
     </div>
-    {mode === 'セル参照' ? <CellPicker {...picker} request={request} /> :
+    {mode === '出力を使う' ? <OutputPicker regions={regions} current={current} block={block} insert={insert} /> :
+      !picker ? <p>この文書には表がありません。</p> :
+      mode === 'セル参照' ? <CellPicker {...picker} request={request} /> :
       mode === '条件検索' ? <LookupPicker {...picker} tables={tables} request={request} /> :
-        <AggregatePicker {...picker} />}
+        <AggregatePicker key={mode} {...picker} list={mode === '箇条書き'} />}
   </section>
 }

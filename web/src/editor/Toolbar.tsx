@@ -10,6 +10,7 @@ import { applyPickedLink } from './editorLinkPaste.ts'
 import { canInsertImage, type OpenImage } from './imageActions.ts'
 import type { LinkPickerContext } from './linkPicker.ts'
 import { formatStatus, type OpenFormat } from './formatActions.ts'
+import { canInsertFunction, editBodyFunction, type BodyRequest } from './bodyFunctions.ts'
 import { functionTarget, type FunctionRequest } from './functionCells.ts'
 import { schema } from './schema.ts'
 import { clearTableFeedback, tableFeedback } from './tableFeedback.ts'
@@ -83,7 +84,7 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
   onReference?: (action: ReferenceAction) => void
   canOpenSource?: boolean
   canInspect?: boolean
-  openFormula?: (request: FunctionRequest) => void
+  openFormula?: (request: FunctionRequest | BodyRequest) => void
 }) {
   const id = useId()
   const [selectedId, setSelectedId] = useState(basicTab.id)
@@ -407,7 +408,9 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
           if (control.action === 'open') return !!reference && canOpenSource
           if (['edit', 'refresh', 'remove'].includes(control.action)) return !!reference
           return true
+        case 'body-formula': return !!openFormula && canInsertFunction(state, control.type)
         case 'formula': {
+          if (control.edit && editBodyFunction(state)) return !!openFormula
           const target = functionTarget(state)
           return !!openFormula && !!target && (target.source !== undefined) === control.edit
         }
@@ -473,9 +476,14 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
               if (view) openImage({ state: view.state, action: 'insert' })
             }
             else if (control.kind === 'reference') onReference?.(control.action)
+            else if (control.kind === 'body-formula') {
+              if (view && !view.composing && canInsertFunction(view.state, control.type)) {
+                openFormula?.({ state: view.state, type: control.type })
+              }
+            }
             else if (control.kind === 'formula') {
-              const target = view && functionTarget(view.state)
-              if (target) openFormula?.(target)
+              const target = view && (editBodyFunction(view.state) ?? functionTarget(view.state))
+              if (target && !view?.composing) openFormula?.(target)
             }
             else if (state) openFormat({ state, format: control.format })
           }}>
@@ -513,7 +521,10 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
   }
 
   const operations = commandRow(toolbarOperations, toolbarOperations.label, operationIndex, setOperationIndex)
-  const tabCommands = commandRow(activeTab, '本文の書式', commandIndex, setCommandIndex, activeTab)
+  // The functions tab uses the same edit control for a selected cell or body atom.
+  const commandTab: ToolbarTab = activeId === 'functions' && !table && !activeTab.groups
+    ? { ...activeTab, commands: ['inline-function', 'block-function', 'formula-edit'] } : activeTab
+  const tabCommands = commandRow(commandTab, '本文の書式', commandIndex, setCommandIndex, commandTab)
 
   const displayTitle = title.trim() || '無題'
   const retainSettings = keytipMode && keytipOrigin.current?.tab.panel === 'document' &&
@@ -561,8 +572,11 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
         aria-labelledby={`${id}-tab-${tab.id}`} hidden={tab.id !== activeId}
         tabIndex={tab.id === activeId && tabCommands.tabStop === -1 ? 0 : undefined}>
         {tab.id === activeId && tabCommands.content}
-        {tab.id === activeId && tab.id === 'functions' && (!state || !functionTarget(state)) &&
-          <span className="richtext-toolbar-empty">表のデータセルを1つ選択してください。</span>}
+        {tab.id === activeId && tab.id === 'functions' && (!state || (!functionTarget(state) && !editBodyFunction(state))) &&
+          <span className="richtext-toolbar-empty">
+            {!table && (!state || !canInsertFunction(state, 'block_function')) && '本文の段落内にカーソルを置いてください。'}
+            {!table && '関数セルの場合は'}<span>表のデータセルを1つ選択してください。</span>
+          </span>}
       </div>)}
     </div>
     {feedback && <div className="richtext-table-feedback">
