@@ -722,4 +722,39 @@ for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.re
     assert.match(result.message, /参照先を利用できません/)
   }
 }
+
+// Each selected cell starts another document's forward scan. Keep a full
+// 16-formula chain on every sheet to exercise the WASM stack at the limit.
+{
+  const id = n => '01900123-4567-7000-8000-' + String(n).padStart(12, '0')
+  const key = n => 'C' + String(n).padStart(9, '0') + 'A'
+  const table = 'scores0000A'
+  const sheet = n => {
+    const cols = Array.from({ length: 16 }, (_, index) => ({
+      type: 'function_cell', key: key(index), formula: index < 15
+        ? { language_version: 4, source: `lookup_row(self, ${index + 1}, "[0-9]", ${index + 1}, "regex").number() + 1` }
+        : { language_version: 4, source: 'selected().number() + 1', input: {
+          kind: 'retrieve', document: id(n + 1), target: { kind: 'cell', table, key: key(0) },
+        } },
+    }))
+    cols.push({ type: 'function_cell', key: key(16), formula: { language_version: 1, source: '1 + 2' } })
+    return { schema_version: 15, 'doc-root': { type: 'section', anchor: 'reader0000A',
+      heading: { level: 1, title: '記録' }, children: [
+        { type: 'table', header: { metadata: { key: table }, settings: {} },
+          body: { rows: [{ type: 'table_row', key: 'inputs0000A', cols }] } },
+      ] } }
+  }
+  const session = ReferenceSession.calculation(id(1), sheet(1))
+  let step = session.step([])
+  for (let n = 2; n <= 17; n++) {
+    assert.deepEqual(step.needed, [id(n)])
+    step = session.step([{ key: id(n), title: '記録', version: '1', body: sheet(n) }])
+  }
+  assert.deepEqual(step.needed, [])
+  const results = step.evaluation.results
+  assert.match(results[key(0)].message, /参照の展開上限/)
+  assert.equal(results[key(16)].text, '3')
+  session.free()
+}
+
 console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links, images and SSDF v10–v15 calculations and references')
