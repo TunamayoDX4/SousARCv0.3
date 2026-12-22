@@ -2696,6 +2696,22 @@
                 }
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "schema_version": {
+                  "maximum": 14
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "doc-root": {
+                  "$ref": "#/components/schemas/PreLanguage4Node"
+                }
+              }
+            }
           }
         ]
       },
@@ -4768,7 +4784,7 @@
               3,
               4
             ],
-            "description": "既存の式は 1 のまま保存できます。lookup_row、lookup_column、if_missing と範囲集計（sum、average、min、max、count、counta）は 2 が必要です。v12 以降では 1 と 2 を併用できます。 result と list_of は言語3、v14 以上が必要です。list_of はブロック専用です。"
+            "description": "既存の式は 1 のまま保存できます。表検索・集計は 2 以上、result と list_of は 3 以上です。selected、row_name、照合方法 regex には 4 と SSDF v15 が必要です。list_of と selected().blocks() はブロック関数専用です。"
           },
           "source": {
             "type": "string",
@@ -4780,6 +4796,18 @@
               "lookup_row(self, \"名前\", \"Beryl\", \"年齢\").number()",
               "sum(column(self, 0))"
             ]
+          },
+          "input": {
+            "description": "式ごとに輸入・取寄を1件指定します。selected() を使う式にのみ必須です。文中範囲・実セル・インライン表示可能な出力には .inner()、.text()、.number()、表・節などには .blocks() を使います。",
+            "$ref": "#/components/schemas/DocumentReference",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "import",
+                  "retrieve"
+                ]
+              }
+            }
           }
         },
         "required": [
@@ -4803,8 +4831,30 @@
           {
             "language_version": 3,
             "source": "result(\"region0000A\", \"output0000A\", \"number\") + 1"
+          },
+          {
+            "language_version": 4,
+            "source": "selected().number() + 1",
+            "input": {
+              "kind": "import",
+              "document": "01900123-4567-7000-8000-000000000002",
+              "export_id": "01900123-4567-7000-8000-000000000003"
+            }
+          },
+          {
+            "language_version": 4,
+            "source": "lookup_column(self, row_name(\"Beryl\"), \"^24$\", row_name(\"Mica\"), \"regex\").number()"
           }
-        ]
+        ],
+        "dependentSchemas": {
+          "input": {
+            "properties": {
+              "language_version": {
+                "const": 4
+              }
+            }
+          }
+        }
       },
       "ReferenceId": {
         "type": "string",
@@ -5791,6 +5841,43 @@
                   "description": "source 指定時のみ。本文未作成は null。"
                 }
               }
+            }
+          }
+        }
+      },
+      "PreLanguage4Node": {
+        "description": "v14 以前は関数セルと本文関数の各出力で式言語3までを使えます。",
+        "properties": {
+          "formula": {
+            "properties": {
+              "language_version": {
+                "maximum": 3
+              },
+              "input": false
+            }
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/PreLanguage4Node"
+            }
+          },
+          "body": {
+            "properties": {
+              "rows": {
+                "items": {
+                  "$ref": "#/components/schemas/PreLanguage4Node"
+                }
+              }
+            }
+          },
+          "cols": {
+            "items": {
+              "$ref": "#/components/schemas/PreLanguage4Node"
+            }
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/PreLanguage4Node"
             }
           }
         }

@@ -704,6 +704,14 @@ for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.re
     assert.equal(trial.languageVersion, 4)
     assert.equal(trial.results.output0000A.text, next)
   }
+  // The pattern comes from a remote cell and both row names refer to
+  // the local table. Reusing its key in the source cannot redirect the read.
+  const table = structuredClone(body['doc-root'].children[2])
+  root['doc-root'].children.push(table)
+  const lookup = 'lookup_column(table("people0000A"), row_name("Beryl"), selected().text(), row_name("Mica"), "regex").number()'
+  assert.equal(run(source, 'result0000A', lookup).results.result0000A.text, '18')
+  assert.match(run({ key: input.document }, 'result0000A', lookup).results.result0000A.message, /参照先/)
+  root['doc-root'].children.pop()
   target.region = 'region0001A'
   target.output = 'output0002A'
   assert.match(run(source).results.output0000A.message, /参照の種類/)
