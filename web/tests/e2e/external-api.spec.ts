@@ -1269,6 +1269,72 @@ test('サーバー既定OFFでは一括出力だけを拒否する', async ({ pa
 test.describe('文書の一括取得', () => {
   test.use({ batchExport: true })
 
+  test('狭い委任で参照先を展開せず、対象外の文書を含む一括取得は全体を拒否する', async ({ page, client, library }) => {
+    const origin = library.url
+    const workshop = (await snapshot(page, book.key)).entry.workshop!
+    const other = await createEmptyBook(page, origin, workshop)
+    const { imported, retrieved, snippet } = await seedReferences(page, other)
+    const grant = (target: Target) => page.request.post(origin + tokens, {
+      headers: mutationHeaders(origin),
+      data: { name: 'export-' + target.kind, target, read: true, write: false, batch_export: true },
+    }).then(response => json<IssuedToken>(response, 201))
+    const wide = await grant({ kind: 'workshop', key: workshop })
+    const narrow = await grant(bookTarget)
+    const find = async (key: string) => (await resolve(client, bearer(wide.token), { key })).handle
+    const handle = await find(money.key), outside = await find(other)
+    const read = (pat: IssuedToken, data: object) =>
+      client.fetch(batchPath, { method: 'QUERY', headers: bearer(pat.token), data })
+    const { rpc } = mcpCalls(client)
+    const invoke = (data: object) => rpc<ToolReply<{ documents: object[] }>>(narrow.token, 'tools/call', {
+      name: 'get_documents', arguments: data,
+    })
+    const selection = { handles: [handle] }
+    const expanded = await json<{ documents: { markdown: string }[] }>(await read(wide, selection))
+    expect(expanded.documents[0].markdown).toContain(sourceText)
+    const limited = await json<{ documents: { diagnostics: object[] }[] }>(await read(narrow, selection))
+    const warnings = [imported, retrieved, snippet].map(node_handle => ({ node_handle, issue: 'unavailable' }))
+    expect(limited.documents[0].diagnostics).toEqual(warnings)
+    const reply = await invoke(selection)
+    expect(reply.result?.structuredContent.documents).toEqual([expect.objectContaining({ diagnostics: warnings })])
+    for (const hidden of [other, sourceText, displayNumber, '別の本']) {
+      expect(JSON.stringify([limited, reply])).not.toContain(hidden)
+    }
+    for (const resolution of ['resolved', 'source']) {
+      const mixed = { handles: [handle, outside], resolution }
+      const denied = await json<{ error: string }>(await read(narrow, mixed), 404)
+      expect(denied).not.toHaveProperty('documents')
+      const failure = (await invoke(mixed)).result!
+      expect(failure.isError).toBe(true)
+      expect(failure).not.toHaveProperty('structuredContent')
+      expect(JSON.stringify([denied, failure])).not.toContain(money.title)
+    }
+  })
+
+  test('Web・REST・MCP で解決指定の型と一括出力の件数上限を検査する', async ({ page, client, library }) => {
+    const origin = library.url
+    const pat = await json<IssuedToken>(await page.request.post(origin + tokens, {
+      headers: mutationHeaders(origin),
+      data: { name: 'export-mode', target: bookTarget, read: true, write: false, batch_export: true },
+    }), 201)
+    const headers = bearer(pat.token)
+    const { handle } = await resolve(client, headers, { key: money.key })
+    const { rpc } = mcpCalls(client)
+    async function reject(keys: string[], handles: string[], options: object, status: number) {
+      const data = { handles, ...options }
+      const rest = await client.fetch(batchPath, { method: 'QUERY', headers, data })
+      const web = await page.request.fetch(origin + api + '/document-exports', {
+        method: 'QUERY', headers: mutationHeaders(origin), data: { keys, ...options },
+      })
+      const reply = await rpc(pat.token, 'tools/call', { name: 'get_documents', arguments: data })
+      expect([web.status(), rest.status(), reply.error?.code]).toEqual([status, status, -32602])
+    }
+    for (const resolution of [{ source: null }, { resolved: null }, null]) {
+      await reject([money.key], [handle], { resolution }, 400)
+    }
+    const handles = Array.from({ length: 257 }, (_, i) => String(i).padStart(10, '0') + 'A')
+    await reject(handles.map(() => randomUUID()), handles, {}, 413)
+  })
+
   test('PATの切替、順序、単独との一致、原文、診断をRESTとMCPで照合する', async ({ page, library, client }) => {
     const origin = library.url
     const { source } = await seedLinkedInputs(page)

@@ -94,6 +94,8 @@ async fn requires_permission_before_selection_and_limits_the_request()
     json!({"handles":[id],"root_handle":id}),
     json!({"root_handle":id,"format":"ssdf"}),
     json!({"root_handle":id,"resolution":"unknown"}),
+    json!({"root_handle":id,"resolution":{"source":null}}),
+    json!({"handles":[id],"resolution":{"resolved":null}}),
     json!({"root_handle":id,"session_code":"secret"}),
     json!({"root_handle":null, "handles":[id]}),
   ] {
@@ -109,6 +111,31 @@ async fn requires_permission_before_selection_and_limits_the_request()
       "{input}"
     );
   }
+  assert_eq!(f.a.batch.requests.load(SeqCst), 0);
+}
+
+#[tokio::test]
+async fn over_limit_selection_is_rejected_before_handle_lookup()
+{
+  let f = Fixture::start().await;
+  f.a.batch.allowed.store(true, SeqCst);
+  let handles: Vec<_> = (0
+    ..=sousarc_model::external::batch::MAX_DOCUMENTS)
+    .map(|n| format!("{n:010}A"))
+    .collect();
+  let at_limit = json!({"handles": &handles[1..]});
+  let accepted =
+    f.send("grant1", Method::QUERY, PATH, at_limit).await;
+  assert_eq!(accepted.status(), StatusCode::NOT_FOUND);
+  let input = json!({"handles": handles});
+  let rejected = f
+    .send("grant1", Method::QUERY, PATH, input.clone())
+    .await;
+  assert_eq!(rejected.status(), StatusCode::PAYLOAD_TOO_LARGE);
+  assert_eq!(
+    f.tool("get_documents", input).await["error"]["code"],
+    -32602
+  );
   assert_eq!(f.a.batch.requests.load(SeqCst), 0);
 }
 

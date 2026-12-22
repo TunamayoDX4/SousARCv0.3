@@ -25,11 +25,13 @@ impl Selection {
   pub(super) fn validate(&self) -> Result<&[String]> {
     let ids = match (&self.root_handle, &self.handles) {
       (Some(id), None) => std::slice::from_ref(id),
-      (None, Some(ids))
-        if (1..=MAX_DOCUMENTS).contains(&ids.len()) =>
-      {
-        ids
+      (None, Some(ids)) if ids.len() > MAX_DOCUMENTS => {
+        return Err(Failure::new(
+          StatusCode::PAYLOAD_TOO_LARGE,
+          "payload_too_large",
+        ));
       }
+      (None, Some(ids)) if !ids.is_empty() => ids,
       _ => return Err(Failure::invalid()),
     };
     let mut seen = HashSet::new();
