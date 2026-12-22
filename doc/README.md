@@ -6,6 +6,7 @@
 
 | 知りたいこと | 調査資料 |
 | --- | --- |
+| 本文で式を使い、結果に名前を付けて再利用するには | [インライン・ブロックの違いと関数候補](research/v02-to-v03/body-functions.md) ・ [領域名と出力名](research/v02-to-v03/body-functions.md#names) ・ [構造化出力](research/v02-to-v03/body-functions.md#structure) ・ [実測と出典](research/v02-to-v03/body-functions-evidence.md) |
 | 関数・参照の計画で何が残っているか | [本文関数と一括出力、旧版との差](research/v02-to-v03/remaining.md#当初の計画で残る機能) ・ [見出しリンク修正後の再調査](research/v02-to-v03/verification.md#見出しリンク修正後の再調査) ・ [次の実装単位と完了例](research/v02-to-v03/remaining.md#次の実装単位) |
 | v0.2 から何が引き継がれたか | [分野別の比較と難易度](research/v02-to-v03/inventory.md) ・ [着手順と判断理由](research/v02-to-v03/README.md) |
 | セルを関数に切り替えたときの動作と、本文で式を扱う方法 | [本体で使える関数セル](implement/function-cells.md) ・ [条件検索と6種の集計](implement/table-functions.md) ・ [旧18種の対応と関数仕様](research/v02-to-v03/functions.md) ・ [単独 HTML モック](research/v02-to-v03/mock.html) |
