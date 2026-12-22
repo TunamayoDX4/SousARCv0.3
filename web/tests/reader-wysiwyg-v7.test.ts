@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { linkOutlineHeadings } from '../src/editor/linkOutlineTree.ts'
 import { internalHref } from '../src/reader/documentLink.ts'
-import { revealReaderAnchor } from '../src/reader/readerAnchors.ts'
+import { revealReaderAnchor, revealReaderInspection } from '../src/reader/readerAnchors.ts'
 import { initialTabs, openEntryTab } from '../src/reader/tabs.ts'
 import type { BlockNode, DocumentBody, Entry, SectionNode } from '../src/reader/types.ts'
 
@@ -90,7 +90,7 @@ test('anchor navigation opens ancestor disclosures and body hits reveal frames i
   function region(parentElement: object | null) {
     return { parentElement, open: false, matches: () => true }
   }
-  const pane = { querySelector: (selector: string) => selector.endsWith(`[data-anchor="${nested}"]`) ? destination : null }
+  const pane = { querySelector: (selector: string) => selector === `.reader-content :is(.reader-section, .reader-table)[data-anchor="${nested}"]` ? destination : null }
   const rootBody = region(pane)
   const outerFrame = region(rootBody)
   const destination = { parentElement: outerFrame, matches: () => true, querySelectorAll: () => [sectionBody, frame, descendantFrame] }
@@ -109,4 +109,59 @@ test('anchor navigation opens ancestor disclosures and body hits reveal frames i
   assert.equal(sectionBody.open, true)
   assert.equal(frame.open, true)
   assert.equal(descendantFrame.open, false)
+})
+
+test('anchor destinations and disclosure expansion depend on the requested target', t => {
+  const css = Object.getOwnPropertyDescriptor(globalThis, 'CSS')
+  Object.defineProperty(globalThis, 'CSS', { configurable: true, value: { escape: (value: string) => value } })
+  t.after(() => {
+    if (css) Object.defineProperty(globalThis, 'CSS', css)
+    else Reflect.deleteProperty(globalThis, 'CSS')
+  })
+
+  // The same key can survive a heading-to-paragraph conversion. Only an explicit
+  // source request should reveal that paragraph and its enclosing disclosure.
+  const sectionOrTable = `.reader-content :is(.reader-section, .reader-table)[data-anchor="${nested}"]`
+  const source = `.reader-content :is(p, td, th)[data-source-key="${nested}"]`
+  const insertion = `.reader-content .reference-view[data-anchor="${nested}"]`
+  const formula = `.reader-content td[data-anchor="${nested}"]`
+  for (const selector of [sectionOrTable, source, insertion, formula]) {
+    const pane = { querySelector: (query: string) => query === selector ? destination : null }
+    const disclosure = { parentElement: pane, open: false, matches: () => true }
+    const destination = {
+      parentElement: disclosure, dataset: { reference: 'import' }, matches: () => false,
+      closest: () => ({ getAttribute: () => root }),
+    }
+    const element = pane as unknown as HTMLElement
+
+    assert.equal(revealReaderAnchor(element, nested), selector === sectionOrTable ? destination : null)
+    assert.equal(disclosure.open, selector === sectionOrTable)
+    disclosure.open = false
+
+    assert.equal(revealReaderAnchor(element, nested, false, 'source'),
+      selector === sectionOrTable || selector === source ? destination : null)
+    assert.equal(disclosure.open, selector === sectionOrTable || selector === source)
+    disclosure.open = false
+
+    assert.equal(revealReaderAnchor(element, nested, false, 'insertion'), selector === insertion ? destination : null)
+    assert.equal(disclosure.open, selector === insertion)
+    disclosure.open = false
+
+    assert.equal(revealReaderAnchor(element, nested, true, 'insertion'), selector === insertion ? destination : null)
+    assert.equal(disclosure.open, selector === insertion)
+    disclosure.open = false
+
+    const inspection = { key: nested, revision: 'revision', kind: 'import' } as const
+    assert.equal(revealReaderInspection(element, root, inspection), selector === insertion ? destination : null)
+    assert.equal(disclosure.open, selector === insertion)
+    disclosure.open = false
+
+    assert.equal(revealReaderInspection(element, root, { ...inspection, kind: 'formula' }), selector === formula ? destination : null)
+    assert.equal(disclosure.open, selector === formula)
+    disclosure.open = false
+
+    assert.equal(revealReaderInspection(element, 'other-section', inspection), null)
+    assert.equal(revealReaderInspection(element, root, { ...inspection, kind: 'retrieve' }), null)
+    assert.equal(disclosure.open, false)
+  }
 })
