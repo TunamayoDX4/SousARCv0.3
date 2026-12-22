@@ -88,6 +88,7 @@ async fn requires_permission_before_selection_and_limits_the_request()
   assert!(names().await);
   for input in [
     json!({}),
+    json!([id]),
     json!({"handles":[]}),
     json!({"handles":[id,id]}),
     json!({"handles":[id],"root_handle":id}),

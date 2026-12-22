@@ -69,6 +69,8 @@ async fn tree_and_explicit_order_are_distinct_and_grants_cover_every_root()
   for invalid in [
     json!({}),
     json!([f.book.key, null, "resolved", false]),
+    json!({"keys":null,"root":f.book.key}),
+    json!({"root":null,"keys":[f.page.key]}),
     json!({"keys":[]}),
     json!({"keys":[f.book.key,f.book.key]}),
     json!({"root":f.book.key,"keys":[f.page.key]}),

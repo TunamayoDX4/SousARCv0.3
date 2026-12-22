@@ -3,7 +3,8 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use sousarc_model::external::batch::{
-  Check, ExportRequest, MAX_BYTES, MAX_DOCUMENTS, Resolution,
+  Check, ExportRequest, MAX_BYTES, MAX_DOCUMENTS, Object,
+  Resolution, present,
 };
 use std::collections::HashSet;
 
@@ -18,16 +19,6 @@ pub(super) struct Selection {
   resolution: Resolution,
   #[serde(default)]
   strict: bool,
-}
-
-fn present<'de, D, T>(
-  d: D,
-) -> std::result::Result<Option<T>, D::Error>
-where
-  D: serde::Deserializer<'de>,
-  T: Deserialize<'de>,
-{
-  T::deserialize(d).map(Some)
 }
 
 impl Selection {
@@ -99,7 +90,7 @@ pub(super) async fn export(
     call.principal.read && call.principal.batch_export,
   )?;
   let bytes = input(req, SMALL).await?;
-  let selection = serde_json::from_slice(&bytes)
+  let Object(selection) = serde_json::from_slice(&bytes)
     .map_err(|_| Failure::invalid())?;
   run(&call, selection).await
 }

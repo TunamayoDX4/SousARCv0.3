@@ -27,9 +27,17 @@ pub enum Resolution {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportRequest {
-  #[serde(skip_serializing_if = "Option::is_none")]
+  #[serde(
+    default,
+    deserialize_with = "present",
+    skip_serializing_if = "Option::is_none"
+  )]
   pub root: Option<Uuid>,
-  #[serde(skip_serializing_if = "Option::is_none")]
+  #[serde(
+    default,
+    deserialize_with = "present",
+    skip_serializing_if = "Option::is_none"
+  )]
   pub keys: Option<Vec<Uuid>>,
   #[serde(default)]
   pub resolution: Resolution,
@@ -41,4 +49,49 @@ pub struct ExportRequest {
 #[serde(deny_unknown_fields)]
 pub struct Check {
   pub stamp: String,
+}
+
+// Serde also accepts positional arrays for structs. Require named fields
+// while preserving the shared types' duplicate and unknown-field checks.
+pub struct Object<T>(pub T);
+
+impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de>
+  for Object<T>
+{
+  fn deserialize<D: serde::Deserializer<'de>>(
+    input: D,
+  ) -> Result<Self, D::Error> {
+    use serde::de::{
+      MapAccess, Visitor, value::MapAccessDeserializer,
+    };
+    struct Fields<T>(std::marker::PhantomData<T>);
+    impl<'de, T: serde::Deserialize<'de>> Visitor<'de>
+      for Fields<T>
+    {
+      type Value = Object<T>;
+      fn expecting(
+        &self,
+        f: &mut std::fmt::Formatter,
+      ) -> std::fmt::Result {
+        f.write_str("an export request object")
+      }
+      fn visit_map<M: MapAccess<'de>>(
+        self,
+        map: M,
+      ) -> Result<Self::Value, M::Error> {
+        T::deserialize(MapAccessDeserializer::new(map))
+          .map(Object)
+      }
+    }
+    input.deserialize_map(Fields(std::marker::PhantomData))
+  }
+}
+
+/// Optional selectors may be omitted, but explicit null is not a selection.
+pub fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+  D: serde::Deserializer<'de>,
+  T: Deserialize<'de>,
+{
+  T::deserialize(d).map(Some)
 }

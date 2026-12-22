@@ -10,7 +10,7 @@ use anyhow::Context;
 use axum::response::IntoResponse;
 use sha2::{Digest, Sha256};
 use sousarc_model::external::batch::{
-  Check, ExportRequest, MAX_DOCUMENTS, Resolution,
+  Check, ExportRequest, MAX_DOCUMENTS, Object, Resolution,
 };
 use sousarc_transport::query::json_query;
 use std::{
@@ -43,42 +43,6 @@ pub(super) fn internal_routes() -> Router<DocumentState> {
     .route("/document-exports", json_query(internal))
     .route("/document-exports/check", json_query(check))
     .layer(DefaultBodyLimit::max(32 * 1024))
-}
-
-// Serde also accepts positional arrays for structs. Require named fields
-// while preserving the shared types' duplicate and unknown-field checks.
-struct Object<T>(T);
-
-impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de>
-  for Object<T>
-{
-  fn deserialize<D: serde::Deserializer<'de>>(
-    input: D,
-  ) -> Result<Self, D::Error> {
-    use serde::de::{
-      MapAccess, Visitor, value::MapAccessDeserializer,
-    };
-    struct Fields<T>(std::marker::PhantomData<T>);
-    impl<'de, T: serde::Deserialize<'de>> Visitor<'de>
-      for Fields<T>
-    {
-      type Value = Object<T>;
-      fn expecting(
-        &self,
-        f: &mut std::fmt::Formatter,
-      ) -> std::fmt::Result {
-        f.write_str("an export request object")
-      }
-      fn visit_map<M: MapAccess<'de>>(
-        self,
-        map: M,
-      ) -> Result<Self::Value, M::Error> {
-        T::deserialize(MapAccessDeserializer::new(map))
-          .map(Object)
-      }
-    }
-    input.deserialize_map(Fields(std::marker::PhantomData))
-  }
 }
 
 type Request<T> = Result<Json<Object<T>>, JsonRejection>;
