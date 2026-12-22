@@ -1,10 +1,86 @@
 # 何をどこまで確認したか
 
-[調査の入口](README.md) ・ [分野別の差分](inventory.md) ・ [製品向けの受入例](functions.md#受入例の提案)
+[調査の入口](README.md) ・ [引き継ぎ時の再確認](#引き継ぎ時の再確認) ・ [分野別の差分](inventory.md) ・ [製品向けの受入例](functions.md#受入例の提案)
+
+## 引き継ぎ時の再確認
+
+2026年12月22日、[引き継ぎの4件](handoff.md#次に選ぶ作業)を v0.3 `4fa465a` で再確認した。製品コード・既存試験には変更を加えていない。以下は[一括出力の試験](#文書の一括出力の実装後)とは別の確認で、以前の実行件数とは合算しない。
+
+### 式の配置と旧表検索
+
+`1352cfd` の配備物とバイト単位で一致する SSDF の WASM を使用。[本文関数の原稿](../../../crates/ssdf/tests/fixtures/body-functions.json)の人物表を[表関数の人物表](../../../crates/ssdf/tests/fixtures/table-functions.json)に置き換え、Mica の役割を Support とした。[既存試験と同じ試算処理](../../../crates/ssdf/tests/wasm.cjs#L556)で、インライン `output0000A`、ブロック `output0001A`、関数セル `totalCell0A` に同じ条件を渡した。
+
+| 試算した内容 | 現行の結果 |
+| --- | --- |
+| [旧12例](#旧表検索の照合)の検索条件を同じ文書の表で照合 | 3配置とも9例が一致。例6・7は `"regex"` を指定できず、例9は「この方向に見出しがありません」。[表の見出しと行名の違い](functions.md#旧版の列検索で行名を使う場合)を参照 |
+| `list_of(column(table("people0000A"), "名前"))` と `result("region0001A", "output0002A", "blocks")` | どちらもブロックでは3項目。インラインとセルでは「ブロック列はブロック関数でのみ使えます」 |
+| `selected()`、`selected().number() + 1`、`table_view(range(…))`、文書 UUID と表キーを渡す `table` | 3配置とも前3つは未対応の関数。最後は[引数の数で拒否](../../../crates/ssdf/src/document/formula/parser.rs#L404) |
+
+### 輸出の型と識別子
+
+元の v14 試料の `output0000A` を輸出し、[v13 の利用側](../../../crates/ssdf/tests/fixtures/linked-inputs.json)で同じ ID を段落と通常セルに輸入した。状態ごとに [ReferenceSession](../../../crates/ssdf/tests/wasm.cjs#L485) を作り直して表示と加算を確認した。
+
+- 年齢を24から25に変えると合計は72から73、利用側の加算は73から74。合計の式を文字列 `"73"` に変えると、元文書で数値を要求する `result` は型違い、利用側の `.number()` は引き続き74。
+- 数値に戻し、同じ輸出 ID を箇条書きに向けると段落・加算とも配置エラー。解除と同名の別 ID では輸出なし。元の ID に戻して閲覧不可として渡すと利用不可。閲覧可能な元の定義を渡すと73と74へ戻った。出力キーを `retrieve` に直接渡すと[下書き検査で拒否](../../../crates/ssdf/src/document/reference.rs#L342)された。
+
+### 通常リンクの一括点検
+
+Fjall と Chromium の一時環境で[旧見出しの試料](../../../web/tests/e2e/reference-partial.spec.ts#L423)を応用した。旧見出しキーの段落を元文書に置き、利用側の同じ段落にそのキーへの通常リンク2個と、同じ段落から輸出した文字範囲の輸入1件を保存。リンクの原文キーが別々であることを読戻しで確認した。
+
+| 元文書の定義 | [Book の検査](../../../web/tests/e2e/reference-partial.spec.ts#L81)で検出 | 未検査文書 |
+| --- | --- | ---: |
+| 元の輸出あり | 0件 | 0 |
+| 解除 | 輸入位置だけ1件（`missing_export`） | 0 |
+| 同名・同じ範囲を別 ID で定義 | 同じ輸入位置に1件 | 0 |
+| 元の ID を復元 | 0件 | 0 |
+
+4回とも通常リンク2個の宛先は変えていない。[リンク索引](../../../crates/documents/src/index/links.rs#L156)は通常リンクの原文を読み、[Book 検査](../../../crates/documents/src/api/reference_health/scan.rs#L209)は参照要素と式を列挙する。C3 で追加したいのは、見出しがなくなった通常リンクを個別に検出して修正する操作。
+
+### 既存試験と台帳の照合
+
+**Fjall の既存画面試験61件がすべて成功**。本文関数12件、関数セル8件、表関数8件、参照の編集5件、部分参照19件、文書転送9件を、`1352cfd` のビルドから作った一時環境で実行した。内訳には[旧見出しと部分参照の移動](../../../web/tests/e2e/reference-partial.spec.ts#L451)、[輸出を失効させたときの本文関数](../../../web/tests/e2e/body-functions.spec.ts#L188)、[転送後の再計算](../../../web/tests/e2e/document-transfer.spec.ts#L378)を含む。上の WASM での試算と通常リンクの追加確認1件は別枠。
+
+[旧18構文](functions.md#v02-の18種と移行先)の主名称に重複がなく、[133項目](inventory.md)の判定を分野別に数え直して[集計表](README.md#11分野の集計)と全行一致した。今回の実装照合は文書・関数・参照・一括出力を対象にした。その他の分野は前回の判定を引き継いだ。
+
+```bash
+# SOUSARC_ROOT_DIR にテスト対象のビルド先を絶対パスで指定する
+(cd web && SOUSARC_ROOT_DIR="${SOUSARC_ROOT_DIR:?}" npm run test:e2e -- --project=fjall body-functions.spec.ts function-cells.spec.ts table-functions.spec.ts reference-editor.spec.ts reference-partial.spec.ts document-transfer.spec.ts)
+```
 
 ## 文書の一括出力の実装後
 
-2026年12月22日、[F の統合試験](../../implement/verification.md#document-export)で Web の ZIP、REST、MCP を確認した。閲覧用の本文は既定で解決し、原文指定では依存先を取得しない。下記の `82f232a` 以前の「原文が既定」「一括出力が未実装」は当時の結果。[現行の形式と制限](../../implement/document-export.md)
+2026年12月22日、本文関数までの整理 `c3014d3` から `4fa465a` までを照合した。**F の Markdown 一括取得は完了。** 当初の案から閲覧の既定値が変わった。下の `82f232a` 以前の「原文が既定」「一括出力が未実装」は当時の結果。[現在の使い分け](remaining.md#一括取得の使い分け) ・ [形式と制限](../../implement/document-export.md)
+
+### 取得方法を変えて確認したこと
+
+| 操作 | 確認結果 |
+| --- | --- |
+| [本文関数の試料](../../../crates/ssdf/tests/fixtures/body-functions.json)から[関数セルだけを平文で取得](../../../crates/content/src/external/tests/resolution/selection.rs#L214) | 全文では本文72、セル73、ブロック74。セル `totalCell0A` だけでも、表示範囲外の式を使って `73` を返した。`resolution=source` は `result(` を含む式を返した |
+| [節・ノードの閲覧](../../../crates/content/src/external/tests/resolution/selection.rs#L145)と[通常の文書取得・検索](../../../web/tests/e2e/external-api.spec.ts#L1053) | 節とノードの Markdown・HTML・平文・annotated に権限内の参照結果を反映。構造の JSON は原文。展開検索は明示指定で利用文書の挿入位置を返した |
+| [Web で Book と個別文書を出力](../../../web/tests/e2e/document-export.spec.ts#L59) | 3ブラウザーとも起点と配下の Page はツリー順で、本文に「合計は72です。」と表示。個別指定は Page → Book → Tag の順で、原文の Markdown に `sum(`、対応する JSON に SSDF v14 を確認 |
+| [輸入と依存式がある文書を REST・MCP で取得](../../../web/tests/e2e/external-api.spec.ts#L1338) | 通常の一括取得は本文に72、依存セルに73。各文書の Markdown が単独取得、REST 一括、MCP 一括で一致。原文指定では式・輸入の印と SSDF 本文を受け取れた |
+| [同じ利用者の委任範囲を変更](../../../web/tests/e2e/external-api.spec.ts#L1272) | 参照先だけが範囲外なら `unavailable`。その文書自体を出力対象に加えると原文・解決済みとも全体を拒否。[原文指定時の依存先の読取り](../../../crates/documents/src/external/tests/exports.rs#L259)は0件 |
+| [輸出を解除](../../../web/tests/e2e/document-export.spec.ts#L108)し、[未保存の子ページとキャンセル](../../../web/tests/e2e/document-export.spec.ts#L128)も試す | 通常は ZIP の一覧に `missing_export`。厳格指定では ZIP を渡さず HTTP 422、画面に文書名とノードを表示。未保存のページを除外すれば出力を選べ、キャンセルしても編集内容は残った。[キャンセル後の応答破棄](../../../web/tests/document-export.test.ts#L116)は単体試験で確認 |
+| [サーバーで一括出力を無効化](../../../web/tests/e2e/external-api.spec.ts#L1252)、[PAT の切替](../../../web/tests/e2e/batch-export-permissions.spec.ts#L8)、[不正な入力](../../../web/tests/e2e/external-api.spec.ts#L1313) | 無効時も単独取得は成功。有効時は同じ PAT で許可と解除が可能。Web・REST ともに `resolution` の型違いは HTTP 400、個別指定257件は HTTP 413。MCP は両方とも引数エラー `-32602` |
+| [生成中の改版・権限失効](../../../crates/documents/src/external/tests/exports.rs#L464)と[外部応答の準備後の照合](../../../crates/content/src/external/tests/batch.rs#L143) | 取得開始時の世代や権限が保たれない場合、生成済みの本文を返さなかった |
+
+### 今回の試験範囲
+
+- Rust は **298件成功**。SSDF を全機能有効で246件実行した。ほかに下記の名前で絞り込み、認証5件、設定1件、配信18件、文書27件、共通型1件を実行した。
+- Web は **単体779件、Fjall の通し試験14件成功**。通し試験は ZIP 6件、PAT 設定1件、外部連携7件。ZIP は Chromium・Firefox・WebKit を使用した。
+- 通し試験には `1352cfd` の権威・配信・Web のビルドを使った。`4fa465a` との差分はコードグラフと文書のみ。[試験用の一時環境](../../../web/tests/e2e/harness.ts#L40)に配備物と公開鍵を複製し、稼働中のサービス・設定・利用者の文書は変更していない。
+
+```bash
+cargo test --locked -p sousarc-ssdf --all-features
+cargo test --locked -p sousarc-config -p sousarc-auth -p sousarc-model -p sousarc-documents -p sousarc-content -- batch external::tests::exports:: external::tests::resolution:: reference_health:: reference_usages:: document_exports --test-threads=3
+(cd web && npm test)
+# SOUSARC_ROOT_DIR は上記と同じ実装のビルド先を絶対パスで指定する
+(cd web && SOUSARC_ROOT_DIR="${SOUSARC_ROOT_DIR:?}" npm run test:e2e -- --project=fjall document-export.spec.ts batch-export-permissions.spec.ts external-api.spec.ts:1053 external-api.spec.ts:1167 external-api.spec.ts:1201 external-api.spec.ts:1252 external-api.spec.ts:1269)
+```
+
+**実装時の検証記録**　[初回統合](../../implement/verification.md#document-export)後、解決指定の型と257件時の応答を修正。[修正後の再検証](../../implement/verification.md#document-export-audit)では Fjall と PostgreSQL で各77件が成功した。開発プレビュー `a483e67` で Web・REST・MCP の結果を比較し、一括出力の設定を無効に戻した。上記の再実行とは重なるため合算しない。
+
+**残件の確認範囲**　前回から[式の入力](../../../crates/ssdf/src/document/formula/parser.rs#L451)、[照合方法](../../../crates/ssdf/src/document/formula/parser/tables.rs#L133)、[見出し方向](../../../crates/ssdf/src/document/formula/grid.rs#L215)、[Book の検査対象](../../../crates/documents/src/api/reference_health/scan.rs#L209)には変更がない。E5・A3・A4 は[本文関数の試算](#部分参照と式の対応範囲)、C3 は[通常リンク切れ2件が検出されなかった例](#通常リンクの検査と一括出力)を引き継いだ。この段階では個別試料は再作成していない。[引き継ぎ時の追試](#引き継ぎ時の再確認)で再度確認した。
 
 ## 本文関数実装後の再照合
 
@@ -36,7 +112,7 @@
 | インラインとブロックで `selected()`、`table_view(range(…))`、`row_count(table("文書UUID", "表キー"))` を試算 | [前2つは未対応](../../../crates/ssdf/src/document/formula/parser.rs#L451)。最後は引数エラー。[表の指定](../../../crates/ssdf/src/document/formula/parser.rs#L404)は同じ文書に限る。`list_of` はブロックで成功、インラインでは拒否 |
 | [旧表検索12例](#旧表検索の照合)と同じ条件の表を A に置き、同じ式をインラインと関数セルで試算 | 両方とも9例で旧版の値に一致。6・7は[正規表現が指定できず](../../../crates/ssdf/src/document/formula/parser/tables.rs#L133)、9は[先頭行見出しの表で行名を解決できない](../../../crates/ssdf/src/document/formula/grid.rs#L215)。旧版の文書間指定は比較外 |
 
-**実装経路の確認**　Book の[検査対象](../../../crates/documents/src/api/reference_health/scan.rs#L209)には、参照と[関数セル・本文の各出力](../../../crates/ssdf/src/document/external.rs#L534)が入る。通常リンクの[原文走査](../../../crates/ssdf/src/document.rs#L1575)はこの検査に含まれない。外部の[明示解決](../../../crates/content/src/external/resolution.rs#L92)は1文書単位。[Web のダウンロード](../../../web/src/reader/transferApi.ts#L108)と[受け側](../../../crates/documents/src/mutations/portable/download.rs#L55)は復元用 SSDF に限る。C3 と F の以前の[再現試験](#通常リンクの検査と一括出力)は今回再実行していない。
+**`82f232a` 時点の確認**　Book の[検査対象](../../../crates/documents/src/api/reference_health/scan.rs#L209)には、参照と[関数セル・本文の各出力](../../../crates/ssdf/src/document/external.rs#L534)が入る。通常リンクの[原文走査](../../../crates/ssdf/src/document.rs#L1575)はこの検査に含まれない。当時の外部の明示解決は1文書単位。[Web のダウンロード](../../../web/src/reader/transferApi.ts#L108)と[受け側](../../../crates/documents/src/mutations/portable/download.rs#L55)は復元用 SSDF に限る。その後、[一括取得専用の経路](#文書の一括出力の実装後)が加わった。C3 と F の以前の[再現試験](#通常リンクの検査と一括出力)は今回再実行していない。
 
 ### 今回実行した試験
 
@@ -532,7 +608,7 @@ v0.2 の大規模マージのメモリ計測と v0.3 の実辞書2種を必要�
 
 ## 統合後に通す試験の案
 
-以下は[次の実装単位](remaining.md#次の実装単位)の受入条件案。既存の2文書を基準に、試験ごとに必要な変更だけを加える。A は「人物設定」、B は「第一章」。C1・C2 と D1〜D4 は回帰確認、ほかは後続案。上の実行件数に加算しない。
+A は「人物設定」、B は「第一章」。既存の2文書に必要な変更だけを加える。通常の節リンク、C1・C2、D1〜D4、E1〜E4、F は実装済みの動作を保つための試験。C3・A3・A4 と E5 の直接入力は[次の実装単位](remaining.md#次の実装単位)の受入案。上の実行件数には加算しない。
 
 | 対象 | 加える変更と確認方法 | 期待する結果 |
 | --- | --- | --- |
@@ -545,8 +621,9 @@ v0.2 の大規模マージのメモリ計測と v0.3 の実辞書2種を必要�
 | D1　矩形と行 | A の表の結合をまたいで一部を選び、外側と内側に列を追加。完全な行をスニペットにも指定 | 中途半端な結合は拡大を確認。外側への追加は追従、同じ被覆を確認できない変更は再選択。抜粋の行数・文字数を維持 |
 | D2　実セル | 関数セルを B の文中に挿入し、A の行順、結合、参照先の画像権限を変更 | 元の表で評価した装飾・リンクだけを許可範囲内で表示。キーを失ったら隣の値に接続しない。式と参照が相互に依存する場合の循環も検査 |
 | D3・D4　段落の一部 | 絵文字・ルビを含む範囲を輸入・取寄。別の位置に同じ語を追加し、選び直す | 輸入は修復した同じ ID を追う。取寄の照合値が一致しなければ前回の値を隠し再選択。取寄先の編集・解除で A の本文や輸出を変更しない |
-| E　本文の関数 | 通常文字として入力した後、専用の要素でも試す。表が返ることが確定前に分かる場合と後で変わる場合を分ける | 通常文字は実行しない。既知のブロック結果はインラインの確定を止める。後発の不一致は式をその場に残し修正可能にする |
-| F　一括出力 | B を含む複数の文書で同じ依存先を使う。原文と展開を比較し、生成後・受取前に権限を外す | 原文の追加取得は0件。展開では同じ版で読み、[処理全体の制限](runtime.md#一括出力で残る判断)を超えたときや失効時に古い生成物を渡さない |
+| E1〜E4　本文の関数 | 通常の文章と専用の要素に同じ式を入力する。インラインで `list_of` を試し、ブロックで確定する | 通常文字は実行しない。箇条書きはインラインで確定できない。依存する `result` の型が後から合わなくなったら式を保持する |
+| E5　式への直接入力 | 通常セルを用意せず、A の合計を B の式に渡す。A の値・型・閲覧権限を順に変更する | 数値72に1を足した結果は73。文字列「72」の扱いは[今後決める型規則](remaining.md#次の実装単位)に従い、単独・一括・展開検索でそろえる。権限を失ったら再取得時に前の値を見せない |
+| F　[一括出力](#文書の一括出力の実装後) | B を含む複数の文書で同じ依存先を使う。原文と展開を比較し、生成後・受取前に権限を外す | 原文の追加取得は0件。展開では同じ版で読み、[処理全体の制限](runtime.md#一括出力の実装範囲)を超えたときや失効時に古い生成物を渡さない |
 
 **各段階で再実行する試験**　[保存形式の互換性](ssdf.md#次の形式を読み書きする前の確認)、[編集時の競合](../../../web/tests/e2e/reference-conflict.spec.ts#L59)、[権限失効](../../../web/tests/e2e/document-references.spec.ts#L80)、[転送のプレビューと再取得](../../../web/tests/e2e/document-transfer.spec.ts#L403)、[検索と外部取得](../../../web/tests/e2e/external-api.spec.ts#L1053)を含める。新しい出力を追加する場合は、同じ原文に対する Rust と WASM の対象・位置・表示内容・診断を突き合わせる。
 

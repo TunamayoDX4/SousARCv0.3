@@ -4,14 +4,14 @@
 
 ## v0.2 から採用した範囲
 
-v0.2 の参照版は `e83d23b`。旧版のパスはそのリポジトリのルートから示す。v0.3 は `253aa66` の[文書参照](../../implement/verification.md#reference-review)、`edb982e` の[表関数を含む再取得](verification.md#表関数を使った参照の照合)、`02f0389` の[部分参照と点検](verification.md#部分参照の追加後)を確認した。[保存仕様](../../implement/document-references.md#ssdf)も参照。
+v0.2 の参照版は `e83d23b`。旧版のパスはそのリポジトリのルートから示す。v0.3 は `253aa66` の[文書参照](../../implement/verification.md#reference-review)、`edb982e` の[表関数を含む再取得](verification.md#表関数を使った参照の照合)、`02f0389` の[部分参照と点検](verification.md#部分参照の追加後)を確認した。`4fa465a` で[文書取得と一括出力](verification.md#文書の一括出力の実装後)を再確認した。[保存仕様](../../implement/document-references.md#ssdf)も参照。
 
 | 観点 | v0.2 の根拠 | v0.3 での扱い |
 | --- | --- | --- |
 | 輸出と参照 | `crates/sousarc-document/src/document/expression.rs:84` に `export`・`reference` と短縮形 | [輸出 ID](../../../crates/ssdf/src/document/reference.rs#L39)を文書内で維持する。未輸出の範囲・要素は取寄で指定する。旧式を文字列から自動実行しない。 |
 | 目次 | `crates/sousarc-document/src/document/outline_directive.rs:37` と同 `:312` | 既定の開き方、原文の見出し、Markdown の階層リンクを採用。WYSIWYG で対象と初期展開を変更できる。 |
 | スニペット | `crates/sousarc-document/src/document/snippet.rs:12`、同 `:52`・`:457` | [原文の見出し経路に対する条件](../../../crates/ssdf/src/document/resolution/snippet.rs#L165)と表の表示上限を採用。表の行は [`row` 指定](../../../web/tests/e2e/reference-picker.spec.ts#L171)に対応する。旧アンカーから新しい行キーへの自動変換は未実装。 |
-| 文書取得 | `crates/sousarc-mcp/src/tests.rs:3072` では省略時に展開し、原文を明示指定 | [通常は原文](../../../crates/content/src/external/tests/resolution.rs#L111)。REST・MCP は要求に応じて文書全体の Markdown・annotated を展開する。 |
+| 文書取得 | `crates/sousarc-mcp/src/tests.rs:3072` では省略時に展開し、原文を明示指定 | [REST・MCP の閲覧形式](../../../crates/content/src/external/tests/resolution/selection.rs#L145)では、文書・節・ノードの式と参照を既定で展開する。[一括取得](remaining.md#一括取得の使い分け)も同じ。`resolution=source` は参照位置の印を表示し、参照先を取得しない |
 | 検索 | `crates/sousarc-workspace-query/src/search.rs:40` と同 `:71` に解決結果と診断 | [展開指定時](../../../crates/documents/src/search.rs#L377)に限り、表示された語と関数の表示値で利用側を検索する。 |
 
 ## 今使える操作とモックの違い
@@ -77,6 +77,8 @@ v0.2 の参照版は `e83d23b`。旧版のパスはそのリポジトリのル�
 ### 権限と一時保存
 
 輸出は閲覧権限を付与しない。取得した本文や出典名は指定に含めない。ブラウザーは[版の照合](../../../web/src/references/sources.ts#L103)を経て表示し、拒否やセッション変更を検知すると関連する表示や候補を破棄する。常時監視や即時通知は前提にしない。照会は[表示可能な原文](../../../crates/documents/src/api/reference_usages/tests.rs#L235)に限り、[移動前にも版とアクセスを再確認](../../../web/src/references/inspection.ts#L50)する。
+
+[「参照」タブの輸出](../../implement/document-references.md)は他の文書で使える範囲を定義する。[「Markdown 一括出力」](../../implement/document-export.md)は選んだ文書の保存済みの内容を配布する。後者は元文書に輸出定義を追加しない。配布後の ZIP は元文書の変更に追従しないので、最新版が必要なら再出力する。
 
 ## v0.2 で確認した挙動
 

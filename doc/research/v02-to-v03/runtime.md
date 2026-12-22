@@ -4,7 +4,7 @@
 
 **実装済み**　関数セルと本文関数は [Rust の専用パーサー](../../../crates/ssdf/src/document/formula/parser.rs#L127)と[型付きの評価器](../../../crates/ssdf/src/document/formula.rs#L1067)を使う。[式専用の Worker](../../../web/src/functions/formula.worker.ts#L10)は渡された原文だけを評価する。v13 以降は[参照を使える画面](../../../web/src/functions/useFormulaResults.ts#L15)で、[参照の Worker](../../../web/src/references/reference.worker.ts#L18)が表示と式の評価に必要な原文を取得する。winnow、jsep、Luau は当初の比較候補。ここに記録した試験用の処理を製品の評価器には取り込んでいない。
 
-**部分参照の実装後**　[共通の解決器](../../../crates/ssdf/src/document/resolution.rs#L723)に、認可した原文をブラウザーの Worker またはサーバーから渡す。[実装と上限](../../implement/document-references.md) ・ [Rust・WASM・HTTP の実測](../../implement/reference-cost.md)。ライブラリの比較は初回調査の記録。`02f0389` で[輸入した値を条件にする表検索](verification.md#別文書の値を検索条件にする)も確認した。REST・MCP の閲覧形式は既定で解決済み。[一括出力](../../implement/document-export.md)を含め、原文指定時は他文書を取得しない。
+**文書の取得と出力**　ブラウザーとサーバーは[同じ解決器](../../../crates/ssdf/src/document/resolution.rs#L561)に認可済みの原文を渡す。単独の外部読取りでは[原文上で表示範囲を選択](../../../crates/ssdf/src/document/resolution.rs#L603)し、範囲外の表や本文関数も計算入力として使える。解決済みの一括出力では[選んだ文書ごとに全文を解決](../../../crates/documents/src/external/batch/inputs.rs#L83)する。[閲覧と検索の既定値](#閲覧と検索の既定値) ・ [一括出力の実装範囲](#一括出力の実装範囲) ・ [Rust・WASM・HTTP の実測](../../implement/reference-cost.md)
 
 ## 操作と実行対象
 
@@ -64,15 +64,15 @@
 <a id="解決の順序と上限案"></a>
 ### 解決の順序と上限
 
-**同じ Rust を二つの用途で使う。** [評価器](../../../crates/ssdf/src/document/formula.rs#L198)は1文書内の表と本文関数を集める。[検索と集計の索引](../../implement/table-function-cost.md)はその計算中だけ保持する。[参照解決器](../../../crates/ssdf/src/document/resolution.rs#L574)は挿入先と出力の用途から必要な文書を選び、呼出元が認可して渡した原文を使う。取り込む表に式があれば[その元文書内で評価](../../../crates/ssdf/src/document/resolution.rs#L139)する。これで参照先を連鎖して読める。式から別の文書の表を直接引く機能は未実装。通常セルに差し込んだ値は[依存する式へ渡し、文書とセルをまたぐ循環を止める](../../../crates/ssdf/src/document/resolution/tests/partial.rs#L260)。
+**同じ Rust を二つの用途で使う。** [評価器](../../../crates/ssdf/src/document/formula.rs#L198)は1文書内の表と本文関数を集める。[検索と集計の索引](../../implement/table-function-cost.md)はその計算中だけ保持する。[参照解決器](../../../crates/ssdf/src/document/resolution.rs#L589)は挿入先と出力の用途から必要な文書を選び、呼出元が認可して渡した原文を使う。取り込む表に式があれば[その元文書内で評価](../../../crates/ssdf/src/document/resolution.rs#L148)する。これで参照先を連鎖して読める。式から別の文書の表を直接引く機能は未実装。通常セルに差し込んだ値は[依存する式へ渡し、文書とセルをまたぐ循環を止める](../../../crates/ssdf/src/document/resolution/tests/partial.rs#L263)。
 
 | 範囲 | 実装値と上限に達した場合 |
 | --- | --- |
 | 関数セルと本文関数 | [式は UTF-8 で4 KiB・命令256個・入れ子16段](../../../crates/ssdf/src/document/formula/parser.rs#L8)。[依存16段・処理10万ステップ・結果合計1 MiB](../../../crates/ssdf/src/document/formula.rs#L40)。[本文とセルの計算で上限を共有](../../../crates/ssdf/src/document/formula/body_tests.rs#L498)し、試算にも適用する |
-| 文書参照 | [依存32文書・参照16段・構造48段・訪問4,096回](../../../crates/ssdf/src/document/resolution.rs#L30)。依存入力と生成する表示にそれぞれ16 MiB。収まらない枝は `limit` とし、[同じ要求内の小さな参照を残す](../../../web/tests/e2e/document-references.spec.ts#L133) |
+| 文書参照 | [依存32文書・参照16段・構造48段・訪問4,096回](../../../crates/ssdf/src/document/resolution.rs#L31)。依存入力と生成する表示にそれぞれ16 MiB。収まらない枝は `limit` とし、[同じ要求内の小さな参照を残す](../../../web/tests/e2e/document-references.spec.ts#L133) |
 | 展開検索 | [検索全体の上限](../../../crates/documents/src/search/projection.rs#L20)も適用。2,048訪問、16,384断片、本文ごとに1 MiB、全体8 MiB。打切りは `incomplete`。不完全な結果を[否定条件の一致にしない](../../../crates/documents/src/tests_search_resolved.rs#L346) |
 
-一括出力では、個別の文書を取得するたびに出力全体の残量を初期化しない。矩形の実セル照合と同じ表の複数回表示を分けて測る。現在の[参照の展開](../../implement/reference-cost.md)と[検索・集計で読むセル数と時間](../../implement/table-function-cost.md)を比較基準にする。
+一括出力は上の文書ごとの制限に加えて、[一度の要求で使える総量](#一括出力の実装範囲)も制限する。複数文書から同じ入力を読むたびに計上する。計算負荷は[参照の展開](../../implement/reference-cost.md)と[検索・集計で読むセル数と時間](../../implement/table-function-cost.md)を比較基準にする。
 
 [失敗した検索・集計の再利用](../../../crates/ssdf/src/document/formula.rs#L700)でも、読んだ依存先の深さを呼出元へ加える。[循環時に繰り返す集計](../../../crates/ssdf/tests/table_aggregate.rs#L336)で他の式の処理量を使い切らないことも確認済み。A3・A4 の処理を足す場合は、先頭一致で読まなかった候補、実際に読んだエラー、同じ範囲の再利用を区別し、[直接走査との比較](../../../crates/ssdf/src/document/formula/differential_tests.rs#L39)を続ける。
 
@@ -83,8 +83,8 @@
 | 確認先 | 取得できる情報 | 点検での使い方 |
 | --- | --- | --- |
 | 元文書の式評価 | [セルキー・出力キー](../../../crates/ssdf/src/document/formula.rs#L349)ごとの結果とエラー。未一致と重複を区別できる | 元文書を読める場合に、式や検索条件を修正する |
-| ブラウザーの参照プレビュー | [表示単位の `issue`](../../../crates/ssdf/src/document/resolution.rs#L279)。表取得に成功した場合は内部の式が失敗してもこの欄は省略され得る | [単独で輸入する一覧の計算失敗](../../../web/tests/e2e/body-functions.spec.ts#L239)も挿入前に確認する。エラー文や空欄を解析して件数を推測しない |
-| 共通 Rust の解決結果 | [挿入位置の診断と失敗した式](../../../crates/ssdf/src/document/resolution.rs#L205)を保持。計算入力ごとに[元の失敗原因](../../../crates/ssdf/src/document/resolution/tests/partial.rs#L622)を保つ | [サーバーの Book 検査](../../../crates/documents/src/api/reference_health/scan.rs#L230)で問題が見える場所と元の式を区別。同じ挿入位置でも[失敗したセルが複数](../../../crates/documents/src/api/reference_health/tests.rs#L732)になる場合がある |
+| ブラウザーの参照プレビュー | [表示単位の `issue`](../../../crates/ssdf/src/document/resolution.rs#L891)。表取得に成功した場合は内部の式が失敗してもこの欄は省略され得る | [単独で輸入する一覧の計算失敗](../../../web/tests/e2e/body-functions.spec.ts#L239)も挿入前に確認する。エラー文や空欄を解析して件数を推測しない |
+| 共通 Rust の解決結果 | [挿入位置の診断と失敗した式](../../../crates/ssdf/src/document/resolution.rs#L224)を保持。計算入力ごとに[元の失敗原因](../../../crates/ssdf/src/document/resolution/tests/partial.rs#L625)を保つ | [サーバーの Book 検査](../../../crates/documents/src/api/reference_health/scan.rs#L230)で問題が見える場所と元の式を区別。同じ挿入位置でも[失敗したセルが複数](../../../crates/documents/src/api/reference_health/tests.rs#L733)になる場合がある |
 
 [版照合に失敗した場合](../../../web/src/functions/useFormulaResults.ts#L58)は、取得済みの値を破棄し、独立した式を原文で再計算する。単一セルの試算は失敗を伝える。`if_missing` は条件に合う行・列がない場合だけを扱う。輸出解除・取得不能は参照側の状態として通知する。参照内の計算失敗は、解決済みの正常なセルや無関係な文書の表示を妨げない。
 
@@ -95,31 +95,35 @@
 | 通常閲覧・編集 | 利用側の[本文 GET](../../../crates/documents/src/api.rs#L188)または編集中の原文と、[表示範囲に入った参照](../../../web/src/references/client.ts#L49)を使う。ブラウザーの [Worker](../../../web/src/references/reference.worker.ts#L17) が [WASM のセッション](../../../crates/ssdf/src/wasm/references.rs#L18)に原文を渡す |
 | 依存文書の読取 | [ブラウザー専用 QUERY](../../../web/src/references/sources.ts#L11) は `/api/v1/reference-sources` に文書キーと残量を送り、[権威側でセッションと可視性を検査](../../../crates/documents/src/api/reference_sources.rs#L147)。読み取れない文書はキーだけ、容量超過は `limited: true`。画面に渡す前に[取得時の版を再照合](../../../web/src/references/sources.ts#L103)し、権限変更や版不一致を検知した表示は破棄。常時監視は行わない |
 | 参照元・健全性 | [Web からの専用照会](../../../web/src/references/inspection.ts#L99)。サーバーで保存済み原文の直接利用を数え、Book の参照と全式を検査する。表示値の全文検索は使わない。[検査の上限と未確認](../../implement/reference-v13.md#参照元と-book-健全性の照会)を参照 |
-| 外部 REST・MCP | [文書・節・ノードの閲覧形式を展開](../../../crates/content/src/external/resolution.rs#L14)。[残量を指定して依存先を読む](../../../crates/content/src/external/snapshot.rs#L145)。呼出元と委任の両方の範囲内で、[依存先から利用側の順に版を再照合](../../../crates/content/src/external/resolution.rs#L72)。画像には[出所の許可](../../../crates/content/src/external/tests/resolution.rs#L235)も必要 |
+| 単独の REST・MCP | [文書・節・ノードの閲覧形式を展開](../../../crates/content/src/external/resolution.rs#L8)。[残量を指定して依存先を読む](../../../crates/content/src/external/snapshot.rs#L145)。呼出元と委任の両方の範囲内で、[依存先から利用側の順に版を再照合](../../../crates/content/src/external/resolution.rs#L89)。画像には[出所の許可](../../../crates/content/src/external/tests/resolution/selection.rs#L268)も必要 |
+| 一括取得 | [Web の ZIP と外部連携で対象選択・解決を共用](../../../crates/documents/src/external/batch.rs#L293)。保存済みの原文を使う。[出力対象とその参照先で失敗時の扱いが異なる](#一括出力の実装範囲) |
 | 展開検索 | [用途を検索に限定](../../../crates/documents/src/search/projection/bodies.rs#L181)し、目次と診断を除く。ヒットを返す Book と、委任により参照先を読める Book は別条件。[Book の絞り込みと委任の試験](../../../crates/documents/src/tests_search_resolved.rs#L59) |
 | 転送 | [復元用の原文と画像を収集](../../../crates/documents/src/mutations/portable/download.rs#L228)。参照指定と式を保存し、表示結果を本文へ固定しない |
 
-### 明示解決を指定する場合の例
+<a id="明示解決を指定する場合の例"></a>
+### 閲覧と検索の既定値
 
-[REST の入力](../../../crates/content/src/external.rs#L252)・[MCP の入力](../../../crates/content/src/mcp/schema.rs#L61)は、閲覧形式での省略時に `resolved`、検索では `source`。以下は[現行の書式](../../implement/external-api.md#参照と関数セルを展開して読む)。編集時には原文のキーを使う。
+当初の案では、展開を明示しない限り追加の文書を取得しない想定だった。現在は [REST](../../../crates/content/src/external/resolution.rs#L8) と [MCP](../../../crates/content/src/mcp/presentation.rs#L53) が形式に応じて動作を決める。[検索の既定値](../../../crates/mcp/src/lib.rs#L127)は従来どおり原文。詳細は[外部連携の書式](../../implement/external-api.md#参照と関数セルを展開して読む)を参照。
 
-| 入口 | 指定 | 返る結果 |
+| 用途 | 省略時の動作 | 指定例と結果 |
 | --- | --- | --- |
-| REST | `GET /api/v1/external/documents/{h}/export?resolution=resolved&format=markdown` | 文書全体に参照と計算結果を反映。形式省略時も Markdown |
-| MCP | `get_document` に `{"handle":"…","format":"annotated","resolution":"resolved"}` | 本文、出典と診断。REST の annotated と同じく、非表示の折りたたみ内は[明示した場合だけ](../../../web/tests/e2e/external-api.spec.ts#L1020)対象 |
-| 詳細検索・REST・MCP | 検索本文または `search` の引数に `"resolution":"resolved"` | [利用側の節・挿入位置](../../../crates/ssdf/src/document/resolution/project.rs#L50)を返す。通常の検索索引とスナップショットに展開結果を保存しない |
+| 文書・節・ノードの閲覧 | Markdown・HTML・平文・annotated は `resolved`。MCP の `json_markdown` も同様 | REST の `GET /api/v1/external/documents/{h}/export?part=node&node=totalCell0A&format=text` は[試料で `73`](../../../crates/content/src/external/tests/resolution/selection.rs#L251)。`&resolution=source` を加えると `result(…)` の式 |
+| 出典と診断 | `annotated` では折りたたみの中を省く | MCP の `get_document` に `{"handle":"…","format":"annotated"}`。折りたたみ内だけの参照は[展開を指定したときだけ取得](../../../web/tests/e2e/external-api.spec.ts#L1020) |
+| 原稿の構造 | `format=json` は原文。REST の[節取得は JSON が既定](../../../crates/content/src/external.rs#L285)。[`/nodes/{n}`](../../../crates/content/src/external.rs#L573) は構造を返す | 参照位置や式の正確なキーを読む。構造の JSON に [`resolution=resolved` は指定できない](../../../crates/content/src/external/tests/resolution.rs#L325) |
+| 一括取得 | 有効な場合、文書ごとの Markdown は `resolved` | `"resolution":"source"` を指定すると式と参照位置を表示し、原稿の JSON も添える。参照先の追加取得は0件 |
+| 詳細検索・REST・MCP | `source`。検索索引に計算結果を保存しない | 検索本文や `search` の引数に `"resolution":"resolved"` を加えると、[利用側の節・挿入位置](../../../crates/ssdf/src/document/resolution/project.rs#L50)が返る |
 
-構造取得の JSON、メタデータ、SSDF、書き込みは原文のまま。元文書の一部だけが読めない場合は、その位置を利用不可とし、取得前の値や相手の名前を返さない。取得中の版変更で 409 が返ったら古い結果を捨てて読み直す。
+メタデータ、SSDF、編集には原文を使う。利用文書を読めても、参照先が読めなければその位置を利用不可として前の値や相手の名前を返さない。版の変更で HTTP 409 が返ったら古い結果を破棄し、読み直す。
 
 <a id="一括出力で残る判断"></a>
 ### 一括出力の実装範囲
 
-[選択と表示形式](../../implement/document-export.md)を Web、REST、MCP でそろえた。復元用 SSDF の形式は維持する。[v0.2 の複数の方言とオフライン HTML](inventory.md#転送統合外部出力)への対応は別に判断する。
+Web は [ZIP](../../../web/src/reader/documentExport.ts#L71)、REST は [JSON](../../../crates/content/src/external/batch.rs#L154)、MCP は [文書順の `content` と `structuredContent`](../../../crates/content/src/mcp/presentation.rs#L196) を返す。[有効化と再試行の手順](../../implement/document-export.md) ・ [実装後の照合](verification.md#文書の一括出力の実装後)
 
-1. [権威側](../../../crates/documents/src/external/batch.rs)が対象と順序を確定する。依存先の全文や画像原本は自動で同梱しない。
-2. [入力](../../../crates/documents/src/external/batch/inputs.rs)と[出力](../../../crates/documents/src/external/batch/output.rs)を全体で計量する。上限は256文書、入力延べ2,048件、各32 MiB、60秒。権威プロセス全体で4件、同一利用者は1件まで。
-3. 既定では利用側に診断を付ける。`strict: true` では最初の問題を返して生成を打ち切る。
-4. 権限と世代を生成前後に確認し、[外部への受け渡し](../../../crates/content/src/external/batch.rs)の前にも照合する。失効や変更を検出したら破棄する。
+1. **対象の確定**　[権威サーバー](../../../crates/documents/src/external/batch.rs#L237)で起点と配下の Page、または個別に並べた文書の全件を検査する。対象に読めない文書があれば、残りの文書も返さない。選択外の依存先は別ファイルにしない。
+2. **一度の要求に対する制限**　[256文書と入出力各32 MiB](../../../crates/model/src/external/batch.rs#L5)、[依存先を含む延べ2,048入力](../../../crates/documents/src/external/batch/inputs.rs#L31)。[ZIP の管理情報](../../../crates/documents/src/external/batch/output.rs#L160)も含める。MCP は[応答全体で8 MiB](../../../crates/mcp/src/lib.rs#L14)。生成時間は[60秒](../../../crates/documents/src/external/batch.rs#L32)、[権威プロセス全体4件、同一利用者1件](../../../crates/documents/src/external/batch.rs#L166)まで。
+3. **解決時の診断**　輸出が消えた場合や参照先だけが読めない場合は、文書ごとに利用側の `node_handle` と `issue` を返す。[`strict: true` は最初の診断で中止](../../../crates/documents/src/external/batch.rs#L317)。原文指定では解決しないため、厳格指定を付けても参照切れの検査には使えない。
+4. **受け渡し**　権限と世代を[生成前後](../../../crates/documents/src/external/batch.rs#L210)に照合し、[REST](../../../crates/content/src/external/batch.rs#L201) と [MCP](../../../crates/content/src/mcp.rs#L190) は応答を準備してから再確認する。失効や改版を検出したら破棄する。Web での[キャンセル](../../../web/src/reader/DocumentExportDialog.tsx#L71)は受け取りを止める。[進行中の計算](../../../crates/documents/src/external/batch.rs#L181)が終了するまで処理枠を使うことがある。
 
 ## 共通の比較試験案
 

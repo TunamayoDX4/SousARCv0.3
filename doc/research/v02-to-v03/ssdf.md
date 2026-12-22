@@ -156,8 +156,8 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 
 `metadata.exports` は元文書の定義の配列で、各項目に重複しない `id`、空白だけでない1行の `name`、自文書内の `target` を必須とする。新規文書で省略すれば空。全置換時の省略は既存定義を継承して再検証し、明示した配列で全置換、`[]` で全解除する。定義を保持できない編集は範囲変更か解除を確認するまで保存を止める。リンクだけの更新で輸出を消さない。
 
-- **実装済み**　編集時の改名・範囲変更では[元の ID を保ち、新規作成時だけ発行](../../../web/src/editor/ReferenceTargetPicker.tsx#L296)する。文書 UUID と輸出 ID は[小文字・ハイフン付き UUIDv7](../../../crates/ssdf/src/document/reference.rs#L243)。同名でも異なる ID なら別の定義。[輸入は ID で引き、取寄は指定した範囲を引く](../../../crates/ssdf/src/document/resolution.rs#L482)。後から同じ範囲を輸出しても既存の取寄は変えない。
-- **要判断**　[現行の ID 検査](../../../crates/ssdf/src/document.rs#L785)は同じ本文内の重複を拒む。過去に削除した ID の永続的な再使用防止は別の要件。外部の全文置換や復元でも禁止するなら、履歴の保存期間、正当な復元との区別、コピー先文書の扱いを先に決める。
+- **実装済み**　編集時の改名・範囲変更では[元の ID を保ち、新規作成時だけ発行](../../../web/src/editor/ReferenceTargetPicker.tsx#L296)する。文書 UUID と輸出 ID は[小文字・ハイフン付き UUIDv7](../../../crates/ssdf/src/document/reference.rs#L243)。同名でも異なる ID なら別の定義。[輸入は ID で引き、取寄は指定した範囲を引く](../../../crates/ssdf/src/document/resolution.rs#L496)。後から同じ範囲を輸出しても既存の取寄は変えない。
+- **要判断**　[現行の ID 検査](../../../crates/ssdf/src/document.rs#L788)は同じ本文内の重複を拒む。[解除後に同じ ID を復元すると既存の輸入は再接続する](verification.md#引き継ぎ時の再確認)。過去に削除した ID の永続的な再使用防止は別の要件。外部の全文置換や復元でも禁止するなら、履歴の保存期間、正当な復元との区別、コピー先文書の扱いを先に決める。
 
 | `target.kind` | 位置と更新の判定 |
 | --- | --- |
@@ -219,7 +219,8 @@ v0.2 `e83d23b56a26c438b2436c1d40a625e4568b19c7` では `export` と `reference` 
 | 同時編集 | [エディタ](../../../web/src/editor/session.ts#L158)と[転送マージ](../../../crates/document-archive/src/merge/body.rs#L322)は輸出を ID ごとに比較。エディタは[競合の適用を許した場合、編集した本文は下書きの本文全体を採用](../../../web/src/editor/session.ts#L184)する | 片側の基準位置が消える変更と、もう片側の範囲変更が同時に起きたときも、[最終本文との整合](../../../crates/document-archive/src/merge/tests.rs#L692)と[表関数の維持](../../../crates/document-archive/src/merge/tests.rs#L617)を検査する |
 | 複製・転送 | [同梱先のある文書 UUID だけを置換](../../../crates/ssdf/src/document/reference.rs#L353)。輸出 ID・表キー・節アンカーは維持。同梱外の文書 UUID は残し、利用時に認可。[プレビュー中は参照を取得しない](../../../web/tests/e2e/document-transfer.spec.ts#L403) | [エディタ内の複製](../../../web/src/editor/identity.ts#L133)でキーを新しくする場合と区別。同梱元と反映予定の原文で照合できる範囲だけ `basis` を再発行。[既に失効した範囲を復活させない](../../../crates/documents/src/mutations/portable/preview/ranges.rs#L57) |
 | 閲覧・再取得 | [通常の閲覧用変換](../../../crates/ssdf/src/document.rs#L1189)は v11 以上と関数セル入りの v10 で全キーを保持。参照先は[原文取得](../../../crates/documents/src/api/reference_sources.rs#L147)で v9・v10 もキー付きで読める | 本文自体を v11 に上げるための編集権を取寄先に要求しない。表示用キー、出典名、画像 URL、診断、版照合用の値を挿入先に書き込まない |
-| 検索・出力 | [検索の表示位置](../../../crates/ssdf/src/document/resolution/project.rs#L50)と[画像の出所](../../../crates/ssdf/src/document/resolution.rs#L238)は別。外部では[文書・節・ノードの既定の展開](runtime.md#明示解決を指定する場合の例)が使える | 検索の一致は利用側の原文位置に戻し、画像は出所で認可する。展開結果の永続索引を作らない。参照元一覧では[原文から直接の利用箇所を抽出](remaining.md#c-の一覧と一括検査)する |
+| 検索・出力 | [検索の表示位置](../../../crates/ssdf/src/document/resolution/project.rs#L50)と[画像の出所](../../../crates/ssdf/src/document/resolution.rs#L267)は別。[外部の閲覧形式は解決済み、検索は原文が既定](runtime.md#閲覧と検索の既定値) | 検索の一致は利用側の原文位置に戻し、画像は出所で認可する。展開結果の永続索引を作らない。参照元一覧では[原文から直接の利用箇所を抽出](remaining.md#c-の一覧と一括検査)する |
+| 一括出力 | [保存済みの原稿から Markdown を生成](../../../crates/documents/src/external/batch/output.rs#L60)。原文指定なら SSDF 本文の JSON も渡す。保存形式は v9〜v14 のまま | 生成した本文や診断を SSDF に書き戻さない。画像原本を含めて編集を再開するときは[復元用の転送](../../implement/document-transfer.md)を使う |
 
 **原文に残る情報**　識別子、検索語、作者が付けた名前・リンクのラベル、式のリテラルはその文書の読者にも見える。元文書から取得した題名・抜粋・周囲の本文や認証情報を自動で式やリンクに補わない。取得を拒まれた依存先では、以前の値や名前を表示しない。
 

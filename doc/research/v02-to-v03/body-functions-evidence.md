@@ -6,7 +6,7 @@
 
 ## 設計資料から読み取れる意図
 
-[初期調査](../../implement/research.md#L3)で参照した SousARC の Book `sousarc-v3-concepts` を、今回も MCP で原文指定して確認した。下表は取得日の内容。旧構想、現行の挙動、今回の提案を区別する。
+[初期調査](../../implement/research.md#事前調査)で参照した SousARC の Book `sousarc-v3-concepts` を、今回も MCP で原文指定して確認した。下表は取得日の内容。旧構想、現行の挙動、今回の提案を区別する。
 
 | ページ | 関連する記述と今回の解釈 |
 | --- | --- |
@@ -100,7 +100,7 @@ Graphify の `FormulaDialog`、`useFormulaResults`、`FormulaResult`、`applyFun
 | [編集位置の走査](../../../web/src/editor/adapter.ts#L142)はテキストブロックの手前で止まり、[計算開始判定](../../../web/src/functions/values.ts#L24)は表のみ。[閲覧](../../../web/src/reader/DocumentBlocks.tsx#L41)と[参照の表示結果](../../../web/src/references/types.ts#L60)に既存の描画経路がある | 表のない本文と閉じた折りたたみも列挙。表示を編集ツリーから分離し、未計算・空・失敗を区別する |
 | [原文の対象](../../../crates/ssdf/src/document/target.rs#L100)の連続ブロックは親と順序が必須。[展開](../../../crates/ssdf/src/document/resolution/project.rs#L18)は表示キーと出所を分け、[表を走査](../../../crates/ssdf/src/document/resolution/project.rs#L283)する | 結果の識別を原文側に追加。出力の再配置で検索先・画像の権限・[循環の判定](../../../crates/ssdf/src/document/resolution/tests/partial.rs#L426)を壊さない |
 | [式の列挙](../../../crates/ssdf/src/document/external.rs#L525)は段落で打ち切り。[Book 検査](../../../crates/documents/src/api/reference_health/scan.rs#L209)・[修正先](../../../web/src/editor/editorAnchors.ts#L46)もセルが前提 | 出力単位での問題、閉じた領域内の問題、入力の輸入・取寄を列挙。検索と修復で利用側・定義側の原文に戻す |
-| [MCP の取得条件](../../../crates/content/src/mcp/schema.rs#L61)、[REST・MCP の照合](../../../crates/content/src/external/tests/resolution.rs#L111)は原文が既定。展開は文書全体の Markdown・annotated。[読取後の版照合](../../../crates/content/src/external/resolution.rs#L72)がある | 追加取得0件の既定を維持。展開は認可された値だけを含め、失効した入力を捨てる。未公開の診断や生成キーを更新先にしない |
+| `7b90277` 時点では原文が既定。展開は文書全体の Markdown・annotated。当時の対象は `crates/content/src/external/tests/resolution.rs:111`。実装後の[閲覧と検索の既定値](runtime.md#閲覧と検索の既定値)も参照 | 当初は追加取得0件の既定を維持する案だった。現在は原文を指定すれば追加取得0件。展開は認可された値だけを含め、[版の再照合](../../../crates/content/src/external/resolution.rs#L89)で失効した入力を捨てる。生成キーを更新先にしない |
 | [範囲の複製照合](../../../crates/ssdf/src/document.rs#L876)、[転送の検査](../../../crates/documents/src/mutations/portable/preview/ranges.rs#L57)は原文を使う | 依存入力と出力の識別子も列挙。文書全体と領域だけの複製で再採番の範囲を区別し、失効した範囲を復活させない |
 
 ## 他の文書・表計算ツールから得た判断材料

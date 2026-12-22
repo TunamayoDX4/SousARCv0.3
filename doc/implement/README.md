@@ -2,6 +2,8 @@
 
 ## 文書のダウンロード・アップロード
 
+読む・配るときは[Markdown 一括出力](document-export.md)で、保存済みの文書を Web の ZIP・REST・MCP から取得できる。[サーバー側の許可](config.md#文書の一括出力を許可する)は既定で無効。環境を移して編集を続ける場合は、下記の復元用ファイルを使う。
+
 [操作方法・形式・マージの仕様](document-transfer.md)に、Book・Page・Tag をファイルで移す手順と、別の環境で編集した内容を戻すときの競合解決をまとめた。[実ブラウザー試験](../../web/tests/e2e/document-transfer.spec.ts) ・ [確認結果](verification.md#document-transfer)
 
 ## サービス単位のビルドと更新
@@ -39,9 +41,10 @@ Web版では、ログインした利用者が自分のWorkShopで文書を閲覧
 | コンテキストメニュー | ツリーの余白から最初のWorkShopやBookを作成できる。文書行では子Page・Local Tagの作成、コピー・切取り・貼付け、削除・復元に進める。文書ビューとヘッダからは同じ文書を別ペインで閲覧・編集できる。 |
 | 編集 | Book・Pageから子Pageを作成し、Book・Page・2種のLocal Tagのタイトル・一言要約・概要・本文を更新できる。本文は閲覧画面と同じ書式で編集し、コードブロックの言語を選べる。 |
 | [関数セルとSSDF v10](function-cells.md) | 同じ文書の表を参照して計算する。式の原文を保存し、編集中の下書きや閲覧中の文書から再計算する。[検証結果](verification.md#function-cells) |
-| [文書参照と目次・SSDF v11](document-references.md) | 参照タブの輸出・輸入・取寄・目次・スニペット。閲覧画面は WASM、明示した検索・REST・MCP はサーバーで展開する。[負荷の計測](reference-cost.md) ・ [検証結果](verification.md#document-references) |
+| [文書参照と目次・SSDF v11](document-references.md) | 参照タブの輸出・輸入・取寄・目次・スニペット。閲覧画面は WASM、展開検索と [REST・MCP の閲覧形式](external-api.md#参照と関数セルを展開して読む)はサーバーで展開する。[負荷の計測](reference-cost.md) ・ [検証結果](verification.md#document-references) |
 | [表の検索・集計とSSDF v12](table-functions.md) | 一致した行・列の値を取得し、行・列・矩形を集計する。検索語や範囲を表から選んで挿入できる。[負荷の比較](table-function-cost.md) ・ [配備と回帰試験](verification.md#table-function-review) |
 | [本文関数と名前付き出力・SSDF v14](body-functions.md) | 段落で合計を表示し、別の本文関数や関数セルで再利用する。ブロックに複数出力と箇条書きを置き、1件ずつ輸出できる。[初回の検証](verification.md#body-functions) ・ [実機検証と修正](verification.md#body-functions-audit) |
+| [Markdown 一括出力](document-export.md) | Book・Page 配下または個別指定した文書をまとめて取得する。通常は式や参照を展開し、原文も選べる。[検証結果と修正](verification.md#document-export-audit) |
 | [表と本文の部分参照・SSDF v13](reference-v13.md) | [行・矩形・実セル・文字範囲の選択](document-references.md#表と本文の一部を使う)、通常セルからの再計算、参照元と Book の健全性。[統合試験](verification.md#reference-v13) |
 | [表の編集とSSDF v9](table-v9.md) | 表のID・表示名・説明と見出し位置を設定できる。結合・行列操作に対応し、セル内に文字とインライン画像を配置できる。詳細検索で「表」を選ぶと表のメタデータを検索できる。 |
 | 閲覧タブ | 「＋」で空のタブを開き、それぞれのタブで文書や検索結果を読み比べられる。タブ名をドラッグして順番を変え、本文の四辺に落とすと左右・上下に分割できる。再読み込みすると配置と読み位置を復元する。左ナビは開閉でき、デスクトップでは幅も調整できる。[操作手順](run.md#文書をタブで読み比べる) |

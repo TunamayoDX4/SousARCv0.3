@@ -97,13 +97,13 @@ v9〜v14 を読み取る。通常の本文保存は v10、参照と輸出は v11
 | --- | --- |
 | 原文を編集する | [参照タブ](../../web/src/editor/toolbarTabs.json#L46)から[選択・プレビュー](../../web/src/editor/ReferenceDialog.tsx#L114)へ進み、[確定した変更](../../web/src/editor/referenceActions.ts#L73)だけを編集履歴に加える。展開結果は[編集不可の領域](../../web/src/editor/ReferenceBlocks.tsx#L40)に描く。 |
 | 原文を検査する | [型と制約](../../crates/ssdf/src/document/reference.rs#L18)と[範囲の照合](../../crates/ssdf/src/document/target.rs#L15)は Rust が担当する。転送時の文書 ID は[コピー対象だけを置換](document-transfer.md)する。 |
-| 表示に必要な文書を決める | Rust の [Resolver](../../crates/ssdf/src/document/resolution.rs#L406) は出力に必要な参照に絞り、[浅い参照から順に文書 ID を要求する](../../crates/ssdf/src/document/resolution.rs#L473)。依存取得・権限判定・永続化は解決器の外に置く。 |
+| 表示に必要な文書を決める | Rust の [Resolver](../../crates/ssdf/src/document/resolution.rs#L561) は出力に必要な参照に絞り、[浅い参照から順に文書 ID を要求する](../../crates/ssdf/src/document/resolution.rs#L770)。依存取得・権限判定・永続化は解決器の外に置く。 |
 | 表示内容を組み立てる | [表示用のキーと出典](../../crates/ssdf/src/document/resolution/project.rs#L59)を挿入箇所ごとに割り当てる。元文書内の表を使って関数セルを計算し、[見出しと抜粋の条件](../../crates/ssdf/src/document/resolution/snippet.rs#L103)は原文に適用する。 |
 | ブラウザーで表示する | [表示範囲に入った参照](../../web/src/references/client.ts#L45)をまとめ、[Worker](../../web/src/references/reference.worker.ts#L16) が [WASM](../../crates/ssdf/src/wasm/references.rs#L18) で解決する。認可済みの原文を Worker 内で共有し、[結果を渡す前に版を照合](../../web/src/references/sources.ts#L103)する。スニペットの条件変更で原文を再利用し、IME 変換中の問い合わせを抑える。 |
 | 取得を認可する | [原文の取得 API](../../crates/documents/src/api/reference_sources.rs#L147) でセッションと可視範囲を照合する。閲覧拒否や版の変更を検知したら、同じ画面の[依存する表示と選択候補を破棄](../../web/src/references/client.ts#L75)する。複数の版をまとめて照合した場合、409 では対象全件を破棄する。常時監視は行わない。 |
-| サーバーで展開する | [文書取得](../../crates/content/src/external/resolution.rs#L92)と[展開検索](../../crates/documents/src/search/projection/bodies.rs#L181)が同じ解決器に原文を渡す。外部出力は[版と残量を指定して参照先を読み](../../crates/content/src/external/snapshot.rs#L145)、[依存先から利用側の順に版を再照合](../../crates/content/src/external/resolution.rs#L72)する。検索は[読み取り全体の権限と版を再確認](../../crates/documents/src/search.rs#L377)する。 |
+| サーバーで展開する | [文書取得](../../crates/content/src/external/resolution.rs#L109)、[文書の一括出力](../../crates/documents/src/external/batch.rs#L293)、[展開検索](../../crates/documents/src/search/projection/bodies.rs#L181)が同じ解決器に原文を渡す。単独の外部出力は[版と残量を指定して参照先を読み](../../crates/content/src/external/snapshot.rs#L145)、[依存先から利用側の順に版を再照合](../../crates/content/src/external/resolution.rs#L89)する。検索は[読み取り全体の権限と版を再確認](../../crates/documents/src/search.rs#L377)する。 |
 
-解決器は参照先の入力と生成する表示にそれぞれ 16 MiB、訪問 4,096 回、構造の入れ子 48 段を上限とする。ブラウザーの一括取得は要求 8 KiB まで。`bytes` 指定時は題名と本文の合計が指定値以内で、キー・版などに別途最大 8 KiB を使う。省略時は従来どおり応答全体で 16 MiB を超えると 413 を返す。413 を受けた場合は個別の再要求を繰り返さない。展開検索には別に[検索全体の上限](search.md#参照を展開して検索)がある。[実測と再現手順](reference-cost.md)
+解決器は参照先の入力と生成する表示にそれぞれ 16 MiB、訪問 4,096 回、構造の入れ子 48 段を上限とする。ブラウザーが[表示に必要な参照先をまとめて取得](../../crates/documents/src/api/reference_sources.rs#L39)する要求は 8 KiB まで。`bytes` 指定時は題名と本文の合計が指定値以内で、キー・版などに別途最大 8 KiB を使う。省略時は従来どおり応答全体で 16 MiB を超えると 413 を返す。413 を受けた場合は個別の再要求を繰り返さない。[展開検索](search.md#参照を展開して検索)と[文書の一括出力](document-export.md#上限と再試行)にはそれぞれ別に上限がある。[実測と再現手順](reference-cost.md)
 
 ## 外部利用と検索
 
