@@ -83,6 +83,10 @@
 .formula-form button[type="submit"]:enabled { background: var(--green); color: white; border-color: var(--green); }
 
 @media (min-width: 43.01rem) and (min-height: 32rem) {
+  /* Keep the action row under the pointer as list previews and sibling
+     results arrive. The two sections scroll within the available height. */
+  .body-formula-window { height: 56rem; }
+  .body-formula-window .formula-form { height: 100%; }
   .formula-form {
     max-height: calc(var(--window-widget-available-height, 100dvh) - 4.5rem);
     grid-template-rows: minmax(0, 1fr) auto;

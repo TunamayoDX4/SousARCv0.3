@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test'
 import { functionRegions, tablesIn } from '../../src/functions/values.ts'
 import type { EditableBody } from '../../src/reader/types.ts'
 import { button } from './auth-helpers.ts'
-import { article, edit, entry, form, life, money, snapshot, test, tree } from './editor-library.ts'
+import { article, book, edit, entry, form, life, money, snapshot, test, tree } from './editor-library.ts'
 import { body, dialog, expression, replace, save, start, tableTab } from './formula-helpers.ts'
 import { bodyFunctionFixture as fixture, exportId, nodeKey, replaceBody, seedLinkedInputs } from './reference-library.ts'
 
@@ -363,3 +363,38 @@ test('未確定の式を残して別の出力を修正し、出力の削除を�
     { key: 'output0001A', kind: 'number', formula: { source: '40 + 2' } },
   ])
 })
+
+for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
+  test(`${engine} の本文関数で一覧の試算が終わってもキャンセルと確定が動かない`, async ({ page, library, playwright }) => {
+    // The library fixture registers a passkey in Chromium. Use the same test account in each engine.
+    const browser = await playwright[engine].launch()
+    try {
+      const tab = await browser.newPage({
+        ignoreHTTPSErrors: true, storageState: await page.context().storageState(), viewport: { width: 1160, height: 920 },
+      })
+      await tab.goto(library.url)
+      await expect(article(tab, book.title)).toHaveAttribute('aria-busy', 'false')
+      await open(tab, fixture())
+      await edit(tab, '基本')
+      const names = output(tab, 'output0002A')
+      await names.dblclick()
+      const cancel = button(dialog(tab), 'キャンセル')
+      const positions = async () => {
+        await cancel.hover()
+        return Promise.all([cancel, confirm(tab)].map(control => control.boundingBox()))
+      }
+      await expression(tab).fill('')
+      await expect(preview(tab)).toHaveText('式を入力してください。')
+      const empty = await positions()
+      await expression(tab).fill(list)
+      await expect(preview(tab).locator('li')).toHaveCount(3)
+      await expect(dialog(tab)).toContainText('すべての出力を確認しました')
+      expect(await positions()).toEqual(empty)
+      await cancel.click()
+      await expect(dialog(tab)).toBeHidden()
+      await expect(names.locator('li')).toHaveCount(3)
+    } finally {
+      await browser.close()
+    }
+  })
+}

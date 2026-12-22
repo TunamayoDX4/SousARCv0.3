@@ -51,7 +51,7 @@ export function FormulaForm({ title, request, body, current, preview, source, se
   }
 
   return <WindowWidget title={title} mode="modal"
-    className="formula-window" onClose={close}>
+    className={request ? 'formula-window' : 'formula-window body-formula-window'} onClose={close}>
     <form className="formula-form" onSubmit={event => {
       event.preventDefault()
       if (!composing.current) submit?.()
