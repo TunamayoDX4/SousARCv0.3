@@ -1,5 +1,24 @@
 # Orca Run 台帳
 
+<a id="document-export"></a>
+## 文書の一括出力（2026年12月22日）
+
+Run `run_8daac8225266` で6件のローカル子 Worktree を使用。全件 `input_accepted` と完了報告を確認した。起動時のエージェントは指定・実効とも `codex`、モデルと推論強度は両方とも既定値（`null`）。Worker 一覧で全件 `codex/gpt-6.3-astra` を確認し、推論強度の実効値は未確認。
+
+- a・b・c は[共通仕様](document-export.md)と型を定めた `d88382fc6e3b487ff38f2a37f7a261e59036a62b` から開始。
+- f は権限と外部入口を統合した `3cc2fbb150b5ae1b7eb824cd51625de37440f401`、d・e は SSDF と一括処理を統合した `cf01593a322578d1529d60de3c10c7c17e4e5d95` から開始。
+
+| 担当 | 子 Worktree | Task ／ Dispatch | 受入コミット | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| SSDFの選択範囲別の解決と閲覧用レンダリング | `batch-8daa-a` | `task_f74efa216c49` ／ `ctx_dc7ae6e893ec` | `c451bbca084c77d3731787d74f618ccc7862a26c` | `e9e0076efb5c542b42fb2cc5b5849bdc55bf531a` |
+| 権威サーバー設定とPAT・OAuthの一括取得権限 | `batch-8daa-b` | `task_599cbfdf4189` ／ `ctx_01beeccfa4c9` | `317e2cbfe737616742d39d37504db75a88d44c2d` | `3cc2fbb150b5ae1b7eb824cd51625de37440f401` |
+| 権威側の一括処理とZIP出力・再照合 | `batch-8daa-c` | `task_f407247bf569` ／ `ctx_81fe8014f757` | `3cd9db448e4830fdc28c801f9dadbb8d19802d79` | `cf01593a322578d1529d60de3c10c7c17e4e5d95` |
+| REST・MCP単独読取りの解決済み既定と節・ノードの展開 | `batch-8daa-d` | `task_6348889f72c3` ／ `ctx_48d531cd7f72` | `88715e21e6ac5bc8c5e2127167be30f8faa7789b` | `5c96ff4274b8172094f03654d48cfddab47ed295` |
+| WebのMarkdown一括出力画面と選択・ダウンロード | `batch-8daa-e` | `task_ca59536f6ce3` ／ `ctx_644bda634e8a` | `adb60db7444867cf84e9c34cf3f77763620005bd` | `398a441cd32ff24dd930e227f035cc3f35b5a5f7` |
+| PATの権限切替、連携表示、HTTPとMCPの検証画面 | `batch-8daa-f` | `task_1fdad1c3c2ce` ／ `ctx_a1167d620f02` | `064ed3e0d58a5d9e42b0f720b8d28fca56bea1fa` | `8ace07618ab68188a53ac10970a29c2303d57e4f` |
+
+親で配信サーバーの一括取得と再照合、Web の中継、OpenAPI、入力検査、画面の接続、経路を横断する試験を担当。子単独で未接続だった HTTP 検証用のスキーマも含め、`525f9364563bfbba8da5b04d42429262d9f9519a` で[統合試験](verification.md#document-export)を実施した。
+
 <a id="body-functions-audit"></a>
 ## 本文関数の実機検証と修正（2026年12月22日）
 

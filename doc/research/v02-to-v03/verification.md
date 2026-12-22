@@ -2,6 +2,10 @@
 
 [調査の入口](README.md) ・ [分野別の差分](inventory.md) ・ [製品向けの受入例](functions.md#受入例の提案)
 
+## 文書の一括出力の実装後
+
+2026年12月22日、[F の統合試験](../../implement/verification.md#document-export)で Web の ZIP、REST、MCP を確認した。閲覧用の本文は既定で解決し、原文指定では依存先を取得しない。下記の `82f232a` 以前の「原文が既定」「一括出力が未実装」は当時の結果。[現行の形式と制限](../../implement/document-export.md)
+
 ## 本文関数実装後の再照合
 
 2026年12月22日、v0.3 `82f232a` で[6段階の計画](remaining.md#ここまでの実装状況)を再確認した。前回の「段落に関数を置けない」という結果は v13 時点の記録。現在は [WYSIWYG での挿入](../../../web/src/editor/bodyFunctions.ts#L29)と [v14 の保存検査](../../../crates/ssdf/src/document/body_function.rs#L75)があり、本文で直接計算できる。

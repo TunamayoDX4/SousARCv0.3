@@ -1,5 +1,24 @@
 # Web版の検証結果
 
+<a id="document-export"></a>
+## 文書の一括出力と閲覧形式の既定値（2026年12月22日）
+
+[操作と出力形式](document-export.md) ・ [Orca の分担と取込版](orca.md#document-export) ・ [REST と MCP の例](external-api.md#文書の一括取得)
+
+統合版 `525f9364563bfbba8da5b04d42429262d9f9519a` を専用ディレクトリに `cargo xtask dev-build --dest` で作成し、両サーバーと Web の署名・版を `cargo xtask verify --dest` で確認した。既存の開発環境は更新していない。
+
+| 確認したこと | 結果 |
+| --- | --- |
+| [閲覧と構造取得](../../crates/content/src/external/resolution.rs#L8) | 文書・節・ノードに解決済みの既定を適用。原文指定と存在しない選択は依存文書の取得0件。[節外の計算入力・画像の出所・現在地の更新条件](../../crates/content/src/external/tests/resolution/selection.rs#L44)も照合した |
+| [Web の ZIP](../../web/tests/e2e/document-export.spec.ts#L59) | Chromium・Firefox・WebKit で保存した ZIP を開き、CRC・ファイル名・順序・版・本文・原文 JSON を確認。未保存の子ページ、キャンセル、参照切れ、設定無効時のメニューも試験した |
+| [REST と MCP](../../web/tests/e2e/external-api.spec.ts#L1252) | 同じ PAT の許可を切り替え、単独取得と一括取得の Markdown が一致。文中に72、依存セルに73。輸出を外すと通常は診断、厳格指定は文書を返さず HTTP 422 または MCP のツールエラーになった |
+| [権限と再照合](../../crates/documents/src/external/tests/exports.rs#L423) | 権限外の対象、処理中の改版・失効、同一利用者の重複実行を検査。配信側の応答準備後にも世代を再確認。サーバー全体の無効化と [PAT ごとの許可・解除](../../web/tests/e2e/batch-export-permissions.spec.ts#L8)はどちらも単独読取りを維持した |
+
+- `cargo test --workspace --locked --no-fail-fast -- --test-threads=3` は **964件成功**。通常対象外の16件のうち、PostgreSQL 専用11件は各試験に空の DB を用意して全件成功。残りは辞書・性能測定3件、S3 互換環境1件、ほかの試験から起動する補助プロセス1件。SSDF の全機能有効時も245件成功。整形検査、変更対象の Clippy、`cargo xtask test-wasm` での保存往復も成功した。
+- Web は型検査と **単体779件成功**。通し試験は Fjall と PostgreSQL で各77件、**合計154件成功**。各 DB で一括出力画面6件、PAT 権限画面1件、外部 API 18件、API 検証画面19件、MCP 4件、閲覧5件、画像6件、連携7件、メール設定2件、復元用転送9件を確認した。
+- 試験用コピーでは一時ファイルの置き場をメモリ上に移し、テスト用のビルドと証明書には実リポジトリを指定した。公開 HTTPS の CLI 試験2件はコピー先で Cargo の `xtask` 設定を読めなかったため、元のリポジトリから再実行して成功した。重複実行は件数に含めていない。
+- `graphify update .` の結果は13,374ノード、37,019辺。変更した Rust・TypeScript・TSX 106ファイルを収録し、以前の収録ファイルの脱落と接続先のない辺は0件。パッケージを持たないルートの `Cargo.toml` は基点と同じく0ノードの警告が出た。
+
 <a id="body-functions-audit"></a>
 ## 本文関数の実機検証と修正（2026年12月22日）
 
