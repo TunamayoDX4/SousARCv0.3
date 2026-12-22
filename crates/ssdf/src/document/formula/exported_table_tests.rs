@@ -34,7 +34,7 @@ fn age((run, key): &mut (Run<'_>, NodeKey)) -> Rc<str> {
   let spec = parser::Lookup {
     axis: Axis::Row,
     relative: false,
-    prefix: false,
+    mode: parser::MatchMode::Exact,
     unique: true,
   };
   let query = run.tables[key]

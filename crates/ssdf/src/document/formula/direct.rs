@@ -78,15 +78,7 @@ impl<'a> Run<'a> {
       self.metrics.candidates += 1;
       let text =
         self.dependency(slot, depth)?.text(&mut self.budget)?;
-      self
-        .budget
-        .step(1 + text.len().min(q.term.len()) / 64)?;
-      let matches = if q.prefix {
-        text.starts_with(q.term.as_ref())
-      } else {
-        text == q.term
-      };
-      if matches {
+      if q.matcher.matches(&text, &mut self.budget)? {
         if found.replace(pos).is_some() {
           return Err("検索に一致する位置が複数あります");
         }

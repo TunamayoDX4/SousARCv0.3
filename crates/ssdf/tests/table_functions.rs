@@ -143,7 +143,7 @@ fn table_syntax_checks_even_branches_that_will_not_be_taken() {
   for bad in [
     r#"lookup_row(self, 1, 24, 0).text()"#,
     r#"lookup_column(self, 0, "x", 1)"#,
-    r#"lookup_row(self, 0, "x", 1, "regex").number()"#,
+    r#"lookup_row(self, 0, "x", 1, "regexp").number()"#,
     r#"lookup_row(self, 0, "x", 1, "exact", "last").inner()"#,
     r#"lookup_row(self, offset(1), "x", 1).number()"#,
     r#"lookup_row(self, 1, "x", offset("年齢")).text()"#,

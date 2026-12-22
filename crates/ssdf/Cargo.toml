@@ -18,6 +18,7 @@ required-features = ["formula-metrics"]
 anyhow.workspace = true
 base64 = "0.22"
 comrak = { version = "~1.2", default-features = false }
+regex = "1"
 rmp = "0.8"
 rmp-serde.workspace = true
 serde.workspace = true

@@ -1,7 +1,8 @@
 //! Version 2 adds two kinds of scans. Table and region expressions are
 //! syntax for these operations, never unbounded values on the operand stack.
 use super::{
-  Area, Axis, Issue, Kind, Lookup, Op, Parser, Result, Stat,
+  Area, Axis, Issue, Kind, Lookup, MatchMode, Op, Parser,
+  Result, Stat, TableRef,
 };
 
 impl Parser<'_> {
@@ -80,6 +81,41 @@ impl Parser<'_> {
     Ok(Kind::Blocks)
   }
 
+  // Resolve to an ordinary numeric coordinate, but only inside a column
+  // lookup. Plain text coordinates keep their existing header semantics.
+  fn lookup_position(
+    &mut self,
+    table: TableRef,
+    axis: Axis,
+  ) -> Result<()> {
+    self.peek();
+    if axis != Axis::Column
+      || !self.rest().starts_with("row_name")
+    {
+      return self.coordinate(true);
+    }
+    self.nested_call(|p| {
+      let start = p.pos;
+      if p.name()? != "row_name" {
+        return Err(Issue::new(
+          start,
+          p.pos,
+          "行名は row_name で指定してください",
+        ));
+      }
+      p.expect('(')?;
+      if p.nested(0)? != Kind::Text {
+        return Err(Issue::new(
+          start,
+          p.pos,
+          "行名には文字列が必要です",
+        ));
+      }
+      p.expect(')')?;
+      p.emit(start, Op::RowName(table))
+    })
+  }
+
   pub(super) fn lookup(
     &mut self,
     start: usize,
@@ -99,7 +135,7 @@ impl Parser<'_> {
     self.expect('(')?;
     let table = self.table()?;
     self.expect(',')?;
-    self.coordinate(true)?;
+    self.lookup_position(table, axis)?;
     self.expect(',')?;
     self.peek();
     let at = self.pos;
@@ -128,23 +164,25 @@ impl Parser<'_> {
         p.expect(')')
       })?;
     } else {
-      self.coordinate(true)?;
+      self.lookup_position(table, axis)?;
     }
-    let prefix = self.option(
-      "exact",
-      "prefix",
-      "照合方法は \"exact\" または \"prefix\" です",
+    let mode = self.option(
+      &[
+        ("exact", MatchMode::Exact),
+        ("prefix", MatchMode::Prefix),
+        ("regex", MatchMode::Regex),
+      ],
+      r#"照合方法は "exact"、"prefix" または "regex" です"#,
     )?;
     let unique = self.option(
-      "first",
-      "unique",
-      "重複時の扱いは \"first\" または \"unique\" です",
+      &[("first", false), ("unique", true)],
+      r#"重複時の扱いは "first" または "unique" です"#,
     )?;
     let kind = self.extraction()?;
     let spec = Lookup {
       axis,
       relative,
-      prefix,
+      mode,
       unique,
     };
     self.emit(
@@ -159,25 +197,22 @@ impl Parser<'_> {
     Ok(kind)
   }
 
-  fn option(
+  fn option<T: Copy>(
     &mut self,
-    default: &str,
-    alternate: &str,
+    choices: &[(&str, T)],
     message: &'static str,
-  ) -> Result<bool> {
+  ) -> Result<T> {
     if !self.take(',') {
-      return Ok(false);
+      return Ok(choices[0].1);
     }
     self.peek();
     let start = self.pos;
     let value = self.string()?;
-    if value == default {
-      Ok(false)
-    } else if value == alternate {
-      Ok(true)
-    } else {
-      Err(Issue::new(start, self.pos, message))
-    }
+    choices
+      .iter()
+      .find(|(name, _)| value == *name)
+      .map(|(_, mode)| *mode)
+      .ok_or_else(|| Issue::new(start, self.pos, message))
   }
 
   // Only this one lookup can take the miss branch. An error in an

@@ -1,8 +1,77 @@
 //! Incremental indexes over the successfully read prefix of each search line.
-use super::{Axis, Check, NodeKey, Run, Search, Slot};
-use std::collections::HashMap;
+use super::{
+  Axis, Budget, Check, NodeKey, Run, Search, Slot,
+  parser::MatchMode,
+};
+use std::{collections::HashMap, rc::Rc};
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
 mod trie;
+
+// Limit both compilation attempts (including failures) and all candidate
+// bytes in a snapshot. The normal step budget also covers empty candidates.
+const MAX_REGEX_BUILDS: usize = 64;
+const MAX_REGEX_BYTES: usize = 1024 * 1024;
+
+pub(super) enum Matcher {
+  Literal { term: Rc<str>, prefix: bool },
+  Regex(regex::Regex),
+}
+
+impl Matcher {
+  pub fn new(
+    mode: MatchMode,
+    term: Rc<str>,
+    budget: &mut Budget,
+  ) -> Check<Self> {
+    if mode != MatchMode::Regex {
+      return Ok(Self::Literal {
+        term,
+        prefix: mode == MatchMode::Prefix,
+      });
+    }
+    if term.chars().nth(1024).is_some() {
+      return Err("正規表現は1,024文字以内にしてください");
+    }
+    if budget.regex_builds >= MAX_REGEX_BUILDS {
+      return Err("正規表現のコンパイル回数が上限を超えました");
+    }
+    budget.regex_builds += 1;
+    regex::RegexBuilder::new(&term)
+      .nest_limit(32)
+      .size_limit(1024 * 1024)
+      .dfa_size_limit(1024 * 1024)
+      .build()
+      .map(Self::Regex)
+      .map_err(|_| "正規表現が不正か、複雑すぎます")
+  }
+
+  pub fn matches(
+    &self,
+    text: &str,
+    budget: &mut Budget,
+  ) -> Check<bool> {
+    match self {
+      Self::Literal { term, prefix } => {
+        budget.step(1 + text.len().min(term.len()) / 64)?;
+        Ok(if *prefix {
+          text.starts_with(term.as_ref())
+        } else {
+          text == term.as_ref()
+        })
+      }
+      Self::Regex(regex) => {
+        if text.len() > MAX_REGEX_BYTES - budget.regex_bytes {
+          return Err("正規表現の走査量が上限を超えました");
+        }
+        budget.regex_bytes += text.len();
+        budget.step(1 + text.len() / 64)?;
+        Ok(regex.is_match(text))
+      }
+    }
+  }
+}
 
 #[derive(Default)]
 pub(super) struct Indexes {
@@ -60,11 +129,20 @@ impl<'a> Run<'a> {
     let key = (q.table, q.axis, q.find);
     let count = self.tables[&q.table].count(q.axis);
     self.budget.step(1)?;
-    let line = self.lookups.lines.entry(key).or_default();
-    let mut found =
-      line.trie.find(&q.term, q.prefix, &mut self.budget)?;
-    let mut pos = line.next;
-    let mut usage = line.usage;
+    // Regex searches always start at the first position. They must not
+    // advance or reuse a literal index, even during a nested read.
+    let indexed = matches!(q.matcher, Matcher::Literal { .. });
+    let (mut found, mut pos, mut usage) = match &q.matcher {
+      Matcher::Literal { term, prefix } => {
+        let line = self.lookups.lines.entry(key).or_default();
+        (
+          line.trie.find(term, *prefix, &mut self.budget)?,
+          line.next,
+          line.usage,
+        )
+      }
+      Matcher::Regex(_) => (Matches::default(), 0, 0),
+    };
 
     // A previous query may have gone further than this one needs.
     let stop = found.stop(q.unique);
@@ -73,7 +151,7 @@ impl<'a> Run<'a> {
       depth,
     )?;
     #[cfg(any(test, feature = "formula-metrics"))]
-    if stop.is_some() || pos == count {
+    if indexed && (stop.is_some() || pos == count) {
       self.metrics.lookup_hits += 1;
     }
 
@@ -100,22 +178,16 @@ impl<'a> Run<'a> {
       }
       let text = value.text(&mut self.budget)?;
       let hit = Hit { pos, usage };
-      self
-        .budget
-        .step(1 + text.len().min(q.term.len()) / 64)?;
-      let matches = if q.prefix {
-        text.starts_with(q.term.as_ref())
-      } else {
-        text == q.term
-      };
-      if matches {
+      if q.matcher.matches(&text, &mut self.budget)? {
         found.record(hit, end);
       }
-      let line = self.lookups.lines.get_mut(&key).unwrap();
-      debug_assert_eq!(line.next, pos);
-      line.trie.insert(text, hit, end, &mut self.budget)?;
-      line.next = end;
-      line.usage = usage;
+      if indexed {
+        let line = self.lookups.lines.get_mut(&key).unwrap();
+        debug_assert_eq!(line.next, pos);
+        line.trie.insert(text, hit, end, &mut self.budget)?;
+        line.next = end;
+        line.usage = usage;
+      }
       pos = end;
     }
 

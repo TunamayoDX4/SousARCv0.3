@@ -47,11 +47,18 @@ pub(super) enum Stat {
   CountA,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum MatchMode {
+  Exact,
+  Prefix,
+  Regex,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Lookup {
   pub axis: Axis,
   pub relative: bool,
-  pub prefix: bool,
+  pub mode: MatchMode,
   pub unique: bool,
 }
 
@@ -81,6 +88,7 @@ pub(super) enum Op {
   Index(Axis),
   Count(TableRef, Axis),
   Read(Reference, Kind),
+  RowName(TableRef),
   Lookup {
     table: TableRef,
     spec: Lookup,
@@ -116,6 +124,12 @@ impl Program {
       .map(|i| match i.op {
         Op::Selected(_) => 4,
         Op::Result(..) | Op::List(_) => 3,
+        Op::RowName(_) => 4,
+        Op::Lookup { spec, .. }
+          if spec.mode == MatchMode::Regex =>
+        {
+          4
+        }
         Op::Lookup { .. } | Op::Aggregate(..) => 2,
         _ => 1,
       })

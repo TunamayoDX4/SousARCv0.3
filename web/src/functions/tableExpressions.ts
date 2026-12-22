@@ -1,6 +1,6 @@
 import { layoutTableRows } from '../reader/tableGrid.ts'
 import type { TableNode } from '../reader/types.ts'
-import { dataPoint, headerLiteral, stringLiteral, tableExpression, type Access, type Address, type Inputs } from './references.ts'
+import { cellLabel, dataPoint, headerLiteral, stringLiteral, tableExpression, type Access, type Address, type Inputs } from './references.ts'
 
 type Point = { row: number; col: number }
 type Span = { rowspan: number; colspan: number }
@@ -43,10 +43,10 @@ export type Lookup = {
   direction: Axis
   search: string
   result: string
-  searchBy: By
-  resultBy: Address
+  searchBy: By | 'row_name'
+  resultBy: Address | 'row_name'
   term: Argument
-  match: 'exact' | 'prefix'
+  match: 'exact' | 'prefix' | 'regex'
   duplicates: 'first' | 'unique'
   access: Access
   fallback?: Argument
@@ -58,6 +58,23 @@ function argument({ kind, value }: Argument) {
   return value && stringLiteral(value)
 }
 
+// Only the first data column supplies row names. A horizontal merge still
+// identifies one row. Never use a formula's source or a placeholder as a name.
+function rowName(table: PickerTable, index: number) {
+  if (table.header.settings.header_position !== 'first_row') return
+  const owner = table.grid.at(index + 1, 0)
+  if (!owner || owner.rowspan > 1 || owner.cell.type !== 'table_cell') return
+  const name = cellLabel(owner.cell.children, table.inputs)
+  if (!name) return
+  for (const [first] of table.grid.byRow) {
+    if (first?.col !== 0 || first.row === 0 || first === owner || first.cell.type !== 'table_cell') continue
+    const other = cellLabel(first.cell.children, table.inputs)
+    if (other === undefined || other === name) return
+  }
+  const literal = stringLiteral(name)
+  return literal && `row_name(${literal})`
+}
+
 export function lookupExpression(table: PickerTable, options: Lookup): Draft {
   const { direction, search, result, searchBy, resultBy, term, match, duplicates, access, fallback } = options
   const axis = direction === 'row' ? 'column' : 'row'
@@ -66,9 +83,19 @@ export function lookupExpression(table: PickerTable, options: Lookup): Draft {
   const to = coordinate(result, limit)
   if (!search || !result) return {}
   if (from === undefined || to === undefined) return { message: outOfBounds }
-  const key = position(table, axis, from, searchBy)
-  const value = resultBy === 'offset' ? `offset(${to - from})` : position(table, axis, to, resultBy)
-  if (!key || !value) return { message: invalidName }
+  if ((searchBy === 'row_name' || resultBy === 'row_name') && table.target?.col === 0) {
+    return { message: '行名の確認に編集中のセルを含むため、行番号で指定してください。' }
+  }
+  function selector(index: number, by: Lookup['searchBy']) {
+    if (by === 'row_name') return axis === 'row' && rowName(table, index)
+    return position(table, axis, index, by)
+  }
+  const key = selector(from, searchBy)
+  const value = resultBy === 'offset' ? `offset(${to - from})` : selector(to, resultBy)
+  if (!key || !value) {
+    const by = !key ? searchBy : resultBy
+    return { message: by === 'row_name' ? '先頭列で行名を確認できません。空欄・重複・縦結合・関数セルは番号で指定してください。' : invalidName }
+  }
   const needle = argument(term)
   if (!needle) return { message: '検索語を入力するか、空文字を選んでください。' }
   const args = [table.ref, key, needle, value]

@@ -109,6 +109,22 @@ test('formula dialog insertion and picker state', {
     assert.equal(await page.getByRole('textbox', { name: '検索行番号' }).inputValue(), '')
   })
 
+  await t.test('column lookup inserts both row names and an escaped regex', async () => {
+    await click('条件検索')
+    await source.selectOption('people0000A')
+    await select('検索方向').selectOption('column')
+    await click('データ1行目・2列目 (0, 1) 24')
+    await click('データ2行目・2列目 (1, 1) 18')
+    await select('検索行の指定').selectOption('row_name')
+    await select('結果行の指定').selectOption('row_name')
+    await select('照合方法').selectOption('regex')
+    await term.fill(String.raw`^2\d$`)
+    await field.selectText()
+    await click('式に挿入')
+    assert.equal(await field.inputValue(),
+      String.raw`lookup_column(table("people0000A"), row_name("Beryl"), "^2\\d$", row_name("Mica"), "regex").text()`)
+  })
+
   await t.test('a cell chosen as the term survives a change of search table', async () => {
     await click('条件検索')
     await select('検索方向').selectOption('column')

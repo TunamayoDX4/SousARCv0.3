@@ -468,7 +468,7 @@ for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.re
   assert.match(read(`lookup_row(${table}, 0, "Ber", 1, "prefix", "unique").text()`).message, /複数/)
   assert.equal(read(`if_missing(lookup_row(${table}, 0, "Beryl", 1).number(), 1 / 0) + 1`).text, '25')
   assert.equal(read(`lookup_row(${table}, 0, "名前", 1).text()`).kind, 'error')
-  assert.equal(read(`lookup_row(${table}, 0, "Beryl", 1, "regex").text()`).kind, 'error')
+  assert.equal(read(`lookup_row(${table}, 0, "Beryl", 1, "regex").text()`).text, '24')
   for (const mutate of [
     b => { b.schema_version = 11 },
     b => { b.schema_version = 16 },
@@ -538,6 +538,65 @@ for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.re
   assert.throws(write)
   assert.throws(() => validate_draft_body(body))
 }
+{
+  const body = expected('writes/body-functions-body')
+  const people = expected('writes/table-functions-body')['doc-root'].children[0]
+  people.body.rows[2].cols[2].children = [{ type: 'text', key: 'Cell000033A', text: 'Support' }]
+  body['doc-root'].children[2] = people
+  const table = 'table("people0000A")'
+  const first = `lookup_row(${table}, 0, "^(Beryl|Mica)$", offset(1), "regex").text()`
+  const teens = String.raw`lookup_row(${table}, 1, "^1\\d$", offset(-1), "regex").text()`
+  const names = `lookup_column(${table}, row_name("Beryl"), "24", row_name("Mica")).text()`
+  // v0.2 examples in order. The table is local in all three placements.
+  const miss = `lookup_row(${table}, 0, "missing", offset(1)).text()`
+  for (const [source, text, languageVersion] of [
+    [`lookup_row(${table}, 0, "Beryl", offset(1)).text()`, '24', 2],
+    [`lookup_row(${table}, "名前", "Beryl", "年齢").text()`, '24', 2],
+    [`lookup_row(${table}, 2, "Leader", offset(-2)).text()`, 'Beryl', 2],
+    [`lookup_row(${table}, 0, "Beryl", offset(0)).text()`, 'Beryl', 2],
+    [`lookup_row(${table}, 0, "Ber", offset(1), "prefix").text()`, '24', 2],
+    [first, '24', 4], [teens, 'Mica', 4],
+    [`lookup_column(${table}, 0, "24", offset(1)).text()`, '18', 2],
+    [names, '18', 4],
+    [`lookup_column(${table}, 1, "18", offset(-1)).text()`, '24', 2],
+    [`if_missing(${miss}, "未登録")`, '未登録', 2],
+    [`if_missing(${miss}, "")`, '', 2],
+  ]) {
+    for (const key of ['output0000A', 'output0001A', 'totalCell0A']) {
+      assert.deepEqual(preview_function(body, key, source), {
+        languageVersion, results: { [key]: { kind: 'text', text } },
+      })
+    }
+  }
+  const saved = structuredClone(body)
+  const formula = saved['doc-root'].children[3].body.rows[0].cols[0].formula
+  formula.source = names
+  assert.throws(() => validate_draft_body(saved))
+  formula.language_version = 4
+  assert.throws(() => validate_draft_body(saved))
+  saved.schema_version = 15
+  assert.deepEqual(validate_draft_body(saved), saved)
+  assert.equal(evaluate_functions(saved).totalCell0A.text, '18')
+  assert.ok(encode_write('update', { ...expected('writes/body-functions-update'), body: saved }).length)
+  const read = source => preview_function(body, 'totalCell0A', `if_missing(${source}, "none")`).results.totalCell0A
+  const regex = pattern => first.replace('^(Beryl|Mica)$', () => pattern)
+  assert.equal(read(regex('')).text, '24')
+  assert.equal(read(regex('^no$')).text, 'none')
+  assert.match(read(first.replace('"regex"', '"regex", "unique"')).message, /複数/)
+  for (const pattern of ['[', 'あ'.repeat(1025), 'a{10000000}', '('.repeat(33) + 'a' + ')'.repeat(33)]) {
+    assert.match(read(regex(pattern)).message, /正規表現/)
+  }
+  const rows = people.body.rows
+  ;[rows[1], rows[3]] = [rows[3], rows[1]]
+  assert.equal(read(names).text, '18')
+  assert.equal(read(names.replace('"24"', '"Beryl"')).text, 'Mica')
+  assert.match(read(names.replace('Mica', 'lost')).message, /行名/)
+  rows[1].cols[0].children[0].text = 'Beryl'
+  assert.match(read(names).message, /複数/)
+  for (const row of rows.slice(1)) row.cols[0].children[0].text = 'a'.repeat(360_000)
+  assert.match(read(regex('z$')).message, /走査量/)
+}
+
 {
   const body = expected('writes/body-functions-body')
   const values = expected('writes/body-functions-results')

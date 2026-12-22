@@ -795,6 +795,8 @@ impl Value<'_> {
 
 #[derive(Default)]
 struct Budget {
+  regex_builds: usize,
+  regex_bytes: usize,
   steps: usize,
   bytes: usize,
   sizes: HashMap<NodeKey, usize>,
@@ -1148,6 +1150,14 @@ impl<'a> Run<'a> {
       &mut self.budget,
       &mut self.inputs,
     )?;
+    self.search(query, depth)
+  }
+
+  fn search(
+    &mut self,
+    query: Search,
+    depth: &mut usize,
+  ) -> Check<Option<Slot<'a>>> {
     match self.strategy {
       Strategy::Indexed => self.lookup(query, depth),
       #[cfg(any(test, feature = "formula-metrics"))]
@@ -1295,6 +1305,22 @@ impl<'a> Run<'a> {
           .and_then(|cell| {
             self.extract_cell(cell, kind, depth)
           }),
+        Op::RowName(table) => {
+          let Some(Value::Text(name)) = operands.pop() else {
+            unreachable!("typed row name");
+          };
+          let query = select(&self.tables, slot, table)
+            .and_then(|grid| grid.row_name(name))
+            .map_err(at)?;
+          let row = self
+            .search(query, depth)
+            .map_err(at)?
+            .ok_or_else(|| at("一致する行名がありません"))?;
+          Ok(Value::Number(
+            self.tables[&row.table].index(row, Axis::Row)
+              as f64,
+          ))
+        }
         Op::Lookup {
           table,
           spec,

@@ -2,6 +2,7 @@
 //! coordinate without allocating an entry for each covered position.
 use super::{
   Budget, Check, Inputs, Value,
+  lookup::Matcher,
   parser::{Area, Axis, Lookup, Reference, TableRef},
 };
 use crate::document::{
@@ -70,8 +71,7 @@ pub(super) struct Search {
   pub axis: Axis,
   pub find: i64,
   pub result: i64,
-  pub term: Rc<str>,
-  pub prefix: bool,
+  pub matcher: Matcher,
   pub unique: bool,
 }
 
@@ -350,6 +350,28 @@ impl<'a> Grid<'a> {
     )
   }
 
+  // Keep column zero in the data area, including when the outer search
+  // matches the name itself. A rowspan names multiple positions.
+  pub fn row_name(&self, name: Rc<str>) -> Check<Search> {
+    if !self.has_header(Axis::Column) {
+      return Err("行名の指定には先頭行見出しの表が必要です");
+    }
+    if name.is_empty() {
+      return Err("空の行名は使えません");
+    }
+    Ok(Search {
+      table: self.key,
+      axis: Axis::Row,
+      find: 0,
+      result: 0,
+      matcher: Matcher::Literal {
+        term: name,
+        prefix: false,
+      },
+      unique: true,
+    })
+  }
+
   pub fn search(
     &self,
     spec: Lookup,
@@ -378,8 +400,7 @@ impl<'a> Grid<'a> {
       axis: spec.axis,
       find,
       result,
-      term,
-      prefix: spec.prefix,
+      matcher: Matcher::new(spec.mode, term, budget)?,
       unique: spec.unique,
     })
   }

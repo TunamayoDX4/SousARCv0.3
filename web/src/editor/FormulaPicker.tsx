@@ -249,6 +249,12 @@ function LookupPicker({ table, insert, tables, request, tableSelect }: PickerPro
   const label = axis === 'column' ? '列' : '行'
   const limit = axis === 'column' ? table.cols : table.rows
   const names = hasNames(table, axis)
+  const rowNames = direction === 'column' && table.header.settings.header_position === 'first_row'
+  const byRowName = searchBy === 'row_name' || resultBy === 'row_name'
+  const nameCells = useMemo(() => byRowName
+    ? table.grid.byRow.flatMap(([first]) => first?.col === 0 && first.row > 0 ? [first] : [])
+    : [], [table.grid, byRowName])
+  const inputs = useInputs(nameCells)
   const from = coordinate(search, limit), to = coordinate(result, limit)
   function index(slot: SourceSlot) {
     const point = dataPoint(table.header, slot)
@@ -279,14 +285,16 @@ function LookupPicker({ table, insert, tables, request, tableSelect }: PickerPro
       <IndexField label={`結果${label}番号`} value={result} limit={limit} change={result => update({ result })} />
     </div>
     <div className="formula-fields">
-      {names && <label>検索{label}の指定
-        <select value={searchBy} onChange={e => update({ searchBy: e.target.value as By })}>
-          <option value="index">番号</option><option value="name">見出し名</option>
+      {(names || rowNames) && <label>検索{label}の指定
+        <select value={searchBy} onChange={e => update({ searchBy: e.target.value as Lookup['searchBy'] })}>
+          <option value="index">番号</option>{names && <option value="name">見出し名</option>}
+          {rowNames && <option value="row_name">行名（先頭列）</option>}
         </select>
       </label>}
       <label>結果{label}の指定
-        <select value={resultBy} onChange={e => update({ resultBy: e.target.value as Address })}>
+        <select value={resultBy} onChange={e => update({ resultBy: e.target.value as Lookup['resultBy'] })}>
           <option value="index">番号</option>{names && <option value="name">見出し名</option>}
+          {rowNames && <option value="row_name">行名（先頭列）</option>}
           <option value="offset">検索{label}からの差</option>
         </select>
       </label>
@@ -297,6 +305,7 @@ function LookupPicker({ table, insert, tables, request, tableSelect }: PickerPro
       <label>照合方法
         <select value={match} onChange={e => update({ match: e.target.value as Lookup['match'] })}>
           <option value="exact">完全一致</option><option value="prefix">前方一致</option>
+          <option value="regex">正規表現</option>
         </select>
       </label>
       <label>複数一致時
@@ -305,10 +314,11 @@ function LookupPicker({ table, insert, tables, request, tableSelect }: PickerPro
         </select>
       </label>
     </div>
+    {match === 'regex' && <p>検索語に正規表現を1,024文字以内で入力してください。全体に一致させる例　^1[0-9]$</p>}
     <AccessSelect value={access} change={access => update({ access, fallback: undefined })} />
     <ArgumentField label="未一致時の代替" value={fallback} access={access}
       change={fallback => update({ fallback })} clear={() => update({ fallback: undefined })} />
-    <Snippet insert={insert} {...lookupExpression(table, options)} />
+    <Snippet insert={insert} {...lookupExpression(byRowName ? { ...table, inputs } : table, options)} />
   </>
 }
 

@@ -55,6 +55,48 @@ test('lookup keeps empty strings, whitespace and expressions distinct from missi
   }
 })
 
+test('regex escaping and explicit row names keep their separate meanings', () => {
+  const [copy] = fixture()
+  const byName: Lookup = { ...lookup, direction: 'column', searchBy: 'row_name', resultBy: 'row_name', term: text('24') }
+  const source = (options: Partial<Lookup> = {}) => lookupExpression(pickerTable(copy, current), { ...byName, ...options }).expression
+  assert.equal(source(), 'lookup_column(table("people0000A"), row_name("Beryl"), "24", row_name("Mica")).text()')
+  assert.equal(source({ match: 'regex', term: text(String.raw`^2\d$`), duplicates: 'unique', resultBy: 'offset' }),
+    String.raw`lookup_column(table("people0000A"), row_name("Beryl"), "^2\\d$", offset(1), "regex", "unique").text()`)
+  assert.equal(source({ direction: 'row' }), undefined)
+  const rows = copy.body.rows
+  const first = rows[1].cols[0], other = rows[3].cols[0]
+  assert.equal(first.type, 'table_cell')
+  assert.equal(other.type, 'table_cell')
+  other.children = first.children
+  assert.equal(source(), undefined)
+  other.children = []
+  first.children = []
+  assert.equal(source(), undefined)
+  first.children = [{ type: 'text', key: 'row', text: '"月"' }]
+  assert.equal(source({ resultBy: 'index' }), String.raw`lookup_column(table("people0000A"), row_name("\"月\""), "24", 1).text()`)
+  first.rowspan = 2
+  rows[2].cols[0] = { type: 'dummy', count: 1 }
+  assert.equal(source(), undefined)
+})
+
+test('row names require a resolved label and exclude the edited first column', () => {
+  const [copy] = fixture()
+  const picker = pickerTable(copy, current)
+  const cell = picker.grid.at(1, 0)!.cell
+  assert.equal(cell.type, 'table_cell')
+  cell.children = [{ type: 'inline_reference', key: 'row', ref: { kind: 'import', document: 'source', export_id: 'field' } }]
+  const byName: Lookup = { ...lookup, direction: 'column', searchBy: 'row_name', term: text('24') }
+  const source = (text: string, table = picker) => lookupExpression({
+    ...table, inputs: new Map([['row', [{ type: 'text', key: 'name', text }]]]),
+  }, byName).expression
+  assert.equal(lookupExpression(picker, byName).expression, undefined)
+  assert.equal(source('Mica'), undefined)
+  assert.equal(source('Beryl'), 'lookup_column(table("people0000A"), row_name("Beryl"), "24", 1).text()')
+  assert.equal(source('Beryl', pickerTable(copy, {
+    tableKey: copy.header.metadata.key, slot: { row: 3, col: 0, rowspan: 1, colspan: 1 },
+  })), undefined)
+})
+
 test('row names follow first-column headers and only unambiguous headers can name an axis', () => {
   const [copy] = fixture()
   copy.header.settings.header_position = 'first_column'
