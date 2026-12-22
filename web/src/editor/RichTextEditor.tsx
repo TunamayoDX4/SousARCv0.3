@@ -42,6 +42,12 @@ import './richtext.css'
 import './tableHover.css'
 
 const sessions = new Map<string, EditorState>()
+const missingAnchorMessages = {
+  link: 'リンク先の見出しや表が編集中の本文に見つかりません。',
+  source: '参照元が編集中の本文に見つかりません。',
+  insertion: '参照の挿入位置が編集中の本文に見つかりません。',
+  inspection: '保存版の問題箇所が編集中の本文に見つからないか、版が一致しません。最新版と下書きを確認してください。',
+}
 
 export function forgetEditorSession(sessionId: string) {
   sessions.delete(sessionId)
@@ -71,7 +77,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
   const current = useRef({ initialBody, onChange })
   const [editor, setEditor] = useState<{ state: EditorState; view: EditorView; body: EditableBody } | null>(null)
   const handledAnchor = useRef<Props['anchorRequest']>(undefined)
-  const [anchorMissing, setAnchorMissing] = useState<'link' | 'source' | 'insertion' | 'inspection' | false>(false)
+  const [anchorMissing, setAnchorMissing] = useState<keyof typeof missingAnchorMessages | false>(false)
   const [usagesOpen, setUsagesOpen] = useState(false)
   const [reference, setReference] = useState<ReferenceRequest | null>(null)
   const [refresh, setRefresh] = useState(0)
@@ -274,10 +280,8 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
       }} />}
     <EditorContextMenu openFormat={setFormat} openImage={setImage} openTableSettings={setTableSettings} active={active} view={view}
       axisActions={tableAxisActions} headingLinks={headingLinks} />
-    {active && anchorMissing && <div className="editor-clipboard-notice" role="status">{anchorMissing === 'inspection'
-      ? '保存版の問題箇所が編集中の本文に見つからないか、版が一致しません。最新版と下書きを確認してください。'
-      : anchorMissing === 'source' ? '参照元が編集中の本文に見つかりません。'
-        : anchorMissing === 'insertion' ? '参照の挿入位置が編集中の本文に見つかりません。'
-          : 'リンク先の見出しや表が編集中の本文に見つかりません。'}</div>}
+    {active && anchorMissing && <div className="editor-clipboard-notice" role="status">
+      {missingAnchorMessages[anchorMissing]}
+    </div>}
   </div>
 }

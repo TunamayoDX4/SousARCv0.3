@@ -104,7 +104,8 @@ test('v13 inline displays, dependent formulas and trial expressions share checke
   assert.equal(reads, 1)
   assert.ok(checks >= 1)
   await paragraph.getByRole('button', { name: '元を開く' }).click()
-  await expect(page.locator('body')).toHaveAttribute('data-link', JSON.stringify([source, 'report0000A', 'inline0000A']))
+  await expect(page.locator('body')).toHaveAttribute('data-link',
+    JSON.stringify([source, 'report0000A', { target: 'source', returnTo: 'inline0000A' }]))
 
   supplied = JSON.parse(JSON.stringify(supplied).replace('"text":"24"', '"text":"25"'))
   await refresh()
