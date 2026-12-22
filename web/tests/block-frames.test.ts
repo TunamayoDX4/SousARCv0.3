@@ -9,6 +9,7 @@ import { scrollEditorAnchor } from '../src/editor/editorAnchors.ts'
 import { editorInputPlugin } from '../src/editor/editorInput.ts'
 import { frameSpecs } from '../src/editor/frameSpecs.ts'
 import { schema } from '../src/editor/schema.ts'
+import type { AnchorRequest } from '../src/reader/tabs.ts'
 
 const n = schema.nodes
 const key = (value: number) => Buffer.from([0, 0, 0, 0, 0, 0, 0, value]).toString('base64url')
@@ -232,6 +233,79 @@ test('anchor reveal opens only the ancestors of a heading or table and preserves
   assert.ok(e.state.selection.eq(selection))
 })
 
+test('a converted heading keeps its key as a source paragraph but loses its ordinary link until Undo', () => {
+  const anchor = key(2)
+  const e = editor(n.collapse.create(null, n.section.create({ anchor }, n.heading.create())))
+  assert.equal(revealEditorAnchor(e.view, anchor), e.at('section'))
+  e.select(e.at('heading') + 1)
+  assert.equal(e.press('Backspace'), true)
+  assert.equal(e.blocks[0].firstChild?.attrs.key, anchor)
+  e.toggle('collapse')
+  e.toggle('root_heading')
+  const { doc, selection } = e.state
+  assert.equal(undoDepth(e.state), 1)
+  assert.equal(revealEditorAnchor(e.view, anchor), undefined)
+  assert.equal(e.expanded('root_heading'), 'false')
+  assert.equal(e.expanded('collapse'), 'false')
+  assert.equal(revealEditorAnchor(e.view, anchor, false, 'source'), e.at('paragraph'))
+  assert.equal(e.expanded('root_heading'), 'true')
+  assert.equal(e.expanded('collapse'), 'true')
+  assert.equal(e.state.doc, doc)
+  assert.ok(e.state.selection.eq(selection))
+  assert.equal(undoDepth(e.state), 1)
+  assert.equal(e.run(undo), true)
+  assert.equal(revealEditorAnchor(e.view, anchor), e.at('section'))
+})
+
+test('anchor kinds limit authored source and insertion positions even during body search', () => {
+  const ref = { kind: 'import', document: '01900123-4567-7000-8000-000000000001',
+    export_id: '01900123-4567-7000-8000-000000000002' }
+  const table = n.table.create({ anchor: key(4) }, n.table_body.create(null, n.table_row.create({ key: key(5) }, [
+    n.table_cell.create({ key: key(6) }, n.inline_reference.create({ key: key(11), ref })),
+    n.table_header.create({ key: key(7) }),
+    n.function_cell.create({ key: key(8), formula: { language_version: 2, source: '1' } }, n.function_value.create()),
+  ])))
+  const e = editor(n.collapse.create({ key: key(12) }, [
+    section(key(2), n.paragraph.create({ key: key(3) }, n.inline_reference.create({ key: key(10), ref })), table),
+    n.block_reference.create({ key: key(9), ref }),
+  ]))
+  const cases: [number, string, AnchorRequest['target'][]][] = [
+    [1, 'root_section', [undefined, 'source']],
+    [2, 'section', [undefined, 'source']],
+    [3, 'paragraph', ['source']],
+    [4, 'table', [undefined, 'source']],
+    [5, 'table_row', []],
+    [6, 'table_cell', ['source']],
+    [7, 'table_header', ['source']],
+    [8, 'function_cell', []],
+    [9, 'block_reference', ['insertion']],
+    [10, 'inline_reference', ['insertion']],
+    [11, 'inline_reference', ['insertion']],
+    [12, 'collapse', []],
+  ]
+  for (const kind of [undefined, 'source', 'insertion'] as const) {
+    for (const [value, type, allowed] of cases) {
+      const matches = allowed.includes(kind)
+      if (e.expanded('collapse') === 'true') e.toggle('collapse')
+      const previous = e.state
+      const pos = revealEditorAnchor(e.view, key(value), true, kind)
+      assert.equal(pos !== undefined, matches, `${kind}: ${type}`)
+      if (matches) {
+        const node = e.state.doc.nodeAt(pos!)!
+        assert.equal(node.type.name, type)
+        assert.equal(node.attrs.anchor ?? node.attrs.key, key(value))
+        assert.equal(e.expanded('collapse'), 'true')
+      } else {
+        assert.equal(e.expanded('collapse'), 'false')
+        assert.equal(e.state, previous)
+      }
+      assert.ok(e.state.selection.eq(previous.selection))
+      assert.equal(e.state.doc, previous.doc)
+      assert.equal(undoDepth(e.state), 0)
+    }
+  }
+})
+
 test('fold positions map through sibling edits and updating a closed frame leaves its body closed', () => {
   const e = editor(p('Before'), n.collapse.create({ key: key(2) }, p('Inside')))
   e.toggle('collapse')
@@ -302,7 +376,7 @@ test('a search hit in an import opens only the folds enclosing that reference bl
   e.toggle('collapse', 1)
   e.toggle('collapse')
   e.toggle('heading')
-  revealEditorAnchor(e.view, key(3), true)
+  revealEditorAnchor(e.view, key(3), true, 'insertion')
   assert.equal(e.expanded('heading'), 'true')
   assert.equal(e.expanded('collapse'), 'true')
   assert.equal(e.expanded('collapse', 1), 'false')

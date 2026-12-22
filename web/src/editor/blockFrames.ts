@@ -4,6 +4,7 @@ import { Plugin, PluginKey, TextSelection, type Command, type EditorState, type 
 import { ReplaceAroundStep } from 'prosemirror-transform'
 import { Decoration, DecorationSet, type EditorView, type NodeViewConstructor } from 'prosemirror-view'
 import { readAnchor } from '../reader/documentLink.ts'
+import type { AnchorRequest } from '../reader/tabs.ts'
 import { boxLabels } from '../reader/types.ts'
 import { afterBlock } from './blockPosition.ts'
 import { validLabel, type FrameOptions } from './formatTypes.ts'
@@ -260,16 +261,23 @@ export function atFoldedHeadingEnd(state: EditorState) {
     frameKey.getState(state)?.closed.has(cursor.before(-1)) === true
 }
 
-export function revealEditorAnchor(view: EditorView, anchor: string, bodySearch = false) {
+function matchesAnchor(node: PMNode, anchor: string, kind: AnchorRequest['target']) {
+  const type = node.type.name
+  if (kind === 'insertion') {
+    return (type === 'block_reference' || type === 'inline_reference') && node.attrs.key === anchor
+  }
+  if (isSection(node) || type === 'table') return node.attrs.anchor === anchor
+  return kind === 'source' && ['paragraph', 'table_header', 'table_cell'].includes(type) && node.attrs.key === anchor
+}
+
+export function revealEditorAnchor(view: EditorView, anchor: string, bodySearch = false, kind?: AnchorRequest['target']) {
   if (!readAnchor('#' + anchor) || view.isDestroyed) return
   const { state } = view
   const folded = frameKey.getState(state)?.closed
   let target: number | undefined
   state.doc.descendants((node, pos) => {
     if (target !== undefined) return false
-    const keyed = ['block_reference', 'inline_reference', 'paragraph', 'table_header', 'table_cell', 'function_cell'].includes(node.type.name)
-    if (keyed ? node.attrs.key === anchor
-      : (isSection(node) || node.type.name === 'table') && node.attrs.anchor === anchor) {
+    if (matchesAnchor(node, anchor, kind)) {
       target = pos
       return false
     }

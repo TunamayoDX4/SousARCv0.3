@@ -12,15 +12,30 @@ export function editorHeadingAnchor(root: HTMLElement, element: Element): string
   return readAnchor('#' + section.getAttribute('data-anchor'))
 }
 
-export function scrollEditorAnchor(surface: HTMLElement, anchor: string, original?: Node | null): 'hidden' | 'missing' | 'scrolled' {
+export function scrollEditorAnchor(surface: HTMLElement, anchor: string, original?: Node | null,
+  kind?: AnchorRequest['target']): 'hidden' | 'missing' | 'scrolled' {
   if (!surface.isConnected || !surface.getClientRects().length) return 'hidden'
   const value = readAnchor('#' + anchor)
-  const target = value && (surface.querySelector(`:is(section.reader-section, .reader-table, .editor-reference > .reference-view)[data-anchor="${value}"]`)
-    ?? (original && original instanceof HTMLElement && surface.contains(original) ? original : null))
+  if (!value) return 'missing'
+  // Prefer the authored node found in the editor state, including source
+  // paragraphs and cells whose keys are not exposed in the editor DOM.
+  const target = original && original instanceof HTMLElement && surface.contains(original) ? original
+    : surface.querySelector(kind === 'insertion'
+      ? `.editor-reference > .reference-view[data-anchor="${value}"]`
+      : `:is(section.reader-section, .reader-table)[data-anchor="${value}"]:not(.editor-reference *)`)
   if (!target) return 'missing'
   if (target.getClientRects?.().length === 0) return 'hidden'
   target.scrollIntoView({ block: 'start', inline: 'nearest' })
   return 'scrolled'
+}
+
+export function followEditorAnchor(surface: HTMLElement, view: EditorView | undefined,
+  request: AnchorRequest): ReturnType<typeof scrollEditorAnchor> {
+  if (!surface.isConnected || !surface.getClientRects().length) return 'hidden'
+  if (!view || view.isDestroyed) return 'missing'
+  const pos = revealEditorAnchor(view, request.anchor, request.bodySearch, request.target)
+  if (pos === undefined) return 'missing'
+  return scrollEditorAnchor(surface, request.anchor, view.nodeDOM(pos), request.target)
 }
 
 // Select the original authored reference or function cell. Rendered reference

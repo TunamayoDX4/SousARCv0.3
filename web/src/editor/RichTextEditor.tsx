@@ -21,12 +21,11 @@ import { confirmFunctionLoss } from './functionClipboard.ts'
 import { cellStartSelection } from './tableCellContent.ts'
 import type { FormatRequest } from './formatActions.ts'
 import { sameClipboardTarget } from './editorClipboard.ts'
-import { revealEditorAnchor } from './blockFrames.ts'
 import { codeBlockView } from './codeBlock'
 import { docToBody } from './adapter.ts'
 import { applyTableDetails, otherTableIds, readTableDetails, type TableSettingsRequest } from './editorMenuTarget.ts'
 import { EditorContextMenu, type HeadingLinkActions } from './EditorContextMenu'
-import { scrollEditorAnchor, selectInspectionAnchor } from './editorAnchors.ts'
+import { followEditorAnchor, selectInspectionAnchor } from './editorAnchors.ts'
 import { ImageEditDialog } from './ImageEditDialog.tsx'
 import type { ImageRequest } from './imageActions.ts'
 import { imageBlockView, inlineImageView, trackDeletedImages } from './imageBlock.ts'
@@ -72,7 +71,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
   const current = useRef({ initialBody, onChange })
   const [editor, setEditor] = useState<{ state: EditorState; view: EditorView; body: EditableBody } | null>(null)
   const handledAnchor = useRef<Props['anchorRequest']>(undefined)
-  const [anchorMissing, setAnchorMissing] = useState<'link' | 'inspection' | false>(false)
+  const [anchorMissing, setAnchorMissing] = useState<'link' | 'source' | 'insertion' | 'inspection' | false>(false)
   const [usagesOpen, setUsagesOpen] = useState(false)
   const [reference, setReference] = useState<ReferenceRequest | null>(null)
   const [refresh, setRefresh] = useState(0)
@@ -196,17 +195,16 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
     if (!active || !anchorRequest || handledAnchor.current === anchorRequest || !surface || view?.isDestroyed) return
     const follow = () => {
       const inspection = anchorRequest.inspection
-      let result: ReturnType<typeof scrollEditorAnchor>
+      let result: ReturnType<typeof followEditorAnchor>
       if (inspection) {
         result = !view || inspection.revision !== savedRevision ? 'missing'
           : selectInspectionAnchor(view, anchorRequest.anchor, inspection)
       } else {
-        const pos = view && revealEditorAnchor(view, anchorRequest.anchor, anchorRequest.bodySearch)
-        result = scrollEditorAnchor(surface, anchorRequest.anchor, pos === undefined ? null : view?.nodeDOM(pos))
+        result = followEditorAnchor(surface, view, anchorRequest)
       }
       if (result === 'hidden') return false
       handledAnchor.current = anchorRequest
-      setAnchorMissing(result === 'missing' && (inspection ? 'inspection' : 'link'))
+      setAnchorMissing(result === 'missing' && (inspection ? 'inspection' : anchorRequest.target ?? 'link'))
       if (result === 'scrolled' && inspection && view && view.editable && !view.composing) {
         if (inspection.kind === 'formula') setFormula(functionTarget(view.state))
         else setReference({ state: view.state, action: 'edit' })
@@ -278,6 +276,8 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
       axisActions={tableAxisActions} headingLinks={headingLinks} />
     {active && anchorMissing && <div className="editor-clipboard-notice" role="status">{anchorMissing === 'inspection'
       ? '保存版の問題箇所が編集中の本文に見つからないか、版が一致しません。最新版と下書きを確認してください。'
-      : 'リンク先の見出し・表・参照が編集中の本文に見つかりません。'}</div>}
+      : anchorMissing === 'source' ? '参照元が編集中の本文に見つかりません。'
+        : anchorMissing === 'insertion' ? '参照の挿入位置が編集中の本文に見つかりません。'
+          : 'リンク先の見出しや表が編集中の本文に見つかりません。'}</div>}
   </div>
 }
