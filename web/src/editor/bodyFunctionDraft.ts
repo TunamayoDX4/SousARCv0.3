@@ -1,4 +1,6 @@
+import type { CellFormula, FunctionOutput } from '../reader/types.ts'
 import { prepareBodyFunction, type BodyRequest } from './bodyFunctions.ts'
+import { trialFormula } from './functionCells.ts'
 import { regionIssue, type BodyFunction } from './functionRegion.ts'
 
 export type BodyDraft = {
@@ -6,6 +8,12 @@ export type BodyDraft = {
   key: string
   source: string
   pending: ReadonlyMap<string, string>
+}
+
+// The editable source stays in draft.source. Only the trial definition
+// changes when a selection is attached, replaced or removed.
+export function withTrialInput(output: FunctionOutput, input: CellFormula['input']): FunctionOutput {
+  return { ...output, kind: input ? 'inline' : 'number', formula: trialFormula(input) }
 }
 
 // Keep unfinished input outside the valid definitions used by the evaluator.
@@ -28,10 +36,11 @@ export function prepareDraft(request: BodyRequest, region: BodyFunction, key: st
   const trialRegion: BodyFunction = unfinished ? {
     ...region, outputs: region.outputs.filter(item => !pending.has(item.key)),
   } : region.type === 'inline_function' && first.kind === 'blocks' ? {
-    ...region, outputs: [{ ...first, kind: 'number', formula: { language_version: 1, source: '0' } }],
+    ...region, outputs: [withTrialInput(first, first.formula.input)],
   } : region
-  const issue = regionIssue(unfinished ? region : trialRegion)
+  let issue = regionIssue(unfinished ? region : trialRegion)
   const trial = prepareBodyFunction(request, trialRegion)
+  if (!trial && !issue) issue = '参照は外部入力を含めて1文書512個までです。'
   // Adding an unnamed output invalidates the region until its name is
   // entered. Input assistance must still use the staged sibling definitions.
   const picker = trial?.body ?? (issue && trialRegion.outputs.length > 1

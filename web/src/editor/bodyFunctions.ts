@@ -3,7 +3,7 @@ import { closeHistory } from 'prosemirror-history'
 import { NodeSelection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
 import type { Evaluation } from '../functions/values.ts'
 import type { FunctionOutput } from '../reader/types.ts'
-import { docToBody } from './adapter.ts'
+import { docToBody, referenceInfo } from './adapter.ts'
 import { dispatchBlockChange } from './blockDeletion.ts'
 import { splitForBlock, replaceBlockWithInline } from './blockPosition.ts'
 import { isRegion, readRegion, regionIssue, type BodyFunction } from './functionRegion.ts'
@@ -45,7 +45,9 @@ export function calculatedOutput(output: FunctionOutput, source: string, preview
   const value = preview.results?.[output.key]
   const language_version = preview.languageVersion
   if (!source.trim() || preview.failed || !language_version || !value || value.kind === 'error') return
-  return { ...output, kind: value.kind, formula: { language_version, source } }
+  const { input } = output.formula
+  if (input && language_version !== 4) return
+  return { ...output, kind: value.kind, formula: { language_version, source, ...(input && { input }) } }
 }
 
 /** Apply to an isolated state first so split text identities and exported ranges are repaired for the trial. */
@@ -68,6 +70,7 @@ export function prepareBodyFunction(request: BodyRequest, region: BodyFunction) 
   } else tr.replaceWith(from, to, node)
   const minimum = region.outputs.some(o => o.formula.language_version === 4) ? 15 : 14
   if (tr.doc.attrs.version < minimum) tr.setDocAttribute('version', minimum)
+  if (referenceInfo(tr.doc).count > 512) return
   tr.setSelection(NodeSelection.create(tr.doc, at))
   return { tr, body: docToBody(state.apply(tr).doc) }
 }

@@ -1,3 +1,4 @@
+import { validFormula } from '../functions/formulaSpec.ts'
 import type { HeaderPosition, InlineNode, RealTableCell, TableCellHandle, TableRow } from './types.ts'
 
 export interface TableSlot<T> {
@@ -138,9 +139,7 @@ export function layoutTableRows<K extends boolean>(rows: readonly TableRow<K>[],
         return false
       }
       if (handle.type === 'function_cell') {
-        const language = handle.formula?.language_version
-        if (!handle.key || (language !== 1 && language !== 2 && language !== 3 && language !== 4) || typeof handle.formula.source !== 'string' ||
-          Object.keys(handle.formula).some(key => !['language_version', 'source'].includes(key)) ||
+        if (!handle.key || !validFormula(handle.formula) ||
           Object.keys(handle).some(key => !['type', 'key', 'rowspan', 'colspan', 'formula'].includes(key))) {
           throw new RangeError('Invalid function cell')
         }

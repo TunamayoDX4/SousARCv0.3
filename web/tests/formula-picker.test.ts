@@ -31,8 +31,17 @@ test('formula dialog insertion and picker state', {
             languageVersion: 1, results: { [key]: { kind: 'number', text: '3' } }
           })
         `
-        if (id.endsWith('/reader/DocumentContent.tsx')) return 'export const FormulaContent = () => null, renderInline = () => null'
-        if (id.endsWith('/references/ReferenceView.tsx')) return 'export const ReferenceView = () => null, useReferences = () => null'
+        if (id.endsWith('/editor/LinkSearch.tsx')) return `
+          import { createElement } from 'react'
+          export const LinkSearch = ({ onSelect }) => createElement('button', {
+            type: 'button', onClick: () => onSelect({ key: '01900123-4567-7000-8000-000000000002' })
+          }, '人物の資料')
+        `
+        if (id.endsWith('/references/sources.ts')) return `
+          export const readReferenceSource = async () => (${JSON.stringify(body)})
+        `
+        if (id.endsWith('/reader/DocumentContent.tsx')) return 'export const DocumentContent = () => null, FormulaContent = () => null, renderInline = () => null'
+        if (id.endsWith('/references/ReferenceView.tsx')) return 'export const ReferenceProvider = () => null, ReferenceView = () => null, useReferences = () => null'
         if (id !== '\0' + entry) return
         return `
           import { createElement } from 'react'
@@ -79,6 +88,26 @@ test('formula dialog insertion and picker state', {
     await click('行番号')
     assert.equal(await field.inputValue(), '1\n+row_index()')
     assert.ok(await confirm.isEnabled())
+  })
+
+  await t.test('selecting an external cell keeps the expression, cancels a re-selection and removes only the input', async () => {
+    await click('外部入力を選ぶ')
+    await select('入力方法').selectOption('retrieve')
+    await click('人物の資料')
+    await select('対象の種類').selectOption('cell')
+    await select('表').selectOption('people0000A')
+    await page.getByRole('button', { name: /^2行 2列/ }).click()
+    await click('この入力を使う')
+    assert.equal(await field.inputValue(), '1\n+2')
+    await click('外部入力を選び直す')
+    assert.equal(await select('対象の種類').inputValue(), 'cell')
+    await page.keyboard.press('Escape')
+    await field.selectText()
+    await click('数値を挿入')
+    assert.equal(await field.inputValue(), 'selected().number()')
+    await click('入力を解除')
+    assert.equal(await field.inputValue(), 'selected().number()')
+    assert.ok(await page.getByRole('button', { name: '外部入力を選ぶ' }).isVisible())
   })
 
   await t.test('legacy cell references keep numeric access but drop relative addressing', async () => {

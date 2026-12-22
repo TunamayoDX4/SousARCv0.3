@@ -4,15 +4,16 @@ import { functionRegions, problemRange, tablesIn, type Evaluation } from '../fun
 import { FormulaContent } from '../reader/DocumentContent.tsx'
 import type { EditableBody } from '../reader/types.ts'
 import { WindowWidget } from '../widgets/WindowWidget.tsx'
+import { FormulaInput, type InputProps } from './FormulaInput.tsx'
 import { FormulaPicker } from './FormulaPicker.tsx'
 import { outputLabels, referencedNames } from './functionRegion.ts'
 import type { FunctionRequest } from './functionCells.ts'
 import './formulaDialog.css'
 
-export type FormulaActions = { close: () => void; apply: (command: Command) => void }
+export type FormulaActions = Pick<InputProps, 'context'> & { close: () => void; apply: (command: Command) => void }
 
 export function FormulaForm({ title, request, body, current, preview, source, setSource, close, submit,
-  replacing, block = false, children, warning, issue }: {
+  replacing, block = false, children, warning, issue, ...external }: InputProps & {
   title: string; request?: FunctionRequest; body: EditableBody; current: string; preview: Evaluation
   source: string; setSource: (value: string) => void; close: () => void; submit?: () => void
   replacing?: ReactNode; block?: boolean; children: ReactNode; warning?: ReactNode; issue?: string
@@ -73,6 +74,7 @@ export function FormulaForm({ title, request, body, current, preview, source, se
             aria-invalid={!!error} placeholder={request ? '例　cell_offset(0, -1).number() * 2' : '例　1 + 2'}
             onChange={event => setSource(event.target.value)} />
         </label>
+        <FormulaInput key={current} {...external} block={block} blank={!source.trim()} insert={insert} />
         {names.length > 0 && <p className="formula-sample">使用中の出力　{names.join('、')}</p>}
         {request && <div className="formula-shortcuts">
           <span>このセル</span>

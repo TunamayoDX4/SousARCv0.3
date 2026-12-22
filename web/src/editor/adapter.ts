@@ -1,4 +1,5 @@
 import { type Mark, type Node as PMNode } from 'prosemirror-model'
+import { validFormula } from '../functions/formulaSpec.ts'
 import type { BlockNode, EditableBody, HeadingLevel, InlineNode, SectionNode, TableRow } from '../reader/types.ts'
 import { isRegion, readRegion, regionIssue } from './functionRegion.ts'
 import { writableVersion } from '../migration/bodyVersion.ts'
@@ -50,13 +51,13 @@ export function inlineNodes(source: InlineNode<boolean>[], path: readonly Mark[]
   })
 }
 
-function sectionNode(node: SectionNode<true>, root = false) {
+function sectionNode(node: SectionNode<boolean>, root = false) {
   const title = node.heading.title
   const heading = (root ? n.root_heading : n.heading).create({ level: node.heading.level }, title ? schema.text(title) : null)
   return (root ? n.root_section : n.section).create({ anchor: node.anchor }, [heading, ...node.children.map(blockNode)])
 }
 
-function blockNode(node: BlockNode<true>): PMNode {
+export function blockNode(node: BlockNode<boolean>): PMNode {
   switch (node.type) {
     case 'section': return sectionNode(node)
     case 'paragraph': return n.paragraph.create({ key: node.key }, inlineNodes(node.children))
@@ -110,7 +111,7 @@ export function bodyToDoc(body: EditableBody) {
 interface ReferenceInfo {
   positions: ReadonlyMap<string, number>
   count: number
-  minimum: 9 | 11 | 13 | 14
+  minimum: 9 | 11 | 13 | 14 | 15
 }
 const referencesByDoc = new WeakMap<PMNode, ReferenceInfo>()
 
@@ -124,10 +125,19 @@ export function referenceInfo(doc: PMNode): ReferenceInfo {
     minimum: exports?.some(item => item.target.kind === 'result') ? 14 :
       exports?.some(item => partialTarget(item.target)) ? 13 : exports ? 11 : 9 }
   doc.descendants((node, pos) => {
+    // Formula inputs share the reference budget, but only standalone atoms
+    // have a ReferenceView. Their positions must remain separate.
+    if (isRegion(node) || node.type === n.function_cell) {
+      const inputs = isRegion(node) ? readRegion(node).outputs.filter(o => o.formula.input).length :
+        Number(!!node.attrs.formula?.input)
+      info.count += inputs
+      if (inputs) info.minimum = 15
+      return
+    }
     if (node.type !== n.block_reference && node.type !== n.inline_reference) return
     positions.set(node.attrs.key, pos)
     info.count++
-    if (info.minimum === 14) return
+    if (info.minimum >= 14) return
     const ref: Reference = node.attrs.ref
     if (node.type === n.inline_reference ||
         ((ref.kind === 'retrieve' || ref.kind === 'snippet') && partialTarget(ref.target))) info.minimum = 13
@@ -163,7 +173,7 @@ function functionInfo(doc: PMNode): FunctionInfo {
     } else if (node.type === n.function_cell) {
       positions.set(node.attrs.key, pos + 1)
       const language = node.attrs.formula?.language_version
-      if (language !== 1 && language !== 2 && language !== 3 && language !== 4) throw new RangeError('Unsupported formula language')
+      if (!validFormula(node.attrs.formula)) throw new RangeError('Invalid function cell formula')
       if (language === 4) info.minimum = 15
       else if (language === 3 && info.minimum < 14) info.minimum = 14
       else if (language === 2 && info.minimum < 12) info.minimum = 12

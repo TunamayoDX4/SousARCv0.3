@@ -132,7 +132,7 @@ export interface TableHeader { metadata: TableMetadata; settings: TableSettings 
 export type TableCell<K extends boolean = false> = Key<K> & {
   type: 'table_cell'; rowspan?: number; colspan?: number; children: InlineNode<K>[]
 }
-export interface CellFormula { language_version: 1 | 2 | 3 | 4; source: string }
+export interface CellFormula { language_version: 1 | 2 | 3 | 4; source: string; input?: InlineReferenceNode['ref'] }
 export type OutputKind = 'number' | 'text' | 'inline' | 'blocks'
 export type FunctionOutput = { key: string; name?: string; kind: OutputKind; formula: CellFormula }
 export type FunctionRegion = { key: string; name?: string; outputs: FunctionOutput[] }

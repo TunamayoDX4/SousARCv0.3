@@ -5,8 +5,7 @@ import { dropPoint } from 'prosemirror-transform'
 import type { EditorView } from 'prosemirror-view'
 import { resultInlines, type FormulaResults } from '../functions/values.ts'
 import { isRegion, readRegion, resultReferences } from './functionRegion.ts'
-import type { BlockNode } from '../reader/types.ts'
-import { functionPositions, inlineNodes } from './adapter.ts'
+import { blockNode, functionPositions, inlineNodes } from './adapter.ts'
 import { singleCell } from './cellParagraph.ts'
 import { schema } from './schema.ts'
 import { tableIndex } from './tableModel.ts'
@@ -83,14 +82,19 @@ function projectValues(slice: Slice, view: EditorView) {
   if (slice.content.childCount === 1 && slice.content.firstChild?.type === n.function_value) {
     return new Slice(Fragment.fromArray(value(singleCell(view.state.selection)?.slot.cell.attrs.key)), 0, 0)
   }
-  // list_of produces ordinary list items and paragraphs. Do not import display keys.
-  function blocks(children: BlockNode<boolean>[]): PMNode[] {
-    return children.flatMap((block): PMNode[] => {
-      if (block.type === 'paragraph') return [n.paragraph.create(null, inlineNodes(block.children))]
-      if (block.type !== 'list') return []
-      return [(block.ordered ? n.ordered_list : n.bullet_list).create(null,
-        block.children.map(item => n.list_item.create(null, blocks(item.children))))]
-    })
+  // External block values may include whole tables and sections. Preserve
+  // layout while discarding display identities and any executable atoms.
+  function staticValue(node: PMNode): PMNode {
+    if (isRegion(node) || node.type === n.block_reference || node.type === n.inline_reference) {
+      return node.isInline ? schema.text('［参照］') : n.paragraph.create()
+    }
+    if (node.type === n.function_cell) return n.table_cell.create({ ...node.attrs, key: null })
+    if (node.isText) return node
+    const attrs = { ...node.attrs }
+    if ('key' in attrs) attrs.key = null
+    if ('anchor' in attrs) attrs.anchor = null
+    if ('tableId' in attrs) attrs.tableId = null
+    return node.type.create(attrs, node.children.map(staticValue), node.marks)
   }
   function project(fragment: Fragment): Fragment {
     let changed = false
@@ -100,7 +104,8 @@ function projectValues(slice: Slice, view: EditorView) {
         return readRegion(child).outputs.flatMap(({ key }) => {
           if (child.isInline) return value(key)
           const result = results?.[key]
-          return result?.kind === 'blocks' ? blocks(result.children) : [n.paragraph.create(null, value(key))]
+          return result?.kind === 'blocks' ? result.children.map(block => staticValue(blockNode(block))) :
+            [n.paragraph.create(null, value(key))]
         })
       }
       if (child.type === n.function_cell) {

@@ -1,4 +1,5 @@
 import type { Node as PMNode } from 'prosemirror-model'
+import { validFormula } from '../functions/formulaSpec.ts'
 import { readAnchor } from '../reader/documentLink.ts'
 import type { BlockFunction, FunctionOutput, InlineFunction, OutputKind } from '../reader/types.ts'
 
@@ -46,10 +47,8 @@ export function regionIssue(region: BodyFunction) {
       if (names.has(normalized)) return '同じ領域の出力名が重複しています。'
       names.add(normalized)
     }
-    if (!Object.hasOwn(outputLabels, output.kind) || ![1, 2, 3, 4].includes(output.formula?.language_version) ||
-        typeof output.formula.source !== 'string' || !output.formula.source.trim() ||
-        Object.keys(output).some(field => !['name', 'key', 'kind', 'formula'].includes(field)) ||
-        Object.keys(output.formula).some(field => !['language_version', 'source'].includes(field))) return '出力の式を確認してください。'
+    if (!Object.hasOwn(outputLabels, output.kind) || !validFormula(output.formula) ||
+        Object.keys(output).some(field => !['name', 'key', 'kind', 'formula'].includes(field))) return '出力の式を確認してください。'
   }
   return undefined
 }

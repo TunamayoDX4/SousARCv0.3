@@ -6,7 +6,7 @@ import { readReferenceSource } from '../references/sources.ts'
 import type { AnyReferenceNode, Reference, ReferenceTarget, SnippetReference } from '../references/types.ts'
 import { rangeBasis } from '../wasm.ts'
 import { WindowWidget } from '../widgets/WindowWidget.tsx'
-import { referencePositions } from './adapter.ts'
+import { referenceInfo } from './adapter.ts'
 import { LinkSearch } from './LinkSearch.tsx'
 import type { LinkPickerContext } from './linkPicker.ts'
 import { prepareReference, referenceDestination, removeReference, selectedReference, selectionTarget, type ReferenceRequest } from './referenceActions.ts'
@@ -141,9 +141,10 @@ function snippetValid({ target, lines = 24, chars = 360, depth = 6, query = '' }
     && within(depth, 6) && [...query].length <= 256
 }
 
-function InsertForm({ request: { state, action }, body, documentKey, context, apply, close, kind }: Props & { kind: Reference['kind'] }) {
-  const previous = selectedReference(state)
-  const original = action === 'edit' ? previous?.ref : undefined
+/** Both standalone references and formula inputs select from the same
+ * authorized snapshot. A changed range always requires an explicit choice. */
+export function useReferenceSelection(kind: Reference['kind'], original: Reference | undefined,
+  { documentKey, context }: Pick<Props, 'documentKey' | 'context'>) {
   const [document, choose] = useState(original?.document)
   const [local, setLocal] = useState(kind === 'index' && !original?.document)
   const [open, setOpen] = useState(original?.kind === 'index' ? original.open ?? 2 : 2)
@@ -151,8 +152,6 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
   const [target, setTarget] = useState<ReferenceTarget | undefined>(original?.kind === 'retrieve' ? original.target : undefined)
   const [snippet, setSnippet] = useState<SnippetReference>(original?.kind === 'snippet' ? original : { kind: 'snippet', document: '' })
   const [rowMode, setRowMode] = useState(original?.kind === 'snippet' && original.target?.kind === 'row')
-  const [key] = useState(newKey)
-  const [replaceRequested, setReplace] = useState(false)
   const [composing, setComposing] = useState(false)
   const source = useSource(local ? undefined : document)
   const index = useMemo(() => source.body && targetIndex(source.body), [source.body])
@@ -161,18 +160,11 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
   const searching = !local && !document
   const missing = exportId && !definition
   const resolvedTarget = kind === 'import' ? definition?.target : kind === 'retrieve' ? target : undefined
-  const targetValid = !!(index && resolvedTarget && targetBlocks(index, resolvedTarget))
+  const blocks = index && resolvedTarget && targetBlocks(index, resolvedTarget)
+  const targetValid = !!blocks
   const inline = resolvedTarget?.kind === 'result'
     ? !!index && targetValid && selectedOutput(index, resolvedTarget)?.kind !== 'blocks'
-    : resolvedTarget ? inlineTarget(resolvedTarget) : !!original && previous?.type === 'inline_reference'
-  const canReplace = !!referenceDestination(state, true, inline)
-  const replace = !!original || (replaceRequested && canReplace)
-  const destination = referenceDestination(state, replace, inline)
-  const formMismatch = !!original && inline !== (previous?.type === 'inline_reference')
-  const replaced = useMemo(() => {
-    const selection = replace && !original && selectionTarget(state, inline ? 'range' : 'blocks')
-    return selection && targetBlocks(targetIndex(body), selection)
-  }, [state, replace, body, original, inline])
+    : resolvedTarget ? inlineTarget(resolvedTarget) : undefined
 
   // An old basis remains bound to its original selection. Only an explicit
   // choice from the currently authorized source may mint a new basis.
@@ -214,39 +206,8 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
       ref = { ...snippet, document }
     }
   }
-  const count = referencePositions(state.doc)
-  const limit = count.size >= 512 && ![...count.values()].some(pos => destination && pos >= destination.from && pos < destination.to)
-  const signature = JSON.stringify(ref)
-  // Preview the actual prospective document, including the reference at its
-  // intended position. The provider retains the authorized source cache.
-  const prepared = useMemo(() => ref && !formMismatch && !limit ?
-    prepareReference(state, ref, replace, inline) : undefined, [state, signature, formMismatch, limit, replace, inline])
-  const transaction = prepared?.transaction
-  const prospective = prepared?.body ?? body
-  const previewKey = transaction && destination ? transaction.doc.nodeAt(destination.from)?.attrs.key ?? key : key
-  const spec: AnyReferenceNode | undefined = ref && (inline && (ref.kind === 'import' || ref.kind === 'retrieve') ?
-    { type: 'inline_reference', key: previewKey, ref } : { type: 'block_reference', key: previewKey, ref })
-  const previewToken = useMemo(() => ({ signature, prospective, source: source.body, replace, inline }),
-    [signature, prospective, source.body, replace, inline])
-  const [previewStatus, setPreviewStatus] = useState<{ token: typeof previewToken; status: Status }>()
-  const onStatus = useCallback((status: Status) => setPreviewStatus({ token: previewToken, status }), [previewToken])
-  const ready = !!transaction && previewStatus?.token === previewToken && previewStatus.status === 'ready'
-  const [saving, setSaving] = useState(false)
-  const live = useRef<typeof previewToken | undefined>(previewToken)
-  useLayoutEffect(() => {
-    live.current = ready ? previewToken : undefined
-    return () => { live.current = undefined }
-  }, [previewToken, ready])
-  async function confirm() {
-    if (!ready || !transaction || saving) return
-    setSaving(true)
-    const verified = local || await source.verify()
-    if (live.current !== previewToken) { setSaving(false); return }
-    setSaving(false)
-    if (verified) apply(transaction)
-  }
-  return <>
-    <div className="reference-fields">
+  const fields = (
+    <>
       {kind === 'index' && <label>目次の文書<select value={local ? 'local' : 'other'}
         onChange={event => setLocal(event.target.value === 'local')}>
         <option value="local">この文書</option><option value="other">別の文書</option>
@@ -275,7 +236,7 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
           </option>)}
         </select>
       </label> : <p>輸出がありません。原文から直接選ぶには「取寄」を使います。</p>)}
-      {definition && !targetValid && <p role="alert">輸出の範囲が見つかりません。別の輸出を選ぶか、元文書で修復してください。</p>}
+      {kind === 'import' && definition && !targetValid && <p role="alert">輸出の範囲が見つかりません。別の輸出を選ぶか、元文書で修復してください。</p>}
       {index && kind === 'retrieve' && <ReferenceTargetPicker target={target} change={next => {
         setTarget(next)
         setChosenSource(source.body ?? undefined)
@@ -288,6 +249,61 @@ function InsertForm({ request: { state, action }, body, documentKey, context, ap
           {[0, 1, 2, 3, 4, 5, 6].map(level => <option key={level} value={level}>{level || '0（すべて閉じる）'}</option>)}
         </select>
       </label>}
+    </>
+  )
+  return { fields, ref, inline, source, document, local, index, searching, blocks }
+}
+
+function InsertForm({ request: { state, action }, body, documentKey, context, apply, close, kind }: Props & { kind: Reference['kind'] }) {
+  const previous = selectedReference(state)
+  const original = action === 'edit' ? previous?.ref : undefined
+  const selection = useReferenceSelection(kind, original, { documentKey, context })
+  const { fields, ref, source, document, local, index, searching } = selection
+  const inline = selection.inline ?? (!!original && previous?.type === 'inline_reference')
+  const [key] = useState(newKey)
+  const [replaceRequested, setReplace] = useState(false)
+  const canReplace = !!referenceDestination(state, true, inline)
+  const replace = !!original || (replaceRequested && canReplace)
+  const destination = referenceDestination(state, replace, inline)
+  const formMismatch = !!original && inline !== (previous?.type === 'inline_reference')
+  const replaced = useMemo(() => {
+    const selection = replace && !original && selectionTarget(state, inline ? 'range' : 'blocks')
+    return selection && targetBlocks(targetIndex(body), selection)
+  }, [state, replace, body, original, inline])
+  const signature = JSON.stringify(ref)
+  // Preview the actual prospective document, including the reference at its
+  // intended position. The provider retains the authorized source cache.
+  const prepared = useMemo(() => ref && !formMismatch ?
+    prepareReference(state, ref, replace, inline) : undefined, [state, signature, formMismatch, replace, inline])
+  const transaction = prepared?.transaction
+  const limit = !transaction && !formMismatch && !!destination && referenceInfo(state.doc).count >= 512 &&
+    (!replace || !!ref)
+  const prospective = prepared?.body ?? body
+  const previewKey = transaction && destination ? transaction.doc.nodeAt(destination.from)?.attrs.key ?? key : key
+  const spec: AnyReferenceNode | undefined = ref && (inline && (ref.kind === 'import' || ref.kind === 'retrieve') ?
+    { type: 'inline_reference', key: previewKey, ref } : { type: 'block_reference', key: previewKey, ref })
+  const previewToken = useMemo(() => ({ signature, prospective, source: source.body, replace, inline }),
+    [signature, prospective, source.body, replace, inline])
+  const [previewStatus, setPreviewStatus] = useState<{ token: typeof previewToken; status: Status }>()
+  const onStatus = useCallback((status: Status) => setPreviewStatus({ token: previewToken, status }), [previewToken])
+  const ready = !!transaction && previewStatus?.token === previewToken && previewStatus.status === 'ready'
+  const [saving, setSaving] = useState(false)
+  const live = useRef<typeof previewToken | undefined>(previewToken)
+  useLayoutEffect(() => {
+    live.current = ready ? previewToken : undefined
+    return () => { live.current = undefined }
+  }, [previewToken, ready])
+  async function confirm() {
+    if (!ready || !transaction || saving) return
+    setSaving(true)
+    const verified = local || await source.verify()
+    if (live.current !== previewToken) { setSaving(false); return }
+    setSaving(false)
+    if (verified) apply(transaction)
+  }
+  return <>
+    <div className="reference-fields">
+      {fields}
     </div>
     <div className="reference-fields">
       <strong>挿入位置</strong>

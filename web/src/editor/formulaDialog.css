@@ -100,3 +100,6 @@
 }
 .formula-sample { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--green); }
 .formula-form [role="alert"] { color: #ae2c1c; }
+.formula-external { display: grid; gap: .4rem; font-size: .82rem; overflow-wrap: anywhere; }
+.formula-external summary { cursor: pointer; color: var(--green); }
+.formula-external pre { max-height: 8rem; overflow: auto; }

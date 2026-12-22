@@ -263,7 +263,7 @@ export function RichTextEditor({ sessionId, active = true, anchorRequest, onAnch
     {editor && <ReferenceProvider draft body={editor.body} documentKey={documentKey} refresh={refresh} onDocumentLink={onDocumentLink}>
       <ReferenceBlocks {...editor} />
       <FormulaCells {...editor} />
-      {currentFormula && view && <FormulaDialog request={currentFormula} close={() => setFormula(null)}
+      {currentFormula && view && <FormulaDialog context={linkContext} request={currentFormula} close={() => setFormula(null)}
         apply={command => {
           if (active && sameClipboardTarget(view, currentFormula.state) && view.editable && !view.composing) {
             if (!command(view.state, view.dispatch, view)) return

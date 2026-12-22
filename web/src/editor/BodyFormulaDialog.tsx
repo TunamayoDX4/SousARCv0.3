@@ -3,7 +3,7 @@ import { useFormulaResults } from '../functions/useFormulaResults.ts'
 import { FormulaContent } from '../reader/DocumentContent.tsx'
 import type { EditableBody } from '../reader/types.ts'
 import { applyBodyFunction, calculatedOutput, canInsertFunction, placeholderOutput, prepareBodyFunction, type BodyRequest } from './bodyFunctions.ts'
-import { prepareDraft, switchOutput, type BodyDraft } from './bodyFunctionDraft.ts'
+import { prepareDraft, switchOutput, withTrialInput, type BodyDraft } from './bodyFunctionDraft.ts'
 import { FormulaForm, type FormulaActions } from './FormulaForm.tsx'
 import { outputUsages } from './functionClipboard.ts'
 import type { BodyFunction } from './functionRegion.ts'
@@ -30,7 +30,7 @@ function placementLabel({ state: { selection, doc }, original }: BodyRequest, bl
   return '同じ位置に段落を作って挿入'
 }
 
-export function BodyFormulaDialog({ request, body, close, apply }: FormulaActions & {
+export function BodyFormulaDialog({ request, body, close, apply, context }: FormulaActions & {
   request: BodyRequest; body: EditableBody
 }) {
   const { original, state } = request
@@ -88,6 +88,9 @@ export function BodyFormulaDialog({ request, body, close, apply }: FormulaAction
 
   return <FormulaForm title={original ? '本文関数を編集' : '本文関数を挿入'} body={picker ?? body}
     current={key} block={block} preview={preview} source={source} setSource={source => setDraft({ ...draft, source })}
+    context={context} external={output.formula.input} setExternal={(value, initial) => setDraft({
+      ...draft, source: initial ?? source, region: { ...region, outputs: outputs.with(index, withTrialInput(output, value)) },
+    })}
     replacing={replacing && (state.doc.textBetween(state.selection.from, state.selection.to) || '選択範囲')}
     submit={submit} close={close} issue={issue} warning={<>
       {usages.length > 0 && <details>
