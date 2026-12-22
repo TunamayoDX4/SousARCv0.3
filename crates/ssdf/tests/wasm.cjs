@@ -616,4 +616,43 @@ for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.re
   assert.doesNotMatch(JSON.stringify(list), /output0001A|list_of|Beryl.*74/)
 }
 
-console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links, images and SSDF v10–v14 calculations and references')
+
+{
+  const key = '01900123-4567-7000-8000-000000000001'
+  const root = expected('writes/direct-inputs-body')
+  const input = root['doc-root'].children[0].children[1].outputs[0].formula.input
+  const body = expected('writes/body-functions-body')
+  const source = { key: input.document, title: '元データ', version: '1', body }
+  const target = { kind: 'result', region: 'region0000A', output: 'output0000A' }
+  body.metadata = { exports: [{ id: input.export_id, name: '合計', target }] }
+  assert.deepEqual(validate_draft_body(root), root)
+  assert.deepEqual(evaluate_functions(root), expected('writes/direct-inputs-results'))
+  const run = (snapshot, ...preview) => {
+    const calc = ReferenceSession.calculation(key, root, ...preview)
+    assert.deepEqual(calc.step([]).needed, [input.document])
+    const evaluation = calc.step([snapshot]).evaluation
+    calc.free()
+    return evaluation
+  }
+  for (const [age, next] of [['24', '73'], ['25', '74']]) {
+    body['doc-root'].children[2].body.rows[1].cols[1].children[0].children[0].text = age
+    const { results } = run(source)
+    assert.equal(results.output0000A.text, next)
+    assert.equal(results.result0000A.children[0].type, 'strong')
+    assert.equal(results.result0000A.children[0].children[0].text, age)
+    assert.equal(results.output0001A.children[0].type, 'table')
+    const trial = run(source, 'output0000A', 'selected().number() + 1')
+    assert.equal(trial.languageVersion, 4)
+    assert.equal(trial.results.output0000A.text, next)
+  }
+  target.region = 'region0001A'
+  target.output = 'output0002A'
+  assert.match(run(source).results.output0000A.message, /参照の種類/)
+  body.metadata.exports = []
+  assert.match(run(source).results.output0000A.message, /輸出/)
+  for (const result of Object.values(run({ key: input.document }).results)) {
+    assert.equal(result.kind, 'error')
+    assert.match(result.message, /参照先を利用できません/)
+  }
+}
+console.log('WASM verified keyed fixtures, legacy rejection, draft validation, merged tables, links, images and SSDF v10–v15 calculations and references')

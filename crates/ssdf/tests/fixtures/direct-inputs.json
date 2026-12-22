@@ -1,0 +1,42 @@
+{
+  "schema_version": 15,
+  "doc-root": {
+    "type": "section", "anchor": "reader0000A", "heading": { "level": 1, "title": "別ページの計算" },
+    "children": [
+      {
+        "type": "paragraph", "key": "line000000A", "children": [
+          { "type": "text", "key": "label00000A", "text": "加算後は" },
+          { "type": "inline_function", "key": "region0000A", "outputs": [
+            { "key": "output0000A", "kind": "number", "formula": {
+              "language_version": 4, "source": "selected().number() + 1",
+              "input": { "kind": "import", "document": "01900123-4567-7000-8000-000000000002", "export_id": "01900123-4567-7000-8000-000000000003" }
+            } }
+          ] },
+          { "type": "text", "key": "unit000000A", "text": "です。" }
+        ]
+      },
+      {
+        "type": "table",
+        "header": { "metadata": { "key": "scores0000A", "display_name": "入力値" }, "settings": {} },
+        "body": { "rows": [
+          { "type": "table_row", "key": "inputs0000A", "cols": [
+            { "type": "function_cell", "key": "result0000A", "formula": {
+              "language_version": 4, "source": "selected().inner()",
+              "input": { "kind": "retrieve", "document": "01900123-4567-7000-8000-000000000002",
+                "target": { "kind": "cell", "table": "people0000A", "key": "Cell000012A" } }
+            } }
+          ] }
+        ] }
+      },
+      {
+        "type": "block_function", "key": "region0001A", "outputs": [
+          { "key": "output0001A", "kind": "blocks", "formula": {
+            "language_version": 4, "source": "selected().blocks()",
+            "input": { "kind": "retrieve", "document": "01900123-4567-7000-8000-000000000002",
+              "target": { "kind": "table", "key": "people0000A" } }
+          } }
+        ]
+      }
+    ]
+  }
+}

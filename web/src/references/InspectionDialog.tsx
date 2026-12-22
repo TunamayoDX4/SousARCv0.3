@@ -3,7 +3,7 @@ import { WindowWidget } from '../widgets/WindowWidget.tsx'
 import { readerRoutes } from '../reader/api.ts'
 import { ReaderHttpError } from '../reader/http.ts'
 import { readResource } from '../reader/useResource.ts'
-import { confirmInspectionLocation, formulaLocation, referenceHealth, referenceUsages,
+import { confirmInspectionLocation, formulaLocation, referenceHealth, referenceUsages, usageLocation,
   type HealthItem, type HealthPage, type HealthQuery, type InspectionLocation, type OpenInspection,
   type UsageItem, type UsagePage, type UsageQuery } from './inspection.ts'
 import { watchSources } from './observations.ts'
@@ -212,7 +212,7 @@ export function InspectionDialog(props: Props) {
             <div>{item.kind === 'import' ? <>輸入 ・ {exportLabel(item.export_id, options)} <small>{item.export_id}</small></>
               : <>取寄 ・ {targetLabels[item.target_kind]} <small>{item.target_key}</small></>}</div>
             <small>この文書内の該当箇所 {item.document_total}件</small>
-            <LocationActions location={item} open={navigate} label="利用箇所" />
+            <LocationActions location={usageLocation(item)} open={navigate} label="利用箇所" />
           </li>)}
         </ol>
       </> : <>

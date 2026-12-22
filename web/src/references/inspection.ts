@@ -12,7 +12,7 @@ type Listing<Item> = {
   items: Item[]
 }
 
-export type UsageItem = Location & { key: string; document_total: number } & (
+export type UsageItem = Location & { key: string; document_total: number; formula?: boolean } & (
   | { kind: 'import'; export_id: string }
   | { kind: 'retrieve'; target_kind: ReferenceTarget['kind']; target_key: string }
 )
@@ -38,6 +38,10 @@ export function sameInspectionLocation(left: InspectionLocation, right: Inspecti
     left.anchor === right.anchor && left.key === right.key && left.kind === right.kind
 }
 
+export function usageLocation(item: UsageItem): InspectionLocation {
+  return item.formula ? { ...item, kind: 'formula' } : item
+}
+
 export function formulaLocation(item: HealthItem): InspectionLocation | undefined {
   if (!item.source) return
   const { cell, ...location } = item.source
@@ -55,7 +59,7 @@ export async function confirmInspectionLocation(location: InspectionLocation, ed
   signal.throwIfAborted()
   if (info.entry.key !== location.document || (edit && !info.can_update_document)) throw new ReaderHttpError(403)
   const fresh = await recheck()
-  const found = fresh.items.some(item => sameInspectionLocation(item, location)
+  const found = fresh.items.some(item => sameInspectionLocation('category' in item ? item : usageLocation(item), location)
     || ('category' in item && !!item.source && sameInspectionLocation(formulaLocation(item)!, location)))
   if (!found) throw new ReaderHttpError(409)
   signal.throwIfAborted()

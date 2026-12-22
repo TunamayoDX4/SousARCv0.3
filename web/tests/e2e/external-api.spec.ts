@@ -7,7 +7,7 @@ import type { LibraryCommand, LibraryResult } from '../../src/reader/libraryApi.
 import type { DocumentDescriptions, DocumentHeader, EditableBody, Entry, Hit, SaveReceipt, TableCell } from '../../src/reader/types.ts'
 import { account, button, chooseAccountAction, heading, userMenuButton, userOptions } from './auth-helpers.ts'
 import { book, life, money, owner, read, snapshot, test as libraryTest, wire } from './editor-library.ts'
-import { bodyFunctionFixture, displayNumber, expression, replaceBody, seedLinkedInputs, seedReferences, seedTableImport, sourceText } from './reference-library.ts'
+import { bodyFunctionFixture, displayNumber, expression, replaceBody, seedDirectInputs, seedLinkedInputs, seedReferences, seedTableImport, sourceText } from './reference-library.ts'
 
 const api = '/api/v1'
 const external = api + '/external'
@@ -1391,5 +1391,59 @@ test.describe('文書の一括取得', () => {
     expectStatus(await read(raw), 403)
     expect((await mcpRead(selection)).result!.isError).toBe(true)
     expectStatus(await client.get(documentPath(first) + '/export', { headers }), 200)
+  })
+})
+
+test.describe('式への直接入力', () => {
+  test.use({ batchExport: true })
+  test('別文書の出力を再計算し、REST・MCPの単独取得と一括取得、展開検索、入力失効を照合する', async ({ page, client, library }) => {
+    const { source, reader } = await seedDirectInputs(page)
+    const origin = library.url
+    const pat = await json<IssuedToken>(await page.request.post(origin + tokens, {
+      headers: mutationHeaders(origin),
+      data: { name: 'direct-inputs', target: bookTarget, read: true, write: false, batch_export: true },
+    }), 201)
+    const headers = bearer(pat.token)
+    const { handle } = await resolve(client, headers, { key: money.key })
+    const { rpc, call } = mcpCalls(client)
+    type Batch = { documents: { markdown: string; source?: EditableBody; diagnostics: object[] }[] }
+    const readBatch = async (resolution: 'source' | 'resolved') => (await json<Batch>(await client.fetch(batchPath, {
+      method: 'QUERY', headers, data: { handles: [handle], resolution },
+    }))).documents[0]
+    const original = await readBatch('source')
+    expect(original.source).toEqual(reader)
+    expect(original.markdown).not.toContain('Beryllium')
+    for (const query of ['73', '74']) {
+      if (query === '74') {
+        const table = source['doc-root'].children[2]
+        if (table.type !== 'table') throw new Error('人物表')
+        const cell = table.body.rows[1].cols[1] as TableCell<true>
+        const bold = cell.children[0]
+        if (bold.type !== 'strong' || bold.children[0].type !== 'text') throw new Error('年齢')
+        bold.children[0].text = '25'
+        await replaceBody(page, life.key, source)
+      }
+      const single = await client.get(documentPath(handle) + '/export', { headers })
+      expectStatus(single, 200)
+      const row = await readBatch('resolved')
+      expect(row.markdown).toBe(await single.text())
+      expect(row.markdown).toContain('加算後は' + query + 'です。')
+      expect(row.markdown).toContain('Beryllium')
+      const response = await rpc<{ content: { text: string }[] }>(pat.token, 'tools/call', {
+        name: 'get_documents', arguments: { handles: [handle] },
+      })
+      expect(response.result!.content[0].text).toBe(row.markdown)
+      const data = { ...cellSearch, resolution: 'resolved', book: book.key, query }
+      const rest = await json<SearchResult>(await client.fetch(external + '/search', { method: 'QUERY', headers, data }))
+      const mcp = await call<SearchResult>(pat.token, 'search', data)
+      for (const result of [rest, mcp]) {
+        expect(result.node_hits).toContainEqual(expect.objectContaining({ document_key: money.key, node_handle: 'region0000A', snippet: query }))
+      }
+    }
+    await replaceBody(page, life.key, { ...source, metadata: { exports: [] } })
+    const revoked = await readBatch('resolved')
+    expect(revoked.diagnostics).toContainEqual({ node_handle: 'output0000A', issue: 'missing_export' })
+    expect(revoked.markdown).not.toContain('加算後は74です。')
+    expect(revoked.markdown).toContain('Beryllium')
   })
 })

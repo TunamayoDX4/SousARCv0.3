@@ -174,7 +174,13 @@ fn has_inline(block: &Block) -> bool {
 
 fn contains_inputs(block: &Block) -> bool {
   match block {
-    Block::Table { .. } => has_inline(block),
+    Block::Table { body, .. } => has_inline(block) || body.cells().any(|cell| {
+      matches!(cell, super::Cell::Function { formula, .. } if formula.input.is_some())
+    }),
+    Block::Function(region) => region.outputs.iter().any(|o| o.formula.input.is_some()),
+    Block::Paragraph { children, .. } => children.iter().any(|node| {
+      matches!(node, Inline::Function(region) if region.outputs[0].formula.input.is_some())
+    }),
     Block::Section { children, .. }
     | Block::Collapse { children, .. }
     | Block::Box { children, .. }

@@ -89,6 +89,7 @@ pub(super) enum Op {
     fallback: usize,
   },
   Aggregate(TableRef, Area, Stat),
+  Selected(Kind),
   Result(NodeKey, NodeKey, Kind),
   List(TableRef),
   Sign(bool),
@@ -113,6 +114,7 @@ impl Program {
       .instructions
       .iter()
       .map(|i| match i.op {
+        Op::Selected(_) => 4,
         Op::Result(..) | Op::List(_) => 3,
         Op::Lookup { .. } | Op::Aggregate(..) => 2,
         _ => 1,
@@ -456,6 +458,12 @@ impl<'s> Parser<'s> {
       Axis::Column
     };
     let reference = match name {
+      "selected" => {
+        self.expect('(')?;
+        let kind = self.access(true)?;
+        self.emit(start, Op::Selected(kind))?;
+        return Ok(kind);
+      }
       "result" => return self.result(start),
       "list_of" => return self.list_of(start),
       "lookup_row" | "lookup_column" => {
@@ -552,6 +560,10 @@ impl<'s> Parser<'s> {
   }
 
   fn extraction(&mut self) -> Result<Kind> {
+    self.access(false)
+  }
+
+  fn access(&mut self, selected: bool) -> Result<Kind> {
     self.expect(')')?;
     self.expect('.')?;
     let method = self.pos;
@@ -559,11 +571,16 @@ impl<'s> Parser<'s> {
       "number" => Kind::Number,
       "text" => Kind::Text,
       "inner" => Kind::Inline,
+      "blocks" if selected => Kind::Blocks,
       _ => {
         return Err(Issue::new(
           method,
           self.pos,
-          "取り出し方は inner、text、number から選んでください",
+          if selected {
+            "入力には inner、text、number、blocks を指定してください"
+          } else {
+            "取り出し方は inner、text、number から選んでください"
+          },
         ));
       }
     };

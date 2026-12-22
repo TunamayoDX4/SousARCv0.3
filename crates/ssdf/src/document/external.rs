@@ -579,6 +579,15 @@ impl Document {
     &self,
     reserved: &mut HashSet<NodeKey>,
   ) {
+    self.0.root.reserve_image_handles(reserved);
+  }
+}
+
+impl Block {
+  pub(super) fn reserve_image_handles(
+    &self,
+    reserved: &mut HashSet<NodeKey>,
+  ) {
     fn walk(n: Node<'_>, reserved: &mut HashSet<NodeKey>) {
       match n {
         Node::Block(Block::Image(_))
@@ -593,6 +602,6 @@ impl Document {
         }
       }
     }
-    walk(Node::Block(&self.0.root), reserved)
+    walk(Node::Block(self), reserved)
   }
 }

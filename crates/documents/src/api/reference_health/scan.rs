@@ -218,6 +218,11 @@ impl Sites {
       sites.insertions.insert(key, (anchor, kind));
     });
     sites.formulas(root, body);
+    // Input selections share the key of their authored formula. Opening
+    // that site must select the cell or output rather than a reference atom.
+    sites.insertions.retain(|key, _| {
+      !sites.cells.contains_key(&(root, key.clone()))
+    });
     sites
   }
 

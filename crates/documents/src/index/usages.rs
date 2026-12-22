@@ -14,6 +14,8 @@ use uuid::Uuid;
 pub(crate) struct Occurrence {
   pub anchor: String,
   pub key: String,
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub formula: bool,
   #[serde(flatten)]
   pub usage: Usage,
 }
@@ -53,6 +55,12 @@ pub(super) fn append_records(
   body: &Document,
 ) -> Result<()> {
   let mut postings = BTreeMap::<String, Vec<Occurrence>>::new();
+  let mut formulas = std::collections::HashSet::new();
+  if body.schema_version() >= 15 {
+    body.visit_formulas(|_, key| {
+      formulas.insert(key);
+    });
+  }
   body.visit_references(|anchor, key, spec| {
     let (document, usage) = match spec {
       Reference::Import {
@@ -78,10 +86,14 @@ pub(super) fn append_records(
       }
       Reference::Index { .. } | Reference::Snippet(_) => return,
     };
-    postings
-      .entry(document.clone())
-      .or_default()
-      .push(Occurrence { anchor, key, usage });
+    postings.entry(document.clone()).or_default().push(
+      Occurrence {
+        anchor,
+        formula: formulas.contains(&key),
+        key,
+        usage,
+      },
+    );
   });
   for (document, occurrences) in postings {
     out.push((

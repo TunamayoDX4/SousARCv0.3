@@ -1274,6 +1274,44 @@ impl<'a> KeyWalk<'a> {
     }
   }
 
+  fn formula_input(
+    &mut self,
+    key: Option<NodeKey>,
+    formula: &mut formula::Formula,
+  ) -> Result<()> {
+    if let Some(spec) = formula.input.as_deref_mut() {
+      self.references += 1;
+      ensure!(
+        self.references <= 512,
+        "too many SSDF references"
+      );
+      spec.validate()?;
+      self.redirect_selection(key, spec)?;
+    }
+    Ok(())
+  }
+
+  fn redirect_selection(
+    &self,
+    key: Option<NodeKey>,
+    spec: &mut reference::Reference,
+  ) -> Result<()> {
+    if let Some((copies, ranges)) = self.copies {
+      ranges.remap(key, spec, copies)?;
+    }
+    if let (Some(keys), Some(key)) = (self.expired, key)
+      && let reference::Reference::Retrieve {
+        basis: Some(basis),
+        ..
+      } = spec
+      && keys.contains(&String::from(key))
+    {
+      // Range retrievals require a syntactically valid 64-digit basis.
+      *basis = "0".repeat(64);
+    }
+    Ok(())
+  }
+
   fn image(&mut self, image: &mut ImageElement) -> Result<()> {
     if let Some(key) =
       self.images.and_then(|m| m.get(&image.image_key))
@@ -1451,19 +1489,7 @@ impl WalkKeys for Inline {
           },
           "expected inline target"
         );
-        if let Some((copies, ranges)) = walk.copies {
-          ranges.remap(*key, spec, copies)?;
-        }
-        if let (Some(keys), Some(key)) = (walk.expired, *key)
-          && let reference::Reference::Retrieve {
-            basis: Some(basis),
-            ..
-          } = spec
-          && keys.contains(&String::from(key))
-        {
-          // Range retrievals require a syntactically valid 64-digit basis.
-          *basis = "0".repeat(64);
-        }
+        walk.redirect_selection(*key, spec)?;
         (walk.operation)(key, false, &walk.position)
       }
       Self::Text { key, .. } | Self::Code { key, .. } => {
@@ -1551,7 +1577,8 @@ impl WalkKeys for Cell {
         );
         walk.visit(key, false, children)
       }
-      Self::Function { key, .. } => {
+      Self::Function { key, formula, .. } => {
+        walk.formula_input(*key, formula)?;
         walk.visit(key, false, &mut [] as &mut [Self])
       }
       Self::Dummy { .. } => Ok(()),

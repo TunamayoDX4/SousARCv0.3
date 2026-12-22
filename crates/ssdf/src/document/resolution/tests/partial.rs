@@ -1,6 +1,7 @@
 use super::*;
 
 mod body_functions;
+mod inputs;
 mod selection;
 
 fn body(children: Vec<Value>) -> Arc<Document> {

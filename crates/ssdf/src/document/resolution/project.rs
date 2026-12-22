@@ -20,7 +20,7 @@ struct CopyOf {
 // but its image URL must still be authorized against its original key.
 #[derive(Clone, Copy)]
 enum Destination {
-  Formula(NodeKey),
+  Formula(NodeKey, Option<NodeKey>),
   Insertion(Site),
 }
 
@@ -57,7 +57,15 @@ impl Projection {
     }
     if let Some(copy) = self.generated.get(&key) {
       match copy.destination {
-        Destination::Formula(key) => node.key = key.into(),
+        Destination::Formula(key, section) => {
+          node.key = key.into();
+          // Selected headings are displayed inside the formula, not editable
+          // navigation destinations in the importing document.
+          if let Some(anchor) = section {
+            node.anchor = anchor.into();
+            node.field = "body";
+          }
+        }
         Destination::Insertion(site) => {
           node.key = site.key.into();
           node.anchor = site.section.into();
@@ -203,10 +211,6 @@ pub(super) struct Render<'a> {
   active: Vec<&'a [Block]>,
   indexes: HashMap<Uuid, Result<Contents, Issue>>,
   remaining: Budget,
-  // Copy work is monotonic even if an enclosing branch fails. Allow
-  // one output's worth of temporary data (e.g. imports inside excerpts)
-  // in addition to the copies that survive in the result.
-  copies: Budget,
   preview: bool,
   uses_root: bool,
 }
@@ -227,10 +231,58 @@ impl<'a> Render<'a> {
       active: Vec::new(),
       indexes: HashMap::new(),
       remaining: Budget(MAX_BYTES),
-      copies: Budget(2 * MAX_BYTES),
       preview: false,
       uses_root: false,
     }
+  }
+
+  // A selected block is a value, not a new source of local tables or
+  // functions. Expand it in its own projection and rekey it at each use.
+  pub(super) fn selected(
+    session: &'a Resolver,
+    values: &mut inline::Values<'a>,
+    owner: Uuid,
+    key: NodeKey,
+    spec: &Reference,
+  ) -> Result<Vec<Block>, Issue> {
+    let mut render = Self::new(session);
+    mem::swap(&mut render.values, values);
+    let site = Site { key, section: key };
+    let depth = render.values.depth;
+    let result = render.reference(owner, spec, site, None, 1);
+    mem::swap(&mut render.values, values);
+    values.depth = depth;
+    values.uses_root |= render.uses_root;
+    let mut display = result.map_err(|_| Issue::Limit)?;
+    if let Some(d) = render.diagnostics.first() {
+      return Err(d.issue);
+    }
+
+    // Preserve the image's real owner even after the temporary projection
+    // is discarded. Generated keys are local to this projection only.
+    for block in &mut display.blocks {
+      let mut images = HashSet::new();
+      block.reserve_image_handles(&mut images);
+      if images.is_empty() {
+        continue;
+      }
+      block
+        .walk_keys(&mut KeyWalk::new(&mut |handle, _, _| {
+          if let Some(k) = *handle
+            && images.contains(&k)
+            && let Some((doc, original)) = render
+              .projection
+              .generated
+              .get(&k)
+              .and_then(|c| c.source)
+          {
+            *handle = Some(values.image_marker(doc, original));
+          }
+          Ok(())
+        }))
+        .map_err(|_| Issue::Limit)?;
+    }
+    Ok(display.blocks)
   }
 
   #[cfg(test)]
@@ -386,7 +438,7 @@ impl<'a> Render<'a> {
     &mut self,
     context: &Context<'_>,
     display_key: NodeKey,
-    region: Option<NodeKey>,
+    region: Option<(NodeKey, Option<NodeKey>)>,
     read: impl FnOnce(
       &FormulaResults,
       NodeKey,
@@ -396,7 +448,9 @@ impl<'a> Render<'a> {
     let key = self.projection.authored(display_key);
     let results = context.batch.results();
     let value = read(results, key).and_then(|nodes| {
-      if context.site.is_none() || self.copies.charge(&nodes) {
+      if context.site.is_none()
+        || self.values.block_copies.charge(&nodes)
+      {
         Ok(nodes)
       } else {
         Err(Issue::Limit)
@@ -421,7 +475,10 @@ impl<'a> Render<'a> {
       ))]
     });
     let destination = context.site.map_or_else(
-      || Destination::Formula(region.unwrap_or(key)),
+      || {
+        let (key, section) = region.unwrap_or((key, None));
+        Destination::Formula(key, section)
+      },
       Destination::Insertion,
     );
     for node in &mut nodes {
@@ -544,7 +601,7 @@ impl<'a> Render<'a> {
           let output = self.output(
             context,
             region.outputs[0].key.expect("validated output"),
-            region.key,
+            region.key.map(|k| (k, section)),
             inline::formula_value,
             std::convert::identity,
           )?;
@@ -677,7 +734,7 @@ impl<'a> Render<'a> {
             blocks.extend(self.output(
               context,
               output.key.expect("validated output"),
-              region.key,
+              region.key.map(|k| (k, section)),
               |results, key| {
                 if let Some(blocks) =
                   results.displayed_blocks(key)
@@ -775,7 +832,7 @@ impl<'a> Render<'a> {
   ) -> Result<Display> {
     self.values.visits += 1;
     if self.values.visits > MAX_VISITS
-      || self.active.len() >= MAX_DEPTH
+      || self.values.depth >= MAX_DEPTH
       || nesting > MAX_NESTING
     {
       return self.failure(site, Issue::Limit);
@@ -783,6 +840,8 @@ impl<'a> Render<'a> {
     let document = destination(owner, spec);
     self.uses_root |= document == self.session.root;
     let Some(read) = self.session.sources.get(&document) else {
+      // The reference may be inside a block read only by a formula.
+      self.session.request_inline(document);
       return self.failure(site, Issue::Limit);
     };
     let source = match read {
@@ -836,7 +895,7 @@ impl<'a> Render<'a> {
       self.origins.push(origin);
     }
     self.active.push(selection.blocks);
-    self.values.depth = self.active.len();
+    self.values.depth += 1;
     let result = match spec {
       Reference::Index { .. } => self.index(
         document,
@@ -876,7 +935,7 @@ impl<'a> Render<'a> {
       )?,
     };
     self.active.pop();
-    self.values.depth = self.active.len();
+    self.values.depth -= 1;
     let issue = match result {
       Ok(blocks) if !blocks.is_empty() => {
         display.blocks = blocks;
@@ -943,11 +1002,12 @@ impl<'a> Render<'a> {
       self.remaining.0
     };
     let Some(bytes) =
-      Budget(limit.min(self.copies.0)).size(selection)
+      Budget(limit.min(self.values.block_copies.0))
+        .size(selection)
     else {
       return Ok(Err(Issue::Limit));
     };
-    self.copies.0 -= bytes;
+    self.values.block_copies.0 -= bytes;
     let mut blocks = selection.to_vec();
     let context =
       self.prepare(&mut blocks, owner, Some(site), excerpt)?;
@@ -984,13 +1044,14 @@ impl<'a> Render<'a> {
     // Share the authored outline across direct previews and nested lists.
     // Their serialized shapes differ, but every generated key has the
     // same encoded width, so each shape needs measuring only once.
-    let limit = self.remaining.0.min(self.copies.0);
+    let limit =
+      self.remaining.0.min(self.values.block_copies.0);
     // A nested branch's remaining output can be restored if its parent
     // fails. Only cache a rejected outline against a permanent limit.
     let ceiling = if self.active.len() == 1 {
       limit
     } else {
-      MAX_BYTES.min(self.copies.0)
+      MAX_BYTES.min(self.values.block_copies.0)
     };
     let cached =
       self.indexes.entry(document).or_insert_with(|| {
@@ -1044,7 +1105,7 @@ impl<'a> Render<'a> {
     if bytes > limit {
       return Ok(Err(Issue::Limit));
     }
-    self.copies.0 -= bytes;
+    self.values.block_copies.0 -= bytes;
     self.remaining.0 -= bytes;
     Ok(Ok(mem::take(&mut display.blocks)))
   }

@@ -1,7 +1,9 @@
 //! Resolve a value in its original document. This is also the input path for
 //! ordinary cells read by a formula. No host I/O is performed by the evaluator.
 use super::super::{
-  Cell, formula::Evaluation, grid_target, range_target, target,
+  Cell,
+  formula::{self, Evaluation},
+  grid_target, range_target, target,
 };
 use super::*;
 
@@ -44,10 +46,75 @@ pub(super) struct Values<'a> {
   pub depth: usize,
   pub uses_root: bool,
   copies: Budget,
+  pub block_copies: Budget,
   pub images: HashMap<NodeKey, (Uuid, NodeKey)>,
   serial: u64,
   reserved: Option<HashSet<NodeKey>>,
   pub failure: Option<Failure>,
+}
+
+struct Inputs<'a, 'b> {
+  values: &'b mut Values<'a>,
+  owner: Uuid,
+}
+
+impl Inputs<'_, '_> {
+  fn message(&self, issue: Issue) -> &'static str {
+    self
+      .values
+      .failure
+      .map_or(issue.message(), |f| f.message)
+  }
+}
+
+impl formula::Input for Inputs<'_, '_> {
+  fn expand(
+    &mut self,
+    _: NodeKey,
+    nodes: &[Inline],
+  ) -> Result<Vec<Inline>, &'static str> {
+    self.values.failure = None;
+    self
+      .values
+      .expand(self.owner, nodes)
+      .map_err(|e| self.message(e))
+  }
+
+  fn selected(
+    &mut self,
+    key: NodeKey,
+    spec: &Reference,
+    blocks: bool,
+  ) -> Result<formula::Content, &'static str> {
+    self.values.failure = None;
+    if !blocks {
+      return self
+        .values
+        .reference(self.owner, key, spec, 0)
+        .map(|content| formula::Content::Inline(content.nodes))
+        .map_err(|e| self.message(e));
+    }
+    // A block may contain other functions (including a path back to this one).
+    // Keep the same visit, dependency and copy budgets across those boundaries.
+    if self.values.path.contains(&(self.owner, key)) {
+      return Err(Issue::Cycle.message());
+    }
+    if self.values.path.len() + self.values.depth >= MAX_DEPTH {
+      return Err(Issue::Limit.message());
+    }
+    self.values.path.push((self.owner, key));
+    let result = project::Render::selected(
+      self.values.session,
+      self.values,
+      self.owner,
+      key,
+      spec,
+    );
+    self.values.path.pop();
+    result
+      .map(formula::Content::Blocks)
+      .map_err(|e| self.message(e))
+  }
 }
 
 impl<'a> Values<'a> {
@@ -59,6 +126,7 @@ impl<'a> Values<'a> {
       depth: 0,
       uses_root: false,
       copies: Budget(MAX_BYTES * 2),
+      block_copies: Budget(MAX_BYTES * 2),
       images: HashMap::new(),
       serial: u64::MAX,
       reserved: None,
@@ -97,18 +165,12 @@ impl<'a> Values<'a> {
     wanted: Option<&HashSet<NodeKey>>,
   ) -> Result<Evaluation, Issue> {
     let doc = self.source(id)?.document()?;
-    Ok(doc.0.evaluate_linked(
+    Ok(doc.0.evaluate_with(
       preview.or_else(|| self.override_for(id)),
       wanted,
-      &mut |_, nodes| {
-        // Different inputs in one run can fail for different reasons.
-        // Keep the innermost formula's message for this read only.
-        self.failure = None;
-        self.expand(id, nodes).map_err(|issue| {
-          self
-            .failure
-            .map_or(issue.message(), |failure| failure.message)
-        })
+      &mut Inputs {
+        values: self,
+        owner: id,
       },
     ))
   }
@@ -165,31 +227,42 @@ impl<'a> Values<'a> {
         && let Some(key) = image.key
         && !self.images.contains_key(&key)
       {
-        let reserved = self.reserved.get_or_insert_with(|| {
-          let mut handles = HashSet::new();
-          for source in self
-            .session
-            .sources
-            .values()
-            .filter_map(|s| s.as_ref().ok())
-          {
-            if let Ok(doc) = source.document() {
-              doc.reserve_image_handles(&mut handles);
-            }
-          }
-          handles
-        });
-        let marker = loop {
-          let marker = NodeKey(self.serial.to_be_bytes());
-          self.serial -= 1;
-          if !reserved.contains(&marker) {
-            break marker;
-          }
-        };
-        self.images.insert(marker, (id, key));
-        image.key = Some(marker);
+        image.key = Some(self.image_marker(id, key));
       }
     }
+  }
+
+  pub(super) fn image_marker(
+    &mut self,
+    id: Uuid,
+    key: NodeKey,
+  ) -> NodeKey {
+    if self.images.contains_key(&key) {
+      return key;
+    }
+    let reserved = self.reserved.get_or_insert_with(|| {
+      let mut handles = HashSet::new();
+      for source in self
+        .session
+        .sources
+        .values()
+        .filter_map(|s| s.as_ref().ok())
+      {
+        if let Ok(doc) = source.document() {
+          doc.reserve_image_handles(&mut handles);
+        }
+      }
+      handles
+    });
+    let marker = loop {
+      let marker = NodeKey(self.serial.to_be_bytes());
+      self.serial -= 1;
+      if !reserved.contains(&marker) {
+        break marker;
+      }
+    };
+    self.images.insert(marker, (id, key));
+    marker
   }
 
   fn expand(
@@ -379,6 +452,7 @@ pub(super) fn formula_value(
       Issue::MissingTarget,
       Issue::Incompatible,
       Issue::Reselect,
+      Issue::Empty,
       Issue::Limit,
     ]
     .into_iter()

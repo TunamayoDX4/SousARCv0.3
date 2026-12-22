@@ -82,3 +82,17 @@ export async function seedLinkedInputs(page: Page) {
   await replaceBody(page, money.key, reader)
   return { source, reader }
 }
+
+export async function seedDirectInputs(page: Page) {
+  const source = bodyFunctionFixture()
+  source.metadata = { exports: [{
+    id: '01900123-4567-7000-8000-000000000003', name: '合計',
+    target: { kind: 'result', region: 'region0000A', output: 'output0000A' },
+  }] }
+  const reader: EditableBody = JSON.parse(readFileSync(
+    new URL('../../../crates/ssdf/tests/fixtures/direct-inputs.json', import.meta.url), 'utf8')
+    .replaceAll('01900123-4567-7000-8000-000000000002', life.key))
+  await replaceBody(page, life.key, source)
+  await replaceBody(page, money.key, reader)
+  return { source, reader }
+}

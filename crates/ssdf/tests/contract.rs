@@ -1476,6 +1476,10 @@ fn write_wasm_fixtures() {
       include_str!("fixtures/body-functions.json"),
     ),
     (
+      "direct-inputs",
+      include_str!("fixtures/direct-inputs.json"),
+    ),
+    (
       "linked-inputs",
       include_str!("fixtures/linked-inputs.json"),
     ),

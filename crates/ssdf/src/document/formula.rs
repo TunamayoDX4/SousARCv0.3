@@ -1,5 +1,5 @@
 //! Shared cell and body expression language. The serialized document contains
-//! only a language version and the exact source. Results live for one snapshot.
+//! the language version, exact source and optional selection. Results live for one snapshot.
 use super::{
   Block, Body, Cell, Document, Inline, ListItem, NodeKey,
   TableBody, TableHeader,
@@ -7,6 +7,7 @@ use super::{
     FunctionOutput, FunctionRegion, OutputKind as Kind,
   },
   plain_text::inline_text,
+  reference::Reference as Selection,
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -54,6 +55,12 @@ const UNRESOLVED: &str = "文中参照が未解決です";
 pub(super) struct Formula {
   language_version: u8,
   pub(super) source: String,
+  #[serde(
+    default,
+    deserialize_with = "super::deserialize_present",
+    skip_serializing_if = "Option::is_none"
+  )]
+  pub(super) input: Option<Box<Selection>>,
 }
 
 impl Formula {
@@ -110,6 +117,9 @@ impl Formula {
       "formula requires language version {}",
       program.language_version()
     );
+    program
+      .check_input(self.input.as_deref())
+      .map_err(|e| anyhow::anyhow!(e.message))?;
     Ok(program.kind)
   }
 }
@@ -192,8 +202,68 @@ impl Issue {
 }
 
 type Check<T> = std::result::Result<T, &'static str>;
-type Input<'a> =
-  dyn FnMut(NodeKey, &[Inline]) -> Check<Vec<Inline>> + 'a;
+// A run can only read the selection already bound to its cell/output.
+// The host supplies authorized snapshots to the resolver, never to the parser.
+pub(super) trait Input {
+  fn expand(
+    &mut self,
+    key: NodeKey,
+    nodes: &[Inline],
+  ) -> Check<Vec<Inline>>;
+  fn selected(
+    &mut self,
+    key: NodeKey,
+    spec: &Selection,
+    blocks: bool,
+  ) -> Check<Content> {
+    let _ = (key, spec, blocks);
+    Err(UNRESOLVED)
+  }
+}
+
+pub(super) enum Content {
+  Inline(Vec<Inline>),
+  Blocks(Vec<Block>),
+}
+
+impl parser::Program {
+  fn check_input(
+    &self,
+    input: Option<&Selection>,
+  ) -> Result<(), Issue> {
+    let mut used = false;
+    for op in &self.instructions {
+      if let Op::Selected(kind) = op.op {
+        let problem =
+          |message| Issue::new(op.start, op.end, message);
+        match input {
+          Some(Selection::Import { .. }) => {}
+          Some(Selection::Retrieve { target, .. }) => {
+            if target.inline() == (kind == Kind::Blocks) {
+              return Err(problem(
+                "入力の範囲と取り出し方が一致しません",
+              ));
+            }
+          }
+          _ => {
+            return Err(problem(
+              "輸入または取寄を入力に指定してください",
+            ));
+          }
+        }
+        used = true;
+      }
+    }
+    if !used && input.is_some() {
+      return Err(Issue::new(
+        0,
+        0,
+        "selected() を使うか入力を解除してください",
+      ));
+    }
+    Ok(())
+  }
+}
 
 #[derive(Default)]
 struct Sources<'a> {
@@ -319,11 +389,11 @@ impl Body {
 
   // Restrict only the roots. Dependencies still see every table and
   // coordinate of the original document, including other formula cells.
-  pub(super) fn evaluate_linked(
+  pub(super) fn evaluate_with(
     &self,
     preview: Option<(NodeKey, &str)>,
     wanted: Option<&HashSet<NodeKey>>,
-    input: &mut Input<'_>,
+    input: &mut dyn Input,
   ) -> Evaluation {
     let (mut run, targets) = Run::new(self, preview);
     run.inputs.resolve = Some(input);
@@ -334,9 +404,30 @@ impl Body {
     &self,
     preview: Option<(NodeKey, &str)>,
   ) -> Evaluation {
-    self.evaluate_linked(preview, None, &mut |_, _| {
-      Err(UNRESOLVED)
-    })
+    let (mut run, targets) = Run::new(self, preview);
+    run.calculate(targets, None)
+  }
+
+  #[cfg(test)]
+  fn evaluate_linked(
+    &self,
+    preview: Option<(NodeKey, &str)>,
+    wanted: Option<&HashSet<NodeKey>>,
+    input: &mut impl FnMut(NodeKey, &[Inline]) -> Check<Vec<Inline>>,
+  ) -> Evaluation {
+    struct Cells<F>(F);
+    impl<F: FnMut(NodeKey, &[Inline]) -> Check<Vec<Inline>>>
+      Input for Cells<F>
+    {
+      fn expand(
+        &mut self,
+        key: NodeKey,
+        nodes: &[Inline],
+      ) -> Check<Vec<Inline>> {
+        self.0(key, nodes)
+      }
+    }
+    self.evaluate_with(preview, wanted, &mut Cells(input))
   }
 }
 
@@ -501,7 +592,7 @@ impl AsRef<[Inline]> for Inlines<'_> {
 
 #[derive(Default)]
 struct Inputs<'a> {
-  resolve: Option<&'a mut Input<'a>>,
+  resolve: Option<&'a mut dyn Input>,
   cache: HashMap<NodeKey, Check<Inlines<'a>>>,
 }
 
@@ -519,7 +610,9 @@ impl<'a> Inputs<'a> {
         .any(|node| matches!(node, Inline::Reference { .. }))
       {
         let input = self.resolve.as_mut().ok_or(UNRESOLVED)?;
-        Ok(Inlines::Expanded(input(key, children)?.into()))
+        Ok(Inlines::Expanded(
+          input.expand(key, children)?.into(),
+        ))
       } else {
         Ok(Inlines::Source(children))
       }
@@ -534,6 +627,7 @@ enum Value<'a> {
   Text(Rc<str>),
   Inline(NodeKey, Inlines<'a>),
   PlainInline(Rc<str>),
+  Blocks(Rc<[Block]>),
   List { items: Rc<[Self]>, bytes: usize },
 }
 
@@ -551,7 +645,7 @@ impl Value<'_> {
       Self::Number(_) => Kind::Number,
       Self::Text(_) => Kind::Text,
       Self::Inline(..) | Self::PlainInline(_) => Kind::Inline,
-      Self::List { .. } => Kind::Blocks,
+      Self::Blocks(_) | Self::List { .. } => Kind::Blocks,
     }
   }
 
@@ -568,7 +662,7 @@ impl Value<'_> {
 
   fn text(&self, budget: &mut Budget) -> Check<Rc<str>> {
     match self {
-      Self::List { .. } => {
+      Self::Blocks(_) | Self::List { .. } => {
         Err("ブロック列を文字列に変換できません")
       }
       Self::Number(n) => Ok(display(*n).into()),
@@ -631,6 +725,7 @@ impl Value<'_> {
     let size = match self {
       Self::Number(n) => display(*n).len(),
       Self::Text(s) => s.len(),
+      Self::Blocks(blocks) => encoded_size(blocks.as_ref()),
       Self::List { bytes, .. } => *bytes,
       _ => self.inline_size(budget)?,
     };
@@ -688,6 +783,9 @@ impl Value<'_> {
           children: self.inlines(),
         }
       }
+      Self::Blocks(blocks) => Output::Blocks {
+        children: blocks.to_vec(),
+      },
       Self::List { items, .. } => Output::Blocks {
         children: list::blocks(&items),
       },
@@ -1081,6 +1179,19 @@ impl<'a> Run<'a> {
       Target::Body(_, placement) => (None, placement),
     };
     let program = parse(source, placement)?;
+    let input = match target {
+      Target::Body(output, _) => {
+        output.formula.input.as_deref()
+      }
+      Target::Cell(slot) => match slot.cell {
+        Cell::Function { formula, .. } => {
+          formula.input.as_deref()
+        }
+        _ => None,
+      },
+    };
+    program.check_input(input)?;
+    let mut selected = None;
     if self.preview.is_some_and(|(key, _)| key == target.key())
     {
       self.language_version = Some(program.language_version());
@@ -1128,6 +1239,41 @@ impl<'a> Run<'a> {
           Ok(Value::Number(
             self.tables[&slot.table].index(slot, axis) as f64,
           ))
+        }
+        Op::Selected(kind) => {
+          let key = target.key();
+          let content = if let Some(value) = &selected {
+            Value::clone(value)
+          } else {
+            let resolver = self
+              .inputs
+              .resolve
+              .as_mut()
+              .ok_or_else(|| at(UNRESOLVED))?;
+            let value = match resolver
+              .selected(
+                key,
+                input.expect("checked input"),
+                kind == Kind::Blocks,
+              )
+              .map_err(at)?
+            {
+              Content::Inline(nodes) => Value::Inline(
+                key,
+                Inlines::Expanded(nodes.into()),
+              ),
+              Content::Blocks(blocks) => {
+                Value::Blocks(blocks.into())
+              }
+            };
+            selected = Some(value.clone());
+            value
+          };
+          if kind == Kind::Blocks {
+            Ok(content)
+          } else {
+            content.extract(kind, &mut self.budget)
+          }
         }
         Op::Result(region, key, kind) => {
           self.named_result(region, key, kind, depth)

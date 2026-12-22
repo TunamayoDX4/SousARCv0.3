@@ -1,7 +1,8 @@
+import { expression } from './formula-helpers.ts'
 import { expect, type Page } from '@playwright/test'
 import { button } from './auth-helpers.ts'
 import { article, book, edit, editPath, entry, form, life, money, readerTabList, snapshot, test, tree, wire } from './editor-library.ts'
-import { exportId, nodeKey, replaceBody, seedLinkedInputs } from './reference-library.ts'
+import { exportId, nodeKey, replaceBody, seedDirectInputs, seedLinkedInputs } from './reference-library.ts'
 import type { EditableBody } from '../../src/reader/types.ts'
 import type { UsagePage, HealthPage } from '../../src/references/inspection.ts'
 
@@ -496,4 +497,31 @@ test('既存の編集タブで旧見出しへのリンク切れを通知し、�
   await expect(original).toBeInViewport()
   await expect(missing).toHaveCount(0)
   await expect(readerTabList(page).getByRole('tab', { name: money.title })).toHaveCount(1)
+})
+
+test('式に直接結び付けた入力を参照元から選び、関数セルの式を開く', async ({ page, library: _ }) => {
+  await seedDirectInputs(page)
+  await entry(tree(page), life.title).dblclick()
+  await edit(page, '基本')
+  await command(page, '参照元')
+  const modal = page.getByRole('dialog', { name: '参照元' })
+  await expect(modal).toContainText('1文書・3か所')
+  const item = modal.getByRole('listitem').filter({ hasText: 'result0000A' })
+  await button(item, '利用箇所を編集').click()
+  await expect(expression(page)).toHaveValue('selected().inner()')
+})
+
+test('直接入力の輸出解除後に健全性から式を開き、元の指定を確認できる', async ({ page, library: _ }) => {
+  const { source } = await seedDirectInputs(page)
+  await open(page)
+  await expect(ref(page, 'output0000A')).toHaveText('73')
+  await expect(ref(page, 'result0000A').locator('strong')).toHaveText('24')
+  await expect(ref(page, 'output0001A')).toContainText('Beryllium')
+  await replaceBody(page, life.key, { ...source, metadata: { exports: [] } })
+  await button(page, '参照の健全性').click()
+  const modal = page.getByRole('dialog', { name: '参照の健全性' })
+  const item = modal.getByRole('listitem').filter({ hasText: 'output0000A' })
+  await expect(item).toContainText('輸出が見つかりません')
+  await button(item, '問題箇所を編集').click()
+  await expect(expression(page)).toHaveValue('selected().number() + 1')
 })

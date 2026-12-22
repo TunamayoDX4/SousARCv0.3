@@ -119,6 +119,7 @@ impl WalkKeys for FunctionOutput {
     &mut self,
     walk: &mut KeyWalk<'_>,
   ) -> Result<()> {
+    walk.formula_input(self.key, &mut self.formula)?;
     (walk.operation)(&mut self.key, false, &walk.position)
   }
 }

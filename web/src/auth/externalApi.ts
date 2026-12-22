@@ -227,7 +227,7 @@ export const externalApiOperations = {
   edit: {
     label: 'ノード編集', method: 'PATCH', path: '/documents/{h}/nodes', fields: [handle], submitLabel: '編集を送信',
     body: {
-      hint: '編集は実際の文書に適用されます。対象ノードと更新内容を確認して送信してください。表のキーは header.metadata.key、行は body.rows、セルは cols にあります。式言語2を含む編集結果は v12 以上、部分範囲・文中参照は v13 以上、本文関数・式言語3は v14 になります。', rows: 12, refreshExample: true,
+      hint: '編集は実際の文書に適用されます。対象ノードと更新内容を確認して送信してください。表のキーは header.metadata.key、行は body.rows、セルは cols にあります。式言語2を含む編集結果は v12 以上、部分範囲・文中参照は v13 以上、本文関数・式言語3は v14 以上、式言語4は v15 になります。', rows: 12, refreshExample: true,
       example: (context, fields) => ({
         request_id: crypto.randomUUID(), base_revision: context.revision ?? '',
         operations: [{

@@ -1,8 +1,8 @@
 //! Traverse only authored nodes. In particular, exports and projected
 //! descendants do not add occurrences to the importing document.
 use super::{
-  Block, Document, Inline, ListItem, NodeKey,
-  reference::Reference,
+  Block, Cell, Document, FunctionRegion, Inline, ListItem,
+  NodeKey, reference::Reference,
 };
 
 impl Document {
@@ -29,15 +29,40 @@ fn walk(
   };
   // Validation guarantees a keyed root section and keyed reference leaves.
   let anchor = section.expect("validated section");
-  let mut inline = |node: &Inline| {
-    if let Inline::Reference { key, spec } = node {
-      visit(
-        anchor.into(),
-        key.expect("validated reference").into(),
-        spec,
-      );
+  fn outputs(
+    region: &FunctionRegion,
+    anchor: NodeKey,
+    visit: &mut impl FnMut(String, String, &Reference),
+  ) {
+    for output in &region.outputs {
+      if let Some(input) = output.formula.input.as_deref() {
+        visit(
+          anchor.into(),
+          output.key.expect("validated output").into(),
+          input,
+        );
+      }
     }
-  };
+  }
+  fn inline(
+    nodes: &[Inline],
+    anchor: NodeKey,
+    visit: &mut impl FnMut(String, String, &Reference),
+  ) {
+    for node in nodes {
+      match node {
+        Inline::Reference { key, spec } => visit(
+          anchor.into(),
+          key.expect("validated reference").into(),
+          spec,
+        ),
+        Inline::Function(region) => {
+          outputs(region, anchor, visit)
+        }
+        _ => {}
+      }
+    }
+  }
   match block {
     Block::Section { children, .. }
     | Block::Quote { children, .. }
@@ -63,13 +88,29 @@ fn walk(
     }
     // Inline references can only be direct paragraph or cell children.
     Block::Paragraph { children, .. } => {
-      children.iter().for_each(&mut inline)
+      inline(children, anchor, visit)
     }
     Block::Table { body, .. } => {
-      body.inlines().for_each(inline)
+      for cell in body.cells() {
+        match cell {
+          Cell::Inline { children, .. } => {
+            inline(children, anchor, visit)
+          }
+          Cell::Function { key, formula, .. } => {
+            if let Some(input) = formula.input.as_deref() {
+              visit(
+                anchor.into(),
+                key.expect("validated cell").into(),
+                input,
+              )
+            }
+          }
+          Cell::Dummy { .. } => {}
+        }
+      }
     }
+    Block::Function(region) => outputs(region, anchor, visit),
     Block::Image(_)
-    | Block::Function(_)
     | Block::HorizontalRule { .. }
     | Block::Code { .. } => {}
   }
