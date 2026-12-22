@@ -81,7 +81,7 @@ function InputPicker({ external, context, cell, block, blank, close, setExternal
       </div>
       <div className="reference-dialog-actions">
         <button type="button" onClick={close}>キャンセル</button>
-        <button type="button" disabled={!blocks || checking || (cell && !inline)} onClick={() => void confirm()}>この入力を使う</button>
+        <button type="button" disabled={!selected || checking || (cell && !inline)} onClick={() => void confirm()}>この入力を使う</button>
       </div>
     </div>
   </WindowWidget>

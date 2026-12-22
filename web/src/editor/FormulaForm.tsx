@@ -42,7 +42,7 @@ export function FormulaForm({ title, request, body, current, preview, source, se
     const field = input.current!
     const end = field.selectionStart + snippet.length
     const next = field.value.slice(0, field.selectionStart) + snippet + field.value.slice(field.selectionEnd)
-    if (next === source) {
+    if (next === field.value) {
       field.focus()
       field.setSelectionRange(end, end)
     } else {

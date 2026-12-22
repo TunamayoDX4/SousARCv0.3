@@ -407,7 +407,9 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
         case 'reference':
           if (!onReference) return false
           if (control.action === 'open') return !!reference && canOpenSource
-          if (['edit', 'refresh', 'remove'].includes(control.action)) return !!reference
+          if (control.action === 'refresh') return !!reference || !!functionTarget(state)?.input ||
+            !!editBodyFunction(state)?.original?.outputs.some(output => output.formula.input)
+          if (control.action === 'edit' || control.action === 'remove') return !!reference
           return true
         case 'body-formula': return !!openFormula && canInsertFunction(state, control.type)
         case 'formula': {

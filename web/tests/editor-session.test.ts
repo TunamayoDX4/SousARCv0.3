@@ -1948,3 +1948,40 @@ test('undo during an interrupted v14 write replays the named outputs once and ke
   await resumed.save()
   assert.deepEqual(writes[1].payload.body, { ...retrieval, schema_version: 14 })
 })
+
+test('a pending v15 input change replays the exact selector without reviving it in the edited draft', async () => {
+  const { session, server, api, writes } = fixture()
+  const original: EditableBody = JSON.parse(readFileSync(
+    new URL('../../crates/ssdf/tests/fixtures/direct-inputs.json', import.meta.url), 'utf8'))
+  server.latest.body = original
+  const editor = session()
+  await editor.open()
+  const changed = structuredClone(original)
+  const table = changed['doc-root'].children[1]
+  assert.equal(table.type, 'table')
+  const cell = table.body.rows[0].cols[0]
+  assert.equal(cell.type, 'function_cell')
+  const line = retrieval['doc-root'].children[0]
+  assert.equal(line.type, 'paragraph')
+  const range = line.children[0]
+  assert.equal(range.type, 'inline_reference')
+  cell.formula.input = range.ref
+  const write = api.write
+  let sent: EditorWrite | undefined
+  api.write = async command => { sent = structuredClone(command); throw new Error('offline') }
+  editor.changeBody(changed)
+  await editor.save()
+  assert.deepEqual(sent?.payload.body, changed)
+  editor.changeBody(original)
+  await editor.whenQuiet()
+  api.write = write
+  const resumed = session()
+  await resumed.open()
+  assert.deepEqual(resumed.bodyForEditing(), original)
+  await resumed.save()
+  assert.deepEqual(writes[0], sent)
+  assert.deepEqual(resumed.bodyForEditing(), original)
+  await resumed.save()
+  assert.deepEqual(writes[1].payload.body, original)
+  assert.equal(resumed.getSnapshot().dirty, false)
+})

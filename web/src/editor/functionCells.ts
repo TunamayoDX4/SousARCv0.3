@@ -4,6 +4,7 @@ import { validFormula } from '../functions/formulaSpec.ts'
 import type { CellFormula } from '../reader/types.ts'
 import { docToBody, referenceInfo, textWithBreaks } from './adapter.ts'
 import { singleCell } from './cellParagraph.ts'
+import { equal } from './equal.ts'
 import { newKey, schema } from './schema.ts'
 import { cellStartSelection } from './tableCellContent.ts'
 import { tableIndex } from './tableModel.ts'
@@ -45,7 +46,7 @@ export function cellTrial(request: FunctionRequest, input: CellFormula['input'])
 }
 
 export function sameInput(a: CellFormula['input'], b: CellFormula['input']) {
-  return a === b || JSON.stringify(a) === JSON.stringify(b)
+  return equal(a, b)
 }
 
 /** Called only after previewing the exact source against this document in the worker. */

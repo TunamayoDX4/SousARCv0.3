@@ -5,10 +5,19 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
 import { build } from 'vite'
 import { tablesIn } from '../src/functions/values.ts'
-import type { EditableBody } from '../src/reader/types.ts'
+import type { CellFormula, EditableBody } from '../src/reader/types.ts'
 
 const body: EditableBody = JSON.parse(readFileSync(
   new URL('../../crates/ssdf/tests/fixtures/table-functions.json', import.meta.url), 'utf8'))
+const direct: EditableBody = JSON.parse(readFileSync(
+  new URL('../../crates/ssdf/tests/fixtures/direct-inputs.json', import.meta.url), 'utf8'))
+const stored: CellFormula = {
+  language_version: 4, source: 'selected().text()\r\n', input: {
+    kind: 'retrieve', document: '01900123-4567-7000-8000-000000000002', basis: 'a'.repeat(64),
+    target: { kind: 'range', parent: 'Cell000009A', start: { key: 'Cell000008A', offset: 0 },
+      end: { key: 'Cell000008A', offset: 3 } },
+  },
+}
 const legacy = tablesIn(body)[1].body.rows[1].cols[2]
 assert.equal(legacy.type, 'function_cell')
 legacy.formula.source = '1\r\n+2'
@@ -27,10 +36,11 @@ test('formula dialog insertion and picker state', {
       resolveId(id) { return id.endsWith('/' + entry) ? '\0' + entry : undefined },
       load(id) {
         if (id.endsWith('/functions/useFormulaResults.ts')) return `
-          export const useFormulaResults = (_, key) => ({
-            languageVersion: 1, results: { [key]: { kind: 'number', text: '3' } }
+          export const useFormulaResults = (_, key, source) => ({
+            languageVersion: source?.includes('selected()') ? 4 : 1, results: { [key]: { kind: 'number', text: '3' } }
           })
         `
+        if (id.endsWith('/src/wasm.ts')) return 'export const rangeBasis = async () => window.basis'
         if (id.endsWith('/editor/LinkSearch.tsx')) return `
           import { createElement } from 'react'
           export const LinkSearch = ({ onSelect }) => createElement('button', {
@@ -46,19 +56,41 @@ test('formula dialog insertion and picker state', {
         return `
           import { createElement } from 'react'
           import { createRoot } from 'react-dom/client'
-          import { EditorState } from 'prosemirror-state'
+          import { EditorState, NodeSelection } from 'prosemirror-state'
           import { FormulaDialog } from '/src/editor/FormulaDialog.tsx'
-          import { bodyToDoc } from '/src/editor/adapter.ts'
+          import { bodyToDoc, functionPositions } from '/src/editor/adapter.ts'
           import { functionTarget } from '/src/editor/functionCells.ts'
           import { cellStartSelection } from '/src/editor/tableCellContent.ts'
-          const doc = bodyToDoc(${JSON.stringify(body)})
-          let selection
-          doc.descendants((node, pos) => {
-            if (node.attrs.key === 'legacyRef0A') selection = cellStartSelection(doc, pos)
-          })
-          const request = functionTarget(EditorState.create({ doc, selection }))
-          createRoot(document.querySelector('main')).render(createElement(FormulaDialog,
-            { request, close() {}, apply() {} }))
+          import { Toolbar } from '/src/editor/Toolbar.tsx'
+          const root = createRoot(document.querySelector('main'))
+          const direct = ${JSON.stringify(direct)}
+          window.toolbar = key => {
+            const doc = bodyToDoc(direct)
+            const state = EditorState.create({ doc, selection: NodeSelection.create(doc, functionPositions(doc).get(key)) })
+            root.render(createElement(Toolbar, { state, title: '本文', active: true, overlay: null,
+              onReference(action) { document.body.dataset.action = action } }))
+          }
+          window.edit = formula => {
+            const body = ${JSON.stringify(body)}
+            if (formula) {
+              body.schema_version = 15
+              body['doc-root'].children.find(n => n.type === 'table' && n.header.metadata.key === 'report0000A')
+                .body.rows[1].cols[2].formula = formula
+            }
+            const doc = bodyToDoc(body)
+            let selection
+            doc.descendants((node, pos) => {
+              if (node.attrs.key === 'legacyRef0A') selection = cellStartSelection(doc, pos)
+            })
+            const request = functionTarget(EditorState.create({ doc, selection }))
+            root.render(createElement(FormulaDialog, { key: String(!!formula), request, close() {},
+              apply(command) {
+                command(request.state, tr => {
+                  document.body.dataset.saved = JSON.stringify(tr.doc.nodeAt(request.at).attrs.formula)
+                })
+              } }))
+          }
+          window.edit()
         `
       },
     }],
@@ -108,6 +140,49 @@ test('formula dialog insertion and picker state', {
     await click('入力を解除')
     assert.equal(await field.inputValue(), 'selected().number()')
     assert.ok(await page.getByRole('button', { name: '外部入力を選ぶ' }).isVisible())
+  })
+
+  await t.test('a range must pass its basis check before acceptance and reselecting it is a no-op', async () => {
+    await page.evaluate(`window.basis = 'b'.repeat(64); window.edit(${JSON.stringify(stored)})`)
+    await click('外部入力を選び直す')
+    await page.getByText(/文中の範囲を確認できません/).waitFor()
+    assert.ok(await page.getByRole('button', { name: 'この入力を使う' }).isDisabled())
+    await page.keyboard.press('Escape')
+    await page.evaluate("window.basis = 'a'.repeat(64)")
+    await click('外部入力を選び直す')
+    await click('この入力を使う')
+    assert.ok(await page.getByRole('button', { name: '確定', exact: true }).isDisabled())
+  })
+
+  await t.test('changing just the input preserves the exact stored expression including CRLF', async () => {
+    await page.evaluate(`window.edit(${JSON.stringify(stored)})`)
+    await field.evaluate(el => (el as HTMLTextAreaElement).setSelectionRange(0, 'selected().text()'.length))
+    await click('外部入力を選び直す')
+    await select('対象の種類').selectOption('cell')
+    await select('表').selectOption('people0000A')
+    await page.getByRole('button', { name: /^2行 1列/ }).click()
+    await click('この入力を使う')
+    await click('文字列を挿入')
+    assert.equal(await field.inputValue(), 'selected().text()\n')
+    assert.equal(await field.evaluate(el => document.activeElement === el), true)
+    await click('確定')
+    const saved = JSON.parse((await page.locator('body').getAttribute('data-saved'))!)
+    assert.equal(saved.input.target.kind, 'cell')
+    assert.equal(saved.source, stored.source)
+  })
+
+  await t.test('direct inputs can refresh without enabling standalone reference edits', async () => {
+    await page.evaluate("window.toolbar('result0000A')")
+    await page.getByRole('tab', { name: '参照', exact: true }).click()
+    for (const key of ['result0000A', 'output0000A', 'output0001A']) {
+      await page.evaluate(`window.toolbar('${key}')`)
+      for (const name of ['元を開く', '変更', '解除']) {
+        assert.ok(await page.getByRole('button', { name, exact: true }).isDisabled())
+      }
+      assert.ok(await page.getByRole('button', { name: '再取得', exact: true }).isEnabled())
+      await click('再取得')
+      assert.equal(await page.locator('body').getAttribute('data-action'), 'refresh')
+    }
   })
 
   await t.test('legacy cell references keep numeric access but drop relative addressing', async () => {

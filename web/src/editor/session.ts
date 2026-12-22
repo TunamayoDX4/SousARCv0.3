@@ -9,6 +9,7 @@ import type { EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } fro
 import type { DocumentExport } from '../references/types.ts'
 import { openDraftStore, type DraftStore } from './draftStore.ts'
 import { createEditorApi, EditorInputError, type EditorApi, type EditorWrite } from './editorApi.ts'
+import { equal } from './equal.ts'
 import { onEditorTabClosed } from './tabLifetime.ts'
 
 export interface EditorDraft extends DescriptionInput {
@@ -115,20 +116,6 @@ export function createPageCommand(parent_key: string, title: string, id: string,
   return { mode: 'create', payload: {
     parent_key, request_id: crypto.randomUUID(), id: id.trim() || null, title, body: currentBody(body), ...creationDescriptions(description),
   } }
-}
-
-// MessagePack と JS でプロパティの順番が異なっても、同じ木への Undo は保存済みとして扱う。
-function equal(left: unknown, right: unknown): boolean {
-  if (left === right) return true
-  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
-  if (Array.isArray(left) || Array.isArray(right)) {
-    return Array.isArray(left) && Array.isArray(right) && left.length === right.length
-      && left.every((value, index) => equal(value, right[index]))
-  }
-  const other = right as Record<string, unknown>
-  const keys = Object.keys(left)
-  return keys.length === Object.keys(other).length
-    && Object.entries(left).every(([key, value]) => Object.hasOwn(other, key) && equal(value, other[key]))
 }
 
 function changed(draft: StoredDraft, base: StoredDraft, includeDescriptions = true) {
