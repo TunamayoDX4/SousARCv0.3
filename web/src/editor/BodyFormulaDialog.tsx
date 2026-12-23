@@ -64,7 +64,7 @@ export function BodyFormulaDialog({ request, body, close, apply, context }: Form
     [request, staged, unfinished])
   const checked = useFormulaResults(multiple ? ready?.body : undefined)
   const failed = multiple && ready && checked.results &&
-    outputs.find(item => !checked.results![item.key] || checked.results![item.key].kind === 'error')
+    outputs.find(item => checked.placementIssues?.[item.key] || !checked.results![item.key] || checked.results![item.key].kind === 'error')
   const invalid = !ready || ready.tr.doc.eq(state.doc) || !!issue || (multiple && (!checked.results || checked.failed || failed))
   const detached = useMemo(() => {
     if (!trial || unfinished || !body.metadata?.exports?.length) return []
@@ -100,6 +100,7 @@ export function BodyFormulaDialog({ request, body, close, apply, context }: Form
       {unfinished && <p role="alert">「{unfinished.name || '未入力'}」を選んで式を確認してください。</p>}
       {multiple && ready && <div aria-live="polite">
         {checked.failed ? '出力を再計算できません。' : !checked.results ? 'すべての出力を確認中…' :
+          failed && checked.placementIssues?.[failed.key] ? `「${failed.name}」の挿入位置を確認してください。` :
           failed ? `「${failed.name}」の式を確認してください。` : 'すべての出力を確認しました。'}
       </div>}
       {multiple && checked.results && outputs.map(item => item.key !== key && <div key={item.key}>

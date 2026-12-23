@@ -126,8 +126,13 @@ test('output switch, failed preview and block-to-inline conversion keep input an
   const trial = prepareDraft(request, other.region, other.key, other.pending)
   assert.equal(trial.unfinished?.key, a.key)
   assert.deepEqual(functionRegions(trial.trial!.body)[1].outputs, [right])
+  // A placement error belongs to this output, even if its value can be
+  // reused by a shallower result() elsewhere in the same draft.
+  assert.equal(calculatedOutput(right, 'selected().blocks()', {
+    languageVersion: 4, results: { [b.key]: { kind: 'blocks', children: [] } }, placementIssues: { [b.key]: 'limit' },
+  }), undefined)
   const list = calculatedOutput(right, 'selected().blocks()', {
-    languageVersion: 4, results: { [b.key]: { kind: 'blocks', children: [] } },
+    languageVersion: 4, results: { [b.key]: { kind: 'blocks', children: [] } }, placementIssues: { [a.key]: 'limit' },
   })!
   const back = switchOutput({ ...other, source: list.formula.source }, { ...region, outputs: [list, left] }, a.key)
   assert.equal(back.source, source)

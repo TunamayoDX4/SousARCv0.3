@@ -44,7 +44,8 @@ export function placeholderOutput(): FunctionOutput {
 export function calculatedOutput(output: FunctionOutput, source: string, preview: Evaluation): FunctionOutput | undefined {
   const value = preview.results?.[output.key]
   const language_version = preview.languageVersion
-  if (!source.trim() || preview.failed || !language_version || !value || value.kind === 'error') return
+  if (!source.trim() || preview.failed || preview.placementIssues?.[output.key] || !language_version ||
+      !value || value.kind === 'error') return
   const { input } = output.formula
   if (input && language_version !== 4) return
   return { ...output, kind: value.kind, formula: { language_version, source, ...(input && { input }) } }

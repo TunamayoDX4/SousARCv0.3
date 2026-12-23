@@ -66,6 +66,9 @@ export function renderInline(nodes: InlineNode<boolean>[], reference?: (node: In
 }
 
 export function FormulaContent({ evaluation, cellKey, block = false }: { evaluation: Evaluation; cellKey: string; block?: boolean }) {
+  if (evaluation.placementIssues?.[cellKey] === 'limit') {
+    return <span className="formula-error">この位置では参照の展開上限を超えます</span>
+  }
   const value = evaluation.results?.[cellKey]
   if (evaluation.failed || (evaluation.results && !value)) return <span className="formula-error">再計算できません</span>
   if (!value) return <span className="formula-pending" aria-label="計算中">…</span>

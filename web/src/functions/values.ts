@@ -7,7 +7,13 @@ export type FormulaResult =
   | { kind: 'blocks'; children: BlockNode<boolean>[] }
   | { kind: 'error'; start: number; end: number; message: string }
 export type FormulaResults = Readonly<Record<string, FormulaResult>>
-export type Evaluation = { results?: FormulaResults; failed?: boolean; languageVersion?: 1 | 2 | 3 | 4 }
+export type Evaluation = {
+  results?: FormulaResults
+  /** A valid value can exceed the expansion limit at just one insertion. */
+  placementIssues?: Readonly<Record<string, 'limit'>>
+  failed?: boolean
+  languageVersion?: 1 | 2 | 3 | 4
+}
 
 // Only inspect authored nodes. Tables and lists returned from a calculation
 // never become new sources or definitions for another expression.

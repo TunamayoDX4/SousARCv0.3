@@ -414,7 +414,8 @@ function OutputPicker({ body, paths, regions, current, block, insert }: Outputs 
         {options.map(({ region, output, index }) => <option key={output.key} value={output.key}
           disabled={!block && output.kind === 'blocks'}>
           {region.name || `領域 ${index + 1}`} › {output.name || '結果'}　{outputLabels[output.kind]}　
-          {values.failed ? '計算不可' : outputSample(values.results?.[output.key])} · {paths.get(region.key)} · {region.key}
+          {values.failed ? '計算不可' : values.placementIssues?.[output.key] ? '配置の上限超過' :
+            outputSample(values.results?.[output.key])} · {paths.get(region.key)} · {region.key}
         </option>)}
       </select>
     </label>
