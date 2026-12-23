@@ -1,3 +1,6 @@
+import type { OpenInspection } from '../references/inspection.ts'
+import { invalidExports, rowLabel, targetIndex, targetLabels, type TargetIndex } from './referenceTargets.ts'
+import type { DocumentExport } from '../references/types.ts'
 import type { AnchorRequest } from '../reader/tabs.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { emptyDescriptions } from '../descriptions.ts'
@@ -55,6 +58,26 @@ function DocumentInformation({ entry, header, creating, id, idLocked, onId, onRe
   </section>
 }
 
+function exportDescription(item: DocumentExport | undefined, index?: TargetIndex) {
+  if (!item) return '解除'
+  const { name, target } = item
+  const label = `「${name}」 · ${targetLabels[target.kind]} · `
+  if (target.kind === 'result') return label + `${target.region} の出力 ${target.output}`
+  if (target.kind === 'range') return label + `${target.parent} 内の ${target.start.key}（${target.start.offset}）から ${target.end.key}（${target.end.offset}）まで`
+  if ('table' in target) {
+    const row = index?.rows.get(target.table)
+    const place = row ? rowLabel(row) : target.table
+    if (target.kind === 'cell') return label + `${place} のセル ${target.key}`
+    if (target.kind === 'row') return label + `${place} の ${target.keys.length} 行（先頭 ${target.keys[0]}）`
+    return label + `${place} の ${target.height} 行 × ${target.width} 列（左上 ${target.owners[0].key}）`
+  }
+  const row = index?.rows.get(target.kind === 'blocks' ? target.keys[0] : target.key)
+  const range = target.kind === 'blocks'
+    ? `${row ? rowLabel(row) + ' から ' : ''}${target.keys.length}件（親 ${target.parent}、${target.keys.join('、')}）`
+    : row ? rowLabel(row) : target.key
+  return label + range
+}
+
 export interface EditorProps {
   owner: string
   target: EditorTarget
@@ -66,13 +89,14 @@ export interface EditorProps {
   anchorRequest?: AnchorRequest
   onAnchorHandled?: () => void
   onOpenLink?: OpenLinkedEntry
+  onInspectionOpen?: OpenInspection
 }
 
 export function DocumentEditor({ owner, target, active = true, anchorRequest, onAnchorHandled,
-  tree, onTagCreated, onSaved, onExit, onOpenLink }: EditorProps) {
+  tree, onTagCreated, onSaved, onExit, onOpenLink, onInspectionOpen }: EditorProps) {
   const session = useMemo(() => getEditorSession(owner, target), [owner, target])
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot)
-  const { draft, conflict } = state
+  const { draft, conflict, exportConflicts } = state
   const info = useResource('documentHeader', draft ? readerRoutes.documentHeader(draft.entry.key) : null)
   const header = info.result.phase === 'ready' && info.result.value.entry.key === draft?.entry.key ? info.result.value : undefined
   const historyId = JSON.stringify([owner, target.sessionId, state.generation])
@@ -82,6 +106,10 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [showLatest, setShowLatest] = useState(false)
   const latestOverview = useOverview(showLatest ? conflict?.overview_markdown ?? '' : '')
+  const draftTargets = useMemo(() => exportConflicts.length && draft?.body ? targetIndex(draft.body) : undefined,
+    [exportConflicts.length, draft?.body])
+  const latestTargets = useMemo(() => conflict?.body?.metadata?.exports?.length ? targetIndex(conflict.body) : undefined,
+    [conflict?.body])
   const notified = useRef('')
   const saveCallback = useRef(onSaved)
   useEffect(() => { saveCallback.current = onSaved }, [onSaved])
@@ -119,8 +147,9 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
   }
   const descriptionsValid = (!session.descriptionChanged('short_summary') || descriptions.summaryValid)
     && (!session.descriptionChanged('overview_markdown') || descriptions.overviewValid)
+  const broken = useMemo(() => draft?.body ? invalidExports(draft.body) : [], [draft?.body])
   const canSave = !!draft && !state.saving && !conflict &&
-    (state.pending || ((creating || state.dirty) && !!draft.title.trim() && descriptionsValid))
+    (state.pending || (!broken.length && (creating || state.dirty) && !!draft.title.trim() && descriptionsValid))
   async function save() {
     if (!canSave || composing.current) return
     const receipt = await session.save()
@@ -162,10 +191,22 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
       {state.phase === 'error' && <button type="button" onClick={() => void session.open()}>再試行</button>}
       {conflict && <>
         <p>サーバーに新しい版があります（作業版 {conflict.revision}）。</p>
-        <p>「自分の変更を最新版に適用」を選ぶと、変更した項目には下書きの値を使います。本文を変更した場合は、下書きの本文全体を使います。</p>
+        <p>「自分の変更を最新版に適用」を選ぶと、変更した項目には下書きの値を使います。本文を変更した場合は、下書きの本文全体を使います。輸出は ID ごとに変更をまとめます。</p>
+        {exportConflicts.length > 0 && <>
+          <p>同じ輸出に異なる変更があります。適用する内容を輸出ごとに選んでください。</p>
+          {exportConflicts.map(item => <fieldset key={item.id} className="editor-export-conflict" disabled={state.saving}>
+            <legend>輸出 ID {item.id}</legend>
+            <label><input type="radio" name={historyId + item.id} checked={item.choice === 'draft'}
+              onChange={() => session.chooseExport(item.id, 'draft')} />下書き　{exportDescription(item.draft, draftTargets)}</label>
+            <label><input type="radio" name={historyId + item.id} checked={item.choice === 'latest'}
+              onChange={() => session.chooseExport(item.id, 'latest')} />最新版　{exportDescription(item.latest, latestTargets)}</label>
+          </fieldset>)}
+        </>}
         <button type="button" aria-expanded={showLatest} onClick={() => setShowLatest(!showLatest)}>最新版を確認</button>
-        <button type="button" onClick={() => { session.rebaseConflict(); setShowLatest(false) }}>自分の変更を最新版に適用</button>
-        <button type="button" onClick={() => { session.useLatest(); setShowLatest(false) }}>サーバーの最新版を使用</button>
+        <button type="button" disabled={state.saving || exportConflicts.some(item => !item.choice)}
+          onClick={() => { session.rebaseConflict(); setShowLatest(false) }}>自分の変更を最新版に適用</button>
+        <button type="button" disabled={state.saving}
+          onClick={() => { session.useLatest(); setShowLatest(false) }}>サーバーの最新版を使用</button>
         {showLatest && <section className="editor-compare" aria-label="サーバーの最新版">
           <strong>{conflict.entry.title}</strong>
           <dl className="editor-compare-descriptions">
@@ -175,6 +216,10 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
             <dt>一言要約</dt><dd>{conflict.short_summary || 'なし'}</dd>
             <dt>概要</dt><dd>{conflict.overview_markdown
               ? <DocumentOverview overview={latestOverview} onDocumentLink={link.follow} /> : 'なし'}</dd>
+            <dt>輸出一覧</dt><dd>{conflict.body?.metadata?.exports?.length
+              ? <ul>{conflict.body.metadata.exports.map(item => <li key={item.id}>
+                {exportDescription(item, latestTargets)} · {item.id}
+              </li>)}</ul> : 'なし'}</dd>
           </dl>
           {conflict.body ? <DocumentContent body={conflict.body} tabId={'compare-' + target.sessionId}
             onDocumentLink={link.follow} /> : <p>本文はありません。</p>}
@@ -182,11 +227,18 @@ export function DocumentEditor({ owner, target, active = true, anchorRequest, on
       </>}
     </div>}
     {state.phase === 'loading' && <p className="editor-empty" role="status">読み込み中…</p>}
-    {draft && <RichTextEditor active={active} key={historyId} sessionId={historyId} initialBody={draft.body}
-      linkContext={{ entry: draft.entry, tree }}
+    {broken.length > 0 && <div className="editor-message" role="alert">
+      輸出「{broken[0].name}」{broken.length > 1 && 'ほか' + (broken.length - 1) + '件'}の範囲が見つかりません。
+      「参照」→「輸出一覧」で範囲を再指定するか、輸出を解除してください。
+    </div>}
+    {draft && <RichTextEditor active={active} key={historyId} sessionId={historyId} initialBody={session.bodyForEditing()}
+      linkContext={{ entry: draft.entry, tree }} onDocumentLink={link.follow}
+      documentKey={!creating && /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(draft.entry.key)
+        ? draft.entry.key : undefined}
       anchorRequest={state.phase === 'ready' ? anchorRequest : undefined} onAnchorHandled={onAnchorHandled}
+      savedRevision={state.revision} onInspectionOpen={onInspectionOpen}
       headingLinks={{ canCopy: anchor => !!session.savedHeadingEntry(anchor), copy: copyHeading }}
-      title={draft.title} onChange={body => session.changeBody(body)} onAddBody={session.addBody}>
+      title={draft.title} onChange={session.changeBody} onAddBody={session.addBody}>
       <label className="editor-title-field"><span>タイトル</span>
         <input type="text" aria-label="文書タイトル" value={draft.title}
           onChange={event => session.changeTitle(event.target.value)} />

@@ -271,6 +271,34 @@ fn invalid_required_fields_and_common_limits_are_safe() {
 }
 
 #[test]
+fn authority_batch_export_requires_an_explicit_boolean() {
+  let enabled = |input: &str| {
+    sousarc_transport::decode::<AuthorityFile>(
+      Path::new(FILE),
+      input,
+    )
+    .unwrap()
+    .authority
+    .batch_export_enabled
+  };
+  let with = |value: &str| {
+    AUTHORITY.replace(
+      "[authority]",
+      &format!("[authority]\nbatch_export_enabled = {value}"),
+    )
+  };
+  assert!(!enabled(AUTHORITY));
+  assert!(!enabled(&with("false")));
+  assert!(enabled(&with("true")));
+  invalid(
+    Role::Authority,
+    &with("'private-value'"),
+    "authority.batch_export_enabled",
+    "真偽値",
+  );
+}
+
+#[test]
 fn authority_rejects_invalid_auth_and_legacy_storage() {
   for (original, replacement, key, cause) in [
     (

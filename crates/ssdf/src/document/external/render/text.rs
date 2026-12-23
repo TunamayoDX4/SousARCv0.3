@@ -1,24 +1,47 @@
-use super::super::{Node, Subtree};
+use super::super::Node;
+use super::View;
 use super::metadata::{self, Item};
 use crate::{
-  Document,
   document::{
-    Block, Cell,
-    plain_text::{export_inline_text, row_text},
+    Block, Cell, Inline,
+    plain_text::{export_inline_text as plain_text, row_text},
   },
   overview::analyze_overview,
 };
-use anyhow::{Context, Result};
-use serde::Deserialize;
 use serde_json::Value;
 
-pub(crate) fn render_text(
+// The search projection omits references. Source exports retain a local
+// marker even when the caller requested only this inline node.
+fn export_inline_text(nodes: &[Inline]) -> String {
+  let mut output = String::new();
+  let mut start = 0;
+  for (i, node) in nodes.iter().enumerate() {
+    let marker = match node {
+      Inline::Reference { key, spec } => spec.marker(*key),
+      Inline::Function(region) => region
+        .outputs
+        .first()
+        .map(|o| o.formula.source.clone())
+        .unwrap_or_default(),
+      _ => continue,
+    };
+    output.push_str(&plain_text(&nodes[start..i]));
+    output.push_str(&marker);
+    start = i + 1;
+  }
+  if start == 0 {
+    return plain_text(nodes);
+  }
+  output.push_str(&plain_text(&nodes[start..]));
+  output
+}
+
+pub(super) fn render_text(
   metadata: &Value,
-  include_metadata: bool,
-  body: Option<&Value>,
-) -> Result<String> {
+  view: View<'_>,
+) -> String {
   let mut text = Text::default();
-  if include_metadata {
+  if matches!(view, View::Metadata | View::Document(_)) {
     metadata::visit(metadata, |item| match item {
       Item::Title(title) | Item::Paragraph(title) => {
         text.block(title)
@@ -30,15 +53,20 @@ pub(crate) fn render_text(
         text.block(&analyze_overview(overview).text)
       }
     });
-    if let Some(body) = body {
-      let document = Document::deserialize(body)
-        .context("decode export document")?;
-      text.node(Node::Block(&document.0.root));
-    }
-  } else if let Some(body) = body {
-    text.node(Subtree::parse(body)?.as_node());
   }
-  Ok(text.0)
+  match view {
+    View::Document(Some(block)) => {
+      text.node(Node::Block(block))
+    }
+    View::Subtree(node, _) => text.node(node),
+    View::Blocks(blocks) => {
+      for block in blocks {
+        text.node(Node::Block(block));
+      }
+    }
+    _ => {}
+  }
+  text.0
 }
 
 #[derive(Default)]
@@ -75,6 +103,14 @@ impl Text {
       Node::Block(Block::Paragraph { children, .. }) => {
         self.block(&export_inline_text(children));
       }
+      Node::Block(Block::Function(region)) => {
+        for output in &region.outputs {
+          self.block(&output.formula.source);
+        }
+      }
+      Node::Block(Block::Reference { key, spec }) => {
+        self.block(&spec.marker(*key))
+      }
       Node::Block(Block::HorizontalRule { .. }) => {
         self.block("---")
       }
@@ -103,8 +139,11 @@ impl Text {
         }
         self.block(&table);
       }
-      Node::Cell(Cell::TableCell { children, .. }) => {
+      Node::Cell(Cell::Inline { children, .. }) => {
         self.block(&export_inline_text(children));
+      }
+      Node::Cell(Cell::Function { formula, .. }) => {
+        self.block(&formula.source);
       }
       Node::Cell(Cell::Dummy { .. }) => {}
       Node::Row(row) => {

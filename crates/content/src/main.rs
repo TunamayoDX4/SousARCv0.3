@@ -315,7 +315,8 @@ async fn proxy(
   {
     return response;
   }
-  let mut outgoing = up.client.request(parts.method, target);
+  let mut outgoing =
+    up.client.request(parts.method.clone(), target);
   if transfer.is_some() {
     outgoing = outgoing.timeout(DOCUMENT_TRANSFER_TIMEOUT);
   }
@@ -374,6 +375,13 @@ async fn proxy(
     }
   };
   let mut builder = upstream_response(&response);
+  if parts.uri.path() == "/api/v1/document-exports"
+    && parts.method == Method::QUERY
+    && let Some(count) =
+      response.headers().get("x-sousarc-diagnostics")
+  {
+    builder = builder.header("x-sousarc-diagnostics", count);
+  }
   if transfer == Some(DocumentTransferRoute::Download) {
     for value in
       response.headers().get_all(header::CONTENT_DISPOSITION)
@@ -626,6 +634,22 @@ fn router(layout: &Layout, up: Upstream) -> Router {
       ),
     )
     .route(
+      "/api/v1/document-exports",
+      sousarc_transport::query::json_query(proxy),
+    )
+    .route(
+      "/api/v1/reference-sources",
+      sousarc_transport::query::json_query(proxy),
+    )
+    .route(
+      "/api/v1/reference-health",
+      sousarc_transport::query::json_query(proxy),
+    )
+    .route(
+      "/api/v1/reference-usages",
+      sousarc_transport::query::json_query(proxy),
+    )
+    .route(
       "/api/v1/search",
       sousarc_transport::query::get_and_json_query(
         proxy,
@@ -648,7 +672,7 @@ fn router(layout: &Layout, up: Upstream) -> Router {
     .route("/oauth/{*path}", get(proxy).post(proxy))
     .route(
       "/api/v1/auth/api-tokens/{id}",
-      axum::routing::delete(proxy),
+      axum::routing::delete(proxy).patch(proxy),
     )
     .route(
       "/api/v1/auth/oauth-grants/{id}",
@@ -706,6 +730,129 @@ mod tests {
       dictionary: None,
       handles: external::HandleStore::temporary(),
     })
+  }
+
+  #[tokio::test]
+  async fn document_exports_forward_browser_query_only() {
+    forwards_query_only(
+      "/api/v1/document-exports",
+      r#"{"keys":[]}"#,
+    )
+    .await;
+  }
+
+  #[tokio::test]
+  async fn reference_sources_forwards_browser_query_only() {
+    forwards_query_only(
+      "/api/v1/reference-sources",
+      r#"{"keys":[],"check":{}}"#,
+    )
+    .await;
+  }
+
+  #[tokio::test]
+  async fn reference_health_forwards_browser_query_only() {
+    forwards_query_only(
+      "/api/v1/reference-health",
+      r#"{"book":"01900123-4567-7000-8000-000000000001"}"#,
+    )
+    .await;
+  }
+
+  #[tokio::test]
+  async fn reference_usages_forwards_browser_query_only() {
+    forwards_query_only(
+      "/api/v1/reference-usages",
+      r#"{"document":"01900123-4567-7000-8000-000000000001"}"#,
+    )
+    .await;
+  }
+
+  async fn forwards_query_only(
+    path: &'static str,
+    data: &'static str,
+  ) {
+    use tower::ServiceExt;
+    let listener =
+      tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let up = test_upstream(listener.local_addr().unwrap()).0;
+    let server = tokio::spawn(async move {
+      let app = Router::new().fallback(
+        move |req: Request| async move {
+          assert_eq!(req.method(), Method::QUERY);
+          assert_eq!(req.uri().path(), path);
+          assert_eq!(
+            req.headers()[header::COOKIE],
+            "session=test"
+          );
+          assert_eq!(
+            req.headers()[header::ORIGIN],
+            "https://example.test"
+          );
+          assert_eq!(req.headers()["x-sousarc-csrf"], "1");
+          assert_eq!(
+            req.headers()[header::CONTENT_TYPE],
+            "application/json"
+          );
+          assert!(
+            !req.headers().contains_key(header::AUTHORIZATION)
+          );
+          assert_eq!(
+            to_bytes(req.into_body(), 1024).await.unwrap(),
+            data
+          );
+          (
+            StatusCode::CONFLICT,
+            axum::Json(serde_json::json!({})),
+          )
+        },
+      );
+      axum::serve(listener, app).await.unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let app =
+      router(&Layout::new(dir.path(), Role::Content), up);
+    for (method, status) in [
+      (Method::GET, StatusCode::METHOD_NOT_ALLOWED),
+      (Method::POST, StatusCode::METHOD_NOT_ALLOWED),
+      (Method::OPTIONS, StatusCode::NO_CONTENT),
+      (Method::QUERY, StatusCode::CONFLICT),
+    ] {
+      let req = Request::builder()
+        .uri(path)
+        .method(method)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::COOKIE, "session=test")
+        .header(header::ORIGIN, "https://example.test")
+        .header("x-sousarc-csrf", "1")
+        .header(header::AUTHORIZATION, "Bearer unused")
+        .body(Body::from(data))
+        .unwrap();
+      let response = app.clone().oneshot(req).await.unwrap();
+      assert_eq!(response.status(), status);
+      assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "no-store"
+      );
+      if status == StatusCode::CONFLICT {
+        assert_eq!(
+          response.headers()[header::CONTENT_TYPE],
+          "application/json"
+        );
+        assert_eq!(
+          to_bytes(response.into_body(), 1024).await.unwrap(),
+          "{}"
+        );
+      } else {
+        assert_eq!(
+          response.headers()[header::ALLOW],
+          "QUERY, OPTIONS"
+        );
+      }
+    }
+    server.abort();
   }
 
   #[test]

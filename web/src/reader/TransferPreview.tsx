@@ -19,6 +19,7 @@ function Version({ label, content }: { label: string; content: Content | null })
         {content.short_summary && <p>一言要約　{content.short_summary}</p>}
         {content.overview_markdown && <p>概要　{content.overview_markdown}</p>}
         {content.body ? <DocumentContent body={content.body} tabId={id} archivePreview /> : <p>本文なし</p>}
+        {content.body?.metadata?.exports?.map(item => <p key={item.id}>輸出　{item.name}</p>)}
         {content.body?.metadata?.links?.map(({ label, href }, index) =>
           <p key={index}>{label}（{href}）</p>)}
       </> : <p>表示する内容がありません。</p>}
@@ -57,6 +58,9 @@ function Resolution({ item, entries, decision, update }: {
   const parent = item.entry.parent && entries.get(item.entry.parent)
   const addedTags = item.added_tags?.map(key => entries.get(key)?.title ?? key)
   const merge = action === 'merge' || (action === 'conflict' && item.can_merge && item.conflicts.length > 0)
+  const currentVersion = item.current?.body?.schema_version
+  const incomingVersion = item.incoming?.body?.schema_version
+  const legacyReplacement = !!currentVersion && !!incomingVersion && currentVersion > incomingVersion
   return <>
     {item.candidates.length > 1 && <label>既存の候補
       <select value={target ?? ''} onChange={event => update({ source, target: event.target.value, action: 'keep' })}>
@@ -71,12 +75,14 @@ function Resolution({ item, entries, decision, update }: {
       <legend>反映方法</legend>
       <div className="transfer-options">
         {(['merge', 'keep', 'replace', 'copy'] as const).map(value => <label key={value}>
-          <input type="radio" name={name} checked={action === value} disabled={value === 'merge' && !item.can_merge}
+          <input type="radio" name={name} checked={action === value}
+            disabled={(value === 'merge' && !item.can_merge) || (value === 'replace' && legacyReplacement)}
             onChange={() => update({ source, target, action: value })} />
           {actions[value]}
         </label>)}
       </div>
       {!item.can_merge && <small>共通の比較基準がないため、マージは選べません。</small>}
+      {legacyReplacement && <small>v{incomingVersion} の本文で v{currentVersion} の本文を上書きできません。元の内容は「別名で追加」で取り込めます。</small>}
       {action === 'copy' && <label>新しいタイトル
         <input type="text" placeholder={item.entry.title} value={decision?.title ?? ''}
           onChange={event => update({ source, target, action: 'copy', title: event.target.value || undefined })} />

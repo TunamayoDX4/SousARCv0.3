@@ -1,5 +1,312 @@
 # Orca Run 台帳
 
+<a id="v15-close"></a>
+## 文書・関数・参照の作業完了（2026年12月24日）
+
+Run `run_019c5d029054`。基点 `29c1ad7ecc181017ecdafa493398b3a9822b0012`。両担当とも指定値・実効値は `codex`、`gpt-6.3-astra`、`high`。独立した子作業ツリーで進め、親が両方の `input_accepted` と `worker_done`、成果を照合して端末を解放した。
+
+| 担当 | Task ／ Dispatch | 子作業ツリー | 受入結果 |
+| --- | --- | --- | --- |
+| 実装範囲と検証結果の整理 | `task_319c188762dd` ／ `ctx_78e3cab3e8bc` | `close-doc-019c` | [引き継ぎ資料](../research/v02-to-v03/handoff.md)のみ。親が `4976b940d3d296f0a32fb337b31ad52f256d9641` に進め、見出しとリンクを確認 |
+| 過去の担当と受入記録の照合 | `task_5032ad055ccc` ／ `ctx_c53dd47752d3` | `close-inv-019c` | 読み取り専用。残っていた過去11 Run の子35件を特定。受入後に先端が進んだ8件は、親が追加差分を確認し、共有グラフ2ファイルだけと判定 |
+
+親は Orca の親子関係と作業状態を照合した。未コミット差分のある14件は Graphify の生成物だけで、退避して内容を照合した。過去35件と今回2件を閉じ、この親の子が0件になったことを確認した。別途、親の試験用 `audit-6523-integration` も検証用スクリプトを退避して閉じた。ローカルブランチは保持した。[完了時の試験・グラフの照合](verification.md#v15-close)
+
+<a id="v15-fixes"></a>
+## v15 文書参照の修正（2026年12月23日）
+
+Run `run_acc17fbb5119`。基点 `bb4ac29bb67a26e975730b9401f00e70583b1be6`。3担当とも別の子作業ツリー・スレッドを使用し、指定・実効は `codex`、`gpt-6.3-astra`、`high`。全件の `input_accepted` と `worker_done` を確認し、基点・変更範囲・回帰試験を照合して受け入れた。番号は[調査記録](../research/v02-to-v03/audit-v15/repair/README.md)に対応する。
+
+| 変更の担当 | Task ／ Dispatch | 子作業ツリー | 成果コミット → 親への取込版 | 子のグラフ |
+| --- | --- | --- | --- | --- |
+| 4・8　Web の購読と通信失敗 | `task_aab687272331` ／ `ctx_039259306365` | `fix-state-acc1` | `9ad7454e0d22dc6976364e8211c04f2249def632` → `9d8b5be` | `550f489` |
+| 5・6　参照元一覧の応答と移動 | `task_450704cd18d6` ／ `ctx_f7d524454ebe` | `fix-usage-acc1` | `2e73967c4915ac8c63a1768b4b347427befee023` → `40883fa` | `ab73386` |
+| 2・7　式の原因保持、Book 検査・検索 | `task_3f202a932b60` ／ `ctx_abe1317beb9d` | `fix-cause-acc1` | `813d8cbe99147c4cd1bc39fa90f2d68add0fed05` → `a06f15a` | `e9b4d27` |
+
+親は1・3の回帰試験と Web の表示・確定処理を先に追加し（`efa0910`、`0068aa6`）、診断担当の成果を取り込んでから SSDF の配置判定（`f40dfb3`）と抜粋（`a8a735c`）を修正した。統合後に、移動前の通信失敗が移動後の再検査を取り消す場合も修正した（`c4c5aa9`）。グラフは統合版から再生成した（`26b57eb`）。[統合後の試験](verification.md#v15-fixes) ・ [実サーバー試験](verification.md#v15-reference-e2e)
+
+保存形式・式言語は現行のまま、計算入力を annotated の出典に追加する案は保留。外側の抜粋には内側の抜粋と目次を含めず、表示枠に入る処理とそこから必要になった依存を評価する。計算結果を別位置に再掲できるよう配置は評価後に判定し、深すぎる出力は Web の `evaluation.placementIssues[key]` に `limit` を返して表示値から除く。通常のブロック参照も下書きの配置に従い、同じキーで移動したときはその参照を再検査する。
+
+認証・権限・秘密情報・環境設定・外部公開などセキュリティ上の判断が必要な操作は事前に中断し、判断・実施を利用者に引き渡す。
+
+<a id="v15-repair"></a>
+## v15 不具合の原因調査と修正の引き継ぎ（2026年12月23日）
+
+Run `run_65233a4b1b8b`。基点は `4c856935d9166cb69adcde39d7223962e85c918f`。3担当とも指定・実効は `codex`、`gpt-6.3-astra`、`high`。各 `input_accepted` と `worker_done`、親コミット、担当 Markdown 1件のみの差分を照合し、受入後に端末を解放した。
+
+| 責務・子 Worktree | Task ／ Dispatch | 成果コミット → 取込先 | 受入結果 |
+| --- | --- | --- | --- |
+| 抜粋と配置 `triage-render-6523` | `task_a0ad96955663` ／ `ctx_424e0268fd26` | `469eaef7df583605df65e5b85bfe9733eabae789` → `1b6c4af` | [抜粋と深さ](../research/v02-to-v03/audit-v15/repair/render.md)。目次の余分な取得、通常参照の49段も親が確認 |
+| 診断と出典 `triage-cause-6523` | `task_a983101c4f3f` ／ `ctx_9138bd98d322` | `b8a155ddbc31f9c42fb4dda125fab4cd4eb00aef` → `f123bd0` | [原因の保持](../research/v02-to-v03/audit-v15/repair/cause.md)。親が両DBの検査・検索で順序差を確認 |
+| Web の再計算 `triage-state-6523` | `task_8de8ef057737` ／ `ctx_7bbf5b6fd733` | `2590cc9c6cb80daf57d8fe27f02057b2afcc6572` → `66ebe85` | [購読の状態](../research/v02-to-v03/audit-v15/repair/state.md)。親が実画面の競合・通信失敗・待機を確認 |
+
+親の `audit-6523-integration` は追加検証用。親が[一覧の2条件](../research/v02-to-v03/audit-v15/repair/usages.md)、[全体試験と追加観測](../research/v02-to-v03/audit-v15/repair/verification.md)、[次のスレッドに渡す説明](../research/v02-to-v03/audit-v15/repair/README.md)を集約した。この時点で追加検証を中断し、後続の [8件の修正](#v15-fixes)と[実サーバー試験](verification.md#v15-reference-e2e)に引き継いだ。
+
+<a id="v15-remaining"></a>
+## v15 残件の再調査（2026年12月23日）
+
+Run `run_166689ff4c1e`。基点は全担当 `a103176873e9aded5be46e580e570f23e925fe4d`。指定・実効とも `codex`、`gpt-6.3-astra`、`high`。3件の `input_accepted`、`worker_done` と子 Worktree の HEAD・差分なしを照合した。読み取り専用の調査につき子の実装コミットはない。
+
+| 担当と調査範囲 | 子 Worktree | Task ／ Dispatch | 親の確認結果 |
+| --- | --- | --- | --- |
+| 式の評価・表検索・入力の解決 | `audit-engine-1666` | `task_fbd455cd3280` ／ `ctx_db83ef40bb09` | [抜粋](../research/v02-to-v03/audit-v15/README.md#nested)、[深さ](../research/v02-to-v03/audit-v15/README.md#depth)、元の式の位置を再現 |
+| 参照元・本文リンク・健全性・目次 | `audit-links-1666` | `task_fb1ed3b857ad` ／ `ctx_a61d09972587` | [修正先](../research/v02-to-v03/audit-v15/README.md#origin)、目次と一覧を実画面で再現。非表示行の扱いを論点に追加 |
+| 一括取得・外部 API・転送 | `audit-exports-1666` | `task_c8964b922227` ／ `ctx_17b5fe2de18f` | 抜粋の再展開を ZIP・REST・MCP で再現。非表示列、出典と厳格中止時の照合を[判断事項](../research/v02-to-v03/audit-v15/README.md#仕様を決めてから扱う3点)に追加 |
+
+親はビルド、既存試験、Rust・WASM の追加比較、新規登録と実画面での操作を担当した。[実行記録と再現用の入力](../research/v02-to-v03/audit-v15/verification.md)を参照。
+
+<a id="v15-audit"></a>
+## 関数・参照・本文リンクの再検証（2026年12月22日）
+
+Run `run_2bce9564f097`。`1305dbc06804259eac003ea6dd6621b237122ab5` から3つの子 Worktree を作成した。各担当は別スレッドでソースを精査し、失敗の再現、修正、再試験を実施した。全件の `input_accepted` と `worker_done` を確認した。指定値、実効値はいずれも `codex`、`gpt-6.3-astra`、`high`。
+
+| 担当 | 子 Worktree | Task ／ Dispatch | 受入コミット | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| Web の関数編集・試算・再取得 | `check-web-2bce` | `task_66891f93cbff` ／ `ctx_4723d1f41fe5` | `301b78e48fb6f764a16b4219269f37494b954385` | `6e58ea5b2ecb5432dc5b6296264b2f72d292234b` |
+| Book の本文リンク検査・個別修復 | `check-links-2bce` | `task_552afddc7560` ／ `ctx_175feac28fd3` | `b325412deaf073aaf810d97306902cdbf4d5838f` | `49fe95e87340e18b2a683a200115246eb4d8c77d` |
+| Rust の式評価・表検索・参照解決 | `check-calc-2bce` | `task_f799b5b94b6d` ／ `ctx_a03f76037648` | `7c032fe3a23e4ac6019d474eefe5351a339b6d96` | `5c9df50f42ad592ab8c884237e4f682ea1d8eae4` |
+
+親は転送・競合差分、外部 API、HTTPS 画面試験を担当した。統合時に再取得の実操作、リンクの出現順、WASM の多段参照、転送時に外部入力と独立した式が混在する場合を追加検証した。[検証記録](verification.md#v15-audit)の対象版は `0606fcd3343a6d43e313add94c5cf3745213ad70`。子のグラフは取り込まず、統合後に `a14798c967ae89dcf6287f9498309b6c46fc5c80` で再生成した。
+
+<a id="v15"></a>
+## 直接入力・本文リンク点検・表検索（2026年12月22日）
+
+Run `run_962a81706161`。3件を別スレッド・別の子 Worktree に分け、起動時の `input_accepted` と完了報告を確認した。指定・実効値は全件 `codex`、`gpt-6.3-astra`、`high`。C3 は前回の引き継ぎ `971469a86f7bfb1f5e29b52ffad4cc6d960b6370` が基点。親で [SSDF v15 と式言語4](../research/v02-to-v03/v15.md)の共通仕様・保存版を確定し、A3・A4 と E5 の画面は `ad50cf40fa0b8f135996443773496e6ae1945175` から開始した。
+
+| 担当 | 子 Worktree | Task ／ Dispatch | 受入コミット | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| C3　内部リンク列挙、Book 検査、閲覧・修正位置 | `sa-links-962a` | `task_2022b7f5b837` ／ `ctx_3083e373b7bc` | `4ea9fc84b62f41b711c55b89583aad1e945b90a5` | `339f998330d022914813f172f53f09d69a2a49b1` |
+| A3・A4　表の構文、照合と上限、入力支援、旧12例 | `sa-tables-962a` | `task_8feee03ac683` ／ `ctx_89784c90efc2` | `c7cdca2b175b2225dd7ecbf8994da02172da9ce2` | `a36b1372df5bfe6c45db7d1ac61d52eec3891fd0` |
+| E5　Web での入力選択、試算、反映、解除、コピー | `sa-input-962a` | `task_fdccaba18e46` ／ `ctx_2acbf197d644` | `bbdddd4110c33c10582600a39037e53964726cd8` | `d5e5e85fb601498fd6f0d52fbda098da9704af07` |
+
+親は E5 の式評価、参照解決、索引・外部編集・転送、外部 API と配置をまたぐ試験を担当した。統合後に参照の深さと再取得、ブロック取寄時の仮式を修正した。子のグラフは取り込まず、[統合試験](verification.md#v15)の版に転送・移行試験を加えて親で再生成した。
+
+<a id="document-export-audit"></a>
+## 一括出力の再検証と開発プレビューへの配備（2026年12月22日）
+
+Run `run_750b248e8f13` の3件はすべて `7b88d3739fad0201cf4a0c48c8dbcc6776d88b5f` を基点とした。各子 Worktree で [出力契約](document-export.md) と前回の変更を照合し、部分試験を実施した。起動時の指定・実効値は全件とも `codex`、`gpt-6-astra`、`high`。全件で `input_accepted` と完了報告を確認した。
+
+| 担当 | 子 Worktree | Task ／ Dispatch | 受入コミット | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| SSDF の選択と原文・解決後の比較 | `verify-750b-a` | `task_3c53c808d4ed` ／ `ctx_9234e3dd9514` | `50c883f3e82f6dc485c4bdc087367a991ddbc7d9` | `5b4cf7268f794657d02a9aa4a215ee8b8ca944f5` |
+| 権威側の許可・上限と解決指定 | `verify-750b-b` | `task_972719d16f88` ／ `ctx_ba2ac6cfd799` | `7af8540fe12fa0cfd78ae3d42bf7a35e1b245bad` | `32ac689076640d3b91e328b09ede788b3b6565cf` |
+| Web の選択・未保存・キャンセルと PAT 画面 | `verify-750b-c` | `task_7fa536b619d0` ／ `ctx_c36f45a62799` | 変更なし | 関連単体62件と型検査の結果を受入 |
+
+親は REST と MCP を担当し、解決指定がオブジェクトでも通ることを再現した。共通型の修正を担当 B に渡し、親で文書数上限の応答を修正した。子の2件は取込前後の差分が一致。複数の入口を照合する回帰試験を含む `1352cfdfd1d3526b639fc31b9da110e0ac7dd8a7` で[統合試験](verification.md#document-export-audit)を行い、グラフだけを更新した `a483e675e7e02599bfd017e0ddcb71fdd8388ba8` を配備対象にした。
+
+<a id="document-export"></a>
+## 文書の一括出力（2026年12月22日）
+
+Run `run_8daac8225266` で6件のローカル子 Worktree を使用。全件 `input_accepted` と完了報告を確認した。起動時のエージェントは指定・実効とも `codex`、モデルと推論強度は両方とも既定値（`null`）。Worker 一覧で全件 `codex/gpt-6.3-astra` を確認し、推論強度の実効値は未確認。
+
+- a・b・c は[共通仕様](document-export.md)と型を定めた `d88382fc6e3b487ff38f2a37f7a261e59036a62b` から開始。
+- f は権限と外部入口を統合した `3cc2fbb150b5ae1b7eb824cd51625de37440f401`、d・e は SSDF と一括処理を統合した `cf01593a322578d1529d60de3c10c7c17e4e5d95` から開始。
+
+| 担当 | 子 Worktree | Task ／ Dispatch | 受入コミット | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| SSDFの選択範囲別の解決と閲覧用レンダリング | `batch-8daa-a` | `task_f74efa216c49` ／ `ctx_dc7ae6e893ec` | `c451bbca084c77d3731787d74f618ccc7862a26c` | `e9e0076efb5c542b42fb2cc5b5849bdc55bf531a` |
+| 権威サーバー設定とPAT・OAuthの一括取得権限 | `batch-8daa-b` | `task_599cbfdf4189` ／ `ctx_01beeccfa4c9` | `317e2cbfe737616742d39d37504db75a88d44c2d` | `3cc2fbb150b5ae1b7eb824cd51625de37440f401` |
+| 権威側の一括処理とZIP出力・再照合 | `batch-8daa-c` | `task_f407247bf569` ／ `ctx_81fe8014f757` | `3cd9db448e4830fdc28c801f9dadbb8d19802d79` | `cf01593a322578d1529d60de3c10c7c17e4e5d95` |
+| REST・MCP単独読取りの解決済み既定と節・ノードの展開 | `batch-8daa-d` | `task_6348889f72c3` ／ `ctx_48d531cd7f72` | `88715e21e6ac5bc8c5e2127167be30f8faa7789b` | `5c96ff4274b8172094f03654d48cfddab47ed295` |
+| WebのMarkdown一括出力画面と選択・ダウンロード | `batch-8daa-e` | `task_ca59536f6ce3` ／ `ctx_644bda634e8a` | `adb60db7444867cf84e9c34cf3f77763620005bd` | `398a441cd32ff24dd930e227f035cc3f35b5a5f7` |
+| PATの権限切替、連携表示、HTTPとMCPの検証画面 | `batch-8daa-f` | `task_1fdad1c3c2ce` ／ `ctx_a1167d620f02` | `064ed3e0d58a5d9e42b0f720b8d28fca56bea1fa` | `8ace07618ab68188a53ac10970a29c2303d57e4f` |
+
+親で配信サーバーの一括取得と再照合、Web の中継、OpenAPI、入力検査、画面の接続、経路を横断する試験を担当。子単独で未接続だった HTTP 検証用のスキーマも含め、`525f9364563bfbba8da5b04d42429262d9f9519a` で[統合試験](verification.md#document-export)を実施した。
+
+<a id="body-functions-audit"></a>
+## 本文関数の実機検証と修正（2026年12月22日）
+
+Run `run_5d396f691439`。共通基点 `560de870ea42c19578cca95447b85bc117b26c11` からローカルの子 Worktree で3件を並行した。すべて起動記録は `input_accepted`、エージェントは指定・実効ともに `codex`。モデルと推論強度は既定値で、実効値はいずれも `null` のため未確認。3件とも完了報告を受け、再現試験と変更内容を確認して親へ取り込んだ。
+
+| 担当と確認した内容 | 子 Worktree | Task ／ Dispatch | 受入コミット | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| 名前付き値専任。セルと出力の依存関係、試算と確定の一致、保存する型名 | `qa-v14-names-5d39` | `task_023deda422ad` ／ `ctx_3852cae4f899` | `d195b02faafe5c69c21fa89a2ac32f31de0d355f` | `7f7e490d88ea12a35becb2e91da11bd2ad1e9916` |
+| 文書間参照。出力単位の輸入、抜粋の取得範囲、エラーと出典 | `qa-v14-refs-5d39` | `task_4c1671aa6474` ／ `ctx_59b0ce652c89` | `2d492c0f462dd26130bd36016b891b9d834839d3` | `a01273ae34f814664523a6167f8e94b054ced906` |
+| 編集画面。未確定の式、入力候補、削除の確認、やり直し後の選択 | `qa-v14-editor-5d39` | `task_7980c3dd8439` ／ `ctx_cd97264889b3` | `75399e71e9ab1af7079d2bdabcfed1d89bff9c4d` | `898985093ab575905f73451c8bc15c2a863d1d01` |
+
+親は `87fa788340fc52d259c1dd93c158f88b82507328` で参照エラーの文言を修正し、編集・下書き復旧・REST と MCP の回帰試験を追加した。3ブラウザで検出した試算中のボタン移動は `16356c4b5c54e886372ced321b729192927061f3` で修正。子の生成物を除外し、統合後に親でコードグラフを再生成した。実環境の退避・更新と[統合試験](verification.md#body-functions-audit)は親が担当した。
+
+<a id="body-functions"></a>
+## 本文関数と名前付き出力（2026年12月22日）
+
+Run `run_cf1a0ad75b4e`。親で[原稿、出力型、試算の契約](body-functions.md#共通の契約)を決め、共通基点 `24ef1334fec28abed0cee32f770f7e7d415c4168` からローカルの別 Worktree・別スレッドで3件を並行した。全件とも起動記録は `input_accepted`、指定と実効のエージェントは `codex`。モデルと推論強度は既定値を指定し、起動記録の実効値はどちらも `null` のため確認できない。3件とも完了通知を受領し、ソースと試験を確認して取り込んだ。
+
+| 担当と確認した内容 | 子 Worktree | Task ／ Dispatch | 受入コミット | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| 名前付き値専任。保存時に名前・キー・型を検査し、本文と関数セルの相互参照・循環・計算上限を確認 | `body-names-cf1a` | `task_308f4dcc88de` ／ `ctx_53ac104cf085` | `bbec81f64a2dbe160c052c1789d57c168a2833ce`、`f9a1c192fd26620fd0f28136cfe5a9018644d24d` | `97b3473686a4717e3c5f13e7e37ea8007db8d0f7`、`b359c0d12289f5fa59841b51874731a82f4aa49f` |
+| 参照の展開。必要な出力の選択、画像の出所、参照を介した循環、原文と診断の対応を確認 | `body-project-cf1a` | `task_5bd013064019` ／ `ctx_71282c14d469` | `32877faf8ae545de298e40adea46d465c468d513` | `b57ee3c098b1f44ee035017cf505c57b93d8ebdc` |
+| WYSIWYG。本文への挿入、未確定の試算、改名・配置変更、セルでの再利用、コピーと取り消しを確認 | `body-editor-cf1a` | `task_401973baf8ee` ／ `ctx_1311d554ae39` | `40e629dc536a4a5c17ee0a64ff6b35bbb4943b3a` | `5d597a96d9ec46bc86aa0f45c18404d6f67bafef` |
+
+親で v14 の読書き、WASM、閲覧・検索と健全性、外部 API、出力単位の輸出と輸入を統合。子で見つかった v13 固定の検査を更新し、候補の値・節・直接の利用先と、複数出力からの選択を画面で確認した。子の生成グラフは取り込まず、[統合版の検証](verification.md#body-functions)後に親で再生成した。
+
+<a id="anchor-navigation"></a>
+## 見出しリンクと部分参照の移動（2026年12月22日）
+
+Run `run_be48c1547671`。親で[通常リンク、原文、挿入位置の区別](document-links.md#移動)とタブへの受け渡しを決め、両担当を共通の基点 `1203b56a5b12987744ad55697343466e55e3061d` から起動した。ローカルの別 Worktree・別スレッドで実行し、両方とも指定と実効は `codex`、`gpt-6.2-sol`、`high` で一致した。
+
+| 担当と受入条件 | 子 Worktree | Task ／ Dispatch | 受入コミット | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| 編集中の原文と表示位置の照合。通常リンクで段落を開かず、選択・履歴を維持 | `anchor-editor-be48` | `task_ec879f00038b` ／ `ctx_5c08dfaf4d3b` | `5d68832419ddcda65c2072f0dc0808a565f632bd` | `df49451492f79f31c3c870541954d408002790d5` |
+| 閲覧中の要素の探索。該当する節・表が消えていれば通知し、検査の位置を別に照合 | `anchor-reader-be48` | `task_b0b1433de698` ／ `ctx_8f890d0789c4` | `ce45b8d7025864962e7861682d92f5d4ef24aee4` | `cb7b1ab422b39ebb96ba8affff7fb6b66d7ddae3` |
+
+閲覧担当からの照会を受け、見出し・表の検索は通常リンクと同じ移動先として扱い、本文検索・参照挿入位置・検査には通常リンクの消失通知を出さない方針を確認した。親は同じキーへの[画面試験](../../web/tests/e2e/reference-partial.spec.ts#L451)、通知文と既存試験の照合、コード地図の再生成を担当。[統合版の検証結果](verification.md#anchor-navigation)。
+
+<a id="reference-audit"></a>
+## 部分参照の再検査と修正（2026年12月21日）
+
+Run `run_6a4e746f8c38`。1巡目は `300369d78434e3db3379667c208ad67610061462` から3件、2巡目は1巡目の統合版 `00138f5263a236f1bccbc043b45ca1c9bdfe784f` から2件を並行して調査した。全件ともローカルの別スレッド、別 Worktree で完了。起動記録の指定・実効ともに `codex`、`gpt-6.3-astra`、`high`。Worktree ID は `ad7a6911-a6fc-4ba9-bcdf-7c045e2e8410::/work/orca/workspaces/sousarc-v0.3/` に表の名前を続ける。
+
+| 巡 | 担当 | 子 Worktree | Task | Dispatch | 親で再現した失敗 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Book 検査 | `qa-inspect-6a4e` | `task_9c72d9a8f009` | `ctx_4e417b708c18` | 1件 |
+| 1 | 挿入、端点と改行 | `qa-editor-6a4e` | `task_e47fcb9aa78c` | `ctx_4d4acbdb4b8e` | 6件 |
+| 1 | 参照の解決と式 | `qa-resolve-6a4e` | `task_b81d7a22b621` | `ctx_68f5d4c281a4` | 6件 |
+| 2 | 外部出力と展開検索 | `qa-export-6a4e` | `task_3f3a27078221` | `ctx_99c31b2508eb` | 3件 |
+| 2 | 転送とマージ | `qa-transfer-6a4e` | `task_6f85f1d950de` | `ctx_82f78c23a23e` | 2件 |
+
+<details>
+<summary>子の受入版と親への取込版（親での取込順）</summary>
+
+各担当の再現試験を先に取り込み、親で修正前の失敗を確認した。子の生成したコード地図は取り込まず、各巡の統合後に親で再生成した。
+
+| 担当 | 子のコミット | 親のコミット |
+| --- | --- | --- |
+| Book 検査 | `7ecf540543be52c1909e5096645618b41ca1874c` | `64495e1e63dbae0599b6d779c789a2c09065fbcb` |
+| Book 検査 | `b30ade960c25471d05f388189d5df08a6d8b9a1e` | `508025b77f0518f9511c6873510b6537aa1a6d9a` |
+| 挿入、端点と改行 | `2aa949d80c3c6d8f490d59c89ca2611c631c15ec` | `745794132691ab7f2c4b99902665665588076b15` |
+| 挿入、端点と改行 | `cbe6c949f3d0972a75168f93364caa6713be5de5` | `2f5f876331b3c70cb9010f990354c3ed11a6e1a2` |
+| 挿入、端点と改行 | `560ff5cc6ad63896e4884933fc443e0a0eb12e1f` | `ae0d94270bf1f7f9c4fa87a8dc311c3c09395493` |
+| 挿入、端点と改行 | `848cdc10ca48fe0b062df1009ebecb583f972fd1` | `17ccff1c962a01096372a7d06deb02f81521e41a` |
+| 参照の解決と式 | `d885474c2b3cf2c97a01bb436f493724b2bb4ad7` | `2d0859d7626a07ab433601d7145a43eacc988865` |
+| 参照の解決と式 | `bead7b8391fcc9b60d2dc90a0ca7a44cdf777cea` | `fe0b5cd7c532199407f0a95b865cd5b20345147d` |
+| 参照の解決と式 | `e9ae5294ad3e77c22caeb23f709ae1e92d9c157d` | `ed589d7c166c6d54ced2e29dc8fbd4abad7a1ce9` |
+| 参照の解決と式 | `aef8457e089bba733a9941646986ebe47d0b58fa` | `685c216728c64dee453c74208096908ac3471a5b` |
+| 参照の解決と式 | `8e67dc0c09834deedea4e02c9df202d0f596d68f` | `e6dade28c6fd71cb3c9f7b7b2a2af143db655c50` |
+| 参照の解決と式 | `20e16d31e1d6e5d355cdde802a4d1160e7365dfc` | `34d93bf24ba7ec2706abce6824c41ddf9052b21f` |
+| 参照の解決と式 | `aced17a9341bed2857f975d005aede12e3604553` | `084e5b1232464e9472666cbbccfaf61fd99a8258` |
+| 参照の解決と式 | `e5ce26228e009521dd05a2fef6cc718b22097238` | `362471ec09bf9c39db12e0eea84a497266ff8b25` |
+| 外部出力と展開検索 | `aa212a3c61ebbf810eac5b25c278a9f2622bc7ec` | `cdba0db2b61c2fb15f83cc85e5d5705fd2840d78` |
+| 外部出力と展開検索 | `144542a18508535b1cc2470c0cd5229d847c197c` | `367feb45469a4b81d54dfa980875f572f6dde090` |
+| 外部出力と展開検索 | `5de77293a3d79773875e9aa502ff0f08bce30958` | `06250485d809d4744b2fac987d51c8a94cd612c4` |
+| 転送とマージ | `385e06cc99a0ccb92d2272f5ef7851aa989eb4f0` | `12dc508ca4606ab2d2d394c6cb78ad17769a4743` |
+| 転送とマージ | `e0545a448f4af46f2859eae47fb7d90ae4c41eb2` | `d27b3ebcbea5fdea7528fc9664fbe85408b7ed77` |
+
+</details>
+
+親は画面操作、外部取得失敗時の式、出典への移動、抜粋の改行、転送時の SSDF 走査、署名・配備と全体検証を担当した。試験の待ち合わせも親で調整した。[統合版 `ba93ab7fd96523f6e920b6d64d1e473e757d3191` の結果と再検証手順](verification.md#reference-audit)。
+
+<a id="reference-v13"></a>
+## 部分参照、参照元と Book 一括検査（2026年12月21日）
+
+Run `run_e56116d99d82`。親の基点は `461a56a90f325c14caf50c70f8f04bcf43bd06ad`。全12件ともローカルの独立したスレッドと子 Worktree を使用。起動記録の指定値と実効値はすべて一致し、エージェントは `codex`、モデルと推論強度は表のとおり。Worktree ID は `ad7a6911-a6fc-4ba9-bcdf-7c045e2e8410::/work/orca/workspaces/sousarc-v0.3/` に各行の名前を続ける。
+
+親は[保存と表示の契約](reference-v13.md)と共通型、式の入力インターフェースを先に確定した。表と文字範囲を取り込んだ後、親で原文の展開、表関数、検索と WASM の共通経路をつないだ。保存・検査・編集の各担当にその版を渡し、画面と独立した回帰試験を順に統合した。
+
+| 担当・子 Worktree | Task / Dispatch | 指定・実効モデルと推論強度 | 基点 | 子の受入版 | 親への取込版 |
+| --- | --- | --- | --- | --- | --- |
+| 表の行・矩形と実セル `ref-grid-e561` | `task_b90ffe75e1e1` / `ctx_a8d4a533a8be` | `gpt-6.3-astra` / high | `3e08e5da7de20a3de8a727bf25c4e13668c24fe1` | `513cf1c1936dc2240d912394be3923350363b019` | `38348b07921647e6a6910fb7045e9dd04ba17ff9` |
+| 参照元照会 `ref-usages-e561` | `task_63a6d97712c8` / `ctx_2a5fce93c0c8` | `gpt-6.3-astra` / high | `3e08e5da7de20a3de8a727bf25c4e13668c24fe1` | `94d826b18277326eb4afc3c5566ae093f7bd3a50` | `f0b288e28f486db8847ba83aa0d54543d7f6c2d3` |
+| 本文範囲の照合と抽出 `ref-range-e561` | `task_dd852613ebd4` / `ctx_54ff7302c97c` | `gpt-6.3-astra` / xhigh | `3e08e5da7de20a3de8a727bf25c4e13668c24fe1` | `96400f09c7da1c2f09b12addd27d667332272a45` | `4a2b0c57a18ff4ef7d5ba010f885756cbb62c137` |
+| 式の入力と見出し検索 `ref-formula-e561` | `task_bb9dbc5fa51d` / `ctx_9ce457774070` | `gpt-6.3-astra` / xhigh | `45418d31fab8b3e1a9f5ab922cf0c2e42e177e49` | `c4031eedd9e66cf6a87990424d7641a4486d2e87` | `24ef81274cda96edbd99b59d3c033f8ca92631bd` |
+| 保存・複製・転送 `ref-storage-e561` | `task_b104084590d7` / `ctx_d4c3fd350116` | `gpt-6.3-astra` / high | `9c52c71f6edd2ed9af798d306c561f63010cb031` | `e2c980ca3801aaaf2abeb61365ab8ff742cdf331` | `6dd87d208a5fbd6d6471602dd3bb1e5c6c123931` |
+| Book 一括検査 `ref-health-e561` | `task_b2e2d4070f46` / `ctx_ac4727af550a` | `gpt-6.3-astra` / high | `8631df40eefa44f2248862b13ad959a794a04f80` | `8fea199f0b2ea9713bd41640005c6d2f6d835326` | `d0887a73c9fae3a96e18ebaf5010aea686460ab6` |
+| 編集と範囲の追従 `ref-editor-e561` | `task_58609619bbdf` / `ctx_5fc3e2198f42` | `gpt-6.3-astra` / xhigh | `9c52c71f6edd2ed9af798d306c561f63010cb031` | `9e95d7bfaea7e91e99924205fdfe4794a60aef9e` | `12c1363916ffc4018b1628602215a1fc97a56e10` |
+| 照会・検査の表示と移動 `ref-inspector-e561` | `task_c69ffdd4a979` / `ctx_f8f4c65b92e6` | `gpt-6.2-sol` / high | `12c1363916ffc4018b1628602215a1fc97a56e10` | `65958d83bfccb708d6ca6631ca9b153f16828f39` | `19f56c98706c8643fd820a5e52b674a2d263dcc7` |
+| 原文と表の範囲選択 `ref-picker-e561` | `task_240dfd33e0ab` / `ctx_666ec77e3a91` | `gpt-6.2-sol` / high | `12c1363916ffc4018b1628602215a1fc97a56e10` | `6ad287b764b4b9c5420c285ab0e8f9dd19f3de98` | `118ece4bb7993530b2c8329ed47bc704f2628134` |
+| 表示・試算・取得版の共有 `ref-viewer-e561` | `task_d26ec38abfdf` / `ctx_e431bbaf94a6` | `gpt-6.3-astra` / xhigh | `6dd87d208a5fbd6d6471602dd3bb1e5c6c123931` | `d2b8b0731aa8a6d56fb278d1a6572eac6a6fbbd0` | `b63cdc45805d29cf2a60bc80d5837ddc0ed85773` |
+| 式を使う展開と検索の検証 `ref-audit-e561` | `task_213b91e80898` / `ctx_02166f62d6b1` | `gpt-6.3-astra` / high | `19f56c98706c8643fd820a5e52b674a2d263dcc7` | `1faed209df85fc5ca7d65c1b91c7895d1722cfa8` | `d1b8cdfaf1fd98add311d764b909b9091714f035` |
+| 貼り付け・履歴の検証 `ref-roundtrip-e561` | `task_e8d332f49b8e` / `ctx_6b2a4b37b377` | `gpt-6.2-sol` / high | `118ece4bb7993530b2c8329ed47bc704f2628134` | `5e82d83ca7aef2385c743936b44856d76cc9fb53` | `05f5af402d15642c29905d6cf66bdac97f985500` |
+
+親では編集画面の参照元と文中表示を組み合わせ、原文の関数セルへの移動と、読み取り専用の原文だけを全選択する操作を修正した。子の地図は取り込まず、統合したソースと試験から親の地図を生成。[保存・表示・転送・両ストレージでの検証記録](verification.md#reference-v13)
+
+<a id="table-function-review"></a>
+## 表関数の不具合調査と配備試験（2026年12月21日）
+
+Run `run_a87f95c73e22`。共通の基点は `0a4758161ebe58a3dd1d1e00fec46f5b37331ca8`。調査・再現・修正案と回帰試験を次の3つのローカルスレッドに分けた。起動応答は全件で指定値・実効値とも `codex`。モデル・推論強度の欄はともに `null` で具体名の報告なし。Worktree ID は `ad7a6911-a6fc-4ba9-bcdf-7c045e2e8410::/work/orca/workspaces/sousarc-v0.3/` に各行の名前を続ける。
+
+| 担当・子 Worktree | Task / Dispatch | 子の受入版 | 親への取込版 |
+| --- | --- | --- | --- |
+| Rust の評価順・エラー・処理量 `fxcheck-eval-a87f` | `task_de614672c543` / `ctx_03956daf148c` | `31f7fba52cc5bdfe0609d7c9b5a5a31227d4d99c` | `67cb6f14c6dc3bf8fb1583579faa4064bd3daa34` |
+| 保存・取り消し・競合 `fxcheck-store-a87f` | `task_0775c44c66b6` / `ctx_a780f7ac6eb5` | `599b1697d2155fc8c152b864133b1155888cbd73` | `7904ed46e468595b40cc6ffb3167bc761c1b372d` |
+| 式の編集・表の切替 `fxcheck-ui-a87f` | `task_d312233300c5` / `ctx_7b8836bc6598` | `f68823b035e9fecc9fda4ef63abbf531cb937013` | `fef5866bda3d8ba4dc2f0108b7c557a7d15dc67b` |
+
+親ではまず試験だけを基点で実行し、13例を再現した。統合後、再読込した下書きでの編集継続（`a5cac5e`）、旧アプリからの復旧と本文版だけが変わる取り消し（`6c6c539`）を修正。試験用ファイルの実行権限を統一し（`4753c5a`）、統合後のソースから地図を再生成した（`fceb38b`）。さらに Web の配布ファイルを分割し（`7aa64a1`）、両構成で署名済みの配備物を更新した。親が担当した HTTPS 配備、テストユーザーでの文書作成、旧版からの更新、独立計算との照合と回帰試験の結果は[検証記録](verification.md#table-function-review)を参照。
+
+<a id="table-functions"></a>
+## 表関数の調査、実装と検証（2026年12月21日）
+
+Run `run_db7273c5cbef`。各子は別のローカルスレッドと Worktree を使用。起動応答6件の指定値・実効値はともに `codex`。モデル・推論強度はそれぞれ `null` で具体名の報告なし。Worktree ID は `ad7a6911-a6fc-4ba9-bcdf-7c045e2e8410::/work/orca/workspaces/sousarc-v0.3/` に表の名前を続ける。
+
+1. 旧版の [`tbllookup` と先頭列の一意検索](../research/v02-to-v03/functions.md#条件でセルを探す場合の移行案)、[SSDF と結合表](../research/v02-to-v03/ssdf.md#表関数と表構造)、入力画面の制約を調査。表と式の指定、保存例、言語版の契約を固定した `7f02cad0093338e1d5a4e902ed6c6a92fe8c97f4`
+2. 親が型検査、未一致時の分岐、表と座標の選択、直接走査の実装を用意した `0a2d11eef2923a03bd2f773b4fc0856a8935c038`
+3. 互換性、集計、検索、入力支援の順に取り込んだ `7ccbe67b552e821411ad4ef2247602b419416fe0`
+
+| 担当・子 Worktree | Task / Dispatch | 基点 | 子の受入版 | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| 保存・復旧・外部更新 `fx2-compat-db72` | `task_0a79d95caec0` / `ctx_2358227c8c90` | 1 | `b92d99a492fdd65bf2d009a5aa41d7cc8bbcac8c` | `f199d13bfaf5f6ba12e282e8a27b4f1a991d52db` |
+| 範囲集計 `fx2-summary-db72` | `task_950a4104e63e` / `ctx_e58db42cd22d` | 2 | `bc5778930b64a9ee0f55a2b4bd3577c8f924556c` | `08beab009b9e57f0d3a4c0259a8c4c883106c078` |
+| 行・列の索引 `fx2-lookup-db72` | `task_d7344b72be7b` / `ctx_75b4b374fa0d` | 2 | `f4df240a0d434139d59b82ec2fdb385bbe177e78` | `535fe500cc35cf49f96bd316fa945000afbd06f7` |
+| 入力支援 `fx2-picker-db72` | `task_ac5e0003cbea` / `ctx_3eb90162bcc6` | 1 | `c6646b8245c17e743930daa2aa4cf6c75d66abbb` | `7ccbe67b552e821411ad4ef2247602b419416fe0` |
+| 評価と上限の独立検証 `fx2-audit-db72` | `task_745dc44ffa65` / `ctx_505ac36b9f27` | 3 | 読取専用 | 親で再現、`6bb9bf0ff26255573cd647743db05cfc4ba5fb8b` で修正 |
+| 版・転送の独立検証 `fx2-wire-db72` | `task_e896721eeff0` / `ctx_d7e59ab7db74` | 3 | 読取専用 | 追加の修正指摘なし |
+
+親は WASM プレビュー、明示的な表の輸出だけを受け取る試験、[直接走査との照合と測定](table-function-cost.md)、検索語のセル選択、REST・MCP と Book 転送を統合した。評価と上限の指摘は `.inner()` のエスケープ後の出力量と同一範囲のエラー反復の2件。[検証記録](verification.md#table-functions)に再現条件と結果を記載。
+
+<a id="reference-review"></a>
+## 文書参照の並行レビューと修正（2026年12月21日）
+
+Run `run_79257b96ab51`。親が再現条件を整理し、共通の解決器に出力の種類と残量を指定する API を先に追加した。子の起動応答 5 件は指定値・実効値とも `codex`、モデル・推論強度の欄はどちらも `null`（既定値、具体名は未報告）。各子はローカルの別スレッド、別 Worktree で作業した。Worktree ID は `ad7a6911-a6fc-4ba9-bcdf-7c045e2e8410::/work/orca/workspaces/sousarc-v0.3/` に表の名前を続けたもの。
+
+1. 前回の実装と検証記録の統合後 `090637e37024eb1ebe078288f9a18cd85e2bb10f`
+2. 出力ごとに必要な依存先を選び、検索位置と表示用の画像キーを分離した後 `de17ff3c17764cf31bf7fe20ea798f90895ed267`
+
+| 担当・子 Worktree | Task / Dispatch | 基点 | 子の受入版 | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| 輸出の競合解決 `rev-editor-7925` | `task_faf84da21372` / `ctx_6189afbb5d98` | 1 | `3f81de7c6f166fe35b2842884c10e43302ab1bc3` | `455c4deebcba10a19cf9da620e9522ef66e5757e` |
+| 目次の除外と原文セルの検索 `rev-search-7925` | `task_74ce8adb0ab9` / `ctx_3a49e9cbac98` | 2 | `b039072d9f0317a9a03c7310d745cb031b4455ae` | `3ab3834cbb9cc9b27f2d475117acddec9fc4bbe4` |
+| 参照失効と原文の再利用 `rev-web-7925` | `task_4cde92e34204` / `ctx_dff3a745039e` | 1 | `73e100c01b6c4486a994601d84b00c92543bcef8` | `0bd02ed4282e9a469a0b2875d017a9c52fb88555` |
+| 生成サイズ・深さ・循環の判定 `rev-engine-7925` | `task_3bcffb1d360e` / `ctx_f9b7c71f99ba` | 2 | `c7c9e275e37493210f5f2096c204defe152a8132` | `f5bc831d08b78f25ff62ff28733313d821ab9cc9` |
+| REST・MCP の取得上限と折りたたみ `rev-server-7925` | `task_e450894a8ba6` / `ctx_fae328b4f314` | 2 | `3edba19a0007f2f59598c66540300e4bbd702f31` | `41bfe760b272062433026d060603c5403d9dae77` |
+
+親は[プレビュー](../../web/src/reader/DocumentContent.tsx#L9)の評価範囲（`3c08ebc`）、[REST・MCP の比較試験](../../web/tests/e2e/external-api.spec.ts#L980)（`6ed40bf`）、[閲覧時の一括取得](../../crates/documents/src/api/reference_sources.rs#L217)（`aff1c0b`）を担当した。子の地図のコミットは取り込まず、親で統合後のソースから再生成した（`907ed35`）。[発見した問題と統合検証](verification.md#reference-review)
+
+<a id="document-references"></a>
+## 文書参照・目次・スニペット（2026年12月21日）
+
+Run `run_50c3b5a7a07d`。親が[表示・原文・権限の契約](document-references.md)と Rust / WASM の共通解決器、統合試験を担当した。子の起動応答で全9件の指定値と実効値を照合した。双方ともエージェントは `codex`、モデルと推論強度は既定のまま（どちらの欄も `null`）。具体的なモデル名・推論強度は未報告。
+
+1. SSDF と Web の共有型 `99cfdb663568a633d65cc473654bba482465ad5f`
+2. 原文の検証と権限付き取得の統合後 `a7455aacc54e73fd8e7cde75de067ecef0c1149f`
+3. Rust 解決器と WASM の統合後 `117d7406e62e4352450307a2a6b059605b7b41d5`
+4. 保存・検索・出力を合わせたブラウザー検証後 `66b02b8c7c8ebf7ffd5bb727b7e7ce907460a9e7`
+
+| 担当・子 Worktree | Task / Dispatch | 基点 | 子の受入版 | 親への取込版 |
+| --- | --- | --- | --- | --- |
+| SSDF v11、輸出先の検証、本文の原文往復 `ref-schema-50c3` | `task_4790d714a790` / `ctx_20013f27d083` | 1 | `e1821ca66c65460f5e5eb3ee123ada3f2aef287e` | `51c9a35640d47bfcf1e18cf681c4f8d31c924259` |
+| セッション専用一括取得と版の照合 `ref-sources-50c3` | `task_7098083dbfd5` / `ctx_335f971a01b9` | 1 | `1435a354ee2af36df68bd854304336be38f8dadf` | `a7455aacc54e73fd8e7cde75de067ecef0c1149f` |
+| ビューワの Worker と原文保持 `ref-viewer-50c3` | `task_22905dfc0325` / `ctx_0334526dc25b` | 1 | `ac8ba4fe6c15227c6030d2144af387cdf1d90989` | `b4a1ba651c8a4465edd4c3d712205b03618110a2` |
+| 参照タブとプレビュー、保存・再編集 `ref-editor-50c3` | `task_91629d53c13b` / `ctx_42ba5044dc55` | 1 | `56e15b500261d5801c8c71153a2d2a32d5d52156` | `da5e771afe2da78d1fe134e0df26fac4e8337a06` |
+| 保存・転送・複製と降版の防止 `ref-persist-50c3` | `task_1a760fd569c8` / `ctx_e078af4572e5` | 2 | `a96d7303cdf75d2683882d10356dcbafda81cfed` | `4679414d6dae142427e9c75f28cd90a021eb0966` |
+| 展開検索、Book と委任の境界 `ref-search-50c3` | `task_cda1efc183ea` / `ctx_f681ad8dcf87` | 3 | `0be960168eaf41264789973dfd3d29459a8c9c10` | `9129d8e82e869b984d929f35d203b815b432b0b3` |
+| REST・MCP の読み取りと画像の出所 `ref-external-50c3` | `task_98d07a3b7f7a` / `ctx_3be7c7990baa` | 3 | `18a284cb31b3e927a908bf91c3084869bd7a7a6e` | `34223b4c951605ce4abd9dc381a71a3eb3075e27` |
+| 連続挿入時の選択保持と見出しへの再移動 `ref-interaction-50c3` | `task_f6b57c799006` / `ctx_2e15c529abc7` | 4 | `80880ff86f7b0d18213ec9f009faa9e301176de7` | `769fa8ce8e4f3075be6d81e8fa9d2dddfe054232` |
+| Rust・WASM 両方の処理時間とサイズ `ref-measure-50c3` | `task_b452977b7f3a` / `ctx_f18c77216499` | 4 | `ea4895132488893923602ebff359acf02482c56f` | `983688978e6fbf17bc3e2f2277687c3d858bf464` |
+
+親では各基点からのコード差分を照合し、子ごとの Graphify 出力は除外した。統合後に下書き依存の再計算、上限到達時の部分表示、参照元の節への移動、展開検索の挿入キーと抜粋、公開仕様を整えた。[統合試験の結果](verification.md#document-references) ・ [処理時間と転送量](reference-cost.md)
+
+<a id="function-cells"></a>
+## 関数セルと SSDF v10 の安定性調査（2026年12月21日）
+
+Run `run_358a66606140`。親は実装中の差分を含む共通基点 `5096127b55f42f865326b2d98e6d0d6ceddd88b4` をローカルに用意した。調査は3つの子 Worktree に分け、修正は同じ担当領域の子 Worktree で別の Task として実施した。起動時は全件で Codex の既定設定を指定した。起動応答のエージェントは Codex で、モデルと推論強度の実効値は未報告。
+
+| 担当・子 Worktree | 調査の Task / Dispatch | 修正の Task / Dispatch | 受入内容 |
+| --- | --- | --- | --- |
+| 式の評価 `fx-engine-5096` | `task_cebc5fad4ff7` / `ctx_9a29ba82579e` | 親で修正 | 計算量・出力の上限、参照先のエラーとプレビューの一致 |
+| 保存・復元 `fx-persist-5096` | `task_fcc6be9e191f` / `ctx_cdc45181974a` | `task_cf454d8ae559` / `ctx_b734644c0111` | `9f9373dd60029f4f4ac360c4e4194762dbb22e90` の転送時の版と本文の保持 |
+| 編集操作 `fx-editor-5096` | `task_70a90b929ba6` / `ctx_e876b1eab0b2` | `task_53dc9df9cdcf` / `ctx_28ffb6ecd4a5` | `2b3777d7176094333dd3c2adfd2b223c232e39d6` の表の移動と URL 貼り付け |
+
+親は共通基点からの差分を確認して取り込み、評価器、セル選択、参照先の候補、旧形式の上書きを防ぐ画面を整えた。本体と回帰試験を `3719c4631f7f40a4d77d39dd1fb9e03cde5a87a6`、並行試験時のポート競合への対処を `18e41af744536290dd43eee677668cb8a271a8ba` にまとめた。子の生成物は取り込まず、[統合した版で保存・転送・再計算を検証](verification.md#function-cells)した。
+
 <a id="document-transfer"></a>
 ## 文書のダウンロード・アップロード（2026年12月20日）
 

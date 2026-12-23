@@ -88,6 +88,7 @@ test('MCP検証でトークンに対応するツールを取得し、編集し�
   await expect(panel.getByText('この接続では画像リソースを利用できません。')).toBeVisible()
   await expect(button(panel, 'resources/list')).toHaveCount(0)
   await expect(tool.locator('option').filter({ hasText: 'asset_get' })).toHaveCount(0)
+  await expect(tool.getByRole('option', { name: 'get_documents', exact: true })).toHaveCount(0)
   await panel.getByLabel('引数（JSON）').fill(JSON.stringify({ key: book.key }))
   const response = page.waitForResponse(res => res.url() === url + '/api/v1/mcp' && res.request().postDataJSON()?.method === 'tools/call')
   await invoke.click()
@@ -115,11 +116,19 @@ test('MCP検証でトークンに対応するツールを取得し、編集し�
 test('PATの権限を再発行画面で変更し、移行後に旧トークンだけを失効する', async ({ page, library }) => {
   const { url } = library
   const old = await issue(page, url, 'reader-app', undefined, true, true)
+  // A stored permission may survive a restart with batch exports disabled.
+  const granted = await page.request.patch(url + auth + '/api-tokens/' + old.id, {
+    headers: sessionHeaders(url), data: { batch_export: true },
+  })
+  expect(granted.status()).toBe(204)
   await chooseAccountAction(page, 'オプション')
   const panel = userOptions(page)
   await button(panel, '各種トークン・連携一覧').click()
   await panel.getByRole('link', { name: 'reader-appの設定を開く' }).click()
   const detail = panel.getByRole('region', { name: 'トークンごとの権限' })
+  await expect(detail).toContainText('一括出力（サーバーで無効）')
+  await button(detail, '一括出力の許可を解除').click()
+  await expect(button(detail, '一括出力を許可')).toBeDisabled()
   await fillSecret(panel, 'Bearer トークン', old.token)
   await button(detail, '同じ条件で再発行').click()
   await expect(panel.getByLabel('画像（原本・縮小版）')).toBeChecked()

@@ -117,9 +117,15 @@ async fn inspect(
           .context("missing schema_version")?;
         *plan.versions.entry(version).or_default() += 1;
         ensure!(
-          (1..=9).contains(&version),
+          (1..=u64::from(sousarc_ssdf::SCHEMA_VERSION))
+            .contains(&version),
           "unsupported version {version}"
         );
+        if version >= 10 {
+          // Never pass a v10 or later document to the legacy table converter.
+          unpack(&bytes, args.max_bytes)?;
+          return Ok(None);
+        }
         if version == 9 {
           // The preview stored block cells under the same version.
           // Never re-encode a valid current body. For check/apply the
@@ -182,7 +188,11 @@ async fn run(db: &SharedStore, mut args: Args) -> Result<()> {
     args.mode = Mode::Verify;
     let actual = inspect(db, &args).await?;
     ensure!(
-      actual.versions.get(&9) == Some(&count),
+      actual.versions.values().sum::<usize>() == count
+        && actual
+          .versions
+          .range(10..)
+          .eq(plan.versions.range(10..)),
       "body count changed"
     );
     for owner in plan.owners {
@@ -193,7 +203,10 @@ async fn run(db: &SharedStore, mut args: Args) -> Result<()> {
       )
       .await?;
     }
-    println!("v9 verified, search indexes ready");
+    println!(
+      "v9 through v{} verified, search indexes ready",
+      sousarc_ssdf::SCHEMA_VERSION
+    );
   }
   Ok(())
 }

@@ -29,7 +29,10 @@ pub(crate) fn router(auth: Auth) -> Router {
   Router::new()
     .merge(crate::integrations::router())
     .route("/api-tokens", get(list).post(issue))
-    .route("/api-tokens/{id}", delete(revoke))
+    .route(
+      "/api-tokens/{id}",
+      delete(revoke).patch(update_batch_export),
+    )
     .method_not_allowed_fallback(|| async {
       (
         StatusCode::METHOD_NOT_ALLOWED,
@@ -57,6 +60,8 @@ struct CreateToken {
   #[serde(default)]
   images: bool,
   #[serde(default)]
+  batch_export: bool,
+  #[serde(default)]
   sessions: bool,
 }
 
@@ -77,7 +82,11 @@ fn list_revision_key(user_key: &str) -> String {
 }
 
 pub(crate) fn is_token_id(id: &str) -> bool {
-  Uuid::parse_str(id).is_ok_and(|parsed| {
+  parse_token_id(id).is_some()
+}
+
+fn parse_token_id(id: &str) -> Option<Uuid> {
+  Uuid::parse_str(id).ok().filter(|parsed| {
     parsed.get_version_num() == 7 && parsed.to_string() == id
   })
 }
@@ -104,7 +113,7 @@ fn audit(action: &str, grant: &Grant, status: StatusCode) {
     json!({"event":"personal_api_token","time":now(),"action":action,
       "user":grant.user_key,"grant_id":grant.info.id,"target":grant.info.target,
       "read":grant.info.read,"write":grant.info.write,"sessions":grant.info.sessions,
-      "images":grant.info.images,
+      "images":grant.info.images,"batch_export":grant.info.batch_export,
       "status":status.as_u16()})
   );
 }
@@ -125,7 +134,8 @@ async fn issue(
     auth.session_account(&cookies).await?;
   if !valid_token_name(&input.name)
     || !(input.read || input.write)
-    || ((input.sessions || input.images) && !input.read)
+    || ((input.sessions || input.images || input.batch_export)
+      && !input.read)
   {
     return Err(Error::InvalidRequest);
   }
@@ -141,9 +151,7 @@ async fn issue(
 
   let mut batch = Batch::default();
   let replaces_id = if let Some(id) = input.replaces_id {
-    let Some(id) = Uuid::parse_str(&id).ok().filter(|v| {
-      v.to_string() == id && v.get_version_num() == 7
-    }) else {
+    let Some(id) = parse_token_id(&id) else {
       return Err(Error::InvalidRequest);
     };
     let Some(old) =
@@ -172,6 +180,7 @@ async fn issue(
       read: input.read,
       write: input.write,
       images: input.images,
+      batch_export: input.batch_export,
       sessions: input.sessions,
       replaces_id,
       created_at,
@@ -179,6 +188,7 @@ async fn issue(
     },
     user_key: account.user.key.clone(),
     generation: account.generation,
+    batch_export_generation: 0,
     digest: hash(&bearer),
   };
   grant.index(&mut batch)?;
@@ -202,6 +212,69 @@ async fn issue(
     "expires_at": expires_at,
   });
   Ok((StatusCode::CREATED, Json(receipt)).into_response())
+}
+
+// Require a single named permission. A one-field struct would also
+// deserialize a positional JSON array such as [true].
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum TokenPatch {
+  BatchExport(bool),
+}
+
+async fn update_batch_export(
+  State(auth): State<Auth>,
+  Path(id): Path<String>,
+  Post(cookies, TokenPatch::BatchExport(enabled)): Post<
+    TokenPatch,
+  >,
+) -> Result<Response> {
+  for _ in 0..CAS_RETRIES {
+    let (_, session, account) =
+      auth.session_account(&cookies).await?;
+    let Some(id) = parse_token_id(&id) else {
+      return Ok(not_found());
+    };
+    let Some(mut grant) =
+      super::owned_grant(&auth, &account, id)
+        .await?
+        .filter(|grant| grant.info.expires_at > now())
+    else {
+      return Ok(not_found());
+    };
+    if enabled && !grant.info.read {
+      return Err(Error::InvalidRequest);
+    }
+
+    let mut batch = Batch::default();
+    session.check(&mut batch);
+    account.check(&mut batch);
+    if enabled != grant.info.batch_export {
+      grant.value.info.batch_export = enabled;
+      grant.value.batch_export_generation = grant
+        .batch_export_generation
+        .checked_add(1)
+        .ok_or(Error::Unavailable)?;
+      grant.replace(&mut batch, &grant.value)?;
+      grant.index(&mut batch)?;
+      batch.writes.push((
+        list_revision_key(&account.user.key),
+        Some(Uuid::now_v7().to_string().into_bytes()),
+      ));
+    } else {
+      grant.check(&mut batch);
+    }
+    let deadline = session.expires().min(grant.info.expires_at);
+    if auth.commit_before(batch, deadline).await? {
+      audit(
+        "update_batch_export",
+        &grant,
+        StatusCode::NO_CONTENT,
+      );
+      return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+  }
+  Err(Error::Unavailable)
 }
 
 async fn list(
@@ -258,8 +331,7 @@ async fn list(
       }
     }
   }
-  // A new issuance can sort ahead of any cursor. Its owner-local revision
-  // changes in the same batch so traversal can restart from the newest page.
+  // Issuing or editing a token can change an already visited page.
   if revision != store.get(&revision_key).await? {
     return Ok(stale_cursor());
   }

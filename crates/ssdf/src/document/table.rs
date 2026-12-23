@@ -102,15 +102,15 @@ impl TableBody {
       .rows
       .iter()
       .flat_map(|Row::TableRow { cols, .. }| cols)
-      .filter(|cell| matches!(cell, Cell::TableCell { .. }))
+      .filter(|cell| !matches!(cell, Cell::Dummy { .. }))
   }
 
   pub(super) fn inlines(
     &self,
   ) -> impl Iterator<Item = &Inline> {
     self.cells().flat_map(|cell| match cell {
-      Cell::TableCell { children, .. } => children.as_slice(),
-      Cell::Dummy { .. } => &[],
+      Cell::Inline { children, .. } => children.as_slice(),
+      Cell::Function { .. } | Cell::Dummy { .. } => &[],
     })
   }
 }
@@ -142,6 +142,8 @@ impl Block {
       }
       Self::Paragraph { .. }
       | Self::Code { .. }
+      | Self::Function(_)
+      | Self::Reference { .. }
       | Self::HorizontalRule { .. }
       | Self::Image(_) => {}
     }
@@ -190,6 +192,7 @@ impl TableMetadata {
 // describe the whole occupied run before the next gap. The work depends on
 // stored owners and dummy runs, even when many spans cover the same row.
 pub(super) fn validate(
+  version: u8,
   position: Option<HeaderPosition>,
   rows: &mut [Row],
 ) -> Result<()> {
@@ -198,7 +201,7 @@ pub(super) fn validate(
   };
   let width = cols.iter().try_fold(0u64, |width, cell| {
     let count = match cell {
-      Cell::TableCell { .. } => 1,
+      Cell::Inline { .. } | Cell::Function { .. } => 1,
       Cell::Dummy { count } => u64::from(count.get()),
     };
     width.checked_add(count).context("table width overflow")
@@ -221,6 +224,20 @@ pub(super) fn validate(
     }
     let mut cursor = 0u64;
     for cell in cols {
+      if let Cell::Function { formula, .. } = cell {
+        ensure!(
+          version >= 10,
+          "function_cell requires SSDF v10"
+        );
+        ensure!(
+          !(position == Some(HeaderPosition::FirstRow)
+            && row == 0
+            || position == Some(HeaderPosition::FirstColumn)
+              && cursor == 0),
+          "a table header cannot be a function_cell"
+        );
+        formula.validate(version)?;
+      }
       match cell {
         Cell::Dummy { count } => {
           let next = free
@@ -233,7 +250,10 @@ pub(super) fn validate(
           );
           cursor = next;
         }
-        Cell::TableCell {
+        Cell::Inline {
+          rowspan, colspan, ..
+        }
+        | Cell::Function {
           rowspan, colspan, ..
         } => {
           let h = u64::from(rowspan.map_or(1, |n| n.get()));

@@ -398,25 +398,34 @@ fn standalone_formats_preserve_structure_and_only_emit_allowed_active_markup()
     render(&metadata, Some(&body), "document", "markdown")
       .unwrap();
   assert!(markdown.starts_with("# "));
-  assert!(markdown.contains("**bold overview**"));
+  let metadata_markdown =
+    render(&metadata, None, "metadata", "markdown").unwrap();
+  assert!(metadata_markdown.contains("**bold overview**"));
   assert!(markdown.contains("````rust"));
   let roundtrip = markdown_html(&markdown);
   assert!(roundtrip.contains("<em>emphasis</em>"));
   assert!(roundtrip.contains("<del>old</del>"));
 
+  let fields = markdown_html(&metadata_markdown);
+  for field in [
+    "Summary &lt;script&gt;tag&lt;/script&gt;",
+    "Overview",
+    "bold overview",
+    "alt label",
+    "href=\"https://example.org\"",
+    "Revision",
+    "path / Book",
+    "Tag",
+  ] {
+    assert!(html.contains(field), "{field}");
+    assert!(fields.contains(field), "{field}");
+    assert!(!roundtrip.contains(field), "{field}");
+  }
   for html in [&html, &roundtrip] {
     let compact =
       html.replace(['\n', '\r'], "").replace("&#10;", "");
     for present in [
       "&lt;Title&gt;",
-      "Summary &lt;script&gt;tag&lt;/script&gt;",
-      "Overview",
-      "bold overview",
-      "alt label",
-      "href=\"https://example.org\"",
-      "Revision",
-      "path / Book",
-      "Tag",
       "<blockquote>",
       "<ol>",
       "<li>",
@@ -440,6 +449,8 @@ fn standalone_formats_preserve_structure_and_only_emit_allowed_active_markup()
         "missing {present}: {html}"
       );
     }
+  }
+  for html in [&html, &roundtrip, &fields] {
     for forbidden in [
       "<script",
       "<img",
@@ -557,14 +568,19 @@ fn v9_document_and_absent_body_render_through_the_same_api() {
   );
   let markdown =
     render(&metadata, None, "document", "markdown").unwrap();
-  assert!(
-    markdown_html(&markdown).contains("Old *literal* summary")
-  );
-  assert_eq!(
+  assert_eq!(markdown, "# Metadata\n");
+  let fields =
     render(&metadata, Some(&body), "metadata", "markdown")
-      .unwrap(),
-    markdown
+      .unwrap();
+  assert!(
+    markdown_html(&fields).contains("Old *literal* summary")
   );
+  for format in ["html", "text"] {
+    let empty =
+      render(&metadata, None, "document", format).unwrap();
+    assert!(empty.contains("Old *literal* summary"));
+    assert!(empty.contains("Revision"));
+  }
   assert!(render(&metadata, None, "node", "json").is_err());
   assert!(render(&metadata, None, "invalid", "json").is_err());
   assert!(
@@ -760,4 +776,90 @@ fn paragraph_inline_and_block_images_have_distinct_exports() {
     export("text"),
     "Root\n\nBefore <moon> Description & details after\n\n<moon>\n\nDescription & details\n\n<moon> Description & details"
   );
+}
+
+#[test]
+fn inline_reference_subtree_exports_only_the_authored_marker() {
+  let leaf = json!({"type":"inline_reference","key":"AAAAAAAAAAI","ref":{
+    "kind":"import","document":DOC,"export_id":"01900123-4567-7000-8000-000000000001"
+  }});
+  let body = json!({"schema_version":13,"doc-root":{
+    "type":"section","anchor":"AAAAAAAAAAA","heading":{"level":1,"title":"Root"},
+    "children":[{"type":"paragraph","key":"AAAAAAAAAAE","children":[
+      {"type":"text","key":"AAAAAAAAAAM","text":"前"},leaf,
+      {"type":"text","key":"AAAAAAAAAAQ","text":"後"}
+    ]}]
+  }});
+  let doc: Document =
+    serde_json::from_value(body.clone()).unwrap();
+  let part =
+    subtree(&doc, &body, "/doc-root/children/0/children/1");
+  assert_eq!(part, leaf);
+  assert_eq!(
+    nodes(&doc, None).unwrap()[3]["type"],
+    "inline_reference"
+  );
+  for format in ["text", "html", "markdown"] {
+    let output =
+      render(&Value::Null, Some(&part), "node", format)
+        .unwrap();
+    assert!(
+      output.contains("〔輸入 AAAAAAAAAAI〕"),
+      "{output}"
+    );
+    assert!(!output.contains(DOC));
+  }
+  let text =
+    render(&Value::Null, Some(&body), "document", "text")
+      .unwrap();
+  assert!(text.contains("前〔輸入 AAAAAAAAAAI〕後"));
+}
+
+#[test]
+fn selected_resolved_output_preserves_each_authored_subtree() {
+  use sousarc_ssdf::{
+    external::{Selection, annotated},
+    resolution::{Purpose, Resolver},
+  };
+  use std::sync::Arc;
+  let doc = Arc::new(complex_document());
+  for item in nodes(&doc, None).unwrap() {
+    let handle = item["node_handle"].as_str().unwrap();
+    let selection = Selection::Node(handle);
+    let expected =
+      annotated(Some(&doc), selection, Default::default())
+        .unwrap()
+        .unwrap();
+    let mut resolver = Resolver::for_selection(
+      uuid::Uuid::parse_str(DOC).unwrap(),
+      "Root".into(),
+      doc.clone(),
+      Purpose::Annotated {
+        expand_collapses: false,
+      },
+      selection,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(resolver.needed().is_empty());
+    let resolved = resolver.finish().unwrap();
+    assert!(resolved.diagnostics.is_empty());
+    assert!(resolved.sources.is_empty());
+    let source = node(&doc, handle).unwrap().unwrap();
+    assert_eq!(
+      resolved.render(&Value::Null, "text").unwrap(),
+      render(&Value::Null, Some(&source), "node", "text")
+        .unwrap(),
+      "{handle}: {}",
+      item["type"]
+    );
+    let actual =
+      resolved.annotated(Default::default()).unwrap();
+    assert_eq!(
+      serde_json::to_value(actual).unwrap(),
+      serde_json::to_value(expected).unwrap(),
+      "{handle}: {}",
+      item["type"]
+    );
+  }
 }

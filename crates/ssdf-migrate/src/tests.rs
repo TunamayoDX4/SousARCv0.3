@@ -90,8 +90,8 @@ async fn convert_both_copies_once_and_keep_unrelated_records()
 }
 
 #[tokio::test]
-async fn preview_and_current_v9_in_the_same_store() -> Result<()>
-{
+async fn preview_and_v9_through_v15_in_the_same_store()
+-> Result<()> {
   let dir = tempfile::tempdir()?;
   let db = sousarc_fjall::open(&dir.path().join("test-db"))?;
   let cfg = args(Mode::Check);
@@ -107,22 +107,89 @@ async fn preview_and_current_v9_in_the_same_store() -> Result<()>
     "children":children.take()
   }]);
   let old = compressed(&preview)?;
+  let functions = "documents/body/test/with-functions";
+  let v10 = compressed(&serde_json::from_str(include_str!(
+    "../../ssdf/tests/fixtures/functions.json"
+  ))?)?;
+  let references = "documents/body/test/with-references";
+  let mut body = decode(&v10, cfg.max_bytes)?;
+  body["schema_version"] = json!(11);
+  body["doc-root"]["children"].as_array_mut().unwrap().push(json!({
+    "type":"block_reference","key":"index00000A","ref":{"kind":"index"}
+  }));
+  let v11 = compressed(&body)?;
+  let report = "documents/working-body/test/with-report";
+  body["schema_version"] = json!(12);
+  body["doc-root"]["children"][0]["body"]["rows"][1]["cols"]
+    [1]["formula"] =
+    json!({"language_version":2,"source":"1 + 2"});
+  let v12 = compressed(&body)?;
+  let partial = "documents/body/test/with-inline";
+  body["schema_version"] = json!(13);
+  body["doc-root"]["children"].as_array_mut().unwrap().push(json!({
+    "type":"paragraph","key":"partial000A","children":[{
+      "type":"inline_reference","key":"partial001A","ref":{
+        "kind":"import","document":"01900123-4567-7000-8000-000000000001",
+        "export_id":"01900123-4567-7000-8000-000000000002"
+      }
+    }]
+  }));
+  let v13 = compressed(&body)?;
+  let named = "documents/body/test/with-body-functions";
+  body["schema_version"] = json!(14);
+  body["doc-root"]["children"]
+    .as_array_mut()
+    .unwrap()
+    .push(json!({
+      "type":"block_function","key":"region0000A","outputs":[{
+        "key":"output0000A","kind":"number","name":"得点",
+        "formula":{"language_version":1,"source":"1+2"}
+      }]
+    }));
+  let v14 = compressed(&body)?;
+  let selected = "documents/body/test/with-formula-inputs";
+  let v15 = compressed(&serde_json::from_str(include_str!(
+    "../../ssdf/tests/fixtures/direct-inputs.json"
+  ))?)?;
+  write(&db, selected, v15.clone()).await?;
+  write(&db, named, v14.clone()).await?;
+  write(&db, partial, v13.clone()).await?;
+  write(&db, report, v12.clone()).await?;
+  write(&db, references, v11.clone()).await?;
+  write(&db, functions, v10.clone()).await?;
   write(&db, SAVED, old.clone()).await?;
   write(&db, DRAFT, expected.clone()).await?;
   assert!(run(&db, args(Mode::Verify)).await.is_err());
   let plan = inspect(&db, &cfg).await?;
   assert_eq!(plan.versions.get(&9), Some(&2));
+  assert_eq!(plan.versions.get(&10), Some(&1));
+  assert_eq!(plan.versions.get(&11), Some(&1));
+  assert_eq!(plan.versions.get(&12), Some(&1));
+  assert_eq!(plan.versions.get(&13), Some(&1));
+  assert_eq!(plan.versions.get(&14), Some(&1));
+  assert_eq!(plan.versions.get(&15), Some(&1));
   assert_eq!(
     plan.batch.writes,
     [(SAVED.into(), Some(expected.clone()))]
   );
   assert_eq!(db.get(SAVED).await?, Some(old));
   run(&db, args(Mode::Apply)).await?;
+  assert_eq!(db.get(functions).await?, Some(v10));
+  assert_eq!(db.get(references).await?, Some(v11));
+  assert_eq!(db.get(report).await?, Some(v12.clone()));
+  assert_eq!(db.get(partial).await?, Some(v13));
+  assert_eq!(db.get(named).await?, Some(v14));
+  assert_eq!(db.get(selected).await?, Some(v15));
   for key in [SAVED, DRAFT] {
     assert_eq!(db.get(key).await?, Some(expected.clone()));
   }
   run(&db, args(Mode::Verify)).await?;
   assert!(inspect(&db, &cfg).await?.batch.writes.is_empty());
+
+  body["schema_version"] = json!(16);
+  write(&db, report, compressed(&body)?).await?;
+  assert!(inspect(&db, &cfg).await.is_err());
+  write(&db, report, v12).await?;
 
   // Don't treat an arbitrary failure to parse v9 as a preview document.
   let mut broken = decode(&expected, cfg.max_bytes)?;

@@ -43,7 +43,22 @@
           "commandKeys": { "image": ["1"] } }
       ]
     },
-    { "id": "functions", "label": "関数", "commands": [] },
+    { "id": "functions", "label": "関数", "commands": ["formula-insert", "formula-edit", "formula-restore"] },
+    {
+      "id": "references",
+      "label": "参照",
+      "keys": ["r", "4"],
+      "groups": [
+        { "label": "自文書", "keys": ["1"], "commands": ["reference-export", "reference-exports", "reference-usages"],
+          "commandKeys": { "reference-export": ["1"], "reference-exports": ["2"], "reference-usages": ["3"] } },
+        { "label": "取り込み", "keys": ["2"], "commands": ["reference-import", "reference-retrieve"],
+          "commandKeys": { "reference-import": ["1"], "reference-retrieve": ["2"] } },
+        { "label": "挿入", "keys": ["3"], "commands": ["reference-index", "reference-snippet"],
+          "commandKeys": { "reference-index": ["1"], "reference-snippet": ["2"] } },
+        { "label": "選択中の参照", "keys": ["4"], "commands": ["reference-open", "reference-refresh", "reference-edit", "reference-remove"],
+          "commandKeys": { "reference-open": ["1"], "reference-refresh": ["2"], "reference-edit": ["3"], "reference-remove": ["4"] } }
+      ]
+    },
     {
       "id": "table",
       "label": "テーブル編集",

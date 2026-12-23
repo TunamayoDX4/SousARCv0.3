@@ -32,6 +32,8 @@ type ImageRef = {
 }
 type Annotated = {
   handle: string; revision: string; markdown: string; images: ImageRef[]
+  sources: { node_handle: string; document: string }[]
+  diagnostics: { node_handle: string; issue: string }[]
   styles: { node_handle: string; type: string; color: string; targets: string[] }[]
   collapses: { node_handle: string; title: string; default_close: boolean; omitted: boolean }[]
 }
@@ -62,7 +64,9 @@ async function readBoth(pat: Pat, handle: string, { session_code, version, ...op
   const raw = JSON.stringify(rest) + reply.text
   expect(/"(blob|data)"\s*:/.test(raw), 'no inline bytes in annotated output').toBe(false)
   const { markdown, images, ...fields } = rest
-  expect(Object.keys(rest).sort()).toEqual(['collapses', 'handle', 'images', 'markdown', 'revision', 'styles'])
+  expect(Object.keys(rest).sort()).toEqual(['collapses', 'diagnostics', 'handle', 'images', 'markdown', 'revision', 'sources', 'styles'])
+  expect(rest.sources).toEqual([])
+  expect(rest.diagnostics).toEqual([])
   expect(rest.handle).toBe(handle)
   expect(rest.revision).toMatch(/^(0|[1-9]\d*)$/)
   const resources = images.map(({ uri, stored_uri, ...image }) => {

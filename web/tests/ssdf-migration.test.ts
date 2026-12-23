@@ -223,6 +223,7 @@ test('reject old invalid grids, missing and conflicting keys, unsupported versio
     body(1, [table([row(3, cell(4, { key: key(4) + '\n' }))])]),
     body(1, [{ type: 'paragraph', key: key(3), children: [{ type: 'link', key: key(4), href: '', children: [] }] }]),
     body(10, []),
+    body(13, []),
     null,
     [],
   ]
@@ -267,7 +268,13 @@ test('same-version detection looks at direct real cell children throughout the d
   assert.equal(needsSsdfV9Upgrade(null), false)
   assert.equal(needsSsdfV9Upgrade(undefined), false)
   for (let version = 1; version <= 8; version++) assert.equal(needsSsdfV9Upgrade(body(version, [])), true)
-  assert.equal(needsSsdfV9Upgrade(body(10, [])), true)
+  assert.equal(needsSsdfV9Upgrade(body(10, [])), false)
+  assert.equal(needsSsdfV9Upgrade(body(11, [])), false)
+  assert.equal(needsSsdfV9Upgrade(body(12, [])), false)
+  assert.equal(needsSsdfV9Upgrade(body(13, [])), false)
+  assert.equal(needsSsdfV9Upgrade(body(14, [])), false)
+  assert.equal(needsSsdfV9Upgrade(body(15, [])), false)
+  assert.equal(needsSsdfV9Upgrade(body(16, [])), true)
   assert.equal(needsSsdfV9Upgrade({}), true)
   assert.equal(needsSsdfV9Upgrade(body(9, [paragraph(4, inlineImage(5)), image(6)])), false)
   assert.equal(needsSsdfV9Upgrade(body(9, [tableV9(cell(4), cell(5, { children: [inlineImage(6)] }))])), false)

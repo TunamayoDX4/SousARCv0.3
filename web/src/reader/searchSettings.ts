@@ -18,6 +18,7 @@ export const relationDefaults = { parent: 10, child: 5, tag: 3, link: 1 }
 export const relationNames = { parent: '親へ', child: '子へ', tag: '付与タグ', link: '内部リンク' }
 
 export interface SearchSettings {
+  resolution?: SearchInput['resolution']
   boolean: boolean
   methods: Record<string, number>
   fields: Hit['field'][]
@@ -85,6 +86,7 @@ export function searchInput(search: Search & { settings: SearchSettings }): Sear
   return {
     ...(boolean ? { condition: parseSearchExpression(search.query) } : { query: search.query.trim() }),
     ...(search.workshop && { workshop: search.workshop }), ...(search.book && { book: search.book }),
+    ...(search.settings.resolution === 'resolved' && { resolution: 'resolved' }),
     methods, kinds, fields, preprocess, sort, explain, context: search.context,
   }
 }
@@ -104,6 +106,7 @@ function validWeights(value: unknown): value is RelationWeights | undefined {
 
 function validSettings(value: unknown): value is SearchSettings {
   return record(value) && typeof value.boolean === 'boolean' && typeof value.explain === 'boolean'
+    && (value.resolution === undefined || value.resolution === 'source' || value.resolution === 'resolved')
     && (value.sort === 'tree' || value.sort === 'relevance') && typeof value.preprocess === 'string'
     && Object.hasOwn(preprocessNames, value.preprocess) && record(value.methods)
     && Object.entries(value.methods).every(([name, weight]) => Object.hasOwn(methodNames, name)

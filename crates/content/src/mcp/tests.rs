@@ -495,7 +495,7 @@ async fn annotated_result_preserves_metadata_and_links_each_available_insertion_
   let mut data = json!({"handle":"AAAAAAAAAAA","revision":"7","markdown":"## One unique heading",
     "styles":[{"type":"text_color","node_handle":"AAAAAAAAAAE","color":"#0066cc","targets":["AAAAAAAAAAI","AAAAAAAAAAM"]}],
     "collapses":[{"node_handle":"AAAAAAAAAAQ","title":"Details","default_close":true,"omitted":true}],
-    "images":[]});
+    "images":[], "sources":[], "diagnostics":[]});
   for node in ["AAAAAAAAAAU", "AAAAAAAAAAY", "AAAAAAAAAAc"] {
     let mut image = json!({"node_handle":node,"type":"image","alt":"same image","element_description":"",
       "image_key":"0193dea2-2bf5-7404-bc1e-d95f336cf09d"});
@@ -566,4 +566,25 @@ async fn annotated_result_preserves_metadata_and_links_each_available_insertion_
       .await
       .is_err()
   );
+}
+
+#[tokio::test]
+async fn annotated_provenance_is_exclusive_to_resolved_documents()
+ {
+  let mut data = json!({"handle":"AAAAAAAAAAA","revision":"1","markdown":"display",
+    "styles":[],"collapses":[],"images":[],"sources":[],"diagnostics":[]});
+  let render = |resolution: &'static str, value: Value| async move {
+    output(
+      "get_document",
+      json!({"resolution":resolution,"format":"annotated"}),
+    )
+    .render("get_document", Json(value).into_response())
+    .await
+  };
+  assert!(render("source", data.clone()).await.is_err());
+  assert!(render("resolved", data.clone()).await.is_ok());
+  data["diagnostics"] = json!([{"issue":"unavailable","node_handle":"AAAAAAAAAAE","title":"private"}]);
+  assert!(render("resolved", data.clone()).await.is_err());
+  data.as_object_mut().unwrap().remove("sources");
+  assert!(render("resolved", data).await.is_err());
 }

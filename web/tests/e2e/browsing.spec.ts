@@ -139,7 +139,7 @@ test('50見出しずつ索引を読み、改版後は古いカーソルを拒否
   const anchor = (n: number) => Buffer.from([0, 0, 0, 0, 0, 0, 0, n]).toString('base64url')
   const titles = ['索引のページ送り', ...Array.from({ length: 50 }, (_, i) => i < 2 ? '同名の見出し' : '見出し ' + (i + 1))]
   const body = {
-    schema_version: 9,
+    schema_version: 10,
     'doc-root': {
       type: 'section', anchor: anchor(0), heading: { level: 1, title: titles[0] },
       children: titles.slice(1).map((title, i) => ({

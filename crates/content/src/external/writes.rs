@@ -18,11 +18,14 @@ pub(super) async fn create(
   req: Request,
 ) -> Result<Response> {
   call.require(call.principal.write)?;
+  super::reject_resolution(req.uri())?;
   let data = input(req, call.up.document_limit).await?;
   let mut page: Map<String, Value> =
     serde_json::from_slice(&data)
       .map_err(|_| Failure::invalid())?;
-  if page.contains_key("parent_key") {
+  if page.contains_key("parent_key")
+    || page.contains_key("resolution")
+  {
     return Err(Failure::invalid());
   }
   let id = page
@@ -126,6 +129,7 @@ async fn mutate(
   reply_limit: usize,
 ) -> Result<Response> {
   call.require(call.principal.write)?;
+  super::reject_resolution(req.uri())?;
   let body = input(req, input_limit).await?;
   let handle = call.lookup(&id).await?;
   let (status, bytes) = call

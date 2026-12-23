@@ -1,3 +1,4 @@
+import { writableVersion } from './bodyVersion.ts'
 import type { EditableBody } from '../reader/types.ts'
 
 type Obj = Record<string, unknown>
@@ -25,6 +26,7 @@ function containsLegacyCell(value: unknown): boolean {
 /** Identify bodies that need conversion, including the experimental v9 cell format. */
 export function needsSsdfV9Upgrade(value: unknown): boolean {
   if (value === null || value === undefined) return false
+  if (isRecord(value) && writableVersion(value.schema_version)) return false
   return !isRecord(value) || value.schema_version !== 9 || containsLegacyCell(value['doc-root'])
 }
 

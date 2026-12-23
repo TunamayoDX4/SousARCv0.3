@@ -43,7 +43,7 @@ pub(super) async fn post(
 
 pub(super) fn sample_body(text: &str) -> Document {
   from_mock(MONEY, &serde_json::to_vec(&json!({
-    "schema_version":9,"doc-root":{"type":"section","heading":{"level":1,"title":"文書内の題"},
+    "schema_version":10,"doc-root":{"type":"section","heading":{"level":1,"title":"文書内の題"},
       "children":[{"type":"paragraph","children":[{"type":"text","text":text}]}]}
   })).unwrap()).unwrap()
 }
@@ -109,6 +109,7 @@ async fn assert_writer_contract(store: SharedStore) {
   assert_eq!(initial.revision, "0");
   assert_eq!(initial.entry.title, "スプライト設定");
   let initial_doc = initial.body.as_ref().unwrap();
+  assert_eq!(initial_doc.schema_version(), 10);
   assert_eq!(
     serde_json::to_value(initial_doc).unwrap()["doc-root"]["heading"]
       ["title"],
@@ -966,4 +967,287 @@ async fn legacy_receipt_is_read_only_and_scoped_to_owner_and_target()
     StatusCode::BAD_REQUEST
   );
   assert_eq!(store.scan("documents/").await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn v9_promotes_only_on_body_writes_and_old_retries_cannot_erase_functions()
+ {
+  let store: SharedStore = Arc::new(Memory::default());
+  let owner = user("writer");
+  let ns = namespace(&owner);
+  let mut batch = Batch::default();
+  let ws = add_workshop(&mut batch, &owner, "WorkShop");
+  let book = entry(Kind::Book, "書名", Some(&ws));
+  let key = parse_key(&book.key).unwrap();
+  add_entry(&mut batch, ns, book.clone(), 0);
+  let mut original =
+    serde_json::to_value(sample_body("旧本文")).unwrap();
+  original["schema_version"] = json!(9);
+  let legacy: Document =
+    serde_json::from_value(original).unwrap();
+  let bytes = pack(&legacy).unwrap();
+  put(&mut batch, ns.body(key), bytes.clone());
+  assert!(store.commit(batch).await.unwrap());
+  let app = writer_app(&store, MAX_BYTES);
+  let path = format!("/documents/{key}/edit");
+  let title = change("0", Some("改題"), None);
+  let _: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &title).await)
+      .await;
+  let read: EditSnapshot<Document> =
+    msgpack(get(&app, &path, Some(&owner)).await).await;
+  assert_eq!(read.body.as_ref(), Some(&legacy));
+  assert_eq!(
+    store.get(&ns.body(key)).await.unwrap(),
+    Some(bytes)
+  );
+  assert_eq!(
+    store.get(&ns.working_body(key)).await.unwrap(),
+    None
+  );
+
+  let old = change("1", None, Some(legacy.clone()));
+  let receipt: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &old).await).await;
+  let promoted: EditSnapshot<Document> =
+    msgpack(get(&app, &path, Some(&owner)).await).await;
+  assert_eq!(
+    promoted.body,
+    Some(legacy.clone().into_current())
+  );
+  let formula = from_mock(&book.key, &serde_json::to_vec(&json!({
+    "schema_version":10, "doc-root":{"type":"section","heading":{"level":1,"title":"関数"},
+      "children":[{"type":"table","header":{"metadata":{},"settings":{}},
+        "body":{"rows":[{"type":"table_row","cols":[{"type":"function_cell",
+          "formula":{"language_version":1,"source":" 1 + 2 "}}]}]}}]}
+  })).unwrap()).unwrap();
+  let new =
+    change(&promoted.revision, None, Some(formula.clone()));
+  let latest: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &new).await).await;
+  let retry: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &old).await).await;
+  assert_eq!(retry, receipt);
+  let stale =
+    change(&latest.revision, None, Some(legacy.clone()));
+  assert_eq!(
+    post(&app, &path, Some(&owner), &stale).await.status(),
+    StatusCode::BAD_REQUEST
+  );
+  let final_body: EditSnapshot<Document> =
+    msgpack(get(&app, &path, Some(&owner)).await).await;
+  assert_eq!(final_body.body, Some(formula));
+  assert_eq!(final_body.revision, latest.revision);
+
+  let create = CreatePage {
+    short_summary: None,
+    overview_markdown: None,
+    parent_key: book.key.clone(),
+    request_id: Uuid::now_v7().to_string(),
+    id: None,
+    title: "旧端末から新規作成".into(),
+    body: legacy.clone(),
+  };
+  let child: SaveReceipt =
+    msgpack(post(&app, "/pages", Some(&owner), &create).await)
+      .await;
+  let created: EditSnapshot<Document> = msgpack(
+    get(
+      &app,
+      &format!("/documents/{}/edit", child.entry.key),
+      Some(&owner),
+    )
+    .await,
+  )
+  .await;
+  assert_eq!(created.body, Some(legacy.into_current()));
+}
+
+pub(super) fn reference_body(
+  source: &str,
+  export: Uuid,
+) -> serde_json::Value {
+  json!({
+    "schema_version":11,
+    "metadata":{
+      "links":[{"href":format!("sarcdoc:{source}")}],
+      "exports":[{"id":export,"name":"範囲","target":{
+        "kind":"blocks","parent":"AAAAAAAAAAA","keys":["AAAAAAAAAAE"]
+      }}]
+    },
+    "doc-root":{
+      "type":"section","anchor":"AAAAAAAAAAA","heading":{"level":1,"title":"原文"},
+      "children":[
+        {"type":"paragraph","key":"AAAAAAAAAAE","children":[]},
+        {"type":"block_reference","key":"AAAAAAAAAAI",
+         "ref":{"kind":"import","document":source,"export_id":export}},
+        {"type":"block_reference","key":"AAAAAAAAAAM","ref":{"kind":"index"}}
+      ]
+    }
+  })
+}
+
+#[tokio::test]
+async fn reference_writes_inherit_lists_independently_and_revalidate_ranges()
+ {
+  for schema in [11, 12, 13] {
+    check_reference_writes(schema).await;
+  }
+}
+
+async fn check_reference_writes(schema: u8) {
+  let store: SharedStore = Arc::new(Memory::default());
+  let owner = user("writer");
+  seed_sprites(&store, &owner, MAX_BYTES).await.unwrap();
+  let app = writer_app(&store, MAX_BYTES);
+  let create_page = async |data: &serde_json::Value| {
+    post(&app, "/pages", Some(&owner), data).await
+  };
+  let mut original =
+    reference_body(&Uuid::now_v7().to_string(), Uuid::now_v7());
+  if schema == 13 {
+    original = range_bodies(CULTURE, MONEY).0;
+  }
+  original["schema_version"] = json!(schema);
+  let create = json!({"request_id":"create","parent_key":BOOK,"title":"新規","body":original});
+  let created: SaveReceipt =
+    msgpack(create_page(&create).await).await;
+  let path = format!("/documents/{}/edit", created.entry.key);
+  let save = async |id: &str,
+                    base: &str,
+                    body: &serde_json::Value| {
+    let data =
+      json!({"request_id":id,"base_revision":base,"body":body});
+    post(&app, &path, Some(&owner), &data).await
+  };
+  let snapshot = || async {
+    let data: EditSnapshot<Document> =
+      msgpack(get(&app, &path, Some(&owner)).await).await;
+    json!(data.body)
+  };
+  assert_eq!(snapshot().await, original);
+  let mut body = original.clone();
+  body.as_object_mut().unwrap().remove("metadata");
+  body["doc-root"]["heading"]["title"] = json!("改題");
+  let saved: SaveReceipt =
+    msgpack(save("inherit", &created.revision, &body).await)
+      .await;
+  assert_eq!(
+    snapshot().await["metadata"],
+    original["metadata"]
+  );
+
+  let mut invalid = body.clone();
+  invalid["doc-root"]["children"][0]["key"] =
+    json!("AAAAAAAAAAo");
+  invalid["metadata"] = json!({"links":[]});
+  assert_eq!(
+    save("missing", &saved.revision, &invalid)
+      .await
+      .status(),
+    StatusCode::BAD_REQUEST
+  );
+  let mut clear_links = body.clone();
+  clear_links["metadata"] = json!({"links":[]});
+  let cleared: SaveReceipt =
+    msgpack(save("links", &saved.revision, &clear_links).await)
+      .await;
+  assert_eq!(
+    snapshot().await["metadata"],
+    json!({"links":[],"exports":original["metadata"]["exports"]})
+  );
+
+  body["metadata"] =
+    json!({"links":original["metadata"]["links"]});
+  let restored: SaveReceipt =
+    msgpack(save("restore", &cleared.revision, &body).await)
+      .await;
+  invalid["metadata"] = json!({"exports":[]});
+  let done: SaveReceipt =
+    msgpack(save("clear", &restored.revision, &invalid).await)
+      .await;
+  let mut expected = invalid.clone();
+  expected["metadata"]["links"] =
+    original["metadata"]["links"].clone();
+  assert_eq!(snapshot().await, expected);
+  let retry: SaveReceipt =
+    msgpack(create_page(&create).await).await;
+  assert_eq!(retry, created);
+  for field in ["exports", "reference"] {
+    let mut changed = create.clone();
+    if field == "exports" {
+      changed["body"]["metadata"]["exports"][0]["name"] =
+        json!("変更");
+    } else {
+      changed["body"]["doc-root"]["children"][1]["ref"]["export_id"] =
+        json!(Uuid::now_v7());
+    }
+    assert_eq!(
+      create_page(&changed).await.status(),
+      StatusCode::CONFLICT
+    );
+  }
+  for version in 9..schema {
+    let mut old = json!(sample_body("旧版"));
+    old["schema_version"] = json!(version);
+    assert_eq!(
+      save("older", &done.revision, &old).await.status(),
+      StatusCode::BAD_REQUEST
+    );
+  }
+  let title = change(&done.revision, Some("表題"), None);
+  let _: SaveReceipt =
+    msgpack(post(&app, &path, Some(&owner), &title).await)
+      .await;
+  assert_eq!(snapshot().await, expected);
+}
+
+/// A source and a consumer with forward, self, expired and external retrievals.
+pub(super) fn range_bodies(
+  consumer: &str,
+  source: &str,
+) -> (serde_json::Value, serde_json::Value) {
+  let target = json!({"kind":"range","parent":"AAAAAAAAAAE",
+    "start":{"key":"AAAAAAAAAAQ","offset":1},"end":{"key":"AAAAAAAAAAQ","offset":2}});
+  let mut original =
+    reference_body(source, parse_key(BOOK).unwrap());
+  original["schema_version"] = json!(13);
+  original["metadata"]["exports"][0]["target"] = target.clone();
+  original["doc-root"]["children"][0]["children"] = json!([{"type":"text","key":"AAAAAAAAAAQ","text":"甲乙丙"}]);
+  let source_body: Document =
+    serde_json::from_value(original.clone()).unwrap();
+  let range = serde_json::from_value(target.clone()).unwrap();
+  let mut body = original.clone();
+  // Same keys and offsets, different partial-leaf text. Checking a
+  // forward reference against the consumer itself must fail.
+  body["doc-root"]["children"][0]["children"][0]["text"] =
+    json!("別の文");
+  let consumer_body: Document =
+    serde_json::from_value(body.clone()).unwrap();
+  let basis = |key| {
+    let doc = if key == consumer {
+      &consumer_body
+    } else {
+      &source_body
+    };
+    doc
+      .range_basis(parse_key(key).unwrap(), &range)
+      .unwrap()
+  };
+  let children = body["doc-root"]["children"][0]["children"]
+    .as_array_mut()
+    .unwrap();
+  for (key, document, proof) in [
+    ("AAAAAAAAAAU", source, basis(source)),
+    ("AAAAAAAAAAY", consumer, basis(consumer)),
+    ("AAAAAAAAAAc", source, "0".repeat(64)),
+    ("AAAAAAAAAAg", BOOK, basis(BOOK)),
+  ] {
+    children.push(json!({"type":"inline_reference","key":key,"ref":{
+      "kind":"retrieve","document":document,"target":target,"basis":proof
+    }}));
+  }
+  children.push(json!({"type":"inline_reference","key":"AAAAAAAAAAk",
+    "ref":{"kind":"import","document":source,"export_id":BOOK}}));
+  (body, original)
 }

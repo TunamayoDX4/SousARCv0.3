@@ -1,6 +1,39 @@
-# SousARC v0.3 フロントエンド実装資料
+# SousARC v0.3 資料案内
 
-Web 本体で指定した文字色・背景色の取得、折りたたみの段階的な表示、文書内の画像の取得は [REST と MCP の読み取り契約](implement/document-api-contract.md) を参照してください。[拡張前の表・装飾の調査](implement/document-api-review.md) ・ [v0.2 の画像取得](implement/image-resources-v02.md) ・ [設計と受入条件](implement/document-api-extension.md)
+現行版の操作は [Web 本体の実装状況](implement/README.md)、旧版との違いは [v0.2 と v0.3 の比較](research/v02-to-v03/README.md) からたどれます。
+
+**文書・関数・参照**　[使い分けと操作手順](implement/README.md#functions-and-references) ・ [6段階の実装と8件の修正](research/v02-to-v03/handoff.md) ・ [完了時の検証とコードグラフ](implement/verification.md#v15-close)
+
+## 機能の比較と設計案
+
+| 知りたいこと | 調査資料 |
+| --- | --- |
+| 本文で式を使い、結果に名前を付けて再利用するには | [本体の操作と保存例](implement/body-functions.md) ・ [インライン・ブロックの違いと関数候補](research/v02-to-v03/body-functions.md) ・ [領域名と出力名](research/v02-to-v03/body-functions.md#names) ・ [構造化出力](research/v02-to-v03/body-functions.md#structure) ・ [実測と出典](research/v02-to-v03/body-functions-evidence.md) |
+| 文書参照の修正内容を確認し、再発時の調査を引き継ぐ | [修正8件の検証結果](implement/verification.md#v15-fixes) ・ [実サーバー試験](implement/verification.md#v15-reference-e2e) ・ [Fjall の表示待ち](research/v02-to-v03/audit-v15/repair/fjall-timing.md) ・ [再発時の手順と未決の仕様](research/v02-to-v03/handoff.md#次のスレッドで確認すること) |
+| 文書・関数・参照について、ここまでの実装状況と残りを知りたい | [6段階の実装状況](research/v02-to-v03/remaining.md#ここまでの実装状況) ・ [当初の計画と追加候補](research/v02-to-v03/remaining.md#当初の計画で残る機能) ・ [一括取得後の再検証](research/v02-to-v03/verification.md#文書の一括出力の実装後) |
+| v0.2 から何が引き継がれたか | [分野別の比較と難易度](research/v02-to-v03/inventory.md) ・ [着手順と判断理由](research/v02-to-v03/README.md) |
+| セルを関数に切り替えたときの動作と、本文で式を扱う方法 | [本体で使える関数セル](implement/function-cells.md) ・ [条件検索と6種の集計](implement/table-functions.md) ・ [旧18種の対応と関数仕様](research/v02-to-v03/functions.md) ・ [単独 HTML モック](research/v02-to-v03/mock.html) |
+| 参照元や参照切れを調べたいとき | [参照元と Book の健全性](implement/document-references.md#利用箇所と問題を調べる) ・ [リンクと参照の移動先](implement/document-links.md#移動) ・ [本文リンクの点検と修正](implement/document-links.md#book-で本文リンクを点検する) |
+| 合計を別の文書に表示し、検索条件にも使いたいとき | [式への直接入力と通常セルを介す方法](research/v02-to-v03/remaining.md#表の値を別文書で使いたいとき) ・ [通常セルを介した検索例](research/v02-to-v03/verification.md#別文書の値を検索条件にする) |
+| 文書をまとめて読む・配る | [目的別の取得方法](research/v02-to-v03/remaining.md#一括取得の使い分け) ・ [Markdown 一括出力と原文の使い分け](implement/document-export.md) ・ [サーバーで有効にする](implement/config.md#文書の一括出力を許可する) |
+| 文書の一部を別の文書に表示する方法 | [本体での輸出・輸入・取寄、スニペット、目次](implement/document-references.md) ・ [旧版の調査と拡張案](research/v02-to-v03/references.md) |
+| 保存するデータと、表示時に計算するデータ | [SSDF v11〜v15 の保存例と拡張案](research/v02-to-v03/ssdf.md) ・ [Rust、TS・JS、Luau の比較](research/v02-to-v03/runtime.md) ・ [閲覧と検索の既定値](research/v02-to-v03/runtime.md#閲覧と検索の既定値) ・ [検証記録](research/v02-to-v03/verification.md) |
+
+この調査のモックは `mock.html` を保存してブラウザーで開けます。架空の文書を使う試作で、本体の部分選択と本文関数の設計例を試せます。既存の GUI モックと調査画面の起動手順は[下の案内](#モックと調査画面を開く)にあります。
+
+## 分野別の実装資料
+
+| 分野 | 資料 |
+| --- | --- |
+| 文書の作成と管理 | [閲覧と編集](implement/editor.md) ・ [要約と概要](implement/document-descriptions.md) ・ [リンク](implement/document-links.md) ・ [ツリーの選択と移動](implement/tree-selection.md) ・ [Markdown 一括出力](implement/document-export.md) ・ [ファイル転送とマージ](implement/document-transfer.md) |
+| WYSIWYG と SSDF | [本文編集](implement/wysiwyg-v6.md) ・ [囲み枠と文字装飾](implement/wysiwyg-v7.md) ・ [画像](implement/images.md) ・ [表と v9 移行](implement/table-v9.md) ・ [本文関数と v14](implement/body-functions.md) ・ [式言語4と v15](research/v02-to-v03/v15.md) ・ [関数セルと v10 保存](implement/function-cells.md) ・ [表の検索・集計と v12 保存](implement/table-functions.md) ・ [文書参照と目次](implement/document-references.md) ・ [部分参照と v13 保存](implement/reference-v13.md) ・ [参照展開の負荷](implement/reference-cost.md) ・ [ウィンドウ](implement/window-widget.md) |
+| 検索と索引 | [検索方式](implement/search.md) ・ [検索辞書](implement/lindera.md) ・ [MCP 検索](implement/search-mcp.md) ・ [文書索引と閲覧セッション](implement/browsing.md) |
+| アカウントと外部連携 | [認証](implement/auth.md) ・ [アカウント設定](implement/account-options.md) ・ [外部 API](implement/external-api.md) ・ [OpenAPI](implement/external-api.openapi.json) ・ [文書と画像の読み取り](implement/document-api-contract.md) ・ [HTTPS 検証](implement/verify-external-api.md) |
+| 起動と配備 | [初回起動](implement/run.md) ・ [設定](implement/config.md) ・ [配備と更新](implement/deploy.md) ・ [配置](implement/deployment-layout.md) ・ [旧環境からの移行](implement/deployment-migration.md) ・ [xtask](implement/xtask-design.md) |
+| 開発の記録 | [事前調査](implement/research.md) ・ [Web 版の検証結果](implement/verification.md) ・ [Orca 作業記録](implement/orca.md) |
+| 外部 API の検討経緯 | [表と装飾の調査](implement/document-api-review.md) ・ [v0.2 の画像取得](implement/image-resources-v02.md) ・ [拡張案と受入条件](implement/document-api-extension.md) ・ [HTTP メソッド移行案](implement/external-api-methods-draft.md) |
+
+## 初期の GUI モックと実装指針
 
 本体実装の出発点は、WorkShopのBookで子Pageを選び、権限のある本文をSSDFから表示する試作です。実装の順序と完了条件は[フロントエンド本体への実装指針](frontend-implementation.md#段階的な実装順と完了条件)、現在の画面で試せる操作は[モックの操作と保守](mockup-guide.md)で確認できます。
 

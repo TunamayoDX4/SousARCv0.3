@@ -5,9 +5,10 @@ import type { Entry, SaveReceipt } from '../../src/reader/types.ts'
 import { button } from './auth-helpers.ts'
 import { seedImageDocument } from './document-resource-fixture.ts'
 import {
-  article, book, edit, editPath, entry, form, header, life, read, register, seedTags, snapshot, test, wire,
+  article, book, edit, editPath, entry, form, header, life, money, read, register, seedTags, snapshot, test, wire,
 } from './editor-library.ts'
 import { startHarness } from './harness.ts'
+import { displayNumber, replaceBody, seedDirectInputs, seedLinkedInputs, seedReferences, seedTableImport, sourceText } from './reference-library.ts'
 
 const viewport = { width: 1720, height: 1100 }
 test.use({ viewport })
@@ -32,6 +33,17 @@ async function successfulPost(page: Page, path: string) {
   const response = await post(page, path)
   expect(response.ok(), path + ' HTTP ' + response.status()).toBe(true)
   return response
+}
+
+async function openTransferredImport(page: Page, expectedSource: string) {
+  const [response] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/reference-sources'
+      && r.request().method() === 'QUERY', { timeout: 30_000 }),
+    row(page, money.title).dblclick(),
+  ])
+  expect(response.status()).toBe(200)
+  expect(response.request().postDataJSON().keys).toEqual([expectedSource])
+  return article(page, money.title)
 }
 
 async function background(page: Page) {
@@ -361,4 +373,175 @@ test('別の来歴で同名のBookは反映方法を選ぶまで確定せず、�
   expect(result.entry.key).not.toBe(original)
   expect(await snapshot(page, original)).toEqual(before)
   await expect(row(page, '取材記録 第二版')).toBeVisible()
+})
+
+test('表関数のあるBookを転送し、輸入した表は転送先の入力を使って再計算する', async ({ page, library: _ }) => {
+  const { source } = await seedTableImport(page)
+  const archive = await download(row(page, book.title), 'book')
+  const target = await create(page, 'WorkShop', '計算の複製先', 'copy-formulas')
+  const { url, plan } = await upload(page, archive)
+  await apply(page, url, plan)
+  const { entries } = await catalog(page, target)
+  const copied = entries.find(item => item.title === life.title)!
+  expect(copied.key).not.toBe(life.key)
+  expect((await snapshot(page, copied.key)).body).toEqual(source)
+  const changed = structuredClone(source)
+  const table = changed['doc-root'].children[0]
+  if (table.type !== 'table') throw new Error('expected the input table')
+  const age = table.body.rows[2].cols[1]
+  if (age.type !== 'table_cell' || age.children[0].type !== 'text') throw new Error('expected the age of Mica')
+  age.children[0].text = '40'
+  await replaceBody(page, copied.key, changed)
+  const body = await openTransferredImport(page, copied.key)
+  const cells = body.locator('[data-reference="import"]').getByRole('cell')
+  await expect(cells.nth(0)).toHaveText('24')
+  await expect(cells.nth(1)).toHaveText('40')
+  await expect(cells.nth(6)).toHaveText('94')
+  expect((await snapshot(page, life.key)).body).toEqual(source)
+})
+
+test('参照を含むBookを転送し、プレビューでは取得せず、適用後はコピーした文書から読み直す', async ({ page, library: _ }) => {
+  const { source, destination } = await seedReferences(page)
+  const archive = await download(row(page, book.title), 'book')
+  const target = await create(page, 'WorkShop', '複製先', 'copy-references')
+  const queried: string[][] = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/v1/reference-sources' && request.method() === 'QUERY') {
+      queried.push(request.postDataJSON().keys)
+    }
+  })
+  const { url, plan } = await upload(page, archive)
+  const select = dialog(page).getByRole('combobox', { name: /反映する文書/ })
+  await select.selectOption(life.key)
+  await expect(dialog(page)).toContainText('輸出　隊員の資料')
+  await select.selectOption(money.key)
+  const preview = dialog(page).getByRole('region', { name: '追加する内容' })
+  for (const label of ['目次', '輸入', '取寄', 'スニペット']) {
+    await expect(preview).toContainText('［' + label + '］')
+  }
+  await expect(preview).not.toContainText(sourceText)
+  await expect(preview).not.toContainText(displayNumber)
+  await apply(page, url, plan)
+  expect(queried).toEqual([])
+
+  const { entries } = await catalog(page, target)
+  const copied = entries.find(item => item.title === life.title)!
+  const chapter = entries.find(item => item.title === money.title)!
+  expect(copied.key).not.toBe(life.key)
+  expect(chapter.key).not.toBe(money.key)
+  expect((await snapshot(page, copied.key)).body).toEqual(source)
+  // Each destination must point into the new Book. Export IDs and block keys remain stable.
+  const expected = structuredClone(destination)
+  const section = expected['doc-root'].children[1]
+  if (section.type !== 'section') throw new Error('expected a section')
+  for (const node of section.children) {
+    if (node.type === 'block_reference') node.ref.document = copied.key
+  }
+  expect((await snapshot(page, chapter.key)).body).toEqual(expected)
+  const body = await openTransferredImport(page, copied.key)
+  await expect(body.locator('[data-reference="import"]')).toContainText(sourceText)
+  await expect(body.locator('[data-reference="retrieve"]').getByRole('cell')).toHaveText(displayNumber)
+  await expect(body.locator('[data-reference="snippet"]').getByRole('link')).toHaveAttribute('href', 'sarcdoc:' + copied.key)
+  expect(queried.flat()).toEqual([copied.key])
+})
+
+test('v13 の文中取寄とセルの輸入を一緒に転送し、同梱した原文で照合し直す', async ({ page, library: _ }) => {
+  const { source, reader } = await seedLinkedInputs(page)
+  const paragraph = reader['doc-root'].children[0]
+  if (paragraph.type !== 'paragraph') throw new Error('paragraph')
+  const target = { kind: 'range', parent: 'Cell000009A',
+    start: { key: 'Cell000008A', offset: 1 }, end: { key: 'Cell000008A', offset: 4 } } as const
+  const ssdf = await wire()
+  const basis = ssdf.range_basis(life.key, source, target)
+  paragraph.children[1] = { type: 'inline_reference', key: 'inline0000A', ref: { kind: 'retrieve', document: life.key, target, basis } }
+  await replaceBody(page, money.key, reader)
+  const archive = await download(row(page, book.title), 'book')
+  const destination = await create(page, 'WorkShop', '部分参照の複製先', 'copy-partial')
+  const queried: string[] = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/v1/reference-sources' && request.method() === 'QUERY') {
+      queried.push(...request.postDataJSON().keys)
+    }
+  })
+  const { url, plan } = await upload(page, archive)
+  await dialog(page).getByRole('combobox', { name: /反映する文書/ }).selectOption(money.key)
+  const preview = dialog(page).getByRole('region', { name: '追加する内容' })
+  await expect(preview).toContainText('［取寄］')
+  await expect(preview).toContainText('［輸入］')
+  await expect(preview).not.toContainText('ery')
+  await expect(preview.getByRole('cell').last()).toContainText('未解決')
+  await apply(page, url, plan)
+  expect(queried).toEqual([])
+  const { entries } = await catalog(page, destination)
+  const copied = entries.find(item => item.title === life.title)!
+  const chapter = entries.find(item => item.title === money.title)!
+  const fresh = ssdf.range_basis(copied.key, source, target)
+  expect(fresh).not.toBe(basis)
+  const expected = JSON.parse(JSON.stringify(reader).replaceAll(life.key, copied.key).replace(basis, fresh))
+  expect((await snapshot(page, chapter.key)).body).toEqual(expected)
+  const body = await openTransferredImport(page, copied.key)
+  await expect(body.locator('[data-reference="retrieve"]')).toContainText('ery')
+  await expect(body.locator('[data-reference="import"]')).toContainText('72')
+  await expect(body.getByRole('cell').last()).toHaveText('73')
+  expect([...new Set(queried)]).toEqual([copied.key])
+})
+
+test('v15 の式に結び付けた輸入と取寄を転送し、複製した原文だけで再計算する', async ({ page, library: _ }) => {
+  const { source, reader } = await seedDirectInputs(page)
+  const paragraph = reader['doc-root'].children[0]
+  if (paragraph.type !== 'paragraph') throw new Error('paragraph')
+  const target = { kind: 'range', parent: 'Cell000009A',
+    start: { key: 'Cell000008A', offset: 1 }, end: { key: 'Cell000008A', offset: 4 } } as const
+  const ssdf = await wire()
+  const basis = ssdf.range_basis(life.key, source, target)
+  paragraph.children.push({ type: 'inline_function', key: 'region0002A', outputs: [
+    { key: 'output0002A', kind: 'text', formula: { language_version: 4, source: 'selected().text()',
+      input: { kind: 'retrieve', document: life.key, target, basis } } },
+  ] })
+  await replaceBody(page, money.key, reader)
+  const archive = await download(row(page, book.title), 'book')
+  const destination = await create(page, 'WorkShop', '式と入力の複製先', 'copy-direct')
+  const queried: string[] = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/v1/reference-sources' && request.method() === 'QUERY') {
+      queried.push(...request.postDataJSON().keys)
+    }
+  })
+  const { url, plan } = await upload(page, archive)
+  await dialog(page).getByRole('combobox', { name: /反映する文書/ }).selectOption(money.key)
+  const preview = dialog(page).getByRole('region', { name: '追加する内容' })
+  await expect(preview.locator('[data-anchor="output0000A"]')).toHaveText('［輸入］selected().number() + 1')
+  await expect(preview.getByRole('cell')).toHaveText('［取寄］selected().inner()')
+  await expect(preview.locator('[data-anchor="output0001A"]')).toHaveText('［取寄］selected().blocks()')
+  await expect(preview.locator('[data-anchor="output0002A"]')).toHaveText('［取寄］selected().text()')
+  await expect(preview.locator('.formula-error, .formula-pending')).toHaveCount(0)
+  const cell = preview.getByRole('cell')
+  await cell.getByRole('button', { name: '取寄の指定' }).click()
+  await expect(cell).toContainText('Cell000012A')
+  await expect(cell).not.toContainText(life.key)
+  await expect(preview).not.toContainText('Beryllium')
+  await apply(page, url, plan)
+  expect(queried).toEqual([])
+  const { entries } = await catalog(page, destination)
+  const copied = entries.find(item => item.title === life.title)!
+  const chapter = entries.find(item => item.title === money.title)!
+  const fresh = ssdf.range_basis(copied.key, source, target)
+  expect(fresh).not.toBe(basis)
+  const expected = JSON.parse(JSON.stringify(reader).replaceAll(life.key, copied.key).replace(basis, fresh))
+  expect((await snapshot(page, chapter.key)).body).toEqual(expected)
+  const changed = structuredClone(source)
+  const table = changed['doc-root'].children[2]
+  if (table.type !== 'table') throw new Error('table')
+  const age = table.body.rows[1].cols[1]
+  if (age.type !== 'table_cell' || age.children[0].type !== 'strong' ||
+      age.children[0].children[0].type !== 'text') throw new Error('age')
+  age.children[0].children[0].text = '25'
+  await replaceBody(page, copied.key, changed)
+  const body = await openTransferredImport(page, copied.key)
+  await expect(body.locator('[data-anchor="output0000A"]')).toHaveText('74')
+  await expect(body.locator('[data-anchor="output0001A"]')).toContainText('Beryllium')
+  await expect(body.locator('[data-anchor="output0002A"]')).toHaveText('ery')
+  await expect(body.locator('[data-anchor="result0000A"] strong')).toHaveText('25')
+  expect([...new Set(queried)]).toEqual([copied.key])
+  expect((await snapshot(page, life.key)).body).toEqual(source)
 })

@@ -1,4 +1,7 @@
 mod collection;
+mod reference_health;
+mod reference_sources;
+mod reference_usages;
 
 use crate::{
   catalog::{
@@ -26,6 +29,22 @@ use sousarc_store::SharedStore;
 use std::{collections::HashSet, sync::Arc};
 use uuid::Uuid;
 
+// Bound even legacy titles before repeating them at every insertion.
+#[derive(Serialize)]
+#[serde(transparent)]
+struct DisplayTitle(String);
+
+impl From<&str> for DisplayTitle {
+  fn from(value: &str) -> Self {
+    let mut chars = value.chars();
+    let mut title: String = chars.by_ref().take(256).collect();
+    if chars.next().is_some() {
+      title.push('…');
+    }
+    Self(title)
+  }
+}
+
 #[derive(Clone)]
 pub(crate) struct DocumentState {
   pub(crate) store: SharedStore,
@@ -52,6 +71,10 @@ pub fn router_with_dictionary(
     .route("/documents/{key}/collection", get(collection::read))
     .route("/document-header", get(document_header))
     .route("/tags/{key}/documents", get(tag_documents))
+    .merge(crate::external::batch::web_routes())
+    .merge(reference_health::routes())
+    .merge(reference_sources::routes())
+    .merge(reference_usages::routes())
     .merge(search::routes())
     .layer(middleware::map_response(no_store))
     .with_state(DocumentState {

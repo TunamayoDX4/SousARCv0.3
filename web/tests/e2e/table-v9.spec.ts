@@ -49,7 +49,7 @@ async function view(page: Page, title: string) {
 
 async function storedTable(page: Page, documentKey: string) {
   const { body } = await snapshot(page, documentKey)
-  expect(body?.schema_version).toBe(9)
+  expect(body?.schema_version).toBe(10)
   const tables = body!['doc-root'].children.filter((node): node is TableNode<true> => node.type === 'table')
   expect(tables).toHaveLength(1)
   return tables[0]
@@ -362,12 +362,12 @@ test('詳細検索の表フィールドは表ごとに条件式を評価し、�
   const first = { key: key(), id: 'lunar_9', display_name: '周回表 月面', description: '光度観測' }
   const second = { key: key(), id: 'solar_9', display_name: '周回表 太陽', description: '磁場観測' }
   const body: EditableBody = {
-    schema_version: 9, 'doc-root': { ...original.body!['doc-root'], children: [
+    schema_version: 10, 'doc-root': { ...original.body!['doc-root'], children: [
       { type: 'collapse', key: key(), title: '月の記録', default_close: true, children: [tableFixture(first, '北半球')] },
       { type: 'collapse', key: key(), title: '太陽の記録', default_close: true, children: [tableFixture(second, '南半球')] },
     ] },
   }
-  // Seed only the document's v9 body, so this test isolates search/navigation from the editor UI.
+  // Seed only the document's v10 body, so this test isolates search/navigation from the editor UI.
   expect(await postDocument(page, editPath(created.key), 'update', {
     base_revision: original.revision, request_id: randomUUID(), body,
   })).toBe(200)

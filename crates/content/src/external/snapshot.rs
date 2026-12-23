@@ -4,7 +4,7 @@ use axum::http::Method;
 use sousarc_model::external::{
   DocumentSnapshot, DocumentVersion,
 };
-use sousarc_ssdf::Document;
+use sousarc_ssdf::{Document, resolution::Source};
 use std::{
   collections::VecDeque,
   sync::{Arc, Mutex},
@@ -26,7 +26,14 @@ pub(super) fn transfer_limit(
 pub(super) type Snapshot = DocumentSnapshot<Document>;
 
 #[derive(PartialEq)]
+enum Representation {
+  Snapshot,
+  Dependency,
+}
+
+#[derive(PartialEq)]
 struct CacheKey {
+  representation: Representation,
   owner: Uuid,
   grant: String,
   write: bool,
@@ -35,9 +42,17 @@ struct CacheKey {
   version: String,
 }
 
+// Share the eviction budget, but never serve a compact dependency as a
+// snapshot or copy a snapshot whose dependency cost is unknown.
+#[derive(Clone)]
+enum Cached {
+  Snapshot(Arc<Snapshot>),
+  Dependency { source: Source, revision: String },
+}
+
 struct Entry {
   key: CacheKey,
-  snapshot: Arc<Snapshot>,
+  value: Cached,
   bytes: usize,
 }
 
@@ -45,22 +60,17 @@ struct Entry {
 pub(super) struct SnapshotCache(Arc<Mutex<VecDeque<Entry>>>);
 
 impl SnapshotCache {
-  fn get(&self, key: &CacheKey) -> Option<Arc<Snapshot>> {
+  fn get(&self, key: &CacheKey) -> Option<(Cached, usize)> {
     self
       .0
       .lock()
       .unwrap()
       .iter()
       .find(|e| e.key == *key)
-      .map(|e| e.snapshot.clone())
+      .map(|e| (e.value.clone(), e.bytes))
   }
 
-  fn put(
-    &self,
-    key: CacheKey,
-    snapshot: Arc<Snapshot>,
-    bytes: usize,
-  ) {
+  fn put(&self, key: CacheKey, value: Cached, bytes: usize) {
     const TOTAL: usize = 32 * 1024 * 1024;
     if bytes > TOTAL / 4 {
       return;
@@ -75,11 +85,7 @@ impl SnapshotCache {
         .expect("cache contains an older entry")
         .bytes;
     }
-    entries.push_back(Entry {
-      key,
-      snapshot,
-      bytes,
-    });
+    entries.push_back(Entry { key, value, bytes });
   }
 }
 
@@ -95,10 +101,10 @@ pub(super) fn document_key(raw: &str) -> Result<Uuid> {
 }
 
 impl Call {
-  pub(super) async fn snapshot(
+  pub(super) async fn version(
     &self,
     key: Uuid,
-  ) -> Result<Arc<Snapshot>> {
+  ) -> Result<DocumentVersion> {
     self.require(self.principal.read)?;
     let base = format!("/documents/{key}");
     let (_, bytes) = self
@@ -115,16 +121,105 @@ impl Call {
     {
       return Err(Failure::upstream());
     }
-    let mut cache_key = CacheKey {
+    Ok(version)
+  }
+
+  fn cache_key(
+    &self,
+    key: Uuid,
+    version: String,
+    representation: Representation,
+  ) -> CacheKey {
+    CacheKey {
+      representation,
       owner: self.principal.user_key,
       grant: self.principal.grant_id.clone(),
       channel: self.channel,
       write: self.principal.write,
       key,
-      version: version.version,
-    };
+      version,
+    }
+  }
+
+  // None means this authorized document exceeds the remaining budget.
+  pub(super) async fn dependency(
+    &self,
+    key: Uuid,
+    remaining: usize,
+  ) -> Result<(DocumentVersion, Option<Source>)> {
+    let version = self.version(key).await?;
+    let cache_key = self.cache_key(
+      key,
+      version.version.clone(),
+      Representation::Dependency,
+    );
     let cache = &self.up.handles.snapshots;
-    if let Some(snapshot) = cache.get(&cache_key)
+    if let Some((Cached::Dependency { source, revision }, cost)) =
+      cache.get(&cache_key)
+      && revision == version.revision
+    {
+      return Ok((
+        version,
+        (cost <= remaining).then_some(source),
+      ));
+    }
+    let path = super::query_path(
+      format!("/documents/{key}/dependency"),
+      &[
+        ("bytes", &remaining.to_string()),
+        ("version", &version.version),
+      ],
+    );
+    // [title,body] has three framing bytes plus null for an unsaved body.
+    let bytes = match self
+      .request(Method::GET, &path, None, remaining + 7)
+      .await
+    {
+      Ok((_, bytes)) => bytes,
+      Err(e) if e.dependency_too_large() => {
+        return Ok((version, None));
+      }
+      Err(e) => return Err(e),
+    };
+    let wire_size = bytes.len();
+    let source = super::resolution::blocking(move || {
+      let (title, body): (String, Option<Document>) =
+        decode(&bytes)?;
+      Ok(Source {
+        title,
+        body: body.map(Arc::new),
+      })
+    })
+    .await?;
+    let cost =
+      wire_size - if source.body.is_some() { 3 } else { 7 };
+    if cost > remaining {
+      return Ok((version, None));
+    }
+    cache.put(
+      cache_key,
+      Cached::Dependency {
+        source: source.clone(),
+        revision: version.revision.clone(),
+      },
+      cost,
+    );
+    Ok((version, Some(source)))
+  }
+
+  pub(super) async fn snapshot(
+    &self,
+    key: Uuid,
+  ) -> Result<Arc<Snapshot>> {
+    let version = self.version(key).await?;
+    let mut cache_key = self.cache_key(
+      key,
+      version.version,
+      Representation::Snapshot,
+    );
+    let cache = &self.up.handles.snapshots;
+    if let Some((Cached::Snapshot(snapshot), _)) =
+      cache.get(&cache_key)
       && snapshot.version.revision == version.revision
     {
       return Ok(snapshot);
@@ -132,7 +227,7 @@ impl Call {
     let (_, bytes) = self
       .request(
         Method::GET,
-        &format!("{base}/snapshot"),
+        &format!("/documents/{key}/snapshot"),
         None,
         transfer_limit(self.up.document_limit),
       )
@@ -152,7 +247,11 @@ impl Call {
     }
     // A concurrent edit may legitimately make the snapshot newer than the version probe.
     cache_key.version.clone_from(&snapshot.version.version);
-    cache.put(cache_key, snapshot.clone(), wire_size);
+    cache.put(
+      cache_key,
+      Cached::Snapshot(snapshot.clone()),
+      wire_size,
+    );
     Ok(snapshot)
   }
 }

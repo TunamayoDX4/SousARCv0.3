@@ -1,5 +1,7 @@
 # 文書のダウンロード・アップロード
 
+この手順では編集と復元に必要な SSDF を転送する。式や参照を展開して配布するには [Markdown 一括出力](document-export.md) を使う。閲覧用の ZIP はアップロード対象外。
+
 ## 操作方法
 
 1. 編集中の文書は保存しておく。ツリーの文書行か閲覧中の文書名を右クリックし、「ダウンロード」を選ぶ。キーボードでは Shift+F10、狭い画面では「⋯」からも開ける。
@@ -34,10 +36,22 @@ v0.2 の参照版は `e83d23b56a26c438b2436c1d40a625e4568b19c7`。同リポジ�
 
 | 情報 | 既存の保存場所と扱い |
 | --- | --- |
-| 本文、見出し、ノードキー、表、装飾、画像参照、明示リンク | [SSDF v9](../../crates/ssdf/src/lib.rs#L5) と [本文の圧縮](../../crates/ssdf/src/storage.rs#L20)を再利用。画像原本を別に収録し、画像・内部リンクの UUID を [本文中で再対応](../../crates/ssdf/src/document.rs#L867)させる。 |
+| 本文、見出し、ノードキー、表、装飾、画像参照、明示リンク | [SSDF v9・v10](function-cells.md)、[v11](document-references.md)、[v12](table-functions.md)、[v13](reference-v13.md)、[v14](body-functions.md)、[v15](../research/v02-to-v03/v15.md) と [本文の圧縮](../../crates/ssdf/src/storage.rs#L20)を再利用。画像原本を別に収録し、画像・内部リンクの UUID を [本文中で再対応](../../crates/ssdf/src/document.rs#L906)させる。 |
 | タイトル、種類、表示 ID、親、タグの範囲、要約、概要 | [Entry](../../crates/model/src/lib.rs#L61) と [EntryRow](../../crates/documents/src/catalog.rs#L140) から取り出す。転送ルートの親と全項目の WorkShop を外す。 |
 | 保存済みの順序、付与と依存関係 | [可視の子孫](../../crates/documents/src/catalog.rs#L482)を親から先に格納し、配列内の出現順で兄弟順を表す。付与はタグ UUID の列にして [追加先の範囲](../../crates/documents/src/catalog.rs#L674)で再検証する。 |
 | 版と履歴 | [有効な本文](../../crates/documents/src/catalog.rs#L371)だけを収録する。アカウント、セッション、削除済み文書、作業版の版番号、検索索引は持ち出さない。来歴と比較用 ID を別に付ける。 |
+
+### 関数セルを含む本文
+
+式に輸入・取寄を直接指定した場合は、転送プレビューに式の原文を表示する。同じ文書でも、独立した式はその場で計算する。通常セルの文中参照を読む式は従来どおり未解決と表示する。式の前にある「［輸入］」「［取寄］」を選ぶと、保存された指定を確認できる。入力先だけを変えた競合も、差分の表示上限内であれば両方の指定を比較できる。適用後は転送先で参照を解決して再計算する。
+
+[関数セル](function-cells.md)は式と表の参照キーを保ち、転送先で再計算する。式の外部入力にも通常の輸入・取寄と同じ付け替え規則を適用する。同梱した文書の文字範囲は、コピー前に照合できたときだけ新しい文書に合わせて `basis` を更新する。転送ファイルの形式版は v1 のまま。新規追加・コピーと本文を変更する取り込みでは SSDF v10〜v15 を保存する。式言語2には v12 以上、部分参照には v13 以上、[本文関数や式言語3](body-functions.md)には v14 以上、式言語4には v15 を使い、計算結果や索引は転送しない。タイトルやタグだけの変更では既存の本文を保持し、本文の版番号だけの違いも変更と見なさない。
+
+アップロードした本文が現在より古い形式のとき（v10 に対する v9、v11 に対する v9・v10、v12 に対する v9〜v11、v13 に対する v9〜v12、v14 に対する v9〜v13、v15 に対する v9〜v14）は **アップロード側を採用** を無効にする。プレビュー API もこの組み合わせの `replace` を HTTP 400（`invalid_document`）で拒否する。元の文書を残して取り込むには **別名で追加** を使う。共通の比較基準があればマージも選べる。
+
+[文書参照](document-references.md)では輸出定義と参照の指定だけを転送する。展開した他文書の本文や画像を同梱しない。コピー対象に含まれる文書への参照は[新しい文書 UUID に付け替える](../../crates/ssdf/src/document/reference.rs#L249)。同じ文書内の輸出 ID・節アンカー・表キー・関数領域キー・出力キーは保つ。並べ替えと輸出名の変更は[独立して統合できる](../../crates/document-archive/src/merge/tests.rs#L734)。同じ関数ブロックの変更が競合したときは原文を比較する。対象外の文書の UUID はそのまま残し、転送先でも閲覧権限があるときだけ表示する。取り込み前のプレビューから参照先を取得しない。
+
+文中の範囲を取寄するときの照合値は文書 UUID に依存する。転送前に同梱した原文と範囲の一致を確かめられたときだけ、[転送先の UUID と本文から照合値を作り直す](../../crates/documents/src/mutations/portable/preview.rs#L298)。元から失効していた取寄は、転送先で以前の原文を残したときや、コピーした文書を元の UUID に戻したときも再選択が必要になる。反映前に[マージ後の本文と転送元の指定を照合](../../crates/documents/src/mutations/portable/preview/ranges.rs#L57)する。転送先で別の範囲を選び直していた場合、その指定は上書きしない。[転送と再計算の試験](../../web/tests/e2e/document-transfer.spec.ts#L448) ・ [失効した範囲の試験](../../crates/documents/src/tests_portable/body.rs#L501)
 
 ### ライブラリと形式の選定
 
@@ -61,7 +75,7 @@ v0.2 の参照版は `e83d23b56a26c438b2436c1d40a625e4568b19c7`。同リポジ�
 - POST /document-uploads/{id}/preview {workshop_key:string,target_key:string|null,reflect_workshop_tags:boolean,decisions:Decision[]}。WorkShop 直下なら target_key は null。設定変更ごとに再評価。応答 {plan_id:string|null,items:PreviewItem[],warnings:string[],images:number}。未解決なら plan_id は null。
 - Decision = {source:string,target?:string,action:"keep"|"replace"|"copy"|"merge",title?:string,choices?:Record<string,"current"|"incoming">}。source は元文書 UUID、target は選択した候補 UUID。copy で別名新規追加。ID 衝突時はサーバーで連番を提案。merge は基準ありのときだけ選択可能。
 - PreviewItem = {source:string,entry:Entry,action:"add"|"keep"|"replace"|"copy"|"merge"|"conflict",candidates:Entry[],can_merge:boolean,added_tags:string[],conflicts:Conflict[],current:Content|null,incoming:Content|null,result:Content|null}。entry は予定の配置。候補なしは add。新規追加は result のみに内容を入れる。added_tags は新たに付与するタグの追加先 UUID。候補が一つなら明示 target は省略可。変更のある候補の現在・入力・結果を表示し、候補複数なら先に選ぶ。未解決の競合は choices にキーを指定して再送する。
-- Content = {title:string,short_summary:string|null,overview_markdown:string|null,body:EditableBody|null}（キー付き SSDF v9）。Conflict = {key:string,label:string,diff:{kind:"equal"|"delete"|"insert",text:string}[]}。diff は空の場合あり。プレビューは未登録画像を仮表示し、ファイル由来の画像 UUID を画像 API に送らない。
+- Content = {title:string,short_summary:string|null,overview_markdown:string|null,body:EditableBody|null}（キー付き SSDF v9〜v15）。Conflict = {key:string,label:string,diff:{kind:"equal"|"delete"|"insert",text:string}[]}。diff は空の場合あり。プレビューは未登録画像を仮表示し、ファイル由来の画像 UUID を画像 API に送らない。
 - POST /document-uploads/{id}/apply {plan_id:string,request_id:string} → {entry:Entry,count:number,changed:string[]}。成功時のルート、変更数、変更された文書 UUID。再送は同じ要求 ID。古いプランは409で再確認。POST /document-uploads/{id}/cancel は204。
 
 ## Rust 連携

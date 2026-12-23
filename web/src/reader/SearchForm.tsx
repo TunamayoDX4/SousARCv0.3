@@ -88,6 +88,9 @@ export function SearchForm({ draft, workshop, workshops, tree, book, ready, chan
         <label><input type="checkbox" checked={settings.boolean} onChange={event => update({ boolean: event.target.checked })} />
           条件式を使う（AND / OR / NOT）</label>
         {settings.boolean && <p className="search-help" id={helpId}>例　(交換札 OR 貨幣) AND NOT 廃止。空白を含む語は " " で囲みます。</p>}
+        <label><input type="checkbox" checked={settings.resolution === 'resolved'}
+          onChange={event => update({ resolution: event.target.checked ? 'resolved' : 'source' })} />参照を展開して検索</label>
+        {settings.resolution === 'resolved' && <p className="search-help">サーバーで参照先の内容と関数セルの計算結果を検索します。参照の一致は挿入先の文書に表示します。</p>}
         <Choices title="文書の種類" names={kindNames} values={settings.kinds} change={kinds => update({ kinds })} />
         <Choices title="検索フィールド" names={fieldNames} values={settings.fields} change={fields => update({ fields })} />
         {settings.fields.length === 1 && settings.fields[0] === 'table' && <p className="search-help">表の ID・表示名・説明を検索し、条件を満たす表ごとに結果を表示します。</p>}

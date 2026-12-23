@@ -58,14 +58,23 @@ async fn authorize(
   mut request: Request,
   next: Next,
 ) -> Result<Response, StatusCode> {
-  let user = auth.current_user(request.headers()).await?;
-  if matches!(
-    *request.method(),
-    axum::http::Method::POST | axum::http::Method::QUERY
-  ) && !auth.is_same_origin_write(request.headers())
-  {
-    return Err(StatusCode::FORBIDDEN);
-  }
+  let user = if request.method() == axum::http::Method::QUERY {
+    // Keep the session and account comparisons for stable_read's
+    // final generation check. This also checks Origin and CSRF.
+    let session =
+      auth.external_session(request.headers()).await?;
+    let user = session.user.clone();
+    request.extensions_mut().insert(session);
+    user
+  } else {
+    let user = auth.current_user(request.headers()).await?;
+    if request.method() == axum::http::Method::POST
+      && !auth.is_same_origin_write(request.headers())
+    {
+      return Err(StatusCode::FORBIDDEN);
+    }
+    user
+  };
   request.extensions_mut().insert(user);
   Ok(next.run(request).await)
 }
@@ -126,7 +135,8 @@ async fn run(command: Command, layout: Layout) -> Result<()> {
     Command::Serve => {
       let auth_config = auth_config
         .prepare()
-        .map_err(|error| error.with_config(&file))?;
+        .map_err(|error| error.with_config(&file))?
+        .with_batch_export(cfg.batch_export_enabled);
       let tls = server_tls(
         TlsFile {
           setting: "authority.cert",
@@ -330,3 +340,70 @@ fn listener_failure(
 
 #[cfg(test)]
 mod startup_tests;
+
+#[cfg(test)]
+mod reference_sources_tests {
+  use super::*;
+  use axum::{body::Body, http::Method};
+  use serde_json::json;
+  use sousarc_store::Batch;
+  use tower::ServiceExt;
+
+  #[tokio::test]
+  async fn browser_query_requires_cookie_origin_and_csrf() {
+    const ORIGIN: &str = "https://localhost:8443";
+    const COOKIE: &str = "__Host-sousarc-session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const SESSION: &str = "auth/session/DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo";
+    let dir = tempfile::tempdir().unwrap();
+    let store =
+      sousarc_fjall::open(&dir.path().join("db")).unwrap();
+    let auth = Auth::for_authority(
+      store.clone(),
+      serde_json::from_value(
+        json!({"public_origin": ORIGIN, "rp_id":"localhost"}),
+      )
+      .unwrap(),
+      "test",
+    )
+    .await
+    .unwrap();
+    let mut batch = Batch::default();
+    batch.writes.extend([
+      ("auth/account/alice".into(), Some(json!({
+        "user":{"id":"alice","key":uuid::Uuid::now_v7(),"display_name":"Alice"},
+        "email":null,"generation":0,"credentials":[],"recovery":[]
+      }).to_string().into_bytes())),
+      (SESSION.into(), Some(json!({"id":"alice","generation":0,"expires":4_000_000_000u64}).to_string().into_bytes())),
+    ]);
+    assert!(store.commit(batch).await.unwrap());
+    let app = sousarc_documents::router(store, 1024)
+      .route_layer(middleware::from_fn_with_state(
+        auth, authorize,
+      ));
+    for (cookie, origin, csrf, status) in [
+      ("", ORIGIN, "1", StatusCode::UNAUTHORIZED),
+      (
+        COOKIE,
+        "https://elsewhere.test",
+        "1",
+        StatusCode::FORBIDDEN,
+      ),
+      (COOKIE, ORIGIN, "", StatusCode::FORBIDDEN),
+      (COOKIE, ORIGIN, "1", StatusCode::OK),
+    ] {
+      let req = Request::builder()
+        .method(Method::QUERY)
+        .uri("/reference-sources")
+        .header(header::COOKIE, cookie)
+        .header(header::ORIGIN, origin)
+        .header("x-sousarc-csrf", csrf)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"keys":[]}"#))
+        .unwrap();
+      assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        status
+      );
+    }
+  }
+}

@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { createServer, type ViteDevServer } from 'vite'
 import type { Entry } from '../../src/reader/types.ts'
+import { serveReaderFixture } from './reader-fixture.ts'
 
 let server: ViteDevServer
 test.beforeAll(async () => {
@@ -25,10 +26,7 @@ const entries = [book, edited, local, otherBook, unassignable, shared, global]
 const hit = (entry: Entry, score: number) => ({ entry, score, field: 'title', anchor: null, snippet: '' })
 
 async function openPicker(page: Page) {
-  await page.route('**/fixture.html', route => route.fulfill({ contentType: 'text/html',
-    body: '<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="/tests/e2e/fixtures/reader-actions.tsx"></script>' }))
-  await page.route('**/src/wasm.ts*', route => route.fulfill({ contentType: 'text/javascript', body:
-    'export async function decode(kind, bytes) { return JSON.parse(new TextDecoder().decode(bytes)) }' }))
+  await serveReaderFixture(page)
   await page.route('**/api/v1/**', async route => {
     const url = new URL(route.request().url())
     const path = url.pathname.slice('/api/v1'.length)

@@ -7,7 +7,7 @@ interface OutlineHeading {
   children: OutlineHeading[]
 }
 
-function collectHeading(node: BlockNode, headings: OutlineHeading[]) {
+function collectHeading(node: BlockNode<boolean>, headings: OutlineHeading[]) {
   switch (node.type) {
     case 'section': {
       const children: OutlineHeading[] = []
@@ -28,7 +28,7 @@ function collectHeading(node: BlockNode, headings: OutlineHeading[]) {
   }
 }
 
-export function linkOutlineHeadings(body: DocumentBody | null) {
+export function linkOutlineHeadings(body: DocumentBody<boolean> | null) {
   const headings: OutlineHeading[] = []
   if (body) collectHeading(body['doc-root'], headings)
   return headings

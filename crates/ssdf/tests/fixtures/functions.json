@@ -1,0 +1,42 @@
+{
+  "schema_version": 10,
+  "metadata": { "links": [{ "href": "sarcdoc:01900123-4567-7000-8000-000000000001", "label": "名簿" }] },
+  "doc-root": {
+    "type": "section", "anchor": "AAAAAAAAAAE", "heading": { "level": 1, "title": "乗組員" },
+    "children": [
+      {
+        "type": "table",
+        "header": { "metadata": { "key": "people0000A", "id": "people", "display_name": "人物" }, "settings": { "header_position": "first_row" } },
+        "body": { "rows": [
+          { "type": "table_row", "key": "headers000A", "cols": [
+            { "type": "table_cell", "key": "heading001A", "children": [{ "type": "text", "key": "heading002A", "text": "年齢" }] },
+            { "type": "table_cell", "key": "heading003A", "children": [{ "type": "text", "key": "heading004A", "text": "倍" }] },
+            { "type": "table_cell", "key": "heading005A", "children": [{ "type": "text", "key": "heading006A", "text": "港" }] }
+          ] },
+          { "type": "table_row", "key": "dataRow000A", "cols": [
+            { "type": "table_cell", "key": "ageCell000A", "children": [{ "type": "strong", "key": "ageBold000A", "children": [{ "type": "text", "key": "ageText000A", "text": "24" }] }] },
+            { "type": "function_cell", "key": "doubled000A", "formula": { "language_version": 1, "source": "  cell_offset(0, -1).number() * 2  " } },
+            { "type": "table_cell", "key": "placeCell0A", "children": [
+              { "type": "link", "key": "placeLink0A", "href": "https://example.org/", "children": [{ "type": "ruby", "key": "placeRuby0A", "reading": "ほくこう", "children": [{ "type": "text", "key": "placeText0A", "text": "北港" }] }] },
+              { "type": "inline_image", "key": "placeIcon0A", "image_key": "01900123-4567-7000-8000-000000000020", "viewer_enabled": true, "alt": "帆船", "element_description": "白" }
+            ] }
+          ] }
+        ] }
+      },
+      {
+        "type": "table",
+        "header": { "metadata": { "key": "other00000A", "display_name": "航海" }, "settings": { "header_position": "first_column" } },
+        "body": { "rows": [
+          { "type": "table_row", "key": "tripRow000A", "cols": [
+            { "type": "table_cell", "key": "tripHead00A", "children": [{ "type": "text", "key": "tripLabel0A", "text": "朝" }] },
+            { "type": "function_cell", "key": "copied0000A", "colspan": 2, "formula": { "language_version": 1, "source": "cell_ref(table(\"people0000A\"), 0, \"港\").inner()" } },
+            { "type": "dummy", "count": 1 },
+            { "type": "function_cell", "key": "display000A", "formula": { "language_version": 1, "source": "cell_ref(self, \"朝\", 1).text()" } },
+            { "type": "function_cell", "key": "nested0000A", "formula": { "language_version": 1, "source": "cell_ref(table(\"people0000A\"), row_count(self) - 1, \"倍\").number() + column_index()" } },
+            { "type": "function_cell", "key": "missing000A", "formula": { "language_version": 1, "source": "cell_ref(self, 1, 0).inner()" } }
+          ] }
+        ] }
+      }
+    ]
+  }
+}

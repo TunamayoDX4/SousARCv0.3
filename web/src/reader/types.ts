@@ -1,4 +1,5 @@
 import type { ImageSettings } from '../images/types.ts'
+import type { DocumentExport, ReferenceNode, InlineReferenceNode } from '../references/types.ts'
 
 export interface Workshop {
   key: string
@@ -108,6 +109,8 @@ export type TextInlineNode<K extends boolean = false> = Key<K> & (
 // Only a paragraph or a table cell can contain an inline image.
 export type InlineNode<K extends boolean = false> =
   | TextInlineNode<K>
+  | InlineReferenceNode
+  | InlineFunction
   | (Key<K> & { type: 'inline_image' } & ImageSettings)
 
 export type SectionNode<K extends boolean = false> = {
@@ -129,13 +132,25 @@ export interface TableHeader { metadata: TableMetadata; settings: TableSettings 
 export type TableCell<K extends boolean = false> = Key<K> & {
   type: 'table_cell'; rowspan?: number; colspan?: number; children: InlineNode<K>[]
 }
-export type TableCellHandle<K extends boolean = false> = TableCell<K> | { type: 'dummy'; count: number }
+export interface CellFormula { language_version: 1 | 2 | 3 | 4; source: string; input?: InlineReferenceNode['ref'] }
+export type OutputKind = 'number' | 'text' | 'inline' | 'blocks'
+export type FunctionOutput = { key: string; name?: string; kind: OutputKind; formula: CellFormula }
+export type FunctionRegion = { key: string; name?: string; outputs: FunctionOutput[] }
+export type InlineFunction = FunctionRegion & { type: 'inline_function' }
+export type BlockFunction = FunctionRegion & { type: 'block_function' }
+export type FunctionCell = {
+  type: 'function_cell'; key: string; rowspan?: number; colspan?: number; formula: CellFormula
+}
+export type RealTableCell<K extends boolean = false> = TableCell<K> | FunctionCell
+export type TableCellHandle<K extends boolean = false> = RealTableCell<K> | { type: 'dummy'; count: number }
 export type TableRow<K extends boolean = false> = Key<K> & { type: 'table_row'; cols: TableCellHandle<K>[] }
 export interface TableBody<K extends boolean = false> { rows: TableRow<K>[] }
 export type TableNode<K extends boolean = false> = { type: 'table'; header: TableHeader; body: TableBody<K> }
 
 export type BlockNode<K extends boolean = false> =
   | SectionNode<K>
+  | ReferenceNode
+  | BlockFunction
   | (Key<K> & { type: 'paragraph'; children: InlineNode<K>[] })
   | (Key<K> & { type: 'collapse'; title?: string; default_close: boolean; children: BlockNode<K>[] })
   | (Key<K> & { type: 'box'; title?: string; kind: BoxKind; children: BlockNode<K>[] })
@@ -149,9 +164,9 @@ export type BlockNode<K extends boolean = false> =
 export interface DocumentLink { href: string; label?: string }
 
 export interface DocumentBody<K extends boolean = false> {
-  schema_version: 9
+  schema_version: 9 | 10 | 11 | 12 | 13 | 14 | 15
   'doc-root': SectionNode<K>
-  metadata?: { links?: DocumentLink[] }
+  metadata?: { links?: DocumentLink[]; exports?: DocumentExport[] }
 }
 
 export type EditableBody = DocumentBody<true>

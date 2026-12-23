@@ -1,23 +1,27 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { InspectionDialog } from '../references/InspectionDialog.tsx'
+import type { OpenInspection } from '../references/inspection.ts'
 import { readerRoutes } from './api.ts'
 import { defaultCollectionDefinitions } from './collectionConfig.ts'
 import { defaultCollectionDisplay, type CollectionDisplay } from './collectionSettings.ts'
 import { updateReadAddress } from './documentAddress.ts'
+import type { ReferenceNavigation } from './documentLink.ts'
 import { DocumentCollection } from './DocumentCollection'
 import { DocumentContent } from './DocumentContent'
 import { CollectionViewHeader, DocumentViewHeader } from './DocumentViewHeader'
 import { DocumentOverview, useOverview } from './Overview.tsx'
 import type { MenuRegion } from './ReaderMenus'
-import { revealReaderAnchor } from './readerAnchors.ts'
+import { revealReaderAnchor, revealReaderInspection } from './readerAnchors.ts'
 import { ResourceStatus } from './ResourceStatus'
 import { updateTab, type AnchorRequest, type CollectionOrigin, type ReaderTab, type Tabs } from './tabs.ts'
 import type { Entry, ReorderEntries, Workshop } from './types.ts'
 import { useDocumentLinkNavigation } from './useDocumentLinkNavigation.ts'
 import { useSearchResults } from './PaneSearch'
 import { SearchHits } from './SearchHits'
-import { useResource } from './useResource'
+import { readResource, useResource } from './useResource'
+import { readReferenceSource } from '../references/sources.ts'
 
-type OpenEntry = (entry: Entry, anchor?: string | null, bodySearch?: boolean) => void
+type OpenEntry = (entry: Entry, anchor?: string | null, bodySearch?: boolean, navigation?: ReferenceNavigation) => void
 
 type ViewPosition = { id: number; entry?: string; search?: string; collection: boolean; top: number }
 
@@ -66,6 +70,7 @@ type PaneProps = {
   metadataPhase: 'idle' | 'loading' | 'ready' | 'error' | 'missing'
   retryMetadata: () => void
   onOpen: OpenEntry
+  onInspectionOpen: OpenInspection
   menuRegion: MenuRegion
   workshop: Workshop | null
   onCreateChild: (tab: ReaderTab, entry: Entry, trigger: HTMLButtonElement) => void
@@ -79,8 +84,12 @@ type PaneProps = {
 }
 
 export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh, orderRefresh, syncAddress, visible, navOpen, openNav,
-  metadataPhase, retryMetadata, onOpen, menuRegion, workshop, onCreateChild, onUpdate, onReturn, onMissing,
+  metadataPhase, retryMetadata, onOpen, onInspectionOpen, menuRegion, workshop, onCreateChild, onUpdate, onReturn, onMissing,
   onCollectionView, onCollectionDisplay, onReorder, onAnchorHandled }: PaneProps) {
+  const [healthOpen, setHealthOpen] = useState(false)
+  const [missingDestination, setMissingDestination] = useState<'inspection' | 'anchor' | null>(null)
+  useEffect(() => { if (!visible || entry?.kind !== 'book' || tab.showingSearch || tab.collectionView?.open) setHealthOpen(false) },
+    [visible, entry?.kind, tab.showingSearch, tab.collectionView?.open])
   const paneRef = useRef<HTMLDivElement>(null)
   const positioned = useRef<HTMLDivElement>(null)
   const handledAnchor = useRef<AnchorRequest>(null)
@@ -91,7 +100,19 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
   const search = tab.showingSearch ? tab.search : null
   const parent = load && !search ? entry : null
   const header = useResource('documentHeader', parent ? readerRoutes.documentHeader(parent.key) : null, refresh, orderRefresh)
-  const document = useResource('document', parent ? readerRoutes.document(parent.key) : null, refresh)
+  // Link inspection always starts in a new reader tab. Keep its initial
+  // loader stable when the one-shot focus request is consumed. The legacy
+  // v9/v10 render projection can omit link keys, so request the keyed source.
+  const [loadDocument] = useState(() => {
+    const key = tab.anchorRequest?.inspection?.kind === 'link' && tab.selection !== 'first' && tab.selection?.key
+    if (!key) return readResource
+    return async (kind: 'document', path: string, signal: AbortSignal) => {
+      const body = await readResource(kind, path, signal)
+      return path === readerRoutes.document(key) && body && body.schema_version < 11
+        ? readReferenceSource(key, signal) : body
+    }
+  })
+  const document = useResource('document', parent ? readerRoutes.document(parent.key) : null, refresh, 0, loadDocument)
   const display = tab.collectionDisplay ?? defaultCollectionDisplay
   const showingCollection = !!entry && !search && !!tab.collectionView?.open
   const layout = showingCollection ? display.layout : 'list'
@@ -108,16 +129,20 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
       updateReadAddress(header.result.value.breadcrumbs.map(crumb => crumb.segment).join('/'))
     }
   }, [syncAddress, header.result])
-  const link = useDocumentLinkNavigation(onOpen)
+  const link = useDocumentLinkNavigation((target, anchor, navigation) => onOpen(target, anchor, false, navigation))
   const ready = search ? hits.result.phase === 'ready'
     : showingCollection ? collection.result.phase === 'ready' && header.result.phase !== 'loading'
     : document.result.phase === 'ready'
       && collection.result.phase !== 'loading' && header.result.phase !== 'loading' && overview.phase !== 'loading'
   const position = search ? tab.searchTop : showingCollection ? tab.collectionView!.top : tab.position
+  const back = tab.referenceReturn
   const anchorRequest = !search && !showingCollection ? tab.anchorRequest : undefined
   // 文頭から開くときは、末尾の一覧を読み込み中でも本文の読み位置を記録する。
   const canPosition = ready || (!!parent && !showingCollection && position === 0)
   const viewKey = showingCollection ? `collection:${layout}:${display.sort}` : 'body'
+  useLayoutEffect(() => {
+    setMissingDestination(null)
+  }, [tab.selection, viewKey])
   useLayoutEffect(() => {
     const pane = paneRef.current
     if (!pane || !visible) return
@@ -125,7 +150,19 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
     let observer: ResizeObserver | undefined
     if (pendingAnchor ? ready : canPosition && positioned.current !== pane) {
       const anchor = pendingAnchor?.anchor ?? (typeof position === 'string' ? position : null)
-      const destination = anchor === null ? null : revealReaderAnchor(pane, anchor, pendingAnchor?.bodySearch)
+      const inspection = pendingAnchor?.inspection
+      const exact = inspection && anchor !== null ? revealReaderInspection(pane, anchor, inspection) : null
+      const destination = exact ?? (anchor === null ? null
+        : revealReaderAnchor(pane, anchor, pendingAnchor?.bodySearch, pendingAnchor?.target))
+      if (pendingAnchor) {
+        if (inspection) setMissingDestination(exact ? null : 'inspection')
+        else setMissingDestination(!destination && !pendingAnchor.bodySearch && !pendingAnchor.target ? 'anchor' : null)
+        if (exact) {
+          exact.setAttribute('tabindex', '-1')
+          exact.setAttribute('data-inspection-focus', '')
+          exact.focus({ preventScroll: true })
+        }
+      }
       if (destination) {
         destination.scrollIntoView({ block: 'start', inline: 'nearest' })
       } else if (typeof position === 'number' && positioned.current !== pane) {
@@ -199,7 +236,17 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
         info={info}
         failed={header.result.phase === 'error' || header.result.phase === 'missing'} retry={header.retry} onOpen={onOpen}
         onCreateChild={(target, trigger) => onCreateChild(tab, target, trigger)} onUpdate={target => onUpdate(tab, target)}
-        collectionSwitch={showCollectionButton('header')} />}
+        collectionSwitch={showCollectionButton('header')} onHealth={() => setHealthOpen(true)} />}
+      {healthOpen && visible && entry?.kind === 'book' && !search && !showingCollection &&
+        <InspectionDialog book={entry.key} close={() => setHealthOpen(false)} open={onInspectionOpen} />}
+      {missingDestination && <div className="reader-document-link-status" role="status">
+        {missingDestination === 'inspection' ? '保存版の問題箇所が見つかりません。参照の一覧を再取得してください。'
+          : '移動先の見出しや表が保存版に見つかりません。'}
+        <button type="button" onClick={() => setMissingDestination(null)}>閉じる</button>
+      </div>}
+      {back && !search && !showingCollection && <div className="reader-document-link-status">
+        <button type="button" onClick={() => link.follow?.(back.key, back.anchor, { target: 'insertion' })}>参照の挿入位置へ戻る</button>
+      </div>}
       {link.phase !== 'idle' && <div className="reader-document-link-status">
         <ResourceStatus name="リンク先の文書" phase={link.phase} retry={link.retry} />
       </div>}
@@ -232,7 +279,8 @@ export function ReadingPane({ panelId, tab, entry, workshops, bookTitle, refresh
             </section>}
             <article aria-label={entry.title} aria-busy={document.result.phase === 'loading'}>
               {document.result.phase === 'ready' && document.result.value
-                ? <DocumentContent body={document.result.value} tabId={tab.id} onDocumentLink={link.follow} />
+                ? <DocumentContent body={document.result.value} tabId={tab.id} documentKey={entry.key}
+                  refresh={refresh} onDocumentLink={link.follow} />
                 : <div className="reader-results">
                   <ResourceStatus name="本文" phase={document.result.phase} retry={document.retry} />
                   {document.result.phase === 'ready' && <p>本文はありません。</p>}

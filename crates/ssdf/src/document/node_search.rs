@@ -11,6 +11,8 @@ pub struct SearchText {
   pub field: &'static str,
   pub anchor: String,
   pub key: String,
+  /// In a resolved projection this key identifies the host insertion.
+  pub is_reference: bool,
   pub text: String,
   pub readings: Vec<(usize, String)>,
 }
@@ -18,12 +20,22 @@ pub struct SearchText {
 pub fn searchable_nodes(
   document: &Document,
 ) -> Vec<SearchText> {
+  with_groups(document, &Groups::default())
+}
+
+type Groups = std::collections::HashMap<NodeKey, NodeKey>;
+pub(super) fn with_groups(
+  document: &Document,
+  groups: &Groups,
+) -> Vec<SearchText> {
   let mut nodes = Vec::new();
   document.0.root.search(
     "",
+    groups,
     &mut |field, anchor, key, text, readings| {
       nodes.push(SearchText {
         field,
+        is_reference: false,
         anchor: anchor.into(),
         key: key
           .expect("validated search node has a key")
@@ -79,22 +91,78 @@ fn search_inline(
   children: &[Inline],
   section: &str,
   key: Option<NodeKey>,
+  groups: &Groups,
   visit: &mut Visitor<'_>,
 ) {
   let mut start = 0;
+  let mut current = key;
   for (index, child) in children.iter().enumerate() {
-    if let Inline::Image(image) = child {
+    let boundary = matches!(
+      child,
+      Inline::Image(_)
+        | Inline::Reference { .. }
+        | Inline::Function(_)
+    );
+    let group = if groups.is_empty() {
+      key
+    } else {
+      groups
+        .get(&super::external::inline_key(child))
+        .copied()
+        .or(key)
+    };
+    if boundary || group != current {
       search_inline_text(
         &children[start..index],
         section,
-        key,
+        current,
         visit,
       );
-      search_image(image, section, visit);
-      start = index + 1;
+      start = index;
+      current = group;
+    }
+    if boundary {
+      if let Inline::Image(image) = child {
+        search_image(image, section, visit);
+      } else if let Inline::Function(region) = child {
+        search_function(region, section, visit);
+      }
+      start += 1;
     }
   }
-  search_inline_text(&children[start..], section, key, visit);
+  search_inline_text(
+    &children[start..],
+    section,
+    current,
+    visit,
+  );
+}
+
+// Source search can find a definition by either label or the exact expression.
+// Every hit points to the enclosing authored node, never a generated child.
+fn search_function(
+  region: &super::FunctionRegion,
+  section: &str,
+  visit: &mut Visitor<'_>,
+) {
+  let mut emit = |text: &str| {
+    visit(
+      "body",
+      section,
+      region.key,
+      text.to_owned(),
+      Vec::new(),
+    )
+  };
+  if let Some(name) = &region.name {
+    emit(name);
+  }
+  for output in &region.outputs {
+    if let Some(name) = &output.name {
+      emit(name);
+    }
+    emit(&output.formula.source);
+  }
 }
 
 fn search_inline_text(
@@ -132,7 +200,12 @@ fn search_image(
 }
 
 impl Block {
-  fn search(&self, section: &str, visit: &mut Visitor<'_>) {
+  fn search(
+    &self,
+    section: &str,
+    groups: &Groups,
+    visit: &mut Visitor<'_>,
+  ) {
     match self {
       Self::Section {
         anchor,
@@ -150,13 +223,16 @@ impl Block {
           Vec::new(),
         );
         for block in children {
-          block.search(&section, visit);
+          block.search(&section, groups, visit);
         }
       }
       Self::Paragraph { key, children } => {
-        search_inline(children, section, *key, visit);
+        search_inline(children, section, *key, groups, visit);
       }
-      Self::HorizontalRule { .. } => {}
+      Self::Function(region) => {
+        search_function(region, section, visit)
+      }
+      Self::Reference { .. } | Self::HorizontalRule { .. } => {}
       Self::Image(image) => search_image(image, section, visit),
       Self::Code { key, text, .. } => {
         for line in
@@ -173,7 +249,7 @@ impl Block {
       }
       Self::Quote { children, .. } => {
         for block in children {
-          block.search(section, visit);
+          block.search(section, groups, visit);
         }
       }
       Self::Collapse {
@@ -198,13 +274,13 @@ impl Block {
           );
         }
         for block in children {
-          block.search(section, visit);
+          block.search(section, groups, visit);
         }
       }
       Self::List { children, .. } => {
         for ListItem::ListItem { children, .. } in children {
           for block in children {
-            block.search(section, visit);
+            block.search(section, groups, visit);
           }
         }
       }
@@ -230,8 +306,22 @@ impl Block {
           );
         }
         for cell in body.cells() {
-          if let Cell::TableCell { key, children, .. } = cell {
-            search_inline(children, section, *key, visit);
+          match cell {
+            Cell::Inline { key, children, .. } => {
+              search_inline(
+                children, section, *key, groups, visit,
+              )
+            }
+            Cell::Function { key, formula, .. } => {
+              visit(
+                "body",
+                section,
+                *key,
+                formula.source.clone(),
+                Vec::new(),
+              );
+            }
+            Cell::Dummy { .. } => {}
           }
         }
       }

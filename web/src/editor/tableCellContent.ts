@@ -1,6 +1,6 @@
 import type { Node as PMNode } from 'prosemirror-model'
 import { NodeSelection, TextSelection } from 'prosemirror-state'
-import { schema } from './schema.ts'
+import { schema, unmarkedInline } from './schema.ts'
 
 const n = schema.nodes
 
@@ -15,7 +15,7 @@ export function cellHasContent(cell: PMNode) {
 /** The cell position is immediately before the cell node. */
 export function cellStartSelection(doc: PMNode, cellPos: number) {
   const cell = doc.nodeAt(cellPos)!
-  return cell.firstChild?.type === n.inline_image
+  return cell.type === n.function_cell || (cell.firstChild && unmarkedInline(cell.firstChild))
     ? NodeSelection.create(doc, cellPos + 1)
     : TextSelection.create(doc, cellPos + 1)
 }

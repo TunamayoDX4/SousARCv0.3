@@ -310,6 +310,7 @@ pub(crate) fn build(auth: Auth) -> Router {
         .merge(crate::oauth::management::router())
         .route("/options", get(|State(auth): State<Auth>| async move {
             Json(serde_json::json!({
+              "batch_export_enabled": auth.0.batch_export_enabled,
               "email_delivery_enabled": auth.0.mailer.is_some(),
               "api_verifier_protocols": auth.0.verifier_protocols,
             }))

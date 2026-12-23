@@ -1,4 +1,6 @@
-import { ReaderHttpError } from './api.ts'
+import { ReaderHttpError, readLimited } from './http.ts'
+
+export { readLimited }
 
 export const searchPath = '/api/v1/search'
 export const jsonType = 'application/json'
@@ -34,38 +36,6 @@ export function expectJson(response: Response) {
     void response.body?.cancel().catch(() => {})
     throw new Error('Expected search JSON')
   }
-}
-
-export async function readLimited(response: Response, limit: number): Promise<Uint8Array> {
-  if (Number(response.headers.get('Content-Length')) > limit) {
-    void response.body?.cancel().catch(() => {})
-    throw new RangeError('Search download exceeds the local byte limit')
-  }
-  if (!response.body) throw new Error('Missing search response body')
-  const reader = response.body.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      size += value.byteLength
-      if (size > limit) throw new RangeError('Search download exceeds the local byte limit')
-      chunks.push(value)
-    }
-  } catch (error) {
-    void reader.cancel().catch(() => {})
-    throw error
-  } finally {
-    reader.releaseLock()
-  }
-  const bytes = new Uint8Array(size)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return bytes
 }
 
 export async function readLocalJson<T>(response: Response): Promise<T> {

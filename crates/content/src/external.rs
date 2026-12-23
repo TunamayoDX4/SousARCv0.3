@@ -1,6 +1,8 @@
 //! Public handles are owner-local leases. Only the mTLS authority decides which documents a grant can use.
 mod annotated;
 mod authority;
+mod batch;
+pub(crate) use batch::PendingBatch;
 mod browsing;
 pub(crate) use browsing::PendingSessionRead;
 mod operations;
@@ -14,6 +16,9 @@ use operations::{
 mod handles;
 mod images;
 pub(super) mod navigation;
+mod resolution;
+use resolution::Versions;
+pub(crate) use resolution::read_resolution;
 mod search;
 mod snapshot;
 #[cfg(test)]
@@ -38,7 +43,9 @@ use handles::{Handle, now};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use snapshot::{Snapshot, document_key};
-use sousarc_model::external::{DocumentVersion, Locator};
+use sousarc_model::external::{
+  DocumentVersion, Locator, batch::Resolution,
+};
 use sousarc_ssdf::external as ssdf;
 use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
@@ -91,6 +98,10 @@ pub(super) fn routes_for(
     .route("/documents/{h}/images/{n}", get(images::get))
     .route("/documents/{h}/nodes/{n}", get(node))
     .route("/documents/{h}/export", get(export))
+    .route(
+      "/document-exports",
+      sousarc_transport::query::json_query(batch::export),
+    )
     .route(
       "/search",
       sousarc_transport::query::json_query(
@@ -239,6 +250,7 @@ struct NodesQuery {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SectionQuery {
+  resolution: Option<Resolution>,
   heading: Option<String>,
   heading_id: Option<Uuid>,
   format: Option<String>,
@@ -250,6 +262,7 @@ struct SectionQuery {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExportQuery {
+  resolution: Option<Resolution>,
   format: Option<String>,
   part: Option<String>,
   node: Option<String>,
@@ -268,16 +281,47 @@ enum Projection {
   Export(ExportQuery),
 }
 
+impl Projection {
+  fn format(&self) -> Result<&str> {
+    match self {
+      Self::Export(q) => {
+        Ok(q.format.as_deref().unwrap_or("markdown"))
+      }
+      Self::Section(q) => {
+        Ok(q.format.as_deref().unwrap_or("json"))
+      }
+      _ => Err(Failure::invalid()),
+    }
+  }
+}
+
+// These routes otherwise ignore query parameters. Never silently pass
+// a request for projected content through to a binary read or mutation.
+fn reject_resolution(uri: &Uri) -> Result<()> {
+  if url::form_urlencoded::parse(
+    uri.query().unwrap_or_default().as_bytes(),
+  )
+  .any(|(key, _)| key == "resolution")
+  {
+    return Err(Failure::invalid());
+  }
+  Ok(())
+}
+
 async fn handle_ssdf(
   call: Call,
   Param(id): Param<String>,
+  uri: Uri,
 ) -> Result<Response> {
+  reject_resolution(&uri)?;
   read(&call, &id, Projection::Ssdf).await
 }
 async fn metadata(
   call: Call,
   Param(id): Param<String>,
+  uri: Uri,
 ) -> Result<Response> {
+  reject_resolution(&uri)?;
   read(&call, &id, Projection::Metadata).await
 }
 async fn nodes(
@@ -292,7 +336,9 @@ async fn nodes(
 async fn node(
   call: Call,
   Param((id, key)): Param<(String, String)>,
+  uri: Uri,
 ) -> Result<Response> {
+  reject_resolution(&uri)?;
   read(&call, &id, Projection::Node(key)).await
 }
 async fn index(
@@ -337,6 +383,24 @@ pub(crate) struct ReadReference {
   pub heading_id: Option<Uuid>,
 }
 
+/// Hold the handle renewal until MCP has a complete response to release.
+#[derive(Clone)]
+pub(crate) struct PendingRead {
+  versions: Versions,
+  handle: Handle,
+}
+
+impl PendingRead {
+  async fn finish(self, call: &Call) -> Result<()> {
+    self.versions.recheck(call).await?;
+    call
+      .refresh(&self.handle)
+      .await?
+      .ok_or_else(Failure::missing)?;
+    Ok(())
+  }
+}
+
 async fn read(
   call: &Call,
   id: &str,
@@ -356,15 +420,55 @@ async fn read(
         _ => None,
       },
     });
+  if annotated {
+    annotated::check_revision(
+      &projection,
+      &snapshot.version.revision,
+    )?;
+  }
+  let mut versions = Versions::default();
+  let (projection, expanded) =
+    if let Some(purpose) = resolution::purpose(&projection)? {
+      versions
+        .expand(
+          call,
+          handle.key,
+          snapshot.clone(),
+          purpose,
+          projection,
+        )
+        .await?
+    } else {
+      (projection, None)
+    };
   let mut reply = if annotated {
-    annotated::project(call, &handle, snapshot, projection)
-      .await?
+    annotated::project(
+      call, &handle, snapshot, projection, expanded, &versions,
+    )
+    .await?
+  } else if let Some(display) = expanded {
+    let limit =
+      snapshot::transfer_limit(call.up.document_limit);
+    resolution::blocking(move || {
+      let format = projection.format()?;
+      let mime = export_mime(format)?;
+      let body = display
+        .render(&header(&snapshot)?, format)
+        .map_err(Failure::internal)?;
+      Ok(response(StatusCode::OK, mime, body.into(), limit))
+    })
+    .await?
   } else {
     project(snapshot, projection, call.up.document_limit)
       .await?
   };
   if reply.status().is_success() {
-    call.touch(&handle).await?;
+    let pending = PendingRead { versions, handle };
+    if call.channel == "mcp" {
+      reply.extensions_mut().insert(pending);
+    } else {
+      pending.finish(call).await?;
+    }
     if let Some(reference) = reference {
       reply.extensions_mut().insert(reference);
     }
@@ -425,7 +529,7 @@ fn represent(
     Projection::Index(q) => {
       return outline::represent(snapshot, q, limit);
     }
-    Projection::Section(q) => {
+    Projection::Section(ref q) => {
       let body =
         snapshot.body.as_ref().ok_or_else(Failure::missing)?;
       let section = match (
@@ -448,7 +552,7 @@ fn represent(
         .ok_or_else(Failure::missing)?,
         _ => return Err(Failure::invalid()),
       };
-      let format = q.format.as_deref().unwrap_or("json");
+      let format = projection.format()?;
       let mime = export_mime(format)?;
       if format == "json" {
         (JSON, encode(&section)?)
@@ -477,8 +581,8 @@ fn represent(
       };
       (JSON, encode(&json!({"nodes":nodes}))?)
     }
-    Projection::Export(q) => {
-      let format = q.format.as_deref().unwrap_or("markdown");
+    Projection::Export(ref q) => {
+      let format = projection.format()?;
       let mime = export_mime(format)?;
       let part = q.part.as_deref().unwrap_or("document");
       let body = match (part, q.node.as_deref()) {

@@ -59,12 +59,14 @@ impl Sample {
     let mut fragments = vec![
       Fragment {
         reading_of: None,
+        reference_key: None,
         field: "title".into(),
         anchor: None,
         text: self.title.clone(),
       },
       Fragment {
         reading_of: None,
+        reference_key: None,
         field: "id".into(),
         anchor: None,
         text: self.id.clone(),
@@ -75,6 +77,7 @@ impl Sample {
     fragments.extend(overview.blocks.into_iter().map(|text| {
       Fragment {
         reading_of: None,
+        reference_key: None,
         field: "overview".into(),
         anchor: None,
         text,
@@ -87,6 +90,7 @@ impl Sample {
     fragments.extend(search_fields(&document).into_iter().map(
       |(field, anchor, text)| Fragment {
         reading_of: None,
+        reference_key: None,
         field,
         anchor: Some(anchor),
         text,

@@ -167,6 +167,11 @@ pub(super) async fn authorize(
     (_, true) => "文書の書き込み",
     _ => "文書の読み取り",
   };
+  let batch_text = if scopes.batch_export {
+    "、文書の一括取得"
+  } else {
+    ""
+  };
   let image_text = if scopes.images {
     "、画像の読み取り（原本・縮小版）"
   } else {
@@ -175,7 +180,7 @@ pub(super) async fn authorize(
   let nonce = token::<32>()?;
   let body = format!(
     r#"<p>アカウント <bdi>{}</bdi> で、次のクライアントにアクセスを許可します。</p>
-<dl><dt>連携先</dt><dd><bdi>{}</bdi></dd><dt>登録済みの戻り先</dt><dd><bdi>{}</bdi></dd><dt>アクセス先</dt><dd>{}</dd><dt>要求された権限</dt><dd>{}{image_text}</dd>{renewal}</dl>
+<dl><dt>連携先</dt><dd><bdi>{}</bdi></dd><dt>登録済みの戻り先</dt><dd><bdi>{}</bdi></dd><dt>アクセス先</dt><dd>{}</dd><dt>要求された権限</dt><dd>{}{image_text}{batch_text}</dd>{renewal}</dl>
 <form method="post" action="/oauth/authorize">
 <input type="hidden" name="consent" value="{}">
 <p><label>対象の種類 <select name="kind"><option value="book">Book</option><option value="workshop">Workshop</option></select></label></p>

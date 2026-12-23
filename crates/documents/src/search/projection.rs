@@ -1,11 +1,12 @@
-use super::{BrowseSelection, Selection};
+mod bodies;
+use super::{BrowseSelection, GrantScope, Selection};
 use crate::{
   api::{ApiError, DocumentState},
   catalog::{Catalog, EntryRow, Namespace, parse_key},
 };
 use anyhow::{Context, Result};
 use sousarc_model::{Kind, Scope};
-use sousarc_search::{Fragment, SearchDocument};
+use sousarc_search::{Fragment, Resolution, SearchDocument};
 use std::{
   collections::{BTreeSet, HashMap, HashSet},
   io::{self, Write},
@@ -125,15 +126,29 @@ impl Projection {
   }
 }
 
+pub(super) struct Options {
+  pub transfer: usize,
+  pub include_relations: bool,
+  pub include_nodes: bool,
+  pub resolution: Resolution,
+  pub grant: Option<GrantScope>,
+}
+
 pub(super) async fn collect<'a>(
   state: &DocumentState,
   owner: Uuid,
   catalog: &Catalog,
   rows: impl Iterator<Item = (Uuid, &'a EntryRow)>,
-  mut transfer: usize,
-  include_relations: bool,
-  include_nodes: bool,
+  options: Options,
 ) -> Result<Projection> {
+  let mut bodies =
+    bodies::Bodies::new(state, owner, catalog, &options);
+  let Options {
+    mut transfer,
+    include_relations,
+    include_nodes,
+    ..
+  } = options;
   let mut selected: Vec<_> =
     rows.take(MAX_DOCUMENTS + 1).collect();
   let mut incomplete = selected.len() > MAX_DOCUMENTS;
@@ -158,36 +173,14 @@ pub(super) async fn collect<'a>(
     incomplete,
     ..Projection::default()
   };
-  let mut source = search_bytes(state);
   let mut fragments = MAX_FRAGMENTS;
   for (key, row) in selected {
     if fragments == 0 {
       return Ok(projection.truncated());
     }
-    for text in [
-      Some(row.entry.title.as_str()),
-      row.entry.id.as_deref(),
-      row.short_summary.as_deref(),
-      row.overview_markdown.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-      let Some(left) = source.checked_sub(text.len()) else {
-        return Ok(projection.truncated());
-      };
-      source = left;
-    }
-    let body_key = catalog
-      .visible_body_key(owner, key)
-      .context("search row missing from the visible catalog")?;
-    let body = state.store.get(&body_key).await?;
-    if let Some(body) = &body {
-      let Some(left) = source.checked_sub(body.len()) else {
-        return Ok(projection.truncated());
-      };
-      source = left;
-    }
+    let Some(body) = bodies.prepare(key, row).await? else {
+      return Ok(projection.truncated());
+    };
     let mut row = row.clone();
     row.entry.parent = row
       .entry
@@ -198,53 +191,54 @@ pub(super) async fn collect<'a>(
       .map(|key| key.to_string());
     let targets =
       include_relations.then(|| Arc::clone(&eligible));
-    let limit = source.min(MAX_BODY_BYTES);
-    let projected = tokio::task::spawn_blocking(move || {
-      project(
-        row,
-        body,
-        limit,
-        targets.as_deref(),
-        include_nodes,
-      )
-    })
-    .await
-    .context("join search projection task")?
-    .with_context(|| {
-      format!("project search document {key}")
-    })?;
-    let Some((mut document, keys, decoded_bytes)) = projected
-    else {
-      return Ok(projection.truncated());
-    };
-    if let Some(keys) = tags.remove(&key) {
-      document.tags =
-        keys.into_iter().map(|key| key.to_string()).collect();
-    }
-    let Some(left) = source.checked_sub(decoded_bytes) else {
-      return Ok(projection.truncated());
-    };
-    source = left;
-    let Some(left) =
-      fragments.checked_sub(document.fragments.len())
-    else {
-      return Ok(projection.truncated());
-    };
-    fragments = left;
     let comma = usize::from(!projection.documents.is_empty());
     let Some(available) = transfer.checked_sub(comma) else {
       return Ok(projection.truncated());
     };
-    let Some(left) = json_space_left(&document, available)?
-    else {
+    let assignments = tags.remove(&key);
+    let projected =
+      tokio::task::spawn_blocking(move || -> Result<_> {
+        let Some((mut document, keys)) = project(
+          row,
+          body,
+          targets.as_deref(),
+          include_nodes,
+          fragments,
+        )?
+        else {
+          return Ok(None);
+        };
+        if let Some(assignments) = assignments {
+          document.tags = assignments
+            .into_iter()
+            .map(|key| key.to_string())
+            .collect();
+        }
+        let Some(mut left) =
+          json_space_left(&document, available)?
+        else {
+          return Ok(None);
+        };
+        if include_nodes {
+          let Some(remaining) = json_space_left(&keys, left)?
+          else {
+            return Ok(None);
+          };
+          left = remaining;
+        }
+        Ok(Some((document, keys, left)))
+      })
+      .await
+      .context("join search projection task")?
+      .with_context(|| {
+        format!("project search document {key}")
+      })?;
+    let Some((document, keys, left)) = projected else {
       return Ok(projection.truncated());
     };
     transfer = left;
+    fragments -= document.fragments.len();
     if include_nodes {
-      let Some(left) = json_space_left(&keys, transfer)? else {
-        return Ok(projection.truncated());
-      };
-      transfer = left;
       projection.node_keys.push(keys);
     }
     projection.documents.push(document);
@@ -301,14 +295,14 @@ async fn assigned_tags(
   Ok((tags, false))
 }
 
-type Projected = (SearchDocument, Vec<Option<String>>, usize);
+type Projected = (SearchDocument, Vec<Option<String>>);
 
 fn project(
   row: EntryRow,
-  body: Option<Vec<u8>>,
-  limit: usize,
+  body: bodies::Body,
   eligible: Option<&HashSet<Uuid>>,
   include_nodes: bool,
+  fragment_limit: usize,
 ) -> Result<Option<Projected>> {
   let mut fragments = Vec::new();
   let mut links = BTreeSet::new();
@@ -320,6 +314,7 @@ fn project(
   let mut add = |field: &str, text: &str| {
     fragments.push(Fragment {
       reading_of: None,
+      reference_key: None,
       field: field.into(),
       anchor: None,
       text: text.into(),
@@ -348,49 +343,51 @@ fn project(
       add("overview", block);
     }
   }
+  if fragments.len() > fragment_limit {
+    return Ok(None);
+  }
   let mut keys = if include_nodes {
     vec![None; fragments.len()]
   } else {
     Vec::new()
   };
-  let mut decoded_bytes = 0;
-  if let Some(body) = body {
-    let document = match sousarc_ssdf::unpack(&body, limit) {
-      Ok(document) => document,
-      Err(error)
-        if error.to_string()
-          == "SSDF expanded byte limit exceeded" =>
-      {
-        return Ok(None);
-      }
-      Err(error) => return Err(error),
-    };
-    // Charge decoded SSDF as well as extracted text, including non-searchable markup.
-    decoded_bytes = sousarc_ssdf::encode(&document)?.len();
-    if eligible.is_some() {
-      sousarc_ssdf::visit_internal_links(&document, visit_link);
+  if eligible.is_some()
+    && let Some(document) = body.original()
+  {
+    sousarc_ssdf::visit_internal_links(document, visit_link);
+  }
+  let Some(nodes) = body.nodes()? else {
+    return Ok(None);
+  };
+  for node in nodes {
+    let base = fragments.len();
+    if 1 + node.readings.len() > fragment_limit - base {
+      return Ok(None);
     }
-    for node in sousarc_ssdf::searchable_nodes(&document) {
-      let base = fragments.len();
-      if include_nodes {
-        keys.push(Some(node.key.clone()));
-      }
+    if include_nodes {
+      keys.push(Some(node.key.clone()));
+    }
+    fragments.push(Fragment {
+      field: node.field.into(),
+      reference_key: node
+        .is_reference
+        .then(|| node.key.clone()),
+      anchor: Some(node.anchor.clone()),
+      text: node.text,
+      reading_of: None,
+    });
+    for (offset, reading) in node.readings {
       fragments.push(Fragment {
         field: node.field.into(),
+        reference_key: node
+          .is_reference
+          .then(|| node.key.clone()),
         anchor: Some(node.anchor.clone()),
-        text: node.text,
-        reading_of: None,
+        text: reading,
+        reading_of: Some((base, offset)),
       });
-      for (offset, reading) in node.readings {
-        fragments.push(Fragment {
-          field: node.field.into(),
-          anchor: Some(node.anchor.clone()),
-          text: reading,
-          reading_of: Some((base, offset)),
-        });
-        if include_nodes {
-          keys.push(Some(node.key.clone()));
-        }
+      if include_nodes {
+        keys.push(Some(node.key.clone()));
       }
     }
   }
@@ -409,7 +406,6 @@ fn project(
       tags: Vec::new(),
     },
     keys,
-    decoded_bytes,
   )))
 }
 

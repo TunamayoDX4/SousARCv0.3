@@ -122,6 +122,7 @@ mod tests {
     let access = AuthorityAccess {
       owner: owner.parse().unwrap(),
       grant: ExternalAccess {
+        batch_export: false,
         images: false,
         session_name: None,
         user: User {

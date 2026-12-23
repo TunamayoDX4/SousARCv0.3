@@ -1,7 +1,16 @@
+mod body_function;
+use body_function::FunctionRegion;
 pub(crate) mod external;
+pub(crate) mod formula;
+mod grid_target;
 mod image;
+mod occurrences;
 pub(crate) mod plain_text;
+mod range_target;
+pub mod reference;
+pub mod resolution;
 mod table;
+mod target;
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::{
@@ -15,6 +24,8 @@ use std::{
   num::NonZeroU32,
 };
 use table::{TableBody, TableHeader};
+#[cfg(test)]
+use target::target_blocks;
 use uuid::Uuid;
 
 /// 各ノードに永続キーを付けた検証済みの文書。
@@ -25,7 +36,7 @@ pub struct Document(Body);
 #[cfg(not(target_arch = "wasm32"))]
 mod edit;
 
-/// A validated v9 request body, also used for the write request fingerprint.
+/// Preserve the original version for the write request fingerprint.
 #[derive(Debug, Serialize)]
 #[serde(transparent)]
 pub struct WriteDocument {
@@ -58,10 +69,16 @@ pub(crate) struct Body {
 struct Metadata {
   #[serde(
     default,
-    deserialize_with = "deserialize_document_links",
+    deserialize_with = "deserialize_metadata_items",
     skip_serializing_if = "Option::is_none"
   )]
   links: Option<Vec<DocumentLink>>,
+  #[serde(
+    default,
+    deserialize_with = "deserialize_metadata_items",
+    skip_serializing_if = "Option::is_none"
+  )]
+  exports: Option<Vec<reference::Export>>,
 }
 
 fn deserialize_metadata<'de, D: Deserializer<'de>>(
@@ -70,22 +87,14 @@ fn deserialize_metadata<'de, D: Deserializer<'de>>(
   deserialize_object(input).map(Some)
 }
 
-fn deserialize_document_links<'de, D: Deserializer<'de>>(
+fn deserialize_metadata_items<
+  'de,
+  D: Deserializer<'de>,
+  T: Deserialize<'de>,
+>(
   input: D,
-) -> Result<Option<Vec<DocumentLink>>, D::Error> {
-  #[derive(Deserialize)]
-  #[serde(transparent)]
-  struct NamedLink(
-    #[serde(deserialize_with = "deserialize_object")]
-    DocumentLink,
-  );
-
-  Ok(Some(
-    Vec::<NamedLink>::deserialize(input)?
-      .into_iter()
-      .map(|link| link.0)
-      .collect(),
-  ))
+) -> Result<Option<Vec<T>>, D::Error> {
+  deserialize_nodes(input).map(Some)
 }
 
 #[derive(
@@ -105,6 +114,14 @@ impl TryFrom<String> for NodeKey {
   type Error = anyhow::Error;
 
   fn try_from(text: String) -> Result<Self> {
+    Self::try_from(text.as_str())
+  }
+}
+
+impl TryFrom<&str> for NodeKey {
+  type Error = anyhow::Error;
+
+  fn try_from(text: &str) -> Result<Self> {
     ensure!(
       text.len() == 11,
       "expected a 64-bit Base64URL node key"
@@ -221,7 +238,7 @@ fn internal_address(address: &str) -> Result<(Uuid, &str)> {
   let (id, suffix) = address
     .split_at(address.find('#').unwrap_or(address.len()));
   if let Some(anchor) = suffix.strip_prefix('#') {
-    NodeKey::try_from(anchor.to_owned())?;
+    NodeKey::try_from(anchor)?;
   }
   let key =
     Uuid::parse_str(id).context("invalid sarcdoc UUID")?;
@@ -282,6 +299,8 @@ struct ImageElement {
   deny_unknown_fields
 )]
 enum Block {
+  #[serde(rename = "block_function")]
+  Function(FunctionRegion),
   Section {
     #[serde(default)]
     anchor: Option<NodeKey>,
@@ -295,6 +314,16 @@ enum Block {
     key: Option<NodeKey>,
     #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Inline>,
+  },
+  #[serde(rename = "block_reference")]
+  Reference {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    #[serde(
+      rename = "ref",
+      deserialize_with = "deserialize_object"
+    )]
+    spec: reference::Reference,
   },
   HorizontalRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -393,6 +422,18 @@ impl<'de> Deserialize<'de> for BoxKind {
   deny_unknown_fields
 )]
 enum Inline {
+  #[serde(rename = "inline_function")]
+  Function(FunctionRegion),
+  #[serde(rename = "inline_reference")]
+  Reference {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    #[serde(
+      rename = "ref",
+      deserialize_with = "deserialize_object"
+    )]
+    spec: reference::Reference,
+  },
   #[serde(rename = "inline_image")]
   Image(ImageElement),
   Text {
@@ -482,6 +523,8 @@ impl Inline {
       | Self::BackgroundColor { children, .. } => children,
       Self::Text { .. }
       | Self::Code { .. }
+      | Self::Reference { .. }
+      | Self::Function(_)
       | Self::Image(_) => &[],
     }
   }
@@ -533,7 +576,8 @@ enum Cell {
   Dummy {
     count: NonZeroU32,
   },
-  TableCell {
+  #[serde(rename = "table_cell")]
+  Inline {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<NodeKey>,
     #[serde(
@@ -550,6 +594,25 @@ enum Cell {
     colspan: Option<NonZeroU32>,
     #[serde(deserialize_with = "deserialize_nodes")]
     children: Vec<Inline>,
+  },
+  #[serde(rename = "function_cell")]
+  Function {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<NodeKey>,
+    #[serde(
+      default,
+      deserialize_with = "deserialize_present",
+      skip_serializing_if = "Option::is_none"
+    )]
+    rowspan: Option<NonZeroU32>,
+    #[serde(
+      default,
+      deserialize_with = "deserialize_present",
+      skip_serializing_if = "Option::is_none"
+    )]
+    colspan: Option<NonZeroU32>,
+    #[serde(deserialize_with = "deserialize_object")]
+    formula: formula::Formula,
   },
 }
 
@@ -662,12 +725,16 @@ fn deserialize_nested_inlines<'de, D: Deserializer<'de>>(
   input: D,
 ) -> Result<Vec<Inline>, D::Error> {
   let children = deserialize_nodes(input)?;
-  if children
-    .iter()
-    .any(|child| matches!(child, Inline::Image(_)))
-  {
+  if children.iter().any(|child| {
+    matches!(
+      child,
+      Inline::Image(_)
+        | Inline::Reference { .. }
+        | Inline::Function(_)
+    )
+  }) {
     return Err(serde::de::Error::custom(
-      "inline_image requires a paragraph or table_cell parent",
+      "invalid child of SSDF inline formatting",
     ));
   }
   Ok(children)
@@ -703,12 +770,46 @@ impl WriteDocument {
     self.body.explicit_links().is_some()
   }
 
+  /// An explicit empty export list clears the previous definitions.
+  pub fn has_exports(&self) -> bool {
+    self.body.exports().is_some()
+  }
+
   pub fn into_document(self) -> Result<Document> {
     Ok(Document(self.body))
   }
 }
 
 impl Body {
+  fn exports(&self) -> Option<&[reference::Export]> {
+    self.metadata.as_ref()?.exports.as_deref()
+  }
+
+  fn validate_exports(
+    &self,
+    exports: &[reference::Export],
+    check_targets: bool,
+  ) -> Result<()> {
+    ensure!(
+      exports.len() <= reference::MAX_EXPORTS,
+      "too many SSDF exports"
+    );
+    let mut ids = HashSet::new();
+    for export in exports {
+      export.validate()?;
+      ensure!(
+        ids.insert(&export.id),
+        "duplicate SSDF export ID"
+      );
+      ensure!(
+        !check_targets
+          || target::valid(&self.root, &export.target),
+        "invalid SSDF export target"
+      );
+    }
+    Ok(())
+  }
+
   fn explicit_links(&self) -> Option<&[DocumentLink]> {
     self.metadata.as_ref()?.links.as_deref()
   }
@@ -721,7 +822,8 @@ impl Body {
 
   fn validate(&mut self, validate_text: bool) -> Result<()> {
     ensure!(
-      self.schema_version == crate::SCHEMA_VERSION,
+      (9..=crate::SCHEMA_VERSION)
+        .contains(&self.schema_version),
       "unsupported SSDF version {}",
       self.schema_version
     );
@@ -748,22 +850,131 @@ impl Body {
       };
     let mut walk = KeyWalk::new(&mut collect);
     walk.validate_text = validate_text;
+    walk.schema = Some(self.schema_version);
     self.root.walk_keys(&mut walk)?;
+    ensure!(
+      self.schema_version >= 11
+        || (walk.references == 0 && self.exports().is_none()),
+      "SSDF references and exports require v11"
+    );
+    ensure!(
+      self.schema_version >= 13
+        || (!walk.partial
+          && !self
+            .exports()
+            .unwrap_or_default()
+            .iter()
+            .any(|e| e.target.partial())),
+      "partial references require SSDF v13"
+    );
     let mut ids = HashSet::new();
     self.root.visit_tables(&mut |header, body| {
       if validate_text {
         header.metadata.validate(&mut ids)?;
       }
       table::validate(
+        self.schema_version,
         header.settings.header_position,
         &mut body.rows,
       )
     })?;
+    // A subset selector may rely on validated spans and identities.
+    if let Some(exports) = self.exports() {
+      ensure!(
+        self.schema_version >= 14
+          || !exports.iter().any(|e| matches!(
+            e.target,
+            reference::Target::Result { .. }
+          )),
+        "function result exports require SSDF v14"
+      );
+      self.validate_exports(exports, validate_text)?;
+    }
+    Ok(())
+  }
+}
+
+/// One consumer's range retrievals. Verify them against bundled originals
+/// before remapping any IDs, including forward and self references.
+#[derive(Default)]
+pub struct RangeCopies {
+  pending: BTreeMap<Uuid, Vec<(String, reference::Reference)>>,
+  verified:
+    BTreeMap<String, (reference::Reference, Uuid, String)>,
+}
+
+impl RangeCopies {
+  pub fn sources(&self) -> Vec<Uuid> {
+    self.pending.keys().copied().collect()
+  }
+
+  /// Process one source at a time so a library copy need not keep a
+  /// subtree's decompressed documents alive together.
+  pub fn verify(
+    &mut self,
+    old: Uuid,
+    new: Uuid,
+    source: &Document,
+  ) {
+    for (key, spec) in
+      self.pending.remove(&old).unwrap_or_default()
+    {
+      if let reference::Reference::Retrieve {
+        target,
+        basis: Some(basis),
+        ..
+      } = &spec
+        && source.range_basis(old, target).as_ref()
+          == Some(basis)
+        && let Some(next) = source.range_basis(new, target)
+      {
+        self.verified.insert(key, (spec, new, next));
+      }
+    }
+  }
+
+  fn remap(
+    &self,
+    key: Option<NodeKey>,
+    spec: &mut reference::Reference,
+    copies: &BTreeMap<Uuid, Uuid>,
+  ) -> Result<()> {
+    let verified = key
+      .and_then(|key| self.verified.get(&String::from(key)))
+      .filter(|(original, _, _)| original == spec);
+    spec.remap(copies)?;
+    if let Some((_, new, next)) = verified
+      && let reference::Reference::Retrieve {
+        document,
+        basis,
+        ..
+      } = spec
+      && *document == new.to_string()
+    {
+      *basis = Some(next.clone());
+    }
     Ok(())
   }
 }
 
 impl Document {
+  pub fn schema_version(&self) -> u8 {
+    self.0.schema_version
+  }
+
+  /// Compare the authored content without cloning either body or treating
+  /// the wire version itself as an edit.
+  pub fn same_content(&self, other: &Self) -> bool {
+    self.0.root == other.0.root
+      && self.0.metadata == other.0.metadata
+  }
+
+  /// Promote only at a write boundary, never on a read or before replay checks.
+  pub fn into_current(mut self) -> Self {
+    self.0.schema_version = self.0.schema_version.max(10);
+    self
+  }
+
   /// Build a blank document with durable keys for link-only writes.
   #[cfg(not(target_arch = "wasm32"))]
   pub fn empty_with_title(title: &str) -> Result<Self> {
@@ -775,7 +986,7 @@ impl Document {
     }
 
     let body = Body {
-      schema_version: crate::SCHEMA_VERSION,
+      schema_version: 10,
       root: Block::Section {
         anchor: Some(key()),
         heading: Heading {
@@ -790,6 +1001,48 @@ impl Document {
       metadata: None,
     };
     WriteDocument::validate(body)?.into_document()
+  }
+
+  pub fn exports(&self) -> &[reference::Export] {
+    self.0.exports().unwrap_or_default()
+  }
+
+  /// Resolve an export ID only inside the authorized source snapshot.
+  /// The consumer checks the target kind before opening a table.
+  fn export_target(
+    &self,
+    id: &str,
+  ) -> Option<&reference::Target> {
+    self
+      .exports()
+      .iter()
+      .find(|e| e.id == id)
+      .map(|e| &e.target)
+  }
+
+  /// Validate against this document before replacing any definitions.
+  pub fn set_exports(
+    &mut self,
+    exports: Vec<reference::Export>,
+  ) -> Result<()> {
+    self.0.validate_exports(&exports, true)?;
+    self.0.schema_version = self.0.schema_version.max(
+      if exports.iter().any(|e| {
+        matches!(e.target, reference::Target::Result { .. })
+      }) {
+        14
+      } else if exports.iter().any(|e| e.target.partial()) {
+        13
+      } else {
+        11
+      },
+    );
+    self
+      .0
+      .metadata
+      .get_or_insert_with(Metadata::default)
+      .exports = Some(exports);
+    Ok(())
   }
 
   /// Authored references stored in the SSDF metadata, in their original order.
@@ -850,6 +1103,45 @@ impl Document {
     WriteDocument::validate(body)?.into_document()
   }
 
+  pub fn copied_ranges(
+    &self,
+    copies: &BTreeMap<Uuid, Uuid>,
+  ) -> RangeCopies {
+    let mut ranges = RangeCopies::default();
+    if self.schema_version() >= 13 {
+      self.visit_references(|_, key, spec| {
+        if let reference::Reference::Retrieve {
+          document,
+          target: reference::Target::Range { .. },
+          ..
+        } = spec
+          && let Ok(old) = Uuid::parse_str(document)
+          && copies.get(&old).is_some_and(|new| *new != old)
+        {
+          ranges
+            .pending
+            .entry(old)
+            .or_default()
+            .push((key, spec.clone()));
+        }
+      });
+    }
+    ranges
+  }
+
+  /// Keep an expired selection from binding to a retained source after
+  /// transfer. Keys identify the surviving incoming insertions only.
+  pub fn invalidate_range_bases(
+    &mut self,
+    keys: &BTreeSet<String>,
+  ) -> Result<()> {
+    let mut keep_keys =
+      |_: &mut Option<NodeKey>, _: bool, _: &[u64]| Ok(());
+    let mut walk = KeyWalk::new(&mut keep_keys);
+    walk.expired = Some(keys);
+    self.0.root.walk_keys(&mut walk)
+  }
+
   /// Redirect references within a copied subtree, preserving document-local anchors.
   pub fn remap_links(
     &mut self,
@@ -869,6 +1161,23 @@ impl Document {
     copies: &BTreeMap<Uuid, Uuid>,
     images: &BTreeMap<Uuid, Uuid>,
     reader_urls: &BTreeMap<String, Uuid>,
+  ) -> Result<()> {
+    self.remap_with_ranges(
+      copies,
+      images,
+      reader_urls,
+      &RangeCopies::default(),
+    )
+  }
+
+  /// Redirect the same document's range bases only for proven matches.
+  /// Missing or stale selections keep their original basis and stay broken.
+  pub fn remap_with_ranges(
+    &mut self,
+    copies: &BTreeMap<Uuid, Uuid>,
+    images: &BTreeMap<Uuid, Uuid>,
+    reader_urls: &BTreeMap<String, Uuid>,
+    ranges: &RangeCopies,
   ) -> Result<()> {
     if copies.is_empty()
       && images.is_empty()
@@ -893,7 +1202,7 @@ impl Document {
     let mut keep_keys =
       |_: &mut Option<NodeKey>, _: bool, _: &[u64]| Ok(());
     let mut walk = KeyWalk::new(&mut keep_keys);
-    walk.copies = Some(copies);
+    walk.copies = Some((copies, ranges));
     walk.reader_urls = Some(reader_urls);
     walk.images = Some(images);
     self.0.root.walk_keys(&mut walk)
@@ -901,6 +1210,12 @@ impl Document {
 
   #[cfg(any(target_arch = "wasm32", test))]
   pub(crate) fn into_render(mut self) -> Result<Body> {
+    // Reference targets and formula evaluation need durable node identities.
+    if self.0.schema_version >= 11
+      || (self.0.schema_version == 10 && self.0.has_formulas())
+    {
+      return Ok(self.0);
+    }
     self.0.root.walk_keys(&mut KeyWalk::new(
       &mut |key, anchored, _| {
         if !anchored {
@@ -929,9 +1244,13 @@ type KeyOperation<'a> = dyn FnMut(&mut Option<NodeKey>, bool, &[u64]) -> Result<
   + 'a;
 
 struct KeyWalk<'a> {
+  schema: Option<u8>,
+  references: usize,
+  partial: bool,
   inline_formats: Vec<&'static str>,
   validate_text: bool,
-  copies: Option<&'a BTreeMap<Uuid, Uuid>>,
+  copies: Option<(&'a BTreeMap<Uuid, Uuid>, &'a RangeCopies)>,
+  expired: Option<&'a BTreeSet<String>>,
   images: Option<&'a BTreeMap<Uuid, Uuid>>,
   reader_urls: Option<&'a BTreeMap<String, Uuid>>,
   position: Vec<u64>,
@@ -941,14 +1260,56 @@ struct KeyWalk<'a> {
 impl<'a> KeyWalk<'a> {
   fn new(operation: &'a mut KeyOperation<'a>) -> Self {
     Self {
+      schema: None,
+      references: 0,
+      partial: false,
       inline_formats: Vec::new(),
       validate_text: false,
       copies: None,
+      expired: None,
       images: None,
       reader_urls: None,
       position: Vec::new(),
       operation,
     }
+  }
+
+  fn formula_input(
+    &mut self,
+    key: Option<NodeKey>,
+    formula: &mut formula::Formula,
+  ) -> Result<()> {
+    if let Some(spec) = formula.input.as_deref_mut() {
+      self.references += 1;
+      ensure!(
+        self.references <= 512,
+        "too many SSDF references"
+      );
+      spec.validate()?;
+      self.redirect_selection(key, spec)?;
+    }
+    Ok(())
+  }
+
+  fn redirect_selection(
+    &self,
+    key: Option<NodeKey>,
+    spec: &mut reference::Reference,
+  ) -> Result<()> {
+    if let Some((copies, ranges)) = self.copies {
+      ranges.remap(key, spec, copies)?;
+    }
+    if let (Some(keys), Some(key)) = (self.expired, key)
+      && let reference::Reference::Retrieve {
+        basis: Some(basis),
+        ..
+      } = spec
+      && keys.contains(&String::from(key))
+    {
+      // Range retrievals require a syntactically valid 64-digit basis.
+      *basis = "0".repeat(64);
+    }
+    Ok(())
   }
 
   fn image(&mut self, image: &mut ImageElement) -> Result<()> {
@@ -1008,6 +1369,16 @@ impl WalkKeys for Block {
     walk: &mut KeyWalk<'_>,
   ) -> Result<()> {
     match self {
+      Self::Function(region) => {
+        if let Some(version) = walk.schema {
+          ensure!(
+            version >= 14,
+            "body functions require SSDF v14"
+          );
+          region.validate(false, version)?;
+        }
+        walk.visit(&mut region.key, false, &mut region.outputs)
+      }
       Self::Section {
         anchor,
         heading,
@@ -1052,6 +1423,23 @@ impl WalkKeys for Block {
       Self::Paragraph { key, children } => {
         walk.visit(key, false, children)
       }
+      Self::Reference { key, spec } => {
+        walk.references += 1;
+        ensure!(
+          walk.references <= 512,
+          "too many SSDF references"
+        );
+        spec.validate()?;
+        ensure!(
+          !matches!(spec, reference::Reference::Retrieve{target,..} if target.inline()),
+          "expected block target"
+        );
+        walk.partial |= spec.partial();
+        if let Some((copies, _)) = walk.copies {
+          spec.remap(copies)?;
+        }
+        (walk.operation)(key, false, &walk.position)
+      }
       Self::HorizontalRule { key } => {
         walk.visit(key, false, &mut [] as &mut [Self])
       }
@@ -1072,7 +1460,38 @@ impl WalkKeys for Inline {
     walk: &mut KeyWalk<'_>,
   ) -> Result<()> {
     match self {
+      Self::Function(region) => {
+        if let Some(version) = walk.schema {
+          ensure!(
+            version >= 14,
+            "body functions require SSDF v14"
+          );
+          region.validate(true, version)?;
+        }
+        walk.visit(&mut region.key, false, &mut region.outputs)
+      }
       Self::Image(image) => walk.image(image),
+      Self::Reference { key, spec } => {
+        walk.references += 1;
+        walk.partial = true;
+        ensure!(
+          walk.references <= 512,
+          "too many SSDF references"
+        );
+        spec.validate()?;
+        ensure!(
+          match spec {
+            reference::Reference::Import { .. } => true,
+            reference::Reference::Retrieve {
+              target, ..
+            } => target.inline(),
+            _ => false,
+          },
+          "expected inline target"
+        );
+        walk.redirect_selection(*key, spec)?;
+        (walk.operation)(key, false, &walk.position)
+      }
       Self::Text { key, .. } | Self::Code { key, .. } => {
         walk.visit(key, false, &mut [] as &mut [Self])
       }
@@ -1093,7 +1512,7 @@ impl WalkKeys for Inline {
         if walk.validate_text {
           validate_link(href)?;
         }
-        if let (Some(copies), Some(urls)) =
+        if let (Some((copies, _)), Some(urls)) =
           (walk.copies, walk.reader_urls)
           && let Some(target) = redirect(href, copies, urls)
         {
@@ -1149,8 +1568,18 @@ impl WalkKeys for Cell {
     walk: &mut KeyWalk<'_>,
   ) -> Result<()> {
     match self {
-      Self::TableCell { key, children, .. } => {
+      Self::Inline { key, children, .. } => {
+        ensure!(
+          !children
+            .iter()
+            .any(|node| matches!(node, Inline::Function(_))),
+          "inline_function requires a paragraph"
+        );
         walk.visit(key, false, children)
+      }
+      Self::Function { key, formula, .. } => {
+        walk.formula_input(*key, formula)?;
+        walk.visit(key, false, &mut [] as &mut [Self])
       }
       Self::Dummy { .. } => Ok(()),
     }
@@ -1206,7 +1635,10 @@ impl Block {
       Self::Paragraph { children, .. } => {
         collect_inline_image_keys(children, keys);
       }
-      Self::Code { .. } | Self::HorizontalRule { .. } => {}
+      Self::Code { .. }
+      | Self::Function(_)
+      | Self::HorizontalRule { .. }
+      | Self::Reference { .. } => {}
     }
   }
 
@@ -1237,7 +1669,9 @@ impl Block {
         visit_inline_links(children, visit);
       }
       Self::Code { .. }
+      | Self::Function(_)
       | Self::HorizontalRule { .. }
+      | Self::Reference { .. }
       | Self::Image(_) => {}
     }
   }
@@ -1274,3 +1708,9 @@ pub use node_search::{
 
 #[cfg(test)]
 mod v9_tests;
+
+#[cfg(test)]
+mod v11_tests;
+
+#[cfg(test)]
+mod v13_tests;

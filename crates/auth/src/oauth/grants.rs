@@ -41,6 +41,8 @@ pub(super) struct GrantInfo {
   write: bool,
   #[serde(default)]
   images: bool,
+  #[serde(default)]
+  batch_export: bool,
   pub(super) expires_at: u64,
 }
 
@@ -94,6 +96,7 @@ pub(super) fn index_grant(
     read: grant.scopes.read,
     write: grant.scopes.write,
     images: grant.scopes.images,
+    batch_export: grant.scopes.batch_export,
     expires_at,
   };
   OwnerRecord {
@@ -109,6 +112,7 @@ pub(super) fn index_grant(
       read: grant.scopes.read,
       write: grant.scopes.write,
       images: grant.scopes.images,
+      batch_export: grant.scopes.batch_export,
       sessions: false,
       expires_at,
       client_id: Some(grant.client_id.clone()),

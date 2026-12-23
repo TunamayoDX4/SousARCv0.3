@@ -5,10 +5,11 @@ import { useResource } from '../reader/useResource.ts'
 import { apiTokenNamePattern, post, validApiTokenName, type ApiToken, type ApiTokenTarget, type IssuedApiToken } from './api.ts'
 import { TargetName } from './GrantDetails.tsx'
 
-export function TokenIssueForm({ id, source, busy, workshops, catalogPhase, retryCatalog, bookTitles, run, onIssued }: {
+export function TokenIssueForm({ id, source, busy, batchExportEnabled, workshops, catalogPhase, retryCatalog, bookTitles, run, onIssued }: {
   id: string
   source?: ApiToken
   busy: boolean
+  batchExportEnabled?: boolean
   workshops: Workshop[]
   catalogPhase: 'loading' | 'idle' | 'ready' | 'error' | 'missing'
   retryCatalog: () => void
@@ -25,6 +26,7 @@ export function TokenIssueForm({ id, source, busy, workshops, catalogPhase, retr
   const [read, setRead] = useState(source?.read ?? true)
   const [write, setWrite] = useState(source?.write ?? false)
   const [images, setImages] = useState(source?.images ?? false)
+  const [batchExport, setBatchExport] = useState(source?.batch_export ?? false)
   const [sessions, setSessions] = useState(source?.sessions ?? false)
   const selectedWorkshop = workshops.find(entry => entry.key === workshop)
   const tree = useResource('tree', !reuseTarget && kind === 'book' && selectedWorkshop ? readerRoutes.tree(selectedWorkshop.key) : null)
@@ -40,11 +42,13 @@ export function TokenIssueForm({ id, source, busy, workshops, catalogPhase, retr
     run(async signal => {
       const result = await post('/api-tokens', {
         name, target, read, write, sessions: read && sessions, ...(read && images && { images: true }),
+        ...(read && batchExportEnabled && batchExport && { batch_export: true }),
         ...(source && { replaces_id: source.id }),
       }, { signal })
       if (signal.aborted) return
       setName('')
       setImages(false)
+      setBatchExport(false)
       onIssued(result)
     })
   }
@@ -92,6 +96,7 @@ export function TokenIssueForm({ id, source, busy, workshops, catalogPhase, retr
           if (!event.currentTarget.checked) {
             setSessions(false)
             setImages(false)
+            setBatchExport(false)
           }
         }} /> 読み取り</label>
         <label><input type="checkbox" checked={write} onChange={event => setWrite(event.currentTarget.checked)} /> 書き込み</label>
@@ -99,7 +104,11 @@ export function TokenIssueForm({ id, source, busy, workshops, catalogPhase, retr
           onChange={event => setSessions(event.currentTarget.checked)} /> 閲覧セッション</label>
         <label><input type="checkbox" disabled={!read} checked={read && images} aria-describedby={id + '-images-help'}
           onChange={event => setImages(event.currentTarget.checked)} /> 画像（原本・縮小版）</label>
+        <label><input type="checkbox" disabled={!read || !batchExportEnabled} checked={read && !!batchExportEnabled && batchExport}
+          aria-describedby={id + '-batch-help'} onChange={event => setBatchExport(event.currentTarget.checked)} /> 一括出力</label>
       </fieldset>
+      <p id={id + '-batch-help'}>一括出力を許可すると、複数の文書をまとめて Markdown で取得できます。読み取り権限が必要です。
+        {source?.batch_export && !batchExportEnabled && '現在の設定では再発行したトークンに一括出力の権限は付きません。'}</p>
       <p id={id + '-images-help'}>画像を許可すると、読み取れる文書に挿入された画像の原本と縮小版を HTTP API と MCP で取得できます。読み取り権限が必要です。</p>
       <p id={id + '-sessions-help'}>閲覧セッションを許可すると、読み取り先の文書や見出しを HTTP API と MCP で共有できます。読み取り権限が必要です。</p>
       <p>有効期限は発行から30日です。</p>

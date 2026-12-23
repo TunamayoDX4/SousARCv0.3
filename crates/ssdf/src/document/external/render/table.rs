@@ -8,7 +8,7 @@ use std::fmt::Write;
 
 // A row or cell exported on its own has no caption, but can still be a
 // header. A leading dummy occupies column zero even in a partial selection.
-pub(super) fn header_position(
+pub(in crate::document::external) fn header_position(
   node: Source<'_>,
   ancestors: &[Source<'_>],
 ) -> Option<HeaderPosition> {
@@ -105,14 +105,14 @@ impl<'a> Renderer<'a, '_> {
       }
       renderer.raw(table, "<tr>");
       for (index, cell) in cols.iter().enumerate() {
-        let Cell::TableCell {
-          rowspan,
-          colspan,
-          children,
-          ..
-        } = cell
-        else {
-          continue;
+        let (rowspan, colspan) = match cell {
+          Cell::Inline {
+            rowspan, colspan, ..
+          }
+          | Cell::Function {
+            rowspan, colspan, ..
+          } => (rowspan, colspan),
+          Cell::Dummy { .. } => continue,
         };
         let height = rowspan.map_or(1, |value| value.get());
         let width = colspan.map_or(1, |value| value.get());
@@ -139,7 +139,15 @@ impl<'a> Renderer<'a, '_> {
         }
         open.push('>');
         renderer.raw(table, open);
-        renderer.inlines(table, children);
+        match cell {
+          Cell::Inline { children, .. } => {
+            renderer.inlines(table, children)
+          }
+          Cell::Function { formula, .. } => {
+            renderer.inline_text(table, &formula.source)
+          }
+          Cell::Dummy { .. } => unreachable!(),
+        }
         renderer.raw(
           table,
           if scope.is_some() { "</th>" } else { "</td>" },

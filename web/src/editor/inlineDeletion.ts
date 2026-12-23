@@ -2,7 +2,7 @@ import { Mark, type ResolvedPos } from 'prosemirror-model'
 import { NodeSelection, Plugin, TextSelection } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { ReplaceStep } from 'prosemirror-transform'
-import { schema } from './schema.ts'
+import { schema, unmarkedInline } from './schema.ts'
 
 const { code, text_key } = schema.marks
 
@@ -64,7 +64,7 @@ export function deleteInline(view: EditorView, backwards: boolean) {
   const atom = backwards ? cursor.nodeBefore : cursor.nodeAfter
   if (!atom) return false
   const from = backwards ? cursor.pos - atom.nodeSize : cursor.pos
-  if (atom.type === schema.nodes.inline_image) {
+  if (unmarkedInline(atom)) {
     view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, from)).scrollIntoView())
     return true
   }

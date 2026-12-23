@@ -14,7 +14,7 @@ test('production toolbar configuration preserves the standard tabs and their ava
     ['functions', '関数', undefined],
     ['table', 'テーブル編集', 'table'],
   ])
-  assert.deepEqual(toolbarTabs.find(tab => tab.id === 'functions')?.commands, [])
+  assert.deepEqual(toolbarTabs.find(tab => tab.id === 'functions')?.commands, ['formula-insert', 'formula-edit', 'formula-restore'])
   assert.deepEqual(toolbarOperations, { label: '操作', commands: ['undo', 'redo'] })
   assert.ok(toolbarTabs.every(tab => tab.commands.every(command => command !== 'undo' && command !== 'redo')))
 })
@@ -45,7 +45,7 @@ test('production basic and table tabs preserve group labels and expose commands 
 
 test('production keytips are tied to tab and command IDs at each level', () => {
   assert.deepEqual(toolbarTabs.flatMap(tab => tab.keys ? [[tab.id, tab.keys]] : []), [
-    ['document', ['d', '0']], ['basic', ['b', '1']], ['insert', ['i', '2']], ['table', ['t', '3']],
+    ['document', ['d', '0']], ['basic', ['b', '1']], ['insert', ['i', '2']], ['references', ['r', '4']], ['table', ['t', '3']],
   ])
   const groups = toolbarTabs.find(tab => tab.id === 'basic')?.groups
   assert.deepEqual(groups?.map(({ keys, commandKeys }) => [keys, commandKeys]), [

@@ -57,3 +57,16 @@ test('table search is available by default and earlier saved field selections re
   assert.deepEqual(searchInput(search).fields, ['table'])
   assert.deepEqual(searchInput(search).condition, { and: [{ term: '月影' }, { not: { term: '廃止' } }] })
 })
+
+test('reference expansion is opt-in and survives restoring a detailed search', () => {
+  const draft = initialDraft(null, true)
+  const search = { query: '青葉', workshop: 'w', book: 'b', settings: draft.settings }
+  assert.ok(!('resolution' in searchInput(search)))
+  const expanded = { ...search, settings: { ...search.settings, resolution: 'resolved' as const } }
+  assert.equal(validSearch(expanded), true)
+  const restored = initialDraft(expanded, true)
+  assert.equal(validDraft(restored), true)
+  assert.equal(searchInput({ ...search, settings: restored.settings }).resolution, 'resolved')
+  assert.ok(!('resolution' in searchInput({ ...search, settings: { ...restored.settings, resolution: 'source' } })))
+  assert.equal(validSearch({ ...search, settings: { ...search.settings, resolution: true } }), false)
+})

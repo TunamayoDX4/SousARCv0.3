@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use sousarc_mcp::{
   MAX_SEARCH_RESPONSE_BYTES, RpcError, ToolCall, tool_error,
 };
+use sousarc_model::external::batch::Resolution;
 use std::io::{self, Write};
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -49,8 +50,40 @@ impl Format {
   }
 }
 
+pub(super) fn resolved(
+  tool: &ToolCall,
+) -> Result<bool, RpcError> {
+  if !prose(&tool.name) {
+    return Ok(false);
+  }
+  let args = &tool.arguments;
+  let requested = match args.get("resolution") {
+    Some(v) if v == "resolved" => Some(Resolution::Resolved),
+    Some(v) if v == "source" => Some(Resolution::Source),
+    Some(_) => return Err(RpcError::INVALID_PARAMS),
+    None => None,
+  };
+  let format = match args.get("format").and_then(Value::as_str)
+  {
+    None | Some("json_markdown") => "markdown",
+    Some(format) => format,
+  };
+  let part = match tool.name.as_str() {
+    "get_section" => "section",
+    "get_node" => "node",
+    _ => args
+      .get("part")
+      .and_then(Value::as_str)
+      .unwrap_or("document"),
+  };
+  crate::external::read_resolution(format, part, requested)
+    .map(|mode| mode == Resolution::Resolved)
+    .ok_or(RpcError::INVALID_PARAMS)
+}
+
 pub(super) struct Output {
   format: Format,
+  resolved: bool,
   identifiers: Map<String, Value>,
 }
 
@@ -88,6 +121,7 @@ impl Output {
       tool.arguments.insert("format".into(), json!(upstream));
     }
     Ok(Self {
+      resolved: resolved(tool)?,
       format,
       identifiers,
     })
@@ -138,8 +172,49 @@ impl Output {
       Ok(bytes) => bytes,
       Err(_) => return Ok(oversized()),
     };
+    if self.resolved
+      || self.format == Format::Annotated
+      || name == "get_documents"
+    {
+      let name = name.to_owned();
+      return tokio::task::spawn_blocking(move || {
+        self.present(&name, bytes, closed, no_content)
+      })
+      .await
+      .map_err(|_| invalid_response())?;
+    }
+    self.present(name, bytes, closed, no_content)
+  }
+
+  fn present(
+    self,
+    name: &str,
+    bytes: axum::body::Bytes,
+    closed: bool,
+    no_content: bool,
+  ) -> Result<Value, RpcError> {
+    if name == "get_documents" {
+      let mut data: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| invalid_response())?;
+      let mut content = Vec::new();
+      for document in data["documents"]
+        .as_array_mut()
+        .ok_or_else(invalid_response)?
+      {
+        let text = document
+          .as_object_mut()
+          .and_then(|d| d.remove("markdown"))
+          .filter(Value::is_string)
+          .ok_or_else(invalid_response)?;
+        content.push(json!({"type":"text","text":text}));
+      }
+      let mut result = json!({});
+      result["content"] = Value::Array(content);
+      result["structuredContent"] = data;
+      return Ok(bounded(result));
+    }
     if self.format == Format::Annotated {
-      return annotated(&bytes).map(bounded);
+      return annotated(&bytes, self.resolved).map(bounded);
     }
     let (text, structured) = if prose(name)
       && self.format != Format::Json
@@ -187,7 +262,36 @@ impl Output {
   }
 }
 
-fn annotated(bytes: &[u8]) -> Result<Value, RpcError> {
+// Diagnostics name only insertion points. In particular, an unavailable
+// source must never add a document identifier or title to a diagnostic.
+fn valid_provenance(fields: &Map<String, Value>) -> bool {
+  let (
+    Some(Value::Array(sources)),
+    Some(Value::Array(diagnostics)),
+  ) = (fields.get("sources"), fields.get("diagnostics"))
+  else {
+    return false;
+  };
+  sources.iter().all(|s| {
+    s.as_object().is_some_and(|o| {
+      o.len() == 3 + usize::from(o.contains_key("anchor"))
+    }) && s["node_handle"].is_string()
+      && s["title"].is_string()
+      && s["document"]
+        .as_str()
+        .is_some_and(|key| uuid::Uuid::parse_str(key).is_ok())
+      && s.get("anchor").is_none_or(Value::is_string)
+  }) && diagnostics.iter().all(|d| {
+    d.as_object().is_some_and(|o| o.len() == 2)
+      && d["node_handle"].is_string()
+      && d["issue"].is_string()
+  })
+}
+
+fn annotated(
+  bytes: &[u8],
+  resolved: bool,
+) -> Result<Value, RpcError> {
   use std::fmt::Write;
   let mut fields: Map<String, Value> =
     serde_json::from_slice(bytes)
@@ -196,7 +300,8 @@ fn annotated(bytes: &[u8]) -> Result<Value, RpcError> {
   else {
     return Err(invalid_response());
   };
-  if fields.len() != 5
+  if fields.len() != (if resolved { 7 } else { 5 })
+    || resolved && !valid_provenance(&fields)
     || !fields.get("handle").is_some_and(Value::is_string)
     || !fields.get("revision").is_some_and(Value::is_string)
     || !fields.get("collapses").is_some_and(Value::is_array)
@@ -308,6 +413,12 @@ pub(super) async fn domain_error(response: Response) -> Value {
         })
     });
   match code {
+    Some("unresolved") if status == 422 => {
+      let locations = &body.as_ref().unwrap()["diagnostics"];
+      tool_error(&format!(
+        "Unresolved document insertions: {locations}"
+      ))
+    }
     Some("response_too_large") => oversized(),
     Some("revision_conflict") => tool_error(&format!(
       "Document API returned HTTP {status} (revision_conflict). Reload the document and retry with the current revision."

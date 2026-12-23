@@ -90,7 +90,7 @@ PNG・JPEG・GIF・WebP の**原本をそのまま保存**する。1ファイル
 }
 ```
 
-- `schema_version` は9。`image` は節・引用・リスト項目・折りたたみ・囲み枠に配置できる。`inline_image` は段落または[表の実セル](table-v9.md)の直下で使える。
+- SSDF v9〜v13 の `image` は節・引用・リスト項目・折りたたみ・囲み枠に配置できる。`inline_image` は段落または[表の通常セル](table-v9.md)の直下で使える。v10 以降の[関数セル](function-cells.md)が `.inner()` で画像を表示しても、保存する画像参照は参照先の本文にあるものだけになる。
 - `alt` と `element_description` は文字列。`thumbnail` は任意で、指定時の `width` と `height` は正の10進数（整数部1〜5桁、任意の小数部1〜3桁）に小文字の `px` または `em` を付ける。
 - [文書保存](../../crates/documents/src/mutations.rs#L762)では、既存の本文と比べて新たに現れた画像 UUID を検査する。本人の Web セッションから本人の登録済み画像を指定した場合に許可する。原本が削除された文書も参照を保ったまま再保存できる。
 - 外部 API と MCP は SSDF 内の既存参照を保持できる。未参照の UUID の追加や管理はできない。文書読み取りと画像読み取りの両方を明示的に許可した場合は、文書の版と画像の挿入位置から[原本または縮小版を個別取得](document-api-contract.md#画像)できる。検索と平文・Markdown・HTML 出力には Alt とキャプションを使い、認証付きの配信 URL を含めない。[外部出力](../../crates/ssdf/src/document/external/render.rs#L309) ・ [外部編集の試験](../../crates/documents/src/mutations/external_edit/tests.rs)

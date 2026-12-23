@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use sousarc_model::{Entry, Kind, Scope, User, Workshop};
-use sousarc_ssdf::{from_mock, pack_with_limit};
+use sousarc_ssdf::{Document, from_mock, pack_with_limit};
 use sousarc_store::{Batch, Record, SharedStore};
 use std::collections::BTreeSet;
 use uuid::Uuid;
@@ -239,7 +239,8 @@ impl Sample {
     self.next_order += 1;
     let body = path
       .map(|path| from_mock(&row.entry.key, asset(path)?))
-      .transpose()?;
+      .transpose()?
+      .map(Document::into_current);
     self
       .rows
       .push((self.namespace.entry(key), encode(&row)?));

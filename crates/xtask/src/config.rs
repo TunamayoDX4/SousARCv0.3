@@ -696,6 +696,15 @@ mod tests {
       Some("tls/authority.pem")
     );
     assert_eq!(
+      authority["authority"]["batch_export_enabled"].as_bool(),
+      Some(false)
+    );
+    assert!(
+      content["authority"]
+        .get("batch_export_enabled")
+        .is_none()
+    );
+    assert_eq!(
       authority["authority"]["session_idle_seconds"]
         .as_integer(),
       Some(86400)

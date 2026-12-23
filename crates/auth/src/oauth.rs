@@ -29,6 +29,7 @@ const MCP: &str = "/api/v1/mcp";
 const READ: &str = "documents:read";
 const WRITE: &str = "documents:write";
 const IMAGES: &str = "images:read";
+const BATCH_READ: &str = "documents:batch-read";
 
 #[derive(Clone)]
 struct OAuth {
@@ -130,15 +131,15 @@ async fn metadata(State(s): State<OAuth>) -> Json<Value> {
     "code_challenge_methods_supported":["S256"],
     "client_id_metadata_document_supported":true,
     "authorization_response_iss_parameter_supported":true,
-    "scopes_supported":[READ,WRITE,IMAGES],
+    "scopes_supported":[READ,WRITE,IMAGES,BATCH_READ],
   }))
 }
 
 fn resource_metadata(s: &OAuth, path: &str) -> Json<Value> {
   let scopes: &[&str] = if path == MCP {
-    &[READ, IMAGES]
+    &[READ, IMAGES, BATCH_READ]
   } else {
-    &[READ, WRITE, IMAGES]
+    &[READ, WRITE, IMAGES, BATCH_READ]
   };
   Json(json!({
     "resource":format!("{}{path}",s.auth.0.origin),
@@ -156,6 +157,8 @@ struct Scopes {
   write: bool,
   #[serde(default)]
   images: bool,
+  #[serde(default)]
+  batch_export: bool,
 }
 impl Scopes {
   fn parse(input: &str) -> Result<Self> {
@@ -163,31 +166,31 @@ impl Scopes {
       read: false,
       write: false,
       images: false,
+      batch_export: false,
     };
     for name in input.split(' ') {
       match name {
         READ => s.read = true,
         WRITE => s.write = true,
         IMAGES => s.images = true,
+        BATCH_READ => s.batch_export = true,
         _ => return Err(Error::Scope),
       }
     }
-    if s.images && !s.read {
+    if (s.images || s.batch_export) && !s.read {
       return Err(Error::Scope);
     }
     Ok(s)
   }
-  fn names(self) -> &'static str {
-    match (self.read, self.write, self.images) {
-      (true, true, true) => {
-        "documents:read documents:write images:read"
-      }
-      (true, false, true) => "documents:read images:read",
-      (true, true, false) => "documents:read documents:write",
-      (true, false, false) => READ,
-      (false, true, _) => WRITE,
-      (false, false, _) => "",
-    }
+  fn names(self) -> impl Iterator<Item = &'static str> {
+    [
+      self.read.then_some(READ),
+      self.write.then_some(WRITE),
+      self.images.then_some(IMAGES),
+      self.batch_export.then_some(BATCH_READ),
+    ]
+    .into_iter()
+    .flatten()
   }
 }
 

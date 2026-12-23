@@ -661,6 +661,7 @@ impl Api {
         &["documents", handle, "export"],
         &[
           ("format", "annotated"),
+          ("resolution", "source"),
           ("expected_revision", &metadata.revision),
         ],
         JSON,
@@ -817,7 +818,7 @@ impl Api {
       "id": id,
       "title": title,
       "body": {
-        "schema_version": 9,
+        "schema_version": 10,
         "doc-root": {
           "type": "section",
           "anchor": ROOT,

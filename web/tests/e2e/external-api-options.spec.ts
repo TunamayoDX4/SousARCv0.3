@@ -53,6 +53,8 @@ test('PAT の範囲と権限を選び、発行時の表示とコピーから失�
   const sessions = options.getByRole('checkbox', { name: '閲覧セッション', exact: true })
   const images = options.getByRole('checkbox', { name: '画像（原本・縮小版）' })
   await expect(issue).toBeDisabled()
+  await expect(options.getByText(/サーバーで一括出力が無効/)).toBeVisible()
+  await expect(options.getByRole('checkbox', { name: '一括出力' })).toBeDisabled()
   await selectWorkshop.selectOption({ label: `${tree.workshop.title}（${tree.workshop.id}）` })
   await selectBook.selectOption({ label: `${book.title}（${book.id}）` })
   await name.fill(' integration-tool')
@@ -254,10 +256,21 @@ test('公開 API の検索、ノード編集、閲覧セッションを Bearer �
   await operation.selectOption('export')
   await options.getByLabel('形式', { exact: true }).selectOption('html')
   await options.getByLabel('出力範囲', { exact: true }).selectOption('node')
+  const resolution = options.getByLabel('文書の参照')
+  await expect(resolution.locator('option:checked')).toContainText('解決済み')
+  await resolution.selectOption('source')
   await send.click()
   await expect(result.locator('pre')).toHaveText(malicious + '…')
   await expect(result.locator('img')).toHaveCount(0)
-  expect(records.at(-1)!.path).toBe(document + '/export?format=html&part=node&node=example_node')
+  expect(records.at(-1)!.path).toBe(document + '/export?format=html&part=node&resolution=source&node=example_node')
+
+  await options.getByLabel('形式', { exact: true }).selectOption('json')
+  await expect(resolution).toHaveCount(0)
+  await operation.selectOption('section')
+  await expect(resolution).toHaveCount(0)
+  await options.getByLabel('形式', { exact: true }).selectOption('text')
+  await resolution.selectOption('source')
+  await expect(options.locator('.external-api-request-preview')).toContainText('format=text&resolution=source')
 
   await operation.selectOption('reserve')
   const reservation = { request_id: '11111111-2222-4333-8444-555555555555', count: 2 }
@@ -487,7 +500,7 @@ async function openIntegrations(page: Page) {
 }
 
 test('OAuth 接続の取得失敗を再試行し、詳細から終了済みの接続を解除する', async ({ page, library }) => {
-  const oauth = { ...grant, kind: 'oauth', images: true, name: '調査ツール', client_id: 'https://client.example.org/metadata.json', resource: library.url + externalPath }
+  const oauth = { ...grant, kind: 'oauth', images: true, batch_export: true, name: '調査ツール', client_id: 'https://client.example.org/metadata.json', resource: library.url + externalPath }
   let revoked = false
   await page.route(library.url + integrationsPath, route => route.fulfill({ json: {
     items: revoked ? [] : [oauth], total: revoked ? 0 : 1, revision: 'first',
@@ -513,6 +526,8 @@ test('OAuth 接続の取得失敗を再試行し、詳細から終了済みの�
   await section.getByRole('link', { name: '調査ツールの設定を開く' }).click()
   const detail = section.getByRole('region', { name: 'OAuth接続の詳細' })
   await expect(section.getByRole('listitem')).toContainText('読み取り・画像（原本・縮小版）')
+  await expect(section.getByRole('listitem')).toContainText('一括出力（サーバーで無効）')
+  await expect(detail).toContainText('documents:read と documents:batch-read')
   await expect(detail).toContainText('images:read')
   await expect(detail).toContainText(oauth.resource)
   await expect(detail).toContainText(oauth.client_id)
@@ -805,7 +820,7 @@ async function checkImagePreview(page: Page, url: string) {
   const node = 'AAAAAAAAAAc'
   expect(await postDocument(page, editPath(money.key), 'update', {
     request_id: crypto.randomUUID(), base_revision: doc.revision,
-    body: { schema_version: 9, 'doc-root': { ...doc.body!['doc-root'], children: [
+    body: { schema_version: 10, 'doc-root': { ...doc.body!['doc-root'], children: [
       { type: 'image', key: node, image_key: (await uploaded.json()).key, viewer_enabled: true, alt: '検証用', element_description: '' },
     ] } },
   })).toBe(200)

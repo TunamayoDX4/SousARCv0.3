@@ -80,6 +80,7 @@ async fn principal(
     "read": access.read,
     "write": access.write,
     "images": access.read && access.images,
+    "batch_export": access.batch_export,
     "sessions": access.session_name.is_some(),
     "public_origin": access.public_origin,
   })))

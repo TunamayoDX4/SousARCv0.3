@@ -70,6 +70,8 @@
 .editor-message p, .editor-empty p { margin-block: 0.2rem 0.4rem; }
 .editor-message [role="alert"] { color: #881e17; }
 .editor-message button { margin: 0.1rem 0.25rem 0.1rem 0; }
+.editor-export-conflict { min-width: 0; margin: 0 0 0.4rem; border: 1px solid var(--border); overflow-wrap: anywhere; }
+.editor-export-conflict label { display: block; padding-block: 0.2rem; cursor: pointer; }
 .editor-compare { margin-block-start: 0.4rem; padding: 0.5rem; background: var(--surface); }
 .editor-compare-descriptions { margin-block: 0.4rem; overflow-wrap: anywhere; }
 .editor-compare-descriptions dt { font-weight: 600; }

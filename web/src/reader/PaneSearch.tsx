@@ -52,7 +52,8 @@ export function useSearchResults(search: Search | null, refresh: number, orderRe
     return () => controller.abort()
   }, [request, run])
   const pending = !!search && settled?.request !== request
-  const refreshing = settled?.request.search === search && settled?.result.phase === 'ready'
+  // A refreshed reference may have changed or become unreadable.
+  const refreshing = search?.settings?.resolution !== 'resolved' && settled?.request.search === search && settled?.result.phase === 'ready'
     && (settled.request.refresh !== refresh || settled.request.orderRefresh !== orderRefresh)
   const result: Results = settled && (settled.request === request || refreshing)
     ? settled.result : { phase: search ? 'loading' : 'idle' }

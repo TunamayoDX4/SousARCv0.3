@@ -1,9 +1,10 @@
+import { isHistoryTransaction } from 'prosemirror-history'
 import { Fragment, Slice, type Node as PMNode, type ResolvedPos } from 'prosemirror-model'
 import { NodeSelection, Plugin, Selection, SelectionRange, TextSelection, type Command, type Transaction } from 'prosemirror-state'
-import type { Mappable } from 'prosemirror-transform'
+import { ReplaceStep, type Mappable } from 'prosemirror-transform'
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 import { cellAtPosition, makeTable, selectedTable, tableIndex, type CellSlot } from './tableModel.ts'
-import { schema } from './schema.ts'
+import { schema, unmarkedInline } from './schema.ts'
 import { cellStartSelection } from './tableCellContent.ts'
 import { inlineCellSlice, rejectedTableSlice } from './tableClipboard.ts'
 
@@ -78,6 +79,9 @@ export class TableRangeSelection extends Selection {
   // Replace only the inline content of the selected owners. Schema fitting a
   // block slice at a cell boundary could otherwise split or remove the table.
   override replace(tr: Transaction, content = Slice.empty) {
+    // Formula cells are replaced as whole owners by the clipboard/delete handlers.
+    // Inline fitting here could clear only the ordinary cells in a mixed selection.
+    if (this.area.rect.cells.some(s => s.cell.type === schema.nodes.function_cell)) return
     if (content !== Slice.empty) {
       if (this.area.rect.partial.length) return
       content = inlineCellSlice(content)
@@ -132,13 +136,13 @@ export function tableRange(selection: Selection) {
     ? TableRangeSelection.between(selection.$anchor, selection.$head) : null
 }
 
-// An image-only cell has no text to place a caret in. For mixed cells the
-// caret must remain reachable on either side of an inline image.
+// An atom-only cell has no text to place a caret in. For mixed cells the
+// caret must remain reachable on either side of an inline atom.
 export function cellPointSelection(point: ResolvedPos): Selection {
-  const image = schema.nodes.inline_image
-  if (cellAtPosition(point) && point.parent.childCount && point.parent.children.every(node => node.type === image)) {
-    if (point.nodeAfter?.type === image) return NodeSelection.create(point.doc, point.pos)
-    if (point.nodeBefore?.type === image) return NodeSelection.create(point.doc, point.pos - point.nodeBefore.nodeSize)
+  if (point.parent.type === schema.nodes.function_cell) return NodeSelection.create(point.doc, point.start())
+  if (cellAtPosition(point) && point.parent.childCount && point.parent.children.every(unmarkedInline)) {
+    if (point.nodeAfter && unmarkedInline(point.nodeAfter)) return NodeSelection.create(point.doc, point.pos)
+    if (point.nodeBefore && unmarkedInline(point.nodeBefore)) return NodeSelection.create(point.doc, point.pos - point.nodeBefore.nodeSize)
   }
   return point.parent.isTextblock ? new TextSelection(point) : Selection.near(point)
 }
@@ -186,6 +190,29 @@ function selectCellImage(view: EditorView, event: MouseEvent) {
 }
 
 export const tableSelectionPlugin = new Plugin({
+  appendTransaction(transactions, before, state) {
+    const { selection, doc } = state
+    const history = transactions.find(isHistoryTransaction)
+    const step = history?.steps.length === 1 && history.steps[0]
+    // Redo uses the end of the replaced node as its bookmark, which can
+    // land in the next cell. Only correct a whole, same-owner replacement.
+    if (step instanceof ReplaceStep && !step.slice.openStart && !step.slice.openEnd && step.slice.content.childCount === 1) {
+      const old = before.doc.nodeAt(step.from)
+      const cell = doc.nodeAt(step.from)
+      if (old && cell && step.to === step.from + old.nodeSize && old.attrs.key === cell.attrs.key &&
+          (old.type === schema.nodes.function_cell || cell.type === schema.nodes.function_cell) &&
+          selection.$from.parent !== cell) {
+        return state.tr.setSelection(cellStartSelection(doc, step.from))
+      }
+    }
+    // Native Home/End and pointer placement can leave a caret beside the
+    // read-only atom. There is no editable text on either side of it.
+    if (selection instanceof TextSelection && selection.$from.sameParent(selection.$to) &&
+        selection.$from.parent.type === schema.nodes.function_cell) {
+      return state.tr.setSelection(cellPointSelection(selection.$from))
+    }
+    return undefined
+  },
   props: {
     handleDOMEvents: { copy: rejectPartialCopy, cut: rejectPartialCopy, click: selectCellImage },
     createSelectionBetween(_view, $anchor, $head) { return TableRangeSelection.between($anchor, $head) },

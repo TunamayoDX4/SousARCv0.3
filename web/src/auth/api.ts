@@ -4,7 +4,15 @@ export type CreationPurpose = 'register' | 'add' | 'replace'
 export type AuthenticationPurpose = 'login' | 'reauth'
 export type RecoveryMethod = 'email_and_code' | 'code'
 export type ApiTokenTarget = { kind: 'book' | 'workshop'; key: string }
-type GrantPermissions = { name: string; target: ApiTokenTarget; read: boolean; write: boolean; images?: boolean; replaces_id?: string }
+type GrantPermissions = {
+  name: string
+  target: ApiTokenTarget
+  read: boolean
+  write: boolean
+  images?: boolean
+  batch_export?: boolean
+  replaces_id?: string
+}
 type ApiTokenInput = GrantPermissions & { sessions: boolean }
 type Grant = GrantPermissions & { id: string; expires_at: number }
 export type ApiToken = Grant & { sessions?: boolean }
@@ -111,16 +119,25 @@ async function request<Result>(path: string, options: RequestInit = {}): Promise
   return payload
 }
 
-function validImages(grant: Pick<GrantPermissions, 'read' | 'images'>) {
-  return !!grant && (grant.images === undefined || grant.images === false || (grant.images === true && grant.read === true))
+function validReadPermissions(grant: Pick<GrantPermissions, 'read' | 'images' | 'batch_export'>) {
+  return !!grant && [grant.images, grant.batch_export].every(value =>
+    value === undefined || value === false || (value === true && grant.read === true))
 }
 
 export async function listApiTokens(signal: AbortSignal, cursor?: string): Promise<ApiTokenPage> {
   const query = cursor === undefined ? '' : '?' + new URLSearchParams({ cursor })
   const result = await request<ApiTokenPage>('/api-tokens' + query, { signal })
-  if (!Array.isArray(result?.tokens) || !result.tokens.every(validImages) || (result.next_cursor !== undefined
+  if (!Array.isArray(result?.tokens) || !result.tokens.every(validReadPermissions) || (result.next_cursor !== undefined
     && (typeof result.next_cursor !== 'string' || !result.next_cursor))) throw new ConnectionError()
   return result
+}
+
+export async function setApiTokenBatchExport(id: string, enabled: boolean, signal: AbortSignal): Promise<void> {
+  const response = await authResponse('/api-tokens/' + encodeURIComponent(id), {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-SousARC-CSRF': '1' },
+    body: JSON.stringify({ batch_export: enabled }), signal,
+  })
+  if (response.status !== 204) throw new ConnectionError()
 }
 
 export async function revokeApiToken(id: string, signal: AbortSignal): Promise<void> {
@@ -139,7 +156,7 @@ export async function listOAuthGrants(signal: AbortSignal, cursor?: string) {
     && typeof grant.client_id === 'string' && typeof grant.resource === 'string'
     && (grant.target?.kind === 'workshop' || grant.target?.kind === 'book')
     && typeof grant.target.key === 'string' && grantKey.test(grant.target.key)
-    && validImages(grant) && typeof grant.read === 'boolean' && typeof grant.write === 'boolean'
+    && validReadPermissions(grant) && typeof grant.read === 'boolean' && typeof grant.write === 'boolean'
     && Number.isSafeInteger(grant.expires_at) && Number.isFinite(new Date(grant.expires_at * 1000).getTime()),
   )) throw new ConnectionError()
   if (result.next_cursor != null && !grantKey.test(result.next_cursor)) throw new ConnectionError()
@@ -157,7 +174,7 @@ function validIntegration(row: Integration): boolean {
   return !!row && (row.kind === 'pat' || row.kind === 'oauth' || row.kind === 'mcp_delegation')
     && grantKey.test(row.id) && typeof row.name === 'string'
     && (row.target?.kind === 'book' || row.target?.kind === 'workshop') && grantKey.test(row.target.key)
-    && validImages(row) && typeof row.read === 'boolean' && typeof row.write === 'boolean' && Number.isSafeInteger(row.expires_at)
+    && validReadPermissions(row) && typeof row.read === 'boolean' && typeof row.write === 'boolean' && Number.isSafeInteger(row.expires_at)
     && (row.sessions === undefined || typeof row.sessions === 'boolean')
     && Number.isFinite(new Date(row.expires_at * 1000).getTime())
     && (row.kind !== 'oauth' || (typeof row.client_id === 'string' && typeof row.resource === 'string'))
@@ -188,12 +205,18 @@ export function post<Path extends keyof Actions>(path: Path, body: Actions[Path]
   })
 }
 
-export async function authOptions(signal?: AbortSignal): Promise<{ email_delivery_enabled: boolean; api_verifier_protocols: VerifierProtocol[] }> {
-  const options = await request<{ email_delivery_enabled: boolean; api_verifier_protocols?: VerifierProtocol[] } | null>('/options', { signal })
+export async function authOptions(signal?: AbortSignal) {
+  const options = await request<{
+    email_delivery_enabled: boolean
+    batch_export_enabled?: boolean
+    api_verifier_protocols?: VerifierProtocol[]
+  } | null>('/options', { signal })
   if (typeof options?.email_delivery_enabled !== 'boolean') throw new ConnectionError()
+  const batchExport = options.batch_export_enabled
+  if (batchExport !== undefined && typeof batchExport !== 'boolean') throw new ConnectionError()
   const protocols = options.api_verifier_protocols === undefined ? ['http' as const] : options.api_verifier_protocols
   if (!Array.isArray(protocols) || !protocols.every(value => value === 'http' || value === 'mcp')) throw new ConnectionError()
-  return { email_delivery_enabled: options.email_delivery_enabled, api_verifier_protocols: protocols }
+  return { email_delivery_enabled: options.email_delivery_enabled, batch_export_enabled: batchExport ?? false, api_verifier_protocols: protocols }
 }
 
 export async function currentUser(signal?: AbortSignal): Promise<User | null> {

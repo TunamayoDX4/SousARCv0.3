@@ -65,3 +65,38 @@ test('a 401 rejects the request and closes the client for the session', async t 
   await assert.rejects(client.search({ query: 'retry' }, signal), { name: 'AbortError' })
   assert.equal(fetch.mock.callCount(), 1)
 })
+
+test('only source searches use Book snapshots when a local worker is available', async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'Worker')
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'Worker', original)
+    else Reflect.deleteProperty(globalThis, 'Worker')
+  })
+  const local: SearchInput[] = []
+  class Worker {
+    onmessage?: (event: { data: { result: typeof empty } }) => void
+    postMessage(job: { json: string }) {
+      local.push(JSON.parse(job.json))
+      this.onmessage?.({ data: { result: empty } })
+    }
+    terminate() {}
+  }
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: Worker })
+  const remote: SearchInput[] = []
+  t.mock.method(globalThis, 'fetch', async (...[path, options]: Parameters<typeof fetch>) => {
+    assert.equal(path, '/api/v1/search')
+    assert.equal(options?.method, 'QUERY')
+    assert.ok(typeof options?.body === 'string')
+    remote.push(JSON.parse(options.body))
+    return json()
+  })
+  const client = new BookSearchClient()
+  const signal = new AbortController().signal
+  const input = { query: '青葉', book, workshop }
+  await client.search(input, signal)
+  await client.search({ ...input, resolution: 'resolved' }, signal)
+  await client.search({ ...input, resolution: 'source' }, signal)
+  client.dispose()
+  assert.deepEqual(local, [input, { ...input, resolution: 'source' }])
+  assert.deepEqual(remote, [{ ...input, resolution: 'resolved' }])
+})

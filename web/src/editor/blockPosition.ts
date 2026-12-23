@@ -1,6 +1,6 @@
 import { GapCursor } from 'prosemirror-gapcursor'
 import type { Node as PMNode, ResolvedPos } from 'prosemirror-model'
-import { TextSelection, type Selection } from 'prosemirror-state'
+import { TextSelection, type Selection, type Transaction } from 'prosemirror-state'
 import { schema } from './schema.ts'
 
 /** A non-null fallback means a gap immediately after this node is disabled. */
@@ -49,4 +49,43 @@ export function afterBlock(doc: PMNode, pos: number): Selection | null {
   }
   if ($pos.nodeAfter?.type === schema.nodes.paragraph) return TextSelection.create(doc, pos + 1)
   return fallback === null ? new GapCursor($pos) : null
+}
+
+// The first surviving paragraph keeps its identity, including when the atom
+// occupies the start of the paragraph. Only split when both sides have content.
+export function splitForBlock(tr: Transaction, from: number, to: number, node: PMNode) {
+  const start = tr.doc.resolve(from)
+  const { parent, parentOffset } = start
+  const hasLeft = parentOffset > 0
+  const hasRight = tr.doc.resolve(to).parentOffset < parent.content.size
+  const before = start.before(), after = start.after()
+  if (!hasLeft && !hasRight) {
+    tr.replaceWith(before, after, node)
+    return before
+  }
+  if (from !== to) tr.delete(from, to)
+  if (!hasLeft) {
+    tr.insert(before, node)
+    return before
+  }
+  if (!hasRight) {
+    const pos = tr.doc.resolve(from).after()
+    tr.insert(pos, node)
+    return pos
+  }
+  tr.split(from, 1, [{ type: schema.nodes.paragraph }])
+  tr.insert(from + 1, node)
+  return from + 1
+}
+
+export function replaceBlockWithInline(tr: Transaction, from: number, to: number, node: PMNode) {
+  const before = tr.doc.resolve(from).nodeBefore, after = tr.doc.resolve(to).nodeAfter
+  const paragraph = schema.nodes.paragraph
+  if (before?.type === paragraph) {
+    tr.delete(from, to).insert(from - 1, node)
+    return from - 1
+  }
+  if (after?.type === paragraph) tr.delete(from, to).insert(from + 1, node)
+  else tr.replaceWith(from, to, paragraph.create(null, node))
+  return from + 1
 }

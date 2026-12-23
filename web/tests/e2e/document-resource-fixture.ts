@@ -66,7 +66,7 @@ function documentBody(image_key: string): EditableBody {
     ] },
   }
   return {
-    schema_version: 9,
+    schema_version: 10,
     'doc-root': {
       type: 'section', anchor: key(0), heading: { level: 1, title: '図録' }, children: [
         { type: 'image', ...image(key(1), '表紙') },

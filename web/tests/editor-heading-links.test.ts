@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import type { EditorView } from 'prosemirror-view'
-import { scrollEditorAnchor } from '../src/editor/editorAnchors.ts'
+import { followEditorAnchor, scrollEditorAnchor } from '../src/editor/editorAnchors.ts'
 import type { EditorApi } from '../src/editor/editorApi.ts'
 import { EditorClipboard } from '../src/editor/editorClipboard.ts'
 import { copyHeadingLinkId } from '../src/editor/editorMenuConfig.ts'
@@ -175,15 +175,17 @@ test('a retried receipt does not make anchors from a superseded revision copyabl
   assert.equal(editor.savedHeadingEntry(key(4)), page)
 })
 
-test('scrolling waits for displayed editor DOM and only scrolls a matching section or table', () => {
+test('DOM fallback waits for displayed editor DOM and distinguishes ordinary anchors from insertion anchors', () => {
   const sectionScroll = mock.fn()
   const tableScroll = mock.fn()
+  const referenceScroll = mock.fn()
   const options = { block: 'start', inline: 'nearest' }
   let visible = false
   const querySelector = mock.fn((selector: string) => {
-    const allowed = ':is(section.reader-section, .reader-table)'
-    if (selector === `${allowed}[data-anchor="${key(1)}"]`) return { scrollIntoView: sectionScroll }
-    if (selector === `${allowed}[data-anchor="${key(2)}"]`) return { scrollIntoView: tableScroll }
+    const ordinary = (anchor: string) => `:is(section.reader-section, .reader-table)[data-anchor="${anchor}"]:not(.editor-reference *)`
+    if (selector === ordinary(key(1))) return { scrollIntoView: sectionScroll }
+    if (selector === ordinary(key(2))) return { scrollIntoView: tableScroll }
+    if (selector === `.editor-reference > .reference-view[data-anchor="${key(4)}"]`) return { scrollIntoView: referenceScroll }
     return null
   })
   const surface = { isConnected: true, getClientRects: () => visible ? [{}] : [], querySelector } as unknown as HTMLElement
@@ -194,8 +196,67 @@ test('scrolling waits for displayed editor DOM and only scrolls a matching secti
   assert.equal(scrollEditorAnchor(surface, key(1)), 'scrolled')
   assert.equal(scrollEditorAnchor(surface, key(2)), 'scrolled')
   assert.equal(scrollEditorAnchor(surface, key(3)), 'missing')
+  assert.equal(scrollEditorAnchor(surface, key(4)), 'missing')
+  assert.equal(scrollEditorAnchor(surface, key(4), null, 'source'), 'missing')
+  assert.equal(scrollEditorAnchor(surface, key(4), null, 'insertion'), 'scrolled')
+  assert.equal(scrollEditorAnchor(surface, key(1), null, 'insertion'), 'missing')
+  assert.equal(scrollEditorAnchor(surface, key(2), null, 'insertion'), 'missing')
   assert.equal(scrollEditorAnchor(surface, '"] *'), 'missing')
-  assert.equal(querySelector.mock.callCount(), 3)
+  assert.equal(querySelector.mock.callCount(), 8)
   assert.deepEqual(sectionScroll.mock.calls.map(call => call.arguments), [[options]])
   assert.deepEqual(tableScroll.mock.calls.map(call => call.arguments), [[options]])
+  assert.deepEqual(referenceScroll.mock.calls.map(call => call.arguments), [[options]])
+})
+
+test('editor movement checks the draft before DOM lookup and scrolls the authored node when allowed', t => {
+  const draft = body({ type: 'paragraph', key: key(1), children: [
+    { type: 'inline_reference', key: key(3), ref: { kind: 'import',
+      document: '01900123-4567-7000-8000-000000000001', export_id: '01900123-4567-7000-8000-000000000002' } },
+  ] }, section(2), { type: 'block_reference', key: key(4), ref: { kind: 'index' } })
+  const state = createEditorState({ ...draft, schema_version: 13 })
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'HTMLElement')
+  class Element {
+    scrollIntoView = mock.fn()
+    getClientRects() { return [{}] }
+  }
+  Object.defineProperty(globalThis, 'HTMLElement', { value: Element, configurable: true })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'HTMLElement', previous)
+    else Reflect.deleteProperty(globalThis, 'HTMLElement')
+  })
+  const authored = new Map([1, 3, 4].map(index => [key(index), new Element()]))
+  const rendered = new Element()
+  const nodeDOM = mock.fn((pos: number) => {
+    const node = state.doc.nodeAt(pos)!
+    return authored.get(node.attrs.key) ?? null
+  })
+  let visible = false
+  const querySelector = mock.fn(() => rendered)
+  const surface = {
+    isConnected: true, getClientRects: () => visible ? [{}] : [], querySelector,
+    contains: (node: Element) => Array.from(authored.values()).includes(node),
+  } as unknown as HTMLElement
+  const view = { state, dom: surface, nodeDOM } as unknown as EditorView
+  assert.equal(followEditorAnchor(surface, view, { anchor: key(1), target: 'source' }), 'hidden')
+  assert.equal(nodeDOM.mock.callCount(), 0)
+  visible = true
+  assert.equal(followEditorAnchor(surface, view, { anchor: key(1) }), 'missing')
+  assert.equal(followEditorAnchor(surface, view, { anchor: key(1), target: 'insertion' }), 'missing')
+  for (const index of [3, 4]) {
+    assert.equal(followEditorAnchor(surface, view, { anchor: key(index) }), 'missing')
+    assert.equal(followEditorAnchor(surface, view, { anchor: key(index), target: 'source' }), 'missing')
+  }
+  assert.equal(followEditorAnchor(surface, view, { anchor: key(5) }), 'missing')
+  assert.equal(nodeDOM.mock.callCount(), 0)
+  assert.equal(followEditorAnchor(surface, view, { anchor: key(1), target: 'source' }), 'scrolled')
+  assert.equal(followEditorAnchor(surface, view, { anchor: key(3), target: 'insertion' }), 'scrolled')
+  assert.equal(followEditorAnchor(surface, view, { anchor: key(4), target: 'insertion' }), 'scrolled')
+  assert.equal(nodeDOM.mock.callCount(), 3)
+  for (const element of authored.values()) assert.equal(element.scrollIntoView.mock.callCount(), 1)
+  assert.equal(rendered.scrollIntoView.mock.callCount(), 0)
+  assert.equal(querySelector.mock.callCount(), 0)
+  // A fallback is allowed once the model has identified the section.
+  assert.equal(followEditorAnchor(surface, view, { anchor: key(2) }), 'scrolled')
+  assert.equal(querySelector.mock.callCount(), 1)
+  assert.equal(rendered.scrollIntoView.mock.callCount(), 1)
 })

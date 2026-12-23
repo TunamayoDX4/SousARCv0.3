@@ -1,16 +1,15 @@
 import type { MarkType, Node as PMNode } from 'prosemirror-model'
 import type { Selection } from 'prosemirror-state'
-import { schema } from './schema.ts'
+import { unmarkedInline } from './schema.ts'
 import { tableRange } from './tableSelection.ts'
 
 export type MarkRange = { from: number; to: number; nodes: PMNode[] }
 
-// Split a textblock's selected inline content at images so a wrapper cannot
-// continue from one side of an image to the other.
+// Text wrappers must stop at an inline image or reference.
 function inlineRanges(parent: PMNode, start: number, from: number, to: number, result: MarkRange[]) {
   let run: MarkRange | undefined
   parent.nodesBetween(from - start, to - start, (node, offset) => {
-    if (node.type === schema.nodes.inline_image) {
+    if (unmarkedInline(node)) {
       run = undefined
       return false
     }

@@ -9,9 +9,10 @@ function refKey(ref: IntegrationRef) {
   return ref.kind + '/' + ref.id
 }
 
-export function IntegrationOptions({ id, busy, run, openPat }: {
+export function IntegrationOptions({ id, busy, run, openPat, batchExportEnabled }: {
   id: string
   busy: boolean
+  batchExportEnabled?: boolean
   run: (operation: (signal: AbortSignal) => Promise<void>) => void
   openPat: (id: string) => void
 }) {
@@ -84,7 +85,7 @@ export function IntegrationOptions({ id, busy, run, openPat }: {
   function disconnect(grant: Integration) {
     const message = [
       `「${grant.name}」との接続を解除しますか？`,
-      integrationKinds[grant.kind], grant.resource, grant.target.key, permissions(grant), grant.id,
+      integrationKinds[grant.kind], grant.resource, grant.target.key, permissions(grant, batchExportEnabled), grant.id,
     ].filter(Boolean).join('\n')
     revoke({ items: [{ kind: grant.kind, id: grant.id }] }, message)
   }
@@ -114,7 +115,7 @@ export function IntegrationOptions({ id, busy, run, openPat }: {
             {grant.resource.endsWith('/api/v1/mcp') ? 'MCP' : 'HTTP'} リソース {grant.resource}
           </p>}
           <p><TargetName target={grant.target} workshops={workshops} bookTitles={titles} /></p>
-          <p>{permissions(grant)}</p>
+          <p>{permissions(grant, batchExportEnabled)}</p>
           <p>有効期限 <Expiry seconds={grant.expires_at} /></p>
           <DetailLink kind={grant.kind} grantId={grant.id} busy={busy} label={grant.name + 'の設定を開く'}
             open={grant.kind === 'pat' ? openPat : id => setDetail({ kind: grant.kind, id })}>設定を開く</DetailLink>
@@ -129,7 +130,7 @@ export function IntegrationOptions({ id, busy, run, openPat }: {
     </>}
     {detail && <section aria-labelledby={id + '-integration-detail'}>
       <h5 id={id + '-integration-detail'} ref={detailHeading} tabIndex={-1}>{integrationKinds[detail.kind]}の詳細</h5>
-      <GrantDetails key={refKey(detail)} kind={detail.kind} grantId={detail.id} workshops={workshops}>{grant =>
+      <GrantDetails key={refKey(detail)} kind={detail.kind} grantId={detail.id} workshops={workshops} batchExportEnabled={batchExportEnabled}>{grant =>
         <button type="button" disabled={busy || !page} onClick={() => disconnect(grant)}>接続を解除</button>
       }</GrantDetails>
     </section>}

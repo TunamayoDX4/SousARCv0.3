@@ -54,11 +54,18 @@ impl Service for Upstream {
   }
 
   fn tools_for(&self, grant: &Self::Grant) -> Value {
-    schema::tools(
+    let mut tools = schema::tools(
       self.max_relation_hops,
       grant.sessions(),
       grant.images(),
-    )
+    );
+    if grant.batch_export() {
+      tools["tools"]
+        .as_array_mut()
+        .unwrap()
+        .push(schema::batch());
+    }
+    tools
   }
 
   fn resources_for(&self, grant: &Self::Grant) -> bool {
@@ -135,6 +142,11 @@ impl Service for Upstream {
       serde_json::from_value(Value::Object(params))
         .map_err(|_| RpcError::INVALID_PARAMS)?;
     schema::validate(&tool)?;
+    if tool.name == "get_documents" && !grant.batch_export() {
+      return Ok(tool_error(
+        "Document API returned HTTP 403 (batch export permission required)."
+      ).into());
+    }
     if tool.name == "asset_get" {
       let asset: images::Asset =
         serde_json::from_value(Value::Object(tool.arguments))
@@ -162,6 +174,12 @@ impl Service for Upstream {
     {
       return Err(DispatchError::Http(Box::new(response)));
     }
+    let batch = response
+      .extensions_mut()
+      .remove::<external::PendingBatch>();
+    let read = response
+      .extensions_mut()
+      .remove::<external::PendingRead>();
     let pending = response
       .extensions_mut()
       .remove::<external::PendingSessionRead>();
@@ -170,10 +188,17 @@ impl Service for Upstream {
     );
     call.overflow = Some(presentation::SIZE_ERROR);
     if call.result["isError"] != true
-      && let Some(read) = pending
+      && (pending.is_some()
+        || read.is_some()
+        || batch.is_some())
     {
       call.completion = Some(Box::pin(async move {
-        match grant.finish_read(read).await {
+        let result = if let Some(batch) = batch {
+          grant.finish_batch(batch).await
+        } else {
+          grant.finish_read(read, pending).await
+        };
+        match result {
           Ok(()) => Ok(()),
           Err(error) => {
             let response = error.into_response();

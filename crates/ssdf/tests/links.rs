@@ -187,7 +187,7 @@ fn fresh_and_table_documents_accept_explicit_links_without_rekeying()
       ]}}
     ]}
   })).unwrap()).unwrap();
-  for mut document in [empty, table] {
+  for (mut document, version) in [(empty, 10), (table, 9)] {
     let nodes =
       sousarc_ssdf::external::nodes(&document, None).unwrap();
     document
@@ -207,7 +207,7 @@ fn fresh_and_table_documents_accept_explicit_links_without_rekeying()
       nodes
     );
     let cleared = serde_json::to_value(decoded).unwrap();
-    assert_eq!(cleared["schema_version"], 9);
+    assert_eq!(cleared["schema_version"], version);
     assert_eq!(cleared["metadata"]["links"], json!([]));
   }
 }

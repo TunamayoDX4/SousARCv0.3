@@ -10,7 +10,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sousarc_auth::Auth;
-use sousarc_model::User;
+use sousarc_model::{User, external::ExternalAccess};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -112,7 +112,7 @@ fn auth_error(status: StatusCode) -> Response {
 
 #[async_trait::async_trait]
 impl Service for Mcp {
-  type Grant = (User, Uuid);
+  type Grant = (ExternalAccess, Uuid);
   fn name(&self) -> &'static str {
     "sousarc-search"
   }
@@ -131,20 +131,23 @@ impl Service for Mcp {
     &self,
     headers: &HeaderMap,
   ) -> Result<Self::Grant, Response> {
-    let (user, book) = self
+    let (access, book) = self
       .auth
       .delegated_search_user(headers)
       .await
       .map_err(auth_error)?;
-    self.check_book(&user, book).await.map_err(auth_error)?;
-    Ok((user, book))
+    self
+      .check_book(&access.user, book)
+      .await
+      .map_err(auth_error)?;
+    Ok((access, book))
   }
   fn tools(&self) -> Value {
     search_tools()
   }
   async fn call(
     &self,
-    (user, book): Self::Grant,
+    (access, book): Self::Grant,
     params: Map<String, Value>,
   ) -> Result<Value, RpcError> {
     let ToolCall {
@@ -167,7 +170,8 @@ impl Service for Mcp {
       .method(axum::http::Method::QUERY)
       .uri("/search")
       .header(header::CONTENT_TYPE, "application/json")
-      .extension(user)
+      .extension(access.user.clone())
+      .extension(access)
       .body(Body::from(Value::Object(arguments).to_string()))
       .expect("valid search request");
     let response =

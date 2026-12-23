@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import type { InspectionLocation } from '../references/inspection.ts'
 import { EditorTab } from '../editor/EditorTab'
 import { releaseClosedEditorTabs } from '../editor/tabLifetime.ts'
 import { readerRoutes } from './api.ts'
 import { collectionPreferenceKey, readCollectionDisplay, saveCollectionDisplay, type CollectionDisplay } from './collectionSettings.ts'
 import { clearReadAddress, readDocumentAddress } from './documentAddress.ts'
+import type { ReferenceNavigation } from './documentLink.ts'
 import { applyTreeMove } from './treeMove.ts'
 import { Navigation } from './Navigation'
 import { readPositions, withPositions, ReadingPane } from './ReadingPane'
 import { ResourceStatus } from './ResourceStatus'
 import { useReaderMenus } from './ReaderMenus'
+import { DocumentExportDialog } from './DocumentExportDialog'
 import { PageCreationDialog } from './PageCreationDialog'
 import { WindowWidget } from '../widgets/WindowWidget'
 import type { TransferDialog } from './TransferDialog'
 import type { Applied } from './transferApi.ts'
 import { editProblem } from './transfer.ts'
 import { getEditorSession } from '../editor/session.ts'
-import { owningBook, type MenuTarget, type TransferRequest } from './documentMenu.ts'
+import { owningBook, type ExportTarget, type MenuTarget, type TransferRequest } from './documentMenu.ts'
 import { followMovedDocuments, navigateFromMenu, type Destination, type DocumentAction } from './menuTabs.ts'
 import type { LibraryWrite } from './LibraryDialog'
 import type { LibraryResult } from './libraryApi.ts'
@@ -23,7 +26,7 @@ import { PaneLayout, type PaneGeometry } from './PaneLayout'
 import { TabDragSurface } from './TabDragSurface'
 import { canSplitPane, moveLayout, paneFor, resizeLayout, type DropTarget, type Pane } from './layout.ts'
 import { TabBar } from './TabBar'
-import { addTab, closeTab, consumeAnchorRequest, exitEditor, openAddressTab, openEntryTab, openPageEditorTab, readingTab, reconcileTab, reference,
+import { addTab, closeTab, consumeAnchorRequest, exitEditor, openAddressTab, openEntryTab, openInspectionTab, openPageEditorTab, readingTab, reconcileTab, reference,
   savedEditor, selectTab, restoreTabs, saveTabs, selectedEntry, updateTab,
   type AnchorRequest, type CollectionOrigin, type ReaderTab, type Search, type Tabs } from './tabs.ts'
 import type { EditorTarget, Entry, TreeMove, SaveReceipt } from './types.ts'
@@ -55,8 +58,8 @@ function TransferWindow(props: Parameters<typeof TransferDialog>[0]) {
   </WindowWidget>
 }
 
-export default function Reader({ owner, accountControls }: {
-  owner: string; accountControls: ReactNode
+export default function Reader({ owner, accountControls, batchExportEnabled = false }: {
+  owner: string; accountControls: ReactNode; batchExportEnabled?: boolean
 }) {
   const [incomingAddress, setIncomingAddress] = useState(() => readDocumentAddress(location.search, location.hash))
   const [addressTarget, setAddressTarget] = useState<string | null>(null)
@@ -66,6 +69,7 @@ export default function Reader({ owner, accountControls }: {
     return incomingAddress !== null && active?.selection === 'first'
       ? updateTab(restored, active.id, { selection: null }) : restored
   })
+  const [exportTarget, setExportTarget] = useState<ExportTarget | null>(null)
   const [transfer, setTransfer] = useState<TransferRequest | null>(null)
   const [pageRequest, setPageRequest] = useState<PageRequest | null>(null)
   const [geometry, setGeometry] = useState<PaneGeometry>()
@@ -319,10 +323,15 @@ export default function Reader({ owner, accountControls }: {
     setVisits(previous => ({ ...previous, [id]: (previous[id] ?? 0) + 1 }))
     showDocumentArea()
   }
-  function openEntry(tab: ReaderTab, target: Entry, anchor: string | null = null, bodySearch = false) {
-    change(previous => openEntryTab(previous, tab.id, target, workshopFor(tab)?.key ?? null, anchor, bodySearch))
+  function openEntry(tab: ReaderTab, target: Entry, anchor: string | null = null, bodySearch = false, navigation?: ReferenceNavigation) {
+    change(previous => openEntryTab(previous, tab.id, target, workshopFor(tab)?.key ?? null, anchor, bodySearch, navigation))
     if (anchor === null && !tab.editor && typeof tab.selection === 'object' && tab.selection?.key === target.key) visit(tab.id)
     else showDocumentArea()
+  }
+  function openInspection(source: ReaderTab, entry: Entry, location: InspectionLocation, edit: boolean) {
+    const editor: EditorTarget | undefined = edit ? { mode: 'update', entry, sessionId: crypto.randomUUID() } : undefined
+    change(previous => openInspectionTab(previous, source.id, entry, location, editor))
+    showDocumentArea()
   }
   function browse(patch: Partial<ReaderTab>) {
     change(previous => {
@@ -394,6 +403,7 @@ export default function Reader({ owner, accountControls }: {
   }
 
   const menus = useReaderMenus({
+    batchExport: batchExportEnabled ? setExportTarget : undefined,
     canSplit, transfer: setTransfer, navigate: menuNavigate, applied: libraryApplied, createPage: requestPage,
     openLink: (id, linked, anchor) => openEntry(byId.get(id) ?? current, linked, anchor),
   })
@@ -462,7 +472,8 @@ export default function Reader({ owner, accountControls }: {
                   trees.refreshAfterSave(tag)
                   setRefresh(value => value + 1)
                 }}
-                onOpenLink={(entry, anchor) => openEntry(source, entry, anchor)}
+                onOpenLink={(entry, anchor, navigation) => openEntry(source, entry, anchor, false, navigation)}
+                onInspectionOpen={(entry, location, edit) => openInspection(source, entry, location, edit)}
                 onExit={() => change(previous => exitEditor(previous, id, target.sessionId))} />
             </LibraryRefresh.Provider>
           </div>
@@ -476,7 +487,9 @@ export default function Reader({ owner, accountControls }: {
           syncAddress={tab.id === current.id && incomingAddress === null && addressTarget !== null && addressTarget === info.entry?.key}
           menuRegion={menus.region} workshop={info.workshop ?? null}
           onCreateChild={(source, parent, trigger) => requestPage(source.id, parent, trigger, true)} onUpdate={updateDocument}
-          openNav={() => { select(tab.id); toggleNav(true) }} onOpen={(target, anchor, bodySearch) => openEntry(tab, target, anchor, bodySearch)}
+          openNav={() => { select(tab.id); toggleNav(true) }}
+          onOpen={(target, anchor, bodySearch, navigation) => openEntry(tab, target, anchor, bodySearch, navigation)}
+          onInspectionOpen={(entry, location, edit) => openInspection(tab, entry, location, edit)}
           onReturn={() => patchTab(tab.id, { showingSearch: true })} onMissing={missing} metadataPhase={info.phase}
           onAnchorHandled={anchorHandled}
           onCollectionView={origin => switchCollection(tab, origin)}
@@ -549,6 +562,8 @@ export default function Reader({ owner, accountControls }: {
           surface={(children, allowed) => <TabDragSurface allowed={allowed} move={move}>{children}</TabDragSurface>} />
       </Workspace>
       {menus.overlays}
+      {batchExportEnabled && exportTarget && <DocumentExportDialog target={exportTarget} editors={{ owner, tabs: state.tabs }}
+        close={() => setExportTarget(null)} notice={menus.setNotice} />}
       {transfer && <TransferWindow request={transfer} editors={{ owner, tabs: state.tabs }}
         tree={transferTree?.phase === 'ready' ? transferTree.value : undefined}
         close={() => setTransfer(null)} notice={menus.setNotice} applied={transferApplied} />}

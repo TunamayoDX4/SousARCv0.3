@@ -290,9 +290,45 @@ impl Library<'_> {
   ) -> Result<WorkingVersion> {
     let key = plan.keys[&source];
     self.claim(batch, key);
-    let mut body = self.body(source, previous).await?;
-    if let Some(doc) = &mut body {
-      doc.remap_links(&plan.keys)?;
+    let mut body = self
+      .body(source, previous)
+      .await?
+      .map(Document::into_current);
+    if let Some(mut doc) = body {
+      let mut ranges = doc.copied_ranges(&plan.keys);
+      for old in ranges.sources() {
+        let new = plan.keys[&old];
+        let other = if old == source {
+          None
+        } else {
+          let row = self
+            .catalog
+            .retained_entry(old)
+            .context("missing transfer source")?;
+          let Some(target) = self.body(old, row).await? else {
+            continue;
+          };
+          Some(target)
+        };
+        (doc, ranges) =
+          tokio::task::spawn_blocking(move || {
+            ranges.verify(
+              old,
+              new,
+              other.as_ref().unwrap_or(&doc),
+            );
+            (doc, ranges)
+          })
+          .await
+          .context("join copied range verification")?;
+      }
+      doc.remap_with_ranges(
+        &plan.keys,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &ranges,
+      )?;
+      body = Some(doc);
     }
     let limit = self.editor.max_bytes;
     let ns = self.ns;

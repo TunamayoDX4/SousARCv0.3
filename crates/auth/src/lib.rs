@@ -36,6 +36,15 @@ pub struct PreparedAuth {
   webauthn: Webauthn,
   mailer: Option<Mailer>,
   verifier_protocols: Vec<config::VerifierProtocol>,
+  batch_export_enabled: bool,
+}
+
+impl PreparedAuth {
+  /// Set only from the authority's server configuration.
+  pub fn with_batch_export(mut self, enabled: bool) -> Self {
+    self.batch_export_enabled = enabled;
+    self
+  }
 }
 
 impl AuthConfig {
@@ -50,6 +59,7 @@ impl AuthConfig {
       webauthn,
       mailer,
       verifier_protocols,
+      batch_export_enabled: false,
     })
   }
 }
@@ -60,6 +70,7 @@ struct Inner {
   webauthn: Webauthn,
   mailer: Option<Mailer>,
   verifier_protocols: Vec<config::VerifierProtocol>,
+  batch_export_enabled: bool,
   secret_work: Arc<Semaphore>,
   delegation_issuer: delegations::Issuer,
   issue_delegation: tokio::sync::Mutex<()>,
@@ -88,6 +99,7 @@ impl Auth {
       webauthn: config.webauthn,
       mailer: config.mailer,
       verifier_protocols: config.verifier_protocols,
+      batch_export_enabled: config.batch_export_enabled,
       secret_work: Arc::new(Semaphore::new(2)),
       delegation_issuer,
       issue_delegation: Default::default(),

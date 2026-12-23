@@ -12,8 +12,13 @@ use std::{
 };
 use uuid::Uuid;
 
+mod fragment;
+#[cfg(not(target_arch = "wasm32"))]
+mod links;
 mod render;
-pub(crate) use render::{annotated, render, render_text};
+pub(super) use fragment::{Focus, Fragment};
+pub(crate) use render::{annotated, render};
+pub(super) use render::{resolved, resolved_annotated};
 
 pub(crate) fn preserve_markdown_link<'a>(
   arena: &'a Arena<'a>,
@@ -78,19 +83,21 @@ impl Subtree {
       Some(
         "section" | "paragraph" | "code_block" | "quote"
         | "list" | "table" | "horizontal_rule" | "collapse"
-        | "box" | "image",
+        | "box" | "image" | "block_reference"
+        | "block_function",
       ) => Self::Block(Block::deserialize(body)?),
       Some("list_item") => {
         Self::Item(ListItem::deserialize(body)?)
       }
       Some("table_row") => Self::Row(Row::deserialize(body)?),
-      Some("table_cell") => {
+      Some("table_cell" | "function_cell") => {
         Self::Cell(Cell::deserialize(body)?)
       }
       Some(
         "text" | "code" | "strong" | "emphasis" | "italic"
         | "small" | "strike" | "link" | "ruby" | "text_color"
-        | "background_color" | "inline_image",
+        | "background_color" | "inline_image"
+        | "inline_reference" | "inline_function",
       ) => Self::Inline(Inline::deserialize(body)?),
       _ => bail!("unknown SSDF subtree type"),
     })
@@ -121,6 +128,15 @@ impl<'a> Node<'a> {
       Self::Block(Block::Paragraph { key, .. }) => {
         (key, "paragraph", None)
       }
+      Self::Block(Block::Function(region)) => {
+        (&region.key, "block_function", None)
+      }
+      Self::Inline(Inline::Function(region)) => {
+        (&region.key, "inline_function", None)
+      }
+      Self::Block(Block::Reference { key, .. }) => {
+        (key, "block_reference", None)
+      }
       Self::Block(Block::HorizontalRule { key }) => {
         (key, "horizontal_rule", None)
       }
@@ -142,6 +158,9 @@ impl<'a> Node<'a> {
       }
       Self::Inline(Inline::Image(image)) => {
         (&image.key, "inline_image", None)
+      }
+      Self::Inline(Inline::Reference { key, .. }) => {
+        (key, "inline_reference", None)
       }
       Self::Inline(Inline::Text { key, .. }) => {
         (key, "text", None)
@@ -182,8 +201,11 @@ impl<'a> Node<'a> {
       Self::Row(Row::TableRow { key, .. }) => {
         (key, "table_row", None)
       }
-      Self::Cell(Cell::TableCell { key, .. }) => {
+      Self::Cell(Cell::Inline { key, .. }) => {
         (key, "table_cell", None)
+      }
+      Self::Cell(Cell::Function { key, .. }) => {
+        (key, "function_cell", None)
       }
       Self::Cell(Cell::Dummy { .. }) => {
         unreachable!("dummy cells have no node handle")
@@ -217,7 +239,7 @@ impl<'a> Node<'a> {
         Self::Row(Row::TableRow { cols, .. }) => {
           cols.get(index).map(Self::Cell)
         }
-        Self::Cell(Cell::TableCell { children, .. })
+        Self::Cell(Cell::Inline { children, .. })
         | Self::Block(Block::Paragraph { children, .. }) => {
           children.get(index).map(Self::Inline)
         }
@@ -226,10 +248,14 @@ impl<'a> Node<'a> {
         }
         Self::Block(
           Block::Code { .. }
+          | Block::Function(_)
+          | Block::Reference { .. }
           | Block::HorizontalRule { .. }
           | Block::Image(_),
         )
-        | Self::Cell(Cell::Dummy { .. }) => None,
+        | Self::Cell(
+          Cell::Dummy { .. } | Cell::Function { .. },
+        ) => None,
       })
       // Filter after map_while: a covered coordinate does not end a row.
       .filter(|node| {
@@ -499,4 +525,85 @@ pub(crate) fn section(
       occurrence,
     },
   )
+}
+
+pub(super) fn inline_key(node: &Inline) -> NodeKey {
+  Node::Inline(node).descriptor().0
+}
+
+impl Document {
+  /// Visit authored expression identities, including outputs in closed frames.
+  /// The key is a function cell or an individual body output for diagnostics.
+  pub fn visit_formulas(
+    &self,
+    mut visit: impl FnMut(String, String),
+  ) {
+    fn walk(
+      n: Node<'_>,
+      anchor: Option<NodeKey>,
+      visit: &mut impl FnMut(String, String),
+    ) {
+      let anchor = match n {
+        Node::Block(Block::Section { anchor, .. }) => *anchor,
+        Node::Cell(Cell::Function {
+          key: Some(key), ..
+        }) => {
+          visit(
+            anchor.expect("root is a section").into(),
+            (*key).into(),
+          );
+          return;
+        }
+        Node::Inline(Inline::Function(region))
+        | Node::Block(Block::Function(region)) => {
+          for output in &region.outputs {
+            visit(
+              anchor.expect("root is a section").into(),
+              output
+                .key
+                .expect("validated function output")
+                .into(),
+            );
+          }
+          return;
+        }
+        Node::Inline(_) | Node::Cell(_) => return,
+        _ => anchor,
+      };
+      for child in n.children() {
+        walk(child, anchor, visit);
+      }
+    }
+    walk(Node::Block(&self.0.root), None, &mut visit)
+  }
+
+  pub(super) fn reserve_image_handles(
+    &self,
+    reserved: &mut HashSet<NodeKey>,
+  ) {
+    self.0.root.reserve_image_handles(reserved);
+  }
+}
+
+impl Block {
+  pub(super) fn reserve_image_handles(
+    &self,
+    reserved: &mut HashSet<NodeKey>,
+  ) {
+    fn walk(n: Node<'_>, reserved: &mut HashSet<NodeKey>) {
+      match n {
+        Node::Block(Block::Image(_))
+        | Node::Inline(Inline::Image(_)) => {
+          reserved.insert(n.descriptor().0);
+        }
+        Node::Inline(_) => {}
+        _ => {
+          for child in n.children() {
+            walk(child, reserved);
+          }
+        }
+      }
+    }
+    walk(Node::Block(self), reserved)
+  }
 }

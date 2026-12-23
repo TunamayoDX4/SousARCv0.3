@@ -123,7 +123,7 @@ function UserMenu({ name, busy, trigger, openOptions, openImages, logout }: {
   </>
 }
 
-export default function Account({ children }: { children: (user: User, controls: React.ReactNode) => React.ReactNode }) {
+export default function Account({ children }: { children: (user: User, controls: React.ReactNode, batchExportEnabled: boolean) => React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [checked, setChecked] = useState(false)
   const [{ value: publicOptions, error: optionsError }, setPublicOptions] = useState<OptionsState>({ error: '' })
@@ -500,9 +500,10 @@ export default function Account({ children }: { children: (user: User, controls:
           {feedback}
           {codes && <RecoveryCodes codes={codes} dismiss={() => setCodes(undefined)} />}
         </div>
-        {children(user, controls)}
+        {children(user, controls, publicOptions?.batch_export_enabled ?? false)}
         {imageOwner === user.key && <AccountImages onClose={() => setImageOwner(null)} returnFocusRef={userButton} />}
         {options && <UserOptions key={'options-' + user.key} user={user} selection={options} select={openOptions}
+          batchExportEnabled={publicOptions?.batch_export_enabled}
           protocols={publicOptions?.api_verifier_protocols} optionsError={optionsError} retryOptions={loadOptions}
           capabilities={capabilities} busy={busy} saving={pending === 'options'}
           runOperation={(operation, reportError) => run(operation, undefined, reportError)}

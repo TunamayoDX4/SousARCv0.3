@@ -165,6 +165,30 @@ fn keeps_original_bytes_and_ignored_settings() {
 }
 
 #[test]
+fn batch_export_is_editable_only_on_the_authority() {
+  let key = "authority.batch_export_enabled";
+  let content =
+    existing(Role::Content, template(Role::Content));
+  assert!(!has_field(&content, key));
+  let mut doc: DocumentMut =
+    template(Role::Authority).parse().unwrap();
+  Path::new(key).remove(&mut doc);
+  let mut draft = existing(Role::Authority, doc.to_string());
+  assert!(matches!(field(&draft, key).state, State::Defaulted));
+  assert_eq!(
+    review_doc(&draft)["authority"]["batch_export_enabled"]
+      .as_bool(),
+    Some(false)
+  );
+  set(&mut draft, key, "true").unwrap();
+  assert_eq!(
+    review_doc(&draft)["authority"]["batch_export_enabled"]
+      .as_bool(),
+    Some(true)
+  );
+}
+
+#[test]
 fn completes_defaults_but_requires_explicit_missing_inputs() {
   let mut doc: DocumentMut =
     template(Role::Authority).parse().unwrap();

@@ -1,6 +1,11 @@
 const internal = /^sarcdoc:([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(#.*)?$/
 
-export type OpenDocumentLink = (key: string, anchor: string | null) => void
+// A link in imported text has a return point too, but still targets a section or table.
+export type ReferenceNavigation =
+  | { returnTo: string; target?: 'source' }
+  | { target: 'insertion'; returnTo?: never }
+
+export type OpenDocumentLink = (key: string, anchor: string | null, navigation?: ReferenceNavigation) => void
 
 // SSDF anchors encode eight bytes as unpadded base64url, with two zero bits at the end.
 export function readAnchor(hash: string): string | null {

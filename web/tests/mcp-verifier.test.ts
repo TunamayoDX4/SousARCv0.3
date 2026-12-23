@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { callMcpTool, listMcpTools, mcpAnnotatedExample, mcpSessionChange, mcpSessionExample, requestMcpResource } from '../src/auth/mcpVerifier.ts'
+import { callMcpTool, listMcpTools, mcpReadExample, mcpSessionChange, mcpSessionExample, requestMcpResource } from '../src/auth/mcpVerifier.ts'
 
 const bearer = 'sarc_mcp_verifier-test'
 const search = { name: 'search', inputSchema: {
@@ -202,11 +202,37 @@ test('annotated tool examples follow the discovered schema and browsing context'
   const tool = (name: string) => ({ name, inputSchema: { properties: { format: { enum: ['markdown', 'annotated'] }, session_code: {} } } })
   const options = { format: 'annotated', images: 'links', expand_collapses: false }
   const empty = { code: '' }
-  assert.equal(mcpAnnotatedExample(search, empty), undefined)
-  assert.deepEqual(mcpAnnotatedExample(tool('get_document'), empty), { handle: '', ...options })
-  assert.deepEqual(mcpAnnotatedExample(tool('get_node'), empty), { handle: '', node: '', ...options })
-  assert.deepEqual(mcpAnnotatedExample(tool('get_section'), empty), { handle: '', heading: '', ...options })
-  assert.deepEqual(mcpAnnotatedExample(tool('get_section'), { code: 'app:code' }), { session_code: 'app:code', ...options })
+  assert.equal(mcpReadExample(search, empty, 'annotated'), undefined)
+  assert.deepEqual(mcpReadExample(tool('get_document'), empty, 'annotated'), { handle: '', ...options })
+  assert.deepEqual(mcpReadExample(tool('get_node'), empty, 'annotated'), { handle: '', node: '', ...options })
+  assert.deepEqual(mcpReadExample(tool('get_section'), empty, 'annotated'), { handle: '', heading: '', ...options })
+  assert.deepEqual(mcpReadExample(tool('get_section'), { code: 'app:code' }, 'annotated'), { session_code: 'app:code', ...options })
+})
+
+test('MCP reading examples use Markdown by default and support json_markdown for all document parts', () => {
+  const inputSchema = { properties: { format: { enum: ['markdown', 'json_markdown'] } } }
+  for (const name of ['get_document', 'get_section', 'get_node']) {
+    const target = { handle: '', ...(name === 'get_section' && { heading: '' }), ...(name === 'get_node' && { node: '' }) }
+    const tool = { name, inputSchema }
+    const session = { code: 'desk:abc' }
+    assert.deepEqual(mcpReadExample(tool, session), { ...target, format: 'markdown' })
+    assert.deepEqual(mcpReadExample(tool, session, 'json_markdown'), { ...target, format: 'json_markdown' })
+    assert.equal(mcpReadExample(tool, session, 'annotated'), undefined)
+  }
+})
+
+test('get_documents forwards the ordered handles and displays each text block and structured metadata', async t => {
+  const args = { handles: ['abcdefghijk', 'lmnopqrstuv'], resolution: 'source', strict: true }
+  const structuredContent = { resolution: 'source', documents: [{ revision: '3' }, { revision: '5' }] }
+  t.mock.method(globalThis, 'fetch', async (...[, options]: FetchArgs) => {
+    const request = message(options)
+    assert.deepEqual(request.params, { name: 'get_documents', arguments: args })
+    return rpc(request, { structuredContent, content: ['# A', '# B'].map(text => ({ type: 'text', text })) })
+  })
+  const result = await callMcpTool(bearer, new AbortController().signal, negotiate.protocolVersion,
+    { name: 'get_documents', inputSchema: {} }, JSON.stringify(args))
+  assert.equal(result.text, '# A\n\n# B')
+  assert.deepEqual(JSON.parse(result.body).result.structuredContent, structuredContent)
 })
 
 test('MCP uses the negotiated version for image operations and keeps encoded bytes out of exchanges', async t => {

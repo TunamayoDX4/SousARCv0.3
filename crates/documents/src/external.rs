@@ -9,8 +9,8 @@ use anyhow::Context;
 use axum::{
   Json, Router,
   extract::{
-    DefaultBodyLimit, FromRequestParts, Path, State,
-    rejection::{JsonRejection, PathRejection},
+    DefaultBodyLimit, FromRequestParts, Path, Query, State,
+    rejection::{JsonRejection, PathRejection, QueryRejection},
   },
   http::{StatusCode, header, request::Parts},
   middleware,
@@ -32,6 +32,7 @@ use std::{future::Future, io, sync::Arc};
 use url::Url;
 use uuid::{Uuid, Variant};
 
+pub(crate) mod batch;
 mod browsing;
 pub use browsing::{
   BrowseSessionLimits, start_browse_session_cleanup,
@@ -92,6 +93,8 @@ pub fn external_read_router_with_limits(
     )
     .route("/documents/{key}/version", get(version))
     .route("/documents/{key}/snapshot", get(snapshot))
+    .route("/documents/{key}/dependency", get(dependency))
+    .merge(batch::internal_routes())
     .merge(images::routes())
     .merge(navigation::routes())
     .merge(search::external_routes())
@@ -548,7 +551,7 @@ async fn version(
   State(state): State<DocumentState>,
   path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, ReadError> {
-  read_document(access, state, path, false).await
+  read_document(access, state, path, Read::Version).await
 }
 
 async fn snapshot(
@@ -556,14 +559,43 @@ async fn snapshot(
   State(state): State<DocumentState>,
   path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, ReadError> {
-  read_document(access, state, path, true).await
+  read_document(access, state, path, Read::Snapshot).await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Dependency {
+  bytes: usize,
+  version: String,
+}
+
+async fn dependency(
+  access: AuthorityAccess,
+  State(state): State<DocumentState>,
+  path: Result<Path<String>, PathRejection>,
+  query: Result<Query<Dependency>, QueryRejection>,
+) -> Result<Response, ReadError> {
+  const INVALID: ReadError =
+    ReadError(StatusCode::BAD_REQUEST, "invalid_request");
+  let Query(query) = query.map_err(|_| INVALID)?;
+  if query.bytes > sousarc_ssdf::resolution::MAX_BYTES {
+    return Err(INVALID);
+  }
+  read_document(access, state, path, Read::Dependency(query))
+    .await
+}
+
+enum Read {
+  Version,
+  Snapshot,
+  Dependency(Dependency),
 }
 
 async fn read_document(
   access: AuthorityAccess,
   state: DocumentState,
   path: Result<Path<String>, PathRejection>,
-  snapshot: bool,
+  read: Read,
 ) -> Result<Response, ReadError> {
   if !access.grant.read {
     return Err(ReadError::FORBIDDEN);
@@ -572,6 +604,7 @@ async fn read_document(
   let key = canonical_key(&key).ok_or(ReadError::NOT_FOUND)?;
   let state = &state;
   let access = &access;
+  let read = &read;
   stable_read(
     state,
     access.owner,
@@ -587,16 +620,35 @@ async fn read_document(
         key,
         state.max_bytes,
       )?;
-      if !snapshot {
+      if matches!(read, Read::Version) {
         return Ok(Json(version).into_response());
+      }
+      let body_key =
+        catalog.body_key(row.namespace(access.owner), key);
+      let max_bytes = state.max_bytes;
+      if let Read::Dependency(query) = read {
+        // Bind the compact reply to the authorized probe. A stable_read
+        // retry after a change must not fetch another large body.
+        if query.version != version.version {
+          return Err(ReadError(
+            StatusCode::CONFLICT,
+            "revision_conflict",
+          ));
+        }
+        let mut out = JsonBuffer::new(query.bytes);
+        out.encode(&row.entry.title)?;
+        let title = row.entry.title.clone();
+        let body = state.store.get(&body_key).await?;
+        return tokio::task::spawn_blocking(move || {
+          encode_dependency(out, title, body, max_bytes)
+        })
+        .await
+        .context("join external dependency task")?;
       }
       let metadata =
         metadata(&state.store, &catalog, access, key, row)
           .await?;
-      let body_key =
-        catalog.body_key(row.namespace(access.owner), key);
       let body = state.store.get(&body_key).await?;
-      let max_bytes = state.max_bytes;
       tokio::task::spawn_blocking(move || {
         encode_snapshot(version, metadata, body, max_bytes)
       })
@@ -709,10 +761,17 @@ async fn scoped_tag_rows<'a>(
   Ok(tags)
 }
 
-fn unpack_body(
+pub(crate) fn unpack_body(
   bytes: &[u8],
   max_bytes: usize,
 ) -> Result<Document, ReadError> {
+  unpack_sized(bytes, max_bytes).map(|(body, _)| body)
+}
+
+fn unpack_sized(
+  bytes: &[u8],
+  max_bytes: usize,
+) -> Result<(Document, usize), ReadError> {
   // A valid compressed frame can be slightly larger than its source.
   if bytes.len()
     > max_bytes
@@ -731,11 +790,57 @@ fn unpack_body(
         error.into()
       }
     })?;
-  // Check the canonical encoding as well as the stored payload.
-  if sousarc_ssdf::encode(&document)?.len() > max_bytes {
-    return Err(ReadError::TOO_LARGE);
+  // Check the canonical encoding without allocating a second body.
+  let mut budget = EncodingBudget(Some(max_bytes));
+  if let Err(error) =
+    rmp_serde::encode::write_named(&mut budget, &document)
+  {
+    return Err(if budget.0.is_none() {
+      ReadError::TOO_LARGE
+    } else {
+      anyhow::Error::from(error).into()
+    });
   }
-  Ok(document)
+  let left = budget.0.ok_or(ReadError::TOO_LARGE)?;
+  Ok((document, max_bytes - left))
+}
+
+struct EncodingBudget(Option<usize>);
+
+impl io::Write for EncodingBudget {
+  fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+    self.0 =
+      self.0.and_then(|left| left.checked_sub(bytes.len()));
+    self.0.map(|_| bytes.len()).ok_or_else(|| {
+      io::Error::other("encoded SSDF byte limit exceeded")
+    })
+  }
+
+  fn flush(&mut self) -> io::Result<()> {
+    Ok(())
+  }
+}
+
+// The resolver charges the JSON title and saved body separately. Only the
+// tuple punctuation and an absent body's null are outside that budget.
+fn encode_dependency(
+  mut out: JsonBuffer,
+  title: String,
+  stored: Option<Vec<u8>>,
+  max_bytes: usize,
+) -> Result<Response, ReadError> {
+  let limit = max_bytes.min(out.limit - out.bytes.len());
+  let body = stored
+    .as_deref()
+    .map(|bytes| unpack_body(bytes, limit))
+    .transpose()?;
+  out.bytes.clear();
+  out.limit += if body.is_some() { 3 } else { 7 };
+  out.encode(&(title, body))?;
+  Ok(
+    ([(header::CONTENT_TYPE, "application/json")], out.bytes)
+      .into_response(),
+  )
 }
 
 fn encode_snapshot(

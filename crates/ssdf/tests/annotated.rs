@@ -502,11 +502,10 @@ fn code_spans_remain_separate_across_color_boundaries() {
   assert_eq!(view.styles[0].targets, [key(4)]);
 }
 
-#[test]
-fn first_column_scope_tracks_real_cells_across_a_rowspan() {
-  let doc = document(json!([{
+fn first_column_table() -> Document {
+  document(json!([{
     "type":"table",
-    "header":{"metadata":{"key":key(1)},"settings":{"header_position":"first_column"}},
+    "header":{"metadata":{"key":key(1),"display_name":"表題"},"settings":{"header_position":"first_column"}},
     "body":{"rows":[
       {"type":"table_row","key":key(2),"cols":[
         {"type":"table_cell","key":key(3),"rowspan":2,"children":[]},
@@ -517,7 +516,12 @@ fn first_column_scope_tracks_real_cells_across_a_rowspan() {
         {"type":"table_cell","key":key(6),"children":[image(7,"inline_image","本文","")]}
       ]}
     ]}
-  }]));
+  }]))
+}
+
+#[test]
+fn first_column_scope_tracks_real_cells_across_a_rowspan() {
+  let doc = first_column_table();
   for n in [1, 2, 3] {
     let view = node(&doc, n);
     assert!(
@@ -532,4 +536,80 @@ fn first_column_scope_tracks_real_cells_across_a_rowspan() {
     assert!(view.markdown.contains("<td>"));
   }
   assert_eq!(node(&doc, 5).images[0].node_handle, key(7));
+}
+
+#[test]
+fn projected_static_nodes_match_the_original_annotated_selection()
+ {
+  use sousarc_ssdf::resolution::{Purpose, Resolver};
+  let doc = std::sync::Arc::new(nested());
+  for entry in
+    sousarc_ssdf::external::nodes(&doc, None).unwrap()
+  {
+    let handle = entry["node_handle"].as_str().unwrap();
+    let selection = Selection::Node(handle);
+    let view = Resolver::for_selection(
+      Uuid::nil(),
+      "文書".into(),
+      doc.clone(),
+      Purpose::Annotated {
+        expand_collapses: false,
+      },
+      selection,
+    )
+    .unwrap()
+    .unwrap()
+    .finish()
+    .unwrap();
+    let notes = view.annotated(Default::default()).unwrap();
+    assert_eq!(
+      json!(notes),
+      json!(read(&doc, selection)),
+      "{entry}"
+    );
+    for image in notes.images {
+      assert_eq!(
+        view.image_origin(&image.node_handle),
+        Some((Uuid::nil(), image.node_handle))
+      );
+    }
+  }
+}
+
+#[test]
+fn selected_rows_and_cells_preserve_original_header_coordinates()
+ {
+  use sousarc_ssdf::resolution::{Purpose, Resolver};
+  let doc = std::sync::Arc::new(first_column_table());
+  for (n, header) in
+    [(2, true), (3, true), (4, false), (5, false), (6, false)]
+  {
+    let view = Resolver::for_selection(
+      Uuid::nil(),
+      "文書".into(),
+      doc.clone(),
+      Purpose::Full,
+      Selection::Node(&key(n)),
+    )
+    .unwrap()
+    .unwrap()
+    .finish()
+    .unwrap();
+    for format in ["markdown", "html"] {
+      let output =
+        view.render(&json!({"title":"文書"}), format).unwrap();
+      assert_eq!(
+        output.contains("<th scope=\"row\""),
+        header,
+        "{output}"
+      );
+      assert!(
+        !output.contains("表題") && !output.contains("文書")
+      );
+    }
+    assert_eq!(
+      view.annotated(Default::default()).unwrap().markdown,
+      node(&doc, n).markdown
+    );
+  }
 }

@@ -1,11 +1,15 @@
+import { invalidExports } from './referenceTargets.ts'
 import { encodeBase64Url } from '../auth/encoding.ts'
 import { creationDescriptions, emptyDescriptions, type DescriptionInput } from '../descriptions.ts'
+import { containsFormulas } from '../functions/values.ts'
 import { ReaderHttpError } from '../reader/api.ts'
-import { needsSsdfV9Upgrade, upgradeSsdfV9 } from '../migration/ssdfV9.ts'
+import { currentBody, legacyRequest, writableVersion } from '../migration/bodyVersion.ts'
 import { hasAnchor } from '../reader/linkService.ts'
 import type { EditableBody, EditSnapshot, EditorTarget, Entry, SaveReceipt } from '../reader/types.ts'
+import type { DocumentExport } from '../references/types.ts'
 import { openDraftStore, type DraftStore } from './draftStore.ts'
 import { createEditorApi, EditorInputError, type EditorApi, type EditorWrite } from './editorApi.ts'
+import { equal } from './equal.ts'
 import { onEditorTabClosed } from './tabLifetime.ts'
 
 export interface EditorDraft extends DescriptionInput {
@@ -17,6 +21,13 @@ export interface EditorDraft extends DescriptionInput {
   tags?: Entry[]
 }
 
+interface ExportConflict {
+  id: string
+  draft: DocumentExport | undefined
+  latest: DocumentExport | undefined
+  choice?: 'draft' | 'latest'
+}
+
 export interface EditorState {
   draft: EditorDraft | null
   phase: 'loading' | 'ready' | 'error'
@@ -25,6 +36,7 @@ export interface EditorState {
   problem: string
   local: 'idle' | 'writing' | 'saved' | 'unavailable'
   conflict: EditSnapshot | null
+  exportConflicts: ExportConflict[]
   candidates: { candidateId: string; sessionId: string; updatedAt: number }[]
   generation: number
   dirty: boolean
@@ -32,9 +44,12 @@ export interface EditorState {
   recoveredReceipt: SaveReceipt | null
 }
 
-interface PendingSave {
+interface PendingSave<Draft = EditorDraft> {
   command: EditorWrite
-  submitted: EditorDraft
+  submitted: Draft
+  // An undo can predate a schema upgrade. Keep its original version
+  // alongside the pending request in case the server rejects that write.
+  undoVersion?: EditableBody['schema_version']
 }
 
 type StoredDraft = Omit<EditorDraft, keyof DescriptionInput> & Partial<DescriptionInput>
@@ -45,7 +60,7 @@ interface StoredSession {
   base: StoredDraft
   revision: string | null
   draft: StoredDraft
-  pending: { command: EditorWrite; submitted: StoredDraft } | null
+  pending: PendingSave<StoredDraft> | null
 }
 
 /** タブの作成先がまだ親を指す場合にだけ、確定済みの子のキーを残す。 */
@@ -68,14 +83,14 @@ const conflictMessage = '他の編集で文書が更新されました。最新�
 function initialState(): EditorState {
   return {
     draft: null, phase: 'loading', saving: false, pending: false, problem: '', local: 'idle',
-    conflict: null, candidates: [], generation: 0, dirty: false, revision: null, recoveredReceipt: null,
+    conflict: null, exportConflicts: [], candidates: [], generation: 0, dirty: false, revision: null, recoveredReceipt: null,
   }
 }
 
 export function newBody(): EditableBody {
   const key = () => encodeBase64Url(crypto.getRandomValues(new Uint8Array(8)))
   return {
-    schema_version: 9,
+    schema_version: 10,
     'doc-root': {
       type: 'section', anchor: key(), heading: { level: 1, title: '本文' },
       children: [{ type: 'paragraph', key: key(), children: [] }],
@@ -85,7 +100,8 @@ export function newBody(): EditableBody {
 
 function fromSnapshot(snapshot: EditSnapshot): EditorDraft {
   return {
-    mode: 'update', entry: snapshot.entry, title: snapshot.entry.title, id: snapshot.entry.id ?? '', body: snapshot.body,
+    mode: 'update', entry: snapshot.entry, title: snapshot.entry.title, id: snapshot.entry.id ?? '',
+    body: snapshot.body && currentBody(snapshot.body),
     short_summary: snapshot.short_summary ?? '', overview_markdown: snapshot.overview_markdown ?? '',
     tags: normalizedTags(snapshot.tags),
   }
@@ -98,22 +114,8 @@ function targetKey(value: Pick<EditorTarget, 'mode' | 'entry'>) {
 export function createPageCommand(parent_key: string, title: string, id: string, body: EditableBody,
   description: DescriptionInput): Extract<EditorWrite, { mode: 'create' }> {
   return { mode: 'create', payload: {
-    parent_key, request_id: crypto.randomUUID(), id: id.trim() || null, title, body, ...creationDescriptions(description),
+    parent_key, request_id: crypto.randomUUID(), id: id.trim() || null, title, body: currentBody(body), ...creationDescriptions(description),
   } }
-}
-
-// MessagePack と JS でプロパティの順番が異なっても、同じ木への Undo は保存済みとして扱う。
-function equal(left: unknown, right: unknown): boolean {
-  if (left === right) return true
-  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false
-  if (Array.isArray(left) || Array.isArray(right)) {
-    return Array.isArray(left) && Array.isArray(right) && left.length === right.length
-      && left.every((value, index) => equal(value, right[index]))
-  }
-  const other = right as Record<string, unknown>
-  const keys = Object.keys(left)
-  return keys.length === Object.keys(other).length
-    && Object.entries(left).every(([key, value]) => Object.hasOwn(other, key) && equal(value, other[key]))
 }
 
 function changed(draft: StoredDraft, base: StoredDraft, includeDescriptions = true) {
@@ -123,14 +125,57 @@ function changed(draft: StoredDraft, base: StoredDraft, includeDescriptions = tr
       || (draft.overview_markdown ?? '') !== (base.overview_markdown ?? '')))
 }
 
-function rebaseBody(draft: EditableBody | null, base: EditableBody | null, latest: EditableBody | null) {
-  const content = equal(draft, base) ? latest : draft
-  if (!content) return null
-  // A prose edit can conflict with an independent change to authored links.
-  const metadata = equal(content.metadata, base?.metadata) ? latest?.metadata : content.metadata
-  if (equal(metadata, content.metadata)) return content
-  const { metadata: _previous, ...body } = content
-  return { ...body, ...(metadata !== undefined && { metadata }) }
+function afterSave(body: EditableBody, saved?: EditableBody | null): EditableBody {
+  return saved && saved.schema_version > body.schema_version ? { ...body, schema_version: saved.schema_version } : body
+}
+
+// The in-flight version is a floor for a potential follow-up write, not
+// the version to put in the undo history when re-opening the editor.
+function authoredBody(body: EditableBody, pending: PendingSave<StoredDraft> | null): EditableBody {
+  const version = pending?.undoVersion
+  if (version === undefined) return body
+  if (!writableVersion(version) || version >= body.schema_version ||
+      body.schema_version !== pending?.submitted.body?.schema_version) {
+    throw new RangeError('Invalid pending draft version')
+  }
+  return { ...body, schema_version: version }
+}
+
+// Apply only local changes to the server's ordered list. An absent ID means removal.
+function mergeExports(draft: EditableBody | null, base: EditableBody | null, latest: EditableBody | null,
+  previous: ExportConflict[]) {
+  const conflicts: ExportConflict[] = []
+  // Omission inherits the saved definitions. Only an explicit list can remove an ID.
+  if (!draft?.metadata?.exports) return { exports: latest?.metadata?.exports, conflicts }
+  const original = new Map(base?.metadata?.exports?.map(item => [item.id, item]))
+  const local = new Map(draft.metadata.exports.map(item => [item.id, item]))
+  const merged = new Map(latest?.metadata?.exports?.map(item => [item.id, item]))
+  const choices = new Map(previous.map(item => [item.id, item]))
+  for (const id of new Set([...original.keys(), ...local.keys()])) {
+    const before = original.get(id), mine = local.get(id), theirs = merged.get(id)
+    if (equal(mine, before) || equal(mine, theirs)) continue
+    if (!equal(theirs, before)) {
+      const prior = choices.get(id)
+      const choice = prior && equal(prior.draft, mine) && equal(prior.latest, theirs) ? prior.choice : undefined
+      conflicts.push({ id, draft: mine, latest: theirs, choice })
+      if (choice !== 'draft') continue
+    }
+    if (mine) merged.set(id, mine)
+    else merged.delete(id)
+  }
+  // A cleared list must stay explicit when the server still has definitions.
+  const exports = merged.size || latest?.metadata?.exports ? [...merged.values()] : undefined
+  return { exports, conflicts }
+}
+
+function rebaseBody(draft: EditableBody | null, base: EditableBody | null, latest: EditableBody | null,
+  exports: DocumentExport[] | undefined): EditableBody | null {
+  if (!draft || equal(draft, base)) return latest
+  const root = equal(draft['doc-root'], base?.['doc-root']) && latest ? latest['doc-root'] : draft['doc-root']
+  const links = equal(draft.metadata?.links, base?.metadata?.links) ? latest?.metadata?.links : draft.metadata?.links
+  const metadata = { ...(links && { links }), ...(exports && { exports }) }
+  return { schema_version: afterSave(draft, latest).schema_version, 'doc-root': root,
+    ...(Object.keys(metadata).length > 0 && { metadata }) }
 }
 
 function normalizedTags(tags: Entry[] = []): Entry[] {
@@ -180,30 +225,39 @@ function replayCommand(command: EditorWrite, version: StoredSession['version']):
 
 class DraftRecoveryError extends Error {}
 
+// Current bodies never need the legacy table converter.
+export async function restoreStoredBody(body: EditableBody) {
+  if (writableVersion(body.schema_version)) return body
+  const { needsSsdfV9Upgrade, upgradeSsdfV9 } = await import('../migration/ssdfV9.ts')
+  return needsSsdfV9Upgrade(body) ? upgradeSsdfV9(body) : body
+}
+
 async function prepareStored(record: StoredSession, services: Dependencies, signal: AbortSignal) {
   // Inspect the durable record before modifying storage. A failed receipt
   // lookup must never turn an uncertain create into a second create.
   const pending = record.pending
   try {
-    if (![record.base.body, record.draft.body, pending?.submitted.body, pending?.command.payload.body]
-      .some(needsSsdfV9Upgrade)) {
-      return { record, migrated: false, receipt: null, latest: null }
-    }
-    async function upgrade(draft: StoredDraft) {
-      if (!needsSsdfV9Upgrade(draft.body)) return draft
-      const body = await upgradeSsdfV9(draft.body)
-      return { ...draft, body: services.validateDraft ? await services.validateDraft(body) : body }
-    }
-    const [base, draft, submitted] = await Promise.all([
-      upgrade(record.base), upgrade(record.draft), pending && upgrade(pending.submitted),
-    ])
-    signal.throwIfAborted()
-    const receipt = pending && await services.api.findReceipt(pending.command, signal)
+    const sent = pending?.command.payload.body
+    const migrated = [record.base.body, record.draft.body, pending?.submitted.body, sent]
+      .some(body => body != null && !writableVersion(body.schema_version))
+    const oldRequest = pending && sent != null && legacyRequest(sent.schema_version)
+    const receipt = oldRequest ? await services.api.findReceipt(pending.command, signal) : null
     const latest = receipt && await services.api.load(receipt.entry.key, signal)
     signal.throwIfAborted()
+    async function upgrade(draft: StoredDraft, inFlight: StoredSession['pending'] = null) {
+      if (draft.body === null) return draft
+      const body = await restoreStoredBody(authoredBody(draft.body, inFlight))
+      const validated = services.validateDraft ? await services.validateDraft(body) : body
+      return { ...draft, body: afterSave(currentBody(validated), inFlight?.undoVersion ? draft.body : null) }
+    }
+    if (sent && writableVersion(sent.schema_version)) await services.validateDraft?.(sent)
+    const [base, draft, submitted] = await Promise.all([
+      upgrade(record.base), upgrade(record.draft, pending), pending && upgrade(pending.submitted),
+    ])
+    signal.throwIfAborted()
     return {
-      record: { ...record, base, draft, pending: pending && submitted && receipt ? { ...pending, submitted } : null },
-      migrated: true, receipt, latest,
+      record: { ...record, base, draft, pending: pending && submitted && (!oldRequest || receipt) ? { ...pending, submitted } : null },
+      migrated, receipt, latest,
     }
   } catch (error) {
     signal.throwIfAborted()
@@ -263,6 +317,11 @@ export class EditorSession {
   }
   getSnapshot = () => this.state
 
+  bodyForEditing() {
+    const body = this.state.draft?.body
+    return body ? authoredBody(body, this.pendingSave) : null
+  }
+
   savedHeadingEntry(anchor: string): Entry | null {
     const draft = this.state.draft
     const latest = this.latest
@@ -288,7 +347,15 @@ export class EditorSession {
 
   private publish(fields: Partial<EditorState>) {
     if (this.abort.signal.aborted) return
-    this.state = { ...this.state, ...fields }
+    const next = { ...this.state, ...fields }
+    const exportsChanged = next.draft?.body?.metadata?.exports !== this.state.draft?.body?.metadata?.exports
+    if ('conflict' in fields || (next.conflict && exportsChanged)) {
+      const previous = 'conflict' in fields ? [] : this.state.exportConflicts
+      next.exportConflicts = next.conflict && next.draft && this.base
+        ? mergeExports(next.draft.body, this.base.body, next.conflict.body, previous).conflicts
+        : []
+    }
+    this.state = next
     for (const notify of this.listeners) notify()
   }
 
@@ -392,6 +459,7 @@ export class EditorSession {
     this.base = restoreDraft(record.base)
     this.pendingSave = record.pending && {
       command: replayCommand(record.pending.command, record.version), submitted: restoreDraft(record.pending.submitted),
+      undoVersion: record.pending.undoVersion,
     }
     const dirty = changed(draft, this.base)
     const newer = this.latest && this.latest.revision !== record.revision ? this.latest : null
@@ -453,10 +521,11 @@ export class EditorSession {
     }
   }
 
-  private update(fields: Partial<Pick<EditorDraft, 'title' | 'body' | 'id' | 'tags'> & DescriptionInput>) {
+  private update(fields: Partial<Pick<EditorDraft, 'title' | 'body' | 'id' | 'tags'> & DescriptionInput>,
+    pendingChanged = false) {
     if (!this.state.draft || !this.base || this.abort.signal.aborted) return
     const draft = { ...this.state.draft, ...fields }
-    if (!changed(draft, this.state.draft)) return
+    if (!pendingChanged && !changed(draft, this.state.draft)) return
     const preserveProblem = this.pendingSave || this.state.conflict || this.state.phase === 'error'
     this.publish({ draft, dirty: changed(draft, this.base), problem: preserveProblem ? this.state.problem : '' })
     void this.persist()
@@ -468,7 +537,27 @@ export class EditorSession {
   descriptionChanged(field: keyof DescriptionInput) {
     return this.state.draft?.[field] !== this.base?.[field]
   }
-  changeBody = (body: EditableBody) => this.update({ body })
+  changeBody = (body: EditableBody, undoFirstExport = false) => {
+    // Omission inherits each field independently. A history step can predate
+    // the first export, even while the request containing it is in flight.
+    const saved = this.pendingSave?.submitted.body ?? this.base?.body
+    const previous = this.state.draft?.body?.metadata
+    const links = body.metadata?.links ?? previous?.links
+    const exports = undoFirstExport ? (saved?.metadata?.exports ? [] : undefined)
+      : body.metadata?.exports ?? previous?.exports
+    const merged = links || exports
+      ? { ...body, metadata: { ...(links && { links }), ...(exports && { exports }) } }
+      : body
+    const next = afterSave(currentBody(merged), this.base?.body)
+    // Two history entries may have the same contents and only differ in
+    // version. The in-flight floor hides that difference from changed().
+    const previousUndo = this.pendingSave?.undoVersion
+    if (this.pendingSave) {
+      const undoVersion = saved && next.schema_version < saved.schema_version ? next.schema_version : undefined
+      if (undoVersion !== previousUndo) this.pendingSave = { ...this.pendingSave, undoVersion }
+    }
+    this.update({ body: afterSave(next, saved) }, previousUndo !== this.pendingSave?.undoVersion)
+  }
   changeTag = (tag: Entry, assigned: boolean) => {
     const draft = this.state.draft
     if (!draft || draft.mode !== 'update' || draft.entry.kind === 'tag' || tag.kind !== 'tag') return
@@ -511,6 +600,12 @@ export class EditorSession {
   }
 
   private prepare(draft: EditorDraft): PendingSave {
+    if (draft.body && invalidExports(draft.body).length) {
+      throw new EditorInputError('「参照」→「輸出一覧」で消えた範囲を再指定するか、輸出を解除してください。')
+    }
+    if (draft.body && this.base?.body && draft.body.schema_version < this.base.body.schema_version) {
+      throw new EditorInputError(`以前の形式の本文で v${this.base.body.schema_version} の本文を上書きできません。`)
+    }
     if (!draft.title.trim()) throw new EditorInputError('タイトルを入力してください。')
     if (draft.mode === 'create') {
       if (!draft.body) throw new EditorInputError('本文を追加してください。')
@@ -587,7 +682,7 @@ export class EditorSession {
     const draft = {
       ...this.base,
       title: current.title === submitted.title ? this.base.title : current.title,
-      body: equal(current.body, submitted.body) ? this.base.body : current.body,
+      body: equal(current.body, submitted.body) ? this.base.body : current.body && afterSave(current.body, this.base.body),
       short_summary: current.short_summary === submitted.short_summary ? this.base.short_summary : current.short_summary,
       overview_markdown: current.overview_markdown === submitted.overview_markdown ? this.base.overview_markdown : current.overview_markdown,
       tags: mergeTags(current.tags, submitted.tags, this.base.tags),
@@ -610,8 +705,13 @@ export class EditorSession {
       this.publish({ problem: pendingMessage })
       return
     }
+    const authored = this.bodyForEditing()
     this.pendingSave = null
-    this.publish({ pending: false })
+    if (authored && authored !== draft.body && this.base) {
+      const body = afterSave(authored, this.base.body)
+      const restored = { ...draft, body }
+      this.publish({ pending: false, draft: restored, dirty: changed(restored, this.base) })
+    } else this.publish({ pending: false })
     if (status === 409 && draft.mode === 'update') {
       try {
         await this.refreshConflict(draft.entry.key)
@@ -646,14 +746,38 @@ export class EditorSession {
     })
   }
 
+  chooseExport(id: string, choice: 'draft' | 'latest') {
+    if (!this.state.conflict || this.state.saving) return
+    this.publish({ exportConflicts: this.state.exportConflicts.map(item => item.id === id ? { ...item, choice } : item) })
+  }
+
   rebaseConflict = () => {
     const { draft, conflict, saving } = this.state
     if (!conflict || !draft || !this.base || saving) return
+    if (conflict.body && draft.body && !equal(draft.body['doc-root'], this.base.body?.['doc-root'])) {
+      const older = draft.body.schema_version < conflict.body.schema_version
+      // Older clients persisted a provisional v12 without undoVersion.
+      // Protect formulas introduced since the base without guessing the
+      // original version or changing an outstanding write.
+      const losesNewFormulas = this.base.body?.schema_version !== 12 && draft.body.schema_version === 12 &&
+        conflict.body.schema_version === 12 && !containsFormulas(draft.body, 2) && containsFormulas(conflict.body, 2)
+      if (older || losesNewFormulas) {
+        const reason = older ? '以前の形式の下書きで' : '最新版に追加された表関数が失われるため、'
+        this.publish({ problem: `${reason} v${conflict.body.schema_version} の本文を上書きできません。必要な箇所をコピーしてから最新版を使用してください。` })
+        return
+      }
+    }
     const latest = fromSnapshot(conflict)
+    const merged = mergeExports(draft.body, this.base.body, latest.body, this.state.exportConflicts)
+    if (merged.conflicts.some(item => !item.choice)) return
+    if (merged.exports && merged.exports.length > 256) {
+      this.publish({ problem: '適用後の輸出が上限の256件を超えます。「参照」→「輸出一覧」で不要な輸出を解除してから適用してください。' })
+      return
+    }
     const rebased = {
       ...latest,
       title: draft.title === this.base.title ? latest.title : draft.title,
-      body: rebaseBody(draft.body, this.base.body, latest.body),
+      body: rebaseBody(draft.body, this.base.body, latest.body, merged.exports),
       short_summary: draft.short_summary === this.base.short_summary ? latest.short_summary : draft.short_summary,
       overview_markdown: draft.overview_markdown === this.base.overview_markdown ? latest.overview_markdown : draft.overview_markdown,
       tags: mergeTags(draft.tags, this.base.tags, latest.tags),

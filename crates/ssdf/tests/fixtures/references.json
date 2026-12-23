@@ -1,0 +1,140 @@
+{
+  "key": "01900123-4567-7000-8000-000000000001",
+  "body": {
+    "schema_version": 11,
+    "doc-root": {
+      "type": "section",
+      "anchor": "Q000000000A",
+      "heading": {
+        "level": 1,
+        "title": "第一章"
+      },
+      "children": [
+        {
+          "type": "block_reference",
+          "key": "Q000000001A",
+          "ref": {
+            "kind": "index"
+          }
+        },
+        {
+          "type": "block_reference",
+          "key": "Q000000002A",
+          "ref": {
+            "kind": "import",
+            "document": "01900123-4567-7000-8000-000000000002",
+            "export_id": "01900123-4567-7000-8000-000000000020"
+          }
+        },
+        {
+          "type": "block_reference",
+          "key": "Q000000003A",
+          "ref": {
+            "kind": "retrieve",
+            "document": "01900123-4567-7000-8000-000000000002",
+            "target": {
+              "kind": "heading",
+              "key": "Q000000011A"
+            }
+          }
+        },
+        {
+          "type": "block_reference",
+          "key": "Q000000004A",
+          "ref": {
+            "kind": "snippet",
+            "document": "01900123-4567-7000-8000-000000000002",
+            "mode": "sections",
+            "query": "北部 港",
+            "small_heading": true
+          }
+        },
+        {
+          "type": "block_reference",
+          "key": "Q000000005A",
+          "ref": {
+            "kind": "retrieve",
+            "document": "01900123-4567-7000-8000-000000000003",
+            "target": {
+              "kind": "section",
+              "key": "Q000000011A"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "sources": [
+    {
+      "key": "01900123-4567-7000-8000-000000000002",
+      "version": "one",
+      "title": "設定資料",
+      "body": {
+        "schema_version": 11,
+        "doc-root": {
+          "type": "section",
+          "anchor": "Q000000010A",
+          "heading": {
+            "level": 1,
+            "title": "北部"
+          },
+          "children": [
+            {
+              "type": "section",
+              "anchor": "Q000000011A",
+              "heading": {
+                "level": 2,
+                "title": "港"
+              },
+              "children": [
+                {
+                  "type": "paragraph",
+                  "key": "Q000000012A",
+                  "children": [
+                    {
+                      "type": "text",
+                      "key": "Q000000013A",
+                      "text": "隊長は青葉"
+                    }
+                  ]
+                },
+                {
+                  "type": "section",
+                  "anchor": "Q000000014A",
+                  "heading": {
+                    "level": 3,
+                    "title": "船倉"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type": "block_reference",
+              "key": "Q000000015A",
+              "ref": {
+                "kind": "index",
+                "document": "01900123-4567-7000-8000-000000000004"
+              }
+            }
+          ]
+        },
+        "metadata": {
+          "exports": [
+            {
+              "id": "01900123-4567-7000-8000-000000000020",
+              "name": "拠点",
+              "target": {
+                "kind": "section",
+                "key": "Q000000011A"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "key": "01900123-4567-7000-8000-000000000003"
+    }
+  ]
+}

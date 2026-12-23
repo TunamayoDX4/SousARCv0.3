@@ -74,9 +74,64 @@ fn children_mut(node: &mut Value) -> Option<&mut Vec<Value>> {
   node.pointer_mut(pointer)?.as_array_mut()
 }
 
+fn required_version(node: &Value) -> u8 {
+  match node["type"].as_str() {
+    Some("inline_function" | "block_function") => {
+      if node["outputs"].as_array().is_some_and(|outputs| {
+        outputs
+          .iter()
+          .any(|o| o["formula"]["language_version"] == 4)
+      }) {
+        15
+      } else {
+        14
+      }
+    }
+    Some("function_cell")
+      if node["formula"]["language_version"] == 4 =>
+    {
+      15
+    }
+    Some("function_cell")
+      if node["formula"]["language_version"] == 3 =>
+    {
+      14
+    }
+    Some("inline_reference") => 13,
+    Some("block_reference")
+      if matches!(
+        node["ref"]["target"]["kind"].as_str(),
+        Some("row" | "rect")
+      ) =>
+    {
+      13
+    }
+    Some("block_reference") => 11,
+    Some("function_cell")
+      if node["formula"]["language_version"] == 2 =>
+    {
+      12
+    }
+    _ => children(node)
+      .and_then(|nodes| {
+        nodes.iter().map(required_version).max()
+      })
+      .unwrap_or(10),
+  }
+}
+
 fn visit_keys(node: &Value, keys: &mut HashSet<String>) {
   if let Some(key) = identity(node) {
     keys.insert(key.to_owned());
+  }
+  // Outputs own durable keys but are edited as part of their region.
+  // They are not independently addressable SSDF child nodes.
+  if let Some(outputs) = node["outputs"].as_array() {
+    for output in outputs {
+      if let Some(key) = output["key"].as_str() {
+        keys.insert(key.to_owned());
+      }
+    }
   }
   if let Some(children) = children(node) {
     for child in children {
@@ -145,33 +200,13 @@ impl Identities {
     }
   }
 
-  fn assign(
+  fn assign_key(
     &mut self,
-    node: &mut Value,
+    object: &mut serde_json::Map<String, Value>,
+    field: &str,
     inherited: Option<&str>,
     reusable: &mut HashSet<String>,
-    depth: usize,
   ) -> Result<(), ApiError> {
-    // Keep the combined path within the MessagePack nesting limit.
-    // Table body/rows adds an extra map to the usual child-array path.
-    let max_depth =
-      if node["type"] == "table" { 123 } else { 124 };
-    if depth > max_depth {
-      return Err(invalid());
-    }
-    if node["type"] == "dummy" {
-      // Dummy runs are coordinate placeholders, never keyed nodes.
-      if inherited.is_some() || node.get("key").is_some() {
-        return Err(invalid());
-      }
-      return Ok(());
-    }
-    let pointer = key_pointer(node).ok_or_else(invalid)?;
-    let (container, field) = pointer.rsplit_once('/').unwrap();
-    let object = node
-      .pointer_mut(container)
-      .and_then(Value::as_object_mut)
-      .ok_or_else(invalid)?;
     let supplied = object
       .get(field)
       .map(|v| v.as_str().ok_or_else(invalid))
@@ -202,6 +237,54 @@ impl Identities {
       self.temps.insert(temp.to_owned(), key.clone());
     }
     object.insert(field.to_owned(), Value::String(key));
+    Ok(())
+  }
+
+  fn assign(
+    &mut self,
+    node: &mut Value,
+    inherited: Option<&str>,
+    reusable: &mut HashSet<String>,
+    depth: usize,
+  ) -> Result<(), ApiError> {
+    // Keep the combined path within the MessagePack nesting limit.
+    // Table body/rows adds an extra map to the usual child-array path.
+    let max_depth =
+      if node["type"] == "table" { 123 } else { 124 };
+    if depth > max_depth {
+      return Err(invalid());
+    }
+    if node["type"] == "dummy" {
+      // Dummy runs are coordinate placeholders, never keyed nodes.
+      if inherited.is_some() || node.get("key").is_some() {
+        return Err(invalid());
+      }
+      return Ok(());
+    }
+    let pointer = key_pointer(node).ok_or_else(invalid)?;
+    let (container, field) = pointer.rsplit_once('/').unwrap();
+    let object = node
+      .pointer_mut(container)
+      .and_then(Value::as_object_mut)
+      .ok_or_else(invalid)?;
+    self.assign_key(object, field, inherited, reusable)?;
+    if matches!(
+      node["type"].as_str(),
+      Some("inline_function" | "block_function")
+    ) {
+      let outputs = node
+        .get_mut("outputs")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(invalid)?;
+      for output in outputs {
+        self.assign_key(
+          output.as_object_mut().ok_or_else(invalid)?,
+          "key",
+          None,
+          reusable,
+        )?;
+      }
+    }
     let array = children_pointer(node);
     if let Some(children) = node.pointer_mut(array) {
       for child in
@@ -359,6 +442,11 @@ pub(in crate::mutations) fn edit_body(
   let mut live = HashSet::new();
   visit_keys(root, &mut live);
   ids.resolve_links(root, key, &live)?;
+  // Only the completed tree determines promotion. A later step in the
+  // same batch may have replaced a newly inserted reference or formula.
+  let version = required_version(root);
+  body["schema_version"] =
+    document.schema_version().max(version).into();
   let document =
     serde_json::from_value(body).map_err(|_| invalid())?;
   Ok((document, ids.temps))
@@ -417,7 +505,7 @@ mod tests {
   }
 
   #[test]
-  fn image_subtrees_keep_v9_even_after_removal() {
+  fn image_subtrees_keep_v10_even_after_removal() {
     let id = Uuid::now_v7();
     let original = Document::empty_with_title("Root").unwrap();
     let body = serde_json::to_value(&original).unwrap();
@@ -441,7 +529,7 @@ mod tests {
     .expect("insert nested image");
     assert_eq!(
       serde_json::to_value(&illustrated).unwrap()["schema_version"],
-      9
+      10
     );
     let (replaced, _) = edit_body(
       &illustrated,
@@ -455,7 +543,7 @@ mod tests {
     .expect("remove the last image");
     assert_eq!(
       serde_json::to_value(&replaced).unwrap()["schema_version"],
-      9
+      10
     );
     assert!(replaced.image_keys().is_empty());
   }

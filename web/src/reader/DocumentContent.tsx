@@ -1,146 +1,32 @@
-import { createContext, Fragment, useContext, type ReactNode } from 'react'
-import { CodeBlock } from '../editor/CodeBlock'
-import type { ImageSettings } from '../images/types.ts'
-import { ImageFigure } from '../images/ImageFigure'
-import { documentLink, type OpenDocumentLink } from './documentLink'
-import { headerAt, isTableHeader, layoutTable } from './tableGrid.ts'
-import { boxLabels, type BlockNode, type DocumentBody, type InlineNode, type TableCell } from './types.ts'
+import { useFormulaResults } from '../functions/useFormulaResults.ts'
+import { ReferenceProvider, ReferenceView } from '../references/ReferenceView.tsx'
+import { DocumentBlocks } from './DocumentBlocks.tsx'
+import type { OpenDocumentLink } from './documentLink.ts'
+import type { BlockNode, DocumentBody } from './types.ts'
 
-const DocumentNavigation = createContext<OpenDocumentLink | undefined>(undefined)
+export { FormulaContent, renderInline } from './DocumentBlocks.tsx'
 
-const ArchivePreview = createContext(false)
-
-function DocumentImage({ settings, inline }: { settings: ImageSettings; inline?: boolean }) {
-  // アーカイブの画像キーは追加先での登録前に画像 API へ渡さない。
-  if (!useContext(ArchivePreview)) return <ImageFigure settings={settings} inline={inline} />
-  return <span className="transfer-image">［画像］{settings.alt || settings.element_description}</span>
+type Props = {
+  body: DocumentBody<boolean>; tabId: number | string; documentKey?: string; refresh?: number
+  onDocumentLink?: OpenDocumentLink; archivePreview?: boolean
+  /** Limit rendering, but evaluate formula cells and references against the entire draft. */
+  previewBlocks?: BlockNode<boolean>[]
 }
 
-function InlineLink({ href, children }: { href: string; children: ReactNode }) {
-  const navigate = useContext(DocumentNavigation)
-  if (useContext(ArchivePreview)) return <span className="transfer-link">{children}（{href}）</span>
-  const link = documentLink(href)
-  if (link?.kind === 'external') return <a href={link.href} target="_blank" rel="noopener noreferrer">{children}</a>
-  if (link?.kind === 'document' && navigate) return <a href={href} onClick={event => {
-    event.preventDefault()
-    navigate(link.key, link.anchor)
-  }} onAuxClick={event => event.preventDefault()}>{children}</a>
-  return <>{children}</>
+export function DocumentContent(props: Props) {
+  const { body, documentKey, onDocumentLink, refresh, archivePreview } = props
+  return <ReferenceProvider body={body} documentKey={documentKey} onDocumentLink={onDocumentLink}
+    refresh={refresh} disabled={archivePreview || body.schema_version < 11}>
+    <Content {...props} />
+  </ReferenceProvider>
 }
 
-function renderText(text: string): ReactNode {
-  if (!text.includes('\n')) return text
-  return text.split('\n').map((line, index) =>
-    <Fragment key={index}>{index > 0 && <br />}{line}</Fragment>)
-}
-
-function renderInline(nodes: InlineNode<boolean>[]): ReactNode {
-  return nodes.map((node, index) => {
-    switch (node.type) {
-      case 'inline_image': return <DocumentImage key={node.key ?? index} settings={node} inline />
-      case 'text': return <Fragment key={index}>{renderText(node.text)}</Fragment>
-      case 'code': return <code key={index}>{renderText(node.text)}</code>
-      case 'strong': return <strong key={index}>{renderInline(node.children)}</strong>
-      case 'emphasis': return <em key={index}>{renderInline(node.children)}</em>
-      case 'italic': return <i key={index}>{renderInline(node.children)}</i>
-      case 'small': return <small key={index}>{renderInline(node.children)}</small>
-      case 'strike': return <s key={index}>{renderInline(node.children)}</s>
-      case 'ruby': return <ruby key={index}>{renderInline(node.children)}<rt>{node.reading}</rt></ruby>
-      case 'text_color': return <span key={index} data-text-color={node.color} style={{ color: node.color }}>
-        {renderInline(node.children)}
-      </span>
-      case 'background_color': return <span key={index} data-background-color={node.color} style={{ backgroundColor: node.color }}>
-        {renderInline(node.children)}
-      </span>
-      case 'link': return <InlineLink key={index} href={node.href}>{renderInline(node.children)}</InlineLink>
-    }
-  })
-}
-
-function renderTable(node: Extract<BlockNode<boolean>, { type: 'table' }>, tabId: string | number) {
-  const { metadata, settings } = node.header
-  const position = settings.header_position ?? 'none'
-  const layout = layoutTable(node.body.rows.map(row =>
-    row.cols.filter((cell): cell is TableCell<boolean> => cell.type === 'table_cell')), cell => cell)
-  const id = `reader-anchor-${tabId}-${metadata.key}`
-  const headerId = (row: number, col: number) => `${id}-header-${row}-${col}`
-  const rows = layout.byRow.map((owners, row) => (
-    <tr key={row}>
-      {owners.map(({ cell, col, rowspan, colspan }) => {
-        const spans = { rowSpan: rowspan, colSpan: colspan }
-        if (isTableHeader(position, row, col)) {
-          return <th key={col} id={headerId(row, col)} {...spans} scope={position === 'first_row' ? 'col' : 'row'}>
-            {renderInline(cell.children)}
-          </th>
-        }
-        const header = headerAt(layout, position, row, col)
-        return <td key={col} {...spans} headers={header && headerId(header.row, header.col)}>{renderInline(cell.children)}</td>
-      })}
-    </tr>
-  ))
-  const hasHead = position === 'first_row' && rows.length > 0
-  return <div className="reader-table" role="region" aria-label={metadata.display_name ?? '表'}
-    id={id} data-anchor={metadata.key} data-table-id={metadata.id}
-    data-table-name={metadata.display_name} data-table-description={metadata.description}
-    data-table-header-position={position} tabIndex={0}>
-    <table data-header-position={position}>
-      {metadata.display_name && <caption>{metadata.display_name}</caption>}
-      {hasHead && <thead>{rows[0]}</thead>}
-      <tbody>{hasHead ? rows.slice(1) : rows}</tbody>
-    </table>
+function Content({ body, tabId, previewBlocks, onDocumentLink, archivePreview }: Props) {
+  const evaluation = useFormulaResults(body)
+  return <div className="reader-content">
+    <DocumentBlocks blocks={previewBlocks ?? [body['doc-root']]}
+      root={{ tabId, inspectable: !previewBlocks && !archivePreview,
+        reference: node => <ReferenceView node={node} preview={!!previewBlocks} /> }}
+      evaluation={evaluation} onDocumentLink={onDocumentLink} archivePreview={archivePreview} />
   </div>
-}
-
-function renderBlocks(nodes: BlockNode<boolean>[], tabId: number | string): ReactNode {
-  return nodes.map((node, index) => (
-    <Fragment key={node.type === 'table' ? node.header.metadata.key : 'anchor' in node ? node.anchor : index}>{renderBlock(node, tabId)}</Fragment>
-  ))
-}
-
-function renderBlock(node: BlockNode<boolean>, tabId: number | string): ReactNode {
-  switch (node.type) {
-    case 'section': {
-      const Heading = `h${node.heading.level}` as const
-      return (
-        <section className="reader-section" id={`reader-anchor-${tabId}-${node.anchor}`} data-anchor={node.anchor}>
-          <Heading className="reader-heading">{node.heading.title}</Heading>
-          {node.children.length > 0 && <details className="reader-section-content" open>
-            <summary aria-label={`「${node.heading.title}」の本文`} />
-            <div className="reader-section-body">{renderBlocks(node.children, tabId)}</div>
-          </details>}
-        </section>
-      )
-    }
-    case 'paragraph': return <p>{renderInline(node.children)}</p>
-    case 'image': return <DocumentImage settings={node} />
-    case 'code_block': return <CodeBlock language={node.language} text={node.text} />
-    case 'horizontal_rule': return <hr />
-    case 'quote': return <blockquote>{renderBlocks(node.children, tabId)}</blockquote>
-    case 'collapse': return <details className="reader-frame reader-collapse" open={!node.default_close}>
-      <summary className="reader-frame-title">{node.title ?? '詳細'}</summary>
-      <div className="reader-frame-body">{renderBlocks(node.children, tabId)}</div>
-    </details>
-    case 'box': {
-      const title = node.title ?? (node.kind === 'plain' ? null : boxLabels[node.kind])
-      return <div className="reader-frame reader-box" data-kind={node.kind}>
-        {title && <div className="reader-frame-title">{title}</div>}
-        <div className="reader-frame-body">{renderBlocks(node.children, tabId)}</div>
-      </div>
-    }
-    case 'list': {
-      const List = node.ordered ? 'ol' : 'ul'
-      return <List>{node.children.map((item, index) => <li key={index}>{renderBlocks(item.children, tabId)}</li>)}</List>
-    }
-    case 'table': return renderTable(node, tabId)
-  }
-}
-
-export function DocumentContent({ body, tabId, onDocumentLink, archivePreview = false }: {
-  body: DocumentBody<boolean>; tabId: number | string; onDocumentLink?: OpenDocumentLink; archivePreview?: boolean
-}) {
-  return <DocumentNavigation.Provider value={onDocumentLink}>
-    <ArchivePreview.Provider value={archivePreview}>
-      <div className="reader-content">{renderBlock(body['doc-root'], tabId)}</div>
-    </ArchivePreview.Provider>
-  </DocumentNavigation.Provider>
 }

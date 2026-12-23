@@ -1227,21 +1227,23 @@ test('a selected inline image in a cell or paragraph is removed by one keyboard 
   }
 })
 
-test('a mouse press on an inline image leaves native atom selection in charge', () => {
+test('a mouse press on an inline image or reference leaves atom selection in charge', () => {
   const plugin = createTablePointerPlugin()
   const e = editor(makeTable(null, 'none', null, [
     n.table_row.create(null, n.table_cell.create(null, n.inline_image.create({ image_key: 'asset' }))),
   ]))
   e.select(n.table_cell, 0)
   const original = e.state
-  const event = {
-    defaultPrevented: false, button: 0, isPrimary: true, pointerType: 'mouse',
-    target: { closest(selector: string) { assert.equal(selector, 'span.editor-inline-image'); return {} } },
-    preventDefault() { assert.fail('The image click must reach ProseMirror') },
-  } as unknown as PointerEvent
-  // The stub view has no coordinate APIs. A table gesture must never start.
-  assert.equal(plugin.props.handleDOMEvents!.pointerdown!.call(plugin, e.view, event), false)
-  assert.equal(e.state, original)
+  for (const hit of ['span.editor-inline-image', '.editor-reference', '[data-ssdf-reference]']) {
+    const event = {
+      defaultPrevented: false, button: 0, isPrimary: true, pointerType: 'mouse',
+      target: { closest(selector: string) { return selector.split(', ').includes(hit) ? {} : null } },
+      preventDefault() { assert.fail('The atom click must reach ProseMirror') },
+    } as unknown as PointerEvent
+    // The stub view has no coordinate APIs. A table gesture must never start.
+    assert.equal(plugin.props.handleDOMEvents!.pointerdown!.call(plugin, e.view, event), false)
+    assert.equal(e.state, original)
+  }
 })
 
 test('vertical cell arrows retain native motion within multiline cells and visit empty neighbouring cells', () => {

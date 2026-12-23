@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { ContextMenu, contextMenuAnchor } from './ContextMenu'
 import type { MenuAnchor, MenuHit, MenuItem } from './contextMenuTypes.ts'
 import { registerMenuLayer, resolveMenu } from './menuStack.ts'
-import { documentMenu, readerHeadingAnchor, readerTableDetails, type MenuTarget, type TransferRequest } from './documentMenu.ts'
+import { documentMenu, readerHeadingAnchor, readerTableDetails, type ExportTarget, type MenuTarget, type TransferRequest } from './documentMenu.ts'
 import { LibraryDialog, libraryProblem, type LibraryWrite, type LibraryDialogRequest } from './LibraryDialog'
 import { libraryCommand, type LibraryResult, type TransferTarget } from './libraryApi.ts'
 import { copyDocumentLink } from './linkService.ts'
@@ -81,7 +81,8 @@ function ReaderMenu({ anchor, resolve, close }: { anchor: MenuAnchor; resolve: (
   return items.length ? <ContextMenu anchor={anchor} items={items} onClose={close} /> : null
 }
 
-export function useReaderMenus({ canSplit, navigate, openLink, applied, createPage, transfer }: {
+export function useReaderMenus({ canSplit, navigate, openLink, applied, createPage, transfer, batchExport }: {
+  batchExport?: (target: ExportTarget) => void
   transfer: (request: TransferRequest) => void
   canSplit: (id: number, edge: 'bottom' | 'right') => boolean
   navigate: (target: MenuTarget, action: DocumentAction, destination: Destination) => void
@@ -153,7 +154,7 @@ export function useReaderMenus({ canSplit, navigate, openLink, applied, createPa
       && menu.target.workshop?.key === target.workshop?.key && menu.target.entry?.key === entry?.key
     const info = target.header ?? (active && loaded?.entry.key === entry?.key ? loaded : undefined)
     return documentMenu(target, {
-      transfer,
+      transfer, batchExport,
       permissions: info ?? null,
       navigate: (action, destination) => navigate(target, action, destination),
       split: edge => canSplit(target.sourceId, edge),

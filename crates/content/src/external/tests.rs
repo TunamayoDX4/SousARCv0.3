@@ -1,3 +1,5 @@
+mod batch;
+mod resolution;
 use super::*;
 use crate::search_cache::SnapshotCache;
 use axum::{
@@ -29,6 +31,8 @@ const PARAGRAPH: &str = "AAAAAAAAAAE";
 #[derive(Default)]
 struct Authority {
   reads: AtomicUsize,
+  references: resolution::Dependencies,
+  batch: batch::Export,
   generation: AtomicUsize,
   hidden: AtomicBool,
   empty: AtomicBool,
@@ -113,7 +117,10 @@ async fn authority(
   };
   let grant = grant.to_owned();
   if resource == "principal" {
-    return Json(json!({"user_key":owner,"public_origin":"https://test.local","grant_id":if grant == "other" { "grant1" } else { grant.as_str() },"read":grant!="writer","write":grant!="grant2","images":grant=="annotated","sessions":grant=="annotated"})).into_response();
+    return Json(json!({"user_key":owner,"public_origin":"https://test.local","grant_id":if grant == "other" { "grant1" } else { grant.as_str() },"read":grant!="writer","write":grant!="grant2","images":grant=="annotated","sessions":grant=="annotated","batch_export":a.batch.allowed.load(SeqCst)})).into_response();
+  }
+  if resource.starts_with("document-exports") {
+    return a.batch.respond(resource, req).await;
   }
   let version = a.generation.load(SeqCst).to_string();
   let v =
@@ -152,6 +159,22 @@ async fn authority(
       Json(json!({"error":"not_found"})),
     )
       .into_response();
+  }
+  if resource.starts_with("documents/01900123-4567-7000-8001-")
+  {
+    return a.references.large(resource, req.uri());
+  }
+  if resource
+    .starts_with(&format!("documents/{}/", resolution::SOURCE))
+    || resource.starts_with(&format!(
+      "documents/{}/",
+      resolution::MISSING
+    ))
+  {
+    return a
+      .references
+      .read(&a, resource, &grant, channel, req)
+      .await;
   }
   if resource == format!("documents/{KEY}/version") {
     return Json(v).into_response();
@@ -695,6 +718,45 @@ async fn handles_refresh_only_after_successful_use_and_replies_are_bounded()
       .expires_at
       > h.expires_at
   );
+}
+
+#[tokio::test]
+async fn v12_external_reads_keep_both_languages_and_only_authored_data()
+ {
+  let f = Fixture::start().await;
+  let mut body = doc();
+  body["schema_version"] = json!(12);
+  body["doc-root"]["children"] = json!([{
+    "type":"table","header":{"metadata":{"key":"report0000A"},"settings":{}},
+    "body":{"rows":[{"type":"table_row","key":"Cell000029A","cols":[
+      {"type":"function_cell","key":"legacyRef0A","formula":{"language_version":1,"source":"1 + 2"}},
+      {"type":"function_cell","key":"lookupRow0A","formula":{"language_version":2,"source":" 1 + 2 "}}
+    ]}]}
+  }]);
+  *f.a.annotated_body.lock().unwrap() = Some(body.clone());
+  let id = f.issue("grant1").await;
+  let base = format!("/documents/{id}");
+  let bytes =
+    data(f.get("grant1", &format!("{base}/ssdf")).await).await;
+  let ssdf: sousarc_ssdf::Document =
+    sousarc_ssdf::decode_named(&bytes).unwrap();
+  assert_eq!(json!(ssdf), body);
+  let cell = success(
+    f.get("grant1", &format!("{base}/nodes/lookupRow0A"))
+      .await,
+  )
+  .await;
+  assert_eq!(
+    cell,
+    body["doc-root"]["children"][0]["body"]["rows"][0]["cols"]
+      [1]
+  );
+  let export = success(
+    f.get("grant1", &format!("{base}/export?format=json"))
+      .await,
+  )
+  .await;
+  assert_eq!(export["body"], body);
 }
 
 #[tokio::test]
@@ -1725,7 +1787,9 @@ async fn annotated_reading_selects_body_and_authorized_image_links_in_both_chann
   };
   let metadata =
     read("export?format=annotated", "annotated").await;
-  assert_eq!(metadata.as_object().unwrap().len(), 6);
+  assert_eq!(metadata.as_object().unwrap().len(), 8);
+  assert_eq!(metadata["sources"], json!([]));
+  assert_eq!(metadata["diagnostics"], json!([]));
   assert_eq!(metadata["handle"], id);
   assert_eq!(metadata["revision"], "0");
   assert_eq!(
@@ -2112,7 +2176,7 @@ async fn annotated_rejects_invalid_arguments_and_checks_revision_only_for_visibl
   .await;
   assert_eq!(
     empty,
-    json!({"handle":id,"revision":"2","markdown":"","styles":[],"collapses":[],"images":[]})
+    json!({"handle":id,"revision":"2","markdown":"","styles":[],"collapses":[],"images":[],"sources":[],"diagnostics":[]})
   );
   for suffix in [
     "section?format=annotated&heading=Title",
@@ -2203,6 +2267,8 @@ async fn annotated_current_reads_focus_and_only_commit_successful_session_reads(
   let invalid = invoke(&grant,"get_section",json!({"session_code":"desk:YQ","format":"annotated","occurrence":1})).await;
   assert_eq!(invalid.err().map(|e| e.0), Some(-32602));
   let reply = invoke(&grant,"get_section",json!({"session_code":"desk:YQ","format":"annotated","expected_revision":"0"})).await.ok().unwrap();
+  let read =
+    reply.extensions().get::<PendingRead>().unwrap().clone();
   let pending = reply
     .extensions()
     .get::<PendingSessionRead>()
@@ -2210,6 +2276,10 @@ async fn annotated_current_reads_focus_and_only_commit_successful_session_reads(
     .clone();
   assert_eq!(success(reply).await, focused);
   assert_eq!(f.a.session_touches.load(SeqCst), 4);
-  grant.finish_read(pending).await.ok().unwrap();
+  grant
+    .finish_read(Some(read), Some(pending))
+    .await
+    .ok()
+    .unwrap();
   assert_eq!(f.a.session_touches.load(SeqCst), 5);
 }

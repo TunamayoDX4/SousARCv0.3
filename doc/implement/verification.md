@@ -1,5 +1,645 @@
 # Web版の検証結果
 
+<a id="v15-close"></a>
+## 文書・関数・参照の完了時の確認（2026年12月24日）
+
+[6段階の実装と修正8件](../research/v02-to-v03/handoff.md)の完了にあたり、`29c1ad7` で再検査した。製品と試験は修正統合版 `c4c5aa9` と同一。今回の [Orca の分担](orca.md#v15-close)で更新したのは文書のみ。
+
+| 対象 | 結果 |
+| --- | --- |
+| Rust | `cargo test --offline --locked --workspace --all-features --no-fail-fast -j 6` の再実行で1,011件成功、失敗0件、既定の除外16件。`cargo fmt --all -- --check` も成功 |
+| Web | `web/` で `npm run typecheck:test` と `npm test` が成功。823件成功、失敗・除外0件 |
+| WASM | `CARGO_NET_OFFLINE=true cargo xtask test-wasm` で、SSDF v10〜v15 の式と参照を含む Rust・WASM・エディタ間の往復と保存要求のバイト一致を確認 |
+
+Rust 初回は1,010件成功、1件失敗。[xtask の試験で一時実行ファイルを起動する箇所](../../crates/xtask/src/compile/tests.rs#L90)が `Text file busy` で停止した。`compile::tests::stage_authority_only_and_web_only` を単独で実行し、続けて同じ条件で全体を再実行すると両方成功した。原因は未確定。製品・試験コードや判定条件は変更していない。[文書参照の実サーバー試験](#v15-reference-e2e)と [Fjall の追試](../research/v02-to-v03/audit-v15/repair/fjall-timing.md)は先行作業の結果。
+
+### コードグラフの照合
+
+Graphify 0.9.61 で `graphify update .` を2回実行した。ローカルの質問履歴は実行中だけ退避して戻した。両回とも構造に変更はなく、[レポート](../../graphify-out/GRAPH_REPORT.md)と [JSON](../../graphify-out/graph.json) は実行前とバイト単位で一致した。グラフの基点は `c4c5aa9`。統合前の master `6e05b35` から追加・変更された Rust、TypeScript、JavaScript のソースと試験367ファイルはすべて `source_file` に現れ、`src/static-doc/` も59ファイル収録している。
+
+13,735ノード、38,239本の関係のうち、抽出した関係は36,320本、推定した関係は1,919本。ルートの [Cargo.toml](../../Cargo.toml) はワークスペースの定義で、再実行しても抽出ノードが0件という既知の警告が残った。依存関係の確認にはマニフェストも参照する。
+
+<a id="v15-fixes"></a>
+## 文書参照の8件を修正（2026年12月23日）
+
+[中断時の調査](../research/v02-to-v03/audit-v15/repair/verification.md)を受け、`bb4ac29` から[Orca の3担当と親](orca.md#v15-fixes)で修正した。製品と試験の統合版は `c4c5aa94a715bd383773d22253beef41fcc4eb66`。番号は[調査時の受入条件](../research/v02-to-v03/audit-v15/repair/README.md#修正の順序と完了条件)と同じ。
+
+| 番号 | 回帰試験と確認した結果 |
+| --- | --- |
+| 1 | [抜粋の7例](../../crates/ssdf/src/document/resolution/tests/excerpts.rs#L32)で、式が選んだ C の本文を残し、C のスニペット・目次から D への要求は0件。通常輸入と併用すると順序によらず輸入側だけに D の本文または取得不能の診断が出る。9列目は先頭から計算に必要なときだけ読み、結果は16。残りの行数、節ごとの字数、省略記号を使い切った表と、次の節で表を再掲する場合も確認した。 |
+| 2 | [元の式の判定](../../crates/ssdf/src/document/resolution/tests/partial/inputs/causes.rs#L28)と [Book の検査](../../crates/documents/src/api/reference_health/tests/causes.rs#L60)で、通常輸入と直接入力の両方が同じ文書・原式を指し、修復後は検出0件。利用側の演算で生じた失敗は利用側を指す。 |
+| 3 | [WASM の参照・表示・試算](../../crates/ssdf/tests/wasm.cjs#L727)で48段成功、49段でその配置だけ上限。引用とリスト項目、通常参照と選択式、浅い再掲と深い再掲の入れ替えを確認した。独立した出力42を維持し、[失敗した配置での確定](../../web/src/editor/bodyFunctions.ts#L47)を止める。 |
+| 4・8 | [購読と要求](../../web/tests/reference-client.test.ts#L120)の17件で外部競合時の自文書目次、送信前の購読、移動前の失敗、遅着、終了などを確認。追加の Chromium 試験でも外部応答待ちの間に目次が表示され、409・500の後も未保存の見出し変更に追従した。 |
+| 5 | [139,731文字の文書名を10か所に使う例](../../crates/documents/src/api/reference_usages/tests/capacity.rs#L40)で全10件を取得。保存した題名は維持し、一覧だけを先頭256文字と「…」にした。 |
+| 6 | [107文書・54,784個の解除済み ID](../../crates/documents/src/api/reference_usages/tests/capacity.rs#L89)で利用箇所と輸出候補の応答がそれぞれ4 MiB 以内。最後の ID を指定した絞り込みと候補末尾の集計が一致した。 |
+| 7 | [健全性と検索の比較](../../crates/documents/src/api/reference_health/tests/causes.rs#L182)で、節の順序を反転し通常参照と式を比較した。17段では未検査1文書・原文検索1件・展開検索0件、16段では順に0・1・1。 |
+
+### 統合版の実行結果
+
+- `cargo test --offline --locked --workspace --all-features --no-fail-fast -j 7` は1,011件成功、失敗0件。既定で除外される16件は専用 PostgreSQL、辞書、画像ストレージ、補助プロセス、手動の性能比較を含み、今回の成功数に含めていない。
+- `cargo fmt --all -- --check` と `cargo clippy --offline --locked -p sousarc-ssdf -p sousarc-documents --tests --all-features -- -D warnings` が成功。`CARGO_NET_OFFLINE=true cargo xtask test-wasm` で参照・式、エディタとの往復、保存要求のバイト一致を確認した。
+- `web/` で `npm run typecheck:test`、`npm test`（823件成功、失敗・除外0件）、`CARGO_NET_OFFLINE=true npm run build` が成功。WASM は既定の release と `SOUSARC_WASM_PROFILE=debug` の両方でビルドした。
+- 別に、ループバック上の一時的な Vite ページで Chromium の実 Worker と両ビルドの WASM を使用した。参照先と一覧の通信を試験用応答に置き換え、4・8の条件で待機していた抜粋が C までを読み、D を要求しないことを確認。参照元画面で候補の前後移動、選択の維持、名前検索、409から新しい版の再取得も確認した。release では抜粋から選択式を連ね、参照16段で末尾を表示し、17段では16件を取得した時点で要求が止まった。この観測は Web 単体試験の件数に含めていない。
+- [コードグラフ](../../graphify-out/GRAPH_REPORT.md)は `graphify update .` で再生成し、変更したコード・試験48ファイルを収録。13,735ノード、36,320本の EXTRACTED 関係と1,919本の INFERRED 関係を確認した。ルートの `Cargo.toml` は基点と同様に0ノードで、再実行後も警告が残る。自動で読み込まれるローカルの質問履歴は生成時のみ読み込み対象から外し、元の場所に戻した。
+
+<a id="v15-auth"></a>
+### 試験用証明書とユーザー認証の確認
+
+利用者の指定で、`c8da044` の別コピーから `cargo xtask dev-build --dest` で試験専用の配備先を作り、`cargo xtask verify` で両サービスと Web の版を照合した。localhost 用の Web、権威サーバー、クライアントの各証明書を対応する CA で検証した。さらに [E2E の起動処理](../../web/tests/e2e/harness.ts#L279)で試験ごとに証明書を発行し、HTTPS とサービス間の相互 TLS の起動確認を通した。
+
+Chromium 159.0.8154.6 で、[既存の鍵ファイルによる登録・再ログイン手順](../../web/tests/e2e/document-links.spec.ts#L40)だけを一時的に取り出して実行した。Fjall と一時 PostgreSQL の双方で、試験用ユーザーの ML-DSA-87 鍵ファイル作成、保存したファイルの確認、登録、ログアウト、再ログインに成功した。`/api/v1/auth/me` はログアウト後401、再ログイン後200、再読み込み後200、終了前のログアウト後401。ブラウザーの証明書の扱いは[既存の試験設定](../../web/playwright.config.ts#L14)に合わせ、OS の信頼設定には変更を加えていない。
+
+ユーザー鍵、試験ごとの証明書、アカウントと DB は試験終了時に破棄し、サーバーを停止した。試験用の配備物とその開発用証明書は Git 管理外の専用ディレクトリに残した。文書参照試験の[既定の登録方式](../../web/tests/e2e/editor-library.ts#L29)はパスキーのまま。
+
+<a id="v15-reference-e2e"></a>
+### 文書参照の実サーバー試験（2026年12月24日）
+
+**再実行を含めて全72枠が成功し、除外は0件。** PostgreSQL の初回36件と、他の試験を並行させずに再実行した Fjall の36件を、事前に列挙した DB・ファイル・試験名と照合した。欠落も重複もなかった。
+
+実行時の HEAD は `fcef90f`。`cargo xtask verify` で前回の試験用配備物が両サービス・Web とも `c8da044` であることを確認した。この2版の `crates/` と `web/` に差分はない。試験専用の配備先を `SOUSARC_ROOT_DIR` に指定し、[通常の E2E 手順](run.md#公開httpsのe2eを両方のdbで実行する)で一時環境を起動。Fjall とローカルの一時 PostgreSQL を並行して各1ワーカーで実行した。
+
+| 対象 | Fjall 初回成功 | PostgreSQL 初回成功 |
+| --- | ---: | ---: |
+| [文書参照・目次・出典](../../web/tests/e2e/document-references.spec.ts#L12) | 11 / 11 | 11 / 11 |
+| [部分参照・計算・検索・編集](../../web/tests/e2e/reference-partial.spec.ts#L29) | 22 / 23 | 23 / 23 |
+| [参照元と輸出候補](../../web/tests/e2e/reference-usages.spec.ts#L19) | 2 / 2 | 2 / 2 |
+| 合計 | 35 / 36 | 36 / 36 |
+
+初回は71件成功、1件失敗、除外0件。[Fjall の展開検索から文中参照を開く例](../../web/tests/e2e/reference-partial.spec.ts#L295)で、検索結果から開いた参照が表示領域に入った後も「取得中…」のまま、[Leader の表示確認](../../web/tests/e2e/reference-partial.spec.ts#L314)が5秒で時間切れになった。同じ試験は単独で3回、Fjall 全体の再実行で1回成功した。製品コード、試験、待ち時間は変更していない。初回の遅延の原因は特定できていない。
+
+[Fjall の時間切れの追試](../research/v02-to-v03/audit-v15/repair/fjall-timing.md)では、遅延を加えない対象試験51回で時間切れは0件。区間計測では画面内の通知から `Leader` の表示まで中央値96ミリ秒、並行実行時の最大は約1.24秒。最長の回は参照先の本文取得と版照合が時間の92%を占めた。いずれかの要求を意図的に保留すると同じ症状を再現できた。初回の原因は未確定。
+
+再実行する場合は、上記の環境を用意し `web/` から次のコマンドを使う。各 DB の全件実行は先頭2行、時間切れになった例の単独確認は最後の行。
+
+```sh
+npm run test:e2e -- --project=fjall --workers=1 document-references.spec.ts reference-partial.spec.ts reference-usages.spec.ts
+npm run test:e2e -- --project=postgresql --workers=1 document-references.spec.ts reference-partial.spec.ts reference-usages.spec.ts
+npm run test:e2e -- --project=fjall --workers=1 reference-partial.spec.ts:295 --repeat-each=3
+```
+
+**ML-DSA-87 による追加確認**　Chromium で各 DB 5件、計10件成功。試験コードの一時コピーで、登録処理だけを[鍵ファイルの登録・ログアウト・再ログイン](../../web/tests/e2e/document-links.spec.ts#L40)に差し替えた。対象3ファイルとサーバーの起動処理は元と同一。以下の5例は既存の72枠にも含まれるため、追加確認を合計に加えていない。
+
+- [編集中の競合と取得失敗](../../web/tests/e2e/document-references.spec.ts#L202)の2例で、409後も自文書目次が未保存の見出しに追従し、500後も別の折りたたみを開くと外部目次を取得できた。
+- [通常輸入と直接入力](../../web/tests/e2e/reference-partial.spec.ts#L341)が同じ原式を指し、利用側と出力キーが同じ別文書の式 `1 / 0` を編集画面で開けた。
+- [参照元の2例](../../web/tests/e2e/reference-usages.spec.ts#L19)で、139,731文字の題名を保持したまま10か所を挿入キーで開けた。輸出候補と利用箇所のページ移動、解除済み ID の検索、版変更時の再取得も確認した。
+
+試験後は両サービスと一時 PostgreSQL を停止し、試験ごとの証明書・ユーザー鍵・DB を破棄した。前回用意した試験専用の配備物とその開発用証明書は維持した。
+
+<a id="v15-audit"></a>
+## 関数・参照・本文リンクの再検証（2026年12月22日）
+
+[初回実装](#v15)後の `1305dbc` から、[Orca の3担当](orca.md#v15-audit)と親でソース確認、再現、修正、再検査を行った。対象は E5・C3・A3・A4 と、これらを使う編集・転送・外部 API。修正後の製品コードと試験は `0606fcd3343a6d43e313add94c5cf3745213ad70`。
+
+### 見つけた問題と回帰試験
+
+| 対象 | 再現と修正後の確認 |
+| --- | --- |
+| 外部入力の選択 | 入力だけを変更しても改行が CRLF から LF に変わる、同一の式を挿入するとフォーカスが外れる、保存後に項目順だけの違いが変更扱いになる問題を修正。[式原文](../../web/src/editor/FormulaDialog.tsx#L24)と[入力の比較](../../web/src/editor/equal.ts#L2)を確認した。範囲を照合できないときは[入力の確定](../../web/src/editor/FormulaInput.tsx#L84)を無効にする。[ダイアログの試験](../../web/tests/formula-picker.test.ts#L26)と[保存中の入力変更](../../web/tests/editor-session.test.ts#L1952)を追加した。 |
+| 再取得 | 外部入力付きの関数を選んでも「再取得」を押せなかった。[ツールバーの判定](../../web/src/editor/Toolbar.tsx#L410)を直し、[セルと文中関数からの操作](../../web/tests/e2e/formula-input.spec.ts#L55)で元の値が24→25→26、合計に1を加えた表示が73→74→75と追従した。保存ボタンは無効のまま、保存済み本文も同一。 |
+| 参照の深さと検索 | [選択したブロック](../../crates/ssdf/src/document/resolution/project.rs#L475)を介すと49段目まで表示された。入れ子の深さと検索除外を引き継ぎ、[48段まで成功し49段で制限](../../crates/ssdf/src/document/resolution/tests/partial/inputs.rs#L451)される。`result()` でも[出典を表示しながら検索からは除外](../../crates/ssdf/src/document/resolution/tests/partial/inputs.rs#L405)した。 |
+| 正規表現・集計と外部セルの連鎖 | Rust 開発版のスタック不足を[式の解析・評価の分離](../../crates/ssdf/src/document/formula.rs#L1247)などで解消した。[多段の検索と集計](../../crates/ssdf/src/document/resolution/tests/partial/inputs.rs#L498)と[参照を拒否された表の隣の出力](../../crates/ssdf/src/document/resolution/tests/partial/inputs.rs#L534)を検証。別途、非最適化 WASM では1文書に16式を連ねると15文書目で異常終了した。[SSDF の非最適化 WASM に限りスタックを2 MiB](../../crates/ssdf/build.rs#L1)とした。[17文書の試験](../../crates/ssdf/tests/wasm.cjs#L726)で展開上限を診断し、独立した式は3を返した。 |
+| 本文リンク | 小さな不正リンクのある本文で検査枠を使い切り、後続ページのリンク切れを見逃した。[実際の展開量](../../crates/ssdf/src/document/external/links.rs#L22)を数え、[検出は1→2件、未検査は2→1文書](../../crates/documents/src/api/reference_health/tests.rs#L1007)。複数の不正指定に非 v7 の UUID が混在するときも検出する。 |
+| 訪問上限と個別修復 | 参照先とリンク先が同じ場合と、文書全体のリンクがアンカー付きのリンクに先行する場合で上限判定が変わった。[同じ利用文書から同じ宛先への訪問を1回にまとめ](../../crates/documents/src/api/reference_health/scan.rs#L65)、[2,048回の境界](../../crates/documents/src/api/reference_health/tests.rs#L1061)で未確認0件。[未保存の編集を含む下書き](../../web/tests/reference-inspection.test.ts#L225)で同じ URL の2個目だけを修正し、Undo も確認した。 |
+| 転送・競合 | 競合する式の入力先だけを変えると差分が空だった。[入力の指定も差分に含め](../../crates/document-archive/src/merge/body.rs#L215)、[3配置で両側の選択](../../crates/document-archive/src/merge/tests.rs#L783)を照合。プレビューで直接入力の4か所が未解決と表示されたため、[式と入力の指定を確認できるようにした](../../web/src/reader/DocumentBlocks.tsx#L90)。初回修正で独立した式まで隠れたので、直接入力のある式だけに限定。[同じ文書内の独立した計算](../../web/tests/linked-inputs.test.ts#L95)と[適用前の取得0件、複製後の参照先](../../web/tests/e2e/document-transfer.spec.ts#L489)を再検証した。 |
+
+### 実行環境と結果
+
+- `https://localhost:8443` の稼働版は SSDF v14。ログイン画面から登録画面への遷移だけを確認し、登録・更新は行わなかった。v15 は専用のディレクトリに `cargo xtask dev-build --dest` で構築し、`cargo xtask verify --dest` で両サーバーと Web の版と署名を検証した。画面試験はローカル HTTPS で一時ユーザーと試験用データを使用した。
+- Rust ワークスペース992件成功。通常対象外16件のうち、空の PostgreSQL データベースを個別に使う11件、Lindera 辞書・検索・計測3件、ローカルの Moto による S3 互換試験1件も成功。残る [delivery_worker](../../crates/documents/src/hooks/tests/process.rs#L17) は再起動試験が子プロセスとして実行した。手動の計測は実行を確認し、速度の比較評価は行っていない。
+- SSDF、documents、document-archive、ssdf-migrate の全機能有効時に502件成功。書式、4クレートの Clippy、WASM 向け Clippy、`cargo xtask test-wasm` が成功。多段の式を Chromium・Firefox・WebKit で開発版とリリース版の WASM に渡し、全6通りで同じ診断と独立した計算結果を確認した。
+- Web の型検査2種と単体798件が成功。転送の確認画面を幅720pxで開き、入力先の詳細を開閉して横にはみ出さないことを確認した。
+- 画面試験は Fjall・PostgreSQL 各112件、計224件成功。実サーバーを使う10ファイルは一時領域に複製し、元の試験との一致を確認した。`5c9df50` で204件成功後、WASM と転送表示の再修正を含む `0606fcd` で再実行した。この版では150件成功の時点でプロセスが終了シグナルを受けたため、PostgreSQL の残り4ファイル62件を再実行した。元の `web` から実行した Vite の3ファイル20件を合わせ、`--list` とプロジェクト名・ファイル名・試験名を照合した。重複8件、漏れ0件、失敗0件。
+- `graphify update .` で13,571ノード、37,744辺。重複 ID、接続先のない辺、以前の収録ファイルの欠落は各0件。ルートの `Cargo.toml` はワークスペース定義のみのため従来と同じ0ノードの警告が出た。CSS はソースと画面で確認した。
+
+[初回と共通の実行手順](#再実行)を使い、全機能有効時の検査には `-p sousarc-document-archive` を加える。通常対象外の試験には[試験用サービス](run.md)と[辞書2種](lindera.md#検索比較の再現)を用いる。
+
+<a id="v15"></a>
+## 式への直接入力・本文リンク検査・旧表検索（2026年12月22日）
+
+[前回の引き継ぎ](../research/v02-to-v03/handoff.md)で挙げた4件を[3担当と親](orca.md#v15)で実装した。`44137d74880614ec3414a9ba4b498d7f575a0fa0` を専用の一時ディレクトリへ `cargo xtask dev-build --dest` で構築し、`cargo xtask verify --dest` で両サーバーと Web の版・署名を照合した。既存の開発環境には配備していない。`dbc49e7` で転送・移行試験と版のコメントを追加した。
+
+### 確認した動作
+
+| 対象 | 結果 |
+| --- | --- |
+| E5　外部入力 | [輸出した合計を関数セルに渡す](../../web/tests/e2e/formula-input.spec.ts#L83)と72＋1で73。式を変えず実セルに切り替えると24＋1で25。取り消し、やり直し、解除、取寄の文字範囲の照合、表の配置制約、同一領域の出力ごとに別の入力を保存する操作を確認 |
+| E5　参照と再計算 | [参照元と健全性](../../web/tests/e2e/reference-partial.spec.ts#L502)から式を開ける。[REST・MCP](../../web/tests/e2e/external-api.spec.ts#L1399)では元の値を更新し、単独・一括の閲覧と展開検索で73→74を照合。輸出解除後は診断を返し、独立した表を表示。読み取り拒否、型の明示変換、循環、画像の出所も[Rust で検査](../../crates/ssdf/src/document/resolution/tests/partial/inputs.rs#L57) |
+| E5　転送と移行 | [Book 転送](../../web/tests/e2e/document-transfer.spec.ts#L489)のプレビューで追加取得0件。輸入先と取寄先を複製先に付け替え、文中範囲を再照合した。複製先だけの変更で数値と装飾付き実セルが更新される。[v9〜v15 の混在](../../crates/ssdf-migrate/src/tests.rs#L93)では旧試作の v9 を変換し、v15 の保存バイトを維持。[部分編集](../../crates/documents/src/mutations/external_edit/tests.rs#L1680)でも必要なときに v15 に更新 |
+| C3　本文リンク | [同じ段落の切れたリンク2個](../../web/tests/e2e/reference-partial.spec.ts#L531)を2個目から修正し、保存後に再検査すると2→1→0件。同じキーを使う正当な取寄を維持。[対象と未確認の扱い](document-links.md#book-で本文リンクを点検する) |
+| A3・A4　検索 | [v0.2 の12例](../../crates/ssdf/tests/wasm.cjs#L541)が関数セル、インライン関数、ブロック関数ですべて一致。[入力画面](../../web/tests/e2e/table-functions.spec.ts#L328)で不正な正規表現は確定できず、`row_name` と正規表現を組み合わせると18。保存・再読込後も先頭行は見出し。[直接入力を検索語にした試験](../../crates/ssdf/tests/wasm.cjs#L711)でも一致 |
+
+### 統合時の修正と検証範囲
+
+- 深い参照でデバッグ版のスタックがあふれたため、[外部入力と行名検索](../../crates/ssdf/src/document/formula.rs#L1139)の処理を分けた。上限を変えず、[式の依存が連なる試験](../../crates/ssdf/src/document/resolution/tests/partial.rs#L405)と[ブロックを16段まで読み、17段目で止める試験](../../crates/ssdf/src/document/resolution/tests/partial/inputs.rs#L372)が成功。表や節の取寄を試算するときは [`selected().blocks()` を使う](../../web/src/editor/bodyFunctionDraft.ts#L16)ように修正した。
+- Rust ワークスペースは985件成功、通常対象外16件。うち PostgreSQL 専用11件は試験ごとに空の DB を作り全件成功。残る5件は辞書・性能測定3件、S3 互換環境1件、他試験が起動する補助プロセス1件。SSDF、documents、ssdf-migrate の全機能有効時は463件成功。移行試験を拡張後に同パッケージの3件を再実行。書式検査、3パッケージの Clippy、Rust → WASM → ProseMirror → WASM の往復と保存要求のバイト一致も確認した。
+- Web の型検査と単体793件が成功。画面試験は Fjall と PostgreSQL の構成で重複を除き各111件、計222件成功。仮サーバーの一時データをメモリー上に置くためテストを作業ツリー内に複製した。複製先で Vite を起動した3ファイルの20件中18件が失敗したため、同じ3ファイルを元のディレクトリで再実行し20件すべての成功を確認した。失敗した18件はすべてこの中に含む。試験用 PostgreSQL は終了時に停止した。
+- `graphify update .` 後は13,550ノード、37,645辺。変更した Rust、TypeScript、CJS とクレートの Cargo.toml を収録した。更新前に収録されたファイルの欠落と接続先のない辺は0件。ルートの Cargo.toml はワークスペース定義のみで、従来と同じ0ノードの警告が出る。
+
+### 再実行
+
+リポジトリのルートで実行する。画面試験は[試験用サービスの準備](run.md#公開httpsのe2eを両方のdbで実行する)に従い、`SOUSARC_ROOT_DIR` に検証済みのビルド先、`SOUSARC_TEST_DATABASE_URL` に試験用の空の PostgreSQL を指定する。Vite を起動する試験も元の `web` から実行できる。
+
+```sh
+cargo test --workspace --locked --no-fail-fast -- --test-threads=3
+cargo test --locked -p sousarc-ssdf -p sousarc-documents -p sousarc-ssdf-migrate --all-features -- --test-threads=3
+cargo xtask test-wasm
+npm --prefix web run typecheck:test
+npm --prefix web test
+npm --prefix web run test:e2e -- --project=fjall --project=postgresql --fully-parallel --workers=3 \
+  body-functions.spec.ts function-cells.spec.ts formula-input.spec.ts table-functions.spec.ts \
+  document-references.spec.ts document-transfer.spec.ts reference-editor.spec.ts reference-conflict.spec.ts \
+  reference-partial.spec.ts external-api.spec.ts
+npm --prefix web run test:e2e -- --project=fjall --project=postgresql --workers=2 \
+  function-clipboard.spec.ts reference-picker.spec.ts reference-lifecycle.spec.ts
+```
+
+<a id="document-export-audit"></a>
+## 文書の一括出力の再検証と修正（2026年12月22日）
+
+[使い方と許可設定](document-export.md) ・ [Orca の分担](orca.md#document-export-audit) ・ [初回の統合試験](#document-export)
+
+### 修正した2件
+
+| 症状 | 修正と確認 |
+| --- | --- |
+| 文字列を指定する `resolution` に `{"source":null}` を渡すと Web・REST が HTTP 200 を返し、MCP も受理した | [共通の解決指定](../../crates/model/src/external/batch.rs#L18)で文字列だけを読み、`source` と `resolved` に限定。[Web と内部処理](../../crates/documents/src/external/tests/exports.rs#L51)で配列・数値・真偽値・null・不明な文字列も拒否。省略時の解決済みと単独読取りのクエリー指定を維持した |
+| 個別指定が257件のとき REST が HTTP 400 を返し、Web と OpenAPI の 413 に一致しなかった | [対象の検査](../../crates/content/src/external/batch.rs#L25)を修正。[256件はハンドル照会に進み、257件は照会前に拒否](../../crates/content/src/external/tests/batch.rs#L118)。[Web と REST で型違いは 400、件数超過は 413、MCP はいずれも引数エラー -32602](../../web/tests/e2e/external-api.spec.ts#L1313)を確認した |
+
+### 統合試験
+
+- [SSDF の各ノード](../../crates/ssdf/tests/external.rs#L819)を選択し、式や参照のない複合原稿では平文・注釈付き出力が原文と解決済みで一致した。[委任範囲を変える試験](../../web/tests/e2e/external-api.spec.ts#L1272)では同じ利用者の広い範囲で展開した直後でも、狭い範囲の出力に対象外の情報が混ざらなかった。許可範囲外の文書を含む要求では、原文、解決済みのどちらも文書を一部だけ返すことはなかった。
+- `cargo test --workspace --locked --no-fail-fast -- --test-threads=3` で967件成功。通常対象外の16件のうち PostgreSQL 専用11件は個別の空 DB で実行してすべて成功。残る5件は辞書・性能測定3件、S3 互換環境1件、別試験から起動する補助プロセス1件。SSDF 全機能有効時の246件、書式、変更対象の Clippy、`cargo xtask test-wasm` の保存往復も成功した。
+- Web の単体779件と型検査が成功。Playwright は最初の23件が成功した後、ディスク待ちを減らすため中断。試験コードを変更せずに作業ツリー内へ複製し、仮サーバーの一時データをメモリー上に配置して全件を再実行した。Fjall と PostgreSQL で各77件、計154件成功。各 DB の内訳は ZIP 6件、PAT の切替1件、外部 API 20件、API 検証画面19件、MCP 4件、閲覧5件、画像6件、連携7件、復元用転送9件。ZIP は Chromium・Firefox・WebKit で保存して確認した。
+- `graphify update .` 後は13,381ノード、37,039辺。変更したコードと試験の6ファイルを収録。前回収録したファイルの欠落と接続先のない辺は0件。ルートの `Cargo.toml` は前回と同じく0ノードの警告が出た。
+
+### 開発プレビューでの確認
+
+1. `https://localhost:8443/` の更新前の稼働版は `85d361b`。両サービスを停止して配備ルートと PostgreSQL を非公開の領域に退避し、停止時点のダンプを隔離した PostgreSQL 18 に復元できた。既存の配備先を `cargo xtask update --dest "$root"` で更新し、元の作業ツリーからプレビューを起動した。権威・配信・Web とも `a483e675e7e02599bfd017e0ddcb71fdd8388ba8` の未コミット差分なし、SSDF 14。既存の文書は移行していない。
+2. サーバーの一括出力を一時的に有効化。Chromium の仮想パスキーで専用利用者を新規登録し、ログアウト後に再ログインした。専用の Workshop・Book に[本文関数の原稿](../../crates/ssdf/tests/fixtures/body-functions.json)と[利用側の原稿](../../crates/ssdf/tests/fixtures/linked-inputs.json)を保存した。本文関数の数値出力を輸出し、別ページの本文と表で輸入すると合計72と加算後73になった。
+3. 同じ PAT で一括出力を許可・解除・再許可した。REST と MCP の単独読取り・一括読取りの Markdown、重複しない題名、節とノード、指定順、原文 SSDF を照合。Web で保存した解決済み ZIP 4ファイルと原文 ZIP 7ファイルは CRC が正常で、全3文書の Markdown と原文 JSON が REST と一致した。解決指定の型違いと257件の拒否も再確認した。
+4. 試験文書の輸出を外すと通常は `missing_export`、厳格指定は HTTP 422 と MCP のツールエラーになった。輸出を戻すと厳格指定でも正常に読めた。
+5. 設定を元に戻して再起動した。許可済み PAT でも一括取得は HTTP 403、MCP の一覧と Web メニューから一括出力が消え、単独取得は解決済みのまま。試験用 PAT を失効させ、REST と MCP の HTTP 401、有効な PAT が0件、ログアウト後の未認証を確認した。専用利用者と試験文書は開発用 DB に残した。
+6. 両サービスの稼働プロセスと配備した実行ファイルを照合した。設定・証明書・鍵は退避時と一致。開発用 CA で HTTPS を確認し、配信中の Web 全142ファイルが検証済みの配備物とバイト単位で一致した。
+
+<a id="document-export"></a>
+## 文書の一括出力と閲覧形式の既定値（2026年12月22日）
+
+[操作と出力形式](document-export.md) ・ [Orca の分担と取込版](orca.md#document-export) ・ [REST と MCP の例](external-api.md#文書の一括取得)
+
+統合版 `525f9364563bfbba8da5b04d42429262d9f9519a` を専用ディレクトリに `cargo xtask dev-build --dest` で作成し、両サーバーと Web の署名・版を `cargo xtask verify --dest` で確認した。この時点では既存の開発環境を更新していない。[再検証後の配備結果](#document-export-audit)を参照。
+
+| 確認したこと | 結果 |
+| --- | --- |
+| [閲覧と構造取得](../../crates/content/src/external/resolution.rs#L8) | 文書・節・ノードに解決済みの既定を適用。原文指定と存在しない選択は依存文書の取得0件。[節外の計算入力・画像の出所・現在地の更新条件](../../crates/content/src/external/tests/resolution/selection.rs#L44)も照合した |
+| [Web の ZIP](../../web/tests/e2e/document-export.spec.ts#L59) | Chromium・Firefox・WebKit で保存した ZIP を開き、CRC・ファイル名・順序・版・本文・原文 JSON を確認。未保存の子ページ、キャンセル、参照切れ、設定無効時のメニューも試験した |
+| [REST と MCP](../../web/tests/e2e/external-api.spec.ts#L1252) | 同じ PAT の許可を切り替え、単独取得と一括取得の Markdown が一致。文中に72、依存セルに73。輸出を外すと通常は診断、厳格指定は文書を返さず HTTP 422 または MCP のツールエラーになった |
+| [権限と再照合](../../crates/documents/src/external/tests/exports.rs#L464) | 権限外の対象、処理中の改版・失効、同一利用者の重複実行を検査。配信側の応答準備後にも世代を再確認。サーバー全体の無効化と [PAT ごとの許可・解除](../../web/tests/e2e/batch-export-permissions.spec.ts#L8)はどちらも単独読取りを維持した |
+
+- `cargo test --workspace --locked --no-fail-fast -- --test-threads=3` は **964件成功**。通常対象外の16件のうち、PostgreSQL 専用11件は各試験に空の DB を用意して全件成功。残りは辞書・性能測定3件、S3 互換環境1件、ほかの試験から起動する補助プロセス1件。SSDF の全機能有効時も245件成功。整形検査、変更対象の Clippy、`cargo xtask test-wasm` での保存往復も成功した。
+- Web は型検査と **単体779件成功**。通し試験は Fjall と PostgreSQL で各77件、**合計154件成功**。各 DB で一括出力画面6件、PAT 権限画面1件、外部 API 18件、API 検証画面19件、MCP 4件、閲覧5件、画像6件、連携7件、メール設定2件、復元用転送9件を確認した。
+- 試験用コピーでは一時ファイルの置き場をメモリ上に移し、テスト用のビルドと証明書には実リポジトリを指定した。公開 HTTPS の CLI 試験2件はコピー先で Cargo の `xtask` 設定を読めなかったため、元のリポジトリから再実行して成功した。重複実行は件数に含めていない。
+- `graphify update .` の結果は13,374ノード、37,019辺。変更した Rust・TypeScript・TSX 106ファイルを収録し、以前の収録ファイルの脱落と接続先のない辺は0件。パッケージを持たないルートの `Cargo.toml` は基点と同じく0ノードの警告が出た。
+
+<a id="body-functions-audit"></a>
+## 本文関数の実機検証と修正（2026年12月22日）
+
+[操作と保存形式](body-functions.md) ・ [Orca の分担と取込版](orca.md#body-functions-audit) ・ [初回実装の検証](#body-functions)
+
+**`https://localhost:8443/` に SSDF 14 を適用した。** 配備版は `85d361bc41e32184beb7913200ddc8d0b0051d9b`。原典サーバー、配信サーバー、Web の3点で同じコミット、作業ツリーの未反映差分なし。8443 から取得した WASM に[試験原稿](../../crates/ssdf/tests/fixtures/body-functions.json)を渡し、本文の合計72、再利用セル73、ブロック74と一覧3件を確認。領域と出力を改名し、出力順を入れ替え、表の24を25にすると73、74、75と一覧3件になった。変更前の保存要求は Rust が生成した MessagePack とバイト単位で一致した。
+
+### 再現した問題と確認結果
+
+| 見つけた問題 | 修正後の確認 |
+| --- | --- |
+| 数値の出力を文字列に変える試算で、型の不一致が循環と表示された。試算と確定で出力のサイズ上限の判定も違った | [試算中の型](../../crates/ssdf/src/document/formula.rs#L395)を依存先の評価前に検査。[上限と誤循環](../../crates/ssdf/src/document/formula/body_tests.rs#L305)と[画面での型変更](../../web/tests/e2e/body-functions.spec.ts#L290)を確認。利用側の式は保存後も残り、数値に戻すと再計算できた |
+| 出力の型名にオブジェクトを渡しても受理された | [型名の読取](../../crates/ssdf/src/document/body_function.rs#L56)を式と共通化し、[JSON と MessagePack](../../crates/ssdf/tests/v14_names.rs#L12)で不正なオブジェクトと数値を拒否 |
+| 型違いの式や空欄から別の出力へ移れず、名前を入力する前には候補が古い型のままだった | [入力中の式を出力キーごとに保持](../../web/src/editor/bodyFunctionDraft.ts#L13)。元の出力を修正してから未確定の式に戻れる。仮の値を確定させず、[入力候補](../../web/tests/v14-audit-editor.test.ts#L62)には編集した型を使用 |
+| 出力の削除を断ると編集中のダイアログが閉じた。配置変更をやり直すと別の場所が選択された | [変更が適用されたかを確認](../../web/src/editor/bodyFunctions.ts#L74)し、[削除を断って再編集・再確定](../../web/tests/e2e/body-functions.spec.ts#L319)。[やり直し](../../web/src/editor/identity.ts#L231)では[対象の関数を再選択](../../web/tests/e2e/body-functions.spec.ts#L73) |
+| 輸入する一覧の計算に失敗しても「挿入」が押せた。抜粋の表示範囲外の出力からも文書を取得した | [単独出力の失敗をプレビューに返し](../../crates/ssdf/src/document/resolution/project.rs#L862)、[参照エラーの表示](../../web/src/references/ReferenceView.tsx#L63)をセルと本文関数に共通化。[正常な一覧に切り替えると挿入可能](../../web/tests/e2e/body-functions.spec.ts#L239)。[抜粋の上限](../../crates/ssdf/src/document/resolution/snippet.rs#L235)は出力ごとに確認し、[不要な依存先を要求しない](../../crates/ssdf/src/document/resolution/tests/partial/body_functions.rs#L483) |
+| Firefox でキャンセルを押しても編集画面が残った。試算完了時に確定・キャンセルが約73〜83ピクセル移動していた | [2列表示時の高さ](../../web/src/editor/formulaDialog.css#L85)を画面内に収め、結果は内部でスクロール。[ボタンの位置](../../web/tests/e2e/body-functions.spec.ts#L368)は Chromium、Firefox、WebKit のいずれも変化なし。Firefox ではキャンセル後に一覧を輸出する操作を8回連続で確認 |
+
+[下書き復旧](../../web/tests/editor-session.test.ts#L1903)では、旧版から新しい本文を上書きする操作を止め、輸出だけの変更は統合できた。保存要求の応答を受け取れず、その後に取り消した場合も、同じ要求を再送し、次の保存で v14 を維持した。[REST と MCP](../../web/tests/e2e/external-api.spec.ts#L1185)では入力変更・改名を部分編集し、再送と配信サーバー再起動を挟んで原稿のキー、展開結果、検索で返る領域を照合した。
+
+### 適用と試験の範囲
+
+- 既存の開発用配備 `ba93ab7` は SSDF 13。稼働中の2サービスの実行ファイルと作業ディレクトリを確認し、別ディレクトリでビルド・署名検証と主要30件を終了してから停止した。配備ルート全体と PostgreSQL のダンプを非公開ディレクトリに退避。復元用の SQL を出力できることも検査した。
+- `xtask update --dest` の前後に、停止状態で設定・鍵・保存領域の内容と権限、PostgreSQL ダンプから復元したスキーマとデータを比較し、差分なし。`verify`、`check startup`、`check ssdf` が成功。18時02分56秒に停止し、18時03分12秒までに両サービスの起動を確認した。
+- ローカル CA で HTTPS を検証した。トップと認証設定は HTTP 200、未ログインでの本人情報・健全性・参照元は HTTP 401。配信された143ファイル、32,583,556バイトが配備物と独立ビルドの双方に一致。WASM 2件の Content-Type は `application/wasm`。3ブラウザでログイン画面を確認した。
+- 稼働中の利用者の文書は操作していない。`check ssdf` が調べるのは配備物の版で、既存文書の全件検査は行っていない。ログイン後の操作には[配備物と公開検証鍵だけをコピー](../../web/tests/e2e/harness.ts#L40)し、試験ごとに別の利用者・保存領域を用意した。
+- Rust はワークスペース935件成功。通常対象外の16件中、PostgreSQL 専用11件を個別の空 DB で実行して成功した。残る5件は辞書 ZIP 用3件、S3 互換環境用1件、他の試験から起動する補助プロセス1件。SSDF の全機能を有効にした234件、WASM とエディタの往復、ワークスペースの書式、SSDF・文書・転送の Clippy、Web 本体と試験の型検査、Web 単体767件も成功。
+- 配備物を使う試験は **158件成功**。Fjall と PostgreSQL で各79件。内訳は本文関数24件、関数セルと表計算32件、文書間参照70件、外部 API 32件。試験用コピーで一時領域をメモリ上に置いたため、Cargo の設定を必要とする[公開 HTTPS の CLI 試験](../../web/tests/e2e/external-api.spec.ts#L130)だけは初回に `xtask` が見つからず、元の作業ツリーから両方の保存方式で再実行して成功した。再実行は重複計上していない。
+- これに加え、Vite を使うクリップボードと参照の操作が20件成功。Firefox と WebKit では、Chromium で登録した試験用アカウントを使って本文関数の9操作をそれぞれ再実行し、Fjall で18件成功した。
+- `graphify update .` 後は13,073ノード、36,178辺。変更した Rust・TypeScript 23ファイルを収録し、基点から収録漏れになったファイルと接続先のない辺はともに0件。仮想ワークスペースの `Cargo.toml` は従来どおり0ノード。`graphify explain` は [switchOutput の呼出し](../../web/src/editor/BodyFormulaDialog.tsx#L77)と[単独出力の抽出](../../crates/ssdf/src/document/resolution.rs#L503)を EXTRACTED とした。CSS は抽出対象外なので、ボタンの移動はブラウザで実測した。
+
+<a id="body-functions"></a>
+## 本文関数と名前付き出力（2026年12月22日）
+
+[操作と保存形式](body-functions.md) ・ [Orca の分担と取込版](orca.md#body-functions) ・ [当初の計画と残件](../research/v02-to-v03/remaining.md#本文関数と別文書の計算入力)
+
+統合版 `8a5cc5f1742f7b19023fb5821e5845c1c683108d` を一時ディレクトリに `cargo xtask dev-build --dest` で作成し、`cargo xtask verify --dest` で両サーバーと Web の版、署名、配備物を照合。既存の稼働環境は更新していない。試験用 PostgreSQL はローカルに独立して作成し、終了後に停止した。
+
+| 確認した操作 | 結果 |
+| --- | --- |
+| [本文に合計を挿入](../../web/tests/e2e/body-functions.spec.ts#L31)し、取消・再適用・保存・再読込 | 通常の `1 + 2` は文字のまま。年齢24を25に変えると72から73に更新。箇条書きと基準セルが必要な式のインライン挿入は確定できない |
+| [本文 → セル → 本文](../../web/tests/e2e/body-functions.spec.ts#L73)と[複数出力の並べ替え](../../web/tests/e2e/body-functions.spec.ts#L113) | 72、73、74が改名・配置変更後も維持され、表の更新で73、74、75に変化。循環を検出し、セルで箇条書きの選択を抑止 |
+| [複数出力を個別に輸出](../../web/tests/e2e/body-functions.spec.ts#L163)し、[外部入力を試算](../../web/tests/e2e/body-functions.spec.ts#L188) | 指定した一覧だけを表示。輸出解除後は古い結果を表示せず、同じ定義を復旧すると再計算。出力単位の[型違い・閲覧拒否・消失](../../crates/ssdf/tests/body_function_contract.rs)も確認 |
+| [健全性検査から編集](../../web/tests/e2e/body-functions.spec.ts#L221)し、[数値と一覧を別文書へ輸入](../../web/tests/e2e/body-functions.spec.ts#L239) | 壊れた出力を直接開いて修正し、他の出力は保持。ブロックの数値は文中、一覧はブロックとして挿入。利用側は v13 のまま |
+| [文書の複製](../../crates/documents/src/tests_library.rs#L1123)と[転送のマージ](../../crates/document-archive/src/merge/tests.rs#L735) | 同梱原稿への輸入を複製先に向け、関数領域・出力・輸出の識別子を保持。並べ替えと別箇所の改名は統合し、同じブロックの競合には原文を表示 |
+
+### 実行した試験
+
+- Rust は `cargo test --locked --workspace --no-fail-fast -- --test-threads=1` で928件成功、通常は対象外の16件のうち PostgreSQL 用11件も別々の空 DB で成功。残る5件は辞書 ZIP を要する3件、S3 互換ストレージ1件、別の試験から起動する補助プロセス1件。SSDF の全機能有効時は227件成功し、通常試験との重複がある。変更した Rust パッケージの整形と SSDF・文書・文書アーカイブの Clippy が成功。
+- [WASM](../../crates/ssdf/tests/wasm.cjs) と [エディタ](../../web/tests/editor-wire.ts) の往復で v14 原稿と保存要求のバイト列が一致。外部文書の合計を入力として再計算した。Web 本体とテストの型検査が成功し、単体試験は756件成功。
+- 画面試験は **136件成功**。各設定で新規7件、既存の関数セル・表計算・参照51件、Vite を使うクリップボードと参照の試験10件。新規は Chromium を使用。既存の試験には Firefox と WebKit の操作も含む。配備物を使う試験は作業用コピーの一時ファイル出力先をメモリ上の領域に変更。Vite の試験は作業用コピーからの WASM 読込が許可範囲外になったため元の作業ディレクトリから再実行した。途中で中断した回や再実行は件数に含めない。
+
+```sh
+npm --prefix web run typecheck:test
+(cd web && node --test --test-concurrency=3 tests/*.test.ts)
+npm --prefix web run test:e2e -- --fully-parallel --workers=4 \
+  body-functions.spec.ts function-cells.spec.ts table-functions.spec.ts \
+  reference-partial.spec.ts reference-editor.spec.ts document-references.spec.ts reference-conflict.spec.ts
+npm --prefix web run test:e2e -- --workers=2 function-clipboard.spec.ts reference-lifecycle.spec.ts reference-picker.spec.ts
+```
+
+再実行時は検証済みビルドのディレクトリを `SOUSARC_ROOT_DIR`、試験専用 PostgreSQL の URL を `SOUSARC_TEST_DATABASE_URL` に設定する。
+
+### ソースとの照合
+
+`graphify update .` 後は13,028ノード、36,042辺。変更した Rust・TypeScript・JavaScript の92ファイルをすべて収録。実装前の `0b940ca` から失われた収録ファイルと接続先のない辺はいずれも0件。ルートの仮想ワークスペース用 `Cargo.toml` は従来どおり0ノードで、CSS は収録対象外。
+
+`graphify explain` で [仮原稿の構築と試算](../../web/src/editor/BodyFormulaDialog.tsx#L54)、[式の評価から名前付き出力を読む呼出し](../../crates/ssdf/src/document/formula.rs#L1121)が EXTRACTED として確認できた。[検査の走査](../../crates/ssdf/src/document/external.rs#L534)から内部の `walk` への辺は INFERRED なので、関数セルと本文出力をそれぞれ列挙する箇所をソースとブラウザーで確認した。
+
+<a id="anchor-navigation"></a>
+## 見出しリンクと参照元への移動（2026年12月22日）
+
+[操作ガイド](document-links.md#移動) ・ [修正前の再現手順](../research/v02-to-v03/verification.md#消した見出しへの移動) ・ [Orca の分担と取込版](orca.md#anchor-navigation)
+
+見出しを段落に戻すと、元のキーが段落に残る。部分参照のために段落やセルも探索していたため、古い見出しリンクがその段落に一致し、見出しの消失を通知できなかった。[移動の目的と戻り先](../../web/src/reader/documentLink.ts#L4)を分け、[閲覧](../../web/src/reader/readerAnchors.ts#L5)と[編集中の下書き](../../web/src/editor/blockFrames.ts#L264)で目的に合う要素を照合する。SSDF、保存済みのキー、URL 形式は変更していない。
+
+### 同じキーを使った回帰試験
+
+移動要求の受け渡しだけを変更した `1203b56` で、以下の3件とも Fjall で消失通知が出ないことを確認した。修正後は Fjall と PostgreSQL の両方で成功した。
+
+| 操作 | 修正後の結果 |
+| --- | --- |
+| [編集中に見出しを消し、同じ URL を開く](../../web/tests/e2e/link-guards.spec.ts#L94) | 見出しや表が見つからないことを通知する。元に戻すと通知が消え、再読み込み後も見出しに移動できる |
+| [旧 URL と輸入した文中のリンクを閲覧する](../../web/tests/e2e/reference-partial.spec.ts#L451) | どちらも通知を出し、段落の折りたたみを閉じたままにする。挿入位置に戻り、「元を開く」を選ぶと同じキーの段落を表示する |
+| [参照元の編集タブがすでに開いている状態で移動する](../../web/tests/e2e/reference-partial.spec.ts#L479) | 通常リンクは下書きで見出しの消失を通知し、「元を開く」では該当する段落を展開する |
+
+### 検証範囲と再実行
+
+一時ディレクトリで `dev-build` と `verify` が成功し、Web と両サーバーの版はすべて `45b4cea25e98b4cb4fa9fa00d6bcb008eda31ecc` と一致した。稼働環境への配備は行っていない。
+
+- Web の型検査と試験コードの型検査が成功し、単体試験は **744件** 成功、スキップなし。
+- リンク、目次、部分参照、検索、健全性検査などの画面試験は **78件** 成功（Fjall 39件、PostgreSQL 39件）。
+- 追加の画面試験は Fjall 設定で **32件** 成功。下書き復元とタグ検索では、修正前の `9a6db68` から試験用の WASM 代替処理に `rangeBasis` がなく編集画面を読み込めなかった。`f5ab444` で[通信データの変換だけを差し替える](../../web/tests/e2e/reader-fixture.ts)ようにし、同じ製品ビルドを使用して再確認した。画面試験の計 **110件** に途中中断分や個別の再実行は含めていない。
+
+リポジトリのルートで実行する。試験専用の PostgreSQL 接続先を `SOUSARC_TEST_DATABASE_URL` に設定し、Chromium、Firefox、WebKit を用意する。
+
+```sh
+export SOUSARC_ROOT_DIR="$(mktemp -d)/build"
+cargo xtask dev-build --dest "$SOUSARC_ROOT_DIR"
+cargo xtask verify --dest "$SOUSARC_ROOT_DIR"
+npm --prefix web run typecheck:test
+(cd web && node --test --test-concurrency=3 tests/*.test.ts)
+npm --prefix web run test:e2e -- --fully-parallel --workers=4 \
+  link-guards.spec.ts link-picker.spec.ts reference-partial.spec.ts \
+  document-references.spec.ts reference-editor.spec.ts v7-editor.spec.ts:108
+npm --prefix web run test:e2e -- --project=fjall --workers=1 --timeout=65000 \
+  document-links.spec.ts editor-tag-search.spec.ts reader-actions.spec.ts \
+  link-window.spec.ts link-paste.spec.ts reference-lifecycle.spec.ts \
+  reference-picker.spec.ts reference-conflict.spec.ts
+```
+
+`graphify update .` 後に変更した Web の22ファイルすべてが地図に含まれ、参照先のない辺は0件。ルートの `Cargo.toml` は仮想ワークスペースのため、引き続きノードが抽出されない。画面でどの要素が開くかは上記の操作試験で確認した。
+
+<a id="reference-audit"></a>
+## 部分参照の再検査と配備（2026年12月21日）
+
+[操作ガイド](document-references.md) ・ [保存と照会の仕様](reference-v13.md) ・ [Orca の分担と取込版](orca.md#reference-audit)
+
+`300369d` から2巡に分けて調査した。親で修正前の失敗を確認した回帰試験は **22件**。各担当の18件に、親が追加した画面試験3件と改行の試験1件を合わせた数。途中で一度通った試験も、変更を統合してから再実行した。
+
+### 再現した問題と修正
+
+| 入力や操作 | 修正前に確認した現象 | 修正後の確認 |
+| --- | --- | --- |
+| Book 内に、展開後 16 MiB を超え、ほかから参照されない式を持つ文書を保存 | 一括検査で計算エラーを見落とし、未確認が2文書になった | [直接検査と依存先の制限を分離](../../crates/documents/src/api/reference_health/scan.rs#L141)。[同じ入力](../../crates/documents/src/api/reference_health/tests.rs#L584)で計算エラー1件、未確認1文書。別の Book からの展開には上限が残る |
+| 段落・通常セルの太字の途中に挿入、または輸出の端にある参照を変更 | プレビューで原文キーが重複したり、輸出範囲の端点を失ったりした | [挿入前の状態からプレビューを作成](../../web/src/editor/referenceActions.ts#L137)。確定後も両側の装飾と輸出範囲を保持。変更と削除を区別 |
+| 空のテキスト、ルビ、異なる改行を含む範囲を選択 | 「この行」が隣の行まで広がり、CRLF では抜粋と検索から次の行が消えた | [選択](../../web/src/references/rangeTarget.ts#L117)と[抜粋](../../crates/ssdf/src/document/resolution/snippet.rs#L455)で CR、LF、CRLF、行・段落区切りを照合。CRLF は改行保持の有無にかかわらず1文字分 |
+| 表の行や一部の列を抜粋 | 表示用のキーと原文のキーが一致すると循環扱いになった。9列目のエラーが出たり、別の段落が欠けたりした | [原文のキーで循環を判定](../../crates/ssdf/src/document/resolution/project.rs#L464)。[表示対象の行と列](../../crates/ssdf/src/document/resolution/snippet.rs#L19)を参照探索と表示で共用。表示する式が範囲外の入力を読む場合も確認 |
+| 輸出種別の変更、複数の入力の計算失敗 | 挿入できない種類に変更した先の依存文書まで取得し、異なる計算エラーが同じ理由になった | [挿入先と輸出の種類を照合](../../crates/ssdf/src/document/resolution.rs#L386)。[入力ごとに元のエラーを保持](../../crates/ssdf/src/document/resolution/inline.rs#L78) |
+| [版照合に HTTP 409 を返す](../../web/tests/e2e/reference-partial.spec.ts#L367) | 無関係な `6 * 7` まで計算エラーになった | [古い値を破棄して原文で再計算](../../web/src/functions/useFormulaResults.ts#L58)。独立した式は42を表示し、参照に依存する式は再取得後に73へ復帰。単一セルの試算では失敗を表示 |
+| [再起動後の閲覧](../../web/tests/e2e/reference-partial.spec.ts#L340)と[編集画面の参照タブ](../../web/tests/e2e/reference-partial.spec.ts#L386)から「元を開く」 | 折りたたみ内の元段落や通常セルが画面に入らなかった | [範囲の親キー](../../crates/ssdf/src/document/resolution/inline.rs#L284)を閲覧と[編集](../../web/src/editor/RichTextEditor.tsx#L170)で利用。セル全体は表、旧形式は節や表への移動を維持 |
+| 日本語の間に装飾した「24」を輸入、取消線のセルを連続挿入、色付き太字を出力 | Markdown や annotated で装飾記号が露出した | [記号が衝突する境界だけ既存の HTML 表現を使用](../../crates/ssdf/src/document/external/render.rs#L140)。[再描画した装飾、検索の挿入キーと出典](../../crates/ssdf/tests/linked_projection.rs#L242)を確認 |
+| 転送時に手元の原文を保持、または複製した文書を元の UUID に戻す | 同梱元で失効していた取寄が以前の原文に再接続した | [同梱元と反映予定の本文を照合](../../crates/documents/src/mutations/portable/preview/ranges.rs#L57)し、[該当する取寄だけを再選択に戻す](../../crates/ssdf/src/document.rs#L1109)。[置換・マージ・複製](../../crates/documents/src/tests_portable/body.rs#L501)でプレビューと保存結果が一致 |
+
+### コードと配備の照合
+
+- 統合版は `ba93ab7fd96523f6e920b6d64d1e473e757d3191`。`graphify update .` 後は12,726ノード、35,093辺。変更した Rust・TypeScript の30ファイルを収録し、基点に収録されていたファイルの欠落も、接続先のない辺も0件。ルートの仮想ワークスペース用 `Cargo.toml` は従来どおり0ノード。
+- `graphify explain 'prepareReference()'` と `graphify explain 'markdown_mark()'` は [プレビュー作成](../../web/src/editor/referenceActions.ts#L146)と [Markdown 描画](../../crates/ssdf/src/document/external/render.rs#L546)の呼出関係を EXTRACTED として示した。`prevent_revival()` から `parse_key()` への辺は INFERRED のため[呼出箇所](../../crates/documents/src/mutations/portable/preview/ranges.rs#L89)を照合した。画面からの移動はグラフだけで経路を確定できず、DOM と画面試験でも確認した。
+- 既存の `https://localhost:8443` は `253aa66` で、再起動だけでは参照元・健全性の QUERY がどちらも HTTP 405 のままだった。旧版、設定とデータを退避し、`xtask update` で原典・配信サーバーと Web を更新。初回は DB 比較コマンドの出力先指定漏れで旧版に復帰した。`pg_restore -f -` で比較し直し、再適用した。停止中の設定・鍵・データと PostgreSQL ダンプの内容は更新前後で一致した。
+- `xtask verify`、`xtask check startup`、`xtask preview start` と `restart` を実行。8443 と 9443 の両プロセスが入れ替わり、起動時と再起動後ともトップと認証設定は HTTP 200、未ログインの利用者情報・参照元・健全性は HTTP 401。ローカル CA で HTTPS を検証し、全143ファイル（32,018,987バイト）が配備物および独立ビルドと一致。WASM 2件は `application/wasm`。Chromium・Firefox・WebKit でログイン画面を確認した。
+- 既存の利用者データには試験文書を追加していない。ログイン後の操作は、8443 の署名済み配備物と公開検証鍵を[試験ごとの専用環境へコピー](../../web/tests/e2e/harness.ts#L40)し、別のユーザーとストレージで実施した。
+
+### 統合版の試験
+
+| 対象 | 成功 | 確認方法 |
+| --- | ---: | --- |
+| Rust ワークスペース | 898 | `cargo test --offline --locked --workspace --no-fail-fast -- --test-threads=1` |
+| PostgreSQL 専用 | 11 | 一時クラスタに試験ごとに空の DB を作成 |
+| 辞書・検索 | 3 | IPADIC と NEologd の実辞書。検索順位と応答時間の比較は release ビルド |
+| 画像ストレージ | 1 | ローカルの Moto で S3 互換ストレージに切り替え、原本の読み出しを確認 |
+| Web | 739 | `web` で `node --test --test-concurrency=1 tests/*.test.ts` |
+| ブラウザー内の検索 Worker | 1 | `node --test tests/book-search.browser.ts` |
+| 参照選択ダイアログ | 4 | `reference-picker.spec.ts`。ストレージ共通 |
+| Fjall | 68 | 部分参照17、文書転送9、参照・競合・外部取得など23、関数セル・表関数・貼り付け19 |
+| PostgreSQL | 68 | Fjall と同じ画面試験を専用の一時 DB で実行 |
+
+合計 **1,793件**。個別の再実行、子 Worktree での試験は加算していない。Rust の既定除外16件のうち15件を上表で個別実行し、残る1件は通知の再起動試験が起動する子プロセス用。画面試験のうち外部 API は [表関数の部分編集以降の4件](../../web/tests/e2e/external-api.spec.ts#L980)を選択し、REST と MCP の展開、出典と検索を確認した。
+
+件数の外で `cargo fmt --all --check`、`cargo check --offline --locked --workspace --all-targets --all-features`、同じ対象の Clippy と `wasm32-unknown-unknown` 向け SSDF の Clippy（ともに `-D warnings`）、SSDF の全機能試験201件、Web の本体とテストの型検査に合格した。`cargo xtask test-wasm` で Rust → WASM → ProseMirror → WASM の保存要求がバイト単位で一致した。
+
+1巡目の Fjall では、容量を超えた参照と小さな参照を同時に開く試験が、取得中のまま5秒の表示待ちを超えた。変更前の単独実行では2回とも成功した。[版照合の HTTP 200 を確認してから画面を検査](../../web/tests/e2e/document-references.spec.ts#L162)するように分け、2並列の再試験と両ストレージの統合試験で確認した。表示待ちの上限は変更していない。
+
+<a id="reference-v13"></a>
+## 部分参照、参照元と Book 一括検査（2026年12月21日）
+
+[操作ガイド](document-references.md) ・ [保存と照会の仕様](reference-v13.md) ・ [Orca の分担と統合順](orca.md#reference-v13)
+
+基点 `461a56a` から、C1・C2 と D1〜D4 を統合。試験用の専用ディレクトリで `cargo xtask dev-build` を実行し、`xtask verify` で両サーバー・Web の署名とビルド情報が `634e26b6da44c8ff8b552fa2de08554f9b006470` に揃うことを確認した。既存の配備先には適用していない。
+
+### 実際に確かめた動作
+
+- [段落と表で同じ合計を利用](reference-v13/reader.png)。入力を 24 から 25 に変更して保存し再取得すると、段落と通常セルの表示が 72 から 73 に変わり、隣の式の値も 73 から 74 に変わった。輸出を解除すると旧値は消え、同じ ID の復旧後に再計算できた。
+- [参照元](reference-v13/usages.png)では段落と通常セルへの挿入を「1文書・2か所」と数え、2番目の利用箇所を直接開けた。[健全性](reference-v13/health.png)では他から参照されていないゼロ除算も検出し、直接編集と再検査ができた。別文書での計算失敗では利用箇所と元の式の両方へ移動できる。
+- 行は列追加に追従し、矩形は実セルの順序と結合を維持する。[格子試験](../../crates/ssdf/src/document/grid_target/tests.rs)で範囲の内外への挿入と分割を検証。画面では[個別行スニペットの範囲拡大の確認](../../web/tests/e2e/reference-picker.spec.ts)と[元表で計算した結果の行・矩形の保存](../../web/tests/e2e/reference-partial.spec.ts)を確認した。
+- 本文の範囲は、端の外側の加筆を除外し、書記素・ルビ・画像を途中で切らない。取寄の照合が失敗したときは旧表示を消し、作者が再選択するまで確定できない。段落とセルの間の貼り付け、Undo・Redo、輸出の修復は[編集履歴の試験](../../web/tests/reference-roundtrip.test.ts)で確認した。
+- [展開検索から折りたたみ内の参照への移動](../../web/tests/e2e/reference-partial.spec.ts#L294)、[REST と MCP での Markdown・出典・検索結果](../../web/tests/e2e/external-api.spec.ts#L1151)、[文中取寄を含む Book の転送](../../web/tests/e2e/document-transfer.spec.ts#L448)を照合した。転送前に参照先の取得は発生せず、コピー後は新しい文書の照合値を使った。
+
+### 統合後の試験
+
+| 試験 | 成功 | 確認方法 |
+| --- | ---: | --- |
+| Rust ワークスペース | 885 | `cargo test --locked --offline --workspace --no-fail-fast -- --test-threads=1` |
+| PostgreSQL 専用の Rust 試験 | 11 | 既定で除外される試験のうち、個別の空の DB を用意して実行したもの |
+| Web | 733 | `web` で `node --test --test-concurrency=1 tests/*.test.ts` |
+| ブラウザー内での検索 Worker | 1 | `web` で `node --test tests/book-search.browser.ts` |
+| 参照選択ダイアログ | 4 | ブラウザー上の独立した画面試験。両ストレージに共通 |
+| Fjall | 59 | 部分参照と転送 17、参照・競合・外部取得など 23、関数セル・表関数・貼り付け 19 |
+| PostgreSQL | 59 | 同じシナリオを専用のローカル DB で検証 |
+
+合計 **1,752件**。再実行、画面記録用の実行、子担当の個別試験は重複計上していない。関連するブラウザー試験を選び、Rust の既定除外16件のうち実辞書3件と S3 互換ストレージ1件は実行していない。残る1件は再起動試験が起動する子プロセス用。並行試験中に Firefox の画像ビューアを開くボタンの表示待ちがタイムアウトしたため、Web 全体は直列で再検証した。並行していた画面試験のプロセスが途中終了したため、両構成で対象を3組に分けて実行し、PostgreSQL の参照・外部取得などの23件は最後に単一ワーカーで再実行した。
+
+件数の外で `cargo fmt --all --check`、全機能を有効にしたワークスペースと WASM の Clippy、SSDF の全機能試験191件、Web の本体とテストの型検査を通した。Rust → WASM → ProseMirror → WASM の往復で v13 の保存要求もバイト単位で一致した。コード地図は `5450285` で 12,687 ノード、34,958 辺。変更した Rust・TypeScript のソースと試験をすべて収録した。ルートの仮想ワークスペース用 `Cargo.toml` は基点と同じく抽出ノードが0件だった。
+
+<a id="table-function-review"></a>
+## 表関数の不具合調査と配備後の再検証（2026年12月21日）
+
+[操作と式の例](table-functions.md) ・ [実際の検索画面](table-functions/lookup.png) ・ [入港明細と13個の結果](table-functions/reader.png) ・ [並行作業の内訳](orca.md#table-function-review) ・ [初回実装時の試験](#table-functions)
+
+基点 `0a47581` に回帰試験だけを適用して、評価器5例、入力支援5例、保存3例の失敗を確認した。入力支援の親テストは重複計上していない。統合後には、再起動後の編集と修正前のアプリからの更新も試した。機能の修正とコード地図を含む `fceb38b` に続き、Web の配布ファイルを分割した `7aa64a13476d8a600c6120a5051cf3137f964735` を配備した。
+
+**2,247件成功、失敗0件**。初回実装時の結果、同じ試験の再実行、ビルドと下記の追加照合は合計に含めていない。
+
+| 試験 | 成功 | 範囲 |
+| --- | ---: | --- |
+| Rust ワークスペース | 827 | 全20パッケージ。既定で除外される16件は次の行と注記を参照 |
+| 環境を用意して追加した Rust 試験 | 15 | PostgreSQL の専用 DB で11件、ローカル S3 互換ストレージで1件、実辞書で3件（リリース版の順位・速度比較を含む） |
+| Web | 688 | Node の試験687件と、ブラウザー内の本番用検索 Worker の試験1件 |
+| Fjall でのブラウザー試験 | 359 | 全361件中、公開 CIMD の2件を除く。表関数8件を含む |
+| PostgreSQL でのブラウザー試験 | 358 | 全361件中、公開 CIMD の2件と Fjall 専用の1件を除く。表関数8件を含む |
+
+Rust の残り1件は[再起動試験の子プロセス](../../crates/documents/src/hooks/tests/process.rs#L66)として実行した。ブラウザー試験では外部公開する URL やトンネルを設けず、[公開 CIMD](../../web/tests/e2e/oauth-cimd.spec.ts#L11)を省いた。[文書リンクと鍵ファイル](../../web/tests/e2e/document-links.spec.ts#L192)は指定構成の Chromium と Fjall で成功した。配備試験で使う[模擬実行ファイル](../../web/tests/e2e/harness-layout.spec.ts#L51)の初期権限を明示し、`umask 077` と `022` の両方で各10件成功した。
+
+### Rust と Web の確認手順
+
+リポジトリ直下で実行した。既定で除外される PostgreSQL の Rust 試験には各々別の空の DB を渡した。
+
+```sh
+cargo fmt --all --check
+cargo check --locked --offline --workspace --all-targets --all-features
+cargo clippy --locked --offline --workspace --all-targets --all-features -- -D warnings
+cargo clippy --locked --offline -p sousarc-ssdf --target wasm32-unknown-unknown --lib --all-features -- -D warnings
+cargo test --locked --offline --workspace --no-fail-fast -- --test-threads=1
+cargo test --locked --offline --workspace --release --all-features --no-fail-fast -- --test-threads=1
+cargo test --locked --offline --release -p sousarc-ssdf --all-features --no-fail-fast -- --test-threads=1
+cargo xtask test-wasm
+npm --prefix web run typecheck:test
+(cd web && node --test --test-concurrency=4 tests/*.test.ts)
+(cd web && node --test tests/book-search.browser.ts)
+```
+
+全機能を有効にしたリリース構成でもワークスペースは827件成功、16件除外。配備ツールの試験でログに出る `error: test failure` は、[ビルド失敗時に前の配備を守れるか確認するための模擬コード](../../crates/xtask/src/distribution/plan.rs#L774)によるもの。この試験も両構成で成功した。SSDF 単体のリリース試験は156件成功。Rust → WASM → ProseMirror → WASM で保存要求のバイト列が一致した。`cargo metadata` と `cargo tree -e features` でワークスペース構成と配布版の依存を確認した。両環境の WASM で `evaluate_functions` と `preview_function` を確認し、`measure_functions` は計測用ビルドにだけ存在した。
+
+Web の配布ファイルを分割する前（`fceb38b`）は各構成3ワーカーで全件実行した。分割後（`7aa64a1`）の一括試験ではブラウザーと Rust のプロセスが途中終了したため、その記録を集計から外した。Rust は先頭から、ブラウザーは各構成を6組に分けて全件実行し直した。 両構成とも `--list` の361件と照合し、漏れ・重複は0件。分割前後で試験名と成否・除外の内訳は一致した。
+
+ブラウザー試験は[試験用サービスの準備](run.md#公開httpsのe2eを両方のdbで実行する)に従い、構成ごとに別のシェルで実行した。`project` に `fjall` または `postgresql` を、`SOUSARC_ROOT_DIR` にそれぞれの[配備済みルート](../../web/tests/e2e/harness.ts#L250)を指定した。出力先の `results` は試験専用の一時ディレクトリとする。
+
+```sh
+npm --prefix web run test:e2e -- --project="$project" --list
+for part in 1 2 3 4 5 6; do
+  npm --prefix web run test:e2e -- --project="$project" --workers=2 \
+    --shard="$part/6" --output "$results/$project-$part"
+done
+```
+
+### 再現した症状と修正
+
+| 症状 | 修正と確認方法 |
+| --- | --- |
+| 検索・集計が失敗した後、同じ参照先を深い位置から読むと、16段の上限より手前のエラーを返す場合がある | [依存先の深さ](../../crates/ssdf/src/document/formula.rs#L614)を失敗時も保持し、循環の再利用はそのループを抜けてから行う。[検索の失敗と循環の両端](../../crates/ssdf/tests/table_lookup.rs#L371)、[集計の失敗](../../crates/ssdf/tests/table_aggregate.rs#L311)を確認。 |
+| 同じ範囲の循環や深さ超過を繰り返すと、無関係な式まで処理上限に達する | [読んだ範囲と次に確認する実セル](../../crates/ssdf/src/document/formula/aggregate.rs#L55)を評価中だけ記録する。[同じエラーを399回](../../crates/ssdf/tests/table_aggregate.rs#L336)出しても最後の `1 + 2` は `3`。[集計の再入](../../crates/ssdf/src/document/formula/differential_tests.rs#L163)では先に読んだ部分の深さも検査する。 |
+| 表の切替で取り出し方・検索語の参照先・集計方法が消え、文字列の改行が空白になる。CRLF の後ろでは選択位置がずれる | [表に依存する位置だけを初期化](../../web/src/editor/FormulaPicker.tsx#L344)。文字列に[複数行の入力欄](../../web/src/editor/FormulaPicker.tsx#L153)を使い、[式の編集開始時](../../web/src/editor/FormulaDialog.tsx#L20)に改行を LF にそろえた。[5例の画面試験](../../web/tests/formula-picker.test.ts#L73)と実際に保存した式で照合した。 |
+| 初めて v12 を保存中に取り消し、保存が拒否されると、旧形式の下書きで競合先の式を消せる | 取り消した時点の版を端末の保留記録に残す。[拒否時](../../web/src/editor/session.ts#L715)はその版に戻し、[受理時](../../web/tests/editor-session.test.ts#L1558)は v12 を保つ。[再読込後に数字を再編集してから再試行](../../web/tests/e2e/table-functions.spec.ts#L109)しても、HTTP 409 後の上書きを防ぎ、最新版の 24 と合計 72 が残る。 |
+| 修正前のアプリで作った保留記録には元の版がなく、再送が拒否された後に新しい表関数が消える | [競合時の判定](../../web/src/editor/session.ts#L768)で編集開始時の版と双方の言語2の式を確認する。基点が v12 より前で、変更した本文に言語2がなく、最新版に言語2があるときは全文の適用を止める。[既存 v12 の編集とローカルの新しい式](../../web/tests/editor-session.test.ts#L1742)は適用できる。 |
+| 保存中に本文版だけを取り消すと、端末では保存予定の版が同じため、再読込後に取り消しが消える | [版の差だけでも保留記録を更新](../../web/src/editor/session.ts#L566)し、[取り消しとやり直しのたびに再読込](../../web/tests/editor-session.test.ts#L1753)して確認した。 |
+
+### HTTPS での操作と更新
+
+8443 は既存のサーバーが使用中だった。ループバック上に Fjall（`https://localhost:18443`）と PostgreSQL（`https://localhost:28443`）を分けた。原典サーバーとの通信に相互 TLS を使い、両方で `cargo xtask verify` と `cargo xtask check startup` を実行。検証用 CA のルート証明書を使って HTTPS のサーバー証明書を検証し、配信された各141ファイルと配備物の全バイトを照合した。2個の WASM の Content-Type は各環境で `application/wasm`。
+
+1. Chromium の仮想認証器でテストユーザーのパスキーを登録した。ログアウトと再ログインを経て、画面から WorkShop「灯台日誌」、Book「冬の港」、Page「入港記録と集計」を作った。「確認表」と「入港明細」を追加して一度 v10 で保存した。
+2. 「青波」「青波丸」「白帆」「かもめ」「千鳥」の個数を順に `12`、`8`、`未定`、`-2`、空欄とした。前方一致で「青波」を一意指定すると重複、結果列全体に自身を含めると循環で確定できない。完全一致、前方一致の先頭、未一致時の代替、6種の集計、横方向の検索、矩形、行、直前までの計13式を確定。保存本文は v12、各式は言語2だった。
+3. 青波の個数を `12` から `15` に変更すると、未保存の合計は 18 → 21、平均は 6 → 7、矩形合計は 20 → 23、直前までは 97 → 116。数値3件と空欄以外4件は変わらない。取り消し、やり直し、保存、再読込、閲覧、再ログインの各段階で全13件を照合した。
+4. 「白」と「帆」の間にセル内改行を入れ、検索語にも同じ改行を入力すると「未定」が返った。船名に「丸」を足すと、未一致時の代替「欠航」「未確認」が2行で表示された。保存された式の `\n`、プレビュー、閲覧画面で確認した。両構成の閲覧画面の画像も一致した。
+5. Fjall では基点で作成した文書を `cargo xtask update` で `a5cac5e` に更新し、同じユーザーで再ログインして保存本文と13件の表示を照合した。両構成を最終版に更新した際も、停止中に設定とデータディレクトリを比較し、PostgreSQL はデータのダンプも比較した。
+6. 別の一時環境で旧アプリの初回保存を中断し、取り消した下書きを残したまま Web 版を切り替えた。別の更新でサーバーに追加した式が `a5cac5e` では競合の適用と保存後に0個になった。最後に `0a47581` のサーバーを停止し、`cargo xtask update --release` で `7aa64a1` へ更新して再起動した。再送の HTTP 409 後、手元の値 16 を保って上書きを止め、最新版を選ぶとサーバーの本文が元のまま読めた。
+
+Fjall では途中で一度、検証用サーバーが終了してプレビューが「再計算できません」になった。両構成ともサーバーの起動からブラウザー操作後の HTTPS 応答確認までを一緒に管理してやり直し、全手順が成功した。検証後は一時サーバーと専用の PostgreSQL を停止し、テストユーザー、文書、証明書を含む検証用の一時環境を削除した。既存の 8443・9443 のプロセスは維持した。
+
+### Web 更新時の転送量
+
+機能修正後の初期 JavaScript が 500.95 kB になったため、[ビルド設定](../../web/bookSearch.vite.config.ts#L7)で React 関連のモジュールを分けた。500 kB の警告しきい値は維持した。分割前後のアプリをそれぞれ同一オリジンで続けて開き、Chromium、Firefox、WebKit のログイン画面で JavaScript の `transferSize` を合計した。3ブラウザーの結果が一致した。
+
+| 対象 | 分割前 | 分割後 |
+| --- | ---: | ---: |
+| キャッシュのない初回 | 501,252 バイト（1ファイル） | 501,583 バイト（3ファイル） |
+| 前の版のキャッシュが有効なまま更新 | 501,252 バイト | 282,454 バイト |
+
+分割後は初回に2リクエストと331バイトが増える。更新時の比較では、基点にも同じ分割を適用してから機能修正版を開いた。React と共通の実行コードのファイル名・内容が変わらず、両方とも転送量が0だった。分割を初めて導入する更新や、キャッシュが失効した場合は初回相当になる。どの構成でもログイン画面では文書エディターを読み込まなかった。
+
+### 計算結果とコード地図の照合
+
+- 配布用 WASM に対して、固定シード `0x57556191` で作った 180 個の 3 × 3 表に各80式を適用した。JavaScript で別に求めた14,400個の値との差は0件。さらに7,200個の変形入力のうち6,383個が構文エラーになった。通常入力から抽出した1,108式と解釈できた変形817式で、プレビューと確定評価の結果が一致した。
+- 計測用 WASM では、固定シード `0x07840256` で36セルの依存関係を2,000通り作り、正順・逆順・並べ替えの3通りで評価した。セル参照、検索、1セルの矩形集計を組み合わせ、独立した再帰計算・直接走査・索引利用の結果が全216,000件で一致した。正常値68,148件、循環90,633件、深さ超過9,864件、ゼロ除算47,355件。これらの一時検査は通常の試験数に含めない。
+- 検索対象にも式を置き、集計範囲が重なるときの評価順を追加で調べた。固定シード `0x34cc8902` で作った 6 × 6 の式と、ランダムな順にそれらを参照する36式を組み合わせ、1,200通りを縦方向・横方向で試した。独立計算・直接走査・索引利用は172,800件で一致した。正常値51,642件、循環97,141件、ゼロ除算16,662件、深さ超過5,992件、重複1,337件、未一致26件。
+- 両環境で配備した SSDF の WASM は同一だった（SHA-256 `c3a8ef2d5997d35ead7d76267ca82258fbd620e4498d9004eb188ab90700d5c1`）。そのファイルの `evaluate_functions` で直前の2組を再計算し、全388,800件の戻り値とエラー情報が計測用 WASM の結果と一致した。
+- [9条件の比較](table-function-cost.md#再現方法)も再実行した。Rust と WASM で同じ方式の結果と処理量が一致した。50行の末尾の検索と同じ列の集計を各400式で試すと、どちらも走査数が20,000から50になった。400行を1回だけ検索する条件では両方式とも400件を調べ、索引の構築時間が加わった。
+- Graphify 0.9.61 の `update`、`query`、`path`、`explain` と [graph.json](../../graphify-out/graph.json) を照合した。11,985ノード、32,829辺のうち `EXTRACTED` 31,141、`INFERRED` 1,688、`AMBIGUOUS` 0。ノード ID の重複・辺の参照先欠落は0件。
+- `EXTRACTED` の [式ダイアログ](../../web/src/editor/FormulaDialog.tsx#L7) → [入力支援](../../web/src/editor/FormulaPicker.tsx#L3) → [式の生成](../../web/src/functions/tableExpressions.ts) は import 関係。[通常評価](../../crates/ssdf/src/document/formula.rs#L163)と[プレビュー](../../crates/ssdf/src/document/formula.rs#L231)が同じ評価器を呼び、[競合判定](../../web/src/editor/session.ts#L777)が[言語別の式の有無](../../web/src/functions/values.ts#L24)を調べることをソースで確認した。
+- 変更した Rust・TypeScript 16ファイルは地図に含まれた。`7aa64a1` で再度 `graphify update .` を実行した。Vite 設定はファイルを示す1ノードのみで、ノードと辺に変更がなく地図の基点は `4753c5a` のまま。ルートの [Cargo.toml](../../Cargo.toml) は再抽出しても0ノード。CSS など54ファイルは分類対象外。[CSS](../../web/src/editor/formulaDialog.css)、[WASM の入口](../../crates/ssdf/src/wasm.rs#L177)、[エディターの復元](../../web/src/editor/DocumentEditor.tsx#L222)はソースと動作で確認した。
+
+<a id="table-functions"></a>
+## 表の検索と集計（2026年12月21日）
+
+[操作と式の例](table-functions.md) ・ [SSDF の版と格子の調査](../research/v02-to-v03/ssdf.md#表関数と表構造) ・ [並行作業と受入版](orca.md#table-functions) ・ [索引の比較](table-function-cost.md)
+
+本体と入力画面は `f278153`、Book 転送の試験は `efddaa3`、参照表示試験のキャッシュを分けた版は `977903c601a9cbc6b11fa5cfb187e2f2d5db8165`。テスト用のローカル環境を使い、以下の合計は **1,643件成功**。再試行、重複した部分試験、旧版調査、負荷計測とビルドは件数から除いた。
+
+| 範囲 | 成功 | 確認した内容 |
+| --- | ---: | --- |
+| Rust ワークスペース | 822 | SSDF、保存、転送、検索、外部編集、移行を含む。既定で除外される16件は次の行と注記を参照 |
+| 追加の Rust 試験 | 13 | 専用の一時 PostgreSQL で11件、実辞書で2件。PostgreSQL のストア契約には個別の空のデータベースを使用 |
+| Web 単体とブラウザー内の検索 Worker | 674 | 673件と本番ビルドの Worker 1件。[共通試料から式を生成](../../web/tests/table-expressions.test.ts#L26)し、旧下書きの復旧、競合、コピー、参照の破棄を含めて確認 |
+| ブラウザーの結合試験 | 134 | Fjall・PostgreSQL 各67件。各構成で表関数7、従来の関数とコピー11、文書参照19、Book などの転送8、外部 API 操作19、REST・MCP の取得・検索3。Chromium に加えて一部を Firefox・WebKit で実施 |
+
+既定で除外される試験のうち、ローカル S3 互換ストレージの切替、辞書の順位・速度比較、再起動試験から呼ぶ子プロセスの3件は単独実行していない。通常の並行実行時に `xtask` の試験用実行ファイルが使用中となり、ワークスペース全体を直列で再確認した。Web の参照表示と画像表示で初期描画の待機が切れたため、[参照表示の Vite キャッシュ](../../web/tests/reference-view.test.ts#L47)を分離した。標準の並行実行に加え、関係する3ファイルの同時実行40件も成功。Book 転送の試験では[参照元の取得応答](../../web/tests/e2e/document-transfer.spec.ts#L38)を待って文書キーと HTTP 状態を確認してから表示値を検査する。
+
+### 結果と境界
+
+- 使い方に載せた検索と集計の10例、および外部 API の式の例を、配布用の評価器と同じ WASM のプレビューに渡した。現在行の左側を表す範囲は `sum` の引数に使った。11例すべてで式言語2と期待した値が返り、計測用の関数が通常ビルドに含まれないことも確認した。
+- [共通の v12 文書](../../crates/ssdf/tests/fixtures/table-functions.json)には言語1と2が混在する。[式を含む本文](../../crates/ssdf/tests/table_functions.rs#L12)と[プレビュー](../../crates/ssdf/tests/wasm.cjs#L463)で、文字列中の関数名、未対応の言語版、未一致と一致先が空の場合、未使用の代替式、循環を区別した。`cargo xtask test-wasm` で Rust → WASM → ProseMirror → WASM の[保存要求のバイト一致](../../web/tests/editor-wire.ts#L31)を確認した。
+- [疎な格子の直接走査との照合](../../crates/ssdf/src/document/formula/differential_tests.rs#L88)で、4 × 5 の全150矩形を6種の集計で比較。検索は2方向・12語・完全一致と前方一致・先頭と一意・実行順を変えて3,936式を比較した。異なる検索語の結果や診断、出力量が一致した。
+- 独立レビューで、文字列を `.inner()` にした際のエスケープ後の出力が1 MiB を越える例と、同じ集計範囲のエラーが無関係な式の処理量を使い切る例を再現した。`6bb9bf0` で[表示用インライン列の実サイズ](../../crates/ssdf/tests/table_lookup.rs#L304)と[入力エラーを再利用するときの依存深度](../../crates/ssdf/tests/table_aggregate.rs#L272)を検査するよう修正した。
+- [下書きの別表と未一致](../../web/tests/e2e/table-functions.spec.ts#L44)、[検索語セルの変更](../../web/tests/e2e/table-functions.spec.ts#L200)、[挿入後の番号・見出し名・直前まで](../../web/tests/e2e/table-functions.spec.ts#L224)、[狭い画面での選択](../../web/tests/e2e/table-functions.spec.ts#L302)を確認。行・列を入れた後、番号は固定され、名前と現在位置による式は新しい格子を使った。
+- [v11 から v12 の表を輸入](../../crates/ssdf/src/document/resolution/tests.rs#L236)し、元文書の未輸出の入力表を使った計算結果を確認した。[転送後](../../web/tests/e2e/document-transfer.spec.ts#L378)、複製先だけで18を40に変えると、輸入結果は24、40、合計94に変わり、元の本文は維持された。別文書を式から指定する機能は[明示的な表の輸出に絞る試験](../../crates/ssdf/src/document/formula/exported_table_tests.rs#L53)まで。
+- [外部の部分編集](../../crates/documents/src/mutations/external_edit/tests.rs#L1497)で v12 へ昇版し、言語2の式を除いた後も本文版を保つ。[REST と MCP](../../web/tests/e2e/external-api.spec.ts#L980)では v11 での上書きを拒否し、展開結果の Markdown と「未登録」の検索位置が両経路で一致した。
+- Graphify 0.9.61 で再抽出し、追加した Rust・TypeScript の17ファイルを確認。ノードの参照先に欠落なし。ルート `Cargo.toml` は既存グラフと再実行の両方で0ノードだった。ワークスペース定義、SSDF の試料と OpenAPI の JSON、スタイルはソースと試験で確認した。
+
+### 実行手順
+
+下のブラウザー試験には専用の `SOUSARC_TEST_DATABASE_URL` と、インストール済みの3ブラウザーを使う。通常の単体試験とは別に、既定で除外される PostgreSQL 試験は使い捨ての `SOUSARC_TEST_POSTGRES_URL` で個別に、実辞書の試験は `SOUSARC_TEST_SEARCH_DICTIONARIES` と `SOUSARC_LINDERA_FIXTURES` を用意して実行した。
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked -p sousarc-ssdf --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --no-fail-fast -- --test-threads=1
+cargo xtask test-wasm
+npm --prefix web run typecheck:test
+npm --prefix web test
+d=$(mktemp -d)
+cargo xtask dev-build --dest "$d/staged"
+(cd web && node --test tests/book-search.browser.ts)
+export SOUSARC_ROOT_DIR="$d/staged"
+npm --prefix web run test:e2e -- --workers=3 \
+  table-functions.spec.ts function-cells.spec.ts function-clipboard.spec.ts document-references.spec.ts reference-conflict.spec.ts reference-editor.spec.ts reference-lifecycle.spec.ts
+npm --prefix web run test:e2e -- --workers=2 document-transfer.spec.ts external-api-options.spec.ts
+npm --prefix web run test:e2e -- --workers=2 external-api.spec.ts \
+  -g '表関数|展開指定でだけ|折りたたみの外'
+```
+
+<a id="reference-review"></a>
+## 文書参照のレビューと再検証（2026年12月21日）
+
+調査開始時点は `090637e`。修正後の製品コードは `aff1c0b`、コード地図を含めて両サーバーと Web をビルドした版は `907ed35`。[使い方](document-references.md) ・ [並行作業の記録](orca.md#reference-review) ・ [転送量と上限](reference-cost.md#レビュー後の再計測)
+
+### 発見した問題と対応
+
+| 問題と再現条件 | 修正と確認 |
+| --- | --- |
+| 同時編集で別の輸出の追加・改名が消える、または解除が取り消される | [輸出 ID ごとに三者比較](../../web/src/editor/session.ts#L158)し、異なる変更がぶつかった ID だけ選択を求める。[競合後に再保存・再読込](../../web/tests/e2e/reference-conflict.spec.ts#L59)して結果を確認。 |
+| 輸出のプレビューで、範囲外の表を使う式に「参照先の表がありません」と出る。節の中の輸入も見えない | [文書全体で評価して選択範囲だけを描く](../../web/src/reader/DocumentContent.tsx#L9)。[表の計算結果 49 と節内の輸入](../../web/tests/e2e/reference-editor.spec.ts#L84)を確認。 |
+| 変更ダイアログで閲覧を拒否されても、背後の参照に題名や本文が残る | [版の変更・閲覧拒否を同じ画面内で伝達](../../web/src/references/client.ts#L75)。[依存する表示と候補の破棄](../../web/tests/e2e/reference-lifecycle.spec.ts#L99)、後着応答の拒否、再取得を確認。 |
+| スニペットの検索語を 1 文字変更すると、原文の取得回数が増える | 同じ文書を選択中は Worker を保持する。[変換確定と行数変更](../../web/tests/e2e/reference-lifecycle.spec.ts#L114)では版を照合し、本文を取り直さない。 |
+| 多数の目次・抜粋で表示キー、見出し一覧や出典が出力量に入らない | [生成後のサイズで計量](../../crates/ssdf/src/document/resolution/project.rs#L553)。[16 MiB の上限](reference-cost.md#上限付近での確認)と、失敗した枝の後にも小さな参照を表示できることを確認。 |
+| A → B → C の参照で、C が B の見出しだけを抜粋しても循環と判定する | [本文をたどるかを区別](../../crates/ssdf/src/document/resolution.rs#L370)。[見出しは成功し、本文を再帰する枝は停止](../../crates/ssdf/src/document/resolution/tests.rs#L849)。 |
+| 同じ引用の入れ子でも WASM とサーバーで深さの判定が 1 段ずれる | ルート節直下を 1 段目にそろえ、[構造の深さ 48 で成功、49 で制限](../../crates/ssdf/src/document/resolution/tests.rs#L891)。 |
+| 展開検索で目次のためだけに 1 MiB 超の文書を取得し、利用側の一致を失う | [検索専用の出力指定](../../crates/documents/src/search/projection/bodies.rs#L181)で目次を探索から外す。[直下・入れ子とも取得 0 回、検索完了](../../crates/documents/src/tests_search_resolved.rs#L200)。 |
+| 関数セルが複製した画像の検索結果に、原文から取得できない表示用キーが入る | [検索位置と画像の出所を分離](../../crates/ssdf/src/document/resolution/project.rs#L49)。[検索結果のキーで原文のセルを取得](../../crates/documents/src/tests_search_resolved.rs#L313)できることを確認。 |
+| 展開した annotated で折りたたみ内の本文を省いても、出典・診断が残る | [出力条件を依存探索の前に指定](../../crates/content/src/external/resolution.rs#L14)。[REST・MCP で開閉の両条件](../../web/tests/e2e/external-api.spec.ts#L980)を比較した。 |
+| サーバー側の外部取得で、残量を超えた文書も転送してから破棄していた | [版と残量を指定する依存先専用の読み取り](../../crates/content/src/external/snapshot.rs#L145)を追加。[9 MiB の文書 4 件を含む試験](../../crates/content/src/external/tests/resolution/budget.rs#L89)で、キャッシュの有無によらず後続の小さな文書を取得できた。 |
+| ブラウザーの一括取得が 413 になると、小さな文書まで表示できない | [残量指定時は文書ごとに超過を返す](../../crates/documents/src/api/reference_sources.rs#L215)。[容量超過と閲覧拒否の区別](../../web/tests/e2e/reference-lifecycle.spec.ts#L87)と、[同じ要求の他の文書の表示](../../web/tests/e2e/document-references.spec.ts#L133)を確認。 |
+
+### 二冊の本で試す
+
+1. 「設定資料集」の「人物設定」に水先案内人の名前を記し、節を「案内人の紹介」として輸出する。「物語本編」の第一章に自文書の目次とその輸入を挿入する。
+2. 第二章に「港の地図帳」の目次、別の表を使って計算する点検表の取寄、見出し検索語「岬 白灯台」のスニペットを挿入する。灯油缶は 24 本、荷札は 49 枚。本文には参照の指定だけが残る。
+3. 原文の人名を一時的に変えて「再取得」を押す。第一章の保存内容は同一で、画面の名前が変わる。原文を戻してもう一度「再取得」を押す。目次・元文書・出典からの移動と挿入位置への復帰も確認する。
+4. 「物語本編」で「青葉」を部分一致で検索する。通常は 0 件、展開時は第一章だけ。「設定資料集」では原文の式 `12 * 2` が通常検索で、表示値 `24` が展開検索で見つかる。「物語本編」の `24` は展開時に第二章だけが該当する。
+5. REST と MCP で原文、展開した Markdown、出典と診断を伴う annotated を比較する。「物語本編」限定の読取権限では設定資料の本文・題名・識別子を出さない。確認用トークンを失効し、再要求が 401 になることを確かめる。
+
+### 統合後の確認
+
+| 対象 | 実行結果 |
+| --- | --- |
+| Rust | `cargo test --workspace --locked --offline --no-fail-fast` で 789 件成功。既定で除外される 16 件のうち、PostgreSQL 11 件、S3 互換ストレージ 1 件、実辞書 3 件を個別に実行して全件成功。残る [通知の子プロセス](../../crates/documents/src/hooks/tests/process.rs) は再起動試験から起動した。整形と全ターゲットの Clippy も成功。 |
+| Web・WASM | `npm --prefix web test` で 659 件成功。型検査と、実辞書の有無を変えた [Book 内検索](../../web/tests/book-search.browser.ts) も成功した。`cargo xtask test-wasm` で SSDF v11 の輸出・参照を含む Rust → WASM → ProseMirror → WASM の往復と保存要求のバイト一致を確認した。 |
+| ブラウザー | `npm --prefix web run test:e2e` を保存先ごとに 3 ワーカーで実行。PostgreSQL 348 件、Fjall は再試行を含め 349 件の成功を試験名で照合した。公開 URL が必要な [OAuth CIMD](../../web/tests/e2e/oauth-cimd.spec.ts#L11) 4 件と、[Fjall 専用の文書リンク試験](../../web/tests/e2e/document-links.spec.ts#L194)の PostgreSQL 側 1 件を除外した。 |
+| 配備用成果物 | 両サーバーと Web の署名・ハッシュ・権限、SSDF v11 の一致を確認した。原文の一括取得、版照合、REST の展開、展開検索を [同じデータで計測](reference-cost.md#レビュー後の再計測)した。 |
+| 二冊の本 | 上の手順を隔離した PostgreSQL と Chromium で実行。保存した鍵で再ログインし、本文の表示・再取得、通常検索と展開検索、REST と MCP の結果を照合した。幅 390px と 768px では目次・取寄した表・抜粋までスクロールし、参照タブからスニペットの条件変更、プレビューとキャンセルを確認した。 |
+
+Fjall の初回は [タグ付き Book の転送](../../web/tests/e2e/document-transfer.spec.ts#L206)で、転送先の作成画面が「処理中」のまま 5 秒を超えた。原因は特定できなかった。判定を変えずに単独で 3 回と、全件の再実行で成功した。再実行中にローカルの S3 互換サービスが停止し、[画像の登録試験](../../web/tests/e2e/images.spec.ts#L247) 1 件が失敗した。サービスと試験用バケットを作り直して同じ試験の成功を確認した。
+
+<a id="document-references"></a>
+## 文書参照・目次・スニペットと SSDF v11（2026年12月21日）
+
+製品コード `7c50be64d1c4b72966cb111a292863853524ea2c`、転送試験の追加 `86309c717272f7d18689290be975bd4634beb884`。[使い方と仕様](document-references.md) ・ [Orca 分担](orca.md#document-references) ・ [Rust・WASM・HTTPS の負荷](reference-cost.md)
+
+| 対象 | 確認したこと |
+| --- | --- |
+| [保存形式](../../crates/ssdf/src/document/v11_tests.rs)と[編集](../../web/tests/editor-references.test.ts#L50) | v9・v10 の読み取り、v11 の往復、永続キー・明示リンク・輸出の保持、上限、不正な参照、降版拒否。[保存中の取り消しと再送](../../web/tests/editor-session.test.ts#L1264)でも元の要求を維持した。 |
+| [共通の解決器](../../crates/ssdf/src/document/resolution/tests.rs#L50) | 同じ入力で表示用データとサーバー出力を照合。元の表の計算結果、画像の出所、同じ範囲の複数回利用、循環、上限、見出し経路、表と抜粋の省略を確認。長い経路が深さの上限に達しても短い経路では末尾まで読めた。 |
+| [参照タブ](../../web/tests/e2e/reference-editor.spec.ts#L54)と[閲覧画面](../../web/tests/e2e/document-references.spec.ts#L12) | 輸出の追加・変更・解除、輸入・取寄・目次・スニペットの挿入・再編集、キャンセル、取り消し、隣接する参照の選択、元文書の更新・再取得、削除後の同名再作成を確認した。Chromium、Firefox、WebKit で別文書の目次と出典をたどった。 |
+| [原文の取得](../../crates/documents/src/api/reference_sources/tests.rs#L224) | 同じ参照先の読み取りを集約。自文書の見出し変更時に外部取得は増えなかった。閲覧不能と削除は同じ応答。版・権限の変化を検知して古い取得結果を破棄した。 |
+| [転送](../../web/tests/e2e/document-transfer.spec.ts#L367) | Book を別 WorkShop に取り込んだ。プレビュー中の参照 API 呼び出しは 0 件。文書 ID をコピー先に付け替え、輸出 ID・本文キー・関数の式を維持し、取り込み後に新しい参照先から読み直した。 |
+| [検索](../../crates/documents/src/tests_search_resolved.rs#L59)・[REST と MCP](../../web/tests/e2e/external-api.spec.ts#L972) | 別の Book の語は明示展開時に利用側の節と挿入位置でヒットし、委任範囲外の語はヒットしなかった。関数セルは原文検索と表示値検索を区別。Markdown と annotated の本文・出典・診断、[元文書ごとの画像リンクと版の再照合](../../crates/content/src/external/tests/resolution.rs#L235)を確認した。 |
+
+### 実行結果
+
+- `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --offline --locked -- -D warnings` に成功。`cargo test --workspace --locked --offline --no-fail-fast` は **774 件成功**。途中の並列試験では一時実行ファイルの使用中エラーが出たため、`RUST_TEST_THREADS=3` で再実行した。既定の除外 16 件のうち PostgreSQL 11 件、ローカル S3 互換サーバー 1 件、実辞書 3 件を別途実行し、15 件すべて成功した。残る 1 件は[再起動試験から呼ばれる子プロセス](../../crates/documents/src/hooks/tests/process.rs#L17)。
+- `npm --prefix web run typecheck:test` と `npm --prefix web test` で **645 件成功**。Book 検索の Worker は IPADIC あり・なしの 2 条件でネイティブの結果と一致した。`cargo xtask test-wasm` で Rust → WASM → ProseMirror → WASM の往復と保存要求のバイト一致を確認した。
+- `cargo xtask dev-build --release` と `cargo xtask verify` で両サーバーと Web の署名および SSDF 対応版 11 を確認。旧形式の変換処理は必要な下書きの復旧時に読み込む。初期 JavaScript は 506.56 kB から 496.92 kB（gzip 155.81 kB）になった。[OpenAPI](external-api.openapi.json)の 54 スキーマと SSDF の入力例・拒否例を JSON Schema 2020-12 で検証した。
+- Playwright は release 版で、Fjall と PostgreSQL の各構成で 342 件を対象にした。追加の [Book 転送試験](../../web/tests/e2e/document-transfer.spec.ts#L367)を各構成で 1 件ずつ実行し、合計 **681 件成功、失敗 0 件**。ローカルの S3 互換サーバーを使う試験と、[32 MiB の画像 8 件で合計 256 MiB に達する試験](../../web/tests/e2e/image-api.spec.ts#L54)も含む。
+
+| 保存先 | 一式で成功 | 追加の転送試験で成功 | 成功の合計 | スキップ |
+| --- | ---: | ---: | ---: | ---: |
+| Fjall | 340 | 1 | **341** | 2 |
+| PostgreSQL | 339 | 1 | **340** | 3 |
+
+[公開 URL または一時トンネルが必要な OAuth CIMD 試験](../../web/tests/e2e/oauth-cimd.spec.ts#L11)を各構成で 2 件ずつスキップした。PostgreSQL の残り 1 件は [Chromium と Fjall 専用の文書リンク試験](../../web/tests/e2e/document-links.spec.ts#L194)で、Fjall では成功した。
+
+### コード地図
+
+Graphify 0.9.61 で転送試験まで含めて `graphify update .` を実行し、[レポート](../../graphify-out/GRAPH_REPORT.md#summary)とコードを照合した。11,604 ノード、31,801 辺（EXTRACTED 30,155、INFERRED 1,646、AMBIGUOUS 0）、374 コミュニティ。接続先が欠けた辺はない。変更前の `660cfc7` と比べてノードの出所が 36 ファイル増えた。ルートの [Cargo.toml](../../Cargo.toml#L1) は仮想ワークスペースのため抽出ノードが 0 件。CSS など分類外の 54 ファイルは地図から追えない。画面の動作は上記のブラウザー試験で確認した。
+
+<a id="function-cells"></a>
+## 関数セルと SSDF v10（2026年12月21日）
+
+統合コード `18e41af744536290dd43eee677668cb8a271a8ba`。[式の入力・保存形式](function-cells.md) ・ [Orca 分担](orca.md#function-cells)
+
+| 対象 | 確認したこと |
+| --- | --- |
+| [式の評価](../../crates/ssdf/tests/functions.rs) | 結合位置が列によって異なる500行の表で、修正前は413件の参照に成功。結合元を列範囲と行で索引化し、500件すべて成功した。幅1〜1,000列の結合も各座標を照合した。出力上限に達したときはプレビューと本文で同じエラーを示し、そのセルを参照する式にもエラーが伝わる。 |
+| [編集操作](../../web/tests/e2e/function-cells.spec.ts) | 同じ文書の別表をキーで参照し、表示名や ID の変更後も再計算できる。取り消しとやり直し、数値変換エラーの解消、画像・ルビ・リンクの表示、端末下書きの復元を確認した。 |
+| [移動と貼り付け](../../web/tests/e2e/function-clipboard.spec.ts) | 計算中でも同じ画面で表を移動すると式とキーを保つ。通常のコピーに式を含めない。URL の貼り付けで式が消えるときはメニューとキーボードの両方で確認する。 |
+| [文書の取り込み](../../crates/documents/src/tests_portable/body.rs) | v10 に v9 を上書きする要求を拒否する。タイトル・タグだけの更新では保存時の本文とリンクを保持し、新規追加・本文変更では v10 を使う。 |
+| Rust | `cargo test --locked --workspace --no-fail-fast` で721件成功、失敗0件、既定の除外16件。PostgreSQL 用11件、S3 互換ストレージ用1件、実辞書を使う3件を追加で実行し、15件成功。残る1件は[再起動試験](../../crates/documents/src/hooks/tests/process.rs)が子プロセスとして実行した。SSDF のリリース版92件、整形と全ターゲットの Clippy も成功した。 |
+| Web と WASM | `npm --prefix web test` で621件成功。型検査、リリースビルド、Book 内検索のブラウザー試験、署名と SSDF 対応版の照合も成功した。`cargo xtask test-wasm` で Rust → WASM → ProseMirror → WASM の往復と保存要求のバイト一致を確認した。縦横の結合位置を変えた32パターンで、別表の計算16,139件とプレビュー32件も照合した。 |
+| ブラウザー | `npm --prefix web run test:e2e` を構成ごとに2ワーカーで実行した。Fjall 327件、PostgreSQL 326件が成功し、失敗は0件。関数セルとクリップボードは両構成で各11件成功した。公開 URL が必要な OAuth CIMD 4件と Fjall 専用の文書リンク試験の PostgreSQL 側1件をスキップした。 |
+
+幅390pxの Chromium でも別表のセル選択、式の挿入、確定とキャンセルを確認した。4 KiB を超える式や循環参照は確定できず、式の前後の空白と改行は保存・再編集後も残った。
+
+並行実行で HTTPS の待受ポートが競合したため、[試験環境の初回起動](../../web/tests/e2e/harness.ts)で該当するエラーを検知した場合に限り、環境を作り直す。配信サーバーと権威サーバーのポートを順に使用中にした試験では3回目で起動した。終了後に試験用スキーマが残らないことと、[その他の起動エラーで再試行しないこと](../../web/tests/harness-start.test.ts)も確認した。
+
+### ローカルでの再起動と転送
+
+`https://localhost:8443` と専用の PostgreSQL 18 を使った。Chromium の仮想認証器で試験用利用者を登録し、v9 で作成した Page を v10 対応版で開いた。タイトルだけを保存した時点では v9 の本文と一致した。
+
+1. 「単価表」に紅茶240、珈琲350を入れた。「注文表」の単価列は別表の「単価」を見出し名で参照し、数量列は3、2とした。金額列の式 `cell_offset(0, -2).number() * cell_offset(0, -1).number()` は720、700を返した。保存後の4つの関数セルにはキー、型、式だけがあった。
+2. 紅茶の単価を「確認中」にすると、紅茶の単価と金額だけがエラーになった。250に直し、端末の下書きから復元して保存した。サーバーを再起動して再ログインすると750、700を表示し、同じ式を再編集できた。
+3. v9 のファイルでは「アップロード側を採用」が無効になり、API でも HTTP 400 を確認した。「別名で追加」では元の文書を保持したまま v10 のページができた。v10 のファイルを別アカウントに取り込み、注文表を単価表より前にドラッグして保存した。再読込後に紅茶を300に変えると金額は900になった。
+
 <a id="document-transfer"></a>
 ## 文書のダウンロード・アップロード（2026年12月20日）
 

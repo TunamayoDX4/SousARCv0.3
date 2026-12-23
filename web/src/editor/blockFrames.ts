@@ -1,9 +1,11 @@
+import { isRegion, ownsOutput } from './functionRegion.ts'
 import { closeHistory } from 'prosemirror-history'
 import { Slice, type Node as PMNode, type NodeType, type ResolvedPos } from 'prosemirror-model'
 import { Plugin, PluginKey, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
 import { ReplaceAroundStep } from 'prosemirror-transform'
 import { Decoration, DecorationSet, type EditorView, type NodeViewConstructor } from 'prosemirror-view'
 import { readAnchor } from '../reader/documentLink.ts'
+import type { AnchorRequest } from '../reader/tabs.ts'
 import { boxLabels } from '../reader/types.ts'
 import { afterBlock } from './blockPosition.ts'
 import { validLabel, type FrameOptions } from './formatTypes.ts'
@@ -260,21 +262,30 @@ export function atFoldedHeadingEnd(state: EditorState) {
     frameKey.getState(state)?.closed.has(cursor.before(-1)) === true
 }
 
-export function revealEditorAnchor(view: EditorView, anchor: string, bodySearch = false): void {
+function matchesAnchor(node: PMNode, anchor: string, kind: AnchorRequest['target']) {
+  const type = node.type.name
+  if (kind === 'source' && (ownsOutput(node, anchor) || (isRegion(node) && node.attrs.key === anchor))) return true
+  if (kind === 'insertion') {
+    return (type === 'block_reference' || type === 'inline_reference') && node.attrs.key === anchor
+  }
+  if (isSection(node) || type === 'table') return node.attrs.anchor === anchor
+  return kind === 'source' && ['paragraph', 'table_header', 'table_cell'].includes(type) && node.attrs.key === anchor
+}
+
+export function revealEditorAnchor(view: EditorView, anchor: string, bodySearch = false, kind?: AnchorRequest['target']) {
   if (!readAnchor('#' + anchor) || view.isDestroyed) return
   const { state } = view
   const folded = frameKey.getState(state)?.closed
-  if (!folded?.size) return
   let target: number | undefined
   state.doc.descendants((node, pos) => {
     if (target !== undefined) return false
-    if ((isSection(node) || node.type.name === 'table') && node.attrs.anchor === anchor) {
+    if (matchesAnchor(node, anchor, kind)) {
       target = pos
       return false
     }
-    return !node.isTextblock && node.type.name !== 'table'
+    return true
   })
-  if (target === undefined) return
+  if (target === undefined || !folded?.size) return target
   const $pos = state.doc.resolve(target)
   const closed = new Set(folded)
   for (let depth = 1; depth <= $pos.depth; depth++) closed.delete($pos.before(depth))
@@ -291,4 +302,5 @@ export function revealEditorAnchor(view: EditorView, anchor: string, bodySearch 
     }
   }
   if (closed.size !== folded.size) view.dispatch(state.tr.setMeta(frameKey, closed).setMeta('addToHistory', false))
+  return target
 }

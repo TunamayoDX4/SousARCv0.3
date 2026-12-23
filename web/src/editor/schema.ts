@@ -1,4 +1,4 @@
-import { Schema, type DOMOutputSpec, type Mark, type MarkSpec, type NodeSpec } from 'prosemirror-model'
+import { Schema, type DOMOutputSpec, type Mark, type MarkSpec, type Node as PMNode, type NodeSpec } from 'prosemirror-model'
 import { encodeBase64Url } from '../auth/encoding.ts'
 import { parseSpans, tableDOMAttrs, tableDOMContent } from './tableDOM.ts'
 import { frameSpecs } from './frameSpecs.ts'
@@ -6,6 +6,7 @@ import { formatSpecs } from './inlineSpecs.ts'
 import { documentLink } from '../reader/documentLink.ts'
 import { imageSpec, readImageSettings } from './imageBlock.ts'
 import { parseClipboardImage } from './imageSettings.ts'
+import { clipboardReference } from './referenceSpec.ts'
 
 export type BlockEndCursor =
   | { enabled: true }
@@ -84,9 +85,9 @@ function wrapper(tag: keyof typeof wrapperSelectors): MarkSpec {
 
 export const schema = new Schema({
   nodes: {
-    doc: { content: 'root_section', attrs: { version: { default: 9 }, metadata: { default: null } } },
+    doc: { content: 'root_section', attrs: { version: { default: 10 }, metadata: { default: null } } },
     paragraph: {
-      group: 'block', attrs: keyed, content: 'inline*', createGapCursor: true,
+      group: 'block', attrs: keyed, content: '(inline | inline_function)*', createGapCursor: true,
       blockEndCursor: { enabled: false, fallback: 'textEnd' },
       parseDOM: [{ tag: 'p' }], toDOM: () => ['p', 0],
     },
@@ -113,7 +114,13 @@ export const schema = new Schema({
     caption: { content: 'text*', marks: '', parseDOM: [{ tag: 'caption' }], toDOM: () => ['caption', 0] },
     table_head: { ...rowGroup, parseDOM: [{ tag: 'thead' }], toDOM: () => ['thead', 0] },
     table_body: { ...rowGroup, parseDOM: [{ tag: 'tbody' }], toDOM: () => ['tbody', 0] },
-    table_row: { attrs: keyed, content: '(table_cell | table_header)*', parseDOM: [{ tag: 'tr' }], toDOM: () => ['tr', 0] },
+    table_row: { attrs: keyed, content: '(table_cell | table_header | function_cell)*', parseDOM: [{ tag: 'tr' }], toDOM: () => ['tr', 0] },
+    // The only child is a selection target. The result is rendered outside the editable tree.
+    // No parseDOM rule can turn clipboard HTML into an executable expression.
+    function_cell: { attrs: { key, ...spans, formula: {} }, content: 'function_value', marks: '', isolating: true,
+      toDOM: node => ['td', { ...domSpans(node.attrs), class: 'function-cell' }, 0] },
+    function_value: { inline: true, atom: true, selectable: true,
+      toDOM: () => ['span', { class: 'function-value', contenteditable: 'false' }] },
     table_cell: { ...cell, parseDOM: [{ tag: 'td', getAttrs: parseSpans }], toDOM: node => ['td', domSpans(node.attrs), 0] },
     table_header: { ...cell, attrs: { key, ...spans, scope: { default: 'row' } },
       parseDOM: [{ tag: 'th', getAttrs: dom => ({ ...parseSpans(dom), scope: dom.closest('thead') ? 'col' : 'row' }) }],
@@ -123,10 +130,29 @@ export const schema = new Schema({
       blockEndCursor: { enabled: true },
       parseDOM: [{ tag: 'pre', preserveWhitespace: 'full', getAttrs: dom => ({ language: dom.dataset.language ?? 'markdown' }) }],
       toDOM: node => ['pre', { 'data-language': node.attrs.language }, ['code', 0]] },
+    // A clipboard fragment has neither a parse rule nor a source identifier.
+    inline_function: {
+      attrs: { key, name: key, outputs: {} }, inline: true, atom: true, selectable: true,
+      toDOM: () => ['span', { contenteditable: 'false' }, '［関数］'], leafText: () => '［関数］',
+    },
+    block_function: {
+      attrs: { key, name: key, outputs: {} }, group: 'block', atom: true, selectable: true,
+      blockEndCursor: { enabled: true }, createGapCursor: true,
+      toDOM: () => ['div', { contenteditable: 'false' }, '［関数］'], leafText: () => '［関数］',
+    },
+    block_reference: { group: 'block', attrs: { key, ref: {} }, atom: true, selectable: true,
+      blockEndCursor: { enabled: true }, createGapCursor: true,
+      toDOM: () => ['div', { contenteditable: 'false' }, '［参照］'], leafText: () => '［参照］' },
     horizontal_rule: { attrs: keyed, group: 'block', selectable: true, leafText: () => '---',
       blockEndCursor: { enabled: true },
       parseDOM: [{ tag: 'hr' }], toDOM: () => ['hr'] },
     image: imageSpec,
+    inline_reference: {
+      attrs: { key, ref: {} }, inline: true, group: 'inline', atom: true, selectable: true,
+      parseDOM: [{ tag: 'span[data-ssdf-reference]', getAttrs: dom => clipboardReference(dom.dataset.ssdfReference) }],
+      toDOM: node => ['span', { 'data-ssdf-reference': JSON.stringify(node.attrs.ref), contenteditable: 'false' }, '［参照］'],
+      leafText: () => '［参照］',
+    },
     inline_image: {
       attrs: imageSpec.attrs, leafText: imageSpec.leafText,
       inline: true, group: 'inline', atom: true, selectable: true,
@@ -155,6 +181,11 @@ export const schema = new Schema({
       toDOM: (mark): DOMOutputSpec => ['span', { 'data-ssdf-text': mark.attrs.key }, 0] },
   },
 })
+
+/** SSDF leaves that interrupt every text wrapper, including ruby and links. */
+export function unmarkedInline(node: PMNode) {
+  return node.type === schema.nodes.inline_image || node.type === schema.nodes.inline_reference || node.type === schema.nodes.inline_function
+}
 
 export function wrappers(marks: readonly Mark[]) {
   return marks.filter(mark => 'depth' in mark.attrs)

@@ -48,7 +48,7 @@ function Address({ breadcrumbs, onOpen }: {
   </>
 }
 
-export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreateChild, onUpdate, collectionSwitch }: {
+export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreateChild, onUpdate, collectionSwitch, onHealth }: {
   entry: Entry
   info: DocumentHeader | null
   failed: boolean
@@ -57,6 +57,7 @@ export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreat
   onCreateChild: (entry: Entry, trigger: HTMLButtonElement) => void
   onUpdate: (entry: Entry) => void
   collectionSwitch: ReactNode
+  onHealth?: () => void
 }) {
   const isDocument = entry.kind !== 'tag'
   const actions = headerActions(info, onCreateChild, onUpdate)
@@ -69,6 +70,7 @@ export function DocumentViewHeader({ entry, info, failed, retry, onOpen, onCreat
         <span className="reader-document-kind">{kindLabel(entry)}</span>
         <div className="reader-document-actions">
           {collectionSwitch}
+          {entry.kind === 'book' && onHealth && <button type="button" disabled={!info} aria-haspopup="dialog" onClick={onHealth}>参照の健全性</button>}
           <button type="button" data-reader-menu aria-label="文書のメニュー" aria-haspopup="menu" title="文書のメニュー">⋯</button>
           {isDocument && <button type="button" data-create-child disabled={!actions.createChild}
             onClick={event => actions.createChild?.(event.currentTarget)}>子ページ作成</button>}

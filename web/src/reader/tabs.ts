@@ -1,5 +1,7 @@
 import { paneFor, panes, removeFromLayout, replaceNode, type Layout, type Pane } from './layout.ts'
 import { defaultCollectionDisplay, readCollectionDisplay, validCollectionDisplay, type CollectionDisplay } from './collectionSettings.ts'
+import type { InspectionLocation } from '../references/inspection.ts'
+import type { ReferenceNavigation } from './documentLink.ts'
 import type { EditorTarget, Entry, Tree, Workshop } from './types.ts'
 import { validDraft, validSearch, type Search, type SearchDraft } from './searchSettings.ts'
 
@@ -7,7 +9,12 @@ export type { Search } from './searchSettings.ts'
 type DocumentRef = { key: string; globalTag?: string }
 export type CollectionOrigin = 'header' | 'footer'
 type CollectionView = { open: boolean; top: number; origin: CollectionOrigin }
-export type AnchorRequest = { anchor: string; bodySearch?: true }
+export type AnchorRequest = {
+  anchor: string
+  target?: ReferenceNavigation['target']
+  bodySearch?: true
+  inspection?: Pick<InspectionLocation, 'key' | 'kind' | 'revision'>
+}
 export type ReaderTab = {
   id: number
   workshop: string | null
@@ -15,6 +22,7 @@ export type ReaderTab = {
   // 旧形式のスナップショットには、スクロール量の代わりに節アンカーが入っていることがある。
   position: number | string
   anchorRequest?: AnchorRequest
+  referenceReturn?: { key: string; anchor: string }
   search: Search | null
   searchDraft?: SearchDraft
   searchTop: number
@@ -85,6 +93,9 @@ export function updateTab(state: Tabs, id: number, patch: Partial<ReaderTab>): T
   return { ...state, tabs: state.tabs.map(tab => {
     if (tab.id !== id) return tab
     const next = { ...tab, ...patch }
+    if (next.referenceReturn === tab.referenceReturn && (next.selection !== tab.selection || next.editor || next.showingSearch)) {
+      delete next.referenceReturn
+    }
     if (!next.anchorRequest || (next.anchorRequest === tab.anchorRequest && (
       next.showingSearch || next.collectionView?.open || next.editor?.sessionId !== tab.editor?.sessionId
       || (!next.editor && next.selection !== tab.selection)
@@ -107,11 +118,9 @@ function editingDocument(state: Tabs, key: string) {
   return state.tabs.find(tab => tab.editor?.mode === 'update' && tab.editor.entry.key === key)
 }
 
-function openEditedDocument(state: Tabs, editor: ReaderTab, anchor: string | null, bodySearch = false) {
+function openEditedDocument(state: Tabs, editor: ReaderTab, anchorRequest?: AnchorRequest) {
   const next = selectTab(state, editor.id)
-  return anchor === null && !editor.anchorRequest ? next : updateTab(next, editor.id, {
-    anchorRequest: anchor === null ? undefined : { anchor, ...(bodySearch && { bodySearch: true }) },
-  })
+  return !anchorRequest && !editor.anchorRequest ? next : updateTab(next, editor.id, { anchorRequest })
 }
 
 export function beginEditing(state: Tabs, sourceId: number, editor: EditorTarget): Tabs {
@@ -159,23 +168,42 @@ export function readingTab(state: Tabs, sourceId: number, workshop: string | nul
 }
 
 export function openEntryTab(state: Tabs, sourceId: number, entry: Entry, workshop: string | null,
-  anchor: string | null, bodySearch = false): Tabs {
+  anchor: string | null, bodySearch = false, navigation?: ReferenceNavigation): Tabs {
   const source = state.tabs.find(tab => tab.id === sourceId)
   if (!source) return state
+  const anchorRequest: AnchorRequest | undefined = anchor === null ? undefined : {
+    anchor, ...(bodySearch && { bodySearch: true }), ...(navigation?.target && { target: navigation.target }),
+  }
   const editor = editingDocument(state, entry.key)
-  if (editor) return openEditedDocument(state, editor, anchor, bodySearch)
+  if (editor) return openEditedDocument(state, editor, anchorRequest)
   const next = readingTab(state, sourceId, workshop)
   const sameDocument = !source.editor && source.selection !== 'first' && source.selection?.key === entry.key
   return updateTab(next, next.active, { selection: reference(entry), workshop: entry.workshop ?? workshop,
+    referenceReturn: navigation?.returnTo && !source.editor && source.selection && source.selection !== 'first'
+      ? { key: source.selection.key, anchor: navigation.returnTo } : undefined,
     position: anchor !== null && sameDocument ? source.position : 0,
-    anchorRequest: anchor === null ? undefined : { anchor, ...(bodySearch && { bodySearch: true }) },
+    anchorRequest,
     showingSearch: false, collectionView: null, tags: entry.kind === 'tag' && source.tags })
+}
+
+// Inspection keeps the launching Book or document tab available for a later recheck.
+export function openInspectionTab(state: Tabs, sourceId: number, entry: Entry,
+  location: InspectionLocation, editor?: EditorTarget): Tabs {
+  if (!state.tabs.some(tab => tab.id === sourceId) || entry.key !== location.document) return state
+  const { anchor, key, revision, kind } = location
+  const anchorRequest: AnchorRequest = { anchor, inspection: { key, revision, kind } }
+  if (editor) {
+    const existing = editingDocument(state, entry.key)
+    if (existing) return updateTab(selectTab(state, existing.id), existing.id, { anchorRequest })
+  }
+  const next = addTab(state, entry.workshop, sourceId)
+  return updateTab(next, next.active, { selection: reference(entry), anchorRequest, editor })
 }
 
 export function openAddressTab(state: Tabs, entry: Entry, anchor: string | null = null): Tabs {
   const editor = editingDocument(state, entry.key)
-  if (editor) return openEditedDocument(state, editor, anchor)
   const anchorRequest = anchor === null ? undefined : { anchor }
+  if (editor) return openEditedDocument(state, editor, anchorRequest)
   const opened = state.tabs.find(tab => !tab.editor && tab.id === state.active && typeof tab.selection === 'object'
     && tab.selection?.key === entry.key)
     ?? state.tabs.find(tab => !tab.editor && typeof tab.selection === 'object' && tab.selection?.key === entry.key)
@@ -316,7 +344,7 @@ export function restoreTabs(owner: string): Tabs {
       if (new Set(sessions).size !== sessions.length) return initialTabs(display)
       const layout = current === null ? { kind: 'pane', id: 1, tabs: ids, active: saved.active } satisfies Pane : saved.layout
       if (validLayout(layout, new Set(ids), saved.active)) {
-        const tabs = saved.tabs.map(({ anchorRequest: _request, ...tab }) => ({
+        const tabs = saved.tabs.map(({ anchorRequest: _request, referenceReturn: _return, ...tab }) => ({
           ...tab, collectionDisplay: tab.collectionDisplay ?? display ?? defaultCollectionDisplay,
         }))
         return { ...(display && { collectionDefaults: display }), active: saved.active, tabs, layout }
@@ -330,7 +358,7 @@ export function saveTabs(owner: string, state: Tabs) {
   // ログアウト後に届く pagehide で、破棄した記録を書き戻さない。
   if (owner !== writingOwner) return false
   try {
-    const tabs = state.tabs.map(({ anchorRequest: _request, ...tab }) => tab)
+    const tabs = state.tabs.map(({ anchorRequest: _request, referenceReturn: _return, ...tab }) => tab)
     sessionStorage.setItem(storageKey, JSON.stringify({ owner, ...state, tabs }))
     sessionStorage.removeItem(legacyKey)
     return true

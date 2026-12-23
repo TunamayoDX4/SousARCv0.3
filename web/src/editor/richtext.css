@@ -198,3 +198,40 @@
   top: .15rem;
   border-top: 2px solid currentColor;
 }
+
+.richtext-command-strip > [role="tabpanel"]:not([hidden]):has(.richtext-toolbar-empty) {
+  display: flex;
+  align-items: center;
+}
+.richtext-toolbar-empty { font-size: .85rem; }
+.richtext-body td.function-cell { cursor: default; }
+.richtext-body .function-value { white-space: pre-wrap; overflow-wrap: anywhere; }
+.richtext-body .function-value::before {
+  content: 'ƒx';
+  display: inline-block;
+  padding: 0 .28rem;
+  margin-inline-end: .35rem;
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 10%, var(--surface));
+  border-radius: .2rem;
+  font: italic 600 .75rem/1.5 system-ui, sans-serif;
+  vertical-align: .07rem;
+}
+.richtext-body .function-value.ProseMirror-selectednode { outline: 2px solid var(--focus); }
+.richtext-body .function-value * { pointer-events: none; }
+.richtext-body .body-function > [data-output-key] { pointer-events: auto; }
+.richtext-body div.body-function > [data-output-key]:hover {
+  background: color-mix(in srgb, var(--green) 9%, transparent);
+}
+.richtext-body .body-function {
+  cursor: pointer;
+  border-radius: .23rem;
+  background: color-mix(in srgb, var(--green) 6%, transparent);
+}
+.richtext-body div.body-function {
+  margin-block: .6rem;
+  padding: .45rem .7rem;
+  border-inline-start: .2rem solid var(--green);
+}
+.richtext-body div.body-function::before { float: inline-end; }
+.richtext-body div.body-function p { margin-block: .2rem; }

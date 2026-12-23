@@ -93,6 +93,10 @@
 .transfer-content > p { margin: 0.35rem 0; }
 .transfer-content .reader-content { margin-top: 0.55rem; }
 .transfer-content .reader-heading { font-size: 1.05rem; }
+.transfer-formula, .transfer-formula code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.transfer-formula button { border: 0; padding: 0; background: transparent; color: var(--focus); text-decoration: underline; }
+.transfer-input code { display: block; }
+.transfer-input { display: block; background: var(--frame); padding: 0.3rem; }
 .transfer-image { background: var(--frame); padding: 0.1rem 0.3rem; }
 .transfer-link { color: var(--focus); }
 @media (max-width: 48rem) {

@@ -47,8 +47,12 @@ pub(super) fn document_query(
     "section" => Projection::Section(query(uri)?),
     _ => return Err(Failure::missing()),
   };
-  if annotated::validate(&projection, true)? {
+  if matches!(
+    projection,
+    Projection::Export(_) | Projection::Section(_)
+  ) {
     browsing::validate_query(uri)?;
+    annotated::validate(&projection, true)?;
   }
   Ok(DocumentRead::Project(projection))
 }
@@ -92,6 +96,7 @@ struct Target {
 }
 
 enum Operation {
+  Batch(batch::Selection),
   Locate(Locator),
   Search {
     body: axum::body::Bytes,
@@ -122,7 +127,7 @@ fn take<T: DeserializeOwned>(
   args.remove(key).map(typed).transpose()
 }
 
-fn handle_id(value: &str) -> bool {
+pub(super) fn handle_id(value: &str) -> bool {
   value.len() == 11
     && value.bytes().all(|b| {
       b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
@@ -137,6 +142,14 @@ impl Operation {
   ) -> RpcResult<Self> {
     if name == "resolve_document" {
       return Ok(Self::Locate(typed(Value::Object(args))?));
+    }
+    if name == "get_documents" {
+      let selection: batch::Selection =
+        typed(Value::Object(args))?;
+      selection
+        .validate()
+        .map_err(|_| RpcError::INVALID_PARAMS)?;
+      return Ok(Self::Batch(selection));
     }
     let session = take::<String>(&mut args, "session_code")?;
     match name {
@@ -235,9 +248,11 @@ impl Operation {
       "list_nodes" => DocumentRead::Project(Projection::Nodes(
         typed(Value::Object(args))?,
       )),
-      "get_section" => DocumentRead::Project(
-        Projection::Section(typed(Value::Object(args))?),
-      ),
+      "get_section" => {
+        let mut q: SectionQuery = typed(Value::Object(args))?;
+        q.format.get_or_insert_with(|| "markdown".into());
+        DocumentRead::Project(Projection::Section(q))
+      }
       "get_document" => {
         let q: ExportQuery = typed(Value::Object(args))?;
         if !matches!(
@@ -275,6 +290,9 @@ impl Operation {
 
   async fn run(self, call: &Call) -> Result<Response> {
     match self {
+      Self::Batch(selection) => {
+        batch::run(call, selection).await
+      }
       Self::Locate(locator) => {
         resolve_handle(call, &locator).await
       }
@@ -337,12 +355,34 @@ impl Operation {
 pub(crate) struct McpGrant(pub(super) Call);
 
 impl McpGrant {
+  pub(crate) fn batch_export(&self) -> bool {
+    self.0.principal.batch_export && self.0.principal.read
+  }
+
+  pub(crate) async fn finish_batch(
+    &self,
+    batch: PendingBatch,
+  ) -> Result<()> {
+    batch.finish(&self.0).await
+  }
+
   pub(crate) async fn finish_read(
     &self,
-    pending: super::PendingSessionRead,
+    read: Option<PendingRead>,
+    pending: Option<super::PendingSessionRead>,
   ) -> Result<()> {
-    browsing::finish(&self.0, &pending.code, pending.revision)
-      .await
+    if let Some(read) = read {
+      read.finish(&self.0).await?;
+    }
+    if let Some(pending) = pending {
+      browsing::finish(
+        &self.0,
+        &pending.code,
+        pending.revision,
+      )
+      .await?;
+    }
+    Ok(())
   }
 
   pub(crate) fn sessions(&self) -> bool {

@@ -348,7 +348,7 @@ fn issue_pair(
   let mut response = json!({
     "access_token":access, "token_type":"Bearer",
     "expires_in":grant.access_expires.saturating_sub(time),
-    "scope":grant.scopes.names(),
+    "scope":grant.scopes.names().collect::<Vec<_>>().join(" "),
   });
   if let Some(family) = family {
     let refresh =
@@ -442,6 +442,7 @@ async fn rotate(
       if (requested.read && !next.scopes.read)
         || (requested.write && !next.scopes.write)
         || (requested.images && !next.scopes.images)
+        || (requested.batch_export && !next.scopes.batch_export)
       {
         return Err(Error::Scope);
       }
@@ -576,6 +577,9 @@ impl Auth {
     account.check(&mut guards);
     grant.check(&mut guards);
     Ok(ExternalAccess {
+      batch_export: self.0.batch_export_enabled
+        && grant.scopes.read
+        && grant.scopes.batch_export,
       images: grant.scopes.images && grant.scopes.read,
       session_name: None,
       user: account.value.user,

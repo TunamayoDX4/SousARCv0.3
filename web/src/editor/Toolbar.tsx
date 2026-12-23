@@ -1,3 +1,5 @@
+import { selectedReference, type ReferenceAction } from './referenceActions.ts'
+import { referenceLabels } from './referenceTargets.ts'
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { TextSelection, type Command, type EditorState } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
@@ -8,6 +10,8 @@ import { applyPickedLink } from './editorLinkPaste.ts'
 import { canInsertImage, type OpenImage } from './imageActions.ts'
 import type { LinkPickerContext } from './linkPicker.ts'
 import { formatStatus, type OpenFormat } from './formatActions.ts'
+import { canInsertFunction, editBodyFunction, type BodyRequest } from './bodyFunctions.ts'
+import { functionTarget, type FunctionRequest } from './functionCells.ts'
 import { schema } from './schema.ts'
 import { clearTableFeedback, tableFeedback } from './tableFeedback.ts'
 import { isTableCellSelection } from './tableNavigation.ts'
@@ -74,15 +78,20 @@ function navigateControls(event: KeyboardEvent, controls: ToolbarControl[]) {
   return next
 }
 
-export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext, openFormat, openImage }: {
+export function Toolbar({ state, view, title, settings, children, revealBody, active, linkContext, overlay, setOverlay, openFormat, openImage, openFormula, onReference, canOpenSource, canInspect }: {
   state?: EditorState; view?: EditorView; title: string; settings: ReactNode; children: ReactNode; revealBody?: boolean
   active: boolean; linkContext?: LinkPickerContext; openFormat: OpenFormat; openImage: OpenImage
+  overlay: LinkOverlayRequest | null
+  setOverlay: (request: LinkOverlayRequest | null) => void
+  onReference?: (action: ReferenceAction) => void
+  canOpenSource?: boolean
+  canInspect?: boolean
+  openFormula?: (request: FunctionRequest | BodyRequest) => void
 }) {
   const id = useId()
   const [selectedId, setSelectedId] = useState(basicTab.id)
   const [operationIndex, setOperationIndex] = useState(-1)
   const [commandIndex, setCommandIndex] = useState(-1)
-  const [overlay, setOverlay] = useState<LinkOverlayRequest | null>(null)
   const overlayWasOpen = useRef(false)
   const [keytipMode, setKeytipMode] = useState<KeytipMode | null>(null)
   const currentMode = useRef<KeytipMode | null>(null)
@@ -96,6 +105,7 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
   const commandStrip = useRef<HTMLDivElement>(null)
   const issues = useMemo(() => state ? invalidToolbarLinks(state.doc) : [], [state?.doc])
 
+  const reference = state && selectedReference(state)
   const table = state && selectedTable(state)
   const enabled = (tab: ToolbarTab) => !tab.when || !!table
   const selectedTab = toolbarTabs.find(tab => tab.id === selectedId && enabled(tab)) ?? lastOrdinary.current
@@ -385,6 +395,7 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
     const formats = controls.map(control => control.kind === 'format' && state && !documentTab
       ? formatStatus(state, control.format) : undefined)
     const available = controls.map((control, index) => {
+      if (control.kind === 'reference' && control.action === 'usages') return !!canInspect && !!onReference && !documentTab
       if (!state || documentTab) return false
       switch (control.kind) {
         case 'command': return control.command(state)
@@ -393,6 +404,19 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
         case 'link': return !!link?.canApply
         case 'format': return !!formats[index]?.enabled
         case 'image': return canInsertImage(state)
+        case 'reference':
+          if (!onReference) return false
+          if (control.action === 'open') return !!reference && canOpenSource
+          if (control.action === 'refresh') return !!reference || !!functionTarget(state)?.input ||
+            !!editBodyFunction(state)?.original?.outputs.some(output => output.formula.input)
+          if (control.action === 'edit' || control.action === 'remove') return !!reference
+          return true
+        case 'body-formula': return !!openFormula && canInsertFunction(state, control.type)
+        case 'formula': {
+          if (control.edit && editBodyFunction(state)) return !!openFormula
+          const target = functionTarget(state)
+          return !!openFormula && !!target && (target.source !== undefined) === control.edit
+        }
       }
     })
     const tabStop = available[focusedIndex] ? focusedIndex : available.indexOf(true)
@@ -445,13 +469,24 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
       return <ToolbarHint key={key} hint={hint} keys={keytips}>
         <button {...props} type="button" aria-pressed={pressed}
           className={control.kind === 'command' && control.symbol ? 'richtext-command-symbol' : undefined}
-          aria-haspopup={control.kind !== 'command' ? 'dialog' : undefined}
+          aria-haspopup={control.kind === 'command' ||
+            (control.kind === 'reference' && ['open', 'refresh'].includes(control.action)) ? undefined : 'dialog'}
           onMouseDown={event => event.preventDefault()}
           onClick={() => {
             if (control.kind === 'command') run(control.command)
             else if (control.kind === 'link') open(control.internal)
             else if (control.kind === 'image') {
               if (view) openImage({ state: view.state, action: 'insert' })
+            }
+            else if (control.kind === 'reference') onReference?.(control.action)
+            else if (control.kind === 'body-formula') {
+              if (view && !view.composing && canInsertFunction(view.state, control.type)) {
+                openFormula?.({ state: view.state, type: control.type })
+              }
+            }
+            else if (control.kind === 'formula') {
+              const target = view && (editBodyFunction(view.state) ?? functionTarget(view.state))
+              if (target && !view?.composing) openFormula?.(target)
             }
             else if (state) openFormat({ state, format: control.format })
           }}>
@@ -478,7 +513,9 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
           <div className="richtext-toolbar-group-controls">
             {group.commands.map((_, index) => renderControl(start + index, group))}
           </div>
-          <span id={labelId} className="richtext-toolbar-group-label">{group.label}</span>
+          <span id={labelId} className="richtext-toolbar-group-label">
+            {reference && group.commands.includes('reference-edit') ? referenceLabels[reference.ref.kind] + 'を選択中' : group.label}
+          </span>
           {keytipMode?.kind === 'groups' && keytipMode.tab === tab && <ToolbarKeytip keys={group.keys} />}
         </div>
       }) : controls.map((_, index) => renderControl(index))}
@@ -487,7 +524,10 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
   }
 
   const operations = commandRow(toolbarOperations, toolbarOperations.label, operationIndex, setOperationIndex)
-  const tabCommands = commandRow(activeTab, '本文の書式', commandIndex, setCommandIndex, activeTab)
+  // The functions tab uses the same edit control for a selected cell or body atom.
+  const commandTab: ToolbarTab = activeId === 'functions' && !table && !activeTab.groups
+    ? { ...activeTab, commands: ['inline-function', 'block-function', 'formula-edit'] } : activeTab
+  const tabCommands = commandRow(commandTab, '本文の書式', commandIndex, setCommandIndex, commandTab)
 
   const displayTitle = title.trim() || '無題'
   const retainSettings = keytipMode && keytipOrigin.current?.tab.panel === 'document' &&
@@ -534,8 +574,12 @@ export function Toolbar({ state, view, title, settings, children, revealBody, ac
       {toolbarTabs.filter(tab => !tab.panel).map(tab => <div key={tab.id} role="tabpanel" id={`${id}-panel-${tab.id}`}
         aria-labelledby={`${id}-tab-${tab.id}`} hidden={tab.id !== activeId}
         tabIndex={tab.id === activeId && tabCommands.tabStop === -1 ? 0 : undefined}>
-        {tab.id === activeId && (tabCommands.content ??
-          <div className="richtext-toolbar-empty">{tab.id === 'functions' ? '登録された関数はありません' : null}</div>)}
+        {tab.id === activeId && tabCommands.content}
+        {tab.id === activeId && tab.id === 'functions' && (!state || (!functionTarget(state) && !editBodyFunction(state))) &&
+          <span className="richtext-toolbar-empty">
+            {!table && (!state || !canInsertFunction(state, 'block_function')) && '本文の段落内にカーソルを置いてください。'}
+            {!table && '関数セルの場合は'}<span>表のデータセルを1つ選択してください。</span>
+          </span>}
       </div>)}
     </div>
     {feedback && <div className="richtext-table-feedback">

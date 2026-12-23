@@ -6,7 +6,7 @@ import { toggleMark, wrapIn } from 'prosemirror-commands'
 import { liftListItem, wrapInList } from 'prosemirror-schema-list'
 import { NodeSelection, Selection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
 import { liftTarget } from 'prosemirror-transform'
-import { newKey, schema } from './schema.ts'
+import { newKey, schema, unmarkedInline } from './schema.ts'
 import { blankRow, makeTable } from './tableModel.ts'
 import { tableRange, TableRangeSelection } from './tableSelection.ts'
 import { markRanges, type MarkRange } from './markRanges.ts'
@@ -40,8 +40,8 @@ export function inlineCommand(name: InlineMark): Command {
     const ranges = markRanges(selection, type)
     if (!ranges.length) return false
     const rectangle = tableRange(selection)
-    // Keep the native toggle semantics for text ranges without images.
-    if (!rectangle && !state.doc.slice(selection.from, selection.to).content.content.some(hasInlineImage)) {
+    // Keep the native toggle semantics for text ranges without unmarked atoms.
+    if (!rectangle && !state.doc.slice(selection.from, selection.to).content.content.some(hasUnmarkedInline)) {
       return toggle(state, dispatch)
     }
     if (dispatch) {
@@ -57,8 +57,8 @@ export function inlineCommand(name: InlineMark): Command {
   }
 }
 
-function hasInlineImage(node: PMNode): boolean {
-  return node.type === n.inline_image || node.children.some(hasInlineImage)
+function hasUnmarkedInline(node: PMNode): boolean {
+  return unmarkedInline(node) || node.children.some(hasUnmarkedInline)
 }
 
 export function listCommand(ordered: boolean): Command {
@@ -84,7 +84,7 @@ export const quoteCommand: Command = (state, dispatch) => {
   return true
 }
 
-function insertionPoint(state: EditorState) {
+export function insertionPoint(state: EditorState) {
   const { $from } = state.selection
   const table = ancestor($from, 'table')
   if (table) return { from: table.pos + table.node.nodeSize, to: table.pos + table.node.nodeSize }
@@ -133,14 +133,14 @@ export const paragraphCommand: Command = (state, dispatch) => {
 export function headingCommand(level: number): Command {
   return (state, dispatch) => {
     const { $from } = state.selection
-    if (ancestor($from, 'table_cell', 'table_header')) return false
+    if (ancestor($from, 'table_cell', 'table_header', 'function_cell')) return false
     const parent = $from.parent
     if (parent.type === n.heading) {
       dispatch?.(state.tr.setNodeAttribute($from.before(), 'level', level))
       return true
     }
     const replace = parent.type === n.paragraph
-    if (replace && hasInlineImage(parent)) return false
+    if (replace && hasUnmarkedInline(parent)) return false
     const heading = n.heading.create({ level }, replace && parent.textContent ? schema.text(parent.textContent) : null)
     const section = n.section.create({ anchor: replace ? parent.attrs.key : null }, heading)
     if (!replace) return insertBlock(section)(state, dispatch)
@@ -156,18 +156,21 @@ export function headingCommand(level: number): Command {
 export function selectedLink(state: EditorState): { mark: Mark; from: number; to: number } | null {
   const { selection } = state
   if (!(selection instanceof TextSelection)) return null
-  const { $from } = selection
+  return linkAt(selection.$from)
+}
+
+export function linkAt($from: ResolvedPos) {
   const nearby = [$from.nodeAfter, $from.nodeBefore]
   const mark = nearby.map(node => node && m.link.isInSet(node.marks)).find(value => value)
   if (!mark || !$from.parent.inlineContent) return null
   let from = $from.pos, to = from
   while (from > $from.start()) {
-    const before = state.doc.resolve(from).nodeBefore
+    const before = $from.doc.resolve(from).nodeBefore
     if (!before || !mark.isInSet(before.marks)) break
     from -= before.nodeSize
   }
   while (to < $from.end()) {
-    const after = state.doc.resolve(to).nodeAfter
+    const after = $from.doc.resolve(to).nodeAfter
     if (!after || !mark.isInSet(after.marks)) break
     to += after.nodeSize
   }
@@ -263,7 +266,7 @@ export function linkCommand(href: string | null, label?: string): Command {
     if (!selection.empty) {
       const ranges = linkRanges(selection)
       if (!ranges.length) return false
-      if (state.doc.slice(selection.from, selection.to).content.content.some(hasInlineImage)) {
+      if (state.doc.slice(selection.from, selection.to).content.content.some(hasUnmarkedInline)) {
         return editRangeLinks(state, ranges, href, dispatch)
       }
     }

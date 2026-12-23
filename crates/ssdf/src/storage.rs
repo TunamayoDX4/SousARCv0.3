@@ -33,6 +33,13 @@ pub fn pack_with_limit(
 
 /// 展開後のバイト数が上限以下であることを確認して文書を復号する。
 pub fn unpack(bytes: &[u8], limit: usize) -> Result<Document> {
+  msgpack::object(&expand(bytes, limit)?)
+}
+
+pub(crate) fn expand(
+  bytes: &[u8],
+  limit: usize,
+) -> Result<Vec<u8>> {
   let mut decoder =
     zstd::stream::read::Decoder::with_buffer(bytes)
       .context("open SSDF Zstd stream")?;
@@ -55,5 +62,5 @@ pub fn unpack(bytes: &[u8], limit: usize) -> Result<Document> {
       == 0,
     "SSDF expanded byte limit exceeded"
   );
-  msgpack::object(&expanded)
+  Ok(expanded)
 }

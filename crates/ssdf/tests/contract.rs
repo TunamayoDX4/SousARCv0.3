@@ -372,7 +372,10 @@ fn rejects_invalid_mock_nodes() {
     .is_err()
   );
   for (pointer, invalid) in [
-    ("/schema_version", json!(10)),
+    (
+      "/schema_version",
+      json!(sousarc_ssdf::SCHEMA_VERSION + 1),
+    ),
     ("/doc-root/type", json!("paragraph")),
     ("/doc-root/heading", json!([1, "見出し"])),
     ("/doc-root/heading/level", json!(2)),
@@ -1466,6 +1469,60 @@ fn write_wasm_fixtures() {
     "merged-body",
     merged_snapshot.body.as_ref().unwrap(),
   );
+  for (name, data) in [
+    ("functions", include_str!("fixtures/functions.json")),
+    (
+      "body-functions",
+      include_str!("fixtures/body-functions.json"),
+    ),
+    (
+      "direct-inputs",
+      include_str!("fixtures/direct-inputs.json"),
+    ),
+    (
+      "linked-inputs",
+      include_str!("fixtures/linked-inputs.json"),
+    ),
+    (
+      "table-functions",
+      include_str!("fixtures/table-functions.json"),
+    ),
+  ] {
+    let functions: Document =
+      serde_json::from_str(data).unwrap();
+    let (snapshot, _, update) =
+      write_envelopes(functions.clone());
+    write_fixture(&writes, &format!("{name}-body"), &functions);
+    write_fixture(
+      &writes,
+      &format!("{name}-results"),
+      &functions.evaluate_functions(),
+    );
+    write_fixture(
+      &writes,
+      &format!("{name}-snapshot"),
+      &snapshot,
+    );
+    write_fixture(&writes, &format!("{name}-update"), &update);
+  }
+  let references: Value = serde_json::from_str(include_str!(
+    "fixtures/references.json"
+  ))
+  .unwrap();
+  for (name, body) in [
+    ("references", &references["body"]),
+    ("exports", &references["sources"][0]["body"]),
+  ] {
+    let (snapshot, _, update) = write_envelopes(
+      serde_json::from_value::<Document>(body.clone()).unwrap(),
+    );
+    write_fixture(
+      &writes,
+      &format!("{name}-snapshot"),
+      &snapshot,
+    );
+    write_fixture(&writes, &format!("{name}-update"), &update);
+  }
   let mut linked = merged_snapshot.body.unwrap();
   linked
     .set_explicit_links(vec![

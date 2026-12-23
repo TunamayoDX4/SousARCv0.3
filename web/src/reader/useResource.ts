@@ -14,11 +14,12 @@ function failure(error: unknown): { phase: 'missing' | 'error' } {
 // The editor reads its header independently of ReadingPane.
 export const LibraryRefresh = createContext(0)
 
-export function useResource<K extends keyof ReaderPayload>(kind: K, path: string | null, version?: number, orderRefresh = 0) {
+export function useResource<K extends keyof ReaderPayload>(kind: K, path: string | null, version?: number, orderRefresh = 0,
+  load: (kind: K, path: string, signal: AbortSignal) => Promise<ReaderPayload[K]> = readResource) {
   const libraryRefresh = useContext(LibraryRefresh)
   const refresh = version ?? libraryRefresh
   const [attempt, setAttempt] = useState(0)
-  const request = useMemo(() => ({ kind, path, attempt, refresh, orderRefresh }), [kind, path, attempt, refresh, orderRefresh])
+  const request = useMemo(() => ({ kind, path, attempt, refresh, orderRefresh, load }), [kind, path, attempt, refresh, orderRefresh, load])
   const [settled, setSettled] = useState<{
     request: typeof request
     result: Result<ReaderPayload[K]>
@@ -28,7 +29,7 @@ export function useResource<K extends keyof ReaderPayload>(kind: K, path: string
     if (request.path === null) return
     const controller = new AbortController()
     const { signal } = controller
-    void readResource(request.kind, request.path, signal).then(
+    void request.load(request.kind, request.path, signal).then(
       value => {
         if (!signal.aborted) setSettled({ request, result: { phase: 'ready', value } })
       },

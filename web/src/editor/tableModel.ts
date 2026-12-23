@@ -33,6 +33,10 @@ export function makeTable(anchor: string | null, headerPosition: HeaderPosition,
       const { cell } = slot
       if (!isCell(cell) || !cell.type.validContent(cell.content)) throw new RangeError('Invalid table cell content')
       const header = isTableHeader(headerPosition, slot.row, slot.col)
+      if (cell.type === n.function_cell) {
+        if (header) throw new RangeError('Function cell in header')
+        return cell
+      }
       const type = header ? n.table_header : n.table_cell
       const scope = headerPosition === 'first_row' ? 'col' : 'row'
       return type === cell.type && (!header || scope === cell.attrs.scope) ? cell :
@@ -51,7 +55,7 @@ export function blankRow(width: number) {
 }
 
 export function isCell(node: PMNode) {
-  return node.type === n.table_cell || node.type === n.table_header
+  return node.type === n.table_cell || node.type === n.table_header || node.type === n.function_cell
 }
 
 function indexTable(node: PMNode) {

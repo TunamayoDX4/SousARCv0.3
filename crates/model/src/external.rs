@@ -2,6 +2,8 @@
 use crate::{DocumentHeader, Entry, Kind, User};
 use serde::{Deserialize, Serialize};
 
+pub mod batch;
+
 /// Budget for JSON mutation receipts, based on the configured document
 /// request limit. A legacy MessagePack title can grow to six times its
 /// original size through JSON escapes. Leave room for the receipt fields.
@@ -64,6 +66,8 @@ pub struct ExternalAccess {
   pub write: bool,
   /// Explicit permission for both image variants. Requires document read.
   pub images: bool,
+  /// Effective permission for multi-document export, including the server switch.
+  pub batch_export: bool,
   pub expires_at: u64,
   pub public_origin: String,
   pub checks: Vec<(String, Option<Vec<u8>>)>,

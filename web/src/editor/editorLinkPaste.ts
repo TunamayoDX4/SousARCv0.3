@@ -25,7 +25,10 @@ const handlers: LinkPasteHandler[] = [
   {
     matches: selection => {
       const rectangle = tableRange(selection)
-      return !!rectangle && !rectangle.area.rect.partial.length
+      // Menu paste tries link formatting before the normal paste handlers. A
+      // rectangle with formulas needs the same replacement prompt as Ctrl+V.
+      return !!rectangle && !rectangle.area.rect.partial.length &&
+        !rectangle.area.rect.cells.some(slot => slot.cell.type === schema.nodes.function_cell)
     },
     command: linkCells,
   },

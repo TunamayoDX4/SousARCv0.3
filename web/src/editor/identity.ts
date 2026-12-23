@@ -1,20 +1,24 @@
+import { isHistoryTransaction, redoDepth } from 'prosemirror-history'
 import { Fragment, Mark, Slice, type Node as PMNode } from 'prosemirror-model'
 import { NodeSelection, Plugin, TextSelection, type Transaction } from 'prosemirror-state'
 import { Mapping, ReplaceStep, dropPoint } from 'prosemirror-transform'
 import { normalizeTableSlice, rejectedTableSlice, inlineCellSlice } from './tableClipboard.ts'
-import { textWithBreaks } from './adapter.ts'
+import { referenceInfo, textWithBreaks } from './adapter.ts'
 import { dispatchBlockChange } from './blockDeletion.ts'
 import { afterBlock } from './blockPosition.ts'
 import { insertBlock } from './commands.ts'
 import { isList } from './listTree.ts'
 import { cellAtPosition } from './tableModel.ts'
-import { newKey, schema, wrappers } from './schema.ts'
+import { newKey, schema, unmarkedInline, wrappers } from './schema.ts'
 import { repairRuby } from './rubyIdentity.ts'
+import { isRegion, readRegion } from './functionRegion.ts'
+import { mapRangeExports } from './referenceRanges.ts'
 
 type Occurrence = {
   from: number
   to: number
   key: string | null
+  outputIndex?: number
   attr?: 'anchor' | 'key'
   mark?: Mark
   depth?: number
@@ -24,7 +28,12 @@ type Occurrence = {
 // A disjoint continuation (after a split or partial mark change) is a new SSDF node.
 function occurrences(doc: PMNode): Occurrence[] {
   const result: Occurrence[] = []
+  function outputs(node: PMNode, from: number) {
+    if (!isRegion(node)) return
+    readRegion(node).outputs.forEach(({ key }, outputIndex) => result.push({ from, to: from + 1, key, outputIndex }))
+  }
   doc.descendants((node, pos) => {
+    outputs(node, pos)
     const attr = 'anchor' in node.attrs ? 'anchor' : 'key' in node.attrs ? 'key' : undefined
     if (attr) result.push({ from: pos, to: pos + 1, key: node.attrs[attr], attr })
     if (!node.isTextblock) return
@@ -33,7 +42,8 @@ function occurrences(doc: PMNode): Occurrence[] {
     let leaf: Occurrence | undefined
     node.forEach((child, offset, index) => {
       const from = pos + 1 + offset, to = from + child.nodeSize
-      if (child.type === schema.nodes.inline_image) {
+      if (unmarkedInline(child)) {
+        outputs(child, from)
         result.push({ from, to, key: child.attrs.key, attr: 'key' })
         open = []
         leaf = undefined
@@ -100,7 +110,11 @@ function repair(tr: Transaction, before: PMNode, mapping: Mapping) {
     }
     if (key === item.key && (item.depth === undefined || item.mark?.attrs.depth === item.depth)) continue
     if (item.attr) tr.setNodeAttribute(item.from, item.attr, key)
-    else {
+    else if (item.outputIndex !== undefined) {
+      const outputs = readRegion(tr.doc.nodeAt(item.from)!).outputs.slice()
+      outputs[item.outputIndex] = { ...outputs[item.outputIndex], key }
+      tr.setNodeAttribute(item.from, 'outputs', outputs)
+    } else {
       const mark = item.mark
       if (mark) tr.removeMark(item.from, item.to, mark)
       const type = mark?.type ?? schema.marks.text_key
@@ -138,7 +152,11 @@ export function freshSlice(slice: Slice, inherited: readonly Mark[] = []): Slice
     return keys.get(key)!
   }
   function copy(node: PMNode): PMNode {
-    const marks = node.type === schema.nodes.inline_image ? [] : node.marks.map(mark => 'key' in mark.attrs && !inherited.includes(mark)
+    // An in-memory drag copy bypasses HTML parsing. Block references still copy as placeholders.
+    if (node.type === schema.nodes.block_reference) {
+      return schema.nodes.paragraph.create({ key: newKey() }, textWithBreaks(node.textContent, []))
+    }
+    const marks = unmarkedInline(node) ? [] : node.marks.map(mark => 'key' in mark.attrs && !inherited.includes(mark)
       ? mark.type.create({ ...mark.attrs, key: fresh(mark.attrs.key) }) : mark)
     if (node.isText) return node.mark(marks)
     const attrs = { ...node.attrs }
@@ -184,20 +202,45 @@ function separateInlineCopies(transactions: readonly Transaction[], mapping: Map
 }
 
 export const identityPlugin = new Plugin({
+  filterTransaction(tr) {
+    return !tr.docChanged || referenceInfo(tr.doc).count <= 512
+  },
   appendTransaction(transactions, before, after) {
     if (!transactions.some(tr => tr.docChanged)) return
     const mapping = new Mapping()
     transactions.forEach(tr => mapping.appendMapping(tr.mapping))
     const tr = after.tr
     separateInlineCopies(transactions, mapping, tr)
-    // Marks are constrained by a parent's schema. Strip marks from the image atom
+    // Strip marks from SSDF image, function and reference atoms
     // even when a generic mark transaction or a DOM parse applies them to a range.
     tr.doc.descendants((node, pos) => {
-      if (node.type === schema.nodes.inline_image && node.marks.length) tr.removeMark(pos, pos + node.nodeSize)
+      if (unmarkedInline(node) && node.marks.length) tr.removeMark(pos, pos + node.nodeSize)
     })
     repairRuby(tr, before.doc, mapping)
     repair(tr, before.doc, mapping)
     repairTableIds(tr, before.doc)
+    mapRangeExports(tr, before.doc, mapping, transactions)
+    const { minimum } = referenceInfo(tr.doc)
+    if (tr.doc.attrs.version < minimum) tr.setDocAttribute('version', minimum)
+    // Redo can land in the repaired text or on the next block. A placement
+    // change can delete and split before inserting the function, or wrap
+    // the inline atom in a new paragraph when there is no adjacent one.
+    const history = transactions.find(isHistoryTransaction)
+    if (history && redoDepth(after) < redoDepth(before)) {
+      const replacements = history.steps.filter(step => step instanceof ReplaceStep)
+      const step = replacements.at(-1)
+      if (step && !step.slice.openStart && !step.slice.openEnd && step.slice.content.childCount === 1) {
+        const first = step.slice.content.firstChild!
+        const wrapped = first.type === schema.nodes.paragraph && first.childCount === 1 &&
+          first.firstChild!.type === schema.nodes.inline_function
+        const atom = wrapped ? first.firstChild! : first
+        const pos = step.from + (wrapped ? 1 : 0)
+        const target = tr.doc.nodeAt(pos)
+        const reference = replacements.length === 1 && atom.type === schema.nodes.inline_reference &&
+          target?.type === atom.type
+        if (reference || (isRegion(atom) && target?.eq(atom))) tr.setSelection(NodeSelection.create(tr.doc, pos))
+      }
+    }
     if (after.storedMarks) {
       const cursor = tr.selection instanceof TextSelection && tr.selection.$cursor
       const ruby = schema.marks.ruby
@@ -206,7 +249,7 @@ export const identityPlugin = new Plugin({
         active && active.attrs.key === mark.attrs.key ? [active] : [])
       if (tr.docChanged || !Mark.sameSet(stored, after.storedMarks)) tr.ensureMarks(stored)
     }
-    return tr.docChanged || tr.storedMarksSet ? tr : undefined
+    return tr.docChanged || tr.storedMarksSet || tr.selectionSet ? tr : undefined
   },
   props: {
     clipboardTextParser(text, $context, _plain, view) {

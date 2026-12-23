@@ -25,11 +25,11 @@ v0.2 の参照箇所は `shared/app/workspace.css:2314`（窓枠）、同 `2450`
 ## 文書作成と子 Page への引き継ぎ
 
 1. WorkShop・Book・Tag の作成には共通のモーダル枠を使い、種類ごとの入力条件、作成先、既存コマンドを維持する。Page は Book・Page のヘッダ「子ページ作成」とツリーの「新規Pageの作成」から同じモーダルを開く。`can_create_child_page` を確認し、起動時の親キーとタブを保持して、親の名称を表示する。[既存の作成コマンド](../../web/src/reader/LibraryDialog.tsx#L45)・[ヘッダの権限判定](../../web/src/reader/useEditorActions.ts#L7)・[ツリーの入口](../../web/src/reader/documentMenu.ts#L69)
-2. Page の入力は必須のタイトルと任意の ID・一言要約・概要。明示的な「作成」で既存の `POST /api/v1/pages` に `parent_key, request_id, id, title, body` と入力済みの `short_summary, overview_markdown` を名前付き MessagePack で送る。空の ID は `null`。新規本文には既存の SSDF v1 初期値（H1「本文」のルート section と空の paragraph、それぞれに生成した anchor・key）を使う。本文エディタはこのフォームに載せない。[本文の初期値](../../web/src/editor/session.ts#L71)・[作成要求と応答の検査](../../web/src/editor/editorApi.ts#L67)
+2. Page の入力は必須のタイトルと任意の ID・一言要約・概要。明示的な「作成」で既存の `POST /api/v1/pages` に `parent_key, request_id, id, title, body` と入力済みの `short_summary, overview_markdown` を名前付き MessagePack で送る。空の ID は `null`。新規本文には既存の SSDF v1 初期値（H1「本文」のルート section と空の paragraph、それぞれに生成した anchor・key）を使う。本文エディタはこのフォームに載せない。[本文の初期値](../../web/src/editor/session.ts#L89)・[作成要求と応答の検査](../../web/src/editor/editorApi.ts#L67)
 3. 成功した `SaveReceipt` の子 `entry` をツリーへ反映し、起動元と同じペインに新規タブを一つ追加して選択する。親のタブと閲覧位置を保ち、子のキーを持つ `mode: 'update'` で確定済みの版から編集する。送信前の中止や入力エラーではタブを増やさない。確定後の再表示・再取得に失敗した場合は、受領した子キーから再開する。[作成後の表示更新](../../web/src/reader/Reader.tsx#L147)・[編集タブの追加](../../web/src/reader/tabs.ts#L108)
 
 ## 旧下書きと再送
 
-旧 `mode: 'create'` タブを再読み込みした場合は元の編集セッションを復元する。すでにタブを閉じた場合にも、同じ親で作成モーダルを開けば、同じ利用者の `create:<親キー>` の下書き候補を日時で識別して選べるようにする。候補には閉じたブラウザタブの分も含める。選択時に権限を再確認し、旧本文とメタデータを丸ごと編集再開できるようにする。復元した本文に新規用の初期値をかぶせない。[候補の索引](../../web/src/editor/draftStore.ts#L180)・[候補の復元](../../web/src/editor/session.ts#L604)
+旧 `mode: 'create'` タブを再読み込みした場合は元の編集セッションを復元する。すでにタブを閉じた場合にも、同じ親で作成モーダルを開けば、同じ利用者の `create:<親キー>` の下書き候補を日時で識別して選べるようにする。候補には閉じたブラウザタブの分も含める。選択時に権限を再確認し、旧本文とメタデータを丸ごと編集再開できるようにする。復元した本文に新規用の初期値をかぶせない。[候補の索引](../../web/src/editor/draftStore.ts#L180)・[候補の復元](../../web/src/editor/session.ts#L854)
 
-作成要求は送信前に永続化する。応答喪失時は、下書きに保管した同じ `request_id` と同じ送信内容（本文のキー、旧版で省略した項目を含む）で再送する。送信後の追記は子の未保存変更として引き継ぐ。すでに子キーが記録された旧セッションはその子の UPDATE 編集を再開する。受入時は、応答喪失後の再読込と再送で子が一件だけになること、旧タブを閉じても本文を復元できること、ログアウト後に前の利用者の候補が現れないことを確認する。[再送内容](../../web/src/editor/session.ts#L121)・[子キーからの再開](../../web/src/editor/session.ts#L253)・[Page作成要求の永続化](../../web/src/editor/pageCreation.ts#L29)
+作成要求は送信前に永続化する。応答喪失時は、下書きに保管した同じ `request_id` と同じ送信内容（本文のキー、旧版で省略した項目を含む）で再送する。送信後の追記は子の未保存変更として引き継ぐ。すでに子キーが記録された旧セッションはその子の UPDATE 編集を再開する。受入時は、応答喪失後の再読込と再送で子が一件だけになること、旧タブを閉じても本文を復元できること、ログアウト後に前の利用者の候補が現れないことを確認する。[再送内容](../../web/src/editor/session.ts#L217)・[子キーからの再開](../../web/src/editor/session.ts#L415)・[Page作成要求の永続化](../../web/src/editor/pageCreation.ts#L30)

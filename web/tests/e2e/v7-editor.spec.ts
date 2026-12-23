@@ -149,7 +149,7 @@ test('v7 の5要素を組み合わせた Page を保存し、読み検索と折�
 
     await save(page, created.key)
     const stored = await snapshot(page, created.key)
-    expect(stored.body?.schema_version).toBe(9)
+    expect(stored.body?.schema_version).toBe(10)
     expect(stored.body?.['doc-root'].children).toEqual([expect.objectContaining({
       type: 'collapse', title: collapseTitle, default_close: true,
       children: [expect.objectContaining({ type: 'section', heading: { level: 2, title: headingTitle },

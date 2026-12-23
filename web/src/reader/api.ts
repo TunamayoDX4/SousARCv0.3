@@ -1,10 +1,11 @@
+import { ReaderHttpError } from './http.ts'
 import type { CollectionField, CollectionResponse } from './collectionTypes.ts'
 import type { DocumentBody, DocumentHeader, Entry, Hit, MovePageConflict, MovePageReceipt, Tree, TreeMove, Workshop } from './types.ts'
 
 export type ReaderPayload = {
   workshops: Workshop[]
   tree: Tree
-  document: DocumentBody | null
+  document: DocumentBody<boolean> | null
   documentHeader: DocumentHeader
   collection: CollectionResponse
   entries: Entry[]
@@ -14,13 +15,7 @@ export type ReaderPayload = {
 type Kind = keyof ReaderPayload
 type Decoder = (kind: string, bytes: Uint8Array) => Promise<unknown>
 
-export class ReaderHttpError extends Error {
-  readonly status: number
-  constructor(status: number) {
-    super(`HTTP ${status}`)
-    this.status = status
-  }
-}
+export { ReaderHttpError }
 
 export const readerRoutes = {
   workshops: '/workshops',

@@ -124,7 +124,7 @@ async fn personal_token_is_private_and_revocable() {
     json!({"tokens": [{
       "id": id, "name": "c",
       "target": {"kind": "book", "key": BOOK},
-      "read": true, "write": false, "sessions": false, "images": false,
+      "read": true, "write": false, "sessions": false, "images": false, "batch_export": false,
       "created_at": created, "expires_at": expires
     }]})
   );
@@ -1150,10 +1150,9 @@ async fn personal_image_permissions_require_explicit_read_and_survive_reissue()
 }
 
 #[tokio::test]
-async fn legacy_indexed_pat_has_no_image_permission() {
+async fn legacy_indexed_pat_has_no_image_or_batch_permission() {
   let store: SharedStore = Arc::new(MemoryStore::default());
-  let auth =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let auth = batch_enabled_auth(store.clone());
   let (user, client) = login(&auth, "reader").await;
   sousarc_documents::seed_sprites(&store, &user, 8 << 20)
     .await
@@ -1178,6 +1177,14 @@ async fn legacy_indexed_pat_has_no_image_permission() {
     let raw = store.get(&key).await.unwrap().unwrap();
     let mut old: Value = serde_json::from_slice(&raw).unwrap();
     old[field].as_object_mut().unwrap().remove("images");
+    old[field]
+      .as_object_mut()
+      .unwrap()
+      .remove("batch_export");
+    old
+      .as_object_mut()
+      .unwrap()
+      .remove("batch_export_generation");
     batch
       .writes
       .push((key, Some(serde_json::to_vec(&old).unwrap())));
@@ -1204,6 +1211,218 @@ async fn legacy_indexed_pat_has_no_image_permission() {
       .personal_access(&bearer(reply.field("token")), resource)
       .await
       .unwrap();
-    assert!(access.read && !access.images);
+    assert!(
+      access.read && !access.images && !access.batch_export
+    );
   }
+  assert_eq!(
+    client.call("/integrations", None).await.json["items"][0]["batch_export"],
+    false
+  );
+  patch_permission(
+    &client,
+    id,
+    browser(&client),
+    json!({"batch_export":true}),
+    204,
+  )
+  .await;
+  assert!(
+    auth
+      .personal_access(&bearer(reply.field("token")), REST)
+      .await
+      .unwrap()
+      .batch_export
+  );
+}
+
+async fn patch_permission(
+  client: &Client,
+  id: &str,
+  headers: HeaderMap,
+  body: Value,
+  expected: u16,
+) {
+  let mut request = Request::builder()
+    .method("PATCH")
+    .uri(format!("{MANAGEMENT}/{id}"))
+    .body(Body::from(body.to_string()))
+    .unwrap();
+  *request.headers_mut() = headers;
+  request.headers_mut().insert(
+    header::CONTENT_TYPE,
+    "application/json".parse().unwrap(),
+  );
+  let response =
+    client.app.clone().oneshot(request).await.unwrap();
+  assert_eq!(response.status(), expected);
+  assert_eq!(
+    response.headers()[header::CACHE_CONTROL],
+    "no-store"
+  );
+  if expected == 204 {
+    assert!(
+      to_bytes(response.into_body(), 1)
+        .await
+        .unwrap()
+        .is_empty()
+    );
+  }
+}
+
+#[tokio::test]
+async fn batch_export_requires_authority_read_and_explicit_permission()
+ {
+  let store: SharedStore = Arc::new(MemoryStore::default());
+  let auth = batch_enabled_auth(store.clone());
+  let off =
+    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let (user, client) = login(&auth, "reader").await;
+  sousarc_documents::seed_sprites(&store, &user, 8 << 20)
+    .await
+    .unwrap();
+  assert_eq!(
+    client.call("/options", None).await.json["batch_export_enabled"],
+    true
+  );
+  assert!(
+    auth
+      .external_session(&browser(&client))
+      .await
+      .unwrap()
+      .batch_export
+  );
+  assert!(
+    !off
+      .external_session(&browser(&client))
+      .await
+      .unwrap()
+      .batch_export
+  );
+
+  let mut input = create("batch");
+  input["batch_export"] = json!(true);
+  let issued = client.post(MANAGEMENT, input.clone()).await;
+  issued.expect(201);
+  let headers = bearer(issued.field("token"));
+  for path in [REST, MCP] {
+    let access =
+      auth.personal_access(&headers, path).await.unwrap();
+    assert!(access.batch_export && !access.images);
+    let disabled =
+      off.personal_access(&headers, path).await.unwrap();
+    assert!(disabled.read && !disabled.batch_export);
+  }
+
+  input["read"] = json!(false);
+  input["write"] = json!(true);
+  client
+    .post(MANAGEMENT, input.clone())
+    .await
+    .error(400, "invalid_request");
+  input["batch_export"] = json!(false);
+  let write_only = client.post(MANAGEMENT, input).await;
+  write_only.expect(201);
+  patch_permission(
+    &client,
+    write_only.field("id"),
+    browser(&client),
+    json!({"batch_export":true}),
+    400,
+  )
+  .await;
+}
+
+#[tokio::test]
+async fn batch_export_patch_is_owner_only_and_invalidates_in_flight_checks()
+ {
+  let store: SharedStore = Arc::new(MemoryStore::default());
+  let auth = batch_enabled_auth(store.clone());
+  let (user, client) = login(&auth, "reader").await;
+  let (_, other) = login(&auth, "other").await;
+  sousarc_documents::seed_sprites(&store, &user, 8 << 20)
+    .await
+    .unwrap();
+  let issued = client.post(MANAGEMENT, create("batch")).await;
+  let id = issued.field("id");
+  let headers = bearer(issued.field("token"));
+  let before =
+    auth.personal_access(&headers, REST).await.unwrap();
+  assert!(!before.batch_export);
+
+  let mut missing_csrf = browser(&client);
+  missing_csrf.remove("x-sousarc-csrf");
+  let mut cross_site = browser(&client);
+  cross_site.insert(
+    header::ORIGIN,
+    "https://other.example".parse().unwrap(),
+  );
+  let mut bearer_only = browser(&client);
+  bearer_only.remove(header::COOKIE);
+  bearer_only.extend(headers.clone());
+  for (request_headers, status) in [
+    (missing_csrf, 403),
+    (cross_site, 403),
+    (bearer_only, 401),
+    (browser(&other), 404),
+  ] {
+    patch_permission(
+      &client,
+      id,
+      request_headers,
+      json!({"batch_export":true}),
+      status,
+    )
+    .await;
+  }
+  for body in [
+    json!({}),
+    json!([true]),
+    json!({"batch_export":null}),
+    json!({"batch_export":true,"write":true}),
+  ] {
+    patch_permission(&client, id, browser(&client), body, 400)
+      .await;
+  }
+  assert!(guard_passes(&auth, &before).await);
+  let revision_key =
+    format!("auth/personal/list-revision/{}", user.key);
+  let mut revision =
+    store.get(&revision_key).await.unwrap().unwrap();
+  let mut integrations =
+    client.call("/integrations", None).await;
+  let mut active = None;
+  for enabled in [true, false, true] {
+    patch_permission(
+      &client,
+      id,
+      browser(&client),
+      json!({"batch_export":enabled}),
+      204,
+    )
+    .await;
+    let current =
+      auth.personal_access(&headers, REST).await.unwrap();
+    assert_eq!(current.batch_export, enabled);
+    assert_eq!(current.grant_id, id);
+    assert_eq!(current.expires_at, before.expires_at);
+    assert_eq!(current.target, before.target);
+    assert!(!current.write && current.read);
+    let page = client.call(MANAGEMENT, None).await;
+    assert_eq!(page.json["tokens"][0]["batch_export"], enabled);
+    let next = store.get(&revision_key).await.unwrap().unwrap();
+    assert_ne!(next, revision);
+    revision = next;
+    let after = client.call("/integrations", None).await;
+    assert_eq!(after.json["items"][0]["batch_export"], enabled);
+    assert_ne!(
+      after.json["revision"],
+      integrations.json["revision"]
+    );
+    integrations = after;
+    if enabled && active.is_none() {
+      active = Some(current);
+    }
+  }
+  assert!(!guard_passes(&auth, &active.unwrap()).await);
 }

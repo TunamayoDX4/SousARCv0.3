@@ -51,6 +51,8 @@ pub(crate) struct Integration {
   #[serde(default)]
   pub images: bool,
   #[serde(default)]
+  pub batch_export: bool,
+  #[serde(default)]
   pub sessions: bool,
   pub expires_at: u64,
   #[serde(skip_serializing_if = "Option::is_none")]

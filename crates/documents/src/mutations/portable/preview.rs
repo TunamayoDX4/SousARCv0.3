@@ -1,8 +1,10 @@
 mod placement;
+mod ranges;
 mod write;
 
 use super::*;
 use placement::Placement;
+use sousarc_ssdf::Document;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -96,6 +98,13 @@ pub(super) async fn preview(
     .map(|a| a.bytes.len())
     .sum::<usize>();
   drop(archive.images);
+  let (entries, tree, assets, expired) = blocking(move || {
+    let mut entries = archive.entries;
+    let expired =
+      remap_bodies(&mut entries, &tree, &assets.keys)?;
+    Ok((entries, tree, assets, expired))
+  })
+  .await?;
   let mut warnings = tree.warnings;
   warnings.extend(assets.warnings.iter().cloned());
   let mut writes = write::Changes::new(
@@ -110,11 +119,10 @@ pub(super) async fn preview(
   let targets =
     tree.keys.values().copied().collect::<BTreeSet<_>>();
   let mut items = Vec::with_capacity(tree.rows.len());
+  let mut pending = Vec::new();
   let mut missing = BTreeSet::new();
   let mut resolved = true;
-  for (mut input, placement) in
-    archive.entries.into_iter().zip(tree.rows)
-  {
+  for (input, placement) in entries.into_iter().zip(tree.rows) {
     if placement.entry.scope == Some(Scope::Global) {
       items.push(PreviewItem {
         added_tags: vec![],
@@ -130,7 +138,15 @@ pub(super) async fn preview(
       });
       continue;
     }
-    let incoming = remap(&mut input, &tree.keys, &assets.keys)?;
+    let source = key(&input.entry)?;
+    let incoming = Content {
+      title: input.entry.title,
+      short_summary: input.short_summary,
+      overview_markdown: input.overview_markdown.map(|s| {
+        sousarc_ssdf::remap_overview_links(&s, &tree.keys)
+      }),
+      body: input.body,
+    };
     missing.extend(link_keys(&incoming).into_iter().filter(
       |id| {
         !targets.contains(id) && catalog.entry(*id).is_none()
@@ -166,7 +182,6 @@ pub(super) async fn preview(
     };
     let ids = input.bases;
     let lineage = input.lineage;
-    let source = key(&input.entry)?;
     let keep = placement
       .decision
       .as_ref()
@@ -215,12 +230,38 @@ pub(super) async fn preview(
       }
     }
     resolved &= ready;
-    if resolved {
-      writes
-        .record(&item, current, history, lineage, ids)
-        .await?;
+    if resolved && item.action != Action::Keep {
+      if pending.is_empty() && !expired.contains_key(&source) {
+        writes
+          .record(&item, current, history, lineage, ids)
+          .await?;
+      } else {
+        pending.push((
+          items.len(),
+          current,
+          history,
+          lineage,
+          ids,
+        ));
+      }
     }
     items.push(item);
+  }
+  // A source later in the archive may be kept or merged. Finalize bases
+  // before building immutable writes, in the original sibling order.
+  if !expired.is_empty() {
+    items = blocking(move || {
+      ranges::prevent_revival(&mut items, expired)?;
+      Ok(items)
+    })
+    .await?;
+  }
+  if resolved {
+    for (i, current, history, lineage, ids) in pending {
+      writes
+        .record(&items[i], current, history, lineage, ids)
+        .await?;
+    }
   }
   if !missing.is_empty() {
     warnings.push(format!(
@@ -252,25 +293,57 @@ pub(super) async fn preview(
   }))
 }
 
-fn remap(
-  item: &mut Item,
-  docs: &BTreeMap<Uuid, Uuid>,
+// Check every selection against the unmodified bundle first. Sources can
+// precede or follow their consumers, and self references are allowed.
+fn remap_bodies(
+  entries: &mut [Item],
+  tree: &placement::Tree,
   images: &BTreeMap<Uuid, Uuid>,
-) -> Result<Content> {
-  let mut body = item.body.take();
-  if let Some(doc) = &mut body {
-    doc.remap_references(docs, images, &BTreeMap::new())?;
+) -> Result<ranges::Expired> {
+  let docs = &tree.keys;
+  let mut sources = BTreeMap::new();
+  for item in entries.iter() {
+    if let Some(doc) = &item.body {
+      sources.insert(key(&item.entry)?, doc);
+    }
   }
-  let overview_markdown = item
-    .overview_markdown
-    .take()
-    .map(|s| sousarc_ssdf::remap_overview_links(&s, docs));
-  Ok(Content {
-    title: item.entry.title.clone(),
-    short_summary: item.short_summary.take(),
-    overview_markdown,
-    body,
-  })
+  let expired = ranges::expired(&sources, tree)?;
+  let mut plans = BTreeMap::new();
+  for (&id, doc) in &sources {
+    let mut plan = doc.copied_ranges(docs);
+    for old in plan.sources() {
+      if let Some(source) = sources.get(&old) {
+        plan.verify(old, docs[&old], source);
+      }
+    }
+    plans.insert(id, plan);
+  }
+  for item in entries {
+    if let Some(doc) = &mut item.body {
+      doc.remap_with_ranges(
+        docs,
+        images,
+        &BTreeMap::new(),
+        &plans[&key(&item.entry)?],
+      )?;
+    }
+  }
+  Ok(expired)
+}
+
+fn same_metadata(a: &Content, b: &Content) -> bool {
+  a.title == b.title
+    && a.short_summary == b.short_summary
+    && a.overview_markdown == b.overview_markdown
+}
+
+// Compare the canonicalized bodies without changing either preview input.
+fn same_body(a: &Content, b: &Content) -> bool {
+  match (&a.body, &b.body) {
+    (Some(left), Some(right)) => left.same_content(right),
+    (None, None) => true,
+    _ => false,
+  }
 }
 
 fn compare(
@@ -310,8 +383,10 @@ fn compare(
     Action::Conflict
   } else if let Some(action) = requested {
     action
-  } else if current.as_ref() == Some(&incoming)
-    && history.lineage == lineage
+  } else if history.lineage == lineage
+    && current.as_ref().is_some_and(|c| {
+      same_metadata(c, &incoming) && same_body(c, &incoming)
+    })
   {
     Action::Keep
   } else if base.is_some() {
@@ -319,7 +394,7 @@ fn compare(
   } else {
     Action::Conflict
   };
-  let result = match action {
+  let mut result = match action {
     Action::Add | Action::Replace => Some(incoming.clone()),
     Action::Copy => Some(Content {
       title: entry.title.clone(),
@@ -346,6 +421,20 @@ fn compare(
       Some(result)
     }
   };
+  if matches!(action, Action::Replace | Action::Merge)
+    && let Some(stored) =
+      current.as_ref().and_then(|c| c.body.as_ref())
+    && let Some(next) =
+      result.as_mut().and_then(|c| c.body.as_mut())
+  {
+    // A merge with no common body can also select an entire older body.
+    if next.schema_version() < stored.schema_version() {
+      return Err(INVALID);
+    }
+    if next.schema_version() >= 11 {
+      inherit_metadata(stored, next)?;
+    }
+  }
   if let Some(content) = &result {
     entry.title.clone_from(&content.title);
   }
@@ -366,4 +455,33 @@ fn compare(
     },
     resolved,
   ))
+}
+
+// Document's slice accessors treat [] and omission alike. Check the wire
+// fields only for a potential omission, keeping the incoming preview intact.
+fn inherit_metadata(
+  stored: &Document,
+  next: &mut Document,
+) -> Result<()> {
+  let links = next.explicit_links().is_empty()
+    && !stored.explicit_links().is_empty();
+  let exports =
+    next.exports().is_empty() && !stored.exports().is_empty();
+  if !links && !exports {
+    return Ok(());
+  }
+  let value =
+    serde_json::to_value(&*next).map_err(|_| INVALID)?;
+  let metadata = &value["metadata"];
+  if links && metadata.get("links").is_none() {
+    next
+      .set_explicit_links(stored.explicit_links().to_vec())
+      .map_err(|_| INVALID)?;
+  }
+  if exports && metadata.get("exports").is_none() {
+    next
+      .set_exports(stored.exports().to_vec())
+      .map_err(|_| INVALID)?;
+  }
+  Ok(())
 }

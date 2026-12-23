@@ -7,6 +7,7 @@ import type { LibraryCommand, LibraryResult } from '../../src/reader/libraryApi.
 import type { DocumentDescriptions, DocumentHeader, EditableBody, Entry, Hit, SaveReceipt, TableCell } from '../../src/reader/types.ts'
 import { account, button, chooseAccountAction, heading, userMenuButton, userOptions } from './auth-helpers.ts'
 import { book, life, money, owner, read, snapshot, test as libraryTest, wire } from './editor-library.ts'
+import { bodyFunctionFixture, displayNumber, expression, replaceBody, seedDirectInputs, seedLinkedInputs, seedReferences, seedTableImport, sourceText } from './reference-library.ts'
 
 const api = '/api/v1'
 const external = api + '/external'
@@ -30,7 +31,7 @@ type Metadata = DocumentHeader & { revision: string }
 type DocumentExport = { metadata: Metadata; body: EditableBody | null }
 type NodeList = { nodes: { node_handle: string; type: string; parent: string | null; heading?: string }[] }
 type SearchResult = {
-  hits: (Hit & { document_handle: string })[]
+  hits: (Hit & { document_handle: string; reference_key?: string })[]
   node_hits: { document_key: string; document_handle: string; node_handle: string; field: string; snippet: string; score: number }[]
   incomplete: boolean
 }
@@ -54,13 +55,13 @@ test('OAuthの公開メタデータと認可開始を配信サーバー経由で
   expect(metadata).toMatchObject({
     issuer, authorization_endpoint: issuer + '/oauth/authorize', token_endpoint: issuer + '/oauth/token',
     client_id_metadata_document_supported: true, code_challenge_methods_supported: ['S256'],
-    scopes_supported: ['documents:read', 'documents:write', 'images:read'],
+    scopes_supported: ['documents:read', 'documents:write', 'images:read', 'documents:batch-read'],
   })
   for (const resource of [external, mcp]) {
     const discovery = '/.well-known/oauth-protected-resource' + resource
     expect(await json(await client.get(discovery))).toMatchObject({
       resource: issuer + resource, authorization_servers: [issuer], bearer_methods_supported: ['header'],
-      scopes_supported: resource === mcp ? ['documents:read', 'images:read'] : ['documents:read', 'documents:write', 'images:read'],
+      scopes_supported: resource === mcp ? ['documents:read', 'images:read', 'documents:batch-read'] : ['documents:read', 'documents:write', 'images:read', 'documents:batch-read'],
     })
     const path = resource === external ? external + '/search' : mcp
     const method = resource === external ? 'QUERY' : 'POST'
@@ -347,7 +348,7 @@ test('外部APIでPageを作成・更新し、仮ID付きノード編集を再�
   expect(parent.key).toBe(book.key)
   const initial = '外部APIで作成した本文'
   const body: EditableBody = {
-    schema_version: 9,
+    schema_version: 10,
     'doc-root': {
       type: 'section', anchor: 'AAAAAAAAAAA', heading: { level: 1, title: '外部API' },
       children: [{ ...paragraph(initial), key: 'AAAAAAAAAAE', children: [{ type: 'text', key: 'AAAAAAAAAAI', text: initial }] }],
@@ -739,7 +740,7 @@ test('公開HTTPSでツリー順、Tagの付与、委任の範囲をたどる', 
 function linkBody(title: string, lead: string, hrefs: string[] = []): EditableBody {
   const key = (index: number) => Buffer.from([0, 0, 0, 0, 0, 0, 0, index]).toString('base64url')
   const body: EditableBody = {
-    schema_version: 9,
+    schema_version: 10,
     'doc-root': {
       type: 'section', anchor: key(0), heading: { level: 1, title },
       children: [{ type: 'paragraph', key: key(1), children: [{ type: 'text', key: key(2), text: lead }] }],
@@ -873,7 +874,7 @@ test('公開RESTとMCPでリンクを双方向にたどり、文書ハンドル�
   }))
   const exportPath = documentPath(handle) + '/export?format=json'
   const exported = await json<{ body: EditableBody }>(await client.get(exportPath, { headers }))
-  expect(exported.body).toMatchObject({ schema_version: 9, metadata: { links } })
+  expect(exported.body).toMatchObject({ schema_version: 10, metadata: { links } })
 
   await library.restartContent()
   expect((await relations(handle, 'outgoing_links')).items.map(item => item.handle)).toEqual(targetHandles)
@@ -975,3 +976,474 @@ for (const maximum of [2, 12]) {
     })
   })
 }
+
+test('表関数の部分編集は v12 へ昇版し、輸入された結果を REST と MCP で同じように取得・検索できる', async ({ page, client, library }) => {
+  const { reader, imported } = await seedTableImport(page)
+  const { token } = await issue(page, library.url, 'table-functions', bookTarget, true)
+  const headers = bearer(token)
+  const { handle, revision } = await resolve(client, headers, { key: money.key })
+  const path = documentPath(handle)
+  const local = { type: 'table', header: { metadata: {}, settings: {} }, body: {
+    rows: [{ type: 'table_row', cols: [
+      { type: 'table_cell', children: [{ type: 'text', text: '21' }] },
+      { type: 'function_cell', formula: { language_version: 2, source: 'sum(column(self, 0)) * 2' } },
+    ] }],
+  } }
+  const edit = { request_id: randomUUID(), base_revision: revision,
+    operations: [{ op: 'insert', target: imported, position: 'after', node: local }] }
+  const saved = await json<SaveReceipt>(await client.patch(path + '/nodes', { headers, data: edit }))
+  const stored = (await snapshot(page, money.key)).body!
+  expect(stored.schema_version).toBe(12)
+  expect(stored['doc-root'].children).toMatchObject([reader['doc-root'].children[0], local])
+  expectStatus(await client.patch(path, { headers, data: {
+    request_id: randomUUID(), base_revision: saved.revision, body: reader,
+  } }), 400)
+  const params = { resolution: 'resolved' }
+  const rest = await client.get(path + '/export', { headers, params })
+  expectStatus(rest, 200)
+  const md = await rest.text()
+  for (const value of ['24', '未登録', '72', '42']) expect(md).toContain('>' + value + '<')
+  expect(md).not.toMatch(/lookup_row|sum\(|Beryllium/)
+  const { rpc, call } = mcpCalls(client)
+  const reply = await rpc<{ content: { text: string }[] }>(token, 'tools/call', {
+    name: 'get_document', arguments: { ...params, handle },
+  })
+  expect(reply.result!.content[0].text).toBe(md)
+  const query = { ...cellSearch, ...params, book: book.key, query: '未登録' }
+  const result = await json<SearchResult>(await client.fetch(external + '/search', { method: 'QUERY', headers, data: query }))
+  const viaMcp = await call<SearchResult>(token, 'search', query)
+  for (const found of [result, viaMcp]) {
+    expect(found.node_hits).toContainEqual(expect.objectContaining({ document_key: money.key, node_handle: imported, snippet: '未登録' }))
+  }
+})
+
+test('折りたたみの外に表示する出典だけを展開した annotated に含める', async ({ page, client, library }) => {
+  const { imported, retrieved, destination } = await seedReferences(page, life.key, false)
+  const host = destination['doc-root'].children[1]
+  if (host.type !== 'section') throw new Error('expected a section')
+  const [visible, hidden] = host.children
+  const missing = 'Q000000009A'
+  destination['doc-root'].children = [visible, {
+    type: 'collapse', key: 'Q000000008A', default_close: false, title: '追記',
+    children: [hidden, { type: 'block_reference', key: missing, ref: {
+      kind: 'index', document: '01900123-4567-7000-8000-000000000099',
+    } }],
+  }]
+  await replaceBody(page, money.key, destination)
+  const grant = await issue(page, library.url, 'folded', bookTarget)
+  const headers = bearer(grant.token)
+  const { handle } = await resolve(client, headers, { key: money.key })
+  const { rpc } = mcpCalls(client)
+  type View = { sources: { node_handle: string }[]; diagnostics: { node_handle: string; issue: string }[]
+    collapses: { omitted: boolean }[] }
+  for (const expanded of [false, true]) {
+    const params = { resolution: 'resolved', format: 'annotated', ...(expanded && { expand_collapses: true }) }
+    const view = await json<View>(await client.get(documentPath(handle) + '/export', { headers, params }))
+    expect(view.collapses[0].omitted).toBe(!expanded)
+    expect(view.sources.map(source => source.node_handle)).toEqual(expanded ? [imported, retrieved] : [imported])
+    expect(view.diagnostics).toEqual(expanded ? [{ node_handle: missing, issue: 'unavailable' }] : [])
+    const { result } = await rpc<ToolReply<View>>(grant.token, 'tools/call', {
+      name: 'get_document', arguments: { ...params, handle },
+    })
+    expect(result!.structuredContent.sources).toEqual(view.sources)
+    expect(result!.structuredContent.diagnostics).toEqual(view.diagnostics)
+  }
+})
+
+test('読取りでは既定で別の本の語と関数の表示値を利用し、文書取得と検索で委任範囲を守る', async ({ page, client, library }) => {
+  const origin = library.url
+  const workshop = (await snapshot(page, book.key)).entry.workshop!
+  const other = await createEmptyBook(page, origin, workshop)
+  const { anchor, imported, snippet, retrieved } = await seedReferences(page, other)
+  const wide = await issue(page, origin, 'reference-workshop', { kind: 'workshop', key: workshop })
+  const narrow = await issue(page, origin, 'reference-book', bookTarget)
+  const wideHeaders = bearer(wide.token), narrowHeaders = bearer(narrow.token)
+  const { handle, revision } = await resolve(client, wideHeaders, { key: money.key })
+  const path = documentPath(handle) + '/export'
+  const projected = { resolution: 'resolved' }
+  const { rpc, call } = mcpCalls(client)
+  type Annotation = { markdown: string; sources: { node_handle: string; document: string; title: string }[]
+    diagnostics: { node_handle: string; issue: string }[] }
+  type MarkdownReply = ToolReply<Omit<Annotation, 'markdown'>> & { content: { type: string; text: string }[] }
+  const get = (token: string, args: object) => rpc<MarkdownReply>(token, 'tools/call', {
+    name: 'get_document', arguments: { handle, ...args },
+  })
+
+  await test.step('解決済みを既定とし、原文にも切り替えられる', async () => {
+    const raw = await client.get(path, { headers: wideHeaders, params: { resolution: 'source' } })
+    expectStatus(raw, 200)
+    const source = await raw.text()
+    expect(source).toContain('輸入')
+    expect(source).not.toContain(sourceText)
+    expect((await get(wide.token, { resolution: 'source' })).result!.content[0].text).toEqual(source)
+    const response = await client.get(path, { headers: wideHeaders })
+    expectStatus(response, 200)
+    expect(response.headers()['content-type']).toContain('text/markdown')
+    expect(response.headers()['cache-control']).toContain('no-store')
+    const markdown = await response.text()
+    expect(markdown).toContain(sourceText)
+    expect(markdown).toContain(displayNumber)
+    expect(markdown).not.toContain(expression)
+    expect(markdown.match(/出典/g)).toHaveLength(1)
+    expect(markdown).toContain('sarcdoc:' + money.key + '#' + anchor)
+    expect((await get(wide.token, projected)).result!.content[0].text).toEqual(markdown)
+    const params = { ...projected, format: 'annotated', expected_revision: revision }
+    const result = await json<Annotation>(await client.get(path, { headers: wideHeaders, params }))
+    expect(result.markdown).toContain(sourceText)
+    expect(result.diagnostics).toEqual([])
+    expect(result.sources.filter(s => s.document === other).map(s => s.node_handle)).toEqual([imported, retrieved, snippet])
+    const mcpView = (await get(wide.token, params)).result!
+    expect(mcpView.content[0].text).toContain(sourceText)
+    expect(mcpView.structuredContent.sources).toEqual(result.sources)
+    expect(mcpView.structuredContent.diagnostics).toEqual(result.diagnostics)
+    expectStatus(await client.get(path, { headers: wideHeaders, params: { ...projected, format: 'json' } }), 400)
+    expect((await get(wide.token, {})).result!.content[0].text).toEqual(markdown)
+    for (const format of ['markdown', 'html', 'text']) {
+      const partial = await client.get(path, { headers: wideHeaders, params: { format, part: 'node', node: imported } })
+      expectStatus(partial, 200)
+      expect(await partial.text()).toContain(sourceText)
+      const section = await client.get(documentPath(handle) + '/section', { headers: wideHeaders, params: { format, heading: '出発' } })
+      expectStatus(section, 200)
+      expect(await section.text()).toContain(sourceText)
+    }
+    for (const [name, target] of [['get_section', { heading: '出発' }], ['get_node', { node: imported }]] as const) {
+      const reply = await rpc<MarkdownReply>(wide.token, 'tools/call', { name, arguments: { handle, ...target } })
+      expect(reply.result!.content[0].text).toContain(sourceText)
+      const sourceReply = await rpc<MarkdownReply>(wide.token, 'tools/call', {
+        name, arguments: { handle, ...target, resolution: 'source' },
+      })
+      expect(sourceReply.result!.content[0].text).toContain('輸入')
+    }
+    expect((await get(wide.token, { ...projected, format: 'json_markdown' })).result!.content[0].text).toEqual(markdown)
+  })
+
+  await test.step('検索対象の本と参照元の閲覧範囲を区別する', async () => {
+    const request = { ...cellSearch, book: book.key, query: sourceText }
+    const rest = (headers: Record<string, string>, input: object) => client.fetch(external + '/search', {
+      method: 'QUERY', headers, data: { ...request, ...input },
+    }).then(r => json<SearchResult>(r))
+    expect((await rest(wideHeaders, {})).hits).toEqual([])
+    const result = await rest(wideHeaders, projected)
+    expect(result.incomplete).toBe(false)
+    expect(result.hits.map(hit => hit.entry.key)).toEqual([money.key])
+    expect(result.hits[0].anchor).toBe(anchor)
+    expect(result.hits[0].snippet).toBe(sourceText)
+    expect([imported, snippet]).toContain(result.hits[0].reference_key)
+    expect(result.node_hits.map(hit => hit.node_handle)).toEqual(expect.arrayContaining([imported, snippet]))
+    const rpcResult = await call<SearchResult>(wide.token, 'search', { ...request, ...projected })
+    expect(rpcResult.hits.map(hit => hit.entry.key)).toEqual([money.key])
+    expect(rpcResult.hits[0].reference_key).toBe(result.hits[0].reference_key)
+    expect((await rest(wideHeaders, { query: displayNumber })).hits).toEqual([])
+    const number = await rest(wideHeaders, { ...projected, query: displayNumber })
+    expect(number.node_hits.map(hit => hit.node_handle)).toContain(retrieved)
+    // Keep the spaces in the authored expression in a single exact term.
+    const formula = { book: other, query: '', condition: { term: expression } }
+    expect((await rest(wideHeaders, formula)).hits.map(hit => hit.entry.key)).toEqual([other])
+    expect((await rest(wideHeaders, { ...formula, ...projected })).hits).toEqual([])
+    expect((await rest(narrowHeaders, projected)).hits).toEqual([])
+    const delegated = await page.request.post(origin + api + '/search/delegations', {
+      headers: mutationHeaders(origin), data: { book: book.key },
+    })
+    expect(delegated.ok()).toBe(true)
+    const { token } = await delegated.json()
+    const legacy = await call<SearchResult>(token, 'search', { ...cellSearch, query: sourceText, ...projected })
+    expect(legacy.hits).toEqual([])
+  })
+
+  await test.step('同じ利用者の狭い委任に、直前の展開結果や別の本の識別子を渡さない', async () => {
+    const params = { ...projected, format: 'annotated' }
+    const denied = await json<Annotation>(await client.get(path, { headers: narrowHeaders, params }))
+    expect(denied.markdown).toContain('参照先を利用できません')
+    expect(denied.diagnostics).toEqual([imported, retrieved, snippet].map(node_handle => ({ node_handle, issue: 'unavailable' })))
+    for (const hidden of [sourceText, other, '別の本', displayNumber]) {
+      expect(JSON.stringify(denied)).not.toContain(hidden)
+    }
+    const narrowResult = (await get(narrow.token, params)).result!
+    expect(narrowResult.structuredContent.diagnostics).toEqual(denied.diagnostics)
+    expect(JSON.stringify(narrowResult)).not.toContain(sourceText)
+  })
+})
+
+test('v13 の文中参照と依存式を REST と MCP の展開と検索で照合する', async ({ page, client, library }) => {
+  await seedLinkedInputs(page)
+  const { token } = await issue(page, library.url, 'inline-references', bookTarget, true)
+  const headers = bearer(token)
+  const { handle } = await resolve(client, headers, { key: money.key })
+  const path = documentPath(handle)
+  const original = await client.get(path + '/export', { headers, params: { resolution: 'source' } })
+  expect(await original.text()).not.toContain('合計は72です。')
+  const params = { resolution: 'resolved' }
+  const rest = await client.get(path + '/export', { headers, params })
+  expectStatus(rest, 200)
+  const md = await rest.text()
+  expect(md).toContain('合計は72です。')
+  expect(md).toContain('>73<')
+  expect(md).not.toMatch(/cell_ref|Beryl/)
+  const { rpc, call } = mcpCalls(client)
+  const reply = await rpc<{ content: { text: string }[] }>(token, 'tools/call', {
+    name: 'get_document', arguments: { ...params, handle },
+  })
+  expect(reply.result!.content[0].text).toBe(md)
+  const annotated = await json<{ sources: { node_handle: string }[] }>(await client.get(path + '/export',
+    { headers, params: { ...params, format: 'annotated' } }))
+  expect(annotated.sources.map(s => s.node_handle)).toEqual(['inline0000A', 'lookup0000A'])
+  for (const [query, keys] of [['72', ['inline0000A', 'lookup0000A']], ['73', ['result0000A']]] as const) {
+    const data = { ...cellSearch, ...params, book: book.key, query }
+    const result = await json<SearchResult>(await client.fetch(external + '/search', { method: 'QUERY', headers, data }))
+    const viaMcp = await call<SearchResult>(token, 'search', data)
+    for (const response of [result, viaMcp]) {
+      const matches = response.node_hits.filter(hit => hit.document_key === money.key && hit.snippet === query)
+      expect(matches.map(hit => hit.node_handle)).toEqual(expect.arrayContaining([...keys]))
+    }
+  }
+})
+
+test('v14 本文関数の改名・入力変更後も REST と MCP が原稿の領域と再計算した値を返す', async ({ page, client, library }) => {
+  await replaceBody(page, money.key, bodyFunctionFixture())
+  const { token } = await issue(page, library.url, 'body-functions', bookTarget, true)
+  const headers = bearer(token)
+  const { handle, revision } = await resolve(client, headers, { key: money.key })
+  const path = documentPath(handle)
+  const { rpc, call } = mcpCalls(client)
+  const region = 'region0000A'
+  const node = await json<{ outputs: { key: string; name: string }[] }>(await client.get(nodePath(path, region), { headers }))
+  expect(node).toMatchObject({ type: 'inline_function', outputs: [{ key: 'output0000A', name: '合計年齢' }] })
+  const params = { resolution: 'resolved' }
+  const markdown = async () => {
+    const rest = await client.get(path + '/export', { headers, params })
+    expectStatus(rest, 200)
+    const md = await rest.text()
+    const reply = await rpc<{ content: { text: string }[] }>(token, 'tools/call', {
+      name: 'get_document', arguments: { ...params, handle },
+    })
+    expect(reply.result!.content[0].text).toBe(md)
+    expect(md).not.toMatch(/result\(|list_of|sum\(/)
+    return md
+  }
+  expect(await markdown()).toContain('合計は72です。')
+  node.outputs[0].name = '更新した合計'
+  const change = { request_id: randomUUID(), base_revision: revision, operations: [
+    { op: 'replace', target: region, node },
+    { op: 'replace', target: 'Cell000010A', node: { type: 'text', text: '25' } },
+  ] }
+  const edit = async () => json<SaveReceipt>(await client.patch(path + '/nodes', { headers, data: change }))
+  const saved = await edit()
+  expect(await edit()).toEqual(saved)
+  await library.restartContent()
+  expect(await call(token, 'get_node', { handle, node: region, format: 'json' })).toEqual(node)
+  const md = await markdown()
+  for (const value of ['合計は73です。', '>74<', '75', 'Beryllium']) expect(md).toContain(value)
+  for (const [query, target] of [
+    ['更新した合計', region], ['73', region], ['74', 'totalCell0A'], ['75', 'region0001A'], ['Beryllium', 'region0001A'],
+  ]) {
+    const data = { ...cellSearch, book: book.key, query, ...(query === '更新した合計' ? {} : params) }
+    const rest = await json<SearchResult>(await client.fetch(external + '/search', { method: 'QUERY', headers, data }))
+    const mcp = await call<SearchResult>(token, 'search', data)
+    for (const response of [rest, mcp]) {
+      expect(response.node_hits).toContainEqual(expect.objectContaining({
+        document_key: money.key, node_handle: target, snippet: query,
+      }))
+    }
+  }
+})
+
+const batchPath = external + '/document-exports'
+
+test('サーバー既定OFFでは一括出力だけを拒否する', async ({ page, library, client }) => {
+  const origin = library.url
+  const pat = await json<IssuedToken>(await page.request.post(origin + tokens, {
+    headers: mutationHeaders(origin),
+    data: { name: 'off', target: bookTarget, read: true, write: false, batch_export: true },
+  }), 201)
+  const headers = bearer(pat.token)
+  const { handle } = await resolve(client, headers, { key: book.key })
+  expectStatus(await client.get(documentPath(handle) + '/export', { headers }), 200)
+  expectStatus(await client.fetch(batchPath, { method: 'QUERY', headers, data: { root_handle: handle } }), 403)
+  expectStatus(await page.request.fetch(origin + api + '/document-exports', {
+    method: 'QUERY', headers: mutationHeaders(origin), data: { root: book.key },
+  }), 403)
+  const list = await mcpCalls(client).rpc<{ tools: { name: string }[] }>(pat.token, 'tools/list')
+  expect(list.result!.tools.map(t => t.name)).not.toContain('get_documents')
+})
+
+test.describe('文書の一括取得', () => {
+  test.use({ batchExport: true })
+
+  test('狭い委任で参照先を展開せず、対象外の文書を含む一括取得は全体を拒否する', async ({ page, client, library }) => {
+    const origin = library.url
+    const workshop = (await snapshot(page, book.key)).entry.workshop!
+    const other = await createEmptyBook(page, origin, workshop)
+    const { imported, retrieved, snippet } = await seedReferences(page, other)
+    const grant = (target: Target) => page.request.post(origin + tokens, {
+      headers: mutationHeaders(origin),
+      data: { name: 'export-' + target.kind, target, read: true, write: false, batch_export: true },
+    }).then(response => json<IssuedToken>(response, 201))
+    const wide = await grant({ kind: 'workshop', key: workshop })
+    const narrow = await grant(bookTarget)
+    const find = async (key: string) => (await resolve(client, bearer(wide.token), { key })).handle
+    const handle = await find(money.key), outside = await find(other)
+    const read = (pat: IssuedToken, data: object) =>
+      client.fetch(batchPath, { method: 'QUERY', headers: bearer(pat.token), data })
+    const { rpc } = mcpCalls(client)
+    const invoke = (data: object) => rpc<ToolReply<{ documents: object[] }>>(narrow.token, 'tools/call', {
+      name: 'get_documents', arguments: data,
+    })
+    const selection = { handles: [handle] }
+    const expanded = await json<{ documents: { markdown: string }[] }>(await read(wide, selection))
+    expect(expanded.documents[0].markdown).toContain(sourceText)
+    const limited = await json<{ documents: { diagnostics: object[] }[] }>(await read(narrow, selection))
+    const warnings = [imported, retrieved, snippet].map(node_handle => ({ node_handle, issue: 'unavailable' }))
+    expect(limited.documents[0].diagnostics).toEqual(warnings)
+    const reply = await invoke(selection)
+    expect(reply.result?.structuredContent.documents).toEqual([expect.objectContaining({ diagnostics: warnings })])
+    for (const hidden of [other, sourceText, displayNumber, '別の本']) {
+      expect(JSON.stringify([limited, reply])).not.toContain(hidden)
+    }
+    for (const resolution of ['resolved', 'source']) {
+      const mixed = { handles: [handle, outside], resolution }
+      const denied = await json<{ error: string }>(await read(narrow, mixed), 404)
+      expect(denied).not.toHaveProperty('documents')
+      const failure = (await invoke(mixed)).result!
+      expect(failure.isError).toBe(true)
+      expect(failure).not.toHaveProperty('structuredContent')
+      expect(JSON.stringify([denied, failure])).not.toContain(money.title)
+    }
+  })
+
+  test('Web・REST・MCP で解決指定の型と一括出力の件数上限を検査する', async ({ page, client, library }) => {
+    const origin = library.url
+    const pat = await json<IssuedToken>(await page.request.post(origin + tokens, {
+      headers: mutationHeaders(origin),
+      data: { name: 'export-mode', target: bookTarget, read: true, write: false, batch_export: true },
+    }), 201)
+    const headers = bearer(pat.token)
+    const { handle } = await resolve(client, headers, { key: money.key })
+    const { rpc } = mcpCalls(client)
+    async function reject(keys: string[], handles: string[], options: object, status: number) {
+      const data = { handles, ...options }
+      const rest = await client.fetch(batchPath, { method: 'QUERY', headers, data })
+      const web = await page.request.fetch(origin + api + '/document-exports', {
+        method: 'QUERY', headers: mutationHeaders(origin), data: { keys, ...options },
+      })
+      const reply = await rpc(pat.token, 'tools/call', { name: 'get_documents', arguments: data })
+      expect([web.status(), rest.status(), reply.error?.code]).toEqual([status, status, -32602])
+    }
+    for (const resolution of [{ source: null }, { resolved: null }, null]) {
+      await reject([money.key], [handle], { resolution }, 400)
+    }
+    const handles = Array.from({ length: 257 }, (_, i) => String(i).padStart(10, '0') + 'A')
+    await reject(handles.map(() => randomUUID()), handles, {}, 413)
+  })
+
+  test('PATの切替、順序、単独との一致、原文、診断をRESTとMCPで照合する', async ({ page, library, client }) => {
+    const origin = library.url
+    const { source } = await seedLinkedInputs(page)
+    const pat = await issue(page, origin, 'batch-read', bookTarget)
+    const headers = bearer(pat.token)
+    const find = async (key: string) => (await resolve(client, headers, { key })).handle
+    const first = await find(money.key), second = await find(life.key), root = await find(book.key)
+    const change = async (enabled: boolean) => {
+      expectStatus(await page.request.patch(origin + tokens + '/' + pat.id, {
+        headers: mutationHeaders(origin), data: { batch_export: enabled },
+      }), 204)
+    }
+    type Row = { key: string; markdown: string; source?: EditableBody; diagnostics: { issue: string }[] }
+    type Result = { documents: Row[]; resolution: string }
+    type Reply = ToolReply<Result> & { content: { text: string }[] }
+    const { rpc } = mcpCalls(client)
+    const read = (data: object) => client.fetch(batchPath, { method: 'QUERY', headers, data })
+    const mcpRead = (data: object) => rpc<Reply>(pat.token, 'tools/call', { name: 'get_documents', arguments: data })
+    const selection = { handles: [first, second] }
+    expectStatus(await read(selection), 403)
+    await change(true)
+    const tree = await json<Result>(await read({ root_handle: root }))
+    expect(tree.documents[0].key).toBe(book.key)
+    expect(tree.documents.map(d => d.key)).toEqual(expect.arrayContaining([money.key, life.key]))
+    const batch = await json<Result>(await read(selection))
+    expect(batch.resolution).toBe('resolved')
+    expect(batch.documents.map(d => d.key)).toEqual([money.key, life.key])
+    expect(batch.documents[0].markdown).toContain('合計は72です。')
+    expect(batch.documents[0].markdown).toContain('>73<')
+    const reply = (await mcpRead(selection)).result!
+    for (const [i, handle] of selection.handles.entries()) {
+      const one = await client.get(documentPath(handle) + '/export', { headers })
+      expectStatus(one, 200)
+      expect(batch.documents[i].markdown).toBe(await one.text())
+      expect(reply.content[i].text).toBe(batch.documents[i].markdown)
+      expect(reply.structuredContent.documents[i].key).toBe(batch.documents[i].key)
+      expect(batch.documents[i]).not.toHaveProperty('source')
+      expect(reply.structuredContent.documents[i]).not.toHaveProperty('markdown')
+    }
+    const raw = { ...selection, resolution: 'source' }
+    const original = await json<Result>(await read(raw))
+    expect(original.documents[0].markdown).toContain('輸入')
+    expect(original.documents[0].markdown).toContain('cell')
+    expect(original.documents[1].source).toMatchObject({ ...source })
+    expect((await mcpRead(raw)).result!.structuredContent.documents[0].source).toEqual(original.documents[0].source)
+    await replaceBody(page, life.key, { ...source, metadata: { exports: [] } })
+    const warning = await json<Result>(await read(selection))
+    expect(warning.documents[0].diagnostics.map(d => d.issue)).toContain('missing_export')
+    const strict = { ...selection, strict: true }
+    const error = await json<{ diagnostics: { key: string }[] }>(await read(strict), 422)
+    expect(error.diagnostics[0].key).toBe(money.key)
+    expect((await mcpRead(strict)).result!.isError).toBe(true)
+    await change(false)
+    expectStatus(await read(raw), 403)
+    expect((await mcpRead(selection)).result!.isError).toBe(true)
+    expectStatus(await client.get(documentPath(first) + '/export', { headers }), 200)
+  })
+})
+
+test.describe('式への直接入力', () => {
+  test.use({ batchExport: true })
+  test('別文書の出力を再計算し、REST・MCPの単独取得と一括取得、展開検索、入力失効を照合する', async ({ page, client, library }) => {
+    const { source, reader } = await seedDirectInputs(page)
+    const origin = library.url
+    const pat = await json<IssuedToken>(await page.request.post(origin + tokens, {
+      headers: mutationHeaders(origin),
+      data: { name: 'direct-inputs', target: bookTarget, read: true, write: false, batch_export: true },
+    }), 201)
+    const headers = bearer(pat.token)
+    const { handle } = await resolve(client, headers, { key: money.key })
+    const { rpc, call } = mcpCalls(client)
+    type Batch = { documents: { markdown: string; source?: EditableBody; diagnostics: object[] }[] }
+    const readBatch = async (resolution: 'source' | 'resolved') => (await json<Batch>(await client.fetch(batchPath, {
+      method: 'QUERY', headers, data: { handles: [handle], resolution },
+    }))).documents[0]
+    const original = await readBatch('source')
+    expect(original.source).toEqual(reader)
+    expect(original.markdown).not.toContain('Beryllium')
+    for (const query of ['73', '74']) {
+      if (query === '74') {
+        const table = source['doc-root'].children[2]
+        if (table.type !== 'table') throw new Error('人物表')
+        const cell = table.body.rows[1].cols[1] as TableCell<true>
+        const bold = cell.children[0]
+        if (bold.type !== 'strong' || bold.children[0].type !== 'text') throw new Error('年齢')
+        bold.children[0].text = '25'
+        await replaceBody(page, life.key, source)
+      }
+      const single = await client.get(documentPath(handle) + '/export', { headers })
+      expectStatus(single, 200)
+      const row = await readBatch('resolved')
+      expect(row.markdown).toBe(await single.text())
+      expect(row.markdown).toContain('加算後は' + query + 'です。')
+      expect(row.markdown).toContain('Beryllium')
+      const response = await rpc<{ content: { text: string }[] }>(pat.token, 'tools/call', {
+        name: 'get_documents', arguments: { handles: [handle] },
+      })
+      expect(response.result!.content[0].text).toBe(row.markdown)
+      const data = { ...cellSearch, resolution: 'resolved', book: book.key, query }
+      const rest = await json<SearchResult>(await client.fetch(external + '/search', { method: 'QUERY', headers, data }))
+      const mcp = await call<SearchResult>(pat.token, 'search', data)
+      for (const result of [rest, mcp]) {
+        expect(result.node_hits).toContainEqual(expect.objectContaining({ document_key: money.key, node_handle: 'region0000A', snippet: query }))
+      }
+    }
+    await replaceBody(page, life.key, { ...source, metadata: { exports: [] } })
+    const revoked = await readBatch('resolved')
+    expect(revoked.diagnostics).toContainEqual({ node_handle: 'output0000A', issue: 'missing_export' })
+    expect(revoked.markdown).not.toContain('加算後は74です。')
+    expect(revoked.markdown).toContain('Beryllium')
+  })
+})

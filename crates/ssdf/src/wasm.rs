@@ -18,6 +18,8 @@ use sousarc_search::{
 };
 use wasm_bindgen::prelude::*;
 
+mod references;
+
 #[derive(Deserialize)]
 #[wasm_bindgen]
 pub struct BookSearchSnapshot {
@@ -157,6 +159,45 @@ pub fn validate_draft_body(
     .and_then(crate::document::Body::validate_draft)
     .and_then(|body| to_js(&body));
   result
+    .map_err(|error| JsValue::from_str(&format!("{error:#}")))
+}
+
+#[cfg(feature = "formula-metrics")]
+#[wasm_bindgen]
+pub fn measure_functions(
+  value: JsValue,
+  direct: bool,
+) -> Result<JsValue, JsValue> {
+  parse_object::<Document>(&value)
+    .and_then(|doc| to_js(&doc.measure_functions(direct)))
+    .map_err(|error| JsValue::from_str(&format!("{error:#}")))
+}
+
+#[wasm_bindgen]
+pub fn preview_function(
+  value: JsValue,
+  key: String,
+  source: String,
+) -> Result<JsValue, JsValue> {
+  parse_object::<crate::document::Body>(&value)
+    .and_then(crate::document::Body::validate_draft)
+    .and_then(|body| body.preview(key, &source))
+    .and_then(|preview| to_js(&preview))
+    .map_err(|error| JsValue::from_str(&format!("{error:#}")))
+}
+
+#[wasm_bindgen]
+pub fn evaluate_functions(
+  value: JsValue,
+  preview_key: Option<String>,
+  preview_source: Option<String>,
+) -> Result<JsValue, JsValue> {
+  parse_object::<crate::document::Body>(&value)
+    .and_then(crate::document::Body::validate_draft)
+    .and_then(|body| {
+      body.evaluate_draft(preview_key, preview_source)
+    })
+    .and_then(|results| to_js(&results))
     .map_err(|error| JsValue::from_str(&format!("{error:#}")))
 }
 

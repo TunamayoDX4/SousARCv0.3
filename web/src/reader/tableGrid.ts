@@ -1,4 +1,5 @@
-import type { HeaderPosition, InlineNode, TableCell, TableCellHandle, TableRow } from './types.ts'
+import { validFormula } from '../functions/formulaSpec.ts'
+import type { HeaderPosition, InlineNode, RealTableCell, TableCellHandle, TableRow } from './types.ts'
 
 export interface TableSlot<T> {
   cell: T
@@ -101,7 +102,7 @@ export function headerAt<T>(layout: TableLayout<T>, position: HeaderPosition, ro
 
 /** Encode each uncovered interval between real cell origins as one dummy run. */
 export function encodeTableRow<T, K extends boolean>(slots: readonly TableSlot<T>[], width: number,
-  readCell: (slot: TableSlot<T>) => TableCell<K>): TableCellHandle<K>[] {
+  readCell: (slot: TableSlot<T>) => RealTableCell<K>): TableCellHandle<K>[] {
   const cols: TableCellHandle<K>[] = []
   let col = 0
   function gap(end: number) {
@@ -120,15 +121,15 @@ export function encodeTableRow<T, K extends boolean>(slots: readonly TableSlot<T
 
 const cellContent = new Set<InlineNode['type']>([
   'text', 'code', 'strong', 'emphasis', 'italic', 'small', 'strike',
-  'ruby', 'text_color', 'background_color', 'link', 'inline_image',
+  'ruby', 'text_color', 'background_color', 'link', 'inline_image', 'inline_reference',
 ])
 
-/** Validate compressed v9 rows and return an owner-only grid. */
+/** Validate compressed rows and return an owner-only grid. */
 export function layoutTableRows<K extends boolean>(rows: readonly TableRow<K>[], position: HeaderPosition = 'none') {
   if (!['none', 'first_row', 'first_column'].includes(position)) throw new RangeError('Invalid table header position')
   const cells = rows.map(row => {
     if (!row || row.type !== 'table_row' || !Array.isArray(row.cols)) throw new RangeError('Invalid table row')
-    return row.cols.filter((handle): handle is TableCell<K> => {
+    return row.cols.filter((handle): handle is RealTableCell<K> => {
       if (!handle) throw new RangeError('Invalid table cell handle')
       if (handle.type === 'dummy') {
         if (!Number.isInteger(handle.count) || handle.count < 1 || handle.count > 0xffffffff ||
@@ -137,7 +138,14 @@ export function layoutTableRows<K extends boolean>(rows: readonly TableRow<K>[],
         }
         return false
       }
-      if (handle.type !== 'table_cell' || !Array.isArray(handle.children) ||
+      if (handle.type === 'function_cell') {
+        if (!handle.key || !validFormula(handle.formula) ||
+          Object.keys(handle).some(key => !['type', 'key', 'rowspan', 'colspan', 'formula'].includes(key))) {
+          throw new RangeError('Invalid function cell')
+        }
+        return true
+      }
+      if (handle.type !== 'table_cell' || 'formula' in handle || !Array.isArray(handle.children) ||
           !handle.children.every(child => child && cellContent.has(child.type))) {
         throw new RangeError('Invalid table cell')
       }
@@ -147,6 +155,9 @@ export function layoutTableRows<K extends boolean>(rows: readonly TableRow<K>[],
   const grid = layoutTable(cells, cell => cell)
   for (const [r, slots] of grid.byRow.entries()) {
     for (const slot of slots) {
+      if (slot.cell.type === 'function_cell' && isTableHeader(position, slot.row, slot.col)) {
+        throw new RangeError('Function cell in header')
+      }
       if ((position === 'first_row' && slot.row === 0 && slot.rowspan > 1) ||
           (position === 'first_column' && slot.col === 0 && slot.colspan > 1)) {
         throw new RangeError('Table cell crosses header boundary')

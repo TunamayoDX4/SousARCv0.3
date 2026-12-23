@@ -103,7 +103,7 @@ export function keyboardElement(view: EditorView) {
 }
 
 export function nativeControl(element: Element) {
-  return !!element.closest('input, select, textarea, button:not(.reader-frame-title)')
+  return !!element.closest('input, select, textarea, button:not(.reader-frame-title), .editor-reference')
 }
 
 // Compute the same prospective selection for inspection and invocation. The

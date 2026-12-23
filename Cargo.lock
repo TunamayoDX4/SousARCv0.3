@@ -4020,6 +4020,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -4145,6 +4146,7 @@ dependencies = [
  "base64 0.22.1",
  "comrak",
  "js-sys",
+ "regex",
  "rmp",
  "rmp-serde",
  "serde",
@@ -4153,6 +4155,8 @@ dependencies = [
  "sha2 0.10.9",
  "sousarc-model",
  "sousarc-search",
+ "unicode-normalization",
+ "unicode-segmentation",
  "unicode-width",
  "url",
  "uuid",

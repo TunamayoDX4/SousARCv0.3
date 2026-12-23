@@ -21,6 +21,38 @@ pub struct SearchRequest {
   pub explain: bool,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub context: Option<SearchContext>,
+  pub resolution: Resolution,
+}
+
+/// Select the server projection before matching. Local snapshots always
+/// contain the source projection.
+#[derive(
+  Clone,
+  Copy,
+  Debug,
+  Default,
+  PartialEq,
+  Eq,
+  Serialize,
+  Deserialize,
+)]
+#[serde(rename_all = "lowercase", try_from = "String")]
+pub enum Resolution {
+  #[default]
+  Source,
+  Resolved,
+}
+
+impl TryFrom<String> for Resolution {
+  type Error = &'static str;
+
+  fn try_from(value: String) -> Result<Self, Self::Error> {
+    match value.as_str() {
+      "source" => Ok(Self::Source),
+      "resolved" => Ok(Self::Resolved),
+      _ => Err("unknown search resolution"),
+    }
+  }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -73,6 +105,9 @@ pub struct SearchDocument {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Fragment {
+  /// Only resolved passages carry a host block key, never a source key.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub reference_key: Option<String>,
   /// For a ruby reading, the base fragment index and the UTF-8 byte offset
   /// of its annotated word. Normal text keeps the original wire format.
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -125,6 +160,8 @@ pub struct SearchHit {
   pub entry: Entry,
   pub field: String,
   pub anchor: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub reference_key: Option<String>,
   pub snippet: String,
   pub score: f64,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]

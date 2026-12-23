@@ -1,0 +1,64 @@
+.inspection-dialog { --window-widget-width: 48rem; }
+.inspection-dialog p { margin: 0.5rem 0; overflow-wrap: anywhere; }
+.inspection-dialog .window-widget__body :is(button, select) {
+  box-sizing: border-box;
+  font: inherit;
+  min-height: 2rem;
+  padding: 0.25rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  color: var(--ink);
+  background: var(--control);
+}
+.inspection-dialog .window-widget__body select { background: var(--input); }
+.inspection-dialog .window-widget__body :is(button, select):enabled { cursor: pointer; }
+.inspection-dialog .window-widget__body :is(button, select):disabled { opacity: 0.65; }
+.inspection-dialog [role="alert"] { color: #971a1a; }
+.inspection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.inspection-actions label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.inspection-filter {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.75rem;
+}
+.inspection-filter select {
+  min-width: 0;
+  width: 100%;
+}
+.inspection-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0;
+  display: grid;
+  gap: 0.65rem;
+}
+.inspection-list li {
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  padding: 0.65rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.inspection-location {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.4rem;
+}
+.inspection-source {
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}
+.inspection-category[data-category="broken"],
+.inspection-category[data-category="formula"] { color: #971a1a; }
+
+.reader-content [data-inspection-focus]:focus { outline: 2px solid var(--focus); }
