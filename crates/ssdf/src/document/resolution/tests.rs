@@ -1106,4 +1106,5 @@ fn native_generated_blocks_fit_exactly_after_rekeying_and_clipping()
   }
 }
 
+mod excerpts;
 mod partial;

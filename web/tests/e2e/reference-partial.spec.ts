@@ -338,6 +338,34 @@ test('文中参照の計算エラーから別文書の元の式へ移動する',
   await expect(cell).toBeInViewport()
 })
 
+test('輸入と式の直接入力から、利用側と同じキーを持つ別文書の原式を特定する', async ({ page, library: _ }) => {
+  const { source, reader: draft } = await seedDirectInputs(page)
+  const from = source['doc-root'].children[0], to = draft['doc-root'].children[0]
+  if (from.type !== 'paragraph' || to.type !== 'paragraph') throw new Error('paragraph')
+  const original = from.children[1], usage = to.children[1]
+  if (original.type !== 'inline_function' || usage.type !== 'inline_function') throw new Error('function')
+  const key = original.outputs[0].key
+  expect(usage.outputs[0].key).toBe(key)
+  original.outputs[0].formula.source = '1 / 0'
+  const imported = nodeKey()
+  to.children.push({ type: 'inline_reference', key: imported, ref: {
+    kind: 'import', document: life.key, export_id: source.metadata!.exports![0].id,
+  } })
+  await replaceBody(page, life.key, source)
+  await replaceBody(page, money.key, draft)
+  const pageData = await inspect<HealthPage>(page, 'health', { book: book.key })
+  for (const site of [key, imported]) {
+    const item = pageData.items.find(item => item.document === money.key && item.key === site)
+    expect(item?.source).toMatchObject({ document: life.key, cell: key })
+  }
+  await button(page, '参照の健全性').click()
+  const modal = page.getByRole('dialog', { name: '参照の健全性' })
+  const item = modal.getByRole('listitem').filter({ hasText: money.title })
+    .filter({ hasText: key }).filter({ hasNotText: imported })
+  await button(item, '元の式を編集').click()
+  await expect(expression(page)).toHaveValue('1 / 0')
+})
+
 test('両サーバーの再起動後も文中の「元を開く」で折りたたみ内の段落へ移動する', async ({ page, library }) => {
   const { source } = await seedLinkedInputs(page)
   const parent = nodeKey(), key = nodeKey()

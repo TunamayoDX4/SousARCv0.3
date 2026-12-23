@@ -723,6 +723,83 @@ for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.re
   }
 }
 
+// Placing a cached block is independent of computing its value. The same
+// authored keys can move between a root, a quote and a list in the draft.
+{
+  const id = n => '01900123-4567-7000-8000-' + String(n).padStart(12, '0')
+  const key = n => 'C' + String(n).padStart(9, '0') + 'A'
+  const doc = (...children) => ({ schema_version: 15, 'doc-root': {
+    type: 'section', anchor: key(0), heading: { title: '章', level: 1 }, children,
+  } })
+  const next = n => ({ type: 'block_reference', key: key(1),
+    ref: { kind: 'retrieve', document: id(n + 1), target: { kind: 'section', key: key(0) } } })
+  const quote = (i, child) => ({ type: 'quote', key: key(i), children: [child] })
+  const list = child => ({ type: 'list', key: key(2), ordered: false, children: [
+    { type: 'list_item', key: key(3), children: [child] },
+  ] })
+  const selected = n => ({ type: 'block_function', key: key(6), outputs: [
+    { key: key(7), kind: 'blocks', formula: { language_version: 4, source: 'selected().blocks()', input: next(n).ref } },
+  ] })
+  const again = { type: 'block_function', key: key(8), outputs: [
+    { key: key(9), kind: 'blocks', formula: { language_version: 3, source: 'result("' + key(6) + '", "' + key(7) + '", "blocks")' } },
+  ] }
+  const independent = { type: 'block_function', key: key(10), outputs: [
+    { key: key(11), kind: 'number', formula: { language_version: 1, source: '6 * 7' } },
+  ] }
+  function resolve(session, mixed, shorten = false) {
+    try {
+      let step = session.step([])
+      for (let n = 2; n <= 14; n++) {
+        assert.deepEqual(step.needed, [id(n)])
+        const child = quote(2, mixed && n === 8 ? selected(n) : next(n))
+        const body = n === 14 ? doc({ type: 'paragraph', key: key(4),
+          children: [{ type: 'text', key: key(5), text: '深さの境界' }] })
+          : doc(n === 13 || (shorten && n === 12) ? child : quote(3, child))
+        step = session.step([{ key: id(n), title: '参照先', version: '1', body }])
+      }
+      assert.deepEqual(step.needed, [])
+      return step
+    } finally {
+      session.free()
+    }
+  }
+  for (const mixed of [false, true]) {
+    const ref = next(1)
+    for (const [child, shorten, fits] of [
+      [ref, false, true], [quote(2, ref), false, false], [list(ref), true, false], [quote(2, ref), true, true],
+    ]) {
+      const step = resolve(new ReferenceSession(id(1), doc(child), [ref]), mixed, shorten)
+      const text = JSON.stringify(step.results[ref.key])
+      assert.equal(text.includes('深さの境界'), fits)
+      if (!fits) assert.match(text, /参照の展開上限を超えました|"issue":"limit"/)
+    }
+  }
+  for (const deep of [7, 9]) {
+    const shallow = deep === 7 ? 9 : 7
+    const direct = selected(1)
+    const root = doc(deep === 7 ? quote(2, direct) : direct, deep === 9 ? quote(2, again) : again, independent)
+    const run = (...args) => resolve(ReferenceSession.calculation(id(1), root, ...args), true).evaluation
+    const { results, placementIssues } = run()
+    assert.deepEqual(placementIssues, { [key(deep)]: 'limit' })
+    assert.equal(results[key(deep)], undefined)
+    assert.equal(results[key(11)].text, '42')
+    assert.match(JSON.stringify(results[key(shallow)]), /深さの境界/)
+    for (const region of [direct, again]) {
+      const { key: target, formula } = region.outputs[0]
+      const trial = run(target, formula.source)
+      assert.equal(trial.languageVersion, formula.language_version)
+      if (target === key(deep)) {
+        assert.deepEqual(trial.results, {})
+        assert.deepEqual(trial.placementIssues, placementIssues)
+      } else {
+        assert.equal(trial.placementIssues, undefined)
+        assert.deepEqual(Object.keys(trial.results), [target])
+        assert.match(JSON.stringify(trial.results[target]), /深さの境界/)
+      }
+    }
+  }
+}
+
 // Each selected cell starts another document's forward scan. Keep a full
 // 16-formula chain on every sheet to exercise the WASM stack at the limit.
 {
