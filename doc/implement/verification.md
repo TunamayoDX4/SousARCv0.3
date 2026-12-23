@@ -1,5 +1,24 @@
 # Web版の検証結果
 
+<a id="v15-close"></a>
+## 文書・関数・参照の完了時の確認（2026年12月24日）
+
+[6段階の実装と修正8件](../research/v02-to-v03/handoff.md)の完了にあたり、`29c1ad7` で再検査した。製品と試験は修正統合版 `c4c5aa9` と同一。今回の [Orca の分担](orca.md#v15-close)で更新したのは文書のみ。
+
+| 対象 | 結果 |
+| --- | --- |
+| Rust | `cargo test --offline --locked --workspace --all-features --no-fail-fast -j 6` の再実行で1,011件成功、失敗0件、既定の除外16件。`cargo fmt --all -- --check` も成功 |
+| Web | `web/` で `npm run typecheck:test` と `npm test` が成功。823件成功、失敗・除外0件 |
+| WASM | `CARGO_NET_OFFLINE=true cargo xtask test-wasm` で、SSDF v10〜v15 の式と参照を含む Rust・WASM・エディタ間の往復と保存要求のバイト一致を確認 |
+
+Rust 初回は1,010件成功、1件失敗。[xtask の試験で一時実行ファイルを起動する箇所](../../crates/xtask/src/compile/tests.rs#L90)が `Text file busy` で停止した。`compile::tests::stage_authority_only_and_web_only` を単独で実行し、続けて同じ条件で全体を再実行すると両方成功した。原因は未確定。製品・試験コードや判定条件は変更していない。[文書参照の実サーバー試験](#v15-reference-e2e)と [Fjall の追試](../research/v02-to-v03/audit-v15/repair/fjall-timing.md)は先行作業の結果。
+
+### コードグラフの照合
+
+Graphify 0.9.61 で `graphify update .` を2回実行した。ローカルの質問履歴は実行中だけ退避して戻した。両回とも構造に変更はなく、[レポート](../../graphify-out/GRAPH_REPORT.md)と [JSON](../../graphify-out/graph.json) は実行前とバイト単位で一致した。グラフの基点は `c4c5aa9`。統合前の master `6e05b35` から追加・変更された Rust、TypeScript、JavaScript のソースと試験367ファイルはすべて `source_file` に現れ、`src/static-doc/` も59ファイル収録している。
+
+13,735ノード、38,239本の関係のうち、抽出した関係は36,320本、推定した関係は1,919本。ルートの [Cargo.toml](../../Cargo.toml) はワークスペースの定義で、再実行しても抽出ノードが0件という既知の警告が残った。依存関係の確認にはマニフェストも参照する。
+
 <a id="v15-fixes"></a>
 ## 文書参照の8件を修正（2026年12月23日）
 

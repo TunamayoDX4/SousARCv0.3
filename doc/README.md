@@ -1,13 +1,15 @@
 # SousARC v0.3 資料案内
 
-現行版でできることは [Web 本体の実装状況](implement/README.md) から、これから取り込む候補は [v0.2 と v0.3 の比較](research/v02-to-v03/README.md) からたどれます。
+現行版の操作は [Web 本体の実装状況](implement/README.md)、旧版との違いは [v0.2 と v0.3 の比較](research/v02-to-v03/README.md) からたどれます。
+
+**文書・関数・参照**　[使い分けと操作手順](implement/README.md#functions-and-references) ・ [6段階の実装と8件の修正](research/v02-to-v03/handoff.md) ・ [完了時の検証とコードグラフ](implement/verification.md#v15-close)
 
 ## 機能の比較と設計案
 
 | 知りたいこと | 調査資料 |
 | --- | --- |
 | 本文で式を使い、結果に名前を付けて再利用するには | [本体の操作と保存例](implement/body-functions.md) ・ [インライン・ブロックの違いと関数候補](research/v02-to-v03/body-functions.md) ・ [領域名と出力名](research/v02-to-v03/body-functions.md#names) ・ [構造化出力](research/v02-to-v03/body-functions.md#structure) ・ [実測と出典](research/v02-to-v03/body-functions-evidence.md) |
-| 文書・関数・参照を別の作業スレッドに引き継ぐ | [修正8件の検証結果](implement/verification.md#v15-fixes) ・ [実サーバー試験](implement/verification.md#v15-reference-e2e) ・ [次スレッド用の短文](research/v02-to-v03/audit-v15/repair/README.md) ・ [対応済みの範囲と別途検討する機能](research/v02-to-v03/handoff.md) |
+| 文書参照の修正内容を確認し、再発時の調査を引き継ぐ | [修正8件の検証結果](implement/verification.md#v15-fixes) ・ [実サーバー試験](implement/verification.md#v15-reference-e2e) ・ [Fjall の表示待ち](research/v02-to-v03/audit-v15/repair/fjall-timing.md) ・ [再発時の手順と未決の仕様](research/v02-to-v03/handoff.md#次のスレッドで確認すること) |
 | 文書・関数・参照について、ここまでの実装状況と残りを知りたい | [6段階の実装状況](research/v02-to-v03/remaining.md#ここまでの実装状況) ・ [当初の計画と追加候補](research/v02-to-v03/remaining.md#当初の計画で残る機能) ・ [一括取得後の再検証](research/v02-to-v03/verification.md#文書の一括出力の実装後) |
 | v0.2 から何が引き継がれたか | [分野別の比較と難易度](research/v02-to-v03/inventory.md) ・ [着手順と判断理由](research/v02-to-v03/README.md) |
 | セルを関数に切り替えたときの動作と、本文で式を扱う方法 | [本体で使える関数セル](implement/function-cells.md) ・ [条件検索と6種の集計](implement/table-functions.md) ・ [旧18種の対応と関数仕様](research/v02-to-v03/functions.md) ・ [単独 HTML モック](research/v02-to-v03/mock.html) |

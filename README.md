@@ -4,6 +4,8 @@ SousARC v0.3 は非公開の創作資料をWorkShop・Book・Page・Tagで管理
 
 [ビルド・起動・登録・サンプル投入](doc/implement/run.md)には、「スプライト設定」をブラウザで読むまでの手順があります。GUIモックを中心とした従来のmasterから追加・変更した機能は、実装と試験の参照先をまとめた[実装の概要](doc/implement/README.md#masterからの機能別差分)で確認できます。
 
+表の数値を本文に表示したり、別の文書の一部を再利用したりするには、[関数と文書参照の使い分け](doc/implement/README.md#functions-and-references)を参照してください。[v0.2 からの移行状況](doc/research/v02-to-v03/handoff.md)に、実装した範囲と旧データを扱うときの注意点をまとめています。
+
 端末で `cargo xtask` を実行すると、ビルド・展開、[設定の作成と編集](doc/implement/config.md)、[起動前の検査](doc/implement/deploy.md#起動前に検査する)をメニューから選べます。開発環境を初めて作る場合は `cargo xtask deploy --debug --dest .sousarc/dev` を実行してください。署名済みの両サーバー、Web、初期設定と開発用証明書が揃います。
 
 **従来のスクリプトを使う場合**　`cargo xtask build` はコンパイル専用に変わりました。開発用の配備や部分ビルドには `cargo xtask dev-build` を使ってください。配備済みの環境は `cargo xtask update --dest .sousarc/dev` で更新できます。

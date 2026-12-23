@@ -1,5 +1,17 @@
 # Orca Run 台帳
 
+<a id="v15-close"></a>
+## 文書・関数・参照の作業完了（2026年12月24日）
+
+Run `run_019c5d029054`。基点 `29c1ad7ecc181017ecdafa493398b3a9822b0012`。両担当とも指定値・実効値は `codex`、`gpt-6.3-astra`、`high`。独立した子作業ツリーで進め、親が両方の `input_accepted` と `worker_done`、成果を照合して端末を解放した。
+
+| 担当 | Task ／ Dispatch | 子作業ツリー | 受入結果 |
+| --- | --- | --- | --- |
+| 実装範囲と検証結果の整理 | `task_319c188762dd` ／ `ctx_78e3cab3e8bc` | `close-doc-019c` | [引き継ぎ資料](../research/v02-to-v03/handoff.md)のみ。親が `4976b940d3d296f0a32fb337b31ad52f256d9641` に進め、見出しとリンクを確認 |
+| 過去の担当と受入記録の照合 | `task_5032ad055ccc` ／ `ctx_c53dd47752d3` | `close-inv-019c` | 読み取り専用。残っていた過去11 Run の子35件を特定。受入後に先端が進んだ8件は、親が追加差分を確認し、共有グラフ2ファイルだけと判定 |
+
+親は Orca の親子関係と作業状態を照合した。未コミット差分のある14件は Graphify の生成物だけで、退避して内容を照合した。過去35件と今回2件を閉じ、この親の子が0件になったことを確認した。別途、親の試験用 `audit-6523-integration` も検証用スクリプトを退避して閉じた。ローカルブランチは保持した。[完了時の試験・グラフの照合](verification.md#v15-close)
+
 <a id="v15-fixes"></a>
 ## v15 文書参照の修正（2026年12月23日）
 
@@ -28,7 +40,7 @@ Run `run_65233a4b1b8b`。基点は `4c856935d9166cb69adcde39d7223962e85c918f`。
 | 診断と出典 `triage-cause-6523` | `task_a983101c4f3f` ／ `ctx_9138bd98d322` | `b8a155ddbc31f9c42fb4dda125fab4cd4eb00aef` → `f123bd0` | [原因の保持](../research/v02-to-v03/audit-v15/repair/cause.md)。親が両DBの検査・検索で順序差を確認 |
 | Web の再計算 `triage-state-6523` | `task_8de8ef057737` ／ `ctx_7bbf5b6fd733` | `2590cc9c6cb80daf57d8fe27f02057b2afcc6572` → `66ebe85` | [購読の状態](../research/v02-to-v03/audit-v15/repair/state.md)。親が実画面の競合・通信失敗・待機を確認 |
 
-親の `audit-6523-integration` は追加検証用。親が[一覧の2条件](../research/v02-to-v03/audit-v15/repair/usages.md)、[全体試験と追加観測](../research/v02-to-v03/audit-v15/repair/verification.md)、[次のスレッドに渡す説明](../research/v02-to-v03/audit-v15/repair/README.md)を集約した。追加の実行検証は中断中。
+親の `audit-6523-integration` は追加検証用。親が[一覧の2条件](../research/v02-to-v03/audit-v15/repair/usages.md)、[全体試験と追加観測](../research/v02-to-v03/audit-v15/repair/verification.md)、[次のスレッドに渡す説明](../research/v02-to-v03/audit-v15/repair/README.md)を集約した。この時点で追加検証を中断し、後続の [8件の修正](#v15-fixes)と[実サーバー試験](verification.md#v15-reference-e2e)に引き継いだ。
 
 <a id="v15-remaining"></a>
 ## v15 残件の再調査（2026年12月23日）

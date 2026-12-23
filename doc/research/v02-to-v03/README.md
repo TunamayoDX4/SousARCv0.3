@@ -2,7 +2,7 @@
 
 [資料案内](../../README.md)　／　[実装状況と追加候補](remaining.md)　／　[本体の関数セル](../../implement/function-cells.md)　／　[本体の文書参照](../../implement/document-references.md)　／　[単独モック](mock.html)
 
-**2026年12月23日更新**　[修正8件の検証結果](../../implement/verification.md#v15-fixes) ・ [受入条件と引き継ぎ短文](audit-v15/repair/README.md) ・ [別スレッドへの引き継ぎ](handoff.md) ・ [6段階の実装状況](remaining.md#ここまでの実装状況) ・ [前回の残件4件の完了例](remaining.md#次の実装単位)
+**2026年12月24日　文書・関数・参照の6段階を完了。** [実装と検証のまとめ](handoff.md) ・ [操作手順](../../implement/README.md#functions-and-references) ・ [完了時の再検証](../../implement/verification.md#v15-close) ・ [未決の仕様](handoff.md#未決の仕様) ・ [旧データの移行と追加候補](handoff.md#別に判断するもの)
 
 **修正済み**　[関数を介したスニペットの再展開](audit-v15/README.md#nested)と[並び順による検査・検索の差](audit-v15/repair/verification.md#order)を含む8件を `c4c5aa9` までに統合した。[試験用証明書とユーザー認証](../../implement/verification.md#v15-auth)に続いて、両 DB で[文書参照の実サーバー試験](../../implement/verification.md#v15-reference-e2e)を実施した。
 
