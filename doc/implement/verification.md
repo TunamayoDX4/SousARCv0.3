@@ -32,11 +32,37 @@ Chromium 159.0.8154.6 で、[既存の鍵ファイルによる登録・再ログ
 
 ユーザー鍵、試験ごとの証明書、アカウントと DB は試験終了時に破棄し、サーバーを停止した。試験用の配備物とその開発用証明書は Git 管理外の専用ディレクトリに残した。文書参照試験の[既定の登録方式](../../web/tests/e2e/editor-library.ts#L29)はパスキーのまま。
 
-### 未実施の実サーバー試験
+<a id="v15-reference-e2e"></a>
+### 文書参照の実サーバー試験（2026年12月24日）
 
-[外部競合と通信失敗](../../web/tests/e2e/document-references.spec.ts#L202)、[別文書の同一キーから原式への移動](../../web/tests/e2e/reference-partial.spec.ts#L341)、[長い題名の10か所への移動と輸出候補](../../web/tests/e2e/reference-usages.spec.ts#L19)を追加した。`web/` で `npm run test:e2e -- --list document-references.spec.ts reference-partial.spec.ts reference-usages.spec.ts` を実行し、既存例を含め Fjall と PostgreSQL の計72枠を確認した。実サーバーでの成功件数には算入しない。
+**再実行を含めて全72枠が成功し、除外は0件。** PostgreSQL の初回36件と、他の試験を並行させずに再実行した Fjall の36件を、事前に列挙した DB・ファイル・試験名と照合した。欠落も重複もなかった。
 
-今回の実行範囲は認証まで。文書データの投入、実際の画面移動、保存・再読込は未実施。既存環境、公開先、認証設定は変更していない。
+実行時の HEAD は `fcef90f`。`cargo xtask verify` で前回の試験用配備物が両サービス・Web とも `c8da044` であることを確認した。この2版の `crates/` と `web/` に差分はない。試験専用の配備先を `SOUSARC_ROOT_DIR` に指定し、[通常の E2E 手順](run.md#公開httpsのe2eを両方のdbで実行する)で一時環境を起動。Fjall とローカルの一時 PostgreSQL を並行して各1ワーカーで実行した。
+
+| 対象 | Fjall 初回成功 | PostgreSQL 初回成功 |
+| --- | ---: | ---: |
+| [文書参照・目次・出典](../../web/tests/e2e/document-references.spec.ts#L12) | 11 / 11 | 11 / 11 |
+| [部分参照・計算・検索・編集](../../web/tests/e2e/reference-partial.spec.ts#L29) | 22 / 23 | 23 / 23 |
+| [参照元と輸出候補](../../web/tests/e2e/reference-usages.spec.ts#L19) | 2 / 2 | 2 / 2 |
+| 合計 | 35 / 36 | 36 / 36 |
+
+初回は71件成功、1件失敗、除外0件。[Fjall の展開検索から文中参照を開く例](../../web/tests/e2e/reference-partial.spec.ts#L295)で、検索結果から開いた参照が表示領域に入った後も「取得中…」のまま、[Leader の表示確認](../../web/tests/e2e/reference-partial.spec.ts#L314)が5秒で時間切れになった。同じ試験は単独で3回、Fjall 全体の再実行で1回成功した。製品コード、試験、待ち時間は変更していない。初回の遅延の原因は特定できていない。
+
+再実行する場合は、上記の環境を用意し `web/` から次のコマンドを使う。各 DB の全件実行は先頭2行、時間切れになった例の単独確認は最後の行。
+
+```sh
+npm run test:e2e -- --project=fjall --workers=1 document-references.spec.ts reference-partial.spec.ts reference-usages.spec.ts
+npm run test:e2e -- --project=postgresql --workers=1 document-references.spec.ts reference-partial.spec.ts reference-usages.spec.ts
+npm run test:e2e -- --project=fjall --workers=1 reference-partial.spec.ts:295 --repeat-each=3
+```
+
+**ML-DSA-87 による追加確認**　Chromium で各 DB 5件、計10件成功。試験コードの一時コピーで、登録処理だけを[鍵ファイルの登録・ログアウト・再ログイン](../../web/tests/e2e/document-links.spec.ts#L40)に差し替えた。対象3ファイルとサーバーの起動処理は元と同一。以下の5例は既存の72枠にも含まれるため、追加確認を合計に加えていない。
+
+- [編集中の競合と取得失敗](../../web/tests/e2e/document-references.spec.ts#L202)の2例で、409後も自文書目次が未保存の見出しに追従し、500後も別の折りたたみを開くと外部目次を取得できた。
+- [通常輸入と直接入力](../../web/tests/e2e/reference-partial.spec.ts#L341)が同じ原式を指し、利用側と出力キーが同じ別文書の式 `1 / 0` を編集画面で開けた。
+- [参照元の2例](../../web/tests/e2e/reference-usages.spec.ts#L19)で、139,731文字の題名を保持したまま10か所を挿入キーで開けた。輸出候補と利用箇所のページ移動、解除済み ID の検索、版変更時の再取得も確認した。
+
+試験後は両サービスと一時 PostgreSQL を停止し、試験ごとの証明書・ユーザー鍵・DB を破棄した。前回用意した試験専用の配備物とその開発用証明書は維持した。
 
 <a id="v15-audit"></a>
 ## 関数・参照・本文リンクの再検証（2026年12月22日）

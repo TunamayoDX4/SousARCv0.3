@@ -1,6 +1,6 @@
 # 文書・関数・参照の引き継ぎ
 
-**文書参照の8件は `c4c5aa9` までに修正済み。** [統合時の試験結果と未実施の範囲](../../implement/verification.md#v15-fixes)と[次のスレッドに渡す短文](audit-v15/repair/README.md#次のスレッドに渡す短文)を参照。セキュリティに関わる操作は利用者の判断と実施に引き渡す。
+**文書参照の8件は `c4c5aa9` までに修正済み。** [統合時の試験結果](../../implement/verification.md#v15-fixes)と[次のスレッドに渡す短文](audit-v15/repair/README.md#次のスレッドに渡す短文)を参照。セキュリティに関わる操作は利用者の判断と実施に引き渡す。
 
 **修正前の記録**　`a103176` の[修正候補5件と仕様を決めたい3点](audit-v15/README.md)、[スニペットの最小再現](audit-v15/verification.md#抜粋の最小再現)、`4c85693` の[追加3件](audit-v15/repair/verification.md)を参照。
 
@@ -62,6 +62,6 @@ Book の **参照の健全性** で、保存済みの本文中の `sarcdoc:` を
 
 ## 次のスレッドで確認すること
 
-1. 実サーバーでは[試験用証明書の発行と ML-DSA-87 による認証](../../implement/verification.md#v15-auth)を両 DB で確認した。[文書参照の72枠](../../implement/verification.md#未実施の実サーバー試験)は利用者の再開指示を待つ。秘密値は求めない。
+1. [文書参照の実サーバー試験](../../implement/verification.md#v15-reference-e2e)を両 DB で実施した。Fjall で展開検索後の参照表示が再び時間切れになる場合は、表示領域に入った時刻と参照先の取得・版照合の完了時刻を比較する。
 2. 実行版と `c4c5aa9` の差分を確認し、失敗した例があれば[受入条件](audit-v15/repair/README.md#修正の順序と完了条件)に沿って切り分ける。ブラウザー、展開検索、ZIP、REST、MCP の実環境での横断比較は今回の検証に含めていない。
 3. [計算入力を出典に含める案](audit-v15/repair/cause.md#L89)と[厳格出力中止時の最終照合](audit-v15/README.md#仕様を決めてから扱う3点)は保留。自動変換や配布形式を扱う場合は別途、[旧版の操作別の調査](inventory.md)から対象を選ぶ。
