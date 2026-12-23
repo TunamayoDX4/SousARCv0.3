@@ -1,5 +1,7 @@
 # 文書・関数・参照の引き継ぎ
 
+**2026年12月23日追記**　`a103176` で[修正候補5件と仕様を決めたい3点](audit-v15/README.md)を確認した。最初に[スニペットの最小再現](audit-v15/verification.md#抜粋の最小再現)を試せる。以下の4件は機能として利用できるが、組み合わせや上限付近に未修正の挙動がある。
+
 2026年12月22日　比較元 v0.2 `e83d23b`。前回の引き継ぎ `971469a` で挙げた **E5・C3・A3・A4 の4件は実装済み**。統合版 `44137d7` の[確認結果](../../implement/verification.md#v15)と[Orca の分担](../../implement/orca.md#v15)を参照。
 
 `0606fcd` で[実装後の再検証と修正](../../implement/verification.md#v15-audit)を実施。外部入力の再取得、深い依存関係、転送時の式の表示、本文リンク検査の上限判定を確認した。
@@ -18,9 +20,10 @@
 | 段階5　本文（E1〜E4、E5 の出力側） | [段落内1出力・ブロック1〜32出力](../../implement/body-functions.md)。同じ文書なら本文と関数セルの双方から型付きの `result` を使える。`list_of` の箇条書きはブロック専用。別文書へは出力1件ごとに輸出し、種類に合う位置へ輸入できる |
 | 段階6　一括出力（F） | [Web の Markdown ZIP、REST、MCP](remaining.md#一括取得の使い分け)に対応。一括出力はサーバーで既定無効、外部利用には追加許可が必要。当初案から既定値が変わり、単独・一括の閲覧は解決済み、検索は原文。依存取得を避けて読む場合は `resolution=source` を指定。編集・復元用の SSDF 転送は別経路 |
 
-**利用箇所を探すとき**　編集中の本文関数の[「この出力の利用箇所」](../../../web/src/editor/BodyFormulaDialog.tsx#L93)には、同一原稿の [`result` を使う式と出力を指定した輸出](../../../web/src/editor/functionClipboard.ts#L170)が並ぶ。1つの式で2回使っても1件。別文書での利用は輸出 ID から C1 を開く。通常セルを介した計算の先まで連鎖をたどる一覧はない。
+**利用箇所を探すとき**　編集中の本文関数の[「この出力の利用箇所」](../../../web/src/editor/BodyFormulaDialog.tsx#L97)には、同一原稿の [`result` を使う式と出力を指定した輸出](../../../web/src/editor/functionClipboard.ts#L175)が並ぶ。1つの式で2回使っても1件。別文書での利用は輸出 ID から C1 を開く。通常セルを介した計算の先まで連鎖をたどる一覧はない。
 
-## 今回完了した作業
+<a id="今回完了した作業"></a>
+## 12月22日までに実装した4件
 
 ### E5　選んだ範囲や出力を式に渡す
 
@@ -34,7 +37,7 @@
 | 計算と更新 | 中継セルなしで合計72に1を足す。元が73になり再取得すると74。曖昧な取寄、輸出解除、閲覧権限の失効、循環は診断し、古い値・画像を出さない。独立した出力は残す |
 | 保存と他経路 | 試算・保存後の閲覧・展開検索・REST・MCP・一括出力で同じ値と診断になる。原文指定では依存取得0件。参照元と Book 検査から利用位置を開ける。複製・転送では同梱先だけを付け替え、失効した範囲を復活させない |
 
-[式の評価](../../../crates/ssdf/src/document/formula.rs#L1139)と[入力の解決](../../../crates/ssdf/src/document/resolution/inline.rs#L85)は Rust と WASM で共用する。エディタは[式への入力選択](../../../web/src/editor/FormulaInput.tsx#L90)と試算を担当する。結果・診断・権限は原稿に書き戻さない。[保存例](../../../crates/ssdf/tests/fixtures/direct-inputs.json)と[元文書](../../../crates/ssdf/tests/fixtures/body-functions.json)を併用できる。
+[式の評価](../../../crates/ssdf/src/document/formula.rs#L1155)と[入力の解決](../../../crates/ssdf/src/document/resolution/inline.rs#L85)は Rust と WASM で共用する。エディタは[式への入力選択](../../../web/src/editor/FormulaInput.tsx#L90)と試算を担当する。結果・診断・権限は原稿に書き戻さない。[保存例](../../../crates/ssdf/tests/fixtures/direct-inputs.json)と[元文書](../../../crates/ssdf/tests/fixtures/body-functions.json)を併用するときは、[試験と同じ輸出 ID と対象](../../../crates/ssdf/tests/wasm.cjs#L682)を元文書に追加する。
 
 ### C3　通常リンクの一括点検
 
@@ -51,10 +54,12 @@ Book の **参照の健全性** で、保存済みの本文中の `sarcdoc:` を
 
 ## 別に判断するもの
 
-- **参照の拡張**　外部表の直接検索は[試験専用](../../../crates/ssdf/src/document/formula.rs#L26)。未輸出の出力をキー指定で1件だけ取寄する操作は[保存検査で拒否](../../../crates/ssdf/src/document/reference.rs#L342)する。関数を含む範囲やブロック全体の取寄は可能。削除済み輸出 ID の再使用を履歴で禁止するかは[復元との整合を含めて未決](ssdf.md#輸出と対象の位置)。
+- **参照の拡張**　外部表の直接検索は[試験専用](../../../crates/ssdf/src/document/formula.rs#L26)。未輸出の出力をキー指定で1件だけ取寄する操作は[保存検査で拒否](../../../crates/ssdf/src/document/reference.rs#L344)する。関数を含む範囲やブロック全体の取寄は可能。削除済み輸出 ID の再使用を履歴で禁止するかは[復元との整合を含めて未決](ssdf.md#輸出と対象の位置)。
 - **式と編集の拡張**　[表・節の生成、文字列操作・書式、利用者定義の関数、型付きの外部出力](body-functions.md#catalog)、式の一括貼り付けや入力位置ごとの補完は候補。通常コピーは表示結果を渡す。Luau などは[方式比較](runtime.md)に含めた。
 - **旧データと配布**　[旧18構文](functions.md#v02-の18種と移行先)の自動移行、旧 ZIP 読込み、Markdown 3形式、画像とナビゲーションを含むオフライン HTML は別案件。旧原稿での利用頻度は未調査。[変換前の一覧](inventory.md#変換前に作る一覧の案)で名前付き色、折りたたみの合言葉、パス・アンカー対応も確認する。旧 `{{…}}` の自動実行は移行対象外。
 
 ## 次のスレッドで確認すること
 
-[再検証](../../implement/verification.md#v15-audit)以降の差分と、対象の原稿で使っている旧構文を確認する。自動変換や配布形式を扱う場合は、上記の候補と[旧版の操作別の調査](inventory.md)から対象を選ぶ。
+1. `a103176` 以降の製品コードの変更を確認し、[検証記録](audit-v15/verification.md)の手順で未修正の項目を絞る。稼働中の Web の版は別途確認する。
+2. [抜粋範囲](audit-v15/README.md#nested)と[深さ判定](audit-v15/README.md#depth)は同じ `project.rs` を使う。SSDF 担当を1人にし、[元の式の特定](audit-v15/README.md#origin)も同じファイルの編集順を決める。[目次](audit-v15/README.md#index)と[参照元一覧](audit-v15/README.md#usages)は並行して確認できる。
+3. 統合後にブラウザー、展開検索、ZIP、REST と MCP を同じ原稿で照合する。自動変換や配布形式を扱う場合は別途、[旧版の操作別の調査](inventory.md)から対象を選ぶ。

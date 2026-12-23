@@ -1,5 +1,18 @@
 # Orca Run 台帳
 
+<a id="v15-remaining"></a>
+## v15 残件の再調査（2026年12月23日）
+
+Run `run_166689ff4c1e`。基点は全担当 `a103176873e9aded5be46e580e570f23e925fe4d`。指定・実効とも `codex`、`gpt-6.3-astra`、`high`。3件の `input_accepted`、`worker_done` と子 Worktree の HEAD・差分なしを照合した。読み取り専用の調査につき子の実装コミットはない。
+
+| 担当と調査範囲 | 子 Worktree | Task ／ Dispatch | 親の確認結果 |
+| --- | --- | --- | --- |
+| 式の評価・表検索・入力の解決 | `audit-engine-1666` | `task_fbd455cd3280` ／ `ctx_db83ef40bb09` | [抜粋](../research/v02-to-v03/audit-v15/README.md#nested)、[深さ](../research/v02-to-v03/audit-v15/README.md#depth)、元の式の位置を再現 |
+| 参照元・本文リンク・健全性・目次 | `audit-links-1666` | `task_fb1ed3b857ad` ／ `ctx_a61d09972587` | [修正先](../research/v02-to-v03/audit-v15/README.md#origin)、目次と一覧を実画面で再現。非表示行の扱いを論点に追加 |
+| 一括取得・外部 API・転送 | `audit-exports-1666` | `task_c8964b922227` ／ `ctx_17b5fe2de18f` | 抜粋の再展開を ZIP・REST・MCP で再現。非表示列、出典と厳格中止時の照合を[判断事項](../research/v02-to-v03/audit-v15/README.md#仕様を決めてから扱う3点)に追加 |
+
+親はビルド、既存試験、Rust・WASM の追加比較、新規登録と実画面での操作を担当した。[実行記録と再現用の入力](../research/v02-to-v03/audit-v15/verification.md)を参照。
+
 <a id="v15-audit"></a>
 ## 関数・参照・本文リンクの再検証（2026年12月22日）
 
