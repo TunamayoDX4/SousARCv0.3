@@ -1,5 +1,7 @@
 # 文書・関数・参照の残件再調査
 
+**続報**　[詳細調査と引き継ぎ](repair/README.md)に、以下の1〜5に加えて、新たに確認した6〜8と修正の受入条件を記載した。
+
 2026年12月23日　調査版 `a103176873e9aded5be46e580e570f23e925fe4d`（SSDF v15、式言語4）
 
 [対応済みの範囲](../handoff.md) ・ [実行記録と再現用の入力](verification.md) ・ [Orca の分担](../../../implement/orca.md#v15-remaining)

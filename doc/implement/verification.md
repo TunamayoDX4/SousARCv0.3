@@ -1,6 +1,6 @@
 # Web版の検証結果
 
-2026年12月23日　文書・関数・参照の [v15 修正後の実行記録](../research/v02-to-v03/audit-v15/verification.md)と[追加で再現した問題](../research/v02-to-v03/audit-v15/README.md)を調査資料にまとめた。
+2026年12月23日　[中断時点の全体試験と追加3件](../research/v02-to-v03/audit-v15/repair/verification.md)を追記。文書・関数・参照の [v15 修正後の実行記録](../research/v02-to-v03/audit-v15/verification.md)と[追加で再現した問題](../research/v02-to-v03/audit-v15/README.md)を調査資料にまとめた。
 
 <a id="v15-audit"></a>
 ## 関数・参照・本文リンクの再検証（2026年12月22日）

@@ -1,5 +1,18 @@
 # Orca Run 台帳
 
+<a id="v15-repair"></a>
+## v15 不具合の原因調査と修正の引き継ぎ（2026年12月23日）
+
+Run `run_65233a4b1b8b`。基点は `4c856935d9166cb69adcde39d7223962e85c918f`。3担当とも指定・実効は `codex`、`gpt-6.3-astra`、`high`。各 `input_accepted` と `worker_done`、親コミット、担当 Markdown 1件のみの差分を照合し、受入後に端末を解放した。
+
+| 責務・子 Worktree | Task ／ Dispatch | 成果コミット → 取込先 | 受入結果 |
+| --- | --- | --- | --- |
+| 抜粋と配置 `triage-render-6523` | `task_a0ad96955663` ／ `ctx_424e0268fd26` | `469eaef7df583605df65e5b85bfe9733eabae789` → `1b6c4af` | [抜粋と深さ](../research/v02-to-v03/audit-v15/repair/render.md)。目次の余分な取得、通常参照の49段も親が確認 |
+| 診断と出典 `triage-cause-6523` | `task_a983101c4f3f` ／ `ctx_9138bd98d322` | `b8a155ddbc31f9c42fb4dda125fab4cd4eb00aef` → `f123bd0` | [原因の保持](../research/v02-to-v03/audit-v15/repair/cause.md)。親が両DBの検査・検索で順序差を確認 |
+| Web の再計算 `triage-state-6523` | `task_8de8ef057737` ／ `ctx_7bbf5b6fd733` | `2590cc9c6cb80daf57d8fe27f02057b2afcc6572` → `66ebe85` | [購読の状態](../research/v02-to-v03/audit-v15/repair/state.md)。親が実画面の競合・通信失敗・待機を確認 |
+
+親の `audit-6523-integration` は追加検証用。親が[一覧の2条件](../research/v02-to-v03/audit-v15/repair/usages.md)、[全体試験と追加観測](../research/v02-to-v03/audit-v15/repair/verification.md)、[次のスレッドに渡す説明](../research/v02-to-v03/audit-v15/repair/README.md)を集約した。追加の実行検証は中断中。
+
 <a id="v15-remaining"></a>
 ## v15 残件の再調査（2026年12月23日）
 

@@ -1,6 +1,6 @@
 # 式の利用位置と修正先を分ける
 
-基点 `4c856935d9166cb69adcde39d7223962e85c918f`、SSDF v15、式言語4。[既知2](../README.md#L36)と [annotated の判断](../README.md#L75)を扱う。以下は調査と設計案で、製品は未変更。
+基点 `4c856935d9166cb69adcde39d7223962e85c918f`、SSDF v15、式言語4。[既知2](../README.md#origin)と [annotated の判断](../README.md#L77)を扱う。以下は調査と設計案で、製品は未変更。
 
 **SSDF の評価結果に、失敗を表示する位置と修正すべき原式の両方を残す。**さらに、ブロック入力では先頭の失敗しか残らず、同じ内容でも並べ替えると検査完了の判定まで変わった。代表の一文で処理を決めない設計が必要になる。
 
@@ -50,7 +50,7 @@ A を新しい原稿に替える。A のブロック出力7で `selected().block
 **実際の段数制限でも再現。** 上の C を文書3とし、3以降は次の文書の輸出50を入力に `selected().number() + 1` を計算し、出力7を同じ ID で輸出。終端だけ72とする。[上限16段](../../../../../crates/ssdf/src/document/resolution.rs#L33)に対して終端を文書17と18に切り替えた。全要求に可読本文を渡し、どちらも文書17まで要求された。
 
 - `Full` と `Search` とも、16段は両順で `limited()=false`。17段は通常取寄が両順で true、ブロック式はゼロ除算が先なら false、輸入が先なら true。ブロック式ではゼロ除算が先の場合だけ17段でも集計が完了扱いになった。
-- [Book の未検査数](../../../../../crates/documents/src/api/reference_health.rs#L284)は検査未完了の文書を数え、[展開検索](../../../../../crates/documents/src/search/projection/bodies.rs#L41)は [limited()](../../../../../crates/ssdf/src/document/resolution.rs#L290) を見て文書を除外する。従って同じ上限超過でも未検査の計上漏れや検索対象の差が生じ得る。実サーバーの件数とヒットは未確認。
+- [Book の未検査数](../../../../../crates/documents/src/api/reference_health.rs#L284)は検査未完了の文書を数え、[展開検索](../../../../../crates/documents/src/search/projection/bodies.rs#L41)は [limited()](../../../../../crates/ssdf/src/document/resolution.rs#L290) を見て文書を除外する。従って同じ上限超過でも未検査の計上漏れや検索対象の差が生じ得る。この担当の単独試験では実サーバーの件数とヒットは未確認。
 - 別の組合せで B に C の消えた輸出への通常輸入と、同じ輸出を読む式を置き、A から節を通常取寄。集計は通常輸入だけなら `broken` 1件、式だけなら `formula` 1件、併置でも `formula` 1件。通常輸入の独立した修復が必要でも区別できない。ここでの件数は仕様判断を含む。
 
 ## 原因を落とす境界
@@ -108,3 +108,5 @@ Graphify で [InspectionDialog が formulaLocation を呼ぶ関係](../../../../
 基点を子 Worktree 内に一時複製し、`cargo test --locked --offline -p sousarc-ssdf --lib` で `partial::inputs` 10件、`partial::body_functions` 8件、上記文面と折りたたみ各1件が成功。追加した一時試験7件は現在の挙動を記録・照合して成功した。上の回帰試験は今後の実装に対する期待値。
 
 Book は [Sites 全体](../../../../../crates/documents/src/api/reference_health/scan.rs#L257)と [Page 等の型・集計](../../../../../crates/documents/src/api/reference_health.rs#L108)をそのまま抜き出し、Catalog と本文リンク処理はテスト用の代役で置き換えた。Node v24.22.1 では実装の `formulaLocation` と `confirmInspectionLocation` に模擬応答を渡し、別文書同一キーと文面変更は移動可、版・節・文書・キーの違いと修正先消失は409、更新不可は403を確認。DB、実認可、HTTPS、画面操作、REST・MCP の再実行は対象外。
+
+親が別途、[両DBの Book 検査・REST・MCP 検索](verification.md#order)で、上限超過の扱いが並び順で変わることを確認した。
