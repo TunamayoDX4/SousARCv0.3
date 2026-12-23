@@ -189,6 +189,9 @@ export class ReferenceClient {
         : status === 413 ? { blocks: [], issue: 'limit' } : 'failed'
       for (const item of batch) {
         if (!this.listeners.has(item) || (outline && snapshot !== this.root)) continue
+        // Moving a block already queued a check for a new position. A
+        // transport failure at the old one cannot cancel that check.
+        if (failure === 'failed' && queue.queued.has(item)) continue
         // A draft outline can recover on the next edit. External failures
         // stay blocked until the provider or the subscription is replaced.
         if (outline && 'node' in item) item.publish(failure)

@@ -203,6 +203,19 @@ test('only moving a block to another depth repeats its external check, even duri
   assert.deepEqual(ref.log.filter(Boolean), [limit, { blocks: [], title: '浅い' }])
 })
 
+test('a transient failure at the old position leaves the pending placement check intact', t => {
+  const { subscribe, tick, jobs, client, sent } = setup(t)
+  const ref = subscribe(snippet)
+  tick()
+  client.updateDraft(draft('改題', true))
+  jobs[0].reply({ status: 500 })
+  tick()
+  assert.deepEqual(sent(), ['S', 'S'])
+  assert.ok(!ref.log.some(Boolean))
+  jobs[1].success({ S: limit }, { a: '1' })
+  assert.deepEqual(ref.log.filter(Boolean), [limit])
+})
+
 test('a revoked path back into the draft cannot reappear after a delayed edit response', t => {
   const { subscribe, tick, jobs, client } = setup(t)
   const ref = subscribe(snippet)
