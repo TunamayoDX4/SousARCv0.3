@@ -484,11 +484,26 @@ impl Document {
 #[derive(Serialize)]
 pub(crate) struct Evaluation {
   pub(super) results: FormulaResults,
+  #[cfg(any(target_arch = "wasm32", test))]
+  #[serde(
+    rename = "placementIssues",
+    skip_serializing_if = "BTreeMap::is_empty"
+  )]
+  placement_issues: BTreeMap<String, ReferenceIssue>,
   #[serde(
     rename = "languageVersion",
     skip_serializing_if = "Option::is_none"
   )]
   language_version: Option<u8>,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl Evaluation {
+  pub(super) fn reject_placement(&mut self, key: NodeKey) {
+    let key = String::from(key);
+    self.results.0.remove(&key);
+    self.placement_issues.insert(key, ReferenceIssue::Limit);
+  }
 }
 
 impl Body {
@@ -724,6 +739,8 @@ impl<'a> Run<'a> {
     }
     Evaluation {
       results,
+      #[cfg(any(target_arch = "wasm32", test))]
+      placement_issues: BTreeMap::new(),
       language_version: self.language_version,
     }
   }

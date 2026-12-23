@@ -23,6 +23,8 @@ use std::{
 use uuid::Uuid;
 
 mod inline;
+#[cfg(any(target_arch = "wasm32", test))]
+mod placement;
 mod project;
 mod snippet;
 #[cfg(test)]
@@ -646,6 +648,8 @@ pub struct Resolver {
   calculated: Option<Result<super::formula::Evaluation>>,
   #[cfg(any(target_arch = "wasm32", test))]
   previews: Vec<Preview>,
+  #[cfg(any(target_arch = "wasm32", test))]
+  placements: placement::Placements,
 }
 
 impl Resolver {
@@ -729,6 +733,8 @@ impl Resolver {
       calculated: None,
       #[cfg(any(target_arch = "wasm32", test))]
       previews: Vec::new(),
+      #[cfg(any(target_arch = "wasm32", test))]
+      placements: placement::Placements::default(),
     }
   }
 
@@ -762,6 +768,7 @@ impl Resolver {
     let Block::Section { heading, .. } = &body.root else {
       unreachable!()
     };
+    let placements = placement::Placements::new(&body.root);
     let mut session = Self::start(
       key,
       heading.title.clone(),
@@ -769,6 +776,7 @@ impl Resolver {
       discovery,
     );
     session.previews = refs;
+    session.placements = placements;
     Ok(session)
   }
 
@@ -813,7 +821,11 @@ impl Resolver {
           )
           .map_err(|e| anyhow::anyhow!(e.message()));
         if self.late.borrow().is_empty() {
-          self.calculated = Some(value);
+          self.calculated =
+            Some(value.map(|mut evaluation| {
+              self.placements.apply(&mut evaluation);
+              evaluation
+            }));
         }
       }
       return;

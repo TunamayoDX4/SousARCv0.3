@@ -434,7 +434,7 @@ impl<'a> Render<'a> {
           &node.spec,
           site,
           None,
-          1, // Same as a reference directly under the document root.
+          self.session.placements.reference(node.key),
         )?
       };
       view.uses_root = (self.uses_root
