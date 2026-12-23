@@ -29,6 +29,22 @@ use sousarc_store::SharedStore;
 use std::{collections::HashSet, sync::Arc};
 use uuid::Uuid;
 
+// Bound even legacy titles before repeating them at every insertion.
+#[derive(Serialize)]
+#[serde(transparent)]
+struct DisplayTitle(String);
+
+impl From<&str> for DisplayTitle {
+  fn from(value: &str) -> Self {
+    let mut chars = value.chars();
+    let mut title: String = chars.by_ref().take(256).collect();
+    if chars.next().is_some() {
+      title.push('…');
+    }
+    Self(title)
+  }
+}
+
 #[derive(Clone)]
 pub(crate) struct DocumentState {
   pub(crate) store: SharedStore,

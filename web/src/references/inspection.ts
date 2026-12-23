@@ -16,11 +16,23 @@ export type UsageItem = Location & { key: string; document_total: number; formul
   | { kind: 'import'; export_id: string }
   | { kind: 'retrieve'; target_kind: ReferenceTarget['kind']; target_key: string }
 )
+type ExportTotal = { export_id: string; documents: number; total: number }
 export type UsagePage = Listing<UsageItem> & {
   document: string
   imports: number
   retrieves: number
-  exports: { export_id: string; documents: number; total: number }[]
+  exports?: ExportTotal[] // Bounded preview for callers that omit view.
+  exports_truncated?: boolean
+}
+export type ExportPage = {
+  document: string
+  version: string
+  limit: number
+  after?: string
+  search: string
+  more: boolean
+  exports: ExportTotal[]
+  definitions: Record<string, string>
 }
 export type HealthItem = Location & {
   key: string
@@ -66,10 +78,29 @@ export async function confirmInspectionLocation(location: InspectionLocation, ed
   return info.entry
 }
 type Window = { offset?: number; limit?: number; version?: string }
-export type UsageQuery = Window & { document: string; export_id?: string; kind?: UsageItem['kind'] }
+export type ExportQuery = { document: string; version: string; after?: string; search?: string; limit?: number }
+export type UsageQuery = Window & { view?: 'locations'; document: string; export_id?: string; kind?: UsageItem['kind'] }
 export type HealthQuery = Window & { book: string }
 
-async function query<T extends UsagePage | HealthPage>(name: 'usages' | 'health', request: UsageQuery | HealthQuery,
+function validCandidates(page: ExportPage, request: ExportQuery) {
+  if (page.after !== request.after || page.search !== (request.search ?? '') || typeof page.more !== 'boolean'
+    || !Array.isArray(page.exports) || page.exports.length > page.limit || (page.more && page.exports.length !== page.limit)
+    || !page.definitions || typeof page.definitions !== 'object' || Array.isArray(page.definitions)
+    || Object.keys(page.definitions).length > 256 || Object.values(page.definitions).some(name => typeof name !== 'string')) {
+    return false
+  }
+  let previous = page.after ?? ''
+  for (const { export_id, total, documents } of page.exports) {
+    if (typeof export_id !== 'string' || export_id <= previous
+      || !Number.isSafeInteger(total) || total < 0 || !Number.isSafeInteger(documents)
+      || documents < 0 || documents > total) return false
+    previous = export_id
+  }
+  return true
+}
+
+async function query<T extends UsagePage | HealthPage | ExportPage>(name: 'usages' | 'health',
+  request: UsageQuery | HealthQuery | (ExportQuery & { view: 'exports' }),
   signal: AbortSignal): Promise<T> {
   signal.throwIfAborted()
   const response = await fetch('/api/v1/reference-' + name, {
@@ -92,10 +123,19 @@ async function query<T extends UsagePage | HealthPage>(name: 'usages' | 'health'
   const matches = 'book' in request ? 'book' in page && page.book === request.book
     : 'document' in page && page.document === request.document
   if (!matches || !page.version || (request.version !== undefined && page.version !== request.version)
-    || page.offset !== (request.offset ?? 0) || page.limit !== (request.limit ?? 50)
+    || page.limit !== (request.limit ?? 50)) {
+    const changed = new ReaderHttpError(409)
+    changed.message = '一覧の対象または版が変わりました。もう一度取得してください。'
+    throw changed
+  }
+  if ('view' in request && request.view === 'exports') {
+    if (!('definitions' in page) || !validCandidates(page, request)) {
+      throw new Error('輸出候補の形式を確認できません。')
+    }
+  } else if (!('items' in page) || page.offset !== (request.offset ?? 0)
     || !Number.isSafeInteger(page.total) || page.total < 0 || !Array.isArray(page.items)
     || page.items.length > page.limit || (!page.items.length && page.offset < page.total)) {
-    throw new Error('一覧の対象または版が変わりました。もう一度取得してください。')
+    throw new Error('一覧の形式を確認できません。')
   }
   return page
 }
@@ -103,6 +143,17 @@ async function query<T extends UsagePage | HealthPage>(name: 'usages' | 'health'
 export function referenceUsages(request: UsageQuery, signal: AbortSignal) {
   return query<UsagePage>('usages', request, signal)
 }
+export function referenceExports(request: ExportQuery, signal: AbortSignal) {
+  return query<ExportPage>('usages', { ...request, view: 'exports' }, signal)
+}
+
+export function exportOptions(page: ExportPage, selected: string | undefined, total: number) {
+  const options = new Map(page.exports.map(row => [row.export_id, row.total]))
+  // Keep the applied filter visible even if the candidate window moves past it.
+  if (selected) options.set(selected, total)
+  return [...options].map(([id, count]) => ({ id, count, name: page.definitions[id] }))
+}
+
 export function referenceHealth(request: HealthQuery, signal: AbortSignal) {
   return query<HealthPage>('health', request, signal)
 }

@@ -3,11 +3,10 @@ import { WindowWidget } from '../widgets/WindowWidget.tsx'
 import { readerRoutes } from '../reader/api.ts'
 import { ReaderHttpError } from '../reader/http.ts'
 import { readResource } from '../reader/useResource.ts'
-import { confirmInspectionLocation, formulaLocation, referenceHealth, referenceUsages, usageLocation,
-  type HealthItem, type HealthPage, type HealthQuery, type InspectionLocation, type OpenInspection,
+import { confirmInspectionLocation, exportOptions, formulaLocation, referenceExports, referenceHealth, referenceUsages, usageLocation,
+  type ExportPage, type HealthItem, type HealthPage, type HealthQuery, type InspectionLocation, type OpenInspection,
   type UsageItem, type UsagePage, type UsageQuery } from './inspection.ts'
 import { watchSources } from './observations.ts'
-import type { DocumentExport } from './types.ts'
 import './inspectionDialog.css'
 
 type Props = { close: () => void; open: OpenInspection } & (
@@ -15,8 +14,13 @@ type Props = { close: () => void; open: OpenInspection } & (
   | { book: string; document?: never }
 )
 type Filter = { kind?: UsageItem['kind']; export_id?: string }
-type Options = { definitions: DocumentExport[]; exports: UsagePage['exports'] }
+type Options = ExportPage & { cursors: string[] }
 type Ready = { page: UsagePage | HealthPage; filter: Filter; options?: Options }
+
+type InspectionState =
+  | { phase: 'loading' | 'changed' }
+  | { phase: 'ready'; result: Ready }
+  | { phase: 'tooLarge' | 'failed'; problem: string }
 
 const kindLabels = { import: '輸入', retrieve: '取寄', index: '目次', snippet: 'スニペット', formula: '関数', link: '本文リンク' }
 const categoryLabels = { broken: '参照切れなど', formula: '計算エラー', empty: '空', unchecked: '未確認' }
@@ -34,9 +38,29 @@ function filterValue(filter: Filter) {
   return filter.export_id ?? filter.kind ?? ''
 }
 
-function exportLabel(id: string, options?: Options) {
-  const definition = options?.definitions.find(item => item.id === id)
-  return definition ? definition.name : '輸出定義なし（解除済みなど）'
+const detached = '輸出定義なし（解除済みなど）'
+
+function ExportCandidates({ options, change }: {
+  options: Options; change: (search: string, cursors: string[]) => void
+}) {
+  const { cursors, search, more, exports } = options
+  return <>
+    <form className="inspection-actions" onSubmit={event => {
+      event.preventDefault()
+      event.stopPropagation()
+      change(String(new FormData(event.currentTarget).get('search') ?? '').trim(), [])
+    }}>
+      <label>輸出名またはID<input name="search" type="search" defaultValue={search} maxLength={128} /></label>
+      <button type="submit">候補を検索</button>
+      {search && <button type="button" onClick={() => change('', [])}>検索を解除</button>}
+    </form>
+    {search && !exports.length && <p role="status">該当する輸出候補はありません。</p>}
+    {(!!cursors.length || more) && <nav className="inspection-actions" aria-label="輸出候補のページ">
+      <button type="button" disabled={!cursors.length} onClick={() => change(search, cursors.slice(0, -1))}>前の候補</button>
+      <span>輸出候補 {cursors.length + 1}ページ目</span>
+      <button type="button" disabled={!more} onClick={() => change(search, [...cursors, exports.at(-1)!.export_id])}>次の候補</button>
+    </nav>}
+  </>
 }
 
 function LocationActions({ location, open, label }: {
@@ -55,68 +79,83 @@ function LocationActions({ location, open, label }: {
 
 export function InspectionDialog(props: Props) {
   const { book, document: sourceDocument, close, open } = props
-  const [ready, setReady] = useState<Ready | null>(null)
+  const [state, setState] = useState<InspectionState>({ phase: 'loading' })
+  const ready = state.phase === 'ready' ? state.result : undefined
+  const pending = state.phase === 'loading' || state.phase === 'changed'
+  const problem = 'problem' in state ? state.problem : ''
   const [limit, setLimit] = useState(50)
-  const [problem, setProblem] = useState('')
   const [notice, setNotice] = useState('')
-  const [pending, setPending] = useState(true)
   const progress = useRef<HTMLDivElement>(null)
   const current = useRef<AbortController | null>(null)
   const expired = useRef(false)
   const title = book !== undefined ? '参照の健全性' : '参照元'
 
-  function request() {
+  function request(changed = false) {
     if (expired.current) return
     current.current?.abort()
     const controller = new AbortController()
     current.current = controller
     const status = progress.current
     if (status?.closest('dialog')?.contains(document.activeElement)) status.focus({ preventScroll: true })
-    setReady(null)
-    setProblem('')
-    setPending(true)
+    setState({ phase: changed ? 'changed' : 'loading' })
     return controller.signal
   }
 
   function failure(error: unknown, signal: AbortSignal) {
     if (signal.aborted) return
-    setPending(false)
-    setProblem(denied(error) ? '一覧または選択した箇所を利用できません。'
-      : '一覧を確認できませんでした。もう一度取得してください。')
+    if (error instanceof RangeError || (error instanceof ReaderHttpError && error.status === 413)) {
+      setState({ phase: 'tooLarge', problem: '一覧の容量が上限を超えました。件数を減らして再取得してください。' })
+      return
+    }
+    setState({ phase: 'failed', problem: denied(error) ? '一覧または選択した箇所を利用できません。'
+      : '一覧を確認できませんでした。もう一度取得してください。' })
   }
 
   async function fetchPage(filter: Filter, offset: number, size: number, version: string | undefined, signal: AbortSignal) {
     const paging = { offset, limit: size, ...(version && { version }) }
     return book !== undefined ? referenceHealth({ book, ...paging } satisfies HealthQuery, signal)
-      : referenceUsages({ document: sourceDocument!, ...filter, ...paging } satisfies UsageQuery, signal)
+      : referenceUsages({ view: 'locations', document: sourceDocument!, ...filter, ...paging } satisfies UsageQuery, signal)
   }
 
   async function load(offset: number, size: number, filter: Filter = {}, previous?: Ready, reason = '') {
-    const signal = request()
+    const signal = request(!!reason)
     if (!signal) return
     setLimit(size)
     setNotice(reason)
     try {
-      let page = await fetchPage(previous ? filter : {}, offset, size, previous?.page.version, signal)
+      let page = await fetchPage(filter, offset, size, previous?.page.version, signal)
       let options = previous?.options
-      if ('exports' in page && !options) {
-        // The unfiltered results include ids which have no surviving definition.
-        // Read the saved definitions and confirm the list's version again afterwards.
-        const body = await readResource('document', readerRoutes.document(sourceDocument!), signal)
-        options = { definitions: body?.metadata?.exports ?? [], exports: page.exports }
-        if (filter.export_id && !options.definitions.some(item => item.id === filter.export_id)
-          && !options.exports.some(item => item.export_id === filter.export_id)) filter = {}
-        page = await fetchPage(filter, offset, size, page.version, signal)
+      if ('document' in page && !options) {
+        const { document, version } = page
+        options = { ...await referenceExports({ document, version }, signal), cursors: [] }
+        // A refresh may remove both the definition and its last saved use.
+        if (filter.export_id && !page.total && !Object.hasOwn(options.definitions, filter.export_id)) {
+          filter = {}
+          page = await fetchPage(filter, 0, size, version, signal)
+        }
       }
-      if (!signal.aborted) {
-        setReady({ page, filter, options })
-        setPending(false)
-      }
+      if (!signal.aborted) setState({ phase: 'ready', result: { page, filter, options } })
     } catch (error) {
       if (signal.aborted) return
       if (conflict(error) && !reason) {
         void load(0, size, {}, undefined, '一覧の版が変わったため、先頭から再取得します。')
       } else failure(error, signal)
+    }
+  }
+
+  async function candidates(search: string, cursors: string[]) {
+    if (!ready || !('document' in ready.page)) return
+    const signal = request()
+    if (!signal) return
+    setNotice('')
+    const { document, version } = ready.page
+    try {
+      const result = await referenceExports({ document, version, search, after: cursors.at(-1) }, signal)
+      if (!signal.aborted) setState({ phase: 'ready', result: { ...ready, options: { ...result, cursors } } })
+    } catch (error) {
+      if (signal.aborted) return
+      if (conflict(error)) void load(0, limit, {}, undefined, '一覧の版が変わったため、先頭から再取得します。')
+      else failure(error, signal)
     }
   }
 
@@ -126,10 +165,8 @@ export function InspectionDialog(props: Props) {
     function expire() {
       expired.current = true
       current.current?.abort()
-      setReady(null)
-      setPending(false)
       setNotice('')
-      setProblem('セッションが終了しました。')
+      setState({ phase: 'failed', problem: 'セッションが終了しました。' })
     }
     window.addEventListener('sousarc-session-expired', expire)
     return () => {
@@ -145,10 +182,8 @@ export function InspectionDialog(props: Props) {
     return watchSources((key, version) => {
       if (version || !known.has(key)) return
       current.current?.abort()
-      setReady(null)
       setNotice('')
-      setPending(false)
-      setProblem('一覧または選択した箇所を利用できません。')
+      setState({ phase: 'failed', problem: '一覧または選択した箇所を利用できません。' })
     })
   }, [book, sourceDocument, ready])
 
@@ -173,7 +208,6 @@ export function InspectionDialog(props: Props) {
 
   const page = ready?.page
   const options = ready?.options
-  const ids = options ? [...new Set([...options.definitions.map(item => item.id), ...options.exports.map(item => item.export_id)])] : []
   return <WindowWidget mode="modal" title={title} className="inspection-dialog" onClose={close}>
     <p>サーバーに保存済みの原文を対象にします。未保存の下書きは反映されません。</p>
     {book !== undefined && <p>本文の内部リンク、参照、関数を検査します。問題箇所を編集し、保存後に再検査してください。</p>}
@@ -182,7 +216,7 @@ export function InspectionDialog(props: Props) {
         {book !== undefined ? '再検査' : '再取得'}
       </button>
       <label>1ページの件数
-        <select value={limit} disabled={pending || expired.current} onChange={event => void load(0, Number(event.target.value), ready?.filter, ready ?? undefined)}>
+        <select value={limit} disabled={pending || expired.current} onChange={event => void load(0, Number(event.target.value), ready?.filter, ready)}>
           {[10, 25, 50, 100].map(size => <option key={size}>{size}</option>)}
         </select>
       </label>
@@ -191,12 +225,13 @@ export function InspectionDialog(props: Props) {
       {notice && !problem && <p role="status">{notice}</p>}
       {pending && <p role="status">{book !== undefined ? '検査中…' : '取得中…'}</p>}
       {problem && <p role="alert">{problem}</p>}
-      {page && ('exports' in page
+      {page && ('imports' in page
         ? <p role="status">{page.documents}文書・{page.total}か所（輸入 {page.imports}、取寄 {page.retrieves}）</p>
         : <p role="status">対象 {page.documents}文書 ・ 検出 {page.total}件 ・ 未検査 {page.unchecked}文書</p>)}
     </div>
     {ready && page && <section aria-label={title + 'の結果'}>
-      {'exports' in page ? <>
+      {'imports' in page ? <>
+        {options && <ExportCandidates options={options} change={candidates} />}
         <label className="inspection-filter">絞り込み
           <select value={filterValue(ready.filter)} onChange={event => {
             const value = event.target.value
@@ -204,13 +239,14 @@ export function InspectionDialog(props: Props) {
             void load(0, limit, filter, ready)
           }}>
             <option value="">すべて</option><option value="import">輸入すべて</option><option value="retrieve">取寄</option>
-            {ids.map(id => <option key={id} value={id}>{exportLabel(id, options)}（{id}）・{options?.exports.find(item => item.export_id === id)?.total ?? 0}か所</option>)}
+            {options && exportOptions(options, ready.filter.export_id, page.total).map(({ id, name, count }) =>
+              <option key={id} value={id}>{name ?? detached}（{id}）・{count}か所</option>)}
           </select>
         </label>
         {!page.total && <p>保存済みの利用箇所はありません。</p>}
         <ol className="inspection-list">
           {page.items.map(item => <li key={item.document + '/' + item.key}>
-            <div>{item.kind === 'import' ? <>輸入 ・ {exportLabel(item.export_id, options)} <small>{item.export_id}</small></>
+            <div>{item.kind === 'import' ? <>輸入 ・ {options?.definitions[item.export_id] ?? detached} <small>{item.export_id}</small></>
               : <>取寄 ・ {targetLabels[item.target_kind]} <small>{item.target_key}</small></>}</div>
             <small>この文書内の該当箇所 {item.document_total}件</small>
             <LocationActions location={usageLocation(item)} open={navigate} label="利用箇所" />

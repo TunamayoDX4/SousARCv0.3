@@ -108,7 +108,7 @@ impl<'de> Deserialize<'de> for Request {
 #[derive(Serialize)]
 struct Location {
   document: Uuid,
-  title: String,
+  title: super::DisplayTitle,
   revision: String,
   anchor: String,
 }
@@ -121,15 +121,9 @@ impl Location {
   ) -> Self {
     let row =
       catalog.entry(document).expect("visible document");
-    // Bound even legacy titles before repeating them at every insertion.
-    let mut chars = row.entry.title.chars();
-    let mut title: String = chars.by_ref().take(256).collect();
-    if chars.next().is_some() {
-      title.push('…');
-    }
     Self {
       document,
-      title,
+      title: row.entry.title.as_str().into(),
       anchor,
       revision: catalog.version(document).revision.to_string(),
     }

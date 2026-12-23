@@ -1,3 +1,5 @@
+mod capacity;
+
 use super::*;
 use crate::catalog::{
   EntryRow, Namespace, WorkingEntry, WorkingVersion, advance,
@@ -447,6 +449,16 @@ async fn rejects_invalid_filters_and_ambiguous_payloads() {
     json!([key]),
     json!({}),
     json!({"document":key,"extra":true}),
+    json!({"document":key,"view":null}),
+    json!({"document":key,"view":"unknown"}),
+    json!({"document":key,"view":"exports","offset":0}),
+    json!({"document":key,"view":"exports","kind":"import"}),
+    json!({"document":key,"view":"exports","export_id":EXPORT}),
+    json!({"document":key,"view":"exports","after":EXPORT}),
+    json!({"document":key,"view":"exports","after":"bad","version":"v"}),
+    json!({"document":key,"view":"exports","search":"文".repeat(129)}),
+    json!({"document":key,"view":"locations","search":""}),
+    json!({"document":key,"after":EXPORT,"version":"v"}),
     json!({"document":key.simple().to_string()}),
     json!({"document":key,"export_id":"bad"}),
     json!({"document":key,"export_id":EXPORT,"kind":"retrieve"}),

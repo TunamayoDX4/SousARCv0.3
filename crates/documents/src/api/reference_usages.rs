@@ -16,9 +16,10 @@ use axum::{
   extract::{
     DefaultBodyLimit, State, rejection::JsonRejection,
   },
-  http::StatusCode,
+  http::{StatusCode, header},
   response::IntoResponse,
 };
+use exports::{ExportTotal, Totals};
 use serde::{
   Deserialize, Deserializer, Serialize,
   de::{
@@ -27,12 +28,10 @@ use serde::{
 };
 use sha2::{Digest, Sha256};
 use sousarc_store::Batch;
-use std::{
-  collections::{BTreeMap, HashSet},
-  fmt,
-};
+use std::fmt;
 use uuid::Uuid;
 
+mod exports;
 #[cfg(test)]
 mod tests;
 
@@ -62,7 +61,18 @@ impl TryFrom<String> for Kind {
   }
 }
 
+enum View {
+  // Older callers expect usage totals alongside their first locations.
+  Combined,
+  Locations,
+  Exports {
+    after: Option<String>,
+    search: String,
+  },
+}
+
 struct Request {
+  view: View,
   document: Uuid,
   export_id: Option<String>,
   kind: Option<Kind>,
@@ -87,11 +97,17 @@ impl<'de> Deserialize<'de> for Request {
     struct Fields {
       document: String,
       #[serde(default, deserialize_with = "present")]
+      view: Option<String>,
+      #[serde(default, deserialize_with = "present")]
+      after: Option<String>,
+      #[serde(default, deserialize_with = "present")]
+      search: Option<String>,
+      #[serde(default, deserialize_with = "present")]
       export_id: Option<String>,
       #[serde(default, deserialize_with = "present")]
       kind: Option<Kind>,
-      #[serde(default)]
-      offset: usize,
+      #[serde(default, deserialize_with = "present")]
+      offset: Option<usize>,
       #[serde(default, deserialize_with = "present")]
       limit: Option<usize>,
       #[serde(default, deserialize_with = "present")]
@@ -124,14 +140,48 @@ impl<'de> Deserialize<'de> for Request {
             "invalid usage filter or limit",
           ));
         }
+        let view = match fields.view.as_deref() {
+          Some("exports")
+            if fields.offset.is_none()
+              && fields.kind.is_none()
+              && fields.export_id.is_none()
+              && fields.after.as_ref().is_none_or(|id| {
+                canonical_key(id).is_some()
+                  && fields.version.is_some()
+              })
+              && fields
+                .search
+                .as_ref()
+                .is_none_or(|q| q.chars().count() <= 128) =>
+          {
+            View::Exports {
+              after: fields.after,
+              search: fields.search.unwrap_or_default(),
+            }
+          }
+          None | Some("locations")
+            if fields.after.is_none()
+              && fields.search.is_none() =>
+          {
+            if fields.view.is_some() {
+              View::Locations
+            } else {
+              View::Combined
+            }
+          }
+          _ => {
+            return Err(M::Error::custom("invalid usage view"));
+          }
+        };
         Ok(Request {
+          view,
           document: canonical_key(&fields.document)
             .ok_or_else(|| {
               M::Error::custom("invalid document")
             })?,
           export_id: fields.export_id,
           kind: fields.kind,
-          offset: fields.offset,
+          offset: fields.offset.unwrap_or_default(),
           limit,
           version: fields.version,
         })
@@ -162,18 +212,11 @@ impl Request {
 #[derive(Serialize)]
 struct Item {
   document: Uuid,
-  title: String,
+  title: super::DisplayTitle,
   revision: String,
   document_total: usize,
   #[serde(flatten)]
   occurrence: Occurrence,
-}
-
-#[derive(Serialize)]
-struct ExportTotal {
-  export_id: String,
-  documents: usize,
-  total: usize,
 }
 
 #[derive(Serialize)]
@@ -186,7 +229,10 @@ struct Page {
   documents: usize,
   imports: usize,
   retrieves: usize,
-  exports: Vec<ExportTotal>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  exports: Option<Vec<ExportTotal>>,
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  exports_truncated: bool,
   items: Vec<Item>,
 }
 
@@ -278,6 +324,18 @@ async fn read(
   )
   .await?;
 
+  if let View::Exports { after, search } = &request.view {
+    return exports::read(
+      state,
+      access.owner,
+      catalog,
+      request,
+      version,
+      after.as_deref(),
+      search,
+    )
+    .await;
+  }
   let mut page = Page {
     document,
     version,
@@ -287,10 +345,12 @@ async fn read(
     documents: 0,
     imports: 0,
     retrieves: 0,
-    exports: Vec::new(),
+    exports: None,
+    exports_truncated: false,
     items: Vec::new(),
   };
-  let mut exports = BTreeMap::<String, ExportTotal>::new();
+  let mut preview = matches!(request.view, View::Combined)
+    .then(|| Totals::new(100));
   usages::visit(
     &state.store,
     access.owner,
@@ -303,21 +363,12 @@ async fn read(
       }
       page.documents += 1;
       let document_total = occurrences.len();
-      let mut seen = HashSet::new();
       for occurrence in occurrences {
         match &occurrence.usage {
           Usage::Import { export_id } => {
             page.imports += 1;
-            let count = exports
-              .entry(export_id.clone())
-              .or_insert_with_key(|id| ExportTotal {
-                export_id: id.clone(),
-                documents: 0,
-                total: 0,
-              });
-            count.total += 1;
-            if seen.insert(export_id.clone()) {
-              count.documents += 1;
+            if let Some(totals) = &mut preview {
+              totals.record(export_id, Some(consumer));
             }
           }
           Usage::Retrieve { .. } => page.retrieves += 1,
@@ -327,7 +378,7 @@ async fn read(
         {
           page.items.push(Item {
             document: consumer,
-            title: title.to_owned(),
+            title: title.into(),
             revision: catalog
               .version(consumer)
               .revision
@@ -341,6 +392,22 @@ async fn read(
     },
   )
   .await?;
-  page.exports = exports.into_values().collect();
-  Ok(Json(page).into_response())
+  if let Some(totals) = preview {
+    let (exports, more) = totals.finish();
+    page.exports = Some(exports);
+    page.exports_truncated = more;
+  }
+  respond(&page)
+}
+
+fn respond(page: &impl Serialize) -> ApiResult {
+  let body =
+    serde_json::to_vec(page).context("encode usage page")?;
+  if body.len() > 4 * 1024 * 1024 {
+    return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
+  }
+  Ok(
+    ([(header::CONTENT_TYPE, "application/json")], body)
+      .into_response(),
+  )
 }

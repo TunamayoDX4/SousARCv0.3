@@ -14,7 +14,7 @@ import { createEditorState } from '../src/editor/state.ts'
 import { ReaderHttpError } from '../src/reader/http.ts'
 import { initialTabs, openInspectionTab, updateTab } from '../src/reader/tabs.ts'
 import type { DocumentHeader, EditableBody, EditorTarget, Entry } from '../src/reader/types.ts'
-import { confirmInspectionLocation, formulaLocation, referenceUsages,
+import { confirmInspectionLocation, formulaLocation, referenceUsages, referenceExports, exportOptions,
   type HealthItem, type HealthPage, type InspectionLocation, type UsagePage } from '../src/references/inspection.ts'
 
 const document = '01900123-4567-7000-8000-000000000001'
@@ -259,4 +259,83 @@ test('repair in an existing draft preserves unsaved edits and never falls back t
   const retargeted = state
   assert.equal(selectInspectionAnchor(view, anchor, target), 'missing')
   assert.equal(state, retargeted)
+})
+
+test('usage rows and candidate pages bind independent windows to the same saved version', async t => {
+  const after = book
+  const query = { document: book, version: usage.version, after, search: '000', limit: 1 }
+  const candidates = { ...query, more: true, definitions: { [document]: '未使用' }, exports: usage.exports }
+  const fetch = t.mock.method(globalThis, 'fetch', async (url: RequestInfo | URL, init?: RequestInit) => {
+    assert.equal(url, '/api/v1/reference-usages')
+    assert.deepEqual(JSON.parse(String(init?.body)), { ...query, view: 'exports' })
+    return Response.json(candidates)
+  })
+  assert.deepEqual(await referenceExports(query, signal), candidates)
+  for (const invalid of [{ version: 'second' }, { after: document }, { search: '別' }, { exports: [] },
+    { exports: [{ export_id: after, total: 1, documents: 1 }] }, { exports: [...usage.exports!, ...usage.exports!] }]) {
+    fetch.mock.mockImplementation(async () => Response.json({ ...candidates, ...invalid }))
+    await assert.rejects(() => referenceExports(query, signal))
+  }
+  fetch.mock.mockImplementation(async () => new Response(null, { status: 409 }))
+  await assert.rejects(() => referenceExports(query, signal), (error: unknown) => error instanceof ReaderHttpError && error.status === 409)
+})
+
+test('both inspection windows reject oversized JSON before opening anything', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(' '.repeat(4 * 1024 * 1024 + 1), {
+    headers: { 'Content-Type': 'application/json' },
+  }))
+  const request = { document: book, version: usage.version }
+  await assert.rejects(() => referenceUsages(request, signal), RangeError)
+  await assert.rejects(() => referenceExports(request, signal), RangeError)
+})
+
+test('candidate options distinguish equal labels, unused definitions and a selected detached ID from another page', () => {
+  const candidates = { document: book, version: usage.version, search: '', limit: 2, more: true,
+    definitions: { [document]: '同名', [book]: '同名' },
+    exports: [{ export_id: document, total: 0, documents: 0 }, { export_id: book, total: 2, documents: 1 }] }
+  assert.deepEqual(exportOptions(candidates, export_id, 7), [
+    { id: document, count: 0, name: '同名' }, { id: book, count: 2, name: '同名' }, { id: export_id, count: 7, name: undefined },
+  ])
+  assert.equal(exportOptions(candidates, book, 2).length, 2)
+})
+
+test('display shortening and row order never choose an adjacent insertion', async () => {
+  const selected = { ...location, title: '文'.repeat(256) + '…' }
+  const other = { ...usage.items[0], key: newKey(), title: selected.title }
+  const recheck = async () => ({ ...usage, items: [other, usage.items[0]], total: 2 })
+  const saved = { ...entry, title: '文'.repeat(139731) }
+  assert.equal(await confirmInspectionLocation(selected, false, async () => ({ ...header, entry: saved }), recheck, signal), saved)
+  await assert.rejects(() => confirmInspectionLocation(selected, false, async () => header,
+    async () => ({ ...usage, items: [other] }), signal), (error: unknown) => error instanceof ReaderHttpError && error.status === 409)
+})
+
+test('a 54,784-ID catalog can open the last detached ID without reading all totals into a location page', async t => {
+  const count = 107 * 512
+  const id = (n: number) => '01900123-4567-7000-8000-' + n.toString(16).padStart(12, '0')
+  const row = (n: number) => ({ export_id: id(n), documents: 1, total: 1 })
+  const last = row(count - 1)
+  const selected = { ...usage.items[0], kind: 'import', export_id: last.export_id } as const
+  const legacy = { ...usage, limit: 1, total: count, documents: 107, imports: count, items: [selected],
+    exports: Array.from({ length: count }, (_, n) => row(n)) }
+  const locations = { ...legacy, exports: undefined }
+  t.mock.method(globalThis, 'fetch', async (_url: RequestInfo | URL, init?: RequestInit) => {
+    const query = JSON.parse(String(init?.body))
+    if (query.view === 'exports') {
+      assert.equal(query.version, usage.version)
+      assert.equal(query.search, last.export_id)
+      return Response.json({ ...query, definitions: {}, more: false, exports: [last] })
+    }
+    if (query.view !== 'locations') return Response.json(legacy)
+    if (!query.export_id) return Response.json(locations)
+    assert.equal(query.export_id, last.export_id)
+    assert.equal(query.version, usage.version)
+    return Response.json({ ...locations, total: 1, documents: 1, imports: 1 })
+  })
+  const request = { document: book, limit: 1 }
+  await assert.rejects(() => referenceUsages(request, signal), RangeError)
+  const { version } = await referenceUsages({ ...request, view: 'locations' }, signal)
+  const candidates = await referenceExports({ ...request, version, search: last.export_id }, signal)
+  const [choice] = exportOptions(candidates, undefined, count)
+  const page = await referenceUsages({ ...request, version, view: 'locations', export_id: choice.id }, signal)
+  assert.deepEqual(page.items, [selected])
 })
