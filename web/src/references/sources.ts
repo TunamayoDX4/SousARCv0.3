@@ -42,19 +42,39 @@ async function query(keys: string[], signal: AbortSignal, budget: number, check?
   return sources
 }
 
-/** One immutable root and one worker. A failed check invalidates the whole set. */
+// Keep only the quota and outstanding version checks across worker loss.
+// A replacement has no bodies and must fetch any content it needs again.
+export type SourceUsage = { keys: Set<string>; bytes: number; versions: Map<string, string> }
+
+type Session = { step(sources: ReferenceSource[]): ReferenceStep; free(): void }
+
+export function resolveOutline(session: Session) {
+  try {
+    const result = session.step([])
+    if (result.needed.length) throw new Error('A draft index requested external sources')
+    return result
+  } finally {
+    session.free()
+  }
+}
+
+/** All external projections and calculations in a provider share this budget. */
 export class ReferenceSources {
   private readonly saved = new Map<string, ReferenceSource>()
   private readonly deny: (keys: string[]) => void
-  private bytes = 0
+  private readonly usage: SourceUsage
+  private readonly onRead?: (usage: SourceUsage) => void
 
-  constructor(deny: (keys: string[]) => void = keys => keys.forEach(key => reportSource(key))) {
+  constructor(deny: (keys: string[]) => void = keys => keys.forEach(key => reportSource(key)),
+    usage: SourceUsage = { keys: new Set(), bytes: 0, versions: new Map() }, onRead?: (usage: SourceUsage) => void) {
     this.deny = deny
+    this.usage = usage
+    this.onRead = onRead
   }
 
   private async request(keys: string[], signal: AbortSignal, check?: Record<string, string>) {
     try {
-      const sources = await query(keys, signal, maxBytes - this.bytes, check)
+      const sources = await query(keys, signal, maxBytes - this.usage.bytes, check)
       const denied = sources.filter(source => !source.version && !source.limited).map(source => source.key)
       if (denied.length) this.deny(denied)
       return sources
@@ -63,7 +83,7 @@ export class ReferenceSources {
         // A failed batch check does not say which version was rejected.
         if (check) {
           this.saved.clear()
-          this.bytes = 0
+          this.usage.versions.clear()
         }
         this.deny(check ? Object.keys(check) : keys)
       }
@@ -76,7 +96,14 @@ export class ReferenceSources {
     if (unique.length > maxDocuments) throw new RangeError('Too many sources')
     // Lazy batches share a single budget. A late excess must not erase
     // already visible content or break a local table of contents.
-    const missing = unique.filter(key => !this.saved.has(key)).slice(0, maxDocuments - this.saved.size)
+    let remaining = maxDocuments - this.usage.keys.size
+    const missing = unique.filter(key => {
+      if (this.saved.has(key)) return false
+      if (this.usage.keys.has(key)) return true
+      if (!remaining) return false
+      remaining--
+      return true
+    })
     if (missing.length) {
       let fetched: ReferenceSource[]
       try {
@@ -87,29 +114,32 @@ export class ReferenceSources {
         fetched = missing.map(key => ({ key, limited: true }))
       }
       for (const source of fetched) {
+        this.usage.keys.add(source.key)
         const size = (source.version ? text.encode(JSON.stringify(source.title)).length : 0)
           + (source.body ? text.encode(JSON.stringify(source.body)).length : 0)
-        if (this.bytes + size > maxBytes) {
+        if (this.usage.bytes + size > maxBytes) {
           this.saved.set(source.key, { key: source.key, limited: true })
         } else {
-          this.bytes += size
+          this.usage.bytes += size
+          const previous = this.usage.versions.get(source.key)
+          if (source.version) {
+            if (previous && previous !== source.version) this.deny([source.key])
+            this.usage.versions.set(source.key, source.version)
+          } else if (!source.limited) this.usage.versions.delete(source.key)
           this.saved.set(source.key, source)
         }
       }
+      this.onRead?.(this.usage)
     }
     return keys.map((key): ReferenceSource => this.saved.get(key) ?? { key, limited: true })
   }
 
   async check(signal: AbortSignal) {
-    const versions: Record<string, string> = {}
-    for (const source of this.saved.values()) {
-      if (source.version) versions[source.key] = source.version
-    }
-    if (Object.keys(versions).length) await this.request([], signal, versions)
+    if (this.usage.versions.size) await this.request([], signal, Object.fromEntries(this.usage.versions))
     signal.throwIfAborted()
   }
 
-  async resolve(session: { step(sources: ReferenceSource[]): ReferenceStep; free(): void },
+  async resolve(session: Session,
     signal: AbortSignal, versions: Record<string, string> = {}) {
     try {
       let step = session.step([])

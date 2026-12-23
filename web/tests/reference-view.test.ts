@@ -61,10 +61,10 @@ for (const schema_version of [11, 12]) test(`v${schema_version} shared reference
             const root = createRoot(document.querySelector('main'))
             const jobs = []
             window.Worker = class {
-              postMessage({ refs }) {
+              postMessage({ id, refs, outline }) {
                 const reply = this.onmessage
                 jobs.push({ keys: refs.map(r => r.key).sort(), reply: data => reply({ data: {
-                  versions: { '${source}': 'v1' },
+                  id, versions: outline ? {} : { '${source}': 'v1' },
                   dependencies: Object.fromEntries(refs.map(r => [r.key, r.ref.document ? [r.ref.document] : []])),
                   ...data,
                 } }) })
@@ -73,7 +73,7 @@ for (const schema_version of [11, 12]) test(`v${schema_version} shared reference
               terminate() {}
             }
             window.reportSource = reportSource
-            window.reply = (index, data) => jobs[index].reply(data)
+            window.reply = (key, attempt, data) => jobs.filter(job => job.keys.includes(key))[attempt].reply(data)
             const onDocumentLink = (...args) => { document.body.dataset.link = JSON.stringify(args) }
             window.mount = (archivePreview, refresh) => root.render(h(DocumentContent, { body, tabId: 4, onDocumentLink, archivePreview, refresh }))
             window.preview = () => root.render(h(ReferenceProvider, { body, onDocumentLink },
@@ -99,15 +99,22 @@ for (const schema_version of [11, 12]) test(`v${schema_version} shared reference
   page.on('pageerror', error => t.diagnostic(String(error)))
   await page.goto(server.resolvedUrls!.local[0])
   const report = page.locator('body')
-  const reply = (index: number, data: unknown) => page.evaluate(([i, value]) => {
-    (window as unknown as { reply: (index: unknown, data: unknown) => void }).reply(i, value)
-  }, [index, data])
+  const reply = async (key: string, attempt: number, data: unknown) => {
+    await expect.poll(async () => {
+      const jobs: string[][] = JSON.parse(await report.getAttribute('data-jobs') ?? '[]')
+      return jobs.filter(keys => keys.includes(key)).length
+    }).toBeGreaterThan(attempt)
+    await page.evaluate(({ key, attempt, data }) => {
+      (window as unknown as { reply: (key: string, attempt: number, data: unknown) => void }).reply(key, attempt, data)
+    }, { key, attempt, data })
+  }
   await expect(page.getByText('［スニペット］')).toBeVisible()
   await expect(page.locator('.reference-view')).toHaveCount(0)
   assert.equal(await report.getAttribute('data-jobs'), null)
   await page.evaluate('window.mount(false, 0)')
-  await expect(report).toHaveAttribute('data-jobs', JSON.stringify([[local.key, snippet.key].sort()]))
-  await reply(0, { results })
+  await reply(local.key, 0, { results })
+  await reply(snippet.key, 0, { results })
+  assert.deepEqual(JSON.parse((await report.getAttribute('data-jobs'))!).sort(), [[local.key], [snippet.key]].sort())
   await expect(page.locator('.reference-view [data-anchor]')).toHaveCount(0)
   await expect(page.locator(`[data-anchor="${target}"]`)).toHaveCount(1)
   await expect(page.getByText('出典')).toHaveCount(1)
@@ -120,8 +127,7 @@ for (const schema_version of [11, 12]) test(`v${schema_version} shared reference
   await index.getByRole('button', { name: /下位/ }).click()
   await index.getByRole('button', { name: '同名', exact: true }).last().click()
   await expect(page.locator('.reader-collapse')).toHaveAttribute('open')
-  await expect(report).toHaveAttribute('data-jobs', JSON.stringify([[local.key, snippet.key].sort(), [other.key]]))
-  await reply(1, { results })
+  await reply(other.key, 0, { results })
   await page.locator(`[data-anchor="${other.key}"]`).getByRole('button', { name: '同名', exact: true }).last().click()
   await expect(report).toHaveAttribute('data-link', JSON.stringify([source, target, { returnTo: other.key }]))
   await page.evaluate(`window.reportSource('${source}', 'v2')`)
@@ -130,9 +136,10 @@ for (const schema_version of [11, 12]) test(`v${schema_version} shared reference
   await expect(index.locator('details')).toHaveAttribute('open')
   await page.getByRole('button', { name: '再取得' }).first().click()
   await expect(page.getByText('出典')).toHaveCount(0)
-  await expect(report).toHaveAttribute('data-jobs', /\],\[.*\],\[/)
-  await reply(1, { results })
-  await reply(2, { status: 409 })
+  await reply(local.key, 1, { results })
+  await reply(other.key, 0, { results })
+  await reply(snippet.key, 1, { status: 409 })
+  await expect(index.locator('summary')).toBeVisible()
   await expect(page.getByText('参照先を利用できません').first()).toBeVisible()
   await expect(page.getByText('出典')).toHaveCount(0)
   await page.evaluate('window.preview()')
@@ -141,7 +148,7 @@ for (const schema_version of [11, 12]) test(`v${schema_version} shared reference
   // worker started. A successful but late final check cannot restore it.
   const nested = '01900123-4567-7000-8000-000000000003'
   await page.evaluate(`window.reportSource('${nested}')`)
-  await reply(3, { versions: { [source]: 'v1', [nested]: 'v2' }, dependencies: { temporary: [source, nested] },
+  await reply('temporary', 0, { versions: { [source]: 'v1', [nested]: 'v2' }, dependencies: { temporary: [source, nested] },
     results: { temporary: results[other.key] } })
   await expect(report).toHaveAttribute('data-status', 'error')
   await expect(page.locator('.reference-view')).toContainText('参照先を利用できません')
@@ -149,7 +156,7 @@ for (const schema_version of [11, 12]) test(`v${schema_version} shared reference
   await expect(page.locator('.reference-view')).toHaveCount(0)
   await page.evaluate('window.preview()')
   await expect(report).toHaveAttribute('data-jobs', /temporary.*temporary/)
-  await reply(4, { results: { temporary: results[other.key] } })
+  await reply('temporary', 1, { results: { temporary: results[other.key] } })
   await expect(report).toHaveAttribute('data-status', 'ready')
   await page.evaluate(() => { window.dispatchEvent(new Event('sousarc-session-expired')) })
   await expect(report).toHaveAttribute('data-status', 'error')

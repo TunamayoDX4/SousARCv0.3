@@ -2,53 +2,93 @@ import type { Evaluation } from '../functions/values.ts'
 import type { DocumentBody, EditableBody } from '../reader/types.ts'
 import { reportSource, SourceChanges, watchSources } from './observations.ts'
 import type { Calculation, ReferenceReply, ReferenceRequest } from './reference.worker.ts'
+import type { SourceUsage } from './sources.ts'
+import { blockDepths, localIndex, nextBatch } from './subscriptions.ts'
 import type { AnyReferenceNode, ReferenceResult } from './types.ts'
 
 export type Outcome = ReferenceResult | 'failed' | undefined
 const unavailable: ReferenceResult = { blocks: [], issue: 'unavailable' }
 type Display = { node: AnyReferenceNode; publish: (value: Outcome) => void; usesRoot?: boolean }
 type Formula = { calculation: Calculation; publish: (value: Evaluation) => void }
-type Subscription = (Display | Formula) & {
-  dependencies?: Map<string, string>
+type Subscription = (Display | Formula) & { dependencies?: Map<string, string> }
+
+class Queue {
+  readonly queued = new Set<Subscription>()
+  worker?: Worker
+  changed = true
+  timer?: number
+  pending?: SourceChanges
+
+  finish() {
+    window.clearTimeout(this.timer)
+    this.timer = undefined
+    this.pending = undefined
+    // A settled worker must not retain callbacks, draft snapshots or trial expressions.
+    if (this.worker) this.worker.onmessage = this.worker.onmessageerror = this.worker.onerror = null
+  }
+
+  dropWorker() {
+    if (this.worker) {
+      this.worker.terminate()
+      this.worker = undefined
+    }
+    this.changed = true
+  }
+
+  dispose() {
+    this.finish()
+    this.queued.clear()
+    this.dropWorker()
+  }
 }
 
-/** Visible references, calculations and previews share a single worker and source budget. */
+/** Draft outlines never wait for the shared external display/calculation cache. */
 export class ReferenceClient {
   private observer?: IntersectionObserver
-  private readonly waiting = new Map<Element, Subscription>()
+  private readonly waiting = new Map<Element, Display>()
   private readonly listeners = new Set<Subscription>()
-  private readonly queued = new Set<Subscription>()
-  private worker?: Worker
-  private timer?: number
-  private pending?: SourceChanges
+  private readonly outlines = new Queue()
+  private readonly external = new Queue()
+  private serial = 0
+  private expired = false
   private stopWatching?: () => void
-  private readonly cached = new Map<string, string>()
+  private usage?: SourceUsage
   private root: Required<ReferenceRequest>['root']
-  private changed = false
+  private depths?: Map<string, number>
 
   constructor(documentKey: string, body: DocumentBody<boolean>) {
     // v11 is decoded with all keys, as are editable snapshots used for previews.
     this.root = { documentKey, body: body as EditableBody }
   }
 
-  // Keep the worker and its authorized sources while typing. Only local
-  // results and paths returning to this draft depend on the edited root.
+  private queue(item: Subscription) {
+    return 'node' in item && localIndex(item.node, this.root.documentKey) ? this.outlines : this.external
+  }
+
   updateDraft(body: DocumentBody<boolean>) {
     if (this.root.body === body) return
+    const previous = this.root
+    let before = this.depths
+    this.depths = undefined
     this.root = { ...this.root, body: body as EditableBody }
-    this.changed = true
+    this.outlines.changed = this.external.changed = true
     for (const item of this.listeners) {
-      if ('node' in item && item.usesRoot) {
-        // Keep an open local outline mounted while updating its headings.
-        if (item.node.ref.kind !== 'index') item.publish(undefined)
-        this.enqueue(item)
+      if (!('node' in item)) continue
+      const { node } = item
+      if (!localIndex(node, this.root.documentKey) && !item.usesRoot) {
+        if (node.type !== 'block_reference' || node.ref.kind === 'index') continue
+        before ??= blockDepths(previous.body)
+        this.depths ??= blockDepths(this.root.body)
+        if (before.get(node.key) === this.depths.get(node.key)) continue
       }
+      // Keep an open local outline mounted while updating its headings.
+      if (node.ref.kind !== 'index') item.publish(undefined)
+      this.enqueue(item)
     }
   }
 
   subscribe(element: Element | null, node: AnyReferenceNode, immediate: boolean, publish: Display['publish']) {
-    // The provider owns the worker. A keyed preview can briefly have no
-    // subscribers, e.g. during IME composition or a numeric field edit.
+    if (this.expired) return () => {}
     const subscription = { node, publish }
     if (!element || immediate || typeof IntersectionObserver === 'undefined') {
       this.enqueue(subscription)
@@ -67,7 +107,7 @@ export class ReferenceClient {
       this.observer.observe(element)
     }
     return () => {
-      if (element) {
+      if (element && this.waiting.get(element) === subscription) {
         this.observer?.unobserve(element)
         this.waiting.delete(element)
       }
@@ -86,65 +126,90 @@ export class ReferenceClient {
 
   private unsubscribe(item: Subscription) {
     this.listeners.delete(item)
-    this.queued.delete(item)
+    this.queue(item).queued.delete(item)
   }
 
   private observe(key: string, version?: string) {
-    this.pending?.record(key, version)
+    const queue = this.external
+    queue.pending?.record(key, version)
     for (const item of this.listeners) {
-      const revoked = !version && 'node' in item && item.node.ref.document === key && this.queued.has(item)
+      if (this.queue(item) !== queue) continue
+      const revoked = !version && 'node' in item && item.node.ref.document === key && queue.queued.has(item)
       if (revoked || (item.dependencies?.has(key) && item.dependencies.get(key) !== version)) this.invalidate(item)
     }
-    if (!this.pending && this.cached.has(key) && this.cached.get(key) !== version) this.dropWorker()
+    if (!queue.pending && this.usage?.versions.has(key) && this.usage.versions.get(key) !== version) {
+      this.usage.versions.delete(key)
+      queue.dropWorker()
+    }
   }
 
   private invalidate(item: Subscription, failure: Outcome = unavailable) {
-    item.dependencies = undefined
-    this.queued.delete(item)
-    if ('node' in item) {
-      item.usesRoot = false
-      item.publish(failure)
-    } else item.publish({ failed: true })
+    this.unsubscribe(item)
+    if ('node' in item) item.publish(failure)
+    else item.publish({ failed: true })
   }
 
   private enqueue(subscription: Subscription) {
-    this.stopWatching ??= watchSources((key, version) => this.observe(key, version))
+    if (this.expired) return
+    const queue = this.queue(subscription)
+    if (queue === this.external) this.stopWatching ??= watchSources((key, version) => this.observe(key, version))
     this.listeners.add(subscription)
-    this.queued.add(subscription)
-    if (!this.pending && this.timer === undefined) this.timer = window.setTimeout(() => this.flush(), 32)
+    queue.queued.add(subscription)
+    if (!queue.pending && queue.timer === undefined) queue.timer = window.setTimeout(() => this.flush(queue), 32)
   }
 
-  private flush() {
-    this.timer = undefined
-    if (!this.queued.size) return
-    // A calculation has one optional override and its own set of inputs. Serialize
-    // sessions so a check always covers a consistent snapshot of the shared cache.
-    const [first] = this.queued
-    const calculation = 'calculation' in first ? first.calculation : undefined
-    const batch = calculation ? [first] : [...this.queued].filter(item => 'node' in item)
-    const refs = new Map<string, AnyReferenceNode>()
-    for (const item of batch) {
-      this.queued.delete(item)
-      // The editor and the formula picker can subscribe to the same insertion.
-      if ('node' in item) refs.set(item.node.key, item.node)
+  private flush(queue: Queue) {
+    if (queue.pending) return
+    window.clearTimeout(queue.timer)
+    queue.timer = undefined
+    if (!queue.queued.size) return
+    const { batch, refs, calculation } = nextBatch(queue.queued)
+    for (const item of batch) queue.queued.delete(item)
+    const changes = queue.pending = new SourceChanges()
+    const id = ++this.serial
+    const snapshot = this.root
+    const outline = queue === this.outlines
+    const finish = () => {
+      queue.finish()
+      if (!outline && this.usage) {
+        for (const [key, version] of this.usage.versions) {
+          if (changes.rejects(key, version)) {
+            this.usage.versions.delete(key)
+            queue.dropWorker()
+          }
+        }
+      }
     }
-    const changes = this.pending = new SourceChanges()
+    const fail = (status: number) => {
+      if (queue.pending !== changes) return
+      if (status === 401) return this.expire()
+      finish()
+      if (!status) queue.dropWorker()
+      const failure: Outcome = [403, 404, 409].includes(status) ? unavailable
+        : status === 413 ? { blocks: [], issue: 'limit' } : 'failed'
+      for (const item of batch) {
+        if (!this.listeners.has(item) || (outline && snapshot !== this.root)) continue
+        // A draft outline can recover on the next edit. External failures
+        // stay blocked until the provider or the subscription is replaced.
+        if (outline && 'node' in item) item.publish(failure)
+        else this.invalidate(item, failure)
+      }
+      this.flush(queue)
+    }
     try {
-      const snapshot = this.root
-      const root = this.worker && !this.changed ? undefined : snapshot
-      this.changed = false
-      const worker = this.worker ??= new Worker(new URL('./reference.worker.ts', import.meta.url), { type: 'module' })
+      const root = queue.changed ? snapshot : undefined
+      const usage = !outline && !queue.worker ? this.usage : undefined
+      queue.changed = false
+      const worker = queue.worker ??= new Worker(new URL('./reference.worker.ts', import.meta.url), { type: 'module' })
       worker.onmessage = ({ data }: MessageEvent<ReferenceReply>) => {
-        if (worker !== this.worker || this.pending !== changes) return
+        if (queue.pending !== changes || data.id !== id) return
+        if ('usage' in data) { this.usage = data.usage; return }
         if ('denied' in data) return data.denied.forEach(key => reportSource(key))
-        if ('status' in data) return this.fail(data.status, batch)
-        window.clearTimeout(this.timer)
+        if ('status' in data) return fail(data.status)
         for (const [key, version] of Object.entries(data.versions)) {
-          this.cached.set(key, version)
           if (!changes.rejects(key, version)) reportSource(key, version)
         }
-        this.pending = undefined
-        if ([...this.cached].some(([key, version]) => changes.rejects(key, version))) this.dropWorker()
+        finish()
         for (const item of batch) {
           if (!this.listeners.has(item)) continue
           const keys = 'node' in item ? data.dependencies[item.node.key] : Object.keys(data.versions)
@@ -160,58 +225,36 @@ export class ReferenceClient {
           }
           const result = data.results[item.node.key]
           item.usesRoot = result?.usesRoot
-          if (item.usesRoot && snapshot !== this.root) this.queued.add(item)
-          else item.publish(result ?? 'failed')
+          if (item.usesRoot && snapshot !== this.root) queue.queued.add(item)
+          if (!queue.queued.has(item)) item.publish(result ?? 'failed')
         }
-        this.flush()
+        this.flush(queue)
       }
-      worker.onerror = worker.onmessageerror = () => this.fail(0, batch)
-      this.timer = window.setTimeout(() => this.fail(0, batch), 30_000)
-      worker.postMessage({ root, refs: [...refs.values()], calculation } satisfies ReferenceRequest)
+      worker.onerror = worker.onmessageerror = () => fail(0)
+      queue.timer = window.setTimeout(() => fail(0), 30_000)
+      worker.postMessage({ id, outline, root, refs, calculation, usage } satisfies ReferenceRequest)
     } catch {
-      this.fail(0, batch)
+      fail(0)
     }
   }
 
-  private fail(status: number, batch: Subscription[]) {
-    if ([403, 404, 409].includes(status)) {
-      // The worker already reported the denied keys. Keep other completed
-      // batches and do not automatically resubmit the failed batch.
-      for (const item of batch) if (this.listeners.has(item)) this.invalidate(item)
-      window.clearTimeout(this.timer)
-      this.pending = undefined
-      this.dropWorker()
-      this.flush()
-      return
-    }
-    const failure: Outcome = status === 413 ? { blocks: [], issue: 'limit' }
-      : status === 401 ? unavailable : 'failed'
-    for (const item of this.listeners) this.invalidate(item, failure)
-    for (const item of this.waiting.values()) this.invalidate(item, failure)
+  private expire() {
+    this.expired = true
+    for (const item of this.listeners) this.invalidate(item)
+    for (const item of this.waiting.values()) this.invalidate(item)
     this.dispose()
-    if (status === 401) window.dispatchEvent(new Event('sousarc-session-expired'))
+    window.dispatchEvent(new Event('sousarc-session-expired'))
   }
 
   dispose() {
     this.observer?.disconnect()
     this.observer = undefined
     this.waiting.clear()
-    window.clearTimeout(this.timer)
-    this.timer = undefined
-    this.pending = undefined
     this.stopWatching?.()
     this.stopWatching = undefined
-    this.queued.clear()
     this.listeners.clear()
-    this.dropWorker()
-  }
-
-  private dropWorker() {
-    this.cached.clear()
-    if (this.worker) {
-      this.worker.onmessage = this.worker.onmessageerror = this.worker.onerror = null
-      this.worker.terminate()
-      this.worker = undefined
-    }
+    this.outlines.dispose()
+    this.external.dispose()
+    this.usage = undefined
   }
 }

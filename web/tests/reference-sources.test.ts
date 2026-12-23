@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { ReaderHttpError } from '../src/reader/api.ts'
 import { initialTabs, openEntryTab } from '../src/reader/tabs.ts'
 import type { EditableBody, Entry } from '../src/reader/types.ts'
-import { readReferenceSource, ReferenceSources } from '../src/references/sources.ts'
+import { readReferenceSource, ReferenceSources, resolveOutline, type SourceUsage } from '../src/references/sources.ts'
 import type { ReferenceSource, ReferenceStep } from '../src/references/types.ts'
 
 const a = '01900123-4567-7000-8000-000000000001'
@@ -246,4 +246,64 @@ test('indirect formula inputs follow each output and cell without invalidating a
   assert.deepEqual(sources.dependencies(refs, versions, { documentKey: '', body }), {
     [a]: [a, b, c, d, e], [b]: [b],
   })
+})
+
+test('draft outlines finish on the first step or stop without ever using the network', t => {
+  const fetcher = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected fetch'))
+  const free = t.mock.fn()
+  assert.equal(resolveOutline({ step: rows => { assert.deepEqual(rows, []); return done }, free }), done)
+  assert.throws(() => resolveOutline({ step: () => ({ needed: [a], results: {} }), free }), /external sources/)
+  assert.equal(free.mock.callCount(), 2)
+  assert.equal(fetcher.mock.callCount(), 0)
+})
+
+test('restarting a timed-out worker preserves the document and byte limits and verifies earlier versions', async t => {
+  const requests: unknown[] = []
+  const rows = [first, ...Array.from({ length: 30 }, (_, i) => ({ key: 'unavailable' + i }))]
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const query = JSON.parse(String(init.body))
+    requests.push(query)
+    if (query.check) return new Response(null, { status: 409 })
+    return Response.json({ sources: query.keys.includes(a) ? rows : [second] })
+  })
+  let usage: SourceUsage | undefined
+  const initial = new ReferenceSources(() => {}, undefined, value => { usage = structuredClone(value) })
+  await initial.read(rows.map(row => row.key), signal)
+  const denied = t.mock.fn()
+  const restarted = new ReferenceSources(denied, usage)
+  assert.deepEqual(await restarted.read([b, 'excess'], signal), [second, { key: 'excess', limited: true }])
+  await assert.rejects(restarted.check(signal), { status: 409 })
+  assert.deepEqual(requests.slice(1), [{ keys: [b], bytes: afterFirst }, { keys: [], check: { [a]: 'v1', [b]: 'v2' } }])
+  assert.deepEqual(denied.mock.calls.map(call => call.arguments), [[[a, b]]])
+})
+
+test('mixed denied, limited and verified sources keep separate outcomes when a later check fails', async t => {
+  const limited = { key: 'large', limited: true }
+  const rows = [first, { key: b }, limited]
+  const requests: unknown[] = []
+  let status = 200
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const query = JSON.parse(String(init.body))
+    requests.push(query)
+    if (query.check && status !== 200) return new Response(null, { status })
+    return Response.json({ sources: query.check ? [] : rows })
+  })
+  const denied = t.mock.fn()
+  const sources = new ReferenceSources(denied)
+  const keys = rows.map(row => row.key)
+  const versions = {}
+  const session = {
+    step(values: ReferenceSource[]) {
+      if (!values.length) return { needed: keys, results: {} }
+      assert.deepEqual(values, rows)
+      return done
+    },
+    free: t.mock.fn(),
+  }
+  await sources.resolve(session, signal, versions)
+  assert.deepEqual(versions, { [a]: 'v1' })
+  for (status of [500, 413]) await assert.rejects(sources.resolve(session, signal), { status })
+  assert.equal(session.free.mock.callCount(), 3)
+  assert.deepEqual(denied.mock.calls.map(call => call.arguments), [[[b]]])
+  assert.deepEqual(requests.slice(1), Array(3).fill({ keys: [], check: { [a]: 'v1' } }))
 })

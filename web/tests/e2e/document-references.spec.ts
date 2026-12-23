@@ -190,12 +190,83 @@ test('外部取得の容量超過と照合時の版変更で古い本文を出�
   const conflict = page.waitForResponse(r => new URL(r.url()).pathname === endpoint && r.status() === 409)
   await button(imported, '再取得').click()
   await conflict
+  await expect(view(page, 'index').getByRole('button', { name: '出発' })).toBeVisible()
   await expect(imported).toContainText('参照先を利用できません')
   await expect(reader(page)).not.toContainText(sourceText)
   await expect(reader(page)).not.toContainText(life.title)
   await button(imported, '再取得').click()
   await expect(imported).toContainText('新版の隊長')
   await expect(reader(page)).not.toContainText(sourceText)
+})
+
+test('編集中の版競合後も自文書目次は未保存の見出しだけを再計算する', async ({ page, library: _ }) => {
+  const { index, imported, destination } = await seedReferences(page)
+  await entry(tree(page), money.title).dblclick()
+  await expect(view(page, 'import')).toContainText(sourceText)
+  const reads: string[] = []
+  await page.route('**' + endpoint, route => {
+    const query = route.request().postDataJSON()
+    if (query.check) return route.fulfill({ status: 409 })
+    reads.push(...query.keys)
+    return route.continue()
+  })
+  await edit(page, '基本')
+  const editor = form(page).getByRole('textbox', { name: '本文', exact: true })
+  const outline = editor.locator(`[data-reference-key="${index}"]`)
+  const ref = editor.locator(`[data-reference-key="${imported}"]`)
+  await expect(ref).toContainText('参照先を利用できません')
+  await expect(outline.getByRole('button', { name: '出発', exact: true })).toBeVisible()
+  await editor.getByRole('heading', { name: '出発' }).click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('時刻')
+  await expect(outline.getByRole('button', { name: '出発時刻', exact: true })).toBeVisible()
+  await expect(ref).toContainText('参照先を利用できません')
+  await expect(editor).not.toContainText(sourceText)
+  await expect(editor).not.toContainText(life.title)
+  expect(reads).toEqual([life.key])
+  expect((await snapshot(page, money.key)).body?.['doc-root']).toEqual(destination['doc-root'])
+})
+
+test('輸入の取得が500でも表示済みの目次を保持し、後から開く外部目次を取得する', async ({ page, library: _ }) => {
+  const { destination, index, imported } = await seedReferences(page, life.key, false)
+  const section = destination['doc-root'].children[1]
+  if (section.type !== 'section') throw new Error('expected a section')
+  const external = nodeKey()
+  await replaceBody(page, book.key, {
+    schema_version: 11,
+    'doc-root': { type: 'section', anchor: nodeKey(), heading: { level: 1, title: '寄港地' }, children: [] },
+  })
+  section.children = [
+    { type: 'collapse', key: nodeKey(), title: '隊員を表示', default_close: true, children: [section.children[0]] },
+    { type: 'collapse', key: nodeKey(), title: '航路を表示', default_close: true, children: [
+      { type: 'block_reference', key: external, ref: { kind: 'index', document: book.key } },
+    ] },
+  ]
+  await replaceBody(page, money.key, destination)
+  const reads: string[] = []
+  const checks: string[] = []
+  await page.route('**' + endpoint, route => {
+    const query = route.request().postDataJSON()
+    if (query.check) checks.push(...Object.keys(query.check))
+    reads.push(...query.keys)
+    if (query.keys.includes(life.key)) return route.fulfill({ status: 500 })
+    return route.continue()
+  })
+  await entry(tree(page), money.title).dblclick()
+  const reference = (key: string) => reader(page).locator(`[data-reference-key="${key}"]`)
+  const local = reference(index).getByRole('button', { name: '出発' })
+  await expect(local).toBeVisible()
+  expect(reads).toEqual([])
+  await reader(page).getByText('隊員を表示', { exact: true }).click()
+  await expect(reference(imported)).toContainText('取得できませんでした')
+  await expect(local).toBeVisible()
+  expect(reads).toEqual([life.key])
+  await reader(page).getByText('航路を表示', { exact: true }).click()
+  await expect(reference(external).getByRole('button', { name: '寄港地', exact: true })).toBeVisible()
+  await expect(local).toBeVisible()
+  await expect(reference(imported)).toContainText('取得できませんでした')
+  expect(reads).toEqual([life.key, book.key])
+  expect(checks).toEqual([book.key])
 })
 
 for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
