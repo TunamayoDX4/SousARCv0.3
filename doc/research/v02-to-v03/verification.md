@@ -1,6 +1,6 @@
 # 何をどこまで確認したか
 
-2026年12月23日　[中断時点の全体試験・追加調査](audit-v15/repair/verification.md)を参照。[初回の検証記録](audit-v15/verification.md)に `a103176` の既存試験、実ユーザーでの追加確認、[再現した5件](audit-v15/README.md)をまとめた。
+2026年12月23日　[8件の修正後の検証結果](../../implement/verification.md#v15-fixes)を参照。修正前の[中断時点の全体試験・追加調査](audit-v15/repair/verification.md)と、`a103176` の[初回の検証記録](audit-v15/verification.md)・[再現した5件](audit-v15/README.md)を分けて記載した。
 
 [調査の入口](README.md) ・ [引き継ぎ時の再確認](#引き継ぎ時の再確認) ・ [分野別の差分](inventory.md) ・ [製品向けの受入例](functions.md#受入例の提案)
 

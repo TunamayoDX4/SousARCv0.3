@@ -17,7 +17,9 @@ Web の参照元と Book 健全性は保存済みの原文を対象とし、ブ�
 
 表示時に参照先の版照合に失敗した場合、[取得済みの値を捨てて原文だけで再計算する](../../web/src/functions/useFormulaResults.ts#L58)。未解決の参照を読む式はエラーになる。単一セルの試算では失敗をそのまま返す。
 
-表のスニペットでは、[先頭8列、本文4行まで](../../crates/ssdf/src/document/resolution/snippet.rs#L19)を表示できる。先頭行が見出しの場合はその行も表示する。指定した行数には見出しも含む。抜粋に含まれる式が必要とする入力は、抜粋の外側も元表で読む。参照を展開するまで残りの文字数が分からないときは、[後続の参照候補も取得対象に含める](../../crates/ssdf/src/document/resolution/snippet.rs#L113)。本文では CRLF を1つの改行として数え、改行を残さない設定では1つの空白にする。
+表のスニペットでは、[先頭8列、本文4行まで](../../crates/ssdf/src/document/resolution/snippet.rs#L13)を表示できる。先頭行が見出しの場合はその行も表示する。指定した行数には見出しも含む。本文では CRLF を1つの改行として数え、改行を残さない設定では1つの空白にする。
+
+抜粋の中では、[残りの行数と字数に合わせて](../../crates/ssdf/src/document/resolution/project/excerpt.rs#L105)参照先を読み、内側のスニペットと目次を除く。`selected().blocks()` と再掲にも同じ条件を適用する。表示する式が9列目を読む場合は元表の座標で計算する。表示にも計算にも使わない9列目の失敗は診断や厳格出力の中止理由に含めない。
 
 ## 編集と表示の接続
 
@@ -29,7 +31,9 @@ Web の参照元と Book 健全性は保存済みの原文を対象とし、ブ�
 
 どちらも Web のログイン中に行う QUERY。型と取得処理は [inspection.ts](../../web/src/references/inspection.ts)。初回は offset を 0、limit を 50 とし、1〜100件に変更できる。次は offset に items の件数を足し、前の応答の version も送る。409 では古い行を破棄して先頭から読み直す。利用箇所への移動時にも版と権限を再確認する。閲覧を拒否されたら直前の一覧も隠す。
 
-- `/api/v1/reference-usages` の document は輸出や取寄の対象文書。kind で import と retrieve を切り替える。export_id の指定時は該当する輸入に絞る。documents は利用文書の数、total は挿入箇所の数。items の anchor は利用文書側の節、key は参照ノード。v15 で[式の外部入力](body-functions.md#別文書の内容を式に渡す)を使う場合は `formula: true` を付け、key に関数セルまたは本文出力のキーを返す。
+- `/api/v1/reference-usages` の `view=locations` では、document に輸出や取寄の対象文書を指定する。kind で import と retrieve を切り替える。export_id の指定時は該当する輸入に絞る。documents は利用文書の数、total は挿入箇所の数。items の anchor は利用文書側の節、key は参照ノード。v15 で[式の外部入力](body-functions.md#別文書の内容を式に渡す)を使う場合は `formula: true` を付け、key に関数セルまたは本文出力のキーを返す。
+- 同じ照会先の [`view=exports`](../../crates/documents/src/api/reference_usages/exports.rs#L91) で、利用箇所と同じ document と version を使って輸出候補を得る。search は名前または ID の部分一致で128文字まで。ID 昇順で more が真なら末尾の export_id を次の after に指定する。未使用の定義と、輸出解除後も利用箇所の残る ID を含む。definitions は現存する定義の ID と名前の対応表で最大256件。409 では両方の一覧を先頭から取り直す。
+- [参照元の応答](../../crates/documents/src/api/reference_usages.rs#L352)は符号化後4 MiB まで。従来どおり view を省略すると利用箇所に輸入の集計を最大100件添える。続きがあるときは `exports_truncated` が真になり、全件をたどるには `view=exports` を使う。参照元と健全性の[表示用の文書名](../../crates/documents/src/api.rs#L35)は256文字を超えると先頭256文字に「…」を付ける。保存した文書名は保持する。
 - `/api/v1/reference-health` の book は対象 Book。documents は対象文書数、unchecked は処理上限などで検査を終えられなかった文書数、total は未確認を含む検出項目数。category を broken（参照切れなど）、formula（計算エラー）、empty（空）、unchecked（未確認）に分ける。items の anchor と key は利用側。本文の [`sarcdoc:` リンク](document-links.md#book-で本文リンクを点検する)も `kind: "link"` として検査し、key は該当リンクを示す。読める式が問題なら source に元文書と節・セルのキーが入る。
 
 対象は [Book 自身とその配下の Page、Book に属する Tag](../../crates/documents/src/api/reference_health.rs#L266)。参照先が別の Book にあっても、挿入箇所の検査に必要な範囲で閲覧権限を確認して読む。[1回の検査](../../crates/documents/src/api/reference_health/scan.rs#L24)では、依存先を含めた延べ訪問数を 2,048 回、タイトル・保存本文・展開した原文に使う合計を 32 MiB に制限する。各文書を[直接検査する場合](../../crates/documents/src/api/reference_health/scan.rs#L141)は設定した本文上限と残り容量を適用する。[依存先として読み込む場合](../../crates/documents/src/api/reference_health/scan.rs#L167)はさらに 16 MiB の展開上限を適用する。健全性の応答は最大 512 KiB。検査できなかった文書があるときは、検出項目が0件でも「検査済みの範囲」と表示する。

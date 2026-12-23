@@ -2,9 +2,9 @@
 
 [資料案内](../../README.md)　／　[実装状況と追加候補](remaining.md)　／　[本体の関数セル](../../implement/function-cells.md)　／　[本体の文書参照](../../implement/document-references.md)　／　[単独モック](mock.html)
 
-**2026年12月23日更新**　[既知5件と追加3件の修正方針・引き継ぎ短文](audit-v15/repair/README.md) ・ [全体試験と追加の追試](audit-v15/repair/verification.md) ・ [別スレッドへの引き継ぎ](handoff.md) ・ [6段階の実装状況](remaining.md#ここまでの実装状況) ・ [前回の残件4件の完了例](remaining.md#次の実装単位)
+**2026年12月23日更新**　[修正8件の検証結果](../../implement/verification.md#v15-fixes) ・ [受入条件と引き継ぎ短文](audit-v15/repair/README.md) ・ [別スレッドへの引き継ぎ](handoff.md) ・ [6段階の実装状況](remaining.md#ここまでの実装状況) ・ [前回の残件4件の完了例](remaining.md#次の実装単位)
 
-**次の修正候補**　最優先は、スニペット内の関数を経由して[内側の抜粋が閲覧・検索・配布物に入る問題](audit-v15/README.md#nested)。[並び順によって検査と検索結果が変わる問題](audit-v15/repair/verification.md#order)も優先する。
+**修正済み**　[関数を介したスニペットの再展開](audit-v15/README.md#nested)と[並び順による検査・検索の差](audit-v15/repair/verification.md#order)を含む8件を `c4c5aa9` までに統合した。実サーバーを使う画面試験は利用者に判断と実施を引き渡した。
 
 **文書の一括取得（F）まで実装済み。** [本文関数と名前付き出力](../../implement/body-functions.md)を使った原稿を、計算・参照を反映した Markdown でまとめて読める。[Web の ZIP・REST・MCP](remaining.md#一括取得の使い分け)で利用でき、サーバーの一括出力設定は既定で無効。単独の閲覧形式も既定で展開し、検索は引き続き原文から探す。
 

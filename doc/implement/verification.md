@@ -1,6 +1,33 @@
 # Web版の検証結果
 
-2026年12月23日　[中断時点の全体試験と追加3件](../research/v02-to-v03/audit-v15/repair/verification.md)を追記。文書・関数・参照の [v15 修正後の実行記録](../research/v02-to-v03/audit-v15/verification.md)と[追加で再現した問題](../research/v02-to-v03/audit-v15/README.md)を調査資料にまとめた。
+<a id="v15-fixes"></a>
+## 文書参照の8件を修正（2026年12月23日）
+
+[中断時の調査](../research/v02-to-v03/audit-v15/repair/verification.md)を受け、`bb4ac29` から[Orca の3担当と親](orca.md#v15-fixes)で修正した。製品と試験の統合版は `c4c5aa94a715bd383773d22253beef41fcc4eb66`。番号は[調査時の受入条件](../research/v02-to-v03/audit-v15/repair/README.md#修正の順序と完了条件)と同じ。
+
+| 番号 | 回帰試験と確認した結果 |
+| --- | --- |
+| 1 | [抜粋の7例](../../crates/ssdf/src/document/resolution/tests/excerpts.rs#L32)で、式が選んだ C の本文を残し、C のスニペット・目次から D への要求は0件。通常輸入と併用すると順序によらず輸入側だけに D の本文または取得不能の診断が出る。9列目は先頭から計算に必要なときだけ読み、結果は16。残りの行数、節ごとの字数、省略記号を使い切った表と、次の節で表を再掲する場合も確認した。 |
+| 2 | [元の式の判定](../../crates/ssdf/src/document/resolution/tests/partial/inputs/causes.rs#L28)と [Book の検査](../../crates/documents/src/api/reference_health/tests/causes.rs#L60)で、通常輸入と直接入力の両方が同じ文書・原式を指し、修復後は検出0件。利用側の演算で生じた失敗は利用側を指す。 |
+| 3 | [WASM の参照・表示・試算](../../crates/ssdf/tests/wasm.cjs#L727)で48段成功、49段でその配置だけ上限。引用とリスト項目、通常参照と選択式、浅い再掲と深い再掲の入れ替えを確認した。独立した出力42を維持し、[失敗した配置での確定](../../web/src/editor/bodyFunctions.ts#L47)を止める。 |
+| 4・8 | [購読と要求](../../web/tests/reference-client.test.ts#L120)の17件で外部競合時の自文書目次、送信前の購読、移動前の失敗、遅着、終了などを確認。追加の Chromium 試験でも外部応答待ちの間に目次が表示され、409・500の後も未保存の見出し変更に追従した。 |
+| 5 | [139,731文字の文書名を10か所に使う例](../../crates/documents/src/api/reference_usages/tests/capacity.rs#L40)で全10件を取得。保存した題名は維持し、一覧だけを先頭256文字と「…」にした。 |
+| 6 | [107文書・54,784個の解除済み ID](../../crates/documents/src/api/reference_usages/tests/capacity.rs#L89)で利用箇所と輸出候補の応答がそれぞれ4 MiB 以内。最後の ID を指定した絞り込みと候補末尾の集計が一致した。 |
+| 7 | [健全性と検索の比較](../../crates/documents/src/api/reference_health/tests/causes.rs#L182)で、節の順序を反転し通常参照と式を比較した。17段では未検査1文書・原文検索1件・展開検索0件、16段では順に0・1・1。 |
+
+### 統合版の実行結果
+
+- `cargo test --offline --locked --workspace --all-features --no-fail-fast -j 7` は1,011件成功、失敗0件。既定で除外される16件は専用 PostgreSQL、辞書、画像ストレージ、補助プロセス、手動の性能比較を含み、今回の成功数に含めていない。
+- `cargo fmt --all -- --check` と `cargo clippy --offline --locked -p sousarc-ssdf -p sousarc-documents --tests --all-features -- -D warnings` が成功。`CARGO_NET_OFFLINE=true cargo xtask test-wasm` で参照・式、エディタとの往復、保存要求のバイト一致を確認した。
+- `web/` で `npm run typecheck:test`、`npm test`（823件成功、失敗・除外0件）、`CARGO_NET_OFFLINE=true npm run build` が成功。WASM は既定の release と `SOUSARC_WASM_PROFILE=debug` の両方でビルドした。
+- 別に、ループバック上の一時的な Vite ページで Chromium の実 Worker と両ビルドの WASM を使用した。参照先と一覧の通信を試験用応答に置き換え、4・8の条件で待機していた抜粋が C までを読み、D を要求しないことを確認。参照元画面で候補の前後移動、選択の維持、名前検索、409から新しい版の再取得も確認した。release では抜粋から選択式を連ね、参照16段で末尾を表示し、17段では16件を取得した時点で要求が止まった。この観測は Web 単体試験の件数に含めていない。
+- [コードグラフ](../../graphify-out/GRAPH_REPORT.md)は `graphify update .` で再生成し、変更したコード・試験48ファイルを収録。13,735ノード、36,320本の EXTRACTED 関係と1,919本の INFERRED 関係を確認した。ルートの `Cargo.toml` は基点と同様に0ノードで、再実行後も警告が残る。自動で読み込まれるローカルの質問履歴は生成時のみ読み込み対象から外し、元の場所に戻した。
+
+### 未実施の実サーバー試験
+
+[外部競合と通信失敗](../../web/tests/e2e/document-references.spec.ts#L202)、[別文書の同一キーから原式への移動](../../web/tests/e2e/reference-partial.spec.ts#L341)、[長い題名の10か所への移動と輸出候補](../../web/tests/e2e/reference-usages.spec.ts#L19)を追加した。`web/` で `npm run test:e2e -- --list document-references.spec.ts reference-partial.spec.ts reference-usages.spec.ts` を実行し、既存例を含め Fjall と PostgreSQL の計72枠を確認した。実サーバーでの成功件数には算入しない。
+
+実行には[試験用証明書と鍵の生成](../../web/tests/e2e/harness.ts#L279)、一時環境のサーバー起動と認証が伴うため、利用者に判断と実施を引き渡した。実際の画面移動、保存・再読込の結果は未確認。再開時に必要なのは成否・除外件数、失敗した試験名、再開指示だけで、秘密値は不要。既存環境、公開先、認証設定は変更していない。
 
 <a id="v15-audit"></a>
 ## 関数・参照・本文リンクの再検証（2026年12月22日）
