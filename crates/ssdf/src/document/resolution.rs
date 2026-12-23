@@ -226,6 +226,53 @@ pub struct FormulaFailure {
   pub message: &'static str,
 }
 
+// Internal causes only name expressions in readable snapshots. A broken
+// ordinary reference never carries the ID of its unavailable destination.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Cause {
+  pub issue: Issue,
+  pub message: &'static str,
+  formula: Option<(Uuid, NodeKey)>,
+}
+
+impl Cause {
+  fn reference(issue: Issue) -> Self {
+    Self {
+      issue,
+      message: issue.message(),
+      formula: None,
+    }
+  }
+
+  pub(super) fn formula(
+    document: Uuid,
+    key: NodeKey,
+    issue: Issue,
+    message: &'static str,
+  ) -> Self {
+    Self {
+      issue,
+      message,
+      formula: Some((document, key)),
+    }
+  }
+}
+
+#[derive(Clone, Copy)]
+struct Event {
+  site: NodeKey,
+  cause: Cause,
+}
+
+/// One detected failure, before adjacent public diagnostics are compressed.
+/// Only formula failures have a candidate editing destination.
+pub struct FailureEvent {
+  pub node_handle: String,
+  pub issue: Issue,
+  pub message: &'static str,
+  pub formula: Option<(Uuid, String)>,
+}
+
 /// Display only. The generated body cannot be passed to a write or cached as SSDF.
 pub struct Resolved {
   root: Uuid,
@@ -235,6 +282,7 @@ pub struct Resolved {
   pub sources: Vec<Origin>,
   pub diagnostics: Vec<Diagnostic>,
   pub formula_failures: Vec<FormulaFailure>,
+  events: Vec<Event>,
 }
 
 impl Resolved {
@@ -287,8 +335,25 @@ impl Resolved {
     .collect()
   }
 
+  pub fn failures(
+    &self,
+  ) -> impl Iterator<Item = FailureEvent> + '_ {
+    self.events.iter().map(|event| FailureEvent {
+      node_handle: event.site.into(),
+      issue: event.cause.issue,
+      message: event.cause.message,
+      formula: event
+        .cause
+        .formula
+        .map(|(doc, key)| (doc, key.into())),
+    })
+  }
+
   pub fn limited(&self) -> bool {
-    self.diagnostics.iter().any(|d| d.issue == Issue::Limit)
+    self
+      .events
+      .iter()
+      .any(|e| e.cause.issue == Issue::Limit)
   }
 }
 

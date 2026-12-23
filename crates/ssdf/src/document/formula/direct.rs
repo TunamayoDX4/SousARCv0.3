@@ -47,7 +47,7 @@ impl Run<'_> {
       Stat::CountA => filled as f64,
       Stat::Sum => sum,
       _ if count == 0 => {
-        return Err("集計できる数値がありません");
+        return Err("集計できる数値がありません".into());
       }
       Stat::Min => min,
       Stat::Max => max,
@@ -56,7 +56,7 @@ impl Run<'_> {
     if n.is_finite() {
       Ok(n)
     } else {
-      Err("計算結果が有限の数値ではありません")
+      Err("計算結果が有限の数値ではありません".into())
     }
   }
 }
@@ -80,7 +80,9 @@ impl<'a> Run<'a> {
         self.dependency(slot, depth)?.text(&mut self.budget)?;
       if q.matcher.matches(&text, &mut self.budget)? {
         if found.replace(pos).is_some() {
-          return Err("検索に一致する位置が複数あります");
+          return Err(
+            "検索に一致する位置が複数あります".into(),
+          );
         }
         if !q.unique {
           break;

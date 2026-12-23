@@ -52,7 +52,9 @@ pub(super) fn select<'g, 'a>(
     }
     TableRef::Local(key) => key,
   };
-  tables.get(&key).ok_or("参照先の表がありません")
+  tables
+    .get(&key)
+    .ok_or_else(|| "参照先の表がありません".into())
 }
 
 /// Half-open bounds, after removing the optional header axis.
@@ -180,7 +182,7 @@ impl<'a> Grid<'a> {
     if !(0..self.width).contains(&col)
       || !(0..self.rows.len() as i64).contains(&row)
     {
-      return Err(RANGE);
+      return Err(RANGE.into());
     }
     // Most cells, including horizontal merges, start on this row.
     let index = row as usize;
@@ -209,7 +211,7 @@ impl<'a> Grid<'a> {
         }
       }
     }
-    Err(RANGE)
+    Err(RANGE.into())
   }
 
   fn has_header(&self, axis: Axis) -> bool {
@@ -227,21 +229,22 @@ impl<'a> Grid<'a> {
     inputs: &mut Inputs<'a>,
   ) -> Check<i64> {
     if name.is_empty() {
-      return Err("空の見出し名は使えません");
+      return Err("空の見出し名は使えません".into());
     }
     if !self.has_header(axis) {
-      return Err(NO_HEADER);
+      return Err(NO_HEADER.into());
     }
     budget.step(1 + name.len() / 64)?;
     let names = self
       .names
       .get_or_init(|| self.header_names(axis, budget, inputs));
-    match names.as_ref().map_err(|e| *e)?.get(name) {
+    match names.as_ref().map_err(Clone::clone)?.get(name) {
       Some(Some(index)) => Ok(*index),
-      Some(None) => {
-        Err("同じ見出しが複数あります。番号で指定してください")
-      }
-      None => Err("一致する見出しがありません"),
+      Some(None) => Err(
+        "同じ見出しが複数あります。番号で指定してください"
+          .into(),
+      ),
+      None => Err("一致する見出しがありません".into()),
     }
   }
 
@@ -266,7 +269,7 @@ impl<'a> Grid<'a> {
         }
         budget.step(1)?;
         let Cell::Inline { children, .. } = slot.cell else {
-          return Err(NO_HEADER);
+          return Err(NO_HEADER.into());
         };
         let name =
           inputs.read(slot.key, children)?.text(budget)?;
@@ -306,7 +309,7 @@ impl<'a> Grid<'a> {
     budget: &mut Budget,
   ) -> Check<Slot<'a>> {
     if row < 0 || col < 0 {
-      return Err(RANGE);
+      return Err(RANGE.into());
     }
     self.at(row + self.skip_rows, col + self.skip_cols, budget)
   }
@@ -334,7 +337,7 @@ impl<'a> Grid<'a> {
     (0..self.count(axis))
       .contains(&i)
       .then_some(i)
-      .ok_or(RANGE)
+      .ok_or_else(|| RANGE.into())
   }
 
   fn position(
@@ -354,10 +357,12 @@ impl<'a> Grid<'a> {
   // matches the name itself. A rowspan names multiple positions.
   pub fn row_name(&self, name: Rc<str>) -> Check<Search> {
     if !self.has_header(Axis::Column) {
-      return Err("行名の指定には先頭行見出しの表が必要です");
+      return Err(
+        "行名の指定には先頭行見出しの表が必要です".into(),
+      );
     }
     if name.is_empty() {
-      return Err("空の行名は使えません");
+      return Err("空の行名は使えません".into());
     }
     Ok(Search {
       table: self.key,
@@ -445,7 +450,7 @@ impl<'a> Grid<'a> {
           || bounds.left >= bounds.right
         {
           return Err(
-            "集計範囲の開始位置が終了位置を超えています",
+            "集計範囲の開始位置が終了位置を超えています".into(),
           );
         }
       }
@@ -465,7 +470,7 @@ impl<'a> Grid<'a> {
     match reference {
       Reference::Header(_, axis) => {
         if !self.has_header(axis) {
-          return Err(NO_HEADER);
+          return Err(NO_HEADER.into());
         }
         let i = last.integer()?;
         match axis {

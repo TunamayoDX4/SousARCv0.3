@@ -46,7 +46,7 @@ impl<'a> Run<'a> {
         + value.inline_size(&mut self.budget)?
         + usize::from(!items.is_empty());
       if bytes > MAX_BYTES {
-        return Err(SIZE);
+        return Err(SIZE.into());
       }
       items.push(value);
     }

@@ -1,6 +1,7 @@
 //! Numeric statistics over distinct owners in a data rectangle.
 use super::{
-  Axis, Bounds, CYCLE, Cell, Check, DEPTH, Run, Slot, Stat,
+  Axis, Bounds, Cell, Check, ErrorKind, Failure, Run, Slot,
+  Stat,
 };
 use std::collections::HashMap;
 
@@ -9,13 +10,13 @@ pub(super) struct Summaries<'a> {
   ranges: HashMap<Bounds, Scan<'a>>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Scan<'a> {
   Reading { slot: Slot<'a>, usage: usize },
   Done(Summary),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Summary {
   sum: f64,
   count: usize,
@@ -23,13 +24,13 @@ struct Summary {
   min: f64,
   max: f64,
   usage: usize,
-  failure: Option<&'static str>,
+  failure: Option<Failure>,
 }
 
 impl Summary {
   fn result(&self, stat: Stat) -> Check<f64> {
-    if let Some(message) = self.failure {
-      return Err(message);
+    if let Some(failure) = &self.failure {
+      return Err(failure.clone());
     }
     // An overflowing sum does not invalidate the other statistics.
     let n = match stat {
@@ -37,7 +38,7 @@ impl Summary {
       Stat::CountA => self.filled as f64,
       Stat::Sum => self.sum,
       _ if self.count == 0 => {
-        return Err("集計できる数値がありません");
+        return Err("集計できる数値がありません".into());
       }
       Stat::Min => self.min,
       Stat::Max => self.max,
@@ -46,7 +47,7 @@ impl Summary {
     if n.is_finite() {
       Ok(n)
     } else {
-      Err("計算結果が有限の数値ではありません")
+      Err("計算結果が有限の数値ではありません".into())
     }
   }
 }
@@ -59,7 +60,7 @@ impl<'a> Run<'a> {
     depth: &mut usize,
   ) -> Check<f64> {
     self.budget.step(1)?;
-    match self.aggregates.ranges.get(&bounds).copied() {
+    match self.aggregates.ranges.get(&bounds).cloned() {
       Some(Scan::Done(summary)) => {
         #[cfg(any(test, feature = "formula-metrics"))]
         {
@@ -87,21 +88,25 @@ impl<'a> Run<'a> {
       usage: 0,
       failure: None,
     };
-    if let Err(message) = self.summarize(bounds, &mut summary) {
+    if let Err(failure) = self.summarize(bounds, &mut summary) {
       // Keep the cursor for stack-dependent failures. A fixed cell
       // error applies to all statistics, including its dependency depth.
-      if matches!(message, DEPTH | CYCLE) {
+      if matches!(
+        failure.kind(),
+        ErrorKind::Depth | ErrorKind::Cycle
+      ) {
         *depth = (*depth).max(summary.usage + 1);
-        return Err(message);
+        return Err(failure);
       }
-      summary.failure = Some(message);
+      summary.failure = Some(failure);
     }
+    self.reuse_depth(summary.usage, depth)?;
+    let result = summary.result(stat);
     self
       .aggregates
       .ranges
       .insert(bounds, Scan::Done(summary));
-    self.reuse_depth(summary.usage, depth)?;
-    summary.result(stat)
+    result
   }
 
   fn summarize(
@@ -174,7 +179,7 @@ impl<'a> Run<'a> {
     }
     let value = self
       .read(slot, &mut summary.usage)
-      .map_err(|e| e.message)?;
+      .map_err(|e| e.failure)?;
     if let Some(n) = value.numeric(&mut self.budget)? {
       summary.sum += n;
       summary.count += 1;

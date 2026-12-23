@@ -355,22 +355,22 @@ impl Sites {
         });
       };
 
-    // Prefer the details of each failed cell to its matching generic
-    // diagnostic. Repeated projections can report the same cell more than
-    // once, but two insertions of one export are distinct repair sites.
+    // Each insertion can contain both ordinary broken references and
+    // independent expression failures, even with the same public issue.
     let mut seen = HashSet::new();
-    let mut cells = HashSet::new();
-    for f in resolved.formula_failures {
-      let id = (f.document, f.cell);
-      let site = (f.node_handle.clone(), f.issue as u8);
-      if cells.insert((site.clone(), id.clone())) {
-        seen.insert(site);
-        emit(f.node_handle, f.issue, f.message, Some(id));
-      }
-    }
-    for d in resolved.diagnostics {
-      if seen.insert((d.node_handle.clone(), d.issue as u8)) {
-        emit(d.node_handle, d.issue, d.issue.message(), None);
+    for failure in resolved.failures() {
+      let site = (
+        failure.node_handle.clone(),
+        failure.issue as u8,
+        failure.formula.clone(),
+      );
+      if seen.insert(site) {
+        emit(
+          failure.node_handle,
+          failure.issue,
+          failure.message,
+          failure.formula,
+        );
       }
     }
     complete

@@ -8,6 +8,7 @@ use super::{
   },
   plain_text::inline_text,
   reference::Reference as Selection,
+  resolution::{Cause, Issue as ReferenceIssue},
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,7 @@ use std::{
   collections::{BTreeMap, HashMap, HashSet},
   io,
   rc::Rc,
+  sync::Arc,
 };
 
 mod aggregate;
@@ -130,14 +132,60 @@ impl Formula {
 pub struct FormulaResults(BTreeMap<String, Output>);
 
 impl FormulaResults {
+  fn error(&self, key: NodeKey) -> Option<&Issue> {
+    match self.0.get(&String::from(key))? {
+      Output::Error(error) => Some(error),
+      _ => None,
+    }
+  }
+
+  pub(super) fn error_issue(
+    &self,
+    key: NodeKey,
+  ) -> ReferenceIssue {
+    self
+      .error(key)
+      .map_or(ReferenceIssue::Formula, |e| e.failure.issue())
+  }
+
+  // Local dependencies keep the editor at the evaluated expression. A
+  // reader in a different document needs the original authored position.
+  pub(super) fn causes(
+    &self,
+    owner: uuid::Uuid,
+    key: NodeKey,
+    local: bool,
+    issue: ReferenceIssue,
+  ) -> Arc<[Cause]> {
+    let Some(error) = self.error(key) else {
+      return Arc::new([Cause::formula(
+        owner,
+        key,
+        issue,
+        issue.message(),
+      )]);
+    };
+    if let ErrorKind::Input(causes) = error.failure.kind() {
+      return causes.clone();
+    }
+    let original = match error.failure.kind() {
+      ErrorKind::Authored(origin) if !local => origin.key,
+      _ => key,
+    };
+    Arc::new([Cause::formula(
+      owner,
+      original,
+      issue,
+      error.message,
+    )])
+  }
+
+  #[cfg(test)]
   pub(super) fn error_message(
     &self,
     key: NodeKey,
   ) -> Option<&'static str> {
-    match self.0.get(&String::from(key))? {
-      Output::Error(error) => Some(error.message),
-      _ => None,
-    }
+    self.error(key).map(|e| e.message)
   }
 
   pub(super) fn displayed_blocks(
@@ -180,8 +228,10 @@ enum Output {
 }
 
 /// UTF-8 byte offsets into the authored expression, with an exclusive end.
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 struct Issue {
+  #[serde(skip)]
+  failure: Failure,
   start: usize,
   end: usize,
   message: &'static str,
@@ -193,15 +243,101 @@ impl Issue {
     end: usize,
     message: &'static str,
   ) -> Self {
+    Self::at(start, end, message.into())
+  }
+
+  fn at(start: usize, end: usize, failure: Failure) -> Self {
     Self {
       start,
       end,
-      message,
+      message: failure.message(),
+      failure,
+    }
+  }
+
+  fn authored(mut self: Box<Self>, key: NodeKey) -> Box<Self> {
+    if matches!(
+      self.failure.kind(),
+      ErrorKind::Local(_) | ErrorKind::Reference(_)
+    ) {
+      self.failure = ErrorKind::Authored(Authored {
+        key,
+        start: self.start,
+        end: self.end,
+        message: self.message,
+        issue: self.failure.issue(),
+      })
+      .into();
+    }
+    self
+  }
+}
+
+// Only the call site's span is serialized. The dependency's expression
+// and the causes supplied by other documents survive cache reuse.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Authored {
+  key: NodeKey,
+  start: usize,
+  end: usize,
+  message: &'static str,
+  issue: ReferenceIssue,
+}
+
+#[derive(Debug)]
+pub(super) enum ErrorKind {
+  Local(&'static str),
+  Depth,
+  Cycle,
+  Reference(ReferenceIssue),
+  Authored(Authored),
+  Input(Arc<[Cause]>),
+}
+
+// Keep errors pointer-sized on recursive paths (up to sixteen formula
+// dependencies per linked document) and share them across cached reads.
+#[derive(Clone, Debug)]
+pub(super) struct Failure(Arc<ErrorKind>);
+
+impl From<ErrorKind> for Failure {
+  fn from(kind: ErrorKind) -> Self {
+    Self(Arc::new(kind))
+  }
+}
+
+impl From<&'static str> for Failure {
+  fn from(message: &'static str) -> Self {
+    ErrorKind::Local(message).into()
+  }
+}
+
+impl Failure {
+  fn kind(&self) -> &ErrorKind {
+    &self.0
+  }
+
+  fn message(&self) -> &'static str {
+    match self.kind() {
+      ErrorKind::Local(message) => message,
+      ErrorKind::Depth => DEPTH,
+      ErrorKind::Cycle => CYCLE,
+      ErrorKind::Reference(issue) => issue.message(),
+      ErrorKind::Authored(origin) => origin.message,
+      ErrorKind::Input(causes) => causes[0].message,
+    }
+  }
+
+  fn issue(&self) -> ReferenceIssue {
+    match self.kind() {
+      ErrorKind::Reference(issue) => *issue,
+      ErrorKind::Authored(origin) => origin.issue,
+      ErrorKind::Input(causes) => causes[0].issue,
+      _ => ReferenceIssue::Formula,
     }
   }
 }
 
-type Check<T> = std::result::Result<T, &'static str>;
+pub(super) type Check<T> = std::result::Result<T, Failure>;
 // A run can only read the selection already bound to its cell/output.
 // The host supplies authorized snapshots to the resolver, never to the parser.
 pub(super) trait Input {
@@ -217,7 +353,7 @@ pub(super) trait Input {
     blocks: bool,
   ) -> Check<Content> {
     let _ = (key, spec, blocks);
-    Err(UNRESOLVED)
+    Err(UNRESOLVED.into())
   }
 }
 
@@ -426,18 +562,25 @@ impl Body {
     &self,
     preview: Option<(NodeKey, &str)>,
     wanted: Option<&HashSet<NodeKey>>,
-    input: &mut impl FnMut(NodeKey, &[Inline]) -> Check<Vec<Inline>>,
+    input: &mut impl FnMut(
+      NodeKey,
+      &[Inline],
+    ) -> Result<Vec<Inline>, &'static str>,
   ) -> Evaluation {
     struct Cells<F>(F);
-    impl<F: FnMut(NodeKey, &[Inline]) -> Check<Vec<Inline>>>
-      Input for Cells<F>
+    impl<
+      F: FnMut(
+        NodeKey,
+        &[Inline],
+      ) -> Result<Vec<Inline>, &'static str>,
+    > Input for Cells<F>
     {
       fn expand(
         &mut self,
         key: NodeKey,
         nodes: &[Inline],
       ) -> Check<Vec<Inline>> {
-        self.0(key, nodes)
+        self.0(key, nodes).map_err(Into::into)
       }
     }
     self.evaluate_with(preview, wanted, &mut Cells(input))
@@ -565,13 +708,13 @@ impl<'a> Run<'a> {
         Ok(value) => value.output(),
         Err(mut issue) => {
           if matches!(target, Target::Body(..)) {
-            issue.message = match issue.message {
-              CYCLE => "式の参照が循環しています",
-              DEPTH => "式の参照は 16 段までです",
-              message => message,
+            issue.message = match issue.failure.kind() {
+              ErrorKind::Cycle => "式の参照が循環しています",
+              ErrorKind::Depth => "式の参照は 16 段までです",
+              _ => issue.message,
             };
           }
-          Output::Error(issue)
+          Output::Error(*issue)
         }
       };
       results.0.insert(key.into(), output);
@@ -669,14 +812,14 @@ impl Value<'_> {
     {
       Ok(*n as i64)
     } else {
-      Err("座標と差分には整数が必要です")
+      Err("座標と差分には整数が必要です".into())
     }
   }
 
   fn text(&self, budget: &mut Budget) -> Check<Rc<str>> {
     match self {
       Self::Blocks(_) | Self::List { .. } => {
-        Err("ブロック列を文字列に変換できません")
+        Err("ブロック列を文字列に変換できません".into())
       }
       Self::Number(n) => Ok(display(*n).into()),
       Self::Text(s) | Self::PlainInline(s) => Ok(s.clone()),
@@ -703,7 +846,7 @@ impl Value<'_> {
       Kind::Number => self
         .numeric(budget)?
         .map(Self::Number)
-        .ok_or(FAILED_NUMBER),
+        .ok_or_else(|| FAILED_NUMBER.into()),
     }
   }
 
@@ -823,7 +966,7 @@ impl Budget {
   fn step(&mut self, n: usize) -> Check<()> {
     self.steps = self.steps.saturating_add(n);
     if self.steps > MAX_STEPS {
-      Err("計算の処理上限を超えました")
+      Err("計算の処理上限を超えました".into())
     } else {
       Ok(())
     }
@@ -831,7 +974,7 @@ impl Budget {
 
   fn output(&mut self, n: usize) -> Check<()> {
     if n > MAX_BYTES - self.bytes {
-      return Err(SIZE);
+      return Err(SIZE.into());
     }
     self.bytes += n;
     Ok(())
@@ -848,14 +991,14 @@ impl Budget {
       return if size <= MAX_BYTES {
         Ok(size)
       } else {
-        Err(SIZE)
+        Err(SIZE.into())
       };
     }
     let size = encoded_size(nodes);
     self.sizes.insert(key, size);
     self.step(size / 64)?;
     if size > MAX_BYTES {
-      return Err(SIZE);
+      return Err(SIZE.into());
     }
     Ok(size)
   }
@@ -908,7 +1051,7 @@ impl Budget {
     let text = inline_text(nodes);
     // Formatting may have added spaces before or after image labels.
     if text.len() > MAX_BYTES {
-      return Err(SIZE);
+      return Err(SIZE.into());
     }
     Ok(text.into())
   }
@@ -940,7 +1083,7 @@ impl io::Write for CountBytes {
 
 // Store the longest dependency path even on failure, so evaluation order
 // cannot allow a previously cached suffix to bypass the depth limit.
-type Evaluated<'a> = (Result<Value<'a>, Issue>, usize);
+type Evaluated<'a> = (Result<Value<'a>, Box<Issue>>, usize);
 struct Run<'a> {
   tables: Tables<'a>,
   outputs: HashMap<
@@ -987,7 +1130,7 @@ impl<'a> Run<'a> {
     let mut usage = 0;
     let result = self.read(target, &mut usage);
     *depth = (*depth).max(usage + 1);
-    result.map_err(|e| e.message)
+    result.map_err(|e| e.failure)
   }
 
   /// Cached scans store the maximum depth of the cells they consumed,
@@ -998,7 +1141,7 @@ impl<'a> Run<'a> {
     depth: &mut usize,
   ) -> Check<()> {
     if self.stack.len() + usage > MAX_DEPTH {
-      return Err(DEPTH);
+      return Err(ErrorKind::Depth.into());
     }
     *depth = (*depth).max(usage + 1);
     Ok(())
@@ -1008,11 +1151,11 @@ impl<'a> Run<'a> {
   // first. Only reuse a cycle after unwinding its entire loop.
   fn reusable(
     &self,
-    result: &Result<Value<'a>, Issue>,
+    result: &Result<Value<'a>, Box<Issue>>,
   ) -> bool {
-    match result {
-      Err(Issue { message: DEPTH, .. }) => false,
-      Err(Issue { message: CYCLE, .. }) => {
+    match result.as_ref().err().map(|e| e.failure.kind()) {
+      Some(ErrorKind::Depth) => false,
+      Some(ErrorKind::Cycle) => {
         !self.stack.iter().any(|k| self.cyclic.contains(k))
       }
       _ => true,
@@ -1023,7 +1166,7 @@ impl<'a> Run<'a> {
     &mut self,
     target: impl Into<Target<'a>>,
     usage: &mut usize,
-  ) -> Result<Value<'a>, Issue> {
+  ) -> Result<Value<'a>, Box<Issue>> {
     let target = target.into();
     let key = target.key();
     let preview = self.preview.filter(|(k, _)| *k == key);
@@ -1038,20 +1181,19 @@ impl<'a> Run<'a> {
           if grid.index(slot, Axis::Row) < 0
             || grid.index(slot, Axis::Column) < 0
           {
-            return Err(Issue::new(
+            return Err(Box::new(Issue::new(
               0,
               0,
               "見出しには関数を設定できません",
-            ));
+            )));
           }
           source
         } else {
           match slot.cell {
             Cell::Inline { children, .. } => {
-              return self
-                .inputs
-                .read(key, children)
-                .map_err(|message| Issue::new(0, 0, message));
+              return self.inputs.read(key, children).map_err(
+                |failure| Box::new(Issue::at(0, 0, failure)),
+              );
             }
             Cell::Function { formula, .. } => &formula.source,
             Cell::Dummy { .. } => {
@@ -1061,22 +1203,23 @@ impl<'a> Run<'a> {
         }
       }
     };
-    let issue = |message| Issue::new(0, source.len(), message);
+    let issue =
+      |failure| Box::new(Issue::at(0, source.len(), failure));
     if let Some(i) = self.stack.iter().position(|k| *k == key) {
       self.cyclic.extend(&self.stack[i..]);
-      return Err(issue(CYCLE));
+      return Err(issue(ErrorKind::Cycle.into()));
     }
     if let Some((result, depth)) = self.cache.get(&key)
       && self.reusable(result)
     {
       if self.stack.len() + depth > MAX_DEPTH {
-        return Err(issue(DEPTH));
+        return Err(issue(ErrorKind::Depth.into()));
       }
       *usage = (*usage).max(*depth);
       return result.clone();
     }
     if self.stack.len() >= MAX_DEPTH {
-      return Err(issue(DEPTH));
+      return Err(issue(ErrorKind::Depth.into()));
     }
     self.budget.step(1).map_err(issue)?;
     self.stack.push(key);
@@ -1086,7 +1229,8 @@ impl<'a> Run<'a> {
       .and_then(|value| {
         value.reserve(&mut self.budget).map_err(issue)?;
         Ok(value)
-      });
+      })
+      .map_err(|e| e.authored(key));
     self.stack.pop();
     *usage = (*usage).max(depth);
     if self.reusable(&result) {
@@ -1107,12 +1251,12 @@ impl<'a> Run<'a> {
       .get(&(region, key))
       .ok_or("参照先の出力がありません")?;
     if declared.is_some_and(|actual| actual != kind) {
-      return Err(TYPE_CHANGED);
+      return Err(TYPE_CHANGED.into());
     }
     let value = self
       .dependency(Target::Body(output, placement), depth)?;
     if value.kind() != kind {
-      return Err(TYPE_CHANGED);
+      return Err(TYPE_CHANGED.into());
     }
     Ok(value)
   }
@@ -1274,7 +1418,7 @@ impl<'a> Run<'a> {
     self
       .budget
       .step(program.tokens)
-      .map_err(|e| Issue::new(0, source.len(), e))?;
+      .map_err(|e| Issue::at(0, source.len(), e))?;
     Ok((program, input))
   }
 
@@ -1285,7 +1429,7 @@ impl<'a> Run<'a> {
     target: Target<'a>,
     source: &str,
     depth: &mut usize,
-  ) -> Result<Value<'a>, Issue> {
+  ) -> Result<Value<'a>, Box<Issue>> {
     let (program, input) = self.program(target, source)?;
     let slot = match &target {
       Target::Cell(slot) => Some(slot),
@@ -1295,8 +1439,13 @@ impl<'a> Run<'a> {
     let mut operands = Vec::new();
     let mut instructions = program.instructions.into_iter();
     while let Some(instruction) = instructions.next() {
-      let at =
-        |e| Issue::new(instruction.start, instruction.end, e);
+      let at = |e| {
+        Box::new(Issue::at(
+          instruction.start,
+          instruction.end,
+          e,
+        ))
+      };
       self.budget.step(1).map_err(at)?;
       let value = match instruction.op {
         Op::Number(n) => Ok(Value::Number(n)),
@@ -1352,7 +1501,9 @@ impl<'a> Run<'a> {
             .map_err(at)?
           else {
             if fallback == 0 {
-              return Err(at("検索に一致するセルがありません"));
+              return Err(at(
+                "検索に一致するセルがありません".into(),
+              ));
             }
             continue;
           };
@@ -1392,14 +1543,14 @@ fn binary<'a>(
     '-' => a - b,
     '*' => a * b,
     '/' | '%' if b == 0.0 => {
-      return Err("0 で割れません");
+      return Err("0 で割れません".into());
     }
     '/' => a / b,
     '%' => a % b,
     _ => unreachable!("typed operator"),
   };
   if !n.is_finite() {
-    return Err("計算結果が有限の数値ではありません");
+    return Err("計算結果が有限の数値ではありません".into());
   }
   Ok(Value::Number(n))
 }

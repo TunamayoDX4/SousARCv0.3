@@ -31,12 +31,18 @@ impl Batch<'_> {
   }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Failure {
-  pub document: Uuid,
-  pub key: NodeKey,
-  pub message: &'static str,
-  pub body_function: bool,
+pub(super) enum Failure {
+  Reference(Issue),
+  Formula {
+    causes: Arc<[Cause]>,
+    body_function: bool,
+  },
+}
+
+impl From<Issue> for Failure {
+  fn from(issue: Issue) -> Self {
+    Self::Reference(issue)
+  }
 }
 
 pub(super) struct Values<'a> {
@@ -52,7 +58,7 @@ pub(super) struct Values<'a> {
   pub images: HashMap<NodeKey, (Uuid, NodeKey)>,
   serial: u64,
   reserved: Option<HashSet<NodeKey>>,
-  pub failure: Option<Failure>,
+  pub remaining_events: usize,
 }
 
 struct Inputs<'a, 'b> {
@@ -61,11 +67,41 @@ struct Inputs<'a, 'b> {
 }
 
 impl Inputs<'_, '_> {
-  fn message(&self, issue: Issue) -> &'static str {
-    self
-      .values
-      .failure
-      .map_or(issue.message(), |f| f.message)
+  fn failure(
+    &self,
+    error: Failure,
+    binding: Option<NodeKey>,
+  ) -> formula::Failure {
+    match error {
+      // A direct external selection that could not be read ends at the
+      // authorized formula that configured it, even through result().
+      Failure::Reference(issue) => match binding {
+        Some(key) => {
+          formula::ErrorKind::Input(Arc::new([Cause::formula(
+            self.owner,
+            key,
+            issue,
+            issue.message(),
+          )]))
+        }
+        None => formula::ErrorKind::Reference(issue),
+      },
+      Failure::Formula { causes, .. } => {
+        // A back edge through this table has no unique failing expression.
+        // Keep each reader of the cyclic cell as a separate repair site.
+        if let [cause] = causes.as_ref()
+          && cause.issue == Issue::Cycle
+          && cause
+            .formula
+            .is_some_and(|(doc, _)| doc == self.owner)
+        {
+          formula::ErrorKind::Reference(Issue::Cycle)
+        } else {
+          formula::ErrorKind::Input(causes)
+        }
+      }
+    }
+    .into()
   }
 }
 
@@ -74,12 +110,11 @@ impl formula::Input for Inputs<'_, '_> {
     &mut self,
     _: NodeKey,
     nodes: &[Inline],
-  ) -> Result<Vec<Inline>, &'static str> {
-    self.values.failure = None;
+  ) -> formula::Check<Vec<Inline>> {
     self
       .values
       .expand(self.owner, nodes)
-      .map_err(|e| self.message(e))
+      .map_err(|e| self.failure(e, None))
   }
 
   fn selected(
@@ -87,22 +122,23 @@ impl formula::Input for Inputs<'_, '_> {
     key: NodeKey,
     spec: &Reference,
     blocks: bool,
-  ) -> Result<formula::Content, &'static str> {
-    self.values.failure = None;
+  ) -> formula::Check<formula::Content> {
+    let binding = (destination(self.owner, spec) != self.owner)
+      .then_some(key);
     if !blocks {
       return self
         .values
         .reference(self.owner, key, spec)
         .map(|content| formula::Content::Inline(content.nodes))
-        .map_err(|e| self.message(e));
+        .map_err(|e| self.failure(e, binding));
     }
     // A block may contain other functions (including a path back to this one).
     // Keep the same visit, dependency and copy budgets across those boundaries.
     if self.values.path.contains(&(self.owner, key)) {
-      return Err(Issue::Cycle.message());
+      return Err(self.failure(Issue::Cycle.into(), binding));
     }
     if self.values.depth >= MAX_DEPTH {
-      return Err(Issue::Limit.message());
+      return Err(self.failure(Issue::Limit.into(), binding));
     }
     self.values.path.push((self.owner, key));
     let result = project::Render::selected(
@@ -115,7 +151,7 @@ impl formula::Input for Inputs<'_, '_> {
     self.values.path.pop();
     result
       .map(formula::Content::Blocks)
-      .map_err(|e| self.message(e))
+      .map_err(|e| self.failure(e, binding))
   }
 }
 
@@ -132,7 +168,8 @@ impl<'a> Values<'a> {
       images: HashMap::new(),
       serial: u64::MAX,
       reserved: None,
-      failure: None,
+      remaining_events: MAX_BYTES
+        / std::mem::size_of::<Event>(),
     }
   }
 
@@ -201,20 +238,16 @@ impl<'a> Values<'a> {
     key: NodeKey,
     results: &FormulaResults,
     body_function: bool,
-  ) -> Result<Vec<Inline>, Issue> {
+  ) -> Result<Vec<Inline>, Failure> {
     let mut nodes =
-      formula_value(results, key).inspect_err(|issue| {
-        let message =
-          results.error_message(key).unwrap_or(issue.message());
-        self.failure.get_or_insert(Failure {
-          document: id,
-          key,
-          message,
+      formula_value(results, key).map_err(|issue| {
+        Failure::Formula {
+          causes: results.causes(id, key, false, issue),
           body_function,
-        });
+        }
       })?;
     if !self.copies.charge(&nodes) {
-      return Err(Issue::Limit);
+      return Err(Issue::Limit.into());
     }
     // Both local and already marked remote images can occur in a result.
     self.annotate(id, &mut nodes);
@@ -271,9 +304,9 @@ impl<'a> Values<'a> {
     &mut self,
     id: Uuid,
     nodes: &[Inline],
-  ) -> Result<Vec<Inline>, Issue> {
+  ) -> Result<Vec<Inline>, Failure> {
     if !self.copies.charge(nodes) {
-      return Err(Issue::Limit);
+      return Err(Issue::Limit.into());
     }
     // Only a selected paragraph range can contain body functions.
     // Evaluate its outputs together, without reading unselected siblings.
@@ -285,9 +318,6 @@ impl<'a> Values<'a> {
       })
       .collect();
     let batch = self.batch(id, &wanted)?;
-    // A failed dependency in a later output must not be attributed to
-    // an earlier reference in the same range.
-    self.failure = None;
     let mut out = Vec::with_capacity(nodes.len());
     for node in nodes {
       if let Inline::Reference {
@@ -320,13 +350,13 @@ impl<'a> Values<'a> {
     owner: Uuid,
     key: NodeKey,
     spec: &Reference,
-  ) -> Result<Content, Issue> {
+  ) -> Result<Content, Failure> {
     if self.path.contains(&(owner, key)) {
-      return Err(Issue::Cycle);
+      return Err(Issue::Cycle.into());
     }
     self.visits += 1;
     if self.visits > MAX_VISITS || self.depth >= MAX_DEPTH {
-      return Err(Issue::Limit);
+      return Err(Issue::Limit.into());
     }
     self.path.push((owner, key));
     self.depth += 1;
@@ -340,7 +370,7 @@ impl<'a> Values<'a> {
     &mut self,
     owner: Uuid,
     spec: &Reference,
-  ) -> Result<Content, Issue> {
+  ) -> Result<Content, Failure> {
     let document = destination(owner, spec);
     self.uses_root |= document == self.session.root;
     let doc =
@@ -361,7 +391,7 @@ impl<'a> Values<'a> {
       Reference::Retrieve { target, basis, .. } => {
         (target, basis.as_ref())
       }
-      _ => return Err(Issue::Incompatible),
+      _ => return Err(Issue::Incompatible.into()),
     };
     let (nodes, anchor) = match target {
       Target::Result { .. } => {
@@ -370,7 +400,7 @@ impl<'a> Values<'a> {
         if selected.output.kind
           == super::super::body_function::OutputKind::Blocks
         {
-          return Err(Issue::Incompatible);
+          return Err(Issue::Incompatible.into());
         }
         let key =
           selected.output.key.expect("validated output");
@@ -386,7 +416,7 @@ impl<'a> Values<'a> {
           && doc.range_basis(document, target).as_ref()
             != Some(expected)
         {
-          return Err(Issue::Reselect);
+          return Err(Issue::Reselect.into());
         }
         let (nodes, anchor) =
           range_target::select(&doc.0.root, target)
@@ -417,11 +447,11 @@ impl<'a> Values<'a> {
               false,
             )?
           }
-          _ => return Err(Issue::MissingTarget),
+          _ => return Err(Issue::MissingTarget.into()),
         };
         (nodes, table.clone())
       }
-      _ => return Err(Issue::Incompatible),
+      _ => return Err(Issue::Incompatible.into()),
     };
     Ok(Content {
       nodes,
@@ -444,20 +474,7 @@ pub(super) fn formula_value(
   values: &FormulaResults,
   key: NodeKey,
 ) -> Result<Vec<Inline>, Issue> {
-  values.displayed(key).ok_or_else(|| {
-    let msg = values.error_message(key);
-    [
-      Issue::Unavailable,
-      Issue::Cycle,
-      Issue::MissingExport,
-      Issue::MissingTarget,
-      Issue::Incompatible,
-      Issue::Reselect,
-      Issue::Empty,
-      Issue::Limit,
-    ]
-    .into_iter()
-    .find(|i| Some(i.message()) == msg)
-    .unwrap_or(Issue::Formula)
-  })
+  values
+    .displayed(key)
+    .ok_or_else(|| values.error_issue(key))
 }

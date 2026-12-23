@@ -654,3 +654,32 @@ fn rich_body_output_can_flow_through_a_cell_into_a_list() {
     "Beryllium"
   );
 }
+
+#[test]
+fn a_named_failure_keeps_both_spans_and_serializes_only_the_caller()
+ {
+  let caller =
+    r#"123 + result("region0000A", "output0000A", "number")"#;
+  for reverse in [false, true] {
+    let mut outputs = vec![
+      output(TOTAL, "number", 1, "1 / 0"),
+      output(NEXT, "number", 3, caller),
+    ];
+    if reverse {
+      outputs.reverse();
+    }
+    let values = document(&people(vec![block(outputs)]))
+      .evaluate_functions();
+    let error = values.error(key(NEXT)).unwrap();
+    let ErrorKind::Authored(original) = error.failure.kind()
+    else {
+      panic!("lost original expression")
+    };
+    assert_eq!(original.key, key(TOTAL));
+    assert_eq!((original.start, original.end), (2, 5));
+    assert_eq!(
+      serde_json::to_value(&values).unwrap()[NEXT],
+      json!({"kind":"error","message":"0 で割れません","start":6,"end":caller.len()})
+    );
+  }
+}

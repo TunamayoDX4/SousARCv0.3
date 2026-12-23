@@ -32,10 +32,14 @@ impl Matcher {
       });
     }
     if term.chars().nth(1024).is_some() {
-      return Err("正規表現は1,024文字以内にしてください");
+      return Err(
+        "正規表現は1,024文字以内にしてください".into(),
+      );
     }
     if budget.regex_builds >= MAX_REGEX_BUILDS {
-      return Err("正規表現のコンパイル回数が上限を超えました");
+      return Err(
+        "正規表現のコンパイル回数が上限を超えました".into(),
+      );
     }
     budget.regex_builds += 1;
     regex::RegexBuilder::new(&term)
@@ -44,7 +48,7 @@ impl Matcher {
       .dfa_size_limit(1024 * 1024)
       .build()
       .map(Self::Regex)
-      .map_err(|_| "正規表現が不正か、複雑すぎます")
+      .map_err(|_| "正規表現が不正か、複雑すぎます".into())
   }
 
   pub fn matches(
@@ -63,7 +67,9 @@ impl Matcher {
       }
       Self::Regex(regex) => {
         if text.len() > MAX_REGEX_BYTES - budget.regex_bytes {
-          return Err("正規表現の走査量が上限を超えました");
+          return Err(
+            "正規表現の走査量が上限を超えました".into(),
+          );
         }
         budget.regex_bytes += text.len();
         budget.step(1 + text.len() / 64)?;
@@ -171,7 +177,7 @@ impl<'a> Run<'a> {
       // same active cell and trigger Run's cycle check before insertion.
       let value = self.read(slot, &mut usage);
       *depth = (*depth).max(usage + 1);
-      let value = value.map_err(|e| e.message)?;
+      let value = value.map_err(|e| e.failure)?;
       #[cfg(any(test, feature = "formula-metrics"))]
       {
         self.metrics.candidates += 1;
@@ -192,7 +198,7 @@ impl<'a> Run<'a> {
     }
 
     if q.unique && found.second.is_some() {
-      return Err("検索に一致する位置が複数あります");
+      return Err("検索に一致する位置が複数あります".into());
     }
     found
       .first

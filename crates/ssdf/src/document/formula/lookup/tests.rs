@@ -254,7 +254,7 @@ fn regex_limits_are_shared_even_after_failures_and_cached_reads()
   }
   let regex = compile(&"a".repeat(1024)).unwrap();
   assert_eq!(
-    compile("x").err(),
+    compile("x").err().map(|e| e.message()),
     Some("正規表現のコンパイル回数が上限を超えました")
   );
   let text = "a".repeat(MAX_REGEX_BYTES / 2);

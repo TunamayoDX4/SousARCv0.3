@@ -651,9 +651,10 @@ fn linked_formulas_keep_each_input_error_cause() {
       result["evaluation"]["results"][key(cell)]["message"],
       cause
     );
-    for doc in [1, 2] {
+    for site in [cell, if cell == 13 { 15 } else { 17 }] {
       assert!(view.formula_failures.iter().any(|f| f.document
-        == id(doc)
+        == id(2)
+        && f.node_handle == key(site)
         && f.cell == key(cell)
         && f.issue == Issue::Formula
         && f.message == cause));

@@ -217,9 +217,9 @@ pub(super) struct Render<'a> {
   session: &'a Resolver,
   projection: Projection,
   values: inline::Values<'a>,
-  formula_failures: Vec<FormulaFailure>,
+  events: Vec<Event>,
+  overflow: bool,
   origins: Vec<Origin>,
-  diagnostics: Vec<Diagnostic>,
   // The slices point into the immutable snapshots held by the session.
   // Identity is a range, so two different parts of one document can
   // reference each other as long as the path does not re-enter a range.
@@ -241,9 +241,9 @@ impl<'a> Render<'a> {
       session,
       projection: Projection::default(),
       values: inline::Values::new(session),
-      formula_failures: Vec::new(),
+      events: Vec::new(),
+      overflow: false,
       origins: Vec::new(),
-      diagnostics: Vec::new(),
       active: Vec::new(),
       max_nesting: 0,
       indexes: HashMap::new(),
@@ -261,7 +261,7 @@ impl<'a> Render<'a> {
     owner: Uuid,
     key: NodeKey,
     spec: &Reference,
-  ) -> Result<Box<formula::Blocks>, Issue> {
+  ) -> Result<Box<formula::Blocks>, inline::Failure> {
     let mut render = Self::new(session);
     mem::swap(&mut render.values, values);
     let site = Site { key, section: key };
@@ -271,8 +271,20 @@ impl<'a> Render<'a> {
     values.depth = depth;
     values.uses_root |= render.uses_root;
     let mut display = result.map_err(|_| Issue::Limit)?;
-    if let Some(d) = render.diagnostics.first() {
-      return Err(d.issue);
+    if !render.events.is_empty() {
+      // A failure of the selection itself belongs to the binding formula.
+      // Nested errors already describe their own formulas or references.
+      if let Some(issue) = display.issue
+        && render.events.len() == 1
+      {
+        return Err(issue.into());
+      }
+      let causes =
+        render.events.into_iter().map(|e| e.cause).collect();
+      return Err(inline::Failure::Formula {
+        causes,
+        body_function: true,
+      });
     }
 
     // Preserve the image's real owner even after the temporary projection
@@ -364,14 +376,35 @@ impl<'a> Render<'a> {
         copy.source = Some(*original);
       }
     }
+    let mut diagnostics = Vec::new();
+    let mut formula_failures = Vec::new();
+    for Event { site, cause } in &self.events {
+      let diagnostic = Diagnostic {
+        node_handle: (*site).into(),
+        issue: cause.issue,
+      };
+      if let Some((document, cell)) = cause.formula {
+        formula_failures.push(FormulaFailure {
+          node_handle: diagnostic.node_handle.clone(),
+          document,
+          cell: cell.into(),
+          issue: cause.issue,
+          message: cause.message,
+        });
+      }
+      if diagnostics.last() != Some(&diagnostic) {
+        diagnostics.push(diagnostic);
+      }
+    }
     Ok(Resolved {
-      formula_failures: self.formula_failures,
+      events: self.events,
+      formula_failures,
       root,
       display,
       focus,
       projection: self.projection,
       sources: self.origins,
-      diagnostics: self.diagnostics,
+      diagnostics,
     })
   }
 
@@ -444,7 +477,6 @@ impl<'a> Render<'a> {
     }
     let batch =
       self.values.batch(owner, &wanted).expect("visible body");
-    self.values.failure = None;
     Ok(Context {
       owner,
       site,
@@ -497,16 +529,13 @@ impl<'a> Render<'a> {
     let failed = value.is_err();
     let mut nodes = value.unwrap_or_else(|issue| {
       let handle = context.site.map_or(key, |s| s.key);
-      self.formula_failures.push(FormulaFailure {
-        node_handle: handle.into(),
-        document: context.owner,
-        cell: key.into(),
+      let causes = results.causes(
+        context.owner,
+        key,
+        context.site.is_none(),
         issue,
-        message: results
-          .error_message(key)
-          .unwrap_or(issue.message()),
-      });
-      self.record(handle, issue);
+      );
+      self.record(handle, &causes);
       self.projection.hidden.insert(display_key);
       vec![placeholder(text(
         issue.placeholder(region.is_some()),
@@ -662,7 +691,6 @@ impl<'a> Render<'a> {
     spec: &Reference,
     site: Site,
   ) -> Result<Display> {
-    self.values.failure = None;
     let result = self.values.reference(owner, key, spec);
     let mut view = Display {
       blocks: Vec::new(),
@@ -675,7 +703,7 @@ impl<'a> Render<'a> {
       headings: None,
     };
     let before = self.projection.counter;
-    let issue = match result {
+    let failure = match result {
       Ok(content) => {
         let source = self.session.sources[&content.document]
           .as_ref()
@@ -718,26 +746,25 @@ impl<'a> Render<'a> {
             return Ok(view);
           }
         }
-        Issue::Limit
+        inline::Failure::Reference(Issue::Limit)
       }
-      Err(issue) => issue,
+      Err(failure) => failure,
     };
     self.projection.discard_after(before);
-    let failure = self.values.failure.take();
-    if let Some(failure) = failure {
-      self.formula_failures.push(FormulaFailure {
-        node_handle: site.key.into(),
-        document: failure.document,
-        cell: failure.key.into(),
-        issue,
-        message: failure.message,
-      });
-    }
-    self.record(site.key, issue);
-    let mut marker = text(
-      issue
-        .placeholder(failure.is_some_and(|f| f.body_function)),
-    );
+    let (issue, body_function) = match failure {
+      inline::Failure::Reference(issue) => {
+        self.record(site.key, &[Cause::reference(issue)]);
+        (issue, false)
+      }
+      inline::Failure::Formula {
+        causes,
+        body_function,
+      } => {
+        self.record(site.key, &causes);
+        (causes[0].issue, body_function)
+      }
+    };
+    let mut marker = text(issue.placeholder(body_function));
     self.projection.assign(
       &mut marker,
       None,
@@ -823,13 +850,25 @@ impl<'a> Render<'a> {
     Ok(())
   }
 
-  fn record(&mut self, key: NodeKey, issue: Issue) {
-    let diagnostic = Diagnostic {
-      node_handle: key.into(),
-      issue,
-    };
-    if self.diagnostics.last() != Some(&diagnostic) {
-      self.diagnostics.push(diagnostic);
+  // Count copies as well as first detections, including temporary renders.
+  // Reserve a final limit event even after the shared allowance is spent.
+  fn record(&mut self, site: NodeKey, causes: &[Cause]) {
+    if self.overflow {
+      return;
+    }
+    let count = self.values.remaining_events.min(causes.len());
+    self.values.remaining_events -= count;
+    self.events.extend(
+      causes[..count]
+        .iter()
+        .map(|&cause| Event { site, cause }),
+    );
+    if count < causes.len() {
+      self.overflow = true;
+      self.events.push(Event {
+        site,
+        cause: Cause::reference(Issue::Limit),
+      });
     }
   }
 
@@ -838,7 +877,7 @@ impl<'a> Render<'a> {
     site: Site,
     issue: Issue,
   ) -> Result<Display> {
-    self.record(site.key, issue);
+    self.record(site.key, &[Cause::reference(issue)]);
     let mut placeholder =
       paragraph(vec![text(issue.message())]);
     self.projection.assign(
@@ -903,7 +942,7 @@ impl<'a> Render<'a> {
     let top_preview = self.preview && self.active.is_empty();
     let before = self.remaining;
     let origin_start = self.origins.len();
-    let failure_start = self.formula_failures.len();
+    let failure_start = self.events.len();
     let key_start = self.projection.counter;
     if (!self.preview || top_preview)
       && source.title.len() > before.0
@@ -987,10 +1026,10 @@ impl<'a> Render<'a> {
             Some(Block::Function(_))
           )
         {
-          display.issue = self
-            .formula_failures
-            .get(failure_start)
-            .map(|failure| failure.issue);
+          display.issue = self.events[failure_start..]
+            .iter()
+            .find(|e| e.cause.formula.is_some())
+            .map(|e| e.cause.issue);
         }
         // The parent consumes its children's blocks, never their Display
         // envelopes. Settle the complete insertion against the starting
