@@ -207,6 +207,115 @@ fn through_selection(
 }
 
 #[test]
+fn no_request_when_earlier_cells_or_prose_spend_the_character_budget()
+ {
+  let mut reference = retrieve(20, 4, "section", 0);
+  reference["type"] = json!("inline_reference");
+  reference["ref"]["target"] =
+    json!({"kind":"cell","table":key(10),"key":key(14)});
+  let cells = table(
+    vec![vec![
+      formula_cell(12, "40 + 2"),
+      json!({"type":"table_cell","key":key(13),"children":[reference]}),
+    ]],
+    false,
+  );
+  let prose = json!({"type":"quote","key":key(9),"children":[
+    paragraph(12,"AB"), retrieve(20,4,"section",0)
+  ]});
+  for block in [cells, prose] {
+    for formula in [false, true] {
+      let mut session =
+        through_selection(6, 2, formula, block.clone());
+      assert!(session.needed().is_empty(), "formula={formula}");
+      let view = session.finish().unwrap();
+      assert!(view.diagnostics.is_empty());
+      let md = view.markdown(&Value::Null).unwrap();
+      assert!(md.contains("4…") || md.contains("A…"), "{md}");
+      let mut more =
+        through_selection(6, 3, formula, block.clone());
+      assert_eq!(more.needed(), [id(4)]);
+      more.provide(id(4), None).unwrap();
+      assert_eq!(
+        more.finish().unwrap().diagnostics[0].issue,
+        Issue::Unavailable
+      );
+    }
+  }
+}
+
+#[test]
+fn a_clipped_table_spends_the_ellipsis_before_the_next_read() {
+  let row =
+    (0..9).map(|n| text_cell(12 + 2 * n, "A")).collect();
+  let block = json!({"type":"quote","key":key(9),"children":[
+    table(vec![row], false), retrieve(40,4,"section",0)
+  ]});
+  for formula in [false, true] {
+    let mut clipped =
+      through_selection(6, 9, formula, block.clone());
+    assert!(clipped.needed().is_empty());
+    let view = clipped.finish().unwrap();
+    assert!(view.diagnostics.is_empty());
+    assert!(
+      view.markdown(&Value::Null).unwrap().contains("A…")
+    );
+    let mut more =
+      through_selection(6, 10, formula, block.clone());
+    assert_eq!(more.needed(), [id(4)]);
+  }
+}
+
+#[test]
+fn a_new_section_can_reuse_the_same_selection_with_more_characters()
+ {
+  // The first insertion only has room for the first cell. At the second,
+  // the new heading resets the section limit and both cells must be read.
+  let direct =
+    selection(retrieve(1, 4, "table", 10)["ref"].clone());
+  let again = json!({"type":"block_function","key":key(8),"outputs":[{
+    "key":key(9),"kind":"blocks","formula":{"language_version":3,
+    "source":format!(r#"result("{}", "{}", "blocks")"#,key(6),key(7))}
+  }]});
+  let mut outer = snippet();
+  outer["ref"]["chars"] = json!(4);
+  let mut session =
+    Resolver::new(id(1), "A".into(), doc(vec![outer]));
+  assert_eq!(session.needed(), [id(2)]);
+  provide(
+    &mut session,
+    2,
+    doc(vec![retrieve(1, 3, "section", 0)]),
+  );
+  assert_eq!(session.needed(), [id(3)]);
+  provide(
+    &mut session,
+    3,
+    document(manuscript(vec![
+      paragraph(2, "AB"),
+      direct,
+      section(11, vec![again]),
+    ])),
+  );
+  assert_eq!(session.needed(), [id(4)]);
+  provide(
+    &mut session,
+    4,
+    document(manuscript(vec![table(
+      vec![vec![
+        text_cell(12, "XY"),
+        formula_cell(14, "6 * 7"),
+      ]],
+      false,
+    )])),
+  );
+  let view = session.finish().unwrap();
+  assert!(view.diagnostics.is_empty());
+  let md = view.markdown(&Value::Null).unwrap();
+  assert_eq!(md.matches(">42<").count(), 1, "{md}");
+}
+
+#[test]
 fn only_visible_cells_can_start_a_read_but_dependencies_keep_original_coordinates()
  {
   for formula in [false, true] {

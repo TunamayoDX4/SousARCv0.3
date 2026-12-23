@@ -14,40 +14,31 @@ const MAX_COLUMNS: usize = 8;
 const MAX_ROWS: usize = 4;
 const MAX_CELL: usize = 120;
 
-// Discovery and projection must use the same logical coordinates as
+// Expansion and formatting must use the same logical coordinates as
 // the excerpt. A visible formula still reads the complete source table.
 pub(super) struct Window {
   rows: usize,
-  clipped: bool,
 }
 
 impl Window {
-  pub fn new(
-    header: &TableHeader,
-    lines: Option<usize>,
-  ) -> Self {
+  pub fn new(header: &TableHeader, lines: usize) -> Self {
     let header_row = header.settings.header_position
       == Some(HeaderPosition::FirstRow);
     Self {
-      rows: lines.map_or(usize::MAX, |n| {
-        n.min(MAX_ROWS + usize::from(header_row))
-      }),
-      clipped: lines.is_some(),
+      rows: lines.min(MAX_ROWS + usize::from(header_row)),
     }
   }
 
   fn columns(&self, cols: &[Cell]) -> usize {
-    if self.clipped {
-      let mut width = 0;
-      for (i, cell) in cols.iter().enumerate() {
-        if width >= MAX_COLUMNS {
-          return i;
-        }
-        width = width.saturating_add(match cell {
-          Cell::Dummy { count } => count.get() as usize,
-          _ => 1,
-        });
+    let mut width = 0;
+    for (i, cell) in cols.iter().enumerate() {
+      if width >= MAX_COLUMNS {
+        return i;
       }
+      width = width.saturating_add(match cell {
+        Cell::Dummy { count } => count.get() as usize,
+        _ => 1,
+      });
     }
     cols.len()
   }
@@ -61,15 +52,6 @@ impl Window {
         let end = self.columns(cols);
         &mut cols[..end]
       },
-    )
-  }
-
-  pub fn cells<'a>(
-    &self,
-    body: &'a TableBody,
-  ) -> impl Iterator<Item = &'a Cell> {
-    body.rows.iter().take(self.rows).flat_map(
-      |Row::TableRow { cols, .. }| &cols[..self.columns(cols)],
     )
   }
 }
@@ -105,54 +87,6 @@ fn visit(
     path: Vec::new(),
   };
   filter.walk(blocks, true, emit);
-}
-
-// Count exact prose until a table or another reference makes the remaining
-// section allowance unknown. Keep following potential dependencies until
-// the next heading resets it. This must never exclude a visible reference.
-pub(super) fn dependencies(
-  blocks: &[Block],
-  opts: &Snippet,
-  title: &str,
-  purpose: Purpose,
-  mut follow: impl FnMut(&Block, usize),
-) {
-  let mut space = Excerpt::new(opts, title);
-  let mut uncertain = false;
-  visit(blocks, opts, purpose, &mut |item| {
-    match item {
-      Part::Heading(heading) => {
-        uncertain = false;
-        space.heading(heading);
-      }
-      Part::Leaf(block @ Block::Reference { .. })
-        if space.section > 0 =>
-      {
-        follow(block, space.lines);
-        uncertain = true;
-      }
-      Part::Leaf(
-        block @ (Block::Paragraph { .. } | Block::Table { .. }),
-      ) if space.section > 0 && super::has_inline(block) => {
-        follow(block, space.lines);
-        uncertain = true;
-      }
-      _ if uncertain || space.section == 0 => {}
-      Part::Title(title) => space.body(title, false),
-      Part::Leaf(block) => match block {
-        Block::Table { .. } | Block::Function(_) => {
-          uncertain = true
-        }
-        Block::Paragraph { children, .. } => {
-          space.body(&inline_text(children), false)
-        }
-        Block::Image(image) => space.body(&image.alt, false),
-        Block::Code { text, .. } => space.body(text, false),
-        _ => {}
-      },
-    }
-    !space.full()
-  });
 }
 
 struct Filter<'a> {
@@ -279,7 +213,7 @@ impl Render<'_> {
             | Block::Function(_)
             | Block::Paragraph { .. }),
           ) => {
-            if excerpt.section == 0 {
+            if excerpt.bounds.section == 0 {
               excerpt.truncated = true;
               return true;
             }
@@ -287,7 +221,7 @@ impl Render<'_> {
               std::slice::from_ref(block),
               document,
               site,
-              Some(excerpt.lines),
+              Some(excerpt.bounds),
               nesting,
             ) {
               Ok(Ok(copies)) => copies,
@@ -330,33 +264,59 @@ impl Render<'_> {
   }
 }
 
-struct Excerpt<'a> {
-  options: &'a Snippet,
+// Each selected value is expanded with the allowance at its use site.
+// Copying just the counters avoids aliasing the visible output or carrying
+// its attribution through an evaluator or a nested reference.
+#[derive(Clone, Copy)]
+pub(super) struct Bounds {
+  chars: usize,
+  small_heading: bool,
+  keep_breaks: bool,
+  remaining: usize,
+  pub(super) lines: usize,
+  section: usize,
+}
+
+pub(super) struct Excerpt {
   content: Vec<(Block, bool)>,
   attribution: String,
-  remaining: usize,
-  lines: usize,
-  section: usize,
+  pub(super) bounds: Bounds,
   truncated: bool,
 }
 
-impl<'a> Excerpt<'a> {
-  fn new(options: &'a Snippet, title: &str) -> Self {
-    let attribution = format!("出典　{}", shorten(title, 256));
-    let remaining = MAX_CHARS - attribution.chars().count();
+impl Excerpt {
+  pub(super) fn cursor(bounds: Bounds) -> Self {
     Self {
-      options,
-      attribution,
-      remaining,
+      bounds,
       content: Vec::new(),
-      lines: usize::from(options.lines.unwrap_or(24)),
-      section: usize::from(options.chars.unwrap_or(360)),
+      attribution: String::new(),
       truncated: false,
     }
   }
 
-  fn full(&self) -> bool {
-    self.lines == 0 || self.remaining == 0
+  fn new(options: &Snippet, title: &str) -> Self {
+    let attribution = format!("出典　{}", shorten(title, 256));
+    let remaining = MAX_CHARS - attribution.chars().count();
+    let chars = usize::from(options.chars.unwrap_or(360));
+    Self {
+      attribution,
+      ..Self::cursor(Bounds {
+        small_heading: options.small_heading.unwrap_or(false),
+        keep_breaks: options.keep_breaks.unwrap_or(true),
+        chars,
+        section: chars,
+        remaining,
+        lines: usize::from(options.lines.unwrap_or(24)),
+      })
+    }
+  }
+
+  pub(super) fn body_full(&self) -> bool {
+    self.full() || self.bounds.section == 0
+  }
+
+  pub(super) fn full(&self) -> bool {
+    self.bounds.lines == 0 || self.bounds.remaining == 0
   }
 
   // Keep the ellipsis on the last visible line. The attribution has its
@@ -375,7 +335,7 @@ impl<'a> Excerpt<'a> {
             Inline::Small { children, .. }
             | Inline::Strong { children, .. },
           ) => (children.last_mut(), false),
-          leaf => (leaf, self.section == 0),
+          leaf => (leaf, self.bounds.section == 0),
         }
       }
       Block::Table { body, .. } => {
@@ -389,7 +349,7 @@ impl<'a> Excerpt<'a> {
         else {
           return;
         };
-        let full = self.section == 0
+        let full = self.bounds.section == 0
           || matches!(children.last(),
           Some(Inline::Text { text, .. }) if text.chars().count() >= MAX_CELL);
         (children.last_mut(), full)
@@ -400,28 +360,28 @@ impl<'a> Excerpt<'a> {
       if text.ends_with('…') {
         return;
       }
-      if full || self.remaining == 0 {
+      if full || self.bounds.remaining == 0 {
         if text.pop().is_none() {
           return;
         }
       } else {
-        self.remaining -= 1;
-        self.section = self.section.saturating_sub(1);
+        self.bounds.remaining -= 1;
+        self.bounds.section =
+          self.bounds.section.saturating_sub(1);
       }
       text.push('…');
     }
   }
 
-  fn heading(&mut self, heading: &Heading) {
+  pub(super) fn heading(&mut self, heading: &Heading) {
     // A cut in this section should never mark an unrelated later section.
     self.mark_omission();
-    self.section =
-      usize::from(self.options.chars.unwrap_or(360));
+    self.bounds.section = self.bounds.chars;
     let Some(title) = self.take(&heading.title, true) else {
       return;
     };
     let children = vec![text(&title)];
-    let title = if self.options.small_heading.unwrap_or(false) {
+    let title = if self.bounds.small_heading {
       Inline::Small {
         key: None,
         children,
@@ -435,7 +395,7 @@ impl<'a> Excerpt<'a> {
     self.content.push((paragraph(vec![title]), false));
   }
 
-  fn body(&mut self, value: &str, hidden: bool) {
+  pub(super) fn body(&mut self, value: &str, hidden: bool) {
     if let Some(value) = self.take(value, false) {
       self
         .content
@@ -452,18 +412,18 @@ impl<'a> Excerpt<'a> {
       return None;
     }
     let budget = if heading {
-      self.remaining
+      self.bounds.remaining
     } else {
-      self.remaining.min(self.section)
+      self.bounds.remaining.min(self.bounds.section)
     };
-    if self.lines == 0 || budget == 0 {
+    if self.bounds.lines == 0 || budget == 0 {
       self.truncated = true;
       return None;
     }
     let mut out = String::new();
     let mut used = 0;
     let mut lines = 1;
-    let keep = self.options.keep_breaks.unwrap_or(true);
+    let keep = self.bounds.keep_breaks;
     let mut chars = value.trim().chars().peekable();
     while let Some(mut ch) = chars.next() {
       if ch == '\r' {
@@ -472,7 +432,9 @@ impl<'a> Excerpt<'a> {
       if matches!(ch, '\r' | '\n' | '\u{2028}' | '\u{2029}') {
         ch = if keep { '\n' } else { ' ' };
       }
-      if used == budget || (ch == '\n' && lines == self.lines) {
+      if used == budget
+        || (ch == '\n' && lines == self.bounds.lines)
+      {
         if used == budget {
           out.pop();
         } else {
@@ -485,15 +447,19 @@ impl<'a> Excerpt<'a> {
       lines += usize::from(ch == '\n');
       out.push(ch);
     }
-    self.lines -= lines;
-    self.remaining -= used;
+    self.bounds.lines -= lines;
+    self.bounds.remaining -= used;
     if !heading {
-      self.section -= used;
+      self.bounds.section -= used;
     }
     Some(out)
   }
 
-  fn block(&mut self, block: &Block, render: &Render<'_>) {
+  pub(super) fn block(
+    &mut self,
+    block: &Block,
+    render: &Render<'_>,
+  ) {
     if self.full() {
       self.truncated = true;
       return;
@@ -541,10 +507,39 @@ impl<'a> Excerpt<'a> {
       Block::Table { header, body } => {
         self.table(header, body, render)
       }
-      Block::Function(_)
-      | Block::HorizontalRule { .. }
-      | Block::Reference { .. } => {}
+      Block::Function(_) | Block::Reference { .. } => {
+        // An exhausted section skips the read, but the next heading
+        // still needs to mark this section's omission.
+        self.truncated = true;
+      }
+      Block::HorizontalRule { .. } => {}
     }
+  }
+
+  // Advance through exactly the same clipped text during expansion and
+  // final projection. Hidden failures do not consume the next cell's space.
+  pub(super) fn cell(
+    &mut self,
+    key: Option<NodeKey>,
+    children: &[Inline],
+    render: &Render<'_>,
+  ) -> String {
+    if render.hidden(key) {
+      return String::new();
+    }
+    let value = excerpt_text(children, render)
+      .split_whitespace()
+      .collect::<Vec<_>>()
+      .join(" ");
+    let limit = MAX_CELL
+      .min(self.bounds.remaining)
+      .min(self.bounds.section);
+    let clipped = shorten(&value, limit);
+    let used = clipped.chars().count();
+    self.truncated |= limit == 0 && !value.is_empty();
+    self.bounds.remaining -= used;
+    self.bounds.section -= used;
+    clipped
   }
 
   // Clip logical coordinates, including dummy runs. Do not retain a span
@@ -555,12 +550,12 @@ impl<'a> Excerpt<'a> {
     body: &TableBody,
     render: &Render<'_>,
   ) {
-    let limit = Window::new(header, Some(self.lines)).rows;
+    let limit = Window::new(header, self.bounds.lines).rows;
     let mut rows = Vec::new();
     let mut width = 0;
     for Row::TableRow { cols, .. } in &body.rows {
       if rows.len() == limit
-        || self.remaining.min(self.section) == 0
+        || self.bounds.remaining.min(self.bounds.section) == 0
       {
         self.truncated = true;
         break;
@@ -569,6 +564,10 @@ impl<'a> Excerpt<'a> {
       for cell in cols {
         let room = MAX_COLUMNS - values.len();
         if room == 0 {
+          self.truncated = true;
+          break;
+        }
+        if self.bounds.remaining.min(self.bounds.section) == 0 {
           self.truncated = true;
           break;
         }
@@ -582,23 +581,7 @@ impl<'a> Excerpt<'a> {
             );
           }
           Cell::Inline { key, children, .. } => {
-            let value = if render.hidden(*key) {
-              String::new()
-            } else {
-              excerpt_text(children, render)
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-            };
-            let limit =
-              MAX_CELL.min(self.remaining).min(self.section);
-            let clipped = shorten(&value, limit);
-            let used = clipped.chars().count();
-            // A clipped value already ends in its own ellipsis.
-            self.truncated |= limit == 0 && !value.is_empty();
-            self.remaining -= used;
-            self.section -= used;
-            values.push(clipped);
+            values.push(self.cell(*key, children, render));
           }
           Cell::Function { .. } => {
             unreachable!("calculated cell")
@@ -607,7 +590,7 @@ impl<'a> Excerpt<'a> {
       }
       width = width.max(values.len());
       rows.push(values);
-      self.lines -= 1;
+      self.bounds.lines -= 1;
     }
     if rows.is_empty() || width == 0 {
       return;

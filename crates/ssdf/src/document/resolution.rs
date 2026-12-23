@@ -377,15 +377,13 @@ struct Request {
   // Inline targets are followed by Values when their contents are read.
   block: Option<Reference>,
   depth: usize,
-  // Remaining lines at the start of an excerpt leaf.
-  lines: Option<usize>,
 }
 
 #[derive(Default)]
 struct Discovery {
   purpose: Purpose,
   queue: VecDeque<Request>,
-  seen: HashSet<(Uuid, NodeKey, bool)>,
+  seen: HashSet<(Uuid, NodeKey)>,
 }
 
 impl Discovery {
@@ -396,12 +394,11 @@ impl Discovery {
     spec: &Reference,
     inline: bool,
     depth: usize,
-    lines: Option<usize>,
   ) {
     if depth > MAX_DEPTH
       || self.seen.len() >= MAX_VISITS
-      || self.purpose.skip(spec, lines.is_some())
-      || !self.seen.insert((owner, key, lines.is_some()))
+      || self.purpose.skip(spec, false)
+      || !self.seen.insert((owner, key))
     {
       return;
     }
@@ -409,17 +406,10 @@ impl Discovery {
       document: destination(owner, spec),
       block: (!inline).then(|| spec.clone()),
       depth,
-      lines,
     });
   }
 
-  fn scan(
-    &mut self,
-    owner: Uuid,
-    block: &Block,
-    depth: usize,
-    lines: Option<usize>,
-  ) {
+  fn scan(&mut self, owner: Uuid, block: &Block, depth: usize) {
     match block {
       Block::Collapse { .. }
         if self.purpose.omit_collapses() => {}
@@ -427,21 +417,16 @@ impl Discovery {
         key: Some(key),
         spec,
       } => {
-        self.schedule(owner, *key, spec, false, depth, lines);
+        self.schedule(owner, *key, spec, false, depth);
       }
       Block::Paragraph { children, .. } => {
         for node in children {
-          self.scan_inline(owner, node, depth, lines);
+          self.scan_inline(owner, node, depth);
         }
       }
-      Block::Table { header, body } => {
-        let window = snippet::Window::new(header, lines);
-        for cell in window.cells(body) {
-          if let super::Cell::Inline { children, .. } = cell {
-            for node in children {
-              self.scan_inline(owner, node, depth, lines);
-            }
-          }
+      Block::Table { body, .. } => {
+        for node in body.inlines() {
+          self.scan_inline(owner, node, depth);
         }
       }
       Block::Section { children, .. }
@@ -449,13 +434,13 @@ impl Discovery {
       | Block::Collapse { children, .. }
       | Block::Box { children, .. } => {
         for child in children {
-          self.scan(owner, child, depth, lines);
+          self.scan(owner, child, depth);
         }
       }
       Block::List { children, .. } => {
         for ListItem::ListItem { children, .. } in children {
           for child in children {
-            self.scan(owner, child, depth, lines);
+            self.scan(owner, child, depth);
           }
         }
       }
@@ -468,14 +453,13 @@ impl Discovery {
     owner: Uuid,
     node: &Inline,
     depth: usize,
-    lines: Option<usize>,
   ) {
     if let Inline::Reference {
       key: Some(key),
       spec,
     } = node
     {
-      self.schedule(owner, *key, spec, true, depth, lines);
+      self.schedule(owner, *key, spec, true, depth);
     }
   }
 
@@ -486,38 +470,21 @@ impl Discovery {
     let Some(spec) = &edge.block else {
       return;
     };
-    let Ok(selection) = select(source, spec) else {
+    // Headings need only this document. For an excerpt the preceding
+    // rendered text sets the next cell's allowance. Let the actual reads
+    // request their sources in project(), as for conditional formulas.
+    if matches!(
+      spec,
+      Reference::Index { .. } | Reference::Snippet(_)
+    ) {
       return;
-    };
-    match spec {
-      Reference::Index { .. } => {}
-      Reference::Snippet(opts) => {
-        snippet::dependencies(
-          selection.selected(),
-          opts,
-          &source.title,
-          self.purpose,
-          |block, lines| {
-            self.scan(
-              edge.document,
-              block,
-              edge.depth + 1,
-              Some(lines),
-            );
-          },
-        );
+    }
+    if let Ok(selection) = select(source, spec)
+      && !selection.heading_only
+    {
+      for block in selection.selected() {
+        self.scan(edge.document, block, edge.depth + 1);
       }
-      _ if !selection.heading_only => {
-        for block in selection.selected() {
-          self.scan(
-            edge.document,
-            block,
-            edge.depth + 1,
-            edge.lines,
-          );
-        }
-      }
-      _ => {}
     }
   }
 }
@@ -671,7 +638,7 @@ impl Resolver {
       purpose,
       ..Discovery::default()
     };
-    discovery.scan(key, &body.0.root, 1, None);
+    discovery.scan(key, &body.0.root, 1);
     Self::start(key, title, body, discovery)
   }
 
@@ -699,7 +666,7 @@ impl Resolver {
       ..Discovery::default()
     };
     for block in fragment.focus.inputs(&mut fragment.root) {
-      discovery.scan(key, block, 1, None);
+      discovery.scan(key, block, 1);
     }
     let mut session = Self::start(key, title, body, discovery);
     session.fragment = Some(Box::new(fragment));
@@ -762,7 +729,6 @@ impl Resolver {
         &node.spec,
         node.kind == "inline_reference",
         1,
-        None,
       );
     }
     let Block::Section { heading, .. } = &body.root else {

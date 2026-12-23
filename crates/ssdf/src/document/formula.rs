@@ -564,6 +564,34 @@ impl Body {
     run.calculate(targets, wanted)
   }
 
+  // A clipped selection discovers its visible roots as it renders. Build
+  // the original grids once on first use, sharing the budget and dependency
+  // cache across the selection, even when only one cell fits at a time.
+  pub(super) fn excerpt_evaluator<'a>(
+    &'a self,
+    preview: Option<(NodeKey, &'a str)>,
+    input: &'a mut dyn Input,
+  ) -> impl FnMut(&[NodeKey]) -> FormulaResults + 'a {
+    let mut input = Some(input);
+    let mut evaluator = None;
+    move |keys| {
+      if keys.is_empty() {
+        return FormulaResults::default();
+      }
+      let (run, targets) = evaluator.get_or_insert_with(|| {
+        let (mut run, targets) = Run::new(self, preview);
+        run.inputs.resolve = input.take();
+        run.budget.excerpt_sizes = Some(HashMap::new());
+        let targets = targets
+          .into_iter()
+          .map(|t| (t.key(), t))
+          .collect::<HashMap<_, _>>();
+        (run, targets)
+      });
+      run.project(keys.iter().map(|k| targets[k]), None)
+    }
+  }
+
   fn evaluate(
     &self,
     preview: Option<(NodeKey, &str)>,
@@ -707,12 +735,25 @@ impl<'a> Run<'a> {
       .preview
       .filter(|_| wanted.is_none())
       .map(|(key, _)| key);
+    let targets = targets.into_iter().filter(|target| {
+      wanted.is_none_or(|keys| keys.contains(&target.key()))
+    });
+    Evaluation {
+      results: self.project(targets, preview_key),
+      #[cfg(any(target_arch = "wasm32", test))]
+      placement_issues: BTreeMap::new(),
+      language_version: self.language_version,
+    }
+  }
+
+  fn project(
+    &mut self,
+    targets: impl IntoIterator<Item = Target<'a>>,
+    preview_key: Option<NodeKey>,
+  ) -> FormulaResults {
     let mut results = FormulaResults::default();
     for target in targets {
       let key = target.key();
-      if wanted.is_some_and(|keys| !keys.contains(&key)) {
-        continue;
-      }
       let result = self.read(target, &mut 0);
       if preview_key.is_some_and(|preview| preview != key) {
         continue;
@@ -737,12 +778,7 @@ impl<'a> Run<'a> {
         break;
       }
     }
-    Evaluation {
-      results,
-      #[cfg(any(target_arch = "wasm32", test))]
-      placement_issues: BTreeMap::new(),
-      language_version: self.language_version,
-    }
+    results
   }
 }
 
@@ -894,7 +930,11 @@ impl Value<'_> {
 
   // Charge exactly once, including for a forward reference. A dependency
   // that cannot be displayed must not return a usable value to its callers.
-  fn reserve(&self, budget: &mut Budget) -> Check<()> {
+  fn reserve(
+    &self,
+    key: NodeKey,
+    budget: &mut Budget,
+  ) -> Check<()> {
     let size = match self {
       Self::Number(n) => display(*n).len(),
       Self::Text(s) => s.len(),
@@ -902,6 +942,22 @@ impl Value<'_> {
       Self::List { bytes, .. } => *bytes,
       _ => self.inline_size(budget)?,
     };
+    if matches!(self, Self::Blocks(_) | Self::List { .. })
+      && let Some(sizes) = &budget.excerpt_sizes
+    {
+      // Recomputing a dependency with a different clip pays the increase
+      // only. A separate result() output has its own reservation.
+      let paid = sizes.get(&key).copied().unwrap_or(0);
+      if size > paid {
+        budget.output(size - paid)?;
+        budget
+          .excerpt_sizes
+          .as_mut()
+          .unwrap()
+          .insert(key, size);
+      }
+      return Ok(());
+    }
     budget.output(size)
   }
 
@@ -971,6 +1027,7 @@ impl Value<'_> {
 
 #[derive(Default)]
 struct Budget {
+  excerpt_sizes: Option<HashMap<NodeKey, usize>>,
   regex_builds: usize,
   regex_bytes: usize,
   steps: usize,
@@ -1244,13 +1301,17 @@ impl<'a> Run<'a> {
     let result = self
       .execute(target, source, &mut depth)
       .and_then(|value| {
-        value.reserve(&mut self.budget).map_err(issue)?;
+        value.reserve(key, &mut self.budget).map_err(issue)?;
         Ok(value)
       })
       .map_err(|e| e.authored(key));
     self.stack.pop();
     *usage = (*usage).max(depth);
-    if self.reusable(&result) {
+    // A block selection (including a failed one) is relative to the
+    // remaining excerpt. Never replay it in a new section's wider window.
+    let clipped = self.budget.excerpt_sizes.is_some()
+      && matches!(target, Target::Body(o, _) if o.kind == Kind::Blocks);
+    if !clipped && self.reusable(&result) {
       self.cache.insert(key, (result.clone(), depth));
     }
     result

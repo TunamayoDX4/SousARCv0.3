@@ -2,6 +2,8 @@ use super::super::{Cell, KeyWalk, WalkKeys, formula};
 use super::*;
 use std::mem;
 
+mod excerpt;
+
 // The author keeps ownership of all durable keys. Each copy gets a
 // different set of display keys, also when a formula returns rich text.
 #[derive(Clone, Copy)]
@@ -157,7 +159,7 @@ impl Projection {
 struct Context<'a> {
   owner: Uuid,
   site: Option<Site>,
-  excerpt: Option<usize>,
+  excerpt: Option<snippet::Bounds>,
   batch: inline::Batch<'a>,
 }
 
@@ -166,7 +168,6 @@ struct Context<'a> {
 fn collect(
   block: &mut Block,
   omit_collapses: bool,
-  excerpt: Option<usize>,
   wanted: &mut HashSet<NodeKey>,
 ) {
   match block {
@@ -178,20 +179,18 @@ fn collect(
     | Block::Box { children, .. }
     | Block::Quote { children, .. } => {
       for child in children {
-        collect(child, omit_collapses, excerpt, wanted);
+        collect(child, omit_collapses, wanted);
       }
     }
     Block::List { children, .. } => {
       for ListItem::ListItem { children, .. } in children {
         for child in children {
-          collect(child, omit_collapses, excerpt, wanted);
+          collect(child, omit_collapses, wanted);
         }
       }
     }
-    Block::Table { header, body } => {
-      for cell in
-        snippet::Window::new(header, excerpt).cells(body)
-      {
+    Block::Table { body, .. } => {
+      for cell in body.cells() {
         if let Cell::Function { key: Some(key), .. } = cell {
           wanted.insert(*key);
         }
@@ -261,12 +260,14 @@ impl<'a> Render<'a> {
     owner: Uuid,
     key: NodeKey,
     spec: &Reference,
+    excerpt: Option<snippet::Bounds>,
   ) -> Result<Box<formula::Blocks>, inline::Failure> {
     let mut render = Self::new(session);
     mem::swap(&mut render.values, values);
     let site = Site { key, section: key };
     let depth = render.values.depth;
-    let result = render.reference(owner, spec, site, None, 1);
+    let result =
+      render.reference(owner, spec, site, excerpt, 1);
     mem::swap(&mut render.values, values);
     values.depth = depth;
     values.uses_root |= render.uses_root;
@@ -366,7 +367,6 @@ impl<'a> Render<'a> {
       focus.inputs(&mut display.0.root),
       root,
       None,
-      None,
     )?;
     self.expand(&mut display.0.root, &context, None, 0)?;
     for copy in self.projection.generated.values_mut() {
@@ -452,7 +452,6 @@ impl<'a> Render<'a> {
     blocks: &mut [Block],
     owner: Uuid,
     site: Option<Site>,
-    excerpt: Option<usize>,
   ) -> Result<Context<'a>> {
     let source = self.session.sources[&owner]
       .as_ref()
@@ -464,7 +463,7 @@ impl<'a> Render<'a> {
         || self.session.fragment.is_some()
         || source.has_inputs()
       {
-        collect(block, omit, excerpt, &mut wanted);
+        collect(block, omit, &mut wanted);
       }
       if let Some(site) = site {
         self.projection.assign(
@@ -480,7 +479,7 @@ impl<'a> Render<'a> {
     Ok(Context {
       owner,
       site,
-      excerpt,
+      excerpt: None,
       batch,
     })
   }
@@ -595,39 +594,48 @@ impl<'a> Render<'a> {
         if context.site.is_some() {
           header.metadata.id = None;
         }
-        let window =
-          snippet::Window::new(header, context.excerpt);
-        for cols in window.rows_mut(body) {
+        for super::super::Row::TableRow { cols, .. } in
+          &mut body.rows
+        {
           for cell in cols {
-            match cell {
-              Cell::Inline { children, .. } => {
-                self
-                  .expand_inline(children, context, section)?;
-              }
-              Cell::Function {
-                key: Some(key),
-                rowspan,
-                colspan,
-                ..
-              } => {
-                *cell = Cell::Inline {
-                  key: Some(*key),
-                  rowspan: *rowspan,
-                  colspan: *colspan,
-                  children: self.output(
-                    context,
-                    *key,
-                    None,
-                    None,
-                    inline::formula_value,
-                    std::convert::identity,
-                  )?,
-                };
-              }
-              _ => {}
-            }
+            self.expand_cell(cell, context, section)?;
           }
         }
+      }
+      _ => {}
+    }
+    Ok(())
+  }
+
+  fn expand_cell(
+    &mut self,
+    cell: &mut Cell,
+    context: &Context<'_>,
+    section: Option<NodeKey>,
+  ) -> Result<()> {
+    match cell {
+      Cell::Inline { children, .. } => {
+        self.expand_inline(children, context, section)?;
+      }
+      Cell::Function {
+        key: Some(key),
+        rowspan,
+        colspan,
+        ..
+      } => {
+        *cell = Cell::Inline {
+          key: Some(*key),
+          rowspan: *rowspan,
+          colspan: *colspan,
+          children: self.output(
+            context,
+            *key,
+            None,
+            None,
+            inline::formula_value,
+            std::convert::identity,
+          )?,
+        };
       }
       _ => {}
     }
@@ -903,7 +911,7 @@ impl<'a> Render<'a> {
     owner: Uuid,
     spec: &Reference,
     site: Site,
-    excerpt: Option<usize>,
+    excerpt: Option<snippet::Bounds>,
     nesting: usize,
   ) -> Result<Display> {
     self.values.visits += 1;
@@ -1068,7 +1076,7 @@ impl<'a> Render<'a> {
     selection: &[Block],
     owner: Uuid,
     site: Site,
-    excerpt: Option<usize>,
+    excerpt: Option<snippet::Bounds>,
     nesting: usize,
   ) -> Result<Result<Vec<Block>, Issue>> {
     // Do not allocate a whole oversized range just to reject it later.
@@ -1086,9 +1094,19 @@ impl<'a> Render<'a> {
     };
     self.values.block_copies.0 -= bytes;
     let mut blocks = selection.to_vec();
-    let context =
-      self.prepare(&mut blocks, owner, Some(site), excerpt)?;
-    self.children(&mut blocks, &context, None, nesting)?;
+    if let Some(bounds) = excerpt {
+      self.expand_excerpt(
+        &mut blocks,
+        owner,
+        site,
+        bounds,
+        nesting,
+      )?;
+    } else {
+      let context =
+        self.prepare(&mut blocks, owner, Some(site))?;
+      self.children(&mut blocks, &context, None, nesting)?;
+    }
     Ok(Ok(blocks))
   }
 

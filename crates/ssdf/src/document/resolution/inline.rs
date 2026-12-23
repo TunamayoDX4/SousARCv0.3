@@ -18,8 +18,8 @@ pub(super) struct Content {
 // and their dependencies. Whole-document reads without linked inputs can
 // share a lazy evaluation of the complete source.
 pub(super) struct Batch<'a> {
-  source: &'a Snapshot,
-  linked: Option<FormulaResults>,
+  pub(super) source: &'a Snapshot,
+  pub(super) linked: Option<FormulaResults>,
 }
 
 impl Batch<'_> {
@@ -61,9 +61,10 @@ pub(super) struct Values<'a> {
   pub remaining_events: usize,
 }
 
-struct Inputs<'a, 'b> {
-  values: &'b mut Values<'a>,
-  owner: Uuid,
+pub(super) struct Inputs<'a, 'b> {
+  pub(super) values: &'b mut Values<'a>,
+  pub(super) owner: Uuid,
+  pub(super) excerpt: Option<snippet::Bounds>,
 }
 
 impl Inputs<'_, '_> {
@@ -147,6 +148,7 @@ impl formula::Input for Inputs<'_, '_> {
       self.owner,
       key,
       spec,
+      self.excerpt,
     );
     self.values.path.pop();
     result
@@ -184,7 +186,7 @@ impl<'a> Values<'a> {
     }
   }
 
-  fn override_for(
+  pub(super) fn override_for(
     &self,
     _id: Uuid,
   ) -> Option<(NodeKey, &'a str)> {
@@ -210,6 +212,7 @@ impl<'a> Values<'a> {
       &mut Inputs {
         values: self,
         owner: id,
+        excerpt: None,
       },
     ))
   }

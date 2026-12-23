@@ -763,6 +763,26 @@ for (const source of ['=1+2', '1/0', 'cell_offset(0,0).number()', '🎨', '('.re
       session.free()
     }
   }
+  // Selecting a section inside a snippet must inherit the outer bounds,
+  // even when the selector and the nested reference are in other drafts.
+  for (const kind of ['snippet', 'index']) {
+    const snippet = { ...next(1), ref: { kind: 'snippet', document: id(2) } }
+    const session = new ReferenceSession(id(1), doc(snippet), [snippet])
+    try {
+      assert.deepEqual(session.step([]).needed, [id(2)])
+      const second = session.step([{ key: id(2), title: 'B', version: '1', body: doc(selected(2)) }])
+      assert.deepEqual(second.needed, [id(3)])
+      const body = doc({ type: 'paragraph', key: key(4),
+        children: [{ type: 'text', key: key(5), text: '本文C' }] },
+        { ...next(3), ref: { kind, document: id(4) } })
+      const end = session.step([{ key: id(3), title: 'C', version: '1', body }])
+      assert.deepEqual(end.needed, [])
+      assert.equal(end.results[snippet.key].issue, undefined)
+      assert.match(JSON.stringify(end.results[snippet.key]), /本文C/)
+    } finally {
+      session.free()
+    }
+  }
   for (const mixed of [false, true]) {
     const ref = next(1)
     for (const [child, shorten, fits] of [
