@@ -8,6 +8,7 @@
 
 | 知りたいこと | 調査資料 |
 | --- | --- |
+| YubiKey などの FIDO2 セキュリティキーをアカウント作成とログインに追加するには | [事前調査と推奨案](research/fido2/README.md) ・ [Rust と RSA 拒否の方針](research/fido2/rust.md) ・ [仮想認証器での確認と実機試験案](research/fido2/verification.md) |
 | 本文で式を使い、結果に名前を付けて再利用するには | [本体の操作と保存例](implement/body-functions.md) ・ [インライン・ブロックの違いと関数候補](research/v02-to-v03/body-functions.md) ・ [領域名と出力名](research/v02-to-v03/body-functions.md#names) ・ [構造化出力](research/v02-to-v03/body-functions.md#structure) ・ [実測と出典](research/v02-to-v03/body-functions-evidence.md) |
 | 文書参照の修正内容を確認し、再発時の調査を引き継ぐ | [修正8件の検証結果](implement/verification.md#v15-fixes) ・ [実サーバー試験](implement/verification.md#v15-reference-e2e) ・ [Fjall の表示待ち](research/v02-to-v03/audit-v15/repair/fjall-timing.md) ・ [再発時の手順と未決の仕様](research/v02-to-v03/handoff.md#次のスレッドで確認すること) |
 | 文書・関数・参照について、ここまでの実装状況と残りを知りたい | [6段階の実装状況](research/v02-to-v03/remaining.md#ここまでの実装状況) ・ [当初の計画と追加候補](research/v02-to-v03/remaining.md#当初の計画で残る機能) ・ [一括取得後の再検証](research/v02-to-v03/verification.md#文書の一括出力の実装後) |
