@@ -8,6 +8,7 @@
     "fido2:serve": "cargo run --locked -p sousarc-webauthn --example preflight",
     "fido2:lab": "npm run fido2:build && npm run fido2:serve",
     "fido2:test": "npm run fido2:build && node --test fido2/test.browser.ts",
+    "fido2:integration": "node tests/e2e/security-key-preview.ts",
     "build:wasm": "node scripts/build-wasm.mjs",
     "build": "node src/editor/toolbarConfig.ts && npm run build:wasm && tsc --noEmit && vite build --config bookSearch.vite.config.ts",
     "typecheck:test": "tsc -p tsconfig.test.json",

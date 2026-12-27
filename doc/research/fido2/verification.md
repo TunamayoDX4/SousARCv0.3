@@ -1,6 +1,8 @@
-# 現行版の試験結果と受入条件
+# 実装前の試験結果と受入条件
 
 [事前調査の結論](README.md) ・ [画面と処理](integration.md) ・ [鍵の検証](rust.md) ・ [製品差](security.md)
+
+このページの「現行版」は調査開始時の `14c4a7e` を指す。新しい画面とサーバーの試験結果は[実装方針と検証記録](implementation.md)、実機の手順は[操作ガイド](preflight.md)を参照。
 
 **確認できた範囲**　現行の「パスキー」で、常駐鍵の機能がない仮想 CTAP2 キーを用いた初回登録、ログイン、再認証、別のキーの追加、権威サーバー再起動後のログインが通った。外付け優先・ES256 だけを提示するブラウザー設定でも同じ操作が通った。
 
@@ -12,7 +14,7 @@
 
 | 実行内容 | 結果 | 何を確認したか |
 | --- | ---: | --- |
-| `cargo test --locked -p sousarc-auth --lib -- --include-ignored` | **55 / 55** | [パスキーの登録・認証・追加・復旧](../../../crates/auth/src/tests.rs#L793-L1042)、[UV のない登録の拒否](../../../crates/auth/src/tests.rs#L1821-L1881)、外部 API・OAuth 等を含む。通常時は54件成功と1件除外。専用 PostgreSQL で[除外対象](../../../crates/auth/src/oauth/management_tests.rs#L373-L380)を含めて再実行した。 |
+| `cargo test --locked -p sousarc-auth --lib -- --include-ignored` | **55 / 55** | [パスキーの登録・認証・追加・復旧](https://github.com/TunamayoDX4/SousARCv0.3/blob/14c4a7e83fbdaa2e508da6bbb94d8e3fc7728f75/crates/auth/src/tests.rs#L793-L1042)、[UV のない登録の拒否](https://github.com/TunamayoDX4/SousARCv0.3/blob/14c4a7e83fbdaa2e508da6bbb94d8e3fc7728f75/crates/auth/src/tests.rs#L1821-L1881)、外部 API・OAuth 等を含む。通常時は54件成功と1件除外。専用 PostgreSQL で[除外対象](../../../crates/auth/src/oauth/management_tests.rs#L373-L380)を含めて再実行した。 |
 | `node --test web/tests/auth-unit.test.ts` | **21 / 21** | [パスキーの JSON、バイナリ、拡張の変換](../../../web/tests/auth-unit.test.ts#L312-L393)、復旧フロー、ML-DSA の鍵ファイル等。 |
 | 下記の既存 E2E 4ファイルから選択した試験 | **14 / 14** | [メール配送の有無と復旧](../../../web/tests/e2e/email-delivery.spec.ts#L118-L190)、[手続きの再開](../../../web/tests/e2e/recovery-resume.spec.ts#L33-L115)、[通常のパスキー登録と再ログイン](../../../web/tests/e2e/ui.spec.ts#L120-L145)、[再認証して別方式を追加](../../../web/tests/e2e/options.spec.ts#L124-L150)。Fjall と PostgreSQL 各7件。 |
 
@@ -26,7 +28,7 @@ cargo xtask dev-build
 npm --prefix web run test:e2e -- email-delivery.spec.ts recovery-resume.spec.ts ui.spec.ts:120 options.spec.ts:124
 ```
 
-[SoftPasskey 用の試験補助](../../../crates/auth/src/tests.rs#L738-L790)は登録 JSON の `publicKeyAlgorithm` に `-7` を設定し、`authenticatorData` に仮の値を入れる。[既存の E2E 用認証器](../../../web/tests/e2e/auth-helpers.ts#L24-L32)は USB・CTAP2・常駐対応・UV 成功を仮定する。いずれも ES256 限定の証拠にはならない。上の件数に以下の追加観察は含めていない。
+[SoftPasskey 用の試験補助](https://github.com/TunamayoDX4/SousARCv0.3/blob/14c4a7e83fbdaa2e508da6bbb94d8e3fc7728f75/crates/auth/src/tests.rs#L738-L790)は登録 JSON の `publicKeyAlgorithm` に `-7` を設定し、`authenticatorData` に仮の値を入れる。[既存の E2E 用認証器](../../../web/tests/e2e/auth-helpers.ts#L24-L32)は USB・CTAP2・常駐対応・UV 成功を仮定する。いずれも ES256 限定の証拠にはならない。上の件数に以下の追加観察は含めていない。
 
 ## 追加確認 1　現行画面に外付けキーを接続
 
@@ -110,4 +112,4 @@ Orca Run `run_2d3a5da1617d`。5担当とも上記と同じ基点で、子 Worktr
 
 親側で各報告を原本と照合し、ブランチの確認を全77参照に拡大して上記試験を実施した。ライブラリは Context7 の検索結果を手掛かりとし、版に依存する判断はロックファイルと配布版ソース、標準と製品差は各ページの一次資料を優先した。
 
-[コードグラフ](../../../graphify-out/graph.json)では Graphify 0.9.61 の `query` と `explain` で既存シンボルを確認した。`passkeys()` が[認証候補](../../../crates/auth/src/challenges.rs#L242-L256)と[登録時の除外](../../../crates/auth/src/challenges.rs#L289-L300)に共用される関係、[`createPasskey` と `getPasskey` から `runPasskey` への呼び出し](../../../web/src/auth/passkey.ts#L113-L125)は `EXTRACTED`。`credentials_finish` と `ensure_flow_live` の関係は `INFERRED` であり、[ソースの呼び出し](../../../crates/auth/src/challenges.rs#L637-L650)で確認した。機種固有の YubiKey ノードは見当たらず、グラフの欠落から機能の有無を判断していない。記録された `c4c5aa94` から基点までの差分は文書・調査 CSV・共有グラフで、対象の認証ソースに差分はない。
+[コードグラフ](../../../graphify-out/graph.json)では Graphify 0.9.61 の `query` と `explain` で既存シンボルを確認した。`passkeys()` が[認証候補](https://github.com/TunamayoDX4/SousARCv0.3/blob/14c4a7e83fbdaa2e508da6bbb94d8e3fc7728f75/crates/auth/src/challenges.rs#L242-L256)と[登録時の除外](https://github.com/TunamayoDX4/SousARCv0.3/blob/14c4a7e83fbdaa2e508da6bbb94d8e3fc7728f75/crates/auth/src/challenges.rs#L289-L300)に共用される関係、[`createPasskey` と `getPasskey` から `runPasskey` への呼び出し](../../../web/src/auth/passkey.ts#L113-L125)は `EXTRACTED`。`credentials_finish` と `ensure_flow_live` の関係は `INFERRED` であり、[ソースの呼び出し](https://github.com/TunamayoDX4/SousARCv0.3/blob/14c4a7e83fbdaa2e508da6bbb94d8e3fc7728f75/crates/auth/src/challenges.rs#L637-L650)で確認した。機種固有の YubiKey ノードは見当たらず、グラフの欠落から機能の有無を判断していない。記録された `c4c5aa94` から基点までの差分は文書・調査 CSV・共有グラフで、対象の認証ソースに差分はない。

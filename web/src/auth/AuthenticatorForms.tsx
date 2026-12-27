@@ -1,17 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { AuthInputError, type Method } from './api.ts'
 import { generateKeyFile, importKeyFile, pinPattern } from './keyFile.ts'
+import { SecurityKeyError } from './securityKey.ts'
 
-export type Capabilities = { passkey: boolean; keyFile: boolean | null }
+export type Capabilities = { passkey: boolean; securityKey: boolean; keyFile: boolean | null }
 export type RunOperation = (operation: () => Promise<void>) => void
 
-type Authenticator = { method: 'webauthn' } | {
+// Both browser choices use the existing WebAuthn API. The key prompt stays local.
+type Choice = Method | 'security-key'
+type BrowserAuthenticator = {
+  method: 'webauthn'
+  securityKey?: { signal: AbortSignal; complete: () => void }
+}
+type Authenticator = BrowserAuthenticator | {
   method: 'ml-dsa-87'
   credentialId: string
   privateKey: CryptoKey
   pin: string
 }
-type NewAuthenticator = { method: 'webauthn' } | {
+type NewAuthenticator = BrowserAuthenticator | {
   method: 'ml-dsa-87'
   publicKey: string
   privateKey: CryptoKey
@@ -37,10 +44,47 @@ export function formFields(event: FormEvent<HTMLFormElement>) {
   return new FormData(event.currentTarget)
 }
 
+function useAuthenticatorMethod(capabilities: Capabilities) {
+  const [selection, setSelection] = useState<Choice>()
+  const method = selection ?? (!capabilities.passkey && capabilities.keyFile ? 'ml-dsa-87' : 'webauthn')
+  const available = method === 'security-key' ? capabilities.securityKey
+    : method === 'webauthn' ? capabilities.passkey : capabilities.keyFile === true
+  const active = useRef<AbortController | null>(null)
+  const [waiting, setWaiting] = useState(false)
+  useEffect(() => () => active.current?.abort(), [])
+
+  async function withBrowserKey(perform: (authenticator: BrowserAuthenticator) => Promise<void>) {
+    if (method !== 'security-key') return perform({ method: 'webauthn' })
+    const controller = new AbortController()
+    active.current = controller
+    setWaiting(true)
+    function complete() {
+      // Stop offering cancellation before the irreversible finish request.
+      if (active.current === controller) {
+        active.current = null
+        setWaiting(false)
+      }
+    }
+    try {
+      await perform({ method: 'webauthn', securityKey: { signal: controller.signal, complete } })
+    } catch (error) {
+      if (controller.signal.aborted) throw new SecurityKeyError('AbortError')
+      throw error
+    } finally {
+      complete()
+    }
+  }
+
+  const cancel = waiting && (
+    <button type="button" onClick={() => active.current?.abort()}>キーの操作を中止</button>
+  )
+  return { method, setSelection, available, withBrowserKey, cancel }
+}
+
 function Methods({ capabilities, method, setMethod }: {
   capabilities: Capabilities
-  method: Method
-  setMethod: (method: Method) => void
+  method: Choice
+  setMethod: (method: Choice) => void
 }) {
   return (
     <fieldset className="account-methods">
@@ -51,11 +95,21 @@ function Methods({ capabilities, method, setMethod }: {
         パスキー
       </label>
       <label>
+        <input type="radio" name="method" checked={method === 'security-key'}
+          disabled={!capabilities.securityKey} onChange={() => setMethod('security-key')} />
+        セキュリティキー（USB・NFC など）
+      </label>
+      {method === 'security-key' && (
+        <p>YubiKey などの FIDO2 キーを用意し、ブラウザーの案内に従ってキーに触れてください。
+          キーの PIN は OS またはブラウザーの確認画面でのみ入力します。</p>
+      )}
+      <label>
         <input type="radio" name="method" checked={method === 'ml-dsa-87'}
           disabled={capabilities.keyFile !== true} onChange={() => setMethod('ml-dsa-87')} />
         鍵ファイルと PIN（ML-DSA-87）
       </label>
       {!capabilities.passkey && <p>このブラウザではパスキーを使用できません。</p>}
+      {!capabilities.securityKey && <p>この環境ではセキュリティキーを使用できません。接続先とブラウザーを確認してください。</p>}
       {capabilities.keyFile === false && <p>このブラウザは ML-DSA-87 に対応していないため、鍵ファイルを使用できません。</p>}
       {capabilities.keyFile === null && <p role="status">鍵ファイルへの対応を確認しています。</p>}
     </fieldset>
@@ -83,17 +137,15 @@ export function AuthenticateForm({ capabilities, busy, run, submitLabel, login, 
   login: boolean
   authenticate: (authenticator: Authenticator, id: string) => Promise<void>
 }) {
-  const [selection, setSelection] = useState<Method>()
-  const method = selection ?? (!capabilities.passkey && capabilities.keyFile ? 'ml-dsa-87' : 'webauthn')
-  const available = method === 'webauthn' ? capabilities.passkey : capabilities.keyFile === true
+  const { method, setSelection, available, withBrowserKey, cancel } = useAuthenticatorMethod(capabilities)
 
   function submit(event: FormEvent<HTMLFormElement>) {
     const data = formFields(event)
     const id = String(data.get('id') ?? '')
     if (!available) return
     run(async () => {
-      if (method === 'webauthn') {
-        await authenticate({ method }, id)
+      if (method !== 'ml-dsa-87') {
+        await withBrowserKey(authenticator => authenticate(authenticator, id))
         return
       }
       const file = data.get('file')
@@ -119,6 +171,7 @@ export function AuthenticateForm({ capabilities, busy, run, submitLabel, login, 
         )}
         <p><button disabled={!available}>{submitLabel}</button></p>
       </fieldset>
+      {cancel}
     </form>
   )
 }
@@ -202,17 +255,15 @@ export function CreateAuthenticatorForm({ capabilities, busy, run, submitLabel, 
   create: (authenticator: NewAuthenticator) => Promise<void>
   children?: ReactNode
 }) {
-  const [selection, setSelection] = useState<Method>()
+  const { method, setSelection, available, withBrowserKey, cancel } = useAuthenticatorMethod(capabilities)
   const [pending, setPending] = useState<{ key: Awaited<ReturnType<typeof generateKeyFile>>; pin: string }>()
-  const method = selection ?? (!capabilities.passkey && capabilities.keyFile ? 'ml-dsa-87' : 'webauthn')
-  const available = method === 'webauthn' ? capabilities.passkey : capabilities.keyFile === true
 
   function submit(event: FormEvent<HTMLFormElement>) {
     const data = formFields(event)
     if (!available) return
     run(async () => {
-      if (method === 'webauthn') {
-        await create({ method })
+      if (method !== 'ml-dsa-87') {
+        await withBrowserKey(create)
         return
       }
       const pin = String(data.get('pin'))
@@ -241,8 +292,9 @@ export function CreateAuthenticatorForm({ capabilities, busy, run, submitLabel, 
         <Methods capabilities={capabilities} method={method} setMethod={setSelection} />
         {method === 'webauthn' && <p>登録したパスキーを使い、次回から端末のロック解除などで本人確認を行います。</p>}
         {method === 'ml-dsa-87' && <KeySecrets create />}
-        <p><button disabled={!available}>{method === 'webauthn' ? submitLabel : '鍵ファイルを作成'}</button></p>
+        <p><button disabled={!available}>{method === 'ml-dsa-87' ? '鍵ファイルを作成' : submitLabel}</button></p>
       </fieldset>
+      {cancel}
     </form>
   )
 }

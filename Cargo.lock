@@ -3874,6 +3874,7 @@ dependencies = [
  "sousarc-postgres",
  "sousarc-startup",
  "sousarc-store",
+ "sousarc-webauthn",
  "subtle",
  "tempfile",
  "tokio",

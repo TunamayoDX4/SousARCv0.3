@@ -741,6 +741,10 @@ fn registration_proof(
 ) -> Value {
   start.expect(200);
   assert_eq!(
+    start.json["publicKey"]["pubKeyCredParams"],
+    json!([{"type":"public-key","alg":-7}])
+  );
+  assert_eq!(
     start.json["publicKey"]["authenticatorSelection"]["userVerification"],
     "required"
   );
@@ -787,6 +791,54 @@ fn assertion_proof(
     .unwrap();
   proof["clientExtensionResults"] = extensions;
   json!({ "challenge_id": start.field("challenge_id"), "proof": { "method": "webauthn", "credential": proof } })
+}
+
+#[tokio::test]
+async fn rejected_key_does_not_reserve_indexes_or_block_a_fresh_attempt()
+ {
+  let mut harness = Harness::start().await;
+  let mut client = harness.browser();
+  let flow = harness
+    .register(&mut client, "key_test", "key@example.test")
+    .await;
+  let request =
+    json!({ "flow_id": flow, "method": "webauthn" });
+  let start =
+    client.post("/credentials/start", request.clone()).await;
+  let mut passkey =
+    WebauthnAuthenticator::new(SoftPasskey::new(true));
+  let mut proof = registration_proof(&mut passkey, &start);
+  let reported = &mut proof["proof"]["credential"]["response"]
+    ["publicKeyAlgorithm"];
+  *reported = json!(-257);
+  client
+    .post("/credentials/finish", proof.clone())
+    .await
+    .error(401, "invalid_proof");
+  for prefix in [
+    "auth/account/",
+    "auth/credential/",
+    "auth/public-key/",
+    "auth/session/",
+  ] {
+    assert!(
+      harness.store.scan(prefix).await.unwrap().is_empty()
+    );
+  }
+  proof["proof"]["credential"]["response"]["publicKeyAlgorithm"] =
+    json!(-7);
+  client
+    .post("/credentials/finish", proof)
+    .await
+    .error(409, "invalid_flow");
+  let fresh = client.post("/credentials/start", request).await;
+  client
+    .post(
+      "/credentials/finish",
+      registration_proof(&mut passkey, &fresh),
+    )
+    .await
+    .expect(201);
 }
 
 #[tokio::test]

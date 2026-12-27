@@ -2,7 +2,7 @@
 
 **実機での確認**　[専用画面での事前検証と本体の統合検証](preflight.md) ・ [実装方針と自動試験の記録](implementation.md)。以下の調査結果は実装前の基点のものです。
 
-2026年12月28日（JST）　対象は v0.3.0、基点は `14c4a7e83fbdaa2e508da6bbb94d8e3fc7728f75`。以下は実装前の提案であり、[現行の認証契約](../../implement/auth.md)は変更していない。
+2026年12月28日（JST）　対象は v0.3.0、基点は `14c4a7e83fbdaa2e508da6bbb94d8e3fc7728f75`。以下は実装前の調査記録。変更に伴い行番号が移動したコードは基点のリビジョンを参照する。ローカルでも `git show 14c4a7e:crates/auth/src/challenges.rs` などで読める。実装後は[認証 HTTP API 契約](../../implement/auth.md)を参照。
 
 **YubiKey などの外付けキーを使うために、既存の WebAuthn を拡張する。** アカウント作成とログインで「セキュリティキー（USB・NFC など）」を選べるようにし、追加時の再認証・新しいキーの登録・復旧時の再登録でも同じ選択肢を使う。ユーザーが選ぶ項目は3つになるが、サーバーへの認証方式は従来の2つで足りる。
 
@@ -18,7 +18,7 @@
 
 試験環境でブラウザーに外付け優先、登録候補は ES256 のみと指定しても、仮想 USB キーでの登録と、別の仮想 NFC キーの追加・再ログインが両 DB で成功した。サーバーの検証条件は現行のままである。[試験条件・観測値・実機で残る確認](verification.md)
 
-**実機の YubiKey での成功は未確認。** 現行画面には外付け専用の選択肢がなく、登録開始時には ES256 と RS256 の両方が提示された。現行版のままでは RSA を拒否する要件を満たさない。根拠は [方式の選択](../../../web/src/auth/AuthenticatorForms.tsx#L40-L58)、[登録開始](../../../crates/auth/src/challenges.rs#L289-L311)、[固定版の既定候補](https://docs.rs/webauthn-rs-proto/0.5.5/src/webauthn_rs_proto/cose.rs.html#43-56)。
+**実機の YubiKey での成功は未確認。** 現行画面には外付け専用の選択肢がなく、登録開始時には ES256 と RS256 の両方が提示された。現行版のままでは RSA を拒否する要件を満たさない。根拠は [方式の選択](https://github.com/TunamayoDX4/SousARCv0.3/blob/14c4a7e83fbdaa2e508da6bbb94d8e3fc7728f75/web/src/auth/AuthenticatorForms.tsx#L40-L58)、[登録開始](https://github.com/TunamayoDX4/SousARCv0.3/blob/14c4a7e83fbdaa2e508da6bbb94d8e3fc7728f75/crates/auth/src/challenges.rs#L289-L311)、[固定版の既定候補](https://docs.rs/webauthn-rs-proto/0.5.5/src/webauthn_rs_proto/cose.rs.html#43-56)。
 
 ## 採用を勧める条件
 

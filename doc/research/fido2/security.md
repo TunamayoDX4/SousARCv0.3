@@ -38,7 +38,7 @@ ECDSA は署名方式の名前で、強度の決定には曲線などの指定�
 2. **共通**　`clientDataJSON` の `type`（`webauthn.create` / `webauthn.get`）、challenge、Origin、`authenticatorData` の `rpIdHash`（期待する RP ID の SHA-256）、UP・UV を照合する。別サイトへの埋め込みは認めない。[配信時の CSP](../../../crates/content/src/main.rs#L51-L58) と HTTP の Origin・CSRF 検査を維持する。署名対象に含まれる `crossOrigin=true` や想定外の `topOrigin` も両経路で拒否する受入試験を置く。0.5.5 の [登録処理](https://docs.rs/webauthn-rs-core/0.5.5/src/webauthn_rs_core/core.rs.html#484-502)と[認証処理](https://docs.rs/webauthn-rs-core/0.5.5/src/webauthn_rs_core/core.rs.html#797-845)では明示的な検査範囲が異なるため、必要な条件は RP で補う。
 3. **登録**　`id`、`rawId` と検証結果の ID の一致、取り出した `credentialPublicKey` の許可条件、重複、登録先アカウントと処理の対応を確認する。`fmt=none` の登録応答には証明署名がない。所持確認を登録直後にも求める場合は、新しい challenge でその鍵による `get` を成功させてから有効化する追加設計が要る。現行の初回登録はその場でセッションを発行する。
 4. **認証**　アカウントに属する現役鍵 ID と、返された場合の `userHandle` を照合する。保存した許可鍵で `authenticatorData` の元バイト列に `SHA-256(clientDataJSON の元バイト列)` を連結したデータの署名を検証する。JSON を再構築して検証しない。[固定版での署名検証](https://docs.rs/webauthn-rs-core/0.5.5/src/webauthn_rs_core/core.rs.html#911-930)
-5. **保存の直前**　消費済み・期限切れ・世代不一致を除き、最新の保存値と照合して条件付きで確定する。失敗後は新しい challenge でやり直す。[SousARC の認証確定処理](../../../crates/auth/src/challenges.rs#L388-L475)
+5. **保存の直前**　消費済み・期限切れ・世代不一致を除き、最新の保存値と照合して条件付きで確定する。失敗後は新しい challenge でやり直す。[SousARC の認証確定処理](https://github.com/TunamayoDX4/SousARCv0.3/blob/14c4a7e83fbdaa2e508da6bbb94d8e3fc7728f75/crates/auth/src/challenges.rs#L388-L475)
 
 ### バックアップと署名カウンター
 
@@ -52,7 +52,7 @@ ECDSA は署名方式の名前で、強度の決定には曲線などの指定�
 
 規格上 BE は不変である。固定版の [`Passkey` は BE の昇格を許可](https://docs.rs/webauthn-rs/0.5.5/src/webauthn_rs/lib.rs.html#674-694)し、[core は BS を保存済みの BE と照合](https://docs.rs/webauthn-rs-core/0.5.5/src/webauthn_rs_core/core.rs.html#880-897)する。そのため `00 → 10` は通り得るが `00 → 11` は拒否される。今回の選択肢追加では両ビットを認可条件に使わない。将来、単一デバイス限定を設ける場合には、更新前に BE の不変性を確認し、既存鍵への影響も評価する。
 
-[署名カウンター](https://www.w3.org/TR/2026/REC-webauthn-3-20260825/#sctn-sign-counter)は新旧とも 0 なら判定材料がなく許容する。片方でも非ゼロなら新しい値が大きいときにだけ進める。[現行の明示的な拒否処理](../../../crates/auth/src/challenges.rs#L125-L151)を残す。異常は複製のほか、故障や並行応答の順序逆転でも生じ得るため、複製と断定したり勝手に全鍵を失効させたりしない。
+[署名カウンター](https://www.w3.org/TR/2026/REC-webauthn-3-20260825/#sctn-sign-counter)は新旧とも 0 なら判定材料がなく許容する。片方でも非ゼロなら新しい値が大きいときにだけ進める。[現行の明示的な拒否処理](https://github.com/TunamayoDX4/SousARCv0.3/blob/14c4a7e83fbdaa2e508da6bbb94d8e3fc7728f75/crates/auth/src/challenges.rs#L125-L151)を残す。異常は複製のほか、故障や並行応答の順序逆転でも生じ得るため、複製と断定したり勝手に全鍵を失効させたりしない。
 
 ## 外付けを選ぶことと機種の証明
 
