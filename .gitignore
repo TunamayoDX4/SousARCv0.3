@@ -9,6 +9,8 @@
 /web/dist/
 /web/.deploy.*/
 /web/src/generated/
+/web/fido2/generated/
+/web/fido2/dist/
 /web/test-results/
 /web/playwright-report/
 /web/*.tsbuildinfo

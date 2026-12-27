@@ -1,0 +1,28 @@
+[package]
+name = "sousarc-webauthn"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+sha2.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.129"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+base64 = "0.22"
+serde_json.workspace = true
+webauthn-rs = { version = "0.5", features = ["danger-credential-internals"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+axum.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs"] }
+uuid.workspace = true
+webauthn-authenticator-rs = { version = "0.5", features = ["softpasskey"] }

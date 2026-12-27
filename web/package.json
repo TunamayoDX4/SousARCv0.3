@@ -4,6 +4,10 @@
   "version": "0.3.0",
   "type": "module",
   "scripts": {
+    "fido2:build": "wasm-pack build ../crates/webauthn --dev --target web --out-dir ../../web/fido2/generated -- --locked && tsc -p fido2/tsconfig.json && vite build fido2",
+    "fido2:serve": "cargo run --locked -p sousarc-webauthn --example preflight",
+    "fido2:lab": "npm run fido2:build && npm run fido2:serve",
+    "fido2:test": "npm run fido2:build && node --test fido2/test.browser.ts",
     "build:wasm": "node scripts/build-wasm.mjs",
     "build": "node src/editor/toolbarConfig.ts && npm run build:wasm && tsc --noEmit && vite build --config bookSearch.vite.config.ts",
     "typecheck:test": "tsc -p tsconfig.test.json",

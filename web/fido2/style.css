@@ -1,0 +1,105 @@
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif;
+  background: #f5f7fa;
+  color: #17263d;
+  --teal: #006f66;
+  --muted: #51627a;
+}
+* { box-sizing: border-box; }
+body, h1, h2, p, ol { margin: 0; }
+button { color: inherit; font: inherit; background: transparent; border: 0; cursor: pointer; display: inline-flex; gap: .5rem; align-items: center; justify-content: center; }
+button:disabled { opacity: .48; cursor: default; }
+button:focus-visible, ol:focus-visible { outline: 3px solid #278ee7; outline-offset: 3px; }
+button, .hero { border-radius: 10px; }
+svg { flex: none; }
+.shell { width: min(1100px, 92vw); margin-inline: auto; }
+header { border-bottom: 1px solid #dce2eb; background: white; }
+.nav, .brand, .host { display: flex; align-items: center; }
+.nav { min-height: 66px; gap: 18px; }
+.brand { gap: 10px; font-size: 1.23rem; font-weight: 720; letter-spacing: -.03em; }
+.brand span { background: var(--teal); color: white; padding: 7px; display: flex; border-radius: 9px; }
+.nav-caption { padding-left: 18px; border-left: 1px solid #ccd5e1; font-size: .9rem; color: var(--muted); }
+.host { margin-left: auto; gap: 8px; font: 14px monospace; color: var(--muted); }
+.host::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #009380; }
+.intro { margin: clamp(26px, 5vh, 60px) 0 28px; }
+h1 { font-size: clamp(1.42rem, 3vw, 2rem); line-height: 1.4; }
+.intro p { color: var(--muted); margin-top: .55rem; font-size: .97rem; line-height: 1.8; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.11fr); gap: 24px; }
+.panel, .log { border-radius: 18px; box-shadow: 0 5px 18px #142a4e08; }
+.panel { padding: 20px 22px 12px; background: white; border: 1px solid #dce2eb; }
+.hero { background: linear-gradient(125deg,#d5f0ee,#eef7f7); display: flex; align-items: center; padding: 12px 12px 12px 4px; min-height: 143px; }
+.key-art { width: 41%; max-width: 204px; }
+.hero h2 { font-size: clamp(.96rem, 1.5vw, 1.14rem); margin: .25rem 0 .5rem; }
+.hero p { font-size: .84rem; color: #3a565e; }
+.label { font-size: .78rem; font-weight: 650; color: var(--teal); letter-spacing: .04em; }
+.steps { display: grid; gap: 23px; margin: 26px 7px 20px; }
+.steps div { display: flex; align-items: center; gap: 13px; position: relative; font-size: 1.04rem; font-weight: 650; }
+.steps div:first-child::after { position: absolute; content: ""; background: #d6e2e6; height: 23px; top: 32px; left: 15px; width: 2px; }
+.steps span { width: 32px; height: 32px; display: grid; border-radius: 50%; place-items: center; font-size: .96rem; }
+.active span { color: white; background: var(--teal); }
+.complete span { color: #006c60; background: #d6f6ea; }
+.next { color: #67758a; }
+.next span { color: #526079; background: #edf1f6; }
+.controls { margin: 0 6px; }
+.controls p { min-height: 3.25rem; font-size: .92rem; line-height: 1.65; color: var(--muted); }
+.controls .success { color: var(--teal); font-weight: 600; }
+.controls .error { color: #9a421c; }
+.controls button { width: 100%; min-height: 45px; font-weight: 640; }
+.controls .primary { background: var(--teal); color: white; min-height: 50px; gap: 14px; }
+.primary:hover:not(:disabled) { background: #005b54; }
+.primary svg { width: 21px; height: 21px; }
+.controls .cancel { color: #ab4d18; background: #fff6ed; border: 1px solid #d5a371; min-height: 50px; }
+.controls .reset { font-size: .87rem; color: var(--muted); margin-top: 5px; }
+.reset:hover:not(:disabled) { background: #f0f4f6; }
+
+.log { background: #132137; color: #eaf2fb; display: flex; flex-direction: column; min-height: 390px; }
+.log-head { padding: 20px 22px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid #2c3d56; }
+.log h2 { font-size: 1.05rem; display: flex; gap: 10px; align-items: center; }
+.log h2 span { color: #57dbbf; font: 700 23px monospace; }
+.tools { display: flex; gap: 9px; }
+.tools button { padding: 8px 11px; font-size: .83rem; color: #e1eafb; background: #1c2e48; border: 1px solid #40506a; border-radius: 7px; }
+.tools button:not(:disabled):hover { background: #28415f; }
+.tools svg { width: 15px; }
+.timeline { padding: 4px 22px 4px 39px; list-style: none; overflow: auto; flex: 1 1 0; min-height: 250px; scrollbar-color: #54637d transparent; }
+.timeline li { position: relative; padding: 15px 0; border-bottom: 1px solid #283950; font-size: .9rem; }
+.timeline li:last-child { border: 0; }
+.meta { gap: 12px; display: flex; align-items: center; font: .79rem ui-monospace, monospace; color: #abbed8; }
+.meta b { font: 600 .79rem sans-serif; color: #6de1ca; }
+.meta span { margin-left: auto; }
+.timeline li::before { content: ""; position: absolute; width: 7px; height: 7px; left: -18px; top: 20px; border-radius: 50%; background: #56d9b9; }
+li.waiting::before { background: #90b9ff; }
+li.waiting b { color: #90b9ff; }
+li.error::before, li.cancelled::before { background: #ffc17a; }
+li.error b, li.cancelled b { color: #ffc17a; }
+.timeline p { margin: 5px 0; line-height: 1.7; }
+.fields { display: flex; flex-wrap: wrap; gap: 5px 13px; color: #abc0dd; font-size: .8rem; overflow-wrap: anywhere; }
+.fields strong { font-weight: 500; color: #ddefff; }
+.log-footer { color: #bdcce2; padding: 14px 22px; border-top: 1px solid #2c3d56; line-height: 1.65; font-size: .79rem; }
+aside { margin: 24px 0 40px; padding: 0 4px; display: flex; gap: 11px; color: var(--muted); font-size: .86rem; line-height: 1.8; }
+aside svg { margin-top: 3px; }
+aside strong { color: #36465d; }
+aside p { margin-top: 3px; }
+@media (max-width: 900px) {
+  .shell { width: min(600px, 92vw); }
+  .workspace { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .log { height: 400px; }
+}
+@media (max-width: 530px) {
+  .nav { min-height: 58px; gap: 10px; }
+  .nav-caption { font-size: .78rem; padding-left: 10px; }
+  .host { font-size: .75rem; }
+  .intro { margin: 22px 0 18px; }
+  .intro p { font-size: .88rem; }
+  .panel { padding: 12px 12px 5px; }
+  .hero { min-height: 104px; }
+  .hero p { font-size: .72rem; }
+  .key-art { width: 34%; }
+  .steps { margin: 20px 7px 16px; }
+  .controls p { margin-bottom: 6px; }
+  .log-head { padding: 14px; }
+  .tools { gap: 6px; }
+  .tools button { font-size: .77rem; padding: 8px; }
+  .timeline { padding-inline: 31px 15px; }
+  .meta { gap: 6px; font-size: .7rem; }
+  .log-footer { padding: 12px; }
+}

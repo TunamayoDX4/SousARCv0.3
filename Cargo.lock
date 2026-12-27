@@ -4214,6 +4214,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "sousarc-webauthn"
+version = "0.3.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tower",
+ "tower-http",
+ "uuid",
+ "wasm-bindgen",
+ "webauthn-authenticator-rs",
+ "webauthn-rs",
+]
+
+[[package]]
 name = "spin"
 version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
