@@ -1,6 +1,6 @@
 # SousARC v0.3 で FIDO2 セキュリティキーを使うための事前調査
 
-**実機での確認**　[専用画面での事前検証と本体の統合検証](preflight.md) ・ [実装方針と自動試験の記録](implementation.md)。以下の調査結果は実装前の基点のものです。
+**実機での確認**　YubiKey 5C NFC の事前検証は Chrome と Firefox の両方で合格しました。[実機の確認記録](implementation.md#実機の確認記録) ・ [事前検証と統合検証の操作手順](preflight.md) ・ [実装方針と自動試験の記録](implementation.md)
 
 2026年12月28日（JST）　対象は v0.3.0、基点は `14c4a7e83fbdaa2e508da6bbb94d8e3fc7728f75`。以下は実装前の調査記録。変更に伴い行番号が移動したコードは基点のリビジョンを参照する。ローカルでも `git show 14c4a7e:crates/auth/src/challenges.rs` などで読める。実装後は[認証 HTTP API 契約](../../implement/auth.md)を参照。
 
