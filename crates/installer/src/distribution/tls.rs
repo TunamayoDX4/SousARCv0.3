@@ -27,7 +27,7 @@ fn inspect(
 }
 
 #[derive(Args, Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TlsOptions {
+pub struct TlsOptions {
   /// Internal mTLS for a two-service deployment (default: existing).
   #[arg(long, value_enum, conflicts_with = "debug")]
   pub internal_tls: Option<Certificates>,

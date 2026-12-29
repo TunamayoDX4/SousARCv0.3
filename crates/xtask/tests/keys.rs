@@ -171,7 +171,12 @@ fn internal_tls_rejects_partial_sets_custom_paths_and_wrong_targets()
       fs::read_to_string(c.config()).unwrap(),
       invalid
     );
-    assert!(!p.root().join("compiled").exists());
+    // Compilation precedes configuration, but issuance must wait for validation.
+    assert!(p.root().join("compiled").is_file());
+    assert!(!p.root().join("issued").exists());
+    assert!(
+      !a.executable().exists() && !c.executable().exists()
+    );
   }
   fs::write(c.config(), initial).unwrap();
   // The simulated OpenSSL emits invalid material. Nothing can be published.
@@ -414,7 +419,9 @@ fn https_preflight_protects_operator_files_and_rejects_custom_paths()
   }
   symlink("missing", c.tls().join("web.pem")).unwrap();
   p.fail(&both);
-  assert!(!p.root().join("compiled").exists());
+  // Compilation precedes configuration, but issuance must wait for validation.
+  assert!(p.root().join("compiled").is_file());
+  assert!(!p.root().join("issued").exists());
   assert!(c.tls().join("web.pem").is_symlink());
   assert!(!a.tls().exists() && !c.executable().exists());
 }
@@ -480,8 +487,11 @@ fn https_only_needs_a_known_public_dns_name_and_content() {
     p.fail(&standalone(name));
   }
   assert!(!root.exists());
-  assert!(!p.root().join("compiled").exists());
+  // Compilation precedes configuration, but issuance must wait for validation.
+  assert!(p.root().join("compiled").is_file());
+  assert!(!p.root().join("issued").exists());
   p.fail(&standalone("books.example"));
+  assert!(p.root().join("issued").exists());
   assert!(!Layout::new(&root, Role::Content).config().exists());
   real_issuer(&p);
   p.ok(&standalone("books.example"));

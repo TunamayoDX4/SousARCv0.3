@@ -1,11 +1,11 @@
 //! One deployment path shared by the CLI, both interactive menus and preview.
-mod bundle;
+pub mod bundle;
 mod inspect;
 mod plan;
 mod tls;
 mod transaction;
 
-use crate::{build, compile, permissions::Policy};
+use crate::{permissions::Policy, staging};
 use crate::{
   settings::{self, Decision, Revision},
   tui::Flow,
@@ -18,29 +18,30 @@ pub(crate) use inspect::Installed;
 use inspect::installed;
 #[cfg(target_os = "linux")]
 use inspect::managed;
-use plan::{Selection, stage_installation};
+pub use plan::Selection;
+use plan::stage_installation;
 use sousarc_layout::{
-  BuildInfo, DEFAULT_ROOT, Layout, Mode, Role, absolute_root,
-  signature,
+  BuildInfo, Layout, Mode, Role, absolute_root, signature,
 };
 use std::{
   fs::{self, File},
   path::{Path, PathBuf},
 };
-pub(crate) use tls::{TlsOptions, issue_internal};
+pub use tls::TlsOptions;
+pub(crate) use tls::issue_internal;
 use transaction::{Entry, Scratch};
 
 #[derive(
   Clone, Copy, Debug, Eq, PartialEq, Hash, ValueEnum,
 )]
-pub(crate) enum Target {
+pub enum Target {
   All,
   Authority,
   Content,
 }
 
 impl Target {
-  pub(crate) fn roles(self) -> &'static [Role] {
+  pub fn roles(self) -> &'static [Role] {
     match self {
       Self::All => &Role::ALL,
       Self::Authority => &[Role::Authority],
@@ -48,7 +49,7 @@ impl Target {
     }
   }
 
-  pub(crate) fn label(self) -> &'static str {
+  pub fn label(self) -> &'static str {
     match self {
       Self::All => "all",
       Self::Authority => "authority",
@@ -60,7 +61,7 @@ impl Target {
 #[derive(
   Clone, Copy, Debug, Eq, PartialEq, Hash, ValueEnum,
 )]
-pub(crate) enum Component {
+pub enum Component {
   All,
   Authority,
   Content,
@@ -69,7 +70,7 @@ pub(crate) enum Component {
 }
 
 impl Component {
-  pub(crate) fn label(self) -> &'static str {
+  pub fn label(self) -> &'static str {
     match self {
       Self::All => "all",
       Self::Authority => "authority",
@@ -81,14 +82,14 @@ impl Component {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Operation<'a> {
-  Install { debug: bool, tls: &'a TlsOptions },
+pub enum Operation<'a> {
+  Install { tls: &'a TlsOptions },
   Update,
 }
 
 #[derive(Debug, Args)]
-pub(crate) struct Options {
-  /// Deploy both by default. Update only installed roles by default.
+pub struct Options {
+  /// Default to the supplied services, restricted to installed services on update.
   #[arg(value_enum)]
   pub target: Option<Target>,
   /// Deployment root. Only root can apply a prepared bundle to /.
@@ -97,13 +98,13 @@ pub(crate) struct Options {
   /// Force release. Updates preserve each previous profile by default.
   #[arg(long, conflicts_with = "from")]
   pub release: bool,
-  /// Review service settings in the TUI before building or installing.
+  /// Review service settings in the TUI before installing.
   #[arg(long)]
   pub interactive: bool,
-  /// Apply a prepared bundle to / without invoking build tools.
+  /// Apply an extracted payload directory without invoking build tools.
   #[arg(long, value_name = "DIR")]
   pub from: Option<PathBuf>,
-  /// Check the bundle index against the SHA-256 printed by prepare.
+  /// Check the bundle index against the index SHA-256 printed at packaging.
   #[arg(long, value_name = "HEX", requires = "from")]
   pub sha256: Option<String>,
 }
@@ -162,86 +163,16 @@ fn report(component: &str, info: &BuildInfo) {
   );
 }
 
-pub(crate) fn prepare(
-  workspace: &Path,
-  out: &Path,
-  target: Target,
-  release: bool,
-) -> Result<()> {
-  let out = absolute_root(out)?;
-  ensure!(out.parent().is_some(), "準備先に / は使えません。");
-  check_destination(workspace, &out)?;
-  crate::check_absent(&out)?;
-  let parent = crate::parent(&out);
-  fs::create_dir_all(parent)?;
-  let stage = build::stage_in(parent)?;
-  let roles = target.roles();
-  let servers: Vec<_> =
-    roles.iter().map(|&role| (role, release)).collect();
-  let plan = compile::Plan {
-    command: "prepare",
-    target: target.label(),
-    mode: Mode::System,
-    roles: &servers,
-    web: roles.contains(&Role::Content).then_some(release),
-  };
-  compile::stage(
-    workspace,
-    stage.path(),
-    Path::new("/"),
-    &plan,
-  )?;
-  let digest = bundle::write(stage.path(), roles)?;
-  crate::check_absent(&out)?;
-  fs::rename(stage.path(), &out)?;
-  println!(
-    "システム用の準備物  {}\nSHA-256  {digest}\n管理者は信頼できる xtask で deploy または update --dest / --from DIR --sha256 HEX を実行してください。",
-    out.display()
-  );
-  Ok(())
-}
-
 fn scratch(system: bool) -> Result<Scratch> {
   if system {
     #[cfg(target_os = "linux")]
-    return Ok(Scratch(build::stage_in(Path::new(
+    return Ok(Scratch(staging::stage_in(Path::new(
       "/var/tmp",
     ))?));
     #[cfg(not(target_os = "linux"))]
     bail!("システムルートへの配置は Linux に対応しています。");
   }
-  Ok(Scratch(build::stage_in(&std::env::temp_dir())?))
-}
-
-fn check_destination(
-  workspace: &Path,
-  root: &Path,
-) -> Result<()> {
-  ensure!(
-    root != workspace && !workspace.starts_with(root),
-    "ワークスペースの上書きはできません。"
-  );
-  compile::outside_build_output(root)?;
-  let target = build::target_base(workspace)?;
-  ensure!(
-    !root.starts_with(&target) && !target.starts_with(root),
-    "ビルド作業領域と配置先が重複しています {}",
-    target.display()
-  );
-  for relative in [
-    build::ISOLATED_TARGET,
-    "web",
-    "crates",
-    ".git",
-    "graphify-out",
-  ] {
-    ensure!(
-      !root.starts_with(workspace.join(relative)),
-      "ソースやビルド作業領域は配置先に指定できません {}",
-      root.display()
-    );
-  }
-  Ok(())
+  Ok(Scratch(staging::stage_in(&std::env::temp_dir())?))
 }
 
 pub(crate) fn with_settings_lock(
@@ -333,7 +264,7 @@ impl Drop for Destination {
   }
 }
 
-pub(crate) struct Pending {
+pub struct Pending {
   dest: Destination,
   stage: Scratch,
   roles: Vec<Role>,
@@ -346,7 +277,7 @@ pub(crate) struct Pending {
 
 impl Pending {
   #[cfg(target_os = "linux")]
-  pub(crate) fn save_previous(&self, dir: &Path) -> Result<()> {
+  pub fn save_previous(&self, dir: &Path) -> Result<()> {
     for &role in &self.roles {
       for item in managed(role) {
         let file = self.dest.root.join(&item);
@@ -356,7 +287,7 @@ impl Pending {
     Ok(())
   }
 
-  pub(crate) fn install(
+  pub fn install(
     self,
     check: impl FnOnce() -> Result<()>,
   ) -> Result<()> {
@@ -412,37 +343,150 @@ impl Pending {
   }
 }
 
-pub(crate) fn develop(
-  workspace: &Path,
-  dest: Option<&Path>,
-  component: Component,
-  release: bool,
-) -> Result<()> {
-  let root = dest
-    .map(Path::to_owned)
-    .unwrap_or_else(|| workspace.join(DEFAULT_ROOT));
-  let root = absolute_root(&root)?;
+/// A snapshot for an update built on this host. The build receives only
+/// the selection. Configuration and the installed revision stay here.
+pub struct SourcePlan {
+  pub selection: Selection,
+  previous: Option<(Installed, Vec<settings::Source>)>,
+}
+
+impl SourcePlan {
+  pub fn development(
+    component: Component,
+    release: bool,
+  ) -> Self {
+    Self {
+      selection: Selection::development(component, release),
+      previous: None,
+    }
+  }
+  pub fn install(target: Target, debug: bool) -> Self {
+    let mode = if debug {
+      Mode::Development
+    } else {
+      Mode::Deployment
+    };
+    Self {
+      selection: Selection::full(
+        "deploy",
+        mode,
+        target.roles().to_vec(),
+        &Installed::default(),
+        !debug,
+      ),
+      previous: None,
+    }
+  }
+
+  pub fn update(
+    dest: &Path,
+    target: Option<Target>,
+    release: bool,
+    interactive: bool,
+    preview: bool,
+  ) -> Result<Self> {
+    let root = absolute_root(dest)?;
+    ensure!(
+      root.parent().is_some(),
+      "/ には準備物が必要です。"
+    );
+    let _guard = Destination::read_lock(&root)?;
+    let found = installed(&root, true)?;
+    let roles = target
+      .map(|t| t.roles().to_vec())
+      .unwrap_or_else(|| found.roles.keys().copied().collect());
+    ensure!(
+      !roles.is_empty()
+        && roles.iter().all(|r| found.roles.contains_key(r)),
+      "更新可能な配備がありません。"
+    );
+    let mode = found.roles[&roles[0]].build.mode;
+    if preview {
+      ensure!(
+        mode == Mode::Development && roles == Role::ALL,
+        "両サーバーが揃った開発用ルートを指定してください。"
+      );
+    }
+    let sources = roles
+      .iter()
+      .map(|&role| settings::Source::at_root(&root, role))
+      .collect::<Result<Vec<_>>>()?;
+    if !preview && !interactive {
+      settings::deployment(
+        &root, &roles, false, "", &mut None,
+      )?;
+    }
+    Ok(Self {
+      selection: Selection::full(
+        if preview { "preview" } else { "update" },
+        mode,
+        roles,
+        &found,
+        release,
+      ),
+      previous: Some((found, sources)),
+    })
+  }
+  fn recheck(&self, current: &Installed) -> Result<()> {
+    if let Some((old, sources)) = &self.previous {
+      ensure!(
+        old == current,
+        "ビルド中に配置が変更されました。"
+      );
+      for source in sources {
+        source.check_current()?;
+      }
+    }
+    Ok(())
+  }
+}
+
+/// Keep a temporary package alive across interactive retries.
+pub struct LocalPayload {
+  pub dir: tempfile::TempDir,
+  pub digest: String,
+  pub plan: SourcePlan,
+}
+
+/// Partial dev builds and preview publish through the same verified import.
+pub fn stage_local(
+  root: &Path,
+  payload: LocalPayload,
+) -> Result<Pending> {
+  let root = absolute_root(root)?;
   ensure!(
     root.parent().is_some(),
     "開発ビルドに / は使用できません。"
   );
-  check_destination(workspace, &root)?;
-  let dest = Destination::open(root, true)?;
-  let found = installed(&dest.root, false)?;
-  let selection = Selection::development(component, release);
-  let pending = stage_installation(
-    Some(workspace),
+  staging::outside_build_output(&root)?;
+  let stage = scratch(false)?;
+  let contents = bundle::import(
+    payload.dir.path(),
+    stage.path(),
+    Some(&payload.digest),
+  )?;
+  let selection = &payload.plan.selection;
+  ensure!(
+    contents.mode == Mode::Development
+      && contents.servers == selection.servers
+      && contents.web == selection.web,
+    "開発用成果物が一致しません。"
+  );
+  let preview = payload.plan.previous.is_some();
+  let dest = Destination::open(root, !preview)?;
+  let found = installed(&dest.root, preview)?;
+  payload.plan.recheck(&found)?;
+  stage_installation(
     dest,
     found,
-    selection,
-    scratch(false)?,
+    payload.plan.selection,
+    stage,
     None,
-  )?;
-  pending.install(|| Ok(()))
+  )
 }
 
 pub(crate) fn deploy(
-  workspace: &Path,
+  source: &Path,
   options: &Options,
   operation: Operation<'_>,
   submission: &mut crate::Submission,
@@ -450,45 +494,49 @@ pub(crate) fn deploy(
   let update = operation == Operation::Update;
   let root = absolute_root(&options.dest)?;
   let system = root.parent().is_none();
+  let input = absolute_root(source)?;
   if system {
     #[cfg(target_os = "linux")]
-    {
-      ensure!(
-        nix::unistd::geteuid().is_root(),
-        "/ への配備・更新には root 権限が必要です。"
-      );
-      ensure!(
-        options.from.is_some(),
-        "/ への配備には prepare の成果物を --from DIR で指定してください。"
-      );
-    }
+    ensure!(
+      nix::unistd::geteuid().is_root(),
+      "/ への配備・更新には root 権限が必要です。"
+    );
     #[cfg(not(target_os = "linux"))]
     bail!("システムルートへの配置は Linux に対応しています。");
   } else {
+    staging::outside_build_output(&root)?;
     ensure!(
-      options.from.is_none(),
-      "--from は / への配備専用です。"
+      !input.starts_with(&root) && !root.starts_with(&input),
+      "準備物と配備先が重複しています。"
     );
-    check_destination(workspace, &root)?;
   }
-  // Do not create the destination, its ancestors or a lock file when
-  // the user backs out. Recheck our snapshot under the publication lock.
+  let stage = scratch(system)?;
+  let expected = submission
+    .local
+    .as_ref()
+    .map(|p| p.digest.as_str())
+    .or(options.sha256.as_deref());
+  let supplied =
+    bundle::import(&input, stage.path(), expected)?;
+  ensure!(
+    (supplied.mode == Mode::System) == system,
+    "システム用の準備物は / 専用です。通常用は専用ディレクトリに配備してください。"
+  );
+  ensure!(
+    submission
+      .digest
+      .as_ref()
+      .is_none_or(|d| *d == supplied.digest),
+    "確認後に準備物が変更されました。"
+  );
+  submission.digest = Some(supplied.digest.clone());
   let read = Destination::read_lock(&root)?;
   let found = installed(&root, true)?;
-  let stage = scratch(system)?;
-  let supplied = if let Some(source) = &options.from {
-    let input = absolute_root(source)?;
-    Some(bundle::import(
-      &input,
-      stage.path(),
-      options.sha256.as_deref(),
-    )?)
-  } else {
-    None
-  };
-  let mut selection = Selection::deployment(
-    options, operation, &found, supplied,
-  )?;
+  if let Some(local) = &submission.local {
+    local.plan.recheck(&found)?;
+  }
+  let mut selection =
+    Selection::deployment(options, update, &found, &supplied)?;
   ensure!(
     found
       .roles
@@ -497,6 +545,11 @@ pub(crate) fn deploy(
     "開発用と本番用を同じ配備先に混在できません。"
   );
   if let Operation::Install { tls, .. } = operation {
+    ensure!(
+      selection.mode != Mode::Development
+        || *tls == TlsOptions::default(),
+      "開発用の証明書設定は変更できません。"
+    );
     tls.check_target(&selection.roles)?;
   }
   let mut title = if update {
@@ -505,16 +558,6 @@ pub(crate) fn deploy(
     String::from("新規展開")
   };
   for &(role, release) in &selection.servers {
-    let release = if system {
-      BuildInfo::read(
-        &Layout::new(stage.path(), role).build_info(),
-        role,
-      )?
-      .build
-      .release
-    } else {
-      release
-    };
     title.push_str(&format!(
       "  {} ({})",
       role.name(),
@@ -552,7 +595,8 @@ pub(crate) fn deploy(
   if options.interactive {
     submission.installed = Some(found.clone());
   }
-  if let Operation::Install { debug: false, tls } = operation
+  if let Operation::Install { tls, .. } = operation
+    && selection.mode != Mode::Development
     && selection.roles.contains(&Role::Content)
   {
     let choices = if options.interactive {
@@ -579,7 +623,6 @@ pub(crate) fn deploy(
   );
   let issued = !selection.tls.is_empty();
   let pending = stage_installation(
-    (!system).then_some(workspace),
     dest,
     found,
     selection,
@@ -597,38 +640,4 @@ pub(crate) fn deploy(
     );
   }
   Ok(Flow::Done)
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn prepare_preview(
-  workspace: &Path,
-  root: &Path,
-) -> Result<Pending> {
-  let root = absolute_root(root)?;
-  check_destination(workspace, &root)?;
-  let dest = Destination::open(root, false)?;
-  let found = installed(&dest.root, true)?;
-  ensure!(
-    found.roles.len() == 2
-      && found
-        .roles
-        .values()
-        .all(|info| info.build.mode == Mode::Development),
-    "両サーバーが揃った開発用ルートを指定してください。"
-  );
-  let selection = Selection::full(
-    "preview",
-    Mode::Development,
-    Role::ALL.to_vec(),
-    &found,
-    false,
-  );
-  stage_installation(
-    Some(workspace),
-    dest,
-    found,
-    selection,
-    scratch(false)?,
-    None,
-  )
 }

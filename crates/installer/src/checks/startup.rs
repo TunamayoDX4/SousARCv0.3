@@ -66,7 +66,7 @@ pub(super) fn run(dest: &Path) -> Result<Report> {
 // Preview already holds the workspace lock and has read both service
 // settings. Do not reopen the deployment or take a second distribution lock.
 #[cfg(target_os = "linux")]
-pub(crate) fn preview_preflight(
+pub fn preview_preflight(
   root: &Path,
   authority: Inspection,
   content: Inspection,

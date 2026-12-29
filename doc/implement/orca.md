@@ -1,5 +1,19 @@
 # Orca Run 台帳
 
+<a id="installer"></a>
+## インストーラと更新処理の分離（2026年12月30日）
+
+Run `run_c733445e4a53`。親が `17f5876` からクレートを分割し、[受け渡し仕様](installer.md)と依存関係を確定した `2a0c78a23efd258b2ad2debe6eeb6eb9806e0d5a` を4件共通の基点にした。全 Dispatch の起動記録で指定値・実効値ともに agent は `codex`、model と effort は `null`。具体的なモデル名と推論強度は起動記録から特定できない。各子の `input_accepted` と完了報告、差分を照合した。
+
+| 担当 | Task ／ Dispatch | 子作業ツリー | 子コミット → 取込コミット | 受入結果 |
+| --- | --- | --- | --- | --- |
+| アーカイブ | `task_15e39c00f26b` ／ `ctx_1f6b6e5e2bab` | `sai-archive-c733` | `5e18217eaed4db16871e638b1d62bf1508a0c8e8` → `204db09824fbf688b3d910ac9799a2a6eda522a4` | Release のツールと指定対象を梱包。既存出力とリンクの拒否を確認 |
+| 索引と検証 | `task_9769597fc3c3` ／ `ctx_d330b896cc03` | `sai-bundle-c733` | `ffcd481f19fd4a819419672bbfd0299a423afa4a` → `cbcc8b087aa8ac1190700350189a1a681d9cd080` | v1 互換と v2 取込。異種環境、不正パス、欠損、改変の拒否を確認 |
+| 共通 TUI | `task_650f838bdbc5` ／ `ctx_8c801761ac34` | `sai-menu-c733` | `270efabcee78eade740405fc8677869536a978fc` → `732617591ad227471a43e6000a9584efb427888d` | 作成、同梱物の選択、更新を統合。親がローカル新規展開のビルドと配備先入力を分離 |
+| 隔離試験 | `task_85310259d6c7` ／ `ctx_9afed93e0078` | `sai-smoke-c733` | `acf5c8b5eb953e79e95d37596dd598cfc3504a26` → `4ec28f66a65818377c31449266d2e10eb1089549` | 4 GiB 制限下で実行。親が別ビルドからの更新と旧版・新版の検査用ファイルの分離を追加 |
+
+親は `dc1e47d` で共通の配備・更新経路を統合した。`f7cf0a1` の配布物と `ab8b936` の試験手順で[受入試験](verification.md#installer)を完了した。
+
 <a id="fido2-review"></a>
 ## FIDO2 物理セキュリティキーの統合前レビュー（2026年12月29日）
 

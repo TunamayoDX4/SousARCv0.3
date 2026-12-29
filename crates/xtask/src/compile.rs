@@ -1,12 +1,14 @@
 mod artifacts;
 mod output;
 mod provenance;
-mod request;
+
 mod standalone;
 
-pub(crate) use output::outside_build_output;
-pub(crate) use request::{BuildArgs, Resource};
-pub(crate) use standalone::standalone;
+pub(crate) use output::{check_location, outside_build_output};
+pub(crate) use sousarc_installer::request::{
+  BuildArgs, Resource,
+};
+pub(crate) use standalone::{build_installer, standalone};
 
 use crate::build::{check_dist, copy_tree};
 use anyhow::{Context, Result, ensure};
@@ -26,13 +28,11 @@ pub(crate) struct Plan<'a> {
 pub(crate) fn stage(
   workspace: &Path,
   stage: &Path,
-  destination: &Path,
   plan: &Plan<'_>,
 ) -> Result<()> {
   stage_with(
     workspace,
     stage,
-    destination,
     plan,
     crate::cargo,
     crate::build::web,
@@ -42,7 +42,6 @@ pub(crate) fn stage(
 fn stage_with(
   workspace: &Path,
   stage: &Path,
-  destination: &Path,
   plan: &Plan<'_>,
   cargo: impl Fn() -> Command,
   web: impl Fn(&Path, bool) -> Result<TempDir>,
@@ -66,13 +65,8 @@ fn stage_with(
     let mut group = Vec::new();
     for &(role, role_release) in plan.roles {
       if role_release == release {
-        let json = provenance.json(
-          plan,
-          destination,
-          role,
-          plan.target,
-          release,
-        )?;
+        let json =
+          provenance.json(plan, role, plan.target, release)?;
         group.push((role, json));
       }
     }
@@ -108,13 +102,8 @@ fn stage_with(
   }
   if let Some(release) = plan.web {
     let layout = Layout::new(stage, Role::Content);
-    let json = provenance.json(
-      plan,
-      destination,
-      Role::Content,
-      "web",
-      release,
-    )?;
+    let json =
+      provenance.json(plan, Role::Content, "web", release)?;
     let built = web(&workspace, release)?;
     let dist = built.path().join("dist");
     check_dist(&dist)?;
@@ -126,4 +115,4 @@ fn stage_with(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

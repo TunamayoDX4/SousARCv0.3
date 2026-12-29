@@ -6,7 +6,7 @@ use std::{
   path::{Component, Path},
 };
 
-pub(crate) const HIDDEN: &str = "（非表示）";
+pub const HIDDEN: &str = "（非表示）";
 
 pub(crate) fn env_character(ch: char) -> bool {
   ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.')
@@ -118,7 +118,7 @@ pub(crate) fn label(value: &str) -> &str {
 
 // Absolute path resolution can collapse "scheme://" into "scheme:/".
 // Check components so this also handles normalized paths and skips drive prefixes.
-pub(crate) fn path(path: &Path) -> String {
+pub fn path(path: &Path) -> String {
   if path.components().any(|part| {
     matches!(part, Component::Normal(name) if name.to_string_lossy().ends_with(':'))
   }) {
@@ -128,7 +128,7 @@ pub(crate) fn path(path: &Path) -> String {
   }
 }
 
-pub(crate) fn config_error(
+pub fn config_error(
   error: StartupError,
   file: &Path,
 ) -> StartupError {

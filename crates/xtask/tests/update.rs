@@ -62,7 +62,7 @@ fn separate_roles_preserve_keys_state_and_profile_on_update() {
   let info = inspect(&a);
   assert!(info.build.release);
   assert_eq!(info.build.mode, Mode::Deployment);
-  assert_eq!(info.build.destination, root.to_str().unwrap());
+  assert_eq!(info.build.destination, ".");
   assert_eq!(info.build.target, "authority");
   assert!(a.images().is_dir());
   assert!(!c.executable().exists());
@@ -519,4 +519,103 @@ fn adding_debug_service_preserves_external_tls_and_adds_only_new_files()
   assert!(a.tls().join("authority.pem").is_file());
   assert!(c.tls().join("web.pem").is_file());
   p.ok(&["verify", "--dest", "external"]);
+}
+
+#[test]
+fn local_update_detects_edits_during_compilation() {
+  let p = Project::new();
+  p.ok(&["deploy", "authority", "--dest", "app"]);
+  let a = Layout::new(p.root().join("app"), Role::Authority);
+  let original = fs::read(a.executable()).unwrap();
+  p.run(&["update", "--dest", "app"], "edit-config", false);
+  assert_eq!(original, fs::read(a.executable()).unwrap());
+  assert!(
+    fs::read_to_string(a.config())
+      .unwrap()
+      .ends_with("# concurrent edit\n")
+  );
+  p.ok(&["verify", "--dest", "app"]);
+}
+
+#[test]
+fn extracted_archives_supply_offline_install_and_selective_update()
+ {
+  use flate2::read::GzDecoder;
+  let p = Project::new();
+  let offline = tempfile::tempdir().unwrap();
+  let root = offline.path();
+  for (version, target) in
+    [("old", "all"), ("new", "all"), ("partial", "authority")]
+  {
+    let out = format!("{version}.tar.gz");
+    p.run(&["installer", target, "--out", &out], version, true);
+    let archive = fs::File::open(p.root().join(out)).unwrap();
+    tar::Archive::new(GzDecoder::new(archive))
+      .unpack(root.join(version))
+      .unwrap();
+  }
+  let invoke = |args: &[&str], expect_success| {
+    let output = p
+      .command()
+      .current_dir(root)
+      .env("PATH", "/nonexistent")
+      .args(args)
+      .args(["--dest", "app"])
+      .output()
+      .unwrap();
+    assert_eq!(
+      output.status.success(),
+      expect_success,
+      "{args:?}: {}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+  };
+  let a = Layout::new(root.join("app"), Role::Authority);
+  let c = Layout::new(root.join("app"), Role::Content);
+  let old = "old/sousarc-installer/payload";
+  let new = "new/sousarc-installer/payload";
+  let partial = "partial/sousarc-installer/payload";
+  let digest = format!(
+    "{:x}",
+    Sha256::digest(
+      fs::read(root.join(new).join("sousarc-bundle.json"))
+        .unwrap()
+    )
+  );
+  invoke(&["update", "--from", old], false);
+  invoke(&["deploy", "authority", "--from", old], true);
+  let previous = fs::read(a.executable()).unwrap();
+  let key = a.keys().join("private/signature-priv.pem");
+  let original_key = fs::read(&key).unwrap();
+  let config = format!(
+    "{}\n# local settings\n",
+    fs::read_to_string(a.config()).unwrap()
+  );
+  fs::write(a.config(), &config).unwrap();
+  fs::write(a.db().join("marker"), "preserve").unwrap();
+  invoke(&["update", "all", "--from", new], false);
+  invoke(
+    &["update", "--from", old, "--sha256", &digest],
+    false,
+  );
+  assert_eq!(previous, fs::read(a.executable()).unwrap());
+  invoke(&["update", "--from", new, "--sha256", &digest], true);
+  assert!(!c.executable().exists());
+  let updated = fs::read(a.executable()).unwrap();
+  assert_ne!(previous, updated);
+  assert!(updated.starts_with(b"native:new:"));
+  invoke(&["deploy", "content", "--from", old], true);
+  let page = c.frontend().join("index.html");
+  invoke(&["update", "content", "--from", partial], false);
+  assert_eq!(fs::read_to_string(&page).unwrap(), "old");
+  invoke(&["update", "content", "--from", new], true);
+  assert_eq!(fs::read_to_string(&page).unwrap(), "new");
+  assert_eq!(updated, fs::read(a.executable()).unwrap());
+  assert_eq!(original_key, fs::read(key).unwrap());
+  assert_eq!(config, fs::read_to_string(a.config()).unwrap());
+  assert_eq!(
+    fs::read_to_string(a.db().join("marker")).unwrap(),
+    "preserve"
+  );
+  invoke(&["verify"], true);
 }

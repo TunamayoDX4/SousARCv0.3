@@ -31,8 +31,8 @@ const OUTPUTS: [&str; 9] = [
   "client.key",
 ];
 
-pub(crate) fn generate(dir: &Path) -> Result<()> {
-  crate::compile::outside_build_output(&std::path::absolute(
+pub fn generate(dir: &Path) -> Result<()> {
+  crate::staging::outside_build_output(&std::path::absolute(
     dir,
   )?)?;
   prepare(dir)?;
@@ -57,7 +57,7 @@ fn generate_files(
   for dest in destinations {
     check_absent(dest)?;
   }
-  let stage = crate::build::stage_in(dir)?;
+  let stage = crate::staging::stage_in(dir)?;
   generate(stage.path())?;
   for dest in destinations {
     fs::create_dir_all(crate::parent(dest))?;
@@ -323,19 +323,28 @@ pub(crate) fn restrict_stage(path: &Path) -> Result<()> {
       })
     })
     .context("No SID in whoami output")?;
-  crate::run(
+  icacls(
     Command::new("icacls.exe")
       .arg(path)
       .arg("/grant:r")
       .arg(format!("*{sid}:(OI)(CI)F")),
     "Grant certificate staging access to the current user",
   )?;
-  crate::run(
+  icacls(
     Command::new("icacls.exe")
       .arg(path)
       .arg("/inheritancelevel:r"),
     "Remove inherited permissions from certificate staging",
   )
+}
+
+#[cfg(windows)]
+fn icacls(command: &mut Command, step: &str) -> Result<()> {
+  let status = command
+    .status()
+    .with_context(|| format!("{step}: icacls.exe"))?;
+  ensure!(status.success(), "{step}: {status}");
+  Ok(())
 }
 
 fn openssl(

@@ -1,4 +1,5 @@
 use super::*;
+use clap::{Command, Subcommand};
 use ratatui::{
   Terminal,
   backend::TestBackend,
@@ -32,8 +33,253 @@ fn submit(menu: &mut Menu<'_>, text: &str) -> Option<Task> {
   press(menu, Enter).flatten()
 }
 
+fn prepare(m: &mut Menu<'_>, target: Target, debug: bool) {
+  let task = press(m, Enter).flatten().unwrap();
+  assert!(
+    matches!(task, Task::PrepareInstall { target:t, debug:d } if t==target && d==debug)
+  );
+  assert_eq!(m.finish(&task, Flow::Done), Flow::Back);
+  assert_eq!(m.page(), Page::Input(Field::Path(Job::Deploy)));
+}
+
 fn menu() -> Menu<'static> {
-  Menu::new(Path::new("source"))
+  let command =
+    Task::augment_subcommands(Command::new("xtask"))
+      .subcommand(Command::new("dev-build"))
+      .subcommand(Command::new("preview"));
+  Menu::new(Path::new("source"), false, command)
+}
+
+fn standalone() -> Menu<'static> {
+  let command = Command::new("sousarc-installer")
+    .subcommand(Command::new("deploy"))
+    .subcommand(Command::new("update"))
+    .subcommand(
+      Command::new("verify")
+        .arg(clap::Arg::new("dest").long("dest")),
+    );
+  Menu::new(Path::new("bin"), true, command)
+}
+
+#[test]
+fn installer_review_preserves_input_and_system_skips_debug()
+-> Result<()> {
+  let mut m = menu();
+  navigate(&mut m, &[Enter]);
+  assert!(screen(&m)?.contains("インストーラの作成"));
+  navigate(
+    &mut m,
+    &[Down, Enter, Enter, End, Enter, Down, Enter],
+  );
+  assert_eq!(
+    m.page(),
+    Page::Input(Field::Path(Job::Installer))
+  );
+  navigate(&mut m, &[Enter]);
+  assert!(m.error.is_some());
+  assert!(submit(&mut m, "配布 先.tar.gz").is_none());
+  assert_eq!(m.page(), Page::InstallerReview);
+  let review = screen(&m)?;
+  for text in ["通常", "content", "Debug", "配布先.tar.gz"]
+  {
+    assert!(review.contains(text), "{text}");
+  }
+  assert!(matches!(
+    press(&mut m, Enter),
+    Some(Some(Task::Installer(InstallerArgs {
+      target: Target::Content, debug: true, system: false, out
+    }))) if out == Path::new("配布 先.tar.gz")
+  ));
+  navigate(
+    &mut m,
+    &[Esc, Esc, Esc, Esc, Down, Enter, Home, Down, Enter],
+  );
+  assert_eq!(
+    m.page(),
+    Page::Input(Field::Path(Job::Installer))
+  );
+  navigate(&mut m, &[Enter]);
+  let review = screen(&m)?;
+  assert!(review.contains("システム"));
+  assert!(review.contains("Release"));
+  let task = press(&mut m, Enter).flatten().unwrap();
+  assert!(matches!(
+    &task,
+    Task::Installer(InstallerArgs {
+      target: Target::Authority, debug: false, system: true, out
+    }) if out == Path::new("配布 先.tar.gz")
+  ));
+  assert_eq!(m.finish(&task, Flow::Back), Flow::Back);
+  assert_eq!(m.page(), Page::InstallerReview);
+  assert_eq!(m.finish(&task, Flow::Done), Flow::Back);
+  assert_eq!(m.page(), Page::Complete(Job::Installer));
+  navigate(&mut m, &[Enter, Enter, Down, Enter, Enter, Enter]);
+  assert_eq!(m.page(), Page::Profile(Job::Installer));
+  assert!(m.inputs.is_empty());
+  assert_eq!(
+    m.choices.profile(Job::Installer),
+    Profile::Release
+  );
+  assert_eq!(m.target(Job::Installer), Target::All);
+  Ok(())
+}
+
+#[test]
+fn standalone_uses_adjacent_payload_for_every_target()
+-> Result<()> {
+  for (job, movement) in
+    [(Job::Deploy, Home), (Job::Update, End)]
+  {
+    for (steps, target) in [
+      (0, None),
+      (1, Some(Target::All)),
+      (2, Some(Target::Authority)),
+      (3, Some(Target::Content)),
+    ] {
+      let mut m = standalone();
+      let home = screen(&m)?;
+      assert!(home.contains("sousarc-installer"));
+      assert!(!home.contains("ビルド"));
+      navigate(&mut m, &[Enter]);
+      let delivery = screen(&m)?;
+      assert!(
+        delivery.contains("新規展開")
+          && delivery.contains("アップデート")
+      );
+      assert!(
+        !delivery.contains("コンパイル")
+          && !delivery.contains("インストーラの作成")
+      );
+      navigate(&mut m, &[movement, Enter]);
+      let dest = if steps == 0 { "/" } else { "root" };
+      assert!(submit(&mut m, dest).is_none());
+      assert_eq!(m.page(), Page::Targets(job));
+      assert!(screen(&m)?.contains("payload/"));
+      for _ in 0..steps {
+        navigate(&mut m, &[Down]);
+      }
+      navigate(&mut m, &[Esc, Enter]);
+      let task = press(&mut m, Enter).flatten().unwrap();
+      let options = match (&task, job) {
+        (
+          Task::Deploy {
+            options,
+            debug: false,
+            ..
+          },
+          Job::Deploy,
+        )
+        | (Task::Update(options), Job::Update) => options,
+        _ => panic!("unexpected task"),
+      };
+      assert_eq!(options.dest, Path::new(dest));
+      assert_eq!(options.target, target);
+      assert!(options.interactive && !options.release);
+      assert!(
+        options.from.is_none() && options.sha256.is_none()
+      );
+      assert_eq!(m.finish(&task, Flow::Done), Flow::Back);
+      assert_eq!(m.page(), Page::Complete(job));
+      navigate(&mut m, &[Enter, Enter]);
+      assert_eq!(screen(&m)?, delivery);
+      assert!(m.inputs.is_empty());
+    }
+  }
+  Ok(())
+}
+
+#[test]
+fn standalone_verify_and_help_follow_the_supplied_command()
+-> Result<()> {
+  let mut m = standalone();
+  navigate(&mut m, &[Down, Down, Enter, End]);
+  assert!(screen(&m)?.contains("配備物の署名検証"));
+  navigate(&mut m, &[Enter, Esc, Enter]);
+  let task = submit(&mut m, "root").unwrap();
+  assert!(
+    matches!(&task, Task::Verify { dest } if dest == Path::new("root"))
+  );
+  assert_eq!(m.finish(&task, Flow::Done), Flow::Back);
+  assert_eq!(m.page(), Page::Complete(Job::Signatures));
+  navigate(&mut m, &[Esc, End, Up, Enter]);
+  assert_eq!(m.page(), Page::Help);
+  assert!(m.help.contains("sousarc-installer verify"));
+  assert!(m.help.contains("--dest"));
+  for omitted in ["build", "preview", "--debug", "--system"] {
+    assert!(!m.help.contains(omitted));
+  }
+  navigate(&mut m, &[Esc]);
+  assert_eq!(m.page(), Page::Home);
+  Ok(())
+}
+
+#[test]
+fn xtask_can_use_a_payload_or_return_to_local_build() {
+  for (job, movement) in [(Job::Deploy, Up), (Job::Update, End)]
+  {
+    let mut m = menu();
+    navigate(&mut m, &[Enter, End, movement, Enter]);
+    if job == Job::Update {
+      submit(&mut m, "root");
+    }
+    assert_eq!(m.page(), Page::Source(job));
+    navigate(&mut m, &[Down, Enter]);
+    if job == Job::Deploy {
+      submit(&mut m, "root");
+    }
+    navigate(&mut m, &[Enter]);
+    assert!(m.error.is_some());
+    submit(&mut m, "unpacked/payload");
+    submit(&mut m, "digest");
+    assert_eq!(m.page(), Page::Targets(job));
+    navigate(&mut m, &[End]);
+    let task = press(&mut m, Enter).flatten().unwrap();
+    let options = match (task, job) {
+      (
+        Task::Deploy {
+          options,
+          debug: false,
+          ..
+        },
+        Job::Deploy,
+      )
+      | (Task::Update(options), Job::Update) => options,
+      _ => panic!("unexpected task"),
+    };
+    assert_eq!(
+      options.from.as_deref(),
+      Some(Path::new("unpacked/payload"))
+    );
+    assert_eq!(options.sha256.as_deref(), Some("digest"));
+    assert_eq!(options.target, Some(Target::Content));
+    navigate(&mut m, &[Esc, Esc, Esc]);
+    if job == Job::Deploy {
+      navigate(&mut m, &[Esc, Up, Enter, Down, Enter]);
+      prepare(&mut m, Target::All, true);
+    } else {
+      navigate(&mut m, &[Up]);
+    }
+    let task = press(&mut m, Enter).flatten().unwrap();
+    let options = match (task, job) {
+      (
+        Task::Deploy {
+          options,
+          debug: true,
+          ..
+        },
+        Job::Deploy,
+      ) => {
+        assert_eq!(options.target, Some(Target::All));
+        options
+      }
+      (Task::Update(options), Job::Update) => {
+        assert_eq!(options.target, None);
+        options
+      }
+      _ => panic!("unexpected task"),
+    };
+    assert!(options.from.is_none() && options.sha256.is_none());
+  }
 }
 
 fn screen(m: &Menu<'_>) -> Result<String> {
@@ -55,10 +301,10 @@ fn screen(m: &Menu<'_>) -> Result<String> {
 fn success_waits_for_enter_then_starts_a_fresh_menu()
 -> Result<()> {
   let mut m = menu();
-  navigate(&mut m, &[Enter, Down, Enter]);
-  submit(&mut m, "配備先");
-  navigate(&mut m, &[Down, Enter, Down]);
-  let task = press(&mut m, Enter).flatten().unwrap();
+  navigate(&mut m, &[Enter, Down, Down, Enter]);
+  navigate(&mut m, &[Enter, Down, Enter, Down]);
+  prepare(&mut m, Target::Authority, true);
+  let task = submit(&mut m, "配備先").unwrap();
   assert_eq!(m.finish(&task, Flow::Done), Flow::Back);
   assert_eq!(m.page(), Page::Complete(Job::Deploy));
 
@@ -95,11 +341,13 @@ fn success_waits_for_enter_then_starts_a_fresh_menu()
 fn back_and_cancel_do_not_report_success() {
   let mut m = menu();
   navigate(&mut m, &[Enter, End, Enter]);
-  let task = submit(&mut m, "root").unwrap();
+  submit(&mut m, "root");
+  let task = press(&mut m, Enter).flatten().unwrap();
   assert_eq!(m.finish(&task, Flow::Back), Flow::Back);
-  assert_eq!(m.page(), Page::Input(Field::Path(Job::Update)));
+  assert_eq!(m.page(), Page::Source(Job::Update));
   assert_eq!(m.path(Job::Update), Path::new("root"));
   assert_eq!(m.finish(&task, Flow::Cancel), Flow::Cancel);
+  navigate(&mut m, &[Esc]);
   assert_eq!(m.page(), Page::Input(Field::Path(Job::Update)));
 }
 
@@ -144,13 +392,15 @@ fn compilation_multiselect_profiles_and_history() {
 fn deploy_chooses_profile_and_target_update_uses_installed_metadata()
  {
   let mut m = menu();
-  navigate(&mut m, &[Enter, Down, Enter, Enter]);
-  assert!(m.error.is_some());
-  assert!(submit(&mut m, "配備 先").is_none());
+  navigate(&mut m, &[Enter, Down, Down, Enter, Enter]);
   navigate(&mut m, &[Enter]);
+  assert!(m.path(Job::Deploy).as_os_str().is_empty());
+  prepare(&mut m, Target::All, false);
+  navigate(&mut m, &[Enter]);
+  assert!(m.error.is_some());
   assert!(matches!(
-    press(&mut m, Enter),
-    Some(Some(Task::Deploy {
+    submit(&mut m, "配備 先"),
+    Some(Task::Deploy {
       tls: crate::distribution::TlsOptions {
         internal_tls: None,
         public_https: None,
@@ -162,9 +412,10 @@ fn deploy_chooses_profile_and_target_update_uses_installed_metadata()
         target: Some(Target::All),
         ..
       }
-    }))
+    })
   ));
-  navigate(&mut m, &[Esc, Down, Enter, End]);
+  navigate(&mut m, &[Esc, Esc, Down, Enter, End]);
+  prepare(&mut m, Target::Content, true);
   assert!(
     matches!(press(&mut m, Enter), Some(Some(Task::Deploy {
     tls: crate::distribution::TlsOptions { internal_tls: None, public_https: None, public_host: None }, debug: true, options: Options { interactive: true, target: Some(Target::Content), dest, .. }
@@ -172,10 +423,11 @@ fn deploy_chooses_profile_and_target_update_uses_installed_metadata()
   );
   let mut m = menu();
   navigate(&mut m, &[Enter, End, Enter]);
+  submit(&mut m, "root");
   assert!(
-    matches!(submit(&mut m, "root"), Some(Task::Update(Options {
+    matches!(press(&mut m, Enter), Some(Some(Task::Update(Options {
     interactive: true, target: None, release: false, dest, ..
-  })) if dest == Path::new("root"))
+  }))) if dest == Path::new("root"))
   );
 }
 
@@ -184,13 +436,20 @@ fn deploy_chooses_profile_and_target_update_uses_installed_metadata()
 fn system_install_uses_bundle_and_does_not_reuse_previous_choices()
  {
   let mut m = menu();
-  navigate(&mut m, &[Enter, Down, Enter]);
+  navigate(&mut m, &[Enter, Down, Down, Enter, Down, Enter]);
   submit(&mut m, "/");
   submit(&mut m, "bundle");
-  assert!(matches!(submit(&mut m, "hex"), Some(Task::Deploy {
+  submit(&mut m, "hex");
+  assert!(
+    matches!(press(&mut m, Enter).flatten(), Some(Task::Deploy {
     tls: crate::distribution::TlsOptions { internal_tls: None, public_https: None, public_host: None }, debug: false, options: Options { target: None, interactive: true, from: Some(dir), sha256: Some(digest), .. }
-  }) if dir == Path::new("bundle") && digest == "hex"));
-  navigate(&mut m, &[Esc, Esc, Char('p'), Enter, Enter]);
+  }) if dir == Path::new("bundle") && digest == "hex")
+  );
+  navigate(&mut m, &[Esc, Esc, Esc, Esc, Up, Enter, Enter]);
+  prepare(&mut m, Target::All, false);
+  navigate(&mut m, &[Enter]);
+  assert!(m.error.is_some());
+  navigate(&mut m, &[Char('p')]);
   assert!(matches!(
     press(&mut m, Enter),
     Some(Some(Task::Deploy {
@@ -304,6 +563,8 @@ fn help_includes_nested_arguments_and_handles_narrow_displays()
   }
   for flag in [
     "--out",
+    "installer",
+    "--system",
     "--internal-tls",
     "--public-https",
     "--public-host",
@@ -337,7 +598,8 @@ fn exit_follows_its_label_and_success_returns_home()
   assert!(screen(&m)?.contains("›ビルド・展開"));
   navigate(&mut m, &[Enter, Home, Enter]);
   assert_eq!(m.page(), Page::Input(Field::Path(Job::Update)));
-  let task = submit(&mut m, "sample-root").unwrap();
+  submit(&mut m, "sample-root");
+  let task = press(&mut m, Enter).flatten().unwrap();
   assert_eq!(m.finish(&task, Flow::Done), Flow::Back);
   m.choices.reverse_rows();
   navigate(&mut m, &[Enter]);
@@ -389,10 +651,12 @@ fn reordered_deploy_and_settings_keep_separate_values()
 -> Result<()> {
   let mut m = menu();
   m.choices.reverse_rows();
-  navigate(&mut m, &[Enter, Up, Enter]);
-  submit(&mut m, "sample-deploy");
+  navigate(&mut m, &[Enter, Up, Up, Enter]);
+  navigate(&mut m, &[Enter]);
   assert!(screen(&m)?.contains("›Release実展開"));
   navigate(&mut m, &[Home, Enter, Home]);
+  prepare(&mut m, Target::Content, true);
+  m.event(Event::Paste("sample-deploy".into()));
   assert!(matches!(
     press(&mut m, Enter),
     Some(Some(Task::Deploy {
@@ -408,7 +672,10 @@ fn reordered_deploy_and_settings_keep_separate_values()
       }
     }))
   ));
-  navigate(&mut m, &[Esc, Esc, Esc, Esc, Up, Enter, Enter]);
+  navigate(
+    &mut m,
+    &[Esc, Esc, Esc, Esc, Esc, Up, Enter, Enter],
+  );
   assert!(screen(&m)?.contains("›作成"));
   navigate(&mut m, &[Enter, Enter]);
   assert!(screen(&m)?.contains("›配備ルート"));
@@ -484,9 +751,8 @@ fn reordered_checks_use_the_selected_service_and_scope()
 
 #[test]
 fn output_hint_and_review_hide_sensitive_paths() -> Result<()> {
-  let mut m = Menu::new(Path::new(
-    "https://user:fake-root@example.invalid",
-  ));
+  let mut m = menu();
+  m.root = Path::new("https://user:fake-root@example.invalid");
   navigate(&mut m, &[Enter, Enter, Enter, Enter]);
   let hint = screen(&m)?;
   assert!(hint.contains(display::HIDDEN));

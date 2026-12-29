@@ -152,6 +152,11 @@ fn clears_inherited_group_and_setgid() {
   let parent = create(&root, "etc/sousarc", true);
   // Use a supplementary group when available to exercise an actual GID
   // change, without making any changes to the user's account.
+  // nix does not expose getgroups on Apple targets. Exercise the same
+  // setgid cleanup there with the effective group.
+  #[cfg(target_vendor = "apple")]
+  let inherited = getegid();
+  #[cfg(not(target_vendor = "apple"))]
   let inherited = nix::unistd::getgroups()
     .unwrap()
     .into_iter()

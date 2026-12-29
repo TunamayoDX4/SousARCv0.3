@@ -8,6 +8,8 @@ SousARC v0.3 は非公開の創作資料をWorkShop・Book・Page・Tagで管理
 
 端末で `cargo xtask` を実行すると、ビルド・展開、[設定の作成と編集](doc/implement/config.md)、[起動前の検査](doc/implement/deploy.md#起動前に検査する)をメニューから選べます。開発環境を初めて作る場合は `cargo xtask deploy --debug --dest .sousarc/dev` を実行してください。署名済みの両サーバー、Web、初期設定と開発用証明書が揃います。
 
+**ビルドできないサーバーに配備する場合**　互換環境で `cargo xtask installer all --out ./sousarc.tar.gz` を実行し、ファイルをサーバーに転送します。SHA-256 を照合して展開後、`./sousarc-installer/sousarc-installer` の「展開」から新規展開またはアップデートを選びます。[インストーラの作成・配備・更新](doc/implement/installer.md)
+
 **従来のスクリプトを使う場合**　`cargo xtask build` はコンパイル専用に変わりました。開発用の配備や部分ビルドには `cargo xtask dev-build` を使ってください。配備済みの環境は `cargo xtask update --dest .sousarc/dev` で更新できます。
 
 既存環境の移行、更新、プレビューの起動・停止には、[ビルド・配備・停止・再起動の手順](doc/implement/deploy.md)を参照してください。[配置とビルド情報の仕様](doc/implement/deployment-layout.md)で、更新するファイルと保持するデータを確認できます。

@@ -89,6 +89,41 @@ fn compile_cargo() -> Command {
   command
 }
 
+pub(crate) fn build_installer(
+  workspace: &Path,
+  destination: &Path,
+) -> Result<()> {
+  let rustc = rustc_info(workspace)?;
+  let mut command = compile_cargo();
+  command.args([
+    "build",
+    "-p",
+    "sousarc-installer",
+    "--bin",
+    "sousarc-installer",
+  ]);
+  native_options(
+    &mut command,
+    workspace,
+    host_target(&rustc)?,
+    true,
+  )?;
+  let artifacts = run_artifacts(command)?;
+  let mut binaries = artifacts.iter().filter(|message| {
+    message["target"]["kind"][0] == "bin"
+      && message["target"]["name"] == "sousarc-installer"
+  });
+  let source = binaries
+    .next()
+    .and_then(|message| message["executable"].as_str())
+    .context("Cargo did not report sousarc-installer")?;
+  ensure!(
+    binaries.next().is_none(),
+    "Multiple executables reported for sousarc-installer"
+  );
+  copy_executable(Path::new(source), destination)
+}
+
 fn copy_executable(
   source: &Path,
   destination: &Path,

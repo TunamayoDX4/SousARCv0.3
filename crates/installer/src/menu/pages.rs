@@ -1,6 +1,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Job {
   Compile,
+  Installer,
   Deploy,
   Update,
   Create,
@@ -12,12 +13,14 @@ pub(super) enum Job {
   Startup,
   Ssdf,
   Systemd,
+  Signatures,
 }
 
 impl Job {
   pub(super) fn title(self) -> &'static str {
     match self {
       Self::Compile => "SousARCのコンパイル",
+      Self::Installer => "インストーラの作成",
       Self::Deploy => "新規展開",
       Self::Update => "アップデート",
       Self::Create => "設定の作成",
@@ -29,6 +32,7 @@ impl Job {
       Self::Startup => "起動構成のチェック",
       Self::Ssdf => "SSDFチェック",
       Self::Systemd => "systemd起動状況のチェック",
+      Self::Signatures => "配備物の署名検証",
     }
   }
 }
@@ -65,11 +69,14 @@ impl Field {
   fn hint(self) -> &'static str {
     use Job::*;
     match self {
-      Self::Path(Deploy) => {
-        "配備ルートを入力します。次にプロファイル・対象と設定を選びます。/ には準備物が必要です。"
+      Self::Path(Installer) => {
+        "新しい tar.gz ファイルの出力先を入力してください。"
+      }
+      Self::Path(Deploy | Signatures) => {
+        "配備ルートを入力します。"
       }
       Self::Path(Update) => {
-        "配備ルートを入力します。対象とプロファイルを読み取り、設定を開きます。サービスは再起動しません。"
+        "配備ルートを入力します。サービスは再起動しません。"
       }
       Self::Path(Create) => {
         "作成先のディレクトリを入力します。既存の設定は上書きしません。"
@@ -90,10 +97,10 @@ impl Field {
         "配備ルートを入力します。署名済みのサーバー・Web の対応版を比較します。"
       }
       Self::Bundle(_) => {
-        "prepare で作成した準備物のディレクトリを入力します。"
+        "準備物のディレクトリを入力します。インストーラの場合は payload/ を指定してください。"
       }
       Self::Digest(_) => {
-        "prepare が表示した SHA-256 を入力します。空欄で省略できます。"
+        "索引の SHA-256 を入力します。空欄で省略できます。"
       }
       Self::AuthorityUnit => {
         "Authority ユニット名（空欄なら sousarc-authority.service）"
@@ -117,6 +124,10 @@ pub(super) enum Page {
   Verify,
   StartupChecks,
   Resources,
+  InstallerMode,
+  InstallerReview,
+  Source(Job),
+  Targets(Job),
   Profile(Job),
   Roles(Job),
   Location,
@@ -128,9 +139,10 @@ pub(super) enum Page {
 }
 
 impl Page {
-  pub(super) fn title(self) -> &'static str {
+  pub(super) fn title(self, standalone: bool) -> &'static str {
     match self {
       Self::Home => "作業を選んでください",
+      Self::Delivery if standalone => "展開",
       Self::Delivery => "ビルド・展開",
       Self::Manage => "管理",
       Self::Keys => "鍵・証明書",
@@ -139,7 +151,12 @@ impl Page {
       Self::Verify => "検証",
       Self::StartupChecks => "起動チェック",
       Self::Resources => Job::Compile.title(),
-      Self::Profile(job) | Self::Roles(job) => job.title(),
+      Self::InstallerMode => Job::Installer.title(),
+      Self::InstallerReview => "インストーラの作成内容の確認",
+      Self::Profile(job)
+      | Self::Roles(job)
+      | Self::Source(job)
+      | Self::Targets(job) => job.title(),
       Self::Location => Job::Create.title(),
       Self::Scope => Job::Systemd.title(),
       Self::Input(field) => field.job().title(),
@@ -157,7 +174,21 @@ impl Page {
       Self::Profile(_) => {
         "ビルドプロファイルを選んでください。"
       }
-      Self::Roles(Job::Deploy | Job::Create) => {
+      Self::InstallerMode => "配備先の種類を選んでください。",
+      Self::Roles(Job::Installer) => {
+        "同梱するサービスを選んでください。"
+      }
+      Self::Source(_) => "配備に使う成果物を選んでください。",
+      Self::Targets(Job::Deploy) => {
+        "自動判定では同梱されたすべてのサービスを展開します。"
+      }
+      Self::Targets(Job::Update) => {
+        "自動判定では同梱済みかつ配備済みのサービスを更新します。"
+      }
+      Self::Roles(Job::Deploy) => {
+        "対象を選択してビルドします。完了後に配備先を指定してください。"
+      }
+      Self::Roles(Job::Create) => {
         "対象を選択し、設定エディタで内容を確認します。"
       }
       Self::Roles(Job::Edit | Job::Config) => {

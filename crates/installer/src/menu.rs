@@ -7,15 +7,16 @@ mod tls;
 pub(crate) use tls::choose_tls;
 
 use crate::{
-  Cli, Options, Target, Task,
+  InstallerArgs, Submission, Task,
   commands::{Check, ConfigAction, KeyAction, Scope, Systemd},
-  compile::{BuildArgs, Resource},
-  display, execute_submission, system_destination,
+  display,
+  distribution::{Options, Target},
+  request::{BuildArgs, Resource},
+  system_destination,
   tui::{self, Flow, View, scroll::Scroll},
 };
 use anyhow::{Result, ensure};
 use choices::{Choices, Link, Profile};
-use clap::CommandFactory;
 use pages::{Field, Job, Page};
 use ratatui::{
   Frame,
@@ -29,21 +30,37 @@ use std::{
 };
 use tui_input::Input as TextInput;
 
-pub(crate) fn run(root: &Path) -> Result<()> {
+pub fn run(
+  root: &Path,
+  standalone: bool,
+  command: clap::Command,
+  mut perform: impl FnMut(&Task, &mut Submission) -> Result<Flow>,
+) -> Result<()> {
   tui::run_job_with_state(
-    &mut Menu::new(root),
-    |menu, task, submission| match task {
+    &mut Menu::new(root, standalone, command),
+    |menu, task, submission: &mut Submission| match task {
       Some(Task::Check(check)) => results::show(check),
-      Some(task) => Ok(menu.finish(
-        task,
-        execute_submission(root, task, submission)?,
-      )),
+      Some(task) => {
+        // A locally built install payload survives edits to the destination.
+        // Only the retry loop retains approvals for that destination.
+        let prepared = menu.prepared.is_some();
+        if prepared {
+          submission.local = menu.prepared.take();
+        }
+        let result = perform(task, submission);
+        if prepared
+          || matches!(task, Task::PrepareInstall { .. })
+        {
+          menu.prepared = submission.local.take();
+        }
+        Ok(menu.finish(task, result?))
+      }
       None => Ok(Flow::Cancel),
     },
   )
 }
 
-fn arguments() -> String {
+fn arguments(mut cmd: clap::Command) -> String {
   fn append(cmd: &mut clap::Command, output: &mut String) {
     output.push_str(&cmd.render_long_help().to_string());
     for child in cmd.get_subcommands_mut() {
@@ -53,7 +70,6 @@ fn arguments() -> String {
       }
     }
   }
-  let mut cmd = Cli::command();
   cmd.build();
   let mut result = String::new();
   append(&mut cmd, &mut result);
@@ -68,6 +84,8 @@ enum Transition {
 
 struct Menu<'a> {
   root: &'a Path,
+  standalone: bool,
+  prepared: Option<crate::distribution::LocalPayload>,
   history: Vec<Page>,
   choices: Choices,
   inputs: HashMap<Field, TextInput>,
@@ -77,15 +95,21 @@ struct Menu<'a> {
 }
 
 impl<'a> Menu<'a> {
-  fn new(root: &'a Path) -> Self {
+  fn new(
+    root: &'a Path,
+    standalone: bool,
+    command: clap::Command,
+  ) -> Self {
     Self {
       root,
+      standalone,
+      prepared: None,
       history: vec![Page::Home],
-      choices: Choices::default(),
+      choices: Choices::new(standalone),
       inputs: HashMap::new(),
       error: None,
       scroll: Scroll::default(),
-      help: String::new(),
+      help: arguments(command),
     }
   }
 
@@ -98,6 +122,12 @@ impl<'a> Menu<'a> {
       return flow;
     }
     let job = match task {
+      Task::PrepareInstall { .. } => {
+        self.open(Page::Input(Field::Path(Job::Deploy)));
+        return Flow::Back;
+      }
+      Task::Installer(_) => Job::Installer,
+      Task::Verify { .. } => Job::Signatures,
       Task::Build(_) => Job::Compile,
       Task::Deploy { .. } => Job::Deploy,
       Task::Update(_) => Job::Update,
@@ -109,7 +139,12 @@ impl<'a> Menu<'a> {
       _ => unreachable!("not a menu operation"),
     };
     // Never return to a submitted form or reuse its destination.
-    *self = Self::new(self.root);
+    self.choices = Choices::new(self.standalone);
+    self.prepared = None;
+    self.inputs.clear();
+    self.history.truncate(1);
+    self.error = None;
+    self.scroll = Scroll::default();
     self.history.push(Page::Complete(job));
     Flow::Back
   }
@@ -163,18 +198,55 @@ impl<'a> Menu<'a> {
     )
   }
 
+  fn installer(&self) -> InstallerArgs {
+    let system = self.choices.system();
+    InstallerArgs {
+      target: self.target(Job::Installer),
+      out: self.path(Job::Installer),
+      debug: !system
+        && self.choices.profile(Job::Installer)
+          == Profile::Debug,
+      system,
+    }
+  }
+
+  fn installer_summary(&self) -> String {
+    let args = self.installer();
+    format!(
+      "配備先  {}\n対象  {}\nプロファイル  {}\n出力ファイル  {}\n既存ファイルは上書きしません。",
+      if args.system {
+        "システム（Linux の /）"
+      } else {
+        "通常"
+      },
+      args.target.label(),
+      if args.debug { "Debug" } else { "Release" },
+      display::path(&args.out),
+    )
+  }
+
   fn installation(&self, job: Job) -> Task {
     let dest = self.path(job);
     let system = system_destination(&dest);
     let update = job == Job::Update;
+    let supplied = !self.standalone
+      && (system
+        || self.choices.source(job) == choices::Source::Bundle);
+    let target = if self.standalone || supplied {
+      self.choices.target(job)
+    } else if system || update {
+      None
+    } else {
+      Some(self.target(job))
+    };
     let options = Options {
       dest,
-      target: (!system && !update).then(|| self.target(job)),
+      target,
       release: false,
       interactive: true,
-      from: system
+      from: supplied
         .then(|| self.value(Field::Bundle(job)).into()),
-      sha256: if system {
+      sha256: if supplied {
         self.optional(Field::Digest(job))
       } else {
         None
@@ -186,7 +258,8 @@ impl<'a> Menu<'a> {
       Task::Deploy {
         options,
         tls: Default::default(),
-        debug: !system
+        debug: !self.standalone
+          && !supplied
           && self.choices.profile(job) == Profile::Debug,
       }
     }
@@ -249,22 +322,65 @@ impl<'a> Menu<'a> {
       Review => {
         return Ok(Run(Task::Build(self.compile())));
       }
+      InstallerMode => Roles(Installer),
+      Roles(Installer) if !self.choices.system() => {
+        Profile(Installer)
+      }
+      Roles(Installer) | Profile(Installer) => {
+        Input(Path(Installer))
+      }
+      Input(Path(Installer)) => InstallerReview,
+      InstallerReview => {
+        return Ok(Run(Task::Installer(self.installer())));
+      }
       Input(Path(job @ (Deploy | Update))) => {
-        if system_destination(&self.path(job)) {
-          Input(Bundle(job))
-        } else if job == Deploy {
-          Profile(Deploy)
-        } else {
+        if self.standalone {
+          Targets(job)
+        } else if job == Deploy
+          && self.choices.source(job) == choices::Source::Local
+        {
+          ensure!(
+            !system_destination(&self.path(job)),
+            "システムへの展開には「準備物を使う」を選択してください。"
+          );
           return Ok(Run(self.installation(job)));
+        } else if job == Deploy
+          || system_destination(&self.path(job))
+        {
+          Input(Bundle(job))
+        } else {
+          Source(job)
         }
       }
+      Source(job) => match self.choices.source(job) {
+        choices::Source::Bundle if job == Deploy => {
+          Input(Path(job))
+        }
+        choices::Source::Bundle => Input(Bundle(job)),
+        choices::Source::Local if job == Deploy => {
+          Profile(Deploy)
+        }
+        choices::Source::Local => {
+          return Ok(Run(self.installation(job)));
+        }
+      },
       Input(Bundle(job)) => Input(Digest(job)),
       Profile(Deploy) => Roles(Deploy),
       Roles(Deploy) => {
-        return Ok(Run(self.installation(Deploy)));
+        return Ok(Run(Task::PrepareInstall {
+          target: self.target(Deploy),
+          debug: self.choices.profile(Deploy)
+            == choices::Profile::Debug,
+        }));
       }
-      Input(Digest(job)) => {
+      Input(Digest(job)) => Targets(job),
+      Targets(job) => {
         return Ok(Run(self.installation(job)));
+      }
+      Input(Path(Signatures)) => {
+        return Ok(Run(Task::Verify {
+          dest: self.path(Signatures),
+        }));
       }
       Input(Path(job @ (Ed25519 | Mtls | DevCerts))) => {
         KeyReview(job)
@@ -349,9 +465,6 @@ impl<'a> Menu<'a> {
     if let Page::Input(field) = next {
       self.inputs.entry(field).or_default();
     }
-    if next == Page::Help && self.help.is_empty() {
-      self.help = arguments();
-    }
     self.scroll = Scroll::default();
     self.history.push(next);
   }
@@ -387,6 +500,7 @@ impl View for Menu<'_> {
         if page == Page::Home {
           return Some(None);
         }
+        self.prepared = None;
         self.history.pop();
       }
       KeyCode::Enter if press => match self.advance() {
@@ -415,6 +529,7 @@ impl View for Menu<'_> {
         }
         Page::Help
         | Page::Review
+        | Page::InstallerReview
         | Page::KeyReview(_)
         | Page::Complete(_) => {
           self.scroll.key(key.code);
@@ -435,13 +550,24 @@ impl View for Menu<'_> {
         "出力先（空欄なら {}）",
         display::path(&args.output(self.root))
       )
+    } else if self.standalone
+      && matches!(page, Page::Targets(_))
+    {
+      format!(
+        "実行ファイルの隣の payload/ を使用します。{}",
+        page.hint()
+      )
     } else {
       page.hint().to_owned()
     };
     let (body, footer) = tui::draw_page(
       frame,
-      "SousARC v0.3  /  xtask",
-      page.title(),
+      if self.standalone {
+        "SousARC v0.3  /  sousarc-installer"
+      } else {
+        "SousARC v0.3  /  xtask"
+      },
+      page.title(self.standalone),
       &hint,
       self.error.as_deref(),
     );
@@ -458,6 +584,15 @@ impl View for Menu<'_> {
           Color::Reset,
         );
         "Enter コンパイル   Esc 戻る   ↑↓ スクロール"
+      }
+      Page::InstallerReview => {
+        self.scroll.draw(
+          frame,
+          body,
+          &self.installer_summary(),
+          Color::Reset,
+        );
+        "Enter 作成   Esc 戻る   ↑↓ スクロール"
       }
       Page::KeyReview(job) => {
         let details = match job {
@@ -524,7 +659,11 @@ mod tests;
 #[test]
 fn unsafe_input_cannot_launch_a_menu_task() {
   use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
-  let mut menu = Menu::new(Path::new("example"));
+  let mut menu = Menu::new(
+    Path::new("example"),
+    false,
+    clap::Command::new("xtask"),
+  );
   let page = Page::Input(Field::Path(Job::Create));
   menu.open(page);
   let key =

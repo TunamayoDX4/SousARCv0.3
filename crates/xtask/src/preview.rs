@@ -285,7 +285,7 @@ impl Preview {
     self.check_unit_environments(units, &settings)?;
     self.check_running_binaries(units)?;
     self.probe_origin(&settings)?;
-    let pending = distribution::prepare_preview(&self.workspace, &self.root)
+    let pending = crate::delivery::prepare_preview(&self.workspace, &self.root)
       .map_err(|error| StartupError::new(
         "プレビュー成果物の配備準備",
         classified(&error, "既存の開発用配備の検査、ビルドまたは署名に失敗しました。"),

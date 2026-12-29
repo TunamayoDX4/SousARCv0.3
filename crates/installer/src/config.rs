@@ -19,7 +19,7 @@ pub(crate) use sousarc_config::DEFAULT_DB_ENV;
 #[derive(
   Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum,
 )]
-pub(crate) enum Certificates {
+pub enum Certificates {
   #[default]
   Existing,
   Generate,
@@ -257,7 +257,7 @@ pub(crate) fn regular_file_exists(path: &Path) -> Result<bool> {
 
 fn standalone_root(dir: &Path) -> Result<PathBuf> {
   let dir = absolute_root(dir)?;
-  crate::compile::outside_build_output(&dir)?;
+  crate::staging::outside_build_output(&dir)?;
   ensure!(
     dir.parent().is_some(),
     "gen-config cannot write directly to the system root"
@@ -278,7 +278,7 @@ pub(crate) fn check_output_paths(
   Ok(paths)
 }
 
-pub(crate) fn generate(
+pub fn generate(
   root: &Path,
   dir: &Path,
   interactive: bool,
@@ -555,7 +555,7 @@ pub(crate) fn create_dirs(
     path.parent().context("Missing parent directory")?,
     created,
   )?;
-  crate::build::create_private_dir(path)
+  crate::staging::create_private_dir(path)
     .with_context(|| format!("Create {}", path.display()))?;
   created.push(path.to_owned());
   #[cfg(unix)]

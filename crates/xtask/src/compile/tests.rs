@@ -19,7 +19,7 @@ fn git(root: &Path, args: &[&str]) -> String {
 
 // Compile only two dependency-free binaries, each printing its compile-time
 // JSON. This exercises Cargo's actual artifact and environment handling.
-fn fixture() -> TempDir {
+pub(crate) fn fixture() -> TempDir {
   let workspace = tempfile::tempdir().unwrap();
   let root = workspace.path();
   fs::write(
@@ -129,7 +129,6 @@ fn stage_grouped_and_mixed_profiles() {
   stage_with(
     workspace.path(),
     stage.path(),
-    Path::new("/"),
     &plan,
     cargo,
     |workspace, release| {
@@ -178,6 +177,7 @@ fn stage_grouped_and_mixed_profiles() {
   let web =
     BuildInfo::read(&layout.web_info(), Role::Content).unwrap();
   assert_eq!(web.build.target, "web");
+  assert_eq!(web.build.destination, "/");
   assert!(web.build.release);
   assert_eq!(web.built_at, authority.built_at);
   assert_eq!(
@@ -202,7 +202,6 @@ fn stage_grouped_and_mixed_profiles() {
   stage_with(
     workspace.path(),
     stage.path(),
-    workspace.path(),
     &plan,
     cargo,
     |_, _| panic!("unexpected Web build"),
@@ -217,10 +216,8 @@ fn stage_grouped_and_mixed_profiles() {
   assert!(authority.build.release);
   assert!(!content.build.release);
   assert_eq!(authority.build.target, "servers");
-  assert_eq!(
-    authority.build.destination,
-    workspace.path().to_str().unwrap()
-  );
+  assert_eq!(authority.build.destination, ".");
+  assert_eq!(content.build.destination, ".");
   let layout = Layout::new(stage.path(), Role::Content);
   assert!(!layout.frontend().exists());
   assert!(!layout.web_info().exists());
@@ -246,7 +243,6 @@ fn stage_authority_only_and_web_only() {
   stage_with(
     workspace.path(),
     stage.path(),
-    workspace.path(),
     &plan,
     crate::cargo,
     |_, _| panic!("unexpected Web build"),
@@ -254,6 +250,7 @@ fn stage_authority_only_and_web_only() {
   .unwrap();
   let authority = staged_server(stage.path(), Role::Authority);
   assert_eq!(authority.build.target, "authority");
+  assert_eq!(authority.build.destination, ".");
   let layout = Layout::new(stage.path(), Role::Content);
   assert!(!layout.executable().exists());
   assert!(!layout.build_info().exists());
@@ -271,7 +268,6 @@ fn stage_authority_only_and_web_only() {
   stage_with(
     workspace.path(),
     stage.path(),
-    workspace.path(),
     &plan,
     || {
       cargo_calls.set(cargo_calls.get() + 1);
@@ -293,6 +289,7 @@ fn stage_authority_only_and_web_only() {
   let web =
     BuildInfo::read(&layout.web_info(), Role::Content).unwrap();
   assert_eq!(web.build.target, "web");
+  assert_eq!(web.build.destination, ".");
   assert!(!web.build.release);
   assert!(layout.frontend().join("assets/app.wasm").is_file());
 }

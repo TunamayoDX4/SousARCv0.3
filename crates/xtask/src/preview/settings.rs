@@ -157,7 +157,7 @@ impl Preview {
       "cargo xtask check startup --dest DIR で問題のある項目を確認し、修正してください。",
     ).with_target(safe_path(&self.root))
     };
-    let report = crate::checks::preview_preflight(
+    let report = sousarc_installer::checks::preview_preflight(
       &self.root, inspected, config,
     )
     .map_err(|error| {
@@ -236,7 +236,7 @@ mod tests {
       root,
     };
     let certs = preview.root.join("certs");
-    crate::certs::generate(&certs)?;
+    sousarc_installer::generate_dev_certs(&certs)?;
     for layout in preview.layouts() {
       fs::create_dir_all(layout.bin())?;
       fs::write(layout.executable(), "test")?;
