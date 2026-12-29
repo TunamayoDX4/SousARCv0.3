@@ -3874,6 +3874,7 @@ dependencies = [
  "sousarc-postgres",
  "sousarc-startup",
  "sousarc-store",
+ "sousarc-webauthn",
  "subtle",
  "tempfile",
  "tokio",
@@ -4211,6 +4212,24 @@ dependencies = [
  "sousarc-startup",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "sousarc-webauthn"
+version = "0.3.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tower",
+ "tower-http",
+ "uuid",
+ "wasm-bindgen",
+ "webauthn-authenticator-rs",
+ "webauthn-rs",
 ]
 
 [[package]]

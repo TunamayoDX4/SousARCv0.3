@@ -20,6 +20,7 @@ import {
 } from './flow.ts'
 import { signChallenge, supportsKeyFiles } from './keyFile.ts'
 import { createPasskey, getPasskey, supportsPasskeys } from './passkey.ts'
+import { createSecurityKey, getSecurityKey, supportsSecurityKey } from './securityKey.ts'
 import { ContextMenu } from '../reader/ContextMenu'
 import { forgetTabs } from '../reader/tabs.ts'
 import { forgetOwnerDrafts, setAuthenticatedDraftOwner } from '../editor/draftStore.ts'
@@ -50,7 +51,10 @@ async function confirmSession<Result>(request: Promise<Result>, recover: (user: 
 
 async function makeProof(challenge: GetChallenge, authenticator: Authenticator, purpose: AuthenticationPurpose): Promise<GetProof> {
   if (challenge.method === 'webauthn' && authenticator.method === 'webauthn') {
-    return { method: 'webauthn', credential: await getPasskey(challenge.publicKey) }
+    const key = authenticator.securityKey
+    const credential = key ? await getSecurityKey(challenge.publicKey, key.signal) : await getPasskey(challenge.publicKey)
+    key?.complete()
+    return { method: 'webauthn', credential }
   }
   if (challenge.method === 'ml-dsa-87' && authenticator.method === 'ml-dsa-87') {
     const signature = await signChallenge(challenge, purpose, location.origin, authenticator.privateKey)
@@ -62,7 +66,10 @@ async function makeProof(challenge: GetChallenge, authenticator: Authenticator, 
 
 async function makeCreationProof(challenge: CreateChallenge, authenticator: NewAuthenticator, purpose: CreationPurpose): Promise<CreateProof> {
   if (challenge.method === 'webauthn' && authenticator.method === 'webauthn') {
-    return { method: 'webauthn', credential: await createPasskey(challenge.publicKey) }
+    const key = authenticator.securityKey
+    const credential = key ? await createSecurityKey(challenge.publicKey, key.signal) : await createPasskey(challenge.publicKey)
+    key?.complete()
+    return { method: 'webauthn', credential }
   }
   if (challenge.method === 'ml-dsa-87' && authenticator.method === 'ml-dsa-87') {
     const signature = await signChallenge(challenge, purpose, location.origin, authenticator.privateKey)
@@ -138,6 +145,7 @@ export default function Account({ children }: { children: (user: User, controls:
   const [options, setOptions] = useState<OptionsSelection | null>(null)
   const [imageOwner, setImageOwner] = useState<string | null>(null)
   const [passkey] = useState(supportsPasskeys)
+  const [securityKey] = useState(supportsSecurityKey)
   const [keyFile, setKeyFile] = useState<boolean | null>(null)
   const [pending, setPending] = useState<'account' | 'options' | null>(null)
   const busy = pending !== null
@@ -149,7 +157,7 @@ export default function Account({ children }: { children: (user: User, controls:
   const draftCleanup = useRef<Promise<void> | null>(null)
   const reloading = useRef(false)
   const userButton = useRef<HTMLButtonElement>(null)
-  const capabilities = { passkey, keyFile }
+  const capabilities = { passkey, securityKey, keyFile }
 
   const rememberFlow = useCallback((next: AuthFlow | null) => {
     storeAuthFlow(next)
@@ -406,7 +414,8 @@ export default function Account({ children }: { children: (user: User, controls:
   }
 
   async function login(authenticator: Authenticator, id: string) {
-    const challenge = await post('/login/start', { id, method: authenticator.method })
+    const signal = authenticator.method === 'webauthn' ? authenticator.securityKey?.signal : undefined
+    const challenge = await post('/login/start', { id, method: authenticator.method }, { signal })
     const proof = await makeProof(challenge, authenticator, 'login')
     const result = await confirmSession(
       post('/login/finish', { challenge_id: challenge.challenge_id, proof }),
@@ -416,7 +425,8 @@ export default function Account({ children }: { children: (user: User, controls:
   }
 
   async function reauthenticate(authenticator: Authenticator, signal?: AbortSignal) {
-    const challenge = await post('/reauth/start', { method: authenticator.method }, { signal })
+    const startSignal = authenticator.method === 'webauthn' ? authenticator.securityKey?.signal ?? signal : signal
+    const challenge = await post('/reauth/start', { method: authenticator.method }, { signal: startSignal })
     signal?.throwIfAborted()
     const proof = await makeProof(challenge, authenticator, 'reauth')
     signal?.throwIfAborted()
@@ -425,7 +435,8 @@ export default function Account({ children }: { children: (user: User, controls:
   }
 
   async function prepareAuthenticator(id: string, purpose: CreationPurpose, authenticator: NewAuthenticator, signal?: AbortSignal) {
-    const challenge = await post('/credentials/start', { flow_id: id, method: authenticator.method }, { signal })
+    const startSignal = authenticator.method === 'webauthn' ? authenticator.securityKey?.signal ?? signal : signal
+    const challenge = await post('/credentials/start', { flow_id: id, method: authenticator.method }, { signal: startSignal })
     signal?.throwIfAborted()
     const proof = await makeCreationProof(challenge, authenticator, purpose)
     signal?.throwIfAborted()

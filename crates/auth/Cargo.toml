@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 sousarc-config.workspace = true
+sousarc-webauthn = { path = "../webauthn" }
 anyhow.workspace = true
 argon2 = "0.5"
 aws-lc-rs = "1.18"

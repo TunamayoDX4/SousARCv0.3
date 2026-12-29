@@ -22,12 +22,19 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sousarc_store::Batch;
+use sousarc_webauthn::{self as passkey, Rejection};
 use uuid::Uuid;
-use webauthn_rs::prelude::{
-  AuthenticationResult, Credential as WebauthnCredential,
-  Passkey, PublicKeyCredential, RegisterPublicKeyCredential,
-  WebauthnError,
-};
+use webauthn_rs::prelude::{AuthenticationResult, Passkey};
+
+impl From<Rejection> for Error {
+  fn from(error: Rejection) -> Self {
+    match error {
+      Rejection::Format => Self::InvalidRequest,
+      Rejection::Unavailable => Self::Unavailable,
+      _ => Self::InvalidProof,
+    }
+  }
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "method", deny_unknown_fields)]
@@ -139,16 +146,7 @@ impl VerifiedAssertion {
         _ => None,
       })
       .ok_or(Error::InvalidProof)?;
-    let previous =
-      WebauthnCredential::from(key.as_ref().clone()).counter;
-    let current = result.counter();
-    if (previous != 0 || current != 0) && current <= previous {
-      return Err(Error::InvalidProof);
-    }
-    key
-      .update_credential(result)
-      .ok_or(Error::InvalidProof)?;
-    Ok(())
+    passkey::update(key, result).map_err(Error::from)
   }
 }
 
@@ -241,15 +239,10 @@ impl Auth {
   ) -> Result<(ChallengeState, Value)> {
     match method {
       Method::Webauthn => {
-        let keys: Vec<_> = passkeys(account).cloned().collect();
-        if keys.is_empty() {
-          return Err(Error::InvalidProof);
-        }
-        let (options, state) = self
-          .0
-          .webauthn
-          .start_passkey_authentication(&keys)
-          .map_err(|_| Error::Unavailable)?;
+        let (options, state) = passkey::start_authentication(
+          &self.0.webauthn,
+          passkeys(account),
+        )?;
         Ok((
           ChallengeState::WebauthnGet(state),
           json!({
@@ -293,16 +286,13 @@ impl Auth {
               .map(|passkey| passkey.cred_id().clone())
               .collect()
           });
-          let (options, state) = self
-            .0
-            .webauthn
-            .start_passkey_registration(
-              user_key(user)?,
-              &user.id,
-              &user.display_name,
-              exclude,
-            )
-            .map_err(|_| Error::Unavailable)?;
+          let (options, state) = passkey::start_registration(
+            &self.0.webauthn,
+            user_key(user)?,
+            &user.id,
+            &user.display_name,
+            exclude,
+          )?;
           (
             ChallengeState::WebauthnCreate(state),
             json!({
@@ -489,29 +479,13 @@ impl Auth {
         ChallengeState::WebauthnGet(state),
         GetProof::Webauthn { credential },
       ) => {
-        validate_webauthn_json(&credential, false)?;
-        let credential: PublicKeyCredential =
-          serde_json::from_value(credential)
-            .map_err(|_| Error::InvalidRequest)?;
-        let key = user_key(&account.user)?;
-        if !valid_webauthn_id(
-          &credential.type_,
-          &credential.id,
-          credential.get_credential_id(),
-        ) || credential
-          .get_user_unique_id()
-          .is_some_and(|handle| handle != key.as_bytes())
-        {
-          return Err(Error::InvalidProof);
-        }
-        let result = self
-          .0
-          .webauthn
-          .finish_passkey_authentication(&credential, state)
-          .map_err(|_| Error::InvalidProof)?;
-        if !result.user_verified() {
-          return Err(Error::InvalidProof);
-        }
+        let result = passkey::finish_authentication(
+          &self.0.webauthn,
+          state,
+          credential,
+          user_key(&account.user)?,
+          passkeys(account),
+        )?;
         Ok(VerifiedAssertion::Webauthn(result))
       }
       (
@@ -753,31 +727,22 @@ impl Auth {
         ChallengeState::WebauthnCreate(state),
         CreateProof::Webauthn { credential },
       ) => {
-        validate_webauthn_json(&credential, true)?;
-        let credential: RegisterPublicKeyCredential =
-          serde_json::from_value(credential)
-            .map_err(|_| Error::InvalidRequest)?;
-        if !valid_webauthn_id(
-          &credential.type_,
-          &credential.id,
-          credential.raw_id.as_slice(),
+        let passkey = match passkey::finish_registration(
+          &self.0.webauthn,
+          state,
+          credential,
         ) {
-          return Err(Error::InvalidProof);
-        }
-        let passkey = match self
-          .0
-          .webauthn
-          .finish_passkey_registration(&credential, state)
-        {
-          Ok(passkey) => passkey,
-          Err(
-            WebauthnError::CredentialAlteredAlgFromRequest,
-          ) => {
-            // excludeCredentials と一致した場合もライブラリは同じエラーを返す。
+          Ok(key) => key,
+          Err(Rejection::ExcludedOrAlgorithm) => {
+            // The RP library returns one error for both cases.
+            // Only report a duplicate if its validated ID is indexed.
+            let id = body.proof["credential"]["id"]
+              .as_str()
+              .ok_or(Error::InvalidRequest)?;
             if self
               .0
               .store
-              .get(&credential_key(&credential.id))
+              .get(&credential_key(id))
               .await?
               .is_some()
             {
@@ -785,14 +750,8 @@ impl Auth {
             }
             return Err(Error::InvalidProof);
           }
-          Err(_) => return Err(Error::InvalidProof),
+          Err(error) => return Err(error.into()),
         };
-        if passkey.cred_id() != &credential.raw_id
-          || !WebauthnCredential::from(passkey.clone())
-            .user_verified
-        {
-          return Err(Error::InvalidProof);
-        }
         Ok(Credential::Webauthn(Box::new(passkey)))
       }
       (
@@ -846,58 +805,4 @@ impl Auth {
 
 fn user_key(user: &User) -> Result<Uuid> {
   Uuid::parse_str(&user.key).map_err(|_| Error::Unavailable)
-}
-
-fn valid_webauthn_id(
-  kind: &str,
-  id: &str,
-  raw_id: &[u8],
-) -> bool {
-  kind == "public-key"
-    && (1..=1023).contains(&raw_id.len())
-    && id == encode(raw_id)
-}
-
-// 署名対象の確認はライブラリに委ねる。従来のバイナリ表現も受理する型なので、
-// デシリアライズの前にブラウザから受けた JSON が Level 3 の形式か確かめる。
-fn validate_webauthn_json(
-  credential: &Value,
-  registration: bool,
-) -> Result<()> {
-  let response = &credential["response"];
-  let binary =
-    |value: &Value| value.as_str().and_then(decode).is_some();
-  if !binary(&credential["rawId"])
-    || !credential["clientExtensionResults"].is_object()
-    || !binary(&response["clientDataJSON"])
-    || !binary(&response["authenticatorData"])
-  {
-    return Err(Error::InvalidRequest);
-  }
-  let attachment = &credential["authenticatorAttachment"];
-  if !attachment.is_null() && !attachment.is_string() {
-    return Err(Error::InvalidRequest);
-  }
-  if registration {
-    let public_key = &response["publicKey"];
-    if !binary(&response["attestationObject"])
-      || !response["transports"]
-        .as_array()
-        .is_some_and(|items| items.iter().all(Value::is_string))
-      || !response["publicKeyAlgorithm"]
-        .as_i64()
-        .is_some_and(|value| i32::try_from(value).is_ok())
-      || (!public_key.is_null() && !binary(public_key))
-    {
-      return Err(Error::InvalidRequest);
-    }
-  } else {
-    let handle = &response["userHandle"];
-    if !binary(&response["signature"])
-      || (!handle.is_null() && !binary(handle))
-    {
-      return Err(Error::InvalidRequest);
-    }
-  }
-  Ok(())
 }

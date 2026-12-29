@@ -1,6 +1,6 @@
 # 認証 HTTP API 契約
 
-初回登録は認証器1個の登録で成立する。メール配送が有効な設置先は先に登録メールの到達を確認する。通常ログインと認証器追加時の再認証には、登録済みパスキーによる利用者検証（UV）、または登録済み ML-DSA-87 鍵による署名と独立した PIN の両方を使う。復旧には未使用の復旧コード1個を使い、メール確認済み利用者には登録メールの確認も必要となる。復旧で新しい認証器を登録した時点で既存の認証器をすべて失効させる。[事前調査](research.md)・[原典「認証とMFA」](sousarc:page:f9afaa08-4b78-403d-bc19-50cdf8f2ee77)
+初回登録は認証器1個の登録で成立する。メール配送が有効な設置先は先に登録メールの到達を確認する。通常ログインと認証器追加時の再認証には、登録済みのパスキーまたは FIDO2 セキュリティキーによる利用者検証（UV）、または登録済み ML-DSA-87 鍵による署名と独立した PIN の両方を使う。復旧には未使用の復旧コード1個を使い、メール確認済み利用者には登録メールの確認も必要となる。復旧で新しい認証器を登録した時点で既存の認証器をすべて失効させる。[事前調査](research.md)・[原典「認証とMFA」](sousarc:page:f9afaa08-4b78-403d-bc19-50cdf8f2ee77)
 
 ## ログイン後のユーザオプション
 
@@ -64,6 +64,10 @@
 | ML-DSA-87 | 共に `{challenge_id:T,method:"ml-dsa-87",nonce:T,purpose:P}`。P は `"register"`・`"add"`・`"replace"`・`"login"`・`"reauth"` のいずれか | 生成 `{method:"ml-dsa-87",public_key:B,signature:B,pin:string}`、認証 `{method:"ml-dsa-87",credential_id:B,signature:B,pin:string}` |
 
 **WebAuthn**　上記4型の必須・任意フィールドとバイナリ表現は WebAuthn Level 3 の JSON 辞書に従う。ブラウザは `publicKey` を `parseCreationOptionsFromJSON` / `parseRequestOptionsFromJSON` で変換し、`navigator.credentials.create({publicKey})` / `get({publicKey})` の結果を `toJSON()` で渡す。権威は webauthn-rs の `start_passkey_registration` / `start_passkey_authentication` が生成した検証状態を保持し、対応する finish に渡す。生成時の `user.id` は User.key の16バイト、`user.name` は id、`user.displayName` は display_name。認証時は対象者の有効な鍵だけを allowCredentials に含める。生成の `authenticatorSelection.userVerification` と認証の `userVerification` はともに `"required"`。サーバー側でも Origin、RP ID、challenge、UP・UV を検証し、認証時は登録鍵による署名を検証し、userHandle があれば対象者の16バイトと照合する。検証済みカウンターを更新し、旧値・新値のいずれかが非ゼロで増加しなければ拒否する。[WebAuthn の JSON 型](https://www.w3.org/TR/webauthn-3/#iface-pkcredential)・[webauthn-rs](https://docs.rs/webauthn-rs/latest/webauthn_rs/struct.Webauthn.html)
+
+「パスキー」と「セキュリティキー（USB・NFC など）」はともに `method: "webauthn"`。外付けキーを選んだ場合は作成時に `authenticatorAttachment: "cross-platform"`、作成と認証の両方で `hints: ["security-key"]` を設定する。利用者 ID を指定して認証するため、常駐鍵は必須としない。キーの PIN は OS またはブラウザーが取り扱い、SousARC の入力欄や API には渡さない。画面での選択や接続方式の情報から、物理機器の種類やメーカーを認定することはできない。[外付けキーの実機確認](../research/fido2/preflight.md)
+
+**WebAuthn の認証鍵は ES256（COSE -7、EC2、P-256）に限定する。** 登録要求にはこの方式だけを提示する。権威サーバーが登録の検証後に公開鍵の方式・曲線と `publicKeyAlgorithm` を確認する。認証開始時に許可鍵を絞り、完了時とカウンター更新時にも保存鍵を再確認する。追加と復旧の `excludeCredentials` には対象外となった既存鍵も含める。RSA などの対象外の鍵だけを登録した利用者はそのままではログインできない。切替前に[他の認証手段と復旧手順](../research/fido2/integration.md#移行と紛失時の対応)を確認する。
 
 **ML-DSA-87**　ブラウザは `crypto.subtle` で鍵を生成する。public_key は DER SPKI、credential_id はその DER の SHA-256 を B にした値。署名対象は次の **5行を LF で連結した UTF-8**（末尾 LF なし）。ブラウザは現在の画面操作と purpose の一致を確認し、2行目は自分の `location.origin` を使う。サーバーは保存した値と設定の公開 Origin から同じ列を作る。
 
