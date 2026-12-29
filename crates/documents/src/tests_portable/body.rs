@@ -116,6 +116,118 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn mounted_reader_archive_redirects_only_selected_local_links()
+ {
+  let base = format!("{READER_ORIGIN}/apps/arc");
+  let f = Fixture::at(&base).await;
+  let address = "owner/sousarc/sprites-ideas/sprites-culture";
+  let local = format!("{base}/?read={address}/sprites-money");
+  let root =
+    format!("{READER_ORIGIN}/?read={address}/sprites-money");
+  let other = format!("{base}2/?read={address}/sprites-money");
+  let outside = format!("{base}/?read={address}");
+  let invalid =
+    format!("{base}/x/../?read={address}/sprites-money");
+  let mut body = from_mock(MONEY, &serde_json::to_vec(&json!({
+    "schema_version":10,
+    "doc-root":{"type":"section","heading":{"level":1,"title":"Current"},
+      "children":[{"type":"paragraph","children":[
+        {"type":"link","href":local,"children":[{"type":"text","text":"local"}]},
+        {"type":"link","href":invalid,"children":[{"type":"text","text":"external"}]}
+      ]}]}
+  })).unwrap()).unwrap();
+  body
+    .set_explicit_links(
+      [
+        &local,
+        &root,
+        &other,
+        &outside,
+        &format!("sarcdoc:{MONEY}#{SECTION}"),
+      ]
+      .into_iter()
+      .map(|href| DocumentLink {
+        href: href.clone(),
+        label: None,
+      })
+      .collect(),
+    )
+    .unwrap();
+  let overview = |href: &str| {
+    format!(
+      "[local]({href}) [root]({root}) [outside]({outside})"
+    )
+  };
+  let update = json!({
+    "request_id":Uuid::now_v7(), "base_revision":"0",
+    "body":body, "overview_markdown":overview(&local)
+  });
+  let saved = post(
+    &f.routes,
+    &format!("/documents/{MONEY}/edit"),
+    Some(&f.owner),
+    &update,
+  )
+  .await;
+  assert_eq!(saved.status(), StatusCode::OK);
+  let before = f.snapshot(MONEY).await;
+  let check = |body: &Document, markdown: &str, id: &str| {
+    let internal = format!("sarcdoc:{id}");
+    let mut inline = Vec::new();
+    sousarc_ssdf::visit_body_link_hrefs(body, |href, _| {
+      inline.push(href.to_owned())
+    });
+    assert_eq!(inline, [internal.as_str(), invalid.as_str()]);
+    assert_eq!(markdown, overview(&internal));
+    let explicit: Vec<_> = body
+      .explicit_links()
+      .iter()
+      .map(|link| &link.href)
+      .collect();
+    assert_eq!(
+      explicit,
+      [
+        &internal,
+        &root,
+        &other,
+        &outside,
+        &format!("{internal}#{SECTION}")
+      ]
+    );
+  };
+  let archive = f.download(MONEY).await;
+  let page = &archive.entries[0];
+  check(
+    page.body.as_ref().unwrap(),
+    page.overview_markdown.as_deref().unwrap(),
+    MONEY,
+  );
+  let url = f.upload(payload(archive.entries)).await;
+  let keep = f.prepare(&url, Some(CULTURE), json!([])).await;
+  assert_eq!(keep["items"][0]["action"], "keep");
+  let copy = f
+    .prepare(
+      &url,
+      Some(CULTURE),
+      json!([{"source":MONEY,"action":"copy"}]),
+    )
+    .await;
+  let done = f.publish(&url, &copy).await;
+  let key = done["entry"]["key"].as_str().unwrap();
+  assert_ne!(key, MONEY);
+  let copied = f.snapshot(key).await;
+  check(
+    copied.body.as_ref().unwrap(),
+    copied.overview_markdown.as_deref().unwrap(),
+    key,
+  );
+  let after = f.snapshot(MONEY).await;
+  assert_eq!(after.body, before.body);
+  assert_eq!(after.overview_markdown, before.overview_markdown);
+  assert_eq!(after.revision, before.revision);
+}
+
+#[tokio::test]
 async fn legacy_replace_cannot_erase_a_formula_but_merge_and_copy_are_allowed()
  {
   let f = Fixture::new().await;

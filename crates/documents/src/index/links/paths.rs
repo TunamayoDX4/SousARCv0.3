@@ -1,8 +1,6 @@
+use super::{posting_key, reader_hash};
 use crate::catalog::{Catalog, entry_segment, parse_key};
-use base64::{
-  Engine, engine::general_purpose::URL_SAFE_NO_PAD,
-};
-use sha2::{Digest, Sha256};
+use sha2::Digest;
 use sousarc_model::Scope;
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -21,17 +19,13 @@ impl ReaderPaths {
   pub(super) fn build(
     catalog: &Catalog,
     user: &str,
-    origin: &str,
-    incoming: bool,
+    reverse_base: Option<&str>,
   ) -> Self {
     let mut paths = Self::default();
     paths.segments.push(HashMap::new());
     let mut hashes = Vec::new();
-    if incoming {
-      let mut root = Sha256::new();
-      root.update(origin.as_bytes());
-      root.update([0]);
-      hashes.push(root);
+    if let Some(base) = reverse_base {
+      hashes.push(reader_hash(base));
     }
     let mut intern = |parent: usize, segment: &str| {
       if segment.contains('/') {
@@ -43,7 +37,7 @@ impl ReaderPaths {
       let next = paths.segments.len();
       paths.segments[parent].insert(segment.to_owned(), next);
       paths.segments.push(HashMap::new());
-      if incoming {
+      if reverse_base.is_some() {
         let mut hash = hashes[parent].clone();
         if parent != 0 {
           hash.update(b"/");
@@ -90,14 +84,12 @@ impl ReaderPaths {
         .and_modify(|k| *k = None)
         .or_insert(Some(key));
     }
-    if incoming {
+    if reverse_base.is_some() {
       for (&node, &key) in &paths.endpoints {
         if let Some(key) = key {
-          let hash = hashes[node].clone().finalize();
-          paths.reverse.insert(
-            key,
-            format!("url-{}", URL_SAFE_NO_PAD.encode(hash)),
-          );
+          paths
+            .reverse
+            .insert(key, posting_key(hashes[node].clone()));
         }
       }
     }

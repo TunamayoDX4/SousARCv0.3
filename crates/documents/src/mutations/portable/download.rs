@@ -182,11 +182,11 @@ pub(super) fn reader_links(
   content: &Content,
   owner: &Owner,
   catalog: &Catalog,
-  origin: &str,
+  public_base: &str,
 ) -> BTreeMap<String, Uuid> {
   let mut links = BTreeMap::new();
   let mut visit = |href: &str| {
-    if let Some(address) = https_read_path(href, origin)
+    if let Some(address) = https_read_path(href, public_base)
       && let Some((id, _)) =
         catalog.at_address(&owner.id, &address)
     {
@@ -309,8 +309,12 @@ async fn collect(
         }
         assets.extend(body.image_keys());
       }
-      let readers =
-        reader_links(&content, owner, &catalog, &state.origin);
+      let readers = reader_links(
+        &content,
+        owner,
+        &catalog,
+        &state.public_base,
+      );
       if pass == 0 && top.kind != Kind::Tag {
         for dep in link_keys(&content)
           .into_iter()

@@ -34,7 +34,15 @@ pub(super) fn scope(
       access.grant.read && access.grant.target.is_some()
     })
     .ok_or(ReadError::FORBIDDEN)?;
-  let grant = Sha256::digest(access.grant.grant_id.as_bytes());
+  // Preserve existing PAT slots at the root. A mounted reader has
+  // a separate history, including when only the public path changes.
+  let mut hash = Sha256::new();
+  hash.update(access.grant.grant_id.as_bytes());
+  if !access.grant.public_path.is_empty() {
+    hash.update([0]);
+    hash.update(access.grant.public_base().as_bytes());
+  }
+  let grant = hash.finalize();
   Ok((name, format!("browse/pat/{}/{grant:x}/", access.owner)))
 }
 

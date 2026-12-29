@@ -164,7 +164,7 @@ pub(super) async fn preview(
         content,
         &owner,
         &catalog,
-        &state.origin,
+        &state.public_base,
       );
       readers.retain(|_, id| targets.contains(id));
       download::canonicalize(content, &readers)?;

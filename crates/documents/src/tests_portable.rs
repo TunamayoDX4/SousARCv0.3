@@ -23,6 +23,10 @@ struct Fixture {
 
 impl Fixture {
   async fn new() -> Self {
+    Self::at(READER_ORIGIN).await
+  }
+
+  async fn at(public_base: &str) -> Self {
     let owner = user("owner");
     let store: SharedStore = Arc::new(Memory::default());
     let dir = tempfile::tempdir().unwrap();
@@ -40,7 +44,7 @@ impl Fixture {
           MAX_BYTES,
           images,
           Default::default(),
-          READER_ORIGIN.into(),
+          public_base.into(),
         ),
       ));
     seed_sprites(&store, &owner, MAX_BYTES).await.unwrap();

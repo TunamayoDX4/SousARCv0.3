@@ -41,7 +41,7 @@ impl Cursor {
       &access.grant.target,
       access.grant.read,
       access.grant.write,
-      &access.grant.public_origin,
+      &access.grant.public_base(),
       key,
       relation,
       include,

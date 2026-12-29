@@ -41,7 +41,7 @@ fn destination(
       url,
       ..Locator::default()
     },
-    &access.grant.public_origin,
+    &access.grant.public_base(),
   )?;
   let key = address
     .find(catalog, &access.grant)
