@@ -4,6 +4,7 @@ use super::pages::{Field, Job, Page};
 use crate::tui::Selection;
 use crate::{
   commands::Scope,
+  distribution::Target,
   request::{BuildArgs, Resource},
 };
 use ratatui::crossterm::event::KeyCode;
@@ -14,6 +15,12 @@ use std::collections::HashMap;
 pub(super) enum Link {
   Open(Page),
   Exit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Source {
+  Local,
+  Bundle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,14 +39,17 @@ pub(super) struct Choices {
   links: HashMap<Page, Selection<Link>>,
   profiles: HashMap<Job, Selection<Profile>>,
   roles: HashMap<Job, Selection<Option<Role>>>,
+  sources: HashMap<Job, Selection<Source>>,
+  targets: HashMap<Job, Selection<Option<Target>>>,
+  system: Selection<bool>,
   location: Selection<Location>,
   scope: Selection<Scope>,
   resources: Selection<Resource>,
   checked: Vec<Resource>,
 }
 
-impl Default for Choices {
-  fn default() -> Self {
+impl Choices {
+  pub(super) fn new(standalone: bool) -> Self {
     use Field::Path;
     use Job::*;
     use Link::{Exit, Open};
@@ -48,7 +58,25 @@ impl Default for Choices {
       Roles, Settings, StartupChecks, Verify,
     };
     use Profile::{Debug, Release};
-    let link = |page: Page| (Open(page), page.title());
+    let link =
+      |page: Page| (Open(page), page.title(standalone));
+    let mut delivery = vec![];
+    if !standalone {
+      delivery
+        .extend([link(Resources), link(Page::InstallerMode)]);
+    }
+    delivery.extend([
+      link(Input(Path(Deploy))),
+      link(Input(Path(Update))),
+    ]);
+    let mut verify = vec![
+      link(StartupChecks),
+      link(Input(Path(Ssdf))),
+      link(Page::Scope),
+    ];
+    if standalone {
+      verify.push(link(Input(Path(Signatures))));
+    }
     let links = HashMap::from([
       (
         Home,
@@ -63,17 +91,7 @@ impl Default for Choices {
           ],
         ),
       ),
-      (
-        Delivery,
-        Selection::new(
-          Open(Resources),
-          [
-            link(Resources),
-            link(Input(Path(Deploy))),
-            link(Input(Path(Update))),
-          ],
-        ),
-      ),
+      (Delivery, Selection::new(delivery[0].0, delivery)),
       (
         Manage,
         Selection::new(
@@ -102,17 +120,7 @@ impl Default for Choices {
           ],
         ),
       ),
-      (
-        Verify,
-        Selection::new(
-          Open(StartupChecks),
-          [
-            link(StartupChecks),
-            link(Input(Path(Ssdf))),
-            link(Page::Scope),
-          ],
-        ),
-      ),
+      (Verify, Selection::new(Open(StartupChecks), verify)),
       (
         StartupChecks,
         Selection::new(
@@ -124,17 +132,33 @@ impl Default for Choices {
         ),
       ),
     ]);
+    let sources = [Deploy, Update]
+      .into_iter()
+      .map(|job| {
+        (
+          job,
+          Selection::new(
+            Source::Local,
+            [
+              (Source::Local, "ローカルでビルド"),
+              (Source::Bundle, "準備物を使う"),
+            ],
+          ),
+        )
+      })
+      .collect();
+    let profile = || {
+      Selection::new(
+        Release,
+        [
+          (Release, "Release  最適化あり"),
+          (Debug, "Debug    デバッグ用"),
+        ],
+      )
+    };
     let profiles = HashMap::from([
-      (
-        Compile,
-        Selection::new(
-          Release,
-          [
-            (Release, "Release  最適化あり"),
-            (Debug, "Debug    デバッグ用"),
-          ],
-        ),
-      ),
+      (Compile, profile()),
+      (Installer, profile()),
       (
         Deploy,
         Selection::new(
@@ -149,32 +173,60 @@ impl Default for Choices {
         ),
       ),
     ]);
-    let roles = [Deploy, Create, Edit, Config, Systemd]
+    let roles = [
+      Installer, Deploy, Create, Edit, Config, Systemd,
+    ]
+    .into_iter()
+    .map(|job| {
+      let rows = match job {
+        Edit | Config => [
+          (
+            None,
+            "自動判定（ディレクトリ内の設定をまとめて開く）",
+          ),
+          (Some(Role::Authority), "Authority"),
+          (Some(Role::Content), "Content"),
+        ],
+        _ => [
+          (None, "両方"),
+          (Some(Role::Authority), "Authority のみ"),
+          (Some(Role::Content), "Content のみ"),
+        ],
+      };
+      (job, Selection::new(None, rows))
+    })
+    .collect();
+    let build = BuildArgs::default();
+    let targets = [Deploy, Update]
       .into_iter()
       .map(|job| {
-        let rows = match job {
-          Edit | Config => [
-            (
-              None,
-              "自動判定（ディレクトリ内の設定をまとめて開く）",
-            ),
-            (Some(Role::Authority), "Authority"),
-            (Some(Role::Content), "Content"),
-          ],
-          _ => [
-            (None, "両方"),
-            (Some(Role::Authority), "Authority のみ"),
-            (Some(Role::Content), "Content のみ"),
-          ],
-        };
-        (job, Selection::new(None, rows))
+        (
+          job,
+          Selection::new(
+            None,
+            [
+              (None, "自動判定"),
+              (Some(Target::All), "両方"),
+              (Some(Target::Authority), "Authority のみ"),
+              (Some(Target::Content), "Content のみ"),
+            ],
+          ),
+        )
       })
       .collect();
-    let build = BuildArgs::default();
     Self {
       links,
       profiles,
       roles,
+      sources,
+      targets,
+      system: Selection::new(
+        false,
+        [
+          (false, "通常  任意の配備ルート"),
+          (true, "システム  Linux の / 用（Release）"),
+        ],
+      ),
       location: Selection::new(
         Location::Root,
         [
@@ -202,9 +254,19 @@ impl Default for Choices {
         .collect(),
     }
   }
-}
 
-impl Choices {
+  pub(super) fn system(&self) -> bool {
+    self.system.selected()
+  }
+
+  pub(super) fn target(&self, job: Job) -> Option<Target> {
+    self.targets[&job].selected()
+  }
+
+  pub(super) fn source(&self, job: Job) -> Source {
+    self.sources[&job].selected()
+  }
+
   pub(super) fn link(&self, page: Page) -> Link {
     self.links[&page].selected()
   }
@@ -255,6 +317,13 @@ impl Choices {
       Page::Roles(job) => {
         self.roles.get_mut(&job).unwrap().move_cursor(key)
       }
+      Page::Targets(job) => {
+        self.targets.get_mut(&job).unwrap().move_cursor(key)
+      }
+      Page::Source(job) => {
+        self.sources.get_mut(&job).unwrap().move_cursor(key)
+      }
+      Page::InstallerMode => self.system.move_cursor(key),
       Page::Location => self.location.move_cursor(key),
       Page::Scope => self.scope.move_cursor(key),
       Page::Resources => self.resources.move_cursor(key),
@@ -269,6 +338,9 @@ impl Choices {
     match page {
       Page::Profile(job) => self.profiles[&job].labels(),
       Page::Roles(job) => self.roles[&job].labels(),
+      Page::Targets(job) => self.targets[&job].labels(),
+      Page::Source(job) => self.sources[&job].labels(),
+      Page::InstallerMode => self.system.labels(),
       Page::Location => self.location.labels(),
       Page::Scope => self.scope.labels(),
       _ => self.links[&page].labels(),
@@ -302,6 +374,13 @@ impl Choices {
     for roles in self.roles.values_mut() {
       roles.rows_mut().reverse();
     }
+    for targets in self.targets.values_mut() {
+      targets.rows_mut().reverse();
+    }
+    for sources in self.sources.values_mut() {
+      sources.rows_mut().reverse();
+    }
+    self.system.rows_mut().reverse();
     self.location.rows_mut().reverse();
     self.scope.rows_mut().reverse();
     self.resources.rows_mut().reverse();
@@ -310,7 +389,7 @@ impl Choices {
 
 #[test]
 fn removed_choice_returns_to_the_explicit_default() {
-  let mut choices = Choices::default();
+  let mut choices = Choices::new(false);
   choices.move_cursor(Page::Home, KeyCode::End);
   assert_eq!(choices.link(Page::Home), Link::Exit);
   choices.reverse_rows();
@@ -325,5 +404,5 @@ fn removed_choice_returns_to_the_explicit_default() {
     Link::Open(Page::Delivery)
   );
   let (labels, cursor) = choices.labels(Page::Home);
-  assert_eq!(labels[cursor], Page::Delivery.title());
+  assert_eq!(labels[cursor], Page::Delivery.title(false));
 }
