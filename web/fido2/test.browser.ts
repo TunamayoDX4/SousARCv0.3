@@ -66,8 +66,10 @@ async function setup(t: TestContext, transport: 'usb' | 'nfc', auto = true) {
     const raw = await readFile(await download.path(), 'utf8')
     const { format, entries } = JSON.parse(raw) as { format: string; entries: Entry[] }
     assert.equal(format, 'sousarc-fido2-1')
-    assert.doesNotMatch(raw, /"((raw)?id|clientDataJSON|authenticatorData|signature|publicKey|userHandle|challenge(_id)?|attestationObject|pin|session|token|cookie)"\s*:/i)
-    assert.doesNotMatch(raw, /[a-zA-Z0-9_-]{40,}/)
+    // Never echo a failed privacy check's input in the test reporter.
+    const forbidden = /"((raw)?id|clientDataJSON|authenticatorData|signature|publicKey|userHandle|challenge(_id)?|attestationObject|pin|session|token|cookie)"\s*:/i
+    assert.equal(forbidden.test(raw), false)
+    assert.equal(/[a-zA-Z0-9_-]{40,}/.test(raw), false)
     return entries
   }
   return { page, cdp, authenticatorId, register, login, button, report }
@@ -103,6 +105,23 @@ for (const transport of ['usb', 'nfc'] as const) {
     await expect(page.getByText('サーバーの検証データを削除しました')).toBeVisible()
   })
 }
+
+test('ログイン候補が配列でない場合、その内容を記録せず端末要求の前に止める', async t => {
+  const { page, register, login, report } = await setup(t, 'usb')
+  await page.goto(origin)
+  await register.click()
+  await expect(login).toBeEnabled()
+  await page.route('**/lab/start', route => route.fulfill({ json: {
+    method: 'webauthn', challenge_id: 'test',
+    publicKey: { allowCredentials: { length: 'TEST_PRIVATE_DATA' } },
+  } }))
+  await login.click()
+  await expect(login).toBeEnabled()
+  const entries = await report()
+  assert.equal(JSON.stringify(entries).includes('TEST_PRIVATE_DATA'), false)
+  assert.equal(entries.at(-1)?.phase, 'start')
+  assert.equal(entries.at(-1)?.data.reason, 'format')
+})
 
 test('キーを待つ間に中止すると完了要求を送らず、次の試行で登録できる', async t => {
   const { page, register, login, button, report, cdp, authenticatorId } = await setup(t, 'usb', false)

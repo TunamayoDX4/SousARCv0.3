@@ -86,8 +86,19 @@ fn fake_web(_: &Path, _: bool) -> Result<TempDir> {
 fn staged_server(root: &Path, role: Role) -> BuildInfo {
   let layout = Layout::new(root, role);
   let json = fs::read(layout.build_info()).unwrap();
-  let output =
-    Command::new(layout.executable()).output().unwrap();
+  // A concurrent fork can briefly inherit the writable descriptor
+  // from staging. Only retry ETXTBSY, before the server has started.
+  let mut command = Command::new(layout.executable());
+  let mut output = command.output();
+  for ms in [2, 4, 8, 16, 32, 64] {
+    if !matches!(&output, Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy)
+    {
+      break;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(ms));
+    output = command.output();
+  }
+  let output = output.unwrap();
   assert!(output.status.success());
   assert_eq!(output.stdout, json);
   BuildInfo::decode(&json, role).unwrap()

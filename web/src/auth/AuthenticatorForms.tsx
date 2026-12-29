@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { AuthInputError, type Method } from './api.ts'
 import { generateKeyFile, importKeyFile, pinPattern } from './keyFile.ts'
 import { SecurityKeyError } from './securityKey.ts'
@@ -62,7 +63,7 @@ function useAuthenticatorMethod(capabilities: Capabilities) {
       // Stop offering cancellation before the irreversible finish request.
       if (active.current === controller) {
         active.current = null
-        setWaiting(false)
+        flushSync(() => setWaiting(false))
       }
     }
     try {

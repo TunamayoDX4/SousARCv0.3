@@ -39,7 +39,8 @@ async function chooseKey(form: Locator) {
 }
 
 async function verifyStep(
-  form: Locator, label: string, step: 'credentials' | 'login' | 'reauth', count: number, status = 200,
+  form: Locator, label: string, step: 'credentials' | 'login' | 'reauth', count: number,
+  { status = 200, excluded }: { status?: number; excluded?: string } = {},
 ) {
   const page = form.page()
   await chooseKey(form)
@@ -63,6 +64,7 @@ async function verifyStep(
     expect(publicKey.authenticatorSelection.userVerification).toBe('required')
     expect(publicKey.authenticatorSelection.residentKey).toBe('discouraged')
     expect(publicKey.excludeCredentials?.length ?? 0).toBe(count)
+    if (excluded) expect(publicKey.excludeCredentials.some((c: { id: string }) => c.id === excluded)).toBe(true)
     expect(response.publicKeyAlgorithm).toBe(-7)
   } else {
     expect(publicKey.userVerification).toBe('required')
@@ -105,23 +107,38 @@ test('外付けキーの中止と再試行、登録、再認証、予備キー�
     expect(finishes).toBe(0)
     expect((await page.request.get(path(page, 'me'))).status()).toBe(401)
     await first.allow()
-    const original = await verifyStep(form, '認証器を登録', 'credentials', 0, 201)
+    const original = await verifyStep(form, '認証器を登録', 'credentials', 0, { status: 201 })
     expect(finishes).toBe(1)
     await saveRecoveryCodes(page)
     await signedIn(page)
     await logout(page)
+    // Observe the DOM at dispatch time, before a later render can hide the button.
+    const cancellable = await page.evaluateHandle(() => {
+      const send = window.fetch
+      let offered: boolean | undefined
+      window.fetch = (input, init) => {
+        if (input === '/api/v1/auth/login/finish') {
+          offered = [...document.querySelectorAll('button:enabled')].some(b => b.textContent === 'キーの操作を中止')
+          window.fetch = send
+        }
+        return send(input, init)
+      }
+      return () => offered
+    })
     expect(await verifyStep(form, 'ログイン', 'login', 1) === original).toBe(true)
+    expect(await cancellable.evaluate(read => read())).toBe(false)
+    await cancellable.dispose()
     await signedIn(page)
     await chooseAccountAction(page, '認証方法の追加')
     const options = userOptions(page)
     await verifyStep(options, '再認証', 'reauth', 1)
     await first.remove()
     await externalKey(page, 'nfc')
-    const backup = await verifyStep(options, '新しい認証器を追加', 'credentials', 1)
+    const backup = await verifyStep(options, '新しい認証器を追加', 'credentials', 1, { excluded: original })
     expect(backup !== original).toBe(true)
     await expect(page.getByRole('status').filter({ hasText: '認証器を追加しました' })).toBeVisible()
     await logout(page)
-    await harness.restart()
+    await Promise.all([harness.waitForServerExit(), harness.restart()])
     expect(await verifyStep(form, 'ログイン', 'login', 2) === backup).toBe(true)
     await signedIn(page)
   } finally {
@@ -168,7 +185,7 @@ test('復旧後は新しい外付けキーだけが候補になり、復旧コ�
     const form = account(page)
     const first = await externalKey(page, 'usb')
     await register(page, harness.url)
-    const original = await verifyStep(form, '認証器を登録', 'credentials', 0, 201)
+    const original = await verifyStep(form, '認証器を登録', 'credentials', 0, { status: 201 })
     const codes = await saveRecoveryCodes(page)
     await logout(page)
     await first.remove()
@@ -179,7 +196,7 @@ test('復旧後は新しい外付けキーだけが候補になり、復旧コ�
     await button(form, '復旧を確認').click()
     await externalKey(page, 'usb')
     // Until replacement commits the old key must still be excluded from registration.
-    const replacement = await verifyStep(form, '新しい認証器を再登録', 'credentials', 1)
+    const replacement = await verifyStep(form, '新しい認証器を再登録', 'credentials', 1, { excluded: original })
     expect(replacement !== original).toBe(true)
     const fresh = await saveRecoveryCodes(page)
     expect(fresh.every(code => !codes.includes(code))).toBe(true)

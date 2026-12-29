@@ -144,15 +144,16 @@ export async function testKey(tab: string, action: Action, attempt: number, sign
   try {
     emit(phase, 'waiting', '検証サーバーに要求')
     const start = await post(tab, 'start', { action }, signal)
-    if (start.method !== 'webauthn' || !start.publicKey || typeof start.challenge_id !== 'string') {
+    if (start.method !== 'webauthn' || !start.publicKey || typeof start.challenge_id !== 'string'
+      || !Array.isArray(create ? start.publicKey.pubKeyCredParams : start.publicKey.allowCredentials)) {
       throw new Problem('format')
     }
     if (signal.aborted) throw new SecurityKeyError('AbortError')
     phase = 'device'
     emit(phase, 'waiting', create ? 'キーに登録を要求' : 'キーに署名を要求', {
       hint: 'security-key', userVerification: 'required',
-      ...(create ? { es256Only: start.publicKey.pubKeyCredParams?.length === 1 && start.publicKey.pubKeyCredParams[0]?.alg === -7 }
-        : { allowed: start.publicKey.allowCredentials?.length ?? 0 }),
+      ...(create ? { es256Only: start.publicKey.pubKeyCredParams.length === 1 && start.publicKey.pubKeyCredParams[0]?.alg === -7 }
+        : { allowed: start.publicKey.allowCredentials.length }),
     })
     const credential = create ? await createSecurityKey(start.publicKey, signal)
       : await getSecurityKey(start.publicKey, signal)

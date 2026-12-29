@@ -778,6 +778,13 @@ fn assertion_proof(
     start.json["publicKey"]["userVerification"],
     "required"
   );
+  sign_assertion(passkey, start)
+}
+
+fn sign_assertion(
+  passkey: &mut WebauthnAuthenticator<SoftPasskey>,
+  start: &Reply,
+) -> Value {
   let options: RequestChallengeResponse =
     serde_json::from_value(start.json.clone()).unwrap();
   let proof = passkey
@@ -791,6 +798,72 @@ fn assertion_proof(
     .unwrap();
   proof["clientExtensionResults"] = extensions;
   json!({ "challenge_id": start.field("challenge_id"), "proof": { "method": "webauthn", "credential": proof } })
+}
+
+#[tokio::test]
+async fn login_and_reauth_consume_assertions_without_uv() {
+  let mut harness = Harness::start().await;
+  let mut owner = harness.browser();
+  let flow = harness
+    .register(&mut owner, "mio", "mio@example.test")
+    .await;
+  let start = owner
+    .post(
+      "/credentials/start",
+      json!({ "flow_id": flow, "method": "webauthn" }),
+    )
+    .await;
+  let mut key =
+    WebauthnAuthenticator::new(SoftPasskey::new(true));
+  let registered = owner
+    .post(
+      "/credentials/finish",
+      registration_proof(&mut key, &start),
+    )
+    .await;
+  registered.expect(201);
+  owner.accept_cookies(&registered);
+
+  let mut guest = harness.browser();
+  for (client, path, request) in [
+    (
+      &mut guest,
+      "login",
+      json!({ "method": "webauthn", "id": "mio" }),
+    ),
+    (&mut owner, "reauth", json!({ "method": "webauthn" })),
+  ] {
+    let mut start =
+      client.post(&format!("/{path}/start"), request).await;
+    start.expect(200);
+    client.accept_cookies(&start);
+    // Only change the test authenticator input, keeping the server's
+    // original challenge and a valid signature covering UP without UV.
+    let policy =
+      &mut start.json["publicKey"]["userVerification"];
+    assert_eq!(policy, "required");
+    *policy = json!("discouraged");
+    let proof = sign_assertion(&mut key, &start);
+    let data = &proof["proof"]["credential"]["response"]["authenticatorData"];
+    assert_eq!(
+      decode(data.as_str().unwrap()).unwrap()[32] & 5,
+      1
+    );
+    let finish = format!("/{path}/finish");
+    client
+      .post(&finish, proof.clone())
+      .await
+      .error(401, "invalid_proof");
+    client
+      .post(&finish, proof)
+      .await
+      .error(409, "invalid_flow");
+  }
+  guest
+    .call("/me", None)
+    .await
+    .error(401, "unauthenticated");
+  owner.call("/me", None).await.expect(200);
 }
 
 #[tokio::test]

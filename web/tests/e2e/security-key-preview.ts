@@ -39,7 +39,8 @@ try {
       console.log('統合検証  ', server.url + '/')
       console.log('試験用の利用者 ID で新規登録し、セキュリティキーで再ログインしてください。')
       console.log('Ctrl+C で終了します。試験用 DB と証明書を削除します。')
-      await stopped
+      await Promise.race([stopped, server.waitForServerExit()])
+      if (!stopping) throw Error('試験用サーバーが予期せず終了しました。')
     } finally {
       await server.close()
     }

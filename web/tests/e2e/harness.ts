@@ -458,6 +458,10 @@ mail_from="sousarc@localhost.test"
     return {
       url,
       publicCa: join(certs, 'public-ca.pem'),
+      // Watch the current pair only. Normal tests can deliberately restart a server.
+      waitForServerExit: () => Promise.race([auth, content].map(async child => {
+        if (child.exitCode === null && child.signalCode === null) await once(child, 'exit')
+      })),
       maildir,
       seed: (user: string) => updateDocuments('seed-sprites', user),
       seedEditorTags,

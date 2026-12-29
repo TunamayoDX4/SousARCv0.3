@@ -18,7 +18,7 @@
 - **Rust サーバー**　[認証鍵の許可条件と登録](../../../crates/webauthn/src/rp.rs#L47-L99)では提示と検証後の鍵を照合する。許可するのは ES256（COSE -7）かつ EC2 / P-256。RSA は旧鍵を含め認証に使わせない。[認証と更新](../../../crates/webauthn/src/rp.rs#L100-L161)でも現在の許可鍵と利用者を照合する。処理中の状態やクライアントの自己申告を信用して省略しない。
 - **Rust / WASM**　[診断モジュール](../../../crates/webauthn/src/observation.rs#L1-L36)は認証器データの先頭37バイトからフラグ、RP ID ハッシュの一致、カウンターの非ゼロ判定を取得する。これは事前検証画面で観察するための値。署名、Origin、challenge の検証とログインの可否はサーバーが担う。本体の認証に診断 WASM の読み込みを必須としない。
 - **TypeScript**　[外付けキーの操作](../../../web/src/auth/securityKey.ts#L27-L84)は従来の [JSON 変換](../../../web/src/auth/passkey.ts#L36-L107)を共用する。作成時は `cross-platform`、作成と認証では `security-key` のヒントと UV 必須を指定する。機種や USB 接続の証明として扱わない。操作の取消しは WebAuthn の `signal` まで伝える。
-- **事前検証専用**　[画面](../../../web/fido2/main.tsx#L51-L119)、[ログ収集](../../../web/fido2/lab.ts#L117-L174)、[使い捨ての RP](../../../crates/webauthn/examples/preflight.rs#L134-L242)を分離した。`/lab/*` はローカル専用の Rust example だけが提供する。検証用サーバーは本体の配備物に含めない。ログは固定の分類と許可項目のみで構成し、ブラウザーから受け取った例外文を転記しない。
+- **事前検証専用**　[画面](../../../web/fido2/main.tsx#L51-L119)、[ログ収集](../../../web/fido2/lab.ts#L117-L175)、[使い捨ての RP](../../../crates/webauthn/examples/preflight.rs#L134-L242)を分離した。`/lab/*` はローカル専用の Rust example だけが提供する。検証用サーバーは本体の配備物に含めない。ログは固定の分類と許可項目のみで構成し、ブラウザーから受け取った例外文を転記しない。
 
 ## 統合時の判断
 
@@ -26,10 +26,10 @@
 
 | 処理 | 統合先と確認点 |
 | --- | --- |
-| 画面での選択・取消し | [共通フォーム](../../../web/src/auth/AuthenticatorForms.tsx#L47-L119)で選択した場合だけ外付けキーの操作を開始する。中止時は未送信の完了要求を送らず、画面を閉じたときも待機を取り消す。完了要求を送る前に中止ボタンを隠す。 |
+| 画面での選択・取消し | [共通フォーム](../../../web/src/auth/AuthenticatorForms.tsx#L48-L118)で選択した場合だけ外付けキーの操作を開始する。中止時は未送信の完了要求を送らず、画面を閉じたときも待機を取り消す。完了要求を送る前に中止ボタンを隠す。 |
 | 既存 API への接続 | [応答の作成](../../../web/src/auth/Account.tsx#L52-L79)と[ログイン・再認証・登録](../../../web/src/auth/Account.tsx#L416-L463)を使用。新しい `method` や装置名、キーの PIN を送らない。[認証契約](../../implement/auth.md) |
-| 登録・追加・置換 | [登録要求の生成](../../../crates/auth/src/challenges.rs#L273-L303)と[検証済みの鍵の受理](../../../crates/auth/src/challenges.rs#L718-L756)で共通処理を使い、既存の索引と一括で確定する。[拒否時の試験](../../../crates/auth/src/tests.rs#L797-L842)では索引もセッションも残らず、同じ要求を再利用できず、新しい要求で再試行できる。 |
-| ログイン・再認証 | [認証要求の生成](../../../crates/auth/src/challenges.rs#L233-L255)、[応答の検証](../../../crates/auth/src/challenges.rs#L469-L491)、[保存直前の再照合](../../../crates/auth/src/challenges.rs#L129-L152)で古い検証状態や対象外の保存鍵を許可しない。 |
+| 登録・追加・置換 | [登録要求の生成](../../../crates/auth/src/challenges.rs#L273-L303)と[検証済みの鍵の受理](../../../crates/auth/src/challenges.rs#L718-L756)で共通処理を使い、既存の索引と一括で確定する。[拒否時の試験](../../../crates/auth/src/tests.rs#L870-L915)では索引もセッションも残らず、同じ要求を再利用できず、新しい要求で再試行できる。 |
+| ログイン・再認証 | [認証要求の生成](../../../crates/auth/src/challenges.rs#L233-L255)、[応答の検証](../../../crates/auth/src/challenges.rs#L469-L491)、[保存直前の再照合](../../../crates/auth/src/challenges.rs#L129-L152)で古い検証状態や対象外の保存鍵を許可しない。[本人確認のない署名応答の試験](../../../crates/auth/src/tests.rs#L804-L867)ではログインと再認証の両方で拒否し、同じ要求の再送を受け付けない。 |
 
 既存の鍵 ID・公開鍵索引、認証器の保存型、世代の扱いは維持した。登録完了は既存のセッション・復旧コード確定処理に渡す。追加は既存鍵との併存、復旧は旧鍵全部の失効となる。復旧の置換が確定するまでは旧鍵も重複登録の除外リストに残り、確定後のログイン候補は新しい鍵だけになる。
 
@@ -95,7 +95,7 @@ npm --prefix web run test:e2e -- security-key.spec.ts email-delivery.spec.ts rec
 | Chrome 159 | 13.930 秒 | 10.868 秒 | 8.116 秒 | `nfc, smart-card, usb` |
 | Firefox 162 | 50.458 秒 | 10.333 秒 | 10.234 秒 | `usb` |
 
-時間は各操作の開始から[サーバーの成功応答を受け取るまで](../../../web/fido2/lab.ts#L140-L167)の `elapsedMs`。利用者の操作時間を含む。Firefox の登録ではキーの操作を要求してから WASM の観測までが 50.446 秒、完了要求の送信から成功応答までが 5 ミリ秒だった。この試行だけではブラウザー間の性能差は判断できない。
+時間は各操作の開始から[サーバーの成功応答を受け取るまで](../../../web/fido2/lab.ts#L140-L168)の `elapsedMs`。利用者の操作時間を含む。Firefox の登録ではキーの操作を要求してから WASM の観測までが 50.446 秒、完了要求の送信から成功応答までが 5 ミリ秒だった。この試行だけではブラウザー間の性能差は判断できない。
 
 - 両方の登録で ES256 のみを提示し、`ES256 / P-256` の条件を満たした。いずれも `resident=no`。各ログインで対象の鍵は 1 件で、[署名検証とカウンターの更新](../../../crates/webauthn/examples/preflight.rs#L217-L241)まで成功した。
 - [WASM の観測](../../../web/fido2/lab.ts#L117-L138)では全 6 回で UP・UV・RP ID ハッシュ一致が真、BE・BS が偽、`attachment=cross-platform`。本人確認の成功は確認できるが、各回で PIN の手入力を求められたかは記録していない。[WebAuthn の認証器データ](https://www.w3.org/TR/webauthn-3/#sctn-authenticator-data)
