@@ -1,7 +1,8 @@
 //! The editor exchanges drafts, never partially written files, with the
 //! standalone save operation and the deployment transaction.
 pub(crate) mod draft;
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
+use sousarc_config::Inspection;
 use sousarc_layout::Role;
 use std::path::PathBuf;
 
@@ -9,6 +10,53 @@ mod files;
 mod operations;
 pub(crate) use files::existing;
 pub(crate) use operations::{deployment, manage};
+
+/// Compare only the two browser-facing endpoints. The listeners and
+/// the internal mTLS destination may have different names and ports.
+pub(crate) fn validate_public_url(
+  authority: &Inspection,
+  content: &Inspection,
+) -> Result<()> {
+  let public = authority
+    .public_url
+    .as_ref()
+    .context("権威側の公開 URL がありません。")?;
+  if public.matches_content(content.public_url.as_ref()) {
+    return Ok(());
+  }
+  if content
+    .public_url
+    .as_ref()
+    .is_some_and(|url| url.origin_url() != public.origin_url())
+  {
+    bail!(
+      "content.public_url と auth.public_origin の公開オリジンが不一致です。ホスト名とポートを確認してください。"
+    );
+  }
+  bail!(
+    "content.public_url と auth.public_path の配置パスが不一致です。直下では auth.public_path を省略してください。"
+  );
+}
+
+pub(crate) fn public_url_guidance(role: Role) -> &'static str {
+  match role {
+    Role::Authority => {
+      "公開 URL の照合。配信側の content.public_url を auth.public_origin と auth.public_path に合わせてください。直下なら content.public_url を省略できます。"
+    }
+    Role::Content => {
+      "公開 URL の照合。権威側では content.public_url のオリジンを auth.public_origin に、末尾の / を除いたパスを auth.public_path に設定してください。直下では auth.public_path を省略します。"
+    }
+  }
+}
+
+pub(crate) fn report_single_service(files: &[Revision]) {
+  if let [file] = files {
+    println!(
+      "未確認  {}",
+      public_url_guidance(file.source.role)
+    );
+  }
+}
 
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) struct Source {
@@ -31,7 +79,7 @@ impl Revision {
 }
 
 pub(crate) struct Review {
-  /// Qualified field names, without secret values.
+  /// Qualified field names and proposed public URL/path edits, without secrets.
   pub changes: Vec<String>,
   /// Removing rejected unknown keys requires explicit approval.
   pub deletions: Vec<String>,
@@ -59,8 +107,8 @@ impl StorageLabels {
 pub(crate) enum Kind {
   /// Empty is allowed for optional settings.
   Text,
-  /// A server origin or S3 endpoint, edited as a single URL.
-  Url,
+  /// Only optional URLs can be removed by confirming an empty input.
+  Url { optional: bool },
   /// The name of an environment variable, never the credential itself.
   Environment,
   /// Units to display outside the editable digits.

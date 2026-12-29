@@ -126,6 +126,72 @@ fn creates_single_roles_and_pair_using_template() {
 }
 
 #[test]
+fn only_a_changed_public_url_derives_the_authority_path()
+-> Result<()> {
+  let authority = template(Role::Authority).replace(
+    "[auth]",
+    "[auth]\npublic_path = '/before' # preserve",
+  );
+  let content = template(Role::Content)
+    .replace("[content]", "[content]\npublic_url = 'https://localhost:8443/before/' # preserve");
+  let mut draft = Draft::new(vec![
+    validated(Role::Authority, authority.clone()),
+    validated(Role::Content, content.clone()),
+  ])?;
+  let url = "content.public_url";
+  let path = "auth.public_path";
+  let original = field(&draft, url).value;
+  for invalid in [
+    "https://localhost:8443/a//b",
+    "http://localhost",
+    "https://localhost:8443/#bad",
+  ] {
+    assert!(set(&mut draft, url, invalid).is_err());
+    assert!(draft.review()?.changes.is_empty());
+  }
+  for invalid in ["/", "/before/", "/../bad"] {
+    assert!(set(&mut draft, path, invalid).is_err());
+  }
+  set(&mut draft, url, "https://new.test:443/apps/arc/")?;
+  assert_eq!(field(&draft, path).value, "/apps/arc");
+  let review = draft.review()?;
+  assert_eq!(review.changes.len(), 2);
+  assert_eq!(
+    review.files[0].text,
+    authority.replace("'/before'", "\"/apps/arc\"")
+  );
+  assert_eq!(
+    review.files[1].text,
+    content.replace(
+      &format!("'{original}'"),
+      "\"https://new.test:443/apps/arc/\""
+    )
+  );
+  for root in ["https://localhost:8443/", ""] {
+    set(&mut draft, url, root)?;
+    let review = draft.review()?;
+    assert!(!review.files[0].text.contains("public_path"));
+    assert_eq!(
+      review.files[1].text.contains("public_url"),
+      !root.is_empty()
+    );
+    assert!(review.changes.iter().any(|change| {
+      change.contains("auth.public_path を削除")
+    }));
+    set(&mut draft, url, &original)?;
+    assert!(
+      draft.review()?.files.iter().all(|file| !file.changed())
+    );
+  }
+  // A path mismatch is never repaired by simply confirming the URL.
+  set(&mut draft, path, "/manual")?;
+  set(&mut draft, url, &original)?;
+  assert_eq!(field(&draft, path).value, "/manual");
+  assert!(!draft.review()?.files[1].changed());
+  Ok(())
+}
+
+#[test]
 fn keeps_original_bytes_and_ignored_settings() {
   let text = template(Role::Authority)
     .replace("listen = \"127.0.0.1:9443\"", "# listen comment\r\nlisten  = '127.0.0.1:9443' # keep \r")

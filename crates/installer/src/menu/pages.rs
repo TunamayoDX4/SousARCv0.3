@@ -189,10 +189,10 @@ impl Page {
         "対象を選択してビルドします。完了後に配備先を指定してください。"
       }
       Self::Roles(Job::Create) => {
-        "対象を選択し、設定エディタで内容を確認します。"
+        "対象を選択します。両方を作成する場合は content.public_url の編集で auth.public_path も設定できます。"
       }
       Self::Roles(Job::Edit | Job::Config) => {
-        "必要ならファイルの種類、またはディレクトリ内の対象を指定してください。"
+        "必要ならファイルの種類や対象を指定します。両方を開くと content.public_url と権威側の公開オリジン・配置パスを照合します。"
       }
       Self::Roles(_) => "照会するサービスを選んでください。",
       Self::Location => {

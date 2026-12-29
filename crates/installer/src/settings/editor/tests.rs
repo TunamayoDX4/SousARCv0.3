@@ -1,5 +1,5 @@
 use super::*;
-use crate::settings::{Source, draft::Draft};
+use crate::settings::{Source, draft::Draft, operations};
 use anyhow::{Result, bail, ensure};
 use ratatui::{
   Terminal, backend::TestBackend,
@@ -891,6 +891,136 @@ secret_key_env = "SECRET"
     role,
     path: format!("{}.toml", role.name()).into(),
     original: Some(original),
+  }
+}
+
+#[test]
+fn paired_public_url_edits_are_reviewed_and_can_be_cancelled() {
+  let mut draft =
+    Draft::new(Role::ALL.map(url_source).into()).unwrap();
+  let mut editor =
+    Editor::new(&mut draft, "設定", operations::validate);
+  key(&mut editor, KeyCode::BackTab);
+  let name = "content.public_url";
+  open(&mut editor, name);
+  assert!(!render(&editor, 100, 16).contains("元の値を保持"));
+  paste(&mut editor, "https://user:SECRET@localhost");
+  assert!(editor.notice.is_some());
+  assert!(!render(&editor, 100, 16).contains("SECRET"));
+  key(&mut editor, KeyCode::Esc);
+  paste(&mut editor, "https://localhost:8443/apps/../arc");
+  key(&mut editor, KeyCode::Enter);
+  assert!(editor.notice.is_some());
+  key(&mut editor, KeyCode::Esc);
+  key(&mut editor, KeyCode::Esc);
+  assert!(!editor.dirty);
+  assert!(editor.form.review().unwrap().changes.is_empty());
+
+  open(&mut editor, name);
+  paste(&mut editor, "https://other.test/apps/arc");
+  key(&mut editor, KeyCode::Enter);
+  ctrl(&mut editor, 's');
+  assert!(
+    render(&editor, 100, 16).contains("auth.public_origin")
+  );
+  key(&mut editor, KeyCode::Esc);
+  open(&mut editor, name);
+  ctrl(&mut editor, 'u');
+  let url = "https://LOCALHOST:8443/apps/Arc/";
+  paste(&mut editor, url);
+  key(&mut editor, KeyCode::Enter);
+  ctrl(&mut editor, 's');
+  let review = render(&editor, 110, 24);
+  assert!(
+    review.contains("auth.public_path=/apps/Arc"),
+    "{review}"
+  );
+  assert!(review.contains(&format!("{name}={url}")));
+  assert!(!review.contains("auth.rp_id"));
+  key(&mut editor, KeyCode::Esc);
+  open(&mut editor, name);
+  ctrl(&mut editor, 'u');
+  key(&mut editor, KeyCode::Esc);
+  assert_eq!(editor.form.review().unwrap().changes.len(), 2);
+  open(&mut editor, name);
+  ctrl(&mut editor, 'u');
+  key(&mut editor, KeyCode::Enter);
+  ctrl(&mut editor, 's');
+  assert!(render(&editor, 100, 24).contains("変更項目なし"));
+  key(&mut editor, KeyCode::Esc);
+  open(&mut editor, name);
+  paste(&mut editor, url);
+  key(&mut editor, KeyCode::Enter);
+  ctrl(&mut editor, 's');
+  assert!(matches!(
+    ctrl(&mut editor, 'c'),
+    Some(Decision::Cancel)
+  ));
+}
+
+#[test]
+fn single_public_fields_show_peer_instructions_and_allow_removal()
+ {
+  for (role, field, input, peer) in [
+    (
+      Role::Authority,
+      "auth.public_path",
+      "/apps/arc",
+      "content.public_url",
+    ),
+    (
+      Role::Content,
+      "content.public_url",
+      "https://host.test/apps/arc/",
+      "auth.public_path",
+    ),
+  ] {
+    let mut draft = Draft::new(vec![url_source(role)]).unwrap();
+    let mut editor =
+      Editor::new(&mut draft, "設定", operations::validate);
+    open(&mut editor, field);
+    paste(&mut editor, input);
+    key(&mut editor, KeyCode::Enter);
+    ctrl(&mut editor, 's');
+    let view = render(&editor, 100, 24);
+    assert!(
+      view.contains("未確認") && view.contains(peer),
+      "{view}"
+    );
+    let Some(Decision::Accept(files)) =
+      key(&mut editor, KeyCode::Enter)
+    else {
+      panic!("missing confirmation");
+    };
+    assert_eq!(files.len(), 1);
+    assert!(files[0].text.contains(input));
+    let mut source = files[0].source.clone();
+    source.original = Some(files[0].text.clone());
+    let mut draft = Draft::new(vec![source]).unwrap();
+    let mut editor =
+      Editor::new(&mut draft, "設定", operations::validate);
+    open(&mut editor, field);
+    ctrl(&mut editor, 'u');
+    key(&mut editor, KeyCode::Enter);
+    let text = confirm(&mut editor);
+    assert!(!text.contains(field.split_once('.').unwrap().1));
+  }
+}
+
+#[test]
+fn required_urls_still_reject_empty_input() {
+  for (role, name, original, _) in URL_FIELDS {
+    let mut draft = Draft::new(vec![url_source(role)]).unwrap();
+    let mut editor =
+      Editor::new(&mut draft, "設定", operations::validate);
+    open(&mut editor, name);
+    ctrl(&mut editor, 'u');
+    key(&mut editor, KeyCode::Enter);
+    assert!(editor.notice.is_some());
+    assert!(!editor.dirty);
+    key(&mut editor, KeyCode::Esc);
+    key(&mut editor, KeyCode::Esc);
+    assert!(confirm(&mut editor).contains(original));
   }
 }
 

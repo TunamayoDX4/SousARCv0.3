@@ -435,6 +435,7 @@ fn cross_check(
   configs: &BTreeMap<Role, Inspection>,
   peers: &BTreeMap<Role, PeerTls<'_>>,
 ) {
+  super::check_public_url(report, configs);
   let content = configs.get(&Role::Content);
   // The validated HTTPS origin has a host and a default port. A zero
   // destination port is invalid even without a local authority.
@@ -453,7 +454,7 @@ fn cross_check(
   let (Some(a), Some(c)) =
     (configs.get(&Role::Authority), content)
   else {
-    report.unchecked("配備両サービスの上限・待受・接続先・公開オリジン・内部 TLS 証明書の照合（双方の設定が必要）");
+    report.unchecked("配備両サービスの上限・待受・接続先・内部 TLS 証明書の照合（双方の設定が必要）");
     return;
   };
   limits(report, a.limits, c.limits);

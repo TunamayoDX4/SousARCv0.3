@@ -10,6 +10,7 @@ use super::{
 };
 use anyhow::{Result, anyhow, bail, ensure};
 use document::{Path, apply_changes};
+use sousarc_config::PublicUrl;
 use sousarc_layout::Role;
 use specs::Spec;
 use std::collections::BTreeMap;
@@ -45,6 +46,28 @@ impl FileDraft {
       self.source.role.name(),
       path.display_with(&self.labels)
     )
+  }
+
+  // Show the proposed public settings, including derived changes and
+  // removals. Do not display the old, potentially invalid input.
+  fn change_label(
+    &self,
+    path: &Path,
+    doc: &DocumentMut,
+  ) -> String {
+    let label = self.qualified(path);
+    if !matches!(
+      path.name().as_str(),
+      "auth.public_path" | "content.public_url"
+    ) {
+      return label;
+    }
+    match path.text(doc) {
+      Some(value) => {
+        format!("{label} = {}", crate::display::label(value))
+      }
+      None => format!("{label} を削除（直下）"),
+    }
   }
 }
 
@@ -189,6 +212,46 @@ impl Draft {
       .get_mut(&role)
       .expect("active role")
       .document
+  }
+
+  fn set_public_url(
+    &mut self,
+    spec: &Spec,
+    value: &str,
+  ) -> Result<()> {
+    let field =
+      spec.field(&self.files[&Role::Content].document);
+    if matches!(field.state, State::Stored | State::Defaulted)
+      && field.value == value
+    {
+      return Ok(());
+    }
+    // Validate before touching either draft. Only an explicit URL edit
+    // links the two files, never loading, reviewing or editing other keys.
+    let encoded = spec.encode(value)?;
+    let public = (!value.is_empty())
+      .then(|| PublicUrl::parse(value))
+      .transpose()?;
+    if let Some(authority) =
+      self.files.get_mut(&Role::Authority)
+    {
+      let path = Path::new("auth.public_path");
+      match public.as_ref().map(PublicUrl::path) {
+        None | Some("") => path.remove(&mut authority.document),
+        Some(mount) => {
+          ensure!(
+            path.get(&authority.document).is_ok(),
+            "権威側の auth の形式を修正してください。"
+          );
+          path.set(
+            &mut authority.document,
+            Some(Value::from(mount)),
+          );
+        }
+      }
+    }
+    spec.path.set(self.document_mut(Role::Content), encoded);
+    Ok(())
   }
 
   fn settings(&self, tab: Tab, specs: Vec<Spec>) -> Vec<Entry> {
@@ -391,6 +454,11 @@ impl Form for Draft {
       .find(|entry| entry.field.key == key)
       .ok_or_else(|| anyhow!("設定項目が見つかりません。"))?;
     match entry.action {
+      Action::Setting { spec, .. }
+        if key == "content.public_url" =>
+      {
+        self.set_public_url(&spec, value)?;
+      }
       Action::Setting { spec, tab } => {
         for role in tab.roles() {
           let doc = self.document_mut(role);
@@ -496,7 +564,9 @@ impl Form for Draft {
         output.to_string()
       };
       review.changes.extend(
-        changes.iter().map(|path| file.qualified(path)),
+        changes
+          .iter()
+          .map(|path| file.change_label(path, &doc)),
       );
       review.deletions.extend(
         warnings

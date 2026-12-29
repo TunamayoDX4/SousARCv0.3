@@ -594,7 +594,12 @@ fn review_text(review: &Review) -> String {
   } else {
     review.changes.join("\n")
   };
-  let mut text = format!("■変更項目■\n{changes}\n\n■保存先■");
+  let mut text = format!("■変更項目■\n{changes}");
+  if let [file] = review.files.as_slice() {
+    text.push_str("\n\n未確認  ");
+    text.push_str(super::public_url_guidance(file.source.role));
+  }
+  text.push_str("\n\n■保存先■");
   for file in &review.files {
     let status = if file.source.original.is_none() {
       "新規"
@@ -627,9 +632,15 @@ fn boolean_label(value: &str) -> &str {
 impl Kind {
   fn input_policy(&self) -> InputPolicy {
     match self {
-      Self::Url => InputPolicy::Url,
+      Self::Url { .. } => InputPolicy::Url,
       _ => InputPolicy::Text,
     }
+  }
+
+  fn confirmable(&self, value: &str) -> bool {
+    (matches!(self, Self::Url { optional: true })
+      && value.is_empty())
+      || self.input_policy().confirmable(value)
   }
 }
 
@@ -644,9 +655,7 @@ enum Presentation<'a> {
 impl<'a> Presentation<'a> {
   fn new(kind: &Kind, value: &'a str) -> Self {
     let visible = match kind {
-      Kind::Text | Kind::Url => {
-        kind.input_policy().confirmable(value)
-      }
+      Kind::Text | Kind::Url { .. } => kind.confirmable(value),
       Kind::Environment => display::visible_env(value),
       _ => display::visible_text(value),
     };
@@ -758,7 +767,7 @@ impl EditField {
     let shown = Presentation::new(&field.kind, value);
     match &field.kind {
       Kind::Text
-      | Kind::Url
+      | Kind::Url { .. }
       | Kind::Environment
       | Kind::Number(_) => match shown {
         Presentation::Retained(_) => Mode::Retained,
@@ -851,7 +860,7 @@ impl EditField {
     let policy = self.field.kind.input_policy();
     match &mut self.mode {
       Mode::Input(input) if enter => {
-        if !policy.confirmable(input.value()) {
+        if !self.field.kind.confirmable(input.value()) {
           return Err(tui::INVALID_INPUT);
         }
         return Ok(Some(input.value().to_owned()));

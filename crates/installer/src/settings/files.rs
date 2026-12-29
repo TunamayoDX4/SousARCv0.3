@@ -393,6 +393,49 @@ mod tests {
   }
 
   #[test]
+  fn failed_public_url_save_restores_both_original_files()
+  -> Result<()> {
+    use crate::settings::{
+      Form, Tab, draft::Draft, operations,
+    };
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let initial =
+      Draft::new(create(root, false, &Role::ALL)?)?.review()?;
+    save(&initial.files)?;
+    let mut draft = Draft::new(existing(root, None)?)?;
+    draft.set(
+      Tab::Role(Role::Content),
+      "content.public_url",
+      "https://localhost:8443/apps/arc/",
+    )?;
+    let review = draft.review()?;
+    operations::validate(&review.files)?;
+    let error = commit(&review.files, || {
+      for revision in &review.files {
+        assert!(revision.changed());
+        assert_eq!(
+          fs::read_to_string(&revision.source.path)?,
+          revision.text
+        );
+      }
+      bail!("simulated publication failure")
+    })
+    .unwrap_err();
+    assert_eq!(
+      error.to_string(),
+      "simulated publication failure"
+    );
+    for file in &initial.files {
+      assert_eq!(
+        fs::read_to_string(&file.source.path)?,
+        file.text
+      );
+    }
+    Ok(())
+  }
+
+  #[test]
   fn single_file_detection_distinguishes_shared_limits()
   -> Result<()> {
     let tmp = tempfile::tempdir()?;
