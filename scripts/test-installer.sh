@@ -198,9 +198,10 @@ check_preserved
 # A signed installation must also be verifiable without its payload.
 mv "$payload" saved-payload
 file=$share/info/build-info-authority.json
+cp "$file" installed-original
 printf 'tampered' >>"$file"
 refuse "$installer" verify --dest "$dest"
-cp original "$file"
+cp installed-original "$file"
 check_preserved
 mv saved-payload "$payload"
 
