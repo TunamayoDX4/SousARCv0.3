@@ -44,10 +44,12 @@ impl DerefMut for AuthConfig {
 impl AuthConfig {
   pub(crate) fn build(
     self,
-  ) -> Result<(String, Webauthn, Option<Mailer>), StartupError>
-  {
-    let origin = self.0.origin()?;
-    let webauthn = WebauthnBuilder::new(&self.0.rp_id, &origin)
+  ) -> Result<
+    (sousarc_config::PublicUrl, Webauthn, Option<Mailer>),
+    StartupError,
+  > {
+    let public_url = self.0.public_url()?;
+    let webauthn = WebauthnBuilder::new(&self.0.rp_id, public_url.origin_url())
       .and_then(|builder| builder.rp_name("SousARC").build())
       .map_err(|_| StartupError::new(
         "WebAuthn の初期化",
@@ -55,7 +57,7 @@ impl AuthConfig {
         "公開オリジンとそれに対応する RP ID を確認してください。",
       ).with_setting("auth.rp_id / auth.public_origin"))?;
     let mailer = self.0.smtp.map(build_smtp).transpose()?;
-    Ok((self.0.public_origin, webauthn, mailer))
+    Ok((public_url, webauthn, mailer))
   }
 }
 

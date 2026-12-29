@@ -1,7 +1,7 @@
 use crate::{
   AuthConfig, IMAGE_REQUEST_OVERHEAD, ImageConfig, Inspection,
-  Limits, default_max_upload_bytes, image_request_limit,
-  valid_env_name,
+  Limits, PublicUrl, default_max_upload_bytes,
+  image_request_limit, valid_env_name,
 };
 use serde::Deserialize;
 use sousarc_layout::{Layout, Role};
@@ -107,6 +107,7 @@ impl Default for DocumentLimits {
 #[derive(Deserialize)]
 pub struct Content {
   pub listen: SocketAddr,
+  pub public_url: Option<String>,
   pub cert: PathBuf,
   pub key: PathBuf,
   pub authority_url: String,
@@ -202,6 +203,12 @@ impl ContentFile {
       listen: cfg.listen,
       authority_url: Some(origin),
       public_origin: None,
+      public_url: cfg
+        .public_url
+        .as_deref()
+        .map(PublicUrl::parse)
+        .transpose()
+        .map_err(|error| error.with_config(file))?,
       search_dictionary: cfg.search_dictionary.clone(),
       tls,
       environment: BTreeMap::new(),
@@ -428,6 +435,10 @@ impl AuthorityFile {
       },
       listen: cfg.listen,
       authority_url: None,
+      public_url: Some(PublicUrl::new(
+        public_origin.clone(),
+        self.auth.public_path.as_deref().unwrap_or_default(),
+      )),
       public_origin: Some(public_origin),
       search_dictionary: cfg.search_dictionary.clone(),
       tls,

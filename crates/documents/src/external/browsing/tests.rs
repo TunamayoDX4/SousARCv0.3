@@ -38,6 +38,7 @@ fn grant() -> ExternalAccess {
     write: false,
     expires_at: u64::MAX,
     public_origin: "https://reader.example".into(),
+    public_path: String::new(),
     checks: vec![
       ("account/guard".into(), None),
       ("pat/guard".into(), None),

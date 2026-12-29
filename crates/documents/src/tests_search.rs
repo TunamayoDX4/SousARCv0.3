@@ -947,6 +947,7 @@ async fn external_search_returns_exact_nodes_and_keeps_the_legacy_representative
     write: false,
     expires_at: u64::MAX,
     public_origin: "https://example.test".into(),
+    public_path: String::new(),
     checks: Vec::new(),
   };
   let app = external_search_app(&store);
@@ -1181,6 +1182,7 @@ async fn external_search_intersects_scope_and_requires_read_permission()
     write: false,
     expires_at: u64::MAX,
     public_origin: "https://example.test".into(),
+    public_path: String::new(),
     checks: Vec::new(),
   };
   let query = json!({"query": "交換札"});
@@ -1328,6 +1330,7 @@ async fn external_scoped_search_uses_visible_page_branches_and_authorizes_root()
     write: false,
     expires_at: u64::MAX,
     public_origin: "https://example.test".into(),
+    public_path: String::new(),
     checks: Vec::new(),
   };
   let query = json!({"query": "needle", "sort": "tree"});
@@ -1455,6 +1458,7 @@ async fn external_scoped_search_filters_before_candidate_and_result_limits()
     write: false,
     expires_at: u64::MAX,
     public_origin: "https://example.test".into(),
+    public_path: String::new(),
     checks: Vec::new(),
   };
   let app = external_search_app(&store);

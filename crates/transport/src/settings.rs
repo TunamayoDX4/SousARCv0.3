@@ -164,6 +164,9 @@ fn hint(key: &str) -> Option<&'static str> {
     | "content.client_key" => {
       "対応する PEM ファイルのパスを文字列で指定してください。相対パスは設定ファイルのディレクトリが基準です。"
     }
+    "content.public_url" => {
+      "公開先を HTTPS URL で指定してください。例 public_url = \"https://example.test/sousarcv3\"。直下ではキーを省略できます。"
+    }
     "content.authority_url" => {
       "権威サーバーの HTTPS オリジンを指定してください。例 authority_url = \"https://localhost:9443\"。"
     }
@@ -206,6 +209,9 @@ fn hint(key: &str) -> Option<&'static str> {
     }
     "storage.url_env" => {
       "接続 URL を格納する環境変数の名前を指定してください。例 url_env = \"SOUSARC_DATABASE_URL\"。"
+    }
+    "auth.public_path" => {
+      "配置パスを末尾のスラッシュなしで指定してください。例 public_path = \"/sousarcv3\"。直下ではキーを省略してください。"
     }
     "auth.public_origin" => {
       "ブラウザーからアクセスする HTTPS オリジンを指定してください。例 public_origin = \"https://localhost:8443\"。"

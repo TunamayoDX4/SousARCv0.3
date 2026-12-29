@@ -9,6 +9,7 @@ use url::Url;
 #[serde(try_from = "AuthConfigInput")]
 pub struct AuthConfig {
   pub public_origin: String,
+  pub public_path: Option<String>,
   pub rp_id: String,
   pub verifier_protocols: Vec<VerifierProtocol>,
   pub smtp: Option<SmtpConfig>,
@@ -44,6 +45,7 @@ impl Default for ApiVerifierConfig {
 #[derive(Deserialize)]
 struct AuthConfigInput {
   public_origin: String,
+  public_path: Option<String>,
   rp_id: String,
   #[serde(default)]
   email_delivery_enabled: bool,
@@ -87,6 +89,7 @@ impl TryFrom<AuthConfigInput> for AuthConfig {
     }
     Ok(Self {
       public_origin: input.public_origin,
+      public_path: input.public_path,
       rp_id: input.rp_id,
       verifier_protocols,
       smtp,
@@ -133,6 +136,15 @@ fn smtp_decode_error(
 }
 
 impl AuthConfig {
+  pub fn public_url(
+    &self,
+  ) -> Result<crate::PublicUrl, StartupError> {
+    Ok(crate::PublicUrl::new(
+      self.origin()?,
+      self.public_path.as_deref().unwrap_or_default(),
+    ))
+  }
+
   pub fn validate(&self) -> Result<Url, StartupError> {
     let origin = self.origin()?;
     if let Some(smtp) = &self.smtp {
@@ -155,8 +167,18 @@ impl AuthConfig {
       || origin.origin().ascii_serialization()
         != self.public_origin
       || origin.host_str().is_none()
+      || origin.port() == Some(0)
     {
       return Err(invalid_origin());
+    }
+    if self.public_path.as_deref().is_some_and(|path| {
+      !sousarc_model::valid_public_path(path)
+    }) {
+      return Err(StartupError::new(
+        "公開 URL の設定",
+        "配置パスが正規形式ではありません。",
+        "先頭に / を付け、末尾の / を除いて指定してください。例 public_path = \"/apps/arc\"。直下ではキーを省略してください。",
+      ).with_setting("auth.public_path"));
     }
     if self.rp_id.is_empty()
       || !self.rp_id.bytes().all(|byte| {

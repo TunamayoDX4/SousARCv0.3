@@ -210,7 +210,7 @@ impl Auth {
   ) -> bool {
     !headers.contains_key(header::ORIGIN)
       || only_header(headers, header::ORIGIN)
-        == Some(self.0.origin.as_str())
+        == Some(self.public_origin())
   }
 
   pub async fn delegation_session(
@@ -476,6 +476,7 @@ impl Auth {
       images: false,
       expires_at,
       public_origin: self.public_origin().into(),
+      public_path: self.public_path().into(),
       checks: batch.checks,
     };
     Ok((access, book))

@@ -554,7 +554,7 @@ impl Auth {
     if expires <= now()
       || (resource_path == MCP && grant.scopes.write)
       || grant.resource
-        != format!("{}{resource_path}", self.0.origin)
+        != format!("{}{resource_path}", self.public_origin())
       || !matches_hash(&grant.access_hash, raw)
     {
       return Err(unauthorized);
@@ -588,7 +588,8 @@ impl Auth {
       read: grant.scopes.read,
       write: grant.scopes.write,
       expires_at: expires,
-      public_origin: self.0.origin.clone(),
+      public_origin: self.public_origin().into(),
+      public_path: self.public_path().into(),
       checks: guards.checks,
     })
   }

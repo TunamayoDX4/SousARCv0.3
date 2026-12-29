@@ -245,7 +245,7 @@ pub(super) async fn decide(
   form: std::result::Result<Form<Decision>, FormRejection>,
 ) -> Result<Response> {
   if only_header(&headers, header::ORIGIN)
-    != Some(&s.auth.0.origin)
+    != Some(s.auth.public_origin())
   {
     return Err(Error::Forbidden);
   }
@@ -348,7 +348,7 @@ pub(super) async fn decide(
   }
   callback
     .query_pairs_mut()
-    .append_pair("iss", &s.auth.0.origin);
+    .append_pair("iss", s.auth.public_origin());
   // A CSP form-action 'self' can block an HTTP redirect on the form POST.
   // Finish with a new, script-free document navigation and an accessible link.
   let callback = escape(callback.as_str());

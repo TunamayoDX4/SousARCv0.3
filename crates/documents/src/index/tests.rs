@@ -227,6 +227,7 @@ async fn backfill_and_reader_resolution_follow_the_current_catalog()
       key: book.to_string(),
     }),
     public_origin: origin.into(),
+    public_path: String::new(),
     grant_id: "test".into(),
     read: true,
     write: false,

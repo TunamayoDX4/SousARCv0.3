@@ -70,7 +70,15 @@ pub struct ExternalAccess {
   pub batch_export: bool,
   pub expires_at: u64,
   pub public_origin: String,
+  /// Empty at the origin root, otherwise a canonical public mount.
+  pub public_path: String,
   pub checks: Vec<(String, Option<Vec<u8>>)>,
+}
+
+impl ExternalAccess {
+  pub fn public_base(&self) -> String {
+    format!("{}{}", self.public_origin, self.public_path)
+  }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

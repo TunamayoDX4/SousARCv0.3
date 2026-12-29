@@ -15,6 +15,8 @@ session_max_idle_seconds = 604800
 
 [content]
 listen = "127.0.0.1:8443"
+# サブパスで公開するときは auth.public_path と一緒に指定する。
+# public_url = "https://localhost:8443/sousarcv3"
 cert = "tls/web.pem"
 key = "tls/web.key"
 authority_url = "https://localhost:9443"
@@ -31,6 +33,7 @@ driver = "fjall"
 
 [auth]
 public_origin = "https://localhost:8443"
+# public_path = "/sousarcv3"
 rp_id = "localhost"
 email_delivery_enabled = false
 

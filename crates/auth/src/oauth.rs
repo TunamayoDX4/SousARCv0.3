@@ -117,7 +117,7 @@ async fn private_response(mut response: Response) -> Response {
 }
 
 async fn metadata(State(s): State<OAuth>) -> Json<Value> {
-  let origin = &s.auth.0.origin;
+  let origin = s.auth.public_origin();
   Json(json!({
     "issuer":origin,
     "authorization_endpoint":format!("{origin}/oauth/authorize"),
@@ -142,8 +142,8 @@ fn resource_metadata(s: &OAuth, path: &str) -> Json<Value> {
     &[READ, WRITE, IMAGES, BATCH_READ]
   };
   Json(json!({
-    "resource":format!("{}{path}",s.auth.0.origin),
-    "authorization_servers":[s.auth.0.origin],
+    "resource":format!("{}{path}",s.auth.public_origin()),
+    "authorization_servers":[s.auth.public_origin()],
     "scopes_supported":scopes,
     "bearer_methods_supported":["header"],
   }))
@@ -273,7 +273,7 @@ fn resource_path<'a>(
   resource: &'a str,
 ) -> Result<&'a str> {
   resource
-    .strip_prefix(&auth.0.origin)
+    .strip_prefix(auth.public_origin())
     .filter(|p| matches!(*p, REST | MCP))
     .ok_or(Error::Target)
 }

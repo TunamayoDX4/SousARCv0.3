@@ -166,6 +166,7 @@ impl Fixture {
       write: false,
       expires_at: u64::MAX,
       public_origin: ORIGIN.into(),
+      public_path: String::new(),
       checks: vec![
         (GRANT_RECORD.into(), Some(vec![1])),
         (ACCOUNT_RECORD.into(), Some(vec![1])),

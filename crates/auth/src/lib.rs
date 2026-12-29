@@ -32,7 +32,7 @@ pub struct Auth(Arc<Inner>);
 
 /// Validated authentication settings, ready to attach to a store.
 pub struct PreparedAuth {
-  origin: String,
+  public_url: sousarc_config::PublicUrl,
   webauthn: Webauthn,
   mailer: Option<Mailer>,
   verifier_protocols: Vec<config::VerifierProtocol>,
@@ -53,9 +53,9 @@ impl AuthConfig {
     self,
   ) -> Result<PreparedAuth, sousarc_startup::StartupError> {
     let verifier_protocols = self.verifier_protocols.clone();
-    let (origin, webauthn, mailer) = self.build()?;
+    let (public_url, webauthn, mailer) = self.build()?;
     Ok(PreparedAuth {
-      origin,
+      public_url,
       webauthn,
       mailer,
       verifier_protocols,
@@ -66,7 +66,7 @@ impl AuthConfig {
 
 struct Inner {
   store: SharedStore,
-  origin: String,
+  public_url: sousarc_config::PublicUrl,
   webauthn: Webauthn,
   mailer: Option<Mailer>,
   verifier_protocols: Vec<config::VerifierProtocol>,
@@ -95,7 +95,7 @@ impl Auth {
   ) -> Self {
     Self(Arc::new(Inner {
       store,
-      origin: config.origin,
+      public_url: config.public_url,
       webauthn: config.webauthn,
       mailer: config.mailer,
       verifier_protocols: config.verifier_protocols,
@@ -112,7 +112,15 @@ impl Auth {
   }
 
   pub fn public_origin(&self) -> &str {
-    &self.0.origin
+    self.0.public_url.origin()
+  }
+
+  pub fn public_path(&self) -> &str {
+    self.0.public_url.path()
+  }
+
+  pub fn public_base(&self) -> &str {
+    self.0.public_url.base()
   }
 
   pub async fn current_user(

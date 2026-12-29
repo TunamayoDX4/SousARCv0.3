@@ -108,6 +108,7 @@ impl Fixture {
       images: false,
       expires_at: u64::MAX,
       public_origin: "https://example.test".into(),
+      public_path: String::new(),
       checks: vec![
         (SESSION.into(), Some(vec![1])),
         (ACCOUNT.into(), Some(vec![1])),

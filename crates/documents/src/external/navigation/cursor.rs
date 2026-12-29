@@ -135,6 +135,7 @@ mod tests {
         read: true,
         write: false,
         public_origin: "https://reader.test".into(),
+        public_path: String::new(),
         expires_at: u64::MAX,
         checks: vec![],
       },

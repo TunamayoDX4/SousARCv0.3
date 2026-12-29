@@ -271,6 +271,7 @@ impl Auth {
       write: info.write,
       expires_at: info.expires_at,
       public_origin: self.public_origin().into(),
+      public_path: self.public_path().into(),
       checks: batch.checks,
     })
   }
@@ -311,6 +312,7 @@ impl Auth {
       write: false,
       expires_at: session.expires(),
       public_origin: self.public_origin().into(),
+      public_path: self.public_path().into(),
       checks: batch.checks,
     })
   }

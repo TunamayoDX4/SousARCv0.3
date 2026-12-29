@@ -186,7 +186,7 @@ impl Auth {
     headers: &HeaderMap,
   ) -> bool {
     only_header(headers, header::ORIGIN)
-      == Some(self.0.origin.as_str())
+      == Some(self.public_origin())
       && only_header(headers, "x-sousarc-csrf") == Some("1")
   }
 }

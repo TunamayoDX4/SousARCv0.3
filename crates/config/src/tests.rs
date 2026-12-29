@@ -30,6 +30,152 @@ client_key = "tls/client.key"
 
 const FILE: &str = "no-config-dir/settings.toml";
 
+#[test]
+fn public_urls_keep_the_origin_and_internal_destination_separate()
+ {
+  let authority = inspect(Role::Authority, AUTHORITY);
+  let root = authority.public_url.unwrap();
+  assert_eq!(root.path(), "");
+  assert_eq!(root.base(), "https://localhost:8443");
+  assert!(root.matches_content(
+    inspect(Role::Content, CONTENT).public_url.as_ref()
+  ));
+  for suffix in ["", "/"] {
+    let url =
+      PublicUrl::parse(&format!("{}{suffix}", root.base()))
+        .unwrap();
+    assert!(root.matches_content(Some(&url)));
+    assert_eq!(
+      PublicUrl::parse(&format!(
+        "https://EXAMPLE.test:443{suffix}"
+      ))
+      .unwrap()
+      .base(),
+      "https://example.test"
+    );
+  }
+  let path = "/App-1/a_2.~";
+  let authority = inspect(
+    Role::Authority,
+    &format!("{AUTHORITY}public_path = \"{path}\"\n"),
+  );
+  let public = authority.public_url.unwrap();
+  let content = inspect(
+    Role::Content,
+    &format!(
+      "{CONTENT}public_url = \"https://LOCALHOST:8443{path}/\"\n"
+    ),
+  );
+  assert_eq!(public.origin(), root.base());
+  assert_eq!(
+    public.origin_url(),
+    &authority.public_origin.unwrap()
+  );
+  assert_eq!(public.path(), path);
+  assert_eq!(public.base(), format!("{}{path}", root.base()));
+  assert_eq!(
+    content.authority_url.unwrap().as_str(),
+    "https://localhost:9443/"
+  );
+  assert!(public.matches_content(content.public_url.as_ref()));
+  assert!(!root.matches_content(content.public_url.as_ref()));
+  assert!(!public.matches_content(None));
+  for other in [
+    "https://localhost:8443",
+    "https://localhost:8443/app-1/a_2.~",
+    "https://localhost/App-1/a_2.~",
+    "https://other.test:8443/App-1/a_2.~",
+  ] {
+    assert!(!public.matches_content(Some(
+      &PublicUrl::parse(other).unwrap()
+    )));
+  }
+}
+
+#[test]
+fn malformed_public_mounts_are_rejected_before_normalization() {
+  for path in [
+    "//",
+    "/a//b",
+    "/a//",
+    "/.",
+    "/a/./b",
+    "/a/../b",
+    "/..",
+    "/%2e%2e",
+    "/%61",
+    "/a%2Fb",
+    "/a\\b",
+    "/a b",
+    "/a\tb",
+    "/a\nb",
+    "/.well-known",
+    "/.well-known/arc",
+    "/配下",
+    "/a?",
+    "/a#b",
+    "/x:y",
+  ] {
+    invalid(
+      Role::Authority,
+      &format!("{AUTHORITY}public_path = {path:?}"),
+      "auth.public_path",
+      "配置パス",
+    );
+    let url = format!("https://private-host{path}");
+    invalid(
+      Role::Content,
+      &format!("{CONTENT}public_url = {url:?}"),
+      "content.public_url",
+      "公開 URL",
+    );
+  }
+  for path in ["", "/", "arc", "/arc/"] {
+    invalid(
+      Role::Authority,
+      &format!("{AUTHORITY}public_path = {path:?}"),
+      "auth.public_path",
+      "配置パス",
+    );
+  }
+  for url in [
+    "",
+    "/arc",
+    "http://private-host",
+    "https:///arc",
+    "https://@private-host",
+    "https://private-value:private-secret@private-host/arc",
+    " https://private-host",
+    "https://private-host?x",
+    "https://private-host#",
+    "https://private-host:",
+    "https://private-host:0",
+    "https://private-host:99999",
+    "https://127.0.0.1",
+    "https://private-host\\arc",
+    "https://private%2Dhost",
+  ] {
+    invalid(
+      Role::Content,
+      &format!("{CONTENT}public_url = {url:?}"),
+      "content.public_url",
+      "公開 URL",
+    );
+  }
+  invalid(
+    Role::Content,
+    &format!("{CONTENT}public_url = 1"),
+    "content.public_url",
+    "公開先",
+  );
+  invalid(
+    Role::Authority,
+    &format!("{AUTHORITY}public_path = false"),
+    "auth.public_path",
+    "配置パス",
+  );
+}
+
 fn inspect(role: Role, input: &str) -> Inspection {
   validate(role, Path::new(FILE), input).unwrap()
 }

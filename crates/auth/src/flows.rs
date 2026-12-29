@@ -403,7 +403,12 @@ impl Auth {
           )
           .await?;
         mailer
-          .send(&email, &self.0.origin, &flow_id, &email_token)
+          .send(
+            &email,
+            self.public_origin(),
+            &flow_id,
+            &email_token,
+          )
           .await?;
         (Some(email), Some(proof), "verify_email")
       } else {
@@ -670,7 +675,7 @@ impl Auth {
         mailer
           .send(
             &email,
-            &self.0.origin,
+            self.public_origin(),
             &body.flow_id,
             &email_token,
           )
