@@ -239,6 +239,20 @@ async fn authority(
     return Json(json!({"revision":version,"nodes":nodes}))
       .into_response();
   }
+  if resource
+    == format!("documents/{KEY}/images/{}", annotation_key(3))
+  {
+    assert_eq!(channel, "rest");
+    assert_eq!(grant, "annotated");
+    assert_eq!(req.method(), Method::GET);
+    let data = match req.uri().query().unwrap() {
+      "revision=0&variant=vision" => "preview",
+      "revision=0&variant=stored" => "original",
+      _ => panic!("unexpected image variant"),
+    };
+    return ([(header::CONTENT_TYPE, "image/png")], data)
+      .into_response();
+  }
   if let Some((key, operation @ ("summary" | "relations"))) =
     resource
       .strip_prefix("documents/")
@@ -405,6 +419,7 @@ impl Fixture {
     });
     let up = Upstream {
       origin,
+      public_path: Default::default(),
       client: reqwest::Client::builder()
         .no_proxy()
         .build()
@@ -1771,6 +1786,95 @@ async fn invoke(
     arguments.as_object().unwrap().clone(),
   )
   .await
+}
+
+#[tokio::test]
+async fn mounted_image_links_round_trip_and_keep_mcp_uris() {
+  let mut f = Fixture::start().await;
+  f.up.public_path = "/apps/arc".into();
+  *f.a.annotated_body.lock().unwrap() = Some(annotated_doc());
+  let id = f.issue("annotated").await;
+  let node = annotation_key(3);
+  let dir = tempfile::tempdir().unwrap();
+  let layout =
+    crate::Layout::new(dir.path(), crate::Role::Content);
+  let app = crate::router(&layout, f.up.clone());
+  let get = |uri: &str| {
+    let req = Request::get(uri)
+      .header(header::AUTHORIZATION, "Bearer annotated")
+      .header("x-forwarded-prefix", "/other")
+      .body(Body::empty())
+      .unwrap();
+    app.clone().oneshot(req)
+  };
+  let base =
+    format!("/apps/arc/api/v1/external/documents/{id}");
+  let path =
+    format!("{base}/export?format=annotated&images=links");
+  let view = success(get(&path).await.unwrap()).await;
+  let grant = f.mcp_grant("annotated").await;
+  let mcp = success(invoke(&grant, "get_document",
+    json!({"handle":id,"format":"annotated","images":"links"}))
+    .await.ok().unwrap()).await;
+  for (field, variant, expected) in [
+    ("uri", "vision", "preview"),
+    ("stored_uri", "stored", "original"),
+  ] {
+    let uri = view["images"][0][field].as_str().unwrap();
+    assert_eq!(
+      uri,
+      format!(
+        "{base}/images/{node}?revision=0&variant={variant}"
+      )
+    );
+    let r = get(uri).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(data(r).await, expected);
+    assert_eq!(
+      mcp["images"][0][field],
+      format!(
+        "sousarc://documents/{id}/revisions/0/images/{node}/{variant}"
+      )
+    );
+  }
+}
+
+#[tokio::test]
+async fn mounted_mcp_checks_host_and_origin_without_path() {
+  let mut f = Fixture::start().await;
+  f.up.public_path = "/apps/arc".into();
+  let dir = tempfile::tempdir().unwrap();
+  let layout =
+    crate::Layout::new(dir.path(), crate::Role::Content);
+  let app = crate::router(&layout, f.up.clone());
+  for (host, origin, status) in [
+    ("test.local", "https://test.local", StatusCode::OK),
+    (
+      "test.local:444",
+      "https://test.local",
+      StatusCode::FORBIDDEN,
+    ),
+    (
+      "other.local",
+      "https://test.local",
+      StatusCode::FORBIDDEN,
+    ),
+    (
+      "test.local",
+      "https://test.local/apps/arc",
+      StatusCode::UNAUTHORIZED,
+    ),
+  ] {
+    let req = Request::post(format!("https://{host}/apps/arc/api/v1/mcp"))
+      .header(header::ORIGIN, origin)
+      .header(header::AUTHORIZATION, "Bearer grant1")
+      .header(header::CONTENT_TYPE, JSON)
+      .body(Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#))
+      .unwrap();
+    let r = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(r.status(), status, "{host} {origin}");
+  }
 }
 
 #[tokio::test]

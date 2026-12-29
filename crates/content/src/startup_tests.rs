@@ -118,31 +118,63 @@ async fn static_routes_expose_only_index_and_frontend_assets() {
   fs::create_dir_all(layout.assets()).unwrap();
   fs::write(frontend.join("index.html"), "page").unwrap();
   fs::write(frontend.join("assets/app.js"), "script").unwrap();
+  fs::write(frontend.join("assets/app.css"), "style").unwrap();
   fs::write(frontend.join("assets/nested/part.wasm"), "wasm")
     .unwrap();
   fs::write(frontend.join("private.txt"), "private").unwrap();
   fs::write(layout.assets().join("shared.txt"), "shared")
     .unwrap();
 
-  let state =
+  fs::create_dir_all(layout.config_dir()).unwrap();
+  let State(mut up) =
     tests::test_upstream("127.0.0.1:0".parse().unwrap());
-  let app = router(&layout, state.0);
+  for (setting, path) in [
+    ("", ""),
+    ("https://example.test/", ""),
+    ("https://example.test/sousarcv3", "/sousarcv3"),
+    ("https://example.test/sousarcv3/", "/sousarcv3"),
+    (
+      "https://example.test:8443/apps/Arc_1.~/",
+      "/apps/Arc_1.~",
+    ),
+  ] {
+    let mut input = CONTENT.to_owned();
+    if !setting.is_empty() {
+      input.push_str(&format!("public_url = \"{setting}\""));
+    }
+    fs::write(layout.config(), input).unwrap();
+    let (_, inspected) =
+      FileConfig::read_with_inspection(&layout.config())
+        .unwrap();
+    up.public_path = inspected
+      .public_url
+      .as_ref()
+      .map_or("", PublicUrl::path)
+      .into();
+    assert_static_routes(router(&layout, up.clone()), path)
+      .await;
+  }
+}
+
+async fn assert_static_routes(app: Router, path: &str) {
+  let get = |uri: &str| {
+    app
+      .clone()
+      .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+  };
   for (uri, expected) in [
     ("/", "page"),
+    ("/?read=some%2Fpage", "page"),
     ("/assets/app.js", "script"),
+    ("/assets/app.css", "style"),
     ("/assets/nested/part.wasm", "wasm"),
   ] {
-    let response = app
-      .clone()
-      .oneshot(
-        Request::builder()
-          .uri(uri)
-          .body(Body::empty())
-          .unwrap(),
-      )
-      .await
-      .unwrap();
+    let response = get(&format!("{path}{uri}")).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+      response.headers()[header::CONTENT_SECURITY_POLICY],
+      SECURITY_POLICY
+    );
     assert_eq!(
       response.headers()[header::X_CONTENT_TYPE_OPTIONS],
       "nosniff"
@@ -151,30 +183,31 @@ async fn static_routes_expose_only_index_and_frontend_assets() {
       to_bytes(response.into_body(), 1024).await.unwrap(),
       expected
     );
+    if !path.is_empty() {
+      assert_eq!(
+        get(uri).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+      );
+    }
   }
   for uri in [
     "/index.html",
     "/private.txt",
     "/assets/shared.txt",
+    "/assets/missing.js",
+    "/assets/nested",
+    "/assets/nested/",
     "/assets/../private.txt",
+    "/assets/%2e%2e/private.txt",
   ] {
-    let response = app
-      .clone()
-      .oneshot(
-        Request::builder()
-          .uri(uri)
-          .body(Body::empty())
-          .unwrap(),
-      )
-      .await
-      .unwrap();
+    let response = get(&format!("{path}{uri}")).await.unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(!response.headers().contains_key(header::LOCATION));
   }
 }
 
 #[tokio::test]
-async fn content_limits_fail_before_tls_or_database_initialization()
- {
+async fn invalid_settings_fail_before_tls_or_database() {
   let dir = tempfile::tempdir().unwrap();
   let layout = Layout::new(dir.path(), Role::Content);
   fs::create_dir_all(layout.config_dir()).unwrap();
@@ -182,6 +215,9 @@ async fn content_limits_fail_before_tls_or_database_initialization()
   for input in [
     format!("{CONTENT}\n[authority]\nmax_document_bytes = 0"),
     format!("{CONTENT}\n[images]\nmax_upload_bytes = 0"),
+    format!(
+      "{CONTENT}public_url = \"https://example.test/a%2Fb\""
+    ),
   ] {
     fs::write(&file, &input).unwrap();
     let expected =

@@ -8,8 +8,10 @@ use axum::{
   Router,
   body::{Body, HttpBody, to_bytes},
   extract::{Request, State},
-  http::{HeaderName, HeaderValue, Method, StatusCode, header},
-  response::{IntoResponse, Response},
+  http::{
+    HeaderName, HeaderValue, Method, StatusCode, Uri, header,
+  },
+  response::{IntoResponse, Redirect, Response},
   routing::get,
 };
 use axum_server::tls_rustls::RustlsConfig;
@@ -18,9 +20,7 @@ use http_body_util::{BodyExt, LengthLimitError, Limited};
 use search_cache::{Key, MAX_SNAPSHOT, SnapshotCache, Version};
 use search_dictionary::DictionaryMirror;
 use serde::Serialize;
-use sousarc_config::{
-  ContentFile as FileConfig, authority_origin,
-};
+use sousarc_config::{ContentFile as FileConfig, PublicUrl};
 use sousarc_layout::{Layout, Role, ServerArgs};
 #[cfg(test)]
 use sousarc_model::external::default_max_relation_hops;
@@ -66,6 +66,7 @@ struct Args {
 #[derive(Clone)]
 struct Upstream {
   origin: String,
+  public_path: Arc<str>,
   client: reqwest::Client,
   document_limit: usize,
   image_request_limit: usize,
@@ -459,12 +460,16 @@ fn main() -> ExitCode {
 
 async fn run(layout: &Layout) -> Result<(), StartupError> {
   let file = &layout.config();
-  let config = FileConfig::read(file)?;
+  let (config, inspection) =
+    FileConfig::read_with_inspection(file)?;
   let document_limit =
     document_request_limit(config.authority.max_document_bytes);
   let cfg = config.content;
   let path = |p: &Path| relative(file, p);
-  let origin = authority_origin(file, &cfg.authority_url)?;
+  let origin = inspection
+    .authority_url
+    .expect("Content always validates its authority URL");
+  let public_url = inspection.public_url.as_ref();
   let client = reqwest::Client::builder()
     .no_proxy()
     .https_only(true)
@@ -539,6 +544,9 @@ async fn run(layout: &Layout) -> Result<(), StartupError> {
     layout,
     Upstream {
       origin: origin.origin().ascii_serialization(),
+      public_path: public_url
+        .map_or("", PublicUrl::path)
+        .into(),
       client,
       document_limit,
       image_request_limit: config.images.request_limit(),
@@ -588,7 +596,12 @@ async fn run(layout: &Layout) -> Result<(), StartupError> {
     RustlsConfig::from_config(Arc::new(tls)),
   )
   .map_err(conversion_failure)?;
-  eprintln!("SousARC Web https://{address}");
+  eprintln!("SousARC Web 待受 https://{address}");
+  if let Some(url) = public_url {
+    eprintln!("SousARC Web 公開 URL {}/", url.base());
+  } else {
+    eprintln!("SousARC Web 公開パス /");
+  }
   server.serve(app.into_make_service()).await.map_err(|error| {
     StartupError::new(
       "HTTPS 配信",
@@ -621,8 +634,61 @@ fn open_handles(
     })
 }
 
-fn router(layout: &Layout, up: Upstream) -> Router {
-  let dir = layout.frontend();
+fn with_query(mut path: String, uri: &Uri) -> String {
+  if let Some(query) = uri.query() {
+    path.push('?');
+    path.push_str(query);
+  }
+  path
+}
+
+async fn redirect_to_index(
+  State(up): State<Upstream>,
+  uri: Uri,
+) -> Redirect {
+  Redirect::permanent(&with_query(
+    format!("{}/", up.public_path),
+    &uri,
+  ))
+}
+
+// Discovery inserts the mount between the well-known name and
+// the resource path. Only these exact paths reach the authority.
+fn root_routes(path: &str) -> Router<Upstream> {
+  const SERVER: &str =
+    "/.well-known/oauth-authorization-server";
+  const RESOURCE: &str =
+    "/.well-known/oauth-protected-resource";
+  let mut root = if path.is_empty() {
+    Router::new().route(RESOURCE, get(proxy))
+  } else {
+    Router::new().route(path, get(redirect_to_index))
+  };
+  for (name, resource) in [
+    (SERVER, ""),
+    (RESOURCE, "/api/v1/external"),
+    (RESOURCE, "/api/v1/mcp"),
+  ] {
+    let internal = format!("{name}{resource}");
+    root = root.route(
+      &format!("{name}{path}{resource}"),
+      get(move |up, mut req: Request| async move {
+        let Ok(uri) = with_query(internal, req.uri()).parse()
+        else {
+          return api_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+          );
+        };
+        *req.uri_mut() = uri;
+        proxy(up, req).await
+      }),
+    );
+  }
+  root
+}
+
+fn api_routes() -> Router<Upstream> {
   Router::new()
     .nest("/api/v1/external", external::routes())
     .route(
@@ -656,19 +722,6 @@ fn router(layout: &Layout, up: Upstream) -> Router {
         external::browser_search,
       ),
     )
-    .route(
-      "/.well-known/oauth-authorization-server",
-      get(proxy),
-    )
-    .route("/.well-known/oauth-protected-resource", get(proxy))
-    .route(
-      "/.well-known/oauth-protected-resource/api/v1/external",
-      get(proxy),
-    )
-    .route(
-      "/.well-known/oauth-protected-resource/api/v1/mcp",
-      get(proxy),
-    )
     .route("/oauth/{*path}", get(proxy).post(proxy))
     .route(
       "/api/v1/auth/api-tokens/{id}",
@@ -679,13 +732,34 @@ fn router(layout: &Layout, up: Upstream) -> Router {
       axum::routing::delete(proxy),
     )
     .route("/api/v1/{*path}", get(proxy).post(proxy))
-    .with_state(up)
-    .layer(SetResponseHeaderLayer::overriding(
-      header::CACHE_CONTROL,
-      HeaderValue::from_static("no-store"),
-    ))
+}
+
+fn router(layout: &Layout, up: Upstream) -> Router {
+  let dir = layout.frontend();
+  let no_store = SetResponseHeaderLayer::overriding(
+    header::CACHE_CONTROL,
+    HeaderValue::from_static("no-store"),
+  );
+  let app = api_routes()
+    .layer(no_store.clone())
     .route_service("/", ServeFile::new(dir.join("index.html")))
-    .nest_service("/assets", ServeDir::new(dir.join("assets")))
+    .nest_service(
+      "/assets",
+      // A directory redirect would use the stripped URI.
+      ServeDir::new(dir.join("assets"))
+        .append_index_html_on_directories(false),
+    );
+  let path = &up.public_path;
+  let root = root_routes(path).layer(no_store);
+  let public = if path.is_empty() {
+    root.merge(app)
+  } else {
+    // The trailing slash mounts the inner "/" at P/, leaving
+    // P itself to the GET/HEAD redirect.
+    root.nest(&format!("{path}/"), app)
+  };
+  public
+    .with_state(up)
     .layer(SetResponseHeaderLayer::overriding(
       header::X_CONTENT_TYPE_OPTIONS,
       HeaderValue::from_static("nosniff"),
@@ -699,6 +773,9 @@ fn router(layout: &Layout, up: Upstream) -> Router {
       HeaderValue::from_static(SECURITY_POLICY),
     ))
 }
+
+#[cfg(test)]
+mod public_routes_tests;
 
 #[cfg(test)]
 mod startup_tests;
@@ -719,8 +796,10 @@ mod tests {
   ) -> State<Upstream> {
     State(Upstream {
       origin: format!("http://{addr}"),
+      public_path: Default::default(),
       client: reqwest::Client::builder()
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap(),
       document_limit: document_request_limit(100),

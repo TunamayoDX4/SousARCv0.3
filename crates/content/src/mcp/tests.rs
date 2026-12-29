@@ -327,6 +327,7 @@ async fn only_an_authority_validated_session_grant_enables_browsing()
   });
   let up = Upstream {
     origin,
+    public_path: Default::default(),
     client: reqwest::Client::builder()
       .no_proxy()
       .build()

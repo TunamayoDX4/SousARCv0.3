@@ -238,6 +238,7 @@ mod tests {
       (
         Upstream {
           origin,
+          public_path: Default::default(),
           client: reqwest::Client::builder()
             .no_proxy()
             .build()

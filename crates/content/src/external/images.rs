@@ -93,7 +93,8 @@ impl Call {
       resource_uri(handle, revision, node, variant)
     } else {
       format!(
-        "/api/v1/external{}",
+        "{}/api/v1/external{}",
+        self.up.public_path,
         image_path(handle, revision, node, variant)
       )
     }

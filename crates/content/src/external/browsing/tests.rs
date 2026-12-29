@@ -221,6 +221,7 @@ impl Fixture {
         .await
         .unwrap();
     let up = Upstream {
+      public_path: Default::default(),
       origin: format!(
         "http://{}",
         listener.local_addr().unwrap()
