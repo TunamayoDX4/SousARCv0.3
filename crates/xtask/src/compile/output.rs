@@ -24,44 +24,52 @@ fn overlaps(a: &Path, b: &Path) -> bool {
   a.starts_with(b) || b.starts_with(a)
 }
 
+pub(crate) fn check_location(
+  workspace: &Path,
+  root: &Path,
+) -> Result<()> {
+  if let Some(parent) = root.parent() {
+    outside_build_output(parent)?;
+  }
+  ensure!(
+    !workspace.starts_with(root)
+      && !overlaps(root, &target_base(workspace)?)
+      && !overlaps(root, &workspace.join(ISOLATED_TARGET)),
+    "Output overlaps the workspace or Cargo target: {}",
+    root.display()
+  );
+  for source in PROTECTED_WORKSPACE_DIRS {
+    ensure!(
+      !root.starts_with(workspace.join(source)),
+      "Output is inside a source or deployment directory: {}",
+      root.display()
+    );
+  }
+  for ancestor in
+    root.ancestors().filter(|p| p.parent().is_some())
+  {
+    for role in Role::ALL {
+      let layout = Layout::new(ancestor, role);
+      ensure!(
+        !layout.build_info().exists()
+          && !layout.web_info().exists()
+          && !layout.config().exists(),
+        "Output is inside a deployment: {}",
+        ancestor.display()
+      );
+    }
+  }
+
+  Ok(())
+}
+
 impl Output {
   pub(super) fn open(
     workspace: &Path,
     out: &Path,
   ) -> Result<Self> {
     let root = absolute_root(out)?;
-    if let Some(parent) = root.parent() {
-      outside_build_output(parent)?;
-    }
-    ensure!(
-      !workspace.starts_with(&root)
-        && !overlaps(&root, &target_base(workspace)?)
-        && !overlaps(&root, &workspace.join(ISOLATED_TARGET)),
-      "Output overlaps the workspace or Cargo target: {}",
-      root.display()
-    );
-    for source in PROTECTED_WORKSPACE_DIRS {
-      ensure!(
-        !root.starts_with(workspace.join(source)),
-        "Output is inside a source or deployment directory: {}",
-        root.display()
-      );
-    }
-    for ancestor in
-      root.ancestors().filter(|p| p.parent().is_some())
-    {
-      for role in Role::ALL {
-        let layout = Layout::new(ancestor, role);
-        ensure!(
-          !layout.build_info().exists()
-            && !layout.web_info().exists()
-            && !layout.config().exists(),
-          "Output is inside a deployment: {}",
-          ancestor.display()
-        );
-      }
-    }
-
+    check_location(workspace, &root)?;
     fs::create_dir_all(&root).with_context(|| {
       format!("Create output directory {}", root.display())
     })?;

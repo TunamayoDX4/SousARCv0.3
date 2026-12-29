@@ -1,7 +1,7 @@
 use super::Plan;
 use anyhow::{Context, Result, ensure};
 use sousarc_layout::{
-  Build, BuildInfo, Environment, GitInfo, Paths, Role,
+  Build, BuildInfo, Environment, GitInfo, Mode, Paths, Role,
   SCHEMA_VERSION,
 };
 use std::{env, path::Path, process::Command};
@@ -45,7 +45,6 @@ impl Provenance {
   pub(super) fn json(
     &self,
     plan: &Plan<'_>,
-    destination: &Path,
     role: Role,
     target: &str,
     release: bool,
@@ -63,10 +62,12 @@ impl Provenance {
         mode: plan.mode,
         target: target.into(),
         release,
-        destination: destination
-          .to_str()
-          .context("Destination is not UTF-8")?
-          .into(),
+        destination: if plan.mode == Mode::System {
+          "/"
+        } else {
+          "."
+        }
+        .into(),
       },
       paths: Paths::for_role(role),
     };
