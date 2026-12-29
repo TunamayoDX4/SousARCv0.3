@@ -143,12 +143,12 @@ impl Mailer {
   pub async fn send(
     &self,
     to: &str,
-    origin: &str,
+    public_base: &str,
     flow_id: &str,
     token: &str,
   ) -> Result<()> {
     let link = format!(
-      "{origin}/#auth=email&flow_id={flow_id}&email_token={token}"
+      "{public_base}/#auth=email&flow_id={flow_id}&email_token={token}"
     );
     let message = Message::builder()
             .from(self.from.clone().into())

@@ -532,10 +532,10 @@ impl Auth {
   pub async fn oauth_access(
     &self,
     headers: &HeaderMap,
-    resource_path: &str,
+    path: &str,
   ) -> std::result::Result<ExternalAccess, StatusCode> {
     let unauthorized = StatusCode::UNAUTHORIZED;
-    if !matches!(resource_path, REST | MCP) {
+    if !matches!(path, REST | MCP) {
       return Err(unauthorized);
     }
     let raw = only_header(headers, header::AUTHORIZATION)
@@ -552,9 +552,8 @@ impl Auth {
       .ok_or(unauthorized)?;
     let expires = grant.access_expires.min(grant.expires);
     if expires <= now()
-      || (resource_path == MCP && grant.scopes.write)
-      || grant.resource
-        != format!("{}{resource_path}", self.public_origin())
+      || (path == MCP && grant.scopes.write)
+      || resource_path(self, &grant.resource).ok() != Some(path)
       || !matches_hash(&grant.access_hash, raw)
     {
       return Err(unauthorized);

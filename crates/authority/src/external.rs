@@ -28,6 +28,34 @@ impl Channel {
       Self::Mcp => "/api/v1/mcp",
     }
   }
+
+  fn challenge(
+    self,
+    auth: &Auth,
+    error: Option<&str>,
+  ) -> String {
+    // REST requests target child paths. Keep the historical metadata
+    // link there only for root deployments. Session uses a cookie.
+    let mut params = Vec::new();
+    if self == Self::Mcp
+      || (self == Self::Rest && auth.public_path().is_empty())
+    {
+      params.push(format!(
+        r#"resource_metadata="{}/.well-known/oauth-protected-resource{}{}""#,
+        auth.public_origin(),
+        auth.public_path(),
+        self.resource()
+      ));
+    }
+    if let Some(reason) = error {
+      params.push(format!(r#"error="{reason}""#));
+    }
+    if params.is_empty() {
+      "Bearer".into()
+    } else {
+      format!("Bearer {}", params.join(", "))
+    }
+  }
 }
 
 pub(crate) fn router(
@@ -87,6 +115,7 @@ async fn principal(
 }
 
 enum AccessFailure {
+  MissingCredentials,
   InvalidOrigin,
   InsufficientScope,
   Status(StatusCode),
@@ -98,6 +127,9 @@ fn failure_response(
   failure: AccessFailure,
 ) -> Response {
   let (status, code, bearer_error) = match failure {
+    AccessFailure::MissingCredentials => {
+      (StatusCode::UNAUTHORIZED, "invalid_token", None)
+    }
     AccessFailure::InvalidOrigin => {
       (StatusCode::FORBIDDEN, "invalid_origin", None)
     }
@@ -117,15 +149,10 @@ fn failure_response(
   };
   let mut response =
     (status, Json(json!({"error":code}))).into_response();
-  if let Some(reason) = bearer_error {
-    let metadata = format!(
-      "{}/.well-known/oauth-protected-resource{}",
-      auth.public_origin(),
-      channel.resource()
-    );
-    let value = format!(
-      "Bearer resource_metadata=\"{metadata}\", error=\"{reason}\""
-    );
+  if status == StatusCode::UNAUTHORIZED
+    || bearer_error.is_some()
+  {
+    let value = channel.challenge(auth, bearer_error);
     if let Ok(value) = HeaderValue::from_str(&value) {
       response
         .headers_mut()
@@ -141,10 +168,17 @@ async fn access(
   headers: &HeaderMap,
 ) -> Result<ExternalAccess, AccessFailure> {
   if channel == Channel::Session {
-    return auth
-      .external_session(headers)
-      .await
-      .map_err(AccessFailure::Status);
+    return auth.external_session(headers).await.map_err(
+      |status| {
+        if status == StatusCode::UNAUTHORIZED
+          && !Auth::has_session_cookie(headers)
+        {
+          AccessFailure::MissingCredentials
+        } else {
+          AccessFailure::Status(status)
+        }
+      },
+    );
   }
   if !auth.accepts_mcp_origin(headers) {
     return Err(AccessFailure::InvalidOrigin);
@@ -153,7 +187,9 @@ async fn access(
     headers.get_all(header::AUTHORIZATION).iter();
   let token = values
     .next()
-    .and_then(|v| v.to_str().ok())
+    .ok_or(AccessFailure::MissingCredentials)?
+    .to_str()
+    .ok()
     .and_then(|s| s.split_once(' '))
     .filter(|(scheme, _)| {
       scheme.eq_ignore_ascii_case("Bearer")
@@ -236,4 +272,114 @@ async fn authorize(
     "target":target,"resource":channel.resource(),"method":method,"action":action,"document":document,"status":response.status().as_u16()})
   );
   response
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use axum::{body::Body, http::Request};
+  use tower::ServiceExt;
+
+  const ORIGIN: &str = "https://localhost:8443";
+
+  #[tokio::test]
+  async fn bearer_challenges_follow_the_public_resource() {
+    let dir = tempfile::tempdir().unwrap();
+    let store =
+      sousarc_fjall::open(&dir.path().join("db")).unwrap();
+    for mount in [None, Some("/apps/arc")] {
+      let config = serde_json::from_value(json!({
+        "public_origin": ORIGIN, "public_path": mount, "rp_id": "localhost"
+      })).unwrap();
+      let auth = Auth::new(store.clone(), config).unwrap();
+      let app = router(
+        auth.clone(),
+        store.clone(),
+        Router::new(),
+        Router::new(),
+      );
+      let discovery = format!(
+        "{ORIGIN}/.well-known/oauth-protected-resource"
+      );
+      let mcp = format!(
+        r#"Bearer resource_metadata="{discovery}{}/api/v1/mcp""#,
+        mount.unwrap_or_default()
+      );
+      let rest = if mount.is_none() {
+        format!(
+          r#"Bearer resource_metadata="{discovery}/api/v1/external""#
+        )
+      } else {
+        "Bearer".into()
+      };
+      for (channel, challenge) in [
+        ("mcp", mcp.as_str()),
+        ("rest", rest.as_str()),
+        ("session", "Bearer"),
+      ] {
+        let uri =
+          format!("/internal/external/{channel}/principal");
+        for invalid in [false, true] {
+          let mut req =
+            Request::get(&uri).header(header::ORIGIN, ORIGIN);
+          if channel == "session" {
+            req = req.header("x-sousarc-csrf", "1").header(
+              header::COOKIE,
+              if invalid {
+                "__Host-sousarc-session=invalid"
+              } else {
+                "unrelated=1"
+              },
+            );
+          } else if invalid {
+            req = req.header(
+              header::AUTHORIZATION,
+              "Bearer sarc_oauth_invalid",
+            );
+          }
+          let reply = app
+            .clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+          assert_eq!(reply.status(), 401);
+          let expected = match (invalid, challenge) {
+            (false, _) => challenge.to_owned(),
+            (true, "Bearer") => {
+              r#"Bearer error="invalid_token""#.into()
+            }
+            (true, _) => {
+              format!(r#"{challenge}, error="invalid_token""#)
+            }
+          };
+          assert_eq!(
+            reply.headers()[header::WWW_AUTHENTICATE],
+            expected
+          );
+        }
+        let req = Request::get(&uri)
+          .header(header::ORIGIN, format!("{ORIGIN}/apps/arc"))
+          .header("x-sousarc-csrf", "1")
+          .body(Body::empty())
+          .unwrap();
+        let reply = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(reply.status(), 403);
+        assert!(
+          !reply
+            .headers()
+            .contains_key(header::WWW_AUTHENTICATE)
+        );
+      }
+      let denied = failure_response(
+        &auth,
+        Channel::Mcp,
+        AccessFailure::InsufficientScope,
+      );
+      assert_eq!(denied.status(), 403);
+      assert_eq!(
+        denied.headers()[header::WWW_AUTHENTICATE],
+        format!(r#"{mcp}, error="insufficient_scope""#)
+      );
+    }
+  }
 }

@@ -405,7 +405,7 @@ impl Auth {
         mailer
           .send(
             &email,
-            self.public_origin(),
+            self.public_base(),
             &flow_id,
             &email_token,
           )
@@ -675,7 +675,7 @@ impl Auth {
         mailer
           .send(
             &email,
-            self.public_origin(),
+            self.public_base(),
             &body.flow_id,
             &email_token,
           )
