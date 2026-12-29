@@ -41,14 +41,23 @@ export async function register(page: Page, url: string, id: string) {
 }
 
 type Harness = Awaited<ReturnType<typeof startHarness>>
-export const test = base.extend<{ library: Harness; batchExport: boolean | undefined; maxRelationHops: number | undefined; verifierProtocols: VerifierProtocol[] | undefined }>({
+export const test = base.extend<{
+  library: Harness
+  publicPath: string | undefined
+  batchExport: boolean | undefined
+  maxRelationHops: number | undefined
+  verifierProtocols: VerifierProtocol[] | undefined
+}>({
+  publicPath: [undefined, { option: true }],
   batchExport: [undefined, { option: true }],
   maxRelationHops: [undefined, { option: true }],
   verifierProtocols: [undefined, { option: true }],
-  library: async ({ page, batchExport, maxRelationHops, verifierProtocols }, use, info) => {
-    const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0], { emailDelivery: false, batchExport, maxRelationHops, verifierProtocols })
+  library: async ({ page, publicPath, batchExport, maxRelationHops, verifierProtocols }, use, info) => {
+    const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0], {
+      emailDelivery: false, publicPath, batchExport, maxRelationHops, verifierProtocols,
+    })
     try {
-      await register(page, harness.url, owner)
+      await register(page, harness.base + '/', owner)
       await harness.seed(owner)
       await page.reload()
       await expect(article(page, book.title).getByRole('heading', { level: 1 })).toHaveText('スプライトの設定')
