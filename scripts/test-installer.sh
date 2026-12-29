@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+# Run each release archive in a fresh container. Only the archive is mounted.
+set -euo pipefail
+
+if [[ $# != 2 ]]; then
+  echo "Usage: $0 ALL.tar.gz SYSTEM_ALL.tar.gz" >&2
+  exit 2
+fi
+normal=$(realpath -- "$1")
+system=$(realpath -- "$2")
+for archive in "$normal" "$system"; do
+  if [[ ! -f $archive || $archive == *','* || $archive == *'"'* ]]; then
+    echo "Expected a regular archive with a Docker-compatible path: $archive" >&2
+    exit 2
+  fi
+done
+
+smoke() {
+  local mode=$1 archive=$2
+  echo "Testing $mode installer"
+  docker run --rm -i --pull never --network none --memory 4g --memory-swap 4g \
+    --mount "type=bind,src=$archive,dst=/opt/all.tar.gz,readonly" \
+    --user root --entrypoint /bin/bash postgres:18-trixie -s -- "$mode" <<'CONTAINER'
+set -euo pipefail
+test -f /.dockerenv
+cd /tmp
+mkdir unpack work
+tar -xzf /opt/all.tar.gz -C unpack --no-same-owner
+case $1 in
+  normal)
+    # The archive itself may be readable only by its owner.
+    chown -R postgres:postgres unpack work
+    runner=(runuser -u postgres --)
+    ;;
+  system)
+    useradd -U -r sousarc-authority
+    useradd -U -r sousarc-content
+    runner=()
+    ;;
+  *) exit 2 ;;
+esac
+cd work
+"${runner[@]}" /bin/bash -s -- "$1" <<'SMOKE'
+set -euo pipefail
+test -f /.dockerenv
+mode=$1
+if [[ $mode == system ]]; then
+  test "$(id -u)" = 0
+  dest=/
+  base=
+else
+  test "$(id -u)" != 0
+  dest=$PWD/installed
+  base=$dest
+fi
+
+for tool in cargo rustc rustup node npm wasm-pack gcc make; do
+  if command -v "$tool" >/dev/null; then
+    echo "Unexpected build tool: $tool" >&2
+    exit 1
+  fi
+done
+if [[ -f /sys/fs/cgroup/memory.max ]]; then
+  limit=/sys/fs/cgroup/memory.max
+  if [[ -f /sys/fs/cgroup/memory.swap.max ]]; then
+    test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0
+  fi
+  peak=/sys/fs/cgroup/memory.peak
+  if [[ ! -f $peak ]]; then
+    peak=/sys/fs/cgroup/memory.current
+  fi
+else
+  limit=/sys/fs/cgroup/memory/memory.limit_in_bytes
+  peak=/sys/fs/cgroup/memory/memory.max_usage_in_bytes
+fi
+test "$(cat "$limit")" = 4294967296
+
+installer=/tmp/unpack/sousarc-installer/sousarc-installer
+payload=/tmp/unpack/sousarc-installer/payload
+share=$base/usr/share/sousarc
+etc=$base/etc/sousarc
+data=$base/var/lib/sousarc
+test -x "$installer"
+"$installer" --help
+digest=$(sha256sum "$payload/sousarc-bundle.json")
+digest=${digest%% *}
+
+refuse() {
+  local status=0
+  "$@" >refusal.log 2>&1 || status=$?
+  if (( status == 0 || status >= 126 )); then
+    echo "Expected a clean refusal, got $status: $*" >&2
+    cat refusal.log >&2
+    exit 1
+  fi
+}
+
+verify() {
+  "$installer" verify --dest "$dest"
+  "$installer" check config "$dest"
+  "$installer" check ssdf --dest "$dest"
+  "$installer" check startup --dest "$dest"
+}
+
+"$installer" deploy --dest "$dest" --internal-tls generate --public-https generate
+verify
+for role in authority content; do
+  exe=$base/usr/bin/sousarc-$role-server
+  cmp "$payload/usr/bin/sousarc-$role-server" "$exe"
+  "$exe" --build-info | cmp - "$share/info/build-info-$role.json"
+  # A local edit must survive every update byte for byte.
+  printf '\n# installer smoke\n' >>"$etc/$role/$role-server.toml"
+done
+printf 'original image\n' >"$data/authority/images/marker"
+sha256sum "$etc"/*/*-server.toml "$etc"/*/tls/* \
+  "$share"/keys/{private,public}/* "$share"/keys/*/{private,public}/* \
+  "$data/authority/images/marker" >preserved
+
+request() {
+  printf 'GET %s HTTP/1.1\r\nHost: localhost:8443\r\nConnection: close\r\n\r\n' "$1" |
+    timeout 4 openssl s_client -connect 127.0.0.1:8443 -servername localhost \
+      -CAfile "$etc/content/tls/public-ca.pem" -verify_return_error \
+      -verify_hostname localhost -quiet -ignore_unexpected_eof >response 2>tls.log &&
+    head -n1 response | grep -E "^HTTP/1\\.[01] $2 "
+}
+
+stop_servers() {
+  kill "$authority_pid" "$content_pid" 2>/dev/null || true
+  wait "$authority_pid" "$content_pid" 2>/dev/null || true
+}
+
+start_and_probe() {
+  if [[ $mode == system ]]; then
+    runuser -u sousarc-authority -- /usr/bin/sousarc-authority-server serve >authority.log 2>&1 &
+    authority_pid=$!
+    runuser -u sousarc-content -- /usr/bin/sousarc-content-server >content.log 2>&1 &
+    content_pid=$!
+  else
+    "$base/usr/bin/sousarc-authority-server" serve --sousarc-root-dir "$dest" >authority.log 2>&1 &
+    authority_pid=$!
+    "$base/usr/bin/sousarc-content-server" --sousarc-root-dir "$dest" >content.log 2>&1 &
+    content_pid=$!
+  fi
+  trap stop_servers EXIT
+  for _ in {1..80}; do
+    kill -0 "$authority_pid" "$content_pid" 2>/dev/null || break
+    if request /api/v1/auth/me 401 && request / 200; then
+      stop_servers
+      trap - EXIT
+      return
+    fi
+    sleep 0.25
+  done
+  cat authority.log content.log tls.log >&2
+  exit 1
+}
+
+# Populate the real databases before checking that updates preserve them.
+start_and_probe
+for role in authority content; do
+  db=$data/$role/db
+  test -n "$(find "$db" -type f -print -quit)"
+  find "$db" -type f -exec sha256sum {} + >>preserved
+done
+
+check_preserved() {
+  verify
+  sha256sum --check --quiet preserved
+}
+
+# Check the whole payload even when only the other service is selected.
+refuse "$installer" update authority --dest "$dest" --from "$payload" --sha256 "${digest//?/0}"
+file=$payload/usr/share/sousarc/info/build-info-authority.json
+cp "$file" original
+printf 'tampered' >>"$file"
+refuse "$installer" update content --dest "$dest"
+cp original "$file"
+check_preserved
+
+# A signed installation must also be verifiable without its payload.
+mv "$payload" saved-payload
+file=$share/info/build-info-authority.json
+printf 'tampered' >>"$file"
+refuse "$installer" verify --dest "$dest"
+cp original "$file"
+check_preserved
+mv saved-payload "$payload"
+
+# Reapplying the same archive keeps the bytes identical. Compare inodes to
+# detect which signed artifacts were replaced, including the Content Web UI.
+artifacts() {
+  local role=$1
+  local files=("$base/usr/bin/sousarc-$role-server" "$share/info/manifest-$role.json")
+  if [[ $role == content ]]; then
+    files+=("$share/frontend/index.html")
+  fi
+  stat -c '%d:%i %n' "${files[@]}"
+}
+for target in authority content all; do
+  for role in authority content; do
+    artifacts "$role" >"$role.before"
+  done
+  if [[ $target == content ]]; then
+    "$installer" update content --dest "$dest"
+  else
+    "$installer" update "$target" --dest "$dest" --from "$payload" --sha256 "$digest"
+  fi
+  check_preserved
+  for role in authority content; do
+    artifacts "$role" >"$role.after"
+    if [[ $target == all || $target == "$role" ]]; then
+      if grep -Fxf "$role.before" "$role.after"; then
+        echo "$target update left a $role artifact in place" >&2
+        exit 1
+      fi
+    else
+      cmp "$role.before" "$role.after"
+    fi
+  done
+done
+start_and_probe
+usage=$(cat "$peak")
+test "$usage" -gt 0
+test "$usage" -le 4294967296
+echo "$mode installer passed ($peak = $usage bytes, limit 4 GiB)"
+SMOKE
+CONTAINER
+}
+
+smoke normal "$normal"
+smoke system "$system"
