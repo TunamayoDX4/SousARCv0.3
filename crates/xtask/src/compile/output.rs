@@ -11,23 +11,10 @@ use std::{
 };
 use tempfile::TempDir;
 
-const MARKER: &str = ".sousarc-compile";
+use sousarc_installer::staging::MARKER;
 const MARKER_TEXT: &[u8] = b"SousARC compile artifacts v1\n";
 
-/// A compile directory can replace tests/ and wasm/ as complete trees.
-/// Reserve the directory for compiler output to prevent nested installations.
-pub(crate) fn outside_build_output(path: &Path) -> Result<()> {
-  for ancestor in
-    path.ancestors().filter(|p| p.parent().is_some())
-  {
-    ensure!(
-      !ancestor.join(MARKER).try_exists()?,
-      "コンパイル成果物と配備・設定の保存先を分けてください。"
-    );
-  }
-  Ok(())
-}
-
+pub(crate) use sousarc_installer::staging::outside_build_output;
 pub(super) struct Output {
   pub(super) root: PathBuf,
   _lock: crate::FileLock,

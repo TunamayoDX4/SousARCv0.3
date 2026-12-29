@@ -2,7 +2,7 @@ use clap::{Args, ValueEnum};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub(crate) enum Resource {
+pub enum Resource {
   Authority,
   Content,
   Wasm,
@@ -14,7 +14,7 @@ impl Resource {
   pub(crate) const INDIVIDUAL: [Self; 4] =
     [Self::Authority, Self::Content, Self::Wasm, Self::Tests];
 
-  pub(crate) fn label(self) -> &'static str {
+  pub fn label(self) -> &'static str {
     match self {
       Self::Authority => "Authority",
       Self::Content => "Content",
@@ -26,7 +26,7 @@ impl Resource {
 }
 
 #[derive(Args, Clone, Debug, Default)]
-pub(crate) struct BuildArgs {
+pub struct BuildArgs {
   /// Resources to compile. By default builds both servers and WASM.
   /// Use all to include Rust tests and test helpers as well.
   #[arg(value_enum)]
@@ -43,7 +43,7 @@ pub(crate) struct BuildArgs {
 }
 
 impl BuildArgs {
-  pub(crate) fn selected(&self, resource: Resource) -> bool {
+  pub fn selected(&self, resource: Resource) -> bool {
     if self.resources.is_empty() {
       matches!(
         resource,
@@ -57,7 +57,7 @@ impl BuildArgs {
     }
   }
 
-  pub(crate) fn output(&self, workspace: &Path) -> PathBuf {
+  pub fn output(&self, workspace: &Path) -> PathBuf {
     self.out.clone().unwrap_or_else(|| {
       workspace
         .join("target/xtask/artifacts")

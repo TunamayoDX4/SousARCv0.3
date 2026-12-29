@@ -7,7 +7,7 @@ pub(super) const PUBLIC: &str = "ed25519-public.pem";
 
 pub(crate) fn generate_ed25519(dir: &Path) -> Result<()> {
   let dir = sousarc_layout::absolute_root(dir)?;
-  crate::compile::outside_build_output(&dir)?;
+  crate::staging::outside_build_output(&dir)?;
   prepare(&dir)?;
   let destinations = [dir.join(PRIVATE), dir.join(PUBLIC)];
   generate_files(&dir, &destinations, |scratch| {

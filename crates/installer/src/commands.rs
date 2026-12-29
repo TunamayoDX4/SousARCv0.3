@@ -5,7 +5,7 @@ use sousarc_layout::Role;
 use std::path::PathBuf;
 
 #[derive(Debug, Subcommand)]
-pub(crate) enum ConfigAction {
+pub enum ConfigAction {
   /// Create new settings. Opens the editor on an interactive terminal.
   Create {
     #[arg(value_enum, default_value = "all")]
@@ -42,7 +42,7 @@ pub(crate) enum ConfigAction {
 }
 
 #[derive(Debug, Subcommand)]
-pub(crate) enum KeyAction {
+pub enum KeyAction {
   /// Create an unencrypted PKCS#8 private key and a matching SPKI public key (PEM).
   Ed25519 {
     /// New or owner-only directory. Existing keys are never overwritten.
@@ -58,7 +58,7 @@ pub(crate) enum KeyAction {
 }
 
 #[derive(Debug, Subcommand)]
-pub(crate) enum Check {
+pub enum Check {
   /// Validate the original TOML for a file, settings directory or deployment root.
   Config {
     path: PathBuf,
@@ -81,13 +81,13 @@ pub(crate) enum Check {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub(crate) enum Scope {
+pub enum Scope {
   Preview,
   System,
 }
 
 #[derive(Debug, Args)]
-pub(crate) struct Systemd {
+pub struct Systemd {
   /// User preview units or production system units.
   #[arg(long, value_enum, default_value = "preview")]
   pub scope: Scope,

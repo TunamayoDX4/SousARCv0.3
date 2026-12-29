@@ -1,5 +1,5 @@
 //! One deployment path shared by the CLI, both interactive menus and preview.
-mod bundle;
+pub mod bundle;
 mod inspect;
 mod plan;
 mod tls;
@@ -27,20 +27,20 @@ use std::{
   fs::{self, File},
   path::{Path, PathBuf},
 };
-pub(crate) use tls::{TlsOptions, issue_internal};
+pub use tls::{TlsOptions, issue_internal};
 use transaction::{Entry, Scratch};
 
 #[derive(
   Clone, Copy, Debug, Eq, PartialEq, Hash, ValueEnum,
 )]
-pub(crate) enum Target {
+pub enum Target {
   All,
   Authority,
   Content,
 }
 
 impl Target {
-  pub(crate) fn roles(self) -> &'static [Role] {
+  pub fn roles(self) -> &'static [Role] {
     match self {
       Self::All => &Role::ALL,
       Self::Authority => &[Role::Authority],
@@ -48,7 +48,7 @@ impl Target {
     }
   }
 
-  pub(crate) fn label(self) -> &'static str {
+  pub fn label(self) -> &'static str {
     match self {
       Self::All => "all",
       Self::Authority => "authority",
@@ -60,7 +60,7 @@ impl Target {
 #[derive(
   Clone, Copy, Debug, Eq, PartialEq, Hash, ValueEnum,
 )]
-pub(crate) enum Component {
+pub enum Component {
   All,
   Authority,
   Content,
@@ -69,7 +69,7 @@ pub(crate) enum Component {
 }
 
 impl Component {
-  pub(crate) fn label(self) -> &'static str {
+  pub fn label(self) -> &'static str {
     match self {
       Self::All => "all",
       Self::Authority => "authority",
@@ -81,13 +81,13 @@ impl Component {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Operation<'a> {
+pub enum Operation<'a> {
   Install { debug: bool, tls: &'a TlsOptions },
   Update,
 }
 
 #[derive(Debug, Args)]
-pub(crate) struct Options {
+pub struct Options {
   /// Deploy both by default. Update only installed roles by default.
   #[arg(value_enum)]
   pub target: Option<Target>,

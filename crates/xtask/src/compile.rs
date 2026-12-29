@@ -1,11 +1,11 @@
 mod artifacts;
 mod output;
 mod provenance;
-mod request;
+
 mod standalone;
 
 pub(crate) use output::outside_build_output;
-pub(crate) use request::{BuildArgs, Resource};
+pub(crate) use sousarc_installer::request::{BuildArgs, Resource};
 pub(crate) use standalone::standalone;
 
 use crate::build::{check_dist, copy_tree};

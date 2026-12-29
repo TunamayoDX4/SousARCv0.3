@@ -1,7 +1,7 @@
 //! Read-only diagnostics for the installed services and their settings.
 mod startup;
 #[cfg(target_os = "linux")]
-pub(crate) use startup::preview_preflight;
+pub use startup::preview_preflight;
 mod systemd;
 
 use crate::display::{
@@ -34,9 +34,9 @@ pub(crate) fn inspect(check: &Check) -> Result<Report> {
 }
 
 #[derive(Default)]
-pub(crate) struct Report {
-  pub(crate) lines: Vec<String>,
-  pub(crate) failures: usize,
+pub struct Report {
+  pub lines: Vec<String>,
+  pub failures: usize,
   /// Keep the preflight diagnostic short when preview invokes the same checks.
   pub(crate) problems_only: bool,
 }

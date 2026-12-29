@@ -28,7 +28,7 @@ pub(crate) use selection::{Selection, moved_index};
 use std::io::{self, IsTerminal, Write};
 use tui_input::{Input, InputRequest};
 
-pub(crate) fn available() -> bool {
+pub fn available() -> bool {
   io::stdin().is_terminal()
     && io::stdout().is_terminal()
     && !std::env::var_os("TERM")
@@ -42,7 +42,7 @@ pub(crate) trait View {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Flow {
+pub enum Flow {
   Done,
   Cancel,
   Back,

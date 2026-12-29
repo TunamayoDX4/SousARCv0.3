@@ -32,7 +32,7 @@ const OUTPUTS: [&str; 9] = [
 ];
 
 pub(crate) fn generate(dir: &Path) -> Result<()> {
-  crate::compile::outside_build_output(&std::path::absolute(
+  crate::staging::outside_build_output(&std::path::absolute(
     dir,
   )?)?;
   prepare(dir)?;
@@ -57,7 +57,7 @@ fn generate_files(
   for dest in destinations {
     check_absent(dest)?;
   }
-  let stage = crate::build::stage_in(dir)?;
+  let stage = crate::staging::stage_in(dir)?;
   generate(stage.path())?;
   for dest in destinations {
     fs::create_dir_all(crate::parent(dest))?;

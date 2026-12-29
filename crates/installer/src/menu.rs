@@ -9,7 +9,7 @@ pub(crate) use tls::choose_tls;
 use crate::{
   Cli, Options, Target, Task,
   commands::{Check, ConfigAction, KeyAction, Scope, Systemd},
-  compile::{BuildArgs, Resource},
+  request::{BuildArgs, Resource},
   display, execute_submission, system_destination,
   tui::{self, Flow, View, scroll::Scroll},
 };

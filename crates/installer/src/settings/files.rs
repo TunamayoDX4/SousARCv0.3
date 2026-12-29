@@ -2,7 +2,7 @@
 //! publication transaction, but compare the same source snapshots.
 use super::{Revision, Source};
 use crate::{
-  RollbackFailed, build, check_absent, config, display, parent,
+  RollbackFailed, staging, check_absent, config, display, parent,
 };
 use anyhow::{Context, Result, bail, ensure};
 use sousarc_layout::{Layout, Role, absolute_root, check_path};
@@ -81,7 +81,7 @@ pub(super) fn create(
   roles: &[Role],
 ) -> Result<Vec<Source>> {
   let root = absolute_root(base)?;
-  crate::compile::outside_build_output(&root)?;
+  crate::staging::outside_build_output(&root)?;
   ensure!(
     root.parent().is_some(),
     "設定の新規作成先に / は使用できません。"
@@ -206,7 +206,7 @@ impl<'a> Staged<'a> {
   ) -> Result<Self> {
     let dest = &change.source.path;
     config::create_dirs(parent(dest), created)?;
-    let dir = build::stage_in(parent(dest))?;
+    let dir = staging::stage_in(parent(dest))?;
     let mut temp = NamedTempFile::new_in(dir.path())?;
     temp.write_all(change.text.as_bytes())?;
     if change.source.original.is_some() {

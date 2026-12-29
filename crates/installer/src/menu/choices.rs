@@ -4,7 +4,7 @@ use super::pages::{Field, Job, Page};
 use crate::tui::Selection;
 use crate::{
   commands::Scope,
-  compile::{BuildArgs, Resource},
+  request::{BuildArgs, Resource},
 };
 use ratatui::crossterm::event::KeyCode;
 use sousarc_layout::Role;

@@ -1,6 +1,6 @@
 //! The administrator imports files as data. No code from a prepared tree
 //! is run with install privileges, including for build-info inspection.
-use crate::build;
+use crate::staging;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -105,7 +105,7 @@ fn add_files(
   Ok(())
 }
 
-pub(super) fn write(
+pub fn write(
   root: &Path,
   roles: &[Role],
 ) -> Result<String> {
@@ -161,7 +161,7 @@ fn check_metadata(root: &Path, roles: &[Role]) -> Result<()> {
           && web.git == info.git,
         "invalid Web build metadata"
       );
-      build::check_dist(&layout.frontend())?;
+      staging::check_dist(&layout.frontend())?;
     }
   }
   Ok(())

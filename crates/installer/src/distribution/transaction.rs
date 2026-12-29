@@ -1,5 +1,5 @@
 use crate::{
-  RollbackFailed, build, parent, permissions::Policy,
+  RollbackFailed, staging, parent, permissions::Policy,
   settings::Revision,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -25,7 +25,7 @@ pub(super) fn copy(source: &Path, dest: &Path) -> Result<()> {
   let meta = source.symlink_metadata()?;
   fs::create_dir_all(parent(dest))?;
   if meta.is_dir() {
-    build::copy_tree(source, dest)
+    staging::copy_tree(source, dest)
   } else {
     ensure!(
       meta.is_file(),
@@ -108,7 +108,7 @@ impl Change {
     policy: &Policy,
   ) -> Result<Self> {
     let dest = root.join(&entry.relative);
-    let temp = Scratch(build::stage_in(parent(&dest))?);
+    let temp = Scratch(staging::stage_in(parent(&dest))?);
     let new = temp.path().join(&entry.relative);
     copy(&stage.join(&entry.relative), &new)?;
     walk(&new, &|path| policy.apply(temp.path(), path))?;
@@ -203,7 +203,7 @@ fn make_parents(
         );
       }
     } else {
-      crate::build::create_private_dir(&path)?;
+      crate::staging::create_private_dir(&path)?;
       created.push(path.clone());
       policy.apply(root, &path)?;
     }
