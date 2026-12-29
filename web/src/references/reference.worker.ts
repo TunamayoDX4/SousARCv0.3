@@ -7,6 +7,7 @@ import type { AnyReferenceNode, ReferenceStep } from './types.ts'
 type Root = { documentKey: string; body: EditableBody }
 export type Calculation = { key?: string; source?: string; draft?: DocumentBody<boolean> }
 export type ReferenceRequest = {
+  publicPath: string
   id: number; root?: Root; refs: AnyReferenceNode[]; outline: boolean; calculation?: Calculation; usage?: SourceUsage
 }
 type Reply =
@@ -37,7 +38,7 @@ self.onmessage = async ({ data }: MessageEvent<ReferenceRequest>) => {
       const { results } = resolveOutline(session)
       return send({ results, versions: {}, dependencies: Object.fromEntries(refs.map(ref => [ref.key, []])) })
     }
-    sources ??= new ReferenceSources(denied => send({ denied }), data.usage, usage => send({ usage }))
+    sources ??= new ReferenceSources(denied => send({ denied }), data.usage, usage => send({ usage }), data.publicPath)
     const versions: Record<string, string> = {}
     const { results, evaluation } = await sources.resolve(session, AbortSignal.timeout(30_000), versions)
     send({ results, evaluation, versions, dependencies: sources.dependencies(refs, versions, root) })

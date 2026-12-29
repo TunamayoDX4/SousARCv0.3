@@ -1,7 +1,8 @@
+import { apiPath } from '../publicPath.ts'
 import { imageMediaType } from './imageLibraryModel.ts'
 import { imageDeletedEvent, imageUrl, trackDeletedImages, type AccountImage, type ImageList } from './types.ts'
 
-const base = '/api/v1/images'
+const base = apiPath('/images')
 const csrfHeader = 'X-SousARC-CSRF'
 
 export type ImageMetadata = Pick<AccountImage, 'id' | 'display_name' | 'description'>

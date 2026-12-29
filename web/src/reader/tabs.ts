@@ -1,3 +1,4 @@
+import { storageName } from '../publicPath.ts'
 import { paneFor, panes, removeFromLayout, replaceNode, type Layout, type Pane } from './layout.ts'
 import { defaultCollectionDisplay, readCollectionDisplay, validCollectionDisplay, type CollectionDisplay } from './collectionSettings.ts'
 import type { InspectionLocation } from '../references/inspection.ts'
@@ -258,8 +259,8 @@ export function reconcileTab(tab: ReaderTab, workshops: Workshop[], tree?: Tree)
   return next
 }
 
-const legacyKey = 'sousarc.reader.tabs.v1'
-const storageKey = 'sousarc.reader.tabs.v2'
+const legacyKey = storageName('sousarc.reader.tabs.v1')
+const storageKey = storageName('sousarc.reader.tabs.v2')
 let writingOwner: string | null = null
 
 function record(value: unknown): value is Record<string, unknown> {

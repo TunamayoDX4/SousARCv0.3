@@ -1,3 +1,4 @@
+import { entryPath } from '../publicPath.ts'
 import { readAnchor } from './documentLink.ts'
 
 const readParameter = 'read'
@@ -13,7 +14,7 @@ export function readDocumentAddress(search: string, hash: string) {
 }
 
 export function documentUrl(path: string, origin: string, anchor: string | null = null): string {
-  const url = new URL('/', origin)
+  const url = new URL(entryPath, origin)
   url.searchParams.set(readParameter, path)
   if (anchor !== null) {
     if (!readAnchor('#' + anchor)) throw new Error('Invalid document anchor')

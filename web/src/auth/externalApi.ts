@@ -1,3 +1,4 @@
+import { apiPath } from '../publicPath.ts'
 import { AuthInputError } from './api.ts'
 import { bearerToken, isImageType, isObject, jsonObject, parseJson, redactBearer, responseContentType, verifierFetch, type VerifierSession } from './verifierTransport.ts'
 
@@ -324,7 +325,7 @@ export function externalApiRequest(operation: ExternalApiOperation, values: Fiel
   if (!preview && (operation === 'export' || operation === 'sessionExport') && values.format === 'annotated' && values.part === 'metadata') {
     throw new AuthInputError('注釈付き Markdown の出力範囲には文書かノードを選択してください。')
   }
-  let path = '/api/v1/external' + definition.path
+  let path = '/external' + definition.path
   const query = new URLSearchParams()
   for (const field of visibleFields(definition, values)) {
     const raw = fieldValue(field, values)
@@ -337,7 +338,7 @@ export function externalApiRequest(operation: ExternalApiOperation, values: Fiel
     if (field.pathSegment) path = path.replace(`{${field.pathSegment}}`, encodeURIComponent(value.replace(/[\uD800-\uDFFF]/gu, '\uFFFD')))
     if (field.query) query.set(typeof field.query === 'string' ? field.query : field.name, field.preserveWhitespace ? text : value)
   }
-  return { method: definition.method, path: query.size ? path + '?' + query : path }
+  return { method: definition.method, path: apiPath(query.size ? path + '?' + query : path) }
 }
 
 type ExternalApiResponse = {

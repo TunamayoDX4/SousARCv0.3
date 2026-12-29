@@ -1,3 +1,4 @@
+import { apiPath } from '../publicPath.ts'
 import { ReaderHttpError, readLimited } from './http.ts'
 import { selectedBranches } from './treeSelection.ts'
 import type { Entry } from './types.ts'
@@ -70,7 +71,7 @@ function documentCount(bytes: Uint8Array, resolution: Resolution) {
 
 export async function exportDocuments(request: ExportRequest, signal: AbortSignal): Promise<ExportResult> {
   signal.throwIfAborted()
-  const response = await fetch('/api/v1/document-exports', {
+  const response = await fetch(apiPath('/document-exports'), {
     method: 'QUERY', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
     headers: { Accept: 'application/zip, application/json', 'Content-Type': 'application/json', 'X-SousARC-CSRF': '1' },
     body: JSON.stringify(request), signal,

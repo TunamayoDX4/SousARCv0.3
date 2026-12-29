@@ -1,5 +1,6 @@
+import { apiPath, publicPath } from '../publicPath.ts'
 import { ReaderHttpError } from './api.ts'
-import { expectJson, fetchSearch, searchPath } from './bookSearchHttp.ts'
+import { expectJson, fetchSearch } from './bookSearchHttp.ts'
 import type { BookSearchReply, BookSearchRequest } from './bookSearch.worker.ts'
 import type { SearchInput, SearchResult } from './searchTypes.ts'
 
@@ -43,12 +44,12 @@ export class BookSearchClient {
           && json.length <= localRequestLimit
           && new TextEncoder().encode(json).byteLength <= localRequestLimit
           && typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined') {
-        const job: BookSearchRequest = { book, workshop: workshop ?? null, json }
+        const job: BookSearchRequest = { publicPath, book, workshop: workshop ?? null, json }
         const local = await this.runLocally(job, currentSignal)
         currentSignal.throwIfAborted()
         if (local) return local
       }
-      const response = await fetchSearch(searchPath, { signal: currentSignal, body: json })
+      const response = await fetchSearch(apiPath('/search'), { signal: currentSignal, body: json })
       expectJson(response)
       const result: SearchResult = await response.json()
       currentSignal.throwIfAborted()

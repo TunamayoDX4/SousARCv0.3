@@ -2,7 +2,6 @@ import { ReaderHttpError, readLimited } from './http.ts'
 
 export { readLimited }
 
-export const searchPath = '/api/v1/search'
 export const jsonType = 'application/json'
 
 export async function fetchSearch(path: string, { signal, body, accept = jsonType }: {

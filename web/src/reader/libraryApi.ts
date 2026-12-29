@@ -1,3 +1,4 @@
+import { apiPath } from '../publicPath.ts'
 import { ReaderHttpError } from './api.ts'
 import type { DescriptionInput } from '../descriptions.ts'
 import type { Entry, Workshop } from './types.ts'
@@ -30,7 +31,7 @@ export type LibraryResult = {
 export async function libraryCommand(command: LibraryCommand, signal?: AbortSignal): Promise<LibraryResult> {
   const { encodeWrite, decode } = await import('../wasm.ts')
   const body = new Uint8Array(await encodeWrite('library', command))
-  const response = await fetch('/api/v1/library/command', {
+  const response = await fetch(apiPath('/library/command'), {
     method: 'POST', credentials: 'same-origin', cache: 'no-store', signal, body,
     headers: { Accept: 'application/msgpack', 'Content-Type': 'application/msgpack', 'X-SousARC-CSRF': '1' },
   })

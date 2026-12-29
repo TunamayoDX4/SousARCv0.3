@@ -1,3 +1,4 @@
+import { apiPath } from '../publicPath.ts'
 import { ReaderHttpError, readLimited } from '../reader/http.ts'
 import type { Reference, ReferenceIssue, ReferenceTarget } from './types.ts'
 import type { DocumentHeader, Entry } from '../reader/types.ts'
@@ -103,7 +104,7 @@ async function query<T extends UsagePage | HealthPage | ExportPage>(name: 'usage
   request: UsageQuery | HealthQuery | (ExportQuery & { view: 'exports' }),
   signal: AbortSignal): Promise<T> {
   signal.throwIfAborted()
-  const response = await fetch('/api/v1/reference-' + name, {
+  const response = await fetch(apiPath('/reference-' + name), {
     method: 'QUERY', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-SousARC-CSRF': '1' },
     body: JSON.stringify(request), signal,

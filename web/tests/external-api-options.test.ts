@@ -154,7 +154,7 @@ test('login continuation permits only one relative authorize URL', () => {
   for (const value of [
     'https://sousarc.test/oauth/authorize', '//sousarc.test/oauth/authorize', '/\\sousarc.test/oauth/authorize',
     '/oauth/%61uthorize', '/oauth/authorize/../other', '/oauth/authorize#fragment', '\t/oauth/authorize',
-    '/oauth/authorize?state=\n', '/?read=test',
+    '/oauth/authorize', '/oauth/authorize?', '/oauth/authorize?state=\n', '/apps/arc' + authorize, '/?read=test',
   ]) assert.equal(oauthReturn(search(value)), null, value)
   assert.equal(oauthReturn(search(authorize) + '&oauth_return=' + encodeURIComponent(authorize)), null)
 })
