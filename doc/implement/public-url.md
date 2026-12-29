@@ -48,6 +48,8 @@ RP ID は新規構築の例。パスだけを変更するときは既存の RP I
 
 前段から Content への接続は HTTPS を使い、公開 Host（HTTP/2 では `:authority`）のポート、`Origin`、認証・CSRF ヘッダーとリクエスト本文も維持する。`QUERY` と `OPTIONS` を許可する。前段でパスを削ったり、見つからない JS への要求を他サービスの HTML で置き換えたりすると、正しい応答を得られない。
 
+Web の相対参照はブラウザーで開いた入口のホストを引き継ぐ。別ホストから正規ホストへの誘導が必要な場合は前段で設定する。たとえば通信記録で `www.tmdx4-lab.jp` の `.jp` まで消えているときは、最初の転送先、HTML を返した URL、前段での書き換えを順に確認する。
+
 メール、共有リンク、文書の参照先は `O + P + /` が基準。文書の読取 URL は同じ基点、単一の非空の `read` 値、断片なしを確認する。索引は配置先ごとに区別し、既存本文の書き換えは行わない。配信側の画像取得 URI は `P/api/v1/…`、MCP の `sousarc://` は従来どおり。
 
 ## OAuth と検出
@@ -98,3 +100,5 @@ curl -sS -o /dev/null -w '%{http_code}\n' "$base/api/v1/auth/me"
 ```
 
 ブラウザーでキャッシュを使わずに読み込み、JS と CSS が `/sousarcv3/assets/` から取得されることを確認する。外部 API は [`verify-external-api --public-url`](verify-external-api.md) で確認できる。
+
+同じ配布物を使った[検証結果と再試験の手順](verification.md#public-url)も参照。

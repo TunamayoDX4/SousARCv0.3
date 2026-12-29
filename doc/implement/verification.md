@@ -1,5 +1,47 @@
 # Web版の検証結果
 
+<a id="public-url"></a>
+## 指定パスでの公開と直下への切戻し（2026年12月30日）
+
+[公開 URL の設定手順](public-url.md)に従い、`87af5654510a924cd3f9c5aeed4fbc9c20436b83` の Release 版を検証した。権威・配信・Web のビルド情報はすべて同じコミットで `dirty=false`。[Orca の分担と受入記録](orca.md#public-url-implementation)
+
+### 指定パスでの動作
+
+| 確認点 | 結果 |
+| --- | --- |
+| 公開 URL の例 | Chromium の試験用プロキシで `www.tmdx4-lab.jp:443` への接続をループバックの Content だけに転送した。Fjall・PostgreSQL ともに `/sousarcv3` から 308 が1回で `/sousarcv3/` が 200。JS 5件、CSS 1件、WASM 1件を同じ配置から取得。初回は 200、再読込では 304 も確認。パスキー登録、発行者の検出、クエリと断片付きの文書の表示までに観測した21種類のパスのうち、想定外は0件 |
+| 入口・前段 | [同じ Web での直結試験](../../web/tests/e2e/public-url.spec.ts)で省略、直下明示、指定パスの末尾 `/` 有無、複数階層を確認。存在しない JS と配置外の要求は 404。[別ポートの HTTPS 前段](../../web/tests/e2e/public-proxy.spec.ts)では同居サイトとの分離、Host、Origin、QUERY の本文、再ログイン、旧 MCP と3本の検出経路を照合 |
+| 検索 | 両 DB で辞書なし、IPADIC、IPADIC-NEologd の6件が成功。IPADIC は配置先のスナップショットと辞書9ファイルを取得し、サーバー検索への切替なし。NEologd は権威で処理。別途、実辞書でブラウザーの Worker とネイティブの検索結果が一致 |
+| 閲覧・編集 | [下書き](../../web/tests/e2e/draft-store.spec.ts)の復元候補と削除を直下・2種類の指定パスで確認。単独試験用のページにも `publicPath.ts` を配信するように修正した。直下でホスト直後の `/` を省いた URL の貼り付けも Chromium で再検証した |
+| 参照の表示位置 | 旧版でも起きていた、参照の取得後に選択箇所が画面外へ移る現象を直下と指定パスで再現した。[フォーカスが残っている参照](../../web/src/references/ReferenceView.tsx#L141)だけ表示位置を補正し、[取得完了後に10か所を順番に確認](../../web/tests/e2e/reference-usages.spec.ts#L19)する試験を両配置で実施 |
+| 文書の移送と参照 | 既存試験の入力 URL と監視先を一時的に `/sousarcv3` に合わせて27件成功。鍵ファイルによる再ログイン、リンクの貼り付け、転送先での表・式の再計算、参照元と利用箇所、Chromium・Firefox・WebKit での一括出力を確認。Fjall 専用の鍵ファイルとリンクのシナリオは、別途 PostgreSQL でも直下と指定パスで成功 |
+| リンク索引の移行 | 旧版 `c9292332` で同じ本文に直下の URL、指定パスの URL、`sarcdoc:` を保存し、両 DB で旧版の直下 → 更新版の指定パス → 更新版の直下を実行。旧形式6から[形式7](../../crates/documents/src/index.rs#L402)に再構築した後も本文と版番号は一致。順引き・逆引きを1段と2段で照合し、その時点の基点に合う URL と `sarcdoc:` だけが解決された |
+| 外部 API | [REST と MCP](../../web/tests/e2e/public-resources.spec.ts) で同じ文書と画像を再取得。誤った Host と Origin、別配置の読取 URL を拒否。`verify-external-api --public-url` でも配信を経由して確認 |
+| OAuth | [ログインと同意](../../crates/auth/src/oauth/tests.rs#L476)、[コード・更新・アクセスの対象照合](../../crates/auth/src/oauth/tests.rs#L590)は試験用クライアント情報で実行。実配信でも発行者、各 endpoint、MCP と REST の 401、別配置を指定した交換・更新要求の拒否を確認 |
+| 新規配備・更新 | [隔離試験](../../scripts/test-installer.sh)で通常版とシステム版を検査。通常版は旧版からの更新も実施。片側だけの指定では設定検査・起動検査・非対話更新を拒否。両設定をそろえた再更新で原文を保持し、指定パスで起動。両キーの削除後に元の TOML のハッシュと一致し、同一配布物で直下への復帰に成功。統合時には v1 準備物でも[権限と相互 TLS](../../scripts/test-system-deployment.sh)を確認 |
+
+### 全体試験と再検証
+
+最終版の Playwright は890件中881件成功（Fjall 441件、PostgreSQL 440件）、失敗・再試行ともに0件。除外9件の内訳は公開 CIMD が必要な8件と、Fjall 専用シナリオの PostgreSQL 分1件。ローカルの S3 互換ストレージと画像サイズ上限の試験も有効にした。途中の並行実行で時間切れになった参照元表示と認証器追加後のログインは、最終版で各3回の単独実行も成功した。
+
+署名済みの配備先を `SOUSARC_ROOT_DIR` に指定する。PostgreSQL は試験専用の接続先を `SOUSARC_TEST_DATABASE_URL` に設定する。実辞書で試すときは [Authority・Content の両方に同じ辞書を指定する](verify-external-api.md#辞書を使うmcp検索を確認する)。
+
+```sh
+npm --prefix web run test:e2e -- public-url.spec.ts public-proxy.spec.ts public-resources.spec.ts draft-store.spec.ts reference-usages.spec.ts oauth-cimd.spec.ts
+# 全体試験。S3 の試験には SOUSARC_TEST_S3_ENDPOINT にテスト用のループバック URL を設定する。
+SOUSARC_TEST_IMAGE_LIMITS=1 npm --prefix web run test:e2e -- --workers=4 --retries=1
+scripts/test-installer.sh normal.tar.gz system.tar.gz
+scripts/test-installer.sh previous.tar.gz system.tar.gz normal.tar.gz
+```
+
+- `cargo test --locked --workspace` と全機能有効時の各回で1,065件成功、失敗0件、既定の除外16件。除外のうち PostgreSQL 11件、ローカル S3 互換ストレージ1件、実辞書3件は個別に成功。残り1件は親試験から起動する子プロセス。
+- Rust の書式検査と Clippy、`cargo xtask test-wasm`、ShellCheck、Web の型検査、Web 単体836件が成功。
+- Linux x86_64 用の通常版は31,857,469バイト、システム版は31,857,445バイト。両アーカイブ、索引、各148ファイルのハッシュを照合し、同梱物がツール、索引、サーバー2本、ビルド情報3件と Web 143件だけであることを確認した。通常版のインストーラが要求する最大の glibc シンボル版は 2.39。
+- `x86_64-pc-windows-gnu` と `x86_64-apple-darwin` 向けに installer、xtask、config、startup、transport、model、ssdf の `cargo check --all-targets` が成功。macOS 用 C 依存には Zig を使用。両 OS の実機での動作は未確認。
+- Graphify 0.9.61 で14,181ノード、39,474辺を再生成。ルートの `Cargo.toml` は従来どおり0ノードのため、22パッケージを `cargo metadata` で照合した。グラフ対象外の設定例、OpenAPI、HTML は原文と生成物を直接確認した。
+
+検証はローカルと隔離コンテナで実施した。実サイトの証明書・前段設定・ネットワーク経路は未確認。外部に公開する CIMD は指定せず、トンネルも開いていない。[公開 CIMD による外部クライアントの同意から失効まで](../../web/tests/e2e/oauth-cimd.spec.ts#L32)は別途確認が必要。
+
 <a id="installer"></a>
 ## インストーラの作成、隔離配備と更新（2026年12月30日）
 
