@@ -110,6 +110,63 @@ fn cli_and_remote_errors_omit_untrusted_values() {
 }
 
 #[test]
+fn public_url_and_origin_are_exclusive_and_only_public_url_accepts_a_mount()
+ {
+  let parse = |args: &[&str]| {
+    Cli::try_parse_from(
+      ["xtask", "verify-external-api"]
+        .into_iter()
+        .chain(args.iter().copied()),
+    )
+  };
+  assert!(parse(&[]).is_err());
+  assert!(
+    parse(&[
+      "--origin",
+      "https://example.test",
+      "--public-url",
+      "https://example.test/apps/arc"
+    ])
+    .is_err()
+  );
+  let endpoint = |args: &[&str]| {
+    let crate::Task::VerifyExternalApi(options) =
+      parse(args).unwrap().task
+    else {
+      unreachable!()
+    };
+    options.endpoint.api_base()
+  };
+  for (raw, expected) in [
+    (
+      "https://example.test:443",
+      "https://example.test/api/v1/external/",
+    ),
+    (
+      "https://example.test/sousarcv3",
+      "https://example.test/sousarcv3/api/v1/external/",
+    ),
+    (
+      "https://localhost:8443/apps/arc/",
+      "https://localhost:8443/apps/arc/api/v1/external/",
+    ),
+  ] {
+    assert_eq!(
+      endpoint(&["--public-url", raw]).unwrap().as_str(),
+      expected
+    );
+  }
+  assert!(
+    endpoint(&["--origin", "https://localhost/arc"]).is_err()
+  );
+  let unsafe_url =
+    format!("https://localhost/{SECRET}/../other");
+  let error =
+    endpoint(&["--public-url", &unsafe_url]).unwrap_err();
+  assert!(!format!("{error:#}").contains(SECRET));
+}
+
+#[test]
 fn endpoints_accept_only_an_https_origin_and_safe_path_segments()
  {
   let base = public_base("https://localhost:8443/").unwrap();

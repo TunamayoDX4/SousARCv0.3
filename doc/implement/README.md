@@ -34,6 +34,7 @@
 
 | 機能 | 追加・変更した内容と実装 | 主な試験 |
 | --- | --- | --- |
+| 公開 URL | 同じ配布物をドメイン直下でも指定パスでも使える。[設定・前段での転送・OAuth 検出](public-url.md) | [公開経路とブラウザーの通信](../../web/tests/e2e/public-url.spec.ts) |
 | Rustの2サーバー | 権威サーバーが認証・文書操作・保存を担い、コンテンツ提供サーバーが公開HTTPSでWebアセットと外部API・MCPを提供する。ブラウザー向けの内部APIは相互TLSで権威へ中継する。[権威](../../crates/authority/src/main.rs)・[コンテンツ提供](../../crates/content/src/main.rs)・[設定](config.md) | [公開入口と権限](../../web/tests/e2e/private-library.spec.ts)・[公開HTTPSの試験環境](../../web/tests/e2e/harness.ts) |
 | 保存・認証 | 共通の比較付きバッチをfjallとPostgreSQLで実装し、文書、版、索引、再送結果を保存する。パスキーとML-DSA-87による登録・ログイン、認証器の追加・復旧、任意のメール確認を追加した。[保存契約](../../crates/store/src/lib.rs)・[認証ルート](../../crates/auth/src/router.rs)・[認証仕様](auth.md) | [fjall](../../crates/fjall/src/tests.rs)・[PostgreSQL](../../crates/postgres/tests/postgres.rs)・[認証契約](../../crates/auth/src/tests.rs)・[メール配送](../../web/tests/e2e/email-delivery.spec.ts) |
 | 検索・SSDF | サンプル文書を取り込み、前方一致と条件式・重み・辞書を用いた詳細検索を提供する。Book内検索は条件を満たすとWASMで実行する。共有SSDFはv1〜v5を扱い、表示・編集・索引・外部出力に使う。[検索コア](../../crates/search/src/lib.rs)・[検索用データの抽出](../../crates/documents/src/search/projection.rs)・[WASM](../../crates/ssdf/src/wasm.rs)・[検索契約](search.md) | [検索コア](../../crates/search/tests/search.rs)・[検索経路の照合](../../web/tests/e2e/search-connectors.spec.ts)・[SSDF往復](../../crates/ssdf/tests/wasm.cjs) |

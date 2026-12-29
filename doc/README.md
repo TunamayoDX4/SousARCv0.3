@@ -8,7 +8,7 @@
 
 | 知りたいこと | 調査資料 |
 | --- | --- |
-| ドメイン直下と `/sousarcv3/` などの指定パスで同じ Web 配布物を使うには | [公開 URL の設定案（未実装）](research/public-url/README.md) ・ [配信・認証・文書への影響](research/public-url/impact.md) ・ [受入試験と移行計画](research/public-url/verification.md) |
+| ドメイン直下と `/sousarcv3/` などの指定パスで同じ Web 配布物を使うには | [指定パスでの公開と移行手順](implement/public-url.md) ・ [設定項目](implement/config.md) ・ [設計時の調査](research/public-url/README.md) |
 | YubiKey で登録・ログインを試し、診断ログを保存するには | [実機での操作手順](research/fido2/preflight.md) ・ [実装方針と自動試験](research/fido2/implementation.md) |
 | YubiKey などの FIDO2 セキュリティキーをアカウント作成とログインに追加するには | [事前調査と推奨案](research/fido2/README.md) ・ [Rust と RSA 拒否の方針](research/fido2/rust.md) ・ [仮想認証器での確認と実機試験案](research/fido2/verification.md) |
 | 本文で式を使い、結果に名前を付けて再利用するには | [本体の操作と保存例](implement/body-functions.md) ・ [インライン・ブロックの違いと関数候補](research/v02-to-v03/body-functions.md) ・ [領域名と出力名](research/v02-to-v03/body-functions.md#names) ・ [構造化出力](research/v02-to-v03/body-functions.md#structure) ・ [実測と出典](research/v02-to-v03/body-functions-evidence.md) |

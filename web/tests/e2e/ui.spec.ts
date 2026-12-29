@@ -57,15 +57,15 @@ part = message.get_body(preferencelist=('plain',))
 if part:
     print(part.get_content(), end='')
 `], { input: mail, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] })
-  const match = /^(https:\/\/localhost:\d+\/#auth=email&flow_id=[A-Za-z0-9_-]{43}&email_token=([A-Za-z0-9_-]{43}))\r?\n\r?\n確認値\r?\n([A-Za-z0-9_-]{43})\s*$/m.exec(decoded)
-  if (!match || !match[1].startsWith(`${harness.url}/#`) || match[2] !== match[3]) {
+  const match = /^(https:\/\/localhost:\d+\/[\w./~-]*#auth=email&flow_id=[A-Za-z0-9_-]{43}&email_token=([A-Za-z0-9_-]{43}))\r?\n\r?\n確認値\r?\n([A-Za-z0-9_-]{43})\s*$/m.exec(decoded)
+  if (!match || !match[1].startsWith(`${harness.base}/#`) || match[2] !== match[3]) {
     throw new Error('登録メールのリンクまたは確認値を読み取れませんでした')
   }
   return { fragment: new URL(match[1]).hash, token: match[3] }
 }
 
 async function confirmRegistrationEmail(page: Page, harness: Harness, confirmation: 'link' | 'value') {
-  await page.goto(harness.url)
+  await page.goto(harness.base + '/')
   const form = account(page)
   await button(form, '新規登録').click()
   await form.getByLabel('利用者 ID').fill(owner)
@@ -117,24 +117,26 @@ async function registerOwner(page: Page, harness: Harness, confirmation: 'link' 
   return { keyPath, passphrase, pin }
 }
 
-test('画面でパスキーを登録し、同じ認証器で再ログインする', async ({ page }, info) => {
-  const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0])
-  try {
-    await enablePasskey(page)
-    const form = await confirmRegistrationEmail(page, harness, 'value')
-    await form.getByRole('radio', { name: 'パスキー', exact: true }).check()
-    await button(form, '認証器を登録').click()
-    const recovery = page.getByRole('region', { name: '復旧コード', exact: true })
-    await expect(recovery).toBeVisible({ timeout: 60_000 })
-    await button(recovery, '復旧コードを保存しました').click()
-    await chooseAccountAction(page, 'ログアウト')
-    await form.getByLabel('利用者 ID').fill(owner)
-    await button(form, 'ログイン').click()
-    await expect(navigation(page)).toBeVisible()
-  } finally {
-    await harness.close()
-  }
-})
+for (const publicPath of [undefined, '/apps/arc/']) {
+  test(`画面でパスキーを登録し、同じ認証器で再ログインする（${publicPath ?? '直下'}）`, async ({ page }, info) => {
+    const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0], { publicPath })
+    try {
+      await enablePasskey(page)
+      const form = await confirmRegistrationEmail(page, harness, publicPath ? 'link' : 'value')
+      await form.getByRole('radio', { name: 'パスキー', exact: true }).check()
+      await button(form, '認証器を登録').click()
+      const recovery = page.getByRole('region', { name: '復旧コード', exact: true })
+      await expect(recovery).toBeVisible({ timeout: 60_000 })
+      await button(recovery, '復旧コードを保存しました').click()
+      await chooseAccountAction(page, 'ログアウト')
+      await form.getByLabel('利用者 ID').fill(owner)
+      await button(form, 'ログイン').click()
+      await expect(navigation(page)).toBeVisible()
+    } finally {
+      await harness.close()
+    }
+  })
+}
 
 async function seedOwnerLibrary(page: Page, harness: Harness) {
   await harness.seed(owner)

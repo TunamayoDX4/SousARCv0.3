@@ -6,7 +6,18 @@
   },
   "servers": [
     {
-      "url": "/api/v1/external"
+      "url": "/api/v1/external",
+      "description": "ドメイン直下への配備"
+    },
+    {
+      "url": "/{mount}/api/v1/external",
+      "description": "配置パスを指定した配備",
+      "variables": {
+        "mount": {
+          "default": "sousarcv3",
+          "description": "公開 URL のパスから先頭と末尾の / を除いた値。例 apps/arc"
+        }
+      }
     }
   ],
   "security": [

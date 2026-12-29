@@ -28,10 +28,39 @@ const JSON: &str = "application/json";
 const MSGPACK: &str = "application/msgpack";
 
 #[derive(Args)]
-pub(crate) struct Options {
+#[group(required = true, multiple = false)]
+struct Endpoint {
   /// Public HTTPS origin, for example https://localhost:8443.
   #[arg(long, value_name = "HTTPS_ORIGIN")]
-  origin: String,
+  origin: Option<String>,
+  /// Public HTTPS URL including the mount, for example https://example.test/apps/arc.
+  #[arg(long, value_name = "HTTPS_URL")]
+  public_url: Option<String>,
+}
+
+impl Endpoint {
+  fn api_base(&self) -> Result<Url> {
+    match (&self.origin, &self.public_url) {
+      (Some(origin), None) => public_base(origin),
+      (None, Some(raw)) => {
+        let public = sousarc_config::PublicUrl::parse(raw)
+          .map_err(|_| anyhow!("Invalid public HTTPS URL"))?;
+        let mut url = public.origin_url().clone();
+        url.set_path(&format!(
+          "{}/api/v1/external/",
+          public.path()
+        ));
+        Ok(url)
+      }
+      _ => bail!("Supply either --origin or --public-url"),
+    }
+  }
+}
+
+#[derive(Args)]
+pub(crate) struct Options {
+  #[command(flatten)]
+  endpoint: Endpoint,
   /// Trust an additional PEM CA certificate or bundle.
   #[arg(long, value_name = "PEM")]
   ca_cert: Option<PathBuf>,
@@ -65,7 +94,7 @@ pub(crate) fn safe_argument_error(
 }
 
 pub(crate) fn run(options: &Options) -> Result<()> {
-  let base = public_base(&options.origin)?;
+  let base = options.endpoint.api_base()?;
   ensure!(
     !options.query.trim().is_empty(),
     "Search query is empty"
