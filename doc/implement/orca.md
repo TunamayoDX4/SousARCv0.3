@@ -1,5 +1,21 @@
 # Orca Run 台帳
 
+<a id="public-url"></a>
+## ドメイン配下の指定パスでの公開に向けた調査（2026年12月30日）
+
+Run `run_12df028df112`。共通基点は `037186573526fbf90bfbd90e9de61643d86f79da`。4件とも指定・実効の agent は `codex`、model と effort は `null` で、起動記録から具体値は特定できない。親が各 Dispatch の `input_accepted` と `worker_done`、子の HEAD と差分なしを確認した。読取専用のため子コミットはない。
+
+| 担当 | Task ／ Dispatch | 子作業ツリー | 親が照合して採用した内容 |
+| --- | --- | --- | --- |
+| 配信と内部転送 | `task_d01a77ff25ae` ／ `ctx_df78957aaa7b` | `public-url-content` | [入口でのパス除去と転送先の維持](../research/public-url/impact.md#content) |
+| Web | `task_8063c669708c` ／ `ctx_347bb94937fb` | `public-url-web` | [相対アセット、通信先、Worker](../research/public-url/impact.md#web) |
+| 認証と外部連携 | `task_ba27ddf61acf` ／ `ctx_c5542689d583` | `public-url-auth` | [認証用オリジンと公開 URL の使い分け](../research/public-url/impact.md#auth)、[文書 URL の解決](../research/public-url/impact.md#links) |
+| 配布と運用 | `task_4317428fd24c` ／ `ctx_3c76a424c9e2` | `public-url-deploy` | [両設定の検査と省略への復帰](../research/public-url/impact.md#config)、[更新・監視](../research/public-url/verification.md#deploy) |
+
+親が[設定と実装順](../research/public-url/README.md)を整理し、他サービスとの衝突を避けるため [OAuth の issuer に配置パスを含める案](../research/public-url/impact.md#oauth)を選んだ。静的調査と計画のみ。対象サイトの前段設定と実装後の動作は未確認。
+
+Graphify 0.9.61 のグラフ基点 `ab8b936a` と調査基点の差分は文書とグラフのみ。`https_read_path` の呼び出しは [外部 API](../../crates/documents/src/external.rs#L275) が `EXTRACTED`、[リンク索引](../../crates/documents/src/index/links.rs#L62) と [文書転送](../../crates/documents/src/mutations/portable/download.rs#L189) が `INFERRED`。3箇所ともソースで確認した。
+
 <a id="installer"></a>
 ## インストーラと更新処理の分離（2026年12月30日）
 
