@@ -48,7 +48,7 @@
 | `ssdf_schema_version` | 各サービスと Web が扱う文書スキーマの版。形式 v1 はこの項目を持たず、署名を検証できても文書の対応版は不明 |
 | `git` | `commit`、`branch`、作業ツリーに変更があるかを表す `dirty`。ブランチから離れた状態では `branch` は `null` |
 | `environment`・`built_at` | OS、CPU、rustc、Cargo、ターゲットトリプルと、ビルド開始時の UTC 日時（RFC 3339） |
-| `build` | `command`、`mode`（`development`・`deployment`・`system`）、`target`、`release`、作成時に指定した `destination` |
+| `build` | `command`、`mode`（`development`・`deployment`・`system`）、`target`、`release`、論理ルート `destination`（通常は `.`、システム用は `/`。旧配備では作成時のパス） |
 | `paths` | 実行ファイル、設定、鍵、データ、ログ、キャッシュなどの論理絶対パス。例えば Authority の `db` は `/var/lib/sousarc/authority/db` |
 
 環境変数の一覧や接続 URL、鍵の内容は記録しない。配布時には、ブランチ名や作成時のパスが公開可能か確認する。JSON は 64 KiB まで、署名対象の一覧は 16 MiB まで。実行ファイルと Web のファイルは分割して SHA-256 を計算する。
@@ -57,7 +57,7 @@
 
 - 引数は既存の `clap` の `derive` と `env` を使う。[共通の ServerArgs](../../crates/layout/src/lib.rs) を両サービスに組み込み、Authority のサブコマンドの前後で同じ指定を受け付ける。
 - [コンパイル処理](../../crates/xtask/src/compile.rs) は、選んだサービスをプロファイルごとにまとめて Cargo に渡す。実行ファイルの位置は Cargo が出力した `compiler-artifact` から取得する。Web は Content と独立して更新できる。
-- [配備処理](../../crates/xtask/src/distribution/plan.rs) が初回のみ作成する項目と差し替える項目を分ける。[署名処理](../../crates/layout/src/signature.rs) は署名の検証を両サービスと共有する。[権限処理](../../crates/xtask/src/permissions.rs) は配置先と役割から所有者とモードを決める。
+- [配備処理](../../crates/installer/src/distribution/plan.rs) が初回のみ作成する項目と差し替える項目を分ける。[署名処理](../../crates/layout/src/signature.rs) は署名の検証を両サービスと共有する。[権限処理](../../crates/installer/src/permissions.rs) は配置先と役割から所有者とモードを決める。
 
 ## 共有契約
 
@@ -94,8 +94,9 @@ TLS は各 TOML に対して相対指定する。既定は `tls/` 配下で、Au
 | `keys ed25519 --dir DIR` | 単独の Ed25519 鍵ペアを PEM 形式で生成する。 |
 | `dev-certs DIR` | localhost 開発用の公開 HTTPS と相互 TLS 一式を生成する。 |
 | `update [all\|authority\|content] --dest DIR [--release] [--interactive]` | 既定は配置済みサービスとそのプロファイルを引き継ぐ。稼働中サービスは再起動しない。 |
+| `installer [all\|authority\|content] --out FILE [--debug\|--system]` | [単体ツールと配布物](installer.md)を tar.gz にまとめる。 |
 | `prepare [all\|authority\|content] --out DIR [--release]` | 一般ユーザーが OS 直下への配置に使う成果物を準備する。 |
-| `deploy` または `update` に `--dest / --from DIR [--sha256 HEX]` | 信頼できるビルド済み xtask で管理者が適用する。Cargo や npm は起動しない。対象とプロファイルは準備物で決まる。 |
+| `deploy` または `update` に `--dest DIR --from PAYLOAD [--sha256 HEX]` | ビルドせずに適用する。Linux の `/` にはシステム用が必要。v2 は配布物の一部のサービスも選べる。 |
 | `verify --dest DIR` | 配備された全サービスの鍵、署名、配置、権限を検証する。 |
 
 メニューの新規展開・アップデートと `--interactive` は、承認した設定変更を成果物と同じ手順で適用・復元する。設定は署名対象から除く。対話なしの更新では設定の原文を保持する。[設定だけを作成・編集する](config.md) ・ [起動前に検査する](deploy.md#起動前に検査する)

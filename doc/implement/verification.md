@@ -1,5 +1,34 @@
 # Web版の検証結果
 
+<a id="installer"></a>
+## インストーラの作成、隔離配備と更新（2026年12月30日）
+
+[インストーラ](installer.md)の統合版 `f7cf0a163cd5ca2830bf88b2d7c84ea6937fa322` を、変更のない作業ツリーでビルドした。Rust 1.100.0、`x86_64-unknown-linux-gnu`。通常用とシステム用の両方でサーバーと Web は Release。ビルド情報の Git コミットを照合し、両方で `dirty=false` を確認した。配備・更新試験の変更は `ab8b936` まで含む。[Orca の作業記録](orca.md#installer)
+
+| 確認点 | 結果 |
+| --- | --- |
+| 作成物 | 通常用 32,638,660 バイト、システム用 32,638,767 バイト。展開前に両方の SHA-256 を照合。ツールは 8,123,992 バイト。v2 索引の147ファイルはサーバー2本、ビルド情報3件、Web 142件（WASM 2件を含む）。全件のパス・ハッシュと実行属性を別途照合。設定・DB・証明書・秘密鍵の混入なし |
+| 実行時の依存 | 展開場所とは別の作業ディレクトリで `PATH=/nonexistent` とし、証明書を発行せず `deploy`、`update`、`verify`、設定の作成・検査が成功。`strace -f -e execve` で配備・更新とも単体ツールの起動だけを観測。インストーラの要求する最大の glibc シンボル版は 2.39 |
+| 隔離試験 | [試験スクリプト](../../scripts/test-installer.sh)を実行。Docker の `postgres:18-trixie`（glibc 2.41）、メモリ 4 GiB、スワップなし、ネットワークなし、Git・Cargo・rustc・Node.js・npm・wasm-pack・GCC・make なし。通常用は一般ユーザー、システム用はコンテナの `/` に管理者で配備。cgroup 全体のピークは通常用 528,531,456 バイト、システム用 527,253,504 バイト。小規模な起動試験であり本番負荷の測定は含まない |
+| 差し替え | 開発中に生成した同じ v0.3.0 の別ビルドから統合版にも更新。Authority だけを更新して Content と Web が旧版のまま残り、続いて Content と Web が新版に変わることを確認。全対象の再適用も実行。コンテナのピークは 630,939,648 バイト。旧版と新版のビルド情報を別々に復元するよう試験を修正して再実行した |
+| 保持と拒否 | ローカル変更を加えた設定、TLS、署名鍵、画像、初回起動でできた両サービスの DB をハッシュで照合。誤った索引ハッシュ、指定対象外のファイルの改変、既設の改変を拒否。配布物がない状態の `verify` も確認 |
+| 実起動 | 各更新の前後で署名、設定、SSDF 版、起動条件を検査。更新前と全更新後に両サーバーを起動し、HTTPS で画面の 200 と未認証 `/api/v1/auth/me` の 401 を確認。サーバーの `--build-info` は配備先の JSON とバイト一致 |
+| TUI | 疑似端末で Authority 版を作成。展開先と異なるディレクトリから同梱 TUI で新規展開し、アップデート中に待受ポートを 9443 から 9444 に編集。保存後の TOML と署名を検査。xtask 側ではローカルビルドが完了してから配備先を入力し、新規展開に成功 |
+| 旧準備物 | `prepare` から生成した Authority・Content・両方の v1 を [Linux システム配備試験](../../scripts/test-system-deployment.sh)に渡し、権限、署名付き更新、既定ルートの起動、相互 TLS を確認 |
+
+再試験はビルド機に Docker と `postgres:18-trixie` イメージを準備し、空の出力先を指定する。3引数目を使う場合、通常用の最初のファイルには更新前の別ビルドを指定する。
+
+```sh
+cargo xtask installer all --out normal.tar.gz
+cargo xtask installer all --system --out system.tar.gz
+scripts/test-installer.sh normal.tar.gz system.tar.gz
+scripts/test-installer.sh previous.tar.gz system.tar.gz normal.tar.gz
+```
+
+- `RUST_TEST_THREADS=4 cargo test --offline --locked --workspace --all-features --no-fail-fast -j 6` で1,038件成功、失敗0件、既定の除外16件。初回は別ビルドの並行実行中に xtask の起動先が見つからない失敗と模擬 systemctl の失敗があり、実行ファイルの再ビルドと試験時間を分けて再実行した。既定の試験スレッド数でも xtask・単体版・layout の250件を再実行して成功した。
+- `cargo fmt --all -- --check`、両クレートの全ターゲットの Clippy（`-D warnings`）、ShellCheck が成功。Windows GNU と macOS の x86_64 向けは全ターゲットの `cargo check` が成功。macOS の C 依存には Zig を使用。両 OS での実行、実際の運用サーバーや実サービスの操作は未実施。
+- Graphify 0.9.61 でコードと試験を再抽出。14,054 ノード、39,005 辺。再実行後もルートの `Cargo.toml` は従来どおり0ノードだった。ワークスペース内の22パッケージと単体版の lib・bin、xtask からの依存は `cargo metadata` と各マニフェストで確認した。
+
 <a id="v15-close"></a>
 ## 文書・関数・参照の完了時の確認（2026年12月24日）
 
@@ -430,7 +459,7 @@ npm --prefix web run typecheck:test
 (cd web && node --test tests/book-search.browser.ts)
 ```
 
-全機能を有効にしたリリース構成でもワークスペースは827件成功、16件除外。配備ツールの試験でログに出る `error: test failure` は、[ビルド失敗時に前の配備を守れるか確認するための模擬コード](../../crates/xtask/src/distribution/plan.rs#L774)によるもの。この試験も両構成で成功した。SSDF 単体のリリース試験は156件成功。Rust → WASM → ProseMirror → WASM で保存要求のバイト列が一致した。`cargo metadata` と `cargo tree -e features` でワークスペース構成と配布版の依存を確認した。両環境の WASM で `evaluate_functions` と `preview_function` を確認し、`measure_functions` は計測用ビルドにだけ存在した。
+全機能を有効にしたリリース構成でもワークスペースは827件成功、16件除外。配備ツールの試験でログに出る `error: test failure` は、当時のビルド失敗を模擬する試験（現行の[更新試験](../../crates/xtask/tests/update.rs)も参照）によるもの。この試験も両構成で成功した。SSDF 単体のリリース試験は156件成功。Rust → WASM → ProseMirror → WASM で保存要求のバイト列が一致した。`cargo metadata` と `cargo tree -e features` でワークスペース構成と配布版の依存を確認した。両環境の WASM で `evaluate_functions` と `preview_function` を確認し、`measure_functions` は計測用ビルドにだけ存在した。
 
 Web の配布ファイルを分割する前（`fceb38b`）は各構成3ワーカーで全件実行した。分割後（`7aa64a1`）の一括試験ではブラウザーと Rust のプロセスが途中終了したため、その記録を集計から外した。Rust は先頭から、ブラウザーは各構成を6組に分けて全件実行し直した。 両構成とも `--list` の361件と照合し、漏れ・重複は0件。分割前後で試験名と成否・除外の内訳は一致した。
 
@@ -684,9 +713,9 @@ S3 互換ストレージの切替と辞書データを使う既存3件は未実�
 
 | 確認対象 | 結果 |
 | --- | --- |
-| [表示の判定](../../crates/xtask/src/display.rs#L8)と[起動検査](../../crates/xtask/src/checks.rs#L116) | 署名付きの一時配備に架空の接続URLとSMTP・S3の変数名を設定した。設定検査と起動構成検査で5項目の設定キーと警告を確認し、CLI・TUIに架空の認証情報が出ないことを確認した。設定の構文・型エラー、TLS・辞書のパス、未知キー、動的な保存先名の表示も検査した。 |
-| [エディタ](../../crates/xtask/src/settings/editor.rs#L629) | 疑似端末でSMTPの2項目を開いてEnterで戻り保存。修正前は消失し、修正後は元のTOMLとバイト単位で一致した。単体試験で、非表示の保存先・プレフィックス、入力の取消、拒否した貼り付け、Ctrl+Uによる消去と保存先削除後の選択も確認した。 |
-| [メニュー](../../crates/xtask/src/menu/choices.rs#L14)と[選択処理](../../crates/xtask/src/tui/selection.rs#L5) | 項目の順序を反転しても終了、起動検査、対象、プロファイル、TLS項目の対応が変わらない。疑似端末でAuthorityのReleaseコンパイルと設定の作成を実行し、正常終了画面からホーム復帰、再検査、引数一覧、終了まで操作できた。 |
+| [表示の判定](../../crates/installer/src/display.rs#L8)と[起動検査](../../crates/installer/src/checks.rs#L116) | 署名付きの一時配備に架空の接続URLとSMTP・S3の変数名を設定した。設定検査と起動構成検査で5項目の設定キーと警告を確認し、CLI・TUIに架空の認証情報が出ないことを確認した。設定の構文・型エラー、TLS・辞書のパス、未知キー、動的な保存先名の表示も検査した。 |
+| [エディタ](../../crates/installer/src/settings/editor.rs#L629) | 疑似端末でSMTPの2項目を開いてEnterで戻り保存。修正前は消失し、修正後は元のTOMLとバイト単位で一致した。単体試験で、非表示の保存先・プレフィックス、入力の取消、拒否した貼り付け、Ctrl+Uによる消去と保存先削除後の選択も確認した。 |
+| [メニュー](../../crates/installer/src/menu/choices.rs#L14)と[選択処理](../../crates/installer/src/tui/selection.rs#L5) | 項目の順序を反転しても終了、起動検査、対象、プロファイル、TLS項目の対応が変わらない。疑似端末でAuthorityのReleaseコンパイルと設定の作成を実行し、正常終了画面からホーム復帰、再検査、引数一覧、終了まで操作できた。 |
 | [再試行](../../crates/xtask/src/main.rs#L245) | 保存先を一時的にロックして失敗させ、解放後のEnterで承認済みの設定を保存した。元ファイルを外部で変更した場合は上書きしなかった。署名付きの一時配備の更新では、最初のコンパイルを失敗させ、元の設定の保持、再試行後のポートだけの変更、Releaseの継承と署名の再検証を確認した。 |
 
 試験はLinux上で一時ディレクトリと架空の設定を使用した。運用中の配備と実際のsystemdユニットは操作していない。[コードグラフ](../../graphify-out/GRAPH_REPORT.md)では変更したRustファイル31件を全て確認し、参照先の欠落は0件。既知のルート `Cargo.toml` の0ノード警告は下記のとおり。
@@ -704,11 +733,11 @@ S3 互換ストレージの切替と辞書データを使う既存3件は未実�
 | 個別試験 | 既定で除外されるうち、専用 PostgreSQL 18 で11件、ローカルの S3 互換ストレージで1件、実辞書を使う3件が成功。残る1件は通知の再起動試験から起動される子プロセス用 |
 | [コンパイル](../../crates/xtask/src/compile/standalone.rs) | 隔離したチェックアウトで `cargo xtask build all --out DIR` を Release と `--debug` で実行。両サーバー、SSDF・Lindera の WASM、テスト・補助実行ファイル39本を各出力先で確認。開発環境、設定、鍵、署名は作成されなかった |
 | Web と SSDF | Web 試験の型検査と単体試験590件が成功。`cargo xtask test-wasm` で Rust、WASM、ProseMirror 間の往復と保存要求の一致を確認 |
-| [設定の編集](../../crates/xtask/src/settings/editor/tests.rs) | 疑似端末で配備用と直下の両形式を作成・編集。共通上限、IPv6 とポート、DB 種別、環境変数名、検証方式の有効・無効、欠落項目の補完、厳格な節の未知キーに対する警告・削除の同意・中止・保存、許容するキーとコメントの保持を確認 |
+| [設定の編集](../../crates/installer/src/settings/editor/tests.rs) | 疑似端末で配備用と直下の両形式を作成・編集。共通上限、IPv6 とポート、DB 種別、環境変数名、検証方式の有効・無効、欠落項目の補完、厳格な節の未知キーに対する警告・削除の同意・中止・保存、許容するキーとコメントの保持を確認 |
 | [新規展開と更新](../../crates/xtask/tests/update.rs) | 新規展開の取消時は保存先が作成されず、更新の取消時は元の配備が不変。TUI で Authority だけを Debug 展開し、両サービスのある別の環境では共通上限を更新。Release 展開の更新では鍵・証明書・設定・データのハッシュが一致。両サーバーが Release で Web が Debug のときも個別に引き継ぎ、明示的な `--release` で Web を Release に変更できた |
 | 互換性 | `580c257` から作った署名付きの配備でビルド情報 v1 を検証できた。SSDF の対応版は不明と判定。更新後は v2 の両サーバーと Web が SSDF 9 に一致し、設定・鍵・証明書を保持 |
 | [Linux システム配備](../../scripts/test-system-deployment.sh) | ネットワークなしの使い捨てコンテナで Authority の展開、Content の追加、両サービスの更新を実行。TLS 配置前に起動構成検査が失敗し、配置と更新後に成功。権限、署名、改変拒否、HTTPS で画面 200・未認証 API 401 を確認 |
-| [systemd](../../crates/xtask/src/checks/systemd.rs) | 模擬コマンドでユーザー用・システム用のユニットの状態と、指定対象への `show` だけを実行することを確認。ホストの実ユニットは操作していない |
+| [systemd](../../crates/installer/src/checks/systemd.rs) | 模擬コマンドでユーザー用・システム用のユニットの状態と、指定対象への `show` だけを実行することを確認。ホストの実ユニットは操作していない |
 | Windows | Linux 上で対象用の OpenSSL を一時ディレクトリに作成し、変更した9クレートで `cargo check --target x86_64-pc-windows-gnu --all-targets` が成功。Windows 実機での動作と ACL は未検証 |
 
 [コードグラフ](../../graphify-out/GRAPH_REPORT.md)を再生成し、変更したコードと各クレートのマニフェストが収録され、辺の参照先に欠落がないことを確認した。ルートの `Cargo.toml` に対する0ノードの警告は、独立した `[package]` を持たない仮想ワークスペースを Graphify がノードにしないため。基点でも同様だった。

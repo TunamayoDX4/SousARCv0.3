@@ -9,6 +9,8 @@
 
 ## 開発用の設定ファイルを生成する
 
+[単体インストーラ](installer.md)でも「管理 → 設定」を使えます。以下の `config`、`check`、`verify` は `cargo xtask` を `./sousarc-installer/sousarc-installer` に置き換えて実行できます。設定の作成・編集に配布物の `payload/` は不要です。
+
 設定を先に作成すると、展開前にサーバーごとの内容を確認できます。端末で `cargo xtask` を実行し、「管理」→「設定」→「作成」または「編集」を選びます。「ビルド・展開」から新規展開やアップデートを選んでも、同じエディタで設定を確認できます。
 
 ```sh
@@ -156,7 +158,7 @@ secret_key_env = "SOUSARC_IMAGES_SECRET_KEY"
 - **切り替わるのは新規登録分だけ。** 旧画像の読み出しと削除には、登録時に記録した保存先名を使う。`local` の設定も残す。`active_storage` を戻す際も `archive` の設定と認証情報を維持する。
 - 既存の保存先名を別のディレクトリやバケットに割り当てると過去の画像を読めなくなる。場所を変える場合は保存先名を新設する。原本の自動移行は行わない。
 
-[既定値と保存先の選択](../../crates/images/src/lib.rs#L24) ・ [パスと S3 の設定](../../crates/images/src/storage.rs#L50) ・ [設定ファイルの生成](../../crates/xtask/src/config.rs#L575)
+[既定値と保存先の選択](../../crates/images/src/lib.rs#L24) ・ [パスと S3 の設定](../../crates/images/src/storage.rs#L50) ・ [設定ファイルの生成](../../crates/installer/src/config.rs#L575)
 
 ## 設定項目
 
