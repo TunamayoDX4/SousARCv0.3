@@ -1,5 +1,18 @@
 # Orca Run 台帳
 
+<a id="fido2-review"></a>
+## FIDO2 物理セキュリティキーの統合前レビュー（2026年12月29日）
+
+Run `run_4dc0aec21efb`。基点 `ab50bbdd17b5c82f1aae24ba681a05cefde4e471` と比較元 `14c4a7e83fbdaa2e508da6bbb94d8e3fc7728f75` を各担当が照合した。3担当とも Codex の既定設定で起動し、Orca の一覧では `gpt-6.3-astra`。推論強度の実効値は未確認。各担当は追跡ファイルを変更せず、親が完了報告と実装を照合した。
+
+| 担当 | Task ／ Dispatch | 子作業ツリー | 受入結果 |
+| --- | --- | --- | --- |
+| Rust 認証 | `task_22c65d081bfc` ／ `ctx_e8d2e3afb036` | `fido-release-rust` | 鍵の制約、本人確認、確定処理、既存鍵の移行条件を照合。ログインと再認証で本人確認のない応答を拒否する試験を追加 |
+| React・ブラウザー連携 | `task_09fd78f2773d` ／ `ctx_ead9bc6c79a0` | `fido-release-ui` | SSDF の WASM 生成後、型検査と単体827件成功。完了要求を送る時点の中止表示を修正し、追加・復旧時の除外対象を鍵 ID まで照合 |
+| 事前検証器・静的モック | `task_43945b07418f` ／ `ctx_30f2e988c60e` | `fido-release-lab` | 静的モックの単体43件、ブラウザー58件、lint、ビルド成功。ログに残す項目、試験失敗時の出力、検証用サーバーの異常終了処理を修正 |
+
+親が修正を `d27daa47ee5e1624e7174c915ebe39152a90d9a2` にまとめた。[修正と試験結果](../research/fido2/implementation.md#merge-check)
+
 <a id="v15-close"></a>
 ## 文書・関数・参照の作業完了（2026年12月24日）
 
