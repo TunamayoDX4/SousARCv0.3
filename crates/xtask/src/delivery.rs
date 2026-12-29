@@ -106,13 +106,6 @@ pub(crate) fn prepare_local(
   task: &sousarc_installer::Task,
 ) -> Result<LocalPayload> {
   use sousarc_installer::Task;
-  if matches!(task,Task::Deploy{options,..} | Task::Update(options) if options.interactive)
-  {
-    ensure!(
-      sousarc_installer::tui::available(),
-      "設定の編集には対話端末が必要です。"
-    );
-  }
   let plan = match task {
     Task::Deploy { options, debug, .. } => {
       // Reject an obviously unsafe CLI destination before doing expensive work.

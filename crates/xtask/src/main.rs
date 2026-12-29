@@ -235,6 +235,10 @@ fn execute_shared(
     }
     Shared::Deploy { options, .. }
     | Shared::Update(options) => {
+      ensure!(
+        !options.interactive || tui::available(),
+        "設定の編集には対話端末が必要です。"
+      );
       check_output(&options.dest)?;
       let dest = sousarc_layout::absolute_root(&options.dest)?;
       delivery::check_destination(root, &dest)?;
