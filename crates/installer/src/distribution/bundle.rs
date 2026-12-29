@@ -539,7 +539,13 @@ pub(super) fn import(
     "bundle staging directory is not empty"
   );
   let mut data = Vec::new();
-  source(&root, INDEX)?
+  source(&root, INDEX)
+    .with_context(|| {
+      format!(
+        "配布物の索引を開けません {}",
+        root.join(INDEX).display()
+      )
+    })?
     .take(MAX_INDEX_SIZE + 1)
     .read_to_end(&mut data)?;
   ensure!(

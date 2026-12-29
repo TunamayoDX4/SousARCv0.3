@@ -2,7 +2,8 @@
 //! publication transaction, but compare the same source snapshots.
 use super::{Revision, Source};
 use crate::{
-  RollbackFailed, staging, check_absent, config, display, parent,
+  RollbackFailed, check_absent, config, display, parent,
+  staging,
 };
 use anyhow::{Context, Result, bail, ensure};
 use sousarc_layout::{Layout, Role, absolute_root, check_path};

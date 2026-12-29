@@ -31,7 +31,7 @@ const OUTPUTS: [&str; 9] = [
   "client.key",
 ];
 
-pub(crate) fn generate(dir: &Path) -> Result<()> {
+pub fn generate(dir: &Path) -> Result<()> {
   crate::staging::outside_build_output(&std::path::absolute(
     dir,
   )?)?;
@@ -323,19 +323,28 @@ pub(crate) fn restrict_stage(path: &Path) -> Result<()> {
       })
     })
     .context("No SID in whoami output")?;
-  crate::run(
+  icacls(
     Command::new("icacls.exe")
       .arg(path)
       .arg("/grant:r")
       .arg(format!("*{sid}:(OI)(CI)F")),
     "Grant certificate staging access to the current user",
   )?;
-  crate::run(
+  icacls(
     Command::new("icacls.exe")
       .arg(path)
       .arg("/inheritancelevel:r"),
     "Remove inherited permissions from certificate staging",
   )
+}
+
+#[cfg(windows)]
+fn icacls(command: &mut Command, step: &str) -> Result<()> {
+  let status = command
+    .status()
+    .with_context(|| format!("{step}: icacls.exe"))?;
+  ensure!(status.success(), "{step}: {status}");
+  Ok(())
 }
 
 fn openssl(

@@ -194,7 +194,7 @@ impl View for Failure {
   fn draw(&self, frame: &mut Frame<'_>) {
     let (body, footer) = draw_page(
       frame,
-      "SousARC  /  xtask",
+      "SousARC v0.3",
       "操作を完了できませんでした",
       "",
       None,

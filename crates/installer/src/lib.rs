@@ -15,34 +15,43 @@ pub mod tui;
 mod wizard;
 
 use anyhow::{Context, Result, bail, ensure};
+pub use certs::generate as generate_dev_certs;
 use clap::{Args, Subcommand};
-use distribution::{Options, Target};
-use std::{fs, fs::{File, TryLockError}, path::{Path,PathBuf}};
+pub use config::generate as generate_config;
+use distribution::{Operation, Options, Target};
+use std::{
+  fs,
+  fs::{File, TryLockError},
+  path::{Path, PathBuf},
+};
 
 #[derive(Args, Debug)]
 pub struct InstallerArgs {
-    #[arg(value_enum, default_value="all")]
-    pub target: Target,
-    /// New .tar.gz file to write.
-    #[arg(long, value_name="FILE")]
-    pub out: PathBuf,
-    /// Package development servers and Web (debug).
-    #[arg(long, conflicts_with="system")]
-    pub debug: bool,
-    /// Package release binaries for the Linux system root.
-    #[arg(long)]
-    pub system: bool,
+  #[arg(value_enum, default_value = "all")]
+  pub target: Target,
+  /// New .tar.gz file to write.
+  #[arg(long, value_name = "FILE")]
+  pub out: PathBuf,
+  /// Package development servers and Web (debug).
+  #[arg(long, conflicts_with = "system")]
+  pub debug: bool,
+  /// Package release binaries for the Linux system root.
+  #[arg(long)]
+  pub system: bool,
 }
 
 #[derive(Subcommand)]
 pub enum Task {
+  /// Internal menu action. No destination has been selected yet.
+  #[command(skip)]
+  PrepareInstall { target: Target, debug: bool },
   /// Build a standalone deployment tool and its payload.
   Installer(InstallerArgs),
   /// Compile artifacts only. Defaults to release servers and WebUI WASM.
   Build(request::BuildArgs),
   /// Install services. Defaults to a release production deployment.
   ///
-  /// For --dest /, run a trusted built xtask as root with --from DIR.
+  /// Only a trusted system payload can be applied to / as root.
   Deploy {
     #[command(flatten)]
     options: Options,
@@ -54,7 +63,7 @@ pub enum Task {
   },
   /// Update installed services without restarting them.
   ///
-  /// For --dest /, run a trusted built xtask as root with --from DIR.
+  /// Only a trusted system payload can be applied to / as root.
   Update(Options),
   /// Create or edit service settings.
   #[command(subcommand)]
@@ -73,6 +82,7 @@ pub enum Task {
   /// Generate development certificates in the given directory.
   DevCerts { dir: PathBuf },
 }
+
 pub fn system_destination(dest: &Path) -> bool {
   std::path::absolute(dest)
     .is_ok_and(|path| path.parent().is_none())
@@ -80,6 +90,8 @@ pub fn system_destination(dest: &Path) -> bool {
 
 #[derive(Default)]
 pub struct Submission {
+  pub local: Option<distribution::LocalPayload>,
+  digest: Option<String>,
   approved: Option<Vec<settings::Revision>>,
   installed: Option<distribution::Installed>,
   tls: Option<distribution::TlsOptions>,
@@ -123,7 +135,10 @@ pub fn lock(path: &Path) -> Result<File> {
   match file.try_lock() {
     Ok(()) => Ok(file),
     Err(TryLockError::WouldBlock) => {
-      bail!("An xtask is already using {}", display::path(path))
+      bail!(
+        "Another process is already using {}",
+        display::path(path)
+      )
     }
     Err(error) => Err(error)
       .with_context(|| format!("Lock {}", display::path(path))),
@@ -156,3 +171,106 @@ pub fn check_absent(path: &Path) -> Result<()> {
   }
 }
 
+impl Task {
+  pub fn requires_source(&self) -> bool {
+    match self {
+      Self::Deploy { options, .. } | Self::Update(options) => {
+        options.from.is_none()
+          && !system_destination(&options.dest)
+      }
+      Self::PrepareInstall { .. }
+      | Self::Build(_)
+      | Self::Installer(_) => true,
+      _ => false,
+    }
+  }
+}
+
+pub fn sensitive_path(path: &Path) -> bool {
+  let absolute = std::path::absolute(path);
+  display::path(absolute.as_deref().unwrap_or(path))
+    == display::HIDDEN
+}
+
+/// Both front ends pass the same action here. The caller may provide an
+/// adjacent payload for a standalone tool or a prebuilt temporary package.
+pub fn execute(
+  task: &Task,
+  submission: &mut Submission,
+  adjacent: Option<&Path>,
+) -> Result<tui::Flow> {
+  let path = match task {
+    Task::Deploy { options, .. } | Task::Update(options) => {
+      let source = options
+        .from
+        .clone()
+        .or_else(|| {
+          submission
+            .local
+            .as_ref()
+            .map(|p| p.dir.path().to_path_buf())
+        })
+        .or_else(|| adjacent.map(Path::to_owned))
+        .context("準備物を --from DIR で指定してください。")?;
+      ensure!(
+        !sensitive_path(&source)
+          && !sensitive_path(&options.dest),
+        "準備物と配備先のパスを確認してください。入力値は非表示です。"
+      );
+      let operation = match task {
+        Task::Deploy { tls, .. } => Operation::Install { tls },
+        _ => Operation::Update,
+      };
+      return distribution::deploy(
+        &source, options, operation, submission,
+      );
+    }
+    Task::Verify { dest }
+    | Task::Keys(commands::KeyAction::Mtls { dest }) => {
+      Some(dest)
+    }
+    Task::DevCerts { dir }
+    | Task::Keys(commands::KeyAction::Ed25519 { dir }) => {
+      Some(dir)
+    }
+    Task::Config(commands::ConfigAction::Create {
+      dest,
+      dir,
+      ..
+    }) => dest.as_ref().or(dir.as_ref()),
+    Task::Config(commands::ConfigAction::Edit {
+      path, ..
+    }) => Some(path),
+    _ => None,
+  };
+  let result = (|| {
+    match task {
+      Task::Config(action) => {
+        return settings::manage(
+          action,
+          &mut submission.approved,
+        );
+      }
+      Task::Check(check) => checks::run(check)?,
+      Task::Keys(commands::KeyAction::Ed25519 { dir }) => {
+        certs::generate_ed25519(dir)?
+      }
+      Task::Keys(commands::KeyAction::Mtls { dest }) => {
+        distribution::issue_internal(dest)?
+      }
+      Task::DevCerts { dir } => certs::generate(dir)?,
+      Task::Verify { dest } => distribution::verify(dest)?,
+      _ => bail!("この操作は cargo xtask で実行してください。"),
+    }
+    Ok(tui::Flow::Done)
+  })();
+  if !path.is_some_and(|p| sensitive_path(p)) {
+    return result;
+  }
+  result.map_err(|error| {
+    let filtered = anyhow::anyhow!("処理が完了しませんでした。指定先は非表示です。パス、権限、既存ファイルを確認してください。");
+    if error.is::<RollbackFailed>() {
+      filtered.context("自動復元が完了していません。再試行せず退避先を確認してください。").context(RollbackFailed)
+    } else { filtered }
+  })
+}

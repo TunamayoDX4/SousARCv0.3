@@ -33,6 +33,15 @@ fn submit(menu: &mut Menu<'_>, text: &str) -> Option<Task> {
   press(menu, Enter).flatten()
 }
 
+fn prepare(m: &mut Menu<'_>, target: Target, debug: bool) {
+  let task = press(m, Enter).flatten().unwrap();
+  assert!(
+    matches!(task, Task::PrepareInstall { target:t, debug:d } if t==target && d==debug)
+  );
+  assert_eq!(m.finish(&task, Flow::Done), Flow::Back);
+  assert_eq!(m.page(), Page::Input(Field::Path(Job::Deploy)));
+}
+
 fn menu() -> Menu<'static> {
   let command =
     Task::augment_subcommands(Command::new("xtask"))
@@ -210,9 +219,15 @@ fn xtask_can_use_a_payload_or_return_to_local_build() {
   {
     let mut m = menu();
     navigate(&mut m, &[Enter, End, movement, Enter]);
-    submit(&mut m, "root");
+    if job == Job::Update {
+      submit(&mut m, "root");
+    }
     assert_eq!(m.page(), Page::Source(job));
-    navigate(&mut m, &[Down, Enter, Enter]);
+    navigate(&mut m, &[Down, Enter]);
+    if job == Job::Deploy {
+      submit(&mut m, "root");
+    }
+    navigate(&mut m, &[Enter]);
     assert!(m.error.is_some());
     submit(&mut m, "unpacked/payload");
     submit(&mut m, "digest");
@@ -237,9 +252,12 @@ fn xtask_can_use_a_payload_or_return_to_local_build() {
     );
     assert_eq!(options.sha256.as_deref(), Some("digest"));
     assert_eq!(options.target, Some(Target::Content));
-    navigate(&mut m, &[Esc, Esc, Esc, Up]);
+    navigate(&mut m, &[Esc, Esc, Esc]);
     if job == Job::Deploy {
-      navigate(&mut m, &[Enter, Down, Enter]);
+      navigate(&mut m, &[Esc, Up, Enter, Down, Enter]);
+      prepare(&mut m, Target::All, true);
+    } else {
+      navigate(&mut m, &[Up]);
     }
     let task = press(&mut m, Enter).flatten().unwrap();
     let options = match (task, job) {
@@ -284,9 +302,9 @@ fn success_waits_for_enter_then_starts_a_fresh_menu()
 -> Result<()> {
   let mut m = menu();
   navigate(&mut m, &[Enter, Down, Down, Enter]);
-  submit(&mut m, "配備先");
   navigate(&mut m, &[Enter, Down, Enter, Down]);
-  let task = press(&mut m, Enter).flatten().unwrap();
+  prepare(&mut m, Target::Authority, true);
+  let task = submit(&mut m, "配備先").unwrap();
   assert_eq!(m.finish(&task, Flow::Done), Flow::Back);
   assert_eq!(m.page(), Page::Complete(Job::Deploy));
 
@@ -375,12 +393,14 @@ fn deploy_chooses_profile_and_target_update_uses_installed_metadata()
  {
   let mut m = menu();
   navigate(&mut m, &[Enter, Down, Down, Enter, Enter]);
+  navigate(&mut m, &[Enter]);
+  assert!(m.path(Job::Deploy).as_os_str().is_empty());
+  prepare(&mut m, Target::All, false);
+  navigate(&mut m, &[Enter]);
   assert!(m.error.is_some());
-  assert!(submit(&mut m, "配備 先").is_none());
-  navigate(&mut m, &[Enter, Enter]);
   assert!(matches!(
-    press(&mut m, Enter),
-    Some(Some(Task::Deploy {
+    submit(&mut m, "配備 先"),
+    Some(Task::Deploy {
       tls: crate::distribution::TlsOptions {
         internal_tls: None,
         public_https: None,
@@ -392,9 +412,10 @@ fn deploy_chooses_profile_and_target_update_uses_installed_metadata()
         target: Some(Target::All),
         ..
       }
-    }))
+    })
   ));
-  navigate(&mut m, &[Esc, Down, Enter, End]);
+  navigate(&mut m, &[Esc, Esc, Down, Enter, End]);
+  prepare(&mut m, Target::Content, true);
   assert!(
     matches!(press(&mut m, Enter), Some(Some(Task::Deploy {
     tls: crate::distribution::TlsOptions { internal_tls: None, public_https: None, public_host: None }, debug: true, options: Options { interactive: true, target: Some(Target::Content), dest, .. }
@@ -415,13 +436,20 @@ fn deploy_chooses_profile_and_target_update_uses_installed_metadata()
 fn system_install_uses_bundle_and_does_not_reuse_previous_choices()
  {
   let mut m = menu();
-  navigate(&mut m, &[Enter, Down, Down, Enter]);
+  navigate(&mut m, &[Enter, Down, Down, Enter, Down, Enter]);
   submit(&mut m, "/");
   submit(&mut m, "bundle");
-  assert!(matches!(submit(&mut m, "hex"), Some(Task::Deploy {
+  submit(&mut m, "hex");
+  assert!(
+    matches!(press(&mut m, Enter).flatten(), Some(Task::Deploy {
     tls: crate::distribution::TlsOptions { internal_tls: None, public_https: None, public_host: None }, debug: false, options: Options { target: None, interactive: true, from: Some(dir), sha256: Some(digest), .. }
-  }) if dir == Path::new("bundle") && digest == "hex"));
-  navigate(&mut m, &[Esc, Esc, Char('p'), Enter, Enter, Enter]);
+  }) if dir == Path::new("bundle") && digest == "hex")
+  );
+  navigate(&mut m, &[Esc, Esc, Esc, Esc, Up, Enter, Enter]);
+  prepare(&mut m, Target::All, false);
+  navigate(&mut m, &[Enter]);
+  assert!(m.error.is_some());
+  navigate(&mut m, &[Char('p')]);
   assert!(matches!(
     press(&mut m, Enter),
     Some(Some(Task::Deploy {
@@ -624,10 +652,11 @@ fn reordered_deploy_and_settings_keep_separate_values()
   let mut m = menu();
   m.choices.reverse_rows();
   navigate(&mut m, &[Enter, Up, Up, Enter]);
-  submit(&mut m, "sample-deploy");
   navigate(&mut m, &[Enter]);
   assert!(screen(&m)?.contains("›Release実展開"));
   navigate(&mut m, &[Home, Enter, Home]);
+  prepare(&mut m, Target::Content, true);
+  m.event(Event::Paste("sample-deploy".into()));
   assert!(matches!(
     press(&mut m, Enter),
     Some(Some(Task::Deploy {

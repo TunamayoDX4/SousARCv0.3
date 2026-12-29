@@ -3,7 +3,7 @@ use crate::{build::stage_in, compile};
 use anyhow::{Context, Result, ensure};
 use flate2::{Compression, write::GzEncoder};
 use sha2::{Digest, Sha256};
-use sousarc_installer::{InstallerArgs, distribution::bundle};
+use sousarc_installer::InstallerArgs;
 use sousarc_layout::{Layout, Mode, Role, absolute_root};
 use std::{
   fs::{self, File},
@@ -57,9 +57,8 @@ pub(crate) fn create(
     roles: &servers,
     web: roles.contains(&Role::Content).then_some(release),
   };
-  compile::stage(&workspace, &payload, &plan)?;
-  let index = bundle::write_v2(
-    &payload, plan.roles, plan.web, plan.mode,
+  let index = crate::delivery::compile_payload(
+    &workspace, &payload, &plan,
   )?;
   let executable = root.join(format!(
     "{INSTALLER}{}",

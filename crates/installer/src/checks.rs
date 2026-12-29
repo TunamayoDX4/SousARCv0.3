@@ -173,7 +173,7 @@ fn schema_version(
       "{component} SSDF スキーマ版 {version}（一致）"
     )),
     Some(version) => report.fail(format!(
-      "{component} SSDF スキーマ版 {version}（xtask の {expected} と不一致）"
+      "{component} SSDF スキーマ版 {version}（検証ツール の {expected} と不一致）"
     )),
     None => report.fail(format!(
       "{component} SSDF スキーマ版 不明（ビルド情報 v1、比較不可）"
@@ -188,7 +188,7 @@ fn ssdf(dest: &Path) -> Result<Report> {
       "配備済み成果物の署名・ハッシュ・ビルド情報・権限・鍵",
     );
     report.lines.push(format!(
-      "xtask SSDF スキーマ版 {}",
+      "検証ツール SSDF スキーマ版 {}",
       sousarc_ssdf::SCHEMA_VERSION
     ));
     for role in Role::ALL {

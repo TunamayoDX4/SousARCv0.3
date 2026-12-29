@@ -278,7 +278,7 @@ pub(crate) fn check_output_paths(
   Ok(paths)
 }
 
-pub(crate) fn generate(
+pub fn generate(
   root: &Path,
   dir: &Path,
   interactive: bool,

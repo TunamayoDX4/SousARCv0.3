@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use std::{fs, path::Path};
 use tempfile::{Builder, TempDir};
+
 pub fn stage_in(parent: &Path) -> Result<TempDir> {
   let mut builder = Builder::new();
   #[cfg(unix)]
@@ -65,10 +66,7 @@ pub fn check_dist(dist: &Path) -> Result<()> {
   Ok(())
 }
 
-pub fn copy_tree(
-  source: &Path,
-  dest: &Path,
-) -> Result<()> {
+pub fn copy_tree(source: &Path, dest: &Path) -> Result<()> {
   fs::create_dir_all(dest)?;
   for entry in fs::read_dir(source)
     .with_context(|| format!("Read {}", source.display()))?
@@ -105,4 +103,3 @@ pub fn outside_build_output(path: &Path) -> Result<()> {
   }
   Ok(())
 }
-

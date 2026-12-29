@@ -66,7 +66,11 @@ impl Choices {
         .extend([link(Resources), link(Page::InstallerMode)]);
     }
     delivery.extend([
-      link(Input(Path(Deploy))),
+      link(if standalone {
+        Input(Path(Deploy))
+      } else {
+        Page::Source(Deploy)
+      }),
       link(Input(Path(Update))),
     ]);
     let mut verify = vec![

@@ -185,7 +185,10 @@ impl Page {
       Self::Targets(Job::Update) => {
         "自動判定では同梱済みかつ配備済みのサービスを更新します。"
       }
-      Self::Roles(Job::Deploy | Job::Create) => {
+      Self::Roles(Job::Deploy) => {
+        "対象を選択してビルドします。完了後に配備先を指定してください。"
+      }
+      Self::Roles(Job::Create) => {
         "対象を選択し、設定エディタで内容を確認します。"
       }
       Self::Roles(Job::Edit | Job::Config) => {

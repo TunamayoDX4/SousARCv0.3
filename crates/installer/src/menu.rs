@@ -38,10 +38,22 @@ pub fn run(
 ) -> Result<()> {
   tui::run_job_with_state(
     &mut Menu::new(root, standalone, command),
-    |menu, task, submission| match task {
+    |menu, task, submission: &mut Submission| match task {
       Some(Task::Check(check)) => results::show(check),
       Some(task) => {
-        Ok(menu.finish(task, perform(task, submission)?))
+        // A locally built install payload survives edits to the destination.
+        // Only the retry loop retains approvals for that destination.
+        let prepared = menu.prepared.is_some();
+        if prepared {
+          submission.local = menu.prepared.take();
+        }
+        let result = perform(task, submission);
+        if prepared
+          || matches!(task, Task::PrepareInstall { .. })
+        {
+          menu.prepared = submission.local.take();
+        }
+        Ok(menu.finish(task, result?))
       }
       None => Ok(Flow::Cancel),
     },
@@ -73,6 +85,7 @@ enum Transition {
 struct Menu<'a> {
   root: &'a Path,
   standalone: bool,
+  prepared: Option<crate::distribution::LocalPayload>,
   history: Vec<Page>,
   choices: Choices,
   inputs: HashMap<Field, TextInput>,
@@ -90,6 +103,7 @@ impl<'a> Menu<'a> {
     Self {
       root,
       standalone,
+      prepared: None,
       history: vec![Page::Home],
       choices: Choices::new(standalone),
       inputs: HashMap::new(),
@@ -108,6 +122,10 @@ impl<'a> Menu<'a> {
       return flow;
     }
     let job = match task {
+      Task::PrepareInstall { .. } => {
+        self.open(Page::Input(Field::Path(Job::Deploy)));
+        return Flow::Back;
+      }
       Task::Installer(_) => Job::Installer,
       Task::Verify { .. } => Job::Signatures,
       Task::Build(_) => Job::Compile,
@@ -122,6 +140,7 @@ impl<'a> Menu<'a> {
     };
     // Never return to a submitted form or reuse its destination.
     self.choices = Choices::new(self.standalone);
+    self.prepared = None;
     self.inputs.clear();
     self.history.truncate(1);
     self.error = None;
@@ -213,7 +232,7 @@ impl<'a> Menu<'a> {
     let supplied = !self.standalone
       && (system
         || self.choices.source(job) == choices::Source::Bundle);
-    let target = if self.standalone || (supplied && !system) {
+    let target = if self.standalone || supplied {
       self.choices.target(job)
     } else if system || update {
       None
@@ -317,13 +336,26 @@ impl<'a> Menu<'a> {
       Input(Path(job @ (Deploy | Update))) => {
         if self.standalone {
           Targets(job)
-        } else if system_destination(&self.path(job)) {
+        } else if job == Deploy
+          && self.choices.source(job) == choices::Source::Local
+        {
+          ensure!(
+            !system_destination(&self.path(job)),
+            "システムへの展開には「準備物を使う」を選択してください。"
+          );
+          return Ok(Run(self.installation(job)));
+        } else if job == Deploy
+          || system_destination(&self.path(job))
+        {
           Input(Bundle(job))
         } else {
           Source(job)
         }
       }
       Source(job) => match self.choices.source(job) {
+        choices::Source::Bundle if job == Deploy => {
+          Input(Path(job))
+        }
         choices::Source::Bundle => Input(Bundle(job)),
         choices::Source::Local if job == Deploy => {
           Profile(Deploy)
@@ -335,14 +367,14 @@ impl<'a> Menu<'a> {
       Input(Bundle(job)) => Input(Digest(job)),
       Profile(Deploy) => Roles(Deploy),
       Roles(Deploy) => {
-        return Ok(Run(self.installation(Deploy)));
+        return Ok(Run(Task::PrepareInstall {
+          target: self.target(Deploy),
+          debug: self.choices.profile(Deploy)
+            == choices::Profile::Debug,
+        }));
       }
-      Input(Digest(job))
-        if !system_destination(&self.path(job)) =>
-      {
-        Targets(job)
-      }
-      Input(Digest(job)) | Targets(job) => {
+      Input(Digest(job)) => Targets(job),
+      Targets(job) => {
         return Ok(Run(self.installation(job)));
       }
       Input(Path(Signatures)) => {
@@ -468,6 +500,7 @@ impl View for Menu<'_> {
         if page == Page::Home {
           return Some(None);
         }
+        self.prepared = None;
         self.history.pop();
       }
       KeyCode::Enter if press => match self.advance() {

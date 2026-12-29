@@ -42,6 +42,15 @@ case " $* " in
   *) exit 10 ;;
 esac
 printf '%s\n' "$*" >> "$PWD/compiled"
+if [ "$MODE" = edit-config ]; then
+  echo '# concurrent edit' >> "$PWD/app/etc/sousarc/authority/authority-server.toml"
+fi
+case " $* " in
+ *" -p sousarc-installer "*)
+   printf 'installer' > sousarc-installer
+   printf '{"reason":"compiler-artifact","target":{"kind":["bin"],"name":"sousarc-installer"},"executable":"%s/sousarc-installer"}\n' "$PWD"
+   exit 0 ;;
+esac
 for name in sousarc-authority sousarc-content; do
   case " $* " in *" -p $name "*) ;; *) continue ;; esac
   case "$name" in
@@ -70,6 +79,7 @@ fi
       (
         "openssl",
         r#"
+printf issued > "$ISSUED"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -keyout|-out) shift; printf '%s' "$MODE" > "$1" ;;
@@ -101,6 +111,7 @@ done
       .current_dir(self.root())
       .env_clear()
       .env("PATH", self.root().join("tools"))
+      .env("ISSUED", self.root().join("issued"))
       .env("CARGO", "cargo")
       .env("MODE", "first");
     command

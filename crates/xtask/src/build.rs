@@ -2,7 +2,7 @@
 use crate::{cargo, run};
 use anyhow::{Context, Result, ensure};
 use std::{
-  env, fs,
+  env,
   path::{Path, PathBuf},
   process::Command,
 };
@@ -94,7 +94,9 @@ pub(crate) fn web(
   Ok(stage)
 }
 
-pub(crate) use sousarc_installer::staging::{stage_in, check_dist, copy_tree};
+pub(crate) use sousarc_installer::staging::{
+  check_dist, copy_tree, stage_in,
+};
 pub(crate) fn test_wasm(root: &Path) -> Result<()> {
   ensure!(
     root.join("web/node_modules/prosemirror-model").is_dir(),

@@ -2,13 +2,14 @@
 # Run each release archive in a fresh container. Only the archive is mounted.
 set -euo pipefail
 
-if [[ $# != 2 ]]; then
-  echo "Usage: $0 ALL.tar.gz SYSTEM_ALL.tar.gz" >&2
+if [[ $# != 2 && $# != 3 ]]; then
+  echo "Usage: $0 ALL.tar.gz SYSTEM_ALL.tar.gz [UPDATED_ALL.tar.gz]" >&2
   exit 2
 fi
 normal=$(realpath -- "$1")
 system=$(realpath -- "$2")
-for archive in "$normal" "$system"; do
+updated=$(realpath -- "${3:-$normal}")
+for archive in "$normal" "$system" "$updated"; do
   if [[ ! -f $archive || $archive == *','* || $archive == *'"'* ]]; then
     echo "Expected a regular archive with a Docker-compatible path: $archive" >&2
     exit 2
@@ -17,10 +18,14 @@ done
 
 smoke() {
   local mode=$1 archive=$2
+  local -a extra=()
+  if [[ $mode == normal && $updated != "$normal" ]]; then
+    extra+=(--mount "type=bind,src=$updated,dst=/opt/updated.tar.gz,readonly")
+  fi
   echo "Testing $mode installer"
   docker run --rm -i --pull never --network none --memory 4g --memory-swap 4g \
     --mount "type=bind,src=$archive,dst=/opt/all.tar.gz,readonly" \
-    --user root --entrypoint /bin/bash postgres:18-trixie -s -- "$mode" <<'CONTAINER'
+    "${extra[@]}" --user root --entrypoint /bin/bash postgres:18-trixie -s -- "$mode" <<'CONTAINER'
 set -euo pipefail
 test -f /.dockerenv
 cd /tmp
@@ -29,6 +34,10 @@ tar -xzf /opt/all.tar.gz -C unpack --no-same-owner
 case $1 in
   normal)
     # The archive itself may be readable only by its owner.
+    if [[ -f /opt/updated.tar.gz ]]; then
+      mkdir unpack/new
+      tar -xzf /opt/updated.tar.gz -C unpack/new --no-same-owner
+    fi
     chown -R postgres:postgres unpack work
     runner=(runuser -u postgres --)
     ;;
@@ -54,7 +63,7 @@ else
   base=$dest
 fi
 
-for tool in cargo rustc rustup node npm wasm-pack gcc make; do
+for tool in cargo rustc rustup git node npm wasm-pack gcc make; do
   if command -v "$tool" >/dev/null; then
     echo "Unexpected build tool: $tool" >&2
     exit 1
@@ -82,8 +91,6 @@ etc=$base/etc/sousarc
 data=$base/var/lib/sousarc
 test -x "$installer"
 "$installer" --help
-digest=$(sha256sum "$payload/sousarc-bundle.json")
-digest=${digest%% *}
 
 refuse() {
   local status=0
@@ -168,6 +175,17 @@ check_preserved() {
   sha256sum --check --quiet preserved
 }
 
+# Optionally upgrade from a previous build using only the new package.
+if [[ -d /tmp/unpack/new ]]; then
+  installer=/tmp/unpack/new/sousarc-installer/sousarc-installer
+  payload=/tmp/unpack/new/sousarc-installer/payload
+  for role in authority content; do
+    ! cmp -s "$base/usr/bin/sousarc-$role-server" "$payload/usr/bin/sousarc-$role-server" || exit 1
+  done
+fi
+digest=$(sha256sum "$payload/sousarc-bundle.json")
+digest=${digest%% *}
+
 # Check the whole payload even when only the other service is selected.
 refuse "$installer" update authority --dest "$dest" --from "$payload" --sha256 "${digest//?/0}"
 file=$payload/usr/share/sousarc/info/build-info-authority.json
@@ -186,8 +204,7 @@ cp original "$file"
 check_preserved
 mv saved-payload "$payload"
 
-# Reapplying the same archive keeps the bytes identical. Compare inodes to
-# detect which signed artifacts were replaced, including the Content Web UI.
+# Compare inodes even if the two builds have identical file contents.
 artifacts() {
   local role=$1
   local files=("$base/usr/bin/sousarc-$role-server" "$share/info/manifest-$role.json")
@@ -209,6 +226,8 @@ for target in authority content all; do
   for role in authority content; do
     artifacts "$role" >"$role.after"
     if [[ $target == all || $target == "$role" ]]; then
+      cmp "$payload/usr/bin/sousarc-$role-server" "$base/usr/bin/sousarc-$role-server"
+      "$base/usr/bin/sousarc-$role-server" --build-info | cmp - "$share/info/build-info-$role.json"
       if grep -Fxf "$role.before" "$role.after"; then
         echo "$target update left a $role artifact in place" >&2
         exit 1

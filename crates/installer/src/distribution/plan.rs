@@ -1,12 +1,10 @@
 use super::{
-  Component, Destination, Entry, Operation, Options, Pending,
-  Scratch, Target, bundle,
-  inspect::{Installed, installed, present},
+  Component, Destination, Entry, Options, Pending, Scratch,
+  Target, bundle,
+  inspect::{Installed, present},
   transaction,
 };
-use crate::{
-  compile, config, permissions::Policy, settings::Revision,
-};
+use crate::{config, permissions::Policy, settings::Revision};
 use anyhow::{Context, Result, ensure};
 use sousarc_layout::{Layout, Mode, Role, signature};
 use std::{
@@ -14,7 +12,7 @@ use std::{
   path::{Path, PathBuf},
 };
 
-pub(super) struct Selection {
+pub struct Selection {
   pub command: &'static str,
   pub target: &'static str,
   pub mode: Mode,
@@ -22,7 +20,7 @@ pub(super) struct Selection {
   pub servers: Vec<(Role, bool)>,
   pub web: Option<bool>,
   pub complete: bool,
-  pub tls: Vec<super::tls::Issuance>,
+  pub(super) tls: Vec<super::tls::Issuance>,
 }
 
 impl Selection {
@@ -62,36 +60,63 @@ impl Selection {
     }
   }
 
-  pub fn deployment(
+  // Always resolve the requested roles against the *verified* index. A
+  // subset is published without editing the original, embedded metadata.
+  pub(super) fn deployment(
     options: &Options,
-    operation: Operation<'_>,
+    update: bool,
     existing: &Installed,
-    supplied: Option<Vec<Role>>,
+    supplied: &bundle::Contents,
   ) -> Result<Self> {
-    let update = operation == Operation::Update;
-    let roles = match (options.target, &supplied, update) {
-      (Some(target), _, _) => target.roles().to_vec(),
-      (_, Some(prepared), _) => prepared.clone(),
-      (None, None, true) => {
-        existing.roles.keys().copied().collect()
-      }
-      (None, None, false) => Role::ALL.to_vec(),
-    };
+    let available: Vec<_> =
+      supplied.servers.iter().map(|(role, _)| *role).collect();
     ensure!(
-      !roles.is_empty(),
-      "更新可能な配備がありません。旧構成を移行する場合は別のルートで deploy してください。"
+      !available.is_empty()
+        && available.contains(&Role::Content)
+          == supplied.web.is_some(),
+      "配備には対象サーバーと Content 用の Web 一式が必要です。"
     );
-    if let Some(prepared) = &supplied {
-      ensure!(
-        prepared == &roles,
-        "準備物と指定されたサーバーが一致しません。"
-      );
-    }
-    for role in &roles {
+    let roles = if let Some(target) = options.target {
+      target.roles().to_vec()
+    } else if update && supplied.version != 1 {
+      available
+        .iter()
+        .copied()
+        .filter(|r| existing.roles.contains_key(r))
+        .collect()
+    } else {
+      available.clone()
+    };
+    ensure!(!roles.is_empty(), "更新可能な配備がありません。");
+    ensure!(
+      supplied.version != 1 || roles == available,
+      "旧準備物と指定されたサーバーが一致しません。"
+    );
+    let mut selection = Self::full(
+      if update { "update" } else { "deploy" },
+      supplied.mode,
+      roles,
+      existing,
+      options.release,
+    );
+    for (role, release) in &mut selection.servers {
+      let actual = supplied
+        .servers
+        .iter()
+        .find(|(r, _)| r == role)
+        .with_context(|| {
+          format!("{} は同梱されていません。", role.name())
+        })?
+        .1;
       if update {
         ensure!(
           existing.roles.contains_key(role),
           "{} は未配置です。先に deploy してください。",
+          role.name()
+        );
+        ensure!(
+          supplied.version == 1 || *release == actual,
+          "{} のプロファイルが異なります。",
           role.name()
         );
       } else {
@@ -101,26 +126,18 @@ impl Selection {
           role.name()
         );
       }
+      *release = actual;
     }
-    let mode = match (supplied.is_some(), operation) {
-      (true, _) => Mode::System,
-      (_, Operation::Update) => {
-        existing.roles[&roles[0]].build.mode
-      }
-      (_, Operation::Install { debug: true, .. }) => {
-        Mode::Development
-      }
-      (_, Operation::Install { debug: false, .. }) => {
-        Mode::Deployment
-      }
-    };
-    Ok(Self::full(
-      if update { "update" } else { "deploy" },
-      mode,
-      roles,
-      existing,
-      options.release || (!update && mode == Mode::Deployment),
-    ))
+    if selection.web.is_some() {
+      ensure!(
+        !update
+          || supplied.version == 1
+          || selection.web == supplied.web,
+        "Web のプロファイルが異なります。"
+      );
+      selection.web = supplied.web;
+    }
+    Ok(selection)
   }
 
   // A full deployment, including preview, inherits each installed server's
@@ -167,7 +184,6 @@ impl Selection {
 }
 
 pub(super) fn stage_installation(
-  workspace: Option<&Path>,
   dest: Destination,
   existing: Installed,
   selection: Selection,
@@ -218,26 +234,6 @@ pub(super) fn stage_installation(
     .copied()
     .filter(|role| !existing.roles.contains_key(role))
     .collect();
-  if let Some(workspace) = workspace {
-    let plan = compile::Plan {
-      command: selection.command,
-      target: selection.target,
-      mode: selection.mode,
-      roles: &selection.servers,
-      web: selection.web,
-    };
-    compile::stage(workspace, stage.path(), root, &plan)?;
-    ensure!(
-      existing == installed(root, !dev)?,
-      "ビルド中に配置が変更されました。"
-    );
-  }
-  if let Some(revisions) = &revisions {
-    for revision in revisions {
-      revision.source.check_current()?;
-    }
-  }
-
   let staged = stage.path();
   let mut entries = Vec::new();
   if let Some(revisions) = &revisions {
@@ -448,8 +444,9 @@ fn initial_files(
 
 #[cfg(test)]
 mod tests {
+  use super::super::inspect::installed;
   use super::*;
-  use crate::{build, settings::Source};
+  use crate::{settings::Source, staging};
   use anyhow::bail;
   use sousarc_layout::Paths;
 
@@ -522,10 +519,9 @@ mod tests {
       true,
     );
     let stage =
-      Scratch(build::stage_in(&std::env::temp_dir())?);
+      Scratch(staging::stage_in(&std::env::temp_dir())?);
     artifacts(stage.path(), root, label)?;
     stage_installation(
-      None,
       dest,
       existing,
       selection,
@@ -744,100 +740,24 @@ mod tests {
   }
 
   #[test]
-  fn failed_build_and_edits_during_build_leave_the_previous_deployment()
+  fn concurrent_edits_before_staging_leave_the_previous_deployment()
   -> Result<()> {
-    use std::process::Command;
-
     let root = Scratch(tempfile::tempdir()?);
     let path = root.path();
-    pending(
-      path,
-      vec![
+    let files = || -> Result<Vec<Revision>> {
+      Ok(vec![
         draft(path, Role::Authority, "# original\n")?,
         draft(path, Role::Content, "# content\n")?,
-      ],
-      "first",
-    )?
-    .install(|| Ok(()))?;
+      ])
+    };
+    pending(path, files()?, "first")?.install(|| Ok(()))?;
     let a = Layout::new(path, Role::Authority);
     let before = fs::read(a.executable())?;
-    let workspace = tempfile::tempdir()?;
-    let workspace = workspace.path();
-    fs::create_dir_all(workspace.join("src"))?;
-    fs::write(
-      workspace.join("Cargo.toml"),
-      "[package]\nname = \"sousarc-authority\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[[bin]]\nname = \"sousarc-authority-server\"\npath = \"src/main.rs\"\n",
-    )?;
-    let source = workspace.join("src/main.rs");
-    fs::write(
-      &source,
-      "compile_error!(\"test failure\"); fn main() {}",
-    )?;
-    let run = |command: &mut Command| -> Result<()> {
-      let output = command.current_dir(workspace).output()?;
-      ensure!(output.status.success(), "{output:?}");
-      Ok(())
-    };
-    run(crate::cargo().arg("generate-lockfile"))?;
-    run(Command::new("git").args(["init", "--quiet"]))?;
-    run(Command::new("git").args(["add", "."]))?;
-    run(Command::new("git").args([
-      "-c",
-      "user.name=Deployment Test",
-      "-c",
-      "user.email=test@example.invalid",
-      "commit",
-      "--quiet",
-      "--no-gpg-sign",
-      "-m",
-      "Fixture",
-    ]))?;
-
-    let rebuild = || -> Result<Pending> {
-      let dest = Destination::open(path.to_owned(), false)?;
-      let existing = installed(path, true)?;
-      let selection = Selection::full(
-        "update",
-        Mode::Deployment,
-        vec![Role::Authority],
-        &existing,
-        false,
-      );
-      stage_installation(
-        Some(workspace),
-        dest,
-        existing,
-        selection,
-        Scratch(build::stage_in(&std::env::temp_dir())?),
-        Some(vec![draft(
-          path,
-          Role::Authority,
-          "# accepted\n",
-        )?]),
-      )
-    };
-    let Err(error) = rebuild() else {
-      panic!("failed build accepted")
-    };
-    assert!(
-      error.to_string().contains("Cargo build failed"),
-      "{error:#}"
-    );
-    assert_eq!(fs::read_to_string(a.config())?, "# original\n");
-    assert_eq!(fs::read(a.executable())?, before);
-
-    fs::write(
-      &source,
-      "fn main() { print!(\"{}\", env!(\"SOUSARC_BUILD_INFO_AUTHORITY\")); }",
-    )?;
-    fs::write(
-      workspace.join("build.rs"),
-      format!(
-        "fn main() {{ std::fs::write({:?}, \"# concurrent\\n\").unwrap(); }}",
-        a.config()
-      ),
-    )?;
-    let Err(error) = rebuild() else {
+    let mut approved = files()?;
+    approved[0].text = "# accepted\n".into();
+    fs::write(a.config(), "# concurrent\n")?;
+    let Err(error) = pending(path, approved, "replacement")
+    else {
       panic!("changed config accepted")
     };
     assert!(

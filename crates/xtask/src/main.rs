@@ -1,34 +1,27 @@
+mod archive;
 mod build;
-mod certs;
-mod checks;
-mod commands;
 mod compile;
-mod config;
-mod display;
-mod distribution;
-mod interactive;
-mod menu;
-mod permissions;
+mod delivery;
 #[cfg(target_os = "linux")]
 mod preview;
-mod settings;
-mod tui;
 mod verify_external_api;
-mod wizard;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, Parser, Subcommand};
-use distribution::{Component, Operation, Options, Target};
+use sousarc_installer::{
+  FileLock, RollbackFailed, Submission, Task as Shared,
+  check_absent, display,
+  distribution::{self, Component, Target},
+  lock, menu, parent, sensitive_path, tui,
+};
+#[cfg(target_os = "linux")]
+use sousarc_startup::{StartupError, io_cause};
 use std::{
-  env, fs,
-  fs::{File, TryLockError},
+  env,
   io::{self, IsTerminal},
   path::{Path, PathBuf},
   process::{Command, ExitCode},
 };
-
-#[cfg(target_os = "linux")]
-use sousarc_startup::{StartupError, io_cause};
 
 #[derive(Parser)]
 #[command(
@@ -43,8 +36,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Task {
-  /// Compile artifacts only. Defaults to release servers and WebUI WASM.
-  Build(compile::BuildArgs),
+  #[command(flatten)]
+  Common(Shared),
   /// Build into a development root (default: .sousarc/dev).
   ///
   /// The content component includes Web. The servers component builds both
@@ -59,28 +52,6 @@ enum Task {
     #[arg(long, value_name = "DIR")]
     dest: Option<PathBuf>,
   },
-  /// Install services. Defaults to a release production deployment.
-  ///
-  /// For --dest /, run a trusted built xtask as root with --from DIR.
-  Deploy {
-    #[command(flatten)]
-    options: Options,
-    /// Install a development root with debug binaries and development TLS.
-    #[arg(long, conflicts_with_all = ["release", "from"])]
-    debug: bool,
-    #[command(flatten)]
-    tls: distribution::TlsOptions,
-  },
-  /// Update installed services without restarting them.
-  ///
-  /// For --dest /, run a trusted built xtask as root with --from DIR.
-  Update(Options),
-  /// Create or edit service settings.
-  #[command(subcommand)]
-  Config(commands::ConfigAction),
-  /// Read-only checks for settings, startup, signed SSDF versions and systemd.
-  #[command(subcommand)]
-  Check(commands::Check),
   /// Prepare artifacts for installation into the system root.
   Prepare {
     #[arg(value_enum, default_value = "all")]
@@ -92,21 +63,11 @@ enum Task {
     #[arg(long)]
     release: bool,
   },
-  /// Verify all installed services, signatures, keys and permissions.
-  Verify {
-    #[arg(long, value_name = "DIR")]
-    dest: PathBuf,
-  },
   /// Manage the existing Linux systemd user preview.
   Preview {
     #[command(subcommand)]
     action: PreviewAction,
   },
-  /// Generate standalone keys or internal mutual TLS certificates.
-  #[command(subcommand)]
-  Keys(commands::KeyAction),
-  /// Generate development certificates in the given directory.
-  DevCerts { dir: PathBuf },
   /// Generate authority-server.toml and content-server.toml in the role directories under DIR/etc/sousarc/.
   GenConfig {
     dir: PathBuf,
@@ -122,23 +83,8 @@ enum Task {
 
 impl Task {
   fn without_workspace(&self) -> bool {
-    match self {
-      Self::Deploy { options, .. } | Self::Update(options) => {
-        options.from.is_some()
-          || system_destination(&options.dest)
-      }
-      Self::Verify { .. }
-      | Self::Keys(_)
-      | Self::Config(_)
-      | Self::Check(_) => true,
-      _ => false,
-    }
+    matches!(self, Self::Common(action) if !action.requires_source())
   }
-}
-
-fn system_destination(dest: &Path) -> bool {
-  std::path::absolute(dest)
-    .is_ok_and(|path| path.parent().is_none())
 }
 
 #[derive(
@@ -191,7 +137,9 @@ fn main() -> Result<ExitCode> {
     if let Some(task) = &task {
       return execute(&root, task).map(|_| ());
     }
-    menu::run(&root)
+    menu::run(&root, false, Cli::command(), |task, state| {
+      execute_shared(&root, task, state)
+    })
   })();
   #[cfg(target_os = "linux")]
   if task.as_ref().is_some_and(is_preview_startup)
@@ -256,94 +204,71 @@ fn workspace_root(directory: &Path) -> Option<&Path> {
   })
 }
 
-#[derive(Default)]
-struct Submission {
-  approved: Option<Vec<settings::Revision>>,
-  installed: Option<distribution::Installed>,
-  tls: Option<distribution::TlsOptions>,
+fn execute_shared(
+  root: &Path,
+  task: &Shared,
+  state: &mut Submission,
+) -> Result<tui::Flow> {
+  if !task.requires_source() {
+    return sousarc_installer::execute(task, state, None);
+  }
+  let lock_workspace = || {
+    lock(&root.join("target/xtask/workspace.lock"))
+      .map(FileLock)
+  };
+  match task {
+    Shared::PrepareInstall { target, debug } => {
+      let _lock = lock_workspace()?;
+      let plan =
+        distribution::SourcePlan::install(*target, *debug);
+      state.local = Some(delivery::package(root, plan)?);
+    }
+    Shared::Build(args) => {
+      check_output(&args.output(root))?;
+      let _lock = lock_workspace()?;
+      compile::standalone(root, args)?;
+    }
+    Shared::Installer(args) => {
+      check_output(&args.out)?;
+      let _lock = lock_workspace()?;
+      archive::create(root, args)?;
+    }
+    Shared::Deploy { options, .. }
+    | Shared::Update(options) => {
+      check_output(&options.dest)?;
+      let dest = sousarc_layout::absolute_root(&options.dest)?;
+      delivery::check_destination(root, &dest)?;
+      if state.local.is_none() {
+        let _lock = lock_workspace()?;
+        state.local =
+          Some(delivery::prepare_local(root, &dest, task)?);
+      }
+      // Once the private payload exists, only the destination lock is needed.
+      return sousarc_installer::execute(task, state, None);
+    }
+    _ => unreachable!(),
+  }
+  Ok(tui::Flow::Done)
+}
+
+fn check_output(path: &Path) -> Result<()> {
+  ensure!(
+    !sensitive_path(path),
+    "出力先に資格情報などを含めないでください。入力値は非表示です。"
+  );
+  Ok(())
 }
 
 fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
-  execute_submission(root, task, &mut Submission::default())
-}
-
-fn execute_submission(
-  root: &Path,
-  task: &Task,
-  submission: &mut Submission,
-) -> Result<tui::Flow> {
-  // The build writes a destination into metadata and invokes subprocesses
-  // whose progress reports we do not control. Do not forward a credential-
-  // shaped argument to either. Read-only operations retain path semantics.
-  let (path, build) = match task {
-    Task::Build(args) => (Some(args.output(root)), true),
-    Task::DevBuild { dest, .. } => (
-      dest.clone().or_else(|| {
-        Some(root.join(sousarc_layout::DEFAULT_ROOT))
-      }),
-      true,
-    ),
-    Task::Deploy { options, .. } | Task::Update(options) => {
-      if let Some(from) = &options.from {
-        ensure!(
-          !sensitive_path(from),
-          "準備物のパスを確認してください。入力値は非表示です。"
-        );
-      }
-      (Some(options.dest.clone()), true)
-    }
-    Task::Prepare { out, .. } => (Some(out.clone()), true),
-    Task::Verify { dest } => (Some(dest.clone()), false),
-    Task::Keys(commands::KeyAction::Mtls { dest }) => {
-      (Some(dest.clone()), false)
-    }
-    Task::GenConfig { dir, .. }
-    | Task::DevCerts { dir }
-    | Task::Keys(commands::KeyAction::Ed25519 { dir }) => {
-      (Some(dir.clone()), false)
-    }
-    Task::Config(commands::ConfigAction::Create {
-      dest,
-      dir,
-      ..
-    }) => (dest.clone().or_else(|| dir.clone()), false),
-    Task::Config(commands::ConfigAction::Edit {
-      path, ..
-    }) => (Some(path.clone()), false),
-    _ => (None, false),
-  };
-  let mask = path.as_deref().is_some_and(sensitive_path);
-  ensure!(
-    !(mask && build),
-    "出力先に資格情報などを含めないでください。入力値は非表示です。"
-  );
-  let result = execute_action(root, task, submission);
-  if !mask {
-    return result;
+  if let Task::Common(action) = task {
+    return execute_shared(
+      root,
+      action,
+      &mut Submission::default(),
+    );
   }
-  result.map_err(|error| {
-    let filtered = anyhow::anyhow!("処理が完了しませんでした。指定先は非表示です。パス、権限、既存ファイルを確認してください。");
-    if error.is::<RollbackFailed>() {
-      filtered.context("自動復元が完了していません。再試行せず退避先を確認してください。").context(RollbackFailed)
-    } else { filtered }
-  })
-}
-
-fn sensitive_path(path: &Path) -> bool {
-  let absolute = std::path::absolute(path);
-  display::path(absolute.as_deref().unwrap_or(path))
-    == display::HIDDEN
-}
-
-fn execute_action(
-  root: &Path,
-  task: &Task,
-  submission: &mut Submission,
-) -> Result<tui::Flow> {
   let _lock = match task {
-    task if task.without_workspace() => None,
-    Task::DevCerts { .. }
-    | Task::GenConfig { .. }
+    Task::GenConfig { .. }
     | Task::VerifyExternalApi(_)
     | Task::Preview {
       action: PreviewAction::Status,
@@ -359,61 +284,44 @@ fn execute_action(
     _ => Some(lock(&root.join("target/xtask/workspace.lock"))?),
   }
   .map(FileLock);
+
   match task {
-    Task::Build(args) => compile::standalone(root, args),
-    Task::Config(action) => {
-      return settings::manage(
-        action,
-        &mut submission.approved,
-      );
-    }
-    Task::Check(check) => checks::run(check),
-    Task::Keys(commands::KeyAction::Ed25519 { dir }) => {
-      certs::generate_ed25519(dir)
-    }
-    Task::Keys(commands::KeyAction::Mtls { dest }) => {
-      distribution::issue_internal(dest)
-    }
-    Task::DevCerts { dir } => certs::generate(dir),
+    Task::Common(_) => unreachable!(),
     Task::GenConfig { dir, interactive } => {
-      config::generate(root, dir, *interactive)
+      let saved = sousarc_installer::generate_config(
+        root,
+        dir,
+        *interactive,
+      );
+      if sensitive_path(dir) {
+        saved.map_err(|_| {
+          anyhow::anyhow!(
+            "設定生成に失敗しました。指定先は非表示です。"
+          )
+        })
+      } else {
+        saved
+      }
     }
     Task::DevBuild {
       component,
       release,
       dest,
-    } => distribution::develop(
-      root,
-      dest.as_deref(),
-      *component,
-      *release,
-    ),
-    Task::Deploy {
-      options,
-      debug,
-      tls,
     } => {
-      return distribution::deploy(
-        root,
-        options,
-        Operation::Install { debug: *debug, tls },
-        submission,
-      );
-    }
-    Task::Update(options) => {
-      return distribution::deploy(
-        root,
-        options,
-        Operation::Update,
-        submission,
-      );
+      let path = dest.clone().unwrap_or_else(|| {
+        root.join(sousarc_layout::DEFAULT_ROOT)
+      });
+      check_output(&path)?;
+      delivery::develop(root, &path, *component, *release)
     }
     Task::Prepare {
       target,
       out,
       release,
-    } => distribution::prepare(root, out, *target, *release),
-    Task::Verify { dest } => distribution::verify(dest),
+    } => {
+      check_output(out)?;
+      delivery::prepare(root, out, *target, *release)
+    }
     Task::TestWasm => build::test_wasm(root),
     Task::VerifyExternalApi(options) => {
       verify_external_api::run(options)
@@ -421,20 +329,6 @@ fn execute_action(
     Task::Preview { action } => run_preview(root, *action),
   }?;
   Ok(tui::Flow::Done)
-}
-
-// The command could not restore artifacts or service state after failing.
-// The interactive retry path must stop and report the recovery details.
-#[derive(Debug)]
-struct RollbackFailed;
-
-impl std::fmt::Display for RollbackFailed {
-  fn fmt(
-    &self,
-    f: &mut std::fmt::Formatter<'_>,
-  ) -> std::fmt::Result {
-    f.write_str("Automatic recovery failed")
-  }
 }
 
 #[cfg(target_os = "linux")]
@@ -447,7 +341,7 @@ fn run_preview(
 
 #[cfg(not(target_os = "linux"))]
 fn run_preview(_: &Path, _: PreviewAction) -> Result<()> {
-  bail!("preview requires a Linux systemd user session")
+  anyhow::bail!("preview requires a Linux systemd user session")
 }
 
 fn cargo() -> Command {
@@ -464,67 +358,17 @@ fn run(command: &mut Command, step: &str) -> Result<()> {
   Ok(())
 }
 
-// A parallel spawn can briefly inherit a duplicate of this descriptor
-// between fork and exec. Explicitly release our lock before reacquiring
-// it (in particular when switching from inspection to publication).
-struct FileLock(File);
-
-impl Drop for FileLock {
-  fn drop(&mut self) {
-    let _ = self.0.unlock();
-  }
-}
-
-fn lock(path: &Path) -> Result<File> {
-  fs::create_dir_all(parent(path))?;
-  let file = File::options()
-    .write(true)
-    .create(true)
-    .truncate(false)
-    .open(path)
-    .with_context(|| {
-      format!("Open lock {}", display::path(path))
-    })?;
-  match file.try_lock() {
-    Ok(()) => Ok(file),
-    Err(TryLockError::WouldBlock) => {
-      bail!("An xtask is already using {}", display::path(path))
-    }
-    Err(error) => Err(error)
-      .with_context(|| format!("Lock {}", display::path(path))),
-  }
-}
-
-fn parent(path: &Path) -> &Path {
-  path
-    .parent()
-    .filter(|p| !p.as_os_str().is_empty())
-    .unwrap_or_else(|| Path::new("."))
-}
-
-fn check_absent(path: &Path) -> Result<()> {
-  match path.symlink_metadata() {
-    Ok(_) => {
-      bail!(
-        "Destination already exists: {}",
-        display::path(path)
-      )
-    }
-    Err(error)
-      if error.kind() == std::io::ErrorKind::NotFound =>
-    {
-      Ok(())
-    }
-    Err(error) => Err(error).with_context(|| {
-      format!("Check {}", display::path(path))
-    }),
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
   use clap::ValueEnum;
+  use distribution::Options;
+  fn common(args: &[&str]) -> Shared {
+    let Task::Common(task) = parse(args) else {
+      panic!("expected shared command")
+    };
+    task
+  }
 
   fn parse(args: &[&str]) -> Task {
     Cli::try_parse_from(
@@ -537,13 +381,13 @@ mod tests {
   #[test]
   fn standalone_build_defaults_and_resource_groups() {
     use compile::Resource::*;
-    let Task::Build(args) = parse(&["build"]) else {
+    let Shared::Build(args) = common(&["build"]) else {
       panic!("expected a standalone build");
     };
     assert!(!args.debug);
     assert!(args.selected(Authority) && args.selected(Content));
     assert!(args.selected(Wasm) && !args.selected(Tests));
-    let Task::Build(args) = parse(&[
+    let Shared::Build(args) = common(&[
       "build", "content", "tests", "--debug", "--out",
       "out dir",
     ]) else {
@@ -583,18 +427,18 @@ mod tests {
   fn deployment_commands_preserve_defaults_and_explicit_options()
    {
     for command in ["deploy", "update"] {
-      let task = parse(&[command, "--dest", "production"]);
+      let task = common(&[command, "--dest", "production"]);
       assert_eq!(
-        matches!(task, Task::Update(_)),
+        matches!(task, Shared::Update(_)),
         command == "update"
       );
-      assert!(!task.without_workspace());
+      assert!(task.requires_source());
       assert!(
-        matches!(task, Task::Deploy { options, .. } | Task::Update(options) if options.target.is_none() && !options.release && options.from.is_none() && options.sha256.is_none() && options.dest == Path::new("production"))
+        matches!(task, Shared::Deploy { options, .. } | Shared::Update(options) if options.target.is_none() && !options.release && options.from.is_none() && options.sha256.is_none() && options.dest == Path::new("production"))
       );
       for &target in Target::value_variants() {
         assert!(
-          matches!(parse(&[command, target.label(), "--dest", "production", "--release"]), Task::Deploy { options, .. } | Task::Update(options) if options.target == Some(target) && options.release)
+          matches!(common(&[command, target.label(), "--dest", "production", "--release"]), Shared::Deploy { options, .. } | Shared::Update(options) if options.target == Some(target) && options.release)
         );
       }
     }
@@ -621,19 +465,19 @@ mod tests {
         "authority.service",
       ],
     ] {
-      let task = parse(args);
-      assert!(matches!(task, Task::Check(_)));
-      assert!(task.without_workspace());
+      let task = common(args);
+      assert!(matches!(task, Shared::Check(_)));
+      assert!(!task.requires_source());
     }
     assert!(matches!(
-      parse(&[
+      common(&[
         "deploy",
         "--dest",
         "dir",
         "--debug",
         "--interactive"
       ]),
-      Task::Deploy {
+      Shared::Deploy {
         tls: distribution::TlsOptions {
           internal_tls: None,
           public_https: None,
@@ -647,8 +491,8 @@ mod tests {
       }
     ));
     assert!(matches!(
-      parse(&["update", "--dest", "dir", "--interactive"]),
-      Task::Update(Options {
+      common(&["update", "--dest", "dir", "--interactive"]),
+      Shared::Update(Options {
         interactive: true,
         target: None,
         ..
@@ -722,7 +566,7 @@ mod tests {
       assert!(task.without_workspace());
       assert!(workspace(Some(&task))?.as_os_str().is_empty());
       assert!(
-        matches!(task, Task::Deploy { options, .. } | Task::Update(options) if options.target.is_none() && !options.release && options.from.as_deref() == Some(Path::new("bundle")) && options.sha256.as_deref() == Some(digest.as_str()))
+        matches!(task, Task::Common(Shared::Deploy { options, .. } | Shared::Update(options)) if options.target.is_none() && !options.release && options.from.as_deref() == Some(Path::new("bundle")) && options.sha256.as_deref() == Some(digest.as_str()))
       );
       #[cfg(unix)]
       assert!(
@@ -745,7 +589,7 @@ mod tests {
       assert!(parse(args).without_workspace());
     }
     assert!(
-      matches!(task, Task::Verify { ref dest } if dest == Path::new("production"))
+      matches!(task, Task::Common(Shared::Verify { ref dest }) if dest == Path::new("production"))
     );
     assert!(workspace(Some(&task))?.as_os_str().is_empty());
     Ok(())
@@ -792,7 +636,7 @@ mod tests {
       )
       .unwrap_err();
       assert!(
-        error.to_string().contains("--from は / への配備専用"),
+        error.to_string().contains("sousarc-bundle.json"),
         "{error:#}"
       );
       let error =
@@ -807,6 +651,7 @@ mod tests {
       parse(&["build"]),
       parse(&["dev-build"]),
       parse(&["prepare", "--out", dest_arg]),
+      parse(&["installer", "--out", dest_arg]),
     ] {
       let error = execute(root, &task).unwrap_err();
       assert!(

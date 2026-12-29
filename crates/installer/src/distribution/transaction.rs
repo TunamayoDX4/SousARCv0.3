@@ -1,6 +1,6 @@
 use crate::{
-  RollbackFailed, staging, parent, permissions::Policy,
-  settings::Revision,
+  RollbackFailed, parent, permissions::Policy,
+  settings::Revision, staging,
 };
 use anyhow::{Context, Result, bail, ensure};
 use sousarc_layout::check_path;
