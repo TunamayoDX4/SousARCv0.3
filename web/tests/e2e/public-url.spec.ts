@@ -179,24 +179,29 @@ test('指定パスでの登録・共有・検索・編集と外部 API', async (
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url })
     await button(header(page), 'アドレスをコピー').click()
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(base + '/' + readQuery)
-    // A WorkShop search alone would not exercise the dedicated Book worker.
+    // Book 検索は IPADIC を Worker で使い、大きな NEologd は権威側で処理する。
+    const searchPath = path + api + '/search'
+    const capabilities = await page.request.get(url + searchPath + '/capabilities?book=' + book.key)
+    expect(capabilities.ok()).toBe(true)
+    const dictionary = (await capabilities.json()).dictionary?.name
+    if (process.env.SOUSARC_TEST_SEARCH_DICTIONARY) expect(['ipadic', 'ipadic-neologd']).toContain(dictionary)
+    const serverSearch = dictionary === 'ipadic-neologd'
+    const localDictionary = dictionary === 'ipadic' && !!process.env.SOUSARC_TEST_CONTENT_DICTIONARY
     await page.getByRole('button', { name: /^詳細検索/ }).click()
     const settings = page.getByRole('dialog', { name: '詳細検索' })
     await settings.getByRole('radio', { name: /現在のBook/ }).check()
-    await settings.getByLabel('検索語', { exact: true }).fill('スプライト')
-    const dictionary = process.env.SOUSARC_TEST_CONTENT_DICTIONARY && process.env.SOUSARC_TEST_SEARCH_DICTIONARY
-    if (dictionary) {
+    await settings.getByLabel('検索語', { exact: true }).fill('交換札')
+    if (localDictionary || serverSearch) {
       await settings.getByLabel('前処理').selectOption('lindera')
-      await expect(settings).toContainText('辞書　ipadic')
+      await expect(settings).toContainText('辞書　' + dictionary)
     }
     await button(settings, '検索する').click()
-    await expect(page.getByRole('region', { name: '検索結果', exact: true }))
-      .toHaveAttribute('aria-busy', 'false', { timeout: 40_000 })
-    expect(paths.has(path + api + '/search/books/' + book.key + '/snapshot')).toBe(true)
-    expect(paths.has(path + api + '/search')).toBe(false)
-    if (dictionary) {
-      expect([...paths].filter(p => p.startsWith(path + api + '/search/dictionary/'))).toHaveLength(9)
-    }
+    const results = page.getByRole('region', { name: '検索結果', exact: true })
+    await expect(results.locator('.reader-link strong').first()).toBeVisible({ timeout: 60_000 })
+    expect(paths.has(searchPath + '/books/' + book.key + '/revision')).toBe(true)
+    expect(paths.has(searchPath + '/books/' + book.key + '/snapshot')).toBe(!serverSearch)
+    expect(paths.has(searchPath)).toBe(serverSearch)
+    expect([...paths].filter(p => p.startsWith(searchPath + '/dictionary/'))).toHaveLength(localDictionary ? 9 : 0)
     await page.goto(base + '/' + readQuery)
     await edit(page)
     await checkPublicApi(page, request, service)

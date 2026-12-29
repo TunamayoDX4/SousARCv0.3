@@ -251,6 +251,7 @@ start_and_probe
 # Switch the upgraded deployment to a mount. A partial change must fail
 # both preflights and unattended updates without altering either TOML.
 mount=/apps/arc
+sha256sum "$etc"/*/*-server.toml >root-config
 sed -i "/^\[content\]/a public_url = \"https://localhost:8443$mount/\"" "$etc/content/content-server.toml"
 sha256sum "$etc"/*/*-server.toml >partial
 refuse "$installer" check config "$dest"
@@ -264,6 +265,13 @@ verify
 sha256sum --check --quiet mounted
 verify
 start_and_probe "$mount"
+
+# Restore the original root deployment with the same signed binaries and Web.
+sed -i '/^public_url = /d' "$etc/content/content-server.toml"
+sed -i '/^public_path = /d' "$etc/authority/authority-server.toml"
+sha256sum --check --quiet root-config
+verify
+start_and_probe
 usage=$(cat "$peak")
 test "$usage" -gt 0
 test "$usage" -le 4294967296
