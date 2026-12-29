@@ -110,6 +110,8 @@ test('shared links round trip here and remain external at other mounts on this o
   assert.equal(parseLinkSource(origin + prefix + '/?read=a&read=b', origin), null)
   const missingSlash = origin + prefix + '?read=x'
   assert.deepEqual(parseLinkSource(missingSlash, origin), { kind: 'external', href: missingSlash })
+  const implicitRoot = origin + '?read=x'
+  assert.deepEqual(parseLinkSource(implicitRoot, origin), { kind: 'external', href: implicitRoot })
   const replaced: URL[] = []
   install(t, 'history', { replaceState: (_: unknown, __: string, next: URL) => replaced.push(next) })
   updateReadAddress(path)

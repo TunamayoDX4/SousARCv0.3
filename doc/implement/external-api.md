@@ -219,6 +219,8 @@ OAuth は公開 URL を基準とする /oauth/authorize、/oauth/token、/oauth/
 
 ### OAuthクライアントを接続する
 
+認証情報なしの 401 では、直下配備を含めて `WWW-Authenticate` の Bearer チャレンジから `error` を省きます。無効・期限切れのトークンに対しては `error="invalid_token"` を返します。サブパス配備の REST では、検索や文書の 401 応答に `resource_metadata` がなくても次の手順で基点から検出できます。
+
 1. クライアントが管理する公開HTTPS URLに次の形式のJSONを置きます。`client_id` はその文書のURL、`redirect_uris` はクライアントが受け取るコールバックの完全なURLです。開発用のループバックHTTPコールバックにも対応します。
 
 ```json

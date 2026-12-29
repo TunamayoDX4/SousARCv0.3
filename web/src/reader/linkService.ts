@@ -16,8 +16,9 @@ export function parseLinkSource(text: string, origin: string): LinkSource | null
   if (link?.kind !== 'external') return link
   const url = new URL(link.href)
   // URL.pathname would normalize a different path such as /other/../apps/arc/.
-  const literalPath = /^https?:\/\/[^/?#]+(\/[^?#]*)/i.exec(link.href)?.[1]
-  if (url.origin !== origin || literalPath !== entryPath) return link
+  // A pasted HTTPS origin can omit its root slash before the query.
+  const literalPath = /^https?:\/\/[^/?#]+([^?#]*)/i.exec(link.href)?.[1]
+  if (url.origin !== origin || (literalPath === '' ? '/' : literalPath) !== entryPath) return link
   const path = readAddress(url.search)
   if (path === null) return link
   const anchor = readAnchor(url.hash)
