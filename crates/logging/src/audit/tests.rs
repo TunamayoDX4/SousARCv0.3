@@ -69,7 +69,7 @@ impl Store for Db {
       })
     {
       self.entered.notify_one();
-      std::future::pending::<()>().await;
+      self.resume.notified().await;
     }
     if batch
       .writes
@@ -752,6 +752,40 @@ async fn encrypted_rename_deletion_and_retention() {
       .await
       .unwrap()
       .is_empty()
+  );
+}
+
+#[tokio::test]
+async fn concurrent_reservation_does_not_replay_a_synced_row() {
+  let f = Fixture::new().await;
+  f.db.stop_ack.store(true, SeqCst);
+  let (result, ()) =
+    tokio::join!(f.handle.deliver_once(), async {
+      f.db.entered.notified().await;
+      f.db.stop_ack.store(false, SeqCst);
+      assert!(matches!(
+        f.commit(grant()).await,
+        Ok(Commit::Applied(_))
+      ));
+      f.db.resume.notify_one();
+    });
+  assert_eq!(result.unwrap().delivered, 1);
+  let pending = f.pending().await;
+  assert_eq!(pending.len(), 1);
+  assert_eq!(
+    f.handle.deliver_once().await.unwrap().delivered,
+    1
+  );
+  assert!(f.pending().await.is_empty());
+  let delivered = f.capture.delivered.lock().unwrap();
+  assert_eq!(delivered.len(), 2);
+  assert_ne!(
+    delivered[0].event_ref().id(),
+    delivered[1].event_ref().id()
+  );
+  assert_eq!(
+    delivered[1].event_ref().id(),
+    pending[0].event_ref().id()
   );
 }
 

@@ -493,38 +493,46 @@ impl AuditHandle {
   ) -> Result<()> {
     let site =
       self.0.destination.ok_or(Code::AuditUnavailable)?;
-    let (mut queue, current) = self.queue(site).await?;
-    if queue.owner != self.0.owner {
-      return Err(Code::AuditUnavailable);
+    // 同期済みの原本は書き直さず、新しい予約との件数競合だけを
+    // ここで再試行する。毎回、所有世代・予約内容・期限索引を照合し、
+    // DB の結果が不明な場合は通常の再配送に委ねる。
+    for _ in 0..RETRIES {
+      let (mut queue, current) = self.queue(site).await?;
+      if queue.owner != self.0.owner {
+        return Err(Code::AuditUnavailable);
+      }
+      let mut batch = Batch::default();
+      compare(&mut batch, &ledger(site), &current);
+      compare(&mut batch, path, raw);
+      let expiry = pending.expiry_key(site);
+      compare(&mut batch, &expiry, &[1]);
+      batch.writes.push((expiry, None));
+      batch.writes.push((path.into(), None));
+      queue.usage(pending.reserve).remove(raw.len() as u64)?;
+      queue.bump()?;
+      batch.writes.push((ledger(site), Some(encode(&queue)?)));
+      if expired {
+        let at = pending.item.record().timestamp;
+        self.mark_gap(&mut batch, at)?;
+        let key = format!(
+          "{PREFIX}expired/{}/{}",
+          site.as_str(),
+          pending.item.event_ref().id().as_str()
+        );
+        insert(
+          &mut batch,
+          key,
+          encode(&(at, 1u32, Code::AuditExpired))?,
+        );
+      }
+      if self.apply(batch, None).await? {
+        return Ok(());
+      }
+      if self.get(path).await?.as_deref() != Some(raw) {
+        return Err(Code::AuditIntegrity);
+      }
     }
-    let mut batch = Batch::default();
-    compare(&mut batch, &ledger(site), &current);
-    compare(&mut batch, path, raw);
-    let expiry = pending.expiry_key(site);
-    compare(&mut batch, &expiry, &[1]);
-    batch.writes.push((expiry, None));
-    batch.writes.push((path.into(), None));
-    queue.usage(pending.reserve).remove(raw.len() as u64)?;
-    queue.bump()?;
-    batch.writes.push((ledger(site), Some(encode(&queue)?)));
-    if expired {
-      let at = pending.item.record().timestamp;
-      self.mark_gap(&mut batch, at)?;
-      let key = format!(
-        "{PREFIX}expired/{}/{}",
-        site.as_str(),
-        pending.item.event_ref().id().as_str()
-      );
-      insert(
-        &mut batch,
-        key,
-        encode(&(at, 1u32, Code::AuditExpired))?,
-      );
-    }
-    if !self.apply(batch, None).await? {
-      return Err(Code::AuditUnavailable);
-    }
-    Ok(())
+    Err(Code::AuditUnavailable)
   }
 
   pub(super) async fn quarantine(
