@@ -69,20 +69,33 @@ fn resource(method: &Method, path: &str) -> Option<Operation> {
     (&Method::POST, "/api/v1/library/command") => {
       Some(LibraryChange)
     }
-    (&Method::POST, p)
-      if crate::is_editor_path(p)
-        && p.starts_with("/api/v1/documents/") =>
-    {
-      Some(DocumentWrite)
-    }
-    (&Method::POST, p)
-      if crate::is_editor_path(p)
-        && p.starts_with("/api/v1/workshops/") =>
-    {
-      Some(DocumentMove)
+    // The small-body changes also need an operation. The separate
+    // editor limit must not be widened by the logging classifier.
+    (&Method::POST, p) => {
+      let (collection, tail) =
+        p.strip_prefix("/api/v1/")?.split_once('/')?;
+      let (key, action) = tail.split_once('/')?;
+      if key.is_empty() {
+        return None;
+      }
+      match (collection, action) {
+        ("documents", "edit") => Some(DocumentWrite),
+        (
+          "workshops",
+          "tree/move-entries" | "tree/move-page"
+          | "tree/reorder",
+        ) => Some(DocumentMove),
+        ("images", "metadata") => Some(ImageUpdate),
+        ("images", "delete") => Some(ImageDelete),
+        _ => None,
+      }
     }
     (&Method::GET | &Method::HEAD, p)
-      if p.starts_with("/api/v1/images/") =>
+      if p == crate::IMAGE_COLLECTION
+        || member(p, "/api/v1/images/")
+        || p.strip_suffix("/metadata").is_some_and(
+          |path| member(path, "/api/v1/images/"),
+        ) =>
     {
       Some(ImageFetch)
     }

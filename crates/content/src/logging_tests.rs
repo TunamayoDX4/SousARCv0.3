@@ -378,6 +378,102 @@ async fn upstream_error_status_is_a_received_response_and_account_is_unknown()
 }
 
 #[tokio::test]
+async fn image_and_tree_changes_are_classified_before_body_limits()
+ {
+  use Operation::*;
+  for (suffix, expected) in [
+    ("images/{key}/metadata", ImageUpdate),
+    ("images/{key}/delete", ImageDelete),
+    ("workshops/{key}/tree/reorder", DocumentMove),
+    ("workshops/{key}/tree/move-page", DocumentMove),
+  ] {
+    let path =
+      format!("/api/v1/{}", suffix.replace("{key}", PRIVATE));
+    let up = authority(
+      Router::new()
+        .fallback(|| async { StatusCode::NO_CONTENT }),
+    )
+    .await;
+    let (logger, sink) = capture();
+    let app = app(up, logger);
+    for too_large in [false, true] {
+      let from = sink.rows().len();
+      let body = if too_large {
+        Body::from(vec![0_u8; crate::SMALL_REQUEST_LIMIT + 1])
+      } else {
+        Body::from(PRIVATE)
+      };
+      let response = app
+        .clone()
+        .oneshot(input(Method::POST, &path, body))
+        .await
+        .unwrap();
+      let rows = &sink.rows()[from..];
+      let row = event(rows, Event::ResourceOperation);
+      assert_eq!(row.operation, Some(expected));
+      assert_eq!(
+        row.trace_id.as_str(),
+        inquiry(response.headers())
+      );
+      if too_large {
+        assert_eq!(
+          response.status(),
+          StatusCode::PAYLOAD_TOO_LARGE
+        );
+        assert_eq!(row.code, Some(Code::LimitExceeded));
+        assert_eq!(row.stage, Some(Stage::Body));
+        assert_eq!(row.level, Level::Info);
+        assert_eq!(row.outcome, Some(Outcome::Denied));
+        assert!(
+          !rows
+            .iter()
+            .any(|r| r.event == Event::UpstreamRequest)
+        );
+      } else {
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(row.level, Level::Debug);
+        assert_eq!(row.stage, Some(Stage::Headers));
+        assert_eq!(row.outcome, Some(Outcome::Unknown));
+        let send = event(rows, Event::UpstreamRequest);
+        assert_eq!(send.operation, Some(expected));
+        assert_eq!(send.trace_id, row.trace_id);
+        assert_ne!(send.span_id, row.span_id);
+      }
+    }
+  }
+}
+
+#[test]
+fn resource_routes_require_one_member_and_an_exact_action() {
+  use crate::operations::{proxy, upstream};
+  for path in [
+    "/api/v1/images//metadata",
+    "/api/v1/images/a/delete/",
+    "/api/v1/images/a/b/metadata",
+    "/api/v1/workshops/a/tree/reorder/",
+    "/api/v1/workshops/a/b/tree/move-page",
+    "/api/v1/workshops//tree/move-entries",
+    "/api/v1/documents//edit",
+  ] {
+    assert_eq!(proxy(&Method::POST, path), None);
+    assert_eq!(upstream(&Method::POST, path), Operation::Api);
+  }
+  for method in [Method::GET, Method::HEAD] {
+    for path in [
+      "/api/v1/images",
+      "/api/v1/images/a",
+      "/api/v1/images/a/metadata",
+    ] {
+      assert_eq!(
+        proxy(&method, path),
+        Some(Operation::ImageFetch)
+      );
+    }
+    assert_eq!(proxy(&method, "/api/v1/images/a/delete"), None);
+  }
+}
+
+#[tokio::test]
 async fn local_rejections_and_static_responses_do_not_send() {
   let (logger, sink) = capture();
   let State(mut up) =
