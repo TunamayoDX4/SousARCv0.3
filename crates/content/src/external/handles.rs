@@ -5,12 +5,14 @@ use base64::{
   Engine, engine::general_purpose::URL_SAFE_NO_PAD,
 };
 use serde::{Deserialize, Serialize};
-use sousarc_store::{Batch, SharedStore};
-use std::{
-  path::Path,
-  sync::Arc,
-  time::{Duration, SystemTime, UNIX_EPOCH},
+use sousarc_logging::LogWrapper;
+use sousarc_logging::{
+  Code, Event, Level, LogContext, Logger, Operation, Outcome,
+  Relation, Stage, storage::DbFailure,
 };
+use sousarc_store::{Batch, SharedStore};
+use sousarc_transport::observation;
+use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 pub(super) const LIFETIME: u64 = 7 * 24 * 60 * 60;
@@ -89,6 +91,56 @@ fn fresh(key: Uuid) -> Result<String> {
   Ok(URL_SAFE_NO_PAD.encode(&hash.as_bytes()[..8]))
 }
 
+fn failure(
+  ctx: &LogContext,
+  event: Event,
+  op: Operation,
+  error: &anyhow::Error,
+) -> LogWrapper {
+  let mut row = ctx.event(event, Level::Error).operation(op);
+  if let Some(db) = error.downcast_ref::<DbFailure>() {
+    row = row.outcome(db.outcome).code(db.code);
+    if let Some(id) = db.event {
+      row = row.reference(Relation::CausedBy, id);
+      observation::caused_by(id);
+    }
+    row
+  } else {
+    row.outcome(Outcome::Failure).code(Code::StorageFailed)
+  }
+}
+
+fn outcome(op: Operation, stage: Stage, result: Outcome) {
+  if let Some(ctx) = LogContext::current() {
+    let level = if stage == Stage::Retry {
+      Level::Warn
+    } else {
+      Level::Debug
+    };
+    let mut row = ctx
+      .event(Event::ResourceOperation, level)
+      .operation(op)
+      .stage(stage)
+      .outcome(result);
+    if stage == Stage::Retry {
+      row = row.code(Code::ResourceConflict);
+    }
+    let _ = row.emit();
+  }
+}
+
+fn observed<T>(op: Operation, result: Result<T>) -> Result<T> {
+  result.inspect_err(|error| {
+    if let Some(ctx) = LogContext::current() {
+      let row =
+        failure(&ctx, Event::ResourceOperation, op, error);
+      if let Ok(id) = row.emit() {
+        observation::caused_by(id);
+      }
+    }
+  })
+}
+
 #[derive(Clone)]
 pub(crate) struct HandleStore {
   db: SharedStore,
@@ -98,44 +150,107 @@ pub(crate) struct HandleStore {
 }
 
 impl HandleStore {
-  pub(crate) fn open(path: &Path) -> Result<Self> {
-    let db = sousarc_fjall::open(path)?;
-    // Issuance also sweeps on demand, including when opened outside Tokio.
-    // A running server can reclaim idle users' records without new traffic.
-    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-      let weak = Arc::downgrade(&db);
-      runtime.spawn(async move {
-        loop {
-          tokio::time::sleep(Duration::from_secs(60)).await;
-          let Some(db) = weak.upgrade() else {
-            return;
-          };
-          if let Err(e) = Self::reclaim(&db, now()).await {
-            eprintln!(
-              "external handle expiry cleanup failed: {e}"
-            );
-          }
-        }
-      });
-    }
-    Ok(Self {
+  pub(crate) fn new(db: SharedStore) -> Self {
+    Self {
       db,
       snapshots: SnapshotCache::default(),
       #[cfg(test)]
       _temporary: None,
-    })
+    }
+  }
+
+  // The service owns the task and waits for any ongoing sweep.
+  pub(crate) async fn cleanup(
+    &self,
+    logger: &Logger,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
+  ) {
+    loop {
+      tokio::select! {
+        biased;
+        _ = &mut stop => return,
+        _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+      }
+      logger.flush_recovery_failures();
+      if let Ok(ctx) = logger.root() {
+        let _ =
+          ctx.scope(Self::reclaim(&self.db, now(), true)).await;
+      } else {
+        let _ = Self::reclaim(&self.db, now(), true).await;
+      }
+    }
   }
 
   #[cfg(test)]
   pub(crate) fn temporary() -> Self {
     let dir = tempfile::tempdir().unwrap();
-    let mut store =
-      Self::open(&dir.path().join("handles")).unwrap();
+    let mut store = Self::new(
+      sousarc_fjall::open(&dir.path().join("handles")).unwrap(),
+    );
     store._temporary = Some(std::sync::Arc::new(dir));
     store
   }
 
-  async fn reclaim(db: &SharedStore, time: u64) -> Result<()> {
+  async fn reclaim(
+    db: &SharedStore,
+    time: u64,
+    periodic: bool,
+  ) -> Result<()> {
+    let mut count = 0;
+    let result = Self::sweep(db, time, &mut count).await;
+    if let Some(ctx) = LogContext::current() {
+      let event = if periodic {
+        Event::JobRun
+      } else {
+        Event::ResourceOperation
+      };
+      let op = if periodic {
+        Operation::HandlesReclaim
+      } else {
+        Operation::ExternalCleanup
+      };
+      let stage = if periodic {
+        Stage::Expired
+      } else {
+        Stage::Prepare
+      };
+      if let Err(error) = &result {
+        let mut row = failure(&ctx, event, op, error)
+          .stage(stage)
+          .count(count);
+        if periodic
+          && error.downcast_ref::<DbFailure>().is_none()
+        {
+          row = row.code(Code::JobFailed);
+        }
+        if let Ok(id) = row.emit()
+          && !periodic
+        {
+          observation::caused_by(id);
+        }
+      } else {
+        let level = if count == 0 {
+          Level::Trace
+        } else {
+          Level::Debug
+        };
+        let _ = ctx
+          .event(event, level)
+          .operation(op)
+          .stage(stage)
+          .outcome(Outcome::Success)
+          .count(count)
+          .emit();
+      }
+    }
+    result
+  }
+
+  async fn sweep(
+    db: &SharedStore,
+    time: u64,
+    count: &mut u32,
+  ) -> Result<()> {
     for (_, bytes) in db.scan_limited("expiry/", 32).await? {
       let binding: Binding = serde_json::from_slice(&bytes)?;
       if binding.expires_at > time {
@@ -143,7 +258,9 @@ impl HandleStore {
       }
       let mut batch = Batch::default();
       binding.remove(&mut batch, &bytes);
-      db.commit(batch).await?;
+      if db.commit(batch).await? {
+        *count += 1;
+      }
     }
     Ok(())
   }
@@ -174,7 +291,20 @@ impl HandleStore {
     time: u64,
     renew: bool,
   ) -> Result<Handle> {
-    Self::reclaim(&self.db, time).await?;
+    Self::reclaim(&self.db, time, false).await?;
+    observed(
+      Operation::HandleIssue,
+      self.bind_inner(owner, key, time, renew).await,
+    )
+  }
+
+  async fn bind_inner(
+    &self,
+    owner: Uuid,
+    key: Uuid,
+    time: u64,
+    renew: bool,
+  ) -> Result<Handle> {
     let index = forward(owner, key);
     loop {
       let mut batch = Batch::default();
@@ -189,6 +319,11 @@ impl HandleStore {
           if binding.expires_at > time
             && (!renew || binding.expires_at >= time + LIFETIME)
           {
+            outcome(
+              Operation::HandleIssue,
+              Stage::Reused,
+              Outcome::Success,
+            );
             return Ok(binding.handle());
           }
           binding.remove(&mut batch, bytes);
@@ -198,6 +333,11 @@ impl HandleStore {
           batch.checks.push((index.clone(), None));
           None
         }
+      };
+      let stage = if existing.is_some() {
+        Stage::Updated
+      } else {
+        Stage::Created
       };
       let id = match existing {
         Some(id) => id,
@@ -215,8 +355,18 @@ impl HandleStore {
       };
       binding.insert(&mut batch)?;
       if self.db.commit(batch).await? {
+        outcome(
+          Operation::HandleIssue,
+          stage,
+          Outcome::Success,
+        );
         return Ok(binding.handle());
       }
+      outcome(
+        Operation::HandleIssue,
+        Stage::Retry,
+        Outcome::Denied,
+      );
     }
   }
 
@@ -227,21 +377,73 @@ impl HandleStore {
     id: &str,
     time: u64,
   ) -> Result<Option<Handle>> {
+    observed(
+      Operation::HandleLookup,
+      self.lookup_inner(owner, id, time).await,
+    )
+  }
+
+  async fn lookup_inner(
+    &self,
+    owner: Uuid,
+    id: &str,
+    time: u64,
+  ) -> Result<Option<Handle>> {
     if id.len() != 11 || URL_SAFE_NO_PAD.decode(id).is_err() {
+      outcome(
+        Operation::HandleLookup,
+        Stage::Lookup,
+        Outcome::Denied,
+      );
       return Ok(None);
     }
     let Some(bytes) = self.db.get(&reverse(id)).await? else {
+      outcome(
+        Operation::HandleLookup,
+        Stage::Lookup,
+        Outcome::Denied,
+      );
       return Ok(None);
     };
     let binding: Binding = serde_json::from_slice(&bytes)?;
-    Ok(
-      (binding.owner == owner && binding.expires_at > time)
-        .then(|| binding.handle()),
-    )
+    if binding.owner != owner {
+      outcome(
+        Operation::HandleLookup,
+        Stage::Lookup,
+        Outcome::Denied,
+      );
+      return Ok(None);
+    }
+    if binding.expires_at <= time {
+      outcome(
+        Operation::HandleLookup,
+        Stage::Expired,
+        Outcome::Denied,
+      );
+      return Ok(None);
+    }
+    outcome(
+      Operation::HandleLookup,
+      Stage::Matched,
+      Outcome::Success,
+    );
+    Ok(Some(binding.handle()))
   }
 
   /// Extend the caller's leases together, after checking the final reply.
   pub(super) async fn touch_batch(
+    &self,
+    owner: Uuid,
+    handles: &[Handle],
+    time: u64,
+  ) -> Result<Option<Vec<Handle>>> {
+    observed(
+      Operation::HandleUpdate,
+      self.touch_inner(owner, handles, time).await,
+    )
+  }
+
+  async fn touch_inner(
     &self,
     owner: Uuid,
     handles: &[Handle],
@@ -254,14 +456,29 @@ impl HandleStore {
         let Some(bytes) =
           self.db.get(&reverse(&handle.id)).await?
         else {
+          outcome(
+            Operation::HandleUpdate,
+            Stage::Lookup,
+            Outcome::Denied,
+          );
           return Ok(None);
         };
         let mut binding: Binding =
           serde_json::from_slice(&bytes)?;
-        if binding.owner != owner
-          || binding.key != handle.key
-          || binding.expires_at <= time
-        {
+        if binding.owner != owner || binding.key != handle.key {
+          outcome(
+            Operation::HandleUpdate,
+            Stage::Lookup,
+            Outcome::Denied,
+          );
+          return Ok(None);
+        }
+        if binding.expires_at <= time {
+          outcome(
+            Operation::HandleUpdate,
+            Stage::Expired,
+            Outcome::Denied,
+          );
           return Ok(None);
         }
         if binding.expires_at < time + LIFETIME {
@@ -271,11 +488,27 @@ impl HandleStore {
         }
         renewed.push(binding.handle());
       }
-      if batch.writes.is_empty()
-        || self.db.commit(batch).await?
-      {
+      if batch.writes.is_empty() {
+        outcome(
+          Operation::HandleUpdate,
+          Stage::Unchanged,
+          Outcome::Success,
+        );
         return Ok(Some(renewed));
       }
+      if self.db.commit(batch).await? {
+        outcome(
+          Operation::HandleUpdate,
+          Stage::Updated,
+          Outcome::Success,
+        );
+        return Ok(Some(renewed));
+      }
+      outcome(
+        Operation::HandleUpdate,
+        Stage::Retry,
+        Outcome::Denied,
+      );
     }
   }
 
@@ -292,5 +525,66 @@ impl HandleStore {
         .await?
         .and_then(|mut items| items.pop()),
     )
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[tokio::test]
+  async fn lease_expiry_and_sweep_count_only_removed_entries() {
+    let store = HandleStore::temporary();
+    let owner = Uuid::nil();
+    let handle = store.issue(owner, owner, 100).await.unwrap();
+    let (logger, sink) = crate::logging_tests::capture();
+    let ctx = logger.root().unwrap();
+    ctx
+      .scope(async {
+        assert!(
+          store
+            .lookup(owner, &handle.id, handle.expires_at)
+            .await
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+          store
+            .touch(owner, &handle, handle.expires_at)
+            .await
+            .unwrap()
+            .is_none()
+        );
+      })
+      .await;
+    for _ in 0..2 {
+      logger
+        .root()
+        .unwrap()
+        .scope(HandleStore::reclaim(
+          &store.db,
+          handle.expires_at,
+          true,
+        ))
+        .await
+        .unwrap();
+    }
+    let rows = sink.rows();
+    assert_eq!(
+      rows
+        .iter()
+        .filter(|r| r.outcome == Some(Outcome::Denied)
+          && r.stage == Some(Stage::Expired))
+        .count(),
+      2
+    );
+    let jobs: Vec<_> = rows
+      .iter()
+      .filter(|row| row.event == Event::JobRun)
+      .collect();
+    assert_eq!(jobs.len(), 2);
+    assert_eq!(jobs[0].count, Some(1));
+    assert_eq!(jobs[1].count, Some(0));
+    assert!(jobs[0].trace_id != jobs[1].trace_id);
   }
 }

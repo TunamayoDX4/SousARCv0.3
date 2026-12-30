@@ -163,7 +163,10 @@ impl Call {
     node: &str,
     variant: ImageVariant,
   ) -> Result<(&'static str, Bytes)> {
-    if !self.permits_images() || !key(node) {
+    if !self.permits_images() {
+      return Err(Failure::missing().permission());
+    }
+    if !key(node) {
       return Err(Failure::missing());
     }
     if !valid_revision(revision) {
@@ -176,13 +179,14 @@ impl Call {
       node,
       variant,
     );
-    let reply = self.image_request(&path).await?;
-    if reply.status() != StatusCode::OK {
+    let mut reply = self.image_request(&path).await?;
+    if reply.response.status() != StatusCode::OK {
       // Use the same bounded error decoding and bearer challenge as JSON reads.
       authority::receive(reply, 0).await?;
       return Err(Failure::upstream());
     }
     let mime_type = match reply
+      .response
       .headers()
       .get(header::CONTENT_TYPE)
       .and_then(|v| v.to_str().ok())
@@ -195,12 +199,27 @@ impl Call {
       Some("image/webp") if variant == ImageVariant::Stored => {
         "image/webp"
       }
-      _ => return Err(Failure::upstream()),
+      _ => {
+        reply.reject(
+          sousarc_logging::Stage::Headers,
+          sousarc_logging::Code::InvalidResponse,
+        );
+        return Err(Failure::malformed(
+          sousarc_logging::Stage::Headers,
+        ));
+      }
     };
-    let length = reply
-      .content_length()
-      .filter(|n| *n > 0)
-      .ok_or_else(Failure::upstream)?;
+    let Some(length) =
+      reply.response.content_length().filter(|n| *n > 0)
+    else {
+      reply.reject(
+        sousarc_logging::Stage::Headers,
+        sousarc_logging::Code::InvalidResponse,
+      );
+      return Err(Failure::malformed(
+        sousarc_logging::Stage::Headers,
+      ));
+    };
     let limit = if variant == ImageVariant::Vision {
       VISION_MAX_BYTES
     } else {
@@ -213,6 +232,10 @@ impl Call {
         >= (sousarc_mcp::MAX_SEARCH_RESPONSE_BYTES / 4 * 3)
           as u64
     {
+      reply.reject(
+        sousarc_logging::Stage::Headers,
+        sousarc_logging::Code::UpstreamLimit,
+      );
       return Err(Failure::new(
         StatusCode::PAYLOAD_TOO_LARGE,
         "response_too_large",
@@ -220,7 +243,9 @@ impl Call {
     }
     let (_, bytes) = authority::receive(reply, limit).await?;
     if length != bytes.len() as u64 {
-      return Err(Failure::upstream());
+      return Err(Failure::malformed(
+        sousarc_logging::Stage::Verify,
+      ));
     }
     self
       .refresh(&handle)

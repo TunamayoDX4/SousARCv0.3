@@ -1,4 +1,5 @@
 use super::*;
+use sousarc_transport::relative;
 use std::fs;
 use tower::ServiceExt;
 
@@ -96,17 +97,27 @@ fn tls_paths_are_relative_to_the_deployed_config() {
   assert_eq!(relative(&file, &explicit), explicit);
 }
 
-#[test]
-fn handles_use_the_db_directory_directly() {
+#[tokio::test]
+async fn handles_use_the_db_directory_directly() {
   let dir = tempfile::tempdir().unwrap();
   let layout = Layout::new(dir.path(), Role::Content);
-  let handles = open_handles(&layout).unwrap();
+  let logger = crate::logging_tests::capture().0;
+  let opened =
+    sousarc_fjall::open_observed(&layout.db(), &logger)
+      .await
+      .unwrap();
+  let handles = external::HandleStore::new(opened.store);
   assert!(layout.db().is_dir());
   assert!(fs::read_dir(layout.db()).unwrap().next().is_some());
   assert!(!layout.db().join("handles").exists());
   assert!(!layout.config_dir().join("content-data").exists());
   drop(handles);
-  assert!(open_handles(&layout).is_ok());
+  opened
+    .shutdown
+    .close(Duration::from_secs(5))
+    .await
+    .unwrap();
+  assert!(sousarc_fjall::open(&layout.db()).is_ok());
 }
 
 #[tokio::test]
@@ -228,9 +239,344 @@ async fn invalid_settings_fail_before_tls_or_database() {
       sousarc_config::validate(Role::Content, &file, &input)
         .unwrap_err()
         .to_string();
-    let actual = run(&layout).await.unwrap_err().to_string();
-    assert_eq!(actual, expected);
+    let actual = FileConfig::read_with_inspection(&file)
+      .err()
+      .unwrap()
+      .to_string();
+    assert_eq!(
+      server::run(&layout, None).await,
+      ExitCode::FAILURE
+    );
+    assert!(actual == expected);
     assert!(!actual.contains(file.to_str().unwrap()));
     assert!(!layout.db().exists());
+  }
+}
+
+#[cfg(target_os = "linux")]
+mod service {
+  use super::*;
+  use sousarc_logging::{
+    Code, Event, Level, Operation, Outcome, Record, Service,
+    Stage, writer::Writer,
+  };
+  use std::{os::unix::fs::PermissionsExt, process::Command};
+
+  fn deployment() -> (tempfile::TempDir, Layout) {
+    let dir = tempfile::tempdir().unwrap();
+    let layout = Layout::new(dir.path(), Role::Content);
+    for path in [
+      layout.tls(),
+      layout.frontend(),
+      layout.log(),
+      layout.data(),
+    ] {
+      fs::create_dir_all(&path).unwrap();
+      fs::set_permissions(
+        &path,
+        fs::Permissions::from_mode(0o700),
+      )
+      .unwrap();
+    }
+    fs::write(layout.frontend().join("index.html"), "page")
+      .unwrap();
+    fs::write(layout.config(), format!("{CONTENT}\n[logging]\nlevel = \"TRACE\"\ndb_level = \"TRACE\"\nconnection_level = \"TRACE\"\n")).unwrap();
+    for (name, profile) in [
+      ("authority-ca", "basicConstraints=critical,CA:TRUE"),
+      ("web", "subjectAltName=DNS:localhost"),
+      ("client", "extendedKeyUsage=clientAuth"),
+    ] {
+      let mut openssl = Command::new("openssl");
+      openssl.current_dir(layout.tls()).args([
+        "req",
+        "-x509",
+        "-newkey",
+        "ed25519",
+        "-nodes",
+        "-days",
+        "1",
+        "-subj",
+        "/CN=PRIVATE_CANARY_k13",
+        "-addext",
+        profile,
+        "-keyout",
+        &format!("{name}.key"),
+        "-out",
+        &format!("{name}.pem"),
+      ]);
+      if name != "authority-ca" {
+        openssl.args([
+          "-CA",
+          "authority-ca.pem",
+          "-CAkey",
+          "authority-ca.key",
+          "-addext",
+          "basicConstraints=CA:FALSE",
+        ]);
+      }
+      assert!(openssl.output().unwrap().status.success());
+    }
+    (dir, layout)
+  }
+
+  async fn run(
+    layout: &Layout,
+    stop: impl std::future::Future<Output = ()>,
+  ) -> Result<(), Code> {
+    let (config, inspection) =
+      FileConfig::read_with_inspection(&layout.config())
+        .unwrap();
+    let writer = Writer::open(
+      Service::Content,
+      config.logging,
+      &layout.log(),
+      &layout.data(),
+    )
+    .unwrap();
+    assert!(
+      Writer::open(
+        Service::Content,
+        config.logging,
+        &layout.log(),
+        &layout.data()
+      )
+      .is_err()
+    );
+    let result = server::serve(
+      layout,
+      config,
+      inspection,
+      &writer.logger(),
+      Ok(stop),
+    )
+    .await;
+    writer.shutdown(Duration::from_secs(5)).await.unwrap();
+    result
+  }
+
+  fn records(layout: &Layout, file: &str) -> Vec<Record> {
+    let bytes = fs::read(layout.log().join(file)).unwrap();
+    assert!(
+      !bytes
+        .windows(18)
+        .any(|value| value == b"PRIVATE_CANARY_k13")
+    );
+    bytes
+      .split_inclusive(|byte| *byte == b'\n')
+      .map(|line| {
+        let row =
+          Record::from_line(line).expect("invalid log line");
+        row
+          .check_source(Service::Content, file)
+          .expect("unexpected file");
+        row
+      })
+      .collect()
+  }
+
+  #[tokio::test]
+  async fn real_writer_and_db_drain_in_order() {
+    let (_dir, layout) = deployment();
+    run(&layout, std::future::ready(())).await.unwrap();
+    let app = records(&layout, "application.log");
+    let db = records(&layout, "db.log");
+    let ready = app
+      .iter()
+      .find(|r| r.operation == Some(Operation::Db))
+      .unwrap();
+    let open =
+      db.iter().find(|r| r.event == Event::DbOpen).unwrap();
+    assert_eq!(
+      ready.refs.as_ref().unwrap()[0].log_event_id,
+      open.log_event_id
+    );
+    let close = db.last().unwrap();
+    assert_eq!(close.event, Event::DbClose);
+    assert_eq!(close.outcome, Some(Outcome::Success));
+    let stop = app.last().unwrap();
+    assert_eq!(stop.event, Event::ServiceStop);
+    assert_eq!(stop.outcome, Some(Outcome::Success));
+    assert_eq!(
+      stop.refs.as_ref().unwrap()[0].log_event_id,
+      close.log_event_id
+    );
+    assert_eq!(
+      app
+        .iter()
+        .filter(|r| r.event == Event::ServiceStart
+          && r.stage == Some(Stage::Ready))
+        .count(),
+      1
+    );
+    assert_eq!(
+      app
+        .iter()
+        .filter(|r| r.event == Event::ServiceStop)
+        .count(),
+      1
+    );
+    for file in [
+      "conn_authority.log",
+      "error.log",
+      "user_security_ops.log",
+      "user_important_ops.log",
+    ] {
+      assert!(records(&layout, file).is_empty());
+    }
+    assert!(sousarc_fjall::open(&layout.db()).is_ok());
+  }
+
+  #[tokio::test]
+  async fn shutdown_signals_drain_the_running_service() {
+    const CHILD: &str = "SOUSARC_CONTENT_SIGNAL_TEST";
+    if let Some(signal) = std::env::var_os(CHILD) {
+      assert!(signal == "-INT" || signal == "-TERM");
+      let (_dir, layout) = deployment();
+      let stop = server::signals().unwrap();
+      let trigger = async move {
+        // Only this isolated test process receives the signal.
+        tokio::task::yield_now().await;
+        assert!(
+          Command::new("kill")
+            .arg(signal)
+            .arg(std::process::id().to_string())
+            .output()
+            .unwrap()
+            .status
+            .success()
+        );
+        stop.await;
+      };
+      tokio::time::timeout(
+        Duration::from_secs(5),
+        run(&layout, trigger),
+      )
+      .await
+      .unwrap()
+      .unwrap();
+      let app = records(&layout, "application.log");
+      assert_eq!(app.last().unwrap().event, Event::ServiceStop);
+      assert_eq!(
+        app.last().unwrap().outcome,
+        Some(Outcome::Success)
+      );
+      assert_eq!(
+        records(&layout, "db.log").last().unwrap().event,
+        Event::DbClose
+      );
+      return;
+    }
+    for signal in ["-INT", "-TERM"] {
+      let output = Command::new(std::env::current_exe().unwrap())
+        .env(CHILD, signal)
+        .args(["--exact", "startup_tests::service::shutdown_signals_drain_the_running_service"])
+        .output().unwrap();
+      assert!(output.status.success());
+      assert!(output.stderr.is_empty());
+      assert!(
+        output.stdout.windows(8).any(|b| b == b"1 passed")
+      );
+    }
+  }
+
+  #[tokio::test]
+  async fn startup_tls_failure_is_reported_once_and_projected()
+  {
+    let (_dir, layout) = deployment();
+    fs::remove_file(layout.tls().join("web.pem")).unwrap();
+    assert_eq!(
+      run(&layout, std::future::ready(())).await,
+      Err(Code::StartupTls)
+    );
+    let app = records(&layout, "application.log");
+    let errors = records(&layout, "error.log");
+    assert_eq!(errors.len(), 1);
+    let failed = app.last().unwrap();
+    assert_eq!(failed.event, Event::ServiceStart);
+    assert_eq!(failed.operation, Some(Operation::PublicTls));
+    assert_eq!(failed.level, Level::Error);
+    assert_eq!(errors[0].log_event_id, failed.log_event_id);
+    assert!(!layout.db().exists());
+  }
+
+  #[tokio::test]
+  async fn tls_name_failure_stops_before_http_and_preserves_the_auth_header()
+   {
+    use sousarc_logging::{Logger, LoggingSettings};
+    use sousarc_transport::{ObservedTls, TlsFile};
+    let (_dir, layout) = deployment();
+    let (config, _) =
+      FileConfig::read_with_inspection(&layout.config())
+        .unwrap();
+    let (logger, sink) = crate::logging_tests::capture();
+    let (_, peer_sink) = crate::logging_tests::capture();
+    let file = |path| TlsFile {
+      setting: "authority.cert",
+      path,
+    };
+    let tls = ObservedTls::new(
+      Logger::new(
+        Service::Authority,
+        LoggingSettings::for_service(Service::Authority),
+        peer_sink.clone(),
+      )
+      .unwrap(),
+      file(&layout.tls().join("web.pem")),
+      file(&layout.tls().join("web.key")),
+      Some(file(&layout.tls().join("authority-ca.pem"))),
+    )
+    .unwrap();
+    let listener =
+      std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let server =
+      tls.wrap(axum_server::from_tcp(listener).unwrap());
+    let task = tokio::spawn(
+      server.serve(Router::new().into_make_service()),
+    );
+    let State(mut up) = tests::test_upstream(address);
+    up.origin = format!("https://{address}");
+    up.client = server::client(&layout, &config).unwrap();
+    let app = sousarc_transport::observation::wrap(
+      router(&layout, up),
+      logger,
+      "",
+    );
+    let reply = app
+      .oneshot(
+        Request::get("/api/v1/auth/options")
+          .body(Body::empty())
+          .unwrap(),
+      )
+      .await
+      .unwrap();
+    assert_eq!(reply.status(), StatusCode::BAD_GATEWAY);
+    assert!(
+      reply.headers()["x-sousarc-upstream-error"]
+        == "server_certificate"
+    );
+    let rows = sink.rows();
+    let send = rows
+      .iter()
+      .find(|r| r.event == Event::UpstreamRequest)
+      .unwrap();
+    assert_eq!(send.code, Some(Code::TlsServerNameMismatch));
+    assert_eq!(send.stage, Some(Stage::ServerCertificate));
+    let http = rows
+      .iter()
+      .find(|r| r.event == Event::HttpResponse)
+      .unwrap();
+    assert_eq!(
+      http.refs.as_ref().unwrap()[0].log_event_id,
+      send.log_event_id
+    );
+    assert!(
+      peer_sink
+        .rows()
+        .iter()
+        .all(|r| r.event != Event::HttpResponse
+          && r.trace_id != send.trace_id)
+    );
+    task.abort();
   }
 }

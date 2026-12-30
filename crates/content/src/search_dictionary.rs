@@ -9,15 +9,15 @@ use sousarc_layout::Layout;
 use sousarc_lindera::{
   ipadic_fingerprint, is_dictionary_asset,
 };
-use sousarc_startup::{StartupError, io_cause};
-use std::{
-  io,
-  path::{Path, PathBuf},
-};
+use sousarc_startup::StartupError;
+use std::path::{Path, PathBuf};
 use tokio::fs::{File, symlink_metadata};
 use tokio_util::io::ReaderStream;
 
-use crate::{Upstream, api_error, upstream_response};
+use crate::{
+  Upstream, api_error, operations, relay, upstream_response,
+};
+use sousarc_logging::{Operation, Stage};
 
 #[derive(Clone)]
 pub(super) struct DictionaryMirror {
@@ -34,25 +34,21 @@ impl DictionaryMirror {
     let dir = layout.dictionary(name)?;
     match Self::load(&dir) {
       Ok(dictionary) => Ok(Some(dictionary)),
-      Err(error) => {
-        let cause =
-          error.downcast_ref::<io::Error>().map_or_else(
-            || {
-              "辞書のメタデータまたは形式が正しくありません。"
-                .to_owned()
-            },
-            io_cause,
-          );
-        StartupError::new(
-          "検索辞書ミラーの確認",
-          cause,
-          "usr/share/sousarc/dictionaries に権威サーバーと同じ IPADIC 一式を配置し、その版別ディレクトリ名を指定するか、この項目を省略してください。",
-        )
-        .with_config(&layout.config())
-        .with_setting("content.search_dictionary")
-        .with_target(dir.display())
-        .with_note("辞書配信は権威サーバーに中継します。")
-        .warn(sousarc_layout::Role::Content.binary());
+      Err(_) => {
+        if let Some(ctx) =
+          sousarc_logging::LogContext::current()
+        {
+          use sousarc_logging::{
+            Code, Event, Level, Operation, Outcome, Stage,
+          };
+          let _ = ctx
+            .event(Event::ComponentReady, Level::Warn)
+            .operation(Operation::Dictionary)
+            .stage(Stage::Read)
+            .outcome(Outcome::Failure)
+            .code(Code::DictionaryDisabled)
+            .emit();
+        }
         Ok(None)
       }
     }
@@ -83,10 +79,16 @@ impl DictionaryMirror {
     }
     // Only inspect fixed asset names under the administrator's immutable root.
     let path = self.dir.join(name);
-    let metadata = symlink_metadata(&path).await.ok()?;
-    if !metadata.is_file() {
-      return None;
-    }
+    let metadata = match symlink_metadata(&path).await {
+      Ok(meta) if meta.is_file() => meta,
+      _ => {
+        operations::cache(
+          Operation::SearchAuthorize,
+          Stage::Lookup,
+        );
+        return None;
+      }
+    };
 
     let mut head = up.client.head(format!(
       "{}{}",
@@ -96,18 +98,30 @@ impl DictionaryMirror {
     for cookie in headers.get_all(header::COOKIE) {
       head = head.header(header::COOKIE, cookie);
     }
-    let Ok(approval) = head.send().await else {
+    let Ok(approval) =
+      relay::send(head, Operation::SearchAuthorize, None).await
+    else {
       return Some(api_error(
         StatusCode::BAD_GATEWAY,
         "unavailable",
       ));
     };
-    let builder = upstream_response(&approval);
-    if !approval.status().is_success() {
+    let builder = upstream_response(&approval.response);
+    if !approval.response.status().is_success() {
       return Some(builder.body(Body::empty()).unwrap());
     }
 
-    let file = File::open(&path).await.ok()?;
+    let Ok(file) = File::open(&path).await else {
+      operations::cache(
+        Operation::SearchAuthorize,
+        Stage::Open,
+      );
+      return None;
+    };
+    operations::cache(
+      Operation::SearchAuthorize,
+      Stage::Reused,
+    );
     Some(
       builder
         .header(header::CONTENT_LENGTH, metadata.len())
@@ -329,7 +343,26 @@ mod tests {
     for (asset, bytes) in
       [(&path, LOCAL), (&notice, b"license".as_slice())]
     {
-      let reply = get(&up, asset).await;
+      let (logger, sink) = crate::logging_tests::capture();
+      let reply =
+        logger.root().unwrap().scope(get(&up, asset)).await;
+      let rows = sink.rows();
+      let mut sends = rows.iter().filter(|r| {
+        r.event == sousarc_logging::Event::UpstreamRequest
+      });
+      let send = sends.next().unwrap();
+      assert_eq!(
+        send.method,
+        Some(sousarc_logging::Method::Head)
+      );
+      assert_eq!(
+        send.operation,
+        Some(Operation::SearchAuthorize)
+      );
+      assert!(sends.next().is_none());
+      assert!(rows.iter().all(
+        |r| r.event != sousarc_logging::Event::UpstreamBody
+      ));
       assert_eq!(reply.status(), StatusCode::OK);
       assert_eq!(
         reply.headers()[header::CONTENT_TYPE],

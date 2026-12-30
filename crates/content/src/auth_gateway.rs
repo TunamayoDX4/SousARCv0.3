@@ -1,6 +1,7 @@
 //! 認証 API の転送失敗を、URL や認証情報を含まない分類だけで伝える。
 use axum::{http::HeaderValue, response::Response};
 use rustls::{AlertDescription as Alert, Error as TlsError};
+use sousarc_logging::{Code, Stage};
 use std::{error::Error, io};
 
 const HEADER: &str = "x-sousarc-upstream-error";
@@ -9,24 +10,73 @@ pub(super) fn diagnose(
   response: &mut Response,
   error: &reqwest::Error,
 ) {
-  let reason = if error.is_timeout() {
-    "timeout"
-  } else {
-    classify(error, error.is_connect())
-  };
+  let label = request_failure(error).label;
   response
     .headers_mut()
-    .insert(HEADER, HeaderValue::from_static(reason));
+    .insert(HEADER, HeaderValue::from_static(label));
 }
 
-fn classify(
+pub(super) struct Failure {
+  pub stage: Stage,
+  pub code: Code,
+  label: &'static str,
+}
+
+pub(super) fn request_failure(
+  error: &reqwest::Error,
+) -> Failure {
+  if error.is_timeout() {
+    let (stage, code) = if error.is_connect() {
+      (Stage::Tcp, Code::ConnectTimeout)
+    } else {
+      (Stage::Receive, Code::ClientTimeout)
+    };
+    return Failure {
+      stage,
+      code,
+      label: "timeout",
+    };
+  }
+  if error.is_builder() {
+    return Failure {
+      stage: Stage::Prepare,
+      code: Code::InvalidResponse,
+      label: "transport",
+    };
+  }
+  classify(error, error.is_connect())
+}
+
+pub(super) fn classify(
   mut cause: &(dyn Error + 'static),
   connecting: bool,
-) -> &'static str {
-  loop {
+) -> Failure {
+  use rustls::CertificateError as Cert;
+  let (stage, code, label) = loop {
     if let Some(tls) = cause.downcast_ref::<TlsError>() {
-      return match tls {
-        TlsError::InvalidCertificate(_) => "server_certificate",
+      break match tls {
+        TlsError::InvalidCertificate(cert) => {
+          let code = match cert {
+            Cert::NotValidForName
+            | Cert::NotValidForNameContext { .. } => {
+              Code::TlsServerNameMismatch
+            }
+            Cert::Expired | Cert::ExpiredContext { .. } => {
+              Code::TlsExpired
+            }
+            Cert::NotValidYet
+            | Cert::NotValidYetContext { .. } => {
+              Code::TlsNotYetValid
+            }
+            Cert::UnknownIssuer => Code::TlsUnknownIssuer,
+            Cert::InvalidPurpose
+            | Cert::InvalidPurposeContext { .. } => {
+              Code::TlsWrongUsage
+            }
+            _ => Code::TlsError,
+          };
+          (Stage::ServerCertificate, code, "server_certificate")
+        }
         TlsError::AlertReceived(
           Alert::CertificateRequired
           | Alert::BadCertificate
@@ -35,30 +85,39 @@ fn classify(
           | Alert::CertificateExpired
           | Alert::CertificateUnknown
           | Alert::UnknownCA,
-        ) => "client_certificate",
-        _ => "tls",
+        ) => {
+          (Stage::Tls, Code::TlsRejected, "client_certificate")
+        }
+        TlsError::AlertReceived(_) => {
+          (Stage::Tls, Code::TlsRejected, "tls")
+        }
+        _ => (Stage::Tls, Code::TlsError, "tls"),
       };
     }
     if let Some(error) = cause.downcast_ref::<io::Error>() {
       if error.kind() == io::ErrorKind::ConnectionRefused {
-        return "refused";
+        break (Stage::Tcp, Code::ConnectRefused, "refused");
       }
-      // io::Error::source() は内包する rustls::Error 自体を飛ばす。
+      // io::Error::source() skips the nested rustls::Error itself.
       if let Some(inner) = error.get_ref() {
         cause = inner;
         continue;
       }
     }
-    // hyper-util の DNS 失敗には公開の判定 API がない。
-    // 固定ラベルだけを照合し、OS のローカライズされた文言は使わない。
+    // hyper-util has no public DNS error type. Match only its fixed label.
     if connecting && cause.to_string() == "dns error" {
-      return "dns";
+      break (Stage::Dns, Code::DnsFailure, "dns");
     }
     let Some(next) = cause.source() else {
-      return if connecting { "connect" } else { "transport" };
+      break if connecting {
+        (Stage::Unknown, Code::ConnectFailed, "connect")
+      } else {
+        (Stage::Receive, Code::UpstreamTransport, "transport")
+      };
     };
     cause = next;
-  }
+  };
+  Failure { stage, code, label }
 }
 
 #[cfg(test)]
@@ -104,7 +163,21 @@ mod tests {
         .header(HEADER, "spoofed")
         .body(Body::empty())
         .unwrap();
-      let response = proxy(state.clone(), request).await;
+      let (logger, sink) = crate::logging_tests::capture();
+      let response = logger
+        .root()
+        .unwrap()
+        .scope(proxy(state.clone(), request))
+        .await;
+      let rows = sink.rows();
+      let send = rows
+        .iter()
+        .find(|row| {
+          row.event == sousarc_logging::Event::UpstreamRequest
+        })
+        .unwrap();
+      assert_eq!(send.code, Some(Code::DnsFailure));
+      assert_eq!(send.stage, Some(Stage::Dns));
       assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
       assert_eq!(
         response
@@ -137,16 +210,65 @@ mod tests {
     ] {
       let wrapped =
         io::Error::new(io::ErrorKind::InvalidData, error);
-      assert_eq!(classify(&wrapped, true), expected);
+      assert_eq!(classify(&wrapped, true).label, expected);
     }
     assert_eq!(
-      classify(&io::Error::other("secret"), true),
+      classify(&io::Error::other("secret"), true).label,
       "connect"
     );
     assert_eq!(
-      classify(&io::Error::other("secret"), false),
+      classify(&io::Error::other("secret"), false).label,
       "transport"
     );
+  }
+
+  #[test]
+  fn certificate_diagnostics_use_only_typed_evidence() {
+    use rustls::CertificateError as Cert;
+    for (cert, expected) in [
+      (Cert::NotValidForName, Code::TlsServerNameMismatch),
+      (Cert::Expired, Code::TlsExpired),
+      (Cert::NotValidYet, Code::TlsNotYetValid),
+      (Cert::InvalidPurpose, Code::TlsWrongUsage),
+      (Cert::UnknownIssuer, Code::TlsUnknownIssuer),
+    ] {
+      let error = TlsError::InvalidCertificate(cert);
+      let failure = classify(&error, true);
+      assert_eq!(failure.code, expected);
+      assert_eq!(failure.stage, Stage::ServerCertificate);
+    }
+    let error =
+      TlsError::AlertReceived(Alert::CertificateRequired);
+    assert_eq!(classify(&error, true).code, Code::TlsRejected);
+  }
+
+  #[tokio::test]
+  async fn refused_connection_is_not_an_http_status() {
+    let listener =
+      TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let state = test_upstream(listener.local_addr().unwrap());
+    drop(listener);
+    let (logger, sink) = crate::logging_tests::capture();
+    let request = Request::get("/api/v1/auth/options")
+      .body(Body::empty())
+      .unwrap();
+    let response = logger
+      .root()
+      .unwrap()
+      .scope(proxy(state, request))
+      .await;
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert!(response.headers()[HEADER] == "refused");
+    let rows = sink.rows();
+    let send = rows
+      .iter()
+      .find(|row| {
+        row.event == sousarc_logging::Event::UpstreamRequest
+      })
+      .unwrap();
+    assert_eq!(send.code, Some(Code::ConnectRefused));
+    assert_eq!(send.stage, Some(Stage::Tcp));
+    assert_eq!(send.status, None);
   }
 
   #[tokio::test]
@@ -166,7 +288,21 @@ mod tests {
       .timeout(Duration::from_millis(100))
       .build()
       .unwrap();
-    let response = proxy(slow, request()).await;
+    let (logger, sink) = crate::logging_tests::capture();
+    let response = logger
+      .root()
+      .unwrap()
+      .scope(proxy(slow, request()))
+      .await;
+    let rows = sink.rows();
+    let send = rows
+      .iter()
+      .find(|row| {
+        row.event == sousarc_logging::Event::UpstreamRequest
+      })
+      .unwrap();
+    assert_eq!(send.code, Some(Code::ClientTimeout));
+    assert_eq!(send.stage, Some(Stage::Receive));
     assert_eq!(response.headers()[HEADER], "timeout");
 
     let app = Router::new().route(

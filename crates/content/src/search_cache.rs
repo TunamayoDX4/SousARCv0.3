@@ -88,6 +88,10 @@ impl SnapshotCache {
     }
     let Ok(version) = serde_json::from_slice::<Version>(&bytes)
     else {
+      crate::operations::cache(
+        sousarc_logging::Operation::SearchSnapshot,
+        sousarc_logging::Stage::Decode,
+      );
       return;
     };
     let mut entries = self.0.lock().unwrap();

@@ -1,6 +1,6 @@
 //! Private, fixed-route authority calls. Never use public paths or caller-selected hosts here.
 use super::{Handle, SMALL, now};
-use crate::{Upstream, api_error};
+use crate::{Upstream, api_error, operations, relay};
 use axum::{
   body::{Body, Bytes, to_bytes},
   extract::{FromRequestParts, Path, Request},
@@ -11,6 +11,7 @@ use axum::{
   response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sousarc_logging::{Code, Operation, Stage};
 use uuid::Uuid;
 
 #[derive(Clone, Copy)]
@@ -20,6 +21,13 @@ pub(crate) struct Failure {
   status: StatusCode,
   code: String,
   challenge: Option<HeaderValue>,
+  diagnostic: Option<Diagnostic>,
+}
+
+enum Diagnostic {
+  Local(operations::LocalFailure),
+  Principal,
+  Permission,
 }
 
 impl Failure {
@@ -28,6 +36,7 @@ impl Failure {
       status,
       code: code.to_owned(),
       challenge: None,
+      diagnostic: None,
     }
   }
   pub(super) fn inaccessible(&self) -> bool {
@@ -53,8 +62,39 @@ impl Failure {
   pub(super) fn oversized() -> Self {
     Self::new(StatusCode::BAD_GATEWAY, "response_too_large")
   }
-  pub(super) fn internal(_: anyhow::Error) -> Self {
-    Self::new(StatusCode::INTERNAL_SERVER_ERROR, "unavailable")
+  pub(super) fn internal(error: anyhow::Error) -> Self {
+    let mut failure = Self::new(
+      StatusCode::INTERNAL_SERVER_ERROR,
+      "unavailable",
+    );
+    if error
+      .downcast_ref::<sousarc_logging::storage::DbFailure>()
+      .is_none_or(|db| {
+        db.outcome != sousarc_logging::Outcome::Unknown
+      })
+    {
+      failure.diagnostic =
+        Some(Diagnostic::Local(operations::LocalFailure(
+          Stage::Persist,
+          Code::StorageFailed,
+        )));
+    }
+    failure
+  }
+  pub(super) fn malformed(stage: Stage) -> Self {
+    let mut failure = Self::upstream();
+    failure.diagnostic = Some(Diagnostic::Local(
+      operations::LocalFailure(stage, Code::InvalidResponse),
+    ));
+    failure
+  }
+  fn principal(mut self) -> Self {
+    self.diagnostic = Some(Diagnostic::Principal);
+    self
+  }
+  pub(super) fn permission(mut self) -> Self {
+    self.diagnostic = Some(Diagnostic::Permission);
+    self
   }
 }
 
@@ -65,6 +105,22 @@ impl IntoResponse for Failure {
       axum::Json(serde_json::json!({"error":self.code})),
     )
       .into_response();
+    match self.diagnostic {
+      Some(Diagnostic::Local(failure)) => {
+        response.extensions_mut().insert(failure);
+      }
+      Some(Diagnostic::Principal) => {
+        response
+          .extensions_mut()
+          .insert(operations::PrincipalFailure);
+      }
+      Some(Diagnostic::Permission) => {
+        response
+          .extensions_mut()
+          .insert(operations::LocalPermission);
+      }
+      None => {}
+    }
     if let Some(value) = self.challenge {
       response
         .headers_mut()
@@ -133,31 +189,41 @@ async fn send(
       .header(header::CONTENT_TYPE, "application/json")
       .body(data);
   }
-  let reply =
-    req.send().await.map_err(|_| Failure::upstream())?;
+  let reply = relay::send(req, Operation::ExternalJson, None)
+    .await
+    .map_err(|_| Failure::upstream())?;
   // Strict exports return a bounded, typed list of repair locations.
   let strict_error = path == "/document-exports"
-    && reply.status() == StatusCode::UNPROCESSABLE_ENTITY;
+    && reply.response.status()
+      == StatusCode::UNPROCESSABLE_ENTITY;
   receive_inner(reply, limit, strict_error).await
 }
 
 pub(super) async fn receive(
-  reply: reqwest::Response,
+  reply: relay::Reply,
   limit: usize,
 ) -> Result<(StatusCode, Bytes)> {
   receive_inner(reply, limit, false).await
 }
 
 async fn receive_inner(
-  mut reply: reqwest::Response,
+  mut reply: relay::Reply,
   limit: usize,
   strict_error: bool,
 ) -> Result<(StatusCode, Bytes)> {
-  let status = reply.status();
+  let status = reply.response.status();
   let limit = if status.is_success() { limit } else { 4096 };
-  let challenge =
-    reply.headers().get(header::WWW_AUTHENTICATE).cloned();
-  if reply.content_length().is_some_and(|n| n > limit as u64) {
+  let challenge = reply
+    .response
+    .headers()
+    .get(header::WWW_AUTHENTICATE)
+    .cloned();
+  if reply
+    .response
+    .content_length()
+    .is_some_and(|n| n > limit as u64)
+  {
+    reply.reject(Stage::Headers, Code::UpstreamLimit);
     return Err(Failure::oversized());
   }
   let mut out = Vec::new();
@@ -165,6 +231,7 @@ async fn receive_inner(
     reply.chunk().await.map_err(|_| Failure::upstream())?
   {
     if chunk.len() > limit - out.len() {
+      reply.reject(Stage::Body, Code::UpstreamLimit);
       return Err(Failure::oversized());
     }
     out.extend_from_slice(&chunk);
@@ -197,18 +264,18 @@ impl Call {
   pub(super) async fn image_request(
     &self,
     path: &str,
-  ) -> Result<reqwest::Response> {
-    request(
+  ) -> Result<relay::Reply> {
+    let builder = request(
       &self.up,
       self.channel,
       &self.headers,
       Method::GET,
       path,
     )
-    .header(header::ACCEPT, "image/*, application/json")
-    .send()
-    .await
-    .map_err(|_| Failure::upstream())
+    .header(header::ACCEPT, "image/*, application/json");
+    relay::send(builder, Operation::ExternalImage, None)
+      .await
+      .map_err(|_| Failure::upstream())
   }
 
   pub(super) async fn start(
@@ -238,10 +305,12 @@ impl Call {
       None,
       SMALL,
     )
-    .await?;
-    let principal: Principal = decode(&bytes)?;
+    .await
+    .map_err(Failure::principal)?;
+    let principal: Principal =
+      decode(&bytes).map_err(Failure::principal)?;
     if principal.grant_id.is_empty() {
-      return Err(Failure::upstream());
+      return Err(Failure::upstream().principal());
     }
     Ok(Self {
       up: up.clone(),
@@ -255,7 +324,10 @@ impl Call {
     if allowed {
       Ok(())
     } else {
-      Err(Failure::new(StatusCode::FORBIDDEN, "forbidden"))
+      Err(
+        Failure::new(StatusCode::FORBIDDEN, "forbidden")
+          .permission(),
+      )
     }
   }
 
@@ -334,16 +406,7 @@ impl FromRequestParts<Upstream> for Call {
       .get::<Channel>()
       .ok_or_else(Failure::upstream)?
       .0;
-    let call = Self::start(up, channel, &parts.headers).await?;
-    if let Some(identity) =
-      parts.extensions.get::<super::AuditIdentity>()
-    {
-      let _ = identity.set((
-        call.principal.user_key,
-        call.principal.grant_id.clone(),
-      ));
-    }
-    Ok(call)
+    Self::start(up, channel, &parts.headers).await
   }
 }
 
@@ -395,7 +458,8 @@ pub(super) async fn input(
 pub(super) fn decode<T: DeserializeOwned>(
   bytes: &[u8],
 ) -> Result<T> {
-  serde_json::from_slice(bytes).map_err(|_| Failure::upstream())
+  serde_json::from_slice(bytes)
+    .map_err(|_| Failure::malformed(Stage::Decode))
 }
 
 pub(super) fn encode<T: Serialize>(value: &T) -> Result<Bytes> {
@@ -411,10 +475,15 @@ pub(super) fn response(
   limit: usize,
 ) -> Response {
   if bytes.len() > limit {
-    return api_error(
-      StatusCode::BAD_GATEWAY,
-      "response_too_large",
-    );
+    let mut response =
+      api_error(StatusCode::BAD_GATEWAY, "response_too_large");
+    response
+      .extensions_mut()
+      .insert(operations::LocalFailure(
+        Stage::Body,
+        Code::LimitExceeded,
+      ));
+    return response;
   }
   (
     status,

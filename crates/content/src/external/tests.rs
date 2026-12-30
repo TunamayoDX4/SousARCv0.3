@@ -529,7 +529,8 @@ async fn concurrent_issuance_sliding_expiry_reclamation_and_restart()
   let path = dir.path().join("db");
   let owner = OWNER.parse().unwrap();
   let key = KEY.parse().unwrap();
-  let store = HandleStore::open(&path).unwrap();
+  let store =
+    HandleStore::new(sousarc_fjall::open(&path).unwrap());
   let (left, right) = tokio::join!(
     store.issue(owner, key, 100),
     store.issue(owner, key, 100)
@@ -547,7 +548,8 @@ async fn concurrent_issuance_sliding_expiry_reclamation_and_restart()
     .unwrap()
     .unwrap();
   drop(store);
-  let store = HandleStore::open(&path).unwrap();
+  let store =
+    HandleStore::new(sousarc_fjall::open(&path).unwrap());
   let last = store
     .lookup(owner, &first.id, 100 + week)
     .await

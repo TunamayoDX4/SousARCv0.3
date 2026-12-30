@@ -47,7 +47,7 @@ use sousarc_model::external::{
   DocumentVersion, Locator, batch::Resolution,
 };
 use sousarc_ssdf::external as ssdf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use uuid::Uuid;
 
 const SMALL: usize = 128 * 1024;
@@ -121,35 +121,17 @@ pub(super) fn routes_for(
         "method_not_allowed",
       )
     })
-    .layer(middleware::from_fn(audit_result))
+    .layer(middleware::from_fn(observe_result))
     .layer(Extension(Channel(channel)))
 }
 
-type AuditIdentity = Arc<OnceLock<(Uuid, String)>>;
-
-async fn audit_result(
-  mut req: Request,
-  next: Next,
-) -> Response {
-  let route = req
-    .extensions()
-    .get::<MatchedPath>()
-    .map(|p| p.as_str().to_owned());
-  let channel = req.extensions().get::<Channel>().map(|c| c.0);
-  let method = req.method().clone();
-  let identity = AuditIdentity::default();
-  req.extensions_mut().insert(identity.clone());
-  let response = next.run(req).await;
-  let (user, grant) = identity
-    .get()
-    .map(|(u, g)| (Some(u), Some(g)))
-    .unwrap_or_default();
-  eprintln!(
-    "{}",
-    json!({"event":"external_document_response","time":now(),
-    "channel":channel,"route":route,"method":method.as_str(),"user":user,
-    "grant_id":grant,"status":response.status().as_u16()})
+async fn observe_result(req: Request, next: Next) -> Response {
+  let op = crate::operations::external(
+    req.method(),
+    req.extensions().get::<MatchedPath>(),
   );
+  let mut response = next.run(req).await;
+  crate::operations::finish(op, &mut response).await;
   response
 }
 
@@ -165,17 +147,24 @@ pub(super) async fn browser_search(
 ) -> Response {
   match Query::<BrowserQuery>::try_from_uri(req.uri()) {
     Ok(q) if q.include_handles => {
-      let call = match Call::start(
+      let mut response = match Call::start(
         &up,
         "session",
         req.headers(),
       )
       .await
       {
-        Ok(call) => call,
-        Err(e) => return e.into_response(),
+        Ok(call) => search::external_search(call, req)
+          .await
+          .into_response(),
+        Err(e) => e.into_response(),
       };
-      search::external_search(call, req).await.into_response()
+      crate::operations::finish(
+        Some(sousarc_logging::Operation::DocumentSearch),
+        &mut response,
+      )
+      .await;
+      response
     }
     _ => proxy(State(up), req).await,
   }
@@ -617,4 +606,20 @@ fn export_mime(format: &str) -> Result<&'static str> {
     "json" => Ok(JSON),
     _ => Err(Failure::invalid()),
   }
+}
+
+#[cfg(test)]
+pub(super) async fn test_handle(
+  up: &Upstream,
+  owner: &str,
+) -> String {
+  up.handles
+    .issue(
+      owner.parse().unwrap(),
+      owner.parse().unwrap(),
+      now(),
+    )
+    .await
+    .unwrap()
+    .id
 }

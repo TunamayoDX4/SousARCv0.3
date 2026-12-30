@@ -140,6 +140,11 @@ impl Service for Upstream {
         .map_err(|_| RpcError::INVALID_PARAMS)?;
     schema::validate(&tool)?;
     if tool.name == "get_documents" && !grant.batch_export() {
+      crate::operations::access(
+        sousarc_logging::Stage::Verify,
+        sousarc_logging::Code::AuthRejected,
+      )
+      .await;
       return Ok(tool_error(
         "Document API returned HTTP 403 (batch export permission required)."
       ).into());
@@ -159,6 +164,11 @@ impl Service for Upstream {
         "manage_session" | "move_cursor"
       ) || tool.arguments.contains_key("session_code"))
     {
+      crate::operations::access(
+        sousarc_logging::Stage::Verify,
+        sousarc_logging::Code::AuthRejected,
+      )
+      .await;
       return Ok(tool_error(
         "Document API returned HTTP 403 (sessions permission required).",
       ).into());
