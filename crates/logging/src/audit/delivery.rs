@@ -33,7 +33,7 @@ impl AuditHandle {
   pub async fn deliver_once(&self) -> Result<Delivery> {
     let _guard = self.0.delivery.lock().await;
     let ctx = self.0.logger.root().map_err(|e| e.code())?;
-    ctx.quiet_db().scope(self.deliver_chunk()).await
+    ctx.scope(storage::internal(self.deliver_chunk())).await
   }
 
   async fn deliver_chunk(&self) -> Result<Delivery> {

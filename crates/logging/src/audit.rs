@@ -264,7 +264,7 @@ impl AuditHandle {
       clock: std::sync::atomic::AtomicI64::new(0),
     };
     let mut handle = Self(Arc::new(inner));
-    match handle.start().await {
+    match storage::internal(handle.start()).await {
       Ok((id, owner)) => {
         let inner = Arc::get_mut(&mut handle.0)
           .ok_or(Code::InternalError)?;
@@ -335,12 +335,24 @@ impl AuditHandle {
     batch: Batch,
     deadline: Option<u64>,
   ) -> Result<bool> {
-    self
-      .0
-      .store
-      .commit_before(batch, deadline)
-      .await
-      .map_err(|_| Code::DbResultUnknown)
+    // Queue acknowledgements and key housekeeping are not business
+    // writes. Keep a mixed reservation visible as a single DB commit.
+    let private = batch
+      .writes
+      .iter()
+      .all(|(key, _)| key.starts_with(PREFIX));
+    let submit = self.0.store.commit_before(batch, deadline);
+    let result = if private {
+      storage::internal(submit).await
+    } else {
+      submit.await
+    };
+    // A rejected transaction is distinguishable from loss of its
+    // acknowledgement on observed stores. Legacy stores offer no proof.
+    result.map_err(|e| {
+      e.downcast_ref::<storage::DbFailure>()
+        .map_or(Code::DbResultUnknown, |db| db.code)
+    })
   }
 
   /// 一回限りの発行値・消費済み同意を含む元の Batch を渡す。

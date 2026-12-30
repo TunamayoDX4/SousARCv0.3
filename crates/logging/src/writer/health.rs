@@ -6,7 +6,6 @@ use crate::{Code, LogWrapperDiagnostic, Service};
 #[cfg(target_os = "linux")]
 use std::{
   collections::HashMap,
-  io::{self, Write},
   sync::{Arc, Mutex},
   time::{Duration, Instant},
 };
@@ -79,7 +78,8 @@ impl Health {
     if let Some(Destination::Full(category)) = dest {
       diagnostic = diagnostic.category(category);
     }
-    if writeln!(io::stderr().lock(), "{diagnostic}").is_err() {
+    if crate::diagnostic::write_diagnostic(diagnostic).is_err()
+    {
       let mut state =
         self.status.lock().unwrap_or_else(|e| e.into_inner());
       state.stderr_failures =

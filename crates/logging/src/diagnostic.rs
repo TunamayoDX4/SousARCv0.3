@@ -53,5 +53,15 @@ impl fmt::Display for LogWrapperDiagnostic {
 }
 
 pub fn diagnose(diagnostic: LogWrapperDiagnostic) {
-  let _ = writeln!(io::stderr().lock(), "{diagnostic}");
+  let _ = write_diagnostic(diagnostic);
+}
+
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Only typed, fixed diagnostics cross stderr"
+)]
+pub(crate) fn write_diagnostic(
+  diagnostic: LogWrapperDiagnostic,
+) -> io::Result<()> {
+  writeln!(io::stderr().lock(), "{diagnostic}")
 }

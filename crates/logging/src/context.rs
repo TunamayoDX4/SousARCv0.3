@@ -1,7 +1,6 @@
 use crate::*;
 use http::{HeaderMap, HeaderValue};
 use std::{future::Future, str::FromStr};
-use tracing::Instrument;
 
 pub const TRACE_HEADER: &str = "x-sousarc-trace-id";
 pub const PARENT_HEADER: &str = "x-sousarc-parent-span-id";
@@ -202,14 +201,13 @@ impl LogContext {
     });
   }
 
+  #[tracing::instrument(target = "sousarc::scope", skip_all)]
   pub async fn scope<F: Future>(
     mut self,
     future: F,
   ) -> F::Output {
     self.inherit_privacy();
-    let span =
-      tracing::trace_span!(target:"sousarc::scope","operation");
-    CURRENT.scope(self, future.instrument(span)).await
+    CURRENT.scope(self, future).await
   }
 
   /// Wrap the future *before* tokio::spawn. A task-local does

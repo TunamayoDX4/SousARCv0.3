@@ -41,3 +41,5 @@ K01、K02、K03、K07、K09 は共通型が揃えば相手の未実装の API �
 - K07 の `sousarc_fjall::open_observed(path, &logger).await` と `sousarc_postgres::open_observed(url, &logger).await` は `storage::Opened { store, shutdown, event }` を返す。監査専用の DB 入出力を `storage::internal(future)` で包む。確定結果不明時に `storage::DbFailure` を無視して成功を再発行しない。
 
 - K10 のうちビルド情報の公開制約と模擬コンパイラーの出力調整を K00 で実装済み。K10 は子プロセスの環境とストリーム、ビルドエラーの扱いを引き継ぐ。
+
+- K02・K03 の実装は [writer](../../../../crates/logging/src/writer.rs) と [監査の接続例](../../../../crates/logging/src/audit/README.md) を参照。K08 は Authority 実行時の `AuditHandle` 受け渡しを用意する。監査が未設定のまま保護操作を成功にするサーバー起動経路を残さない。業務バッチとの混在時は DB の1回の通常確定として観測し、配送確認等の監査専用アクセスは通常 DEBUG、故障や遅延を通知する。保護対象の確定結果が不明な場合は保留し、受領記録を照合する。識別情報の推測につながる検索・本人照会は quiet_db を維持する。

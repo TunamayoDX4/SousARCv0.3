@@ -61,14 +61,18 @@ mod tests {
   use super::*;
 
   #[test]
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "Exercise the production filter with nonprinting canaries"
+  )]
   fn only_empty_scope_spans_are_enabled() {
     tracing::subscriber::with_default(
       Registry::default().with(Scope),
       || {
-        assert!(!tracing::trace_span!(target: "sousarc::scope", "operation").is_disabled());
-        assert!(tracing::trace_span!(target: "sousarc::scope", "operation", field = tracing::field::Empty).is_disabled());
+        assert!(!tracing::span!(target: "sousarc::scope",tracing::Level::TRACE, "operation").is_disabled());
+        assert!(tracing::span!(target: "sousarc::scope",tracing::Level::TRACE, "operation", field = tracing::field::Empty).is_disabled());
         assert!(
-          tracing::error_span!(target: "other", "operation")
+          tracing::span!(target: "other",tracing::Level::ERROR, "operation")
             .is_disabled()
         );
         assert!(
