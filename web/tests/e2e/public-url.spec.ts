@@ -8,7 +8,7 @@ import { startHarness } from './harness.ts'
 
 type Harness = Awaited<ReturnType<typeof startHarness>>
 const readQuery = '?read=' + encodeURIComponent(owner + '/sousarc/' + book.id + '/sprites-culture/sprites-money')
-const path = '/sousarcv3'
+const mounts = ['/sousarcv3', '/apps/Arc-1.2_~/sousarcv3']
 const api = '/api/v1'
 const mcp = api + '/mcp'
 const rest = api + '/external'
@@ -16,7 +16,10 @@ const rest = api + '/external'
 // The registration and CLI cases below use live, temporary credentials.
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 
-for (const publicPath of [undefined, '', path, path + '/', '/apps/Arc-1.2_~/']) {
+for (const publicPath of [
+  undefined, '', ...mounts, '/sousarcv3/', '/apps/Arc-1.2_~/',
+  '/api/v1/external', '/assets/arc/assets', '/apps/.well-known/arc',
+]) {
   test('同じ署名済み Web の入口と配信範囲 ' + (publicPath === '' ? '直下を明示' : publicPath ?? '省略'), async ({ page, request }, info) => {
     const service = await startHarness(info.project.name as Parameters<typeof startHarness>[0], {
       emailDelivery: false, publicPath,
@@ -33,7 +36,8 @@ for (const publicPath of [undefined, '', path, path + '/', '/apps/Arc-1.2_~/']) 
           expect(redirect.headers().location).toBe(mount + '/' + readQuery)
         }
         expect([404, 405]).toContain((await request.post(base, { maxRedirects: 0 })).status())
-        for (const outside of ['/', '/assets/missing.js', api + '/auth/me', '/oauth/authorize',
+        const parents = mount.split('/').slice(1, -1).map((_, i, parts) => '/' + parts.slice(0, i + 1).join('/') + '/')
+        for (const outside of [...parents, '/', '/assets/missing.js', api + '/auth/me', '/oauth/authorize',
           mount + '0/', mount + mount + '/', mount + '/internal/', mount + '/.well-known/oauth-authorization-server',
           '/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource']) {
           expect((await request.get(url + outside, { maxRedirects: 0 })).status(), outside).toBe(404)
@@ -63,18 +67,7 @@ for (const publicPath of [undefined, '', path, path + '/', '/apps/Arc-1.2_~/']) 
   })
 }
 
-test('指定パスでの OAuth 検出と認可開始、REST と MCP のチャレンジ', async ({ request }, info) => {
-  const service = await startHarness(info.project.name as Parameters<typeof startHarness>[0], {
-    emailDelivery: false, publicPath: path,
-  })
-  try {
-    await discovery(request, service)
-  } finally {
-    await service.close()
-  }
-})
-
-async function discovery(request: APIRequestContext, { url, base }: Harness) {
+async function discovery(request: APIRequestContext, { url, base }: Harness, path: string) {
   const metadata = url + '/.well-known/oauth-protected-resource' + path
   const issuer = url + '/.well-known/oauth-authorization-server' + path
   expect(await (await request.get(issuer)).json()).toMatchObject({
@@ -149,70 +142,91 @@ async function checkPublicApi(page: Page, request: APIRequestContext, service: H
   expect(stdout.includes(token)).toBe(false)
 }
 
-test('指定パスでの登録・共有・検索・編集と外部 API', async ({ page, request }, info) => {
-  const service = await startHarness(info.project.name as Parameters<typeof startHarness>[0], {
-    emailDelivery: false, publicPath: path,
+for (const path of mounts) {
+  test('指定パスでの OAuth 検出と認可開始、REST と MCP のチャレンジ ' + path, async ({ request }, info) => {
+    const service = await startHarness(info.project.name as Parameters<typeof startHarness>[0], {
+      emailDelivery: false, publicPath: path,
+    })
+    try {
+      await discovery(request, service, path)
+    } finally {
+      await service.close()
+    }
   })
-  try {
-    const { url, base } = service
-    // Record paths only. Never log the query, fragment or headers.
-    const paths = new Set<string>()
-    const assets = new Map<string, number>()
-    const violations: string[] = []
-    page.context().on('request', request => {
-      const target = new URL(request.url())
-      if (target.origin === url) paths.add(target.pathname)
+
+  test('指定パスでの登録・共有・検索・編集と外部 API ' + path, async ({ page, request }, info) => {
+    const service = await startHarness(info.project.name as Parameters<typeof startHarness>[0], {
+      emailDelivery: false, publicPath: path,
     })
-    page.context().on('response', response => {
-      const target = new URL(response.url())
-      if (target.origin === url && target.pathname.startsWith(path + '/assets/'))
-        assets.set(target.pathname, response.status())
-    })
-    page.on('console', message => {
-      if (/content security policy/i.test(message.text())) violations.push(message.type())
-    })
-    await register(page, base + '/', owner)
-    await service.seed(owner)
-    await page.goto(base + readQuery + '#' + money.anchor)
-    await expect(page).toHaveURL(base + '/' + readQuery + '#' + money.anchor)
-    await expect(article(page, money.title).getByRole('heading', { name: '交換札の仕組み' })).toBeInViewport()
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url })
-    await button(header(page), 'アドレスをコピー').click()
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(base + '/' + readQuery)
-    // Book 検索は IPADIC を Worker で使い、大きな NEologd は権威側で処理する。
-    const searchPath = path + api + '/search'
-    const capabilities = await page.request.get(url + searchPath + '/capabilities?book=' + book.key)
-    expect(capabilities.ok()).toBe(true)
-    const dictionary = (await capabilities.json()).dictionary?.name
-    if (process.env.SOUSARC_TEST_SEARCH_DICTIONARY) expect(['ipadic', 'ipadic-neologd']).toContain(dictionary)
-    const serverSearch = dictionary === 'ipadic-neologd'
-    const localDictionary = dictionary === 'ipadic' && !!process.env.SOUSARC_TEST_CONTENT_DICTIONARY
-    await page.getByRole('button', { name: /^詳細検索/ }).click()
-    const settings = page.getByRole('dialog', { name: '詳細検索' })
-    await settings.getByRole('radio', { name: /現在のBook/ }).check()
-    await settings.getByLabel('検索語', { exact: true }).fill('交換札')
-    if (localDictionary || serverSearch) {
-      await settings.getByLabel('前処理').selectOption('lindera')
-      await expect(settings).toContainText('辞書　' + dictionary)
+    try {
+      const { url, base } = service
+      // Record paths only. Never log the query, fragment or headers.
+      const paths = new Set<string>()
+      const assets = new Map<string, number>()
+      const violations: string[] = []
+      page.context().on('request', request => {
+        const target = new URL(request.url())
+        if (target.origin === url) paths.add(target.pathname)
+      })
+      page.context().on('response', response => {
+        const target = new URL(response.url())
+        if (target.origin === url && target.pathname.startsWith(path + '/assets/'))
+          assets.set(target.pathname, response.status())
+      })
+      page.on('console', message => {
+        if (/content security policy/i.test(message.text())) violations.push(message.type())
+      })
+      await register(page, base + '/', owner)
+      await service.seed(owner)
+      await page.goto(base + readQuery + '#' + money.anchor)
+      await expect(page).toHaveURL(base + '/' + readQuery + '#' + money.anchor)
+      await expect(article(page, money.title).getByRole('heading', { name: '交換札の仕組み' })).toBeInViewport()
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url })
+      await button(header(page), 'アドレスをコピー').click()
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(base + '/' + readQuery)
+      // Book 検索は IPADIC を Worker で使い、大きな NEologd は権威側で処理する。
+      const searchPath = path + api + '/search'
+      const capabilities = await page.request.get(url + searchPath + '/capabilities?book=' + book.key)
+      expect(capabilities.ok()).toBe(true)
+      const dictionary = (await capabilities.json()).dictionary?.name
+      if (process.env.SOUSARC_TEST_SEARCH_DICTIONARY) expect(['ipadic', 'ipadic-neologd']).toContain(dictionary)
+      const serverSearch = dictionary === 'ipadic-neologd'
+      const localDictionary = dictionary === 'ipadic' && !!process.env.SOUSARC_TEST_CONTENT_DICTIONARY
+      await page.getByRole('button', { name: /^詳細検索/ }).click()
+      const settings = page.getByRole('dialog', { name: '詳細検索' })
+      await settings.getByRole('radio', { name: /現在のBook/ }).check()
+      await settings.getByLabel('検索語', { exact: true }).fill('交換札')
+      if (localDictionary || serverSearch) {
+        await settings.getByLabel('前処理').selectOption('lindera')
+        await expect(settings).toContainText('辞書　' + dictionary)
+      }
+      await button(settings, '検索する').click()
+      const results = page.getByRole('region', { name: '検索結果', exact: true })
+      await expect(results.locator('.reader-link strong').first()).toBeVisible({ timeout: 60_000 })
+      expect(paths.has(searchPath + '/books/' + book.key + '/revision')).toBe(true)
+      expect(paths.has(searchPath + '/books/' + book.key + '/snapshot')).toBe(!serverSearch)
+      expect(paths.has(searchPath)).toBe(serverSearch)
+      const assetsForSearch = [...paths].filter(p => p.startsWith(searchPath + '/dictionary/'))
+      expect(assetsForSearch).toHaveLength(localDictionary ? 9 : 0)
+      if (localDictionary) {
+        const metadata = assetsForSearch.find(p => p.endsWith('/metadata.json'))
+        expect(metadata).toBeDefined()
+        const head = await page.request.head(url + metadata)
+        expect(head.status()).toBe(200)
+        expect(Number(head.headers()['content-length'])).toBeGreaterThan(0)
+      }
+      await page.goto(base + '/' + readQuery)
+      await edit(page)
+      await checkPublicApi(page, request, service)
+      expect([...paths].filter(p => p !== path && (!p.startsWith(path + '/') || p.startsWith(path + path + '/')))).toEqual([])
+      expect(paths.has(path + api + '/auth/me')).toBe(true)
+      for (const extension of ['.css', '.js', '.wasm']) {
+        expect([...assets].some(([name, status]) => name.endsWith(extension) && status === 200), extension).toBe(true)
+      }
+      expect([...assets].filter(([, status]) => status >= 400)).toEqual([])
+      expect(violations).toEqual([])
+    } finally {
+      await service.close()
     }
-    await button(settings, '検索する').click()
-    const results = page.getByRole('region', { name: '検索結果', exact: true })
-    await expect(results.locator('.reader-link strong').first()).toBeVisible({ timeout: 60_000 })
-    expect(paths.has(searchPath + '/books/' + book.key + '/revision')).toBe(true)
-    expect(paths.has(searchPath + '/books/' + book.key + '/snapshot')).toBe(!serverSearch)
-    expect(paths.has(searchPath)).toBe(serverSearch)
-    expect([...paths].filter(p => p.startsWith(searchPath + '/dictionary/'))).toHaveLength(localDictionary ? 9 : 0)
-    await page.goto(base + '/' + readQuery)
-    await edit(page)
-    await checkPublicApi(page, request, service)
-    expect([...paths].filter(p => p !== path && (!p.startsWith(path + '/') || p.startsWith(path + path + '/')))).toEqual([])
-    expect(paths.has(path + api + '/auth/me')).toBe(true)
-    for (const extension of ['.css', '.js', '.wasm']) {
-      expect([...assets].some(([name, status]) => name.endsWith(extension) && status === 200), extension).toBe(true)
-    }
-    expect([...assets].filter(([, status]) => status >= 400)).toEqual([])
-    expect(violations).toEqual([])
-  } finally {
-    await service.close()
-  }
-})
+  })
+}

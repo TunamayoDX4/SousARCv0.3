@@ -8,7 +8,7 @@ import { article, book, money, owner, register } from './editor-library.ts'
 import { startHarness } from './harness.ts'
 
 type Harness = Awaited<ReturnType<typeof startHarness>>
-const mount = '/sousarcv3'
+const mount = '/apps/Arc-1.2_~/sousarcv3'
 const mcp = '/api/v1/mcp'
 const issuer = '/.well-known/oauth-authorization-server' + mount
 const resource = '/.well-known/oauth-protected-resource' + mount
@@ -58,7 +58,7 @@ test('別ポートの HTTPS 前段で同居サイトと検出経路を分け、�
     const { url, base, contentUrl } = service
     expect(url).not.toBe(contentUrl)
     const otherSite = await attachProxy(proxy, service)
-    const outside = ['/', '/api/v1/auth/me', '/assets/app.js', '/oauth/authorize', mount + '0/',
+    const outside = ['/', '/apps/', '/apps/Arc-1.2_~/', '/api/v1/auth/me', '/assets/app.js', '/oauth/authorize', mount + '0/',
       '/.well-known/oauth-protected-resource', ...discovery.map(path => path + '/')]
     for (const path of outside) expect(await (await request.get(url + path)).text()).toBe('other site')
     const challenge = await request.post(base + mcp, { data: {}, maxRedirects: 0 })

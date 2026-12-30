@@ -1,8 +1,9 @@
 import { expect, type APIResponse } from '@playwright/test'
 import { imageNodeKey, seedImageDocument } from './document-resource-fixture.ts'
-import { book, owner, test } from './editor-library.ts'
+import { book, money, owner, test } from './editor-library.ts'
 
-const publicPath = '/sousarcv3'
+// The mount can itself contain the API prefix. Strip exactly one copy.
+const publicPath = '/api/v1/external'
 test.use({ publicPath, trace: 'off', screenshot: 'off', video: 'off' })
 
 async function json(response: APIResponse, status = 200) {
@@ -10,9 +11,31 @@ async function json(response: APIResponse, status = 200) {
   return response.json()
 }
 
+test('複数階層でもダウンロードの HEAD では文書を消費しない', async ({ library, page, request }) => {
+  const collection = library.base + '/api/v1/document-downloads'
+  const ticket = await json(await page.request.post(collection, {
+    headers: { Origin: library.url, 'X-SousARC-CSRF': '1' },
+    data: { key: money.key, format: 'ssdf' },
+  }))
+  const url = collection + '/' + ticket.id
+  expect((await request.head(url)).status()).toBe(401)
+  const head = await page.request.head(url)
+  expect(head.status()).toBe(200)
+  expect(await head.body()).toHaveLength(0)
+  const response = await page.request.get(url)
+  expect(response.status()).toBe(200)
+  expect(head.headers()['content-disposition']).toContain('.sarcpage')
+  expect(head.headers()['content-disposition']).toBe(response.headers()['content-disposition'])
+  expect(Number(head.headers()['content-length'])).toBe((await response.body()).length)
+  expect((await page.request.get(url)).status()).toBe(404)
+})
+
 test('指定パスで同じ文書と画像を REST と MCP から取得し、公開 Host と Origin を照合する', async ({ library, page, request }) => {
   const { base, url: origin } = library
-  const { bytes, saved: { entry, revision } } = await seedImageDocument(page, base)
+  const { image, bytes, saved: { entry, revision } } = await seedImageDocument(page, base)
+  const head = await page.request.head(base + '/api/v1/images/' + image.key)
+  expect(head.status()).toBe(200)
+  expect(Number(head.headers()['content-length'])).toBe(bytes.length)
   const admin = { Origin: origin, 'X-SousARC-CSRF': '1' }
   const { token } = await json(await page.request.post(base + '/api/v1/auth/api-tokens', {
     headers: admin,
