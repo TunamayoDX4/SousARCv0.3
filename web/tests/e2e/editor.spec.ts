@@ -306,7 +306,8 @@ test('別画面との並べ替え競合で最新順を読み直し、編集中�
     }
     expect(posts).toBe(1)
     await expect.poll(() => diagnostics.length).toBeGreaterThan(0)
-    expect(dialogs).toEqual([])
+    expect(diagnostics).not.toContain('unexpected')
+    expect(dialogs()).toBe(0)
     await expect(page.getByRole('alert')).toHaveCount(0)
     await expect(titleField(page)).toHaveValue('書きかけのタイトル')
     expect((await snapshot(page, book.key)).revision).toBe('0')

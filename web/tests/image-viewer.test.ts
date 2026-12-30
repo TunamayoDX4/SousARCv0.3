@@ -49,7 +49,7 @@ async function viewerFixture(t: TestContext, engine: BrowserType) {
   const path = '/image-viewer-fixture'
   const module = 'image-viewer-fixture'
   const server = await createServer({
-    root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, appType: 'custom', logLevel: 'error',
+    root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, appType: 'custom', logLevel: 'silent',
     server: { host: '127.0.0.1', port: 0, ws: false },
     plugins: [{
       name: 'image-viewer-fixture',
@@ -343,8 +343,8 @@ for (const engine of [firefox, chromium]) {
     await t.test('failed capture and a missed release cannot block the next press', async subtest => {
       const { page, trigger, dialog } = await mount()
       subtest.after(() => page.close())
-      const errors: Error[] = []
-      page.on('pageerror', error => errors.push(error))
+      let errors = 0
+      page.on('pageerror', () => { errors++ })
       await trigger.click()
       const stage = dialog.getByRole('region', { name: '画像の表示領域' })
       const original = stage.getByAltText(image.alt)
@@ -382,7 +382,7 @@ for (const engine of [firefox, chromium]) {
       await mouse.move(x - 30, y)
       await mouse.up()
       await expect.poll(() => original.boundingBox()).toEqual({ ...before, x: before.x - 30 })
-      assert.deepEqual(errors, [])
+      assert.equal(errors, 0)
     })
   })
 }

@@ -1,4 +1,5 @@
 import init, { loadDictionaryFromBytes, Tokenizer } from 'lindera-wasm'
+import { createWasmLoader } from '../wasmInput.ts'
 import { fetchSearch, readLimited } from './bookSearchHttp.ts'
 import type { SearchCapabilities } from './searchTypes.ts'
 
@@ -16,9 +17,10 @@ const dictionaryFiles = [
   'dict.words', 'matrix.mtx', 'char_def.bin', 'unk.bin',
 ] as const
 const dictionaryLimit = 64 * 1024 * 1024
+const load = createWasmLoader(init, new URL('../../node_modules/lindera-wasm/lindera_wasm_bg.wasm', import.meta.url))
 
 export async function loadAnalyzer({ name, fingerprint }: SearchDictionary, searchPath: string) {
-  await init()
+  await load()
   const path = `${searchPath}/dictionary/${fingerprint}`
   const accept = 'application/octet-stream'
   const metadataBytes = await readLimited(await fetchSearch(`${path}/metadata.json`, { accept }), 32 * 1024)

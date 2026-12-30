@@ -1,7 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { execFile } from 'node:child_process'
+import { verifyExternalApi } from '../childProcess.ts'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
 import { account, button } from './auth-helpers.ts'
 import { article, book, edit, header, money, owner, register } from './editor-library.ts'
 import { startHarness } from './harness.ts'
@@ -131,15 +130,10 @@ async function checkPublicApi(page: Page, request: APIRequestContext, service: H
   for (const wrong of [url + '/', url + '/other/', base + '0/']) {
     expect([400, 404]).toContain((await resolve(wrong + readQuery)).status())
   }
-  const { stdout } = await promisify(execFile)('cargo', [
-    'xtask', 'verify-external-api', '--public-url', base + '/', '--ca-cert', service.publicCa,
+  await verifyExternalApi(fileURLToPath(new URL('../../../', import.meta.url)), [
+    '--public-url', base + '/', '--ca-cert', service.publicCa,
     '--query', '受け取るもの',
-  ], {
-    cwd: fileURLToPath(new URL('../../../', import.meta.url)),
-    env: { ...process.env, SOUSARC_EXTERNAL_API_TOKEN: token },
-  })
-  expect(stdout).toContain('Public external API verification passed')
-  expect(stdout.includes(token)).toBe(false)
+  ], token)
 }
 
 for (const path of mounts) {

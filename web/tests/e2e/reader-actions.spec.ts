@@ -10,7 +10,7 @@ let server: ViteDevServer
 test.beforeAll(async () => {
   server = await createServer({
     root: fileURLToPath(new URL('../../', import.meta.url)), configFile: false, appType: 'custom',
-    server: { host: '127.0.0.1', port: 0 }, logLevel: 'error',
+    server: { host: '127.0.0.1', port: 0 }, logLevel: 'silent',
   })
   await server.listen()
 })

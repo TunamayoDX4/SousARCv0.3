@@ -133,6 +133,9 @@ test('reports API errors in Japanese and only dispatches deletion after a 204', 
       return true
     })
   }
+  response = Response.json({ error: 'private-image' }, { status: 500 })
+  await assert.rejects(deleteImage(image, signal), error => !JSON.stringify(error).includes('private-image')
+    && imageErrorMessage(error).includes('時間をおいて'))
   response = Response.json({ error: 'unauthenticated' }, { status: 401 })
   await assert.rejects(listImages('', undefined, signal), /ログイン/)
   response = Response.json({}, { status: 200 })

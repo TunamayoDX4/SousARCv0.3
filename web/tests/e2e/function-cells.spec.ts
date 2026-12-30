@@ -125,8 +125,8 @@ test('関数セルのやり直し後も元の式を開き、セル内の改行�
 })
 
 test('関数セルを別表の見出し名で参照し、下書き・保存・閲覧で式を復元する', async ({ page, library: _library }) => {
-  const errors: string[] = []
-  page.on('pageerror', error => errors.push(error.message))
+  let errors = 0
+  page.on('pageerror', () => { errors++ })
   const { people, old } = await setup(page)
   const editor = form(page)
   const cell = target(page)
@@ -206,7 +206,7 @@ test('関数セルを別表の見出し名で参照し、下書き・保存・�
   await expect(cell).toHaveJSProperty('textContent', '  "未実行の文字"  ')
   await button(editor, '取り消し').click()
   await expect(cell).toHaveText('未実行の文字')
-  expect(errors).toEqual([])
+  expect(errors).toBe(0)
 })
 
 test('関数セルは表示内容だけをコピーし、貼り付けや削除で式が消える場合は確認する', async ({ page, library }) => {

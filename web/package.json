@@ -4,17 +4,17 @@
   "version": "0.3.0",
   "type": "module",
   "scripts": {
-    "fido2:build": "wasm-pack build ../crates/webauthn --dev --target web --out-dir ../../web/fido2/generated -- --locked && tsc -p fido2/tsconfig.json && vite build fido2",
-    "fido2:serve": "cargo run --locked -p sousarc-webauthn --example preflight",
+    "fido2:build": "node scripts/build.mjs fido2",
+    "fido2:serve": "node fido2/serve.mjs",
     "fido2:lab": "npm run fido2:build && npm run fido2:serve",
-    "fido2:test": "npm run fido2:build && node --test fido2/test.browser.ts",
+    "fido2:test": "npm run fido2:build && node --test --test-reporter=./scripts/test-reporter.mjs fido2/test.browser.ts",
     "fido2:integration": "node tests/e2e/security-key-preview.ts",
     "build:wasm": "node scripts/build-wasm.mjs",
-    "build": "node src/editor/toolbarConfig.ts && npm run build:wasm && tsc --noEmit && vite build --config bookSearch.vite.config.ts",
-    "typecheck:test": "tsc -p tsconfig.test.json",
-    "test": "node --test tests/*.test.ts",
+    "build": "node scripts/build.mjs web",
+    "typecheck:test": "node scripts/build.mjs test",
+    "test": "node --test --test-reporter=./scripts/test-reporter.mjs tests/*.test.ts",
     "test:e2e": "playwright test",
-    "test:book-search-browser": "npm run build:wasm && node --test tests/book-search.browser.ts"
+    "test:book-search-browser": "npm run build:wasm && node --test --test-reporter=./scripts/test-reporter.mjs tests/book-search.browser.ts"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

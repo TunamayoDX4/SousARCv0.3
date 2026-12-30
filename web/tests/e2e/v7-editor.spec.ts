@@ -145,7 +145,6 @@ test('v7 の5要素を組み合わせた Page を保存し、読み検索と折�
     await setColor(page, boxed, '背景色', background)
     await expect(boxed.locator('span[data-text-color]')).toHaveCSS('color', 'rgb(51, 102, 204)')
     await expect(boxed.locator('span[data-background-color]')).toHaveCSS('background-color', 'rgb(255, 240, 170)')
-    await collapse.screenshot({ path: test.info().outputPath('editing.png') })
 
     await save(page, created.key)
     const stored = await snapshot(page, created.key)
@@ -187,7 +186,6 @@ test('v7 の5要素を組み合わせた Page を保存し、読み検索と折�
     await expect(colored).toHaveCSS('color', 'rgb(51, 102, 204)')
     await expect(highlighted).toContainText(baseText)
     await expect(highlighted).toHaveCSS('background-color', 'rgb(255, 240, 170)')
-    await collapseInReader.screenshot({ path: test.info().outputPath('reading.png') })
     const key = await destination.locator('..').getAttribute('data-anchor')
     expect(key).toMatch(/^[A-Za-z0-9_-]{11}$/)
     await collapseInReader.getByText(collapseTitle, { exact: true }).click()
@@ -378,7 +376,6 @@ test('幅360pxで色見本・HEX・標準色選択を同期し、適用と取消
   await expect(dialog.getByText('SousARC 文字見本')).toHaveCSS('color', 'rgb(51, 102, 204)')
   await expect(paragraph.locator('[data-text-color]')).toHaveCount(0)
   await expect(dialog).toBeInViewport({ ratio: 1 })
-  await dialog.screenshot({ path: test.info().outputPath('picker.png') })
   await native.fill('#663399')
   await expect(hex).toHaveValue('#663399')
   await page.keyboard.press('Escape')

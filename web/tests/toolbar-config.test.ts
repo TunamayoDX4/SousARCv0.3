@@ -79,14 +79,14 @@ test('rejects keytip collisions among siblings and accepts reuse at different le
   const group = { label: '項目', keys: ['p', '1'], commands: ['bold', 'italic'], commandKeys: { bold: ['P', '1'] } }
   const tab = { id: 'custom', label: '追加', keys: ['P', '1'], groups: [group] }
   assert.deepEqual(validateToolbarTabs([tab]).at(-1)?.groups?.[0].commandKeys, { bold: ['p', '1'] })
-  assert.throws(() => validateToolbarTabs([tab, { ...tab, id: 'other' }]), /Duplicate toolbar keytip "p"/)
+  assert.throws(() => validateToolbarTabs([tab, { ...tab, id: 'other' }]), /Duplicate toolbar keytip/)
   assert.throws(() => validateToolbarTabs([{ ...tab, groups: [group, { ...group, keys: ['1'] }] }]),
-    /Duplicate toolbar keytip "1"/)
+    /Duplicate toolbar keytip/)
   assert.throws(() => validateToolbarTabs([{ ...tab, groups: [{ ...group, commandKeys: { bold: ['P'], italic: ['p'] } }] }]),
-    /Duplicate toolbar keytip "p"/)
+    /Duplicate toolbar keytip/)
   assert.throws(() => validateToolbarTabs([{ ...tab, groups: [{ ...group, commands: ['bold', 'bold'] }] }]),
-    /Duplicate toolbar keytip for repeated command "bold"/)
-  assert.throws(() => validateToolbarTabs([{ ...tab, keys: ['p', 'P'] }]), /Duplicate toolbar keytip "p"/)
+    /Duplicate toolbar keytip for repeated command/)
+  assert.throws(() => validateToolbarTabs([{ ...tab, keys: ['p', 'P'] }]), /Duplicate toolbar keytip/)
 })
 
 test('validates keytip tokens and rejects leaves for unlisted commands', () => {
@@ -106,7 +106,7 @@ test('the operations group uses the same command IDs and order as tabs', () => {
   assert.deepEqual(validateToolbarConfig({ ...rawToolbarConfig, operations }), { tabs: toolbarTabs, operations })
   assert.throws(
     () => validateToolbarConfig({ ...rawToolbarConfig, operations: { ...operations, commands: ['unknown'] } }),
-    /Unknown toolbar command "unknown" in operations/,
+    /Unknown toolbar command in operations/,
   )
   assert.deepEqual(validateToolbarConfig(rawToolbarConfig.tabs), { tabs: toolbarTabs, operations: { label: '操作', commands: [] } })
   assert.deepEqual(validateToolbarConfig({ tabs: toolbarTabs, operations }), { tabs: toolbarTabs, operations })
@@ -130,19 +130,19 @@ test('validates group labels and commands', () => {
   const custom = { id: 'custom', label: '追加' }
   assert.throws(
     () => validateToolbarTabs([{ ...custom, groups: { label: '強調', commands: ['bold'] } }]),
-    /Invalid groups in tab "custom"/,
+    /Invalid groups in tab\[0\]/,
   )
   assert.throws(
     () => validateToolbarTabs([{ ...custom, groups: [{ label: ' ', commands: ['bold'] }] }]),
-    /Invalid group label in tab "custom"/,
+    /Invalid group label in tab\[0\]/,
   )
   assert.throws(
     () => validateToolbarTabs([{ ...custom, groups: [{ label: '強調', commands: 'bold' }] }]),
-    /Invalid commands in tab "custom", group "強調"/,
+    /Invalid commands in tab\[0\], group\[0\]/,
   )
   assert.throws(
     () => validateToolbarTabs([{ ...custom, groups: [{ label: '強調', commands: ['bold', 'constructor'] }] }]),
-    /Unknown toolbar command "constructor" in tab "custom", group "強調"/,
+    /Unknown toolbar command in tab\[0\], group\[0\]/,
   )
 })
 
@@ -167,17 +167,17 @@ test('rejects an unknown command ID, including inherited object property names',
   for (const unknown of ['unsupported-command', 'constructor']) {
     assert.throws(
       () => validateToolbarTabs([{ id: 'custom', label: '追加', commands: [unknown] }]),
-      /Unknown toolbar command .* in tab "custom"/,
+      /Unknown toolbar command in tab\[0\]/,
     )
   }
 })
 
 test('rejects duplicate tab IDs and unsupported conditions', () => {
   const custom = { id: 'basic', label: '追加', commands: [] }
-  assert.throws(() => validateToolbarTabs([...rawToolbarConfig.tabs, custom]), /Duplicate toolbar tab ID "basic"/)
+  assert.throws(() => validateToolbarTabs([...rawToolbarConfig.tabs, custom]), /Duplicate toolbar tab ID at index/)
   assert.throws(
     () => validateToolbarTabs([{ ...custom, when: 'selection' }]),
-    /Invalid condition for toolbar tab "basic"/,
+    /Invalid condition for toolbar tab\[0\]/,
   )
 })
 

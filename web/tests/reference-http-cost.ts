@@ -1,4 +1,5 @@
 // Standalone measurement with a disposable server pair. See doc/implement/reference-cost.md.
+import './standaloneDiagnostics.ts'
 import { chromium, request, type APIResponse } from '@playwright/test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -34,7 +35,7 @@ function destination(keys: string[], copies: number): EditableBody {
 }
 
 async function checked(response: APIResponse, status = 200) {
-  assert.equal(response.status(), status, new URL(response.url()).pathname + ' returned ' + response.status())
+  assert.equal(response.status(), status, 'test.measurement.http_status')
   return response
 }
 

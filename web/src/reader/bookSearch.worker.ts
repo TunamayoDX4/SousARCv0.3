@@ -1,3 +1,5 @@
+import '../browserDiagnostics.ts'
+import { createWasmLoader } from '../wasmInput.ts'
 import init, { BookSearchSnapshot } from '../generated/sousarc_ssdf.js'
 import { apiPath } from '../publicPath.ts'
 import { ReaderHttpError } from './api.ts'
@@ -19,6 +21,7 @@ interface Revision {
 }
 
 const snapshotByteLimit = 8 * 1024 * 1024
+const load = createWasmLoader(init, new URL('../generated/sousarc_ssdf_bg.wasm', import.meta.url))
 const snapshotDocumentLimit = 2_048
 
 type LinderaAnalyzer = Awaited<ReturnType<typeof loadAnalyzer>>
@@ -56,7 +59,7 @@ async function search({ publicPath, book, workshop, json }: BookSearchRequest): 
     const response = await fetchSearch(`${path}/snapshot`)
     expectJson(response)
     const bytes = await readLimited(response, snapshotByteLimit)
-    await init()
+    await load()
     snapshot = new BookSearchSnapshot(bytes)
     if (snapshot.revision !== revision || snapshot.document_count > snapshotDocumentLimit) {
       throw new Error('Search snapshot is stale or exceeds local limits')
@@ -99,5 +102,9 @@ self.onmessage = async ({ data }: MessageEvent<BookSearchRequest>) => {
       reply = { fallback: true }
     }
   }
-  self.postMessage(reply)
+  try {
+    self.postMessage(reply)
+  } catch {
+    self.postMessage({ fallback: true })
+  }
 }

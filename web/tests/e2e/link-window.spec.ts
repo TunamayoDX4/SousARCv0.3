@@ -33,7 +33,7 @@ const test = base.extend({
 
 test.use({ ignoreHTTPSErrors: true, trace: 'off', screenshot: 'off', video: 'off' })
 
-test('検索の中断と再試行、見出しの再確認、狭幅でのリンク挿入と取り消し', async ({ page }, info) => {
+test('検索の中断と再試行、見出しの再確認、狭幅でのリンク挿入と取り消し', async ({ page }) => {
   const editor = form(page)
   const body = editor.getByRole('textbox', { name: '本文', exact: true })
   const paragraph = body.locator('p').first()
@@ -47,7 +47,6 @@ test('検索の中断と再試行、見出しの再確認、狭幅でのリン�
   await expect(dialog).toHaveAttribute('aria-modal', 'true')
   const candidate = dialog.getByRole('button', { name: /スプライトの通貨/ })
   await expect(candidate).toBeVisible()
-  await dialog.screenshot({ path: info.outputPath('browse.png') })
   const searchPosition = (await search.boundingBox())?.y
   await page.route('**/api/v1/search', route => route.fulfill({ status: 503 }), { times: 1 })
   await search.fill('交換札')
@@ -66,12 +65,10 @@ test('検索の中断と再試行、見出しの再確認、狭幅でのリン�
     await search.fill('交換札')
     await expect(candidate).toBeVisible()
   } finally { slow.resolve() }
-  await dialog.screenshot({ path: info.outputPath('search.png') })
   expect((await search.boundingBox())?.y).toBe(searchPosition)
   await candidate.click()
   const heading = dialog.getByRole('treeitem', { name: /交換札の仕組み/ })
   await expect(heading).toBeVisible()
-  await dialog.screenshot({ path: info.outputPath('outline.png') })
 
   // A visible heading can disappear between opening the outline and choosing it.
   await page.route('**/api/v1/documents/' + money.key, route => route.fulfill({ status: 204 }), { times: 1 })

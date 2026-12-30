@@ -1,6 +1,6 @@
 import type { Entry, Hit } from './types.ts'
 import type { RelationWeights, SearchCapabilities, SearchInput } from './searchTypes.ts'
-import { parseSearchExpression } from './searchExpression.ts'
+import { parseSearchExpression, SearchInputError } from './searchExpression.ts'
 
 export const methodNames = {
   exact: '完全一致', prefix: '前方一致', partial: '部分一致', regex: '正規表現', distance: '編集距離',
@@ -72,17 +72,21 @@ export function scopedSettings(settings: SearchSettings, available: SearchCapabi
   }
 }
 
+export function searchProblem(error: unknown) {
+  return error instanceof SearchInputError ? error.message : '検索条件を確認して再試行してください。'
+}
+
 export function searchInput(search: Search & { settings: SearchSettings }): SearchInput {
   const { methods, kinds, fields, preprocess, sort, explain, boolean } = search.settings
-  if (!search.query.trim()) throw new Error('検索語を入力してください。')
+  if (!search.query.trim()) throw new SearchInputError('検索語を入力してください。')
   if (search.context?.weights && !Object.values(search.context.weights).every(weight => Number.isInteger(weight) && weight >= 0 && weight <= 10)) {
-    throw new Error('関係の重みは0から10までの整数で指定してください。')
+    throw new SearchInputError('関係の重みは0から10までの整数で指定してください。')
   }
   const weights = Object.values(methods)
-  if (!weights.every(weight => Number.isFinite(weight) && weight >= 0 && weight <= 100)) throw new Error('方式の重みは0から100までの数値で指定してください。')
-  if (!weights.some(weight => weight > 0)) throw new Error('検索方式を選び、重みを0より大きくしてください。')
-  if (!kinds.length || !fields.length) throw new Error('文書の種類と検索フィールドをそれぞれ選んでください。')
-  if (!preprocess) throw new Error('利用できる前処理がありません。')
+  if (!weights.every(weight => Number.isFinite(weight) && weight >= 0 && weight <= 100)) throw new SearchInputError('方式の重みは0から100までの数値で指定してください。')
+  if (!weights.some(weight => weight > 0)) throw new SearchInputError('検索方式を選び、重みを0より大きくしてください。')
+  if (!kinds.length || !fields.length) throw new SearchInputError('文書の種類と検索フィールドをそれぞれ選んでください。')
+  if (!preprocess) throw new SearchInputError('利用できる前処理がありません。')
   return {
     ...(boolean ? { condition: parseSearchExpression(search.query) } : { query: search.query.trim() }),
     ...(search.workshop && { workshop: search.workshop }), ...(search.book && { book: search.book }),

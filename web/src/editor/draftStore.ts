@@ -39,7 +39,7 @@ function database(): Promise<IDBDatabase> {
       const drafts = db.createObjectStore('drafts', { keyPath: ['owner', 'browserTab', 'sessionId'] })
       drafts.createIndex('target', ['owner', 'targetKey'])
     }
-    request.onerror = () => reject(request.error)
+    request.onerror = () => reject(new Error('下書きの読み書きに失敗しました。'))
     request.onsuccess = () => {
       const db = request.result
       function disconnected() {
@@ -74,7 +74,7 @@ function tabIdentity(): string {
 function result<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
+    request.onerror = () => reject(new Error('下書きの読み書きに失敗しました。'))
   })
 }
 
@@ -84,7 +84,7 @@ async function transaction<T>(db: IDBDatabase, mode: IDBTransactionMode, work: W
   const tx = db.transaction(['accounts', 'drafts'], mode)
   const committed = new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve()
-    tx.onabort = () => reject(tx.error ?? new DOMException('下書きの処理を中断しました。', 'AbortError'))
+    tx.onabort = () => reject(new DOMException('下書きの処理を中断しました。', 'AbortError'))
   })
   try {
     const [value] = await Promise.all([work(tx.objectStore('accounts'), tx.objectStore('drafts')), committed])

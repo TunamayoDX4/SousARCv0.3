@@ -68,7 +68,8 @@ test('separates failed local validation, rejected writes and interrupted respons
   const command = { mode: 'update', key: entry.key, payload: { request_id: 'a', base_revision: '3', title: 'b' } } as const
   const invalid = createEditorApi(async () => receipt, async () => { throw new Error('empty heading') },
     async () => assert.fail('invalid input must not send an HTTP request'))
-  await assert.rejects(invalid.write(command, signal), EditorInputError)
+  await assert.rejects(invalid.write(command, signal), error =>
+    error instanceof EditorInputError && !error.message.includes('empty heading') && error.message.includes('再試行'))
   const rejected = createEditorApi(async () => receipt, async () => wire, async () => new Response(null, { status: 409 }))
   await assert.rejects(rejected.write(command, signal), { status: 409 })
   const nonbinary = createEditorApi(async () => assert.fail(), async () => wire, async () => new Response('unexpected'))

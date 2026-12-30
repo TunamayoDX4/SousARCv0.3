@@ -7,7 +7,7 @@ let server: ViteDevServer
 test.beforeAll(async () => {
   server = await createServer({
     root: fileURLToPath(new URL('../../', import.meta.url)), configFile: false,
-    server: { host: '127.0.0.1', port: 0, hmr: false }, appType: 'custom', logLevel: 'error',
+    server: { host: '127.0.0.1', port: 0, hmr: false }, appType: 'custom', logLevel: 'silent',
   })
   await server.listen()
 })
@@ -95,8 +95,8 @@ test('the lower margin belongs to the block above the pointer when two blocks sh
 })
 
 test('margins of empty and code-only lists without a sibling paragraph preserve the exact text range', async ({ page }) => {
-  const errors: string[] = []
-  page.on('pageerror', error => errors.push(error.message))
+  let errors = 0
+  page.on('pageerror', () => { errors++ })
   for (const [name, ...selectors] of [['blocks', 'ul:empty', 'ol:empty'], ['nested', 'ul']]) {
     await fixture(page, name)
     await page.locator('h1').click()
@@ -110,7 +110,7 @@ test('margins of empty and code-only lists without a sibling paragraph preserve 
       }
     }
   }
-  expect(errors).toEqual([])
+  expect(errors).toBe(0)
 })
 
 test('right and lower margins of filled lists place the caret at their own paragraph end', async ({ page }) => {

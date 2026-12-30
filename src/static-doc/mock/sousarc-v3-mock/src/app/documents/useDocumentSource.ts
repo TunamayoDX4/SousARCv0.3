@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { sourceProblem } from './json.ts'
 import { workshopAssetUrls } from './assets.ts'
 import { loadDocument } from './document.ts'
 import type { DocumentBody } from './types.ts'
@@ -28,7 +29,7 @@ export function useDocumentSource(path: string, revision = 0) {
           source: {
             status: 'error',
             document: previous.source.document,
-            message: cause instanceof Error ? cause.message : '再試行してください。',
+            message: sourceProblem(cause),
           },
         }))
       })

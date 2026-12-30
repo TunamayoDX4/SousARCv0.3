@@ -42,7 +42,7 @@ for (const schema_version of [11, 12]) test(`v${schema_version} shared reference
   skip: existsSync(chromium.executablePath()) ? false : 'Playwright Chromium is not installed',
 }, async t => {
   const server = await createServer({
-    root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, appType: 'custom', logLevel: 'error',
+    root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, appType: 'custom', logLevel: 'silent',
     // This virtual entry runs for both schema versions alongside other reader fixtures.
     cacheDir: 'node_modules/.vite-reference-view',
     server: { host: '127.0.0.1', port: 0, ws: false },
@@ -96,7 +96,9 @@ for (const schema_version of [11, 12]) test(`v${schema_version} shared reference
   const browser = await chromium.launch({ executablePath: chromium.executablePath() })
   t.after(() => browser.close())
   const page = await browser.newPage()
-  page.on('pageerror', error => t.diagnostic(String(error)))
+  let pageErrors = 0
+  page.on('pageerror', () => { pageErrors++ })
+  t.after(() => assert.equal(pageErrors, 0))
   await page.goto(server.resolvedUrls!.local[0])
   const report = page.locator('body')
   const reply = async (key: string, attempt: number, data: unknown) => {

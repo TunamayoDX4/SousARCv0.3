@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { sourceProblem } from './json.ts'
 import { workshopAssetUrls } from './assets.ts'
 import { loadWorkshop } from './loadWorkshop.ts'
 import { createDocumentIndex } from './targets.ts'
@@ -26,7 +27,7 @@ export function useWorkshopSource() {
       })
       .catch((cause: unknown) => {
         if (!active) return
-        setError(cause instanceof Error ? cause.message : '再試行してください。')
+        setError(sourceProblem(cause))
         setIsLoading(false)
       })
     return () => {

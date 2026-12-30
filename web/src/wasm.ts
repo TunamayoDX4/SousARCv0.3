@@ -2,7 +2,8 @@ import type { DocumentBody, EditableBody } from './reader/types.ts'
 import type { Evaluation } from './functions/values.ts'
 import type { AnyReferenceNode, RangeTarget } from './references/types.ts'
 import init, { range_basis, ReferenceSession, analyze_overview, decode as decodeWasm, encode_write, evaluate_functions, preview_function, summary_units, validate_draft_body } from './generated/sousarc_ssdf.js'
-import { overviewProblem, summaryProblem } from './descriptions.ts'
+import { DescriptionInputError, overviewProblem, summaryProblem } from './descriptions.ts'
+import { createWasmLoader } from './wasmInput.ts'
 
 export interface OverviewAnalysis {
   html: string
@@ -11,14 +12,7 @@ export interface OverviewAnalysis {
   units: number
 }
 
-let loading: ReturnType<typeof init> | undefined
-function load() {
-  loading ??= init().catch((error) => {
-    loading = undefined
-    throw error
-  })
-  return loading
-}
+const load = createWasmLoader(init, new URL('./generated/sousarc_ssdf_bg.wasm', import.meta.url))
 
 export async function decode(kind: string, bytes: Uint8Array) {
   await load()
@@ -51,12 +45,12 @@ export async function encodeWrite(kind: 'create' | 'update' | 'reorder' | 'moveP
   if (value && typeof value === 'object') {
     if ('short_summary' in value && typeof value.short_summary === 'string' && value.short_summary) {
       const error = summaryProblem(value.short_summary, summary_units(value.short_summary))
-      if (error) throw new Error(error)
+      if (error) throw new DescriptionInputError(error)
     }
     if ('overview_markdown' in value && typeof value.overview_markdown === 'string' && value.overview_markdown) {
       const overview: OverviewAnalysis = analyze_overview(value.overview_markdown)
       const error = overviewProblem(overview.units)
-      if (error) throw new Error(error)
+      if (error) throw new DescriptionInputError(error)
     }
   }
   return encode_write(kind, value)

@@ -32,7 +32,7 @@ async function heights(page: Page) {
   })
 }
 
-test('hover crosses the balloon bridge and list without changing the layout or unread count', async ({ page }, testInfo) => {
+test('hover crosses the balloon bridge and list without changing the layout or unread count', async ({ page }) => {
   await ready(page)
   const headerBefore = await page.locator('#root > header').boundingBox()
   const workspaceBefore = await page.locator('.app-workspace').boundingBox()
@@ -50,7 +50,6 @@ test('hover crosses the balloon bridge and list without changing the layout or u
   await expect(trigger(page)).toHaveAccessibleName('通知、未読8件')
   expect(await page.locator('#root > header').boundingBox()).toEqual(headerBefore)
   expect(await page.locator('.app-workspace').boundingBox()).toEqual(workspaceBefore)
-  await page.screenshot({ path: testInfo.outputPath('notifications-desktop.png') })
   await page.getByRole('textbox', { name: '検索語', exact: true }).hover()
   await expect(panel(page)).toBeHidden()
   await expect(trigger(page)).toHaveAttribute('aria-expanded', 'false')
@@ -113,7 +112,7 @@ test('opening all notifications hides the badge and keeps the read notifications
   await expect(panel(page)).toBeVisible()
 })
 
-test('the list caps at six rows or 80 percent below the header, resizes and scrolls inside the viewport', async ({ page }, testInfo) => {
+test('the list caps at six rows or 80 percent below the header, resizes and scrolls inside the viewport', async ({ page }) => {
   await ready(page)
   await trigger(page).click()
   await expect.poll(async () => {
@@ -143,7 +142,6 @@ test('the list caps at six rows or 80 percent below the header, resizes and scro
   await page.mouse.wheel(0, 2000)
   await expect(panel(page).getByRole('link').last()).toBeInViewport({ ratio: 1 })
   expect(await panel(page).evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
-  await page.screenshot({ path: testInfo.outputPath('notifications-narrow.png') })
 
   // Recalculate against the real header height, rather than a hard-coded header constant.
   await page.locator('#root > header').evaluate((element) => { (element as HTMLElement).style.minHeight = '110px' })

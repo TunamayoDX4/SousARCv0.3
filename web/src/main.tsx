@@ -1,3 +1,4 @@
+import { rootDiagnostics } from './browserDiagnostics.ts'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { currentContextMenu } from './reader/ContextMenu'
@@ -23,4 +24,4 @@ if (import.meta.env.DEV) {
   }
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!, rootDiagnostics).render(<App />)

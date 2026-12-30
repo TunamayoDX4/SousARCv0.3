@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { WindowWidget } from '../widgets/WindowWidget'
-import { fieldNames, kindNames, methodNames, preprocessNames, relationDefaults, relationNames, scopedSettings, searchInput,
+import { fieldNames, kindNames, methodNames, searchProblem, preprocessNames, relationDefaults, relationNames, scopedSettings, searchInput,
   type Search, type SearchDraft, type SearchSettings } from './searchSettings.ts'
 import { SearchAnchor } from './SearchAnchor'
 import { owningBook } from './documentMenu.ts'
@@ -40,7 +40,7 @@ export function SearchForm({ draft, workshop, workshops, tree, book, ready, chan
   let issue = ''
   if (!scopeReady && ready) issue = '利用できる検索範囲を選んでください。'
   else if (draft.query.trim() && available) {
-    try { searchInput(candidate) } catch (error) { issue = (error as Error).message }
+    try { searchInput(candidate) } catch (error) { issue = searchProblem(error) }
   }
   function update(changes: Partial<SearchSettings>) {
     change({ ...draft, settings: { ...draft.settings, ...changes } })

@@ -25,8 +25,9 @@ export class ImageLibraryError extends Error {
   readonly code: string
 
   constructor(code: string) {
-    super(Object.hasOwn(errorMessages, code) ? errorMessages[code] : errorMessages.unavailable)
-    this.code = code
+    const reason = Object.hasOwn(errorMessages, code) ? code : 'unavailable'
+    super(errorMessages[reason])
+    this.code = reason
   }
 }
 

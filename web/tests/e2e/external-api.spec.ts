@@ -1,8 +1,7 @@
 import { expect, type APIRequestContext, type APIResponse, type Page } from '@playwright/test'
-import { execFile } from 'node:child_process'
+import { verifyExternalApi } from '../childProcess.ts'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
 import type { LibraryCommand, LibraryResult } from '../../src/reader/libraryApi.ts'
 import type { DocumentDescriptions, DocumentHeader, EditableBody, Entry, Hit, SaveReceipt, TableCell } from '../../src/reader/types.ts'
 import { account, button, chooseAccountAction, heading, userMenuButton, userOptions } from './auth-helpers.ts'
@@ -147,15 +146,10 @@ test('書き込み専用の対象解決と公開HTTPS検証CLI', async ({ page, 
   expect(updated.revision).not.toBe(parent.revision)
 
   const pat = await issue(page, library.url, 'cli-verification', bookTarget, true)
-  const { stdout } = await promisify(execFile)('cargo', [
-    'xtask', 'verify-external-api', '--origin', library.url, '--ca-cert', library.publicCa,
+  await verifyExternalApi(fileURLToPath(new URL('../../../', import.meta.url)), [
+    '--origin', library.url, '--ca-cert', library.publicCa,
     '--query', cellText, '--parent-handle', parent.handle,
-  ], {
-    cwd: fileURLToPath(new URL('../../../', import.meta.url)),
-    env: { ...process.env, SOUSARC_EXTERNAL_API_TOKEN: pat.token },
-  })
-  expect(stdout).toContain('Public external API verification passed')
-  expect(stdout.includes(pat.token)).toBe(false)
+  ], pat.token)
 })
 
 function expectStatus(response: APIResponse, status: number) {

@@ -46,7 +46,7 @@ let server: ViteDevServer
 test.use({ browserName: 'chromium', viewport: { width: 600, height: 800 } })
 test.beforeAll(async () => {
   server = await createServer({
-    root: fileURLToPath(new URL('../../', import.meta.url)), configFile: false, appType: 'custom', logLevel: 'error',
+    root: fileURLToPath(new URL('../../', import.meta.url)), configFile: false, appType: 'custom', logLevel: 'silent',
     cacheDir: 'node_modules/.vite-reference-picker',
     server: { host: '127.0.0.1', port: 0, ws: false },
     plugins: [{

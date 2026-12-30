@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { readFile, readdir } from 'node:fs/promises'
-import { execFileSync } from 'node:child_process'
+import { childOutput } from '../childProcess.ts'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { startHarness } from './harness.ts'
@@ -39,8 +39,7 @@ async function emailToken(dir: string, flow: string) {
     for (const name of await readdir(dir)) {
       if (!name.endsWith('.eml')) continue
       const mail = await readFile(join(dir, name))
-      const message = execFileSync(
-        'python3',
+      const message = childOutput('mail', 'python3',
         [
           '-c',
           `import sys,email,email.policy
@@ -48,7 +47,7 @@ m=email.message_from_binary_file(sys.stdin.buffer,policy=email.policy.default)
 for p in m.walk():
  if p.get_content_type() in ('text/html','text/plain'): print(p.get_content())`,
         ],
-        { input: mail, encoding: 'utf8' },
+        { input: mail },
       )
       if (message.includes(flow)) {
         const m = /email_token=([A-Za-z0-9_-]{43})/.exec(message)

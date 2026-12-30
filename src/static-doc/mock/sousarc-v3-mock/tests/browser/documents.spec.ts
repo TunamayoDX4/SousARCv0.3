@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test'
 import { book, workshop, settings, life, culture, mockJson } from './helpers.ts'
 
-test('opens all seven documents and renders basic elements in the viewer tab', async ({ page }, testInfo) => {
-  const errors: string[] = []
+test('opens all seven documents and renders basic elements in the viewer tab', async ({ page }) => {
+  let errors = 0
   const bodyRequests: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
-  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
-  page.on('response', (response) => { if (response.status() >= 400) errors.push(response.url()) })
+  page.on('pageerror', () => { errors++ })
+  page.on('console', (message) => { if (message.type() === 'error') errors++ })
+  page.on('response', (response) => { if (response.status() >= 400) errors++ })
   page.on('request', (request) => {
     if (request.resourceType() === 'fetch' && request.url().includes('/documents/')) bodyRequests.push(request.url())
   })
@@ -21,7 +21,6 @@ test('opens all seven documents and renders basic elements in the viewer tab', a
   await expect(body.locator('ol')).toBeVisible()
   await expect(body.locator('blockquote')).toBeVisible()
   await expect(body.locator('table thead th')).toHaveCount(3)
-  await page.screenshot({ path: testInfo.outputPath('sprite-settings.png') })
 
   for (const title of ['スプライトの生態', 'スプライトの子育て', 'スプライトの文化', 'スプライトの教育', 'スプライトの技術', 'スプライトの通貨']) {
     const open = page.getByRole('button', { name: `${title}を開く`, exact: true })
@@ -34,7 +33,7 @@ test('opens all seven documents and renders basic elements in the viewer tab', a
   await expect(page.getByRole('button', { name: '新しいタブ' })).toBeDisabled()
   await expect(page.locator('main').getByRole('tab')).toHaveCount(2)
   await expect(page.locator('.doc-count.book')).toHaveText('2/7(8)')
-  expect(errors).toEqual([])
+  expect(errors).toBe(0)
 })
 
 test('keyboard opening and tree disclosure remain independent and keep focus', async ({ page }) => {
@@ -89,7 +88,7 @@ test('failed body fetches show their source and can be retried', async ({ page }
     return fail ? route.fulfill({ status: 503 }) : route.fulfill({ json: settings })
   })
   await page.goto('/')
-  await expect(page.locator('main').getByRole('alert')).toContainText('sprite-settings.json')
+  await expect(page.locator('main').getByRole('alert')).toContainText('document')
   await expect(page.locator('main').getByRole('alert')).toContainText('HTTP 503')
   fail = false
   await page.getByRole('button', { name: '本文を再試行' }).click()
@@ -160,10 +159,11 @@ test('literal markup is displayed as text and unsupported body nodes are reporte
   invalid = true
   await page.getByRole('button', { name: '文書を再読み込み', exact: true }).click()
   await expect(page.locator('main').getByRole('alert')).toContainText('children[0].type')
-  await expect(page.locator('main').getByRole('alert')).toContainText('unknown')
+  await expect(page.locator('main').getByRole('alert')).toContainText('対応していません')
+  expect((await page.locator('main').getByRole('alert').innerText()).includes('unknown')).toBe(false)
 })
 
-test('document scrolling and wide tables stay inside the main pane without restyling the navigation', async ({ page }, testInfo) => {
+test('document scrolling and wide tables stay inside the main pane without restyling the navigation', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 640 })
   await page.goto('/')
   await expect(page.getByRole('tabpanel', { name: 'Tab0 ビューア', exact: true }).getByRole('heading', { level: 1 })).toHaveText('スプライトの設定')
@@ -185,7 +185,6 @@ test('document scrolling and wide tables stay inside the main pane without resty
   await expect(page.locator('#side-chat')).toHaveText('Chat')
   await expect(page.locator('main .tab-selector')).toBeInViewport()
   await expect(page.locator('#root > footer')).toBeInViewport()
-  await page.screenshot({ path: testInfo.outputPath('wide-table.png') })
 })
 
 test('reload rejects duplicate identities hidden in a collapsed branch and keeps the previous source', async ({ page }) => {
@@ -204,8 +203,11 @@ test('reload rejects duplicate identities hidden in a collapsed branch and keeps
   await page.getByRole('button', { name: '文書を再読み込み', exact: true }).click()
   const error = page.locator('#doc-nav').getByRole('alert')
   await expect(error).toContainText('生成キー')
-  await expect(error).toContainText('books/sprite-ideas.json.child_pages[1].child_pages[2]: page_uuid')
-  await expect(error).toContainText('books/sprite-ideas.json.child_pages[0].child_pages[0]: page_uuid')
+  await expect(error).toContainText('books[0].child_pages[1].child_pages[2]: page_uuid')
+  await expect(error).toContainText('books[0].child_pages[0].child_pages[0]: page_uuid')
+  const message = await error.innerText()
+  expect(message.includes(invalid.child_pages[0].child_pages[0].page_uuid)).toBe(false)
+  expect(message.includes('sprite-ideas.json')).toBe(false)
   await expect(viewer.getByRole('heading', { level: 1 })).toHaveText('スプライトの文化')
   duplicate = false
   await page.getByRole('button', { name: '文書を再読み込み', exact: true }).click()

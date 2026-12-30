@@ -1,3 +1,5 @@
+export class DescriptionInputError extends Error {}
+
 export interface DescriptionInput {
   short_summary: string
   overview_markdown: string

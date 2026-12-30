@@ -1,4 +1,5 @@
 // Run after build:wasm with the native example's --web output on stdin.
+import './standaloneDiagnostics.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { decode, initSync, ReferenceSession } from '../src/generated/sousarc_ssdf.js'

@@ -162,7 +162,9 @@ function ExportOptions({ target, editors, close, notice, entries }: Props & { en
         診断があるため出力を中止しました。
         <ul>{diagnostics.map(({ key, node_handle, issue }, index) =>
           <li key={index}>
-            {selected.find(row => row.key === key)?.title ?? key} ・ ノード {node_handle} ・ {issueLabels.get(issue)}（{issue}）
+            {selected.find(row => row.key === key)?.title ?? key} ・ ノード {node_handle} ・ {
+              issueLabels.has(issue) ? issueLabels.get(issue) + '（' + issue + '）' : '文書の内容を確認してください。'
+            }
           </li>)}</ul>
       </div>}
     </div>

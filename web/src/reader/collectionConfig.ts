@@ -19,7 +19,7 @@ function readOptions<T extends string>(value: unknown, options: readonly T[], la
   const selected = new Set<T>()
   for (const entry of value) {
     const option = options.find(item => item === entry)
-    if (!option || selected.has(option)) throw new Error(`Invalid collection ${label} value: ${String(entry)}`)
+    if (!option || selected.has(option)) throw new Error(`Invalid collection ${label} value`)
     selected.add(option)
   }
   return [...selected]

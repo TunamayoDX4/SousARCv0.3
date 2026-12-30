@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { toolEnv } from './childProcess.ts'
 import { createReadStream } from 'node:fs'
 import { copyFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -66,11 +67,15 @@ ${dictDir ? `sousarc-lindera = { path = ${JSON.stringify(lindera)} }\n[features]
   ], {
     encoding: 'utf8',
     input: JSON.stringify({ requests: inputs, documents }),
-    env: { ...process.env, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? resolve(web, '../target') },
+    env: { ...toolEnv(), CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? resolve(web, '../target') },
   })
-  assert.ifError(native.error)
-  assert.equal(native.status, 0, native.stderr)
-  return JSON.parse(native.stdout)
+  assert.equal(native.error === undefined, true)
+  assert.equal(native.status, 0)
+  try {
+    return JSON.parse(native.stdout)
+  } catch {
+    throw new Error('test.search.invalid_result')
+  }
 }
 
 test('production module Worker matches native search and discards invalid local results', async t => {
@@ -83,7 +88,7 @@ test('production module Worker matches native search and discards invalid local 
   await build({
     root: web,
     configFile: join(web, 'bookSearch.vite.config.ts'),
-    logLevel: 'warn',
+    logLevel: 'silent',
     build: { outDir, emptyOutDir: true, rollupOptions: { input: join(web, 'tests/book-search-page.html') } },
   })
 

@@ -28,7 +28,7 @@ test('formula dialog insertion and picker state', {
 }, async t => {
   const entry = 'formula-picker-fixture'
   const bundle = await build({
-    root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, logLevel: 'error',
+    root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, logLevel: 'silent',
     define: { 'process.env.NODE_ENV': '"production"' },
     build: { write: false, lib: { entry, name: 'Picker', formats: ['iife'] } },
     plugins: [{
@@ -100,7 +100,9 @@ test('formula dialog insertion and picker state', {
   const browser = await chromium.launch({ executablePath: chromium.executablePath() })
   t.after(() => browser.close())
   const page = await browser.newPage()
-  page.on('pageerror', error => t.diagnostic(error.message))
+  let pageErrors = 0
+  page.on('pageerror', () => { pageErrors++ })
+  t.after(() => assert.equal(pageErrors, 0))
   t.beforeEach(async () => {
     await page.goto('about:blank')
     await page.setContent('<main></main>')

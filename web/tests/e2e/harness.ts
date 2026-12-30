@@ -1,4 +1,5 @@
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { childOutput } from '../childProcess.ts'
 import { once } from 'node:events'
 import {
   constants,
@@ -69,7 +70,7 @@ export async function prepareHarnessRoot(
     const from = resolve(source, artifact)
     // Check ancestors as well as the entries walked by cp.
     if (await realpath(from) !== from)
-      throw Error('配備物にはシンボリックリンクを使用できません: ' + from)
+      throw Error('配備物にはシンボリックリンクを使用できません。')
     await cp(from, join(root, artifact), {
       recursive: artifact === frontend,
       force: false,
@@ -78,7 +79,7 @@ export async function prepareHarnessRoot(
       filter: async (path) => {
         const meta = await lstat(path)
         if (!meta.isDirectory() && !(meta.isFile() && meta.nlink === 1))
-          throw Error('配備物にはリンクや特殊ファイルを使用できません: ' + path)
+          throw Error('配備物にはリンクや特殊ファイルを使用できません。')
         return true
       },
     })
@@ -87,6 +88,7 @@ export async function prepareHarnessRoot(
     await mkdir(join(root, configDir(role), 'tls'), { recursive: true, mode: 0o750 })
     for (const dir of [
       dataDir(role) + '/db',
+      dataDir(role) + '/log-state',
       dataDir(role) + '/connect-keys/private',
       dataDir(role) + '/connect-keys/public',
       'var/log/sousarc/' + role,
@@ -96,6 +98,7 @@ export async function prepareHarnessRoot(
     }
   }
   await mkdir(join(root, dataDir('authority'), 'images'), { mode: 0o700 })
+  await mkdir(join(root, dataDir('authority'), 'log-keys'), { mode: 0o700 })
   await mkdir(join(root, share, 'dictionaries'))
   return {
     authorityDictionary: await dictionarySetting(root, 'authority', dictionaries.authority),
@@ -106,7 +109,7 @@ export async function prepareHarnessRoot(
 async function dictionarySetting(root: string, role: Role, path?: string): Promise<string> {
   if (!path) return ''
   if (!(await stat(join(path, 'metadata.json'))).isFile())
-    throw Error('テスト用辞書の metadata.json が通常ファイルではありません: ' + path)
+    throw Error('テスト用辞書の metadata.json が通常ファイルではありません。')
   const name = role + '-' + basename(resolve(path))
   await cp(path, join(root, share, 'dictionaries', name), {
     recursive: true,
@@ -148,10 +151,10 @@ secret_key_env="AWS_SECRET_ACCESS_KEY"
 
 function editorTagBinary(): string {
   const name = 'editor-e2e-tags'
-  const output = execFileSync('cargo', [
+  const output = childOutput('build', 'cargo', [
     'build', '--locked', '-p', 'sousarc-documents', '--example', name,
     '--message-format=json-render-diagnostics',
-  ], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 16 * 1024 * 1024 })
+  ], { cwd: repo, maxBuffer: 16 * 1024 * 1024 })
   // Cargo が生成した実行ファイルは署名済みの配備物と別に置く。
   for (const line of output.trimEnd().split('\n')) {
     const message = JSON.parse(line)
@@ -177,14 +180,23 @@ async function availablePort() {
 // The OS can reuse a port between availablePort() and the server's bind.
 // Only retry the initial HTTPS bind diagnostic from crates/startup. Each
 // failed launch has already closed its processes, schema and temporary root.
+class ListenConflict extends Error {
+  constructor() { super('test.startup.port_in_use') }
+}
+
+// Classify the legacy startup cause without including any of the surrounding diagnostic.
+const inUse = /^原因　別のプロセスがアドレスまたはポートを使用中です(?:（OS エラー \d+）)?\r?$/
+
+export function startupFailure(line: string) {
+  return inUse.test(line) ? new ListenConflict() : undefined
+}
+
 export async function retryListenConflict<T>(launch: () => Promise<T>) {
   for (let attempt = 1; ; attempt++) {
     try {
       return await launch()
     } catch (error) {
-      if (attempt === 3 || !(error instanceof Error) ||
-          !error.message.startsWith('起動確認に失敗 ') ||
-          !error.message.includes('別のプロセスがアドレスまたはポートを使用中です')) throw error
+      if (attempt === 3 || !(error instanceof ListenConflict)) throw error
     }
   }
 }
@@ -209,32 +221,45 @@ async function launchHarness(
   const maildir = join(dir, 'mail')
   const certs = join(dir, 'certs')
   const schema = 'qa_' + randomUUID().replaceAll('-', '')
-  const env = { ...process.env }
+  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot }
+  if (imageStorage === 's3') {
+    env.AWS_ACCESS_KEY_ID = process.env.AWS_ACCESS_KEY_ID
+    env.AWS_SECRET_ACCESS_KEY = process.env.AWS_SECRET_ACCESS_KEY
+  }
   const children = new Set<ChildProcess>()
-  let messages = ''
+  const startupErrors = new WeakMap<ChildProcess, Error>()
   let pgEnv: NodeJS.ProcessEnv | undefined
   function sql(statement: string) {
-    execFileSync('psql', ['-X', '-w', '-v', 'ON_ERROR_STOP=1', '-q'], {
-      env: pgEnv,
-      input: statement,
-      stdio: ['pipe', 'ignore', 'pipe'],
-    })
+    childOutput('database', 'psql', ['-X', '-w', '-v', 'ON_ERROR_STOP=1', '-q'], { env: pgEnv, input: statement })
   }
   function run(command: string, args: string[]) {
-    const p = spawn(command, args, { env, stdio: ['ignore', 'ignore', 'pipe'] })
-    p.stderr?.on('data', (chunk) => {
-      messages = (messages + chunk).slice(-3000)
+    const p = spawn(command, args, { env: command === authorityBin ? env : {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+    }, stdio: ['ignore', 'ignore', 'pipe'] })
+    let pending = ''
+    p.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+      const lines = (pending + chunk).split('\n')
+      pending = lines.pop()!
+      if (pending.length > 1024) pending = 'invalid'
+      for (const line of lines) {
+        const failure = startupFailure(line)
+        if (failure) startupErrors.set(p, failure)
+      }
     })
     children.add(p)
-    p.once('error', (error) => {
-      messages += ' ' + error.message
+    p.once('error', () => {
+      startupErrors.set(p, new Error('test.startup.spawn_failure'))
     })
-    p.once('exit', () => children.delete(p))
+    p.stderr?.on('end', () => {
+      const failure = startupFailure(pending)
+      if (failure) startupErrors.set(p, failure)
+    })
+    p.once('close', () => children.delete(p))
     return p
   }
   async function stop(p: ChildProcess) {
     if (p.exitCode !== null || p.signalCode !== null || !p.pid) return
-    const exited = once(p, 'exit')
+    const exited = once(p, 'close')
     p.kill('SIGTERM')
     const timer = setTimeout(() => p.kill('SIGKILL'), 3000)
     try {
@@ -253,37 +278,33 @@ async function launchHarness(
   }
   try {
     const { authorityDictionary, contentDictionary } = await prepareHarnessRoot(
-      env.SOUSARC_ROOT_DIR ?? join(repo, '.sousarc/dev'),
+      process.env.SOUSARC_ROOT_DIR ?? join(repo, '.sousarc/dev'),
       dir,
-      { authority: env.SOUSARC_TEST_SEARCH_DICTIONARY, content: env.SOUSARC_TEST_CONTENT_DICTIONARY },
+      { authority: process.env.SOUSARC_TEST_SEARCH_DICTIONARY, content: process.env.SOUSARC_TEST_CONTENT_DICTIONARY },
     )
     if (backend === 'postgresql') {
-      if (!env.SOUSARC_TEST_DATABASE_URL)
+      if (!process.env.SOUSARC_TEST_DATABASE_URL)
         throw Error(
           'SOUSARC_TEST_DATABASE_URL にテストDBのURLを指定してください',
         )
-      const u = new URL(env.SOUSARC_TEST_DATABASE_URL)
+      const u = new URL(process.env.SOUSARC_TEST_DATABASE_URL)
       const dbEnv = {
-        ...env,
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
         PGHOST: u.hostname,
         PGPORT: u.port || '5432',
         PGUSER: decodeURIComponent(u.username),
         PGPASSWORD: decodeURIComponent(u.password),
         PGDATABASE: decodeURIComponent(u.pathname.slice(1)),
       }
-      execFileSync('psql', ['-X', '-w', '-v', 'ON_ERROR_STOP=1', '-q'], {
-        env: dbEnv,
-        input: 'CREATE SCHEMA "' + schema + '";',
+      childOutput('database', 'psql', ['-X', '-w', '-v', 'ON_ERROR_STOP=1', '-q'], {
+        env: dbEnv, input: 'CREATE SCHEMA "' + schema + '";',
       })
       pgEnv = dbEnv
       u.searchParams.set('options', '-c search_path=' + schema)
       env.SOUSARC_QA_URL = u.toString()
     }
-    await mkdir(maildir)
-    execFileSync('cargo', ['xtask', 'dev-certs', certs], {
-      cwd: repo,
-      stdio: 'pipe',
-    })
+    await mkdir(maildir, { mode: 0o700 })
+    childOutput('certificates', 'cargo', ['xtask', 'dev-certs', certs], { cwd: repo })
     for (const [role, names] of [
       ['authority', ['authority.pem', 'authority.key', 'client-ca.pem']],
       ['content', ['web.pem', 'web.key', 'authority-ca.pem', 'client.pem', 'client.key', 'public-ca.pem']],
@@ -372,7 +393,7 @@ mail_from="sousarc@localhost.test"
         if (listening) return
         await delay(25)
       }
-      throw Error('SMTP の起動確認に失敗 ' + messages)
+      throw Error('test.smtp.startup_failure')
     }
     await configureEmail(emailDelivery)
     const startAuthority = () =>
@@ -399,14 +420,14 @@ mail_from="sousarc@localhost.test"
     async function ready() {
       // Startup also verifies the signatures and hashes of the deployed artifacts.
       for (let i = 0; i < 480; i++) {
-        if (auth.exitCode !== null || content.exitCode !== null) break
+        if (auth.exitCode !== null || content.exitCode !== null || startupErrors.has(auth) || startupErrors.has(content)) break
         if (
           (await status(contentUrl + mount + '/api/v1/auth/me', webCa).catch(() => 0)) === 401
         )
           return
         await delay(125)
       }
-      throw Error('起動確認に失敗 ' + messages)
+      throw startupErrors.get(auth) ?? startupErrors.get(content) ?? new Error('test.startup.failure')
     }
     await ready()
     const authUrl = authority + '/api/v1/auth/me'
@@ -440,10 +461,10 @@ mail_from="sousarc@localhost.test"
     async function updateDocuments(command: 'seed-sprites' | 'reindex', user: string) {
       if (backend === 'fjall') await stop(auth)
       try {
-        execFileSync(
+        childOutput('maintenance',
           authorityBin,
           [command, '--owner', user, '--sousarc-root-dir', dir],
-          { env, stdio: 'pipe' },
+          { env },
         )
       } finally {
         if (backend === 'fjall') {
@@ -459,9 +480,7 @@ mail_from="sousarc@localhost.test"
       await restart(async () => {
         const args = [backend, ownerKey, workshopKey, bookKey]
         if (mode) args.push('--tree-order')
-        execFileSync(fixture, args, {
-          cwd: dir, env, stdio: ['ignore', 'ignore', 'inherit'],
-        })
+        childOutput('fixture', fixture, args, { cwd: dir, env })
       })
     }
     return {
@@ -489,7 +508,8 @@ mail_from="sousarc@localhost.test"
       mailFiles: () => readdir(maildir),
     }
   } catch (error) {
-    await close()
-    throw error
+    await close().catch(() => { throw new Error('test.cleanup.failure') })
+    if (error instanceof ListenConflict) throw error
+    throw new Error('test.startup.failure')
   }
 }
