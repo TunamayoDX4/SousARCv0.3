@@ -49,3 +49,7 @@ K01、K02、K03、K07、K09 は共通型が揃えば相手の未実装の API �
 - K00 の読取・受渡し共通処理のうち、発行側の監査と配置を別の担当に分ける。両サーバーのビルドでは `sousarc-logging` の `log-view` を有効にした。入口は `sousarc_logging::writer::transfer::serve_view(service: Service, settings: LoggingSettings, log: &Path, data: &Path, view: &Path) -> Result<(), Code>`（async）。このコマンドは閲覧専用の別プロセス。通常の Writer や DB を開かず、停止中・稼働中の原本を読める権限で起動する。TUI 側からは管理側に接続できない。Linux を対象とし、未対応 OS は安全に拒否する。
 - K12 は `sousarc-authority-server --sousarc-root-dir ROOT view-logs --view-root /absolute/view` を追加。K13 は従来どおり引数なしでサーバーを起動し、`sousarc-content-server --sousarc-root-dir ROOT view-logs --view-root /absolute/view` の場合だけ受渡しを行う。どちらも配備を検証し、設定の logging、`layout.log()` と `layout.data()` を渡す。未実装期間はサーバー担当が CLI の定義と引数の診断だけを準備してもよい。統合時には接続と実体試験を行う。
 - 受渡しプロセスは許可が生きている間だけ前面で継続。固定名での安全な読取、保持期限の検査、衝突・仮名・範囲外の参照の除去を行う。同名の既存ファイルを上書きしない。SIGTERM、Ctrl+C、期限切れ、許可の変更、整合性を保証できないときは自分の公開を止める。端末側は範囲を拡張できない。OS の失効操作と異常終了後の片付けは配備の手順にも記す。
+
+## Authority のローカル管理操作
+
+K12 の本人照会は [監査の接続例](../../../../crates/logging/src/audit/README.md) の `lookup_local` を使う。本人照会・鍵操作で専用の管理権限と期限付き承認を検証し、サーバー停止中に `Writer::open` が成功してから監査 DB に接続する。排他未取得の CLI が `AuditHandle::open` で稼働中サーバーの配送先所有世代を奪わないようにする。既設の保守コマンドには `Writer::maintenance` を使う。K13 が参照する文書等の配線は [文書・画像・MCP の記録](../../../../crates/documents/LOGGING.md) の通り。Content は上流通信と公開結果、MCP は RPC とツールの結果を担当する。

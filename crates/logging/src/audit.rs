@@ -6,6 +6,7 @@
 //! }
 //! ```
 
+mod archive;
 mod delivery;
 mod keys;
 mod lookup;

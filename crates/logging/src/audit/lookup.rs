@@ -57,6 +57,9 @@ pub type Visit<'a> =
 /// 失効なら必ず Err を返す。通常行を LF 込みで一行ずつ渡す。
 #[async_trait::async_trait]
 pub trait Archive: Send + Sync {
+  /// Recheck any physical holds after approval and before every page.
+  /// An immutable, fully owned in-memory archive has no expiring holds.
+  fn check_lease(&self) -> Result<()>;
   async fn read(
     &self,
     site: DestinationId,
@@ -318,6 +321,7 @@ impl AuditHandle {
     &self,
     request: &Lookup<'_>,
     auth: &dyn Authorizer,
+    archive: &dyn Archive,
     frozen: &[u8],
     deadline: Option<u64>,
   ) -> Result<()> {
@@ -337,15 +341,21 @@ impl AuditHandle {
       }
     }
     self.check_gaps(request.from, request.to).await?;
-    let now = seconds(self.now()?)?;
-    let ms = u64::try_from(self.now()?.millis())
+    let at = self.now()?;
+    if request.from.millis()
+      < at.millis() - state.retention as i64 * 1000
+    {
+      return Err(Code::AuditExpired);
+    }
+    let now = seconds(at)?;
+    let ms = u64::try_from(at.millis())
       .map_err(|_| Code::AuditIntegrity)?;
     if deadline.is_some_and(|end| ms >= end)
       || now >= request.approval.expires_at
     {
       return Err(Code::AuditLookupDenied);
     }
-    Ok(())
+    archive.check_lease()
   }
 
   /// 申請ごとに一回、全配送先を予約から先に照合する。
@@ -386,7 +396,7 @@ impl AuditHandle {
         .unwrap_or(Err(Code::AuditUnavailable));
         let checked = match source {
           Ok((rows, deadline)) => self
-            .recheck(request, auth, &frozen, deadline)
+            .recheck(request, auth, archive, &frozen, deadline)
             .await
             .map(|_| (rows, deadline)),
           Err(code) => Err(code),
@@ -441,11 +451,15 @@ impl AuditHandle {
           Err(_) => return Ok(LookupResult::Incomplete),
         };
         if rows.is_empty() {
-          self.recheck(request, auth, &frozen, expiry).await?;
+          self
+            .recheck(request, auth, archive, &frozen, expiry)
+            .await?;
           return Ok(LookupResult::Empty);
         }
         for chunk in rows.chunks(100) {
-          self.recheck(request, auth, &frozen, expiry).await?;
+          self
+            .recheck(request, auth, archive, &frozen, expiry)
+            .await?;
           page(chunk)?;
         }
         Ok(LookupResult::Found)

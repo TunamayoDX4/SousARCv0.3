@@ -158,6 +158,9 @@ impl Sink for Capture {
 
 #[async_trait::async_trait]
 impl Archive for Capture {
+  fn check_lease(&self) -> Result<()> {
+    Ok(())
+  }
   async fn read(
     &self,
     _: DestinationId,
@@ -598,6 +601,9 @@ async fn lookup_permissions_and_delivery_race() {
   struct Race<'a>(&'a Fixture);
   #[async_trait::async_trait]
   impl Archive for Race<'_> {
+    fn check_lease(&self) -> Result<()> {
+      Ok(())
+    }
     async fn read(
       &self,
       site: DestinationId,
@@ -934,6 +940,9 @@ async fn page_recheck_and_missing_destination() {
   struct Missing;
   #[async_trait::async_trait]
   impl Archive for Missing {
+    fn check_lease(&self) -> Result<()> {
+      Ok(())
+    }
     async fn read(
       &self,
       _: DestinationId,
@@ -1192,4 +1201,160 @@ async fn replaced_key_directory_or_ancestor_is_never_followed()
   let keys =
     keys::FileKeys::new(&alias.join(data.file_name().unwrap()));
   assert!(keys.lock().await.is_err());
+}
+
+#[tokio::test]
+async fn local_archive_merges_both_sources_and_requires_its_writer()
+ {
+  use crate::writer::Writer;
+  use std::os::unix::fs::PermissionsExt;
+  let temp = || {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(
+      dir.path(),
+      std::fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
+    dir
+  };
+  let log = temp();
+  let data = temp();
+  let server = Service::Authority;
+  let open = |dir: &TempDir, root: &TempDir| {
+    Writer::open(
+      server,
+      LoggingSettings::for_service(server),
+      dir.path(),
+      root.path(),
+    )
+    .unwrap()
+  };
+  let writer = open(&log, &data);
+  let ctx = writer.logger().root().unwrap();
+  let db = Arc::new(Db::default());
+  let audit =
+    AuditHandle::open(db.clone(), writer.logger(), data.path())
+      .await
+      .unwrap();
+  let from =
+    audit.state().await.unwrap().0.current().unwrap().start;
+  assert!(matches!(
+    audit.commit(&ctx, business(), None, grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+  audit.deliver_once().await.unwrap();
+  assert!(
+    audit
+      .snapshot(
+        audit.destination().unwrap(),
+        &mut Batch::default()
+      )
+      .await
+      .unwrap()
+      .is_empty()
+  );
+  assert!(matches!(
+    audit.commit(&ctx, business(), None, grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+  let query = request(from, audit.now().unwrap());
+  let auth = Allow(AtomicUsize::new(0));
+  let wrong_log = temp();
+  let wrong_data = temp();
+  let other = open(&wrong_log, &wrong_data);
+  assert_eq!(
+    audit
+      .lookup_local(&ctx, &query, &auth, &other, |_| panic!(
+        "wrong writer"
+      ))
+      .await,
+    Err(Code::AuditUnavailable)
+  );
+  other
+    .shutdown(std::time::Duration::from_secs(5))
+    .await
+    .unwrap();
+  let mut pages = Vec::new();
+  let result = audit
+    .lookup_local(&ctx, &query, &auth, &writer, |rows| {
+      pages.extend_from_slice(rows);
+      Ok(())
+    })
+    .await;
+  assert_eq!(result, Ok(LookupResult::Found));
+  assert_eq!(pages.len(), 2);
+  assert!(pages[0].log_event_id != pages[1].log_event_id);
+  assert!(pages.iter().all(|r| r.key_id.is_none()
+    && r.actor_hash.is_none()
+    && r.refs.is_none()));
+  audit.deliver_once().await.unwrap();
+  // A modified last segment invalidates the entire disclosure.
+  let path = log.path().join("user_security_ops.log");
+  let f = std::fs::OpenOptions::new()
+    .append(true)
+    .open(path)
+    .unwrap();
+  std::io::Write::write_all(&mut &f, b"{}").unwrap();
+  let query = request(from, audit.now().unwrap());
+  assert_eq!(
+    audit
+      .lookup_local(&ctx, &query, &auth, &writer, |_| panic!(
+        "incomplete"
+      ))
+      .await,
+    Ok(LookupResult::Incomplete)
+  );
+  let _ =
+    writer.shutdown(std::time::Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+async fn disclosure_rechecks_the_archive_hold_after_the_result_commit()
+ {
+  let f = Fixture::new().await;
+  let from = f
+    .handle
+    .state()
+    .await
+    .unwrap()
+    .0
+    .current()
+    .unwrap()
+    .start;
+  assert!(matches!(
+    f.commit(grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+  let query = request(from, f.handle.now().unwrap());
+  let auth = Allow(AtomicUsize::new(0));
+  struct Expiring(AtomicUsize);
+  #[async_trait::async_trait]
+  impl Archive for Expiring {
+    async fn read(
+      &self,
+      _: DestinationId,
+      _: u64,
+      _: Timestamp,
+      _: Timestamp,
+      _: &mut Visit<'_>,
+    ) -> Result<()> {
+      Ok(())
+    }
+    fn check_lease(&self) -> Result<()> {
+      if self.0.fetch_add(1, SeqCst) == 0 {
+        Ok(())
+      } else {
+        Err(Code::AuditUnavailable)
+      }
+    }
+  }
+  let archive = Expiring(AtomicUsize::new(0));
+  let reply = f
+    .handle
+    .lookup(&f.ctx, &query, &auth, &archive, |_| {
+      panic!("expired")
+    })
+    .await;
+  assert_eq!(reply, Err(Code::AuditUnavailable));
+  assert_eq!(archive.0.load(SeqCst), 2);
 }
