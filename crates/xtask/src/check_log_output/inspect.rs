@@ -1,12 +1,17 @@
 #[path = "approval.rs"]
 mod approval;
+#[path = "assertions.rs"]
+mod assertions;
 #[path = "bindings.rs"]
 mod bindings;
+#[path = "imports.rs"]
+mod imports;
 #[path = "rules.rs"]
 mod rules;
 
 use super::{Violation, at};
-use bindings::{Bindings, Imports, Kind};
+use bindings::{Bindings, Kind};
+use imports::Imports;
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::ToTokens;
 use rules::*;
@@ -26,13 +31,11 @@ pub fn check(
   file: &syn::File,
   violations: &mut Vec<Violation>,
 ) {
-  let mut imports = Imports::default();
-  imports.visit_file(file);
   let mut guard = Guard {
     root,
     path,
     violations,
-    imports,
+    imports: Imports::module(&file.items, None),
     bindings: Bindings::default(),
     wrapper_impl: false,
     module: Vec::new(),
@@ -58,6 +61,9 @@ impl Guard<'_> {
   }
 
   fn resolve(&self, path: &SynPath) -> String {
+    if path.leading_colon.is_some() {
+      return name(path);
+    }
     self.imports.resolve(&name(path))
   }
 
@@ -86,8 +92,7 @@ impl Guard<'_> {
       Bindings::new(sig, block, &self.imports),
     );
     if sig.ident == "main"
-      && matches!(&sig.output, syn::ReturnType::Type(_, ty)
-      if type_name(ty).is_some_and(|name| leaf(&name) == "Result"))
+      && !self.imports.valid_main(&sig.output)
     {
       self.reject(sig.ident.span(), CLI);
     }
@@ -339,14 +344,19 @@ impl Guard<'_> {
       }
     }
     if let Ok(args) = parsed {
-      if assertion_replays(leaf(&path), &args) {
+      if assertions::replays(
+        leaf(&path),
+        &args,
+        &self.bindings,
+        &self.imports,
+      ) {
         self.reject(mac.path.span(), ASSERTION);
       }
       for arg in &args {
         self.visit_expr(arg);
       }
     } else {
-      if is_assertion(leaf(&path)) {
+      if assertions::is_assertion(leaf(&path)) {
         self.reject(mac.path.span(), ASSERTION);
       }
       // json!、select!、macro_rules! 等は一般の式列としては解析できない。
@@ -356,13 +366,35 @@ impl Guard<'_> {
 
   fn tokens(&mut self, tokens: TokenStream) {
     let mut tokens = tokens.into_iter().peekable();
+    let mut prefix = String::new();
     while let Some(token) = tokens.next() {
       match token {
-        TokenTree::Group(group) => self.tokens(group.stream()),
+        TokenTree::Group(group) => {
+          if group.delimiter() == proc_macro2::Delimiter::Brace
+            && let Ok(block) = syn::parse2::<syn::Block>(
+              TokenTree::Group(group.clone()).into(),
+            )
+          {
+            self.visit_block(&block);
+          } else {
+            self.tokens(group.stream());
+          }
+        }
         TokenTree::Ident(id) => {
-          let name = self
-            .imports
-            .resolve(id.to_string().trim_start_matches("r#"));
+          prefix
+            .push_str(id.to_string().trim_start_matches("r#"));
+          if matches!(tokens.peek(), Some(TokenTree::Punct(p)) if p.as_char() == ':' && p.spacing() == proc_macro2::Spacing::Joint)
+          {
+            tokens.next();
+            if matches!(tokens.peek(), Some(TokenTree::Punct(p)) if p.as_char() == ':')
+            {
+              tokens.next();
+              prefix.push_str("::");
+              continue;
+            }
+          }
+          let name = self.imports.resolve(&prefix);
+          prefix.clear();
           if matches!(tokens.peek(), Some(TokenTree::Punct(p)) if p.as_char() == '!')
           {
             tokens.next();
@@ -375,7 +407,7 @@ impl Guard<'_> {
             if let Some(reason) = macro_rule(&name) {
               self.reject(id.span(), reason);
             }
-            if is_assertion(leaf(&name))
+            if assertions::is_assertion(leaf(&name))
               && let Some(TokenTree::Group(group)) =
                 tokens.peek()
             {
@@ -383,7 +415,12 @@ impl Guard<'_> {
                 Punctuated::<Expr, Token![,]>::parse_terminated
                   .parse2(group.stream());
               if !args.as_ref().is_ok_and(|args| {
-                !assertion_replays(leaf(&name), args)
+                !assertions::replays(
+                  leaf(&name),
+                  args,
+                  &self.bindings,
+                  &self.imports,
+                )
               }) {
                 self.reject(id.span(), ASSERTION);
               }
@@ -413,91 +450,32 @@ fn instrument(meta: &Meta) -> bool {
         if matches!(&lit.lit, syn::Lit::Str(value) if value.value() == "sousarc::scope"))))
 }
 
-fn is_assertion(name: &str) -> bool {
-  matches!(
-    name,
-    "assert"
-      | "assert_eq"
-      | "assert_ne"
-      | "debug_assert"
-      | "debug_assert_eq"
-      | "debug_assert_ne"
-      | "panic"
-      | "unreachable"
-      | "todo"
-      | "unimplemented"
-      | "expect"
-  )
-}
-
-fn assertion_replays(
-  name: &str,
-  args: &Punctuated<Expr, Token![,]>,
-) -> bool {
-  if !is_assertion(name) {
-    return false;
-  }
-  if matches!(
-    name,
-    "panic" | "unreachable" | "todo" | "unimplemented"
-  ) {
-    // A panic may reach a test harness or a process without our hook.
-    return !args.is_empty()
-      && !(args.len() == 1
-        && matches!(
-          &args[0], Expr::Lit(lit) if matches!(&lit.lit, syn::Lit::Str(text)
-            if !text.value().contains(['{', '}']))
-        ));
-  }
-  // assert!(condition) prints the source expression, not its runtime operands.
-  // Equality/inequality assertions also print both operands with Debug.
-  let skip =
-    usize::from(matches!(name, "assert" | "debug_assert"));
-  args.iter().enumerate().skip(skip).any(|(index, arg)| {
-    if index < 2 && matches!(name, "assert_eq" | "assert_ne" | "debug_assert_eq" | "debug_assert_ne") {
-      match arg {
-        Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),
-          "len" | "is_empty" | "count" | "contains" | "success" | "is_ok" | "is_err" |
-          "is_some" | "is_none" | "status" | "code" | "starts_with" | "ends_with") => return false,
-        Expr::Field(f) if matches!(&f.member,syn::Member::Named(n) if n=="status") => return false,
-        _ => (),
-      }
-    }
-    replay_tokens(arg.to_token_stream())
-  })
-}
-
-fn replay_tokens(stream: TokenStream) -> bool {
-  stream.into_iter().any(|token| match token {
-    TokenTree::Group(g) => replay_tokens(g.stream()),
-    TokenTree::Ident(id) => matches!(
-      id.to_string().as_str(),
-      "stdout"
-        | "stderr"
-        | "backtrace"
-        | "output"
-        | "error"
-        | "err"
-    ),
-    TokenTree::Literal(lit) => [
-      "{stdout",
-      "{stderr",
-      "{error",
-      "{err",
-      "{output",
-      "{backtrace",
-    ]
-    .iter()
-    .any(|key| lit.to_string().contains(key)),
-    _ => false,
-  })
-}
-
 impl<'ast> Visit<'ast> for Guard<'_> {
   fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
     self.module.push(item.ident.to_string());
+    let imports = item
+      .content
+      .as_ref()
+      .map(|(_, items)| {
+        Imports::module(items, Some(&self.imports))
+      })
+      .unwrap_or_default();
+    let previous =
+      std::mem::replace(&mut self.imports, imports);
     visit::visit_item_mod(self, item);
+    self.imports = previous;
     self.module.pop();
+  }
+
+  fn visit_block(&mut self, block: &'ast syn::Block) {
+    let Some(imports) = self.imports.block(block) else {
+      visit::visit_block(self, block);
+      return;
+    };
+    let previous =
+      std::mem::replace(&mut self.imports, imports);
+    visit::visit_block(self, block);
+    self.imports = previous;
   }
 
   fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {

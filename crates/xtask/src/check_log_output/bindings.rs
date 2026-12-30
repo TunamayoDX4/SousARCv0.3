@@ -1,85 +1,16 @@
-use super::rules::{expression_path, leaf, name, type_name};
-use std::collections::HashMap;
+use super::{
+  imports::{Imports, scalar_type},
+  rules::{expression_path, name, type_name},
+};
+use std::collections::{HashMap, HashSet};
 use syn::{
-  Expr, FnArg, Pat, Signature, Type, UseTree,
+  Expr, FnArg, Pat, Signature, Type,
   visit::{self, Visit},
 };
 
-#[derive(Default)]
-pub struct Imports {
-  names: HashMap<String, String>,
-}
-
-impl Imports {
-  pub fn resolve(&self, path: &str) -> String {
-    let mut path = path.to_owned();
-    for _ in 0..self.names.len() {
-      let first = path.split("::").next().unwrap_or_default();
-      let Some(prefix) = self.names.get(first) else {
-        break;
-      };
-      let next = format!("{prefix}{}", &path[first.len()..]);
-      if first == prefix.split("::").next().unwrap_or_default()
-      {
-        if first == path {
-          return next;
-        }
-        break;
-      }
-      path = next;
-    }
-    path
-  }
-
-  fn add(&mut self, tree: &UseTree, prefix: &str) {
-    match tree {
-      UseTree::Path(path) => self
-        .add(&path.tree, &format!("{prefix}{}::", path.ident)),
-      UseTree::Group(group) => {
-        for item in &group.items {
-          self.add(item, prefix);
-        }
-      }
-      UseTree::Name(item) => {
-        let path = if item.ident == "self" {
-          prefix.trim_end_matches("::").to_owned()
-        } else {
-          format!("{prefix}{}", item.ident)
-        };
-        self.names.insert(leaf(&path).into(), path);
-      }
-      UseTree::Rename(item) => {
-        let path = if item.ident == "self" {
-          prefix.trim_end_matches("::").to_owned()
-        } else {
-          format!("{prefix}{}", item.ident)
-        };
-        self.names.insert(item.rename.to_string(), path);
-      }
-      UseTree::Glob(_) => {}
-    }
-  }
-}
-
-impl<'ast> Visit<'ast> for Imports {
-  fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-    self.add(&item.tree, "");
-  }
-
-  fn visit_item_extern_crate(
-    &mut self,
-    item: &'ast syn::ItemExternCrate,
-  ) {
-    if let Some((_, alias)) = &item.rename {
-      self
-        .names
-        .insert(alias.to_string(), item.ident.to_string());
-    }
-  }
-}
-
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Kind {
+  Scalar,
   String,
   Formatter,
   Wrapper,
@@ -93,6 +24,8 @@ pub enum Kind {
 #[derive(Default)]
 pub struct Bindings {
   names: HashMap<String, Kind>,
+  patterns: HashSet<String>,
+  imports: Imports,
 }
 
 impl Bindings {
@@ -101,13 +34,24 @@ impl Bindings {
     body: &syn::Block,
     imports: &Imports,
   ) -> Self {
-    let mut bindings = Self::default();
+    let mut bindings = Self {
+      imports: imports.clone(),
+      ..Self::default()
+    };
     for arg in &sig.inputs {
       if let FnArg::Typed(arg) = arg {
         bindings.bind(&arg.pat, kind(&arg.ty, imports));
       }
     }
     bindings.visit_block(body);
+    // 分解や match では元の数値型が引き継がれるとは限らない。
+    for name in &bindings.patterns {
+      if let Some(kind @ Kind::Scalar) =
+        bindings.names.get_mut(name)
+      {
+        *kind = Kind::Unknown;
+      }
+    }
     bindings
   }
 
@@ -123,13 +67,58 @@ impl Bindings {
           }
         })
         .or_insert(kind);
+    } else {
+      // 分解束縛や match の変数が外側の数値を隠している場合もある。
+      self.visit_pat(pat);
     }
+  }
+
+  pub fn has_binding(&self, name: &str) -> bool {
+    self.names.contains_key(name)
+      || self.patterns.contains(name)
   }
 
   pub fn get(&self, expr: &Expr) -> Kind {
     match expr {
       Expr::Paren(x) => self.get(&x.expr),
       Expr::Group(x) => self.get(&x.expr),
+      Expr::Lit(x)
+        if matches!(
+          x.lit,
+          syn::Lit::Int(_)
+            | syn::Lit::Float(_)
+            | syn::Lit::Bool(_)
+            | syn::Lit::Byte(_)
+        ) =>
+      {
+        Kind::Scalar
+      }
+      Expr::MethodCall(call)
+        if call.args.is_empty()
+          && matches!(
+            call.method.to_string().as_str(),
+            "len"
+              | "is_empty"
+              | "count"
+              | "success"
+              | "is_ok"
+              | "is_err"
+              | "is_some"
+              | "is_none"
+              | "as_u16"
+          ) =>
+      {
+        Kind::Scalar
+      }
+      Expr::MethodCall(call)
+        if call.args.len() == 1
+          && matches!(
+            call.method.to_string().as_str(),
+            "contains" | "starts_with" | "ends_with"
+          ) =>
+      {
+        Kind::Scalar
+      }
       Expr::MethodCall(call)
         if call.method == "event" && call.args.len() == 2 =>
       {
@@ -174,11 +163,25 @@ impl Bindings {
         Kind::Diagnostic
       }
       Expr::Reference(reference) => self.get(&reference.expr),
-      Expr::Path(path) => self
-        .names
-        .get(&name(&path.path))
-        .copied()
-        .unwrap_or(Kind::Unknown),
+      Expr::Path(path) => {
+        let raw = name(&path.path);
+        if !self.has_binding(&raw)
+          && self.imports.scalar(&self.imports.resolve(&raw))
+        {
+          return Kind::Scalar;
+        }
+        self.names.get(&raw).copied().unwrap_or(Kind::Unknown)
+      }
+      Expr::Call(call)
+        if expression_path(&call.func).is_some_and(
+          |path| {
+            !self.has_binding(&path)
+              && self.imports.scalar(&path)
+          },
+        ) =>
+      {
+        Kind::Scalar
+      }
       Expr::MethodCall(call)
         if call.method == "path"
           && self.get(&call.receiver) == Kind::Temporary =>
@@ -239,6 +242,8 @@ fn kind(ty: &Type, imports: &Imports) -> Kind {
     return Kind::Callback;
   }
   match name.as_str() {
+    _ if scalar_type(base) => Kind::Scalar,
+    _ if imports.is_unit_enum(&name) => Kind::Scalar,
     "String" | "std::string::String" => Kind::String,
     "fmt::Formatter"
     | "std::fmt::Formatter"
@@ -261,10 +266,20 @@ fn kind(ty: &Type, imports: &Imports) -> Kind {
 }
 
 impl<'ast> Visit<'ast> for Bindings {
+  fn visit_block(&mut self, block: &'ast syn::Block) {
+    let Some(imports) = self.imports.block(block) else {
+      visit::visit_block(self, block);
+      return;
+    };
+    let previous =
+      std::mem::replace(&mut self.imports, imports);
+    visit::visit_block(self, block);
+    self.imports = previous;
+  }
+
   fn visit_local(&mut self, local: &'ast syn::Local) {
     if let Pat::Type(typed) = &local.pat {
-      self
-        .bind(&typed.pat, kind(&typed.ty, &Imports::default()));
+      self.bind(&typed.pat, kind(&typed.ty, &self.imports));
     } else {
       let inferred = match local
         .init
@@ -280,7 +295,10 @@ impl<'ast> Visit<'ast> for Bindings {
         Some(expr)
           if matches!(
             self.get(expr),
-            Kind::Temporary | Kind::Wrapper | Kind::Diagnostic
+            Kind::Temporary
+              | Kind::Wrapper
+              | Kind::Diagnostic
+              | Kind::Scalar
           ) =>
         {
           self.get(expr)
@@ -304,7 +322,14 @@ impl<'ast> Visit<'ast> for Bindings {
       };
       self.bind(&local.pat, inferred);
     }
-    visit::visit_local(self, local);
+    if let Some(init) = &local.init {
+      visit::visit_local_init(self, init);
+    }
+  }
+
+  fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
+    self.patterns.insert(pat.ident.to_string());
+    visit::visit_pat_ident(self, pat);
   }
 
   fn visit_expr_closure(
@@ -313,15 +338,12 @@ impl<'ast> Visit<'ast> for Bindings {
   ) {
     for pat in &closure.inputs {
       if let Pat::Type(typed) = pat {
-        self.bind(
-          &typed.pat,
-          kind(&typed.ty, &Imports::default()),
-        );
+        self.bind(&typed.pat, kind(&typed.ty, &self.imports));
       } else {
         self.bind(pat, Kind::Unknown);
       }
     }
-    visit::visit_expr_closure(self, closure);
+    self.visit_expr(&closure.body);
   }
 
   fn visit_item_fn(&mut self, _: &'ast syn::ItemFn) {}

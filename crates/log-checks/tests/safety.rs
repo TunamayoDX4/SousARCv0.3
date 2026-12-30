@@ -59,45 +59,43 @@ fn check(
 #[test]
 fn all_streams_and_exact_counts_are_required() {
   let mut secrets = Secrets::default();
-  assert_eq!(secrets.add(""), Err(Failure::EmptyMarker));
+  assert!(secrets.add("") == Err(Failure::EmptyMarker));
   secrets.add("CANARY_17").unwrap();
   let mut clean = capture(DB, None);
   assert!(check(&clean, &secrets).is_ok());
-  assert_eq!(clean.add("db", DB), Err(Failure::CaptureSet));
-  assert_eq!(
-    clean.check(&["db"], &secrets, &[]),
-    Err(Failure::CaptureSet)
+  assert!(clean.add("db", DB) == Err(Failure::CaptureSet));
+  assert!(
+    clean.check(&["db"], &secrets, &[])
+      == Err(Failure::CaptureSet)
   );
-  assert_eq!(
-    clean.exact("stdout", DB),
-    Err(Failure::ExpectedBytes)
+  assert!(
+    clean.exact("stdout", DB) == Err(Failure::ExpectedBytes)
   );
-  assert_eq!(
-    check(&capture(b"", None), &secrets),
-    Err(Failure::ExpectedCount)
+  assert!(
+    check(&capture(b"", None), &secrets)
+      == Err(Failure::ExpectedCount)
   );
-  assert_eq!(
-    check(&capture(DB, Some(("db", DB))), &secrets),
-    Err(Failure::ExpectedCount)
+  assert!(
+    check(&capture(DB, Some(("db", DB))), &secrets)
+      == Err(Failure::ExpectedCount)
   );
-  assert_eq!(
-    check(&Capture::default(), &secrets),
-    Err(Failure::CaptureSet)
+  assert!(
+    check(&Capture::default(), &secrets)
+      == Err(Failure::CaptureSet)
   );
   clean.add("unexpected", b"".to_vec()).unwrap();
-  assert_eq!(check(&clean, &secrets), Err(Failure::CaptureSet));
+  assert!(check(&clean, &secrets) == Err(Failure::CaptureSet));
 
   let dir = tempfile::tempdir().unwrap();
   let file = dir.path().join("db.log");
   let mut files = Capture::default();
-  assert_eq!(
-    files.file("db", &file, 100),
-    Err(Failure::CaptureIo)
+  assert!(
+    files.file("db", &file, 100) == Err(Failure::CaptureIo)
   );
   fs::write(&file, DB).unwrap();
-  assert_eq!(
-    files.file("db", &file, DB.len() - 1),
-    Err(Failure::Limit)
+  assert!(
+    files.file("db", &file, DB.len() - 1)
+      == Err(Failure::Limit)
   );
   files.file("db", &file, DB.len()).unwrap();
   assert!(files.exact("db", DB).is_ok());
@@ -127,9 +125,9 @@ fn transformed_secrets_in_any_stream_are_rejected() {
   for &payload in variants {
     for &stream in STREAMS {
       let contaminated = capture(DB, Some((stream, payload)));
-      assert_eq!(
-        check(&contaminated, &secrets),
-        Err(Failure::ForbiddenValue)
+      assert!(
+        check(&contaminated, &secrets)
+          == Err(Failure::ForbiddenValue)
       );
     }
   }
@@ -142,18 +140,18 @@ fn independent_inputs_and_fragments_are_detected() {
   for (_, bytes) in inputs.values() {
     assert!(distinct.insert(bytes));
     let dirty = capture(DB, Some(("stdout", bytes)));
-    assert_eq!(
-      check(&dirty, inputs.secrets()),
-      Err(Failure::ForbiddenValue)
+    assert!(
+      check(&dirty, inputs.secrets())
+        == Err(Failure::ForbiddenValue)
     );
   }
   for part in ["front", "middle", "end", "cause", "binary"] {
     let marker = format!("{part}_{:016x}", 17);
     let dirty =
       capture(DB, Some(("stderr", marker.as_bytes())));
-    assert_eq!(
-      check(&dirty, inputs.secrets()),
-      Err(Failure::ForbiddenValue)
+    assert!(
+      check(&dirty, inputs.secrets())
+        == Err(Failure::ForbiddenValue)
     );
   }
   assert!(check(&capture(DB, None), inputs.secrets()).is_ok());
@@ -180,17 +178,17 @@ fn decoded_json_keys_values_and_event_counts_are_checked() {
     )
     .is_ok()
   );
-  assert_eq!(verify(DB), Err(Failure::ExpectedCount));
-  assert_eq!(verify(b""), Err(Failure::ExpectedCount));
-  assert_eq!(verify(b"{}\r\n"), Err(Failure::InvalidJsonl));
-  assert_eq!(verify(b"{}\n{}"), Err(Failure::InvalidJsonl));
-  assert_eq!(
-    verify(b"{\"a\":[{\"\\u0063ookie\":\"x\"}]}\n"),
-    Err(Failure::ForbiddenKey)
+  assert!(verify(DB) == Err(Failure::ExpectedCount));
+  assert!(verify(b"") == Err(Failure::ExpectedCount));
+  assert!(verify(b"{}\r\n") == Err(Failure::InvalidJsonl));
+  assert!(verify(b"{}\n{}") == Err(Failure::InvalidJsonl));
+  assert!(
+    verify(b"{\"a\":[{\"\\u0063ookie\":\"x\"}]}\n")
+      == Err(Failure::ForbiddenKey)
   );
-  assert_eq!(
-    verify(b"{\"a\":\"\\u0043ANARY_17\"}\n"),
-    Err(Failure::ForbiddenValue)
+  assert!(
+    verify(b"{\"a\":\"\\u0043ANARY_17\"}\n")
+      == Err(Failure::ForbiddenValue)
   );
 }
 
@@ -236,7 +234,7 @@ fn process_capture_rejects_leaks_missing_output_limits_and_timeouts()
   let (code, result) =
     capture_command(&mut Command::new(&exe), timeout, 131072)
       .unwrap();
-  assert_eq!(code, 1);
+  assert!(code == 1);
   assert!(result.exact("stdout", &vec![0; 131072]).is_ok());
   assert!(result.exact("stderr", &vec![0; 131072]).is_ok());
   assert!(matches!(
@@ -252,7 +250,7 @@ fn process_capture_rejects_leaks_missing_output_limits_and_timeouts()
   let (code, failure) =
     capture_command(&mut Command::new(&exe), timeout, 100)
       .unwrap();
-  assert_eq!(code, 1);
+  assert!(code == 1);
   assert!(failure.exact("stdout", b"").is_ok());
   assert!(failure.exact("stderr", b"startup failed\n").is_ok());
   script("#!/bin/sh\nsleep 10\n");
@@ -339,6 +337,186 @@ fn main() -> std::process::ExitCode {
 "#).unwrap();
   let findings = guard::scan(dir.path());
   assert!(findings.is_empty(), "valid fixture failed");
+}
+
+#[test]
+fn main_only_accepts_unit_and_the_standard_exit_code() {
+  let dir = tempfile::tempdir().unwrap();
+  init_git(dir.path());
+  let path = dir.path().join("main.rs");
+  for source in [
+    "fn main() {}",
+    "fn main() -> () {}",
+    "use std::process::ExitCode as Code; fn main() -> Code { Code::SUCCESS }",
+    "type A = ::std::process::ExitCode; type B = A; fn main() -> B { A::SUCCESS }",
+    "use std::process as p; type Output = p::ExitCode; fn main() -> Output { p::ExitCode::SUCCESS }",
+    "type Unit = (); fn main() -> Unit {}",
+  ] {
+    fs::write(&path, source).unwrap();
+    assert!(guard::scan(dir.path()).is_empty());
+  }
+  for source in [
+    r#"type Output = Result<(), String>; fn main() -> Output { Err("SYNTHETIC".into()) }"#,
+    "type ExitCode = Result<(), String>; fn main() -> ExitCode { Ok(()) }",
+    "use std::process::ExitCode as Code; mod child { type Code = Result<(), String>; fn main() -> Code { Ok(()) } }",
+    "use other::ExitCode as Code; fn main() -> Code { todo!() }",
+    "use std::result::Result as Code; fn main() -> Code<(), String> { Ok(()) }",
+    "mod other { pub struct ExitCode; } fn main() -> other::ExitCode { todo!() }",
+    "mod std { pub mod process { pub struct ExitCode; } } fn main() -> std::process::ExitCode { todo!() }",
+    "fn main() -> &std::process::ExitCode { todo!() }",
+    "type A = B; type B = A; fn main() -> A { todo!() }",
+  ] {
+    fs::write(&path, source).unwrap();
+    let findings = guard::scan(dir.path());
+    assert!(findings.iter().any(|v| {
+      let msg = v.to_string();
+      msg.ends_with("implicit-cli-output")
+        && !msg.contains("SYNTHETIC")
+    }));
+  }
+}
+
+#[test]
+fn macro_aliases_are_scoped_to_their_module_and_block() {
+  let dir = tempfile::tempdir().unwrap();
+  init_git(dir.path());
+  let path = dir.path().join("lib.rs");
+  let output = r#"mod a {
+    use std::println as show;
+    fn f() { show!("SYNTHETIC"); }
+  }"#;
+  let text = r#"mod b {
+    use std::format as show;
+    fn f() { let _ = show!("text"); }
+  }"#;
+  for source in [
+    format!("{output}\n{text}"),
+    format!("{text}\n{output}"),
+    r#"fn f() {
+      use std::println as show;
+      { use std::format as show; let _ = show!("text"); }
+      show!("SYNTHETIC");
+    }"#.into(),
+    r#"fn f() {
+      { use std::println as format; format!("SYNTHETIC"); }
+      let _ = format!("text");
+    }"#.into(),
+    r#"use std::println as show;
+      mod nested {
+        use super::*;
+        use std::format as show;
+        fn f() { let _ = show!("text"); }
+      }
+      fn f() { show!("SYNTHETIC"); }
+    "#.into(),
+    r#"use std::format as println;
+      fn f() { tokio::select! { v = read() => std::println!("SYNTHETIC"), } }
+    "#.into(),
+    r#"fn f() {
+      tokio::select! { v = read() => { use std::println as format; format!("SYNTHETIC"); } }
+    }"#.into(),
+  ] {
+    fs::write(&path, source).unwrap();
+    let findings = guard::scan(dir.path());
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].to_string().ends_with("direct-output"));
+    assert!(!findings[0].to_string().contains("SYNTHETIC"));
+  }
+}
+
+#[test]
+fn failed_comparisons_must_not_print_unverified_values() {
+  let dir = tempfile::tempdir().unwrap();
+  init_git(dir.path());
+  let path = dir.path().join("test.rs");
+  for source in [
+    r#"#[test] fn accidental(){let details=String::from("SYNTHETIC"); assert_eq!(details,"");}"#,
+    r#"fn f(raw: &[u8]) { assert_ne!(raw, b"SYNTHETIC"); }"#,
+    r#"fn f() { assert_eq!("SYNTHETIC", ""); }"#,
+    r#"fn f() { debug_assert_eq!(load(), expected()); }"#,
+    r#"fn f() { debug_assert_ne!(record.value, other); }"#,
+    r#"fn f() { assert_eq!(unknown, 1); }"#,
+    r#"fn f() { assert_ne!(result, Err(Failure::Wrong)); }"#,
+    r#"fn f() { assert_eq!(value["size"], 1); }"#,
+    r#"fn f() { let n = 1; if let Some(n) = load() { assert_eq!(n, ""); } }"#,
+    r#"fn f() { assert_eq!(value["token"], "SYNTHETIC"); }"#,
+    r#"fn f() { assert_eq!(Some(details), Some("SYNTHETIC")); }"#,
+    r#"fn f() { assert!(ok, "rejected {details:?}"); }"#,
+    r#"fn f() { assert!(ok, "rejected {}", details); }"#,
+    r#"fn f() { assert_eq!(n.len(), 2, "{details}"); }"#,
+    r#"use std::assert_ne as compare; fn f() { compare!(a, b); }"#,
+    r#"fn f() { tokio::select! { v = read() => std::assert_eq!(v, "SYNTHETIC"), } }"#,
+    r#"use std::format as assert_eq; fn f() { tokio::select! { v = read() => std::assert_eq!(v, "SYNTHETIC"), } }"#,
+  ] {
+    fs::write(&path, source).unwrap();
+    let findings = guard::scan(dir.path());
+    assert!(findings.iter().any(|v| {
+      let msg = v.to_string();
+      msg.ends_with("diagnostic-replay")
+        && !msg.contains("SYNTHETIC")
+    }));
+  }
+  fs::write(
+    &path,
+    r#"
+    const LIMIT: usize = 4;
+    enum State { Ready, Done }
+    fn ready() -> State { State::Ready }
+    fn f(count: usize, state: State, details: String) {
+      let actual = ready();
+      assert_eq!(actual, State::Ready);
+      assert_eq!(count, 2);
+      assert_eq!(details.len(), LIMIT);
+      assert_eq!(details.contains("key"), false);
+      assert_eq!(response.status(), StatusCode::OK);
+      assert_ne!(state, State::Ready);
+      debug_assert_eq!(Some(State::Done), Some(State::Done));
+      assert!(details == "", "unexpected text");
+    }
+  "#,
+  )
+  .unwrap();
+  assert!(guard::scan(dir.path()).is_empty());
+}
+
+#[test]
+fn failed_boolean_check_keeps_the_value_out_of_the_test_report()
+{
+  let dir = tempfile::tempdir().unwrap();
+  init_git(dir.path());
+  fs::write(
+    dir.path().join("test.rs"),
+    r#"
+    #[test] fn accidental() {
+      let details = String::from("SYNTHETIC");
+      assert!(details == "", "unexpected text");
+    }
+  "#,
+  )
+  .unwrap();
+  assert!(guard::scan(dir.path()).is_empty());
+  let compiled = std::process::Command::new("rustc")
+    .current_dir(dir.path())
+    .args([
+      "--edition=2024",
+      "--test",
+      "test.rs",
+      "-o",
+      "fixture",
+    ])
+    .output()
+    .unwrap();
+  assert!(compiled.status.success());
+  let failed =
+    std::process::Command::new(dir.path().join("fixture"))
+      .env("RUST_BACKTRACE", "0")
+      .output()
+      .unwrap();
+  assert!(!failed.status.success());
+  let report = [failed.stdout, failed.stderr].concat();
+  let report = String::from_utf8_lossy(&report);
+  assert!(report.contains("unexpected text"));
+  assert!(!report.contains("SYNTHETIC"));
 }
 
 #[test]
@@ -602,7 +780,7 @@ fn prohibited_mutations_fail_at_the_definition_without_replaying_source()
       "fn f(){ assert_eq!(output.stderr, b\"SECRET\"); }",
     ),
   ];
-  for (index, (reason, source)) in cases.iter().enumerate() {
+  for (reason, source) in cases {
     fs::write(&path, format!("// SECRET\n{source}\n")).unwrap();
     let findings = guard::scan(dir.path());
     let messages: Vec<_> =
@@ -612,11 +790,11 @@ fn prohibited_mutations_fail_at_the_definition_without_replaying_source()
         .iter()
         .any(|msg| msg.starts_with("tests/hidden.rs:2:")
           && msg.ends_with(reason)),
-      "mutation {index}"
+      "mutation rejected by the wrong rule"
     );
     assert!(
       messages.iter().all(|msg| !msg.contains("SECRET")),
-      "mutation {index} echoed source"
+      "mutation echoed source"
     );
   }
 }
