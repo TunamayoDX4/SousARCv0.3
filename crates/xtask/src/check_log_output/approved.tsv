@@ -3,6 +3,21 @@
 auth-decision	crates/auth/src/observation.rs	Attempt	async fn finish (& self , decision : Decision)	row . observe ()
 auth-decision	crates/auth/src/observation.rs	Call	fn drop (& mut self)	row . observe ()
 fixture-smtp	crates/auth/src/tests.rs		async fn smtp_reply (stream : & mut TcpStream , reply : SmtpReply)	stream . write_all (reply . 0)
+approved-lookup-facts	crates/authority/src/admin/local.rs		fn write_facts (output : & mut File , facts : & [Fact] ,) -> Result < () , Code >	output . write_all (& bytes)
+fixture-io	crates/authority/src/admin/local/tests.rs		fn fixture_json (path : & Path , value : & Value , bits : u32)	fs :: write (path , serde_json :: to_vec (value) . unwrap ())
+fixed-notice	crates/authority/src/cli.rs	Notice	fn publish (self) -> io :: Result < () >	expect (clippy :: disallowed_methods , reason = "Static Authority CLI help, usage and maintenance completion only")
+fixed-notice	crates/authority/src/cli.rs	Notice	fn publish (self) -> io :: Result < () >	io :: stderr ()
+fixed-notice	crates/authority/src/cli.rs	Notice	fn publish (self) -> io :: Result < () >	io :: stdout ()
+fixed-notice	crates/authority/src/cli.rs	Notice	fn publish (self) -> io :: Result < () >	output . write_all (message . as_bytes ())
+fixed-notice	crates/authority/src/cli.rs	Notice	fn publish (self) -> io :: Result < () >	sha256:6b5b750723a3892bdb4e43ed66614c06fcff0370535907b0ca27da4fd1625d9e
+startup-diagnostic	crates/authority/src/main.rs	Failure	fn report (self) -> ExitCode	error . report (Role :: Authority . binary ())
+fixture-io	crates/authority/src/mcp/tests.rs		async fn legacy_bearer_is_rechecked_after_the_last_body_frame ()	writer . write_all (br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)
+startup-fixture	crates/authority/src/startup_tests.rs		fn invalid_runtime_setting_exits_with_a_safe_diagnostic ()	std :: process :: exit (1)
+startup-fixture	crates/authority/src/startup_tests.rs	TestConfig	fn from_toml (text : & str) -> Self	fs :: write (layout . config () , text)
+fixture-io	crates/authority/src/startup_tests/integration.rs		async fn exercise_server (signal : & str)	fs :: write (layout . config () , original . replace ("127.0.0.1:0" , & address) ,)
+fixture-io	crates/authority/src/startup_tests/integration.rs		async fn protected_owner_works_without_echoing_the_account ()	fs :: write (& owner , b"private-user\n")
+fixture-io	crates/authority/src/startup_tests/integration.rs		async fn view_uses_the_live_originals_without_opening_storage ()	sha256:833fab4c181dde888ef0e08e07e7c57fea5f03fdd4a77c505ed7bd80f3d8db0a
+fixture-io	crates/authority/src/startup_tests/integration.rs		fn request (dir : & Path , address : & str , request : & str , verified : bool ,) -> Vec < u8 >	child . stdin . take () . unwrap () . write_all (request . as_bytes ())
 fixed-help	crates/content/src/cli.rs		fn usage (kind : Usage) -> ExitCode	expect (clippy :: disallowed_methods , reason = "Fixed command help and usage only")
 fixed-help	crates/content/src/cli.rs		fn usage (kind : Usage) -> ExitCode	io :: stderr ()
 fixed-help	crates/content/src/cli.rs		fn usage (kind : Usage) -> ExitCode	io :: stderr () . lock () . write_all (HINT)
@@ -425,13 +440,13 @@ macro-invocation	crates/log-schema/src/labels.rs		-	labels ! { Projection { Full
 macro-invocation	crates/log-schema/src/labels.rs		-	labels ! { Reason { Initial => "initial" , Scheduled => "scheduled" , Manual => "manual" , Emergency => "emergency" , } }
 macro-invocation	crates/log-schema/src/labels.rs		-	labels ! { Relation { CausedBy => "caused_by" , RetryOf => "retry_of" , RecoveryOf => "recovery_of" , RelatedTo => "related_to" , } }
 macro-invocation	crates/log-schema/src/labels.rs		-	labels ! { Service { Authority => "authority" , Content => "content" , } }
+macro-invocation	crates/log-schema/src/labels.rs		-	sha256:08cd141bd72bd88201c4707cab09e3c4b87448d2ff6b72258efb506f32b46657
 macro-definition	crates/log-schema/src/labels.rs		-	sha256:16db64e7af7ff46582263bef9eb6ed788c0c946381b67c009ff15eae2c7a1755
 macro-invocation	crates/log-schema/src/labels.rs		-	sha256:43d3654a5b90df4ae76b8c78b0f1efd03c0067a62986cf491bc1669b46ba95af
 macro-invocation	crates/log-schema/src/labels.rs		-	sha256:4ef648c4b9045f09567292c11bcb7117865a69f8d2617c61e4945381a2720d8c
 macro-invocation	crates/log-schema/src/labels.rs		-	sha256:636a0e06dc4cc5435077e9e4af03995a8bbcfe7524f559f070a08604b1aabe4e
 macro-invocation	crates/log-schema/src/labels.rs		-	sha256:a11503b29ae3c530c42599192ef26c85a28313a097f96ad148f0c547741f8de2
 macro-definition	crates/log-schema/src/labels.rs		-	sha256:a9d74a5bdeea65eed9650e69b7678ea2973d02dd6a795378093a66d9d9888c53
-macro-invocation	crates/log-schema/src/labels.rs		-	sha256:b987e999012a96050ab321417acdbc5a774845bb82f0f0c0a1c7bf91a9909687
 macro-invocation	crates/log-schema/src/labels.rs		-	sha256:bad0d565752aa51921d29dc95da86c89d40e704e018dce49a0257d5758f985bd
 macro-invocation	crates/log-schema/src/labels.rs		-	sha256:c8c39660fa9e416ce442f606fd47a0c8a85d3f1f5f140ac97233815dffc2562e
 module-reexport	crates/log-schema/src/lib.rs		-	ids :: *

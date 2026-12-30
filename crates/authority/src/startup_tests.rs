@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 fn startup(error: Failure) -> StartupError {
   match error {
     Failure::Startup(error) => error,
-    Failure::Code(code) => panic!("unexpected {code}"),
+    Failure::Code(_) => panic!("unexpected diagnostic code"),
     Failure::ReportedTimeout => panic!("unexpected timeout"),
   }
 }

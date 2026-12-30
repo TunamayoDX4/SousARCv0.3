@@ -111,6 +111,11 @@ fn fixed_help_and_invalid_arguments_never_replay_environment_or_values()
   }
   for args in [
     &["serve", secret][..],
+    &["--build-info", "serve"][..],
+    &["--build-info", "audit-keys"][..],
+    &["view-logs", "--view-root", "relative"][..],
+    &["view-logs", "--view-root", "/"][..],
+    &["view-logs", "--view-root", "/view/../other"][..],
     &["seed-sprites", "--owner", secret, "--owner-file"][..],
     &["reindex", "--owner", secret, "--bad"][..],
     &["audit-lookup", "--operator", secret][..],

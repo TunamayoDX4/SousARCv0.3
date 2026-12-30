@@ -2,7 +2,7 @@ use clap::{Parser, Subcommand, error::ErrorKind};
 use sousarc_layout::ServerArgs;
 use std::{
   io::{self, Write},
-  path::PathBuf,
+  path::{Component, PathBuf},
   process::ExitCode,
 };
 
@@ -33,18 +33,34 @@ pub(crate) enum Command {
     owner_file: bool,
   },
   ViewLogs {
-    #[arg(long)]
+    #[arg(long, value_parser = view_root)]
     view_root: PathBuf,
   },
   AuditLookup,
   AuditKeys,
 }
 
+fn view_root(raw: &str) -> Result<PathBuf, &'static str> {
+  let path = PathBuf::from(raw);
+  if path.is_absolute()
+    && path.parent().is_some()
+    && !path
+      .components()
+      .any(|part| part == Component::ParentDir)
+  {
+    Ok(path)
+  } else {
+    Err(
+      "閲覧先には専用ディレクトリの絶対パスを指定してください。",
+    )
+  }
+}
+
 impl Args {
   pub fn parse_safe() -> Result<Self, ExitCode> {
     match Self::try_parse() {
       Ok(args)
-        if args.command.is_some() || args.server.build_info =>
+        if args.command.is_some() != args.server.build_info =>
       {
         Ok(args)
       }
