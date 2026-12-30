@@ -113,7 +113,7 @@ fn labels_and_diagnostics_agree_with_published_tables() {
     operations,
     Operation::ALL.iter().map(|n| n.as_str()).collect()
   );
-  assert_eq!(Code::ALL.len(), 72);
+  assert_eq!(Code::ALL.len(), 73);
   for c in Code::ALL {
     assert!(DICTIONARY.contains(&format!(
       "| `{c}` | {} | {} |",

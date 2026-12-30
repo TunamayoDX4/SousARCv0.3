@@ -541,6 +541,9 @@ diagnostics! {
   StartupBind => "STARTUP_BIND",
     "待受を開始できない",
     "ポートの占有、アドレス設定、実行権限を確認";
+  StartupAddressInUse => "STARTUP_ADDR_IN_USE",
+    "待受先が既に使用されている",
+    "既存のプロセスと待受ポートの競合を確認";
   StartupStorage => "STARTUP_STORAGE",
     "保存基盤の初期化に失敗",
     "形式、排他、容量と接続の成否を確認";

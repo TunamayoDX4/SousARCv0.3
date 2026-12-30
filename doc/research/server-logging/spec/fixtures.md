@@ -152,7 +152,7 @@ for i, line in enumerate(bad):
 table = (root / "diagnostics.md").read_text(encoding="utf-8")
 codes = re.findall(r"^\| `([A-Z0-9_]+)` \|", table, re.M)
 assert len(bad) == 42
-assert len(codes) == len(set(codes)) == 72
+assert len(codes) == len(set(codes)) == 73
 assert set(codes) == set(spec["properties"]["code"]["enum"])
 assert check(b" " * (16384 - len(lines[0])) + lines[0]) == x
 

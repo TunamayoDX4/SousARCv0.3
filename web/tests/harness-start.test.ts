@@ -8,6 +8,12 @@ const conflict = startupFailure('原因　' + inUse + '（OS エラー 98）')!
 
 test('only the startup cause is classified and child failures discard all process data', () => {
   assert.equal(conflict.message, 'test.startup.port_in_use')
+  for (const role of ['authority', 'content']) {
+    const fixed = 'SousARC STARTUP_ADDR_IN_USE service=' + role
+    assert.equal(startupFailure(fixed)?.message, conflict.message)
+    assert.equal(startupFailure(fixed + ' private'), undefined)
+    assert.equal(startupFailure('SousARC STARTUP_BIND service=' + role), undefined)
+  }
   assert.equal(startupFailure('原因　' + inUse + ' private'), undefined)
   assert.throws(() => childOutput('fixture', process.execPath, [
     '-e', 'console.log(process.argv[1]); console.error(process.env.SECRET); process.exit(1)', 'private-argument',

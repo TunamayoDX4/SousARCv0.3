@@ -233,6 +233,9 @@ pub fn bind_failure(
       .with_config(config)
       .with_setting(setting);
   diagnostic.cause = diagnostic::io_reason(error.kind());
+  if error.kind() == io::ErrorKind::AddrInUse {
+    diagnostic.code = Code::StartupAddressInUse;
+  }
   match (error.kind(), setting) {
     (io::ErrorKind::AddrInUse, "authority.listen") => diagnostic.with_note(
       "権威サーバーのポートを変更する場合は、content.authority_url のポートも合わせてください。",
@@ -314,7 +317,7 @@ mod tests {
       "192.0.2.7:12678".parse().unwrap(),
       &io,
     );
-    assert_eq!(error.code(), Code::StartupBind);
+    assert_eq!(error.code(), Code::StartupAddressInUse);
     let text = error.to_string();
     assert!(text.contains("工程　HTTPS 待受"));
     assert!(text.contains("設定項目　authority.listen"));

@@ -184,11 +184,12 @@ class ListenConflict extends Error {
   constructor() { super('test.startup.port_in_use') }
 }
 
-// Classify the legacy startup cause without including any of the surrounding diagnostic.
+// Match only a fixed in-use code or the legacy cause during a rolling upgrade.
 const inUse = /^原因　別のプロセスがアドレスまたはポートを使用中です(?:（OS エラー \d+）)?\r?$/
+const busyListener = /^SousARC STARTUP_ADDR_IN_USE service=(?:authority|content)\r?$/
 
 export function startupFailure(line: string) {
-  return inUse.test(line) ? new ListenConflict() : undefined
+  return busyListener.test(line) || inUse.test(line) ? new ListenConflict() : undefined
 }
 
 export async function retryListenConflict<T>(launch: () => Promise<T>) {
