@@ -1,6 +1,5 @@
 use super::*;
 use anyhow::Result;
-use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::fs;
 
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -44,6 +43,7 @@ fn remove_manifest(layout: &Layout) -> Result<()> {
 fn viewer_signature_binds_only_its_pair_and_requires_its_own_domain()
 -> Result<()> {
   use crate::{BuildInfo, LogsBuildInfo, LogsPaths};
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   let parent = tempfile::tempdir()?;
   let existing = parent.path().join("missing");
   let stage = new_stage(&existing, &Role::ALL)?;
@@ -562,6 +562,7 @@ fn rejects_deployment_with_all_keys_lost() -> Result<()> {
 #[test]
 fn staged_secret_files_have_private_permissions() -> Result<()>
 {
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::os::unix::fs::PermissionsExt;
 
   let parent = tempfile::tempdir()?;
