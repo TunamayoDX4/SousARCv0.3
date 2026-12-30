@@ -8,6 +8,9 @@ name = "sousarc-content-server"
 path = "src/main.rs"
 
 [dependencies]
+sousarc-logging.workspace = true
+sousarc-log-reader.workspace = true
+http-body = "1"
 sousarc-config.workspace = true
 sousarc-mcp = { path = "../mcp" }
 async-trait.workspace = true

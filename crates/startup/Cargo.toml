@@ -2,3 +2,6 @@
 name = "sousarc-startup"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+sousarc-log-schema.workspace = true

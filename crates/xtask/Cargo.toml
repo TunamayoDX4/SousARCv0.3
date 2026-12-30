@@ -5,6 +5,9 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+syn = { version = "2", features = ["full", "parsing", "visit", "extra-traits"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
 sousarc-installer = { path = "../installer" }
 tar = { version = "0.4", default-features = false }
 flate2 = "1"

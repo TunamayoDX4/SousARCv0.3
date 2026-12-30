@@ -3762,6 +3762,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sharded-slab"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
+dependencies = [
+ "lazy_static",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3880,6 +3889,7 @@ dependencies = [
  "sousarc-config",
  "sousarc-documents",
  "sousarc-fjall",
+ "sousarc-logging",
  "sousarc-model",
  "sousarc-postgres",
  "sousarc-startup",
@@ -3904,6 +3914,10 @@ dependencies = [
  "axum",
  "axum-server",
  "clap",
+ "http-body",
+ "http-body-util",
+ "libc",
+ "nix",
  "serde",
  "serde_json",
  "sousarc-auth",
@@ -3913,6 +3927,8 @@ dependencies = [
  "sousarc-images",
  "sousarc-layout",
  "sousarc-lindera",
+ "sousarc-log-reader",
+ "sousarc-logging",
  "sousarc-mcp",
  "sousarc-model",
  "sousarc-postgres",
@@ -3920,6 +3936,7 @@ dependencies = [
  "sousarc-store",
  "sousarc-transport",
  "tempfile",
+ "time",
  "tokio",
  "tokio-util",
  "tower",
@@ -3937,6 +3954,7 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "sousarc-layout",
+ "sousarc-log-schema",
  "sousarc-model",
  "sousarc-startup",
  "sousarc-transport",
@@ -3956,6 +3974,7 @@ dependencies = [
  "blake3",
  "clap",
  "getrandom 0.3.4",
+ "http-body",
  "http-body-util",
  "reqwest",
  "rustls",
@@ -3966,6 +3985,8 @@ dependencies = [
  "sousarc-fjall",
  "sousarc-layout",
  "sousarc-lindera",
+ "sousarc-log-reader",
+ "sousarc-logging",
  "sousarc-mcp",
  "sousarc-model",
  "sousarc-search",
@@ -4018,6 +4039,7 @@ dependencies = [
  "sousarc-fjall",
  "sousarc-images",
  "sousarc-lindera",
+ "sousarc-logging",
  "sousarc-model",
  "sousarc-postgres",
  "sousarc-search",
@@ -4041,6 +4063,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "fjall",
+ "sousarc-logging",
  "sousarc-startup",
  "sousarc-store",
  "tempfile",
@@ -4061,6 +4084,7 @@ dependencies = [
  "sousarc-config",
  "sousarc-document-archive",
  "sousarc-fjall",
+ "sousarc-logging",
  "sousarc-model",
  "sousarc-postgres",
  "sousarc-ssdf",
@@ -4132,6 +4156,97 @@ dependencies = [
 ]
 
 [[package]]
+name = "sousarc-log-checks"
+version = "0.3.0"
+dependencies = [
+ "blake3",
+ "libc",
+ "nix",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "serde_json",
+ "sousarc-fjall",
+ "sousarc-log-reader",
+ "sousarc-log-schema",
+ "sousarc-logging",
+ "sousarc-postgres",
+ "sousarc-store",
+ "syn 2.0.119",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "sousarc-log-reader"
+version = "0.3.0"
+dependencies = [
+ "blake3",
+ "libc",
+ "nix",
+ "regex",
+ "serde",
+ "serde_json",
+ "sousarc-log-schema",
+ "tempfile",
+ "time",
+]
+
+[[package]]
+name = "sousarc-log-schema"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "time",
+]
+
+[[package]]
+name = "sousarc-logging"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "aws-lc-rs",
+ "blake3",
+ "getrandom 0.3.4",
+ "http",
+ "libc",
+ "nix",
+ "serde",
+ "serde_json",
+ "sousarc-log-schema",
+ "sousarc-store",
+ "subtle",
+ "tempfile",
+ "time",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "sousarc-logs"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "crossterm",
+ "nix",
+ "ratatui",
+ "serde_json",
+ "signal-hook",
+ "sousarc-log-reader",
+ "sousarc-log-schema",
+ "tempfile",
+ "time",
+ "tui-input",
+ "unicode-width",
+]
+
+[[package]]
 name = "sousarc-mcp"
 version = "0.3.0"
 dependencies = [
@@ -4140,6 +4255,7 @@ dependencies = [
  "rmcp",
  "serde",
  "serde_json",
+ "sousarc-logging",
  "tokio",
 ]
 
@@ -4157,6 +4273,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "sousarc-logging",
  "sousarc-startup",
  "sousarc-store",
  "sqlx",
@@ -4225,6 +4342,9 @@ dependencies = [
 [[package]]
 name = "sousarc-startup"
 version = "0.3.0"
+dependencies = [
+ "sousarc-log-schema",
+]
 
 [[package]]
 name = "sousarc-store"
@@ -4241,14 +4361,21 @@ name = "sousarc-transport"
 version = "0.3.0"
 dependencies = [
  "axum",
+ "axum-server",
+ "http-body",
+ "http-body-util",
  "rustls",
  "rustls-pemfile",
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "sousarc-logging",
  "sousarc-startup",
+ "tempfile",
  "tokio",
+ "tokio-rustls",
  "toml",
+ "tower",
 ]
 
 [[package]]
@@ -4594,6 +4721,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "thread_local"
+version = "1.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "time"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4851,6 +4987,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
+]
+
+[[package]]
+name = "tracing-subscriber"
+version = "0.3.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
+dependencies = [
+ "sharded-slab",
+ "thread_local",
+ "tracing-core",
 ]
 
 [[package]]
@@ -5582,6 +5729,8 @@ dependencies = [
  "anyhow",
  "clap",
  "flate2",
+ "proc-macro2",
+ "quote",
  "reqwest",
  "serde",
  "serde_json",
@@ -5592,6 +5741,7 @@ dependencies = [
  "sousarc-model",
  "sousarc-ssdf",
  "sousarc-startup",
+ "syn 2.0.119",
  "tar",
  "tempfile",
  "time",
