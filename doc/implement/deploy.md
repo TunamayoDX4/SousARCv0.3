@@ -7,11 +7,13 @@
 | Rust のないサーバーに渡す[インストーラ](installer.md)を作る | `cargo xtask installer all --out ./sousarc.tar.gz` |
 | 同梱バイナリで既存のサービスを更新する | `./sousarc-installer/sousarc-installer update --dest "$HOME/sousarc"` |
 | 配備せずに両サーバーとWeb用のWASMを作る | `cargo xtask build` |
+| ログ閲覧ツールだけをビルドする（Linux） | `cargo xtask build logs --out ./logs-output` |
 | 手元の開発環境を作る、または再ビルドする | `cargo xtask dev-build` |
 | 権威サーバーだけをビルドする | `cargo xtask dev-build authority --dest .sousarc/review` |
 | コンテンツ提供サーバーとWebだけをビルドする | `cargo xtask dev-build content --dest .sousarc/review` |
 | 専用のディレクトリへ配備する | `cargo xtask deploy --release --dest "$HOME/sousarc"` |
 | 配備済みのサービスを更新する | `cargo xtask update --dest "$HOME/sousarc"` |
+| 配備済みのサーバーと閲覧ツールを一緒に更新する（Linux） | `cargo xtask update --with-logs --dest "$HOME/sousarc"` |
 | 配備した版と権限を確認する | `cargo xtask verify --dest "$HOME/sousarc"` |
 | Linuxのシステムに配備する | [準備と管理者による適用](#linuxのシステムに配備する) |
 | 開発用プレビューを再起動まで含めて更新する | `cargo xtask preview deploy` |
@@ -28,7 +30,7 @@ cargo xtask build authority content --debug --out ./compiler-output
 cargo xtask build wasm tests --out ./test-output
 ```
 
-- 対象は `authority`、`content`、`wasm`、`tests` から複数選べる。省略時は両サーバーとWASM、`all` はテストを含む全対象。テストと補助プログラムはコンパイルだけで、実行しない。
+- 対象は `authority`、`content`、`wasm`、`tests` と Linux の `logs` から複数選べる。省略時は両サーバーとWASM、`all` はテストと Linux の閲覧ツールを含む全対象。テストと補助プログラムはコンパイルだけで、実行しない。
 - 既定はRelease。Debugは `--debug` で指定する。WASMのうちSSDFは選択したプロファイルでコンパイルし、Linderaはnpmのロックファイルにある配布版を使う。ViteによるWebの生成は Content を含む配布物のビルド時に行う。
 - 出力先の既定は `target/xtask/artifacts/release/` または `target/xtask/artifacts/debug/`。その下の `bin/`、`wasm/{ssdf,lindera}/`、`tests/` に選んだものを出力する。配備先に対応するビルド情報や署名、設定、鍵は生成しない。
 - `--out` には新規・空のディレクトリ、またはこのコマンドの出力先を指定する。再ビルドで `wasm` や `tests` を選ぶと、対応するディレクトリを丸ごと置き換える。出力先はコンパイル専用とし、配備先、設定ファイル、手元のデータは外に置く。置換対象に既存の配備構造やTOML、鍵などを検出すると処理を中止する。その場合は別の空の出力先を選ぶ。
@@ -162,6 +164,8 @@ SOUSARC_ROOT_DIR="$HOME/sousarc" "$HOME/sousarc/usr/bin/sousarc-content-server"
 
 指定の優先順は `--sousarc-root-dir`、`SOUSARC_ROOT_DIR`、`/`。JSON内の `/usr/`、`/var/`、`/etc/` はそのルートの下で解決する。ビルド時の配備先は記録用であり、移設後のパス解決には使わない。起動する実行ファイルも指定ルート内のものを使う。Windowsでは実行ファイルに `.exe` が付く。
 
+Linux で初めてサーバーを配備すると `usr/bin/sousarc-logs` が入る。`cargo xtask verify --with-logs --dest "$root"` で閲覧ツールの4ファイルも検証する。旧配備への追加と片側更新は [ログの移行手順](logging.md#deploy) を参照。受け渡しの開始と閲覧の許可は配備後の独立した操作になる。
+
 ## 起動前に検査する
 
 配備先の設定とファイルを検査すると、サービスを起動する前に、書式の誤りやTLSファイルの不足、両サーバー間の設定の食い違いを確認できる。
@@ -267,7 +271,7 @@ cargo xtask verify --dest "$root"
 
 設定の不足や変更を確認するには `cargo xtask update --dest "$root" --interactive` を使う。確定した設定は成果物と一緒に反映し、配置や検証に失敗した場合は一緒に復元する。対話なしでは既存の設定を書き換えず、不正な設定を検出するとビルド前に中止する。
 
-既存の鍵、証明書、実行時データ、共通アセット、辞書は更新で置換しない。鍵の欠損や署名の不一致があれば更新は中止する。復元に失敗したときは表示された退避先を保全する。電源断やDBの変更に対しては、作業前に取得したバックアップからの復旧が必要になる。
+既存の鍵、証明書、実行時データ、共通アセット、辞書は更新で置換しない。鍵の欠損や署名の不一致があれば更新は中止する。復元に失敗したときは配備先の親の `.deploy.*` とその中の `recovery.json` を保全する。電源断やDBの変更に対しては、作業前に取得したバックアップからの復旧が必要になる。
 
 ## 旧構成から移行する
 
@@ -323,12 +327,12 @@ curl -sS --cacert "$ca" -o /dev/null -w '%{http_code}\n' "$base/api/v1/auth/me"
 
 | 症状 | 確認する箇所 |
 | --- | --- |
-| 接続を拒否される、またはサービスが `failed` になる | サービスのログから、待受アドレスの重複、証明書・設定・バイナリのパス、権威のDB接続を確認する |
+| 接続を拒否される、またはサービスが `failed` になる | 起動時の固定診断と [JSONL の障害記録](logging.md) を読み、待受、証明書、設定、権威の DB 接続を配備先で照合する |
 | 画面が表示されるがAPIは `502` | [認証APIの中継を調べる](#auth-gateway)手順で、コンテンツ側から原典に接続できるか確認する |
 | 新しい画面から呼んだAPIだけが `404` | 起動中の権威サーバーとWebクライアントが同じ版か確認する |
 | 更新直後にJavaScriptやWASMの取得が失敗する | タブを再読み込みし、`usr/share/sousarc/frontend` の `index.html` と `assets/` が同じビルドの成果物か確認する |
 
-systemdで起動した場合は、次のコマンドで直近の起動・停止時のログを確認できる。
+systemd の journal には直近の起動・停止や固定の緊急診断が残る。サービスの通常記録は [専用 TUI](logging.md#view) で確認する。旧版の journal には利用者情報が含まれる可能性があるため、取扱いに注意する。
 
 ```sh
 journalctl --user -u sousarc-v3-preview-authority.service -u sousarc-v3-preview-content.service -n 80 --no-pager

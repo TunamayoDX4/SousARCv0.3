@@ -1,0 +1,133 @@
+# ログ機構の実装と独立監査の分担記録
+
+実装の Orca Run は `run_6e7030615e3e`。仕様は `23918149557b229ae0aa2b879bd8af96aab9e591` の [担当別指示](../research/server-logging/spec/work.md)、実装判断は [受け渡し](../research/server-logging/spec/integration.md)、判定根拠は [試験記録](logging-verification.md) にまとめた。各担当はローカルの独立した子作業場所で作業した。モデルと推論強度は全件で指定値・実効値ともプロジェクト既定（agent は codex、model と effort は null）。起動記録に具体的なモデル名はない。
+
+親が K00 の型・公開 API・依存とロックファイルを先に確定し、K15 の実サーバー結合、回帰修正、共有許可表の検査、配備試験、資料とグラフの更新を担当した。子の成果と受入版はそれぞれレビュー対象のコミットと、親の履歴に取り込んだコミットを表す。受入後に見つけた修正や追加試験は [検証記録](logging-verification.md) を参照。
+
+K00 の受け渡し版は `55a453eb34ecc60cfeea66d66f23783ccc88ba35`。Authority と Content は [配置と安全な診断](../../crates/authority/LOGGING.md) および [公開要求と中継](../../crates/content/LOGGING.md) の境界で分けた。画面と読み取り権限、サーバーの原本と配布物は独立に検証した。
+
+## [K01 設定・起動診断の保護・TLS 観測の共通化](../research/server-logging/spec/work.md#k01)
+
+- `logimpl-startup` · Task `task_8430d22188a2` · Dispatch `ctx_901a548efceb`
+- 基点 `55a453eb34ecc60cfeea66d66f23783ccc88ba35`
+- 成果 `e0201eb89c055a8f3a48283ec6b4ab862bf1cb6e` → 受入 `f507b343dd4d2a2cc36a282024b60b0c5aff2781`
+
+## [K02 JSONL の書込み・切替・同期・保守中継](../research/server-logging/spec/work.md#k02)
+
+- `logimpl-writer` · Task `task_ba9ad603ccfa` · Dispatch `ctx_c45abb8a14c0`
+- 基点 `55a453eb34ecc60cfeea66d66f23783ccc88ba35`
+- 成果 `0698ce7edec142144a61aa6f88ac762f08ab5da5` → 受入 `6375479f6676799c56c7be8039865b1f85c74aed`
+
+## [K03 鍵と本人照会、業務更新と同時に確定する監査予約](../research/server-logging/spec/work.md#k03)
+
+- `logimpl-audit` · Task `task_43bb3ab654f7` · Dispatch `ctx_5dd2b9e8e8ee`
+- 基点 `55a453eb34ecc60cfeea66d66f23783ccc88ba35`
+- 成果 `c6e98f058ec169cc06bd533321999e993b35ff0c` → 受入 `763dd52dc518d161c9487d43a8980bafe13a6737`
+
+## [K04 権限を分離した JSONL 読込・検索・参照と受渡し](../research/server-logging/spec/work.md#k04)
+
+- `logimpl-reader` · Task `task_c8d3b466be0b` · Dispatch `ctx_669ab1be5daf`
+- 基点 `3511b1bbca93acf9928a5790777dc510d2b6a87b`
+- 成果 `783bcb854d88ceacfd4ae1d1ef0aa2f236486499` → 受入 `5b110f7e799becbeda9c255e64dec348ddad2b9a`
+
+## [K05 出力逸脱の構文検査・機密混入試験](../research/server-logging/spec/work.md#k05)
+
+- `logimpl-guard` · Task `task_19c7ec1cdbc4` · Dispatch `ctx_cc185ebd8f35`
+- 基点 `0f7d9e95766443bb68b79c1fcc5275aa3f5d2f23`
+- 成果 `74f0221a134cb7b3008004c25c0e090d6e0a8858` → 受入 `ef6c3f5d5221c5e3b1b43ba480b51a2699e3e30a`
+
+## [K06 ブラウザーと E2E の出力対策](../research/server-logging/spec/work.md#k06)
+
+- `logimpl-web` · Task `task_cea9e58a0974` · Dispatch `ctx_c567fef8b7ca`
+- 基点 `23918149557b229ae0aa2b879bd8af96aab9e591`
+- 成果 `22e9da1e166db21221d2bcf8026a686dc953dadd` → 受入 `a9de82e61520eb6aa655d6b7160d0bb34929faec`
+
+## [K07 Fjall・PostgreSQL 観測と SQL 出力の抑止](../research/server-logging/spec/work.md#k07)
+
+- `logimpl-storage` · Task `task_a585a8ea5802` · Dispatch `ctx_a264756798ff`
+- 基点 `55a453eb34ecc60cfeea66d66f23783ccc88ba35`
+- 成果 `9027be1e6c1d92e51c2af450a209e7ba578f1d85` → 受入 `0d06c9b13a889c7bbf015b3a5d4b79d2a54d9572`
+
+## [K08 Authority 認証・登録・権限付与と失効の永続監査](../research/server-logging/spec/work.md#k08)
+
+- `logimpl-auth` · Task `task_1bd9265e95d2` · Dispatch `ctx_544048622f99`
+- 基点 `10eab52bbe98a2dd00f475fa4b51206af4c2c1fc`
+- 成果 `ec8ecce75a0713016c5aeb746bf30587a785fb57` → 受入 `2f3499d6cda162feb7485ce2d66870d4e8f9a732`
+
+## [K09 文書・画像・ジョブ・共通ライブラリの安全な計測](../research/server-logging/spec/work.md#k09)
+
+- `logimpl-resources` · Task `task_76a58ecf9df5` · Dispatch `ctx_cd8ffb225cba`
+- 基点 `55a453eb34ecc60cfeea66d66f23783ccc88ba35`
+- 成果 `b39d50086b032d7cf5fd28c689ca9dcb01459fc0` → 受入 `55220c0c4ad4b0efca11322cfc81ea294ce49489`
+
+## [K10 配備とビルドの出力、更新時のログ権限と設定編集](../research/server-logging/spec/work.md#k10)
+
+- `logimpl-tools` · Task `task_fbd038aa10e3` · Dispatch `ctx_1673f78349f0`
+- 基点 `045e6f4b732ee5669d101986f584f30794fabaeb`
+- 成果 `6906342218588438a1894961c4bc37a45df6102c` → 受入 `53f89af0dbf4df9826901d424ba3d64c1d862109`
+
+## [K10 追加監査　配備検査 Report の型による情報制限](../research/server-logging/spec/work.md#k10)
+
+- `logimpl-checks` · Task `task_ac5ed8a2a37e` · Dispatch `ctx_5b44089841c5`
+- 基点 `52fe7e9aeebf57398f0dbca1f87999c8428b1a7a`
+- 成果 `39a632e37a042725ecc810654d810124528c3e7b` → 受入 `4cf472aa987f4c2d9eab0fd96f09bf603716d4ce`
+
+## [K06・K09 検索・辞書の試験補助と合成データを使う計測](../research/server-logging/spec/work.md#k06)
+
+- `logimpl-bench` · Task `task_0983eb1a4069` · Dispatch `ctx_96e2402b8b17`
+- 基点 `f05695cf4d22017050b52172c0186a0bcfb83271`
+- 成果 `29e74cdd2e87bfdebf49afd2e96c85d7ada9833b` → 受入 `68d38cdaef744cfdb6b574941cbdae9d6118392c`
+
+## [K11 Ratatui 専用ログ閲覧バイナリと実端末試験](../research/server-logging/spec/work.md#k11)
+
+- `logimpl-tui` · Task `task_8e9b510662b6` · Dispatch `ctx_6280ac1b1493`
+- 基点 `e2f62ff1c9cc833585890ce158ec04abf79ef545`
+- 成果 `deb4eb8795733ce769bc4f28a63bdadf86037e8c` → 受入 `5ac8706ec4c485f501f5a5fd255fd148bca50336`
+
+## [K04 閲覧用プロセスでの原本照合と許可に基づく抽出](../research/server-logging/spec/work.md#k04)
+
+- `logimpl-view` · Task `task_6831ac52e4d5` · Dispatch `ctx_53b359676142`
+- 基点 `0c02da8d82bc2c691749f7f6bb4dfbb9929ebff2`
+- 成果 `982dcd154bdbf68e7234415d6909fef6aa321a66` → 受入 `bd07266e765d92bf4f47cd67f1bc97a5ac01b7f2`
+
+## [K12 Authority のサーバー統合と保守・本人照会・鍵管理の入口](../research/server-logging/spec/work.md#k12)
+
+- `logimpl-authority` · Task `task_2c4565aad70a` · Dispatch `ctx_e86cad8f87ae`
+- 基点 `52fe7e9aeebf57398f0dbca1f87999c8428b1a7a`
+- 成果 `1b169f57a301d3c2538b58a11455f7d0d99273c6` → 受入 `0ec4fa39f2f3b30d2366e0f17cc88e08a338013f`
+
+## [K13 Content の公開入口・上流接続・応答と停止](../research/server-logging/spec/work.md#k13)
+
+- `logimpl-content` · Task `task_9ac6d970fe75` · Dispatch `ctx_adc15f549db1`
+- 基点 `4b9cb5c4969d53920b5c238ce4a27e3a5b1353b4`
+- 成果 `6f0316c6bea117d79bc995f14330dfb04c4b0252` → 受入 `92530fff3dd080624cf2247cbb58cc22ec9e6302`
+
+## [K14 ログ閲覧バイナリのビルドと署名・配備・更新の互換性](../research/server-logging/spec/work.md#k14)
+
+- `logimpl-package` · Task `task_24e7390af76b` · Dispatch `ctx_413610c16322`
+- 基点 `43a8a032ac47240b11f57701adbb529b9a0367fd`
+- 成果 `97342f0a7679cbfbdf2648e25bb3c3c481e9da10` → 受入 `c7280f793c267de270a1e721f29390c70b49655c`
+
+## [K15 Windows のログ原本・鍵を守るファイル操作](../research/server-logging/spec/work.md#k15)
+
+- `logimpl-windows` · Task `task_8b68c9c47eb0` · Dispatch `ctx_3aa3af235987`
+- 基点 `0a6afd15b013c74f822e6c105154e3950be4dea1`
+- 成果 `855d3e8502d0247b96fa472ad5b5ab33fd6bcbfa` → 受入 `df00f820aa9389b587681ab9dc18c4bcf765d14c`
+
+## [K15 閲覧用受渡しの大容量原本と再開の検証・修正](../research/server-logging/spec/work.md#k15)
+
+- `logimpl-bigview` · Task `task_e8bdee89b66b` · Dispatch `ctx_070f2469c163`
+- 基点 `29d3e678b3015ebad9cdf7c694230d24d86e99ea`
+- 成果 `0d23e01ccc3baedf0d870343c742ad51b1bc15a7` → 受入 `4f6fbcbe788f3224217f6c6cd826e74bf00a15d0`
+
+## [K15 Authority の本人照会と長期保存の両立](../research/server-logging/spec/work.md#k15)
+
+- `logimpl-biglookup` · Task `task_d53783b139ed` · Dispatch `ctx_fd0b08e154d8`
+- 基点 `e2a45c9cb39c96781880b37dd5367eb183ae21e5`
+- 成果 `e6483040f503d3f128d2183d635f85b85b20ba86` → 受入 `ccb1d21de703fc9f20bcaffa937e2b94771c0843`
+
+## [K15 長期運用での狭い閲覧許可と全原本照合](../research/server-logging/spec/work.md#k15)
+
+- `logimpl-viewhistory` · Task `task_ec1a0b9ee166` · Dispatch `ctx_592df88baa4b`
+- 基点 `4f6fbcbe788f3224217f6c6cd826e74bf00a15d0`
+- 成果 `24ed8b122ee86acd12d4b35e00f01cbbd765ec68` → 受入 `bc5692eb3b28ac5f017b36ede39331afefb7ef0a`

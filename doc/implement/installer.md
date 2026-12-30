@@ -21,6 +21,8 @@ cargo xtask installer all --out ./sousarc.tar.gz
 | `--debug` | 開発用 Debug。開発用 TLS を初回に用意 |
 | `--system` | Linux の `/` 用 Release。`--debug` との併用不可 |
 
+Linux ではサーバーの選択やプロファイルにかかわらず、閲覧ツール `sousarc-logs` の Release 版を1本同梱します。新規配備で初めてサーバーを入れるときにツールも配置します。
+
 作成時に表示される **アーカイブ SHA-256** と **索引 SHA-256** を記録します。両方とも信頼できる経路で管理者に渡してください。インストーラ自身は常に Release です。単体だけをビルドする場合は `cargo build --locked --release -p sousarc-installer` を使います。
 
 ## 2. サーバーで確認して展開する
@@ -75,7 +77,9 @@ tool=./next/sousarc-installer/sousarc-installer
 
 `update authority` は Authority だけを、`update content` は Content と Web を差し替えます。`update all` は両方の同梱と配備を要求します。明示した対象がない場合、配備種別やプロファイルが違う場合、準備物や既設の署名検証に失敗した場合は適用を中止します。版番号の大小では判定しないため、適用する版は管理者が確認します。
 
-更新では DB、画像、署名鍵、TLS、ログ、キャッシュ、辞書を保持します。設定ファイルは対話で承認した変更だけを反映し、非対話更新では原文を維持します。配置や配置直後の検証に失敗した場合は、設定と成果物を一緒に復元します。自動復元に失敗した場合は、表示された退避先を確認してください。
+通常の更新と役割の追加では既設の閲覧ツールを維持します。Linux で追加・更新する場合は上の `update` に `--with-logs` を付け、`verify --with-logs --dest "$root"` で検証します。残すサーバーのログ対応版が不明な場合はツールを含む更新を拒否します。旧版と混在する場合は [段階更新](logging.md#deploy) に従ってください。
+
+更新では DB、画像、署名鍵、TLS、ログ、監査鍵、未配送の予約、承認消費の記録、キャッシュ、辞書を保持します。設定ファイルは対話で承認した変更だけを反映し、非対話更新では原文を維持します。配置や配置直後の検証に失敗した場合は、設定と成果物を一緒に復元します。自動復元に失敗した場合は、配備先の親にある管理者専用の `.deploy.*` 内の `recovery.json` と `previous` を保全し、[復元手順](../../crates/installer/README.md) を確認してください。
 
 ## 配布物と実装の境界
 
@@ -83,13 +87,13 @@ tool=./next/sousarc-installer/sousarc-installer
 sousarc-installer/
   sousarc-installer                 Windows は .exe
   payload/
-    sousarc-bundle.json             v2 の索引
-    usr/bin/                        選んだサーバー
-    usr/share/sousarc/info/         サーバーと Web のビルド情報
+    sousarc-bundle.json             閲覧ツール同梱時は v3、ほかは v2
+    usr/bin/                        選んだサーバーと Linux 用の閲覧ツール
+    usr/share/sousarc/info/         同梱する各実行物と Web のビルド情報
     usr/share/sousarc/frontend/     Content を含む場合のみ
 ```
 
 - [xtask のコンパイル処理](../../crates/xtask/src/compile.rs)は対象とプロファイルを受け取り、一時ディレクトリに出力します。実際の配備先は受け取りません。新規展開の TUI はローカルビルド後に配備先を尋ねます。ローカル更新では先に既設の署名、対象、プロファイル、設定を読み、ビルド中の変更を適用前に検査します。
-- [一次パッケージング](../../crates/xtask/src/delivery.rs)で v2 索引を作ります。索引には配備種別、サーバーと Web のプロファイル、ファイルごとの SHA-256 が入ります。[アーカイブ作成](../../crates/xtask/src/archive.rs)はこれと実行ファイルを梱包します。配備先の設定・秘密鍵・証明書・DB は含みません。
+- [一次パッケージング](../../crates/xtask/src/delivery.rs)で索引を作ります。v3 索引を扱えない旧インストーラでは作業を停止し、同じ配布物の検証済みインストーラに切り替えてください。索引には配備種別、サーバーと Web のプロファイル、ファイルごとの SHA-256 が入ります。[アーカイブ作成](../../crates/xtask/src/archive.rs)はこれと実行ファイルを梱包します。配備先の設定・秘密鍵・証明書・DB は含みません。
 - [共有 TUI](../../crates/installer/src/menu.rs)と[配備処理](../../crates/installer/src/distribution/mod.rs)は `sousarc-installer` クレートにあります。xtask のローカル実行は圧縮を省き、同じ[索引検査と取込](../../crates/installer/src/distribution/bundle.rs)を通します。取込時は指定対象以外も含めて内容を照合し、署名・適用するのは選択対象だけです。信頼した索引の値を指定しなければ、照合だけで配布元は確認できません。
 - `cargo xtask deploy` と `cargo xtask update` にも `--from DIR [--sha256 HEX]` を渡せます。従来の `prepare` の v1 索引は Linux のシステム用として受け付け、対象の完全一致を要求します。[配置とビルド情報](deployment-layout.md)・[統合試験](verification.md#installer)・[Orca の分担](orca.md#installer)

@@ -46,6 +46,8 @@ cargo xtask verify --dest .sousarc/dev
 
 中間生成物は通常 `target/` に置く。Orcaで中間生成物の保存先を変更する場合は、実行前に `export CARGO_BUILD_BUILD_DIR='/work/rust/targets/sousarc/{workspace-path-hash}'` を設定する。Windowsではハードリンクとアクセス制御リストに対応するNTFSを使う。[Cargoのビルド設定](https://doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir)
 
+Linux での初回配備には閲覧ツールも含まれる。`cargo xtask verify --with-logs --dest .sousarc/dev` で署名と対応するログ形式を確認できる。旧配備で欠けている管理領域やツールを追加するときは [段階更新](logging.md#deploy) を参照。Windows で起動する場合は、配備前に [NTFS と所有者限定 ACL の条件](../../crates/logging/src/writer/windows/README.md) を確認する。
+
 ## 起動と登録
 
 両サーバーを別々の端末で起動すると、ブラウザーから利用者を登録できる。Windowsでは実行ファイル名に `.exe` を付ける。メール配送の既定は無効。
@@ -92,13 +94,28 @@ python3 scripts/test-smtp.py --port 1025 --out "${XDG_RUNTIME_DIR:-/tmp}/sousarc
 
 ## 所有者にサンプルを投入する
 
-`mio` を実際に登録したIDに置き換える。fjallの使用中は権威プロセスをCtrl+Cで停止し、投入後に同じ設定で再起動する。PostgreSQLではサーバーを起動したまま投入できる。入力にはこのリポジトリのモックを使う。
+Fjall の使用中は権威プロセスをCtrl+Cで停止し、投入後に同じ設定で再起動する。PostgreSQLではサーバーを起動したまま投入できる。入力にはこのリポジトリのモックを使う。
 
-```sh
-.sousarc/dev/usr/bin/sousarc-authority-server seed-sprites --owner mio --sousarc-root-dir=.sousarc/dev
+登録したログイン ID は Authority の `var/lib/sousarc/authority/log-admin/owner` に UTF-8 で1行だけ用意する。実行ユーザーが所有する専用領域で、処理後はこのファイルだけを撤去する。Unix の Bash で次の例を実行すると、ID がシェル履歴やプロセスの引数に残らない。既存の依頼は上書きしない。
+
+```bash
+(
+  set +x
+  set -euC
+  umask 077
+  root=.sousarc/dev
+  owner="$root/var/lib/sousarc/authority/log-admin/owner"
+  test ! -e "$owner" && test ! -L "$owner" || exit 1
+  IFS= read -rs -p 'ログイン ID を入力 ' login
+  printf '\n'
+  printf '%s\n' "$login" > "$owner"
+  unset login
+  trap 'rm -- "$owner"' EXIT
+  "$root/usr/bin/sousarc-authority-server" seed-sprites --owner-file --sousarc-root-dir="$root"
+)
 ```
 
-画面を再読込し、WorkShop「SousARC」から「スプライト設定」を開く。「スプライトの文化」の下に教育・技術・通貨がある。検索語「受け取る」からは、通貨のページにある表のセクションへ移動できる。同じ所有者への再投入は二重登録を防ぐ。索引だけを作り直すときは同じ条件で `reindex --owner mio` を実行する。
+画面を再読込し、WorkShop「SousARC」から「スプライト設定」を開く。「スプライトの文化」の下に教育・技術・通貨がある。検索語「受け取る」からは、通貨のページにある表のセクションへ移動できる。同じ所有者への再投入は二重登録を防ぐ。索引だけを作り直すときは同じ条件で `reindex --owner-file` を実行する。
 
 別の所有者が既にサンプルを使っている場合は、`seed-sprites` に `--fresh-keys` を付けると、Book と Page の UUID を新しく発行して投入できる。既に投入済みの所有者には再投入しない。
 
@@ -227,6 +244,8 @@ BookやPageの下に子ページを作ると、作成したページがすぐに
 編集中の「保存」で通信が切れた場合も「保存を再試行」で結果を確認できる。別のタブが先に保存していた場合は「最新版を確認」でタイトルと本文を読み、「自分の変更を最新版に適用」してから保存するか、「サーバーの最新版を使用」を選ぶ。自分と相手がどちらも本文を編集した場合、「自分の変更を最新版に適用」では自分の本文全体を採用する。
 
 ## 試験
+
+ログの確認には [専用 TUI と本人照会](logging.md) を使う。開発時は `cargo xtask check-log-output` と `cargo test --locked -p sousarc-log-checks` で出力の逸脱と合成データの再掲を確認する。個別のサービスを起動した試験と隔離 DB の条件は [検証記録](logging-verification.md) を参照。
 
 Rustの書式・静的検査と単体・契約試験、Webのビルド、型検査、単体試験をリポジトリルートから実行する。
 
