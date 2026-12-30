@@ -39,6 +39,18 @@ fn limits_charge_both_lines_and_reserve_the_error_lane() {
   assert!(
     queue.try_submit(error.clone()) == Err(EmitFailure::Full)
   );
+  let mut health = super::super::health::Health::new(
+    Service::Authority,
+    queue.status.clone(),
+  );
+  let mut reported = Rejections::default();
+  queue.notify_rejections(&mut health, &mut reported);
+  let notices = health.take_notices();
+  assert_eq!(notices.len(), 2);
+  assert_eq!(notices[&(Level::Warn, Code::LogQueueFull)], 2);
+  // One ordinary record plus an ERROR with its projection.
+  assert_eq!(notices[&(Level::Error, Code::LogDropped)], 3);
+  assert_eq!(queue.status().overflow_lines, 3);
   assert!(
     queue.status().operational_queue_bytes
       == (MAX_OPS - ERROR_SLOTS) * normal.encoded_len()
@@ -98,6 +110,7 @@ async fn audit_waits_only_for_observations_and_yields_to_operations()
     queue.deliver(audit.clone()).await,
     Err(EmitFailure::Full)
   );
+  assert_eq!(queue.status().overflow_lines, 0);
   let started = Instant::now();
   assert_eq!(
     queue.submit_audit(audit.clone()).await,
@@ -105,6 +118,7 @@ async fn audit_waits_only_for_observations_and_yields_to_operations()
   );
   assert!(started.elapsed() >= OBSERVE_WAIT);
   assert_eq!(queue.status().observation_timeouts, 1);
+  assert_eq!(queue.status().overflow_lines, 2);
   queue
     .try_submit(item(Event::JobRun, Level::Info))
     .unwrap();

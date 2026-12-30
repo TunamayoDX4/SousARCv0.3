@@ -514,7 +514,7 @@ empty-span-filter	crates/logging/src/subscriber.rs	tests	fn only_empty_scope_spa
 empty-span-filter	crates/logging/src/subscriber.rs	tests	fn only_empty_scope_spans_are_enabled ()	tracing :: span ! (target : "sousarc::scope" , tracing :: Level :: TRACE , "operation")
 maintenance-queue	crates/logging/src/writer/maintenance.rs	Spool	fn stage (& self , item : & Prepared) -> Result < () >	file . write_all (& bytes)
 validated-jsonl	crates/logging/src/writer/storage.rs		fn write_line (file : & mut impl Output , segment : & mut catalog :: Segment , line : LogLine < '_ > , durable : bool ,) -> Result < () >	file . write_all (line . bytes ())
-validated-jsonl	crates/logging/src/writer/storage.rs	Backend	fn run (mut self , queue : & Queue ,) -> Result < () , EmitFailure >	disk . write (& item . data , reserved , & mut self . health)
+validated-jsonl	crates/logging/src/writer/storage.rs	Backend	fn run (mut self , queue : & Queue , logger : & Logger ,) -> Result < () , EmitFailure >	disk . write (& item . data , reserved , & mut self . health)
 validated-jsonl	crates/logging/src/writer/storage.rs	Disk	fn collect (& mut self , health : & mut Health) -> Result < () >	self . write (& item , true , health)
 private-catalog	crates/logging/src/writer/storage/catalog.rs	State	fn save (& mut self , dir : & Directory) -> Result < () >	file . write_all (& bytes)
 fixture-io	crates/logging/src/writer/storage/tests.rs		async fn full_audit_on_restart_keeps_reservations_and_operations_available ()	fs :: write (& path , item . full () . repeat (count))

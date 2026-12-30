@@ -6,8 +6,9 @@ use super::{
   queue::{Queue, Work},
 };
 use crate::{
-  Code, EmitFailure, Level, LoggingSettings, MAX_LINE,
-  Prepared, Record, Service, Timestamp, record::LogLine,
+  Code, EmitFailure, Event, Level, Logger, LoggingSettings,
+  MAX_LINE, Outcome, Prepared, Record, Service, Timestamp,
+  record::LogLine,
 };
 use std::{
   collections::BTreeMap,
@@ -219,28 +220,59 @@ impl Backend {
     })
   }
 
-  fn tick(&mut self, stopping: bool) {
+  fn tick(&mut self, stopping: bool, logger: &Logger) {
     if let Some(disk) = &mut self.disk {
       let result = disk.maintain(stopping, &mut self.health);
       if let Err(e) = result {
         self.failed = true;
         self.health.notice(None, e.code(), 1);
       }
+      // stderr has already been notified. Never feed the writer's
+      // own notices back into its queue, retries or eviction policy.
+      let notices = self.health.take_notices();
+      if notices.is_empty() {
+        return;
+      }
+      for ((level, code), count) in notices {
+        let outcome = match level {
+          Level::Error => Outcome::Failure,
+          Level::Info => Outcome::Success,
+          _ => Outcome::Unknown,
+        };
+        let report = logger
+          .root()
+          .and_then(|ctx| {
+            ctx
+              .event(Event::LogHealth, level)
+              .code(code)
+              .count(count)
+              .outcome(outcome)
+              .build()
+          })
+          .and_then(Prepared::from_record);
+        match report {
+          Ok(item) if disk.write_health(&item).is_ok() => {}
+          Err(EmitFailure::Disabled) => {}
+          _ => self.health.notice_failed(),
+        }
+      }
+      disk.update_status(&self.health);
     }
   }
 
   pub fn run(
     mut self,
     queue: &Queue,
+    logger: &Logger,
   ) -> Result<(), EmitFailure> {
     let mut deadline = Instant::now() + TICK;
-    let mut rejected = 0;
+    let mut rejected = Default::default();
     loop {
       match queue.next(deadline) {
         Work::Stop => {
-          self.tick(true);
           queue
             .notify_rejections(&mut self.health, &mut rejected);
+          self.tick(true, logger);
           return if self.failed {
             Err(EmitFailure::Io)
           } else {
@@ -248,9 +280,9 @@ impl Backend {
           };
         }
         Work::Tick => {
-          self.tick(false);
           queue
             .notify_rejections(&mut self.health, &mut rejected);
+          self.tick(false, logger);
           deadline = Instant::now() + TICK;
         }
         Work::Snapshot(request) => {
@@ -561,7 +593,7 @@ impl Disk {
     }) * MIB
   }
 
-  fn publish(&self, health: &mut Health) {
+  fn update_status(&self, health: &Health) -> bool {
     let audit = self.used(true);
     let warning = audit >= self.cap(true) * 4 / 5;
     let mut status =
@@ -571,8 +603,11 @@ impl Disk {
     status.maintenance_bytes = self.spool_bytes;
     status.audit_warning = warning;
     status.retention_blocked = self.state.incomplete;
-    drop(status);
-    if warning {
+    warning
+  }
+
+  fn publish(&self, health: &mut Health) {
+    if self.update_status(health) {
       health.notice(None, Code::LogCapacity, 1);
     } else {
       health.recovered(None, Code::LogCapacity);
@@ -686,6 +721,16 @@ impl Disk {
       self.evict(health)?;
     }
     let index = self.state.active(dest).ok_or(Failure::Io)?;
+    self.write_ready(index, line, durable)
+  }
+
+  fn write_ready(
+    &mut self,
+    index: usize,
+    line: LogLine<'_>,
+    durable: bool,
+  ) -> Result<()> {
+    let dest = line.destination();
     let s = &mut self.state.entries[index];
     let name = dest.file_name();
     self.log.verify(name, s.id, s.length)?;
@@ -702,6 +747,41 @@ impl Disk {
       self.log.verify(name, s.id, s.length)?;
     }
     Ok(())
+  }
+
+  // Only called after the regular flush, outside the originating
+  // operation. Never remove another record to store a diagnostic.
+  fn write_health(&mut self, item: &Prepared) -> Result<()> {
+    let row = item.record();
+    if row.event != Event::LogHealth
+      || row.service != self.service
+    {
+      return Err(Failure::Invalid);
+    }
+    let dir = self.spool_dir.locked()?;
+    self.spool_bytes = maintenance::usage(&dir, false)?.bytes;
+    if self
+      .used(false)
+      .saturating_add(item.encoded_len() as u64)
+      > self.cap(false)
+    {
+      return Err(Failure::Capacity);
+    }
+    self.prune_due |=
+      day(self.state.high) != day(row.timestamp);
+    self.state.high = self.state.high.max(row.timestamp);
+    for line in item.lines() {
+      let dest = line.destination();
+      let index = self.prepare(
+        dest,
+        row.timestamp,
+        line.bytes().len() as u64,
+      )?;
+      self.write_ready(index, line, true)?;
+      self.state.entries[index]
+        .retain(row.timestamp, days(self.settings, dest))?;
+    }
+    self.save()
   }
 
   fn write(

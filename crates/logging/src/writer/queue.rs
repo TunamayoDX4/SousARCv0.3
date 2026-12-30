@@ -127,6 +127,12 @@ impl Pending {
 #[cfg(test)]
 mod tests;
 
+#[derive(Default)]
+pub(super) struct Rejections {
+  attempts: u64,
+  lines: u64,
+}
+
 pub(super) struct Queue {
   service: Service,
   maintenance: bool,
@@ -281,6 +287,10 @@ impl Queue {
     };
     status.lost_lines =
       status.lost_lines.saturating_add(u64::from(lines));
+    if failure != EmitFailure::Closed {
+      status.overflow_lines =
+        status.overflow_lines.saturating_add(u64::from(lines));
+    }
     drop(status);
     // If shutdown raced a full queue, the consumer may already have
     // drained the last notification. Never report via the closed sink.
@@ -297,23 +307,29 @@ impl Queue {
   pub fn notify_rejections(
     &self,
     health: &mut super::health::Health,
-    last: &mut u64,
+    last: &mut Rejections,
   ) {
     let status =
       self.status.lock().unwrap_or_else(|e| e.into_inner());
     let total = status
       .rejected_full
       .saturating_add(status.observation_timeouts);
+    let lines = status.overflow_lines;
     drop(status);
-    if total > *last {
-      health.notice(
-        None,
-        Code::LogQueueFull,
-        (total - *last).min(u32::MAX as u64) as u32,
-      );
-      *last = total;
-    } else {
-      health.recovered(None, Code::LogQueueFull);
+    for (code, current, previous) in [
+      (Code::LogQueueFull, total, &mut last.attempts),
+      (Code::LogDropped, lines, &mut last.lines),
+    ] {
+      if current > *previous {
+        health.notice(
+          None,
+          code,
+          (current - *previous).min(u32::MAX as u64) as u32,
+        );
+        *previous = current;
+      } else {
+        health.recovered(None, code);
+      }
     }
   }
 }

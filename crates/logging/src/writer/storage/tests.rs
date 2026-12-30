@@ -272,6 +272,95 @@ fn backward_clock_and_missing_metadata_disable_deletion() {
 }
 
 #[test]
+fn a_health_report_never_recurses_or_evicts_another_record() {
+  let root = paths();
+  let mut backend = open_backend(&root);
+  let service = Service::Authority;
+  let logger = Logger::new(
+    service,
+    settings(),
+    Arc::new(Queue::new(service, false)),
+  )
+  .unwrap();
+  let disk = backend.disk.as_mut().unwrap();
+  let dest = Destination::Full(Category::Application);
+  let at = disk.state.high;
+  // A closed operational segment would be eligible for eviction on
+  // ordinary writes. The writer's own error must never evict it.
+  for _ in 0..4 {
+    let i = disk.state.active(dest).unwrap();
+    disk.files[&dest].set_len(MIB).unwrap();
+    disk.state.entries[i].length = MIB;
+    disk.prepare(dest, at, 1).unwrap();
+  }
+  backend.health.notice(None, Code::LogIo, 1);
+  backend.tick(false, &logger);
+  backend.tick(true, &logger);
+  let status = backend.health.status.lock().unwrap();
+  assert_eq!(status.health_failures, 1);
+  assert_eq!(status.early_removals, 0);
+  assert_eq!(status.operational_bytes, 4 * MIB);
+  assert_eq!(status.lost_lines, 0);
+  drop(status);
+  assert!(backend.health.take_notices().is_empty());
+}
+
+#[test]
+fn a_health_report_coalesces_drops_and_separates_recovery() {
+  let root = paths();
+  let mut backend = open_backend(&root);
+  let service = Service::Authority;
+  let logger = Logger::new(
+    service,
+    settings(),
+    Arc::new(Queue::new(service, false)),
+  )
+  .unwrap();
+  let dest = Destination::Full(Category::Db);
+  for _ in 0..5 {
+    backend.health.failed(dest, Failure::Io, true);
+  }
+  backend.tick(false, &logger);
+  backend.health.success(dest);
+  backend.tick(true, &logger);
+  let status = backend.health.status.lock().unwrap();
+  assert_eq!(status.health_failures, 0);
+  assert_eq!(status.lost_lines, 5);
+  assert!(status.unhealthy.is_empty());
+  let read = |name| {
+    fs::read(root.path().join("log").join(name)).unwrap()
+  };
+  let application = read("application.log");
+  let errors = read("error.log");
+  assert_eq!(
+    status.operational_bytes,
+    (application.len() + errors.len()) as u64
+  );
+  let parse = |b: &[u8]| {
+    b.split_inclusive(|c| *c == b'\n')
+      .map(|line| Record::from_line(line).unwrap())
+      .collect::<Vec<_>>()
+  };
+  let app = parse(&application);
+  let summaries = parse(&errors);
+  assert_eq!(app.len(), 3);
+  assert_eq!(summaries.len(), 2);
+  assert!(app.iter().all(|row| row.event == Event::LogHealth
+    && row.actor_hash.is_none()
+    && row.key_id.is_none()));
+  for code in [Code::LogIo, Code::LogDropped] {
+    let row =
+      app.iter().find(|row| row.code == Some(code)).unwrap();
+    assert_eq!(row.count, Some(5));
+    assert_eq!(row.outcome, Some(Outcome::Failure));
+    assert!(summaries.contains(&row.summary().unwrap()));
+  }
+  assert_eq!(app[2].level, Level::Info);
+  assert_eq!(app[2].code, Some(Code::LogRecovered));
+  assert_eq!(app[2].outcome, Some(Outcome::Success));
+}
+
+#[test]
 fn capacity_never_evicts_unexpired_audit_and_only_drops_closed_operations()
  {
   let root = paths();
@@ -433,13 +522,21 @@ async fn full_audit_on_restart_keeps_reservations_and_operations_available()
     .emit()
     .unwrap();
   writer.shutdown(Duration::from_secs(5)).await.unwrap();
+  let errors = fs::read(log.join("error.log")).unwrap();
+  let mut summaries = errors.split_inclusive(|b| *b == b'\n');
+  assert!(summaries.next() == item.summary());
+  let alert =
+    Record::from_line(summaries.next().unwrap()).unwrap();
+  assert_eq!(alert.event, Event::LogHealth);
+  assert_eq!(alert.code, Some(Code::LogCapacity));
+  assert!(summaries.next().is_none());
   assert_eq!(
     fs::read_dir(&log)
       .unwrap()
       .map(|f| f.unwrap().metadata().unwrap().len())
       .sum::<u64>(),
     item.full().len() as u64 * count as u64
-      + item.summary().unwrap().len() as u64
+      + errors.len() as u64
       + fs::metadata(log.join("application.log"))
         .unwrap()
         .len()

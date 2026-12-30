@@ -340,8 +340,27 @@ async fn damaged_tail_is_preserved_and_never_extended() {
   assert_eq!(fs::read(old).unwrap(), damaged);
   let current =
     rows(&path, Service::Authority, "application.log");
-  assert_eq!(current.len(), 1);
-  assert_eq!(current[0].event, Event::ServiceStop);
+  assert_eq!(current.len(), 2);
+  assert_eq!(
+    current
+      .iter()
+      .filter(|row| row.event == Event::ServiceStop)
+      .count(),
+    1
+  );
+  let notice = current
+    .iter()
+    .find(|row| row.event == Event::LogHealth)
+    .unwrap();
+  assert_eq!(notice.code, Some(Code::LogInvalid));
+  assert_eq!(notice.level, Level::Error);
+  let errors = rows(
+    &layout.log.join("error.log"),
+    Service::Authority,
+    "error.log",
+  );
+  assert_eq!(errors.len(), 1);
+  assert!(notice.summary().as_ref() == errors.first());
 }
 
 #[tokio::test]
@@ -435,14 +454,15 @@ async fn malformed_and_incomplete_handoffs_are_quarantined() {
   assert!(fs::read_dir(layout.spool()).unwrap().all(|f| {
     f.unwrap().path().extension().unwrap() == "invalid"
   }));
-  assert!(
-    rows(
-      &layout.log.join("application.log"),
-      Service::Authority,
-      "application.log"
-    )
-    .is_empty()
+  let notices = rows(
+    &layout.log.join("application.log"),
+    Service::Authority,
+    "application.log",
   );
+  assert_eq!(notices.len(), 1);
+  assert_eq!(notices[0].event, Event::LogHealth);
+  assert_eq!(notices[0].code, Some(Code::LogInvalid));
+  assert_eq!(notices[0].count, Some(2));
 }
 
 #[test]

@@ -10,14 +10,16 @@ use super::Failure;
   target_os = "macos",
   windows
 ))]
-use crate::{Category, Code, LogWrapperDiagnostic, Service};
+use crate::{
+  Category, Code, Level, LogWrapperDiagnostic, Service,
+};
 #[cfg(any(
   target_os = "linux",
   target_os = "macos",
   windows
 ))]
 use std::{
-  collections::HashMap,
+  collections::{BTreeMap, HashMap},
   sync::{Arc, Mutex},
   time::{Duration, Instant},
 };
@@ -39,12 +41,18 @@ pub struct Status {
   pub rejected_full: u64,
   pub rejected_closed: u64,
   pub observation_timeouts: u64,
+  /// Non-reserved physical lines lost to queue pressure, included in
+  /// lost_lines. Reserved deliveries are still waiting in their outbox.
+  pub overflow_lines: u64,
   pub lost_lines: u64,
   pub failed_writes: u64,
   pub fragments: u64,
   pub sync_failures: u64,
   pub early_removals: u64,
   pub stderr_failures: u64,
+  /// Health summaries that could not be stored. Never enqueue an
+  /// additional notification about a failed notification.
+  pub health_failures: u64,
   pub unhealthy: Vec<Destination>,
 }
 
@@ -145,6 +153,8 @@ pub(super) struct Health {
   pub status: Arc<Mutex<Status>>,
   service: Service,
   issues: HashMap<Issue, History>,
+  // Bounded by the fixed set of diagnostic codes and levels.
+  pending: BTreeMap<(Level, Code), u32>,
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -157,16 +167,45 @@ impl Health {
       service,
       status,
       issues: HashMap::new(),
+      pending: BTreeMap::new(),
+    }
+  }
+
+  fn level(dest: Option<Destination>, code: Code) -> Level {
+    match (code, dest) {
+      (Code::LogRecovered, _) => Level::Info,
+      (Code::LogCapacity, None) | (Code::LogQueueFull, _) => {
+        Level::Warn
+      }
+      _ => Level::Error,
     }
   }
 
   fn notify(
-    &self,
+    &mut self,
     dest: Option<Destination>,
     code: Code,
     count: u32,
   ) {
     emergency(self.service, &self.status, dest, code, count);
+    let total = self
+      .pending
+      .entry((Self::level(dest, code), code))
+      .or_default();
+    *total = total.saturating_add(count);
+  }
+
+  pub fn take_notices(
+    &mut self,
+  ) -> BTreeMap<(Level, Code), u32> {
+    std::mem::take(&mut self.pending)
+  }
+
+  pub fn notice_failed(&self) {
+    let mut state =
+      self.status.lock().unwrap_or_else(|e| e.into_inner());
+    state.health_failures =
+      state.health_failures.saturating_add(1);
   }
 
   pub fn notice(
@@ -182,6 +221,12 @@ impl Health {
       .increment_due(count);
     if let Some(count) = due {
       self.notify(dest, code, count);
+    } else if let Some(total) =
+      self.pending.get_mut(&(Self::level(dest, code), code))
+    {
+      // Coalesce a burst up to the next flush even though stderr
+      // has already emitted the first immediate notification.
+      *total = total.saturating_add(count);
     }
   }
 

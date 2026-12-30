@@ -426,10 +426,11 @@ impl Writer {
     )?;
     let (tx, done) = tokio::sync::oneshot::channel();
     let run = queue.clone();
+    let report_context = logger.clone();
     let thread = std::thread::Builder::new()
       .name("sousarc-log".into())
       .spawn(move || {
-        let result = backend.run(&run);
+        let result = backend.run(&run, &report_context);
         run.close();
         let _ = tx.send(result);
       })
