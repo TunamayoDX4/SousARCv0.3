@@ -172,6 +172,44 @@ async fn discovery_uses_exact_public_and_internal_paths() {
 }
 
 #[tokio::test]
+async fn proxy_keeps_head_lengths_and_only_forwards_download_filenames()
+ {
+  let up = authority(Router::new().route(
+    "/api/v1/{*path}",
+    get(|| async {
+      (
+        [
+          (header::CONTENT_DISPOSITION, "attachment"),
+          (header::CONTENT_LENGTH, "7"),
+        ],
+        "payload",
+      )
+    }),
+  ))
+  .await;
+  for mount in ["", "/apps/Arc-1.2_~/sousarcv3"] {
+    let app = mounted(&up, mount);
+    for resource in [
+      "images/key",
+      "search/dictionary/fp/metadata.json",
+      "document-downloads/id",
+    ] {
+      let path = format!("{mount}/api/v1/{resource}");
+      let res = request(&app, Method::HEAD, &path).await;
+      assert_eq!(res.status(), StatusCode::OK);
+      assert_eq!(res.headers()[header::CONTENT_LENGTH], "7");
+      assert_eq!(
+        res.headers().contains_key(header::CONTENT_DISPOSITION),
+        resource.starts_with("document-downloads/")
+      );
+      assert!(
+        to_bytes(res.into_body(), 0).await.unwrap().is_empty()
+      );
+    }
+  }
+}
+
+#[tokio::test]
 async fn mounted_proxy_preserves_methods_query_and_headers() {
   let up = authority(Router::new().fallback(
     |req: Request| async move {

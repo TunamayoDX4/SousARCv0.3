@@ -167,9 +167,12 @@ fn document_transfer_route(
       Some(_),
       Some("preview"),
     ) => Some(Preview),
-    (&Method::GET, "document-downloads", Some(_), None) => {
-      Some(Download)
-    }
+    (
+      &Method::GET | &Method::HEAD,
+      "document-downloads",
+      Some(_),
+      None,
+    ) => Some(Download),
     (&Method::POST, "document-downloads", None, None)
     | (
       &Method::POST,
@@ -376,6 +379,15 @@ async fn proxy(
     }
   };
   let mut builder = upstream_response(&response);
+  // HEAD has no body from which to infer the size of the GET response.
+  // Downloads also stream unchanged, with a length fixed at preparation.
+  if (parts.method == Method::HEAD
+    || transfer == Some(DocumentTransferRoute::Download))
+    && let Some(size) =
+      response.headers().get(header::CONTENT_LENGTH)
+  {
+    builder = builder.header(header::CONTENT_LENGTH, size);
+  }
   if parts.uri.path() == "/api/v1/document-exports"
     && parts.method == Method::QUERY
     && let Some(count) =
@@ -1459,6 +1471,7 @@ mod tests {
       ("POST", "/api/v1/document-uploads/key/cancel", true),
       ("POST", "/api/v1/document-downloads", true),
       ("GET", "/api/v1/document-downloads/key?example=1", true),
+      ("HEAD", "/api/v1/document-downloads/key", true),
       ("GET", "/api/v1/document-uploads", false),
       (
         "POST",
